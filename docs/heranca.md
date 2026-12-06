@@ -13,6 +13,10 @@ O Linea foi reescrito a partir do repo privado `lyric-overlay-plus` por transpla
 | `crates/linea-core/src/calibration/` (`fit`, `interpolate`, `sections`, `gate`) | `f31057fe:lyrics/mod.rs`, linhas 1788–2565 e 3233–3275 (o ajuste era privado dentro do módulo de letras) | `quality_gate`, `interpolation`, `calibrated_document`, `interpolate_intro_outro`, `global_transform` (menos o teste de âncoras de legenda), `multi_section` |
 | `calibration::calibrate` | decisão de `align_lyrics_to_whisper` (`f31057fe:lyrics/mod.rs` 2579–2662), sem emitir, cachear nem sentinela | `calibrate_tests` (2, novos) |
 | `crates/linea-core/src/diag.rs` | novo: os `log_event` antigos viram `tracing::debug!` | — |
+| `crates/linea-core/src/lyrics/{parse,netease}.rs`, `lyrics/lrclib/` | `f31057fe:lyrics/parse.rs`, `netease.rs`, `lrclib/*` | `parse` (4), `netease` (18), `lrclib/tests.rs` (48) |
+| `crates/linea-core/src/lyrics/provider.rs` | novo: interface `LyricsProvider` sobre `lrclib::fetch_lyrics_with_match` e `netease::fetch_lyrics` | `provider::tests` (2) |
+
+Ficaram fora de propósito: QQ (não está na seção 4.3 do spec), TTML/Apple Music (não há player da Apple), `url_policy` (só servia TTML e capas), letra do YTM e CC do YouTube (plano da extensão).
 
 ## Inventário das branches nunca mergeadas (spec 7.1)
 
