@@ -7,6 +7,9 @@ O Linea foi reescrito a partir do repo privado `lyric-overlay-plus` por transpla
 | Módulo no repo novo | Origem (`ref:caminho`) | Testes que vieram |
 |---|---|---|
 | `src-tauri/Entitlements.plist`, `Info.plist`, `tauri.conf.json` (entitlements) | `48e7fbb4` (só a config) | `scripts/bundle-config.test.ts` (novo) |
+| `crates/linea-core/src/types.rs` | `f31057fe:lyrics/types.rs` (sem as structs de diagnóstico), `timestamp_types.rs`, `document_wire.rs`; `360b4df9:sync_pipeline/calibration/types.rs` (`SyncCalibrationAnchor`); `360b4df9:audio/audio_types.rs` (`SpeechTranscriptionSegment`) | testes de `types.rs`, `timing_quality_tests`, `document_identity_wire_tests`, mais `normalization_strips_youtube_noise` (novo) |
+| `crates/linea-core/src/identity.rs` | `f31057fe:lyrics/identity.rs` (só as funções puras; o que dependia do estado da extensão ficou) | `identity::tests` (3) |
+| `crates/linea-core/src/track_normalization.rs` | `360b4df9:track_normalization.rs` (inteiro) | todos os do arquivo |
 
 ## Inventário das branches nunca mergeadas (spec 7.1)
 

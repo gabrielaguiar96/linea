@@ -1,7 +1,5 @@
 //! Linea core: everything that can be tested without Tauri.
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn crate_builds() {}
-}
+pub mod identity;
+pub mod track_normalization;
+pub mod types;
