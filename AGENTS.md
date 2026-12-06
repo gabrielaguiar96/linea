@@ -1,0 +1,31 @@
+# AGENTS.md
+
+Linea shows synced lyrics for whatever is playing: any player, any language, on macOS, Windows and Linux.
+Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct their timing.
+
+## Layout
+
+- `crates/linea-core/`: plain Rust, no Tauri. Types, title normalization, lyric sources, cache, resolver,
+  calibration and the playback clock. Everything here is testable with `cargo test` on any OS.
+- `src-tauri/`: the Tauri 2 app that wires the core to the UI.
+- `src/`: the Svelte 5 UI.
+- `tools/`: developer CLIs (control CLI).
+- `docs/heranca.md`: where each module came from in the previous codebase.
+
+## How to test
+
+- Core: `cargo test -p linea-core`
+- Web and scripts: `bun test`
+- App, in the background (Linux, invisible and silent): see "Background e2e" below.
+
+## Rules
+
+1. **One owner per decision, with an explicit and tested choice rule.** A deterministic choice by platform
+   or language is fine. A trial-and-error chain ("try A, if it fails try B") is not.
+2. **Lyrics never come from speech recognition.** Audio is used only to sync lyrics that already exist.
+3. **No synthetic clicks.** Drive the app through the control CLI, never by simulating input.
+4. Tests never play audio or open windows on a developer's desktop: app tests run under Xvfb with no
+   audio device.
+5. The control CLI exists only with the `control` cargo feature; release builds must not contain it.
+6. Every transplanted file starts with `// Origem: lyric-overlay-plus <ref>:<path>`.
+7. No personal infrastructure in this repo: no hostnames, IPs, machine names or agent memories.

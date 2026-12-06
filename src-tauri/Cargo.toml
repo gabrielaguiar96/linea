@@ -1,0 +1,25 @@
+[package]
+name = "linea"
+version = "0.1.0"
+description = "Synced lyrics floating over whatever is playing."
+authors = ["Linea contributors"]
+license = "MIT"
+edition = "2021"
+
+[lib]
+# The `_lib` suffix keeps the lib name distinct from the bin name (Windows).
+name = "linea_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+linea-core = { path = "../crates/linea-core" }
+
+[features]
+# Control CLI (spec 7.4): development builds only, never in release.
+control = []
