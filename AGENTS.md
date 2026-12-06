@@ -16,7 +16,14 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
 
 - Core: `cargo test -p linea-core`
 - Web and scripts: `bun test`
-- App, in the background (Linux, invisible and silent): see "Background e2e" below.
+- App, in the background (Linux, invisible and silent):
+  ```sh
+  bun run build
+  cargo build -p linea --features control,tauri/custom-protocol
+  LINEA_E2E=1 LINEA_SHOT=shot.png sh scripts/headless/run-linux.sh "bun test tests/e2e"
+  ```
+  The app runs under Xvfb with its own D-Bus session and no sound server; drive it with
+  `bun tools/linea-ctl.ts` (`state`, `fake`, `action`, `dom`, `wait`).
 
 ## Rules
 
