@@ -10,6 +10,9 @@ O Linea foi reescrito a partir do repo privado `lyric-overlay-plus` por transpla
 | `crates/linea-core/src/types.rs` | `f31057fe:lyrics/types.rs` (sem as structs de diagnóstico), `timestamp_types.rs`, `document_wire.rs`; `360b4df9:sync_pipeline/calibration/types.rs` (`SyncCalibrationAnchor`); `360b4df9:audio/audio_types.rs` (`SpeechTranscriptionSegment`) | testes de `types.rs`, `timing_quality_tests`, `document_identity_wire_tests`, mais `normalization_strips_youtube_noise` (novo) |
 | `crates/linea-core/src/identity.rs` | `f31057fe:lyrics/identity.rs` (só as funções puras; o que dependia do estado da extensão ficou) | `identity::tests` (3) |
 | `crates/linea-core/src/track_normalization.rs` | `360b4df9:track_normalization.rs` (inteiro) | todos os do arquivo |
+| `crates/linea-core/src/calibration/` (`fit`, `interpolate`, `sections`, `gate`) | `f31057fe:lyrics/mod.rs`, linhas 1788–2565 e 3233–3275 (o ajuste era privado dentro do módulo de letras) | `quality_gate`, `interpolation`, `calibrated_document`, `interpolate_intro_outro`, `global_transform` (menos o teste de âncoras de legenda), `multi_section` |
+| `calibration::calibrate` | decisão de `align_lyrics_to_whisper` (`f31057fe:lyrics/mod.rs` 2579–2662), sem emitir, cachear nem sentinela | `calibrate_tests` (2, novos) |
+| `crates/linea-core/src/diag.rs` | novo: os `log_event` antigos viram `tracing::debug!` | — |
 
 ## Inventário das branches nunca mergeadas (spec 7.1)
 
