@@ -1,6 +1,8 @@
 // Origem: lyric-overlay-plus f31057fe:src-tauri/src/lyrics/identity.rs (only the pure identity functions).
 use crate::types::LyricsTrackRequest;
 
+// Kept for the identity-correction flow (extension plan); only tests use it today.
+#[allow(dead_code)]
 fn song_title(track: &LyricsTrackRequest) -> String {
     canonical_song_title(&track.title)
 }
@@ -16,6 +18,7 @@ pub(crate) fn canonical_song_title(title: &str) -> String {
     )
 }
 
+#[allow(dead_code)]
 fn effective_identity(track: &LyricsTrackRequest) -> (String, String) {
     effective_identity_parts(&track.title, &track.artist)
 }
@@ -36,6 +39,7 @@ pub(crate) fn document_identity(title: &str, artist: &str) -> String {
     format!("{}:{title}{artist}", title.len())
 }
 
+#[allow(dead_code)]
 pub(crate) fn same_song_title(left: &LyricsTrackRequest, right: &LyricsTrackRequest) -> bool {
     song_title(left) == song_title(right)
 }

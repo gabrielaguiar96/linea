@@ -342,6 +342,8 @@ pub(crate) fn split_camel_case_artist(artist: &str) -> String {
 /// title may have any of these artifacts; use `strip_terminal_punctuation`
 /// for YouTube-derived titles that have already been cleaned of noise
 /// segments.
+// Used by the artwork lookup in the old app; kept with its tests while artwork is not ported.
+#[allow(dead_code)]
 pub(crate) fn normalize_candidate_part(value: &str) -> String {
     value
         .trim()
