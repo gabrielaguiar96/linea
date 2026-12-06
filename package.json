@@ -8,7 +8,9 @@
     "dev": "vite",
     "build": "vite build",
     "test": "bun test",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "dev:control": "tauri dev --features control",
+    "ctl": "bun tools/linea-ctl.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2"
