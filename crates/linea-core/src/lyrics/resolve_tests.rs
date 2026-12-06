@@ -1,0 +1,827 @@
+// Origem: lyric-overlay-plus f31057fe:src-tauri/src/lyrics/tests.rs (cross_validation_tests, wrong_track_guard_tests,
+// lrclib_content_recall_bypass) + testes novos do resolvedor
+#[allow(unused_imports)]
+use crate::lyrics::cache;
+#[allow(unused_imports)]
+use crate::lyrics::cache::*;
+#[allow(unused_imports)]
+use crate::lyrics::guards::*;
+#[allow(unused_imports)]
+use crate::types::*;
+
+#[cfg(test)]
+mod cross_validation_tests {
+    use super::*;
+
+    fn make_doc(source: &str, lines: Vec<&str>) -> LyricDocument {
+        LyricDocument {
+            timing_quality: Default::default(),
+            source: source.to_string(),
+            track_title: "Test".to_string(),
+            artist: "Artist".to_string(),
+            synced: true,
+            current_line_id: None,
+            lines: lines
+                .into_iter()
+                .enumerate()
+                .map(|(i, text)| LyricLine {
+                    id: format!("{}", i),
+                    text: text.to_string(),
+                    timestamp_ms: Some(i as u64 * 5000),
+                    is_instrumental: false,
+                    words: vec![],
+                })
+                .collect(),
+            calibration_offset_ms: 0,
+        }
+    }
+
+    #[test]
+    fn identical_texts_score_1_0() {
+        let left = make_doc("netease", vec!["Hello world", "Second line"]);
+        let right = make_doc("lrclib", vec!["Hello world", "Second line"]);
+        let score = lyrics_text_overlap_score(&left, &right);
+        assert!((score - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn completely_different_texts_score_0() {
+        let left = make_doc("netease", vec!["Alpha bravo", "Charlie delta"]);
+        let right = make_doc("lrclib", vec!["Echo foxtrot", "Golf hotel"]);
+        let score = lyrics_text_overlap_score(&left, &right);
+        assert!(score < 0.01);
+    }
+
+    #[test]
+    fn partial_overlap_scores_between_0_and_1() {
+        let left = make_doc("netease", vec!["Hello world", "Unique line"]);
+        let right = make_doc("lrclib", vec!["Hello world", "Different line"]);
+        let score = lyrics_text_overlap_score(&left, &right);
+        assert!(score > 0.3);
+        assert!(score < 0.9);
+    }
+
+    #[test]
+    fn case_insensitive_comparison() {
+        let left = make_doc("netease", vec!["Hello World"]);
+        let right = make_doc("lrclib", vec!["hello world"]);
+        let score = lyrics_text_overlap_score(&left, &right);
+        assert!((score - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn empty_lines_score_0() {
+        let left = make_doc("netease", vec![]);
+        let right = make_doc("lrclib", vec!["Hello world"]);
+        let score = lyrics_text_overlap_score(&left, &right);
+        assert!(score < 0.01);
+    }
+
+    #[test]
+    fn real_world_wrong_lyrics_detected() {
+        // Simulates the "maggot for brains" scenario: Netease returns
+        // lyrics with many wrong words, LRCLIB has correct lyrics.
+        let netease = make_doc(
+            "netease",
+            vec![
+                "Walking down the street today",
+                "Saw a maggot in my brain",
+                "Everything is wrong",
+                "Nothing makes me sane",
+            ],
+        );
+        let lrclib = make_doc(
+            "lrclib",
+            vec![
+                "Walking down the street today",
+                "Maggot for brains",
+                "Everything is gone",
+                "Nothing left to gain",
+            ],
+        );
+        let score = lyrics_text_overlap_score(&netease, &lrclib);
+        // Should detect divergence (overlap < 0.6)
+        assert!(score < 0.6, "Expected overlap < 0.6, got {}", score);
+    }
+}
+/// Regression tests for BUG A ("Tove Lo - des fleurs x stromae" loaded the
+/// wrong song "I'm your girl right?"). Two ungated paths could serve mismatched
+/// content: prefetch cached every fetched doc without a relevance gate, and the
+/// same-video cache hatch served any doc cached under the video id even when the
+/// content was a different song. These pin the gate + re-validation.
+mod wrong_track_guard_tests {
+    use super::*;
+
+    fn lines(texts: &[&str]) -> Vec<LyricLine> {
+        texts
+            .iter()
+            .enumerate()
+            .map(|(i, text)| LyricLine {
+                id: format!("{i}"),
+                text: (*text).to_string(),
+                timestamp_ms: Some(i as u64 * 3000),
+                is_instrumental: false,
+                words: vec![],
+            })
+            .collect()
+    }
+
+    fn doc(title: &str, artist: &str, texts: &[&str]) -> LyricDocument {
+        LyricDocument {
+            timing_quality: Default::default(),
+            source: "lrclib".into(),
+            track_title: title.into(),
+            artist: artist.into(),
+            synced: true,
+            current_line_id: None,
+            lines: lines(texts),
+            calibration_offset_ms: 0,
+        }
+    }
+
+    fn des_fleurs_track() -> LyricsTrackRequest {
+        LyricsTrackRequest {
+            title: "Tove Lo - des fleurs x stromae".into(),
+            artist: "Tove Lo".into(),
+            featured_artists: vec![],
+            album: None,
+            duration_ms: None,
+            video_id: Some("5Zi5mI9kwhA".into()),
+            source_url: None,
+        }
+    }
+
+    // ── Fix 1: prefetch relevance gate ───────────────────────────────────
+    #[test]
+    fn prefetch_gate_discards_irrelevant_doc() {
+        let track = des_fleurs_track();
+        // The wrong song's lyrics — same artist, but the content is unrelated.
+        let wrong = doc(
+            "I'm Your Girl Right",
+            "Tove Lo",
+            &["I'm your girl right", "tell me that I'm your girl right"],
+        );
+
+        let score = doc_relevance_score(&track.title, &track.artist, &wrong);
+        assert!(
+            score < MIN_DOC_RELEVANCE,
+            "wrong-song doc should score below the relevance bar (got {score:.2})"
+        );
+        assert!(
+            !prefetch_doc_passes_relevance_gate(&track, &wrong),
+            "prefetch must NOT cache an irrelevant doc"
+        );
+    }
+
+    #[test]
+    fn prefetch_gate_keeps_relevant_doc() {
+        let track = des_fleurs_track();
+        let correct = doc(
+            "des fleurs",
+            "Tove Lo",
+            &["des fleurs pour toi", "des fleurs encore des fleurs"],
+        );
+        assert!(
+            prefetch_doc_passes_relevance_gate(&track, &correct),
+            "prefetch must cache the correct, relevant doc"
+        );
+    }
+
+    #[test]
+    fn prefetch_gate_rejects_empty_doc() {
+        let track = des_fleurs_track();
+        let empty = LyricDocument {
+            timing_quality: Default::default(),
+            source: "none".into(),
+            track_title: track.title.clone(),
+            artist: track.artist.clone(),
+            synced: false,
+            current_line_id: None,
+            lines: vec![],
+            calibration_offset_ms: 0,
+        };
+        assert!(
+            !prefetch_doc_passes_relevance_gate(&track, &empty),
+            "an empty doc carries no lyrics and must not be cached by prefetch"
+        );
+    }
+
+    // ── Fix 2: same-video hatch re-validation ────────────────────────────
+    // These assert on the actual Tier-3 serve-vs-evict decision the resolver
+    // runs, so reverting the trustworthy re-validation turns them red.
+    #[test]
+    fn same_video_hatch_evicts_mismatched_content() {
+        let track = des_fleurs_track();
+        let cache_key = cache::cache_key_for_track(&track);
+        assert!(
+            cache_key.contains("5Zi5mI9kwhA"),
+            "cache key must carry the video id for the same-video hatch to apply"
+        );
+        // Cached under the same video id, but it's the wrong song's lyrics.
+        let wrong = doc(
+            "I'm Your Girl Right",
+            "Tove Lo",
+            &["I'm your girl right", "tell me that I'm your girl right"],
+        );
+        assert_eq!(
+            cache_serve_decision(&track, &cache_key, &wrong),
+            CacheServeDecision::Evict {
+                content_mismatch: true
+            },
+            "the same-video hatch must EVICT genuinely mismatched content, not serve it"
+        );
+    }
+
+    #[test]
+    fn stale_request_artist_cannot_veto_a_doc_vouched_by_the_title() {
+        // Troca de faixa ao vivo (2026-07-07): o artist da media session atrasa
+        // um track — o pedido da RAYE saiu com artist="Adela" e o guard de
+        // artista descartava o doc CORRETO da Raye. O título voucha pelo doc.
+        let track = LyricsTrackRequest {
+            title: "RAYE - Click Clack Symphony. Hans Zimmer".into(),
+            artist: "Adela".into(),
+            featured_artists: vec![],
+            album: None,
+            duration_ms: None,
+            video_id: Some("HtVcltkn3HI".into()),
+            source_url: None,
+        };
+        let correct = doc(
+            "Click Clack Symphony",
+            "RAYE",
+            &["click clack symphony", "i love the sound of it"],
+        );
+        let cache_key = cache::cache_key_for_track(&track);
+        assert_eq!(
+            cache_serve_decision(&track, &cache_key, &correct),
+            CacheServeDecision::Serve {
+                same_video_metadata_diff: true
+            },
+            "a stale request artist must not veto a doc whose artist the title contains"
+        );
+        // O caso same-title/outro-artista continua morrendo: artista do doc
+        // fora do título do pedido.
+        assert!(!super::request_title_vouches_for_doc_artist(
+            "Olivia Rodrigo - vampire",
+            "Reggae Vibes Band"
+        ));
+    }
+
+    #[test]
+    fn same_video_hatch_keeps_stale_but_correct_metadata() {
+        // Stale/garbled metadata that does NOT match the request title/artist
+        // (so it takes the same-video hatch), but the cached lyrics ARE the
+        // right song — must be tolerated by re-validation, not evicted.
+        let track = des_fleurs_track();
+        let cache_key = cache::cache_key_for_track(&track);
+        let correct = doc(
+            "Unknown Track",
+            "Various Artists",
+            &[
+                "des fleurs pour toi",
+                "des fleurs encore des fleurs",
+                "des fleurs toujours des fleurs",
+            ],
+        );
+        // Precondition: the metadata genuinely fails the title/artist match, so
+        // this exercises the same-video re-validation path (not the exact path).
+        assert!(
+            !super::cached_document_matches_track(&track, &correct),
+            "test setup: stale metadata must not match so the hatch is exercised"
+        );
+        assert_eq!(
+            cache_serve_decision(&track, &cache_key, &correct),
+            CacheServeDecision::Serve {
+                same_video_metadata_diff: true
+            },
+            "stale-but-correct content for the same video must keep serving"
+        );
+    }
+
+    #[test]
+    fn same_video_hatch_keeps_empty_doc() {
+        // Empty docs carry no content to validate; downstream ASR/refetch
+        // handles them. Do not treat as a content mismatch.
+        let track = des_fleurs_track();
+        let cache_key = cache::cache_key_for_track(&track);
+        let empty = LyricDocument {
+            timing_quality: Default::default(),
+            source: "none".into(),
+            track_title: track.title.clone(),
+            artist: track.artist.clone(),
+            synced: false,
+            current_line_id: None,
+            lines: vec![],
+            calibration_offset_ms: 0,
+        };
+        assert!(
+            !matches!(
+                cache_serve_decision(&track, &cache_key, &empty),
+                CacheServeDecision::Evict { .. }
+            ),
+            "empty cached docs must not be treated as a content mismatch"
+        );
+    }
+
+    #[test]
+    fn different_video_metadata_mismatch_still_evicts() {
+        // Mismatched metadata under a DIFFERENT video id is an ordinary cache
+        // mismatch (content_mismatch=false), preserving the original behavior.
+        let track = des_fleurs_track();
+        let other_key = "title=other|artist=other|video=ZZZdifferent";
+        let wrong = doc(
+            "Some Other Song",
+            "Other Artist",
+            &["completely different words here"],
+        );
+        assert_eq!(
+            cache_serve_decision(&track, other_key, &wrong),
+            CacheServeDecision::Evict {
+                content_mismatch: false
+            }
+        );
+    }
+
+    /// O envenenamento medido ao vivo 2026-09-23: o registro "probe" de 1
+    /// linha do LRCLIB ficou persistido sob a chave CERTA (metadados batem —
+    /// é por isso que `cached_document_matches_track` não segura) e era
+    /// servido primeiro a cada sessão, trancando a tela contra o doc bom.
+    /// A mesma régua do `lyrics.discard_bad_prefetch` (recall do título no
+    /// texto) tem de vetar o serve.
+    #[test]
+    fn cache_hit_evicts_degenerate_doc_with_matching_metadata() {
+        let track = des_fleurs_track();
+        let cache_key = cache::cache_key_for_track(&track);
+        let probe = doc("Tove Lo - des fleurs x stromae", "Tove Lo", &["probe"]);
+        // Precondição: os metadados batem — sem a trava de conteúdo o doc
+        // degenerado seria servido pelo caminho mais rápido.
+        assert!(
+            super::cached_document_matches_track(&track, &probe),
+            "test setup: the poisoned entry's metadata must match"
+        );
+        assert_eq!(
+            cache_serve_decision(&track, &cache_key, &probe),
+            CacheServeDecision::Evict {
+                content_mismatch: true
+            },
+            "a cached doc whose text has none of the title words must not be served"
+        );
+    }
+
+    /// Controle positivo: doc bom com os mesmos metadados continua servido
+    /// pelo caminho rápido — a trava de conteúdo só dispara sobre degenerados.
+    #[test]
+    fn cache_hit_still_serves_matching_doc_with_real_content() {
+        let track = des_fleurs_track();
+        let cache_key = cache::cache_key_for_track(&track);
+        let good = doc(
+            "Tove Lo - des fleurs x stromae",
+            "Tove Lo",
+            &["des fleurs pour toi", "encore des fleurs"],
+        );
+        assert_eq!(
+            cache_serve_decision(&track, &cache_key, &good),
+            CacheServeDecision::Serve {
+                same_video_metadata_diff: false
+            }
+        );
+    }
+
+    #[test]
+    fn exact_metadata_match_serves() {
+        let track = des_fleurs_track();
+        let cache_key = cache::cache_key_for_track(&track);
+        // Title/artist tokens overlap the request -> cached_document_matches_track.
+        let matched = doc(
+            "des fleurs x stromae",
+            "Tove Lo",
+            &["des fleurs pour toi", "des fleurs encore des fleurs"],
+        );
+        assert_eq!(
+            cache_serve_decision(&track, &cache_key, &matched),
+            CacheServeDecision::Serve {
+                same_video_metadata_diff: false
+            }
+        );
+    }
+
+    // ── Fix metadata-churn: same-video artist-consistency guard ───────────
+    // A track transition can leave the ARTIST lagging on the previous track's
+    // value, so lyrics get fetched + cached under the new video id with the
+    // wrong artist's content. The doc's track_title echoes the request title
+    // (relevance is inflated), so a title-only trust gate serves the wrong
+    // song forever. Requiring an artist-consistent doc (unless the lyric text
+    // itself vouches via title_recall) evicts only the genuine mismatch.
+    fn madonna_track() -> LyricsTrackRequest {
+        LyricsTrackRequest {
+            title: "Madonna - Bring Your Love".into(),
+            artist: "Madonna".into(),
+            featured_artists: vec![],
+            album: None,
+            duration_ms: None,
+            video_id: Some("MadonnaVid01".into()),
+            source_url: None,
+        }
+    }
+
+    #[test]
+    fn same_video_hatch_evicts_wrong_artist_doc() {
+        // The corrected request is Madonna, but the cached doc was fetched under
+        // the lagging previous-track artist ("Tove Lo") — wrong song's lyrics.
+        // The cached track_title echoes the Madonna title, so relevance is
+        // inflated; only the artist mismatch + low title_recall reveal the bug.
+        let track = madonna_track();
+        let cache_key = cache::cache_key_for_track(&track);
+        assert!(cache_key.contains("MadonnaVid01"));
+        let wrong = doc(
+            "Bring Your Love",
+            "Tove Lo",
+            // Wrong song's lyrics: the title word "love" does not appear, so
+            // title_recall is low. Relevance is inflated by the echoed title.
+            &["des fleurs pour toi", "des fleurs encore des fleurs"],
+        );
+        // Sanity: under a title-only gate this doc would serve (relevance high),
+        // which is exactly the persisting-wrong-lyrics bug.
+        let relevance = doc_relevance_score(&track.title, &track.artist, &wrong);
+        assert!(
+            relevance >= MIN_DOC_RELEVANCE,
+            "test setup: echoed title must inflate relevance above the bar (got {relevance:.2})"
+        );
+        assert_eq!(
+            cache_serve_decision(&track, &cache_key, &wrong),
+            CacheServeDecision::Evict {
+                content_mismatch: true
+            },
+            "a same-video doc fetched under a clearly different artist with no \
+             lyric-content proof must be evicted, not served forever"
+        );
+    }
+
+    // The no-over-evict cases below force the SAME-VIDEO HATCH (garbled cached
+    // track_title that fails the exact title/artist match) so they exercise the
+    // new artist-consistency guard directly. The cached artist is a *benign*
+    // variation of the request artist (collab subset / VEVO / "- Topic"), and the
+    // lyric text vouches for the song — both must keep serving, not evict.
+    #[test]
+    fn same_video_hatch_keeps_subset_artist_variation() {
+        // "Madonna" vs "Madonna, Sabrina Carpenter" — a benign collab subset.
+        let track = madonna_track();
+        let cache_key = cache::cache_key_for_track(&track);
+        let correct = doc(
+            "garbled stale title",
+            "Madonna, Sabrina Carpenter",
+            &["bring your love to me", "bring your love"],
+        );
+        assert!(
+            !super::cached_document_matches_track(&track, &correct),
+            "test setup: garbled metadata must take the same-video hatch"
+        );
+        assert_eq!(
+            cache_serve_decision(&track, &cache_key, &correct),
+            CacheServeDecision::Serve {
+                same_video_metadata_diff: true
+            },
+            "a collab-superset artist must be tolerated, not over-evicted"
+        );
+    }
+
+    #[test]
+    fn same_video_hatch_keeps_vevo_artist_variation() {
+        // "Madonna" vs polluted channel "MadonnaVEVO" — same artist after
+        // normalization. Must NOT over-evict.
+        let track = madonna_track();
+        let cache_key = cache::cache_key_for_track(&track);
+        let correct = doc(
+            "garbled stale title",
+            "MadonnaVEVO",
+            &["bring your love to me", "bring your love"],
+        );
+        assert!(
+            !super::cached_document_matches_track(&track, &correct),
+            "test setup: garbled metadata must take the same-video hatch"
+        );
+        assert_eq!(
+            cache_serve_decision(&track, &cache_key, &correct),
+            CacheServeDecision::Serve {
+                same_video_metadata_diff: true
+            },
+            "a VEVO-suffixed channel artist normalizes to the same artist — keep"
+        );
+    }
+
+    #[test]
+    fn same_video_hatch_keeps_topic_artist_variation() {
+        // "Madonna" vs "Madonna - Topic" — YouTube Music topic channel. Keep.
+        let track = madonna_track();
+        let cache_key = cache::cache_key_for_track(&track);
+        let correct = doc(
+            "garbled stale title",
+            "Madonna - Topic",
+            &["bring your love to me", "bring your love"],
+        );
+        assert!(
+            !super::cached_document_matches_track(&track, &correct),
+            "test setup: garbled metadata must take the same-video hatch"
+        );
+        assert_eq!(
+            cache_serve_decision(&track, &cache_key, &correct),
+            CacheServeDecision::Serve {
+                same_video_metadata_diff: true
+            },
+            "a '- Topic' channel artist normalizes to the same artist — keep"
+        );
+    }
+
+    // Concurrent-fetch path (not just prefetch/cache) must apply the same artist
+    // guard: synthetic scenario2 (2026-08-02) discarded Des Fleurs≠Madonna on
+    // prefetch then re-served Madonna via concurrent only-lrclib select.
+    #[test]
+    fn concurrent_path_discards_wrong_artist_same_title() {
+        let track = LyricsTrackRequest {
+            title: "Bring Your Love".into(),
+            artist: "Des Fleurs".into(),
+            featured_artists: vec![],
+            album: None,
+            duration_ms: Some(210_000),
+            video_id: Some("SYNWRONG001".into()),
+            source_url: None,
+        };
+        let madonna = doc(
+            "Bring Your Love",
+            "Madonna",
+            &[
+                "bring your love to me",
+                "i want your love",
+                "bring your love tonight",
+            ],
+        );
+        // Title echo inflates relevance — relevance alone would keep the doc.
+        let relevance = doc_relevance_score(&track.title, &track.artist, &madonna);
+        assert!(
+            relevance >= MIN_DOC_RELEVANCE,
+            "test setup: title overlap must clear relevance (got {relevance:.2})"
+        );
+        assert!(
+            document_has_clear_artist_mismatch(&track, &madonna),
+            "Des Fleurs request must not accept Madonna lyrics for the same title"
+        );
+    }
+
+    #[test]
+    fn concurrent_path_keeps_collab_artist_superset() {
+        let track = madonna_track();
+        let collab = doc(
+            "Bring Your Love",
+            "Madonna, Sabrina Carpenter",
+            &["bring your love to me", "bring your love"],
+        );
+        assert!(
+            !document_has_clear_artist_mismatch(&track, &collab),
+            "collab superset artist is consistent — do not discard"
+        );
+    }
+
+    #[test]
+    fn concurrent_path_title_vouches_tolerates_lagging_artist() {
+        // Request artist still on previous track; title carries the real artist.
+        let track = LyricsTrackRequest {
+            title: "RAYE - Click Clack Symphony".into(),
+            artist: "Adela".into(),
+            featured_artists: vec![],
+            album: None,
+            duration_ms: None,
+            video_id: Some("rayeVid".into()),
+            source_url: None,
+        };
+        let correct = doc(
+            "Click Clack Symphony",
+            "RAYE",
+            &["click clack symphony", "click clack"],
+        );
+        assert!(
+            !document_has_clear_artist_mismatch(&track, &correct),
+            "title containing doc artist must vouch (lagging mediaSession artist)"
+        );
+    }
+}
+
+/// MULTI-SECTION sync calibration.
+///
+/// Some tracks have a mid-song PAUSE that shifts the timing of everything after it
+/// by a constant offset (intercept STEP, slope unchanged). The robust global affine
+/// fit snaps its intercept `b` to the larger anchor cluster and REJECTS the smaller
+/// post-pause cluster as outliers, so that section stays mis-synced. These tests
+/// drive the per-SECTION cascade that detects the intercept step, fits one intercept
+/// per section sharing the global slope, and bakes the right offset per region —
+/// guarded so it can NEVER be worse than the single global fit.
+#[cfg(test)]
+mod lrclib_content_recall_bypass {
+    use super::*;
+    use crate::types::{LyricDocument, LyricLine, LyricsTrackRequest};
+
+    fn honeybee_track() -> LyricsTrackRequest {
+        LyricsTrackRequest {
+            title: "honeybee".to_string(),
+            artist: "Olivia Rodrigo".to_string(),
+            featured_artists: vec![],
+            album: None,
+            duration_ms: Some(223_000),
+            video_id: Some("OrNTGMmSpz0".to_string()),
+            source_url: None,
+        }
+    }
+
+    fn doc(lines: &[&str]) -> LyricDocument {
+        LyricDocument {
+            timing_quality: Default::default(),
+            source: "lrclib".to_string(),
+            track_title: "honeybee".to_string(),
+            artist: "Olivia Rodrigo".to_string(),
+            synced: true,
+            current_line_id: None,
+            lines: lines
+                .iter()
+                .enumerate()
+                .map(|(i, t)| LyricLine {
+                    id: format!("l{i}"),
+                    text: (*t).to_string(),
+                    timestamp_ms: Some((i as u64) * 3_000),
+                    is_instrumental: false,
+                    words: vec![],
+                })
+                .collect(),
+            calibration_offset_ms: 0,
+        }
+    }
+
+    #[test]
+    fn exact_lrclib_match_survives_when_title_not_sung() {
+        let track = honeybee_track();
+        // The real "honeybee" lyrics never contain the word "honeybee".
+        let document = doc(&[
+            "sweet like the morning sun",
+            "buzzing around my head",
+            "you make my heart hum",
+        ]);
+
+        // Precondition: the raw recall gate WOULD discard this correct doc.
+        assert!(
+            crate::types::song_title_recall("honeybee", &document) < 0.5,
+            "title not sung => raw recall below the 0.5 gate"
+        );
+
+        // A SEARCH/fuzzy match must still be subject to the gate (wrong-song guard).
+        assert!(
+            lrclib_doc_fails_content_recall(&track, &document, false),
+            "non-exact match must still clear the recall gate"
+        );
+
+        // An EXACT /api/get match is authoritative => must NOT be discarded.
+        assert!(
+            !lrclib_doc_fails_content_recall(&track, &document, true),
+            "exact LRCLIB match must bypass the recall gate for a title-not-sung song"
+        );
+    }
+
+    #[test]
+    fn title_sung_passes_even_when_fuzzy() {
+        let track = honeybee_track();
+        let document = doc(&["you are my honeybee", "honeybee honeybee"]);
+        assert!(
+            !lrclib_doc_fails_content_recall(&track, &document, false),
+            "a fuzzy match whose lyrics DO contain the title must pass"
+        );
+    }
+}
+
+
+#[cfg(test)]
+mod resolver_tests {
+    use super::*;
+    use crate::lyrics::provider::{LyricsProvider, ProviderError, ProviderHit};
+    use crate::lyrics::resolve::{ResolutionOrigin, Resolver};
+    use async_trait::async_trait;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    struct StaticProvider(&'static str, Option<ProviderHit>);
+    #[async_trait]
+    impl LyricsProvider for StaticProvider {
+        fn name(&self) -> &'static str { self.0 }
+        async fn fetch(&self, _: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
+            Ok(self.1.clone())
+        }
+    }
+
+    struct HangingProvider;
+    #[async_trait]
+    impl LyricsProvider for HangingProvider {
+        fn name(&self) -> &'static str { "hanging" }
+        async fn fetch(&self, _: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
+            std::future::pending().await
+        }
+    }
+
+    struct PanickingProvider;
+    #[async_trait]
+    impl LyricsProvider for PanickingProvider {
+        fn name(&self) -> &'static str { "panicking" }
+        async fn fetch(&self, _: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
+            panic!("provider must not be called when the cache serves")
+        }
+    }
+
+    fn request() -> LyricsTrackRequest {
+        LyricsTrackRequest { title: "the cure".into(), artist: "Olivia Rodrigo".into(), featured_artists: vec![], album: None, duration_ms: Some(214_000), video_id: None, source_url: None }
+    }
+
+    fn hit(source: &str) -> Option<ProviderHit> {
+        let texts = ["all the pretty girls in the foreground of my mind", "i thought i found the cure this time", "my head is full of poison", "it will never be the cure"];
+        Some(ProviderHit {
+            document: LyricDocument {
+                source: source.into(),
+                track_title: "the cure".into(),
+                artist: "Olivia Rodrigo".into(),
+                synced: true,
+                lines: texts.iter().enumerate().map(|(i, t)| LyricLine { id: format!("l{i}"), text: (*t).into(), timestamp_ms: Some(10_000 + i as u64 * 4_000), is_instrumental: false, words: vec![] }).collect(),
+                ..Default::default()
+            },
+            exact: source == "lrclib",
+        })
+    }
+
+    fn resolver(lrclib: impl LyricsProvider + 'static, netease: impl LyricsProvider + 'static) -> (Resolver, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = crate::lyrics::cache::LyricsCache::open(dir.path().to_path_buf());
+        (Resolver::new(Arc::new(lrclib), Arc::new(netease), cache), dir)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn resolve_returns_not_found_when_every_provider_is_empty() {
+        let (r, _dir) = resolver(StaticProvider("lrclib", None), StaticProvider("netease", None));
+        let out = r.resolve(&request()).await;
+        assert_eq!(out.origin, ResolutionOrigin::NotFound);
+        assert!(out.document.is_none());
+        assert!(out.elapsed_ms < 3500);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn resolve_respects_budget_when_provider_hangs() {
+        let (r, _dir) = resolver(StaticProvider("lrclib", hit("lrclib")), HangingProvider);
+        let out = r.resolve(&request()).await;
+        assert_eq!(out.origin, ResolutionOrigin::Lrclib);
+        assert!(out.elapsed_ms < 3000, "elapsed {}", out.elapsed_ms);
+
+        let (r, _dir) = resolver(HangingProvider, HangingProvider);
+        let out = r.resolve(&request()).await;
+        assert_eq!(out.origin, ResolutionOrigin::NotFound);
+        assert!(out.elapsed_ms < 3500, "elapsed {}", out.elapsed_ms);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn resolve_serves_cache_without_calling_providers() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = crate::lyrics::cache::LyricsCache::open(dir.path().to_path_buf());
+        cache.put(&request(), &hit("lrclib").unwrap().document).unwrap();
+        let r = Resolver::new(Arc::new(PanickingProvider), Arc::new(PanickingProvider), cache);
+        let out = r.resolve(&request()).await;
+        assert_eq!(out.origin, ResolutionOrigin::Cache);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_lrclib_results_are_cached() {
+        let (r, dir) = resolver(StaticProvider("lrclib", None), StaticProvider("netease", hit("netease")));
+        assert_eq!(r.resolve(&request()).await.origin, ResolutionOrigin::NetEase);
+        let cache = crate::lyrics::cache::LyricsCache::open(dir.path().to_path_buf());
+        assert_eq!(cache.get(&request()), None);
+
+        let (r, dir) = resolver(StaticProvider("lrclib", hit("lrclib")), StaticProvider("netease", None));
+        assert_eq!(r.resolve(&request()).await.origin, ResolutionOrigin::Lrclib);
+        let cache = crate::lyrics::cache::LyricsCache::open(dir.path().to_path_buf());
+        assert!(cache.get(&request()).is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn budget_is_configurable_for_tests() {
+        let (r, _dir) = resolver(HangingProvider, StaticProvider("netease", hit("netease")));
+        let r = r.with_budget(Duration::from_millis(100));
+        let out = r.resolve(&request()).await;
+        assert_eq!(out.origin, ResolutionOrigin::NetEase);
+        assert!(out.elapsed_ms < 200);
+    }
+
+    #[test]
+    #[ignore = "network: hits the real LRCLIB/NetEase"]
+    fn resolve_real_track_smoke() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let r = Resolver::new(
+            Arc::new(crate::lyrics::provider::LrclibProvider),
+            Arc::new(crate::lyrics::provider::NetEaseProvider),
+            crate::lyrics::cache::LyricsCache::open(dir.path().to_path_buf()),
+        );
+        let out = rt.block_on(r.resolve(&request()));
+        assert!(matches!(out.origin, ResolutionOrigin::Lrclib | ResolutionOrigin::NetEase), "{:?}", out.origin);
+        assert!(out.elapsed_ms < 3000, "elapsed {}", out.elapsed_ms);
+    }
+}

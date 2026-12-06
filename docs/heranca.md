@@ -7,6 +7,20 @@ O Linea foi reescrito a partir do repo privado `lyric-overlay-plus` por transpla
 | Módulo no repo novo | Origem (`ref:caminho`) | Testes que vieram |
 |---|---|---|
 | `src-tauri/Entitlements.plist`, `Info.plist`, `tauri.conf.json` (entitlements) | `48e7fbb4` (só a config) | `scripts/bundle-config.test.ts` (novo) |
+| `crates/linea-core/src/types.rs` | `f31057fe:lyrics/types.rs` (sem as structs de diagnóstico), `timestamp_types.rs`, `document_wire.rs`; `360b4df9:sync_pipeline/calibration/types.rs` (`SyncCalibrationAnchor`); `360b4df9:audio/audio_types.rs` (`SpeechTranscriptionSegment`) | testes de `types.rs`, `timing_quality_tests`, `document_identity_wire_tests`, mais `normalization_strips_youtube_noise` (novo) |
+| `crates/linea-core/src/identity.rs` | `f31057fe:lyrics/identity.rs` (só as funções puras; o que dependia do estado da extensão ficou) | `identity::tests` (3) |
+| `crates/linea-core/src/track_normalization.rs` | `360b4df9:track_normalization.rs` (inteiro) | todos os do arquivo |
+| `crates/linea-core/src/calibration/` (`fit`, `interpolate`, `sections`, `gate`) | `f31057fe:lyrics/mod.rs`, linhas 1788–2565 e 3233–3275 (o ajuste era privado dentro do módulo de letras) | `quality_gate`, `interpolation`, `calibrated_document`, `interpolate_intro_outro`, `global_transform` (menos o teste de âncoras de legenda), `multi_section` |
+| `calibration::calibrate` | decisão de `align_lyrics_to_whisper` (`f31057fe:lyrics/mod.rs` 2579–2662), sem emitir, cachear nem sentinela | `calibrate_tests` (2, novos) |
+| `crates/linea-core/src/diag.rs` | novo: os `log_event` antigos viram `tracing::debug!` | — |
+| `crates/linea-core/src/lyrics/{parse,netease}.rs`, `lyrics/lrclib/` | `f31057fe:lyrics/parse.rs`, `netease.rs`, `lrclib/*` | `parse` (4), `netease` (18), `lrclib/tests.rs` (48) |
+| `crates/linea-core/src/lyrics/provider.rs` | novo: interface `LyricsProvider` sobre `lrclib::fetch_lyrics_with_match` e `netease::fetch_lyrics` | `provider::tests` (2) |
+| `crates/linea-core/src/lyrics/cache.rs` | `f31057fe:lyrics/cache.rs`: chave e schema v4. O sentinela de calibração virou uma trava simples (um documento `Calibrated` não é sobrescrito por um `Provider`) | testes da chave (portados) e 5 novos de leitura, escrita e trava |
+| `crates/linea-core/src/lyrics/guards.rs` | `f31057fe:lyrics/mod.rs` 59–63, 84–136, 852–870, 2887–3074 (validação cruzada, guarda de artista, recall do título, decisão de servir o cache) | `cross_validation_tests`, `wrong_track_guard_tests`, `lrclib_content_recall_bypass` |
+| `crates/linea-core/src/playback/`, `src-tauri/src/app_state.rs`, `src-tauri/src/control/`, `tools/linea-ctl.ts`, `scripts/headless/run-linux.sh`, `src/` | novos (o relógio, a CLI de controle e o teste em background substituem as costuras de dogfood antigas, spec 7.4) | `playback::tests` (15), `state.test.ts` (5), `linea-ctl.test.ts` (9), `control::tests` (5), `tests/e2e/base.e2e.test.ts` (4) |
+| `crates/linea-core/src/lyrics/resolve.rs` | a regra do caminho principal de `resolve_lyrics_for_track` (`f31057fe:lyrics/mod.rs` 265–698), sem TTML, CC, QQ, YTM, emissão nem upgrades em background | `resolver_tests` (5, novos, mais 1 de rede `#[ignore]`) |
+
+Ficaram fora de propósito: QQ (não está na seção 4.3 do spec), TTML/Apple Music (não há player da Apple), `url_policy` (só servia TTML e capas), letra do YTM e CC do YouTube (plano da extensão).
 
 ## Inventário das branches nunca mergeadas (spec 7.1)
 

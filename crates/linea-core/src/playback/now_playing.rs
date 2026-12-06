@@ -1,0 +1,62 @@
+use serde::{Deserialize, Serialize};
+
+use crate::types::LyricsTrackRequest;
+
+/// A track as one now-playing source reports it, with the position read at `position_at_ms`
+/// (wall clock, ms since the Unix epoch).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NowPlaying {
+    pub source: String,
+    pub title: String,
+    pub artist: String,
+    #[serde(default)]
+    pub album: Option<String>,
+    #[serde(default)]
+    pub duration_ms: Option<u64>,
+    pub position_ms: u64,
+    pub position_at_ms: u64,
+    pub playing: bool,
+}
+
+impl NowPlaying {
+    /// Position at `now_ms`: moves with the clock only while playing, never past the duration.
+    pub fn position_now(&self, now_ms: u64) -> u64 {
+        let position = if self.playing {
+            self.position_ms + now_ms.saturating_sub(self.position_at_ms)
+        } else {
+            self.position_ms
+        };
+        self.duration_ms.map_or(position, |duration| position.min(duration))
+    }
+
+    /// Same song, same key, whatever channel noise the title or artist carries.
+    pub fn track_key(&self) -> String {
+        crate::identity::document_identity(&self.title, &self.artist)
+    }
+
+    pub fn to_request(&self) -> LyricsTrackRequest {
+        LyricsTrackRequest {
+            title: self.title.clone(),
+            artist: self.artist.clone(),
+            featured_artists: vec![],
+            album: self.album.clone(),
+            duration_ms: self.duration_ms,
+            video_id: None,
+            source_url: None,
+        }
+    }
+}
+
+/// The one source that owns the clock on this platform (spec 4.2).
+pub trait NowPlayingSource: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn current(&self) -> Option<NowPlaying>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaybackAction {
+    Play,
+    Pause,
+    Seek(u64),
+}

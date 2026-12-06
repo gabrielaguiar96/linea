@@ -1,0 +1,198 @@
+use super::*;
+use crate::lyrics::provider::{LyricsProvider, ProviderError, ProviderHit};
+use crate::lyrics::{LyricsCache, ResolutionOrigin, Resolver};
+use crate::types::{LyricDocument, LyricLine, LyricsTrackRequest};
+use async_trait::async_trait;
+use std::sync::Arc;
+use std::time::Duration;
+
+fn line(i: usize, ts: Option<u64>) -> LyricLine {
+    LyricLine { id: format!("l{i}"), text: format!("line {i}"), timestamp_ms: ts, is_instrumental: false, words: vec![] }
+}
+
+fn synced_doc(times: &[u64]) -> LyricDocument {
+    LyricDocument {
+        synced: true,
+        lines: times.iter().enumerate().map(|(i, t)| line(i, Some(*t))).collect(),
+        ..Default::default()
+    }
+}
+
+fn now_playing(title: &str, position_ms: u64, at_ms: u64, playing: bool) -> NowPlaying {
+    NowPlaying {
+        source: "fake".into(),
+        title: title.into(),
+        artist: "Olivia Rodrigo".into(),
+        album: None,
+        duration_ms: Some(214_000),
+        position_ms,
+        position_at_ms: at_ms,
+        playing,
+    }
+}
+
+#[test]
+fn active_line_before_first_line_is_none() {
+    assert_eq!(active_line_index(&synced_doc(&[10_000, 14_000]), 9_999), None);
+}
+
+#[test]
+fn active_line_between_lines_is_the_last_started() {
+    assert_eq!(active_line_index(&synced_doc(&[10_000, 14_000, 18_000]), 15_000), Some(1));
+}
+
+#[test]
+fn active_line_after_last_line_is_last() {
+    assert_eq!(active_line_index(&synced_doc(&[10_000, 14_000]), 200_000), Some(1));
+}
+
+#[test]
+fn active_line_honours_calibration_offset() {
+    let mut doc = synced_doc(&[10_000, 20_000]);
+    doc.calibration_offset_ms = -500; // lyrics behind the audio: the line starts at 10 500
+    assert_eq!(active_line_index(&doc, 10_499), None);
+    assert_eq!(active_line_index(&doc, 10_500), Some(0));
+}
+
+#[test]
+fn active_line_unsynced_document_is_none() {
+    let mut doc = synced_doc(&[10_000]);
+    doc.synced = false;
+    assert_eq!(active_line_index(&doc, 50_000), None);
+}
+
+#[test]
+fn position_advances_with_the_clock_when_playing() {
+    assert_eq!(now_playing("the cure", 60_000, 1_000, true).position_now(3_500), 62_500);
+}
+
+#[test]
+fn position_does_not_advance_when_paused() {
+    assert_eq!(now_playing("the cure", 60_000, 1_000, false).position_now(9_000), 60_000);
+}
+
+#[test]
+fn position_clamps_to_duration() {
+    assert_eq!(now_playing("the cure", 213_000, 0, true).position_now(10_000), 214_000);
+}
+
+#[test]
+fn track_key_ignores_youtube_noise() {
+    let clean = now_playing("the cure", 0, 0, true);
+    let mut noisy = clean.clone();
+    noisy.title = "Olivia Rodrigo - the cure (Official Video)".into();
+    noisy.artist = "OliviaRodrigoVEVO".into();
+    assert_eq!(clean.track_key(), noisy.track_key());
+}
+
+#[test]
+fn fake_source_seek_and_pause() {
+    let fake = FakeSource::default();
+    assert!(fake.current().is_none());
+    fake.set(Some(now_playing("the cure", 60_000, 1_000, true)));
+    fake.act(PlaybackAction::Pause, 3_000);
+    let paused = fake.current().unwrap();
+    assert!(!paused.playing);
+    assert_eq!(paused.position_now(10_000), 62_000);
+    fake.act(PlaybackAction::Seek(5_000), 10_000);
+    assert_eq!(fake.current().unwrap().position_now(20_000), 5_000);
+    fake.act(PlaybackAction::Play, 20_000);
+    assert_eq!(fake.current().unwrap().position_now(21_000), 6_000);
+}
+
+/// Answers per title, after an optional delay, so tests can stage slow and fast tracks.
+struct ScriptedProvider {
+    delays_ms: Vec<(&'static str, u64)>,
+}
+
+#[async_trait]
+impl LyricsProvider for ScriptedProvider {
+    fn name(&self) -> &'static str {
+        "lrclib"
+    }
+    async fn fetch(&self, track: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
+        let Some((_, delay)) = self.delays_ms.iter().find(|(t, _)| *t == track.title) else {
+            return Ok(None);
+        };
+        tokio::time::sleep(Duration::from_millis(*delay)).await;
+        let mut doc = synced_doc(&[10_000, 14_000, 18_000]);
+        doc.source = "lrclib".into();
+        doc.track_title = track.title.clone();
+        doc.artist = track.artist.clone();
+        Ok(Some(ProviderHit { document: doc, exact: true }))
+    }
+}
+
+struct Empty;
+#[async_trait]
+impl LyricsProvider for Empty {
+    fn name(&self) -> &'static str {
+        "netease"
+    }
+    async fn fetch(&self, _: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
+        Ok(None)
+    }
+}
+
+fn hub(delays_ms: Vec<(&'static str, u64)>) -> (PlaybackHub, Arc<FakeSource>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let resolver = Resolver::new(Arc::new(ScriptedProvider { delays_ms }), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
+    let fake = Arc::new(FakeSource::default());
+    (PlaybackHub::new(fake.clone(), Arc::new(resolver)), fake, dir)
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_source_means_idle() {
+    let (hub, _fake, _dir) = hub(vec![]);
+    let state = hub.tick(0).await;
+    assert_eq!(state.lyrics.status, LyricsStatus::Idle);
+    assert!(state.now_playing.is_none());
+    assert_eq!(state.active_line, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn track_change_sets_loading_then_found() {
+    let (hub, fake, _dir) = hub(vec![("the cure", 200)]);
+    fake.set(Some(now_playing("the cure", 15_000, 0, false)));
+    assert_eq!(hub.tick(0).await.lyrics.status, LyricsStatus::Loading);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let state = hub.tick(0).await;
+    assert_eq!(state.lyrics.status, LyricsStatus::Found);
+    assert_eq!(state.lyrics.origin, Some(ResolutionOrigin::Lrclib));
+    assert_eq!(state.position_ms, Some(15_000));
+    assert_eq!(state.active_line, Some(1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn unknown_track_ends_not_found() {
+    let (hub, fake, _dir) = hub(vec![]);
+    fake.set(Some(now_playing("zzqx linea sem letra", 0, 0, true)));
+    hub.tick(0).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let state = hub.tick(0).await;
+    assert_eq!(state.lyrics.status, LyricsStatus::NotFound);
+    assert!(state.lyrics.document.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn stale_resolution_is_dropped_after_track_change() {
+    let (hub, fake, _dir) = hub(vec![("slow song", 1_000), ("fast song", 10)]);
+    fake.set(Some(now_playing("slow song", 0, 0, true)));
+    hub.tick(0).await;
+    fake.set(Some(now_playing("fast song", 0, 0, true)));
+    hub.tick(0).await;
+    tokio::time::sleep(Duration::from_millis(2_000)).await;
+    let state = hub.tick(0).await;
+    let doc = state.lyrics.document.expect("fast song resolved");
+    assert_eq!(doc.track_title, "fast song");
+    assert_eq!(state.now_playing.unwrap().title, "fast song");
+}
+
+#[test]
+fn app_state_serializes_in_camel_case() {
+    let state = AppState { now_playing: None, position_ms: Some(1), lyrics: LyricsState::idle(), active_line: Some(0) };
+    let wire = serde_json::to_value(&state).unwrap();
+    assert_eq!(wire["positionMs"], 1);
+    assert_eq!(wire["activeLine"], 0);
+    assert_eq!(wire["lyrics"]["status"], "idle");
+}

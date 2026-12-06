@@ -1,0 +1,51 @@
+#!/usr/bin/env sh
+# Run a command against the Linea dev build, invisible and silent:
+# - its own virtual display (Xvfb), so nothing appears on any screen;
+# - its own D-Bus session, so desktop media widgets never see it;
+# - no route to a sound server;
+# - software rendering (Xvfb has no DRI3; GPU compositing renders black).
+# The app is target/debug/linea built with the UI embedded and the control endpoint:
+#   cargo build -p linea --features control,tauri/custom-protocol
+#
+#   sh scripts/headless/run-linux.sh "bun test tests/e2e"
+#
+# Env: LINEA_SHOT=<file.png> captures the virtual screen before exiting;
+#      DISPLAY_NUM (default 95), LINEA_CONTROL_PORT (default 47900).
+set -eu
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+APP="$ROOT/target/debug/linea"
+[ -x "$APP" ] || { echo "missing $APP (cargo build -p linea --features control,tauri/custom-protocol)" >&2; exit 2; }
+DISPLAY_NUM="${DISPLAY_NUM:-95}"
+export LINEA_CONTROL_PORT="${LINEA_CONTROL_PORT:-47900}"
+LINEA_CACHE_DIR="$(mktemp -d)"
+export LINEA_CACHE_DIR
+
+Xvfb ":$DISPLAY_NUM" -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 &
+XVFB=$!
+trap 'kill $XVFB 2>/dev/null || true' EXIT
+sleep 1
+
+export DISPLAY=":$DISPLAY_NUM" PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
+export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
+export APP CMD="$1" LINEA_SHOT="${LINEA_SHOT:-}"
+
+dbus-run-session -- sh -c '
+  "$APP" > "$LINEA_CACHE_DIR/app.log" 2>&1 &
+  PID=$!
+  tries=0
+  until curl -sf "http://127.0.0.1:$LINEA_CONTROL_PORT/__linea_control/state" >/dev/null; do
+    tries=$((tries + 1))
+    if ! kill -0 $PID 2>/dev/null || [ $tries -gt 60 ]; then
+      echo "app did not start; log:" >&2; tail -30 "$LINEA_CACHE_DIR/app.log" >&2; exit 3
+    fi
+    sleep 0.5
+  done
+  set +e
+  sh -c "$CMD"
+  STATUS=$?
+  if [ -n "$LINEA_SHOT" ]; then
+    ffmpeg -y -loglevel error -f x11grab -video_size 1280x800 -i "$DISPLAY" -frames:v 1 "$LINEA_SHOT"
+  fi
+  kill $PID 2>/dev/null
+  exit $STATUS
+'
