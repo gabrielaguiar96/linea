@@ -1,0 +1,55 @@
+// End-to-end over the control CLI, against a running dev build (`--features control`).
+// Runs only with LINEA_E2E=1, normally through scripts/headless/run-linux.sh (Xvfb, no audio).
+import { describe, expect, test } from "bun:test";
+import { run } from "../../tools/linea-ctl";
+
+const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
+const ctl = (...argv: string[]) => run(argv, { port });
+
+type State = { activeLine: number | null; lyrics: { status: string } };
+const state = async () => (await ctl("state")).output as State;
+
+async function domContains(needles: string[], timeoutMs = 2_000): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  let html = "";
+  while (Date.now() < deadline) {
+    html = ((await ctl("dom")).output as { html?: string })?.html ?? "";
+    if (needles.every((n) => html.includes(n))) return html;
+    await Bun.sleep(150);
+  }
+  return html;
+}
+
+describe.if(process.env.LINEA_E2E === "1")("base, in the background", () => {
+  test("a known track shows lyrics in under 3 s with an active line", async () => {
+    await ctl("fake", "--title", "the cure", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "60000");
+    const started = Date.now();
+    const waited = await ctl("wait", "--state", "found", "--timeout", "3000");
+    expect(waited.code).toBe(0);
+    expect(Date.now() - started).toBeLessThanOrEqual(3_000);
+    expect((await state()).activeLine).not.toBeNull();
+    const html = await domContains(['data-lyrics-state="found"', 'data-active="true"']);
+    expect(html).toContain('data-lyrics-state="found"');
+    expect(html).toContain('data-active="true"');
+  }, 20_000);
+
+  test("pause freezes the active line", async () => {
+    await ctl("action", "pause");
+    const before = (await state()).activeLine;
+    await Bun.sleep(2_000);
+    expect((await state()).activeLine).toBe(before);
+  }, 10_000);
+
+  test("seek to 0 is before the first verse", async () => {
+    await ctl("action", "seek", "0");
+    expect((await state()).activeLine).toBeNull();
+  }, 10_000);
+
+  test("an unknown track ends in not-found", async () => {
+    await ctl("fake", "--title", "zzqx linea sem letra", "--artist", "Ninguém", "--duration", "180000", "--position", "0");
+    const waited = await ctl("wait", "--state", "not-found", "--timeout", "3500");
+    expect(waited.code).toBe(0);
+    const html = await domContains(['data-lyrics-state="not-found"']);
+    expect(html).toContain('data-lyrics-state="not-found"');
+  }, 20_000);
+});

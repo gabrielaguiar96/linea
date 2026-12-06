@@ -1,0 +1,156 @@
+//! Local HTTP endpoint driven by `tools/linea-ctl.ts`. Every route lives under
+//! `/__linea_control/`, a marker the release guard greps for in release binaries.
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Mutex, OnceLock};
+use std::time::Duration;
+
+use linea_core::playback::{NowPlaying, PlaybackAction};
+use tauri::{AppHandle, Manager};
+
+use crate::app_state::{now_ms, AppContext};
+
+pub const PREFIX: &str = "/__linea_control/";
+pub const DEFAULT_PORT: u16 = 47900;
+const DOM_TIMEOUT: Duration = Duration::from_secs(2);
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FakeTrack {
+    pub title: String,
+    pub artist: String,
+    #[serde(default)]
+    pub album: Option<String>,
+    pub duration_ms: u64,
+    pub position_ms: u64,
+    pub playing: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ControlRequest {
+    State,
+    Dom,
+    SetFake(Option<FakeTrack>),
+    Action(PlaybackAction),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RouteError {
+    NotFound,
+    BadRequest(String),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ActionBody {
+    action: String,
+    position_ms: Option<u64>,
+}
+
+/// Pure routing: method + path + body to a request, so it is testable without a server.
+pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, RouteError> {
+    let bad = |e: serde_json::Error| RouteError::BadRequest(e.to_string());
+    match (method, path.strip_prefix(PREFIX)) {
+        ("GET", Some("state")) => Ok(ControlRequest::State),
+        ("GET", Some("dom")) => Ok(ControlRequest::Dom),
+        ("POST", Some("fake-source")) => serde_json::from_str::<Option<FakeTrack>>(body).map(ControlRequest::SetFake).map_err(bad),
+        ("POST", Some("action")) => {
+            let body: ActionBody = serde_json::from_str(body).map_err(bad)?;
+            let action = match (body.action.as_str(), body.position_ms) {
+                ("play", _) => PlaybackAction::Play,
+                ("pause", _) => PlaybackAction::Pause,
+                ("seek", Some(position)) => PlaybackAction::Seek(position),
+                ("seek", None) => return Err(RouteError::BadRequest("seek needs positionMs".into())),
+                (other, _) => return Err(RouteError::BadRequest(format!("unknown action {other}"))),
+            };
+            Ok(ControlRequest::Action(action))
+        }
+        _ => Err(RouteError::NotFound),
+    }
+}
+
+/// Start the endpoint on `127.0.0.1:$LINEA_CONTROL_PORT` (default 47900) in its own thread.
+pub fn start(app: AppHandle) {
+    let port = std::env::var("LINEA_CONTROL_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT);
+    std::thread::spawn(move || {
+        let server = match tiny_http::Server::http(("127.0.0.1", port)) {
+            Ok(server) => server,
+            Err(error) => {
+                eprintln!("linea control: cannot listen on {port}: {error}");
+                return;
+            }
+        };
+        for mut request in server.incoming_requests() {
+            let mut body = String::new();
+            let _ = request.as_reader().read_to_string(&mut body);
+            let (status, payload) = handle(&app, route(request.method().as_str(), request.url(), &body));
+            let mut response = tiny_http::Response::from_string(payload).with_status_code(status);
+            if let Ok(header) = tiny_http::Header::from_bytes("Content-Type", "application/json") {
+                response.add_header(header);
+            }
+            let _ = request.respond(response);
+        }
+    });
+}
+
+fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16, String) {
+    let context = app.state::<AppContext>();
+    let now = now_ms();
+    match request {
+        Ok(ControlRequest::State) => (200, serde_json::to_string(&context.hub.state(now)).unwrap_or_default()),
+        Ok(ControlRequest::SetFake(track)) => {
+            context.fake.set(track.map(|t| NowPlaying {
+                source: "fake".into(),
+                title: t.title,
+                artist: t.artist,
+                album: t.album,
+                duration_ms: Some(t.duration_ms),
+                position_ms: t.position_ms,
+                position_at_ms: now,
+                playing: t.playing,
+            }));
+            (204, String::new())
+        }
+        Ok(ControlRequest::Action(action)) => {
+            context.fake.act(action, now);
+            (204, String::new())
+        }
+        Ok(ControlRequest::Dom) => match request_dom(app) {
+            Some(html) => (200, serde_json::json!({ "html": html }).to_string()),
+            None => (504, r#"{"error":"webview did not answer"}"#.into()),
+        },
+        Err(RouteError::NotFound) => (404, r#"{"error":"not found"}"#.into()),
+        Err(RouteError::BadRequest(message)) => (400, serde_json::json!({ "error": message }).to_string()),
+    }
+}
+
+fn pending() -> &'static Mutex<HashMap<u64, mpsc::Sender<String>>> {
+    static PENDING: OnceLock<Mutex<HashMap<u64, mpsc::Sender<String>>>> = OnceLock::new();
+    PENDING.get_or_init(Default::default)
+}
+
+/// Ask the main webview for the app's element tree; it answers through `control_dom_reply`.
+fn request_dom(app: &AppHandle) -> Option<String> {
+    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let (tx, rx) = mpsc::channel();
+    pending().lock().ok()?.insert(id, tx);
+    let script = format!(
+        "(() => {{ const el = document.getElementById('linea'); \
+         window.__TAURI_INTERNALS__.invoke('control_dom_reply', {{ id: {id}, html: el ? el.outerHTML : '' }}); }})()"
+    );
+    let answer = app
+        .get_webview_window("main")
+        .and_then(|window| window.eval(&script).ok())
+        .and_then(|_| rx.recv_timeout(DOM_TIMEOUT).ok());
+    pending().lock().ok()?.remove(&id);
+    answer
+}
+
+#[tauri::command]
+pub fn control_dom_reply(id: u64, html: String) {
+    if let Some(tx) = pending().lock().ok().and_then(|mut map| map.remove(&id)) {
+        let _ = tx.send(html);
+    }
+}
