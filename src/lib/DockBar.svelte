@@ -370,6 +370,7 @@
           disabled={skipDisabled}
           tabindex={skipsOn && !skipDisabled ? 0 : -1}
           aria-label={t("previous")}
+          data-action="previous"
           style:width="{DOCK_TRANSPORT.skip}px"
           style:height="{DOCK_TRANSPORT.skip}px"
           style:color={DOCK_TRANSPORT_COLORS.skip}
@@ -383,6 +384,7 @@
         type="button"
         onclick={onPlayPause}
         aria-label={isPlaying ? t("pause") : t("play")}
+          data-action="playPause"
         style:width="{DOCK_TRANSPORT.play}px"
         style:height="{DOCK_TRANSPORT.play}px"
         style:background={DOCK_TRANSPORT_COLORS.playFill}
@@ -403,6 +405,7 @@
           disabled={skipDisabled}
           tabindex={skipsOn && !skipDisabled ? 0 : -1}
           aria-label={t("next")}
+          data-action="next"
           style:width="{DOCK_TRANSPORT.skip}px"
           style:height="{DOCK_TRANSPORT.skip}px"
           style:color={DOCK_TRANSPORT_COLORS.skip}

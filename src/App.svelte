@@ -37,19 +37,25 @@
   let hovering = $state(false);
   /** After a seek, show the target until the player reports it (or a few reports pass). */
   let seekHold = $state<Hold<number> | null>(null);
+  /** After play/pause, show the asked state until the player reports it: the state arrives at 4 Hz,
+   *  and a second click before it would otherwise send the same action again. */
+  let playHold = $state<Hold<boolean> | null>(null);
   let seekShownAt = $state<{ positionMs: number; atMs: number } | null>(null);
 
   const hasTrack = $derived(fixture !== null || view.title !== null);
   const lyrics = $derived(fixture ? { phase: fixture.lyricsPhase ?? "found", cause: fixture.noLyricsCause ?? "track" } : lyricsPhaseFor(view.status));
+  // Strings, so they only notify when they change: `lyrics` is a new object at every state tick
+  // (4 Hz), and an effect keyed on it would restart before its debounce ever fired.
+  const lyricsPhase = $derived(lyrics.phase);
   const surface = $derived(
     fixture?.surface === "dock"
       ? "bar"
       : fixture?.surface === "twoColumn"
         ? "wide"
-        : surfaceFor({ width: size.width, height: size.height, hasTrack, phase: lyrics.phase, dockLocked: settings.dockLocked }),
+        : surfaceFor({ width: size.width, height: size.height, hasTrack, phase: lyricsPhase, dockLocked: settings.dockLocked }),
   );
 
-  const playing = $derived(fixture ? false : (view.clock?.playing ?? false));
+  const playing = $derived(fixture ? false : (playHold?.target ?? view.clock?.playing ?? false));
   const positionMs = $derived.by(() => {
     if (fixture) return fixture.positionMs;
     if (seekShownAt) return seekShownAt.positionMs + (playing ? now - seekShownAt.atMs : 0);
@@ -75,6 +81,7 @@
   function act(action: SurfaceAction) {
     if (fixture) return;
     const request = toControl(action, playing);
+    if (request.action === "play" || request.action === "pause") playHold = armHold(request.action === "play");
     if (request.action === "seek" && request.positionMs !== undefined) {
       seekHold = armHold(request.positionMs);
       seekShownAt = { positionMs: request.positionMs, atMs: Date.now() };
@@ -89,6 +96,9 @@
   async function resize(next: Size) {
     await getCurrentWindow().setSize(new LogicalSize(next.width, next.height));
   }
+
+  /** The smallest window (the bar and the mini-player must fit). */
+  const MIN_SIZE: Size = { width: 320, height: 54 };
 
   function saveSettings(next: Settings) {
     settings = next;
@@ -111,17 +121,23 @@
   let sizeBeforeCompact: Size | null = null;
   $effect(() => {
     if (fixture) return;
-    const compact = wantsCompact(lyrics.phase, false, surface === "bar");
+    const compact = wantsCompact(lyricsPhase, false, surface === "bar");
     const timer = setTimeout(() => {
       const appWindow = getCurrentWindow();
       if (compact && compactApplied === null) {
         sizeBeforeCompact = { ...size };
         compactApplied = { ...COMPACT_SIZE };
-        void resize(COMPACT_SIZE).then(() => appWindow.setResizable(false));
+        // Fixed by equal min and max sizes, not setResizable(false): on GTK that pins the window to
+        // whatever size it has at that instant, swallowing the resize still in flight (measured).
+        const fixed = new LogicalSize(COMPACT_SIZE.width, COMPACT_SIZE.height);
+        void resize(COMPACT_SIZE).then(() => appWindow.setMinSize(fixed)).then(() => appWindow.setMaxSize(fixed));
       } else if (!compact && compactApplied !== null) {
         const restore = restoreStillValid(size, compactApplied) ? sizeBeforeCompact : null;
         compactApplied = null;
-        void appWindow.setResizable(true).then(() => (restore ? resize(restore) : undefined));
+        void appWindow
+          .setMaxSize(null)
+          .then(() => appWindow.setMinSize(new LogicalSize(MIN_SIZE.width, MIN_SIZE.height)))
+          .then(() => (restore ? resize(restore) : undefined));
       }
     }, COMPACT_DEBOUNCE_MS);
     return () => clearTimeout(timer);
@@ -145,6 +161,7 @@
 
   function onState(next: WireState) {
     view = applyState(view, next);
+    if (playHold !== null) playHold = consumeHold(playHold, view.clock?.playing ?? false).hold;
     if (seekHold !== null) {
       const polled = view.clock ? interpolatedPositionMs(clockInput(view.clock), Date.now()) : 0;
       const target = seekShownAt ? seekShownAt.positionMs + (playing ? Date.now() - seekShownAt.atMs : 0) : seekHold.target;

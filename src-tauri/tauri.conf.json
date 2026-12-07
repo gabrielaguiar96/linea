@@ -16,7 +16,7 @@
         "title": "Linea",
         "width": 600,
         "height": 600,
-        "minWidth": 380,
+        "minWidth": 320,
         "minHeight": 54,
         "transparent": true,
         "decorations": false,
