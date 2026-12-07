@@ -173,17 +173,29 @@ struct Job {
     partials: Vec<PathBuf>,
 }
 
-impl Drop for Job {
-    fn drop(&mut self) {
+impl Job {
+    /// The process and `partials` taken out of the job, as a closure that stops one and deletes the others.
+    fn stopper(&mut self) -> impl FnOnce() + Send + 'static {
         let (process, partials) = (self.process.take(), std::mem::take(&mut self.partials));
-        let stop = move || {
+        move || {
             drop(process);
             for file in partials {
                 let _ = std::fs::remove_file(file);
             }
-        };
+        }
+    }
+
+    /// Stop the process and delete the partial files, and only then return: a retry that writes the
+    /// same files must not race with this cleanup.
+    async fn stop(mut self) {
+        let _ = tokio::task::spawn_blocking(self.stopper()).await;
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
         // If no thread can start, the closure, and the process with it, is dropped right here.
-        let _ = std::thread::Builder::new().name("linea-ytdlp-stop".into()).spawn(stop);
+        let _ = std::thread::Builder::new().name("linea-ytdlp-stop".into()).spawn(self.stopper());
     }
 }
 
@@ -247,6 +259,7 @@ impl YtDlp {
             }
         };
         let status = tokio::time::timeout(limit, exited).await.map_err(|_| FetchError::Timeout(limit.as_secs()))??;
+        job.stop().await;
         let pipes = async { (stdout.await, stderr.await) };
         let output_error = |why: &str| FetchError::Failed(format!("cannot read yt-dlp's output: {why}"));
         let (stdout, stderr) = tokio::time::timeout(PIPE_SETTLE, pipes).await.map_err(|_| output_error("its pipes stayed open"))?;

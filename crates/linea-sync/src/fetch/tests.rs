@@ -160,15 +160,18 @@ mod fake {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         // Another test thread may fork while the script is still open for writing, and the kernel
         // refuses to run it ("Text file busy") until that child has exec'd: wait for the first run.
+        let mut ran = false;
         for _ in 0..500 {
             match std::process::Command::new(&path).arg("--fake-probe").status() {
                 Err(error) if error.raw_os_error() == Some(26) => std::thread::sleep(Duration::from_millis(5)),
                 result => {
                     result.unwrap();
+                    ran = true;
                     break;
                 }
             }
         }
+        assert!(ran, "the fake yt-dlp script was still \"Text file busy\" after 2.5 s: {}", path.display());
         YtDlp::with_binary(path)
     }
 
