@@ -90,6 +90,11 @@ pub(crate) fn download_args(video_id: &str, dir: &Path) -> Vec<String> {
     args
 }
 
+/// What yt-dlp leaves next to `file` while it downloads.
+fn partial_files(file: &Path) -> Vec<PathBuf> {
+    [".part", ".ytdl"].into_iter().map(|suffix| PathBuf::from(format!("{}{suffix}", file.display()))).collect()
+}
+
 /// An id goes into a file name and a URL: only what YouTube ids are made of.
 pub(crate) fn check_video_id(id: &str) -> Result<(), FetchError> {
     let valid = !id.is_empty() && id.len() <= 32 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
@@ -146,6 +151,11 @@ impl Output {
         !self.success || self.stderr.lines().any(|line| line.starts_with("ERROR:"))
     }
 
+    /// yt-dlp's extractor is out of date: an `ERROR: [youtube]` line (not text that merely mentions it).
+    fn extraction_failed(&self) -> bool {
+        self.stderr.lines().any(|line| line.starts_with(EXTRACTION_ERROR))
+    }
+
     fn error_text(&self) -> String {
         let lines: Vec<&str> = self.stderr.lines().filter(|l| !l.trim().is_empty()).collect();
         if lines.is_empty() {
@@ -155,33 +165,39 @@ impl Output {
     }
 }
 
-/// A running yt-dlp. Dropping it (the call was cancelled) stops the process, off the async thread:
-/// a `Guarded` waits for its child to end when dropped.
-struct Job(Option<Guarded>);
+/// A running yt-dlp. Dropping it (the call ended, was cancelled or timed out) stops the process, off
+/// the async thread (a `Guarded` waits for its child to end when dropped), and only then deletes
+/// `partials`: the files the process may still be writing while it dies.
+struct Job {
+    process: Option<Guarded>,
+    partials: Vec<PathBuf>,
+}
 
 impl Drop for Job {
     fn drop(&mut self) {
-        if let Some(process) = self.0.take() {
-            // If no thread can start, the closure, and the process with it, is dropped right here.
-            let _ = std::thread::Builder::new().name("linea-ytdlp-stop".into()).spawn(move || drop(process));
-        }
+        let (process, partials) = (self.process.take(), std::mem::take(&mut self.partials));
+        let stop = move || {
+            drop(process);
+            for file in partials {
+                let _ = std::fs::remove_file(file);
+            }
+        };
+        // If no thread can start, the closure, and the process with it, is dropped right here.
+        let _ = std::thread::Builder::new().name("linea-ytdlp-stop".into()).spawn(stop);
     }
 }
 
-/// `pipe` read to its end on a thread of its own; the bytes arrive when the process closes it.
-fn read_to_end(pipe: Option<impl Read + Send + 'static>) -> tokio::sync::oneshot::Receiver<String> {
+/// `pipe` read to its end on a thread of its own; the text arrives when the process closes it.
+fn read_to_end(pipe: Option<impl Read + Send + 'static>) -> Result<tokio::sync::oneshot::Receiver<String>, FetchError> {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let spawned = std::thread::Builder::new().name("linea-ytdlp-pipe".into()).spawn(move || {
+    std::thread::Builder::new().name("linea-ytdlp-pipe".into()).spawn(move || {
         let mut bytes = Vec::new();
         if let Some(mut pipe) = pipe {
             let _ = pipe.read_to_end(&mut bytes);
         }
         let _ = tx.send(String::from_utf8_lossy(&bytes).into_owned());
-    });
-    if let Err(error) = spawned {
-        tracing::warn!(%error, "cannot read yt-dlp's output");
-    }
-    rx
+    })?;
+    Ok(rx)
 }
 
 /// yt-dlp from the official release.
@@ -211,16 +227,18 @@ impl YtDlp {
     }
 
     /// One run of yt-dlp with `args`, killed after `limit`, or when the call is dropped.
-    async fn run(&self, args: &[String], limit: Duration) -> Result<Output, FetchError> {
+    async fn run(&self, args: &[String], limit: Duration, partials: &[PathBuf]) -> Result<Output, FetchError> {
         let mut command = Command::new(&self.bin);
         command.args(args);
         let mut process = spawn_guarded(&mut command, Stdio::piped(), Stdio::piped())?;
-        let stdout = read_to_end(process.take_stdout());
-        let stderr = read_to_end(process.take_stderr());
-        let mut job = Job(Some(process));
+        let (out_pipe, err_pipe) = (process.take_stdout(), process.take_stderr());
+        // The job exists before the readers: if one cannot start, the process is stopped with it.
+        let mut job = Job { process: Some(process), partials: partials.to_vec() };
+        let stdout = read_to_end(out_pipe)?;
+        let stderr = read_to_end(err_pipe)?;
         let exited = async {
             loop {
-                match job.0.as_mut().map(Guarded::try_wait) {
+                match job.process.as_mut().map(Guarded::try_wait) {
                     Some(Ok(None)) => tokio::time::sleep(Duration::from_millis(25)).await,
                     Some(Err(error)) => return Err(FetchError::Io(error)),
                     Some(Ok(Some(status))) => return Ok(status),
@@ -229,23 +247,26 @@ impl YtDlp {
             }
         };
         let status = tokio::time::timeout(limit, exited).await.map_err(|_| FetchError::Timeout(limit.as_secs()))??;
-        let pipes = async { (stdout.await.unwrap_or_default(), stderr.await.unwrap_or_default()) };
-        let (stdout, stderr) = tokio::time::timeout(PIPE_SETTLE, pipes).await.unwrap_or_default();
+        let pipes = async { (stdout.await, stderr.await) };
+        let output_error = |why: &str| FetchError::Failed(format!("cannot read yt-dlp's output: {why}"));
+        let (stdout, stderr) = tokio::time::timeout(PIPE_SETTLE, pipes).await.map_err(|_| output_error("its pipes stayed open"))?;
+        let stdout = stdout.map_err(|_| output_error("the reader stopped"))?;
+        let stderr = stderr.map_err(|_| output_error("the reader stopped"))?;
         Ok(Output { success: status.success(), stdout, stderr })
     }
 
     /// `run`, and on an extraction error (YouTube changed) one `-U` per 24 h, then one more try.
-    async fn run_updating(&self, args: &[String], limit: Duration) -> Result<Output, FetchError> {
-        let output = self.run(args, limit).await?;
-        if !output.stderr.contains(EXTRACTION_ERROR) || !self.take_update_slot().await {
+    async fn run_updating(&self, args: &[String], limit: Duration, partials: &[PathBuf]) -> Result<Output, FetchError> {
+        let output = self.run(args, limit, partials).await?;
+        if !output.extraction_failed() || !self.take_update_slot().await {
             return Ok(output);
         }
-        match self.run(&["-U".to_string()], UPDATE_TIMEOUT).await {
+        match self.run(&["-U".to_string()], UPDATE_TIMEOUT, &[]).await {
             Ok(update) if update.failed() => tracing::warn!(error = %update.error_text(), "yt-dlp -U failed"),
             Ok(_) => tracing::info!("yt-dlp updated itself"),
             Err(error) => tracing::warn!(%error, "yt-dlp -U did not finish"),
         }
-        self.run(args, limit).await
+        self.run(args, limit, partials).await
     }
 
     /// Whether this call may run `-U`: the last one was 24 h ago or more. The time is written first,
@@ -269,7 +290,7 @@ impl YtDlp {
 #[async_trait::async_trait]
 impl AudioFetcher for YtDlp {
     async fn find(&self, kind: SourceKind, title: &str, artist: &str, duration_ms: u64) -> Result<Option<String>, FetchError> {
-        let output = self.run_updating(&search_args(artist, title), SEARCH_TIMEOUT).await?;
+        let output = self.run_updating(&search_args(artist, title), SEARCH_TIMEOUT, &[]).await?;
         if output.failed() {
             return Err(FetchError::Failed(output.error_text()));
         }
@@ -279,7 +300,7 @@ impl AudioFetcher for YtDlp {
     async fn download(&self, video_id: &str, dir: &Path) -> Result<PathBuf, FetchError> {
         check_video_id(video_id)?;
         let file = audio_path(dir, video_id);
-        let result = self.run_updating(&download_args(video_id, dir), DOWNLOAD_TIMEOUT).await;
+        let result = self.run_updating(&download_args(video_id, dir), DOWNLOAD_TIMEOUT, &partial_files(&file)).await;
         let failure = match result {
             Ok(output) if output.failed() => Some(FetchError::Failed(output.error_text())),
             Ok(_) if !file.is_file() => Some(FetchError::Failed(format!("yt-dlp wrote no {}", file.display()))),

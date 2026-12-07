@@ -25,7 +25,7 @@ pub enum SourceKind {
     App,
 }
 
-const BROWSERS: [&str; 14] = [
+const BROWSERS: [&str; 16] = [
     "chrome",
     "chromium",
     "msedge",
@@ -40,6 +40,8 @@ const BROWSERS: [&str; 14] = [
     "com.apple.safari",
     "com.brave.browser",
     "company.thebrowser.browser",
+    "com.operasoftware.opera",
+    "com.vivaldi.vivaldi",
 ];
 
 /// The kind of a source id (`mediaremote:com.google.Chrome`, `gsmtc:msedge.exe`, `mpris:firefox`):
