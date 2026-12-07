@@ -52,4 +52,11 @@ describe.if(process.env.LINEA_E2E === "1")("base, in the background", () => {
     const html = await domContains(['data-lyrics-state="not-found"']);
     expect(html).toContain('data-lyrics-state="not-found"');
   }, 20_000);
+
+  test("an action with nothing playing is refused", async () => {
+    expect((await ctl("fake", "--clear")).code).toBe(0);
+    const refused = await ctl("action", "pause");
+    expect(refused.code).toBe(1);
+    expect(refused.output).toEqual({ error: "nothing playing" });
+  }, 10_000);
 });

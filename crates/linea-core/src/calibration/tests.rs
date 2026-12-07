@@ -1721,12 +1721,6 @@ mod multi_section_tests {
     }
 }
 
-/// Regression: the content-recall gate falsely discarded the CORRECT synced
-/// LRCLIB lyrics for "honeybee" by Olivia Rodrigo (a real, exactly-matched doc)
-/// because the word "honeybee" is never sung in the song — so the user saw
-/// ASR-transcribed wrong words instead. An EXACT LRCLIB match is authoritative
-/// and must bypass the recall gate; a fuzzy/search match must still clear it.
-
 #[cfg(test)]
 mod calibrate_tests {
     use super::*;

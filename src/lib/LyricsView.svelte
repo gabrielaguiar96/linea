@@ -23,6 +23,8 @@
     <p class="hint">…</p>
   {:else if view.status === "not-found"}
     <p class="hint">No lyrics found.</p>
+  {:else if view.status === "retrying"}
+    <p class="hint">Lyrics sources unreachable. Trying again…</p>
   {/if}
 </section>
 
