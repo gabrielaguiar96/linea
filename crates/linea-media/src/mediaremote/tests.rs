@@ -99,3 +99,13 @@ fn actions_map_to_adapter_commands() {
     assert_eq!(adapter_args(PlaybackAction::Previous), vec!["send", "5"]);
     assert_eq!(adapter_args(PlaybackAction::Seek(60_000)), vec!["seek", "60000000"], "microseconds");
 }
+
+#[test]
+fn a_new_recheck_supersedes_the_previous_one() {
+    let gate = RecheckGate::default();
+    let first = gate.begin();
+    assert!(gate.is_current(first));
+    let second = gate.begin();
+    assert!(!gate.is_current(first), "the older recheck stops");
+    assert!(gate.is_current(second));
+}

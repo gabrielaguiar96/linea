@@ -6,15 +6,40 @@ use linea_core::playback::NowPlaying;
 
 use crate::choose::choose;
 
-/// How long a track survives the player reporting no metadata: a track change often blanks
-/// the title for a few hundred ms, and that must not reset the lyrics.
+/// How long a track survives its player going blank: a track change often blanks the title for
+/// a few hundred ms, and that must not reset the lyrics.
 pub const EMPTY_GRACE_MS: u64 = 1_000;
 
 #[derive(Default)]
 struct State {
     current: Option<NowPlaying>,
-    empty_since: Option<u64>,
+    /// When the current track's player went blank; the track is held for `EMPTY_GRACE_MS`.
+    blank_since: Option<u64>,
+    /// What replaces the held track once the grace runs out (a paused player, or nothing).
+    after_grace: Option<NowPlaying>,
     failing: bool,
+}
+
+impl State {
+    fn hold(&mut self, replacement: Option<NowPlaying>, now_ms: u64) {
+        let since = *self.blank_since.get_or_insert(now_ms);
+        self.after_grace = replacement;
+        if now_ms.saturating_sub(since) > EMPTY_GRACE_MS {
+            self.settle(self.after_grace.clone());
+        }
+    }
+
+    fn settle(&mut self, current: Option<NowPlaying>) {
+        self.current = current;
+        self.blank_since = None;
+        self.after_grace = None;
+    }
+}
+
+/// The owner went blank while playing, and the only other candidate is a paused player: hold the
+/// owner for the grace instead of jumping to that player for a few hundred ms.
+fn owner_blanked(current: Option<&NowPlaying>, chosen: &NowPlaying) -> bool {
+    current.is_some_and(|owner| owner.playing && owner.source != chosen.source && !chosen.playing)
 }
 
 /// The latest track one platform reader saw. Cheap to clone; `current()` only reads memory.
@@ -41,30 +66,49 @@ impl Latest {
                     tracing::warn!(%error, "media source read failed");
                 }
                 state.failing = true;
-                state.current = None;
-                state.empty_since = None;
+                state.settle(None);
                 return;
             }
         };
         let owner = state.current.as_ref().map(|np| np.source.clone());
         match choose(sessions, owner.as_deref()) {
-            Some(chosen) => {
-                state.current = Some(chosen);
-                state.empty_since = None;
-            }
-            None if state.current.is_some() => {
-                let since = *state.empty_since.get_or_insert(now_ms);
-                if now_ms.saturating_sub(since) > EMPTY_GRACE_MS {
-                    state.current = None;
-                    state.empty_since = None;
-                }
-            }
+            Some(chosen) if owner_blanked(state.current.as_ref(), &chosen) => state.hold(Some(chosen), now_ms),
+            Some(chosen) => state.settle(Some(chosen)),
+            None if state.current.is_some() => state.hold(None, now_ms),
             None => {}
         }
     }
 
+    /// Replace the cached track with a fresher report of the same track (a re-read after a seek).
+    /// Never brings back a cleared or blanked track, never rewinds. `true` when it took it.
+    pub fn refresh_if_newer(&self, fresh: NowPlaying) -> bool {
+        let mut state = self.lock();
+        let takes = state.blank_since.is_none()
+            && state.current.as_ref().is_some_and(|cached| {
+                cached.source == fresh.source
+                    && cached.title == fresh.title
+                    && cached.artist == fresh.artist
+                    && fresh.position_at_ms > cached.position_at_ms
+            });
+        if takes {
+            state.current = Some(fresh);
+        }
+        takes
+    }
+
+    /// The track at `now_ms`: a held track gives way once its grace runs out, even if no new
+    /// report arrives (event-driven readers send one blank report and then nothing).
+    pub fn current_at(&self, now_ms: u64) -> Option<NowPlaying> {
+        let mut state = self.lock();
+        if state.blank_since.is_some_and(|since| now_ms.saturating_sub(since) > EMPTY_GRACE_MS) {
+            let replacement = state.after_grace.clone();
+            state.settle(replacement);
+        }
+        state.current.clone()
+    }
+
     pub fn current(&self) -> Option<NowPlaying> {
-        self.lock().current.clone()
+        self.current_at(now_ms())
     }
 }
 

@@ -85,3 +85,19 @@ fn gsmtc_app_id_round_trips_through_the_source() {
     assert_eq!(app_id_for_source("gsmtc:Spotify.exe"), Some("Spotify.exe"));
     assert_eq!(app_id_for_source("mpris:spotify"), None);
 }
+
+#[test]
+fn act_targets_the_session_playing_the_current_track() {
+    let now = 1_765_000_000_000;
+    let mut paused = fields(GsmtcStatus::Paused, 10_000, now, 0);
+    paused.app_id = "Chrome".into();
+    paused.title = "vampire".into();
+    let mut playing = fields(GsmtcStatus::Playing, 60_000, now, 0);
+    playing.app_id = "Chrome".into();
+    let mut other_app = fields(GsmtcStatus::Playing, 0, now, 0);
+    other_app.app_id = "Spotify.exe".into();
+    let current = now_playing_from_fields(&playing, now).unwrap();
+    assert_eq!(pick_session(&[other_app.clone(), paused.clone(), playing.clone()], &current), Some(2));
+    assert_eq!(pick_session(&[paused.clone()], &current), Some(0), "same app, no better match");
+    assert_eq!(pick_session(&[other_app], &current), None);
+}

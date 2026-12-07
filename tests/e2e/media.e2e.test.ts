@@ -1,5 +1,6 @@
 // End-to-end with a real player on Linux: a browser in the same private D-Bus session plays a tone
-// named after a song; the app reads it over MPRIS, finds the lyrics and follows the clock.
+// named after a song; the app reads it over MPRIS, finds the lyrics and follows the clock. Another song
+// than base.e2e uses, so neither test reads the other one's cache.
 // Runs with LINEA_E2E=1 through scripts/headless/run-linux.sh, like base.e2e.test.ts.
 import { describe, expect, test } from "bun:test";
 import { run } from "../../tools/linea-ctl";
@@ -15,7 +16,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("syst
   test("app_shows_lyrics_from_mpris", async () => {
     expect((await ctl("fake", "--clear")).code).toBe(0);
     const tone = startToneServer();
-    const browser = await launchChrome(tone.url("the cure", "Olivia Rodrigo"));
+    const browser = await launchChrome(tone.url("drivers license", "Olivia Rodrigo"));
     try {
       let reading = null;
       for (let i = 0; i < 100 && !reading; i += 1) {
@@ -32,7 +33,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("syst
       await Bun.sleep(1_000);
       expect((await state()).activeLine).not.toBeNull();
     } finally {
-      browser.close();
+      await browser.close();
       tone.stop();
     }
   }, 40_000);

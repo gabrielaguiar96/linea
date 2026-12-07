@@ -375,3 +375,21 @@ fn fake_source_cannot_skip() {
     assert!(!fake.act(PlaybackAction::Previous, 1_000));
     assert_eq!(fake.current().unwrap().position_now(1_000), 61_000, "the clock is untouched");
 }
+
+#[tokio::test(start_paused = true)]
+async fn state_never_pairs_a_track_with_the_previous_lyrics() {
+    let (hub, fake, _dir) = hub(vec![("the cure", 10), ("vampire", 10)]);
+    fake.set(Some(now_playing("the cure", 15_000, 0, false)));
+    hub.tick(0).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(hub.tick(0).await.lyrics.status, LyricsStatus::Found);
+    // The track changes between two ticks: until the next tick, the lyrics are not this track's.
+    fake.set(Some(now_playing("vampire", 0, 0, false)));
+    let state = hub.state(0);
+    assert_eq!(state.now_playing.unwrap().title, "vampire");
+    assert_eq!(state.lyrics.status, LyricsStatus::Loading);
+    assert!(state.lyrics.document.is_none());
+    assert_eq!(state.active_line, None);
+    fake.set(None);
+    assert_eq!(hub.state(0).lyrics.status, LyricsStatus::Idle, "nothing playing: no lyrics");
+}

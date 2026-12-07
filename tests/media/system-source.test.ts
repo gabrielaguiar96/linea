@@ -25,7 +25,7 @@ const STABLE_SPREAD_MS = 100;
 const lines: Line[] = [];
 let browser: Browser;
 let tone: ReturnType<typeof startToneServer>;
-let watcher: ReturnType<typeof Bun.spawn>;
+let watcher: ReturnType<typeof Bun.spawn> | undefined;
 
 const latest = () => lines.at(-1)?.nowPlaying ?? null;
 /** Where the probe says the track is at `wallMs`. */
@@ -33,6 +33,9 @@ const probeAt = (np: NowPlaying, wallMs: number) => (np.playing ? np.positionMs 
 const act = (...args: string[]) => Bun.spawnSync([PROBE, "act", ...args]).exitCode;
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 const p95 = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length * 0.95)];
+const p05 = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length * 0.05)];
+/** How much a signed error moves: a lag that flips sign or drifts shows here, not in |error|. */
+const spread = (signed: number[]) => p95(signed) - p05(signed);
 
 async function until(condition: () => boolean | Promise<boolean>, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
@@ -62,7 +65,7 @@ describe.if(process.env.LINEA_MEDIA_E2E === "1")("system source, real player", (
     browser = await launchChrome(tone.url("the cure", "Olivia Rodrigo"));
     await until(async () => (await browser.media()) !== null, 20_000);
     if ((await browser.media())?.paused) await browser.evaluate("document.querySelector('audio').play().then(() => 'ok')");
-    watcher = Bun.spawn([PROBE, "watch", "300"], { stdout: "pipe", stderr: "inherit" });
+    watcher = Bun.spawn([PROBE, "watch", "300"], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
     (async () => {
       const decoder = new TextDecoder();
       let buffer = "";
@@ -77,9 +80,12 @@ describe.if(process.env.LINEA_MEDIA_E2E === "1")("system source, real player", (
     })();
   }, 60_000);
 
-  afterAll(() => {
+  afterAll(async () => {
+    // Closing stdin ends the probe cleanly, so its source drops (on the Mac, the adapter too).
+    (watcher?.stdin as { end?: () => void } | undefined)?.end?.();
+    await Promise.race([watcher?.exited, Bun.sleep(3_000)]);
     watcher?.kill();
-    browser?.close();
+    await browser?.close();
     tone?.stop();
   });
 
@@ -96,7 +102,7 @@ describe.if(process.env.LINEA_MEDIA_E2E === "1")("system source, real player", (
     console.log(`clock ${process.platform}: median ${median(errors).toFixed(0)} ms, p95 ${p95(errors).toFixed(0)} ms, signed median ${median(signed).toFixed(0)} ms, n=${errors.length}`);
     expect(errors.length).toBeGreaterThan(40);
     if (MAC) {
-      expect(p95(errors) - median(errors)).toBeLessThanOrEqual(STABLE_SPREAD_MS);
+      expect(spread(signed)).toBeLessThanOrEqual(STABLE_SPREAD_MS);
       expect(median(errors)).toBeLessThanOrEqual(MAC_MAX_LAG_MS);
     } else {
       expect(median(errors)).toBeLessThanOrEqual(200);
@@ -123,9 +129,9 @@ describe.if(process.env.LINEA_MEDIA_E2E === "1")("system source, real player", (
     const error = Math.abs(probeAt(np!, reading!.wallMs) - reading!.positionMs);
     const after = await clockErrors(5_000);
     console.log(`seek ${process.platform}: error at +3 s ${error.toFixed(0)} ms; next 5 s signed median ${median(after).toFixed(0)} ms`);
+    expect(after.length).toBeGreaterThan(10);
     if (MAC) {
-      const lag = after.map(Math.abs);
-      expect(p95(lag) - median(lag)).toBeLessThanOrEqual(STABLE_SPREAD_MS);
+      expect(spread(after)).toBeLessThanOrEqual(STABLE_SPREAD_MS);
       expect(error).toBeLessThanOrEqual(MAC_MAX_LAG_MS);
     } else {
       expect(error).toBeLessThanOrEqual(300);
