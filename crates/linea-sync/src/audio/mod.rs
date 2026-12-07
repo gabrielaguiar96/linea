@@ -37,6 +37,12 @@ fn decode_err(e: impl std::fmt::Display) -> AudioError {
 }
 
 /// Decodes an AAC-LC M4A file of any sample rate and channel count to 16 kHz mono.
+///
+/// Trimming rule: when the audio track carries an MP4 edit list (`elst`), the encoder priming and
+/// padding it excludes are dropped. When there is no edit list, nothing is trimmed and the decoded
+/// priming (about 1024 frames, a few tens of ms) stays at the head. Real YouTube format 140 files have no
+/// edit list, which matches the validated spike (ffmpeg-decoded audio also kept the priming).
+/// Recoverable per-packet decode errors skip the packet; anything else is a typed error.
 pub fn decode_m4a(path: &Path) -> Result<Pcm16k, AudioError> {
     let bytes = std::fs::read(path)?;
     let trim = edit_list(&bytes);
@@ -65,68 +71,106 @@ pub fn decode_m4a(path: &Path) -> Result<Pcm16k, AudioError> {
         if packet.track_id() != track_id {
             continue;
         }
-        let decoded = decoder.decode(&packet).map_err(decode_err)?;
+        let decoded = match decoder.decode(&packet) {
+            Ok(d) => d,
+            Err(SymphoniaError::DecodeError(_)) => continue,
+            Err(SymphoniaError::ResetRequired) => {
+                decoder.reset();
+                continue;
+            }
+            Err(e) => return Err(decode_err(e)),
+        };
         let spec = *decoded.spec();
         rate = Some(spec.rate);
         let channels = spec.channels.count().max(1);
-        let sb = buf.get_or_insert_with(|| SampleBuffer::<f32>::new(decoded.capacity() as u64, spec));
-        sb.copy_interleaved_ref(decoded);
-        mono.extend(sb.samples().chunks(channels).map(|f| f.iter().sum::<f32>() / channels as f32));
+        let frames = decoded.capacity();
+        if buf.as_ref().is_none_or(|b| b.capacity() < frames * channels) {
+            buf = Some(SampleBuffer::<f32>::new(frames as u64, spec));
+        }
+        if let Some(sb) = buf.as_mut() {
+            sb.copy_interleaved_ref(decoded);
+            mono.extend(sb.samples().chunks(channels).map(|f| f.iter().sum::<f32>() / channels as f32));
+        }
     }
     let rate = rate.ok_or_else(|| decode_err("unknown sample rate"))?;
     if mono.is_empty() {
         return Err(decode_err("no audio samples"));
     }
     if let Some(trim) = trim {
-        // Drop the encoder priming and padding that the MP4 edit list excludes.
+        let start = ((trim.skip_secs * rate as f64).round() as usize).min(mono.len());
         let keep = (trim.keep_secs * rate as f64).round() as usize;
-        let start = trim.skip_frames.min(mono.len());
-        mono = mono[start..(start + keep).min(mono.len())].to_vec();
+        mono = mono[start..start.saturating_add(keep).min(mono.len())].to_vec();
     }
     resample(mono, rate).map(Pcm16k)
 }
 
-/// First edit of the MP4 edit list: audio frames to skip and seconds to keep.
+/// First edit of the audio track's MP4 edit list, in seconds.
+#[derive(Debug, PartialEq)]
 struct EditTrim {
-    skip_frames: usize,
+    skip_secs: f64,
     keep_secs: f64,
 }
 
 fn be32(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?))
+    Some(u32::from_be_bytes(b.get(at..at.checked_add(4)?)?.try_into().ok()?))
 }
 
 fn be64(b: &[u8], at: usize) -> Option<u64> {
-    Some(u64::from_be_bytes(b.get(at..at + 8)?.try_into().ok()?))
+    Some(u64::from_be_bytes(b.get(at..at.checked_add(8)?)?.try_into().ok()?))
 }
 
-/// Payload of the first box named `name` among the boxes laid out back to back in `b`.
-fn find_box<'a>(b: &'a [u8], name: &[u8; 4]) -> Option<&'a [u8]> {
-    let mut at = 0;
-    while at + 8 <= b.len() {
-        let size = be32(b, at)? as usize;
-        let (header, size) = match size {
+/// The boxes laid out back to back in `b`, as (type, payload). A malformed box ends the list.
+fn children(b: &[u8]) -> Vec<(&[u8], &[u8])> {
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    while b.len() - at >= 8 {
+        let Some(size32) = be32(b, at) else { break };
+        let (header, size) = match size32 {
             0 => (8, b.len() - at),
-            1 => (16, be64(b, at + 8)? as usize),
-            n => (8, n),
+            1 => match be64(b, at + 8).and_then(|s| usize::try_from(s).ok()) {
+                Some(s) => (16, s),
+                None => break,
+            },
+            n => (8, n as usize),
         };
-        if size < header || at + size > b.len() {
-            return None;
+        if size < header || size > b.len() - at {
+            break;
         }
-        if &b[at + 4..at + 8] == name {
-            return Some(&b[at + header..at + size]);
-        }
+        out.push((&b[at + 4..at + 8], &b[at + header..at + size]));
         at += size;
     }
-    None
+    out
 }
 
-/// Reads `moov/mvhd` (movie timescale) and `moov/trak/edts/elst` (first edit). Absent or odd lists mean no trim.
+/// Payload of the first box named `name` among the boxes in `b`.
+fn find_box<'a>(b: &'a [u8], name: &[u8; 4]) -> Option<&'a [u8]> {
+    children(b).into_iter().find(|(t, _)| *t == &name[..]).map(|(_, p)| p)
+}
+
+/// Timescale of an `mvhd` or `mdhd` payload (the field sits at the same place in both).
+fn timescale(header: &[u8]) -> Option<u32> {
+    let at = if *header.first()? == 1 { 20 } else { 12 };
+    be32(header, at).filter(|&t| t != 0)
+}
+
+fn is_audio_track(trak: &[u8]) -> bool {
+    find_box(trak, b"mdia")
+        .and_then(|mdia| find_box(mdia, b"hdlr"))
+        .and_then(|hdlr| hdlr.get(8..12))
+        .is_some_and(|handler| handler == b"soun")
+}
+
+/// Reads the first edit of the audio track (`trak` whose `hdlr` is `soun`): `elst` for the edit and the
+/// `mvhd`/`mdhd` timescales. No edit list, an empty edit or any malformed box means no trim.
 fn edit_list(file: &[u8]) -> Option<EditTrim> {
     let moov = find_box(file, b"moov")?;
-    let mvhd = find_box(moov, b"mvhd")?;
-    let timescale = if *mvhd.first()? == 1 { be32(mvhd, 20)? } else { be32(mvhd, 12)? };
-    let trak = find_box(moov, b"trak")?;
+    let movie_scale = timescale(find_box(moov, b"mvhd")?)?;
+    let trak = children(moov)
+        .into_iter()
+        .filter(|(t, _)| *t == &b"trak"[..])
+        .map(|(_, p)| p)
+        .find(|trak| is_audio_track(trak))?;
+    let media_scale = timescale(find_box(find_box(trak, b"mdia")?, b"mdhd")?)?;
     let elst = find_box(find_box(trak, b"edts")?, b"elst")?;
     if be32(elst, 4)? == 0 {
         return None;
@@ -136,10 +180,10 @@ fn edit_list(file: &[u8]) -> Option<EditTrim> {
     } else {
         (be32(elst, 8)? as u64, be32(elst, 12)? as i32 as i64)
     };
-    if media_time < 0 || timescale == 0 || duration == 0 {
+    if media_time < 0 || duration == 0 {
         return None;
     }
-    Some(EditTrim { skip_frames: media_time as usize, keep_secs: duration as f64 / timescale as f64 })
+    Some(EditTrim { skip_secs: media_time as f64 / media_scale as f64, keep_secs: duration as f64 / movie_scale as f64 })
 }
 
 fn resample(mono: Vec<f32>, rate: u32) -> Result<Vec<f32>, AudioError> {
