@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "test": "bun test",
+    "typecheck": "tsc --noEmit",
     "tauri": "tauri",
     "dev:control": "tauri dev --features control",
     "ctl": "bun tools/linea-ctl.ts"

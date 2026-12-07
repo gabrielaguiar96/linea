@@ -29,6 +29,9 @@ pub struct Resolution {
     pub document: Option<LyricDocument>,
     pub origin: ResolutionOrigin,
     pub elapsed_ms: u64,
+    /// No document, and a source failed or ran out of budget: the miss may be the network's,
+    /// so trying again can still find the lyrics.
+    pub provider_failed: bool,
 }
 
 pub struct Resolver {
@@ -49,6 +52,7 @@ impl Resolver {
             document,
             origin,
             elapsed_ms: start.elapsed().as_millis() as u64,
+            provider_failed: false,
         };
         if track.title.trim().is_empty() || track.artist.trim().is_empty() {
             return done(None, ResolutionOrigin::NotFound);
@@ -68,9 +72,21 @@ impl Resolver {
             let provider = provider.clone();
             let track = track.clone();
             let budget = self.budget;
-            async move { timeout(budget, provider.fetch(&track)).await.ok().and_then(Result::ok).flatten() }
+            async move {
+                match timeout(budget, provider.fetch(&track)).await {
+                    Ok(Ok(hit)) => (hit, false),
+                    Ok(Err(error)) => {
+                        tracing::debug!(provider = provider.name(), %error, "provider failed");
+                        (None, true)
+                    }
+                    Err(_) => {
+                        tracing::debug!(provider = provider.name(), "provider over budget");
+                        (None, true)
+                    }
+                }
+            }
         };
-        let (lrclib_hit, netease_hit) = tokio::join!(fetch(&self.lrclib), fetch(&self.netease));
+        let ((lrclib_hit, lrclib_failed), (netease_hit, netease_failed)) = tokio::join!(fetch(&self.lrclib), fetch(&self.netease));
         let lrclib_was_exact = lrclib_hit.as_ref().is_some_and(|hit| hit.exact);
         let keep = |hit: Option<ProviderHit>| {
             hit.map(|h| h.document).filter(|doc| {
@@ -108,7 +124,7 @@ impl Resolver {
                 done(Some(doc), ResolutionOrigin::Lrclib)
             }
             Some(doc) => done(Some(doc), ResolutionOrigin::NetEase),
-            None => done(None, ResolutionOrigin::NotFound),
+            None => Resolution { provider_failed: lrclib_failed || netease_failed, ..done(None, ResolutionOrigin::NotFound) },
         }
     }
 }

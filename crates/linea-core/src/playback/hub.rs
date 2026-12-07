@@ -1,6 +1,7 @@
 use serde::Serialize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use super::active_line::active_line_index;
 use super::now_playing::{NowPlaying, NowPlayingSource};
@@ -14,6 +15,13 @@ pub enum LyricsStatus {
     Loading,
     Found,
     NotFound,
+    /// A lyric source failed (network, timeout); trying again in the background.
+    Retrying,
+}
+
+/// Wait before retry `attempt` (0-based): 2, 4, 8, 16 s, then every 30 s while the track plays.
+pub(crate) fn retry_delay(attempt: u32) -> Duration {
+    Duration::from_secs((2u64 << attempt.min(4)).min(30))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -89,13 +97,32 @@ impl PlaybackHub {
             if let Some(np) = np {
                 let shared = self.shared.clone();
                 tokio::spawn(async move {
-                    let resolution = shared.resolver.resolve(&np.to_request()).await;
-                    if shared.epoch.load(Ordering::SeqCst) != epoch {
-                        return; // the track changed while we were resolving
+                    let request = np.to_request();
+                    let mut attempt = 0;
+                    loop {
+                        let resolution = shared.resolver.resolve(&request).await;
+                        if shared.epoch.load(Ordering::SeqCst) != epoch {
+                            return; // the track changed while we were resolving
+                        }
+                        let retry = resolution.document.is_none() && resolution.provider_failed;
+                        let status = match (&resolution.document, retry) {
+                            (Some(_), _) => LyricsStatus::Found,
+                            (None, true) => LyricsStatus::Retrying,
+                            (None, false) => LyricsStatus::NotFound,
+                        };
+                        {
+                            let mut current = shared.current.lock().unwrap_or_else(|e| e.into_inner());
+                            current.1 = LyricsState { status, origin: Some(resolution.origin), document: resolution.document };
+                        }
+                        if !retry {
+                            return;
+                        }
+                        tokio::time::sleep(retry_delay(attempt)).await;
+                        attempt = attempt.saturating_add(1);
+                        if shared.epoch.load(Ordering::SeqCst) != epoch {
+                            return; // no retry for a track that is gone
+                        }
                     }
-                    let status = if resolution.document.is_some() { LyricsStatus::Found } else { LyricsStatus::NotFound };
-                    let mut current = shared.current.lock().unwrap_or_else(|e| e.into_inner());
-                    current.1 = LyricsState { status, origin: Some(resolution.origin), document: resolution.document };
                 });
             }
         }

@@ -722,6 +722,15 @@ mod resolver_tests {
         }
     }
 
+    struct FailingProvider;
+    #[async_trait]
+    impl LyricsProvider for FailingProvider {
+        fn name(&self) -> &'static str { "failing" }
+        async fn fetch(&self, _: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
+            Err(ProviderError::Http("connection refused".into()))
+        }
+    }
+
     struct PanickingProvider;
     #[async_trait]
     impl LyricsProvider for PanickingProvider {
@@ -763,6 +772,23 @@ mod resolver_tests {
         assert_eq!(out.origin, ResolutionOrigin::NotFound);
         assert!(out.document.is_none());
         assert!(out.elapsed_ms < 3500);
+        assert!(!out.provider_failed, "both sources answered: a real miss");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn resolve_flags_a_provider_failure() {
+        let (r, _dir) = resolver(FailingProvider, StaticProvider("netease", None));
+        let out = r.resolve(&request()).await;
+        assert_eq!(out.origin, ResolutionOrigin::NotFound);
+        assert!(out.provider_failed);
+
+        let (r, _dir) = resolver(HangingProvider, StaticProvider("netease", None));
+        assert!(r.resolve(&request()).await.provider_failed, "over budget counts as a failure");
+
+        let (r, _dir) = resolver(FailingProvider, StaticProvider("netease", hit("netease")));
+        let out = r.resolve(&request()).await;
+        assert_eq!(out.origin, ResolutionOrigin::NetEase);
+        assert!(!out.provider_failed, "found lyrics: nothing to retry");
     }
 
     #[tokio::test(start_paused = true)]
