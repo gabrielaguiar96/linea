@@ -1,0 +1,39 @@
+// End-to-end with a real player on Linux: a browser in the same private D-Bus session plays a tone
+// named after a song; the app reads it over MPRIS, finds the lyrics and follows the clock.
+// Runs with LINEA_E2E=1 through scripts/headless/run-linux.sh, like base.e2e.test.ts.
+import { describe, expect, test } from "bun:test";
+import { run } from "../../tools/linea-ctl";
+import { launchChrome } from "../media/cdp";
+import { startToneServer } from "../media/tone-server";
+
+const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
+const ctl = (...argv: string[]) => run(argv, { port });
+type State = { activeLine: number | null; nowPlaying: { source: string; title: string } | null; lyrics: { status: string } };
+const state = async () => (await ctl("state")).output as State;
+
+describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("system player, in the background", () => {
+  test("app_shows_lyrics_from_mpris", async () => {
+    expect((await ctl("fake", "--clear")).code).toBe(0);
+    const tone = startToneServer();
+    const browser = await launchChrome(tone.url("the cure", "Olivia Rodrigo"));
+    try {
+      let reading = null;
+      for (let i = 0; i < 100 && !reading; i += 1) {
+        reading = await browser.media();
+        if (!reading) await Bun.sleep(200);
+      }
+      if (reading?.paused) await browser.evaluate("document.querySelector('audio').play().then(() => 'ok')");
+      const started = Date.now();
+      const waited = await ctl("wait", "--state", "found", "--timeout", "3000");
+      expect(waited.code).toBe(0);
+      expect(Date.now() - started).toBeLessThanOrEqual(3_000);
+      expect((await state()).nowPlaying?.source.startsWith("mpris:")).toBe(true);
+      await browser.evaluate("(a => { a.currentTime = 60; return 'ok'; })(document.querySelector('audio'))");
+      await Bun.sleep(1_000);
+      expect((await state()).activeLine).not.toBeNull();
+    } finally {
+      browser.close();
+      tone.stop();
+    }
+  }, 40_000);
+});
