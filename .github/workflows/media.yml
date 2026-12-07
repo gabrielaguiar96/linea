@@ -41,8 +41,6 @@ jobs:
       - run: cargo build -p linea-media --example probe
       - run: bun install --frozen-lockfile
       - name: Real player (Chrome, virtual display, private D-Bus, no audio)
-        env:
-          LINEA_DEBUG_MPRIS: "1"
         run: sh scripts/headless/run-media-linux.sh "bun test tests/media"
 
   media-windows:
