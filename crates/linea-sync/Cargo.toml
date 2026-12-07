@@ -1,0 +1,14 @@
+[package]
+name = "linea-sync"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Linea sync: aligns lyrics to transcribed audio words (pure, no I/O)."
+
+[dependencies]
+regex = "1"
+unicode-normalization = "0.1"
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
