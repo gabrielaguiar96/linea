@@ -5,7 +5,7 @@
 use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use linea_core::playback::{NowPlayingSource, PlaybackAction};
+use linea_core::playback::PlaybackAction;
 
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
