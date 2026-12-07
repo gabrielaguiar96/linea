@@ -7,14 +7,15 @@ import { clockInput } from "./state";
 describe("lyric view", () => {
   test("lens_tint_keeps_contrast_on_light_cover", () => {
     // White, yellow and pale covers: the scrims plus the tint the lens picks keep the contract.
-    for (const color of [{ r: 255, g: 255, b: 255 }, { r: 255, g: 230, b: 0 }, { r: 235, g: 225, b: 210 }] as RGB[]) {
+    // lyricLens works in 0..1 RGB.
+    for (const color of [{ r: 1, g: 1, b: 1 }, { r: 1, g: 0.9, b: 0 }, { r: 0.92, g: 0.88, b: 0.82 }] as RGB[]) {
       const alpha = lensTintAlpha(Array.from({ length: 64 }, () => color));
       expect(meetsContract(darken(color, alpha))).toBe(true);
     }
   });
 
   test("a dark cover needs no tint", () => {
-    expect(lensTintAlpha(Array.from({ length: 64 }, () => ({ r: 12, g: 14, b: 22 })))).toBe(0);
+    expect(lensTintAlpha(Array.from({ length: 64 }, () => ({ r: 0.05, g: 0.055, b: 0.086 })))).toBe(0);
   });
 
   test("playhead_resyncs_after_hidden", () => {
