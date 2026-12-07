@@ -528,7 +528,8 @@ async fn language_is_sent_with_every_request() {
 async fn crispasr_restarts_after_a_crash() {
     let (dir, server) = start_fake(&[(FAKE_DROP_ENV, "2")]).await;
     assert_eq!(server.transcribe(WAV.to_vec(), "en").await.unwrap().len(), 3);
-    assert_eq!(server.transcribe(WAV.to_vec(), "en").await.unwrap(), vec![], "a failed request is an empty chunk");
+    let lost = server.transcribe(WAV.to_vec(), "en").await;
+    assert!(matches!(lost, Err(AsrError::ChunkFailed(_))), "a failed request loses only its chunk: {lost:?}");
     assert_eq!(server.crashes(), 1);
     let restarted = Instant::now();
     assert_eq!(server.transcribe(WAV.to_vec(), "en").await.unwrap().len(), 3, "a new server answers");

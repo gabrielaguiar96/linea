@@ -40,6 +40,11 @@ pub enum AsrError {
     /// Foundation). The session reports it as `unavailable("windows-runtime")`.
     #[error("Windows is missing {0:?}")]
     WindowsRuntimeMissing(Vec<String>),
+    /// This chunk was lost: the request failed, or the server could not be restarted for it. The
+    /// next call starts over (restart with backoff). The session leaves the chunk out of what it
+    /// keeps as heard, so a later session transcribes it again.
+    #[error("the chunk was not transcribed: {0}")]
+    ChunkFailed(String),
 }
 
 /// Speech to words with their times in the chunk.
@@ -48,7 +53,9 @@ pub trait Transcriber: Send + Sync {
     /// The words heard in `wav` (16 kHz mono), spoken in `language` (ISO-639-1).
     ///
     /// Calls are served one at a time. A call that finds the server down waits for its restart:
-    /// the backoff (1, 2, 4, 8, then 30 s) plus the model load. A failure is `Ok(vec![])`.
+    /// the backoff (1, 2, 4, 8, then 30 s) plus the model load. A failed request or restart is
+    /// `Err(AsrError::ChunkFailed)`: only that chunk is lost, and the caller can tell it from a
+    /// chunk where nothing was sung (`Ok(vec![])`).
     async fn transcribe(&self, wav: Vec<u8>, language: &str) -> Result<Vec<Word>, AsrError>;
 }
 
