@@ -56,3 +56,45 @@ characters to Simplified before matching lyrics against transcribed words.
 Linea decodes the downloaded AAC audio with [symphonia](https://github.com/pdeljanov/Symphonia) (MPL-2.0), resamples
 it to 16 kHz with [rubato](https://github.com/HEnquist/rubato) (MIT) and writes in-memory WAV files with
 [hound](https://github.com/ruuda/hound) (Apache-2.0).
+
+## CrispASR and ggml
+
+Linea transcribes audio (only to time lyrics it already has) with [CrispASR](https://github.com/CrispStrobe/CrispASR)
+v0.8.57 (commit `328e046a018610c4ac0354b1cc0d6fe2a9694f8e`), built on [ggml](https://github.com/ggml-org/ggml); both
+MIT. On Linux and Windows, Linea downloads the official release build on first use (sha256 pinned in
+`crates/linea-sync/src/asr/provision.rs`) and keeps its folder as is, with the `LICENSE` and
+`THIRD_PARTY_NOTICES.txt` that cover the libraries shipped next to the binary (OpenBLAS and others). On the Mac,
+`scripts/macos/build-crispasr.sh` builds it from source, statically, with Metal.
+
+```
+MIT License
+
+Copyright (c) 2023-2026 The ggml authors
+Copyright (c) 2020-present Silero Team (Silero timestamp postprocessing in src/core/index_echo_windows.h)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Cohere Transcribe 2 Nano
+
+The speech model is Cohere Transcribe 2 Nano, under the Apache License 2.0
+(https://www.apache.org/licenses/LICENSE-2.0), in the GGUF conversion `cohere-transcribe-2-nano-q8_0.gguf` of
+[cstr/cohere-transcribe-2.0-nano-GGUF](https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF) (revision
+`9a191d6b52e9f34aeb69411cb801c0ec4931f857`). Linea downloads it on first use and checks its sha256; it is never part
+of the installer.

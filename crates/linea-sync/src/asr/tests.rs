@@ -1,0 +1,467 @@
+use super::provision::{crispasr_asset, download_verified, install_archive, MODEL_FILE};
+use super::*;
+use sha2::{Digest, Sha256};
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::{Arc, Mutex};
+
+/// The real startup log of the Vulkan build on a Radeon RX 6750 XT (stderr).
+const RX_6750_LOG: &str = "crispasr 0.8.57 (git 328e046a, Release) [backends: cpu,vulkan]
+ggml_vulkan: Found 1 Vulkan devices:
+ggml_vulkan: 0 = AMD Radeon RX 6750 XT (RADV NAVI22) (radv) | uma: 0 | rebar: 0 | fp16: 1 | bf16: 0 | fp4: 0 | warp size: 32 | shared memory: 65536 | int dot: 1 | matrix cores: none
+cohere_v2: encoder 24 x d=768, decoder 4 x d=1024 (8/4 heads), vocab 16384, 14 languages, backend Vulkan0
+";
+/// A machine whose only Vulkan device is Mesa's CPU rasterizer.
+const LLVMPIPE_LOG: &str = "crispasr 0.8.57 (git 328e046a, Release) [backends: cpu,vulkan]
+ggml_vulkan: Found 1 Vulkan devices:
+ggml_vulkan: 0 = llvmpipe (LLVM 20.1.2, 256 bits) (llvmpipe) | uma: 1 | fp16: 1 | bf16: 0 | warp size: 8 | shared memory: 32768 | int dot: 0 | matrix cores: none
+";
+
+#[cfg(unix)]
+fn word(text: &str, start_ms: u64, end_ms: u64) -> Word {
+    Word { text: text.into(), start_ms, end_ms }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+// --- backend choice ---
+
+#[test]
+fn backend_rule_ignores_software_rasterizers() {
+    assert_eq!(choose_backend(RX_6750_LOG), Backend::Vulkan);
+    assert_eq!(choose_backend(LLVMPIPE_LOG), Backend::Cpu);
+    assert_eq!(choose_backend("crispasr 0.8.57\nggml_vulkan: Found 0 Vulkan devices:\n"), Backend::Cpu);
+    assert_eq!(choose_backend(""), Backend::Cpu);
+    assert_eq!(choose_backend("ggml_vulkan: 0 = SwiftShader Device (Subzero) (SwiftShader driver) | uma: 1\n"), Backend::Cpu);
+    assert_eq!(choose_backend("ggml_vulkan: 0 = LAVAPIPE\r\n"), Backend::Cpu);
+    // One real GPU is enough, also behind a software device and with Windows line endings.
+    let mixed = format!("{}\r\nggml_vulkan: 1 = AMD Radeon RX 6750 XT (RADV NAVI22) | uma: 0\r\n", LLVMPIPE_LOG.trim_end());
+    assert_eq!(choose_backend(&mixed), Backend::Vulkan);
+}
+
+/// A probe that counts its calls and gives `log`.
+fn probe<'a>(calls: &'a AtomicUsize, log: &'static str) -> impl FnOnce() -> std::future::Ready<Result<String, AsrError>> + 'a {
+    move || {
+        calls.fetch_add(1, SeqCst);
+        std::future::ready(Ok(log.to_string()))
+    }
+}
+
+fn saved_choice(dir: &Path) -> serde_json::Value {
+    serde_json::from_slice(&std::fs::read(dir.join("backend.json")).unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn backend_choice_is_remembered() {
+    let dir = tempfile::tempdir().unwrap();
+    let calls = AtomicUsize::new(0);
+    assert_eq!(load_or_choose(dir.path(), probe(&calls, RX_6750_LOG)).await.unwrap(), Backend::Vulkan);
+    assert_eq!(saved_choice(dir.path()), serde_json::json!({ "backend": "vulkan" }));
+    // The second start does not run the Vulkan build to read its log.
+    assert_eq!(load_or_choose(dir.path(), probe(&calls, LLVMPIPE_LOG)).await.unwrap(), Backend::Vulkan);
+    assert_eq!(calls.load(SeqCst), 1);
+}
+
+#[tokio::test]
+async fn backend_json_can_force_the_cpu_build() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("backend.json"), r#"{"backend":"cpu"}"#).unwrap();
+    let calls = AtomicUsize::new(0);
+    assert_eq!(load_or_choose(dir.path(), probe(&calls, RX_6750_LOG)).await.unwrap(), Backend::Cpu);
+    assert_eq!(calls.load(SeqCst), 0);
+}
+
+#[tokio::test]
+async fn an_unreadable_choice_is_made_again() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("backend.json"), "{not json").unwrap();
+    let calls = AtomicUsize::new(0);
+    assert_eq!(load_or_choose(dir.path(), probe(&calls, LLVMPIPE_LOG)).await.unwrap(), Backend::Cpu);
+    assert_eq!(calls.load(SeqCst), 1);
+    assert_eq!(saved_choice(dir.path()), serde_json::json!({ "backend": "cpu" }));
+}
+
+#[tokio::test]
+async fn a_failed_probe_is_not_remembered() {
+    let dir = tempfile::tempdir().unwrap();
+    let failed = || std::future::ready(Err(AsrError::Download("offline".into())));
+    assert!(load_or_choose(dir.path(), failed).await.is_err());
+    assert!(!dir.path().join("backend.json").exists());
+}
+
+// --- provisioning ---
+
+/// A local HTTP server that answers every request with `body`.
+async fn serve_bytes(body: Vec<u8>) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/asset", listener.local_addr().unwrap());
+    let body = Arc::new(body);
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let body = body.clone();
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match socket.read(&mut buf).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => head.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = socket.write_all(reply.as_bytes()).await;
+                let _ = socket.write_all(&body).await;
+            });
+        }
+    });
+    url
+}
+
+#[tokio::test]
+async fn model_download_is_atomic_and_verified() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join(MODEL_FILE);
+    let part = dir.path().join(format!("{MODEL_FILE}.part"));
+    let right = b"the real model bytes ".repeat(10_000);
+    let sha = sha256_hex(&right);
+
+    let wrong = serve_bytes(b"something else entirely".to_vec()).await;
+    let error = download_verified(&wrong, &sha, &dest, |_| {}).await.unwrap_err();
+    assert!(matches!(error, AsrError::Checksum { .. }), "{error}");
+    assert!(!dest.exists(), "no final file from wrong bytes");
+    assert!(!part.exists(), "the .part with the wrong bytes is discarded");
+
+    let progress = Mutex::new(Vec::new());
+    let url = serve_bytes(right.clone()).await;
+    let path = download_verified(&url, &sha, &dest, |p| progress.lock().unwrap().push(p)).await.unwrap();
+    assert_eq!(path, dest);
+    assert_eq!(std::fs::read(&dest).unwrap(), right);
+    assert!(!part.exists(), "renamed, not copied");
+    let progress = progress.into_inner().unwrap();
+    assert_eq!(progress.last(), Some(&100));
+    assert!(progress.windows(2).all(|w| w[0] < w[1]), "each percentage once, rising: {progress:?}");
+}
+
+#[tokio::test]
+async fn a_verified_model_in_the_cache_is_used_as_is() {
+    let cache = tempfile::tempdir().unwrap();
+    let models = cache.path().join("models");
+    std::fs::create_dir_all(&models).unwrap();
+    std::fs::write(models.join(MODEL_FILE), b"already here").unwrap();
+    assert_eq!(ensure_model(cache.path(), |_| {}).await.unwrap(), models.join(MODEL_FILE));
+}
+
+#[test]
+fn release_assets_are_pinned_per_platform() {
+    assert_eq!(
+        crispasr_asset("linux", "x86_64", Backend::Vulkan),
+        Some(("crispasr-linux-x86_64-vulkan.tar.gz", "91b77cb22ad0f9a5a6ec292655525c7a0181dbc8c192957a5655279217ef0f60"))
+    );
+    assert_eq!(
+        crispasr_asset("linux", "x86_64", Backend::Cpu),
+        Some(("crispasr-linux-x86_64.tar.gz", "fbe7f34ce647eb0c76e020bc2295c37d17ae8f166a3a9f009c16877aaec838d4"))
+    );
+    assert_eq!(
+        crispasr_asset("windows", "x86_64", Backend::Vulkan),
+        Some(("crispasr-windows-x86_64-vulkan.zip", "71170db79c9d0e42f1d652a98eabca19198e5eaceb517201437c9d28a38db568"))
+    );
+    assert_eq!(
+        crispasr_asset("windows", "x86_64", Backend::Cpu),
+        Some(("crispasr-windows-x86_64-cpu.zip", "08beddf6eb2fed9e4c099211945e0ddb591c16b8825edee46b664a2b2d04807e"))
+    );
+    assert_eq!(crispasr_asset("macos", "aarch64", Backend::Cpu), None, "the Mac builds its own");
+    assert_eq!(crispasr_asset("linux", "aarch64", Backend::Cpu), None);
+}
+
+/// A release tarball: one folder with the binary (executable) and a library next to it.
+fn release_tar_gz(stem: &str) -> Vec<u8> {
+    let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+    for (name, mode, data) in [("crispasr", 0o755, &b"#!/bin/sh\n"[..]), ("libopenblas.so.0", 0o644, &b"lib"[..])] {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(data.len() as u64);
+        header.set_mode(mode);
+        header.set_cksum();
+        builder.append_data(&mut header, format!("{stem}/{name}"), data).unwrap();
+    }
+    builder.into_inner().unwrap().finish().unwrap()
+}
+
+/// A release zip: one folder with the binary and a DLL next to it.
+fn release_zip(stem: &str) -> Vec<u8> {
+    use std::io::Write;
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    for (name, data) in [("crispasr.exe", &b"MZ"[..]), ("openblas.dll", &b"dll"[..])] {
+        writer.start_file(format!("{stem}/{name}"), options).unwrap();
+        writer.write_all(data).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+fn entries(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn release_tarball_is_kept_as_a_whole_folder() {
+    let bin = tempfile::tempdir().unwrap();
+    let stem = "crispasr-linux-x86_64-vulkan";
+    let bytes = release_tar_gz(stem);
+    let url = serve_bytes(bytes.clone()).await;
+    let asset = format!("{stem}.tar.gz");
+    let folder = install_archive(bin.path(), &url, &asset, &sha256_hex(&bytes)).await.unwrap();
+    assert_eq!(folder, bin.path().join(stem));
+    assert_eq!(entries(&folder), vec!["crispasr", "libopenblas.so.0"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(folder.join("crispasr")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o111, 0o111, "the binary stays executable: {mode:o}");
+    }
+    assert_eq!(entries(bin.path()), vec![stem], "no archive or staging folder left behind");
+    // Installed: no second download (this URL refuses connections).
+    let again = install_archive(bin.path(), "http://127.0.0.1:9/gone", &asset, &sha256_hex(&bytes)).await.unwrap();
+    assert_eq!(again, folder);
+}
+
+#[tokio::test]
+async fn release_zip_is_kept_as_a_whole_folder() {
+    let bin = tempfile::tempdir().unwrap();
+    let stem = "crispasr-windows-x86_64-cpu";
+    let bytes = release_zip(stem);
+    let url = serve_bytes(bytes.clone()).await;
+    let folder = install_archive(bin.path(), &url, &format!("{stem}.zip"), &sha256_hex(&bytes)).await.unwrap();
+    assert_eq!(entries(&folder), vec!["crispasr.exe", "openblas.dll"]);
+    assert_eq!(std::fs::read(folder.join("crispasr.exe")).unwrap(), b"MZ");
+    assert_eq!(entries(bin.path()), vec![stem]);
+}
+
+#[tokio::test]
+async fn a_release_with_the_wrong_hash_is_not_installed() {
+    let bin = tempfile::tempdir().unwrap();
+    let stem = "crispasr-linux-x86_64";
+    let url = serve_bytes(release_tar_gz(stem)).await;
+    let error = install_archive(bin.path(), &url, &format!("{stem}.tar.gz"), &sha256_hex(b"other")).await.unwrap_err();
+    assert!(matches!(error, AsrError::Checksum { .. }), "{error}");
+    assert!(entries(bin.path()).is_empty());
+}
+
+// --- the server, with a fake CrispASR (Unix: the fake is a shell script around this test binary) ---
+
+#[cfg(unix)]
+use std::time::{Duration, Instant};
+
+/// The server arguments, for the fake.
+const FAKE_ARGS_ENV: &str = "LINEA_FAKE_CRISPASR_ARGS";
+/// The fake closes the connection without an answer on this transcription request (1-based).
+const FAKE_DROP_ENV: &str = "LINEA_FAKE_CRISPASR_DROP_ON";
+/// The fake exits right after answering this transcription request (1-based).
+const FAKE_EXIT_ENV: &str = "LINEA_FAKE_CRISPASR_EXIT_AFTER";
+/// What the fake writes to stderr before it listens.
+const FAKE_LOG_ENV: &str = "LINEA_FAKE_CRISPASR_LOG";
+
+/// A `crispasr` stand-in in `dir`: a script that records each launch in `dir/launches`, then runs
+/// this test binary's `fake_crispasr_server` with the server arguments.
+#[cfg(unix)]
+fn fake_crispasr(dir: &Path, env: &[(&str, &str)]) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let mut script = format!("#!/bin/sh\necho launch >> '{}'\n", dir.join("launches").display());
+    for (key, value) in env {
+        script += &format!("export {key}='{value}'\n");
+    }
+    script += &format!(
+        "{FAKE_ARGS_ENV}=\"$*\" exec '{}' asr::tests::fake_crispasr_server --exact --ignored --nocapture\n",
+        std::env::current_exe().unwrap().display()
+    );
+    let path = dir.join("crispasr");
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+#[cfg(unix)]
+fn launches(dir: &Path) -> usize {
+    std::fs::read_to_string(dir.join("launches")).map_or(0, |text| text.lines().count())
+}
+
+#[cfg(unix)]
+fn read_request(stream: &mut std::net::TcpStream) -> Option<(String, Vec<u8>)> {
+    use std::io::Read;
+    let mut data = Vec::new();
+    let mut buf = [0u8; 8192];
+    let head_end = loop {
+        if let Some(i) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+            break i + 4;
+        }
+        let n = stream.read(&mut buf).ok().filter(|n| *n > 0)?;
+        data.extend_from_slice(&buf[..n]);
+    };
+    let head = String::from_utf8_lossy(&data[..head_end]).into_owned();
+    let length = head
+        .lines()
+        .find_map(|line| line.to_ascii_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok()))
+        .unwrap_or(0);
+    while data.len() < head_end + length {
+        let n = stream.read(&mut buf).ok().filter(|n| *n > 0)?;
+        data.extend_from_slice(&buf[..n]);
+    }
+    Some((head, data[head_end..head_end + length].to_vec()))
+}
+
+#[cfg(unix)]
+fn respond(stream: &mut std::net::TcpStream, status: &str, body: &str) {
+    use std::io::Write;
+    let reply = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.write_all(reply.as_bytes());
+}
+
+/// A text field of a multipart/form-data body.
+#[cfg(unix)]
+fn multipart_field(body: &[u8], name: &str) -> Option<String> {
+    let text = String::from_utf8_lossy(body);
+    let marker = format!("name=\"{name}\"\r\n\r\n");
+    let start = text.find(&marker)? + marker.len();
+    text[start..].split("\r\n").next().map(str::to_string)
+}
+
+/// CrispASR's `verbose_json`, with the request's `language` as the first word.
+#[cfg(unix)]
+fn verbose_json(language: &str) -> String {
+    serde_json::json!({
+        "task": "transcribe", "language": language, "duration": 2.0, "text": "x so, fellow",
+        "segments": [
+            { "id": 0, "start": 0.32, "end": 0.96, "text": "x so,", "avg_logprob": -0.01,
+              "words": [ { "word": language, "start": 0.32, "end": 0.58 }, { "word": "so,", "start": 0.58, "end": 0.96 } ] },
+            { "id": 1, "start": 1.25, "end": 1.62, "text": " fellow",
+              "words": [ { "word": " fellow ", "start": 1.2504, "end": 1.6249 } ] }
+        ]
+    })
+    .to_string()
+}
+
+/// Not a test on its own: the fake CrispASR server that `fake_crispasr` scripts run.
+#[cfg(unix)]
+#[test]
+#[ignore = "the fake CrispASR server, started through fake_crispasr()"]
+fn fake_crispasr_server() {
+    let Ok(args) = std::env::var(FAKE_ARGS_ENV) else { return };
+    let number = |key: &str| std::env::var(key).ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+    let (drop_on, exit_after) = (number(FAKE_DROP_ENV), number(FAKE_EXIT_ENV));
+    let port: u16 = args.split_whitespace().skip_while(|a| *a != "--port").nth(1).unwrap().parse().unwrap();
+    eprint!("{}", std::env::var(FAKE_LOG_ENV).unwrap_or_default());
+    let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    eprintln!("crispasr-server: listening on 127.0.0.1:{port}");
+    let (mut health, mut transcriptions) = (0, 0);
+    for stream in listener.incoming() {
+        let Ok(mut stream) = stream else { continue };
+        let Some((head, body)) = read_request(&mut stream) else { continue };
+        if head.starts_with("GET /health") {
+            health += 1;
+            // The first answer says the model is still loading, as the real server does.
+            if health == 1 {
+                respond(&mut stream, "503 Service Unavailable", r#"{"status":"loading"}"#);
+            } else {
+                respond(&mut stream, "200 OK", r#"{"status":"ok"}"#);
+            }
+            continue;
+        }
+        transcriptions += 1;
+        eprintln!("crispasr-server: /v1/audio/transcriptions received 'chunk.wav'");
+        if transcriptions == drop_on {
+            continue; // dropped: the connection closes with no answer
+        }
+        let language = multipart_field(&body, "language").unwrap_or_default();
+        respond(&mut stream, "200 OK", &verbose_json(&language));
+        if transcriptions == exit_after {
+            drop(stream);
+            std::process::exit(0);
+        }
+    }
+}
+
+#[cfg(unix)]
+async fn start_fake(env: &[(&str, &str)]) -> (tempfile::TempDir, CrispServer) {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = fake_crispasr(dir.path(), env);
+    let server = CrispServer::start(bin, dir.path().join(MODEL_FILE)).await.unwrap();
+    (dir, server)
+}
+
+#[cfg(unix)]
+const WAV: &[u8] = b"RIFF\0\0\0\0WAVE";
+
+#[cfg(unix)]
+#[tokio::test]
+async fn words_come_from_segment_words_in_ms() {
+    let (_dir, server) = start_fake(&[]).await;
+    let words = server.transcribe(WAV.to_vec(), "en").await.unwrap();
+    assert_eq!(words, vec![word("en", 320, 580), word("so,", 580, 960), word("fellow", 1250, 1625)]);
+    assert_eq!(server.crashes(), 0);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn language_is_sent_with_every_request() {
+    let (_dir, server) = start_fake(&[]).await;
+    for language in ["pt", "ja", "en"] {
+        assert_eq!(server.transcribe(WAV.to_vec(), language).await.unwrap()[0].text, language);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn crispasr_restarts_after_a_crash() {
+    let (dir, server) = start_fake(&[(FAKE_DROP_ENV, "2")]).await;
+    assert_eq!(server.transcribe(WAV.to_vec(), "en").await.unwrap().len(), 3);
+    assert_eq!(server.transcribe(WAV.to_vec(), "en").await.unwrap(), vec![], "a failed request is an empty chunk");
+    assert_eq!(server.crashes(), 1);
+    let restarted = Instant::now();
+    assert_eq!(server.transcribe(WAV.to_vec(), "en").await.unwrap().len(), 3, "a new server answers");
+    assert!(restarted.elapsed() >= Duration::from_secs(1), "the first restart waits 1 s");
+    assert_eq!(server.crashes(), 1);
+    assert_eq!(launches(dir.path()), 2);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_that_died_is_restarted_before_the_next_chunk() {
+    let (dir, server) = start_fake(&[(FAKE_EXIT_ENV, "1")]).await;
+    assert_eq!(server.transcribe(WAV.to_vec(), "en").await.unwrap().len(), 3);
+    tokio::time::sleep(Duration::from_millis(300)).await; // the fake exits after its answer
+    assert_eq!(server.transcribe(WAV.to_vec(), "en").await.unwrap().len(), 3, "the chunk is not lost");
+    assert_eq!(server.crashes(), 1);
+    assert_eq!(launches(dir.path()), 2);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_that_exits_at_startup_is_an_error_with_its_log() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("crispasr");
+    std::fs::write(&bin, "#!/bin/sh\necho 'cannot open model' >&2\nexit 3\n").unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let started = Instant::now();
+    let error = CrispServer::start(bin, dir.path().join(MODEL_FILE)).await.err().expect("no server");
+    assert!(matches!(&error, AsrError::Start(text) if text.contains("cannot open model")), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(5), "an exit is not waited out");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_probe_reads_the_startup_log_and_stops_the_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = fake_crispasr(dir.path(), &[(FAKE_LOG_ENV, RX_6750_LOG)]);
+    let started = Instant::now();
+    let log = crisp::startup_log(&bin, &dir.path().join(MODEL_FILE)).await;
+    assert!(started.elapsed() < Duration::from_secs(10), "stops once the server listens");
+    assert!(log.contains("ggml_vulkan: 0 = AMD Radeon RX 6750 XT"), "{log}");
+    assert_eq!(choose_backend(&log), Backend::Vulkan);
+}
