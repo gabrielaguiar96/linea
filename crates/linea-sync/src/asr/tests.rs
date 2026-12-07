@@ -1,4 +1,6 @@
+use super::crisp::Backoff;
 use super::provision::{crispasr_asset, download_verified, install_archive, MODEL_FILE};
+use super::system::{missing_dlls, WINDOWS_RUNTIME_DLLS};
 use super::*;
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -56,10 +58,10 @@ fn saved_choice(dir: &Path) -> serde_json::Value {
 async fn backend_choice_is_remembered() {
     let dir = tempfile::tempdir().unwrap();
     let calls = AtomicUsize::new(0);
-    assert_eq!(load_or_choose(dir.path(), probe(&calls, RX_6750_LOG)).await.unwrap(), Backend::Vulkan);
+    assert_eq!(load_or_choose(dir.path(), true, probe(&calls, RX_6750_LOG)).await.unwrap(), Backend::Vulkan);
     assert_eq!(saved_choice(dir.path()), serde_json::json!({ "backend": "vulkan" }));
     // The second start does not run the Vulkan build to read its log.
-    assert_eq!(load_or_choose(dir.path(), probe(&calls, LLVMPIPE_LOG)).await.unwrap(), Backend::Vulkan);
+    assert_eq!(load_or_choose(dir.path(), true, probe(&calls, LLVMPIPE_LOG)).await.unwrap(), Backend::Vulkan);
     assert_eq!(calls.load(SeqCst), 1);
 }
 
@@ -68,7 +70,7 @@ async fn backend_json_can_force_the_cpu_build() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("backend.json"), r#"{"backend":"cpu"}"#).unwrap();
     let calls = AtomicUsize::new(0);
-    assert_eq!(load_or_choose(dir.path(), probe(&calls, RX_6750_LOG)).await.unwrap(), Backend::Cpu);
+    assert_eq!(load_or_choose(dir.path(), true, probe(&calls, RX_6750_LOG)).await.unwrap(), Backend::Cpu);
     assert_eq!(calls.load(SeqCst), 0);
 }
 
@@ -77,7 +79,7 @@ async fn an_unreadable_choice_is_made_again() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("backend.json"), "{not json").unwrap();
     let calls = AtomicUsize::new(0);
-    assert_eq!(load_or_choose(dir.path(), probe(&calls, LLVMPIPE_LOG)).await.unwrap(), Backend::Cpu);
+    assert_eq!(load_or_choose(dir.path(), true, probe(&calls, LLVMPIPE_LOG)).await.unwrap(), Backend::Cpu);
     assert_eq!(calls.load(SeqCst), 1);
     assert_eq!(saved_choice(dir.path()), serde_json::json!({ "backend": "cpu" }));
 }
@@ -86,20 +88,109 @@ async fn an_unreadable_choice_is_made_again() {
 async fn a_failed_probe_is_not_remembered() {
     let dir = tempfile::tempdir().unwrap();
     let failed = || std::future::ready(Err(AsrError::Download("offline".into())));
-    assert!(load_or_choose(dir.path(), failed).await.is_err());
+    assert!(load_or_choose(dir.path(), true, failed).await.is_err());
     assert!(!dir.path().join("backend.json").exists());
+}
+
+#[tokio::test]
+async fn without_a_vulkan_loader_the_cpu_build_is_chosen_without_probing() {
+    let dir = tempfile::tempdir().unwrap();
+    let calls = AtomicUsize::new(0);
+    assert_eq!(load_or_choose(dir.path(), false, probe(&calls, RX_6750_LOG)).await.unwrap(), Backend::Cpu);
+    assert_eq!(calls.load(SeqCst), 0, "the Vulkan build is not started");
+    assert_eq!(saved_choice(dir.path()), serde_json::json!({ "backend": "cpu" }));
+}
+
+#[tokio::test]
+async fn a_probe_that_cannot_start_the_build_is_not_remembered() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("no-such-dir").join("crispasr");
+    let model = dir.path().join(MODEL_FILE);
+    // `Start` (cannot spawn); on a Windows without the runtime DLLs, `WindowsRuntimeMissing` first.
+    let error = load_or_choose(dir.path(), true, || crisp::startup_log(&missing, &model)).await.unwrap_err();
+    assert!(matches!(error, AsrError::Start(_) | AsrError::WindowsRuntimeMissing(_)), "{error}");
+    assert!(!dir.path().join("backend.json").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_probe_of_a_build_that_is_not_executable_is_not_remembered() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("crispasr");
+    std::fs::write(&bin, "#!/bin/sh\necho 'ggml_vulkan: 0 = AMD Radeon RX 6750 XT' >&2\n").unwrap(); // mode 644
+    let model = dir.path().join(MODEL_FILE);
+    assert!(load_or_choose(dir.path(), true, || crisp::startup_log(&bin, &model)).await.is_err());
+    assert!(!dir.path().join("backend.json").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_vulkan_build_that_starts_and_exits_without_a_device_means_cpu() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("crispasr");
+    std::fs::write(&bin, "#!/bin/sh\necho 'error while loading shared libraries: libvulkan.so.1' >&2\nexit 127\n").unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let model = dir.path().join(MODEL_FILE);
+    assert_eq!(load_or_choose(dir.path(), true, || crisp::startup_log(&bin, &model)).await.unwrap(), Backend::Cpu);
+    assert_eq!(saved_choice(dir.path()), serde_json::json!({ "backend": "cpu" }));
+}
+
+#[test]
+fn windows_runtime_rule_names_each_missing_dll() {
+    let all: Vec<String> = WINDOWS_RUNTIME_DLLS.iter().map(|dll| dll.to_lowercase()).collect();
+    assert!(missing_dlls(&WINDOWS_RUNTIME_DLLS, &all).is_empty(), "names compare without case");
+    let without_media_foundation: Vec<String> =
+        ["MSVCP140.dll", "VCRUNTIME140.dll", "VCRUNTIME140_1.dll", "vcomp140.dll"].iter().map(|s| s.to_string()).collect();
+    assert_eq!(missing_dlls(&WINDOWS_RUNTIME_DLLS, &without_media_foundation), vec!["MFPlat.dll", "MFReadWrite.dll"]);
+    assert_eq!(missing_dlls(&WINDOWS_RUNTIME_DLLS, &[]), WINDOWS_RUNTIME_DLLS.to_vec());
+    assert_eq!(missing_dlls(&["vulkan-1.dll"], &["VULKAN-1.DLL".to_string()]), Vec::<String>::new());
+}
+
+#[test]
+fn the_windows_runtime_is_not_checked_elsewhere() {
+    if !cfg!(windows) {
+        assert!(system::check_windows_runtime(Path::new("/nowhere/crispasr")).is_ok());
+        assert!(system::vulkan_loader_present());
+    }
+}
+
+#[test]
+fn restart_backoff_grows_with_failures_in_a_row_and_resets_after_an_answer() {
+    let t0 = tokio::time::Instant::now();
+    let mut backoff = Backoff::default();
+    assert_eq!(backoff.restart_at(), None);
+    let waits: Vec<u64> = (0..6)
+        .map(|_| {
+            backoff.failed(t0);
+            (backoff.restart_at().unwrap() - t0).as_secs()
+        })
+        .collect();
+    assert_eq!(waits, vec![1, 2, 4, 8, 30, 30]);
+    backoff.succeeded();
+    assert_eq!(backoff.restart_at(), None);
+    backoff.failed(t0);
+    assert_eq!((backoff.restart_at().unwrap() - t0).as_secs(), 1, "an answered request starts the count over");
 }
 
 // --- provisioning ---
 
 /// A local HTTP server that answers every request with `body`.
 async fn serve_bytes(body: Vec<u8>) -> String {
+    serve_bytes_counted(body).await.0
+}
+
+/// `serve_bytes`, also counting the requests it answers.
+async fn serve_bytes_counted(body: Vec<u8>) -> (String, Arc<AtomicUsize>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/asset", listener.local_addr().unwrap());
     let body = Arc::new(body);
+    let served = Arc::new(AtomicUsize::new(0));
+    let counter = served.clone();
     tokio::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
+            counter.fetch_add(1, SeqCst);
             let body = body.clone();
             tokio::spawn(async move {
                 let mut head = Vec::new();
@@ -116,7 +207,7 @@ async fn serve_bytes(body: Vec<u8>) -> String {
             });
         }
     });
-    url
+    (url, served)
 }
 
 #[tokio::test]
@@ -237,6 +328,19 @@ async fn release_zip_is_kept_as_a_whole_folder() {
     let folder = install_archive(bin.path(), &url, &format!("{stem}.zip"), &sha256_hex(&bytes)).await.unwrap();
     assert_eq!(entries(&folder), vec!["crispasr.exe", "openblas.dll"]);
     assert_eq!(std::fs::read(folder.join("crispasr.exe")).unwrap(), b"MZ");
+    assert_eq!(entries(bin.path()), vec![stem]);
+}
+
+#[tokio::test]
+async fn concurrent_installs_of_one_release_download_it_once() {
+    let bin = tempfile::tempdir().unwrap();
+    let stem = "crispasr-linux-x86_64";
+    let bytes = release_tar_gz(stem);
+    let (url, served) = serve_bytes_counted(bytes.clone()).await;
+    let (asset, sha) = (format!("{stem}.tar.gz"), sha256_hex(&bytes));
+    let (a, b) = tokio::join!(install_archive(bin.path(), &url, &asset, &sha), install_archive(bin.path(), &url, &asset, &sha));
+    assert_eq!(a.unwrap(), b.unwrap());
+    assert_eq!(served.load(SeqCst), 1);
     assert_eq!(entries(bin.path()), vec![stem]);
 }
 
@@ -464,7 +568,7 @@ async fn the_probe_reads_the_startup_log_and_stops_the_build() {
     let dir = tempfile::tempdir().unwrap();
     let bin = fake_crispasr(dir.path(), &[(FAKE_LOG_ENV, RX_6750_LOG)]);
     let started = Instant::now();
-    let log = crisp::startup_log(&bin, &dir.path().join(MODEL_FILE)).await;
+    let log = crisp::startup_log(&bin, &dir.path().join(MODEL_FILE)).await.unwrap();
     assert!(started.elapsed() < Duration::from_secs(10), "stops once the server listens");
     assert!(log.contains("ggml_vulkan: 0 = AMD Radeon RX 6750 XT"), "{log}");
     assert_eq!(choose_backend(&log), Backend::Vulkan);

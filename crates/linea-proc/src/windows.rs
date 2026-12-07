@@ -1,16 +1,26 @@
 //! Windows: the child runs inside a Job Object that kills it when its last handle closes. Linea
 //! holds the only handle (not inheritable), so the job closes when Linea drops the guard or dies.
-//! The child is assigned right after it starts, before it can have started children of its own.
-use std::ffi::c_void;
+//!
+//! The child is assigned to the job right after `CreateProcess` returns, not created suspended
+//! (std cannot resume a suspended child). Between the two calls the child already runs: a child
+//! that started a process of its own in that window would leave that one outside the job. The
+//! programs Linea runs (CrispASR, yt-dlp) spend far longer than that in their own startup.
+use std::ffi::{c_void, OsString};
 use std::io;
+use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
+use windows_sys::Win32::System::Diagnostics::Debug::{
+    GetErrorMode, SetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX,
+};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
+use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 pub(crate) type Tie = OwnedHandle;
@@ -42,7 +52,18 @@ fn kill_on_close_job() -> io::Result<OwnedHandle> {
     Ok(job)
 }
 
+/// No loader dialog ("vulkan-1.dll was not found") may ever appear for a child: a missing DLL must
+/// end the child with an error code. Children inherit this process's error mode (Linea never passes
+/// `CREATE_DEFAULT_ERROR_MODE`).
+fn silence_loader_errors() {
+    // SAFETY: reads and widens this process's error mode; no pointers involved.
+    unsafe {
+        SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
+    }
+}
+
 pub(crate) fn spawn(cmd: &mut Command, stdout: Stdio, stderr: Stdio) -> io::Result<(Child, Tie)> {
+    silence_loader_errors();
     let job = kill_on_close_job()?;
     // No console window: Linea is a GUI app and its children are console programs.
     let mut child = cmd.stdin(Stdio::null()).stdout(stdout).stderr(stderr).creation_flags(CREATE_NO_WINDOW).spawn()?;
@@ -54,4 +75,12 @@ pub(crate) fn spawn(cmd: &mut Command, stdout: Stdio, stderr: Stdio) -> io::Resu
         return Err(error);
     }
     Ok((child, job))
+}
+
+/// The system directory (`C:\Windows\System32`), where system DLLs live.
+pub(crate) fn system_dir() -> Option<PathBuf> {
+    let mut buffer = [0u16; 512];
+    // SAFETY: the buffer and its length match; the call writes at most that many units.
+    let len = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    (len > 0 && len < buffer.len()).then(|| PathBuf::from(OsString::from_wide(&buffer[..len])))
 }
