@@ -12,3 +12,7 @@ tracing = "0.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus = "0.9"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Media_Control", "Foundation", "Foundation_Collections"] }
+windows-future = "0.3"

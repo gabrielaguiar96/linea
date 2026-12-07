@@ -5,6 +5,7 @@
 
 mod choose;
 mod latest;
+mod gsmtc;
 mod mpris;
 #[cfg(test)]
 mod tests;
@@ -19,6 +20,8 @@ use std::sync::Arc;
 pub fn system_source() -> Option<Arc<dyn NowPlayingSource>> {
     #[cfg(target_os = "linux")]
     return Some(mpris::MprisSource::start());
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    return Some(gsmtc::GsmtcSource::start());
+    #[cfg(not(any(target_os = "linux", windows)))]
     None
 }

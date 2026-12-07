@@ -1,0 +1,57 @@
+name: media
+# The system now-playing sources (MPRIS, GSMTC, MediaRemote) only build and run on their own OS.
+# Mac and Windows minutes are expensive on a private repo, so this runs only when the sources change.
+on:
+  pull_request:
+    paths:
+      - crates/linea-media/**
+      - crates/linea-core/src/playback/**
+      - tests/media/**
+      - scripts/headless/**
+      - scripts/macos/**
+      - .github/workflows/media.yml
+  push:
+    branches: [main]
+    paths:
+      - crates/linea-media/**
+      - crates/linea-core/src/playback/**
+      - tests/media/**
+      - scripts/headless/**
+      - scripts/macos/**
+      - .github/workflows/media.yml
+  workflow_dispatch:
+
+jobs:
+  media-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev
+      - run: cargo clippy -p linea-media --all-targets -- -D warnings
+      - run: cargo test -p linea-media
+
+  media-windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p linea-media --all-targets -- -D warnings
+      - run: cargo test -p linea-media
+
+  media-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p linea-media --all-targets -- -D warnings
+      - run: cargo test -p linea-media
