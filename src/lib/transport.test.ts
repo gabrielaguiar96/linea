@@ -138,11 +138,11 @@ describe("passos de acessibilidade", () => {
   });
 
   test("o valor lido do progresso é 'decorrido de total'", () => {
-    expect(progressAccessibilityValue(84000, 190000)).toBe("1:24 de 3:10");
+    expect(progressAccessibilityValue(84000, 190000, "de")).toBe("1:24 de 3:10");
   });
 
   test("sem duração o valor lido é só o decorrido", () => {
-    expect(progressAccessibilityValue(84000, 0)).toBe("1:24");
+    expect(progressAccessibilityValue(84000, 0, "de")).toBe("1:24");
   });
 
   test("um passo do volume é ±5%", () => {

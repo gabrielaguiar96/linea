@@ -47,7 +47,11 @@ export function artworkDataUrl(imageUrl: string | null | undefined): Promise<str
   if (hit) return hit;
   const pending = acquire()
     .then(() => invoke<string | null>("artwork_data_url", { url: imageUrl }))
-    .then((dataUrl) => dataUrl ?? null)
+    .then((dataUrl) => {
+      // The command answers null on a failed download: forget it, so the next ask tries again.
+      if (!dataUrl) cache.delete(imageUrl);
+      return dataUrl ?? null;
+    })
     .catch(() => {
       // Uma capa que não baixa não pode ficar cravada como falha para sempre:
       // a próxima abertura tenta de novo.

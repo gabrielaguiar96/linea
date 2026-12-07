@@ -12,13 +12,15 @@
   import { activeLineId } from "./lib/activeLine";
   import { artworkDataUrl } from "./lib/artwork";
   import { COMPACT_DEBOUNCE_MS, COMPACT_SIZE, restoreStillValid, wantsCompact } from "./lib/autoCompact";
-  import { DOCK_DEFAULT_HEIGHT } from "./lib/dock";
+  import { DOCK_DEFAULT_HEIGHT, dockLockAfterResize } from "./lib/dock";
   import { PFB_FIXTURES } from "./lib/fixtures";
   import { type Hold, armHold, consumeHold, seekArrived } from "./lib/hold";
   import { t } from "./lib/i18n";
   import { instrumentalDisplayLines, instrumentalEndsAtMs, type LyricLine } from "./lib/instrumental";
   import { interpolatedPositionMs } from "./lib/playhead";
-  import { applyState, clockInput, initialView, type WireState } from "./lib/state";
+  import { type Stamp, stamped } from "./lib/stamp";
+  import { applyState, clockInput, initialView, trackKey, type WireState } from "./lib/state";
+  import { createTicker } from "./lib/ticker";
   import { lyricsPhaseFor, surfaceFor } from "./lib/surface";
   import { type SurfaceAction, toControl } from "./lib/surfaceAction";
   import { currentWordIndex } from "./lib/wordHighlight";
@@ -30,7 +32,8 @@
   const fixture = PFB_FIXTURES[new URLSearchParams(location.search).get("fixture") ?? ""] ?? null;
 
   let view = $state(initialView);
-  let cover = $state<string | null>(null);
+  /** The cover as loaded, stamped with its URL: shown only while that URL is the track's. */
+  let coverLoad = $state<Stamp<string>>(null);
   let now = $state(Date.now());
   let size = $state<Size>({ width: window.innerWidth, height: window.innerHeight });
   let settings = $state<Settings>({ dockLocked: false, lastTallSize: null });
@@ -58,7 +61,10 @@
   const playing = $derived(fixture ? false : (playHold?.target ?? view.clock?.playing ?? false));
   const positionMs = $derived.by(() => {
     if (fixture) return fixture.positionMs;
-    if (seekShownAt) return seekShownAt.positionMs + (playing ? now - seekShownAt.atMs : 0);
+    if (seekShownAt) {
+      const shownAt = seekShownAt.positionMs + (playing ? now - seekShownAt.atMs : 0);
+      return Math.max(0, durationMs > 0 ? Math.min(durationMs, shownAt) : shownAt);
+    }
     return view.clock ? interpolatedPositionMs(clockInput(view.clock), now) : 0;
   });
   const durationMs = $derived(fixture ? fixture.durationMs : (view.clock?.durationMs ?? 0));
@@ -71,6 +77,9 @@
   const currentIndex = $derived(displayLines.findIndex((line) => line.id === currentLineId));
   const currentLine = $derived(currentIndex >= 0 ? displayLines[currentIndex] : null);
 
+  const coverUrl = $derived(view.artwork.status === "found" ? view.artwork.url : null);
+  const cover = $derived(stamped(coverLoad, coverUrl));
+
   const shown = $derived({
     title: fixture?.title ?? view.title ?? "",
     artist: fixture?.artist ?? view.artist ?? "",
@@ -78,6 +87,14 @@
     // Every fixture cover is an image (`data:` SVG): the same path as a real cover, tint included.
     coverIsCss: false,
   });
+
+  /** Bumped at every action: a refusal only clears the holds of the action it answers. */
+  let actionGeneration = 0;
+  function clearHolds() {
+    playHold = null;
+    seekHold = null;
+    seekShownAt = null;
+  }
 
   function act(action: SurfaceAction) {
     if (fixture) return;
@@ -87,7 +104,11 @@
       seekHold = armHold(request.positionMs);
       seekShownAt = { positionMs: request.positionMs, atMs: Date.now() };
     }
-    void invoke<boolean>("control_media", { action: request.action, positionMs: request.positionMs });
+    const generation = ++actionGeneration;
+    void invoke<boolean>("control_media", { action: request.action, positionMs: request.positionMs }).then((applied) => {
+      // The player refused: stop showing what it would have done.
+      if (!applied && generation === actionGeneration) clearHolds();
+    });
   }
 
   function seekToFraction(fraction: number) {
@@ -101,20 +122,44 @@
   /** The smallest window (the bar and the mini-player must fit). */
   const MIN_SIZE: Size = { width: 320, height: 54 };
 
+  /** Window geometry changes run one at a time, in order: two chains never interleave. */
+  let geometry: Promise<unknown> = Promise.resolve();
+  function inWindow(operation: () => Promise<unknown>): void {
+    geometry = geometry.then(operation).catch(() => {});
+  }
+
+  /** Release the fixed size of the no-lyrics mini-player. */
+  async function unfix() {
+    const appWindow = getCurrentWindow();
+    await appWindow.setMaxSize(null);
+    await appWindow.setMinSize(new LogicalSize(MIN_SIZE.width, MIN_SIZE.height));
+  }
+
   function saveSettings(next: Settings) {
     settings = next;
     void invoke("set_settings", { settings: next });
   }
 
   function dock() {
-    saveSettings({ dockLocked: true, lastTallSize: [Math.round(size.width), Math.round(size.height)] });
-    void resize({ width: size.width, height: DOCK_DEFAULT_HEIGHT });
+    inWindow(async () => {
+      // From the mini-player, the size to come back to is the one before it.
+      const tall: Size = compactApplied !== null && sizeBeforeCompact !== null ? sizeBeforeCompact : { ...size };
+      if (compactApplied !== null) {
+        compactApplied = null;
+        await unfix();
+      }
+      // Shrink first, then lock: a resize event on the way would otherwise read a tall locked bar.
+      await resize({ width: tall.width, height: DOCK_DEFAULT_HEIGHT });
+      saveSettings({ dockLocked: true, lastTallSize: [Math.round(tall.width), Math.round(tall.height)] });
+    });
   }
 
   function expand() {
-    const [width, height] = settings.lastTallSize ?? [600, 600];
-    saveSettings({ ...settings, dockLocked: false });
-    void resize({ width, height });
+    inWindow(async () => {
+      const [width, height] = settings.lastTallSize ?? [600, 600];
+      saveSettings({ ...settings, dockLocked: false });
+      await resize({ width, height });
+    });
   }
 
   // No lyrics: the window becomes the fixed mini-player; lyrics back: the size the owner had.
@@ -124,44 +169,43 @@
     if (fixture) return;
     const compact = wantsCompact(lyricsPhase, false, surface === "bar");
     const timer = setTimeout(() => {
-      const appWindow = getCurrentWindow();
-      if (compact && compactApplied === null) {
-        sizeBeforeCompact = { ...size };
-        compactApplied = { ...COMPACT_SIZE };
-        // Fixed by equal min and max sizes, not setResizable(false): on GTK that pins the window to
-        // whatever size it has at that instant, swallowing the resize still in flight (measured).
-        const fixed = new LogicalSize(COMPACT_SIZE.width, COMPACT_SIZE.height);
-        void resize(COMPACT_SIZE).then(() => appWindow.setMinSize(fixed)).then(() => appWindow.setMaxSize(fixed));
-      } else if (!compact && compactApplied !== null) {
-        const restore = restoreStillValid(size, compactApplied) ? sizeBeforeCompact : null;
-        compactApplied = null;
-        void appWindow
-          .setMaxSize(null)
-          .then(() => appWindow.setMinSize(new LogicalSize(MIN_SIZE.width, MIN_SIZE.height)))
-          .then(() => (restore ? resize(restore) : undefined));
-      }
+      inWindow(async () => {
+        const appWindow = getCurrentWindow();
+        if (compact && compactApplied === null) {
+          sizeBeforeCompact = { ...size };
+          compactApplied = { ...COMPACT_SIZE };
+          // Fixed by equal min and max sizes, not setResizable(false): on GTK that pins the window
+          // to whatever size it has at that instant, swallowing the resize still in flight (measured).
+          const fixed = new LogicalSize(COMPACT_SIZE.width, COMPACT_SIZE.height);
+          await resize(COMPACT_SIZE);
+          await appWindow.setMinSize(fixed);
+          await appWindow.setMaxSize(fixed);
+        } else if (!compact && compactApplied !== null) {
+          const restore = restoreStillValid(size, compactApplied) && !settings.dockLocked ? sizeBeforeCompact : null;
+          compactApplied = null;
+          await unfix();
+          if (restore) await resize(restore);
+        }
+      });
     }, COMPACT_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   });
 
-  // The cover follows the track; a late answer for a previous track is dropped.
+  // The cover follows the track: a load lands stamped with its URL, so a late answer for a
+  // previous track never shows (the `cover` above checks the stamp).
   $effect(() => {
-    const url = view.artwork.status === "found" ? view.artwork.url : null;
-    if (url === null) {
-      cover = null;
-      return;
-    }
-    let current = true;
+    const url = coverUrl;
+    if (url === null) return;
     void artworkDataUrl(url).then((dataUrl) => {
-      if (current) cover = dataUrl;
+      if (dataUrl) coverLoad = { key: url, value: dataUrl };
     });
-    return () => {
-      current = false;
-    };
   });
 
   function onState(next: WireState) {
+    const before = trackKey(view);
     view = applyState(view, next);
+    // A pending play/pause or seek belongs to the track it was asked on.
+    if (trackKey(view) !== before) clearHolds();
     if (playHold !== null) playHold = consumeHold(playHold, view.clock?.playing ?? false).hold;
     if (seekHold !== null) {
       const polled = view.clock ? interpolatedPositionMs(clockInput(view.clock), Date.now()) : 0;
@@ -172,22 +216,37 @@
     }
   }
 
+  // The playhead's frame loop: only while visible and playing. Hidden or paused, nothing moves;
+  // back, one frame lands at once on the right spot (the position is read from absolute time).
+  let hidden = $state(document.hidden);
+  const ticker = createTicker({
+    request: (frame) => requestAnimationFrame(frame),
+    cancel: (handle) => cancelAnimationFrame(handle as number),
+    onFrame: () => (now = Date.now()),
+  });
+  $effect(() => ticker.setActive(fixture === null && !hidden && playing));
+
   onMount(() => {
     if (!fixture) {
       void invoke<WireState>("get_state").then(onState);
-      void invoke<Settings>("get_settings").then((saved) => (settings = saved));
+      void invoke<Settings>("get_settings").then((saved) => {
+        settings = saved;
+        // Closed as a bar: open as a bar.
+        if (saved.dockLocked) inWindow(() => resize({ width: size.width, height: DOCK_DEFAULT_HEIGHT }));
+      });
     }
     const stop = fixture ? Promise.resolve(() => {}) : listen<WireState>("linea://state", (event) => onState(event.payload));
-    const onResize = () => (size = { width: window.innerWidth, height: window.innerHeight });
+    const onResize = () => {
+      size = { width: window.innerWidth, height: window.innerHeight };
+      // Dragging the bar taller than a bar is leaving the bar.
+      if (settings.dockLocked && !dockLockAfterResize(true, size.height)) saveSettings({ ...settings, dockLocked: false });
+    };
+    const onVisibility = () => (hidden = document.hidden);
     window.addEventListener("resize", onResize);
-    // The playhead: requestAnimationFrame stops in a hidden window; the position is read from
-    // absolute time, so the first frame back lands on the right spot.
-    let frame = requestAnimationFrame(function tick() {
-      now = Date.now();
-      frame = requestAnimationFrame(tick);
-    });
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
-      cancelAnimationFrame(frame);
+      ticker.setActive(false);
+      document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("resize", onResize);
       void stop.then((unlisten) => unlisten());
     };
@@ -209,10 +268,11 @@
       currentLine={currentLine?.text ?? null}
       currentLineData={currentLine}
       currentLineEndsAtMs={currentIndex >= 0 ? instrumentalEndsAtMs(displayLines, currentIndex) : null}
-      currentWordIndex={currentWordIndex(displayLines, currentLineId, positionMs)}
+      currentWordIndex={currentWordIndex(displayLines, currentLineId, positionMs - offsetMs)}
       isPlaying={playing}
       {positionMs}
       {durationMs}
+      calibrationOffsetMs={offsetMs}
       onPlayPause={() => act({ kind: "playPause" })}
       onPrevious={() => act({ kind: "previous" })}
       onNext={() => act({ kind: "next" })}
