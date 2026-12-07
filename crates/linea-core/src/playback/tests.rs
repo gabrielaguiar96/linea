@@ -206,11 +206,12 @@ async fn stale_resolution_is_dropped_after_track_change() {
 
 #[test]
 fn app_state_serializes_in_camel_case() {
-    let state = AppState { now_playing: None, position_ms: Some(1), lyrics: LyricsState::idle(), active_line: Some(0) };
+    let state = AppState { now_playing: None, position_ms: Some(1), lyrics: LyricsState::idle(), active_line: Some(0), artwork: ArtworkState::idle() };
     let wire = serde_json::to_value(&state).unwrap();
     assert_eq!(wire["positionMs"], 1);
     assert_eq!(wire["activeLine"], 0);
     assert_eq!(wire["lyrics"]["status"], "idle");
+    assert_eq!(wire["artwork"]["status"], "idle");
 }
 
 /// LRCLIB that fails (network) for its first `failures` calls on `title`, then finds the lyrics.
@@ -392,4 +393,82 @@ async fn state_never_pairs_a_track_with_the_previous_lyrics() {
     assert_eq!(state.active_line, None);
     fake.set(None);
     assert_eq!(hub.state(0).lyrics.status, LyricsStatus::Idle, "nothing playing: no lyrics");
+}
+
+/// Covers by title; fails (network) for its first `failures` calls.
+struct FakeArtwork {
+    failures: usize,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait]
+impl crate::artwork::ArtworkProvider for FakeArtwork {
+    async fn cover(&self, title: &str, _artist: &str) -> Result<Option<String>, ProviderError> {
+        let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if call < self.failures {
+            return Err(ProviderError::Http("connection refused".into()));
+        }
+        Ok((title != "zzqx linea sem letra").then(|| format!("https://is1-ssl.mzstatic.com/{title}.jpg")))
+    }
+}
+
+fn hub_with_art(failures: usize) -> (PlaybackHub, Arc<FakeSource>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let resolver = Resolver::new(Arc::new(ScriptedProvider { delays_ms: vec![("the cure", 10), ("vampire", 10)] }), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
+    let fake = Arc::new(FakeSource::default());
+    let art = Arc::new(FakeArtwork { failures, calls: Default::default() });
+    (PlaybackHub::with_artwork(fake.clone(), Arc::new(resolver), art), fake, dir)
+}
+
+#[tokio::test(start_paused = true)]
+async fn artwork_is_found_for_the_track() {
+    let (hub, fake, _dir) = hub_with_art(0);
+    fake.set(Some(now_playing("the cure", 0, 0, true)));
+    assert_eq!(hub.tick(0).await.artwork.status, ArtworkStatus::Loading);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let art = hub.tick(0).await.artwork;
+    assert_eq!(art.status, ArtworkStatus::Found);
+    assert_eq!(art.url.as_deref(), Some("https://is1-ssl.mzstatic.com/the cure.jpg"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn artwork_none_when_the_catalog_has_no_cover() {
+    let (hub, fake, _dir) = hub_with_art(0);
+    fake.set(Some(now_playing("zzqx linea sem letra", 0, 0, true)));
+    hub.tick(0).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let art = hub.tick(0).await.artwork;
+    assert_eq!((art.status, art.url), (ArtworkStatus::None, None));
+}
+
+#[tokio::test(start_paused = true)]
+async fn artwork_never_pairs_with_another_track() {
+    let (hub, fake, _dir) = hub_with_art(0);
+    fake.set(Some(now_playing("the cure", 0, 0, true)));
+    hub.tick(0).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(hub.tick(0).await.artwork.status, ArtworkStatus::Found);
+    fake.set(Some(now_playing("vampire", 0, 0, true)));
+    let art = hub.state(0).artwork;
+    assert_eq!((art.status, art.url), (ArtworkStatus::Loading, None), "not the previous track's cover");
+}
+
+#[tokio::test(start_paused = true)]
+async fn artwork_failure_retries_until_found() {
+    let (hub, fake, _dir) = hub_with_art(2);
+    fake.set(Some(now_playing("the cure", 0, 0, true)));
+    hub.tick(0).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(hub.tick(0).await.artwork.status, ArtworkStatus::None, "shows the no-cover design while retrying");
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!(hub.tick(0).await.artwork.status, ArtworkStatus::Found);
+}
+
+#[tokio::test(start_paused = true)]
+async fn hub_without_artwork_provider_stays_idle() {
+    let (hub, fake, _dir) = hub(vec![("the cure", 10)]);
+    fake.set(Some(now_playing("the cure", 0, 0, true)));
+    hub.tick(0).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(hub.tick(0).await.artwork.status, ArtworkStatus::Idle);
 }

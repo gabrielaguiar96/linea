@@ -57,16 +57,11 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
         ("POST", Some("fake-source")) => serde_json::from_str::<Option<FakeTrack>>(body).map(ControlRequest::SetFake).map_err(bad),
         ("POST", Some("action")) => {
             let body: ActionBody = serde_json::from_str(body).map_err(bad)?;
-            let action = match (body.action.as_str(), body.position_ms) {
-                ("play", _) => PlaybackAction::Play,
-                ("pause", _) => PlaybackAction::Pause,
-                ("next", _) => PlaybackAction::Next,
-                ("previous", _) => PlaybackAction::Previous,
-                ("seek", Some(position)) => PlaybackAction::Seek(position),
-                ("seek", None) => return Err(RouteError::BadRequest("seek needs positionMs".into())),
-                (other, _) => return Err(RouteError::BadRequest(format!("unknown action {other}"))),
-            };
-            Ok(ControlRequest::Action(action))
+            match (crate::media_commands::parse_action(&body.action, body.position_ms), body.action.as_str()) {
+                (Some(action), _) => Ok(ControlRequest::Action(action)),
+                (None, "seek") => Err(RouteError::BadRequest("seek needs positionMs".into())),
+                (None, other) => Err(RouteError::BadRequest(format!("unknown action {other}"))),
+            }
         }
         _ => Err(RouteError::NotFound),
     }

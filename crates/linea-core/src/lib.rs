@@ -1,5 +1,6 @@
 //! Linea core: everything that can be tested without Tauri.
 
+pub mod artwork;
 pub mod calibration;
 mod diag;
 pub mod identity;
