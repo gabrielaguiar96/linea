@@ -1,0 +1,32 @@
+name: spike-mrdate
+# Spike (throwaway): MediaRemote clock reference on the Mac. Builds mediaremote-adapter at the pinned
+# commit with a patch that emits every NSDate of the now-playing dictionary, then measures Chrome's
+# clock against each candidate reference (scripts/spikes/mediaremote-date.ts).
+on:
+  push:
+    branches: [spike/mediaremote-date]
+  workflow_dispatch:
+
+jobs:
+  mrdate-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Build the patched adapter
+        run: |
+          SRC="$RUNNER_TEMP/mra-src"
+          git clone -q https://github.com/ungive/mediaremote-adapter "$SRC"
+          git -C "$SRC" checkout -q 9e9dcbe4f05e322a35e818c256b3e960c3a74f28
+          perl -0pi -e 's|(    // clang-format on\n\n    return data;)|    for (id key in information) {\n        id value = information[key];\n        if ([value isKindOfClass:[NSDate class]]) {\n            [data setObject:\@(floor([(NSDate *)value timeIntervalSince1970] * 1000 * 1000)) forKey:[NSString stringWithFormat:\@"date:%\@", key]];\n        }\n    }\n    [data setObject:[[information allKeys] componentsJoinedByString:\@","] forKey:\@"rawKeys"];\n$1|' "$SRC/src/adapter/now_playing.m"
+          grep -n "rawKeys" "$SRC/src/adapter/now_playing.m"
+          cmake -S "$SRC" -B "$SRC/build" -DCMAKE_BUILD_TYPE=Release >/dev/null
+          cmake --build "$SRC/build" >/dev/null
+          OUT="$RUNNER_TEMP/mra"
+          mkdir -p "$OUT"
+          ditto "$SRC/build/MediaRemoteAdapter.framework" "$OUT/MediaRemoteAdapter.framework"
+          cp "$SRC/bin/mediaremote-adapter.pl" "$OUT/mediaremote-adapter.pl"
+          echo "LINEA_MEDIAREMOTE_DIR=$OUT" >> "$GITHUB_ENV"
+      - name: Measure each clock reference against Chrome
+        run: bun scripts/spikes/mediaremote-date.ts
