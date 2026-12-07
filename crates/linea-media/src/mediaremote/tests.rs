@@ -1,0 +1,101 @@
+use super::*;
+use serde_json::json;
+
+/// A `stream --no-diff --micros --no-artwork` payload, last updated at `at_ms`.
+fn payload(playing: bool, elapsed_ms: u64, at_ms: u64) -> serde_json::Value {
+    json!({
+        "bundleIdentifier": "com.google.Chrome",
+        "title": "the cure",
+        "artist": "Olivia Rodrigo",
+        "album": "GUTS",
+        "playing": playing,
+        "durationMicros": 214_000_000u64,
+        "elapsedTimeMicros": elapsed_ms * 1_000,
+        "timestampEpochMicros": at_ms * 1_000,
+    })
+}
+
+#[test]
+fn payload_maps_title_artist_and_clock() {
+    let np = now_playing_from_payload(&payload(true, 60_000, 1_765_000_000_000), 1_765_000_005_000).unwrap();
+    assert_eq!(np.source, "mediaremote:com.google.Chrome");
+    assert_eq!((np.title.as_str(), np.artist.as_str(), np.album.as_deref()), ("the cure", "Olivia Rodrigo", Some("GUTS")));
+    assert_eq!(np.duration_ms, Some(214_000));
+    assert_eq!(np.position_at_ms, 1_765_000_000_000, "the clock is the adapter's timestamp, not the read");
+    assert_eq!(np.position_now(1_765_000_005_000), 65_000);
+}
+
+#[test]
+fn adapter_paused_position_does_not_run() {
+    let np = now_playing_from_payload(&payload(false, 60_000, 1_000), 301_000).unwrap();
+    assert_eq!(np.position_now(301_000), 60_000);
+}
+
+#[test]
+fn missing_timestamp_uses_the_read_time() {
+    let mut p = payload(true, 60_000, 0);
+    p.as_object_mut().unwrap().remove("timestampEpochMicros");
+    assert_eq!(now_playing_from_payload(&p, 9_000).unwrap().position_at_ms, 9_000);
+}
+
+#[test]
+fn empty_payload_is_none() {
+    assert!(now_playing_from_payload(&json!({}), 0).is_none());
+    assert!(now_playing_from_payload(&serde_json::Value::Null, 0).is_none());
+    assert!(now_playing_from_payload(&json!({"bundleIdentifier": "x", "title": " ", "playing": true}), 0).is_none());
+}
+
+#[test]
+fn advertisement_is_none() {
+    let mut p = payload(true, 0, 0);
+    p["isAdvertisement"] = json!(true);
+    assert!(now_playing_from_payload(&p, 0).is_none());
+}
+
+#[test]
+fn stream_line_yields_its_payload() {
+    let line = r#"{"type":"data","diff":false,"payload":{"title":"the cure","bundleIdentifier":"com.google.Chrome","playing":true}}"#;
+    assert_eq!(payload_from_stream_line(line).unwrap()["title"], "the cure");
+    assert!(payload_from_stream_line("perl: warning: something").is_none());
+    assert!(payload_from_stream_line("").is_none());
+}
+
+#[test]
+fn seek_jump_needs_recheck() {
+    let before = now_playing_from_payload(&payload(true, 60_000, 10_000), 10_000).unwrap();
+    let jumped = now_playing_from_payload(&payload(true, 90_000, 12_000), 12_000).unwrap();
+    assert!(needs_recheck(Some(&before), &jumped));
+}
+
+#[test]
+fn steady_playback_does_not_need_recheck() {
+    let before = now_playing_from_payload(&payload(true, 60_000, 10_000), 10_000).unwrap();
+    let later = now_playing_from_payload(&payload(true, 62_300, 12_000), 12_000).unwrap();
+    assert!(!needs_recheck(Some(&before), &later), "300 ms of drift is not a seek");
+    let paused = now_playing_from_payload(&payload(false, 62_000, 12_000), 12_000).unwrap();
+    assert!(!needs_recheck(Some(&before), &paused));
+    assert!(!needs_recheck(None, &later), "a first payload has nothing to compare with");
+}
+
+#[test]
+fn another_track_does_not_need_recheck() {
+    let before = now_playing_from_payload(&payload(true, 60_000, 10_000), 10_000).unwrap();
+    let mut other = payload(true, 0, 12_000);
+    other["title"] = json!("vampire");
+    assert!(!needs_recheck(Some(&before), &now_playing_from_payload(&other, 12_000).unwrap()));
+}
+
+#[test]
+fn adapter_restart_backs_off() {
+    let secs: Vec<u64> = (0..7).map(|attempt| restart_delay(attempt).as_secs()).collect();
+    assert_eq!(secs, vec![1, 2, 4, 8, 30, 30, 30]);
+}
+
+#[test]
+fn actions_map_to_adapter_commands() {
+    assert_eq!(adapter_args(PlaybackAction::Play), vec!["send", "0"]);
+    assert_eq!(adapter_args(PlaybackAction::Pause), vec!["send", "1"]);
+    assert_eq!(adapter_args(PlaybackAction::Next), vec!["send", "4"]);
+    assert_eq!(adapter_args(PlaybackAction::Previous), vec!["send", "5"]);
+    assert_eq!(adapter_args(PlaybackAction::Seek(60_000)), vec!["seek", "60000000"], "microseconds");
+}

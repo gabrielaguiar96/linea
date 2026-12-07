@@ -15,7 +15,7 @@ use crate::latest::{now_ms, spawn_poller, Latest, PollerHandle};
 const POLL: Duration = Duration::from_millis(250);
 
 fn manager() -> windows::core::Result<Manager> {
-    Manager::RequestAsync()?.get()
+    Manager::RequestAsync()?.join()
 }
 
 fn sessions(manager: &Manager) -> windows::core::Result<Vec<Session>> {
@@ -33,7 +33,7 @@ fn status(status: Status) -> GsmtcStatus {
 }
 
 fn fields(session: &Session) -> windows::core::Result<GsmtcFields> {
-    let properties = session.TryGetMediaPropertiesAsync()?.get()?;
+    let properties = session.TryGetMediaPropertiesAsync()?.join()?;
     let timeline = session.GetTimelineProperties()?;
     let album = properties.AlbumTitle()?.to_string_lossy();
     Ok(GsmtcFields {
@@ -64,13 +64,13 @@ fn perform(app_id: &str, action: PlaybackAction) -> windows::core::Result<bool> 
         return Ok(false);
     };
     match action {
-        PlaybackAction::Play => session.TryPlayAsync()?.get(),
-        PlaybackAction::Pause => session.TryPauseAsync()?.get(),
-        PlaybackAction::Next => session.TrySkipNextAsync()?.get(),
-        PlaybackAction::Previous => session.TrySkipPreviousAsync()?.get(),
+        PlaybackAction::Play => session.TryPlayAsync()?.join(),
+        PlaybackAction::Pause => session.TryPauseAsync()?.join(),
+        PlaybackAction::Next => session.TrySkipNextAsync()?.join(),
+        PlaybackAction::Previous => session.TrySkipPreviousAsync()?.join(),
         PlaybackAction::Seek(ms) => {
             let ticks = i64::try_from(ms).unwrap_or(i64::MAX / 10_000).saturating_mul(10_000);
-            session.TryChangePlaybackPositionAsync(ticks)?.get()
+            session.TryChangePlaybackPositionAsync(ticks)?.join()
         }
     }
 }

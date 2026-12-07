@@ -4,6 +4,9 @@
 //! position is anchored at the session's `LastUpdatedTime`. The parser is pure and builds
 //! everywhere; the WinRT talk is Windows-only.
 
+// The parser is only called by this platform's reader; elsewhere it is exercised by the tests.
+#![cfg_attr(not(windows), allow(dead_code))]
+
 #[cfg(test)]
 mod tests;
 #[cfg(windows)]
@@ -20,7 +23,6 @@ const TICKS_PER_MS: i64 = 10_000;
 const SOURCE_PREFIX: &str = "gsmtc:";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) enum GsmtcStatus {
     Playing,
     Paused,
@@ -47,7 +49,6 @@ pub(crate) fn universal_time_to_unix_ms(universal: i64) -> u64 {
 }
 
 /// `gsmtc:Spotify.exe` → `Spotify.exe`; `None` for another platform's source.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn app_id_for_source(source: &str) -> Option<&str> {
     source.strip_prefix(SOURCE_PREFIX)
 }
