@@ -13,8 +13,8 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test -p linea-core
-      - run: cargo clippy -p linea-core --all-targets -- -D warnings
+      - run: cargo test -p linea-core -p linea-sync -p linea-proc
+      - run: cargo clippy -p linea-core -p linea-sync -p linea-proc --all-targets -- -D warnings
 
   web:
     runs-on: ubuntu-24.04

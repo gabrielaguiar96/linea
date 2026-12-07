@@ -4,6 +4,7 @@
 
 mod crisp;
 mod provision;
+mod system;
 #[cfg(test)]
 mod tests;
 
@@ -35,12 +36,19 @@ pub enum AsrError {
     NoMacBinary,
     #[error("no CrispASR build for {0}")]
     Unsupported(String),
+    /// Windows lacks DLLs the CrispASR build loads but does not ship (Visual C++ runtime, Media
+    /// Foundation). The session reports it as `unavailable("windows-runtime")`.
+    #[error("Windows is missing {0:?}")]
+    WindowsRuntimeMissing(Vec<String>),
 }
 
 /// Speech to words with their times in the chunk.
 #[async_trait::async_trait]
 pub trait Transcriber: Send + Sync {
     /// The words heard in `wav` (16 kHz mono), spoken in `language` (ISO-639-1).
+    ///
+    /// Calls are served one at a time. A call that finds the server down waits for its restart:
+    /// the backoff (1, 2, 4, 8, then 30 s) plus the model load. A failure is `Ok(vec![])`.
     async fn transcribe(&self, wav: Vec<u8>, language: &str) -> Result<Vec<Word>, AsrError>;
 }
 
@@ -60,6 +68,9 @@ const BACKEND_FILE: &str = "backend.json";
 /// The capability rule (AGENTS.md rule 1: no "try Vulkan, fall back on failure"): Vulkan when the
 /// Vulkan build's startup log lists at least one device (`ggml_vulkan: N = <name>`) that is not a
 /// software rasterizer; otherwise the CPU build. The Vulkan build never falls back to the CPU itself.
+///
+/// The rule reads only the device list (the plan's limit): a listed GPU whose driver later fails
+/// to load the model is still chosen, and that start fails with its error.
 pub fn choose_backend(vulkan_startup_log: &str) -> Backend {
     let hardware = device_line().captures_iter(vulkan_startup_log).any(|device| {
         let name = device[1].to_lowercase();
@@ -83,9 +94,13 @@ struct BackendChoice {
     backend: Backend,
 }
 
-/// The backend remembered in `models_dir/backend.json`; without a readable one, `probe` gives the
-/// Vulkan build's startup log, the rule decides, and the choice is written down.
-pub(crate) async fn load_or_choose<F, Fut>(models_dir: &Path, probe: F) -> Result<Backend, AsrError>
+/// The backend remembered in `models_dir/backend.json`. Without a readable one it is decided and
+/// written down:
+/// - no Vulkan loader on the machine (`vulkan_loader_present` false, Windows only): the CPU build,
+///   without starting the Vulkan build;
+/// - otherwise `probe` gives the Vulkan build's startup log and [`choose_backend`] decides. A probe
+///   that could not run the build is an error, and nothing is written.
+pub(crate) async fn load_or_choose<F, Fut>(models_dir: &Path, vulkan_loader_present: bool, probe: F) -> Result<Backend, AsrError>
 where
     F: FnOnce() -> Fut,
     Fut: Future<Output = Result<String, AsrError>>,
@@ -95,7 +110,7 @@ where
     if let Some(choice) = remembered {
         return Ok(choice.backend);
     }
-    let backend = choose_backend(&probe().await?);
+    let backend = if vulkan_loader_present { choose_backend(&probe().await?) } else { Backend::Cpu };
     std::fs::create_dir_all(models_dir)?;
     let json = serde_json::to_vec(&BackendChoice { backend }).map_err(std::io::Error::other)?;
     std::fs::write(&path, json)?;
@@ -103,15 +118,15 @@ where
 }
 
 /// The speech server for this machine. Linux and Windows: the remembered backend, or the one the
-/// Vulkan build's startup log decides (the first time only). Mac: the Metal build.
+/// capability rule decides (the first time only). Mac: the Metal build.
 pub async fn start_for_machine(cache: &Path, model: PathBuf) -> Result<CrispServer, AsrError> {
     if cfg!(target_os = "macos") {
         // The backend argument is ignored on the Mac.
         return CrispServer::start(ensure_crispasr(cache, Backend::Cpu).await?, model).await;
     }
-    let backend = load_or_choose(&cache.join("models"), || async {
+    let backend = load_or_choose(&cache.join("models"), system::vulkan_loader_present(), || async {
         let vulkan = ensure_crispasr(cache, Backend::Vulkan).await?;
-        Ok(crisp::startup_log(&vulkan, &model).await)
+        crisp::startup_log(&vulkan, &model).await
     })
     .await?;
     CrispServer::start(ensure_crispasr(cache, backend).await?, model).await

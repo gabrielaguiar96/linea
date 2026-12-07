@@ -12,11 +12,13 @@ use linea_proc::{restart_delay, spawn_guarded, Guarded};
 use serde::Deserialize;
 use tokio::time::Instant;
 
+use super::system::check_windows_runtime;
 use super::{AsrError, Transcriber};
 use crate::align::Word;
 
-/// The model loads in ~3–12 s (Vulkan, CPU, first Metal run); past this the start has failed.
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a start may take until `/health` answers. The model loads in ~3–12 s (Vulkan, CPU, first
+/// Metal run on an M-series Mac); the first Metal run on a small CI VM compiles shaders for longer.
+pub(crate) const HEALTH_WAIT: Duration = Duration::from_secs(90);
 const HEALTH_POLL: Duration = Duration::from_millis(100);
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 /// A 15 s chunk takes 0.15–3 s; a request this slow means the server is stuck.
@@ -95,11 +97,27 @@ fn server_command(bin: &Path, model: &Path, port: u16) -> Command {
     command
 }
 
-/// One server process, started and tied to Linea; stderr is drained into `tail`.
+/// Stop a process without waiting for it here: dropping a `Guarded` waits until the process has
+/// ended (up to ~2 s on Unix), which must not happen on an async thread.
+fn stop_in_background(process: Guarded) {
+    // If no thread can start, the closure, and the process with it, is dropped right here instead.
+    let _ = std::thread::Builder::new().name("linea-asr-stop".into()).spawn(move || drop(process));
+}
+
+/// One server process, started and tied to Linea; stderr is drained into `tail`. Dropping it
+/// stops the process in the background.
 struct Running {
     port: u16,
-    process: Guarded,
+    process: Option<Guarded>,
     tail: Tail,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(process) = self.process.take() {
+            stop_in_background(process);
+        }
+    }
 }
 
 impl Running {
@@ -111,17 +129,17 @@ impl Running {
             let (lines, ended) = (tail.clone(), tail.ended.clone());
             drain_lines(stderr, move |line| lines.push(line), move || ended.store(true, Ordering::SeqCst));
         }
-        Ok(Self { port, process, tail })
+        Ok(Self { port, process: Some(process), tail })
     }
 
     fn exited(&mut self) -> bool {
-        !matches!(self.process.try_wait(), Ok(None))
+        self.process.as_mut().is_none_or(|process| !matches!(process.try_wait(), Ok(None)))
     }
 
-    /// Poll `/health` until it answers 200 (the model is loaded), the process exits, or 30 s pass.
+    /// Poll `/health` until it answers 200 (the model is loaded), the process exits, or 90 s pass.
     async fn wait_healthy(&mut self, client: &reqwest::Client) -> Result<(), AsrError> {
         let url = format!("http://127.0.0.1:{}/health", self.port);
-        let deadline = Instant::now() + STARTUP_TIMEOUT;
+        let deadline = Instant::now() + HEALTH_WAIT;
         loop {
             if self.exited() {
                 return Err(AsrError::Start(format!("it exited: {}", self.tail.final_text().await)));
@@ -131,7 +149,7 @@ impl Running {
                 return Ok(());
             }
             if Instant::now() >= deadline {
-                return Err(AsrError::Start(format!("not ready after {STARTUP_TIMEOUT:?}: {}", self.tail.text())));
+                return Err(AsrError::Start(format!("not ready after {HEALTH_WAIT:?}: {}", self.tail.text())));
             }
             tokio::time::sleep(HEALTH_POLL).await;
         }
@@ -144,11 +162,33 @@ async fn launch(bin: &Path, model: &Path, client: &reqwest::Client) -> Result<Ru
     Ok(running)
 }
 
-struct State {
-    running: Option<Running>,
-    /// Failures since the last answered request: the next restart waits `restart_delay(this)`.
+/// When the server may start again: `restart_delay(n)` after the n-th failure in a row (1, 2, 4, 8,
+/// then 30 s); an answered request starts the count over.
+#[derive(Debug, Default)]
+pub(crate) struct Backoff {
     consecutive: u32,
     restart_at: Option<Instant>,
+}
+
+impl Backoff {
+    pub(crate) fn failed(&mut self, now: Instant) {
+        self.restart_at = Some(now + restart_delay(self.consecutive));
+        self.consecutive = self.consecutive.saturating_add(1);
+    }
+
+    pub(crate) fn succeeded(&mut self) {
+        *self = Self::default();
+    }
+
+    /// No restart before this.
+    pub(crate) fn restart_at(&self) -> Option<Instant> {
+        self.restart_at
+    }
+}
+
+struct State {
+    running: Option<Running>,
+    backoff: Backoff,
 }
 
 /// A running CrispASR server. A failed request restarts it and counts as an empty chunk.
@@ -161,12 +201,14 @@ pub struct CrispServer {
 }
 
 impl CrispServer {
-    /// Start `bin` with `model` and wait until it answers `/health` (at most 30 s).
+    /// Start `bin` with `model` and wait until it answers `/health` (at most 90 s). On Windows, the
+    /// runtime DLLs it needs are checked first (`WindowsRuntimeMissing`).
     pub async fn start(bin: PathBuf, model: PathBuf) -> Result<Self, AsrError> {
+        check_windows_runtime(&bin)?;
         // Local only: never through a proxy from the environment.
         let client = reqwest::Client::builder().no_proxy().build().map_err(|e| AsrError::Start(e.to_string()))?;
         let running = launch(&bin, &model, &client).await?;
-        let state = State { running: Some(running), consecutive: 0, restart_at: None };
+        let state = State { running: Some(running), backoff: Backoff::default() };
         Ok(Self { bin, model, client, crashes: AtomicU32::new(0), state: tokio::sync::Mutex::new(state) })
     }
 
@@ -185,17 +227,16 @@ impl CrispServer {
         self.crashes.fetch_add(1, Ordering::SeqCst);
         let tail = state.running.as_ref().map(|running| running.tail.text()).unwrap_or_default();
         tracing::warn!(why, %tail, "speech server failed; it will restart");
-        if let Some(old) = state.running.take() {
-            // Dropping waits for the process to end: not on the async thread.
-            tokio::task::spawn_blocking(move || drop(old));
-        }
-        state.restart_at = Some(Instant::now() + restart_delay(state.consecutive));
-        state.consecutive = state.consecutive.saturating_add(1);
+        drop(state.running.take()); // stops in the background
+        state.backoff.failed(Instant::now());
     }
 }
 
 #[async_trait::async_trait]
 impl Transcriber for CrispServer {
+    /// One request at a time. When the server is down, this call waits for the restart (the
+    /// backoff, then the model load) before it sends the chunk; a failed request or restart
+    /// returns `Ok(vec![])` and schedules the next restart.
     async fn transcribe(&self, wav: Vec<u8>, language: &str) -> Result<Vec<Word>, AsrError> {
         let mut state = self.state.lock().await;
         if state.running.as_mut().is_some_and(Running::exited) {
@@ -204,7 +245,7 @@ impl Transcriber for CrispServer {
         let port = match state.running.as_ref() {
             Some(running) => running.port,
             None => {
-                if let Some(at) = state.restart_at {
+                if let Some(at) = state.backoff.restart_at() {
                     tokio::time::sleep_until(at).await;
                 }
                 match launch(&self.bin, &self.model, &self.client).await {
@@ -218,7 +259,7 @@ impl Transcriber for CrispServer {
         };
         match request(&self.client, port, wav, language).await {
             Ok(words) => {
-                state.consecutive = 0;
+                state.backoff.succeeded();
                 Ok(words)
             }
             Err(error) => {
@@ -280,18 +321,21 @@ async fn request(client: &reqwest::Client, port: u16, wav: Vec<u8>, language: &s
         .collect())
 }
 
-/// The startup log (stderr) of `bin`, read until it listens, exits or 30 s pass; then it is stopped.
-pub(crate) async fn startup_log(bin: &Path, model: &Path) -> String {
+/// The startup log (stderr) of `bin`, read until it listens, exits or 90 s pass; then it is stopped.
+/// A process that starts and then exits still gives its log (a Vulkan build without a loader or a
+/// device ends at once); a program that cannot be started at all is an error.
+pub(crate) async fn startup_log(bin: &Path, model: &Path) -> Result<String, AsrError> {
+    check_windows_runtime(bin)?;
     let (bin, model) = (bin.to_path_buf(), model.to_path_buf());
-    tokio::task::spawn_blocking(move || startup_log_blocking(&bin, &model)).await.unwrap_or_else(|error| error.to_string())
+    tokio::task::spawn_blocking(move || startup_log_blocking(&bin, &model))
+        .await
+        .map_err(|error| AsrError::Start(format!("the probe stopped: {error}")))?
 }
 
-fn startup_log_blocking(bin: &Path, model: &Path) -> String {
-    let started = free_port().and_then(|port| spawn_guarded(&mut server_command(bin, model, port), Stdio::null(), Stdio::piped()));
-    let mut process = match started {
-        Ok(process) => process,
-        Err(error) => return format!("cannot start {}: {error}", bin.display()),
-    };
+fn startup_log_blocking(bin: &Path, model: &Path) -> Result<String, AsrError> {
+    let port = free_port()?;
+    let mut process = spawn_guarded(&mut server_command(bin, model, port), Stdio::null(), Stdio::piped())
+        .map_err(|error| AsrError::Start(format!("cannot start {}: {error}", bin.display())))?;
     let (lines, received) = mpsc::channel();
     if let Some(stderr) = process.take_stderr() {
         drain_lines(
@@ -302,7 +346,7 @@ fn startup_log_blocking(bin: &Path, model: &Path) -> String {
             || {},
         );
     }
-    let deadline = std::time::Instant::now() + STARTUP_TIMEOUT;
+    let deadline = std::time::Instant::now() + HEALTH_WAIT;
     let mut log = String::new();
     // Ends on "listening", on the end of stderr (it exited) or at the deadline.
     while let Ok(line) = received.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
@@ -313,5 +357,5 @@ fn startup_log_blocking(bin: &Path, model: &Path) -> String {
         }
     }
     drop(process);
-    log
+    Ok(log)
 }

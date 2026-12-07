@@ -1,6 +1,8 @@
 //! The model and the CrispASR binary, downloaded on first use and verified before use: each file is
 //! written to `.part`, checked against its pinned sha256 and only then renamed into place.
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
@@ -18,10 +20,25 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// No overall timeout (the model is 504 MB); a stalled download fails after this long without data.
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// One provisioning per target path at a time in this process: concurrent callers of the same
+/// model or release wait for the first one, then find it in place. Two never write the same `.part`.
+async fn lock_target(path: &Path) -> tokio::sync::OwnedMutexGuard<()> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    let lock = LOCKS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(path.to_path_buf())
+        .or_default()
+        .clone();
+    lock.lock_owned().await
+}
+
 /// The model in `<cache>/models`, downloaded first when missing; `progress` gets 0–100.
 pub async fn ensure_model(cache: &Path, progress: impl Fn(u8) + Send) -> Result<PathBuf, AsrError> {
     let dir = cache.join("models");
     let model = dir.join(MODEL_FILE);
+    let _only_caller = lock_target(&model).await;
     // Only a verified download is ever renamed to this name.
     if model.is_file() {
         return Ok(model);
@@ -130,6 +147,7 @@ async fn write_part(url: &str, part: &Path, progress: impl Fn(u8) + Send) -> Res
 pub(crate) async fn install_archive(bin_dir: &Path, url: &str, asset: &str, sha256: &str) -> Result<PathBuf, AsrError> {
     let stem = asset.strip_suffix(".tar.gz").or_else(|| asset.strip_suffix(".zip")).ok_or_else(|| AsrError::Archive(asset.into()))?;
     let folder = bin_dir.join(stem);
+    let _only_caller = lock_target(&folder).await;
     // Only a complete unpack is ever renamed to this name.
     if folder.is_dir() {
         return Ok(folder);

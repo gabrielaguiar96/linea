@@ -102,6 +102,50 @@ fn a_child_that_exits_is_seen_as_exited() {
     assert!(wait_until(|| matches!(guard.try_wait(), Ok(Some(_))), Duration::from_secs(5)));
 }
 
+#[test]
+fn a_missing_program_is_a_spawn_error() {
+    let missing = std::env::temp_dir().join("linea-proc-no-such-program").join("crispasr");
+    let error = spawn_guarded(&mut Command::new(missing), Stdio::null(), Stdio::null()).err().expect("no child");
+    assert_eq!(error.kind(), io::ErrorKind::NotFound);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_that_is_not_executable_is_a_spawn_error() {
+    let dir = std::env::temp_dir().join(format!("linea-proc-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("crispasr");
+    std::fs::write(&program, "#!/bin/sh\n").unwrap(); // mode 644
+    let error = spawn_guarded(&mut Command::new(&program), Stdio::null(), Stdio::null()).err().expect("no child");
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_child_that_ignores_sigterm_is_killed_and_the_drop_returns() {
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", "trap '' TERM; echo $$; exec sleep 60"]);
+    let mut guard = spawn_guarded(&mut cmd, Stdio::piped(), Stdio::null()).unwrap();
+    let mut line = String::new();
+    BufReader::new(guard.take_stdout().unwrap()).read_line(&mut line).unwrap();
+    let pid: u32 = line.trim().parse().unwrap();
+    let dropped = Instant::now();
+    drop(guard);
+    assert!(dropped.elapsed() < Duration::from_secs(5), "drop took {:?}", dropped.elapsed());
+    assert!(!alive(pid), "child {pid} survived SIGKILL");
+}
+
+#[test]
+fn the_system_directory_is_known_on_windows_only() {
+    let dir = system_dir();
+    if cfg!(windows) {
+        assert!(dir.is_some_and(|dir| dir.join("kernel32.dll").is_file()));
+    } else {
+        assert_eq!(dir, None);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn arguments_environment_directory_and_stderr_reach_the_child() {

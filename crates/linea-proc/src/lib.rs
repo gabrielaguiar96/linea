@@ -4,6 +4,7 @@
 //! - Windows: a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, whose only handle Linea holds.
 
 use std::io;
+use std::path::PathBuf;
 use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
 use std::time::Duration;
 
@@ -18,7 +19,8 @@ mod windows;
 #[cfg(windows)]
 use windows as platform;
 
-/// A running child tied to this process. Dropping it kills the child and waits for it.
+/// A running child tied to this process. Dropping it kills the child and waits for it: at most
+/// ~2 s on Unix (SIGTERM, then SIGKILL), at once on Windows. Async code drops it off its threads.
 pub struct Guarded {
     child: Child,
     /// What keeps the child alive: the watchdog's stdin (Unix) or the job handle (Windows).
@@ -50,10 +52,17 @@ impl Drop for Guarded {
 }
 
 /// Start `cmd` (its program, arguments, environment and directory) so that it dies with this
-/// process. stdin belongs to the guard; `stdout` and `stderr` go where the caller says.
+/// process. stdin belongs to the guard; `stdout` and `stderr` go where the caller says. As with
+/// `Command::spawn`, a program that is missing or not executable is an error here, not an exit.
 pub fn spawn_guarded(cmd: &mut Command, stdout: Stdio, stderr: Stdio) -> io::Result<Guarded> {
     let (child, tie) = platform::spawn(cmd, stdout, stderr)?;
     Ok(Guarded { child, tie: Some(tie) })
+}
+
+/// Windows: the system directory (`C:\Windows\System32`), to check that DLLs a child needs are
+/// installed before starting it. `None` elsewhere.
+pub fn system_dir() -> Option<PathBuf> {
+    platform::system_dir()
 }
 
 /// Wait before restart `attempt` (0-based) of a dead child: 1, 2, 4, 8 s, then every 30 s.
