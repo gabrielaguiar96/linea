@@ -3,7 +3,7 @@ pub mod server;
 
 #[cfg(test)]
 mod tests {
-    use super::server::{route, ControlRequest, RouteError};
+    use super::server::{action_response, route, ControlRequest, RouteError};
     use linea_core::playback::PlaybackAction;
 
     #[test]
@@ -29,6 +29,14 @@ mod tests {
             route("POST", "/__linea_control/action", r#"{"action":"seek","positionMs":5000}"#),
             Ok(ControlRequest::Action(PlaybackAction::Seek(5_000)))
         );
+    }
+
+    #[test]
+    fn action_with_nothing_playing_is_a_conflict() {
+        assert_eq!(action_response(true), (204, String::new()));
+        let (status, body) = action_response(false);
+        assert_eq!(status, 409);
+        assert!(body.contains("nothing playing"));
     }
 
     #[test]

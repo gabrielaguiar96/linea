@@ -35,6 +35,14 @@ describe("applyState", () => {
     expect(view.activeIndex).toBeNull();
   });
 
+  test("retrying clears the lines", () => {
+    const found = applyState(initialView, wire());
+    const view = applyState(found, wire({ lyrics: { status: "retrying", origin: "not-found", document: null }, activeLine: null }));
+    expect(view.status).toBe("retrying");
+    expect(view.lines).toEqual([]);
+    expect(view.activeIndex).toBeNull();
+  });
+
   test("an active line out of range marks no line", () => {
     const view = applyState(initialView, wire({ activeLine: 7 }));
     expect(view.activeIndex).toBeNull();

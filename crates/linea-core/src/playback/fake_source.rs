@@ -14,9 +14,10 @@ impl FakeSource {
     }
 
     /// Apply a transport action at `now_ms`, re-anchoring the position so the clock stays exact.
-    pub fn act(&self, action: PlaybackAction, now_ms: u64) {
+    /// `false` when nothing is playing, so there was nothing to act on.
+    pub fn act(&self, action: PlaybackAction, now_ms: u64) -> bool {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(np) = guard.as_mut() else { return };
+        let Some(np) = guard.as_mut() else { return false };
         let position = match action {
             PlaybackAction::Seek(position) => position,
             _ => np.position_now(now_ms),
@@ -28,6 +29,7 @@ impl FakeSource {
             PlaybackAction::Pause => np.playing = false,
             PlaybackAction::Seek(_) => {}
         }
+        true
     }
 }
 

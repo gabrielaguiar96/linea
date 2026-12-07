@@ -1,6 +1,6 @@
 // View model for the lyrics view, derived from the `linea://state` event (Rust `AppState`).
 
-export type LyricsStatus = "idle" | "loading" | "found" | "not-found";
+export type LyricsStatus = "idle" | "loading" | "found" | "not-found" | "retrying";
 
 export interface WireLine {
   id: string;
