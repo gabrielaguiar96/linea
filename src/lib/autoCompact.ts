@@ -57,8 +57,9 @@ export function restoreStillValid(
   compactoQueAplicamos: { width: number; height: number } | null,
 ): boolean {
   if (compactoQueAplicamos === null) return false;
+  // ±2 px: at a fractional display scale (125 %, 150 %) the window reports the size rounded.
   return (
-    Math.round(atual.width) === Math.round(compactoQueAplicamos.width) &&
-    Math.round(atual.height) === Math.round(compactoQueAplicamos.height)
+    Math.abs(atual.width - compactoQueAplicamos.width) <= 2 &&
+    Math.abs(atual.height - compactoQueAplicamos.height) <= 2
   );
 }

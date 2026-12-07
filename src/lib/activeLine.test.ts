@@ -13,8 +13,10 @@ describe("active line (client side)", () => {
   test("the last line that started, honouring the calibration offset", () => {
     expect(activeLineId(lines, 9_999, 0, true)).toBeNull();
     expect(activeLineId(lines, 15_000, 0, true)).toBe("l1");
-    expect(activeLineId(lines, 10_200, -500, true)).toBeNull(); // lyrics behind: l0 starts at 10 500
-    expect(activeLineId(lines, 10_500, -500, true)).toBe("l0");
+    // Track time of a line = timestamp + offset (the core's rule, and lyricSeekFraction's).
+    expect(activeLineId(lines, 10_200, 500, true)).toBeNull();
+    expect(activeLineId(lines, 10_500, 500, true)).toBe("l0");
+    expect(activeLineId(lines, 9_500, -500, true)).toBe("l0");
   });
 
   test("unsynced lyrics have no active line", () => {

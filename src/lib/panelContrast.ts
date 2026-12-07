@@ -16,14 +16,17 @@ const GLASS_BASE_WHITE = 0.34;
 const ASSUMED_DESKTOP = 0.5;
 
 /** The panel's colour where it is brightest (the top of its gradient), as the eye sees it. */
-export function panelBackdrop(panel: HSB): RGB {
+export function panelBackdrop(panel: HSB, baseWhite = GLASS_BASE_WHITE): RGB {
   const top = hsbToRgb(brightnessScaled(saturate(panel, SURFACE_SATURATE_BOOST), 1.2));
-  const under = GLASS_BASE_WHITE + (1 - GLASS_BASE_WHITE) * ASSUMED_DESKTOP;
+  const under = baseWhite + (1 - baseWhite) * ASSUMED_DESKTOP;
   const mix = (channel: number) => GLASS_TINT_OPACITY * (channel / 255) + (1 - GLASS_TINT_OPACITY) * under;
   return { r: mix(top.r), g: mix(top.g), b: mix(top.b) };
 }
 
-/** How dark (0..0.85) a black layer over the panel must be for white lyrics to keep the contract. */
-export function panelTintAlpha(panel: HSB): number {
-  return lensTintAlpha([panelBackdrop(panel)]);
+/**
+ * How dark (0..0.85) a black layer over the panel must be for white lyrics to keep the contract.
+ * `baseWhite`: the light base under the tint (the wide panel has one; the bar's glass does not).
+ */
+export function panelTintAlpha(panel: HSB, baseWhite = GLASS_BASE_WHITE): number {
+  return lensTintAlpha([panelBackdrop(panel, baseWhite)]);
 }

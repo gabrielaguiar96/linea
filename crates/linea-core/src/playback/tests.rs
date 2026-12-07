@@ -48,10 +48,14 @@ fn active_line_after_last_line_is_last() {
 
 #[test]
 fn active_line_honours_calibration_offset() {
+    // The track time of a line is `timestamp + offset` (the old core's `position - offset`, which
+    // the ported UI modules also use): an offset of +500 starts the 10 s line at 10.5 s.
     let mut doc = synced_doc(&[10_000, 20_000]);
-    doc.calibration_offset_ms = -500; // lyrics behind the audio: the line starts at 10 500
+    doc.calibration_offset_ms = 500;
     assert_eq!(active_line_index(&doc, 10_499), None);
     assert_eq!(active_line_index(&doc, 10_500), Some(0));
+    doc.calibration_offset_ms = -500;
+    assert_eq!(active_line_index(&doc, 9_500), Some(0));
 }
 
 #[test]

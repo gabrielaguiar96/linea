@@ -32,6 +32,7 @@
     waitUntilReadable,
   } from "./coverTint";
   import { panelTintAlpha } from "./panelContrast";
+  import { type Stamp, stamped } from "./stamp";
   import {
     type LyricLine,
     instrumentalDisplayLines,
@@ -264,7 +265,9 @@
    * entrega o `interpolatedPositionMs` do nativo. É a mesma posição que já
    * governa o resto desta superfície, então o realce nunca discorda da linha.
    */
-  const activeWordIndex = $derived(currentWordIndex(displayLines, currentLineId, positionMs));
+  // Lyric time: the track position minus the calibration offset (a line plays at `timestamp + offset`).
+  const lyricTimeMs = $derived(positionMs - calibrationOffsetMs);
+  const activeWordIndex = $derived(currentWordIndex(displayLines, currentLineId, lyricTimeMs));
 
   /**
    * `!title.isEmpty` — o mesmo portão que o `noLyricsCollapsed` do view model
@@ -384,7 +387,9 @@
    * nativo. Enquanto a amostra não sai (fixture com capa em CSS, capa que ainda
    * não carregou), vale o mesmo fallback que o painel pinta.
    */
-  let panelColor = $state<HSB | null>(null);
+  // Stamped with the cover it was read from: a new track never wears the previous cover's tint.
+  let panelStamp = $state<Stamp<HSB>>(null);
+  const panelColor = $derived(stamped(panelStamp, cover));
   /** Darkening the panel needs for white lyrics to keep 4.5:1 (owner, 2026-12-07); 0 on dark covers. */
   const panelTint = $derived(panelColor === null ? 0 : panelTintAlpha(panelColor));
   const glass = $derived(
@@ -422,7 +427,7 @@
       const edge = sampleEdgeHSB(image);
       if (edge === null) return;
       const tint = edgeTint(edge);
-      panelColor = glassColorForWhiteLyrics(tint.color, tint.isLight);
+      if (loaded) panelStamp = { key: loaded, value: glassColorForWhiteLyrics(tint.color, tint.isLight) };
     });
   }
 
@@ -451,7 +456,7 @@
     void tick().then(() => {
       if (cancelled) return;
       element
-        .querySelector<HTMLElement>(`[data-line="${id}"]`)
+        .querySelector<HTMLElement>(`[data-line="${CSS.escape(id)}"]`)
         ?.scrollIntoView({ block: "center", behavior: "instant" });
     });
     return () => {
@@ -614,6 +619,7 @@
           aria-valuetext={progressAccessibilityValue(
             wirePreview === null ? positionMs : fractionToPositionMs(wirePreview, durationMs),
             durationMs,
+            t("of"),
           )}
           aria-disabled={durationMs <= 0}
           onpointerdown={onWirePointerDown}
@@ -722,7 +728,7 @@
                 <InstrumentalDots
                   startMs={line.timestampMs ?? 0}
                   endsAtMs={instrumentalEndsAtMs(displayLines, index)}
-                  {positionMs}
+                  positionMs={lyricTimeMs}
                 />
               {:else if words.length > 0}
                 <!-- Karaokê: a varredura é marcada por COR e só por cor. Nada
@@ -1138,7 +1144,7 @@
     cursor: default;
   }
   .ptc__wire-band:focus-visible {
-    outline: 1px solid var(--brand-accent);
+    outline: 1px solid rgba(255, 255, 255, 0.85);
     outline-offset: 2px;
   }
 </style>

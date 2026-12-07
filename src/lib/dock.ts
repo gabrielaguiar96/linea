@@ -308,3 +308,11 @@ export function expandTarget(lastTallPresetRaw: string | null | undefined): Tall
 export function shouldRecordTallPreset(modeRaw: string): boolean {
   return modeRaw === "oneColumn" || modeRaw === "twoColumn";
 }
+
+/**
+ * The bar stays locked only while the window is bar-sized: dragging its edge taller than a bar
+ * (`HEIGHT_COMPACT_BAR`) is the owner leaving the bar (linea, PR #4 review).
+ */
+export function dockLockAfterResize(locked: boolean, height: number): boolean {
+  return locked && height <= HEIGHT_COMPACT_BAR;
+}

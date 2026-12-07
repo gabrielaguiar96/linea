@@ -31,11 +31,15 @@ pub fn default_artwork_dir() -> PathBuf {
         .unwrap_or_else(|| std::env::temp_dir().join("linea").join("artwork"))
 }
 
-/// Covers come only from the iTunes CDN, over https.
+/// Covers come only from the iTunes CDN, over https on the default port, without userinfo. The URL
+/// is read by the same parser the download uses (a hand split would let "a\\.mzstatic.com" through).
 pub(crate) fn allowed(url: &str) -> bool {
-    let Some(rest) = url.strip_prefix("https://") else { return false };
-    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    host == "mzstatic.com" || host.ends_with(".mzstatic.com")
+    let Ok(parsed) = reqwest::Url::parse(url) else { return false };
+    parsed.scheme() == "https"
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+        && parsed.port().is_none()
+        && parsed.host_str().is_some_and(|host| host == "mzstatic.com" || host.ends_with(".mzstatic.com"))
 }
 
 fn cache_path(dir: &Path, url: &str) -> PathBuf {
@@ -74,10 +78,30 @@ pub(crate) async fn fetch_data_url(url: &str, dir: &Path) -> Result<String, Artw
         }
     }
     let http = |e: reqwest::Error| ArtworkFetchError::Http(e.to_string());
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(8)).user_agent("Linea/0.1.0").build().map_err(http)?;
-    let bytes = client.get(url).send().await.map_err(http)?.error_for_status().map_err(http)?.bytes().await.map_err(http)?;
-    if bytes.is_empty() || bytes.len() > MAX_ARTWORK_BYTES {
-        return Err(ArtworkFetchError::Size(bytes.len()));
+    // No redirects: a hop would land on a host `allowed` never saw.
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .user_agent("Linea/0.1.0")
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(http)?;
+    let mut response = client.get(url).send().await.map_err(http)?;
+    if !response.status().is_success() {
+        return Err(ArtworkFetchError::Http(format!("status {}", response.status())));
+    }
+    if let Some(declared) = response.content_length().filter(|&n| n as usize > MAX_ARTWORK_BYTES) {
+        return Err(ArtworkFetchError::Size(declared as usize));
+    }
+    // Read in chunks and stop at the cap: an undeclared body never lands whole in memory.
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(http)? {
+        bytes.extend_from_slice(&chunk);
+        if bytes.len() > MAX_ARTWORK_BYTES {
+            return Err(ArtworkFetchError::Size(bytes.len()));
+        }
+    }
+    if bytes.is_empty() {
+        return Err(ArtworkFetchError::Size(0));
     }
     // The cache is an optimization: failing to write it must not lose the cover.
     if std::fs::create_dir_all(dir).is_ok() {

@@ -12,7 +12,10 @@
     glassColorForWhiteLyrics,
     sampleEdgeHSB,
     surfaceGradient,
+    waitUntilReadable,
   } from "./coverTint";
+  import { panelTintAlpha } from "./panelContrast";
+  import { type Stamp, stamped } from "./stamp";
   import {
     DOCK_COVER_PLACEHOLDER,
     DOCK_COVER_RADIUS,
@@ -72,6 +75,8 @@
     skipDisabled = false,
     isPlaying = true,
     positionMs = 0,
+    /** Lyric time = track position − offset: the dots run on lyric time. */
+    calibrationOffsetMs = 0,
     durationMs = 0,
     /**
      * `LineaDesign.LyricTextScale` — o default resolvido é LARGE (1.2), não
@@ -118,6 +123,7 @@
     skipDisabled?: boolean;
     isPlaying?: boolean;
     positionMs?: number;
+    calibrationOffsetMs?: number;
     durationMs?: number;
     textScale?: number;
     onPlayPause?: () => void;
@@ -218,7 +224,11 @@
    * Enquanto a amostra não sai (capa em CSS do fixture, capa ainda carregando)
    * vale o mesmo fallback que o painel pinta.
    */
-  let panelColor = $state<HSB | null>(null);
+  // Stamped with the cover it was read from: a new track never wears the previous cover's tint.
+  let panelStamp = $state<Stamp<HSB>>(null);
+  const panelColor = $derived(stamped(panelStamp, cover));
+  /** Darkening for white lyrics to keep 4.5:1 on a light cover; the bar's glass has no light base. */
+  const glassTint = $derived(panelColor === null ? 0 : panelTintAlpha(panelColor, 0));
   const glass = $derived(
     panelColor === null
       ? { top: DOCK_GLASS_FALLBACK_COLOR, bottom: DOCK_GLASS_FALLBACK_COLOR }
@@ -227,10 +237,15 @@
 
   function readCoverTint(event: Event) {
     const image = event.currentTarget as HTMLImageElement;
-    const edge = sampleEdgeHSB(image);
-    if (edge === null) return;
-    const tint = edgeTint(edge);
-    panelColor = glassColorForWhiteLyrics(tint.color, tint.isLight);
+    const loaded = cover;
+    // In WKWebView the `load` event comes before the image can be read by a canvas.
+    void waitUntilReadable(image).then(() => {
+      if (loaded !== cover || !loaded) return; // the track changed while waiting
+      const edge = sampleEdgeHSB(image);
+      if (edge === null) return;
+      const tint = edgeTint(edge);
+      panelStamp = { key: loaded, value: glassColorForWhiteLyrics(tint.color, tint.isLight) };
+    });
   }
 </script>
 
@@ -267,6 +282,9 @@
     style:--glass-bottom={glass.bottom}
     style:--glass-opacity={DOCK_GLASS_COVER_OPACITY}
   ></div>
+  {#if glassTint > 0}
+    <div class="dock__glass-tint" aria-hidden="true" style:background="rgba(0,0,0,{glassTint})"></div>
+  {/if}
 
   <div
     class="dock__row"
@@ -322,12 +340,12 @@
            instrumental, varredura por palavra quando há tempo por palavra, e
            texto puro no resto. A capacidade já existia na UI web e estava
            ligada só lá. -->
-      {#if showLine && currentLineData?.isInstrumental}
+      {#if currentLineData?.isInstrumental}
         <span class="dock__center is-line" style:font-size="{fontSize}px">
           <InstrumentalDots
             startMs={currentLineData.timestampMs ?? 0}
-            endsAtMs={currentLineEndsAtMs ?? (currentLineData.timestampMs ?? 0)}
-            {positionMs}
+            endsAtMs={currentLineEndsAtMs}
+            positionMs={positionMs - calibrationOffsetMs}
           />
         </span>
       {:else if showLine && (currentLineData?.words?.length ?? 0) > 0}
@@ -481,6 +499,12 @@
     justify-content: center;
   }
 
+  .dock__glass-tint {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+  }
   .dock__glass {
     position: absolute;
     inset: 0;

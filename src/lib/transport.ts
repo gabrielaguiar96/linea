@@ -133,10 +133,10 @@ export function adjustedSeekFraction(
   return clamp01(positionMs / durationMs + (increment ? 0.05 : -0.05));
 }
 
-/** `LineaStrings.Player.progressValue` — "1:24 de 3:10". Só o decorrido sem duração. */
-export function progressAccessibilityValue(positionMs: number, durationMs: number): string {
+/** `LineaStrings.Player.progressValue` — "1:24 de 3:10" / "1:24 of 3:10" (`of` from i18n). */
+export function progressAccessibilityValue(positionMs: number, durationMs: number, of: string): string {
   if (durationMs <= 0) return formatTime(positionMs);
-  return `${formatTime(positionMs)} de ${formatTime(durationMs)}`;
+  return `${formatTime(positionMs)} ${of} ${formatTime(durationMs)}`;
 }
 
 // --- Volume ---------------------------------------------------------------

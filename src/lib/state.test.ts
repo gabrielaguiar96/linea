@@ -8,6 +8,7 @@ const wire = (over: Partial<WireState> = {}): WireState => ({
     status: "found",
     origin: "lrclib",
     document: {
+      synced: true,
       lines: [
         { id: "l0", text: "all the pretty girls" },
         { id: "l1", text: "my head is full of poison" },

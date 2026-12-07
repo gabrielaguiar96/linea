@@ -66,7 +66,15 @@ export const initialView: ViewState = {
 };
 
 const sameLines = (a: LyricLine[], b: LyricLine[]) =>
-  a.length === b.length && a.every((line, i) => line.id === b[i].id && line.text === b[i].text && line.timestampMs === b[i].timestampMs);
+  a.length === b.length &&
+  a.every(
+    (line, i) =>
+      line.id === b[i].id &&
+      line.text === b[i].text &&
+      line.timestampMs === b[i].timestampMs &&
+      (line.words?.length ?? 0) === (b[i].words?.length ?? 0) &&
+      (line.isInstrumental ?? false) === (b[i].isInstrumental ?? false),
+  );
 
 function clockFrom(np: WireNowPlaying | null): Clock | null {
   if (!np || np.positionMs === undefined || np.positionAtMs === undefined) return null;
@@ -87,7 +95,8 @@ export function applyState(prev: ViewState, next: WireState): ViewState {
     artist: next.nowPlaying?.artist ?? null,
     album: next.nowPlaying?.album ?? null,
     lines,
-    activeIndex: active !== null && active >= 0 && active < lines.length ? active : null,
+    // Unsynced lyrics never have an active line, whatever the core sent.
+    activeIndex: (document?.synced ?? false) && active !== null && active >= 0 && active < lines.length ? active : null,
     synced: document?.synced ?? false,
     calibrationOffsetMs: document?.calibrationOffsetMs ?? 0,
     clock: clockFrom(next.nowPlaying),
@@ -103,4 +112,9 @@ export function clockInput(clock: Clock): PlayheadInput {
     playbackState: clock.playing ? "playing" : "paused",
     durationMs: clock.durationMs,
   };
+}
+
+/** Which track the view shows: changes with the track, never with the clock. */
+export function trackKey(view: ViewState): string {
+  return `${view.title ?? ""}\u0000${view.artist ?? ""}`;
 }

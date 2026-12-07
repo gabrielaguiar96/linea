@@ -27,6 +27,7 @@ const en = {
   stalledDetail: "Check your connection",
   retry: "Try again",
   instrumental: "Instrumental",
+  of: "of",
 } as const;
 
 export type StringKey = keyof typeof en;
@@ -58,6 +59,7 @@ export const STRINGS: Record<Locale, Record<StringKey, string>> = {
     stalledDetail: "Verifique sua conexão",
     retry: "Tentar de novo",
     instrumental: "Trecho instrumental",
+    of: "de",
   },
 };
 
