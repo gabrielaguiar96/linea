@@ -1,0 +1,21 @@
+diff --git a/src/adapter/now_playing.m b/src/adapter/now_playing.m
+index 39e68c6..768000d 100644
+--- a/src/adapter/now_playing.m
++++ b/src/adapter/now_playing.m
+@@ -156,6 +156,16 @@ void waitForCommandCompletion() {
+           }
+           return nil;
+         });
++        // Linea: the date at which the player says its elapsed time was valid. Chrome publishes
++        // the position of its last event and that event's date; `timestamp` is when the info
++        // arrived, a few hundred ms later (measured 129-386 ms behind; with this date 27-71 ms).
++        setValue(@"playbackDateEpochMicros", ^id {
++          id date = information[@"kMRMediaRemoteNowPlayingInfoCurrentPlaybackDate"];
++          if (date != nil && [date isKindOfClass:[NSDate class]]) {
++              return @(floor([date timeIntervalSince1970] * 1000 * 1000));
++          }
++          return nil;
++        });
+     }
+ 
+     // Some of the following keys might fail due to not being convertible
