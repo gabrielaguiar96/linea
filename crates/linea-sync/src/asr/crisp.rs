@@ -191,7 +191,7 @@ struct State {
     backoff: Backoff,
 }
 
-/// A running CrispASR server. A failed request restarts it and counts as an empty chunk.
+/// A running CrispASR server. A failed request restarts it and loses only that chunk (`ChunkFailed`).
 pub struct CrispServer {
     bin: PathBuf,
     model: PathBuf,
@@ -236,7 +236,7 @@ impl CrispServer {
 impl Transcriber for CrispServer {
     /// One request at a time. When the server is down, this call waits for the restart (the
     /// backoff, then the model load) before it sends the chunk; a failed request or restart
-    /// returns `Ok(vec![])` and schedules the next restart.
+    /// returns `Err(ChunkFailed)` and schedules the next restart.
     async fn transcribe(&self, wav: Vec<u8>, language: &str) -> Result<Vec<Word>, AsrError> {
         let mut state = self.state.lock().await;
         if state.running.as_mut().is_some_and(Running::exited) {
@@ -252,7 +252,7 @@ impl Transcriber for CrispServer {
                     Ok(running) => state.running.insert(running).port,
                     Err(error) => {
                         self.crashed(&mut state, &error.to_string());
-                        return Ok(Vec::new());
+                        return Err(AsrError::ChunkFailed(error.to_string()));
                     }
                 }
             }
@@ -264,7 +264,7 @@ impl Transcriber for CrispServer {
             }
             Err(error) => {
                 self.crashed(&mut state, &error.to_string());
-                Ok(Vec::new())
+                Err(AsrError::ChunkFailed(error.to_string()))
             }
         }
     }

@@ -8,12 +8,29 @@ const CHUNK_MS: u64 = 15_000;
 const OVERLAP_MS: u64 = 2_000;
 
 /// The covered time ranges `[start, end)`, sorted, disjoint and not touching.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct Coverage {
     spans: Vec<(u64, u64)>,
 }
 
 impl Coverage {
+    pub(crate) fn from_spans(spans: &[(u64, u64)]) -> Self {
+        let mut coverage = Self::default();
+        for &(start, end) in spans {
+            coverage.add(start, end);
+        }
+        coverage
+    }
+
+    pub(crate) fn spans(&self) -> &[(u64, u64)] {
+        &self.spans
+    }
+
+    /// Nothing of `[0, duration)` is left.
+    pub(crate) fn complete(&self, duration: u64) -> bool {
+        self.first_gap(0, duration).is_none()
+    }
+
     fn span_at(&self, t: u64) -> Option<(u64, u64)> {
         self.spans.iter().copied().find(|&(s, e)| s <= t && t < e)
     }
@@ -23,6 +40,9 @@ impl Coverage {
     }
 
     pub(crate) fn add(&mut self, start: u64, end: u64) {
+        if start >= end {
+            return;
+        }
         self.spans.push((start, end));
         self.spans.sort_unstable();
         let mut merged: Vec<(u64, u64)> = Vec::with_capacity(self.spans.len());

@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use tokio::sync::{oneshot, Notify};
+
 use super::*;
 use crate::fetch::{FetchError, SourceKind};
 
@@ -73,11 +75,43 @@ fn request(lines: Vec<LyricLine>) -> SyncRequest {
     }
 }
 
+/// Sends on its channel when dropped: proof that a pending call was cancelled.
+struct DropSignal(Option<oneshot::Sender<()>>);
+
+impl Drop for DropSignal {
+    fn drop(&mut self) {
+        if let Some(tx) = self.0.take() {
+            let _ = tx.send(());
+        }
+    }
+}
+
+/// A call that never returns: `started` is notified when it begins, `dropped` fires when it is cancelled.
+#[derive(Default)]
+struct Hold {
+    started: Notify,
+    dropped: Mutex<Option<oneshot::Sender<()>>>,
+}
+
+impl Hold {
+    fn arm(&self) -> oneshot::Receiver<()> {
+        let (tx, rx) = oneshot::channel();
+        *self.dropped.lock().unwrap() = Some(tx);
+        rx
+    }
+
+    async fn forever(&self) {
+        let _signal = DropSignal(self.dropped.lock().unwrap().take());
+        self.started.notify_one();
+        std::future::pending::<()>().await;
+    }
+}
+
 #[derive(Default)]
 struct FakeFetcher {
     id: Option<String>,
     /// The download never ends (to cancel it).
-    hang: bool,
+    hang: Option<Hold>,
     finds: AtomicUsize,
     downloads: AtomicUsize,
 }
@@ -99,8 +133,8 @@ impl AudioFetcher for FakeFetcher {
         self.downloads.fetch_add(1, Ordering::SeqCst);
         let file = dir.join(format!("{video_id}.m4a"));
         std::fs::write(&file, b"not really audio")?;
-        if self.hang {
-            std::future::pending::<()>().await;
+        if let Some(hold) = &self.hang {
+            hold.forever().await;
         }
         Ok(file)
     }
@@ -112,13 +146,16 @@ struct FakeAsr {
     sung: Vec<(String, u64)>,
     chunk: Arc<Mutex<Option<(u64, u64)>>>,
     calls: AtomicUsize,
-    delay: Duration,
     error: Mutex<Option<AsrError>>,
+    /// This call (1-based) loses its chunk (`ChunkFailed`).
+    fail_call: Option<usize>,
+    /// This call (1-based) never returns.
+    hold_call: Option<(usize, Hold)>,
 }
 
 impl FakeAsr {
     fn new(sung: Vec<(String, u64)>, chunk: Arc<Mutex<Option<(u64, u64)>>>) -> Self {
-        Self { sung, chunk, calls: AtomicUsize::new(0), delay: Duration::ZERO, error: Mutex::new(None) }
+        Self { sung, chunk, calls: AtomicUsize::new(0), error: Mutex::new(None), fail_call: None, hold_call: None }
     }
 }
 
@@ -126,11 +163,18 @@ impl FakeAsr {
 impl Transcriber for FakeAsr {
     async fn transcribe(&self, _wav: Vec<u8>, language: &str) -> Result<Vec<Word>, AsrError> {
         assert_eq!(language, "en");
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
         if let Some(error) = self.error.lock().unwrap().take() {
             return Err(error);
         }
-        tokio::time::sleep(self.delay).await;
+        if self.fail_call == Some(call) {
+            return Err(AsrError::ChunkFailed("the server went away".into()));
+        }
+        if let Some((n, hold)) = &self.hold_call {
+            if *n == call {
+                hold.forever().await;
+            }
+        }
         let (start, end) = self.chunk.lock().unwrap().expect("on_chunk runs before transcribe");
         let mut heard = Vec::new();
         for (text, at) in &self.sung {
@@ -156,6 +200,7 @@ struct Rig {
     progress: Vec<u8>,
     /// The user seeks here while the first chunk is being transcribed.
     seek: Option<u64>,
+    duration_ms: u64,
 }
 
 fn sung_at(shift: impl Fn(usize) -> u64) -> Vec<(String, u64)> {
@@ -178,6 +223,7 @@ impl Rig {
             silent: None,
             progress: Vec::new(),
             seek: None,
+            duration_ms: 200_000,
         }
     }
 
@@ -223,7 +269,7 @@ impl Rig {
             *current.lock().unwrap() = Some((start, end));
         });
         run_with(
-            request(lines),
+            SyncRequest { duration_ms: self.duration_ms, ..request(lines) },
             Arc::new(move || *playhead.lock().unwrap()),
             self.fetcher.clone(),
             self.asr.clone(),
@@ -425,33 +471,103 @@ async fn words_are_cached_per_video_id() {
 
 #[tokio::test]
 async fn dropping_the_receiver_stops_the_session() {
+    // Dropped while the 2nd chunk is being transcribed: that call is cancelled, no other starts.
     let mut rig = Rig::new(FakeFetcher::with_id("vid-a"));
-    Arc::get_mut(&mut rig.asr).unwrap().delay = Duration::from_millis(20);
-    let mut rx = rig.start(synced_lines());
-    while !matches!(next(&mut rx).await.expect("a correction"), SyncUpdate::Times(_)) {}
+    Arc::get_mut(&mut rig.asr).unwrap().hold_call = Some((2, Hold::default()));
+    let hold = &rig.asr.hold_call.as_ref().unwrap().1;
+    let cancelled = hold.arm();
+    let rx = rig.start(synced_lines());
+    hold.started.notified().await;
     drop(rx);
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    let calls = rig.asr.calls.load(Ordering::SeqCst);
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(rig.asr.calls.load(Ordering::SeqCst), calls);
-    assert!(calls < 14, "it stopped long before the end: {calls} calls");
-    assert!(!rig.cache.path().join("sync/words/vid-a.json").exists(), "a partial transcript is never cached");
+    cancelled.await.expect("the pending transcription is dropped with the session");
+    assert_eq!(rig.asr.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(rig.tmp_entries(), 0);
 
-    // Dropped in the middle of the download: the session's directory goes with it.
-    let rig = Rig::new(Arc::new(FakeFetcher { id: Some("vid-a".into()), hang: true, ..Default::default() }));
-    let mut rx = rig.start(synced_lines());
-    assert_eq!(next(&mut rx).await, Some(SyncUpdate::Status(SyncStatus::FindingAudio)));
-    tokio::time::timeout(Duration::from_secs(20), async {
-        while rig.fetcher.downloads.load(Ordering::SeqCst) == 0 {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .expect("the download starts");
+    // Dropped in the middle of the download: the session's directory goes with it. (The test
+    // runtime has one thread: when the signal arrives, the whole session has been dropped.)
+    let fetcher = Arc::new(FakeFetcher { id: Some("vid-a".into()), hang: Some(Hold::default()), ..Default::default() });
+    let cancelled = fetcher.hang.as_ref().unwrap().arm();
+    let rig = Rig::new(fetcher);
+    let rx = rig.start(synced_lines());
+    rig.fetcher.hang.as_ref().unwrap().started.notified().await;
     assert_eq!(rig.tmp_entries(), 1);
     drop(rx);
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    cancelled.await.expect("the pending download is dropped with the session");
     assert_eq!(rig.tmp_entries(), 0);
+}
+
+fn kept(cache: &Path) -> cache::Heard {
+    cache::load(&cache.join("sync/words/vid-a.json")).expect("the words are kept")
+}
+
+#[tokio::test]
+async fn an_interrupted_session_is_resumed_by_the_next() {
+    let mut first = Rig::new(FakeFetcher::with_id("vid-a"));
+    Arc::get_mut(&mut first.asr).unwrap().hold_call = Some((3, Hold::default()));
+    let hold = &first.asr.hold_call.as_ref().unwrap().1;
+    let cancelled = hold.arm();
+    let rx = first.start(synced_lines());
+    hold.started.notified().await;
+    drop(rx);
+    cancelled.await.unwrap();
+    assert_eq!(first.chunks()[..2], [(58_000, 73_000), (71_000, 86_000)]);
+    assert_eq!(kept(first.cache.path()).covered.spans(), [(58_000, 86_000)]);
+
+    let resumed = Rig::new(FakeFetcher::with_id("vid-a"));
+    let all = collect(resumed.start_in(first.cache.path(), synced_lines())).await;
+    // The kept words correct the lyrics before anything is downloaded.
+    assert_eq!(statuses(&all)[..2], [SyncStatus::FindingAudio, SyncStatus::Corrected]);
+    let chunks = resumed.chunks();
+    assert!(chunks.iter().all(|&(start, _)| !(58_000..84_000).contains(&start)), "heard again: {chunks:?}");
+    assert_eq!(resumed.fetcher.downloads.load(Ordering::SeqCst), 1);
+    assert_shift(&times(&all).pop().unwrap(), 0..45, -3_000);
+    assert!(kept(first.cache.path()).complete());
+}
+
+#[tokio::test]
+async fn a_lost_chunk_is_not_kept_and_the_next_session_hears_only_it() {
+    let mut first = Rig::new(FakeFetcher::with_id("vid-a"));
+    Arc::get_mut(&mut first.asr).unwrap().fail_call = Some(3);
+    let all = collect(first.start(synced_lines())).await;
+    assert_eq!(statuses(&all).last(), Some(&SyncStatus::Corrected), "the session carries on");
+    let lost = first.chunks()[2];
+    assert_eq!(lost, (84_000, 99_000));
+    let heard = kept(first.cache.path());
+    assert_eq!(heard.covered.spans(), [(0, 86_000), (97_000, 200_000)]);
+    assert!(!heard.complete());
+
+    let second = Rig::new(FakeFetcher::with_id("vid-a"));
+    collect(second.start_in(first.cache.path(), synced_lines())).await;
+    assert_eq!(second.chunks(), vec![lost]);
+    assert_eq!(second.fetcher.downloads.load(Ordering::SeqCst), 1);
+    assert!(kept(first.cache.path()).complete());
+}
+
+#[tokio::test]
+async fn a_track_over_20_minutes_is_not_synced() {
+    let mut rig = Rig::new(FakeFetcher::with_id("vid-a"));
+    rig.duration_ms = 20 * 60 * 1000 + 1;
+    let all = collect(rig.start(synced_lines())).await;
+    assert_eq!(all, vec![SyncUpdate::Status(unavailable("too-long"))]);
+    assert_eq!(rig.fetcher.finds.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn old_session_directories_are_swept() {
+    let rig = Rig::new(Arc::new(FakeFetcher::default()));
+    let tmp = rig.cache.path().join("sync/tmp");
+    let two_hours_ago = filetime::FileTime::from_system_time(std::time::SystemTime::now() - Duration::from_secs(2 * 3600));
+    for name in ["session-old", "session-fresh", "other-old"] {
+        std::fs::create_dir_all(tmp.join(name)).unwrap();
+        std::fs::write(tmp.join(name).join("x.webm"), b"x").unwrap();
+    }
+    for name in ["session-old", "other-old"] {
+        filetime::set_file_mtime(tmp.join(name), two_hours_ago).unwrap();
+    }
+    collect(rig.start(synced_lines())).await;
+    assert!(!tmp.join("session-old").exists());
+    assert!(tmp.join("session-fresh").exists(), "a running session's directory stays");
+    assert!(tmp.join("other-old").exists(), "only session directories are swept");
 }
 
 #[tokio::test]

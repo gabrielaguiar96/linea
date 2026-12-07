@@ -3,8 +3,11 @@
 //! it: it only sends updates, and it stops as soon as its receiver is dropped.
 //!
 //! One session does at most one search, one download and one model provisioning, and never
-//! retries: whether a new session ever starts is the caller's decision.
+//! retries: whether a new session ever starts is the caller's decision. What a session heard is
+//! kept per upload, chunk by chunk, so the next session for the same video only transcribes what
+//! is left.
 
+mod cache;
 mod coverage;
 mod lang;
 #[cfg(test)]
@@ -15,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tokio::sync::mpsc;
 
 pub use lang::language_of;
@@ -24,6 +27,7 @@ use crate::align::{align_unsynced, line_times, word_anchors, LyricLine, Word};
 use crate::asr::{ensure_model, AsrError, Transcriber};
 use crate::audio::{decode, is_silent, wav_bytes, AudioError, Pcm16k};
 use crate::fetch::{source_kind, AudioFetcher};
+use cache::Heard;
 use coverage::Coverage;
 
 /// The track to sync. `source` is the media source id (`mediaremote:com.google.Chrome`, ...), which
@@ -47,9 +51,15 @@ pub enum SyncStatus {
     Transcribing,
     /// The first line times were sent; later ones refine them.
     Corrected,
-    /// The lyrics keep their own timing. `reason`: `language`, `no-equivalent`, `windows-runtime`,
-    /// `no-match` (everything was heard and nothing could be trusted), or the step that failed
-    /// (`search`, `download`, `decode`, `model`, `asr`).
+    /// The lyrics keep their own timing; the session has ended. `reason`:
+    /// - `language`: the lyrics are not in one of the model's 14 languages;
+    /// - `too-long`: the track is longer than 20 minutes;
+    /// - `no-equivalent`: no upload carries the same audio;
+    /// - `no-match`: the whole track was heard and no section of the lyrics could be trusted
+    ///   (sent instead of `Corrected` at the end, never after it);
+    /// - `windows-runtime`: Windows lacks the runtime DLLs of the speech server;
+    /// - the step that failed: `search`, `download`, `decode`, `model`, `asr` (`asr` also when no
+    ///   line could be timed and some chunks were lost to the speech server).
     Unavailable { reason: String },
 }
 
@@ -63,6 +73,8 @@ pub enum SyncUpdate {
 /// Room for every model progress step (they are sent without waiting).
 const CHANNEL: usize = 128;
 const SAMPLE_RATE: u64 = 16_000;
+/// Longer tracks are not synced: a 1 h track would hold ~0.9 GB of PCM at once.
+const MAX_DURATION_MS: u64 = 20 * 60 * 1000;
 
 type Decode = Arc<dyn Fn(&Path) -> Result<Pcm16k, AudioError> + Send + Sync>;
 type Progress = Box<dyn Fn(u8) + Send + Sync>;
@@ -78,9 +90,9 @@ pub(crate) struct Hooks {
 }
 
 /// Starts the session for `request` on the current tokio runtime. `playhead` is read before each
-/// chunk. Transcribed words are kept in `<cache>/sync/words/<video id>.json` once the whole track
-/// is heard (the key is the upload, not the track: a clip and the studio version differ); the
-/// downloaded audio lives in `<cache>/sync/tmp/` only until it is decoded.
+/// chunk. What was heard is kept in `<cache>/sync/words/<video id>.json` after every chunk (the key
+/// is the upload, not the track: a clip and the studio version differ). The downloaded audio lives
+/// in `<cache>/sync/tmp/` only until it is decoded.
 pub fn run(
     request: SyncRequest,
     playhead: Arc<dyn Fn() -> Option<u64> + Send + Sync>,
@@ -110,7 +122,7 @@ pub(crate) fn run_with(
 ) -> mpsc::Receiver<SyncUpdate> {
     let (tx, rx) = mpsc::channel(CHANNEL);
     let unsynced = request.lines.iter().all(|l| l.timestamp_ms.is_none());
-    let session = Session { request, unsynced, playhead, fetcher, asr, cache, hooks, tx: tx.clone(), sent: None };
+    let session = Session { request, unsynced, playhead, fetcher, asr, cache, hooks, tx: tx.clone(), sent: None, lost: false };
     tokio::spawn(async move {
         // Dropping the session future stops whatever it awaits (yt-dlp, the transcriber) and
         // removes its temporary directory.
@@ -133,6 +145,8 @@ struct Session {
     tx: mpsc::Sender<SyncUpdate>,
     /// The last times sent.
     sent: Option<Vec<Option<u64>>>,
+    /// A chunk was lost to the speech server in this session.
+    lost: bool,
 }
 
 /// A failed step: logged, and reported by its short name.
@@ -148,6 +162,11 @@ fn asr_failed(step: &'static str, error: &AsrError) -> String {
     }
 }
 
+/// `f` on tokio's blocking pool: file I/O stays off the async threads.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> std::io::Result<T> + Send + 'static) -> std::io::Result<T> {
+    tokio::task::spawn_blocking(f).await.map_err(std::io::Error::other)?
+}
+
 impl Session {
     async fn drive(mut self) {
         if let Err(reason) = self.sync().await {
@@ -160,7 +179,16 @@ impl Session {
     }
 
     async fn sync(&mut self) -> Result<(), String> {
+        let tmp = self.cache.join("sync").join("tmp");
+        let _ = blocking(move || {
+            cache::sweep_stale(&tmp, std::time::SystemTime::now());
+            Ok(())
+        })
+        .await;
         let language = language_of(&self.request.lines).ok_or("language")?;
+        if self.request.duration_ms > MAX_DURATION_MS {
+            return Err("too-long".into());
+        }
         self.status(SyncStatus::FindingAudio).await;
         let request = &self.request;
         let kind = source_kind(&request.source);
@@ -170,27 +198,25 @@ impl Session {
             .await
             .map_err(|e| failed("search", &e))?
             .ok_or("no-equivalent")?;
-        let cached = words_file(&self.cache, &video_id);
-        if let Some(words) = cached.as_deref().and_then(read_words) {
-            self.update(&words).await;
-            return self.finished();
-        }
 
-        self.prepare().await?;
-        let pcm = self.audio(&video_id).await?;
-        self.status(SyncStatus::Transcribing).await;
-        let words = self.transcribe(&pcm, language).await?;
-        if let Some(path) = cached {
-            if let Err(error) = write_words(&path, &words) {
-                tracing::warn!(%error, "cannot keep the transcribed words");
-            }
+        let file = cache::words_file(&self.cache, &video_id);
+        let mut heard = match file.clone() {
+            Some(path) => blocking(move || Ok(cache::load(&path))).await.ok().flatten().unwrap_or_default(),
+            None => Heard::default(),
+        };
+        if !heard.words.is_empty() {
+            self.update(&heard.words).await;
         }
-        self.finished()
-    }
-
-    fn finished(&self) -> Result<(), String> {
+        if !heard.complete() {
+            self.prepare().await?;
+            let pcm = self.audio(&video_id).await?;
+            heard.duration_ms = pcm.0.len() as u64 * 1000 / SAMPLE_RATE;
+            self.status(SyncStatus::Transcribing).await;
+            self.transcribe(&pcm, language, &mut heard, file).await?;
+        }
         match self.sent {
             Some(_) => Ok(()),
+            None if self.lost => Err("asr".into()),
             None => Err("no-match".into()),
         }
     }
@@ -209,12 +235,16 @@ impl Session {
     }
 
     /// The audio of `video_id`, downloaded into a directory of this session's own and decoded; the
-    /// file and the directory are gone when this returns, or when the session is dropped.
+    /// file and the directory are gone when this returns, or when the session is dropped (a
+    /// directory that could not be removed is swept by a later session).
     async fn audio(&self, video_id: &str) -> Result<Pcm16k, String> {
         let parent = self.cache.join("sync").join("tmp");
-        let dir = std::fs::create_dir_all(&parent)
-            .and_then(|()| tempfile::Builder::new().prefix("session-").tempdir_in(&parent))
-            .map_err(|e| failed("download", &e))?;
+        let dir = blocking(move || {
+            std::fs::create_dir_all(&parent)?;
+            tempfile::Builder::new().prefix(cache::TMP_PREFIX).tempdir_in(&parent)
+        })
+        .await
+        .map_err(|e| failed("download", &e))?;
         let file = self.fetcher.download(video_id, dir.path()).await.map_err(|e| failed("download", &e))?;
         let decode = self.hooks.decode.clone();
         let decoded = tokio::task::spawn_blocking(move || {
@@ -229,28 +259,44 @@ impl Session {
         decoded.map_err(|e| failed("decode", &e))
     }
 
-    /// Every chunk the coverage rule hands out, until the whole track is heard. A silent chunk is
-    /// covered without the model. An update follows each transcribed chunk.
-    async fn transcribe(&mut self, pcm: &Pcm16k, language: &str) -> Result<Vec<Word>, String> {
-        let duration = pcm.0.len() as u64 * 1000 / SAMPLE_RATE;
-        let mut coverage = Coverage::default();
-        let mut words: Vec<Word> = Vec::new();
+    /// Every chunk the coverage rule hands out, until the whole track was visited. A silent chunk
+    /// is covered without the model. After each chunk the times are updated and what was heard is
+    /// kept; a chunk lost to the speech server is visited (no retry here) but not kept as heard.
+    async fn transcribe(&mut self, pcm: &Pcm16k, language: &str, heard: &mut Heard, file: Option<PathBuf>) -> Result<(), String> {
+        let duration = heard.duration_ms;
+        let mut visited: Coverage = heard.covered.clone();
         let mut last_end = None;
-        while let Some((start, end)) = coverage.next_chunk(duration, (self.playhead)(), last_end) {
+        while let Some((start, end)) = visited.next_chunk(duration, (self.playhead)(), last_end) {
+            visited.add(start, end);
+            last_end = Some(end);
             if !is_silent(pcm, start, end) {
                 (self.hooks.on_chunk)(start, end);
-                let heard = self.asr.transcribe(wav_bytes(pcm, start, end), language).await.map_err(|e| asr_failed("asr", &e))?;
-                let heard = heard
-                    .into_iter()
-                    .map(|w| Word { text: w.text, start_ms: w.start_ms + start, end_ms: w.end_ms + start })
-                    .collect();
-                words = coverage.merge(&words, start, end, heard);
-                self.update(&words).await;
+                match self.asr.transcribe(wav_bytes(pcm, start, end), language).await {
+                    Ok(words) => {
+                        let words = words
+                            .into_iter()
+                            .map(|w| Word { text: w.text, start_ms: w.start_ms + start, end_ms: w.end_ms + start })
+                            .collect();
+                        heard.words = heard.covered.merge(&heard.words, start, end, words);
+                        self.update(&heard.words).await;
+                    }
+                    Err(AsrError::ChunkFailed(why)) => {
+                        tracing::warn!(start, end, %why, "chunk lost; a later session transcribes it again");
+                        self.lost = true;
+                        continue;
+                    }
+                    Err(error) => return Err(asr_failed("asr", &error)),
+                }
             }
-            coverage.add(start, end);
-            last_end = Some(end);
+            heard.covered.add(start, end);
+            if let Some(path) = file.clone() {
+                let snapshot = heard.clone();
+                if let Err(error) = blocking(move || cache::store(&path, &snapshot)).await {
+                    tracing::warn!(%error, "cannot keep the transcribed words");
+                }
+            }
         }
-        Ok(words)
+        Ok(())
     }
 
     /// Line times from all the words so far, sent when they changed; the first ones also send
@@ -274,35 +320,4 @@ impl Session {
             self.status(SyncStatus::Corrected).await;
         }
     }
-}
-
-#[derive(Serialize, Deserialize)]
-struct StoredWord {
-    text: String,
-    start_ms: u64,
-    end_ms: u64,
-}
-
-/// `<cache>/sync/words/<id>.json`, for an id that cannot leave that directory.
-fn words_file(cache: &Path, video_id: &str) -> Option<PathBuf> {
-    let safe = !video_id.is_empty() && video_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-    safe.then(|| cache.join("sync").join("words").join(format!("{video_id}.json")))
-}
-
-fn read_words(path: &Path) -> Option<Vec<Word>> {
-    let stored: Vec<StoredWord> = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-    Some(stored.into_iter().map(|w| Word { text: w.text, start_ms: w.start_ms, end_ms: w.end_ms }).collect())
-}
-
-/// Written to `.part` and renamed, so a reader never sees half a file.
-fn write_words(path: &Path, words: &[Word]) -> std::io::Result<()> {
-    let stored: Vec<StoredWord> =
-        words.iter().map(|w| StoredWord { text: w.text.clone(), start_ms: w.start_ms, end_ms: w.end_ms }).collect();
-    let json = serde_json::to_vec(&stored).map_err(std::io::Error::other)?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let part = path.with_extension("json.part");
-    std::fs::write(&part, json)?;
-    std::fs::rename(&part, path)
 }
