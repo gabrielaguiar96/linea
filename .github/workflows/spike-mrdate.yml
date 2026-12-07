@@ -3,9 +3,10 @@ name: spike-mrdate
 # commit with a patch that emits every NSDate of the now-playing dictionary, then measures Chrome's
 # clock against each candidate reference (scripts/spikes/mediaremote-date.ts).
 on:
-  push:
-    branches: [spike/mediaremote-date]
-  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/spikes/mediaremote-date.ts
+      - .github/workflows/spike-mrdate.yml
 
 jobs:
   mrdate-macos:
