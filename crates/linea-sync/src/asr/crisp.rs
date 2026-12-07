@@ -24,7 +24,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// Threads for the CPU work (measured with 6 on a 12-thread PC); never more than the machine has.
 const MAX_THREADS: usize = 6;
 /// The server logs a line per request: keep only the last ones, for crash reports.
-const TAIL_LINES: usize = 20;
+const TAIL_LINES: usize = 40;
 /// How long the log of a process that exited may take to reach its end.
 const TAIL_SETTLE: Duration = Duration::from_secs(1);
 
@@ -173,6 +173,11 @@ impl CrispServer {
     /// Failed requests and failed restarts so far.
     pub fn crashes(&self) -> u32 {
         self.crashes.load(Ordering::SeqCst)
+    }
+
+    /// The last lines the running server wrote to stderr (its backend and devices, at startup).
+    pub async fn log_tail(&self) -> String {
+        self.state.lock().await.running.as_ref().map(|running| running.tail.text()).unwrap_or_default()
     }
 
     /// Count a failure, stop the process, and schedule the restart with backoff (1, 2, 4, 8, then 30 s).

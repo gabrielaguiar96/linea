@@ -256,12 +256,16 @@ async fn a_release_with_the_wrong_hash_is_not_installed() {
 use std::time::{Duration, Instant};
 
 /// The server arguments, for the fake.
+#[cfg(unix)]
 const FAKE_ARGS_ENV: &str = "LINEA_FAKE_CRISPASR_ARGS";
 /// The fake closes the connection without an answer on this transcription request (1-based).
+#[cfg(unix)]
 const FAKE_DROP_ENV: &str = "LINEA_FAKE_CRISPASR_DROP_ON";
 /// The fake exits right after answering this transcription request (1-based).
+#[cfg(unix)]
 const FAKE_EXIT_ENV: &str = "LINEA_FAKE_CRISPASR_EXIT_AFTER";
 /// What the fake writes to stderr before it listens.
+#[cfg(unix)]
 const FAKE_LOG_ENV: &str = "LINEA_FAKE_CRISPASR_LOG";
 
 /// A `crispasr` stand-in in `dir`: a script that records each launch in `dir/launches`, then runs

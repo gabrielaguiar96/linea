@@ -94,5 +94,8 @@ jobs:
           afconvert -f WAVE -d LEI16@16000 -c 1 speech.aiff speech.wav
       - name: Transcribe with Metal
         run: |
-          cargo run -p linea-sync --example transcribe -- speech.wav en | tee words.txt
+          cargo run -p linea-sync --example transcribe -- speech.wav en 2> server.txt | tee words.txt
+          cat server.txt
           test "$(sed -n 's/^words: //p' words.txt)" -ge 5
+          # The server's own line names the device it loaded the model on ("backend CPU" without a GPU).
+          grep -E '^cohere_v2: encoder .* backend ' server.txt | grep -v -E 'backend CPU$'
