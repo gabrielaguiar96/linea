@@ -8,6 +8,7 @@ const wire = (over: Partial<WireState> = {}): WireState => ({
     status: "found",
     origin: "lrclib",
     document: {
+      synced: true,
       lines: [
         { id: "l0", text: "all the pretty girls" },
         { id: "l1", text: "my head is full of poison" },
@@ -60,4 +61,40 @@ describe("applyState", () => {
     expect(view.status).toBe("idle");
     expect(view.title).toBeNull();
   });
+
+  test("unsynced_lyrics_show_all_lines_without_active", () => {
+    const view = applyState(initialView, wire({
+      lyrics: { status: "found", origin: "lrclib", document: { synced: false, lines: [{ id: "l0", text: "one" }, { id: "l1", text: "two" }] } },
+      activeLine: null,
+    }));
+    expect(view.synced).toBe(false);
+    expect(view.lines.map((l) => l.text)).toEqual(["one", "two"]);
+    expect(view.activeIndex).toBeNull();
+  });
+
+  test("the clock and the track come from the source", () => {
+    const view = applyState(initialView, wire({
+      nowPlaying: { title: "the cure", artist: "Olivia Rodrigo", album: "GUTS", durationMs: 214_000, positionMs: 60_000, positionAtMs: 1_000, playing: true },
+    }));
+    expect(view.clock).toEqual({ positionMs: 60_000, atMs: 1_000, playing: true, durationMs: 214_000 });
+    expect(view.album).toBe("GUTS");
+    expect(applyState(initialView, wire({ nowPlaying: null })).clock).toBeNull();
+  });
+
+  test("lines keep their timing and words; the calibration offset comes along", () => {
+    const words = [{ text: "all", startMs: 10_000, endMs: 10_300 }];
+    const view = applyState(initialView, wire({
+      lyrics: { status: "found", origin: "lrclib", document: { synced: true, calibrationOffsetMs: -250, lines: [{ id: "l0", text: "all", timestampMs: 10_000, words }] } },
+      activeLine: 0,
+    }));
+    expect(view.lines[0]).toEqual({ id: "l0", text: "all", timestampMs: 10_000, words });
+    expect(view.calibrationOffsetMs).toBe(-250);
+  });
+
+  test("the cover passes through", () => {
+    const view = applyState(initialView, wire({ artwork: { status: "found", url: "https://is1-ssl.mzstatic.com/a.jpg" } }));
+    expect(view.artwork).toEqual({ status: "found", url: "https://is1-ssl.mzstatic.com/a.jpg" });
+    expect(initialView.artwork).toEqual({ status: "idle", url: null });
+  });
 });
+

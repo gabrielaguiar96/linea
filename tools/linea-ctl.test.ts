@@ -26,6 +26,15 @@ describe("buildRequest", () => {
     expect(buildRequest(["action", "previous"]).body).toEqual({ action: "previous" });
   });
 
+  test("window and click", () => {
+    expect(buildRequest(["window"])).toEqual({ method: "GET", path: "/__linea_control/window" });
+    expect(buildRequest(["window", "--size", "420x640"])).toEqual({ method: "POST", path: "/__linea_control/window", body: { width: 420, height: 640 } });
+    expect(() => buildRequest(["window", "--size", "big"])).toThrow();
+    expect(buildRequest(["click", "[data-action=playPause]"])).toEqual({ method: "POST", path: "/__linea_control/click", body: { selector: "[data-action=playPause]" } });
+    expect(() => buildRequest(["click"])).toThrow();
+    expect(buildRequest(["eval", "window.innerWidth"]).body).toEqual({ expression: "window.innerWidth" });
+  });
+
   test("dom", () => {
     expect(buildRequest(["dom"])).toEqual({ method: "GET", path: "/__linea_control/dom" });
   });

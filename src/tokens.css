@@ -1,0 +1,123 @@
+/* Origem: lyric-overlay-plus 346c2e17:src/tokens.css */
+/* Tokens do design system, lidos de
+   `floating-native/Sources/LineaFloating/DesignSystem.swift`.
+
+   Não são estimados de captura: durante os protótipos eu errei duas vezes
+   chutando valores (17 bold onde era 15 medium; o `.callout` do botão
+   "Reabrir" no lugar do chip), e ler o Swift corrigiu as duas. Enquanto as
+   duas UIs coexistirem, o Swift é a fonte da verdade e este arquivo é a
+   cópia — mudou lá, muda aqui. */
+
+@font-face {
+  font-family: "Linea Sans";
+  /* Arquivo, não data: URI. A CSP do app é `font-src: 'self'`, que aceita
+     mesma origem e rejeitaria um data:. */
+  src: url("/fonts/inter-variable-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: block;
+}
+
+:root {
+  /* `LineaDesign.Layout.panelRadius` */
+  --panel-radius: 18px;
+
+  /* Texto sobre fundo escuro (LineaDesign.Text) */
+  --text-primary: rgba(255, 255, 255, 0.92);
+  --text-secondary: rgba(255, 255, 255, 0.64);
+  --text-tertiary: rgba(255, 255, 255, 0.4);
+  --text-hint: rgba(255, 255, 255, 0.5);
+  --text-control-label: rgba(255, 255, 255, 0.85);
+
+  /* Letra: a linha atual é branco cheio, de propósito — legibilidade
+     máxima é o contrato, e a lente adaptativa é calibrada para ela. */
+  --lyric-active: #fff;
+  --lyric-inactive: rgba(255, 255, 255, 0.4);
+  --lyric-current-opacity: 0.98;
+  --lyric-next-opacity: 0.72;
+
+  /* Superfícies (LineaDesign.Surface) */
+  --surface-control-fill: rgba(255, 255, 255, 0.1);
+  --surface-lit-fill: rgba(255, 255, 255, 0.16);
+  --surface-hover-fill: rgba(255, 255, 255, 0.08);
+  --surface-row-highlight: rgba(255, 255, 255, 0.06);
+  --surface-divider: rgba(255, 255, 255, 0.06);
+  --surface-border: rgba(255, 255, 255, 0.08);
+  /* Substrate for the shared floating shell; album-art bodies paint above it (5fa935bc). */
+  --surface-base: #14141a;
+
+  /* Marca: azul único de destaque (docs/brand.md) */
+  --brand-accent: #5b7cfa;
+
+  /* Tipografia (LineaDesign.Typography) */
+  --font: "Linea Sans", system-ui, sans-serif;
+  --font-heading: 600 18px / 1.3 var(--font);
+  --font-body: 400 15px / 1.4 var(--font);
+  --font-body-emphasis: 500 15px / 1.4 var(--font);
+  --font-caption: 400 12px / 1.3 var(--font);
+  --font-chrome: 500 11px / 1.2 var(--font);
+
+  /* Movimento (Motion/MotionTokens.swift). Os NÚMEROS moram em
+     `src/lib/motion.ts`; estas variáveis são a face CSS deles, e há teste
+     conferindo que as duas listas não divergem. Antes disto cada componente
+     escolhia a sua duração à mão. */
+  --motion-hover: 0.12s;
+  --motion-lyric-word: 0.1s;
+  --motion-lyric-scroll: 0.25s;
+  --motion-palette-hold-fade: 0.18s;
+  --motion-palette-crossfade: 0.55s;
+  --motion-window-frame: 0.95s;
+  --motion-window-frame-reduced: 0.28s;
+  --motion-resize-curtain-linger: 0.12s;
+  --motion-backdrop-stagger: 0.12s;
+  --motion-loading-pulse: 0.6s;
+  --motion-loading-pulse-stagger: 0.18s;
+  --motion-loading-shimmer: 1.2s;
+  --motion-attached-follow: 0.18s;
+  --motion-space-switch-fade: 0.12s;
+
+  /* Layout (LineaDesign.Layout) */
+  --radius-panel: 18px;
+  --radius-artwork: 12px;
+  --radius-track: 2px;
+  /* Limiar de duas colunas. 700, não 640 — eu errei este número uma vez
+     ao portar para Rust e os testes não pegaram. */
+  --width-two-column-min: 700px;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+/* A janela é TRANSPARENTE (`transparent(true)`) e quem desenha a forma do
+   painel é isto: o nativo é arredondado em 18pt
+   (`LineaDesign.Layout.panelRadius`) e cantos retos saltam aos olhos lado a
+   lado. `html` também precisa ser transparente, senão pinta um retângulo
+   branco por baixo dos cantos. */
+html {
+  background: transparent;
+}
+
+#app {
+  overflow: hidden;
+  border-radius: var(--panel-radius);
+}
+
+body {
+  font: var(--font-body);
+  color: var(--text-primary);
+  background: transparent;
+  -webkit-font-smoothing: antialiased;
+  /* A janela é arrastada pelo corpo (não há barra de título), então o
+     texto não deve ser selecionável por acidente. */
+  user-select: none;
+  cursor: default;
+  overflow: hidden;
+}
