@@ -7,6 +7,22 @@ import { join } from "node:path";
 const TAURI = join(import.meta.dir, "../src-tauri");
 const plistKeys = (path: string) => [...readFileSync(path, "utf8").matchAll(/<key>([^<]+)<\/key>/g)].map((m) => m[1]);
 
+describe("floating window", () => {
+  const conf = JSON.parse(readFileSync(join(TAURI, "tauri.conf.json"), "utf8"));
+
+  test("window_is_a_transparent_floating_panel", () => {
+    const main = conf.app.windows.find((w: { label: string }) => w.label === "main");
+    // No title bar: the window is the player; CSS draws its rounded shape over a transparent window.
+    expect(main).toMatchObject({ transparent: true, decorations: false, alwaysOnTop: true, visibleOnAllWorkspaces: true });
+    expect([main.width, main.height]).toEqual([600, 600]);
+    // 320 wide: the no-lyrics mini-player (autoCompact.COMPACT_SIZE) must fit.
+    expect([main.minWidth, main.minHeight]).toEqual([320, 54]);
+    // Transparency on the Mac needs the private API flag (and the matching Cargo feature).
+    expect(conf.app.macOSPrivateApi).toBe(true);
+    expect(readFileSync(join(TAURI, "Cargo.toml"), "utf8")).toContain("macos-private-api");
+  });
+});
+
 describe("webview security", () => {
   const conf = JSON.parse(readFileSync(join(TAURI, "tauri.conf.json"), "utf8"));
 

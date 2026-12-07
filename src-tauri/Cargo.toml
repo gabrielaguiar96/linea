@@ -15,14 +15,20 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 linea-core = { path = "../crates/linea-core" }
 linea-media = { path = "../crates/linea-media" }
+tracing = "0.1"
+directories = "6"
+sys-locale = "0.3"
 tokio = { version = "1", features = ["time"] }
 tiny_http = { version = "0.12", optional = true }
 
 [features]
 # Control CLI (spec 7.4): development builds only, never in release.
 control = ["dep:tiny_http"]
+
+[dev-dependencies]
+tempfile = "3"

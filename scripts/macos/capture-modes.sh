@@ -1,0 +1,37 @@
+#!/bin/sh
+# Capture the real floating window in each mode, on a Mac with a desktop (the CI machine): the app
+# runs with the control endpoint, a fake track plays, the window is resized through the CLI, and
+# the whole screen is captured, so the transparency and the shadow over the wallpaper show.
+#
+#   sh scripts/macos/capture-modes.sh <outDir>
+# Needs: target/debug/linea built with `--features control,tauri/custom-protocol`.
+set -eu
+OUT="${1:-shots}"
+mkdir -p "$OUT"
+export LINEA_CACHE_DIR="$(mktemp -d)" LINEA_CONFIG_DIR="$(mktemp -d)"
+./target/debug/linea > "$OUT/app.log" 2>&1 &
+APP=$!
+trap 'kill $APP 2>/dev/null || true' EXIT
+ctl() { bun tools/linea-ctl.ts "$@"; }
+tries=0
+until ctl state >/dev/null 2>&1; do
+  tries=$((tries + 1)); [ $tries -gt 120 ] && { echo "app did not start"; tail -30 "$OUT/app.log"; exit 3; }
+  sleep 0.5
+done
+
+shoot() { sleep "${2:-2.5}"; screencapture -x "$OUT/$1.png"; echo "captured $1"; }
+
+shoot idle 1
+# A dark cover, then a light one: the lyrics must stay legible on both.
+for track in "the cure|Olivia Rodrigo|dark" "Shake It Off|Taylor Swift|light"; do
+  title="${track%%|*}"; rest="${track#*|}"; artist="${rest%%|*}"; tone="${rest#*|}"
+  ctl fake --title "$title" --artist "$artist" --duration 214000 --position 60000 >/dev/null
+  ctl wait --state found --timeout 10000 >/dev/null
+  ctl window --size 380x600 >/dev/null; shoot "column-$tone"
+  ctl window --size 820x560 >/dev/null; shoot "wide-$tone"
+  ctl window --size 420x70 >/dev/null; shoot "bar-$tone"
+  ctl window --size 600x600 >/dev/null
+done
+ctl fake --title "zzqx linea sem letra" --artist "Ninguém" --duration 180000 --position 0 >/dev/null
+ctl wait --state not-found --timeout 10000 >/dev/null
+shoot nolyrics 3

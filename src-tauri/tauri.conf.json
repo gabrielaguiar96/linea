@@ -14,14 +14,23 @@
       {
         "label": "main",
         "title": "Linea",
-        "width": 480,
-        "height": 640
+        "width": 600,
+        "height": 600,
+        "minWidth": 320,
+        "minHeight": 54,
+        "transparent": true,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "visibleOnAllWorkspaces": true,
+        "resizable": true,
+        "shadow": false
       }
     ],
     "security": {
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost",
       "devCsp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost ws://localhost:5173 http://localhost:5173"
-    }
+    },
+    "macOSPrivateApi": true
   },
   "bundle": {
     "active": true,
