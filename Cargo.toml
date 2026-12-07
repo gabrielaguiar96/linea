@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/linea-core", "crates/linea-media", "crates/linea-sync", "src-tauri"]
+members = ["crates/linea-core", "crates/linea-media", "crates/linea-proc", "crates/linea-sync", "src-tauri"]
 resolver = "2"
 
 [profile.release]

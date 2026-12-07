@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - crates/linea-media/**
+      - crates/linea-proc/**
       - crates/linea-core/src/playback/**
       - tests/media/**
       - scripts/headless/**
@@ -15,6 +16,7 @@ on:
     branches: [main]
     paths:
       - crates/linea-media/**
+      - crates/linea-proc/**
       - crates/linea-core/src/playback/**
       - tests/media/**
       - scripts/headless/**
