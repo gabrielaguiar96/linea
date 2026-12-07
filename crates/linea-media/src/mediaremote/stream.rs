@@ -1,58 +1,29 @@
 //! A long-running adapter process that never outlives its owner, and the loop that reads it.
 //! Unix-only (the Mac reader uses it; Linux runs its tests with a fake adapter).
 use std::io::{self, BufRead, BufReader};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+pub(crate) use linea_proc::Guarded;
+use linea_proc::spawn_guarded;
+
 use super::restart_delay;
 
-/// Runs `"$0" "$@"` and ends with it, either way round:
-/// - the owner's end of stdin closes (it dropped the guard, or died: crash, `exit`) → kill it;
-/// - it exits on its own → stop waiting on stdin, so stdout closes and the reader sees the end.
-///
-/// A background job reads /dev/null unless told otherwise, hence stdin travels on fd 3.
-const WATCHDOG: &str = r#"exec 3<&0
-"$0" "$@" </dev/null 3<&- & c=$!
-{ read _ <&3; kill $c 2>/dev/null; } >/dev/null &
-w=$!
-exec 3<&-
-wait $c
-kill $w 2>/dev/null"#;
 /// A stream that lived this long was healthy: the next restart starts from the shortest wait.
 const HEALTHY_RUN: Duration = Duration::from_secs(30);
 const STOP_CHECK: Duration = Duration::from_millis(100);
 
-/// The watchdog process; dropping it stops the adapter and waits for it.
-pub(crate) struct Guarded {
-    child: Child,
-    stdin: Option<ChildStdin>,
-}
-
-impl Drop for Guarded {
-    fn drop(&mut self) {
-        drop(self.stdin.take());
-        let _ = self.child.wait();
-    }
-}
-
-/// Start `program args` behind the watchdog; its stdout comes back for reading.
-pub(crate) fn spawn_guarded(program: &str, args: &[String]) -> io::Result<(Guarded, ChildStdout)> {
-    let mut child = Command::new("/bin/sh")
-        .arg("-c")
-        .arg(WATCHDOG)
-        .arg(program)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let stdin = child.stdin.take();
-    let Some(stdout) = child.stdout.take() else {
+/// Start `program args` behind the guard (`linea-proc`); its stdout comes back for reading.
+pub(crate) fn spawn_adapter(program: &str, args: &[String]) -> io::Result<(Guarded, ChildStdout)> {
+    let mut command = Command::new(program);
+    command.args(args);
+    let mut guard = spawn_guarded(&mut command, Stdio::piped(), Stdio::null())?;
+    let Some(stdout) = guard.take_stdout() else {
         return Err(io::Error::other("adapter has no stdout"));
     };
-    Ok((Guarded { child, stdin }, stdout))
+    Ok((guard, stdout))
 }
 
 /// Stops the reading loop and the adapter it runs.

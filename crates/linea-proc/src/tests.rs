@@ -1,0 +1,157 @@
+use super::*;
+use std::io::{BufRead, BufReader};
+use std::time::Instant;
+
+/// Set in the helper process that `guarded_child_dies_with_its_parent` starts and kills.
+const HELPER_ENV: &str = "LINEA_PROC_TEST_HELPER";
+
+fn wait_until(mut condition: impl FnMut() -> bool, timeout: Duration) -> bool {
+    let end = Instant::now() + timeout;
+    while Instant::now() < end {
+        if condition() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    condition()
+}
+
+/// A child that prints its own pid, then sleeps for a minute.
+fn sleeper() -> Command {
+    #[cfg(unix)]
+    {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "echo $$; exec sleep 60"]);
+        cmd
+    }
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("powershell");
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "[Console]::Out.WriteLine($PID); [Console]::Out.Flush(); Start-Sleep -Seconds 60",
+        ]);
+        cmd
+    }
+}
+
+/// Start the sleeper behind the guard and read its pid.
+fn guarded_sleeper() -> (Guarded, u32) {
+    let mut guard = spawn_guarded(&mut sleeper(), Stdio::piped(), Stdio::null()).unwrap();
+    let mut line = String::new();
+    BufReader::new(guard.take_stdout().unwrap()).read_line(&mut line).unwrap();
+    (guard, line.trim().parse().unwrap())
+}
+
+#[cfg(unix)]
+fn alive(pid: u32) -> bool {
+    // A zombie has already died; `ps` still lists it until it is reaped.
+    std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .is_ok_and(|out| out.status.success() && !String::from_utf8_lossy(&out.stdout).trim_start().starts_with('Z'))
+}
+
+#[cfg(windows)]
+fn alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+    // SAFETY: plain Win32 calls on a handle this function opens and closes.
+    unsafe {
+        let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if handle.is_null() {
+            return false;
+        }
+        let running = WaitForSingleObject(handle, 0) == WAIT_TIMEOUT;
+        CloseHandle(handle);
+        running
+    }
+}
+
+#[test]
+fn restart_backs_off_1_2_4_8_then_30_s() {
+    let secs: Vec<u64> = (0..7).map(|attempt| restart_delay(attempt).as_secs()).collect();
+    assert_eq!(secs, vec![1, 2, 4, 8, 30, 30, 30]);
+}
+
+#[test]
+fn dropping_the_guard_kills_the_child() {
+    let (guard, pid) = guarded_sleeper();
+    assert!(alive(pid));
+    drop(guard);
+    assert!(wait_until(|| !alive(pid), Duration::from_secs(2)), "child {pid} still alive");
+}
+
+#[test]
+fn a_child_that_exits_is_seen_as_exited() {
+    #[cfg(unix)]
+    let mut cmd = {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "exit 0"]);
+        cmd
+    };
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/C", "exit 0"]);
+        cmd
+    };
+    let mut guard = spawn_guarded(&mut cmd, Stdio::null(), Stdio::null()).unwrap();
+    assert!(wait_until(|| matches!(guard.try_wait(), Ok(Some(_))), Duration::from_secs(5)));
+}
+
+#[cfg(unix)]
+#[test]
+fn arguments_environment_directory_and_stderr_reach_the_child() {
+    let dir = std::env::temp_dir();
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", r#"echo "$1 $LINEA_PROC_TEST_VALUE $(pwd -P)" >&2"#, "sh", "first arg"])
+        .env("LINEA_PROC_TEST_VALUE", "value")
+        .current_dir(&dir);
+    let mut guard = spawn_guarded(&mut cmd, Stdio::null(), Stdio::piped()).unwrap();
+    let mut line = String::new();
+    BufReader::new(guard.take_stderr().unwrap()).read_line(&mut line).unwrap();
+    let real_dir = dir.canonicalize().unwrap();
+    assert_eq!(line.trim(), format!("first arg value {}", real_dir.display()));
+}
+
+/// Not a test on its own: the helper process of `guarded_child_dies_with_its_parent`. It starts a
+/// guarded sleeper, reports the sleeper's pid, and waits to be killed.
+#[test]
+#[ignore = "helper process, started by guarded_child_dies_with_its_parent"]
+fn guard_helper() {
+    if std::env::var_os(HELPER_ENV).is_none() {
+        return;
+    }
+    let (_guard, pid) = guarded_sleeper();
+    println!("child-pid={pid}");
+    std::thread::sleep(Duration::from_secs(60));
+}
+
+#[test]
+fn guarded_child_dies_with_its_parent() {
+    let mut helper = Command::new(std::env::current_exe().unwrap())
+        .args(["tests::guard_helper", "--exact", "--ignored", "--nocapture", "--test-threads=1"])
+        .env(HELPER_ENV, "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    // libtest may print the test name on the same line, so look for the marker anywhere.
+    let pid: u32 = BufReader::new(helper.stdout.take().unwrap())
+        .lines()
+        .map_while(Result::ok)
+        .find_map(|line| {
+            let digits: String = line.split("child-pid=").nth(1)?.chars().take_while(char::is_ascii_digit).collect();
+            digits.parse().ok()
+        })
+        .expect("the helper reports its child's pid");
+    assert!(alive(pid));
+    // SIGKILL on Unix, TerminateProcess on Windows: the parent gets no chance to clean up.
+    helper.kill().unwrap();
+    helper.wait().unwrap();
+    assert!(wait_until(|| !alive(pid), Duration::from_secs(2)), "child {pid} outlived its parent");
+}
