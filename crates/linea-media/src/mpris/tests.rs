@@ -1,0 +1,73 @@
+// Origem: lyric-overlay-plus 360b4df9:src-tauri/src/media/linux_mpris.rs (mod tests), adaptado a NowPlaying
+use super::*;
+
+fn spotify_props() -> MprisPlayerProps {
+    MprisPlayerProps {
+        playback_status: "Playing".to_string(),
+        position_us: Some(31_323_000),
+        track_id: Some("/com/spotify/track/4uLU6hMCjMI75M1A2tKUQC".to_string()),
+        title: Some("SHE DID IT AGAIN".to_string()),
+        artists: vec!["Tyla".to_string()],
+        album: Some("TYLA".to_string()),
+        length_us: Some(180_000_000),
+        can_control: true,
+        can_seek: true,
+    }
+}
+
+#[test]
+fn mpris_props_become_the_track_and_its_clock() {
+    let np = now_playing_from_props("org.mpris.MediaPlayer2.spotify", &spotify_props(), 5_000).unwrap();
+    assert_eq!(np.source, "mpris:spotify");
+    assert_eq!((np.title.as_str(), np.artist.as_str(), np.album.as_deref()), ("SHE DID IT AGAIN", "Tyla", Some("TYLA")));
+    assert_eq!(np.duration_ms, Some(180_000));
+    assert_eq!(np.position_ms, 31_323);
+    assert!(np.playing);
+}
+
+#[test]
+fn mpris_position_is_stamped_at_the_read() {
+    let np = now_playing_from_props("org.mpris.MediaPlayer2.spotify", &spotify_props(), 5_000).unwrap();
+    assert_eq!(np.position_at_ms, 5_000);
+    assert_eq!(np.position_now(6_000), 32_323);
+}
+
+#[test]
+fn mpris_missing_position_is_zero() {
+    let props = MprisPlayerProps { position_us: None, ..spotify_props() };
+    assert_eq!(now_playing_from_props("org.mpris.MediaPlayer2.spotify", &props, 0).unwrap().position_ms, 0);
+}
+
+#[test]
+fn mpris_negative_or_zero_length_has_no_duration() {
+    let props = MprisPlayerProps { length_us: Some(0), ..spotify_props() };
+    assert_eq!(now_playing_from_props("org.mpris.MediaPlayer2.spotify", &props, 0).unwrap().duration_ms, None);
+}
+
+#[test]
+fn mpris_without_title_and_artist_is_none() {
+    let props = MprisPlayerProps { playback_status: "Stopped".to_string(), ..Default::default() };
+    assert!(now_playing_from_props("org.mpris.MediaPlayer2.vlc", &props, 0).is_none());
+}
+
+#[test]
+fn mpris_paused_and_stopped_are_not_playing() {
+    for status in ["Paused", "Stopped", ""] {
+        let props = MprisPlayerProps { playback_status: status.to_string(), ..spotify_props() };
+        assert!(!now_playing_from_props("org.mpris.MediaPlayer2.spotify", &props, 0).unwrap().playing, "{status}");
+    }
+}
+
+#[test]
+fn mpris_artists_are_joined() {
+    let props = MprisPlayerProps { artists: vec!["Artist One".into(), " ".into(), "Artist Two".into()], ..spotify_props() };
+    assert_eq!(now_playing_from_props("org.mpris.MediaPlayer2.x", &props, 0).unwrap().artist, "Artist One, Artist Two");
+}
+
+#[test]
+fn player_label_is_the_tail_of_the_bus_name() {
+    assert_eq!(player_label_for("org.mpris.MediaPlayer2.spotify"), "spotify");
+    assert_eq!(player_label_for("org.mpris.MediaPlayer2.chromium.instance123"), "chromium.instance123");
+    assert_eq!(bus_name_for_source("mpris:chromium.instance123").as_deref(), Some("org.mpris.MediaPlayer2.chromium.instance123"));
+    assert_eq!(bus_name_for_source("gsmtc:Spotify.exe"), None);
+}

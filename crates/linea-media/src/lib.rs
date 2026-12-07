@@ -5,6 +5,7 @@
 
 mod choose;
 mod latest;
+mod mpris;
 #[cfg(test)]
 mod tests;
 
@@ -16,5 +17,8 @@ use std::sync::Arc;
 
 /// The reader for this platform, started; `None` where there is none or it cannot start.
 pub fn system_source() -> Option<Arc<dyn NowPlayingSource>> {
+    #[cfg(target_os = "linux")]
+    return Some(mpris::MprisSource::start());
+    #[cfg(not(target_os = "linux"))]
     None
 }
