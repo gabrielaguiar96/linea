@@ -9,3 +9,6 @@ description = "Linea: what the operating system says is playing (MPRIS, GSMTC, M
 linea-core = { path = "../linea-core" }
 serde_json = "1"
 tracing = "0.1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus = "0.9"
