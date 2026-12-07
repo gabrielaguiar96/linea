@@ -19,6 +19,7 @@ O Linea foi reescrito a partir do repo privado `lyric-overlay-plus` por transpla
 | `crates/linea-core/src/lyrics/guards.rs` | `f31057fe:lyrics/mod.rs` 59–63, 84–136, 852–870, 2887–3074 (validação cruzada, guarda de artista, recall do título, decisão de servir o cache) | `cross_validation_tests`, `wrong_track_guard_tests`, `lrclib_content_recall_bypass` |
 | `crates/linea-core/src/playback/`, `src-tauri/src/app_state.rs`, `src-tauri/src/control/`, `tools/linea-ctl.ts`, `scripts/headless/run-linux.sh`, `src/` | novos (o relógio, a CLI de controle e o teste em background substituem as costuras de dogfood antigas, spec 7.4) | `playback::tests` (22), `state.test.ts` (6), `linea-ctl.test.ts` (9), `control::tests` (6), `tests/e2e/base.e2e.test.ts` (5) |
 | `crates/linea-core/src/lyrics/resolve.rs` | a regra do caminho principal de `resolve_lyrics_for_track` (`f31057fe:lyrics/mod.rs` 265–698), sem TTML, CC, QQ, YTM, emissão nem upgrades em background | `resolver_tests` (6, novos, mais 1 de rede `#[ignore]`) |
+| `crates/linea-media/` (`choose`, `latest`), `crates/linea-core/src/playback/router.rs` | novos: escolha de sessão (tocando > pausado; quem já é dono fica), cache com tolerância de 1 s a metadado vazio, regra fake > sistema (spec 4.2) | `linea-media` `tests.rs` (10), `playback::tests` (router, 4) |
 
 Ficaram fora de propósito: QQ (não está na seção 4.3 do spec), TTML/Apple Music (não há player da Apple), `url_policy` (só servia TTML e capas), letra do YTM e CC do YouTube (plano da extensão).
 

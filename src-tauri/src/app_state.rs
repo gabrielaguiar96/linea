@@ -3,34 +3,45 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use linea_core::lyrics::{LrclibProvider, LyricsCache, NetEaseProvider, Resolver};
-use linea_core::playback::{AppState, FakeSource, PlaybackHub, SourceRouter};
+#[cfg(feature = "control")]
+use linea_core::playback::FakeSource;
+use linea_core::playback::{AppState, PlaybackHub, SourceRouter};
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const STATE_EVENT: &str = "linea://state";
 const TICK: Duration = Duration::from_millis(250);
 
-/// Shared app objects. In this plan the only now-playing source is the fake one; the real
-/// platform sources arrive with the now-playing sources plan.
+/// Shared app objects: the hub follows the router, which picks the clock owner (spec 4.2):
+/// the fake source while it has a track (control builds only), otherwise the platform source.
 pub struct AppContext {
     pub hub: PlaybackHub,
-    /// The clock owner (spec 4.2); the control CLI acts through it.
+    /// The control CLI acts through it.
     #[cfg_attr(not(feature = "control"), allow(dead_code))]
     pub router: Arc<SourceRouter>,
-    /// Driven only by the control CLI (`control` feature).
-    #[cfg_attr(not(feature = "control"), allow(dead_code))]
+    /// Driven only by the control CLI.
+    #[cfg(feature = "control")]
     pub fake: Arc<FakeSource>,
 }
 
 impl AppContext {
     pub fn new() -> Self {
-        let fake = Arc::new(FakeSource::default());
         let resolver = Resolver::new(
             Arc::new(LrclibProvider::default()),
             Arc::new(NetEaseProvider::default()),
             LyricsCache::open(LyricsCache::default_dir()),
         );
-        let router = Arc::new(SourceRouter::new(Some(fake.clone()), None));
-        Self { hub: PlaybackHub::new(router.clone(), Arc::new(resolver)), router, fake }
+        #[cfg(feature = "control")]
+        let fake = Arc::new(FakeSource::default());
+        #[cfg(feature = "control")]
+        let router = Arc::new(SourceRouter::new(Some(fake.clone()), linea_media::system_source()));
+        #[cfg(not(feature = "control"))]
+        let router = Arc::new(SourceRouter::new(None, linea_media::system_source()));
+        Self {
+            hub: PlaybackHub::new(router.clone(), Arc::new(resolver)),
+            router,
+            #[cfg(feature = "control")]
+            fake,
+        }
     }
 }
 
