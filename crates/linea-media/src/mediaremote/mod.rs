@@ -51,7 +51,12 @@ pub(crate) fn now_playing_from_payload(payload: &Value, read_at_ms: u64) -> Opti
         album: text(payload, "album"),
         duration_ms: micros_to_ms(payload, "durationMicros").filter(|ms| *ms > 0),
         position_ms: micros_to_ms(payload, "elapsedTimeMicros").unwrap_or(0),
-        position_at_ms: micros_to_ms(payload, "timestampEpochMicros").filter(|ms| *ms > 0).unwrap_or(read_at_ms),
+        // The player's own date for its elapsed time (Chrome: its last event) beats the moment the
+        // info reached MediaRemote, which trails it by 129-386 ms (measured on the Mac CI).
+        position_at_ms: ["playbackDateEpochMicros", "timestampEpochMicros"]
+            .iter()
+            .find_map(|key| micros_to_ms(payload, key).filter(|ms| *ms > 0))
+            .unwrap_or(read_at_ms),
         playing: payload.get("playing").and_then(Value::as_bool).unwrap_or(false),
     })
 }

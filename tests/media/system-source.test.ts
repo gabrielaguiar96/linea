@@ -12,15 +12,6 @@ type Line = { wallMs: number; nowPlaying: NowPlaying | null };
 
 const PROBE = process.env.LINEA_PROBE ?? join(import.meta.dir, "../../target/debug/examples", process.platform === "win32" ? "probe.exe" : "probe");
 const PREFIX: Record<string, string> = { linux: "mpris:", win32: "gsmtc:", darwin: "mediaremote:" };
-/**
- * On the Mac, MediaRemote reports Chrome's position late by a fixed amount that changes at each event
- * (measured 246–427 ms playing, 166–674 ms after a seek; `get` returns the same). The owner ruled
- * (2026-12-07) that the audio calibration (plan 4) absorbs it, re-calibrating after seeks and pauses.
- * Here the Mac clock must be stable and bounded, not exact.
- */
-const MAC = process.platform === "darwin";
-const MAC_MAX_LAG_MS = 2_000; // the spike once saw 1.6 s after a seek
-const STABLE_SPREAD_MS = 100;
 
 const lines: Line[] = [];
 let browser: Browser;
@@ -33,9 +24,6 @@ const probeAt = (np: NowPlaying, wallMs: number) => (np.playing ? np.positionMs 
 const act = (...args: string[]) => Bun.spawnSync([PROBE, "act", ...args]).exitCode;
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 const p95 = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length * 0.95)];
-const p05 = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length * 0.05)];
-/** How much a signed error moves: a lag that flips sign or drifts shows here, not in |error|. */
-const spread = (signed: number[]) => p95(signed) - p05(signed);
 
 async function until(condition: () => boolean | Promise<boolean>, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
@@ -101,12 +89,7 @@ describe.if(process.env.LINEA_MEDIA_E2E === "1")("system source, real player", (
     const errors = signed.map(Math.abs);
     console.log(`clock ${process.platform}: median ${median(errors).toFixed(0)} ms, p95 ${p95(errors).toFixed(0)} ms, signed median ${median(signed).toFixed(0)} ms, n=${errors.length}`);
     expect(errors.length).toBeGreaterThan(40);
-    if (MAC) {
-      expect(spread(signed)).toBeLessThanOrEqual(STABLE_SPREAD_MS);
-      expect(median(errors)).toBeLessThanOrEqual(MAC_MAX_LAG_MS);
-    } else {
-      expect(median(errors)).toBeLessThanOrEqual(200);
-    }
+    expect(median(errors)).toBeLessThanOrEqual(200);
   }, 30_000);
 
   test("act_pause_and_play_reach_the_player", async () => {
@@ -130,11 +113,6 @@ describe.if(process.env.LINEA_MEDIA_E2E === "1")("system source, real player", (
     const after = await clockErrors(5_000);
     console.log(`seek ${process.platform}: error at +3 s ${error.toFixed(0)} ms; next 5 s signed median ${median(after).toFixed(0)} ms`);
     expect(after.length).toBeGreaterThan(10);
-    if (MAC) {
-      expect(spread(after)).toBeLessThanOrEqual(STABLE_SPREAD_MS);
-      expect(error).toBeLessThanOrEqual(MAC_MAX_LAG_MS);
-    } else {
-      expect(error).toBeLessThanOrEqual(300);
-    }
+    expect(error).toBeLessThanOrEqual(300);
   }, 20_000);
 });
