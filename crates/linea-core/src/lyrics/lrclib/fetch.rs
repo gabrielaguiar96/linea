@@ -6,13 +6,18 @@ use super::types::LrcLibError;
 
 /// Top-level LRCLIB lookup. Tries exact-match requests with up to 3
 /// title candidates (most specific → most generic). Falls back to the
-/// search endpoint only if all exact matches return nothing.
+/// search endpoint only if all exact matches return nothing. When no attempt
+/// finds a document and at least one failed (network, HTTP 5xx, bad JSON), the
+/// lookup is an `Err`: the lyrics may exist, so the caller can try again.
 ///
 /// The first candidate includes parenthetical qualifiers (e.g.
 /// "obsessed (live from rehearsal)") and is tried with the full
 /// duration flag. Subsequent candidates use the simplest variant
 /// (no duration, no album) to keep latency reasonable.
 const MAX_EXACT_CANDIDATES: usize = 3;
+
+/// Production LRCLIB.
+pub const LRCLIB_BASE_URL: &str = "https://lrclib.net";
 
 /// How LRCLIB matched a returned document. An EXACT match comes from `/api/get`
 /// (LRCLIB confirmed title+artist[+duration]), so the song identity is
@@ -28,14 +33,16 @@ pub enum LrclibMatchKind {
 }
 
 pub async fn fetch_lyrics(
+    base_url: &str,
     track: &LyricsTrackRequest,
 ) -> Result<Option<LyricDocument>, LrcLibError> {
-    Ok(fetch_lyrics_with_match(track).await?.map(|(doc, _)| doc))
+    Ok(fetch_lyrics_with_match(base_url, track).await?.map(|(doc, _)| doc))
 }
 
 /// Like `fetch_lyrics`, but also reports whether the document was an EXACT
 /// (`/api/get`) match or a SEARCH (fuzzy) one. See `LrclibMatchKind`.
 pub async fn fetch_lyrics_with_match(
+    base_url: &str,
     track: &LyricsTrackRequest,
 ) -> Result<Option<(LyricDocument, LrclibMatchKind)>, LrcLibError> {
     let titles = title_candidates(&track.title);
@@ -46,11 +53,12 @@ pub async fn fetch_lyrics_with_match(
 
     if primary_artist.is_empty() {
         // No artist — skip exact, go straight to search.
-        return Ok(search_fallback(track)
+        return Ok(search_fallback(base_url, track)
             .await?
             .map(|doc| (doc, LrclibMatchKind::Search)));
     }
 
+    let mut failure = None;
     for (i, title) in titles.iter().take(MAX_EXACT_CANDIDATES).enumerate() {
         if title.is_empty() {
             continue;
@@ -59,6 +67,7 @@ pub async fn fetch_lyrics_with_match(
         // subsequent candidates use the simplest variant to save latency.
         let include_duration = i == 0 && track.duration_ms.is_some();
         let result = fetch_exact_lyrics_for_title_and_artist(
+            base_url,
             track,
             title,
             &primary_artist,
@@ -69,23 +78,28 @@ pub async fn fetch_lyrics_with_match(
 
         match result {
             Ok(Some(document)) => return Ok(Some((document, LrclibMatchKind::Exact))),
-            Ok(None) => {} // try next candidate
-            Err(_) => {}   // try next candidate
+            Ok(None) => {}                       // try next candidate
+            Err(error) => failure = Some(error), // try next candidate
         }
     }
 
-    Ok(search_fallback(track)
-        .await?
-        .map(|doc| (doc, LrclibMatchKind::Search)))
+    match search_fallback(base_url, track).await {
+        Ok(Some(doc)) => Ok(Some((doc, LrclibMatchKind::Search))),
+        Ok(None) => failure.map_or(Ok(None), Err),
+        Err(error) => Err(error),
+    }
 }
 
-async fn search_fallback(track: &LyricsTrackRequest) -> Result<Option<LyricDocument>, LrcLibError> {
+async fn search_fallback(base_url: &str, track: &LyricsTrackRequest) -> Result<Option<LyricDocument>, LrcLibError> {
+    let mut failure = None;
     for query in search_query_candidates(track).iter().take(2) {
-        if let Ok(Some(document)) = fetch_search_lyrics_for_query(track, query).await {
-            return Ok(Some(document));
+        match fetch_search_lyrics_for_query(base_url, track, query).await {
+            Ok(Some(document)) => return Ok(Some(document)),
+            Ok(None) => {}
+            Err(error) => failure = Some(error),
         }
     }
-    Ok(None)
+    failure.map_or(Ok(None), Err)
 }
 
 /// BACKGROUND-ONLY: search LRCLIB for a SYNCED version of the track, returning it
@@ -94,8 +108,8 @@ async fn search_fallback(track: &LyricsTrackRequest) -> Result<Option<LyricDocum
 /// plain text) while the studio cut — reachable via `/api/search`, whose scoring
 /// already prefers synced — is timed. This is the regression-safe way to recover
 /// that synced cut WITHOUT the extra round-trips ever touching the <3s fast path.
-pub async fn fetch_synced_via_search(track: &LyricsTrackRequest) -> Option<LyricDocument> {
-    match search_fallback(track).await {
+pub async fn fetch_synced_via_search(base_url: &str, track: &LyricsTrackRequest) -> Option<LyricDocument> {
+    match search_fallback(base_url, track).await {
         Ok(Some(document)) if document.synced => Some(document),
         _ => None,
     }

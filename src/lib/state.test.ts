@@ -31,12 +31,14 @@ describe("applyState", () => {
     const found = applyState(initialView, wire());
     const view = applyState(found, wire({ lyrics: { status: "not-found", origin: "not-found", document: null }, activeLine: null }));
     expect(view.status).toBe("not-found");
+    expect(view.lines).toEqual([]);
+    expect(view.activeIndex).toBeNull();
   });
 
-  test("retrying passes through with no lines", () => {
-    const view = applyState(initialView, wire({ lyrics: { status: "retrying", origin: "not-found", document: null }, activeLine: null }));
+  test("retrying clears the lines", () => {
+    const found = applyState(initialView, wire());
+    const view = applyState(found, wire({ lyrics: { status: "retrying", origin: "not-found", document: null }, activeLine: null }));
     expect(view.status).toBe("retrying");
-    expect(view.lines).toEqual([]);
     expect(view.lines).toEqual([]);
     expect(view.activeIndex).toBeNull();
   });

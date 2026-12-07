@@ -1,6 +1,5 @@
 use serde::Serialize;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use super::active_line::active_line_index;
@@ -51,12 +50,24 @@ pub struct AppState {
     pub active_line: Option<usize>,
 }
 
+/// The track being followed and its lyrics. `epoch` is bumped on every track change, under
+/// the same lock as `key`, and a resolution only lands if its epoch is still current.
+struct Current {
+    key: Option<String>,
+    epoch: u64,
+    lyrics: LyricsState,
+}
+
 struct Shared {
     source: Arc<dyn NowPlayingSource>,
     resolver: Arc<Resolver>,
-    /// Bumped on every track change; a resolution only lands if its epoch is still current.
-    epoch: AtomicU64,
-    current: Mutex<(Option<String>, LyricsState)>,
+    current: Mutex<Current>,
+}
+
+impl Shared {
+    fn current(&self) -> std::sync::MutexGuard<'_, Current> {
+        self.current.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 /// Follows the one clock-owning source, resolves lyrics on track change, and answers
@@ -72,8 +83,7 @@ impl PlaybackHub {
             shared: Arc::new(Shared {
                 source,
                 resolver,
-                epoch: AtomicU64::new(0),
-                current: Mutex::new((None, LyricsState::idle())),
+                current: Mutex::new(Current { key: None, epoch: 0, lyrics: LyricsState::idle() }),
             }),
         }
     }
@@ -82,49 +92,19 @@ impl PlaybackHub {
     pub async fn tick(&self, now_ms: u64) -> AppState {
         let np = self.shared.source.current();
         let key = np.as_ref().map(NowPlaying::track_key);
-        let changed = {
-            let mut current = self.shared.current.lock().unwrap_or_else(|e| e.into_inner());
-            if current.0 == key {
-                false
+        let changed_epoch = {
+            let mut current = self.shared.current();
+            if current.key == key {
+                None
             } else {
-                current.0 = key.clone();
-                current.1 = if key.is_some() { LyricsState::loading() } else { LyricsState::idle() };
-                true
+                current.key = key.clone();
+                current.epoch += 1;
+                current.lyrics = if key.is_some() { LyricsState::loading() } else { LyricsState::idle() };
+                Some(current.epoch)
             }
         };
-        if changed {
-            let epoch = self.shared.epoch.fetch_add(1, Ordering::SeqCst) + 1;
-            if let Some(np) = np {
-                let shared = self.shared.clone();
-                tokio::spawn(async move {
-                    let request = np.to_request();
-                    let mut attempt = 0;
-                    loop {
-                        let resolution = shared.resolver.resolve(&request).await;
-                        if shared.epoch.load(Ordering::SeqCst) != epoch {
-                            return; // the track changed while we were resolving
-                        }
-                        let retry = resolution.document.is_none() && resolution.provider_failed;
-                        let status = match (&resolution.document, retry) {
-                            (Some(_), _) => LyricsStatus::Found,
-                            (None, true) => LyricsStatus::Retrying,
-                            (None, false) => LyricsStatus::NotFound,
-                        };
-                        {
-                            let mut current = shared.current.lock().unwrap_or_else(|e| e.into_inner());
-                            current.1 = LyricsState { status, origin: Some(resolution.origin), document: resolution.document };
-                        }
-                        if !retry {
-                            return;
-                        }
-                        tokio::time::sleep(retry_delay(attempt)).await;
-                        attempt = attempt.saturating_add(1);
-                        if shared.epoch.load(Ordering::SeqCst) != epoch {
-                            return; // no retry for a track that is gone
-                        }
-                    }
-                });
-            }
+        if let (Some(epoch), Some(np)) = (changed_epoch, np) {
+            tokio::spawn(resolve_with_retry(Arc::downgrade(&self.shared), epoch, np.to_request()));
         }
         self.state(now_ms)
     }
@@ -132,11 +112,44 @@ impl PlaybackHub {
     pub fn state(&self, now_ms: u64) -> AppState {
         let now_playing = self.shared.source.current();
         let position_ms = now_playing.as_ref().map(|np| np.position_now(now_ms));
-        let lyrics = self.shared.current.lock().unwrap_or_else(|e| e.into_inner()).1.clone();
+        let lyrics = self.shared.current().lyrics.clone();
         let active_line = match (&lyrics.document, position_ms) {
             (Some(doc), Some(position)) => active_line_index(doc, position),
             _ => None,
         };
         AppState { now_playing, position_ms, lyrics, active_line }
+    }
+}
+
+/// Resolve the lyrics of the track at `epoch`; on a source failure, try again with backoff
+/// while that track is still the current one. Holds only a `Weak`, so a dropped hub stops it.
+async fn resolve_with_retry(shared: Weak<Shared>, epoch: u64, request: crate::types::LyricsTrackRequest) {
+    let mut attempt = 0;
+    loop {
+        let Some(strong) = shared.upgrade() else { return };
+        let resolution = strong.resolver.resolve(&request).await;
+        let retry = resolution.document.is_none() && resolution.provider_failed;
+        {
+            let mut current = strong.current();
+            if current.epoch != epoch {
+                return; // the track changed while we were resolving
+            }
+            let status = match (&resolution.document, retry) {
+                (Some(_), _) => LyricsStatus::Found,
+                (None, true) => LyricsStatus::Retrying,
+                (None, false) => LyricsStatus::NotFound,
+            };
+            current.lyrics = LyricsState { status, origin: Some(resolution.origin), document: resolution.document };
+        }
+        drop(strong);
+        if !retry {
+            return;
+        }
+        tokio::time::sleep(retry_delay(attempt)).await;
+        attempt = attempt.saturating_add(1);
+        match shared.upgrade() {
+            Some(strong) if strong.current().epoch == epoch => {}
+            _ => return, // the hub is gone, or so is the track
+        }
     }
 }

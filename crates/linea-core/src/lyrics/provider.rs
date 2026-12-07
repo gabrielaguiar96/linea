@@ -42,8 +42,10 @@ impl From<super::lrclib::LrcLibError> for ProviderError {
 
 impl From<super::netease::NetEaseError> for ProviderError {
     fn from(error: super::netease::NetEaseError) -> Self {
-        let super::netease::NetEaseError::Request(error) = error;
-        error.into()
+        match error {
+            super::netease::NetEaseError::Request(error) => error.into(),
+            api @ super::netease::NetEaseError::Api(_) => ProviderError::Http(api.to_string()),
+        }
     }
 }
 
@@ -53,8 +55,39 @@ pub trait LyricsProvider: Send + Sync {
     async fn fetch(&self, track: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError>;
 }
 
-pub struct LrclibProvider;
-pub struct NetEaseProvider;
+/// LRCLIB at `base_url` (production by default; tests point it at a local server).
+pub struct LrclibProvider {
+    base_url: String,
+}
+
+/// NetEase at `base_url` (production by default; tests point it at a local server).
+pub struct NetEaseProvider {
+    base_url: String,
+}
+
+impl LrclibProvider {
+    pub fn with_base_url(base_url: impl Into<String>) -> Self {
+        Self { base_url: base_url.into() }
+    }
+}
+
+impl Default for LrclibProvider {
+    fn default() -> Self {
+        Self::with_base_url(super::lrclib::LRCLIB_BASE_URL)
+    }
+}
+
+impl NetEaseProvider {
+    pub fn with_base_url(base_url: impl Into<String>) -> Self {
+        Self { base_url: base_url.into() }
+    }
+}
+
+impl Default for NetEaseProvider {
+    fn default() -> Self {
+        Self::with_base_url(super::netease::NETEASE_BASE_URL)
+    }
+}
 
 #[async_trait]
 impl LyricsProvider for LrclibProvider {
@@ -62,7 +95,7 @@ impl LyricsProvider for LrclibProvider {
         "lrclib"
     }
     async fn fetch(&self, track: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
-        super::lrclib::fetch_lyrics_with_match(track)
+        super::lrclib::fetch_lyrics_with_match(&self.base_url, track)
             .await
             .map(|hit| {
                 hit.map(|(document, kind)| ProviderHit { document, exact: kind == super::lrclib::LrclibMatchKind::Exact })
@@ -77,7 +110,7 @@ impl LyricsProvider for NetEaseProvider {
         "netease"
     }
     async fn fetch(&self, track: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
-        super::netease::fetch_lyrics(track)
+        super::netease::fetch_lyrics(&self.base_url, track)
             .await
             .map(|doc| doc.map(|document| ProviderHit { document, exact: false }))
             .map_err(ProviderError::from)
@@ -90,8 +123,57 @@ mod tests {
 
     #[test]
     fn providers_have_stable_names() {
-        assert_eq!(LrclibProvider.name(), "lrclib");
-        assert_eq!(NetEaseProvider.name(), "netease");
+        assert_eq!(LrclibProvider::default().name(), "lrclib");
+        assert_eq!(NetEaseProvider::default().name(), "netease");
+    }
+
+    /// A local HTTP server that answers every request with `answer(path)` and closes.
+    async fn serve(answer: fn(&str) -> &'static str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 4096];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
+                let body = answer(&path);
+                let status = if body.is_empty() { "404 Not Found" } else if body == "500" { "500 Internal Server Error" } else { "200 OK" };
+                let body = if body == "500" { "" } else { body };
+                let reply = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                let _ = socket.write_all(reply.as_bytes()).await;
+            }
+        });
+        url
+    }
+
+    fn track() -> LyricsTrackRequest {
+        LyricsTrackRequest { title: "the cure".into(), artist: "Olivia Rodrigo".into(), featured_artists: vec![], album: None, duration_ms: Some(214_000), video_id: None, source_url: None }
+    }
+
+    #[tokio::test]
+    async fn lrclib_server_error_is_a_failure_not_a_miss() {
+        let provider = LrclibProvider::with_base_url(serve(|_| "500").await);
+        assert!(matches!(provider.fetch(&track()).await, Err(ProviderError::Http(_))));
+    }
+
+    #[tokio::test]
+    async fn lrclib_not_found_everywhere_is_a_clean_miss() {
+        let provider = LrclibProvider::with_base_url(serve(|path| if path.starts_with("/api/search") { "[]" } else { "" }).await);
+        assert_eq!(provider.fetch(&track()).await, Ok(None));
+    }
+
+    #[tokio::test]
+    async fn netease_error_code_is_a_failure_not_a_miss() {
+        let provider = NetEaseProvider::with_base_url(serve(|_| r#"{"code":-460}"#).await);
+        assert!(matches!(provider.fetch(&track()).await, Err(ProviderError::Http(_))));
+    }
+
+    #[tokio::test]
+    async fn netease_no_matching_song_is_a_clean_miss() {
+        let provider = NetEaseProvider::with_base_url(serve(|_| r#"{"code":200,"result":{"songs":[]}}"#).await);
+        assert_eq!(provider.fetch(&track()).await, Ok(None));
     }
 
     /// One HTTP response from a local socket, then the socket closes.

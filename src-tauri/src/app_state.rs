@@ -22,8 +22,8 @@ impl AppContext {
     pub fn new() -> Self {
         let fake = Arc::new(FakeSource::default());
         let resolver = Resolver::new(
-            Arc::new(LrclibProvider),
-            Arc::new(NetEaseProvider),
+            Arc::new(LrclibProvider::default()),
+            Arc::new(NetEaseProvider::default()),
             LyricsCache::open(LyricsCache::default_dir()),
         );
         Self { hub: PlaybackHub::new(fake.clone(), Arc::new(resolver)), fake }
