@@ -29,6 +29,6 @@ mod tests;
 
 #[allow(unused_imports)]
 pub use conversion::*;
-pub use fetch::{fetch_lyrics, fetch_lyrics_with_match, fetch_synced_via_search, LrclibMatchKind};
+pub use fetch::{fetch_lyrics, fetch_lyrics_with_match, fetch_synced_via_search, LrclibMatchKind, LRCLIB_BASE_URL};
 #[allow(unused_imports)]
 pub use types::*;

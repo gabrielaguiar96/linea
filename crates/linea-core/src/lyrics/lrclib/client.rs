@@ -34,6 +34,7 @@ fn lrclib_client() -> &'static reqwest::Client {
 }
 
 pub(super) async fn fetch_exact_lyrics_for_title_and_artist(
+    base_url: &str,
     track: &LyricsTrackRequest,
     title: &str,
     artist: &str,
@@ -44,7 +45,7 @@ pub(super) async fn fetch_exact_lyrics_for_title_and_artist(
         .then(|| track.duration_ms.map(|value| value / 1000))
         .flatten();
     let mut url = format!(
-        "https://lrclib.net/api/get?track_name={}&artist_name={}",
+        "{base_url}/api/get?track_name={}&artist_name={}",
         urlencoding::encode(title),
         urlencoding::encode(artist)
     );
@@ -132,11 +133,12 @@ pub(super) async fn fetch_exact_lyrics_for_title_and_artist(
 }
 
 pub(super) async fn fetch_search_lyrics_for_query(
+    base_url: &str,
     track: &LyricsTrackRequest,
     query: &str,
 ) -> Result<Option<LyricDocument>, LrcLibError> {
     let url = format!(
-        "https://lrclib.net/api/search?q={}",
+        "{base_url}/api/search?q={}",
         urlencoding::encode(query)
     );
 

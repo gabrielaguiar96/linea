@@ -53,20 +53,20 @@ describe("run", () => {
 
   test("sends the request and prints the JSON reply", async () => {
     const seen = serve("found");
-    const out = await run(["action", "seek", "5000"], { port: server!.port });
+    const out = await run(["action", "seek", "5000"], { port: server!.port! });
     expect(out.code).toBe(0);
     expect(seen[0]).toEqual({ method: "POST", path: "/__linea_control/action", body: JSON.stringify({ action: "seek", positionMs: 5000 }) });
   });
 
   test("wait succeeds when the state is reached", async () => {
     serve("found");
-    const out = await run(["wait", "--state", "found", "--timeout", "1000"], { port: server!.port });
+    const out = await run(["wait", "--state", "found", "--timeout", "1000"], { port: server!.port! });
     expect(out.code).toBe(0);
   });
 
   test("wait exits 1 on timeout", async () => {
     serve("loading");
-    const out = await run(["wait", "--state", "found", "--timeout", "300"], { port: server!.port });
+    const out = await run(["wait", "--state", "found", "--timeout", "300"], { port: server!.port! });
     expect(out.code).toBe(1);
   });
 });

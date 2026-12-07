@@ -112,16 +112,22 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             }));
             (204, String::new())
         }
-        Ok(ControlRequest::Action(action)) => {
-            context.fake.act(action, now);
-            (204, String::new())
-        }
+        Ok(ControlRequest::Action(action)) => action_response(context.fake.act(action, now)),
         Ok(ControlRequest::Dom) => match request_dom(app) {
             Some(html) => (200, serde_json::json!({ "html": html }).to_string()),
             None => (504, r#"{"error":"webview did not answer"}"#.into()),
         },
         Err(RouteError::NotFound) => (404, r#"{"error":"not found"}"#.into()),
         Err(RouteError::BadRequest(message)) => (400, serde_json::json!({ "error": message }).to_string()),
+    }
+}
+
+/// 204 when the action reached a track; 409 when nothing is playing.
+pub fn action_response(applied: bool) -> (u16, String) {
+    if applied {
+        (204, String::new())
+    } else {
+        (409, r#"{"error":"nothing playing"}"#.into())
     }
 }
 
