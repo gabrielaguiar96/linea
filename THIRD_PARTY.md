@@ -57,6 +57,11 @@ Linea decodes the downloaded AAC audio with [symphonia](https://github.com/pdelj
 it to 16 kHz with [rubato](https://github.com/HEnquist/rubato) (MIT) and writes in-memory WAV files with
 [hound](https://github.com/ruuda/hound) (Apache-2.0).
 
+## whatlang
+
+Linea guesses the language of lyrics in Latin and other non-CJK scripts with
+[whatlang](https://github.com/greyblake/whatlang-rs) (MIT), to tell the speech model which language it hears.
+
 ## CrispASR and ggml
 
 Linea transcribes audio (only to time lyrics it already has) with [CrispASR](https://github.com/CrispStrobe/CrispASR)

@@ -47,6 +47,34 @@ Chrome tocando um tom local nas máquinas do GitHub (`tests/media/system-source.
 
 Ficaram fora de propósito: QQ (não está na seção 4.3 do spec), TTML/Apple Music (não há player da Apple), `url_policy` (só servia TTML e capas), letra do YTM e CC do YouTube (plano da extensão).
 
+## Sincronia: números medidos
+
+Sessão real (`crates/linea-sync/examples/sync_probe.rs`, 2026-12-07), num desktop Linux com AMD Radeon RX 6750 XT e 12 núcleos, sob carga de outros processos (~29). YouTube real, yt-dlp e CrispASR com o nano Q8. Fonte `mediaremote:com.google.Chrome` (regra de navegador). O playhead parte do 1º verso − 3 s e anda em tempo real. Sem cache de palavras.
+
+- **Tempo da 1ª correção:** conta desde o início da sessão, com busca (~2 s) e download (~3 s). O servidor já estava de pé: subiu em 0,3–1,5 s.
+- **Offset:** mediana de `tempo − tempo do LRC` nas linhas. A referência é a 1ª correção do spike (`quality-cohere-nano-crisp-vk-q8_0-words.json`, nano Q8 no Vulkan), na linha do tempo do clipe.
+
+| faixa (vídeo escolhido) | Vulkan: 1ª correção · offset | CPU: 1ª correção · offset | spike | Δ Vulkan / CPU |
+|---|---|---|---|---|
+| olivia-the-cure, título "the cure" (`UbbrZTfjkdk`, não o clipe) | 6,5 s · +164 ms | 8,9 s · +158 ms | −297 (clipe) | outro vídeo, não comparável |
+| olivia-the-cure, título do clipe (`OA2YUsJyQI0`) | 6,5 s · +10 ms | 8,8 s · −127 ms | −297 | **307 / 170 ms (fora dos ±100)** |
+| love-wins-all (`JleoAppaxi0`) | 6,5 s · 32823 ms | 6,8 s · 32823 ms | 32891 | 68 / 68 ms |
+| light-years (`T4SimnaiktU`) | 6,3 s · −184 ms | 10,2 s · −215 ms | −158 | 26 / 57 ms |
+
+- **Metas:**
+  - Vulkan ≤ 10 s: cumprida nas 3 faixas.
+  - CPU ≤ 60 s: cumprida nas 3 faixas.
+  - Offset a ±100 ms do spike: cumprida em love-wins-all e light-years. **Não cumprida em olivia-the-cure.**
+- **olivia-the-cure:**
+  - Com o playhead parado, os pedaços caem onde o spike os pôs (1º em 10.513 ms). Mesmo assim, as palavras que este pipeline ouve (decodificação symphonia + rubato do formato 140) ficam ~180 ms depois das do spike:
+    - aqui, offset de cada âncora nos 3 primeiros pedaços: −17, −3657 (fora), −627, 3, 3, −397 ms;
+    - no spike, offset do gate antecipado depois de cada pedaço (`steps[].early.offsetMs`): −177 (não confiável), −297, −177, −197 ms.
+  - Por isso, com as palavras destes 3 pedaços, o gate antecipado e o `line_times` dão o mesmo valor (−17 / +3).
+  - As outras duas faixas não mostram esse desvio. A causa não foi isolada.
+- **Formato 140 real:** os 4 arquivos baixados decodificam (ex.: `OA2YUsJyQI0`, 4.797.779 bytes, 4.745.760 amostras = 296,61 s, em 0,4–0,8 s).
+- **Língua:** `language_of` acerta 15/15 nos LRCs do spike (`examples/lang_check.rs`).
+- **Mac (Metal):** sem rodada no Mac (o Mac do dono não roda carga pesada). O job `asr-macos` do CI prova a transcrição com Metal, não a sessão: a meta de ≤ 10 s no Mac não foi medida (a rede do GitHub não alcança o YouTube).
+
 ## Inventário das branches nunca mergeadas (spec 7.1)
 
 São 25 branches remotas fora do master. Só 4 commits trazem correção de produto que ainda falta:
