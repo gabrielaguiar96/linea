@@ -6,8 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use regex::Regex;
-use unicode_normalization::UnicodeNormalization;
-
+use super::tokenize::fold;
 use super::{js_round, Anchor, Gate, LyricLine};
 
 const EARLY_MIN_INLIERS: usize = 3;
@@ -33,12 +32,7 @@ fn spaces() -> &'static Regex {
 
 /// `normalizeText` of the benchmark script: the key that tells whether two lyric lines are the same.
 fn normalize_text(text: &str) -> String {
-    let lowered: String = text.nfkd().collect::<String>().to_lowercase();
-    let stripped: String = lowered
-        .chars()
-        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
-        .collect();
-    let composed: String = stripped.nfc().collect();
+    let composed = fold(text);
     let no_parens = parens().replace_all(&composed, " ");
     let spaced = not_text().replace_all(&no_parens, " ");
     spaces().replace_all(&spaced, " ").trim().to_string()

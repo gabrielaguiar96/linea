@@ -28,9 +28,29 @@ fn traditional_matches_simplified() {
 }
 
 #[test]
+fn fold_also_applies_to_japanese_kanji_on_both_sides() {
+    // 頃 is in TSCharacters.txt: it folds to 顷 wherever it appears, lyric or transcript alike.
+    assert_eq!(tokenize("頃"), tokenize("顷"));
+    assert_eq!(tokenize("頃"), vec!["顷"]);
+}
+
+#[test]
+fn cjk_ranges_match_the_unicode_scripts() {
+    let re = regex::Regex::new(r"^[\p{Han}\p{Hiragana}\p{Katakana}]$").unwrap();
+    let mut buf = [0u8; 4];
+    for ch in (0..=0x10FFFFu32).filter_map(char::from_u32) {
+        assert_eq!(super::tokenize::is_cjk(ch), re.is_match(ch.encode_utf8(&mut buf)), "U+{:04X}", ch as u32);
+    }
+}
+
+#[test]
 fn close_enough_allows_one_edit_on_long_words() {
-    assert!(super::anchors::close_enough("dreaming", "dreamin"));
-    assert!(!super::anchors::close_enough("dog", "dig"));
+    let close = |a: &str, b: &str| {
+        let (a, b): (Vec<u16>, Vec<u16>) = (a.encode_utf16().collect(), b.encode_utf16().collect());
+        super::anchors::close_enough_units(&a, &b)
+    };
+    assert!(close("dreaming", "dreamin"));
+    assert!(!close("dog", "dig"));
 }
 
 #[test]
@@ -155,4 +175,55 @@ fn merge_words_keeps_existing_before_the_cut() {
     let merged = merge_words(&existing, &incoming, 5_000);
     let texts: Vec<&str> = merged.iter().map(|w| w.text.as_str()).collect();
     assert_eq!(texts, vec!["a", "b", "e", "f"]);
+}
+
+#[test]
+fn negative_audio_time_is_clamped_to_zero() {
+    let lines = vec![line("alpha bravo charlie", Some(100))];
+    // Heard from the 2nd word at 200 ms with a 500 ms step: the line would start at -300 ms.
+    let words = vec![word("bravo", 200), word("charlie", 700)];
+    let anchors = word_anchors(&lines, &words);
+    assert_eq!(anchors.len(), 1);
+    assert_eq!(anchors[0].audio_ms, 0);
+    assert_eq!(anchors[0].lyric_ms, 100);
+}
+
+#[test]
+fn line_times_never_decrease() {
+    let lines = vec![
+        line("line a", Some(10_000)),
+        line("line b", Some(14_000)),
+        line("line c", Some(18_000)),
+        line("line d", Some(12_000)), // out of order in the LRC
+    ];
+    let anchors = vec![anchor(0, 10_000, 1_000), anchor(1, 14_000, 1_000), anchor(2, 18_000, 1_000)];
+    let times = line_times(&lines, &anchors).expect("trusted");
+    assert_eq!(times, vec![Some(11_000), Some(15_000), Some(19_000), Some(19_000)]);
+}
+
+#[test]
+fn line_times_fall_back_to_the_whole_song_gate_when_no_section_trusts() {
+    // Anchors 40 s apart: no line has 3 anchors within 25 s, but the whole song agrees on +500 ms.
+    let lines = vec![
+        line("line a", Some(10_000)),
+        line("line b", Some(50_000)),
+        line("line c", Some(90_000)),
+        line("line d", Some(130_000)),
+    ];
+    let anchors = vec![anchor(0, 10_000, 500), anchor(1, 50_000, 500), anchor(2, 90_000, 500)];
+    let times = line_times(&lines, &anchors).expect("whole-song gate trusts");
+    assert_eq!(times, vec![Some(10_500), Some(50_500), Some(90_500), Some(130_500)]);
+}
+
+#[test]
+fn line_times_are_none_when_nothing_trusts() {
+    let lines = vec![line("line a", Some(10_000)), line("line b", Some(14_000))];
+    assert_eq!(line_times(&lines, &[anchor(0, 10_000, 500)]), None);
+}
+
+#[test]
+fn unsynced_lines_before_the_first_anchor_stay_none() {
+    let lines = vec![line("mmm nnn", None), line("alpha bravo", None), line("echo foxtrot", None)];
+    let words = vec![word("alpha", 10_000), word("bravo", 10_500), word("echo", 18_000), word("foxtrot", 18_500)];
+    assert_eq!(align_unsynced(&lines, &words), vec![None, Some(10_000), Some(18_000)]);
 }

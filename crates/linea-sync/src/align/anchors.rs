@@ -12,18 +12,8 @@ const MIN_LINE_WORDS: usize = 2;
 const TIE_PENALTY_PER_MS: f64 = 0.001 / 60_000.0;
 
 /// Equal, or edit distance <= 1 with both words at least 4 letters long (JS string lengths, in
-/// UTF-16 units).
-#[cfg(test)]
-pub(crate) fn close_enough(a: &str, b: &str) -> bool {
-    if a == b {
-        return true;
-    }
-    let a: Vec<u16> = a.encode_utf16().collect();
-    let b: Vec<u16> = b.encode_utf16().collect();
-    close_enough_units(&a, &b)
-}
-
-fn close_enough_units(a: &[u16], b: &[u16]) -> bool {
+/// UTF-16 units, which is what the tokens are pre-encoded to).
+pub(crate) fn close_enough_units(a: &[u16], b: &[u16]) -> bool {
     if a == b {
         return true;
     }
