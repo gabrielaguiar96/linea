@@ -5,6 +5,8 @@
 On macOS, Linea reads and controls the system now-playing session through
 [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter), built from commit
 `9e9dcbe4f05e322a35e818c256b3e960c3a74f28` by `scripts/macos/build-mediaremote-adapter.sh`.
+Linea modifies it with one patch, `scripts/macos/mediaremote-adapter-playback-date.patch`: the adapter
+also emits the player's playback date (`playbackDateEpochMicros`).
 
 ```
 BSD 3-Clause License
