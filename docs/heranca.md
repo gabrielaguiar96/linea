@@ -33,7 +33,8 @@ Chrome tocando um tom local nas máquinas do GitHub (`tests/media/system-source.
 |---|---|---|
 | Linux, MPRIS | 25 / 56 ms | 84 ms |
 | Windows, GSMTC | 71 / 76 ms | 78 ms |
-| Mac, MediaRemote | 246–427 ms atrasado, constante por evento | 166–674 ms atrasado |
+| Mac, MediaRemote (data de reprodução, PR #6) | 101 / 105 ms | 29 ms |
+| Mac, MediaRemote (`timestamp`, antes do PR #6) | 246–427 ms atrasado, constante por evento | 166–674 ms atrasado |
 
 **Mac: corrigido em 2026-12-07.**
 - **Causa:** o Chrome publica a posição do seu último evento (play, seek, pausa) e a data desse evento, na chave `kMRMediaRemoteNowPlayingInfoCurrentPlaybackDate` (Chromium, `now_playing_info_center_delegate.mm`). O leitor usava o `timestamp` do MediaRemote, que marca quando a informação chegou, alguns centésimos de segundo depois. Por isso o atraso era fixo dentro de cada evento.
