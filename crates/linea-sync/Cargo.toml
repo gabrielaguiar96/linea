@@ -8,6 +8,10 @@ description = "Linea sync: aligns lyrics to transcribed audio words (pure, no I/
 [dependencies]
 regex = "1"
 unicode-normalization = "0.1"
+symphonia = { version = "0.5", default-features = false, features = ["aac", "isomp4"] }
+rubato = "0.16"
+hound = "3"
+thiserror = "2"
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }

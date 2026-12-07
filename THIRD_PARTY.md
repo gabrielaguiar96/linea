@@ -50,3 +50,9 @@ Andersson, under the SIL Open Font License 1.1 (https://openfontlicense.org).
 [OpenCC](https://github.com/BYVoid/OpenCC) (`data/dictionary/TSCharacters.txt`), under the Apache License 2.0
 (https://www.apache.org/licenses/LICENSE-2.0). Linea embeds it unmodified and uses it to fold Traditional Chinese
 characters to Simplified before matching lyrics against transcribed words.
+
+## symphonia, rubato, hound
+
+Linea decodes the downloaded AAC audio with [symphonia](https://github.com/pdeljanov/Symphonia) (MPL-2.0), resamples
+it to 16 kHz with [rubato](https://github.com/HEnquist/rubato) (MIT) and writes in-memory WAV files with
+[hound](https://github.com/ruuda/hound) (Apache-2.0).
