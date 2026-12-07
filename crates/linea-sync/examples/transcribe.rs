@@ -26,8 +26,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     .await?;
     let started = Instant::now();
     let server = start_for_machine(&cache, model).await?;
-    let backend = std::fs::read_to_string(cache.join("models/backend.json")).unwrap_or_else(|_| "Metal (Mac)".into());
-    eprintln!("server ready in {:.1} s, backend {backend}", started.elapsed().as_secs_f32());
+    let choice = std::fs::read_to_string(cache.join("models/backend.json")).unwrap_or_else(|_| "none (Mac build)".into());
+    eprintln!("server ready in {:.1} s, backend.json {choice}", started.elapsed().as_secs_f32());
+    // The server's own startup lines say which device it runs on.
+    eprintln!("--- server log ---\n{}\n---", server.log_tail().await);
 
     let audio = std::fs::read(&wav)?;
     let started = Instant::now();
