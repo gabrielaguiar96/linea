@@ -306,3 +306,90 @@ async fn retries_stop_when_the_hub_is_dropped() {
     tokio::time::sleep(Duration::from_secs(120)).await;
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1, "nobody left to show the lyrics to");
 }
+
+/// A system source for the router tests: a fixed track, and the actions it received.
+#[derive(Default)]
+struct RecordingSource {
+    track: std::sync::Mutex<Option<NowPlaying>>,
+    acted: std::sync::Mutex<Vec<PlaybackAction>>,
+}
+
+impl NowPlayingSource for RecordingSource {
+    fn name(&self) -> &'static str {
+        "system"
+    }
+    fn current(&self) -> Option<NowPlaying> {
+        self.track.lock().unwrap().clone()
+    }
+    fn act(&self, action: PlaybackAction, _now_ms: u64) -> bool {
+        self.acted.lock().unwrap().push(action);
+        self.track.lock().unwrap().is_some()
+    }
+}
+
+fn system_playing(title: &str) -> Arc<RecordingSource> {
+    let system = Arc::new(RecordingSource::default());
+    let mut np = now_playing(title, 0, 0, true);
+    np.source = "mpris:test".into();
+    *system.track.lock().unwrap() = Some(np);
+    system
+}
+
+#[test]
+fn router_prefers_the_fake_while_it_has_a_track() {
+    let fake = Arc::new(FakeSource::default());
+    let system = system_playing("drivers license");
+    let router = SourceRouter::new(Some(fake.clone()), Some(system));
+    assert_eq!(router.current().unwrap().title, "drivers license");
+    fake.set(Some(now_playing("the cure", 0, 0, true)));
+    assert_eq!(router.current().unwrap().title, "the cure");
+    fake.set(None);
+    assert_eq!(router.current().unwrap().source, "mpris:test");
+}
+
+#[test]
+fn router_acts_on_the_source_that_owns_the_clock() {
+    let fake = Arc::new(FakeSource::default());
+    let system = system_playing("drivers license");
+    let router = SourceRouter::new(Some(fake.clone()), Some(system.clone()));
+    assert!(router.act(PlaybackAction::Pause, 0));
+    assert_eq!(*system.acted.lock().unwrap(), vec![PlaybackAction::Pause]);
+    fake.set(Some(now_playing("the cure", 0, 0, true)));
+    assert!(router.act(PlaybackAction::Pause, 0));
+    assert!(!fake.current().unwrap().playing, "the fake owns the clock now");
+    assert_eq!(system.acted.lock().unwrap().len(), 1, "the system player is left alone");
+}
+
+#[test]
+fn router_without_sources_is_empty() {
+    let router = SourceRouter::new(None, None);
+    assert!(router.current().is_none());
+    assert!(!router.act(PlaybackAction::Play, 0));
+}
+
+#[test]
+fn fake_source_cannot_skip() {
+    let fake = FakeSource::default();
+    fake.set(Some(now_playing("the cure", 60_000, 0, true)));
+    assert!(!fake.act(PlaybackAction::Next, 1_000));
+    assert!(!fake.act(PlaybackAction::Previous, 1_000));
+    assert_eq!(fake.current().unwrap().position_now(1_000), 61_000, "the clock is untouched");
+}
+
+#[tokio::test(start_paused = true)]
+async fn state_never_pairs_a_track_with_the_previous_lyrics() {
+    let (hub, fake, _dir) = hub(vec![("the cure", 10), ("vampire", 10)]);
+    fake.set(Some(now_playing("the cure", 15_000, 0, false)));
+    hub.tick(0).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(hub.tick(0).await.lyrics.status, LyricsStatus::Found);
+    // The track changes between two ticks: until the next tick, the lyrics are not this track's.
+    fake.set(Some(now_playing("vampire", 0, 0, false)));
+    let state = hub.state(0);
+    assert_eq!(state.now_playing.unwrap().title, "vampire");
+    assert_eq!(state.lyrics.status, LyricsStatus::Loading);
+    assert!(state.lyrics.document.is_none());
+    assert_eq!(state.active_line, None);
+    fake.set(None);
+    assert_eq!(hub.state(0).lyrics.status, LyricsStatus::Idle, "nothing playing: no lyrics");
+}

@@ -112,7 +112,17 @@ impl PlaybackHub {
     pub fn state(&self, now_ms: u64) -> AppState {
         let now_playing = self.shared.source.current();
         let position_ms = now_playing.as_ref().map(|np| np.position_now(now_ms));
-        let lyrics = self.shared.current().lyrics.clone();
+        // The source is read live, the lyrics follow at the next tick: between the two, never pair
+        // a track with the previous track's lyrics.
+        let key = now_playing.as_ref().map(NowPlaying::track_key);
+        let lyrics = {
+            let current = self.shared.current();
+            match &key {
+                _ if current.key == key => current.lyrics.clone(),
+                Some(_) => LyricsState::loading(),
+                None => LyricsState::idle(),
+            }
+        };
         let active_line = match (&lyrics.document, position_ms) {
             (Some(doc), Some(position)) => active_line_index(doc, position),
             _ => None,

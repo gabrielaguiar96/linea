@@ -17,8 +17,24 @@ O Linea foi reescrito a partir do repo privado `lyric-overlay-plus` por transpla
 | `crates/linea-core/src/lyrics/provider.rs` | novo: interface `LyricsProvider` sobre `lrclib::fetch_lyrics_with_match` e `netease::fetch_lyrics` | `provider::tests` (9) |
 | `crates/linea-core/src/lyrics/cache.rs` | `f31057fe:lyrics/cache.rs`: chave e schema v4. O sentinela de calibração virou uma trava simples (um documento `Calibrated` não é sobrescrito por um `Provider`) | testes da chave (portados) e 5 novos de leitura, escrita e trava |
 | `crates/linea-core/src/lyrics/guards.rs` | `f31057fe:lyrics/mod.rs` 59–63, 84–136, 852–870, 2887–3074 (validação cruzada, guarda de artista, recall do título, decisão de servir o cache) | `cross_validation_tests`, `wrong_track_guard_tests`, `lrclib_content_recall_bypass` |
-| `crates/linea-core/src/playback/`, `src-tauri/src/app_state.rs`, `src-tauri/src/control/`, `tools/linea-ctl.ts`, `scripts/headless/run-linux.sh`, `src/` | novos (o relógio, a CLI de controle e o teste em background substituem as costuras de dogfood antigas, spec 7.4) | `playback::tests` (22), `state.test.ts` (6), `linea-ctl.test.ts` (9), `control::tests` (6), `tests/e2e/base.e2e.test.ts` (5) |
+| `crates/linea-core/src/playback/`, `src-tauri/src/app_state.rs`, `src-tauri/src/control/`, `tools/linea-ctl.ts`, `scripts/headless/run-linux.sh`, `src/` | novos (o relógio, a CLI de controle e o teste em background substituem as costuras de dogfood antigas, spec 7.4) | `playback::tests` (27), `state.test.ts` (6), `linea-ctl.test.ts` (9), `control::tests` (6), `tests/e2e/base.e2e.test.ts` (5) |
 | `crates/linea-core/src/lyrics/resolve.rs` | a regra do caminho principal de `resolve_lyrics_for_track` (`f31057fe:lyrics/mod.rs` 265–698), sem TTML, CC, QQ, YTM, emissão nem upgrades em background | `resolver_tests` (6, novos, mais 1 de rede `#[ignore]`) |
+| `crates/linea-media/` (`choose`, `latest`), `crates/linea-core/src/playback/router.rs` | novos: escolha de sessão (tocando > pausado; quem já é dono fica), cache com tolerância de 1 s a metadado vazio, regra fake > sistema (spec 4.2) | `linea-media` `tests.rs` (15), `playback::tests` (router, 4) |
+| `crates/linea-media/src/mpris/` | `360b4df9:src-tauri/src/media/linux_mpris.rs` e `linux_mpris_metadata.rs`: parser e I/O D-Bus. Mudanças: vira `NowPlaying`, com relógio no ponto médio da chamada; sai o retrato de UI (capacidades, volume, capa, `player_kind`) e a guarda "navegador é da extensão"; `mpris:length` sem sinal também é lido | `mpris::tests` (8), `dbus_io::tests` (5, 4 portados) |
+| `crates/linea-media/src/gsmtc/` | `360b4df9:src-tauri/src/media/windows_gsmtc.rs`: leitura e controle. Mudança: o relógio vale no `LastUpdatedTime` da sessão (o antigo usava a hora da leitura, o que atrasava a letra entre eventos); sai o retrato de UI | `gsmtc::tests` (10) |
+| `crates/linea-media/src/mediaremote/`, `scripts/macos/build-mediaremote-adapter.sh` | novos: o `macos_mediaremote.rs` antigo só tinha o nome. Lê `mediaremote-adapter` (BSD-3, `THIRD_PARTY.md`) por `/usr/bin/perl`; depois de um seek, relê com `get`. O adapter roda atrás de um vigia em `sh` que o mata quando o app fecha ou cai | `mediaremote::tests` (12), `stream_tests` (5) |
+
+## Fontes de mídia: números medidos
+
+Chrome tocando um tom local nas máquinas do GitHub (`tests/media/system-source.test.ts`, 2026-12-07). Erro = posição da fonte menos o `currentTime` do Chrome.
+
+| SO, fonte | Relógio: mediana / p95 | Depois de um seek (+3 s) |
+|---|---|---|
+| Linux, MPRIS | 25 / 56 ms | 84 ms |
+| Windows, GSMTC | 71 / 76 ms | 78 ms |
+| Mac, MediaRemote | 246–427 ms atrasado, constante por evento | 166–674 ms atrasado |
+
+No Mac, o MediaRemote informa a posição do Chrome atrasada por um valor fixo que muda a cada evento, e reler com `get` devolve o mesmo dado. O dono decidiu que a calibração por áudio (plano 4) absorve esse atraso; **o plano 4 precisa recalibrar depois de cada seek e pausa**. Até lá, a letra no Mac com o Chrome fica 0,3–0,7 s atrasada. O teste do Mac exige erro estável (p95 − p5 do erro com sinal ≤ 100 ms) e limitado (≤ 2 s; o spike já viu 1,6 s depois de um seek).
 
 Ficaram fora de propósito: QQ (não está na seção 4.3 do spec), TTML/Apple Music (não há player da Apple), `url_policy` (só servia TTML e capas), letra do YTM e CC do YouTube (plano da extensão).
 
