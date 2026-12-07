@@ -6,6 +6,9 @@
 //   linea-ctl fake --clear
 //   linea-ctl action play|pause|next|previous|seek MS
 //   linea-ctl dom
+//   linea-ctl window [--size WxH]
+//   linea-ctl click SELECTOR
+//   linea-ctl eval EXPRESSION        (debugging: the value as a string)
 //   linea-ctl wait --state found|not-found|retrying|loading|idle [--timeout MS]
 //
 // Port: $LINEA_CONTROL_PORT (default 47900).
@@ -46,6 +49,23 @@ export function buildRequest(argv: string[]): ControlRequest {
       return { method: "GET", path: `${PREFIX}state` };
     case "dom":
       return { method: "GET", path: `${PREFIX}dom` };
+    case "window": {
+      const f = flags(rest);
+      if (f.size === undefined) return { method: "GET", path: `${PREFIX}window` };
+      const match = /^(\d+)x(\d+)$/.exec(required(f, "size"));
+      if (!match) throw new Error("--size takes WxH, like 420x640");
+      return { method: "POST", path: `${PREFIX}window`, body: { width: Number(match[1]), height: Number(match[2]) } };
+    }
+    case "eval": {
+      const expression = rest.join(" ");
+      if (!expression) throw new Error("eval needs a JavaScript expression");
+      return { method: "POST", path: `${PREFIX}eval`, body: { expression } };
+    }
+    case "click": {
+      const [selector] = rest;
+      if (!selector) throw new Error("click needs a CSS selector");
+      return { method: "POST", path: `${PREFIX}click`, body: { selector } };
+    }
     case "fake": {
       const f = flags(rest);
       if (f.clear) return { method: "POST", path: `${PREFIX}fake-source`, body: null };

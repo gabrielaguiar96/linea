@@ -552,6 +552,7 @@
           onclick={onPrevious}
           disabled={skipDisabled}
           aria-label={t("previous")}
+          data-action="previous"
         >
           <Icon name="previous" size={14} />
         </button>
@@ -560,6 +561,7 @@
           type="button"
           onclick={onPlayPause}
           aria-label={isPlaying ? t("pause") : t("play")}
+          data-action="playPause"
         >
           <Icon name={isPlaying ? "pause" : "play"} size={18} />
         </button>
@@ -569,6 +571,7 @@
           onclick={onNext}
           disabled={skipDisabled}
           aria-label={t("next")}
+          data-action="next"
         >
           <Icon name="next" size={14} />
         </button>

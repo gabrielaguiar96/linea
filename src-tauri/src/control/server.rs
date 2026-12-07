@@ -33,12 +33,35 @@ pub enum ControlRequest {
     Dom,
     SetFake(Option<FakeTrack>),
     Action(PlaybackAction),
+    /// The window's logical size.
+    WindowGet,
+    WindowSet { width: u32, height: u32 },
+    /// Click the first element matching a CSS selector (spec 7.4: drive the UI without a mouse).
+    Click(String),
+    /// Evaluate a JavaScript expression in the window and return it as a string (debugging).
+    Eval(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RouteError {
     NotFound,
     BadRequest(String),
+}
+
+#[derive(Deserialize)]
+struct WindowBody {
+    width: u32,
+    height: u32,
+}
+
+#[derive(Deserialize)]
+struct ClickBody {
+    selector: String,
+}
+
+#[derive(Deserialize)]
+struct EvalBody {
+    expression: String,
 }
 
 #[derive(Deserialize)]
@@ -63,6 +86,13 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
                 (None, other) => Err(RouteError::BadRequest(format!("unknown action {other}"))),
             }
         }
+        ("GET", Some("window")) => Ok(ControlRequest::WindowGet),
+        ("POST", Some("window")) => {
+            let body: WindowBody = serde_json::from_str(body).map_err(bad)?;
+            Ok(ControlRequest::WindowSet { width: body.width, height: body.height })
+        }
+        ("POST", Some("eval")) => serde_json::from_str::<EvalBody>(body).map(|b| ControlRequest::Eval(b.expression)).map_err(bad),
+        ("POST", Some("click")) => serde_json::from_str::<ClickBody>(body).map(|b| ControlRequest::Click(b.selector)).map_err(bad),
         _ => Err(RouteError::NotFound),
     }
 }
@@ -110,10 +140,34 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             (204, String::new())
         }
         Ok(ControlRequest::Action(action)) => action_response(context.router.act(action, now)),
-        Ok(ControlRequest::Dom) => match request_dom(app) {
+        Ok(ControlRequest::Dom) => match ask_webview(app, DOM_EXPRESSION) {
             Some(html) => (200, serde_json::json!({ "html": html }).to_string()),
             None => (504, r#"{"error":"webview did not answer"}"#.into()),
         },
+        Ok(ControlRequest::Click(selector)) => match ask_webview(app, &click_expression(&selector)).as_deref() {
+            Some("clicked") => (200, r#"{"clicked":true}"#.into()),
+            Some(_) => (404, serde_json::json!({ "error": format!("no element matches {selector}") }).to_string()),
+            None => (504, r#"{"error":"webview did not answer"}"#.into()),
+        },
+        Ok(ControlRequest::Eval(expression)) => match ask_webview(app, &format!("({expression})")) {
+            Some(value) => (200, serde_json::json!({ "value": value }).to_string()),
+            None => (504, r#"{"error":"webview did not answer"}"#.into()),
+        },
+        Ok(ControlRequest::WindowGet) => match app.get_webview_window("main").and_then(|w| Some((w.inner_size().ok()?, w.scale_factor().ok()?))) {
+            Some((size, scale)) => {
+                let logical = size.to_logical::<f64>(scale);
+                (200, serde_json::json!({ "width": logical.width.round(), "height": logical.height.round() }).to_string())
+            }
+            None => (500, r#"{"error":"no window"}"#.into()),
+        },
+        Ok(ControlRequest::WindowSet { width, height }) => {
+            let resized = app.get_webview_window("main").is_some_and(|w| w.set_size(tauri::LogicalSize::new(width, height)).is_ok());
+            if resized {
+                (204, String::new())
+            } else {
+                (500, r#"{"error":"window not resized"}"#.into())
+            }
+        }
         Err(RouteError::NotFound) => (404, r#"{"error":"not found"}"#.into()),
         Err(RouteError::BadRequest(message)) => (400, serde_json::json!({ "error": message }).to_string()),
     }
@@ -133,15 +187,24 @@ fn pending() -> &'static Mutex<HashMap<u64, mpsc::Sender<String>>> {
     PENDING.get_or_init(Default::default)
 }
 
-/// Ask the main webview for the app's element tree; it answers through `control_dom_reply`.
-fn request_dom(app: &AppHandle) -> Option<String> {
+/// The app's element tree.
+const DOM_EXPRESSION: &str = "(() => { const el = document.getElementById('linea'); return el ? el.outerHTML : ''; })()";
+
+/// Click the first element matching `selector`: `clicked`, or `missing`.
+pub fn click_expression(selector: &str) -> String {
+    let quoted = serde_json::to_string(selector).unwrap_or_else(|_| "\"\"".into());
+    format!("(() => {{ const el = document.querySelector({quoted}); if (!el) return 'missing'; el.click(); return 'clicked'; }})()")
+}
+
+/// Evaluate `expression` in the main webview; the string it yields comes back through `control_dom_reply`.
+fn ask_webview(app: &AppHandle, expression: &str) -> Option<String> {
     static NEXT_ID: AtomicU64 = AtomicU64::new(1);
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
     pending().lock().ok()?.insert(id, tx);
     let script = format!(
-        "(() => {{ const el = document.getElementById('linea'); \
-         window.__TAURI_INTERNALS__.invoke('control_dom_reply', {{ id: {id}, html: el ? el.outerHTML : '' }}); }})()"
+        "(() => {{ let out; try {{ out = String({expression}); }} catch (error) {{ out = 'error: ' + error; }} \
+         window.__TAURI_INTERNALS__.invoke('control_dom_reply', {{ id: {id}, html: out }}); }})()"
     );
     let answer = app
         .get_webview_window("main")

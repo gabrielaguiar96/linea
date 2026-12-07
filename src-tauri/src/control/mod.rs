@@ -44,6 +44,31 @@ mod tests {
     }
 
     #[test]
+    fn routes_window_and_click() {
+        assert_eq!(route("GET", "/__linea_control/window", ""), Ok(ControlRequest::WindowGet));
+        assert_eq!(
+            route("POST", "/__linea_control/window", r#"{"width":420,"height":640}"#),
+            Ok(ControlRequest::WindowSet { width: 420, height: 640 })
+        );
+        assert_eq!(
+            route("POST", "/__linea_control/click", r#"{"selector":"[data-action=playPause]"}"#),
+            Ok(ControlRequest::Click("[data-action=playPause]".into()))
+        );
+        assert!(matches!(route("POST", "/__linea_control/window", r#"{"width":420}"#), Err(RouteError::BadRequest(_))));
+        assert!(matches!(route("POST", "/__linea_control/click", "{}"), Err(RouteError::BadRequest(_))));
+        assert_eq!(
+            route("POST", "/__linea_control/eval", r#"{"expression":"window.innerWidth"}"#),
+            Ok(ControlRequest::Eval("window.innerWidth".into()))
+        );
+    }
+
+    #[test]
+    fn click_script_quotes_the_selector() {
+        let script = super::server::click_expression(r#"a[title="x'y"]"#);
+        assert!(script.contains(r#"document.querySelector("a[title=\"x'y\"]")"#), "{script}");
+    }
+
+    #[test]
     fn unknown_route_is_not_found() {
         assert_eq!(route("GET", "/__linea_control/nope", ""), Err(RouteError::NotFound));
         assert_eq!(route("DELETE", "/__linea_control/state", ""), Err(RouteError::NotFound));
