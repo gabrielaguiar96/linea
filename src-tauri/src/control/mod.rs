@@ -32,11 +32,15 @@ mod tests {
     }
 
     #[test]
-    fn action_with_nothing_playing_is_a_conflict() {
+    fn action_not_applied_is_a_conflict() {
         assert_eq!(action_response(true), (204, String::new()));
-        let (status, body) = action_response(false);
-        assert_eq!(status, 409);
-        assert!(body.contains("nothing playing"));
+        assert_eq!(action_response(false), (409, r#"{"error":"not applied"}"#.to_string()));
+    }
+
+    #[test]
+    fn routes_skips() {
+        assert_eq!(route("POST", "/__linea_control/action", r#"{"action":"next"}"#), Ok(ControlRequest::Action(PlaybackAction::Next)));
+        assert_eq!(route("POST", "/__linea_control/action", r#"{"action":"previous"}"#), Ok(ControlRequest::Action(PlaybackAction::Previous)));
     }
 
     #[test]
