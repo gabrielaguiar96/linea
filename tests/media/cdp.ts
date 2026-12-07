@@ -1,0 +1,89 @@
+// Drive a real Chrome over the DevTools protocol: open a page, read and steer its <audio>.
+// Origin: lyric-overlay-plus spikes/sync-gate/clock/cdp_reference.mjs.
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const DEFAULT_CHROME: Record<string, string> = {
+  linux: "google-chrome",
+  darwin: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  win32: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+};
+
+export interface MediaReading {
+  wallMs: number;
+  positionMs: number;
+  paused: boolean;
+}
+
+export interface Browser {
+  evaluate: <T>(expression: string) => Promise<T | null>;
+  /** The page's <audio> clock, stamped at the middle of the round trip. */
+  media: () => Promise<MediaReading | null>;
+  close: () => void;
+}
+
+/** Start Chrome on `url`. On Linux it gets no audio output (spec 7.4: the owner's speakers stay silent). */
+export async function launchChrome(url: string): Promise<Browser> {
+  const port = 9300 + Math.floor(Math.random() * 500);
+  const profile = mkdtempSync(join(tmpdir(), "linea-chrome-"));
+  const args = [
+    `--remote-debugging-port=${port}`,
+    `--user-data-dir=${profile}`,
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--autoplay-policy=no-user-gesture-required",
+    "--window-size=800,600",
+    ...(process.platform === "linux" ? ["--disable-audio-output"] : []),
+    "about:blank",
+  ];
+  const chrome = Bun.spawn([process.env.CHROME ?? DEFAULT_CHROME[process.platform] ?? "google-chrome", ...args], { stdout: "ignore", stderr: "ignore" });
+  let target: { webSocketDebuggerUrl: string } | null = null;
+  for (let attempt = 0; attempt < 60 && !target; attempt += 1) {
+    try {
+      target = await (await fetch(`http://127.0.0.1:${port}/json/new?${url}`, { method: "PUT" })).json();
+    } catch {
+      await Bun.sleep(500);
+    }
+  }
+  if (!target) {
+    chrome.kill();
+    throw new Error("chrome debugging port never opened");
+  }
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve) => ws.addEventListener("open", resolve, { once: true }));
+  let nextId = 1;
+  const pending = new Map<number, (value: unknown) => void>();
+  ws.addEventListener("message", (event) => {
+    const msg = JSON.parse(String(event.data));
+    pending.get(msg.id)?.(msg.result?.result?.value ?? null);
+    pending.delete(msg.id);
+  });
+  const evaluate = <T>(expression: string) =>
+    new Promise<T | null>((resolve) => {
+      const id = nextId++;
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        resolve(null);
+      }, 2000);
+      pending.set(id, (value) => {
+        clearTimeout(timer);
+        resolve(value as T | null);
+      });
+      ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, returnByValue: true, awaitPromise: true } }));
+    });
+  const media = async () => {
+    const t0 = Date.now();
+    const value = await evaluate<[number, boolean]>("(a => a ? [a.currentTime, a.paused] : null)(document.querySelector('audio'))");
+    const t1 = Date.now();
+    return value ? { wallMs: (t0 + t1) / 2, positionMs: value[0] * 1000, paused: value[1] } : null;
+  };
+  return {
+    evaluate,
+    media,
+    close: () => {
+      ws.close();
+      chrome.kill();
+    },
+  };
+}
