@@ -2,6 +2,7 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use linea_core::artwork::ItunesArtwork;
 use linea_core::lyrics::{LrclibProvider, LyricsCache, NetEaseProvider, Resolver};
 #[cfg(feature = "control")]
 use linea_core::playback::FakeSource;
@@ -15,8 +16,7 @@ const TICK: Duration = Duration::from_millis(250);
 /// the fake source while it has a track (control builds only), otherwise the platform source.
 pub struct AppContext {
     pub hub: PlaybackHub,
-    /// The control CLI acts through it.
-    #[cfg_attr(not(feature = "control"), allow(dead_code))]
+    /// The UI's transport and the control CLI act through it.
     pub router: Arc<SourceRouter>,
     /// Driven only by the control CLI.
     #[cfg(feature = "control")]
@@ -37,7 +37,7 @@ impl AppContext {
         #[cfg(not(feature = "control"))]
         let router = Arc::new(SourceRouter::new(None, linea_media::system_source()));
         Self {
-            hub: PlaybackHub::new(router.clone(), Arc::new(resolver)),
+            hub: PlaybackHub::with_artwork(router.clone(), Arc::new(resolver), Arc::new(ItunesArtwork::default())),
             router,
             #[cfg(feature = "control")]
             fake,
