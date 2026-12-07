@@ -3,6 +3,9 @@
 //! `org.mpris.MediaPlayer2.<name>`; `Position` is live there, so the read time is its clock.
 //! The parser is pure and builds everywhere; the bus talk is Linux-only.
 
+// The parser is only called by this platform's reader; elsewhere it is exercised by the tests.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+
 #[cfg(target_os = "linux")]
 mod dbus_io;
 #[cfg(test)]
@@ -16,7 +19,6 @@ use linea_core::playback::NowPlaying;
 /// `Properties.GetAll("org.mpris.MediaPlayer2.Player")`, flattened to what the clock and the
 /// controls need.
 #[derive(Debug, Default, Clone)]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) struct MprisPlayerProps {
     pub playback_status: String,
     pub position_us: Option<i64>,
@@ -38,7 +40,6 @@ pub(crate) fn player_label_for(bus_name: &str) -> String {
 }
 
 /// `mpris:spotify` → `org.mpris.MediaPlayer2.spotify`; `None` for another platform's source.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn bus_name_for_source(source: &str) -> Option<String> {
     source.strip_prefix(SOURCE_PREFIX).map(|label| format!("{BUS_PREFIX}{label}"))
 }

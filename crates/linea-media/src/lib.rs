@@ -6,6 +6,7 @@
 mod choose;
 mod latest;
 mod gsmtc;
+mod mediaremote;
 mod mpris;
 #[cfg(test)]
 mod tests;
@@ -22,6 +23,8 @@ pub fn system_source() -> Option<Arc<dyn NowPlayingSource>> {
     return Some(mpris::MprisSource::start());
     #[cfg(windows)]
     return Some(gsmtc::GsmtcSource::start());
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(target_os = "macos")]
+    return mediaremote::MediaRemoteSource::start().map(|source| source as Arc<dyn NowPlayingSource>);
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     None
 }

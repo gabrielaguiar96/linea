@@ -53,5 +53,7 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Build mediaremote-adapter
+        run: echo "LINEA_MEDIAREMOTE_DIR=$(sh scripts/macos/build-mediaremote-adapter.sh "$RUNNER_TEMP/mra")" >> "$GITHUB_ENV"
       - run: cargo clippy -p linea-media --all-targets -- -D warnings
       - run: cargo test -p linea-media
