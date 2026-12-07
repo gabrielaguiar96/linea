@@ -31,6 +31,7 @@
     surfaceGradient,
     waitUntilReadable,
   } from "./coverTint";
+  import { panelTintAlpha } from "./panelContrast";
   import {
     type LyricLine,
     instrumentalDisplayLines,
@@ -384,6 +385,8 @@
    * não carregou), vale o mesmo fallback que o painel pinta.
    */
   let panelColor = $state<HSB | null>(null);
+  /** Darkening the panel needs for white lyrics to keep 4.5:1 (owner, 2026-12-07); 0 on dark covers. */
+  const panelTint = $derived(panelColor === null ? 0 : panelTintAlpha(panelColor));
   const glass = $derived(
     panelColor === null
       ? { top: QUEUE_PLATE.fallbackColor, bottom: QUEUE_PLATE.fallbackColor }
@@ -638,6 +641,9 @@
       style:--glass-opacity={PANEL_COVER_OPACITY}
       data-tauri-drag-region
     >
+      {#if panelTint > 0}
+        <div class="ptc__glass-tint" aria-hidden="true" style:background="rgba(0,0,0,{panelTint})"></div>
+      {/if}
     </div>
   {/if}
 
@@ -869,6 +875,11 @@
      no retângulo de raio 0 do painel: é a linha fininha na borda ESQUERDA do
      vidro, a outra metade da junta. Anel recortado por máscara, não `border`:
      com o preenchimento translúcido um degradê de borda vaza por baixo. */
+  .ptc__glass-tint {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
   .ptc__glass::before {
     content: "";
     position: absolute;
