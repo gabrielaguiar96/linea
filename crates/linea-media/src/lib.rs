@@ -1,0 +1,20 @@
+//! What the operating system says is playing, and control of that player (spec 4.2):
+//! MPRIS on Linux, GSMTC on Windows, MediaRemote (through mediaremote-adapter) on the Mac.
+//! Parsers are pure and build everywhere; each platform reader runs on its own thread and
+//! keeps the latest track in a [`Latest`], so `current()` never talks to the player.
+
+mod choose;
+mod latest;
+#[cfg(test)]
+mod tests;
+
+pub use choose::choose;
+pub use latest::{spawn_poller, Latest, PollerHandle, EMPTY_GRACE_MS};
+
+use linea_core::playback::NowPlayingSource;
+use std::sync::Arc;
+
+/// The reader for this platform, started; `None` where there is none or it cannot start.
+pub fn system_source() -> Option<Arc<dyn NowPlayingSource>> {
+    None
+}

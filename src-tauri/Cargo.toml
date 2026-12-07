@@ -19,6 +19,7 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 linea-core = { path = "../crates/linea-core" }
+linea-media = { path = "../crates/linea-media" }
 tokio = { version = "1", features = ["time"] }
 tiny_http = { version = "0.12", optional = true }
 

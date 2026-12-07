@@ -1,0 +1,11 @@
+[package]
+name = "linea-media"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Linea: what the operating system says is playing (MPRIS, GSMTC, MediaRemote)."
+
+[dependencies]
+linea-core = { path = "../linea-core" }
+serde_json = "1"
+tracing = "0.1"
