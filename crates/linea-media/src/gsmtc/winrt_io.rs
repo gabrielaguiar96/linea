@@ -1,5 +1,5 @@
 // Origem: lyric-overlay-plus 360b4df9:src-tauri/src/media/windows_gsmtc.rs
-//! The WinRT talk. Calls block (`.get()`) on the poller thread and on the caller of `act`.
+//! The WinRT talk. Calls block (`.join()`) on the poller thread and on the caller of `act`.
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,7 +9,7 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
 };
 
-use super::{app_id_for_source, now_playing_from_fields, GsmtcFields, GsmtcStatus};
+use super::{now_playing_from_fields, pick_session, GsmtcFields, GsmtcStatus};
 use crate::latest::{now_ms, spawn_poller, Latest, PollerHandle};
 
 const POLL: Duration = Duration::from_millis(250);
@@ -50,17 +50,16 @@ fn fields(session: &Session) -> windows::core::Result<GsmtcFields> {
 
 fn read_all(manager: &Manager) -> Result<Vec<NowPlaying>, String> {
     let sessions = sessions(manager).map_err(|e| e.to_string())?;
-    let read_at = now_ms();
-    // A session that fails to answer (its app is closing) is skipped, not fatal.
-    Ok(sessions.iter().filter_map(|s| fields(s).ok()).filter_map(|f| now_playing_from_fields(&f, read_at)).collect())
+    // A session that fails to answer (its app is closing) is skipped, not fatal. Each one is
+    // stamped right after its own read: a slow session before it must not age its clock.
+    Ok(sessions.iter().filter_map(|s| fields(s).ok()).filter_map(|f| now_playing_from_fields(&f, now_ms())).collect())
 }
 
-fn perform(app_id: &str, action: PlaybackAction) -> windows::core::Result<bool> {
+fn perform(current: &NowPlaying, action: PlaybackAction) -> windows::core::Result<bool> {
     let manager = manager()?;
-    let Some(session) = sessions(&manager)?
-        .into_iter()
-        .find(|s| s.SourceAppUserModelId().map(|id| id.to_string_lossy() == app_id).unwrap_or(false))
-    else {
+    let read: Vec<(Session, GsmtcFields)> = sessions(&manager)?.into_iter().filter_map(|s| fields(&s).ok().map(|f| (s, f))).collect();
+    let candidates: Vec<GsmtcFields> = read.iter().map(|(_, f)| f.clone()).collect();
+    let Some((session, _)) = pick_session(&candidates, current).and_then(|i| read.into_iter().nth(i)) else {
         return Ok(false);
     };
     match action {
@@ -110,8 +109,7 @@ impl NowPlayingSource for GsmtcSource {
 
     fn act(&self, action: PlaybackAction, _now_ms: u64) -> bool {
         let Some(current) = self.current() else { return false };
-        let Some(app_id) = app_id_for_source(&current.source) else { return false };
-        perform(app_id, action).unwrap_or_else(|error| {
+        perform(&current, action).unwrap_or_else(|error| {
             tracing::warn!(%error, ?action, "gsmtc action failed");
             false
         })

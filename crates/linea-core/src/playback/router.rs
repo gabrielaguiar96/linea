@@ -29,7 +29,8 @@ impl NowPlayingSource for SourceRouter {
     }
 
     fn current(&self) -> Option<NowPlaying> {
-        self.owner().and_then(|source| source.current())
+        // One read of the fake: the CLI may clear it between two.
+        self.fake.as_ref().and_then(|fake| fake.current()).or_else(|| self.system.as_ref()?.current())
     }
 
     fn act(&self, action: PlaybackAction, now_ms: u64) -> bool {

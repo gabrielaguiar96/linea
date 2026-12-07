@@ -73,3 +73,18 @@ pub(crate) fn now_playing_from_fields(f: &GsmtcFields, read_at_ms: u64) -> Optio
         playing: f.status == GsmtcStatus::Playing,
     })
 }
+
+/// The session `act` should drive: the current track's app, and among its sessions (two browser
+/// profiles, say) the one showing the current track, playing first.
+pub(crate) fn pick_session(sessions: &[GsmtcFields], current: &NowPlaying) -> Option<usize> {
+    let app_id = app_id_for_source(&current.source)?;
+    sessions
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.app_id == app_id)
+        .max_by_key(|(i, f)| {
+            let same_track = f.title.trim() == current.title && f.artist.trim() == current.artist;
+            (same_track, f.status == GsmtcStatus::Playing, std::cmp::Reverse(*i))
+        })
+        .map(|(i, _)| i)
+}

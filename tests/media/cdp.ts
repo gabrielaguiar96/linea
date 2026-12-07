@@ -1,6 +1,6 @@
 // Drive a real Chrome over the DevTools protocol: open a page, read and steer its <audio>.
 // Origin: lyric-overlay-plus spikes/sync-gate/clock/cdp_reference.mjs.
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -20,7 +20,7 @@ export interface Browser {
   evaluate: <T>(expression: string) => Promise<T | null>;
   /** The page's <audio> clock, stamped at the middle of the round trip. */
   media: () => Promise<MediaReading | null>;
-  close: () => void;
+  close: () => Promise<void>;
 }
 
 /** Start Chrome on `url`. On Linux it gets no audio output (spec 7.4: the owner's speakers stay silent). */
@@ -34,7 +34,9 @@ export async function launchChrome(url: string): Promise<Browser> {
     "--no-default-browser-check",
     "--autoplay-policy=no-user-gesture-required",
     "--window-size=800,600",
-    ...(process.platform === "linux" ? ["--disable-audio-output"] : []),
+    // No keyring prompts: a private D-Bus session can make Chrome wait for the secret service.
+    ...(process.platform === "linux" ? ["--disable-audio-output", "--password-store=basic"] : []),
+    ...(process.platform === "darwin" ? ["--use-mock-keychain"] : []),
     "about:blank",
   ];
   const chrome = Bun.spawn([process.env.CHROME ?? DEFAULT_CHROME[process.platform] ?? "google-chrome", ...args], { stdout: "ignore", stderr: "ignore" });
@@ -47,12 +49,25 @@ export async function launchChrome(url: string): Promise<Browser> {
       await Bun.sleep(500);
     }
   }
-  if (!target) {
+  const quit = async () => {
     chrome.kill();
+    await chrome.exited;
+    rmSync(profile, { recursive: true, force: true });
+  };
+  if (!target) {
+    await quit();
     throw new Error("chrome debugging port never opened");
   }
   const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve) => ws.addEventListener("open", resolve, { once: true }));
+  try {
+    await new Promise((resolve, reject) => {
+      ws.addEventListener("open", resolve, { once: true });
+      ws.addEventListener("error", () => reject(new Error("chrome debugging socket failed")), { once: true });
+    });
+  } catch (error) {
+    await quit();
+    throw error;
+  }
   let nextId = 1;
   const pending = new Map<number, (value: unknown) => void>();
   ws.addEventListener("message", (event) => {
@@ -82,9 +97,9 @@ export async function launchChrome(url: string): Promise<Browser> {
   return {
     evaluate,
     media,
-    close: () => {
+    close: async () => {
       ws.close();
-      chrome.kill();
+      await quit();
     },
   };
 }

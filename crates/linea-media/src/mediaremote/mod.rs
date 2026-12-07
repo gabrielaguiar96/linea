@@ -8,12 +8,17 @@
 
 #[cfg(target_os = "macos")]
 mod adapter_io;
+#[cfg(unix)]
+mod stream;
+#[cfg(all(test, unix))]
+mod stream_tests;
 #[cfg(test)]
 mod tests;
 
 #[cfg(target_os = "macos")]
 pub use adapter_io::MediaRemoteSource;
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use linea_core::playback::{NowPlaying, PlaybackAction};
@@ -82,5 +87,20 @@ pub(crate) fn adapter_args(action: PlaybackAction) -> Vec<String> {
         PlaybackAction::Next => vec!["send".into(), "4".into()],
         PlaybackAction::Previous => vec!["send".into(), "5".into()],
         PlaybackAction::Seek(ms) => vec!["seek".into(), ms.saturating_mul(1_000).to_string()],
+    }
+}
+
+/// Lets only the newest post-seek re-read run: a seek from `act` and the stream's own seek report
+/// would otherwise start two, and repeated seeks would pile them up.
+#[derive(Default)]
+pub(crate) struct RecheckGate(AtomicU64);
+
+impl RecheckGate {
+    pub(crate) fn begin(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub(crate) fn is_current(&self, generation: u64) -> bool {
+        self.0.load(Ordering::SeqCst) == generation
     }
 }

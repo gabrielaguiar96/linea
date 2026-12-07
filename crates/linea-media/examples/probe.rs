@@ -1,6 +1,7 @@
 //! What the platform source sees, for the real-player tests (tests/media).
 //!
-//!   probe watch <seconds>                          one JSON line every 100 ms: {"wallMs", "nowPlaying"}
+//!   probe watch <seconds>                          one JSON line every 100 ms: {"wallMs", "nowPlaying"};
+//!                                                  ends early when stdin closes
 //!   probe act <play|pause|next|previous|seek> [ms]   exit 0 when the player took the action
 use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -37,7 +38,13 @@ fn main() -> ExitCode {
         Some("watch") => {
             let Some(seconds) = args.get(1).and_then(|s| s.parse::<u64>().ok()) else { return usage() };
             let end = Instant::now() + Duration::from_secs(seconds);
-            while Instant::now() < end {
+            let closed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let flag = closed.clone();
+            std::thread::spawn(move || {
+                let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            });
+            while Instant::now() < end && !closed.load(std::sync::atomic::Ordering::SeqCst) {
                 let line = serde_json::json!({ "wallMs": now_ms(), "nowPlaying": source.current() });
                 println!("{line}");
                 std::thread::sleep(Duration::from_millis(100));
