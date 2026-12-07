@@ -41,7 +41,8 @@ export async function launchChrome(url: string): Promise<Browser> {
   let target: { webSocketDebuggerUrl: string } | null = null;
   for (let attempt = 0; attempt < 60 && !target; attempt += 1) {
     try {
-      target = await (await fetch(`http://127.0.0.1:${port}/json/new?${url}`, { method: "PUT" })).json();
+      // The target URL goes encoded: a raw `&` would cut its own query string short.
+      target = await (await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`, { method: "PUT" })).json();
     } catch {
       await Bun.sleep(500);
     }

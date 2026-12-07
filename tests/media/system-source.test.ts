@@ -34,14 +34,14 @@ async function until(condition: () => boolean | Promise<boolean>, timeoutMs: num
   return false;
 }
 
-/** Probe error against the browser clock, sampled every 250 ms for `ms`. */
+/** Probe minus browser clock (ms; positive = the probe is ahead), sampled every 250 ms for `ms`. */
 async function clockErrors(ms: number): Promise<number[]> {
   const errors: number[] = [];
   const end = Date.now() + ms;
   while (Date.now() < end) {
     const reading = await browser.media();
     const np = latest();
-    if (reading && np && !reading.paused) errors.push(Math.abs(probeAt(np, reading.wallMs) - reading.positionMs));
+    if (reading && np && !reading.paused) errors.push(probeAt(np, reading.wallMs) - reading.positionMs);
     await Bun.sleep(250);
   }
   return errors;
@@ -86,8 +86,9 @@ describe.if(process.env.LINEA_MEDIA_E2E === "1")("system source, real player", (
   }, 20_000);
 
   test("clock_matches_the_reference", async () => {
-    const errors = await clockErrors(20_000);
-    console.log(`clock ${process.platform}: median ${median(errors).toFixed(0)} ms, p95 ${p95(errors).toFixed(0)} ms, n=${errors.length}`);
+    const signed = await clockErrors(20_000);
+    const errors = signed.map(Math.abs);
+    console.log(`clock ${process.platform}: median ${median(errors).toFixed(0)} ms, p95 ${p95(errors).toFixed(0)} ms, signed median ${median(signed).toFixed(0)} ms, n=${errors.length}`);
     expect(errors.length).toBeGreaterThan(40);
     expect(median(errors)).toBeLessThanOrEqual(200);
   }, 30_000);
@@ -111,7 +112,7 @@ describe.if(process.env.LINEA_MEDIA_E2E === "1")("system source, real player", (
     expect(Math.abs(reading!.positionMs - 63_000)).toBeLessThanOrEqual(1_000);
     const error = Math.abs(probeAt(np!, reading!.wallMs) - reading!.positionMs);
     const after = await clockErrors(5_000);
-    console.log(`seek ${process.platform}: error at +3 s ${error.toFixed(0)} ms; next 5 s median ${median(after).toFixed(0)} ms`);
+    console.log(`seek ${process.platform}: error at +3 s ${error.toFixed(0)} ms; next 5 s signed median ${median(after).toFixed(0)} ms`);
     expect(error).toBeLessThanOrEqual(300);
   }, 20_000);
 });
