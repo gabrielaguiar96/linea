@@ -57,6 +57,6 @@ describe.if(process.env.LINEA_E2E === "1")("base, in the background", () => {
     expect((await ctl("fake", "--clear")).code).toBe(0);
     const refused = await ctl("action", "pause");
     expect(refused.code).toBe(1);
-    expect(refused.output).toEqual({ error: "nothing playing" });
+    expect(refused.output).toEqual({ error: "not applied" });
   }, 10_000);
 });

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::Duration;
 
-use linea_core::playback::{NowPlaying, PlaybackAction};
+use linea_core::playback::{NowPlaying, NowPlayingSource, PlaybackAction};
 use tauri::{AppHandle, Manager};
 
 use crate::app_state::{now_ms, AppContext};
@@ -60,6 +60,8 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
             let action = match (body.action.as_str(), body.position_ms) {
                 ("play", _) => PlaybackAction::Play,
                 ("pause", _) => PlaybackAction::Pause,
+                ("next", _) => PlaybackAction::Next,
+                ("previous", _) => PlaybackAction::Previous,
                 ("seek", Some(position)) => PlaybackAction::Seek(position),
                 ("seek", None) => return Err(RouteError::BadRequest("seek needs positionMs".into())),
                 (other, _) => return Err(RouteError::BadRequest(format!("unknown action {other}"))),
@@ -112,7 +114,7 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             }));
             (204, String::new())
         }
-        Ok(ControlRequest::Action(action)) => action_response(context.fake.act(action, now)),
+        Ok(ControlRequest::Action(action)) => action_response(context.router.act(action, now)),
         Ok(ControlRequest::Dom) => match request_dom(app) {
             Some(html) => (200, serde_json::json!({ "html": html }).to_string()),
             None => (504, r#"{"error":"webview did not answer"}"#.into()),
@@ -122,12 +124,12 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
     }
 }
 
-/// 204 when the action reached a track; 409 when nothing is playing.
+/// 204 when the player took the action; 409 when nothing is playing or the player can't.
 pub fn action_response(applied: bool) -> (u16, String) {
     if applied {
         (204, String::new())
     } else {
-        (409, r#"{"error":"nothing playing"}"#.into())
+        (409, r#"{"error":"not applied"}"#.into())
     }
 }
 

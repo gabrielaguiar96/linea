@@ -52,6 +52,10 @@ impl NowPlaying {
 pub trait NowPlayingSource: Send + Sync {
     fn name(&self) -> &'static str;
     fn current(&self) -> Option<NowPlaying>;
+    /// Ask the player to act at `now_ms`. `false` when nothing is playing or the player can't.
+    fn act(&self, _action: PlaybackAction, _now_ms: u64) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,4 +63,6 @@ pub enum PlaybackAction {
     Play,
     Pause,
     Seek(u64),
+    Next,
+    Previous,
 }

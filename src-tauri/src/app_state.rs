@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use linea_core::lyrics::{LrclibProvider, LyricsCache, NetEaseProvider, Resolver};
-use linea_core::playback::{AppState, FakeSource, PlaybackHub};
+use linea_core::playback::{AppState, FakeSource, PlaybackHub, SourceRouter};
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const STATE_EVENT: &str = "linea://state";
@@ -13,6 +13,9 @@ const TICK: Duration = Duration::from_millis(250);
 /// platform sources arrive with the now-playing sources plan.
 pub struct AppContext {
     pub hub: PlaybackHub,
+    /// The clock owner (spec 4.2); the control CLI acts through it.
+    #[cfg_attr(not(feature = "control"), allow(dead_code))]
+    pub router: Arc<SourceRouter>,
     /// Driven only by the control CLI (`control` feature).
     #[cfg_attr(not(feature = "control"), allow(dead_code))]
     pub fake: Arc<FakeSource>,
@@ -26,7 +29,8 @@ impl AppContext {
             Arc::new(NetEaseProvider::default()),
             LyricsCache::open(LyricsCache::default_dir()),
         );
-        Self { hub: PlaybackHub::new(fake.clone(), Arc::new(resolver)), fake }
+        let router = Arc::new(SourceRouter::new(Some(fake.clone()), None));
+        Self { hub: PlaybackHub::new(router.clone(), Arc::new(resolver)), router, fake }
     }
 }
 

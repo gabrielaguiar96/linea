@@ -22,6 +22,8 @@ describe("buildRequest", () => {
   test("actions", () => {
     expect(buildRequest(["action", "pause"]).body).toEqual({ action: "pause" });
     expect(buildRequest(["action", "seek", "5000"]).body).toEqual({ action: "seek", positionMs: 5000 });
+    expect(buildRequest(["action", "next"]).body).toEqual({ action: "next" });
+    expect(buildRequest(["action", "previous"]).body).toEqual({ action: "previous" });
   });
 
   test("dom", () => {
