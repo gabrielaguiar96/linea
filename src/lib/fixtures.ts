@@ -1,0 +1,247 @@
+// Origem: lyric-overlay-plus 346c2e17:src/lib/fixtures.ts (sem as fixtures de fila e busca)
+/**
+ * Fixture do rig ótico, espelhando `SnapshotRigTests.makePlayingOneColumn`.
+ *
+ * Existe para a comparação óptica da fase 3 ser maçã-com-maçã. O snapshot
+ * `playing1col-dark` / `playing1col-bright` do Swift usa uma capa SINTÉTICA e
+ * uma linha atual FIXA; a tela ligada ao que está tocando dá um thumbnail real
+ * e uma linha que anda. Comparar as duas imagens não prova nada — então a UI
+ * web renderiza o mesmo fixture, e a diferença que sobrar é diferença de
+ * implementação, que é o que se quer medir.
+ *
+ * Só dev: entra por `?fixture=` na URL da janela.
+ */
+
+import { instrumentalDisplayLines } from "./instrumental";
+
+export type FixtureLine = {
+  id: string;
+  text: string;
+  timestampMs: number;
+  /** Tempo por PALAVRA, para o fixture do karaokê. */
+  words?: { text: string; startMs: number; endMs: number }[];
+};
+
+/** `SnapshotRigTests.pfbLyricLines` — texto de teste, não letra de ninguém. */
+export const PFB_LINES: FixtureLine[] = [
+  { id: "l1", text: "I don't wanna talk about it anymore", timestampMs: 0 },
+  { id: "l2", text: "We keep the light on down the hall", timestampMs: 3000 },
+  { id: "l3", text: "And every word you never said", timestampMs: 6000 },
+  { id: "l4", text: "Is louder than it was before", timestampMs: 9000 },
+  { id: "l5", text: "So hold me while the night is young", timestampMs: 12000 },
+];
+
+/**
+ * As capas do rig são `NSGradient(...).draw(in:angle: 60)`. Duas conversões,
+ * as duas medidas contra o PNG do rig e não estimadas:
+ *
+ * 1. **Ângulo.** O do AppKit sai do eixo +x no anti-horário; o do CSS sai do
+ *    "para cima" no horário — daí `90 - 60 = 30deg`, e não 60.
+ * 2. **Espaço de cor.** `NSColor(calibratedRed:…)` é Generic RGB, gamma 1.8 —
+ *    NÃO sRGB. Usar os componentes crus dá uma capa visivelmente mais escura
+ *    (#281933 onde o rig tem #362342); estes hexes saem de
+ *    `srgb_encode(v ** 1.8)` e batem com o pixel do PNG.
+ */
+// SVG embutido, e NÃO `linear-gradient` de CSS. A diferença não é cosmética:
+// com `background-image` a capa não é uma `<img>`, o `onload` não dispara e
+// `sampleEdgeHSB` nunca roda — a coluna de vidro cai no fallback e fica com a
+// MESMA cor nas duas capas. Medido em 2026-09-08: (42,43,49) tanto no fixture
+// escuro quanto no claro, enquanto o rig nativo dava (103,73,114) e
+// (145,122,144). Ou seja, o rig óptico era CEGO para a cor do vidro e nunca
+// pegaria uma regressão de tinta. O mesmo degradê, como imagem, acende o
+// caminho inteiro.
+const DARK_COVER =
+  "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22600%22%20height%3D%22600%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%220%22%20y1%3D%221%22%20x2%3D%221%22%20y2%3D%220%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23131725%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23362242%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%22600%22%20height%3D%22600%22%20fill%3D%22url%28%23g%29%22%2F%3E%3C%2Fsvg%3E";
+const BRIGHT_COVER =
+  "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22600%22%20height%3D%22600%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%220%22%20y1%3D%221%22%20x2%3D%221%22%20y2%3D%220%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23f3f7fd%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23e2ebc9%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%22600%22%20height%3D%22600%22%20fill%3D%22url%28%23g%29%22%2F%3E%3C%2Fsvg%3E";
+
+/**
+ * O thumb das linhas da fila no fixture: o MESMO degradê da capa escura, como
+ * `SVG` embutido. O rig usa o arquivo de capa sintética para as duas coisas;
+ * aqui a capa é um `background-image` de CSS, que uma `<img>` não aceita.
+ */
+export const FIXTURE_THUMB =
+  "data:image/svg+xml;utf8," +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96">' +
+      '<defs><linearGradient id="g" x1="0" y1="1" x2="1" y2="0">' +
+      '<stop offset="0" stop-color="#131725"/><stop offset="1" stop-color="#362242"/>' +
+      '</linearGradient></defs><rect width="96" height="96" fill="url(#g)"/></svg>',
+  );
+
+/** `SnapshotRigTests.testPlayingOneColumn_queue` — os mesmos cinco itens. */
+const INSTRUMENTAL_LINES: FixtureLine[] = [
+  { id: "a", text: "primeira linha", timestampMs: 0 },
+  { id: "b", text: "segunda linha", timestampMs: 12_000 },
+];
+
+/**
+ * O id da linha instrumental é GERADO (`instr-break-<i>-<startMs>`), então tem
+ * de sair da mesma função — escrevê-lo à mão é o tipo de constante que envelhece
+ * calada e deixa o fixture destacando a linha errada.
+ */
+const INSTRUMENTAL_CURRENT_ID =
+  instrumentalDisplayLines(INSTRUMENTAL_LINES, {
+    synced: true,
+    approximateTiming: false,
+    durationMs: 30_000,
+  }).find((line) => line.isInstrumental)?.id ?? "a";
+
+/**
+ * Karaokê por palavra. NÃO tem gêmeo no rig do Swift — nenhum snapshot nativo
+ * exercita `words`, então este fixture não se compara contra PNG nenhum: ele
+ * existe para provar que o caminho `currentWordIndex` → `wordPieces` desenha, e
+ * que a linha com palavras ocupa a mesma caixa da linha só-texto.
+ */
+const WORD_LINES: FixtureLine[] = [
+  PFB_LINES[0],
+  PFB_LINES[1],
+  {
+    id: "l3",
+    text: "And every word you never said",
+    timestampMs: 6_000,
+    words: [
+      { text: "And", startMs: 6_000, endMs: 6_300 },
+      { text: "every", startMs: 6_300, endMs: 6_800 },
+      { text: "word", startMs: 6_800, endMs: 7_300 },
+      { text: "you", startMs: 7_300, endMs: 7_700 },
+      { text: "never", startMs: 7_700, endMs: 8_300 },
+      { text: "said", startMs: 8_300, endMs: 9_000 },
+    ],
+  },
+  PFB_LINES[3],
+  PFB_LINES[4],
+];
+
+export type PfbFixture = {
+  name: string;
+  cover: string;
+  title: string;
+  artist: string;
+  isPlaying: boolean;
+  positionMs: number;
+  durationMs: number;
+  lines: FixtureLine[];
+  currentLineId: string;
+  /**
+   * Qual SUPERFÍCIE o fixture desenha. A janela do rig manda o tamanho, mas
+   * quem escolhe o componente é o App — e no fixture não há `resize` para
+   * derivar dele com confiança.
+   */
+  surface?: "oneColumn" | "twoColumn" | "dock";
+  /** A capa é uma IMAGEM (`data:`), não um `background-image` de CSS. */
+  coverIsImage?: boolean;
+  /** Estados da letra, para os snapshots `playing1col-resolving` e afins. */
+  lyricsPhase?: "idle" | "resolving" | "found" | "none";
+  noLyricsCause?: "track" | "stalled";
+  /**
+   * O recado de falha de comando. Sem gêmeo no rig do Swift (o nativo não tem
+   * recado para comando que falha), então este fixture não se compara contra
+   * PNG nenhum: ele existe porque a única outra forma de ver o recado é fazer
+   * um comando falhar de verdade, e a injeção de falha por fora não alcança o
+   * `invoke` (o módulo do Tauri captura a função no import).
+   */
+  commandError?: string;
+};
+
+const BASE: Omit<PfbFixture, "name" | "cover"> = {
+  title: "Red Bottoms",
+  artist: "ADÉLA",
+  isPlaying: true,
+  positionMs: 6200,
+  durationMs: 18000,
+  lines: PFB_LINES,
+  currentLineId: "l3",
+};
+
+export const PFB_FIXTURES: Record<string, PfbFixture> = {
+  "playing1col-dark": { ...BASE, name: "playing1col-dark", cover: DARK_COVER, coverIsImage: true },
+  "playing1col-bright": {
+    ...BASE,
+    name: "playing1col-bright",
+    cover: BRIGHT_COVER,
+    coverIsImage: true,
+  },
+  /** O mesmo fixture no tamanho REAL de uso (preset `oneColumn`, 380×600). */
+  "playing1col-tall-dark": {
+    ...BASE,
+    name: "playing1col-tall-dark",
+    cover: DARK_COVER,
+    coverIsImage: true,
+  },
+  /** 2 colunas, contra `playing2col-dark.png` (820×560). */
+  "playing2col-dark": {
+    ...BASE,
+    name: "playing2col-dark",
+    cover: DARK_COVER,
+    coverIsImage: true,
+    surface: "twoColumn",
+  },
+  "playing2col-bright": {
+    ...BASE,
+    name: "playing2col-bright",
+    cover: BRIGHT_COVER,
+    coverIsImage: true,
+    surface: "twoColumn",
+  },
+  /**
+   * O MESMO 2 colunas, com a capa como IMAGEM em vez de degradê de CSS.
+   *
+   * Existe por uma limitação do rig, não do produto: a extração de cor da capa
+   * amostra um `<img>` por canvas, e uma capa que é `background-image` de CSS
+   * não tem pixel para amostrar — nos outros fixtures o vidro cai no fallback
+   * `#12141c` e a coluna sai preta onde o nativo sai roxa. Aqui ela é uma
+   * imagem de verdade, e o vidro tingido é exercido de ponta a ponta.
+   */
+  "playing2col-tinted": {
+    ...BASE,
+    name: "playing2col-tinted",
+    cover: FIXTURE_THUMB,
+    coverIsImage: true,
+    surface: "twoColumn",
+  },
+  /** O dock, contra `playing-dock.png` (420×56). */
+  "playing-dock": { ...BASE, name: "playing-dock", cover: DARK_COVER, surface: "dock" },
+  /** Procurando a letra, contra `playing1col-resolving.png` (380×600). */
+  "playing1col-tall-resolving": {
+    ...BASE,
+    name: "playing1col-tall-resolving",
+    cover: DARK_COVER,
+    lines: [],
+    lyricsPhase: "resolving",
+  },
+  /** Sem letra por travamento, contra `playing1col-none-stalled.png`. */
+  "playing1col-tall-none-stalled": {
+    ...BASE,
+    name: "playing1col-tall-none-stalled",
+    cover: DARK_COVER,
+    lines: [],
+    lyricsPhase: "none",
+    noLyricsCause: "stalled",
+  },
+  /** As bolinhas do interlúdio, contra `playing1col-instrumental.png`. */
+  "playing1col-tall-instrumental": {
+    ...BASE,
+    name: "playing1col-tall-instrumental",
+    cover: DARK_COVER,
+    lines: INSTRUMENTAL_LINES,
+    currentLineId: INSTRUMENTAL_CURRENT_ID,
+    positionMs: 6_000,
+    durationMs: 30_000,
+  },
+  /** Karaokê por palavra. Sem gêmeo no rig — ver `WORD_LINES`. */
+  "playing1col-tall-words": {
+    ...BASE,
+    name: "playing1col-tall-words",
+    cover: DARK_COVER,
+    lines: WORD_LINES,
+    positionMs: 7_500,
+  },
+  /** O recado de falha de comando. Ver `commandError`. */
+  "playing1col-tall-erro": {
+    ...BASE,
+    name: "playing1col-tall-erro",
+    cover: DARK_COVER,
+    commandError: "Não deu para fazer isso. Tente de novo.",
+  },
+};

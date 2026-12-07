@@ -1,5 +1,6 @@
 <!-- Origem: lyric-overlay-plus 346c2e17:src/lib/LyricsStates.svelte -->
 <script lang="ts">
+  import { t } from "./i18n";
   import {
     LOADING_BAR_GAP,
     LOADING_BAR_MAX_WIDTH,
@@ -12,7 +13,6 @@
     lyricsState,
     NO_LYRICS_COPY,
     type NoLyricsCause,
-    RETRY_LABEL,
   } from "./lyricsPhase";
 
   /**
@@ -98,14 +98,14 @@
          cortada que o dono vetou em 2026-07-04. Até lá, o estado sai só com a
          cópia — falta declarada, não disfarçada. -->
     <div class="ls__text" data-tauri-drag-region>
-      <p class="ls__title" data-tauri-drag-region>{copy.title}</p>
+      <p class="ls__title" data-tauri-drag-region>{t(state.kind === "noLyrics" && state.cause === "stalled" ? "stalledTitle" : "noLyricsTitle")}</p>
       {#if copy.detail}
-        <p class="ls__detail" data-tauri-drag-region>{copy.detail}</p>
+        <p class="ls__detail" data-tauri-drag-region>{t("stalledDetail")}</p>
       {/if}
     </div>
     <!-- Sem `data-tauri-drag-region` no botão: o arrasto engoliria o clique. -->
     {#if copy.retry && onRetry}
-      <button class="ls__retry" type="button" onclick={onRetry}>{RETRY_LABEL}</button>
+      <button class="ls__retry" type="button" onclick={onRetry}>{t("retry")}</button>
     {/if}
   </div>
 {/if}

@@ -17,6 +17,16 @@ const en = {
   close: "Close",
   dock: "Shrink to a bar",
   expand: "Expand",
+  expandWide: "Expand — two columns",
+  expandColumn: "Expand — one column",
+  trackProgress: "Track progress",
+  goToLine: "Go to line",
+  approximateTiming: "Approximate timing",
+  noLyricsTitle: "No lyrics available",
+  stalledTitle: "The lyrics did not load",
+  stalledDetail: "Check your connection",
+  retry: "Try again",
+  instrumental: "Instrumental",
 } as const;
 
 export type StringKey = keyof typeof en;
@@ -38,6 +48,16 @@ export const STRINGS: Record<Locale, Record<StringKey, string>> = {
     close: "Fechar",
     dock: "Encolher para barra",
     expand: "Expandir",
+    expandWide: "Expandir — duas colunas",
+    expandColumn: "Expandir — uma coluna",
+    trackProgress: "Progresso da faixa",
+    goToLine: "Ir para a linha",
+    approximateTiming: "Sincronia aproximada",
+    noLyricsTitle: "Sem letra disponível",
+    stalledTitle: "A letra não carregou",
+    stalledDetail: "Verifique sua conexão",
+    retry: "Tentar de novo",
+    instrumental: "Trecho instrumental",
   },
 };
 
