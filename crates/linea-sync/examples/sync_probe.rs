@@ -19,7 +19,7 @@ use std::time::Instant;
 
 use linea_sync::align::LyricLine;
 use linea_sync::asr::{ensure_model, start_for_machine};
-use linea_sync::audio::decode_m4a;
+use linea_sync::audio::decode;
 use linea_sync::fetch::{AudioFetcher, FetchError, SourceKind, YtDlp};
 use linea_sync::session::{language_of, run, SyncRequest, SyncUpdate};
 
@@ -144,7 +144,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let dir = tempfile::Builder::new().prefix("probe-").tempdir_in(&cache)?;
         let file = fetcher.inner.download(&id, dir.path()).await?;
         let at = Instant::now();
-        let pcm = decode_m4a(&file)?;
+        let pcm = decode(&file)?;
         println!(
             "format 140 {id}: {} bytes, {} samples at 16 kHz = {:.2} s (track {:.2} s), decoded in {} ms",
             std::fs::metadata(&file)?.len(),

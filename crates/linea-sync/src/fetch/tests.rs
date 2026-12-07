@@ -88,9 +88,9 @@ fn ytdlp_args_are_fixed() {
     let args = download_args("OA2YUsJyQI0", Path::new("/tmp/d"));
     assert_eq!(
         args[..5],
-        ["-f", "140", "--no-js-runtimes", "--no-warnings", "-o"]
+        ["-f", "251/140", "--no-js-runtimes", "--no-warnings", "-o"]
     );
-    assert_eq!(args[5], Path::new("/tmp/d").join("OA2YUsJyQI0.m4a").display().to_string());
+    assert_eq!(args[5], Path::new("/tmp/d").join("OA2YUsJyQI0.%(ext)s").display().to_string());
     assert_eq!(args[6], "https://www.youtube.com/watch?v=OA2YUsJyQI0");
     assert_eq!(args.len(), 7);
 }
@@ -183,6 +183,9 @@ mod fake {
         std::process::Command::new("kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
     }
 
+    /// Reads the `-o` template into `$out` (it still holds `%(ext)s`, which the fakes expand).
+    const OUT: &str = r#"while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done"#;
+
     const SEARCH_OUTPUT: &str = r#"
 echo '{"id":"live1","title":"the cure (Live)","channel":"Olivia","duration":214}'
 echo '{"id":"topic1","title":"the cure","channel":"Olivia Rodrigo - Topic","duration":214.2}'
@@ -204,10 +207,14 @@ echo '{"id":"nodur","title":"the cure","channel":"Olivia","duration":null}'
     async fn download_writes_the_file_where_it_is_told() {
         let dir = tempfile::tempdir().unwrap();
         let out = tempfile::tempdir().unwrap();
-        let ytdlp = fake_ytdlp(dir.path(), r#"while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done; echo audio > "$out""#);
+        let ytdlp = fake_ytdlp(dir.path(), &format!("{OUT}; echo audio > \"$(echo \"$out\" | sed 's/%(ext)s/webm/')\""));
         let file = ytdlp.download("OA2YUsJyQI0", out.path()).await.unwrap();
-        assert_eq!(file, out.path().join("OA2YUsJyQI0.m4a"));
+        assert_eq!(file, out.path().join("OA2YUsJyQI0.webm"));
         assert!(file.is_file());
+        // A video without format 251: yt-dlp falls to 140 and writes the M4A.
+        let ytdlp = fake_ytdlp(dir.path(), &format!("{OUT}; echo audio > \"$(echo \"$out\" | sed 's/%(ext)s/m4a/')\""));
+        let file = ytdlp.download("abc", out.path()).await.unwrap();
+        assert_eq!(file, out.path().join("abc.m4a"));
     }
 
     #[tokio::test]
@@ -216,7 +223,7 @@ echo '{"id":"nodur","title":"the cure","channel":"Olivia","duration":null}'
         let out = tempfile::tempdir().unwrap();
         let ytdlp = fake_ytdlp(
             dir.path(),
-            r#"while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done; echo x > "$out.part"; echo "ERROR: unable to download video data: HTTP Error 403" >&2"#,
+            &format!("{OUT}; echo x > \"$(echo \"$out\" | sed 's/%(ext)s/webm/').part\"; echo \"ERROR: unable to download video data: HTTP Error 403\" >&2"),
         );
         let error = ytdlp.download("abc", out.path()).await.unwrap_err();
         assert!(matches!(&error, FetchError::Failed(text) if text.contains("HTTP Error 403")), "{error}");
@@ -317,7 +324,7 @@ echo "ERROR: [youtube] abc: extractor is outdated" >&2"#,
         let out = tempfile::tempdir().unwrap();
         let ytdlp = std::sync::Arc::new(fake_ytdlp(
             dir.path(),
-            r#"while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done; echo x > "$out.part"; echo x > "$out.ytdl"; exec sleep 60"#,
+            &format!("{OUT}; f=\"$(echo \"$out\" | sed 's/%(ext)s/webm/')\"; echo x > \"$f.part\"; echo x > \"$f.ytdl\"; exec sleep 60"),
         ));
         let task = tokio::spawn({
             let (ytdlp, out) = (ytdlp.clone(), out.path().to_path_buf());

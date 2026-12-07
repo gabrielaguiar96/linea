@@ -1,4 +1,5 @@
-//! Decodes downloaded AAC (MP4/M4A) audio to 16 kHz mono PCM and cuts it into WAV slices.
+//! Decodes downloaded audio to 16 kHz mono PCM and cuts it into WAV slices. YouTube format 251 is
+//! Opus in WebM (what browsers play, and what the spike measured); format 140 is AAC in MP4/M4A.
 
 use std::path::Path;
 
@@ -13,8 +14,13 @@ use symphonia::core::probe::Hint;
 
 #[cfg(test)]
 mod tests;
+mod webm;
 
 const TARGET_RATE: u32 = 16_000;
+/// Opus always decodes at 48 kHz.
+const OPUS_RATE: u32 = 48_000;
+/// The longest Opus packet: 120 ms at 48 kHz.
+const OPUS_MAX_FRAME: usize = 5_760;
 const SILENCE_DBFS: f32 = -50.0;
 const RESAMPLE_CHUNK: usize = 1024;
 
@@ -36,15 +42,73 @@ fn decode_err(e: impl std::fmt::Display) -> AudioError {
     AudioError::Decode(e.to_string())
 }
 
+/// The containers `decode` reads, told apart by their first bytes, not the file name.
+#[derive(Debug, PartialEq)]
+enum Container {
+    WebM,
+    Mp4,
+}
+
+fn container(bytes: &[u8]) -> Option<Container> {
+    if bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
+        Some(Container::WebM) // the EBML header
+    } else if bytes.get(4..8) == Some(b"ftyp") {
+        Some(Container::Mp4)
+    } else {
+        None
+    }
+}
+
+/// Decodes a downloaded file to 16 kHz mono: Opus in WebM (format 251) or AAC in MP4/M4A (format
+/// 140). Anything else, or a file that does not decode, is a typed error.
+pub fn decode(path: &Path) -> Result<Pcm16k, AudioError> {
+    let bytes = std::fs::read(path)?;
+    match container(&bytes) {
+        Some(Container::WebM) => decode_webm(bytes),
+        Some(Container::Mp4) => decode_mp4(bytes),
+        None => Err(decode_err("neither WebM nor MP4")),
+    }
+}
+
+/// The pre-skip of an Opus stream (samples at 48 kHz to drop at the start), from its `OpusHead`.
+fn opus_pre_skip(head: &[u8]) -> Result<usize, AudioError> {
+    match head.get(..12) {
+        Some(h) if h.starts_with(b"OpusHead") => Ok(u16::from_le_bytes([h[10], h[11]]) as usize),
+        _ => Err(decode_err("no OpusHead")),
+    }
+}
+
+/// Opus in WebM (YouTube format 251) to 16 kHz mono. libopus decodes every packet straight to
+/// mono; the encoder pre-skip from `OpusHead` is dropped, as ffmpeg does. A packet that does not
+/// decode is concealed (libopus packet-loss concealment), so the timeline never shifts.
+fn decode_webm(bytes: Vec<u8>) -> Result<Pcm16k, AudioError> {
+    let track = webm::opus_track(&bytes).map_err(decode_err)?;
+    let pre_skip = opus_pre_skip(track.head)?;
+    let mut decoder = opus::Decoder::new(OPUS_RATE, opus::Channels::Mono).map_err(decode_err)?;
+    let mut frame = vec![0f32; OPUS_MAX_FRAME];
+    let mut mono: Vec<f32> = Vec::new();
+    for packet in track.packets {
+        let decoded = match decoder.decode_float(packet, &mut frame, false) {
+            Ok(n) => n,
+            Err(_) => decoder.decode_float(&[], &mut frame, false).map_err(decode_err)?,
+        };
+        mono.extend_from_slice(&frame[..decoded.min(frame.len())]);
+    }
+    mono.drain(..pre_skip.min(mono.len()));
+    if mono.is_empty() {
+        return Err(decode_err("no audio samples"));
+    }
+    resample(mono, OPUS_RATE).map(Pcm16k)
+}
+
 /// Decodes an AAC-LC M4A file of any sample rate and channel count to 16 kHz mono.
 ///
 /// Trimming rule: when the audio track carries an MP4 edit list (`elst`), the encoder priming and
 /// padding it excludes are dropped. When there is no edit list, nothing is trimmed and the decoded
 /// priming (about 1024 frames, a few tens of ms) stays at the head. Real YouTube format 140 files have no
-/// edit list, which matches the validated spike (ffmpeg-decoded audio also kept the priming).
+/// edit list (ffmpeg keeps the priming of such files too).
 /// Recoverable per-packet decode errors skip the packet; anything else is a typed error.
-pub fn decode_m4a(path: &Path) -> Result<Pcm16k, AudioError> {
-    let bytes = std::fs::read(path)?;
+fn decode_mp4(bytes: Vec<u8>) -> Result<Pcm16k, AudioError> {
     let trim = edit_list(&bytes);
     let stream = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
     let mut hint = Hint::new();

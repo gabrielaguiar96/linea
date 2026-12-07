@@ -1,5 +1,5 @@
 //! Finds and downloads the audio of a track with the real yt-dlp, provisioned as the app does it
-//! (pinned binary in `$LINEA_CACHE_DIR/bin`), and decodes it with `audio::decode_m4a`.
+//! (pinned binary in `$LINEA_CACHE_DIR/bin`), and decodes it with `audio::decode`.
 //!
 //! Usage:
 //!   `fetch app|browser <title> <artist> <duration_ms>`: find, download, decode; prints the id, the
@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Instant;
 
-use linea_sync::audio::decode_m4a;
+use linea_sync::audio::decode;
 use linea_sync::fetch::{AudioFetcher, SourceKind, YtDlp};
 use serde::Deserialize;
 
@@ -117,7 +117,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let started = Instant::now();
     let file = ytdlp.download(&id, dir.path()).await?;
     println!("downloaded {} bytes in {:.1} s", std::fs::metadata(&file)?.len(), started.elapsed().as_secs_f32());
-    let pcm = decode_m4a(&file)?;
+    let pcm = decode(&file)?;
     println!("decoded {} samples ({:.1} s at 16 kHz)", pcm.0.len(), pcm.0.len() as f32 / 16000.0);
     Ok(())
 }

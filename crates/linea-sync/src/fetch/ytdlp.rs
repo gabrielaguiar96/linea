@@ -77,22 +77,30 @@ pub(crate) fn search_args(artist: &str, title: &str) -> Vec<String> {
         .collect()
 }
 
-/// The file yt-dlp writes for `video_id` in `dir`.
-fn audio_path(dir: &Path, video_id: &str) -> PathBuf {
-    dir.join(format!("{video_id}.m4a"))
+/// The extensions of the two formats `-f 251/140` can give: Opus in WebM, AAC in M4A.
+const AUDIO_EXTENSIONS: [&str; 2] = ["webm", "m4a"];
+
+/// The files yt-dlp may write for `video_id` in `dir`, one per format.
+fn audio_paths(dir: &Path, video_id: &str) -> Vec<PathBuf> {
+    AUDIO_EXTENSIONS.iter().map(|ext| dir.join(format!("{video_id}.{ext}"))).collect()
 }
 
-/// Format 140 (AAC in M4A) needs no ffmpeg.
+/// Format 251 (Opus in WebM: what browsers play and what the spike measured) when the video lists
+/// it, else 140 (AAC in M4A). yt-dlp picks from the formats the video offers (a capability rule,
+/// not a retry). Neither needs ffmpeg. The file is `<id>.webm` or `<id>.m4a`.
 pub(crate) fn download_args(video_id: &str, dir: &Path) -> Vec<String> {
-    let mut args: Vec<String> = ["-f", "140", "--no-js-runtimes", "--no-warnings", "-o"].into_iter().map(String::from).collect();
-    args.push(audio_path(dir, video_id).display().to_string());
+    let mut args: Vec<String> = ["-f", "251/140", "--no-js-runtimes", "--no-warnings", "-o"].into_iter().map(String::from).collect();
+    args.push(dir.join(format!("{video_id}.%(ext)s")).display().to_string());
     args.push(format!("https://www.youtube.com/watch?v={video_id}"));
     args
 }
 
-/// What yt-dlp leaves next to `file` while it downloads.
-fn partial_files(file: &Path) -> Vec<PathBuf> {
-    [".part", ".ytdl"].into_iter().map(|suffix| PathBuf::from(format!("{}{suffix}", file.display()))).collect()
+/// What yt-dlp leaves next to the audio files while it downloads.
+fn partial_files(files: &[PathBuf]) -> Vec<PathBuf> {
+    files
+        .iter()
+        .flat_map(|file| [".part", ".ytdl"].map(|suffix| PathBuf::from(format!("{}{suffix}", file.display()))))
+        .collect()
 }
 
 /// An id goes into a file name and a URL: only what YouTube ids are made of.
@@ -312,23 +320,20 @@ impl AudioFetcher for YtDlp {
 
     async fn download(&self, video_id: &str, dir: &Path) -> Result<PathBuf, FetchError> {
         check_video_id(video_id)?;
-        let file = audio_path(dir, video_id);
-        let result = self.run_updating(&download_args(video_id, dir), DOWNLOAD_TIMEOUT, &partial_files(&file)).await;
-        let failure = match result {
-            Ok(output) if output.failed() => Some(FetchError::Failed(output.error_text())),
-            Ok(_) if !file.is_file() => Some(FetchError::Failed(format!("yt-dlp wrote no {}", file.display()))),
-            Ok(_) => None,
-            Err(error) => Some(error),
+        let files = audio_paths(dir, video_id);
+        let partials = partial_files(&files);
+        let result = self.run_updating(&download_args(video_id, dir), DOWNLOAD_TIMEOUT, &partials).await;
+        let written = files.iter().find(|file| file.is_file()).cloned();
+        let failure = match (result, &written) {
+            (Ok(output), _) if output.failed() => FetchError::Failed(output.error_text()),
+            (Ok(_), Some(file)) => return Ok(file.clone()),
+            (Ok(_), None) => FetchError::Failed(format!("yt-dlp wrote no {video_id}.webm or .m4a in {}", dir.display())),
+            (Err(error), _) => error,
         };
-        match failure {
-            None => Ok(file),
-            Some(error) => {
-                // A killed or failed download must not leave gigabytes behind (a livestream did once).
-                for suffix in ["", ".part", ".ytdl"] {
-                    let _ = std::fs::remove_file(format!("{}{suffix}", file.display()));
-                }
-                Err(error)
-            }
+        // A killed or failed download must not leave gigabytes behind (a livestream did once).
+        for file in files.iter().chain(&partials) {
+            let _ = std::fs::remove_file(file);
         }
+        Err(failure)
     }
 }
