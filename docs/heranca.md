@@ -24,6 +24,18 @@ O Linea foi reescrito a partir do repo privado `lyric-overlay-plus` por transpla
 | `crates/linea-media/src/gsmtc/` | `360b4df9:src-tauri/src/media/windows_gsmtc.rs`: leitura e controle. Mudança: o relógio vale no `LastUpdatedTime` da sessão (o antigo usava a hora da leitura, o que atrasava a letra entre eventos); sai o retrato de UI | `gsmtc::tests` (9) |
 | `crates/linea-media/src/mediaremote/`, `scripts/macos/build-mediaremote-adapter.sh` | novos: o `macos_mediaremote.rs` antigo só tinha o nome. Lê `mediaremote-adapter` (BSD-3, `THIRD_PARTY.md`) por `/usr/bin/perl`; depois de um seek, relê com `get` | `mediaremote::tests` (11) |
 
+## Fontes de mídia: números medidos
+
+Chrome tocando um tom local nas máquinas do GitHub (`tests/media/system-source.test.ts`, 2026-12-07). Erro = posição da fonte menos o `currentTime` do Chrome.
+
+| SO, fonte | Relógio: mediana / p95 | Depois de um seek (+3 s) |
+|---|---|---|
+| Linux, MPRIS | 25 / 56 ms | 84 ms |
+| Windows, GSMTC | 71 / 76 ms | 78 ms |
+| Mac, MediaRemote | 347–427 ms atrasado, constante por evento | 674 ms atrasado |
+
+No Mac, o MediaRemote informa a posição do Chrome atrasada por um valor fixo que muda a cada evento, e reler com `get` devolve o mesmo dado. O dono decidiu que a calibração por áudio (plano 4) absorve esse atraso; **o plano 4 precisa recalibrar depois de cada seek e pausa**. Até lá, a letra no Mac com o Chrome fica 0,3–0,7 s atrasada. O teste do Mac exige erro estável (p95 − mediana ≤ 100 ms) e limitado (≤ 2 s; o spike já viu 1,6 s depois de um seek).
+
 Ficaram fora de propósito: QQ (não está na seção 4.3 do spec), TTML/Apple Music (não há player da Apple), `url_policy` (só servia TTML e capas), letra do YTM e CC do YouTube (plano da extensão).
 
 ## Inventário das branches nunca mergeadas (spec 7.1)
