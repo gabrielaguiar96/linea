@@ -1,5 +1,6 @@
 <!-- Origem: lyric-overlay-plus 346c2e17:src/lib/InstrumentalDots.svelte -->
 <script lang="ts">
+  import { t } from "./i18n";
   import {
     INSTRUMENTAL_DOT_GAP,
     INSTRUMENTAL_DOT_SIZE,
@@ -90,7 +91,7 @@
 <div
   class="instr"
   role="img"
-  aria-label="Trecho instrumental"
+  aria-label={t("instrumental")}
   data-tauri-drag-region
   style:width="{INSTRUMENTAL_ROW_WIDTH}px"
   style:height="{INSTRUMENTAL_DOT_SIZE}px"
