@@ -17,7 +17,9 @@ const WATCHDOG: &str = r#"exec 3<&0
 w=$!
 exec 3<&-
 wait $c
-kill $w 2>/dev/null"#;
+s=$?
+kill $w 2>/dev/null
+exit $s"#;
 
 pub(crate) type Tie = ChildStdin;
 

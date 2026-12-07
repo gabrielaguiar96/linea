@@ -22,7 +22,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// One provisioning per target path at a time in this process: concurrent callers of the same
 /// model or release wait for the first one, then find it in place. Two never write the same `.part`.
-async fn lock_target(path: &Path) -> tokio::sync::OwnedMutexGuard<()> {
+pub(crate) async fn lock_target(path: &Path) -> tokio::sync::OwnedMutexGuard<()> {
     static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
     let lock = LOCKS
         .get_or_init(Mutex::default)

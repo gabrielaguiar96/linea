@@ -102,6 +102,23 @@ fn a_child_that_exits_is_seen_as_exited() {
     assert!(wait_until(|| matches!(guard.try_wait(), Ok(Some(_))), Duration::from_secs(5)));
 }
 
+#[cfg(unix)]
+#[test]
+fn the_childs_exit_status_comes_back() {
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", "exit 3"]);
+    let mut guard = spawn_guarded(&mut cmd, Stdio::null(), Stdio::null()).unwrap();
+    let mut status = None;
+    assert!(wait_until(
+        || {
+            status = guard.try_wait().unwrap();
+            status.is_some()
+        },
+        Duration::from_secs(5)
+    ));
+    assert_eq!(status.and_then(|s| s.code()), Some(3));
+}
+
 #[test]
 fn a_missing_program_is_a_spawn_error() {
     let missing = std::env::temp_dir().join("linea-proc-no-such-program").join("crispasr");
