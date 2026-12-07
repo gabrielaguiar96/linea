@@ -1,0 +1,106 @@
+//! macOS: the system now-playing session (MediaRemote), read through mediaremote-adapter, the
+//! only working path since macOS 15.4 (BSD-3, see THIRD_PARTY.md). `/usr/bin/perl` runs the
+//! adapter script with its framework. The clock is the adapter's `timestamp`. The parser is
+//! pure and builds everywhere; the process talk is macOS-only.
+
+// The parser is only called by this platform's reader; elsewhere it is exercised by the tests.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
+#[cfg(target_os = "macos")]
+mod adapter_io;
+#[cfg(unix)]
+mod stream;
+#[cfg(all(test, unix))]
+mod stream_tests;
+#[cfg(test)]
+mod tests;
+
+#[cfg(target_os = "macos")]
+pub use adapter_io::MediaRemoteSource;
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use linea_core::playback::{NowPlaying, PlaybackAction};
+use serde_json::Value;
+
+const SOURCE_PREFIX: &str = "mediaremote:";
+/// A position this far from where the previous report predicts is a seek, not drift.
+const SEEK_JUMP_MS: u64 = 1_000;
+
+fn text(payload: &Value, key: &str) -> Option<String> {
+    payload.get(key).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string)
+}
+
+fn micros_to_ms(payload: &Value, key: &str) -> Option<u64> {
+    payload.get(key).and_then(Value::as_f64).filter(|v| *v >= 0.0).map(|us| (us / 1_000.0) as u64)
+}
+
+/// A `get --micros` / `stream --no-diff --micros` payload, read at unix ms `read_at_ms`, as a
+/// track. `None` for an empty payload, an advertisement, or no title.
+pub(crate) fn now_playing_from_payload(payload: &Value, read_at_ms: u64) -> Option<NowPlaying> {
+    if payload.get("isAdvertisement").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    let title = text(payload, "title")?;
+    let bundle = text(payload, "bundleIdentifier").unwrap_or_default();
+    Some(NowPlaying {
+        source: format!("{SOURCE_PREFIX}{bundle}"),
+        title,
+        artist: text(payload, "artist").unwrap_or_default(),
+        album: text(payload, "album"),
+        duration_ms: micros_to_ms(payload, "durationMicros").filter(|ms| *ms > 0),
+        position_ms: micros_to_ms(payload, "elapsedTimeMicros").unwrap_or(0),
+        position_at_ms: micros_to_ms(payload, "timestampEpochMicros").filter(|ms| *ms > 0).unwrap_or(read_at_ms),
+        playing: payload.get("playing").and_then(Value::as_bool).unwrap_or(false),
+    })
+}
+
+/// The payload of one `stream` line; `None` for anything that is not a data line.
+pub(crate) fn payload_from_stream_line(line: &str) -> Option<Value> {
+    let mut message: Value = serde_json::from_str(line.trim()).ok()?;
+    (message.get("type").and_then(Value::as_str) == Some("data")).then(|| message.get_mut("payload").map(Value::take))?
+}
+
+/// Same track, and the new position is more than a second away from where the previous report
+/// predicts: a seek. MediaRemote has reported a wrong position after a seek until the next
+/// event (spike, results/clock.md), so a seek triggers fresh `get` reads.
+pub(crate) fn needs_recheck(previous: Option<&NowPlaying>, next: &NowPlaying) -> bool {
+    let Some(previous) = previous else { return false };
+    if previous.source != next.source || previous.title != next.title || previous.artist != next.artist {
+        return false;
+    }
+    previous.position_now(next.position_at_ms).abs_diff(next.position_ms) > SEEK_JUMP_MS
+}
+
+/// Wait before restart `attempt` (0-based) of a dead adapter: 1, 2, 4, 8 s, then every 30 s.
+pub(crate) fn restart_delay(attempt: u32) -> Duration {
+    Duration::from_secs(if attempt < 4 { 1 << attempt } else { 30 })
+}
+
+/// The adapter command for a transport action (MediaRemote command ids: 0 play, 1 pause,
+/// 4 next, 5 previous; `seek` takes microseconds).
+pub(crate) fn adapter_args(action: PlaybackAction) -> Vec<String> {
+    match action {
+        PlaybackAction::Play => vec!["send".into(), "0".into()],
+        PlaybackAction::Pause => vec!["send".into(), "1".into()],
+        PlaybackAction::Next => vec!["send".into(), "4".into()],
+        PlaybackAction::Previous => vec!["send".into(), "5".into()],
+        PlaybackAction::Seek(ms) => vec!["seek".into(), ms.saturating_mul(1_000).to_string()],
+    }
+}
+
+/// Lets only the newest post-seek re-read run: a seek from `act` and the stream's own seek report
+/// would otherwise start two, and repeated seeks would pile them up.
+#[derive(Default)]
+pub(crate) struct RecheckGate(AtomicU64);
+
+impl RecheckGate {
+    pub(crate) fn begin(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub(crate) fn is_current(&self, generation: u64) -> bool {
+        self.0.load(Ordering::SeqCst) == generation
+    }
+}

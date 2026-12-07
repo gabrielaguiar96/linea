@@ -4,9 +4,9 @@
 //   linea-ctl state
 //   linea-ctl fake --title T --artist A --duration MS --position MS [--paused]
 //   linea-ctl fake --clear
-//   linea-ctl action play|pause|seek MS
+//   linea-ctl action play|pause|next|previous|seek MS
 //   linea-ctl dom
-//   linea-ctl wait --state found|not-found|loading|idle [--timeout MS]
+//   linea-ctl wait --state found|not-found|retrying|loading|idle [--timeout MS]
 //
 // Port: $LINEA_CONTROL_PORT (default 47900).
 
@@ -67,7 +67,7 @@ export function buildRequest(argv: string[]): ControlRequest {
         if (position === undefined) throw new Error("seek needs a position in ms");
         return { method: "POST", path: `${PREFIX}action`, body: { action, positionMs: Number(position) } };
       }
-      if (action !== "play" && action !== "pause") throw new Error(`unknown action ${action}`);
+      if (!action || !["play", "pause", "next", "previous"].includes(action)) throw new Error(`unknown action ${action}`);
       return { method: "POST", path: `${PREFIX}action`, body: { action } };
     }
     default:
