@@ -98,3 +98,11 @@ The speech model is Cohere Transcribe 2 Nano, under the Apache License 2.0
 [cstr/cohere-transcribe-2.0-nano-GGUF](https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF) (revision
 `9a191d6b52e9f34aeb69411cb801c0ec4931f857`). Linea downloads it on first use and checks its sha256; it is never part
 of the installer.
+
+## yt-dlp
+
+Linea runs the official yt-dlp release binary (version 2026.12.06, https://github.com/yt-dlp/yt-dlp), released into the
+public domain under the Unlicense (https://unlicense.org). It is a separate program, not linked into Linea: Linea
+downloads it on first use, checks its sha256 and runs it as a child process to find and fetch the audio of the track
+being played. It is never part of the installer. yt-dlp updates itself (`yt-dlp -U`, which checks its own checksums)
+after an extraction error, at most once a day.

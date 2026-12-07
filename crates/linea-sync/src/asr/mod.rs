@@ -3,7 +3,7 @@
 //! (pinned and verified), and the rule that picks the Vulkan or the CPU build.
 
 mod crisp;
-mod provision;
+pub(crate) mod provision;
 mod system;
 #[cfg(test)]
 mod tests;

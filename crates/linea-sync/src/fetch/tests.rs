@@ -1,0 +1,297 @@
+use super::ytdlp::{check_video_id, download_args, parse_results, search_args, update_due, ytdlp_asset};
+use super::*;
+
+fn cand(id: &str, title: &str, channel: &str, seconds: u64) -> Candidate {
+    Candidate { id: id.into(), title: title.into(), channel: channel.into(), duration_ms: seconds * 1000 }
+}
+
+#[test]
+fn app_pick_prefers_topic_within_two_seconds() {
+    let results = [
+        cand("official", "the cure", "Olivia Rodrigo", 214),
+        cand("topic", "the cure", "Olivia Rodrigo - Topic", 215),
+        cand("far-topic", "the cure", "Olivia Rodrigo - Topic", 220),
+    ];
+    assert_eq!(pick_equivalent(SourceKind::App, "the cure", 214_000, &results).as_deref(), Some("topic"));
+    // Without a Topic upload in range, the closest duration wins.
+    let results = [cand("a", "the cure", "Olivia Rodrigo", 216), cand("b", "the cure", "Olivia Rodrigo", 214)];
+    assert_eq!(pick_equivalent(SourceKind::App, "the cure", 214_000, &results).as_deref(), Some("b"));
+}
+
+#[test]
+fn app_pick_rejects_live_and_remix() {
+    let results = [
+        cand("live", "the cure (Live)", "Olivia Rodrigo - Topic", 214),
+        cand("remix", "the cure - Remix", "Olivia Rodrigo - Topic", 214),
+        cand("slow", "the cure slowed", "x", 214),
+        cand("ok", "the cure", "Olivia Rodrigo", 214),
+    ];
+    assert_eq!(pick_equivalent(SourceKind::App, "the cure", 214_000, &results).as_deref(), Some("ok"));
+    assert_eq!(pick_equivalent(SourceKind::App, "the cure", 214_000, &results[..3]), None);
+    // A word that merely contains an alternate keyword is not one.
+    let results = [cand("deliver", "Deliverance", "x", 214)];
+    assert_eq!(pick_equivalent(SourceKind::App, "Deliverance", 214_000, &results).as_deref(), Some("deliver"));
+}
+
+#[test]
+fn browser_pick_prefers_the_same_title_even_when_live() {
+    let results = [cand("topic", "Song (Studio)", "Artist - Topic", 200), cand("live", "Song (Live at X)", "Artist", 200)];
+    assert_eq!(pick_equivalent(SourceKind::Browser, " song (live at x) ", 200_000, &results).as_deref(), Some("live"));
+    // Same title: the closest duration decides, Topic or not.
+    let results = [cand("a", "Song", "Artist - Topic", 201), cand("b", "song", "Artist", 200)];
+    assert_eq!(pick_equivalent(SourceKind::Browser, "Song", 200_000, &results).as_deref(), Some("b"));
+    // No identical title: the alternate filter applies, with no Topic preference.
+    let results = [cand("l", "Other (Live)", "Artist", 200), cand("t", "Other 2", "Artist - Topic", 201), cand("p", "Other 3", "Artist", 200)];
+    assert_eq!(pick_equivalent(SourceKind::Browser, "Song", 200_000, &results).as_deref(), Some("p"));
+}
+
+#[test]
+fn source_kind_recognizes_browsers() {
+    for browser in [
+        "mediaremote:com.google.Chrome",
+        "gsmtc:msedge.exe",
+        "gsmtc:Chrome.exe",
+        "mpris:firefox",
+        "mpris:chromium.instance4242",
+        "mediaremote:com.apple.Safari",
+        "mediaremote:company.thebrowser.Browser",
+        "mediaremote:org.mozilla.firefox",
+    ] {
+        assert_eq!(source_kind(browser), SourceKind::Browser, "{browser}");
+    }
+    for app in ["mediaremote:com.spotify.client", "gsmtc:Spotify.exe", "mpris:spotify", "mediaremote:com.apple.Music"] {
+        assert_eq!(source_kind(app), SourceKind::App, "{app}");
+    }
+}
+
+#[test]
+fn pick_none_when_no_duration_matches() {
+    let results = [cand("a", "Song", "Artist - Topic", 203), cand("b", "Song", "Artist", 197)];
+    for kind in [SourceKind::App, SourceKind::Browser] {
+        assert_eq!(pick_equivalent(kind, "Song", 200_000, &results), None);
+        assert_eq!(pick_equivalent(kind, "Song", 200_000, &[]), None);
+    }
+    // Exactly 2 s away still qualifies.
+    let results = [cand("edge", "Song", "Artist", 202)];
+    assert_eq!(pick_equivalent(SourceKind::App, "Song", 200_000, &results).as_deref(), Some("edge"));
+}
+
+#[test]
+fn ytdlp_args_are_fixed() {
+    assert_eq!(
+        search_args("Olivia Rodrigo", "the cure"),
+        ["--flat-playlist", "--dump-json", "--no-js-runtimes", "--no-warnings", "ytsearch5:Olivia Rodrigo the cure"]
+    );
+    let args = download_args("OA2YUsJyQI0", Path::new("/tmp/d"));
+    assert_eq!(
+        args[..5],
+        ["-f", "140", "--no-js-runtimes", "--no-warnings", "-o"]
+    );
+    assert_eq!(args[5], Path::new("/tmp/d").join("OA2YUsJyQI0.m4a").display().to_string());
+    assert_eq!(args[6], "https://www.youtube.com/watch?v=OA2YUsJyQI0");
+    assert_eq!(args.len(), 7);
+}
+
+#[test]
+fn search_output_becomes_candidates() {
+    let out = concat!(
+        r#"{"id":"a","title":"T","channel":"C","uploader":"U","duration":214.4}"#,
+        "\n",
+        r#"{"id":"b","title":"T2","channel":null,"uploader":"U2","duration":200}"#,
+        "\n",
+        r#"{"id":"live","title":"stream","channel":"C","duration":null}"#,
+        "\nnot json\n",
+    );
+    assert_eq!(parse_results(out), [
+        Candidate { id: "a".into(), title: "T".into(), channel: "C".into(), duration_ms: 214_400 },
+        Candidate { id: "b".into(), title: "T2".into(), channel: "U2".into(), duration_ms: 200_000 },
+    ]);
+}
+
+#[test]
+fn ytdlp_is_pinned_per_platform() {
+    let (asset, sha) = ytdlp_asset("linux", "x86_64").unwrap();
+    assert_eq!((asset, sha.len()), ("yt-dlp_linux", 64));
+    assert_eq!(ytdlp_asset("windows", "x86_64").unwrap().0, "yt-dlp.exe");
+    assert_eq!(ytdlp_asset("macos", "aarch64").unwrap().0, "yt-dlp_macos");
+    assert_eq!(ytdlp_asset("macos", "x86_64").unwrap().0, "yt-dlp_macos");
+    assert!(ytdlp_asset("linux", "aarch64").is_none());
+}
+
+#[test]
+fn the_update_is_due_after_a_day() {
+    let day = 24 * 60 * 60;
+    assert!(update_due(None, 1_000_000));
+    assert!(!update_due(Some(1_000_000), 1_000_000 + day - 1));
+    assert!(update_due(Some(1_000_000), 1_000_000 + day));
+    assert!(update_due(Some(2_000_000), 1_000_000), "a stamp from the future must not block updates");
+}
+
+#[test]
+fn a_video_id_cannot_leave_the_directory() {
+    for bad in ["", "../x", "a/b", "a b", "a?b"] {
+        assert!(matches!(check_video_id(bad), Err(FetchError::BadVideoId(_))), "{bad}");
+    }
+}
+
+#[cfg(unix)]
+mod fake {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    /// A `yt-dlp` stand-in in `dir`: `body` is a shell script; every run appends its arguments to
+    /// `dir/calls`.
+    fn fake_ytdlp(dir: &Path, body: &str) -> YtDlp {
+        let script = format!("#!/bin/sh\necho \"$*\" >> '{}'\n{body}\n", dir.join("calls").display());
+        let path = dir.join("yt-dlp");
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        YtDlp::with_binary(path)
+    }
+
+    fn calls(dir: &Path) -> Vec<String> {
+        std::fs::read_to_string(dir.join("calls")).map(|t| t.lines().map(String::from).collect()).unwrap_or_default()
+    }
+
+    fn pid_alive(pid: &str) -> bool {
+        std::process::Command::new("kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+    }
+
+    const SEARCH_OUTPUT: &str = r#"
+echo '{"id":"live1","title":"the cure (Live)","channel":"Olivia","duration":214}'
+echo '{"id":"topic1","title":"the cure","channel":"Olivia Rodrigo - Topic","duration":214.2}'
+echo '{"id":"nodur","title":"the cure","channel":"Olivia","duration":null}'
+"#;
+
+    #[tokio::test]
+    async fn find_runs_the_search_and_applies_the_rule() {
+        let dir = tempfile::tempdir().unwrap();
+        let ytdlp = fake_ytdlp(dir.path(), SEARCH_OUTPUT);
+        let app = ytdlp.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await.unwrap();
+        assert_eq!(app.as_deref(), Some("topic1"));
+        let browser = ytdlp.find(SourceKind::Browser, "the cure (Live)", "Olivia Rodrigo", 214_000).await.unwrap();
+        assert_eq!(browser.as_deref(), Some("live1"));
+        assert_eq!(calls(dir.path())[0], search_args("Olivia Rodrigo", "the cure").join(" "));
+    }
+
+    #[tokio::test]
+    async fn download_writes_the_file_where_it_is_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let ytdlp = fake_ytdlp(dir.path(), r#"while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done; echo audio > "$out""#);
+        let file = ytdlp.download("OA2YUsJyQI0", out.path()).await.unwrap();
+        assert_eq!(file, out.path().join("OA2YUsJyQI0.m4a"));
+        assert!(file.is_file());
+    }
+
+    #[tokio::test]
+    async fn a_failed_download_leaves_no_partial_file_and_no_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let ytdlp = fake_ytdlp(
+            dir.path(),
+            r#"while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done; echo x > "$out.part"; echo "ERROR: unable to download video data: HTTP Error 403" >&2"#,
+        );
+        let error = ytdlp.download("abc", out.path()).await.unwrap_err();
+        assert!(matches!(&error, FetchError::Failed(text) if text.contains("HTTP Error 403")), "{error}");
+        assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
+        // Not an extraction error: no `-U`, no retry.
+        assert_eq!(calls(dir.path()).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_download_that_writes_nothing_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let ytdlp = fake_ytdlp(dir.path(), "true");
+        assert!(matches!(ytdlp.download("abc", dir.path()).await, Err(FetchError::Failed(_))));
+    }
+
+    #[tokio::test]
+    async fn dropping_the_session_kills_ytdlp() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let ytdlp = std::sync::Arc::new(fake_ytdlp(dir.path(), &format!("echo $$ > '{}'; exec sleep 60", pid_file.display())));
+        let task = tokio::spawn({
+            let ytdlp = ytdlp.clone();
+            async move { ytdlp.find(SourceKind::App, "t", "a", 1000).await }
+        });
+        let started = Instant::now();
+        let pid = loop {
+            if let Some(pid) = std::fs::read_to_string(&pid_file).ok().filter(|p| p.ends_with('\n')) {
+                break pid.trim().to_string();
+            }
+            assert!(started.elapsed() < Duration::from_secs(10), "the fake never started");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        assert!(pid_alive(&pid));
+        task.abort();
+        let _ = task.await;
+        let dropped = Instant::now();
+        while pid_alive(&pid) && dropped.elapsed() < Duration::from_secs(1) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(!pid_alive(&pid), "yt-dlp survived the dropped call");
+    }
+
+    #[tokio::test]
+    async fn extraction_error_triggers_one_update_per_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let ytdlp = fake_ytdlp(
+            dir.path(),
+            r#"[ "$1" = "-U" ] && { echo "Updated yt-dlp"; exit 0; }
+echo "ERROR: [youtube] abc: Sign in to confirm you are not a bot" >&2; exit 1"#,
+        );
+        let first = ytdlp.find(SourceKind::App, "t", "a", 1000).await.unwrap_err();
+        assert!(matches!(&first, FetchError::Failed(text) if text.contains("[youtube]")), "{first}");
+        // Failed, `-U`, retried once.
+        let after_first = calls(dir.path());
+        assert_eq!(after_first.len(), 3, "{after_first:?}");
+        assert_eq!(after_first[1], "-U");
+        assert_eq!(after_first[0], after_first[2]);
+        assert!(ytdlp.find(SourceKind::App, "t", "a", 1000).await.is_err());
+        let all = calls(dir.path());
+        assert_eq!(all.len(), 4, "{all:?}");
+        assert_eq!(all.iter().filter(|c| *c == "-U").count(), 1);
+        // The time is on disk: a new handle (an app restart) does not update either.
+        let again = YtDlp::with_binary(dir.path().join("yt-dlp"));
+        assert!(again.find(SourceKind::App, "t", "a", 1000).await.is_err());
+        assert_eq!(calls(dir.path()).iter().filter(|c| *c == "-U").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_retry_after_an_update_can_succeed() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = format!(
+            r#"[ "$1" = "-U" ] && {{ touch '{u}'; exit 0; }}
+[ -f '{u}' ] && {{ {SEARCH_OUTPUT}
+exit 0; }}
+echo "ERROR: [youtube] abc: extractor is outdated" >&2"#,
+            u = dir.path().join("updated").display()
+        );
+        let ytdlp = fake_ytdlp(dir.path(), &body);
+        let found = ytdlp.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await.unwrap();
+        assert_eq!(found.as_deref(), Some("topic1"));
+    }
+
+    #[tokio::test]
+    async fn a_network_error_does_not_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let ytdlp = fake_ytdlp(dir.path(), r#"echo "ERROR: Unable to download webpage: timed out" >&2"#);
+        assert!(ytdlp.find(SourceKind::App, "t", "a", 1000).await.is_err());
+        assert_eq!(calls(dir.path()).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_existing_binary_is_used_without_downloading() {
+        let cache = tempfile::tempdir().unwrap();
+        let bin = cache.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let name = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
+        std::fs::write(bin.join(name), "updated itself, no longer the pinned bytes").unwrap();
+        let found = ensure_ytdlp(cache.path()).await.unwrap();
+        assert_eq!(found, bin.join(name));
+        let mode = std::fs::metadata(&found).unwrap().permissions().mode();
+        assert_eq!(mode & 0o111, 0o111, "the binary is made executable");
+    }
+}
