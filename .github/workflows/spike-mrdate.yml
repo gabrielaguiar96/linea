@@ -20,7 +20,7 @@ jobs:
           SRC="$RUNNER_TEMP/mra-src"
           git clone -q https://github.com/ungive/mediaremote-adapter "$SRC"
           git -C "$SRC" checkout -q 9e9dcbe4f05e322a35e818c256b3e960c3a74f28
-          perl -0pi -e 's|(    // clang-format on\n\n    return data;)|    for (id key in information) {\n        id value = information[key];\n        if ([value isKindOfClass:[NSDate class]]) {\n            [data setObject:\@(floor([(NSDate *)value timeIntervalSince1970] * 1000 * 1000)) forKey:[NSString stringWithFormat:\@"date:%\@", key]];\n        }\n    }\n    [data setObject:[[information allKeys] componentsJoinedByString:\@","] forKey:\@"rawKeys"];\n$1|' "$SRC/src/adapter/now_playing.m"
+          perl -0pi -e 's|(    // clang-format on\n\n    return data;)|    if (information != nil) {\n    for (id key in information) {\n        id value = information[key];\n        if ([value isKindOfClass:[NSDate class]]) {\n            [data setObject:\@(floor([(NSDate *)value timeIntervalSince1970] * 1000 * 1000)) forKey:[NSString stringWithFormat:\@"date:%\@", key]];\n        }\n    }\n    [data setObject:[[information allKeys] componentsJoinedByString:\@","] forKey:\@"rawKeys"];\n    }\n$1|' "$SRC/src/adapter/now_playing.m"
           grep -n "rawKeys" "$SRC/src/adapter/now_playing.m"
           cmake -S "$SRC" -B "$SRC/build" -DCMAKE_BUILD_TYPE=Release >/dev/null
           cmake --build "$SRC/build" >/dev/null
