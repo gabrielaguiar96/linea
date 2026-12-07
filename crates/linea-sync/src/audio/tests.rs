@@ -6,7 +6,7 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 fn decode_fixture(name: &str) -> Pcm16k {
-    decode_m4a(&fixture(name)).unwrap()
+    decode(&fixture(name)).unwrap()
 }
 
 fn tone() -> Pcm16k {
@@ -107,8 +107,8 @@ fn garbage_is_an_error_not_a_panic() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("garbage.m4a");
     std::fs::write(&path, b"this is not audio at all, just some text bytes").unwrap();
-    assert!(decode_m4a(&path).is_err());
-    assert!(matches!(decode_m4a(&dir.path().join("missing.m4a")), Err(AudioError::Io(_))));
+    assert!(decode(&path).is_err());
+    assert!(matches!(decode(&dir.path().join("missing.m4a")), Err(AudioError::Io(_))));
 }
 
 #[test]
@@ -118,13 +118,108 @@ fn truncated_mp4_is_an_error_not_a_panic() {
     for cut in [8, 40, 2000, bytes.len() / 2, bytes.len() - 100] {
         let path = dir.path().join(format!("cut-{cut}.m4a"));
         std::fs::write(&path, &bytes[..cut]).unwrap();
-        match decode_m4a(&path) {
+        match decode(&path) {
             Err(_) => {}
             Ok(pcm) => assert!(!pcm.0.is_empty(), "cut {cut}: Ok must carry samples"),
         }
     }
     let path = dir.path().join("cut-2000.m4a");
-    assert!(matches!(decode_m4a(&path), Err(AudioError::Decode(_))));
+    assert!(matches!(decode(&path), Err(AudioError::Decode(_))));
+}
+
+#[test]
+fn decodes_opus_webm_to_16k_mono() {
+    // 2 s after the pre-skip; the last 20 ms frame may carry padding.
+    assert_tone(&decode_fixture("tone-440.webm"), 32_000, 400);
+    assert_tone(&decode_fixture("tone-440-mono.webm"), 32_000, 400);
+}
+
+#[test]
+fn the_container_decides_not_the_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let renamed = dir.path().join("audio.m4a");
+    std::fs::copy(fixture("tone-440.webm"), &renamed).unwrap();
+    assert_tone(&decode(&renamed).unwrap(), 32_000, 400);
+    assert_eq!(container(&std::fs::read(fixture("tone-440.m4a")).unwrap()), Some(Container::Mp4));
+    assert_eq!(container(b"RIFF....WAVE"), None);
+}
+
+#[test]
+fn opus_pre_skip_comes_from_opus_head() {
+    let mut head = b"OpusHead".to_vec();
+    head.extend_from_slice(&[1, 2, 0x38, 0x01, 0x80, 0xBB, 0, 0, 0, 0, 0]);
+    assert_eq!(opus_pre_skip(&head).unwrap(), 312);
+    assert!(matches!(opus_pre_skip(b"OpusTags...."), Err(AudioError::Decode(_))));
+    assert!(matches!(opus_pre_skip(b""), Err(AudioError::Decode(_))));
+}
+
+#[test]
+fn garbage_webm_is_an_error_not_a_panic() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("garbage.webm");
+    let mut bytes = vec![0x1A, 0x45, 0xDF, 0xA3];
+    bytes.extend_from_slice(b"not really a matroska file, only text after the magic");
+    std::fs::write(&path, bytes).unwrap();
+    assert!(matches!(decode(&path), Err(AudioError::Decode(_))));
+}
+
+#[test]
+fn truncated_webm_is_an_error_not_a_panic() {
+    let bytes = std::fs::read(fixture("tone-440.webm")).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    for cut in [4, 40, 200, 2000, bytes.len() / 2, bytes.len() - 100] {
+        let path = dir.path().join(format!("cut-{cut}.webm"));
+        std::fs::write(&path, &bytes[..cut]).unwrap();
+        match decode(&path) {
+            Err(AudioError::Decode(_)) => {}
+            Err(other) => panic!("cut {cut}: {other}"),
+            Ok(pcm) => assert!(!pcm.0.is_empty(), "cut {cut}: Ok must carry samples"),
+        }
+    }
+    // Before the first audio packet there is nothing to decode.
+    let path = dir.path().join("cut-200.webm");
+    assert!(matches!(decode(&path), Err(AudioError::Decode(_))));
+}
+
+/// An EBML element with a 1-byte size (data under 127 bytes) or, with `None`, an unknown size.
+fn el(id: &[u8], data: Option<&[u8]>) -> Vec<u8> {
+    let mut v = id.to_vec();
+    match data {
+        Some(d) => {
+            v.push(0x80 | d.len() as u8);
+            v.extend_from_slice(d);
+        }
+        None => v.push(0xFF),
+    }
+    v
+}
+
+#[test]
+fn webm_reader_handles_every_lacing_and_unknown_sizes() {
+    let head: &[u8] = b"OpusHead\x01\x02\x38\x01";
+    let entry = [el(&[0xD7], Some(&[2])), el(&[0x86], Some(b"A_OPUS")), el(&[0x63, 0xA2], Some(head))].concat();
+    let tracks = el(&[0x16, 0x54, 0xAE, 0x6B], Some(&el(&[0xAE], Some(&entry))));
+    // Track 2, timecode 0, flags. Xiph lacing: 2 frames, of 3 and 2 bytes.
+    let xiph = el(&[0xA3], Some(&[0x82, 0, 0, 0x02, 1, 3, 1, 2, 3, 4, 5]));
+    // EBML lacing: 3 frames, of 2, then 2 - 1 = 1, then the rest (1).
+    let ebml = el(&[0xA1], Some(&[0x82, 0, 0, 0x06, 2, 0x82, 0xBE, 6, 7, 8, 9]));
+    // Fixed lacing: 2 frames of 2.
+    let fixed = el(&[0xA3], Some(&[0x82, 0, 0, 0x04, 1, 10, 11, 12, 13]));
+    // Another track's block is left out.
+    let other = el(&[0xA3], Some(&[0x81, 0, 0, 0, 99]));
+    let open_cluster = [el(&[0x1F, 0x43, 0xB6, 0x75], None), el(&[0xE7], Some(&[0])), xiph, other].concat();
+    let cluster = el(&[0x1F, 0x43, 0xB6, 0x75], Some(&[el(&[0xA0], Some(&ebml)), fixed].concat()));
+    let segment = [vec![0x18, 0x53, 0x80, 0x67, 0xFF], tracks, open_cluster, cluster].concat();
+    let file = [el(&[0x1A, 0x45, 0xDF, 0xA3], Some(&el(&[0x42, 0x82], Some(b"webm")))), segment].concat();
+
+    let track = webm::opus_track(&file).unwrap();
+    assert_eq!(track.head, head);
+    let expected: [&[u8]; 7] = [&[1, 2, 3], &[4, 5], &[6, 7], &[8], &[9], &[10, 11], &[12, 13]];
+    assert_eq!(track.packets, expected);
+    // Every cut of it reads or fails, and never panics.
+    for cut in 0..file.len() {
+        let _ = webm::opus_track(&file[..cut]);
+    }
 }
 
 #[test]
@@ -137,7 +232,7 @@ fn edit_past_the_end_of_the_audio_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("past-end.m4a");
     std::fs::write(&path, &bytes).unwrap();
-    assert!(matches!(decode_m4a(&path), Err(AudioError::Decode(_))));
+    assert!(matches!(decode(&path), Err(AudioError::Decode(_))));
 }
 
 #[test]
@@ -263,7 +358,7 @@ fn enormous_largesize_never_panics() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("big.m4a");
         std::fs::write(&path, &crafted).unwrap();
-        assert!(decode_m4a(&path).is_err());
+        assert!(decode(&path).is_err());
     }
 }
 

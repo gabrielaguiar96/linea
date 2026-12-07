@@ -22,7 +22,7 @@ pub use lang::language_of;
 
 use crate::align::{align_unsynced, line_times, word_anchors, LyricLine, Word};
 use crate::asr::{ensure_model, AsrError, Transcriber};
-use crate::audio::{decode_m4a, is_silent, wav_bytes, AudioError, Pcm16k};
+use crate::audio::{decode, is_silent, wav_bytes, AudioError, Pcm16k};
 use crate::fetch::{source_kind, AudioFetcher};
 use coverage::Coverage;
 
@@ -90,7 +90,7 @@ pub fn run(
 ) -> mpsc::Receiver<SyncUpdate> {
     let models = cache.clone();
     let hooks = Hooks {
-        decode: Arc::new(|path: &Path| decode_m4a(path)),
+        decode: Arc::new(|path: &Path| decode(path)),
         prepare: Arc::new(move |progress: Progress| -> Prepared {
             let cache = models.clone();
             Box::pin(async move { ensure_model(&cache, progress).await.map(drop) })
