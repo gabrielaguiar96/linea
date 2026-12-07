@@ -59,7 +59,7 @@ pub fn decode_m4a(path: &Path) -> Result<Pcm16k, AudioError> {
         .make(&track.codec_params, &DecoderOptions::default())
         .map_err(decode_err)?;
 
-    let mut rate = track.codec_params.sample_rate;
+    let mut stream: Option<(u32, usize)> = None;
     let mut mono: Vec<f32> = Vec::new();
     let mut buf: Option<SampleBuffer<f32>> = None;
     loop {
@@ -81,8 +81,8 @@ pub fn decode_m4a(path: &Path) -> Result<Pcm16k, AudioError> {
             Err(e) => return Err(decode_err(e)),
         };
         let spec = *decoded.spec();
-        rate = Some(spec.rate);
         let channels = spec.channels.count().max(1);
+        check_stream(&mut stream, spec.rate, channels)?;
         let frames = decoded.capacity();
         if buf.as_ref().is_none_or(|b| b.capacity() < frames * channels) {
             buf = Some(SampleBuffer::<f32>::new(frames as u64, spec));
@@ -92,16 +92,33 @@ pub fn decode_m4a(path: &Path) -> Result<Pcm16k, AudioError> {
             mono.extend(sb.samples().chunks(channels).map(|f| f.iter().sum::<f32>() / channels as f32));
         }
     }
-    let rate = rate.ok_or_else(|| decode_err("unknown sample rate"))?;
-    if mono.is_empty() {
+    let Some((rate, _)) = stream else {
         return Err(decode_err("no audio samples"));
-    }
+    };
     if let Some(trim) = trim {
         let start = ((trim.skip_secs * rate as f64).round() as usize).min(mono.len());
         let keep = (trim.keep_secs * rate as f64).round() as usize;
         mono = mono[start..start.saturating_add(keep).min(mono.len())].to_vec();
     }
+    if mono.is_empty() {
+        return Err(decode_err("no audio samples"));
+    }
     resample(mono, rate).map(Pcm16k)
+}
+
+/// Remembers the first packet's (rate, channels) and rejects any later packet that differs.
+/// Format 140 never changes mid-stream; failing loudly beats mixing rates.
+fn check_stream(first: &mut Option<(u32, usize)>, rate: u32, channels: usize) -> Result<(), AudioError> {
+    match *first {
+        None => {
+            *first = Some((rate, channels));
+            Ok(())
+        }
+        Some(seen) if seen == (rate, channels) => Ok(()),
+        Some((r, c)) => Err(decode_err(format!(
+            "stream changed from {r} Hz/{c} ch to {rate} Hz/{channels} ch"
+        ))),
+    }
 }
 
 /// First edit of the audio track's MP4 edit list, in seconds.

@@ -118,11 +118,37 @@ fn truncated_mp4_is_an_error_not_a_panic() {
     for cut in [8, 40, 2000, bytes.len() / 2, bytes.len() - 100] {
         let path = dir.path().join(format!("cut-{cut}.m4a"));
         std::fs::write(&path, &bytes[..cut]).unwrap();
-        // Either a typed error or whatever decoded before the cut; never a panic.
-        let _ = decode_m4a(&path);
+        match decode_m4a(&path) {
+            Err(_) => {}
+            Ok(pcm) => assert!(!pcm.0.is_empty(), "cut {cut}: Ok must carry samples"),
+        }
     }
     let path = dir.path().join("cut-2000.m4a");
     assert!(matches!(decode_m4a(&path), Err(AudioError::Decode(_))));
+}
+
+#[test]
+fn edit_past_the_end_of_the_audio_is_an_error() {
+    let mut bytes = std::fs::read(fixture("tone-440.m4a")).unwrap();
+    let tag = bytes.windows(4).position(|w| w == b"elst").unwrap();
+    assert_eq!(bytes[tag + 4], 0, "version 0 elst");
+    // media_time sits at payload offset 12 (after version/flags, count and duration).
+    bytes[tag + 16..tag + 20].copy_from_slice(&10_000_000i32.to_be_bytes());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("past-end.m4a");
+    std::fs::write(&path, &bytes).unwrap();
+    assert!(matches!(decode_m4a(&path), Err(AudioError::Decode(_))));
+}
+
+#[test]
+fn a_mid_stream_format_change_is_rejected() {
+    let mut first = None;
+    assert!(check_stream(&mut first, 44_100, 2).is_ok());
+    assert!(check_stream(&mut first, 44_100, 2).is_ok());
+    assert!(matches!(check_stream(&mut first, 48_000, 2), Err(AudioError::Decode(_))));
+    assert!(matches!(check_stream(&mut first, 44_100, 1), Err(AudioError::Decode(_))));
+    // AAC-LC streams from format 140 never change rate or channels, so this cannot be built from a
+    // real file; the comparison is what decode_m4a calls for every packet.
 }
 
 // ---- edit-list parser, on small in-memory boxes ----
