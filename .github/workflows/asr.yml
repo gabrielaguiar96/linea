@@ -1,0 +1,98 @@
+name: asr
+# The real speech server (CrispASR + Cohere Transcribe 2 Nano) where the developer PC cannot run it: Windows (the CPU
+# release build) and the Mac (built from source, Metal). Each job speaks a fixed sentence with the system voice and
+# checks that the `transcribe` example hears at least 5 words of it. It also runs the process-guard tests, the only
+# place the Windows Job Object is exercised.
+# Mac and Windows minutes are expensive on a private repo, so this runs only when the ASR code changes.
+on:
+  pull_request:
+    paths:
+      - crates/linea-sync/**
+      - crates/linea-proc/**
+      - scripts/macos/build-crispasr.sh
+      - .github/workflows/asr.yml
+  push:
+    branches: [main]
+    paths:
+      - crates/linea-sync/**
+      - crates/linea-proc/**
+      - scripts/macos/build-crispasr.sh
+      - .github/workflows/asr.yml
+  workflow_dispatch:
+
+env:
+  SENTENCE: "The quick brown fox jumps over the lazy dog while the band keeps playing."
+  # The model (504 MB) is cached across runs, keyed on its sha256.
+  MODEL_CACHE_KEY: cohere-transcribe-2-nano-q8_0-190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037
+
+jobs:
+  asr-windows:
+    runs-on: windows-2025
+    env:
+      LINEA_CACHE_DIR: ${{ github.workspace }}/linea-cache
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
+        with:
+          path: linea-cache/models/cohere-transcribe-2-nano-q8_0.gguf
+          key: ${{ env.MODEL_CACHE_KEY }}
+      - run: cargo clippy -p linea-proc -p linea-sync --all-targets -- -D warnings
+      - run: cargo test -p linea-proc
+      - name: Speech WAV (System.Speech, 16 kHz mono)
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Speech
+          $voice = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          if ($voice.GetInstalledVoices().Count -eq 0) { throw "no installed voice" }
+          $format = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
+          $voice.SetOutputToWaveFile("$env:GITHUB_WORKSPACE\speech.wav", $format)
+          $voice.Speak($env:SENTENCE)
+          $voice.Dispose()
+      - name: Pin the CPU build (the runner has no GPU)
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force "$env:LINEA_CACHE_DIR\models" | Out-Null
+          [IO.File]::WriteAllText("$env:LINEA_CACHE_DIR\models\backend.json", '{"backend":"cpu"}')
+      - name: Transcribe with the CPU release build
+        shell: bash
+        run: |
+          cargo run -p linea-sync --example transcribe -- speech.wav en | tee words.txt
+          test "$(sed -n 's/^words: //p' words.txt)" -ge 5
+
+  asr-macos:
+    runs-on: macos-15
+    env:
+      LINEA_CACHE_DIR: ${{ github.workspace }}/linea-cache
+      LINEA_CRISPASR_BIN: ${{ github.workspace }}/crispasr-build/crispasr
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
+        with:
+          path: linea-cache/models/cohere-transcribe-2-nano-q8_0.gguf
+          key: ${{ env.MODEL_CACHE_KEY }}
+      - id: crispasr
+        uses: actions/cache@v4
+        with:
+          path: crispasr-build/crispasr
+          key: crispasr-macos-328e046a018610c4ac0354b1cc0d6fe2a9694f8e-${{ hashFiles('scripts/macos/build-crispasr.sh') }}
+      - name: Build CrispASR (Metal, ~6 min)
+        if: steps.crispasr.outputs.cache-hit != 'true'
+        run: sh scripts/macos/build-crispasr.sh "$GITHUB_WORKSPACE/crispasr-build"
+      - run: cargo clippy -p linea-proc -p linea-sync --all-targets -- -D warnings
+      - run: cargo test -p linea-proc
+      - name: Speech WAV (say, 16 kHz mono)
+        run: |
+          say -o speech.aiff "$SENTENCE"
+          afconvert -f WAVE -d LEI16@16000 -c 1 speech.aiff speech.wav
+      - name: Transcribe with Metal
+        run: |
+          cargo run -p linea-sync --example transcribe -- speech.wav en | tee words.txt
+          test "$(sed -n 's/^words: //p' words.txt)" -ge 5

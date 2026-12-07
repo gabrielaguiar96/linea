@@ -1,0 +1,312 @@
+//! The resident CrispASR server: one process on a free local port, tied to Linea (`linea-proc`),
+//! supervised and restarted. Requests go to its OpenAI-style endpoint with `verbose_json`.
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
+
+use linea_proc::{restart_delay, spawn_guarded, Guarded};
+use serde::Deserialize;
+use tokio::time::Instant;
+
+use super::{AsrError, Transcriber};
+use crate::align::Word;
+
+/// The model loads in ~3–12 s (Vulkan, CPU, first Metal run); past this the start has failed.
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+const HEALTH_POLL: Duration = Duration::from_millis(100);
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
+/// A 15 s chunk takes 0.15–3 s; a request this slow means the server is stuck.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// Threads for the CPU work (measured with 6 on a 12-thread PC); never more than the machine has.
+const MAX_THREADS: usize = 6;
+/// The server logs a line per request: keep only the last ones, for crash reports.
+const TAIL_LINES: usize = 20;
+/// How long the log of a process that exited may take to reach its end.
+const TAIL_SETTLE: Duration = Duration::from_secs(1);
+
+/// The last lines of the server's stderr, and whether it has been read to its end.
+#[derive(Clone, Default)]
+struct Tail {
+    lines: Arc<Mutex<VecDeque<String>>>,
+    ended: Arc<AtomicBool>,
+}
+
+impl Tail {
+    fn push(&self, line: String) {
+        let mut lines = self.lines.lock().unwrap_or_else(|e| e.into_inner());
+        if lines.len() == TAIL_LINES {
+            lines.pop_front();
+        }
+        lines.push_back(line);
+    }
+
+    fn text(&self) -> String {
+        self.lines.lock().unwrap_or_else(|e| e.into_inner()).iter().map(String::as_str).collect::<Vec<_>>().join("\n")
+    }
+
+    /// The tail of a process that exited: its last lines may still be in the pipe for a moment.
+    async fn final_text(&self) -> String {
+        let deadline = Instant::now() + TAIL_SETTLE;
+        while !self.ended.load(Ordering::SeqCst) && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        self.text()
+    }
+}
+
+/// Read `stderr` to its end, line by line, whatever the bytes: a pipe nobody drains fills up and
+/// blocks the server on its next log line.
+fn drain_lines(
+    stderr: impl Read + Send + 'static,
+    mut on_line: impl FnMut(String) + Send + 'static,
+    on_end: impl FnOnce() + Send + 'static,
+) {
+    let spawned = std::thread::Builder::new().name("linea-asr-stderr".into()).spawn(move || {
+        let mut reader = BufReader::new(stderr);
+        let mut line = Vec::new();
+        while reader.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+            on_line(String::from_utf8_lossy(&line).trim_end().to_string());
+            line.clear();
+        }
+        on_end();
+    });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "cannot read the speech server's log");
+    }
+}
+
+/// A port that was free a moment ago: bind, read, release.
+fn free_port() -> std::io::Result<u16> {
+    Ok(std::net::TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port())
+}
+
+/// `crispasr --server` on `127.0.0.1:port` with the Cohere model.
+fn server_command(bin: &Path, model: &Path, port: u16) -> Command {
+    let threads = std::thread::available_parallelism().map_or(MAX_THREADS, |n| n.get().min(MAX_THREADS));
+    let mut command = Command::new(bin);
+    command
+        .args(["--server", "--host", "127.0.0.1", "--port", &port.to_string(), "--backend", "cohere_v2", "-m"])
+        .arg(model)
+        .args(["-t", &threads.to_string()]);
+    command
+}
+
+/// One server process, started and tied to Linea; stderr is drained into `tail`.
+struct Running {
+    port: u16,
+    process: Guarded,
+    tail: Tail,
+}
+
+impl Running {
+    fn spawn(bin: &Path, model: &Path) -> Result<Self, AsrError> {
+        let port = free_port()?;
+        let mut process = spawn_guarded(&mut server_command(bin, model, port), Stdio::null(), Stdio::piped())?;
+        let tail = Tail::default();
+        if let Some(stderr) = process.take_stderr() {
+            let (lines, ended) = (tail.clone(), tail.ended.clone());
+            drain_lines(stderr, move |line| lines.push(line), move || ended.store(true, Ordering::SeqCst));
+        }
+        Ok(Self { port, process, tail })
+    }
+
+    fn exited(&mut self) -> bool {
+        !matches!(self.process.try_wait(), Ok(None))
+    }
+
+    /// Poll `/health` until it answers 200 (the model is loaded), the process exits, or 30 s pass.
+    async fn wait_healthy(&mut self, client: &reqwest::Client) -> Result<(), AsrError> {
+        let url = format!("http://127.0.0.1:{}/health", self.port);
+        let deadline = Instant::now() + STARTUP_TIMEOUT;
+        loop {
+            if self.exited() {
+                return Err(AsrError::Start(format!("it exited: {}", self.tail.final_text().await)));
+            }
+            let answer = client.get(&url).timeout(HEALTH_TIMEOUT).send().await;
+            if answer.is_ok_and(|response| response.status().is_success()) {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(AsrError::Start(format!("not ready after {STARTUP_TIMEOUT:?}: {}", self.tail.text())));
+            }
+            tokio::time::sleep(HEALTH_POLL).await;
+        }
+    }
+}
+
+async fn launch(bin: &Path, model: &Path, client: &reqwest::Client) -> Result<Running, AsrError> {
+    let mut running = Running::spawn(bin, model)?;
+    running.wait_healthy(client).await?;
+    Ok(running)
+}
+
+struct State {
+    running: Option<Running>,
+    /// Failures since the last answered request: the next restart waits `restart_delay(this)`.
+    consecutive: u32,
+    restart_at: Option<Instant>,
+}
+
+/// A running CrispASR server. A failed request restarts it and counts as an empty chunk.
+pub struct CrispServer {
+    bin: PathBuf,
+    model: PathBuf,
+    client: reqwest::Client,
+    crashes: AtomicU32,
+    state: tokio::sync::Mutex<State>,
+}
+
+impl CrispServer {
+    /// Start `bin` with `model` and wait until it answers `/health` (at most 30 s).
+    pub async fn start(bin: PathBuf, model: PathBuf) -> Result<Self, AsrError> {
+        // Local only: never through a proxy from the environment.
+        let client = reqwest::Client::builder().no_proxy().build().map_err(|e| AsrError::Start(e.to_string()))?;
+        let running = launch(&bin, &model, &client).await?;
+        let state = State { running: Some(running), consecutive: 0, restart_at: None };
+        Ok(Self { bin, model, client, crashes: AtomicU32::new(0), state: tokio::sync::Mutex::new(state) })
+    }
+
+    /// Failed requests and failed restarts so far.
+    pub fn crashes(&self) -> u32 {
+        self.crashes.load(Ordering::SeqCst)
+    }
+
+    /// Count a failure, stop the process, and schedule the restart with backoff (1, 2, 4, 8, then 30 s).
+    fn crashed(&self, state: &mut State, why: &str) {
+        self.crashes.fetch_add(1, Ordering::SeqCst);
+        let tail = state.running.as_ref().map(|running| running.tail.text()).unwrap_or_default();
+        tracing::warn!(why, %tail, "speech server failed; it will restart");
+        if let Some(old) = state.running.take() {
+            // Dropping waits for the process to end: not on the async thread.
+            tokio::task::spawn_blocking(move || drop(old));
+        }
+        state.restart_at = Some(Instant::now() + restart_delay(state.consecutive));
+        state.consecutive = state.consecutive.saturating_add(1);
+    }
+}
+
+#[async_trait::async_trait]
+impl Transcriber for CrispServer {
+    async fn transcribe(&self, wav: Vec<u8>, language: &str) -> Result<Vec<Word>, AsrError> {
+        let mut state = self.state.lock().await;
+        if state.running.as_mut().is_some_and(Running::exited) {
+            self.crashed(&mut state, "it exited");
+        }
+        let port = match state.running.as_ref() {
+            Some(running) => running.port,
+            None => {
+                if let Some(at) = state.restart_at {
+                    tokio::time::sleep_until(at).await;
+                }
+                match launch(&self.bin, &self.model, &self.client).await {
+                    Ok(running) => state.running.insert(running).port,
+                    Err(error) => {
+                        self.crashed(&mut state, &error.to_string());
+                        return Ok(Vec::new());
+                    }
+                }
+            }
+        };
+        match request(&self.client, port, wav, language).await {
+            Ok(words) => {
+                state.consecutive = 0;
+                Ok(words)
+            }
+            Err(error) => {
+                self.crashed(&mut state, &error.to_string());
+                Ok(Vec::new())
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Verbose {
+    #[serde(default)]
+    segments: Vec<Segment>,
+}
+
+#[derive(Deserialize)]
+struct Segment {
+    #[serde(default)]
+    words: Vec<TimedWord>,
+}
+
+#[derive(Deserialize)]
+struct TimedWord {
+    word: String,
+    start: f64,
+    end: f64,
+}
+
+fn seconds_to_ms(seconds: f64) -> u64 {
+    (seconds.max(0.0) * 1_000.0).round() as u64
+}
+
+/// `POST /v1/audio/transcriptions` with the chunk, its language, and `verbose_json`; the words of
+/// every segment, in milliseconds.
+async fn request(client: &reqwest::Client, port: u16, wav: Vec<u8>, language: &str) -> Result<Vec<Word>, reqwest::Error> {
+    let file = reqwest::multipart::Part::bytes(wav).file_name("chunk.wav").mime_str("audio/wav")?;
+    let form = reqwest::multipart::Form::new()
+        .part("file", file)
+        .text("language", language.to_string())
+        .text("response_format", "verbose_json");
+    let answer: Verbose = client
+        .post(format!("http://127.0.0.1:{port}/v1/audio/transcriptions"))
+        .multipart(form)
+        .timeout(REQUEST_TIMEOUT)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    Ok(answer
+        .segments
+        .into_iter()
+        .flat_map(|segment| segment.words)
+        .filter_map(|word| {
+            let text = word.word.trim();
+            (!text.is_empty()).then(|| Word { text: text.to_string(), start_ms: seconds_to_ms(word.start), end_ms: seconds_to_ms(word.end) })
+        })
+        .collect())
+}
+
+/// The startup log (stderr) of `bin`, read until it listens, exits or 30 s pass; then it is stopped.
+pub(crate) async fn startup_log(bin: &Path, model: &Path) -> String {
+    let (bin, model) = (bin.to_path_buf(), model.to_path_buf());
+    tokio::task::spawn_blocking(move || startup_log_blocking(&bin, &model)).await.unwrap_or_else(|error| error.to_string())
+}
+
+fn startup_log_blocking(bin: &Path, model: &Path) -> String {
+    let started = free_port().and_then(|port| spawn_guarded(&mut server_command(bin, model, port), Stdio::null(), Stdio::piped()));
+    let mut process = match started {
+        Ok(process) => process,
+        Err(error) => return format!("cannot start {}: {error}", bin.display()),
+    };
+    let (lines, received) = mpsc::channel();
+    if let Some(stderr) = process.take_stderr() {
+        drain_lines(
+            stderr,
+            move |line| {
+                let _ = lines.send(line);
+            },
+            || {},
+        );
+    }
+    let deadline = std::time::Instant::now() + STARTUP_TIMEOUT;
+    let mut log = String::new();
+    // Ends on "listening", on the end of stderr (it exited) or at the deadline.
+    while let Ok(line) = received.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
+        log.push_str(&line);
+        log.push('\n');
+        if line.contains("listening on") {
+            break;
+        }
+    }
+    drop(process);
+    log
+}
