@@ -32,7 +32,7 @@ Chrome tocando um tom local nas máquinas do GitHub (`tests/media/system-source.
 |---|---|---|
 | Linux, MPRIS | 25 / 56 ms | 84 ms |
 | Windows, GSMTC | 71 / 76 ms | 78 ms |
-| Mac, MediaRemote | 347–427 ms atrasado, constante por evento | 674 ms atrasado |
+| Mac, MediaRemote | 246–427 ms atrasado, constante por evento | 166–674 ms atrasado |
 
 No Mac, o MediaRemote informa a posição do Chrome atrasada por um valor fixo que muda a cada evento, e reler com `get` devolve o mesmo dado. O dono decidiu que a calibração por áudio (plano 4) absorve esse atraso; **o plano 4 precisa recalibrar depois de cada seek e pausa**. Até lá, a letra no Mac com o Chrome fica 0,3–0,7 s atrasada. O teste do Mac exige erro estável (p95 − mediana ≤ 100 ms) e limitado (≤ 2 s; o spike já viu 1,6 s depois de um seek).
 

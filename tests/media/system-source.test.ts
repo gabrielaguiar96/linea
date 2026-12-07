@@ -14,7 +14,7 @@ const PROBE = process.env.LINEA_PROBE ?? join(import.meta.dir, "../../target/deb
 const PREFIX: Record<string, string> = { linux: "mpris:", win32: "gsmtc:", darwin: "mediaremote:" };
 /**
  * On the Mac, MediaRemote reports Chrome's position late by a fixed amount that changes at each event
- * (measured 347–427 ms playing, ~674 ms after a seek; `get` returns the same). The owner ruled
+ * (measured 246–427 ms playing, 166–674 ms after a seek; `get` returns the same). The owner ruled
  * (2026-12-07) that the audio calibration (plan 4) absorbs it, re-calibrating after seeks and pauses.
  * Here the Mac clock must be stable and bounded, not exact.
  */
