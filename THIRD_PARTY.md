@@ -43,3 +43,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 The interface font, `public/fonts/inter-variable-latin.woff2`, is [Inter](https://rsms.me/inter/) by Rasmus
 Andersson, under the SIL Open Font License 1.1 (https://openfontlicense.org).
+
+## OpenCC
+
+`crates/linea-sync/src/align/TSCharacters.txt` is the Traditional-to-Simplified character table of
+[OpenCC](https://github.com/BYVoid/OpenCC) (`data/dictionary/TSCharacters.txt`), under the Apache License 2.0
+(https://www.apache.org/licenses/LICENSE-2.0). Linea embeds it unmodified and uses it to fold Traditional Chinese
+characters to Simplified before matching lyrics against transcribed words.
