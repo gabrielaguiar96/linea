@@ -75,7 +75,8 @@
     title: fixture?.title ?? view.title ?? "",
     artist: fixture?.artist ?? view.artist ?? "",
     cover: fixture?.cover ?? cover,
-    coverIsCss: fixture ? fixture.coverIsImage !== true : false,
+    // Every fixture cover is an image (`data:` SVG): the same path as a real cover, tint included.
+    coverIsCss: false,
   });
 
   function act(action: SurfaceAction) {
