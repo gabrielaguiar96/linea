@@ -6,7 +6,7 @@
 const RATE = 8000;
 const SECONDS = 240;
 
-function toneWav(): Uint8Array {
+function toneWav(): Uint8Array<ArrayBuffer> {
   const samples = RATE * SECONDS;
   const wav = new DataView(new ArrayBuffer(44 + samples * 2));
   const ascii = (offset: number, text: string) => [...text].forEach((c, i) => wav.setUint8(offset + i, c.charCodeAt(0)));
