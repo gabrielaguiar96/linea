@@ -53,13 +53,17 @@ fn kill_on_close_job() -> io::Result<OwnedHandle> {
 }
 
 /// No loader dialog ("vulkan-1.dll was not found") may ever appear for a child: a missing DLL must
-/// end the child with an error code. Children inherit this process's error mode (Linea never passes
-/// `CREATE_DEFAULT_ERROR_MODE`).
+/// end the child with an error code. A child gets its error mode only by inheriting it from this
+/// process (Linea never passes `CREATE_DEFAULT_ERROR_MODE`), so the mode is set on the whole Linea
+/// process: from the first guarded spawn on, Linea itself shows no critical-error or missing-file
+/// dialogs either. That costs nothing, since Linea has no use for them. It is done once per process
+/// and only widens the existing mode.
 fn silence_loader_errors() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
     // SAFETY: reads and widens this process's error mode; no pointers involved.
-    unsafe {
+    ONCE.call_once(|| unsafe {
         SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
-    }
+    });
 }
 
 pub(crate) fn spawn(cmd: &mut Command, stdout: Stdio, stderr: Stdio) -> io::Result<(Child, Tie)> {

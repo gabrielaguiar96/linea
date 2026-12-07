@@ -52,8 +52,14 @@ impl Drop for Guarded {
 }
 
 /// Start `cmd` (its program, arguments, environment and directory) so that it dies with this
-/// process. stdin belongs to the guard; `stdout` and `stderr` go where the caller says. As with
-/// `Command::spawn`, a program that is missing or not executable is an error here, not an exit.
+/// process. stdin belongs to the guard; `stdout` and `stderr` go where the caller says.
+///
+/// A program given as a path (with a directory part) that is missing or not executable is an
+/// error here, as with `Command::spawn`. On Unix a bare name is looked up in `PATH` by the watchdog
+/// shell, so a bare name that is not found starts fine and shows up as an exit (status 127).
+///
+/// Windows: the first spawn makes this whole process stop showing loader error dialogs (see
+/// `windows.rs`); the children inherit that.
 pub fn spawn_guarded(cmd: &mut Command, stdout: Stdio, stderr: Stdio) -> io::Result<Guarded> {
     let (child, tie) = platform::spawn(cmd, stdout, stderr)?;
     Ok(Guarded { child, tie: Some(tie) })
