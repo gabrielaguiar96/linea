@@ -26,6 +26,21 @@ fn payload_maps_title_artist_and_clock() {
 }
 
 #[test]
+fn the_playback_date_wins_over_the_timestamp() {
+    let mut p = payload(true, 60_000, 1_765_000_000_400);
+    p.as_object_mut().unwrap().insert("playbackDateEpochMicros".into(), json!(1_765_000_000_000_000u64));
+    let np = now_playing_from_payload(&p, 1_765_000_005_000).unwrap();
+    assert_eq!(np.position_at_ms, 1_765_000_000_000, "elapsed was valid at the player's date, not when it arrived");
+    assert_eq!(np.position_now(1_765_000_005_000), 65_000);
+}
+
+#[test]
+fn without_a_playback_date_the_timestamp_is_the_clock() {
+    let np = now_playing_from_payload(&payload(true, 60_000, 1_765_000_000_400), 1_765_000_005_000).unwrap();
+    assert_eq!(np.position_at_ms, 1_765_000_000_400);
+}
+
+#[test]
 fn adapter_paused_position_does_not_run() {
     let np = now_playing_from_payload(&payload(false, 60_000, 1_000), 301_000).unwrap();
     assert_eq!(np.position_now(301_000), 60_000);

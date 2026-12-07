@@ -33,9 +33,17 @@ Chrome tocando um tom local nas máquinas do GitHub (`tests/media/system-source.
 |---|---|---|
 | Linux, MPRIS | 25 / 56 ms | 84 ms |
 | Windows, GSMTC | 71 / 76 ms | 78 ms |
-| Mac, MediaRemote | 246–427 ms atrasado, constante por evento | 166–674 ms atrasado |
+| Mac, MediaRemote (data de reprodução, PR #6) | 101 / 105 ms | 29 ms |
+| Mac, MediaRemote (`timestamp`, antes do PR #6) | 246–427 ms atrasado, constante por evento | 166–674 ms atrasado |
 
-No Mac, o MediaRemote informa a posição do Chrome atrasada por um valor fixo que muda a cada evento, e reler com `get` devolve o mesmo dado. O dono decidiu que a calibração por áudio (plano 4) absorve esse atraso; **o plano 4 precisa recalibrar depois de cada seek e pausa**. Até lá, a letra no Mac com o Chrome fica 0,3–0,7 s atrasada. O teste do Mac exige erro estável (p95 − p5 do erro com sinal ≤ 100 ms) e limitado (≤ 2 s; o spike já viu 1,6 s depois de um seek).
+**Mac: corrigido em 2026-12-07.**
+- **Causa:** o Chrome publica a posição do seu último evento (play, seek, pausa) e a data desse evento, na chave `kMRMediaRemoteNowPlayingInfoCurrentPlaybackDate` (Chromium, `now_playing_info_center_delegate.mm`). O leitor usava o `timestamp` do MediaRemote, que marca quando a informação chegou, alguns centésimos de segundo depois. Por isso o atraso era fixo dentro de cada evento.
+- **Correção:**
+  - um patch no adapter emite essa data (`playbackDateEpochMicros`);
+  - o leitor prefere a data ao `timestamp`;
+  - sem a data, o leitor continua no `timestamp`. Os apps nativos não foram medidos.
+- **Medido no Mac do CI, com o Chrome tocando:** contra o relógio do Chrome, o erro ficou em 27–71 ms com a data e em 129–386 ms de atraso com o `timestamp`. Vale tocando, depois de 4 seeks e depois de 2 pausas.
+- **Teste:** o do Mac passa a ter os mesmos limites do Linux e do Windows.
 
 Ficaram fora de propósito: QQ (não está na seção 4.3 do spec), TTML/Apple Music (não há player da Apple), `url_policy` (só servia TTML e capas), letra do YTM e CC do YouTube (plano da extensão).
 
