@@ -56,6 +56,9 @@ fn source_kind_recognizes_browsers() {
         "mediaremote:com.apple.Safari",
         "mediaremote:company.thebrowser.Browser",
         "mediaremote:org.mozilla.firefox",
+        "mediaremote:com.operasoftware.Opera",
+        "mediaremote:com.vivaldi.Vivaldi",
+        "mediaremote:com.brave.Browser",
     ] {
         assert_eq!(source_kind(browser), SourceKind::Browser, "{browser}");
     }
@@ -90,6 +93,14 @@ fn ytdlp_args_are_fixed() {
     assert_eq!(args[5], Path::new("/tmp/d").join("OA2YUsJyQI0.m4a").display().to_string());
     assert_eq!(args[6], "https://www.youtube.com/watch?v=OA2YUsJyQI0");
     assert_eq!(args.len(), 7);
+}
+
+#[test]
+fn a_hostile_title_stays_one_search_argument() {
+    let args = search_args("Artist $(touch pwned)", "-x; rm -rf ~ `id` \"q\"");
+    assert_eq!(args.len(), 5);
+    assert_eq!(args[4], "ytsearch5:Artist $(touch pwned) -x; rm -rf ~ `id` \"q\"");
+    assert!(args[..4].iter().all(|a| a.starts_with("--")));
 }
 
 #[test]
@@ -143,10 +154,21 @@ mod fake {
     /// A `yt-dlp` stand-in in `dir`: `body` is a shell script; every run appends its arguments to
     /// `dir/calls`.
     fn fake_ytdlp(dir: &Path, body: &str) -> YtDlp {
-        let script = format!("#!/bin/sh\necho \"$*\" >> '{}'\n{body}\n", dir.join("calls").display());
+        let script = format!("#!/bin/sh\n[ \"$1\" = --fake-probe ] && exit 0\necho \"$*\" >> '{}'\n{body}\n", dir.join("calls").display());
         let path = dir.join("yt-dlp");
         std::fs::write(&path, script).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Another test thread may fork while the script is still open for writing, and the kernel
+        // refuses to run it ("Text file busy") until that child has exec'd: wait for the first run.
+        for _ in 0..500 {
+            match std::process::Command::new(&path).arg("--fake-probe").status() {
+                Err(error) if error.raw_os_error() == Some(26) => std::thread::sleep(Duration::from_millis(5)),
+                result => {
+                    result.unwrap();
+                    break;
+                }
+            }
+        }
         YtDlp::with_binary(path)
     }
 
@@ -272,6 +294,53 @@ echo "ERROR: [youtube] abc: extractor is outdated" >&2"#,
         let ytdlp = fake_ytdlp(dir.path(), &body);
         let found = ytdlp.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await.unwrap();
         assert_eq!(found.as_deref(), Some("topic1"));
+    }
+
+    #[tokio::test]
+    async fn a_hostile_title_reaches_yt_dlp_as_one_argument_and_runs_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let ytdlp = fake_ytdlp(dir.path(), &format!("printf '%s\\n' \"$#\" \"$5\" > '{}'", dir.path().join("argv").display()));
+        let pwned = dir.path().join("pwned");
+        let artist = format!("A $(touch '{0}') `touch '{0}'`", pwned.display());
+        ytdlp.find(SourceKind::App, "-x; rm -rf ~", &artist, 1000).await.unwrap();
+        let argv = std::fs::read_to_string(dir.path().join("argv")).unwrap();
+        assert_eq!(argv, format!("5\nytsearch5:{artist} -x; rm -rf ~\n"));
+        assert!(!pwned.exists());
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_download_leaves_no_partial_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let ytdlp = std::sync::Arc::new(fake_ytdlp(
+            dir.path(),
+            r#"while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done; echo x > "$out.part"; echo x > "$out.ytdl"; exec sleep 60"#,
+        ));
+        let task = tokio::spawn({
+            let (ytdlp, out) = (ytdlp.clone(), out.path().to_path_buf());
+            async move { ytdlp.download("abc", &out).await }
+        });
+        let started = Instant::now();
+        while std::fs::read_dir(out.path()).unwrap().count() < 2 {
+            assert!(started.elapsed() < Duration::from_secs(10), "the fake never wrote its partial files");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        task.abort();
+        let _ = task.await;
+        let dropped = Instant::now();
+        while std::fs::read_dir(out.path()).unwrap().count() > 0 && dropped.elapsed() < Duration::from_secs(5) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let left: Vec<_> = std::fs::read_dir(out.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[tokio::test]
+    async fn text_that_only_mentions_an_extraction_error_does_not_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let ytdlp = fake_ytdlp(dir.path(), r#"echo "ERROR: Unable to download webpage (see ERROR: [youtube] docs)" >&2"#);
+        assert!(ytdlp.find(SourceKind::App, "t", "a", 1000).await.is_err());
+        assert_eq!(calls(dir.path()).len(), 1);
     }
 
     #[tokio::test]

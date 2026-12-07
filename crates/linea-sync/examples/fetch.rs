@@ -7,6 +7,8 @@
 //!   `fetch clips <tracks.json>`: browser mode over the entries with a `youtubeId` that are not
 //!     `spotify-equivalent`; the target is the video's own title, channel and duration (read with
 //!     yt-dlp); prints `<id> ok|miss` per clip and the total.
+//!   `fetch drop <video_id> <wait_ms>`: starts a download, drops it after `wait_ms`, and shows that no
+//!     yt-dlp process is left 3 s later (Linux, uses `pgrep`).
 
 use std::error::Error;
 use std::path::PathBuf;
@@ -38,6 +40,16 @@ struct Meta {
     duration: f64,
 }
 
+/// `pgrep -a` on the process name (a bracket keeps the pattern from matching the pgrep line).
+fn yt_dlp_processes() -> String {
+    let out = Command::new("pgrep").args(["-a", "-f", "[y]t-dlp"]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    match out {
+        Ok(text) if text.trim().is_empty() => "(none)".into(),
+        Ok(text) => text,
+        Err(error) => format!("(pgrep failed: {error})"),
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args().skip(1);
@@ -66,6 +78,27 @@ async fn main() -> Result<(), Box<dyn Error>> {
             println!("{} {} {}", track.id, expected, if hit { "ok".to_string() } else { format!("miss (picked {found:?})") });
         }
         println!("{ok}/{total}");
+        return Ok(());
+    }
+
+    if mode == "drop" {
+        // Linux check that dropping a download kills the whole yt-dlp process tree: start it, drop it
+        // after <wait_ms>, wait 3 s, list what is left.
+        let id = args.next().ok_or("fetch drop <video_id> <wait_ms>")?;
+        let wait_ms: u64 = args.next().ok_or("fetch drop <video_id> <wait_ms>")?.parse()?;
+        let dir = tempfile::tempdir()?;
+        let ytdlp = std::sync::Arc::new(ytdlp);
+        let task = tokio::spawn({
+            let (ytdlp, dir) = (ytdlp.clone(), dir.path().to_path_buf());
+            async move { ytdlp.download(&id, &dir).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
+        println!("before the drop:\n{}", yt_dlp_processes());
+        task.abort();
+        let _ = task.await;
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        println!("3 s after the drop:\n{}", yt_dlp_processes());
+        println!("files left in the download directory: {}", std::fs::read_dir(dir.path())?.count());
         return Ok(());
     }
 
