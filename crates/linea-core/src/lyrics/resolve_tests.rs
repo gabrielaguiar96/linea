@@ -842,8 +842,8 @@ mod resolver_tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let r = Resolver::new(
-            Arc::new(crate::lyrics::provider::LrclibProvider),
-            Arc::new(crate::lyrics::provider::NetEaseProvider),
+            Arc::new(crate::lyrics::provider::LrclibProvider::default()),
+            Arc::new(crate::lyrics::provider::NetEaseProvider::default()),
             crate::lyrics::cache::LyricsCache::open(dir.path().to_path_buf()),
         );
         let out = rt.block_on(r.resolve(&request()));

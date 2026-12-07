@@ -214,7 +214,7 @@ fn app_state_serializes_in_camel_case() {
 }
 
 /// LRCLIB that fails (network) for its first `failures` calls on `title`, then finds the lyrics.
-/// Other titles are a clean miss.
+/// Other titles are a clean miss. `calls` counts every call, whatever the title.
 struct FlakyProvider {
     title: &'static str,
     failures: usize,
@@ -227,10 +227,10 @@ impl LyricsProvider for FlakyProvider {
         "lrclib"
     }
     async fn fetch(&self, track: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
+        let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if track.title != self.title {
             return Ok(None);
         }
-        let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if call < self.failures {
             return Err(ProviderError::Http("connection refused".into()));
         }
@@ -272,7 +272,7 @@ async fn clean_miss_is_not_retried() {
     hub.tick(0).await;
     tokio::time::sleep(Duration::from_secs(120)).await;
     assert_eq!(hub.tick(0).await.lyrics.status, LyricsStatus::NotFound);
-    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1, "one lookup, no retry");
 }
 
 #[tokio::test(start_paused = true)]
@@ -285,7 +285,7 @@ async fn retries_stop_when_the_track_changes() {
     fake.set(Some(now_playing("zzqx linea sem letra", 0, 0, true)));
     hub.tick(0).await;
     tokio::time::sleep(Duration::from_secs(120)).await;
-    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1, "no retry for a track that is gone");
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2, "one lookup per track, no retry for a track that is gone");
     assert_eq!(hub.tick(0).await.lyrics.status, LyricsStatus::NotFound);
 }
 
@@ -293,4 +293,16 @@ async fn retries_stop_when_the_track_changes() {
 fn retry_delay_backs_off_and_caps() {
     let secs: Vec<u64> = (0..7).map(|attempt| super::hub::retry_delay(attempt).as_secs()).collect();
     assert_eq!(secs, vec![2, 4, 8, 16, 30, 30, 30]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn retries_stop_when_the_hub_is_dropped() {
+    let (hub, fake, calls, _dir) = flaky_hub("the cure", usize::MAX);
+    fake.set(Some(now_playing("the cure", 0, 0, true)));
+    hub.tick(0).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    drop(hub);
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1, "nobody left to show the lyrics to");
 }

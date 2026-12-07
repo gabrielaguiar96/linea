@@ -21,8 +21,8 @@ fn netease_client() -> &'static reqwest::Client {
     })
 }
 
-const SEARCH_URL: &str = "https://music.163.com/api/search/get";
-const LYRICS_URL: &str = "https://music.163.com/api/song/lyric";
+/// Production NetEase.
+pub const NETEASE_BASE_URL: &str = "https://music.163.com";
 
 const METADATA_PREFIXES: &[&str] = &[
     // Chinese credit tags
@@ -98,14 +98,10 @@ fn is_metadata_line(text: &str) -> bool {
     // Credits sometimes embed the role after a thin space / fullwidth colon
     // without being the absolute first scalar — strip common bullet/noise.
     let stripped = trimmed.trim_start_matches(['•', '·', '-', '–', '—', '*', '★', '☆', ' ']);
-    if stripped != trimmed
+    stripped != trimmed
         && METADATA_PREFIXES
             .iter()
             .any(|prefix| stripped.starts_with(prefix))
-    {
-        return true;
-    }
-    false
 }
 
 pub(crate) fn filter_metadata_lines(lines: Vec<LyricLine>) -> Vec<LyricLine> {
@@ -155,6 +151,9 @@ struct NetEaseLrcField {
 pub enum NetEaseError {
     #[error("NetEase request failed: {0}")]
     Request(#[from] reqwest::Error),
+    /// HTTP 200 with an error code in the body (rate limit, anti-abuse check).
+    #[error("NetEase answered code {0}")]
+    Api(i32),
 }
 
 /// Extract the text content inside each `(...)` group in `text`.
@@ -261,13 +260,14 @@ fn netease_result_matches_track(
 }
 
 pub async fn fetch_lyrics(
+    base_url: &str,
     track: &LyricsTrackRequest,
 ) -> Result<Option<LyricDocument>, NetEaseError> {
     let query = format!("{} {}", track.artist, track.title);
 
     let search_params: &[(&str, &str)] = &[("s", query.as_str()), ("type", "1"), ("limit", "5")];
     let search_response: NetEaseSearchResponse = netease_client()
-        .get(SEARCH_URL)
+        .get(format!("{base_url}/api/search/get"))
         .query(search_params)
         .header("User-Agent", "Linea/0.1.0")
         .header("Referer", "https://music.163.com")
@@ -278,7 +278,7 @@ pub async fn fetch_lyrics(
         .await?;
 
     if search_response.code != 200 {
-        return Ok(None);
+        return Err(NetEaseError::Api(search_response.code));
     }
 
     let song = search_response
@@ -306,7 +306,7 @@ pub async fn fetch_lyrics(
         ("tv", "-1"),
     ];
     let lyrics_response: NetEaseLyricsResponse = netease_client()
-        .get(LYRICS_URL)
+        .get(format!("{base_url}/api/song/lyric"))
         .query(lyrics_params)
         .header("User-Agent", "Linea/0.1.0")
         .header("Referer", "https://music.163.com")
@@ -317,7 +317,7 @@ pub async fn fetch_lyrics(
         .await?;
 
     if lyrics_response.code != 200 {
-        return Ok(None);
+        return Err(NetEaseError::Api(lyrics_response.code));
     }
 
     let lrc_text = match lyrics_response.lrc.and_then(|l| l.lyric) {
