@@ -35,9 +35,16 @@ describe.if(process.env.LINEA_E2E === "1")("base, in the background", () => {
 
   test("pause freezes the active line", async () => {
     await ctl("action", "pause");
-    const before = (await state()).activeLine;
+    const first = (await ctl("state")).output as Record<string, unknown>;
+    const before = (first as State).activeLine;
     await Bun.sleep(2_000);
-    expect((await state()).activeLine).toBe(before);
+    const second = (await ctl("state")).output as Record<string, unknown>;
+    if ((second as State).activeLine !== before) {
+      const brief = (s: Record<string, unknown>) => JSON.stringify({ np: s.nowPlaying, pos: s.positionMs, line: s.activeLine, lyrics: (s.lyrics as { status: string; document?: { trackTitle?: string } }).status, doc: (s.lyrics as { document?: { trackTitle?: string } }).document?.trackTitle });
+      console.log("DEBUG before", brief(first));
+      console.log("DEBUG after", brief(second));
+    }
+    expect((second as State).activeLine).toBe(before);
   }, 10_000);
 
   test("seek to 0 is before the first verse", async () => {
