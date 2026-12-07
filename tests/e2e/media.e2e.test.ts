@@ -18,17 +18,26 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("syst
     const tone = startToneServer();
     const browser = await launchChrome(tone.url("drivers license", "Olivia Rodrigo"));
     try {
-      let reading = null;
-      for (let i = 0; i < 100 && !reading; i += 1) {
-        reading = await browser.media();
-        if (!reading) await Bun.sleep(200);
+      // A cold Chrome can take a while to load the page: wait for the tone to actually play.
+      let playing = false;
+      for (let i = 0; i < 150 && !playing; i += 1) {
+        const reading = await browser.media();
+        if (reading?.paused) await browser.evaluate("document.querySelector('audio').play().then(() => 'ok')");
+        playing = reading !== null && !reading.paused;
+        if (!playing) await Bun.sleep(200);
       }
-      if (reading?.paused) await browser.evaluate("document.querySelector('audio').play().then(() => 'ok')");
+      expect(playing).toBe(true);
+      // The clock for "lyrics in under 3 s" starts when the app sees the track over MPRIS.
+      let seen = false;
+      for (let i = 0; i < 50 && !seen; i += 1) {
+        seen = (await state()).nowPlaying?.source.startsWith("mpris:") === true;
+        if (!seen) await Bun.sleep(100);
+      }
+      expect(seen).toBe(true);
       const started = Date.now();
       const waited = await ctl("wait", "--state", "found", "--timeout", "3000");
       expect(waited.code).toBe(0);
       expect(Date.now() - started).toBeLessThanOrEqual(3_000);
-      expect((await state()).nowPlaying?.source.startsWith("mpris:")).toBe(true);
       await browser.evaluate("(a => { a.currentTime = 60; return 'ok'; })(document.querySelector('audio'))");
       await Bun.sleep(1_000);
       expect((await state()).activeLine).not.toBeNull();
@@ -36,5 +45,5 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("syst
       await browser.close();
       tone.stop();
     }
-  }, 40_000);
+  }, 60_000);
 });
