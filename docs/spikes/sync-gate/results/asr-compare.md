@@ -25,7 +25,7 @@ Mesmo harness e mesmas flags da `moss-quantized-table.md`: pedaços de 15 s, cas
 
   Portanto, um runtime único (CrispASR) só serve sem perda para o nano. Quem quiser o MOSS precisa do moss-transcribe.cpp.
 - **No Mac (medido, M-series 16 GB):** MLX 8 bit (`mlx-community/cohere-transcribe-2.0-nano-8bit`, 565 MB), pelo mlx-audio 0.6.10 instalado do GitHub (o suporte entrou em 2026-12-07 e ainda não está no PyPI).
-  - **Qualidade:** a mesma do PC.
+  - **Qualidade:** a mesma do desktop Linux.
   - **Velocidade:** ~0,15 s por pedaço de 15 s; 1ª correção em 0,12–2 s, contra 0,5–4,5 s do MOSS MLX.
   - **Divergência de backend:** em telephone partindo do meio, o MLX não corrige (como o MOSS MLX), e o Vulkan corrige (924 ms).
   - **Dois pedaços sem resultado:** o nano MLX devolveu vazio em 2 pedaços (os runtimes do desktop Linux, em 0).
@@ -309,7 +309,7 @@ A pergunta era se a 1ª correção deve ser descartada quando o offset é pequen
 
 O `alignUnsyncedWords` é o mesmo casamento monotônico por palavra, sem desempate por tempo: um alinhamento forçado da letra contra a transcrição da música inteira. As linhas sem âncora são interpoladas entre as vizinhas.
 
-Antes, com o MOSS, o alinhamento era por trecho (`results/quality.md`).
+Antes, com o MOSS, o alinhamento era por trecho (`quality.md`).
 
 | faixa | linhas com tempo | erro (MOSS, por trecho) | erro (nano, por palavra) | ≤300 ms (nano) |
 |---|---|---|---|---|

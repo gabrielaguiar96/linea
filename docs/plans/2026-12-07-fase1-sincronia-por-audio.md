@@ -94,7 +94,7 @@
 - **Gate antecipado** (`calibration.mjs`, valores exatos):
   - `EARLY_MIN_INLIERS = 3`, `EARLY_INLIER_WINDOW_MS = 500`, `EARLY_MIN_INLIER_RATIO = 0.6`;
   - ≥ 2 linhas únicas, onde "única" é a linha cujo texto normalizado aparece uma vez só na letra.
-  - **Offset pequeno sempre se aplica**, sem limiar mínimo (medido: `asr-compare.md`, T = 0).
+  - **Offset pequeno sempre se aplica**, sem limiar mínimo (medido: `docs/spikes/sync-gate/results/asr-compare.md`, T = 0).
 - **Offsets por trecho:**
   - `LOCAL_RADIUS_MS = 25000`;
   - cada linha usa o gate sobre as âncoras dentro do raio;
