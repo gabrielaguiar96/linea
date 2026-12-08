@@ -52,6 +52,7 @@ jobs:
       - run: bun install --frozen-lockfile && bun run build
       - run: cargo build -p linea --features control,tauri/custom-protocol
       - run: cargo clippy -p linea --all-targets --features control -- -D warnings
+      - run: cargo test -p linea --features control
       - name: End-to-end in the background (Xvfb, no audio)
         env:
           LINEA_E2E: "1"

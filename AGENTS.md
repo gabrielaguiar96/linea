@@ -24,6 +24,11 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   ```
   The app runs under Xvfb with its own D-Bus session and no sound server; drive it with
   `bun tools/linea-ctl.ts` (`state`, `fake`, `action`, `dom`, `wait`).
+- `LINEA_SYNC_OFFLINE=1` (control builds only, read once at startup): the audio sync takes its audio
+  only from the file the control server was given, never from yt-dlp or YouTube; with no file, a
+  session ends in `unavailable("no-equivalent")`. Every script that runs the app for tests sets it
+  (`scripts/headless/run-linux.sh`, `scripts/macos/capture-modes.sh`). Unset, or in release builds,
+  the sync uses yt-dlp.
 
 ## Rules
 

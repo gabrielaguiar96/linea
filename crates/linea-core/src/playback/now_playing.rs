@@ -2,6 +2,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::LyricsTrackRequest;
 
+/// The wall clock positions are read at (ms since the Unix epoch): the one the app ticks the hub
+/// with and the one a sync session's playhead reads.
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
 /// A track as one now-playing source reports it, with the position read at `position_at_ms`
 /// (wall clock, ms since the Unix epoch).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
