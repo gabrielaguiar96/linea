@@ -28,4 +28,5 @@ whatlang = "0.16"
 tempfile = "3"
 
 [dev-dependencies]
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "test-util"] }

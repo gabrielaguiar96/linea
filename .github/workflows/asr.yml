@@ -113,3 +113,9 @@ jobs:
           test "$(sed -n 's/^words: //p' words.txt)" -ge 5
           # The server's own line names the device it loaded the model on ("backend CPU" without a GPU).
           grep -E '^cohere_v2: encoder .* backend ' server.txt | grep -v -E 'backend CPU$'
+      - name: Why the speech server stopped (memory, crash reports)
+        if: failure()
+        run: |
+          echo "memory: $(( $(sysctl -n hw.memsize) / 1048576 )) MB"
+          log show --last 10m --style compact --predicate 'process == "crispasr" OR eventMessage CONTAINS[c] "jetsam" OR eventMessage CONTAINS[c] "memorystatus"' | tail -60 || true
+          for report in ~/Library/Logs/DiagnosticReports/crispasr*; do [ -f "$report" ] && head -80 "$report"; done || true

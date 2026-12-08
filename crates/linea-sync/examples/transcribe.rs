@@ -13,6 +13,8 @@ use linea_sync::asr::{ensure_model, start_for_machine, Transcriber};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    // The server's warnings (a crash comes with the end of its log) go to stderr.
+    tracing_subscriber::fmt().with_writer(std::io::stderr).init();
     let mut args = std::env::args().skip(1);
     let wav = args.next().ok_or("usage: transcribe <wav> [language]")?;
     let language = args.next().unwrap_or_else(|| "en".into());
