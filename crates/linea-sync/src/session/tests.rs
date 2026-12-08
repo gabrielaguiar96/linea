@@ -633,17 +633,36 @@ async fn a_track_over_20_minutes_is_not_synced() {
     assert_eq!(rig.fetcher.finds.load(Ordering::SeqCst), 0);
 }
 
+/// Sets the last-modified time of a file or a directory to two hours ago. The handle only needs to
+/// write attributes; on Windows a directory opens only with `FILE_FLAG_BACKUP_SEMANTICS`.
+fn age_two_hours(path: &Path) {
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        options.access_mode(FILE_WRITE_ATTRIBUTES).custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+    }
+    // On Unix, the owner sets the times through any descriptor, a directory's included.
+    #[cfg(not(windows))]
+    options.read(true);
+    let two_hours_ago = std::time::SystemTime::now() - Duration::from_secs(2 * 3600);
+    options.open(path).unwrap().set_modified(two_hours_ago).unwrap();
+    let modified = std::fs::metadata(path).unwrap().modified().unwrap();
+    assert!(modified <= two_hours_ago + Duration::from_secs(1), "{} was aged", path.display());
+}
+
 #[tokio::test]
 async fn old_session_directories_are_swept() {
     let rig = Rig::new(Arc::new(FakeFetcher::default()));
     let tmp = rig.cache.path().join("sync/tmp");
-    let two_hours_ago = filetime::FileTime::from_system_time(std::time::SystemTime::now() - Duration::from_secs(2 * 3600));
     for name in ["session-old", "session-fresh", "other-old"] {
         std::fs::create_dir_all(tmp.join(name)).unwrap();
         std::fs::write(tmp.join(name).join("x.webm"), b"x").unwrap();
     }
     for name in ["session-old", "other-old"] {
-        filetime::set_file_mtime(tmp.join(name), two_hours_ago).unwrap();
+        age_two_hours(&tmp.join(name));
     }
     collect(rig.start(synced_lines())).await;
     assert!(!tmp.join("session-old").exists());
@@ -656,12 +675,11 @@ async fn old_half_written_word_files_are_swept() {
     let rig = Rig::new(Arc::new(FakeFetcher::default()));
     let words = rig.cache.path().join("sync/words");
     std::fs::create_dir_all(&words).unwrap();
-    let two_hours_ago = filetime::FileTime::from_system_time(std::time::SystemTime::now() - Duration::from_secs(2 * 3600));
     for name in [".words-old.part", ".words-fresh.part", "vid-a.json"] {
         std::fs::write(words.join(name), b"{}").unwrap();
     }
     for name in [".words-old.part", "vid-a.json"] {
-        filetime::set_file_mtime(words.join(name), two_hours_ago).unwrap();
+        age_two_hours(&words.join(name));
     }
     collect(rig.start(synced_lines())).await;
     assert!(!words.join(".words-old.part").exists());
