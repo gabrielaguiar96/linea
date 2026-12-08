@@ -31,16 +31,19 @@ pub struct AppContext {
     /// Driven only by the control CLI.
     #[cfg(feature = "control")]
     pub fake: Arc<FakeSource>,
-    /// The audio the sync uses with `LINEA_SYNC_OFFLINE=1`; set by the control CLI.
+    /// The audio the sync uses with `LINEA_SYNC_OFFLINE=1`; set by the control CLI (`fake --audio`).
     #[cfg(feature = "control")]
-    #[allow(dead_code)] // `fake --audio` (plan 4, Task 7) sets it.
     pub sync_audio: AudioSlot,
 }
 
 impl AppContext {
     pub fn new() -> Self {
+        #[cfg(feature = "control")]
+        let lrclib = LrclibProvider::with_base_url(lrclib_base_url(std::env::var("LINEA_LRCLIB_URL").ok().as_deref()));
+        #[cfg(not(feature = "control"))]
+        let lrclib = LrclibProvider::default();
         let resolver = Resolver::new(
-            Arc::new(LrclibProvider::default()),
+            Arc::new(lrclib),
             Arc::new(NetEaseProvider::default()),
             LyricsCache::open(LyricsCache::default_dir()),
         );
@@ -66,6 +69,17 @@ impl AppContext {
             #[cfg(feature = "control")]
             sync_audio,
         }
+    }
+}
+
+/// `LINEA_LRCLIB_URL` (control builds only; release builds always use lrclib.net): a non-empty
+/// value is the LRCLIB base URL, without a trailing `/`; unset or empty is lrclib.net. Tests point
+/// it at a local fake (`tests/media/lrclib-fake.ts`).
+#[cfg(feature = "control")]
+fn lrclib_base_url(env: Option<&str>) -> String {
+    match env.map(|url| url.trim_end_matches('/')) {
+        Some(url) if !url.is_empty() => url.to_string(),
+        _ => linea_core::lyrics::lrclib::LRCLIB_BASE_URL.to_string(),
     }
 }
 
@@ -252,6 +266,16 @@ mod tests {
             ]
         );
         assert!(!mark.exists(), "yt-dlp never ran");
+    }
+
+    #[cfg(feature = "control")]
+    #[test]
+    fn lrclib_url_comes_from_the_variable_only_when_set() {
+        use linea_core::lyrics::lrclib::LRCLIB_BASE_URL;
+        assert_eq!(lrclib_base_url(None), LRCLIB_BASE_URL);
+        assert_eq!(lrclib_base_url(Some("")), LRCLIB_BASE_URL);
+        assert_eq!(lrclib_base_url(Some("http://127.0.0.1:47910")), "http://127.0.0.1:47910");
+        assert_eq!(lrclib_base_url(Some("http://127.0.0.1:47910/")), "http://127.0.0.1:47910");
     }
 
     #[test]

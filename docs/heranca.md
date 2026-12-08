@@ -25,6 +25,26 @@ O Linea foi reescrito a partir do repo privado `lyric-overlay-plus` por transpla
 | `crates/linea-media/src/mediaremote/`, `scripts/macos/build-mediaremote-adapter.sh` | novos: o `macos_mediaremote.rs` antigo só tinha o nome. Lê `mediaremote-adapter` (BSD-3, `THIRD_PARTY.md`) por `/usr/bin/perl`; depois de um seek, relê com `get`. O adapter roda atrás de um vigia em `sh` que o mata quando o app fecha ou cai | `mediaremote::tests` (12), `stream_tests` (5) |
 | `crates/linea-core/src/artwork/` | `346c2e17:src-tauri/src/artwork/album_resolver.rs` (funções puras, verbatim) e `data_url.rs`. Mudanças: o provedor tem URL base (testado contra servidor local), só baixa de `https://*.mzstatic.com`, teto de 2 MB; a capa segue a faixa no hub com o mesmo epoch e o mesmo backoff da letra | `itunes_tests` (9, portados), `artwork::tests` (6), `playback::tests` (capa, 5) |
 
+## Sincronia por áudio: origem de cada módulo
+
+O `crates/linea-sync` traduz para Rust o que o spike `spikes/sync-gate/` validou, sem mudar as regras. A origem vem dos cabeçalhos `// Origem:` (regra 6); o que não tem cabeçalho é novo. A paridade com o JS do spike é conferida por `examples/parity.rs`, sobre letras e palavras reais que não entram no git.
+
+| Módulo | Origem (`ref:caminho`) | Testes |
+|---|---|---|
+| `align/tokenize.rs`, `align/anchors.rs` | `10c20deb:spikes/sync-gate/word-align.mjs` (`tokenize`, `closeEnough`, `wordAnchors`, `alignUnsyncedWords`) | `align/tests.rs` |
+| `align/gate.rs` | `10c20deb:spikes/sync-gate/calibration.mjs` (`earlyOffsetGate`, `localOffsets`, constantes); `parity.mjs` (como `line_times` leva o offset do trecho confiável mais próximo) | `align/tests.rs` |
+| `align/chunks.rs` | `10c20deb:spikes/sync-gate/chunks.mjs` (`makeChunkPlan`); `word-align.mjs` (`mergeWordStreams`) | `align/tests.rs` |
+| `align/zh.rs` | `10c20deb:spikes/sync-gate/zh.mjs`, com a tabela `TSCharacters.txt` do OpenCC (Apache-2.0) caractere a caractere | `align/tests.rs` |
+| `fetch/equivalent.rs` | `10c20deb:spikes/sync-gate/equivalent.mjs` (`pickEquivalent`, `ALTERNATE_VERSION`); `equivalent-clips.mjs` (`browserPick`) | `fetch/tests.rs` |
+| `examples/common/mod.rs` | `10c20deb:scripts/asr-benchmark.mjs` (`parseLrcLines`) | — |
+| `fetch/mod.rs`, `fetch/ytdlp.rs` | novos: yt-dlp fixado e conferido, busca e download sob demanda | `fetch/tests.rs` |
+| `audio/` (`mod.rs`, `webm.rs`) | novos: AAC (symphonia) e Opus em WebM (leitor próprio + libopus) para 16 kHz mono | `audio/tests.rs` |
+| `asr/` (`crisp.rs`, `provision.rs`, `system.rs`, `mod.rs`) | novos: servidor CrispASR residente e supervisionado, download conferido do modelo e do binário, regra Vulkan/CPU | `asr/tests.rs` |
+| `session/` (`mod.rs`, `coverage.rs`, `cache.rs`, `lang.rs`) | novos: a sessão por faixa, os pedaços a partir do playhead, as palavras guardadas por upload, a língua da letra | `session/tests.rs` |
+| `on_demand.rs` | novo: recurso iniciado no primeiro uso | `on_demand::tests` |
+| `crates/linea-proc/` | `src/unix.rs` vem de `linea ff4859c:crates/linea-media/src/mediaremote/stream.rs` (o vigia em `sh` do plano 2); `windows.rs` (Job Object) é novo | `linea-proc` `tests.rs` |
+| `src-tauri/src/control/local_audio.rs`, `tests/e2e/sync.e2e.test.ts`, `tests/media/lrclib-fake.ts`, `scripts/fixtures/make-sync-fixture.sh`, `examples/anchors.rs` | novos: o áudio local do build `control` (`fake --audio`), o LRCLIB falso e o e2e da sincronia | `local_audio::tests`, `sync.e2e.test.ts` (1) |
+
 ## Fontes de mídia: números medidos
 
 Chrome tocando um tom local nas máquinas do GitHub (`tests/media/system-source.test.ts`, 2026-12-07). Erro = posição da fonte menos o `currentTime` do Chrome.
@@ -85,6 +105,7 @@ Sessão real (`crates/linea-sync/examples/sync_probe.rs`, 2026-12-07), num deskt
   - nas 15 faixas do spike, o erro por trecho do 1º verso soma 4926 ms com o 251 e 5124 ms com o 140;
   - na 1ª correção de olivia, o erro contra a legenda é de 50 ms com o 251 e de 230 ms com o 140.
 - **Língua:** `language_of` acerta 15/15 nos LRCs do spike (`examples/lang_check.rs`).
+- **e2e da sincronia** (`tests/e2e/sync.e2e.test.ts`, 2026-12-08, num desktop Linux): o fixture de espeak-ng dá 8 âncoras em 8 linhas. A 1ª correção chegou, contada desde `found`, em 56,8 s com cache frio (download do modelo e do CrispASR, Vulkan), 1,6 s quente no Vulkan, 18,2 s na CPU com o build de CPU baixado no 1º uso e 2,6 s quente na CPU.
 - **Mac (Metal):** sem rodada no Mac (o Mac do dono não roda carga pesada). O job `asr-macos` do CI prova a transcrição com Metal, não a sessão: a meta de ≤ 10 s no Mac não foi medida (a rede do GitHub não alcança o YouTube).
 
 ## Inventário das branches nunca mergeadas (spec 7.1)

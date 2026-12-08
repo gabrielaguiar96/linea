@@ -11,6 +11,10 @@
 #
 # Env: LINEA_SHOT=<file.png> captures the virtual screen before exiting;
 #      DISPLAY_NUM (default 95), LINEA_CONTROL_PORT (default 47900).
+#      LINEA_E2E_RUNTIME_DIR=<dir> keeps the speech model and CrispASR there (its models/ and bin/
+#      are linked into the fresh cache), so the sync e2e downloads them once; everything else, the
+#      words heard included, starts empty on every run.
+#      LINEA_LRCLIB_URL reaches the app (control builds: LRCLIB is read from there).
 # The app runs with LINEA_SYNC_OFFLINE=1: the audio sync never reaches YouTube (see AGENTS.md).
 set -eu
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -20,6 +24,11 @@ DISPLAY_NUM="${DISPLAY_NUM:-95}"
 export LINEA_CONTROL_PORT="${LINEA_CONTROL_PORT:-47900}"
 LINEA_CACHE_DIR="$(mktemp -d)"
 export LINEA_CACHE_DIR LINEA_SYNC_OFFLINE=1
+if [ -n "${LINEA_E2E_RUNTIME_DIR:-}" ]; then
+  mkdir -p "$LINEA_E2E_RUNTIME_DIR/models" "$LINEA_E2E_RUNTIME_DIR/bin"
+  ln -s "$LINEA_E2E_RUNTIME_DIR/models" "$LINEA_CACHE_DIR/models"
+  ln -s "$LINEA_E2E_RUNTIME_DIR/bin" "$LINEA_CACHE_DIR/bin"
+fi
 
 Xvfb ":$DISPLAY_NUM" -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 &
 XVFB=$!
