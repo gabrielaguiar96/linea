@@ -23,6 +23,40 @@ mod tests {
         assert_eq!(route("POST", "/__linea_control/fake-source", "null"), Ok(ControlRequest::SetFake(None)));
     }
 
+    /// `fake --audio PATH`: the sync's audio comes with the track; without it there is none.
+    #[test]
+    fn routes_the_fake_tracks_audio() {
+        let with = r#"{"title":"t","artist":"a","durationMs":44000,"positionMs":0,"playing":false,"audio":"/fixtures/sync-fixture.m4a"}"#;
+        let Ok(ControlRequest::SetFake(Some(track))) = route("POST", "/__linea_control/fake-source", with) else {
+            panic!("expected a fake track");
+        };
+        assert_eq!(track.audio, Some(std::path::PathBuf::from("/fixtures/sync-fixture.m4a")));
+        let without = r#"{"title":"t","artist":"a","durationMs":44000,"positionMs":0,"playing":false}"#;
+        let Ok(ControlRequest::SetFake(Some(track))) = route("POST", "/__linea_control/fake-source", without) else {
+            panic!("expected a fake track");
+        };
+        assert_eq!(track.audio, None);
+    }
+
+    /// The slot follows the fake track: its audio, or nothing (no `--audio`, or `fake --clear`), so
+    /// a later track never gets an earlier track's audio.
+    #[test]
+    fn the_sync_audio_follows_the_fake_track() {
+        use super::server::{sync_audio_of, FakeTrack};
+        let track = |audio: Option<&str>| FakeTrack {
+            title: "t".into(),
+            artist: "a".into(),
+            album: None,
+            duration_ms: 44_000,
+            position_ms: 0,
+            playing: false,
+            audio: audio.map(std::path::PathBuf::from),
+        };
+        assert_eq!(sync_audio_of(Some(&track(Some("/f.m4a")))), Some(std::path::PathBuf::from("/f.m4a")));
+        assert_eq!(sync_audio_of(Some(&track(None))), None);
+        assert_eq!(sync_audio_of(None), None);
+    }
+
     #[test]
     fn routes_actions() {
         assert_eq!(route("POST", "/__linea_control/action", r#"{"action":"pause"}"#), Ok(ControlRequest::Action(PlaybackAction::Pause)));

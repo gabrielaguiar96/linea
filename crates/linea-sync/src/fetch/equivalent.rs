@@ -1,3 +1,5 @@
+// Origem: lyric-overlay-plus 10c20deb:spikes/sync-gate/equivalent.mjs (pickEquivalent, ALTERNATE_VERSION)
+// Origem: lyric-overlay-plus 10c20deb:spikes/sync-gate/equivalent-clips.mjs (browserPick)
 //! Which search result carries the same audio as the playing track. The rule depends on where the
 //! track plays (measured on the 12 spike clips: browser rule 12/12, app rule 10/12).
 use std::sync::OnceLock;
