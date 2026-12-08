@@ -27,9 +27,19 @@ export LINEA_CONTROL_PORT="${LINEA_CONTROL_PORT:-47900}"
 LINEA_CACHE_DIR="$(mktemp -d)"
 export LINEA_CACHE_DIR LINEA_SYNC_OFFLINE=1
 XVFB=
-# The fresh cache goes on exit. Its models/ and bin/ are symlinks: `rm -r` unlinks a symlink and
-# never descends into it, so LINEA_E2E_RUNTIME_DIR stays.
-trap '[ -z "$XVFB" ] || kill "$XVFB" 2>/dev/null || true; rm -rf "$LINEA_CACHE_DIR" || true' EXIT
+# The fresh cache goes on exit; on a failure, the end of the app's log (kept in it) goes to stderr
+# first. Its models/ and bin/ are symlinks: `rm -r` unlinks a symlink and never descends into it,
+# so LINEA_E2E_RUNTIME_DIR stays.
+on_exit() {
+  status=$?
+  [ -z "$XVFB" ] || kill "$XVFB" 2>/dev/null || true
+  if [ "$status" -ne 0 ] && [ -s "$LINEA_CACHE_DIR/app.log" ]; then
+    echo "run-linux.sh: exit $status; app.log, last 40 lines:" >&2
+    tail -40 "$LINEA_CACHE_DIR/app.log" >&2
+  fi
+  rm -rf "$LINEA_CACHE_DIR" || true
+}
+trap on_exit EXIT
 if [ -n "${LINEA_E2E_RUNTIME_DIR:-}" ]; then
   sh "$ROOT/scripts/headless/provision-sync-runtime.sh" "$LINEA_E2E_RUNTIME_DIR"
   mkdir -p "$LINEA_E2E_RUNTIME_DIR/models" "$LINEA_E2E_RUNTIME_DIR/bin"
@@ -53,7 +63,7 @@ dbus-run-session -- sh -c '
   until curl -sf "http://127.0.0.1:$LINEA_CONTROL_PORT/__linea_control/state" >/dev/null; do
     tries=$((tries + 1))
     if ! kill -0 $PID 2>/dev/null || [ $tries -gt 60 ]; then
-      echo "app did not start; log:" >&2; tail -30 "$LINEA_CACHE_DIR/app.log" >&2
+      echo "app did not start (its log follows)" >&2
       kill $PID 2>/dev/null; wait $PID 2>/dev/null; exit 3
     fi
     sleep 0.5
