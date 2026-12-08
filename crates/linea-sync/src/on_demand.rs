@@ -4,6 +4,8 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 type Starting<T, E> = Pin<Box<dyn Future<Output = Result<T, E>> + Send>>;
 type Start<T, E> = Box<dyn Fn() -> Starting<T, E> + Send + Sync>;
@@ -13,15 +15,29 @@ type Start<T, E> = Box<dyn Fn() -> Starting<T, E> + Send + Sync>;
 pub(crate) struct OnDemand<T, E> {
     cell: tokio::sync::OnceCell<T>,
     start: Start<T, E>,
+    /// When the start that succeeded ended, and how long it took.
+    started: OnceLock<(Instant, Duration)>,
 }
 
 impl<T, E> OnDemand<T, E> {
     pub(crate) fn new(start: impl Fn() -> Starting<T, E> + Send + Sync + 'static) -> Self {
-        Self { cell: tokio::sync::OnceCell::new(), start: Box::new(start) }
+        Self { cell: tokio::sync::OnceCell::new(), start: Box::new(start), started: OnceLock::new() }
     }
 
     pub(crate) async fn get(&self) -> Result<&T, E> {
-        self.cell.get_or_try_init(|| (self.start)()).await
+        self.cell
+            .get_or_try_init(|| async {
+                let begun = Instant::now();
+                let resource = (self.start)().await?;
+                let _ = self.started.set((Instant::now(), begun.elapsed()));
+                Ok(resource)
+            })
+            .await
+    }
+
+    /// When the resource became ready and how long its start took; `None` until a start succeeded.
+    pub(crate) fn started(&self) -> Option<(Instant, Duration)> {
+        self.started.get().copied()
     }
 }
 
@@ -74,6 +90,19 @@ mod tests {
         assert_eq!(on_demand.get().await, Ok(&1));
         assert_eq!(on_demand.get().await, Ok(&1));
         assert_eq!(starts.load(SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn the_successful_start_is_timed() {
+        let (on_demand, _) = counted(1);
+        assert_eq!(on_demand.started(), None, "not started");
+        let _ = on_demand.get().await;
+        assert_eq!(on_demand.started(), None, "a failed start is not a start");
+        let before = Instant::now();
+        on_demand.get().await.unwrap();
+        let (ready_at, took) = on_demand.started().expect("started");
+        assert!(took >= Duration::from_millis(50), "{took:?}");
+        assert!(ready_at >= before && ready_at <= Instant::now());
     }
 
     #[tokio::test]

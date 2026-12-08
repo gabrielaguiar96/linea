@@ -158,6 +158,12 @@ impl OnDemandServer {
             })
         }))
     }
+
+    /// When the server became ready and how long its start took (the model check, the backend
+    /// choice and the model load); `None` until it started.
+    pub fn started(&self) -> Option<(std::time::Instant, std::time::Duration)> {
+        self.0.started()
+    }
 }
 
 #[async_trait::async_trait]

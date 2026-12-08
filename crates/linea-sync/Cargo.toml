@@ -28,4 +28,4 @@ whatlang = "0.16"
 tempfile = "3"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "test-util"] }

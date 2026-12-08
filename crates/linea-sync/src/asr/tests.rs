@@ -299,21 +299,25 @@ async fn a_cancelled_download_is_resumed_by_the_next_call() {
     // A session downloads the first 100 000 bytes, then the track changes: its future is dropped.
     let (stalling, _) = serve_ranged(right.clone(), Some(100_000)).await;
     let have = |part: &Path| std::fs::metadata(part).map(|m| m.len()).unwrap_or(0);
-    let cancelled = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+    // No time budget: the file work here waits on the disk, which a loaded machine slows down. The
+    // stalled download itself ends with an error after `READ_TIMEOUT` without data (the first arm
+    // then fails the test); the timeout, past that, only stops a hang.
+    let hang = super::provision::READ_TIMEOUT + std::time::Duration::from_secs(30);
+    let cancelled = tokio::time::timeout(hang, async {
         tokio::select! {
             result = download_verified(&stalling, &sha, &dest, |_| {}) => panic!("a stalled download cannot finish: {result:?}"),
             () = async { while have(&part) < 100_000 { tokio::time::sleep(std::time::Duration::from_millis(10)).await } } => {}
         }
     })
     .await;
-    assert!(cancelled.is_ok(), "the first 100 000 bytes arrived in 10 s");
+    assert!(cancelled.is_ok(), "the first 100 000 bytes arrived");
     assert_eq!(have(&part), 100_000, "the cancelled download leaves its part");
     // The next session continues it from there.
     let (url, ranges) = serve_ranged(right.clone(), None).await;
     let progress = Mutex::new(Vec::new());
-    let path = tokio::time::timeout(std::time::Duration::from_secs(10), download_verified(&url, &sha, &dest, |p| progress.lock().unwrap().push(p)))
+    let path = tokio::time::timeout(hang, download_verified(&url, &sha, &dest, |p| progress.lock().unwrap().push(p)))
         .await
-        .expect("done in 10 s")
+        .expect("the download returns")
         .unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), right);
     assert!(!part.exists());
@@ -563,6 +567,9 @@ const FAKE_EXIT_ENV: &str = "LINEA_FAKE_CRISPASR_EXIT_AFTER";
 /// What the fake writes to stderr before it listens.
 #[cfg(unix)]
 const FAKE_LOG_ENV: &str = "LINEA_FAKE_CRISPASR_LOG";
+/// A line the fake writes to stderr right after its "listening on" line.
+#[cfg(unix)]
+const FAKE_TAIL_ENV: &str = "LINEA_FAKE_CRISPASR_TAIL";
 
 /// A `crispasr` stand-in in `dir`: a script that records each launch in `dir/launches`, then runs
 /// this test binary's `fake_crispasr_server` with the server arguments.
@@ -658,6 +665,9 @@ fn fake_crispasr_server() {
     eprint!("{}", std::env::var(FAKE_LOG_ENV).unwrap_or_default());
     let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
     eprintln!("crispasr-server: listening on 127.0.0.1:{port}");
+    if let Ok(tail) = std::env::var(FAKE_TAIL_ENV) {
+        eprintln!("{tail}");
+    }
     let (mut health, mut transcriptions) = (0, 0);
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else { continue };
@@ -761,10 +771,16 @@ async fn a_server_that_exits_at_startup_is_an_error_with_its_log() {
 #[tokio::test]
 async fn the_probe_reads_the_startup_log_and_stops_the_build() {
     let dir = tempfile::tempdir().unwrap();
-    let bin = fake_crispasr(dir.path(), &[(FAKE_LOG_ENV, RX_6750_LOG)]);
-    let started = Instant::now();
-    let log = crisp::startup_log(&bin, &dir.path().join(MODEL_FILE)).await.unwrap();
-    assert!(started.elapsed() < Duration::from_secs(10), "stops once the server listens");
+    let tail = "crispasr-server: a line after listening";
+    let bin = fake_crispasr(dir.path(), &[(FAKE_LOG_ENV, RX_6750_LOG), (FAKE_TAIL_ENV, tail)]);
+    // The probe stops at "listening on", not at the 90 s deadline nor at an exit (the fake never
+    // exits): the line the fake writes right after it is never read. No clock in the assertion,
+    // so a loaded machine cannot fail it; the timeout, past the 90 s, only stops a hang.
+    let model = dir.path().join(MODEL_FILE);
+    let probe = crisp::startup_log(&bin, &model);
+    let log = tokio::time::timeout(crisp::HEALTH_WAIT + Duration::from_secs(30), probe).await.expect("the probe returns").unwrap();
+    assert!(log.contains("crispasr-server: listening on"), "{log}");
+    assert!(!log.contains(tail), "read past listening: {log}");
     assert!(log.contains("ggml_vulkan: 0 = AMD Radeon RX 6750 XT"), "{log}");
     assert_eq!(choose_backend(&log), Backend::Vulkan);
 }
