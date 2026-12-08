@@ -2,7 +2,8 @@
 // Control CLI for a development build of Linea (`--features control`). Prints JSON on stdout.
 //
 //   linea-ctl state
-//   linea-ctl fake --title T --artist A --duration MS --position MS [--paused]
+//   linea-ctl fake --title T --artist A --duration MS --position MS [--paused] [--audio FILE]
+//     --audio: the sync's audio for this track (with LINEA_SYNC_OFFLINE=1); without it, none
 //   linea-ctl fake --clear
 //   linea-ctl action play|pause|next|previous|seek MS
 //   linea-ctl dom
@@ -12,6 +13,8 @@
 //   linea-ctl wait --state found|not-found|retrying|loading|idle [--timeout MS]
 //
 // Port: $LINEA_CONTROL_PORT (default 47900).
+
+import { resolve } from "node:path";
 
 const PREFIX = "/__linea_control/";
 
@@ -78,6 +81,8 @@ export function buildRequest(argv: string[]): ControlRequest {
           durationMs: Number(required(f, "duration")),
           positionMs: Number(required(f, "position")),
           playing: !f.paused,
+          // The app's working directory is not this one.
+          ...(f.audio === undefined ? {} : { audio: resolve(required(f, "audio")) }),
         },
       };
     }

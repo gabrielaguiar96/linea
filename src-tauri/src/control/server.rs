@@ -2,6 +2,7 @@
 //! `/__linea_control/`, a marker the release guard greps for in release binaries.
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::Duration;
@@ -13,7 +14,11 @@ use crate::app_state::{now_ms, AppContext};
 
 pub const PREFIX: &str = "/__linea_control/";
 pub const DEFAULT_PORT: u16 = 47900;
-const DOM_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long `dom`, `click` and `eval` wait for the page to answer: only a guard against a page that
+/// never will. A page starved of CPU on a loaded machine can take seconds to run the script, and
+/// it still runs it (a click lands then): giving up earlier reported a failure for a click that
+/// happened.
+const DOM_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,6 +30,14 @@ pub struct FakeTrack {
     pub duration_ms: u64,
     pub position_ms: u64,
     pub playing: bool,
+    /// The audio the sync uses for this track with `LINEA_SYNC_OFFLINE=1` (`fake --audio`).
+    #[serde(default)]
+    pub audio: Option<PathBuf>,
+}
+
+/// What the sync's audio slot holds while `track` is the fake track.
+pub fn sync_audio_of(track: Option<&FakeTrack>) -> Option<PathBuf> {
+    track.and_then(|t| t.audio.clone())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,6 +140,8 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
     match request {
         Ok(ControlRequest::State) => (200, serde_json::to_string(&context.hub.state(now)).unwrap_or_default()),
         Ok(ControlRequest::SetFake(track)) => {
+            // The audio first: the track's sync session may start as soon as the track is set.
+            *context.sync_audio.lock().unwrap_or_else(|e| e.into_inner()) = sync_audio_of(track.as_ref());
             context.fake.set(track.map(|t| NowPlaying {
                 source: "fake".into(),
                 title: t.title,

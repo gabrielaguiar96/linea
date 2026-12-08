@@ -2,11 +2,14 @@ use serde::Serialize;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
+use tokio::sync::mpsc;
+
 use super::active_line::active_line_index;
-use super::now_playing::{NowPlaying, NowPlayingSource};
+use super::now_playing::{now_ms, NowPlaying, NowPlayingSource};
+use super::sync::{with_times, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
 use crate::artwork::ArtworkProvider;
 use crate::lyrics::{ResolutionOrigin, Resolver};
-use crate::types::LyricDocument;
+use crate::types::{LyricDocument, LyricLine};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -30,14 +33,16 @@ pub struct LyricsState {
     pub status: LyricsStatus,
     pub origin: Option<ResolutionOrigin>,
     pub document: Option<LyricDocument>,
+    /// The audio sync of these lyrics; `None` while no session runs for this track.
+    pub sync: Option<SyncStatus>,
 }
 
 impl LyricsState {
     pub fn idle() -> Self {
-        Self { status: LyricsStatus::Idle, origin: None, document: None }
+        Self { status: LyricsStatus::Idle, origin: None, document: None, sync: None }
     }
     fn loading() -> Self {
-        Self { status: LyricsStatus::Loading, origin: None, document: None }
+        Self { status: LyricsStatus::Loading, origin: None, document: None, sync: None }
     }
 }
 
@@ -87,12 +92,36 @@ struct Current {
     epoch: u64,
     lyrics: LyricsState,
     artwork: ArtworkState,
+    /// The lyrics as found, before any sync times: every `Times` is applied to these.
+    original: Option<LyricDocument>,
+    /// The audio sync of this track; replacing it stops a running session.
+    sync: TrackSync,
+}
+
+enum TrackSync {
+    /// No session: no lyrics found yet, or no sync provider.
+    None,
+    /// The found lyrics' lines wait for the track's duration to start their session.
+    Pending(Vec<LyricLine>),
+    /// Held for its `Drop`, which stops the session.
+    Running { _task: SyncTask },
+}
+
+/// The task that applies one session's updates. Dropping it (track change, hub gone) aborts the
+/// task, which drops the session's receiver, which stops the session.
+struct SyncTask(tokio::task::AbortHandle);
+
+impl Drop for SyncTask {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 struct Shared {
     source: Arc<dyn NowPlayingSource>,
     resolver: Arc<Resolver>,
     artwork: Option<Arc<dyn ArtworkProvider>>,
+    sync: Option<Arc<dyn SyncProvider>>,
     current: Mutex<Current>,
 }
 
@@ -112,17 +141,33 @@ pub struct PlaybackHub {
 impl PlaybackHub {
     /// A hub without covers (`artwork` stays idle).
     pub fn new(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>) -> Self {
-        Self::build(source, resolver, None)
+        Self::build(source, resolver, None, None)
     }
 
     /// A hub that also finds the album cover of each track.
     pub fn with_artwork(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>, artwork: Arc<dyn ArtworkProvider>) -> Self {
-        Self::build(source, resolver, Some(artwork))
+        Self::build(source, resolver, Some(artwork), None)
     }
 
-    fn build(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>, artwork: Option<Arc<dyn ArtworkProvider>>) -> Self {
-        let current = Current { key: None, epoch: 0, lyrics: LyricsState::idle(), artwork: ArtworkState::idle() };
-        Self { shared: Arc::new(Shared { source, resolver, artwork, current: Mutex::new(current) }) }
+    /// A hub that also syncs the found lyrics to the track's audio: one session per track, started
+    /// when its lyrics are found, never awaited by them.
+    pub fn with_sync(
+        source: Arc<dyn NowPlayingSource>,
+        resolver: Arc<Resolver>,
+        artwork: Option<Arc<dyn ArtworkProvider>>,
+        sync: Arc<dyn SyncProvider>,
+    ) -> Self {
+        Self::build(source, resolver, artwork, Some(sync))
+    }
+
+    fn build(
+        source: Arc<dyn NowPlayingSource>,
+        resolver: Arc<Resolver>,
+        artwork: Option<Arc<dyn ArtworkProvider>>,
+        sync: Option<Arc<dyn SyncProvider>>,
+    ) -> Self {
+        let current = Current { key: None, epoch: 0, lyrics: LyricsState::idle(), artwork: ArtworkState::idle(), original: None, sync: TrackSync::None };
+        Self { shared: Arc::new(Shared { source, resolver, artwork, sync, current: Mutex::new(current) }) }
     }
 
     /// The artwork state for a track that has no resolution yet.
@@ -141,12 +186,15 @@ impl PlaybackHub {
         let changed_epoch = {
             let mut current = self.shared.current();
             if current.key == key {
+                start_pending_sync(&self.shared, &mut current, np.as_ref());
                 None
             } else {
                 current.key = key.clone();
                 current.epoch += 1;
                 current.lyrics = if key.is_some() { LyricsState::loading() } else { LyricsState::idle() };
                 current.artwork = self.pending_artwork(key.is_some());
+                current.original = None;
+                current.sync = TrackSync::None; // stops the previous track's session, or drops its pending one
                 Some(current.epoch)
             }
         };
@@ -183,11 +231,14 @@ impl PlaybackHub {
 
 /// Resolve the lyrics of the track at `epoch`; on a source failure, try again with backoff
 /// while that track is still the current one. Holds only a `Weak`, so a dropped hub stops it.
+/// Found lyrics are shown at once, and their audio sync is started (or left pending) under the same lock.
 async fn resolve_with_retry(shared: Weak<Shared>, epoch: u64, request: crate::types::LyricsTrackRequest) {
     let mut attempt = 0;
     loop {
         let Some(strong) = shared.upgrade() else { return };
         let resolution = strong.resolver.resolve(&request).await;
+        // The duration the sync needs is read now: players often report it after the title.
+        let live = strong.source.current();
         let retry = resolution.document.is_none() && resolution.provider_failed;
         {
             let mut current = strong.current();
@@ -199,7 +250,14 @@ async fn resolve_with_retry(shared: Weak<Shared>, epoch: u64, request: crate::ty
                 (None, true) => LyricsStatus::Retrying,
                 (None, false) => LyricsStatus::NotFound,
             };
-            current.lyrics = LyricsState { status, origin: Some(resolution.origin), document: resolution.document };
+            if let Some(document) = &resolution.document {
+                current.original = Some(document.clone());
+                if strong.sync.is_some() {
+                    current.sync = TrackSync::Pending(document.lines.clone());
+                }
+                start_pending_sync(&strong, &mut current, live.as_ref());
+            }
+            current.lyrics = LyricsState { status, origin: Some(resolution.origin), document: resolution.document, sync: None };
         }
         drop(strong);
         if !retry {
@@ -242,5 +300,77 @@ async fn resolve_artwork(shared: Weak<Shared>, provider: Arc<dyn ArtworkProvider
             Some(strong) if strong.current().epoch == epoch => {}
             _ => return,
         }
+    }
+}
+
+/// Starts the pending sync of the current track's found lyrics once its duration is known (the
+/// equivalent upload is the one within ±2 s of it), under the lock that holds the current epoch.
+/// `np` is the source's live track: it counts only while it is still the current track. Called
+/// when the lyrics land and on every tick after that, until the session starts or the track goes.
+fn start_pending_sync(shared: &Arc<Shared>, current: &mut Current, np: Option<&NowPlaying>) {
+    let TrackSync::Pending(lines) = &current.sync else { return };
+    let (Some(provider), Some(np)) = (shared.sync.as_ref(), np) else { return };
+    // A player that reports 0 has not read the duration yet.
+    let Some(duration_ms) = np.duration_ms.filter(|&d| d > 0) else { return };
+    if current.key.as_deref() != Some(np.track_key().as_str()) {
+        return;
+    }
+    let request = SyncRequestCore {
+        source: np.source.clone(),
+        title: np.title.clone(),
+        artist: np.artist.clone(),
+        duration_ms,
+        lines: lines.clone(),
+    };
+    let updates = provider.start(request, playhead(Arc::downgrade(shared)));
+    let task = SyncTask(tokio::spawn(follow_sync(Arc::downgrade(shared), current.epoch, updates)).abort_handle());
+    current.sync = TrackSync::Running { _task: task };
+}
+
+/// The position of the track playing now, at the wall clock the app ticks with, read through a
+/// `Weak` (a session never keeps the hub alive) and without the hub's lock. `None` when nothing
+/// plays or the hub is gone.
+fn playhead(shared: Weak<Shared>) -> Arc<dyn Fn() -> Option<u64> + Send + Sync> {
+    Arc::new(move || shared.upgrade()?.source.current().map(|np| np.position_now(now_ms())))
+}
+
+/// Applies the session's updates while its track is current. The hub aborts this task on a track
+/// change, which drops `updates` and so stops the session.
+async fn follow_sync(shared: Weak<Shared>, epoch: u64, mut updates: mpsc::Receiver<SyncEvent>) {
+    while let Some(event) = updates.recv().await {
+        let Some(strong) = shared.upgrade() else { return };
+        if !land_sync(&strong, epoch, event) {
+            return;
+        }
+    }
+}
+
+/// Applies one update of the session of the track at `epoch`; `false` (nothing changed) when that
+/// track is no longer the current one. `Times` rewrites the shown lyrics from the found ones.
+fn land_sync(shared: &Shared, epoch: u64, event: SyncEvent) -> bool {
+    let mut current = shared.current();
+    if current.epoch != epoch {
+        return false;
+    }
+    match event {
+        SyncEvent::Status(status) => current.lyrics.sync = Some(status),
+        SyncEvent::Times(times) => {
+            if let Some(shown) = current.original.as_ref().and_then(|original| with_times(original, &times)) {
+                current.lyrics.document = Some(shown);
+            }
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+impl PlaybackHub {
+    /// Delivers `event` as the session of the track at `epoch` would.
+    pub(super) fn deliver_sync(&self, epoch: u64, event: SyncEvent) -> bool {
+        land_sync(&self.shared, epoch, event)
+    }
+
+    pub(super) fn epoch(&self) -> u64 {
+        self.shared.current().epoch
     }
 }

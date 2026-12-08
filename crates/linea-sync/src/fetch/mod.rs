@@ -1,0 +1,46 @@
+//! The audio of the track being played, taken from YouTube by a pinned, verified yt-dlp: `find` picks
+//! the upload that carries the same audio (`equivalent`), `download` fetches its audio stream
+//! (format 251, Opus in WebM, else 140, AAC in M4A). Every yt-dlp process is tied to Linea
+//! (`linea-proc`) and dies with a dropped call.
+
+mod equivalent;
+#[cfg(test)]
+mod tests;
+mod ytdlp;
+
+use std::path::{Path, PathBuf};
+
+pub use equivalent::{pick_equivalent, source_kind, Candidate, SourceKind};
+pub use ytdlp::{ensure_ytdlp, OnDemandYtDlp, YtDlp};
+
+use crate::asr::AsrError;
+
+#[derive(Debug, thiserror::Error)]
+pub enum FetchError {
+    #[error("i/o: {0}")]
+    Io(#[from] std::io::Error),
+    /// Downloading or verifying the yt-dlp binary.
+    #[error("yt-dlp binary: {0}")]
+    Provision(#[from] AsrError),
+    #[error("no yt-dlp build for {0}")]
+    Unsupported(String),
+    #[error("yt-dlp took longer than {0} s")]
+    Timeout(u64),
+    /// yt-dlp reported an error (its stderr).
+    #[error("yt-dlp failed: {0}")]
+    Failed(String),
+    #[error("not a YouTube video id: {0:?}")]
+    BadVideoId(String),
+}
+
+/// Finds and downloads the audio equivalent to a playing track.
+#[async_trait::async_trait]
+pub trait AudioFetcher: Send + Sync {
+    /// The id of the upload carrying the same audio as `title` by `artist` (±2 s of `duration_ms`),
+    /// by the rule for `kind`; `None` when no result qualifies.
+    async fn find(&self, kind: SourceKind, title: &str, artist: &str, duration_ms: u64) -> Result<Option<String>, FetchError>;
+
+    /// Download the audio of `video_id` to `dir/<id>.webm` (format 251) or `dir/<id>.m4a` (140).
+    /// Deleting the file after decoding is the caller's job: there is no audio cache.
+    async fn download(&self, video_id: &str, dir: &Path) -> Result<PathBuf, FetchError>;
+}

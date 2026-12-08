@@ -1,5 +1,4 @@
 // Origem: lyric-overlay-plus f31057fe:src-tauri/src/lyrics/cache.rs (chave e schema v4; o sentinela de calibração virou a trava por `timing_quality`)
-use directories::ProjectDirs;
 use sha2::{Digest, Sha256};
 use std::{fs, io, path::PathBuf};
 
@@ -85,14 +84,9 @@ impl LyricsCache {
         Self { dir }
     }
 
-    /// `$LINEA_CACHE_DIR/lyrics`, else the OS cache dir for `app.linea.Linea`, else a temp dir.
+    /// `lyrics/` in [`crate::cache_root`].
     pub fn default_dir() -> PathBuf {
-        if let Ok(dir) = std::env::var("LINEA_CACHE_DIR") {
-            return PathBuf::from(dir).join("lyrics");
-        }
-        ProjectDirs::from("app", "linea", "Linea")
-            .map(|dirs| dirs.cache_dir().join("lyrics"))
-            .unwrap_or_else(|| std::env::temp_dir().join("linea").join("lyrics"))
+        crate::cache_root().join("lyrics")
     }
 
     pub fn path_for_key(&self, key: &str) -> PathBuf {

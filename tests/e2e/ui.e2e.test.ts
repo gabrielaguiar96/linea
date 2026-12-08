@@ -2,6 +2,7 @@
 // sizes pick the surfaces, the buttons drive the player, the active line follows the clock.
 // Runs with LINEA_E2E=1 through scripts/headless/run-linux.sh, like base.e2e.test.ts.
 import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
 import { run } from "../../tools/linea-ctl";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
@@ -11,7 +12,12 @@ const state = async () => (await ctl("state")).output as State;
 const dom = async () => ((await ctl("dom")).output as { html?: string })?.html ?? "";
 const windowSize = async () => (await ctl("window")).output as { width: number; height: number };
 
-async function until(condition: () => Promise<boolean>, timeoutMs: number): Promise<boolean> {
+/** Every wait below is for a state or an event; this limit only stops a hang, it is not a budget. */
+const HANG = 60_000;
+/** A test's own limit: a few waits in a row, each stopped by `HANG`. */
+const TEST_LIMIT = 4 * HANG;
+
+async function until(condition: () => Promise<boolean>, timeoutMs = HANG): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (await condition()) return true;
@@ -20,12 +26,36 @@ async function until(condition: () => Promise<boolean>, timeoutMs: number): Prom
   return false;
 }
 
-const surfaceIs = (surface: string) => until(async () => (await dom()).includes(`data-surface="${surface}"`), 3_000);
+const surfaceIs = (surface: string) => until(async () => (await dom()).includes(`data-surface="${surface}"`));
 const activeLine = async () => /data-line="([^"]+)"[^>]*data-active="true"/.exec(await dom())?.[1] ?? null;
 
 async function play(title: string, positionMs: number, status = "found") {
   await ctl("fake", "--title", title, "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", String(positionMs));
-  expect((await ctl("wait", "--state", status, "--timeout", "8000")).code).toBe(0);
+  expect((await ctl("wait", "--state", status, "--timeout", String(HANG))).code).toBe(0);
+}
+
+const playing = async () => (await state()).nowPlaying?.playing;
+
+/** The app's page process (WebKitGTK's web process): a descendant of `LINEA_APP_PID` (run-linux.sh). */
+function pageProcess(): number | null {
+  const app = Number(process.env.LINEA_APP_PID ?? 0);
+  const parent = new Map<number, number>();
+  const name = new Map<number, string>();
+  for (const entry of readdirSync("/proc").filter((e) => /^\d+$/.test(e))) {
+    try {
+      const stat = readFileSync(`/proc/${entry}/stat`, "utf8"); // "pid (comm) state ppid ..."
+      const close = stat.lastIndexOf(")");
+      name.set(Number(entry), stat.slice(stat.indexOf("(") + 1, close));
+      parent.set(Number(entry), Number(stat.slice(close + 2).split(" ")[1]));
+    } catch {
+      // The process ended while being read.
+    }
+  }
+  const underApp = (pid: number) => {
+    for (let p = parent.get(pid); p !== undefined && p > 1; p = parent.get(p)) if (p === app) return true;
+    return false;
+  };
+  return [...name].find(([pid, comm]) => comm.startsWith("WebKitWebProces") && underApp(pid))?.[0] ?? null;
 }
 
 describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floating window, in the background", () => {
@@ -35,7 +65,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
       expect((await ctl("window", "--size", size)).code).toBe(0);
       expect(await surfaceIs(surface)).toBe(true);
     }
-  }, 30_000);
+  }, TEST_LIMIT);
 
   test("no lyrics turns the window into the fixed mini-player, and back", async () => {
     await play("zzqx linea sem letra", 0, "not-found");
@@ -43,31 +73,49 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     expect(await until(async () => {
       const { width, height } = await windowSize();
       return width === 320 && height === 590;
-    }, 3_000)).toBe(true);
+    })).toBe(true);
     await play("the cure", 60_000);
     expect(await until(async () => {
       const { width, height } = await windowSize();
       return width === 600 && height === 600;
-    }, 3_000)).toBe(true);
+    })).toBe(true);
     expect(await surfaceIs("column")).toBe(true);
-  }, 30_000);
+  }, TEST_LIMIT);
 
   test("transport_buttons_drive_the_player", async () => {
     await play("the cure", 60_000);
-    expect((await state()).nowPlaying?.playing).toBe(true);
+    expect(await playing()).toBe(true);
     expect((await ctl("click", "[data-action=playPause]")).code).toBe(0);
-    expect(await until(async () => (await state()).nowPlaying?.playing === false, 2_000)).toBe(true);
+    expect(await until(async () => (await playing()) === false)).toBe(true);
     expect((await ctl("click", "[data-action=playPause]")).code).toBe(0);
-    expect(await until(async () => (await state()).nowPlaying?.playing === true, 2_000)).toBe(true);
-  }, 20_000);
+    expect(await until(async () => (await playing()) === true)).toBe(true);
+  }, TEST_LIMIT);
+
+  test("a_click_the_page_answers_late_still_drives_the_player", async () => {
+    await play("the cure", 60_000);
+    expect(await playing()).toBe(true);
+    const page = pageProcess();
+    expect(page).not.toBeNull();
+    // The page stops for longer than the control endpoint once waited for it, as a page starved
+    // of CPU on a loaded machine does; it runs the click when it resumes.
+    process.kill(page!, "SIGSTOP");
+    const click = ctl("click", "[data-action=playPause]");
+    try {
+      await Bun.sleep(3_000);
+    } finally {
+      process.kill(page!, "SIGCONT");
+    }
+    expect((await click).code).toBe(0);
+    expect(await until(async () => (await playing()) === false)).toBe(true);
+  }, TEST_LIMIT);
 
   test("active_line_follows_the_clock", async () => {
     await play("the cure", 15_000);
     let first: string | null = null;
-    expect(await until(async () => (first = await activeLine()) !== null, 3_000)).toBe(true);
+    expect(await until(async () => (first = await activeLine()) !== null)).toBe(true);
     expect(await until(async () => {
       const now = await activeLine();
       return now !== null && now !== first;
-    }, 10_000)).toBe(true);
-  }, 20_000);
+    })).toBe(true);
+  }, TEST_LIMIT);
 });

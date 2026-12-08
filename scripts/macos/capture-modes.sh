@@ -8,10 +8,13 @@
 set -eu
 OUT="${1:-shots}"
 mkdir -p "$OUT"
-export LINEA_CACHE_DIR="$(mktemp -d)" LINEA_CONFIG_DIR="$(mktemp -d)"
+# LINEA_SYNC_OFFLINE=1: the audio sync of the fake tracks never reaches YouTube (see AGENTS.md).
+export LINEA_CACHE_DIR="$(mktemp -d)" LINEA_CONFIG_DIR="$(mktemp -d)" LINEA_SYNC_OFFLINE=1
+APP=
+# The app goes first, then its fresh cache and config.
+trap '[ -z "$APP" ] || { kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; } || true; rm -rf "$LINEA_CACHE_DIR" "$LINEA_CONFIG_DIR" || true' EXIT
 ./target/debug/linea > "$OUT/app.log" 2>&1 &
 APP=$!
-trap 'kill $APP 2>/dev/null || true' EXIT
 ctl() { bun tools/linea-ctl.ts "$@"; }
 tries=0
 until ctl state >/dev/null 2>&1; do

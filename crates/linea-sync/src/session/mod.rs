@@ -1,0 +1,360 @@
+//! One sync session per track (spec 4.4): finds the upload with the same audio, transcribes it in
+//! chunks from the playhead, and turns the heard words into line times. The lyrics never wait for
+//! it: it only sends updates, and it stops as soon as its receiver is dropped.
+//!
+//! One session does at most one search, one download and one model provisioning, and never
+//! retries: whether a new session ever starts is the caller's decision. What a session heard is
+//! kept per upload, chunk by chunk, so the next session for the same video only transcribes what
+//! is left.
+
+mod cache;
+mod coverage;
+mod lang;
+#[cfg(test)]
+mod tests;
+
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+
+use serde::Serialize;
+use tokio::sync::mpsc;
+
+pub use lang::language_of;
+
+use crate::align::{align_unsynced, line_times, word_anchors, LyricLine, Word};
+use crate::asr::{check_windows_runtime, ensure_model, AsrError, Transcriber};
+use crate::audio::{decode, is_silent, wav_bytes, AudioError, Pcm16k};
+use crate::fetch::{source_kind, AudioFetcher};
+use cache::Heard;
+use coverage::Coverage;
+
+/// The track to sync. `source` is the media source id (`mediaremote:com.google.Chrome`, ...), which
+/// decides the rule that picks the equivalent upload.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SyncRequest {
+    pub source: String,
+    pub title: String,
+    pub artist: String,
+    pub duration_ms: u64,
+    pub lines: Vec<LyricLine>,
+}
+
+/// In JSON: `{"status": "finding-audio" | "preparing" | "transcribing" | "corrected" | "unavailable", "percent"?, "reason"?}`.
+///
+/// Order: `FindingAudio`, then `Preparing` (only while the model downloads), then `Transcribing`,
+/// then `Corrected` with the first `Times`. `Corrected` is final: once it was sent the session
+/// sends no other status, only more `Times`; a step that fails after it is logged and the session
+/// ends with the times already sent. A session resumed from kept words can send `Corrected` right
+/// after `FindingAudio`. `Unavailable` ends a session that never sent `Times`; for `language`,
+/// `too-long` and `windows-runtime` it is the only status. So the last status of a session is
+/// `Corrected` when it sent `Times`, else `Unavailable`.
+///
+/// `Corrected` means the shown lyrics are synced from then on: a `Times` is only sent when the
+/// lyrics can be shown with it (see [`SyncUpdate::Times`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "kebab-case")]
+pub enum SyncStatus {
+    FindingAudio,
+    /// The speech model is downloading (first use).
+    Preparing { percent: u8 },
+    Transcribing,
+    /// The first line times were sent; later ones refine them. No other status follows.
+    Corrected,
+    /// The lyrics keep their own timing; the session has ended without sending `Times`. `reason`:
+    /// - `language`: the lyrics are not in one of the model's 14 languages;
+    /// - `too-long`: the track is longer than 20 minutes;
+    /// - `no-equivalent`: no upload carries the same audio;
+    /// - `no-match`: the whole track was heard and no section of the lyrics could be trusted, or,
+    ///   for lyrics without timing, fewer than half of their lines could be timed;
+    /// - `windows-runtime`: Windows lacks the runtime DLLs of the speech server;
+    /// - the step that failed: `search`, `download`, `decode`, `model`, `asr` (`asr` also when no
+    ///   line could be timed and some chunks were lost to the speech server).
+    Unavailable { reason: String },
+}
+
+/// What a session sends, in the order documented on `SyncStatus`: the first `Times` is followed by
+/// `Status(Corrected)`, and after that only more `Times` come.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SyncUpdate {
+    Status(SyncStatus),
+    /// The time of each line in the audio, same length and order as the request's lines: the whole
+    /// current answer. Each one is meant to be shown as synced lyrics: for lyrics without timing it
+    /// is sent only when at least half of the lines have a time; one that would time fewer is not
+    /// sent, and the last one sent stays. The receiver shows every `Times` as synced lyrics.
+    Times(Vec<Option<u64>>),
+}
+
+/// Room for every model progress step (they are sent without waiting).
+const CHANNEL: usize = 128;
+const SAMPLE_RATE: u64 = 16_000;
+/// Longer tracks are not synced: a 1 h track would hold ~0.9 GB of PCM at once.
+const MAX_DURATION_MS: u64 = 20 * 60 * 1000;
+
+type Decode = Arc<dyn Fn(&Path) -> Result<Pcm16k, AudioError> + Send + Sync>;
+type Progress = Box<dyn Fn(u8) + Send + Sync>;
+type Prepared = Pin<Box<dyn Future<Output = Result<(), AsrError>> + Send>>;
+type Prepare = Arc<dyn Fn(Progress) -> Prepared + Send + Sync>;
+
+/// What `run` does for real and the tests replace: decoding, model provisioning, a look at each
+/// chunk before it goes to the transcriber, and the check that the speech server can run here.
+pub(crate) struct Hooks {
+    pub decode: Decode,
+    pub prepare: Prepare,
+    pub on_chunk: Arc<dyn Fn(u64, u64) + Send + Sync>,
+    pub runtime: Arc<dyn Fn() -> Result<(), AsrError> + Send + Sync>,
+}
+
+/// Starts the session for `request` on the current tokio runtime. `playhead` is read before each
+/// chunk. What was heard is kept in `<cache>/sync/words/<video id>.json` after every chunk (the key
+/// is the upload, not the track: a clip and the studio version differ). The downloaded audio lives
+/// in `<cache>/sync/tmp/` only until it is decoded.
+pub fn run(
+    request: SyncRequest,
+    playhead: Arc<dyn Fn() -> Option<u64> + Send + Sync>,
+    fetcher: Arc<dyn AudioFetcher>,
+    asr: Arc<dyn Transcriber>,
+    cache: PathBuf,
+) -> mpsc::Receiver<SyncUpdate> {
+    let models = cache.clone();
+    let hooks = Hooks {
+        decode: Arc::new(|path: &Path| decode(path)),
+        prepare: Arc::new(move |progress: Progress| -> Prepared {
+            let cache = models.clone();
+            Box::pin(async move { ensure_model(&cache, progress).await.map(drop) })
+        }),
+        on_chunk: Arc::new(|_, _| {}),
+        runtime: Arc::new(check_windows_runtime),
+    };
+    run_with(request, playhead, fetcher, asr, cache, hooks)
+}
+
+pub(crate) fn run_with(
+    request: SyncRequest,
+    playhead: Arc<dyn Fn() -> Option<u64> + Send + Sync>,
+    fetcher: Arc<dyn AudioFetcher>,
+    asr: Arc<dyn Transcriber>,
+    cache: PathBuf,
+    hooks: Hooks,
+) -> mpsc::Receiver<SyncUpdate> {
+    let (tx, rx) = mpsc::channel(CHANNEL);
+    let unsynced = request.lines.iter().all(|l| l.timestamp_ms.is_none());
+    let session = Session { request, unsynced, playhead, fetcher, asr, cache, hooks, tx: tx.clone(), sent: None, lost: false };
+    tokio::spawn(async move {
+        // Dropping the session future stops whatever it awaits (yt-dlp, the transcriber) and
+        // removes its temporary directory.
+        tokio::select! {
+            () = tx.closed() => {}
+            () = session.drive() => {}
+        }
+    });
+    rx
+}
+
+struct Session {
+    request: SyncRequest,
+    unsynced: bool,
+    playhead: Arc<dyn Fn() -> Option<u64> + Send + Sync>,
+    fetcher: Arc<dyn AudioFetcher>,
+    asr: Arc<dyn Transcriber>,
+    cache: PathBuf,
+    hooks: Hooks,
+    tx: mpsc::Sender<SyncUpdate>,
+    /// The last times sent.
+    sent: Option<Vec<Option<u64>>>,
+    /// A chunk was lost to the speech server in this session.
+    lost: bool,
+}
+
+/// Whether lyrics without timing can be shown synced with these times: at least half of their
+/// lines have one. This is the one place of that rule; the app shows every `Times` as synced.
+fn shown_synced(times: &[Option<u64>]) -> bool {
+    let timed = times.iter().filter(|t| t.is_some()).count();
+    timed > 0 && timed * 2 >= times.len()
+}
+
+/// A failed step: logged, and reported by its short name.
+fn failed(step: &'static str, error: &dyn std::fmt::Display) -> String {
+    tracing::warn!(step, %error, "sync unavailable");
+    step.to_string()
+}
+
+fn asr_failed(step: &'static str, error: &AsrError) -> String {
+    match error {
+        AsrError::WindowsRuntimeMissing(_) => failed("windows-runtime", error),
+        _ => failed(step, error),
+    }
+}
+
+/// `f` on tokio's blocking pool: file I/O stays off the async threads.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> std::io::Result<T> + Send + 'static) -> std::io::Result<T> {
+    tokio::task::spawn_blocking(f).await.map_err(std::io::Error::other)?
+}
+
+impl Session {
+    /// After `Corrected` a failure is only logged: the lyrics keep the times already sent.
+    async fn drive(mut self) {
+        match self.sync().await {
+            Err(reason) if self.sent.is_some() => tracing::warn!(reason, "sync stopped after its correction"),
+            Err(reason) => self.status(SyncStatus::Unavailable { reason }).await,
+            Ok(()) => {}
+        }
+    }
+
+    async fn status(&self, status: SyncStatus) {
+        let _ = self.tx.send(SyncUpdate::Status(status)).await;
+    }
+
+    async fn sync(&mut self) -> Result<(), String> {
+        let sync = self.cache.join("sync");
+        let _ = blocking(move || {
+            cache::sweep_stale(&sync, std::time::SystemTime::now());
+            Ok(())
+        })
+        .await;
+        let language = language_of(&self.request.lines).ok_or("language")?;
+        if self.request.duration_ms > MAX_DURATION_MS {
+            return Err("too-long".into());
+        }
+        // Before any download: a Windows that cannot run the speech server needs none of them.
+        (self.hooks.runtime)().map_err(|e| asr_failed("asr", &e))?;
+        self.status(SyncStatus::FindingAudio).await;
+        let request = &self.request;
+        let kind = source_kind(&request.source);
+        let video_id = self
+            .fetcher
+            .find(kind, &request.title, &request.artist, request.duration_ms)
+            .await
+            .map_err(|e| failed("search", &e))?
+            .ok_or("no-equivalent")?;
+
+        let file = cache::words_file(&self.cache, &video_id);
+        let mut heard = match file.clone() {
+            Some(path) => blocking(move || Ok(cache::load(&path))).await.ok().flatten().unwrap_or_default(),
+            None => Heard::default(),
+        };
+        if !heard.words.is_empty() {
+            self.update(&heard.words).await;
+        }
+        if !heard.complete() {
+            self.prepare().await?;
+            let pcm = self.audio(&video_id).await?;
+            heard.duration_ms = pcm.0.len() as u64 * 1000 / SAMPLE_RATE;
+            if self.sent.is_none() {
+                self.status(SyncStatus::Transcribing).await;
+            }
+            self.transcribe(&pcm, language, &mut heard, file).await?;
+        }
+        match self.sent {
+            Some(_) => Ok(()),
+            None if self.lost => Err("asr".into()),
+            None => Err("no-match".into()),
+        }
+    }
+
+    /// The model, downloaded on first use; `Preparing` each time the percent changes, unless the
+    /// lyrics were already corrected.
+    async fn prepare(&self) -> Result<(), String> {
+        let tx = self.tx.clone();
+        let corrected = self.sent.is_some();
+        let last = Mutex::new(None::<u8>);
+        let progress: Progress = Box::new(move |percent| {
+            if corrected {
+                return;
+            }
+            let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+            if *last != Some(percent) && tx.try_send(SyncUpdate::Status(SyncStatus::Preparing { percent })).is_ok() {
+                *last = Some(percent);
+            }
+        });
+        (self.hooks.prepare)(progress).await.map_err(|e| asr_failed("model", &e))
+    }
+
+    /// The audio of `video_id`, downloaded into a directory of this session's own and decoded; the
+    /// file and the directory are gone when this returns, or when the session is dropped (a
+    /// directory that could not be removed is swept by a later session).
+    async fn audio(&self, video_id: &str) -> Result<Pcm16k, String> {
+        let parent = self.cache.join("sync").join("tmp");
+        let dir = blocking(move || {
+            std::fs::create_dir_all(&parent)?;
+            tempfile::Builder::new().prefix(cache::TMP_PREFIX).tempdir_in(&parent)
+        })
+        .await
+        .map_err(|e| failed("download", &e))?;
+        let file = self.fetcher.download(video_id, dir.path()).await.map_err(|e| failed("download", &e))?;
+        let decode = self.hooks.decode.clone();
+        let decoded = tokio::task::spawn_blocking(move || {
+            let pcm = decode(&file);
+            // No audio cache: the file goes as soon as it is decoded.
+            let _ = std::fs::remove_file(&file);
+            pcm
+        })
+        .await
+        .map_err(|e| failed("decode", &e))?;
+        drop(dir);
+        decoded.map_err(|e| failed("decode", &e))
+    }
+
+    /// Every chunk the coverage rule hands out, until the whole track was visited. A silent chunk
+    /// is covered without the model. After each chunk the times are updated and what was heard is
+    /// kept; a chunk lost to the speech server is visited (no retry here) but not kept as heard.
+    async fn transcribe(&mut self, pcm: &Pcm16k, language: &str, heard: &mut Heard, file: Option<PathBuf>) -> Result<(), String> {
+        let duration = heard.duration_ms;
+        let mut visited: Coverage = heard.covered.clone();
+        let mut last_end = None;
+        while let Some((start, end)) = visited.next_chunk(duration, (self.playhead)(), last_end) {
+            visited.add(start, end);
+            last_end = Some(end);
+            if !is_silent(pcm, start, end) {
+                (self.hooks.on_chunk)(start, end);
+                match self.asr.transcribe(wav_bytes(pcm, start, end), language).await {
+                    Ok(words) => {
+                        let words = words
+                            .into_iter()
+                            .map(|w| Word { text: w.text, start_ms: w.start_ms + start, end_ms: w.end_ms + start })
+                            .collect();
+                        heard.words = heard.covered.merge(&heard.words, start, end, words);
+                        self.update(&heard.words).await;
+                    }
+                    Err(AsrError::ChunkFailed(why)) => {
+                        tracing::warn!(start, end, %why, "chunk lost; a later session transcribes it again");
+                        self.lost = true;
+                        continue;
+                    }
+                    Err(error) => return Err(asr_failed("asr", &error)),
+                }
+            }
+            heard.covered.add(start, end);
+            if let Some(path) = file.clone() {
+                let snapshot = heard.clone();
+                if let Err(error) = blocking(move || cache::store(&path, &snapshot)).await {
+                    tracing::warn!(%error, "cannot keep the transcribed words");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Line times from all the words so far, sent when they changed; the first ones also send
+    /// `Corrected`. Synced lyrics move by the trusted sections (`line_times`); unsynced lyrics are
+    /// aligned word by word (`align_unsynced`) once at least half of their lines have a time.
+    async fn update(&mut self, words: &[Word]) {
+        let lines = &self.request.lines;
+        let times = if self.unsynced {
+            Some(align_unsynced(lines, words)).filter(|t| shown_synced(t))
+        } else {
+            line_times(lines, &word_anchors(lines, words))
+        };
+        let Some(times) = times else { return };
+        if self.sent.as_ref() == Some(&times) {
+            return;
+        }
+        let first = self.sent.is_none();
+        let _ = self.tx.send(SyncUpdate::Times(times.clone())).await;
+        self.sent = Some(times);
+        if first {
+            self.status(SyncStatus::Corrected).await;
+        }
+    }
+}

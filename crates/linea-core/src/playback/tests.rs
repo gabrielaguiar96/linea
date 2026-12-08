@@ -215,6 +215,7 @@ fn app_state_serializes_in_camel_case() {
     assert_eq!(wire["positionMs"], 1);
     assert_eq!(wire["activeLine"], 0);
     assert_eq!(wire["lyrics"]["status"], "idle");
+    assert!(wire["lyrics"]["sync"].is_null(), "no sync session");
     assert_eq!(wire["artwork"]["status"], "idle");
 }
 
@@ -475,4 +476,422 @@ async fn hub_without_artwork_provider_stays_idle() {
     hub.tick(0).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(hub.tick(0).await.artwork.status, ArtworkStatus::Idle);
+}
+
+// --- audio sync ---
+
+/// LRCLIB with the same lyrics for every title but "zzqx ...": lines at `times` (all without a
+/// time when `synced` is false), with a calibration offset of +1 s, found after 10 ms.
+struct LyricsAt {
+    times: Vec<u64>,
+    synced: bool,
+}
+
+#[async_trait]
+impl LyricsProvider for LyricsAt {
+    fn name(&self) -> &'static str {
+        "lrclib"
+    }
+    async fn fetch(&self, track: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
+        if track.title.starts_with("zzqx") {
+            return Ok(None);
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let mut doc = synced_doc(&self.times);
+        if !self.synced {
+            doc.synced = false;
+            doc.lines.iter_mut().for_each(|line| line.timestamp_ms = None);
+        }
+        doc.calibration_offset_ms = 1_000;
+        doc.source = "lrclib".into();
+        doc.track_title = track.title.clone();
+        doc.artist = track.artist.clone();
+        Ok(Some(ProviderHit { document: doc, exact: true }))
+    }
+}
+
+/// One session the fake provider started: what it was asked, and the sender the test plays it with.
+#[derive(Clone)]
+struct FakeSession {
+    request: SyncRequestCore,
+    playhead: Arc<dyn Fn() -> Option<u64> + Send + Sync>,
+    tx: tokio::sync::mpsc::Sender<SyncEvent>,
+}
+
+/// Records every session it starts and sends nothing itself.
+#[derive(Default)]
+struct FakeSync {
+    sessions: std::sync::Mutex<Vec<FakeSession>>,
+}
+
+impl SyncProvider for FakeSync {
+    fn start(&self, request: SyncRequestCore, playhead: Arc<dyn Fn() -> Option<u64> + Send + Sync>) -> tokio::sync::mpsc::Receiver<SyncEvent> {
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        self.sessions.lock().unwrap().push(FakeSession { request, playhead, tx });
+        rx
+    }
+}
+
+impl FakeSync {
+    fn sessions(&self) -> Vec<FakeSession> {
+        self.sessions.lock().unwrap().clone()
+    }
+}
+
+fn sync_hub(times: &[u64], synced: bool) -> (PlaybackHub, Arc<FakeSource>, Arc<FakeSync>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let lrclib = LyricsAt { times: times.to_vec(), synced };
+    let resolver = Resolver::new(Arc::new(lrclib), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
+    let fake = Arc::new(FakeSource::default());
+    let sync = Arc::new(FakeSync::default());
+    (PlaybackHub::with_sync(fake.clone(), Arc::new(resolver), None, sync.clone()), fake, sync, dir)
+}
+
+const LRC: [u64; 3] = [60_000, 66_000, 72_000];
+
+/// Ticks until the lyrics are found; fails after 3 s (virtual).
+async fn found(hub: &PlaybackHub) -> AppState {
+    let wait = async {
+        loop {
+            let state = hub.tick(0).await;
+            if state.lyrics.status == LyricsStatus::Found {
+                return state;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(3), wait).await.expect("lyrics found in under 3 s")
+}
+
+/// Sends `event` as the session would and lets the hub apply it.
+async fn deliver(session: &FakeSession, event: SyncEvent) {
+    session.tx.send(event).await.expect("the session is still followed");
+    tokio::time::sleep(Duration::from_millis(10)).await;
+}
+
+fn times_of(doc: &LyricDocument) -> Vec<Option<u64>> {
+    doc.lines.iter().map(|line| line.timestamp_ms).collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn sync_starts_when_lyrics_are_found() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    let mut np = now_playing("the cure", 63_000, 0, false);
+    np.source = "mediaremote:com.google.Chrome".into();
+    fake.set(Some(np));
+    assert_eq!(hub.tick(0).await.lyrics.status, LyricsStatus::Loading);
+    assert!(sync.sessions().is_empty(), "no session before the lyrics are found");
+    let state = found(&hub).await;
+    let sessions = sync.sessions();
+    assert_eq!(sessions.len(), 1);
+    let request = &sessions[0].request;
+    assert_eq!(request.source, "mediaremote:com.google.Chrome", "the source id, unchanged");
+    assert_eq!((request.title.as_str(), request.artist.as_str(), request.duration_ms), ("the cure", "Olivia Rodrigo", 214_000));
+    assert_eq!(request.lines, state.lyrics.document.unwrap().lines, "the found lyrics' lines");
+    assert_eq!(state.lyrics.sync, None, "no status before the session sends one");
+    hub.tick(0).await;
+    assert_eq!(sync.sessions().len(), 1, "one session per track");
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_sync_without_lyrics() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(now_playing("zzqx linea sem letra", 0, 0, true)));
+    hub.tick(0).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let state = hub.tick(0).await;
+    assert_eq!(state.lyrics.status, LyricsStatus::NotFound);
+    assert!(sync.sessions().is_empty());
+    assert_eq!(state.lyrics.sync, None);
+}
+
+fn without_duration(title: &str) -> NowPlaying {
+    let mut np = now_playing(title, 63_000, 0, false);
+    np.duration_ms = None;
+    np
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_duration_is_read_when_the_lyrics_land() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(without_duration("the cure")));
+    hub.tick(0).await;
+    // The player reports the duration after the title, before the lyrics land and with no tick between.
+    fake.set(Some(now_playing("the cure", 63_000, 0, false)));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(hub.state(0).lyrics.status, LyricsStatus::Found);
+    let sessions = sync.sessions();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].request.duration_ms, 214_000);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_duration_that_arrives_after_the_lyrics_starts_the_session() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(without_duration("the cure")));
+    let state = found(&hub).await;
+    assert!(sync.sessions().is_empty(), "the equivalent upload needs the duration: the session waits");
+    assert_eq!(state.lyrics.sync, None);
+    hub.tick(0).await;
+    assert!(sync.sessions().is_empty());
+    let mut np = without_duration("the cure");
+    np.duration_ms = Some(297_000);
+    fake.set(Some(np));
+    hub.tick(0).await;
+    let sessions = sync.sessions();
+    assert_eq!(sessions.len(), 1, "started by the first tick that has the duration");
+    assert_eq!((sessions[0].request.title.as_str(), sessions[0].request.duration_ms), ("the cure", 297_000));
+    assert_eq!(sessions[0].request.lines, hub.state(0).lyrics.document.unwrap().lines);
+    hub.tick(0).await;
+    assert_eq!(sync.sessions().len(), 1, "one session per track");
+    deliver(&sessions[0], SyncEvent::Status(SyncStatus::Transcribing)).await;
+    assert_eq!(hub.state(0).lyrics.sync, Some(SyncStatus::Transcribing), "and followed");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_duration_that_never_arrives_starts_no_session() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(without_duration("the cure")));
+    found(&hub).await;
+    for _ in 0..40 {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert_eq!(hub.tick(0).await.lyrics.sync, None);
+    }
+    assert!(sync.sessions().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pending_session_goes_with_its_track() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(without_duration("the cure")));
+    found(&hub).await;
+    fake.set(Some(without_duration("vampire")));
+    found(&hub).await;
+    let mut np = without_duration("vampire");
+    np.duration_ms = Some(219_000);
+    fake.set(Some(np));
+    hub.tick(0).await;
+    let titles: Vec<String> = sync.sessions().iter().map(|s| s.request.title.clone()).collect();
+    assert_eq!(titles, vec!["vampire".to_string()], "never a session for the track that is gone");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pending_sync_never_starts_for_the_next_track() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(without_duration("the cure")));
+    found(&hub).await;
+    // The next track has a duration, and its lyrics are not found yet: the first track's pending
+    // lines must not start a session for it.
+    fake.set(Some(now_playing("vampire", 0, 0, false)));
+    hub.tick(0).await;
+    hub.tick(0).await;
+    assert!(sync.sessions().is_empty(), "no session before this track's own lyrics");
+    found(&hub).await;
+    let sessions = sync.sessions();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].request.title, "vampire");
+}
+
+#[tokio::test(start_paused = true)]
+async fn times_rewrite_the_shown_lyrics() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(now_playing("the cure", 63_000, 0, false)));
+    let before = found(&hub).await;
+    assert_eq!(before.active_line, Some(0), "LRCLIB's timing: the 60 s line");
+    // The audio says every line comes 3 s earlier than LRCLIB put it.
+    let session = sync.sessions()[0].clone();
+    deliver(&session, SyncEvent::Times(vec![Some(57_000), Some(63_000), Some(69_000)])).await;
+    let state = hub.state(0);
+    assert_eq!(state.active_line, Some(1), "at 63 s, the line LRCLIB put at 66 s");
+    let doc = state.lyrics.document.unwrap();
+    assert_eq!(times_of(&doc), vec![Some(57_000), Some(63_000), Some(69_000)]);
+    assert_eq!(doc.calibration_offset_ms, 0, "the audio's times need no offset");
+    assert_eq!(doc.timing_quality, crate::types::LyricTimingQuality::Calibrated);
+    assert!(doc.synced);
+    assert_eq!(state.lyrics.status, LyricsStatus::Found);
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_times_is_applied_to_the_found_lyrics() {
+    let (hub, fake, sync, _dir) = sync_hub(&[0, 0, 0, 0], false);
+    fake.set(Some(now_playing("the cure", 1_500, 0, false)));
+    assert!(!found(&hub).await.lyrics.document.unwrap().synced);
+    let session = sync.sessions()[0].clone();
+    // The session sends times for lyrics without timing only once they can be shown synced.
+    deliver(&session, SyncEvent::Times(vec![Some(1_000), None, Some(3_000), None])).await;
+    deliver(&session, SyncEvent::Status(SyncStatus::Corrected)).await;
+    let state = hub.state(0);
+    let doc = state.lyrics.document.unwrap();
+    assert!(doc.synced, "corrected lyrics are shown synced");
+    assert_eq!(doc.timing_quality, crate::types::LyricTimingQuality::Calibrated);
+    assert_eq!(times_of(&doc), vec![Some(1_000), None, Some(3_000), None]);
+    assert_eq!(state.active_line, Some(0), "at 1.5 s, the line heard at 1 s");
+    // Each `Times` is the whole answer, applied to the found lyrics, not to the last rewrite.
+    deliver(&session, SyncEvent::Times(vec![None, Some(2_000), Some(3_000), None])).await;
+    let doc = hub.state(0).lyrics.document.unwrap();
+    assert!(doc.synced);
+    assert_eq!(times_of(&doc), vec![None, Some(2_000), Some(3_000), None]);
+}
+
+#[test]
+fn the_core_applies_times_without_a_threshold_of_its_own() {
+    // How many lines must have a time before lyrics without timing are corrected is the session's
+    // rule (linea-sync): every `Times` it sends shows the lyrics synced.
+    let mut unsynced = synced_doc(&[0, 0, 0, 0]);
+    unsynced.synced = false;
+    unsynced.lines.iter_mut().for_each(|line| line.timestamp_ms = None);
+    let shown = super::sync::with_times(&unsynced, &[Some(1_000), None, None, None]).unwrap();
+    assert!(shown.synced);
+    assert_eq!(shown.timing_quality, crate::types::LyricTimingQuality::Calibrated);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_zero_duration_is_no_duration() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    let mut np = without_duration("the cure");
+    np.duration_ms = Some(0);
+    fake.set(Some(np.clone()));
+    found(&hub).await;
+    hub.tick(0).await;
+    assert!(sync.sessions().is_empty(), "a player that reports 0 has not read the duration yet");
+    np.duration_ms = Some(297_000);
+    fake.set(Some(np));
+    hub.tick(0).await;
+    let sessions = sync.sessions();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].request.duration_ms, 297_000);
+}
+
+#[tokio::test(start_paused = true)]
+async fn sync_never_rewrites_another_tracks_lyrics() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(now_playing("the cure", 63_000, 0, false)));
+    found(&hub).await;
+    let first = sync.sessions()[0].clone();
+    let gone = hub.epoch();
+    fake.set(Some(now_playing("vampire", 63_000, 0, false)));
+    found(&hub).await;
+    // Two layers keep a late answer of the first track's session out:
+    // - its channel: the change already closed it, so a send there never arrives;
+    let late = first.tx.send(SyncEvent::Times(vec![Some(1_000), Some(2_000), Some(3_000)])).await;
+    assert!(late.is_err(), "the receiver went with the track");
+    // - the epoch: an update already taken from the channel when the track changed lands with the
+    //   old epoch, and is refused.
+    assert!(!hub.deliver_sync(gone, SyncEvent::Status(SyncStatus::Corrected)));
+    assert!(!hub.deliver_sync(gone, SyncEvent::Times(vec![Some(1_000), Some(2_000), Some(3_000)])));
+    let state = hub.tick(0).await;
+    let doc = state.lyrics.document.unwrap();
+    assert_eq!(doc.track_title, "vampire");
+    assert_eq!(times_of(&doc), LRC.map(Some).to_vec(), "the new track's lyrics are intact");
+    assert_eq!(doc.calibration_offset_ms, 1_000);
+    assert_eq!(state.lyrics.sync, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_sync_update_needs_its_tracks_epoch() {
+    let (hub, fake, _sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(now_playing("the cure", 63_000, 0, false)));
+    found(&hub).await;
+    let gone = hub.epoch();
+    fake.set(Some(now_playing("vampire", 63_000, 0, false)));
+    found(&hub).await;
+    assert!(!hub.deliver_sync(gone, SyncEvent::Times(vec![Some(1_000), Some(2_000), Some(3_000)])));
+    assert!(!hub.deliver_sync(gone, SyncEvent::Status(SyncStatus::Corrected)));
+    let state = hub.state(0);
+    assert_eq!(times_of(&state.lyrics.document.unwrap()), LRC.map(Some).to_vec());
+    assert_eq!(state.lyrics.sync, None);
+    assert!(hub.deliver_sync(hub.epoch(), SyncEvent::Status(SyncStatus::Transcribing)));
+    assert_eq!(hub.state(0).lyrics.sync, Some(SyncStatus::Transcribing));
+}
+
+#[tokio::test(start_paused = true)]
+async fn track_change_drops_the_sync_receiver() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(now_playing("the cure", 63_000, 0, false)));
+    found(&hub).await;
+    deliver(&sync.sessions()[0], SyncEvent::Status(SyncStatus::Transcribing)).await;
+    let session = sync.sessions()[0].clone();
+    fake.set(Some(now_playing("vampire", 0, 0, false)));
+    assert_eq!(hub.tick(0).await.lyrics.sync, None, "the new track has no sync yet");
+    // Nothing more is sent: the receiver goes with the track, not with the next update.
+    tokio::time::timeout(Duration::from_secs(1), session.tx.closed()).await.expect("the old track's session was stopped");
+}
+
+#[tokio::test(start_paused = true)]
+async fn dropping_the_hub_stops_the_session() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(now_playing("the cure", 63_000, 0, false)));
+    found(&hub).await;
+    let session = sync.sessions()[0].clone();
+    drop(hub);
+    tokio::time::timeout(Duration::from_secs(1), session.tx.closed()).await.expect("the session was stopped");
+}
+
+#[tokio::test(start_paused = true)]
+async fn sync_status_is_in_the_state_json() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(now_playing("the cure", 63_000, 0, false)));
+    found(&hub).await;
+    let wire = || serde_json::to_value(hub.state(0)).unwrap()["lyrics"]["sync"].clone();
+    assert_eq!(wire(), serde_json::Value::Null, "no status yet");
+    let session = sync.sessions()[0].clone();
+    let cases = [
+        (SyncStatus::FindingAudio, serde_json::json!({"status": "finding-audio"})),
+        (SyncStatus::Preparing { percent: 40 }, serde_json::json!({"status": "preparing", "percent": 40})),
+        (SyncStatus::Transcribing, serde_json::json!({"status": "transcribing"})),
+        (SyncStatus::Corrected, serde_json::json!({"status": "corrected"})),
+        (SyncStatus::Unavailable { reason: "no-equivalent".into() }, serde_json::json!({"status": "unavailable", "reason": "no-equivalent"})),
+    ];
+    for (status, json) in cases {
+        deliver(&session, SyncEvent::Status(status)).await;
+        assert_eq!(wire(), json);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn lyrics_never_wait_for_sync() {
+    // The provider never answers: the lyrics are found in under 3 s all the same.
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(now_playing("the cure", 63_000, 0, false)));
+    let state = found(&hub).await;
+    assert_eq!(state.active_line, Some(0));
+    assert_eq!(sync.sessions().len(), 1, "the session was started, and is not awaited");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_session_reads_the_position_of_the_playing_track() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(now_playing("the cure", 63_000, 0, false)));
+    found(&hub).await;
+    let playhead = sync.sessions()[0].playhead.clone();
+    assert_eq!(playhead(), Some(63_000));
+    fake.act(PlaybackAction::Seek(90_000), 0);
+    assert_eq!(playhead(), Some(90_000));
+    fake.set(None);
+    assert_eq!(playhead(), None, "nothing plays");
+    // A playing track moves with the wall clock the app ticks with (`now_ms`).
+    fake.set(Some(now_playing("the cure", 63_000, now_ms(), true)));
+    let read = playhead().expect("a track plays");
+    assert!((63_000..63_000 + 2_000).contains(&read), "{read}");
+    drop(hub);
+    assert_eq!(playhead(), None, "the hub is gone: the session does not keep it alive");
+}
+
+#[test]
+fn the_words_move_with_their_line() {
+    let word = |text: &str, start_ms: u64| crate::types::WordTimestamp { text: text.into(), start_ms, end_ms: start_ms + 400 };
+    // A karaoke LRC: the lines carry word times on LRCLIB's timeline.
+    let mut original = synced_doc(&LRC);
+    original.lines[0].words = vec![word("all", 60_000), word("the", 60_500)];
+    original.lines[1].words = vec![word("my", 66_000)];
+    original.lines[2].words = vec![word("head", 72_000)];
+    let shown = super::sync::with_times(&original, &[Some(57_000), None, Some(72_000)]).unwrap();
+    assert_eq!(shown.lines[0].words, vec![word("all", 57_000), word("the", 57_500)], "moved by the line's own change");
+    assert!(shown.lines[1].words.is_empty(), "a line without a time has no word times");
+    assert_eq!(shown.lines[2].words, original.lines[2].words, "a line that did not move keeps its words");
+    // An unsynced line that gets a time has no word times to move.
+    let mut unsynced = synced_doc(&[0]);
+    unsynced.lines[0].timestamp_ms = None;
+    unsynced.lines[0].words = vec![word("all", 0)];
+    assert!(super::sync::with_times(&unsynced, &[Some(5_000)]).unwrap().lines[0].words.is_empty());
 }

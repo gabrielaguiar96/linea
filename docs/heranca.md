@@ -25,6 +25,26 @@ O Linea foi reescrito a partir do repo privado `lyric-overlay-plus` por transpla
 | `crates/linea-media/src/mediaremote/`, `scripts/macos/build-mediaremote-adapter.sh` | novos: o `macos_mediaremote.rs` antigo só tinha o nome. Lê `mediaremote-adapter` (BSD-3, `THIRD_PARTY.md`) por `/usr/bin/perl`; depois de um seek, relê com `get`. O adapter roda atrás de um vigia em `sh` que o mata quando o app fecha ou cai | `mediaremote::tests` (12), `stream_tests` (5) |
 | `crates/linea-core/src/artwork/` | `346c2e17:src-tauri/src/artwork/album_resolver.rs` (funções puras, verbatim) e `data_url.rs`. Mudanças: o provedor tem URL base (testado contra servidor local), só baixa de `https://*.mzstatic.com`, teto de 2 MB; a capa segue a faixa no hub com o mesmo epoch e o mesmo backoff da letra | `itunes_tests` (9, portados), `artwork::tests` (6), `playback::tests` (capa, 5) |
 
+## Sincronia por áudio: origem de cada módulo
+
+O `crates/linea-sync` traduz para Rust o que o spike `spikes/sync-gate/` validou, sem mudar as regras. A origem vem dos cabeçalhos `// Origem:` (regra 6); o que não tem cabeçalho é novo. A paridade com o JS do spike é conferida por `examples/parity.rs`, sobre letras e palavras reais que não entram no git.
+
+| Módulo | Origem (`ref:caminho`) | Testes |
+|---|---|---|
+| `align/tokenize.rs`, `align/anchors.rs` | `10c20deb:spikes/sync-gate/word-align.mjs` (`tokenize`, `closeEnough`, `wordAnchors`, `alignUnsyncedWords`) | `align/tests.rs` |
+| `align/gate.rs` | `10c20deb:spikes/sync-gate/calibration.mjs` (`earlyOffsetGate`, `localOffsets`, constantes); `parity.mjs` (como `line_times` leva o offset do trecho confiável mais próximo) | `align/tests.rs` |
+| `align/chunks.rs` | `10c20deb:spikes/sync-gate/chunks.mjs` (`makeChunkPlan`); `word-align.mjs` (`mergeWordStreams`) | `align/tests.rs` |
+| `align/zh.rs` | `10c20deb:spikes/sync-gate/zh.mjs`, com a tabela `TSCharacters.txt` do OpenCC (Apache-2.0) caractere a caractere | `align/tests.rs` |
+| `fetch/equivalent.rs` | `10c20deb:spikes/sync-gate/equivalent.mjs` (`pickEquivalent`, `ALTERNATE_VERSION`); `equivalent-clips.mjs` (`browserPick`) | `fetch/tests.rs` |
+| `examples/common/mod.rs` | `10c20deb:scripts/asr-benchmark.mjs` (`parseLrcLines`) | — |
+| `fetch/mod.rs`, `fetch/ytdlp.rs` | novos: yt-dlp fixado e conferido, busca e download sob demanda | `fetch/tests.rs` |
+| `audio/` (`mod.rs`, `webm.rs`) | novos: AAC (symphonia) e Opus em WebM (leitor próprio + libopus) para 16 kHz mono | `audio/tests.rs` |
+| `asr/` (`crisp.rs`, `provision.rs`, `system.rs`, `mod.rs`) | novos: servidor CrispASR residente e supervisionado, download conferido do modelo e do binário, regra Vulkan/CPU | `asr/tests.rs` |
+| `session/` (`mod.rs`, `coverage.rs`, `cache.rs`, `lang.rs`) | novos: a sessão por faixa, os pedaços a partir do playhead, as palavras guardadas por upload, a língua da letra | `session/tests.rs` |
+| `on_demand.rs` | novo: recurso iniciado no primeiro uso | `on_demand::tests` |
+| `crates/linea-proc/` | `src/unix.rs` vem de `linea ff4859c:crates/linea-media/src/mediaremote/stream.rs` (o vigia em `sh` do plano 2); `windows.rs` (Job Object) é novo | `linea-proc` `tests.rs` |
+| `src-tauri/src/control/local_audio.rs`, `tests/e2e/sync.e2e.test.ts`, `tests/media/lrclib-fake.ts`, `scripts/fixtures/make-sync-fixture.sh`, `scripts/headless/provision-sync-runtime.sh`, `examples/anchors.rs` | novos: o áudio local do build `control` (`fake --audio`), o LRCLIB e o NetEase falsos e o e2e da sincronia | `local_audio::tests`, `sync.e2e.test.ts` (1) |
+
 ## Fontes de mídia: números medidos
 
 Chrome tocando um tom local nas máquinas do GitHub (`tests/media/system-source.test.ts`, 2026-12-07). Erro = posição da fonte menos o `currentTime` do Chrome.
@@ -43,9 +63,51 @@ Chrome tocando um tom local nas máquinas do GitHub (`tests/media/system-source.
   - o leitor prefere a data ao `timestamp`;
   - sem a data, o leitor continua no `timestamp`. Os apps nativos não foram medidos.
 - **Medido no Mac do CI, com o Chrome tocando:** contra o relógio do Chrome, o erro ficou em 27–71 ms com a data e em 129–386 ms de atraso com o `timestamp`. Vale tocando, depois de 4 seeks e depois de 2 pausas.
-- **Teste:** o do Mac passa a ter os mesmos limites do Linux e do Windows.
+- **Teste (PR #6):** o do Mac passou a ter os mesmos limites do Linux e do Windows, medidos desde a partida. O plano 4 trocou isso pelo contrato do item abaixo.
+- **Limite do próprio Chrome, na partida (plano 4, 2026-12-08):** quando a música começa, o Chrome publica "posição 0 na data do play" antes de o relógio dele andar, e mantém essa âncora enquanto toca: 20 s depois, o `get` do MediaRemote ainda diz posição 0 na mesma data. O Linea reproduz a âncora como foi publicada (erro de 523 ms contra 524 ms recalculados da data; 93 contra 95 ms em outra execução). No Mac virtual do CI público (M1, sem placa de som), esse atraso da partida foi de 0 a 524 ms; depois de qualquer seek ou pausa, de 23 a 45 ms. Por isso o teste do Mac exige duas coisas: a leitura igual à âncora publicada (até 5 ms) e o limite de 200 ms depois de um seek. O atraso da partida é medido e impresso, mas não reprova o teste. Num Mac com saída de áudio real ele não foi medido.
 
 Ficaram fora de propósito: QQ (não está na seção 4.3 do spec), TTML/Apple Music (não há player da Apple), `url_policy` (só servia TTML e capas), letra do YTM e CC do YouTube (plano da extensão).
+
+## Sincronia: números medidos
+
+Sessão real (`crates/linea-sync/examples/sync_probe.rs`, 2026-12-07), num desktop Linux com AMD Radeon RX 6750 XT e 12 núcleos, sob carga de outros processos (~29).
+
+- **Pipeline:** YouTube real, yt-dlp com `-f 251/140` e CrispASR com o nano Q8.
+- **Fonte:** `mediaremote:com.google.Chrome` (regra de navegador), com o título que o navegador mostra.
+- **Playhead:** parte do 1º verso − 3 s e anda em tempo real.
+- **Cache de palavras:** nenhum; cada rodada começa sem ele.
+- **Formato:** o yt-dlp escolheu o 251 (Opus em WebM) nas 3 faixas.
+
+**Colunas:**
+- **Tempo:** até a 1ª correção, contado desde o início da sessão. Inclui a busca (~2 s), o download (~3 s) e a decodificação.
+- **Quente:** o servidor já estava de pé (subiu em 0,3–0,5 s antes).
+- **1º uso:** o servidor sobe no 1º pedaço, como no app, com a carga do modelo (0,3–1,2 s).
+- **Offset:** mediana de `tempo − tempo do LRC` nas linhas, na 1ª correção.
+
+| faixa (vídeo) | Vulkan quente | Vulkan 1º uso | CPU quente | CPU 1º uso |
+|---|---|---|---|---|
+| olivia-the-cure (`OA2YUsJyQI0`) | 6,6 s · −30 ms | 8,2 s · −165 ms | 7,0 s · −162 ms | 7,9 s · −159 ms |
+| love-wins-all (`JleoAppaxi0`) | 6,8 s · 32798 ms | 7,2 s · 32801 ms | 7,3 s · 32831 ms | 7,6 s · 32825 ms |
+| light-years (`T4SimnaiktU`) | 5,7 s · −186 ms | 6,4 s · −190 ms | 5,7 s · −132 ms | 6,5 s · −16 ms |
+
+- **Metas de tempo:** cumpridas em todas as rodadas (quente: ≤ 10 s no Vulkan, ≤ 60 s na CPU). O 1º uso também ficou abaixo de 10 s.
+- **Offset contra a legenda de referência:** a meta deixou de ser a igualdade com o offset de uma rodada do spike, que varia de uma rodada para outra. Agora ela mede o erro mediano da letra corrigida contra a legenda curada nos 30 s depois do 1º verso (`spikes/sync-gate/offset-truth.mjs` do repo antigo). Esse erro precisa ficar em até 300 ms e não pode passar o da letra do LRCLIB sem correção em mais de 50 ms. Cumprida nas 12 rodadas:
+
+| faixa | LRCLIB sem correção | Vulkan quente | Vulkan 1º uso | CPU quente | CPU 1º uso |
+|---|---|---|---|---|---|
+| olivia-the-cure | 247 ms | 217 ms | 82 ms | 85 ms | 88 ms |
+| love-wins-all | 32.792 ms | 20 ms | 20 ms | 50 ms | 44 ms |
+| light-years | 265 ms | 126 ms | 122 ms | 133 ms | 249 ms |
+- **Por que o offset da mesma faixa varia:** o 1º pedaço começa no playhead do fim da decodificação, e esse ponto muda de rodada para rodada (5,0–6,4 s depois do início). Pedaços diferentes dão âncoras diferentes.
+- **Sessão inteira:** 10–15 s no Vulkan, 19–26 s na CPU.
+- **Formato 251 real:** decodifica com o leitor WebM próprio + libopus. Ex.: `OA2YUsJyQI0.webm`, 5.193.212 bytes → 4.745.176 amostras = 296,57 s (faixa de 297 s), em ~0,6 s.
+- **Rodada anterior, com o formato 140 (AAC):** antes desta correção, olivia deu +10 ms (Vulkan) e −127 ms (CPU) na 1ª correção. A regra de formato vem desta medição:
+  - o 140 chega 36 ms depois do 251;
+  - nas 15 faixas do spike, o erro por trecho do 1º verso soma 4926 ms com o 251 e 5124 ms com o 140;
+  - na 1ª correção de olivia, o erro contra a legenda é de 50 ms com o 251 e de 230 ms com o 140.
+- **Língua:** `language_of` acerta 15/15 nos LRCs do spike (`examples/lang_check.rs`).
+- **e2e da sincronia** (`tests/e2e/sync.e2e.test.ts`): o fixture de espeak-ng dá 8 âncoras em 8 linhas. O download do runtime sai do prazo do teste: `provision-sync-runtime.sh` o faz antes, cronometrado à parte (no mesmo desktop Linux, 2026-12-08, cache frio: 112,9 s para o modelo e o CrispASR Vulkan; quente: 1,0 s). Contado desde `found`, a 1ª correção chegou em 2,6 s nesse desktop (Vulkan, frio ou quente; 2,6 s também na CPU quente) e em 21,3 s no 1º `sync-linux` do CI (CPU; CrispASR baixado e escolhido dentro desse tempo, modelo do cache).
+- **Mac (Metal):** sem sessão real medida num Mac. O job `asr-macos` do CI prova a transcrição com Metal, não a sessão: a meta de ≤ 10 s no Mac não foi medida (a rede do GitHub não alcança o YouTube).
 
 ## Inventário das branches nunca mergeadas (spec 7.1)
 
