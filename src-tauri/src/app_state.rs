@@ -1,10 +1,12 @@
 //! Wires the core (now-playing source, resolver, playback hub, audio sync) into the Tauri app.
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use linea_core::artwork::ItunesArtwork;
 use linea_core::lyrics::{LrclibProvider, LyricsCache, NetEaseProvider, Resolver};
+#[cfg(feature = "control")]
+use crate::control::local_audio::{audio_source, AudioSlot, AudioSource, LocalAudio};
 #[cfg(feature = "control")]
 use linea_core::playback::FakeSource;
 use linea_core::playback::{AppState, PlaybackHub, SourceRouter, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
@@ -27,6 +29,10 @@ pub struct AppContext {
     /// Driven only by the control CLI.
     #[cfg(feature = "control")]
     pub fake: Arc<FakeSource>,
+    /// The audio the sync uses with `LINEA_SYNC_OFFLINE=1`; set by the control CLI.
+    #[cfg(feature = "control")]
+    #[allow(dead_code)] // `fake --audio` (plan 4, Task 7) sets it.
+    pub sync_audio: AudioSlot,
 }
 
 impl AppContext {
@@ -42,18 +48,30 @@ impl AppContext {
         let router = Arc::new(SourceRouter::new(Some(fake.clone()), linea_media::system_source()));
         #[cfg(not(feature = "control"))]
         let router = Arc::new(SourceRouter::new(None, linea_media::system_source()));
-        let sync = Arc::new(AudioSync::on_demand(linea_core::cache_root()));
+        let cache = linea_core::cache_root();
+        #[cfg(feature = "control")]
+        let sync_audio = AudioSlot::default();
+        #[cfg(feature = "control")]
+        let fetcher: Arc<dyn AudioFetcher> = match audio_source(std::env::var("LINEA_SYNC_OFFLINE").ok().as_deref()) {
+            AudioSource::Local => Arc::new(LocalAudio::new(sync_audio.clone())),
+            AudioSource::YouTube => Arc::new(OnDemandYtDlp::new(cache.clone())),
+        };
+        #[cfg(not(feature = "control"))]
+        let fetcher: Arc<dyn AudioFetcher> = Arc::new(OnDemandYtDlp::new(cache.clone()));
+        let sync = Arc::new(AudioSync::new(fetcher, cache));
         Self {
             hub: PlaybackHub::with_sync(router.clone(), Arc::new(resolver), Some(Arc::new(ItunesArtwork::default())), sync),
             router,
             #[cfg(feature = "control")]
             fake,
+            #[cfg(feature = "control")]
+            sync_audio,
         }
     }
 }
 
 /// The hub's audio sync: one `linea_sync::session` per track, with one speech server and one
-/// yt-dlp for the app's whole life.
+/// audio fetcher for the app's whole life.
 struct AudioSync {
     fetcher: Arc<dyn AudioFetcher>,
     asr: Arc<dyn Transcriber>,
@@ -61,10 +79,10 @@ struct AudioSync {
 }
 
 impl AudioSync {
-    /// Starts nothing: the first session that needs yt-dlp or the speech server starts it (the
-    /// model is a first-use download, and the server holds GB of RAM).
-    fn on_demand(cache: PathBuf) -> Self {
-        Self { fetcher: Arc::new(OnDemandYtDlp::new(cache.clone())), asr: Arc::new(OnDemandServer::new(cache.clone())), cache }
+    /// Starts nothing: the first session that needs the speech server starts it (the model is a
+    /// first-use download, and the server holds GB of RAM), and the same holds for yt-dlp.
+    fn new(fetcher: Arc<dyn AudioFetcher>, cache: PathBuf) -> Self {
+        Self { fetcher, asr: Arc::new(OnDemandServer::new(cache.clone())), cache }
     }
 }
 
@@ -105,9 +123,8 @@ fn sync_event(update: SyncUpdate) -> SyncEvent {
     }
 }
 
-pub fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
-}
+/// The wall clock the hub's positions are read with (`linea_core::playback::now_ms`).
+pub use linea_core::playback::now_ms;
 
 #[tauri::command]
 pub fn get_state(context: tauri::State<'_, AppContext>) -> AppState {
@@ -174,16 +191,9 @@ mod tests {
         LyricLine { id: format!("l{i}"), text: text.into(), timestamp_ms: Some(10_000 * i as u64), is_instrumental: false, words: vec![] }
     }
 
-    #[tokio::test]
-    async fn the_hub_dropping_the_receiver_stops_the_session() {
-        let cache = tempfile::tempdir().unwrap();
-        let (dropped_tx, dropped) = oneshot::channel();
-        let sync = AudioSync {
-            fetcher: Arc::new(EndlessSearch { dropped: std::sync::Mutex::new(Some(dropped_tx)) }),
-            asr: Arc::new(NoSpeech),
-            cache: cache.path().to_path_buf(),
-        };
-        let request = SyncRequestCore {
+    /// English lyrics (a language of the model), for "the cure".
+    fn request() -> SyncRequestCore {
+        SyncRequestCore {
             source: "mpris:chromium".into(),
             title: "the cure".into(),
             artist: "Olivia Rodrigo".into(),
@@ -193,12 +203,56 @@ mod tests {
                 line(1, "and every time I call your name you never answer me"),
                 line(2, "so tell me what to do when the morning comes again"),
             ],
+        }
+    }
+
+    #[tokio::test]
+    async fn the_hub_dropping_the_receiver_stops_the_session() {
+        let cache = tempfile::tempdir().unwrap();
+        let (dropped_tx, dropped) = oneshot::channel();
+        let sync = AudioSync {
+            fetcher: Arc::new(EndlessSearch { dropped: std::sync::Mutex::new(Some(dropped_tx)) }),
+            asr: Arc::new(NoSpeech),
+            cache: cache.path().to_path_buf(),
         };
-        let mut rx = sync.start(request, Arc::new(|| Some(0)));
+        let mut rx = sync.start(request(), Arc::new(|| Some(0)));
         let first = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.expect("a status in 5 s");
         assert_eq!(first, Some(SyncEvent::Status(SyncStatus::FindingAudio)));
         drop(rx);
         tokio::time::timeout(Duration::from_secs(5), dropped).await.expect("the session stopped in 5 s").unwrap();
+    }
+
+    /// With `LINEA_SYNC_OFFLINE=1` and no audio given, a session ends in `no-equivalent` without
+    /// running yt-dlp: a fake one in `<cache>/bin` would leave a mark.
+    #[cfg(all(unix, feature = "control"))]
+    #[tokio::test]
+    async fn the_offline_sync_never_runs_ytdlp() {
+        use crate::control::local_audio::{AudioSlot, LocalAudio};
+        use std::os::unix::fs::PermissionsExt;
+        let cache = tempfile::tempdir().unwrap();
+        let bin = cache.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let mark = cache.path().join("ran");
+        std::fs::write(bin.join("yt-dlp"), format!("#!/bin/sh\ntouch '{}'\n", mark.display())).unwrap();
+        std::fs::set_permissions(bin.join("yt-dlp"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let sync = AudioSync { fetcher: Arc::new(LocalAudio::new(AudioSlot::default())), asr: Arc::new(NoSpeech), cache: cache.path().to_path_buf() };
+        let mut rx = sync.start(request(), Arc::new(|| Some(0)));
+        let mut events = Vec::new();
+        let ended = tokio::time::timeout(Duration::from_secs(10), async {
+            while let Some(event) = rx.recv().await {
+                events.push(event);
+            }
+        })
+        .await;
+        assert!(ended.is_ok(), "the session ended in 10 s: {events:?}");
+        assert_eq!(
+            events,
+            vec![
+                SyncEvent::Status(SyncStatus::FindingAudio),
+                SyncEvent::Status(SyncStatus::Unavailable { reason: "no-equivalent".into() })
+            ]
+        );
+        assert!(!mark.exists(), "yt-dlp never ran");
     }
 
     #[test]

@@ -11,6 +11,7 @@
 #
 # Env: LINEA_SHOT=<file.png> captures the virtual screen before exiting;
 #      DISPLAY_NUM (default 95), LINEA_CONTROL_PORT (default 47900).
+# The app runs with LINEA_SYNC_OFFLINE=1: the audio sync never reaches YouTube (see AGENTS.md).
 set -eu
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 APP="$ROOT/target/debug/linea"
@@ -18,7 +19,7 @@ APP="$ROOT/target/debug/linea"
 DISPLAY_NUM="${DISPLAY_NUM:-95}"
 export LINEA_CONTROL_PORT="${LINEA_CONTROL_PORT:-47900}"
 LINEA_CACHE_DIR="$(mktemp -d)"
-export LINEA_CACHE_DIR
+export LINEA_CACHE_DIR LINEA_SYNC_OFFLINE=1
 
 Xvfb ":$DISPLAY_NUM" -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 &
 XVFB=$!

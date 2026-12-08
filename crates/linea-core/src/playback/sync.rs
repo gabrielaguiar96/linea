@@ -57,7 +57,9 @@ pub trait SyncProvider: Send + Sync {
 /// The found lyrics `original` with the line times of one `Times`, always recomputed from the
 /// original: each line takes its time (a line without one has no time), the times are the audio's
 /// (`calibration_offset_ms = 0`, `Calibrated`), and lyrics without timing become synced once at
-/// least half of their lines have a time. `None` when `times` does not have one entry per line.
+/// least half of their lines have a time. A line's word times move with it by the same amount;
+/// a line that had no time or gets none has no word times to move, so it loses them. `None` when
+/// `times` does not have one entry per line.
 pub(crate) fn with_times(original: &LyricDocument, times: &[Option<u64>]) -> Option<LyricDocument> {
     if times.len() != original.lines.len() {
         tracing::warn!(lines = original.lines.len(), times = times.len(), "sync times do not match the lyrics; ignored");
@@ -65,6 +67,16 @@ pub(crate) fn with_times(original: &LyricDocument, times: &[Option<u64>]) -> Opt
     }
     let mut shown = original.clone();
     for (line, time) in shown.lines.iter_mut().zip(times) {
+        match (line.timestamp_ms, *time) {
+            (Some(was), Some(now)) => {
+                let delta = now as i64 - was as i64;
+                for word in &mut line.words {
+                    word.start_ms = shifted(word.start_ms, delta);
+                    word.end_ms = shifted(word.end_ms, delta);
+                }
+            }
+            _ => line.words.clear(),
+        }
         line.timestamp_ms = *time;
     }
     let timed = times.iter().filter(|time| time.is_some()).count();
@@ -72,4 +84,8 @@ pub(crate) fn with_times(original: &LyricDocument, times: &[Option<u64>]) -> Opt
     shown.calibration_offset_ms = 0;
     shown.timing_quality = LyricTimingQuality::Calibrated;
     Some(shown)
+}
+
+fn shifted(ms: u64, delta: i64) -> u64 {
+    (ms as i64 + delta).max(0) as u64
 }

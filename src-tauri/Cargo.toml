@@ -21,10 +21,11 @@ serde_json = "1"
 linea-core = { path = "../crates/linea-core" }
 linea-media = { path = "../crates/linea-media" }
 linea-sync = { path = "../crates/linea-sync" }
+async-trait = "0.1"
 tracing = "0.1"
 directories = "6"
 sys-locale = "0.3"
-tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["fs", "macros", "rt", "sync", "time"] }
 tiny_http = { version = "0.12", optional = true }
 
 [features]
@@ -33,4 +34,3 @@ control = ["dep:tiny_http"]
 
 [dev-dependencies]
 tempfile = "3"
-async-trait = "0.1"
