@@ -21,6 +21,9 @@ const TARGET_RATE: u32 = 16_000;
 const OPUS_RATE: u32 = 48_000;
 /// The longest Opus packet: 120 ms at 48 kHz.
 const OPUS_MAX_FRAME: usize = 5_760;
+/// More Opus packets than this that do not decode make the file broken (10 packets are 200 ms of
+/// a YouTube stream, which uses 20 ms packets).
+const MAX_CONCEALED: usize = 10;
 const SILENCE_DBFS: f32 = -50.0;
 const RESAMPLE_CHUNK: usize = 1024;
 
@@ -79,26 +82,56 @@ fn opus_pre_skip(head: &[u8]) -> Result<usize, AudioError> {
 }
 
 /// Opus in WebM (YouTube format 251) to 16 kHz mono. libopus decodes every packet straight to
-/// mono; the encoder pre-skip from `OpusHead` is dropped, as ffmpeg does. A packet that does not
-/// decode is concealed (libopus packet-loss concealment), so the timeline never shifts.
+/// mono; the encoder pre-skip from `OpusHead` is dropped, as ffmpeg does.
 fn decode_webm(bytes: Vec<u8>) -> Result<Pcm16k, AudioError> {
     let track = webm::opus_track(&bytes).map_err(decode_err)?;
     let pre_skip = opus_pre_skip(track.head)?;
+    let mono = opus_mono(pre_skip, &track.packets)?;
+    resample(mono, OPUS_RATE).map(Pcm16k)
+}
+
+/// The packets of an Opus stream decoded to 48 kHz mono, without the first `pre_skip` samples.
+///
+/// A packet that does not decode is concealed (libopus packet-loss concealment) for its own length:
+/// the length its TOC byte states, else the last decoded packet's, else 20 ms. So the audio after
+/// it stays in place. More than `MAX_CONCEALED` such packets, or none that decodes, is
+/// `AudioError::Decode`: the file is broken, not a few packets.
+fn opus_mono(pre_skip: usize, packets: &[&[u8]]) -> Result<Vec<f32>, AudioError> {
     let mut decoder = opus::Decoder::new(OPUS_RATE, opus::Channels::Mono).map_err(decode_err)?;
     let mut frame = vec![0f32; OPUS_MAX_FRAME];
     let mut mono: Vec<f32> = Vec::new();
-    for packet in track.packets {
-        let decoded = match decoder.decode_float(packet, &mut frame, false) {
-            Ok(n) => n,
-            Err(_) => decoder.decode_float(&[], &mut frame, false).map_err(decode_err)?,
+    let (mut concealed, mut last) = (0usize, None::<usize>);
+    for &packet in packets {
+        // An empty input would ask libopus to conceal a whole `frame` (120 ms): it is a lost packet.
+        let result = match packet {
+            [] => Err("empty packet".to_string()),
+            _ => decoder.decode_float(packet, &mut frame, false).map_err(|e| e.to_string()),
+        };
+        let decoded = match result {
+            Ok(n) => {
+                last = Some(n);
+                n
+            }
+            Err(error) => {
+                concealed += 1;
+                if concealed > MAX_CONCEALED {
+                    return Err(decode_err(format!("more than {MAX_CONCEALED} Opus packets do not decode: {error}")));
+                }
+                let own = opus::packet::get_nb_samples(packet, OPUS_RATE).ok().filter(|&n| n > 0);
+                let n = own.or(last).unwrap_or(OPUS_RATE as usize / 50).min(OPUS_MAX_FRAME);
+                decoder.decode_float(&[], &mut frame[..n], false).map_err(decode_err)?
+            }
         };
         mono.extend_from_slice(&frame[..decoded.min(frame.len())]);
+    }
+    if last.is_none() {
+        return Err(decode_err("no Opus packet decodes"));
     }
     mono.drain(..pre_skip.min(mono.len()));
     if mono.is_empty() {
         return Err(decode_err("no audio samples"));
     }
-    resample(mono, OPUS_RATE).map(Pcm16k)
+    Ok(mono)
 }
 
 /// Decodes an AAC-LC M4A file of any sample rate and channel count to 16 kHz mono.
