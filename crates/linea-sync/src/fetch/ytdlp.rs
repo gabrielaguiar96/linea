@@ -243,7 +243,7 @@ impl YtDlp {
 
     /// Tests that drop a call on purpose: the call must not end first at its own time limit,
     /// which a loaded machine can reach before a fake has even started.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn with_limits(mut self, limit: Duration) -> Self {
         self.limits = (limit, limit);
         self
