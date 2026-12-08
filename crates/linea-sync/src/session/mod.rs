@@ -42,6 +42,13 @@ pub struct SyncRequest {
 }
 
 /// In JSON: `{"status": "finding-audio" | "preparing" | "transcribing" | "corrected" | "unavailable", "percent"?, "reason"?}`.
+///
+/// Order: `FindingAudio`, then `Preparing` (only while the model downloads), then `Transcribing`,
+/// then `Corrected` with the first `Times`. `Corrected` is final: once it was sent the session
+/// sends no other status, only more `Times`; a step that fails after it is logged and the session
+/// ends with the times already sent. A session resumed from kept words can send `Corrected` right
+/// after `FindingAudio`. `Unavailable` ends a session that never sent `Times`. So the last status
+/// of a session is `Corrected` when it sent `Times`, else `Unavailable`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub enum SyncStatus {
@@ -49,20 +56,21 @@ pub enum SyncStatus {
     /// The speech model is downloading (first use).
     Preparing { percent: u8 },
     Transcribing,
-    /// The first line times were sent; later ones refine them.
+    /// The first line times were sent; later ones refine them. No other status follows.
     Corrected,
-    /// The lyrics keep their own timing; the session has ended. `reason`:
+    /// The lyrics keep their own timing; the session has ended without sending `Times`. `reason`:
     /// - `language`: the lyrics are not in one of the model's 14 languages;
     /// - `too-long`: the track is longer than 20 minutes;
     /// - `no-equivalent`: no upload carries the same audio;
-    /// - `no-match`: the whole track was heard and no section of the lyrics could be trusted
-    ///   (sent instead of `Corrected` at the end, never after it);
+    /// - `no-match`: the whole track was heard and no section of the lyrics could be trusted;
     /// - `windows-runtime`: Windows lacks the runtime DLLs of the speech server;
     /// - the step that failed: `search`, `download`, `decode`, `model`, `asr` (`asr` also when no
     ///   line could be timed and some chunks were lost to the speech server).
     Unavailable { reason: String },
 }
 
+/// What a session sends, in the order documented on `SyncStatus`: the first `Times` is followed by
+/// `Status(Corrected)`, and after that only more `Times` come.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SyncUpdate {
     Status(SyncStatus),
@@ -168,9 +176,12 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> std::io::Result<T> + Se
 }
 
 impl Session {
+    /// After `Corrected` a failure is only logged: the lyrics keep the times already sent.
     async fn drive(mut self) {
-        if let Err(reason) = self.sync().await {
-            self.status(SyncStatus::Unavailable { reason }).await;
+        match self.sync().await {
+            Err(reason) if self.sent.is_some() => tracing::warn!(reason, "sync stopped after its correction"),
+            Err(reason) => self.status(SyncStatus::Unavailable { reason }).await,
+            Ok(()) => {}
         }
     }
 
@@ -179,9 +190,9 @@ impl Session {
     }
 
     async fn sync(&mut self) -> Result<(), String> {
-        let tmp = self.cache.join("sync").join("tmp");
+        let sync = self.cache.join("sync");
         let _ = blocking(move || {
-            cache::sweep_stale(&tmp, std::time::SystemTime::now());
+            cache::sweep_stale(&sync, std::time::SystemTime::now());
             Ok(())
         })
         .await;
@@ -211,7 +222,9 @@ impl Session {
             self.prepare().await?;
             let pcm = self.audio(&video_id).await?;
             heard.duration_ms = pcm.0.len() as u64 * 1000 / SAMPLE_RATE;
-            self.status(SyncStatus::Transcribing).await;
+            if self.sent.is_none() {
+                self.status(SyncStatus::Transcribing).await;
+            }
             self.transcribe(&pcm, language, &mut heard, file).await?;
         }
         match self.sent {
@@ -221,11 +234,16 @@ impl Session {
         }
     }
 
-    /// The model, downloaded on first use; `Preparing` each time the percent changes.
+    /// The model, downloaded on first use; `Preparing` each time the percent changes, unless the
+    /// lyrics were already corrected.
     async fn prepare(&self) -> Result<(), String> {
         let tx = self.tx.clone();
+        let corrected = self.sent.is_some();
         let last = Mutex::new(None::<u8>);
         let progress: Progress = Box::new(move |percent| {
+            if corrected {
+                return;
+            }
             let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
             if *last != Some(percent) && tx.try_send(SyncUpdate::Status(SyncStatus::Preparing { percent })).is_ok() {
                 *last = Some(percent);
