@@ -47,7 +47,7 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
 
 ## Speech runtime
 
-One model and one runtime, everywhere (decisão do dono 2026-12-07):
+One model and one runtime, everywhere (decided 2026-12-07):
 - **Model:** Cohere Transcribe 2 Nano, GGUF Q8 (`cohere-transcribe-2-nano-q8_0.gguf`, 504 MB, Apache-2.0),
   revision and sha256 pinned in `crates/linea-sync/src/asr/provision.rs`. Downloaded on first use to
   `$LINEA_CACHE_DIR/models`, never shipped in the installer.

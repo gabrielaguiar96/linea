@@ -100,13 +100,13 @@ Sessão real (`crates/linea-sync/examples/sync_probe.rs`, 2026-12-07), num deskt
 - **Por que o offset da mesma faixa varia:** o 1º pedaço começa no playhead do fim da decodificação, e esse ponto muda de rodada para rodada (5,0–6,4 s depois do início). Pedaços diferentes dão âncoras diferentes.
 - **Sessão inteira:** 10–15 s no Vulkan, 19–26 s na CPU.
 - **Formato 251 real:** decodifica com o leitor WebM próprio + libopus. Ex.: `OA2YUsJyQI0.webm`, 5.193.212 bytes → 4.745.176 amostras = 296,57 s (faixa de 297 s), em ~0,6 s.
-- **Rodada anterior, com o formato 140 (AAC):** antes desta correção, olivia deu +10 ms (Vulkan) e −127 ms (CPU) na 1ª correção. A regra de formato vem da medição do controlador:
+- **Rodada anterior, com o formato 140 (AAC):** antes desta correção, olivia deu +10 ms (Vulkan) e −127 ms (CPU) na 1ª correção. A regra de formato vem desta medição:
   - o 140 chega 36 ms depois do 251;
   - nas 15 faixas do spike, o erro por trecho do 1º verso soma 4926 ms com o 251 e 5124 ms com o 140;
   - na 1ª correção de olivia, o erro contra a legenda é de 50 ms com o 251 e de 230 ms com o 140.
 - **Língua:** `language_of` acerta 15/15 nos LRCs do spike (`examples/lang_check.rs`).
 - **e2e da sincronia** (`tests/e2e/sync.e2e.test.ts`): o fixture de espeak-ng dá 8 âncoras em 8 linhas. O download do runtime sai do prazo do teste: `provision-sync-runtime.sh` o faz antes, cronometrado à parte (no mesmo desktop Linux, 2026-12-08, cache frio: 112,9 s para o modelo e o CrispASR Vulkan; quente: 1,0 s). Contado desde `found`, a 1ª correção chegou em 2,6 s nesse desktop (Vulkan, frio ou quente; 2,6 s também na CPU quente) e em 21,3 s no 1º `sync-linux` do CI (CPU; CrispASR baixado e escolhido dentro desse tempo, modelo do cache).
-- **Mac (Metal):** sem rodada no Mac (o Mac do dono não roda carga pesada). O job `asr-macos` do CI prova a transcrição com Metal, não a sessão: a meta de ≤ 10 s no Mac não foi medida (a rede do GitHub não alcança o YouTube).
+- **Mac (Metal):** sem sessão real medida num Mac. O job `asr-macos` do CI prova a transcrição com Metal, não a sessão: a meta de ≤ 10 s no Mac não foi medida (a rede do GitHub não alcança o YouTube).
 
 ## Inventário das branches nunca mergeadas (spec 7.1)
 

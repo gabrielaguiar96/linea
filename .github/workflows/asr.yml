@@ -1,5 +1,5 @@
 name: asr
-# The real speech server (CrispASR + Cohere Transcribe 2 Nano) where the developer PC cannot run it: Windows (the CPU
+# The real speech server (CrispASR + Cohere Transcribe 2 Nano) on the systems the Linux jobs do not cover: Windows (the CPU
 # release build) and the Mac (built from source, Metal). Each job speaks a fixed sentence with the system voice and
 # checks that the `transcribe` example hears at least 5 words of it. It also runs the linea-sync and linea-proc unit
 # tests there (the Windows Job Object is exercised only here).
