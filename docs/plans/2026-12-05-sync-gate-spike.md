@@ -1,6 +1,6 @@
 # Spike de sincronia (Fase 0) — plano de implementação
 
-> Registro histórico deste plano (texto como executado). O código antigo que ele cita fica no repo privado arquivado `lyric-overlay-plus`.
+> Registro histórico deste plano (texto como executado). O código antigo que ele cita fica no repo privado arquivado `lyric-overlay-plus`; os relatórios em Markdown do spike estão em `docs/spikes/sync-gate/`.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
