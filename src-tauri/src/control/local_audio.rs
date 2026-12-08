@@ -35,9 +35,9 @@ pub fn sync_fetcher(offline: Option<&str>, cache: PathBuf, slot: AudioSlot) -> A
     }
 }
 
-/// Serves the file in the slot: `find` names it while it is set and finds nothing otherwise (the
-/// session then ends in `no-equivalent`); `download` copies it, because the session deletes what it
-/// downloads. It never runs yt-dlp.
+/// Serves the file in the slot: `find` names its audio while it is set and finds nothing otherwise
+/// (the session then ends in `no-equivalent`); `download` writes a copy, because the session deletes
+/// what it downloads, and only of the audio `find` named. It never runs yt-dlp.
 pub struct LocalAudio {
     file: AudioSlot,
 }
@@ -52,17 +52,21 @@ impl LocalAudio {
 impl AudioFetcher for LocalAudio {
     async fn find(&self, _kind: SourceKind, _title: &str, _artist: &str, _duration_ms: u64) -> Result<Option<String>, FetchError> {
         let Some(file) = self.given() else { return Ok(None) };
-        let audio = tokio::fs::read(&file).await?;
-        Ok(Some(local_id(&file, &audio)))
+        Ok(Some(local_id(&tokio::fs::read(&file).await?)))
     }
 
     async fn download(&self, video_id: &str, dir: &Path) -> Result<PathBuf, FetchError> {
         let file = self.given().ok_or_else(|| FetchError::Failed("no local audio was given".into()))?;
+        // The bytes checked are the bytes written: the slot may have changed since `find`.
+        let audio = tokio::fs::read(&file).await?;
+        if local_id(&audio) != video_id {
+            return Err(FetchError::Failed(format!("the local audio is no longer {video_id}")));
+        }
         let copy = match file.extension() {
             Some(ext) => dir.join(format!("{video_id}.{}", ext.to_string_lossy())),
             None => dir.join(video_id),
         };
-        tokio::fs::copy(&file, &copy).await?;
+        tokio::fs::write(&copy, &audio).await?;
         Ok(copy)
     }
 }
@@ -73,14 +77,12 @@ impl LocalAudio {
     }
 }
 
-/// The words heard are kept under this id, so it names the audio, not the file:
-/// `local-<first 9 characters of the stem>-<first 16 hex digits of the audio's sha256>`, at most
-/// 32 characters, with what is not a letter, a digit, `-` or `_` in the stem turned into `_`.
-fn local_id(file: &Path, audio: &[u8]) -> String {
-    let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let readable: String = stem.chars().take(9).map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
-    let digest: String = Sha256::digest(audio).iter().take(8).map(|b| format!("{b:02x}")).collect();
-    format!("local-{readable}-{digest}")
+/// The words heard are kept under this id, so it names the audio, not the file: `local-` and the
+/// first 26 hex digits of the audio's sha256 (32 characters). The same audio always gets the same
+/// id, whatever the file is called.
+fn local_id(audio: &[u8]) -> String {
+    let digest: String = Sha256::digest(audio).iter().take(13).map(|b| format!("{b:02x}")).collect();
+    format!("local-{digest}")
 }
 
 #[cfg(test)]
@@ -105,7 +107,7 @@ mod tests {
         assert_eq!(local.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await.unwrap(), None, "nothing given: no equivalent");
         *slot.lock().unwrap() = Some(fixture.clone());
         let id = local.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await.unwrap().expect("the given file");
-        assert!(id.starts_with("local-sync_fix") && id.len() <= 32, "{id}");
+        assert!(id.starts_with("local-") && id.len() <= 32, "{id}");
         let session_dir = tempfile::tempdir().unwrap();
         let file = local.download(&id, session_dir.path()).await.unwrap();
         assert_eq!(file, session_dir.path().join(format!("{id}.m4a")));
@@ -113,13 +115,13 @@ mod tests {
         assert!(fixture.exists(), "the given file stays");
     }
 
-    /// The id keys the words heard: two files never share one, however alike their names are, and
-    /// the same audio always gets the same one.
+    /// The id keys the words heard: the same audio always gets the same id, whatever the file is
+    /// called, and different audio never shares one, however alike the names are.
     #[tokio::test]
     async fn the_id_is_the_audio_not_the_name() {
         let dir = tempfile::tempdir().unwrap();
         let name = "an e2e fixture with a long name that runs past the id";
-        let (a, b, copy) = (dir.path().join(format!("{name} one.m4a")), dir.path().join(format!("{name} two.m4a")), dir.path().join("copy.m4a"));
+        let (a, b, copy) = (dir.path().join(format!("{name} one.m4a")), dir.path().join(format!("{name} two.m4a")), dir.path().join("other name.webm"));
         std::fs::write(&a, b"first audio").unwrap();
         std::fs::write(&b, b"second audio").unwrap();
         std::fs::write(&copy, b"first audio").unwrap();
@@ -128,9 +130,31 @@ mod tests {
             async move { local.find(SourceKind::App, "t", "a", 1).await.unwrap().unwrap() }
         };
         let (id_a, id_b, id_copy) = (id(&a).await, id(&b).await, id(&copy).await);
-        assert_ne!(id_a, id_b);
-        assert_eq!(id_a.len(), 32, "{id_a}");
-        assert!(id_copy.ends_with(&id_a[id_a.len() - 16..]), "same audio, same words: {id_a} {id_copy}");
+        assert_ne!(id_a, id_b, "different audio");
+        assert_eq!(id_a, id_copy, "the same audio under another name");
+        assert!(id_a.len() <= 32, "{id_a}");
+    }
+
+    /// The control server can change the file between the session's `find` and `download`: the
+    /// download is then refused, so the words of one audio are never kept under another's id.
+    #[tokio::test]
+    async fn the_download_is_the_audio_that_was_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, second) = (dir.path().join("first.m4a"), dir.path().join("second.m4a"));
+        std::fs::write(&first, b"first audio").unwrap();
+        std::fs::write(&second, b"second audio").unwrap();
+        let slot = AudioSlot::default();
+        let local = LocalAudio::new(slot.clone());
+        *slot.lock().unwrap() = Some(first.clone());
+        let id = local.find(SourceKind::App, "t", "a", 1).await.unwrap().unwrap();
+        *slot.lock().unwrap() = Some(second);
+        let session_dir = tempfile::tempdir().unwrap();
+        assert!(matches!(local.download(&id, session_dir.path()).await, Err(FetchError::Failed(_))));
+        assert_eq!(std::fs::read_dir(session_dir.path()).unwrap().count(), 0, "nothing was copied");
+        // Back to the audio that was found: served.
+        *slot.lock().unwrap() = Some(first);
+        let file = local.download(&id, session_dir.path()).await.unwrap();
+        assert_eq!(std::fs::read(file).unwrap(), b"first audio");
     }
 
     #[tokio::test]

@@ -160,19 +160,32 @@ mod fake {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         // Another test thread may fork while the script is still open for writing, and the kernel
         // refuses to run it ("Text file busy") until that child has exec'd: wait for the first run.
-        let mut ran = false;
-        for _ in 0..500 {
+        // The wall-time limit only stops a hang; a loaded machine can delay that exec for long.
+        let started = Instant::now();
+        loop {
             match std::process::Command::new(&path).arg("--fake-probe").status() {
-                Err(error) if error.raw_os_error() == Some(26) => std::thread::sleep(Duration::from_millis(5)),
+                Err(error) if error.raw_os_error() == Some(26) && started.elapsed() < HANG => std::thread::sleep(Duration::from_millis(5)),
                 result => {
-                    result.unwrap();
-                    ran = true;
+                    result.unwrap_or_else(|error| panic!("the fake yt-dlp script did not run: {error}: {}", path.display()));
                     break;
                 }
             }
         }
-        assert!(ran, "the fake yt-dlp script was still \"Text file busy\" after 2.5 s: {}", path.display());
         YtDlp::with_binary(path)
+    }
+
+    /// Only stops a hang, never a budget for work a loaded machine can slow down. The tests that
+    /// wait on a call give it this limit too (`with_limits`), so it never ends on its own first.
+    const HANG: Duration = Duration::from_secs(120);
+
+    /// Waits until `done` holds, checking every 10 ms; fails with `what` after [`HANG`].
+    async fn until(what: &str, mut done: impl FnMut() -> bool) {
+        let wait = async {
+            while !done() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(HANG, wait).await.unwrap_or_else(|_| panic!("{what}"));
     }
 
     fn calls(dir: &Path) -> Vec<String> {
@@ -273,27 +286,22 @@ echo '{"id":"nodur","title":"the cure","channel":"Olivia","duration":null}'
     async fn dropping_the_session_kills_ytdlp() {
         let dir = tempfile::tempdir().unwrap();
         let pid_file = dir.path().join("pid");
-        let ytdlp = std::sync::Arc::new(fake_ytdlp(dir.path(), &format!("echo $$ > '{}'; exec sleep 60", pid_file.display())));
+        // It would outlive the test's guard on its own: only the dropped call can end it in time.
+        let ytdlp = std::sync::Arc::new(fake_ytdlp(dir.path(), &format!("echo $$ > '{}'; exec sleep 600", pid_file.display())).with_limits(HANG));
         let task = tokio::spawn({
             let ytdlp = ytdlp.clone();
             async move { ytdlp.find(SourceKind::App, "t", "a", 1000).await }
         });
-        let started = Instant::now();
-        let pid = loop {
-            if let Some(pid) = std::fs::read_to_string(&pid_file).ok().filter(|p| p.ends_with('\n')) {
-                break pid.trim().to_string();
-            }
-            assert!(started.elapsed() < Duration::from_secs(10), "the fake never started");
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        };
+        let written = || std::fs::read_to_string(&pid_file).ok().filter(|p| p.ends_with('\n'));
+        until("the fake never started", || written().is_some() || task.is_finished()).await;
+        if task.is_finished() {
+            panic!("the call ended before the fake started: {:?}", task.await);
+        }
+        let pid = written().unwrap().trim().to_string();
         assert!(pid_alive(&pid));
         task.abort();
         let _ = task.await;
-        let dropped = Instant::now();
-        while pid_alive(&pid) && dropped.elapsed() < Duration::from_secs(1) {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        assert!(!pid_alive(&pid), "yt-dlp survived the dropped call");
+        until("yt-dlp survived the dropped call", || !pid_alive(&pid)).await;
     }
 
     #[tokio::test]
@@ -354,25 +362,22 @@ echo "ERROR: [youtube] abc: extractor is outdated" >&2"#,
         let out = tempfile::tempdir().unwrap();
         let ytdlp = std::sync::Arc::new(fake_ytdlp(
             dir.path(),
-            &format!("{OUT}; f=\"$(echo \"$out\" | sed 's/%(ext)s/webm/')\"; echo x > \"$f.part\"; echo x > \"$f.ytdl\"; exec sleep 60"),
-        ));
+            &format!("{OUT}; f=\"$(echo \"$out\" | sed 's/%(ext)s/webm/')\"; echo x > \"$f.part\"; echo x > \"$f.ytdl\"; exec sleep 600"),
+        )
+        .with_limits(HANG));
         let task = tokio::spawn({
             let (ytdlp, out) = (ytdlp.clone(), out.path().to_path_buf());
             async move { ytdlp.download("abc", &out).await }
         });
-        let started = Instant::now();
-        while std::fs::read_dir(out.path()).unwrap().count() < 2 {
-            assert!(started.elapsed() < Duration::from_secs(10), "the fake never wrote its partial files");
-            tokio::time::sleep(Duration::from_millis(10)).await;
+        let entries = || std::fs::read_dir(out.path()).unwrap().count();
+        until("the fake never wrote its partial files", || entries() >= 2 || task.is_finished()).await;
+        if task.is_finished() {
+            panic!("the call ended before the fake wrote its partial files: {:?}", task.await);
         }
         task.abort();
         let _ = task.await;
-        let dropped = Instant::now();
-        while std::fs::read_dir(out.path()).unwrap().count() > 0 && dropped.elapsed() < Duration::from_secs(5) {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        let left: Vec<_> = std::fs::read_dir(out.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
-        assert!(left.is_empty(), "{left:?}");
+        // Only the dropped call removes them: the fake never would.
+        until("the partial files were left behind", || entries() == 0).await;
     }
 
     #[tokio::test]

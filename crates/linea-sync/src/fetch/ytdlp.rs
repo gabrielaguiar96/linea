@@ -224,6 +224,8 @@ fn read_to_end(pipe: Option<impl Read + Send + 'static>) -> Result<tokio::sync::
 /// yt-dlp from the official release.
 pub struct YtDlp {
     bin: PathBuf,
+    /// How long a search and a download may run: `SEARCH_TIMEOUT` and `DOWNLOAD_TIMEOUT`.
+    limits: (Duration, Duration),
     /// `-U` runs one at a time, so that a second failing call finds the stamp already written.
     update: tokio::sync::Mutex<()>,
 }
@@ -236,7 +238,15 @@ impl YtDlp {
 
     /// A yt-dlp that is already in place.
     pub fn with_binary(bin: PathBuf) -> Self {
-        Self { bin, update: tokio::sync::Mutex::new(()) }
+        Self { bin, limits: (SEARCH_TIMEOUT, DOWNLOAD_TIMEOUT), update: tokio::sync::Mutex::new(()) }
+    }
+
+    /// Tests that drop a call on purpose: the call must not end first at its own time limit,
+    /// which a loaded machine can reach before a fake has even started.
+    #[cfg(test)]
+    pub(crate) fn with_limits(mut self, limit: Duration) -> Self {
+        self.limits = (limit, limit);
+        self
     }
 
     pub fn binary(&self) -> &Path {
@@ -312,7 +322,7 @@ impl YtDlp {
 #[async_trait::async_trait]
 impl AudioFetcher for YtDlp {
     async fn find(&self, kind: SourceKind, title: &str, artist: &str, duration_ms: u64) -> Result<Option<String>, FetchError> {
-        let output = self.run_updating(&search_args(artist, title), SEARCH_TIMEOUT, &[]).await?;
+        let output = self.run_updating(&search_args(artist, title), self.limits.0, &[]).await?;
         if output.failed() {
             return Err(FetchError::Failed(output.error_text()));
         }
@@ -323,7 +333,7 @@ impl AudioFetcher for YtDlp {
         check_video_id(video_id)?;
         let files = audio_paths(dir, video_id);
         let partials = partial_files(&files);
-        let result = self.run_updating(&download_args(video_id, dir), DOWNLOAD_TIMEOUT, &partials).await;
+        let result = self.run_updating(&download_args(video_id, dir), self.limits.1, &partials).await;
         let written = files.iter().find(|file| file.is_file()).cloned();
         let failure = match (result, &written) {
             (Ok(output), _) if output.failed() => FetchError::Failed(output.error_text()),
