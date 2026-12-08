@@ -124,7 +124,7 @@
 - **Testes:**
   - nenhum toca som nem abre janela na máquina de quem desenvolve;
   - o e2e com o player falso roda em Xvfb no Linux e nas máquinas do GitHub no Mac e no Windows;
-  - o YouTube real (o portão da Task 1 e o teste da Task 8) roda nas máquinas do GitHub (decisão do dono, 2026-12-08: tentar lá primeiro). Se a tela anti-bot aparecer, isso é um **resultado** do portão: o plano para e os números vão ao dono. Não há troca silenciosa para outra máquina.
+  - o YouTube real (o portão da Task 1 e o teste da Task 8) roda em máquinas com IP residencial (decisões do dono 3 e 8): o PC Linux de testes sob Xvfb, sem som; o Mac do dono, uma vez por medição, no horário que ele escolher (exceção à regra 4 do `AGENTS.md`, decidida por ele); e a VM Windows 11 recriada no PC. As máquinas do GitHub recebem a tela anti-bot (medido em 2026-12-08), então lá o `embed-gate.yml` só compila, passa o clippy e os testes e publica os binários do Mac e do Windows (`gate-bin-*`); o portão em si só roda por `workflow_dispatch`. Nada compila no Mac: ele roda o binário do artefato (`LINEA_GATE_EXAMPLES`).
   - Nenhum teste usa clique simulado de mouse: o `click` da CLI chama `element.click()`.
 - **Textos de tela:** pt-BR e inglês, na tabela de `src/lib/i18n.ts`.
 - **Toolchain:** Rust 1.100.1 (`rust-toolchain.toml`).
@@ -169,7 +169,7 @@
 
 O spike só mediu o WebKitGTK, com a página do player servida direto por `http://localhost`. O encaixe novo (pai na origem do Tauri → quadro `http://localhost` → YouTube) não foi medido em nenhum webview. A spec 5.1, item 6, diz: "Se não rodar em algum webview, o player volta ao dono antes da Fase 1."
 
-Esta task constrói o servidor do quadro de produção e um app de medição mínimo, e mede nas máquinas do GitHub (Mac, Windows e Linux). Se algo falhar, nada do resto do plano é escrito.
+Esta task constrói o servidor do quadro de produção e um app de medição mínimo, e mede no Mac, no Windows e no Linux, primeiro nas máquinas do GitHub e depois, pela tela anti-bot de lá, em máquinas com IP residencial (decisão do dono 8). Se algo falhar, nada do resto do plano é escrito.
 
 **Files:**
 - **Create:**
@@ -202,7 +202,7 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
   - `parent_origins_follow_the_platform`: as 4 combinações de `(windows, is_dev)`: Windows dá `http://tauri.localhost`; Mac e Linux dão `tauri://localhost`; `is_dev` acrescenta o `devUrl`.
   - `only_the_gate_may_connect`: `connect-src 'self'` aparece só em `frame_csp(Gate, …)`.
   - `the_frame_server_serves_only_its_routes`: `/`, `/../Cargo.toml`, `/yt-fake.js` (fora do modo falso) e `/gate-record` (fora do portão) dão 404.
-- [ ] **Step 2: Rodar o portão no GitHub**, com os 32 clipes, nos três jobs. O `gate.js` roda dentro do quadro, sem nenhum clique, e para cada vídeo registra a cada 250 ms:
+- [ ] **Step 2: Rodar o portão** com os 32 clipes no Linux (PC de testes, Xvfb, sem som), no Mac do dono e na VM Windows; os três jobs do GitHub já rodaram e deram a tela anti-bot (`embed.md`). O `gate.js` roda dentro do quadro, sem nenhum clique, e para cada vídeo registra a cada 250 ms:
   - `getPlayerState()`, `getCurrentTime()`, `getDuration()`, `getVideoData().video_id`, `isMuted()` e `Date.now()`;
   - o erro da IFrame API, se houver.
 
@@ -212,7 +212,7 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
   - **precisão do relógio:** em reprodução normal, a diferença entre o avanço do `getCurrentTime()` e o do `Date.now()` em janelas de 5 s (mediana e pior caso), e o passo entre leituras;
   - **anúncio:** em vídeos com anúncio (procurar entre os 32; senão, registrar "não observado"), a sequência de estado, posição, duração e id durante o anúncio. Isso decide o modo de anúncio do player falso (Task 7) e confirma a regra das Global Constraints: `playing` só no estado 1, com a posição do conteúdo;
   - **Referer:** o quadro declara `strict-origin-when-cross-origin`, então o YouTube recebe `http://localhost:<porta>/`; registrar se algum vídeo deu 153;
-  - **tela anti-bot:** registrar se o iframe mostrou a tela de "confirme que não é um robô" (estado −1 parado, com o erro ou o título dessa tela).
+  - **tela anti-bot:** registrar se o iframe mostrou a tela de "confirme que não é um robô" (`getVideoData().errorCode == "auth"`, que veio com o erro 150 nos três webviews do CI em 2026-12-08; ou estado −1 parado sem erro).
 - [ ] **Step 3: Medir a sessão de mídia do próprio webview.**
   - O `probe watch` roda ao lado do app de medição, no mesmo job.
   - Anotar o `source` e o título que a fonte do sistema vê enquanto o quadro toca.
@@ -725,10 +725,10 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
   - a posição anda no ritmo do relógio de parede, com ±10 % de folga. Sem isso, um `fakesink` que não segue o relógio passaria e invalidaria o tempo da sincronia;
   - a letra fica `found`;
   - com `LINEA_SYNC_OFFLINE=0` e `LINEA_E2E_RUNTIME_DIR`, `lyrics.sync.status` chega a `corrected`. O tempo desde `found` é impresso.
-- [ ] **Step 2: Rodar no Linux** (WebKitGTK, Xvfb, com os codecs do GStreamer instalados), no runner do GitHub e na máquina Linux de testes:
+- [ ] **Step 2: Rodar no Linux** (WebKitGTK, Xvfb, com os codecs do GStreamer instalados), no PC Linux de testes (IP residencial; o runner do GitHub recebe a tela anti-bot):
   - com `GST_DEBUG=autodetect:4`, o log mostra o `fakesink`;
   - o teste passa.
-- [ ] **Step 3: Rodar o mesmo teste pelo `scripts/run-app.ts`** no `macos-15` e no `windows-2025` do GitHub (como na Task 1; no Mac, com o `mediaremote-adapter` compilado e `LINEA_MEDIAREMOTE_DIR`, senão a fonte do sistema não existe e a conferência do `OwnIdentity` passaria por vazio).
+- [ ] **Step 3: Rodar o mesmo teste pelo `scripts/run-app.ts`** no Mac do dono e na VM Windows, com binários compilados no `macos-15` e no `windows-2025` do GitHub e baixados do artefato (como na Task 1; no Mac, com o `mediaremote-adapter` compilado e `LINEA_MEDIAREMOTE_DIR`, senão a fonte do sistema não existe e a conferência do `OwnIdentity` passaria por vazio).
   - Registrar, por SO:
     - o tempo até tocar;
     - o tempo até `corrected`.
@@ -751,6 +751,7 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
    - Sair do modo pausa; fechar ou esconder a janela para e devolve o relógio; minimizar pausa; coberta continua tocando.
 3. **Onde rodam o portão e o teste com YouTube real:** nas máquinas do GitHub, primeiro.
    - A tela anti-bot já foi vista lá (`RESULTS.md`, item 115). Se aparecer de novo, é resultado do portão: o plano para e os números vão ao dono.
+   - Apareceu (2026-12-08, duas rodadas): ver a decisão 8.
 4. **Chave da API:** arquivo próprio com modo `0600` na pasta de configuração.
 5. **A fila volta ao reabrir o app**, parada no item e na posição em que estava, sem tocar sozinha.
 6. **Busca sem chave: InnerTube próprio.**
@@ -759,3 +760,7 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
 7. **Identidade do cliente para o YouTube:** aceitar o risco.
    - A regra pede Referer `https://<id do app>`; o caminho medido manda `http://localhost:<porta>`, e não há como pôr um Referer https próprio num iframe do WKWebView e do WebKitGTK. O plano manda também `widget_referrer` com o id do app; a regra prevê só "funcionalidade reduzida".
    - O teste real (Task 8) acompanha; se o YouTube reduzir algo, volta ao dono com os números.
+8. **YouTube real em máquinas com IP residencial** (2026-12-08, depois do portão).
+   - No GitHub, os três webviews deram PARA: 31 dos 32 clipes com erro 150 e `errorCode` `"auth"` (a tela "Sign in to confirm you're not a bot"), nenhum 153. No PC Linux de testes, com IP residencial, o mesmo portão deu 32/32 (`embed.md`).
+   - O dono escolheu medir em casa: o Linux no PC de testes, o Mac no Mac dele (uma vez, no horário que ele escolher; a janela abre e toca som) e o Windows numa VM Windows 11 recriada no PC (a anterior não existe mais).
+   - O GitHub fica com o e2e do player falso (Task 7) e com a compilação do portão; o portão roda lá só por `workflow_dispatch`.

@@ -124,7 +124,9 @@
   //   show the previous video;
   // - blockedNoPlay: never reached state 1, with or without an error (an id that never matched with
   //   10 s of content advancing anyway is not blocked: see playedSecAnyId);
-  // - antiBotSuspect: never played, no error, stopped at -1 (the robot check leaves only this signal).
+  // - antiBotSuspect: never played, and either getVideoData().errorCode is "auth" (how the "Sign in to
+  //   confirm you're not a bot" screen showed up, with error 150, on all three webviews in CI, run of
+  //   2026-12-08) or there was no error and it stopped at -1.
   function summarize(video, index, samples, record, player) {
     let timeResets = 0;
     const steps = [];
@@ -200,7 +202,7 @@
         !own.some((s) => s.state === PLAYING) &&
         !record.states.some(([, state]) => state === PLAYING) &&
         !(firstOwn < 0 && playedOver(samples, null) >= PLAYED_SEC),
-      antiBotSuspect: !playing.length && !record.errors.length && last.state === -1,
+      antiBotSuspect: !playing.length && (data.errorCode === "auth" || (!record.errors.length && last.state === -1)),
       videoData: { title: data.title || null, author: data.author || null, errorCode: data.errorCode ?? null, isPlayable: data.isPlayable ?? null },
     };
   }

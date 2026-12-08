@@ -5,6 +5,10 @@ name: embed-gate
 # now-playing probe watches; the records, screenshots and a summary are the job's artifact. A job is
 # green when every video was measured; whether they played is read from the records
 # (docs/spikes/sync-gate/results/embed.md).
+# GitHub's machines get YouTube's anti-bot screen (error 150, errorCode "auth", on all three, 2026-12-08),
+# so the measurement runs on machines with a residential IP (owner's decision, 2026-12-08). Here a pull
+# request builds, lints and tests the gate and uploads the macOS and Windows binaries (gate-bin-*) for
+# those machines; the gate itself runs only when dispatched by hand.
 on:
   pull_request:
     paths:
@@ -51,6 +55,7 @@ jobs:
       - run: cargo build -p linea --example embed_gate --features "$GATE_FEATURES"
       - run: cargo build -p linea-media --example probe
       - name: Gate (Xvfb, the app and the probe on one private D-Bus, audio to fakesink)
+        if: github.event_name == 'workflow_dispatch'
         timeout-minutes: 45
         run: |
           Xvfb :97 -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 &
@@ -62,7 +67,7 @@ jobs:
           export GST_DEBUG=autodetect:4
           dbus-run-session -- bash scripts/embed-gate/run.sh gate-out
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && github.event_name == 'workflow_dispatch'
         with:
           name: embed-gate-linux
           path: gate-out
@@ -85,11 +90,24 @@ jobs:
       - run: cargo clippy -p linea --example embed_gate --features "$GATE_FEATURES" -- -D warnings
       - run: cargo build -p linea --example embed_gate --features "$GATE_FEATURES"
       - run: cargo build -p linea-media --example probe
+      - name: Gate binaries for a machine outside CI
+        run: |
+          mkdir -p gate-bin/mra
+          cp target/debug/examples/embed_gate target/debug/examples/probe gate-bin/
+          ditto "$LINEA_MEDIAREMOTE_DIR/MediaRemoteAdapter.framework" gate-bin/mra/MediaRemoteAdapter.framework
+          cp "$LINEA_MEDIAREMOTE_DIR/mediaremote-adapter.pl" gate-bin/mra/
+          # tar keeps the framework's symlinks, which the artifact zip would not.
+          tar -czf gate-bin-macos.tgz -C gate-bin .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gate-bin-macos
+          path: gate-bin-macos.tgz
       - name: Gate
+        if: github.event_name == 'workflow_dispatch'
         timeout-minutes: 45
         run: bash scripts/embed-gate/run.sh gate-out
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && github.event_name == 'workflow_dispatch'
         with:
           name: embed-gate-macos
           path: gate-out
@@ -109,11 +127,21 @@ jobs:
       - run: cargo clippy -p linea --example embed_gate --features "$GATE_FEATURES" -- -D warnings
       - run: cargo build -p linea --example embed_gate --features "$GATE_FEATURES"
       - run: cargo build -p linea-media --example probe
+      - name: Gate binaries for a machine outside CI
+        run: |
+          mkdir -p gate-bin
+          cp target/debug/examples/embed_gate.exe target/debug/examples/probe.exe gate-bin/
+          tar -czf gate-bin-windows.tgz -C gate-bin .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gate-bin-windows
+          path: gate-bin-windows.tgz
       - name: Gate
+        if: github.event_name == 'workflow_dispatch'
         timeout-minutes: 45
         run: bash scripts/embed-gate/run.sh gate-out
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && github.event_name == 'workflow_dispatch'
         with:
           name: embed-gate-windows
           path: gate-out

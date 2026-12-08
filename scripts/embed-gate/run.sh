@@ -5,7 +5,8 @@
 #   probe.jsonl what the system source sees, every 100 ms (crates/linea-media/examples/probe.rs)
 #   summary.md  the verdict by the rule of plan 5, Task 1, Step 4, and a table per video
 #   app.log, probe.err, shots/ (a JPEG of the screen every 10 s, listed in shots.jsonl)
-# Both binaries must be built first:
+# Both binaries must be built first (or LINEA_GATE_EXAMPLES names a directory holding them, such as the
+# gate-bin artifact of a CI run, for a machine outside CI that does not build):
 #   cargo build -p linea --example embed_gate --features embed-gate,tauri/custom-protocol
 #   cargo build -p linea-media --example probe
 # On Linux, run it inside the display and the D-Bus session both should share (see embed-gate.yml).
@@ -21,7 +22,7 @@ if [ "${CI:-}" != "true" ] && [ "${LINEA_ALLOW_WINDOWS:-}" != "1" ]; then
 fi
 OUT="$1"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-EXAMPLES="$ROOT/target/debug/examples"
+EXAMPLES="${LINEA_GATE_EXAMPLES:-$ROOT/target/debug/examples}"
 VIDEOS="$(jq length "$ROOT/scripts/fixtures/embed-gate-videos.json")"
 mkdir -p "$OUT/shots"
 OUT="$(cd "$OUT" && pwd)"
