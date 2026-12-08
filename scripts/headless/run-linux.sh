@@ -25,6 +25,10 @@ DISPLAY_NUM="${DISPLAY_NUM:-95}"
 export LINEA_CONTROL_PORT="${LINEA_CONTROL_PORT:-47900}"
 LINEA_CACHE_DIR="$(mktemp -d)"
 export LINEA_CACHE_DIR LINEA_SYNC_OFFLINE=1
+XVFB=
+# The fresh cache goes on exit. Its models/ and bin/ are symlinks: `rm -r` unlinks a symlink and
+# never descends into it, so LINEA_E2E_RUNTIME_DIR stays.
+trap '[ -z "$XVFB" ] || kill "$XVFB" 2>/dev/null || true; rm -rf "$LINEA_CACHE_DIR" || true' EXIT
 if [ -n "${LINEA_E2E_RUNTIME_DIR:-}" ]; then
   sh "$ROOT/scripts/headless/provision-sync-runtime.sh" "$LINEA_E2E_RUNTIME_DIR"
   mkdir -p "$LINEA_E2E_RUNTIME_DIR/models" "$LINEA_E2E_RUNTIME_DIR/bin"
@@ -34,7 +38,6 @@ fi
 
 Xvfb ":$DISPLAY_NUM" -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 &
 XVFB=$!
-trap 'kill $XVFB 2>/dev/null || true' EXIT
 sleep 1
 
 export DISPLAY=":$DISPLAY_NUM" PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
@@ -48,7 +51,8 @@ dbus-run-session -- sh -c '
   until curl -sf "http://127.0.0.1:$LINEA_CONTROL_PORT/__linea_control/state" >/dev/null; do
     tries=$((tries + 1))
     if ! kill -0 $PID 2>/dev/null || [ $tries -gt 60 ]; then
-      echo "app did not start; log:" >&2; tail -30 "$LINEA_CACHE_DIR/app.log" >&2; exit 3
+      echo "app did not start; log:" >&2; tail -30 "$LINEA_CACHE_DIR/app.log" >&2
+      kill $PID 2>/dev/null; wait $PID 2>/dev/null; exit 3
     fi
     sleep 0.5
   done
@@ -59,5 +63,6 @@ dbus-run-session -- sh -c '
     ffmpeg -y -loglevel error -f x11grab -video_size 1280x800 -i "$DISPLAY" -frames:v 1 "$LINEA_SHOT"
   fi
   kill $PID 2>/dev/null
+  wait $PID 2>/dev/null # gone before its cache is deleted
   exit $STATUS
 '
