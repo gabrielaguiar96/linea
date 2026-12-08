@@ -202,9 +202,10 @@ pub struct CrispServer {
 
 impl CrispServer {
     /// Start `bin` with `model` and wait until it answers `/health` (at most 90 s). On Windows, the
-    /// runtime DLLs it needs are checked first (`WindowsRuntimeMissing`).
+    /// runtime DLLs it needs are checked first (`WindowsRuntimeMissing`); a sync session has made
+    /// the same check before downloading anything, this one serves the callers that start it directly.
     pub async fn start(bin: PathBuf, model: PathBuf) -> Result<Self, AsrError> {
-        check_windows_runtime(&bin)?;
+        check_windows_runtime()?;
         // Local only: never through a proxy from the environment.
         let client = reqwest::Client::builder().no_proxy().build().map_err(|e| AsrError::Start(e.to_string()))?;
         let running = launch(&bin, &model, &client).await?;
@@ -325,7 +326,7 @@ async fn request(client: &reqwest::Client, port: u16, wav: Vec<u8>, language: &s
 /// A process that starts and then exits still gives its log (a Vulkan build without a loader or a
 /// device ends at once); a program that cannot be started at all is an error.
 pub(crate) async fn startup_log(bin: &Path, model: &Path) -> Result<String, AsrError> {
-    check_windows_runtime(bin)?;
+    check_windows_runtime()?;
     let (bin, model) = (bin.to_path_buf(), model.to_path_buf());
     tokio::task::spawn_blocking(move || startup_log_blocking(&bin, &model))
         .await

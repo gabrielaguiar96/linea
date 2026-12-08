@@ -1,6 +1,7 @@
 //! What a Windows machine must have before CrispASR can start there. The release builds load DLLs
-//! they do not ship: without them the program cannot even load. Checked up front, by presence.
-use std::path::{Path, PathBuf};
+//! they do not ship: without them the program cannot even load. Checked up front, by presence: a
+//! sync session checks it before it downloads anything (yt-dlp, the track, the model, CrispASR).
+use std::path::PathBuf;
 
 use super::AsrError;
 
@@ -25,13 +26,14 @@ fn present_in(dirs: &[PathBuf], names: &[&str]) -> Vec<String> {
     names.iter().filter(|name| dirs.iter().any(|dir| dir.join(name).is_file())).map(|name| name.to_string()).collect()
 }
 
-/// Windows: every runtime DLL is in the system directory or next to `bin`; otherwise
-/// `WindowsRuntimeMissing` with the missing names. Other systems: nothing to check.
-pub(crate) fn check_windows_runtime(bin: &Path) -> Result<(), AsrError> {
+/// Windows: every runtime DLL is in the system directory (the release builds ship none of them, so
+/// it needs no CrispASR on disk yet); otherwise `WindowsRuntimeMissing` with the missing names.
+/// Other systems: nothing to check.
+pub(crate) fn check_windows_runtime() -> Result<(), AsrError> {
     if !cfg!(windows) {
         return Ok(());
     }
-    let dirs: Vec<PathBuf> = linea_proc::system_dir().into_iter().chain(bin.parent().map(Path::to_path_buf)).collect();
+    let dirs: Vec<PathBuf> = linea_proc::system_dir().into_iter().collect();
     let missing = missing_dlls(&WINDOWS_RUNTIME_DLLS, &present_in(&dirs, &WINDOWS_RUNTIME_DLLS));
     if missing.is_empty() {
         Ok(())
