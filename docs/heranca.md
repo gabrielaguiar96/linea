@@ -64,6 +64,7 @@ Chrome tocando um tom local nas máquinas do GitHub (`tests/media/system-source.
   - sem a data, o leitor continua no `timestamp`. Os apps nativos não foram medidos.
 - **Medido no Mac do CI, com o Chrome tocando:** contra o relógio do Chrome, o erro ficou em 27–71 ms com a data e em 129–386 ms de atraso com o `timestamp`. Vale tocando, depois de 4 seeks e depois de 2 pausas.
 - **Teste:** o do Mac passa a ter os mesmos limites do Linux e do Windows.
+- **Limite do próprio Chrome, na partida (plano 4, 2026-12-08):** quando a música começa, o Chrome publica "posição 0 na data do play" antes de o relógio dele andar, e mantém essa âncora enquanto toca: 20 s depois, o `get` do MediaRemote ainda diz posição 0 na mesma data. O Linea reproduz a âncora como foi publicada (erro de 523 ms contra 524 ms recalculados da data; 93 contra 95 ms em outra execução). No Mac virtual do CI público (M1, sem placa de som), esse atraso da partida foi de 0 a 524 ms; depois de qualquer seek ou pausa, de 23 a 45 ms. Por isso o teste do Mac exige duas coisas: a leitura igual à âncora publicada (até 5 ms) e o limite de 200 ms depois de um seek. O atraso da partida é medido e impresso, mas não reprova o teste. Num Mac com saída de áudio real ele não foi medido.
 
 Ficaram fora de propósito: QQ (não está na seção 4.3 do spec), TTML/Apple Music (não há player da Apple), `url_policy` (só servia TTML e capas), letra do YTM e CC do YouTube (plano da extensão).
 
