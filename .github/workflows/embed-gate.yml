@@ -1,0 +1,147 @@
+name: embed-gate
+# Plan 5, Task 1: does the official YouTube player play in the production frame (served from
+# http://localhost by player::frame, inside a page from the app's own scheme) in each webview: WebKitGTK,
+# WKWebView, WebView2? The gate app plays the spike's 32 clips with no click while the system's
+# now-playing probe watches; the records, screenshots and a summary are the job's artifact. A job is
+# green when every video was measured; whether they played is read from the records
+# (docs/spikes/sync-gate/results/embed.md).
+# GitHub's machines get YouTube's anti-bot screen (error 150, errorCode "auth", on all three, 2026-12-08),
+# so the measurement runs on machines with a residential IP (owner's decision, 2026-12-08). Here a pull
+# request builds, lints and tests the gate and uploads the macOS and Windows binaries (gate-bin-*) for
+# those machines; the gate itself runs only when dispatched by hand.
+on:
+  pull_request:
+    paths:
+      - src-tauri/src/player/**
+      - src-tauri/examples/**
+      - src-tauri/Cargo.toml
+      - scripts/fixtures/embed-gate-videos.json
+      - scripts/embed-gate/**
+      - .github/workflows/embed-gate.yml
+  workflow_dispatch:
+
+concurrency:
+  group: embed-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Always with custom-protocol: the parent page comes embedded with the production CSP (see the example).
+  GATE_FEATURES: embed-gate,tauri/custom-protocol
+
+jobs:
+  gate-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+      # The GStreamer codecs, as in the spike's 32/32: without -bad and -libav the WebKitGTK plays no audio
+      # and the player stays at -1.
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev xvfb dbus dbus-x11 ffmpeg gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-gl
+        timeout-minutes: 15
+      # The library's generate_context! needs its frontendDist (dist/ is not in git).
+      - run: bun install --frozen-lockfile && bun run build
+      - run: cargo test -p linea --lib player::frame
+      # The workspace clippy skips examples with required-features.
+      - run: cargo clippy -p linea --example embed_gate --features "$GATE_FEATURES" -- -D warnings
+      - run: cargo build -p linea --example embed_gate --features "$GATE_FEATURES"
+      - run: cargo build -p linea-media --example probe
+      - name: Gate (Xvfb, the app and the probe on one private D-Bus, audio to fakesink)
+        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 45
+        run: |
+          Xvfb :97 -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 &
+          sleep 1
+          export DISPLAY=:97 PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
+          export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
+          # No sound server: the WebKitGTK autoaudiosink falls to fakesink, so the player runs and nothing sounds.
+          export GST_PLUGIN_FEATURE_RANK=pulsesink:NONE,pipewiresink:NONE,alsasink:NONE,osssink:NONE,jackaudiosink:NONE
+          export GST_DEBUG=autodetect:4
+          dbus-run-session -- bash scripts/embed-gate/run.sh gate-out
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'workflow_dispatch'
+        with:
+          name: embed-gate-linux
+          path: gate-out
+
+  gate-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+      # Without the adapter the system source does not exist and `probe watch` exits at once (code 3).
+      - name: Build mediaremote-adapter
+        run: echo "LINEA_MEDIAREMOTE_DIR=$(sh scripts/macos/build-mediaremote-adapter.sh "$RUNNER_TEMP/mra")" >> "$GITHUB_ENV"
+      - run: bun install --frozen-lockfile && bun run build
+      - run: cargo test -p linea --lib player::frame
+      - run: cargo clippy -p linea --example embed_gate --features "$GATE_FEATURES" -- -D warnings
+      - run: cargo build -p linea --example embed_gate --features "$GATE_FEATURES"
+      - run: cargo build -p linea-media --example probe
+      - name: Gate binaries for a machine outside CI
+        run: |
+          mkdir -p gate-bin/mra
+          cp target/debug/examples/embed_gate target/debug/examples/probe gate-bin/
+          ditto "$LINEA_MEDIAREMOTE_DIR/MediaRemoteAdapter.framework" gate-bin/mra/MediaRemoteAdapter.framework
+          cp "$LINEA_MEDIAREMOTE_DIR/mediaremote-adapter.pl" gate-bin/mra/
+          # tar keeps the framework's symlinks, which the artifact zip would not.
+          tar -czf gate-bin-macos.tgz -C gate-bin .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gate-bin-macos
+          path: gate-bin-macos.tgz
+      - name: Gate
+        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 45
+        run: bash scripts/embed-gate/run.sh gate-out
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'workflow_dispatch'
+        with:
+          name: embed-gate-macos
+          path: gate-out
+
+  gate-windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile && bun run build
+      - run: cargo test -p linea --lib player::frame
+      - run: cargo clippy -p linea --example embed_gate --features "$GATE_FEATURES" -- -D warnings
+      - run: cargo build -p linea --example embed_gate --features "$GATE_FEATURES"
+      - run: cargo build -p linea-media --example probe
+      - name: Gate binaries for a machine outside CI
+        run: |
+          mkdir -p gate-bin
+          cp target/debug/examples/embed_gate.exe target/debug/examples/probe.exe gate-bin/
+          tar -czf gate-bin-windows.tgz -C gate-bin .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gate-bin-windows
+          path: gate-bin-windows.tgz
+      - name: Gate
+        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 45
+        run: bash scripts/embed-gate/run.sh gate-out
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'workflow_dispatch'
+        with:
+          name: embed-gate-windows
+          path: gate-out
