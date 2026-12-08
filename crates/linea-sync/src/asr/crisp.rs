@@ -264,11 +264,26 @@ impl Transcriber for CrispServer {
                 Ok(words)
             }
             Err(error) => {
-                self.crashed(&mut state, &error.to_string());
-                Err(AsrError::ChunkFailed(error.to_string()))
+                let why = with_causes(&error);
+                self.crashed(&mut state, &why);
+                Err(AsrError::ChunkFailed(why))
             }
         }
     }
+}
+
+/// `error` and each of its causes, joined with ": ". reqwest's own text leaves the cause out
+/// ("error sending request for url …"), and the cause tells a reset connection (the server died
+/// mid-request) from a refused one (it was already gone).
+pub(crate) fn with_causes(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut cause = error.source();
+    while let Some(next) = cause {
+        text.push_str(": ");
+        text.push_str(&next.to_string());
+        cause = next.source();
+    }
+    text
 }
 
 #[derive(Deserialize)]

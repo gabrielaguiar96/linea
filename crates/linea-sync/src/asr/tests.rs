@@ -1,4 +1,4 @@
-use super::crisp::Backoff;
+use super::crisp::{with_causes, Backoff};
 use super::provision::{crispasr_asset, download_verified, install_archive, install_archive_with, lock_target, MODEL_FILE};
 use super::system::{missing_dlls, WINDOWS_RUNTIME_DLLS};
 use super::*;
@@ -134,6 +134,24 @@ async fn a_vulkan_build_that_starts_and_exits_without_a_device_means_cpu() {
     let model = dir.path().join(MODEL_FILE);
     assert_eq!(load_or_choose(dir.path(), true, || crisp::startup_log(&bin, &model)).await.unwrap(), Backend::Cpu);
     assert_eq!(saved_choice(dir.path()), serde_json::json!({ "backend": "cpu" }));
+}
+
+#[test]
+fn a_failed_request_names_its_cause() {
+    #[derive(Debug)]
+    struct Sending(std::io::Error);
+    impl std::fmt::Display for Sending {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("error sending request")
+        }
+    }
+    impl std::error::Error for Sending {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            Some(&self.0)
+        }
+    }
+    let sending = Sending(std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "connection refused"));
+    assert_eq!(with_causes(&sending), "error sending request: connection refused");
 }
 
 #[test]
