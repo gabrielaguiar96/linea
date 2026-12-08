@@ -37,8 +37,8 @@ jobs:
       - name: Release build has no control endpoint
         run: |
           cargo build -p linea --release
-          ! grep -a -q "__linea_control" target/release/linea
-          ! grep -a -q "LINEA_LRCLIB_URL" target/release/linea
+          # One command, the last: with `bash -e`, a `!` command in the middle never fails the step.
+          ! grep -a -q -e "__linea_control" -e "LINEA_LRCLIB_URL" -e "LINEA_NETEASE_URL" target/release/linea
 
   app-linux:
     runs-on: ubuntu-24.04
@@ -66,8 +66,9 @@ jobs:
           path: shot.png
 
   # The audio sync end to end, with the real speech server and model: LRCLIB (a local fake) gives lyrics
-  # 3 s late, and the app corrects them from the fixture's audio. Its own app instance, since LRCLIB is
-  # the fake for the app's whole life. The model and CrispASR are downloaded on first use and cached.
+  # 3 s late, and the app corrects them from the fixture's audio. Its own app instance, since the lyric
+  # sources are the fake for the app's whole life. The model and CrispASR are downloaded before the
+  # e2e, timed apart, and cached; the e2e's 60 s cover only found -> corrected.
   sync-linux:
     runs-on: ubuntu-24.04
     env:
@@ -95,11 +96,16 @@ jobs:
           key: crispasr-linux-${{ hashFiles('crates/linea-sync/src/asr/provision.rs') }}
       - run: bun install --frozen-lockfile && bun run build
       - run: cargo build -p linea --features control,tauri/custom-protocol
-      - run: cargo build -p linea-sync --example anchors
+      - run: cargo build -p linea-sync --example anchors --example transcribe
+      - name: Cold download of the speech runtime (timed apart from the e2e)
+        if: steps.model.outputs.cache-hit != 'true' || steps.crispasr.outputs.cache-hit != 'true'
+        run: sh scripts/headless/provision-sync-runtime.sh "$LINEA_E2E_RUNTIME_DIR"
       - name: Sync end-to-end in the background (Xvfb, no audio)
         env:
           LINEA_E2E: "1"
+          LINEA_E2E_SYNC: "1"
           LINEA_LRCLIB_URL: http://127.0.0.1:47910
+          LINEA_NETEASE_URL: http://127.0.0.1:47910
           LINEA_SHOT: sync-shot.png
         run: sh scripts/headless/run-linux.sh "bun test tests/e2e/sync.e2e.test.ts"
       - uses: actions/cache/save@v4

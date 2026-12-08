@@ -2,12 +2,14 @@
 // late, the audio (a spoken fixture, given with `fake --audio`) says where each line really is, and
 // the app corrects the shown lyrics with the real speech server and model.
 //
-// Runs in its own app instance, because the app reads LRCLIB from LINEA_LRCLIB_URL for its whole life
-// (the other e2e suites use the real LRCLIB):
-//   cargo build -p linea-sync --example anchors
-//   LINEA_E2E=1 LINEA_LRCLIB_URL=http://127.0.0.1:47910 LINEA_E2E_RUNTIME_DIR=<dir> \
-//     sh scripts/headless/run-linux.sh "bun test tests/e2e/sync.e2e.test.ts"
-// The first run downloads the model and CrispASR into LINEA_E2E_RUNTIME_DIR; this is the only e2e that does.
+// Runs in its own app instance, because the app reads LRCLIB and NetEase from LINEA_LRCLIB_URL and
+// LINEA_NETEASE_URL for its whole life (the other e2e suites use the real ones). LINEA_E2E_SYNC=1
+// selects it, and then it fails, rather than skips, when the rest of its setup is missing:
+//   cargo build -p linea-sync --example anchors --example transcribe
+//   LINEA_E2E=1 LINEA_E2E_SYNC=1 LINEA_LRCLIB_URL=http://127.0.0.1:47910 LINEA_NETEASE_URL=http://127.0.0.1:47910 \
+//     LINEA_E2E_RUNTIME_DIR=<dir> sh scripts/headless/run-linux.sh "bun test tests/e2e/sync.e2e.test.ts"
+// The model and CrispASR are downloaded into LINEA_E2E_RUNTIME_DIR before the app starts, and timed
+// apart (scripts/headless/provision-sync-runtime.sh): the 60 s below cover only found -> corrected.
 // Fixture: scripts/fixtures/make-sync-fixture.sh (sentence i heard at 3 + 5 i s, in the LRC at 6 + 5 i s).
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -27,7 +29,7 @@ const LRC = readFileSync(join(FIXTURES, "sync-fixture.lrc"), "utf8");
 const TRACK = { title: "Linea sync fixture", artist: "Linea E2E", durationMs: 44_000 };
 const ANCHORS = resolve(import.meta.dir, "../../target/debug/examples/anchors");
 const MIN_ANCHORS = 5;
-// The first correction, from `found` on, including the first download of the model on a cold cache.
+// The first correction, from `found` on, with the speech runtime already on disk.
 const CORRECTED_WITHIN_MS = 60_000;
 const PLAYHEAD_MS = 10_000;
 // Sentence 1 is heard from 8 s on (the LRC says 11 s): at 10 s the audio is on line 1, the LRC on line 0.
@@ -75,8 +77,14 @@ function appLogTail(): string {
 }
 
 const lrclibUrl = process.env.LINEA_LRCLIB_URL;
-describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux" && !!lrclibUrl)("audio sync, in the background", () => {
+const neteaseUrl = process.env.LINEA_NETEASE_URL;
+describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background", () => {
   test("app_corrects_a_shifted_lrc_from_audio", async () => {
+    // Selected: a missing piece of the setup is a failure, not a skip.
+    expect(process.platform).toBe("linux");
+    expect(process.env.LINEA_E2E).toBe("1");
+    expect(lrclibUrl).toBeTruthy();
+    expect(neteaseUrl).toBe(lrclibUrl!); // one fake answers both
     expect(existsSync(ANCHORS)).toBe(true); // cargo build -p linea-sync --example anchors
     // The check is only meaningful if the LRC alone would show another line at the playhead.
     const lrcTimes = [...LRC.matchAll(/^\[(\d+):(\d+(?:\.\d+)?)\]/gm)].map((m) => (Number(m[1]) * 60 + Number(m[2])) * 1000);
@@ -91,8 +99,9 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux" && !!l
       const found = await ctl("wait", "--state", "found", "--timeout", "3000");
       expect(found.code).toBe(0);
       const foundAt = Date.now();
-      expect(foundAt - started).toBeLessThanOrEqual(3_000);
+      expect(foundAt - started).toBeLessThan(3_000);
       expect(lrclib.hits()).toBeGreaterThan(0);
+      expect(lrclib.neteaseHits()).toBeGreaterThan(0);
 
       // The session runs in the background: follow it until it corrected the lyrics and heard the
       // whole fixture, or gave up.
