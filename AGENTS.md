@@ -13,6 +13,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
 - `src/`: the Svelte 5 UI.
 - `tools/`: developer CLIs (control CLI).
 - `docs/heranca.md`: where each module came from in the previous codebase.
+- `docs/specs/`, `docs/plans/`, `docs/spikes/`: the spec, the plans and the sync spike results.
+  New plans are written in `docs/plans/`.
 
 ## How to test
 
