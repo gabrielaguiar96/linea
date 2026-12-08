@@ -217,6 +217,10 @@ struct Rig {
     duration_ms: u64,
     fail_decode: bool,
     fail_model: bool,
+    /// The machine lacks the speech server's runtime (Windows without the Visual C++ runtime).
+    fail_runtime: bool,
+    /// How many times the model was provisioned.
+    prepared: Arc<AtomicUsize>,
 }
 
 fn sung_at(shift: impl Fn(usize) -> u64) -> Vec<(String, u64)> {
@@ -242,6 +246,8 @@ impl Rig {
             duration_ms: 200_000,
             fail_decode: false,
             fail_model: false,
+            fail_runtime: false,
+            prepared: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -250,7 +256,7 @@ impl Rig {
     }
 
     fn start_in(&self, cache: &Path, lines: Vec<LyricLine>) -> mpsc::Receiver<SyncUpdate> {
-        let (silent, fail_decode, fail_model) = (self.silent, self.fail_decode, self.fail_model);
+        let (silent, fail_decode, fail_model, fail_runtime) = (self.silent, self.fail_decode, self.fail_model, self.fail_runtime);
         let decode: Decode = Arc::new(move |path: &Path| {
             assert!(path.is_file(), "the session decodes the downloaded file");
             if fail_decode {
@@ -268,9 +274,10 @@ impl Rig {
                 .collect();
             Ok(Pcm16k(samples))
         });
-        let steps = self.progress.clone();
+        let (steps, prepared) = (self.progress.clone(), self.prepared.clone());
         let prepare: Prepare = Arc::new(move |progress: Progress| -> Prepared {
             let steps = steps.clone();
+            prepared.fetch_add(1, Ordering::SeqCst);
             Box::pin(async move {
                 for p in steps {
                     progress(p);
@@ -298,7 +305,17 @@ impl Rig {
             self.fetcher.clone(),
             self.asr.clone(),
             cache.to_path_buf(),
-            Hooks { decode, prepare, on_chunk },
+            Hooks {
+                decode,
+                prepare,
+                on_chunk,
+                runtime: Arc::new(move || {
+                    if fail_runtime {
+                        return Err(AsrError::WindowsRuntimeMissing(vec!["VCRUNTIME140.dll".into()]));
+                    }
+                    Ok(())
+                }),
+            },
         )
     }
 
@@ -466,6 +483,18 @@ async fn unsynced_lyrics_with_under_half_of_their_lines_heard_end_in_no_match() 
     assert!(times(&all).is_empty());
     assert_eq!(statuses(&all), [SyncStatus::FindingAudio, unavailable("no-match")]);
     assert_eq!(again.fetcher.downloads.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_the_windows_runtime_nothing_is_downloaded() {
+    let mut rig = Rig::new(FakeFetcher::with_id("vid-a"));
+    rig.fail_runtime = true;
+    let all = collect(rig.start(synced_lines())).await;
+    assert_eq!(all, vec![SyncUpdate::Status(unavailable("windows-runtime"))]);
+    assert_eq!(rig.fetcher.finds.load(Ordering::SeqCst), 0, "no search: its first one provisions yt-dlp");
+    assert_eq!(rig.fetcher.downloads.load(Ordering::SeqCst), 0, "no track audio");
+    assert_eq!(rig.prepared.load(Ordering::SeqCst), 0, "no model");
+    assert_eq!(rig.asr.calls.load(Ordering::SeqCst), 0, "no CrispASR build");
 }
 
 #[tokio::test(start_paused = true)]

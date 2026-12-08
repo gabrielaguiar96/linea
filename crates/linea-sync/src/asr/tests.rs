@@ -150,7 +150,7 @@ fn windows_runtime_rule_names_each_missing_dll() {
 #[test]
 fn the_windows_runtime_is_not_checked_elsewhere() {
     if !cfg!(windows) {
-        assert!(system::check_windows_runtime(Path::new("/nowhere/crispasr")).is_ok());
+        assert!(system::check_windows_runtime().is_ok());
         assert!(system::vulkan_loader_present());
     }
 }

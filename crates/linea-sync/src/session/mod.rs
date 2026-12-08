@@ -24,7 +24,7 @@ use tokio::sync::mpsc;
 pub use lang::language_of;
 
 use crate::align::{align_unsynced, line_times, word_anchors, LyricLine, Word};
-use crate::asr::{ensure_model, AsrError, Transcriber};
+use crate::asr::{check_windows_runtime, ensure_model, AsrError, Transcriber};
 use crate::audio::{decode, is_silent, wav_bytes, AudioError, Pcm16k};
 use crate::fetch::{source_kind, AudioFetcher};
 use cache::Heard;
@@ -47,8 +47,8 @@ pub struct SyncRequest {
 /// then `Corrected` with the first `Times`. `Corrected` is final: once it was sent the session
 /// sends no other status, only more `Times`; a step that fails after it is logged and the session
 /// ends with the times already sent. A session resumed from kept words can send `Corrected` right
-/// after `FindingAudio`. `Unavailable` ends a session that never sent `Times`; for `language`
-/// and `too-long` it is the only status. So the last status of a session is
+/// after `FindingAudio`. `Unavailable` ends a session that never sent `Times`; for `language`,
+/// `too-long` and `windows-runtime` it is the only status. So the last status of a session is
 /// `Corrected` when it sent `Times`, else `Unavailable`.
 ///
 /// `Corrected` means the shown lyrics are synced from then on: a `Times` is only sent when the
@@ -97,12 +97,13 @@ type Progress = Box<dyn Fn(u8) + Send + Sync>;
 type Prepared = Pin<Box<dyn Future<Output = Result<(), AsrError>> + Send>>;
 type Prepare = Arc<dyn Fn(Progress) -> Prepared + Send + Sync>;
 
-/// What `run` does for real and the tests replace: decoding, model provisioning, and a look at
-/// each chunk before it goes to the transcriber.
+/// What `run` does for real and the tests replace: decoding, model provisioning, a look at each
+/// chunk before it goes to the transcriber, and the check that the speech server can run here.
 pub(crate) struct Hooks {
     pub decode: Decode,
     pub prepare: Prepare,
     pub on_chunk: Arc<dyn Fn(u64, u64) + Send + Sync>,
+    pub runtime: Arc<dyn Fn() -> Result<(), AsrError> + Send + Sync>,
 }
 
 /// Starts the session for `request` on the current tokio runtime. `playhead` is read before each
@@ -124,6 +125,7 @@ pub fn run(
             Box::pin(async move { ensure_model(&cache, progress).await.map(drop) })
         }),
         on_chunk: Arc::new(|_, _| {}),
+        runtime: Arc::new(check_windows_runtime),
     };
     run_with(request, playhead, fetcher, asr, cache, hooks)
 }
@@ -215,6 +217,8 @@ impl Session {
         if self.request.duration_ms > MAX_DURATION_MS {
             return Err("too-long".into());
         }
+        // Before any download: a Windows that cannot run the speech server needs none of them.
+        (self.hooks.runtime)().map_err(|e| asr_failed("asr", &e))?;
         self.status(SyncStatus::FindingAudio).await;
         let request = &self.request;
         let kind = source_kind(&request.source);

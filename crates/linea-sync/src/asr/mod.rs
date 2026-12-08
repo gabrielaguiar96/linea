@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 pub use crisp::CrispServer;
 pub use provision::{ensure_crispasr, ensure_model};
+pub(crate) use system::check_windows_runtime;
 
 use crate::align::Word;
 use crate::on_demand::OnDemand;
