@@ -49,29 +49,41 @@ Ficaram fora de propósito: QQ (não está na seção 4.3 do spec), TTML/Apple M
 
 ## Sincronia: números medidos
 
-Sessão real (`crates/linea-sync/examples/sync_probe.rs`, 2026-12-07), num desktop Linux com AMD Radeon RX 6750 XT e 12 núcleos, sob carga de outros processos (~29). YouTube real, yt-dlp e CrispASR com o nano Q8. Fonte `mediaremote:com.google.Chrome` (regra de navegador). O playhead parte do 1º verso − 3 s e anda em tempo real. Sem cache de palavras.
+Sessão real (`crates/linea-sync/examples/sync_probe.rs`, 2026-12-07), num desktop Linux com AMD Radeon RX 6750 XT e 12 núcleos, sob carga de outros processos (~29).
 
-- **Tempo da 1ª correção:** conta desde o início da sessão, com busca (~2 s) e download (~3 s). O servidor já estava de pé: subiu em 0,3–1,5 s.
-- **Offset:** mediana de `tempo − tempo do LRC` nas linhas. A referência é a 1ª correção do spike (`quality-cohere-nano-crisp-vk-q8_0-words.json`, nano Q8 no Vulkan), na linha do tempo do clipe.
+- **Pipeline:** YouTube real, yt-dlp com `-f 251/140` e CrispASR com o nano Q8.
+- **Fonte:** `mediaremote:com.google.Chrome` (regra de navegador), com o título que o navegador mostra.
+- **Playhead:** parte do 1º verso − 3 s e anda em tempo real.
+- **Cache de palavras:** nenhum; cada rodada começa sem ele.
+- **Formato:** o yt-dlp escolheu o 251 (Opus em WebM) nas 3 faixas.
 
-| faixa (vídeo escolhido) | Vulkan: 1ª correção · offset | CPU: 1ª correção · offset | spike | Δ Vulkan / CPU |
+**Colunas:**
+- **Tempo:** até a 1ª correção, contado desde o início da sessão. Inclui a busca (~2 s), o download (~3 s) e a decodificação.
+- **Quente:** o servidor já estava de pé (subiu em 0,3–0,5 s antes).
+- **1º uso:** o servidor sobe no 1º pedaço, como no app, com a carga do modelo (0,3–1,2 s).
+- **Offset:** mediana de `tempo − tempo do LRC` nas linhas, na 1ª correção.
+
+| faixa (vídeo) | Vulkan quente | Vulkan 1º uso | CPU quente | CPU 1º uso |
 |---|---|---|---|---|
-| olivia-the-cure, título "the cure" (`UbbrZTfjkdk`, não o clipe) | 6,5 s · +164 ms | 8,9 s · +158 ms | −297 (clipe) | outro vídeo, não comparável |
-| olivia-the-cure, título do clipe (`OA2YUsJyQI0`) | 6,5 s · +10 ms | 8,8 s · −127 ms | −297 | **307 / 170 ms (fora dos ±100)** |
-| love-wins-all (`JleoAppaxi0`) | 6,5 s · 32823 ms | 6,8 s · 32823 ms | 32891 | 68 / 68 ms |
-| light-years (`T4SimnaiktU`) | 6,3 s · −184 ms | 10,2 s · −215 ms | −158 | 26 / 57 ms |
+| olivia-the-cure (`OA2YUsJyQI0`) | 6,6 s · −30 ms | 8,2 s · −165 ms | 7,0 s · −162 ms | 7,9 s · −159 ms |
+| love-wins-all (`JleoAppaxi0`) | 6,8 s · 32798 ms | 7,2 s · 32801 ms | 7,3 s · 32831 ms | 7,6 s · 32825 ms |
+| light-years (`T4SimnaiktU`) | 5,7 s · −186 ms | 6,4 s · −190 ms | 5,7 s · −132 ms | 6,5 s · −16 ms |
 
-- **Metas:**
-  - Vulkan ≤ 10 s: cumprida nas 3 faixas.
-  - CPU ≤ 60 s: cumprida nas 3 faixas.
-  - Offset a ±100 ms do spike: cumprida em love-wins-all e light-years. **Não cumprida em olivia-the-cure.**
-- **olivia-the-cure:**
-  - Com o playhead parado, os pedaços caem onde o spike os pôs (1º em 10.513 ms). Mesmo assim, as palavras que este pipeline ouve (decodificação symphonia + rubato do formato 140) ficam ~180 ms depois das do spike:
-    - aqui, offset de cada âncora nos 3 primeiros pedaços: −17, −3657 (fora), −627, 3, 3, −397 ms;
-    - no spike, offset do gate antecipado depois de cada pedaço (`steps[].early.offsetMs`): −177 (não confiável), −297, −177, −197 ms.
-  - Por isso, com as palavras destes 3 pedaços, o gate antecipado e o `line_times` dão o mesmo valor (−17 / +3).
-  - As outras duas faixas não mostram esse desvio. A causa não foi isolada.
-- **Formato 140 real:** os 4 arquivos baixados decodificam (ex.: `OA2YUsJyQI0`, 4.797.779 bytes, 4.745.760 amostras = 296,61 s, em 0,4–0,8 s).
+- **Metas de tempo:** cumpridas em todas as rodadas (quente: ≤ 10 s no Vulkan, ≤ 60 s na CPU). O 1º uso também ficou abaixo de 10 s.
+- **Offset contra a legenda de referência:** a meta deixou de ser a igualdade com o offset de uma rodada do spike, que varia de uma rodada para outra. Agora ela mede o erro mediano da letra corrigida contra a legenda curada nos 30 s depois do 1º verso (`spikes/sync-gate/offset-truth.mjs` do repo antigo). Esse erro precisa ficar em até 300 ms e não pode passar o da letra do LRCLIB sem correção em mais de 50 ms. Cumprida nas 12 rodadas:
+
+| faixa | LRCLIB sem correção | Vulkan quente | Vulkan 1º uso | CPU quente | CPU 1º uso |
+|---|---|---|---|---|---|
+| olivia-the-cure | 247 ms | 217 ms | 82 ms | 85 ms | 88 ms |
+| love-wins-all | 32.792 ms | 20 ms | 20 ms | 50 ms | 44 ms |
+| light-years | 265 ms | 126 ms | 122 ms | 133 ms | 249 ms |
+- **Por que o offset da mesma faixa varia:** o 1º pedaço começa no playhead do fim da decodificação, e esse ponto muda de rodada para rodada (5,0–6,4 s depois do início). Pedaços diferentes dão âncoras diferentes.
+- **Sessão inteira:** 10–15 s no Vulkan, 19–26 s na CPU.
+- **Formato 251 real:** decodifica com o leitor WebM próprio + libopus. Ex.: `OA2YUsJyQI0.webm`, 5.193.212 bytes → 4.745.176 amostras = 296,57 s (faixa de 297 s), em ~0,6 s.
+- **Rodada anterior, com o formato 140 (AAC):** antes desta correção, olivia deu +10 ms (Vulkan) e −127 ms (CPU) na 1ª correção. A regra de formato vem da medição do controlador:
+  - o 140 chega 36 ms depois do 251;
+  - nas 15 faixas do spike, o erro por trecho do 1º verso soma 4926 ms com o 251 e 5124 ms com o 140;
+  - na 1ª correção de olivia, o erro contra a legenda é de 50 ms com o 251 e de 230 ms com o 140.
 - **Língua:** `language_of` acerta 15/15 nos LRCs do spike (`examples/lang_check.rs`).
 - **Mac (Metal):** sem rodada no Mac (o Mac do dono não roda carga pesada). O job `asr-macos` do CI prova a transcrição com Metal, não a sessão: a meta de ≤ 10 s no Mac não foi medida (a rede do GitHub não alcança o YouTube).
 
