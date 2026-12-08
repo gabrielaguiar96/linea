@@ -1,9 +1,16 @@
 mod app_state;
 mod media_commands;
+// Nothing in the app starts the frame server yet: the player mode (plan 5, Task 5) does, and drops this allow.
+#[cfg_attr(not(feature = "embed-gate"), allow(dead_code))]
+mod player;
 mod settings;
 mod window;
 #[cfg(feature = "control")]
 mod control;
+
+/// The frame server, for the embed gate example only (plan 5, Task 1).
+#[cfg(feature = "embed-gate")]
+pub use player::frame;
 
 use app_state::{get_state, start_ticker, AppContext};
 use media_commands::{artwork_data_url, control_media};

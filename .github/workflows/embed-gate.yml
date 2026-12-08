@@ -1,0 +1,117 @@
+name: embed-gate
+# Plan 5, Task 1: does the official YouTube player play in the production frame (served from
+# http://localhost by player::frame, inside a page from the app's own scheme) in each webview: WebKitGTK,
+# WKWebView, WebView2? The gate app plays the spike's 32 clips with no click while the system's
+# now-playing probe watches; the records, screenshots and a summary are the job's artifact. A job is
+# green when every video was measured; whether they played is read from the records
+# (docs/spikes/sync-gate/results/embed.md).
+on:
+  pull_request:
+    paths:
+      - src-tauri/src/player/**
+      - src-tauri/examples/**
+      - src-tauri/Cargo.toml
+      - scripts/fixtures/embed-gate-videos.json
+      - scripts/embed-gate/**
+      - .github/workflows/embed-gate.yml
+  workflow_dispatch:
+
+concurrency:
+  group: embed-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Always with custom-protocol: the parent page comes embedded with the production CSP (see the example).
+  GATE_FEATURES: embed-gate,tauri/custom-protocol
+
+jobs:
+  gate-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+      # The GStreamer codecs: without -bad and -libav the WebKitGTK plays no audio and the player stays at -1.
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev xvfb dbus dbus-x11 ffmpeg gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+      # The library's generate_context! needs its frontendDist (dist/ is not in git).
+      - run: bun install --frozen-lockfile && bun run build
+      - run: cargo test -p linea --lib player::frame
+      # The workspace clippy skips examples with required-features.
+      - run: cargo clippy -p linea --example embed_gate --features "$GATE_FEATURES" -- -D warnings
+      - run: cargo build -p linea --example embed_gate --features "$GATE_FEATURES"
+      - run: cargo build -p linea-media --example probe
+      - name: Gate (Xvfb, the app and the probe on one private D-Bus, audio to fakesink)
+        timeout-minutes: 30
+        run: |
+          Xvfb :97 -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 &
+          sleep 1
+          export DISPLAY=:97 PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
+          export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
+          # No sound server: the WebKitGTK autoaudiosink falls to fakesink, so the player runs and nothing sounds.
+          export GST_PLUGIN_FEATURE_RANK=pulsesink:NONE,pipewiresink:NONE,alsasink:NONE,osssink:NONE,jackaudiosink:NONE
+          export GST_DEBUG=autodetect:4
+          dbus-run-session -- bash scripts/embed-gate/run.sh gate-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: embed-gate-linux
+          path: gate-out
+
+  gate-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+      # Without the adapter the system source does not exist and `probe watch` exits at once (code 3).
+      - name: Build mediaremote-adapter
+        run: echo "LINEA_MEDIAREMOTE_DIR=$(sh scripts/macos/build-mediaremote-adapter.sh "$RUNNER_TEMP/mra")" >> "$GITHUB_ENV"
+      - run: bun install --frozen-lockfile && bun run build
+      - run: cargo test -p linea --lib player::frame
+      - run: cargo clippy -p linea --example embed_gate --features "$GATE_FEATURES" -- -D warnings
+      - run: cargo build -p linea --example embed_gate --features "$GATE_FEATURES"
+      - run: cargo build -p linea-media --example probe
+      - name: Gate
+        timeout-minutes: 30
+        run: bash scripts/embed-gate/run.sh gate-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: embed-gate-macos
+          path: gate-out
+
+  gate-windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile && bun run build
+      - run: cargo test -p linea --lib player::frame
+      - run: cargo clippy -p linea --example embed_gate --features "$GATE_FEATURES" -- -D warnings
+      - run: cargo build -p linea --example embed_gate --features "$GATE_FEATURES"
+      - run: cargo build -p linea-media --example probe
+      - name: Gate
+        timeout-minutes: 30
+        run: bash scripts/embed-gate/run.sh gate-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: embed-gate-windows
+          path: gate-out
