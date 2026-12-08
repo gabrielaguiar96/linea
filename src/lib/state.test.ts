@@ -91,6 +91,17 @@ describe("applyState", () => {
     expect(view.calibrationOffsetMs).toBe(-250);
   });
 
+  test("the sync status passes through; absent or null is no session", () => {
+    const document = { synced: true, lines: [{ id: "l0", text: "all", timestampMs: 57_000 }] };
+    const preparing = applyState(initialView, wire({ lyrics: { status: "found", origin: "lrclib", document, sync: { status: "preparing", percent: 40 } } }));
+    expect(preparing.sync).toEqual({ status: "preparing", percent: 40 });
+    const unavailable = applyState(preparing, wire({ lyrics: { status: "found", origin: "lrclib", document, sync: { status: "unavailable", reason: "no-equivalent" } } }));
+    expect(unavailable.sync).toEqual({ status: "unavailable", reason: "no-equivalent" });
+    expect(applyState(unavailable, wire({ lyrics: { status: "found", origin: "lrclib", document, sync: null } })).sync).toBeNull();
+    expect(applyState(unavailable, wire()).sync).toBeNull();
+    expect(initialView.sync).toBeNull();
+  });
+
   test("the cover passes through", () => {
     const view = applyState(initialView, wire({ artwork: { status: "found", url: "https://is1-ssl.mzstatic.com/a.jpg" } }));
     expect(view.artwork).toEqual({ status: "found", url: "https://is1-ssl.mzstatic.com/a.jpg" });

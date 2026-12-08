@@ -6,6 +6,13 @@ import type { PlayheadInput } from "./playhead";
 
 export type LyricsStatus = "idle" | "loading" | "found" | "not-found" | "retrying";
 export type ArtworkStatus = "idle" | "loading" | "found" | "none";
+/** The audio sync of the shown lyrics (Rust `SyncStatus`). */
+export type SyncStatus =
+  | { status: "finding-audio" }
+  | { status: "preparing"; percent: number }
+  | { status: "transcribing" }
+  | { status: "corrected" }
+  | { status: "unavailable"; reason: string };
 
 export interface WireNowPlaying {
   title: string;
@@ -26,7 +33,8 @@ export interface WireDocument {
 export interface WireState {
   nowPlaying: WireNowPlaying | null;
   positionMs: number | null;
-  lyrics: { status: LyricsStatus; origin: string | null; document: WireDocument | null };
+  /** `sync` is absent or null while no sync session runs for this track. */
+  lyrics: { status: LyricsStatus; origin: string | null; document: WireDocument | null; sync?: SyncStatus | null };
   activeLine: number | null;
   artwork?: { status: ArtworkStatus; url: string | null };
 }
@@ -50,6 +58,7 @@ export interface ViewState {
   calibrationOffsetMs: number;
   clock: Clock | null;
   artwork: { status: ArtworkStatus; url: string | null };
+  sync: SyncStatus | null;
 }
 
 export const initialView: ViewState = {
@@ -63,6 +72,7 @@ export const initialView: ViewState = {
   calibrationOffsetMs: 0,
   clock: null,
   artwork: { status: "idle", url: null },
+  sync: null,
 };
 
 const sameLines = (a: LyricLine[], b: LyricLine[]) =>
@@ -101,6 +111,7 @@ export function applyState(prev: ViewState, next: WireState): ViewState {
     calibrationOffsetMs: document?.calibrationOffsetMs ?? 0,
     clock: clockFrom(next.nowPlaying),
     artwork: prev.artwork.status === artwork.status && prev.artwork.url === artwork.url ? prev.artwork : artwork,
+    sync: next.lyrics.sync ?? null,
   };
 }
 
