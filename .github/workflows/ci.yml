@@ -38,7 +38,7 @@ jobs:
         run: |
           cargo build -p linea --release
           # One command, the last: with `bash -e`, a `!` command in the middle never fails the step.
-          ! grep -a -q -e "__linea_control" -e "LINEA_LRCLIB_URL" -e "LINEA_NETEASE_URL" target/release/linea
+          ! grep -a -q -e "__linea_control" -e "LINEA_LRCLIB_URL" -e "LINEA_NETEASE_URL" -e "LINEA_SYNC_OFFLINE" target/release/linea
 
   app-linux:
     runs-on: ubuntu-24.04
