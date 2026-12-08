@@ -89,7 +89,9 @@ fn hex(bytes: &[u8]) -> String {
 
 /// Download `url` to `dest`: written to `dest.part`, checked against `sha256`, then renamed. A
 /// `.part` left by a call that failed or was dropped (a track change during the first model
-/// download) is continued by the next call; a whole file with the wrong hash is discarded.
+/// download) is continued by the next call; a whole file with the wrong hash is discarded. The
+/// hash is read back from the disk, not from the stream: whatever wrote to the part (an earlier,
+/// dropped call included), only the bytes in place are renamed into `dest`.
 pub(crate) async fn download_verified(
     url: &str,
     sha256: &str,
@@ -99,7 +101,8 @@ pub(crate) async fn download_verified(
     let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let part = dest.with_file_name(format!("{name}.part"));
     // A failed download keeps its part for the next call.
-    let actual = write_part(url, &part, progress).await?;
+    write_part(url, &part, progress).await?;
+    let actual = sha256_of(&part).await?;
     if actual != sha256 {
         let _ = tokio::fs::remove_file(&part).await;
         return Err(AsrError::Checksum { name, expected: sha256.to_string(), actual });
@@ -112,10 +115,10 @@ pub(crate) async fn download_verified(
 /// rest (`Range: bytes=<part length>-`). By its answer (HTTP semantics, not a retry):
 /// - 206 from that byte: the rest is appended;
 /// - 416: nothing is left to send, the part is already whole;
-/// - 200: the server sent the whole file, which replaces the part.
-///
-/// The sha256 of the whole part.
-async fn write_part(url: &str, part: &Path, progress: impl Fn(u8) + Send) -> Result<String, AsrError> {
+/// - 200: the server sent the whole file, which replaces the part;
+/// - a 206 that does not start at that byte: the part cannot be continued from this server, so it
+///   is deleted and the next call starts over.
+async fn write_part(url: &str, part: &Path, progress: impl Fn(u8) + Send) -> Result<(), AsrError> {
     let have = tokio::fs::metadata(part).await.map(|m| m.len()).unwrap_or(0);
     let client = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
@@ -128,22 +131,22 @@ async fn write_part(url: &str, part: &Path, progress: impl Fn(u8) + Send) -> Res
     }
     let response = request.send().await.map_err(download_error)?;
     if have > 0 && response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
-        return Ok(hex(&hash_of(part).await?.finalize()));
+        return Ok(());
     }
     let mut response = response.error_for_status().map_err(download_error)?;
     let resumed = have > 0 && response.status() == reqwest::StatusCode::PARTIAL_CONTENT;
     if resumed && range_start(&response) != Some(have) {
+        tokio::fs::remove_file(part).await?;
         return Err(AsrError::Download(format!("{url}: the server did not continue from byte {have}")));
     }
-    let (mut file, mut hasher, mut done) = if resumed {
-        (tokio::fs::OpenOptions::new().append(true).open(part).await?, hash_of(part).await?, have)
+    let (mut file, mut done) = if resumed {
+        (tokio::fs::OpenOptions::new().append(true).open(part).await?, have)
     } else {
-        (tokio::fs::File::create(part).await?, Sha256::new(), 0)
+        (tokio::fs::File::create(part).await?, 0)
     };
     let total = response.content_length().filter(|len| *len > 0).map(|len| len + done);
     let mut shown = None;
     while let Some(chunk) = response.chunk().await.map_err(download_error)? {
-        hasher.update(&chunk);
         file.write_all(&chunk).await?;
         done += chunk.len() as u64;
         if let Some(total) = total {
@@ -156,7 +159,7 @@ async fn write_part(url: &str, part: &Path, progress: impl Fn(u8) + Send) -> Res
     }
     file.flush().await?;
     file.sync_all().await?;
-    Ok(hex(&hasher.finalize()))
+    Ok(())
 }
 
 /// The first byte of a 206 answer (`Content-Range: bytes <first>-<last>/<size>`).
@@ -165,8 +168,8 @@ fn range_start(response: &reqwest::Response) -> Option<u64> {
     value.strip_prefix("bytes ")?.split('-').next()?.trim().parse().ok()
 }
 
-/// The hasher fed with what `path` holds.
-async fn hash_of(path: &Path) -> Result<Sha256, AsrError> {
+/// The sha256 of what `path` holds, read from the disk.
+async fn sha256_of(path: &Path) -> Result<String, AsrError> {
     use tokio::io::AsyncReadExt;
     let mut file = tokio::fs::File::open(path).await?;
     let mut hasher = Sha256::new();
@@ -174,7 +177,7 @@ async fn hash_of(path: &Path) -> Result<Sha256, AsrError> {
     loop {
         let n = file.read(&mut buf).await?;
         if n == 0 {
-            return Ok(hasher);
+            return Ok(hex(&hasher.finalize()));
         }
         hasher.update(&buf[..n]);
     }

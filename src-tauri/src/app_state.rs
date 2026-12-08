@@ -6,13 +6,15 @@ use std::time::Duration;
 use linea_core::artwork::ItunesArtwork;
 use linea_core::lyrics::{LrclibProvider, LyricsCache, NetEaseProvider, Resolver};
 #[cfg(feature = "control")]
-use crate::control::local_audio::{audio_source, AudioSlot, AudioSource, LocalAudio};
+use crate::control::local_audio::{sync_fetcher, AudioSlot};
 #[cfg(feature = "control")]
 use linea_core::playback::FakeSource;
 use linea_core::playback::{AppState, PlaybackHub, SourceRouter, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
 use linea_sync::align::LyricLine as SyncLine;
 use linea_sync::asr::{OnDemandServer, Transcriber};
-use linea_sync::fetch::{AudioFetcher, OnDemandYtDlp};
+use linea_sync::fetch::AudioFetcher;
+#[cfg(not(feature = "control"))]
+use linea_sync::fetch::OnDemandYtDlp;
 use linea_sync::session::{self, SyncRequest, SyncUpdate};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc;
@@ -52,10 +54,7 @@ impl AppContext {
         #[cfg(feature = "control")]
         let sync_audio = AudioSlot::default();
         #[cfg(feature = "control")]
-        let fetcher: Arc<dyn AudioFetcher> = match audio_source(std::env::var("LINEA_SYNC_OFFLINE").ok().as_deref()) {
-            AudioSource::Local => Arc::new(LocalAudio::new(sync_audio.clone())),
-            AudioSource::YouTube => Arc::new(OnDemandYtDlp::new(cache.clone())),
-        };
+        let fetcher = sync_fetcher(std::env::var("LINEA_SYNC_OFFLINE").ok().as_deref(), cache.clone(), sync_audio.clone());
         #[cfg(not(feature = "control"))]
         let fetcher: Arc<dyn AudioFetcher> = Arc::new(OnDemandYtDlp::new(cache.clone()));
         let sync = Arc::new(AudioSync::new(fetcher, cache));

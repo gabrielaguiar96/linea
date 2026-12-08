@@ -365,6 +365,68 @@ async fn a_server_that_ignores_the_range_sends_the_whole_file_again() {
     assert_eq!(std::fs::read(&dest).unwrap(), right);
 }
 
+/// A local HTTP server that answers every request with `head` (status line and headers, without
+/// the blank line) and `body`.
+async fn serve_raw(head: String, body: Vec<u8>) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/asset", listener.local_addr().unwrap());
+    let reply = Arc::new([format!("{head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).into_bytes(), body].concat());
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let reply = reply.clone();
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match socket.read(&mut buf).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => head.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let _ = socket.write_all(&reply).await;
+            });
+        }
+    });
+    url
+}
+
+#[tokio::test]
+async fn a_206_that_does_not_continue_the_part_discards_it() {
+    let right = model_bytes();
+    let sha = sha256_hex(&right);
+    let len = right.len();
+    // From the wrong byte, and without a Content-Range at all: either way the part cannot be continued.
+    for head in [format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-{}/{len}", len - 1), "HTTP/1.1 206 Partial Content".to_string()] {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join(MODEL_FILE);
+        let part = dir.path().join(format!("{MODEL_FILE}.part"));
+        std::fs::write(&part, &right[..1_000]).unwrap();
+        let url = serve_raw(head.clone(), right.clone()).await;
+        let error = download_verified(&url, &sha, &dest, |_| {}).await.unwrap_err();
+        assert!(matches!(error, AsrError::Download(_)), "{head}: {error}");
+        assert!(!part.exists(), "{head}: the next call starts clean instead of asking the same range forever");
+        assert!(!dest.exists());
+    }
+}
+
+#[tokio::test]
+async fn a_part_longer_than_the_file_is_discarded_and_the_next_call_starts_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join(MODEL_FILE);
+    let part = dir.path().join(format!("{MODEL_FILE}.part"));
+    let right = model_bytes();
+    let sha = sha256_hex(&right);
+    std::fs::write(&part, [right.as_slice(), b"stray bytes"].concat()).unwrap();
+    let (url, ranges) = serve_ranged(right.clone(), None).await;
+    let error = download_verified(&url, &sha, &dest, |_| {}).await.unwrap_err();
+    assert!(matches!(error, AsrError::Checksum { .. }), "{error}");
+    assert!(!part.exists(), "the part past the end is gone");
+    download_verified(&url, &sha, &dest, |_| {}).await.unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap(), right);
+    assert_eq!(*ranges.lock().unwrap(), vec![Some(right.len() + 11), None], "416, then the whole file");
+}
+
 #[tokio::test]
 async fn a_verified_model_in_the_cache_is_used_as_is() {
     let cache = tempfile::tempdir().unwrap();
