@@ -13,11 +13,15 @@
 //! Sec-Fetch-Dest), so a frame that never booted shows how far it got.
 //!
 //! Exit code: 0 after the gate's `done` record with every video measured; 5 when the gate gave up
-//! (a `fatal` record: no player, or a script error); 3 when the frame never booted (no `boot` record
-//! within a minute: the frame was blocked or never loaded); 4 at the deadline; 2 on a setup error.
+//! (a `fatal` record: no player, or a script error); 6 when `done` counts fewer videos than the list;
+//! 3 when the frame never booted (no `boot` record within a minute: the frame was blocked or never
+//! loaded); 4 at the deadline; 2 on a setup error or when run outside CI without being asked.
+//!
+//! It opens a window and plays sound, so it runs only in CI (`CI=true`) or when asked with
+//! `LINEA_ALLOW_WINDOWS=1` (AGENTS.md, rule 4: nothing does that on a developer's desktop).
 //!
 //!   cargo build -p linea --example embed_gate --features embed-gate,tauri/custom-protocol
-//!   LINEA_GATE_OUT=gate.jsonl target/debug/examples/embed_gate
+//!   LINEA_ALLOW_WINDOWS=1 LINEA_GATE_OUT=gate.jsonl target/debug/examples/embed_gate
 //!
 //! Always with `tauri/custom-protocol`: the page comes embedded with the production CSP, as in the
 //! real `main`, and without it this context and the library's would both emit the macOS Info.plist
@@ -26,7 +30,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use linea_lib::frame::{FrameApi, FrameServer};
+use linea_lib::frame::{self, FrameApi, FrameServer};
 use tauri::WebviewWindowBuilder;
 
 const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -34,6 +38,10 @@ const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
 const DEADLINE: Duration = Duration::from_secs(35 * 60);
 
 fn main() {
+    if std::env::var("CI").as_deref() != Ok("true") && std::env::var("LINEA_ALLOW_WINDOWS").as_deref() != Ok("1") {
+        eprintln!("embed_gate: it opens a window and plays YouTube; it runs in CI (CI=true) or with LINEA_ALLOW_WINDOWS=1");
+        std::process::exit(2);
+    }
     let Some(out) = std::env::var_os("LINEA_GATE_OUT").map(PathBuf::from) else {
         eprintln!("embed_gate: set LINEA_GATE_OUT to the file that receives the records");
         std::process::exit(2);
@@ -67,19 +75,27 @@ fn main() {
     std::process::exit(code);
 }
 
-/// Waits on the records file: at the `done` record, 0, or 5 after a `fatal` one; 3 with no `boot`
-/// record by `BOOT_TIMEOUT`; 4 at `DEADLINE`. A timeout leaves its own record, so the file tells why
-/// the gate ended.
+/// Waits on the records file: at the `done` record, 0, or 5 after a `fatal` one, or 6 when it counts
+/// fewer videos than the list; 3 with no `boot` record by `BOOT_TIMEOUT`; 4 at `DEADLINE`. A timeout
+/// leaves its own record, so the file tells why the gate ended.
 fn watch(out: &Path) -> i32 {
     let started = Instant::now();
     loop {
         std::thread::sleep(Duration::from_secs(1));
-        let kinds = record_kinds(out);
-        if kinds.iter().any(|k| k == "done") {
-            return if kinds.iter().any(|k| k == "fatal") { 5 } else { 0 };
+        let records = records(out);
+        let kinds: Vec<&str> = records.iter().filter_map(|r| r.get("kind").and_then(|k| k.as_str())).collect();
+        if let Some(done) = records.iter().find(|r| r.get("kind").and_then(|k| k.as_str()) == Some("done")) {
+            let measured = done.get("videos").and_then(|v| v.as_u64()).unwrap_or(0);
+            return if kinds.contains(&"fatal") {
+                5
+            } else if measured != frame::gate_video_count() as u64 {
+                6
+            } else {
+                0
+            };
         }
         let waited = started.elapsed();
-        if !kinds.iter().any(|k| k == "boot") && waited >= BOOT_TIMEOUT {
+        if !kinds.contains(&"boot") && waited >= BOOT_TIMEOUT {
             append(out, &serde_json::json!({ "kind": "no-boot", "afterMs": waited.as_millis() as u64 }));
             return 3;
         }
@@ -90,13 +106,8 @@ fn watch(out: &Path) -> i32 {
     }
 }
 
-fn record_kinds(out: &Path) -> Vec<String> {
-    std::fs::read_to_string(out)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter_map(|record| record.get("kind").and_then(|k| k.as_str()).map(str::to_owned))
-        .collect()
+fn records(out: &Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(out).unwrap_or_default().lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
 }
 
 fn append(out: &Path, record: &serde_json::Value) {

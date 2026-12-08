@@ -139,6 +139,7 @@ impl FrameServer {
         let server = Arc::new(server);
         let routes = Routes {
             api,
+            hosts: [format!("localhost:{}", addr.port()), format!("127.0.0.1:{}", addr.port())],
             html: frame_html(api, &parents),
             csp: frame_csp(api, &parents),
             #[cfg(any(test, feature = "embed-gate"))]
@@ -172,6 +173,12 @@ impl Drop for FrameServer {
     }
 }
 
+/// How many videos the gate plays: its `done` record must count as many.
+#[cfg(any(test, feature = "embed-gate"))]
+pub fn gate_video_count() -> usize {
+    serde_json::from_str::<Vec<serde_json::Value>>(GATE_VIDEOS).map(|videos| videos.len()).unwrap_or(0)
+}
+
 /// The gate's records file, from `LINEA_GATE_OUT`; only the gate has one.
 #[cfg(any(test, feature = "embed-gate"))]
 fn gate_out(api: FrameApi) -> io::Result<Option<PathBuf>> {
@@ -188,9 +195,12 @@ fn gate_out(_api: FrameApi) -> io::Result<Option<PathBuf>> {
     Ok(None)
 }
 
-/// What the server answers: exact method and path, everything else is 404.
+/// What the server answers: only its own `Host` (else 421), exact method and path (else 404).
 struct Routes {
     api: FrameApi,
+    /// The only `Host` values answered: another one is a page from another name that resolves to
+    /// 127.0.0.1 (DNS rebinding).
+    hosts: [String; 2],
     html: String,
     csp: String,
     #[cfg(any(test, feature = "embed-gate"))]
@@ -204,6 +214,11 @@ impl Routes {
         #[cfg(any(test, feature = "embed-gate"))]
         if self.api == FrameApi::Gate && path != "/gate-record" {
             log_request(&request);
+        }
+        let host = request.headers().iter().find(|h| h.field.equiv("Host")).map(|h| h.value.as_str());
+        if !host.is_some_and(|host| self.hosts.iter().any(|ours| ours.eq_ignore_ascii_case(host))) {
+            let _ = request.respond(status(421));
+            return;
         }
         let reply = match (request.method(), path.as_str()) {
             (tiny_http::Method::Get, "/yt-frame.html") => {
@@ -290,8 +305,12 @@ mod tests {
 
     /// One raw HTTP/1.1 request to the server, so the path reaches it exactly as written.
     fn send(server: &FrameServer, method: &str, path: &str, body: &str) -> Reply {
+        send_to(server, &format!("localhost:{}", server.port()), method, path, body)
+    }
+
+    fn send_to(server: &FrameServer, host: &str, method: &str, path: &str, body: &str) -> Reply {
         let mut stream = TcpStream::connect(server.addr).expect("connect");
-        write!(stream, "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()).expect("write");
+        write!(stream, "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()).expect("write");
         let mut raw = String::new();
         stream.read_to_string(&mut raw).expect("read");
         let (head, body) = raw.split_once("\r\n\r\n").expect("a full reply");
@@ -370,6 +389,26 @@ mod tests {
         }
         assert_eq!(send(&server, "POST", "/gate-record", r#"{"kind":"boot"}"#).status, 404);
         assert_eq!(send(&server, "POST", "/yt-frame.html", "").status, 404);
+    }
+
+    #[test]
+    fn the_frame_server_answers_only_its_own_host() {
+        // DNS rebinding: a page from another name that resolves to 127.0.0.1 sends its own Host.
+        let server = FrameServer::start(FrameApi::YouTube).expect("start");
+        let port = server.port();
+        for host in [format!("localhost:{port}"), format!("127.0.0.1:{port}"), format!("LOCALHOST:{port}")] {
+            assert_eq!(send_to(&server, &host, "GET", "/yt-frame.html", "").status, 200, "Host: {host}");
+        }
+        for host in ["evil.example".to_string(), format!("evil.example:{port}"), "localhost".to_string(), format!("localhost:{}", port.wrapping_add(1)), format!("[::1]:{port}")] {
+            let reply = send_to(&server, &host, "GET", "/yt-frame.html", "");
+            assert_eq!(reply.status, 421, "Host: {host}");
+            assert!(reply.body.is_empty() && reply.header("Content-Security-Policy").is_none());
+        }
+    }
+
+    #[test]
+    fn the_gate_knows_how_many_videos_it_plays() {
+        assert_eq!(gate_video_count(), 32);
     }
 
     #[cfg(feature = "control")]

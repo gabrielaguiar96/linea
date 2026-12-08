@@ -24,6 +24,7 @@ O Linea foi reescrito a partir do repo privado `lyric-overlay-plus` por transpla
 | `crates/linea-media/src/gsmtc/` | `360b4df9:src-tauri/src/media/windows_gsmtc.rs`: leitura e controle. Mudança: o relógio vale no `LastUpdatedTime` da sessão (o antigo usava a hora da leitura, o que atrasava a letra entre eventos); sai o retrato de UI | `gsmtc::tests` (10) |
 | `crates/linea-media/src/mediaremote/`, `scripts/macos/build-mediaremote-adapter.sh` | novos: o `macos_mediaremote.rs` antigo só tinha o nome. Lê `mediaremote-adapter` (BSD-3, `THIRD_PARTY.md`) por `/usr/bin/perl`; depois de um seek, relê com `get`. O adapter roda atrás de um vigia em `sh` que o mata quando o app fecha ou cai | `mediaremote::tests` (12), `stream_tests` (5) |
 | `crates/linea-core/src/artwork/` | `346c2e17:src-tauri/src/artwork/album_resolver.rs` (funções puras, verbatim) e `data_url.rs`. Mudanças: o provedor tem URL base (testado contra servidor local), só baixa de `https://*.mzstatic.com`, teto de 2 MB; a capa segue a faixa no hub com o mesmo epoch e o mesmo backoff da letra | `itunes_tests` (9, portados), `artwork::tests` (6), `playback::tests` (capa, 5) |
+| `scripts/fixtures/embed-gate-videos.json` (os 32 clipes do portão do player, plano 5, Task 1) | `06638261:spikes/sync-gate/embed-probe/videos.json` (cópia sem mudança; o spike do embed, `docs/spikes/sync-gate/results/embed.md`) | `player::frame::tests::the_gate_records_one_json_line_per_post` e `the_gate_knows_how_many_videos_it_plays` conferem os 32 |
 
 ## Sincronia por áudio: origem de cada módulo
 
