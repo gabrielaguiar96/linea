@@ -7,6 +7,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
 
 - `crates/linea-core/`: plain Rust, no Tauri. Types, title normalization, lyric sources, cache, resolver,
   calibration and the playback clock. Everything here is testable with `cargo test` on any OS.
+- `crates/linea-sync/`: the audio sync. Pure alignment (`align/`) plus the I/O that feeds it: yt-dlp
+  (`fetch/`), decoding (`audio/`), the speech server (`asr/`) and one session per track (`session/`).
 - `src-tauri/`: the Tauri 2 app that wires the core to the UI.
 - `src/`: the Svelte 5 UI.
 - `tools/`: developer CLIs (control CLI).
@@ -14,6 +16,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
 
 ## How to test
 
+- Rust: `rust-toolchain.toml` pins the toolchain (1.100.1, with clippy); the workflows install the same
+  version. Lint with `cargo clippy --workspace --all-targets -- -D warnings`.
 - Core: `cargo test -p linea-core`
 - Web and scripts: `bun test`
 - App, in the background (Linux, invisible and silent):
@@ -24,6 +28,34 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   ```
   The app runs under Xvfb with its own D-Bus session and no sound server; drive it with
   `bun tools/linea-ctl.ts` (`state`, `fake`, `action`, `dom`, `wait`).
+- `LINEA_SYNC_OFFLINE=1` (control builds only, read once at startup): the audio sync takes its audio
+  only from the file the control server was given (`fake --audio FILE`), never from yt-dlp or
+  YouTube; with no file, a session ends in `unavailable("no-equivalent")`. Every script that runs
+  the app for tests sets it (`scripts/headless/run-linux.sh`, `scripts/macos/capture-modes.sh`).
+  Unset, or in release builds, the sync uses yt-dlp.
+- Audio sync, end to end, with the real speech server and model (Linux; its own app instance, since
+  `LINEA_LRCLIB_URL` and `LINEA_NETEASE_URL`, control builds only, point the lyric sources at a local
+  fake for the app's whole life):
+  ```sh
+  cargo build -p linea-sync --example anchors --example transcribe
+  LINEA_E2E=1 LINEA_E2E_SYNC=1 LINEA_LRCLIB_URL=http://127.0.0.1:47910 \
+    LINEA_NETEASE_URL=http://127.0.0.1:47910 LINEA_E2E_RUNTIME_DIR=<dir> \
+    sh scripts/headless/run-linux.sh "bun test tests/e2e/sync.e2e.test.ts"
+  ```
+  `LINEA_E2E_SYNC=1` selects it (without it, it is skipped; with it, missing setup fails it). It is
+  the only test that downloads the model and CrispASR, once, into `LINEA_E2E_RUNTIME_DIR`, before the
+  app starts and timed apart (`scripts/headless/provision-sync-runtime.sh`); its 60 s limit covers
+  only `found` to `corrected`. The fixture comes from `scripts/fixtures/make-sync-fixture.sh`.
+
+## Speech runtime
+
+One model and one runtime, everywhere (decided 2026-12-07):
+- **Model:** Cohere Transcribe 2 Nano, GGUF Q8 (`cohere-transcribe-2-nano-q8_0.gguf`, 504 MB, Apache-2.0),
+  revision and sha256 pinned in `crates/linea-sync/src/asr/provision.rs`. Downloaded on first use to
+  `$LINEA_CACHE_DIR/models`, never shipped in the installer.
+- **Runtime:** CrispASR v0.8.57 (MIT), a resident local server. Linux and Windows use the pinned release
+  builds (Vulkan or CPU, by the capability rule in `asr/mod.rs`); the Mac uses the Metal build from
+  `scripts/macos/build-crispasr.sh`.
 
 ## Rules
 

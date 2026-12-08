@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { isAbsolute, resolve } from "node:path";
 import { buildRequest, run } from "./linea-ctl";
 
 describe("buildRequest", () => {
@@ -17,6 +18,14 @@ describe("buildRequest", () => {
   test("fake paused and fake --clear", () => {
     expect(buildRequest(["fake", "--title", "t", "--artist", "a", "--duration", "1000", "--position", "0", "--paused"]).body).toMatchObject({ playing: false });
     expect(buildRequest(["fake", "--clear"])).toEqual({ method: "POST", path: "/__linea_control/fake-source", body: null });
+  });
+
+  test("fake --audio sends the file's absolute path for the sync", () => {
+    const body = buildRequest(["fake", "--title", "t", "--artist", "a", "--duration", "44000", "--position", "0", "--audio", "tests/media/fixtures/sync-fixture.m4a"]).body;
+    expect(body).toMatchObject({ audio: resolve("tests/media/fixtures/sync-fixture.m4a") });
+    expect(isAbsolute((body as { audio: string }).audio)).toBe(true);
+    expect(buildRequest(["fake", "--title", "t", "--artist", "a", "--duration", "1000", "--position", "0"]).body).not.toHaveProperty("audio");
+    expect(() => buildRequest(["fake", "--title", "t", "--artist", "a", "--duration", "1000", "--position", "0", "--audio"])).toThrow();
   });
 
   test("actions", () => {

@@ -11,6 +11,13 @@
 #
 # Env: LINEA_SHOT=<file.png> captures the virtual screen before exiting;
 #      DISPLAY_NUM (default 95), LINEA_CONTROL_PORT (default 47900).
+#      LINEA_E2E_RUNTIME_DIR=<dir> keeps the speech model and CrispASR there (its models/ and bin/
+#      are linked into the fresh cache), so the sync e2e downloads them once, before the app starts
+#      and timed apart (provision-sync-runtime.sh; needs the `transcribe` example built); everything
+#      else, the words heard included, starts empty on every run.
+#      LINEA_LRCLIB_URL, LINEA_NETEASE_URL reach the app (control builds read the lyric sources there).
+# The app runs with LINEA_SYNC_OFFLINE=1: the audio sync never reaches YouTube (see AGENTS.md).
+# The command gets LINEA_APP_PID, the app's process id.
 set -eu
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 APP="$ROOT/target/debug/linea"
@@ -18,11 +25,30 @@ APP="$ROOT/target/debug/linea"
 DISPLAY_NUM="${DISPLAY_NUM:-95}"
 export LINEA_CONTROL_PORT="${LINEA_CONTROL_PORT:-47900}"
 LINEA_CACHE_DIR="$(mktemp -d)"
-export LINEA_CACHE_DIR
+export LINEA_CACHE_DIR LINEA_SYNC_OFFLINE=1
+XVFB=
+# The fresh cache goes on exit; on a failure, the end of the app's log (kept in it) goes to stderr
+# first. Its models/ and bin/ are symlinks: `rm -r` unlinks a symlink and never descends into it,
+# so LINEA_E2E_RUNTIME_DIR stays.
+on_exit() {
+  status=$?
+  [ -z "$XVFB" ] || kill "$XVFB" 2>/dev/null || true
+  if [ "$status" -ne 0 ] && [ -s "$LINEA_CACHE_DIR/app.log" ]; then
+    echo "run-linux.sh: exit $status; app.log, last 40 lines:" >&2
+    tail -40 "$LINEA_CACHE_DIR/app.log" >&2
+  fi
+  rm -rf "$LINEA_CACHE_DIR" || true
+}
+trap on_exit EXIT
+if [ -n "${LINEA_E2E_RUNTIME_DIR:-}" ]; then
+  sh "$ROOT/scripts/headless/provision-sync-runtime.sh" "$LINEA_E2E_RUNTIME_DIR"
+  mkdir -p "$LINEA_E2E_RUNTIME_DIR/models" "$LINEA_E2E_RUNTIME_DIR/bin"
+  ln -s "$LINEA_E2E_RUNTIME_DIR/models" "$LINEA_CACHE_DIR/models"
+  ln -s "$LINEA_E2E_RUNTIME_DIR/bin" "$LINEA_CACHE_DIR/bin"
+fi
 
 Xvfb ":$DISPLAY_NUM" -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 &
 XVFB=$!
-trap 'kill $XVFB 2>/dev/null || true' EXIT
 sleep 1
 
 export DISPLAY=":$DISPLAY_NUM" PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
@@ -32,11 +58,13 @@ export APP CMD="$1" LINEA_SHOT="${LINEA_SHOT:-}"
 dbus-run-session -- sh -c '
   "$APP" > "$LINEA_CACHE_DIR/app.log" 2>&1 &
   PID=$!
+  export LINEA_APP_PID=$PID # tests that need the app process (its page process is a descendant)
   tries=0
   until curl -sf "http://127.0.0.1:$LINEA_CONTROL_PORT/__linea_control/state" >/dev/null; do
     tries=$((tries + 1))
     if ! kill -0 $PID 2>/dev/null || [ $tries -gt 60 ]; then
-      echo "app did not start; log:" >&2; tail -30 "$LINEA_CACHE_DIR/app.log" >&2; exit 3
+      echo "app did not start (its log follows)" >&2
+      kill $PID 2>/dev/null; wait $PID 2>/dev/null; exit 3
     fi
     sleep 0.5
   done
@@ -47,5 +75,6 @@ dbus-run-session -- sh -c '
     ffmpeg -y -loglevel error -f x11grab -video_size 1280x800 -i "$DISPLAY" -frames:v 1 "$LINEA_SHOT"
   fi
   kill $PID 2>/dev/null
+  wait $PID 2>/dev/null # gone before its cache is deleted
   exit $STATUS
 '

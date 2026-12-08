@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use linea_core::playback::{NowPlaying, NowPlayingSource, PlaybackAction};
 
-use super::stream::{run_stream, spawn_guarded, StreamControl};
+use super::stream::{run_stream, spawn_adapter, StreamControl};
 use super::{adapter_args, needs_recheck, now_playing_from_payload, payload_from_stream_line, RecheckGate, SOURCE_PREFIX};
 use crate::latest::{now_ms, Latest};
 
@@ -86,7 +86,7 @@ impl MediaRemoteSource {
                 reader.latest.update(Ok(track.into_iter().collect()), read_at);
             };
             let on_exit = || reader.latest.update(Err("mediaremote-adapter stopped".into()), now_ms());
-            run_stream(reader.control.clone(), || spawn_guarded(PERL, &stream_args), on_line, on_exit);
+            run_stream(reader.control.clone(), || spawn_adapter(PERL, &stream_args), on_line, on_exit);
         });
         if let Err(error) = spawned {
             tracing::warn!(%error, "cannot start the mediaremote reader");

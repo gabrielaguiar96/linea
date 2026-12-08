@@ -78,9 +78,10 @@ pub(crate) fn needs_recheck(previous: Option<&NowPlaying>, next: &NowPlaying) ->
     previous.position_now(next.position_at_ms).abs_diff(next.position_ms) > SEEK_JUMP_MS
 }
 
-/// Wait before restart `attempt` (0-based) of a dead adapter: 1, 2, 4, 8 s, then every 30 s.
+/// Wait before restart `attempt` (0-based) of a dead adapter: 1, 2, 4, 8 s, then every 30 s
+/// (the rule lives in `linea-proc`, shared with the other supervised children).
 pub(crate) fn restart_delay(attempt: u32) -> Duration {
-    Duration::from_secs(if attempt < 4 { 1 << attempt } else { 30 })
+    linea_proc::restart_delay(attempt)
 }
 
 /// The adapter command for a transport action (MediaRemote command ids: 0 play, 1 pause,

@@ -1,0 +1,32 @@
+[package]
+name = "linea-sync"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Linea sync: aligns lyrics to the words a resident speech server hears in the audio."
+
+[dependencies]
+regex = "1"
+unicode-normalization = "0.1"
+symphonia = { version = "0.5", default-features = false, features = ["aac", "isomp4"] }
+opus = "0.4"
+rubato = "0.16"
+hound = "3"
+thiserror = "2"
+linea-proc = { path = "../linea-proc" }
+async-trait = "0.1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls-native-roots"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "rt", "sync", "time"] }
+tracing = "0.1"
+flate2 = "1"
+tar = "0.4"
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+whatlang = "0.16"
+tempfile = "3"
+
+[dev-dependencies]
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "test-util"] }

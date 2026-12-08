@@ -21,7 +21,7 @@ fn wait_until(mut condition: impl FnMut() -> bool, timeout: Duration) -> bool {
 /// A fake adapter: prints its lines, then sleeps with a unique marker so the test can find it.
 fn fake(lines: &str, marker: &str) -> impl FnMut() -> std::io::Result<(Guarded, std::process::ChildStdout)> + Send + 'static {
     let script = format!("printf '{lines}'; exec sleep {marker}");
-    move || spawn_guarded("/bin/sh", &["-c".into(), script.clone()])
+    move || spawn_adapter("/bin/sh", &["-c".into(), script.clone()])
 }
 
 #[test]
@@ -53,7 +53,7 @@ fn an_exited_adapter_restarts_with_backoff() {
     let control = Arc::new(StreamControl::default());
     let exits = Arc::new(AtomicUsize::new(0));
     let (c, e) = (control.clone(), exits.clone());
-    let spawn = || spawn_guarded("/bin/sh", &["-c".into(), "printf 'x\\n'".into()]);
+    let spawn = || spawn_adapter("/bin/sh", &["-c".into(), "printf 'x\\n'".into()]);
     let thread = std::thread::spawn(move || run_stream(c, spawn, |_| {}, move || { e.fetch_add(1, Ordering::SeqCst); }));
     assert!(wait_until(|| exits.load(Ordering::SeqCst) >= 2, Duration::from_secs(4)), "restarted after 1 s");
     control.stop();

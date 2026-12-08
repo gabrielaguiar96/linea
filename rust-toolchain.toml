@@ -1,0 +1,4 @@
+# The Rust that builds and lints Linea, here and in CI (the workflows pin the same version).
+[toolchain]
+channel = "1.100.1"
+components = ["clippy"]

@@ -1,0 +1,175 @@
+//! Speech to timed words, used only to sync lyrics that already exist (AGENTS.md rule 2): a resident
+//! CrispASR server running Cohere Transcribe 2 Nano, the provisioning of its model and binary
+//! (pinned and verified), and the rule that picks the Vulkan or the CPU build.
+
+mod crisp;
+pub(crate) mod provision;
+mod system;
+#[cfg(test)]
+mod tests;
+
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+
+pub use crisp::CrispServer;
+pub use provision::{ensure_crispasr, ensure_model};
+pub(crate) use system::check_windows_runtime;
+
+use crate::align::Word;
+use crate::on_demand::OnDemand;
+
+#[derive(Debug, thiserror::Error)]
+pub enum AsrError {
+    #[error("i/o: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("download failed: {0}")]
+    Download(String),
+    #[error("{name}: sha256 {actual}, expected {expected}")]
+    Checksum { name: String, expected: String, actual: String },
+    #[error("cannot unpack {0}")]
+    Archive(String),
+    #[error("the speech server did not start: {0}")]
+    Start(String),
+    #[error("LINEA_CRISPASR_BIN does not name the CrispASR binary (scripts/macos/build-crispasr.sh)")]
+    NoMacBinary,
+    #[error("no CrispASR build for {0}")]
+    Unsupported(String),
+    /// Windows lacks DLLs the CrispASR build loads but does not ship (Visual C++ runtime, Media
+    /// Foundation). The session reports it as `unavailable("windows-runtime")`.
+    #[error("Windows is missing {0:?}")]
+    WindowsRuntimeMissing(Vec<String>),
+    /// This chunk was lost: the request failed, or the server could not be restarted for it. The
+    /// next call starts over (restart with backoff). The session leaves the chunk out of what it
+    /// keeps as heard, so a later session transcribes it again.
+    #[error("the chunk was not transcribed: {0}")]
+    ChunkFailed(String),
+}
+
+/// Speech to words with their times in the chunk.
+#[async_trait::async_trait]
+pub trait Transcriber: Send + Sync {
+    /// The words heard in `wav` (16 kHz mono), spoken in `language` (ISO-639-1).
+    ///
+    /// Calls are served one at a time. A call that finds the server down waits for its restart:
+    /// the backoff (1, 2, 4, 8, then 30 s) plus the model load. A failed request or restart is
+    /// `Err(AsrError::ChunkFailed)`: only that chunk is lost, and the caller can tell it from a
+    /// chunk where nothing was sung (`Ok(vec![])`).
+    async fn transcribe(&self, wav: Vec<u8>, language: &str) -> Result<Vec<Word>, AsrError>;
+}
+
+/// The CrispASR build for Linux and Windows. The Mac always runs its Metal build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Backend {
+    Vulkan,
+    Cpu,
+}
+
+/// Vulkan devices that are the CPU in disguise: the CPU build is faster than them.
+const SOFTWARE_DEVICES: [&str; 3] = ["llvmpipe", "lavapipe", "swiftshader"];
+/// Where the choice is remembered, in `<cache>/models`.
+const BACKEND_FILE: &str = "backend.json";
+
+/// The capability rule (AGENTS.md rule 1: no "try Vulkan, fall back on failure"): Vulkan when the
+/// Vulkan build's startup log lists at least one device (`ggml_vulkan: N = <name>`) that is not a
+/// software rasterizer; otherwise the CPU build. The Vulkan build never falls back to the CPU itself.
+///
+/// The rule reads only the device list (the plan's limit): a listed GPU whose driver later fails
+/// to load the model is still chosen, and that start fails with its error.
+pub fn choose_backend(vulkan_startup_log: &str) -> Backend {
+    let hardware = device_line().captures_iter(vulkan_startup_log).any(|device| {
+        let name = device[1].to_lowercase();
+        !SOFTWARE_DEVICES.iter().any(|software| name.contains(software))
+    });
+    if hardware {
+        Backend::Vulkan
+    } else {
+        Backend::Cpu
+    }
+}
+
+/// `ggml_vulkan: 0 = AMD Radeon RX 6750 XT (RADV NAVI22) (radv) | uma: 0 | …`: the name runs up to the first `|`.
+fn device_line() -> &'static Regex {
+    static DEVICE: OnceLock<Regex> = OnceLock::new();
+    DEVICE.get_or_init(|| Regex::new(r"(?m)^ggml_vulkan: \d+ = ([^|\r\n]+)").expect("valid regex"))
+}
+
+#[derive(Serialize, Deserialize)]
+struct BackendChoice {
+    backend: Backend,
+}
+
+/// The backend remembered in `models_dir/backend.json`. Without a readable one it is decided and
+/// written down:
+/// - no Vulkan loader on the machine (`vulkan_loader_present` false, Windows only): the CPU build,
+///   without starting the Vulkan build;
+/// - otherwise `probe` gives the Vulkan build's startup log and [`choose_backend`] decides. A probe
+///   that could not run the build is an error, and nothing is written.
+pub(crate) async fn load_or_choose<F, Fut>(models_dir: &Path, vulkan_loader_present: bool, probe: F) -> Result<Backend, AsrError>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<String, AsrError>>,
+{
+    let path = models_dir.join(BACKEND_FILE);
+    let remembered = std::fs::read(&path).ok().and_then(|bytes| serde_json::from_slice::<BackendChoice>(&bytes).ok());
+    if let Some(choice) = remembered {
+        return Ok(choice.backend);
+    }
+    let backend = if vulkan_loader_present { choose_backend(&probe().await?) } else { Backend::Cpu };
+    std::fs::create_dir_all(models_dir)?;
+    let json = serde_json::to_vec(&BackendChoice { backend }).map_err(std::io::Error::other)?;
+    std::fs::write(&path, json)?;
+    Ok(backend)
+}
+
+/// The speech server for this machine. Linux and Windows: the remembered backend, or the one the
+/// capability rule decides (the first time only). Mac: the Metal build.
+pub async fn start_for_machine(cache: &Path, model: PathBuf) -> Result<CrispServer, AsrError> {
+    if cfg!(target_os = "macos") {
+        // The backend argument is ignored on the Mac.
+        return CrispServer::start(ensure_crispasr(cache, Backend::Cpu).await?, model).await;
+    }
+    let backend = load_or_choose(&cache.join("models"), system::vulkan_loader_present(), || async {
+        let vulkan = ensure_crispasr(cache, Backend::Vulkan).await?;
+        crisp::startup_log(&vulkan, &model).await
+    })
+    .await?;
+    CrispServer::start(ensure_crispasr(cache, backend).await?, model).await
+}
+
+/// The speech server the app keeps for its whole life, started by the first chunk it is asked to
+/// transcribe, never earlier: the model is downloaded first when missing, then [`start_for_machine`]
+/// starts the server. A failed start (`WindowsRuntimeMissing`, ...) is that call's error and leaves
+/// the server unstarted; a session ends on that error, so each session tries at most one start and
+/// the next session tries again.
+pub struct OnDemandServer(OnDemand<CrispServer, AsrError>);
+
+impl OnDemandServer {
+    /// Starts nothing: `cache` is where the model and the server binary live (`<cache>/models`, `<cache>/bin`).
+    pub fn new(cache: PathBuf) -> Self {
+        Self(OnDemand::new(move || {
+            let cache = cache.clone();
+            Box::pin(async move {
+                let model = ensure_model(&cache, |_| {}).await?;
+                start_for_machine(&cache, model).await
+            })
+        }))
+    }
+
+    /// When the server became ready and how long its start took (the model check, the backend
+    /// choice and the model load); `None` until it started.
+    pub fn started(&self) -> Option<(std::time::Instant, std::time::Duration)> {
+        self.0.started()
+    }
+}
+
+#[async_trait::async_trait]
+impl Transcriber for OnDemandServer {
+    async fn transcribe(&self, wav: Vec<u8>, language: &str) -> Result<Vec<Word>, AsrError> {
+        self.0.get().await?.transcribe(wav, language).await
+    }
+}
