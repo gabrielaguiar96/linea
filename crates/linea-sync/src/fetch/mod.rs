@@ -11,7 +11,7 @@ mod ytdlp;
 use std::path::{Path, PathBuf};
 
 pub use equivalent::{pick_equivalent, source_kind, Candidate, SourceKind};
-pub use ytdlp::{ensure_ytdlp, YtDlp};
+pub use ytdlp::{ensure_ytdlp, OnDemandYtDlp, YtDlp};
 
 use crate::asr::AsrError;
 

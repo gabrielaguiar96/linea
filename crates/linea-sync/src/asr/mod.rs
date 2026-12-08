@@ -19,6 +19,7 @@ pub use crisp::CrispServer;
 pub use provision::{ensure_crispasr, ensure_model};
 
 use crate::align::Word;
+use crate::on_demand::OnDemand;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AsrError {
@@ -137,4 +138,31 @@ pub async fn start_for_machine(cache: &Path, model: PathBuf) -> Result<CrispServ
     })
     .await?;
     CrispServer::start(ensure_crispasr(cache, backend).await?, model).await
+}
+
+/// The speech server the app keeps for its whole life, started by the first chunk it is asked to
+/// transcribe, never earlier: the model is downloaded first when missing, then [`start_for_machine`]
+/// starts the server. A failed start (`WindowsRuntimeMissing`, ...) is that call's error and leaves
+/// the server unstarted; a session ends on that error, so each session tries at most one start and
+/// the next session tries again.
+pub struct OnDemandServer(OnDemand<CrispServer, AsrError>);
+
+impl OnDemandServer {
+    /// Starts nothing: `cache` is where the model and the server binary live (`<cache>/models`, `<cache>/bin`).
+    pub fn new(cache: PathBuf) -> Self {
+        Self(OnDemand::new(move || {
+            let cache = cache.clone();
+            Box::pin(async move {
+                let model = ensure_model(&cache, |_| {}).await?;
+                start_for_machine(&cache, model).await
+            })
+        }))
+    }
+}
+
+#[async_trait::async_trait]
+impl Transcriber for OnDemandServer {
+    async fn transcribe(&self, wav: Vec<u8>, language: &str) -> Result<Vec<Word>, AsrError> {
+        self.0.get().await?.transcribe(wav, language).await
+    }
 }

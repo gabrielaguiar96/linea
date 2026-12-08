@@ -6,4 +6,5 @@ pub mod align;
 pub mod asr;
 pub mod audio;
 pub mod fetch;
+mod on_demand;
 pub mod session;
