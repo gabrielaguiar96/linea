@@ -816,6 +816,10 @@ fn merge_keeps_the_words_outside_the_new_chunk() {
 #[tokio::test(start_paused = true)]
 #[should_panic(expected = "wall time")]
 async fn a_hang_in_blocking_work_fails_the_test() {
-    let blocked = tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_secs(2)));
+    // Blocks until `_release` drops, which only the guard's panic causes: no race with the guard.
+    let (_release, released) = std::sync::mpsc::channel::<()>();
+    let blocked = tokio::task::spawn_blocking(move || {
+        let _ = released.recv();
+    });
     within_wall(Duration::from_millis(200), blocked).await.unwrap();
 }
