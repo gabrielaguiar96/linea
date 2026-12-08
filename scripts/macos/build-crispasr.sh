@@ -15,8 +15,11 @@ git -C "$SRC" fetch -q --depth 1 origin "$COMMIT"
 git -C "$SRC" checkout -q -f "$COMMIT"
 git -C "$SRC" submodule update -q --init --recursive
 # Optional codecs are found by plain find_library/pkg-config lookups: hide Homebrew's prefixes and pkg-config.
+# GGML_NATIVE=OFF: ggml would otherwise build for the CPU it is built on (-mcpu=native); a binary from an M2 or later
+# then dies with SIGILL on an M1 (i8mm). Without it the compiler's arm64 default (apple-m1) runs on every Apple Silicon.
 cmake -S "$SRC" -B "$SRC/build" \
   -DCMAKE_BUILD_TYPE=Release \
+  -DGGML_NATIVE=OFF \
   -DBUILD_SHARED_LIBS=OFF \
   -DCRISPASR_OPUS=OFF \
   -DCMAKE_IGNORE_PREFIX_PATH="/opt/homebrew;/usr/local" \
