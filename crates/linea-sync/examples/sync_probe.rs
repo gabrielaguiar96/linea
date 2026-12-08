@@ -16,38 +16,19 @@
 //! The words cache (`<cache>/sync/words/`) is used as the app uses it: move it aside to measure
 //! the network path.
 
+mod common;
+
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use linea_sync::align::{LyricLine, Word};
+use common::parse_lrc;
+use linea_sync::align::Word;
 use linea_sync::asr::{ensure_model, start_for_machine, AsrError, CrispServer, Transcriber};
 use linea_sync::audio::decode;
 use linea_sync::fetch::{AudioFetcher, FetchError, SourceKind, YtDlp};
 use linea_sync::session::{language_of, run, SyncRequest, SyncUpdate};
-
-// Origem: lyric-overlay-plus 10c20deb:scripts/asr-benchmark.mjs (parseLrcLines)
-/// The spike's `parseLrcLines`: every `[mm:ss.xx]` tag of a line with text is a line; lines
-/// without text are skipped; no sorting.
-fn parse_lrc(text: &str) -> Vec<LyricLine> {
-    let tag = regex::Regex::new(r"\[(\d+):(\d+(?:\.\d+)?)\]").expect("valid regex");
-    let mut lines = Vec::new();
-    for raw in text.lines() {
-        let stamps: Vec<u64> = tag
-            .captures_iter(raw)
-            .filter_map(|c| Some(((c[1].parse::<f64>().ok()? * 60.0 + c[2].parse::<f64>().ok()?) * 1000.0).round() as u64))
-            .collect();
-        let body = tag.replace_all(raw, "").trim().to_string();
-        if stamps.is_empty() || body.is_empty() {
-            continue;
-        }
-        for stamp in stamps {
-            lines.push(LyricLine { id: format!("lrc-{}", lines.len() + 1), text: body.clone(), timestamp_ms: Some(stamp) });
-        }
-    }
-    lines
-}
 
 /// The real yt-dlp, remembering the picked id and timing each call.
 struct Recording {
