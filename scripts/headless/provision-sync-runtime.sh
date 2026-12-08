@@ -16,6 +16,7 @@ BIN="$ROOT/target/debug/examples/transcribe"
 [ -x "$BIN" ] || { echo "missing $BIN (cargo build -p linea-sync --example transcribe)" >&2; exit 2; }
 mkdir -p "$DIR"
 WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
 ffmpeg -y -loglevel error -t 6 -i "$ROOT/tests/media/fixtures/sync-fixture.m4a" -ac 1 -ar 16000 "$WORK/first.wav"
 started="$(date +%s%3N)"
 if ! LINEA_CACHE_DIR="$DIR" "$BIN" "$WORK/first.wav" en > "$WORK/words.txt" 2> "$WORK/log.txt"; then
