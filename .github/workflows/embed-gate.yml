@@ -42,6 +42,7 @@ jobs:
       # The GStreamer codecs, as in the spike's 32/32: without -bad and -libav the WebKitGTK plays no audio
       # and the player stays at -1.
       - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev xvfb dbus dbus-x11 ffmpeg gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-gl
+        timeout-minutes: 15
       # The library's generate_context! needs its frontendDist (dist/ is not in git).
       - run: bun install --frozen-lockfile && bun run build
       - run: cargo test -p linea --lib player::frame
