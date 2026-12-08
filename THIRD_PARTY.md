@@ -59,9 +59,10 @@ it to 16 kHz with [rubato](https://github.com/HEnquist/rubato) (MIT) and writes 
 
 ## libopus, opus, opusic-sys
 
-Linea decodes Opus audio (YouTube format 251) with [libopus](https://opus-codec.org) 1.6.1, built from source and
-linked statically by [opusic-sys](https://github.com/DoumanAsh/opusic-sys) (BSD-3-Clause) and used through the
-[opus](https://github.com/SpaceManiac/opus-rs) crate (MIT or Apache-2.0). libopus is under the BSD 3-Clause license:
+Linea decodes Opus audio (YouTube format 251) with [libopus](https://opus-codec.org) 1.6.1, built from source with CMake
+and linked statically by [opusic-sys](https://github.com/DoumanAsh/opusic-sys) 0.7.9 (BSD-3-Clause), and used through
+the [opus](https://github.com/SpaceManiac/opus-rs) crate 0.4.0 (MIT or Apache-2.0). The versions are the ones resolved
+when this was written (`opus = "0.4"`, which asks for opusic-sys `^0.7.3`). libopus is under the BSD 3-Clause license:
 
 ```
 Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic,
