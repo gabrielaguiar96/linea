@@ -53,16 +53,16 @@ characters to Simplified before matching lyrics against transcribed words.
 
 ## symphonia, rubato, hound
 
-Linea decodes the downloaded AAC audio with [symphonia](https://github.com/pdeljanov/Symphonia) (MPL-2.0), resamples
-it to 16 kHz with [rubato](https://github.com/HEnquist/rubato) (MIT) and writes in-memory WAV files with
-[hound](https://github.com/ruuda/hound) (Apache-2.0).
+Linea decodes the downloaded AAC audio with [symphonia](https://github.com/pdeljanov/Symphonia) 0.5.5 (MPL-2.0),
+resamples it to 16 kHz with [rubato](https://github.com/HEnquist/rubato) 0.16.2 (MIT) and writes in-memory WAV files
+with [hound](https://github.com/ruuda/hound) 3.5.1 (Apache-2.0). Crate versions here are the ones `Cargo.lock` pins.
 
 ## libopus, opus, opusic-sys
 
 Linea decodes Opus audio (YouTube format 251) with [libopus](https://opus-codec.org) 1.6.1, built from source with CMake
 and linked statically by [opusic-sys](https://github.com/DoumanAsh/opusic-sys) 0.7.9 (BSD-3-Clause), and used through
-the [opus](https://github.com/SpaceManiac/opus-rs) crate 0.4.0 (MIT or Apache-2.0). The versions are the ones resolved
-when this was written (`opus = "0.4"`, which asks for opusic-sys `^0.7.3`). libopus is under the BSD 3-Clause license:
+the [opus](https://github.com/SpaceManiac/opus-rs) crate 0.4.0 (MIT or Apache-2.0), the versions `Cargo.lock` pins.
+libopus is under the BSD 3-Clause license:
 
 ```
 Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic,
@@ -114,7 +114,7 @@ https://datatracker.ietf.org/ipr/1526/
 ## whatlang
 
 Linea guesses the language of lyrics in Latin and other non-CJK scripts with
-[whatlang](https://github.com/greyblake/whatlang-rs) (MIT), to tell the speech model which language it hears.
+[whatlang](https://github.com/greyblake/whatlang-rs) 0.16.4 (MIT), to tell the speech model which language it hears.
 
 ## CrispASR and ggml
 
