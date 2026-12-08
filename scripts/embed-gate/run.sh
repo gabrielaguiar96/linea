@@ -74,7 +74,7 @@ find "$OUT" -maxdepth 1 -name .probe-stdin.pid -delete
 # sign of the robot check; anything else stops the plan and goes to the owner.
 # Never empty: a list or a records file that cannot be read is a PARA with its reason.
 case "$VIDEOS" in
-  '' | *[!0-9]*) VERDICT="**Veredito (Step 4): PARA**: lista de vídeos ilegível (jq length de scripts/fixtures/embed-gate-videos.json deu '$VIDEOS'; saída $STATUS)." ;;
+  '' | *[!0-9]* | 0) VERDICT="**Veredito (Step 4): PARA**: lista de vídeos ilegível ou vazia (jq length de scripts/fixtures/embed-gate-videos.json deu '$VIDEOS'; saída $STATUS)." ;;
   *)
     VERDICT="$(jq -r -s --argjson total "$VIDEOS" --arg status "$STATUS" '
       (map(select(.kind == "done")) | first) as $done
