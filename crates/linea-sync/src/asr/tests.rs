@@ -576,7 +576,8 @@ const FAKE_TAIL_ENV: &str = "LINEA_FAKE_CRISPASR_TAIL";
 #[cfg(unix)]
 fn fake_crispasr(dir: &Path, env: &[(&str, &str)]) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
-    let mut script = format!("#!/bin/sh\necho launch >> '{}'\n", dir.join("launches").display());
+    // `exec` below keeps this pid for the server: `dir/pids` lists every server started.
+    let mut script = format!("#!/bin/sh\necho launch >> '{}'\necho $$ >> '{}'\n", dir.join("launches").display(), dir.join("pids").display());
     for (key, value) in env {
         script += &format!("export {key}='{value}'\n");
     }
@@ -588,6 +589,28 @@ fn fake_crispasr(dir: &Path, env: &[(&str, &str)]) -> PathBuf {
     std::fs::write(&path, script).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     path
+}
+
+#[cfg(unix)]
+fn server_pids(dir: &Path) -> Vec<u32> {
+    std::fs::read_to_string(dir.join("pids")).unwrap_or_default().lines().filter_map(|l| l.trim().parse().ok()).collect()
+}
+
+/// No process with this pid at all, not even a zombie: it was reaped.
+#[cfg(unix)]
+fn reaped(pid: u32) -> bool {
+    std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().is_ok_and(|out| !out.status.success())
+}
+
+#[cfg(unix)]
+async fn eventually(mut condition: impl FnMut() -> bool) -> bool {
+    for _ in 0..100 {
+        if condition() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    condition()
 }
 
 #[cfg(unix)]
@@ -738,6 +761,11 @@ async fn crispasr_restarts_after_a_crash() {
     assert!(restarted.elapsed() >= Duration::from_secs(1), "the first restart waits 1 s");
     assert_eq!(server.crashes(), 1);
     assert_eq!(launches(dir.path()), 2);
+    // The crashed server was stopped and reaped, and so is the new one once the server is dropped.
+    let pids = server_pids(dir.path());
+    assert!(eventually(|| reaped(pids[0])).await, "crashed server {} left behind", pids[0]);
+    drop(server);
+    assert!(eventually(|| reaped(pids[1])).await, "server {} left behind", pids[1]);
 }
 
 #[cfg(unix)]
@@ -749,6 +777,11 @@ async fn a_server_that_died_is_restarted_before_the_next_chunk() {
     assert_eq!(server.transcribe(WAV.to_vec(), "en").await.unwrap().len(), 3, "the chunk is not lost");
     assert_eq!(server.crashes(), 1);
     assert_eq!(launches(dir.path()), 2);
+    // The server that exited on its own is reaped, not left as a zombie.
+    let pids = server_pids(dir.path());
+    assert!(eventually(|| reaped(pids[0])).await, "exited server {} left behind", pids[0]);
+    drop(server);
+    assert!(eventually(|| reaped(pids[1])).await, "server {} left behind", pids[1]);
 }
 
 #[cfg(unix)]

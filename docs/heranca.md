@@ -43,7 +43,7 @@ O `crates/linea-sync` traduz para Rust o que o spike `spikes/sync-gate/` validou
 | `session/` (`mod.rs`, `coverage.rs`, `cache.rs`, `lang.rs`) | novos: a sessão por faixa, os pedaços a partir do playhead, as palavras guardadas por upload, a língua da letra | `session/tests.rs` |
 | `on_demand.rs` | novo: recurso iniciado no primeiro uso | `on_demand::tests` |
 | `crates/linea-proc/` | `src/unix.rs` vem de `linea ff4859c:crates/linea-media/src/mediaremote/stream.rs` (o vigia em `sh` do plano 2); `windows.rs` (Job Object) é novo | `linea-proc` `tests.rs` |
-| `src-tauri/src/control/local_audio.rs`, `tests/e2e/sync.e2e.test.ts`, `tests/media/lrclib-fake.ts`, `scripts/fixtures/make-sync-fixture.sh`, `examples/anchors.rs` | novos: o áudio local do build `control` (`fake --audio`), o LRCLIB falso e o e2e da sincronia | `local_audio::tests`, `sync.e2e.test.ts` (1) |
+| `src-tauri/src/control/local_audio.rs`, `tests/e2e/sync.e2e.test.ts`, `tests/media/lrclib-fake.ts`, `scripts/fixtures/make-sync-fixture.sh`, `scripts/headless/provision-sync-runtime.sh`, `examples/anchors.rs` | novos: o áudio local do build `control` (`fake --audio`), o LRCLIB e o NetEase falsos e o e2e da sincronia | `local_audio::tests`, `sync.e2e.test.ts` (1) |
 
 ## Fontes de mídia: números medidos
 
@@ -105,7 +105,7 @@ Sessão real (`crates/linea-sync/examples/sync_probe.rs`, 2026-12-07), num deskt
   - nas 15 faixas do spike, o erro por trecho do 1º verso soma 4926 ms com o 251 e 5124 ms com o 140;
   - na 1ª correção de olivia, o erro contra a legenda é de 50 ms com o 251 e de 230 ms com o 140.
 - **Língua:** `language_of` acerta 15/15 nos LRCs do spike (`examples/lang_check.rs`).
-- **e2e da sincronia** (`tests/e2e/sync.e2e.test.ts`, 2026-12-08, num desktop Linux): o fixture de espeak-ng dá 8 âncoras em 8 linhas. A 1ª correção chegou, contada desde `found`, em 56,8 s com cache frio (download do modelo e do CrispASR, Vulkan), 1,6 s quente no Vulkan, 18,2 s na CPU com o build de CPU baixado no 1º uso e 2,6 s quente na CPU.
+- **e2e da sincronia** (`tests/e2e/sync.e2e.test.ts`): o fixture de espeak-ng dá 8 âncoras em 8 linhas. O download do runtime sai do prazo do teste: `provision-sync-runtime.sh` o faz antes, cronometrado à parte (no mesmo desktop Linux, 2026-12-08, cache frio: 112,9 s para o modelo e o CrispASR Vulkan; quente: 1,0 s). Contado desde `found`, a 1ª correção chegou em 2,6 s nesse desktop (Vulkan, frio ou quente; 2,6 s também na CPU quente) e em 21,3 s no 1º `sync-linux` do CI (CPU; CrispASR baixado e escolhido dentro desse tempo, modelo do cache).
 - **Mac (Metal):** sem rodada no Mac (o Mac do dono não roda carga pesada). O job `asr-macos` do CI prova a transcrição com Metal, não a sessão: a meta de ≤ 10 s no Mac não foi medida (a rede do GitHub não alcança o YouTube).
 
 ## Inventário das branches nunca mergeadas (spec 7.1)

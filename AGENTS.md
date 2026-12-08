@@ -32,14 +32,18 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   the app for tests sets it (`scripts/headless/run-linux.sh`, `scripts/macos/capture-modes.sh`).
   Unset, or in release builds, the sync uses yt-dlp.
 - Audio sync, end to end, with the real speech server and model (Linux; its own app instance, since
-  `LINEA_LRCLIB_URL` points LRCLIB at a local fake for the app's whole life):
+  `LINEA_LRCLIB_URL` and `LINEA_NETEASE_URL`, control builds only, point the lyric sources at a local
+  fake for the app's whole life):
   ```sh
-  cargo build -p linea-sync --example anchors
-  LINEA_E2E=1 LINEA_LRCLIB_URL=http://127.0.0.1:47910 LINEA_E2E_RUNTIME_DIR=<dir> \
+  cargo build -p linea-sync --example anchors --example transcribe
+  LINEA_E2E=1 LINEA_E2E_SYNC=1 LINEA_LRCLIB_URL=http://127.0.0.1:47910 \
+    LINEA_NETEASE_URL=http://127.0.0.1:47910 LINEA_E2E_RUNTIME_DIR=<dir> \
     sh scripts/headless/run-linux.sh "bun test tests/e2e/sync.e2e.test.ts"
   ```
-  It is the only test that downloads the model and CrispASR, once, into `LINEA_E2E_RUNTIME_DIR`. The
-  fixture comes from `scripts/fixtures/make-sync-fixture.sh`.
+  `LINEA_E2E_SYNC=1` selects it (without it, it is skipped; with it, missing setup fails it). It is
+  the only test that downloads the model and CrispASR, once, into `LINEA_E2E_RUNTIME_DIR`, before the
+  app starts and timed apart (`scripts/headless/provision-sync-runtime.sh`); its 60 s limit covers
+  only `found` to `corrected`. The fixture comes from `scripts/fixtures/make-sync-fixture.sh`.
 
 ## Speech runtime
 

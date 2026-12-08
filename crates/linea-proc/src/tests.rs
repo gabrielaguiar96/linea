@@ -54,6 +54,12 @@ fn alive(pid: u32) -> bool {
         .is_ok_and(|out| out.status.success() && !String::from_utf8_lossy(&out.stdout).trim_start().starts_with('Z'))
 }
 
+/// No process with this pid at all, not even a zombie: it was reaped.
+#[cfg(unix)]
+fn gone(pid: u32) -> bool {
+    std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().is_ok_and(|out| !out.status.success())
+}
+
 #[cfg(windows)]
 fn alive(pid: u32) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
@@ -215,4 +221,36 @@ fn guarded_child_dies_with_its_parent() {
     helper.kill().unwrap();
     helper.wait().unwrap();
     assert!(wait_until(|| !alive(pid), Duration::from_secs(2)), "child {pid} outlived its parent");
+    // Its watchdog, orphaned with it, still reaps it.
+    #[cfg(unix)]
+    assert!(wait_until(|| gone(pid), Duration::from_secs(2)), "child {pid} left as a zombie");
+}
+
+/// Dropping the guard waits for the watchdog, and the watchdog waits for the child (`wait $c`):
+/// neither is left as a zombie (a stopped or restarted speech server).
+#[cfg(unix)]
+#[test]
+fn a_dropped_guard_leaves_no_zombie() {
+    let (guard, pid) = guarded_sleeper();
+    let watchdog = guard.child.id();
+    drop(guard);
+    assert!(gone(watchdog), "watchdog {watchdog} not reaped");
+    assert!(wait_until(|| gone(pid), Duration::from_secs(2)), "child {pid} not reaped");
+}
+
+/// A child that exits on its own (a crashed speech server) is reaped by its watchdog, and the
+/// watchdog by the guard as soon as its exit is seen.
+#[cfg(unix)]
+#[test]
+fn a_child_that_exits_on_its_own_leaves_no_zombie() {
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", "echo $$; exit 0"]);
+    let mut guard = spawn_guarded(&mut cmd, Stdio::piped(), Stdio::null()).unwrap();
+    let mut line = String::new();
+    BufReader::new(guard.take_stdout().unwrap()).read_line(&mut line).unwrap();
+    let pid: u32 = line.trim().parse().unwrap();
+    let watchdog = guard.child.id();
+    assert!(wait_until(|| matches!(guard.try_wait(), Ok(Some(_))), Duration::from_secs(5)));
+    assert!(gone(pid), "child {pid} not reaped");
+    assert!(gone(watchdog), "watchdog {watchdog} not reaped");
 }
