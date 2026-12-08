@@ -1,7 +1,8 @@
 //! What sessions heard, kept per upload in `<cache>/sync/words/<video id>.json`: the words and
 //! the time ranges they cover, written after every chunk. A later session for the same video
-//! starts from there and only transcribes what is left. Also the sweep of temporary directories
-//! that a session could not remove (Windows keeps a file open by the decoder from being deleted).
+//! starts from there and only transcribes what is left. Also the sweep of what a session could
+//! not remove: temporary directories (Windows keeps a file open by the decoder from being deleted)
+//! and words files left half-written by a crash.
 //!
 //! Blocking file I/O: callers run it on the blocking pool.
 
@@ -16,7 +17,11 @@ use crate::align::Word;
 
 /// The prefix of a session's temporary directory in `<cache>/sync/tmp`.
 pub(crate) const TMP_PREFIX: &str = "session-";
-/// A temporary directory this old belongs to no running session (a download is at most 60 s).
+/// The name of a words file being written, before it is renamed into place.
+const PART_PREFIX: &str = ".words-";
+const PART_SUFFIX: &str = ".part";
+/// A temporary directory or file this old belongs to no running session (a download is at most
+/// 60 s, a words file is written in milliseconds).
 const STALE_AFTER: Duration = Duration::from_secs(60 * 60);
 
 /// The words heard in one upload and the ranges they cover. A chunk that was lost to the speech
@@ -78,23 +83,33 @@ pub(crate) fn store(path: &Path, heard: &Heard) -> std::io::Result<()> {
     let json = serde_json::to_vec(&stored).map_err(std::io::Error::other)?;
     let dir = path.parent().ok_or_else(|| std::io::Error::other("no parent directory"))?;
     std::fs::create_dir_all(dir)?;
-    let mut part = tempfile::Builder::new().prefix(".words-").suffix(".part").tempfile_in(dir)?;
+    let mut part = tempfile::Builder::new().prefix(PART_PREFIX).suffix(PART_SUFFIX).tempfile_in(dir)?;
     part.write_all(&json)?;
     part.persist(path).map_err(|e| e.error)?;
     Ok(())
 }
 
-/// Removes the session directories in `tmp` last modified more than an hour before `now`.
-pub(crate) fn sweep_stale(tmp: &Path, now: SystemTime) {
-    let Ok(entries) = std::fs::read_dir(tmp) else { return };
+/// Removes what crashed sessions left in `sync` (`<cache>/sync`), last modified more than an hour
+/// before `now`: session directories in `tmp/` and half-written word files in `words/`.
+pub(crate) fn sweep_stale(sync: &Path, now: SystemTime) {
+    sweep(&sync.join("tmp"), now, |name| name.starts_with(TMP_PREFIX));
+    sweep(&sync.join("words"), now, |name| name.starts_with(PART_PREFIX) && name.ends_with(PART_SUFFIX));
+}
+
+fn sweep(dir: &Path, now: SystemTime, ours: impl Fn(&str) -> bool) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
-        let ours = entry.file_name().to_string_lossy().starts_with(TMP_PREFIX);
         let modified = entry.metadata().and_then(|m| m.modified()).ok();
         let stale = modified.is_some_and(|m| now.duration_since(m).is_ok_and(|age| age > STALE_AFTER));
-        if ours && stale {
-            if let Err(error) = std::fs::remove_dir_all(entry.path()) {
-                tracing::warn!(%error, dir = %entry.path().display(), "cannot remove an old sync directory");
-            }
+        if !(ours(&entry.file_name().to_string_lossy()) && stale) {
+            continue;
+        }
+        let removed = match entry.file_type() {
+            Ok(kind) if kind.is_dir() => std::fs::remove_dir_all(entry.path()),
+            _ => std::fs::remove_file(entry.path()),
+        };
+        if let Err(error) = removed {
+            tracing::warn!(%error, path = %entry.path().display(), "cannot remove an old sync leftover");
         }
     }
 }

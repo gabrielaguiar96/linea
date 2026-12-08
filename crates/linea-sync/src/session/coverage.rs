@@ -68,16 +68,19 @@ impl Coverage {
 
     /// The next chunk, or `None` when the whole track is covered.
     /// - The playhead outside the covered spans (the start, or a seek): from `playhead − 2 s`.
-    /// - Otherwise ahead of the last chunk, from 2 s before the first gap after it; past the end,
-    ///   the first gap from 0.
+    /// - Otherwise ahead of the last chunk (before the first chunk, ahead of the playhead: a
+    ///   session resumed inside what was kept), from 2 s before the first gap after it; past the
+    ///   end, the first gap from 0.
     ///
     /// A chunk is at most 15 s and stops 2 s into the next covered span.
     pub(crate) fn next_chunk(&self, duration: u64, playhead: Option<u64>, last_end: Option<u64>) -> Option<(u64, u64)> {
         self.first_gap(0, duration)?;
-        let start = match playhead.filter(|&p| p < duration && !self.contains(p)) {
+        let playhead = playhead.filter(|&p| p < duration);
+        let start = match playhead.filter(|&p| !self.contains(p)) {
             Some(p) => p.saturating_sub(OVERLAP_MS),
             None => {
-                let gap = last_end.and_then(|end| self.first_gap(end, duration)).or_else(|| self.first_gap(0, duration))?;
+                let ahead = last_end.or(playhead);
+                let gap = ahead.and_then(|from| self.first_gap(from, duration)).or_else(|| self.first_gap(0, duration))?;
                 if gap > 0 && self.contains(gap - 1) {
                     gap.saturating_sub(OVERLAP_MS)
                 } else {

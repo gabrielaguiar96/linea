@@ -112,6 +112,9 @@ struct FakeFetcher {
     id: Option<String>,
     /// The download never ends (to cancel it).
     hang: Option<Hold>,
+    fail_find: bool,
+    /// The download writes part of the file, then fails.
+    fail_download: bool,
     finds: AtomicUsize,
     downloads: AtomicUsize,
 }
@@ -126,6 +129,9 @@ impl FakeFetcher {
 impl AudioFetcher for FakeFetcher {
     async fn find(&self, _: SourceKind, _: &str, _: &str, _: u64) -> Result<Option<String>, FetchError> {
         self.finds.fetch_add(1, Ordering::SeqCst);
+        if self.fail_find {
+            return Err(FetchError::Failed("search failed".into()));
+        }
         Ok(self.id.clone())
     }
 
@@ -133,6 +139,9 @@ impl AudioFetcher for FakeFetcher {
         self.downloads.fetch_add(1, Ordering::SeqCst);
         let file = dir.join(format!("{video_id}.m4a"));
         std::fs::write(&file, b"not really audio")?;
+        if self.fail_download {
+            return Err(FetchError::Failed("download failed".into()));
+        }
         if let Some(hold) = &self.hang {
             hold.forever().await;
         }
@@ -149,13 +158,15 @@ struct FakeAsr {
     error: Mutex<Option<AsrError>>,
     /// This call (1-based) loses its chunk (`ChunkFailed`).
     fail_call: Option<usize>,
+    /// This call (1-based) fails for good (the server cannot start).
+    fatal_call: Option<usize>,
     /// This call (1-based) never returns.
     hold_call: Option<(usize, Hold)>,
 }
 
 impl FakeAsr {
     fn new(sung: Vec<(String, u64)>, chunk: Arc<Mutex<Option<(u64, u64)>>>) -> Self {
-        Self { sung, chunk, calls: AtomicUsize::new(0), error: Mutex::new(None), fail_call: None, hold_call: None }
+        Self { sung, chunk, calls: AtomicUsize::new(0), error: Mutex::new(None), fail_call: None, fatal_call: None, hold_call: None }
     }
 }
 
@@ -169,6 +180,9 @@ impl Transcriber for FakeAsr {
         }
         if self.fail_call == Some(call) {
             return Err(AsrError::ChunkFailed("the server went away".into()));
+        }
+        if self.fatal_call == Some(call) {
+            return Err(AsrError::Start("the server cannot start".into()));
         }
         if let Some((n, hold)) = &self.hold_call {
             if *n == call {
@@ -201,6 +215,8 @@ struct Rig {
     /// The user seeks here while the first chunk is being transcribed.
     seek: Option<u64>,
     duration_ms: u64,
+    fail_decode: bool,
+    fail_model: bool,
 }
 
 fn sung_at(shift: impl Fn(usize) -> u64) -> Vec<(String, u64)> {
@@ -224,6 +240,8 @@ impl Rig {
             progress: Vec::new(),
             seek: None,
             duration_ms: 200_000,
+            fail_decode: false,
+            fail_model: false,
         }
     }
 
@@ -232,9 +250,12 @@ impl Rig {
     }
 
     fn start_in(&self, cache: &Path, lines: Vec<LyricLine>) -> mpsc::Receiver<SyncUpdate> {
-        let silent = self.silent;
+        let (silent, fail_decode, fail_model) = (self.silent, self.fail_decode, self.fail_model);
         let decode: Decode = Arc::new(move |path: &Path| {
             assert!(path.is_file(), "the session decodes the downloaded file");
+            if fail_decode {
+                return Err(AudioError::Decode("not audio".into()));
+            }
             let samples = (0..200 * SAMPLE_RATE)
                 .map(|n| {
                     let ms = n * 1000 / SAMPLE_RATE;
@@ -253,6 +274,9 @@ impl Rig {
             Box::pin(async move {
                 for p in steps {
                     progress(p);
+                }
+                if fail_model {
+                    return Err(AsrError::Start("the model download failed".into()));
                 }
                 Ok(())
             })
@@ -500,28 +524,85 @@ fn kept(cache: &Path) -> cache::Heard {
     cache::load(&cache.join("sync/words/vid-a.json")).expect("the words are kept")
 }
 
-#[tokio::test]
-async fn an_interrupted_session_is_resumed_by_the_next() {
+/// `f`, or a failed test when it takes more than 20 s.
+async fn within<T>(f: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(20), f).await.expect("the session moves on")
+}
+
+/// A session for `vid-a` dropped during its 3rd chunk: `[58 s, 86 s)` is kept in its cache.
+async fn interrupted_session() -> Rig {
     let mut first = Rig::new(FakeFetcher::with_id("vid-a"));
     Arc::get_mut(&mut first.asr).unwrap().hold_call = Some((3, Hold::default()));
     let hold = &first.asr.hold_call.as_ref().unwrap().1;
     let cancelled = hold.arm();
     let rx = first.start(synced_lines());
-    hold.started.notified().await;
+    within(hold.started.notified()).await;
     drop(rx);
-    cancelled.await.unwrap();
+    within(cancelled).await.unwrap();
     assert_eq!(first.chunks()[..2], [(58_000, 73_000), (71_000, 86_000)]);
     assert_eq!(kept(first.cache.path()).covered.spans(), [(58_000, 86_000)]);
+    first
+}
 
-    let resumed = Rig::new(FakeFetcher::with_id("vid-a"));
+#[tokio::test]
+async fn an_interrupted_session_is_resumed_by_the_next() {
+    let first = interrupted_session().await;
+    let mut resumed = Rig::new(FakeFetcher::with_id("vid-a"));
+    resumed.progress = vec![0, 50, 100];
     let all = collect(resumed.start_in(first.cache.path(), synced_lines())).await;
-    // The kept words correct the lyrics before anything is downloaded.
-    assert_eq!(statuses(&all)[..2], [SyncStatus::FindingAudio, SyncStatus::Corrected]);
+    // The kept words correct the lyrics before anything is downloaded; after `Corrected` no other
+    // status follows (no `Preparing`, no `Transcribing`), so `Corrected` is the last.
+    assert_eq!(statuses(&all), [SyncStatus::FindingAudio, SyncStatus::Corrected]);
     let chunks = resumed.chunks();
+    // The playhead (60 s) is inside what was kept: the first chunk is the gap ahead of it.
+    assert_eq!(chunks[0], (84_000, 99_000));
     assert!(chunks.iter().all(|&(start, _)| !(58_000..84_000).contains(&start)), "heard again: {chunks:?}");
     assert_eq!(resumed.fetcher.downloads.load(Ordering::SeqCst), 1);
     assert_shift(&times(&all).pop().unwrap(), 0..45, -3_000);
     assert!(kept(first.cache.path()).complete());
+}
+
+#[tokio::test]
+async fn a_step_that_fails_after_corrected_keeps_the_correction() {
+    // Resumed from the cache, then the model, the download or the decoding fails.
+    for step in ["model", "download", "decode"] {
+        let first = interrupted_session().await;
+        let fetcher = Arc::new(FakeFetcher { id: Some("vid-a".into()), fail_download: step == "download", ..Default::default() });
+        let mut resumed = Rig::new(fetcher);
+        resumed.fail_model = step == "model";
+        resumed.fail_decode = step == "decode";
+        resumed.progress = vec![0, 100];
+        let all = collect(resumed.start_in(first.cache.path(), synced_lines())).await;
+        assert_eq!(statuses(&all), [SyncStatus::FindingAudio, SyncStatus::Corrected], "{step}");
+        assert_eq!(times(&all).len(), 1, "{step}");
+        assert_eq!(first.tmp_entries(), 0, "{step}");
+    }
+    // A fresh session whose speech server fails for good after the first correction.
+    let mut rig = Rig::new(FakeFetcher::with_id("vid-a"));
+    Arc::get_mut(&mut rig.asr).unwrap().fatal_call = Some(2);
+    let all = collect(rig.start(synced_lines())).await;
+    assert_eq!(statuses(&all), [SyncStatus::FindingAudio, SyncStatus::Transcribing, SyncStatus::Corrected]);
+    assert_eq!(rig.asr.calls.load(Ordering::SeqCst), 2, "no retry");
+}
+
+#[tokio::test]
+async fn failed_steps_end_with_their_reason_and_leave_no_directory() {
+    for step in ["search", "model", "download", "decode"] {
+        let fetcher = Arc::new(FakeFetcher {
+            id: Some("vid-a".into()),
+            fail_find: step == "search",
+            fail_download: step == "download",
+            ..Default::default()
+        });
+        let mut rig = Rig::new(fetcher);
+        rig.fail_model = step == "model";
+        rig.fail_decode = step == "decode";
+        let all = collect(rig.start(synced_lines())).await;
+        assert!(times(&all).is_empty(), "{step}");
+        assert_eq!(statuses(&all).last(), Some(&unavailable(step)), "{step}");
+        assert_eq!(rig.asr.calls.load(Ordering::SeqCst), 0, "{step}");
+        assert_eq!(rig.tmp_entries(), 0, "{step}: the session's directory is gone");
+    }
 }
 
 #[tokio::test]
@@ -571,6 +652,24 @@ async fn old_session_directories_are_swept() {
 }
 
 #[tokio::test]
+async fn old_half_written_word_files_are_swept() {
+    let rig = Rig::new(Arc::new(FakeFetcher::default()));
+    let words = rig.cache.path().join("sync/words");
+    std::fs::create_dir_all(&words).unwrap();
+    let two_hours_ago = filetime::FileTime::from_system_time(std::time::SystemTime::now() - Duration::from_secs(2 * 3600));
+    for name in [".words-old.part", ".words-fresh.part", "vid-a.json"] {
+        std::fs::write(words.join(name), b"{}").unwrap();
+    }
+    for name in [".words-old.part", "vid-a.json"] {
+        filetime::set_file_mtime(words.join(name), two_hours_ago).unwrap();
+    }
+    collect(rig.start(synced_lines())).await;
+    assert!(!words.join(".words-old.part").exists());
+    assert!(words.join(".words-fresh.part").exists(), "a write in progress stays");
+    assert!(words.join("vid-a.json").exists(), "the kept words stay, however old");
+}
+
+#[tokio::test]
 async fn silent_chunks_skip_the_model() {
     let mut rig = Rig::new(FakeFetcher::with_id("vid-a"));
     rig.silent = Some((100_000, 200_000));
@@ -580,7 +679,7 @@ async fn silent_chunks_skip_the_model() {
     // Still sent: [0, 100 s) in ~13 s steps, and the whole track was covered.
     assert!(chunks.len() >= 7, "{chunks:?}");
     assert!(!times(&all).is_empty());
-    assert!(rig.cache.path().join("sync/words/vid-a.json").is_file());
+    assert!(kept(rig.cache.path()).complete(), "the silent part is covered too");
 }
 
 #[tokio::test]
@@ -640,6 +739,19 @@ fn chunks_follow_the_playhead_then_wrap() {
     let c = Coverage::default();
     assert_eq!(c.next_chunk(100_000, Some(120_000), None), Some((0, 15_000)));
     assert_eq!(c.next_chunk(100_000, None, None), Some((0, 15_000)));
+}
+
+#[test]
+fn a_first_chunk_inside_what_is_covered_goes_ahead_of_the_playhead() {
+    // A resumed session: the playhead is in what an earlier session heard.
+    let c = Coverage::from_spans(&[(10_000, 20_000), (50_000, 80_000)]);
+    assert_eq!(c.next_chunk(200_000, Some(60_000), None), Some((78_000, 93_000)));
+    // Nothing left ahead of it: from the start.
+    let c = Coverage::from_spans(&[(10_000, 20_000), (50_000, 200_000)]);
+    assert_eq!(c.next_chunk(200_000, Some(60_000), None), Some((0, 12_000)));
+    // No playhead: from the start.
+    let c = Coverage::from_spans(&[(50_000, 80_000)]);
+    assert_eq!(c.next_chunk(200_000, None, None), Some((0, 15_000)));
 }
 
 #[test]
