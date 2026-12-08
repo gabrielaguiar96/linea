@@ -111,6 +111,12 @@ Broadcom Corporation:
 https://datatracker.ietf.org/ipr/1526/
 ```
 
+## tiny_http
+
+The local server of the YouTube player's frame (`http://localhost:<port>/yt-frame.html`) is
+[tiny_http](https://github.com/tiny-http/tiny-http) 0.12.0 (MIT or Apache-2.0), the version `Cargo.lock` pins. It
+ships in the release.
+
 ## whatlang
 
 Linea guesses the language of lyrics in Latin and other non-CJK scripts with

@@ -1,0 +1,96 @@
+//! The embed gate (plan 5, Task 1): does the official YouTube player play in the production frame
+//! (`http://localhost:<port>/yt-frame.html`, from `player::frame`) inside this platform's webview?
+//!
+//! A window configured like the app's `main` (transparent, no frame, always on top, 960 x 600) shows a
+//! page from the app's own scheme, with the new global CSP (`frame-src http://localhost:*`), that only
+//! frames the server's page with the production `sandbox` and `allow`. No IPC. Inside the frame,
+//! `gate.js` plays the clips of `scripts/fixtures/embed-gate-videos.json` with no click and posts its
+//! records to the server, which appends them to `LINEA_GATE_OUT` (one JSON line each).
+//!
+//! Exit code: 0 after the gate's `done` record; 3 when the frame never booted (no `boot` record within
+//! a minute: the frame was blocked or never loaded); 4 at the deadline; 2 on a setup error.
+//!
+//!   cargo build -p linea --example embed_gate --features embed-gate,tauri/custom-protocol
+//!   LINEA_GATE_OUT=gate.jsonl target/debug/examples/embed_gate
+//!
+//! Always with `tauri/custom-protocol`: the page comes embedded with the production CSP, as in the
+//! real `main`, and without it this context and the library's would both emit the macOS Info.plist
+//! symbol.
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use linea_lib::frame::{FrameApi, FrameServer};
+use tauri::WebviewWindowBuilder;
+
+const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
+const DEADLINE: Duration = Duration::from_secs(20 * 60);
+
+fn main() {
+    let Some(out) = std::env::var_os("LINEA_GATE_OUT").map(PathBuf::from) else {
+        eprintln!("embed_gate: set LINEA_GATE_OUT to the file that receives the records");
+        std::process::exit(2);
+    };
+    let server = FrameServer::start(FrameApi::Gate).unwrap_or_else(|error| {
+        eprintln!("embed_gate: frame server: {error}");
+        std::process::exit(2);
+    });
+    eprintln!("embed_gate: frame at {}", server.url());
+    // The page's only moving part, from outside it: the main frame gets the frame's URL at load. The
+    // guard is for WebView2, which runs initialization scripts in child frames too.
+    let frame_url = serde_json::to_string(&server.url()).expect("a URL is a JSON string");
+    let script = format!(
+        r#"if (window.self === window.top) document.addEventListener("DOMContentLoaded", () => {{ document.getElementById("frame").src = {frame_url}; }});"#
+    );
+    let app = tauri::Builder::default()
+        .setup(move |app| {
+            let config = app.config().app.windows.iter().find(|w| w.label == "gate").cloned().ok_or("the config has no `gate` window")?;
+            WebviewWindowBuilder::from_config(app.handle(), &config)?.initialization_script(script).build()?;
+            let handle = app.handle().clone();
+            std::thread::spawn(move || handle.exit(watch(&out)));
+            Ok(())
+        })
+        .build(tauri::generate_context!("examples/embed_gate/tauri.conf.json"))
+        .expect("error while building the embed gate");
+    let code = app.run_return(|_, _| {});
+    drop(server);
+    std::process::exit(code);
+}
+
+/// Waits on the records file: 0 at the `done` record, 3 with no `boot` record by `BOOT_TIMEOUT`, 4 at
+/// `DEADLINE`. A timeout leaves its own record, so the file tells why the gate ended.
+fn watch(out: &Path) -> i32 {
+    let started = Instant::now();
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
+        let kinds = record_kinds(out);
+        if kinds.iter().any(|k| k == "done") {
+            return 0;
+        }
+        let waited = started.elapsed();
+        if !kinds.iter().any(|k| k == "boot") && waited >= BOOT_TIMEOUT {
+            append(out, &serde_json::json!({ "kind": "no-boot", "afterMs": waited.as_millis() as u64 }));
+            return 3;
+        }
+        if waited >= DEADLINE {
+            append(out, &serde_json::json!({ "kind": "deadline", "afterMs": waited.as_millis() as u64 }));
+            return 4;
+        }
+    }
+}
+
+fn record_kinds(out: &Path) -> Vec<String> {
+    std::fs::read_to_string(out)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter_map(|record| record.get("kind").and_then(|k| k.as_str()).map(str::to_owned))
+        .collect()
+}
+
+fn append(out: &Path, record: &serde_json::Value) {
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(out);
+    if let Ok(mut file) = file {
+        let _ = writeln!(file, "{record}");
+    }
+}

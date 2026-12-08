@@ -5,3 +5,6 @@ src-tauri/gen/
 .superpowers/
 .DS_Store
 *.log
+
+# The embed gate example's page is source, not a build output.
+!src-tauri/examples/embed_gate/dist/
