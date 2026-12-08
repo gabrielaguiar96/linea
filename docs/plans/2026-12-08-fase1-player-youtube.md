@@ -60,7 +60,9 @@
   - a janela `player` é servida por `http://localhost:<porta>`, com a porta escolhida na partida (bind em `127.0.0.1:0`, como o CrispASR);
   - o plugin serve só os arquivos estáticos do `dist/`, que já são públicos;
   - a capacidade `player` dá à origem `http://localhost:<porta>` só os comandos do player.
-- **CSP:** acrescenta `frame-src https://www.youtube.com` e `https://www.youtube.com` em `script-src` (o `iframe_api` carrega um script).
+- **CSP:** a política global do `tauri.conf.json` (a da janela flutuante) não muda.
+  - O `tauri-plugin-localhost` manda o `csp_header` do asset, que é a política global, e tem um gancho `on_request` que pode reescrever os cabeçalhos.
+  - Por esse gancho, só o `/player.html` recebe `player_csp(global)`: a global mais `frame-src https://www.youtube.com` e `https://www.youtube.com` em `script-src` (o `iframe_api` carrega um script).
   - O `img-src` continua `'self' data:`.
   - As miniaturas passam pelo mesmo comando `data:` das capas. A lista de hosts permitidos ganha `i.ytimg.com`: https, sem porta e sem usuário.
 - **Linux:** o `.deb` declara `gstreamer1.0-plugins-bad` e `gstreamer1.0-libav`. Sem eles, o WebKitGTK não toca áudio e o player fica parado em −1 (spike).
@@ -108,14 +110,23 @@
   - Nenhum teste usa clique simulado de mouse: o `click` da CLI chama `element.click()`.
 - **Textos de tela:** pt-BR e inglês, na tabela de `src/lib/i18n.ts`.
 - **Toolchain:** Rust 1.100.1 (`rust-toolchain.toml`).
+- **Fora deste plano, com motivo** (spec 7.2, ordem dos planos):
+  - o texto "Or let Linea play" na landing: plano 9 (README e landing, spec 4.1);
+  - o GStreamer embutido no AppImage: plano 8 (empacotamento);
+  - o id do vídeo vindo do navegador: plano 7 (a extensão).
+
+  O login no YouTube não entra no beta (spec 8, item 16).
 
 ## Review Focus
 
 1. **Janela fechada, escondida ou minimizada no meio da música.**
-   - Fechar para o vídeo e devolve o relógio ao sistema.
+   - Fechar para o vídeo e devolve o relógio ao sistema. Um relatório atrasado da página não traz o relógio de volta.
    - Minimizar pausa.
    - Nada toca escondido, nem o próximo da fila.
-   - Testes `hiding_the_player_pauses_it` e `closing_stops_and_frees_the_clock` (Task 3); `closing_the_player_stops_it_and_frees_the_clock` (Task 7).
+   - Depois de fechar, só a fila (ou abrir o player) volta a tocar.
+   - Testes:
+     - Task 3: `hiding_the_player_pauses_it`, `closing_stops_and_frees_the_clock` e `a_report_after_close_does_not_bring_the_clock_back`;
+     - Task 7: `closing_the_player_stops_it_and_frees_the_clock` e `playing_from_the_queue_reopens_a_closed_player`.
 2. **Vídeo que não aceita embed** (101/150, removido, idade).
    - O item fica marcado e a fila segue.
    - Uma fila só de bloqueados termina sem laço.
@@ -126,7 +137,7 @@
    - Teste `an_ad_never_moves_the_active_line` (Task 7), com o modo de anúncio do falso copiando o que a Task 1 mediu.
 4. **A sessão de mídia que o próprio webview publica no sistema** (WebView2 → GSMTC, WKWebView → MediaRemote, talvez WebKitGTK → MPRIS).
    - Pausar o player não entrega o relógio a um "fantasma" dele mesmo.
-   - Teste `lineas_own_session_is_never_a_candidate` (Task 3), com os ids medidos na Task 1.
+   - Teste `lineas_own_session_is_never_a_candidate` (Task 3), com a regra de id que a Task 1 registrou; conferido no app real na Task 8.
 5. **Cota da chave esgotada ou chave errada.** A busca mostra o erro e não cai na InnerTube.
    - Testes `data_api_quota_is_its_own_error` (Task 4) e `quota_error_never_falls_back_to_innertube` (Task 7).
 
@@ -158,7 +169,8 @@ O spike só mediu o WebKitGTK. A spec 5.1, item 6, diz: "Se não rodar em algum 
 - [ ] **Step 4: Medir a sessão de mídia do próprio webview.**
   - Com o probe tocando, rodar `cargo run -p linea-media --example probe` no mesmo SO.
   - Anotar o `source` e o título que a fonte do sistema vê. Fazer o mesmo no Linux de testes (WebKitGTK).
-  - Esses ids viram `OWN_SESSION_IDS` na Task 3.
+  - O probe é outro app, então o id dele não é o do Linea. O que se registra é **como cada SO deriva o id** da sessão de um app: bundle id, nome do executável ou AUMID, nome no barramento MPRIS ou pid.
+  - A Task 3 calcula o id do próprio Linea com essa regra, na partida.
 - [ ] **Step 5: Decidir.**
   - Se os três webviews tocam: os números vão para `embed.md`.
   - Se algum webview não toca: **parar o plano e levar os números ao dono** (spec 5.1, item 6).
@@ -258,7 +270,11 @@ O spike só mediu o WebKitGTK. A spec 5.1, item 6, diz: "Se não rodar em algum 
     - `set_visible(false)` tocando: manda `Pause`;
     - relatório `Ended`: avança para o próximo tocável com `Load { play: visible }`. Sem próximo, o status vira `Ended`.
     - relatório com erro: aplica a tabela; o `153` vira `Failed { reason: "player-config" }` e nenhum `Load`.
-    - `close`: manda `Stop`; `current()` fica `None`; a fila e o `current` ficam.
+    - `close`:
+      - manda `Stop`;
+      - `current()` fica `None`, e os relatórios são ignorados até o próximo `Load` ou `opened`;
+      - a fila e o `current` ficam;
+      - fechado, o player não é candidato no roteador, então `action play` dá 409. Volta a tocar pela fila (`QueueOp::Play`, que manda `Show` e `Load`) ou por `open_player`.
     - toda mudança da fila chama `persist`.
   - **`SourceRouter::new(fake: Option<Arc<FakeSource>>, player: Option<Arc<dyn NowPlayingSource>>, system: Option<Arc<dyn NowPlayingSource>>)`.** O dono do relógio é o primeiro que vale, nesta ordem:
     1. fake com faixa;
@@ -269,9 +285,10 @@ O spike só mediu o WebKitGTK. A spec 5.1, item 6, diz: "Se não rodar em algum 
   - **`PlaybackHub::with_options(source, resolver, HubOptions { artwork, sync, player: Option<Arc<YouTubePlayer>> })`:**
     - os construtores de hoje viram atalhos dela;
     - `AppState.player: Option<PlayerState>`.
-  - **`linea_media::own::is_own_session(source: &str) -> bool`:**
-    - lista `OWN_SESSION_IDS` com os ids que a Task 1 mediu em cada SO;
-    - os três leitores descartam essas sessões antes do `choose`.
+  - **`linea_media::own`:**
+    - `OwnIdentity::current() -> OwnIdentity`: o id do próprio Linea, calculado na partida pela regra que a Task 1 registrou para cada SO, sem ids escritos no código;
+    - `is_own_session(source: &str, own: &OwnIdentity) -> bool`;
+    - os três leitores descartam a sessão do próprio Linea antes do `choose`.
 
 - [ ] **Step 1: Testes que falham** (`player/tests.rs`, com um `sink` que grava os comandos):
   - `queue_ops_keep_the_current_item`: remover antes do atual e mover o atual mantêm o mesmo `video_id` como atual.
@@ -285,6 +302,7 @@ O spike só mediu o WebKitGTK. A spec 5.1, item 6, diz: "Se não rodar em algum 
   - `a_report_for_the_previous_video_is_ignored`.
   - `the_clock_is_the_players_last_report`: `position_now` extrapola a partir de `position_at_ms`, só no estado `Playing`.
   - `closing_stops_and_frees_the_clock`: depois de `close`, `current()` é `None` e o comando é `Stop`.
+  - `a_report_after_close_does_not_bring_the_clock_back`: um relatório `Cued` do mesmo vídeo, chegando depois do `close`, deixa `current()` em `None`. Um `QueueOp::Play` depois volta a aceitar relatórios.
   - `every_queue_change_is_persisted`.
   - **Roteador** (`playback/tests.rs`):
     - `player_playing_owns_the_clock`: o Spotify também toca, e o player ganha;
@@ -292,7 +310,7 @@ O spike só mediu o WebKitGTK. A spec 5.1, item 6, diz: "Se não rodar em algum 
     - `paused_player_keeps_the_clock_over_a_paused_system`;
     - `fake_still_owns_the_clock`.
   - **Hub:** `player_state_is_in_the_state_json`.
-  - **`linea-media`:** `lineas_own_session_is_never_a_candidate`, com os ids da Task 1.
+  - **`linea-media`:** `lineas_own_session_is_never_a_candidate`: uma `OwnIdentity` sintética de cada SO, montada pela regra da Task 1, descarta a sessão com esse id e mantém a de outro app.
 - [ ] **Step 2:** falham.
 - [ ] **Step 3: Implementar.** Um `Mutex` só no `YouTubePlayer` guarda a fila, o último relatório, o status e o `visible`. O `sink` e o `persist` são chamados fora dele.
 - [ ] **Step 4:** os testes passam; o e2e base continua verde (o roteador mudou).
@@ -348,7 +366,7 @@ O spike só mediu o WebKitGTK. A spec 5.1, item 6, diz: "Se não rodar em algum 
 - **Modify:**
   - `src-tauri/Cargo.toml` (`tauri-plugin-localhost`, `tauri-plugin-opener`);
   - `src-tauri/src/{lib.rs,app_state.rs,window.rs}`;
-  - `src-tauri/tauri.conf.json`: CSP e `bundle.linux.deb.depends`;
+  - `src-tauri/tauri.conf.json`: só `bundle.linux.deb.depends` (a CSP global não muda);
   - `vite.config.ts`: duas entradas, `index.html` e `player.html`;
   - `scripts/bundle-config.test.ts`, `THIRD_PARTY.md`.
 
@@ -382,6 +400,8 @@ O spike só mediu o WebKitGTK. A spec 5.1, item 6, diz: "Se não rodar em algum 
     - `player_config() -> PlayerConfig { iframe_api: "youtube" | "fake", widget_referrer: String }`. No release é sempre `"youtube"`.
     - `youtube_key_present() -> bool` e `set_youtube_key(key: Option<String>) -> bool`.
   - **Capacidade `player`:** janela `player`, `remote.urls` só para `http://localhost:*` (conferir a sintaxe do curinga de porta no schema do Tauri 2.13), só os comandos acima mais `artwork_data_url`, `get_state` e `control_media`.
+    - No build `control`, `control::server::start` acrescenta em tempo de execução (`AppHandle::add_capability`) uma capacidade que libera `control_dom_reply` para a janela `player`. Sem ela, `dom`, `eval` e `click --window player` nunca respondem.
+  - `player::window::player_csp(global: &str) -> String`: a CSP que o `on_request` do plugin põe no `/player.html`.
   - **`AppContext`:**
     - ganha `player: Arc<YouTubePlayer>`, a porta do localhost e o `InnerTube` com o idioma do sistema;
     - o hub é criado por `with_options`, com `player: Some(...)`;
@@ -395,7 +415,12 @@ O spike só mediu o WebKitGTK. A spec 5.1, item 6, diz: "Se não rodar em algum 
   - `the_key_never_reaches_the_state_json`: com chave salva, o JSON do `AppState` não contém o valor.
   - Em `bundle-config.test.ts`:
     - `player_window_has_its_own_capability_for_localhost`: a capacidade `default` continua só da `main`.
-    - `csp_allows_youtube_frames_and_script_and_no_external_images`.
+    - `the_global_csp_is_unchanged`: a política global continua igual à de hoje.
+  - `player_csp_adds_only_youtube_frames_and_script` (Rust):
+    - o resultado tem `frame-src https://www.youtube.com` e `https://www.youtube.com` em `script-src`;
+    - o `img-src` continua `'self' data:`;
+    - o resto é igual à global.
+  - Esses testes conferem as strings. Que o cabeçalho servido é mesmo esse, quem prova é o e2e da Task 7: o iframe carrega pela página servida.
     - `deb_declares_the_gstreamer_codecs`.
 - [ ] **Step 2:** falham.
 - [ ] **Step 3: Implementar.**
@@ -534,6 +559,7 @@ O spike só mediu o WebKitGTK. A spec 5.1, item 6, diz: "Se não rodar em algum 
   - dispara `onReady`, `onStateChange` e `onError` como a API real.
 
 - [ ] **Step 1: Testes que falham.** Instância própria (`LINEA_E2E_PLAYER=1`), com LRCLIB e NetEase falsos que conhecem "Linea player one" / "Linea E2E" e o LRC de `tests/media/fixtures/sync-fixture.lrc`:
+  - `the_player_page_answers_the_control_cli`, o primeiro, porque todos os outros dependem dele: `player open`, e `eval --window player "location.origin"` devolve `http://localhost:<porta>`.
   - `search_queue_play_and_the_player_owns_the_clock`:
     - a busca `"linea player"` devolve os 4 itens `lineaplay01`, `lineaplay02`, `lineablock1` e `lineaadvid1`, sem chave e só pela InnerTube falsa;
     - adicionar `lineaplay01` e tocar dá `nowPlaying.source == "linea:youtube"` e `videoId == "lineaplay01"`;
@@ -546,7 +572,7 @@ O spike só mediu o WebKitGTK. A spec 5.1, item 6, diz: "Se não rodar em algum 
     - o retângulo tem ≥ 480 × 270.
   - `ended_advances_and_a_blocked_video_is_skipped`: fila `[lineaplay01, lineablock1, lineaplay02]`; `action seek 19000`; depois o item 1 fica `embed-blocked` e `lineaplay02` toca.
   - `closing_the_player_stops_it_and_frees_the_clock`: `player close` deixa `state.player.visible == false` e `nowPlaying == null` (sem fonte do sistema no Xvfb).
-  - `play_reopens_a_closed_player`: `action play` deixa a janela visível e o player tocando.
+  - `playing_from_the_queue_reopens_a_closed_player`: depois de `player close`, `action play` dá 409 e `player play 0` deixa a janela visível e o player tocando.
   - `an_ad_never_moves_the_active_line`: com `lineaadvid1` no anúncio, `positionMs < 500` e a linha ativa nula durante os 5 s.
   - `quota_error_never_falls_back_to_innertube`: com `player key quota`, a busca dá `data-search-error="quota"`, e os acessos à InnerTube falsa não mudam.
   - `transport_from_the_floating_window_drives_the_player`: `click [data-action=playPause]` na janela `main` pausa o player.
@@ -564,7 +590,7 @@ O spike só mediu o WebKitGTK. A spec 5.1, item 6, diz: "Se não rodar em algum 
 - [ ] **Step 4: Verificar.**
   - Na máquina Linux de testes, com o `run-linux.sh`:
     - os e2e de hoje continuam verdes;
-    - `player.e2e.test.ts` passa 8/8;
+    - `player.e2e.test.ts` passa 9/9;
     - `sync.e2e.test.ts` passa 2/2 com `LINEA_E2E_SYNC=1`.
   - No CI: `player-linux`, `player-macos` e `player-windows` verdes; o `release-guard` verde.
   - As capturas do player no Mac (`ui.yml`) são lidas e medidas como na Task 6.
@@ -585,6 +611,7 @@ O spike só mediu o WebKitGTK. A spec 5.1, item 6, diz: "Se não rodar em algum 
 - [ ] **Step 1: Teste que falha.** `real_youtube_plays_with_lyrics_and_sync`:
   - a busca real `"Olivia Rodrigo the cure official video"` tem `OA2YUsJyQI0`;
   - adicionar e tocar leva a posição a ≥ 10 s em ≤ 30 s, sem erro (nem 153);
+  - a posição anda no ritmo do relógio de parede, com ±10 % de folga. Sem isso, um `fakesink` que não segue o relógio passaria e invalidaria o tempo da sincronia;
   - a letra fica `found`;
   - com `LINEA_SYNC_OFFLINE=0` e `LINEA_E2E_RUNTIME_DIR`, `lyrics.sync.status` chega a `corrected`. O tempo desde `found` é impresso.
 - [ ] **Step 2: Rodar na máquina Linux de testes** (WebKitGTK, Xvfb, com os codecs do GStreamer instalados):
@@ -594,7 +621,7 @@ O spike só mediu o WebKitGTK. A spec 5.1, item 6, diz: "Se não rodar em algum 
   - Registrar, por SO:
     - o tempo até tocar;
     - o tempo até `corrected`.
-  - Conferir que a sessão do próprio webview não toma o relógio (`OWN_SESSION_IDS`).
+  - Conferir que a sessão do próprio webview não toma o relógio (`OwnIdentity`). Vale tanto no build `control` quanto no app empacotado (`cargo tauri build`), porque o bundle id e o executável mudam entre os dois.
 - [ ] **Step 4: Documentar.**
   - `AGENTS.md`, `docs/heranca.md` (números do Step 2 e do Step 3) e `embed.md`.
   - O `AGENTS.md` diz: "o player do YouTube é a janela `player`, servida por `http://localhost`; o e2e com YouTube real só roda fora do GitHub".
@@ -607,7 +634,7 @@ O spike só mediu o WebKitGTK. A spec 5.1, item 6, diz: "Se não rodar em algum 
 
 1. **O player é uma janela própria**, normal e com a moldura do sistema, não um modo da janela flutuante.
    - A janela flutuante é transparente, fica por cima e tem scrims e áreas de arrastar sobre a capa. O iframe ali ficaria coberto, contra a regra do YouTube.
-   - A janela do player também precisa de outra origem (`http://localhost`) e de outra CSP.
+   - A janela do player também precisa de outra origem (`http://localhost`) e de outra CSP, só para ela.
    - **Recomendo:** janela própria. Enquanto o player toca, a janela flutuante mostra a mesma letra, porque o player é o dono do relógio. Ela não muda.
 2. **Fechar, minimizar e cobrir a janela.**
    - **Recomendo:**
