@@ -16,6 +16,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
 
 ## How to test
 
+- Rust: `rust-toolchain.toml` pins the toolchain (1.100.1, with clippy); the workflows install the same
+  version. Lint with `cargo clippy --workspace --all-targets -- -D warnings`.
 - Core: `cargo test -p linea-core`
 - Web and scripts: `bun test`
 - App, in the background (Linux, invisible and silent):
