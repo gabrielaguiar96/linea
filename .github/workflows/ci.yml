@@ -78,14 +78,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: oven-sh/setup-bun@v2
       - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev xvfb dbus dbus-x11 ffmpeg curl
-      # The model (504 MB), keyed on its pinned sha256 (the same entry as asr.yml).
-      - uses: actions/cache@v4
+      # Restored here and saved after the e2e even when it fails, so one cold run that misses its time
+      # limit is not cold again on every later run. A file is in place only once verified.
+      # The model (504 MB), keyed on its pinned sha256 (same key as asr.yml).
+      - id: model
+        uses: actions/cache/restore@v4
         with:
           path: linea-cache/models/cohere-transcribe-2-nano-q8_0.gguf
           key: cohere-transcribe-2-nano-q8_0-190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037
       # The CrispASR release builds (the capability rule runs the Vulkan one, then picks one), keyed on
       # the file that pins their version and sha256.
-      - uses: actions/cache@v4
+      - id: crispasr
+        uses: actions/cache/restore@v4
         with:
           path: linea-cache/bin/crispasr-linux-x86_64*
           key: crispasr-linux-${{ hashFiles('crates/linea-sync/src/asr/provision.rs') }}
@@ -98,6 +102,16 @@ jobs:
           LINEA_LRCLIB_URL: http://127.0.0.1:47910
           LINEA_SHOT: sync-shot.png
         run: sh scripts/headless/run-linux.sh "bun test tests/e2e/sync.e2e.test.ts"
+      - uses: actions/cache/save@v4
+        if: always() && steps.model.outputs.cache-hit != 'true' && hashFiles('linea-cache/models/cohere-transcribe-2-nano-q8_0.gguf') != ''
+        with:
+          path: linea-cache/models/cohere-transcribe-2-nano-q8_0.gguf
+          key: ${{ steps.model.outputs.cache-primary-key }}
+      - uses: actions/cache/save@v4
+        if: always() && steps.crispasr.outputs.cache-hit != 'true' && hashFiles('linea-cache/bin/crispasr-linux-x86_64*/crispasr') != ''
+        with:
+          path: linea-cache/bin/crispasr-linux-x86_64*
+          key: ${{ steps.crispasr.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
