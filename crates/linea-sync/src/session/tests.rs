@@ -317,9 +317,9 @@ impl Rig {
 /// nothing can make progress (no task ready, no `spawn_blocking` file work running). So a hung
 /// session fails at once, and a slow disk never does: on a loaded machine, the session's file
 /// operations (tempdirs, the words cache's rename) waited more than 20 s of wall time behind other
-/// processes' write-back.
+/// processes' write-back. A hang inside that blocking work is caught by `within`'s wall-time guard.
 async fn next(rx: &mut mpsc::Receiver<SyncUpdate>) -> Option<SyncUpdate> {
-    tokio::time::timeout(Duration::from_secs(20), rx.recv()).await.expect("the session moves on")
+    within(rx.recv()).await
 }
 
 async fn collect(mut rx: mpsc::Receiver<SyncUpdate>) -> Vec<SyncUpdate> {
@@ -532,7 +532,28 @@ fn kept(cache: &Path) -> cache::Heard {
 
 /// `f`, or a failed test when it takes more than 20 s of the paused clock (see [`next`]).
 async fn within<T>(f: impl std::future::Future<Output = T>) -> T {
-    tokio::time::timeout(Duration::from_secs(20), f).await.expect("the session moves on")
+    within_wall(Duration::from_secs(120), f).await
+}
+
+/// `within`, with its guard of `wall` real time: work inside `spawn_blocking` holds the paused
+/// clock still, so a hang there never reaches the 20 s; the guard fails the test instead of
+/// leaving it hanging. A thread waits out `wall` and is released as soon as `f` is done.
+async fn within_wall<T>(wall: Duration, f: impl std::future::Future<Output = T>) -> T {
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    let (expire, expired) = oneshot::channel::<()>();
+    std::thread::spawn(move || {
+        if finished.recv_timeout(wall) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            let _ = expire.send(());
+        }
+    });
+    let result = tokio::select! {
+        // The guard first: when a starved test thread finds both ready, the wall time has passed.
+        biased;
+        Ok(()) = expired => panic!("stuck for {wall:?} of wall time (inside blocking work)"),
+        result = tokio::time::timeout(Duration::from_secs(20), f) => result.expect("the session moves on"),
+    };
+    drop(done);
+    result
 }
 
 /// A session for `vid-a` dropped during its 3rd chunk: `[58 s, 86 s)` is kept in its cache.
@@ -788,4 +809,13 @@ fn merge_keeps_the_words_outside_the_new_chunk() {
     let merged = c.merge(&existing, 45_000, 60_000, vec![w(50_000), w(58_500), w(59_200)]);
     let starts: Vec<u64> = merged.iter().map(|w| w.start_ms).collect();
     assert_eq!(starts, vec![50_000, 58_500, 59_000, 60_500, 70_000]);
+}
+
+/// The wall-time guard of `within`: a hang inside `spawn_blocking` work holds the paused clock
+/// still, and fails the test instead of hanging it.
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "wall time")]
+async fn a_hang_in_blocking_work_fails_the_test() {
+    let blocked = tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_secs(2)));
+    within_wall(Duration::from_millis(200), blocked).await.unwrap();
 }

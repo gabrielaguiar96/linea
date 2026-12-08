@@ -90,8 +90,12 @@ fn hex(bytes: &[u8]) -> String {
 /// Download `url` to `dest`: written to `dest.part`, checked against `sha256`, then renamed. A
 /// `.part` left by a call that failed or was dropped (a track change during the first model
 /// download) is continued by the next call; a whole file with the wrong hash is discarded. The
-/// hash is read back from the disk, not from the stream: whatever wrote to the part (an earlier,
-/// dropped call included), only the bytes in place are renamed into `dest`.
+/// hash is read back from the disk once this call's writes are synced, not taken from the stream,
+/// so the bytes an earlier call left in the part are checked too. What it cannot see is a write
+/// still in flight from a dropped earlier call that lands after the check (even after the rename:
+/// that call's handle follows the file). Such a write carries the server's bytes for its own
+/// offset, the bytes already there; a part with other bytes fails the check of the call that
+/// finds them.
 pub(crate) async fn download_verified(
     url: &str,
     sha256: &str,
