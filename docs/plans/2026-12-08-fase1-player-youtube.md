@@ -177,7 +177,7 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
   - `src-tauri/src/player/frame/{yt-frame.js,gate.js}`: o script do quadro (o mesmo da produção) e o roteiro de medição do portão, em JavaScript puro, embutidos por `include_str!`;
   - `src-tauri/examples/embed_gate.rs` e `src-tauri/examples/embed_gate/{tauri.conf.json,dist/index.html}`: o app de medição (contexto por `tauri::generate_context!("examples/embed_gate/tauri.conf.json")`; conferir que o caminho alternativo compila com o `build.rs` do crate). A janela tem a mesma configuração da `main` (transparente, sem moldura, sempre por cima, 960 × 600) e a página pai é servida pelo esquema próprio do Tauri, como a `main`, com a mesma CSP global nova (`frame-src http://localhost:*`). Ela só emoldura o quadro, com os mesmos atributos `sandbox` e `allow` da produção; não usa IPC;
   - `scripts/fixtures/embed-gate-videos.json`: os 32 clipes do spike (copiados de `spikes/sync-gate/embed-probe/videos.json` do repo arquivado);
-  - `.github/workflows/embed-gate.yml`: `workflow_dispatch` e PR com filtro de caminho; jobs `gate-linux` (`ubuntu-24.04`, Xvfb e os codecs do GStreamer), `gate-macos` (`macos-15`) e `gate-windows` (`windows-2025`); cada um roda o clippy no exemplo (o `--workspace --all-targets` do CI pula exemplos com `required-features`), sobe o app de medição e, ao mesmo tempo, `cargo run -p linea-media --example probe -- watch 600`, e publica os JSONL como artefato. Preparação por SO:
+  - `.github/workflows/embed-gate.yml`: `workflow_dispatch` e PR com filtro de caminho; jobs `gate-linux` (`ubuntu-24.04`, Xvfb e os codecs do GStreamer), `gate-macos` (`macos-15`) e `gate-windows` (`windows-2025`); cada um cria o `dist/` antes de compilar (`bun install --frozen-lockfile && bun run build`, como o `ci.yml`: com `custom-protocol`, o `generate_context!` da `linea_lib` exige o `frontendDist`, e o `dist/` está no `.gitignore`), roda o clippy no exemplo (o `--workspace --all-targets` do CI pula exemplos com `required-features`), sobe o app de medição e, ao mesmo tempo, `cargo run -p linea-media --example probe -- watch 600`, e publica os JSONL como artefato. Preparação por SO:
     - `gate-macos`: compila o `mediaremote-adapter` por `scripts/macos/build-mediaremote-adapter.sh` e exporta `LINEA_MEDIAREMOTE_DIR`, como o `media.yml` (sem isso o `probe watch` sai na hora com código 3);
     - `gate-linux`: o app de medição e o `probe watch` rodam dentro do mesmo `dbus-run-session` (o MPRIS do webview só aparece no mesmo barramento), com `GST_PLUGIN_FEATURE_RANK` mandando o áudio para o `fakesink` (a mesma variável da Task 8).
 - **Modify:**
@@ -191,7 +191,7 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
 - **Produces:**
   - `FrameServer::start(api: FrameApi) -> io::Result<FrameServer>`: bind em `127.0.0.1:0`, uma thread que atende até o `drop`; `port()`; `url() -> String` (`http://localhost:{port}/yt-frame.html`).
   - `enum FrameApi { YouTube, Fake, Gate }`: `Fake` só com a feature `control`; `Gate` só com a feature `embed-gate` (`#[cfg(any(test, feature = "embed-gate"))]`), que só o exemplo usa (`[[example]] required-features = ["embed-gate"]`). O release só conhece `YouTube`, e o `release-guard` confere, já nesta task, que `gate-record` não aparece no binário.
-  - **Como o exemplo compila:** sempre com `--features embed-gate,tauri/custom-protocol`. Sem `custom-protocol`, o `generate_context!` do exemplo e o da `linea_lib` emitiriam os dois o `_EMBED_INFO_PLIST` no Mac (símbolo duplicado na linkagem, `tauri-codegen-2.8.0/src/context.rs`); com ele, a página pai vem embutida e a CSP é a de produção, como na `main` real. O `tauri.conf.json` do exemplo declara `"bundle": { "icon": ["../../icons/32x32.png"] }` (sem ícone, o `generate_context!` entra em pânico no Mac e no Linux). A `lib` expõe o servidor ao exemplo por `#[cfg(feature = "embed-gate")] pub use player::frame;` (o `mod player` continua privado).
+  - **Como o exemplo compila:** sempre com `--features embed-gate,tauri/custom-protocol`. Sem `custom-protocol`, o `generate_context!` do exemplo e o da `linea_lib` emitiriam os dois o `_EMBED_INFO_PLIST` no Mac (símbolo duplicado na linkagem, `tauri-codegen-2.8.0/src/context.rs`); com ele, a página pai vem embutida e a CSP é a de produção, como na `main` real. O `tauri.conf.json` do exemplo declara `"bundle": { "icon": ["../../icons/32x32.png"] }` (sem ícone, o `generate_context!` entra em pânico no Mac e no Linux). A `lib` expõe o servidor ao exemplo por `#[cfg(feature = "embed-gate")] pub use player::frame;`, com `pub mod frame;` em `player/mod.rs` (o `mod player` continua privado).
   - `fn parent_origins(windows: bool, is_dev: bool) -> Vec<String>`: a regra das Global Constraints, pura, testável em qualquer SO.
   - `fn frame_html(api: FrameApi, parents: &[String]) -> String` e `fn frame_csp(api: FrameApi, parents: &[String]) -> String`.
   - No modo `Gate`, o servidor também aceita `POST /gate-record` (uma linha JSON por chamada, gravada no arquivo de `LINEA_GATE_OUT`) e serve a lista de vídeos em `GET /gate-videos.json`.
@@ -299,7 +299,7 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
     - `apply(&mut self, op: &QueueOp)`: Remove e Move mantêm o `current` apontando para o mesmo item;
     - `next_playable(&self) -> Option<usize>`;
     - `previous(&self) -> Option<usize>`;
-    - `expire(&mut self, now_ms: u64)`: a guarda de 30 dias dos itens `DataApi`.
+    - `expire(&mut self, now_ms: u64) -> bool`: a guarda de 30 dias dos itens `DataApi`. Ao limpar um item vencido, troca o `from` para `Player` (o que voltar a ele vem do player, não da API, e não expira de novo). Devolve `true` só quando limpou algum campo; só então há regravação.
   - `enum PlayerStatus { Idle, Loading, Playing, Paused, Buffering, Ended, Failed { reason: String } }`, com `#[serde(tag = "status", rename_all = "kebab-case")]`.
   - `struct PlayerState { queue: Vec<QueueItem>, current: Option<usize>, status: PlayerStatus, shown: bool, visible: bool, frame_ready: bool }`.
     - `shown`: o modo YouTube está aberto. `visible`: `shown` e a janela visível e não minimizada.
@@ -312,9 +312,9 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
     - `queue(&self, op: QueueOp) -> PlayerState`;
     - `report(&self, report: PlayerReport)`;
     - `show(&self)`: abre o modo (manda `Show`);
-    - `leave(&self)`: sai do modo. Manda `Pause` se o quadro estiver pronto e, na hora, sem esperar relatório (o quadro vai ser desmontado e o `Paused` pode nunca chegar): `status = Paused`, o último relatório congelado com `playing = false` na posição extrapolada, `shown = false`, quadro não pronto;
+    - `leave(&self)`: sai do modo. Manda `Pause` se o quadro estiver pronto e, na hora, sem esperar relatório (o quadro vai ser desmontado e o `Paused` pode nunca chegar): se o status era `Playing`, `Loading` ou `Buffering`, vira `Paused` (`Idle`, `Ended` e `Failed` ficam como estão), o último relatório congelado com `playing = false` na posição extrapolada, `shown = false`, quadro não pronto;
     - `set_window(&self, visible: bool, minimized: bool)`: o ticker chama só quando o par observado muda (transição), e os caminhos de esconder chamam direto; escondida → `hide`; minimizada → pausa;
-    - `hide(&self)`: idempotente (só age na primeira vez, com o player ainda vivo, aberto ou só pausado depois de `leave`): manda `Stop` se o quadro estiver pronto; `shown = false`; `current()` fica `None` e os relatórios são ignorados até o próximo `Load` aceito; a fila, o `current` e a posição ficam;
+    - `hide(&self)`: idempotente (só age na primeira vez, com o player ainda vivo, aberto ou só pausado depois de `leave`): manda `Stop` se o quadro estiver pronto; `shown = false`; quadro não pronto e nenhum `Load` guardado (a UI desmonta o quadro); `status = Idle`; `current()` fica `None` e os relatórios são ignorados até o próximo `Load` aceito; a fila, o `current` e a posição ficam;
     - `frame_ready(&self)`: o quadro está pronto; manda o `Load` guardado ou, sem ele, `Load { play: false, start_ms: posição salva }` do item atual;
     - `state(&self) -> PlayerState`.
   - `impl NowPlayingSource for YouTubePlayer`:
@@ -327,11 +327,13 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
       - `false` sem item.
   - **Regras do `YouTubePlayer`** (todas testadas):
     - **Quadro pronto:** nenhum comando vai ao `sink`, exceto `Show`, enquanto o quadro não estiver pronto. Um `Load` nesse tempo substitui o guardado; `Play` com um `Load` guardado o torna `play: true`; `Pause`, `Seek` e `Stop` sem quadro não fazem nada (não há o que tocar).
-    - `Load { play: true }` com `visible == false`: manda `Show` antes, e o `Load` espera o quadro.
+    - `Load { play: true }` com `visible == false` (vale para `QueueOp::Play`, `Next`, `Previous` e o avanço do `Ended` com `play: true`):
+      - quadro não pronto (modo fechado): manda `Show` e guarda o `Load` até `frame_ready`;
+      - quadro pronto (janela só minimizada): manda `Show` e logo o `Load`, sem esperar `player_frame_ready`.
     - `Play` com `visible == false`:
       - quadro não pronto (modo fechado) e sem `Load` guardado: manda `Show` e guarda `Load { play: true, start_ms: posição salva }` do item atual (voltar a tocar depois de sair do modo continua do mesmo ponto);
       - quadro pronto (janela só minimizada): manda `Show` e logo `Play`, sem esperar `player_frame_ready` (que não vai se repetir).
-    - **Dono de `shown`:** só o `YouTubePlayer`. Ele põe `shown = true` e a janela como visível ao mandar `Show`; o `sink` só mostra a janela (`show_main`, síncrono) e nunca escreve no estado.
+    - **Dono de `shown`:** só o `YouTubePlayer`. Ele põe `shown = true` e a janela como visível sob o `Mutex` e, fora dele, manda `Show`; o `sink` só mostra a janela (`show_main`, síncrono) e nunca escreve no estado.
     - `leave` tocando: manda `Pause` (com o quadro pronto) e guarda a posição do último relatório.
     - `set_window(false, _)`: `hide`, com o modo aberto ou não (esconder a janela sempre devolve o relógio). `set_window(true, true)` tocando: `Pause`.
     - relatório `Ended`: avança para o próximo tocável com `Load { play: visible, start_ms: 0 }`. Sem próximo, o status vira `Ended`.
@@ -362,8 +364,9 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
   - `leaving_the_mode_pauses_and_unloads`: tocando, `leave` manda `Pause`; `shown` fica `false`; um `show` + `frame_ready` depois manda `Load { play: false, start_ms: posição do último relatório }`.
   - `hiding_the_window_stops_and_frees_the_clock`: `set_window(false, false)` manda `Stop`; `current()` fica `None`.
   - `minimizing_pauses`: `set_window(true, true)` tocando manda `Pause` e não `Stop`.
-  - `play_after_minimize_does_not_wait_for_the_frame`: minimizada, com o quadro pronto, `act(Play)` manda `[Show, Play]` na hora.
+  - `play_after_minimize_does_not_wait_for_the_frame`: minimizada, com o quadro pronto, `act(Play)` manda `[Show, Play]` na hora, e `QueueOp::Play { index: 1 }` manda `[Show, Load{play:true}]` na hora.
   - `leave_freezes_the_clock_without_a_report`: depois de `leave`, sem nenhum relatório novo, `current().playing` é `false` e a posição é a do instante do `leave`.
+  - `play_after_hide_waits_for_the_new_frame`: depois de `hide`, `QueueOp::Play` manda só `[Show]`; o `Load` sai depois do próximo `frame_ready`.
   - `hiding_after_leave_frees_the_clock`: `leave` e depois `set_window(false, false)` deixam `current()` em `None`; um segundo `set_window(false, false)` não manda nada (idempotente).
   - `a_report_after_hide_does_not_bring_the_clock_back`: um relatório `Cued` do mesmo vídeo, chegando depois do `hide`, deixa `current()` em `None`. Um `QueueOp::Play` depois volta a aceitar relatórios.
   - `ended_advances_to_the_next_playable_video`.
@@ -375,7 +378,8 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
   - `the_players_title_fills_a_stale_item`: um item sem título recebe o `title`/`author` do relatório.
   - `the_players_title_never_replaces_the_search_title`: um item com título da busca mantém título, canal e `track_key()` quando o relatório traz outro `author`.
   - `data_api_items_expire_after_30_days`: `expire` apaga título, canal, duração e miniatura de um item `DataApi` com 31 dias e mantém os de 29 dias e os `Innertube`.
-  - `opening_the_mode_expires_old_items`: `show` aplica `expire` e chama `persist` quando algo expirou.
+  - `opening_the_mode_expires_old_items`: `show` aplica `expire` e chama `persist` só quando algo expirou; um segundo `show` não chama `persist`.
+  - `a_refilled_item_does_not_expire_again`: um item `DataApi` vencido, limpo, depois preenchido pelo relatório do player, mantém o título no `expire` seguinte (`from == Player`).
   - `the_clock_is_the_players_last_report`: `position_now` extrapola a partir de `position_at_ms`, só no estado `Playing`.
   - `every_queue_change_is_persisted`.
   - **Roteador** (`playback/tests.rs`):
@@ -453,7 +457,7 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
       - sem `on_navigation` (ver Global Constraints: o sandbox do quadro é que impede a navegação do topo).
   - **Permissões:** nenhum comando novo exige permissão nova. A `main` é local e o app não declara manifesto de ACL (`AppManifest`), e o Tauri só confere a ACL dos comandos do app quando há manifesto ou a origem é remota (`tauri-2.13.0/src/webview/mod.rs`). O `capabilities/default.json` não muda.
     - `pub fn show_main(app: &AppHandle)`: mostra, desminimiza e foca a `main`.
-  - **Esconder:** `window::hide_on_close` e o item "Mostrar/Esconder" da bandeja chamam `YouTubePlayer::hide` antes de esconder. O botão de fechar da UI passa a chamar o comando `hide_main` (que faz o mesmo) em vez de `getCurrentWindow().hide()`. O ticker de 4 Hz lê `is_visible()` e `is_minimized()` da `main` e chama `set_window` só quando o par muda em relação à última leitura (`window_transition(prev, now) -> Option<(bool, bool)>`, pura), cobrindo o que o SO fizer por fora. Como o `Show` mostra a janela de forma síncrona antes de o player se marcar visível, uma leitura velha de "escondida" não cancela um `Show` recém-pedido: a próxima leitura já é "visível", e não houve transição para escondida.
+  - **Esconder:** `window::hide_on_close` e o item "Mostrar/Esconder" da bandeja chamam `YouTubePlayer::hide` antes de esconder. O botão de fechar da UI passa a chamar o comando `hide_main` (que faz o mesmo) em vez de `getCurrentWindow().hide()`. O ticker de 4 Hz lê `is_visible()` e `is_minimized()` da `main` e chama `set_window` só quando o par muda em relação à última leitura (`window_transition(prev, now) -> Option<(bool, bool)>`, pura), cobrindo o que o SO fizer por fora. Uma leitura velha de "escondida" não cancela um `Show` recém-pedido porque o ticker só age em transição: para cancelar, ele teria de ter lido "visível" e depois "escondida". O único caso é esconder e reabrir em menos de 250 ms, com o ticker lendo entre os dois; para fechá-lo, `hide_main` e o caminho da bandeja atualizam a última leitura do ticker (`(false, false)`) no mesmo instante em que escondem, e `show_main` a atualiza para `(true, false)` antes de devolver.
   - **`sink` do `YouTubePlayer`:**
     - `Show` é tratado no Rust: só `show_main` (síncrono). Quem escreve `shown` é o `YouTubePlayer`;
     - o resto vai como `app.emit_to("main", "linea://player-command", cmd)`.
@@ -524,12 +528,12 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
 - **Produces:**
   - `surfaceFor` ganha `playerShown: boolean` em `SurfaceInput`: com ele, a superfície é `youtube`, antes de qualquer outra regra.
   - **Ramo próprio:** em `App.svelte`, `surface === "youtube"` é um ramo de topo, fora do `<FloatingPanel>` (cuja raiz é `data-tauri-drag-region`) e sem o `WindowControls` de hoje (que só aparece no hover e tem `backdrop-filter`). A `YouTubeSurface` tem a sua faixa de cima, com os botões sempre visíveis e a área de arrastar só nela.
-  - **Tamanho:** ao entrar em `youtube`, a UI guarda o tamanho atual, zera `compactApplied` e solta o tamanho fixo do mini-player se houver (antes de o efeito do `wantsCompact` rodar), põe o mínimo de 480 × 520 e vai para `lastPlayerSize ?? 960 × 600`. Ao sair, grava `lastPlayerSize`, volta o mínimo de hoje e o tamanho de antes. A ordem usa o `inWindow` que já existe.
+  - **Tamanho:** ao entrar em `youtube`, a UI guarda o tamanho para onde voltar (vindo do mini-player, o `sizeBeforeCompact`, como faz o `dock()`; senão, o tamanho atual), zera `compactApplied` e solta o tamanho fixo do mini-player se houver (antes de o efeito do `wantsCompact` rodar), põe o mínimo de 480 × 520 e vai para `lastPlayerSize ?? 960 × 600`. Ao sair, grava `lastPlayerSize`, volta o mínimo de hoje e o tamanho de antes. A ordem usa o `inWindow` que já existe.
   - **O que não pode quebrar o modo:**
     - o efeito do `wantsCompact` retorna cedo na superfície `youtube` (senão, 350 ms depois, o `unfix()` devolveria o mínimo de 320 × 54);
     - o `onResize` não destrava o `dockLocked` na superfície `youtube` (crescer para 960 × 600 vindo da Barra não pode apagar a Barra travada do disco); ao sair do modo para a Barra, ela continua travada;
     - o `dock()` passa a gravar `{ ...settings, dockLocked: true, lastTallSize }` (hoje grava sem o `...settings`, o que apagaria `lastPlayerSize`).
-  - **Fixtures:** `PfbFixture.surface` ganha `"youtube"` e `PfbFixture.synced?: boolean`; o `synced` do `App.svelte` passa a `fixture ? (fixture.synced ?? true) : view.synced`, para o `youtube-lyrics-unsynced` mostrar a letra sem tempo.
+  - **Fixtures:** `PfbFixture.surface` ganha `"youtube"` e `PfbFixture.synced?: boolean`; o `synced` do `App.svelte` passa a `fixture ? (fixture.synced ?? true) : view.synced`, e a linha ativa de fixture passa a `synced ? fixture.currentLineId : null`, para o `youtube-lyrics-unsynced` mostrar a letra sem tempo e sem linha destacada.
   - `playerLayout(width: number, height: number): { mode: "beside" | "below"; header: Rect; video: Rect; panel: Rect }`, para a área abaixo da faixa de cima (`CHROME_ROW_HEIGHT`):
     - `beside` quando `width >= 800 && width / height >= 1.3`;
     - no `beside`, o painel tem `clamp(round(width * 0.36), 320, 440)` de largura; o vídeo fica com o resto, em 16:9, com a altura limitada pela altura livre (a largura cai para manter 16:9) e centralizado nela;
@@ -617,7 +621,7 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
   - `scripts/run-app.ts`: sobe o app de teste no Mac e no Windows e roda um comando. Recusa rodar sem `LINEA_ALLOW_WINDOWS=1`, para nunca abrir janela na máquina de quem desenvolve.
   - `.github/workflows/player.yml`: `player-linux` (`run-linux.sh`), `player-macos` (`macos-15`) e `player-windows` (`windows-2025`).
 - **Modify:**
-  - `src-tauri/src/control/{server.rs,mod.rs}`, `src-tauri/src/app_state.rs`, `src-tauri/src/player/frame.rs` (`LINEA_INNERTUBE_URL`, `LINEA_DATA_API_URL` e `LINEA_YT_FAKE`, só no `control`);
+  - `src-tauri/src/control/{server.rs,mod.rs}`, `src-tauri/src/app_state.rs`, `src-tauri/src/player/frame.rs` (`LINEA_INNERTUBE_URL`, `LINEA_DATA_API_URL` e `LINEA_YT_FAKE`, só no `control`), `src-tauri/src/player/window.rs` (o opener gravado no `control`), `src-tauri/Cargo.toml` (o `webkit2gtk` opcional);
   - `tools/linea-ctl.ts`, `tools/linea-ctl.test.ts`;
   - `tests/media/lrclib-fake.ts`: aceita uma lista de letras, para servir ao mesmo tempo "Linea player one" e as letras dos testes de hoje;
   - `scripts/headless/run-linux.sh`: cria e exporta `LINEA_CONFIG_DIR="$(mktemp -d)"` (apagado no `on_exit`), como já faz com o cache, e passa as variáveis novas;
@@ -632,7 +636,8 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
   - `POST player/mode {open: bool}`;
   - `POST player/key {key: string | null}`;
   - `POST player/audio {videoId, file}`: o áudio local da sincronia para aquele vídeo, como `GivenAudio`.
-  - No build `control`, o "abrir no navegador" é gravado (`state.control.openedUrls`) e não executado, para um teste nunca abrir o navegador; `state.control.windows` conta as janelas do app. O `release-guard` ganha `openedUrls`.
+  - No build `control` no Linux, a `main` liga `javascript-can-open-windows-automatically` do WebKitGTK (por `with_webview`, com o `webkit2gtk` como dependência opcional do alvo Linux ligada só pela feature `control`). O padrão do WebKitGTK é desligado e o wry não muda (`wry-0.58.2/src/webkitgtk/mod.rs`): sem isso, o `window.open` do teste, que não vem de um gesto, seria barrado antes do `on_new_window`. No release continua desligado (o clique real tem gesto); no WKWebView e no WebView2 o `window.open` chega ao gancho sem mudança.
+  - No build `control`, o "abrir no navegador" é gravado (`state.control.openedUrls`) e não executado, para um teste nunca abrir o navegador; `state.control.windows` conta as janelas do app. O `GET state` da CLI passa a embrulhar o `AppState` (`#[serde(flatten)]`) com `control: { openedUrls, windows }`, em `control/server.rs`; nada disso entra no `linea-core` nem no release. O `release-guard` ganha `openedUrls`.
   - `window {hide: true}` passa por `hide_main` (o mesmo caminho do botão). O corpo de `window` vira um enum sem tag (`Resize { width, height }` ou `Hide { hide: true }`), e um corpo parcial como `{"width":420}` continua dando 400 (o teste de `control/mod.rs` segue valendo); `{"hide": false}` também dá 400.
 - **`linea-ctl`:**
   - `player search Q`;
