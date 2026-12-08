@@ -27,7 +27,11 @@ cmake -S "$SRC" -B "$SRC/build" \
   -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON >/dev/null
 cmake --build "$SRC/build" -j4 --target crispasr-cli >/dev/null
 # A green run on one Mac does not prove the binary runs on another: check the flags it was compiled with.
-if grep -n -E -e '-m(cpu|arch)=native' -e '\+i8mm' "$SRC/build/compile_commands.json" | head -3 | grep .; then
+if [ ! -s "$SRC/build/compile_commands.json" ]; then
+  echo "build-crispasr: no compile_commands.json, the CPU flags cannot be checked" >&2
+  exit 1
+fi
+if grep -n -E -e '-m(cpu|arch)=native' -e '\+i8mm' "$SRC/build/compile_commands.json" | head -n 3 | grep . >&2; then
   echo "build-crispasr: compiled for this Mac's CPU only (above); it would crash on older Apple Silicon" >&2
   exit 1
 fi
