@@ -181,6 +181,7 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
 - **Modify:**
   - `src-tauri/Cargo.toml`: `tiny_http` deixa de ser opcional (o servidor do quadro existe no release); a feature `control` continua só ligando o resto;
   - `src-tauri/src/lib.rs`: `mod player`;
+  - `THIRD_PARTY.md`: `tiny_http` (MIT/Apache-2.0), que passa a ir no release;
   - `docs/spikes/sync-gate/results/embed.md`: uma seção nova "Quadro por localhost nos três webviews (plano 5, Task 1)".
 
 **Interfaces:**
