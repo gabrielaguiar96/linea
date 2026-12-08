@@ -14,7 +14,11 @@ use crate::app_state::{now_ms, AppContext};
 
 pub const PREFIX: &str = "/__linea_control/";
 pub const DEFAULT_PORT: u16 = 47900;
-const DOM_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long `dom`, `click` and `eval` wait for the page to answer: only a guard against a page that
+/// never will. A page starved of CPU on a loaded machine can take seconds to run the script, and
+/// it still runs it (a click lands then): giving up earlier reported a failure for a click that
+/// happened.
+const DOM_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]

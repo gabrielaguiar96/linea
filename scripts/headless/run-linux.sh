@@ -17,6 +17,7 @@
 #      else, the words heard included, starts empty on every run.
 #      LINEA_LRCLIB_URL, LINEA_NETEASE_URL reach the app (control builds read the lyric sources there).
 # The app runs with LINEA_SYNC_OFFLINE=1: the audio sync never reaches YouTube (see AGENTS.md).
+# The command gets LINEA_APP_PID, the app's process id.
 set -eu
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 APP="$ROOT/target/debug/linea"
@@ -47,6 +48,7 @@ export APP CMD="$1" LINEA_SHOT="${LINEA_SHOT:-}"
 dbus-run-session -- sh -c '
   "$APP" > "$LINEA_CACHE_DIR/app.log" 2>&1 &
   PID=$!
+  export LINEA_APP_PID=$PID # tests that need the app process (its page process is a descendant)
   tries=0
   until curl -sf "http://127.0.0.1:$LINEA_CONTROL_PORT/__linea_control/state" >/dev/null; do
     tries=$((tries + 1))
