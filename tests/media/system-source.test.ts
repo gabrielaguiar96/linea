@@ -47,6 +47,21 @@ async function clockErrors(ms: number): Promise<number[]> {
   return errors;
 }
 
+/** Mac: what MediaRemote itself holds now (the adapter's `get`), against the browser clock read just
+ * before: where the error comes from, the player's own anchor (elapsed time + playback date) or the
+ * moment the info arrived (timestamp). */
+async function logRawMediaRemote() {
+  const dir = process.env.LINEA_MEDIAREMOTE_DIR;
+  if (!dir) return;
+  const reading = await browser.media();
+  const get = Bun.spawnSync(["/usr/bin/perl", join(dir, "mediaremote-adapter.pl"), join(dir, "MediaRemoteAdapter.framework"), "get", "--micros", "--no-artwork"]);
+  if (!reading || get.exitCode !== 0) return;
+  const raw = JSON.parse(get.stdout.toString());
+  const elapsed = raw.elapsedTimeMicros / 1000;
+  const at = (key: string) => (raw[key] ? (elapsed + (reading.wallMs - raw[key] / 1000) - reading.positionMs).toFixed(0) : "absent");
+  console.log(`raw darwin: playing ${raw.playing}, elapsed ${elapsed.toFixed(0)} ms; error by playback date ${at("playbackDateEpochMicros")} ms, by timestamp ${at("timestampEpochMicros")} ms; date-timestamp ${((raw.timestampEpochMicros - raw.playbackDateEpochMicros) / 1000).toFixed(0)} ms`);
+}
+
 describe.if(process.env.LINEA_MEDIA_E2E === "1")("system source, real player", () => {
   beforeAll(async () => {
     tone = startToneServer();
@@ -88,6 +103,7 @@ describe.if(process.env.LINEA_MEDIA_E2E === "1")("system source, real player", (
     const signed = await clockErrors(20_000);
     const errors = signed.map(Math.abs);
     console.log(`clock ${process.platform}: median ${median(errors).toFixed(0)} ms, p95 ${p95(errors).toFixed(0)} ms, signed median ${median(signed).toFixed(0)} ms, n=${errors.length}`);
+    if (process.platform === "darwin") await logRawMediaRemote();
     expect(errors.length).toBeGreaterThan(40);
     expect(median(errors)).toBeLessThanOrEqual(200);
   }, 30_000);
