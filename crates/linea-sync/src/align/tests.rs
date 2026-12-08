@@ -108,6 +108,20 @@ fn early_gate_needs_three_inliers_and_two_unique_lines() {
 }
 
 #[test]
+fn anchors_of_lines_the_lyrics_do_not_have_are_ignored() {
+    let lines = vec![
+        line("first unique line", Some(10_000)),
+        line("second unique line", Some(14_000)),
+        line("third unique line", Some(18_000)),
+    ];
+    let good = vec![anchor(0, 10_000, 1_000), anchor(1, 14_000, 1_100), anchor(2, 18_000, 900)];
+    let mut stray = good.clone();
+    stray.push(anchor(7, 14_000, 1_000));
+    assert_eq!(early_offset_gate(&stray, &lines), early_offset_gate(&good, &lines));
+    assert_eq!(line_times(&lines, &stray), line_times(&lines, &good));
+}
+
+#[test]
 fn small_offset_is_applied() {
     let lines = vec![line("aa bb", Some(10_000)), line("cc dd", Some(14_000)), line("ee ff", Some(18_000))];
     let anchors = vec![anchor(0, 10_000, -120), anchor(1, 14_000, -120), anchor(2, 18_000, -120)];

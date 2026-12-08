@@ -69,11 +69,12 @@ fn offset_of(anchor: &Anchor) -> f64 {
     anchor.audio_ms as f64 - anchor.lyric_ms as f64
 }
 
+/// An anchor of a line the lyrics do not have is ignored.
 fn gate_with_keys(anchors: &[Anchor], keys: &LineKeys) -> Gate {
     // One anchor per line: the best score wins, order of first appearance is kept.
     let mut points: Vec<&Anchor> = Vec::new();
     let mut slot_of_line: HashMap<usize, usize> = HashMap::new();
-    for anchor in anchors {
+    for anchor in anchors.iter().filter(|a| a.line < keys.keys.len()) {
         match slot_of_line.get(&anchor.line) {
             Some(&slot) => {
                 if anchor.score > points[slot].score {
@@ -115,7 +116,8 @@ fn gate_with_keys(anchors: &[Anchor], keys: &LineKeys) -> Gate {
 
 /// Offset-only gate for the first chunks, when there are too few anchors for a global fit: at
 /// least 3 anchors within 500 ms of the median offset, 60% of all anchors, from at least 2 lines
-/// that occur once in the lyrics. Any offset that passes is applied, however small.
+/// that occur once in the lyrics. Any offset that passes is applied, however small. Anchors of
+/// lines `lines` does not have are ignored.
 pub fn early_offset_gate(anchors: &[Anchor], lines: &[LyricLine]) -> Gate {
     gate_with_keys(anchors, &LineKeys::new(lines))
 }
@@ -124,7 +126,8 @@ pub fn early_offset_gate(anchors: &[Anchor], lines: &[LyricLine]) -> Gate {
 /// anchors within 25 s of it; a line whose section is not trusted takes the offset of the nearest
 /// trusted line by index. The gate over the whole song is only the fallback, for when no section
 /// trusts (a clip with inserted scenes never passes it as a whole). `None` when neither trusts.
-/// Lines without a timestamp stay `None`; the times never decrease.
+/// Lines without a timestamp stay `None`; the times never decrease. Anchors of lines `lines` does
+/// not have are ignored.
 pub fn line_times(lines: &[LyricLine], anchors: &[Anchor]) -> Option<Vec<Option<u64>>> {
     let keys = LineKeys::new(lines);
     let global = gate_with_keys(anchors, &keys);
