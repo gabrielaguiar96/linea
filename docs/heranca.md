@@ -1,6 +1,6 @@
 # Herança do código antigo
 
-O Linea foi reescrito a partir do repo privado `lyric-overlay-plus` por transplante seletivo. Os módulos vieram com os seus testes, e o resto ficou arquivado lá. Este arquivo registra de onde veio cada parte.
+O Linea foi reescrito a partir do repo privado `lyric-overlay-plus` por transplante seletivo. Os módulos vieram com os seus testes, e o resto ficou arquivado lá. Este arquivo registra de onde veio cada parte. O "spec" e os "planos" citados aqui estão em `docs/specs/2026-12-05-linea-revival-design.md` e `docs/plans/`; os resultados do spike, em `docs/spikes/sync-gate/`.
 
 ## Módulos transplantados
 
@@ -27,7 +27,7 @@ O Linea foi reescrito a partir do repo privado `lyric-overlay-plus` por transpla
 
 ## Sincronia por áudio: origem de cada módulo
 
-O `crates/linea-sync` traduz para Rust o que o spike `spikes/sync-gate/` validou, sem mudar as regras. A origem vem dos cabeçalhos `// Origem:` (regra 6); o que não tem cabeçalho é novo. A paridade com o JS do spike é conferida por `examples/parity.rs`, sobre letras e palavras reais que não entram no git.
+O `crates/linea-sync` traduz para Rust o que o spike `spikes/sync-gate/` do repo antigo validou (resultados em `docs/spikes/sync-gate/RESULTS.md`), sem mudar as regras. A origem vem dos cabeçalhos `// Origem:` (regra 6); o que não tem cabeçalho é novo. A paridade com o JS do spike é conferida por `examples/parity.rs`, sobre letras e palavras reais que não entram no git.
 
 | Módulo | Origem (`ref:caminho`) | Testes |
 |---|---|---|
