@@ -557,10 +557,12 @@ async fn a_server_that_exits_at_startup_is_an_error_with_its_log() {
     let bin = dir.path().join("crispasr");
     std::fs::write(&bin, "#!/bin/sh\necho 'cannot open model' >&2\nexit 3\n").unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let started = Instant::now();
-    let error = CrispServer::start(bin, dir.path().join(MODEL_FILE)).await.err().expect("no server");
-    assert!(matches!(&error, AsrError::Start(text) if text.contains("cannot open model")), "{error}");
-    assert!(started.elapsed() < Duration::from_secs(5), "an exit is not waited out");
+    // The exit is noticed, not waited out: waiting out the 90 s for `/health` ends with "not ready",
+    // a noticed exit with "it exited". No clock in the assertion, so a slow machine cannot fail it;
+    // the timeout, past the 90 s, only stops a hang.
+    let start = CrispServer::start(bin, dir.path().join(MODEL_FILE));
+    let error = tokio::time::timeout(crisp::HEALTH_WAIT + Duration::from_secs(30), start).await.expect("start returns").err().expect("no server");
+    assert!(matches!(&error, AsrError::Start(text) if text.starts_with("it exited") && text.contains("cannot open model")), "{error}");
 }
 
 #[cfg(unix)]
