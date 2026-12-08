@@ -310,7 +310,8 @@ async fn resolve_artwork(shared: Weak<Shared>, provider: Arc<dyn ArtworkProvider
 fn start_pending_sync(shared: &Arc<Shared>, current: &mut Current, np: Option<&NowPlaying>) {
     let TrackSync::Pending(lines) = &current.sync else { return };
     let (Some(provider), Some(np)) = (shared.sync.as_ref(), np) else { return };
-    let Some(duration_ms) = np.duration_ms else { return };
+    // A player that reports 0 has not read the duration yet.
+    let Some(duration_ms) = np.duration_ms.filter(|&d| d > 0) else { return };
     if current.key.as_deref() != Some(np.track_key().as_str()) {
         return;
     }
