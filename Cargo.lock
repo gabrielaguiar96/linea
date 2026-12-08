@@ -1999,9 +1999,11 @@ dependencies = [
 name = "linea"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "directories",
  "linea-core",
  "linea-media",
+ "linea-sync",
  "serde",
  "serde_json",
  "sys-locale",

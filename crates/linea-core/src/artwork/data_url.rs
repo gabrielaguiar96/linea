@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use base64::Engine as _;
-use directories::ProjectDirs;
 use sha2::{Digest, Sha256};
 
 /// A real cover is far below this; the cap keeps a hostile URL from filling memory.
@@ -21,14 +20,9 @@ pub enum ArtworkFetchError {
     Size(usize),
 }
 
-/// `$LINEA_CACHE_DIR/artwork`, else the user cache dir.
+/// `artwork/` in [`crate::cache_root`].
 pub fn default_artwork_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("LINEA_CACHE_DIR") {
-        return PathBuf::from(dir).join("artwork");
-    }
-    ProjectDirs::from("app", "linea", "Linea")
-        .map(|dirs| dirs.cache_dir().join("artwork"))
-        .unwrap_or_else(|| std::env::temp_dir().join("linea").join("artwork"))
+    crate::cache_root().join("artwork")
 }
 
 /// Covers come only from the iTunes CDN, over https on the default port, without userinfo. The URL
