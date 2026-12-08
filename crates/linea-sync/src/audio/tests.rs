@@ -243,7 +243,63 @@ fn a_mid_stream_format_change_is_rejected() {
     assert!(matches!(check_stream(&mut first, 48_000, 2), Err(AudioError::Decode(_))));
     assert!(matches!(check_stream(&mut first, 44_100, 1), Err(AudioError::Decode(_))));
     // AAC-LC streams from format 140 never change rate or channels, so this cannot be built from a
-    // real file; the comparison is what decode_m4a calls for every packet.
+    // real file; the comparison is what decode_mp4 calls for every packet.
+}
+
+// ---- Opus packets that do not decode ----
+
+/// The pre-skip and the packets of the stereo WebM fixture, each one 20 ms (960 samples at 48 kHz).
+fn fixture_packets() -> (usize, Vec<Vec<u8>>) {
+    let bytes = std::fs::read(fixture("tone-440.webm")).unwrap();
+    let track = webm::opus_track(&bytes).unwrap();
+    let packets: Vec<Vec<u8>> = track.packets.iter().map(|p| p.to_vec()).collect();
+    for p in &packets {
+        assert_eq!(opus::packet::get_nb_samples(p, OPUS_RATE).unwrap(), 960);
+    }
+    (opus_pre_skip(track.head).unwrap(), packets)
+}
+
+/// A 20 ms packet that libopus rejects: one frame (TOC code 0) longer than the 1275 bytes a frame
+/// can hold, with the configuration of `like`.
+fn corrupt_packet(like: &[u8]) -> Vec<u8> {
+    let mut packet = vec![like[0] & 0xFC];
+    packet.resize(1 + 1300, 0);
+    assert_eq!(opus::packet::get_nb_samples(&packet, OPUS_RATE).unwrap(), 960);
+    let mut decoder = opus::Decoder::new(OPUS_RATE, opus::Channels::Mono).unwrap();
+    assert!(decoder.decode_float(&packet, &mut [0f32; OPUS_MAX_FRAME], false).is_err(), "libopus rejects it");
+    packet
+}
+
+#[test]
+fn a_lost_opus_packet_is_concealed_with_its_own_length() {
+    let (pre_skip, mut packets) = fixture_packets();
+    let mid = packets.len() / 2;
+    packets[mid] = corrupt_packet(&packets[0]);
+    let refs: Vec<&[u8]> = packets.iter().map(Vec::as_slice).collect();
+    let mono = opus_mono(pre_skip, &refs).unwrap();
+    // The timeline after the lost packet does not move.
+    assert_eq!(mono.len(), packets.len() * 960 - pre_skip);
+    // An empty packet (no TOC byte) is lost too, for the length of the packet before it.
+    packets[mid + 10].clear();
+    let refs: Vec<&[u8]> = packets.iter().map(Vec::as_slice).collect();
+    assert_eq!(opus_mono(pre_skip, &refs).unwrap().len(), packets.len() * 960 - pre_skip);
+}
+
+#[test]
+fn an_opus_stream_that_does_not_decode_is_an_error() {
+    let (pre_skip, packets) = fixture_packets();
+    let bad = corrupt_packet(&packets[0]);
+    let decode = |lost: &dyn Fn(usize) -> bool, count: usize| {
+        let stream: Vec<&[u8]> = (0..count).map(|i| if lost(i) { bad.as_slice() } else { packets[i].as_slice() }).collect();
+        opus_mono(pre_skip, &stream)
+    };
+    // No packet decodes, in a long or in a short stream.
+    assert!(matches!(decode(&|_| true, packets.len()), Err(AudioError::Decode(_))));
+    assert!(matches!(decode(&|_| true, 3), Err(AudioError::Decode(_))));
+    // One packet in three lost: up to MAX_CONCEALED is concealment, one more is a broken file.
+    let every_third = |limit: usize| move |i: usize| i.is_multiple_of(3) && i / 3 < limit;
+    assert!(decode(&every_third(MAX_CONCEALED), packets.len()).is_ok());
+    assert!(matches!(decode(&every_third(MAX_CONCEALED + 1), packets.len()), Err(AudioError::Decode(_))));
 }
 
 // ---- edit-list parser, on small in-memory boxes ----
