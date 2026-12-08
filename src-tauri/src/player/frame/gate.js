@@ -96,9 +96,10 @@
     };
   }
 
-  const isPlayingOf = (id) => (s) => s.state === PLAYING && s.videoId === id && typeof s.time === "number";
+  // A playing sample of this video; with no id, of any video (getVideoData() may lag or be empty).
+  const isPlayingOf = (id) => (s) => s.state === PLAYING && (id === null || s.videoId === id) && typeof s.time === "number";
 
-  // The content's advance while playing (state 1, this video), summed over steps of 0-2 s.
+  // The content's advance while playing (state 1, this video, or any with id null), over steps of 0-2 s.
   function playedOver(samples, id) {
     const isPlaying = isPlayingOf(id);
     let played = 0;
@@ -112,11 +113,16 @@
 
   // One video's summary, from its samples:
   // - played, playedSec: the content's advance in the first 15 s (played: at least 10 s of it);
-  // - sampledMs, playedSecTotal: how long it was read and the advance over all of it;
+  // - playedSecAnyId: the same without requiring getVideoData().video_id to be this video (diagnostic);
+  // - startedAtMs, sampledMs, playedSecTotal: when it was loaded, how long it was read, the advance
+  //   over all of it;
   // - unmutedPlaying: reached state 1 with isMuted() false (sound with no gesture);
   // - clock: in each run of playing samples, (position advance - Date.now advance) over 5 s, in ms;
   // - stepMs: the position's step between readings; sampleGapMs: the timer's step;
-  // - durations, videoIds, timeResets: what an ad would change (another duration, id, or a jump back);
+  // - durations, videoIds, timeResets: what an ad would change (another duration, id, or a jump back),
+  //   from the first sample that names this video on; transitionSamples: the ones before it, which still
+  //   show the previous video;
+  // - blockedNoPlay: never reached state 1, with or without an error;
   // - antiBotSuspect: never played, no error, stopped at -1 (the robot check leaves only this signal).
   function summarize(video, index, samples, record, player) {
     let timeResets = 0;
@@ -137,7 +143,6 @@
       const s = samples[k];
       const prev = samples[k - 1];
       if (prev) gaps.push(s.t - prev.t);
-      if (prev && typeof s.time === "number" && typeof prev.time === "number" && prev.time - s.time > 1) timeResets += 1;
       if (!isPlaying(s)) {
         closeRun();
         continue;
@@ -147,12 +152,18 @@
       run.push(s);
     }
     closeRun();
+    const firstOwn = samples.findIndex((s) => s.videoId === video.id);
+    const own = firstOwn < 0 ? [] : samples.slice(firstOwn);
+    for (let k = 1; k < own.length; k += 1) {
+      if (typeof own[k].time === "number" && typeof own[k - 1].time === "number" && own[k - 1].time - own[k].time > 1) timeResets += 1;
+    }
     const playing = samples.filter(isPlaying);
     const first = playing[0];
     const last = samples[samples.length - 1] || {};
     const data = safe(() => player.getVideoData()) || {};
     const absDrifts = drifts.map(Math.abs);
-    const playedSec = playedOver(samples.filter((s) => s.t - record.t0 <= WINDOW_MS), video.id);
+    const inWindow = samples.filter((s) => s.t - record.t0 <= WINDOW_MS);
+    const playedSec = playedOver(inWindow, video.id);
     const tenth = (x) => Math.round(x * 10) / 10;
     return {
       id: video.id,
@@ -160,6 +171,8 @@
       index,
       played: playedSec >= PLAYED_SEC,
       playedSec: tenth(playedSec),
+      playedSecAnyId: tenth(playedOver(inWindow, null)),
+      startedAtMs: record.t0,
       sampledMs: last.t === undefined ? null : last.t - record.t0,
       playedSecTotal: tenth(playedOver(samples, video.id)),
       firstPlayingMs: first ? first.t - record.t0 : null,
@@ -177,9 +190,11 @@
       },
       stepMs: { median: median(steps), max: max(steps) },
       sampleGapMs: { median: median(gaps), max: max(gaps) },
-      durations: [...new Set(samples.map((s) => s.duration).filter((d) => typeof d === "number" && d > 0).map((d) => Math.round(d)))],
-      videoIds: [...new Set(samples.map((s) => s.videoId).filter(Boolean))],
+      durations: [...new Set(own.map((s) => s.duration).filter((d) => typeof d === "number" && d > 0).map((d) => Math.round(d)))],
+      videoIds: [...new Set(own.map((s) => s.videoId).filter(Boolean))],
       timeResets,
+      transitionSamples: firstOwn < 0 ? samples.length : firstOwn,
+      blockedNoPlay: !own.some((s) => s.state === PLAYING) && !record.states.some(([, state]) => state === PLAYING),
       antiBotSuspect: !playing.length && !record.errors.length && last.state === -1,
       videoData: { title: data.title || null, author: data.author || null, errorCode: data.errorCode ?? null, isPlayable: data.isPlayable ?? null },
     };
@@ -224,6 +239,7 @@
       unmutedPlaying: results.filter((r) => r.unmutedPlaying).length,
       error153: results.filter((r) => r.error153).length,
       antiBotSuspect: results.filter((r) => r.antiBotSuspect).length,
+      blockedNoPlay: results.filter((r) => r.blockedNoPlay).length,
       errors,
     });
   }
