@@ -201,6 +201,10 @@ impl Routes {
     #[allow(unused_mut)] // `request` is only read from in the gate's builds
     fn respond(&self, mut request: tiny_http::Request) {
         let path = request.url().split('?').next().unwrap_or_default().to_string();
+        #[cfg(any(test, feature = "embed-gate"))]
+        if self.api == FrameApi::Gate && path != "/gate-record" {
+            log_request(&request);
+        }
         let reply = match (request.method(), path.as_str()) {
             (tiny_http::Method::Get, "/yt-frame.html") => {
                 ok(HTML, &self.html).with_header(header("Content-Security-Policy", &self.csp)).with_header(header("Referrer-Policy", "strict-origin-when-cross-origin"))
@@ -235,6 +239,20 @@ impl Routes {
             Err(_) => status(500),
         }
     }
+}
+
+/// The gate's trail on stderr: how far a frame got, and what each webview sends to localhost.
+#[cfg(any(test, feature = "embed-gate"))]
+fn log_request(request: &tiny_http::Request) {
+    let field = |name: &'static str| request.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str().to_owned()).unwrap_or_else(|| "-".into());
+    eprintln!(
+        "frame: {} {} referer={} origin={} dest={}",
+        request.method(),
+        request.url(),
+        field("Referer"),
+        field("Origin"),
+        field("Sec-Fetch-Dest")
+    );
 }
 
 fn header(name: &str, value: &str) -> tiny_http::Header {

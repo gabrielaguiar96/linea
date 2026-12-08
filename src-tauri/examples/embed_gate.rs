@@ -7,8 +7,14 @@
 //! `gate.js` plays the clips of `scripts/fixtures/embed-gate-videos.json` with no click and posts its
 //! records to the server, which appends them to `LINEA_GATE_OUT` (one JSON line each).
 //!
-//! Exit code: 0 after the gate's `done` record; 3 when the frame never booted (no `boot` record within
-//! a minute: the frame was blocked or never loaded); 4 at the deadline; 2 on a setup error.
+//! The app leaves its own records too: `app` at start (pid, executable, identifier: what the system's
+//! media session may name it by), and `no-boot` or `deadline` when it gives up. In Gate mode the
+//! server logs every request but the records to stderr (method, path, Referer, Origin,
+//! Sec-Fetch-Dest), so a frame that never booted shows how far it got.
+//!
+//! Exit code: 0 after the gate's `done` record with every video measured; 5 when the gate gave up
+//! (a `fatal` record: no player, or a script error); 3 when the frame never booted (no `boot` record
+//! within a minute: the frame was blocked or never loaded); 4 at the deadline; 2 on a setup error.
 //!
 //!   cargo build -p linea --example embed_gate --features embed-gate,tauri/custom-protocol
 //!   LINEA_GATE_OUT=gate.jsonl target/debug/examples/embed_gate
@@ -24,7 +30,8 @@ use linea_lib::frame::{FrameApi, FrameServer};
 use tauri::WebviewWindowBuilder;
 
 const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
-const DEADLINE: Duration = Duration::from_secs(20 * 60);
+/// 32 videos of 15 s, up to 45 s each when an ad or a slow start holds the content back.
+const DEADLINE: Duration = Duration::from_secs(35 * 60);
 
 fn main() {
     let Some(out) = std::env::var_os("LINEA_GATE_OUT").map(PathBuf::from) else {
@@ -45,6 +52,9 @@ fn main() {
     let app = tauri::Builder::default()
         .setup(move |app| {
             let config = app.config().app.windows.iter().find(|w| w.label == "gate").cloned().ok_or("the config has no `gate` window")?;
+            let exe = std::env::current_exe().map(|path| path.display().to_string()).unwrap_or_default();
+            let identifier = &app.config().identifier;
+            append(&out, &serde_json::json!({ "kind": "app", "pid": std::process::id(), "exe": exe, "identifier": identifier }));
             WebviewWindowBuilder::from_config(app.handle(), &config)?.initialization_script(script).build()?;
             let handle = app.handle().clone();
             std::thread::spawn(move || handle.exit(watch(&out)));
@@ -57,15 +67,16 @@ fn main() {
     std::process::exit(code);
 }
 
-/// Waits on the records file: 0 at the `done` record, 3 with no `boot` record by `BOOT_TIMEOUT`, 4 at
-/// `DEADLINE`. A timeout leaves its own record, so the file tells why the gate ended.
+/// Waits on the records file: at the `done` record, 0, or 5 after a `fatal` one; 3 with no `boot`
+/// record by `BOOT_TIMEOUT`; 4 at `DEADLINE`. A timeout leaves its own record, so the file tells why
+/// the gate ended.
 fn watch(out: &Path) -> i32 {
     let started = Instant::now();
     loop {
         std::thread::sleep(Duration::from_secs(1));
         let kinds = record_kinds(out);
         if kinds.iter().any(|k| k == "done") {
-            return 0;
+            return if kinds.iter().any(|k| k == "fatal") { 5 } else { 0 };
         }
         let waited = started.elapsed();
         if !kinds.iter().any(|k| k == "boot") && waited >= BOOT_TIMEOUT {

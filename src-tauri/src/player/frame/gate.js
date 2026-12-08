@@ -1,7 +1,9 @@
 // The embed gate (plan 5, Task 1). Runs inside the production frame, after yt-frame.js, with no click:
 // for each video of /gate-videos.json it calls loadVideoById (no mute) on the frame's own player and
-// reads it every 250 ms (setInterval, never requestAnimationFrame) for 15 s. Every record is one JSON
-// line posted to /gate-record, in order:
+// reads it every 250 ms (setInterval, never requestAnimationFrame) for 15 s, the window that decides
+// "played". A video with no error and under 10 s of content by then (a long ad, a slow start) is read
+// on, up to 45 s, so a preroll is seen to its end. Every record is one JSON line posted to
+// /gate-record, in order:
 //   boot     the frame ran: its origin, referrer, parent origins, user agent, media codecs
 //   csp      a load the frame's CSP blocked;  load-error  a script that did not load
 //   ready    the player's onReady;            fatal       no onReady within 30 s
@@ -12,6 +14,7 @@
 (() => {
   "use strict";
   const WINDOW_MS = 15000;
+  const EXTENDED_MS = 45000;
   const SAMPLE_MS = 250;
   const CLOCK_WINDOW_MS = 5000;
   const READY_TIMEOUT_MS = 30000;
@@ -93,20 +96,34 @@
     };
   }
 
+  const isPlayingOf = (id) => (s) => s.state === PLAYING && s.videoId === id && typeof s.time === "number";
+
+  // The content's advance while playing (state 1, this video), summed over steps of 0-2 s.
+  function playedOver(samples, id) {
+    const isPlaying = isPlayingOf(id);
+    let played = 0;
+    for (let k = 1; k < samples.length; k += 1) {
+      if (!isPlaying(samples[k]) || !isPlaying(samples[k - 1])) continue;
+      const step = samples[k].time - samples[k - 1].time;
+      if (step > 0 && step < 2) played += step;
+    }
+    return played;
+  }
+
   // One video's summary, from its samples:
-  // - playedSec: the content's advance while playing (state 1, this video), summed over steps of 0-2 s;
+  // - played, playedSec: the content's advance in the first 15 s (played: at least 10 s of it);
+  // - sampledMs, playedSecTotal: how long it was read and the advance over all of it;
   // - unmutedPlaying: reached state 1 with isMuted() false (sound with no gesture);
   // - clock: in each run of playing samples, (position advance - Date.now advance) over 5 s, in ms;
   // - stepMs: the position's step between readings; sampleGapMs: the timer's step;
   // - durations, videoIds, timeResets: what an ad would change (another duration, id, or a jump back);
   // - antiBotSuspect: never played, no error, stopped at -1 (the robot check leaves only this signal).
   function summarize(video, index, samples, record, player) {
-    let playedSec = 0;
     let timeResets = 0;
     const steps = [];
     const gaps = [];
     const drifts = [];
-    const isPlaying = (s) => s.state === PLAYING && s.videoId === video.id && typeof s.time === "number";
+    const isPlaying = isPlayingOf(video.id);
     let run = [];
     const closeRun = () => {
       for (let i = 0; i < run.length; i += 1) {
@@ -126,11 +143,7 @@
         continue;
       }
       if (run.length && s.time < run[run.length - 1].time) closeRun();
-      if (prev && isPlaying(prev)) {
-        const step = s.time - prev.time;
-        steps.push(Math.round(step * 1000));
-        if (step > 0 && step < 2) playedSec += step;
-      }
+      if (prev && isPlaying(prev)) steps.push(Math.round((s.time - prev.time) * 1000));
       run.push(s);
     }
     closeRun();
@@ -139,12 +152,16 @@
     const last = samples[samples.length - 1] || {};
     const data = safe(() => player.getVideoData()) || {};
     const absDrifts = drifts.map(Math.abs);
+    const playedSec = playedOver(samples.filter((s) => s.t - record.t0 <= WINDOW_MS), video.id);
+    const tenth = (x) => Math.round(x * 10) / 10;
     return {
       id: video.id,
       label: video.label,
       index,
       played: playedSec >= PLAYED_SEC,
-      playedSec: Math.round(playedSec * 10) / 10,
+      playedSec: tenth(playedSec),
+      sampledMs: last.t === undefined ? null : last.t - record.t0,
+      playedSecTotal: tenth(playedOver(samples, video.id)),
       firstPlayingMs: first ? first.t - record.t0 : null,
       unmutedPlaying: playing.some((s) => s.muted === false),
       mutedPlaying: playing.some((s) => s.muted === true),
@@ -179,6 +196,7 @@
       post("sample", { id: video.id, index, ...sample });
     }, SAMPLE_MS);
     await sleep(WINDOW_MS);
+    while (Date.now() - record.t0 < EXTENDED_MS && !record.errors.length && playedOver(samples, video.id) < PLAYED_SEC) await sleep(SAMPLE_MS);
     clearInterval(timer);
     current = null;
     const summary = summarize(video, index, samples, record, player);
