@@ -746,6 +746,23 @@ fn the_core_applies_times_without_a_threshold_of_its_own() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_zero_duration_is_no_duration() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    let mut np = without_duration("the cure");
+    np.duration_ms = Some(0);
+    fake.set(Some(np.clone()));
+    found(&hub).await;
+    hub.tick(0).await;
+    assert!(sync.sessions().is_empty(), "a player that reports 0 has not read the duration yet");
+    np.duration_ms = Some(297_000);
+    fake.set(Some(np));
+    hub.tick(0).await;
+    let sessions = sync.sessions();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].request.duration_ms, 297_000);
+}
+
+#[tokio::test(start_paused = true)]
 async fn sync_never_rewrites_another_tracks_lyrics() {
     let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
     fake.set(Some(now_playing("the cure", 63_000, 0, false)));
