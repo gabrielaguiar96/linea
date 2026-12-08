@@ -312,6 +312,12 @@ impl Rig {
 }
 
 /// The next update, or `None` when the session ended; a session that stalls fails the test.
+///
+/// The session tests run on tokio's paused clock: these 20 s are virtual, and pass only while
+/// nothing can make progress (no task ready, no `spawn_blocking` file work running). So a hung
+/// session fails at once, and a slow disk never does: on a loaded machine, the session's file
+/// operations (tempdirs, the words cache's rename) waited more than 20 s of wall time behind other
+/// processes' write-back.
 async fn next(rx: &mut mpsc::Receiver<SyncUpdate>) -> Option<SyncUpdate> {
     tokio::time::timeout(Duration::from_secs(20), rx.recv()).await.expect("the session moves on")
 }
@@ -356,7 +362,7 @@ fn assert_shift(times: &[Option<u64>], range: std::ops::Range<usize>, shift: i64
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn first_correction_comes_from_the_playhead_chunk() {
     let rig = Rig::new(FakeFetcher::with_id("vid-a"));
     let mut rx = rig.start(synced_lines());
@@ -372,7 +378,7 @@ async fn first_correction_comes_from_the_playhead_chunk() {
     assert_eq!(next(&mut rx).await, Some(SyncUpdate::Status(SyncStatus::Corrected)));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn seek_moves_the_next_chunk_to_the_playhead() {
     let mut rig = Rig::new(FakeFetcher::with_id("vid-a"));
     rig.seek = Some(150_000);
@@ -385,7 +391,7 @@ async fn seek_moves_the_next_chunk_to_the_playhead() {
     assert!(!times(&all).is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_whole_track_is_covered_and_late_words_survive_the_backfill() {
     // The audio drifts: lines after 100 s are sung 1 s early instead of 3 s.
     let sung = sung_at(|i| if lrc_ms(i) < 100_000 { lrc_ms(i) - 3_000 } else { lrc_ms(i) - 1_000 });
@@ -403,7 +409,7 @@ async fn the_whole_track_is_covered_and_late_words_survive_the_backfill() {
     assert_eq!(statuses(&all).last(), Some(&SyncStatus::Corrected));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn unsynced_lyrics_get_line_times() {
     let rig = Rig::new(FakeFetcher::with_id("vid-a"));
     *rig.playhead.lock().unwrap() = Some(0);
@@ -417,7 +423,7 @@ async fn unsynced_lyrics_get_line_times() {
     assert!(statuses(&all).contains(&SyncStatus::Corrected));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn no_equivalent_leaves_lrclib_timing() {
     let rig = Rig::new(Arc::new(FakeFetcher::default()));
     let all = collect(rig.start(synced_lines())).await;
@@ -426,7 +432,7 @@ async fn no_equivalent_leaves_lrclib_timing() {
     assert_eq!(rig.fetcher.downloads.load(Ordering::SeqCst), 0);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn unsupported_language_is_unavailable() {
     let rig = Rig::new(FakeFetcher::with_id("vid-a"));
     let hungarian = [
@@ -472,7 +478,7 @@ fn language_from_lyrics() {
     assert_eq!(language_of(&lines_of(&["Szeretlek téged, mint a nap a földet és az éjszaka csendes"])), None);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn words_are_cached_per_video_id() {
     let first = Rig::new(FakeFetcher::with_id("vid-a"));
     let all = collect(first.start(synced_lines())).await;
@@ -493,7 +499,7 @@ async fn words_are_cached_per_video_id() {
     assert!(other.asr.calls.load(Ordering::SeqCst) > 0);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn dropping_the_receiver_stops_the_session() {
     // Dropped while the 2nd chunk is being transcribed: that call is cancelled, no other starts.
     let mut rig = Rig::new(FakeFetcher::with_id("vid-a"));
@@ -524,7 +530,7 @@ fn kept(cache: &Path) -> cache::Heard {
     cache::load(&cache.join("sync/words/vid-a.json")).expect("the words are kept")
 }
 
-/// `f`, or a failed test when it takes more than 20 s.
+/// `f`, or a failed test when it takes more than 20 s of the paused clock (see [`next`]).
 async fn within<T>(f: impl std::future::Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(20), f).await.expect("the session moves on")
 }
@@ -544,7 +550,7 @@ async fn interrupted_session() -> Rig {
     first
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_interrupted_session_is_resumed_by_the_next() {
     let first = interrupted_session().await;
     let mut resumed = Rig::new(FakeFetcher::with_id("vid-a"));
@@ -562,7 +568,7 @@ async fn an_interrupted_session_is_resumed_by_the_next() {
     assert!(kept(first.cache.path()).complete());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_step_that_fails_after_corrected_keeps_the_correction() {
     // Resumed from the cache, then the model, the download or the decoding fails.
     for step in ["model", "download", "decode"] {
@@ -585,7 +591,7 @@ async fn a_step_that_fails_after_corrected_keeps_the_correction() {
     assert_eq!(rig.asr.calls.load(Ordering::SeqCst), 2, "no retry");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn failed_steps_end_with_their_reason_and_leave_no_directory() {
     for step in ["search", "model", "download", "decode"] {
         let fetcher = Arc::new(FakeFetcher {
@@ -605,7 +611,7 @@ async fn failed_steps_end_with_their_reason_and_leave_no_directory() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_lost_chunk_is_not_kept_and_the_next_session_hears_only_it() {
     let mut first = Rig::new(FakeFetcher::with_id("vid-a"));
     Arc::get_mut(&mut first.asr).unwrap().fail_call = Some(3);
@@ -624,7 +630,7 @@ async fn a_lost_chunk_is_not_kept_and_the_next_session_hears_only_it() {
     assert!(kept(first.cache.path()).complete());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_track_over_20_minutes_is_not_synced() {
     let mut rig = Rig::new(FakeFetcher::with_id("vid-a"));
     rig.duration_ms = 20 * 60 * 1000 + 1;
@@ -653,7 +659,7 @@ fn age_two_hours(path: &Path) {
     assert!(modified <= two_hours_ago + Duration::from_secs(1), "{} was aged", path.display());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn old_session_directories_are_swept() {
     let rig = Rig::new(Arc::new(FakeFetcher::default()));
     let tmp = rig.cache.path().join("sync/tmp");
@@ -670,7 +676,7 @@ async fn old_session_directories_are_swept() {
     assert!(tmp.join("other-old").exists(), "only session directories are swept");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn old_half_written_word_files_are_swept() {
     let rig = Rig::new(Arc::new(FakeFetcher::default()));
     let words = rig.cache.path().join("sync/words");
@@ -687,7 +693,7 @@ async fn old_half_written_word_files_are_swept() {
     assert!(words.join("vid-a.json").exists(), "the kept words stay, however old");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn silent_chunks_skip_the_model() {
     let mut rig = Rig::new(FakeFetcher::with_id("vid-a"));
     rig.silent = Some((100_000, 200_000));
@@ -700,7 +706,7 @@ async fn silent_chunks_skip_the_model() {
     assert!(kept(rig.cache.path()).complete(), "the silent part is covered too");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn model_progress_is_sent_once_per_percent() {
     let mut rig = Rig::new(FakeFetcher::with_id("vid-a"));
     rig.progress = vec![0, 0, 1, 1, 1, 2, 100];
@@ -711,7 +717,7 @@ async fn model_progress_is_sent_once_per_percent() {
     assert_eq!(statuses(&all)[..2], [SyncStatus::FindingAudio, SyncStatus::Preparing { percent: 0 }]);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn transcriber_errors_end_the_session_with_a_reason() {
     for (error, reason) in [
         (AsrError::WindowsRuntimeMissing(vec!["VCRUNTIME140.dll".into()]), "windows-runtime"),

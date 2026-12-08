@@ -7,7 +7,7 @@
 //!   printed apart.
 //! - First use (`SYNC_PROBE_FIRST_USE=1`): the server starts lazily, on the session's first chunk
 //!   (`OnDemandServer`, as the app does), so the session clock includes the server start and the
-//!   model load.
+//!   model load; after the session it prints how long that start took and when it was ready.
 //! - The playhead advances in real time from `playhead_ms` (held still with `SYNC_PROBE_FROZEN=1`).
 //!
 //! On the first `Times` it prints `FIRST CORRECTION offset`: the median of `time − LRC time` over
@@ -100,9 +100,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
 
     let started = Instant::now();
+    // Starts nothing until its first chunk, so it is only ever started in first-use mode.
+    let lazy = Arc::new(OnDemandServer::new(cache.clone()));
     let asr: Arc<dyn Transcriber> = match warm {
         Some(server) => Arc::new(server),
-        None => Arc::new(OnDemandServer::new(cache.clone())),
+        None => lazy.clone(),
     };
     let fetcher = Arc::new(Recording { inner: ytdlp, picked: Mutex::new(None), started });
     // `SYNC_PROBE_FROZEN=1` holds the playhead still, to place the chunks where the spike placed them.
@@ -139,6 +141,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     println!("{:>7} ms  session ended", started.elapsed().as_millis());
+    if let Some((ready_at, took)) = lazy.started() {
+        println!(
+            "  server started on the first chunk in {} ms (session +{} ms)",
+            took.as_millis(),
+            ready_at.duration_since(started).as_millis()
+        );
+    }
 
     let picked = fetcher.picked.lock().unwrap().clone();
     if let Some(id) = picked {

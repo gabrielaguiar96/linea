@@ -18,7 +18,7 @@ const MODEL_SHA256: &str = "190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd5
 const CRISPASR_RELEASE: &str = "https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.57";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// No overall timeout (the model is 504 MB); a stalled download fails after this long without data.
-const READ_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// One provisioning per target path at a time in this process: concurrent callers of the same
 /// model or release wait for the first one, then find it in place. Two never write the same `.part`.
