@@ -47,8 +47,12 @@ pub struct SyncRequest {
 /// then `Corrected` with the first `Times`. `Corrected` is final: once it was sent the session
 /// sends no other status, only more `Times`; a step that fails after it is logged and the session
 /// ends with the times already sent. A session resumed from kept words can send `Corrected` right
-/// after `FindingAudio`. `Unavailable` ends a session that never sent `Times`. So the last status
-/// of a session is `Corrected` when it sent `Times`, else `Unavailable`.
+/// after `FindingAudio`. `Unavailable` ends a session that never sent `Times`; for `language`
+/// and `too-long` it is the only status. So the last status of a session is
+/// `Corrected` when it sent `Times`, else `Unavailable`.
+///
+/// `Corrected` means the shown lyrics are synced from then on: a `Times` is only sent when the
+/// lyrics can be shown with it (see [`SyncUpdate::Times`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub enum SyncStatus {
@@ -62,7 +66,8 @@ pub enum SyncStatus {
     /// - `language`: the lyrics are not in one of the model's 14 languages;
     /// - `too-long`: the track is longer than 20 minutes;
     /// - `no-equivalent`: no upload carries the same audio;
-    /// - `no-match`: the whole track was heard and no section of the lyrics could be trusted;
+    /// - `no-match`: the whole track was heard and no section of the lyrics could be trusted, or,
+    ///   for lyrics without timing, fewer than half of their lines could be timed;
     /// - `windows-runtime`: Windows lacks the runtime DLLs of the speech server;
     /// - the step that failed: `search`, `download`, `decode`, `model`, `asr` (`asr` also when no
     ///   line could be timed and some chunks were lost to the speech server).
@@ -74,7 +79,10 @@ pub enum SyncStatus {
 #[derive(Debug, Clone, PartialEq)]
 pub enum SyncUpdate {
     Status(SyncStatus),
-    /// The time of each line in the audio, same length and order as the request's lines.
+    /// The time of each line in the audio, same length and order as the request's lines: the whole
+    /// current answer. Each one is meant to be shown as synced lyrics: for lyrics without timing it
+    /// is sent only when at least half of the lines have a time; one that would time fewer is not
+    /// sent, and the last one sent stays. The receiver shows every `Times` as synced lyrics.
     Times(Vec<Option<u64>>),
 }
 
@@ -155,6 +163,13 @@ struct Session {
     sent: Option<Vec<Option<u64>>>,
     /// A chunk was lost to the speech server in this session.
     lost: bool,
+}
+
+/// Whether lyrics without timing can be shown synced with these times: at least half of their
+/// lines have one. This is the one place of that rule; the app shows every `Times` as synced.
+fn shown_synced(times: &[Option<u64>]) -> bool {
+    let timed = times.iter().filter(|t| t.is_some()).count();
+    timed > 0 && timed * 2 >= times.len()
 }
 
 /// A failed step: logged, and reported by its short name.
@@ -319,11 +334,11 @@ impl Session {
 
     /// Line times from all the words so far, sent when they changed; the first ones also send
     /// `Corrected`. Synced lyrics move by the trusted sections (`line_times`); unsynced lyrics are
-    /// aligned word by word (`align_unsynced`) once at least one line has a time.
+    /// aligned word by word (`align_unsynced`) once at least half of their lines have a time.
     async fn update(&mut self, words: &[Word]) {
         let lines = &self.request.lines;
         let times = if self.unsynced {
-            Some(align_unsynced(lines, words)).filter(|t| t.iter().any(Option::is_some))
+            Some(align_unsynced(lines, words)).filter(|t| shown_synced(t))
         } else {
             line_times(lines, &word_anchors(lines, words))
         };

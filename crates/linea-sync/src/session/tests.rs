@@ -423,6 +423,51 @@ async fn unsynced_lyrics_get_line_times() {
     assert!(statuses(&all).contains(&SyncStatus::Corrected));
 }
 
+/// Every `Times` sent, with the update that follows it.
+fn times_and_next(updates: &[SyncUpdate]) -> Vec<(Vec<Option<u64>>, Option<SyncUpdate>)> {
+    updates
+        .iter()
+        .enumerate()
+        .filter_map(|(i, u)| match u {
+            SyncUpdate::Times(t) => Some((t.clone(), updates.get(i + 1).cloned())),
+            SyncUpdate::Status(_) => None,
+        })
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn unsynced_lyrics_are_corrected_only_once_half_of_their_lines_have_a_time() {
+    // The first chunk (from 0 s) hears 4 of the 45 lines: too few to show the lyrics synced.
+    let rig = Rig::new(FakeFetcher::with_id("vid-a"));
+    *rig.playhead.lock().unwrap() = Some(0);
+    let all = collect(rig.start(unsynced_lines())).await;
+    let sent = times_and_next(&all);
+    assert!(!sent.is_empty());
+    for (times, _) in &sent {
+        let timed = times.iter().filter(|t| t.is_some()).count();
+        assert!(timed * 2 >= times.len(), "a Times with {timed} of {} lines timed", times.len());
+    }
+    assert_eq!(sent[0].1, Some(SyncUpdate::Status(SyncStatus::Corrected)), "`Corrected` comes with the first Times");
+}
+
+#[tokio::test(start_paused = true)]
+async fn unsynced_lyrics_with_under_half_of_their_lines_heard_end_in_no_match() {
+    // The audio sings only the first 20 of the 45 lines.
+    let first_20 = || sung_at(sung_ms).into_iter().take(20).collect::<Vec<_>>();
+    let rig = Rig::with_audio(FakeFetcher::with_id("vid-a"), first_20());
+    *rig.playhead.lock().unwrap() = Some(0);
+    let all = collect(rig.start(unsynced_lines())).await;
+    assert!(times(&all).is_empty(), "the lyrics stay without timing");
+    assert_eq!(statuses(&all), [SyncStatus::FindingAudio, SyncStatus::Transcribing, unavailable("no-match")]);
+    assert!(kept(rig.cache.path()).complete());
+    // Resumed from the kept words: still under half, still no correction.
+    let again = Rig::with_audio(FakeFetcher::with_id("vid-a"), first_20());
+    let all = collect(again.start_in(rig.cache.path(), unsynced_lines())).await;
+    assert!(times(&all).is_empty());
+    assert_eq!(statuses(&all), [SyncStatus::FindingAudio, unavailable("no-match")]);
+    assert_eq!(again.fetcher.downloads.load(Ordering::SeqCst), 0);
+}
+
 #[tokio::test(start_paused = true)]
 async fn no_equivalent_leaves_lrclib_timing() {
     let rig = Rig::new(Arc::new(FakeFetcher::default()));

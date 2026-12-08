@@ -714,20 +714,35 @@ async fn times_rewrite_the_shown_lyrics() {
 #[tokio::test(start_paused = true)]
 async fn every_times_is_applied_to_the_found_lyrics() {
     let (hub, fake, sync, _dir) = sync_hub(&[0, 0, 0, 0], false);
-    fake.set(Some(now_playing("the cure", 0, 0, false)));
+    fake.set(Some(now_playing("the cure", 1_500, 0, false)));
     assert!(!found(&hub).await.lyrics.document.unwrap().synced);
     let session = sync.sessions()[0].clone();
-    deliver(&session, SyncEvent::Times(vec![Some(1_000), None, None, None])).await;
-    let doc = hub.state(0).lyrics.document.unwrap();
-    assert!(!doc.synced, "1 line of 4 has a time: still unsynced");
-    assert_eq!(times_of(&doc), vec![Some(1_000), None, None, None]);
+    // The session sends times for lyrics without timing only once they can be shown synced.
     deliver(&session, SyncEvent::Times(vec![Some(1_000), None, Some(3_000), None])).await;
-    assert!(hub.state(0).lyrics.document.unwrap().synced, "2 lines of 4 have a time: synced");
+    deliver(&session, SyncEvent::Status(SyncStatus::Corrected)).await;
+    let state = hub.state(0);
+    let doc = state.lyrics.document.unwrap();
+    assert!(doc.synced, "corrected lyrics are shown synced");
+    assert_eq!(doc.timing_quality, crate::types::LyricTimingQuality::Calibrated);
+    assert_eq!(times_of(&doc), vec![Some(1_000), None, Some(3_000), None]);
+    assert_eq!(state.active_line, Some(0), "at 1.5 s, the line heard at 1 s");
     // Each `Times` is the whole answer, applied to the found lyrics, not to the last rewrite.
-    deliver(&session, SyncEvent::Times(vec![None, None, Some(3_000), None])).await;
+    deliver(&session, SyncEvent::Times(vec![None, Some(2_000), Some(3_000), None])).await;
     let doc = hub.state(0).lyrics.document.unwrap();
-    assert!(!doc.synced);
-    assert_eq!(times_of(&doc), vec![None, None, Some(3_000), None]);
+    assert!(doc.synced);
+    assert_eq!(times_of(&doc), vec![None, Some(2_000), Some(3_000), None]);
+}
+
+#[test]
+fn the_core_applies_times_without_a_threshold_of_its_own() {
+    // How many lines must have a time before lyrics without timing are corrected is the session's
+    // rule (linea-sync): every `Times` it sends shows the lyrics synced.
+    let mut unsynced = synced_doc(&[0, 0, 0, 0]);
+    unsynced.synced = false;
+    unsynced.lines.iter_mut().for_each(|line| line.timestamp_ms = None);
+    let shown = super::sync::with_times(&unsynced, &[Some(1_000), None, None, None]).unwrap();
+    assert!(shown.synced);
+    assert_eq!(shown.timing_quality, crate::types::LyricTimingQuality::Calibrated);
 }
 
 #[tokio::test(start_paused = true)]

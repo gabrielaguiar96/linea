@@ -24,8 +24,10 @@ pub struct SyncRequestCore {
 
 /// `linea_sync::session::SyncStatus`, with the same JSON:
 /// `{"status": "finding-audio" | "preparing" | "transcribing" | "corrected" | "unavailable", "percent"?, "reason"?}`.
-/// `Corrected` comes with the first `Times` and no other status follows it; `Unavailable` ends a
-/// session that never sent `Times` (the lyrics keep the provider's timing).
+/// `Corrected` comes with the first `Times` and no other status follows it: from then on the shown
+/// lyrics are synced. `Unavailable` ends a session that never sent `Times` (the lyrics keep the
+/// provider's timing); for lyrics without timing that is also the end when fewer than half of
+/// their lines could be timed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub enum SyncStatus {
@@ -42,6 +44,9 @@ pub enum SyncStatus {
 pub enum SyncEvent {
     Status(SyncStatus),
     /// The time of each line in the audio: the whole current answer, not a change to the last one.
+    /// The session sends one only when the lyrics can be shown synced with it (for lyrics without
+    /// timing: at least half of the lines have a time, linea-sync's rule), so every `Times` is
+    /// shown as synced lyrics.
     Times(Vec<Option<u64>>),
 }
 
@@ -50,14 +55,15 @@ pub trait SyncProvider: Send + Sync {
     /// Starts the session for `request` and returns at once: the work runs on its own task. The
     /// hub calls this under its lock, so `playhead` (the track's position now, `None` when nothing
     /// plays) must only be read from that task, never from `start` itself. The session stops when
-    /// the receiver is dropped.
+    /// the receiver is dropped. Updates follow the order and the `Times` rule of [`SyncEvent`].
     fn start(&self, request: SyncRequestCore, playhead: Arc<dyn Fn() -> Option<u64> + Send + Sync>) -> mpsc::Receiver<SyncEvent>;
 }
 
 /// The found lyrics `original` with the line times of one `Times`, always recomputed from the
 /// original: each line takes its time (a line without one has no time), the times are the audio's
-/// (`calibration_offset_ms = 0`, `Calibrated`), and lyrics without timing become synced once at
-/// least half of their lines have a time. A line's word times move with it by the same amount;
+/// (`calibration_offset_ms = 0`, `Calibrated`), and the lyrics are synced, lyrics without timing
+/// included: the session only sends times that can be shown (`SyncEvent::Times`), so there is no
+/// threshold here. A line's word times move with it by the same amount;
 /// a line that had no time or gets none has no word times to move, so it loses them. `None` when
 /// `times` does not have one entry per line.
 pub(crate) fn with_times(original: &LyricDocument, times: &[Option<u64>]) -> Option<LyricDocument> {
@@ -79,8 +85,7 @@ pub(crate) fn with_times(original: &LyricDocument, times: &[Option<u64>]) -> Opt
         }
         line.timestamp_ms = *time;
     }
-    let timed = times.iter().filter(|time| time.is_some()).count();
-    shown.synced = original.synced || (timed > 0 && timed * 2 >= times.len());
+    shown.synced = true;
     shown.calibration_offset_ms = 0;
     shown.timing_quality = LyricTimingQuality::Calibrated;
     Some(shown)
