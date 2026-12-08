@@ -1,5 +1,5 @@
 use super::crisp::Backoff;
-use super::provision::{crispasr_asset, download_verified, install_archive, lock_target, MODEL_FILE};
+use super::provision::{crispasr_asset, download_verified, install_archive, install_archive_with, lock_target, MODEL_FILE};
 use super::system::{missing_dlls, WINDOWS_RUNTIME_DLLS};
 use super::*;
 use sha2::{Digest, Sha256};
@@ -435,22 +435,21 @@ fn length(path: &Path) -> u64 {
     std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
 }
 
-/// A runtime whose blocking pool has one thread, so a test can hold that pool (`hold_pool`) and
-/// queue work behind it; `spawn_blocking(|| ())` then runs only after everything queued before it.
+/// A runtime whose blocking pool has one thread: work handed to the pool runs in the order it was
+/// queued, one task at a time, and `spawn_blocking(|| ())` runs only after everything queued before it.
 fn one_blocking_thread() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread().enable_all().max_blocking_threads(1).build().unwrap()
 }
 
-/// Occupies the blocking pool until the returned sender is dropped (when the pool is free: in
-/// the code under test it may be busy, and this waits for at most 500 ms for it to start).
-async fn hold_pool() -> (std::sync::mpsc::Sender<()>, tokio::task::JoinHandle<()>) {
+/// Queues a task that keeps the blocking pool's one thread until the returned sender is dropped.
+/// It does not wait for that task to start: whatever is queued after it runs only once it was
+/// released. (In `download_verified` the writer already has the thread, so this task starts when
+/// the writer is done; a download that left a write on the pool instead would have it queued here.)
+fn block_pool() -> (std::sync::mpsc::Sender<()>, tokio::task::JoinHandle<()>) {
     let (release, held) = std::sync::mpsc::channel::<()>();
-    let (started_tx, started) = tokio::sync::oneshot::channel::<()>();
     let task = tokio::task::spawn_blocking(move || {
-        let _ = started_tx.send(());
         let _ = held.recv();
     });
-    let _ = tokio::time::timeout(std::time::Duration::from_millis(500), started).await;
     (release, task)
 }
 
@@ -466,17 +465,18 @@ async fn until(what: &str, mut condition: impl FnMut() -> bool) {
 #[test]
 fn a_dropped_download_writes_nothing_once_the_next_call_holds_the_part() {
     one_blocking_thread().block_on(async {
+        use std::sync::atomic::AtomicU8;
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join(MODEL_FILE);
         let part = dir.path().join(format!("{MODEL_FILE}.part"));
-        let right = model_bytes();
+        // 10 000 bytes: 1 % of progress is 100 bytes, so any chunk past the first 4 000 shows.
+        let right: Vec<u8> = (0..10_000u32).map(|i| (i % 251) as u8).collect();
         let sha = sha256_hex(&right);
-        // One answer: 100 000 bytes, then 50 000 more when `more` fires, then the connection stalls.
+        // One answer: 4 000 bytes, then 3 000 more when `more` fires, then the connection stalls.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/asset", listener.local_addr().unwrap());
         let (more_tx, more) = tokio::sync::oneshot::channel::<()>();
-        let (sent_tx, sent) = tokio::sync::oneshot::channel::<()>();
         let body = right.clone();
         tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
@@ -488,20 +488,26 @@ fn a_dropped_download_writes_nothing_once_the_next_call_holds_the_part() {
             }
             let reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
             socket.write_all(reply.as_bytes()).await.unwrap();
-            socket.write_all(&body[..100_000]).await.unwrap();
+            socket.write_all(&body[..4_000]).await.unwrap();
             let _ = more.await;
-            socket.write_all(&body[100_000..150_000]).await.unwrap();
-            let _ = sent_tx.send(());
+            socket.write_all(&body[4_000..7_000]).await.unwrap();
             std::future::pending::<()>().await;
         });
-        let (task_url, task_sha, task_dest) = (url.clone(), sha.clone(), dest.clone());
-        let call = tokio::spawn(async move { download_verified(&task_url, &task_sha, &task_dest, |_| {}).await });
-        until("the first 100 000 bytes land", || length(&part) >= 100_000).await;
-        // With the pool held, a write handed to it waits: it lands only after the pool is released.
-        let (release, pool) = hold_pool().await;
+        // The progress is reported once the call has handed a chunk on to be written.
+        let handed = Arc::new(AtomicU8::new(0));
+        let (task_url, task_sha, task_dest, seen) = (url.clone(), sha.clone(), dest.clone(), handed.clone());
+        let call = tokio::spawn(async move {
+            download_verified(&task_url, &task_sha, &task_dest, move |percent| {
+                seen.fetch_max(percent, SeqCst);
+            })
+            .await
+        });
+        until("the first 4 000 bytes land", || length(&part) >= 4_000).await;
+        // From here, a write handed to the pool waits behind `block_pool`'s task.
+        let (release, pool) = block_pool();
         more_tx.send(()).unwrap();
-        sent.await.unwrap();
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        // The event: the call handed bytes past the first 4 000 on to be written.
+        until("more bytes are handed on", || handed.load(SeqCst) > 40).await;
         call.abort();
         assert!(call.await.unwrap_err().is_cancelled());
         // The next call takes the part: from then on, nothing of the dropped call may land.
@@ -552,46 +558,38 @@ async fn a_file_in_place_with_other_bytes_is_downloaded_over() {
     assert_eq!(std::fs::read(&dest).unwrap(), right);
 }
 
-/// `release_tar_gz` with `extra` more small files, so that unpacking takes a moment.
-fn release_tar_gz_with(stem: &str, extra: usize) -> Vec<u8> {
-    let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
-    let files = [("crispasr".to_string(), 0o755, b"#!/bin/sh\n".to_vec())]
-        .into_iter()
-        .chain((0..extra).map(|i| (format!("lib{i}.so"), 0o644, b"lib".to_vec())));
-    for (name, mode, data) in files {
-        let mut header = tar::Header::new_gnu();
-        header.set_size(data.len() as u64);
-        header.set_mode(mode);
-        header.set_cksum();
-        builder.append_data(&mut header, format!("{stem}/{name}"), data.as_slice()).unwrap();
-    }
-    builder.into_inner().unwrap().finish().unwrap()
-}
-
-#[test]
-fn an_install_dropped_while_unpacking_finishes_before_the_next_one_starts() {
-    one_blocking_thread().block_on(async {
-        let bin = tempfile::tempdir().unwrap();
-        let stem = "crispasr-linux-x86_64";
-        let bytes = release_tar_gz_with(stem, 3_000);
-        let url = serve_bytes(bytes.clone()).await;
-        let (asset, sha) = (format!("{stem}.tar.gz"), sha256_hex(&bytes));
-        let (folder, staging) = (bin.path().join(stem), bin.path().join(format!("{stem}.part")));
-        let (dir, task_asset, task_sha) = (bin.path().to_path_buf(), asset.clone(), sha.clone());
-        let call = tokio::spawn(async move { install_archive(&dir, &url, &task_asset, &task_sha).await });
-        until("the unpack starts", || staging.exists() || call.is_finished()).await;
-        call.abort();
-        assert!(!folder.exists(), "dropped in the middle of the unpack (it was too fast for this test)");
-        let next = lock_target(&folder).await;
-        let taken = entries(bin.path());
-        tokio::task::spawn_blocking(|| ()).await.unwrap();
-        assert_eq!(entries(bin.path()), taken, "the dropped install went on after the next one took the folder");
-        assert_eq!(taken, vec![stem], "the dropped install finished: no archive or staging left");
-        assert_eq!(entries(&folder).len(), 3_001);
-        drop(next);
-        // Installed: no second download (this URL refuses connections).
-        assert_eq!(install_archive(bin.path(), "http://127.0.0.1:9/gone", &asset, &sha).await.unwrap(), folder);
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_install_dropped_while_unpacking_finishes_before_the_next_one_starts() {
+    let bin = tempfile::tempdir().unwrap();
+    let stem = "crispasr-linux-x86_64";
+    let bytes = release_tar_gz(stem);
+    let url = serve_bytes(bytes.clone()).await;
+    let (asset, sha) = (format!("{stem}.tar.gz"), sha256_hex(&bytes));
+    let folder = bin.path().join(stem);
+    // The unpack waits at its start until `release` is dropped; `started` says it got there.
+    let (started_tx, started) = tokio::sync::oneshot::channel::<()>();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let (dir, task_asset, task_sha) = (bin.path().to_path_buf(), asset.clone(), sha.clone());
+    let call = tokio::spawn(async move {
+        install_archive_with(&dir, &url, &task_asset, &task_sha, move || {
+            let _ = started_tx.send(());
+            let _ = held.recv();
+        })
+        .await
     });
+    started.await.unwrap();
+    call.abort();
+    assert!(call.await.unwrap_err().is_cancelled());
+    // The dropped install still has its unpack to do: the next one cannot take the folder yet.
+    let free = tokio::time::timeout(std::time::Duration::ZERO, lock_target(&folder)).await;
+    assert!(free.is_err(), "the next install took the folder while the dropped one had still to unpack");
+    drop(release);
+    let next = lock_target(&folder).await;
+    assert_eq!(entries(bin.path()), vec![stem], "the dropped install finished: no archive or staging left");
+    assert_eq!(entries(&folder), vec!["crispasr", "libopenblas.so.0"]);
+    drop(next);
+    // Installed: no second download (this URL refuses connections).
+    assert_eq!(install_archive(bin.path(), "http://127.0.0.1:9/gone", &asset, &sha).await.unwrap(), folder);
 }
 
 #[tokio::test]

@@ -268,6 +268,18 @@ fn sha256_of(path: &Path) -> Result<String, AsrError> {
 /// Download and unpack a release archive (`.tar.gz` or `.zip`, holding one folder named after it)
 /// into `bin_dir`; the folder appears only once complete. Returns the folder.
 pub(crate) async fn install_archive(bin_dir: &Path, url: &str, asset: &str, sha256: &str) -> Result<PathBuf, AsrError> {
+    install_archive_with(bin_dir, url, asset, sha256, || {}).await
+}
+
+/// [`install_archive`], running `before_unpack` on the blocking thread right before the unpack
+/// (the tests hold the unpack there to drop the call in the middle of it).
+pub(crate) async fn install_archive_with(
+    bin_dir: &Path,
+    url: &str,
+    asset: &str,
+    sha256: &str,
+    before_unpack: impl FnOnce() + Send + 'static,
+) -> Result<PathBuf, AsrError> {
     let stem = asset.strip_suffix(".tar.gz").or_else(|| asset.strip_suffix(".zip")).ok_or_else(|| AsrError::Archive(asset.into()))?;
     let folder = bin_dir.join(stem);
     let only_caller = lock_target(&folder).await;
@@ -283,6 +295,7 @@ pub(crate) async fn install_archive(bin_dir: &Path, url: &str, asset: &str, sha2
     // up before the next call may look at the folder, the staging folder or the archive.
     tokio::task::spawn_blocking(move || {
         let _only_caller = only_caller;
+        before_unpack();
         let unpacked = unpack(&archive, &staging).and_then(|()| {
             let inner = staging.join(&stem);
             if !inner.is_dir() {
