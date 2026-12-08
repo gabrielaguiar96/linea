@@ -122,7 +122,8 @@
   // - durations, videoIds, timeResets: what an ad would change (another duration, id, or a jump back),
   //   from the first sample that names this video on; transitionSamples: the ones before it, which still
   //   show the previous video;
-  // - blockedNoPlay: never reached state 1, with or without an error;
+  // - blockedNoPlay: never reached state 1, with or without an error (an id that never matched with
+  //   10 s of content advancing anyway is not blocked: see playedSecAnyId);
   // - antiBotSuspect: never played, no error, stopped at -1 (the robot check leaves only this signal).
   function summarize(video, index, samples, record, player) {
     let timeResets = 0;
@@ -194,7 +195,11 @@
       videoIds: [...new Set(own.map((s) => s.videoId).filter(Boolean))],
       timeResets,
       transitionSamples: firstOwn < 0 ? samples.length : firstOwn,
-      blockedNoPlay: !own.some((s) => s.state === PLAYING) && !record.states.some(([, state]) => state === PLAYING),
+      // With an id that never matched, content that advanced anyway still counts as played.
+      blockedNoPlay:
+        !own.some((s) => s.state === PLAYING) &&
+        !record.states.some(([, state]) => state === PLAYING) &&
+        !(firstOwn < 0 && playedOver(samples, null) >= PLAYED_SEC),
       antiBotSuspect: !playing.length && !record.errors.length && last.state === -1,
       videoData: { title: data.title || null, author: data.author || null, errorCode: data.errorCode ?? null, isPlayable: data.isPlayable ?? null },
     };

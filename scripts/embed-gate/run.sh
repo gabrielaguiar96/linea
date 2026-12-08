@@ -72,14 +72,28 @@ find "$OUT" -maxdepth 1 -name .probe-stdin.pid -delete
 
 # Step 4: the frame passes only if every video played, with sound and no gesture, with no 153 and no
 # sign of the robot check; anything else stops the plan and goes to the owner.
-VERDICT="$(jq -r -s --argjson total "$VIDEOS" --arg status "$STATUS" '
-  (map(select(.kind == "done")) | first) as $done
-  | if $done == null then "**Veredito (Step 4): PARA**: o portão não terminou (saída \($status))."
-    else
-      (if $done.videos == $total and $done.played == $total and $done.unmutedPlaying == $total
-          and $done.error153 == 0 and $done.antiBotSuspect == 0 then "PASSA" else "PARA" end) as $v
-      | "**Veredito (Step 4): \($v)**: tocou \($done.played)/\($total), som sem gesto \($done.unmutedPlaying)/\($total), 153 = \($done.error153), anti-bot = \($done.antiBotSuspect) (bloqueados sem tocar: \($done.blockedNoPlay), medidos: \($done.videos)/\($total), saída \($status))."
-    end' "$LINEA_GATE_OUT")"
+# Never empty: a list or a records file that cannot be read is a PARA with its reason.
+case "$VIDEOS" in
+  '' | *[!0-9]*) VERDICT="**Veredito (Step 4): PARA**: lista de vídeos ilegível (jq length de scripts/fixtures/embed-gate-videos.json deu '$VIDEOS'; saída $STATUS)." ;;
+  *)
+    VERDICT="$(jq -r -s --argjson total "$VIDEOS" --arg status "$STATUS" '
+      (map(select(.kind == "done")) | first) as $done
+      # Played by the same rule without requiring getVideoData().video_id: a limit of the script, not a
+      # video that did not play.
+      | (map(select(.kind == "video" and (.played | not) and (.playedSecAnyId // 0) >= 10)) | length) as $anyId
+      | (if $anyId == 1 then " (atenção: 1 vídeo tocou sem o id bater; ver \"Onde o id do player diverge\")"
+         elif $anyId > 1 then " (atenção: \($anyId) vídeos tocaram sem o id bater; ver \"Onde o id do player diverge\")"
+         else "" end) as $note
+      | if $done == null then "**Veredito (Step 4): PARA**: o portão não terminou (saída \($status)).\($note)"
+        else
+          (if $done.videos == $total and $done.played == $total and $done.unmutedPlaying == $total
+              and $done.error153 == 0 and $done.antiBotSuspect == 0 then "PASSA" else "PARA" end) as $v
+          | "**Veredito (Step 4): \($v)**: tocou \($done.played)/\($total), som sem gesto \($done.unmutedPlaying)/\($total), 153 = \($done.error153), anti-bot = \($done.antiBotSuspect) (bloqueados sem tocar: \($done.blockedNoPlay), medidos: \($done.videos)/\($total), saída \($status)).\(if $v == "PARA" then $note else "" end)"
+        end' "$LINEA_GATE_OUT" 2>/dev/null)" ||
+      VERDICT="**Veredito (Step 4): PARA**: resumo ilegível (gate.jsonl tem uma linha que não é JSON; saída $STATUS)."
+    ;;
+esac
+[ -n "$VERDICT" ] || VERDICT="**Veredito (Step 4): PARA**: resumo ilegível (o veredito saiu vazio; saída $STATUS)."
 
 {
   echo "## Portão do quadro: $(uname -s)"
