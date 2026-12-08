@@ -518,6 +518,40 @@ fn a_dropped_download_writes_nothing_once_the_next_call_holds_the_part() {
     });
 }
 
+#[tokio::test]
+async fn a_download_renamed_into_place_while_waiting_for_the_part_is_not_downloaded_again() {
+    // A call dropped at the end of its download: its writer still holds the part while it checks
+    // the hash, and the next call (whose own look for the file came before the rename) waits.
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join(MODEL_FILE);
+    let part = dir.path().join(format!("{MODEL_FILE}.part"));
+    let right = model_bytes();
+    let sha = sha256_hex(&right);
+    let (url, served) = serve_bytes_counted(right.clone()).await;
+    let writer = lock_target(&part).await;
+    let (task_url, task_sha, task_dest) = (url.clone(), sha.clone(), dest.clone());
+    let next = tokio::spawn(async move { download_verified(&task_url, &task_sha, &task_dest, |_| {}).await });
+    tokio::task::yield_now().await;
+    // The writer renames the verified part into place and lets go.
+    std::fs::write(&dest, &right).unwrap();
+    drop(writer);
+    assert_eq!(next.await.unwrap().unwrap(), dest);
+    assert_eq!(served.load(SeqCst), 0, "the file in place was downloaded again");
+    assert_eq!(std::fs::read(&dest).unwrap(), right);
+}
+
+#[tokio::test]
+async fn a_file_in_place_with_other_bytes_is_downloaded_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join(MODEL_FILE);
+    let right = model_bytes();
+    std::fs::write(&dest, b"not the model").unwrap();
+    let (url, served) = serve_bytes_counted(right.clone()).await;
+    download_verified(&url, &sha256_hex(&right), &dest, |_| {}).await.unwrap();
+    assert_eq!(served.load(SeqCst), 1);
+    assert_eq!(std::fs::read(&dest).unwrap(), right);
+}
+
 /// `release_tar_gz` with `extra` more small files, so that unpacking takes a moment.
 fn release_tar_gz_with(stem: &str, extra: usize) -> Vec<u8> {
     let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
