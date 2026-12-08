@@ -26,9 +26,10 @@ fn present_in(dirs: &[PathBuf], names: &[&str]) -> Vec<String> {
     names.iter().filter(|name| dirs.iter().any(|dir| dir.join(name).is_file())).map(|name| name.to_string()).collect()
 }
 
-/// Windows: every runtime DLL is in the system directory (the release builds ship none of them, so
-/// it needs no CrispASR on disk yet); otherwise `WindowsRuntimeMissing` with the missing names.
-/// Other systems: nothing to check.
+/// Windows: every runtime DLL is in the system directory (System32, `GetSystemDirectoryW`), and only
+/// there is looked: the pinned release builds ship none of them next to the binary, so the check
+/// needs no CrispASR on disk yet; otherwise `WindowsRuntimeMissing` with the missing names. Other
+/// systems: nothing to check.
 pub(crate) fn check_windows_runtime() -> Result<(), AsrError> {
     if !cfg!(windows) {
         return Ok(());
