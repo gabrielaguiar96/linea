@@ -6,7 +6,8 @@
 //! - Warm (default): the speech server is started before the session clock; its startup time is
 //!   printed apart.
 //! - First use (`SYNC_PROBE_FIRST_USE=1`): the server starts lazily, on the session's first chunk
-//!   (as the app does), so the session clock includes the server start and the model load.
+//!   (`OnDemandServer`, as the app does), so the session clock includes the server start and the
+//!   model load.
 //! - The playhead advances in real time from `playhead_ms` (held still with `SYNC_PROBE_FROZEN=1`).
 //!
 //! On the first `Times` it prints `FIRST CORRECTION offset`: the median of `time − LRC time` over
@@ -24,8 +25,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use common::parse_lrc;
-use linea_sync::align::Word;
-use linea_sync::asr::{ensure_model, start_for_machine, AsrError, CrispServer, Transcriber};
+use linea_sync::asr::{ensure_model, start_for_machine, OnDemandServer, Transcriber};
 use linea_sync::audio::decode;
 use linea_sync::fetch::{AudioFetcher, FetchError, SourceKind, YtDlp};
 use linea_sync::session::{language_of, run, SyncRequest, SyncUpdate};
@@ -61,34 +61,6 @@ impl AudioFetcher for Recording {
             self.started.elapsed().as_millis()
         );
         file
-    }
-}
-
-/// The speech server started on the first chunk, as the app starts it.
-struct Lazy {
-    cache: PathBuf,
-    server: tokio::sync::OnceCell<CrispServer>,
-    started: Instant,
-}
-
-#[async_trait::async_trait]
-impl Transcriber for Lazy {
-    async fn transcribe(&self, wav: Vec<u8>, language: &str) -> Result<Vec<Word>, AsrError> {
-        let server = self
-            .server
-            .get_or_try_init(|| async {
-                let at = Instant::now();
-                let model = ensure_model(&self.cache, |_| {}).await?;
-                let server = start_for_machine(&self.cache, model).await?;
-                println!(
-                    "  server started on the first chunk in {} ms (session +{} ms)",
-                    at.elapsed().as_millis(),
-                    self.started.elapsed().as_millis()
-                );
-                Ok::<_, AsrError>(server)
-            })
-            .await?;
-        server.transcribe(wav, language).await
     }
 }
 
@@ -130,7 +102,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let started = Instant::now();
     let asr: Arc<dyn Transcriber> = match warm {
         Some(server) => Arc::new(server),
-        None => Arc::new(Lazy { cache: cache.clone(), server: tokio::sync::OnceCell::new(), started }),
+        None => Arc::new(OnDemandServer::new(cache.clone())),
     };
     let fetcher = Arc::new(Recording { inner: ytdlp, picked: Mutex::new(None), started });
     // `SYNC_PROBE_FROZEN=1` holds the playhead still, to place the chunks where the spike placed them.

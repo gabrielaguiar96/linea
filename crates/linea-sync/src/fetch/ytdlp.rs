@@ -10,6 +10,7 @@ use serde::Deserialize;
 
 use super::{pick_equivalent, AudioFetcher, Candidate, FetchError, SourceKind};
 use crate::asr::provision::{download_verified, lock_target};
+use crate::on_demand::OnDemand;
 
 const RELEASE: &str = "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06";
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(20);
@@ -335,5 +336,31 @@ impl AudioFetcher for YtDlp {
             let _ = std::fs::remove_file(file);
         }
         Err(failure)
+    }
+}
+
+/// The yt-dlp the app keeps for its whole life, provisioned ([`YtDlp::new`]) by the first `find`,
+/// never earlier. A failed provisioning is that call's error and leaves it unprovisioned: a session
+/// ends on that error, so each session tries at most once and the next session tries again.
+pub struct OnDemandYtDlp(OnDemand<YtDlp, FetchError>);
+
+impl OnDemandYtDlp {
+    /// Provisions nothing: the binary lives in `<cache>/bin`.
+    pub fn new(cache: PathBuf) -> Self {
+        Self(OnDemand::new(move || {
+            let cache = cache.clone();
+            Box::pin(async move { YtDlp::new(&cache).await })
+        }))
+    }
+}
+
+#[async_trait::async_trait]
+impl AudioFetcher for OnDemandYtDlp {
+    async fn find(&self, kind: SourceKind, title: &str, artist: &str, duration_ms: u64) -> Result<Option<String>, FetchError> {
+        self.0.get().await?.find(kind, title, artist, duration_ms).await
+    }
+
+    async fn download(&self, video_id: &str, dir: &Path) -> Result<PathBuf, FetchError> {
+        self.0.get().await?.download(video_id, dir).await
     }
 }

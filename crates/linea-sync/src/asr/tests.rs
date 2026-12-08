@@ -576,3 +576,22 @@ async fn the_probe_reads_the_startup_log_and_stops_the_build() {
     assert!(log.contains("ggml_vulkan: 0 = AMD Radeon RX 6750 XT"), "{log}");
     assert_eq!(choose_backend(&log), Backend::Vulkan);
 }
+
+// --- on-demand server ---
+
+#[tokio::test]
+async fn the_on_demand_server_starts_nothing_until_asked() {
+    let cache = tempfile::tempdir().unwrap();
+    let _server = OnDemandServer::new(cache.path().to_path_buf());
+    assert_eq!(std::fs::read_dir(cache.path()).unwrap().count(), 0, "no model, no binary, no server");
+}
+
+#[tokio::test]
+async fn a_failed_server_start_is_the_error_of_that_chunk_and_the_next_one_tries_again() {
+    let cache = tempfile::tempdir().unwrap();
+    // `<cache>/models` is a file: the model cannot be provisioned, without any network.
+    std::fs::write(cache.path().join("models"), b"not a directory").unwrap();
+    let server = OnDemandServer::new(cache.path().to_path_buf());
+    assert!(matches!(server.transcribe(vec![], "en").await, Err(AsrError::Io(_))));
+    assert!(matches!(server.transcribe(vec![], "en").await, Err(AsrError::Io(_))), "still unstarted, tried again");
+}

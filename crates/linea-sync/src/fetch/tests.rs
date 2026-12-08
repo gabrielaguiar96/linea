@@ -193,6 +193,36 @@ echo '{"id":"nodur","title":"the cure","channel":"Olivia","duration":null}'
 "#;
 
     #[tokio::test]
+    async fn the_on_demand_ytdlp_provisions_on_the_first_find() {
+        let cache = tempfile::tempdir().unwrap();
+        let ytdlp = OnDemandYtDlp::new(cache.path().to_path_buf());
+        assert_eq!(std::fs::read_dir(cache.path()).unwrap().count(), 0, "nothing provisioned before the first use");
+        // A binary already in `<cache>/bin` is used as is (no download).
+        let bin = cache.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        fake_ytdlp(&bin, SEARCH_OUTPUT);
+        let found = ytdlp.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await.unwrap();
+        assert_eq!(found.as_deref(), Some("topic1"));
+        assert_eq!(calls(&bin).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_ytdlp_provisioning_is_the_error_of_that_call_and_the_next_one_tries_again() {
+        let cache = tempfile::tempdir().unwrap();
+        let ytdlp = OnDemandYtDlp::new(cache.path().to_path_buf());
+        // `<cache>/bin` is a file: nothing can be provisioned, without any network.
+        std::fs::write(cache.path().join("bin"), b"not a directory").unwrap();
+        assert!(matches!(ytdlp.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await, Err(FetchError::Io(_))));
+        // Fixed: the next call provisions it.
+        std::fs::remove_file(cache.path().join("bin")).unwrap();
+        let bin = cache.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        fake_ytdlp(&bin, SEARCH_OUTPUT);
+        let found = ytdlp.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await.unwrap();
+        assert_eq!(found.as_deref(), Some("topic1"));
+    }
+
+    #[tokio::test]
     async fn find_runs_the_search_and_applies_the_rule() {
         let dir = tempfile::tempdir().unwrap();
         let ytdlp = fake_ytdlp(dir.path(), SEARCH_OUTPUT);
