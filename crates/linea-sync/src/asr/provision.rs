@@ -6,7 +6,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
-use tokio::io::AsyncWriteExt;
 
 use super::{AsrError, Backend};
 
@@ -89,13 +88,13 @@ fn hex(bytes: &[u8]) -> String {
 
 /// Download `url` to `dest`: written to `dest.part`, checked against `sha256`, then renamed. A
 /// `.part` left by a call that failed or was dropped (a track change during the first model
-/// download) is continued by the next call; a whole file with the wrong hash is discarded. The
-/// hash is read back from the disk once this call's writes are synced, not taken from the stream,
-/// so the bytes an earlier call left in the part are checked too. What it cannot see is a write
-/// still in flight from a dropped earlier call that lands after the check (even after the rename:
-/// that call's handle follows the file). Such a write carries the server's bytes for its own
-/// offset, the bytes already there; a part with other bytes fails the check of the call that
-/// finds them.
+/// download) is continued by the next call; a whole file with the wrong hash is discarded.
+///
+/// The part is locked (`lock_target`) for the whole call, and the lock goes with the one blocking
+/// task that writes the part, hashes it from the disk and renames it. A call that is dropped stops
+/// streaming, but that task still finishes the write in hand (and a check or rename it began), and
+/// only then frees the part. So no write of an earlier call can land once the next call holds the
+/// part: it reads the part's length, asks for the rest, and writes from exactly that byte.
 pub(crate) async fn download_verified(
     url: &str,
     sha256: &str,
@@ -104,26 +103,47 @@ pub(crate) async fn download_verified(
 ) -> Result<PathBuf, AsrError> {
     let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let part = dest.with_file_name(format!("{name}.part"));
-    // A failed download keeps its part for the next call.
-    write_part(url, &part, progress).await?;
-    let actual = sha256_of(&part).await?;
-    if actual != sha256 {
-        let _ = tokio::fs::remove_file(&part).await;
-        return Err(AsrError::Checksum { name, expected: sha256.to_string(), actual });
+    let lock = lock_target(&part).await;
+    let have = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
+    let rest = request_rest(url, &part, have).await?;
+    let (chunks, received) = tokio::sync::mpsc::channel(CHUNKS_IN_FLIGHT);
+    let target = Target { part, dest: dest.to_path_buf(), name, sha256: sha256.to_string() };
+    let at = rest.as_ref().map(|(_, from)| *from);
+    let writer = tokio::task::spawn_blocking(move || write_and_verify(lock, &target, at, received));
+    let streamed = match rest {
+        Some((response, from)) => stream(response, from, &chunks, &progress).await,
+        None => Ok(()),
+    };
+    if streamed.is_ok() {
+        // The end of the stream: only now may the writer check and rename the part.
+        let _ = chunks.send(None).await;
     }
-    tokio::fs::rename(&part, dest).await?;
+    drop(chunks);
+    let written = writer.await.map_err(|error| AsrError::Io(std::io::Error::other(error)))?;
+    streamed?;
+    written?;
     Ok(dest.to_path_buf())
 }
 
-/// Stream `url` into `part`, after what an earlier call left there: the server is asked for the
-/// rest (`Range: bytes=<part length>-`). By its answer (HTTP semantics, not a retry):
-/// - 206 from that byte: the rest is appended;
-/// - 416: nothing is left to send, the part is already whole;
-/// - 200: the server sent the whole file, which replaces the part;
+/// Chunks handed to the writer and not written yet: a bound on the memory a slow disk can take.
+const CHUNKS_IN_FLIGHT: usize = 16;
+
+/// Where one download goes, and what it must hash to.
+struct Target {
+    part: PathBuf,
+    dest: PathBuf,
+    name: String,
+    sha256: String,
+}
+
+/// Ask `url` for what `part` lacks after its first `have` bytes (`Range: bytes=<have>-`). By the
+/// answer (HTTP semantics, not a retry):
+/// - 206 from that byte: the rest, written from `have`;
+/// - 416: nothing is left to send, the part is already whole (`None`);
+/// - 200: the server sends the whole file, which replaces the part (written from 0);
 /// - a 206 that does not start at that byte: the part cannot be continued from this server, so it
 ///   is deleted and the next call starts over.
-async fn write_part(url: &str, part: &Path, progress: impl Fn(u8) + Send) -> Result<(), AsrError> {
-    let have = tokio::fs::metadata(part).await.map(|m| m.len()).unwrap_or(0);
+async fn request_rest(url: &str, part: &Path, have: u64) -> Result<Option<(reqwest::Response, u64)>, AsrError> {
     let client = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(READ_TIMEOUT)
@@ -135,24 +155,35 @@ async fn write_part(url: &str, part: &Path, progress: impl Fn(u8) + Send) -> Res
     }
     let response = request.send().await.map_err(download_error)?;
     if have > 0 && response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
-        return Ok(());
+        return Ok(None);
     }
-    let mut response = response.error_for_status().map_err(download_error)?;
+    let response = response.error_for_status().map_err(download_error)?;
     let resumed = have > 0 && response.status() == reqwest::StatusCode::PARTIAL_CONTENT;
     if resumed && range_start(&response) != Some(have) {
-        tokio::fs::remove_file(part).await?;
+        // Removed before this returns (not on the blocking pool): a dropped call leaves nothing
+        // in flight on the part once its lock is free.
+        std::fs::remove_file(part)?;
         return Err(AsrError::Download(format!("{url}: the server did not continue from byte {have}")));
     }
-    let (mut file, mut done) = if resumed {
-        (tokio::fs::OpenOptions::new().append(true).open(part).await?, have)
-    } else {
-        (tokio::fs::File::create(part).await?, 0)
-    };
+    Ok(Some((response, if resumed { have } else { 0 })))
+}
+
+/// Hand the body to the writer chunk by chunk, reporting `progress` (0–100 of the whole file) each
+/// time the percent changes. A writer that stopped (its error is the call's) ends the stream.
+async fn stream(
+    mut response: reqwest::Response,
+    from: u64,
+    chunks: &tokio::sync::mpsc::Sender<Option<Vec<u8>>>,
+    progress: &(impl Fn(u8) + Send),
+) -> Result<(), AsrError> {
+    let mut done = from;
     let total = response.content_length().filter(|len| *len > 0).map(|len| len + done);
     let mut shown = None;
     while let Some(chunk) = response.chunk().await.map_err(download_error)? {
-        file.write_all(&chunk).await?;
         done += chunk.len() as u64;
+        if chunks.send(Some(chunk.to_vec())).await.is_err() {
+            return Ok(());
+        }
         if let Some(total) = total {
             let percent = (done.saturating_mul(100) / total).min(100) as u8;
             if shown != Some(percent) {
@@ -161,8 +192,6 @@ async fn write_part(url: &str, part: &Path, progress: impl Fn(u8) + Send) -> Res
             }
         }
     }
-    file.flush().await?;
-    file.sync_all().await?;
     Ok(())
 }
 
@@ -172,14 +201,50 @@ fn range_start(response: &reqwest::Response) -> Option<u64> {
     value.strip_prefix("bytes ")?.split('-').next()?.trim().parse().ok()
 }
 
+/// The blocking half of [`download_verified`], holding the part's `lock` until it returns. Writes
+/// the chunks into the part from byte `at` (`None`: the part is already whole, nothing is written);
+/// once the stream's end (`None`) arrives, syncs the part, hashes it from the disk, and renames it
+/// to `dest`, or deletes it when the hash is wrong. A stream that stops without its end (the call
+/// failed or was dropped) leaves the part as it is, for the next call to continue.
+fn write_and_verify(
+    lock: tokio::sync::OwnedMutexGuard<()>,
+    target: &Target,
+    at: Option<u64>,
+    mut chunks: tokio::sync::mpsc::Receiver<Option<Vec<u8>>>,
+) -> Result<(), AsrError> {
+    use std::io::{Seek, Write};
+    if let Some(at) = at {
+        let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(&target.part)?;
+        // At `at` exactly, never appended: what lies past it is not this download's.
+        file.set_len(at)?;
+        file.seek(std::io::SeekFrom::Start(at))?;
+        loop {
+            match chunks.blocking_recv() {
+                Some(Some(chunk)) => file.write_all(&chunk)?,
+                Some(None) => break,
+                None => return Err(AsrError::Download(format!("{}: the download stopped", target.name))),
+            }
+        }
+        file.sync_all()?;
+    }
+    let actual = sha256_of(&target.part)?;
+    if actual != target.sha256 {
+        let _ = std::fs::remove_file(&target.part);
+        return Err(AsrError::Checksum { name: target.name.clone(), expected: target.sha256.clone(), actual });
+    }
+    std::fs::rename(&target.part, &target.dest)?;
+    drop(lock);
+    Ok(())
+}
+
 /// The sha256 of what `path` holds, read from the disk.
-async fn sha256_of(path: &Path) -> Result<String, AsrError> {
-    use tokio::io::AsyncReadExt;
-    let mut file = tokio::fs::File::open(path).await?;
+fn sha256_of(path: &Path) -> Result<String, AsrError> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
     loop {
-        let n = file.read(&mut buf).await?;
+        let n = file.read(&mut buf)?;
         if n == 0 {
             return Ok(hex(&hasher.finalize()));
         }
@@ -192,7 +257,7 @@ async fn sha256_of(path: &Path) -> Result<String, AsrError> {
 pub(crate) async fn install_archive(bin_dir: &Path, url: &str, asset: &str, sha256: &str) -> Result<PathBuf, AsrError> {
     let stem = asset.strip_suffix(".tar.gz").or_else(|| asset.strip_suffix(".zip")).ok_or_else(|| AsrError::Archive(asset.into()))?;
     let folder = bin_dir.join(stem);
-    let _only_caller = lock_target(&folder).await;
+    let only_caller = lock_target(&folder).await;
     // Only a complete unpack is ever renamed to this name.
     if folder.is_dir() {
         return Ok(folder);
@@ -201,7 +266,10 @@ pub(crate) async fn install_archive(bin_dir: &Path, url: &str, asset: &str, sha2
     let archive = download_verified(url, sha256, &bin_dir.join(asset), |_| {}).await?;
     let staging = bin_dir.join(format!("{stem}.part"));
     let (target, stem) = (folder.clone(), stem.to_string());
+    // The lock goes with the unpack: a call dropped meanwhile still unpacks, renames and cleans
+    // up before the next call may look at the folder, the staging folder or the archive.
     tokio::task::spawn_blocking(move || {
+        let _only_caller = only_caller;
         let unpacked = unpack(&archive, &staging).and_then(|()| {
             let inner = staging.join(&stem);
             if !inner.is_dir() {
