@@ -235,6 +235,136 @@ async fn model_download_is_atomic_and_verified() {
     assert!(progress.windows(2).all(|w| w[0] < w[1]), "each percentage once, rising: {progress:?}");
 }
 
+/// A local HTTP server that honors `Range: bytes=N-` (206 with the rest, 416 past the end) and
+/// records the `N` of each request (`None` without a range). With `stall_after`, every answer sends
+/// only that many body bytes and then hangs, like a connection that stopped.
+async fn serve_ranged(body: Vec<u8>, stall_after: Option<usize>) -> (String, Arc<Mutex<Vec<Option<usize>>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/asset", listener.local_addr().unwrap());
+    let body = Arc::new(body);
+    let ranges = Arc::new(Mutex::new(Vec::new()));
+    let seen = ranges.clone();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let (body, seen) = (body.clone(), seen.clone());
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match socket.read(&mut buf).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => head.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let head = String::from_utf8_lossy(&head).to_lowercase();
+                let from = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("range: bytes="))
+                    .and_then(|r| r.trim().strip_suffix('-'))
+                    .and_then(|n| n.parse::<usize>().ok());
+                seen.lock().unwrap().push(from);
+                let len = body.len();
+                let (reply, rest) = match from {
+                    Some(n) if n >= len => (format!("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{len}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"), &body[len..]),
+                    Some(n) => (
+                        format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {n}-{}/{len}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", len - 1, len - n),
+                        &body[n..],
+                    ),
+                    None => (format!("HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n"), &body[..]),
+                };
+                let _ = socket.write_all(reply.as_bytes()).await;
+                let sent = stall_after.map_or(rest.len(), |n| n.min(rest.len()));
+                let _ = socket.write_all(&rest[..sent]).await;
+                if stall_after.is_some() {
+                    std::future::pending::<()>().await;
+                }
+            });
+        }
+    });
+    (url, ranges)
+}
+
+fn model_bytes() -> Vec<u8> {
+    (0..300_000u32).map(|i| (i % 251) as u8).collect()
+}
+
+#[tokio::test]
+async fn a_cancelled_download_is_resumed_by_the_next_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join(MODEL_FILE);
+    let part = dir.path().join(format!("{MODEL_FILE}.part"));
+    let right = model_bytes();
+    let sha = sha256_hex(&right);
+    // A session downloads the first 100 000 bytes, then the track changes: its future is dropped.
+    let (stalling, _) = serve_ranged(right.clone(), Some(100_000)).await;
+    let have = |part: &Path| std::fs::metadata(part).map(|m| m.len()).unwrap_or(0);
+    let cancelled = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::select! {
+            result = download_verified(&stalling, &sha, &dest, |_| {}) => panic!("a stalled download cannot finish: {result:?}"),
+            () = async { while have(&part) < 100_000 { tokio::time::sleep(std::time::Duration::from_millis(10)).await } } => {}
+        }
+    })
+    .await;
+    assert!(cancelled.is_ok(), "the first 100 000 bytes arrived in 10 s");
+    assert_eq!(have(&part), 100_000, "the cancelled download leaves its part");
+    // The next session continues it from there.
+    let (url, ranges) = serve_ranged(right.clone(), None).await;
+    let progress = Mutex::new(Vec::new());
+    let path = tokio::time::timeout(std::time::Duration::from_secs(10), download_verified(&url, &sha, &dest, |p| progress.lock().unwrap().push(p)))
+        .await
+        .expect("done in 10 s")
+        .unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), right);
+    assert!(!part.exists());
+    assert_eq!(*ranges.lock().unwrap(), vec![Some(100_000)], "only the rest was asked for");
+    let progress = progress.into_inner().unwrap();
+    assert!(progress.first().is_some_and(|p| *p >= 33), "the progress counts what was there: {progress:?}");
+    assert_eq!(progress.last(), Some(&100));
+}
+
+#[tokio::test]
+async fn a_part_with_wrong_bytes_is_discarded_and_the_next_call_starts_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join(MODEL_FILE);
+    let part = dir.path().join(format!("{MODEL_FILE}.part"));
+    let right = model_bytes();
+    let sha = sha256_hex(&right);
+    std::fs::write(&part, vec![7u8; 1_000]).unwrap();
+    let (url, ranges) = serve_ranged(right.clone(), None).await;
+    let error = download_verified(&url, &sha, &dest, |_| {}).await.unwrap_err();
+    assert!(matches!(error, AsrError::Checksum { .. }), "{error}");
+    assert!(!part.exists(), "the wrong part is gone");
+    download_verified(&url, &sha, &dest, |_| {}).await.unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap(), right);
+    assert_eq!(*ranges.lock().unwrap(), vec![Some(1_000), None]);
+}
+
+#[tokio::test]
+async fn a_whole_part_is_verified_without_downloading_again() {
+    // Cancelled after its last byte, before the rename: the server has nothing left to send (416).
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join(MODEL_FILE);
+    let right = model_bytes();
+    std::fs::write(dir.path().join(format!("{MODEL_FILE}.part")), &right).unwrap();
+    let (url, ranges) = serve_ranged(right.clone(), None).await;
+    download_verified(&url, &sha256_hex(&right), &dest, |_| {}).await.unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap(), right);
+    assert_eq!(*ranges.lock().unwrap(), vec![Some(right.len())]);
+}
+
+#[tokio::test]
+async fn a_server_that_ignores_the_range_sends_the_whole_file_again() {
+    // `serve_bytes` answers 200 with the whole body whatever was asked: the part is replaced.
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join(MODEL_FILE);
+    let right = model_bytes();
+    std::fs::write(dir.path().join(format!("{MODEL_FILE}.part")), &right[..50_000]).unwrap();
+    let url = serve_bytes(right.clone()).await;
+    download_verified(&url, &sha256_hex(&right), &dest, |_| {}).await.unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap(), right);
+}
+
 #[tokio::test]
 async fn a_verified_model_in_the_cache_is_used_as_is() {
     let cache = tempfile::tempdir().unwrap();
