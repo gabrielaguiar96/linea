@@ -94,7 +94,8 @@ fn hex(bytes: &[u8]) -> String {
 /// task that writes the part, hashes it from the disk and renames it. A call that is dropped stops
 /// streaming, but that task still finishes the write in hand (and a check or rename it began), and
 /// only then frees the part. So no write of an earlier call can land once the next call holds the
-/// part: it reads the part's length, asks for the rest, and writes from exactly that byte.
+/// part: it reads the part's length, asks for the rest, and writes from exactly that byte. When
+/// that task finished the whole download (a `dest` with the right hash), the next call uses it.
 pub(crate) async fn download_verified(
     url: &str,
     sha256: &str,
@@ -104,6 +105,18 @@ pub(crate) async fn download_verified(
     let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let part = dest.with_file_name(format!("{name}.part"));
     let lock = lock_target(&part).await;
+    // A call dropped at the end of its download may have renamed its verified part into place
+    // while this one waited for the part (its own look for `dest` came first): it is used as is.
+    // Only when it hashes right: a file with other bytes there is downloaded over.
+    if dest.is_file() {
+        let (path, expected) = (dest.to_path_buf(), sha256.to_string());
+        let in_place = tokio::task::spawn_blocking(move || sha256_of(&path).is_ok_and(|actual| actual == expected))
+            .await
+            .map_err(|error| AsrError::Io(std::io::Error::other(error)))?;
+        if in_place {
+            return Ok(dest.to_path_buf());
+        }
+    }
     let have = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
     let rest = request_rest(url, &part, have).await?;
     let (chunks, received) = tokio::sync::mpsc::channel(CHUNKS_IN_FLIGHT);
