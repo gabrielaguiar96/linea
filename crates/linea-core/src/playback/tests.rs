@@ -676,6 +676,23 @@ async fn a_pending_session_goes_with_its_track() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_pending_sync_never_starts_for_the_next_track() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(without_duration("the cure")));
+    found(&hub).await;
+    // The next track has a duration, and its lyrics are not found yet: the first track's pending
+    // lines must not start a session for it.
+    fake.set(Some(now_playing("vampire", 0, 0, false)));
+    hub.tick(0).await;
+    hub.tick(0).await;
+    assert!(sync.sessions().is_empty(), "no session before this track's own lyrics");
+    found(&hub).await;
+    let sessions = sync.sessions();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].request.title, "vampire");
+}
+
+#[tokio::test(start_paused = true)]
 async fn times_rewrite_the_shown_lyrics() {
     let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
     fake.set(Some(now_playing("the cure", 63_000, 0, false)));

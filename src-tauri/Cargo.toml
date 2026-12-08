@@ -22,6 +22,7 @@ linea-core = { path = "../crates/linea-core" }
 linea-media = { path = "../crates/linea-media" }
 linea-sync = { path = "../crates/linea-sync" }
 async-trait = "0.1"
+sha2 = "0.10"
 tracing = "0.1"
 directories = "6"
 sys-locale = "0.3"
