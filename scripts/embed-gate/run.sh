@@ -61,12 +61,12 @@ rm -f "$OUT/.probe-stdin.pid"
   echo "## Embed gate: $(uname -s), exit $STATUS"
   echo
   echo '```'
-  jq -c 'select(.kind == "boot" or .kind == "fatal" or .kind == "no-boot" or .kind == "deadline" or .kind == "csp" or .kind == "load-error" or .kind == "done")' "$LINEA_GATE_OUT"
+  jq -c 'select(.kind == "app" or .kind == "boot" or .kind == "fatal" or .kind == "no-boot" or .kind == "deadline" or .kind == "csp" or .kind == "load-error" or .kind == "done")' "$LINEA_GATE_OUT"
   echo '```'
   echo
-  echo "| # | video | played | content s | first state 1 ms | unmuted | errors | clock median/worst ms | durations | ids | anti-bot? |"
+  echo "| # | video | played | content s in 15 s (total in sampled ms) | first state 1 ms | unmuted | errors | clock median/worst ms | durations | ids | anti-bot? |"
   echo "|---|---|---|---|---|---|---|---|---|---|---|"
-  jq -r 'select(.kind == "video") | "| \(.index) | \(.id) \(.label) | \(.played) | \(.playedSec) | \(.firstPlayingMs) | \(.unmutedPlaying) | \(.errors | map(tostring) | join(",")) | \(.clock.medianAbsMs)/\(.clock.worstAbsMs) | \(.durations | map(tostring) | join(",")) | \(.videoIds | join(",")) | \(.antiBotSuspect) |"' "$LINEA_GATE_OUT"
+  jq -r 'select(.kind == "video") | "| \(.index) | \(.id) \(.label) | \(.played) | \(.playedSec) (\(.playedSecTotal) in \(.sampledMs)) | \(.firstPlayingMs) | \(.unmutedPlaying) | \(.errors | map(tostring) | join(",")) | \(.clock.medianAbsMs)/\(.clock.worstAbsMs) | \(.durations | map(tostring) | join(",")) | \(.videoIds | join(",")) | \(.antiBotSuspect) |"' "$LINEA_GATE_OUT"
   echo
   echo "System source (probe), distinct source and title:"
   echo
