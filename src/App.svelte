@@ -26,10 +26,12 @@
     compactFor,
     dockLockOnResize,
     dockedSettings,
-    leaveLanded,
+    type LeaveGuard,
+    leaveGuardAfterRequest,
     lyricsPhaseFor,
     playerEntry,
     playerSizeToKeep,
+    resizeUnderLeaveGuard,
     surfaceFor,
   } from "./lib/surface";
   import { type SurfaceAction, toControl } from "./lib/surfaceAction";
@@ -218,10 +220,8 @@
   // queue open it the same way as the button. A plain flag, so the 4 Hz state never re-triggers it.
   let inPlayer = false;
   let sizeBeforePlayer: Size | null = null;
-  /** From leaving the mode until the window is back at `leavingTo` (`leaveLanded`): the surface is
-   *  the bar again before the window is, and no resize event of that leave may unlock the bar. */
-  let leavingPlayer = false;
-  let leavingTo: Size | null = null;
+  /** Leaving the mode, no resize event of that leave may unlock the bar (`LeaveGuard`). */
+  let leaveGuard: LeaveGuard = "off";
   $effect(() => {
     if (fixture) return;
     const youtube = surface === "youtube";
@@ -231,8 +231,7 @@
   });
 
   function enterPlayerSize() {
-    leavingPlayer = false;
-    leavingTo = null;
+    leaveGuard = "off";
     inWindow(async () => {
       const appWindow = getCurrentWindow();
       const { back, target } = playerEntry({ size, compact: compactApplied, sizeBeforeCompact, lastPlayerSize: settings.lastPlayerSize });
@@ -246,19 +245,17 @@
   }
 
   function leavePlayerSize() {
-    leavingPlayer = true;
-    leavingTo = null;
+    leaveGuard = "leaving";
     inWindow(async () => {
       const appWindow = getCurrentWindow();
       saveSettings({ ...settings, lastPlayerSize: playerSizeToKeep(size) });
       const back = sizeBeforePlayer;
       sizeBeforePlayer = null;
-      leavingTo = back;
       await appWindow.setMinSize(new LogicalSize(MIN_SIZE.width, MIN_SIZE.height));
+      // Set before asking: the event that answers the request may come before `setSize` resolves.
+      leaveGuard = leaveGuardAfterRequest(size, back);
       // Back to the bar, when it came from one: the lock was never released.
       if (back) await resize(back);
-      // Already there (or nowhere to go): no resize event will end the leave.
-      if (leaveLanded(size, back)) leavingPlayer = false;
     });
   }
 
@@ -325,8 +322,9 @@
       size = { width: window.innerWidth, height: window.innerHeight };
       // Dragging the bar taller than a bar is leaving the bar; growing into the YouTube mode, and the
       // window still at the player's size while leaving it, are not.
-      if (settings.dockLocked && !dockLockOnResize(surface, true, size.height, leavingPlayer)) saveSettings({ ...settings, dockLocked: false });
-      if (leavingPlayer && leavingTo !== null && leaveLanded(size, leavingTo)) leavingPlayer = false;
+      const { guarded, next } = resizeUnderLeaveGuard(leaveGuard);
+      leaveGuard = next;
+      if (settings.dockLocked && !dockLockOnResize(surface, true, size.height, guarded)) saveSettings({ ...settings, dockLocked: false });
     };
     const onVisibility = () => (hidden = document.hidden);
     window.addEventListener("resize", onResize);

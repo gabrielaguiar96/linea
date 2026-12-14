@@ -73,10 +73,31 @@ export function dockLockOnResize(surface: Surface, locked: boolean, height: numb
 
 /**
  * Whether leaving the YouTube mode is over at `size`: there was no size to go back to, or the
- * window reports the one it went back to. Until then the bar lock holds (`dockLockOnResize`).
+ * window already is at the one it goes back to.
  */
 export function leaveLanded(size: Size, back: Size | null): boolean {
   return back === null || restoreStillValid(size, back);
+}
+
+/**
+ * The bar lock's guard while leaving the YouTube mode (the surface is the bar again before the
+ * window is): `leaving` from the leave until the resize back is asked, then `requested` through
+ * the first resize event after that request, whatever its size. That event is the window landing
+ * back or, when the window manager refuses the resize, its answer or the owner's first drag: it
+ * never unlocks, and it ends the guard. The guard never waits for the window to reach a size.
+ */
+export type LeaveGuard = "off" | "leaving" | "requested";
+
+/** The guard once the resize back is asked at `size`: none when no resize happens (nowhere to go
+ *  back to, or already there), since no event would end it. */
+export function leaveGuardAfterRequest(size: Size, back: Size | null): LeaveGuard {
+  return leaveLanded(size, back) ? "off" : "requested";
+}
+
+/** One resize event under the guard: whether it is `guarded` (it cannot unlock the bar), and the guard after it. */
+export function resizeUnderLeaveGuard(guard: LeaveGuard): { guarded: boolean; next: LeaveGuard } {
+  if (guard === "off") return { guarded: false, next: "off" };
+  return { guarded: true, next: guard === "requested" ? "off" : "leaving" };
 }
 
 /** The YouTube mode's size to remember: whole pixels, never below the mode's minimum. */

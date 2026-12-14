@@ -19,6 +19,12 @@
   // post to an origin the parent does not have is dropped with a console warning, 4 times a second.
   const ancestor = window.location.ancestorOrigins ? window.location.ancestorOrigins[0] : undefined;
   const parentOrigin = parentOrigins.length === 1 ? parentOrigins[0] : parentOrigins.find((origin) => origin === ancestor) || null;
+  if (parentOrigin === null) {
+    // Nothing would reach the parent (no ready, no snapshot): the player would never load. Say so once.
+    console.error(
+      `linea frame: no parent origin; expected one of [${parentOrigins.join(", ")}], the browser names ${ancestor === undefined ? "none" : ancestor}. The frame posts nothing.`,
+    );
+  }
   const frame = { player: null, parentOrigins, parentOrigin };
   window.lineaFrame = frame;
   const announce = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }));
