@@ -677,6 +677,39 @@ fn a_sink_that_calls_back_keeps_the_order() {
 }
 
 #[test]
+fn a_cued_report_at_zero_keeps_the_restored_position() {
+    let queue = Queue { current: Some(1), position_ms: 42_000, ..queue_of(&["a", "b"]) };
+    let rig = Rig::new(queue);
+    rig.player.show();
+    rig.player.frame_ready();
+    // The player reads 0 while cued: the cue's start is where the video is.
+    rig.player.report(report("b", ReportedState::Cued, 0, T));
+    assert_eq!(rig.saved.lock().unwrap().last().map(|q| q.position_ms), Some(42_000), "the saved position stays");
+    let np = rig.player.current().unwrap();
+    assert_eq!((np.position_ms, np.playing), (42_000, false), "the clock is where the video was cued");
+    // Once it plays, the player's own reading counts again.
+    rig.player.report(report("b", ReportedState::Playing, 42_250, T + 250));
+    rig.player.report(report("b", ReportedState::Paused, 50_000, T + 8_000));
+    assert_eq!(rig.saved.lock().unwrap().last().unwrap().position_ms, 50_000);
+}
+
+#[test]
+fn a_cued_zero_after_a_seek_is_saved() {
+    let queue = Queue { current: Some(0), position_ms: 42_000, ..queue_of(&["a"]) };
+    let rig = Rig::new(queue);
+    rig.player.show();
+    rig.player.frame_ready();
+    rig.player.report(report("a", ReportedState::Cued, 0, T));
+    rig.take();
+    // Previous on the first item rewinds: a seek to 0, after which a 0 is real.
+    assert!(rig.player.act(PlaybackAction::Previous, T));
+    assert_eq!(rig.take(), [PlayerCommand::Seek { position_ms: 0 }]);
+    rig.player.report(report("a", ReportedState::Cued, 0, T + 500));
+    assert_eq!(rig.saved.lock().unwrap().last().unwrap().position_ms, 0);
+    assert_eq!(rig.player.current().unwrap().position_ms, 0);
+}
+
+#[test]
 fn a_reopen_reading_while_hidden_never_plays() {
     let rig = playing(&["a"], 0);
     rig.player.hide();
