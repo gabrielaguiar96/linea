@@ -122,7 +122,7 @@ async fn innertube_results_parse_id_title_channel_duration_thumbnail() {
             duration_ms: 307_000,
             // The largest of the two (360x202, 720x404).
             thumbnail_url: Some("https://i.ytimg.com/vi/9Fnn91hjFQE/hq720.jpg?sqp=-oaymwEXCNAFEJQDSFryq4qpAwkIARUAAIhCGAE=&rs=AOn4CLCgqEtNuCuepZiGg7WpOJBL22ARTA".into()),
-            from: SearchSource::Innertube,
+            from: ItemSource::Innertube,
         }
     );
     let ids: Vec<_> = results.iter().map(|r| r.video_id.as_str()).collect();
@@ -275,7 +275,7 @@ async fn data_api_needs_two_calls_and_reads_iso_durations() {
                 channel: "Olivia Rodrigo".into(),
                 duration_ms: 214_000,
                 thumbnail_url: Some("https://i.ytimg.com/vi/dataapivid1/hqdefault.jpg".into()),
-                from: SearchSource::DataApi,
+                from: ItemSource::DataApi,
             },
             SearchResult {
                 video_id: "dataapivid2".into(),
@@ -284,7 +284,7 @@ async fn data_api_needs_two_calls_and_reads_iso_durations() {
                 channel: "Rock & Roll Sessions".into(),
                 duration_ms: 3_723_000,
                 thumbnail_url: Some("https://i.ytimg.com/vi/dataapivid2/hqdefault.jpg".into()),
-                from: SearchSource::DataApi,
+                from: ItemSource::DataApi,
             },
         ]
     );
@@ -370,7 +370,7 @@ async fn the_key_decides_the_backend() {
     let data = fake(data_api_answer).await;
     let results = searcher_for(Some("k"), innertube(&inner.url), data.url.clone()).search("q").await.unwrap();
     assert_eq!((inner.seen().len(), data.seen().len()), (0, 2), "a key searches the Data API");
-    assert!(results.iter().all(|r| r.from == SearchSource::DataApi));
+    assert!(results.iter().all(|r| r.from == ItemSource::DataApi));
     // An error from the Data API stays an error: nothing falls back to the InnerTube.
     let inner = fake(|_| (200, INNERTUBE_SEARCH)).await;
     let data = fake(|_| (403, QUOTA)).await;
@@ -396,4 +396,45 @@ async fn innertube_live_search_finds_a_known_clip() {
     let results = searcher.search("Olivia Rodrigo the cure").await.unwrap();
     eprintln!("innertube live search: {} results in {} ms", results.len(), started.elapsed().as_millis());
     assert!(results.iter().any(|r| r.video_id == "OA2YUsJyQI0"), "{results:#?}");
+}
+
+fn result(from: ItemSource) -> SearchResult {
+    SearchResult {
+        video_id: "OA2YUsJyQI0".into(),
+        title: "Olivia Rodrigo - the cure".into(),
+        channel: "Olivia Rodrigo".into(),
+        duration_ms: 214_000,
+        thumbnail_url: Some("https://i.ytimg.com/vi/OA2YUsJyQI0/hqdefault.jpg".into()),
+        from,
+    }
+}
+
+#[test]
+fn a_search_result_becomes_a_queue_item() {
+    let item = result(ItemSource::DataApi).into_item(1_700_000_000_000);
+    assert_eq!(
+        item,
+        QueueItem {
+            video_id: "OA2YUsJyQI0".into(),
+            title: Some("Olivia Rodrigo - the cure".into()),
+            channel: Some("Olivia Rodrigo".into()),
+            duration_ms: Some(214_000),
+            thumbnail_url: Some("https://i.ytimg.com/vi/OA2YUsJyQI0/hqdefault.jpg".into()),
+            unplayable: None,
+            from: ItemSource::DataApi,
+            fetched_at_ms: 1_700_000_000_000,
+        }
+    );
+    assert_eq!(result(ItemSource::Innertube).into_item(0).from, ItemSource::Innertube);
+}
+
+#[test]
+fn the_search_source_keeps_its_wire_names() {
+    let innertube = serde_json::to_value(result(ItemSource::Innertube)).unwrap();
+    assert_eq!(innertube["from"], "innertube");
+    assert_eq!(innertube["videoId"], "OA2YUsJyQI0");
+    assert_eq!(serde_json::to_value(result(ItemSource::DataApi)).unwrap()["from"], "data-api");
+    // The item a result becomes keeps the same name in queue.json.
+    let item = serde_json::to_value(result(ItemSource::DataApi).into_item(5)).unwrap();
+    assert_eq!((item["from"].as_str(), item["fetchedAtMs"].as_u64()), (Some("data-api"), Some(5)));
 }
