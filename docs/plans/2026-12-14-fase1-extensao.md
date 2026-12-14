@@ -322,10 +322,10 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - Step 4 com a janela Tauri a ≤ 8 px, a bandeira de clique transparente confirmada e sem perder o foco do navegador;
     - Step 5 com casamento ≥ 30/32;
     - Step 6 com todas as legendas curadas que o `--list-subs` lista baixadas, zero bloqueio de PO token e a mediana ≤ 4 s.
-  - Cada falha volta ao dono com os números e a alternativa daquele ponto:
-    - Step 3 ou 4 falhando: a letra desenhada dentro da página (Decisão 1);
-    - Step 6 falhando: a legenda pela extensão (Decisão 6);
-    - Step 2 falhando: o native messaging (Decisão 4).
+  - Cada falha para o plano e volta ao dono com os números daquele passo, para ele decidir de novo o ponto:
+    - Step 3 ou 4 falhando: a Decisão 1;
+    - Step 6 falhando: a Decisão 6;
+    - Step 2 falhando: a Decisão 4.
 - [ ] **Step 8:** commit `test(extensão): portão da extensão: rede local, coordenadas, janela colada, casamento e legenda curada`.
 
 ### Task 2: Núcleo: relatório, enriquecimento e a regra do hub
@@ -792,69 +792,38 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
 
 ---
 
-## Decisões para o dono
+## Decisões do dono
 
-1. **Como a letra vai para o vídeo**, com as duas regras que vêm junto.
-   - **Recomendado:** a janela do Linea vira a faixa por cima do vídeo (spec 4.2 e 7.2: "geometria do vídeo" e `overlay/`).
-     - Reusa a UI Svelte, a sincronia e, depois, a tradução, sem duplicar nada.
-     - **A faixa só com o navegador em foco** (`pageVisible` e `windowFocused`). Quem assiste num segundo monitor enquanto digita em outro app vê a letra na janela flutuante, não no vídeo. Colar sem foco faria a faixa, que fica sempre por cima, boiar sobre o app da pessoa quando ele cobre o navegador, e a extensão não tem como saber disso.
-     - **No Wayland não há faixa** (o compositor não deixa posicionar janela). A janela flutuante segue normal, com `attach_blocked: "platform"` e uma linha no README. Desenhar na página só no Wayland seria um segundo caminho para a mesma coisa (regra 1).
-     - Na tela cheia do Mac, depende do portão.
-   - **Alternativa:** a extensão desenha a letra dentro da página, sobre o vídeo, em todo lugar.
-     - Funciona no Wayland, na tela cheia, com qualquer escala e com o navegador sem foco, e segue a rolagem sem atraso.
-     - Contra: um segundo desenhista de letra dentro da extensão; o app teria de mandar a letra e a linha ativa à página; foge da spec.
-   - O portão (Task 1, Steps 3 e 4) decide se a recomendada aguenta. Se não aguentar, a pergunta volta com os números.
-2. **Navegadores no beta.**
-   - **Recomendado:** Chrome e Edge. É o mesmo pacote MV3; só o id da loja do Edge entra na lista.
-   - **Firefox:** o `moz-extension://` tem um UUID por instalação (não verificado aqui), então a origem exata não serve. Precisaria de pareamento por token, que é outra tela e outro segredo.
-   - **Safari:** exige um app em Xcode e a conta Apple. O MediaRemote já lê o Safari; só falta o id e a geometria lá.
-   - Brave, Vivaldi e Opera instalam da Chrome Web Store, com o mesmo id (não verificado), e funcionam se publicarem a mídia no sistema (não medido).
-3. **Publicação.**
-   - **Recomendado:** Chrome Web Store (conta de US$ 5, spec 8, item 8) e Edge Add-ons (grátis), publicadas pelo dono com o zip e os textos da Task 8.
-   - **Contra:**
-     - revisão de dias;
-     - a loja exige a política de privacidade (`PRIVACY.md`) e a justificativa de cada permissão;
-     - um passo a mais do dono no primeiro envio: copiar a chave pública do painel da Chrome Web Store para o `key` de dev (Task 8, Step 5), que é o caminho documentado pelo Chrome para o id de dev ser o da loja. O zip das lojas vai sem `key` (a loja recusa um `key` que não é o do item). O Edge dá um id próprio, que entra como segundo id da lista.
-   - **Alternativa:** só "carregar sem compactação", pelo README. Sem custo e sem revisão, mas pede o modo de desenvolvedor, e o Chrome avisa a cada partida: atrito na instalação, contra o objetivo 5 da spec.
-4. **Canal extensão ↔ app, porta e id.**
-   - **Recomendado:** HTTP local em `127.0.0.1:47731` fixa, como o antigo, mas com origem exata, `Host`, só JSON, corpo limitado, preflight com o cabeçalho de rede local e resposta sem estado.
-     - **Ids na lista: dois, no máximo.** O do Chrome vem da chave pública no `key` do `extension/manifest.json`: primeiro uma chave gerada aqui, depois a do painel da Chrome Web Store, e o id de dev passa a ser o da loja. O do Edge é o que a loja do Edge der. A regra do id a partir da chave (não verificada aqui) é conferida na Task 1 contra o que o Chrome mostra.
-     - Zero instalação além da extensão.
-     - Contra:
-       - um processo local do mesmo usuário consegue fingir ser a extensão (fora do modelo de ameaça, documentado);
-       - dois apps de dev na mesma máquina não têm extensão os dois (o segundo diz `port-busy`).
-   - **Alternativa:** native messaging.
-     - O navegador garante o id da extensão.
-     - Contra:
-       - manifesto do host por navegador e por SO (no Windows, no registro);
-       - um executável de host que fala com o app por outro canal local;
-       - o AppImage muda de caminho;
-       - os navegadores em Flatpak/Snap não chamam hosts de fora;
-       - tudo isso cai no plano 8.
-   - Procurar o app numa faixa de portas não é alternativa: é tentativa e erro (regra 1) e abre mais portas para varrer.
-5. **Permissões.**
-   - **Recomendado:** `storage` e `scripting`, mais os hosts `www.youtube.com`, `music.youtube.com` e `127.0.0.1:47731`.
-     - O `scripting` só injeta nas abas já abertas ao instalar.
-     - Contra: mais uma permissão para justificar na loja.
-   - **Alternativa:** sem `scripting`, e a pessoa recarrega a aba depois de instalar.
-6. **Legendas.**
-   - **Recomendado:**
-     - a legenda curada vem do yt-dlp no app, pelo id do vídeo (o mesmo yt-dlp fixado da sincronia);
-     - ela entra como upgrade depois do LRCLIB e só na língua da letra encontrada;
-     - a legenda automática não entra.
-     - Contra: desvia da spec 4.4, item 2 ("a legenda automática calibra primeiro, sem baixar nada"). Numa máquina só com CPU, a 1ª correção pela automática viria antes da do ASR (que, com o id, levou 3,8–4,8 s no Vulkan, `docs/heranca.md`).
-     - A favor:
-       - uma fonte só de calibração (o ASR), sem corrida entre duas;
-       - nada de capturar o PO token da pessoa trocando o `fetch` da página;
-       - nada de clicar no CC sozinho, como o antigo fazia (`page-media-state.js` e `youtube-captions.js`), o que é frágil e arrisca a revisão da loja;
-       - vale também para o player do plano 5.
-   - **Alternativa:** transplantar a captura do antigo para a extensão.
-   - O portão (Task 1, Step 6) mede se o yt-dlp consegue as curadas a tempo.
-7. **Esconder as legendas do YouTube enquanto a letra está no vídeo.**
-   - Recomendado: ligado por padrão, com a opção na página da extensão (como o antigo, e só com a faixa colada).
-   - Contra: quem usa legenda para entender o clipe pode estranhar; a opção resolve.
-8. **Letra do YouTube Music pela InnerTube**, a última camada (spec 4.3).
-   - Recomendado: entra. É a mesma classe de risco da busca do plano 5 (decisão 6 de lá).
-   - Contra: é letra licenciada pelo YouTube a terceiros, um risco jurídico novo. A spec 3 só aceitou o LRCLIB e o NetEase. Se o dono não aceitar, a Task 6 perde a metade do YTM e nada mais muda.
+As oito foram decididas pelo dono em 2026-12-14, como recomendadas.
+
+1. **Como a letra vai para o vídeo.** Decidida pelo dono em 2026-12-14.
+   - A janela do Linea vira a faixa por cima do vídeo (spec 4.2 e 7.2: "geometria do vídeo" e `overlay/`). Reusa a UI Svelte, a sincronia e, depois, a tradução, sem duplicar nada.
+   - **A faixa só com o navegador em foco** (`pageVisible` e `windowFocused`). Quem assiste num segundo monitor enquanto digita em outro app vê a letra na janela flutuante, não no vídeo. Colar sem foco faria a faixa, que fica sempre por cima, boiar sobre o app da pessoa quando ele cobre o navegador, e a extensão não tem como saber disso.
+   - **No Wayland não há faixa** (o compositor não deixa posicionar janela). A janela flutuante segue normal, com `attach_blocked: "platform"` e uma linha no README.
+   - Na tela cheia do Mac, vale o que o portão medir.
+   - **Gatilho:** o portão (Task 1, Steps 3 e 4) decide se a faixa colada aguenta. Se reprovar, o plano para e o ponto volta ao dono com os números.
+2. **Navegadores no beta.** Decidida pelo dono em 2026-12-14.
+   - Chrome e Edge: o mesmo pacote MV3, e só o id da loja do Edge entra na lista.
+   - Firefox e Safari ficam fora deste plano (Global Constraints, "Fora deste plano").
+3. **Publicação.** Decidida pelo dono em 2026-12-14.
+   - Chrome Web Store (conta de US$ 5, spec 8, item 8) e Edge Add-ons (grátis), publicadas pelo dono com o zip e os textos da Task 8.
+   - O zip das lojas vai sem `key`. No primeiro envio à Chrome Web Store, ainda em rascunho, o dono copia a chave pública do painel para o `key` de dev (Task 8, Step 5), o caminho documentado pelo Chrome para o id de dev ser o da loja. O Edge dá um id próprio, que entra como segundo id da lista.
+   - Custos aceitos: revisão de dias, a política de privacidade (`PRIVACY.md`) e a justificativa de cada permissão.
+4. **Canal extensão ↔ app, porta e id.** Decidida pelo dono em 2026-12-14.
+   - HTTP local em `127.0.0.1:47731` fixa, com origem exata, `Host`, só JSON, corpo limitado, preflight com o cabeçalho de rede local e resposta sem estado. Zero instalação além da extensão.
+   - **Ids na lista: dois, no máximo.** O do Chrome vem da chave pública no `key` do `extension/manifest.json`: primeiro uma chave gerada aqui, depois a do painel da Chrome Web Store. O do Edge é o que a loja do Edge der. A regra do id a partir da chave é conferida na Task 1 contra o que o Chrome mostra.
+   - Custos aceitos: um processo local do mesmo usuário consegue fingir ser a extensão (fora do modelo de ameaça, documentado); dois apps de dev na mesma máquina não têm extensão os dois (o segundo diz `port-busy`).
+   - **Gatilho:** se o portão (Task 1, Step 2) mostrar pedido de permissão de rede local, o ponto volta ao dono com os números.
+5. **Permissões.** Decidida pelo dono em 2026-12-14.
+   - `storage` e `scripting`, mais os hosts `www.youtube.com`, `music.youtube.com` e `127.0.0.1:47731`. O `scripting` só injeta nas abas já abertas ao instalar ou atualizar.
+6. **Legendas.** Decidida pelo dono em 2026-12-14.
+   - A legenda curada vem do yt-dlp no app, pelo id do vídeo (o mesmo yt-dlp fixado da sincronia).
+   - Ela entra como upgrade depois do `found`, só na língua da letra encontrada.
+   - A legenda automática não entra. É um desvio aceito da spec 4.4, item 2 ("a legenda automática calibra primeiro, sem baixar nada"): fica uma fonte só de calibração (o ASR), a extensão não captura o PO token nem clica no CC, e a regra vale também para o player do plano 5.
+   - **Gatilho:** se o portão (Task 1, Step 6) reprovar o yt-dlp para as curadas, o ponto volta ao dono com os números.
+7. **Esconder as legendas do YouTube enquanto a letra está no vídeo.** Decidida pelo dono em 2026-12-14.
+   - Ligado por padrão, com a opção na página da extensão, e só com a faixa colada e a letra sincronizada.
+8. **Letra do YouTube Music pela InnerTube.** Decidida pelo dono em 2026-12-14.
+   - Entra como a última camada (spec 4.3), com o risco jurídico aceito: é letra licenciada pelo YouTube a terceiros, a mesma classe de risco da busca do plano 5 (decisão 6 de lá).
 
 O YouTube real roda onde o plano 5 decidiu (decisão 8 de lá): o PC Linux de testes, o Mac do dono uma vez por medição e a VM Windows.
