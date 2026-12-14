@@ -1,6 +1,7 @@
-// Origem: lyric-overlay-plus 346c2e17:src-tauri/src/artwork/data_url.rs, com a lista de hosts permitidos.
-//! The cover as a `data:` URL: the bytes come over IPC once per track, the disk keeps them, and
-//! the CSP never opens to a remote host.
+// Origem: lyric-overlay-plus 346c2e17:src-tauri/src/artwork/data_url.rs, com a lista de hosts permitidos
+// e as miniaturas do YouTube fora do cache de disco.
+//! The cover (or a video thumbnail) as a `data:` URL: the bytes come over IPC once per track, the
+//! disk keeps covers, and the CSP never opens to a remote host.
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -12,7 +13,7 @@ const MAX_ARTWORK_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ArtworkFetchError {
-    #[error("only https://*.mzstatic.com covers are fetched")]
+    #[error("only https://*.mzstatic.com covers and https://i.ytimg.com thumbnails are fetched")]
     NotAllowed,
     #[error("download failed: {0}")]
     Http(String),
@@ -25,15 +26,40 @@ pub fn default_artwork_dir() -> PathBuf {
     crate::cache_root().join("artwork")
 }
 
-/// Covers come only from the iTunes CDN, over https on the default port, without userinfo. The URL
-/// is read by the same parser the download uses (a hand split would let "a\\.mzstatic.com" through).
-pub(crate) fn allowed(url: &str) -> bool {
-    let Ok(parsed) = reqwest::Url::parse(url) else { return false };
-    parsed.scheme() == "https"
-        && parsed.username().is_empty()
-        && parsed.password().is_none()
-        && parsed.port().is_none()
-        && parsed.host_str().is_some_and(|host| host == "mzstatic.com" || host.ends_with(".mzstatic.com"))
+/// What an allowed image is, by its host. A cover is kept on disk; a video thumbnail is not: the
+/// Data API's Developer Policies cap what an app keeps of a video at 30 days, so it lives only in
+/// the page's memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ImageKind {
+    Cover,
+    Thumbnail,
+}
+
+// The test seam: the local test server's host counts as the kind set here.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static LOCAL_HOST_AS: std::cell::Cell<Option<ImageKind>> = const { std::cell::Cell::new(None) };
+}
+
+/// Covers come only from the iTunes CDN and thumbnails only from `i.ytimg.com`, over https on the
+/// default port, without userinfo; `None` for any other URL. The URL is read by the same parser the
+/// download uses (a hand split would let "a\\.mzstatic.com" through).
+pub(crate) fn kind_of(url: &str) -> Option<ImageKind> {
+    let parsed = reqwest::Url::parse(url).ok()?;
+    #[cfg(test)]
+    if parsed.host_str() == Some("127.0.0.1") {
+        if let Some(kind) = LOCAL_HOST_AS.get() {
+            return Some(kind);
+        }
+    }
+    if parsed.scheme() != "https" || !parsed.username().is_empty() || parsed.password().is_some() || parsed.port().is_some() {
+        return None;
+    }
+    match parsed.host_str()? {
+        "i.ytimg.com" => Some(ImageKind::Thumbnail),
+        host if host == "mzstatic.com" || host.ends_with(".mzstatic.com") => Some(ImageKind::Cover),
+        _ => None,
+    }
 }
 
 fn cache_path(dir: &Path, url: &str) -> PathBuf {
@@ -55,20 +81,24 @@ pub(crate) fn encode(bytes: &[u8]) -> String {
     format!("data:{};base64,{}", sniff_mime(bytes), base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
-/// The cover at `url` as a `data:` URL, from `dir` when it was fetched before. Only iTunes covers.
+/// The image at `url` as a `data:` URL: an iTunes cover (from `dir` when it was fetched before)
+/// or a YouTube thumbnail (always downloaded, never written to `dir`).
 pub async fn artwork_data_url(url: &str, dir: &Path) -> Result<String, ArtworkFetchError> {
-    if !allowed(url) {
+    let Some(kind) = kind_of(url) else {
         return Err(ArtworkFetchError::NotAllowed);
-    }
-    fetch_data_url(url, dir).await
+    };
+    fetch_data_url(url, dir, kind).await
 }
 
-/// The download itself, without the host check (tests point it at a local server).
-pub(crate) async fn fetch_data_url(url: &str, dir: &Path) -> Result<String, ArtworkFetchError> {
+/// The download itself, without the host check (tests point it at a local server). Only a
+/// [`ImageKind::Cover`] reads and writes the disk cache.
+pub(crate) async fn fetch_data_url(url: &str, dir: &Path, kind: ImageKind) -> Result<String, ArtworkFetchError> {
     let path = cache_path(dir, url);
-    if let Ok(bytes) = std::fs::read(&path) {
-        if !bytes.is_empty() {
-            return Ok(encode(&bytes));
+    if kind == ImageKind::Cover {
+        if let Ok(bytes) = std::fs::read(&path) {
+            if !bytes.is_empty() {
+                return Ok(encode(&bytes));
+            }
         }
     }
     let http = |e: reqwest::Error| ArtworkFetchError::Http(e.to_string());
@@ -98,7 +128,7 @@ pub(crate) async fn fetch_data_url(url: &str, dir: &Path) -> Result<String, Artw
         return Err(ArtworkFetchError::Size(0));
     }
     // The cache is an optimization: failing to write it must not lose the cover.
-    if std::fs::create_dir_all(dir).is_ok() {
+    if kind == ImageKind::Cover && std::fs::create_dir_all(dir).is_ok() {
         let _ = std::fs::write(&path, &bytes);
     }
     Ok(encode(&bytes))
