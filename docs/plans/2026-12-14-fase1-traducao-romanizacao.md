@@ -143,15 +143,21 @@
   - a tradução só começa depois de a letra aparecer, e o ASR passa na frente pela trava `Accelerator`.
 - **Troca de faixa:** a sessão de tradução e a romanização de uma faixa morrem com o epoch dela, como a sincronia (`land_sync`, `crates/linea-core/src/playback/hub.rs:351`). Um resultado atrasado nunca aparece na faixa seguinte.
 - **Preferências da romanização e da tradução: um arquivo e um dono próprios**, separados das `Settings` da janela.
-  - **Por quê:** a UI grava as `Settings` inteiras a partir de uma cópia lida uma vez na abertura. O `dock()` grava sem espalhar o resto (`src/App.svelte:153`), e o `expand()` e o `onResize` espalham a cópia velha (`App.svelte:160`, `:304`). Se as preferências morassem no `settings.json`, encolher, expandir ou redimensionar a janela depois de ligar a tradução pela bandeja ou pela CLI apagaria a escolha.
+  - **Por quê:** a UI grava as `Settings` inteiras a partir de uma cópia lida uma vez na abertura. O `dock()` grava sem espalhar o resto (`src/App.svelte:153`), e o `expand()` e o `onResize` espalham a cópia velha (`App.svelte:160`, `:242`). Se as preferências morassem no `settings.json`, encolher, expandir ou redimensionar a janela depois de ligar a tradução pela bandeja ou pela CLI apagaria a escolha.
   - **Onde:** `AuxSettings` em `src-tauri/src/aux_settings.rs`, gravado em `$LINEA_CONFIG_DIR/aux.json` com a mesma gravação atômica de `settings.rs:31`. Tem `Default` escrito à mão, porque um `#[derive(Default)]` daria `romanize: false`:
     - `romanize: bool` (padrão `true`);
     - `translate: bool` (padrão `false`, porque ligar autoriza o download de até 2,4 GB);
     - `translation_target: Option<Target>` (padrão `None`, o idioma do sistema).
-  - **Quem grava:** só o Rust, pelo comando `set_aux(context: State<AppContext>, change: AuxChange)`. Ele aplica uma mudança **parcial** (`AuxChange { romanize: Option<bool>, translate: Option<bool>, target: Option<Option<Target>> }`) sobre o arquivo atual, grava e chama `set_aux_prefs` no hub. A bandeja e a rota da CLI chamam a mesma função. A UI só lê (`get_aux`), e o `App.svelte` nunca grava as preferências.
+  - **Quem grava:** só o Rust, pela função `set_aux(context: &AppContext, change: AuxChange)`. Ela aplica uma mudança **parcial** sobre o arquivo atual, grava e entrega as preferências ao hub com `set_aux_prefs`. A bandeja, a rota da CLI e o comando Tauri chamam a mesma função. A UI só lê (`get_aux`), e o `App.svelte` nunca grava as preferências.
+    - `AuxChange { romanize: Option<bool>, translate: Option<bool>, target: Option<TargetChoice> }`, com `enum TargetChoice { System, Pt, En }` em kebab-case. Campo ausente não muda nada; `"target": "system"` volta ao idioma do sistema (`translation_target = None`). Um `Option<Option<Target>>` não serviria: o serde lê `"target": null` e o campo ausente como o mesmo `None`, e o `--target system` nunca chegaria.
+  - **Sem runtime do tokio fora do `tick`:** o `set_aux` roda em threads sem runtime. O servidor de controle é um `std::thread::spawn` com `tiny_http` (`src-tauri/src/control/server.rs:118`), e o menu da bandeja é um callback síncrono (`window.rs:34-38`). Ali um `tokio::spawn` ou `spawn_blocking` entra em pânico. Por isso:
+    - o `set_aux_prefs` só **anota** as preferências sob o lock e já limpa o que foi desligado (derrubar o receptor e pôr o campo em `None` não precisa de runtime);
+    - quem inicia trabalho (o `spawn_blocking` da romanização, o provedor da tradução) é o `tick`, que já roda dentro do runtime do Tauri a cada 250 ms (`app_state.rs:162-171`). É o mesmo caminho do `start_pending_sync`, que o `tick` já chama para a sincronia pendente (`hub.rs:189`);
+    - o custo é até um tick (250 ms) entre o clique e o início da tradução. Entrar no runtime dentro do `set_aux` (`handle().enter()`) também funcionaria, mas deixaria o hub dependente de quem o chama ter um runtime à mão; com o `tick` dono do trabalho, nenhum chamador precisa saber disso.
   - Os padrões são a decisão 7 do dono.
 - **Seams de teste** (só no build `control`; o `release-guard` de `.github/workflows/ci.yml` confere que nenhum aparece no binário de release):
   - `LINEA_TRANSLATE_FAKE=1`: o tradutor falso, que devolve `"[<destino>] <texto>"` sem baixar nada;
+  - a rota `POST /__linea_control/translate-fake` (`{ "hold": bool }`), que segura o `prepare` do tradutor falso em 50 % até ser solta, para o e2e conseguir ver o aviso de preparo;
   - a rota `POST /__linea_control/aux`, que chama o mesmo `set_aux` da bandeja.
 - **Testes:**
   - nenhum toca som nem abre janela na máquina de quem desenvolve;
@@ -185,17 +191,18 @@
    - Testes `a_late_translation_never_lands_on_the_next_track` e `romanization_follows_the_epoch` (Task 4); `a_dropped_session_leaves_the_part_for_the_next` (Task 6).
 4. **O tradutor disputa a GPU ou a CPU com o ASR**, e a 1ª correção da sincronia atrasa. Um pedaço do ASR esperando passa antes do próximo lote.
    - Teste `a_waiting_asr_chunk_goes_before_the_next_batch` (Task 2).
-   - Medida do atraso no portão (Task 1, Step 4) e de novo no e2e real (Task 8).
+   - A espera de um pedido do ASR atrás de um lote do Qwen, os dois residentes no Vulkan, é medida no portão (Task 1, Step 4).
+   - No e2e real (Task 8), `sync_is_not_delayed_by_translation` põe o Qwen e o CrispASR na mesma faixa: um fixture falado em espanhol com destino `En`, que a `route` manda ao Qwen. O fixture inglês da sincronia não serve para isso: com destino `Pt` ele vai ao Opus-MT, na CPU, e com destino `En` não há o que traduzir.
 5. **O modelo devolve um número errado de linhas, ou lixo.** O `json_schema` força N strings. Uma string vazia ou igual à original deixa a linha sem tradução. Nunca há troca de índice nem nova tentativa.
    - Testes `the_schema_asks_for_exactly_n_lines`, `an_empty_answer_leaves_the_line_untranslated` e `a_short_answer_never_shifts_lines` (Task 5).
 6. **Ligar ou desligar no meio da música.** Ligar a tradução começa já pela linha atual. Desligar para a sessão e limpa o campo na hora. Desligar a romanização limpa o campo.
-   - Testes `turning_translation_on_mid_track_starts_at_the_current_line` e `turning_it_off_clears_and_stops` (Task 4).
+   - Testes `turning_translation_on_mid_track_starts_at_the_current_line`, `turning_it_off_clears_and_stops` e `set_aux_prefs_from_a_plain_thread_never_panics` (Task 4).
 
 ---
 
 ### Task 1: Portão: runtimes, tempos e amostras da tradução
 
-O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python. O Qwen nunca rodou pelo `llama-server`, nem no Metal. O destino inglês e a disputa com o ASR também nunca foram medidos. Esta task responde a isso antes de qualquer código de produto. Se uma resposta reprovar, o plano para e os números vão ao dono.
+O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python. O Qwen nunca rodou pelo `llama-server`, nem no Metal. O destino inglês e a disputa com o ASR também nunca foram medidos. Esta task responde a isso antes de qualquer código de produto. Um critério reprovado vira trabalho para passar, pelo Step 7 (decisão 1).
 
 **Files:**
 - **Create:**
@@ -209,6 +216,7 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
     - publica os binários, as listas e os tamanhos como artefato.
 - **Modify:**
   - `Cargo.toml` (workspace): o membro `crates/linea-translate`;
+  - `crates/linea-sync/examples/transcribe.rs`: ganha `--repeat N` (Step 4). Hoje ele sobe o CrispASR, transcreve uma vez e sai (`transcribe.rs:28-40`); com `--repeat`, o servidor fica de pé e recebe N pedidos seguidos, com a latência de cada um impressa. Sem a opção, o comportamento não muda;
   - `docs/spikes/sync-gate/results/translation.md`: uma seção nova, "Runtimes e destino inglês (plano 6, Task 1)".
 
 **Interfaces:**
@@ -224,7 +232,7 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
   - Compilar o `translate_gate` nos três runners e registrar:
     - o tempo de compilação a mais (o `ci.yml` vai compilar isso a cada PR);
     - o aumento do binário;
-    - a lista de bibliotecas carregadas: só bibliotecas do sistema. No Windows, só as DLLs do Visual C++ que o CrispASR já exige (`crates/linea-sync/src/asr/system.rs:15-16`); qualquer DLL a mais reprova.
+    - a lista de bibliotecas carregadas: só bibliotecas do sistema. No Windows, só as DLLs do Visual C++ que o CrispASR já exige (`crates/linea-sync/src/asr/system.rs:10-11`); qualquer DLL a mais reprova.
   - **De onde vêm os modelos CT2 int8:** procurar conversões já publicadas de `opus-mt-tc-big-en-pt` e `opus-mt-tc-big-itc-itc` com revisão fixável. Se não houver, converter (o mesmo comando do spike) e publicar a conversão como asset de uma release do repo, com a atribuição da licença (decisão 5). Em qualquer caso, o modelo chega como um `.tar.gz` com uma pasta interna de mesmo nome (a convenção do `install_archive`, `provision.rs:283-305`).
   - Conferir o token de destino de cada modelo no vocabulário: `>>pob<<` no `en-pt` (medido); no `itc-itc`, se existe `>>pob<<` ou só `>>por<<` (a revisão do Neon diz `>>por<<`). Com `>>por<<`, o dono julga numa amostra de 16 linhas ES→PT se a saída é pt-BR ou pt-PT; se for pt-PT, o ES→PT vai ao Qwen (decisão 5).
   - Conferir a licença dos dois cards.
@@ -242,11 +250,13 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
   - pico de RSS do `llama-server`;
   - amostras de 16 linhas de cada língua para `Pt` e para `En` (destino nunca medido), gravadas só localmente para o dono julgar, como no spike.
 - [ ] **Step 4: Disputa pela GPU, sem rede.** Aqui não entra o `sync_probe`: o download do YouTube varia 2,6–3,9 s entre rodadas (`docs/heranca.md`, seção "Com o id do vídeo"), mais que o limite de 1 s, e a trava `Accelerator` só existe depois da Task 2. A medida isola o que interessa: quanto um pedido de ASR espera atrás de um lote do Qwen.
-  - Com o CrispASR e o `llama-server` residentes no Vulkan, transcrever em laço o fixture local de `scripts/fixtures/make-sync-fixture.sh` com o exemplo `transcribe` (`crates/linea-sync/examples/transcribe.rs`), 20 vezes sem tradução e 20 vezes com o `translate_gate` mandando lotes do Qwen sem parar, um de cada vez.
+  - **Áudio:** o `transcribe` lê um WAV de 16 kHz mono. Ele sai do `tests/media/fixtures/sync-fixture.m4a` (gerado por `scripts/fixtures/make-sync-fixture.sh`) pelo mesmo `ffmpeg -t 6 -ac 1 -ar 16000` do `provision-sync-runtime.sh:20`.
+  - **Residentes:** o `llama-server` sobe uma vez pelo `translate_gate`, e o CrispASR uma vez pelo `transcribe --repeat 20`, os dois no Vulkan. Assim a medida é a de pedidos a servidores de pé, como no app, e não a de 20 partidas do CrispASR.
+  - Duas séries de 20 pedidos do ASR: uma sem tradução e outra com o `translate_gate` mandando lotes do Qwen sem parar, um de cada vez.
   - Registrar a latência de cada pedido do ASR nas duas séries (mediana e pior caso) e o pico de RSS somado dos dois servidores.
   - Sem a trava, o pior caso fica perto de um lote inteiro. Com a trava (Task 2), espera-se no máximo um lote, que é o que o `batch_size` limita.
   - **Tamanhos:** o maior lote do Qwen que leva ≤ 3 s no Vulkan vira o valor da GPU, e o que leva ≤ 6 s na CPU vira o da CPU.
-  - A conferência de ponta a ponta, com a trava pronta e a sessão real, é o `sync_is_not_delayed_by_translation` da Task 8.
+  - Aqui são dois processos, e a trava `Accelerator` vale dentro de um processo só. A conferência com a trava, a sessão real e o Qwen disputando a GPU com o CrispASR dentro do app é o `sync_is_not_delayed_by_translation` da Task 8 (fixture em espanhol, destino `En`).
 - [ ] **Step 5: Metal.**
   - **No CI (`macos-15`):** o job do Step 2 prova que o Metal carrega o Qwen e traduz, e registra o pico de RSS (o runner tem GPU por Metal, como o `asr-macos` já prova).
   - **Tempos no Mac do dono, uma rodada** (decisão 9): os tempos de uma VM do GitHub não valem para um Mac de verdade, e o Metal é a única plataforma da tradução sem nenhum tempo (`translation.md`, "Achados"). Usar o binário `translate_gate` do artefato e o `llama-server` Metal, sem cargo no Mac e sem janela nem som. Medir o tempo do 1º lote e da letra inteira de KO e JA e o pico de RSS do `llama-server` com o CrispASR residente, uma vez, no horário que o dono escolher.
@@ -291,20 +301,22 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
 
 **Interfaces:**
 - **Produces:**
-  - `download::{download_verified, install_archive, install_archive_with, lock_target, READ_TIMEOUT}`: as mesmas assinaturas de hoje (`provision.rs:99`, `:270`, `:276`), agora `pub`, com `RuntimeError { Io, Download, Checksum, Archive }`.
+  - `download::{download_verified, install_archive, install_archive_with, lock_target, READ_TIMEOUT}`: as assinaturas de hoje (`provision.rs:99`, `:270`, `:276`), agora `pub`, com `RuntimeError { Io, Download, Checksum, Archive }`.
+    - **Uma mudança:** o `install_archive_with` ganha `progress: impl Fn(u8) + Send` e o repassa ao `download_verified`. Hoje ele passa `|_| {}` (`provision.rs:291`), e o `prepare` da tradução não teria como mostrar o download de um Opus-MT de ~230 MB. O `install_archive` do ASR passa `|_| {}`, como hoje.
     - O `AsrError` ganha `#[from] RuntimeError`, e as mensagens não mudam.
     - Se a Task 1 encontrar arquivos soltos na raiz, entra também `ArchiveLayout { Folder, Flat }` no `install_archive_with`.
   - `OnDemand<T, E>`: o mesmo de `on_demand.rs`, agora `pub`.
   - `backend::{Backend, choose_backend, load_or_choose}`: os mesmos de `asr/mod.rs:66-131`, com duas mudanças:
-    - `load_or_choose<E, F, Fut>` fica genérico no erro, com `E: From<std::io::Error>`. Hoje ele é preso ao `AsrError` (`asr/mod.rs:112-116`); os testes que esperam `AsrError::Start` e `WindowsRuntimeMissing` (`asr/tests.rs:110-111`) continuam no `linea-sync`, chamando-o com `AsrError`;
+    - `load_or_choose<E, F, Fut>` fica genérico no erro, com `E: From<RuntimeError>` (os erros de leitura e gravação do `backend.json` saem como `RuntimeError::Io`). O `AsrError` já ganha esse `From` acima, e o `TranslateError` o implementa (Task 5). Hoje ele é preso ao `AsrError` (`asr/mod.rs:112-116`); os testes que esperam `AsrError::Start` e `WindowsRuntimeMissing` (`asr/tests.rs:110-111`) continuam no `linea-sync`, chamando-o com `AsrError`;
     - passa a segurar `lock_target(backend.json)` do começo ao fim, porque agora o ASR e o tradutor podem decidir ao mesmo tempo na primeira partida (teste `two_first_starts_decide_once`: duas chamadas juntas rodam a sondagem uma vez só).
-  - `system::{vulkan_loader_present, check_windows_dlls(required: &[&str]) -> Result<(), Vec<String>>, missing_dlls}`: o que hoje está em `asr/system.rs`, com a lista de DLLs como parâmetro. O ASR passa a sua lista de hoje (Visual C++ e Media Foundation, `system.rs:15-16`); o `llama-server` passa a dele (Task 5), sem Media Foundation, que é coisa do CrispASR.
+  - `system::{vulkan_loader_present, check_windows_dlls(required: &[&str]) -> Result<(), Vec<String>>, missing_dlls}`: o que hoje está em `asr/system.rs`, com a lista de DLLs como parâmetro. O ASR passa a sua lista de hoje (Visual C++ e Media Foundation, `system.rs:10-11`); o `llama-server` passa a dele (Task 5), sem Media Foundation, que é coisa do CrispASR.
   - `accelerator::Accelerator`, um por processo (`Accelerator::global()`):
     - `async fn asr(&self) -> AcceleratorGuard`: espera só o lote de tradução em curso;
     - `async fn batch(&self) -> AcceleratorGuard`: espera enquanto houver guarda do ASR ativa ou pedida.
 
 - [ ] **Step 1: Testes que falham** (`linea-runtime/src/tests.rs`):
   - os testes de download e de `choose_backend`/`load_or_choose` de `asr/tests.rs`, movidos sem mudar as asserções;
+  - `install_archive_reports_progress`: um arquivo servido por um servidor local chama o `progress` até 100;
   - `a_waiting_asr_chunk_goes_before_the_next_batch`: um lote em curso; o ASR pede; um 2º lote pede depois. A ordem de entrada é lote 1, ASR, lote 2;
   - `batches_run_freely_without_asr`;
   - `the_llama_vulkan_log_chooses_vulkan`: a linha do log do `llama-server` registrada na Task 1 dá `Backend::Vulkan`, e um `llvmpipe` dá `Cpu`;
@@ -324,7 +336,8 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
 
 **Files:**
 - **Create:**
-  - `crates/linea-core/src/lang/{mod.rs,detect.rs,script.rs,romanize/mod.rs,romanize/ja.rs,romanize/zh.rs,romanize/ko.rs,tests.rs}`.
+  - `crates/linea-core/src/lang/{mod.rs,detect.rs,script.rs,romanize/mod.rs,romanize/ja.rs,romanize/zh.rs,romanize/ko.rs,tests.rs}`;
+  - `crates/linea-core/examples/romanize.rs`: lê um arquivo de linhas, decide a língua pelo `language_of` e imprime cada linha com a romanização embaixo (a amostra do Step 4).
 - **Modify:**
   - `crates/linea-core/{Cargo.toml,src/lib.rs}`: `whatlang = "0.16"`, `lindera` com o IPADIC embutido (decisão 3 do dono), `pinyin`;
   - `crates/linea-sync/src/session/lang.rs`: a regra e as funções de escrita saem; fica só um adaptador fino, `pub fn language_of(lines: &[LyricLine]) -> Option<&'static str>`, que chama `linea_core::lang::language_of` com os textos. Assim os quatro pontos que chamam a função de hoje não mudam: `session/mod.rs:222`, `session/tests.rs:587` e `:595`, `examples/sync_probe.rs:112` e `examples/lang_check.rs:36`. A regra continua com um dono só, no core;
@@ -403,17 +416,22 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
     - `fn start(&self, request: TranslationRequest) -> mpsc::Receiver<TranslationEvent>`;
     - a sessão para quando o receptor cai.
   - `PlaybackHub::with_translation(...)`, um parâmetro a mais no construtor `build`.
-  - `PlaybackHub::set_aux_prefs(&self, prefs: AuxPrefs, now_ms: u64)`: o `now_ms` decide a linha ativa de quando a tradução é ligada, como o `state(now_ms)` faz (`hub.rs:210-227`). Os testes passam o relógio sintético deles; o app passa `now_ms()`.
+  - `PlaybackHub::set_aux_prefs(&self, prefs: AuxPrefs)`: síncrona, sem runtime e sem iniciar tarefa nenhuma (Global Constraints, "Sem runtime do tokio fora do `tick`"). Ela:
+    - guarda `prefs` sob o lock, com uma marca de "aplicar no próximo tick";
+    - o que foi desligado sai na hora: derruba o receptor da tradução (o `Drop` só aborta a tarefa, o que não exige runtime) e põe `translation = None` ou `romanization = None`;
+    - mudar o destino derruba a sessão em curso na hora, e o tick inicia a nova.
+  - `PlaybackHub::tick(now_ms)` aplica as preferências pendentes, já dentro do runtime, logo depois do `start_pending_sync` (`hub.rs:189`): inicia a romanização (`spawn_blocking`) e o provedor da tradução que faltam. O `now_ms` do tick decide a linha ativa de quando a tradução é ligada, como o `state(now_ms)` faz (`hub.rs:210-227`); os testes passam o relógio sintético deles ao `tick`.
   - **Regras do hub:**
-    - **Letra encontrada:** com `romanize`, o `resolve_with_retry` (`hub.rs:235`) calcula `romanize_lines` num `spawn_blocking` **antes** de pegar o lock. A romanização entra no mesmo `LyricsState` que o documento `found`, nunca depois. Com `translate`, o hub inicia o provedor com a linha atual de agora.
-    - **Romanização ligada depois:** com a letra já na tela, um `spawn_blocking` calcula e grava pelo epoch.
-    - **Preferências mudam:** ligar a tradução inicia a sessão já; desligar derruba o receptor e põe `translation = None` na hora; o mesmo vale para a romanização. Mudar o destino reinicia a sessão.
+    - **Letra encontrada:** com `romanize`, o `resolve_with_retry` (`hub.rs:235`) calcula `romanize_lines` num `spawn_blocking` **antes** de pegar o lock. A romanização entra no mesmo `LyricsState` que o documento `found`, nunca depois. Com `translate`, o hub inicia o provedor com a linha atual de agora (o `resolve_with_retry` já roda numa tarefa do runtime).
+    - **Romanização ligada depois:** com a letra já na tela, o tick seguinte inicia um `spawn_blocking` que calcula e grava pelo epoch.
+    - **Preferências mudam:** desligar limpa na hora, no próprio `set_aux_prefs`. Ligar a tradução, ligar a romanização ou trocar o destino começam no tick seguinte (até 250 ms).
     - **Troca de faixa:** a romanização e a tradução da faixa anterior caem junto com o `epoch`.
 - **Preferências (`src-tauri/src/aux_settings.rs`):**
   - `AuxSettings { romanize: bool, translate: bool, translation_target: Option<Target> }`, com `impl Default` escrito à mão (`romanize: true`, `translate: false`, `translation_target: None`) e `#[serde(default)]` no struct;
   - `aux_settings_path()`: `$LINEA_CONFIG_DIR/aux.json`, pela mesma regra de pasta de `settings_path()` (`settings.rs:16-23`);
-  - `AuxChange { romanize: Option<bool>, translate: Option<bool>, target: Option<Option<Target>> }` e `fn apply(settings: &AuxSettings, change: &AuxChange) -> AuxSettings`, pura;
-  - `fn set_aux(context: &AppContext, change: AuxChange) -> AuxSettings`: lê o arquivo, aplica, grava atomicamente e chama `set_aux_prefs(prefs, now_ms())`. É a única função que grava; o comando Tauri `set_aux(context: tauri::State<'_, AppContext>, change: AuxChange)`, a bandeja e a rota da CLI a chamam;
+  - `enum TargetChoice { System, Pt, En }` (kebab-case) e `AuxChange { romanize: Option<bool>, translate: Option<bool>, target: Option<TargetChoice> }`, com `#[serde(default)]`;
+  - `fn apply(settings: &AuxSettings, change: &AuxChange) -> AuxSettings`, pura: `target` ausente mantém o destino, `System` grava `translation_target = None`, `Pt` e `En` gravam `Some(...)`;
+  - `fn set_aux(context: &AppContext, change: AuxChange) -> AuxSettings`: lê o arquivo, aplica, grava atomicamente e chama `set_aux_prefs(prefs)`. É a única função que grava, e pode ser chamada de qualquer thread, com ou sem runtime. O comando Tauri `set_aux(context: tauri::State<'_, AppContext>, change: AuxChange)`, a bandeja e a rota da CLI a chamam;
   - comando `get_aux() -> AuxSettings`, só leitura;
   - `fn prefs_of(settings: &AuxSettings, locale: Option<&str>) -> AuxPrefs`: o `translation_target`, ou `target_language(locale)` quando ele é `None`;
   - na partida, o `AppContext::new` lê o `aux.json` e aplica no hub.
@@ -425,7 +443,10 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
     - `netease_translation_never_reaches_the_lines`: uma resposta do NetEase com `tlyric` (hoje desserializado e não usado, `crates/linea-core/src/lyrics/netease.rs:142`) dá linhas só com o `lrc`, e nada do `tlyric` entra na `translation` (spec 8, item 17);
     - `a_late_translation_never_lands_on_the_next_track`, com um `TranslationProvider` falso controlado pelo teste;
     - `translation_ids_survive_sync_times`: um `Times` da sincronia mantém o `translation.lines` e a `romanization` (mesmos ids);
-    - `turning_translation_on_mid_track_starts_at_the_current_line`: com o relógio sintético dos testes (`now_ms` passado ao `set_aux_prefs`), o pedido leva `playhead_line` igual à linha ativa;
+    - `turning_translation_on_mid_track_starts_at_the_current_line`: `set_aux_prefs` e depois `tick` com o relógio sintético dos testes; o pedido leva `playhead_line` igual à linha ativa daquele `now_ms`;
+    - `set_aux_prefs_from_a_plain_thread_never_panics`: com a letra na tela, um `std::thread::spawn` sem runtime liga a romanização e a tradução pelo `set_aux_prefs`; nada entra em pânico e nada começa ainda;
+    - `prefs_apply_on_the_next_tick`: depois daquele `set_aux_prefs`, o `tick` seguinte inicia o provedor uma vez e a romanização aparece; um segundo `tick` não inicia de novo;
+    - `turning_it_off_needs_no_tick`: desligar a tradução por um `std::thread` sem runtime põe `translation = None` no `state()` seguinte, sem tick no meio;
     - `the_playhead_skips_filtered_lines`: com uma linha instrumental e uma vazia antes da linha ativa (documento 0–7, ativa 5, guardadas 0, 1, 2, 5, 6, 7), o `playhead_line` é 3 (a posição da linha 5 em `lines`); com a ativa depois da última guardada (documento 0–5, guardadas 0–3, ativa 4, uma instrumental), é `None`;
     - `a_lines_event_without_status_is_ignored`;
     - `turning_it_off_clears_and_stops`: o receptor cai e `translation` é `None` no mesmo `state()`;
@@ -434,10 +455,11 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
   - `aux_settings.rs`:
     - `a_missing_file_gives_romanization_on`: sem arquivo, e com `{}`, dá `romanize: true`, `translate: false`;
     - `a_partial_change_keeps_the_rest`: `AuxChange { translate: Some(true), .. }` mantém `romanize` e o destino;
+    - `aux_change_reads_its_json`: `{}` não muda nada; `{"target":"system"}` volta `translation_target` a `None` a partir de `Some(Pt)`; `{"target":"pt"}` dá `Some(Pt)`; `{"target":"en"}` dá `Some(En)`; `{"target":null}` não muda nada, como o campo ausente;
     - `window_settings_never_touch_aux`: gravar as `Settings` da janela (o que o `App.svelte` faz ao encolher, expandir e redimensionar) não muda o `aux.json`.
   - `window.rs`: `target_follows_the_tray_rule` (`pt`, `pt-PT`, `pt_BR` dão `Pt`; `en-US`, `ja` e `None` dão `En`).
 - [ ] **Step 2:** falham.
-- [ ] **Step 3: Implementar.** O `Current` do hub ganha `translation: TrackTranslation`, com `None`, `Running` e o mesmo `Drop` que aborta a tarefa (`hub.rs:115`). O `land_translation` cria o `TranslationState` no primeiro `Status` e só atualiza as `lines` depois dele. Até a Task 6, o `AppContext` passa `None` como provedor.
+- [ ] **Step 3: Implementar.** O `Current` do hub ganha `translation: TrackTranslation`, com `None`, `Running` e o mesmo `Drop` que aborta a tarefa (`hub.rs:115`), e `aux_pending: bool`, que o `set_aux_prefs` liga e o `tick` desliga ao aplicar. O `land_translation` cria o `TranslationState` no primeiro `Status` e só atualiza as `lines` depois dele. Até a Task 6, o `AppContext` passa `None` como provedor.
 - [ ] **Step 4:** `cargo test -p linea-core` e `cargo test -p linea --features control` passam, com o clippy.
 - [ ] **Step 5:** commit `feat(playback): romanização e tradução no estado, com preferências e epoch`.
 
@@ -460,10 +482,13 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
   - `trait Translator: Send + Sync`:
     - `async fn prepare(&self, engine: Engine, progress: Progress) -> Result<usize, TranslateError>`: garante o modelo (e, no Qwen, o `llama-server` de pé, com o backend resolvido), chamando `progress(0..=100)` durante o download, e devolve o `batch_size(engine, backend)` desta máquina. No Opus-MT o backend é sempre a CPU. É o espelho do `prepare` da sessão de sincronia (`crates/linea-sync/src/session/mod.rs:102-136`);
     - `async fn translate(&self, engine: Engine, source: &str, target: Target, lines: Vec<String>) -> Result<Vec<Option<String>>, TranslateError>`: sempre devolve um item por linha pedida.
-  - `enum TranslateError { Runtime(RuntimeError), Start(String), Unsupported(String), WindowsRuntimeMissing(Vec<String>), Batch(String) }`.
-  - `provision::{ensure_model(cache, engine, progress) -> Result<PathBuf, _>, ensure_llama(cache, backend) -> Result<PathBuf, _>}`: URLs, revisões e sha256 da Task 1.
-    - O Qwen é um arquivo só, pelo `download_verified`.
-    - Cada modelo Opus-MT é um `.tar.gz` com a pasta do modelo, pelo `install_archive`, em `$LINEA_CACHE_DIR/models/<nome do asset>/`.
+  - `enum TranslateError { Model(RuntimeError), Runtime(RuntimeError), Start(String), Unsupported(String), WindowsRuntimeMissing(Vec<String>), Batch(String) }`:
+    - `Model`: o download ou a verificação de um modelo (Qwen ou Opus-MT) falhou;
+    - `Runtime`: o download do `llama-server`, ou o `backend.json`, falhou. É o que o `impl From<RuntimeError> for TranslateError` devolve, e é por ele que o `load_or_choose` (`E: From<RuntimeError>`, Task 2) compila com o `TranslateError`;
+    - `TranslateError::reason(&self) -> &'static str` dá o motivo do `Unavailable`: `Model` → `model`; `Runtime` e `Start` → `runtime`; `WindowsRuntimeMissing` → `windows-runtime`; `Unsupported` → `unsupported`. `Batch` só nasce no `translate` e nunca vira `Unavailable`: o lote fica sem tradução.
+  - `provision::{ensure_model(cache, engine, progress) -> Result<PathBuf, TranslateError>, ensure_llama(cache, backend) -> Result<PathBuf, TranslateError>}`: URLs, revisões e sha256 da Task 1. O `ensure_model` embrulha os erros em `Model` (`.map_err(TranslateError::Model)`), e o `ensure_llama` em `Runtime`, para a sessão saber qual dos dois faltou.
+    - O Qwen é um arquivo só, pelo `download_verified`, com o `progress`.
+    - Cada modelo Opus-MT é um `.tar.gz` com a pasta do modelo, pelo `install_archive_with` com o `progress` (Task 2), em `$LINEA_CACHE_DIR/models/<nome do asset>/`.
     - O `llama-server` vai pelo `install_archive` (ou pelo `Flat`, se a Task 1 pedir).
     - O Mac segue o que a Task 1 decidiu (build oficial ou `LINEA_LLAMA_BIN`).
   - `LlamaServer`:
@@ -484,7 +509,8 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
   - `a_short_answer_never_shifts_lines`: 3 strings para 4 linhas dão a 4ª `None`, e as 3 primeiras no lugar;
   - `each_opus_engine_gets_its_own_token`: o texto enviado pelo `OpusEnPt` começa com `>>pob<<`, e o do `OpusItcPt` com o token que a Task 1 registrou;
   - `batch_size_follows_engine_and_backend`: a tabela da Task 1, incluindo o Opus-MT igual em todo backend;
-  - `prepare_reports_the_download_and_the_batch`: com um modelo servido por um servidor local, `prepare` chama o `progress` até 100 e devolve o `batch_size` do backend do `backend.json` de teste;
+  - `prepare_reports_the_download_and_the_batch`: com um modelo servido por um servidor local, `prepare` chama o `progress` até 100 e devolve o `batch_size` do backend do `backend.json` de teste; vale para o GGUF do Qwen e para o `.tar.gz` de um Opus-MT;
+  - `prepare_errors_carry_their_reason`: um modelo com sha256 errado dá `Model` e o motivo `model`; um `llama-server` com sha256 errado (modelo certo) dá `Runtime` e o motivo `runtime`;
   - `an_opus_model_unpacks_into_its_folder`: o `.tar.gz` de teste vira `models/<asset>/model.bin` e os `.spm`;
   - `every_pinned_asset_has_a_sha256`, `llama_asset_by_platform`: o espelho do `crispasr_asset` (`provision.rs:63`), com `None` fora das plataformas;
   - `a_batch_waits_for_the_asr`: um lote do `LlamaServer` falso só sai depois de soltar uma guarda `asr()` em curso.
@@ -501,9 +527,9 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
 - **Create:** `crates/linea-translate/src/{session.rs,cache.rs}`.
 - **Modify:**
   - `crates/linea-translate/src/{lib.rs,tests.rs}`;
-  - `src-tauri/src/{app_state.rs,Cargo.toml}`;
-  - `src-tauri/src/control/{mod.rs,server.rs}`: a rota `aux` e o tradutor falso;
-  - `.github/workflows/ci.yml`: o `release-guard` ganha `LINEA_TRANSLATE_FAKE` (a rota `__linea_control/aux` já é coberta pelo `grep` do prefixo).
+  - `src-tauri/Cargo.toml` e `src-tauri/src/app_state.rs`;
+  - `src-tauri/src/control/{mod.rs,server.rs}`: as rotas `aux` e `translate-fake` e o tradutor falso;
+  - `.github/workflows/ci.yml`: o `release-guard` ganha `LINEA_TRANSLATE_FAKE` (as rotas `__linea_control/aux` e `__linea_control/translate-fake` já são cobertas pelo `grep` do prefixo, `ci.yml:46`).
 
 **Interfaces:**
 - **Consumes:**
@@ -516,11 +542,14 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
     - cache cheio: `Status(Done)` e depois `Lines` com tudo, sem chamar `prepare` nem tocar no modelo;
     - senão: `Status(Preparing { percent: 0 })`, o `prepare` (com um `Preparing` a cada mudança de porcentagem), depois `Status(Translating { done: 0, total })` e, a cada lote, `Lines` e `Status(Translating { done, total })`, na ordem das Global Constraints;
     - no fim, `Status(Done)`, com o cache gravado;
-    - um erro do `prepare` dá `Status(Unavailable(...))` com o motivo do `TranslateError` (`model`, `runtime`, `windows-runtime`, `unsupported`), e fim.
+    - um erro do `prepare` dá `Status(Unavailable(...))` com o `TranslateError::reason` (`model`, `runtime`, `windows-runtime`, `unsupported`; Task 5), e fim.
   - `TranslationCache::{open(dir), key(engine, source, target, lines) -> String, get(&key) -> Option<Vec<Option<String>>>, put(&key, &[Option<String>])}`: teto de 2000 arquivos e gravação atômica.
   - `AudioSync` ganha um irmão, `AuxTranslation`, que implementa `TranslationProvider` sobre a `session` com um tradutor por processo.
-  - `LINEA_TRANSLATE_FAKE=1` (só no build `control`): o `FakeTranslator`, cujo `prepare` chama `progress` com 0, 50 e 100 e devolve lote 4, e cujo `translate` devolve `"[pt] <linha>"` ou `"[en] <linha>"`. Ele passa pela mesma `session`, então a ordem dos eventos é a de produção.
-  - A rota `POST aux`, com corpo `{ "romanize"?: bool, "translate"?: bool, "target"?: "pt" | "en" | null }`, vira um `AuxChange` e chama o mesmo `set_aux` da Task 4 (grava o `aux.json` e aplica no hub).
+  - `LINEA_TRANSLATE_FAKE=1` (só no build `control`): o `FakeTranslator`. Ele passa pela mesma `session`, então a ordem dos eventos é a de produção.
+    - O `prepare` chama `progress(0)` e `progress(50)`, espera enquanto a trava de teste estiver presa, e então chama `progress(100)` e devolve lote 4. Sem a trava, os três saem em microssegundos, antes de o ticker de 250 ms (`app_state.rs:23`) publicar o `Preparing`, e o aviso nunca chegaria à tela.
+    - A trava é um `tokio::sync::watch<bool>` do próprio `FakeTranslator`, solta por padrão, presa e solta pela rota `POST translate-fake` com `{ "hold": bool }`. Existe só no build `control`, como o resto do tradutor falso.
+    - O `translate` devolve `"[pt] <linha>"` ou `"[en] <linha>"`.
+  - A rota `POST aux`, com corpo `{ "romanize"?: bool, "translate"?: bool, "target"?: "system" | "pt" | "en" }`, vira um `AuxChange` e chama o mesmo `set_aux` da Task 4 (grava o `aux.json` e anota no hub, que aplica no tick seguinte). A rota roda na thread do servidor de controle, sem runtime do tokio, e é para isso que o `set_aux_prefs` não inicia tarefa nenhuma.
 
 - [ ] **Step 1: Testes que falham:**
   - `session`:
@@ -534,7 +563,9 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
     - `a_dropped_session_leaves_the_part_for_the_next`: derrubar o receptor no meio do `Preparing` e abrir outra sessão continua do `.part`, e o download termina uma vez só;
     - `same_language_is_unavailable_without_download`.
   - `cache`: `the_cache_keeps_at_most_2000_files`.
-  - `control`: `aux_route_sets_the_prefs`.
+  - `control`:
+    - `aux_route_sets_the_prefs`: `{"translate":true,"target":"system"}` vira `AuxChange { translate: Some(true), target: Some(TargetChoice::System), .. }`;
+    - `translate_fake_route_holds_prepare`: com `{"hold":true}`, o `prepare` do `FakeTranslator` para depois do 50 e só chega a 100 depois de `{"hold":false}`.
 - [ ] **Step 2:** falham.
 - [ ] **Step 3: Implementar.** O `AppContext::new` passa o `AuxTranslation` ao hub (o real, ou o `FakeTranslator` com `LINEA_TRANSLATE_FAKE=1` no build `control`) e aplica o `aux.json` na partida. O tamanho do lote nunca é decidido aqui: vem do `prepare`, depois de o backend estar resolvido.
 - [ ] **Step 4:** `cargo test -p linea-translate` e `cargo test -p linea --features control` passam. O clippy passa com e sem `control`.
@@ -545,8 +576,10 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
 **Files:**
 - **Create:** `src/lib/aux.ts`, `src/lib/aux.test.ts`.
 - **Modify:**
-  - `src/lib/{state.ts,state.test.ts,i18n.ts,i18n.test.ts,PlayingTwoCol.svelte,fixtures.ts}`;
-  - `src/App.svelte`: é ele que tem o `view` e monta o `<PlayingTwoCol>` (`App.svelte:290-308`). Passa as props novas `aux` e `notice`. Não ganha nenhuma gravação: as preferências não passam pela UI (Global Constraints), e o `saveSettings` de hoje continua só com `dockLocked` e `lastTallSize`;
+  - `src/lib/{state.ts,state.test.ts,i18n.ts,i18n.test.ts,PlayingTwoCol.svelte}`;
+  - `src/lib/fixtures.ts`: o `PfbFixture` ganha `approximateTiming?`, `aux?` e `notice?`, e entra a fixture `playing2col-notice-approx`, com o selo de tempo aproximado e o aviso de preparo ao mesmo tempo, e romanização e tradução em duas linhas;
+  - `scripts/snapshots.ts`: a fixture nova entra na lista e ganha uma conferência de geometria pelo CDP (`Runtime.evaluate`), que falha o script: o `.ptc__notice` começa abaixo do fim do `.ptc__approx`, os dois não se cruzam, e cada `.ptc__aux` fica abaixo do texto da linha dona;
+  - `src/App.svelte`: é ele que tem o `view` e monta o `<PlayingTwoCol>` (`App.svelte:290-308`). Passa as props novas `aux` e `notice`, e, só sob `?fixture=`, o `approximateTiming` da fixture (no app ao vivo continua `false`, como em `App.svelte:75`; este plano não liga o selo). Não ganha nenhuma gravação: as preferências não passam pela UI (Global Constraints), e o `saveSettings` de hoje continua só com `dockLocked` e `lastTallSize`;
   - `src-tauri/src/window.rs`: os dois itens com marca e o submenu "Traduzir para" na bandeja (decisão 8). Cada clique chama o `set_aux` da Task 4, e a marca segue o `aux.json`.
 
 **Interfaces:**
@@ -561,7 +594,7 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
     - `same-language`, `language`, `done` e `translating` → `null`.
 - **Onde o aviso aparece:** hoje não existe faixa de status. A única pílula sobreposta é o selo `.ptc__approx` (`PlayingTwoCol.svelte:781-785`, CSS em `:972-985`: `top: 10px`, centrada, `pointer-events: none`), e os controles da janela ficam em `top: 10px; right: 10px` (`WindowControls.svelte:25-29`). O aviso é um `<span class="ptc__notice" aria-live="polite">` com o mesmo estilo do selo:
   - sozinho, no lugar do selo (`top: 10px`, centrado);
-  - com o selo visível, logo abaixo dele (`top: 38px`), para nunca cobrir os controles da direita;
+  - com o selo visível, logo abaixo dele (`top: 38px`), para nunca cobrir os controles da direita. Hoje o selo nunca aparece no app ao vivo (`App.svelte` não passa `approximateTiming`, e o padrão do `PlayingTwoCol.svelte:105` é `false`), então esse caso é conferido no rig (`playing2col-notice-approx`), e o app ao vivo confere o aviso sozinho;
   - fora do fluxo de altura, como o selo (não reflui a letra);
   - na Barra não aparece.
 - **Na tela** (decisão 8 do dono):
@@ -583,12 +616,15 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
     - `an_instrumental_line_gets_nothing`;
     - `notices_follow_the_status`: `preparing` 40 dá "Baixando o tradutor… 40%" em pt-BR.
   - `i18n.test.ts`: as chaves novas existem nos dois idiomas.
-  - A posição real na tela (o `.ptc__aux` embaixo da linha e o aviso longe dos controles) é testada no app, pelo `eval` da CLI, em `aux.e2e.test.ts` (Task 8).
+  - A posição real na tela é testada em dois lugares:
+    - no app, pelo `eval` da CLI, em `aux.e2e.test.ts` (Task 8): o `.ptc__aux` embaixo da linha e o aviso sozinho longe dos controles da janela;
+    - no rig, pelo `scripts/snapshots.ts`: o aviso empilhado sob o selo, o único caso que o app ao vivo não alcança. O aviso é a mesma pílula centrada nos dois casos, então a folga horizontal até os controles, provada no app, vale também com o selo; o rig prova a vertical.
   - `window.rs`: `tray_aux_labels_speak_the_system_language`.
 - [ ] **Step 2:** `bun test` falha.
 - [ ] **Step 3: Implementar.**
 - [ ] **Step 4: Verificar.**
   - `bun test` e `cargo test -p linea --features control` passam.
+  - `bun run build && bun scripts/snapshots.ts <pasta>` na máquina Linux de testes (Chrome headless, sem janela) passa a conferência de geometria da fixture `playing2col-notice-approx`, e eu leio o PNG dela.
   - **Capturas sob Xvfb** (`LINEA_SHOT`, com a fonte falsa e o tradutor falso), nos modos Coluna, Wide e Barra, com uma letra `ko` e uma `ja`. Eu as leio e meço antes de mandar: linha auxiliar sob a dona, sem sobrepor a próxima, e nenhuma na Barra.
 - [ ] **Step 5:** commit `feat(ui): romanização e tradução sob a linha, fora da Barra`.
 
@@ -598,14 +634,17 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
 - **Create:**
   - `tests/e2e/aux.e2e.test.ts`: tradutor falso, romanização real. Só roda com `LINEA_TRANSLATE_FAKE=1`; sem a variável, pula. Roda numa instância própria do app, como o `sync.e2e` (`tests/e2e/sync.e2e.test.ts:5-10`), porque precisa do LRCLIB falso, que o app lê uma vez na partida (`app_state.rs:41-49`); a instância do job `app-linux` usa os provedores reais e nunca liga o tradutor falso;
   - `tests/e2e/translate.e2e.test.ts`: modelo real, só com `LINEA_E2E_TRANSLATE=1`; sem a variável, pula; com ela, falta de modelo ou de runtime reprova;
+  - `tests/media/fixtures/sync-fixture-es.{m4a,lrc}`: o fixture da sincronia falado em espanhol, gerado pelo `make-sync-fixture.sh es` e versionado como o inglês. Com destino `En`, a `route` manda o `es` ao Qwen, e é o único jeito de pôr o Qwen e o CrispASR na mesma faixa (Review Focus 4);
   - `scripts/headless/provision-translate-runtime.sh`: o espelho do `provision-sync-runtime.sh`. Baixa o Qwen, os dois Opus-MT e o `llama-server` para `LINEA_E2E_RUNTIME_DIR` com o exemplo `translate` da Task 5, antes de o app subir e cronometrado à parte, para o download não entrar no prazo do teste.
 - **Modify:**
-  - `tools/{linea-ctl.ts,linea-ctl.test.ts}`: o subcomando `aux --romanize on|off --translate on|off --target pt|en|system`;
+  - `tools/{linea-ctl.ts,linea-ctl.test.ts}`: os subcomandos `aux --romanize on|off --translate on|off --target pt|en|system` (o `system` vai como `"target":"system"`) e `translate-fake --hold on|off`;
+  - `scripts/fixtures/make-sync-fixture.sh`: ganha um argumento de língua, `en` (padrão, o de hoje, sem mudar os arquivos) ou `es`. O `es` usa `espeak-ng -v es` e 8 frases inventadas em espanhol, com os mesmos tempos e o mesmo limite de 3,5 s por frase (`MAX_CLIP_MS`), e grava `sync-fixture-es.{m4a,lrc}`;
   - `scripts/headless/run-linux.sh`:
     - cria um `LINEA_CONFIG_DIR` novo (`mktemp -d`) e o apaga no `on_exit`, como já faz com o `LINEA_CACHE_DIR` (`run-linux.sh:27-41`). Hoje ele não isola a configuração, e a rota `aux` gravaria o `aux.json` de verdade da máquina;
     - repassa `LINEA_TRANSLATE_FAKE` e `LINEA_E2E_TRANSLATE`;
     - hoje o `LINEA_E2E_RUNTIME_DIR` sempre dispara o `provision-sync-runtime.sh` (`run-linux.sh:42-47`). Passa a dispará-lo só com `LINEA_E2E_SYNC=1`, e o `provision-translate-runtime.sh` só com `LINEA_E2E_TRANSLATE=1`; os links de `models/` e `bin/` continuam para os dois;
   - `tests/media/lrclib-fake.ts`: passa a aceitar uma lista de faixas (`startLrclibFake(port, tracks: FakeLyrics[])`), porque hoje conhece uma só (`lrclib-fake.ts:14-44`). O `sync.e2e` passa a lista de uma faixa;
+  - `tests/e2e/sync.e2e.test.ts`: lê `LINEA_SYNC_FIXTURE` (`en`, o padrão, ou `es`) para escolher o par `sync-fixture[-es].{m4a,lrc}` (hoje fixo em `sync.e2e.test.ts:27-28`); os tempos e as asserções não mudam, porque o fixture espanhol tem os mesmos tempos. O `run-linux.sh` repassa a variável;
   - `.github/workflows/ci.yml`: no job `app-linux`, um passo a mais depois do e2e de hoje, com o LRCLIB falso na porta 47910: `LINEA_E2E=1 LINEA_TRANSLATE_FAKE=1 LINEA_LRCLIB_URL=http://127.0.0.1:47910 LINEA_NETEASE_URL=http://127.0.0.1:47910 sh scripts/headless/run-linux.sh "bun test tests/e2e/aux.e2e.test.ts"`;
   - `AGENTS.md`: uma seção "Translation runtime", no espelho de "Speech runtime" (modelos, revisões, runtime por plataforma, regra de rota, como rodar cada e2e);
   - `docs/heranca.md`: os módulos novos e os números;
@@ -613,17 +652,17 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
   - `docs/spikes/sync-gate/results/translation.md`: os números do e2e real.
 
 - [ ] **Step 1: Testes que falham:**
-  - `aux.e2e.test.ts`, com a fonte falsa, `LINEA_TRANSLATE_FAKE=1` e duas faixas do LRCLIB falso (uma `ko` e uma `ja`, com frases inventadas):
+  - `aux.e2e.test.ts`, com a fonte falsa, `LINEA_TRANSLATE_FAKE=1` e três faixas do LRCLIB falso (uma `ko`, uma `ja` e uma `zh`, com frases inventadas). Todo teste que liga a tradução passa `--target` explícito, para o resultado não depender do idioma da máquina:
     - `romanization_appears_with_the_lyrics`: `state` traz `romanization` no mesmo `wait` da letra `found`;
     - `translation_arrives_from_the_current_line`: `fake` na posição da linha 6; o primeiro `Lines` contém a linha 6;
     - `turning_translation_off_clears_it`;
     - `the_dom_shows_aux_under_the_line_and_none_in_the_bar`: pelo `eval`, o `getBoundingClientRect` de cada `.ptc__aux` fica abaixo do texto da linha dona; na Barra não há `.ptc__aux`;
-    - `the_notice_never_covers_the_window_controls`: durante o `preparing` do tradutor falso, o retângulo do `.ptc__notice` não cruza o dos controles da janela, com e sem o selo de tempo aproximado;
+    - `the_notice_never_covers_the_window_controls`: usa só a faixa `zh`, que nenhum outro teste traduz. Os testes dividem uma instância e um `LINEA_CACHE_DIR`, e um par (letra, destino) já traduzido responde do cache com `Status(Done)` sem chamar o `prepare`, então a trava nunca seria alcançada. `translate-fake --hold on`, depois `aux --translate on --target pt`; o `wait` espera `preparing` 50 no `state`, e pelo `eval` o `.ptc__notice` existe e o retângulo dele não cruza o dos controles da janela (`.wc`, que existe no DOM mesmo invisível). Depois `translate-fake --hold off`, e o aviso some quando o status passa a `translating`. A trava é solta também num `finally`, para uma falha não deixar os testes seguintes presos em `preparing`. O caso com o selo de tempo aproximado fica no rig (Task 7), porque o app ao vivo nunca mostra o selo;
     - `the_aux_prefs_live_in_the_test_config_dir`: depois do `aux`, o `aux.json` existe no `LINEA_CONFIG_DIR` do teste;
     - `the_next_track_never_shows_the_previous_translation`: troca da faixa `ko` para a `ja`.
-  - `translate.e2e.test.ts`, na máquina Linux de testes, com `LINEA_E2E_RUNTIME_DIR` e o LRCLIB falso com três faixas (uma `es`, uma `ko` e a do fixture da sincronia), numa instância própria, como o `sync.e2e`:
-    - `real_translation_reaches_done`: uma letra `es` e uma `ko` chegam a `done`, com o tempo do 1º `Lines` impresso;
-    - `sync_is_not_delayed_by_translation`: com `LINEA_E2E_SYNC=1` também, o `corrected` chega dentro dos 60 s do `sync.e2e` com a tradução ligada.
+  - `translate.e2e.test.ts`, na máquina Linux de testes, com `LINEA_E2E_RUNTIME_DIR` e o LRCLIB falso com três faixas (a do fixture inglês da sincronia, a do fixture espanhol e uma `ko` inventada), numa instância própria, como o `sync.e2e`. Cada teste passa `--target` explícito:
+    - `real_translation_reaches_done`: com `aux --translate on --target pt`, as três letras chegam a `done`, com o tempo do 1º `Lines` impresso. Cobre os três motores: `en` no `OpusEnPt`, `es` no `OpusItcPt` (ou no Qwen, se a Task 1 tiver mandado o ES→PT para lá, decisão 5) e `ko` no Qwen;
+    - `sync_is_not_delayed_by_translation`: com `LINEA_E2E_SYNC=1` também, `aux --translate on --target en` e a faixa espanhola com `fake --audio sync-fixture-es.m4a`. O `es` com destino `En` vai ao Qwen, então o `llama-server` e o CrispASR disputam a GPU na mesma faixa. O teste confere que o status da tradução passou por `translating` antes do `corrected` (a disputa aconteceu) e que o `corrected` chega dentro dos 60 s do `sync.e2e`. O tempo de `found` a `corrected` vai para o `translation.md`, ao lado do da mesma faixa sem tradução (Step 4).
   - `linea-ctl.test.ts`: o pedido do `aux`.
 - [ ] **Step 2:** falham.
 - [ ] **Step 3: Implementar.**
@@ -631,6 +670,7 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
   - Na máquina Linux de testes, com o `run-linux.sh`:
     - os e2e de hoje continuam verdes, o `sync.e2e` incluído (com a lista de uma faixa);
     - `aux.e2e.test.ts` passa 7/7;
+    - antes do `translate.e2e`, a faixa espanhola sozinha, sem tradução, chega a `corrected` dentro dos 60 s (o `sync.e2e` com `LINEA_SYNC_FIXTURE=es`, uma variável só de teste que troca o par de arquivos), e o tempo é registrado;
     - `translate.e2e.test.ts` passa 2/2.
   - No CI: o `app-linux` (com o passo novo) e o `release-guard` verdes.
 - [ ] **Step 5: Mandar ao dono:**
@@ -691,6 +731,7 @@ Todas decididas pelo dono em 2026-12-14. Duas situações voltam a ele, com os n
   - a estrutura interna dos arquivos da release;
   - o formato do log Vulkan e da linha de "pronto" do `llama-server`, e as DLLs do build Windows;
   - o `response_format` com `json_schema` em `/v1/chat/completions`.
+- **Fixture espanhol:** se a voz `es` do `espeak-ng` é transcrita bem o bastante para a sincronia chegar a `corrected` (o fixture inglês chega; o espanhol nunca rodou). A Task 8, Step 4, confere antes do `translate.e2e`. Se não chegar, a medida escolhe uma vez outra voz não inglesa do `espeak-ng` que também vá ao Qwen com destino `En` (francês ou alemão), e a escolha fica registrada no `translation.md`. É uma escolha de fixture, não uma cadeia de tentativa no app.
 - **Opus-MT:**
   - a licença (CC-BY-4.0, de memória e pela revisão do Neon);
   - o token de destino do `itc-itc` (`>>por<<`, pela revisão do Neon);
