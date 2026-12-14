@@ -1,0 +1,264 @@
+// The fake `YT.Player` of the control build's tests (plan 5, Task 7). Only a control build started with
+// LINEA_YT_FAKE=1 serves it (as /yt-fake.js), in place of YouTube's `iframe_api`. It runs inside the
+// real frame (player::frame, from http://localhost), after /yt-frame.js, so the e2e goes through the
+// production messages, origins and CSP. The server puts the catalog in front of it
+// (`window.lineaFakeCatalog`, from tests/media/fixtures/youtube-catalog.json): the fake page has no
+// `connect-src`.
+//
+// As the IFrame Player API does:
+// - `new YT.Player(id, options)` puts an empty element of the same size where YouTube's iframe would
+//   go, and calls `onReady` 300 ms later (late on purpose: the e2e's race of the first play);
+// - the clock is the wall clock, and runs only while playing; `getCurrentTime()` reads 0 while
+//   unstarted, cued, and buffering before the first play of a load (the real API does);
+// - `loadVideoById`: unstarted (-1), buffering (3), then playing (1) from `startSeconds`;
+//   `cueVideoById`: unstarted, then cued (5); `playVideo` from cued buffers, then plays from where it
+//   was cued; `seekTo` keeps a pause paused and plays from any other state; at the duration, ended (0);
+// - a catalog `error` fires `onError` with that code after the load; an id not in the catalog, 100;
+// - `onReady`, `onStateChange` and `onError` get `{ target, data }`.
+// A catalog `adS` plays an ad first, for that many seconds of play. Task 1 never saw an ad
+// (docs/spikes/sync-gate/results/embed.md, "Anúncio"): what it measured is that no video changed id
+// or duration and none had its position go back. So during the ad the content keeps its id and its
+// duration, reads 0 and is buffering (the content is not playing); a pause holds the ad, and a seek
+// never skips it.
+//
+// Test-only messages from the parent (never in /yt-frame.js, which ships in release):
+// - `{ linea: 1, test: "open" }` from a parent origin: `window.open` of a YouTube watch page, as a
+//   click on the YouTube logo or an ad would;
+// - `{ linea: 1, test: "probe" }` from `window.parent`, whatever its origin: answers to "*" with the
+//   origins this frame sees, so the e2e can record them even where the strict post would fail.
+(() => {
+  "use strict";
+  const READY_DELAY_MS = 300;
+  const BUFFER_MS = 200;
+  const TICK_MS = 50;
+  const ERROR_DELAY_MS = 50;
+  const S = { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 };
+  const catalog = new Map((window.lineaFakeCatalog || []).map((video) => [video.videoId, video]));
+  const cssSize = (value) => (typeof value === "number" ? `${value}px` : value || "100%");
+
+  class Player {
+    constructor(element, options) {
+      const opts = options || {};
+      const old = typeof element === "string" ? document.getElementById(element) : element;
+      const stand = document.createElement("div");
+      stand.id = old && old.id ? old.id : "player";
+      stand.setAttribute("data-fake-player", "");
+      stand.style.cssText = `display:block;width:${cssSize(opts.width)};height:${cssSize(opts.height)};background:#000`;
+      if (old && old.parentNode) old.parentNode.replaceChild(stand, old);
+      this.element = stand;
+      this.events = opts.events || {};
+      this.video = null;
+      this.state = S.UNSTARTED;
+      /** Content seconds at `since` (playing) or where it stands (any other state). */
+      this.base = 0;
+      this.since = null;
+      /** The content played since its last load (before that, buffering reads 0). */
+      this.started = false;
+      this.adLeftMs = 0;
+      this.adSince = null;
+      /** Bumped by every command: a timer of an older one does nothing. */
+      this.generation = 0;
+      setTimeout(() => this.fire("onReady"), READY_DELAY_MS);
+      setInterval(() => this.tick(), TICK_MS);
+    }
+
+    fire(name, data) {
+      const handler = this.events[name];
+      if (typeof handler === "function") handler({ target: this, data });
+    }
+
+    setState(state) {
+      if (this.state === state) return;
+      this.state = state;
+      this.fire("onStateChange", state);
+    }
+
+    later(ms, run) {
+      const generation = this.generation;
+      setTimeout(() => {
+        if (generation === this.generation) run();
+      }, ms);
+    }
+
+    durationS() {
+      return this.video && !this.video.error ? this.video.durationS : 0;
+    }
+
+    position() {
+      if (this.state !== S.PLAYING || this.since === null) return this.base;
+      return Math.min(this.durationS(), this.base + (Date.now() - this.since) / 1000);
+    }
+
+    /** The content plays from `base`. */
+    begin() {
+      this.since = Date.now();
+      this.started = true;
+      this.setState(S.PLAYING);
+    }
+
+    /** The ad (what is left of it) plays, or the content buffers and then plays. */
+    start() {
+      if (this.adLeftMs > 0) {
+        this.adSince = Date.now();
+        this.setState(S.BUFFERING);
+        return;
+      }
+      this.setState(S.BUFFERING);
+      this.later(BUFFER_MS, () => this.begin());
+    }
+
+    load(args, play) {
+      this.generation += 1;
+      const videoId = typeof args === "string" ? args : String((args && args.videoId) || "");
+      const startS = Number((typeof args === "object" && args && args.startSeconds) || 0);
+      this.video = catalog.get(videoId) || { videoId, title: "", channel: "", durationS: 0, error: 100 };
+      this.base = Math.max(0, startS);
+      this.since = null;
+      this.started = false;
+      this.adLeftMs = (this.video.adS || 0) * 1000;
+      this.adSince = null;
+      this.state = null; // a load always announces unstarted, whatever came before
+      this.setState(S.UNSTARTED);
+      if (this.video.error) {
+        const code = this.video.error;
+        this.later(ERROR_DELAY_MS, () => this.fire("onError", code));
+        return;
+      }
+      if (play) this.later(BUFFER_MS, () => this.start());
+      else this.setState(S.CUED);
+    }
+
+    loadVideoById(args) {
+      this.load(args, true);
+    }
+
+    cueVideoById(args) {
+      this.load(args, false);
+    }
+
+    playVideo() {
+      if (!this.video || this.video.error) return;
+      if (this.state === S.PLAYING || this.state === S.BUFFERING) return;
+      this.generation += 1;
+      if (this.state === S.ENDED) this.base = 0;
+      if (this.state === S.PAUSED && this.started && this.adLeftMs === 0) return this.begin();
+      this.start();
+    }
+
+    pauseVideo() {
+      if (!this.video || this.video.error) return;
+      this.generation += 1;
+      if (this.adSince !== null) {
+        this.adLeftMs = Math.max(0, this.adLeftMs - (Date.now() - this.adSince));
+        this.adSince = null;
+      } else if (this.state === S.PLAYING) {
+        this.base = this.position();
+        this.since = null;
+      } else if (this.state !== S.BUFFERING && this.state !== S.UNSTARTED) {
+        return;
+      }
+      this.setState(S.PAUSED);
+    }
+
+    seekTo(seconds) {
+      if (!this.video || this.video.error) return;
+      if (this.adLeftMs > 0) return; // an ad is never sought past
+      this.generation += 1;
+      this.base = Math.min(this.durationS(), Math.max(0, Number(seconds) || 0));
+      if (this.state === S.PAUSED) {
+        this.since = null;
+      } else if (this.state === S.PLAYING) {
+        this.since = Date.now();
+      } else {
+        this.begin();
+      }
+      this.tick();
+    }
+
+    stopVideo() {
+      this.generation += 1;
+      this.base = 0;
+      this.since = null;
+      this.started = false;
+      this.adSince = null;
+      this.setState(S.UNSTARTED);
+    }
+
+    tick() {
+      if (this.adSince !== null && Date.now() - this.adSince >= this.adLeftMs) {
+        this.adLeftMs = 0;
+        this.adSince = null;
+        this.begin();
+      }
+      if (this.state === S.PLAYING && this.position() >= this.durationS()) {
+        this.base = this.durationS();
+        this.since = null;
+        this.setState(S.ENDED);
+      }
+    }
+
+    getCurrentTime() {
+      if (!this.video) return 0;
+      if (this.state === S.UNSTARTED || this.state === S.CUED) return 0;
+      if (this.state === S.BUFFERING && !this.started) return 0;
+      return this.position();
+    }
+
+    getDuration() {
+      return this.durationS();
+    }
+
+    getPlayerState() {
+      return this.state;
+    }
+
+    getVideoData() {
+      const video = this.video;
+      if (!video || video.error === 100) return { video_id: "", title: "", author: "" };
+      return { video_id: video.videoId, title: video.title, author: video.channel };
+    }
+
+    isMuted() {
+      return false;
+    }
+
+    mute() {}
+    unMute() {}
+    setVolume() {}
+
+    getIframe() {
+      return this.element;
+    }
+
+    destroy() {
+      this.generation += 1;
+    }
+  }
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
+    const data = event.data;
+    if (!data || data.linea !== 1 || typeof data.test !== "string") return;
+    const frame = window.lineaFrame || { parentOrigins: [], parentOrigin: null };
+    if (data.test === "probe") {
+      const ancestors = window.location.ancestorOrigins;
+      window.parent.postMessage(
+        {
+          linea: 1,
+          test: "probe",
+          seen: event.origin,
+          origin: window.location.origin,
+          ancestor: ancestors && ancestors.length > 0 ? ancestors[0] : null,
+          referrer: document.referrer,
+          parentOrigin: frame.parentOrigin,
+        },
+        "*",
+      );
+    } else if (data.test === "open" && frame.parentOrigins.includes(event.origin)) {
+      window.open("https://www.youtube.com/watch?v=lineaplay01", "_blank");
+    }
+  });
+
+  window.YT = { Player, PlayerState: { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 } };
+  if (typeof window.onYouTubeIframeAPIReady === "function") window.onYouTubeIframeAPIReady();
+})();

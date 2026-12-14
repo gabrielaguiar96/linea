@@ -28,6 +28,8 @@ struct Inner {
     /// The window is visible and not minimized, as last seen.
     window_visible: bool,
     frame_ready: bool,
+    /// The stay in the mode: bumped by every opening of a closed mode (`PlayerState::session`).
+    session: u64,
     /// The `Load` waiting for the frame.
     pending: Option<PlayerCommand>,
     /// When the last `Load` reached the sink: a report read before it is about the previous load,
@@ -63,6 +65,9 @@ impl Inner {
     /// Opens the mode: the player marks it shown and the window visible, then the sink shows it.
     /// Every opening runs the 30-day guard.
     fn open(&mut self, fx: &mut Effects) {
+        if !self.shown {
+            self.session += 1;
+        }
         self.shown = true;
         self.window_visible = true;
         fx.commands.push(PlayerCommand::Show);
@@ -197,6 +202,7 @@ impl Inner {
             shown: self.shown,
             visible: self.visible(),
             frame_ready: self.frame_ready,
+            session: self.session,
         }
     }
 }
@@ -260,6 +266,7 @@ impl YouTubePlayer {
             shown: false,
             window_visible: false,
             frame_ready: false,
+            session: 0,
             pending: None,
             loaded_at_ms: 0,
             restored_at_ms: None,
@@ -504,11 +511,13 @@ impl YouTubePlayer {
         });
     }
 
-    /// The frame's player is ready: the waiting `Load`, or the current item cued where it was left.
-    pub fn frame_ready(&self) {
+    /// The frame framed for stay `session` (`PlayerState::session`) is ready: the waiting `Load`, or
+    /// the current item cued where it was left. A frame of another stay is ignored: it came up after
+    /// the mode closed and is being torn down, or it is one the page has not replaced yet.
+    pub fn frame_ready(&self, session: u64) {
         self.step(|inner, fx| {
-            if !inner.shown {
-                return; // a frame that came up after the mode closed: it is being torn down
+            if !inner.shown || session != inner.session {
+                return;
             }
             inner.frame_ready = true;
             let load = inner.pending.take().or_else(|| {

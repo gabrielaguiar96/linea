@@ -32,9 +32,14 @@ tiny_http = "0.12"
 # Links from the player's frame (YouTube's logo, an ad) open in the system browser.
 tauri-plugin-opener = "2"
 
+# Control builds only: the test's `window.open` from the player's frame, which comes from no gesture,
+# must reach `on_new_window` (WebKitGTK blocks it by default, and wry leaves that setting alone).
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "3.1", optional = true }
+
 [features]
 # Control CLI (spec 7.4): development builds only, never in release.
-control = []
+control = ["dep:webkit2gtk"]
 # The embed gate (plan 5, Task 1): only the `embed_gate` example, never the app.
 embed-gate = []
 

@@ -1,6 +1,6 @@
 //! Local HTTP endpoint driven by `tools/linea-ctl.ts`. Every route lives under
 //! `/__linea_control/`, a marker the release guard greps for in release binaries.
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -8,10 +8,13 @@ use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::Duration;
 
 use linea_core::playback::{NowPlaying, NowPlayingSource, PlaybackAction};
+use linea_core::player::QueueOp;
+use linea_core::youtube::SearchResult;
 use tauri::{AppHandle, Manager};
 
 use crate::app_state::{now_ms, AppContext};
 use crate::control::local_audio::GivenAudio;
+use crate::player::commands::{add_result, search, set_key, set_mode};
 
 pub const PREFIX: &str = "/__linea_control/";
 pub const DEFAULT_PORT: u16 = 47900;
@@ -48,9 +51,23 @@ pub enum ControlRequest {
     Dom,
     SetFake(Option<FakeTrack>),
     Action(PlaybackAction),
-    /// The window's logical size.
+    /// The window's logical size, and whether it is visible.
     WindowGet,
     WindowSet { width: u32, height: u32 },
+    /// Hides the window through `hide_main`, the close button's path.
+    WindowHide,
+    /// The YouTube search, with the backend the saved key picks (`player_search`).
+    PlayerSearch(String),
+    /// A change to the queue (`player_queue`).
+    PlayerQueue(QueueOp),
+    /// A search result into the queue, through `player_add`'s own path (only it makes queue items).
+    PlayerAdd { result: SearchResult, next: bool, play: bool },
+    /// Opens (`true`) or leaves the YouTube mode (`player_mode`).
+    PlayerMode(bool),
+    /// Saves (`Some`) or clears the Data API key (`set_youtube_key`).
+    PlayerKey(Option<String>),
+    /// The sync's audio for the player's video `video_id` (with `LINEA_SYNC_OFFLINE=1`).
+    PlayerAudio { video_id: String, file: PathBuf },
     /// Click the first element matching a CSS selector (spec 7.4: drive the UI without a mouse).
     Click(String),
     /// Evaluate a JavaScript expression in the window and return it as a string (debugging).
@@ -63,10 +80,43 @@ pub enum RouteError {
     BadRequest(String),
 }
 
+/// `{width, height}` resizes; `{hide: true}` hides. Anything else, `{"width":420}` and `{"hide":false}`
+/// included, is a bad request.
 #[derive(Deserialize)]
-struct WindowBody {
-    width: u32,
-    height: u32,
+#[serde(untagged)]
+enum WindowBody {
+    Resize { width: u32, height: u32 },
+    Hide { hide: bool },
+}
+
+#[derive(Deserialize)]
+struct SearchBody {
+    query: String,
+}
+
+#[derive(Deserialize)]
+struct AddBody {
+    result: SearchResult,
+    next: bool,
+    play: bool,
+}
+
+#[derive(Deserialize)]
+struct ModeBody {
+    open: bool,
+}
+
+/// `key` is required: `null` clears it.
+#[derive(Deserialize)]
+struct KeyBody {
+    key: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AudioBody {
+    video_id: String,
+    file: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -102,9 +152,27 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
             }
         }
         ("GET", Some("window")) => Ok(ControlRequest::WindowGet),
-        ("POST", Some("window")) => {
-            let body: WindowBody = serde_json::from_str(body).map_err(bad)?;
-            Ok(ControlRequest::WindowSet { width: body.width, height: body.height })
+        ("POST", Some("window")) => match serde_json::from_str(body).map_err(bad)? {
+            WindowBody::Resize { width, height } => Ok(ControlRequest::WindowSet { width, height }),
+            WindowBody::Hide { hide: true } => Ok(ControlRequest::WindowHide),
+            WindowBody::Hide { hide: false } => Err(RouteError::BadRequest("only {\"hide\": true} hides the window".into())),
+        },
+        ("POST", Some("player/search")) => serde_json::from_str::<SearchBody>(body).map(|b| ControlRequest::PlayerSearch(b.query)).map_err(bad),
+        ("POST", Some("player/queue")) => serde_json::from_str::<QueueOp>(body).map(ControlRequest::PlayerQueue).map_err(bad),
+        ("POST", Some("player/add")) => {
+            serde_json::from_str::<AddBody>(body).map(|b| ControlRequest::PlayerAdd { result: b.result, next: b.next, play: b.play }).map_err(bad)
+        }
+        ("POST", Some("player/mode")) => serde_json::from_str::<ModeBody>(body).map(|b| ControlRequest::PlayerMode(b.open)).map_err(bad),
+        ("POST", Some("player/key")) => {
+            // `{}` is not `{"key": null}`: clearing the key is said, never implied.
+            let value: serde_json::Value = serde_json::from_str(body).map_err(bad)?;
+            if value.get("key").is_none() {
+                return Err(RouteError::BadRequest("key is required (null clears it)".into()));
+            }
+            serde_json::from_value::<KeyBody>(value).map(|b| ControlRequest::PlayerKey(b.key)).map_err(bad)
+        }
+        ("POST", Some("player/audio")) => {
+            serde_json::from_str::<AudioBody>(body).map(|b| ControlRequest::PlayerAudio { video_id: b.video_id, file: b.file }).map_err(bad)
         }
         ("POST", Some("eval")) => serde_json::from_str::<EvalBody>(body).map(|b| ControlRequest::Eval(b.expression)).map_err(bad),
         ("POST", Some("click")) => serde_json::from_str::<ClickBody>(body).map(|b| ControlRequest::Click(b.selector)).map_err(bad),
@@ -140,7 +208,10 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
     let context = app.state::<AppContext>();
     let now = now_ms();
     match request {
-        Ok(ControlRequest::State) => (200, serde_json::to_string(&context.hub.state(now)).unwrap_or_default()),
+        Ok(ControlRequest::State) => {
+            let view = ControlView { opened_urls: opened_urls(), windows: app.webview_windows().len() };
+            (200, control_state(context.hub.state(now), view).to_string())
+        }
         Ok(ControlRequest::SetFake(track)) => {
             // The audio first: the track's sync session may start as soon as the track is set.
             *context.sync_audio.lock().unwrap_or_else(|e| e.into_inner()) = sync_audio_of(track.as_ref());
@@ -171,12 +242,42 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             Some(value) => (200, serde_json::json!({ "value": value }).to_string()),
             None => (504, r#"{"error":"webview did not answer"}"#.into()),
         },
-        Ok(ControlRequest::WindowGet) => match app.get_webview_window("main").and_then(|w| Some((w.inner_size().ok()?, w.scale_factor().ok()?))) {
-            Some((size, scale)) => {
-                let logical = size.to_logical::<f64>(scale);
-                (200, serde_json::json!({ "width": logical.width.round(), "height": logical.height.round() }).to_string())
+        Ok(ControlRequest::WindowGet) => {
+            match app.get_webview_window("main").and_then(|w| Some((w.inner_size().ok()?, w.scale_factor().ok()?, w.is_visible().ok()?))) {
+                Some((size, scale, visible)) => {
+                    let logical = size.to_logical::<f64>(scale);
+                    (200, serde_json::json!({ "width": logical.width.round(), "height": logical.height.round(), "visible": visible }).to_string())
+                }
+                None => (500, r#"{"error":"no window"}"#.into()),
             }
-            None => (500, r#"{"error":"no window"}"#.into()),
+        }
+        Ok(ControlRequest::WindowHide) => {
+            crate::player::window::hide_main(app);
+            (204, String::new())
+        }
+        Ok(ControlRequest::PlayerSearch(query)) => match tauri::async_runtime::block_on(search(&context, &query)) {
+            Ok(results) => (200, serde_json::json!({ "results": results }).to_string()),
+            Err(code) => (502, serde_json::json!({ "error": code }).to_string()),
+        },
+        Ok(ControlRequest::PlayerQueue(op)) => (200, serde_json::to_string(&context.player.queue(op)).unwrap_or_default()),
+        Ok(ControlRequest::PlayerAdd { result, next, play }) => (200, serde_json::to_string(&add_result(&context, result, next, play)).unwrap_or_default()),
+        Ok(ControlRequest::PlayerMode(open)) => {
+            set_mode(&context, open);
+            (204, String::new())
+        }
+        Ok(ControlRequest::PlayerKey(key)) => {
+            if set_key(&context, key.as_deref()) {
+                (204, String::new())
+            } else {
+                (500, r#"{"error":"key not saved"}"#.into())
+            }
+        }
+        Ok(ControlRequest::PlayerAudio { video_id, file }) => match player_audio(&video_id, file) {
+            Some(audio) => {
+                *context.sync_audio.lock().unwrap_or_else(|e| e.into_inner()) = Some(audio);
+                (204, String::new())
+            }
+            None => (400, serde_json::json!({ "error": format!("{video_id} is not a YouTube video id") }).to_string()),
         },
         Ok(ControlRequest::WindowSet { width, height }) => {
             let resized = app.get_webview_window("main").is_some_and(|w| w.set_size(tauri::LogicalSize::new(width, height)).is_ok());
@@ -189,6 +290,48 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
         Err(RouteError::NotFound) => (404, r#"{"error":"not found"}"#.into()),
         Err(RouteError::BadRequest(message)) => (400, serde_json::json!({ "error": message }).to_string()),
     }
+}
+
+/// The audio the sync gets for the player's video `video_id`; `None` when that is not a video id.
+pub fn player_audio(video_id: &str, file: PathBuf) -> Option<GivenAudio> {
+    GivenAudio::for_video(file, video_id)
+}
+
+/// What only the control build sees, next to the app's state in `GET state`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlView {
+    /// The links a webview asked to open in a new window, recorded and never opened (`on_new_window`).
+    pub opened_urls: Vec<String>,
+    /// How many webview windows the app has.
+    pub windows: usize,
+}
+
+#[derive(Serialize)]
+struct ControlState<T: Serialize> {
+    #[serde(flatten)]
+    app: T,
+    control: ControlView,
+}
+
+/// `GET state`: the app's state with `control` beside its fields.
+pub fn control_state(app: impl Serialize, view: ControlView) -> serde_json::Value {
+    serde_json::to_value(ControlState { app, control: view }).unwrap_or_default()
+}
+
+fn opened() -> &'static Mutex<Vec<String>> {
+    static OPENED: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+    OPENED.get_or_init(Default::default)
+}
+
+/// In the control build, a link the app would open in the system browser is recorded instead, so a
+/// test never opens the browser.
+pub fn record_opened(url: &str) {
+    opened().lock().unwrap_or_else(|e| e.into_inner()).push(url.to_string());
+}
+
+fn opened_urls() -> Vec<String> {
+    opened().lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// 204 when the player took the action; 409 when nothing is playing or the player can't.

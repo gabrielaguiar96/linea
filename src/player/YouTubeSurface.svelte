@@ -108,7 +108,11 @@
     </button>
   </header>
 
-  <PlayerFrame rect={layout.video} placeholder={fixture !== null} />
+  <!-- One frame per stay in the mode: a stay the page never saw end (hidden and reopened within one
+       state tick) still gets a new frame, whose `ready` is the one the player takes. -->
+  {#key player?.session ?? 0}
+    <PlayerFrame rect={layout.video} session={player?.session ?? 0} placeholder={fixture !== null} />
+  {/key}
 
   <section
     class="yt__panel"

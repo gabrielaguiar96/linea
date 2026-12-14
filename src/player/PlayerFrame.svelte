@@ -14,7 +14,7 @@
    *
    * `placeholder` (the snapshot rig's `?fixture=`): an empty block of the same size, no network.
    */
-  let { rect, placeholder = false }: { rect: Rect; placeholder?: boolean } = $props();
+  let { rect, session, placeholder = false }: { rect: Rect; session: number; placeholder?: boolean } = $props();
 
   const attributes = frameAttributes();
   let iframe = $state<HTMLIFrameElement | null>(null);
@@ -34,6 +34,7 @@
       const config = await invoke<PlayerConfig>("player_config");
       const off = await connectFrame({
         frameOrigin: config.frameOrigin,
+        session,
         target: () => iframe?.contentWindow ?? null,
         window,
         invoke,

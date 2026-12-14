@@ -25,6 +25,7 @@ function rig() {
   let unlistened = 0;
   const deps = {
     frameOrigin: FRAME_ORIGIN,
+    session: 3,
     target: () => frameWindow,
     window: {
       addEventListener: (_: "message", fn: (event: MessageEvent) => void) => listeners.add(fn as never),
@@ -65,7 +66,8 @@ describe("frame bridge", () => {
     r.message(r.frameWindow, FRAME_ORIGIN, { linea: 1, ready: true });
     r.message(r.frameWindow, FRAME_ORIGIN, { linea: 1, snapshot });
     expect(r.invoked).toEqual([
-      ["player_frame_ready", undefined],
+      // The stay the frame was framed for: a frame of an earlier stay never takes the `Load`.
+      ["player_frame_ready", { session: 3 }],
       [
         "player_report",
         {

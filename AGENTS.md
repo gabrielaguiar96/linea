@@ -39,17 +39,31 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   LINEA_E2E=1 LINEA_E2E_MEDIA=1 LINEA_LRCLIB_URL=http://127.0.0.1:47911 \
     LINEA_NETEASE_URL=http://127.0.0.1:47911 sh scripts/headless/run-linux.sh "bun test tests/e2e/media.e2e.test.ts"
   ```
+- Linea's own YouTube player, end to end (its own app instance: the frame runs the fake `YT.Player`
+  with `LINEA_YT_FAKE=1`, and the suite starts a local LRCLIB and a local InnerTube and Data API for
+  `LINEA_LRCLIB_URL`, `LINEA_NETEASE_URL`, `LINEA_INNERTUBE_URL` and `LINEA_DATA_API_URL`, control builds
+  only; `LINEA_E2E_PLAYER=1` selects it):
+  ```sh
+  LINEA_E2E=1 LINEA_E2E_PLAYER=1 LINEA_YT_FAKE=1 \
+    LINEA_LRCLIB_URL=http://127.0.0.1:47913 LINEA_NETEASE_URL=http://127.0.0.1:47913 \
+    LINEA_INNERTUBE_URL=http://127.0.0.1:47914 LINEA_DATA_API_URL=http://127.0.0.1:47914 \
+    sh scripts/headless/run-linux.sh "bun test tests/e2e/player.e2e.test.ts"
+  ```
+  On macOS and Windows the same suite runs through `bun scripts/run-app.ts <command>`, which opens the
+  app's window and so refuses to run without `LINEA_ALLOW_WINDOWS=1`: only the CI machines
+  (`.github/workflows/player.yml`) set it.
 - `LINEA_SYNC_OFFLINE=1` (control builds only, read once at startup): the audio sync takes its audio
-  only from the file the control server was given (`fake --audio FILE`), never from yt-dlp or
-  YouTube; with no file, a session ends in `unavailable("no-equivalent")`. Every script that runs
-  the app for tests sets it (`scripts/headless/run-linux.sh`, `scripts/macos/capture-modes.sh`).
+  only from the file the control server was given (`fake --audio FILE`, or `player audio ID FILE` for
+  that player video), never from yt-dlp or YouTube; with no file, a session ends in
+  `unavailable("no-equivalent")`. Every script that runs the app for tests sets it
+  (`scripts/headless/run-linux.sh`, `scripts/run-app.ts`, `scripts/macos/capture-modes.sh`).
   Unset, or in release builds, the sync uses yt-dlp.
 - Audio sync, end to end, with the real speech server and model (Linux; its own app instance, since
   `LINEA_LRCLIB_URL` and `LINEA_NETEASE_URL`, control builds only, point the lyric sources at a local
   fake for the app's whole life):
   ```sh
   cargo build -p linea-sync --example anchors --example transcribe
-  LINEA_E2E=1 LINEA_E2E_SYNC=1 LINEA_LRCLIB_URL=http://127.0.0.1:47910 \
+  LINEA_E2E=1 LINEA_E2E_SYNC=1 LINEA_YT_FAKE=1 LINEA_LRCLIB_URL=http://127.0.0.1:47910 \
     LINEA_NETEASE_URL=http://127.0.0.1:47910 LINEA_E2E_RUNTIME_DIR=<dir> \
     sh scripts/headless/run-linux.sh "bun test tests/e2e/sync.e2e.test.ts"
   ```

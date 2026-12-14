@@ -15,8 +15,12 @@
 #      are linked into the fresh cache), so the sync e2e downloads them once, before the app starts
 #      and timed apart (provision-sync-runtime.sh; needs the `transcribe` example built); everything
 #      else, the words heard included, starts empty on every run.
-#      LINEA_LRCLIB_URL, LINEA_NETEASE_URL reach the app (control builds read the lyric sources there).
+#      LINEA_LRCLIB_URL, LINEA_NETEASE_URL reach the app (control builds read the lyric sources there),
+#      and so do LINEA_INNERTUBE_URL, LINEA_DATA_API_URL (the YouTube searches) and LINEA_YT_FAKE=1
+#      (the frame loads the fake player).
 # The app runs with LINEA_SYNC_OFFLINE=1: the audio sync never reaches YouTube (see AGENTS.md).
+# Its cache and its config (LINEA_CACHE_DIR, LINEA_CONFIG_DIR: settings, queue, API key) are fresh
+# on every run and gone on exit, so nothing reaches the person's own.
 # The command gets LINEA_APP_PID, the app's process id.
 set -eu
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -25,9 +29,10 @@ APP="$ROOT/target/debug/linea"
 DISPLAY_NUM="${DISPLAY_NUM:-95}"
 export LINEA_CONTROL_PORT="${LINEA_CONTROL_PORT:-47900}"
 LINEA_CACHE_DIR="$(mktemp -d)"
-export LINEA_CACHE_DIR LINEA_SYNC_OFFLINE=1
+LINEA_CONFIG_DIR="$(mktemp -d)"
+export LINEA_CACHE_DIR LINEA_CONFIG_DIR LINEA_SYNC_OFFLINE=1
 XVFB=
-# The fresh cache goes on exit; on a failure, the end of the app's log (kept in it) goes to stderr
+# The fresh cache and config go on exit; on a failure, the end of the app's log (kept in it) goes to stderr
 # first. Its models/ and bin/ are symlinks: `rm -r` unlinks a symlink and never descends into it,
 # so LINEA_E2E_RUNTIME_DIR stays.
 on_exit() {
@@ -37,7 +42,7 @@ on_exit() {
     echo "run-linux.sh: exit $status; app.log, last 40 lines:" >&2
     tail -40 "$LINEA_CACHE_DIR/app.log" >&2
   fi
-  rm -rf "$LINEA_CACHE_DIR" || true
+  rm -rf "$LINEA_CACHE_DIR" "$LINEA_CONFIG_DIR" || true
 }
 trap on_exit EXIT
 if [ -n "${LINEA_E2E_RUNTIME_DIR:-}" ]; then

@@ -86,6 +86,8 @@ export interface WirePlayer {
   shown: boolean;
   visible: boolean;
   frameReady: boolean;
+  /** Which stay in the mode this is: the page frames one player per stay (Rust `PlayerState::session`). */
+  session: number;
 }
 
 export interface WireState {

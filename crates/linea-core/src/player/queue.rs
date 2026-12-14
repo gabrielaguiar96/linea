@@ -31,9 +31,6 @@ impl Queue {
     /// nothing. A new current item starts at 0.
     pub fn apply(&mut self, op: &QueueOp) {
         match op {
-            QueueOp::Add { items, next } => {
-                self.add(items.iter().cloned(), *next);
-            }
             QueueOp::Remove { index } => {
                 let index = *index;
                 if index >= self.items.len() {

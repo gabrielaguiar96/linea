@@ -29,6 +29,8 @@ type MessageLike = { source: unknown; origin: string; data: unknown };
 
 export interface BridgeDeps {
   frameOrigin: string;
+  /** The stay in the mode the frame was framed for (Rust `PlayerState::session`): its `ready` says it. */
+  session: number;
   /** The frame's `contentWindow`, read at each message (it is `null` until the iframe exists). */
   target: () => { postMessage(message: unknown, targetOrigin: string): void } | null;
   window: {
@@ -57,7 +59,7 @@ export async function connectFrame(deps: BridgeDeps): Promise<() => void> {
     const data = event.data as { linea?: unknown; ready?: unknown; snapshot?: unknown } | null;
     if (typeof data !== "object" || data === null || data.linea !== 1) return;
     if (data.ready === true) {
-      void deps.invoke("player_frame_ready").catch(() => {});
+      void deps.invoke("player_frame_ready", { session: deps.session }).catch(() => {});
     } else if (isSnapshot(data.snapshot)) {
       void deps.invoke("player_report", { report: toReport(data.snapshot) }).catch(() => {});
     }

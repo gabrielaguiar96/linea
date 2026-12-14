@@ -206,7 +206,7 @@ mod own_session {
         let queue = Queue { items: vec![item], current: None, position_ms: 0 };
         let player = YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone());
         player.show();
-        player.frame_ready();
+        player.frame_ready(player.state().session);
         player.queue(QueueOp::Play { index: 0 });
         player.report(PlayerReport {
             video_id: "a".into(),

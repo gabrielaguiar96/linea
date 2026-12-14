@@ -1,0 +1,7 @@
+[
+  { "videoId": "lineaplay01", "title": "Linea player one", "channel": "Linea E2E", "durationS": 20 },
+  { "videoId": "lineaplay02", "title": "Linea player two", "channel": "Linea E2E", "durationS": 20 },
+  { "videoId": "lineablock1", "title": "Linea player blocked", "channel": "Linea E2E", "durationS": 20, "error": 150 },
+  { "videoId": "lineaadvid1", "title": "Linea player ad", "channel": "Linea E2E", "durationS": 30, "adS": 5 },
+  { "videoId": "lineasyncfx", "title": "Linea sync fixture", "channel": "Linea E2E", "durationS": 44 }
+]
