@@ -6,8 +6,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use crate::player::ItemSource;
 use super::{largest, network, within, SearchError, SearchResult, Searcher, MAX_RESULTS, SEARCH_DEADLINE};
+use crate::player::ItemSource;
 
 pub const INNERTUBE_BASE_URL: &str = "https://www.youtube.com";
 /// The WEB client version, fixed (read from youtube.com's `ytcfg` on 2026-12-14). The capture

@@ -7,8 +7,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::player::ItemSource;
 use super::{largest, network, within, SearchError, SearchResult, Searcher, MAX_RESULTS, SEARCH_DEADLINE};
+use crate::player::ItemSource;
 
 pub const DATA_API_BASE_URL: &str = "https://www.googleapis.com";
 
