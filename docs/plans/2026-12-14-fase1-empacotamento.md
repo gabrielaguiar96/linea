@@ -68,16 +68,16 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - o `tauri.conf.json` não tem `version`, e o `package.json` repete o mesmo valor;
   - a tag é `v` + essa versão, sem sufixo. Uma release com sufixo (`-rc`, `-beta`) seria marcada como pré-release, e o `releases/latest` do GitHub pula pré-releases e rascunhos: o updater nunca a veria (decisão 3).
 - **Alvos:**
-  - **Mac:** só `aarch64-apple-darwin` (decisão 9), `.app` e `.dmg`, e o `.app.tar.gz` do updater; `minimumSystemVersion` `15.0` (decisão 10);
+  - **Mac:** só `aarch64-apple-darwin`, `.app` e `.dmg`, e o `.app.tar.gz` do updater; `minimumSystemVersion` `15.0` (decisão 8);
   - **Windows:** `x86_64-pc-windows-msvc`, instalador NSIS em `currentUser` (decisão 5);
-  - **Linux:** `x86_64-unknown-linux-gnu`, `.deb` e AppImage, montados em `ubuntu-22.04` (decisão 7).
+  - **Linux:** `x86_64-unknown-linux-gnu`, `.deb` e AppImage, montados em `ubuntu-22.04` (decisão 6).
 - **Nenhum build mira a CPU da máquina que compila:**
   - nada de `-mcpu=native`, `-march=native`, `target-cpu=native` ou `+i8mm`;
   - o Mac do GitHub é um M1 virtual, e um binário de M2 ou mais novo morre com SIGILL num M1 (`scripts/macos/build-crispasr.sh`, comentário das linhas 18–20).
 - **Release sem seams:**
   - a lista de textos proibidos mora num arquivo só, `scripts/release/forbidden-strings.txt`, lido por `scripts/release/guard.sh`;
   - quem confere é esse script, tanto no `ci.yml` (`release-guard`, hoje com a lista inline) quanto no `release.yml`, sobre o binário de **dentro** de cada pacote;
-  - a lista de hoje (`.github/workflows/ci.yml`, step "Release build has no control endpoint nor the embed gate") mais as do plano 5 e as deste plano: `LINEA_MEDIAREMOTE_DIR`, `LINEA_CRISPASR_BIN`, `LINEA_UPDATER_URL`.
+  - a lista de hoje (`.github/workflows/ci.yml`, step "Release build has no control endpoint nor the embed gate") mais as do plano 5 e as deste plano: `LINEA_MEDIAREMOTE_DIR`, `LINEA_CRISPASR_BIN`, `LINEA_UPDATER_URL`, `LINEA_UPDATER_POLICY`.
 - **O updater nunca fala com o GitHub em teste:**
   - no build `control`, sem `LINEA_UPDATER_URL`, o updater fica desligado;
   - com ela, usa só essa URL;
@@ -170,7 +170,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
 **Interfaces:**
 - **Produces:**
   - `guard.sh`: entrada, caminhos de arquivo; saída, código 0 ou 1; no 1, cada texto achado vai para o stderr como `guard: <texto> in <arquivo>`;
-  - `forbidden-strings.txt`, com as linhas: `__linea_control`, `LINEA_LRCLIB_URL`, `LINEA_NETEASE_URL`, `LINEA_SYNC_OFFLINE`, `gate-record`, `LINEA_INNERTUBE_URL`, `LINEA_DATA_API_URL`, `LINEA_YT_FAKE`, `yt-fake`, `openedUrls`, `LINEA_MEDIAREMOTE_DIR`, `LINEA_CRISPASR_BIN`, `LINEA_UPDATER_URL`. Os do plano 5 entram só se o plano 5 já os tiver criado; senão, o plano 5 os acrescenta aqui.
+  - `forbidden-strings.txt`, com as linhas: `__linea_control`, `LINEA_LRCLIB_URL`, `LINEA_NETEASE_URL`, `LINEA_SYNC_OFFLINE`, `gate-record`, `LINEA_INNERTUBE_URL`, `LINEA_DATA_API_URL`, `LINEA_YT_FAKE`, `yt-fake`, `openedUrls`, `LINEA_MEDIAREMOTE_DIR`, `LINEA_CRISPASR_BIN`, `LINEA_UPDATER_URL`, `LINEA_UPDATER_POLICY`. Os do plano 5 entram só se o plano 5 já os tiver criado; senão, o plano 5 os acrescenta aqui.
 
 - [ ] **Step 1: Testes que falham** (`scripts/release/release-config.test.ts`, bun):
   - `version_lives_in_cargo_only`: `tauri.conf.json` sem `version`; `package.json.version` igual ao `version` de `src-tauri/Cargo.toml`.
@@ -247,7 +247,11 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
 - [ ] **Step 4: Verificar no `macos-15`** (job novo `package-macos` em `.github/workflows/package.yml`; `workflow_dispatch` e PR com filtro de caminho em `scripts/macos/**`, `scripts/release/**`, `src-tauri/tauri*.json`, `src-tauri/Cargo.toml`):
   - `bunx tauri build --target aarch64-apple-darwin --bundles app,dmg --config "$(sh scripts/macos/stage-bundle.sh "$RUNNER_TEMP/stage")"`, com uma chave descartável do updater;
   - `verify-macos.sh` passa;
-  - registrar no PR o tamanho do `.app`, o do `crispasr` e o do `.dmg` (decisão 8);
+  - registrar no PR o tamanho do `.app`, o do `crispasr` e o do `.dmg` (decisão 7);
+  - **o `.app` de release acha os próprios ajudantes:**
+    - `cargo test -p linea` **sem** `control` roda no `package-macos` (o único job que roda `release_takes_the_helpers_from_the_bundle`; o `ui.yml` só usa `--features control`);
+    - o `Contents/MacOS/linea` de release parte por 15 s (no CI pode abrir janela; só a máquina de quem desenvolve não pode), com o log em arquivo;
+    - o log tem a linha `mediaremote adapter: <caminho dentro do .app>` (o `MediaRemoteSource::start` passa a registrar o caminho que usou, em `info`) e não tem o aviso de "no system source";
   - o `ui.yml`, sem mudança no passo de build, continua verde.
 - [ ] **Step 5:** commit `feat(mac): adapter e CrispASR dentro do .app, caminho escolhido pelo tipo de build`.
 
@@ -259,7 +263,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - `scripts/release/linux-clean.Dockerfile`: `ubuntu:24.04` com só `xvfb`, `dbus`, `dbus-x11`, `curl`, `ca-certificates` e o `bun` fixado. Nenhum `gstreamer1.0-plugins-bad`, `-libav` nem `-good`.
 - **Modify:**
   - `scripts/headless/run-linux.sh`: `LINEA_APP` (opcional) troca o binário de `target/debug/linea` por outro, por exemplo um AppImage extraído (`squashfs-root/AppRun`). Sem ela, nada muda.
-  - `.github/workflows/package.yml`: job `package-linux` em `ubuntu-22.04` (decisão 7).
+  - `.github/workflows/package.yml`: job `package-linux` em `ubuntu-22.04` (decisão 6).
 
 - [ ] **Step 1: Testes que falham:**
   - `verify-linux.sh` sobre o `.deb`:
@@ -279,6 +283,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
     - um AppImage montado com `--features control` e o mesmo layout;
     - no contêiner limpo, `LINEA_APP=squashfs-root/AppRun LINEA_E2E_YOUTUBE=1 sh scripts/headless/run-linux.sh "bun test tests/e2e/player-youtube.e2e.test.ts"` passa: o player oficial toca só com o GStreamer do AppImage;
     - o mesmo teste prova o `OwnIdentity` no app empacotado (plano 5, Task 8, Step 3).
+  - **Separar a causa de uma falha:** dentro de um contêiner, o sandbox do WebKitGTK (bubblewrap) pode falhar por si, com ou sem codecs. O step registra à parte o erro do processo do WebKit (`WebKitWebProcess`, `bwrap`) e o do GStreamer (`GST_DEBUG=2`), para uma falha de sandbox não ser lida como "GStreamer faltando". O contêiner roda com `--security-opt seccomp=unconfined` só se o erro for do `bwrap`, e o step diz isso.
   - **Se o AppImage não abrir no Ubuntu 24.04** (a restrição de namespaces sem privilégio do AppArmor atinge o sandbox do WebKitGTK; não medido): registrar o erro e levar ao dono, sem contorno silencioso.
 - [ ] **Step 5:** commit `feat(linux): .deb com os codecs do player e AppImage com GStreamer, provados em contêiner limpo`.
 
@@ -287,7 +292,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
 **Files:**
 - **Create:**
   - `src-tauri/windows/hooks.nsh`: `NSIS_HOOK_POSTINSTALL` (chave `installerHooks`, `tauri-utils-2.11.0/src/config.rs:1236`):
-    - se faltar em `$SYSDIR` algum de `MSVCP140.dll`, `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll` ou `VCOMP140.dll`, roda `$INSTDIR\resources\vc_redist.x64.exe /install /quiet /norestart`;
+    - se faltar em `$SYSDIR` algum de `MSVCP140.dll`, `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll` ou `VCOMP140.dll`, roda `$INSTDIR\vc_redist.x64.exe /install /quiet /norestart` (o recurso vai para a raiz de `$INSTDIR`, pelo mapeamento abaixo; conferir no primeiro build NSIS e, se o bundler o puser noutro lugar, mudar o hook, o mapeamento e o `verify-windows.ps1` juntos);
     - aceita os códigos de saída 0, 1638 (versão igual ou mais nova já instalada) e 3010 (pede reinício);
     - em qualquer outro, avisa e segue: o app abre, e a sincronia mostra `unavailable("windows-runtime")`;
     - no fim, apaga o `vc_redist.x64.exe` de `$INSTDIR`.
@@ -325,7 +330,8 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - `src/lib/update.ts`, `src/lib/update.test.ts`, `src/lib/UpdateNotice.svelte`.
 - **Modify:**
   - `src-tauri/Cargo.toml`: `tauri-plugin-updater = "2"` (fixado pelo `Cargo.lock`) e `tauri-plugin-process` só se o restart do próprio `tauri` não bastar (conferir no Step 1);
-  - `src-tauri/src/{lib.rs,settings.rs}`, `src-tauri/src/control/server.rs`, `tools/linea-ctl.ts`, `tools/linea-ctl.test.ts`;
+  - `src-tauri/src/{lib.rs,settings.rs,window.rs}` (o item "Procurar atualizações automaticamente" na bandeja, que liga e desliga `check_updates`), `src-tauri/src/control/server.rs`, `tools/linea-ctl.ts`, `tools/linea-ctl.test.ts`;
+  - `scripts/release/forbidden-strings.txt`, se a Task 1 ainda não tiver `LINEA_UPDATER_URL` e `LINEA_UPDATER_POLICY`;
   - `src-tauri/tauri.conf.json`:
     - `bundle.createUpdaterArtifacts: true`;
     - `plugins.updater.pubkey: "<chave pública do dono>"`;
@@ -349,14 +355,14 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
     - `update_state() -> UpdateState`;
     - `update_install()`: com `SelfUpdate` e `available`, baixa, instala e reinicia; com `NotifyOnly`, abre o `url` da release no navegador;
     - evento `linea://update` a cada mudança.
-  - `Settings.check_updates: bool`. O `Default` é escrito à mão, com o valor da decisão 2, porque o `#[serde(default)]` do contêiner usa o `Default` da struct.
+  - `Settings.check_updates: bool`, ligado e desligado pelo item da bandeja (`window::install_tray`), que mostra a marca do estado. O `Default` é escrito à mão, com o valor da decisão 2, porque o `#[serde(default)]` do contêiner usa o `Default` da struct.
   - **Agenda:**
     - primeira checagem 30 s depois da partida, depois a cada 6 h, só com `check_updates` e `policy != Off`;
     - uma checagem falha vai para o estado e para o log, sem diálogo.
   - **Endpoint:**
     - no release, o do `tauri.conf.json`;
     - no build `control`, `LINEA_UPDATER_URL` pelo `updater_builder().endpoints(...)` do plugin; sem a variável, `policy` vira `Off`.
-    - O teste do build `control` força a política por `LINEA_UPDATER_POLICY=self|notify`, porque o binário de `cargo build` não tem tipo de bundle. Essa variável também é só do `control` e vai para o `forbidden-strings.txt`.
+    - O teste do build `control` força a política por `LINEA_UPDATER_POLICY=self|notify`, porque o binário de `cargo build` não tem tipo de bundle. Essa variável também é só do `control` e já está no `forbidden-strings.txt` (Task 1).
   - **Rotas de controle:** `GET update` → `UpdateState`; `POST update/check`; `POST update/install`.
   - **`linea-ctl`:** `update`, `update check`, `update install` e `wait --update <status>`.
   - **UI:**
@@ -372,9 +378,11 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - o modo padrão do instalador no Windows;
   - como reinicia (`AppHandle::restart`).
   - A `policy` acima não depende da resposta: `.deb` só avisa de qualquer jeito. O `latest.json` da Task 6 usa as chaves que o plugin aceita.
+  - **Como o `NotifyOnly` sabe a versão:** se o `check()` do plugin rodar numa instalação `.deb` e devolver a versão sem instalar nada, o `NotifyOnly` usa o `check()`. Se ele der erro fora do AppImage, o `NotifyOnly` faz o próprio `GET` do mesmo endpoint e lê só `version` e `notes`, sem baixar pacote. A escolha fica registrada no PR e coberta por `deb_learns_the_new_version` (Step 2).
 - [ ] **Step 2: Testes que falham:**
   - **Rust** (`update.rs`):
     - `deb_installs_only_notify`;
+    - `deb_learns_the_new_version`: com `NotifyOnly` e um `latest.json` local da 0.0.2, o estado vira `available { version: "0.0.2" }` sem nenhum pedido de pacote;
     - `bundles_that_replace_themselves_self_update` (`App`, `AppImage`, `Nsis`);
     - `no_bundle_means_off`;
     - `control_without_an_url_never_checks`: com `control` e sem `LINEA_UPDATER_URL`, a agenda não dispara nenhuma checagem.
@@ -475,7 +483,9 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
 - [ ] **Step 3: Rodar.**
   - **Linux:** o AppImage da 0.0.1 sob `run-linux.sh` com `LINEA_APP`. O `on_exit` também mata o processo que o reinício cria (pelo caminho do AppImage). O reinício troca o pid: o teste espera a CLI voltar a responder, não o pid.
   - **Mac:** o `.app` da 0.0.1 numa pasta temporária, pelo `scripts/run-app.ts` do plano 5. O `.app` instalado ganha o atributo de quarentena antes da partida (`xattr -w com.apple.quarantine …`), como um download do navegador, e o teste confere que a 0.0.2 instalada pelo updater **não** tem o atributo.
-  - **Windows:** o NSIS da 0.0.1 instalado em silêncio num diretório temporário, e o teste pelo `run-app.ts`.
+    - **Quarentena no framework (caminho A):** um download de verdade põe `com.apple.quarantine` em todos os arquivos do bundle. O adapter é carregado pelo `/usr/bin/perl`, outro processo, e ninguém sabe se o "Abrir assim mesmo" do app cobre essa carga. O step aplica a quarentena recursivamente (`xattr -r -w`) no `.app` **de release** do caminho A, roda o `get` do adapter pelo perl e registra se o framework carrega. Se não carregar, a instalação baixada pelo navegador fica sem MediaRemoteSource, que é a cena principal: o resultado vai para a decisão 1 antes da primeira release.
+    - **`OwnIdentity` no app empacotado** (plano 5, Task 8, Step 3): o `.app` `control` mantém `app.linea.desktop`, então a conferência vale aqui, com `LINEA_MEDIAREMOTE_DIR` apontando para o adapter preparado; o teste real com YouTube roda no Mac do dono, uma vez, como no plano 5.
+  - **Windows:** o NSIS da 0.0.1 instalado em silêncio num diretório temporário, e o teste pelo `run-app.ts`. Registrar qual identidade (AUMID ou nome do executável) o GSMTC dá ao app instalado e conferir o `OwnIdentity` com ela (plano 5, Task 8, Step 3); o teste com YouTube real roda na VM Windows de testes.
 - [ ] **Step 4: Verificar.**
   - `update-e2e-linux` verde no PR;
   - `update-e2e-macos` e `update-e2e-windows` verdes num `workflow_dispatch`;
@@ -511,7 +521,7 @@ Esta task só começa quando o dono tiver a conta Apple Developer e os segredos 
     - **Mac:** `.dmg`, e no caminho A, o Gatekeeper ("Abrir assim mesmo" e a linha do `xattr`);
     - **Windows:** o SmartScreen; o Media Feature Pack nas edições "N";
     - **Linux:** `sudo apt install ./linea_*.deb` ou o AppImage (`chmod +x`);
-    - **atualizações:** o que o app pede ao GitHub e como desligar.
+    - **atualizações:** o que o app pede ao GitHub e como desligar (o item "Procurar atualizações automaticamente" da bandeja).
     - O plano 9 cuida do resto do README.
   - `AGENTS.md`: uma seção "Release" curta (tag → rascunho → o dono publica; `vars.LINEA_MAC_SIGNING`; onde ficam as chaves; `forbidden-strings.txt` como a lista única de seams).
   - `THIRD_PARTY.md`:
@@ -540,6 +550,7 @@ Esta task só começa quando o dono tiver a conta Apple Developer e os segredos 
    - **Custo:**
      - no caminho A, cada pessoa no Mac passa pela tela do Gatekeeper uma vez, o que fere a "instalação sem atrito" do spec;
      - no caminho B, US$ 99 por ano e a guarda de mais seis segredos.
+   - **Depende de uma medida da Task 7:** se o framework do adapter, em quarentena, não carregar pelo perl depois do "Abrir assim mesmo", o caminho A perde a fonte de mídia do Mac para quem baixou pelo navegador. Nesse caso, recomendo comprar a conta antes da primeira release pública, não só antes do anúncio.
 2. **Atualização automática: padrão ligado ou desligado.**
    - **Recomendo** checar sozinho (ligado), avisar, e instalar só no clique.
    - **Custo:** um pedido ao GitHub a cada 6 h, que revela o IP e a versão ao GitHub. Desligado por padrão, quase ninguém atualiza, e uma correção do yt-dlp ou da InnerTube não chega.
@@ -554,44 +565,25 @@ Esta task só começa quando o dono tiver a conta Apple Developer e os segredos 
      - guarde uma cópia off-line (gerenciador de senhas);
      - não reaproveite a chave do repo arquivado.
    - **Custo:** perder a chave quebra a atualização de todo mundo que já instalou: cada um teria de baixar de novo à mão. Vazar a chave deixa alguém publicar uma "atualização" que os apps aceitam.
-5. **Instalador do Windows: NSIS ou MSI.**
-   - **Recomendo** NSIS em `currentUser`.
-   - **A favor:**
-     - instala sem administrador;
-     - tem ganchos para o runtime do VC++;
-     - o updater o roda em modo `passive`.
+5. **Windows: tipo de instalador e o runtime do Visual C++ dentro dele.**
+   - **Recomendo** NSIS em `currentUser`, levando o `vc_redist.x64.exe` (cerca de 25 MB a mais; tamanho medido na Task 4) e instalando-o só quando falta.
+   - **A favor:** instala sem administrador; tem ganchos para o runtime; o updater o roda em modo `passive`.
    - **Custo:**
      - o MSI é o formato que empresas distribuem por política (GPO), e o NSIS não;
-     - em `currentUser`, instalar o redistributable (só quando falta) pede UAC uma vez.
-6. **Formatos de Linux e o GStreamer embutido.**
-   - **Recomendo** `.deb` e AppImage, como no spec.
+     - em `currentUser`, instalar o redistributable (só quando falta) pede UAC uma vez;
+     - sem levar o runtime, quem não o tem fica sem sincronia por áudio até instalá-lo à mão: o app mostra `unavailable("windows-runtime")`, mas a pessoa não sabe o que fazer.
+6. **Linux: formatos, GStreamer embutido e base do build.**
+   - **Recomendo** `.deb` e AppImage, como no spec, montados em `ubuntu-22.04` (glibc 2.35: Debian 12, Ubuntu 22.04 e 24.04, Mint 21+). Sem `.rpm`, Flatpak ou Snap no beta.
    - **Custo:**
-     - o AppImage com `bundleMediaFramework` leva os plugins do GStreamer e o `gst-libav` com o FFmpeg do Ubuntu. Se esse FFmpeg for `--enable-gpl` (a Task 3 confere), o pacote leva código GPL dentro de um app MIT, o que pede a oferta de fonte e o registro no `THIRD_PARTY.md`;
-     - os decodificadores H.264/AAC têm patentes em alguns países.
-   - **Alternativa:** um AppImage sem codecs, que pede ao usuário os pacotes do sistema. É mais simples de licenciar, mas o player pode não tocar.
-   - **Sem `.rpm`, Flatpak ou Snap no beta.**
-7. **Base do build do Linux.**
-   - **Recomendo** `ubuntu-22.04` (glibc 2.35): roda em mais distribuições (Debian 12, Ubuntu 22.04 e 24.04, Mint 21+).
-   - **Custo:**
-     - o `ubuntu-24.04` exige glibc 2.39 na máquina do usuário;
-     - o `ubuntu-22.04` dos runners do GitHub tem prazo de aposentadoria, ainda não conferido para 2027;
-     - o WebKitGTK do 22.04 é mais velho que o do 24.04, onde o plano 5 mediu o player.
-8. **CrispASR do Mac: dentro do `.app` ou baixado no primeiro uso.**
-   - **Recomendo** dentro do `.app`:
-     - uma regra só no Mac;
-     - assinado e, no caminho B, notarizado junto;
-     - funciona sem rede logo depois de instalar (o modelo ainda vem sob demanda, spec 4.7).
+     - o AppImage com `bundleMediaFramework` leva os plugins do GStreamer e o `gst-libav` com o FFmpeg do Ubuntu. Se esse FFmpeg for `--enable-gpl` (a Task 3 confere), o pacote leva código GPL dentro de um app MIT, o que pede a oferta de fonte e o registro no `THIRD_PARTY.md`; os decodificadores H.264/AAC têm patentes em alguns países. A alternativa, um AppImage sem codecs, é mais simples de licenciar, mas o player pode não tocar;
+     - o `ubuntu-24.04` exigiria glibc 2.39 na máquina do usuário; o `ubuntu-22.04` dos runners do GitHub tem prazo de aposentadoria, não conferido para 2027, e um WebKitGTK mais velho que o do 24.04, onde o plano 5 mediu o player.
+7. **CrispASR do Mac: dentro do `.app` ou baixado no primeiro uso.**
+   - **Recomendo** dentro do `.app`: uma regra só no Mac; assinado e, no caminho B, notarizado junto; funciona sem rede logo depois de instalar (o modelo ainda vem sob demanda, spec 4.7).
    - **Custo:** o tamanho do binário em todo download (medido na Task 2; não medido ainda). A alternativa é publicar o binário do Mac como asset da release e baixá-lo com sha256 fixado, como no Linux e no Windows (`provision.rs:63-79`).
-9. **Mac Intel.**
-   - **Recomendo** só Apple Silicon: o CrispASR do projeto é Metal em arm64, e o spec só mediu Apple Silicon.
-   - **Custo:** Macs Intel ficam de fora do beta.
-10. **Versão mínima do macOS.**
-    - **Recomendo** 15.0: a menor versão em que alguém mediu o app (o `macos-15` do GitHub).
-    - **Custo:** quem está no 14 ou antes não instala. Baixar o mínimo pede medir o `mediaremote-adapter` e o WKWebView do player nessas versões.
-11. **Homebrew (o "bônus" do spec 4.7).**
-    - **Recomendo** só depois do caminho B.
-    - O Homebrew 5.0 marcou para desativar, em setembro de 2026, os casks que não passam no Gatekeeper, e tirou o `--no-quarantine` (notas do Homebrew 5.0.0 e 6.0.0). Não conferi se a desativação aconteceu.
-    - Um tap próprio com o app ad-hoc teria o mesmo atrito do `.dmg` e mais um repo para manter.
-12. **Runtime do Visual C++ dentro do instalador.**
-    - **Recomendo** levá-lo (cerca de 25 MB a mais no instalador; tamanho a medir na Task 4).
-    - **Custo:** sem ele, quem não tem o runtime fica sem sincronia por áudio até instalá-lo à mão. O app mostra `unavailable("windows-runtime")`, mas a pessoa não sabe o que fazer.
+8. **Mac: só Apple Silicon e macOS 15 ou mais novo.**
+   - **Recomendo** só arm64 (o CrispASR do projeto é Metal em arm64, e o spec só mediu Apple Silicon) e mínimo 15.0 (a menor versão em que alguém mediu o app, o `macos-15` do GitHub).
+   - **Custo:** Macs Intel e quem está no macOS 14 ou antes ficam de fora. Baixar o mínimo pede medir o `mediaremote-adapter` e o WKWebView do player nessas versões.
+9. **Homebrew (o "bônus" do spec 4.7).**
+   - **Recomendo** só depois do caminho B.
+   - O Homebrew 5.0 marcou para desativar, em setembro de 2026, os casks que não passam no Gatekeeper, e tirou o `--no-quarantine` (notas do Homebrew 5.0.0 e 6.0.0). Não conferi se a desativação aconteceu.
+   - Um tap próprio com o app ad-hoc teria o mesmo atrito do `.dmg` e mais um repo para manter.
