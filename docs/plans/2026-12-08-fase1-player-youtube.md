@@ -350,10 +350,16 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
     - os construtores de hoje (`new`, `with_artwork`, `with_sync`) viram atalhos dela;
     - `AppState.player: Option<PlayerState>`.
   - **`linea_media::own`:**
-    - `OwnIdentity::current() -> OwnIdentity`: o id do próprio Linea, calculado na partida pela regra que a Task 1 registrou para cada SO, sem ids escritos no código;
-    - `is_own_session(source: &str, own: &OwnIdentity) -> bool`;
+    - **A regra, por SO** (medida na Task 1, `embed.md`, "Sessão de mídia do próprio webview"; escolha fixa por plataforma, regra 1 do `AGENTS.md`):
+      - **Linux:** a sessão é `mpris:org.webkit.app-<sha256 do caminho absoluto do executável>`, seguida do fim ou de `.` (o WebKitGTK acrescenta `.Sandboxed.instance-<n>`). O hash é calculado na partida, a partir de `std::env::current_exe()`. Só o `source` decide.
+      - **Mac e Windows:** o `source` é o do webview, igual para qualquer app que o embuta (`mediaremote:com.apple.WebKit.GPU` e `gsmtc:msedgewebview2.exe`; esses dois nomes são do SO, não do app, e ficam no código). Só o `source` filtraria a mídia de outros apps com webview, por isso a sessão só é do Linea se, além do `source`, o **artista** for igual (sem espaços nas pontas) ao `author` do último relatório aceito do player. Não se usa o título: no Mac, a sessão mostrou o título traduzido do vídeo ("Ed Sheeran - A Sua Forma"), diferente do `getVideoData().title`; o canal bateu nos 32 vídeos nos dois sistemas (medido em 2026-12-14).
+    - **A célula do item próprio:** `linea_core::player::OwnCell` (um `Arc<RwLock<Option<String>>>` com o `author`), com `OwnCell::global()` para o processo.
+      - O `YouTubePlayer` escreve nela a cada relatório aceito que traga `author`. `leave` e `hide` **não** a limpam: o webview pode manter a sessão pausada por um instante depois de desmontar o quadro, e esse "fantasma" nunca pode tomar o relógio (Review Focus 5). Ela só muda quando um relatório de outro vídeo é aceito.
+      - `YouTubePlayer::new` usa `OwnCell::global()`; `YouTubePlayer::with_own_cell(queue, sink, persist, cell)` serve aos testes.
+    - `OwnIdentity::current() -> OwnIdentity`: a regra do SO em que roda, com `OwnCell::global()`; `OwnIdentity::for_os(os, exe_path, cell)` monta a de qualquer SO nos testes;
+    - `is_own_session(np: &NowPlaying, own: &OwnIdentity) -> bool` (usa `source` e, no Mac e no Windows, `artist`);
     - `Latest::default()` carrega `OwnIdentity::current()` (os três leitores usam `Latest::default()`, então todos ficam filtrados sem mexer em `dbus_io.rs` e `winrt_io.rs`); `Latest::with_own(OwnIdentity)` serve aos testes sintéticos por SO;
-    - o filtro fica no ponto único que escolhe: `Latest::update` (`latest.rs`) descarta a sessão do próprio Linea antes do `choose`, e `Latest::refresh_if_newer` recusa um relatório dela. No Mac, o `needs_recheck` de `mediaremote/adapter_io.rs` ignora a sessão do próprio Linea.
+    - o filtro fica no ponto único que escolhe: `Latest::update` (`latest.rs`) descarta a sessão do próprio Linea antes do `choose`, e `Latest::refresh_if_newer` recusa um relatório dela. No Mac, o `needs_recheck` de `mediaremote/adapter_io.rs` ignora a sessão do próprio Linea, só chamando `is_own_session` (testado em `latest.rs`): esse arquivo só compila no Mac, e a mudança nele fica numa chamada, conferida pelo `media-macos` do CI.
 
 - [ ] **Step 1: Testes que falham** (`player/tests.rs`, com um `sink` que grava os comandos):
   - `queue_ops_keep_the_current_item`: remover antes do atual e mover o atual mantêm o mesmo `video_id` como atual.
@@ -388,7 +394,11 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
     - `paused_player_keeps_the_clock_over_a_paused_system`;
     - `fake_still_owns_the_clock`.
   - **Hub:** `player_state_is_in_the_state_json`.
-  - **`linea-media`:** `lineas_own_session_is_never_a_candidate` (em `latest.rs`, testável em qualquer SO): uma `OwnIdentity` sintética de cada SO, montada pela regra da Task 1, faz o `Latest` descartar a sessão com esse id e manter a de outro app; e `refresh_if_newer` recusa a dela.
+  - **`linea-media`** (em `latest.rs`, testável em qualquer SO, com `OwnIdentity::for_os` de cada SO):
+    - `lineas_own_session_is_never_a_candidate`: o `Latest` descarta a sessão do próprio Linea e mantém a de outro app; `refresh_if_newer` recusa a dela;
+    - `linux_own_session_is_the_exact_exe_hash`: `mpris:org.webkit.app-<hash>.Sandboxed.instance-3` é própria; o hash de outro caminho e um prefixo do hash não são;
+    - `a_webview_session_of_another_app_is_kept`: no Mac e no Windows, o mesmo `source` com outro artista fica, e sem `author` na célula nada é descartado;
+    - `the_own_session_stays_filtered_after_leave_and_hide`: com a célula preenchida, a sessão pausada do webview continua descartada depois de `leave` e `hide`.
 - [ ] **Step 2:** falham.
 - [ ] **Step 3: Implementar.** Um `Mutex` só no `YouTubePlayer` guarda a fila, o último relatório, o status, `shown`, `visible`, o quadro pronto e o `Load` guardado. O `sink` e o `persist` são chamados fora dele.
 - [ ] **Step 4:** os testes passam; o e2e base continua verde (o roteador mudou).
