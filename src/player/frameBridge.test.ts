@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { PLAYER_COMMAND_EVENT, connectFrame, frameAttributes } from "./frameBridge";
 import type { FrameSnapshot } from "./report";
 
@@ -114,5 +116,34 @@ describe("frame bridge", () => {
       allow: "autoplay; encrypted-media; fullscreen; picture-in-picture",
     });
     expect(attributes.sandbox).not.toContain("allow-top-navigation");
+  });
+
+  test("a_ready_from_an_earlier_stay_never_drives_the_new_frame", async () => {
+    // Two stays in the mode, as `{#key stay}` makes them: the first frame's bridge, then the second's
+    // with a new frame window and the next session, sharing the page's message listeners.
+    const r = rig();
+    const firstFrame = r.frameWindow;
+    const secondFrame = { postMessage: (message: unknown, origin: string) => r.posted.push([message, origin]) };
+    const offFirst = await connectFrame({ ...r.deps, session: 1, target: () => firstFrame });
+    // The page never saw the first stay end (hidden and reopened within one state tick): its bridge is
+    // still up when the second comes, and its `ready` says the first stay, which Rust ignores.
+    await connectFrame({ ...r.deps, session: 2, target: () => secondFrame });
+    r.message(firstFrame, FRAME_ORIGIN, { linea: 1, ready: true });
+    expect(r.invoked).toEqual([["player_frame_ready", { session: 1 }]]);
+    // The key replaced the first frame: its bridge is gone, and a late `ready` from it reaches nothing.
+    offFirst();
+    r.invoked.length = 0;
+    r.message(firstFrame, FRAME_ORIGIN, { linea: 1, ready: true });
+    expect(r.invoked).toEqual([]);
+    // Only the new frame's `ready`, with the new stay, drives the player.
+    r.message(secondFrame, FRAME_ORIGIN, { linea: 1, ready: true });
+    expect(r.invoked).toEqual([["player_frame_ready", { session: 2 }]]);
+  });
+
+  test("the_surface_keys_the_frame_on_the_stay_it_passes_down", () => {
+    // One value keys the block and is the frame's session: a new stay is a new frame and a new bridge.
+    const surface = readFileSync(join(import.meta.dir, "YouTubeSurface.svelte"), "utf8");
+    expect(surface).toMatch(/const stay = \$derived\(player\?\.session \?\? 0\);/);
+    expect(surface).toMatch(/\{#key stay\}\s*<PlayerFrame [^>]*session=\{stay\}[^>]*\/>\s*\{\/key\}/);
   });
 });

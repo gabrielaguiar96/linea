@@ -19,7 +19,9 @@
 // (docs/spikes/sync-gate/results/embed.md, "Anúncio"): what it measured is that no video changed id
 // or duration and none had its position go back. So during the ad the content keeps its id and its
 // duration, reads 0 and is buffering (the content is not playing); a pause holds the ad, and a seek
-// never skips it.
+// never skips it. With `adState: "playing"` (the adversarial ad), the player says PLAYING through the
+// ad while the content's time stays frozen at 0: what an ad that reports itself as playback would look
+// like to the app, short of a clock going back, which Task 1 never saw.
 //
 // Test-only messages from the parent (never in /yt-frame.js, which ships in release):
 // - `{ linea: 1, test: "open" }` from a parent origin: `window.open` of a YouTube watch page, as a
@@ -100,7 +102,7 @@
     start() {
       if (this.adLeftMs > 0) {
         this.adSince = Date.now();
-        this.setState(S.BUFFERING);
+        this.setState(this.video.adState === "playing" ? S.PLAYING : S.BUFFERING);
         return;
       }
       this.setState(S.BUFFERING);

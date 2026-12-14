@@ -167,6 +167,25 @@ describe("yt-fake.js", () => {
     expect(fake.player.getDuration()).toBe(30);
   });
 
+  test("an_ad_that_says_playing_keeps_the_content_frozen_at_0", () => {
+    // The adversarial ad (`adState: "playing"`): the player says PLAYING through the ad, and the
+    // content's time stands at 0 until the ad is over; then the content plays from 0, never going back.
+    const fake = boot();
+    fake.player.loadVideoById({ videoId: "lineaadply1", startSeconds: 0 });
+    fake.advance(200);
+    for (let i = 0; i < 9; i += 1) {
+      fake.advance(500);
+      expect(fake.player.getPlayerState()).toBe(1);
+      expect(fake.player.getCurrentTime()).toBe(0);
+      expect(fake.player.getDuration()).toBe(30);
+      expect(fake.player.getVideoData().video_id).toBe("lineaadply1");
+    }
+    fake.advance(1_000);
+    expect(fake.player.getPlayerState()).toBe(1);
+    expect(fake.player.getCurrentTime()).toBeGreaterThan(0.4);
+    expect(fake.player.getCurrentTime()).toBeLessThan(1);
+  });
+
   test("only_a_parent_origin_opens_a_window_and_the_probe_answers_any", () => {
     const fake = boot();
     fake.fromParent({ linea: 1, test: "open" }, "https://evil.example");

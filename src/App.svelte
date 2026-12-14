@@ -24,19 +24,19 @@
   import {
     type WindowSettings,
     compactFor,
-    dockLockOnResize,
     dockedSettings,
+    enterPlayerWindow,
     type LeaveGuard,
     leaveGuardAfterRequest,
     lyricsPhaseFor,
     playerEntry,
+    playerExit,
     playerSizeToKeep,
-    resizeUnderLeaveGuard,
+    resizeEvent,
     surfaceFor,
   } from "./lib/surface";
   import { type SurfaceAction, toControl } from "./lib/surfaceAction";
   import { currentWordIndex } from "./lib/wordHighlight";
-  import { PLAYER_MIN_SIZE } from "./player/layout";
   import YouTubeSurface from "./player/YouTubeSurface.svelte";
 
   type Size = { width: number; height: number };
@@ -238,12 +238,15 @@
       sizeBeforePlayer = back;
       // Release the mini-player's fixed size, if any, before its rule could run again.
       compactApplied = null;
-      await appWindow.setMaxSize(null);
-      // The size first, then the minimum: the target is never below it (`playerSizeToKeep`), so the
-      // window lands in one step. A minimum raised first grows it on its own on macOS (measured:
-      // 600 × 70 → 600 × 520 → 600 × 600, and 320 × 590 → 480 × 590 → 600 × 600).
-      await resize(target);
-      await appWindow.setMinSize(new LogicalSize(PLAYER_MIN_SIZE.width, PLAYER_MIN_SIZE.height));
+      // The size, then the mode's minimum (in one step, and the minimum even if the resize fails).
+      await enterPlayerWindow(
+        {
+          setMaxSize: (max) => appWindow.setMaxSize(max === null ? null : new LogicalSize(max.width, max.height)),
+          setSize: (next) => resize(next),
+          setMinSize: (min) => appWindow.setMinSize(new LogicalSize(min.width, min.height)),
+        },
+        target,
+      );
     });
   }
 
@@ -252,13 +255,22 @@
     inWindow(async () => {
       const appWindow = getCurrentWindow();
       saveSettings({ ...settings, lastPlayerSize: playerSizeToKeep(size) });
-      const back = sizeBeforePlayer;
+      // Where to: still no lyrics, straight to the mini-player (one landing); else back where it came from.
+      const exit = playerExit(sizeBeforePlayer, size, compactFor(surface, lyricsPhase) === true);
       sizeBeforePlayer = null;
       await appWindow.setMinSize(new LogicalSize(MIN_SIZE.width, MIN_SIZE.height));
       // Set before asking: the event that answers the request may come before `setSize` resolves.
-      leaveGuard = leaveGuardAfterRequest(size, back);
+      leaveGuard = leaveGuardAfterRequest(size, exit.target);
       // Back to the bar, when it came from one: the lock was never released.
-      if (back) await resize(back);
+      if (exit.target) await resize(exit.target);
+      if (exit.compactFrom !== null) {
+        // The mini-player, as its own rule sets it (equal min and max), with the size it gives back.
+        sizeBeforeCompact = exit.compactFrom;
+        compactApplied = { ...COMPACT_SIZE };
+        const fixed = new LogicalSize(COMPACT_SIZE.width, COMPACT_SIZE.height);
+        await appWindow.setMinSize(fixed);
+        await appWindow.setMaxSize(fixed);
+      }
     });
   }
 
@@ -325,9 +337,9 @@
       size = { width: window.innerWidth, height: window.innerHeight };
       // Dragging the bar taller than a bar is leaving the bar; growing into the YouTube mode, and the
       // window still at the player's size while leaving it, are not.
-      const { guarded, next } = resizeUnderLeaveGuard(leaveGuard);
-      leaveGuard = next;
-      if (settings.dockLocked && !dockLockOnResize(surface, true, size.height, guarded)) saveSettings({ ...settings, dockLocked: false });
+      const after = resizeEvent({ surface, locked: settings.dockLocked, height: size.height, guard: leaveGuard });
+      leaveGuard = after.guard;
+      if (settings.dockLocked && !after.locked) saveSettings({ ...settings, dockLocked: false });
     };
     const onVisibility = () => (hidden = document.hidden);
     window.addEventListener("resize", onResize);

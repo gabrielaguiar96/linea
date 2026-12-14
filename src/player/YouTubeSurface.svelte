@@ -66,6 +66,8 @@
   );
 
   const layout = $derived(playerLayout(width, height));
+  /** The stay in the mode (Rust `PlayerState::session`): it keys the frame and is the frame's session. */
+  const stay = $derived(player?.session ?? 0);
   const queue = $derived(player?.queue ?? []);
   const current = $derived(player?.current ?? null);
   const currentItem = $derived(current === null ? null : (queue[current] ?? null));
@@ -110,8 +112,8 @@
 
   <!-- One frame per stay in the mode: a stay the page never saw end (hidden and reopened within one
        state tick) still gets a new frame, whose `ready` is the one the player takes. -->
-  {#key player?.session ?? 0}
-    <PlayerFrame rect={layout.video} session={player?.session ?? 0} placeholder={fixture !== null} />
+  {#key stay}
+    <PlayerFrame rect={layout.video} session={stay} placeholder={fixture !== null} />
   {/key}
 
   <section

@@ -842,3 +842,46 @@ fn adding_and_playing_with_the_mode_closed_opens_it() {
     assert!(rig.player.add(Vec::new(), true, true).queue.len() == 1, "nothing to add plays nothing");
     assert_eq!(rig.take(), []);
 }
+
+#[test]
+fn a_playing_report_that_does_not_move_holds_the_clock() {
+    // An ad (or a stall) that reports PLAYING with the content's time frozen: two reports a snapshot
+    // apart at the same position say the content is not moving, and the clock holds there instead of
+    // running a report's worth ahead and snapping back at every report.
+    let rig = playing(&["a"], 0);
+    rig.player.report(report("a", ReportedState::Playing, 10_000, T + 250));
+    let np = rig.player.current().unwrap();
+    assert!(!np.playing, "the content is not moving");
+    assert_eq!(np.position_now(T + 5_000), 10_000);
+    rig.player.report(report("a", ReportedState::Playing, 10_000, T + 500));
+    assert_eq!(rig.player.current().unwrap().position_now(T + 5_000), 10_000, "still held");
+    assert_eq!(rig.player.state().status, PlayerStatus::Playing, "the player itself still says playing");
+    // Leaving the mode while held freezes the clock where the content stands, not a report's worth on.
+    let held = Rig::new(queue_of(&["a"]));
+    held.player.show();
+    held.player.frame_ready(held.player.state().session);
+    held.player.queue(QueueOp::Play { index: 0 });
+    held.player.report(report("a", ReportedState::Playing, 0, T));
+    held.player.report(report("a", ReportedState::Playing, 0, T + 250));
+    held.at(T + 2_000);
+    held.player.leave();
+    assert_eq!(held.player.current().unwrap().position_now(T + 9_000), 0);
+    // The content moves again: the clock runs from the report that shows it.
+    rig.player.report(report("a", ReportedState::Playing, 10_100, T + 600));
+    let np = rig.player.current().unwrap();
+    assert!(np.playing);
+    assert_eq!(np.position_now(T + 1_600), 11_100);
+}
+
+#[test]
+fn two_snapshots_taken_together_are_not_a_stall() {
+    // A state change's snapshot and the interval's can be taken a few ms apart, at the same position.
+    let rig = playing(&["a"], 0);
+    rig.player.report(report("a", ReportedState::Playing, 10_000, T + 20));
+    assert!(rig.player.current().unwrap().playing);
+    // Nor is the same position in another video, or after a pause.
+    let rig = playing(&["a"], 0);
+    rig.player.report(report("a", ReportedState::Paused, 10_000, T + 250));
+    rig.player.report(report("a", ReportedState::Playing, 10_000, T + 500));
+    assert!(rig.player.current().unwrap().playing, "a play from a pause starts where it stood");
+}

@@ -17,11 +17,19 @@ type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 /// The source that names the player's tracks.
 const SOURCE: &str = "linea:youtube";
 
+/// Two PLAYING reports at least this far apart at the same position say the content is not moving
+/// (an ad that reports itself as playback, or a stall): the frame reports every 250 ms, and a state
+/// change's snapshot and the interval's can land a few ms apart at the same reading.
+const STALL_GAP_MS: u64 = 100;
+
 /// Everything the player knows, behind its one `Mutex`.
 struct Inner {
     queue: Queue,
     /// The last accepted report of the current item: the clock.
     last: Option<PlayerReport>,
+    /// The last two PLAYING reports read the same position (`STALL_GAP_MS` apart): the content is not
+    /// moving, so the clock holds at it instead of running ahead and snapping back at every report.
+    stalled: bool,
     status: PlayerStatus,
     /// The YouTube mode is open. Only the player writes it.
     shown: bool,
@@ -182,9 +190,12 @@ impl Inner {
 
     /// The last report, frozen at `now_ms`: a paused clock at where it was.
     fn freeze(&mut self, now_ms: u64) {
+        let stalled = std::mem::take(&mut self.stalled);
         let Some(last) = self.last.as_mut() else { return };
         if last.state == ReportedState::Playing {
-            last.position_ms += now_ms.saturating_sub(last.position_at_ms);
+            if !stalled {
+                last.position_ms += now_ms.saturating_sub(last.position_at_ms);
+            }
             if let Some(duration) = last.duration_ms {
                 last.position_ms = last.position_ms.min(duration);
             }
@@ -262,6 +273,7 @@ impl YouTubePlayer {
         let inner = Inner {
             queue,
             last: None,
+            stalled: false,
             status: PlayerStatus::Idle,
             shown: false,
             window_visible: false,
@@ -428,6 +440,7 @@ impl YouTubePlayer {
             inner.queue.position_ms = report.position_ms;
             match report.state {
                 ReportedState::Ended => {
+                    inner.stalled = false;
                     inner.last = Some(report);
                     inner.advance(fx);
                     return;
@@ -447,6 +460,13 @@ impl YouTubePlayer {
             if paused && (!was_paused || report.position_ms != saved_position) {
                 inner.save(fx); // every pause, and every seek while paused or cued
             }
+            inner.stalled = report.state == ReportedState::Playing
+                && inner.last.as_ref().is_some_and(|last| {
+                    last.state == ReportedState::Playing
+                        && last.video_id == report.video_id
+                        && last.position_ms == report.position_ms
+                        && report.position_at_ms >= last.position_at_ms + STALL_GAP_MS
+                });
             inner.last = Some(report);
         })
     }
@@ -574,7 +594,8 @@ impl NowPlayingSource for YouTubePlayer {
                 duration_ms: item.duration_ms.or(last.duration_ms.filter(|&d| d > 0)),
                 position_ms: last.position_ms,
                 position_at_ms: last.position_at_ms,
-                playing: last.state == ReportedState::Playing,
+                // A stalled PLAYING holds the clock: the content is not moving.
+                playing: last.state == ReportedState::Playing && !inner.stalled,
                 video_id: Some(item.video_id.clone()),
             })
         })

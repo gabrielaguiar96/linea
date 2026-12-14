@@ -40,16 +40,17 @@ ctl fake --title "zzqx linea sem letra" --artist "Ninguém" --duration 180000 --
 ctl wait --state not-found --timeout 10000 >/dev/null
 shoot nolyrics 3
 
-# The YouTube surface, with a queue built by the CLI (no search, no network): at the mode's own size,
-# then beside (the panel on the right) and below (the panel under the video). The runner's screen is
-# 1024 × 768 with the window's left edge at 212, so beside is 810 wide (the narrowest beside is 800):
-# at the mode's own 960 the right of the panel is off the screen.
+# The YouTube surface, with a queue built by the CLI (no search, no network). The runner's screen is
+# 1024 × 768 with the window's left edge at 212, so every shot is at most 812 wide (the mode's own
+# 960 × 600 would put the right of the panel off the screen): `youtube` at 800 × 600, the narrowest
+# beside (at least 800 wide and 1.3 times wider than tall), where the video is at its 480 × 270 minimum;
+# beside at 810 × 520; below (the panel under the video) at 520 × 700.
 ctl fake --clear >/dev/null
 ctl player add --id lineaplay01 --title "Linea player one" --channel "Linea E2E" --duration 20000 >/dev/null
 ctl player add --id lineaplay02 --title "Linea player two" --channel "Linea E2E" --duration 20000 >/dev/null
 ctl player play 0 >/dev/null
 ctl wait --player playing --timeout 30000 >/dev/null
-shoot youtube 3
+ctl window --size 800x600 >/dev/null; shoot youtube 3
 ctl window --size 810x520 >/dev/null; shoot youtube-beside
 ctl window --size 520x700 >/dev/null; shoot youtube-below
 ctl click "[data-player-tab=queue]" >/dev/null; shoot youtube-below-queue
