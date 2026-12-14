@@ -12,6 +12,15 @@ export const PLAYER_MIN_SIZE = { width: 480, height: 520 } as const;
 /** The mode's first size, until the owner resizes it (`lastPlayerSize`). */
 export const PLAYER_DEFAULT_SIZE = { width: 960, height: 600 } as const;
 
+/** The smallest video the mode shows (YouTube's minimum embed size). */
+export const VIDEO_MIN = { width: 480, height: 270 } as const;
+
+/** The video box is at least 480 × 270: before that (the page not laid out yet, the window still
+ *  on its way to the mode's size), the player is not loaded at all. */
+export function videoFits(video: Rect): boolean {
+  return video.width >= VIDEO_MIN.width && video.height >= VIDEO_MIN.height;
+}
+
 /** The panel's height below the video never goes under this. */
 const BELOW_PANEL_MIN = 200;
 const PANEL_SHARE = 0.36;

@@ -1,11 +1,11 @@
 // Which surface the window shows, from its size and the lyrics: one rule, in one place (the old UI
 // spread it over three files, and that is what made it "totally different").
-import { wantsCompact } from "./autoCompact";
+import { restoreStillValid, wantsCompact } from "./autoCompact";
 import { dockLockAfterResize, isDockSurface } from "./dock";
 import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
 import type { LyricsStatus } from "./state";
 import { twoColumnProgress } from "./twoColumn";
-import { PLAYER_DEFAULT_SIZE } from "../player/layout";
+import { PLAYER_DEFAULT_SIZE, PLAYER_MIN_SIZE } from "../player/layout";
 
 export type Surface = "idle" | "column" | "wide" | "bar" | "nolyrics" | "youtube";
 
@@ -62,11 +62,26 @@ export interface WindowSettings {
 
 /**
  * The bar lock after a resize: dragging the bar taller than a bar leaves it, but never in the
- * YouTube mode (growing from the bar to the player's size must not forget the bar it came from).
+ * YouTube mode (growing from the bar to the player's size must not forget the bar it came from),
+ * nor while `leaving` it: the surface is the bar again before the window is, and a resize event
+ * still at the player's size (whenever it comes) is not the owner dragging the bar taller.
  */
-export function dockLockOnResize(surface: Surface, locked: boolean, height: number): boolean {
-  if (surface === "youtube") return locked;
+export function dockLockOnResize(surface: Surface, locked: boolean, height: number, leaving = false): boolean {
+  if (surface === "youtube" || leaving) return locked;
   return dockLockAfterResize(locked, height);
+}
+
+/**
+ * Whether leaving the YouTube mode is over at `size`: there was no size to go back to, or the
+ * window reports the one it went back to. Until then the bar lock holds (`dockLockOnResize`).
+ */
+export function leaveLanded(size: Size, back: Size | null): boolean {
+  return back === null || restoreStillValid(size, back);
+}
+
+/** The YouTube mode's size to remember: whole pixels, never below the mode's minimum. */
+export function playerSizeToKeep(size: Size): [number, number] {
+  return [Math.max(PLAYER_MIN_SIZE.width, Math.round(size.width)), Math.max(PLAYER_MIN_SIZE.height, Math.round(size.height))];
 }
 
 /**
@@ -85,7 +100,8 @@ export function dockedSettings<S extends WindowSettings>(settings: S, tall: Size
 
 /**
  * Entering the YouTube mode: where to come back to (from the mini-player, the size before it, as
- * `dock()` does; otherwise the current size) and the size to open at.
+ * `dock()` does; otherwise the current size) and the size to open at, never below the mode's
+ * minimum (a saved size from an older build, or a hand-edited settings file).
  */
 export function playerEntry(input: {
   size: Size;
@@ -94,6 +110,8 @@ export function playerEntry(input: {
   lastPlayerSize: [number, number] | null;
 }): { back: Size; target: Size } {
   const back = input.compact !== null && input.sizeBeforeCompact !== null ? { ...input.sizeBeforeCompact } : { ...input.size };
-  const [width, height] = input.lastPlayerSize ?? [PLAYER_DEFAULT_SIZE.width, PLAYER_DEFAULT_SIZE.height];
+  const [width, height] = playerSizeToKeep(
+    input.lastPlayerSize ? { width: input.lastPlayerSize[0], height: input.lastPlayerSize[1] } : PLAYER_DEFAULT_SIZE,
+  );
   return { back, target: { width, height } };
 }

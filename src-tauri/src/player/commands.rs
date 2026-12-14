@@ -1,5 +1,6 @@
 //! The YouTube mode's commands, all called by the `main` window's page. None needs a new
 //! permission: the page is local and the app declares no ACL manifest of its own.
+use linea_core::playback::now_ms;
 use linea_core::player::{PlayerReport, PlayerState, QueueOp};
 use linea_core::youtube::{searcher_for, SearchResult, DATA_API_BASE_URL};
 use serde::Serialize;
@@ -58,6 +59,17 @@ pub async fn player_search(context: State<'_, AppContext>, query: String) -> Res
 #[tauri::command]
 pub fn player_queue(context: State<'_, AppContext>, op: QueueOp) -> PlayerState {
     context.player.queue(op)
+}
+
+/// Adds a search result to the queue (appended, or `next` right after the current item) and, with
+/// `play`, plays it, in one step. Only here does a result become a queue item.
+#[tauri::command]
+pub fn player_add(context: State<'_, AppContext>, result: SearchResult, next: bool, play: bool) -> PlayerState {
+    add_result(&context, result, next, play)
+}
+
+pub fn add_result(context: &AppContext, result: SearchResult, next: bool, play: bool) -> PlayerState {
+    context.player.add(vec![result.into_item(now_ms())], next, play)
 }
 
 #[tauri::command]

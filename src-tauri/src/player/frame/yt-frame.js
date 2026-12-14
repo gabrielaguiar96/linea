@@ -5,7 +5,7 @@
 // The protocol with the parent page (every message is `{ linea: 1, ... }`):
 // - parent → frame: `{ linea: 1, command }`, the Rust `PlayerCommand` (camelCase), taken only from
 //   `window.parent` and only from the parent origins;
-// - frame → parent: `{ linea: 1, ready: true }` on `onReady`, and `{ linea: 1, snapshot }` on every
+// - frame → parent (to the parent's origin only, see `parentOrigin`): `{ linea: 1, ready: true }` on `onReady`, and `{ linea: 1, snapshot }` on every
 //   `onStateChange`, every `onError` and every 250 ms (a timer, never `requestAnimationFrame`, which
 //   stops in a hidden window).
 // The page's own scripts (the embed gate) still hear the player through `window.lineaFrame` and the
@@ -14,17 +14,19 @@
   "use strict";
   const SNAPSHOT_MS = 250;
   const parentOrigins = (document.documentElement.dataset.parentOrigins || "").split(" ").filter(Boolean);
-  const frame = { player: null, parentOrigins };
+  // Where the frame posts: the page's one parent origin or, when it has two (dev builds: the app's
+  // scheme and the dev server), the one the browser names as this frame's parent. Never a guess: a
+  // post to an origin the parent does not have is dropped with a console warning, 4 times a second.
+  const ancestor = window.location.ancestorOrigins ? window.location.ancestorOrigins[0] : undefined;
+  const parentOrigin = parentOrigins.length === 1 ? parentOrigins[0] : parentOrigins.find((origin) => origin === ancestor) || null;
+  const frame = { player: null, parentOrigins, parentOrigin };
   window.lineaFrame = frame;
   const announce = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }));
   /** The video of the last `load`: an error before the player has the video's data is about it. */
   let loadedId = "";
 
-  // Posted to each origin the page may be framed by (`frame-ancestors` holds the same list): the
-  // browser delivers only to the one the parent really has, and never to anyone else.
   const toParent = (message) => {
-    const body = Object.assign({ linea: 1 }, message);
-    for (const origin of parentOrigins) window.parent.postMessage(body, origin);
+    if (parentOrigin !== null) window.parent.postMessage(Object.assign({ linea: 1 }, message), parentOrigin);
   };
 
   // The id is the player's own (`getVideoData()`), never the one asked for: on a change it lags the

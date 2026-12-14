@@ -19,9 +19,19 @@
   import { instrumentalDisplayLines, instrumentalEndsAtMs, type LyricLine } from "./lib/instrumental";
   import { interpolatedPositionMs } from "./lib/playhead";
   import { type Stamp, stamped } from "./lib/stamp";
-  import { applyState, clockInput, initialView, type SearchResult, toQueueItem, trackKey, type WirePlayer, type WireState } from "./lib/state";
+  import { applyState, clockInput, initialView, type QueueOp, type SearchResult, trackKey, type WirePlayer, type WireState } from "./lib/state";
   import { createTicker } from "./lib/ticker";
-  import { type WindowSettings, compactFor, dockLockOnResize, dockedSettings, lyricsPhaseFor, playerEntry, surfaceFor } from "./lib/surface";
+  import {
+    type WindowSettings,
+    compactFor,
+    dockLockOnResize,
+    dockedSettings,
+    leaveLanded,
+    lyricsPhaseFor,
+    playerEntry,
+    playerSizeToKeep,
+    surfaceFor,
+  } from "./lib/surface";
   import { type SurfaceAction, toControl } from "./lib/surfaceAction";
   import { currentWordIndex } from "./lib/wordHighlight";
   import { PLAYER_MIN_SIZE } from "./player/layout";
@@ -208,6 +218,10 @@
   // queue open it the same way as the button. A plain flag, so the 4 Hz state never re-triggers it.
   let inPlayer = false;
   let sizeBeforePlayer: Size | null = null;
+  /** From leaving the mode until the window is back at `leavingTo` (`leaveLanded`): the surface is
+   *  the bar again before the window is, and no resize event of that leave may unlock the bar. */
+  let leavingPlayer = false;
+  let leavingTo: Size | null = null;
   $effect(() => {
     if (fixture) return;
     const youtube = surface === "youtube";
@@ -217,6 +231,8 @@
   });
 
   function enterPlayerSize() {
+    leavingPlayer = false;
+    leavingTo = null;
     inWindow(async () => {
       const appWindow = getCurrentWindow();
       const { back, target } = playerEntry({ size, compact: compactApplied, sizeBeforeCompact, lastPlayerSize: settings.lastPlayerSize });
@@ -230,26 +246,30 @@
   }
 
   function leavePlayerSize() {
+    leavingPlayer = true;
+    leavingTo = null;
     inWindow(async () => {
       const appWindow = getCurrentWindow();
-      saveSettings({ ...settings, lastPlayerSize: [Math.round(size.width), Math.round(size.height)] });
-      await appWindow.setMinSize(new LogicalSize(MIN_SIZE.width, MIN_SIZE.height));
+      saveSettings({ ...settings, lastPlayerSize: playerSizeToKeep(size) });
       const back = sizeBeforePlayer;
       sizeBeforePlayer = null;
+      leavingTo = back;
+      await appWindow.setMinSize(new LogicalSize(MIN_SIZE.width, MIN_SIZE.height));
       // Back to the bar, when it came from one: the lock was never released.
       if (back) await resize(back);
+      // Already there (or nowhere to go): no resize event will end the leave.
+      if (leaveLanded(size, back)) leavingPlayer = false;
     });
   }
 
-  function queueOp(op: unknown): Promise<WirePlayer | null> {
-    if (fixture) return Promise.resolve(null);
-    return invoke<WirePlayer>("player_queue", { op }).catch(() => null);
+  function queueOp(op: QueueOp) {
+    if (!fixture) void invoke<WirePlayer>("player_queue", { op }).catch(() => {});
   }
 
-  /** "Play": the result goes in as the next item, and plays. */
-  async function playResult(result: SearchResult) {
-    const state = await queueOp({ op: "add", items: [toQueueItem(result, Date.now())], next: true });
-    if (state !== null) await queueOp({ op: "play", index: state.current === null ? 0 : state.current + 1 });
+  /** A search result into the queue: "Play" puts it next and plays it, "Add" appends it. One call
+   *  each: Rust adds and plays in one step, and builds the queue item from the result. */
+  function addResult(result: SearchResult, play: boolean) {
+    if (!fixture) void invoke<WirePlayer>("player_add", { result, next: play, play }).catch(() => {});
   }
 
   function playerMode(open: boolean) {
@@ -303,8 +323,10 @@
     const stop = fixture ? Promise.resolve(() => {}) : listen<WireState>("linea://state", (event) => onState(event.payload));
     const onResize = () => {
       size = { width: window.innerWidth, height: window.innerHeight };
-      // Dragging the bar taller than a bar is leaving the bar; growing into the YouTube mode is not.
-      if (settings.dockLocked && !dockLockOnResize(surface, true, size.height)) saveSettings({ ...settings, dockLocked: false });
+      // Dragging the bar taller than a bar is leaving the bar; growing into the YouTube mode, and the
+      // window still at the player's size while leaving it, are not.
+      if (settings.dockLocked && !dockLockOnResize(surface, true, size.height, leavingPlayer)) saveSettings({ ...settings, dockLocked: false });
+      if (leavingPlayer && leavingTo !== null && leaveLanded(size, leavingTo)) leavingPlayer = false;
     };
     const onVisibility = () => (hidden = document.hidden);
     window.addEventListener("resize", onResize);
@@ -340,9 +362,9 @@
         sync: fixture ? null : view.sync,
       }}
       fixture={fixture?.youtube ? { tab: fixture.youtube.tab, query: fixture.youtube.query, results: fixture.youtube.results } : null}
-      onQueue={(op) => void queueOp(op)}
-      onPlayResult={(result) => void playResult(result)}
-      onAddResult={(result) => void queueOp({ op: "add", items: [toQueueItem(result, Date.now())], next: false })}
+      onQueue={queueOp}
+      onPlayResult={(result) => addResult(result, true)}
+      onAddResult={(result) => addResult(result, false)}
       onLeave={() => playerMode(false)}
       onHide={() => {
         if (!fixture) void invoke("hide_main");

@@ -444,6 +444,33 @@ mod tests {
         assert!(!config.contains(KEY), "{config}");
     }
 
+    /// "Tocar" on a search result: the page sends the result as the search gave it, and one call adds
+    /// it right after the current item and plays it, saved with it current.
+    #[test]
+    fn playing_a_search_result_adds_and_plays_it_in_one_call() {
+        use crate::player::commands::add_result;
+        use linea_core::player::{ItemSource, Queue};
+        use linea_core::youtube::SearchResult;
+        let dir = tempfile::tempdir().unwrap();
+        let context = context_in(dir.path());
+        let from_page = serde_json::json!({
+            "videoId": "OA2YUsJyQI0", "title": "the cure", "channel": "Olivia Rodrigo",
+            "durationMs": 214_000, "thumbnailUrl": null, "from": "innertube"
+        });
+        let result: SearchResult = serde_json::from_value(from_page).expect("the page's result");
+        let state = add_result(&context, result.clone(), false, false);
+        assert_eq!((state.queue.len(), state.current, state.shown), (1, None, false), "add alone only adds");
+        let state = add_result(&context, result, true, true);
+        assert_eq!(state.queue.len(), 2);
+        assert_eq!(state.current, Some(0), "next with nothing current goes first, and plays");
+        assert!(state.shown, "playing opens the mode");
+        let item = &state.queue[0];
+        assert_eq!((item.video_id.as_str(), item.title.as_deref(), item.from), ("OA2YUsJyQI0", Some("the cure"), ItemSource::Innertube));
+        assert!(item.fetched_at_ms > 0, "the item is stamped when added");
+        let saved: Queue = serde_json::from_str(&std::fs::read_to_string(dir.path().join("queue.json")).unwrap()).unwrap();
+        assert_eq!(saved.current, Some(0));
+    }
+
     /// The tray's and the close button's paths (`show_main`, `hide_main`, `toggle_main`, and the
     /// tray's "YouTube" through the player's `Show`) write the ticker's reading and tell the player.
     #[test]

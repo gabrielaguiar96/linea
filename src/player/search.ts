@@ -1,0 +1,60 @@
+import type { SearchResult } from "../lib/state";
+
+/** What the search tab shows. `error` is the command's code (`network | changed | quota | key-rejected`). */
+export interface SearchView {
+  query: string;
+  results: SearchResult[] | null;
+  error: string | null;
+  searching: boolean;
+}
+
+export interface SearchSession {
+  get(): SearchView;
+  /** Calls `listener` now and at every change; returns the unsubscribe. */
+  subscribe(listener: (view: SearchView) => void): () => void;
+  setQuery(query: string): void;
+  /** Searches the current query. Only the last search lands. */
+  run(): Promise<void>;
+}
+
+/**
+ * The YouTube search of one stay in the mode, owned by the surface and not by the search tab: the
+ * query and the results outlive a switch to the lyrics or the queue, so coming back costs no new
+ * search (and no Data API quota). `search` is `player_search`; `null` (the snapshot rig) shows
+ * `initial` as is and never searches.
+ */
+export function createSearchSession(
+  search: ((query: string) => Promise<SearchResult[]>) | null,
+  initial: { query: string; results: SearchResult[] } | null = null,
+): SearchSession {
+  let view: SearchView = { query: initial?.query ?? "", results: initial?.results ?? null, error: null, searching: false };
+  const listeners = new Set<(view: SearchView) => void>();
+  let generation = 0;
+
+  const set = (next: Partial<SearchView>) => {
+    view = { ...view, ...next };
+    for (const listener of listeners) listener(view);
+  };
+
+  return {
+    get: () => view,
+    subscribe(listener) {
+      listeners.add(listener);
+      listener(view);
+      return () => listeners.delete(listener);
+    },
+    setQuery: (query) => set({ query }),
+    async run() {
+      const asked = view.query.trim();
+      if (asked === "" || search === null) return;
+      const mine = ++generation;
+      set({ searching: true, error: null });
+      try {
+        const found = await search(asked);
+        if (mine === generation) set({ results: found, searching: false });
+      } catch (code) {
+        if (mine === generation) set({ results: null, error: typeof code === "string" ? code : "network", searching: false });
+      }
+    },
+  };
+}

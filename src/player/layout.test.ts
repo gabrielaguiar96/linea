@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { CHROME_ROW_HEIGHT } from "../lib/design";
-import { type Rect, playerLayout } from "./layout";
+import { type Rect, PLAYER_MIN_SIZE, playerLayout, videoFits } from "./layout";
 
 /** Every window size of the mode, 480 × 520 to 1920 × 1200, with the edges named in the brief. */
 function grid(): [number, number][] {
@@ -90,5 +90,14 @@ describe("player layout", () => {
         expect(r.width >= 0 && r.height >= 0).toBe(true);
       }
     }
+  });
+
+  test("the_player_loads_only_once_the_video_fits", () => {
+    expect(videoFits(playerLayout(0, 0).video)).toBe(false);
+    expect(videoFits(playerLayout(320, 54).video)).toBe(false);
+    expect(videoFits({ x: 0, y: 0, width: 480, height: 269 })).toBe(false);
+    expect(videoFits({ x: 0, y: 0, width: 479, height: 270 })).toBe(false);
+    expect(videoFits(playerLayout(PLAYER_MIN_SIZE.width, PLAYER_MIN_SIZE.height).video)).toBe(true);
+    expect(videoFits(playerLayout(960, 600).video)).toBe(true);
   });
 });

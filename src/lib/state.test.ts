@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { applyState, initialView, toQueueItem, trackKey, type WirePlayer, type WireState } from "./state";
+import { applyState, initialView, trackKey, type WirePlayer, type WireState } from "./state";
 
 const wire = (over: Partial<WireState> = {}): WireState => ({
   nowPlaying: { title: "the cure", artist: "Olivia Rodrigo" },
@@ -140,10 +140,5 @@ describe("applyState", () => {
     expect(trackKey(one)).not.toBe(trackKey(two));
     expect(trackKey(one)).not.toBe(trackKey(none));
     expect(trackKey(none)).toBe(trackKey(applyState(initialView, wire({ nowPlaying: np }))));
-  });
-
-  test("a search result becomes a queue item like the Rust into_item", () => {
-    const result = { videoId: "OA2YUsJyQI0", title: "the cure", channel: "Olivia Rodrigo", durationMs: 214_000, thumbnailUrl: "https://i.ytimg.com/vi/OA2YUsJyQI0/mqdefault.jpg", from: "data-api" as const };
-    expect(toQueueItem(result, 5_000)).toEqual({ ...result, unplayable: null, fetchedAtMs: 5_000 });
   });
 });

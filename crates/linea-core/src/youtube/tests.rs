@@ -79,12 +79,19 @@ async fn fake(answer: fn(&str) -> (u16, &'static str)) -> Fake {
     Fake { url, seen }
 }
 
-/// A base URL where nothing listens.
-fn refused() -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    drop(listener);
-    url
+/// A base URL where nothing listens, for as long as it lives: its port stays bound without a
+/// listen, so a connection is refused and no other test's server can take the port meanwhile
+/// (dropping a listener freed the port for the next `fake()` of a test running in parallel).
+struct Refused {
+    url: String,
+    _socket: tokio::net::TcpSocket,
+}
+
+fn refused() -> Refused {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let url = format!("http://{}", socket.local_addr().unwrap());
+    Refused { url, _socket: socket }
 }
 
 fn innertube(base: &str) -> InnerTube {
@@ -237,7 +244,8 @@ async fn no_results_is_an_empty_list() {
 async fn innertube_server_errors_are_network_errors() {
     let fake = fake(|_| (503, "{}")).await;
     assert!(matches!(innertube(&fake.url).search("q").await, Err(SearchError::Network(_))));
-    assert!(matches!(innertube(&refused()).search("q").await, Err(SearchError::Network(_))));
+    let refused = refused();
+    assert!(matches!(innertube(&refused.url).search("q").await, Err(SearchError::Network(_))));
 }
 
 #[tokio::test]
@@ -329,7 +337,8 @@ async fn a_rejected_key_is_its_own_error() {
 
 #[tokio::test]
 async fn a_network_error_never_shows_the_key() {
-    let Err(SearchError::Network(message)) = DataApi::new(refused(), "sekret".into()).search("q").await else {
+    let refused = refused();
+    let Err(SearchError::Network(message)) = DataApi::new(refused.url.clone(), "sekret".into()).search("q").await else {
         panic!("a refused connection is a network error")
     };
     assert!(!message.contains("sekret"), "{message}");
@@ -426,6 +435,24 @@ fn a_search_result_becomes_a_queue_item() {
         }
     );
     assert_eq!(result(ItemSource::Innertube).into_item(0).from, ItemSource::Innertube);
+}
+
+#[test]
+fn a_search_result_comes_back_from_the_ui_as_it_went() {
+    let sent = result(ItemSource::DataApi);
+    let back: SearchResult = serde_json::from_value(serde_json::to_value(&sent).unwrap()).unwrap();
+    assert_eq!(back, sent);
+}
+
+#[tokio::test]
+async fn a_refused_url_stays_refused_while_other_servers_start() {
+    let refused = refused();
+    let mut servers = Vec::new();
+    for _ in 0..64 {
+        servers.push(fake(|_| (200, INNERTUBE_EMPTY)).await);
+    }
+    assert!(servers.iter().all(|server| server.url != refused.url), "no server took the refused port");
+    assert!(matches!(innertube(&refused.url).search("q").await, Err(SearchError::Network(_))));
 }
 
 #[test]

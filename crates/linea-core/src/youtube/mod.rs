@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::player::{ItemSource, QueueItem};
@@ -24,8 +24,9 @@ const SEARCH_DEADLINE: Duration = Duration::from_secs(10);
 /// Both backends return at most this many videos.
 const MAX_RESULTS: usize = 20;
 
-/// One playable video: live streams and premieres (no duration) never get here.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+/// One playable video: live streams and premieres (no duration) never get here. The UI sends it
+/// back as it got it to add it to the queue: only `into_item` turns a result into a queue item.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchResult {
     pub video_id: String,
