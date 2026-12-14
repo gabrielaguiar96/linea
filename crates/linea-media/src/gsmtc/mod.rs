@@ -71,6 +71,7 @@ pub(crate) fn now_playing_from_fields(f: &GsmtcFields, read_at_ms: u64) -> Optio
         position_ms: u64::try_from(f.position_ticks / TICKS_PER_MS).unwrap_or(0),
         position_at_ms: if updated == 0 || updated > read_at_ms { read_at_ms } else { updated },
         playing: f.status == GsmtcStatus::Playing,
+        video_id: None,
     })
 }
 

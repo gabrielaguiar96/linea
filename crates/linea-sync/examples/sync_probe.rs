@@ -1,8 +1,10 @@
 //! Runs one sync session against the real YouTube, yt-dlp and CrispASR, as the app does it, and
 //! prints each update with the time since the session started (search and download included).
 //!
-//! Usage: `sync_probe <source> <title> <artist> <duration_ms> <lrc_path> <playhead_ms>`, with
-//! `LINEA_CACHE_DIR` set.
+//! Usage: `sync_probe [--video-id ID] <source> <title> <artist> <duration_ms> <lrc_path> <playhead_ms>`,
+//! with `LINEA_CACHE_DIR` set.
+//! - `--video-id ID`: the session syncs that YouTube video, as it does for Linea's own player, and
+//!   skips the search for the equivalent upload.
 //! - Warm (default): the speech server is started before the session clock; its startup time is
 //!   printed apart.
 //! - First use (`SYNC_PROBE_FIRST_USE=1`): the server starts lazily, on the session's first chunk
@@ -49,6 +51,15 @@ impl AudioFetcher for Recording {
         found
     }
 
+    fn known(&self, video_id: &str) -> Result<Option<String>, FetchError> {
+        let known = self.inner.known(video_id);
+        eprintln!("  known {video_id} -> {known:?} (no search)");
+        if let Ok(Some(id)) = &known {
+            *self.picked.lock().unwrap() = Some(id.clone());
+        }
+        known
+    }
+
     async fn download(&self, video_id: &str, dir: &Path) -> Result<PathBuf, FetchError> {
         let at = Instant::now();
         let file = self.inner.download(video_id, dir).await;
@@ -76,16 +87,32 @@ fn median(mut values: Vec<i64>) -> Option<i64> {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    const USAGE: &str = "usage: sync_probe [--video-id ID] <source> <title> <artist> <duration_ms> <lrc_path> <playhead_ms>";
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let video_id = match args.iter().position(|a| a == "--video-id") {
+        Some(at) if at + 1 < args.len() => {
+            let id = args.remove(at + 1);
+            args.remove(at);
+            Some(id)
+        }
+        Some(_) => return Err(USAGE.into()),
+        None => None,
+    };
     let [source, title, artist, duration_ms, lrc_path, playhead_ms] = args.as_slice() else {
-        return Err("usage: sync_probe <source> <title> <artist> <duration_ms> <lrc_path> <playhead_ms>".into());
+        return Err(USAGE.into());
     };
     let (duration_ms, playhead_ms): (u64, u64) = (duration_ms.parse()?, playhead_ms.parse()?);
     let cache = PathBuf::from(std::env::var_os("LINEA_CACHE_DIR").ok_or("set LINEA_CACHE_DIR")?);
     let first_use = std::env::var_os("SYNC_PROBE_FIRST_USE").is_some();
     let lines = parse_lrc(&std::fs::read_to_string(lrc_path)?);
     let choice = std::fs::read_to_string(cache.join("models/backend.json")).unwrap_or_else(|_| "none (Mac build)".into());
-    println!("{} lines, language {:?}, backend.json {choice}, mode {}", lines.len(), language_of(&lines), if first_use { "FIRST-USE" } else { "WARM" });
+    println!(
+        "{} lines, language {:?}, backend.json {choice}, mode {}, {}",
+        lines.len(),
+        language_of(&lines),
+        if first_use { "FIRST-USE" } else { "WARM" },
+        video_id.as_deref().map_or("with search".into(), |id| format!("video {id}, no search"))
+    );
     let ytdlp = YtDlp::new(&cache).await?;
 
     let warm = if first_use {
@@ -110,7 +137,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // `SYNC_PROBE_FROZEN=1` holds the playhead still, to place the chunks where the spike placed them.
     let frozen = std::env::var_os("SYNC_PROBE_FROZEN").is_some();
     let playhead = Arc::new(move || Some(playhead_ms + if frozen { 0 } else { started.elapsed().as_millis() as u64 }));
-    let request = SyncRequest { source: source.clone(), title: title.clone(), artist: artist.clone(), duration_ms, lines: lines.clone() };
+    let request = SyncRequest { source: source.clone(), title: title.clone(), artist: artist.clone(), duration_ms, lines: lines.clone(), video_id };
     let mut rx = run(request, playhead, fetcher.clone(), asr, cache.clone());
     let mut first = true;
     let mut updates = 0;

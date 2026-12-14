@@ -969,3 +969,63 @@ fn prioritizes_inferred_artist_over_channel_name_metadata() {
         candidates
     );
 }
+
+/// A local LRCLIB that finds nothing (404 to every lookup, no search result) and keeps the path and
+/// query of each request it got, in order, decoded.
+async fn recording_lrclib() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut buf = [0u8; 4096];
+            let n = socket.read(&mut buf).await.unwrap_or(0);
+            let head = String::from_utf8_lossy(&buf[..n]).to_string();
+            let target = head.split_whitespace().nth(1).unwrap_or("/");
+            let decoded = urlencoding::decode(target).map(|t| t.into_owned()).unwrap_or_else(|_| target.to_string());
+            let reply = if decoded.starts_with("/api/search") {
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]"
+            } else {
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            };
+            log.lock().unwrap().push(decoded);
+            let _ = socket.write_all(reply.as_bytes()).await;
+        }
+    });
+    (url, seen)
+}
+
+/// What the YouTube player reports (the video's title and its channel, with the video id) asks
+/// LRCLIB for the song itself on the first try: the id never takes the song's place.
+#[tokio::test]
+async fn youtube_video_metadata_reaches_lrclib_as_the_song() {
+    let (url, seen) = recording_lrclib().await;
+    let playing = crate::playback::NowPlaying {
+        source: "youtube".to_string(),
+        title: "Olivia Rodrigo - the cure (Official Video)".to_string(),
+        artist: "OliviaRodrigoVEVO".to_string(),
+        album: None,
+        duration_ms: Some(214_000),
+        position_ms: 0,
+        position_at_ms: 0,
+        playing: true,
+        video_id: Some("OA2YUsJyQI0".to_string()),
+    };
+
+    let found = super::fetch_lyrics(&url, &playing.to_request()).await.unwrap();
+
+    assert_eq!(found, None);
+    let seen = seen.lock().unwrap().clone();
+    let first = seen.first().expect("LRCLIB was asked");
+    assert!(first.starts_with("/api/get?"), "{first}");
+    let param = |name: &str| {
+        first
+            .split(['?', '&'])
+            .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+            .map(String::from)
+    };
+    assert_eq!(param("track_name").as_deref(), Some("the cure"), "{first}");
+    assert_eq!(param("artist_name").as_deref(), Some("Olivia Rodrigo"), "{first}");
+}

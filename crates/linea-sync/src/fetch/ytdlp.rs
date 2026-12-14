@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use linea_proc::{spawn_guarded, Guarded};
 use serde::Deserialize;
 
-use super::{pick_equivalent, AudioFetcher, Candidate, FetchError, SourceKind};
+use super::{pick_equivalent, youtube_video_id, AudioFetcher, Candidate, FetchError, SourceKind};
 use crate::asr::provision::{download_verified, lock_target};
 use crate::on_demand::OnDemand;
 
@@ -108,6 +108,12 @@ fn partial_files(files: &[PathBuf]) -> Vec<PathBuf> {
 pub(crate) fn check_video_id(id: &str) -> Result<(), FetchError> {
     let valid = !id.is_empty() && id.len() <= 32 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
     valid.then_some(()).ok_or_else(|| FetchError::BadVideoId(id.to_string()))
+}
+
+/// What YouTube serves for a video the player names: that video, if `id` is a YouTube id. Nothing
+/// runs: the download checks the rest.
+fn known_youtube_video(id: &str) -> Result<Option<String>, FetchError> {
+    youtube_video_id(id).then(|| Some(id.to_string())).ok_or_else(|| FetchError::BadVideoId(id.to_string()))
 }
 
 #[derive(Deserialize)]
@@ -329,6 +335,10 @@ impl AudioFetcher for YtDlp {
         Ok(pick_equivalent(kind, title, duration_ms, &parse_results(&output.stdout)))
     }
 
+    fn known(&self, video_id: &str) -> Result<Option<String>, FetchError> {
+        known_youtube_video(video_id)
+    }
+
     async fn download(&self, video_id: &str, dir: &Path) -> Result<PathBuf, FetchError> {
         check_video_id(video_id)?;
         let files = audio_paths(dir, video_id);
@@ -349,9 +359,10 @@ impl AudioFetcher for YtDlp {
     }
 }
 
-/// The yt-dlp the app keeps for its whole life, provisioned ([`YtDlp::new`]) by the first `find`,
-/// never earlier. A failed provisioning is that call's error and leaves it unprovisioned: a session
-/// ends on that error, so each session tries at most once and the next session tries again.
+/// The yt-dlp the app keeps for its whole life, provisioned ([`YtDlp::new`]) by the first `find` or
+/// `download`, never earlier (`known` runs nothing). A failed provisioning is that call's error and
+/// leaves it unprovisioned: a session ends on that error, so each session tries at most once and the
+/// next session tries again.
 pub struct OnDemandYtDlp(OnDemand<YtDlp, FetchError>);
 
 impl OnDemandYtDlp {
@@ -368,6 +379,10 @@ impl OnDemandYtDlp {
 impl AudioFetcher for OnDemandYtDlp {
     async fn find(&self, kind: SourceKind, title: &str, artist: &str, duration_ms: u64) -> Result<Option<String>, FetchError> {
         self.0.get().await?.find(kind, title, artist, duration_ms).await
+    }
+
+    fn known(&self, video_id: &str) -> Result<Option<String>, FetchError> {
+        known_youtube_video(video_id)
     }
 
     async fn download(&self, video_id: &str, dir: &Path) -> Result<PathBuf, FetchError> {

@@ -28,6 +28,7 @@ fn now_playing(title: &str, position_ms: u64, at_ms: u64, playing: bool) -> NowP
         position_ms,
         position_at_ms: at_ms,
         playing,
+        video_id: None,
     }
 }
 
@@ -95,6 +96,35 @@ fn track_key_ignores_youtube_noise() {
     noisy.title = "Olivia Rodrigo - the cure (Official Video)".into();
     noisy.artist = "OliviaRodrigoVEVO".into();
     assert_eq!(clean.track_key(), noisy.track_key());
+}
+
+#[test]
+fn track_key_tells_two_videos_of_the_same_song_apart() {
+    let without = now_playing("the cure", 0, 0, true);
+    let identity = crate::identity::document_identity("the cure", "Olivia Rodrigo");
+    assert_eq!(without.track_key(), identity, "without an id, the key of the song alone");
+    let (mut clip, mut studio) = (without.clone(), without.clone());
+    clip.video_id = Some("OA2YUsJyQI0".into());
+    studio.video_id = Some("gqfCRqKDXrA".into());
+    assert_ne!(clip.track_key(), studio.track_key(), "same title and channel, two videos");
+    assert_eq!(clip.track_key(), format!("{identity}#OA2YUsJyQI0"));
+}
+
+#[test]
+fn to_request_carries_the_video_id() {
+    let mut np = now_playing("the cure", 0, 0, true);
+    assert_eq!(np.to_request().video_id, None);
+    np.video_id = Some("OA2YUsJyQI0".into());
+    assert_eq!(np.to_request().video_id.as_deref(), Some("OA2YUsJyQI0"));
+}
+
+#[test]
+fn the_video_id_is_optional_in_json() {
+    let wire = r#"{"source":"fake","title":"t","artist":"a","positionMs":0,"positionAtMs":0,"playing":true}"#;
+    assert_eq!(serde_json::from_str::<NowPlaying>(wire).unwrap().video_id, None);
+    let mut np = now_playing("the cure", 0, 0, true);
+    np.video_id = Some("OA2YUsJyQI0".into());
+    assert_eq!(serde_json::to_value(&np).unwrap()["videoId"], "OA2YUsJyQI0");
 }
 
 #[test]
@@ -587,10 +617,23 @@ async fn sync_starts_when_lyrics_are_found() {
     let request = &sessions[0].request;
     assert_eq!(request.source, "mediaremote:com.google.Chrome", "the source id, unchanged");
     assert_eq!((request.title.as_str(), request.artist.as_str(), request.duration_ms), ("the cure", "Olivia Rodrigo", 214_000));
+    assert_eq!(request.video_id, None, "a source without an id");
     assert_eq!(request.lines, state.lyrics.document.unwrap().lines, "the found lyrics' lines");
     assert_eq!(state.lyrics.sync, None, "no status before the session sends one");
     hub.tick(0).await;
     assert_eq!(sync.sessions().len(), 1, "one session per track");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_sync_request_carries_the_video_id() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    let mut np = now_playing("the cure", 63_000, 0, false);
+    np.video_id = Some("OA2YUsJyQI0".into());
+    fake.set(Some(np));
+    found(&hub).await;
+    let sessions = sync.sessions();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].request.video_id.as_deref(), Some("OA2YUsJyQI0"), "the live track's id");
 }
 
 #[tokio::test(start_paused = true)]

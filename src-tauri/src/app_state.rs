@@ -109,7 +109,14 @@ impl AudioSync {
 impl SyncProvider for AudioSync {
     fn start(&self, request: SyncRequestCore, playhead: Arc<dyn Fn() -> Option<u64> + Send + Sync>) -> mpsc::Receiver<SyncEvent> {
         let lines = request.lines.into_iter().map(|line| SyncLine { id: line.id, text: line.text, timestamp_ms: line.timestamp_ms }).collect();
-        let request = SyncRequest { source: request.source, title: request.title, artist: request.artist, duration_ms: request.duration_ms, lines };
+        let request = SyncRequest {
+            source: request.source,
+            title: request.title,
+            artist: request.artist,
+            duration_ms: request.duration_ms,
+            lines,
+            video_id: request.video_id,
+        };
         let mut updates = session::run(request, playhead, self.fetcher.clone(), self.asr.clone(), self.cache.clone());
         let (tx, rx) = mpsc::channel(16);
         tokio::spawn(async move {
@@ -174,7 +181,8 @@ mod tests {
     use std::path::Path;
     use tokio::sync::oneshot;
 
-    /// A search that never ends; `dropped` fires when the session drops it.
+    /// A search that never ends, and no audio for any known video; `dropped` fires when the session
+    /// drops the search.
     struct EndlessSearch {
         dropped: std::sync::Mutex<Option<oneshot::Sender<()>>>,
     }
@@ -193,6 +201,9 @@ mod tests {
         async fn find(&self, _: SourceKind, _: &str, _: &str, _: u64) -> Result<Option<String>, FetchError> {
             let _guard = OnDrop(self.dropped.lock().unwrap().take());
             std::future::pending().await
+        }
+        fn known(&self, _: &str) -> Result<Option<String>, FetchError> {
+            Ok(None)
         }
         async fn download(&self, _: &str, _: &Path) -> Result<PathBuf, FetchError> {
             unreachable!("the search never ends")
@@ -223,6 +234,7 @@ mod tests {
                 line(1, "and every time I call your name you never answer me"),
                 line(2, "so tell me what to do when the morning comes again"),
             ],
+            video_id: None,
         }
     }
 
@@ -240,6 +252,35 @@ mod tests {
         assert_eq!(first, Some(SyncEvent::Status(SyncStatus::FindingAudio)));
         drop(rx);
         tokio::time::timeout(Duration::from_secs(5), dropped).await.expect("the session stopped in 5 s").unwrap();
+    }
+
+    /// The track's video id reaches the session, which then asks for that video's audio and never
+    /// searches: with the search hanging forever, only the id ends the session at once.
+    #[tokio::test]
+    async fn a_known_video_without_local_audio_is_no_equivalent() {
+        let cache = tempfile::tempdir().unwrap();
+        let (dropped_tx, _dropped) = oneshot::channel();
+        let sync = AudioSync {
+            fetcher: Arc::new(EndlessSearch { dropped: std::sync::Mutex::new(Some(dropped_tx)) }),
+            asr: Arc::new(NoSpeech),
+            cache: cache.path().to_path_buf(),
+        };
+        let mut rx = sync.start(SyncRequestCore { video_id: Some("OA2YUsJyQI0".into()), ..request() }, Arc::new(|| Some(0)));
+        let mut events = Vec::new();
+        let ended = tokio::time::timeout(Duration::from_secs(10), async {
+            while let Some(event) = rx.recv().await {
+                events.push(event);
+            }
+        })
+        .await;
+        assert!(ended.is_ok(), "the session ended in 10 s: {events:?}");
+        assert_eq!(
+            events,
+            vec![
+                SyncEvent::Status(SyncStatus::FindingAudio),
+                SyncEvent::Status(SyncStatus::Unavailable { reason: "no-equivalent".into() })
+            ]
+        );
     }
 
     /// With `LINEA_SYNC_OFFLINE=1` and no audio given, a session ends in `no-equivalent` without

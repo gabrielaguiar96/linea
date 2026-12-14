@@ -139,6 +139,16 @@ fn the_update_is_due_after_a_day() {
 }
 
 #[test]
+fn a_youtube_video_id_is_11_url_safe_characters() {
+    for id in ["OA2YUsJyQI0", "JleoAppaxi0", "a-_9ZbcdEF0"] {
+        assert!(youtube_video_id(id), "{id}");
+    }
+    for not in ["", "abc", "OA2YUsJyQI", "OA2YUsJyQI0x", "../xxxxxxxx", "OA2YUsJyQ 0", "OA2YUsJyQé"] {
+        assert!(!youtube_video_id(not), "{not}");
+    }
+}
+
+#[test]
 fn a_video_id_cannot_leave_the_directory() {
     for bad in ["", "../x", "a/b", "a b", "a?b"] {
         assert!(matches!(check_video_id(bad), Err(FetchError::BadVideoId(_))), "{bad}");
@@ -233,6 +243,26 @@ echo '{"id":"nodur","title":"the cure","channel":"Olivia","duration":null}'
         fake_ytdlp(&bin, SEARCH_OUTPUT);
         let found = ytdlp.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await.unwrap();
         assert_eq!(found.as_deref(), Some("topic1"));
+    }
+
+    /// A known id is checked, never searched or fetched: the fake yt-dlp would leave a call, and the
+    /// on-demand one would provision `<cache>/bin`.
+    #[test]
+    fn ytdlp_known_checks_the_id_without_running_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let ytdlp = fake_ytdlp(dir.path(), "true");
+        let cache = tempfile::tempdir().unwrap();
+        let on_demand = OnDemandYtDlp::new(cache.path().to_path_buf());
+        let fetchers: [&dyn AudioFetcher; 2] = [&ytdlp, &on_demand];
+        for fetcher in fetchers {
+            assert_eq!(fetcher.known("OA2YUsJyQI0").unwrap().as_deref(), Some("OA2YUsJyQI0"));
+            assert_eq!(fetcher.known("a-_9ZbcdEF0").unwrap().as_deref(), Some("a-_9ZbcdEF0"));
+            for bad in ["../x", "abc", "OA2YUsJyQI0x", "OA2YUsJyQI", "OA2YUsJyQ/0", ""] {
+                assert!(matches!(fetcher.known(bad), Err(FetchError::BadVideoId(id)) if id == bad), "{bad}");
+            }
+        }
+        assert!(calls(dir.path()).is_empty(), "yt-dlp never ran");
+        assert_eq!(std::fs::read_dir(cache.path()).unwrap().count(), 0, "nothing provisioned");
     }
 
     #[tokio::test]

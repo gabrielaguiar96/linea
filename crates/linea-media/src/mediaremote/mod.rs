@@ -58,6 +58,7 @@ pub(crate) fn now_playing_from_payload(payload: &Value, read_at_ms: u64) -> Opti
             .find_map(|key| micros_to_ms(payload, key).filter(|ms| *ms > 0))
             .unwrap_or(read_at_ms),
         playing: payload.get("playing").and_then(Value::as_bool).unwrap_or(false),
+        video_id: None,
     })
 }
 

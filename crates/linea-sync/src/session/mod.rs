@@ -1,6 +1,7 @@
-//! One sync session per track (spec 4.4): finds the upload with the same audio, transcribes it in
-//! chunks from the playhead, and turns the heard words into line times. The lyrics never wait for
-//! it: it only sends updates, and it stops as soon as its receiver is dropped.
+//! One sync session per track (spec 4.4): finds the upload with the same audio (or, when the player
+//! names its video, takes that one without a search), transcribes it in chunks from the playhead,
+//! and turns the heard words into line times. The lyrics never wait for it: it only sends updates,
+//! and it stops as soon as its receiver is dropped.
 //!
 //! One session does at most one search, one download and one model provisioning, and never
 //! retries: whether a new session ever starts is the caller's decision. What a session heard is
@@ -39,6 +40,9 @@ pub struct SyncRequest {
     pub artist: String,
     pub duration_ms: u64,
     pub lines: Vec<LyricLine>,
+    /// The YouTube video playing, when the source knows it: its audio is the one synced
+    /// ([`AudioFetcher::known`]), and no equivalent upload is searched.
+    pub video_id: Option<String>,
 }
 
 /// In JSON: `{"status": "finding-audio" | "preparing" | "transcribing" | "corrected" | "unavailable", "percent"?, "reason"?}`.
@@ -65,12 +69,14 @@ pub enum SyncStatus {
     /// The lyrics keep their own timing; the session has ended without sending `Times`. `reason`:
     /// - `language`: the lyrics are not in one of the model's 14 languages;
     /// - `too-long`: the track is longer than 20 minutes;
-    /// - `no-equivalent`: no upload carries the same audio;
+    /// - `no-equivalent`: no upload carries the same audio, or the fetcher has no audio for the
+    ///   request's video;
     /// - `no-match`: the whole track was heard and no section of the lyrics could be trusted, or,
     ///   for lyrics without timing, fewer than half of their lines could be timed;
     /// - `windows-runtime`: Windows lacks the runtime DLLs of the speech server;
-    /// - the step that failed: `search`, `download`, `decode`, `model`, `asr` (`asr` also when no
-    ///   line could be timed and some chunks were lost to the speech server).
+    /// - the step that failed: `search` (also a request's video id the fetcher refuses), `download`,
+    ///   `decode`, `model`, `asr` (`asr` also when no line could be timed and some chunks were lost
+    ///   to the speech server).
     Unavailable { reason: String },
 }
 
@@ -221,13 +227,12 @@ impl Session {
         (self.hooks.runtime)().map_err(|e| asr_failed("asr", &e))?;
         self.status(SyncStatus::FindingAudio).await;
         let request = &self.request;
-        let kind = source_kind(&request.source);
-        let video_id = self
-            .fetcher
-            .find(kind, &request.title, &request.artist, request.duration_ms)
-            .await
-            .map_err(|e| failed("search", &e))?
-            .ok_or("no-equivalent")?;
+        let found = match &request.video_id {
+            // The player names its video: that is the audio, with no search.
+            Some(id) => self.fetcher.known(id),
+            None => self.fetcher.find(source_kind(&request.source), &request.title, &request.artist, request.duration_ms).await,
+        };
+        let video_id = found.map_err(|e| failed("search", &e))?.ok_or("no-equivalent")?;
 
         let file = cache::words_file(&self.cache, &video_id);
         let mut heard = match file.clone() {
