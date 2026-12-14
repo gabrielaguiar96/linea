@@ -3,13 +3,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use linea_core::artwork::ItunesArtwork;
+use linea_core::artwork::{ArtworkProvider, ItunesArtwork};
 use linea_core::lyrics::{LrclibProvider, LyricsCache, NetEaseProvider, Resolver};
 #[cfg(feature = "control")]
 use crate::control::local_audio::{sync_fetcher, AudioSlot};
 #[cfg(feature = "control")]
 use linea_core::playback::FakeSource;
-use linea_core::playback::{AppState, PlaybackHub, SourceRouter, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
+use linea_core::playback::{AppState, HubOptions, NowPlayingSource, PlaybackHub, SourceRouter, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
+use linea_core::player::{PlayerCommand, Queue, YouTubePlayer};
+use linea_core::youtube::{InnerTube, INNERTUBE_BASE_URL};
 use linea_sync::align::LyricLine as SyncLine;
 use linea_sync::asr::{OnDemandServer, Transcriber};
 use linea_sync::fetch::AudioFetcher;
@@ -19,16 +21,32 @@ use linea_sync::session::{self, SyncRequest, SyncUpdate};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc;
 
+use crate::player::frame::{FrameApi, FrameServer};
+use crate::player::store;
+use crate::player::window::WindowWatch;
+
 pub const STATE_EVENT: &str = "linea://state";
+/// The player's commands to the frame, emitted only to `main`.
+pub const PLAYER_COMMAND_EVENT: &str = "linea://player-command";
 const TICK: Duration = Duration::from_millis(250);
 
 /// Shared app objects: the hub follows the router, which picks the clock owner by its one rule
-/// (spec 4.2, `SourceRouter`): the fake source (control builds only), Linea's YouTube player (wired
-/// in plan 5, Task 5; none yet) and the platform source.
+/// (spec 4.2, `SourceRouter`): the fake source (control builds only), Linea's YouTube player and
+/// the platform source.
 pub struct AppContext {
     pub hub: PlaybackHub,
     /// The UI's transport and the control CLI act through it.
     pub router: Arc<SourceRouter>,
+    /// Linea's own YouTube player, over the saved queue.
+    pub player: Arc<YouTubePlayer>,
+    /// The player's frame, on its own port for the app's whole life.
+    pub frame: FrameServer,
+    /// The search without a key, in the system's language.
+    pub innertube: InnerTube,
+    /// The person's own Data API key: read for every search, never kept in memory.
+    pub key_path: PathBuf,
+    /// The ticker's last reading of the window, shared with the paths that hide and show it.
+    pub window_watch: WindowWatch,
     /// Driven only by the control CLI.
     #[cfg(feature = "control")]
     pub fake: Arc<FakeSource>,
@@ -37,8 +55,39 @@ pub struct AppContext {
     pub sync_audio: AudioSlot,
 }
 
+/// The player's commands: `Show` shows the window here, in Rust; the rest go to the page of `main`,
+/// which hands them to the frame.
+fn player_sink(app: AppHandle) -> Arc<dyn Fn(PlayerCommand) + Send + Sync> {
+    Arc::new(move |command| match command {
+        PlayerCommand::Show => crate::player::window::show_main(&app),
+        command => {
+            if let Err(error) = app.emit_to("main", PLAYER_COMMAND_EVENT, command) {
+                tracing::warn!(%error, "player command not sent");
+            }
+        }
+    })
+}
+
 impl AppContext {
-    pub fn new() -> Self {
+    /// The app's context, at the start of `setup`: the player's commands go through `app`, the
+    /// queue and the key live in the config dir, and the frame server binds its port now.
+    pub fn new(app: &AppHandle) -> std::io::Result<Self> {
+        Self::assemble(player_sink(app.clone()), store::queue_path(), store::key_path(), linea_media::system_source())
+    }
+
+    /// The context over `sink`, the queue and key files, and the platform's `system` source. The
+    /// saved queue is read once, with the 30-day guard applied (and written back) before the player
+    /// gets it.
+    fn assemble(sink: Arc<dyn Fn(PlayerCommand) + Send + Sync>, queue_path: PathBuf, key_path: PathBuf, system: Option<Arc<dyn NowPlayingSource>>) -> std::io::Result<Self> {
+        let queue = store::load_queue(&queue_path, now_ms());
+        let persist = Arc::new(move |queue: &Queue| {
+            if let Err(error) = store::save_queue(&queue_path, queue) {
+                tracing::warn!(%error, "queue not saved");
+            }
+        });
+        let player = Arc::new(YouTubePlayer::new(queue, sink, persist));
+        let frame = FrameServer::start(FrameApi::YouTube)?;
+        let innertube = InnerTube::new(INNERTUBE_BASE_URL.to_string(), sys_locale::get_locale());
         #[cfg(feature = "control")]
         let (lrclib, netease) = {
             use linea_core::lyrics::{lrclib::LRCLIB_BASE_URL, netease::NETEASE_BASE_URL};
@@ -55,12 +104,13 @@ impl AppContext {
             Arc::new(netease),
             LyricsCache::open(LyricsCache::default_dir()),
         );
+        let own: Arc<dyn NowPlayingSource> = player.clone();
         #[cfg(feature = "control")]
         let fake = Arc::new(FakeSource::default());
         #[cfg(feature = "control")]
-        let router = Arc::new(SourceRouter::new(Some(fake.clone()), None, linea_media::system_source()));
+        let router = Arc::new(SourceRouter::new(Some(fake.clone()), Some(own), system));
         #[cfg(not(feature = "control"))]
-        let router = Arc::new(SourceRouter::new(None, None, linea_media::system_source()));
+        let router = Arc::new(SourceRouter::new(None, Some(own), system));
         let cache = linea_core::cache_root();
         #[cfg(feature = "control")]
         let sync_audio = AudioSlot::default();
@@ -68,15 +118,22 @@ impl AppContext {
         let fetcher = sync_fetcher(std::env::var("LINEA_SYNC_OFFLINE").ok().as_deref(), cache.clone(), sync_audio.clone());
         #[cfg(not(feature = "control"))]
         let fetcher: Arc<dyn AudioFetcher> = Arc::new(OnDemandYtDlp::new(cache.clone()));
-        let sync = Arc::new(AudioSync::new(fetcher, cache));
-        Self {
-            hub: PlaybackHub::with_sync(router.clone(), Arc::new(resolver), Some(Arc::new(ItunesArtwork::default())), sync),
+        let sync: Arc<dyn SyncProvider> = Arc::new(AudioSync::new(fetcher, cache));
+        let artwork: Arc<dyn ArtworkProvider> = Arc::new(ItunesArtwork::default());
+        let options = HubOptions { artwork: Some(artwork), sync: Some(sync), player: Some(player.clone()) };
+        Ok(Self {
+            hub: PlaybackHub::with_options(router.clone(), Arc::new(resolver), options),
             router,
+            player,
+            frame,
+            innertube,
+            key_path,
+            window_watch: WindowWatch::default(),
             #[cfg(feature = "control")]
             fake,
             #[cfg(feature = "control")]
             sync_audio,
-        }
+        })
     }
 }
 
@@ -159,12 +216,14 @@ pub fn get_state(context: tauri::State<'_, AppContext>) -> AppState {
     context.hub.state(now_ms())
 }
 
-/// 4 Hz: detect track changes, resolve lyrics, and push the state to the UI.
+/// 4 Hz: tell the player what the OS did to the window, detect track changes, resolve lyrics, and
+/// push the state to the UI.
 pub fn start_ticker(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let hub = app.state::<AppContext>().hub.clone();
         loop {
+            crate::player::window::watch_main(&app);
             let state = hub.tick(now_ms()).await;
             let _ = app.emit(STATE_EVENT, &state);
             tokio::time::sleep(TICK).await;
@@ -347,6 +406,83 @@ mod tests {
             assert_eq!(provider_base_url(Some("http://127.0.0.1:47910"), default), "http://127.0.0.1:47910");
             assert_eq!(provider_base_url(Some("http://127.0.0.1:47910/"), default), "http://127.0.0.1:47910");
         }
+    }
+
+    /// The app's context over the files in `dir`, with no system source and a sink that drops every
+    /// command.
+    fn context_in(dir: &Path) -> AppContext {
+        AppContext::assemble(Arc::new(|_| {}), dir.join("queue.json"), dir.join("youtube-api-key"), None).expect("the context")
+    }
+
+    #[test]
+    fn the_key_never_reaches_the_state_json() {
+        use crate::player::commands::{config_of, key_present, set_key};
+        use linea_core::player::{ItemSource, QueueItem, QueueOp};
+        const KEY: &str = "AIzaSyPrivateKeyOfThePerson0123456789";
+        let dir = tempfile::tempdir().unwrap();
+        let context = context_in(dir.path());
+        assert!(!key_present(&context));
+        assert!(set_key(&context, Some(KEY)));
+        assert!(key_present(&context));
+        assert_eq!(std::fs::read_to_string(&context.key_path).unwrap(), KEY, "the key is on disk");
+        let item = QueueItem {
+            video_id: "OA2YUsJyQI0".into(),
+            title: Some("the cure".into()),
+            channel: Some("Olivia Rodrigo".into()),
+            duration_ms: Some(214_000),
+            thumbnail_url: None,
+            unplayable: None,
+            from: ItemSource::DataApi,
+            fetched_at_ms: now_ms(),
+        };
+        context.player.queue(QueueOp::Add { items: vec![item], next: false });
+        let state = serde_json::to_string(&context.hub.state(now_ms())).unwrap();
+        assert!(state.contains("OA2YUsJyQI0"), "the state carries the player: {state}");
+        assert!(!state.contains(KEY), "{state}");
+        let config = serde_json::to_string(&config_of(&context)).unwrap();
+        assert!(!config.contains(KEY), "{config}");
+    }
+
+    #[test]
+    fn the_frame_refuses_other_parents() {
+        use std::io::{Read, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let context = context_in(dir.path());
+        let port = context.frame.port();
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        write!(stream, "GET /yt-frame.html HTTP/1.1\r\nHost: localhost:{port}\r\nConnection: close\r\n\r\n").unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        let (head, _) = reply.split_once("\r\n\r\n").expect("a full reply");
+        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        let csp = head.lines().find_map(|line| line.strip_prefix("Content-Security-Policy:")).expect("a CSP").trim();
+        let ancestors = csp.split(';').map(str::trim).find_map(|directive| directive.strip_prefix("frame-ancestors ")).expect("frame-ancestors");
+        assert_eq!(ancestors, crate::player::frame::parent_origins(cfg!(windows), tauri::is_dev()).join(" "));
+        assert!(!context.frame.is_fake(), "the app's frame runs the real player");
+    }
+
+    /// The startup reads the saved queue through the 30-day guard: an old Data API item's title
+    /// leaves the disk before the player ever sees it.
+    #[test]
+    fn the_startup_expires_the_saved_queue() {
+        use linea_core::player::{ItemSource, QueueItem};
+        let dir = tempfile::tempdir().unwrap();
+        let old = QueueItem {
+            video_id: "dQw4w9WgXcQ".into(),
+            title: Some("an old title".into()),
+            channel: Some("a channel".into()),
+            duration_ms: Some(213_000),
+            thumbnail_url: Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg".into()),
+            unplayable: None,
+            from: ItemSource::DataApi,
+            fetched_at_ms: now_ms() - 31 * 24 * 60 * 60 * 1_000,
+        };
+        store::save_queue(&dir.path().join("queue.json"), &Queue { items: vec![old], current: Some(0), position_ms: 42_000 }).unwrap();
+        let context = context_in(dir.path());
+        let player = context.player.state();
+        assert_eq!((player.queue.len(), player.queue[0].title.as_deref(), player.current), (1, None, Some(0)));
+        let on_disk = std::fs::read_to_string(dir.path().join("queue.json")).unwrap();
+        assert!(!on_disk.contains("an old title") && on_disk.contains("dQw4w9WgXcQ"), "{on_disk}");
     }
 
     #[test]

@@ -29,6 +29,8 @@ sys-locale = "0.3"
 tokio = { version = "1", features = ["fs", "macros", "rt", "sync", "time"] }
 # The player's frame server (player::frame) and the control endpoint.
 tiny_http = "0.12"
+# Links from the player's frame (YouTube's logo, an ad) open in the system browser.
+tauri-plugin-opener = "2"
 
 [features]
 # Control CLI (spec 7.4): development builds only, never in release.

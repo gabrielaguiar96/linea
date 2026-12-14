@@ -1,38 +1,47 @@
 //! The floating window's life: closing hides it (the tray brings it back or quits), so a lyric
-//! window never vanishes for good without a way back.
+//! window never vanishes for good without a way back. Hiding and showing go through the player's
+//! window paths (`player::window`), so the player always knows.
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, WindowEvent};
 
-/// The tray labels for a system locale: Portuguese of any region reads pt-BR, else English.
-pub fn tray_labels(locale: Option<&str>) -> (&'static str, &'static str) {
+use crate::app_state::AppContext;
+use crate::player::window::{hide_main, toggle_main};
+
+/// The tray's labels for a system locale: Portuguese of any region reads pt-BR, else English.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrayLabels {
+    pub toggle: &'static str,
+    pub youtube: &'static str,
+    pub quit: &'static str,
+}
+
+pub fn tray_labels(locale: Option<&str>) -> TrayLabels {
     if locale.is_some_and(|l| l.to_lowercase().starts_with("pt")) {
-        ("Mostrar/Esconder letra", "Sair do Linea")
+        TrayLabels { toggle: "Mostrar/Esconder letra", youtube: "YouTube", quit: "Sair do Linea" }
     } else {
-        ("Show/Hide lyrics", "Quit Linea")
+        TrayLabels { toggle: "Show/Hide lyrics", youtube: "YouTube", quit: "Quit Linea" }
     }
 }
 
-fn toggle(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        if window.is_visible().unwrap_or(false) {
-            let _ = window.hide();
-        } else {
-            let _ = window.show();
-            let _ = window.set_focus();
-        }
+/// The tray's "YouTube": opens the mode, which shows the window.
+fn open_youtube(app: &AppHandle) {
+    if let Some(context) = app.try_state::<AppContext>() {
+        context.player.show();
     }
 }
 
 /// The tray icon. A desktop without a tray (a bare virtual display) just runs without one.
 pub fn install_tray(app: &AppHandle) {
-    let (toggle_label, quit_label) = tray_labels(sys_locale::get_locale().as_deref());
+    let labels = tray_labels(sys_locale::get_locale().as_deref());
     let built = (|| -> tauri::Result<()> {
-        let toggle_item = MenuItem::with_id(app, "toggle", toggle_label, true, None::<&str>)?;
-        let quit_item = MenuItem::with_id(app, "quit", quit_label, true, None::<&str>)?;
-        let menu = Menu::with_items(app, &[&toggle_item, &quit_item])?;
+        let toggle_item = MenuItem::with_id(app, "toggle", labels.toggle, true, None::<&str>)?;
+        let youtube_item = MenuItem::with_id(app, "youtube", labels.youtube, true, None::<&str>)?;
+        let quit_item = MenuItem::with_id(app, "quit", labels.quit, true, None::<&str>)?;
+        let menu = Menu::with_items(app, &[&toggle_item, &youtube_item, &quit_item])?;
         let mut tray = TrayIconBuilder::with_id("linea").menu(&menu).tooltip("Linea").on_menu_event(|app, event| match event.id.as_ref() {
-            "toggle" => toggle(app),
+            "toggle" => toggle_main(app),
+            "youtube" => open_youtube(app),
             "quit" => app.exit(0),
             _ => {}
         });
@@ -47,11 +56,16 @@ pub fn install_tray(app: &AppHandle) {
     }
 }
 
-/// Closing the window hides it; the tray (or the dock icon on the Mac) shows it again.
+/// Closing the window hides it, through the same path as the tray (the player stops first); the
+/// tray (or the dock icon on the Mac) shows it again.
 pub fn hide_on_close(window: &tauri::Window, event: &WindowEvent) {
     if let WindowEvent::CloseRequested { api, .. } = event {
         api.prevent_close();
-        let _ = window.hide();
+        if window.label() == "main" {
+            hide_main(window.app_handle());
+        } else {
+            let _ = window.hide();
+        }
     }
 }
 
@@ -61,9 +75,12 @@ mod tests {
 
     #[test]
     fn tray_speaks_the_system_language() {
-        assert_eq!(tray_labels(Some("pt-BR")).1, "Sair do Linea");
-        assert_eq!(tray_labels(Some("pt_PT")).1, "Sair do Linea");
-        assert_eq!(tray_labels(Some("en-US")).1, "Quit Linea");
-        assert_eq!(tray_labels(None).1, "Quit Linea");
+        assert_eq!(tray_labels(Some("pt-BR")).quit, "Sair do Linea");
+        assert_eq!(tray_labels(Some("pt_PT")).quit, "Sair do Linea");
+        assert_eq!(tray_labels(Some("pt-BR")).toggle, "Mostrar/Esconder letra");
+        assert_eq!(tray_labels(Some("en-US")).quit, "Quit Linea");
+        assert_eq!(tray_labels(Some("en-US")).toggle, "Show/Hide lyrics");
+        assert_eq!(tray_labels(None).quit, "Quit Linea");
+        assert_eq!((tray_labels(Some("pt-BR")).youtube, tray_labels(Some("en-US")).youtube), ("YouTube", "YouTube"));
     }
 }
