@@ -750,3 +750,70 @@ fn a_zero_read_before_the_cue_keeps_the_restored_position() {
     rig.player.report(report("b", ReportedState::Paused, 0, T + 600));
     assert_eq!(rig.saved.lock().unwrap().last().unwrap().position_ms, 0, "once it played, a 0 is real");
 }
+
+/// A restored queue at 42 s on `b`, the mode closed, the frame not up.
+fn restored_at_42s() -> Rig {
+    Rig::new(Queue { current: Some(1), position_ms: 42_000, ..queue_of(&["a", "b"]) })
+}
+
+#[test]
+fn a_zero_read_before_a_resumed_play_keeps_the_position() {
+    let rig = restored_at_42s();
+    assert!(rig.player.act(PlaybackAction::Play, T), "play before the frame opens the mode");
+    rig.player.frame_ready();
+    assert_eq!(rig.take(), [PlayerCommand::Show, load("b", true, 42_000)]);
+    rig.player.report(report("b", ReportedState::Unstarted, 0, T));
+    rig.player.report(report("b", ReportedState::Buffering, 0, T + 250));
+    assert_eq!(rig.player.current().unwrap().position_ms, 42_000);
+    rig.player.leave();
+    assert_eq!(rig.saved.lock().unwrap().last().unwrap().position_ms, 42_000);
+}
+
+#[test]
+fn a_zero_read_after_a_flipped_pending_cue_keeps_the_position() {
+    let rig = restored_at_42s();
+    assert!(rig.player.act(PlaybackAction::Play, T));
+    rig.player.set_window(true, true); // minimized: the waiting Load becomes a cue
+    rig.player.set_window(true, false);
+    assert!(rig.player.act(PlaybackAction::Play, T), "play flips the waiting cue back to play");
+    rig.player.frame_ready();
+    assert_eq!(rig.take(), [PlayerCommand::Show, load("b", true, 42_000)]);
+    rig.player.report(report("b", ReportedState::Unstarted, 0, T));
+    rig.player.report(report("b", ReportedState::Buffering, 0, T + 250));
+    assert_eq!(rig.player.current().unwrap().position_ms, 42_000);
+    rig.player.leave();
+    assert_eq!(rig.saved.lock().unwrap().last().unwrap().position_ms, 42_000);
+}
+
+#[test]
+fn adding_and_playing_a_result_is_one_step() {
+    let rig = playing(&["a", "b"], 0);
+    let saves = rig.saves();
+    let state = rig.player.add(vec![item("x")], true, true);
+    assert_eq!(rig.take(), [load("x", true, 0)], "the added item plays, nothing else loads");
+    let ids: Vec<_> = state.queue.iter().map(|i| i.video_id.as_str()).collect();
+    assert_eq!(ids, ["a", "x", "b"]);
+    assert_eq!(state.current, Some(1));
+    assert_eq!(rig.saves(), saves + 1, "one step, one save");
+    assert_eq!(rig.saved.lock().unwrap().last().unwrap().current, Some(1), "saved with the new item current");
+    // Appended to the end, the end plays.
+    let state = rig.player.add(vec![item("y")], false, true);
+    assert_eq!(state.current, Some(3));
+    assert_eq!(rig.take(), [load("y", true, 0)]);
+    // Without play it only adds.
+    let state = rig.player.add(vec![item("z")], false, false);
+    assert_eq!(state.current, Some(3));
+    assert_eq!(rig.take(), []);
+}
+
+#[test]
+fn adding_and_playing_with_the_mode_closed_opens_it() {
+    let rig = Rig::new(Queue::default());
+    let state = rig.player.add(vec![item("x")], true, true);
+    assert_eq!(state.current, Some(0));
+    assert_eq!(rig.take(), [PlayerCommand::Show]);
+    rig.player.frame_ready();
+    assert_eq!(rig.take(), [load("x", true, 0)]);
+    assert!(rig.player.add(Vec::new(), true, true).queue.len() == 1, "nothing to add plays nothing");
+    assert_eq!(rig.take(), []);
+}

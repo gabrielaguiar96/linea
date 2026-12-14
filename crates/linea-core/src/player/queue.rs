@@ -18,14 +18,21 @@ pub struct Queue {
 }
 
 impl Queue {
+    /// Appends `items`, or (`next`) inserts them right after the current item; the index of the
+    /// first one. `current` stays on the same item.
+    pub fn add(&mut self, items: impl IntoIterator<Item = QueueItem>, next: bool) -> usize {
+        let at = if next { self.current.map_or(0, |current| current + 1) } else { self.items.len() };
+        self.items.splice(at..at, items);
+        at
+    }
+
     /// Applies `op`. Remove and Move keep `current` on the same item; removing the current item
     /// makes the one after it current (none when it was the last). An index out of range changes
     /// nothing. A new current item starts at 0.
     pub fn apply(&mut self, op: &QueueOp) {
         match op {
             QueueOp::Add { items, next } => {
-                let at = if *next { self.current.map_or(0, |current| current + 1) } else { self.items.len() };
-                self.items.splice(at..at, items.iter().cloned());
+                self.add(items.iter().cloned(), *next);
             }
             QueueOp::Remove { index } => {
                 let index = *index;
