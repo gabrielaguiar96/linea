@@ -167,7 +167,7 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
     - transparente a cliques (`set_ignore_cursor_events(true)`, como o antigo);
     - sem foco;
     - sem mínimo nem máximo de tamanho (o `App.svelte` fixa os dois no `nolyrics`, `setMaxSize(fixed)` na linha 182, e só os solta depois de `COMPACT_DEBOUNCE_MS`, linha 190);
-    - ao descolar, a janela volta exatamente à posição, ao tamanho, ao mínimo e ao máximo de antes. Só se desfaz o que o colar mudou: o `visibleOnAllWorkspaces: true` da janela `main` (`tauri.conf.json:24`) é permanente e nunca é desligado.
+    - ao descolar, a janela volta exatamente à posição e ao tamanho de antes, e o mínimo e o máximo voltam aos da janela flutuante, 320 × 54 e `None` (Task 5, `reconcile`: o Tauri 2.13 não lê de volta o mínimo nem o máximo). Só se desfaz o que o colar mudou: o `visibleOnAllWorkspaces: true` da janela `main` (`tauri.conf.json:24`) é permanente e nunca é desligado.
   - **O que não muda:** nada de `Settings` (`dockLocked`, `lastTallSize`, `lastPlayerSize`) muda por colar ou descolar.
 - **Legendas do YouTube na página:** a extensão as esconde (CSS, sem clique) só enquanto a resposta disser `hideCaptions: true`. O app só diz isso com:
   - a faixa colada;
@@ -716,6 +716,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
 **Files:**
 - **Create:**
   - `tests/e2e/extension.e2e.test.ts` (`LINEA_E2E_EXTENSION=1`);
+  - `tests/media/fixtures/sync-fixture.words.json`: as palavras da fixture da sincronia, gravadas pelo `make-sync-fixture.sh` e versionadas ao lado do `sync-fixture.m4a` e do `sync-fixture.lrc`;
   - `.github/workflows/extension.yml`: `extension-linux` (`run-linux.sh`), `extension-macos` (`macos-15`) e `extension-windows` (`windows-2025`), com o Chrome for Testing do cache e a extensão de `extension/`. Em todos:
     - `LINEA_E2E_EXTENSION=1`, `LINEA_YT_FAKE=1` (o player falso do plano 5, para `the_player_owns_the_clock_and_the_extension_is_ignored`), `LINEA_LRCLIB_URL`, `LINEA_NETEASE_URL` e `LINEA_YTM_URL` em `http://127.0.0.1:47910`;
     - cada job cria o `dist/` antes de compilar (`bun install --frozen-lockfile && bun run build`, como o `ci.yml`);
@@ -779,7 +780,8 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `extension/PRIVACY.md` (pt-BR e inglês): o que a extensão lê, o que manda, para onde (só `127.0.0.1`) e o que nunca faz;
   - `extension/store/{listing.pt-BR.md,listing.en.md}`: textos da loja e a justificativa de cada permissão.
 - **Modify:**
-  - `.github/workflows/extension.yml`: um job que gera o zip (`pack.ts`) e o publica como artefato a cada push na `main`, mais o job manual do teste real;
+  - `.github/workflows/extension.yml`: um job que gera o zip (`pack.ts`) e o publica como artefato a cada push na `main`, mais o job manual do teste real, que em `macos-15` e `windows-2025` também publica o exemplo `transcribe`, o `first.wav` e, no Mac, o CrispASR Metal (Step 1);
+  - `scripts/run-app.ts` (do plano 5): com `LINEA_E2E_RUNTIME_DIR`, liga `models/` e `bin/` dele no cache novo, e repassa um `LINEA_SYNC_OFFLINE=0` dado em vez de forçar `1`;
   - `src-tauri/src/bridge/security.rs` (`EXTENSION_ORIGINS` com os ids das lojas, depois da publicação do dono);
   - `src/lib/i18n.ts` e o estado `idle` do `App.svelte`: "Letra no vídeo do YouTube: instale a extensão", que abre a página da loja pelo `tauri-plugin-opener` (`data-action="openExtensionPage"`);
   - `AGENTS.md`: a seção da extensão (o que ela faz e não faz, a ponte e o modelo de ameaça, como rodar cada e2e);
@@ -791,7 +793,11 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - a faixa cola (onde a Task 1 aprovou);
   - a letra fica `found`;
   - com `LINEA_SYNC_OFFLINE=0`, `lyrics.sync.status` chega a `corrected`, ou a origem é `youtube-captions`. O tempo desde `found` é impresso.
-  - Como o `sync.e2e`, o modelo e o CrispASR são baixados antes e à parte (`scripts/headless/provision-sync-runtime.sh` no `LINEA_E2E_RUNTIME_DIR`), e a partida do app não conta no tempo; no Mac, com o CrispASR Metal de `scripts/macos/build-crispasr.sh` em `LINEA_CRISPASR_BIN` (sem ele, `ensure_crispasr` dá `NoMacBinary`, `asr/provision.rs:52-55`). O teste só roda com `LINEA_E2E_YOUTUBE=1`, nunca no CI comum.
+  - Como o `sync.e2e`, o modelo e o CrispASR são baixados antes e à parte, num `LINEA_E2E_RUNTIME_DIR`, e a partida do app não conta no tempo. O teste só roda com `LINEA_E2E_YOUTUBE=1`, nunca no CI comum. Por SO:
+    - **Linux:** o `scripts/headless/provision-sync-runtime.sh`, pelo `run-linux.sh`, como hoje. O script é só do Linux: mede o tempo com `date +%s%3N` (do GNU), chama o exemplo sem `.exe` e lê o `models/backend.json`, que no Mac não existe (`provision-sync-runtime.sh:11,20-27`);
+    - **Mac e Windows:** o aquecimento é uma rodada do exemplo `transcribe` com o `LINEA_CACHE_DIR` apontado para o `LINEA_E2E_RUNTIME_DIR`: `LINEA_CACHE_DIR=<dir> transcribe first.wav en`. O exemplo baixa e confere o modelo (`ensure_model`), sobe o servidor como o app (`start_for_machine`) e imprime ele mesmo os tempos ("server ready in", "transcribed in"), sem `date` (`crates/linea-sync/examples/transcribe.rs`). No Windows ele baixa o CrispASR da release para `<dir>/bin` e grava o `models/backend.json`; no Mac não há `backend.json`, e o CrispASR é o Metal de `scripts/macos/build-crispasr.sh` em `LINEA_CRISPASR_BIN` (sem ele, `ensure_crispasr` dá `NoMacBinary`, `asr/provision.rs:52-55`);
+    - o binário do `transcribe`, o CrispASR Metal e o `first.wav` (os 6 primeiros segundos de `sync-fixture.m4a` a 16 kHz mono, feitos com `ffmpeg` como o script do Linux faz) vêm de artefatos do job manual do `extension.yml` em `macos-15` e `windows-2025`: sem cargo nem ffmpeg no Mac do dono;
+    - depois, o `scripts/run-app.ts` sobe o app com `LINEA_SYNC_OFFLINE=0` e liga `models/` e `bin/` do `LINEA_E2E_RUNTIME_DIR` no cache novo, como o `run-linux.sh:43-47` faz (no Windows, por junção de diretório, que não pede privilégio de administrador).
 - [ ] **Step 2: Rodar** no PC Linux de testes (Xvfb, sem som) e, pelo `scripts/run-app.ts`, no Mac do dono e na VM Windows. Registrar, por SO:
   - o tempo do id e da faixa colada;
   - o erro da posição;
