@@ -1,0 +1,116 @@
+import { describe, expect, test } from "bun:test";
+import { PLAYER_COMMAND_EVENT, connectFrame, frameAttributes } from "./frameBridge";
+import type { FrameSnapshot } from "./report";
+
+const FRAME_ORIGIN = "http://localhost:41234";
+
+const snapshot: FrameSnapshot = {
+  videoId: "OA2YUsJyQI0",
+  state: 2,
+  currentTimeS: 12.5,
+  durationS: 214,
+  nowMs: 1_000,
+  error: null,
+  title: "the cure",
+  author: "Olivia Rodrigo",
+};
+
+/** A page with one framed window, its message listeners, and what reached Tauri. */
+function rig() {
+  const listeners = new Set<(event: { source: unknown; origin: string; data: unknown }) => void>();
+  const posted: [unknown, string][] = [];
+  const frameWindow = { postMessage: (message: unknown, origin: string) => posted.push([message, origin]) };
+  const invoked: [string, Record<string, unknown> | undefined][] = [];
+  const handlers = new Map<string, (event: { payload: unknown }) => void>();
+  let unlistened = 0;
+  const deps = {
+    frameOrigin: FRAME_ORIGIN,
+    target: () => frameWindow,
+    window: {
+      addEventListener: (_: "message", fn: (event: MessageEvent) => void) => listeners.add(fn as never),
+      removeEventListener: (_: "message", fn: (event: MessageEvent) => void) => listeners.delete(fn as never),
+    },
+    invoke: async (command: string, args?: Record<string, unknown>) => {
+      invoked.push([command, args]);
+      return undefined;
+    },
+    listen: async <T,>(event: string, handler: (event: { payload: T }) => void) => {
+      handlers.set(event, handler as never);
+      return () => {
+        unlistened += 1;
+        handlers.delete(event);
+      };
+    },
+  };
+  const message = (source: unknown, origin: string, data: unknown) => {
+    for (const listener of [...listeners]) listener({ source, origin, data });
+  };
+  return { deps, frameWindow, posted, invoked, handlers, listeners, message, unlistened: () => unlistened };
+}
+
+describe("frame bridge", () => {
+  test("frame_messages_from_other_origins_are_ignored", async () => {
+    const r = rig();
+    await connectFrame(r.deps);
+    // Another origin, even from the frame's window.
+    r.message(r.frameWindow, "http://localhost:9999", { linea: 1, ready: true });
+    r.message(r.frameWindow, "https://www.youtube.com", { linea: 1, snapshot });
+    // The right origin, from another window.
+    r.message({ postMessage() {} }, FRAME_ORIGIN, { linea: 1, snapshot });
+    // Not the protocol.
+    r.message(r.frameWindow, FRAME_ORIGIN, { snapshot });
+    r.message(r.frameWindow, FRAME_ORIGIN, "ready");
+    expect(r.invoked).toEqual([]);
+
+    r.message(r.frameWindow, FRAME_ORIGIN, { linea: 1, ready: true });
+    r.message(r.frameWindow, FRAME_ORIGIN, { linea: 1, snapshot });
+    expect(r.invoked).toEqual([
+      ["player_frame_ready", undefined],
+      [
+        "player_report",
+        {
+          report: {
+            videoId: "OA2YUsJyQI0",
+            state: "paused",
+            positionMs: 12_500,
+            positionAtMs: 1_000,
+            durationMs: 214_000,
+            error: null,
+            title: "the cure",
+            author: "Olivia Rodrigo",
+          },
+        },
+      ],
+    ]);
+  });
+
+  test("a snapshot without a video id never reaches the player", async () => {
+    const r = rig();
+    await connectFrame(r.deps);
+    r.message(r.frameWindow, FRAME_ORIGIN, { linea: 1, snapshot: { ...snapshot, videoId: 7 } });
+    r.message(r.frameWindow, FRAME_ORIGIN, { linea: 1, snapshot: null });
+    expect(r.invoked).toEqual([]);
+  });
+
+  test("the player's commands go to the frame, at its origin only", async () => {
+    const r = rig();
+    const disconnect = await connectFrame(r.deps);
+    const load = { command: "load", videoId: "OA2YUsJyQI0", play: false, startMs: 42_000 };
+    r.handlers.get(PLAYER_COMMAND_EVENT)?.({ payload: load });
+    expect(r.posted).toEqual([[{ linea: 1, command: load }, FRAME_ORIGIN]]);
+    disconnect();
+    expect(r.unlistened()).toBe(1);
+    expect(r.listeners.size).toBe(0);
+    r.message(r.frameWindow, FRAME_ORIGIN, { linea: 1, ready: true });
+    expect(r.invoked).toEqual([]);
+  });
+
+  test("the_frame_is_sandboxed_without_top_navigation", () => {
+    const attributes = frameAttributes();
+    expect(attributes).toEqual({
+      sandbox: "allow-scripts allow-same-origin allow-popups allow-presentation",
+      allow: "autoplay; encrypted-media; fullscreen; picture-in-picture",
+    });
+    expect(attributes.sandbox).not.toContain("allow-top-navigation");
+  });
+});

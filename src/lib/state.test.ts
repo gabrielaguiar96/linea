@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { applyState, initialView, type WireState } from "./state";
+import { applyState, initialView, toQueueItem, trackKey, type WirePlayer, type WireState } from "./state";
 
 const wire = (over: Partial<WireState> = {}): WireState => ({
   nowPlaying: { title: "the cure", artist: "Olivia Rodrigo" },
@@ -107,5 +107,43 @@ describe("applyState", () => {
     expect(view.artwork).toEqual({ status: "found", url: "https://is1-ssl.mzstatic.com/a.jpg" });
     expect(initialView.artwork).toEqual({ status: "idle", url: null });
   });
-});
 
+  test("state_maps_the_player_and_the_video_id", () => {
+    const player: WirePlayer = {
+      queue: [
+        { videoId: "OA2YUsJyQI0", title: "the cure", channel: "Olivia Rodrigo", durationMs: 214_000, thumbnailUrl: null, unplayable: null, from: "innertube", fetchedAtMs: 0 },
+        { videoId: "dQw4w9WgXcQ", title: null, channel: null, durationMs: null, thumbnailUrl: null, unplayable: "embed-blocked", from: "data-api", fetchedAtMs: 0 },
+      ],
+      current: 0,
+      status: { status: "playing" },
+      shown: true,
+      visible: true,
+      frameReady: true,
+    };
+    const view = applyState(initialView, wire({ nowPlaying: { title: "the cure", artist: "Olivia Rodrigo", videoId: "OA2YUsJyQI0" }, player }));
+    expect(view.videoId).toBe("OA2YUsJyQI0");
+    expect(view.player).toEqual(player);
+    // The same player between ticks keeps its identity (the queue does not re-render at 4 Hz).
+    expect(applyState(view, wire({ nowPlaying: { title: "the cure", artist: "Olivia Rodrigo", videoId: "OA2YUsJyQI0" }, player: structuredClone(player) })).player).toBe(view.player);
+    const system = applyState(view, wire());
+    expect(system.videoId).toBeNull();
+    expect(system.player).toBeNull();
+    expect(initialView.player).toBeNull();
+    expect(initialView.videoId).toBeNull();
+  });
+
+  test("track_key_includes_the_video_id", () => {
+    const np = { title: "the cure", artist: "Olivia Rodrigo" };
+    const one = applyState(initialView, wire({ nowPlaying: { ...np, videoId: "OA2YUsJyQI0" } }));
+    const two = applyState(initialView, wire({ nowPlaying: { ...np, videoId: "gqfCRqKDXrA" } }));
+    const none = applyState(initialView, wire({ nowPlaying: np }));
+    expect(trackKey(one)).not.toBe(trackKey(two));
+    expect(trackKey(one)).not.toBe(trackKey(none));
+    expect(trackKey(none)).toBe(trackKey(applyState(initialView, wire({ nowPlaying: np }))));
+  });
+
+  test("a search result becomes a queue item like the Rust into_item", () => {
+    const result = { videoId: "OA2YUsJyQI0", title: "the cure", channel: "Olivia Rodrigo", durationMs: 214_000, thumbnailUrl: "https://i.ytimg.com/vi/OA2YUsJyQI0/mqdefault.jpg", from: "data-api" as const };
+    expect(toQueueItem(result, 5_000)).toEqual({ ...result, unplayable: null, fetchedAtMs: 5_000 });
+  });
+});

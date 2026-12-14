@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { lyricsPhaseFor, surfaceFor } from "./surface";
+import { type WindowSettings, compactFor, dockLockOnResize, dockedSettings, lyricsPhaseFor, playerEntry, surfaceFor } from "./surface";
 import { toControl } from "./surfaceAction";
 
-const found = { phase: "found" as const, hasTrack: true, dockLocked: false };
+const found = { phase: "found" as const, hasTrack: true, dockLocked: false, playerShown: false };
 
 describe("surface", () => {
   test("surface_for covers every surface", () => {
@@ -21,6 +21,51 @@ describe("surface", () => {
   test("the morph flips to wide past its midpoint", () => {
     expect(surfaceFor({ ...found, width: 700, height: 600 })).toBe("column");
     expect(surfaceFor({ ...found, width: 760, height: 600 })).toBe("wide");
+  });
+
+  test("the_youtube_surface_comes_first", () => {
+    const shown = { ...found, playerShown: true };
+    expect(surfaceFor({ ...shown, width: 960, height: 600 })).toBe("youtube");
+    expect(surfaceFor({ ...shown, hasTrack: false, width: 600, height: 600 })).toBe("youtube");
+    expect(surfaceFor({ ...shown, width: 600, height: 70 })).toBe("youtube");
+    expect(surfaceFor({ ...shown, dockLocked: true, width: 600, height: 70 })).toBe("youtube");
+    expect(surfaceFor({ ...shown, phase: "none", width: 320, height: 590 })).toBe("youtube");
+  });
+
+  test("entering_youtube_keeps_the_dock_lock_and_the_player_minimum", () => {
+    // Growing from the bar to the player's size never unlocks the bar.
+    expect(dockLockOnResize("youtube", true, 600)).toBe(true);
+    expect(dockLockOnResize("bar", true, 600)).toBe(false);
+    expect(dockLockOnResize("bar", true, 70)).toBe(true);
+    expect(dockLockOnResize("wide", false, 70)).toBe(false);
+    // The mini-player rule does nothing in the player: no compact, and no release (whose `unfix`
+    // would put back the 320 × 54 minimum).
+    expect(compactFor("youtube", "none")).toBeNull();
+    expect(compactFor("youtube", "found")).toBeNull();
+    expect(compactFor("column", "none")).toBe(true);
+    expect(compactFor("column", "found")).toBe(false);
+    expect(compactFor("bar", "none")).toBe(false);
+  });
+
+  test("entering the player remembers where to come back to", () => {
+    const size = { width: 600, height: 70 };
+    expect(playerEntry({ size, compact: null, sizeBeforeCompact: null, lastPlayerSize: null })).toEqual({
+      back: size,
+      target: { width: 960, height: 600 },
+    });
+    // From the mini-player: the size before it, as `dock()` does.
+    expect(
+      playerEntry({ size: { width: 320, height: 590 }, compact: { width: 320, height: 590 }, sizeBeforeCompact: { width: 820, height: 560 }, lastPlayerSize: [1100, 640] }),
+    ).toEqual({ back: { width: 820, height: 560 }, target: { width: 1100, height: 640 } });
+  });
+
+  test("dock_keeps_the_other_settings", () => {
+    const settings: WindowSettings = { dockLocked: false, lastTallSize: null, lastPlayerSize: [1100, 640] };
+    expect(dockedSettings(settings, { width: 820.4, height: 559.6 })).toEqual({
+      dockLocked: true,
+      lastTallSize: [820, 560],
+      lastPlayerSize: [1100, 640],
+    });
   });
 
   test("lyrics status maps to the ported phases", () => {

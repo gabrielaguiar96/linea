@@ -22,12 +22,77 @@ export interface WireNowPlaying {
   positionMs?: number;
   positionAtMs?: number;
   playing?: boolean;
+  /** The YouTube video, when the source is Linea's own player. */
+  videoId?: string | null;
 }
 
 export interface WireDocument {
   lines: LyricLine[];
   synced?: boolean;
   calibrationOffsetMs?: number;
+}
+
+/** Rust `ItemSource`. */
+export type ItemSource = "innertube" | "data-api" | "player";
+/** Rust `Unplayable`: why a video cannot play in the embed. */
+export type Unplayable = "invalid" | "html5" | "not-found" | "embed-blocked";
+
+/** Rust `QueueItem`: the metadata is optional (the 30-day guard clears it). */
+export interface QueueItem {
+  videoId: string;
+  title?: string | null;
+  channel?: string | null;
+  durationMs?: number | null;
+  thumbnailUrl?: string | null;
+  unplayable?: Unplayable | null;
+  from: ItemSource;
+  fetchedAtMs: number;
+}
+
+/** Rust `SearchResult`: one playable video from `player_search`. */
+export interface SearchResult {
+  videoId: string;
+  title: string;
+  channel: string;
+  durationMs: number;
+  thumbnailUrl: string | null;
+  from: ItemSource;
+}
+
+/** Rust `SearchResult::into_item`: the result as a queue item fetched at `nowMs` (the 30-day guard
+ *  of Data API items counts from there). */
+export function toQueueItem(result: SearchResult, nowMs: number): QueueItem {
+  return {
+    videoId: result.videoId,
+    title: result.title,
+    channel: result.channel,
+    durationMs: result.durationMs,
+    thumbnailUrl: result.thumbnailUrl,
+    unplayable: null,
+    from: result.from,
+    fetchedAtMs: nowMs,
+  };
+}
+
+/** Rust `PlayerStatus`. */
+export type PlayerStatus =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "playing" }
+  | { status: "paused" }
+  | { status: "buffering" }
+  | { status: "ended" }
+  | { status: "failed"; reason: string };
+
+/** Rust `PlayerState`: Linea's YouTube player. */
+export interface WirePlayer {
+  queue: QueueItem[];
+  current: number | null;
+  status: PlayerStatus;
+  /** The YouTube mode is open. */
+  shown: boolean;
+  visible: boolean;
+  frameReady: boolean;
 }
 
 export interface WireState {
@@ -37,6 +102,8 @@ export interface WireState {
   lyrics: { status: LyricsStatus; origin: string | null; document: WireDocument | null; sync?: SyncStatus | null };
   activeLine: number | null;
   artwork?: { status: ArtworkStatus; url: string | null };
+  /** Absent or null when the app has no player of its own. */
+  player?: WirePlayer | null;
 }
 
 /** Where the track was (`positionMs`) at `atMs` (unix ms), and whether it moves. */
@@ -59,6 +126,9 @@ export interface ViewState {
   clock: Clock | null;
   artwork: { status: ArtworkStatus; url: string | null };
   sync: SyncStatus | null;
+  /** The YouTube video playing (Linea's own player); `null` for the system sources. */
+  videoId: string | null;
+  player: WirePlayer | null;
 }
 
 export const initialView: ViewState = {
@@ -73,6 +143,8 @@ export const initialView: ViewState = {
   clock: null,
   artwork: { status: "idle", url: null },
   sync: null,
+  videoId: null,
+  player: null,
 };
 
 const sameLines = (a: LyricLine[], b: LyricLine[]) =>
@@ -112,7 +184,14 @@ export function applyState(prev: ViewState, next: WireState): ViewState {
     clock: clockFrom(next.nowPlaying),
     artwork: prev.artwork.status === artwork.status && prev.artwork.url === artwork.url ? prev.artwork : artwork,
     sync: next.lyrics.sync ?? null,
+    videoId: next.nowPlaying?.videoId ?? null,
+    // The same player keeps its identity between ticks, so the queue does not re-render at 4 Hz.
+    player: samePlayer(prev.player, next.player ?? null) ? prev.player : (next.player ?? null),
   };
+}
+
+function samePlayer(a: WirePlayer | null, b: WirePlayer | null): boolean {
+  return a === b || (a !== null && b !== null && JSON.stringify(a) === JSON.stringify(b));
 }
 
 /** The view's clock in the shape the ported playhead reads. */
@@ -125,7 +204,8 @@ export function clockInput(clock: Clock): PlayheadInput {
   };
 }
 
-/** Which track the view shows: changes with the track, never with the clock. */
+/** Which track the view shows: changes with the track, never with the clock. Two videos with the
+ *  same title and channel are two tracks. */
 export function trackKey(view: ViewState): string {
-  return `${view.title ?? ""}\u0000${view.artist ?? ""}`;
+  return `${view.title ?? ""}\u0000${view.artist ?? ""}\u0000${view.videoId ?? ""}`;
 }

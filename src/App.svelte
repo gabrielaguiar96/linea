@@ -4,29 +4,31 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { LogicalSize, getCurrentWindow } from "@tauri-apps/api/window";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import DockBar from "./lib/DockBar.svelte";
   import FloatingPanel from "./lib/FloatingPanel.svelte";
   import PlayingTwoCol from "./lib/PlayingTwoCol.svelte";
   import WindowControls from "./lib/WindowControls.svelte";
   import { activeLineId } from "./lib/activeLine";
   import { artworkDataUrl } from "./lib/artwork";
-  import { COMPACT_DEBOUNCE_MS, COMPACT_SIZE, restoreStillValid, wantsCompact } from "./lib/autoCompact";
-  import { DOCK_DEFAULT_HEIGHT, dockLockAfterResize } from "./lib/dock";
+  import { COMPACT_DEBOUNCE_MS, COMPACT_SIZE, restoreStillValid } from "./lib/autoCompact";
+  import { DOCK_DEFAULT_HEIGHT } from "./lib/dock";
   import { PFB_FIXTURES } from "./lib/fixtures";
   import { type Hold, armHold, consumeHold, seekArrived } from "./lib/hold";
   import { t } from "./lib/i18n";
   import { instrumentalDisplayLines, instrumentalEndsAtMs, type LyricLine } from "./lib/instrumental";
   import { interpolatedPositionMs } from "./lib/playhead";
   import { type Stamp, stamped } from "./lib/stamp";
-  import { applyState, clockInput, initialView, trackKey, type WireState } from "./lib/state";
+  import { applyState, clockInput, initialView, type SearchResult, toQueueItem, trackKey, type WirePlayer, type WireState } from "./lib/state";
   import { createTicker } from "./lib/ticker";
-  import { lyricsPhaseFor, surfaceFor } from "./lib/surface";
+  import { type WindowSettings, compactFor, dockLockOnResize, dockedSettings, lyricsPhaseFor, playerEntry, surfaceFor } from "./lib/surface";
   import { type SurfaceAction, toControl } from "./lib/surfaceAction";
   import { currentWordIndex } from "./lib/wordHighlight";
+  import { PLAYER_MIN_SIZE } from "./player/layout";
+  import YouTubeSurface from "./player/YouTubeSurface.svelte";
 
   type Size = { width: number; height: number };
-  type Settings = { dockLocked: boolean; lastTallSize: [number, number] | null };
+  type Settings = WindowSettings;
 
   /** `?fixture=<name>` renders a fixed surface (the snapshot rig); it changes nothing else. */
   const fixture = PFB_FIXTURES[new URLSearchParams(location.search).get("fixture") ?? ""] ?? null;
@@ -36,7 +38,7 @@
   let coverLoad = $state<Stamp<string>>(null);
   let now = $state(Date.now());
   let size = $state<Size>({ width: window.innerWidth, height: window.innerHeight });
-  let settings = $state<Settings>({ dockLocked: false, lastTallSize: null });
+  let settings = $state<Settings>({ dockLocked: false, lastTallSize: null, lastPlayerSize: null });
   let hovering = $state(false);
   /** After a seek, show the target until the player reports it (or a few reports pass). */
   let seekHold = $state<Hold<number> | null>(null);
@@ -50,12 +52,19 @@
   // Strings, so they only notify when they change: `lyrics` is a new object at every state tick
   // (4 Hz), and an effect keyed on it would restart before its debounce ever fired.
   const lyricsPhase = $derived(lyrics.phase);
+  /** Linea's YouTube player: the fixture's queue in the rig, the state's otherwise. */
+  const player = $derived<WirePlayer | null>(
+    fixture?.youtube
+      ? { queue: fixture.youtube.queue, current: fixture.youtube.current, status: fixture.youtube.status, shown: true, visible: true, frameReady: true }
+      : view.player,
+  );
+  const playerShown = $derived(player?.shown ?? false);
   const surface = $derived(
     fixture?.surface === "dock"
       ? "bar"
       : fixture?.surface === "twoColumn"
         ? "wide"
-        : surfaceFor({ width: size.width, height: size.height, hasTrack, phase: lyricsPhase, dockLocked: settings.dockLocked }),
+        : surfaceFor({ width: size.width, height: size.height, hasTrack, phase: lyricsPhase, dockLocked: settings.dockLocked, playerShown }),
   );
 
   const playing = $derived(fixture ? false : (playHold?.target ?? view.clock?.playing ?? false));
@@ -68,12 +77,12 @@
     return view.clock ? interpolatedPositionMs(clockInput(view.clock), now) : 0;
   });
   const durationMs = $derived(fixture ? fixture.durationMs : (view.clock?.durationMs ?? 0));
-  const synced = $derived(fixture ? true : view.synced);
+  const synced = $derived(fixture ? (fixture.synced ?? true) : view.synced);
   const offsetMs = $derived(fixture ? 0 : view.calibrationOffsetMs);
   const lines = $derived<LyricLine[]>(fixture ? fixture.lines : view.lines);
   // The surfaces add instrumental rows; the active line is resolved over that same list.
   const displayLines = $derived(instrumentalDisplayLines(lines, { synced, approximateTiming: false, durationMs }));
-  const currentLineId = $derived(fixture ? fixture.currentLineId : activeLineId(displayLines, positionMs, offsetMs, synced));
+  const currentLineId = $derived(fixture ? (synced ? fixture.currentLineId : null) : activeLineId(displayLines, positionMs, offsetMs, synced));
   const currentIndex = $derived(displayLines.findIndex((line) => line.id === currentLineId));
   const currentLine = $derived(currentIndex >= 0 ? displayLines[currentIndex] : null);
 
@@ -150,7 +159,7 @@
       }
       // Shrink first, then lock: a resize event on the way would otherwise read a tall locked bar.
       await resize({ width: tall.width, height: DOCK_DEFAULT_HEIGHT });
-      saveSettings({ dockLocked: true, lastTallSize: [Math.round(tall.width), Math.round(tall.height)] });
+      saveSettings(dockedSettings(settings, tall));
     });
   }
 
@@ -167,7 +176,9 @@
   let sizeBeforeCompact: Size | null = null;
   $effect(() => {
     if (fixture) return;
-    const compact = wantsCompact(lyricsPhase, false, surface === "bar");
+    // The YouTube mode has its own size and minimum: the mini-player rule stays out of it.
+    const compact = compactFor(surface, lyricsPhase);
+    if (compact === null) return;
     const timer = setTimeout(() => {
       inWindow(async () => {
         const appWindow = getCurrentWindow();
@@ -190,6 +201,60 @@
     }, COMPACT_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   });
+
+  // The YouTube mode: entering remembers the size to come back to and opens at the player's size,
+  // with the player's minimum (the video is never below 480 × 270); leaving keeps the player's size
+  // for next time and goes back. It follows the state's `player.shown`, so the tray, the CLI and the
+  // queue open it the same way as the button. A plain flag, so the 4 Hz state never re-triggers it.
+  let inPlayer = false;
+  let sizeBeforePlayer: Size | null = null;
+  $effect(() => {
+    if (fixture) return;
+    const youtube = surface === "youtube";
+    if (youtube === inPlayer) return;
+    inPlayer = youtube;
+    untrack(() => (youtube ? enterPlayerSize() : leavePlayerSize()));
+  });
+
+  function enterPlayerSize() {
+    inWindow(async () => {
+      const appWindow = getCurrentWindow();
+      const { back, target } = playerEntry({ size, compact: compactApplied, sizeBeforeCompact, lastPlayerSize: settings.lastPlayerSize });
+      sizeBeforePlayer = back;
+      // Release the mini-player's fixed size, if any, before its rule could run again.
+      compactApplied = null;
+      await appWindow.setMaxSize(null);
+      await appWindow.setMinSize(new LogicalSize(PLAYER_MIN_SIZE.width, PLAYER_MIN_SIZE.height));
+      await resize(target);
+    });
+  }
+
+  function leavePlayerSize() {
+    inWindow(async () => {
+      const appWindow = getCurrentWindow();
+      saveSettings({ ...settings, lastPlayerSize: [Math.round(size.width), Math.round(size.height)] });
+      await appWindow.setMinSize(new LogicalSize(MIN_SIZE.width, MIN_SIZE.height));
+      const back = sizeBeforePlayer;
+      sizeBeforePlayer = null;
+      // Back to the bar, when it came from one: the lock was never released.
+      if (back) await resize(back);
+    });
+  }
+
+  function queueOp(op: unknown): Promise<WirePlayer | null> {
+    if (fixture) return Promise.resolve(null);
+    return invoke<WirePlayer>("player_queue", { op }).catch(() => null);
+  }
+
+  /** "Play": the result goes in as the next item, and plays. */
+  async function playResult(result: SearchResult) {
+    const state = await queueOp({ op: "add", items: [toQueueItem(result, Date.now())], next: true });
+    if (state !== null) await queueOp({ op: "play", index: state.current === null ? 0 : state.current + 1 });
+  }
+
+  function playerMode(open: boolean) {
+    if (!fixture) void invoke("player_mode", { open });
+  }
 
   // The cover follows the track: a load lands stamped with its URL, so a late answer for a
   // previous track never shows (the `cover` above checks the stamp).
@@ -238,8 +303,8 @@
     const stop = fixture ? Promise.resolve(() => {}) : listen<WireState>("linea://state", (event) => onState(event.payload));
     const onResize = () => {
       size = { width: window.innerWidth, height: window.innerHeight };
-      // Dragging the bar taller than a bar is leaving the bar.
-      if (settings.dockLocked && !dockLockAfterResize(true, size.height)) saveSettings({ ...settings, dockLocked: false });
+      // Dragging the bar taller than a bar is leaving the bar; growing into the YouTube mode is not.
+      if (settings.dockLocked && !dockLockOnResize(surface, true, size.height)) saveSettings({ ...settings, dockLocked: false });
     };
     const onVisibility = () => (hidden = document.hidden);
     window.addEventListener("resize", onResize);
@@ -260,7 +325,30 @@
   onpointerenter={() => (hovering = true)}
   onpointerleave={() => (hovering = false)}
 >
-  {#if surface === "bar"}
+  {#if surface === "youtube"}
+    <YouTubeSurface
+      {player}
+      fallbackTitle={shown.title}
+      lyrics={{
+        lines: displayLines,
+        synced,
+        currentLineId,
+        positionMs,
+        calibrationOffsetMs: offsetMs,
+        phase: lyrics.phase,
+        cause: lyrics.cause,
+        sync: fixture ? null : view.sync,
+      }}
+      fixture={fixture?.youtube ? { tab: fixture.youtube.tab, query: fixture.youtube.query, results: fixture.youtube.results } : null}
+      onQueue={(op) => void queueOp(op)}
+      onPlayResult={(result) => void playResult(result)}
+      onAddResult={(result) => void queueOp({ op: "add", items: [toQueueItem(result, Date.now())], next: false })}
+      onLeave={() => playerMode(false)}
+      onHide={() => {
+        if (!fixture) void invoke("hide_main");
+      }}
+    />
+  {:else if surface === "bar"}
     <DockBar
       title={shown.title}
       cover={shown.cover}
@@ -285,6 +373,7 @@
         <div class="idle" data-tauri-drag-region>
           <p class="idle__title" data-tauri-drag-region>{t("nothingPlaying")}</p>
           <p class="idle__detail" data-tauri-drag-region>{t("playSomething")}</p>
+          <button type="button" class="idle__player" data-action="openPlayer" onclick={() => playerMode(true)}>{t("openPlayer")}</button>
         </div>
       {:else}
         <PlayingTwoCol
@@ -336,5 +425,20 @@
     margin: 0;
     font: var(--font-caption);
     color: var(--text-secondary);
+  }
+  .idle__player {
+    justify-self: center;
+    margin-top: 12px;
+    height: 30px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 15px;
+    font: var(--font-chrome);
+    color: var(--text-primary);
+    background: var(--surface-control-fill);
+    cursor: pointer;
+  }
+  .idle__player:hover {
+    background: var(--surface-lit-fill);
   }
 </style>
