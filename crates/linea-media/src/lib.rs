@@ -8,6 +8,7 @@ mod latest;
 mod gsmtc;
 mod mediaremote;
 mod mpris;
+pub mod own;
 #[cfg(test)]
 mod tests;
 

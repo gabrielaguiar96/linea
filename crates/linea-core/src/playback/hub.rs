@@ -9,6 +9,7 @@ use super::now_playing::{now_ms, NowPlaying, NowPlayingSource};
 use super::sync::{with_times, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
 use crate::artwork::ArtworkProvider;
 use crate::lyrics::{ResolutionOrigin, Resolver};
+use crate::player::{PlayerState, YouTubePlayer};
 use crate::types::{LyricDocument, LyricLine};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -83,6 +84,20 @@ pub struct AppState {
     pub lyrics: LyricsState,
     pub active_line: Option<usize>,
     pub artwork: ArtworkState,
+    /// Linea's own YouTube player; `None` when the app has none.
+    pub player: Option<PlayerState>,
+}
+
+/// What a hub does besides lyrics: each part is optional.
+#[derive(Default)]
+pub struct HubOptions {
+    /// Finds the album cover of each track (`artwork` stays idle without it).
+    pub artwork: Option<Arc<dyn ArtworkProvider>>,
+    /// Syncs the found lyrics to the track's audio: one session per track, started when its lyrics
+    /// are found, never awaited by them.
+    pub sync: Option<Arc<dyn SyncProvider>>,
+    /// Linea's own YouTube player, whose state goes in `AppState.player`.
+    pub player: Option<Arc<YouTubePlayer>>,
 }
 
 /// The track being followed and its lyrics. `epoch` is bumped on every track change, under
@@ -122,6 +137,7 @@ struct Shared {
     resolver: Arc<Resolver>,
     artwork: Option<Arc<dyn ArtworkProvider>>,
     sync: Option<Arc<dyn SyncProvider>>,
+    player: Option<Arc<YouTubePlayer>>,
     current: Mutex<Current>,
 }
 
@@ -141,33 +157,28 @@ pub struct PlaybackHub {
 impl PlaybackHub {
     /// A hub without covers (`artwork` stays idle).
     pub fn new(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>) -> Self {
-        Self::build(source, resolver, None, None)
+        Self::with_options(source, resolver, HubOptions::default())
     }
 
     /// A hub that also finds the album cover of each track.
     pub fn with_artwork(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>, artwork: Arc<dyn ArtworkProvider>) -> Self {
-        Self::build(source, resolver, Some(artwork), None)
+        Self::with_options(source, resolver, HubOptions { artwork: Some(artwork), ..HubOptions::default() })
     }
 
-    /// A hub that also syncs the found lyrics to the track's audio: one session per track, started
-    /// when its lyrics are found, never awaited by them.
+    /// A hub that also syncs the found lyrics to the track's audio.
     pub fn with_sync(
         source: Arc<dyn NowPlayingSource>,
         resolver: Arc<Resolver>,
         artwork: Option<Arc<dyn ArtworkProvider>>,
         sync: Arc<dyn SyncProvider>,
     ) -> Self {
-        Self::build(source, resolver, artwork, Some(sync))
+        Self::with_options(source, resolver, HubOptions { artwork, sync: Some(sync), player: None })
     }
 
-    fn build(
-        source: Arc<dyn NowPlayingSource>,
-        resolver: Arc<Resolver>,
-        artwork: Option<Arc<dyn ArtworkProvider>>,
-        sync: Option<Arc<dyn SyncProvider>>,
-    ) -> Self {
+    pub fn with_options(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>, options: HubOptions) -> Self {
+        let HubOptions { artwork, sync, player } = options;
         let current = Current { key: None, epoch: 0, lyrics: LyricsState::idle(), artwork: ArtworkState::idle(), original: None, sync: TrackSync::None };
-        Self { shared: Arc::new(Shared { source, resolver, artwork, sync, current: Mutex::new(current) }) }
+        Self { shared: Arc::new(Shared { source, resolver, artwork, sync, player, current: Mutex::new(current) }) }
     }
 
     /// The artwork state for a track that has no resolution yet.
@@ -225,7 +236,9 @@ impl PlaybackHub {
             (Some(doc), Some(position)) => active_line_index(doc, position),
             _ => None,
         };
-        AppState { now_playing, position_ms, lyrics, active_line, artwork }
+        // Read outside the hub's lock: the two locks never nest.
+        let player = self.shared.player.as_ref().map(|player| player.state());
+        AppState { now_playing, position_ms, lyrics, active_line, artwork, player }
     }
 }
 

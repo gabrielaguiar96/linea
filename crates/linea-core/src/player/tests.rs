@@ -1,0 +1,542 @@
+use super::*;
+use crate::playback::{NowPlayingSource, PlaybackAction};
+use std::sync::Mutex;
+
+const T: u64 = 1_000_000;
+const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
+
+fn item(id: &str) -> QueueItem {
+    QueueItem {
+        video_id: id.into(),
+        title: Some(format!("title {id}")),
+        channel: Some("Channel".into()),
+        duration_ms: Some(200_000),
+        thumbnail_url: Some(format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg")),
+        unplayable: None,
+        from: ItemSource::Innertube,
+        fetched_at_ms: 0,
+    }
+}
+
+fn stale(id: &str) -> QueueItem {
+    QueueItem { title: None, channel: None, duration_ms: None, thumbnail_url: None, from: ItemSource::Player, ..item(id) }
+}
+
+fn queue_of(ids: &[&str]) -> Queue {
+    Queue { items: ids.iter().map(|id| item(id)).collect(), current: None, position_ms: 0 }
+}
+
+fn report(id: &str, state: ReportedState, position_ms: u64, at_ms: u64) -> PlayerReport {
+    PlayerReport {
+        video_id: id.into(),
+        state,
+        position_ms,
+        position_at_ms: at_ms,
+        duration_ms: Some(200_000),
+        error: None,
+        title: None,
+        author: None,
+    }
+}
+
+fn failed(id: &str, code: u16) -> PlayerReport {
+    PlayerReport { error: Some(code), ..report(id, ReportedState::Unstarted, 0, T) }
+}
+
+fn load(id: &str, play: bool, start_ms: u64) -> PlayerCommand {
+    PlayerCommand::Load { video_id: id.into(), play, start_ms }
+}
+
+/// A player with a sink and a persist that record what they get.
+struct Rig {
+    player: YouTubePlayer,
+    commands: Arc<Mutex<Vec<PlayerCommand>>>,
+    saved: Arc<Mutex<Vec<Queue>>>,
+}
+
+impl Rig {
+    fn new(queue: Queue) -> Self {
+        let commands = Arc::new(Mutex::new(Vec::new()));
+        let saved = Arc::new(Mutex::new(Vec::new()));
+        let (sent, kept) = (commands.clone(), saved.clone());
+        let player = YouTubePlayer::with_own_cell(
+            queue,
+            Arc::new(move |command| sent.lock().unwrap().push(command)),
+            Arc::new(move |queue: &Queue| kept.lock().unwrap().push(queue.clone())),
+            OwnCell::default(),
+        );
+        Self { player, commands, saved }
+    }
+
+    /// The commands sent since the last call.
+    fn take(&self) -> Vec<PlayerCommand> {
+        std::mem::take(&mut *self.commands.lock().unwrap())
+    }
+
+    fn saves(&self) -> usize {
+        self.saved.lock().unwrap().len()
+    }
+
+    fn loads(&self) -> usize {
+        self.commands.lock().unwrap().iter().filter(|c| matches!(c, PlayerCommand::Load { .. })).count()
+    }
+}
+
+/// The mode open, the frame ready, item `index` playing at 10 s reported at `T`; commands drained.
+fn playing(ids: &[&str], index: usize) -> Rig {
+    playing_queue(queue_of(ids), index)
+}
+
+fn playing_queue(queue: Queue, index: usize) -> Rig {
+    let id = queue.items[index].video_id.clone();
+    let rig = Rig::new(queue);
+    rig.player.show();
+    rig.player.frame_ready();
+    rig.player.queue(QueueOp::Play { index });
+    rig.player.report(report(&id, ReportedState::Playing, 10_000, T));
+    rig.take();
+    rig
+}
+
+#[test]
+fn queue_ops_keep_the_current_item() {
+    let mut queue = queue_of(&["a", "b", "c", "d"]);
+    queue.current = Some(2);
+    let current = |q: &Queue| q.items[q.current.unwrap()].video_id.clone();
+    queue.apply(&QueueOp::Remove { index: 0 });
+    assert_eq!(current(&queue), "c", "removing an item before the current one");
+    queue.apply(&QueueOp::Move { from: queue.current.unwrap(), to: 0 });
+    assert_eq!(queue.current, Some(0));
+    assert_eq!(current(&queue), "c", "moving the current item");
+    queue.apply(&QueueOp::Move { from: 2, to: 0 });
+    assert_eq!(current(&queue), "c", "moving another item before it");
+    queue.apply(&QueueOp::Remove { index: 9 });
+    assert_eq!(queue.items.len(), 3, "an index out of range changes nothing");
+}
+
+#[test]
+fn add_next_goes_right_after_the_current() {
+    let mut queue = queue_of(&["a", "b", "c"]);
+    queue.current = Some(1);
+    queue.apply(&QueueOp::Add { items: vec![item("x"), item("y")], next: true });
+    queue.apply(&QueueOp::Add { items: vec![item("z")], next: false });
+    let ids: Vec<_> = queue.items.iter().map(|i| i.video_id.as_str()).collect();
+    assert_eq!(ids, ["a", "b", "x", "y", "c", "z"]);
+    assert_eq!(queue.current, Some(1));
+}
+
+#[test]
+fn play_outside_the_mode_shows_it_first() {
+    let rig = Rig::new(queue_of(&["a", "b"]));
+    rig.player.queue(QueueOp::Play { index: 0 });
+    assert_eq!(rig.take(), [PlayerCommand::Show]);
+    assert!(rig.player.state().shown, "the player owns `shown`");
+    rig.player.frame_ready();
+    assert_eq!(rig.take(), [load("a", true, 0)]);
+}
+
+#[test]
+fn commands_wait_for_the_frame() {
+    let mut queue = queue_of(&["a", "b"]);
+    queue.current = Some(0);
+    let rig = Rig::new(queue);
+    rig.player.show();
+    assert_eq!(rig.take(), [PlayerCommand::Show]);
+    assert!(rig.player.act(PlaybackAction::Pause, T));
+    assert!(rig.player.act(PlaybackAction::Seek(5_000), T));
+    rig.player.queue(QueueOp::Play { index: 0 });
+    rig.player.queue(QueueOp::Play { index: 1 });
+    assert_eq!(rig.take(), [], "nothing reaches the frame before it is ready");
+    rig.player.frame_ready();
+    assert_eq!(rig.take(), [load("b", true, 0)], "only the last Load");
+}
+
+#[test]
+fn the_restored_queue_is_cued_not_played() {
+    let queue = Queue { current: Some(1), position_ms: 42_000, ..queue_of(&["a", "b"]) };
+    let rig = Rig::new(queue);
+    rig.player.show();
+    rig.player.frame_ready();
+    assert_eq!(rig.take(), [PlayerCommand::Show, load("b", false, 42_000)]);
+}
+
+#[test]
+fn leaving_the_mode_pauses_and_unloads() {
+    let rig = playing(&["a", "b"], 0);
+    rig.player.leave_at(T + 5_000);
+    assert_eq!(rig.take(), [PlayerCommand::Pause]);
+    let state = rig.player.state();
+    assert!(!state.shown && !state.frame_ready);
+    assert_eq!(state.status, PlayerStatus::Paused);
+    assert_eq!(rig.saved.lock().unwrap().last().unwrap().position_ms, 15_000, "the position is saved");
+    rig.player.show();
+    rig.player.frame_ready();
+    assert_eq!(rig.take(), [PlayerCommand::Show, load("a", false, 15_000)]);
+}
+
+#[test]
+fn hiding_the_window_stops_and_frees_the_clock() {
+    let rig = playing(&["a", "b"], 0);
+    rig.player.set_window(false, false);
+    assert_eq!(rig.take(), [PlayerCommand::Stop]);
+    assert!(rig.player.current().is_none());
+    let state = rig.player.state();
+    assert_eq!(state.status, PlayerStatus::Idle);
+    assert!(!state.shown && !state.frame_ready);
+    assert_eq!(state.current, Some(0), "the queue keeps its place");
+}
+
+#[test]
+fn minimizing_pauses() {
+    let rig = playing(&["a", "b"], 0);
+    rig.player.set_window(true, true);
+    assert_eq!(rig.take(), [PlayerCommand::Pause]);
+    assert!(rig.player.state().shown);
+    assert!(!rig.player.state().visible);
+}
+
+#[test]
+fn play_after_minimize_does_not_wait_for_the_frame() {
+    let rig = playing(&["a", "b"], 0);
+    rig.player.set_window(true, true);
+    rig.take();
+    assert!(rig.player.act(PlaybackAction::Play, T));
+    assert_eq!(rig.take(), [PlayerCommand::Show, PlayerCommand::Play]);
+    assert!(rig.player.state().visible);
+    rig.player.set_window(true, true);
+    rig.take();
+    rig.player.queue(QueueOp::Play { index: 1 });
+    assert_eq!(rig.take(), [PlayerCommand::Show, load("b", true, 0)]);
+}
+
+#[test]
+fn leave_freezes_the_clock_without_a_report() {
+    let rig = playing(&["a"], 0);
+    rig.player.leave_at(T + 5_000);
+    let np = rig.player.current().expect("the paused player keeps its track");
+    assert!(!np.playing);
+    assert_eq!(np.position_ms, 15_000);
+    assert_eq!(np.position_now(T + 60_000), 15_000);
+}
+
+#[test]
+fn play_after_hide_waits_for_the_new_frame() {
+    let rig = playing(&["a", "b"], 0);
+    rig.player.hide();
+    rig.take();
+    rig.player.queue(QueueOp::Play { index: 1 });
+    assert_eq!(rig.take(), [PlayerCommand::Show]);
+    rig.player.frame_ready();
+    assert_eq!(rig.take(), [load("b", true, 0)]);
+}
+
+#[test]
+fn hiding_after_leave_frees_the_clock() {
+    let rig = playing(&["a"], 0);
+    rig.player.leave();
+    assert_eq!(rig.take(), [PlayerCommand::Pause]);
+    rig.player.set_window(false, false);
+    assert!(rig.player.current().is_none());
+    assert_eq!(rig.take(), [], "no frame left to stop");
+    let saves = rig.saves();
+    rig.player.set_window(false, false);
+    assert_eq!(rig.take(), [], "hiding twice does nothing");
+    assert_eq!(rig.saves(), saves);
+}
+
+#[test]
+fn a_report_after_hide_does_not_bring_the_clock_back() {
+    let rig = playing(&["a"], 0);
+    rig.player.hide();
+    rig.player.report(report("a", ReportedState::Cued, 10_000, T + 100));
+    assert!(rig.player.current().is_none());
+    rig.player.queue(QueueOp::Play { index: 0 });
+    rig.player.frame_ready();
+    rig.player.report(report("a", ReportedState::Playing, 0, T + 200));
+    assert_eq!(rig.player.current().unwrap().video_id.as_deref(), Some("a"));
+}
+
+#[test]
+fn ended_advances_to_the_next_playable_video() {
+    let mut queue = queue_of(&["a", "b", "c"]);
+    queue.items[1].unplayable = Some(Unplayable::EmbedBlocked);
+    let rig = playing_queue(queue, 0);
+    rig.player.report(report("a", ReportedState::Ended, 200_000, T));
+    assert_eq!(rig.take(), [load("c", true, 0)], "b is marked: skipped");
+    assert_eq!(rig.player.state().current, Some(2));
+    rig.player.report(report("c", ReportedState::Ended, 200_000, T));
+    assert_eq!(rig.take(), [], "nothing after c");
+    assert_eq!(rig.player.state().status, PlayerStatus::Ended);
+}
+
+#[test]
+fn ended_while_hidden_never_plays() {
+    let rig = playing(&["a", "b"], 0);
+    rig.player.set_window(true, true);
+    rig.take();
+    rig.player.report(report("a", ReportedState::Ended, 200_000, T));
+    assert_eq!(rig.take(), [load("b", false, 0)]);
+}
+
+#[test]
+fn blocked_videos_are_marked_and_skipped() {
+    let rig = playing(&["a", "b"], 0);
+    rig.player.report(failed("a", 150));
+    assert_eq!(rig.player.state().queue[0].unplayable, Some(Unplayable::EmbedBlocked));
+    assert_eq!(rig.take(), [load("b", true, 0)]);
+}
+
+#[test]
+fn a_queue_of_blocked_videos_ends_without_looping() {
+    let rig = Rig::new(queue_of(&["a", "b", "c"]));
+    rig.player.show();
+    rig.player.frame_ready();
+    rig.player.queue(QueueOp::Play { index: 0 });
+    for id in ["a", "b", "c", "a"] {
+        rig.player.report(failed(id, 101));
+    }
+    assert_eq!(rig.player.state().status, PlayerStatus::Ended);
+    assert_eq!(rig.loads(), 3);
+    assert!(rig.player.state().queue.iter().all(|i| i.unplayable == Some(Unplayable::EmbedBlocked)));
+}
+
+#[test]
+fn error_153_stops_instead_of_skipping_every_video() {
+    let rig = playing(&["a", "b"], 0);
+    rig.player.report(failed("a", 153));
+    assert_eq!(rig.take(), []);
+    let state = rig.player.state();
+    assert_eq!(state.status, PlayerStatus::Failed { reason: "player-config".into() });
+    assert_eq!(state.current, Some(0));
+    assert_eq!(state.queue[0].unplayable, None, "Linea's own error never marks the video");
+    rig.player.leave();
+    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "player-config".into() }, "leaving keeps a failure");
+}
+
+#[test]
+fn a_report_for_the_previous_video_is_ignored() {
+    let rig = playing(&["a", "b"], 0);
+    rig.player.queue(QueueOp::Play { index: 1 });
+    rig.take();
+    rig.player.report(report("a", ReportedState::Playing, 99_000, T + 100));
+    rig.player.report(report("a", ReportedState::Ended, 200_000, T + 200));
+    assert!(rig.player.current().is_none(), "no report of b yet");
+    assert_eq!(rig.take(), [], "a's end does not advance b");
+    assert_eq!(rig.player.state().current, Some(1));
+    rig.player.report(report("b", ReportedState::Playing, 1_000, T + 300));
+    assert_eq!(rig.player.current().unwrap().video_id.as_deref(), Some("b"));
+}
+
+#[test]
+fn the_players_title_fills_a_stale_item() {
+    let queue = Queue { items: vec![stale("a")], current: None, position_ms: 0 };
+    let rig = Rig::new(queue);
+    rig.player.show();
+    rig.player.frame_ready();
+    rig.player.queue(QueueOp::Play { index: 0 });
+    rig.player.report(PlayerReport { duration_ms: None, ..report("a", ReportedState::Buffering, 0, T) });
+    assert_eq!(rig.player.current().unwrap().title, "a", "no known title: the id");
+    rig.player.report(PlayerReport {
+        title: Some("Shape of You".into()),
+        author: Some("Ed Sheeran".into()),
+        duration_ms: Some(234_000),
+        ..report("a", ReportedState::Playing, 0, T)
+    });
+    let filled = &rig.player.state().queue[0];
+    assert_eq!(filled.title.as_deref(), Some("Shape of You"));
+    assert_eq!(filled.channel.as_deref(), Some("Ed Sheeran"));
+    assert_eq!(filled.duration_ms, Some(234_000));
+    let np = rig.player.current().unwrap();
+    assert_eq!((np.title.as_str(), np.artist.as_str()), ("Shape of You", "Ed Sheeran"));
+    assert_eq!(np.source, "linea:youtube");
+}
+
+#[test]
+fn the_players_title_never_replaces_the_search_title() {
+    let rig = playing(&["a"], 0);
+    let key = rig.player.current().unwrap().track_key();
+    rig.player.report(PlayerReport {
+        title: Some("Another title".into()),
+        author: Some("Another channel".into()),
+        ..report("a", ReportedState::Playing, 11_000, T + 1_000)
+    });
+    let kept = &rig.player.state().queue[0];
+    assert_eq!(kept.title.as_deref(), Some("title a"));
+    assert_eq!(kept.channel.as_deref(), Some("Channel"));
+    assert_eq!(rig.player.current().unwrap().track_key(), key);
+}
+
+fn from_data_api(id: &str, fetched_at_ms: u64) -> QueueItem {
+    QueueItem { from: ItemSource::DataApi, fetched_at_ms, ..item(id) }
+}
+
+#[test]
+fn data_api_items_expire_after_30_days() {
+    let now = 100 * DAY_MS;
+    let mut queue = Queue {
+        items: vec![
+            from_data_api("old", now - 31 * DAY_MS),
+            from_data_api("young", now - 29 * DAY_MS),
+            QueueItem { fetched_at_ms: now - 31 * DAY_MS, ..item("search") },
+        ],
+        current: None,
+        position_ms: 0,
+    };
+    assert!(queue.expire(now));
+    let old = &queue.items[0];
+    assert_eq!((old.title.as_ref(), old.channel.as_ref(), old.duration_ms, old.thumbnail_url.as_ref()), (None, None, None, None));
+    assert_eq!(old.video_id, "old", "the id stays");
+    assert_eq!(old.from, ItemSource::Player);
+    assert_eq!(queue.items[1], from_data_api("young", now - 29 * DAY_MS));
+    assert_eq!(queue.items[2].title.as_deref(), Some("title search"), "InnerTube items never expire");
+    assert!(!queue.expire(now), "nothing left to clear");
+}
+
+#[test]
+fn opening_the_mode_expires_old_items() {
+    let queue = Queue { items: vec![from_data_api("a", crate::playback::now_ms() - 31 * DAY_MS)], current: None, position_ms: 0 };
+    let rig = Rig::new(queue);
+    rig.player.show();
+    assert_eq!(rig.saves(), 1);
+    assert_eq!(rig.saved.lock().unwrap()[0].items[0].title, None);
+    assert_eq!(rig.player.state().queue[0].title, None);
+    rig.player.show();
+    assert_eq!(rig.saves(), 1, "nothing expired the second time");
+}
+
+#[test]
+fn a_refilled_item_does_not_expire_again() {
+    let queue = Queue { items: vec![from_data_api("a", crate::playback::now_ms() - 31 * DAY_MS)], current: None, position_ms: 0 };
+    let rig = Rig::new(queue);
+    rig.player.show();
+    rig.player.frame_ready();
+    rig.player.queue(QueueOp::Play { index: 0 });
+    rig.player.report(PlayerReport { title: Some("Real title".into()), author: Some("Real channel".into()), ..report("a", ReportedState::Playing, 0, T) });
+    rig.player.show();
+    let refilled = &rig.player.state().queue[0];
+    assert_eq!(refilled.from, ItemSource::Player);
+    assert_eq!(refilled.title.as_deref(), Some("Real title"));
+    let mut queue = Queue { items: rig.player.state().queue, current: Some(0), position_ms: 0 };
+    assert!(!queue.expire(crate::playback::now_ms() + 365 * DAY_MS));
+}
+
+#[test]
+fn the_clock_is_the_players_last_report() {
+    let rig = playing(&["a"], 0);
+    let np = rig.player.current().unwrap();
+    assert!(np.playing);
+    assert_eq!(np.position_now(T + 2_000), 12_000);
+    rig.player.report(report("a", ReportedState::Buffering, 12_000, T + 2_000));
+    let np = rig.player.current().unwrap();
+    assert!(!np.playing, "only PLAYING moves the clock");
+    assert_eq!(np.position_now(T + 10_000), 12_000);
+    rig.player.report(report("a", ReportedState::Paused, 12_500, T + 3_000));
+    assert_eq!(rig.player.current().unwrap().position_now(T + 10_000), 12_500);
+}
+
+#[test]
+fn every_queue_change_is_persisted() {
+    let rig = Rig::new(Queue::default());
+    rig.player.queue(QueueOp::Add { items: vec![item("a"), item("b"), item("c")], next: false });
+    assert_eq!(rig.saves(), 1);
+    rig.player.queue(QueueOp::Move { from: 2, to: 0 });
+    assert_eq!(rig.saves(), 2);
+    rig.player.queue(QueueOp::Remove { index: 1 });
+    assert_eq!(rig.saves(), 3);
+    rig.player.queue(QueueOp::Remove { index: 7 });
+    assert_eq!(rig.saves(), 3, "nothing changed");
+    rig.player.queue(QueueOp::Play { index: 1 });
+    assert_eq!(rig.saves(), 4);
+    let state = rig.player.queue(QueueOp::Clear);
+    assert_eq!(rig.saves(), 5);
+    assert_eq!(rig.saved.lock().unwrap().last().unwrap().items, state.queue);
+    assert!(state.queue.is_empty());
+}
+
+#[test]
+fn pausing_saves_the_position() {
+    let rig = playing(&["a"], 0);
+    let saves = rig.saves();
+    rig.player.report(report("a", ReportedState::Paused, 33_000, T + 23_000));
+    assert_eq!(rig.saves(), saves + 1);
+    assert_eq!(rig.saved.lock().unwrap().last().unwrap().position_ms, 33_000);
+    rig.player.report(report("a", ReportedState::Paused, 33_000, T + 23_250));
+    assert_eq!(rig.saves(), saves + 1, "one save per pause, not per report");
+}
+
+#[test]
+fn next_and_previous_walk_the_queue() {
+    let rig = playing(&["a", "b"], 0);
+    assert!(rig.player.act(PlaybackAction::Next, T));
+    assert_eq!(rig.take(), [load("b", true, 0)]);
+    assert!(!rig.player.act(PlaybackAction::Next, T), "nothing after b");
+    assert!(rig.player.act(PlaybackAction::Previous, T));
+    assert_eq!(rig.take(), [load("a", true, 0)]);
+    assert!(rig.player.act(PlaybackAction::Previous, T), "on the first item");
+    assert_eq!(rig.take(), [PlayerCommand::Seek { position_ms: 0 }], "back to its start");
+    assert!(!Rig::new(Queue::default()).player.act(PlaybackAction::Play, T), "no item");
+}
+
+#[test]
+fn play_after_leave_resumes_from_the_same_point() {
+    let rig = playing(&["a", "b"], 0);
+    rig.player.leave_at(T + 5_000);
+    rig.take();
+    assert!(rig.player.act(PlaybackAction::Play, T + 6_000));
+    assert_eq!(rig.take(), [PlayerCommand::Show]);
+    rig.player.frame_ready();
+    assert_eq!(rig.take(), [load("a", true, 15_000)]);
+}
+
+#[test]
+fn play_turns_the_stored_load_into_play() {
+    let rig = playing(&["a", "b"], 0);
+    rig.player.leave();
+    assert!(rig.player.act(PlaybackAction::Next, T));
+    assert_eq!(rig.take(), [PlayerCommand::Pause], "out of the mode, Next only stores b");
+    assert!(rig.player.act(PlaybackAction::Play, T));
+    rig.player.frame_ready();
+    assert_eq!(rig.take(), [PlayerCommand::Show, load("b", true, 0)]);
+}
+
+#[test]
+fn the_player_writes_its_author_in_the_own_cell() {
+    let cell = OwnCell::default();
+    let player = YouTubePlayer::with_own_cell(queue_of(&["a", "b"]), Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone());
+    player.show();
+    player.frame_ready();
+    player.queue(QueueOp::Play { index: 0 });
+    player.report(PlayerReport { author: Some("  Ed Sheeran ".into()), ..report("a", ReportedState::Playing, 0, T) });
+    assert_eq!(cell.author().as_deref(), Some("Ed Sheeran"));
+    player.leave();
+    player.hide();
+    assert_eq!(cell.author().as_deref(), Some("Ed Sheeran"), "leaving and hiding keep it");
+    player.report(PlayerReport { author: Some("Someone else".into()), ..report("b", ReportedState::Playing, 0, T) });
+    assert_eq!(cell.author().as_deref(), Some("Ed Sheeran"), "an ignored report changes nothing");
+}
+
+#[test]
+fn commands_and_ops_use_the_wire_names() {
+    let wire = serde_json::to_value(load("a", true, 1_500)).unwrap();
+    assert_eq!(wire, serde_json::json!({"command": "load", "videoId": "a", "play": true, "startMs": 1_500}));
+    assert_eq!(serde_json::to_value(PlayerCommand::Seek { position_ms: 3 }).unwrap(), serde_json::json!({"command": "seek", "positionMs": 3}));
+    let op: QueueOp = serde_json::from_value(serde_json::json!({"op": "move", "from": 0, "to": 2})).unwrap();
+    assert_eq!(op, QueueOp::Move { from: 0, to: 2 });
+    let status = serde_json::to_value(PlayerStatus::Failed { reason: "player-config".into() }).unwrap();
+    assert_eq!(status, serde_json::json!({"status": "failed", "reason": "player-config"}));
+    let report: PlayerReport =
+        serde_json::from_value(serde_json::json!({"videoId": "a", "state": "playing", "positionMs": 1, "positionAtMs": 2})).unwrap();
+    assert_eq!(report.state, ReportedState::Playing);
+    assert_eq!(serde_json::to_value(ItemSource::DataApi).unwrap(), "data-api");
+    assert_eq!(serde_json::to_value(Unplayable::EmbedBlocked).unwrap(), "embed-blocked");
+}
+
+#[test]
+fn unplayable_follows_the_error_table() {
+    assert_eq!(unplayable_for(2), Some(Unplayable::Invalid));
+    assert_eq!(unplayable_for(5), Some(Unplayable::Html5));
+    assert_eq!(unplayable_for(100), Some(Unplayable::NotFound));
+    assert_eq!(unplayable_for(101), Some(Unplayable::EmbedBlocked));
+    assert_eq!(unplayable_for(150), Some(Unplayable::EmbedBlocked));
+    assert_eq!(unplayable_for(153), None);
+}

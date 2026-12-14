@@ -6,6 +6,7 @@ mod diag;
 pub mod identity;
 pub mod lyrics;
 pub mod playback;
+pub mod player;
 pub mod track_normalization;
 pub mod types;
 
