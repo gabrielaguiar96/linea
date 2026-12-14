@@ -34,8 +34,8 @@ struct Inner {
     /// even when it names the same video (the same video twice in a row in the queue).
     loaded_at_ms: u64,
     /// Where the frame cued the current item (a `Load` without play, from a saved position), until
-    /// a seek or a reading of the player that is not a cued 0: the IFrame API reads 0 while cued,
-    /// and that 0 is not where the video is.
+    /// a seek or a reading that is not a 0 while unstarted, cued or buffering: the IFrame API reads 0
+    /// there, and that 0 is not where the video is.
     cued_at_ms: Option<u64>,
 }
 
@@ -357,8 +357,8 @@ impl YouTubePlayer {
 
     /// One report of the frame. Ignored unless the frame is ready, it is about the current item and
     /// it was read after the current item's `Load`; while failed, only another error counts. The
-    /// one owner of where a cued video is: a cued 0 after a cue from a saved position reads as that
-    /// position, so it never overwrites the saved one.
+    /// one owner of where a cued video is: after a cue from a saved position, a 0 read unstarted,
+    /// cued or buffering reads as that position, so it never overwrites the saved one.
     pub fn report(&self, mut report: PlayerReport) {
         self.step(|inner, fx| {
             if !inner.frame_ready
@@ -392,7 +392,9 @@ impl YouTubePlayer {
                 return;
             }
             match (report.state, report.position_ms, inner.cued_at_ms) {
-                (ReportedState::Cued, 0, Some(cued_at)) => report.position_ms = cued_at,
+                // Before the cue lands (unstarted), while cued, and while play on it buffers, the
+                // player reads 0: the video is where it was cued.
+                (ReportedState::Unstarted | ReportedState::Cued | ReportedState::Buffering, 0, Some(cued_at)) => report.position_ms = cued_at,
                 _ => inner.cued_at_ms = None,
             }
             if fill_item(inner, &report, author) {
