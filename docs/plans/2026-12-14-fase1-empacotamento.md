@@ -65,7 +65,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - Este plano parte do plano 5 já mergeado (o branch atual está sobre o PR #10, ainda rascunho). Ele usa o `FrameServer` (`tiny_http` no release, `src-tauri/Cargo.toml`), o abridor de URL do plano 5 (`player::window`, que no build `control` grava em `state.control.openedUrls` em vez de abrir), o `scripts/run-app.ts` e o `tests/e2e/player-youtube.e2e.test.ts` (plano 5, Tasks 5, 7 e 8; nenhum deles existe ainda no branch).
   - **O plano 6 (tradução, `docs/plans/2026-12-14-fase1-traducao-romanizacao.md`, na `main`)** baixa os modelos e o `llama-server` no primeiro uso, nunca no instalador (linhas 24 e 124 de lá); por isso nada da tradução entra nos pacotes, salvo:
     - o que ele liga **dentro** do `linea`: o IPADIC do Lindera (cerca de 51 MB, linha 59 de lá) e o CTranslate2 pelo `ct2rs` (C++, linha 230 de lá). Os tamanhos dos pacotes medidos nas Tasks 2 a 4 já os incluem, e no Windows o `linea.exe` pode passar a importar DLLs do Visual C++ (Task 4 confere);
-    - o `llama-server` do Mac, se a release fixada do llama.cpp não tiver build macOS arm64 e o projeto tiver de compilá-lo como o CrispASR (plano 6, Task 1, Step 2). Nesse caso ele entra pelo mesmo `scripts/macos/stage-bundle.sh` da Task 2 e é conferido pelo mesmo `scripts/release/verify-macos.sh`. Nada de um segundo caminho;
+    - o `llama-server` do Mac, se a release fixada do llama.cpp não tiver build macOS arm64 e o projeto tiver de compilá-lo como o CrispASR (plano 6, Task 1, Step 2). Nesse caso ele entra pelo mesmo `scripts/macos/stage-bundle.sh` da Task 2 e é conferido pelo mesmo `scripts/release/verify-macos.sh`. O caminho dele segue a regra do `LINEA_CRISPASR_BIN`: o `LINEA_LLAMA_BIN` do plano 6 (linha 493 de lá) passa pelo `src-tauri/src/helpers.rs` (`fn mac_llama() -> Option<PathBuf>`, ao lado de `mac_crispasr`), só é lido no build `control`, e no release o caminho vem de `Contents/MacOS/llama-server`; o `LINEA_LLAMA_BIN` entra no `forbidden-strings.txt` junto com os da Task 2. Nada de um segundo caminho;
     - o seam `LINEA_TRANSLATE_FAKE`, que o plano 6 põe no `release-guard` (linha 532 de lá) e que a Task 1 leva para a lista única;
     - as DLLs do Visual C++ que o `llama-server` exige no Windows (plano 6, Task 1, Step 2, linha 246 de lá), que o instalador também garante (Task 4).
   - O plano 7 (extensão) ainda não foi escrito. Este plano supõe a extensão empacotada e publicada por ele, e por isso nada da extensão aqui.
@@ -89,7 +89,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - quem confere é esse script, tanto no `ci.yml` (`release-guard`, hoje com a lista inline) quanto no `release.yml`, sobre o binário de **dentro** de cada pacote;
   - cada task acrescenta à lista os textos que ela mesma tira do release, no mesmo commit:
     - Task 1: tudo o que a lista inline do `release-guard` tiver quando a Task 1 começar (`.github/workflows/ci.yml`, step "Release build has no control endpoint nor the embed gate"): a de hoje, as do plano 5 e as do plano 6;
-    - Task 2: `LINEA_MEDIAREMOTE_DIR` e `LINEA_CRISPASR_BIN` (hoje a mensagem de `AsrError::NoMacBinary` cita a segunda em todo SO, `crates/linea-sync/src/asr/mod.rs:37`, e o `release-guard` do Linux a acharia);
+    - Task 2: `LINEA_MEDIAREMOTE_DIR`, `LINEA_CRISPASR_BIN` e, se existir, o `LINEA_LLAMA_BIN` do plano 6 (hoje a mensagem de `AsrError::NoMacBinary` cita a segunda em todo SO, `crates/linea-sync/src/asr/mod.rs:37`, e o `release-guard` do Linux a acharia);
     - Task 5: `LINEA_UPDATER_URL` e `LINEA_UPDATER_POLICY`.
 - **O updater nunca fala com o GitHub em teste:**
   - no build `control`, sem `LINEA_UPDATER_URL`, o updater fica desligado;
@@ -150,7 +150,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - `spctl -a -vv` aceita o `.app` e o `.dmg`.
 - **Windows:**
   - sem Authenticode (spec 8, item 7); o README explica o SmartScreen ("Mais informações" → "Executar assim mesmo");
-  - o instalador instala o runtime do Visual C++ só quando falta algum dos DLLs do Visual C++ que o app ou os servidores dele importam, e confere no `System32` de 64 bits, como o app (`GetSystemDirectoryW`, `system.rs:29-33`). A lista é a união de três fontes: os DLLs do Visual C++ que a sessão de sincronia confere (`MSVCP140`, `VCRUNTIME140`, `VCRUNTIME140_1`, `VCOMP140`, em `crates/linea-sync/src/asr/system.rs:10-11`), os da lista do `llama-server` do plano 6 (Task 5 de lá) e os que o próprio `linea.exe` importa (o `ct2rs` do plano 6 liga C++ dentro dele);
+  - o instalador instala o runtime do Visual C++ só quando falta algum dos DLLs do Visual C++ que o app ou os servidores dele importam, e confere no `System32` de 64 bits, como o app (`GetSystemDirectoryW`, `system.rs:29-33`). A lista é exatamente a união das duas listas do Rust: os DLLs do Visual C++ que a sessão de sincronia confere (`MSVCP140`, `VCRUNTIME140`, `VCRUNTIME140_1`, `VCOMP140`, em `crates/linea-sync/src/asr/system.rs:10-11`) e os da lista do `llama-server` do plano 6 (Task 5 de lá). O `linea.exe` não acrescenta nada: o plano 6 proíbe o `ct2rs` de importar DLL do Visual C++ fora da lista da sincronia (linha 235 de lá), e a Task 4 confere que os imports do `linea.exe` cabem na união;
   - a lista do instalador e as do Rust batem, e testes conferem (Task 4);
   - o Media Foundation (edições "N") não vem de instalador nenhum: continua `unavailable("windows-runtime")`, e o README aponta o Media Feature Pack;
   - o WebView2 segue o padrão do Tauri (`webviewInstallMode` padrão, `tauri-utils-2.11.0/src/config.rs:1352`).
@@ -263,7 +263,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - `crates/linea-media/src/mediaremote/{adapter_io.rs,mod.rs}` (`mod paths;` sem `cfg`, `pub use paths::AdapterPaths`), `crates/linea-media/src/lib.rs` (`pub use mediaremote::AdapterPaths`; `system_source`; hoje `mod mediaremote;` é privado, linha 9, e o `adapter_io` só existe no Mac, `mediaremote/mod.rs:9-10`), `crates/linea-media/examples/probe.rs` (lê `LINEA_MEDIAREMOTE_DIR` ele mesmo; `tests/media/system-source.test.ts:54` continua passando a variável pelo ambiente);
   - `crates/linea-sync/src/asr/{provision.rs,mod.rs,tests.rs}` (`ensure_crispasr`, `start_for_machine`, `OnDemandServer`, `AsrError::NoMacBinary`; o `tests.rs` chama `OnDemandServer::new` nas linhas 1005 e 1014), `crates/linea-sync/examples/{transcribe.rs,sync_probe.rs}` (`transcribe.rs:30` e `sync_probe.rs:123,131` chamam `start_for_machine` e `OnDemandServer::new`);
   - `src-tauri/Cargo.toml` (`tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }`), `src-tauri/src/{app_state.rs,lib.rs}` (o assinante do log em `run()`, stderr, nível `INFO`);
-  - `scripts/release/forbidden-strings.txt`: `LINEA_MEDIAREMOTE_DIR` e `LINEA_CRISPASR_BIN`;
+  - `scripts/release/forbidden-strings.txt`: `LINEA_MEDIAREMOTE_DIR` e `LINEA_CRISPASR_BIN`, e `LINEA_LLAMA_BIN` se o plano 6 o tiver criado (o `llama-server` compilado pelo projeto no Mac, Global Constraints, "Ordem e dependências");
   - `.gitignore`: `src-tauri/binaries/`.
 
 **Interfaces:**
@@ -292,7 +292,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - `adapter_paths_need_both_files` (`linea-media`): numa pasta temporária, só o framework, ou só o script, dá `present() == false`; os dois dão `true`.
   - `a_missing_mac_binary_names_its_path` (`linea-sync`, `cfg(target_os = "macos")`, roda no `asr.yml`): `ensure_crispasr` com um caminho inexistente dá `NoMacBinary(Some(caminho))`; com `None`, `NoMacBinary(None)`.
   - `release_takes_the_helpers_from_the_bundle` (`src-tauri`, `#[cfg(not(feature = "control"))]`, Mac): com `LINEA_MEDIAREMOTE_DIR` e `LINEA_CRISPASR_BIN` apontando para uma pasta temporária válida, `adapter_paths()` e `mac_crispasr()` continuam apontando para o layout do bundle a partir de `current_exe()`.
-  - `libraries_read_no_environment` (bun, em `release-config.test.ts`): `crates/linea-media/src` e `crates/linea-sync/src` não contêm `LINEA_MEDIAREMOTE_DIR` nem `LINEA_CRISPASR_BIN` (só os exemplos e os comentários de `scripts/macos/`).
+  - `libraries_read_no_environment` (bun, em `release-config.test.ts`): `crates/linea-media/src`, `crates/linea-sync/src` e `crates/linea-translate/src` (se existir) não contêm `LINEA_MEDIAREMOTE_DIR`, `LINEA_CRISPASR_BIN` nem `LINEA_LLAMA_BIN` (só os exemplos e os comentários de `scripts/macos/`).
   - `verify-macos.sh`, testado pelo próprio CI no Step 4.
 - [ ] **Step 2:** falham.
 - [ ] **Step 3: Implementar.**
@@ -361,7 +361,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
 - **Create:**
   - `src-tauri/windows/hooks.nsh`: `NSIS_HOOK_POSTINSTALL` (chave `installerHooks`, `tauri-utils-2.11.0/src/config.rs:1236`):
     - `!include "x64.nsh"`; a conferência dos DLLs roda entre `${DisableX64FSRedirection}` e `${EnableX64FSRedirection}`. O instalador é de 32 bits (Global Constraints, "Alvos"): sem isso, `$SYSDIR` seria o `SysWOW64`, que guarda os DLLs de 32 bits, e o hook erraria nos dois sentidos (pediria UAC a cada atualização numa máquina que tem o runtime de 64 bits, ou pularia a instalação numa máquina que só tem o de 32);
-    - se faltar algum DLL da lista (hoje `MSVCP140.dll`, `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll` e `VCOMP140.dll`; mais os do `llama-server` e do `linea.exe` que o plano 6 trouxer, Global Constraints, "Windows"), roda `ExecShellWait "runas" "$INSTDIR\vc_redist.x64.exe" "/install /quiet /norestart"`. O `vc_redist` exige administrador, e o instalador em `currentUser` não é elevado: um `ExecWait` falharia com o erro 740 (`ERROR_ELEVATION_REQUIRED`) sem mostrar o UAC; o `runas` mostra o UAC;
+    - se faltar algum DLL da lista (hoje `MSVCP140.dll`, `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll` e `VCOMP140.dll`; mais os da lista do `llama-server` do plano 6, Global Constraints, "Windows"), roda `ExecShellWait "runas" "$INSTDIR\vc_redist.x64.exe" "/install /quiet /norestart"`. O `vc_redist` exige administrador, e o instalador em `currentUser` não é elevado: um `ExecWait` falharia com o erro 740 (`ERROR_ELEVATION_REQUIRED`) sem mostrar o UAC; o `runas` mostra o UAC;
     - o `ExecShellWait` não devolve o código de saída. O resultado é julgado **conferindo de novo os DLLs da lista** no `System32` de 64 bits, a mesma regra do app (`system.rs`), e não pelo código;
     - se continuar faltando, avisa com `MessageBox MB_OK|MB_ICONINFORMATION "…" /SD IDOK` (o `/SD` faz o aviso não travar uma instalação `/S` nem a atualização `passive`) e segue: o app abre, e a sincronia mostra `unavailable("windows-runtime")`;
     - no fim, apaga o `vc_redist.x64.exe` de `$INSTDIR`;
@@ -383,12 +383,12 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - `verify-windows.ps1`:
     - instala em silêncio (`INSTALLER /S`) num diretório temporário do usuário;
     - `linea.exe` existe;
-    - `the_hook_covers_the_app_imports`: os DLLs do Visual C++ que o `linea.exe` instalado importa (`dumpbin /dependents`, do Visual Studio do runner) estão todos na lista do `hooks.nsh`; um que falte reprova;
+    - `the_hook_covers_the_app_imports`, uma guarda de subconjunto: os DLLs do Visual C++ (`MSVCP*`, `VCRUNTIME*`, `VCOMP*`, `CONCRT*`) que o `linea.exe` instalado importa estão todos contidos na lista do `hooks.nsh`; um import fora dela reprova. Os imports vêm do `dumpbin /dependents`, que não está no PATH do `windows-2025`: o script o acha pelo `vswhere.exe` no caminho fixo do instalador do Visual Studio (`${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find "VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe"`) e reprova se não achar. O runner tem o VSWhere 3.1.7 e o Visual Studio Enterprise 2022 com esse componente (`images/windows/Windows2025-Readme.md` do `actions/runner-images`). Os nomes são comparados sem diferenciar maiúsculas de minúsculas (o `dumpbin` escreve `VCRUNTIME140.dll`, e a lista pode ter outra grafia);
     - `guard.sh` (por `bash`) no `linea.exe` instalado;
     - nenhum `vc_redist.x64.exe` sobra em `$INSTDIR`;
     - desinstala em silêncio.
 - [ ] **Step 2:** falham.
-- [ ] **Step 3:** implementar. A versão `staticVCRuntime` do próprio `linea.exe` fica no padrão do Tauri (`tauri-utils-2.11.0/src/config.rs:4506-4510`). O hook existe só para o CrispASR, que importa esses DLLs (`system.rs`, comentário das linhas 1–3).
+- [ ] **Step 3:** implementar. A versão `staticVCRuntime` do próprio `linea.exe` fica no padrão do Tauri (`tauri-utils-2.11.0/src/config.rs:4506-4510`). O hook existe para os servidores que importam esses DLLs: o CrispASR (`system.rs`, comentário das linhas 1–3) e o `llama-server` do plano 6.
 - [ ] **Step 4: Prova numa máquina sem o runtime** (aceitação interativa, não CI):
   - O `windows-2025` do GitHub e a VM Windows de testes já têm o redistributable (a VM o instalou na recriação), então lá o hook só exercita o caminho "já tem": sem UAC.
   - O caminho "falta" pede um clique de gente no UAC (e o UAC não aparece numa sessão sem área de trabalho), então ele é uma aceitação feita **pelo dono**, uma vez, num instantâneo da VM Windows de testes sem o redistributable (ou numa VM nova sem ele):
@@ -410,7 +410,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
     - `tauri-plugin-updater = "2.14.1"`, a versão lida para este plano. O reinício usa o `AppHandle::request_restart` do próprio `tauri` (`tauri-2.13.0/src/app.rs:723-733`), sem `tauri-plugin-process`;
     - `tempfile = "3"` passa de `[dev-dependencies]` para `[dependencies]` (o arquivo do `Pending`; hoje só os testes o usam, `src-tauri/Cargo.toml:43-44`);
     - `libc = "0.2"` em `[target.'cfg(unix)'.dependencies]` (o `access(W_OK)`);
-    - `objc2 = "0.6"`, `objc2-app-kit = "0.3"` e `dispatch2 = "0.3"` em `[target.'cfg(target_os = "macos")'.dependencies]`, opcionais e ligados só pela feature `control` (`control = ["dep:objc2", "dep:objc2-app-kit", "dep:dispatch2"]`): só a rota `quit?as=system` os usa. As versões são as que o `Cargo.lock` já resolve pelo tao (`objc2` 0.6.5, `objc2-app-kit` 0.3.2, `dispatch2` 0.3.1, `libc` 0.2.191, `tempfile` 3.27.0);
+    - `objc2 = "0.6"`, `objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder"] }` (o `terminate` e o `sharedApplication` ficam no módulo `NSApplication`, e a classe só existe com `NSResponder`, `objc2-app-kit-0.3.2/src/generated/NSApplication.rs:449` e `:483`; sem os padrões, não entram o `objc2-core-video` nem o resto do AppKit, como o tao já faz, `tao-0.38.0/Cargo.toml:328-359`) e `dispatch2 = "0.3"` em `[target.'cfg(target_os = "macos")'.dependencies]`, opcionais e ligados só pela feature `control` (`control = ["dep:objc2", "dep:objc2-app-kit", "dep:dispatch2"]`): só a rota `quit?as=system` os usa. As versões são as que o `Cargo.lock` já resolve pelo tao (`objc2` 0.6.5, `objc2-app-kit` 0.3.2, `dispatch2` 0.3.1, `libc` 0.2.191, `tempfile` 3.27.0);
   - `src-tauri/src/lib.rs`: o `RunEvent::Exit` chama `update::on_exit(SystemExit)` quando nenhuma razão nossa foi registrada antes;
   - `src-tauri/src/window.rs`:
     - o item "Sair do Linea" passa a chamar `app::quit(app, Quit)`, no lugar do `app.exit(0)` de hoje (`window.rs:36`);
