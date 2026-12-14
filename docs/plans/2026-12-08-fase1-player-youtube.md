@@ -764,3 +764,4 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
    - No GitHub, os três webviews deram PARA: 31 dos 32 clipes com erro 150 e `errorCode` `"auth"` (a tela "Sign in to confirm you're not a bot"), nenhum 153. No PC Linux de testes, com IP residencial, o mesmo portão deu 32/32 (`embed.md`).
    - O dono escolheu medir em casa: o Linux no PC de testes, o Mac no Mac dele (uma vez, no horário que ele escolher; a janela abre e toca som) e o Windows numa VM Windows 11 recriada no PC (a anterior não existe mais).
    - O GitHub fica com o e2e do player falso (Task 7) e com a compilação do portão; o portão roda lá só por `workflow_dispatch`.
+   - Resultado (2026-12-14, `embed.md`): Linux 32/32 e Mac 32/32, PASSA; VM Windows 26/32, PARA pela regra estrita, com os 6 restantes começando tarde (6,4 a 42,8 s) sob carga do PC, sem erro, anúncio, 153 nem tela anti-bot. O dono aceitou o Windows como aprovado; o plano segue para a Task 2.

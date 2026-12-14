@@ -41,7 +41,8 @@ quadro carrega a IFrame Player API e cria o player com os `playerVars` de produ�
 - **Tela anti-bot:** `getVideoData().errorCode == "auth"` sem tocar (ou parado em −1 sem erro). As capturas de
   tela dos jobs do GitHub mostram "Sign in to confirm you're not a bot" nesses vídeos.
 - Runs do GitHub: 48087747019 (commit cdce43f; o Linux travou no `apt-get`) e 48109923068 (commit 3651fe9).
-  PC Linux: commit 3651fe9.
+  PC Linux: commit 3651fe9. VM Windows 11: binários do artefato `gate-bin-windows` do run 48133267188 (commit 70e2757),
+  rodada de 2026-12-14. Mac do dono: os mesmos exemplos compilados no Mac a partir do commit 70e2757, mesma data.
 
 | Webview (máquina) | Tocou ≥10 de 15 s | Som sem gesto (estado 1, `isMuted() == false`) | 153 | Tela anti-bot | Outros erros |
 |---|---|---|---|---|---|
@@ -49,8 +50,8 @@ quadro carrega a IFrame Player API e cria o player com os `playerVars` de produ�
 | WKWebView (`macos-15`, GitHub, 2 rodadas) | 0/32 e 0/32 | 0/32 e 1/32 | 0 | 31/32 nas duas | nenhum |
 | WebView2 (`windows-2025`, GitHub, 2 rodadas) | 1/32 e 1/32 | 1/32 e 1/32 | 0 | 31/32 nas duas | nenhum |
 | **WebKitGTK (PC Linux, IP residencial)** | **32/32** | **32/32** | 0 | 0 | nenhum |
-| WKWebView (Mac do dono, IP residencial) | pendente | pendente | pendente | pendente | pendente |
-| WebView2 (VM Windows 11, IP residencial) | pendente | pendente | pendente | pendente | pendente |
+| **WKWebView (Mac do dono, IP residencial)** | **32/32** | **32/32** | 0 | 0 | nenhum |
+| WebView2 (VM Windows 11, IP residencial, PC carregado) | 26/32 | 32/32 | 0 | 0 | nenhum |
 
 - No GitHub, o único clipe liberado foi sempre o `dQw4w9WgXcQ`. Ele tocou no Linux (1º estado 1 em 599 ms) e no
   Windows (750 e 751 ms). No Mac, numa rodada ficou carregando por 45 s; na outra começou só aos 7,2 s e somou
@@ -58,6 +59,14 @@ quadro carrega a IFrame Player API e cria o player com os `playerVars` de produ�
 - Nenhum 153 em nenhuma máquina: o YouTube aceita o encaixe nos três webviews.
 - O bloqueio é do IP, não do webview: o mesmo binário de Linux que deu 1/32 no GitHub deu 32/32 no PC.
 - No PC Linux, o 1º estado 1 veio entre 540 e 1663 ms (mediana 810 ms).
+- No Mac do dono, o 1º estado 1 veio entre 750 e 1766 ms (mediana 758 ms).
+- Na VM Windows (4 núcleos, sem placa de vídeo nem de som), a rodada coincidiu com dois jobs de outro projeto no
+  mesmo PC (carga ~22 em 12 núcleos). Nos 26 que tocaram, o 1º estado 1 veio entre 500 e 4516 ms (mediana 1005 ms).
+  Os 6 abaixo da regra começaram todos, sem erro e sem anúncio, só tarde: 4 ficaram carregando 16,4 s, 16,5 s,
+  34,7 s e 42,8 s antes do 1º quadro (`jZGpkLElSu8`, `4NRXx6U8ABQ`, `JleoAppaxi0`, `IHNzOHi8sJs`); `9bZkp7q19f0`
+  começou aos 6,4 s e somou 8,2 s; `dQw4w9WgXcQ` começou aos 0,7 s e somou 9,7 s, porque a leitura de 250 ms
+  chegou a ficar 4,2 s parada (um passo > 2 s não conta como avanço). Nesses vídeos o intervalo entre leituras
+  chegou a 8 s: a VM inteira travava, não só o vídeo.
 
 ## Relógio
 
@@ -68,16 +77,19 @@ passo entre leituras.
 |---|---|---|---|
 | WebKitGTK (PC Linux, 32 vídeos) | 0 a 1 | 89 (clipe 0; os outros, ≤ 42) | 270 / 549 |
 | WebKitGTK (GitHub, 1 vídeo) | 1 | 8 | 270 / 295 |
-| WKWebView | não medido (nenhum vídeo tocou ≥ 10 s) | | |
+| WKWebView (Mac do dono, 32 vídeos) | 0 a 1 | 2 | 252 / 276 |
 | WebView2 (GitHub, 1 vídeo por rodada) | 0 e 1 | 2 | 250 / 252 |
+| WebView2 (VM Windows, PC carregado, 28 vídeos com janela medida) | 1 a 2 em 18; 17 a 615 em 10 | 3218 | 251 / 3461 |
 
 - O passo de ~250–270 ms é a própria amostragem de 250 ms: a posição muda a cada leitura.
 - O pior caso de 89 ms veio no primeiro vídeo da rodada, com o PC carregado por outros trabalhos (carga ~10 em 12
   núcleos).
+- Na VM Windows, as medianas acima de 2 ms e os piores casos de segundos vêm das mesmas travadas da VM sob carga
+  (passo máximo de 3,5 s entre leituras); não é deriva do player.
 
 ## Anúncio
 
-Não observado em 32 vídeos (PC Linux, IP residencial) nem nos liberados do GitHub: nenhum vídeo mudou de duração ou
+Não observado em 32 vídeos (PC Linux, IP residencial), em 32 vídeos (Mac do dono), em 32 vídeos (VM Windows) nem nos liberados do GitHub: nenhum vídeo mudou de duração ou
 de id durante a reprodução, e nenhum teve a posição voltando (`timeResets` 0). Para o modo de anúncio do player falso (Task 7),
 não há sequência medida a reproduzir.
 
@@ -98,7 +110,13 @@ título e o canal do item atual, não só o `source`.
 
 ## Decisão
 
-Parcial (2026-12-08). Nas máquinas do GitHub, o portão dá PARA nos três webviews pela tela anti-bot, com o encaixe
-aceito (nenhum 153). O dono decidiu medir em máquinas com IP residencial (decisão 8 do plano 5). No PC Linux, o
-portão passou (32/32, som sem gesto em todos). Faltam o Mac do dono e a VM Windows; se algum não tocar, se o som
-exigir gesto ou se a tela anti-bot aparecer lá, o plano para e os números vão ao dono (spec 5.1, item 6).
+**Passa (2026-12-14), com o Windows aceito pelo dono.**
+
+- Nas máquinas do GitHub, o portão dá PARA nos três webviews pela tela anti-bot, com o encaixe aceito (nenhum 153).
+  O dono decidiu medir em máquinas com IP residencial (decisão 8 do plano 5).
+- PC Linux (WebKitGTK) e Mac do dono (WKWebView): PASSA pela regra estrita, 32/32 com som sem gesto, sem 153 e sem
+  tela anti-bot.
+- VM Windows 11 (WebView2): PARA pela regra estrita, 26/32. Os 6 abaixo da regra começaram todos, sem erro, sem
+  anúncio e sem tela anti-bot, só tarde, com a VM travando sob carga do PC (ver "Achados"). Som sem gesto 32/32,
+  nenhum 153. O dono decidiu, em 2026-12-14, aceitar o Windows como aprovado em vez de repetir a rodada.
+- O plano segue para a Task 2.
