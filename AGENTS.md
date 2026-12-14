@@ -57,7 +57,9 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   that player video), never from yt-dlp or YouTube; with no file, a session ends in
   `unavailable("no-equivalent")`. Every script that runs the app for tests sets it
   (`scripts/headless/run-linux.sh`, `scripts/run-app.ts`, `scripts/macos/capture-modes.sh`).
-  Unset, or in release builds, the sync uses yt-dlp.
+  Unset, or in release builds, the sync uses yt-dlp. The two runners also take an explicit
+  `LINEA_SYNC_OFFLINE=0`, which only the real-YouTube e2e passes (see "YouTube player" below); any other
+  value is refused.
 - Audio sync, end to end, with the real speech server and model (Linux; its own app instance, since
   `LINEA_LRCLIB_URL` and `LINEA_NETEASE_URL`, control builds only, point the lyric sources at a local
   fake for the app's whole life):
@@ -71,6 +73,37 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   the only test that downloads the model and CrispASR, once, into `LINEA_E2E_RUNTIME_DIR`, before the
   app starts and timed apart (`scripts/headless/provision-sync-runtime.sh`); its 60 s limit covers
   only `found` to `corrected`. The fixture comes from `scripts/fixtures/make-sync-fixture.sh`.
+
+## YouTube player
+
+- **The YouTube player is the YouTube mode of the floating window**, not a window of its own. In that
+  mode the window is never the bar nor the mini-player: the video needs 480 × 270, and nothing (glass,
+  drag area, lyrics, search, queue, the top strip) is ever over it (`src/player/layout.ts`).
+- **The video comes from a frame served from `http://localhost`**: `src-tauri/src/player/frame.rs`
+  binds `127.0.0.1:0` at startup and serves `yt-frame.html` and `yt-frame.js`, which loads the official
+  IFrame Player API. The page from the app's own scheme frames it: that scheme sends no Referer, and
+  YouTube answers error 153 without one. The frame and the page talk only by `postMessage`, each
+  checking the other's origin (`yt-frame.js`, `src/player/frameBridge.ts`).
+- **Seams, control builds only** (the release guard checks none is in a release binary):
+  `LINEA_INNERTUBE_URL` and `LINEA_DATA_API_URL` (the searches' base) and `LINEA_YT_FAKE=1` (the frame
+  loads the fake player, `yt-fake.js`, instead of YouTube's). The control CLI drives the player:
+  `player search | add | play | remove | move | clear | open | leave | key | audio`,
+  `window --size | --hide | --minimize` and `wait --player`.
+- **Its e2e with the fake player:** above, in "How to test".
+- **The e2e with the real YouTube** (`tests/e2e/player-youtube.e2e.test.ts`, `LINEA_E2E_YOUTUBE=1`):
+  the real search, player, LRCLIB, NetEase and audio sync. YouTube shows its anti-bot screen to
+  GitHub's machines, so **in CI it only runs by `workflow_dispatch`** (the `youtube-*` jobs of
+  `player.yml`), and its numbers come from machines with a residential IP:
+  - Linux, under Xvfb, with the audio to `fakesink` (needs the GStreamer codecs
+    `gstreamer1.0-plugins-bad` and `gstreamer1.0-libav`):
+    ```sh
+    cargo build -p linea-sync --example transcribe && cargo build -p linea-media --example probe
+    LINEA_E2E=1 LINEA_E2E_YOUTUBE=1 LINEA_SYNC_OFFLINE=0 LINEA_E2E_RUNTIME_DIR=<dir> \
+      sh scripts/headless/run-linux.sh "bun test tests/e2e/player-youtube.e2e.test.ts"
+    ```
+  - Mac and Windows, from the binaries the `player` workflow uploads (`youtube-bin-macos`,
+    `youtube-bin-windows`): `LINEA_ALLOW_WINDOWS=1 bun scripts/youtube-real.ts <run id | .tgz>`. It opens
+    the app's window and plays sound, so on a person's Mac it runs only when that person chooses to.
 
 ## Speech runtime
 

@@ -51,11 +51,14 @@ pub enum ControlRequest {
     Dom,
     SetFake(Option<FakeTrack>),
     Action(PlaybackAction),
-    /// The window's logical size, and whether it is visible.
+    /// The window's logical size, and whether it is visible and minimized.
     WindowGet,
     WindowSet { width: u32, height: u32 },
     /// Hides the window through `hide_main`, the close button's path.
     WindowHide,
+    /// Minimizes the window as the person's minimize does: nothing tells the player, which learns it
+    /// from the ticker's watch of the window, as for any change the OS makes.
+    WindowMinimize,
     /// The YouTube search, with the backend the saved key picks (`player_search`).
     PlayerSearch(String),
     /// A change to the queue (`player_queue`).
@@ -80,13 +83,14 @@ pub enum RouteError {
     BadRequest(String),
 }
 
-/// `{width, height}` resizes; `{hide: true}` hides. Anything else, `{"width":420}` and `{"hide":false}`
-/// included, is a bad request.
+/// `{width, height}` resizes; `{hide: true}` hides; `{minimize: true}` minimizes. Anything else,
+/// `{"width":420}`, `{"hide":false}` and `{"minimize":false}` included, is a bad request.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum WindowBody {
     Resize { width: u32, height: u32 },
     Hide { hide: bool },
+    Minimize { minimize: bool },
 }
 
 #[derive(Deserialize)]
@@ -156,6 +160,8 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
             WindowBody::Resize { width, height } => Ok(ControlRequest::WindowSet { width, height }),
             WindowBody::Hide { hide: true } => Ok(ControlRequest::WindowHide),
             WindowBody::Hide { hide: false } => Err(RouteError::BadRequest("only {\"hide\": true} hides the window".into())),
+            WindowBody::Minimize { minimize: true } => Ok(ControlRequest::WindowMinimize),
+            WindowBody::Minimize { minimize: false } => Err(RouteError::BadRequest("only {\"minimize\": true} minimizes the window".into())),
         },
         ("POST", Some("player/search")) => serde_json::from_str::<SearchBody>(body).map(|b| ControlRequest::PlayerSearch(b.query)).map_err(bad),
         ("POST", Some("player/queue")) => serde_json::from_str::<QueueOp>(body).map(ControlRequest::PlayerQueue).map_err(bad),
@@ -243,10 +249,11 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             None => (504, r#"{"error":"webview did not answer"}"#.into()),
         },
         Ok(ControlRequest::WindowGet) => {
-            match app.get_webview_window("main").and_then(|w| Some((w.inner_size().ok()?, w.scale_factor().ok()?, w.is_visible().ok()?))) {
-                Some((size, scale, visible)) => {
+            match app.get_webview_window("main").and_then(|w| Some((w.inner_size().ok()?, w.scale_factor().ok()?, w.is_visible().ok()?, w.is_minimized().ok()?))) {
+                Some((size, scale, visible, minimized)) => {
                     let logical = size.to_logical::<f64>(scale);
-                    (200, serde_json::json!({ "width": logical.width.round(), "height": logical.height.round(), "visible": visible }).to_string())
+                    let body = serde_json::json!({ "width": logical.width.round(), "height": logical.height.round(), "visible": visible, "minimized": minimized });
+                    (200, body.to_string())
                 }
                 None => (500, r#"{"error":"no window"}"#.into()),
             }
@@ -255,6 +262,10 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             crate::player::window::hide_main(app);
             (204, String::new())
         }
+        Ok(ControlRequest::WindowMinimize) => match app.get_webview_window("main").map(|w| w.minimize()) {
+            Some(Ok(())) => (204, String::new()),
+            _ => (500, r#"{"error":"window not minimized"}"#.into()),
+        },
         Ok(ControlRequest::PlayerSearch(query)) => match tauri::async_runtime::block_on(search(&context, &query)) {
             Ok(results) => (200, serde_json::json!({ "results": results }).to_string()),
             Err(code) => (502, serde_json::json!({ "error": code }).to_string()),

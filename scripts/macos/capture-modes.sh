@@ -10,10 +10,16 @@ OUT="${1:-shots}"
 mkdir -p "$OUT"
 # LINEA_SYNC_OFFLINE=1: the audio sync of the fake tracks never reaches YouTube (see AGENTS.md).
 # LINEA_YT_FAKE=1: the YouTube surface frames the fake player, so its captures need no network.
+# The search goes to a local InnerTube (tests/media/youtube-fake.ts), so its captures need no network
+# either; its thumbnails are left empty.
 export LINEA_CACHE_DIR="$(mktemp -d)" LINEA_CONFIG_DIR="$(mktemp -d)" LINEA_SYNC_OFFLINE=1 LINEA_YT_FAKE=1
+export LINEA_INNERTUBE_URL=http://127.0.0.1:47914 LINEA_DATA_API_URL=http://127.0.0.1:47914
 APP=
-# The app goes first, then its fresh cache and config.
-trap '[ -z "$APP" ] || { kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; } || true; rm -rf "$LINEA_CACHE_DIR" "$LINEA_CONFIG_DIR" || true' EXIT
+SEARCH=
+# The app goes first, then the search fake, then the app's fresh cache and config.
+trap '[ -z "$APP" ] || { kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; } || true; [ -z "$SEARCH" ] || kill "$SEARCH" 2>/dev/null || true; rm -rf "$LINEA_CACHE_DIR" "$LINEA_CONFIG_DIR" || true' EXIT
+bun -e 'const { startYouTubeFake } = await import("./tests/media/youtube-fake.ts"); startYouTubeFake(47914); setInterval(() => {}, 1 << 30);' &
+SEARCH=$!
 ./target/debug/linea > "$OUT/app.log" 2>&1 &
 APP=$!
 ctl() { bun tools/linea-ctl.ts "$@"; }
@@ -54,4 +60,12 @@ ctl window --size 800x600 >/dev/null; shoot youtube 3
 ctl window --size 810x520 >/dev/null; shoot youtube-beside
 ctl window --size 520x700 >/dev/null; shoot youtube-below
 ctl click "[data-player-tab=queue]" >/dev/null; shoot youtube-below-queue
+# The search, as a person types it (the input's own `input` event, then the button), in both layouts;
+# then the queue beside.
+ctl click "[data-player-tab=search]" >/dev/null
+ctl eval "(() => { const input = document.querySelector('[data-search-input]'); input.value = 'linea player'; input.dispatchEvent(new Event('input', { bubbles: true })); return 'typed'; })()" >/dev/null
+ctl click "[data-action=search]" >/dev/null
+shoot youtube-below-search
+ctl window --size 810x520 >/dev/null; shoot youtube-beside-search
+ctl click "[data-player-tab=queue]" >/dev/null; shoot youtube-beside-queue
 ctl player clear >/dev/null

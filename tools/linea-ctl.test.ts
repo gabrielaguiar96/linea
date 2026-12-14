@@ -48,6 +48,10 @@ describe("buildRequest", () => {
     expect(buildRequest(["window", "--hide"])).toEqual({ method: "POST", path: "/__linea_control/window", body: { hide: true } });
   });
 
+  test("window --minimize asks the OS to minimize it", () => {
+    expect(buildRequest(["window", "--minimize"])).toEqual({ method: "POST", path: "/__linea_control/window", body: { minimize: true } });
+  });
+
   test("player search, open, leave and key", () => {
     expect(buildRequest(["player", "search", "linea", "player"])).toEqual({ method: "POST", path: "/__linea_control/player/search", body: { query: "linea player" } });
     expect(() => buildRequest(["player", "search"])).toThrow();

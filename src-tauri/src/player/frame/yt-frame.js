@@ -7,7 +7,10 @@
 //   `window.parent` and only from the parent origins;
 // - frame → parent (to the parent's origin only, see `parentOrigin`): `{ linea: 1, ready: true }` on `onReady`, and `{ linea: 1, snapshot }` on every
 //   `onStateChange`, every `onError` and every 250 ms (a timer, never `requestAnimationFrame`, which
-//   stops in a hidden window).
+//   stops in a hidden window);
+// - parent → frame `{ linea: 1, identity: true }`: the frame answers
+//   `{ linea: 1, identity: { origin, referrer, playerSrc } }`, what YouTube's own frame was given (its
+//   URL carries `origin` and `widget_referrer`), for the real-YouTube e2e's record. Read-only.
 // The page's own scripts (the embed gate) still hear the player through `window.lineaFrame` and the
 // `linea-frame:*` events.
 (() => {
@@ -85,11 +88,17 @@
     }
   };
 
+  const identity = () => {
+    const iframe = frame.player.getIframe ? frame.player.getIframe() : null;
+    return { origin: window.location.origin, referrer: document.referrer, playerSrc: iframe ? iframe.src : null };
+  };
+
   window.addEventListener("message", (event) => {
     if (event.source !== window.parent || !parentOrigins.includes(event.origin)) return;
     const data = event.data;
-    if (!data || data.linea !== 1 || !data.command || !frame.player) return;
-    run(data.command);
+    if (!data || data.linea !== 1 || !frame.player) return;
+    if (data.identity === true) toParent({ identity: identity() });
+    else if (data.command) run(data.command);
   });
 
   // The API calls this global once it has loaded.

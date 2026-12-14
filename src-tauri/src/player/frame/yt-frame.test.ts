@@ -25,7 +25,7 @@ function boot(parents: string[] = PARENTS, ancestor: string | null = PARENTS[0])
     dispatchEvent: (event: { type: string }) => announced.push(event.type),
     setInterval: (run: () => void, ms: number) => intervals.push({ run, ms }),
   };
-  const document = { documentElement: { dataset: { parentOrigins: parents.join(" ") } } };
+  const document = { documentElement: { dataset: { parentOrigins: parents.join(" ") } }, referrer: "" };
   const calls: unknown[][] = [];
   const video = { state: -1, timeS: 0, durationS: 0, data: { video_id: "", title: "", author: "" } };
   let created: { element: string; options: any } | null = null;
@@ -43,6 +43,7 @@ function boot(parents: string[] = PARENTS, ancestor: string | null = PARENTS[0])
     getCurrentTime() { return video.timeS; }
     getDuration() { return video.durationS; }
     getVideoData() { return video.data; }
+    getIframe() { return { src: "https://www.youtube.com/embed/?enablejsapi=1&origin=http%3A%2F%2Flocalhost%3A41234&widget_referrer=https%3A%2F%2Fapp.linea.desktop" }; }
   }
   class FakeEvent {
     constructor(public type: string, public init?: unknown) {}
@@ -166,6 +167,33 @@ describe("yt-frame.js", () => {
     expect(stranger.win.lineaFrame.parentOrigin).toBeNull();
     expect(dev.errors).toEqual([]);
     expect(release.errors).toEqual([]);
+  });
+
+  test("the_identity_the_youtube_frame_gets_is_told_only_to_the_parent", () => {
+    // What the real-YouTube e2e records (plan 5, Task 8, owner decision 7): the frame's origin, its own
+    // referrer, and the URL of YouTube's frame, which carries `origin` and `widget_referrer`.
+    const frame = boot();
+    const ask = { linea: 1, identity: true };
+    frame.events().onReady({});
+    frame.toParent.length = 0;
+    frame.fromParent(ask, "https://evil.example");
+    frame.fromParent(ask, PARENTS[0], { postMessage() {} });
+    expect(frame.toParent).toEqual([]);
+    frame.fromParent(ask);
+    expect(frame.toParent).toEqual([
+      [
+        {
+          linea: 1,
+          identity: {
+            origin: FRAME_ORIGIN,
+            referrer: "",
+            playerSrc: "https://www.youtube.com/embed/?enablejsapi=1&origin=http%3A%2F%2Flocalhost%3A41234&widget_referrer=https%3A%2F%2Fapp.linea.desktop",
+          },
+        },
+        PARENTS[0],
+      ],
+    ]);
+    expect(frame.calls).toEqual([]);
   });
 
   test("a_frame_with_no_parent_origin_says_so_once", () => {
