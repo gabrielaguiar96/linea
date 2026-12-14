@@ -63,7 +63,7 @@
   - a tradução igual ao original é suprimida (política do LyricFever, MIT);
   - o LyricFever traduz de novo a cada play; aqui a tradução vai para o cache de disco.
 
-  Ficaram em aberto lá, e aqui viram decisões do dono: romanização embaixo ou no lugar da original; romanização e tradução empilhadas.
+  Ficaram em aberto lá; aqui o dono decidiu (decisão 8): romanização e tradução empilhadas sob a original.
 - `research/concorrentes-features.md` e `research/roadmap.md`: tradução e romanização eram o item 1 do roadmap de 2026-07-18 ("maior ROI/valor visível"). O LyricFever, o AMLL e o Musixmatch têm as duas.
 
 ## Conflito na spec: dentro ou fora do beta
@@ -77,7 +77,7 @@
   - 8, item 6: "Tradução e romanização fora do beta", uma chamada do autor que o dono ainda não confirmou;
   - 5.1, item 7: a tradução "não é critério de aprovação da retomada".
 
-Este plano não resolve o conflito. Ele é a decisão 1 do dono, no fim. Até a resposta, o plano é escrito como se as duas entrassem, e a Task 1 dá os números que faltam para decidir a tradução.
+**Resolvido pelo dono em 2026-12-14 (decisão 1):** a romanização e a tradução entram no beta, sem condição. O item 8.6 da spec fica superado. O portão da Task 1 mede, mas não decide se a tradução entra: um critério reprovado vira trabalho para fazê-lo passar.
 
 ## Global Constraints
 
@@ -97,7 +97,8 @@ Este plano não resolve o conflito. Ele é a decisão 1 do dono, no fim. Até a 
   - **motor de tradução:** `route(source, target) -> Option<Engine>` (Task 5), uma tabela pura com teste exaustivo das 14 línguas de `language_of` contra os dois destinos:
     - origem igual ao destino: `None` (nada a traduzir);
     - destino `Pt`: `es` e `en` vão para o Opus-MT, e `ko`, `ja` e `zh` para o Qwen (spec 4.6, [dono]);
-    - **[proposta]**, decisões 4 e 5 do dono: no destino `Pt`, as outras 8 línguas (`ar de el fr it nl pl vi`) também vão para o Qwen; no destino `En`, todas as 13 outras, `pt` incluído. Nenhum desses pares foi medido;
+    - decidido pelo dono em 2026-12-14 (decisões 4 e 5): no destino `Pt`, as outras 8 línguas (`ar de el fr it nl pl vi`) também vão para o Qwen; no destino `En`, todas as 13 outras, `pt` incluído. Nenhum desses pares foi medido;
+    - se a amostra da Task 1 mostrar o ES→PT do `itc-itc` em pt-PT, o `es` com destino `Pt` passa para o Qwen (decisão 5);
   - **GPU:** a regra de capacidade do ASR (`choose_backend` sobre o log de partida do build Vulkan, `crates/linea-sync/src/asr/mod.rs:80`), lembrada em `<cache>/models/backend.json`. Quem partir primeiro (ASR ou tradutor) decide com o log do próprio build Vulkan; o outro lê o arquivo. No Mac é sempre Metal;
   - **prioridade:** a trava `Accelerator`. Um pedaço do ASR que espera entra antes do próximo lote de tradução. Não há "tente a GPU, se falhar use a CPU".
 - **Romanização** (spec 4.6):
@@ -113,7 +114,7 @@ Este plano não resolve o conflito. Ele é a decisão 1 do dono, no fim. Até a 
     Sem hífens.
   - **Por trecho:** só Hangul, kana e Han são romanizados, pela regra do romanizador acima. Latim, números e pontuação passam como estão. Uma linha sem trecho a romanizar não ganha linha auxiliar. Linha instrumental e linha vazia também não.
   - **Limite conhecido do chinês:** o pinyin caractere a caractere dá a leitura mais comum aos caracteres de várias leituras (了, 行, 长, 重, 得, 地). A Task 1 confere se o crate `pinyin` ou um segmentador por palavra (`jieba-rs`, a verificar) resolve isso sem mais download. Enquanto não, o limite fica declarado (decisão 2).
-  - **Dicionário japonês embutido no binário** (decisão 3 do dono; é o que mantém a romanização pura, síncrona e sem estado de download). A opção "baixado no primeiro uso" muda as Tasks 3 e 4, como descreve a decisão 3.
+  - **Dicionário japonês embutido no binário** (decisão 3 do dono; é o que mantém a romanização pura, síncrona e sem estado de download), se custar ≤ 25 MB no executável. Acima disso, volta ao dono com o número.
 - **Tradução** (spec 4.6):
   - **Modelos** (spec 4.6; as revisões e os sha256 são fixados na Task 1 e escritos na Task 5):
     - `opus-mt-tc-big-en-pt` e `opus-mt-tc-big-itc-itc`, convertidos para CTranslate2 int8. O token de destino é **por motor**, `Engine::target_token()`:
@@ -224,10 +225,10 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
     - o tempo de compilação a mais (o `ci.yml` vai compilar isso a cada PR);
     - o aumento do binário;
     - a lista de bibliotecas carregadas: só bibliotecas do sistema. No Windows, só as DLLs do Visual C++ que o CrispASR já exige (`crates/linea-sync/src/asr/system.rs:15-16`); qualquer DLL a mais reprova.
-  - **De onde vêm os modelos CT2 int8:** procurar conversões já publicadas de `opus-mt-tc-big-en-pt` e `opus-mt-tc-big-itc-itc` com revisão fixável. Se não houver, registrar o comando de conversão (o mesmo do spike) e o tamanho, para a decisão 5 do dono (publicar a conversão como asset de release do repo). Em qualquer caso, o modelo chega como um `.tar.gz` com uma pasta interna de mesmo nome (a convenção do `install_archive`, `provision.rs:283-305`).
-  - Conferir o token de destino de cada modelo no vocabulário: `>>pob<<` no `en-pt` (medido); no `itc-itc`, se existe `>>pob<<` ou só `>>por<<` (a revisão do Neon diz `>>por<<`). Com `>>por<<`, julgar numa amostra de 16 linhas ES→PT se a saída é pt-BR ou pt-PT, para a decisão 5.
+  - **De onde vêm os modelos CT2 int8:** procurar conversões já publicadas de `opus-mt-tc-big-en-pt` e `opus-mt-tc-big-itc-itc` com revisão fixável. Se não houver, converter (o mesmo comando do spike) e publicar a conversão como asset de uma release do repo, com a atribuição da licença (decisão 5). Em qualquer caso, o modelo chega como um `.tar.gz` com uma pasta interna de mesmo nome (a convenção do `install_archive`, `provision.rs:283-305`).
+  - Conferir o token de destino de cada modelo no vocabulário: `>>pob<<` no `en-pt` (medido); no `itc-itc`, se existe `>>pob<<` ou só `>>por<<` (a revisão do Neon diz `>>por<<`). Com `>>por<<`, o dono julga numa amostra de 16 linhas ES→PT se a saída é pt-BR ou pt-PT; se for pt-PT, o ES→PT vai ao Qwen (decisão 5).
   - Conferir a licença dos dois cards.
-  - **Reprova:** o `ct2rs` não compila em algum dos três runners, ou puxa uma biblioteca que não é do sistema. A alternativa conhecida (Marian pelo `candle`, Rust puro, sem medida de tempo) só entra com decisão do dono.
+  - **Se reprovar** (o `ct2rs` não compila em algum dos três runners, ou puxa uma biblioteca que não é do sistema): trabalho para passar, pelo Step 7.
 - [ ] **Step 2: Qwen pelo `llama-server`.**
   - Fixar uma release do llama.cpp que tenha builds Linux x86_64 (Vulkan e CPU), Windows x86_64 (Vulkan e CPU) e macOS arm64 (Metal). A revisão do Neon diz que as releases oficiais têm o build macOS arm64; não verificado aqui. Sem ele, o Mac compila como o CrispASR (`scripts/macos/build-crispasr.sh`).
   - **Estrutura dos arquivos:** conferir se cada zip ou tar tem uma pasta interna com o nome do asset, que o `install_archive` exige (`provision.rs:300-303`). Se o llama.cpp entregar os arquivos soltos na raiz, a Task 2 ganha uma opção `ArchiveLayout::Flat` no `install_archive` (teste `a_flat_archive_unpacks_into_its_own_folder`).
@@ -253,17 +254,26 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
   - Aumento do executável com o `lindera_size` nos três runners.
   - Se o crate `pinyin` ou o `jieba-rs` (a verificar) dá a leitura certa de 了, 行 e 长 em frases inventadas, e quanto o dicionário de frases pesa.
   - Tempo de carga do dicionário a frio (o protótipo antigo mediu 84 ms com o Mecab).
-- [ ] **Step 7: Decidir.**
-  - **Segue** se:
-    - o `ct2rs` compila nos três runners, só com bibliotecas do sistema;
-    - os arquivos do `llama-server` cabem no `install_archive` (com ou sem `Flat`);
-    - o `json_schema` devolve N strings em todos os casos;
-    - no Step 4, o pior caso de espera de um pedido do ASR fica ≤ 3 s (um lote) no Vulkan;
-    - no Mac do dono, o 1º lote de KO chega em ≤ 5 s, e o pico de RSS do `llama-server` com o CrispASR residente fica ≤ 5 GB (um terço do Mac de 16 GB da spec 3);
-    - o dicionário japonês embutido acrescenta ≤ 25 MB ao executável (senão, vai à decisão 3);
-    - o dono aceita as amostras →En e, se o `itc-itc` só tiver `>>por<<`, as amostras ES→PT.
-  - **Senão, para** e leva os números ao dono.
-  - As decisões 3, 5, 6 e 9 do fim deste plano usam estes números.
+- [ ] **Step 7: Critérios e o que fazer quando um reprova.** A tradução e a romanização estão no beta (decisão 1); o portão não as tira. Os critérios:
+  - o `ct2rs` compila nos três runners, só com bibliotecas do sistema;
+  - os arquivos do `llama-server` cabem no `install_archive` (com ou sem `Flat`);
+  - o `json_schema` devolve N strings em todos os casos;
+  - no Step 4, o pior caso de espera de um pedido do ASR fica ≤ 3 s (um lote) no Vulkan;
+  - no Mac do dono, o 1º lote de KO chega em ≤ 5 s, e o pico de RSS do `llama-server` com o CrispASR residente fica ≤ 5 GB (um terço do Mac de 16 GB da spec 3);
+  - o dicionário japonês embutido acrescenta ≤ 25 MB ao executável;
+  - o dono aceita as amostras →En e, se o `itc-itc` só tiver `>>por<<`, as amostras ES→PT (pt-PT visível manda o ES→PT ao Qwen, decisão 5).
+
+  **Um critério reprovado vira trabalho para fazê-lo passar**, dentro das regras deste plano (um dono por decisão, regra testada, sem cadeia de tentativa):
+  - **motor:** por exemplo, o Marian pelo `candle` (Rust puro) no lugar do `ct2rs`, ou o par passando ao Qwen;
+  - **lote:** um `batch_size` menor para caber no tempo ou na espera do ASR;
+  - **modelo:** outra quantização ou outro modelo GGUF de licença aberta e download sem login;
+  - **contexto:** um `-c` menor para caber na RAM.
+
+  A troca escolhida é medida de novo e registrada em `translation.md`.
+
+  **Voltam ao dono, com os números:**
+  - o dicionário japonês acima de 25 MB;
+  - um critério para o qual nenhum caminho dentro das regras passa.
 - [ ] **Step 8:** commit `spike(traducao): portão de runtimes, tempos e destino inglês`.
 
 ### Task 2: `linea-runtime`: download, início sob demanda, GPU e prioridade
@@ -537,7 +547,7 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
 - **Modify:**
   - `src/lib/{state.ts,state.test.ts,i18n.ts,i18n.test.ts,PlayingTwoCol.svelte,fixtures.ts}`;
   - `src/App.svelte`: é ele que tem o `view` e monta o `<PlayingTwoCol>` (`App.svelte:290-308`). Passa as props novas `aux` e `notice`. Não ganha nenhuma gravação: as preferências não passam pela UI (Global Constraints), e o `saveSettings` de hoje continua só com `dockLocked` e `lastTallSize`;
-  - `src-tauri/src/window.rs`: os dois itens com marca e o submenu "Traduzir para" na bandeja, se o dono escolher a bandeja (decisão 8). Cada clique chama o `set_aux` da Task 4, e a marca segue o `aux.json`.
+  - `src-tauri/src/window.rs`: os dois itens com marca e o submenu "Traduzir para" na bandeja (decisão 8). Cada clique chama o `set_aux` da Task 4, e a marca segue o `aux.json`.
 
 **Interfaces:**
 - **Consumes:** `lyrics.romanization` e `lyrics.translation` do `linea://state` (Task 4).
@@ -554,7 +564,7 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
   - com o selo visível, logo abaixo dele (`top: 38px`), para nunca cobrir os controles da direita;
   - fora do fluxo de altura, como o selo (não reflui a letra);
   - na Barra não aparece.
-- **Na tela** (decisão 8 do dono; esta é a recomendação):
+- **Na tela** (decisão 8 do dono):
   - em Coluna e Wide, sob a linha original vêm a romanização e depois a tradução, cada uma num `<span class="ptc__aux">` dentro do mesmo `<p>`, com `display: block` (um `<span>` em linha ficaria ao lado da original, não embaixo);
   - a fonte é 0,72× da linha e a opacidade segue a da linha dona × 0,75;
   - sem karaokê na linha auxiliar;
@@ -632,72 +642,49 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
 
 ---
 
-## Decisões para o dono
+## Decisões do dono
 
-1. **Tradução e romanização entram no beta?** A spec se contradiz (seção "Conflito na spec", acima).
-   - **Recomendação:** as duas entram.
-     - A romanização entra sem condição: é pequena, determinística, não baixa modelo e atende o público KO/JA/ZH que o objetivo 4 tornou obrigatório.
-     - A tradução entra se o portão da Task 1 passar, desligada por padrão.
-   - **Troca:** o beta ganha o "uau" que o 4.1 promete e fecha a lacuna da matriz de concorrentes (`research/concorrentes-features.md`). Custa os 8 tasks deste plano antes da extensão (plano 7). Deixar a tradução de fora economiza as Tasks 1, 2, 5, 6 e parte da 8.
-2. **Quais línguas têm romanização, e em que estilo.**
-   - **Recomendação:** só `ja`, `zh` e `ko` (spec 4.6), com Hepburn sem mácron e partículas faladas ("kyou wa"), pinyin com tom e romanização revisada com as regras de som.
-   - **Troca:** o Hepburn sem mácron é o estilo das letras de fã, mas é ambíguo para vogal longa ("ou" pode ser お+う). Com mácron ("kyō") é o padrão acadêmico do LyricFever. Cirílico, grego, árabe e tailandês ficam fora: nenhuma está no objetivo 4.
-   - **Limite do pinyin:** caractere a caractere, os de várias leituras (了, 行, 长, 得) saem com a leitura mais comum, às vezes errada. Corrigir pede segmentação por palavra, com mais um dicionário; a Task 1 mede o custo. Recomendação: aceitar o limite no beta se o segmentador pesar mais que ~10 MB.
-3. **Dicionário do japonês embutido ou baixado.** As duas opções têm desenhos diferentes. O plano está escrito para a A.
-   - **A. Embutido no binário** (`lindera` com o IPADIC embutido):
-     - a romanização fica pura e síncrona no `linea-core`, sem rede e sem estado de download;
-     - chega junto com a letra (Task 4);
-     - custa o tamanho no instalador, que a Task 1 mede. A revisão do Neon estima 7–15 MB; não verificado aqui. O IPADIC do protótipo antigo, sem compressão, tinha 51 MB.
-   - **B. Baixado no primeiro uso.** Muda três tasks:
-     - **Task 3:** o japonês deixa de ser função pura. `romanize_line` recebe um `&JaDictionary` carregado de uma pasta, e o resto (chinês, coreano, Latim) continua puro. A API do Lindera para carregar o dicionário de uma pasta em tempo de execução está **não verificada**, e o portão a conferiria.
-     - **Task 2/5:** o IPADIC vira mais um asset fixado (`.tar.gz`, sha256), baixado pelo `install_archive` do `linea-runtime`.
-     - **Task 4:** a romanização de um documento com kana ou kanji passa a ter estado: um campo `romanization_status` (`preparing { percent }`, `ready`, `unavailable`), chega depois da letra na primeira vez, e o e2e `romanization_appears_with_the_lyrics` vira "chega depois do `preparing`". O coreano e o chinês continuam chegando junto com a letra.
-   - **Recomendação:** A, se a Task 1 medir ≤ 25 MB a mais no executável; acima disso, a decisão volta ao dono com o número, porque B custa as mudanças acima.
-   - **Troca:** A funciona offline desde a primeira música e tem um caminho só; B mantém o instalador pequeno ao custo de um estado de download a mais e de uma romanização japonesa que chega depois da letra na primeira vez.
-4. **Destino da tradução.**
-   - **Recomendação:** o idioma do sistema pela regra que já existe (`pt*` → português, o resto → inglês), com troca pela preferência `translation_target` do `aux.json` (bandeja ou CLI; não há tela de configurações). Para inglês, o Qwen traduz todas as línguas.
-   - **Troca:** só os pares →PT foram medidos. O →EN pelo Qwen é lento na CPU para ES e PT, onde um Opus-MT de ~240 MB seria mais rápido, mas outro par Opus é mais um download e mais um modelo. Sistemas em outras línguas recebem inglês, não a própria língua.
-   - **As línguas fora das seis do objetivo 4** (`ar de el fr it nl pl vi`): a proposta é mandá-las ao Qwen também no destino PT.
-     - O `itc-itc` cobre francês e italiano, e seria rápido na CPU, mas esse caminho nunca foi medido.
-     - Pelo Qwen, quem ouve francês baixa 2,4 GB e espera 1–5 min por letra só na CPU.
-     - A outra opção é "sem tradução" para essas 8, até haver medida.
-     - Recomendação: o Qwen, porque é o motor que o spike mostrou mais uniforme entre línguas.
-5. **Modelos, tamanhos e origem dos arquivos.**
-   - Os modelos da spec 4.6:
-     - Opus-MT en-pt e itc-itc, ~220–240 MB cada, baixados só se a pessoa ouvir EN ou ES com destino PT;
-     - Qwen3 4B Q4_K_M, 2,4 GB, para KO, JA e ZH (e o resto).
-   - O Qwen passa do "~1 GB por modelo" da spec 4.7, que foi escrito para os modelos de ASR; a spec 4.6 já o aceitou, e o conflito fica registrado aqui.
-   - **Recomendação:** manter. Se não houver conversão CT2 do Opus-MT publicada e fixável, publicar a conversão como asset de uma release do próprio repo (um `.tar.gz` por modelo), com a atribuição exigida pela licença.
-   - **Troca:** é o único jeito de ter o Opus-MT sem Python na máquina da pessoa. A alternativa, um só motor (só o Qwen), simplifica o runtime mas faz todo mundo baixar 2,4 GB e deixa EN/ES lentos na CPU. O `ct2rs` também liga C++ dentro do `linea` e aumenta a compilação de cada PR; a Task 1 mede quanto.
-   - **ES→PT em pt-PT:** se o `itc-itc` só tiver o token `>>por<<` (o que a revisão do Neon afirma; a Task 1 confere), o ES→PT pode sair em português de Portugal. Opções:
-     - aceitar o pt-PT no ES→PT;
-     - mandar o ES→PT ao Qwen, que deu ~80 % contra ~85 % do Opus-MT no espanhol (`translation.md`) e é lento na CPU;
-     - procurar um Opus-MT es→pt próprio (não medido).
+Todas decididas pelo dono em 2026-12-14. Duas situações voltam a ele, com os números: o dicionário japonês acima de 25 MB (decisão 3) e um critério do portão sem nenhum caminho que passe dentro das regras do plano (Task 1, Step 7).
 
-     Recomendação: decidir com a amostra da Task 1. Se o dono a julgar pt-PT visível, mandar o ES→PT ao Qwen.
-6. **Máquina só com CPU, e RAM.**
-   - **Recomendação:** traduzir mesmo assim, lote a lote a partir da linha atual (o Opus-MT leva ~1 s por 16 linhas; o Qwen, 1 linha por lote), com o aviso de progresso e o cache tornando o segundo play instantâneo. O `llama-server` fica residente como o servidor de ASR.
-   - **Troca:** no KO/JA/ZH só na CPU a letra inteira leva 1–5 min (`translation.md`), e as linhas à frente chegam antes de serem cantadas só se cada lote for mais rápido que a música. A outra opção é "indisponível sem GPU", mais honesta e mais pobre. O pico de RAM com o ASR junto vem da Task 1 (limite do portão: 5 GB com o `-c 4096` fixo); no Mac de 16 GB espera-se ~4 GB somados (não medido).
-7. **Padrões.**
-   - **Recomendação:** romanização ligada; tradução desligada até a pessoa ligar, e só então o download pode começar.
-   - **Troca:** quem lê a escrita original vê uma linha a mais até desligar. A tradução ligada por padrão baixaria até 2,4 GB sem pedir.
-8. **Onde ficam os controles e como aparece.**
-   - **Recomendação:**
-     - dois itens com marca na bandeja ("Romanização" e "Tradução"), a troca de destino como um submenu da bandeja ("Traduzir para": sistema, português, inglês), sem tela nova no beta;
-     - romanização e tradução empilhadas sob a original, em 0,72× da fonte;
-     - nada na Barra.
-   - **Troca:** a bandeja não ocupa espaço na janela, mas é menos descobrível que um botão no painel. Um botão "文A" nos controles da janela (`WindowControls.svelte`) seria a alternativa. Substituir a original pela romanização (o que o LyricFever faz) mataria o karaokê por palavra do CJK.
-9. **Uma rodada do portão no Mac do dono, só para os tempos.**
-   - O runner `macos-15` do GitHub tem GPU por Metal: o job `asr-macos` já o prova com o CrispASR (`.github/workflows/asr.yml:69-115`, `docs/heranca.md`, "Mac (Metal)"). Por isso a prova de que o Qwen carrega e traduz no Metal, e o pico de RSS, ficam no CI (Task 1, Step 2 e Step 5).
-   - O que o CI não dá são tempos de um Mac de verdade: é uma VM, e o dono usa um Mac de 16 GB.
-   - **Recomendação:** sim, uma vez, só para os tempos do 1º lote e da letra inteira e o pico de RSS com o CrispASR junto, com binários do CI, sem cargo no Mac, sem janela e sem som.
-   - **Troca:** ocupa ~3 GB de RAM do Mac por alguns minutos, no horário que o dono escolher. Sem essa rodada, o critério de ≤ 5 s do 1º lote no Mac (Task 1, Step 7) fica sem medida.
+1. **Beta.** Decidida pelo dono em 2026-12-14.
+   - A romanização e a tradução entram no beta, sem condição. O item 8.6 da spec fica superado.
+   - O portão da Task 1 continua medindo. Um critério reprovado (tempo, RAM, Metal, tamanho) não tira a tradução do beta: vira trabalho para fazê-lo passar, trocando o motor, o lote ou o modelo dentro das regras do plano (Task 1, Step 7).
+   - Se não houver caminho, o problema volta ao dono com os números.
+2. **Romanização: línguas e estilo.** Decidida pelo dono em 2026-12-14.
+   - Só `ja`, `zh` e `ko` (spec 4.6), pela regra por escrita do trecho das Global Constraints.
+   - Japonês: Hepburn sem mácron, com as partículas faladas ("kyou wa").
+   - Chinês: pinyin com tom. O segmentador por palavra (`jieba-rs` ou o próprio `pinyin`, Task 1, Step 6) entra se custar ≤ ~10 MB; acima disso, fica o pinyin caractere a caractere, com o limite declarado nas Global Constraints.
+   - Coreano: romanização revisada com as regras de som.
+3. **Dicionário japonês.** Decidida pelo dono em 2026-12-14.
+   - O IPADIC vai embutido no binário (`lindera`), e a romanização fica pura e síncrona no `linea-core`, chegando junto com a letra.
+   - **Volta ao dono:** se a Task 1 medir mais de 25 MB a mais no executável, com o número.
+4. **Destino da tradução.** Decidida pelo dono em 2026-12-14.
+   - O idioma do sistema pela regra que já existe (`pt*` → português, o resto → inglês), trocável pelo submenu "Traduzir para" da bandeja (sistema, português, inglês), que grava a preferência `translation_target` do `aux.json`.
+   - Para inglês, o Qwen traduz todas as línguas.
+   - As 8 línguas fora do objetivo 4 (`ar de el fr it nl pl vi`) vão ao Qwen também no destino PT.
+5. **Modelos.** Decidida pelo dono em 2026-12-14.
+   - Opus-MT en-pt e itc-itc (~220–240 MB cada, baixados só para EN ou ES com destino PT) e Qwen3 4B Q4_K_M (2,4 GB, para o resto). O Qwen passa do "~1 GB por modelo" da spec 4.7, escrito para o ASR; a spec 4.6 já o aceitou.
+   - Sem conversão CT2 publicada e fixável, a conversão sai como asset de uma release do repo (um `.tar.gz` por modelo), com a atribuição da licença.
+   - Se a amostra ES→PT da Task 1 sair em pt-PT (caso o `itc-itc` só tenha `>>por<<`), o ES→PT vai ao Qwen.
+6. **Só CPU e RAM.** Decidida pelo dono em 2026-12-14.
+   - A máquina só com CPU traduz mesmo assim, lote a lote a partir da linha atual, com o aviso de progresso e o cache em disco.
+   - O `llama-server` fica residente como o servidor de ASR, com teto de 5 GB de pico junto com o CrispASR (`-c 4096`; Task 1, Step 7).
+7. **Padrões.** Decidida pelo dono em 2026-12-14.
+   - Romanização ligada.
+   - Tradução desligada até a pessoa ligar; o download só começa aí.
+8. **Controles e aparência.** Decidida pelo dono em 2026-12-14.
+   - Na bandeja: dois itens com marca ("Romanização" e "Tradução") e o submenu "Traduzir para". Sem tela nova no beta.
+   - Romanização e tradução empilhadas sob a original, em 0,72× da fonte.
+   - Nada na Barra.
+9. **Mac do dono.** Decidida pelo dono em 2026-12-14.
+   - O Metal e o pico de RSS são provados no CI (`macos-15`, Task 1, Steps 2 e 5).
+   - Uma rodada no Mac do dono, só para os tempos do 1º lote e da letra inteira e o pico de RSS com o CrispASR junto, com binários do CI, sem cargo no Mac, sem janela e sem som, no horário que ele escolher.
 
 ## Não verificado pelo autor do plano
 
 - **Crates:**
   - o `ct2rs` (existência, licença, versão, nomes das features e se compila nos três SOs só com bibliotecas do sistema);
-  - a API do Lindera para ler o campo de leitura do IPADIC, o tamanho dele embutido e (só para a opção B da decisão 3) o carregamento de uma pasta;
+  - a API do Lindera para ler o campo de leitura do IPADIC e o tamanho dele embutido;
   - o crate `pinyin` (licença e cobertura dos Han tradicionais) e o `jieba-rs`.
 - **llama.cpp:**
   - se há build oficial macOS arm64 numa release (a revisão do Neon diz que sim);
