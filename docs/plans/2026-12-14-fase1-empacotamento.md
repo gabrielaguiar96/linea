@@ -27,11 +27,11 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - **o app baixa e instala sozinho, sem perguntar** (decisão 2). O pacote é baixado em segundo plano e aplicado **só na saída** do app, nunca no meio do uso. Dois donos, cada um uma função pura e testada:
     - `update::policy(bundle, exe, is_dev, writable)` decide **se** o app se atualiza:
       - **`SelfUpdate`:** `.app` (só quando o executável está mesmo dentro de um `.app` e não é `tauri dev`), AppImage e NSIS, com a pasta do pacote gravável;
-      - **`NotifyOnly`:** `.deb`, que só avisa, e um `.app` ou AppImage numa pasta sem permissão de escrita (um `.app` aberto de dentro do `.dmg` ou "transladado" pelo Gatekeeper roda numa pasta só de leitura);
+      - **`NotifyOnly`:** `.deb`, que só avisa, e um `.app` ou AppImage sem permissão de escrita onde o plugin troca os arquivos (um `.app` aberto de dentro do `.dmg` ou "transladado" pelo Gatekeeper roda numa pasta só de leitura);
       - **`Off`:** o resto (`cargo run`, `tauri dev`, um binário solto).
       - O `.app` precisa da conferência do caminho porque `tauri::utils::platform::bundle_type()` devolve `Some(App)` para **qualquer** binário de Mac sem o marcador do bundler (`tauri-utils-2.11.0/src/platform.rs`, linhas 411–428).
     - `update::exit_action(os, reason, pending)` decide **quando** a atualização é aplicada. É a regra "Instalação na saída", em Global Constraints.
-  - o webview não ganha permissão do plugin. Quem fala com o plugin é o Rust. O estado vai para a bandeja e, só no caso do `.deb`, também para um aviso na janela.
+  - o webview não ganha permissão do plugin. Quem fala com o plugin é o Rust. O estado vai para a bandeja e, só em `NotifyOnly` (`.deb`, ou `.app`/AppImage numa pasta só de leitura), também para um aviso na janela.
 - **Release:**
   - `release.yml`, disparado por tag `v*`, monta os pacotes em três jobs, roda o `release-guard` **nos binários de dentro dos pacotes** e cria um **rascunho** de release;
   - o dono publica o rascunho à mão (spec 7.4: o merge e a publicação esperam o OK dele).
@@ -105,27 +105,33 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - o teste que fixa a chave pública do repo continua valendo.
 - **Atualização em si (decisão 2):**
   - checa 30 s depois da partida e a cada 6 h, se `Settings.check_updates` estiver ligado (ligado por padrão). O valor é lido de novo a cada checagem, sem reiniciar o app;
-  - com `SelfUpdate`, uma versão nova é **baixada em segundo plano**, sem perguntar, sem janela e sem tocar no player. `Update::download` confere a assinatura. O pacote conferido e o `Update` ficam na memória do processo (`Pending`) e o estado vira `ready`;
+  - com `SelfUpdate`, uma versão nova é **baixada em segundo plano**, sem perguntar, sem janela e sem tocar no player. `Update::download` confere a assinatura. O pacote conferido vai para um arquivo temporário da sessão, na pasta de cache do app (`updates/`), e só o `Update` e o caminho do arquivo ficam na memória (`Pending`); o estado vira `ready`;
   - uma falha no download ou na assinatura não guarda nada nem instala nada. O estado vira `failed`, e a próxima checagem (6 h depois, ou a da próxima partida) tenta de novo do zero;
   - uma checagem que acha uma versão mais nova que a do `Pending` baixa essa versão e troca o `Pending` quando o download termina;
   - desligar a checagem na bandeja descarta o `Pending`;
+  - **descartar o `Pending` apaga o arquivo** (`tempfile::NamedTempFile`, apagado no `drop`): na troca por uma versão mais nova, ao desligar a checagem, depois de instalar e no `Discard`. A partida apaga o que sobrou em `updates/` de uma sessão que morreu;
   - **nunca reinicia o app no meio do uso.** A atualização é aplicada só na saída, pela regra abaixo, ou quando a pessoa escolhe "Reiniciar agora" na bandeja;
-  - o pacote não é gravado em disco. Se o app morrer sem passar pela regra de saída (queda, `kill`, fim de sessão onde a regra não instala), a atualização se perde e a próxima partida a baixa de novo. Isso evita conferir de novo um arquivo que ficou em disco entre duas execuções;
+  - **por que arquivo e não memória:** o AppImage com o GStreamer e o `.app` com o CrispASR têm dezenas de MB (medidos nas Tasks 2 e 3), e um app de bandeja fica aberto por dias; segurar o pacote na RAM esse tempo todo não se justifica. Gravar em disco não abre brecha: o `install(bytes)` confere a assinatura de novo antes de instalar (`updater.rs:921-925`), então um arquivo trocado no disco é recusado. O download em si ainda monta o pacote na memória (`updater.rs:881-888`); esse buffer é solto logo depois de gravado;
+  - o arquivo **não** é reaproveitado entre execuções: o `install` precisa do `Update` de uma checagem da sessão em que roda. Se o app morrer sem passar pela regra de saída (queda, `kill`, fim de sessão onde a regra não instala), a próxima partida apaga o arquivo e baixa de novo;
   - com `NotifyOnly` (`.deb`, ou uma pasta sem permissão de escrita), o app só avisa a versão nova e abre a página da release. Nunca chama `download` nem `install`, e nunca `pkexec` (o plugin instalaria um `.deb` por `pkexec dpkg -i`, `updater.rs:1329-1390`).
 - **Instalação na saída: a regra.** O único dono é `update::exit_action(os, reason, pending) -> ExitAction { Install, InstallAndRestart, Discard, Nothing }`. Sem `Pending`, é sempre `Nothing`. As razões de saída são três:
   - **`Quit`:** o item "Sair do Linea" da bandeja (`window.rs:36`, hoje `app.exit(0)`) e a rota `POST quit` do controle, que chamam a mesma função `app::quit(app, reason)`;
   - **`RestartNow`:** o item "Reiniciar agora" da bandeja e a rota `POST update/restart`;
-  - **`SystemExit`:** o `RunEvent::Exit` sem uma razão nossa registrada antes. No Mac, é o Cmd-Q, o "Encerrar" do Dock e o fim de sessão (o tao chama `LoopDestroyed` no `applicationWillTerminate`, `tao-0.38.0/src/platform_impl/macos/app_state.rs:273`). No Windows, é o fim de sessão (`WM_ENDSESSION`: o tao destrói o laço e chama `std::process::exit(0)`, `tao-0.38.0/src/platform_impl/windows/event_loop.rs:2343-2354`).
+  - **`SystemExit`:** o `RunEvent::Exit` sem uma razão nossa registrada antes. No Mac, é o Cmd-Q, o "Encerrar" do Dock e o fim de sessão (o `applicationWillTerminate:` do tao, `tao-0.38.0/src/platform_impl/macos/app_delegate.rs:76-81`, chama `LoopDestroyed`, `app_state.rs:271-274`, que vira `RunEvent::Exit`). No Windows, é o fim de sessão (`WM_ENDSESSION`: o tao destrói o laço e chama `std::process::exit(0)`, `tao-0.38.0/src/platform_impl/windows/event_loop.rs:2343-2354`).
+  - **O `install` roda sempre na thread principal, em todo sistema.** O item da bandeja e o `RunEvent::Exit` já rodam nela; as rotas do controle respondem primeiro e depois mandam `app::quit` para ela por `AppHandle::run_on_main_thread`. O motivo é o Mac: quando a troca do bundle esbarra em `PermissionDenied`, o plugin pede senha de administrador por `run_on_main_thread` e espera a resposta num canal (`updater.rs:1579-1600`). Chamado **na** thread principal, o `run_on_main_thread` executa a tarefa ali mesmo, antes de voltar (`tauri-runtime-wry-2.13.0/src/lib.rs:261-278`), então a espera nunca trava; durante a saída, se o laço já foi desfeito, ele devolve `EventLoopClosed` e o `install` falha sem mexer no app. Chamado de outra thread enquanto a principal espera por ela, travaria. Por isso nenhum `install` roda fora da thread principal.
+  - **O pedido de senha não chega a acontecer:** imediatamente antes do `install`, o app confere de novo a permissão de escrita (a mesma conferência da partida, abaixo). Sem ela, a ação vira `Discard`, e o `install` não é chamado.
 
   | Sistema | `Quit` | `RestartNow` | `SystemExit` |
   |---|---|---|---|
-  | **Mac (`.app`)** | `Install`: `Update::install` extrai o pacote e troca o bundle por `renamex_np(RENAME_SWAP)`, ou por duas renomeações com volta atrás (`updater.rs:1486-1662`), e depois `app.exit(0)` | `InstallAndRestart`: `install` e depois `AppHandle::restart` | `Install`, no `RunEvent::Exit`. A troca é atômica: um fim de sessão que mata o processo no meio deixa o `.app` antigo inteiro |
-  | **Linux (AppImage)** | `Install`: `install` grava o AppImage novo ao lado de `$APPIMAGE` e o renomeia por cima (`updater.rs:1221-1316`), e depois `app.exit(0)` | `InstallAndRestart` | não existe: o fim de sessão manda `SIGTERM`, sem evento do Tauri. O `Pending` se perde |
+  | **Mac (`.app`)** | `Install`: `Update::install` extrai o pacote e troca o bundle por `renamex_np(RENAME_SWAP)`, ou por duas renomeações com volta atrás (`updater.rs:1486-1662`), e depois `app.exit(0)` | `InstallAndRestart`: `install` e depois `AppHandle::request_restart` | `Install`, no `RunEvent::Exit`. A troca é atômica: um fim de sessão que mata o processo no meio deixa o `.app` antigo inteiro |
+  | **Linux (AppImage)** | `Install`: `install` move o AppImage atual para uma pasta temporária de backup no mesmo disco e grava o novo em `$APPIMAGE` com `std::fs::write`; se a gravação falha, devolve o backup (`updater.rs:1221-1316`). Depois, `app.exit(0)`. A gravação não é atômica: um `kill` no meio deixa um AppImage incompleto, com o antigo no backup; por isso o Linux só instala em `Quit` e `RestartNow`, nunca no fim de sessão | `InstallAndRestart`: `install` e depois `request_restart` | não existe: o fim de sessão manda `SIGTERM`, sem evento do Tauri. O `Pending` se perde e a partida seguinte apaga o arquivo |
   | **Windows (NSIS)** | `Install` com `restart_after_install(false)`: o plugin abre o instalador com `/P /UPDATE`, **sem** `/R`, e sai com `exit(0)` (`updater.rs:1009-1082`, `config.rs:41-58`). Aparece a barra do modo passivo e o app **não** reabre | `InstallAndRestart`: `restart_after_install(true)`, com `/R`; o instalador reabre o app | `Discard`: o instalador seria morto pelo fim da sessão no meio da instalação |
 
   - Com `NotifyOnly` ou `Off` não existe `Pending`, então a regra não faz nada.
   - Uma instalação que falha na saída vai para o log (stderr). O app sai mesmo assim, e a próxima partida checa de novo.
-  - O motivo de não aplicar "na próxima abertura": o pacote teria de ficar em disco entre duas execuções e ser conferido de novo antes de rodar, e no Windows a partida viraria "abre, sai, o instalador roda, abre de novo". A saída é um ponto só, com a razão conhecida, testável nos três sistemas pela rota `POST quit`.
+  - O motivo de não aplicar "na próxima abertura": o `install` precisa de um `Update` vindo de uma checagem, que na partida seria um pedido de rede antes de instalar, e no Windows a partida viraria "abre, sai, o instalador roda, abre de novo". A saída é um ponto só, com a razão conhecida, testável nos três sistemas pela rota `POST quit`.
+  - **`RestartNow` usa `AppHandle::request_restart`, nunca `restart`:** chamado fora da thread principal, o `restart` para a thread com `sleep(Duration::MAX)` (`tauri-2.13.0/src/app.rs:696-733`); o `request_restart` passa pelo `ExitRequested` e pelo `Exit` e reinicia. A razão já registrada impede o `RunEvent::Exit` de instalar de novo.
+  - **O processo reaberto não herda o ambiente** no Mac (`open -n -g`, `tauri-2.13.0/src/process.rs:114-125`) nem no Windows (o `/R` do NSIS reabre por `nsis_tauri_utils::RunAsUser`, `installer.nsi:517` na tag `tauri-cli-v2.13.0`). No release isso não importa (o app não lê ambiente); nos testes, pesa na Task 7.
 - **Log:** o app passa a ter um `tracing-subscriber` (hoje `src-tauri` só depende de `tracing`, `src-tauri/Cargo.toml:26`, e nada inicializa um assinante em `src-tauri/src/lib.rs`, então todo `tracing::*!` do app se perde). Ele escreve no stderr, nível `INFO`, sem arquivo e sem envio a lugar nenhum (spec 8, item 5).
 - **Mac, caminho A (`adhoc`):**
   - `signingIdentity: "-"`, com `hardenedRuntime: true` (padrão, `tauri-utils-2.11.0/src/config.rs:911,937`);
@@ -177,7 +183,8 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
    - Testes: `a_bad_signature_installs_nothing_and_retries` e `an_unreachable_endpoint_is_a_quiet_failure` (Task 7); `a_failed_download_keeps_nothing` (Task 5).
 4. **A atualização nunca interrompe o uso, e cada saída segue a tabela "Instalação na saída".**
    - O download não troca o pid, não abre janela e não para o relógio do player. A saída pela bandeja instala e não reabre o app (no Windows, sem `/R`). O fim de sessão no Windows nunca abre o instalador.
-   - Testes: `exit_action_follows_the_table` e `windows_never_installs_on_session_end` (Task 5); `an_update_downloads_without_interrupting`, `quitting_applies_the_update`, `restart_now_relaunches_on_the_new_version` e, no Mac, `system_quit_applies_the_update` (Task 7).
+   - Nenhum `install` roda fora da thread principal, nem sem a permissão de escrita conferida logo antes (no Mac, sem ela o plugin pediria senha), e a rota de saída responde antes de sair.
+   - Testes: `exit_action_follows_the_table`, `windows_never_installs_on_session_end`, `mac_writable_checks_the_bundle_and_its_parent`, `exit_rechecks_writable` e `quit_responds_before_exiting` (Task 5); `an_update_downloads_without_interrupting`, `quitting_applies_the_update`, `restart_now_relaunches_on_the_new_version` e, no Mac, `system_quit_applies_the_update` (Task 7).
 5. **Instalação pelo `.deb`, ou numa pasta sem permissão de escrita.**
    - O app não tenta se substituir (o `dpkg` é dono dos arquivos; um `.app` transladado roda numa pasta só de leitura). Ele avisa e abre a página da release, sem `pkexec` e sem pedido de senha.
    - Testes: `deb_installs_only_notify`, `deb_learns_the_new_version` e `an_unwritable_install_dir_only_notifies` (Task 5); `notify_only_never_downloads` (Task 7); `deb_is_never_an_update_target` e `plain_platform_keys_are_always_present` (Task 6).
@@ -393,16 +400,17 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
 - **Create:**
   - `src-tauri/src/update.rs`: a política, a regra de saída, a agenda e o `Pending`;
   - `src-tauri/src/app_exit.rs`: `app::quit(app, reason)`, o caminho único de saída do app;
-  - `src/lib/update.ts`, `src/lib/update.test.ts`, `src/lib/UpdateNotice.svelte`: o aviso na janela, que existe só para o `.deb` (um GNOME sem extensão de bandeja não mostra a bandeja, `window.rs:27`, e o `.deb` é o único caso em que a pessoa tem de agir).
+  - `src/lib/update.ts`, `src/lib/update.test.ts`, `src/lib/UpdateNotice.svelte`: o aviso na janela, que existe só em `NotifyOnly` (`.deb`, ou `.app`/AppImage numa pasta só de leitura): um GNOME sem extensão de bandeja não mostra a bandeja (`window.rs:27`), e `NotifyOnly` é o único caso em que a pessoa tem de agir.
 - **Modify:**
-  - `src-tauri/Cargo.toml`: `tauri-plugin-updater = "2.14.1"`, a versão lida para este plano. O reinício usa o `AppHandle::restart` do próprio `tauri` (`tauri-2.13.0/src/app.rs:696`), sem `tauri-plugin-process`;
+  - `src-tauri/Cargo.toml`: `tauri-plugin-updater = "2.14.1"`, a versão lida para este plano. O reinício usa o `AppHandle::request_restart` do próprio `tauri` (`tauri-2.13.0/src/app.rs:723-733`), sem `tauri-plugin-process`;
   - `src-tauri/src/lib.rs`: o `RunEvent::Exit` chama `update::on_exit(SystemExit)` quando nenhuma razão nossa foi registrada antes;
   - `src-tauri/src/window.rs`:
     - o item "Sair do Linea" passa a chamar `app::quit(app, Quit)`, no lugar do `app.exit(0)` de hoje (`window.rs:36`);
     - `tray_labels` vira uma struct com os textos novos em pt-BR e inglês;
     - itens novos: "Procurar atualizações automaticamente" (`CheckMenuItem`, liga e desliga `check_updates`); "Atualização pronta: reinicie para aplicar" (desabilitado, só em `ready`) com "Reiniciar agora" logo abaixo; "Linea {versão} disponível: ver novidades" (só em `available`, abre a página);
     - o menu é refeito (`TrayIcon::set_menu`) a cada mudança de estado;
-  - `src-tauri/src/settings.rs`, `src-tauri/src/control/server.rs`, `tools/linea-ctl.ts`, `tools/linea-ctl.test.ts`;
+  - `src-tauri/src/settings.rs`, `tools/linea-ctl.ts`, `tools/linea-ctl.test.ts`;
+  - `src-tauri/src/control/server.rs`: o `handle` passa a devolver, além de `(status, payload)`, uma ação opcional para depois da resposta (`AfterResponse`); o laço roda a ação só depois que `request.respond(response)` volta. Hoje o `handle` roda antes do `respond` (`control/server.rs:126-135`), e um `app::quit` disparado ali poderia encerrar o processo antes de o `202` sair;
   - `scripts/release/forbidden-strings.txt`: `LINEA_UPDATER_URL` e `LINEA_UPDATER_POLICY`;
   - `src-tauri/tauri.conf.json`:
     - `bundle.createUpdaterArtifacts: true`;
@@ -423,16 +431,18 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
     - `Nsis` → `SelfUpdate` (instalado em `currentUser`, sempre numa pasta do usuário);
     - `Deb` → `NotifyOnly`;
     - `None` e o resto → `Off`.
-    - `writable` é calculado uma vez na partida, criando e apagando um arquivo na pasta que o plugin substitui: a pasta do `.app` (`exe/../../..`) ou a de `$APPIMAGE`. É a mesma condição que faria o plugin pedir senha de administrador no Mac (`updater.rs:1561-1590`) ou falhar no AppImage.
+    - `writable` é calculado na partida e de novo imediatamente antes de cada `install`, por `access(W_OK)` (`libc`), sem criar arquivo nenhum, e muito menos dentro do bundle assinado:
+      - **Mac:** o próprio `Linea.app` (`exe/../../..`, três níveis acima de `Contents/MacOS/linea`) **e** a pasta que o contém (`exe/../../../..`, por exemplo `/Applications`). A troca de bundles renomeia o `.app` entre pastas, o que pede escrita nos dois; um `Linea.app` de `root` com `0755` dentro de um `/Applications` `0775 root:admin` falha no primeiro, e um `.app` transladado falha no segundo. Sem eles, o plugin cairia no `PermissionDenied` e pediria senha (`updater.rs:1561-1600`);
+      - **AppImage:** a pasta de `$APPIMAGE`, onde o plugin move o atual e grava o novo (`updater.rs:1240-1312`).
   - `enum ExitReason { Quit, RestartNow, SystemExit }`, `enum ExitAction { Install, InstallAndRestart, Discard, Nothing }` e `fn exit_action(os: Os, reason: ExitReason, has_pending: bool) -> ExitAction`: a tabela "Instalação na saída", em Global Constraints, e nada além dela.
-  - `app::quit(app, reason)`: grava a razão (para o `RunEvent::Exit` não aplicar de novo), executa a `exit_action` e depois `app.exit(0)` ou `app.restart()`. No Windows, o `Install` não volta: o plugin sai com `exit(0)` depois de abrir o instalador (`updater.rs:1050`).
-  - `Pending { update: tauri_plugin_updater::Update, bytes: Vec<u8> }`, só na memória. O `install(bytes)` da saída confere a assinatura de novo (`updater.rs:921-925`).
+  - `app::quit(app, reason)`: só na thread principal (`debug_assert` pelo id da thread). Grava a razão (para o `RunEvent::Exit` não aplicar de novo), confere `writable` de novo, executa a `exit_action` e depois `app.exit(0)` ou `app.request_restart()`. No Windows, o `Install` não volta: o plugin sai com `exit(0)` depois de abrir o instalador (`updater.rs:1050`).
+  - `Pending { update: tauri_plugin_updater::Update, file: tempfile::NamedTempFile }`, com o arquivo em `<cache do app>/updates/`. A instalação lê o arquivo e chama `install(bytes)`, que confere a assinatura de novo (`updater.rs:921-925`).
   - `UpdateState` (serde camelCase):
     - `{ current: String, policy, status }`;
     - `status`:
       - `idle`, `checking`, `upToDate`;
       - `downloading { version, percent }`;
-      - `ready { version }`: o pacote conferido está no `Pending`;
+      - `ready { version }`: o pacote conferido está no arquivo do `Pending`;
       - `available { version, notes, url }`: só com `NotifyOnly`;
       - `failed { reason: "network" | "signature" | "manifest" }`;
     - `url` é a página da release, `https://github.com/gabrielaguiar96/linea/releases/tag/v{version}` (o `latest.json` só traz as URLs dos pacotes);
@@ -458,19 +468,22 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - **Rotas de controle** (o servidor atende um pedido por vez, `control/server.rs:126-135`; toda rota que espera rede ou sai do app dispara a tarefa em `tauri::async_runtime::spawn` e responde `202` na hora):
     - `GET update` → `UpdateState`;
     - `POST update/check` → `202`;
-    - `POST update/restart` → `202`, e depois `app::quit(app, RestartNow)`: o mesmo caminho do item "Reiniciar agora";
+    - `POST update/restart` → `202` e, depois da resposta, `app::quit(app, RestartNow)` na thread principal: o mesmo caminho do item "Reiniciar agora";
     - `POST update/open` → `202`, e depois `update_open_release`: o mesmo caminho do botão "Ver novidades" e do item da bandeja;
-    - `POST quit` → `202`, e depois `app::quit(app, Quit)`: o mesmo caminho do item "Sair do Linea".
-  - **`linea-ctl`:** `update`, `update check`, `update restart`, `update open`, `quit` e `wait --update <status>`.
-  - **UI:** `updateNotice(state: UpdateState, locale) -> { text, action } | null`: aviso só em `available` ("Linea {versão} disponível" e o botão "Ver novidades"); em qualquer outro estado, `null`. O aviso fica na faixa de cima, como os controles da janela, nunca sobre a letra nem na superfície `youtube` sobre o vídeo (plano 5, Global Constraints).
+    - `POST quit` → `202` e, depois da resposta, `app::quit(app, Quit)` na thread principal: o mesmo caminho do item "Sair do Linea";
+    - `POST quit?as=system` (só no Mac) → `202` e, depois da resposta, `NSApplication::terminate` na thread principal (`objc2-app-kit`, que já está no `Cargo.lock`): o mesmo caminho do Cmd-Q, que passa pelo `applicationWillTerminate:` e chega ao `RunEvent::Exit` como `SystemExit`. Existe porque um `osascript` mandando `quit` a outro app depende da permissão de Automação do TCC (o erro `-1743`), que o Mac do GitHub não garante.
+  - **`linea-ctl`:** `update`, `update check`, `update restart`, `update open`, `quit`, `quit --as-system` e `wait --update <status>`.
+  - **UI:** `updateNotice(state: UpdateState, locale) -> { text, action } | null`: aviso só em `available`, que só existe em `NotifyOnly` ("Linea {versão} disponível" e o botão "Ver novidades"); em qualquer outro estado, `null`. O aviso fica na faixa de cima, como os controles da janela, nunca sobre a letra nem na superfície `youtube` sobre o vídeo (plano 5, Global Constraints).
 
 - [ ] **Step 1: Conferir que o `Cargo.lock` resolveu o `tauri-plugin-updater` 2.14.1**, a versão em que este plano leu `download`, `verify`, `install`, `restart_after_install`, as chaves do `latest.json`, o `pkexec` do `.deb`, o `exit(0)` do Windows e o `APPIMAGE` (`updater.rs:288`). Se resolveu outra versão, reler esses pontos no fonte de `~/.cargo/registry` (sem compilar no Mac) e mudar no mesmo PR a regra que tiver mudado.
 - [ ] **Step 2: Testes que falham:**
   - **Rust** (`update.rs`):
     - `deb_installs_only_notify`;
-    - `deb_learns_the_new_version`: com `NotifyOnly` e um `latest.json` local da 0.0.2 só com a chave `linux-x86_64`, o estado vira `available { version: "0.0.2" }` sem nenhum pedido de pacote;
+    - `deb_learns_the_new_version` (`#[cfg(target_os = "linux")]`: o plugin procura a chave do sistema em que foi compilado, `darwin-aarch64` no Mac e `windows-x86_64` no Windows, `updater.rs:753-760`, e um `latest.json` só com `linux-x86_64` daria `TargetsNotFound` neles): com `NotifyOnly` e um `latest.json` local da 0.0.2 só com a chave `linux-x86_64`, o estado vira `available { version: "0.0.2" }` sem nenhum pedido de pacote. O endpoint `http://` local passa porque `cargo test` compila com `debug_assertions`, em que o plugin só avisa (`config.rs:198-221`);
     - `bundles_that_replace_themselves_self_update` (`App` dentro de `/A/Linea.app/Contents/MacOS/linea`, `AppImage`, `Nsis`, todos com `writable`);
     - `an_unwritable_install_dir_only_notifies` (`App` dentro de um `.app` e `AppImage`, sem `writable`);
+    - `mac_writable_checks_the_bundle_and_its_parent` (`cfg(unix)`): numa pasta temporária com `Linea.app/Contents/MacOS/linea`, tirar a escrita do `Linea.app` ou da pasta de cima dá `false`; com as duas, `true`; e nenhum arquivo é criado dentro do `.app`;
+    - `exit_rechecks_writable`: com `Pending` e `writable` falso no momento da saída, a ação é `Discard` e o `install` da fonte falsa não é chamado;
     - `a_bare_mac_binary_is_off`: `App` com `exe = /x/target/release/linea` dá `Off`;
     - `dev_is_off`: `is_dev == true` dá `Off` com qualquer tipo;
     - `no_bundle_means_off`;
@@ -478,9 +491,10 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
     - `windows_never_installs_on_session_end`: Windows com `SystemExit` dá `Discard`;
     - `nothing_pending_means_plain_exit`: sem `Pending`, `Nothing` em todo sistema e razão;
     - `a_new_version_downloads_without_asking`: com a fonte falsa, a agenda vai de `checking` a `downloading` a `ready { version: "0.0.2" }` sem nenhum comando da UI;
-    - `a_failed_download_keeps_nothing`: um erro de rede e um de assinatura dão `failed` e nenhum `Pending`; a checagem seguinte, com a fonte boa, chega a `ready`;
-    - `a_newer_version_replaces_the_pending_one`;
-    - `turning_off_discards_the_pending_update`;
+    - `a_failed_download_keeps_nothing`: um erro de rede e um de assinatura dão `failed`, nenhum `Pending` e nenhum arquivo em `updates/`; a checagem seguinte, com a fonte boa, chega a `ready`;
+    - `a_newer_version_replaces_the_pending_one`: e o arquivo da versão anterior some;
+    - `turning_off_discards_the_pending_update`: e o arquivo some;
+    - `startup_clears_leftover_packages`: um arquivo em `updates/` de uma sessão anterior é apagado na partida;
     - `control_without_an_url_never_checks`: com `control` e sem `LINEA_UPDATER_URL`, a agenda não dispara nenhuma checagem.
   - **Rust** (`settings.rs`):
     - `check_updates_defaults_to_on`, e um `settings.json` antigo, sem o campo, carrega com `true`;
@@ -489,12 +503,14 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - **TS** (`update.test.ts`):
     - `only_notify_only_shows_a_notice`: `downloading`, `ready`, `failed` e `upToDate` dão `null`;
     - `deb_offers_the_release_page`.
+  - **Rust** (`control/server.rs`): `quit_responds_before_exiting`: a rota `quit` devolve `202` e a ação `AfterResponse::Quit`, sem executá-la dentro do `handle`.
   - **Bun** (`release-config.test.ts`):
     - `the_updater_trusts_only_the_owner_key`: a `pubkey` é a da decisão 4 (o valor entra no teste);
+    - `the_release_config_allows_no_insecure_transport`: nenhum `tauri*.conf.json` do repo tem `dangerousInsecureTransportProtocol`;
     - `the_endpoint_is_github_releases`;
     - `createUpdaterArtifacts === true` e `installMode === "passive"`;
     - `the_webview_gets_no_updater_permission`: `capabilities/default.json` sem `updater:`.
-  - **`linea-ctl.test.ts`:** os pedidos de `update`, `update check`, `update restart`, `update open` e `quit`.
+  - **`linea-ctl.test.ts`:** os pedidos de `update`, `update check`, `update restart`, `update open`, `quit` e `quit --as-system`.
 - [ ] **Step 3:** falham. **Step 4:** implementar. **Step 5:** passam (`cargo test -p linea --features control`, `cargo test -p linea` e `bun test`, no CI e na máquina Linux de testes).
 - [ ] **Step 6:** commit `feat(update): baixa a versão nova em segundo plano e instala na saída do app`.
 
@@ -511,12 +527,12 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
 **Interfaces:**
 - **Produces:**
   - `check-version.ts TAG`: sai com 0 só se `TAG == "v" + version do Cargo`. Recusa tag com sufixo.
-  - `latestJson({ version, notes, pubDate, artifacts: { path, signature }[] }) -> object`:
+  - `latestJson({ version, notes, pubDate, artifacts: { path, signature }[], baseUrl? }) -> object` (na linha de comando, `--base-url`):
     - `.app.tar.gz` → `darwin-aarch64` e `darwin-aarch64-app`;
     - `.AppImage` → `linux-x86_64` e `linux-x86_64-appimage`;
     - `-setup.exe` (NSIS) → `windows-x86_64` e `windows-x86_64-nsis`;
     - as chaves simples (`{os}-{arch}`) estão **sempre** presentes: é por elas que um `.deb` acha a versão (Task 5);
-    - o `url` de cada um é `https://github.com/gabrielaguiar96/linea/releases/download/v{version}/{arquivo}`;
+    - o `url` de cada um é `{baseUrl}/{arquivo}`. O padrão de `baseUrl` é `https://github.com/gabrielaguiar96/linea/releases/download/v{version}`; o `release.yml` nunca passa `--base-url`, e só o fixture da Task 7 passa `http://127.0.0.1:47920`;
     - o `signature` é o conteúdo do `.sig`;
     - erro se faltar o `.sig` de algum, ou se vier um `.deb`.
   - O `package-linux` descarta o `*.deb.sig` que o bundler gera junto (com `createUpdaterArtifacts`, ele assina também o `.deb`) e só passa ao `publish` o `.deb`, o `.AppImage` e o `.AppImage.sig`.
@@ -527,6 +543,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
 
 - [ ] **Step 1: Testes que falham:**
   - `latest_json_maps_each_artifact_to_its_platform`;
+  - `the_base_url_defaults_to_the_github_release` e `a_base_url_replaces_it`;
   - `plain_platform_keys_are_always_present`;
   - `a_missing_signature_fails`;
   - `deb_is_never_an_update_target`;
@@ -564,42 +581,50 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
 **Files:**
 - **Create:**
   - `tests/release/update-server.ts`: um servidor HTTP local que serve um `latest.json` e um pacote a partir de uma pasta (`good/` ou `bad/`), conta os pedidos de pacote e troca de pasta por `POST /__serve?dir=good|bad`;
-  - `tests/e2e/update.e2e.test.ts` (`LINEA_E2E_UPDATE=1`; sem ele, pula);
+  - `tests/release/app-under-test.ts`: o ciclo de vida do app **por teste**, porque estes testes sobrescrevem a 0.0.1, saem e reabrem o app no meio, e cada um precisa de um ambiente próprio (`self` ou `notify`, servidor vivo ou porta fechada):
+    - `install()`: uma 0.0.1 nova a cada teste, numa pasta temporária própria (Linux: cópia gravável do `.AppImage`; Mac: `ditto` do `.app`; Windows: o instalador NSIS da 0.0.1 com `/S /D=<pasta>`), mais `LINEA_CONFIG_DIR` e `LINEA_CACHE_DIR` novos;
+    - `launch(env)`: parte o app com o ambiente do teste e espera a CLI responder; sempre na porta padrão do controle, 47900 (`control/server.rs:17`), porque o processo reaberto pelo `request_restart` no Mac e pelo `/R` do NSIS no Windows não herda `LINEA_CONTROL_PORT` (Global Constraints);
+    - `teardown()`: `POST quit` se a CLI responder e, depois de 10 s, mata qualquer processo cujo executável esteja na pasta do teste (inclusive o reaberto, que não é filho do teste); no Windows, desinstala em silêncio; apaga a pasta;
+    - recusa rodar fora de um ambiente sem tela: no Linux, sem `LINEA_HEADLESS=1` (que só o `run-linux.sh` define); no Mac e no Windows, sem `LINEA_ALLOW_WINDOWS=1`, a mesma guarda do `run-app.ts` do plano 5; neste plano, só os jobs do GitHub a definem. Assim nenhum desses testes abre janela na máquina de quem desenvolve (AGENTS.md, regra 4);
+  - `tests/e2e/update.e2e.test.ts` (`LINEA_E2E_UPDATE=1`; sem ele, pula): cada teste chama `install`, `launch` e `teardown` ele mesmo;
   - `scripts/release/build-update-fixture.sh OS OUT` (em `bash`, também no `windows-2025`, com `shell: bash`; o executável e o instalador são achados pelo sufixo `.exe`/`-setup.exe`):
     - monta duas vezes o mesmo commit, com a feature `control`;
-    - `--config '{"version":"0.0.1"}'` e `'{"version":"0.0.2"}'`;
-    - a mesma chave descartável e `--config` com a `pubkey` dela;
-    - gera o `latest.json` da 0.0.2 por `latest-json.ts` e uma cópia com a assinatura trocada (`bad/`).
+    - `--config` com `{"version":"0.0.1"}` e depois `{"version":"0.0.2"}`, junto com `{"plugins":{"updater":{"pubkey":"<pública descartável>","dangerousInsecureTransportProtocol":true}}}`. O `tauri build` compila sem `debug_assertions`, e aí o plugin recusa um endpoint `http://` com `InsecureTransportProtocol` (`config.rs:198-221`, chamado por `UpdaterBuilder::endpoints`, `updater.rs:277-285`); a chave só existe na configuração JSON do plugin, sem método no Rust. Ela entra **só** nesses dois builds de teste: `the_release_config_allows_no_insecure_transport` (Task 5) prova que nenhum arquivo do repo a tem;
+    - a mesma chave descartável nos dois;
+    - gera o `latest.json` da 0.0.2 por `latest-json.ts --base-url http://127.0.0.1:47920` e uma cópia com a assinatura trocada (`bad/`).
 - **Modify:**
+  - `scripts/headless/run-linux.sh`: com `LINEA_NO_APP=1`, monta o mesmo ambiente (Xvfb, sessão D-Bus própria, sem servidor de som, renderização por software), exporta `LINEA_HEADLESS=1` e roda o comando **sem** subir o app (hoje ele sempre sobe `target/debug/linea` antes do comando, linhas 58–80); quem sobe o app é o próprio teste, dentro desse ambiente. Sem `LINEA_NO_APP`, nada muda;
   - `.github/workflows/package.yml`:
-    - `update-e2e-linux` e `update-e2e-windows`: em PR com filtro de caminho (`src-tauri/src/update.rs`, `scripts/release/**`, `tests/e2e/update.e2e.test.ts`, `src-tauri/tauri*.json*`) e reutilizáveis;
-    - `update-e2e-macos`: em PR com o mesmo filtro e por `workflow_dispatch`; não roda em tag, para não pôr um segundo job na fila de Macs;
+    - `update-e2e-linux` (`ubuntu-22.04`): `LINEA_NO_APP=1 LINEA_E2E_UPDATE=1 sh scripts/headless/run-linux.sh "bun test tests/e2e/update.e2e.test.ts"`;
+    - `update-e2e-windows` (`windows-2025`) e `update-e2e-macos` (`macos-15`): `LINEA_ALLOW_WINDOWS=1 LINEA_E2E_UPDATE=1 bun test tests/e2e/update.e2e.test.ts`, direto no runner do GitHub, que é descartável e não é a máquina de ninguém;
+    - os de Linux e Windows: em PR com filtro de caminho (`src-tauri/src/update.rs`, `src-tauri/src/app_exit.rs`, `scripts/release/**`, `tests/release/**`, `tests/e2e/update.e2e.test.ts`, `src-tauri/tauri*.json*`) e reutilizáveis;
+    - o de Mac: em PR com o mesmo filtro e por `workflow_dispatch`; não roda em tag, para não pôr um segundo job na fila de Macs;
   - `.github/workflows/release.yml`: o `publish` passa a precisar de `update-e2e-linux` e `update-e2e-windows`.
 
-- [ ] **Step 1: Testes que falham** (a 0.0.1 instalada, a 0.0.2 servida em `http://127.0.0.1:47920`; `LINEA_UPDATER_POLICY=self`, `LINEA_UPDATER_URL` apontando para o servidor; "o app saiu" quer dizer que a CLI parou de responder e o processo não existe mais):
+- [ ] **Step 1: Testes que falham** (cada teste com a sua 0.0.1 nova, por `app-under-test.ts`; a 0.0.2 servida em `http://127.0.0.1:47920`; `LINEA_UPDATER_POLICY=self` e `LINEA_UPDATER_URL` apontando para o servidor, salvo onde o teste diz outra coisa; "o app saiu" quer dizer que a CLI parou de responder e nenhum processo da pasta do teste existe mais):
   - `an_update_downloads_without_interrupting`:
     - com uma reprodução falsa tocando (`fake`, plano 5), `update check` responde `202` e o estado chega a `ready { version: "0.0.2" }` sem nenhum outro comando;
     - durante e depois do download: o pid é o mesmo, `current == "0.0.1"`, `state.control.windows == 1` e a posição da reprodução falsa continua andando, sem voltar nem parar;
-    - o servidor contou um pedido de pacote.
+    - o servidor contou um pedido de pacote, e há um arquivo em `<LINEA_CACHE_DIR>/updates/`.
   - `quitting_applies_the_update`: a partir de `ready`, `quit` responde `202`, o app sai e **não reabre** (nenhum processo do app 15 s depois; no Windows, contados depois que o instalador termina). Partindo o app de novo, `GET update` dá `current == "0.0.2"`.
-  - `restart_now_relaunches_on_the_new_version`: a partir de `ready`, `update restart` responde `202`, o app sai e volta (o pid muda; o teste espera a CLI responder) com `current == "0.0.2"`.
+  - `restart_now_relaunches_on_the_new_version`: a partir de `ready`, `update restart` responde `202`, o app sai e volta (o pid muda; o teste espera a CLI responder na porta 47900) com `current == "0.0.2"`. No Mac e no Windows, o processo reaberto não tem o ambiente do teste (nem `LINEA_UPDATER_URL`, nem `LINEA_CONFIG_DIR`): o teste só lê `current` dele, e o `teardown` o encerra pela pasta.
   - `a_bad_signature_installs_nothing_and_retries`:
     - com `bad/`, o estado chega a `failed { reason: "signature" }`, sem `Pending`;
     - `quit`: o app sai e o pacote instalado não mudou (sha256 do `.AppImage`, do `Contents/MacOS/linea` ou do `linea.exe` igual ao de antes);
     - partindo de novo, com o servidor trocado para `good/`, `update check` chega a `ready { version: "0.0.2" }`.
   - `an_unreachable_endpoint_is_a_quiet_failure`: com a URL numa porta fechada, `failed { reason: "network" }`, nenhum diálogo (`state.control.windows == 1`, plano 5).
   - `notify_only_never_downloads`: com `LINEA_UPDATER_POLICY=notify`, o estado chega a `available { version: "0.0.2" }`, o aviso aparece na janela (`dom`), o servidor contou zero pedidos de pacote, e `update open` grava `https://github.com/gabrielaguiar96/linea/releases/tag/v0.0.2` em `state.control.openedUrls`. `quit` não instala nada.
-  - **Só no Mac:** `system_quit_applies_the_update`: a partir de `ready`, o pedido de saída do sistema (`osascript -e 'tell application id "app.linea.desktop" to quit'`, o mesmo Apple Event do Cmd-Q e do fim de sessão, e não um clique) faz o app sair; partindo de novo, `current == "0.0.2"`.
+  - **Só no Mac:** `system_quit_applies_the_update`: a partir de `ready`, `quit --as-system` (o `NSApplication::terminate` da Task 5, o mesmo caminho do Cmd-Q, sem Apple Event e sem depender da permissão de Automação) faz o app sair pelo `RunEvent::Exit` como `SystemExit`; partindo de novo, `current == "0.0.2"`.
   - **Só no Linux:** `sigterm_installs_nothing`: a partir de `ready`, `kill -TERM` faz o app sair, e o AppImage não mudou (sha256 igual).
   - O fim de sessão do Windows (`WM_ENDSESSION`) não é simulado no CI; quem prova que ele nunca abre o instalador é `windows_never_installs_on_session_end` (Task 5).
 - [ ] **Step 2:** falham.
 - [ ] **Step 3: Rodar.**
-  - **Linux:** `LINEA_APP` aponta para uma cópia gravável de `Linea_0.0.1_*.AppImage`, e o `run-linux.sh` a roda com `APPIMAGE_EXTRACT_AND_RUN=1` (Task 3), então a partida e o reinício funcionam sem FUSE e o plugin acha o arquivo por `APPIMAGE`. O `on_exit` também mata o processo que o reinício cria (pelo caminho do AppImage). Depois de `quit`, o teste confere que o AppImage gravável foi trocado no lugar (o mesmo caminho, outro sha256).
-  - **Mac:** o `.app` da 0.0.1 numa pasta temporária, pelo `scripts/run-app.ts` do plano 5. O `.app` ganha o atributo de quarentena antes da partida, com um valor válido de quatro campos (`xattr -w com.apple.quarantine "0081;$(printf %x "$(date +%s)");Safari;" Linea.app`), como um download do navegador, e o teste confere que a 0.0.2 instalada na saída **não** tem o atributo.
+  - **Linux:** o `app-under-test.ts` roda a cópia gravável do `.AppImage` com `APPIMAGE_EXTRACT_AND_RUN=1` (Task 3), dentro do `run-linux.sh` com `LINEA_NO_APP=1`; a partida e o reinício funcionam sem FUSE, e o plugin acha o arquivo por `APPIMAGE`. No Linux, o reinício herda o ambiente. Depois de `quit`, o teste confere que o AppImage foi trocado no lugar (o mesmo caminho, outro sha256).
+  - **Mac:** o `.app` da 0.0.1 numa pasta temporária gravável, pelo `app-under-test.ts`, no `macos-15`. O `.app` ganha o atributo de quarentena antes da partida, com um valor válido de quatro campos (`xattr -w com.apple.quarantine "0081;$(printf %x "$(date +%s)");Safari;" Linea.app`), como um download do navegador, e o teste confere que a 0.0.2 instalada na saída **não** tem o atributo.
     - **Quarentena no framework (caminho A):** um download de verdade põe `com.apple.quarantine` em todos os arquivos do bundle. O adapter é carregado pelo `/usr/bin/perl`, outro processo. O step aplica a quarentena recursivamente (`xattr -r -w`, o mesmo valor) no `.app` **de release** do caminho A, roda o `get` do adapter pelo perl e registra se o framework carrega.
     - Isso mede só a quarentena **sem aprovação**. Se ela barrar o framework, falta saber se o "Abrir assim mesmo" do app (que marca a quarentena como aprovada) libera a carga pelo perl: isso é **uma** conferência manual no Mac do dono (baixar o `.dmg` pelo navegador, abrir pelo "Abrir assim mesmo", ver na janela de diagnóstico ou no log se a fonte de mídia do Mac existe). O resultado vai para a decisão 1 antes da primeira release.
     - **`OwnIdentity` no app empacotado** (plano 5, Task 8, Step 3): conferir que o `.app` (`control`, com `LINEA_MEDIAREMOTE_DIR` apontando para o adapter preparado) ainda vê a própria sessão como `mediaremote:com.apple.WebKit.GPU`, com o artista igual ao `author` do player (a regra medida, plano 5, linha 355). A regra só muda se o empacotamento mudar o `source`. O teste com YouTube real roda no Mac do dono, uma vez, como no plano 5.
-  - **Windows:** o NSIS da 0.0.1 instalado em silêncio num diretório temporário, e o teste pelo `run-app.ts`. No `quit`, o teste espera o processo do instalador (`*-setup.exe`, aberto pelo plugin em modo passivo) terminar antes de contar os 15 s sem o app; registra a linha de comando dele (`/P /UPDATE`, sem `/R`). Conferir que o app instalado ainda vê a própria sessão como `gsmtc:msedgewebview2.exe`, com o artista igual ao `author` (plano 5, linha 355); a regra só muda se o empacotamento mudar o `source`. O teste com YouTube real roda na VM Windows de testes.
+  - **Windows:** o NSIS da 0.0.1 instalado em silêncio numa pasta temporária, pelo `app-under-test.ts`, no `windows-2025`. No `quit`, o teste espera o processo do instalador (`*-setup.exe`, aberto pelo plugin em modo passivo) terminar antes de contar os 15 s sem o app; registra a linha de comando dele (`/P /UPDATE`, sem `/R`). Conferir que o app instalado ainda vê a própria sessão como `gsmtc:msedgewebview2.exe`, com o artista igual ao `author` (plano 5, linha 355); a regra só muda se o empacotamento mudar o `source`. O teste com YouTube real roda na VM Windows de testes.
 - [ ] **Step 4: Verificar.**
   - `update-e2e-linux` e `update-e2e-windows` verdes no PR e na tag;
   - `update-e2e-macos` verde no PR (ou num `workflow_dispatch`);
