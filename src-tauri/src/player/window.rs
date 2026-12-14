@@ -93,10 +93,12 @@ pub fn note_reopened(context: &AppContext) {
     context.player.set_window(true, false);
 }
 
-/// The window is about to hide: the player stops first (and gives the clock back), and the
-/// ticker's reading becomes "hidden" at the same moment.
-pub fn note_hidden(context: &AppContext) {
+/// Hides the window through `hide_window`: the player stops first (and gives the clock back), and
+/// the ticker's reading becomes "hidden" only after the window is hidden. A tick in between reads
+/// the window still on screen, with the generation it had before: the write drops it.
+pub fn note_hidden(context: &AppContext, hide_window: impl FnOnce()) {
     context.player.hide();
+    hide_window();
     context.window_watch.set((false, false));
 }
 
@@ -133,13 +135,16 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
-/// Hides `main`, after [`note_hidden`].
+/// Hides `main` through [`note_hidden`].
 pub fn hide_main(app: &AppHandle) {
-    if let Some(context) = app.try_state::<AppContext>() {
-        note_hidden(&context);
-    }
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.hide();
+    let hide_window = || {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.hide();
+        }
+    };
+    match app.try_state::<AppContext>() {
+        Some(context) => note_hidden(&context, hide_window),
+        None => hide_window(),
     }
 }
 
