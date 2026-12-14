@@ -14,6 +14,7 @@ fn np(source: &str, title: &str, playing: bool, at_ms: u64) -> NowPlaying {
         position_ms: 1_000,
         position_at_ms: at_ms,
         playing,
+        video_id: None,
     }
 }
 

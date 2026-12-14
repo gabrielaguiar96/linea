@@ -20,6 +20,9 @@ pub struct SyncRequestCore {
     pub duration_ms: u64,
     /// The found lyrics' lines; each `Times` has one entry per line, in this order.
     pub lines: Vec<LyricLine>,
+    /// The YouTube video playing ([`NowPlaying::video_id`](super::NowPlaying)): the session takes
+    /// that video's audio and does not search for an equivalent upload.
+    pub video_id: Option<String>,
 }
 
 /// `linea_sync::session::SyncStatus`, with the same JSON:

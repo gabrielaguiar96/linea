@@ -110,6 +110,19 @@ Sessão real (`crates/linea-sync/examples/sync_probe.rs`, 2026-12-07), num deskt
 - **e2e da sincronia** (`tests/e2e/sync.e2e.test.ts`): o fixture de espeak-ng dá 8 âncoras em 8 linhas. O download do runtime sai do prazo do teste: `provision-sync-runtime.sh` o faz antes, cronometrado à parte (no mesmo desktop Linux, 2026-12-08, cache frio: 112,9 s para o modelo e o CrispASR Vulkan; quente: 1,0 s). Contado desde `found`, a 1ª correção chegou em 2,6 s nesse desktop (Vulkan, frio ou quente; 2,6 s também na CPU quente) e em 21,3 s no 1º `sync-linux` do CI (CPU; CrispASR baixado e escolhido dentro desse tempo, modelo do cache).
 - **Mac (Metal):** sem sessão real medida num Mac. O job `asr-macos` do CI prova a transcrição com Metal, não a sessão: a meta de ≤ 10 s no Mac não foi medida (a rede do GitHub não alcança o YouTube).
 
+**Com o id do vídeo** (`sync_probe --video-id`, 2026-12-14): o player do Linea sabe qual vídeo toca, e a sessão pula a busca da faixa equivalente.
+- **Rodadas:** mesmo desktop Linux (RX 6750 XT, 12 núcleos, carga ~10), Vulkan quente, sem cache de palavras, com os mesmos títulos, LRCs e playheads da 1ª tabela.
+- **Comparação:** em cada faixa, o caminho com busca rodou logo antes, na mesma hora.
+- **Colunas:** tempo até a 1ª correção · offset, como na 1ª tabela; a última coluna é o tempo da busca na rodada com busca.
+
+| faixa (vídeo) | com busca | com o id | busca |
+|---|---|---|---|
+| olivia-the-cure (`OA2YUsJyQI0`) | 6,5 s · −160 ms | 4,0 s · −31 ms | 2,5 s |
+| love-wins-all (`JleoAppaxi0`) | 6,3 s · 32888 ms | 4,8 s · 32840 ms | 2,0 s |
+| light-years (`T4SimnaiktU`) | 6,2 s · −190 ms | 3,8 s · −114 ms | 1,9 s |
+
+- **Ganho:** é o tempo da busca, 1,5 a 2,5 s. A diferença entre as rodadas de uma faixa segue a do download (2,6–3,9 s).
+
 ## Inventário das branches nunca mergeadas (spec 7.1)
 
 São 25 branches remotas fora do master. Só 4 commits trazem correção de produto que ainda falta:

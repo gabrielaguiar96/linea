@@ -72,6 +72,7 @@ fn request(lines: Vec<LyricLine>) -> SyncRequest {
         artist: "Artist".into(),
         duration_ms: 200_000,
         lines,
+        video_id: None,
     }
 }
 
@@ -109,19 +110,29 @@ impl Hold {
 
 #[derive(Default)]
 struct FakeFetcher {
+    /// What `find` finds, and the one video `known` has.
     id: Option<String>,
     /// The download never ends (to cancel it).
     hang: Option<Hold>,
     fail_find: bool,
+    /// `find` panics: the session must not search.
+    no_search: bool,
+    /// `known` refuses every id.
+    bad_id: bool,
     /// The download writes part of the file, then fails.
     fail_download: bool,
     finds: AtomicUsize,
-    downloads: AtomicUsize,
+    /// The ids `download` was given, in order.
+    downloads: Mutex<Vec<String>>,
 }
 
 impl FakeFetcher {
     fn with_id(id: &str) -> Arc<Self> {
         Arc::new(Self { id: Some(id.into()), ..Default::default() })
+    }
+
+    fn downloads(&self) -> usize {
+        self.downloads.lock().unwrap().len()
     }
 }
 
@@ -129,14 +140,22 @@ impl FakeFetcher {
 impl AudioFetcher for FakeFetcher {
     async fn find(&self, _: SourceKind, _: &str, _: &str, _: u64) -> Result<Option<String>, FetchError> {
         self.finds.fetch_add(1, Ordering::SeqCst);
+        assert!(!self.no_search, "the session searched for a video it already knew");
         if self.fail_find {
             return Err(FetchError::Failed("search failed".into()));
         }
         Ok(self.id.clone())
     }
 
+    fn known(&self, video_id: &str) -> Result<Option<String>, FetchError> {
+        if self.bad_id {
+            return Err(FetchError::BadVideoId(video_id.into()));
+        }
+        Ok(self.id.clone().filter(|id| id == video_id))
+    }
+
     async fn download(&self, video_id: &str, dir: &Path) -> Result<PathBuf, FetchError> {
-        self.downloads.fetch_add(1, Ordering::SeqCst);
+        self.downloads.lock().unwrap().push(video_id.into());
         let file = dir.join(format!("{video_id}.m4a"));
         std::fs::write(&file, b"not really audio")?;
         if self.fail_download {
@@ -221,6 +240,8 @@ struct Rig {
     fail_runtime: bool,
     /// How many times the model was provisioned.
     prepared: Arc<AtomicUsize>,
+    /// The request's video id: the session then skips the search.
+    video_id: Option<String>,
 }
 
 fn sung_at(shift: impl Fn(usize) -> u64) -> Vec<(String, u64)> {
@@ -248,6 +269,7 @@ impl Rig {
             fail_model: false,
             fail_runtime: false,
             prepared: Arc::new(AtomicUsize::new(0)),
+            video_id: None,
         }
     }
 
@@ -300,7 +322,7 @@ impl Rig {
             *current.lock().unwrap() = Some((start, end));
         });
         run_with(
-            SyncRequest { duration_ms: self.duration_ms, ..request(lines) },
+            SyncRequest { duration_ms: self.duration_ms, video_id: self.video_id.clone(), ..request(lines) },
             Arc::new(move || *playhead.lock().unwrap()),
             self.fetcher.clone(),
             self.asr.clone(),
@@ -482,7 +504,7 @@ async fn unsynced_lyrics_with_under_half_of_their_lines_heard_end_in_no_match() 
     let all = collect(again.start_in(rig.cache.path(), unsynced_lines())).await;
     assert!(times(&all).is_empty());
     assert_eq!(statuses(&all), [SyncStatus::FindingAudio, unavailable("no-match")]);
-    assert_eq!(again.fetcher.downloads.load(Ordering::SeqCst), 0);
+    assert_eq!(again.fetcher.downloads(), 0);
 }
 
 #[tokio::test(start_paused = true)]
@@ -492,7 +514,7 @@ async fn without_the_windows_runtime_nothing_is_downloaded() {
     let all = collect(rig.start(synced_lines())).await;
     assert_eq!(all, vec![SyncUpdate::Status(unavailable("windows-runtime"))]);
     assert_eq!(rig.fetcher.finds.load(Ordering::SeqCst), 0, "no search: its first one provisions yt-dlp");
-    assert_eq!(rig.fetcher.downloads.load(Ordering::SeqCst), 0, "no track audio");
+    assert_eq!(rig.fetcher.downloads(), 0, "no track audio");
     assert_eq!(rig.prepared.load(Ordering::SeqCst), 0, "no model");
     assert_eq!(rig.asr.calls.load(Ordering::SeqCst), 0, "no CrispASR build");
 }
@@ -503,7 +525,40 @@ async fn no_equivalent_leaves_lrclib_timing() {
     let all = collect(rig.start(synced_lines())).await;
     assert!(times(&all).is_empty());
     assert_eq!(statuses(&all), vec![SyncStatus::FindingAudio, unavailable("no-equivalent")]);
-    assert_eq!(rig.fetcher.downloads.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.fetcher.downloads(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn known_video_id_skips_the_search() {
+    let fetcher = Arc::new(FakeFetcher { id: Some("OA2YUsJyQI0".into()), no_search: true, ..Default::default() });
+    let mut rig = Rig::new(fetcher);
+    rig.video_id = Some("OA2YUsJyQI0".into());
+    let mut rx = rig.start(synced_lines());
+    assert_eq!(next(&mut rx).await, Some(SyncUpdate::Status(SyncStatus::FindingAudio)));
+    let first = loop {
+        match next(&mut rx).await.expect("a correction") {
+            SyncUpdate::Times(t) => break t,
+            SyncUpdate::Status(s) => assert!(!matches!(s, SyncStatus::Unavailable { .. }), "{s:?}"),
+        }
+    };
+    assert_shift(&first, 0..45, -3_000);
+    assert_eq!(next(&mut rx).await, Some(SyncUpdate::Status(SyncStatus::Corrected)));
+    assert_eq!(rig.fetcher.finds.load(Ordering::SeqCst), 0, "no search");
+    assert_eq!(*rig.fetcher.downloads.lock().unwrap(), ["OA2YUsJyQI0"], "the given video");
+    assert!(rig.cache.path().join("sync/words/OA2YUsJyQI0.json").is_file(), "the words are kept under the given id");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_known_video_the_fetcher_lacks_or_refuses_ends_the_session() {
+    for (bad_id, reason) in [(false, "no-equivalent"), (true, "search")] {
+        let fetcher = Arc::new(FakeFetcher { id: Some("vid-other".into()), no_search: true, bad_id, ..Default::default() });
+        let mut rig = Rig::new(fetcher);
+        rig.video_id = Some("OA2YUsJyQI0".into());
+        let all = collect(rig.start(synced_lines())).await;
+        assert_eq!(statuses(&all), vec![SyncStatus::FindingAudio, unavailable(reason)], "{reason}");
+        assert_eq!(rig.fetcher.finds.load(Ordering::SeqCst), 0, "{reason}: no search");
+        assert_eq!(rig.fetcher.downloads(), 0, "{reason}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -564,12 +619,12 @@ async fn words_are_cached_per_video_id() {
     let all = collect(again.start_in(first.cache.path(), synced_lines())).await;
     assert_eq!(times(&all), vec![expected]);
     assert_eq!(statuses(&all), vec![SyncStatus::FindingAudio, SyncStatus::Corrected]);
-    assert_eq!(again.fetcher.downloads.load(Ordering::SeqCst), 0);
+    assert_eq!(again.fetcher.downloads(), 0);
     assert_eq!(again.asr.calls.load(Ordering::SeqCst), 0);
 
     let other = Rig::new(FakeFetcher::with_id("vid-b"));
     collect(other.start_in(first.cache.path(), synced_lines())).await;
-    assert_eq!(other.fetcher.downloads.load(Ordering::SeqCst), 1);
+    assert_eq!(other.fetcher.downloads(), 1);
     assert!(other.asr.calls.load(Ordering::SeqCst) > 0);
 }
 
@@ -658,7 +713,7 @@ async fn an_interrupted_session_is_resumed_by_the_next() {
     // The playhead (60 s) is inside what was kept: the first chunk is the gap ahead of it.
     assert_eq!(chunks[0], (84_000, 99_000));
     assert!(chunks.iter().all(|&(start, _)| !(58_000..84_000).contains(&start)), "heard again: {chunks:?}");
-    assert_eq!(resumed.fetcher.downloads.load(Ordering::SeqCst), 1);
+    assert_eq!(resumed.fetcher.downloads(), 1);
     assert_shift(&times(&all).pop().unwrap(), 0..45, -3_000);
     assert!(kept(first.cache.path()).complete());
 }
@@ -721,7 +776,7 @@ async fn a_lost_chunk_is_not_kept_and_the_next_session_hears_only_it() {
     let second = Rig::new(FakeFetcher::with_id("vid-a"));
     collect(second.start_in(first.cache.path(), synced_lines())).await;
     assert_eq!(second.chunks(), vec![lost]);
-    assert_eq!(second.fetcher.downloads.load(Ordering::SeqCst), 1);
+    assert_eq!(second.fetcher.downloads(), 1);
     assert!(kept(first.cache.path()).complete());
 }
 

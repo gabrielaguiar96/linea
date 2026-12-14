@@ -42,6 +42,7 @@ mod tests {
     /// a later track never gets an earlier track's audio.
     #[test]
     fn the_sync_audio_follows_the_fake_track() {
+        use super::local_audio::GivenAudio;
         use super::server::{sync_audio_of, FakeTrack};
         let track = |audio: Option<&str>| FakeTrack {
             title: "t".into(),
@@ -52,7 +53,8 @@ mod tests {
             playing: false,
             audio: audio.map(std::path::PathBuf::from),
         };
-        assert_eq!(sync_audio_of(Some(&track(Some("/f.m4a")))), Some(std::path::PathBuf::from("/f.m4a")));
+        let fake_audio = GivenAudio { file: std::path::PathBuf::from("/f.m4a"), video_id: None };
+        assert_eq!(sync_audio_of(Some(&track(Some("/f.m4a")))), Some(fake_audio), "`fake --audio` names no video");
         assert_eq!(sync_audio_of(Some(&track(None))), None);
         assert_eq!(sync_audio_of(None), None);
     }

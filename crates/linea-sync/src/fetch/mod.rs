@@ -1,7 +1,7 @@
 //! The audio of the track being played, taken from YouTube by a pinned, verified yt-dlp: `find` picks
-//! the upload that carries the same audio (`equivalent`), `download` fetches its audio stream
-//! (format 251, Opus in WebM, else 140, AAC in M4A). Every yt-dlp process is tied to Linea
-//! (`linea-proc`) and dies with a dropped call.
+//! the upload that carries the same audio (`equivalent`), `known` takes the video the player names
+//! without a search, and `download` fetches its audio stream (format 251, Opus in WebM, else 140,
+//! AAC in M4A). Every yt-dlp process is tied to Linea (`linea-proc`) and dies with a dropped call.
 
 mod equivalent;
 #[cfg(test)]
@@ -33,12 +33,22 @@ pub enum FetchError {
     BadVideoId(String),
 }
 
+/// Whether `id` is a YouTube video id: exactly 11 characters of `[A-Za-z0-9_-]`.
+pub fn youtube_video_id(id: &str) -> bool {
+    id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 /// Finds and downloads the audio equivalent to a playing track.
 #[async_trait::async_trait]
 pub trait AudioFetcher: Send + Sync {
     /// The id of the upload carrying the same audio as `title` by `artist` (±2 s of `duration_ms`),
     /// by the rule for `kind`; `None` when no result qualifies.
     async fn find(&self, kind: SourceKind, title: &str, artist: &str, duration_ms: u64) -> Result<Option<String>, FetchError>;
+
+    /// The id to download for the video the player names, `video_id`, without any search or
+    /// network: `None` when this fetcher has no audio for it, an error when it is not an id this
+    /// fetcher can take.
+    fn known(&self, video_id: &str) -> Result<Option<String>, FetchError>;
 
     /// Download the audio of `video_id` to `dir/<id>.webm` (format 251) or `dir/<id>.m4a` (140).
     /// Deleting the file after decoding is the caller's job: there is no audio cache.

@@ -321,6 +321,7 @@ fn start_pending_sync(shared: &Arc<Shared>, current: &mut Current, np: Option<&N
         artist: np.artist.clone(),
         duration_ms,
         lines: lines.clone(),
+        video_id: np.video_id.clone(),
     };
     let updates = provider.start(request, playhead(Arc::downgrade(shared)));
     let task = SyncTask(tokio::spawn(follow_sync(Arc::downgrade(shared), current.epoch, updates)).abort_handle());

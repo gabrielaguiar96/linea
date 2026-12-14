@@ -11,6 +11,7 @@ use linea_core::playback::{NowPlaying, NowPlayingSource, PlaybackAction};
 use tauri::{AppHandle, Manager};
 
 use crate::app_state::{now_ms, AppContext};
+use crate::control::local_audio::GivenAudio;
 
 pub const PREFIX: &str = "/__linea_control/";
 pub const DEFAULT_PORT: u16 = 47900;
@@ -35,9 +36,10 @@ pub struct FakeTrack {
     pub audio: Option<PathBuf>,
 }
 
-/// What the sync's audio slot holds while `track` is the fake track.
-pub fn sync_audio_of(track: Option<&FakeTrack>) -> Option<PathBuf> {
-    track.and_then(|t| t.audio.clone())
+/// What the sync's audio slot holds while `track` is the fake track: its file, for no video (the
+/// session finds it as `local-<hash>`).
+pub fn sync_audio_of(track: Option<&FakeTrack>) -> Option<GivenAudio> {
+    track.and_then(|t| t.audio.clone()).map(|file| GivenAudio { file, video_id: None })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,6 +153,7 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
                 position_ms: t.position_ms,
                 position_at_ms: now,
                 playing: t.playing,
+                video_id: None,
             }));
             (204, String::new())
         }

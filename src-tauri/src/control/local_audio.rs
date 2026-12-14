@@ -6,8 +6,16 @@ use std::sync::{Arc, Mutex};
 use linea_sync::fetch::{AudioFetcher, FetchError, OnDemandYtDlp, SourceKind};
 use sha2::{Digest, Sha256};
 
-/// The audio file the control server was given for the sync; `None` until then.
-pub type AudioSlot = Arc<Mutex<Option<PathBuf>>>;
+/// The audio the control server was given for the sync: a file, and the player's video it is the
+/// audio of (`player/audio`), or no video (`fake --audio`, served as `local-<hash>`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GivenAudio {
+    pub file: PathBuf,
+    pub video_id: Option<String>,
+}
+
+/// The audio the control server was given for the sync; `None` until then.
+pub type AudioSlot = Arc<Mutex<Option<GivenAudio>>>;
 
 /// Where the sync's audio comes from, decided once at startup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,9 +43,11 @@ pub fn sync_fetcher(offline: Option<&str>, cache: PathBuf, slot: AudioSlot) -> A
     }
 }
 
-/// Serves the file in the slot: `find` names its audio while it is set and finds nothing otherwise
-/// (the session then ends in `no-equivalent`); `download` writes a copy, because the session deletes
-/// what it downloads, and only of the audio `find` named. It never runs yt-dlp.
+/// Serves the file in the slot, and never runs yt-dlp. Audio given without a video (`fake --audio`)
+/// is what `find` finds, under its `local-<hash>` id; audio given for a player's video is only that
+/// video's, through `known`, and never the equivalent upload of a searched song. With nothing to
+/// serve, the session ends in `no-equivalent`. `download` writes a copy, because the session deletes
+/// what it downloads, and only of the audio `find` or `known` named.
 pub struct LocalAudio {
     file: AudioSlot,
 }
@@ -51,17 +61,26 @@ impl LocalAudio {
 #[async_trait::async_trait]
 impl AudioFetcher for LocalAudio {
     async fn find(&self, _kind: SourceKind, _title: &str, _artist: &str, _duration_ms: u64) -> Result<Option<String>, FetchError> {
-        let Some(file) = self.given() else { return Ok(None) };
-        Ok(Some(local_id(&tokio::fs::read(&file).await?)))
+        match self.given() {
+            Some(GivenAudio { file, video_id: None }) => Ok(Some(local_id(&tokio::fs::read(&file).await?))),
+            Some(GivenAudio { video_id: Some(_), .. }) | None => Ok(None),
+        }
+    }
+
+    fn known(&self, video_id: &str) -> Result<Option<String>, FetchError> {
+        let given = self.given().and_then(|given| given.video_id);
+        Ok(given.filter(|id| id == video_id))
     }
 
     async fn download(&self, video_id: &str, dir: &Path) -> Result<PathBuf, FetchError> {
-        let file = self.given().ok_or_else(|| FetchError::Failed("no local audio was given".into()))?;
-        // The bytes checked are the bytes written: the slot may have changed since `find`.
-        let audio = tokio::fs::read(&file).await?;
-        if local_id(&audio) != video_id {
+        let given = self.given().ok_or_else(|| FetchError::Failed("no local audio was given".into()))?;
+        // The slot may have changed since `find` or `known`: the audio checked is the audio written.
+        let audio = tokio::fs::read(&given.file).await?;
+        let id = given.video_id.unwrap_or_else(|| local_id(&audio));
+        if id != video_id {
             return Err(FetchError::Failed(format!("the local audio is no longer {video_id}")));
         }
+        let file = given.file;
         let copy = match file.extension() {
             Some(ext) => dir.join(format!("{video_id}.{}", ext.to_string_lossy())),
             None => dir.join(video_id),
@@ -72,7 +91,7 @@ impl AudioFetcher for LocalAudio {
 }
 
 impl LocalAudio {
-    fn given(&self) -> Option<PathBuf> {
+    fn given(&self) -> Option<GivenAudio> {
         self.file.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
@@ -88,6 +107,11 @@ fn local_id(audio: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `file` given for the sync, for the player's video `video_id` or (`None`) by `fake --audio`.
+    fn given(file: &Path, video_id: Option<&str>) -> Option<GivenAudio> {
+        Some(GivenAudio { file: file.to_path_buf(), video_id: video_id.map(String::from) })
+    }
 
     #[test]
     fn only_exactly_1_selects_the_local_audio() {
@@ -105,7 +129,7 @@ mod tests {
         let slot = AudioSlot::default();
         let local = LocalAudio::new(slot.clone());
         assert_eq!(local.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await.unwrap(), None, "nothing given: no equivalent");
-        *slot.lock().unwrap() = Some(fixture.clone());
+        *slot.lock().unwrap() = given(&fixture, None);
         let id = local.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await.unwrap().expect("the given file");
         assert!(id.starts_with("local-") && id.len() <= 32, "{id}");
         let session_dir = tempfile::tempdir().unwrap();
@@ -126,7 +150,7 @@ mod tests {
         std::fs::write(&b, b"second audio").unwrap();
         std::fs::write(&copy, b"first audio").unwrap();
         let id = |file: &Path| {
-            let local = LocalAudio::new(Arc::new(Mutex::new(Some(file.to_path_buf()))));
+            let local = LocalAudio::new(Arc::new(Mutex::new(given(file, None))));
             async move { local.find(SourceKind::App, "t", "a", 1).await.unwrap().unwrap() }
         };
         let (id_a, id_b, id_copy) = (id(&a).await, id(&b).await, id(&copy).await);
@@ -145,14 +169,14 @@ mod tests {
         std::fs::write(&second, b"second audio").unwrap();
         let slot = AudioSlot::default();
         let local = LocalAudio::new(slot.clone());
-        *slot.lock().unwrap() = Some(first.clone());
+        *slot.lock().unwrap() = given(&first, None);
         let id = local.find(SourceKind::App, "t", "a", 1).await.unwrap().unwrap();
-        *slot.lock().unwrap() = Some(second);
+        *slot.lock().unwrap() = given(&second, None);
         let session_dir = tempfile::tempdir().unwrap();
         assert!(matches!(local.download(&id, session_dir.path()).await, Err(FetchError::Failed(_))));
         assert_eq!(std::fs::read_dir(session_dir.path()).unwrap().count(), 0, "nothing was copied");
         // Back to the audio that was found: served.
-        *slot.lock().unwrap() = Some(first);
+        *slot.lock().unwrap() = given(&first, None);
         let file = local.download(&id, session_dir.path()).await.unwrap();
         assert_eq!(std::fs::read(file).unwrap(), b"first audio");
     }
@@ -162,12 +186,60 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fixture = dir.path().join("fixture");
         std::fs::write(&fixture, b"audio bytes").unwrap();
-        let local = LocalAudio::new(Arc::new(Mutex::new(Some(fixture))));
+        let local = LocalAudio::new(Arc::new(Mutex::new(given(&fixture, None))));
         let id = local.find(SourceKind::App, "t", "a", 1).await.unwrap().unwrap();
         let session_dir = tempfile::tempdir().unwrap();
         let file = local.download(&id, session_dir.path()).await.unwrap();
         assert_eq!(file, session_dir.path().join(&id), "no trailing dot");
         assert_eq!(std::fs::read(&file).unwrap(), b"audio bytes");
+    }
+
+    /// The player's video (`player/audio`): its audio is served for its id, and only for it.
+    #[tokio::test]
+    async fn offline_audio_serves_a_player_video_only_for_its_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = dir.path().join("sync-fixture.m4a");
+        std::fs::write(&fixture, b"audio bytes").unwrap();
+        let slot = AudioSlot::default();
+        let local = LocalAudio::new(slot.clone());
+        assert_eq!(local.known("lineasyncfx").unwrap(), None, "nothing given");
+        *slot.lock().unwrap() = given(&fixture, Some("lineasyncfx"));
+        assert_eq!(local.known("lineasyncfx").unwrap().as_deref(), Some("lineasyncfx"));
+        assert_eq!(local.known("outro_video").unwrap(), None);
+        let session_dir = tempfile::tempdir().unwrap();
+        assert!(matches!(local.download("outro_video", session_dir.path()).await, Err(FetchError::Failed(_))));
+        let file = local.download("lineasyncfx", session_dir.path()).await.unwrap();
+        assert_eq!(file, session_dir.path().join("lineasyncfx.m4a"));
+        assert_eq!(std::fs::read(&file).unwrap(), b"audio bytes");
+        assert!(fixture.exists(), "the given file stays");
+    }
+
+    /// `fake --audio` gives no id: its audio is still found as `local-<hash>`, and served only as that.
+    #[tokio::test]
+    async fn fake_audio_keeps_its_local_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = dir.path().join("sync-fixture.m4a");
+        std::fs::write(&fixture, b"audio bytes").unwrap();
+        let local = LocalAudio::new(Arc::new(Mutex::new(given(&fixture, None))));
+        let id = local.find(SourceKind::App, "t", "a", 1).await.unwrap().expect("the given file");
+        assert_eq!(id, local_id(b"audio bytes"));
+        assert_eq!(local.known(&id).unwrap(), None, "no video was given");
+        assert_eq!(local.known("lineasyncfx").unwrap(), None);
+        let session_dir = tempfile::tempdir().unwrap();
+        assert!(matches!(local.download("lineasyncfx", session_dir.path()).await, Err(FetchError::Failed(_))));
+        let file = local.download(&id, session_dir.path()).await.unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"audio bytes");
+    }
+
+    /// The audio of a player's video is that video's: never the equivalent upload of another song.
+    #[tokio::test]
+    async fn a_player_video_audio_is_never_found_for_another_song() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = dir.path().join("sync-fixture.m4a");
+        std::fs::write(&fixture, b"audio bytes").unwrap();
+        let local = LocalAudio::new(Arc::new(Mutex::new(given(&fixture, Some("lineasyncfx")))));
+        assert_eq!(local.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await.unwrap(), None);
+        assert_eq!(local.find(SourceKind::Browser, "the cure", "Olivia Rodrigo", 214_000).await.unwrap(), None);
     }
 
     /// `AppContext::new` takes its fetcher from here: offline, the given file and never yt-dlp;
