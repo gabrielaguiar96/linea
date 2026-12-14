@@ -1,4 +1,5 @@
-use std::sync::{Arc, Mutex};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::{
     unplayable_for, OwnCell, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, QueueOp, ReportedState,
@@ -10,6 +11,8 @@ use crate::playback::{now_ms, NowPlaying, NowPlayingSource, PlaybackAction};
 pub type CommandSink = Arc<dyn Fn(PlayerCommand) + Send + Sync>;
 /// Where the queue is saved (`queue.json`).
 pub type QueueSink = Arc<dyn Fn(&Queue) + Send + Sync>;
+/// The wall clock (ms since the Unix epoch): the one the frame's reports are stamped with.
+type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 
 /// The source that names the player's tracks.
 const SOURCE: &str = "linea:youtube";
@@ -27,11 +30,14 @@ struct Inner {
     frame_ready: bool,
     /// The `Load` waiting for the frame.
     pending: Option<PlayerCommand>,
+    /// When the last `Load` reached the sink: a report read before it is about the previous load,
+    /// even when it names the same video (the same video twice in a row in the queue).
+    loaded_at_ms: u64,
 }
 
-/// What a step decided, done after the lock is released: the commands in order, then the save.
-#[derive(Default)]
+/// What a step decided at `now`: the commands in order, then the save.
 struct Effects {
+    now: u64,
     commands: Vec<PlayerCommand>,
     save: Option<Queue>,
 }
@@ -55,9 +61,16 @@ impl Inner {
         self.shown = true;
         self.window_visible = true;
         fx.commands.push(PlayerCommand::Show);
-        if self.queue.expire(now_ms()) {
+        if self.queue.expire(fx.now) {
             self.save(fx);
         }
+    }
+
+    /// A `Load` reaches the frame now; a new load also ends a failure.
+    fn push_load(&mut self, load: PlayerCommand, fx: &mut Effects) {
+        self.status = PlayerStatus::Loading;
+        self.loaded_at_ms = fx.now;
+        fx.commands.push(load);
     }
 
     /// The one way a command leaves: nothing but `Show` reaches the sink before the frame is ready,
@@ -66,13 +79,15 @@ impl Inner {
         match command {
             PlayerCommand::Show => self.open(fx),
             PlayerCommand::Load { play, .. } => {
-                self.status = PlayerStatus::Loading;
                 if play && !self.visible() {
                     self.open(fx);
                 }
                 if self.frame_ready {
-                    fx.commands.push(command);
+                    self.push_load(command, fx);
                 } else {
+                    if self.shown {
+                        self.status = PlayerStatus::Loading; // the frame is coming up
+                    }
                     self.pending = Some(command);
                 }
             }
@@ -97,12 +112,29 @@ impl Inner {
         }
     }
 
-    /// Makes `index` the current item, from its start, and loads it.
+    /// Makes `index` the current item, from its start, and loads it. With the mode closed the
+    /// `Load` waits for it, and a player that held the clock (paused, after `leave`) keeps it,
+    /// paused at the new item's start.
     fn load(&mut self, index: usize, play: bool, fx: &mut Effects) {
+        let held = self.last.is_some();
         self.queue.apply(&QueueOp::Play { index });
         self.last = None;
-        let video_id = self.queue.items[index].video_id.clone();
-        self.send(PlayerCommand::Load { video_id, play, start_ms: 0 }, fx);
+        let item = &self.queue.items[index];
+        let (video_id, duration_ms) = (item.video_id.clone(), item.duration_ms);
+        self.send(PlayerCommand::Load { video_id: video_id.clone(), play, start_ms: 0 }, fx);
+        if !self.shown && held {
+            self.last = Some(PlayerReport {
+                video_id,
+                state: ReportedState::Paused,
+                position_ms: 0,
+                position_at_ms: fx.now,
+                duration_ms,
+                error: None,
+                title: None,
+                author: None,
+            });
+            self.status = PlayerStatus::Paused;
+        }
         self.save(fx);
     }
 
@@ -112,6 +144,23 @@ impl Inner {
             Some(next) => self.load(next, self.visible(), fx),
             None => self.status = PlayerStatus::Ended,
         }
+    }
+
+    /// Back to the start of the current item: a seek when the frame is there, otherwise the saved
+    /// position (and the paused clock, and the waiting `Load`) go to 0.
+    fn rewind(&mut self, fx: &mut Effects) {
+        if self.frame_ready {
+            return self.send(PlayerCommand::Seek { position_ms: 0 }, fx);
+        }
+        self.queue.position_ms = 0;
+        if let Some(last) = self.last.as_mut() {
+            last.position_ms = 0;
+            last.position_at_ms = fx.now;
+        }
+        if let Some(PlayerCommand::Load { start_ms, .. }) = &mut self.pending {
+            *start_ms = 0;
+        }
+        self.save(fx);
     }
 
     /// The last report, frozen at `now_ms`: a paused clock at where it was.
@@ -140,13 +189,48 @@ impl Inner {
     }
 }
 
+enum Effect {
+    Command(PlayerCommand),
+    Save(Queue),
+}
+
+/// The effects of every step, in the order the steps took the lock. One thread at a time drains it;
+/// a step that finds it being drained leaves its effects there and returns.
+#[derive(Default)]
+struct Outbox {
+    effects: VecDeque<Effect>,
+    draining: bool,
+}
+
+/// Lets another thread drain the outbox if the sink or the persist panics mid-drain.
+struct DrainGuard<'a>(&'a Mutex<Outbox>);
+
+impl Drop for DrainGuard<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            lock(self.0).draining = false;
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Linea's own YouTube player: the local queue and the frame's last report, as a now-playing
 /// source. It owns `shown`, holds commands until the frame is ready, and never plays out of sight.
+///
+/// The sink and the persist are called outside the state lock, one effect at a time and in the
+/// order the steps decided them, whichever thread made them: the frame never gets a `Pause`
+/// decided after a `Load` before that `Load`. They may call back into the player (a window event
+/// while showing the window): that step's effects are queued behind the current ones.
 pub struct YouTubePlayer {
     inner: Mutex<Inner>,
+    outbox: Mutex<Outbox>,
     sink: CommandSink,
     persist: QueueSink,
     own: OwnCell,
+    clock: Clock,
 }
 
 impl YouTubePlayer {
@@ -165,25 +249,57 @@ impl YouTubePlayer {
             window_visible: false,
             frame_ready: false,
             pending: None,
+            loaded_at_ms: 0,
         };
-        Self { inner: Mutex::new(inner), sink, persist, own }
+        Self { inner: Mutex::new(inner), outbox: Mutex::default(), sink, persist, own, clock: Arc::new(now_ms) }
     }
 
-    /// Runs `f` under the lock, then sends its commands and saves its queue outside it (the sink
-    /// shows the window, whose events call back into the player).
+    /// The same player on another wall clock (tests).
+    #[cfg(test)]
+    pub(super) fn with_clock(mut self, clock: Clock) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    /// Runs `f` under the state lock, queues its effects in the outbox before releasing it, then
+    /// delivers them outside it, unless another thread is already delivering.
     fn step<R>(&self, f: impl FnOnce(&mut Inner, &mut Effects) -> R) -> R {
-        let mut fx = Effects::default();
-        let result = {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            f(&mut inner, &mut fx)
+        let mut fx = Effects { now: (self.clock)(), commands: Vec::new(), save: None };
+        let (result, drain) = {
+            let mut inner = lock(&self.inner);
+            let result = f(&mut inner, &mut fx);
+            if fx.commands.is_empty() && fx.save.is_none() {
+                return result;
+            }
+            let mut outbox = lock(&self.outbox);
+            outbox.effects.extend(fx.commands.into_iter().map(Effect::Command));
+            outbox.effects.extend(fx.save.map(Effect::Save));
+            (result, !std::mem::replace(&mut outbox.draining, true))
         };
-        for command in fx.commands {
-            (self.sink)(command);
-        }
-        if let Some(queue) = fx.save {
-            (self.persist)(&queue);
+        if drain {
+            self.drain();
         }
         result
+    }
+
+    fn drain(&self) {
+        let _guard = DrainGuard(&self.outbox);
+        loop {
+            let effect = {
+                let mut outbox = lock(&self.outbox);
+                match outbox.effects.pop_front() {
+                    Some(effect) => effect,
+                    None => {
+                        outbox.draining = false;
+                        return;
+                    }
+                }
+            };
+            match effect {
+                Effect::Command(command) => (self.sink)(command),
+                Effect::Save(queue) => (self.persist)(&queue),
+            }
+        }
     }
 
     /// Changes the queue. `Play` loads and plays that item (opening the mode first when it is out
@@ -192,6 +308,7 @@ impl YouTubePlayer {
         self.step(|inner, fx| {
             let before = inner.queue.clone();
             let was_current = inner.current_id();
+            let held = inner.last.is_some();
             let playing = matches!(inner.status, PlayerStatus::Playing | PlayerStatus::Buffering);
             match op {
                 QueueOp::Play { index } if index < inner.queue.items.len() => inner.load(index, true, fx),
@@ -199,13 +316,19 @@ impl YouTubePlayer {
                     inner.queue.apply(&op);
                     let now_current = inner.current_id();
                     if now_current != was_current {
-                        inner.last = None;
                         match (now_current, inner.queue.current) {
-                            (Some(_), Some(index)) if inner.shown => inner.load(index, playing && inner.visible(), fx),
-                            // Closed: the frame cues the new current item when it comes up.
-                            (Some(_), _) => inner.pending = None,
+                            (Some(_), Some(index)) if inner.shown || held => {
+                                let play = playing && inner.visible();
+                                inner.load(index, play, fx);
+                            }
+                            // Closed and not holding the clock: the frame cues the new item when it comes up.
+                            (Some(_), _) => {
+                                inner.last = None;
+                                inner.pending = None;
+                            }
                             (None, _) => {
                                 inner.send(PlayerCommand::Stop, fx);
+                                inner.last = None;
                                 inner.pending = None;
                                 inner.status = PlayerStatus::Idle;
                             }
@@ -220,11 +343,18 @@ impl YouTubePlayer {
         })
     }
 
-    /// One report of the frame. Ignored unless the frame is ready and it is about the current item.
+    /// One report of the frame. Ignored unless the frame is ready, it is about the current item and
+    /// it was read after the current item's `Load`; while failed, only another error counts.
     pub fn report(&self, report: PlayerReport) {
         self.step(|inner, fx| {
-            if !inner.frame_ready || inner.current_id().as_deref() != Some(report.video_id.as_str()) {
+            if !inner.frame_ready
+                || inner.current_id().as_deref() != Some(report.video_id.as_str())
+                || report.position_at_ms < inner.loaded_at_ms
+            {
                 return;
+            }
+            if matches!(inner.status, PlayerStatus::Failed { .. }) && report.error.is_none() {
+                return; // a failure lasts until the next `Load`
             }
             let author = report.author.as_deref().map(str::trim).filter(|a| !a.is_empty());
             if let Some(author) = author {
@@ -250,21 +380,28 @@ impl YouTubePlayer {
             if fill_item(inner, &report, author) {
                 inner.save(fx);
             }
+            let (was_paused, saved_position) = (inner.status == PlayerStatus::Paused, inner.queue.position_ms);
             inner.queue.position_ms = report.position_ms;
-            let was_paused = inner.status == PlayerStatus::Paused;
             match report.state {
                 ReportedState::Ended => {
                     inner.last = Some(report);
                     inner.advance(fx);
                     return;
                 }
-                ReportedState::Playing => inner.status = PlayerStatus::Playing,
+                ReportedState::Playing => {
+                    inner.status = PlayerStatus::Playing;
+                    if !inner.visible() {
+                        // Started while minimized (a Load that crossed the minimize): pause it.
+                        inner.send(PlayerCommand::Pause, fx);
+                    }
+                }
                 ReportedState::Buffering => inner.status = PlayerStatus::Buffering,
                 ReportedState::Paused | ReportedState::Cued => inner.status = PlayerStatus::Paused,
                 ReportedState::Unstarted => inner.status = PlayerStatus::Loading,
             }
-            if report.state == ReportedState::Paused && !was_paused {
-                inner.save(fx);
+            let paused = matches!(report.state, ReportedState::Paused | ReportedState::Cued);
+            if paused && (!was_paused || report.position_ms != saved_position) {
+                inner.save(fx); // every pause, and every seek while paused or cued
             }
             inner.last = Some(report);
         })
@@ -278,16 +415,12 @@ impl YouTubePlayer {
     /// Leaves the mode: the frame is about to go, so the player pauses it and freezes its clock now,
     /// without waiting for a report that may never come.
     pub fn leave(&self) {
-        self.leave_at(now_ms());
-    }
-
-    pub(super) fn leave_at(&self, now_ms: u64) {
         self.step(|inner, fx| {
             inner.send(PlayerCommand::Pause, fx);
             if matches!(inner.status, PlayerStatus::Playing | PlayerStatus::Loading | PlayerStatus::Buffering) {
                 inner.status = PlayerStatus::Paused;
             }
-            inner.freeze(now_ms);
+            inner.freeze(fx.now);
             inner.shown = false;
             inner.frame_ready = false;
             inner.pending = None;
@@ -317,10 +450,6 @@ impl YouTubePlayer {
     /// The window is hidden: stop, and give the clock back to the system. Only the first call acts;
     /// the queue keeps its place, and only the queue (or opening the mode) plays again.
     pub fn hide(&self) {
-        self.hide_at(now_ms());
-    }
-
-    fn hide_at(&self, now_ms: u64) {
         self.step(|inner, fx| {
             inner.window_visible = false;
             let alive = inner.shown || inner.frame_ready || inner.pending.is_some() || inner.last.is_some() || inner.status != PlayerStatus::Idle;
@@ -328,7 +457,7 @@ impl YouTubePlayer {
                 return;
             }
             inner.send(PlayerCommand::Stop, fx);
-            inner.freeze(now_ms);
+            inner.freeze(fx.now);
             inner.shown = false;
             inner.frame_ready = false;
             inner.pending = None;
@@ -350,8 +479,7 @@ impl YouTubePlayer {
                 Some(PlayerCommand::Load { video_id, play: false, start_ms: inner.queue.position_ms })
             });
             if let Some(load) = load {
-                inner.status = PlayerStatus::Loading;
-                fx.commands.push(load);
+                inner.push_load(load, fx);
             }
         });
     }
@@ -421,7 +549,7 @@ impl NowPlayingSource for YouTubePlayer {
                 },
                 PlaybackAction::Previous => match inner.queue.previous() {
                     Some(previous) => inner.load(previous, inner.visible(), fx),
-                    None => inner.send(PlayerCommand::Seek { position_ms: 0 }, fx),
+                    None => inner.rewind(fx),
                 },
             }
             true
