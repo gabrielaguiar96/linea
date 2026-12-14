@@ -41,14 +41,16 @@ ctl wait --state not-found --timeout 10000 >/dev/null
 shoot nolyrics 3
 
 # The YouTube surface, with a queue built by the CLI (no search, no network): at the mode's own size,
-# then beside (the panel on the right) and below (the panel under the video).
+# then beside (the panel on the right) and below (the panel under the video). The runner's screen is
+# 1024 × 768 with the window's left edge at 212, so beside is 810 wide (the narrowest beside is 800):
+# at the mode's own 960 the right of the panel is off the screen.
 ctl fake --clear >/dev/null
 ctl player add --id lineaplay01 --title "Linea player one" --channel "Linea E2E" --duration 20000 >/dev/null
 ctl player add --id lineaplay02 --title "Linea player two" --channel "Linea E2E" --duration 20000 >/dev/null
 ctl player play 0 >/dev/null
 ctl wait --player playing --timeout 30000 >/dev/null
 shoot youtube 3
-ctl window --size 1100x600 >/dev/null; shoot youtube-beside
+ctl window --size 810x520 >/dev/null; shoot youtube-beside
 ctl window --size 520x700 >/dev/null; shoot youtube-below
 ctl click "[data-player-tab=queue]" >/dev/null; shoot youtube-below-queue
 ctl player clear >/dev/null
