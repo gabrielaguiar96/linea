@@ -106,6 +106,7 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
   - com a letra ainda `loading`, a resolução recomeça com o id (nada foi mostrado, então nada pisca);
   - com `not-found`, tenta de novo com o id;
   - com a sincronia ainda não `corrected`, a sessão recomeça com o id, uma vez só por identidade;
+  - com a letra já `found` e a sincronia ainda não `corrected`, o id que chega pede a legenda curada (a mesma regra da Letra pelo id do vídeo, abaixo): a letra de um LRCLIB rápido ou do cache aparece antes do relatório da extensão, e sem isso a legenda nunca seria pedida;
   - dois ids `Some` diferentes continuam sendo duas faixas.
 - **Controle:** um dono só, a fonte do sistema. A extensão não recebe comando.
 - **O que sai da extensão antiga, com o motivo:**
@@ -180,7 +181,7 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
     - vale LRCLIB > NetEase > YTM;
     - sem `video_id`, o `Resolver` de hoje, sem mudança.
   - **A legenda curada é um upgrade, não uma espera.**
-    - Depois do `found`, com `video_id`, o hub pede a legenda curada no mesmo `epoch`, com prazo próprio (`CAPTION_BUDGET = 15 s`).
+    - O hub pede a legenda curada no mesmo `epoch`, com prazo próprio (`CAPTION_BUDGET = 15 s`), uma vez por `epoch`, assim que valem as três: a letra `found`, o `video_id` conhecido (da fonte ou grudado pelo enriquecimento) e a sincronia ainda não `corrected`. Não importa a ordem: o `found` pode chegar antes ou depois do id.
     - Ela só vale se for da **mesma língua da letra encontrada** (`linea_sync::session::language_of` sobre as linhas do documento; o yt-dlp é chamado só com essa língua). Sem letra encontrada, não há com o que comparar, e a legenda não é pedida: legenda de clipe muitas vezes é tradução (clipe de K-pop com legenda em inglês).
     - Ela também precisa não estar "colada" (`captions_look_merged`, transplantado) e ter ≥ 4 linhas.
     - **Chegou antes do `corrected`:** troca o documento (`source = "youtube-captions"`) e para a sessão de sincronia. É o tempo do próprio vídeo.
@@ -199,13 +200,14 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
   - YouTube real só em máquinas com IP residencial (plano 5, decisão 8): o PC Linux de testes sob Xvfb e sem som, o Mac do dono uma vez por medição, e a VM Windows;
   - builds e testes nunca no Mac do dono (16 GB): no CI ou no PC Linux de testes;
   - **os e2e de hoje e os novos nunca saem para a rede** (o `LINEA_SYNC_OFFLINE=1` que o `run-linux.sh:28` exporta). Com ele:
-    - a legenda curada só vem do arquivo de `LINEA_YTDLP_SUBS_FILE`; sem o arquivo, o `CaptionUpgrade` dá `None` sem chamar o yt-dlp (teste `the_offline_captions_never_run_ytdlp`, no molde de `the_offline_sync_never_runs_ytdlp`, `app_state.rs:310`);
+    - a legenda curada só vem da dada pela rota de controle `captions` (abaixo), presa ao id do vídeo e à língua, como o áudio do `GivenAudio::for_video` (`control/local_audio.rs:27-29`); para outro id, outra língua ou sem legenda dada, o `CaptionUpgrade` dá `None` sem chamar o yt-dlp (testes `the_offline_captions_never_run_ytdlp` e `the_offline_captions_serve_only_their_video`, no molde de `the_offline_sync_never_runs_ytdlp`, `app_state.rs:310`);
+    - a sincronia de ponta a ponta com o modelo e o CrispASR de verdade só roda como o `sync.e2e` roda: com `LINEA_E2E_SYNC=1`, no Linux, com o runtime baixado antes e à parte (`scripts/headless/provision-sync-runtime.sh`, no `LINEA_E2E_RUNTIME_DIR` guardado em cache pelo CI, `ci.yml:79-136`). É o único teste que baixa o modelo (`AGENTS.md`). O `extension.e2e` comum, nos três SOs, nunca chega ao modelo (Task 7, `the_sync_takes_the_video_by_its_id`);
     - o YTM só roda com o `LINEA_YTM_URL` apontado para o falso local: o `tests/media/lrclib-fake.ts` ganha as rotas `/youtubei/v1/next` e `/youtubei/v1/browse`, e o `extension.yml` passa `LINEA_YTM_URL=http://127.0.0.1:47910`, como já faz com o `LINEA_LRCLIB_URL`. Com `LINEA_SYNC_OFFLINE=1` e sem `LINEA_YTM_URL` (os e2e de hoje e o `player.yml` do plano 5), o `Resolver` é montado sem YTM, e nada sai para a rede sem que cada workflow precise lembrar da variável.
 - **Seams** (só no build `control`; o `release-guard` confere que nenhum aparece no release):
   - a rota de controle `extension/report`, que injeta um `BrowserReport` no mesmo ponto em que a ponte entrega (spec 7.4), com `tabId` dado;
   - `LINEA_YTM_URL`, a base da InnerTube do YTM;
-  - `LINEA_YTDLP_SUBS_FILE`: a legenda curada vem de um arquivo local em vez do yt-dlp, como o `LINEA_SYNC_OFFLINE`.
-  - O `release-guard` (`ci.yml:46`) ganha `extension/report`, `LINEA_YTM_URL`, `LINEA_YTDLP_SUBS_FILE` e `attach-gate-record`.
+  - a rota de controle `captions {videoId, lang, file}`: a legenda curada daquele vídeo e daquela língua, num arquivo json3 local, em vez do yt-dlp. É o `GivenCaptions::for_video(file, video_id, lang) -> Option<Self>` (`None` para um id que não é de vídeo do YouTube), guardado num `CaptionSlot` ao lado do `AudioSlot`, no molde do `GivenAudio::for_video`. Um arquivo só, sem id, faria todo vídeo com letra `found` virar `youtube-captions` na mesma instância do e2e.
+  - O `release-guard` (`ci.yml:46`) ganha `extension/report`, `LINEA_YTM_URL` e `attach-gate-record` (a rota `captions` mora no servidor de controle, que o release não tem).
 - **Arquivos transplantados** começam com `// Origem: lyric-overlay-plus 88cc64d6:<caminho>` (regra 6). Os globais `__lyricOverlayPlus*` viram `__linea*`.
 - **Sem infraestrutura pessoal** (regra 7): sem ids de máquina, hosts ou caminhos pessoais nos scripts e docs.
 - **Textos:**
@@ -224,7 +226,7 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
 1. **O id chega depois da faixa** (o sistema reporta primeiro; a extensão, ~0,5 s depois).
    - A letra, a capa e a sincronia não recomeçam do zero. Perder a extensão (aba fechada, relatório velho) também não é troca de faixa.
    - Um id que vai e volta (relatório que envelhece) recomeça a sincronia no máximo uma vez.
-   - Testes `enrichment_is_not_a_track_change`, `losing_the_id_keeps_the_lyrics`, `the_id_restarts_a_sync_that_has_not_corrected`, `a_flapping_id_restarts_the_sync_at_most_once` e `state_never_flashes_loading_on_enrichment` (Task 2); `the_extension_enriches_the_browser_track` (Task 7).
+   - Testes `enrichment_is_not_a_track_change`, `losing_the_id_keeps_the_lyrics`, `the_id_restarts_a_sync_that_has_not_corrected`, `a_flapping_id_restarts_the_sync_at_most_once` e `state_never_flashes_loading_on_enrichment` (Task 2); `an_id_after_found_still_asks_for_captions` (Task 6); `the_extension_enriches_the_browser_track` (Task 7).
 2. **Navegação SPA e metadado velho** (a primeira lição do antigo, nas Referências).
    - Um relatório nunca mistura título, artista ou posição do vídeo anterior com o id do novo, e o título e o artista do relatório são os crus do `mediaSession`, iguais aos do sistema.
    - Testes `a_stale_session_title_after_navigation_never_pairs_with_the_new_id` (Task 2); o portado `ignores stale YouTube player responses for a previous SPA video` e os novos `the_report_sends_the_raw_media_session_metadata` e `no_media_session_no_title` (Task 4); `spa_navigation_never_mixes_videos` (Task 7).
@@ -350,7 +352,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - `accept(&self, report: BrowserReport)`: guarda o último relatório por `tab_id`; um relatório mais velho (`position_at_ms` menor) da mesma aba é ignorado;
     - `reports(&self, now_ms) -> Vec<BrowserReport>`: só os frescos;
     - guarda também, por aba e por vídeo, a última posição de conteúdo (fora de anúncio), para a regra de anúncio;
-    - e, por aba, o último par (`video_id`, `session_title`) do vídeo anterior, para a guarda do metadado velho: `is_stale_title(&self, report) -> bool`;
+    - e, por aba, o último par (`video_id`, `session_title`) bom, para a guarda do metadado velho: `is_stale_title(&self, report) -> bool` diz se o `video_id` do relatório difere do par guardado e o `session_title` é o do par. O par só é atualizado por um relatório **não** velho e com `session_title` não nulo; um relatório velho nunca o sobrescreve, senão o 2º relatório velho seguido já casaria;
     - `set_matched(&self, Option<BrowserReport>)` e `matched(&self) -> Option<BrowserReport>`: o relatório que casou no último `enrich`. Quem escreve é só o `EnrichedSource::current()`;
   - `fn enrich(source: Option<NowPlaying>, reports: &[BrowserReport], cell: &BrowserCell, now_ms: u64) -> Enriched`:
     - `Enriched { now_playing: Option<NowPlaying>, matched: Option<BrowserReport> }`;
@@ -382,7 +384,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `the_player_is_never_enriched`: `source == "linea:youtube"` passa intacto;
   - `the_fake_source_is_enriched_like_the_system`: o `EnrichedSource` sobre um `SourceRouter` com o `fake` tocando dá o id do relatório que casa;
   - `the_raw_session_metadata_must_match`: `sessionArtist` `"OliviaRodrigoVEVO"` casa com o artista `"OliviaRodrigoVEVO"` do sistema e não com `"Olivia Rodrigo"`; `sessionTitle: null` nunca casa;
-  - `a_stale_session_title_after_navigation_never_pairs_with_the_new_id`: a aba vai de `lineaext001` para `lineaext002` com o `sessionTitle` ainda o do primeiro; o relatório não casa até o título mudar;
+  - `a_stale_session_title_after_navigation_never_pairs_with_the_new_id`: a aba vai de `lineaext001` para `lineaext002` com o `sessionTitle` ainda o do primeiro, em dois relatórios seguidos a 500 ms; nenhum dos dois casa, e o primeiro com o título novo casa;
   - `a_stale_report_does_nothing` (1.501 ms);
   - `a_far_position_does_nothing` (5.001 ms de diferença);
   - `only_the_matching_tab_enriches`;
@@ -460,7 +462,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `window_reports_its_physical_position` (`control/mod.rs`): o `GET window` tem `x`, `y`, `outerWidth`, `outerHeight` e `scaleFactor`, e `width`/`height` não mudam;
   - `linea-ctl.test.ts`: os pedidos dos dois subcomandos novos.
 - [ ] **Step 2:** falham.
-- [ ] **Step 3: Implementar.** O `release-guard` ganha `extension/report`, `LINEA_YTM_URL` e `LINEA_YTDLP_SUBS_FILE`.
+- [ ] **Step 3: Implementar.** O `release-guard` ganha `extension/report` e `LINEA_YTM_URL`.
 - [ ] **Step 4:** os testes passam; o clippy passa com e sem `control`; o e2e base continua verde.
 - [ ] **Step 5:** commit `feat(extensão): ponte local com origem, host e formato conferidos`.
 
@@ -546,7 +548,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
 - **Create:**
   - `src-tauri/src/attached/{mod.rs,geometry.rs,policy.rs,window.rs,tests.rs}`;
   - `src/lib/AttachedStrip.svelte`, de `src/lib/AttachedStrip.svelte` do antigo, sem a capa desenhada (só a amostra de tinta, como lá). O que ele importa já existe aqui: `dockLineFitScale` e as constantes `DOCK_*` em `src/lib/dock.ts`, `wordPieces` em `src/lib/wordHighlight.ts`, `sampleEdgeHSB` e `glassColorForWhiteLyrics` em `src/lib/coverTint.ts`;
-  - `src/lib/attached.ts`, `src/lib/attached.test.ts`: `attachedProps(state: AppState, positionMs: number): AttachedProps`, a tradução do estado para as props do `AttachedStrip` (`title`, `cover`, `currentLine`, `currentLineData`, `currentLineEndsAtMs`, `currentWordIndex`, `positionMs`, `lyricsPhase`), com a mesma linha ativa de `activeLine.ts` que as outras superfícies usam.
+  - `src/lib/attached.ts`, `src/lib/attached.test.ts`: `attachedProps(view: ViewState, cover: string | null, positionMs: number): AttachedProps`, a tradução do estado da UI (`ViewState`, `state.ts:50`; o `AppState` só existe no Rust) e da capa já resolvida (o `cover` de `App.svelte:80-81`, fora do `ViewState`) para as props do `AttachedStrip` (`title`, `cover`, `currentLine`, `currentLineData`, `currentLineEndsAtMs`, `currentWordIndex`, `positionMs`, `lyricsPhase`), com a mesma linha ativa de `activeLine.ts` que as outras superfícies usam.
 - **Modify:**
   - `src-tauri/src/{lib.rs,app_state.rs,window.rs}`;
   - `src/App.svelte`, `src/lib/{surface.ts,surface.test.ts,state.ts,state.test.ts,i18n.ts,fixtures.ts}`;
@@ -565,18 +567,21 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
       - `AttachInput { report: Option<BrowserReport>, lyrics_found: bool, player_owns_clock: bool, player_shown: bool, window_hidden_by_user: bool, supported: bool, fullscreen_ok: bool }`;
       - `AttachState { attached: bool, blocked: Option<AttachBlocked>, debounce: AttachedExitDebounce }`, com o `AttachBlocked` da Task 2;
       - as regras de colar das Global Constraints;
-      - `window_hidden_by_user` é `true` depois do "esconder" da bandeja ou do botão de fechar (`window::hide_on_close`), e volta a `false` quando a pessoa mostra a janela de novo.
+      - `window_hidden_by_user` vem da última leitura da janela `main` que o plano 5 (Task 5) mantém para o ticker de 4 Hz: `true` quando ela não é `(visível, não minimizada)`. Esses pontos a escrevem na hora: o `hide_main` (botão de fechar da UI, o "esconder" da `YouTubeSurface` e o `ctl window --hide`) e o caminho da bandeja põem `(false, false)`; o `show_main` e a bandeja ao mostrar põem `(true, false)`; o `window::hide_on_close` (`window.rs:50-56`), que o plano 5 deixa só com o ticker, passa a pô-la também, para o fechar pelo SO não esperar 250 ms. O ticker cobre o que o SO fizer por fora (minimizar). Colar nunca esconde nem minimiza a janela, então essa leitura só muda pela pessoa ou pelo SO.
   - `attached::window`:
     - `fn reconcile(window: &WebviewWindow, state: &AttachState, frame: Option<Frame>, saved: &mut Option<SavedFrame>)`;
-    - `SavedFrame { position, size, min_size, max_size, fullscreen_auxiliary: bool }`: guarda só o que o colar vai mudar;
+    - `SavedFrame { position, size, fullscreen_auxiliary: bool }`: guarda só o que dá para ler de volta. O Tauri 2.13 não tem leitor do mínimo nem do máximo da janela (só `set_min_size` e `set_max_size`, `tauri-2.13.0/src/webview/webview_window.rs:2409-2415`), e o mínimo e o máximo do compacto não devem voltar;
     - **ao colar:**
       - guarda o `SavedFrame`. Se a janela está no tamanho compacto do `nolyrics` (`COMPACT_SIZE`, o que o `App.svelte` fixa com mínimo e máximo), guarda o tamanho de antes do compacto (o `sizeBeforeCompact` de `App.svelte:167-184`), nunca o `COMPACT_SIZE` passageiro. O `App.svelte` o informa ao Rust pelo comando novo `compact_frame(before: Option<Size>)`, chamado quando aplica e quando solta o compacto;
       - tira o mínimo e o máximo (`set_min_size(None)` e `set_max_size(None)`);
       - `set_ignore_cursor_events(true)`;
       - faz a janela não receber foco (o que a Task 1 mediu por SO) e põe a moldura sem ativá-la;
       - no Mac, liga `NSWindowCollectionBehaviorFullScreenAuxiliary` se a Task 1 aprovou a tela cheia. O `visibleOnAllWorkspaces` já é da janela (`tauri.conf.json:24`) e não é tocado;
-    - **ao descolar:** desfaz, na ordem inversa, só o que o colar mudou (moldura, mínimo, máximo, cliques, foco e, no Mac, o `FullScreenAuxiliary`, voltando ao valor guardado). O `visibleOnAllWorkspaces` fica ligado.
-  - **Quem chama:** o `reconcile` roda a cada relatório aceito pela ponte (a faixa segue a janela do navegador sem esperar o ticker) e no ticker de 250 ms (o relatório que envelheceu descola).
+    - **ao descolar:** desfaz, na ordem inversa, só o que o colar mudou: cliques, foco e, no Mac, o `FullScreenAuxiliary` voltam ao de antes; o mínimo e o máximo voltam sempre aos da janela flutuante (`set_max_size(None)` e `set_min_size(FLOATING_MIN_SIZE)`, com `FLOATING_MIN_SIZE = 320 × 54`, o `minWidth`/`minHeight` de `tauri.conf.json:19-20` e o `MIN_SIZE` de `App.svelte:123`), e só então `set_size(saved.size)` e `set_position(saved.position)`. Se a letra não estiver mais `found`, o efeito do compacto do `App.svelte` volta a valer sozinho. O `visibleOnAllWorkspaces` fica ligado.
+  - **Quem chama:** a cada relatório aceito pela ponte ou pela rota `extension/report` (a faixa segue a janela do navegador sem esperar o ticker) e no ticker de 250 ms (o relatório que envelheceu descola). Nos dois:
+    - primeiro `enriched.current()` (uma leitura em memória da fonte), que atualiza o `cell.matched()` com o relatório que acabou de chegar; senão o `matched()` ficaria velho até o próximo tick, a rajada de geometria não serviria e a primeira resposta diria `attached: false`;
+    - depois o `decide`, pura, na própria thread; a resposta da ponte sai desse `AttachState`, sem esperar a janela;
+    - e o `reconcile` vai para a thread principal por `window.run_on_main_thread` (`tauri-2.13.0/src/webview/webview_window.rs:1688`): o `ns_window()` e a `collectionBehavior` do AppKit só podem ser tocados lá, e o `tiny_http` atende em outra thread.
   - **Saída:** o `BrowserStatusCell.set_attach(attached, blocked)` (que o hub mostra em `AppState.browser`), e a resposta da ponte (`attached`, `hide_captions`) sai do mesmo `AttachState`.
   - **UI:**
     - `surfaceFor` ganha `attached: boolean`: `youtube` (plano 5) vem primeiro, depois `attached`, depois as regras de hoje;
@@ -600,13 +605,17 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - `the_player_owns_the_clock_no_strip`;
     - `the_youtube_surface_blocks_the_strip`: `player_shown` com o player pausado dá `blocked: player`;
     - `a_hidden_window_never_attaches`: `window_hidden_by_user` dá `blocked: window-hidden`, e o `reconcile` não chama `show`;
+    - `every_hide_path_blocks_the_strip_at_once`: depois de `hide_main`, do esconder da bandeja e do `hide_on_close`, a leitura dá `window_hidden_by_user` sem esperar o ticker; depois de `show_main`, não;
     - `fullscreen_follows_the_gate`;
-    - `detaching_restores_the_frame_and_minimum` (com uma `Surface` falsa que grava as chamadas, no molde do `Morph` antigo): posição, tamanho, mínimo e máximo voltam aos de antes;
+    - `detaching_restores_the_frame_and_minimum` (com uma `Surface` falsa que grava as chamadas, no molde do `Morph` antigo): posição e tamanho voltam aos de antes, o mínimo vira `FLOATING_MIN_SIZE` e o máximo `None`, antes do `set_size`;
+    - `detaching_from_compact_never_clamps_to_compact`: colar com o mínimo e o máximo do compacto fixados e descolar dá o `set_size(before)` sem nenhum `set_max_size(Some(COMPACT_SIZE))` depois;
+    - `the_floating_minimum_matches_the_config`: `FLOATING_MIN_SIZE` é igual ao `minWidth`/`minHeight` de `tauri.conf.json`;
     - `detaching_keeps_visible_on_all_workspaces`: nenhuma chamada a `set_visible_on_all_workspaces` ao colar nem ao descolar;
     - `attaching_clears_min_and_max`: colar com o mínimo e o máximo do compacto fixados chama `set_min_size(None)` e `set_max_size(None)` antes do `set_size(320 × 72)`;
     - `attaching_from_compact_saves_the_size_before_it`: com o `compact_frame(Some(before))` informado, o `SavedFrame` guarda `before`, não o `COMPACT_SIZE`;
     - `attaching_never_writes_settings`: o arquivo de configurações não muda;
-    - `the_reply_says_hide_captions_only_when_attached_synced_and_wanted`.
+    - `the_reply_says_hide_captions_only_when_attached_synced_and_wanted`;
+    - `the_first_report_already_attaches`: com tudo pronto, o primeiro relatório aceito responde `attached: true`, sem esperar o ticker (o `current()` roda antes do `decide`).
   - **UI:**
     - `the_attached_surface_comes_after_youtube_and_before_the_rest`;
     - `attached_skips_the_compact_and_resize_effects`;
@@ -631,11 +640,12 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `scripts/fixtures/capture-ytm-lyrics.sh` e `scripts/fixtures/capture-subs.sh`: gravam e aparam uma resposta real. São metadados e a letra de um clipe com licença livre, a mesma regra de `capture-innertube.sh`.
 - **Modify:**
   - `crates/linea-core/src/lyrics/{mod.rs,resolve.rs,provider.rs}`;
-  - `crates/linea-core/src/types.rs`: o comentário de `LyricTimingQuality` (`types.rs:38-39`, "Only a trusted audio fit may promote provider timing") ganha a segunda origem confiável, a legenda curada do próprio vídeo;
+  - `crates/linea-core/src/types.rs`: o comentário de `LyricTimingQuality` (`types.rs:39-40`, "Only a trusted audio fit may promote provider timing") ganha a segunda origem confiável, a legenda curada do próprio vídeo;
   - `crates/linea-core/src/playback/{hub.rs,sync.rs}`: o upgrade pela legenda e a regra do `corrected`;
   - `crates/linea-sync/src/fetch/ytdlp.rs`: o `subtitles` no `YtDlp` e no `OnDemandYtDlp` (o que o `app_state.rs` guarda, `ytdlp.rs:366`);
   - `src-tauri/src/app_state.rs`: o `CaptionUpgrade` e o YTM no `Resolver`, com a regra do modo sem rede (Global Constraints, Testes);
-  - `AGENTS.md`: o item do `LINEA_SYNC_OFFLINE` passa a dizer que, com ele, também a legenda curada só vem do `LINEA_YTDLP_SUBS_FILE` e o YTM só roda com `LINEA_YTM_URL`; e o `LINEA_YTM_URL` entra ao lado do `LINEA_LRCLIB_URL`;
+  - `src-tauri/src/control/{server.rs,mod.rs,local_audio.rs}`: a rota `captions`, o `GivenCaptions` e o `CaptionSlot` (Global Constraints, Seams);
+  - `AGENTS.md`: o item do `LINEA_SYNC_OFFLINE` passa a dizer que, com ele, também a legenda curada só vem da rota de controle `captions` (presa ao id do vídeo e à língua) e o YTM só roda com `LINEA_YTM_URL`; e o `LINEA_YTM_URL` entra ao lado do `LINEA_LRCLIB_URL`;
   - `tests/media/lrclib-fake.ts`: as rotas da InnerTube do YTM (`/youtubei/v1/next` e `/youtubei/v1/browse`), servidas dos fixtures `ytm-*.json`; por padrão, sem aba de letra.
 
 **Interfaces:**
@@ -664,9 +674,9 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - só o LRCLIB continua indo para o cache, como hoje.
   - **Upgrade pela legenda** (hub):
     - `#[async_trait] trait CaptionUpgrade: Send + Sync { async fn fetch(&self, video_id: &str, found: &LyricDocument) -> Option<LyricDocument>; }`. A implementação do app tira a língua de `found` (`linea_sync::session::language_of`, `session/lang.rs:26`) e chama o yt-dlp só nela; a língua desconhecida dá `None`;
-    - com `LINEA_SYNC_OFFLINE=1`, a implementação do app lê só o `LINEA_YTDLP_SUBS_FILE` e, sem ele, dá `None` sem chamar o yt-dlp;
+    - com `LINEA_SYNC_OFFLINE=1`, a implementação do app lê só o `CaptionSlot`: dá a legenda dada só quando o `video_id` e a língua de `found` são os dela, e `None` em todo o resto, sem chamar o yt-dlp;
     - `HubOptions` ganha `captions: Option<Arc<dyn CaptionUpgrade>>`;
-    - o hub chama `fetch` uma vez por `epoch`, depois do `found` e com `video_id`, sob `CAPTION_BUDGET`;
+    - `Current` ganha `captions_requested: bool`. O hub chama `fetch` uma vez por `epoch`, sob `CAPTION_BUDGET`, no primeiro momento em que a letra está `found`, o `video_id` é conhecido e a sincronia não está `corrected`: no fim da resolução (o id veio da fonte) ou no `tick()` do enriquecimento (o id chegou depois do `found`);
     - a resposta aplica a regra das Global Constraints: antes do `corrected`, troca o documento, põe `lyrics.origin = YoutubeCaptions`, para a sessão e põe `lyrics.sync = None` (senão o estado ficaria preso no último `FindingAudio`/`Transcribing`); depois do `corrected`, é descartada;
     - `LyricsState` (`hub.rs:30-38`) mostra `origin` e não ganha outro campo.
 
@@ -676,7 +686,11 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `lrclib_shows_first_and_the_caption_upgrades_it`: o LRCLIB falso responde em 300 ms e a legenda em 2 s; o estado mostra o LRCLIB antes de 1 s e a legenda depois, no mesmo `epoch`, sem passar por `loading`;
   - `a_caption_before_corrected_replaces_and_stops_the_sync`: a sessão para, `lyrics.origin == "youtube-captions"` e `lyrics.sync == None`;
   - `the_subtitle_file_rule_is_fixed`: `pick_subtitle_file` com `{en, en-orig, en-US}`, `{en-orig, en-US}`, `{en-GB, en-US}` e `{pt}` dá `en`, `en-orig`, `en-GB` e `None`;
-  - `the_offline_captions_never_run_ytdlp` (`app_state.rs`): com `LINEA_SYNC_OFFLINE=1` e sem `LINEA_YTDLP_SUBS_FILE`, o `CaptionUpgrade` dá `None` e nenhum processo do yt-dlp roda;
+  - `the_offline_captions_never_run_ytdlp` (`app_state.rs`): com `LINEA_SYNC_OFFLINE=1` e sem legenda dada, o `CaptionUpgrade` dá `None` e nenhum processo do yt-dlp roda;
+  - `the_offline_captions_serve_only_their_video` (`app_state.rs`): com a legenda dada para `lineaextcc1` em `en`, o `CaptionUpgrade` a dá para `lineaextcc1` com letra em inglês, e `None` para `lineaext001` e para `lineaextcc1` com letra em coreano;
+  - `given_captions_refuse_a_bad_video_id` (`control/mod.rs`): `GivenCaptions::for_video` com `"../x"` dá `None`, e a rota responde 400;
+  - `an_id_after_found_still_asks_for_captions`: a letra fica `found` sem id; o id chega pelo enriquecimento; o `CaptionUpgrade` é chamado uma vez, com o id, e a legenda troca o documento;
+  - `captions_are_asked_once_per_epoch`: o id que vai e volta (`Some → None → Some`) não pede a legenda de novo;
   - `the_offline_ytm_never_leaves_the_machine` (`app_state.rs`): com `LINEA_SYNC_OFFLINE=1` e sem `LINEA_YTM_URL`, o `Resolver` é montado sem YTM;
   - `a_ytm_failure_never_retries`: com o LRCLIB e o NetEase dando nada sem erro e o YTM dando `Changed`, `provider_failed == false`;
   - `ytm_skips_the_title_recall`: um documento do YTM cujo texto não cita o título passa;
@@ -710,23 +724,30 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `scripts/headless/run-linux.sh`: o Chrome do teste roda no mesmo `dbus-run-session` do app (o MPRIS do Chrome precisa estar no barramento que o app lê), com a sessão X11 do Xvfb e o `openbox` da Task 1;
   - `scripts/run-app.ts` (do plano 5): também sobe o Chrome for Testing com a extensão, quando o teste pede;
   - `tests/extension/youtube-fake.ts`: o modo anúncio com o comportamento que a Task 1 mediu;
+  - `scripts/fixtures/make-sync-fixture.sh`: grava também `sync-fixture.words.json` (as palavras de cada frase nos tempos em que o script as põe, no formato `Stored` de `session/cache.rs`, com `covered = [[0, 44000]]`);
+  - `tools/linea-ctl.ts`, `tools/linea-ctl.test.ts`: `linea-ctl captions VIDEO_ID LANG FILE`;
   - `tests/media/lrclib-fake.ts`: as letras de "Linea extension one" (`lineaext001`, o `sync-fixture.lrc` que o `scripts/fixtures/make-sync-fixture.sh` gera), da faixa de `lineaextad1` e da de `lineaextcc1` (que precisa de letra `found` antes de o `CaptionUpgrade` rodar);
-  - `scripts/macos/capture-modes.sh`: a captura da faixa colada no Mac do CI, sem navegador: `ctl fake` com a faixa e `ctl extension report` com um relatório que casa e tem geometria (o `EnrichedSource` enriquece o `fake`, Task 2).
+  - `scripts/macos/capture-modes.sh`: a captura da faixa colada no Mac do CI, sem navegador: `ctl fake` com a faixa e `ctl extension report` com um relatório que casa e tem geometria (o `EnrichedSource` enriquece o `fake`, Task 2). Um relatório envelhece em 1,5 s (`BROWSER_FRESH_MS`) e a faixa descola duas leituras depois, antes dos 2,5 s de espera do `shoot` (`capture-modes.sh:25`). Então o script manda um relatório novo (com `positionAtMs` de agora) a cada 500 ms, num laço em segundo plano, enquanto captura a faixa, e espera `ctl wait --attached true` antes do `shoot`.
 
 **Interfaces:**
-- **Consumes:** tudo das Tasks 2–6; `player/audio` (plano 5) para o áudio local do vídeo; `LINEA_YTDLP_SUBS_FILE` para a legenda.
+- **Consumes:** tudo das Tasks 2–6; `player/audio` (plano 5) para o áudio local do vídeo; a rota `captions` (Task 6) para a legenda de `lineaextcc1`.
 - **Catálogo do falso:**
-  - `lineaext001`: "Linea extension one", "Linea E2E", 40 s;
+  - `lineaext001`: "Linea extension one", "Linea E2E", 44 s (a duração do `sync-fixture.m4a`, `make-sync-fixture.sh:20`);
   - `lineaext002`: "Linea extension two", 40 s;
   - `lineaextad1`: 5 s de anúncio e depois 30 s;
-  - `lineaextcc1`: com legenda curada no arquivo de `LINEA_YTDLP_SUBS_FILE`.
+  - `lineaextcc1`: com legenda curada dada só para ele (`ctl captions lineaextcc1 en <json3>`); os outros vídeos não têm legenda.
 
 - [ ] **Step 1: Testes que falham.** Instância própria, com o LRCLIB e o NetEase falsos.
   - `the_extension_enriches_the_browser_track`:
     - `nowPlaying.source` é a fonte do sistema (`mpris:`, `gsmtc:` ou `mediaremote:`) e `videoId == "lineaext001"`;
     - a posição fica a ≤ 150 ms do `currentTime` do Chrome, lido por CDP;
     - o `epoch` da letra não muda quando o id chega.
-  - `the_sync_uses_the_video_without_searching`: com `player audio lineaext001 <fixture>`, a sincronia chega a `corrected` sem nenhuma busca de faixa equivalente.
+  - `the_sync_takes_the_video_by_its_id`: prova que o id que a extensão trouxe chega à sessão e que ela pula a busca, sem o modelo e sem rede.
+    - Antes de tocar: `player audio lineaext001 <sync-fixture.m4a>` (o `GivenAudio::for_video` do plano 5) e as palavras de `lineaext001` já no cache (`$LINEA_CACHE_DIR/sync/words/lineaext001.json`, o `sync-fixture.words.json` que o `make-sync-fixture.sh` passa a gravar, no formato `Stored` de `session/cache.rs`, cobrindo os 44 s).
+    - Com o id, a sessão acha o vídeo por `known(id)`, lê as palavras completas e chega a `corrected` sem `prepare()` (sem baixar modelo nem CrispASR) e sem `download` (`session/mod.rs:230-252`).
+    - Sem o id, ela iria a `find`, e o `LocalAudio::find` com um `GivenAudio` de vídeo dá `None` (`control/local_audio.rs:78-83`): a sessão terminaria em `unavailable("no-equivalent")`. Então `corrected` só acontece pelo id.
+    - O teste confere `lyrics.sync.status == "corrected"` em ≤ 5 s desde o id e, no fim, que o yt-dlp nunca rodou (`LINEA_SYNC_OFFLINE=1`).
+  - `without_the_id_the_sync_has_no_equivalent`: a mesma faixa e o mesmo áudio dado, com a extensão sem relatório; a sessão termina em `unavailable("no-equivalent")`.
   - `the_strip_attaches_to_the_video`:
     - **Linux (X11 do Xvfb) e Windows:** `data-surface="attached"`, `state.browser.attached == true` e a janela, lida pelo `GET window` (`x`, `y`, `outerHeight`, Task 3), a ≤ 8 px da esquerda e da base do vídeo calculadas pela captura;
     - **Mac:** a mesma conferência, se a Task 1 aprovou.
@@ -736,7 +757,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `two_tabs_only_the_matching_one_enriches`: `lineaext002` tocando mudo numa 2ª aba, sem ser a faixa do sistema, nunca dá o id dele.
   - `spa_navigation_never_mixes_videos`: depois de `pushState` para `lineaext002`, nenhum estado traz o título de um com o id do outro, amostrado a cada 100 ms por 3 s.
   - `an_ad_freezes_the_lyrics`: durante os 5 s de `lineaextad1`, a linha ativa é nula e a posição não anda.
-  - `curated_captions_upgrade_the_lyrics_and_stop_the_sync`: em `lineaextcc1`, a letra do LRCLIB falso aparece primeiro e depois vira `lyrics.origin == "youtube-captions"`, e a sessão de sincronia para.
+  - `curated_captions_upgrade_the_lyrics_and_stop_the_sync`: em `lineaextcc1`, com `ctl captions lineaextcc1 en <json3>` dado antes, a letra do LRCLIB falso aparece primeiro e depois vira `lyrics.origin == "youtube-captions"`, com `lyrics.sync == null`. A sessão de `lineaextcc1` não tem áudio dado e termina cedo; a parada de uma sessão viva é provada no hub (`a_caption_before_corrected_replaces_and_stops_the_sync`, Task 6).
   - `captions_are_hidden_only_while_attached`: o `<style>` de esconder existe na página só com `state.browser.attached`.
   - `the_player_owns_the_clock_and_the_extension_is_ignored`: com o player do plano 5 tocando (YT falso), o relatório do navegador não muda o `nowPlaying` e nada cola.
   - `without_the_app_the_extension_stays_quiet`: com o app fechado, a página não tem erro no console além do `fetch` recusado, e as legendas não são escondidas.
@@ -744,7 +765,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
 - [ ] **Step 2:** falham.
 - [ ] **Step 3: Implementar** o que faltar no arnês.
 - [ ] **Step 4: Verificar.**
-  - Na máquina Linux de testes: `extension.e2e.test.ts` passa 14/14, e os e2e de hoje continuam verdes.
+  - Na máquina Linux de testes: `extension.e2e.test.ts` passa 15/15, e os e2e de hoje continuam verdes.
   - No CI: `extension-linux`, `extension-macos` e `extension-windows` verdes, com os testes de faixa colada pulados onde a Task 1 reprovou, cada um com o motivo impresso.
   - O `release-guard` está verde.
   - As capturas da faixa colada no Linux e no Mac do CI são lidas e medidas por mim.
@@ -770,6 +791,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - a faixa cola (onde a Task 1 aprovou);
   - a letra fica `found`;
   - com `LINEA_SYNC_OFFLINE=0`, `lyrics.sync.status` chega a `corrected`, ou a origem é `youtube-captions`. O tempo desde `found` é impresso.
+  - Como o `sync.e2e`, o modelo e o CrispASR são baixados antes e à parte (`scripts/headless/provision-sync-runtime.sh` no `LINEA_E2E_RUNTIME_DIR`), e a partida do app não conta no tempo; no Mac, com o CrispASR Metal de `scripts/macos/build-crispasr.sh` em `LINEA_CRISPASR_BIN` (sem ele, `ensure_crispasr` dá `NoMacBinary`, `asr/provision.rs:52-55`). O teste só roda com `LINEA_E2E_YOUTUBE=1`, nunca no CI comum.
 - [ ] **Step 2: Rodar** no PC Linux de testes (Xvfb, sem som) e, pelo `scripts/run-app.ts`, no Mac do dono e na VM Windows. Registrar, por SO:
   - o tempo do id e da faixa colada;
   - o erro da posição;
