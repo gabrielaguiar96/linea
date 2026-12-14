@@ -18,7 +18,12 @@
 #      LINEA_LRCLIB_URL, LINEA_NETEASE_URL reach the app (control builds read the lyric sources there),
 #      and so do LINEA_INNERTUBE_URL, LINEA_DATA_API_URL (the YouTube searches) and LINEA_YT_FAKE=1
 #      (the frame loads the fake player).
-# The app runs with LINEA_SYNC_OFFLINE=1: the audio sync never reaches YouTube (see AGENTS.md).
+# The app runs with LINEA_SYNC_OFFLINE=1: the audio sync never reaches YouTube (see AGENTS.md). Only
+# the real-YouTube e2e (tests/e2e/player-youtube.e2e.test.ts) passes LINEA_SYNC_OFFLINE=0, so the sync
+# downloads the video's own audio with yt-dlp; any other value is refused.
+# Audio goes nowhere: with no sound server, GST_PLUGIN_FEATURE_RANK drops every real sink, so the
+# WebKitGTK `autoaudiosink` falls to `fakesink` (a real video plays, at the clock's pace, and nothing
+# sounds). GST_DEBUG=autodetect:4 shows that choice in the app's log.
 # Its cache and its config (LINEA_CACHE_DIR, LINEA_CONFIG_DIR: settings, queue, API key) are fresh
 # on every run and gone on exit, so nothing reaches the person's own.
 # The command gets LINEA_APP_PID, the app's process id.
@@ -27,10 +32,15 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 APP="$ROOT/target/debug/linea"
 [ -x "$APP" ] || { echo "missing $APP (cargo build -p linea --features control,tauri/custom-protocol)" >&2; exit 2; }
 DISPLAY_NUM="${DISPLAY_NUM:-95}"
+LINEA_SYNC_OFFLINE="${LINEA_SYNC_OFFLINE:-1}"
+case "$LINEA_SYNC_OFFLINE" in
+  0 | 1) ;;
+  *) echo "LINEA_SYNC_OFFLINE must be 0 or 1 (got $LINEA_SYNC_OFFLINE)" >&2; exit 2 ;;
+esac
 export LINEA_CONTROL_PORT="${LINEA_CONTROL_PORT:-47900}"
 LINEA_CACHE_DIR="$(mktemp -d)"
 LINEA_CONFIG_DIR="$(mktemp -d)"
-export LINEA_CACHE_DIR LINEA_CONFIG_DIR LINEA_SYNC_OFFLINE=1
+export LINEA_CACHE_DIR LINEA_CONFIG_DIR LINEA_SYNC_OFFLINE
 XVFB=
 # The fresh cache and config go on exit; on a failure, the end of the app's log (kept in it) goes to stderr
 # first. Its models/ and bin/ are symlinks: `rm -r` unlinks a symlink and never descends into it,
@@ -58,6 +68,7 @@ sleep 1
 
 export DISPLAY=":$DISPLAY_NUM" PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
 export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
+export GST_PLUGIN_FEATURE_RANK=pulsesink:NONE,pipewiresink:NONE,alsasink:NONE,osssink:NONE,jackaudiosink:NONE
 export APP CMD="$1" LINEA_SHOT="${LINEA_SHOT:-}"
 
 dbus-run-session -- sh -c '

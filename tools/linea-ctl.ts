@@ -7,7 +7,9 @@
 //   linea-ctl fake --clear
 //   linea-ctl action play|pause|next|previous|seek MS
 //   linea-ctl dom
-//   linea-ctl window [--size WxH | --hide]     (--hide: the close button's path)
+//   linea-ctl window [--size WxH | --hide | --minimize]
+//     (--hide: the close button's path; --minimize: as the person's minimize, which the app only sees
+//     by watching the window)
 //   linea-ctl click SELECTOR
 //   linea-ctl eval EXPRESSION        (debugging: the value as a string)
 //   linea-ctl wait --state found|not-found|retrying|loading|idle [--timeout MS]
@@ -122,6 +124,7 @@ export function buildRequest(argv: string[]): ControlRequest {
     case "window": {
       const f = flags(rest);
       if (f.hide === true) return { method: "POST", path: `${PREFIX}window`, body: { hide: true } };
+      if (f.minimize === true) return { method: "POST", path: `${PREFIX}window`, body: { minimize: true } };
       if (f.size === undefined) return { method: "GET", path: `${PREFIX}window` };
       const match = /^(\d+)x(\d+)$/.exec(required(f, "size"));
       if (!match) throw new Error("--size takes WxH, like 420x640");

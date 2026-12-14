@@ -5,6 +5,10 @@ name: player
 # suite (tests/e2e/player.e2e.test.ts). Linux runs it under Xvfb (run-linux.sh); macOS and Windows
 # open the app's window on the CI machine (run-app.ts). Nothing reaches YouTube or plays a sound.
 # The `MEASURE` lines of each job's log are the per-OS measurements (origins, resize events).
+# The real YouTube (tests/e2e/player-youtube.e2e.test.ts, Task 8) runs on machines with a residential IP
+# (owner's decision 8: GitHub's machines get YouTube's anti-bot screen): the macOS and Windows jobs
+# upload their binaries (`youtube-bin-*`) for scripts/youtube-real.ts, and the `youtube-*` jobs run it
+# here only when dispatched by hand.
 on:
   pull_request:
     paths:
@@ -49,18 +53,17 @@ defaults:
   run:
     shell: bash
 
-env:
-  LINEA_E2E: "1"
-  LINEA_E2E_PLAYER: "1"
-  LINEA_YT_FAKE: "1"
-  LINEA_LRCLIB_URL: http://127.0.0.1:47913
-  LINEA_NETEASE_URL: http://127.0.0.1:47913
-  LINEA_INNERTUBE_URL: http://127.0.0.1:47914
-  LINEA_DATA_API_URL: http://127.0.0.1:47914
-
 jobs:
   player-linux:
     runs-on: ubuntu-24.04
+    env:
+      LINEA_E2E: "1"
+      LINEA_E2E_PLAYER: "1"
+      LINEA_YT_FAKE: "1"
+      LINEA_LRCLIB_URL: http://127.0.0.1:47913
+      LINEA_NETEASE_URL: http://127.0.0.1:47913
+      LINEA_INNERTUBE_URL: http://127.0.0.1:47914
+      LINEA_DATA_API_URL: http://127.0.0.1:47914
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -85,6 +88,14 @@ jobs:
 
   player-macos:
     runs-on: macos-15
+    env:
+      LINEA_E2E: "1"
+      LINEA_E2E_PLAYER: "1"
+      LINEA_YT_FAKE: "1"
+      LINEA_LRCLIB_URL: http://127.0.0.1:47913
+      LINEA_NETEASE_URL: http://127.0.0.1:47913
+      LINEA_INNERTUBE_URL: http://127.0.0.1:47914
+      LINEA_DATA_API_URL: http://127.0.0.1:47914
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -94,6 +105,34 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile && bun run build
       - run: cargo build -p linea --features control,tauri/custom-protocol
+      - run: cargo build -p linea-sync --example transcribe && cargo build -p linea-media --example probe
+      # The real-YouTube e2e's binaries for the owner's Mac (scripts/youtube-real.ts): the app, the
+      # speech runtime's provisioning, the system source's probe, CrispASR (Metal) and the
+      # mediaremote-adapter, without which the system source does not exist and the own-session check
+      # would pass on nothing. Not in this job's environment: the fake e2e runs as before.
+      - id: crispasr
+        uses: actions/cache@v4
+        with:
+          path: crispasr-build/crispasr
+          key: crispasr-macos-328e046a018610c4ac0354b1cc0d6fe2a9694f8e-${{ hashFiles('scripts/macos/build-crispasr.sh') }}
+      - name: Build CrispASR (Metal, ~6 min)
+        if: steps.crispasr.outputs.cache-hit != 'true'
+        run: sh scripts/macos/build-crispasr.sh "$GITHUB_WORKSPACE/crispasr-build"
+      - name: The real-YouTube e2e's binaries
+        run: |
+          set -euo pipefail
+          MRA="$(sh scripts/macos/build-mediaremote-adapter.sh "$RUNNER_TEMP/mra")"
+          mkdir -p youtube-bin/mra
+          cp target/debug/linea target/debug/examples/transcribe target/debug/examples/probe crispasr-build/crispasr youtube-bin/
+          ditto "$MRA/MediaRemoteAdapter.framework" youtube-bin/mra/MediaRemoteAdapter.framework
+          cp "$MRA/mediaremote-adapter.pl" youtube-bin/mra/
+          git rev-parse HEAD > youtube-bin/commit.txt
+          # tar keeps the framework's symlinks, which the artifact zip would not.
+          tar -czf youtube-bin-macos.tgz -C youtube-bin .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: youtube-bin-macos
+          path: youtube-bin-macos.tgz
       # A CI machine: the app's window may open here (never on a developer's desktop).
       - name: Player end-to-end (the app's window on the CI machine, fake player and searches)
         timeout-minutes: 20
@@ -103,6 +142,14 @@ jobs:
 
   player-windows:
     runs-on: windows-2025
+    env:
+      LINEA_E2E: "1"
+      LINEA_E2E_PLAYER: "1"
+      LINEA_YT_FAKE: "1"
+      LINEA_LRCLIB_URL: http://127.0.0.1:47913
+      LINEA_NETEASE_URL: http://127.0.0.1:47913
+      LINEA_INNERTUBE_URL: http://127.0.0.1:47914
+      LINEA_DATA_API_URL: http://127.0.0.1:47914
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -113,9 +160,117 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run build
       - run: cargo build -p linea --features control,tauri/custom-protocol
+      - run: cargo build -p linea-sync --example transcribe && cargo build -p linea-media --example probe
+      # The real-YouTube e2e's binaries for the Windows VM (scripts/youtube-real.ts).
+      - name: The real-YouTube e2e's binaries
+        run: |
+          set -euo pipefail
+          mkdir -p youtube-bin
+          cp target/debug/linea.exe target/debug/examples/transcribe.exe target/debug/examples/probe.exe youtube-bin/
+          git rev-parse HEAD > youtube-bin/commit.txt
+          tar -czf youtube-bin-windows.tgz -C youtube-bin .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: youtube-bin-windows
+          path: youtube-bin-windows.tgz
       # A CI machine: the app's window may open here (never on a developer's desktop).
       - name: Player end-to-end (the app's window on the CI machine, fake player and searches)
         timeout-minutes: 20
         env:
           LINEA_ALLOW_WINDOWS: "1"
         run: bun scripts/run-app.ts bun test tests/e2e/player.e2e.test.ts
+
+  # The real YouTube, only by hand (workflow_dispatch): on GitHub's machines YouTube shows its anti-bot
+  # screen (2026-12-08), so a red run here measures the IP, not the app. The numbers come from the
+  # machines with a residential IP (AGENTS.md, "Player do YouTube").
+  youtube-linux:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    env:
+      LINEA_E2E: "1"
+      LINEA_E2E_YOUTUBE: "1"
+      LINEA_SYNC_OFFLINE: "0"
+      LINEA_E2E_RUNTIME_DIR: ${{ github.workspace }}/linea-runtime
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+      # The GStreamer codecs: without -bad and -libav the WebKitGTK plays no audio and the player stays at -1.
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev xvfb dbus dbus-x11 ffmpeg curl gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-gl
+        timeout-minutes: 15
+      - run: bun install --frozen-lockfile && bun run build
+      - run: cargo build -p linea --features control,tauri/custom-protocol
+      - run: cargo build -p linea-sync --example transcribe && cargo build -p linea-media --example probe
+      - name: The real YouTube (Xvfb, audio to fakesink)
+        timeout-minutes: 30
+        env:
+          GST_DEBUG: autodetect:5,GST_ELEMENT_FACTORY:4
+          LINEA_E2E_SHOTS: youtube-shots
+        run: sh scripts/headless/run-linux.sh "bun test tests/e2e/player-youtube.e2e.test.ts"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: youtube-linux-shots
+          path: youtube-shots
+
+  youtube-macos:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    env:
+      LINEA_E2E: "1"
+      LINEA_E2E_YOUTUBE: "1"
+      LINEA_SYNC_OFFLINE: "0"
+      LINEA_E2E_RUNTIME_DIR: ${{ github.workspace }}/linea-runtime
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile && bun run build
+      - run: cargo build -p linea --features control,tauri/custom-protocol
+      - run: cargo build -p linea-sync --example transcribe && cargo build -p linea-media --example probe
+      - id: crispasr
+        uses: actions/cache@v4
+        with:
+          path: crispasr-build/crispasr
+          key: crispasr-macos-328e046a018610c4ac0354b1cc0d6fe2a9694f8e-${{ hashFiles('scripts/macos/build-crispasr.sh') }}
+      - name: Build CrispASR (Metal, ~6 min)
+        if: steps.crispasr.outputs.cache-hit != 'true'
+        run: sh scripts/macos/build-crispasr.sh "$GITHUB_WORKSPACE/crispasr-build"
+      - name: The real YouTube (the app's window on the CI machine)
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          export LINEA_MEDIAREMOTE_DIR="$(sh scripts/macos/build-mediaremote-adapter.sh "$RUNNER_TEMP/mra")"
+          export LINEA_CRISPASR_BIN="$GITHUB_WORKSPACE/crispasr-build/crispasr" LINEA_ALLOW_WINDOWS=1
+          bun scripts/run-app.ts bun test tests/e2e/player-youtube.e2e.test.ts
+
+  youtube-windows:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-2025
+    env:
+      LINEA_E2E: "1"
+      LINEA_E2E_YOUTUBE: "1"
+      LINEA_SYNC_OFFLINE: "0"
+      LINEA_E2E_RUNTIME_DIR: ${{ github.workspace }}/linea-runtime
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: cargo build -p linea --features control,tauri/custom-protocol
+      - run: cargo build -p linea-sync --example transcribe && cargo build -p linea-media --example probe
+      - name: The real YouTube (the app's window on the CI machine)
+        timeout-minutes: 30
+        env:
+          LINEA_ALLOW_WINDOWS: "1"
+        run: bun scripts/run-app.ts bun test tests/e2e/player-youtube.e2e.test.ts

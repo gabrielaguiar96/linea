@@ -95,6 +95,9 @@ mod tests {
         // `window --hide`: the close button's path; only `true` hides.
         assert_eq!(route("POST", "/__linea_control/window", r#"{"hide":true}"#), Ok(ControlRequest::WindowHide));
         assert!(matches!(route("POST", "/__linea_control/window", r#"{"hide":false}"#), Err(RouteError::BadRequest(_))));
+        // `window --minimize`: what the person's minimize does; the ticker sees it, as any OS change.
+        assert_eq!(route("POST", "/__linea_control/window", r#"{"minimize":true}"#), Ok(ControlRequest::WindowMinimize));
+        assert!(matches!(route("POST", "/__linea_control/window", r#"{"minimize":false}"#), Err(RouteError::BadRequest(_))));
         assert!(matches!(route("POST", "/__linea_control/window", "{}"), Err(RouteError::BadRequest(_))));
         assert!(matches!(route("POST", "/__linea_control/click", "{}"), Err(RouteError::BadRequest(_))));
         assert_eq!(
