@@ -19,9 +19,18 @@ pub fn key_path() -> PathBuf {
 
 /// The saved queue, with the 30-day guard applied at `now_ms`: when it cleared something, the file
 /// is written again at once, so what the guard cleared does not stay on disk. No file, or one that
-/// cannot be read, is an empty queue; a current index past the end is no current item.
+/// cannot be read, is an empty queue. A file that is there but does not parse is replaced by the
+/// empty queue at once, so nothing it held (a Data API title, say) outlives the 30 days on disk. A
+/// current index past the end is no current item.
 pub fn load_queue(path: &Path, now_ms: u64) -> Queue {
-    let mut queue: Queue = std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+    let Ok(bytes) = std::fs::read(path) else { return Queue::default() };
+    let Ok(mut queue) = serde_json::from_slice::<Queue>(&bytes) else {
+        let empty = Queue::default();
+        if let Err(error) = save_queue(path, &empty) {
+            tracing::warn!(%error, "corrupt queue not replaced");
+        }
+        return empty;
+    };
     if queue.current.is_some_and(|current| current >= queue.items.len()) {
         queue.current = None;
         queue.position_ms = 0;
@@ -106,6 +115,26 @@ mod tests {
         assert_eq!(load_queue(&path, 10), Queue::default(), "a corrupt file is an empty queue");
         std::fs::write(&path, r#"{"items":[],"current":3,"positionMs":9000}"#).unwrap();
         assert_eq!(load_queue(&path, 10), Queue::default(), "a current item past the end is none");
+    }
+
+    #[test]
+    fn a_corrupt_queue_is_replaced_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("queue.json");
+        // Cut mid-write by something other than Linea: a Data API title still readable in it.
+        std::fs::write(&path, r#"{"items":[{"videoId":"dQw4w9WgXcQ","title":"a Data API title","from":"data-api","fetchedAtMs":1"#).unwrap();
+        assert_eq!(load_queue(&path, 10), Queue::default());
+        let on_disk = std::fs::read_to_string(&path).unwrap();
+        assert!(!on_disk.contains("a Data API title") && !on_disk.contains("dQw4w9WgXcQ"), "{on_disk}");
+        assert_eq!(serde_json::from_str::<Queue>(&on_disk).unwrap(), Queue::default(), "the empty queue, written whole");
+        // Not JSON text at all (not even UTF-8) is corrupt too.
+        std::fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
+        assert_eq!(load_queue(&path, 10), Queue::default());
+        assert_eq!(serde_json::from_str::<Queue>(&std::fs::read_to_string(&path).unwrap()).unwrap(), Queue::default());
+        // No file stays no file.
+        let missing = dir.path().join("none.json");
+        assert_eq!(load_queue(&missing, 10), Queue::default());
+        assert!(!missing.exists());
     }
 
     #[test]

@@ -24,7 +24,8 @@ pub fn tray_labels(locale: Option<&str>) -> TrayLabels {
     }
 }
 
-/// The tray's "YouTube": opens the mode, which shows the window.
+/// The tray's "YouTube": opens the mode. The player's `Show` reaches `show_main`, which tells the
+/// ticker and the player the window is back (`note_reopened`).
 fn open_youtube(app: &AppHandle) {
     if let Some(context) = app.try_state::<AppContext>() {
         context.player.show();

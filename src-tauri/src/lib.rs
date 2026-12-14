@@ -59,7 +59,8 @@ pub fn run() {
         .setup(|app| {
             // The player's sink needs the handle, and everything after counts on the context and
             // on `main` (created here, not from the config, to have its `on_new_window`).
-            app.manage(AppContext::new(app.handle())?);
+            let context = AppContext::new(app.handle()).inspect_err(|error| tracing::error!(%error, "Linea cannot start"))?;
+            app.manage(context);
             player::window::build_main(app.handle())?;
             window::install_tray(app.handle());
             start_ticker(app.handle());
