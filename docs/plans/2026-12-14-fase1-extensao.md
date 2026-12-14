@@ -12,7 +12,7 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
 **Architecture:**
 - **A extensão não é fonte.** Ela só **enriquece** a faixa que a fonte do sistema já reporta (spec 4.2). Um relatório que não casa com a faixa do sistema não tem efeito.
   - A regra mora em `linea_core::browser::enrich`, pura.
-  - O `EnrichedSystem` embrulha a fonte do sistema e entra no `SourceRouter` no lugar dela. O roteador do plano 5 não muda de ordem: fake > player tocando > sistema tocando > player pausado > sistema.
+  - O `EnrichedSource` embrulha a **saída** do `SourceRouter` do plano 5, que não muda nem de ordem (fake > player tocando > sistema tocando > player pausado > sistema). O `enrich` deixa passar intacta a faixa do player (`source` começando por `linea:`) e enriquece qualquer outra: a do sistema e, só no build `control`, a do `fake`. Assim o `capture-modes.sh` e os testes sem navegador montam a faixa colada com `fake` + `extension/report` (`router.rs`: o fake ganha quando tem faixa).
 - **Caminho dos dados:**
   - **Página → app:** o content script manda um relatório ao service worker da extensão (`chrome.runtime.sendMessage`). O service worker faz `fetch` em `http://127.0.0.1:47731/v1/report`. É o mesmo caminho do repo antigo (`bridge-reporting.js` → `background.js`), só que com JSON e uma rota só.
   - **App → página:** só a resposta do relatório: `{ ok, attached, hideCaptions }`. A extensão não recebe comandos: tocar, pausar e pular continuam pela fonte do sistema (MPRIS, GSMTC, MediaRemote).
@@ -55,18 +55,19 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
   - `src-tauri/src/linux_host/attached_strip.rs` (o morph no Linux, só em X11);
   - `src/lib/AttachedStrip.svelte`.
 - **Legendas:** `src-tauri/src/lyrics/captions.rs` (curada é texto e automática é só tempo; `captions_look_merged`).
-- **Lições:** `docs/agent-memory/stale-artist-metadata-bug.md` e `extension-metadata-latent-crash.md`, lidas como lições.
-  - As duas correções estão no código de `88cc64d6`: `bridge-reporting.js:127` tem `audioUrl: null`, e `youtube-metadata.js:70,89` confere `videoDetails.videoId`.
-  - Os commits citados nelas (`dbe34a94`, `23005e1f`) não são ancestrais de `88cc64d6` (`git merge-base --is-ancestor` dá 1).
+- **Duas lições de bugs do antigo**, ambas corrigidas no código de `88cc64d6`:
+  - **metadado velho na navegação SPA:** depois de trocar de vídeo, o `videoDetails` da página ainda trazia o autor do vídeo anterior, e o artista ficava uma faixa atrasado. A correção é o `freshVideoDetails` de `bridge-reporting.js:643-648`, que só usa o `videoDetails` cujo `videoId` é o do vídeo atual;
+  - **erro escondido no construtor do relatório:** um `ReferenceError` (`metadata` sem definição) passou porque a suíte não carregava o arquivo inteiro. Hoje `bridge-reporting.js:127` tem `audioUrl: null`.
+  - Os commits que as corrigiram (`dbe34a94`, `23005e1f`) não são ancestrais de `88cc64d6` (`git merge-base --is-ancestor` dá 1), mas o conteúdo está lá.
 
 **O que o código antigo ensina e este plano muda** (lido nos arquivos acima):
 - **A ponte aceitava qualquer origem.**
   - `cors.rs` libera qualquer `chrome-extension://…`, não o id da extensão.
   - `http_server/mod.rs` atende o `POST /video-bounds` sem olhar a origem; só a resposta ganha cabeçalhos de CORS.
-  - A extensão mandava `no-cors` com `text/plain` (`makeFetchOptions`). Esse é um pedido "simples", que qualquer página aberta no navegador pode repetir sem preflight.
+  - O `background.js:483-487` já mandava `application/json` (o `makeFetchOptions` de `bridge-reporting.js:372`, com `no-cors` e `text/plain`, é código morto). Mas o servidor aceitava qualquer formato de qualquer origem, então uma página podia mandar um pedido "simples" (`text/plain`, sem preflight) e ser atendida.
   - Aqui: origem exata, `Host` conferido, só `application/json` (força o preflight) e corpo limitado (Global Constraints).
 - **Legendas por truques na página.**
-  - `page-media-state.js` (linhas 340–382) troca o `fetch` e o `XMLHttpRequest` da página para capturar as URLs de legenda com o PO token do usuário.
+  - `page-media-state.js` (linhas 339–403) troca o `fetch` e o `XMLHttpRequest` da página para capturar as URLs de legenda com o PO token do usuário.
   - `youtube-captions.js` clica sozinho no botão CC do YouTube (`ensureYouTubeCaptionsEnabled`, `promptYouTubeCaptionToken`).
   - Aqui a legenda curada vem do yt-dlp no app (Decisão 6), e a extensão não toca em rede nem em botão.
 - **Três caminhos para o mesmo controle.** `media-control.js`, a fila `/media-control` e o `applyMediaControlInMainWorld` do `background.js` controlavam o player pela extensão, ao lado da fonte do sistema. Aqui o controle tem um dono só: a fonte do sistema.
@@ -75,27 +76,33 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
 ## Global Constraints
 
 - **A extensão nunca é dona do relógio** (spec 4.2; plano 2):
-  - sem faixa do sistema, o relatório não faz nada;
+  - sem faixa da fonte (a do sistema ou, no build `control`, a do `fake`), o relatório não faz nada;
   - quando o player do Linea toca (`source` começando por `linea:`), relatórios são ignorados e a faixa colada não existe.
 - **Regra de enriquecimento** (a exceção da spec 4.2, decidida aqui): `enrich(system, reports, now_ms)`.
   - **Quem casa:** um relatório casa com a faixa do sistema quando todas estas valem:
     - **fresco:** `now_ms − position_at_ms ≤ BROWSER_FRESH_MS = 1_500`;
-    - **mesmo título e artista:** iguais aos do sistema depois de `trim`. A extensão lê o `navigator.mediaSession.metadata`, que é o que o navegador publica ao sistema (o `system-source.test.ts` vê no MPRIS, GSMTC e MediaRemote exatamente o `title`/`artist` do `MediaMetadata` da página);
+    - **mesmo título e artista:** `sessionTitle` e `sessionArtist` do relatório iguais ao `title`/`artist` da fonte depois de `trim`, e nenhum dos dois nulo.
+      - São os valores **crus** de `navigator.mediaSession.metadata.{title,artist}`, que é o que o navegador publica ao sistema (o `system-source.test.ts` vê no MPRIS, GSMTC e MediaRemote exatamente o `title`/`artist` do `MediaMetadata` da página).
+      - A extensão **nunca** os normaliza (sem tirar `VEVO`/`- Topic`, sem separar CamelCase, como o `normalizeYouTubeArtistName` de `youtube-metadata.js:204-245` fazia) e **nunca** os troca pelo `videoDetails` ou pelo DOM (o antigo preferia o `freshVideoDetails.title`, `bridge-reporting.js:652-662`). O título que o sistema mostra pode ser o traduzido ("Ed Sheeran - A Sua Forma" no Mac, plano 5, Task 1) e o artista é o canal (`docs/spikes/sync-gate/results/embed.md:104-106`); o `mediaSession` cru é igual a eles, qualquer outra leitura não é. A normalização para buscar letra continua no `linea-core`, como hoje.
+      - Sem `mediaSession.metadata` na página, os dois vão `null` e o relatório não casa.
+    - **metadado do vídeo certo:** depois de a aba trocar de `videoId`, um relatório cujo `sessionTitle` ainda é o do vídeo anterior daquela aba não casa, até o título mudar. O `BrowserCell` guarda, por aba, o último par (`videoId`, `sessionTitle`). Custo aceito: um vídeo novo com o mesmo título do anterior na mesma aba não enriquece. A Task 1, Step 5, mede quanto o `mediaSession` atrasa na navegação SPA;
     - **mesmo estado:** `playing` igual ao do sistema, salvo durante anúncio (ver abaixo);
-    - **posição plausível:** as duas posições extrapoladas para `now_ms` diferem em ≤ `BROWSER_MAX_SKEW_MS = 5_000`.
+    - **posição plausível:** as duas posições extrapoladas para `now_ms` diferem em ≤ `BROWSER_MAX_SKEW_MS = 5_000`, salvo durante anúncio.
   - **Mais de um:** entre vários que casam (duas abas), vale o de `position_at_ms` mais recente. Desempate por `tab_id` menor, para a escolha ser determinística.
   - **O que o relatório troca no `NowPlaying` do sistema:**
     - `video_id`;
     - `position_ms` e `position_at_ms` (o `currentTime` do `<video>`, lido no `Date.now()` do navegador, o mesmo relógio de parede da máquina);
     - `duration_ms`, quando o relatório tem.
   - **O que não troca:** `source`, `title`, `artist`, `album`.
-  - **Anúncio** (`ad: true`):
+  - **Anúncio** (`ad: true`; a extensão manda o relatório com `ad: true` em vez de calar, como o antigo fazia em `bridge-reporting.js:580-592`):
     - `playing = false`;
     - a posição é a última de conteúdo daquele vídeo na mesma aba (0 antes do primeiro quadro de conteúdo);
-    - a regra de casamento durante o anúncio (título e estado que o sistema mostra) é a que a Task 1 medir.
+    - nem o estado nem a posição entram no casamento: o `<video>` toca o anúncio (de 0 a 15 s num anúncio no meio de um vídeo em 90 s), e o sistema pode mostrar outra coisa;
+    - a regra de título durante o anúncio (o que o sistema e o `mediaSession` mostram) é a que a Task 1 medir.
 - **Troca de faixa x enriquecimento** (hub): mesma `identity()` com o `video_id` passando de `None` para `Some` (ou o contrário) **não** é troca de faixa:
   - a letra e a capa ficam;
   - **o id gruda:** uma vez visto, o hub o guarda até a identidade mudar. Um relatório que envelhece (`Some → None → Some`) não recomeça nada;
+  - a mesma regra (`same_track`: chave igual, ou `is_enrichment`, com o id grudado) vale em todo lugar onde o hub compara a faixa: no `tick()`, no `state()` e no `start_pending_sync()` (hoje os dois comparam `current.key` com o `track_key()` vivo, `hub.rs:210-229` e `hub.rs:310-318`, e um id chegando entre dois ticks daria `loading` ou pularia a sincronia);
   - com a letra ainda `loading`, a resolução recomeça com o id (nada foi mostrado, então nada pisca);
   - com `not-found`, tenta de novo com o id;
   - com a sincronia ainda não `corrected`, a sessão recomeça com o id, uma vez só por identidade;
@@ -115,21 +122,22 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
     - Porta ocupada (outro app de dev): a ponte fica desligada, com `state.browser.bridge = "port-busy"`. O app segue sem extensão.
     - Sem variável de ambiente nem arquivo de porta: a extensão tem a porta fixa no código.
   - **Rotas:** só `POST /v1/report` e o `OPTIONS /v1/report` do preflight. O resto dá 404.
-  - **Toda requisição** passa por estas conferências, nesta ordem, cada uma com o seu código:
+  - **Conferências**, nesta ordem, cada uma com o seu código. As duas primeiras valem para todo método; as outras, só para o `POST`:
     1. `Host` exatamente `127.0.0.1:47731`, senão 403 (barra DNS rebinding);
     2. `Origin` exatamente uma de `EXTENSION_ORIGINS`, senão 403 (sem `Origin` também é 403);
-    3. `Content-Type: application/json`, senão 415 (uma página não manda JSON para outra origem sem preflight, e o preflight só responde às origens da lista);
-    4. corpo ≤ `MAX_REPORT_BYTES = 16_384`, senão 413;
-    5. JSON no formato `BrowserReport`, versão `v == 1` e id de vídeo válido (11 caracteres `[A-Za-z0-9_-]`), senão 422.
+    3. **só no `POST`:** o tipo do `Content-Type` é `application/json`, comparado sem diferença de maiúsculas e ignorando parâmetros (`application/json; charset=utf-8` passa), senão 415. Uma página não manda JSON para outra origem sem preflight, e o preflight só responde às origens da lista;
+    4. **só no `POST`:** corpo ≤ `MAX_REPORT_BYTES = 16_384`, senão 413;
+    5. **só no `POST`:** JSON no formato `BrowserReport`, versão `v == 1` e id de vídeo válido (11 caracteres `[A-Za-z0-9_-]`), senão 422.
   - **Respostas:**
-    - o preflight responde `Access-Control-Allow-Origin` (a origem da lista, ecoada), `Access-Control-Allow-Methods: POST`, `Access-Control-Allow-Headers: content-type`, e nada para outra origem;
-    - a resposta do relatório é exatamente `{ "ok": true, "attached": bool, "hideCaptions": bool }`. Nunca leva letra, título nem estado do app.
-  - **`EXTENSION_ORIGINS`:**
-    - `chrome-extension://<id de dev>`. O id vem da chave pública no campo `key` do manifesto; a chave privada não existe no repo nem é necessária (Decisão 4);
-    - mais os ids da Chrome Web Store e do Edge Add-ons, quando o dono publicar (Task 8).
+    - o `OPTIONS` (preflight, que não tem `Content-Type` nem corpo) que passa nas conferências 1 e 2 responde 204 com `Access-Control-Allow-Origin` (a origem da lista, ecoada), `Access-Control-Allow-Methods: POST`, `Access-Control-Allow-Headers: content-type` e `Access-Control-Allow-Private-Network: true`. Este último é o que o preflight de Private/Local Network Access pede para um destino local (o `cors.rs` antigo já o mandava, `video_bounds/http_server/cors.rs:36-43`). Outra origem recebe 403 sem nenhum desses cabeçalhos;
+    - a resposta do relatório é exatamente `{ "ok": true, "attached": bool, "hideCaptions": bool }`, com o mesmo `Access-Control-Allow-Origin`. Nunca leva letra, título nem estado do app.
+  - **`EXTENSION_ORIGINS`** (Decisão 4), no máximo dois ids:
+    - **o id do Chrome:** o da chave pública no campo `key` do `extension/manifest.json`. No começo é uma chave gerada aqui (a privada é descartada: o id só depende da pública). Depois do primeiro envio do dono à Chrome Web Store, ainda em rascunho, a chave pública do painel (aba "Package") substitui essa no `key`, e o id de dev passa a ser o da loja. É o caminho da documentação do Chrome (https://developer.chrome.com/docs/extensions/reference/manifest/key, "Keep a consistent extension ID");
+    - **o id do Edge Add-ons**, que a loja do Edge dá por conta própria, quando o dono publicar (Task 8);
+    - o zip das lojas nunca leva o `key` (`pack.ts` o tira): a Chrome Web Store recusa um `key` que não é o do item ("key field is not allowed in manifest", https://groups.google.com/a/chromium.org/g/chromium-extensions/c/x_NBS6_-NKs), e o Edge dá o próprio id de qualquer forma (não achei texto oficial do Edge sobre o campo; sem o `key` no zip, a pergunta não importa).
   - **Ameaça coberta:** páginas da web e outras extensões. Um processo local do mesmo usuário consegue forjar `Origin`, mas esse processo já lê o cache e a configuração do Linea: fica fora do modelo, e o `AGENTS.md` diz isso.
 - **Relatório** (`BrowserReport`, JSON em camelCase):
-  - `{ v: 1, tabId, provider: "youtube" | "youtube-music", videoId, title, artist, durationMs?, positionMs, positionAtMs, playing, ad, pageVisible, windowFocused, geometry? }`;
+  - `{ v: 1, tabId, provider: "youtube" | "youtube-music", videoId, sessionTitle: string | null, sessionArtist: string | null, durationMs?, positionMs, positionAtMs, playing, ad, pageVisible, windowFocused, hideCaptionsPref, geometry? }`. O `sessionTitle`/`sessionArtist` é o `navigator.mediaSession.metadata` cru (regra de enriquecimento acima);
   - `geometry: { screenX, screenY, outerWidth, outerHeight, innerWidth, innerHeight, devicePixelRatio, video: { x, y, width, height }, controlsVisible, fullscreen }`, em pixels CSS, crus;
   - nada de URL, capa, legenda nem playlist. Dados que saem da página: só esses campos, e só para `127.0.0.1` (a política de privacidade da loja diz isso, Task 8).
 - **Cadência** (do `bridge-reporting.js` e do `video-geometry.js` antigos):
@@ -157,8 +165,8 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
   - **Enquanto colada:**
     - transparente a cliques (`set_ignore_cursor_events(true)`, como o antigo);
     - sem foco;
-    - sem mínimo de tamanho;
-    - a janela volta exatamente à posição, ao tamanho e ao mínimo de antes.
+    - sem mínimo nem máximo de tamanho (o `App.svelte` fixa os dois no `nolyrics`, `setMaxSize(fixed)` na linha 182, e só os solta depois de `COMPACT_DEBOUNCE_MS`, linha 190);
+    - ao descolar, a janela volta exatamente à posição, ao tamanho, ao mínimo e ao máximo de antes. Só se desfaz o que o colar mudou: o `visibleOnAllWorkspaces: true` da janela `main` (`tauri.conf.json:24`) é permanente e nunca é desligado.
   - **O que não muda:** nada de `Settings` (`dockLocked`, `lastTallSize`, `lastPlayerSize`) muda por colar ou descolar.
 - **Legendas do YouTube na página:** a extensão as esconde (CSS, sem clique) só enquanto a resposta disser `hideCaptions: true`. O app só diz isso com:
   - a faixa colada;
@@ -189,11 +197,15 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
   - a extensão do e2e é a mesma do pacote: o mesmo manifesto e a mesma porta. O YouTube falso é servido em `https://www.youtube.com` por `--host-resolver-rules` e certificado próprio do teste;
   - o navegador do e2e é o Chrome for Testing, numa versão fixada (`scripts/extension/chrome-for-testing.sh`), porque o Chrome de marca deixou de aceitar `--load-extension` (não verificado aqui; a Task 1 confirma);
   - YouTube real só em máquinas com IP residencial (plano 5, decisão 8): o PC Linux de testes sob Xvfb e sem som, o Mac do dono uma vez por medição, e a VM Windows;
-  - builds e testes nunca no Mac do dono (16 GB): CI ou o PC Linux, por `on-pc`.
+  - builds e testes nunca no Mac do dono (16 GB): no CI ou no PC Linux de testes;
+  - **os e2e de hoje e os novos nunca saem para a rede** (o `LINEA_SYNC_OFFLINE=1` que o `run-linux.sh:28` exporta). Com ele:
+    - a legenda curada só vem do arquivo de `LINEA_YTDLP_SUBS_FILE`; sem o arquivo, o `CaptionUpgrade` dá `None` sem chamar o yt-dlp (teste `the_offline_captions_never_run_ytdlp`, no molde de `the_offline_sync_never_runs_ytdlp`, `app_state.rs:310`);
+    - o YTM só roda com o `LINEA_YTM_URL` apontado para o falso local: o `tests/media/lrclib-fake.ts` ganha as rotas `/youtubei/v1/next` e `/youtubei/v1/browse`, e o `extension.yml` passa `LINEA_YTM_URL=http://127.0.0.1:47910`, como já faz com o `LINEA_LRCLIB_URL`. Com `LINEA_SYNC_OFFLINE=1` e sem `LINEA_YTM_URL` (os e2e de hoje e o `player.yml` do plano 5), o `Resolver` é montado sem YTM, e nada sai para a rede sem que cada workflow precise lembrar da variável.
 - **Seams** (só no build `control`; o `release-guard` confere que nenhum aparece no release):
   - a rota de controle `extension/report`, que injeta um `BrowserReport` no mesmo ponto em que a ponte entrega (spec 7.4), com `tabId` dado;
   - `LINEA_YTM_URL`, a base da InnerTube do YTM;
   - `LINEA_YTDLP_SUBS_FILE`: a legenda curada vem de um arquivo local em vez do yt-dlp, como o `LINEA_SYNC_OFFLINE`.
+  - O `release-guard` (`ci.yml:46`) ganha `extension/report`, `LINEA_YTM_URL`, `LINEA_YTDLP_SUBS_FILE` e `attach-gate-record`.
 - **Arquivos transplantados** começam com `// Origem: lyric-overlay-plus 88cc64d6:<caminho>` (regra 6). Os globais `__lyricOverlayPlus*` viram `__linea*`.
 - **Sem infraestrutura pessoal** (regra 7): sem ids de máquina, hosts ou caminhos pessoais nos scripts e docs.
 - **Textos:**
@@ -201,7 +213,7 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
   - o app usa a tabela de `src/lib/i18n.ts`.
 - **Toolchain:** Rust 1.100.1. A extensão é JavaScript puro sem passo de build, empacotada por `scripts/extension/pack.ts`.
 - **Fora deste plano, com motivo:**
-  - a extensão como fonte do relógio no Mac se o MediaRemote quebrar (a contingência "AppleScript + a extensão" da spec 4.2): contradiz a regra "sem faixa do sistema, sem efeito", e o MediaRemote funciona hoje (plano 2). Se ele quebrar, a contingência vira um plano próprio, decidido pelo dono naquele momento;
+  - a extensão como fonte do relógio no Mac se o MediaRemote quebrar (a contingência "AppleScript + a extensão" da spec 4.2): contradiz a regra "sem faixa da fonte, sem efeito", e o MediaRemote funciona hoje (plano 2). Se ele quebrar, a contingência vira um plano próprio, decidido pelo dono naquele momento;
   - Safari: a extensão do Safari exige um app em Xcode e a conta Apple, e o MediaRemote já lê o Safari (Decisão 2);
   - Firefox: Decisão 2;
   - a linha secundária (romanização e tradução) na faixa: é do plano 6, que a põe em todas as superfícies;
@@ -212,23 +224,23 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
 1. **O id chega depois da faixa** (o sistema reporta primeiro; a extensão, ~0,5 s depois).
    - A letra, a capa e a sincronia não recomeçam do zero. Perder a extensão (aba fechada, relatório velho) também não é troca de faixa.
    - Um id que vai e volta (relatório que envelhece) recomeça a sincronia no máximo uma vez.
-   - Testes `enrichment_is_not_a_track_change`, `losing_the_id_keeps_the_lyrics`, `the_id_restarts_a_sync_that_has_not_corrected` e `a_flapping_id_restarts_the_sync_at_most_once` (Task 2); `the_extension_enriches_the_browser_track` (Task 7).
-2. **Navegação SPA e metadado velho** (`stale-artist-metadata-bug.md`).
-   - Um relatório nunca mistura título, artista ou posição do vídeo anterior com o id do novo.
-   - Testes portados `drops a STALE videoDetails (old videoId) …` (os dois) e `ignores stale YouTube player responses for a previous SPA video` (Task 4); `spa_navigation_never_mixes_videos` (Task 7).
-3. **Anúncio antes do vídeo.** A linha ativa não anda no anúncio, e a sincronia não usa a posição dele.
-   - Testes `an_ad_freezes_the_position` (Task 2) e os portados `detects active YouTube ads …`, `detects YouTube ads by duration mismatch …` e `does not trust a lingering ad-showing class …` (Task 4); `an_ad_freezes_the_lyrics` (Task 7).
+   - Testes `enrichment_is_not_a_track_change`, `losing_the_id_keeps_the_lyrics`, `the_id_restarts_a_sync_that_has_not_corrected`, `a_flapping_id_restarts_the_sync_at_most_once` e `state_never_flashes_loading_on_enrichment` (Task 2); `the_extension_enriches_the_browser_track` (Task 7).
+2. **Navegação SPA e metadado velho** (a primeira lição do antigo, nas Referências).
+   - Um relatório nunca mistura título, artista ou posição do vídeo anterior com o id do novo, e o título e o artista do relatório são os crus do `mediaSession`, iguais aos do sistema.
+   - Testes `a_stale_session_title_after_navigation_never_pairs_with_the_new_id` (Task 2); o portado `ignores stale YouTube player responses for a previous SPA video` e os novos `the_report_sends_the_raw_media_session_metadata` e `no_media_session_no_title` (Task 4); `spa_navigation_never_mixes_videos` (Task 7).
+3. **Anúncio antes ou no meio do vídeo.** A linha ativa não anda no anúncio, e a sincronia não usa a posição dele.
+   - Testes `an_ad_freezes_the_position` e `a_mid_roll_ad_still_matches` (Task 2), `an_ad_is_reported_not_skipped` (Task 4) e os portados `detects active YouTube ads …`, `detects YouTube ads by duration mismatch …` e `does not trust a lingering ad-showing class …` (Task 4); `an_ad_freezes_the_lyrics` (Task 7).
 4. **Duas abas do YouTube, ou o Spotify tocando a mesma música.** Só o relatório que casa com a faixa do sistema enriquece, e a faixa colada segue a aba dele.
    - Testes `only_the_matching_tab_enriches`, `a_report_for_another_song_does_nothing` e `two_matching_tabs_pick_the_freshest` (Task 2); `two_tabs_only_the_matching_one_enriches` (Task 7).
 5. **Navegador coberto por outro app, ou perdendo o foco.** A faixa, que fica sempre por cima, não pode boiar sobre o editor da pessoa. Ela descola e volta exatamente para onde estava, sem mexer em `dockLocked`, `lastTallSize` nem no mínimo da janela.
    - Colar não rouba o foco do navegador (o que faria a faixa colar e descolar sem parar), nem mostra uma janela que a pessoa escondeu.
    - Testes `unfocused_browser_detaches`, `detaching_restores_the_frame_and_minimum`, `attaching_never_writes_settings`, `a_hidden_window_never_attaches` e `the_youtube_surface_blocks_the_strip` (Task 5); `the_strip_leaves_when_the_browser_loses_focus` e `attaching_keeps_the_browser_focused` (Task 7).
 6. **Uma página da web tentando falar com a ponte.**
-   - Outra origem, sem origem, `Host` trocado, `text/plain` e corpo grande dão erro. A resposta nunca vaza estado.
+   - Outra origem, sem origem, `Host` trocado, `text/plain` e corpo grande dão erro. A resposta nunca vaza estado. O preflight da extensão passa, com o cabeçalho de rede local.
    - Testes da matriz de segurança (Task 3).
 7. **Legenda de clipe que é tradução** (clipe oficial de K-pop com legenda curada em inglês). Ela nunca vira a letra: só vale na língua da letra encontrada, e sem letra encontrada nem é pedida.
    - Testes `a_translated_subtitle_never_becomes_the_lyrics` e `no_found_lyrics_no_caption_request` (Task 6).
-8. **O construtor do relatório roda de verdade nos testes** (`extension-metadata-latent-crash.md`: um `ReferenceError` ficou escondido porque a suíte não fazia parse).
+8. **O construtor do relatório roda de verdade nos testes** (a segunda lição do antigo, nas Referências: um `ReferenceError` ficou escondido porque a suíte não carregava o arquivo inteiro).
    - Teste `every_content_script_loads_and_builds_a_report` (Task 4), que carrega todos os arquivos do manifesto no `vm` e monta um relatório completo.
 
 ---
@@ -250,11 +262,14 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - `navigator.mediaSession.metadata`, `ytInitialPlayerResponse.videoDetails`, modo anúncio por query (`?ad=<ms>`, que põe `ad-showing` no player) e navegação SPA (`history.pushState` + o evento `yt-navigate-finish`, disparados por CDP);
   - `tests/extension/probe-ext/`: uma extensão mínima, só para o portão, com o mesmo caminho da de produção (content script → `sendMessage` → service worker → `fetch` em `127.0.0.1:47731`), que manda os números crus de geometria e o `mediaSession`;
   - `tests/extension/gate.e2e.test.ts` (`LINEA_EXTENSION_GATE=1`);
-  - `src-tauri/examples/attach_gate.rs` (feature `attach-gate`, `required-features`, como o `embed_gate`): recebe os relatórios da sonda em `127.0.0.1:47731` e põe uma janela Tauri transparente, sempre por cima, nas coordenadas calculadas, com `set_ignore_cursor_events(true)`; grava cada medição em JSONL;
+  - `src-tauri/examples/attach_gate.rs` (feature `attach-gate`, `required-features`, como o `embed_gate`): recebe os relatórios da sonda em `127.0.0.1:47731` e põe uma janela Tauri transparente, sempre por cima, nas coordenadas calculadas, com `set_ignore_cursor_events(true)`; grava cada medição em JSONL.
+    - Abre janela, então só roda com `CI=true` ou `LINEA_ALLOW_WINDOWS=1`, a mesma guarda de `embed_gate.rs:40-44` (regra 4);
   - `.github/workflows/extension-gate.yml`: `workflow_dispatch` e PR com filtro de caminho; `ubuntu-24.04` (Xvfb), `macos-15` e `windows-2025`; publica os JSONL e as capturas.
+    - No Linux, o Xvfb roda sempre com um gerenciador de janelas mínimo (`openbox`, do apt do `ubuntu-24.04`): sem ele não há `alwaysOnTop` (EWMH), tela cheia nem troca de foco entre janelas.
 - **Modify:**
   - `src-tauri/Cargo.toml` (feature `attach-gate`);
   - `.github/workflows/ci.yml` (`release-guard` ganha `attach-gate-record`);
+  - `scripts/headless/run-linux.sh`: com `LINEA_E2E_EXTENSION=1` ou `LINEA_EXTENSION_GATE=1`, sobe o `openbox` no display do Xvfb antes do app e o derruba no `on_exit`;
   - `docs/spikes/` ganha `extension-gate.md` com os números.
 
 **Interfaces:**
@@ -263,13 +278,16 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
 - [ ] **Step 1: O arnês funciona.** `harness_loads_the_extension_on_the_fake_youtube`:
   - o Chrome for Testing abre `https://www.youtube.com/watch?v=lineaext001` servido pelo falso;
   - o content script da sonda roda;
-  - o service worker aparece no CDP.
+  - o service worker aparece no CDP;
+  - o id que o Chrome dá à sonda (que tem um `key` de teste no manifesto) é registrado com a chave, para o teste `extension_id_from_key_matches_a_known_pair` da Task 2.
 
   Registrar também se o Chrome de marca da máquina aceita `--load-extension` (esperado: não).
-  - O `www.youtube.com` está na lista HSTS embutida do Chrome e pode ter pinos de chave. Se o `--ignore-certificate-errors-spki-list` não bastar, a outra forma é uma CA do teste instalada no repositório NSS do perfil temporário (âncoras locais não passam pela conferência de pinos). O portão escolhe uma e o arnês fica só com ela.
-  - **Foco sob o Xvfb:** `document.hasFocus()` e o `windowFocused` do relatório ficam verdadeiros com a janela do Chrome ativa? Sem gerenciador de janelas, talvez nunca fiquem. Se não ficarem, o `run-linux.sh` passa a subir um gerenciador mínimo (conferir qual está no apt do `ubuntu-24.04`) só no e2e da extensão.
+  - O `www.youtube.com` está na lista HSTS embutida do Chrome e pode ter pinos de chave. O arnês usa só o `--ignore-certificate-errors-spki-list` (com o `--user-data-dir` temporário, que a bandeira exige), nos três SOs. Um repositório NSS do perfil só existiria no Linux (Mac e Windows usam o repositório do sistema), então não é alternativa. Se a bandeira não bastar em algum SO, o portão para e volta ao dono com o erro.
+  - **Foco sob o Xvfb com o `openbox`:** `document.hasFocus()` e o `windowFocused` do relatório ficam verdadeiros com a janela do Chrome ativa, e falsos depois que o CDP ativa outra janela.
 - [ ] **Step 2: Rede local.**
   - O `fetch` do service worker para `http://127.0.0.1:47731` chega sem pedido de permissão. Registrar a versão do Chrome e qualquer aviso de Local Network Access.
+    - O pedido de permissão de rede local entrou no Chrome 142, e um service worker só faz o pedido se a permissão já foi dada antes (https://developer.chrome.com/blog/local-network-access). O Edge diz que extensões com permissão de host podem falar com a rede local (https://learn.microsoft.com/en-us/deployedge/ms-edge-local-network-access). Para o Chrome não achei texto que isente a extensão com permissão de host: é isso que este passo mede, no Chrome for Testing fixado e no Edge.
+    - Registrar se chega o preflight com `Access-Control-Request-Private-Network: true`, e que a ponte responde a ele.
   - Uma página comum (`https://www.youtube.com` falso) tentando o mesmo `fetch` com JSON recebe erro de CORS, conferido pelo console da página.
 - [ ] **Step 3: Coordenadas.**
   - Para vídeos de 640 × 360 e 1280 × 720, com a janela em 3 posições e, onde o runner deixar, com escala de 100 %, 150 % e 200 %:
@@ -279,32 +297,31 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - **Aprovação:** pior caso ≤ 8 px físicos.
   - O Mac e o Windows com escala ≠ 100 % que o CI não tiver são medidos na VM Windows (150 %) e no Mac do dono (Retina), uma vez.
 - [ ] **Step 4: A janela colada.**
-  - O `attach_gate` põe a janela nas coordenadas e relê `outer_position`. A captura mostra a janela sobre o vídeo.
-  - O clique transparente: um `document.elementFromPoint` disparado pelo CDP no ponto da janela acerta o `<video>`. O clique real fica para o dono julgar no app.
-  - **Tela cheia** (`Browser.setWindowBounds { windowState: "fullscreen" }`): a janela aparece por cima? No Mac, também com `set_visible_on_all_workspaces(true)`.
+  - **Posição de ponta a ponta:** o `attach_gate` põe a janela Tauri nas coordenadas calculadas, relê `outer_position` e `outer_size`, e a captura acha a janela (pintada de verde liso) sobre o retângulo magenta. **Aprovação:** a base e a esquerda da janela a ≤ 8 px físicos da base e da esquerda do vídeo, nas mesmas posições e escalas do Step 3.
+  - **Clique transparente:** `set_ignore_cursor_events(true)` dá `Ok`, e a bandeira nativa confirma: `ignoresMouseEvents` da `NSWindow` no Mac, `WS_EX_TRANSPARENT` no `GWL_EXSTYLE` no Windows, região de entrada vazia (XShape) no X11. O CDP não serve aqui: o `elementFromPoint` só vê o DOM do Chrome, não a janela por cima. O clique real fica para o dono julgar no app.
+  - **Tela cheia** (`Browser.setWindowBounds { windowState: "fullscreen" }`): a janela aparece por cima? No Mac a janela `main` já é `visibleOnAllWorkspaces` (`tauri.conf.json:24`), o que não basta para o espaço de tela cheia de outro app: medir com `NSWindowCollectionBehaviorFullScreenAuxiliary` ligado na janela, pelo `ns_window()`.
   - **Linux sob Wayland:** registrar só que `set_position` não tem efeito, se houver um runner com Wayland. Senão, "não medido", e vale a regra do repo antigo.
   - **Foco:** com a janela colada, o Chrome continua com `document.hasFocus()` verdadeiro por 3 s, por SO. Registrar o que é preciso para isso (`set_focusable(false)`, a janela não ativada ao mover).
 - [ ] **Step 5: Casamento e anúncio, no YouTube real** (PC Linux de testes e Mac do dono, com a sonda e o `probe watch` do `linea-media` lado a lado), nos 32 clipes de `scripts/fixtures/embed-gate-videos.json`:
-  - o `title`/`artist` do sistema é igual ao do `mediaSession` em quantos clipes;
-  - durante um anúncio: o que o sistema mostra (título do anúncio ou do vídeo, estado, posição), o que o `mediaSession` mostra e o que a classe `ad-showing` e o `getVideoData()` dizem. Isso fixa a regra de anúncio da Task 2.
+  - o `title`/`artist` do sistema é igual ao `mediaSession.metadata` **cru** em quantos clipes (com os VEVO, os `- Topic` e os títulos traduzidos do Mac entre eles);
+  - **navegação SPA:** depois do `pushState` para o vídeo seguinte, quanto tempo o `mediaSession` e o sistema ainda mostram o título do anterior com o id novo (a guarda do metadado velho da regra de enriquecimento);
+  - durante um anúncio (antes e no meio do vídeo): o que o sistema mostra (título do anúncio ou do vídeo, estado, posição), o que o `mediaSession` mostra e o que a classe `ad-showing` e o `getVideoData()` dizem. Isso fixa a regra de título no anúncio da Task 2.
 - [ ] **Step 6: Legenda curada pelo yt-dlp** (PC Linux de testes), nos mesmos 32 clipes, com o yt-dlp fixado em `linea-sync`:
-  - `--skip-download --write-subs --sub-format json3 --sub-langs "<lang>,<lang>-.*"`;
+  - exatamente os argumentos do `subs_args` da Task 6: `--skip-download --write-subs --no-write-auto-subs --sub-format json3 --sub-langs "<lang>,<lang>-.*" --no-js-runtimes --no-warnings -o <dir>/<id>`, com `<lang>` a língua da letra do LRCLIB daquele clipe;
+  - antes, `--list-subs` de cada clipe, para saber quantos têm legenda curada naquela língua (a referência);
   - registrar:
-    - quantos têm legenda curada;
+    - quantos têm legenda curada e quantos a chamada de fato baixou;
     - o tempo de cada chamada (o upgrade precisa chegar antes da correção do ASR com o id, que levou 3,8–4,8 s, `docs/heranca.md`);
     - quantas legendas curadas estão numa língua diferente da letra do LRCLIB (a regra da língua da Task 6);
+    - os nomes dos arquivos gravados, quando a chamada grava mais de um (`en`, `en-orig`, `en-US`), para conferir a regra de escolha da Task 6;
     - qualquer erro de PO token.
-- [ ] **Step 6b: O id da loja** (documentação da Chrome Web Store e do Edge Add-ons, não verificado aqui):
-  - a loja aceita um pacote com o campo `key`?
-  - o painel da loja mostra a chave pública do item, que pode ir no `key` do manifesto de dev, para o id de dev ser o mesmo da loja?
-  - Se a loja recusar o `key`, o `pack.ts` o tira do zip. Se o painel der a chave, a lista do Chrome fica com um id só. O resultado vai para as Decisões 3 e 4.
 - [ ] **Step 7: Decidir.**
   - Passa se todas estas valem:
     - Step 2 sem pedido de permissão;
     - Step 3 dentro do erro;
-    - Step 4 sem perder o foco do navegador;
+    - Step 4 com a janela Tauri a ≤ 8 px, a bandeira de clique transparente confirmada e sem perder o foco do navegador;
     - Step 5 com casamento ≥ 30/32;
-    - Step 6 com a mediana ≤ 4 s.
+    - Step 6 com todas as legendas curadas que o `--list-subs` lista baixadas, zero bloqueio de PO token e a mediana ≤ 4 s.
   - Cada falha volta ao dono com os números e a alternativa daquele ponto:
     - Step 3 ou 4 falhando: a letra desenhada dentro da página (Decisão 1);
     - Step 6 falhando: a legenda pela extensão (Decisão 6);
@@ -314,7 +331,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
 ### Task 2: Núcleo: relatório, enriquecimento e a regra do hub
 
 **Files:**
-- **Create:** `crates/linea-core/src/browser/{mod.rs,report.rs,enrich.rs,cell.rs,tests.rs}`.
+- **Create:** `crates/linea-core/src/browser/{mod.rs,report.rs,enrich.rs,cell.rs,state.rs,key.rs,tests.rs}`.
 - **Modify:**
   - `crates/linea-core/src/{lib.rs,playback/now_playing.rs,playback/hub.rs,playback/tests.rs}`;
   - `crates/linea-sync/src/fetch/tests.rs`: o `linea-sync` não depende do `linea-core` (`crates/linea-sync/Cargo.toml`), então a regra do id fica nos dois crates. Os dois testes usam a mesma tabela de casos.
@@ -333,37 +350,56 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - `accept(&self, report: BrowserReport)`: guarda o último relatório por `tab_id`; um relatório mais velho (`position_at_ms` menor) da mesma aba é ignorado;
     - `reports(&self, now_ms) -> Vec<BrowserReport>`: só os frescos;
     - guarda também, por aba e por vídeo, a última posição de conteúdo (fora de anúncio), para a regra de anúncio;
-  - `fn enrich(system: Option<NowPlaying>, reports: &[BrowserReport], last_content_ms: impl Fn(u32, &str) -> Option<u64>, now_ms: u64) -> Enriched`:
-    - `Enriched { now_playing: Option<NowPlaying>, matched_tab: Option<u32> }`;
-    - a regra das Global Constraints, inteira; a regra de anúncio é a que a Task 1 mediu;
-  - `struct EnrichedSystem { inner: Arc<dyn NowPlayingSource>, cell: BrowserCell }`, com `impl NowPlayingSource`:
+    - e, por aba, o último par (`video_id`, `session_title`) do vídeo anterior, para a guarda do metadado velho: `is_stale_title(&self, report) -> bool`;
+    - `set_matched(&self, Option<BrowserReport>)` e `matched(&self) -> Option<BrowserReport>`: o relatório que casou no último `enrich`. Quem escreve é só o `EnrichedSource::current()`;
+  - `fn enrich(source: Option<NowPlaying>, reports: &[BrowserReport], cell: &BrowserCell, now_ms: u64) -> Enriched`:
+    - `Enriched { now_playing: Option<NowPlaying>, matched: Option<BrowserReport> }`;
+    - a faixa com `source` começando por `linea:` passa intacta, com `matched: None`;
+    - a regra das Global Constraints, inteira; a regra de título no anúncio é a que a Task 1 mediu;
+  - `struct EnrichedSource { inner: Arc<dyn NowPlayingSource>, cell: BrowserCell }`, com `impl NowPlayingSource`. O `inner` é o `SourceRouter` inteiro (Architecture):
     - `name()` é o do `inner`;
-    - `current()` é `enrich(inner.current(), …).now_playing`;
+    - `current()` é `enrich(inner.current(), …)`: grava o `matched` no `cell.set_matched` e devolve o `now_playing`;
     - `act()` vai direto ao `inner`;
-    - `matched(&self, now_ms) -> Option<BrowserReport>`: o relatório que casou, para a faixa colada (Task 5).
+    - `matched(&self) -> Option<BrowserReport>`: o `cell.matched()`, para a faixa colada (Task 5).
+  - `pub fn extension_id_from_key(key_base64: &str) -> String`: sha256 do DER, os 32 primeiros dígitos hexadecimais trocados de `0-f` para `a-p` (a regra do Chrome para o id). Fica aqui porque o `linea-core` já depende do `base64` (`crates/linea-core/Cargo.toml:19`) e o `src-tauri` não;
+  - **O estado do navegador**, que o hub mostra e o app escreve:
+    - `enum AttachBlocked`, em kebab-case: `Platform | Fullscreen | Unfocused | Hidden | Small | NoLyrics | Player | WindowHidden` (`platform | fullscreen | unfocused | hidden | small | no-lyrics | player | window-hidden`);
+    - `struct BrowserState { bridge: BridgeStatus, tabs: usize, matched_tab: Option<u32>, attached: bool, attach_blocked: Option<AttachBlocked> }`, em camelCase, com `enum BridgeStatus { Off, On, PortBusy }` (`off | on | port-busy`);
+    - `struct BrowserStatusCell`, `Arc<Mutex<BrowserState>>`, com `set_bridge`, `set_attach(attached, blocked)` e `get()`. A ponte (Task 3) escreve `bridge`; a faixa colada (Task 5) escreve `attached` e `attach_blocked`; `tabs` (o número de abas com relatório fresco) e `matched_tab` (o `tab_id` de `BrowserCell::matched()`) o hub lê do `BrowserCell` no `state()`.
   - `NowPlaying::identity(&self) -> String`: o `document_identity` de hoje. `track_key()` passa a usá-lo.
   - **Hub:**
+    - `HubOptions` (do plano 5) ganha `browser: Option<(BrowserCell, BrowserStatusCell)>`; o `state()` preenche `AppState.browser: Option<BrowserState>` a partir dele (`None` sem extensão configurada);
     - `Current` guarda a `identity`, o `sticky_video_id: Option<String>` e `id_restarted: bool` ao lado da `key`;
     - `fn is_enrichment(current_identity: &str, current_key: &str, np: &NowPlaying) -> bool`, pura: mesma identidade e um dos dois sem id;
-    - o `NowPlaying` que o hub segue leva o `sticky_video_id` quando o da fonte vem `None` com a mesma identidade;
+    - `fn same_track(current: &Current, np: &NowPlaying) -> bool`, pura: `current.key == np.track_key()` ou `is_enrichment`. É a única comparação de faixa do hub: o `tick()`, o `state()` (hoje `hub.rs:210-229`) e o `start_pending_sync()` (hoje `hub.rs:310-318`) a usam no lugar do `current.key == key`;
+    - o `NowPlaying` que o hub segue e mostra no `state()` leva o `sticky_video_id` quando o da fonte vem `None` com a mesma identidade;
     - as consequências estão nas Global Constraints.
 
 - [ ] **Step 1: Testes que falham** (`browser/tests.rs` e `playback/tests.rs`):
   - `a_report_that_matches_gives_the_id_and_the_position`;
   - `a_report_for_another_song_does_nothing`;
-  - `no_system_track_no_effect`: sem faixa do sistema, nem o relatório mais fresco cria uma;
+  - `no_system_track_no_effect`: sem faixa da fonte, nem o relatório mais fresco cria uma;
   - `the_player_is_never_enriched`: `source == "linea:youtube"` passa intacto;
+  - `the_fake_source_is_enriched_like_the_system`: o `EnrichedSource` sobre um `SourceRouter` com o `fake` tocando dá o id do relatório que casa;
+  - `the_raw_session_metadata_must_match`: `sessionArtist` `"OliviaRodrigoVEVO"` casa com o artista `"OliviaRodrigoVEVO"` do sistema e não com `"Olivia Rodrigo"`; `sessionTitle: null` nunca casa;
+  - `a_stale_session_title_after_navigation_never_pairs_with_the_new_id`: a aba vai de `lineaext001` para `lineaext002` com o `sessionTitle` ainda o do primeiro; o relatório não casa até o título mudar;
   - `a_stale_report_does_nothing` (1.501 ms);
   - `a_far_position_does_nothing` (5.001 ms de diferença);
   - `only_the_matching_tab_enriches`;
   - `two_matching_tabs_pick_the_freshest`, com o desempate por `tab_id`;
   - `an_older_report_from_the_same_tab_is_ignored`;
   - `an_ad_freezes_the_position`: com `ad: true`, `playing == false` e a posição é a última de conteúdo (0 sem nenhuma);
+  - `a_mid_roll_ad_still_matches`: conteúdo em 90 s, `<video>` do anúncio em 3 s e o sistema em outro estado; o relatório com `ad: true` casa e congela em 90 s;
   - `validation_refuses_bad_reports`: versão 2, id `"abc"`, `"../x"` e `"OA2YUsJyQI0x"`, DPR 0, `NaN`;
   - `unknown_fields_are_refused`;
   - `video_id_rule_matches_linea_sync`: a mesma tabela de casos que o teste de `youtube_video_id`;
+  - `extension_id_from_key_matches_a_known_pair`: um par chave/id do Chrome (o da Task 1, Step 1);
+  - `attach_blocked_serializes_in_kebab_case`: as 8 variantes;
   - **Hub:**
     - `enrichment_is_not_a_track_change`: com a letra `found`, o id chegando não muda o `epoch`, a letra nem a capa;
+    - `state_never_flashes_loading_on_enrichment`: chama `state()` direto, sem `tick()`, logo depois de o id chegar e logo depois de o relatório envelhecer; a letra e a capa continuam `found` e o `nowPlaying` tem o id grudado;
+    - `a_pending_sync_starts_after_the_id_arrives`: com a sincronia pendente, o `start_pending_sync()` chamado com o id já chegado (antes do próximo `tick()`) começa a sessão;
+    - `the_state_carries_the_browser_cells`: o `AppState.browser` mostra o `bridge`, o `attached` e o `attach_blocked` escritos nas células;
     - `losing_the_id_keeps_the_lyrics`;
     - `the_id_restarts_a_sync_that_has_not_corrected`: o `SyncProvider` que grava recebe um 2º pedido, com `video_id`; depois de `Corrected`, não;
     - `a_flapping_id_restarts_the_sync_at_most_once`: o id vai `None → Some → None → Some → None → Some`; o `SyncProvider` recebe exatamente 2 pedidos, e o `NowPlaying` do estado mantém o id grudado;
@@ -380,26 +416,26 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
 **Files:**
 - **Create:** `src-tauri/src/bridge/{mod.rs,server.rs,security.rs,tests.rs}`.
 - **Modify:**
-  - `src-tauri/src/{lib.rs,app_state.rs}`: o `EnrichedSystem` no lugar da fonte do sistema no roteador;
-  - `crates/linea-core/src/playback/hub.rs` (`AppState.browser`);
-  - `src-tauri/src/control/{server.rs,mod.rs}` (rota `extension/report`);
+  - `src-tauri/src/{lib.rs,app_state.rs}`: o `EnrichedSource` embrulha o `SourceRouter` (Task 2), e o `HubOptions.browser` recebe as duas células;
+  - `src-tauri/src/control/{server.rs,mod.rs}`: rota `extension/report`, e o `GET window` passa a dar a posição (abaixo);
   - `tools/linea-ctl.ts`, `tools/linea-ctl.test.ts`;
   - `.github/workflows/ci.yml` (`release-guard`).
 
 **Interfaces:**
-- **Consumes:** Task 2.
+- **Consumes:** Task 2 (`BrowserCell`, `BrowserStatusCell`, `BrowserState`, `extension_id_from_key`).
 - **Produces:**
   - `bridge::security`:
     - `BRIDGE_PORT = 47731`, `MAX_REPORT_BYTES = 16_384`, `EXTENSION_ORIGINS: &[&str]`;
-    - `fn check(method: &str, host: Option<&str>, origin: Option<&str>, content_type: Option<&str>, length: usize) -> Result<(), u16>`, pura, na ordem das Global Constraints;
-    - `fn extension_id_from_key(key_base64: &str) -> String`: sha256 do DER, os 32 primeiros dígitos hexadecimais trocados de `0-f` para `a-p`. É a regra do Chrome para o id.
-  - `bridge::server::start(cell: BrowserCell, reply: Arc<dyn Fn(Option<u32>) -> Reply + Send + Sync>) -> Result<BridgeServer, BridgeError>`:
-    - `BridgeError::PortBusy` quando o bind falha;
+    - `fn check(method: &str, host: Option<&str>, origin: Option<&str>, content_type: Option<&str>, length: usize) -> Result<(), u16>`, pura, na ordem das Global Constraints (`OPTIONS` só confere `Host` e `Origin`; o tipo de mídia do `POST` sem diferença de maiúsculas e sem parâmetros);
+    - `fn preflight_headers(origin: &str) -> [(&'static str, String); 4]`: os quatro cabeçalhos do preflight, com `Access-Control-Allow-Private-Network: true`.
+  - `bridge::server::start(cell: BrowserCell, status: BrowserStatusCell, reply: Arc<dyn Fn(Option<u32>) -> Reply + Send + Sync>) -> Result<BridgeServer, BridgeError>`:
+    - `BridgeError::PortBusy` quando o bind falha, e o `status` fica `PortBusy`; no bind certo, `On`;
     - uma thread que atende até o `drop`;
     - `Reply { attached: bool, hide_captions: bool }`, calculado pelo app para a aba que pediu.
-  - `AppState.browser: BrowserState { bridge: "on" | "port-busy", tabs: usize, matched_tab: Option<u32>, attached: bool, attach_blocked: Option<String> }`, em camelCase. O `attach_blocked` vem da Task 5 e é um de `"platform" | "fullscreen" | "unfocused" | "hidden" | "small" | "no-lyrics" | "player"`.
+  - `AppState.browser: Option<BrowserState>`, o da Task 2 (`None` sem extensão configurada); o `attach_blocked` vem da Task 5, uma das 8 variantes de `AttachBlocked`.
   - **Controle:**
     - `POST extension/report <BrowserReport>` chama o mesmo `cell.accept` da ponte e responde o mesmo `Reply`;
+    - `GET window` passa de `{ width, height }` (hoje `control/server.rs:174-180`, do `inner_size`) para `{ width, height, x, y, outerWidth, outerHeight, scaleFactor }`: `x`/`y` do `outer_position` e `outerWidth`/`outerHeight` do `outer_size`, em pixels físicos; `width`/`height` continuam os mesmos, para os testes de hoje;
     - `linea-ctl extension report FILE|-`;
     - `linea-ctl wait --attached true|false`.
 
@@ -410,8 +446,10 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `another_extension_is_refused`: `chrome-extension://` com outro id dá 403;
   - `no_origin_is_refused`;
   - `a_rebinding_host_is_refused`: `Host: evil.example:47731` dá 403;
-  - `plain_text_is_refused`: `text/plain` dá 415, o formato que o antigo usava;
-  - `the_preflight_only_answers_the_extension`;
+  - `plain_text_is_refused`: `text/plain` dá 415, o formato que um pedido "simples" de página usaria;
+  - `json_with_a_charset_is_accepted`: `Application/JSON; charset=utf-8` dá 200;
+  - `the_preflight_passes_without_a_content_type`: um `OPTIONS` da origem da lista, com `Access-Control-Request-Method: POST`, `Access-Control-Request-Headers: content-type` e `Access-Control-Request-Private-Network: true` e sem `Content-Type`, dá 204 com os quatro cabeçalhos, `Access-Control-Allow-Private-Network: true` entre eles;
+  - `the_preflight_only_answers_the_extension`: o mesmo `OPTIONS` de outra origem dá 403 sem nenhum cabeçalho de CORS;
   - `a_big_body_is_refused` (16.385 bytes dá 413);
   - `a_bad_report_is_422` (id inválido, campo desconhecido);
   - `the_reply_carries_no_state`: as chaves da resposta são exatamente `ok`, `attached` e `hideCaptions`;
@@ -419,9 +457,10 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `a_busy_port_leaves_the_app_running`: com a porta ocupada, `BridgeError::PortBusy`, e o `AppState` diz `port-busy`;
   - `the_allowlist_has_the_manifest_key_id`: `extension_id_from_key(<key do manifesto>)` está em `EXTENSION_ORIGINS`. Conferido contra o id que o Chrome mostra na Task 1;
   - `the_control_route_feeds_the_same_cell` (`control/mod.rs`);
+  - `window_reports_its_physical_position` (`control/mod.rs`): o `GET window` tem `x`, `y`, `outerWidth`, `outerHeight` e `scaleFactor`, e `width`/`height` não mudam;
   - `linea-ctl.test.ts`: os pedidos dos dois subcomandos novos.
 - [ ] **Step 2:** falham.
-- [ ] **Step 3: Implementar.** O `release-guard` ganha `extension/report` e `LINEA_YTDLP_SUBS_FILE`.
+- [ ] **Step 3: Implementar.** O `release-guard` ganha `extension/report`, `LINEA_YTM_URL` e `LINEA_YTDLP_SUBS_FILE`.
 - [ ] **Step 4:** os testes passam; o clippy passa com e sem `control`; o e2e base continua verde.
 - [ ] **Step 5:** commit `feat(extensão): ponte local com origem, host e formato conferidos`.
 
@@ -429,26 +468,26 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
 
 **Files:**
 - **Create** (todos JavaScript puro; os transplantados com o cabeçalho `// Origem: lyric-overlay-plus 88cc64d6:browser-extension/<arquivo>`):
-  - `extension/manifest.json`: MV3, `name` e `description` de `_locales`, `key` (a chave pública de dev), as permissões das Global Constraints, `minimum_chrome_version` (a versão que a Task 1 mediu);
+  - `extension/manifest.json`: MV3, `name` e `description` de `_locales`, `key` (a chave pública de dev; Global Constraints, `EXTENSION_ORIGINS`), as permissões das Global Constraints, `minimum_chrome_version` (a versão que a Task 1 mediu);
   - `extension/provider.js`: de `provider.js`, sem `CONTROL_ENDPOINT` nem as constantes de legenda;
   - `extension/video-geometry.js`: de `video-geometry.js`, mais `readGeometry()` com os números crus das Global Constraints e `fullscreen`;
-  - `extension/youtube-metadata.js`: de `youtube-metadata.js`, só título, artista, id, a guarda de vídeo velho e a detecção de anúncio (`isYouTubeAdShowing`, `isYouTubeAdMedia`). Sai capa, playlist e prefetch;
-  - `extension/page-state.js` (MAIN world): de `page-media-state.js`, só `readVideoDetails`, `readMediaSession` e o `postMessage` do estado, sem `fetch`/XHR observados, sem transcript, sem controle;
-  - `extension/report.js`: de `bridge-reporting.js`, `makeReport` (sem DPR, sem legenda, sem URL), `makeScheduler`, `makeGeometryChangeDetector`, `makeGeometryBurstScheduler`, `computeVideoVisibleRatio` e `sendReport` (pelo service worker);
+  - `extension/youtube-metadata.js`: de `youtube-metadata.js`, só o id do vídeo, a guarda de resposta velha do player (`readInitialPlayerResponse` com o `videoId` conferido) e a detecção de anúncio (`isYouTubeAdShowing`, `isYouTubeAdMedia`). Sai o título e o artista (vêm crus do `mediaSession`, pelo `page-state.js`), o `normalizeYouTubeArtistName`, a capa, a playlist e o prefetch;
+  - `extension/page-state.js` (MAIN world): de `page-media-state.js`, só `readVideoDetails` (para o id e a duração), `readMediaSession` (o `title`/`artist` crus do `navigator.mediaSession.metadata`, ou `null`) e o `postMessage` do estado, sem `fetch`/XHR observados, sem transcript, sem controle;
+  - `extension/report.js`: de `bridge-reporting.js`, `makeReport` (sem DPR, sem legenda, sem URL; `sessionTitle`/`sessionArtist` sem nenhuma troca nem normalização), `makeScheduler`, `makeGeometryChangeDetector`, `makeGeometryBurstScheduler` e `sendReport` (pelo service worker). O `computeVideoVisibleRatio` não vem: a fração visível é do Rust (`attached::geometry::visible_ratio`, Task 5). Durante anúncio, o relatório sai com `ad: true`, em vez do `return` cedo de `bridge-reporting.js:580-592`;
   - `extension/captions-hide.js`: um `<style>` com id fixo que esconde `.ytp-caption-window-container`, ligado e desligado só pela resposta;
   - `extension/lifecycle.js`: de `lifecycle.js`, com a guarda de versão e a limpeza em `pagehide`;
   - `extension/background.js`: de `background.js`:
     - repassa o relatório ao app com `fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body })`, com teto de 1.200 ms (`FETCH_TIMEOUT_MS`);
     - acrescenta `tabId` (de `sender.tab.id`);
     - devolve a resposta ao content script;
-    - injeta nas abas abertas ao instalar ou atualizar (`injectContentScript`, sem o `reloadExistingYoutubeTabs`);
-  - `extension/options.{html,js}`: a opção das legendas (`chrome.storage.sync`) e o estado da ponte ("Linea conectado" ou "Linea não encontrado: abra o app"), lido da última resposta;
+    - grava o estado da ponte em `chrome.storage.session` (`{ reachable: bool, atMs }`) a cada resposta ou erro, porque o service worker do MV3 dorme e perde o que está em memória;
+    - injeta nas abas abertas ao instalar ou atualizar (`injectContentScript` por `chrome.scripting.executeScript`, sem o `reloadExistingYoutubeTabs`);
+  - `extension/options.{html,js}`: a opção das legendas (`chrome.storage.sync`) e o estado da ponte, lido do `chrome.storage.session`: "Linea conectado" se `reachable` e `atMs` tem ≤ 5 s; senão "Linea não encontrado: abra o app" (sem registro também);
   - `extension/_locales/{pt_BR,en}/messages.json`, `extension/icons/` (os 4 PNGs do antigo);
   - `extension/tests/{content.test.js,background.test.js,manifest.test.js}` e `extension/tests/helpers/bun-timer-compat.mjs` (de `__test-helpers__/bun-timer-compat.mjs`);
-  - `scripts/extension/pack.ts`: o zip da extensão, só com os arquivos do manifesto (sem `tests/`), com a versão do `package.json`.
+  - `scripts/extension/pack.ts`: o zip das lojas, só com os arquivos do manifesto (sem `tests/`), com a versão do `package.json` e o `manifest.json` **sem o campo `key`** (Global Constraints, `EXTENSION_ORIGINS`). O `extension/manifest.json` do repo continua com o `key`, para o id de dev.
 - **Modify:**
-  - `bunfig.toml`: `extension/tests` entra no `bun test`;
-  - `AGENTS.md` (layout: `extension/`);
+  - `AGENTS.md` (layout: `extension/`). O `bun test` já acha `extension/tests/*.test.js` sozinho (não há `bunfig.toml` no repo);
   - `THIRD_PARTY.md`, se algum ícone tiver licença própria (conferir no antigo).
 
 **Interfaces:**
@@ -462,7 +501,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - `detects active YouTube ads so they do not enter lyric sync`, `does not suppress a playing SPA video for a hidden advertisement module`, `retains a visible advertisement when another indicator is hidden`, `detects YouTube ads by duration mismatch with the target player response`, `does not trust a lingering ad-showing class once the real media is back`;
     - `selects the largest visible video rect above the minimum area`;
     - `includes the current video playback clock in reports`, `includes page visibility and window focus …`, `carries YouTube player controls visibility …` (os 3 de controles);
-    - `includes YouTube artist metadata …`, `prefers mediaSession artist over videoDetails author …`, os dois `drops a STALE videoDetails …`, `includes the current YouTube video id …`, `reads YouTube artist metadata from the player response`, `normalizes YouTube channel artist suffixes …`, `ignores stale YouTube player responses for a previous SPA video`, `prefers visible YouTube watch metadata after playlist navigation`;
+    - `includes the current YouTube video id …` e `ignores stale YouTube player responses for a previous SPA video` (o id e a duração). Os de título e artista não vêm (`includes YouTube artist metadata …`, `prefers mediaSession artist over videoDetails author …`, os dois `drops a STALE videoDetails …`, `reads YouTube artist metadata from the player response`, `normalizes YouTube channel artist suffixes …`, `prefers visible YouTube watch metadata after playlist navigation`): todos testam a escolha ou a normalização de título e artista a partir do `videoDetails` ou do DOM, que o relatório novo não faz;
     - `coalesces scheduler bursts into one report`, `detects video geometry changes without waiting for the sync heartbeat`, `uses a short animation-frame burst for geometry changes`;
     - `does not report YouTube home hover previews as active video bounds`;
     - `reports YouTube Music playback even when there is no attachable video rectangle`, `uses YouTube Music page media state when playback keeps the root URL`, `reports YouTube Music playback from a zero-size media element`;
@@ -470,9 +509,16 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - os 3 de `ytInitialPlayerResponse` × script.
 
     Onde o nome antigo cita "bounds", o teste novo fala em relatório e geometria crua.
-  - **Portados de `background.test.js`:** os de injeção nas abas existentes. Os de controle de mídia não vêm.
+  - **Portados de `background.test.js`:** os do repasse ao app, com o relatório no lugar dos "bounds": `forwards video bounds messages to the native companion server`, `ignores unknown runtime messages`, `forwards the app's accept verdict and status for bounds responses`, `forwards a rejected snapshot as accepted:false while the app stays reachable` e `reports ok:false only when the app is unreachable`.
+    - Não vêm: os dois de abas (`background.test.js:365-393`), que testam o `chrome.tabs.reload` que sai (no lugar, os testes novos de injeção abaixo); o do heartbeat; e os do controle de mídia e do motor (`media-control`, comandos drenados, `nextVideo`, payloads do mundo MAIN).
   - **Novos:**
-    - `every_content_script_loads_and_builds_a_report`: carrega os arquivos na ordem do `manifest.json` e monta um relatório com todos os campos, sem exceção (Review Focus 7);
+    - `every_content_script_loads_and_builds_a_report`: carrega os arquivos na ordem do `manifest.json` e monta um relatório com todos os campos, sem exceção (Review Focus 8);
+    - `the_report_sends_the_raw_media_session_metadata`: com `mediaSession.metadata = { title: "Olivia Rodrigo - drivers license (Official Video)", artist: "OliviaRodrigoVEVO" }` e um `videoDetails` com outro título e autor, o relatório leva exatamente os dois do `mediaSession`;
+    - `no_media_session_no_title`: sem `mediaSession.metadata`, `sessionTitle` e `sessionArtist` vão `null`, mesmo com `videoDetails` e título no DOM;
+    - `an_ad_is_reported_not_skipped`: com `ad-showing` e a mídia do anúncio, sai um relatório com `ad: true`;
+    - `install_injects_into_open_youtube_tabs`: no `onInstalled` (`install` e `update`), o `chrome.scripting.executeScript` é chamado para cada aba do YouTube e do YouTube Music aberta, com os arquivos do manifesto na ordem, e `chrome.tabs.reload` nunca;
+    - `chrome_update_injects_nothing`: no `onInstalled` com `reason: "chrome_update"`, nenhuma injeção;
+    - `the_bridge_status_survives_the_worker`: a resposta grava `{ reachable, atMs }` no `chrome.storage.session`; o `options.js` mostra "conectado" com o registro de ≤ 5 s e "não encontrado" com um mais velho ou sem registro;
     - `the_report_has_raw_css_numbers`: nenhum campo multiplicado pelo DPR;
     - `the_report_never_carries_the_url_or_artwork`;
     - `background_posts_json_with_the_tab_id`: `Content-Type: application/json`, corpo com `tabId`, para `http://127.0.0.1:47731/v1/report`;
@@ -483,13 +529,14 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - `permissions_are_exactly_the_allowed_ones`;
     - `hosts_are_only_youtube_and_the_bridge`;
     - `every_script_in_the_manifest_exists_and_has_its_origin_header` (transplantados) ou nenhum (novos);
-    - `the_key_gives_the_dev_id` (o mesmo cálculo da Task 3, em JS);
+    - `the_key_gives_the_dev_id` (o mesmo cálculo do `extension_id_from_key` da Task 2, em JS);
+    - `the_store_zip_has_no_key` (`scripts/extension/pack.test.ts`): o `manifest.json` de dentro do zip não tem `key` e, fora isso, é igual ao do repo;
     - `both_locales_have_every_message`.
 - [ ] **Step 2:** `bun test extension` falha.
-- [ ] **Step 3: Implementar.** Gerar o par de chaves de dev (`openssl genrsa 2048`); só a pública vai para o `key`, e a privada é descartada (o id de dev só depende da pública).
+- [ ] **Step 3: Implementar.** Gerar o par de chaves de dev (`openssl genrsa 2048`); só a pública vai para o `key`, e a privada é descartada (o id de dev só depende da pública). Essa chave vale até o dono mandar o primeiro rascunho à Chrome Web Store (Task 8, Step 5).
 - [ ] **Step 4: Verificar.**
   - `bun test` passa.
-  - `bun scripts/extension/pack.ts` gera o zip, e a lista de arquivos dele é exatamente a do manifesto mais `_locales` e `icons`.
+  - `bun scripts/extension/pack.ts` gera o zip; a lista de arquivos dele é exatamente a do manifesto mais `_locales` e `icons`, e o manifesto dele não tem `key`.
   - `wc -l extension/*.js` registrado no commit (a meta é bem abaixo das ~5 mil do antigo).
 - [ ] **Step 5:** commit `feat(extensão): extensão MV3 que reporta id, posição e geometria do vídeo à ponte local`.
 
@@ -498,15 +545,15 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
 **Files:**
 - **Create:**
   - `src-tauri/src/attached/{mod.rs,geometry.rs,policy.rs,window.rs,tests.rs}`;
-  - `src/lib/AttachedStrip.svelte`, de `src/lib/AttachedStrip.svelte` do antigo, sem a capa desenhada (só a amostra de tinta, como lá);
-  - `src/lib/attached.ts`, `src/lib/attached.test.ts`.
+  - `src/lib/AttachedStrip.svelte`, de `src/lib/AttachedStrip.svelte` do antigo, sem a capa desenhada (só a amostra de tinta, como lá). O que ele importa já existe aqui: `dockLineFitScale` e as constantes `DOCK_*` em `src/lib/dock.ts`, `wordPieces` em `src/lib/wordHighlight.ts`, `sampleEdgeHSB` e `glassColorForWhiteLyrics` em `src/lib/coverTint.ts`;
+  - `src/lib/attached.ts`, `src/lib/attached.test.ts`: `attachedProps(state: AppState, positionMs: number): AttachedProps`, a tradução do estado para as props do `AttachedStrip` (`title`, `cover`, `currentLine`, `currentLineData`, `currentLineEndsAtMs`, `currentWordIndex`, `positionMs`, `lyricsPhase`), com a mesma linha ativa de `activeLine.ts` que as outras superfícies usam.
 - **Modify:**
   - `src-tauri/src/{lib.rs,app_state.rs,window.rs}`;
   - `src/App.svelte`, `src/lib/{surface.ts,surface.test.ts,state.ts,state.test.ts,i18n.ts,fixtures.ts}`;
-  - `scripts/snapshots.ts`: fixtures `attached-line`, `attached-words`, `attached-loading`, `attached-controls`.
+  - `scripts/snapshots.ts`: fixtures `attached-dark` (capa escura), `attached-light` (capa clara), `attached-words` (destaque por palavra) e `attached-loading`. Os controles do YouTube visíveis só sobem a janela no Rust (`strip_frame`), não mudam o desenho, então não têm fixture.
 
 **Interfaces:**
-- **Consumes:** `EnrichedSystem::matched` (Task 2), `AppState.browser` (Task 3).
+- **Consumes:** `EnrichedSource::matched`, `AttachBlocked` e `BrowserStatusCell` (Task 2).
 - **Produces:**
   - `attached::geometry`:
     - `fn screen_rect(os: Os, g: &Geometry) -> Option<PhysicalRect>`: a fórmula que a Task 1 aprovou para cada SO. `None` para números fora de `−10_000..20_000` (o `is_valid_video_bounds` antigo);
@@ -516,19 +563,25 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - `fn attach_supported(os: Os, xdg_session_type: Option<&str>, wayland_display: Option<&str>, display: Option<&str>) -> bool`: o `x11_session_from_env` antigo no Linux; Mac e Windows conforme a Task 1;
     - `fn decide(input: AttachInput, prev: AttachState) -> AttachState`, pura:
       - `AttachInput { report: Option<BrowserReport>, lyrics_found: bool, player_owns_clock: bool, player_shown: bool, window_hidden_by_user: bool, supported: bool, fullscreen_ok: bool }`;
-      - `AttachState { attached: bool, blocked: Option<Blocked>, debounce: AttachedExitDebounce }`;
+      - `AttachState { attached: bool, blocked: Option<AttachBlocked>, debounce: AttachedExitDebounce }`, com o `AttachBlocked` da Task 2;
       - as regras de colar das Global Constraints;
-      - `Blocked` em kebab-case: `platform | fullscreen | unfocused | hidden | small | no-lyrics | player | window-hidden`;
       - `window_hidden_by_user` é `true` depois do "esconder" da bandeja ou do botão de fechar (`window::hide_on_close`), e volta a `false` quando a pessoa mostra a janela de novo.
   - `attached::window`:
     - `fn reconcile(window: &WebviewWindow, state: &AttachState, frame: Option<Frame>, saved: &mut Option<SavedFrame>)`;
-    - ao colar, guarda posição, tamanho e mínimo, tira o mínimo, `set_ignore_cursor_events(true)`, faz a janela não receber foco (o que a Task 1 mediu por SO), põe a moldura sem ativá-la e, no Mac, `set_visible_on_all_workspaces(true)` se a Task 1 aprovou a tela cheia;
-    - ao descolar, desfaz tudo na ordem inversa.
+    - `SavedFrame { position, size, min_size, max_size, fullscreen_auxiliary: bool }`: guarda só o que o colar vai mudar;
+    - **ao colar:**
+      - guarda o `SavedFrame`. Se a janela está no tamanho compacto do `nolyrics` (`COMPACT_SIZE`, o que o `App.svelte` fixa com mínimo e máximo), guarda o tamanho de antes do compacto (o `sizeBeforeCompact` de `App.svelte:167-184`), nunca o `COMPACT_SIZE` passageiro. O `App.svelte` o informa ao Rust pelo comando novo `compact_frame(before: Option<Size>)`, chamado quando aplica e quando solta o compacto;
+      - tira o mínimo e o máximo (`set_min_size(None)` e `set_max_size(None)`);
+      - `set_ignore_cursor_events(true)`;
+      - faz a janela não receber foco (o que a Task 1 mediu por SO) e põe a moldura sem ativá-la;
+      - no Mac, liga `NSWindowCollectionBehaviorFullScreenAuxiliary` se a Task 1 aprovou a tela cheia. O `visibleOnAllWorkspaces` já é da janela (`tauri.conf.json:24`) e não é tocado;
+    - **ao descolar:** desfaz, na ordem inversa, só o que o colar mudou (moldura, mínimo, máximo, cliques, foco e, no Mac, o `FullScreenAuxiliary`, voltando ao valor guardado). O `visibleOnAllWorkspaces` fica ligado.
   - **Quem chama:** o `reconcile` roda a cada relatório aceito pela ponte (a faixa segue a janela do navegador sem esperar o ticker) e no ticker de 250 ms (o relatório que envelheceu descola).
-  - **Saída:** `AppState.browser.attached` e `attach_blocked`, e a resposta da ponte (`attached`, `hide_captions`) sai do mesmo `AttachState`.
+  - **Saída:** o `BrowserStatusCell.set_attach(attached, blocked)` (que o hub mostra em `AppState.browser`), e a resposta da ponte (`attached`, `hide_captions`) sai do mesmo `AttachState`.
   - **UI:**
     - `surfaceFor` ganha `attached: boolean`: `youtube` (plano 5) vem primeiro, depois `attached`, depois as regras de hoje;
-    - na superfície `attached`, o `App.svelte` não roda o efeito do `wantsCompact`, não grava configurações no `onResize` e não monta o `WindowControls` (a faixa não recebe clique).
+    - na superfície `attached`, o `App.svelte` não roda o efeito do `wantsCompact`, não grava configurações no `onResize` e não monta o `WindowControls` (a faixa não recebe clique);
+    - ao entrar em `attached`, o `App.svelte` cancela o temporizador pendente do compacto (`COMPACT_DEBOUNCE_MS`, `App.svelte:190`) sem redimensionar, e esquece o `compactApplied`: quem devolve o tamanho ao descolar é o `reconcile`, com o `SavedFrame`.
     - `Surface` ganha `"attached"`.
 
 - [ ] **Step 1: Testes que falham:**
@@ -548,19 +601,24 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - `the_youtube_surface_blocks_the_strip`: `player_shown` com o player pausado dá `blocked: player`;
     - `a_hidden_window_never_attaches`: `window_hidden_by_user` dá `blocked: window-hidden`, e o `reconcile` não chama `show`;
     - `fullscreen_follows_the_gate`;
-    - `detaching_restores_the_frame_and_minimum` (com uma `Surface` falsa que grava as chamadas, no molde do `Morph` antigo);
+    - `detaching_restores_the_frame_and_minimum` (com uma `Surface` falsa que grava as chamadas, no molde do `Morph` antigo): posição, tamanho, mínimo e máximo voltam aos de antes;
+    - `detaching_keeps_visible_on_all_workspaces`: nenhuma chamada a `set_visible_on_all_workspaces` ao colar nem ao descolar;
+    - `attaching_clears_min_and_max`: colar com o mínimo e o máximo do compacto fixados chama `set_min_size(None)` e `set_max_size(None)` antes do `set_size(320 × 72)`;
+    - `attaching_from_compact_saves_the_size_before_it`: com o `compact_frame(Some(before))` informado, o `SavedFrame` guarda `before`, não o `COMPACT_SIZE`;
     - `attaching_never_writes_settings`: o arquivo de configurações não muda;
     - `the_reply_says_hide_captions_only_when_attached_synced_and_wanted`.
   - **UI:**
     - `the_attached_surface_comes_after_youtube_and_before_the_rest`;
     - `attached_skips_the_compact_and_resize_effects`;
+    - `entering_attached_cancels_the_pending_compact`: o temporizador do compacto não dispara depois de entrar em `attached`;
     - `state_maps_the_browser_block`;
-    - os testes do `AttachedStrip` (transplantados, se existirem no antigo para `dockLineFitScale` e `wordPieces`; senão os de hoje cobrem).
+    - `attached_props_follow_the_active_line` (`attached.test.ts`): a linha, a palavra e o fim da linha são os de `activeLine.ts` para a mesma posição; sem linha, o título;
+    - o `dockLineFitScale` e o `wordPieces` já têm testes aqui (`dock.test.ts`, `wordHighlight.test.ts`).
 - [ ] **Step 2:** falham.
 - [ ] **Step 3: Implementar.**
 - [ ] **Step 4: Verificar.**
   - Os testes passam; o clippy passa; `bun run typecheck` limpo.
-  - `scripts/snapshots.ts` gera as 4 capturas da faixa, lidas e medidas por mim: a linha cabe sem corte de glifo, o contraste é ≥ 4,5:1 sobre capa clara e escura e a altura é 72.
+  - `scripts/snapshots.ts` gera as 4 capturas da faixa, lidas e medidas por mim: a linha cabe sem corte de glifo, o contraste é ≥ 4,5:1 em `attached-dark` e em `attached-light` e a altura é 72.
 - [ ] **Step 5:** commit `feat(extensão): a janela vira a faixa de letra colada na base do vídeo`.
 
 ### Task 6: Letra pelo id do vídeo: legenda curada e letra do YTM
@@ -573,42 +631,55 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `scripts/fixtures/capture-ytm-lyrics.sh` e `scripts/fixtures/capture-subs.sh`: gravam e aparam uma resposta real. São metadados e a letra de um clipe com licença livre, a mesma regra de `capture-innertube.sh`.
 - **Modify:**
   - `crates/linea-core/src/lyrics/{mod.rs,resolve.rs,provider.rs}`;
+  - `crates/linea-core/src/types.rs`: o comentário de `LyricTimingQuality` (`types.rs:38-39`, "Only a trusted audio fit may promote provider timing") ganha a segunda origem confiável, a legenda curada do próprio vídeo;
   - `crates/linea-core/src/playback/{hub.rs,sync.rs}`: o upgrade pela legenda e a regra do `corrected`;
-  - `src-tauri/src/app_state.rs`.
+  - `crates/linea-sync/src/fetch/ytdlp.rs`: o `subtitles` no `YtDlp` e no `OnDemandYtDlp` (o que o `app_state.rs` guarda, `ytdlp.rs:366`);
+  - `src-tauri/src/app_state.rs`: o `CaptionUpgrade` e o YTM no `Resolver`, com a regra do modo sem rede (Global Constraints, Testes);
+  - `AGENTS.md`: o item do `LINEA_SYNC_OFFLINE` passa a dizer que, com ele, também a legenda curada só vem do `LINEA_YTDLP_SUBS_FILE` e o YTM só roda com `LINEA_YTM_URL`; e o `LINEA_YTM_URL` entra ao lado do `LINEA_LRCLIB_URL`;
+  - `tests/media/lrclib-fake.ts`: as rotas da InnerTube do YTM (`/youtubei/v1/next` e `/youtubei/v1/browse`), servidas dos fixtures `ytm-*.json`; por padrão, sem aba de letra.
 
 **Interfaces:**
 - **Produces:**
   - `linea_core::lyrics::captions`:
     - `fn parse_json3(body: &str) -> Result<Vec<CaptionCue>, CaptionError>`, com `CaptionCue { start_ms, text }`; junta os `segs`, descarta os eventos vazios e as quebras soltas;
-    - `fn captions_look_merged(doc: &LyricDocument) -> bool`, transplantado de `captions.rs` com os testes dele;
-    - `fn document_from_cues(cues: &[CaptionCue], track: &LyricsTrackRequest) -> LyricDocument`: `source = "youtube-captions"`, `synced = true`, tempo de qualidade exata.
+    - `fn captions_look_merged(doc: &LyricDocument) -> bool`, transplantado de `captions.rs` com os 3 testes dele que só olham o documento (`merged_verse_captions_are_detected`, `one_verse_per_line_captions_are_not_merged`, `a_proper_noun_here_and_there_does_not_flag_the_document`, `captions.rs:300-339` do antigo). O 4º, `merged_captions_rank_below_synced_lrclib`, usa o `tier_for_document` e os `TIER_*`, que não existem aqui, e não vem: a ordem das camadas é testada pelos testes do hub abaixo;
+    - `fn document_from_cues(cues: &[CaptionCue], track: &LyricsTrackRequest) -> LyricDocument`: `source = "youtube-captions"`, `synced = true`, `timing_quality = LyricTimingQuality::Calibrated` (o tempo já é o do próprio vídeo; o documento nunca vai ao cache, então não disputa com a calibração guardada).
   - `linea_sync::fetch::subs`:
-    - `fn subs_args(video_id: &str, lang: &str, dir: &Path) -> Vec<String>`: `--skip-download --write-subs --no-write-auto-subs --sub-format json3 --sub-langs <lang>,<lang>-.*`, `-o <dir>/<id>`. A língua é obrigatória: sem ela não se pede legenda;
-    - `YtDlp::subtitles(&self, video_id: &str, lang: &str) -> Result<Option<String>, FetchError>`: o corpo json3, ou `None` sem legenda curada naquela língua;
+    - `fn subs_args(video_id: &str, lang: &str, dir: &Path) -> Vec<String>`: `--skip-download --write-subs --no-write-auto-subs --sub-format json3 --sub-langs <lang>,<lang>-.* --no-js-runtimes --no-warnings -o <dir>/<id>`, as mesmas bandeiras de rede do `download_args` de hoje (`ytdlp.rs:92`). A língua é obrigatória: sem ela não se pede legenda;
+    - `fn pick_subtitle_file(video_id: &str, lang: &str, files: &[String]) -> Option<String>`, pura (regra 1): `<id>.<lang>.json3`; senão `<id>.<lang>-orig.json3`; senão o primeiro, em ordem lexicográfica, dos `<id>.<lang>-*.json3`; senão `None`;
+    - `YtDlp::subtitles(&self, video_id: &str, lang: &str) -> Result<Option<String>, FetchError>` e o mesmo método no `OnDemandYtDlp`, que provisiona o yt-dlp como o `download` (`ytdlp.rs:388`): o corpo json3 do arquivo escolhido, ou `None` sem legenda curada naquela língua;
     - o teto é o `CAPTION_BUDGET` (15 s), e a chamada é morta no `drop`, como o download de hoje (`kill_on_drop`).
   - `linea_core::lyrics::ytm`:
     - `YtmLyrics::new(base_url: String)`, com `YTM_BASE_URL = "https://music.youtube.com"` e `YTM_CLIENT_VERSION` fixada;
-    - `fetch(&self, video_id: &str) -> Result<Option<LyricDocument>, ProviderError>`. Faz duas chamadas: `POST {base}/youtubei/v1/next` (cliente `WEB_REMIX`) acha o `browseId` da aba de letra, e `POST {base}/youtubei/v1/browse` lê o texto (formato não verificado aqui; os fixtures da captura o fixam). O resultado tem `source = "ytm"`, `synced = false`, linhas sem tempo;
+    - `impl LyricsProvider for YtmLyrics` (`name() == "ytm"`). O `fetch(&self, track)` usa o `track.video_id` (o `LyricsTrackRequest` já o tem, `types.rs:19`); sem id, `Ok(None)`. Faz duas chamadas: `POST {base}/youtubei/v1/next` (cliente `WEB_REMIX`) acha o `browseId` da aba de letra, e `POST {base}/youtubei/v1/browse` lê o texto (formato não verificado aqui; os fixtures da captura o fixam). O resultado é um `ProviderHit { exact: true }` com `source = "ytm"`, `synced = false`, linhas sem tempo;
     - sem aba de letra: `Ok(None)`;
-    - formato desconhecido: `Err(Changed)`.
+    - formato desconhecido: `Err(ProviderError::Changed(String))`, a variante nova de `ProviderError` (hoje só `Http`, `Timeout` e `Parse`, `provider.rs:15-22`).
   - **Resolver:**
     - `Resolver::with_ytm(lrclib, netease, cache, ytm: Option<Arc<dyn LyricsProvider>>)`;
-    - `ResolutionOrigin` ganha `Ytm`;
-    - com `video_id`, o YTM roda em paralelo com os outros, sob o mesmo `PROVIDER_BUDGET`, e só vale quando o LRCLIB e o NetEase dão nada;
+    - `ResolutionOrigin` ganha `Ytm` (`"ytm"`) e `YoutubeCaptions` (`"youtube-captions"`), em kebab-case como os de hoje;
+    - com `video_id`, o YTM roda em paralelo com os outros (o mesmo `tokio::join!`), sob o mesmo `PROVIDER_BUDGET`, e só vale quando o LRCLIB e o NetEase dão nada;
+    - o documento do YTM não passa pelo filtro de relevância nem pelo `lrclib_doc_fails_content_recall`: veio pelo id do próprio vídeo, não por busca de título;
+    - uma falha do YTM (`Changed`, `Http`, `Timeout`) nunca liga o `provider_failed`: ele continua sendo `lrclib_failed || netease_failed` (`resolve.rs:127`), então o hub não fica tentando de novo por causa do YTM (`hub.rs:242`);
     - sem `video_id`, o YTM não roda;
     - só o LRCLIB continua indo para o cache, como hoje.
   - **Upgrade pela legenda** (hub):
-    - `#[async_trait] trait CaptionUpgrade: Send + Sync { async fn fetch(&self, video_id: &str, found: &LyricDocument) -> Option<LyricDocument>; }`. A implementação do app tira a língua de `found` e chama o yt-dlp só nela; a língua desconhecida dá `None`;
+    - `#[async_trait] trait CaptionUpgrade: Send + Sync { async fn fetch(&self, video_id: &str, found: &LyricDocument) -> Option<LyricDocument>; }`. A implementação do app tira a língua de `found` (`linea_sync::session::language_of`, `session/lang.rs:26`) e chama o yt-dlp só nela; a língua desconhecida dá `None`;
+    - com `LINEA_SYNC_OFFLINE=1`, a implementação do app lê só o `LINEA_YTDLP_SUBS_FILE` e, sem ele, dá `None` sem chamar o yt-dlp;
     - `HubOptions` ganha `captions: Option<Arc<dyn CaptionUpgrade>>`;
     - o hub chama `fetch` uma vez por `epoch`, depois do `found` e com `video_id`, sob `CAPTION_BUDGET`;
-    - a resposta aplica a regra das Global Constraints: antes do `corrected`, troca o documento (`origin: "youtube-captions"`) e para a sessão; depois, é descartada;
-    - `LyricsState` mostra `origin` e não ganha outro campo.
+    - a resposta aplica a regra das Global Constraints: antes do `corrected`, troca o documento, põe `lyrics.origin = YoutubeCaptions`, para a sessão e põe `lyrics.sync = None` (senão o estado ficaria preso no último `FindingAudio`/`Transcribing`); depois do `corrected`, é descartada;
+    - `LyricsState` (`hub.rs:30-38`) mostra `origin` e não ganha outro campo.
 
 - [ ] **Step 1: Testes que falham:**
   - `json3_cues_become_synced_lines`;
-  - `merged_captions_are_not_used` (os 4 testes de `captions.rs` transplantados, mais o caso do hub);
+  - os 3 testes de `captions_look_merged` transplantados, mais `merged_captions_are_not_used` no hub;
   - `lrclib_shows_first_and_the_caption_upgrades_it`: o LRCLIB falso responde em 300 ms e a legenda em 2 s; o estado mostra o LRCLIB antes de 1 s e a legenda depois, no mesmo `epoch`, sem passar por `loading`;
-  - `a_caption_before_corrected_replaces_and_stops_the_sync`;
+  - `a_caption_before_corrected_replaces_and_stops_the_sync`: a sessão para, `lyrics.origin == "youtube-captions"` e `lyrics.sync == None`;
+  - `the_subtitle_file_rule_is_fixed`: `pick_subtitle_file` com `{en, en-orig, en-US}`, `{en-orig, en-US}`, `{en-GB, en-US}` e `{pt}` dá `en`, `en-orig`, `en-GB` e `None`;
+  - `the_offline_captions_never_run_ytdlp` (`app_state.rs`): com `LINEA_SYNC_OFFLINE=1` e sem `LINEA_YTDLP_SUBS_FILE`, o `CaptionUpgrade` dá `None` e nenhum processo do yt-dlp roda;
+  - `the_offline_ytm_never_leaves_the_machine` (`app_state.rs`): com `LINEA_SYNC_OFFLINE=1` e sem `LINEA_YTM_URL`, o `Resolver` é montado sem YTM;
+  - `a_ytm_failure_never_retries`: com o LRCLIB e o NetEase dando nada sem erro e o YTM dando `Changed`, `provider_failed == false`;
+  - `ytm_skips_the_title_recall`: um documento do YTM cujo texto não cita o título passa;
   - `a_caption_after_corrected_is_dropped`;
   - `a_translated_subtitle_never_becomes_the_lyrics`: letra do LRCLIB em coreano e a única legenda curada em inglês; o yt-dlp falso é chamado só com `ko` e a letra fica a do LRCLIB;
   - `no_found_lyrics_no_caption_request`: com `not-found`, o `CaptionUpgrade` nunca é chamado;
@@ -631,13 +702,16 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
 **Files:**
 - **Create:**
   - `tests/e2e/extension.e2e.test.ts` (`LINEA_E2E_EXTENSION=1`);
-  - `.github/workflows/extension.yml`: `extension-linux` (`run-linux.sh`), `extension-macos` (`macos-15`) e `extension-windows` (`windows-2025`), com o Chrome for Testing do cache e a extensão de `extension/`.
+  - `.github/workflows/extension.yml`: `extension-linux` (`run-linux.sh`), `extension-macos` (`macos-15`) e `extension-windows` (`windows-2025`), com o Chrome for Testing do cache e a extensão de `extension/`. Em todos:
+    - `LINEA_E2E_EXTENSION=1`, `LINEA_YT_FAKE=1` (o player falso do plano 5, para `the_player_owns_the_clock_and_the_extension_is_ignored`), `LINEA_LRCLIB_URL`, `LINEA_NETEASE_URL` e `LINEA_YTM_URL` em `http://127.0.0.1:47910`;
+    - cada job cria o `dist/` antes de compilar (`bun install --frozen-lockfile && bun run build`, como o `ci.yml`);
+    - `extension-macos` compila o `mediaremote-adapter` por `scripts/macos/build-mediaremote-adapter.sh` e exporta `LINEA_MEDIAREMOTE_DIR`, como o `media.yml` e o `embed-gate.yml` do plano 5 (sem isso não há fonte `mediaremote:`).
 - **Modify:**
-  - `scripts/headless/run-linux.sh`: o Chrome do teste roda no mesmo `dbus-run-session` do app (o MPRIS do Chrome precisa estar no barramento que o app lê) e com a sessão X11 do Xvfb;
+  - `scripts/headless/run-linux.sh`: o Chrome do teste roda no mesmo `dbus-run-session` do app (o MPRIS do Chrome precisa estar no barramento que o app lê), com a sessão X11 do Xvfb e o `openbox` da Task 1;
   - `scripts/run-app.ts` (do plano 5): também sobe o Chrome for Testing com a extensão, quando o teste pede;
   - `tests/extension/youtube-fake.ts`: o modo anúncio com o comportamento que a Task 1 mediu;
-  - `tests/media/lrclib-fake.ts`: a letra de "Linea extension one".
-  - `scripts/macos/capture-modes.sh`: a captura da faixa colada no Mac do CI.
+  - `tests/media/lrclib-fake.ts`: as letras de "Linea extension one" (`lineaext001`, o `sync-fixture.lrc` que o `scripts/fixtures/make-sync-fixture.sh` gera), da faixa de `lineaextad1` e da de `lineaextcc1` (que precisa de letra `found` antes de o `CaptionUpgrade` rodar);
+  - `scripts/macos/capture-modes.sh`: a captura da faixa colada no Mac do CI, sem navegador: `ctl fake` com a faixa e `ctl extension report` com um relatório que casa e tem geometria (o `EnrichedSource` enriquece o `fake`, Task 2).
 
 **Interfaces:**
 - **Consumes:** tudo das Tasks 2–6; `player/audio` (plano 5) para o áudio local do vídeo; `LINEA_YTDLP_SUBS_FILE` para a legenda.
@@ -654,9 +728,9 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - o `epoch` da letra não muda quando o id chega.
   - `the_sync_uses_the_video_without_searching`: com `player audio lineaext001 <fixture>`, a sincronia chega a `corrected` sem nenhuma busca de faixa equivalente.
   - `the_strip_attaches_to_the_video`:
-    - **Linux (X11 do Xvfb) e Windows:** `data-surface="attached"`, `state.browser.attached == true` e a `outer_position` da janela a ≤ 8 px da base do vídeo calculada pela captura;
+    - **Linux (X11 do Xvfb) e Windows:** `data-surface="attached"`, `state.browser.attached == true` e a janela, lida pelo `GET window` (`x`, `y`, `outerHeight`, Task 3), a ≤ 8 px da esquerda e da base do vídeo calculadas pela captura;
     - **Mac:** a mesma conferência, se a Task 1 aprovou.
-  - `the_strip_leaves_when_the_browser_loses_focus`: o CDP abre e ativa outra janela do Chrome. A faixa descola em ≤ 1 s e a janela volta à posição e ao tamanho de antes.
+  - `the_strip_leaves_when_the_browser_loses_focus`: o CDP abre e ativa outra janela do Chrome. A faixa descola em ≤ 1 s e a janela volta à posição e ao tamanho de antes (o `GET window` antes de colar e depois de descolar dá os mesmos `x`, `y`, `width` e `height`).
   - `attaching_keeps_the_browser_focused`: depois de colar, `document.hasFocus()` da aba continua verdadeiro e `state.browser.attached` não muda, amostrados a cada 100 ms por 3 s.
   - `the_strip_leaves_when_the_tab_hides`: outra aba ativada pelo CDP.
   - `two_tabs_only_the_matching_one_enriches`: `lineaext002` tocando mudo numa 2ª aba, sem ser a faixa do sistema, nunca dá o id dele.
@@ -701,7 +775,8 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - o erro da posição;
   - a camada de letra.
 - [ ] **Step 3: Pacote.**
-  - O zip do CI é carregado sem aviso no Chrome for Testing e no Edge (VM Windows), com o mesmo id de dev.
+  - O `extension/` sem compactação, carregado no Chrome for Testing e no Edge (VM Windows), tem o id de dev (`extension_id_from_key` do `key`).
+  - O zip do CI não tem `key` no manifesto, e o resto do manifesto é igual ao do repo (`the_store_zip_has_no_key`).
   - Os textos da loja e o `PRIVACY.md` ficam prontos para o dono enviar.
 - [ ] **Step 4: Mandar ao dono:**
   - as capturas e um vídeo da faixa colada gravados na tela virtual (Linux) e no Mac do CI, já lidos e medidos por mim;
@@ -709,7 +784,10 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - os textos da loja.
 
   Ele julga a beleza e publica nas lojas com a conta dele (Decisão 3). O merge espera o OK dele (spec 7.4).
-- [ ] **Step 5: Depois da publicação:** os ids das lojas entram em `EXTENSION_ORIGINS`, o link da loja entra no estado `idle`, e o teste `the_allowlist_has_the_store_ids` passa.
+- [ ] **Step 5: Depois do envio do dono:**
+  - **Chrome Web Store:** depois do primeiro envio, ainda em rascunho, o dono copia a chave pública da aba "Package" do painel; ela substitui a de dev no `key` do `extension/manifest.json`, e o id do Chrome em `EXTENSION_ORIGINS` passa a ser o da loja (um id só para dev e loja; https://developer.chrome.com/docs/extensions/reference/manifest/key). O `the_allowlist_has_the_manifest_key_id` continua passando, agora com o id da loja;
+  - **Edge Add-ons:** o id que a loja dá entra em `EXTENSION_ORIGINS`;
+  - o link das lojas entra no estado `idle`, e o teste `the_allowlist_has_the_store_ids` passa (a lista tem exatamente o id do `key` e o do Edge).
 - [ ] **Step 6:** commit `docs(extensão): YouTube real nos três sistemas, pacote e textos da loja`.
 
 ---
@@ -736,10 +814,11 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
    - **Contra:**
      - revisão de dias;
      - a loja exige a política de privacidade (`PRIVACY.md`) e a justificativa de cada permissão;
-     - o id da loja pode diferir do de dev. A Task 1, Step 6b, confere se a chave pública do painel da loja pode ir no `key` de dev, para ser um id só.
+     - um passo a mais do dono no primeiro envio: copiar a chave pública do painel da Chrome Web Store para o `key` de dev (Task 8, Step 5), que é o caminho documentado pelo Chrome para o id de dev ser o da loja. O zip das lojas vai sem `key` (a loja recusa um `key` que não é o do item). O Edge dá um id próprio, que entra como segundo id da lista.
    - **Alternativa:** só "carregar sem compactação", pelo README. Sem custo e sem revisão, mas pede o modo de desenvolvedor, e o Chrome avisa a cada partida: atrito na instalação, contra o objetivo 5 da spec.
 4. **Canal extensão ↔ app, porta e id.**
-   - **Recomendado:** HTTP local em `127.0.0.1:47731` fixa, como o antigo, mas com origem exata, `Host`, só JSON, corpo limitado e resposta sem estado. O id de dev é fixo pela chave pública no `key` do manifesto (a regra do id a partir da chave, não verificada aqui, é conferida na Task 3 contra o que o Chrome mostra).
+   - **Recomendado:** HTTP local em `127.0.0.1:47731` fixa, como o antigo, mas com origem exata, `Host`, só JSON, corpo limitado, preflight com o cabeçalho de rede local e resposta sem estado.
+     - **Ids na lista: dois, no máximo.** O do Chrome vem da chave pública no `key` do `extension/manifest.json`: primeiro uma chave gerada aqui, depois a do painel da Chrome Web Store, e o id de dev passa a ser o da loja. O do Edge é o que a loja do Edge der. A regra do id a partir da chave (não verificada aqui) é conferida na Task 1 contra o que o Chrome mostra.
      - Zero instalação além da extensão.
      - Contra:
        - um processo local do mesmo usuário consegue fingir ser a extensão (fora do modelo de ameaça, documentado);
