@@ -37,26 +37,23 @@ pub fn window_transition(prev: (bool, bool), now: (bool, bool)) -> Option<(bool,
     (prev != now).then_some(now)
 }
 
-/// How many ticks (2 s at 4 Hz) the OS gets to agree with a path that hid or showed the window.
-const SETTLE_READINGS: u8 = 8;
-
 /// The ticker's last reading of the window, which the paths that hide or show the window also
-/// write at the moment they do it. After a write, readings that disagree with it are dropped until
-/// one agrees, for at most [`SETTLE_READINGS`] ticks: a reading of "hidden" taken just before a
-/// reopen, or of "minimized" before the window manager has restored the window, never stops or
-/// pauses the player that was just shown. What the OS does by itself still gets through after that.
+/// write at the moment they do it. Each write bumps a generation, and a reading taken before a
+/// write is dropped: a reading of "hidden" from just before a reopen never stops the player. A
+/// reading taken after the write always counts, so a real minimize right after a reopen pauses at
+/// once (the player never plays out of sight; how slow the Mac is to deminiaturize gets measured
+/// in plan 5, Task 8, before any grace is considered).
 pub struct WindowWatch(Mutex<Watched>);
 
 struct Watched {
+    generation: u64,
     last: (bool, bool),
-    /// Readings left before a disagreeing one counts again; 0 once the OS agreed with the write.
-    settling: u8,
 }
 
 impl Default for WindowWatch {
     /// The window starts visible (`tauri.conf.json`).
     fn default() -> Self {
-        WindowWatch(Mutex::new(Watched { last: (true, false), settling: 0 }))
+        WindowWatch(Mutex::new(Watched { generation: 0, last: (true, false) }))
     }
 }
 
@@ -65,28 +62,42 @@ impl WindowWatch {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Taken by the ticker before it reads the window.
+    pub fn generation(&self) -> u64 {
+        self.lock().generation
+    }
+
     /// A path that hides or shows the window writes what it made it.
     pub fn set(&self, reading: (bool, bool)) {
         let mut watched = self.lock();
+        watched.generation += 1;
         watched.last = normalized(reading);
-        watched.settling = SETTLE_READINGS;
     }
 
-    /// The ticker's `reading`: the transition to tell the player, if any.
-    pub fn observe(&self, reading: (bool, bool)) -> Option<(bool, bool)> {
+    /// The ticker's `reading`, taken after `generation`: the transition to tell the player, if any.
+    /// `None` when a path wrote the window since (the reading is older than that write).
+    pub fn observe(&self, generation: u64, reading: (bool, bool)) -> Option<(bool, bool)> {
         let mut watched = self.lock();
-        if watched.settling > 0 {
-            if normalized(reading) == watched.last {
-                watched.settling = 0;
-            } else {
-                watched.settling -= 1;
-            }
+        if watched.generation != generation {
             return None;
         }
         let transition = window_transition(watched.last, reading)?;
         watched.last = transition;
         Some(transition)
     }
+}
+
+/// The window is back on screen: the ticker's reading and the player learn it together.
+pub fn note_reopened(context: &AppContext) {
+    context.window_watch.set((true, false));
+    context.player.set_window(true, false);
+}
+
+/// The window is about to hide: the player stops first (and gives the clock back), and the
+/// ticker's reading becomes "hidden" at the same moment.
+pub fn note_hidden(context: &AppContext) {
+    context.player.hide();
+    context.window_watch.set((false, false));
 }
 
 /// Creates `main` from its own `tauri.conf.json` entry (`"create": false`), so it keeps all the
@@ -118,17 +129,14 @@ pub fn show_main(app: &AppHandle) {
         let _ = window.set_focus();
     }
     if let Some(context) = app.try_state::<AppContext>() {
-        context.window_watch.set((true, false));
-        context.player.set_window(true, false);
+        note_reopened(&context);
     }
 }
 
-/// Hides `main`: the player stops first (and gives the clock back), and the ticker's reading
-/// becomes "hidden" at the same moment.
+/// Hides `main`, after [`note_hidden`].
 pub fn hide_main(app: &AppHandle) {
     if let Some(context) = app.try_state::<AppContext>() {
-        context.player.hide();
-        context.window_watch.set((false, false));
+        note_hidden(&context);
     }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
@@ -149,8 +157,9 @@ pub fn toggle_main(app: &AppHandle) {
 /// what the OS does by itself (minimizing, a window manager hiding it).
 pub fn watch_main(app: &AppHandle) {
     let (Some(context), Some(window)) = (app.try_state::<AppContext>(), app.get_webview_window("main")) else { return };
+    let generation = context.window_watch.generation();
     let (Ok(visible), Ok(minimized)) = (window.is_visible(), window.is_minimized()) else { return };
-    if let Some((visible, minimized)) = context.window_watch.observe((visible, minimized)) {
+    if let Some((visible, minimized)) = context.window_watch.observe(generation, (visible, minimized)) {
         context.player.set_window(visible, minimized);
     }
 }
@@ -179,30 +188,23 @@ mod tests {
     fn a_reading_from_before_a_reopen_is_dropped() {
         let watch = WindowWatch::default();
         watch.set(HIDDEN); // hide_main
-        assert_eq!(watch.observe(HIDDEN), None, "the OS agrees");
+        let generation = watch.generation();
         // The ticker reads "hidden", then the window is reopened before it compares.
         watch.set(VISIBLE); // show_main
-        assert_eq!(watch.observe(HIDDEN), None, "the stale reading never reaches the player");
-        assert_eq!(watch.observe(VISIBLE), None, "the window as it is now: no change");
-        // What the OS does by itself still gets through.
-        assert_eq!(watch.observe(MINIMIZED), Some(MINIMIZED));
-        assert_eq!(watch.observe(MINIMIZED), None);
+        assert_eq!(watch.observe(generation, HIDDEN), None, "the stale reading never reaches the player");
+        // The next tick reads the window as it is now: no change.
+        assert_eq!(watch.observe(watch.generation(), VISIBLE), None);
     }
 
     #[test]
-    fn the_os_gets_a_moment_to_restore_the_window() {
+    fn a_minimize_right_after_a_reopen_pauses_at_once() {
         let watch = WindowWatch::default();
-        assert_eq!(watch.observe(MINIMIZED), Some(MINIMIZED));
-        watch.set(VISIBLE); // show_main unminimizes; the window manager is slower
-        for _ in 0..SETTLE_READINGS {
-            assert_eq!(watch.observe(MINIMIZED), None, "a reopen is not paused by a window still on its way back");
-        }
-        // The OS never restored it: after 2 s the reading counts, and the player pauses.
-        assert_eq!(watch.observe(MINIMIZED), Some(MINIMIZED));
-        // A write the OS agrees with ends the wait at once.
-        watch.set(VISIBLE);
-        assert_eq!(watch.observe(VISIBLE), None);
-        assert_eq!(watch.observe(HIDDEN), Some(HIDDEN));
+        assert_eq!(watch.observe(watch.generation(), MINIMIZED), Some(MINIMIZED));
+        watch.set(VISIBLE); // show_main
+        // A reading taken after the reopen, on the very next tick: it counts, with no grace.
+        let generation = watch.generation();
+        assert_eq!(watch.observe(generation, MINIMIZED), Some(MINIMIZED));
+        assert_eq!(watch.observe(watch.generation(), MINIMIZED), None);
     }
 
     #[test]

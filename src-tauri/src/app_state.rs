@@ -86,7 +86,8 @@ impl AppContext {
             }
         });
         let player = Arc::new(YouTubePlayer::new(queue, sink, persist));
-        let frame = FrameServer::start(FrameApi::YouTube)?;
+        let frame = FrameServer::start(FrameApi::YouTube)
+            .map_err(|error| std::io::Error::new(error.kind(), format!("the YouTube player's frame server could not listen on 127.0.0.1: {error}")))?;
         let innertube = InnerTube::new(INNERTUBE_BASE_URL.to_string(), sys_locale::get_locale());
         #[cfg(feature = "control")]
         let (lrclib, netease) = {
@@ -441,6 +442,53 @@ mod tests {
         assert!(!state.contains(KEY), "{state}");
         let config = serde_json::to_string(&config_of(&context)).unwrap();
         assert!(!config.contains(KEY), "{config}");
+    }
+
+    /// The tray's and the close button's paths (`show_main`, `hide_main`, `toggle_main`, and the
+    /// tray's "YouTube" through the player's `Show`) write the ticker's reading and tell the player.
+    #[test]
+    fn the_show_and_hide_paths_tell_the_watch_and_the_player() {
+        use crate::player::window::{note_hidden, note_reopened};
+        use linea_core::player::{ItemSource, PlayerStatus, QueueItem, QueueOp};
+        const VISIBLE: (bool, bool) = (true, false);
+        const HIDDEN: (bool, bool) = (false, false);
+        const MINIMIZED: (bool, bool) = (true, true);
+        let dir = tempfile::tempdir().unwrap();
+        let context = context_in(dir.path());
+        let item = QueueItem {
+            video_id: "OA2YUsJyQI0".into(),
+            title: None,
+            channel: None,
+            duration_ms: None,
+            thumbnail_url: None,
+            unplayable: None,
+            from: ItemSource::Player,
+            fetched_at_ms: 0,
+        };
+        context.player.queue(QueueOp::Add { items: vec![item], next: false });
+        context.player.show();
+        assert!(context.player.state().visible);
+
+        // The OS minimizes the window: the ticker tells the player.
+        let watch = &context.window_watch;
+        let minimized = watch.observe(watch.generation(), MINIMIZED).expect("a transition");
+        context.player.set_window(minimized.0, minimized.1);
+        assert!(!context.player.state().visible);
+
+        // The tray brings it back: the player sees it visible again, and a reading of "minimized"
+        // taken before the reopen is dropped.
+        let before = watch.generation();
+        note_reopened(&context);
+        assert!(context.player.state().visible, "a reopen never leaves the player thinking it is hidden");
+        assert_eq!(watch.observe(before, MINIMIZED), None);
+        assert_eq!(watch.observe(watch.generation(), VISIBLE), None, "the reading is already visible");
+
+        // The close button hides it: the player stops, and the reading is already "hidden".
+        note_hidden(&context);
+        let player = context.player.state();
+        assert_eq!((player.shown, player.visible, player.status), (false, false, PlayerStatus::Idle));
+        assert_eq!(watch.observe(watch.generation(), HIDDEN), None);
+        assert_eq!(watch.observe(watch.generation(), VISIBLE), Some(VISIBLE));
     }
 
     #[test]
