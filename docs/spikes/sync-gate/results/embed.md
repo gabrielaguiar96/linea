@@ -144,16 +144,20 @@ letra real (LRCLIB) e a sincronia real (CrispASR com o nano Q8). O teste é `tes
 |---|---|---|---|---|---|---|
 | Linux (1, ~9) | 1198 ms | 2220 ms | 12253 ms | 1,0000 | (medido tarde nesta rodada) | (medido tarde nesta rodada) |
 | Linux (2, ~10) | 1541 ms | 2470 ms | 12377 ms | 1,0000 | 3219 ms | 10924 ms |
+| Linux (3, ~36) | 1137 ms | 2569 ms | 12527 ms | 1,0000 | 4599 ms | 16494 ms |
 | Windows (A, ~10) | 1296 ms | 1861 ms | 11980 ms | 1,0000 | 2884 ms | (não chegou: a rodada parou antes, ver "Identidade") |
 | Windows (B, 50–66) | 1226 ms | 4953 ms | 15119 ms | 0,9842 | 6120 ms | não: `unavailable(asr)` 195 s depois |
+| Windows (C, ~14) | 1627 ms | 2686 ms | 12657 ms | 0,9996 | 4575 ms | 68738 ms |
 | Mac | pendente | | | | | |
 
 Tempos contados do comando de tocar, menos a busca e o `corrected`. Em todas as rodadas, a origem da letra foi
 `lrclib` e o `nowPlaying` foi `linea:youtube` com o título do vídeo.
 
-- **Windows, rodada B:** a sincronia começou a ouvir 47 s depois de `found` e desistiu com `unavailable(asr)` 155 s
+- **Windows, rodada B:** a sincronia começou a ouvir 41 s depois de `found` e desistiu com `unavailable(asr)` 155 s
   depois, no CPU (a VM não tem placa de vídeo), com o PC sob carga de 50 a 66 e a VM travando (intervalo máximo
   entre leituras do quadro de 34 s). Cada pedido ao CrispASR tem 60 s de limite (`asr/crisp.rs`).
+- **Windows, rodada C** (os mesmos binários, o PC de volta a carga ~14): passou inteira. Dos 68,7 s até
+  `corrected`, 39,8 s foram achando o áudio (`finding-audio`) e 28,9 s ouvindo, no CPU.
 
 ## Sessão de mídia do próprio webview, no app (medição 1)
 
@@ -166,14 +170,17 @@ Tempos contados do comando de tocar, menos a busca e o `corrected`. Em todas as 
 - **O filtro não é vazio no Linux:** com a janela escondida, a fonte do sistema ainda vê a sessão do webview
   (`…|OliviaRodrigoVEVO`) e o relógio do app fica em `null`: o app não toma a própria sessão como relógio.
 - **Windows:** tocando, a fonte do sistema vê `gsmtc:msedgewebview2.exe|OliviaRodrigoVEVO` e o relógio do app é
-  `linea:youtube`. Com a janela escondida a sessão some (`none`), então ali o filtro não chegou a ser exercitado.
+  `linea:youtube`. Com a janela escondida, na rodada C a sessão continuou visível e o relógio do app ficou em
+  `null`, como no Linux. Na rodada B, com a VM travando, a sessão sumiu (`none`) e o filtro não foi exercitado.
 
 ## Minimizar e voltar (medição 2)
 
 - **Linux:** não medido. Sob Xvfb não há gerenciador de janelas, e a janela nunca lê `minimized`.
-- **Windows (rodada B):** minimizar pausou o vídeo (estado 2). Depois do comando de tocar, a janela leu visível e
-  não minimizada em 141 ms e voltou a `playing` em 549 ms; não pausou de novo. Nessa rodada o comando foi
-  `player play 0`, que recomeça o item do zero (é o contrato da fila); o teste agora usa `action play`, que retoma.
+- **Windows (rodada C):** minimizar pausou o vídeo (estado 2 em 29,72 s). Depois de `action play` (o tocar da
+  letra, que mostra a janela e retoma), a janela leu visível e não minimizada em 133 ms e o player voltou a
+  `playing` em 386 ms, de 29,80 s, sem voltar ao zero; não pausou de novo.
+- **Windows (rodada B):** 141 e 549 ms, mas com `player play 0`, que recomeça o item do zero (é o contrato da
+  fila); por isso o teste passou a usar `action play`.
 - **Mac:** pendente.
 
 ## Granularidade de `getCurrentTime` (medição 3)
@@ -185,10 +192,12 @@ Paradas falsas = leituras seguidas em `PLAYING`, a ≥ 100 ms uma da outra, com 
 |---|---|---|---|---|
 | Linux (1) | 122 | 0 | 0 | 270 / 291 ms |
 | Linux (2) | 121 | 0 | 0 | 270 / 290 ms |
+| Linux (3, ~36) | 107 | 0 | 0 | 270 / 4241 ms |
 | Windows (B, 50–66) | 339 | 30 | 2 | 251 / 34078 ms |
+| Windows (C, ~14) | 284 | 0 | 0 | 252 / 266 ms |
 
-No Windows, as 30 repetições caem nas travadas da VM (as 2 isoladas com 520 e 540 ms entre leituras); em leitura
-normal a posição muda a cada leitura. A regra fica como está.
+No Windows B, as 30 repetições caem nas travadas da VM (as 2 isoladas com 520 e 540 ms entre leituras); com a VM
+sem travar (rodada C), nenhuma. A posição muda a cada leitura, e a regra fica como está.
 
 ## Anúncio (medição 4)
 
