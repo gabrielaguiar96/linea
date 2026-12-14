@@ -148,6 +148,7 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
   - um relatório em voo por vez.
 - **Faixa colada** (do `shell_kind_core.rs`, `card_frame.rs` e `shared_attached.rs` antigos):
   - **Tamanho:** `ATTACHED_W = 320` × `ATTACHED_H = 72` (pontos lógicos), presa à esquerda do vídeo. Com os controles do YouTube visíveis, sobe `min(30 % da altura do vídeo, 80)` para não cobri-los (`video_frame`).
+  - **Sem linha auxiliar:** a faixa é uma linha só em 72 px, a mesma forma da Barra (70 px), e o plano 6 decidiu "Nada na Barra" para a romanização e a tradução (decisão 8 de lá, `docs/plans/2026-12-14-fase1-traducao-romanizacao.md`). A faixa segue a mesma regra: o `AttachedStrip` não mostra `.ptc__aux`. O plano 6 deixou a faixa para este plano ("A linha auxiliar ali entra com ele"); mostrar a linha auxiliar pediria uma faixa mais alta sobre o vídeo, e isso seria uma decisão nova do dono.
   - **Para colar, vale tudo isto:**
     - o relatório que enriqueceu a faixa tem geometria;
     - vídeo ≥ 480 × 270 CSS;
@@ -182,7 +183,7 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
     - sem `video_id`, o `Resolver` de hoje, sem mudança.
   - **A legenda curada é um upgrade, não uma espera.**
     - O hub pede a legenda curada no mesmo `epoch`, com prazo próprio (`CAPTION_BUDGET = 15 s`), uma vez por `epoch`, assim que valem as três: a letra `found`, o `video_id` conhecido (da fonte ou grudado pelo enriquecimento) e a sincronia ainda não `corrected`. Não importa a ordem: o `found` pode chegar antes ou depois do id.
-    - Ela só vale se for da **mesma língua da letra encontrada** (`linea_sync::session::language_of` sobre as linhas do documento; o yt-dlp é chamado só com essa língua). Sem letra encontrada, não há com o que comparar, e a legenda não é pedida: legenda de clipe muitas vezes é tradução (clipe de K-pop com legenda em inglês).
+    - Ela só vale se for da **mesma língua da letra encontrada** (`linea_sync::session::language_of` sobre as linhas do documento, que depois do plano 6 é o adaptador fino da regra única `linea_core::lang::language_of`; o yt-dlp é chamado só com essa língua). Sem letra encontrada, não há com o que comparar, e a legenda não é pedida: legenda de clipe muitas vezes é tradução (clipe de K-pop com legenda em inglês).
     - Ela também precisa não estar "colada" (`captions_look_merged`, transplantado) e ter ≥ 4 linhas.
     - **Chegou antes do `corrected`:** troca o documento (`source = "youtube-captions"`) e para a sessão de sincronia. É o tempo do próprio vídeo.
     - **Chegou depois do `corrected`:** é descartada. A letra corrigida fica, para o texto não trocar no meio da música.
@@ -218,7 +219,6 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
   - a extensão como fonte do relógio no Mac se o MediaRemote quebrar (a contingência "AppleScript + a extensão" da spec 4.2): contradiz a regra "sem faixa da fonte, sem efeito", e o MediaRemote funciona hoje (plano 2). Se ele quebrar, a contingência vira um plano próprio, decidido pelo dono naquele momento;
   - Safari: a extensão do Safari exige um app em Xcode e a conta Apple, e o MediaRemote já lê o Safari (Decisão 2);
   - Firefox: Decisão 2;
-  - a linha secundária (romanização e tradução) na faixa: é do plano 6, que a põe em todas as superfícies;
   - o GIF e a gravação da landing: plano 9.
 
 ## Review Focus
@@ -618,6 +618,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - `the_first_report_already_attaches`: com tudo pronto, o primeiro relatório aceito responde `attached: true`, sem esperar o ticker (o `current()` roda antes do `decide`).
   - **UI:**
     - `the_attached_surface_comes_after_youtube_and_before_the_rest`;
+    - `the_strip_has_no_aux_line`: com romanização e tradução no `ViewState` (o `aux` do plano 6), o `AttachedStrip` não tem `.ptc__aux`;
     - `attached_skips_the_compact_and_resize_effects`;
     - `entering_attached_cancels_the_pending_compact`: o temporizador do compacto não dispara depois de entrar em `attached`;
     - `state_maps_the_browser_block`;
@@ -673,7 +674,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - sem `video_id`, o YTM não roda;
     - só o LRCLIB continua indo para o cache, como hoje.
   - **Upgrade pela legenda** (hub):
-    - `#[async_trait] trait CaptionUpgrade: Send + Sync { async fn fetch(&self, video_id: &str, found: &LyricDocument) -> Option<LyricDocument>; }`. A implementação do app tira a língua de `found` (`linea_sync::session::language_of`, `session/lang.rs:26`) e chama o yt-dlp só nela; a língua desconhecida dá `None`;
+    - `#[async_trait] trait CaptionUpgrade: Send + Sync { async fn fetch(&self, video_id: &str, found: &LyricDocument) -> Option<LyricDocument>; }`. A implementação do app tira a língua de `found` (`linea_sync::session::language_of`, `session/lang.rs:26`; o plano 6 o deixa como adaptador da regra de `linea_core::lang`, com a mesma assinatura) e chama o yt-dlp só nela; a língua desconhecida dá `None`;
     - com `LINEA_SYNC_OFFLINE=1`, a implementação do app lê só o `CaptionSlot`: dá a legenda dada só quando o `video_id` e a língua de `found` são os dela, e `None` em todo o resto, sem chamar o yt-dlp;
     - `HubOptions` ganha `captions: Option<Arc<dyn CaptionUpgrade>>`;
     - `Current` ganha `captions_requested: bool`. O hub chama `fetch` uma vez por `epoch`, sob `CAPTION_BUDGET`, no primeiro momento em que a letra está `found`, o `video_id` é conhecido e a sincronia não está `corrected`: no fim da resolução (o id veio da fonte) ou no `tick()` do enriquecimento (o id chegou depois do `found`);
@@ -794,7 +795,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - a letra fica `found`;
   - com `LINEA_SYNC_OFFLINE=0`, `lyrics.sync.status` chega a `corrected`, ou a origem é `youtube-captions`. O tempo desde `found` é impresso.
   - Como o `sync.e2e`, o modelo e o CrispASR são baixados antes e à parte, num `LINEA_E2E_RUNTIME_DIR`, e a partida do app não conta no tempo. O teste só roda com `LINEA_E2E_YOUTUBE=1`, nunca no CI comum. Por SO:
-    - **Linux:** o `scripts/headless/provision-sync-runtime.sh`, pelo `run-linux.sh`, como hoje. O script é só do Linux: mede o tempo com `date +%s%3N` (do GNU), chama o exemplo sem `.exe` e lê o `models/backend.json`, que no Mac não existe (`provision-sync-runtime.sh:11,20-27`);
+    - **Linux:** o `scripts/headless/provision-sync-runtime.sh`, pelo `run-linux.sh`, com `LINEA_E2E_SYNC=1` e `LINEA_E2E_RUNTIME_DIR` (o plano 6 faz o `run-linux.sh` só provisionar a sincronia com os dois). O script é só do Linux: mede o tempo com `date +%s%3N` (do GNU), chama o exemplo sem `.exe` e lê o `models/backend.json`, que no Mac não existe (`provision-sync-runtime.sh:11,15,21,27-28`);
     - **Mac e Windows:** o aquecimento é uma rodada do exemplo `transcribe` com o `LINEA_CACHE_DIR` apontado para o `LINEA_E2E_RUNTIME_DIR`: `LINEA_CACHE_DIR=<dir> transcribe first.wav en`. O exemplo baixa e confere o modelo (`ensure_model`), sobe o servidor como o app (`start_for_machine`) e imprime ele mesmo os tempos ("server ready in", "transcribed in"), sem `date` (`crates/linea-sync/examples/transcribe.rs`). No Windows ele baixa o CrispASR da release para `<dir>/bin` e grava o `models/backend.json`; no Mac não há `backend.json`, e o CrispASR é o Metal de `scripts/macos/build-crispasr.sh` em `LINEA_CRISPASR_BIN` (sem ele, `ensure_crispasr` dá `NoMacBinary`, `asr/provision.rs:52-55`);
     - o binário do `transcribe`, o CrispASR Metal e o `first.wav` (os 6 primeiros segundos de `sync-fixture.m4a` a 16 kHz mono, feitos com `ffmpeg` como o script do Linux faz) vêm de artefatos do job manual do `extension.yml` em `macos-15` e `windows-2025`: sem cargo nem ffmpeg no Mac do dono;
     - depois, o `scripts/run-app.ts` sobe o app com `LINEA_SYNC_OFFLINE=0` e liga `models/` e `bin/` do `LINEA_E2E_RUNTIME_DIR` no cache novo, como o `run-linux.sh:43-47` faz (no Windows, por junção de diretório, que não pede privilégio de administrador).
