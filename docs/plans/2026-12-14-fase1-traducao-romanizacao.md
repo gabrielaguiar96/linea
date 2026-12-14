@@ -11,7 +11,12 @@
   - chinês: pinyin caractere a caractere;
   - coreano: romanização revisada com as regras de som, escrita no próprio repo.
 
-  O romanizador é escolhido pela língua do **documento**. A linha só decide se há o que romanizar (trechos latinos ficam como estão). O hub calcula a romanização fora do lock, quando a letra chega, e a guarda pelo mesmo epoch da letra.
+  O romanizador é escolhido pela escrita de cada trecho:
+  - Hangul sempre pela romanização revisada;
+  - kana sempre pelo tokenizador japonês;
+  - só o Han, que é ambíguo, segue a língua do **documento**.
+
+  Trechos latinos ficam como estão. A romanização é calculada junto com a resolução da letra, antes do lock, e chega no mesmo estado que o documento, sob o mesmo epoch.
 - **Tradução (com I/O, crate novo `crates/linea-translate`):**
   - uma tabela pura `(origem, destino) → motor ou nenhum` (spec 4.6, decidido pelo dono em 2026-12-06):
     - Opus-MT em CTranslate2 int8 para ES→PT e EN→PT;
@@ -82,12 +87,17 @@ Este plano não resolve o conflito. Ele é a decisão 1 do dono, no fim. Até a 
   - o ASR não participa.
 - **Uma fonte dona por decisão, com regra testada** (AGENTS.md, regra 1):
   - **língua da letra:** `linea_core::lang::language_of` (movido; o `linea-sync` passa a importá-lo);
-  - **romanizador:** a língua do documento (`ja`, `zh`, `ko`; o resto não tem romanização). Num documento `ja`, um Han nunca vira pinyin;
+  - **romanizador:** a escrita do trecho, e para o Han a língua do documento:
+    - Hangul → romanização revisada, em qualquer documento;
+    - kana → japonês, em qualquer documento;
+    - Han → japonês num documento `ja`, pinyin num `zh`. Num documento de outra língua, o Han fica como está.
+
+    Assim um K-pop com uma palavra em katakana continua com o Hangul romanizado, e num documento `ja` um Han nunca vira pinyin;
   - **idioma de destino:** `target_language(locale: Option<&str>) -> Target` no Rust, a mesma regra do `tray_labels` (`src-tauri/src/window.rs:8`) e do `localeFrom` (`src/lib/i18n.ts:72`): qualquer `pt*` dá `Pt`, o resto dá `En`. A configuração `translationTarget` sobrepõe;
-  - **motor de tradução:** `route(source, target) -> Route` (Task 5), uma tabela pura com teste exaustivo das 14 línguas de `language_of` contra os dois destinos:
+  - **motor de tradução:** `route(source, target) -> Option<Engine>` (Task 5), uma tabela pura com teste exaustivo das 14 línguas de `language_of` contra os dois destinos:
     - origem igual ao destino: `None` (nada a traduzir);
-    - destino `Pt`: `es` e `en` vão para o Opus-MT; as outras 11 vão para o Qwen;
-    - destino `En`: as 13 outras vão para o Qwen (decisão 4 do dono);
+    - destino `Pt`: `es` e `en` vão para o Opus-MT, e `ko`, `ja` e `zh` para o Qwen (spec 4.6, [dono]);
+    - **[proposta]**, decisões 4 e 5 do dono: no destino `Pt`, as outras 8 línguas (`ar de el fr it nl pl vi`) também vão para o Qwen; no destino `En`, todas as 13 outras, `pt` incluído. Nenhum desses pares foi medido;
   - **GPU:** a regra de capacidade do ASR (`choose_backend` sobre o log de partida do build Vulkan, `crates/linea-sync/src/asr/mod.rs:80`), lembrada em `<cache>/models/backend.json`. Quem partir primeiro (ASR ou tradutor) decide com o log do próprio build Vulkan; o outro lê o arquivo. No Mac é sempre Metal;
   - **prioridade:** a trava `Accelerator`. Um pedaço do ASR que espera entra antes do próximo lote de tradução. Não há "tente a GPU, se falhar use a CPU".
 - **Romanização** (spec 4.6):
@@ -101,7 +111,8 @@ Este plano não resolve o conflito. Ele é a decisão 1 do dono, no fim. Até a 
     - ㄹ como "r" antes de vogal e "l" no fim da sílaba.
 
     Sem hífens.
-  - **Por trecho:** só os trechos da escrita da língua do documento são romanizados (kana e Han no `ja`, Han no `zh`, Hangul no `ko`). Latim, números e pontuação passam como estão. Uma linha sem trecho a romanizar não ganha linha auxiliar. Linha instrumental e linha vazia também não.
+  - **Por trecho:** só Hangul, kana e Han são romanizados, pela regra do romanizador acima. Latim, números e pontuação passam como estão.
+  - **Limite conhecido do chinês:** o pinyin caractere a caractere dá a leitura mais comum aos caracteres de várias leituras (了, 行, 长, 重, 得, 地). A Task 1 confere se o crate `pinyin` ou um segmentador por palavra (`jieba-rs`, a verificar) resolve isso sem mais download. Enquanto não, o limite fica declarado (decisão 2). Uma linha sem trecho a romanizar não ganha linha auxiliar. Linha instrumental e linha vazia também não.
 - **Tradução** (spec 4.6):
   - **Modelos** (spec 4.6; as revisões e os sha256 são fixados na Task 1 e escritos na Task 5):
     - `opus-mt-tc-big-en-pt` e `opus-mt-tc-big-itc-itc`, convertidos para CTranslate2 int8, com o token de destino `>>pob<<` (pt-BR). Sem ele, o en→pt sai em português de Portugal (`translation.md`, "Achados");
@@ -157,8 +168,8 @@ Este plano não resolve o conflito. Ele é a decisão 1 do dono, no fim. Até a 
 
 ## Review Focus
 
-1. **Japonês com kanji lido como chinês**, ou uma linha só de kanji num documento japonês. Ela sai em romaji, nunca em pinyin.
-   - Testes `han_in_a_japanese_document_is_never_pinyin` e `kanji_only_line_in_japanese_lyrics_reads_as_japanese` (Task 3).
+1. **Japonês com kanji lido como chinês**, ou uma linha só de kanji num documento japonês. Ela sai em romaji, nunca em pinyin. E o contrário: um K-pop com uma palavra em katakana (que faz o `language_of` dizer `ja`) continua com o Hangul em romanização revisada.
+   - Testes `han_in_a_japanese_document_is_never_pinyin`, `kanji_only_line_in_japanese_lyrics_reads_as_japanese` e `hangul_in_a_japanese_document_still_gets_rr` (Task 3).
 2. **Linha misturada** (K-pop com inglês, J-pop com palavra em latim). Só o trecho na escrita da língua é romanizado. Uma linha toda em latim não ganha linha auxiliar. A tradução igual à original some.
    - Testes `latin_segments_pass_through`, `a_latin_only_line_has_no_romanization` (Task 3); `a_translation_equal_to_the_line_is_dropped` (Task 6).
 3. **Troca de faixa no meio do download do modelo ou de um lote.** Nada da faixa anterior aparece na seguinte. O download continua do `.part` na próxima faixa que precisar (comportamento de `download_verified`, `provision.rs:115`).
@@ -221,6 +232,7 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
   - Medir o tempo do 1º lote e da letra inteira de KO e JA, e o pico de RSS, uma vez, no horário que o dono escolher.
 - [ ] **Step 6: Tamanho do dicionário japonês.**
   - Aumento do executável com o `lindera_size` nos três runners.
+  - Se o crate `pinyin` ou o `jieba-rs` (a verificar) dá a leitura certa de 了, 行 e 长 em frases inventadas, e quanto o dicionário de frases pesa.
   - Tempo de carga do dicionário a frio (o protótipo antigo mediu 84 ms com o Mecab).
 - [ ] **Step 7: Decidir.**
   - **Segue** se:
@@ -247,7 +259,7 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
   - `download::{download_verified, install_archive, install_archive_with, lock_target, READ_TIMEOUT}`: as mesmas assinaturas de hoje (`provision.rs:115`, `:270`, `:276`), agora `pub`, com `RuntimeError { Io, Download, Checksum, Archive }`.
     - O `AsrError` ganha `#[from] RuntimeError`, e as mensagens não mudam.
   - `OnDemand<T, E>`: o mesmo de `on_demand.rs`, agora `pub`.
-  - `backend::{Backend, choose_backend, load_or_choose}`: os mesmos de `asr/mod.rs:66-131`.
+  - `backend::{Backend, choose_backend, load_or_choose}`: os mesmos de `asr/mod.rs:66-131`. O `load_or_choose` passa a segurar `lock_target(backend.json)` do começo ao fim, porque agora o ASR e o tradutor podem decidir ao mesmo tempo na primeira partida (teste `two_first_starts_decide_once`: duas chamadas juntas rodam a sondagem uma vez só).
   - `accelerator::Accelerator`, um por processo (`Accelerator::global()`):
     - `async fn asr(&self) -> AcceleratorGuard`: espera só o lote de tradução em curso;
     - `async fn batch(&self) -> AcceleratorGuard`: espera enquanto houver guarda do ASR ativa ou pedida.
@@ -290,12 +302,15 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
   - **Japonês:**
     - `japanese_reads_with_the_dictionary`: "今日は雨です" → "kyou wa ame desu";
     - `particles_read_as_spoken`: は, へ e を partículas dão "wa", "e" e "o"; は dentro de palavra (はな) dá "ha";
-    - `han_in_a_japanese_document_is_never_pinyin`: `romanize_line("ja", "夜に駆ける")` não contém "yè" nem "qū" (a regressão do protótipo antigo);
+    - `han_in_a_japanese_document_is_never_pinyin`: `romanize_line("ja", "夜に走る")` não contém "yè" nem "zǒu" (a regressão do protótipo antigo, com frase inventada);
+    - `hangul_in_a_japanese_document_still_gets_rr`: `romanize_line("ja", "サラン 사랑")` dá "saran sarang";
+    - `han_outside_ja_and_zh_stays`: `romanize_line("ko", "愛 사랑")` mantém "愛";
     - `kanji_only_line_in_japanese_lyrics_reads_as_japanese`;
     - `long_vowels_follow_the_kana`: "東京" → "toukyou".
   - **Chinês:**
     - `chinese_gets_toned_pinyin`: "你好世界" → "nǐ hǎo shì jiè";
-    - `traditional_and_simplified_read_the_same`: "愛" e "爱" dão "ài".
+    - `traditional_and_simplified_read_the_same`: "愛" e "爱" dão "ài";
+    - `a_polyphone_takes_its_most_common_reading`: documenta o limite declarado ("了" sozinho dá "le"). Se a Task 1 adotar a segmentação por palavra, o teste passa a exigir a leitura certa numa frase inventada.
   - **Coreano:**
     - `korean_applies_the_sound_rules`, uma tabela de ouro com os exemplos das regras oficiais: "한국어" → "hangugeo" (ligação), "종로" → "jongno" (nasalização), "신라" → "silla" (lateralização), "좋고" → "joko" (aspiração), "너로" → "neoro" (ㄹ antes de vogal);
     - `korean_is_not_letter_by_letter`: "가득해" → "gadeukae", nunca "gadeughae".
@@ -303,7 +318,7 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
     - `latin_segments_pass_through`: "사랑 love 해" mantém "love";
     - `a_latin_only_line_has_no_romanization`: dá `None`;
     - `instrumental_and_empty_lines_are_skipped` (por `romanize_lines`, que recebe só o texto; o hub já tira as instrumentais, Task 4).
-  - **Fora das três línguas:** `other_languages_have_no_romanization`: `en`, `es` e `pt` dão `None`.
+  - **Fora das três línguas:** `other_languages_have_no_romanization`: linhas em `en`, `es` e `pt`, sem Hangul, kana nem Han, dão `None`.
 - [ ] **Step 2:** `cargo test -p linea-core lang` falha.
 - [ ] **Step 3: Implementar.**
   - **Japonês:** a leitura (campo de leitura do IPADIC, em katakana) por token, kana → romaji por tabela própria, e a regra das partículas pela classe 助詞. Token sem leitura (palavra fora do dicionário) passa como está.
@@ -343,7 +358,8 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
   - `PlaybackHub::with_translation(...)`, um parâmetro a mais no construtor `build`.
   - `PlaybackHub::set_aux_prefs(&self, prefs: AuxPrefs)`.
   - **Regras do hub:**
-    - **Letra encontrada:** com `romanize`, um `spawn_blocking` calcula `romanize_lines` e grava pelo epoch. Com `translate`, inicia o provedor com a linha atual de agora.
+    - **Letra encontrada:** com `romanize`, o `resolve_with_retry` (`hub.rs:235`) calcula `romanize_lines` num `spawn_blocking` **antes** de pegar o lock. A romanização entra no mesmo `LyricsState` que o documento `found`, nunca depois. Com `translate`, o hub inicia o provedor com a linha atual de agora.
+    - **Romanização ligada depois:** com a letra já na tela, um `spawn_blocking` calcula e grava pelo epoch.
     - **Preferências mudam:** ligar a tradução inicia a sessão já; desligar derruba o receptor e põe `translation = None` na hora; o mesmo vale para a romanização. Mudar o destino reinicia a sessão.
     - **Troca de faixa:** a romanização e a tradução da faixa anterior caem junto com o `epoch`.
 - **Settings:**
@@ -352,8 +368,9 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
 
 - [ ] **Step 1: Testes que falham:**
   - `playback/tests.rs`:
-    - `romanization_lands_with_the_lyrics`: uma letra `ja` encontrada traz `romanization` com as linhas em kana;
+    - `romanization_lands_with_the_lyrics`: o primeiro `state()` com a letra `ja` `found` já traz `romanization` com as linhas em kana;
     - `romanization_follows_the_epoch`: trocar de faixa antes do `spawn_blocking` terminar não grava nada na faixa nova;
+    - `netease_translation_never_reaches_the_lines`: uma resposta do NetEase com `tlyric` (hoje desserializado e não usado, `crates/linea-core/src/lyrics/netease.rs:142`) dá linhas só com o `lrc`, e nada do `tlyric` entra na `translation` (spec 8, item 17);
     - `a_late_translation_never_lands_on_the_next_track`, com um `TranslationProvider` falso controlado pelo teste;
     - `translation_ids_survive_sync_times`: um `Times` da sincronia mantém o `translation.lines` e a `romanization` (mesmos ids);
     - `turning_translation_on_mid_track_starts_at_the_current_line`: o pedido leva `playhead_line` igual à linha ativa;
@@ -549,12 +566,18 @@ O spike rodou o Opus-MT por Python (`translation.md:3`), e o app não tem Python
 2. **Quais línguas têm romanização, e em que estilo.**
    - **Recomendação:** só `ja`, `zh` e `ko` (spec 4.6), com Hepburn sem mácron e partículas faladas ("kyou wa"), pinyin com tom e romanização revisada com as regras de som.
    - **Troca:** o Hepburn sem mácron é o estilo das letras de fã, mas é ambíguo para vogal longa ("ou" pode ser お+う). Com mácron ("kyō") é o padrão acadêmico do LyricFever. Cirílico, grego, árabe e tailandês ficam fora: nenhuma está no objetivo 4.
+   - **Limite do pinyin:** caractere a caractere, os de várias leituras (了, 行, 长, 得) saem com a leitura mais comum, às vezes errada. Corrigir pede segmentação por palavra, com mais um dicionário; a Task 1 mede o custo. Recomendação: aceitar o limite no beta se o segmentador pesar mais que ~10 MB.
 3. **Dicionário do japonês embutido ou baixado.**
    - **Recomendação:** embutir se a Task 1 medir ≤ 25 MB a mais no instalador; senão, baixar no primeiro uso como os modelos.
    - **Troca:** embutido funciona sem rede e sem mais um caminho de download; baixado mantém o instalador pequeno. O IPADIC do protótipo antigo tinha 51 MB sem compressão.
 4. **Destino da tradução.**
    - **Recomendação:** o idioma do sistema pela regra que já existe (`pt*` → português, o resto → inglês), com troca nas configurações. Para inglês, o Qwen traduz todas as línguas.
    - **Troca:** só os pares →PT foram medidos. O →EN pelo Qwen é lento na CPU para ES e PT, onde um Opus-MT de ~240 MB seria mais rápido, mas outro par Opus é mais um download e mais um modelo. Sistemas em outras línguas recebem inglês, não a própria língua.
+   - **As línguas fora das seis do objetivo 4** (`ar de el fr it nl pl vi`): a proposta é mandá-las ao Qwen também no destino PT.
+     - O `itc-itc` cobre francês e italiano, e seria rápido na CPU, mas esse caminho nunca foi medido.
+     - Pelo Qwen, quem ouve francês baixa 2,4 GB e espera 1–5 min por letra só na CPU.
+     - A outra opção é "sem tradução" para essas 8, até haver medida.
+     - Recomendação: o Qwen, porque é o motor que o spike mostrou mais uniforme entre línguas.
 5. **Modelos, tamanhos e origem dos arquivos.**
    - Os modelos da spec 4.6:
      - Opus-MT en-pt e itc-itc, ~220–240 MB cada, baixados só se a pessoa ouvir EN ou ES com destino PT;
