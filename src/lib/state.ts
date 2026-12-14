@@ -204,3 +204,17 @@ export function clockInput(clock: Clock): PlayheadInput {
 export function trackKey(view: ViewState): string {
   return `${view.title ?? ""}\u0000${view.artist ?? ""}\u0000${view.videoId ?? ""}`;
 }
+
+/** Whether the play/pause button shows "pause" (and a press pauses). The one owner of that rule:
+ *  - Linea's own player is the source (`videoId` set, a player present): the player's status, since
+ *    its clock may hold while it plays (an ad that reports PLAYING with the content's time standing
+ *    still). Playing, buffering and loading are on their way to sound, so they show "pause".
+ *  - Any other source: its clock. A player kept around while the system plays something else is
+ *    not what the button drives. */
+export function transportPlaying(view: Pick<ViewState, "videoId" | "player" | "clock">): boolean {
+  if (view.videoId !== null && view.player !== null) {
+    const status = view.player.status.status;
+    return status === "playing" || status === "buffering" || status === "loading";
+  }
+  return view.clock?.playing ?? false;
+}

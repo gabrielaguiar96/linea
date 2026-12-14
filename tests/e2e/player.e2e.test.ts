@@ -434,12 +434,17 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect(await playerIs("playing", "lineaadply1")).toBe(true);
     const started = Date.now();
     expect((await ctl("wait", "--state", "found", "--timeout", "3000")).code).toBe(0);
-    const during: [number, number | null, number | null][] = [];
+    const during: [number, number | null, number | null, string | undefined, boolean | undefined][] = [];
     while (Date.now() - started < 3_500) {
       const s = await state();
-      during.push([Date.now() - started, s.positionMs, s.activeLine]);
+      during.push([Date.now() - started, s.positionMs, s.activeLine, s.player?.status.status, s.nowPlaying?.playing]);
       await Bun.sleep(100);
     }
+    // Still in the ad: the mode is open, so the lyrics' play/pause button is not on screen (it is
+    // only outside the mode, and leaving pauses). The button's rule for this split (the player
+    // playing, its clock held) is `transportPlaying`, covered by `src/lib/state.test.ts`.
+    expect(await surface()).toBe("youtube");
+    expect(await evaluate("String(document.querySelector('[data-action=playPause]') === null)")).toBe("true");
     // Two reports a snapshot apart (250 ms) show the stand; from 700 ms on, the clock holds still.
     const held = during.filter(([t]) => t >= 700).map(([, p]) => p);
     console.log(`MEASURE stalled ad ${process.platform}: ${during.length} samples, positions ${JSON.stringify([...new Set(during.map(([, p]) => p))])}`);
@@ -447,6 +452,9 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect(during.every(([, p]) => (p ?? 0) < 1_000)).toBe(true);
     expect(held.length).toBeGreaterThan(10);
     expect(new Set(held).size).toBe(1);
+    // The split that rule answers: the player says playing while the clock it gives stands.
+    const split = during.filter(([t]) => t >= 700);
+    expect(split.every(([, , , status, moving]) => status === "playing" && moving === false)).toBe(true);
     // The content: its lines come, and its clock never goes back.
     expect(await until(async () => (await state()).activeLine !== null, 10_000)).toBe(true);
     const after: number[] = [];
