@@ -28,6 +28,8 @@ const YOUTUBE_LANGUAGES: [&str; 83] = [
 /// Languages whose own code is not in YouTube's menu, and the code YouTube uses for them.
 const LANGUAGE_ALIASES: [(&str, &str); 4] = [("he", "iw"), ("nb", "no"), ("nn", "no"), ("tl", "fil")];
 
+/// Cheap to clone: the clones share one connection pool.
+#[derive(Clone)]
 pub struct InnerTube {
     base_url: String,
     hl: Option<String>,

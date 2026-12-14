@@ -308,7 +308,7 @@
         />
       {/if}
       {#if !fixture}
-        <WindowControls visible={hovering} onClose={() => void getCurrentWindow().hide()} onDock={surface === "nolyrics" ? undefined : dock} />
+        <WindowControls visible={hovering} onClose={() => void invoke("hide_main")} onDock={surface === "nolyrics" ? undefined : dock} />
       {/if}
     </FloatingPanel>
   {/if}

@@ -119,6 +119,9 @@ fn escape_attribute(value: &str) -> String {
 
 /// The local server of the player's frame.
 pub struct FrameServer {
+    /// Only a control build can serve the fake player.
+    #[cfg(feature = "control")]
+    api: FrameApi,
     server: Arc<tiny_http::Server>,
     addr: SocketAddr,
     thread: Option<JoinHandle<()>>,
@@ -138,6 +141,7 @@ impl FrameServer {
         let addr = server.server_addr().to_ip().ok_or_else(|| io::Error::other("the frame server is not on an IP socket"))?;
         let server = Arc::new(server);
         let routes = Routes {
+            #[cfg(any(test, feature = "control", feature = "embed-gate"))]
             api,
             hosts: [format!("localhost:{}", addr.port()), format!("127.0.0.1:{}", addr.port())],
             html: frame_html(api, &parents),
@@ -151,7 +155,13 @@ impl FrameServer {
                 routes.respond(request);
             }
         })?;
-        Ok(FrameServer { server, addr, thread: Some(thread) })
+        Ok(FrameServer {
+            #[cfg(feature = "control")]
+            api,
+            server,
+            addr,
+            thread: Some(thread),
+        })
     }
 
     pub fn port(&self) -> u16 {
@@ -161,6 +171,14 @@ impl FrameServer {
     /// `http://localhost:<port>/yt-frame.html`.
     pub fn url(&self) -> String {
         format!("http://localhost:{}/yt-frame.html", self.port())
+    }
+
+    /// The frame runs the fake player; never in a release build, which has no fake.
+    pub fn is_fake(&self) -> bool {
+        #[cfg(feature = "control")]
+        return self.api == FrameApi::Fake;
+        #[cfg(not(feature = "control"))]
+        false
     }
 }
 
@@ -197,6 +215,9 @@ fn gate_out(_api: FrameApi) -> io::Result<Option<PathBuf>> {
 
 /// What the server answers: only its own `Host` (else 421), exact method and path (else 404).
 struct Routes {
+    /// Only the fake player and the gate have routes of their own; the release serves the same
+    /// routes for its one API.
+    #[cfg(any(test, feature = "control", feature = "embed-gate"))]
     api: FrameApi,
     /// The only `Host` values answered: another one is a page from another name that resolves to
     /// 127.0.0.1 (DNS rebinding).
