@@ -48,13 +48,15 @@ function boot(parents: string[] = PARENTS, ancestor: string | null = PARENTS[0])
     constructor(public type: string, public init?: unknown) {}
   }
   const clock = { ms: 1_765_000_000_000 };
-  new Function("window", "document", "YT", "CustomEvent", "Date", SOURCE)(win, document, { Player }, FakeEvent, { now: () => clock.ms });
+  const errors: string[] = [];
+  const console = { error: (message: string) => errors.push(message) };
+  new Function("window", "document", "YT", "CustomEvent", "Date", "console", SOURCE)(win, document, { Player }, FakeEvent, { now: () => clock.ms }, console);
   win.onYouTubeIframeAPIReady();
   const events = () => created!.options.events;
   const fromParent = (data: unknown, origin = PARENTS[0], source: unknown = parent) => {
     for (const listener of listeners) listener({ source, origin, data });
   };
-  return { win, created: () => created!, events, calls, video, clock, toParent, intervals, announced, fromParent };
+  return { win, created: () => created!, events, calls, video, clock, toParent, intervals, announced, fromParent, errors };
 }
 
 describe("yt-frame.js", () => {
@@ -162,5 +164,22 @@ describe("yt-frame.js", () => {
     stranger.events().onReady({});
     expect(stranger.toParent).toEqual([]);
     expect(stranger.win.lineaFrame.parentOrigin).toBeNull();
+    expect(dev.errors).toEqual([]);
+    expect(release.errors).toEqual([]);
+  });
+
+  test("a_frame_with_no_parent_origin_says_so_once", () => {
+    // The browser names a page that is not a parent: one error, naming the origins expected.
+    const stranger = boot(PARENTS, "https://evil.example");
+    stranger.events().onReady({});
+    stranger.intervals[0].run();
+    expect(stranger.errors).toHaveLength(1);
+    expect(stranger.errors[0]).toContain("tauri://localhost, http://localhost:5173");
+    expect(stranger.errors[0]).toContain("https://evil.example");
+    // A webview without `ancestorOrigins` in a dev build: loud as well.
+    const unnamed = boot(PARENTS, null);
+    expect(unnamed.win.lineaFrame.parentOrigin).toBeNull();
+    expect(unnamed.errors).toHaveLength(1);
+    expect(unnamed.errors[0]).toContain("tauri://localhost, http://localhost:5173");
   });
 });

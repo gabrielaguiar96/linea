@@ -4,10 +4,12 @@ import {
   compactFor,
   dockLockOnResize,
   dockedSettings,
+  leaveGuardAfterRequest,
   leaveLanded,
   lyricsPhaseFor,
   playerEntry,
   playerSizeToKeep,
+  resizeUnderLeaveGuard,
   surfaceFor,
 } from "./surface";
 import { toControl } from "./surfaceAction";
@@ -85,6 +87,35 @@ describe("surface", () => {
     expect(dockLockOnResize("bar", true, 600, leaving)).toBe(false);
     // Nothing to go back to: nothing to wait for.
     expect(leaveLanded({ width: 960, height: 600 }, null)).toBe(true);
+  });
+
+  test("a_refused_resize_back_still_ends_the_leave_guard", () => {
+    const back = { width: 600, height: 70 };
+    // Leaving: stray events at the player's size, before the resize back is asked, never unlock.
+    let guard = resizeUnderLeaveGuard("leaving");
+    expect(guard).toEqual({ guarded: true, next: "leaving" });
+    expect(dockLockOnResize("bar", true, 600, guard.guarded)).toBe(true);
+    // The resize back is asked.
+    let state = leaveGuardAfterRequest({ width: 960, height: 600 }, back);
+    expect(state).toBe("requested");
+    // The window manager refuses it: its answer is an event still at the player's size. It does
+    // not unlock, and it ends the guard.
+    guard = resizeUnderLeaveGuard(state);
+    expect(guard).toEqual({ guarded: true, next: "off" });
+    expect(dockLockOnResize("bar", true, 600, guard.guarded)).toBe(true);
+    state = guard.next;
+    // The owner drags the bar taller: that unlocks it, as always.
+    guard = resizeUnderLeaveGuard(state);
+    expect(guard).toEqual({ guarded: false, next: "off" });
+    expect(dockLockOnResize("bar", true, 640, guard.guarded)).toBe(false);
+    // Refused without any event: the owner's first drag event is the one after the request, and
+    // the next one unlocks.
+    state = leaveGuardAfterRequest({ width: 960, height: 600 }, back);
+    expect(resizeUnderLeaveGuard(state)).toEqual({ guarded: true, next: "off" });
+    expect(resizeUnderLeaveGuard("off").guarded).toBe(false);
+    // Nothing to go back to, or already there: no resize, no guard.
+    expect(leaveGuardAfterRequest({ width: 960, height: 600 }, null)).toBe("off");
+    expect(leaveGuardAfterRequest({ width: 601, height: 70 }, back)).toBe("off");
   });
 
   test("the_player_size_kept_is_never_below_its_minimum", () => {
