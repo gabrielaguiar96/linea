@@ -50,9 +50,11 @@ try {
   const bin = join(work, "bin");
   mkdirSync(bin);
   sh(["tar", "-xzf", tgz, "-C", bin], work);
-  const built = existsSync(join(bin, "commit.txt")) ? readFileSync(join(bin, "commit.txt"), "utf8").trim() : "unknown";
+  // commit.txt: the branch's commit, then the commit built (a pull request's merge with its base).
+  const [branch, merge] = existsSync(join(bin, "commit.txt")) ? readFileSync(join(bin, "commit.txt"), "utf8").trim().split("\n") : ["unknown"];
   const head = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: root }).stdout.toString().trim() || "unknown (no git)";
-  console.error(`youtube-real.ts: binaries from ${built}; this checkout at ${head}${built === head ? "" : " (DIFFERENT: the test may not match the app)"}`);
+  const same = branch === head ? "" : " (DIFFERENT: the test may not match the app)";
+  console.error(`youtube-real.ts: binaries of ${branch}${merge ? ` (built as ${merge})` : ""}; this checkout at ${head}${same}`);
 
   const env: Record<string, string | undefined> = {
     ...process.env,
