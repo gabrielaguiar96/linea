@@ -25,6 +25,9 @@ O Linea foi reescrito a partir do repo privado `lyric-overlay-plus` por transpla
 | `crates/linea-media/src/mediaremote/`, `scripts/macos/build-mediaremote-adapter.sh` | novos: o `macos_mediaremote.rs` antigo só tinha o nome. Lê `mediaremote-adapter` (BSD-3, `THIRD_PARTY.md`) por `/usr/bin/perl`; depois de um seek, relê com `get`. O adapter roda atrás de um vigia em `sh` que o mata quando o app fecha ou cai | `mediaremote::tests` (12), `stream_tests` (5) |
 | `crates/linea-core/src/artwork/` | `346c2e17:src-tauri/src/artwork/album_resolver.rs` (funções puras, verbatim) e `data_url.rs`. Mudanças: o provedor tem URL base (testado contra servidor local), só baixa de `https://*.mzstatic.com`, teto de 2 MB; a capa segue a faixa no hub com o mesmo epoch e o mesmo backoff da letra | `itunes_tests` (9, portados), `artwork::tests` (6), `playback::tests` (capa, 5) |
 | `scripts/fixtures/embed-gate-videos.json` (os 32 clipes do portão do player, plano 5, Task 1) | `06638261:spikes/sync-gate/embed-probe/videos.json` (cópia sem mudança; o spike do embed, `docs/spikes/sync-gate/results/embed.md`) | `player::frame::tests::the_gate_records_one_json_line_per_post` e `the_gate_knows_how_many_videos_it_plays` conferem os 32 |
+| `crates/linea-core/src/player/` (a fila, o relógio do player, as regras de erro e de janela), `crates/linea-core/src/youtube/` (InnerTube e Data API v3), `crates/linea-media/src/own.rs` (a sessão do próprio webview) | novos (plano 5, o player oficial do YouTube) | `player::tests` (51), `youtube::tests` (22), os de sessão própria em `linea-media` `tests.rs` |
+| `src-tauri/src/player/` (`frame.rs` e `frame/yt-frame.js`, `yt-fake.js`, `gate.js`; `window.rs`, `store.rs`, `commands.rs`), `src/player/` (a superfície `youtube`, a busca, a fila, a ponte com o quadro e o layout), `src-tauri/examples/embed_gate.rs` | novos (plano 5) | `player::frame::tests` (10), `player::store` (5), `player::window` (4), `yt-frame.test.ts` (7), `yt-fake.test.ts` (8), `frameBridge.test.ts` (6), `layout.test.ts` (6), `report.test.ts` (5), `search.test.ts` (4) |
+| `tests/e2e/player.e2e.test.ts`, `tests/e2e/player-youtube.e2e.test.ts`, `tests/media/youtube-fake.ts`, `scripts/run-app.ts`, `scripts/youtube-real.ts`, `.github/workflows/player.yml` | novos (plano 5): o e2e com o player falso nos três sistemas e o e2e com o YouTube real em máquinas com IP residencial | `player.e2e.test.ts` (15), `player-youtube.e2e.test.ts` (1) |
 
 ## Sincronia por áudio: origem de cada módulo
 
@@ -127,6 +130,24 @@ Sessão real (`crates/linea-sync/examples/sync_probe.rs`, 2026-12-07), num deskt
 - **Ganho:** fica perto do tempo da busca, mais ou menos a variação do download, que levou de 2,6 a 3,9 s nestas 6 rodadas.
   - love-wins-all ganhou 0,5 s menos que a busca: o download da rodada com o id levou 3,9 s, contra 3,4 s.
   - light-years ganhou 0,5 s mais: o download da rodada com o id levou 2,7 s, contra 3,3 s.
+
+## Player do YouTube: números medidos
+
+O app inteiro com o YouTube real (`tests/e2e/player-youtube.e2e.test.ts`, plano 5, Task 8, 2026-12-14), em
+máquinas com IP residencial. O detalhe de cada rodada e as medições 1 a 5 ficam em
+`docs/spikes/sync-gate/results/embed.md` ("YouTube real no app").
+
+- **Tocar:** da ordem de tocar ao estado `playing`, 1,9 a 2,5 s (Linux e Windows, carga ~10); 10 s de posição em
+  12,0 a 12,4 s; o relógio do player andou no ritmo do relógio da parede (1,0000).
+- **Letra:** `found` 2,9 a 3,2 s depois da ordem de tocar, vinda do LRCLIB.
+- **Sincronia:** `corrected` 10,9 s depois de `found` no PC Linux (CrispASR em Vulkan). Na VM Windows (só CPU, PC
+  sob carga de 50 a 66), a sincronia terminou em `unavailable(asr)`.
+- **Paradas falsas:** 0 em 243 pares de leituras no Linux; no Windows, só nas travadas da VM.
+- **Anúncio:** nenhum visto.
+- **Sessão do próprio webview:** no Linux, o nome MPRIS é `org.webkit.app-<sha256 do executável>`, sem nome de
+  GApplication; com a janela escondida, a sessão continua no barramento e o relógio do app não a toma.
+- **Identidade:** no Windows, a IFrame API troca o `widget_referrer` pedido pelo Referer da página
+  (`http://tauri.localhost/`); no Linux ele chega como pedido.
 
 ## Inventário das branches nunca mergeadas (spec 7.1)
 

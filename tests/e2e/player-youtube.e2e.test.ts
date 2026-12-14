@@ -304,134 +304,168 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
     log(`play ${os}: status playing ${firstPlaying} ms after the play command, frame's first state 1 ${firstState1 ? firstState1[0] - played : null} ms, position ${PLAYED_S} s at ${at10} ms`);
     log(`play timeline ${os}: ${JSON.stringify(timeline(startSnaps, played))}`);
     const errors = startSnaps.filter((s) => s[5] !== null).map((s) => s[5]);
+    // Only the search and the playing stop the test here: nothing else can be measured without them.
+    if (failed !== null || errors.length > 0 || at10 === null) await watch.stop();
     expect(failed).toBeNull();
     expect(errors).toEqual([]);
     expect(at10).not.toBeNull();
 
-    // The position moves at the wall clock's pace (a sink that ignores the clock would run fast).
-    const rateFrom = (await snaps()).filter((s) => s[1] === 1 && s[3] === VIDEO).at(-1)!;
-    await Bun.sleep(RATE_WINDOW_MS);
-    const rateTo = (await snaps()).filter((s) => s[1] === 1 && s[3] === VIDEO).at(-1)!;
-    const rate = (rateTo[2] - rateFrom[2]) / ((rateTo[0] - rateFrom[0]) / 1000);
-    log(`rate ${os}: ${rate.toFixed(4)} (${(rateTo[2] - rateFrom[2]).toFixed(3)} s of video in ${rateTo[0] - rateFrom[0]} ms)`);
-    expect(Math.abs(rate - 1)).toBeLessThanOrEqual(RATE_SLACK);
-
-    // The lyrics, from the real LRCLIB and NetEase.
-    expect(await until(async () => watch.first(([, , lyrics]) => lyrics === "found") !== null)).toBe(true);
-    const foundMs = watch.first(([, , lyrics]) => lyrics === "found")!;
-    const shown = await state();
-    log(`lyrics ${os}: found ${foundMs} ms after the play command (origin ${shown.lyrics.origin}); now playing ${JSON.stringify(shown.nowPlaying && { source: shown.nowPlaying.source, title: shown.nowPlaying.title, artist: shown.nowPlaying.artist })}`);
-    log(`lyrics early ${os}: ${JSON.stringify(early.filter((_, i) => i % 5 === 0))}`);
-
-    // Identity (owner's decision 7): what YouTube's frame was given, as the frame reads it.
-    await evaluate("(() => { const f = document.querySelector('iframe[data-yt-player]'); f.contentWindow.postMessage({ linea: 1, identity: true }, new URL(f.src).origin); return 'asked'; })()");
-    expect(await until(async () => (await evaluate("String(!!window.__lineaIdentity)")) === "true", 10_000)).toBe(true);
-    const identity = JSON.parse(await evaluate("JSON.stringify(window.__lineaIdentity)")) as { frameOrigin: string; origin: string; referrer: string; playerSrc: string | null };
-    const src = identity.playerSrc ? new URL(identity.playerSrc) : null;
-    log(`identity ${os}: ${JSON.stringify({ page: await evaluate("location.origin"), ...identity, embedOrigin: src?.searchParams.get("origin"), widgetReferrer: src?.searchParams.get("widget_referrer") })}`);
-    expect(src?.searchParams.get("widget_referrer")).toBe("https://app.linea.desktop");
-    expect(src?.searchParams.get("origin")).toBe(identity.frameOrigin);
-
-    // The webview's own session: the system sees it, and the app's clock is never it.
-    const own = ownSource();
-    const whilePlaying = await probeSources(3);
-    const app = await state();
-    log(`own session ${os}: expected ${own}; the system source sees ${JSON.stringify(whilePlaying)}; the app's clock ${app.nowPlaying?.source}`);
-    expect(whilePlaying.some((s) => s.startsWith(own))).toBe(true);
-    expect(app.nowPlaying?.source).toBe("linea:youtube");
-
-    // The captures for the owner (Linux): beside and below, with the search and the queue.
-    const second = results.find((r) => r.videoId !== VIDEO);
-    if (second) expect((await ctl("player", "add", "--id", second.videoId, "--title", second.title, "--channel", second.channel, "--duration", String(second.durationMs))).code).toBe(0);
-    for (const [size, mode] of [["1100x600", "beside"], ["520x700", "below"]] as const) {
-      await searchInUi(QUERY);
-      const grid = await gridAt(size, mode);
-      const rule = playerLayout(grid.innerWidth, grid.innerHeight);
-      log(`grid ${os} ${size}: ${JSON.stringify(grid)} rule ${JSON.stringify({ video: rule.video, panel: rule.panel })}`);
-      expect(grid.hits).toBe(25);
-      expect(grid.video.width).toBeGreaterThanOrEqual(480);
-      expect(grid.video.height).toBeGreaterThanOrEqual(270);
-      expect(near(grid.video, rule.video)).toBe(true);
-      expect(near(grid.panel, rule.panel)).toBe(true);
-      shoot(`youtube-${mode}-search`);
-      expect((await ctl("click", "[data-player-tab=queue]")).code).toBe(0);
-      expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-player-tab=queue][aria-selected=true]'))")) === "true")).toBe(true);
-      await Bun.sleep(500);
-      shoot(`youtube-${mode}-queue`);
-    }
-    if (second) expect((await ctl("player", "remove", "1")).code).toBe(0);
-    expect((await ctl("window", "--size", "960x600")).code).toBe(0);
-
-    // Minimizing pauses; playing again brings the window back, and the player keeps playing while the
-    // OS un-minimizes it (plan 5, Task 5: a reading of "minimized" after the reopen would pause it).
-    expect((await ctl("window", "--minimize")).code).toBe(0);
-    if (!(await until(async () => (await windowInfo()).minimized, 5_000))) {
-      log(`deminiaturize ${os}: the window never read minimized (no window manager under Xvfb): not measured`);
-    } else {
-      expect(await until(async () => (await state()).player?.status.status === "paused", 10_000)).toBe(true);
-      const sent = Date.now();
-      expect((await ctl("player", "play", "0")).code).toBe(0);
-      const samples: [number, boolean, boolean, string][] = [];
-      let back: number | null = null;
-      let playingAt: number | null = null;
-      while (Date.now() - sent < 20_000) {
-        const [w, s] = await Promise.all([windowInfo(), state()]);
-        const t = Date.now() - sent;
-        const status = s.player?.status.status ?? "";
-        samples.push([t, w.visible, w.minimized, status]);
-        if (back === null && w.visible && !w.minimized) back = t;
-        if (playingAt === null && status === "playing") playingAt = t;
-        if (back !== null && playingAt !== null && t > Math.max(back, playingAt) + 3_000) break;
+    // From here on, every check is collected and asserted at the very end, after every MEASURE line:
+    // the Mac runs once, with its owner present, and one failed check must not lose the rest.
+    const failures: string[] = [];
+    const check = (name: string, ok: boolean, detail: unknown = "") => {
+      if (!ok) failures.push(`${name}${detail === "" ? "" : `: ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`);
+    };
+    const attempt = async (name: string, step: () => Promise<void>) => {
+      try {
+        await step();
+      } catch (error) {
+        failures.push(`${name}: ${error instanceof Error ? error.message.split("\n")[0] : error}`);
       }
-      const changes = samples.filter((s, i) => i === 0 || s.slice(1).join() !== samples[i - 1].slice(1).join());
-      log(`deminiaturize ${os}: visible and not minimized ${back} ms after the play command, playing at ${playingAt} ms; changes ${JSON.stringify(changes)}`);
-      expect(back).not.toBeNull();
-      expect(playingAt).not.toBeNull();
-      const afterPlaying = samples.filter(([t]) => t >= playingAt!);
-      expect(afterPlaying.every(([, , , status]) => status === "playing" || status === "buffering")).toBe(true);
+    };
+    try {
+      // The position moves at the wall clock's pace (a sink that ignores the clock would run fast).
+      const rateFrom = (await snaps()).filter((s) => s[1] === 1 && s[3] === VIDEO).at(-1)!;
+      await Bun.sleep(RATE_WINDOW_MS);
+      const rateTo = (await snaps()).filter((s) => s[1] === 1 && s[3] === VIDEO).at(-1)!;
+      const rate = (rateTo[2] - rateFrom[2]) / ((rateTo[0] - rateFrom[0]) / 1000);
+      log(`rate ${os}: ${rate.toFixed(4)} (${(rateTo[2] - rateFrom[2]).toFixed(3)} s of video in ${rateTo[0] - rateFrom[0]} ms)`);
+      check("rate within ±10 %", Math.abs(rate - 1) <= RATE_SLACK, rate);
+
+      // The lyrics, from the real LRCLIB and NetEase.
+      await until(async () => watch.first(([, , lyrics]) => lyrics === "found") !== null);
+      const foundMs = watch.first(([, , lyrics]) => lyrics === "found");
+      const shown = await state();
+      log(`lyrics ${os}: ${foundMs === null ? `not found (${shown.lyrics.status})` : `found ${foundMs} ms after the play command`} (origin ${shown.lyrics.origin}); now playing ${JSON.stringify(shown.nowPlaying && { source: shown.nowPlaying.source, title: shown.nowPlaying.title, artist: shown.nowPlaying.artist })}`);
+      log(`lyrics early ${os}: ${JSON.stringify(early.filter((_, i) => i % 5 === 0))}`);
+      check("lyrics found", foundMs !== null, shown.lyrics.status);
+
+      // Identity (owner's decision 7): what YouTube's frame was given, as the frame reads it. Recorded
+      // only: the IFrame API, not Linea, writes `widget_referrer` and `gporigin` into the embed's URL.
+      await attempt("identity", async () => {
+        await evaluate("(() => { const f = document.querySelector('iframe[data-yt-player]'); f.contentWindow.postMessage({ linea: 1, identity: true }, new URL(f.src).origin); return 'asked'; })()");
+        if (!(await until(async () => (await evaluate("String(!!window.__lineaIdentity)")) === "true", 10_000))) throw new Error("the frame never answered");
+        const identity = JSON.parse(await evaluate("JSON.stringify(window.__lineaIdentity)")) as { frameOrigin: string; origin: string; referrer: string; playerSrc: string | null };
+        const src = identity.playerSrc ? new URL(identity.playerSrc) : null;
+        const params = { embedOrigin: src?.searchParams.get("origin"), widgetReferrer: src?.searchParams.get("widget_referrer"), gporigin: src?.searchParams.get("gporigin") };
+        log(`identity ${os}: ${JSON.stringify({ page: await evaluate("location.origin"), ...identity, ...params })}`);
+        check("the embed's origin is the frame's", params.embedOrigin === identity.frameOrigin, params.embedOrigin);
+      });
+
+      // The webview's own session: the system sees it, and the app's clock is never it.
+      const own = ownSource();
+      const whilePlaying = await probeSources(3);
+      const app = await state();
+      log(`own session ${os}: expected ${own}; the system source sees ${JSON.stringify(whilePlaying)}; the app's clock ${app.nowPlaying?.source}`);
+      check("the system source sees the webview's own session", whilePlaying.some((s) => s.startsWith(own)), whilePlaying);
+      check("the app's clock is the player while it plays", app.nowPlaying?.source === "linea:youtube", app.nowPlaying?.source);
+
+      // The video is never covered, in both layouts, with the search and the queue showing; on Linux,
+      // the captures for the owner.
+      await attempt("layouts", async () => {
+        const second = results.find((r) => r.videoId !== VIDEO);
+        if (second) expect((await ctl("player", "add", "--id", second.videoId, "--title", second.title, "--channel", second.channel, "--duration", String(second.durationMs))).code).toBe(0);
+        for (const [size, mode] of [["1100x600", "beside"], ["520x700", "below"]] as const) {
+          await searchInUi(QUERY);
+          const grid = await gridAt(size, mode);
+          const rule = playerLayout(grid.innerWidth, grid.innerHeight);
+          log(`grid ${os} ${size}: ${JSON.stringify(grid)} rule ${JSON.stringify({ video: rule.video, panel: rule.panel })}`);
+          check(`${mode}: 25 of 25 points on the video`, grid.hits === 25, grid.hits);
+          check(`${mode}: the video at least 480 × 270`, grid.video.width >= 480 && grid.video.height >= 270, grid.video);
+          check(`${mode}: the video and the panel where the layout rule puts them`, near(grid.video, rule.video) && near(grid.panel, rule.panel), { grid, rule });
+          shoot(`youtube-${mode}-search`);
+          expect((await ctl("click", "[data-player-tab=queue]")).code).toBe(0);
+          expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-player-tab=queue][aria-selected=true]'))")) === "true")).toBe(true);
+          await Bun.sleep(500);
+          shoot(`youtube-${mode}-queue`);
+        }
+        if (second) expect((await ctl("player", "remove", "1")).code).toBe(0);
+        expect((await ctl("window", "--size", "960x600")).code).toBe(0);
+      });
+
+      // Minimizing pauses; playing again brings the window back, and the player keeps playing while the
+      // OS un-minimizes it (plan 5, Task 5: a reading of "minimized" after the reopen would pause it).
+      await attempt("deminiaturize", async () => {
+        expect((await ctl("window", "--minimize")).code).toBe(0);
+        if (!(await until(async () => (await windowInfo()).minimized, 5_000))) {
+          log(`deminiaturize ${os}: the window never read minimized within 5 s (Xvfb has no window manager; a borderless window may not minimize): not measured`);
+          return;
+        }
+        const paused = await until(async () => (await state()).player?.status.status === "paused", 10_000);
+        check("minimizing pauses", paused, (await state()).player?.status);
+        // The lyrics' play (the router's `Play`): from where it paused, and it shows the window first.
+        const sent = Date.now();
+        expect((await ctl("action", "play")).code).toBe(0);
+        const samples: [number, boolean, boolean, string][] = [];
+        let back: number | null = null;
+        let playingAt: number | null = null;
+        while (Date.now() - sent < 20_000) {
+          const [w, s] = await Promise.all([windowInfo(), state()]);
+          const t = Date.now() - sent;
+          const status = s.player?.status.status ?? "";
+          samples.push([t, w.visible, w.minimized, status]);
+          if (back === null && w.visible && !w.minimized) back = t;
+          if (playingAt === null && status === "playing") playingAt = t;
+          if (back !== null && playingAt !== null && t > Math.max(back, playingAt) + 3_000) break;
+        }
+        const changes = samples.filter((s, i) => i === 0 || s.slice(1).join() !== samples[i - 1].slice(1).join());
+        log(`deminiaturize ${os}: visible and not minimized ${back} ms after \`action play\`, playing at ${playingAt} ms; changes ${JSON.stringify(changes)}`);
+        check("the window comes back from minimized", back !== null);
+        check("the player plays again", playingAt !== null);
+        const afterPlaying = samples.filter(([t]) => playingAt !== null && t >= playingAt);
+        check("never paused once playing again", afterPlaying.every(([, , , status]) => status === "playing" || status === "buffering"), changes);
+      });
+
+      // The audio sync, from the video's own audio: `corrected`, timed from `found` (the watch saw both).
+      const settled = ([, , , sync]: [number, string, string, string]) => sync.includes('"corrected"') || sync.includes('"unavailable"');
+      await until(async () => watch.first(settled) !== null, CORRECTED_HANG_MS);
+      await watch.stop();
+      const correctedMs = watch.first(([, , , sync]) => sync.includes('"corrected"'));
+      const steps = watch.samples.filter((sample, i) => i === 0 || sample[3] !== watch.samples[i - 1][3]).map(([t, , , sync]) => `+${t}ms ${sync}`);
+      log(`sync ${os}: ${correctedMs === null ? "not corrected" : `corrected ${foundMs === null ? "?" : correctedMs - foundMs} ms after found (${correctedMs} ms after the play command)`}; steps ${JSON.stringify(steps)}`);
+      if (correctedMs === null) console.log(appLog().split("\n").slice(-40).join("\n"));
+      check("the sync corrected the lyrics", correctedMs !== null, steps.at(-1));
+
+      // The clock's readings while genuinely playing: how often the stall rule would fire falsely.
+      const all = await snaps();
+      const counted = stalls(all);
+      log(`stalls ${os}: ${all.length} snapshots, ${counted.pairs} PLAYING pairs ≥ ${STALL_GAP_MS} ms apart, ${counted.equal} at the same position, ${counted.isolated.length} isolated (false stalls) ${JSON.stringify(counted.isolated.slice(0, 10))}`);
+      const steps250 = all.slice(1).map((s, i) => s[0] - all[i][0]).sort((a, b) => a - b);
+      log(`snapshot gaps ${os}: median ${steps250[Math.floor(steps250.length / 2)]} ms, max ${steps250.at(-1)} ms`);
+
+      // Ads: another id, another duration, or the time going back while one video plays.
+      log(`ads ${os}: timeline ${JSON.stringify(timeline(all, played))}; time resets ${JSON.stringify(timeResets(all))}; titles ${JSON.stringify([...new Set(all.map((s) => `${s[3]}|${s[6]}|${s[7]}`))])}`);
+      const laterErrors = [...new Set(all.filter((s) => s[5] !== null).map((s) => s[5]))];
+      log(`errors ${os}: ${JSON.stringify(laterErrors)}`);
+      check("no player error", laterErrors.length === 0, laterErrors);
+
+      // Hiding stops the player and gives the clock back: the webview's lingering session never takes it.
+      await attempt("hide", async () => {
+        expect((await ctl("window", "--hide")).code).toBe(0);
+        check("hiding stops the player", await until(async () => (await state()).player?.status.status === "idle"), (await state()).player?.status);
+        const hidden: (string | null)[] = [];
+        const watching = probeSources(3);
+        const watchEnd = Date.now() + 3_000;
+        while (Date.now() < watchEnd) {
+          hidden.push((await state()).nowPlaying?.source ?? null);
+          await Bun.sleep(200);
+        }
+        const afterHide = await watching;
+        log(`own session after hide ${os}: the system source sees ${JSON.stringify(afterHide)}; the app's clock ${JSON.stringify([...new Set(hidden)])}`);
+        check("after hide, the app's clock is never the webview's own session", hidden.every((source) => source === null || !source.startsWith(own)), [...new Set(hidden)]);
+      });
+
+      if (os === "linux") {
+        // autoaudiosink's choice: with no usable sink it plugs `fakesink`, named `fake-audio-sink`.
+        const sinks = appLog().split("\n").filter((line) => /fake-audio-sink|creating element "fakesink"|autoaudiosink.*(Testing|done trying|kid)/.test(line));
+        log(`audio sink linux (GST_DEBUG=${process.env.GST_DEBUG ?? ""}): ${JSON.stringify(sinks.slice(0, 12).map((l) => l.replace(/\x1b\[[0-9;]*m/g, "").replace(/^.*?(\w+\.c:\d+)/, "$1").slice(0, 160)))}`);
+        log(`load linux end: ${readFileSync("/proc/loadavg", "utf8").trim()}`);
+      }
+    } finally {
+      await watch.stop();
+      await ctl("player", "clear");
     }
-
-    // The audio sync, from the video's own audio: `corrected`, timed from `found` (the watch saw both).
-    const settled = ([, , , sync]: [number, string, string, string]) => sync.includes('"corrected"') || sync.includes('"unavailable"');
-    await until(async () => watch.first(settled) !== null, CORRECTED_HANG_MS);
-    await watch.stop();
-    const correctedMs = watch.first(([, , , sync]) => sync.includes('"corrected"'));
-    const steps = watch.samples.filter((sample, i) => i === 0 || sample[3] !== watch.samples[i - 1][3]).map(([t, , , sync]) => `+${t}ms ${sync}`);
-    log(`sync ${os}: ${correctedMs === null ? "not corrected" : `corrected ${correctedMs - foundMs} ms after found (${correctedMs} ms after the play command)`}; steps ${JSON.stringify(steps)}`);
-    if (correctedMs === null) console.log(appLog().split("\n").slice(-40).join("\n"));
-    expect(correctedMs).not.toBeNull();
-
-    // The clock's readings while genuinely playing: how often the stall rule would fire falsely.
-    const all = await snaps();
-    const counted = stalls(all);
-    log(`stalls ${os}: ${all.length} snapshots, ${counted.pairs} PLAYING pairs ≥ ${STALL_GAP_MS} ms apart, ${counted.equal} at the same position, ${counted.isolated.length} isolated (false stalls) ${JSON.stringify(counted.isolated.slice(0, 10))}`);
-    const steps250 = all.slice(1).map((s, i) => s[0] - all[i][0]).sort((a, b) => a - b);
-    log(`snapshot gaps ${os}: median ${steps250[Math.floor(steps250.length / 2)]} ms, max ${steps250.at(-1)} ms`);
-
-    // Ads: another id, another duration, or the time going back while one video plays.
-    log(`ads ${os}: timeline ${JSON.stringify(timeline(all, played))}; time resets ${JSON.stringify(timeResets(all))}; titles ${JSON.stringify([...new Set(all.map((s) => `${s[3]}|${s[6]}|${s[7]}`))])}`);
-    log(`errors ${os}: ${JSON.stringify([...new Set(all.filter((s) => s[5] !== null).map((s) => s[5]))])}`);
-
-    // Hiding stops the player and gives the clock back: the webview's lingering session never takes it.
-    expect((await ctl("window", "--hide")).code).toBe(0);
-    expect(await until(async () => (await state()).player?.status.status === "idle")).toBe(true);
-    const hidden: (string | null)[] = [];
-    const watching = probeSources(3);
-    const watchEnd = Date.now() + 3_000;
-    while (Date.now() < watchEnd) {
-      hidden.push((await state()).nowPlaying?.source ?? null);
-      await Bun.sleep(200);
-    }
-    const afterHide = await watching;
-    log(`own session after hide ${os}: the system source sees ${JSON.stringify(afterHide)}; the app's clock ${JSON.stringify([...new Set(hidden)])}`);
-    expect(hidden.every((source) => source === null || !source.startsWith(own))).toBe(true);
-
-    if (os === "linux") {
-      // autoaudiosink's choice: with no usable sink it plugs `fakesink`, named `fake-audio-sink`.
-      const sinks = appLog().split("\n").filter((line) => /fake-audio-sink|creating element "fakesink"|autoaudiosink.*(Testing|done trying|kid)/.test(line));
-      log(`audio sink linux (GST_DEBUG=${process.env.GST_DEBUG ?? ""}): ${JSON.stringify(sinks.slice(0, 12).map((l) => l.replace(/\x1b\[[0-9;]*m/g, "").replace(/^.*?(\w+\.c:\d+)/, "$1").slice(0, 160)))}`);
-      log(`load linux end: ${readFileSync("/proc/loadavg", "utf8").trim()}`);
-    }
-    expect((await ctl("player", "clear")).code).toBe(0);
+    log(`checks ${os}: ${failures.length === 0 ? "all passed" : JSON.stringify(failures)}`);
+    expect(failures).toEqual([]);
   }, TEST_LIMIT);
 });

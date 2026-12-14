@@ -139,6 +139,10 @@
     color: var(--text-primary);
     background: var(--surface-control-fill);
   }
+  /* The webview's own clear button sits right after the text: a long query must not run into it. */
+  .s__input::-webkit-search-cancel-button {
+    margin-left: 8px;
+  }
   .s__button {
     display: grid;
     flex: none;

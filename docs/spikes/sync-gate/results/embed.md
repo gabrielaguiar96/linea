@@ -120,3 +120,93 @@ título e o canal do item atual, não só o `source`.
   anúncio e sem tela anti-bot, só tarde, com a VM travando sob carga do PC (ver "Achados"). Som sem gesto 32/32,
   nenhum 153. O dono decidiu, em 2026-12-14, aceitar o Windows como aprovado em vez de repetir a rodada.
 - O plano segue para a Task 2.
+
+# YouTube real no app (plano 5, Task 8)
+
+Data: 2026-12-14. O app inteiro, não o portão: a busca real (InnerTube), a fila, o quadro de `http://localhost`, a
+letra real (LRCLIB) e a sincronia real (CrispASR com o nano Q8). O teste é `tests/e2e/player-youtube.e2e.test.ts`
+(`real_youtube_plays_with_lyrics_and_sync`, só com `LINEA_E2E_YOUTUBE=1`); no CI, só por `workflow_dispatch`.
+
+- **Roteiro:** busca `"Olivia Rodrigo the cure official video"`; a resposta tem que trazer `OA2YUsJyQI0` (a
+  "performance video", 2º ou mais abaixo na lista, conforme a rodada); põe na fila e toca; exige 10 s de posição
+  em até 30 s, sem erro (153 incluso); compara 10 s de posição com 10 s de relógio (±10 %); exige a letra em
+  `found` e a sincronia em `corrected`.
+- **Onde rodou:** o PC Linux de testes (WebKitGTK sob Xvfb, áudio no `fakesink`) e uma VM Windows 11 (WebView2, 4
+  núcleos, sem placa de vídeo nem de som), ambos com IP residencial; a VM roda os binários do artefato
+  `youtube-bin-windows` do CI por `scripts/youtube-real.ts`. O Mac do dono roda o mesmo roteiro com o artefato
+  `youtube-bin-macos`.
+- **Som no Linux:** `run-linux.sh` tira de cena os sinks de verdade (`GST_PLUGIN_FEATURE_RANK=pulsesink:NONE,…`).
+  Com `GST_DEBUG=autodetect:5,GST_ELEMENT_FACTORY:4`, o `autoaudiosink` testa `oss4sink` e `openalsink`, termina
+  ("done trying") e cria um `fakesink`: o vídeo toca e nada sai em dispositivo nenhum.
+- **Carga:** o PC é compartilhado com o CI de outro projeto; a carga (em 12 núcleos) vai em cada linha.
+
+| SO (rodada, carga) | Busca | `playing` | 10 s de posição | Ritmo | `found` | `corrected` (desde `found`) |
+|---|---|---|---|---|---|---|
+| Linux (1, ~9) | 1198 ms | 2220 ms | 12253 ms | 1,0000 | (medido tarde nesta rodada) | (medido tarde nesta rodada) |
+| Linux (2, ~10) | 1541 ms | 2470 ms | 12377 ms | 1,0000 | 3219 ms | 10924 ms |
+| Windows (A, ~10) | 1296 ms | 1861 ms | 11980 ms | 1,0000 | 2884 ms | (não chegou: a rodada parou antes, ver "Identidade") |
+| Windows (B, 50–66) | 1226 ms | 4953 ms | 15119 ms | 0,9842 | 6120 ms | não: `unavailable(asr)` 195 s depois |
+| Mac | pendente | | | | | |
+
+Tempos contados do comando de tocar, menos a busca e o `corrected`. Em todas as rodadas, a origem da letra foi
+`lrclib` e o `nowPlaying` foi `linea:youtube` com o título do vídeo.
+
+- **Windows, rodada B:** a sincronia começou a ouvir 47 s depois de `found` e desistiu com `unavailable(asr)` 155 s
+  depois, no CPU (a VM não tem placa de vídeo), com o PC sob carga de 50 a 66 e a VM travando (intervalo máximo
+  entre leituras do quadro de 34 s). Cada pedido ao CrispASR tem 60 s de limite (`asr/crisp.rs`).
+
+## Sessão de mídia do próprio webview, no app (medição 1)
+
+- **Linux:** no build de controle, o barramento tem
+  `org.mpris.MediaPlayer2.org.webkit.app-<sha256>.Sandboxed.instance-<n>`, e `<sha256>` é o SHA-256 do caminho
+  do executável (`/proc/<pid>/exe`), o mesmo que `OwnIdentity` calcula. Nenhum nome de GApplication aparece no
+  barramento: o Tauri só passa um app id ao GTK com `app.enableGTKAppId`, que o `tauri.conf.json` não liga. Por
+  isso o app empacotado segue a mesma regra, com o hash do caminho onde ele estiver instalado (não medido ao vivo:
+  o build de release não tem controle).
+- **O filtro não é vazio no Linux:** com a janela escondida, a fonte do sistema ainda vê a sessão do webview
+  (`…|OliviaRodrigoVEVO`) e o relógio do app fica em `null`: o app não toma a própria sessão como relógio.
+- **Windows:** tocando, a fonte do sistema vê `gsmtc:msedgewebview2.exe|OliviaRodrigoVEVO` e o relógio do app é
+  `linea:youtube`. Com a janela escondida a sessão some (`none`), então ali o filtro não chegou a ser exercitado.
+
+## Minimizar e voltar (medição 2)
+
+- **Linux:** não medido. Sob Xvfb não há gerenciador de janelas, e a janela nunca lê `minimized`.
+- **Windows (rodada B):** minimizar pausou o vídeo (estado 2). Depois do comando de tocar, a janela leu visível e
+  não minimizada em 141 ms e voltou a `playing` em 549 ms; não pausou de novo. Nessa rodada o comando foi
+  `player play 0`, que recomeça o item do zero (é o contrato da fila); o teste agora usa `action play`, que retoma.
+- **Mac:** pendente.
+
+## Granularidade de `getCurrentTime` (medição 3)
+
+Paradas falsas = leituras seguidas em `PLAYING`, a ≥ 100 ms uma da outra, com a mesma posição (a regra de
+`STALL_GAP_MS`).
+
+| SO (rodada) | Pares ≥ 100 ms | Mesma posição | Isoladas | Intervalo entre leituras (mediana / máx.) |
+|---|---|---|---|---|
+| Linux (1) | 122 | 0 | 0 | 270 / 291 ms |
+| Linux (2) | 121 | 0 | 0 | 270 / 290 ms |
+| Windows (B, 50–66) | 339 | 30 | 2 | 251 / 34078 ms |
+
+No Windows, as 30 repetições caem nas travadas da VM (as 2 isoladas com 520 e 540 ms entre leituras); em leitura
+normal a posição muda a cada leitura. A regra fica como está.
+
+## Anúncio (medição 4)
+
+Nenhum anúncio em nenhuma rodada: o `video_id` não mudou, a duração ficou em 296,6 s desde o 1º estado 1, nenhum
+estado fora de −1, 1, 2 e 3 apareceu, e a posição só voltou a zero
+no Windows B, pelo `player play 0` (que recomeça de propósito). Nada a mudar na letra por anúncio.
+
+## Identidade (medição 5, decisão 7 do dono)
+
+O que o quadro do YouTube recebe, lido do próprio `src` do iframe que a IFrame API cria:
+
+| SO | Página | Quadro | `document.referrer` do quadro | `origin` | `widget_referrer` | `gporigin` |
+|---|---|---|---|---|---|---|
+| Linux | `tauri://localhost` | `http://localhost:<porta>` | vazio | o do quadro | `https://app.linea.desktop` | ausente |
+| Windows | `http://tauri.localhost` | `http://localhost:<porta>` | `http://tauri.localhost/` | o do quadro | `http://tauri.localhost/` | `http://tauri.localhost/` |
+
+- No Linux, o `widget_referrer` que o quadro pede (`https://app.linea.desktop`) chega como está.
+- No Windows, a página `http://tauri.localhost` manda Referer ao quadro (é http para http), e a IFrame API troca o
+  `widget_referrer` pedido pelo `document.referrer` e acrescenta `gporigin`. Candidata a correção, para o dono
+  decidir: `referrerpolicy="no-referrer"` no iframe do quadro (`src/player/PlayerFrame.svelte`).
+- Nenhum sinal de "funcionalidade reduzida": tocou com som, sem 153, sem tela anti-bot, título e canal lidos.

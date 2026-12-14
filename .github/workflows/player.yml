@@ -126,7 +126,8 @@ jobs:
           cp target/debug/linea target/debug/examples/transcribe target/debug/examples/probe crispasr-build/crispasr youtube-bin/
           ditto "$MRA/MediaRemoteAdapter.framework" youtube-bin/mra/MediaRemoteAdapter.framework
           cp "$MRA/mediaremote-adapter.pl" youtube-bin/mra/
-          git rev-parse HEAD > youtube-bin/commit.txt
+          # The branch's commit, then the commit built (a pull request builds its merge with the base).
+          printf "%s\n%s\n" "${{ github.event.pull_request.head.sha || github.sha }}" "$(git rev-parse HEAD)" > youtube-bin/commit.txt
           # tar keeps the framework's symlinks, which the artifact zip would not.
           tar -czf youtube-bin-macos.tgz -C youtube-bin .
       - uses: actions/upload-artifact@v4
@@ -167,7 +168,8 @@ jobs:
           set -euo pipefail
           mkdir -p youtube-bin
           cp target/debug/linea.exe target/debug/examples/transcribe.exe target/debug/examples/probe.exe youtube-bin/
-          git rev-parse HEAD > youtube-bin/commit.txt
+          # The branch's commit, then the commit built (a pull request builds its merge with the base).
+          printf "%s\n%s\n" "${{ github.event.pull_request.head.sha || github.sha }}" "$(git rev-parse HEAD)" > youtube-bin/commit.txt
           tar -czf youtube-bin-windows.tgz -C youtube-bin .
       - uses: actions/upload-artifact@v4
         with:
