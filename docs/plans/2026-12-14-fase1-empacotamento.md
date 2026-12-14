@@ -119,6 +119,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - **`RestartNow`:** o item "Reiniciar agora" da bandeja e a rota `POST update/restart`;
   - **`SystemExit`:** o `RunEvent::Exit` sem uma razão nossa registrada antes. No Mac, é o Cmd-Q, o "Encerrar" do Dock e o fim de sessão (o `applicationWillTerminate:` do tao, `tao-0.38.0/src/platform_impl/macos/app_delegate.rs:76-81`, chama `LoopDestroyed`, `app_state.rs:271-274`, que vira `RunEvent::Exit`). No Windows, é o fim de sessão (`WM_ENDSESSION`: o tao destrói o laço e chama `std::process::exit(0)`, `tao-0.38.0/src/platform_impl/windows/event_loop.rs:2343-2354`).
   - **O `install` roda sempre na thread principal, em todo sistema.** O item da bandeja e o `RunEvent::Exit` já rodam nela; as rotas do controle respondem primeiro e depois mandam `app::quit` para ela por `AppHandle::run_on_main_thread`. O motivo é o Mac: quando a troca do bundle esbarra em `PermissionDenied`, o plugin pede senha de administrador por `run_on_main_thread` e espera a resposta num canal (`updater.rs:1579-1600`). Chamado **na** thread principal, o `run_on_main_thread` executa a tarefa ali mesmo, antes de voltar (`tauri-runtime-wry-2.13.0/src/lib.rs:261-278`), então a espera nunca trava; durante a saída, se o laço já foi desfeito, ele devolve `EventLoopClosed` e o `install` falha sem mexer no app. Chamado de outra thread enquanto a principal espera por ela, travaria. Por isso nenhum `install` roda fora da thread principal.
+  - **Uma tarefa mandada por `run_on_main_thread` de outra thread roda dentro do callback do tao.** O tao a entrega em `AppState::cleared` → `handle_user_events`, que segura o mutex `callback` durante a tarefa (`tao-0.38.0/src/platform_impl/macos/app_state.rs:213-217` e `:401`). `app.exit(0)` e `app.request_restart()` ali dentro só enfileiram o pedido de saída e voltam, então `app::quit` pode ir por esse caminho. Já `NSApplication::terminate` chama `applicationWillTerminate:` na hora (`app_delegate.rs:76-81`), que chama `AppState::exit` → `handle_nonuser_event`, que pega o mesmo mutex de novo na mesma thread (`app_state.rs:202-203` e `:271-274`): trava. Por isso a rota de teste `quit?as=system` (Task 5) **nunca** usa `run_on_main_thread`.
   - **O pedido de senha não chega a acontecer:** imediatamente antes do `install`, o app confere de novo a permissão de escrita (a mesma conferência da partida, abaixo). Sem ela, a ação vira `Discard`, e o `install` não é chamado.
 
   | Sistema | `Quit` | `RestartNow` | `SystemExit` |
@@ -402,7 +403,11 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - `src-tauri/src/app_exit.rs`: `app::quit(app, reason)`, o caminho único de saída do app;
   - `src/lib/update.ts`, `src/lib/update.test.ts`, `src/lib/UpdateNotice.svelte`: o aviso na janela, que existe só em `NotifyOnly` (`.deb`, ou `.app`/AppImage numa pasta só de leitura): um GNOME sem extensão de bandeja não mostra a bandeja (`window.rs:27`), e `NotifyOnly` é o único caso em que a pessoa tem de agir.
 - **Modify:**
-  - `src-tauri/Cargo.toml`: `tauri-plugin-updater = "2.14.1"`, a versão lida para este plano. O reinício usa o `AppHandle::request_restart` do próprio `tauri` (`tauri-2.13.0/src/app.rs:723-733`), sem `tauri-plugin-process`;
+  - `src-tauri/Cargo.toml`:
+    - `tauri-plugin-updater = "2.14.1"`, a versão lida para este plano. O reinício usa o `AppHandle::request_restart` do próprio `tauri` (`tauri-2.13.0/src/app.rs:723-733`), sem `tauri-plugin-process`;
+    - `tempfile = "3"` passa de `[dev-dependencies]` para `[dependencies]` (o arquivo do `Pending`; hoje só os testes o usam, `src-tauri/Cargo.toml:43-44`);
+    - `libc = "0.2"` em `[target.'cfg(unix)'.dependencies]` (o `access(W_OK)`);
+    - `objc2 = "0.6"`, `objc2-app-kit = "0.3"` e `dispatch2 = "0.3"` em `[target.'cfg(target_os = "macos")'.dependencies]`, opcionais e ligados só pela feature `control` (`control = ["dep:objc2", "dep:objc2-app-kit", "dep:dispatch2"]`): só a rota `quit?as=system` os usa. As versões são as que o `Cargo.lock` já resolve pelo tao (`objc2` 0.6.5, `objc2-app-kit` 0.3.2, `dispatch2` 0.3.1, `libc` 0.2.191, `tempfile` 3.27.0);
   - `src-tauri/src/lib.rs`: o `RunEvent::Exit` chama `update::on_exit(SystemExit)` quando nenhuma razão nossa foi registrada antes;
   - `src-tauri/src/window.rs`:
     - o item "Sair do Linea" passa a chamar `app::quit(app, Quit)`, no lugar do `app.exit(0)` de hoje (`window.rs:36`);
@@ -465,13 +470,15 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
     - no release, o do `tauri.conf.json`;
     - no build `control`, `LINEA_UPDATER_URL` pelo `updater_builder().endpoints(...)` do plugin; sem a variável, `policy` vira `Off`.
     - O teste do build `control` força a política por `LINEA_UPDATER_POLICY=self|notify`, porque o binário de `cargo build` não tem tipo de bundle. Essa variável também é só do `control`.
-  - **Rotas de controle** (o servidor atende um pedido por vez, `control/server.rs:126-135`; toda rota que espera rede ou sai do app dispara a tarefa em `tauri::async_runtime::spawn` e responde `202` na hora):
+  - **Rotas de controle** (o servidor atende um pedido por vez, `control/server.rs:126-135`, então nenhuma rota espera a tarefa que dispara):
+    - as que esperam rede (`update/check`, `update/open`) disparam a tarefa em `tauri::async_runtime::spawn` e respondem `202` na hora;
+    - as que saem do app (`quit`, `quit?as=system`, `update/restart`) devolvem `202` e uma ação `AfterResponse`, que o laço do servidor executa só depois que `request.respond(response)` volta;
     - `GET update` → `UpdateState`;
     - `POST update/check` → `202`;
     - `POST update/restart` → `202` e, depois da resposta, `app::quit(app, RestartNow)` na thread principal: o mesmo caminho do item "Reiniciar agora";
     - `POST update/open` → `202`, e depois `update_open_release`: o mesmo caminho do botão "Ver novidades" e do item da bandeja;
     - `POST quit` → `202` e, depois da resposta, `app::quit(app, Quit)` na thread principal: o mesmo caminho do item "Sair do Linea";
-    - `POST quit?as=system` (só no Mac) → `202` e, depois da resposta, `NSApplication::terminate` na thread principal (`objc2-app-kit`, que já está no `Cargo.lock`): o mesmo caminho do Cmd-Q, que passa pelo `applicationWillTerminate:` e chega ao `RunEvent::Exit` como `SystemExit`. Existe porque um `osascript` mandando `quit` a outro app depende da permissão de Automação do TCC (o erro `-1743`), que o Mac do GitHub não garante.
+    - `POST quit?as=system` (só no Mac, só no `control`) → `202` e, depois da resposta, `dispatch2::DispatchQueue::main().exec_async(...)` com `NSApplication::sharedApplication(MainThreadMarker::new().unwrap()).terminate(None)` dentro. A fila principal do GCD roda o bloco na thread principal, **fora** do callback do tao (`dispatch2-0.3.1/src/queue.rs:108-144`); **nunca** por `AppHandle::run_on_main_thread`, que travaria (Global Constraints, "Instalação na saída"). É o mesmo caminho do Cmd-Q, que passa pelo `applicationWillTerminate:` e chega ao `RunEvent::Exit` como `SystemExit`. Existe porque um `osascript` mandando `quit` a outro app depende da permissão de Automação do TCC (o erro `-1743`), que o Mac do GitHub não garante.
   - **`linea-ctl`:** `update`, `update check`, `update restart`, `update open`, `quit`, `quit --as-system` e `wait --update <status>`.
   - **UI:** `updateNotice(state: UpdateState, locale) -> { text, action } | null`: aviso só em `available`, que só existe em `NotifyOnly` ("Linea {versão} disponível" e o botão "Ver novidades"); em qualquer outro estado, `null`. O aviso fica na faixa de cima, como os controles da janela, nunca sobre a letra nem na superfície `youtube` sobre o vídeo (plano 5, Global Constraints).
 
@@ -503,7 +510,8 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - **TS** (`update.test.ts`):
     - `only_notify_only_shows_a_notice`: `downloading`, `ready`, `failed` e `upToDate` dão `null`;
     - `deb_offers_the_release_page`.
-  - **Rust** (`control/server.rs`): `quit_responds_before_exiting`: a rota `quit` devolve `202` e a ação `AfterResponse::Quit`, sem executá-la dentro do `handle`.
+  - **Rust** (`control/server.rs`): `quit_responds_before_exiting`: as rotas `quit`, `quit?as=system` e `update/restart` devolvem `202` e a ação `AfterResponse` correspondente, sem executá-la dentro do `handle`.
+  - **Bun** (`release-config.test.ts`): `system_quit_goes_through_the_main_queue`: o fonte da rota `quit?as=system` (`src-tauri/src/app_exit.rs`) chama `terminate` só dentro de `DispatchQueue::main().exec_async`, e nunca dentro de `run_on_main_thread`.
   - **Bun** (`release-config.test.ts`):
     - `the_updater_trusts_only_the_owner_key`: a `pubkey` é a da decisão 4 (o valor entra no teste);
     - `the_release_config_allows_no_insecure_transport`: nenhum `tauri*.conf.json` do repo tem `dangerousInsecureTransportProtocol`;
@@ -583,7 +591,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - `tests/release/update-server.ts`: um servidor HTTP local que serve um `latest.json` e um pacote a partir de uma pasta (`good/` ou `bad/`), conta os pedidos de pacote e troca de pasta por `POST /__serve?dir=good|bad`;
   - `tests/release/app-under-test.ts`: o ciclo de vida do app **por teste**, porque estes testes sobrescrevem a 0.0.1, saem e reabrem o app no meio, e cada um precisa de um ambiente próprio (`self` ou `notify`, servidor vivo ou porta fechada):
     - `install()`: uma 0.0.1 nova a cada teste, numa pasta temporária própria (Linux: cópia gravável do `.AppImage`; Mac: `ditto` do `.app`; Windows: o instalador NSIS da 0.0.1 com `/S /D=<pasta>`), mais `LINEA_CONFIG_DIR` e `LINEA_CACHE_DIR` novos;
-    - `launch(env)`: parte o app com o ambiente do teste e espera a CLI responder; sempre na porta padrão do controle, 47900 (`control/server.rs:17`), porque o processo reaberto pelo `request_restart` no Mac e pelo `/R` do NSIS no Windows não herda `LINEA_CONTROL_PORT` (Global Constraints);
+    - `launch(env)`: parte o app com o ambiente do teste, sempre com `LINEA_SYNC_OFFLINE=1` (AGENTS.md: todo script que roda o app para teste o define; no Linux o `run-linux.sh` já o exporta, linha 28, e no Mac e no Windows quem o define é o `launch`), e espera a CLI responder; sempre na porta padrão do controle, 47900 (`control/server.rs:17`), porque o processo reaberto pelo `request_restart` no Mac e pelo `/R` do NSIS no Windows não herda `LINEA_CONTROL_PORT` (Global Constraints);
     - `teardown()`: `POST quit` se a CLI responder e, depois de 10 s, mata qualquer processo cujo executável esteja na pasta do teste (inclusive o reaberto, que não é filho do teste); no Windows, desinstala em silêncio; apaga a pasta;
     - recusa rodar fora de um ambiente sem tela: no Linux, sem `LINEA_HEADLESS=1` (que só o `run-linux.sh` define); no Mac e no Windows, sem `LINEA_ALLOW_WINDOWS=1`, a mesma guarda do `run-app.ts` do plano 5; neste plano, só os jobs do GitHub a definem. Assim nenhum desses testes abre janela na máquina de quem desenvolve (AGENTS.md, regra 4);
   - `tests/e2e/update.e2e.test.ts` (`LINEA_E2E_UPDATE=1`; sem ele, pula): cada teste chama `install`, `launch` e `teardown` ele mesmo;
@@ -593,7 +601,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
     - a mesma chave descartável nos dois;
     - gera o `latest.json` da 0.0.2 por `latest-json.ts --base-url http://127.0.0.1:47920` e uma cópia com a assinatura trocada (`bad/`).
 - **Modify:**
-  - `scripts/headless/run-linux.sh`: com `LINEA_NO_APP=1`, monta o mesmo ambiente (Xvfb, sessão D-Bus própria, sem servidor de som, renderização por software), exporta `LINEA_HEADLESS=1` e roda o comando **sem** subir o app (hoje ele sempre sobe `target/debug/linea` antes do comando, linhas 58–80); quem sobe o app é o próprio teste, dentro desse ambiente. Sem `LINEA_NO_APP`, nada muda;
+  - `scripts/headless/run-linux.sh`: com `LINEA_NO_APP=1`, monta o mesmo ambiente (Xvfb, sessão D-Bus própria, sem servidor de som, renderização por software), exporta `LINEA_HEADLESS=1` e roda o comando **sem** subir o app: pula a exigência de `target/debug/linea` (linhas 23–24, que saem com 2 se ele não existe, e o `update-e2e-linux` só monta AppImages) e o bloco que sobe o app antes do comando (linhas 58–80); quem sobe o app é o próprio teste, dentro desse ambiente. Sem `LINEA_NO_APP`, nada muda;
   - `.github/workflows/package.yml`:
     - `update-e2e-linux` (`ubuntu-22.04`): `LINEA_NO_APP=1 LINEA_E2E_UPDATE=1 sh scripts/headless/run-linux.sh "bun test tests/e2e/update.e2e.test.ts"`;
     - `update-e2e-windows` (`windows-2025`) e `update-e2e-macos` (`macos-15`): `LINEA_ALLOW_WINDOWS=1 LINEA_E2E_UPDATE=1 bun test tests/e2e/update.e2e.test.ts`, direto no runner do GitHub, que é descartável e não é a máquina de ninguém;
