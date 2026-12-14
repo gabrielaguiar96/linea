@@ -240,7 +240,7 @@ async fn stale_resolution_is_dropped_after_track_change() {
 
 #[test]
 fn app_state_serializes_in_camel_case() {
-    let state = AppState { now_playing: None, position_ms: Some(1), lyrics: LyricsState::idle(), active_line: Some(0), artwork: ArtworkState::idle() };
+    let state = AppState { now_playing: None, position_ms: Some(1), lyrics: LyricsState::idle(), active_line: Some(0), artwork: ArtworkState::idle(), player: None };
     let wire = serde_json::to_value(&state).unwrap();
     assert_eq!(wire["positionMs"], 1);
     assert_eq!(wire["activeLine"], 0);
@@ -375,7 +375,7 @@ fn system_playing(title: &str) -> Arc<RecordingSource> {
 fn router_prefers_the_fake_while_it_has_a_track() {
     let fake = Arc::new(FakeSource::default());
     let system = system_playing("drivers license");
-    let router = SourceRouter::new(Some(fake.clone()), Some(system));
+    let router = SourceRouter::new(Some(fake.clone()), None, Some(system));
     assert_eq!(router.current().unwrap().title, "drivers license");
     fake.set(Some(now_playing("the cure", 0, 0, true)));
     assert_eq!(router.current().unwrap().title, "the cure");
@@ -387,7 +387,7 @@ fn router_prefers_the_fake_while_it_has_a_track() {
 fn router_acts_on_the_source_that_owns_the_clock() {
     let fake = Arc::new(FakeSource::default());
     let system = system_playing("drivers license");
-    let router = SourceRouter::new(Some(fake.clone()), Some(system.clone()));
+    let router = SourceRouter::new(Some(fake.clone()), None, Some(system.clone()));
     assert!(router.act(PlaybackAction::Pause, 0));
     assert_eq!(*system.acted.lock().unwrap(), vec![PlaybackAction::Pause]);
     fake.set(Some(now_playing("the cure", 0, 0, true)));
@@ -398,7 +398,7 @@ fn router_acts_on_the_source_that_owns_the_clock() {
 
 #[test]
 fn router_without_sources_is_empty() {
-    let router = SourceRouter::new(None, None);
+    let router = SourceRouter::new(None, None, None);
     assert!(router.current().is_none());
     assert!(!router.act(PlaybackAction::Play, 0));
 }
@@ -937,4 +937,98 @@ fn the_words_move_with_their_line() {
     unsynced.lines[0].timestamp_ms = None;
     unsynced.lines[0].words = vec![word("all", 0)];
     assert!(super::sync::with_times(&unsynced, &[Some(5_000)]).unwrap().lines[0].words.is_empty());
+}
+
+/// A source with a fixed track from `source`, playing or paused, recording what it was asked.
+fn fixed(source: &str, playing: bool) -> Arc<RecordingSource> {
+    let fixed = Arc::new(RecordingSource::default());
+    let mut np = now_playing(source, 0, 0, playing);
+    np.source = source.into();
+    *fixed.track.lock().unwrap() = Some(np);
+    fixed
+}
+
+fn owner(router: &SourceRouter) -> String {
+    router.current().unwrap().source
+}
+
+#[test]
+fn player_playing_owns_the_clock() {
+    let player = fixed("linea:youtube", true);
+    let spotify = fixed("mpris:spotify", true);
+    let router = SourceRouter::new(None, Some(player.clone()), Some(spotify.clone()));
+    assert_eq!(owner(&router), "linea:youtube");
+    assert!(router.act(PlaybackAction::Pause, 0));
+    assert_eq!(*player.acted.lock().unwrap(), vec![PlaybackAction::Pause]);
+    assert!(spotify.acted.lock().unwrap().is_empty());
+}
+
+#[test]
+fn another_player_playing_takes_over_a_paused_player() {
+    let player = fixed("linea:youtube", false);
+    let spotify = fixed("mpris:spotify", true);
+    let router = SourceRouter::new(None, Some(player.clone()), Some(spotify.clone()));
+    assert_eq!(owner(&router), "mpris:spotify");
+    assert!(router.act(PlaybackAction::Pause, 0));
+    assert_eq!(spotify.acted.lock().unwrap().len(), 1);
+    assert!(player.acted.lock().unwrap().is_empty());
+}
+
+#[test]
+fn paused_player_keeps_the_clock_over_a_paused_system() {
+    let player = fixed("linea:youtube", false);
+    let spotify = fixed("mpris:spotify", false);
+    let router = SourceRouter::new(None, Some(player.clone()), Some(spotify.clone()));
+    assert_eq!(owner(&router), "linea:youtube");
+    *player.track.lock().unwrap() = None;
+    assert_eq!(owner(&router), "mpris:spotify", "a player without a track is no candidate");
+    *spotify.track.lock().unwrap() = None;
+    assert!(router.current().is_none());
+    assert!(!router.act(PlaybackAction::Play, 0), "nothing to play");
+    assert!(player.acted.lock().unwrap().is_empty());
+}
+
+#[test]
+fn fake_still_owns_the_clock() {
+    let fake = Arc::new(FakeSource::default());
+    let player = fixed("linea:youtube", true);
+    let spotify = fixed("mpris:spotify", true);
+    let router = SourceRouter::new(Some(fake.clone()), Some(player.clone()), Some(spotify));
+    fake.set(Some(now_playing("the cure", 0, 0, false)));
+    assert_eq!(owner(&router), "fake", "even paused, over a playing player");
+    assert_eq!(router.name(), "fake");
+    assert!(router.act(PlaybackAction::Play, 0));
+    assert!(player.acted.lock().unwrap().is_empty());
+    fake.set(None);
+    assert_eq!(owner(&router), "linea:youtube");
+}
+
+#[test]
+fn player_state_is_in_the_state_json() {
+    use crate::player::{Queue, QueueItem, ItemSource, YouTubePlayer, OwnCell};
+    let dir = tempfile::tempdir().unwrap();
+    let resolver = Arc::new(Resolver::new(Arc::new(Empty), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf())));
+    let item = QueueItem {
+        video_id: "a".into(),
+        title: Some("Shape of You".into()),
+        channel: Some("Ed Sheeran".into()),
+        duration_ms: Some(234_000),
+        thumbnail_url: None,
+        unplayable: None,
+        from: ItemSource::Innertube,
+        fetched_at_ms: 0,
+    };
+    let queue = Queue { items: vec![item], current: Some(0), position_ms: 0 };
+    let player = Arc::new(YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), OwnCell::default()));
+    let fake = Arc::new(FakeSource::default());
+    let with_player = PlaybackHub::with_options(fake.clone(), resolver.clone(), HubOptions { player: Some(player), ..HubOptions::default() });
+    let wire = serde_json::to_value(with_player.state(0)).unwrap();
+    assert_eq!(wire["player"]["queue"][0]["videoId"], "a");
+    assert_eq!(wire["player"]["current"], 0);
+    assert_eq!(wire["player"]["status"]["status"], "idle");
+    assert_eq!(wire["player"]["shown"], false);
+    assert_eq!(wire["player"]["visible"], false);
+    assert_eq!(wire["player"]["frameReady"], false);
+    let without = PlaybackHub::new(fake, resolver);
+    assert!(serde_json::to_value(without.state(0)).unwrap()["player"].is_null());
 }

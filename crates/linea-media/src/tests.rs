@@ -160,3 +160,128 @@ fn refresh_never_resurrects_or_rewinds() {
     assert!(!latest.refresh_if_newer(np("mediaremote:x", "the cure", true, 7_000)), "cleared by an error");
     assert!(latest.current_at(7_000).is_none());
 }
+
+mod own_session {
+    use super::np;
+    use crate::own::{is_own_session, Os, OwnIdentity};
+    use crate::Latest;
+    use linea_core::playback::NowPlaying;
+    use linea_core::player::{
+        ItemSource, OwnCell, PlayerReport, Queue, QueueItem, QueueOp, ReportedState, YouTubePlayer,
+    };
+    use std::path::Path;
+    use std::sync::Arc;
+
+    const EXE: &str = "/opt/linea/linea";
+    /// `printf %s /opt/linea/linea | sha256sum`
+    const EXE_SHA256: &str = "c209eedab73b8b9d69810607ad45be2300362b234cba1cf18d76ba8f2fceb527";
+    /// `printf %s /opt/other/linea | sha256sum`
+    const OTHER_SHA256: &str = "de7520c3eea209273a7ee1c3c82ef1d03fb16c19eaf00889323b61c518b37b78";
+    const MAC_WEBVIEW: &str = "mediaremote:com.apple.WebKit.GPU";
+    const WINDOWS_WEBVIEW: &str = "gsmtc:msedgewebview2.exe";
+
+    fn session(source: &str, artist: &str, playing: bool, at_ms: u64) -> NowPlaying {
+        NowPlaying { artist: artist.into(), ..np(source, "Ed Sheeran - A Sua Forma", playing, at_ms) }
+    }
+
+    /// A cell holding `author`, written the way the app writes it: by the player's accepted report.
+    fn cell_with(author: &str) -> (OwnCell, YouTubePlayer) {
+        let cell = OwnCell::default();
+        let item = QueueItem {
+            video_id: "a".into(),
+            title: Some("Shape of You".into()),
+            channel: Some(author.into()),
+            duration_ms: Some(234_000),
+            thumbnail_url: None,
+            unplayable: None,
+            from: ItemSource::Innertube,
+            fetched_at_ms: 0,
+        };
+        let queue = Queue { items: vec![item], current: None, position_ms: 0 };
+        let player = YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone());
+        player.show();
+        player.frame_ready();
+        player.queue(QueueOp::Play { index: 0 });
+        player.report(PlayerReport {
+            video_id: "a".into(),
+            state: ReportedState::Playing,
+            position_ms: 0,
+            position_at_ms: 0,
+            duration_ms: Some(234_000),
+            error: None,
+            title: Some("Shape of You".into()),
+            author: Some(author.into()),
+        });
+        (cell, player)
+    }
+
+    fn linux() -> OwnIdentity {
+        OwnIdentity::for_os(Os::Linux, Path::new(EXE), OwnCell::default())
+    }
+
+    #[test]
+    fn lineas_own_session_is_never_a_candidate() {
+        let own_source = format!("mpris:org.webkit.app-{EXE_SHA256}.Sandboxed.instance-1");
+        let latest = Latest::with_own(linux());
+        latest.update(Ok(vec![session(&own_source, "Ed Sheeran", true, 900), session("mpris:spotify", "Olivia Rodrigo", false, 100)]), 900);
+        assert_eq!(latest.current_at(900).unwrap().source, "mpris:spotify", "a paused app beats Linea's own playing session");
+        let mut fresh = session(&own_source, "Ed Sheeran", true, 1_000);
+        assert!(!latest.refresh_if_newer(fresh.clone()));
+        fresh.source = "mpris:spotify".into();
+        fresh.artist = "Olivia Rodrigo".into();
+        assert!(latest.refresh_if_newer(fresh), "another app's report still refreshes");
+
+        let (cell, _player) = cell_with("Ed Sheeran");
+        for (os, source) in [(Os::Mac, MAC_WEBVIEW), (Os::Windows, WINDOWS_WEBVIEW)] {
+            let latest = Latest::with_own(OwnIdentity::for_os(os, Path::new(EXE), cell.clone()));
+            latest.update(Ok(vec![session(source, " Ed Sheeran ", true, 900)]), 900);
+            assert!(latest.current_at(900).is_none(), "{os:?}");
+            latest.update(Ok(vec![session(source, "Ed Sheeran", true, 1_000), session("gsmtc:Spotify.exe", "Olivia Rodrigo", false, 0)]), 1_000);
+            assert_eq!(latest.current_at(1_000).unwrap().source, "gsmtc:Spotify.exe", "{os:?}");
+        }
+    }
+
+    #[test]
+    fn linux_own_session_is_the_exact_exe_hash() {
+        let own = linux();
+        let is_own = |source: &str| is_own_session(&session(source, "Ed Sheeran", true, 0), &own);
+        assert!(is_own(&format!("mpris:org.webkit.app-{EXE_SHA256}.Sandboxed.instance-3")));
+        assert!(is_own(&format!("mpris:org.webkit.app-{EXE_SHA256}")));
+        assert!(!is_own(&format!("mpris:org.webkit.app-{OTHER_SHA256}.Sandboxed.instance-3")), "another app's path");
+        assert!(!is_own(&format!("mpris:org.webkit.app-{}.Sandboxed.instance-3", &EXE_SHA256[..32])), "a prefix of the hash");
+        assert!(!is_own(&format!("mpris:org.webkit.app-{EXE_SHA256}0")), "a longer hash");
+        assert!(!is_own("mpris:spotify"));
+        let (cell, _player) = cell_with("Ed Sheeran");
+        let mac = OwnIdentity::for_os(Os::Mac, Path::new(EXE), cell);
+        assert!(!is_own_session(&session(&format!("mpris:org.webkit.app-{EXE_SHA256}"), "Ed Sheeran", true, 0), &mac));
+    }
+
+    #[test]
+    fn a_webview_session_of_another_app_is_kept() {
+        let (cell, _player) = cell_with("Ed Sheeran");
+        for (os, source) in [(Os::Mac, MAC_WEBVIEW), (Os::Windows, WINDOWS_WEBVIEW)] {
+            let own = OwnIdentity::for_os(os, Path::new(EXE), cell.clone());
+            assert!(is_own_session(&session(source, "Ed Sheeran", false, 0), &own), "{os:?}");
+            assert!(!is_own_session(&session(source, "Olivia Rodrigo", true, 0), &own), "{os:?}: another app's webview");
+            assert!(!is_own_session(&session("mediaremote:com.spotify.client", "Ed Sheeran", true, 0), &own), "{os:?}: another source");
+            let empty = OwnIdentity::for_os(os, Path::new(EXE), OwnCell::default());
+            assert!(!is_own_session(&session(source, "Ed Sheeran", true, 0), &empty), "{os:?}: no author yet");
+            assert!(!is_own_session(&session(source, "", true, 0), &empty), "{os:?}: an empty artist never matches");
+            let latest = Latest::with_own(empty);
+            latest.update(Ok(vec![session(source, "Olivia Rodrigo", true, 0)]), 0);
+            assert!(latest.current_at(0).is_some(), "{os:?}");
+        }
+    }
+
+    #[test]
+    fn the_own_session_stays_filtered_after_leave_and_hide() {
+        let (cell, player) = cell_with("Ed Sheeran");
+        player.leave();
+        player.hide();
+        for (os, source) in [(Os::Mac, MAC_WEBVIEW), (Os::Windows, WINDOWS_WEBVIEW)] {
+            let latest = Latest::with_own(OwnIdentity::for_os(os, Path::new(EXE), cell.clone()));
+            latest.update(Ok(vec![session(source, "Ed Sheeran", false, 0)]), 0);
+            assert!(latest.current_at(0).is_none(), "{os:?}: the paused ghost of the frame");
+        }
+    }
+}

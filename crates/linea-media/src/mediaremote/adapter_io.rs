@@ -10,6 +10,7 @@ use linea_core::playback::{NowPlaying, NowPlayingSource, PlaybackAction};
 use super::stream::{run_stream, spawn_adapter, StreamControl};
 use super::{adapter_args, needs_recheck, now_playing_from_payload, payload_from_stream_line, RecheckGate, SOURCE_PREFIX};
 use crate::latest::{now_ms, Latest};
+use crate::own::is_own_session;
 
 const FRAMEWORK: &str = "MediaRemoteAdapter.framework";
 const SCRIPT: &str = "mediaremote-adapter.pl";
@@ -80,7 +81,7 @@ impl MediaRemoteSource {
                 let Some(payload) = payload_from_stream_line(line) else { return };
                 let read_at = now_ms();
                 let track = now_playing_from_payload(&payload, read_at);
-                if track.as_ref().is_some_and(|next| needs_recheck(reader.latest.current().as_ref(), next)) {
+                if track.as_ref().is_some_and(|next| !is_own_session(next, reader.latest.own()) && needs_recheck(reader.latest.current().as_ref(), next)) {
                     spawn_recheck(reader.clone());
                 }
                 reader.latest.update(Ok(track.into_iter().collect()), read_at);

@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use linea_core::playback::NowPlaying;
 
 use crate::choose::choose;
+use crate::own::{is_own_session, OwnIdentity};
 
 /// How long a track survives its player going blank: a track change often blanks the title for
 /// a few hundred ms, and that must not reset the lyrics.
@@ -43,12 +44,32 @@ fn owner_blanked(current: Option<&NowPlaying>, chosen: &NowPlaying) -> bool {
 }
 
 /// The latest track one platform reader saw. Cheap to clone; `current()` only reads memory.
-#[derive(Clone, Default)]
+/// Linea's own webview session is never kept (`own`).
+#[derive(Clone)]
 pub struct Latest {
     state: Arc<Mutex<State>>,
+    own: OwnIdentity,
+}
+
+/// Filters the own session by the rule of the OS this runs on: every reader starts from here.
+impl Default for Latest {
+    fn default() -> Self {
+        Self::with_own(OwnIdentity::current())
+    }
 }
 
 impl Latest {
+    /// A cache that filters the own session by `own` (tests use any OS's rule).
+    pub fn with_own(own: OwnIdentity) -> Self {
+        Self { state: Arc::default(), own }
+    }
+
+    /// The rule that tells Linea's own session apart.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn own(&self) -> &OwnIdentity {
+        &self.own
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -57,8 +78,10 @@ impl Latest {
     pub fn update(&self, read: Result<Vec<NowPlaying>, String>, now_ms: u64) {
         let mut state = self.lock();
         let sessions = match read {
-            Ok(sessions) => {
+            Ok(mut sessions) => {
                 state.failing = false;
+                // Linea's own webview is never a candidate: gone before the choice, it is just absent.
+                sessions.retain(|np| !is_own_session(np, &self.own));
                 sessions
             }
             Err(error) => {
@@ -82,6 +105,9 @@ impl Latest {
     /// Replace the cached track with a fresher report of the same track (a re-read after a seek).
     /// Never brings back a cleared or blanked track, never rewinds. `true` when it took it.
     pub fn refresh_if_newer(&self, fresh: NowPlaying) -> bool {
+        if is_own_session(&fresh, &self.own) {
+            return false;
+        }
         let mut state = self.lock();
         let takes = state.blank_since.is_none()
             && state.current.as_ref().is_some_and(|cached| {

@@ -22,8 +22,9 @@ use tokio::sync::mpsc;
 pub const STATE_EVENT: &str = "linea://state";
 const TICK: Duration = Duration::from_millis(250);
 
-/// Shared app objects: the hub follows the router, which picks the clock owner (spec 4.2):
-/// the fake source while it has a track (control builds only), otherwise the platform source.
+/// Shared app objects: the hub follows the router, which picks the clock owner by its one rule
+/// (spec 4.2, `SourceRouter`): the fake source (control builds only), Linea's YouTube player (wired
+/// in plan 5, Task 5; none yet) and the platform source.
 pub struct AppContext {
     pub hub: PlaybackHub,
     /// The UI's transport and the control CLI act through it.
@@ -57,9 +58,9 @@ impl AppContext {
         #[cfg(feature = "control")]
         let fake = Arc::new(FakeSource::default());
         #[cfg(feature = "control")]
-        let router = Arc::new(SourceRouter::new(Some(fake.clone()), linea_media::system_source()));
+        let router = Arc::new(SourceRouter::new(Some(fake.clone()), None, linea_media::system_source()));
         #[cfg(not(feature = "control"))]
-        let router = Arc::new(SourceRouter::new(None, linea_media::system_source()));
+        let router = Arc::new(SourceRouter::new(None, None, linea_media::system_source()));
         let cache = linea_core::cache_root();
         #[cfg(feature = "control")]
         let sync_audio = AudioSlot::default();
