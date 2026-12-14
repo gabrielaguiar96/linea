@@ -721,3 +721,32 @@ fn a_reopen_reading_while_hidden_never_plays() {
     assert!(!state.shown && !state.visible);
     assert!(rig.player.current().is_none(), "the clock went back to the system");
 }
+
+#[test]
+fn a_zero_read_before_the_cue_keeps_the_restored_position() {
+    let restored = || {
+        let rig = Rig::new(Queue { current: Some(1), position_ms: 42_000, ..queue_of(&["a", "b"]) });
+        rig.player.show();
+        rig.player.frame_ready();
+        rig
+    };
+    // The timer reads the new video still unstarted at 0, then the cue lands.
+    let rig = restored();
+    rig.player.report(report("b", ReportedState::Unstarted, 0, T));
+    rig.player.report(report("b", ReportedState::Cued, 0, T + 250));
+    assert_eq!(rig.saved.lock().unwrap().last().map(|q| q.position_ms), Some(42_000));
+    assert_eq!(rig.player.current().unwrap().position_ms, 42_000);
+    // Leaving the mode in between freezes the cued position, not the 0.
+    let rig = restored();
+    rig.player.report(report("b", ReportedState::Unstarted, 0, T));
+    rig.player.leave();
+    assert_eq!(rig.saved.lock().unwrap().last().unwrap().position_ms, 42_000);
+    // Play on the cued video may buffer at 0 for a moment.
+    let rig = restored();
+    rig.player.report(report("b", ReportedState::Cued, 0, T));
+    rig.player.report(report("b", ReportedState::Buffering, 0, T + 250));
+    assert_eq!(rig.player.current().unwrap().position_ms, 42_000);
+    rig.player.report(report("b", ReportedState::Playing, 42_100, T + 500));
+    rig.player.report(report("b", ReportedState::Paused, 0, T + 600));
+    assert_eq!(rig.saved.lock().unwrap().last().unwrap().position_ms, 0, "once it played, a 0 is real");
+}
