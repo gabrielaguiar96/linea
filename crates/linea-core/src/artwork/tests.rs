@@ -24,6 +24,39 @@ fn data_url_refuses_other_hosts() {
     assert!(allowed("https://mzstatic.com/a.jpg"));
 }
 
+#[test]
+fn ytimg_thumbnails_are_allowed_and_lookalikes_are_not() {
+    assert!(allowed("https://i.ytimg.com/vi/x/hqdefault.jpg"));
+    assert!(allowed("https://i.ytimg.com/vi/x/hq720.jpg?sqp=-oaymwEX&rs=AOn4CL"));
+    assert!(!allowed("http://i.ytimg.com/vi/x/hqdefault.jpg"), "https only");
+    assert!(!allowed("https://i.ytimg.com.evil.example/vi/x/hqdefault.jpg"));
+    assert!(!allowed("https://i.ytimg.com:8443/vi/x/hqdefault.jpg"), "no other port");
+    assert!(!allowed("https://user@i.ytimg.com/vi/x/hqdefault.jpg"), "no userinfo");
+    assert!(!allowed("https://evil.i.ytimg.com/vi/x/hqdefault.jpg"), "that host only");
+    assert!(!allowed("https://ytimg.com/vi/x/hqdefault.jpg"), "that host only");
+    assert!(ArtworkFetchError::NotAllowed.to_string().contains("mzstatic.com"));
+    assert!(ArtworkFetchError::NotAllowed.to_string().contains("i.ytimg.com"));
+}
+
+#[tokio::test]
+async fn ytimg_thumbnails_are_not_kept_on_disk() {
+    // The host decides: a cover is kept, a video thumbnail is not (the Data API's 30-day rule).
+    assert_eq!(kind_of("https://i.ytimg.com/vi/x/hqdefault.jpg"), Some(ImageKind::Thumbnail));
+    assert_eq!(kind_of("https://is1-ssl.mzstatic.com/image/thumb/a/1200x1200bb.jpg"), Some(ImageKind::Cover));
+    let dir = tempfile::tempdir().unwrap();
+    let thumbnail = format!("{}/vi/x/hqdefault.jpg", serve(&[0xFF, 0xD8, 0xFF, 1]).await);
+    let cover = format!("{}/cover.png", serve(&[0x89, b'P', b'N', b'G', 1]).await);
+    // The seam: the local server's host counts as i.ytimg.com, then as the iTunes CDN.
+    LOCAL_HOST_AS.set(Some(ImageKind::Thumbnail));
+    let fetched = artwork_data_url(&thumbnail, dir.path()).await.unwrap();
+    assert!(fetched.starts_with("data:image/jpeg;base64,"));
+    assert_eq!(std::fs::read_dir(dir.path()).map(|d| d.count()).unwrap_or(0), 0, "a thumbnail stays in memory");
+    LOCAL_HOST_AS.set(Some(ImageKind::Cover));
+    artwork_data_url(&cover, dir.path()).await.unwrap();
+    LOCAL_HOST_AS.set(None);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "a cover is kept on disk");
+}
+
 #[tokio::test]
 async fn data_url_refuses_before_any_download() {
     let dir = tempfile::tempdir().unwrap();
@@ -53,21 +86,21 @@ async fn data_url_does_not_follow_redirects() {
     // The redirect points at a real cover: followed, the download would succeed.
     let elsewhere = format!("{}/cover.png", serve(&[0x89, b'P', b'N', b'G', 1]).await);
     let url = serve_raw(format!("HTTP/1.1 302 Found\r\nLocation: {elsewhere}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"), vec![]).await;
-    assert!(matches!(fetch_data_url(&url, dir.path()).await, Err(ArtworkFetchError::Http(_))));
+    assert!(matches!(fetch_data_url(&url, dir.path(), ImageKind::Cover).await, Err(ArtworkFetchError::Http(_))));
 }
 
 #[tokio::test]
 async fn data_url_refuses_a_declared_body_over_the_cap() {
     let dir = tempfile::tempdir().unwrap();
     let url = serve_raw("HTTP/1.1 200 OK\r\nContent-Length: 3000000\r\nConnection: close\r\n\r\n".into(), vec![0u8; 16]).await;
-    assert!(matches!(fetch_data_url(&url, dir.path()).await, Err(ArtworkFetchError::Size(_))));
+    assert!(matches!(fetch_data_url(&url, dir.path(), ImageKind::Cover).await, Err(ArtworkFetchError::Size(_))));
 }
 
 #[tokio::test]
 async fn data_url_stops_an_undeclared_body_past_the_cap() {
     let dir = tempfile::tempdir().unwrap();
     let url = serve_raw("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".into(), vec![0u8; 3 * 1024 * 1024]).await;
-    assert!(matches!(fetch_data_url(&url, dir.path()).await, Err(ArtworkFetchError::Size(_))));
+    assert!(matches!(fetch_data_url(&url, dir.path(), ImageKind::Cover).await, Err(ArtworkFetchError::Size(_))));
 }
 
 /// A local server answering every request with `body` (HTTP 200).
@@ -91,11 +124,11 @@ async fn serve(body: &'static [u8]) -> String {
 async fn data_url_downloads_once_then_reads_the_cache() {
     let dir = tempfile::tempdir().unwrap();
     let url = format!("{}/cover.png", serve(&[0x89, b'P', b'N', b'G', 1, 2, 3]).await);
-    let first = fetch_data_url(&url, dir.path()).await.unwrap();
+    let first = fetch_data_url(&url, dir.path(), ImageKind::Cover).await.unwrap();
     assert!(first.starts_with("data:image/png;base64,"));
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "cached on disk");
     // The same URL again comes from the disk.
-    let again = fetch_data_url(&url, dir.path()).await.unwrap();
+    let again = fetch_data_url(&url, dir.path(), ImageKind::Cover).await.unwrap();
     assert_eq!(first, again);
 }
 
