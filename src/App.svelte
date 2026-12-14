@@ -239,8 +239,11 @@
       // Release the mini-player's fixed size, if any, before its rule could run again.
       compactApplied = null;
       await appWindow.setMaxSize(null);
-      await appWindow.setMinSize(new LogicalSize(PLAYER_MIN_SIZE.width, PLAYER_MIN_SIZE.height));
+      // The size first, then the minimum: the target is never below it (`playerSizeToKeep`), so the
+      // window lands in one step. A minimum raised first grows it on its own on macOS (measured:
+      // 600 × 70 → 600 × 520 → 600 × 600, and 320 × 590 → 480 × 590 → 600 × 600).
       await resize(target);
+      await appWindow.setMinSize(new LogicalSize(PLAYER_MIN_SIZE.width, PLAYER_MIN_SIZE.height));
     });
   }
 
