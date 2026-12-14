@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::{
-    unplayable_for, OwnCell, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, QueueOp, ReportedState,
+    unplayable_for, OwnCell, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, QueueItem, QueueOp, ReportedState,
     PLAYER_CONFIG_ERROR,
 };
 use crate::playback::{now_ms, NowPlaying, NowPlayingSource, PlaybackAction};
@@ -33,10 +33,11 @@ struct Inner {
     /// When the last `Load` reached the sink: a report read before it is about the previous load,
     /// even when it names the same video (the same video twice in a row in the queue).
     loaded_at_ms: u64,
-    /// Where the frame cued the current item (a `Load` without play, from a saved position), until
-    /// a seek or a reading that is not a 0 while unstarted, cued or buffering: the IFrame API reads 0
-    /// there, and that 0 is not where the video is.
-    cued_at_ms: Option<u64>,
+    /// Where the last `Load` started the current item from a saved position (cued, or played: a
+    /// resumed play and a waiting cue flipped to play too), until a seek or a reading that is not a
+    /// 0 while unstarted, cued or buffering: the IFrame API reads 0 there, and that 0 is not where
+    /// the video is.
+    restored_at_ms: Option<u64>,
 }
 
 /// What a step decided at `now`: the commands in order, then the save.
@@ -74,8 +75,8 @@ impl Inner {
     fn push_load(&mut self, load: PlayerCommand, fx: &mut Effects) {
         self.status = PlayerStatus::Loading;
         self.loaded_at_ms = fx.now;
-        self.cued_at_ms = match load {
-            PlayerCommand::Load { play: false, start_ms, .. } if start_ms > 0 => Some(start_ms),
+        self.restored_at_ms = match load {
+            PlayerCommand::Load { start_ms, .. } if start_ms > 0 => Some(start_ms),
             _ => None,
         };
         fx.commands.push(load);
@@ -115,7 +116,7 @@ impl Inner {
             PlayerCommand::Pause | PlayerCommand::Seek { .. } | PlayerCommand::Stop => {
                 if self.frame_ready {
                     if matches!(command, PlayerCommand::Seek { .. }) {
-                        self.cued_at_ms = None; // after a seek, a 0 is where the video is
+                        self.restored_at_ms = None; // after a seek, a 0 is where the video is
                     }
                     fx.commands.push(command);
                 }
@@ -261,7 +262,7 @@ impl YouTubePlayer {
             frame_ready: false,
             pending: None,
             loaded_at_ms: 0,
-            cued_at_ms: None,
+            restored_at_ms: None,
         };
         Self { inner: Mutex::new(inner), outbox: Mutex::default(), sink, persist, own, clock: Arc::new(now_ms) }
     }
@@ -355,10 +356,26 @@ impl YouTubePlayer {
         })
     }
 
+    /// Adds `items` (appended, or `next` right after the current one) and, with `play`, plays the
+    /// first of them, in one step: nothing reads the queue with the item added and not yet playing.
+    pub fn add(&self, items: Vec<QueueItem>, next: bool, play: bool) -> PlayerState {
+        self.step(|inner, fx| {
+            if items.is_empty() {
+                return inner.state();
+            }
+            let at = inner.queue.add(items, next);
+            inner.save(fx);
+            if play {
+                inner.load(at, true, fx);
+            }
+            inner.state()
+        })
+    }
+
     /// One report of the frame. Ignored unless the frame is ready, it is about the current item and
     /// it was read after the current item's `Load`; while failed, only another error counts. The
-    /// one owner of where a cued video is: after a cue from a saved position, a 0 read unstarted,
-    /// cued or buffering reads as that position, so it never overwrites the saved one.
+    /// one owner of where a restored video is: after a `Load` from a saved position, a 0 read
+    /// unstarted, cued or buffering reads as that position, so it never overwrites the saved one.
     pub fn report(&self, mut report: PlayerReport) {
         self.step(|inner, fx| {
             if !inner.frame_ready
@@ -391,11 +408,11 @@ impl YouTubePlayer {
                 }
                 return;
             }
-            match (report.state, report.position_ms, inner.cued_at_ms) {
-                // Before the cue lands (unstarted), while cued, and while play on it buffers, the
-                // player reads 0: the video is where it was cued.
-                (ReportedState::Unstarted | ReportedState::Cued | ReportedState::Buffering, 0, Some(cued_at)) => report.position_ms = cued_at,
-                _ => inner.cued_at_ms = None,
+            match (report.state, report.position_ms, inner.restored_at_ms) {
+                // Before the load lands (unstarted), while cued, and while play on it buffers, the
+                // player reads 0: the video is where it was restored.
+                (ReportedState::Unstarted | ReportedState::Cued | ReportedState::Buffering, 0, Some(restored_at)) => report.position_ms = restored_at,
+                _ => inner.restored_at_ms = None,
             }
             if fill_item(inner, &report, author) {
                 inner.save(fx);
