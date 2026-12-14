@@ -53,25 +53,48 @@ function tail(): string {
   }
 }
 
+/** Gone: Bun sets `exitCode` on a normal exit and `signalCode` (with `exitCode` null) on a signal's. */
+const gone = () => child.exitCode !== null || child.signalCode !== null;
+
 async function stop(): Promise<void> {
   child.kill();
   await Promise.race([child.exited, Bun.sleep(10_000)]);
-  if (child.exitCode === null) child.kill(9);
-  await Promise.race([child.exited, Bun.sleep(5_000)]);
+  if (!gone()) {
+    console.error("run-app.ts: the app did not stop within 10 s of SIGTERM; SIGKILL");
+    child.kill(9);
+    await Promise.race([child.exited, Bun.sleep(5_000)]);
+  }
+  console.error(`run-app.ts: app stopped (exitCode ${child.exitCode}, signalCode ${child.signalCode})`);
   closeSync(logFd);
+}
+
+/** Who answers the control port: this run's own child (the state's `control.pid`), another app, or nobody. */
+async function answering(): Promise<"own" | "other" | "none"> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/__linea_control/state`);
+    if (!response.ok) return "none";
+    const body = (await response.json()) as { control?: { pid?: number } };
+    return body.control?.pid === child.pid ? "own" : "other";
+  } catch {
+    return "none";
+  }
 }
 
 let status = 3;
 try {
-  // The control CLI answers once the app is up.
-  let up = false;
-  for (let tries = 0; tries < 120 && !up && child.exitCode === null; tries += 1) {
-    up = await fetch(`http://127.0.0.1:${port}/__linea_control/state`).then((r) => r.ok, () => false);
-    if (!up) await Bun.sleep(500);
+  // The control CLI answers once the app is up, and it must be this run's app: an older instance
+  // still on the port would otherwise be the one tested.
+  let who: "own" | "other" | "none" = "none";
+  for (let tries = 0; tries < 120 && who === "none" && !gone(); tries += 1) {
+    who = await answering();
+    if (who === "none") await Bun.sleep(500);
   }
-  if (!up) {
+  if (who === "other") {
+    console.error(`run-app.ts: another app answers on port ${port}, not this run's (pid ${child.pid})`);
+  } else if (who !== "own") {
     console.error(`app did not start; app.log, last 40 lines:\n${tail()}`);
   } else {
+    console.error(`run-app.ts: the app answering on port ${port} is this run's own (pid ${child.pid})`);
     const run = Bun.spawn(command, { cwd: root, env: { ...env, LINEA_APP_PID: String(child.pid) }, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
     status = await run.exited;
     if (status !== 0) console.error(`run-app.ts: exit ${status}; app.log, last 40 lines:\n${tail()}`);

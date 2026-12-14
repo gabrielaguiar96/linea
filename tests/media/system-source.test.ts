@@ -96,7 +96,9 @@ describe.if(process.env.LINEA_MEDIA_E2E === "1")("system source, real player", (
   });
 
   test("system_source_reads_the_browser", async () => {
-    const seen = await until(() => latest()?.title === "the cure" && latest()?.playing === true, 15_000);
+    // Title, artist and playing all published: MediaRemote can publish the title before the artist
+    // (`artist: ""` once on the CI's Mac), and the test is about reading them, not their order.
+    const seen = await until(() => latest()?.title === "the cure" && latest()?.artist === "Olivia Rodrigo" && latest()?.playing === true, 15_000);
     expect(seen).toBe(true);
     expect(latest()).toMatchObject({ title: "the cure", artist: "Olivia Rodrigo", playing: true });
     expect(latest()?.source.startsWith(PREFIX[process.platform])).toBe(true);

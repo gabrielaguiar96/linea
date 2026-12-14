@@ -4,14 +4,18 @@ import {
   compactFor,
   dockLockOnResize,
   dockedSettings,
+  enterPlayerWindow,
   leaveGuardAfterRequest,
   leaveLanded,
   lyricsPhaseFor,
   playerEntry,
+  playerExit,
   playerSizeToKeep,
+  resizeEvent,
   resizeUnderLeaveGuard,
   surfaceFor,
 } from "./surface";
+import { PLAYER_MIN_SIZE } from "../player/layout";
 import { toControl } from "./surfaceAction";
 
 const found = { phase: "found" as const, hasTrack: true, dockLocked: false, playerShown: false };
@@ -153,5 +157,95 @@ describe("surface action", () => {
     expect(toControl({ kind: "next" }, true)).toEqual({ action: "next" });
     expect(toControl({ kind: "previous" }, true)).toEqual({ action: "previous" });
     expect(toControl({ kind: "seek", positionMs: 61_234.6 }, true)).toEqual({ action: "seek", positionMs: 61_235 });
+  });
+});
+
+describe("entering the player's window", () => {
+  /** A window that records its calls, and fails `setSize` when asked to. */
+  function windowRig(failSize = false) {
+    const calls: string[] = [];
+    return {
+      calls,
+      ops: {
+        setMaxSize: async (size: { width: number; height: number } | null) => {
+          calls.push(`max ${size === null ? "none" : `${size.width}x${size.height}`}`);
+        },
+        setSize: async (size: { width: number; height: number }) => {
+          calls.push(`size ${size.width}x${size.height}`);
+          if (failSize) throw new Error("refused");
+        },
+        setMinSize: async (size: { width: number; height: number }) => {
+          calls.push(`min ${size.width}x${size.height}`);
+        },
+      },
+    };
+  }
+
+  test("the_size_comes_before_the_minimum", async () => {
+    // A minimum raised first grows the window on its own on macOS (600 × 70 → 600 × 520 → 600 × 600).
+    const rig = windowRig();
+    await enterPlayerWindow(rig.ops, { width: 960, height: 600 });
+    expect(rig.calls).toEqual(["max none", "size 960x600", `min ${PLAYER_MIN_SIZE.width}x${PLAYER_MIN_SIZE.height}`]);
+  });
+
+  test("a_refused_resize_still_gets_the_minimum", async () => {
+    const rig = windowRig(true);
+    await expect(enterPlayerWindow(rig.ops, { width: 960, height: 600 })).rejects.toThrow("refused");
+    expect(rig.calls).toEqual(["max none", "size 960x600", `min ${PLAYER_MIN_SIZE.width}x${PLAYER_MIN_SIZE.height}`]);
+  });
+});
+
+describe("one resize event and the bar lock", () => {
+  test("an_echo_at_the_bars_own_size_never_unlocks", () => {
+    // Windows once sent an event at the size the window already had (an echo): at the bar's height it
+    // keeps the lock, whatever the surface and wherever the leave guard stands.
+    for (const surface of ["bar", "youtube", "column"] as const) {
+      for (const guard of ["off", "leaving", "requested"] as const) {
+        expect(resizeEvent({ surface, locked: true, height: 70, guard }).locked).toBe(true);
+      }
+    }
+  });
+
+  test("bar_to_player_and_back_with_echoes_keeps_the_lock", () => {
+    let at = { locked: true, guard: "off" as "off" | "leaving" | "requested" };
+    const event = (surface: "bar" | "youtube", height: number) => {
+      at = resizeEvent({ surface, height, ...at });
+      return at.locked;
+    };
+    // Entering: an echo at the bar before the page switches, the landing, an echo at the player's size.
+    expect(event("bar", 70)).toBe(true);
+    expect(event("youtube", 600)).toBe(true);
+    expect(event("youtube", 600)).toBe(true);
+    // Leaving: the surface is the bar again before the window is; an echo at the player's size, then the
+    // request, the landing at the bar and an echo there.
+    at = { ...at, guard: "leaving" };
+    expect(event("bar", 600)).toBe(true);
+    at = { ...at, guard: leaveGuardAfterRequest({ width: 600, height: 600 }, { width: 600, height: 70 }) };
+    expect(event("bar", 70)).toBe(true);
+    expect(at.guard).toBe("off");
+    expect(event("bar", 70)).toBe(true);
+    // And the owner dragging the bar taller still leaves it.
+    expect(event("bar", 600)).toBe(false);
+  });
+});
+
+describe("leaving the player's window", () => {
+  test("still_without_lyrics_it_goes_straight_to_the_mini_player", () => {
+    // Entered from the mini-player, whose size to come back to is the one before it (600 × 600): while
+    // the track still has no lyrics, leaving lands on the mini-player in one step and keeps that size.
+    expect(playerExit({ width: 600, height: 600 }, { width: 960, height: 600 }, true)).toEqual({
+      target: { width: 320, height: 590 },
+      compactFrom: { width: 600, height: 600 },
+    });
+    // Nothing to go back to: the mini-player all the same, from the size the window has.
+    expect(playerExit(null, { width: 960, height: 600 }, true)).toEqual({
+      target: { width: 320, height: 590 },
+      compactFrom: { width: 960, height: 600 },
+    });
+  });
+
+  test("with_lyrics_it_goes_back_to_the_size_it_came_from", () => {
+    expect(playerExit({ width: 600, height: 600 }, { width: 960, height: 600 }, false)).toEqual({ target: { width: 600, height: 600 }, compactFrom: null });
+    expect(playerExit(null, { width: 960, height: 600 }, false)).toEqual({ target: null, compactFrom: null });
   });
 });

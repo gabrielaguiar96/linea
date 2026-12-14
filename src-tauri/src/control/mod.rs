@@ -164,10 +164,12 @@ mod tests {
     fn the_state_carries_the_control_view() {
         use super::server::{control_state, ControlView};
         let app = serde_json::json!({ "nowPlaying": null, "positionMs": null });
-        let view = ControlView { opened_urls: vec!["https://www.youtube.com/watch?v=lineaplay01".into()], windows: 1 };
+        let view = ControlView { opened_urls: vec!["https://www.youtube.com/watch?v=lineaplay01".into()], windows: 1, pid: 4242 };
         let state = control_state(app, view);
         assert_eq!(state["nowPlaying"], serde_json::Value::Null);
-        assert_eq!(state["control"], serde_json::json!({ "openedUrls": ["https://www.youtube.com/watch?v=lineaplay01"], "windows": 1 }));
+        assert_eq!(state["control"], serde_json::json!({ "openedUrls": ["https://www.youtube.com/watch?v=lineaplay01"], "windows": 1, "pid": 4242 }));
+        // The app answering is this process: scripts/run-app.ts checks it is its own child.
+        assert_eq!(ControlView::of_process(vec![], 1).pid, std::process::id());
     }
 
     #[test]

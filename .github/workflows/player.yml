@@ -15,6 +15,29 @@ on:
       - tools/**
       - scripts/run-app.ts
       - scripts/headless/**
+      # A Tauri, wry or toolchain bump can change the origins or `on_new_window`.
+      - Cargo.toml
+      - Cargo.lock
+      - package.json
+      - bun.lock
+      - rust-toolchain.toml
+      - .github/workflows/player.yml
+  # On main too, as media.yml and asr.yml: what merged is checked once more on the three systems.
+  push:
+    branches: [main]
+    paths:
+      - src/**
+      - src-tauri/**
+      - crates/**
+      - tests/**
+      - tools/**
+      - scripts/run-app.ts
+      - scripts/headless/**
+      - Cargo.toml
+      - Cargo.lock
+      - package.json
+      - bun.lock
+      - rust-toolchain.toml
       - .github/workflows/player.yml
   workflow_dispatch:
 

@@ -16,6 +16,9 @@ export interface CatalogVideo {
   durationS: number;
   error?: number;
   adS?: number;
+  /** What the player says during the ad: buffering (the default), or "playing" with the content's
+   *  time frozen at 0 (the adversarial ad of player.e2e). */
+  adState?: "playing";
 }
 
 export const CATALOG: CatalogVideo[] = JSON.parse(readFileSync(join(import.meta.dir, "fixtures/youtube-catalog.json"), "utf8"));

@@ -209,7 +209,7 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
     let now = now_ms();
     match request {
         Ok(ControlRequest::State) => {
-            let view = ControlView { opened_urls: opened_urls(), windows: app.webview_windows().len() };
+            let view = ControlView::of_process(opened_urls(), app.webview_windows().len());
             (200, control_state(context.hub.state(now), view).to_string())
         }
         Ok(ControlRequest::SetFake(track)) => {
@@ -305,6 +305,15 @@ pub struct ControlView {
     pub opened_urls: Vec<String>,
     /// How many webview windows the app has.
     pub windows: usize,
+    /// This process's id: a runner that started the app checks the one answering is its own child,
+    /// not an older instance still on the port (scripts/run-app.ts).
+    pub pid: u32,
+}
+
+impl ControlView {
+    pub fn of_process(opened_urls: Vec<String>, windows: usize) -> Self {
+        Self { opened_urls, windows, pid: std::process::id() }
+    }
 }
 
 #[derive(Serialize)]
