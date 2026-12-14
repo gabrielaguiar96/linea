@@ -429,6 +429,12 @@ fn a_search_result_becomes_a_queue_item() {
 }
 
 #[test]
+fn a_result_without_a_thumbnail_becomes_an_item_without_one() {
+    let without = SearchResult { thumbnail_url: None, ..result(ItemSource::Innertube) };
+    assert_eq!(without.into_item(0).thumbnail_url, None);
+}
+
+#[test]
 fn the_search_source_keeps_its_wire_names() {
     let innertube = serde_json::to_value(result(ItemSource::Innertube)).unwrap();
     assert_eq!(innertube["from"], "innertube");
