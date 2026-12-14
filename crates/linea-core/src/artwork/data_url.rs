@@ -62,12 +62,6 @@ pub(crate) fn kind_of(url: &str) -> Option<ImageKind> {
     }
 }
 
-/// [`kind_of`] as a yes or no, for the tests of the host rule (the download needs the kind).
-#[cfg(test)]
-pub(crate) fn allowed(url: &str) -> bool {
-    kind_of(url).is_some()
-}
-
 fn cache_path(dir: &Path, url: &str) -> PathBuf {
     dir.join(format!("dataurl-{:x}.bin", Sha256::digest(url.as_bytes())))
 }

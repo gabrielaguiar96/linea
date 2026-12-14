@@ -1,4 +1,5 @@
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use super::data_api::*;
 use super::innertube::*;
@@ -34,7 +35,7 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 /// A local HTTP server: it reads each request whole (headers, then `Content-Length` bytes of
-/// body), keeps it, and answers `answer(path)` as `(status, JSON body)`.
+/// body), keeps it, and answers `answer(path)` as `(status, JSON body)`. Status `0` never answers.
 async fn fake(answer: fn(&str) -> (u16, &'static str)) -> Fake {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -65,6 +66,9 @@ async fn fake(answer: fn(&str) -> (u16, &'static str)) -> Fake {
             let path = line.split_whitespace().nth(1).unwrap_or("/").to_string();
             log.lock().unwrap().push(Seen { line, body });
             let (status, body) = answer(&path);
+            if status == 0 {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            }
             let reply = format!(
                 "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
@@ -102,7 +106,8 @@ async fn innertube_results_parse_id_title_channel_duration_thumbnail() {
     assert_eq!(length_ms("3:34"), Some(214_000));
     assert_eq!(length_ms("1:02:03"), Some(3_723_000));
     assert_eq!(length_ms("0:07"), Some(7_000));
-    for bad in ["", "3:", ":34", "ao vivo", "1:2:3:4", "3:3a"] {
+    assert_eq!(length_ms("75:00"), Some(4_500_000), "only the first field may pass 59");
+    for bad in ["", "3:", ":34", "ao vivo", "1:2:3:4", "3:3a", "3:99", "3:60", "1:60:00"] {
         assert_eq!(length_ms(bad), None, "{bad:?}");
     }
 
@@ -124,6 +129,19 @@ async fn innertube_results_parse_id_title_channel_duration_thumbnail() {
     assert_eq!(ids, ["9Fnn91hjFQE", "B402rKl4bUg", "LJTZXZWxEAY", "9hVuwcKjaKk", "LuxizOvIbog", "UbbrZTfjkdk"]);
     assert_eq!(results[2].channel, "BBCRadio1VEVO");
     assert_eq!(results[4].duration_ms, 298_000);
+}
+
+#[test]
+fn the_largest_thumbnail_wins_wherever_it_is() {
+    // Largest first: picking the last one would pick the small one.
+    let renderer = serde_json::json!({
+        "videoId": "abc", "title": {"runs": [{"text": "t"}]}, "ownerText": {"runs": [{"text": "c"}]},
+        "lengthText": {"simpleText": "3:34"},
+        "thumbnail": {"thumbnails": [
+            {"url": "https://i.ytimg.com/vi/abc/big.jpg", "width": 720, "height": 404},
+            {"url": "https://i.ytimg.com/vi/abc/small.jpg", "width": 360, "height": 202}]},
+    });
+    assert_eq!(video(&renderer).unwrap().thumbnail_url.as_deref(), Some("https://i.ytimg.com/vi/abc/big.jpg"));
 }
 
 #[tokio::test]
@@ -156,14 +174,35 @@ async fn innertube_request_is_fixed() {
 
 #[test]
 fn the_system_language_gives_hl_and_gl() {
-    let pair = |hl: &str, gl: Option<&str>| (Some(hl.to_string()), gl.map(str::to_string));
-    assert_eq!(language_and_region("pt-BR"), pair("pt", Some("BR")));
-    assert_eq!(language_and_region("pt_BR.UTF-8"), pair("pt", Some("BR")));
-    assert_eq!(language_and_region("en"), pair("en", None));
-    assert_eq!(language_and_region("zh-Hans-CN"), pair("zh", Some("CN")));
-    assert_eq!(language_and_region("C"), (None, None));
-    assert_eq!(language_and_region(""), (None, None));
-    // Without a region, the body has no gl at all.
+    let pair = |hl: Option<&str>, gl: Option<&str>| (hl.map(str::to_string), gl.map(str::to_string));
+    // YouTube's own variants when it has them, the bare language when it does not.
+    assert_eq!(language_and_region("pt-BR"), pair(Some("pt"), Some("BR")));
+    assert_eq!(language_and_region("pt_BR.UTF-8"), pair(Some("pt"), Some("BR")));
+    assert_eq!(language_and_region("pt-PT"), pair(Some("pt-PT"), Some("PT")));
+    assert_eq!(language_and_region("en"), pair(Some("en"), None));
+    assert_eq!(language_and_region("en-US"), pair(Some("en"), Some("US")));
+    assert_eq!(language_and_region("en_GB"), pair(Some("en-GB"), Some("GB")));
+    assert_eq!(language_and_region("fr-CA"), pair(Some("fr-CA"), Some("CA")));
+    assert_eq!(language_and_region("es-419"), pair(Some("es-419"), None));
+    assert_eq!(language_and_region("es-MX"), pair(Some("es"), Some("MX")));
+    // Measured: "de-AT" as hl makes the search answer 400, so it goes as "de".
+    assert_eq!(language_and_region("de-AT"), pair(Some("de"), Some("AT")));
+    // Scripts and the codes YouTube spells its own way.
+    assert_eq!(language_and_region("sr-Latn-RS"), pair(Some("sr-Latn"), Some("RS")));
+    assert_eq!(language_and_region("zh"), pair(Some("zh-CN"), None));
+    assert_eq!(language_and_region("zh-Hans-CN"), pair(Some("zh-CN"), Some("CN")));
+    assert_eq!(language_and_region("zh-Hant"), pair(Some("zh-TW"), None));
+    assert_eq!(language_and_region("zh-Hant-TW"), pair(Some("zh-TW"), Some("TW")));
+    assert_eq!(language_and_region("zh_HK"), pair(Some("zh-HK"), Some("HK")));
+    assert_eq!(language_and_region("he-IL"), pair(Some("iw"), Some("IL")));
+    assert_eq!(language_and_region("nb-NO"), pair(Some("no"), Some("NO")));
+    assert_eq!(language_and_region("tl"), pair(Some("fil"), None));
+    // A language YouTube does not offer: no hl at all (one it refuses would fail the search).
+    assert_eq!(language_and_region("eo"), pair(None, None));
+    assert_eq!(language_and_region("ga-IE"), pair(None, Some("IE")));
+    assert_eq!(language_and_region("C"), pair(None, None));
+    assert_eq!(language_and_region(""), pair(None, None));
+    // Without a region, the body has no gl at all; without a language, no hl.
     let body = InnerTube::new("http://x".into(), Some("en".into())).body("q");
     assert_eq!(body["context"]["client"]["hl"], "en");
     assert!(body["context"]["client"].get("gl").is_none());
@@ -177,12 +216,21 @@ async fn an_unknown_shape_is_changed_not_empty() {
     assert_eq!(innertube(&fake_shape.url).search("q").await, Err(SearchError::Changed));
     let not_json = fake(|_| (200, "<html>consent</html>")).await;
     assert_eq!(innertube(&not_json.url).search("q").await, Err(SearchError::Changed));
+    // The real answer with its videos in a renderer the parser does not read is no empty search.
+    let lockups = fake(|_| (200, INNERTUBE_LOCKUPS.get_or_init(|| INNERTUBE_SEARCH.replace("\"videoRenderer\"", "\"lockupViewModel\"")).as_str())).await;
+    assert_eq!(innertube(&lockups.url).search("q").await, Err(SearchError::Changed));
 }
+
+/// The real search answer with `lockupViewModel` where it had `videoRenderer`.
+static INNERTUBE_LOCKUPS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 #[tokio::test]
 async fn no_results_is_an_empty_list() {
-    let fake = fake(|_| (200, INNERTUBE_EMPTY)).await;
-    assert_eq!(innertube(&fake.url).search("zqxjv wpfkq").await, Ok(vec![]));
+    // The real empty answer: YouTube's "no results" card (backgroundPromoRenderer), no videos.
+    let real = fake(|_| (200, INNERTUBE_EMPTY)).await;
+    assert_eq!(innertube(&real.url).search("zqxjv wpfkq").await, Ok(vec![]));
+    let empty_sections = fake(|_| (200, r#"{"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"sectionListRenderer":{"contents":[{"itemSectionRenderer":{"contents":[]}}]}}}}}"#)).await;
+    assert_eq!(innertube(&empty_sections.url).search("q").await, Ok(vec![]));
 }
 
 #[tokio::test]
@@ -255,6 +303,9 @@ const QUOTA: &str = r#"{"error":{"code":403,"message":"The request cannot be com
 async fn data_api_quota_is_its_own_error() {
     let on_search = fake(|_| (403, QUOTA)).await;
     assert_eq!(DataApi::new(on_search.url.clone(), "k".into()).search("q").await, Err(SearchError::Quota));
+    // Google sends it with 403, but the reason decides, whatever the status.
+    let other_status = fake(|_| (429, QUOTA)).await;
+    assert_eq!(DataApi::new(other_status.url.clone(), "k".into()).search("q").await, Err(SearchError::Quota));
     // The quota can also run out between the two calls.
     let on_videos = fake(|path| if path.starts_with("/youtube/v3/search?") { (200, DATA_API_SEARCH) } else { (403, QUOTA) }).await;
     assert_eq!(DataApi::new(on_videos.url.clone(), "k".into()).search("q").await, Err(SearchError::Quota));
@@ -287,6 +338,24 @@ async fn a_network_error_never_shows_the_key() {
         panic!("a 500 is a network error")
     };
     assert!(!message.contains("sekret"), "{message}");
+}
+
+#[tokio::test]
+async fn the_deadline_covers_the_whole_search() {
+    let deadline = Duration::from_millis(300);
+    // The Data API answers the search, then never answers the durations.
+    let data = fake(|path| if path.starts_with("/youtube/v3/search?") { (200, DATA_API_SEARCH) } else { (0, "") }).await;
+    let started = Instant::now();
+    let outcome = DataApi::new(data.url.clone(), "k".into()).with_deadline(deadline).search("q").await;
+    assert!(matches!(outcome, Err(SearchError::Network(_))), "{outcome:?}");
+    assert_eq!(data.seen().len(), 2, "the first call answered");
+    assert!(started.elapsed() < deadline * 3, "{:?}", started.elapsed());
+    // The InnerTube, under the same deadline.
+    let inner = fake(|_| (0, "")).await;
+    let started = Instant::now();
+    let outcome = innertube(&inner.url).with_deadline(deadline).search("q").await;
+    assert!(matches!(outcome, Err(SearchError::Network(_))), "{outcome:?}");
+    assert!(started.elapsed() < deadline * 3, "{:?}", started.elapsed());
 }
 
 #[tokio::test]

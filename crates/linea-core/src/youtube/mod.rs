@@ -6,17 +6,19 @@ mod innertube;
 #[cfg(test)]
 mod tests;
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::Serialize;
+use serde_json::Value;
 
 pub use data_api::{DataApi, DATA_API_BASE_URL};
 pub use innertube::{InnerTube, INNERTUBE_BASE_URL, INNERTUBE_CLIENT_VERSION};
 
-/// Both backends stop waiting here.
-const SEARCH_TIMEOUT: Duration = Duration::from_secs(10);
+/// The whole search stops here, on both backends (the Data API's two calls included).
+const SEARCH_DEADLINE: Duration = Duration::from_secs(10);
 /// Both backends return at most this many videos.
 const MAX_RESULTS: usize = 20;
 
@@ -74,8 +76,20 @@ fn network(error: reqwest::Error) -> SearchError {
     SearchError::Network(error.without_url().to_string())
 }
 
-fn http_client() -> Result<reqwest::Client, SearchError> {
-    reqwest::Client::builder().timeout(SEARCH_TIMEOUT).build().map_err(network)
+/// `search` within `deadline`; past it, a network error.
+async fn within<T>(deadline: Duration, search: impl Future<Output = Result<T, SearchError>>) -> Result<T, SearchError> {
+    tokio::time::timeout(deadline, search)
+        .await
+        .unwrap_or_else(|_| Err(SearchError::Network(format!("no answer in {} ms", deadline.as_millis()))))
+}
+
+/// The URL of the largest (`width` × `height`) of some `{url, width, height}` thumbnails.
+fn largest<'a>(thumbnails: impl IntoIterator<Item = &'a Value>) -> Option<String> {
+    thumbnails
+        .into_iter()
+        .max_by_key(|t| t["width"].as_u64().unwrap_or(0) * t["height"].as_u64().unwrap_or(0))
+        .and_then(|t| t["url"].as_str())
+        .map(str::to_string)
 }
 
 #[async_trait]

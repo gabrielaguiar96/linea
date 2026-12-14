@@ -92,13 +92,17 @@
   - `POST {base}/youtubei/v1/search?prettyPrint=false`;
   - cliente `WEB` com `clientVersion` fixado no código;
   - `params: "EgIQAQ%3D%3D"` (só vídeos);
-  - `hl` e `gl` vindos do idioma do sistema (`pt-BR` dá `pt`/`BR`; sem região, só `hl`);
-  - teto de 10 s; até 20 resultados;
+  - `hl` e `gl` vindos do idioma do sistema:
+    - `hl` sai de uma tabela fixa com os 83 valores do menu de idiomas do próprio YouTube (`account/account_menu`, 2026-12-14). A ordem de consulta é `idioma-Script`, depois `idioma-REGIÃO`, depois `idioma`, com apelidos para os idiomas cujo código sozinho não está na tabela (`zh`, `he`→`iw`, `nb`/`nn`→`no`, `tl`→`fil`). Fora da tabela, o pedido vai sem `hl`.
+    - Exemplos: `pt-BR` dá `pt`, `pt-PT` dá `pt-PT`, `zh-Hant-TW` dá `zh-TW`, `sr-Latn-RS` dá `sr-Latn`.
+    - O motivo, medido: um `hl` que o YouTube não conhece (`de-AT`, `pt-AO`, `xx`) faz a busca inteira responder 400.
+    - `gl` é a região de duas letras, quando há. Um `gl` desconhecido não quebra nada (medido com `ZZ` e `AQ`: 200).
+  - teto de 10 s para a busca inteira, nos dois backends (na Data API, cobre as duas chamadas); estourar vira `network`; até 20 resultados;
   - um resultado sem duração (ao vivo ou estreia) fica fora.
 - **Data API v3:**
   - `GET {base}/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&maxResults=20&q=…&key=…` (100 unidades);
   - depois `GET {base}/youtube/v3/videos?part=contentDetails&id=…&key=…` para a duração ISO 8601 (1 unidade);
-  - erros: `403` com `quotaExceeded` vira `quota`; `400`/`403` com `keyInvalid` ou `forbidden` vira `key-rejected`.
+  - erros: `quotaExceeded` vira `quota` em qualquer status (o Google usa 403); `400`/`403` com `keyInvalid`, `forbidden`, `API_KEY_INVALID`, `accessNotConfigured` ou `SERVICE_DISABLED` vira `key-rejected`.
   - **Guarda de 30 dias** (Developer Policies): um item da fila que veio da Data API guarda `fetched_at_ms`; depois de 30 dias, apaga-se dele o título, o canal, a duração e a miniatura (fica o id, que a política permite guardar). A expiração roda ao ler a fila na partida (e regrava o `queue.json` se algo expirou) e a cada abertura do modo YouTube (um app de bandeja fica aberto por semanas). Quando o vídeo toca, o título, o canal e a duração voltam do próprio player (`getVideoData()`, `getDuration()`), sem gastar cota. Miniaturas de `i.ytimg.com` não vão para o cache de disco das capas: ficam só na memória da página.
 - **A chave da API** (decisão do dono, 2026-12-08):
   - fica em `$LINEA_CONFIG_DIR/youtube-api-key` (ou na pasta de configuração do usuário), com modo `0600` no Unix;
@@ -423,7 +427,13 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
   - `InnerTube::new(base_url: String, locale: Option<String>)`, com as constantes `INNERTUBE_BASE_URL = "https://www.youtube.com"` e `INNERTUBE_CLIENT_VERSION` (fixada).
   - `DataApi::new(base_url: String, key: String)`, com `DATA_API_BASE_URL = "https://www.googleapis.com"`.
   - `searcher_for(key: Option<&str>, innertube: InnerTube, data_api_base: String) -> Arc<dyn Searcher>`: a chave, depois de `trim`, vazia ou ausente dá InnerTube; senão, `DataApi`.
-  - `artwork::data_url::allowed` (`pub(crate)`): aceita `https://i.ytimg.com/...` com as mesmas travas do `mzstatic.com` (https, sem porta, sem usuário). A mensagem de `ArtworkFetchError::NotAllowed` passa a citar os dois hosts.
+  - `artwork::data_url::kind_of(url: &str) -> Option<ImageKind>` (`pub(crate)`, com `enum ImageKind { Cover, Thumbnail }`):
+    - `https://i.ytimg.com/...` dá `Thumbnail`, com as mesmas travas do `mzstatic.com` (https, sem porta, sem usuário);
+    - `*.mzstatic.com` dá `Cover`;
+    - qualquer outra URL dá `None`;
+    - o tipo do host decide também o cache em disco.
+
+    A mensagem de `ArtworkFetchError::NotAllowed` passa a citar os dois hosts.
   - O download de uma miniatura de `i.ytimg.com` não grava no cache de disco (guarda de 30 dias); a capa do `mzstatic.com` continua gravando.
 
 - [ ] **Step 1: Testes que falham**, contra um servidor local com os fixtures:
