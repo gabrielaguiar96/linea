@@ -19,7 +19,7 @@
   import { instrumentalDisplayLines, instrumentalEndsAtMs, type LyricLine } from "./lib/instrumental";
   import { interpolatedPositionMs } from "./lib/playhead";
   import { type Stamp, stamped } from "./lib/stamp";
-  import { applyState, clockInput, initialView, type QueueOp, type SearchResult, trackKey, type WirePlayer, type WireState } from "./lib/state";
+  import { applyState, clockInput, initialView, type QueueOp, type SearchResult, trackKey, transportPlaying, type WirePlayer, type WireState } from "./lib/state";
   import { createTicker } from "./lib/ticker";
   import {
     type WindowSettings,
@@ -79,11 +79,15 @@
         : surfaceFor({ width: size.width, height: size.height, hasTrack, phase: lyricsPhase, dockLocked: settings.dockLocked, playerShown }),
   );
 
-  const playing = $derived(fixture ? false : (playHold?.target ?? view.clock?.playing ?? false));
+  /** The play/pause button: what it shows and what a press asks (`transportPlaying` owns the rule). */
+  const playing = $derived(fixture ? false : (playHold?.target ?? transportPlaying(view)));
+  /** Whether the clock moves: the playhead and the seek display follow it, never the button, so a
+   *  clock the player holds (a stalled ad) keeps holding the lyrics. */
+  const clockMoves = $derived(fixture ? false : (playHold?.target ?? view.clock?.playing ?? false));
   const positionMs = $derived.by(() => {
     if (fixture) return fixture.positionMs;
     if (seekShownAt) {
-      const shownAt = seekShownAt.positionMs + (playing ? now - seekShownAt.atMs : 0);
+      const shownAt = seekShownAt.positionMs + (clockMoves ? now - seekShownAt.atMs : 0);
       return Math.max(0, durationMs > 0 ? Math.min(durationMs, shownAt) : shownAt);
     }
     return view.clock ? interpolatedPositionMs(clockInput(view.clock), now) : 0;
@@ -303,10 +307,10 @@
     view = applyState(view, next);
     // A pending play/pause or seek belongs to the track it was asked on.
     if (trackKey(view) !== before) clearHolds();
-    if (playHold !== null) playHold = consumeHold(playHold, view.clock?.playing ?? false).hold;
+    if (playHold !== null) playHold = consumeHold(playHold, transportPlaying(view)).hold;
     if (seekHold !== null) {
       const polled = view.clock ? interpolatedPositionMs(clockInput(view.clock), Date.now()) : 0;
-      const target = seekShownAt ? seekShownAt.positionMs + (playing ? Date.now() - seekShownAt.atMs : 0) : seekHold.target;
+      const target = seekShownAt ? seekShownAt.positionMs + (clockMoves ? Date.now() - seekShownAt.atMs : 0) : seekHold.target;
       const { hold, apply } = consumeHold({ ...seekHold, target }, polled, seekArrived);
       seekHold = hold;
       if (apply) seekShownAt = null;
@@ -321,7 +325,7 @@
     cancel: (handle) => cancelAnimationFrame(handle as number),
     onFrame: () => (now = Date.now()),
   });
-  $effect(() => ticker.setActive(fixture === null && !hidden && playing));
+  $effect(() => ticker.setActive(fixture === null && !hidden && clockMoves));
 
   onMount(() => {
     if (!fixture) {

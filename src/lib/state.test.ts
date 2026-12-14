@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { applyState, initialView, trackKey, type WirePlayer, type WireState } from "./state";
+import { applyState, initialView, trackKey, transportPlaying, type PlayerStatus, type WirePlayer, type WireState } from "./state";
+import { toControl } from "./surfaceAction";
 
 const wire = (over: Partial<WireState> = {}): WireState => ({
   nowPlaying: { title: "the cure", artist: "Olivia Rodrigo" },
@@ -141,5 +142,47 @@ describe("applyState", () => {
     expect(trackKey(one)).not.toBe(trackKey(two));
     expect(trackKey(one)).not.toBe(trackKey(none));
     expect(trackKey(none)).toBe(trackKey(applyState(initialView, wire({ nowPlaying: np }))));
+  });
+});
+
+describe("transportPlaying", () => {
+  const own = (status: PlayerStatus, clockPlaying: boolean) =>
+    applyState(
+      initialView,
+      wire({
+        nowPlaying: { title: "Linea stalled ad", artist: "Linea", videoId: "lineaadply1", positionMs: 0, positionAtMs: 1_000, playing: clockPlaying, durationMs: 30_000 },
+        player: { queue: [], current: 0, status, shown: true, visible: true, frameReady: true, session: 1 },
+      }),
+    );
+
+  test("a stalled ad (the player playing, its clock held) shows pause, and the press pauses", () => {
+    const view = own({ status: "playing" }, false);
+    expect(view.clock?.playing).toBe(false);
+    expect(transportPlaying(view)).toBe(true);
+    expect(toControl({ kind: "playPause" }, transportPlaying(view)).action).toBe("pause");
+  });
+
+  test("Linea's own player: the button follows the player's status, not the clock", () => {
+    expect(transportPlaying(own({ status: "paused" }, true))).toBe(false);
+    expect(transportPlaying(own({ status: "buffering" }, false))).toBe(true);
+    expect(transportPlaying(own({ status: "loading" }, false))).toBe(true);
+    for (const status of [{ status: "idle" }, { status: "ended" }, { status: "failed", reason: "x" }] as PlayerStatus[]) {
+      expect(transportPlaying(own(status, false))).toBe(false);
+    }
+    expect(toControl({ kind: "playPause" }, transportPlaying(own({ status: "paused" }, true))).action).toBe("play");
+  });
+
+  test("a system source follows its clock, even with Linea's player around", () => {
+    const system = (playing: boolean) =>
+      applyState(
+        initialView,
+        wire({
+          nowPlaying: { title: "the cure", artist: "Olivia Rodrigo", positionMs: 15_000, positionAtMs: 1_000, playing, durationMs: 200_000 },
+          player: { queue: [], current: 0, status: { status: "paused" }, shown: false, visible: false, frameReady: false, session: 1 },
+        }),
+      );
+    expect(transportPlaying(system(true))).toBe(true);
+    expect(transportPlaying(system(false))).toBe(false);
+    expect(transportPlaying(initialView)).toBe(false);
   });
 });
