@@ -85,20 +85,22 @@ function provision(dir: string): void {
   mkdirSync(join(dir, "models"), { recursive: true });
   mkdirSync(join(dir, "bin"), { recursive: true });
   const work = mkdtempSync(join(tmpdir(), "linea-provision-"));
+  const started = Date.now();
+  let out: ReturnType<typeof Bun.spawnSync>;
   try {
     const wav = join(work, "silence.wav");
     writeFileSync(wav, silentWav(3));
-    const started = Date.now();
-    const out = Bun.spawnSync([transcribe, wav, "en"], { env: { ...process.env, LINEA_CACHE_DIR: dir }, stdout: "pipe", stderr: "pipe" });
-    if (out.exitCode !== 0) {
-      console.error(`the speech runtime could not be provisioned; log:\n${out.stderr.toString().split("\n").slice(-30).join("\n")}`);
-      process.exit(3);
-    }
-    const backend = existsSync(join(dir, "models", "backend.json")) ? readFileSync(join(dir, "models", "backend.json"), "utf8").trim() : "none (Mac build)";
-    console.error(`run-app.ts: sync runtime ready in ${Date.now() - started} ms (${backend})`);
+    out = Bun.spawnSync([transcribe, wav, "en"], { env: { ...process.env, LINEA_CACHE_DIR: dir }, stdout: "pipe", stderr: "pipe" });
   } finally {
+    // Before any exit: process.exit() inside the try would skip this.
     rmSync(work, { recursive: true, force: true });
   }
+  if (out.exitCode !== 0) {
+    console.error(`the speech runtime could not be provisioned; log:\n${(out.stderr ?? "").toString().split("\n").slice(-30).join("\n")}`);
+    process.exit(3);
+  }
+  const backend = existsSync(join(dir, "models", "backend.json")) ? readFileSync(join(dir, "models", "backend.json"), "utf8").trim() : "none (Mac build)";
+  console.error(`run-app.ts: sync runtime ready in ${Date.now() - started} ms (${backend})`);
 }
 
 const port = process.env.LINEA_CONTROL_PORT ?? "47900";

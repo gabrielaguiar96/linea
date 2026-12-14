@@ -137,15 +137,18 @@ O app inteiro com o YouTube real (`tests/e2e/player-youtube.e2e.test.ts`, plano 
 máquinas com IP residencial. O detalhe de cada rodada e as medições 1 a 5 ficam em
 `docs/spikes/sync-gate/results/embed.md` ("YouTube real no app").
 
-- **Tocar:** da ordem de tocar ao estado `playing`, 1,9 a 2,5 s (Linux e Windows, carga ~10); 10 s de posição em
-  12,0 a 12,4 s; o relógio do player andou no ritmo do relógio da parede (1,0000).
-- **Letra:** `found` 2,9 a 3,2 s depois da ordem de tocar, vinda do LRCLIB.
-- **Sincronia:** `corrected` 10,9 s depois de `found` no PC Linux (CrispASR em Vulkan). Na VM Windows (só CPU, PC
-  sob carga de 50 a 66), a sincronia terminou em `unavailable(asr)`.
-- **Paradas falsas:** 0 em 243 pares de leituras no Linux; no Windows, só nas travadas da VM.
+- **Tocar:** da ordem de tocar ao estado `playing`, 1,9 a 2,7 s (Linux e Windows, carga do PC de 9 a 36); 10 s
+  de posição em 12,0 a 12,7 s; o relógio do player andou no ritmo do relógio da parede (0,9996 a 1,0000).
+- **Letra:** `found` 2,9 a 4,6 s depois da ordem de tocar, vinda do LRCLIB.
+- **Sincronia:** `corrected` 10,9 a 16,5 s depois de `found` no PC Linux (CrispASR em Vulkan) e 68,7 s na VM Windows
+  (só CPU). Com o PC sob carga de 50 a 66, a VM terminou em `unavailable(asr)`.
+- **Paradas falsas:** 0 em 350 pares de leituras no Linux e 0 em 284 no Windows; só aparecem nas travadas da VM
+  sob carga.
+- **Minimizar e voltar (Windows):** minimizar pausa; `action play` mostra a janela em 133 ms e volta a tocar em
+  386 ms, do mesmo ponto.
 - **Anúncio:** nenhum visto.
 - **Sessão do próprio webview:** no Linux, o nome MPRIS é `org.webkit.app-<sha256 do executável>`, sem nome de
-  GApplication; com a janela escondida, a sessão continua no barramento e o relógio do app não a toma.
+  GApplication; com a janela escondida, a sessão continua visível (Linux e Windows) e o relógio do app não a toma.
 - **Identidade:** no Windows, a IFrame API troca o `widget_referrer` pedido pelo Referer da página
   (`http://tauri.localhost/`); no Linux ele chega como pedido.
 
