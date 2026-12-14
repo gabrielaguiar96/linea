@@ -63,10 +63,12 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
 
 - **Ordem e dependências:**
   - Este plano parte do plano 5 já mergeado (o branch atual está sobre o PR #10, ainda rascunho). Ele usa o `FrameServer` (`tiny_http` no release, `src-tauri/Cargo.toml`), o abridor de URL do plano 5 (`player::window`, que no build `control` grava em `state.control.openedUrls` em vez de abrir), o `scripts/run-app.ts` e o `tests/e2e/player-youtube.e2e.test.ts` (plano 5, Tasks 5, 7 e 8; nenhum deles existe ainda no branch).
-  - Os planos 6 (tradução) e 7 (extensão) ainda não foram escritos. Este plano supõe:
-    - os modelos e o runtime de tradução baixados sob demanda, como o ASR (spec 4.6), e por isso fora dos pacotes;
-    - a extensão empacotada e publicada pelo plano 7, e por isso nada da extensão aqui.
-  - Se o plano 6 precisar de um binário dentro do `.app` (por exemplo um llama.cpp com Metal compilado pelo projeto, como o CrispASR), ele entra pelo mesmo `scripts/macos/stage-bundle.sh` da Task 2 e é conferido pelo mesmo `scripts/release/verify-macos.sh`. Nada de um segundo caminho.
+  - **O plano 6 (tradução, `docs/plans/2026-12-14-fase1-traducao-romanizacao.md`, na `main`)** baixa os modelos e o `llama-server` no primeiro uso, nunca no instalador (linhas 24 e 124 de lá); por isso nada da tradução entra nos pacotes, salvo:
+    - o que ele liga **dentro** do `linea`: o IPADIC do Lindera (cerca de 51 MB, linha 59 de lá) e o CTranslate2 pelo `ct2rs` (C++, linha 230 de lá). Os tamanhos dos pacotes medidos nas Tasks 2 a 4 já os incluem, e no Windows o `linea.exe` pode passar a importar DLLs do Visual C++ (Task 4 confere);
+    - o `llama-server` do Mac, se a release fixada do llama.cpp não tiver build macOS arm64 e o projeto tiver de compilá-lo como o CrispASR (plano 6, Task 1, Step 2). Nesse caso ele entra pelo mesmo `scripts/macos/stage-bundle.sh` da Task 2 e é conferido pelo mesmo `scripts/release/verify-macos.sh`. Nada de um segundo caminho;
+    - o seam `LINEA_TRANSLATE_FAKE`, que o plano 6 põe no `release-guard` (linha 532 de lá) e que a Task 1 leva para a lista única;
+    - as DLLs do Visual C++ que o `llama-server` exige no Windows (plano 6, Task 1, Step 2, linha 246 de lá), que o instalador também garante (Task 4).
+  - O plano 7 (extensão) ainda não foi escrito. Este plano supõe a extensão empacotada e publicada por ele, e por isso nada da extensão aqui.
 - **Identidade** (spec 8, item 14):
   - `identifier` `app.linea.desktop` e `productName` `Linea`, como hoje (`src-tauri/tauri.conf.json`);
   - repositório `gabrielaguiar96/linea`;
@@ -86,7 +88,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - a lista de textos proibidos mora num arquivo só, `scripts/release/forbidden-strings.txt`, lido por `scripts/release/guard.sh`;
   - quem confere é esse script, tanto no `ci.yml` (`release-guard`, hoje com a lista inline) quanto no `release.yml`, sobre o binário de **dentro** de cada pacote;
   - cada task acrescenta à lista os textos que ela mesma tira do release, no mesmo commit:
-    - Task 1: a lista de hoje (`.github/workflows/ci.yml`, step "Release build has no control endpoint nor the embed gate") e as do plano 5;
+    - Task 1: tudo o que a lista inline do `release-guard` tiver quando a Task 1 começar (`.github/workflows/ci.yml`, step "Release build has no control endpoint nor the embed gate"): a de hoje, as do plano 5 e as do plano 6;
     - Task 2: `LINEA_MEDIAREMOTE_DIR` e `LINEA_CRISPASR_BIN` (hoje a mensagem de `AsrError::NoMacBinary` cita a segunda em todo SO, `crates/linea-sync/src/asr/mod.rs:37`, e o `release-guard` do Linux a acharia);
     - Task 5: `LINEA_UPDATER_URL` e `LINEA_UPDATER_POLICY`.
 - **O updater nunca fala com o GitHub em teste:**
@@ -148,8 +150,8 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - `spctl -a -vv` aceita o `.app` e o `.dmg`.
 - **Windows:**
   - sem Authenticode (spec 8, item 7); o README explica o SmartScreen ("Mais informações" → "Executar assim mesmo");
-  - o instalador instala o runtime do Visual C++ só quando falta algum dos DLLs que a sessão de sincronia confere (`MSVCP140`, `VCRUNTIME140`, `VCRUNTIME140_1`, `VCOMP140`, em `crates/linea-sync/src/asr/system.rs:10-11`), e confere no `System32` de 64 bits, como o app (`GetSystemDirectoryW`, `system.rs:29-33`);
-  - a lista do instalador e a do Rust são a mesma, e um teste confere;
+  - o instalador instala o runtime do Visual C++ só quando falta algum dos DLLs do Visual C++ que o app ou os servidores dele importam, e confere no `System32` de 64 bits, como o app (`GetSystemDirectoryW`, `system.rs:29-33`). A lista é a união de três fontes: os DLLs do Visual C++ que a sessão de sincronia confere (`MSVCP140`, `VCRUNTIME140`, `VCRUNTIME140_1`, `VCOMP140`, em `crates/linea-sync/src/asr/system.rs:10-11`), os da lista do `llama-server` do plano 6 (Task 5 de lá) e os que o próprio `linea.exe` importa (o `ct2rs` do plano 6 liga C++ dentro dele);
+  - a lista do instalador e as do Rust batem, e testes conferem (Task 4);
   - o Media Foundation (edições "N") não vem de instalador nenhum: continua `unavailable("windows-runtime")`, e o README aponta o Media Feature Pack;
   - o WebView2 segue o padrão do Tauri (`webviewInstallMode` padrão, `tauri-utils-2.11.0/src/config.rs:1352`).
 - **Linux:**
@@ -220,7 +222,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
 **Interfaces:**
 - **Produces:**
   - `guard.sh`: entrada, caminhos de arquivo; saída, código 0 ou 1; no 1, cada texto achado vai para o stderr como `guard: <texto> in <arquivo>`;
-  - `forbidden-strings.txt`, nesta task: `__linea_control`, `LINEA_LRCLIB_URL`, `LINEA_NETEASE_URL`, `LINEA_SYNC_OFFLINE`, `gate-record`, `LINEA_INNERTUBE_URL`, `LINEA_DATA_API_URL`, `LINEA_YT_FAKE`, `yt-fake`, `openedUrls`. As Tasks 2 e 5 acrescentam as suas (Global Constraints, "Release sem seams").
+  - `forbidden-strings.txt`, nesta task: `__linea_control`, `LINEA_LRCLIB_URL`, `LINEA_NETEASE_URL`, `LINEA_SYNC_OFFLINE`, `gate-record`, `LINEA_INNERTUBE_URL`, `LINEA_DATA_API_URL`, `LINEA_YT_FAKE`, `yt-fake`, `openedUrls` e `LINEA_TRANSLATE_FAKE` (plano 6), mais qualquer outro que a lista inline tiver quando a Task 1 começar. As Tasks 2 e 5 acrescentam as suas (Global Constraints, "Release sem seams").
 
 - [ ] **Step 1: Testes que falham** (`scripts/release/release-config.test.ts`, bun):
   - `version_lives_in_cargo_only`: `tauri.conf.json` sem `version`; `package.json.version` igual ao `version` de `src-tauri/Cargo.toml`.
@@ -359,8 +361,8 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
 - **Create:**
   - `src-tauri/windows/hooks.nsh`: `NSIS_HOOK_POSTINSTALL` (chave `installerHooks`, `tauri-utils-2.11.0/src/config.rs:1236`):
     - `!include "x64.nsh"`; a conferência dos DLLs roda entre `${DisableX64FSRedirection}` e `${EnableX64FSRedirection}`. O instalador é de 32 bits (Global Constraints, "Alvos"): sem isso, `$SYSDIR` seria o `SysWOW64`, que guarda os DLLs de 32 bits, e o hook erraria nos dois sentidos (pediria UAC a cada atualização numa máquina que tem o runtime de 64 bits, ou pularia a instalação numa máquina que só tem o de 32);
-    - se faltar algum de `MSVCP140.dll`, `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll` ou `VCOMP140.dll`, roda `ExecShellWait "runas" "$INSTDIR\vc_redist.x64.exe" "/install /quiet /norestart"`. O `vc_redist` exige administrador, e o instalador em `currentUser` não é elevado: um `ExecWait` falharia com o erro 740 (`ERROR_ELEVATION_REQUIRED`) sem mostrar o UAC; o `runas` mostra o UAC;
-    - o `ExecShellWait` não devolve o código de saída. O resultado é julgado **conferindo de novo os quatro DLLs** no `System32` de 64 bits, a mesma regra do app (`system.rs`), e não pelo código;
+    - se faltar algum DLL da lista (hoje `MSVCP140.dll`, `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll` e `VCOMP140.dll`; mais os do `llama-server` e do `linea.exe` que o plano 6 trouxer, Global Constraints, "Windows"), roda `ExecShellWait "runas" "$INSTDIR\vc_redist.x64.exe" "/install /quiet /norestart"`. O `vc_redist` exige administrador, e o instalador em `currentUser` não é elevado: um `ExecWait` falharia com o erro 740 (`ERROR_ELEVATION_REQUIRED`) sem mostrar o UAC; o `runas` mostra o UAC;
+    - o `ExecShellWait` não devolve o código de saída. O resultado é julgado **conferindo de novo os DLLs da lista** no `System32` de 64 bits, a mesma regra do app (`system.rs`), e não pelo código;
     - se continuar faltando, avisa com `MessageBox MB_OK|MB_ICONINFORMATION "…" /SD IDOK` (o `/SD` faz o aviso não travar uma instalação `/S` nem a atualização `passive`) e segue: o app abre, e a sincronia mostra `unavailable("windows-runtime")`;
     - no fim, apaga o `vc_redist.x64.exe` de `$INSTDIR`;
     - o recurso vai para a raiz de `$INSTDIR` pelo mapeamento abaixo. Conferir no primeiro build NSIS e, se o bundler o puser noutro lugar, mudar o hook, o mapeamento e o `verify-windows.ps1` juntos. Conferir também que o NSIS que o bundler baixa tem `ExecShellWait` (NSIS 3.03 ou mais novo).
@@ -373,7 +375,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
 - **Modify:** `.github/workflows/package.yml` (job `package-windows`, `windows-2025`, com `bunx tauri build --bundles nsis --config "$(pwsh scripts/release/stage-windows.ps1 $RUNNER_TEMP/stage)"`).
 
 - [ ] **Step 1: Testes que falham:**
-  - `nsis_hook_lists_the_same_dlls_as_the_sync`: os quatro DLLs do VC++ que o `hooks.nsh` confere são exatamente os quatro primeiros de `WINDOWS_RUNTIME_DLLS` em `crates/linea-sync/src/asr/system.rs` (lidos do fonte Rust pelo teste), sem os dois do Media Foundation.
+  - `nsis_hook_lists_the_same_dlls_as_the_sync`: os DLLs que o `hooks.nsh` confere são exatamente a união dos DLLs do Visual C++ (`MSVCP*`, `VCRUNTIME*`, `VCOMP*`, `CONCRT*`) de `WINDOWS_RUNTIME_DLLS` em `crates/linea-sync/src/asr/system.rs` e da lista do `llama-server` do plano 6, as duas lidas do fonte Rust pelo teste, onde estiverem depois do plano 6 (ele move a conferência para `crates/linea-runtime`, linha 312 de lá); sem os DLLs do Media Foundation nem os que não são do Visual C++.
   - `nsis_hook_checks_the_64_bit_system_dir`: o `hooks.nsh` inclui `x64.nsh` e toda conferência de DLL fica entre `DisableX64FSRedirection` e `EnableX64FSRedirection`.
   - `nsis_hook_elevates_and_rechecks`: o `vc_redist` é chamado por `ExecShellWait "runas"`, nunca por `ExecWait`, e depois dele há uma segunda conferência dos DLLs.
   - `nsis_hook_never_blocks_a_silent_install`: todo `MessageBox` do hook tem `/SD`.
@@ -381,6 +383,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - `verify-windows.ps1`:
     - instala em silêncio (`INSTALLER /S`) num diretório temporário do usuário;
     - `linea.exe` existe;
+    - `the_hook_covers_the_app_imports`: os DLLs do Visual C++ que o `linea.exe` instalado importa (`dumpbin /dependents`, do Visual Studio do runner) estão todos na lista do `hooks.nsh`; um que falte reprova;
     - `guard.sh` (por `bash`) no `linea.exe` instalado;
     - nenhum `vc_redist.x64.exe` sobra em `$INSTDIR`;
     - desinstala em silêncio.
@@ -390,7 +393,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - O `windows-2025` do GitHub e a VM Windows de testes já têm o redistributable (a VM o instalou na recriação), então lá o hook só exercita o caminho "já tem": sem UAC.
   - O caminho "falta" pede um clique de gente no UAC (e o UAC não aparece numa sessão sem área de trabalho), então ele é uma aceitação feita **pelo dono**, uma vez, num instantâneo da VM Windows de testes sem o redistributable (ou numa VM nova sem ele):
     - o instalador de release, rodado por um usuário comum (não de um shell já elevado, que pularia o caminho do UAC), pede UAC uma vez e instala o redistributable;
-    - os quatro DLLs aparecem em `System32`;
+    - os DLLs da lista aparecem em `System32`;
     - uma segunda instalação por cima (como faz a atualização) não pede UAC.
   - Registrar se o SmartScreen apareceu no instalador baixado pelo navegador (esperado: sim, sem Authenticode).
 - [ ] **Step 5:** commit `feat(windows): instalador NSIS instala o runtime do Visual C++ quando falta`.
@@ -707,7 +710,7 @@ Todas decididas pelo dono em 2026-12-14.
    - O `.deb` só avisa e abre a página da release, sem `pkexec`.
 3. **Canal: `latest.json` estático no GitHub Releases, sem canal beta.** _Decidida pelo dono em 2026-12-14._ Toda versão que deve chegar aos usuários é uma release normal (a versão `0.x` e o texto dizem "beta"); pré-releases e rascunhos nunca chegam ao updater.
 4. **Chave do updater: par novo, gerado pelo dono.** _Decidida pelo dono em 2026-12-14._ O dono gera o par no Mac dele (`bunx tauri signer generate -w <arquivo>`), põe a privada e a senha nos segredos do repo (`TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), guarda uma cópia off-line e passa a pública para o teste da Task 5. A chave do repo arquivado não é reaproveitada.
-5. **Windows: NSIS por usuário, com o runtime do Visual C++ só quando falta.** _Decidida pelo dono em 2026-12-14._ O instalador leva o `vc_redist.x64.exe` e o roda só quando falta algum dos quatro DLLs no `System32` de 64 bits; só nesse caso aparece o UAC. Uma máquina que já tem o runtime nunca vê UAC, nem na instalação nem nas atualizações.
+5. **Windows: NSIS por usuário, com o runtime do Visual C++ só quando falta.** _Decidida pelo dono em 2026-12-14._ O instalador leva o `vc_redist.x64.exe` e o roda só quando falta algum dos DLLs do Visual C++ da lista (Global Constraints, "Windows") no `System32` de 64 bits; só nesse caso aparece o UAC. Uma máquina que já tem o runtime nunca vê UAC, nem na instalação nem nas atualizações.
 6. **Linux: `.deb` e AppImage, montados no Ubuntu 22.04.** _Decidida pelo dono em 2026-12-14._ Sem `.rpm`, Flatpak ou Snap no beta. O AppImage leva o GStreamer (`bundleMediaFramework`) e se atualiza sozinho; o `.deb` declara os codecs e só avisa da versão nova. A licença do FFmpeg embutido é conferida na Task 3 e registrada no `THIRD_PARTY.md`.
 7. **CrispASR do Mac: dentro do `.app`.** _Decidida pelo dono em 2026-12-14._ Assinado pelo bundler junto com o app (e notarizado no caminho B); o tamanho é medido na Task 2.
 8. **Mac: só Apple Silicon, macOS 15 ou mais novo.** _Decidida pelo dono em 2026-12-14._ Alvo `aarch64-apple-darwin`, `minimumSystemVersion` `15.0`.
