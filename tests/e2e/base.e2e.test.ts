@@ -1,7 +1,9 @@
 // End-to-end over the control CLI, against a running dev build (`--features control`).
-// Runs only with LINEA_E2E=1, normally through scripts/headless/run-linux.sh (Xvfb, no audio).
-import { describe, expect, test } from "bun:test";
+// Runs only with LINEA_E2E=1, normally through scripts/headless/run-linux.sh (Xvfb, no audio), with
+// the lyric sources on a local fake (lyrics-fake.ts): its time limits measure the app.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { run } from "../../tools/linea-ctl";
+import { startLyricsFake } from "./lyrics-fake";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
 const ctl = (...argv: string[]) => run(argv, { port });
@@ -21,6 +23,12 @@ async function domContains(needles: string[], timeoutMs = 2_000): Promise<string
 }
 
 describe.if(process.env.LINEA_E2E === "1")("base, in the background", () => {
+  let lyrics: { stop: () => void } | null = null;
+  beforeAll(() => {
+    lyrics = startLyricsFake();
+  });
+  afterAll(() => lyrics?.stop());
+
   test("a known track shows lyrics in under 3 s with an active line", async () => {
     await ctl("fake", "--title", "the cure", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "60000");
     const started = Date.now();
@@ -31,6 +39,8 @@ describe.if(process.env.LINEA_E2E === "1")("base, in the background", () => {
     const html = await domContains(['data-lyrics-state="found"', 'data-active="true"']);
     expect(html).toContain('data-lyrics-state="found"');
     expect(html).toContain('data-active="true"');
+    // The fake's lyrics, never LRCLIB's (the ui e2e, run in the same app, may have fetched them first).
+    expect(html).toContain("the cure line");
   }, 20_000);
 
   test("pause freezes the active line", async () => {

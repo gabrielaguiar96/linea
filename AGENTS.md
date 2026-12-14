@@ -26,8 +26,11 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   ```sh
   bun run build
   cargo build -p linea --features control,tauri/custom-protocol
-  LINEA_E2E=1 LINEA_SHOT=shot.png sh scripts/headless/run-linux.sh "bun test tests/e2e"
+  LINEA_E2E=1 LINEA_SHOT=shot.png LINEA_LRCLIB_URL=http://127.0.0.1:47912 \
+    LINEA_NETEASE_URL=http://127.0.0.1:47912 sh scripts/headless/run-linux.sh "bun test tests/e2e"
   ```
+  The lyric sources are a local fake (`tests/e2e/lyrics-fake.ts`) for the app's whole life, so the
+  time limits measure the app and not the network; without the two URLs those tests fail.
   The app runs under Xvfb with its own D-Bus session and no sound server; drive it with
   `bun tools/linea-ctl.ts` (`state`, `fake`, `action`, `dom`, `wait`).
 - The system player over MPRIS, end to end (Linux; its own app instance, with the lyric sources on a

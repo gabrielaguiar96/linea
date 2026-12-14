@@ -1,9 +1,11 @@
 // The floating window in the background (Xvfb, no audio), driven by the control CLI only:
 // sizes pick the surfaces, the buttons drive the player, the active line follows the clock.
-// Runs with LINEA_E2E=1 through scripts/headless/run-linux.sh, like base.e2e.test.ts.
-import { describe, expect, test } from "bun:test";
+// Runs with LINEA_E2E=1 through scripts/headless/run-linux.sh, like base.e2e.test.ts (and, like it,
+// with the lyric sources on a local fake).
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { run } from "../../tools/linea-ctl";
+import { startLyricsFake } from "./lyrics-fake";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
 const ctl = (...argv: string[]) => run(argv, { port });
@@ -59,6 +61,12 @@ function pageProcess(): number | null {
 }
 
 describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floating window, in the background", () => {
+  let lyrics: { stop: () => void } | null = null;
+  beforeAll(() => {
+    lyrics = startLyricsFake();
+  });
+  afterAll(() => lyrics?.stop());
+
   test("each_size_shows_its_surface", async () => {
     await play("the cure", 60_000);
     for (const [size, surface] of [["420x640", "column"], ["820x480", "wide"], ["600x90", "bar"], ["600x600", "column"]] as const) {
