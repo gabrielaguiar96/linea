@@ -484,11 +484,32 @@ mod tests {
         assert_eq!(watch.observe(watch.generation(), VISIBLE), None, "the reading is already visible");
 
         // The close button hides it: the player stops, and the reading is already "hidden".
-        note_hidden(&context);
+        note_hidden(&context, || {});
         let player = context.player.state();
         assert_eq!((player.shown, player.visible, player.status), (false, false, PlayerStatus::Idle));
         assert_eq!(watch.observe(watch.generation(), HIDDEN), None);
         assert_eq!(watch.observe(watch.generation(), VISIBLE), Some(VISIBLE));
+    }
+
+    /// Hiding writes the ticker's reading only once the window is hidden: a tick that lands between
+    /// the player's stop and the OS hiding the window reads it still on screen, and that reading must
+    /// never reach the player as a reopen.
+    #[test]
+    fn hiding_writes_the_reading_after_the_window_hides() {
+        use crate::player::window::note_hidden;
+        const VISIBLE: (bool, bool) = (true, false);
+        let dir = tempfile::tempdir().unwrap();
+        let context = context_in(dir.path());
+        context.player.show();
+        let watch = &context.window_watch;
+        let mut ticked = false;
+        note_hidden(&context, || {
+            // The OS has not hidden the window yet: a tick here reads it still visible.
+            assert_eq!(watch.observe(watch.generation(), VISIBLE), None, "no transient reopen before the window hides");
+            ticked = true;
+        });
+        assert!(ticked);
+        assert_eq!(watch.observe(watch.generation(), (false, false)), None, "the reading is already hidden");
     }
 
     #[test]

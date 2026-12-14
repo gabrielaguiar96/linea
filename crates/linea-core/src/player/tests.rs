@@ -675,3 +675,16 @@ fn a_sink_that_calls_back_keeps_the_order() {
     player.queue(QueueOp::Play { index: 0 });
     assert_eq!(*commands.lock().unwrap(), [PlayerCommand::Show, load("a", true, 0), PlayerCommand::Pause], "the Pause decided during Show goes after the Load");
 }
+
+#[test]
+fn a_reopen_reading_while_hidden_never_plays() {
+    let rig = playing(&["a"], 0);
+    rig.player.hide();
+    rig.take();
+    // A watch tick that read the window before the OS hid it.
+    rig.player.set_window(true, false);
+    assert_eq!(rig.take(), [], "nothing reaches the frame");
+    let state = rig.player.state();
+    assert!(!state.shown && !state.visible);
+    assert!(rig.player.current().is_none(), "the clock went back to the system");
+}
