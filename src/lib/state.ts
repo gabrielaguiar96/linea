@@ -49,7 +49,7 @@ export interface QueueItem {
   fetchedAtMs: number;
 }
 
-/** Rust `SearchResult`: one playable video from `player_search`. */
+/** Rust `SearchResult`: one playable video from `player_search`, sent back as is to `player_add`. */
 export interface SearchResult {
   videoId: string;
   title: string;
@@ -59,20 +59,13 @@ export interface SearchResult {
   from: ItemSource;
 }
 
-/** Rust `SearchResult::into_item`: the result as a queue item fetched at `nowMs` (the 30-day guard
- *  of Data API items counts from there). */
-export function toQueueItem(result: SearchResult, nowMs: number): QueueItem {
-  return {
-    videoId: result.videoId,
-    title: result.title,
-    channel: result.channel,
-    durationMs: result.durationMs,
-    thumbnailUrl: result.thumbnailUrl,
-    unplayable: null,
-    from: result.from,
-    fetchedAtMs: nowMs,
-  };
-}
+/** Rust `QueueOp`, the changes the page sends to `player_queue`. Adding goes through `player_add`
+ *  with the `SearchResult` itself: only Rust (`SearchResult::into_item`) builds a queue item. */
+export type QueueOp =
+  | { op: "remove"; index: number }
+  | { op: "move"; from: number; to: number }
+  | { op: "play"; index: number }
+  | { op: "clear" };
 
 /** Rust `PlayerStatus`. */
 export type PlayerStatus =

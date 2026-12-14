@@ -6,11 +6,13 @@ import { join } from "node:path";
 
 const SOURCE = readFileSync(join(import.meta.dir, "yt-frame.js"), "utf8");
 const FRAME_ORIGIN = "http://localhost:41234";
+/** A dev build's parents: the app's scheme and the dev server. */
 const PARENTS = ["tauri://localhost", "http://localhost:5173"];
 
 type Listener = (event: { source: unknown; origin: string; data: unknown }) => void;
 
-function boot() {
+/** The frame under `parents`, framed by a page whose origin the browser reports as `ancestor`. */
+function boot(parents: string[] = PARENTS, ancestor: string | null = PARENTS[0]) {
   const listeners: Listener[] = [];
   const toParent: [unknown, string][] = [];
   const parent = { postMessage: (message: unknown, origin: string) => toParent.push([message, origin]) };
@@ -18,12 +20,12 @@ function boot() {
   const announced: string[] = [];
   const win: Record<string, any> = {
     parent,
-    location: { origin: FRAME_ORIGIN },
+    location: { origin: FRAME_ORIGIN, ancestorOrigins: ancestor === null ? undefined : [ancestor] },
     addEventListener: (type: string, listener: Listener) => type === "message" && listeners.push(listener),
     dispatchEvent: (event: { type: string }) => announced.push(event.type),
     setInterval: (run: () => void, ms: number) => intervals.push({ run, ms }),
   };
-  const document = { documentElement: { dataset: { parentOrigins: PARENTS.join(" ") } } };
+  const document = { documentElement: { dataset: { parentOrigins: parents.join(" ") } } };
   const calls: unknown[][] = [];
   const video = { state: -1, timeS: 0, durationS: 0, data: { video_id: "", title: "", author: "" } };
   let created: { element: string; options: any } | null = null;
@@ -108,8 +110,8 @@ describe("yt-frame.js", () => {
     const frame = boot();
     expect(frame.toParent).toEqual([]);
     frame.events().onReady({});
-    // To each origin the page may be framed by: the browser only delivers to the real parent's.
-    expect(frame.toParent).toEqual(PARENTS.map((origin) => [{ linea: 1, ready: true }, origin]));
+    // Only to the parent's origin.
+    expect(frame.toParent).toEqual([[{ linea: 1, ready: true }, PARENTS[0]]]);
     expect(frame.intervals.map((interval) => interval.ms)).toEqual([250]);
     frame.toParent.length = 0;
 
@@ -120,7 +122,7 @@ describe("yt-frame.js", () => {
     Object.assign(frame.video, { state: 1, timeS: 12.5, durationS: 214, data: { video_id: "OA2YUsJyQI0", title: "the cure", author: "Olivia Rodrigo" } });
     frame.intervals[0].run();
     const snapshot = { videoId: "OA2YUsJyQI0", state: 1, currentTimeS: 12.5, durationS: 214, nowMs: frame.clock.ms, error: null, title: "the cure", author: "Olivia Rodrigo" };
-    expect(frame.toParent).toEqual(PARENTS.map((origin) => [{ linea: 1, snapshot }, origin]));
+    expect(frame.toParent).toEqual([[{ linea: 1, snapshot }, PARENTS[0]]]);
     frame.toParent.length = 0;
 
     frame.video.state = 2;
@@ -139,5 +141,26 @@ describe("yt-frame.js", () => {
 
     // The page's own scripts (the embed gate) still hear the player.
     expect(frame.announced).toEqual(["linea-frame:ready", "linea-frame:state", "linea-frame:error"]);
+  });
+
+  test("the_frame_posts_only_to_its_parents_origin", () => {
+    const ready = { linea: 1, ready: true };
+    // A dev build framed by the dev server: never a post to the app's scheme.
+    const dev = boot(PARENTS, PARENTS[1]);
+    dev.events().onReady({});
+    Object.assign(dev.video, { state: 1, timeS: 1, durationS: 214, data: { video_id: "OA2YUsJyQI0", title: "", author: "" } });
+    dev.intervals[0].run();
+    dev.intervals[0].run();
+    expect(dev.toParent.map(([, origin]) => origin)).toEqual([PARENTS[1], PARENTS[1], PARENTS[1]]);
+    expect(dev.win.lineaFrame.parentOrigin).toBe(PARENTS[1]);
+    // A release build has one parent origin: it is the parent's, whatever the browser reports.
+    const release = boot(["tauri://localhost"], null);
+    release.events().onReady({});
+    expect(release.toParent).toEqual([[ready, "tauri://localhost"]]);
+    // Framed by a page that is not a parent (`frame-ancestors` would refuse it): nothing goes out.
+    const stranger = boot(PARENTS, "https://evil.example");
+    stranger.events().onReady({});
+    expect(stranger.toParent).toEqual([]);
+    expect(stranger.win.lineaFrame.parentOrigin).toBeNull();
   });
 });

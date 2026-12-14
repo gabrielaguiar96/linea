@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { invoke } from "@tauri-apps/api/core";
   import { untrack } from "svelte";
   import Icon from "../lib/Icon.svelte";
   import { artworkDataUrl } from "../lib/artwork";
@@ -7,6 +6,7 @@
   import { type StringKey, t } from "../lib/i18n";
   import type { SearchResult } from "../lib/state";
   import KeySettings from "./KeySettings.svelte";
+  import type { SearchSession, SearchView } from "./search";
 
   /**
    * The YouTube search: it runs on Enter or the button, never on every key. Each result has its
@@ -16,27 +16,24 @@
    * never falls back to the other.
    */
   let {
+    session,
+    offline,
     onPlay,
     onAdd,
-    initial = null,
   }: {
+    /** The surface's search: it outlives this tab, so switching tabs keeps the query and the results. */
+    session: SearchSession;
+    /** The snapshot rig: no Tauri behind the page. */
+    offline: boolean;
     onPlay: (result: SearchResult) => void;
     onAdd: (result: SearchResult) => void;
-    /** The snapshot rig's search: shown as is, with no Tauri behind the page. */
-    initial?: { query: string; results: SearchResult[] } | null;
   } = $props();
 
-  // The rig's search is fixed for the page's life.
-  const given = untrack(() => initial);
-  const offline = given !== null;
-  let query = $state(given?.query ?? "");
-  let results = $state<SearchResult[] | null>(given?.results ?? null);
-  let error = $state<string | null>(null);
-  let searching = $state(false);
+  let view = $state<SearchView>(untrack(() => session.get()));
+  $effect(() => session.subscribe((next) => (view = next)));
+  const results = $derived(view.results);
   let showKey = $state(false);
   let thumbnails = $state<Record<string, string>>({});
-  /** Only the last search lands. */
-  let generation = 0;
 
   const ERRORS: Record<string, StringKey> = {
     network: "searchNetwork",
@@ -44,25 +41,6 @@
     quota: "searchQuota",
     "key-rejected": "searchKeyRejected",
   };
-
-  async function search() {
-    const asked = query.trim();
-    if (asked === "" || offline) return;
-    const mine = ++generation;
-    searching = true;
-    error = null;
-    try {
-      const found = await invoke<SearchResult[]>("player_search", { query: asked });
-      if (mine !== generation) return;
-      results = found;
-    } catch (code) {
-      if (mine !== generation) return;
-      results = null;
-      error = typeof code === "string" ? code : "network";
-    } finally {
-      if (mine === generation) searching = false;
-    }
-  }
 
   // Thumbnails as `data:`, in the page's memory only (the command keeps i.ytimg.com off the disk).
   $effect(() => {
@@ -81,10 +59,18 @@
     class="s__bar"
     onsubmit={(event) => {
       event.preventDefault();
-      void search();
+      void session.run();
     }}
   >
-    <input class="s__input" type="search" placeholder={t("searchPlaceholder")} aria-label={t("searchPlaceholder")} bind:value={query} data-search-input />
+    <input
+      class="s__input"
+      type="search"
+      placeholder={t("searchPlaceholder")}
+      aria-label={t("searchPlaceholder")}
+      value={view.query}
+      oninput={(event) => session.setQuery(event.currentTarget.value)}
+      data-search-input
+    />
     <button class="s__button" type="submit" aria-label={t("searchButton")} data-action="search">
       <Icon name="search" size={14} />
     </button>
@@ -97,10 +83,10 @@
     <KeySettings {offline} />
   {/if}
 
-  {#if searching}
+  {#if view.searching}
     <p class="s__note">{t("searching")}</p>
-  {:else if error !== null}
-    <p class="s__note s__note--error" data-search-error={error} role="alert">{t(ERRORS[error] ?? "searchNetwork")}</p>
+  {:else if view.error !== null}
+    <p class="s__note s__note--error" data-search-error={view.error} role="alert">{t(ERRORS[view.error] ?? "searchNetwork")}</p>
   {:else if results !== null && results.length === 0}
     <p class="s__note">{t("searchNothing")}</p>
   {:else if results !== null}

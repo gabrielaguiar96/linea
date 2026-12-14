@@ -1,5 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { type WindowSettings, compactFor, dockLockOnResize, dockedSettings, lyricsPhaseFor, playerEntry, surfaceFor } from "./surface";
+import {
+  type WindowSettings,
+  compactFor,
+  dockLockOnResize,
+  dockedSettings,
+  leaveLanded,
+  lyricsPhaseFor,
+  playerEntry,
+  playerSizeToKeep,
+  surfaceFor,
+} from "./surface";
 import { toControl } from "./surfaceAction";
 
 const found = { phase: "found" as const, hasTrack: true, dockLocked: false, playerShown: false };
@@ -57,6 +67,34 @@ describe("surface", () => {
     expect(
       playerEntry({ size: { width: 320, height: 590 }, compact: { width: 320, height: 590 }, sizeBeforeCompact: { width: 820, height: 560 }, lastPlayerSize: [1100, 640] }),
     ).toEqual({ back: { width: 820, height: 560 }, target: { width: 1100, height: 640 } });
+  });
+
+  test("leaving_the_player_keeps_the_bar_lock_until_the_window_is_back", () => {
+    // Left from a locked bar at 600 × 70: the surface is the bar again at once, the window is not.
+    const back = { width: 600, height: 70 };
+    let leaving = !leaveLanded({ width: 960, height: 600 }, back);
+    expect(leaving).toBe(true);
+    // A resize event still at the player's size, before or after the resize back was asked.
+    expect(dockLockOnResize("bar", true, 600, leaving)).toBe(true);
+    expect(dockLockOnResize("bar", true, 540, leaving)).toBe(true);
+    // The resize back lands (±2 px at a fractional scale): the guard ends.
+    leaving = !leaveLanded({ width: 601, height: 71 }, back);
+    expect(leaving).toBe(false);
+    expect(dockLockOnResize("bar", true, 71, leaving)).toBe(true);
+    // From then on, dragging the bar taller leaves it, as always.
+    expect(dockLockOnResize("bar", true, 600, leaving)).toBe(false);
+    // Nothing to go back to: nothing to wait for.
+    expect(leaveLanded({ width: 960, height: 600 }, null)).toBe(true);
+  });
+
+  test("the_player_size_kept_is_never_below_its_minimum", () => {
+    expect(playerSizeToKeep({ width: 1100.4, height: 639.6 })).toEqual([1100, 640]);
+    expect(playerSizeToKeep({ width: 320, height: 54 })).toEqual([480, 520]);
+    expect(playerSizeToKeep({ width: 900, height: 300 })).toEqual([900, 520]);
+    expect(playerEntry({ size: { width: 600, height: 70 }, compact: null, sizeBeforeCompact: null, lastPlayerSize: [320, 54] }).target).toEqual({
+      width: 480,
+      height: 520,
+    });
   });
 
   test("dock_keeps_the_other_settings", () => {

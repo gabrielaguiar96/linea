@@ -2,7 +2,7 @@
   import Icon from "../lib/Icon.svelte";
   import { formatTime } from "../lib/design";
   import { type StringKey, t } from "../lib/i18n";
-  import type { QueueItem, Unplayable } from "../lib/state";
+  import type { QueueItem, QueueOp, Unplayable } from "../lib/state";
 
   /**
    * The local queue: the current item marked, why an item cannot play, and play, remove, move up and
@@ -10,8 +10,6 @@
    * rules), and the title, the channel and the duration are enough here. An item whose metadata
    * the 30-day guard cleared shows "YouTube video" and its id.
    */
-  type QueueOp = { op: "play"; index: number } | { op: "remove"; index: number } | { op: "move"; from: number; to: number };
-
   let { queue, current, onOp }: { queue: QueueItem[]; current: number | null; onOp: (op: QueueOp) => void } = $props();
 
   const REASONS: Record<Unplayable, StringKey> = {

@@ -1,13 +1,16 @@
 <script lang="ts">
+  import { invoke } from "@tauri-apps/api/core";
+  import { untrack } from "svelte";
   import Icon from "../lib/Icon.svelte";
   import { t } from "../lib/i18n";
   import type { LyricLine } from "../lib/instrumental";
   import type { LyricsPhase, NoLyricsCause } from "../lib/lyricsPhase";
-  import type { SearchResult, SyncStatus, WirePlayer } from "../lib/state";
+  import type { QueueOp, SearchResult, SyncStatus, WirePlayer } from "../lib/state";
   import { playerLayout } from "./layout";
   import PlayerFrame from "./PlayerFrame.svelte";
   import PlayerLyrics from "./PlayerLyrics.svelte";
   import QueuePanel from "./QueuePanel.svelte";
+  import { createSearchSession } from "./search";
   import SearchPanel from "./SearchPanel.svelte";
 
   /**
@@ -16,10 +19,6 @@
    * control, and the background is opaque. Only the top strip drags the window.
    */
   type Tab = "lyrics" | "queue" | "search";
-  type QueueOp =
-    | { op: "play"; index: number }
-    | { op: "remove"; index: number }
-    | { op: "move"; from: number; to: number };
 
   let {
     player,
@@ -58,6 +57,13 @@
   let height = $state(0);
   // svelte-ignore state_referenced_locally
   let tab = $state<Tab>(fixture?.tab ?? "lyrics");
+  /** The search of this stay in the mode: here, not in the tab, so a tab switch keeps it. The rig's
+   *  search is fixed for the page's life. */
+  const search = untrack(() =>
+    fixture
+      ? createSearchSession(null, { query: fixture.query ?? "", results: fixture.results ?? [] })
+      : createSearchSession((query) => invoke<SearchResult[]>("player_search", { query })),
+  );
 
   const layout = $derived(playerLayout(width, height));
   const queue = $derived(player?.queue ?? []);
@@ -133,11 +139,7 @@
       {:else if tab === "queue"}
         <QueuePanel {queue} {current} onOp={onQueue} />
       {:else}
-        <SearchPanel
-          onPlay={onPlayResult}
-          onAdd={onAddResult}
-          initial={fixture ? { query: fixture.query ?? "", results: fixture.results ?? [] } : null}
-        />
+        <SearchPanel session={search} offline={fixture !== null} onPlay={onPlayResult} onAdd={onAddResult} />
       {/if}
     </div>
   </section>
@@ -149,7 +151,8 @@
     width: 100%;
     height: 100%;
     overflow: hidden;
-    border-radius: var(--panel-radius);
+    /* Square corners: a rounded clip would cut the video's corners, and nothing covers the video. */
+    border-radius: 0;
     background: var(--surface-base);
   }
   .yt__top {
