@@ -6,7 +6,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use super::{largest, network, within, SearchError, SearchResult, SearchSource, Searcher, MAX_RESULTS, SEARCH_DEADLINE};
+use crate::player::ItemSource;
+use super::{largest, network, within, SearchError, SearchResult, Searcher, MAX_RESULTS, SEARCH_DEADLINE};
 
 pub const INNERTUBE_BASE_URL: &str = "https://www.youtube.com";
 /// The WEB client version, fixed (read from youtube.com's `ytcfg` on 2026-12-14). The capture
@@ -160,7 +161,7 @@ pub(crate) fn video(renderer: &Value) -> Option<SearchResult> {
         channel: text_of(&renderer["ownerText"]).or_else(|| text_of(&renderer["longBylineText"])).unwrap_or_default(),
         duration_ms,
         thumbnail_url: renderer["thumbnail"]["thumbnails"].as_array().and_then(largest),
-        from: SearchSource::Innertube,
+        from: ItemSource::Innertube,
     })
 }
 

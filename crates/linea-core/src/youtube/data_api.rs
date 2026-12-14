@@ -7,7 +7,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use super::{largest, network, within, SearchError, SearchResult, SearchSource, Searcher, MAX_RESULTS, SEARCH_DEADLINE};
+use crate::player::ItemSource;
+use super::{largest, network, within, SearchError, SearchResult, Searcher, MAX_RESULTS, SEARCH_DEADLINE};
 
 pub const DATA_API_BASE_URL: &str = "https://www.googleapis.com";
 
@@ -185,7 +186,7 @@ impl DataApi {
                     channel: unescape_html(snippet["channelTitle"].as_str().unwrap_or_default()),
                     duration_ms,
                     thumbnail_url: snippet["thumbnails"].as_object().and_then(|all| largest(all.values())),
-                    from: SearchSource::DataApi,
+                    from: ItemSource::DataApi,
                 })
             })
             .take(MAX_RESULTS)

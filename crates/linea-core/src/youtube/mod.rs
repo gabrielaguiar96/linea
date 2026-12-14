@@ -14,6 +14,8 @@ use async_trait::async_trait;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::player::{ItemSource, QueueItem};
+
 pub use data_api::{DataApi, DATA_API_BASE_URL};
 pub use innertube::{InnerTube, INNERTUBE_BASE_URL, INNERTUBE_CLIENT_VERSION};
 
@@ -21,15 +23,6 @@ pub use innertube::{InnerTube, INNERTUBE_BASE_URL, INNERTUBE_CLIENT_VERSION};
 const SEARCH_DEADLINE: Duration = Duration::from_secs(10);
 /// Both backends return at most this many videos.
 const MAX_RESULTS: usize = 20;
-
-/// Which backend found a result.
-// TODO(task-3-merge): becomes linea_core::player::ItemSource (same variant names).
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-pub enum SearchSource {
-    Innertube,
-    DataApi,
-}
 
 /// One playable video: live streams and premieres (no duration) never get here.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -40,7 +33,25 @@ pub struct SearchResult {
     pub channel: String,
     pub duration_ms: u64,
     pub thumbnail_url: Option<String>,
-    pub from: SearchSource,
+    /// The backend that found it: `Innertube` or `DataApi` (only these two come from a search).
+    pub from: ItemSource,
+}
+
+impl SearchResult {
+    /// The result as a queue item fetched at `now_ms`: the 30-day guard of `DataApi` items counts
+    /// from there. Not marked unplayable: only the player can tell.
+    pub fn into_item(self, now_ms: u64) -> QueueItem {
+        QueueItem {
+            video_id: self.video_id,
+            title: Some(self.title),
+            channel: Some(self.channel),
+            duration_ms: Some(self.duration_ms),
+            thumbnail_url: self.thumbnail_url,
+            unplayable: None,
+            from: self.from,
+            fetched_at_ms: now_ms,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
