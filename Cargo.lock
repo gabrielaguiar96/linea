@@ -2038,6 +2038,7 @@ dependencies = [
  "tiny_http",
  "tokio",
  "tracing",
+ "webkit2gtk",
 ]
 
 [[package]]

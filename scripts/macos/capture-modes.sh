@@ -9,7 +9,8 @@ set -eu
 OUT="${1:-shots}"
 mkdir -p "$OUT"
 # LINEA_SYNC_OFFLINE=1: the audio sync of the fake tracks never reaches YouTube (see AGENTS.md).
-export LINEA_CACHE_DIR="$(mktemp -d)" LINEA_CONFIG_DIR="$(mktemp -d)" LINEA_SYNC_OFFLINE=1
+# LINEA_YT_FAKE=1: the YouTube surface frames the fake player, so its captures need no network.
+export LINEA_CACHE_DIR="$(mktemp -d)" LINEA_CONFIG_DIR="$(mktemp -d)" LINEA_SYNC_OFFLINE=1 LINEA_YT_FAKE=1
 APP=
 # The app goes first, then its fresh cache and config.
 trap '[ -z "$APP" ] || { kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; } || true; rm -rf "$LINEA_CACHE_DIR" "$LINEA_CONFIG_DIR" || true' EXIT
@@ -38,3 +39,16 @@ done
 ctl fake --title "zzqx linea sem letra" --artist "Ninguém" --duration 180000 --position 0 >/dev/null
 ctl wait --state not-found --timeout 10000 >/dev/null
 shoot nolyrics 3
+
+# The YouTube surface, with a queue built by the CLI (no search, no network): at the mode's own size,
+# then beside (the panel on the right) and below (the panel under the video).
+ctl fake --clear >/dev/null
+ctl player add --id lineaplay01 --title "Linea player one" --channel "Linea E2E" --duration 20000 >/dev/null
+ctl player add --id lineaplay02 --title "Linea player two" --channel "Linea E2E" --duration 20000 >/dev/null
+ctl player play 0 >/dev/null
+ctl wait --player playing --timeout 30000 >/dev/null
+shoot youtube 3
+ctl window --size 1100x600 >/dev/null; shoot youtube-beside
+ctl window --size 520x700 >/dev/null; shoot youtube-below
+ctl click "[data-player-tab=queue]" >/dev/null; shoot youtube-below-queue
+ctl player clear >/dev/null

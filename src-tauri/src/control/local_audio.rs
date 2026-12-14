@@ -23,7 +23,6 @@ impl GivenAudio {
     }
 
     /// The audio of the player's video `video_id`; `None` when that is not a YouTube video id.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the player/audio control route (plan 5, Task 7) gives it"))]
     pub fn for_video(file: PathBuf, video_id: &str) -> Option<Self> {
         youtube_video_id(video_id).then(|| Self { file, video_id: Some(video_id.to_string()) })
     }

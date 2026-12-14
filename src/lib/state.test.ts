@@ -119,6 +119,7 @@ describe("applyState", () => {
       shown: true,
       visible: true,
       frameReady: true,
+      session: 1,
     };
     const view = applyState(initialView, wire({ nowPlaying: { title: "the cure", artist: "Olivia Rodrigo", videoId: "OA2YUsJyQI0" }, player }));
     expect(view.videoId).toBe("OA2YUsJyQI0");

@@ -7,10 +7,18 @@
 //   linea-ctl fake --clear
 //   linea-ctl action play|pause|next|previous|seek MS
 //   linea-ctl dom
-//   linea-ctl window [--size WxH]
+//   linea-ctl window [--size WxH | --hide]     (--hide: the close button's path)
 //   linea-ctl click SELECTOR
 //   linea-ctl eval EXPRESSION        (debugging: the value as a string)
 //   linea-ctl wait --state found|not-found|retrying|loading|idle [--timeout MS]
+//   linea-ctl wait --player playing|paused|ended|idle|failed [--timeout MS]
+//   linea-ctl player search QUERY
+//   linea-ctl player add --id ID --title T --channel C --duration MS [--next]
+//     (a search result, as the page sends it: the app makes the queue item)
+//   linea-ctl player play N | remove N | move FROM TO | clear
+//   linea-ctl player open | leave
+//   linea-ctl player key KEY | --clear
+//   linea-ctl player audio VIDEO_ID FILE   (the sync's audio for that video, with LINEA_SYNC_OFFLINE=1)
 //
 // Port: $LINEA_CONTROL_PORT (default 47900).
 
@@ -45,6 +53,63 @@ function required(f: Record<string, string | true>, name: string): string {
   return value;
 }
 
+/** A whole, non-negative number, or an error naming `what`. */
+function count(value: string | undefined, what: string): number {
+  if (value === undefined || !/^\d+$/.test(value)) throw new Error(`${what} must be a whole number`);
+  return Number(value);
+}
+
+const PLAYER_STATUSES = ["playing", "paused", "ended", "idle", "failed"];
+
+function playerRequest(args: string[]): ControlRequest {
+  const [sub, ...rest] = args;
+  const post = (path: string, body: unknown): ControlRequest => ({ method: "POST", path: `${PREFIX}player/${path}`, body });
+  switch (sub) {
+    case "search": {
+      const query = rest.join(" ").trim();
+      if (!query) throw new Error("player search needs a query");
+      return post("search", { query });
+    }
+    case "add": {
+      const f = flags(rest);
+      const result = {
+        videoId: required(f, "id"),
+        title: required(f, "title"),
+        channel: required(f, "channel"),
+        durationMs: count(required(f, "duration"), "--duration"),
+        thumbnailUrl: null,
+        from: "innertube",
+      };
+      return post("add", { result, next: f.next === true, play: false });
+    }
+    case "play":
+      return post("queue", { op: "play", index: count(rest[0], "player play N") });
+    case "remove":
+      return post("queue", { op: "remove", index: count(rest[0], "player remove N") });
+    case "move":
+      return post("queue", { op: "move", from: count(rest[0], "player move FROM"), to: count(rest[1], "player move TO") });
+    case "clear":
+      return post("queue", { op: "clear" });
+    case "open":
+    case "leave":
+      return post("mode", { open: sub === "open" });
+    case "key": {
+      const [key] = rest;
+      if (key === "--clear") return post("key", { key: null });
+      if (!key) throw new Error("player key needs a key, or --clear");
+      return post("key", { key });
+    }
+    case "audio": {
+      const [videoId, file] = rest;
+      if (!videoId || !file) throw new Error("player audio needs a video id and a file");
+      // The app's working directory is not this one.
+      return post("audio", { videoId, file: resolve(file) });
+    }
+    default:
+      throw new Error(`unknown player command ${sub ?? "(none)"}`);
+  }
+}
+
 export function buildRequest(argv: string[]): ControlRequest {
   const [command, ...rest] = argv;
   switch (command) {
@@ -52,8 +117,11 @@ export function buildRequest(argv: string[]): ControlRequest {
       return { method: "GET", path: `${PREFIX}state` };
     case "dom":
       return { method: "GET", path: `${PREFIX}dom` };
+    case "player":
+      return playerRequest(rest);
     case "window": {
       const f = flags(rest);
+      if (f.hide === true) return { method: "POST", path: `${PREFIX}window`, body: { hide: true } };
       if (f.size === undefined) return { method: "GET", path: `${PREFIX}window` };
       const match = /^(\d+)x(\d+)$/.exec(required(f, "size"));
       if (!match) throw new Error("--size takes WxH, like 420x640");
@@ -112,14 +180,21 @@ async function send(port: number, request: ControlRequest): Promise<{ status: nu
 export async function run(argv: string[], opts: { port: number }): Promise<{ code: number; output: unknown }> {
   if (argv[0] === "wait") {
     const f = flags(argv.slice(1));
-    const want = required(f, "state");
+    // `--player STATUS` waits for the player's status; `--state STATUS` for the lyrics'.
+    const player = typeof f.player === "string" ? f.player : null;
+    if (player !== null && !PLAYER_STATUSES.includes(player)) throw new Error(`--player takes ${PLAYER_STATUSES.join("|")}`);
+    const want = player ?? required(f, "state");
+    const reached = (state: unknown) =>
+      player !== null
+        ? (state as { player?: { status?: { status?: string } } | null })?.player?.status?.status === want
+        : (state as { lyrics?: { status?: string } })?.lyrics?.status === want;
     const timeout = Number(typeof f.timeout === "string" ? f.timeout : 10_000);
     const deadline = Date.now() + timeout;
     let last: unknown = null;
     while (Date.now() < deadline) {
       try {
         last = (await send(opts.port, { method: "GET", path: `${PREFIX}state` })).json;
-        if ((last as { lyrics?: { status?: string } })?.lyrics?.status === want) return { code: 0, output: last };
+        if (reached(last)) return { code: 0, output: last };
       } catch {
         // app not up yet
       }

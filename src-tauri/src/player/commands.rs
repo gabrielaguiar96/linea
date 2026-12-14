@@ -2,7 +2,7 @@
 //! permission: the page is local and the app declares no ACL manifest of its own.
 use linea_core::playback::now_ms;
 use linea_core::player::{PlayerReport, PlayerState, QueueOp};
-use linea_core::youtube::{searcher_for, SearchResult, DATA_API_BASE_URL};
+use linea_core::youtube::{searcher_for, SearchResult};
 use serde::Serialize;
 use tauri::{AppHandle, State};
 
@@ -25,6 +25,10 @@ pub struct PlayerConfig {
 /// Opens (`true`) or leaves (`false`) the YouTube mode.
 #[tauri::command]
 pub fn player_mode(context: State<'_, AppContext>, open: bool) {
+    set_mode(&context, open);
+}
+
+pub fn set_mode(context: &AppContext, open: bool) {
     if open {
         context.player.show();
     } else {
@@ -38,21 +42,26 @@ pub fn hide_main(app: AppHandle) {
     window::hide_main(&app);
 }
 
+/// The frame the page framed for stay `session` (`PlayerState::session`) is ready.
 #[tauri::command]
-pub fn player_frame_ready(context: State<'_, AppContext>) {
-    context.player.frame_ready();
+pub fn player_frame_ready(context: State<'_, AppContext>, session: u64) {
+    context.player.frame_ready(session);
 }
 
 /// Searches with the backend the key on disk picks, read again for every search. The error is
 /// the code the UI shows: `network | changed | quota | key-rejected`.
 #[tauri::command]
 pub async fn player_search(context: State<'_, AppContext>, query: String) -> Result<Vec<SearchResult>, String> {
+    search(&context, &query).await
+}
+
+pub async fn search(context: &AppContext, query: &str) -> Result<Vec<SearchResult>, String> {
     let query = query.trim();
     if query.is_empty() {
         return Ok(Vec::new());
     }
     let key = load_key(&context.key_path);
-    let searcher = searcher_for(key.as_deref(), context.innertube.clone(), DATA_API_BASE_URL.to_string());
+    let searcher = searcher_for(key.as_deref(), context.innertube.clone(), context.data_api_base.clone());
     searcher.search(query).await.map_err(|error| error.code().to_string())
 }
 

@@ -13,9 +13,15 @@ use std::thread::JoinHandle;
 /// The `devUrl` origin of `tauri.conf.json`: the page's origin in dev builds.
 const DEV_URL_ORIGIN: &str = "http://localhost:5173";
 const FRAME_JS: &str = include_str!("frame/yt-frame.js");
-/// Stands in for the fake player until it arrives (plan 5, Task 7).
+/// The fake player of the control build's tests, with its catalog in front: the fake page has no
+/// `connect-src`, so the catalog comes in the script itself, from the one file the e2e reads too.
 #[cfg(feature = "control")]
-const FAKE_JS: &str = "// The fake player arrives with plan 5, Task 7.\n";
+const FAKE_JS: &str = concat!(
+    "window.lineaFakeCatalog = ",
+    include_str!("../../../tests/media/fixtures/youtube-catalog.json"),
+    ";\n",
+    include_str!("frame/yt-fake.js")
+);
 #[cfg(any(test, feature = "embed-gate"))]
 const GATE_JS: &str = include_str!("frame/gate.js");
 #[cfg(any(test, feature = "embed-gate"))]
@@ -441,7 +447,12 @@ mod tests {
         let page = frame_html(FrameApi::Fake, &parents);
         assert!(page.contains(r#"<script src="/yt-fake.js"></script>"#) && !page.contains("youtube.com"));
         let server = FrameServer::start(FrameApi::Fake).expect("start");
-        assert_eq!(get(&server, "/yt-fake.js").status, 200);
+        assert!(server.is_fake());
+        let fake = get(&server, "/yt-fake.js");
+        assert_eq!(fake.status, 200);
+        // The catalog comes in front of the fake: the page cannot fetch it (no `connect-src`).
+        assert!(fake.body.starts_with("window.lineaFakeCatalog = ["), "{}", &fake.body[..80.min(fake.body.len())]);
+        assert!(fake.body.contains("\"lineaplay01\"") && fake.body.contains("window.YT = { Player"));
         assert_eq!(send(&server, "POST", "/gate-record", "{}").status, 404);
     }
 

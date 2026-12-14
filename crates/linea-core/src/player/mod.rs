@@ -69,12 +69,11 @@ pub struct QueueItem {
     pub fetched_at_ms: u64,
 }
 
-/// A change to the queue, as the UI and the control CLI send it.
+/// A change to the queue, as the UI and the control CLI send it. Adding is not one: only
+/// [`YouTubePlayer::add`], with items made by `SearchResult::into_item`, puts items in the queue.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "kebab-case", rename_all_fields = "camelCase")]
 pub enum QueueOp {
-    /// Append, or (`next`) insert right after the current item.
-    Add { items: Vec<QueueItem>, next: bool },
     Remove { index: usize },
     Move { from: usize, to: usize },
     Play { index: usize },
@@ -105,6 +104,10 @@ pub struct PlayerState {
     /// `shown`, and the window is visible and not minimized.
     pub visible: bool,
     pub frame_ready: bool,
+    /// Which stay in the mode this is: bumped each time the mode opens. The page frames one player per
+    /// stay, and only that frame's `ready` counts, even when the page never saw the mode close in
+    /// between (a hide and a reopen within one state tick).
+    pub session: u64,
 }
 
 /// The IFrame API player state a report carries.

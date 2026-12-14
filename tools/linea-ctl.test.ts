@@ -44,6 +44,49 @@ describe("buildRequest", () => {
     expect(buildRequest(["eval", "window.innerWidth"]).body).toEqual({ expression: "window.innerWidth" });
   });
 
+  test("window --hide goes through the close button's path", () => {
+    expect(buildRequest(["window", "--hide"])).toEqual({ method: "POST", path: "/__linea_control/window", body: { hide: true } });
+  });
+
+  test("player search, open, leave and key", () => {
+    expect(buildRequest(["player", "search", "linea", "player"])).toEqual({ method: "POST", path: "/__linea_control/player/search", body: { query: "linea player" } });
+    expect(() => buildRequest(["player", "search"])).toThrow();
+    expect(buildRequest(["player", "open"])).toEqual({ method: "POST", path: "/__linea_control/player/mode", body: { open: true } });
+    expect(buildRequest(["player", "leave"])).toEqual({ method: "POST", path: "/__linea_control/player/mode", body: { open: false } });
+    expect(buildRequest(["player", "key", "quota"])).toEqual({ method: "POST", path: "/__linea_control/player/key", body: { key: "quota" } });
+    expect(buildRequest(["player", "key", "--clear"])).toEqual({ method: "POST", path: "/__linea_control/player/key", body: { key: null } });
+    expect(() => buildRequest(["player", "key"])).toThrow();
+  });
+
+  test("player add sends a search result, as the page does", () => {
+    const add = ["player", "add", "--id", "lineaplay01", "--title", "Linea player one", "--channel", "Linea E2E", "--duration", "20000"];
+    const result = { videoId: "lineaplay01", title: "Linea player one", channel: "Linea E2E", durationMs: 20000, thumbnailUrl: null, from: "innertube" };
+    expect(buildRequest(add)).toEqual({ method: "POST", path: "/__linea_control/player/add", body: { result, next: false, play: false } });
+    expect(buildRequest([...add, "--next"]).body).toEqual({ result, next: true, play: false });
+    expect(() => buildRequest(["player", "add", "--id", "lineaplay01"])).toThrow();
+    expect(() => buildRequest([...add.slice(0, -1), "twenty"])).toThrow();
+  });
+
+  test("player play, remove, move and clear are queue ops", () => {
+    const queue = (body: unknown) => ({ method: "POST" as const, path: "/__linea_control/player/queue", body });
+    expect(buildRequest(["player", "play", "0"])).toEqual(queue({ op: "play", index: 0 }));
+    expect(buildRequest(["player", "remove", "2"])).toEqual(queue({ op: "remove", index: 2 }));
+    expect(buildRequest(["player", "move", "0", "1"])).toEqual(queue({ op: "move", from: 0, to: 1 }));
+    expect(buildRequest(["player", "clear"])).toEqual(queue({ op: "clear" }));
+    expect(() => buildRequest(["player", "play"])).toThrow();
+    expect(() => buildRequest(["player", "move", "0"])).toThrow();
+    expect(() => buildRequest(["player", "dance"])).toThrow();
+  });
+
+  test("player audio sends the file's absolute path for that video", () => {
+    expect(buildRequest(["player", "audio", "lineasyncfx", "tests/media/fixtures/sync-fixture.m4a"])).toEqual({
+      method: "POST",
+      path: "/__linea_control/player/audio",
+      body: { videoId: "lineasyncfx", file: resolve("tests/media/fixtures/sync-fixture.m4a") },
+    });
+    expect(() => buildRequest(["player", "audio", "lineasyncfx"])).toThrow();
+  });
+
   test("dom", () => {
     expect(buildRequest(["dom"])).toEqual({ method: "GET", path: "/__linea_control/dom" });
   });
@@ -58,13 +101,13 @@ describe("run", () => {
   let server: ReturnType<typeof Bun.serve> | undefined;
   afterEach(() => server?.stop(true));
 
-  const serve = (status: string) => {
+  const serve = (status: string, player = "idle") => {
     const seen: { method: string; path: string; body: string }[] = [];
     server = Bun.serve({
       port: 0,
       async fetch(req) {
         seen.push({ method: req.method, path: new URL(req.url).pathname, body: await req.text() });
-        if (new URL(req.url).pathname.endsWith("/state")) return Response.json({ lyrics: { status } });
+        if (new URL(req.url).pathname.endsWith("/state")) return Response.json({ lyrics: { status }, player: { status: { status: player } } });
         return new Response(null, { status: 204 });
       },
     });
@@ -88,5 +131,13 @@ describe("run", () => {
     serve("loading");
     const out = await run(["wait", "--state", "found", "--timeout", "300"], { port: server!.port! });
     expect(out.code).toBe(1);
+  });
+
+  test("wait --player follows the player's status", async () => {
+    serve("found", "playing");
+    expect((await run(["wait", "--player", "playing", "--timeout", "1000"], { port: server!.port! })).code).toBe(0);
+    expect((await run(["wait", "--player", "paused", "--timeout", "300"], { port: server!.port! })).code).toBe(1);
+    await expect(run(["wait", "--player", "dancing"], { port: server!.port! })).rejects.toThrow();
+    await expect(run(["wait"], { port: server!.port! })).rejects.toThrow();
   });
 });

@@ -12,11 +12,11 @@
 
 <div class="wc" class:is-visible={visible} data-window-controls>
   {#if onDock}
-    <button type="button" class="wc__button" aria-label={t("dock")} onclick={onDock}>
+    <button type="button" class="wc__button" aria-label={t("dock")} data-action="dock" onclick={onDock}>
       <Icon name="dock" size={12} />
     </button>
   {/if}
-  <button type="button" class="wc__button" aria-label={t("close")} onclick={onClose}>
+  <button type="button" class="wc__button" aria-label={t("close")} data-action="close" onclick={onClose}>
     <Icon name="close" size={12} />
   </button>
 </div>

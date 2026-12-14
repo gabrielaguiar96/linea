@@ -101,7 +101,7 @@ fn playing_queue(queue: Queue, index: usize) -> Rig {
     let id = queue.items[index].video_id.clone();
     let rig = Rig::new(queue);
     rig.player.show();
-    rig.player.frame_ready();
+    rig.player.frame_ready(rig.player.state().session);
     rig.player.queue(QueueOp::Play { index });
     rig.player.report(report(&id, ReportedState::Playing, 10_000, T));
     rig.take();
@@ -128,8 +128,8 @@ fn queue_ops_keep_the_current_item() {
 fn add_next_goes_right_after_the_current() {
     let mut queue = queue_of(&["a", "b", "c"]);
     queue.current = Some(1);
-    queue.apply(&QueueOp::Add { items: vec![item("x"), item("y")], next: true });
-    queue.apply(&QueueOp::Add { items: vec![item("z")], next: false });
+    queue.add(vec![item("x"), item("y")], true);
+    queue.add(vec![item("z")], false);
     let ids: Vec<_> = queue.items.iter().map(|i| i.video_id.as_str()).collect();
     assert_eq!(ids, ["a", "b", "x", "y", "c", "z"]);
     assert_eq!(queue.current, Some(1));
@@ -141,7 +141,7 @@ fn play_outside_the_mode_shows_it_first() {
     rig.player.queue(QueueOp::Play { index: 0 });
     assert_eq!(rig.take(), [PlayerCommand::Show]);
     assert!(rig.player.state().shown, "the player owns `shown`");
-    rig.player.frame_ready();
+    rig.player.frame_ready(rig.player.state().session);
     assert_eq!(rig.take(), [load("a", true, 0)]);
 }
 
@@ -157,7 +157,7 @@ fn commands_wait_for_the_frame() {
     rig.player.queue(QueueOp::Play { index: 0 });
     rig.player.queue(QueueOp::Play { index: 1 });
     assert_eq!(rig.take(), [], "nothing reaches the frame before it is ready");
-    rig.player.frame_ready();
+    rig.player.frame_ready(rig.player.state().session);
     assert_eq!(rig.take(), [load("b", true, 0)], "only the last Load");
 }
 
@@ -166,7 +166,7 @@ fn the_restored_queue_is_cued_not_played() {
     let queue = Queue { current: Some(1), position_ms: 42_000, ..queue_of(&["a", "b"]) };
     let rig = Rig::new(queue);
     rig.player.show();
-    rig.player.frame_ready();
+    rig.player.frame_ready(rig.player.state().session);
     assert_eq!(rig.take(), [PlayerCommand::Show, load("b", false, 42_000)]);
 }
 
@@ -181,7 +181,7 @@ fn leaving_the_mode_pauses_and_unloads() {
     assert_eq!(state.status, PlayerStatus::Paused);
     assert_eq!(rig.saved.lock().unwrap().last().unwrap().position_ms, 15_000, "the position is saved");
     rig.player.show();
-    rig.player.frame_ready();
+    rig.player.frame_ready(rig.player.state().session);
     assert_eq!(rig.take(), [PlayerCommand::Show, load("a", false, 15_000)]);
 }
 
@@ -238,7 +238,7 @@ fn play_after_hide_waits_for_the_new_frame() {
     rig.take();
     rig.player.queue(QueueOp::Play { index: 1 });
     assert_eq!(rig.take(), [PlayerCommand::Show]);
-    rig.player.frame_ready();
+    rig.player.frame_ready(rig.player.state().session);
     assert_eq!(rig.take(), [load("b", true, 0)]);
 }
 
@@ -263,7 +263,7 @@ fn a_report_after_hide_does_not_bring_the_clock_back() {
     rig.player.report(report("a", ReportedState::Cued, 10_000, T + 100));
     assert!(rig.player.current().is_none());
     rig.player.queue(QueueOp::Play { index: 0 });
-    rig.player.frame_ready();
+    rig.player.frame_ready(rig.player.state().session);
     rig.player.report(report("a", ReportedState::Playing, 0, T + 200));
     assert_eq!(rig.player.current().unwrap().video_id.as_deref(), Some("a"));
 }
@@ -302,7 +302,7 @@ fn blocked_videos_are_marked_and_skipped() {
 fn a_queue_of_blocked_videos_ends_without_looping() {
     let rig = Rig::new(queue_of(&["a", "b", "c"]));
     rig.player.show();
-    rig.player.frame_ready();
+    rig.player.frame_ready(rig.player.state().session);
     rig.player.queue(QueueOp::Play { index: 0 });
     for id in ["a", "b", "c", "a"] {
         rig.player.report(failed(id, 101));
@@ -344,7 +344,7 @@ fn the_players_title_fills_a_stale_item() {
     let queue = Queue { items: vec![stale("a")], current: None, position_ms: 0 };
     let rig = Rig::new(queue);
     rig.player.show();
-    rig.player.frame_ready();
+    rig.player.frame_ready(rig.player.state().session);
     rig.player.queue(QueueOp::Play { index: 0 });
     rig.player.report(PlayerReport { duration_ms: None, ..report("a", ReportedState::Buffering, 0, T) });
     assert_eq!(rig.player.current().unwrap().title, "a", "no known title: the id");
@@ -421,7 +421,7 @@ fn a_refilled_item_does_not_expire_again() {
     let queue = Queue { items: vec![from_data_api("a", T - 31 * DAY_MS)], current: None, position_ms: 0 };
     let rig = Rig::new(queue);
     rig.player.show();
-    rig.player.frame_ready();
+    rig.player.frame_ready(rig.player.state().session);
     rig.player.queue(QueueOp::Play { index: 0 });
     rig.player.report(PlayerReport { title: Some("Real title".into()), author: Some("Real channel".into()), ..report("a", ReportedState::Playing, 0, T) });
     rig.player.show();
@@ -449,7 +449,7 @@ fn the_clock_is_the_players_last_report() {
 #[test]
 fn every_queue_change_is_persisted() {
     let rig = Rig::new(Queue::default());
-    rig.player.queue(QueueOp::Add { items: vec![item("a"), item("b"), item("c")], next: false });
+    rig.player.add(vec![item("a"), item("b"), item("c")], false, false);
     assert_eq!(rig.saves(), 1);
     rig.player.queue(QueueOp::Move { from: 2, to: 0 });
     assert_eq!(rig.saves(), 2);
@@ -497,7 +497,7 @@ fn play_after_leave_resumes_from_the_same_point() {
     rig.take();
     assert!(rig.player.act(PlaybackAction::Play, T + 6_000));
     assert_eq!(rig.take(), [PlayerCommand::Show]);
-    rig.player.frame_ready();
+    rig.player.frame_ready(rig.player.state().session);
     assert_eq!(rig.take(), [load("a", true, 15_000)]);
 }
 
@@ -508,7 +508,7 @@ fn play_turns_the_stored_load_into_play() {
     assert!(rig.player.act(PlaybackAction::Next, T));
     assert_eq!(rig.take(), [PlayerCommand::Pause], "out of the mode, Next only stores b");
     assert!(rig.player.act(PlaybackAction::Play, T));
-    rig.player.frame_ready();
+    rig.player.frame_ready(rig.player.state().session);
     assert_eq!(rig.take(), [PlayerCommand::Show, load("b", true, 0)]);
 }
 
@@ -518,7 +518,7 @@ fn the_player_writes_its_author_in_the_own_cell() {
     let player = YouTubePlayer::with_own_cell(queue_of(&["a", "b"]), Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone())
         .with_clock(Arc::new(|| T));
     player.show();
-    player.frame_ready();
+    player.frame_ready(player.state().session);
     player.queue(QueueOp::Play { index: 0 });
     player.report(PlayerReport { author: Some("  Ed Sheeran ".into()), ..report("a", ReportedState::Playing, 0, T) });
     assert_eq!(cell.author().as_deref(), Some("Ed Sheeran"));
@@ -536,6 +536,9 @@ fn commands_and_ops_use_the_wire_names() {
     assert_eq!(serde_json::to_value(PlayerCommand::Seek { position_ms: 3 }).unwrap(), serde_json::json!({"command": "seek", "positionMs": 3}));
     let op: QueueOp = serde_json::from_value(serde_json::json!({"op": "move", "from": 0, "to": 2})).unwrap();
     assert_eq!(op, QueueOp::Move { from: 0, to: 2 });
+    // Adding is no queue op: only `YouTubePlayer::add` takes items, from `SearchResult::into_item`.
+    let add = serde_json::json!({"op": "add", "items": [], "next": false});
+    assert!(serde_json::from_value::<QueueOp>(add).is_err());
     let status = serde_json::to_value(PlayerStatus::Failed { reason: "player-config".into() }).unwrap();
     assert_eq!(status, serde_json::json!({"status": "failed", "reason": "player-config"}));
     let report: PlayerReport =
@@ -571,10 +574,10 @@ fn a_failure_stays_until_the_next_load() {
     rig.player.report(report("a", ReportedState::Playing, 0, T + 750));
     assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "player-error-7".into() });
     assert_eq!(rig.player.state().queue[0].unplayable, None, "an unknown code never marks the video");
-    rig.player.frame_ready();
+    rig.player.frame_ready(rig.player.state().session);
     rig.player.leave();
     rig.player.show();
-    rig.player.frame_ready();
+    rig.player.frame_ready(rig.player.state().session);
     assert_eq!(rig.player.state().status, PlayerStatus::Loading, "the frame's Load ends it too");
 }
 
@@ -608,7 +611,7 @@ fn a_seek_while_cued_is_saved() {
     let queue = Queue { current: Some(1), position_ms: 42_000, ..queue_of(&["a", "b"]) };
     let rig = Rig::new(queue);
     rig.player.show();
-    rig.player.frame_ready();
+    rig.player.frame_ready(rig.player.state().session);
     rig.player.report(report("b", ReportedState::Cued, 42_000, T));
     let saves = rig.saves();
     rig.player.report(report("b", ReportedState::Cued, 90_000, T + 1_000));
@@ -633,7 +636,7 @@ fn next_while_closed_keeps_a_paused_clock() {
     assert!(!state.shown);
     assert_eq!(rig.take(), [PlayerCommand::Pause]);
     rig.player.show();
-    rig.player.frame_ready();
+    rig.player.frame_ready(rig.player.state().session);
     assert_eq!(rig.take(), [PlayerCommand::Show, load("b", false, 0)]);
 }
 
@@ -648,7 +651,7 @@ fn previous_on_the_first_item_while_closed_rewinds_the_saved_position() {
     assert_eq!(rig.player.current().unwrap().position_ms, 0);
     assert_eq!(rig.saved.lock().unwrap().last().unwrap().position_ms, 0);
     rig.player.show();
-    rig.player.frame_ready();
+    rig.player.frame_ready(rig.player.state().session);
     assert_eq!(rig.take(), [PlayerCommand::Show, load("a", false, 0)]);
 }
 
@@ -670,7 +673,7 @@ fn a_sink_that_calls_back_keeps_the_order() {
     );
     me.set(Arc::downgrade(&player)).ok();
     player.show();
-    player.frame_ready();
+    player.frame_ready(player.state().session);
     commands.lock().unwrap().clear();
     player.queue(QueueOp::Play { index: 0 });
     assert_eq!(*commands.lock().unwrap(), [PlayerCommand::Show, load("a", true, 0), PlayerCommand::Pause], "the Pause decided during Show goes after the Load");
@@ -681,7 +684,7 @@ fn a_cued_report_at_zero_keeps_the_restored_position() {
     let queue = Queue { current: Some(1), position_ms: 42_000, ..queue_of(&["a", "b"]) };
     let rig = Rig::new(queue);
     rig.player.show();
-    rig.player.frame_ready();
+    rig.player.frame_ready(rig.player.state().session);
     // The player reads 0 while cued: the cue's start is where the video is.
     rig.player.report(report("b", ReportedState::Cued, 0, T));
     assert_eq!(rig.saved.lock().unwrap().last().map(|q| q.position_ms), Some(42_000), "the saved position stays");
@@ -698,7 +701,7 @@ fn a_cued_zero_after_a_seek_is_saved() {
     let queue = Queue { current: Some(0), position_ms: 42_000, ..queue_of(&["a"]) };
     let rig = Rig::new(queue);
     rig.player.show();
-    rig.player.frame_ready();
+    rig.player.frame_ready(rig.player.state().session);
     rig.player.report(report("a", ReportedState::Cued, 0, T));
     rig.take();
     // Previous on the first item rewinds: a seek to 0, after which a 0 is real.
@@ -722,12 +725,34 @@ fn a_reopen_reading_while_hidden_never_plays() {
     assert!(rig.player.current().is_none(), "the clock went back to the system");
 }
 
+/// Hidden and reopened within one state tick, the page never sees the mode close and keeps the old
+/// frame: the reopen is a new stay, so only a frame framed for it may take the `Load`, never the old
+/// one (whose player was stopped), and the `Load` waits for the new frame.
+#[test]
+fn a_ready_from_an_earlier_stay_is_ignored() {
+    let rig = playing(&["a"], 0);
+    let first = rig.player.state().session;
+    rig.player.hide();
+    rig.player.queue(QueueOp::Play { index: 0 });
+    let second = rig.player.state().session;
+    assert_eq!(second, first + 1, "reopening a closed mode is a new stay");
+    rig.take();
+    rig.player.frame_ready(first);
+    assert_eq!(rig.take(), [], "the old frame gets nothing");
+    assert!(!rig.player.state().frame_ready);
+    rig.player.frame_ready(second);
+    assert_eq!(rig.take(), [load("a", true, 0)]);
+    // Opening an open mode is the same stay.
+    rig.player.show();
+    assert_eq!(rig.player.state().session, second);
+}
+
 #[test]
 fn a_zero_read_before_the_cue_keeps_the_restored_position() {
     let restored = || {
         let rig = Rig::new(Queue { current: Some(1), position_ms: 42_000, ..queue_of(&["a", "b"]) });
         rig.player.show();
-        rig.player.frame_ready();
+        rig.player.frame_ready(rig.player.state().session);
         rig
     };
     // The timer reads the new video still unstarted at 0, then the cue lands.
@@ -760,7 +785,7 @@ fn restored_at_42s() -> Rig {
 fn a_zero_read_before_a_resumed_play_keeps_the_position() {
     let rig = restored_at_42s();
     assert!(rig.player.act(PlaybackAction::Play, T), "play before the frame opens the mode");
-    rig.player.frame_ready();
+    rig.player.frame_ready(rig.player.state().session);
     assert_eq!(rig.take(), [PlayerCommand::Show, load("b", true, 42_000)]);
     rig.player.report(report("b", ReportedState::Unstarted, 0, T));
     rig.player.report(report("b", ReportedState::Buffering, 0, T + 250));
@@ -776,7 +801,7 @@ fn a_zero_read_after_a_flipped_pending_cue_keeps_the_position() {
     rig.player.set_window(true, true); // minimized: the waiting Load becomes a cue
     rig.player.set_window(true, false);
     assert!(rig.player.act(PlaybackAction::Play, T), "play flips the waiting cue back to play");
-    rig.player.frame_ready();
+    rig.player.frame_ready(rig.player.state().session);
     assert_eq!(rig.take(), [PlayerCommand::Show, load("b", true, 42_000)]);
     rig.player.report(report("b", ReportedState::Unstarted, 0, T));
     rig.player.report(report("b", ReportedState::Buffering, 0, T + 250));
@@ -812,7 +837,7 @@ fn adding_and_playing_with_the_mode_closed_opens_it() {
     let state = rig.player.add(vec![item("x")], true, true);
     assert_eq!(state.current, Some(0));
     assert_eq!(rig.take(), [PlayerCommand::Show]);
-    rig.player.frame_ready();
+    rig.player.frame_ready(rig.player.state().session);
     assert_eq!(rig.take(), [load("x", true, 0)]);
     assert!(rig.player.add(Vec::new(), true, true).queue.len() == 1, "nothing to add plays nothing");
     assert_eq!(rig.take(), []);

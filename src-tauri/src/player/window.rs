@@ -4,6 +4,7 @@ use std::sync::Mutex;
 
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder};
+#[cfg(not(feature = "control"))]
 use tauri_plugin_opener::OpenerExt;
 
 use crate::app_state::AppContext;
@@ -110,16 +111,49 @@ pub fn note_hidden(context: &AppContext, hide_window: impl FnOnce()) {
 pub fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let config = app.config().app.windows.iter().find(|window| window.label == "main").cloned().ok_or(tauri::Error::WindowNotFound)?;
     let opener = app.clone();
-    WebviewWindowBuilder::from_config(app, &config)?
+    let main = WebviewWindowBuilder::from_config(app, &config)?
         .on_new_window(move |url, _features| {
             if outside_action(url.as_str()) == Outside::OpenInBrowser {
-                if let Err(error) = opener.opener().open_url(url.as_str(), None::<&str>) {
-                    tracing::warn!(%error, "link not opened in the browser");
-                }
+                open_in_browser(&opener, url.as_str());
             }
             NewWindowResponse::Deny
         })
-        .build()
+        .build()?;
+    #[cfg(all(feature = "control", target_os = "linux"))]
+    allow_popups_without_gesture(&main);
+    Ok(main)
+}
+
+/// The system browser opens `url`.
+#[cfg(not(feature = "control"))]
+fn open_in_browser(app: &AppHandle, url: &str) {
+    if let Err(error) = app.opener().open_url(url, None::<&str>) {
+        tracing::warn!(%error, "link not opened in the browser");
+    }
+}
+
+/// The control build records the link instead (`GET state`'s `control.openedUrls`): a test never
+/// opens the browser.
+#[cfg(feature = "control")]
+fn open_in_browser(_app: &AppHandle, url: &str) {
+    crate::control::server::record_opened(url);
+}
+
+/// The control build's test opens a window from the frame with no gesture (`yt-fake.js`): WebKitGTK
+/// blocks that by default, before `on_new_window`, and wry leaves the setting alone. The release
+/// keeps WebKitGTK's default (a real click has its gesture); WKWebView and WebView2 already let it
+/// reach the hook.
+#[cfg(all(feature = "control", target_os = "linux"))]
+fn allow_popups_without_gesture(main: &WebviewWindow) {
+    let set = main.with_webview(|webview| {
+        use webkit2gtk::{SettingsExt, WebViewExt};
+        if let Some(settings) = WebViewExt::settings(&webview.inner()) {
+            settings.set_javascript_can_open_windows_automatically(true);
+        }
+    });
+    if let Err(error) = set {
+        tracing::warn!(%error, "popups without a gesture not allowed");
+    }
 }
 
 /// Shows, unminimizes and focuses `main`, and tells the ticker and the player the window is back
