@@ -44,7 +44,7 @@ impl AudioFetcher for Recording {
     async fn find(&self, kind: SourceKind, title: &str, artist: &str, duration_ms: u64) -> Result<Option<String>, FetchError> {
         let at = Instant::now();
         let found = self.inner.find(kind, title, artist, duration_ms).await;
-        eprintln!("  find {kind:?} -> {found:?} in {} ms", at.elapsed().as_millis());
+        println!("  find {kind:?} -> {found:?} in {} ms", at.elapsed().as_millis());
         if let Ok(Some(id)) = &found {
             *self.picked.lock().unwrap() = Some(id.clone());
         }
@@ -53,7 +53,7 @@ impl AudioFetcher for Recording {
 
     fn known(&self, video_id: &str) -> Result<Option<String>, FetchError> {
         let known = self.inner.known(video_id);
-        eprintln!("  known {video_id} -> {known:?} (no search)");
+        println!("  known {video_id} -> {known:?} (no search)");
         if let Ok(Some(id)) = &known {
             *self.picked.lock().unwrap() = Some(id.clone());
         }

@@ -254,18 +254,8 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(5), dropped).await.expect("the session stopped in 5 s").unwrap();
     }
 
-    /// The track's video id reaches the session, which then asks for that video's audio and never
-    /// searches: with the search hanging forever, only the id ends the session at once.
-    #[tokio::test]
-    async fn a_known_video_without_local_audio_is_no_equivalent() {
-        let cache = tempfile::tempdir().unwrap();
-        let (dropped_tx, _dropped) = oneshot::channel();
-        let sync = AudioSync {
-            fetcher: Arc::new(EndlessSearch { dropped: std::sync::Mutex::new(Some(dropped_tx)) }),
-            asr: Arc::new(NoSpeech),
-            cache: cache.path().to_path_buf(),
-        };
-        let mut rx = sync.start(SyncRequestCore { video_id: Some("OA2YUsJyQI0".into()), ..request() }, Arc::new(|| Some(0)));
+    /// Every event of a session that must end within 10 s.
+    async fn all_events(mut rx: mpsc::Receiver<SyncEvent>) -> Vec<SyncEvent> {
         let mut events = Vec::new();
         let ended = tokio::time::timeout(Duration::from_secs(10), async {
             while let Some(event) = rx.recv().await {
@@ -274,13 +264,43 @@ mod tests {
         })
         .await;
         assert!(ended.is_ok(), "the session ended in 10 s: {events:?}");
-        assert_eq!(
-            events,
-            vec![
-                SyncEvent::Status(SyncStatus::FindingAudio),
-                SyncEvent::Status(SyncStatus::Unavailable { reason: "no-equivalent".into() })
-            ]
-        );
+        events
+    }
+
+    fn no_equivalent() -> Vec<SyncEvent> {
+        vec![SyncEvent::Status(SyncStatus::FindingAudio), SyncEvent::Status(SyncStatus::Unavailable { reason: "no-equivalent".into() })]
+    }
+
+    /// The track's video id reaches the session, which then asks for that video's audio and never
+    /// searches: with the search hanging forever, only the id ends the session at once.
+    #[tokio::test]
+    async fn the_adapter_passes_the_video_id_to_the_session() {
+        let cache = tempfile::tempdir().unwrap();
+        let (dropped_tx, _dropped) = oneshot::channel();
+        let sync = AudioSync {
+            fetcher: Arc::new(EndlessSearch { dropped: std::sync::Mutex::new(Some(dropped_tx)) }),
+            asr: Arc::new(NoSpeech),
+            cache: cache.path().to_path_buf(),
+        };
+        let rx = sync.start(SyncRequestCore { video_id: Some("OA2YUsJyQI0".into()), ..request() }, Arc::new(|| Some(0)));
+        assert_eq!(all_events(rx).await, no_equivalent());
+    }
+
+    /// Offline, a track with a video id is synced only from audio given for that video: with none,
+    /// or with another video's, the session ends in `no-equivalent`.
+    #[cfg(feature = "control")]
+    #[tokio::test]
+    async fn a_known_video_without_local_audio_is_no_equivalent() {
+        use crate::control::local_audio::{AudioSlot, GivenAudio, LocalAudio};
+        let other_video = GivenAudio::for_video(PathBuf::from("/fixtures/sync-fixture.m4a"), "lineasyncfx");
+        for given in [None, other_video] {
+            let cache = tempfile::tempdir().unwrap();
+            let slot = AudioSlot::default();
+            *slot.lock().unwrap() = given.clone();
+            let sync = AudioSync { fetcher: Arc::new(LocalAudio::new(slot)), asr: Arc::new(NoSpeech), cache: cache.path().to_path_buf() };
+            let rx = sync.start(SyncRequestCore { video_id: Some("OA2YUsJyQI0".into()), ..request() }, Arc::new(|| Some(0)));
+            assert_eq!(all_events(rx).await, no_equivalent(), "{given:?}");
+        }
     }
 
     /// With `LINEA_SYNC_OFFLINE=1` and no audio given, a session ends in `no-equivalent` without

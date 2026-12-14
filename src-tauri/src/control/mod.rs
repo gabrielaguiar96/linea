@@ -53,7 +53,7 @@ mod tests {
             playing: false,
             audio: audio.map(std::path::PathBuf::from),
         };
-        let fake_audio = GivenAudio { file: std::path::PathBuf::from("/f.m4a"), video_id: None };
+        let fake_audio = GivenAudio::local(std::path::PathBuf::from("/f.m4a"));
         assert_eq!(sync_audio_of(Some(&track(Some("/f.m4a")))), Some(fake_audio), "`fake --audio` names no video");
         assert_eq!(sync_audio_of(Some(&track(None))), None);
         assert_eq!(sync_audio_of(None), None);

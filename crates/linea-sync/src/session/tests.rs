@@ -545,6 +545,8 @@ async fn known_video_id_skips_the_search() {
     assert_eq!(next(&mut rx).await, Some(SyncUpdate::Status(SyncStatus::Corrected)));
     assert_eq!(rig.fetcher.finds.load(Ordering::SeqCst), 0, "no search");
     assert_eq!(*rig.fetcher.downloads.lock().unwrap(), ["OA2YUsJyQI0"], "the given video");
+    // The words are kept after each chunk, so only once the session has ended are they all on disk.
+    collect(rx).await;
     assert!(rig.cache.path().join("sync/words/OA2YUsJyQI0.json").is_file(), "the words are kept under the given id");
 }
 
