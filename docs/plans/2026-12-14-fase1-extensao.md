@@ -148,7 +148,7 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
   - um relatório em voo por vez.
 - **Faixa colada** (do `shell_kind_core.rs`, `card_frame.rs` e `shared_attached.rs` antigos):
   - **Tamanho:** `ATTACHED_W = 320` × `ATTACHED_H = 72` (pontos lógicos), presa à esquerda do vídeo. Com os controles do YouTube visíveis, sobe `min(30 % da altura do vídeo, 80)` para não cobri-los (`video_frame`).
-  - **Sem linha auxiliar:** a faixa é uma linha só em 72 px, a mesma forma da Barra (70 px), e o plano 6 decidiu "Nada na Barra" para a romanização e a tradução (decisão 8 de lá, `docs/plans/2026-12-14-fase1-traducao-romanizacao.md`). A faixa segue a mesma regra: o `AttachedStrip` não mostra `.ptc__aux`. O plano 6 deixou a faixa para este plano ("A linha auxiliar ali entra com ele"); mostrar a linha auxiliar pediria uma faixa mais alta sobre o vídeo, e isso seria uma decisão nova do dono.
+  - **Sem linha auxiliar:** a faixa é uma linha só em 72 px, a mesma forma da Barra (70 px), e o plano 6 decidiu "Nada na Barra" para a romanização e a tradução (decisão 8 de lá, `docs/plans/2026-12-14-fase1-traducao-romanizacao.md`). A faixa segue a mesma regra: o `AttachedStrip` não mostra `.ptc__aux` (Decisão 9).
   - **Para colar, vale tudo isto:**
     - o relatório que enriqueceu a faixa tem geometria;
     - vídeo ≥ 480 × 270 CSS;
@@ -823,7 +823,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
 
 ## Decisões do dono
 
-As oito foram decididas pelo dono em 2026-12-14, como recomendadas.
+As nove foram decididas pelo dono em 2026-12-14, como recomendadas.
 
 1. **Como a letra vai para o vídeo.** Decidida pelo dono em 2026-12-14.
    - A janela do Linea vira a faixa por cima do vídeo (spec 4.2 e 7.2: "geometria do vídeo" e `overlay/`). Reusa a UI Svelte, a sincronia e, depois, a tradução, sem duplicar nada.
@@ -854,5 +854,7 @@ As oito foram decididas pelo dono em 2026-12-14, como recomendadas.
    - Ligado por padrão, com a opção na página da extensão, e só com a faixa colada e a letra sincronizada.
 8. **Letra do YouTube Music pela InnerTube.** Decidida pelo dono em 2026-12-14.
    - Entra como a última camada (spec 4.3), com o risco jurídico aceito: é letra licenciada pelo YouTube a terceiros, a mesma classe de risco da busca do plano 5 (decisão 6 de lá).
+9. **Linha auxiliar na faixa colada.** Decidida pelo dono em 2026-12-14.
+   - A faixa colada não mostra a romanização nem a tradução: fica igual à Barra ("Nada na Barra", decisão 8 do plano 6), uma linha só em 72 px.
 
 O YouTube real roda onde o plano 5 decidiu (decisão 8 de lá): o PC Linux de testes, o Mac do dono uma vez por medição e a VM Windows.
