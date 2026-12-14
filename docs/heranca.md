@@ -113,15 +113,20 @@ Sessão real (`crates/linea-sync/examples/sync_probe.rs`, 2026-12-07), num deskt
 **Com o id do vídeo** (`sync_probe --video-id`, 2026-12-14): o player do Linea sabe qual vídeo toca, e a sessão pula a busca da faixa equivalente.
 - **Rodadas:** mesmo desktop Linux (RX 6750 XT, 12 núcleos, carga ~10), Vulkan quente, sem cache de palavras, com os mesmos títulos, LRCs e playheads da 1ª tabela.
 - **Comparação:** em cada faixa, o caminho com busca rodou logo antes, na mesma hora.
-- **Colunas:** tempo até a 1ª correção · offset, como na 1ª tabela; a última coluna é o tempo da busca na rodada com busca.
+- **Colunas:**
+  - **Com busca** e **com o id:** tempo até a 1ª correção · offset, como na 1ª tabela.
+  - **Busca:** quanto a busca levou na rodada com busca.
+  - **Ganho:** com busca − com o id.
 
-| faixa (vídeo) | com busca | com o id | busca |
-|---|---|---|---|
-| olivia-the-cure (`OA2YUsJyQI0`) | 6,5 s · −160 ms | 4,0 s · −31 ms | 2,5 s |
-| love-wins-all (`JleoAppaxi0`) | 6,3 s · 32888 ms | 4,8 s · 32840 ms | 2,0 s |
-| light-years (`T4SimnaiktU`) | 6,2 s · −190 ms | 3,8 s · −114 ms | 1,9 s |
+| faixa (vídeo) | com busca | com o id | busca | ganho |
+|---|---|---|---|---|
+| olivia-the-cure (`OA2YUsJyQI0`) | 6,5 s · −160 ms | 4,0 s · −31 ms | 2,5 s | 2,5 s |
+| love-wins-all (`JleoAppaxi0`) | 6,3 s · 32888 ms | 4,8 s · 32840 ms | 2,0 s | 1,5 s |
+| light-years (`T4SimnaiktU`) | 6,2 s · −190 ms | 3,8 s · −114 ms | 1,9 s | 2,4 s |
 
-- **Ganho:** é o tempo da busca, 1,5 a 2,5 s. A diferença entre as rodadas de uma faixa segue a do download (2,6–3,9 s).
+- **Ganho:** fica perto do tempo da busca, mais ou menos a variação do download, que levou de 2,6 a 3,9 s nestas 6 rodadas.
+  - love-wins-all ganhou 0,5 s menos que a busca: o download da rodada com o id levou 3,9 s, contra 3,4 s.
+  - light-years ganhou 0,5 s mais: o download da rodada com o id levou 2,7 s, contra 3,3 s.
 
 ## Inventário das branches nunca mergeadas (spec 7.1)
 

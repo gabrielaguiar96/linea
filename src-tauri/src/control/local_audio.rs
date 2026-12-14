@@ -3,15 +3,30 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use linea_sync::fetch::{AudioFetcher, FetchError, OnDemandYtDlp, SourceKind};
+use linea_sync::fetch::{youtube_video_id, AudioFetcher, FetchError, OnDemandYtDlp, SourceKind};
 use sha2::{Digest, Sha256};
 
 /// The audio the control server was given for the sync: a file, and the player's video it is the
-/// audio of (`player/audio`), or no video (`fake --audio`, served as `local-<hash>`).
+/// audio of (`player/audio`), or no video (`fake --audio`, served as `local-<hash>`). The id names
+/// the session's copy of the file, so it can only be a YouTube video id: the fields are private and
+/// [`GivenAudio::for_video`] refuses anything else.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GivenAudio {
-    pub file: PathBuf,
-    pub video_id: Option<String>,
+    file: PathBuf,
+    video_id: Option<String>,
+}
+
+impl GivenAudio {
+    /// `fake --audio`: no video; the session finds it as `local-<hash>`.
+    pub fn local(file: PathBuf) -> Self {
+        Self { file, video_id: None }
+    }
+
+    /// The audio of the player's video `video_id`; `None` when that is not a YouTube video id.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the player/audio control route (plan 5, Task 7) gives it"))]
+    pub fn for_video(file: PathBuf, video_id: &str) -> Option<Self> {
+        youtube_video_id(video_id).then(|| Self { file, video_id: Some(video_id.to_string()) })
+    }
 }
 
 /// The audio the control server was given for the sync; `None` until then.
@@ -110,7 +125,23 @@ mod tests {
 
     /// `file` given for the sync, for the player's video `video_id` or (`None`) by `fake --audio`.
     fn given(file: &Path, video_id: Option<&str>) -> Option<GivenAudio> {
-        Some(GivenAudio { file: file.to_path_buf(), video_id: video_id.map(String::from) })
+        match video_id {
+            Some(id) => Some(GivenAudio::for_video(file.to_path_buf(), id).expect("a YouTube video id")),
+            None => Some(GivenAudio::local(file.to_path_buf())),
+        }
+    }
+
+    /// The id names the session's copy of the file: only a YouTube video id can be given, so none
+    /// can lead the copy out of the session's directory.
+    #[test]
+    fn only_a_youtube_video_id_can_be_given() {
+        let file = PathBuf::from("/fixtures/sync-fixture.m4a");
+        for bad in ["../x", "../../../etc", "a/b", "abc", "lineasyncfx0", ""] {
+            assert_eq!(GivenAudio::for_video(file.clone(), bad), None, "{bad}");
+        }
+        let given = GivenAudio::for_video(file.clone(), "lineasyncfx").expect("an 11-character id");
+        assert_eq!(given.video_id.as_deref(), Some("lineasyncfx"));
+        assert_eq!(GivenAudio::local(file).video_id, None);
     }
 
     #[test]

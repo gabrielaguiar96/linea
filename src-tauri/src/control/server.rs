@@ -39,7 +39,7 @@ pub struct FakeTrack {
 /// What the sync's audio slot holds while `track` is the fake track: its file, for no video (the
 /// session finds it as `local-<hash>`).
 pub fn sync_audio_of(track: Option<&FakeTrack>) -> Option<GivenAudio> {
-    track.and_then(|t| t.audio.clone()).map(|file| GivenAudio { file, video_id: None })
+    track.and_then(|t| t.audio.clone()).map(GivenAudio::local)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
