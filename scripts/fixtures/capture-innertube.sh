@@ -36,14 +36,32 @@ def section: if .itemSectionRenderer
 {contents: {twoColumnSearchResultsRenderer: {primaryContents: {sectionListRenderer: {contents:
   [.contents.twoColumnSearchResultsRenderer.primaryContents.sectionListRenderer.contents[] | section]}}}}}'
 
-videos="$(search "Olivia Rodrigo the cure" | jq -c "$trim")"
-live="$(search "lofi hip hop radio" | jq -c "$trim
+fail() { echo "capture-innertube: $*" >&2; exit 1; }
+# Everything is written in a temporary folder and moved over the fixtures only when all of it
+# worked: a failed capture leaves the committed fixtures as they were.
+tmp="$(mktemp -d)"
+trap 'find "$tmp" -delete' EXIT
+
+search "Olivia Rodrigo the cure" > "$tmp/videos-raw.json" || fail "the search for videos failed"
+search "lofi hip hop radio" > "$tmp/live-raw.json" || fail "the search for a live stream failed"
+search "zqxjv wpfkq lrmbt hgzvy" > "$tmp/empty-raw.json" || fail "the search with no results failed"
+
+jq -c "$trim" "$tmp/videos-raw.json" > "$tmp/videos.json" || fail "the videos answer is not in the known shape"
+jq -e '[.. | .videoRenderer? | select(. != null)] | length > 0' "$tmp/videos.json" > /dev/null ||
+  fail "the videos answer has no videos"
+jq -c "$trim
   | [.. | .videoRenderer? | select(. != null and .lengthText == null)][0]
-  | if . == null then error(\"no live stream found\") else {videoRenderer: .} end")"
+  | if . == null then error(\"no live stream found\") else {videoRenderer: .} end" \
+  "$tmp/live-raw.json" > "$tmp/live.json" || fail "no live stream in the answer"
 # The first 6 videos and the first non-video renderer of the first section, then the live stream.
-echo "$videos" | jq --argjson live "$live" '
+jq --slurpfile live "$tmp/live.json" '
   .contents.twoColumnSearchResultsRenderer.primaryContents.sectionListRenderer.contents[0].itemSectionRenderer.contents |=
-    ([.[] | select(.videoRenderer)][:6] + [.[] | select(.videoRenderer | not)][:1] + [$live])' \
-  > "$dir/innertube-search.json"
-search "zqxjv wpfkq lrmbt hgzvy" | jq "$trim" > "$dir/innertube-empty.json"
+    ([.[] | select(.videoRenderer)][:6] + [.[] | select(.videoRenderer | not)][:1] + $live)' \
+  "$tmp/videos.json" > "$tmp/innertube-search.json" || fail "could not assemble innertube-search.json"
+jq "$trim" "$tmp/empty-raw.json" > "$tmp/innertube-empty.json" || fail "the empty answer is not in the known shape"
+jq -e '.contents.twoColumnSearchResultsRenderer.primaryContents.sectionListRenderer.contents | length > 0' \
+  "$tmp/innertube-empty.json" > /dev/null || fail "the empty answer has no sections"
+
+mv "$tmp/innertube-search.json" "$dir/innertube-search.json"
+mv "$tmp/innertube-empty.json" "$dir/innertube-empty.json"
 echo "wrote $dir/innertube-search.json and innertube-empty.json (client $version)"

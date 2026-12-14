@@ -12,28 +12,28 @@ fn data_url_sniffs_png_jpeg_and_webp() {
 
 #[test]
 fn data_url_refuses_other_hosts() {
-    assert!(allowed("https://is1-ssl.mzstatic.com/image/thumb/a/1200x1200bb.jpg"));
-    assert!(!allowed("http://is1-ssl.mzstatic.com/a.jpg"), "https only");
-    assert!(!allowed("https://evil.example/a.jpg"));
-    assert!(!allowed("https://mzstatic.com.evil.example/a.jpg"));
-    assert!(!allowed("file:///etc/passwd"));
+    assert_eq!(kind_of("https://is1-ssl.mzstatic.com/image/thumb/a/1200x1200bb.jpg"), Some(ImageKind::Cover));
+    assert_eq!(kind_of("http://is1-ssl.mzstatic.com/a.jpg"), None, "https only");
+    assert_eq!(kind_of("https://evil.example/a.jpg"), None);
+    assert_eq!(kind_of("https://mzstatic.com.evil.example/a.jpg"), None);
+    assert_eq!(kind_of("file:///etc/passwd"), None);
     // The URL parser turns "\\" into "/": this host is evil.example, whatever the text says.
-    assert!(!allowed("https://evil.example\\.mzstatic.com/a.jpg"));
-    assert!(!allowed("https://user@a.mzstatic.com/a.jpg"), "no userinfo");
-    assert!(!allowed("https://a.mzstatic.com:8443/a.jpg"), "no other port");
-    assert!(allowed("https://mzstatic.com/a.jpg"));
+    assert_eq!(kind_of("https://evil.example\\.mzstatic.com/a.jpg"), None);
+    assert_eq!(kind_of("https://user@a.mzstatic.com/a.jpg"), None, "no userinfo");
+    assert_eq!(kind_of("https://a.mzstatic.com:8443/a.jpg"), None, "no other port");
+    assert_eq!(kind_of("https://mzstatic.com/a.jpg"), Some(ImageKind::Cover));
 }
 
 #[test]
 fn ytimg_thumbnails_are_allowed_and_lookalikes_are_not() {
-    assert!(allowed("https://i.ytimg.com/vi/x/hqdefault.jpg"));
-    assert!(allowed("https://i.ytimg.com/vi/x/hq720.jpg?sqp=-oaymwEX&rs=AOn4CL"));
-    assert!(!allowed("http://i.ytimg.com/vi/x/hqdefault.jpg"), "https only");
-    assert!(!allowed("https://i.ytimg.com.evil.example/vi/x/hqdefault.jpg"));
-    assert!(!allowed("https://i.ytimg.com:8443/vi/x/hqdefault.jpg"), "no other port");
-    assert!(!allowed("https://user@i.ytimg.com/vi/x/hqdefault.jpg"), "no userinfo");
-    assert!(!allowed("https://evil.i.ytimg.com/vi/x/hqdefault.jpg"), "that host only");
-    assert!(!allowed("https://ytimg.com/vi/x/hqdefault.jpg"), "that host only");
+    assert_eq!(kind_of("https://i.ytimg.com/vi/x/hqdefault.jpg"), Some(ImageKind::Thumbnail));
+    assert_eq!(kind_of("https://i.ytimg.com/vi/x/hq720.jpg?sqp=-oaymwEX&rs=AOn4CL"), Some(ImageKind::Thumbnail));
+    assert_eq!(kind_of("http://i.ytimg.com/vi/x/hqdefault.jpg"), None, "https only");
+    assert_eq!(kind_of("https://i.ytimg.com.evil.example/vi/x/hqdefault.jpg"), None);
+    assert_eq!(kind_of("https://i.ytimg.com:8443/vi/x/hqdefault.jpg"), None, "no other port");
+    assert_eq!(kind_of("https://user@i.ytimg.com/vi/x/hqdefault.jpg"), None, "no userinfo");
+    assert_eq!(kind_of("https://evil.i.ytimg.com/vi/x/hqdefault.jpg"), None, "that host only");
+    assert_eq!(kind_of("https://ytimg.com/vi/x/hqdefault.jpg"), None, "that host only");
     assert!(ArtworkFetchError::NotAllowed.to_string().contains("mzstatic.com"));
     assert!(ArtworkFetchError::NotAllowed.to_string().contains("i.ytimg.com"));
 }

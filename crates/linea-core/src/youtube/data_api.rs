@@ -2,11 +2,12 @@
 //! then `videos.list` for their durations (1 unit). Results keep the search's order; a video with
 //! no duration (live, `P0D`; upcoming, none at all) is left out.
 use std::collections::HashMap;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::Value;
 
-use super::{http_client, network, SearchError, SearchResult, SearchSource, Searcher, MAX_RESULTS};
+use super::{largest, network, within, SearchError, SearchResult, SearchSource, Searcher, MAX_RESULTS, SEARCH_DEADLINE};
 
 pub const DATA_API_BASE_URL: &str = "https://www.googleapis.com";
 
@@ -20,17 +21,27 @@ const KEY_REJECTED: [&str; 5] = ["keyInvalid", "forbidden", "API_KEY_INVALID", "
 pub struct DataApi {
     base_url: String,
     key: String,
+    client: reqwest::Client,
+    deadline: Duration,
 }
 
 impl DataApi {
     pub fn new(base_url: String, key: String) -> Self {
-        DataApi { base_url, key }
+        DataApi { base_url, key, client: reqwest::Client::new(), deadline: SEARCH_DEADLINE }
+    }
+
+    /// The test seam for the search deadline.
+    #[cfg(test)]
+    pub(crate) fn with_deadline(mut self, deadline: Duration) -> Self {
+        self.deadline = deadline;
+        self
     }
 
     /// One GET with the key; a non-2xx answer becomes its [`SearchError`].
     async fn get(&self, path: &str, params: &[(&str, &str)]) -> Result<Value, SearchError> {
         let url = format!("{}{path}", self.base_url.trim_end_matches('/'));
-        let response = http_client()?
+        let response = self
+            .client
             .get(url)
             .query(params)
             .query(&[("key", self.key.as_str())])
@@ -48,8 +59,9 @@ impl DataApi {
     }
 }
 
-/// The error of a non-2xx answer: `quotaExceeded` is the quota; a key reason on a 400 or 403 is a
-/// rejected key; anything else is a network error with its status and first reason.
+/// The error of a non-2xx answer: `quotaExceeded` is the quota, whatever the status (Google sends
+/// it with 403); a key reason on a 400 or 403 is a rejected key; anything else is a network error
+/// with its status and first reason.
 fn error_for(status: u16, body: &Value) -> SearchError {
     let error = &body["error"];
     let reasons: Vec<&str> = ["errors", "details"]
@@ -138,19 +150,9 @@ fn unescape_html(text: &str) -> String {
     out
 }
 
-/// The largest thumbnail of a `snippet.thumbnails` object.
-fn largest_thumbnail(thumbnails: &Value) -> Option<String> {
-    thumbnails
-        .as_object()?
-        .values()
-        .max_by_key(|t| t["width"].as_u64().unwrap_or(0) * t["height"].as_u64().unwrap_or(0))
-        .and_then(|t| t["url"].as_str())
-        .map(str::to_string)
-}
-
-#[async_trait]
-impl Searcher for DataApi {
-    async fn search(&self, query: &str) -> Result<Vec<SearchResult>, SearchError> {
+impl DataApi {
+    /// The search itself; [`Searcher::search`] puts the deadline around it.
+    async fn fetch(&self, query: &str) -> Result<Vec<SearchResult>, SearchError> {
         let max = MAX_RESULTS.to_string();
         let found = self
             .get(
@@ -182,11 +184,18 @@ impl Searcher for DataApi {
                     title: unescape_html(snippet["title"].as_str().unwrap_or_default()),
                     channel: unescape_html(snippet["channelTitle"].as_str().unwrap_or_default()),
                     duration_ms,
-                    thumbnail_url: largest_thumbnail(&snippet["thumbnails"]),
+                    thumbnail_url: snippet["thumbnails"].as_object().and_then(|all| largest(all.values())),
                     from: SearchSource::DataApi,
                 })
             })
             .take(MAX_RESULTS)
             .collect())
+    }
+}
+
+#[async_trait]
+impl Searcher for DataApi {
+    async fn search(&self, query: &str) -> Result<Vec<SearchResult>, SearchError> {
+        within(self.deadline, self.fetch(query)).await
     }
 }
