@@ -110,7 +110,19 @@ async function searchInUi(query: string) {
 
 /** A resize recorder in the page: every `resize` event, with the window's inner size. */
 const RECORD_RESIZES = `(() => { window.__lineaResizes = []; if (!window.__lineaResizeHooked) { window.__lineaResizeHooked = true; window.addEventListener('resize', () => window.__lineaResizes.push([Math.round(performance.now()), innerWidth, innerHeight, document.getElementById('linea')?.dataset.surface ?? ''])); } return 'recording'; })()`;
-const resizes = async () => JSON.parse((await evaluate("JSON.stringify(window.__lineaResizes ?? [])")) || "[]") as [number, number, number, string][];
+const resizes = async () => JSON.parse((await evaluate("JSON.stringify(window.__lineaResizes ?? [])")) || "[]") as Resize[];
+
+type Resize = [number, number, number, string];
+type WindowSize = { width: number; height: number };
+
+/** The window landed in one step: no resize the page saw was at a size on the way, only at the size it
+ *  started from (an echo with nothing moved) or at the size it ended at, which is the last one. */
+function landedInOneStep(events: Resize[], start: WindowSize, end: WindowSize): boolean {
+  const at = ([, w, h]: Resize, size: WindowSize) => w === size.width && h === size.height;
+  return events.length > 0 && at(events.at(-1)!, end) && events.every((event) => at(event, start) || at(event, end));
+}
+
+const now = async () => Number(await evaluate("Math.round(performance.now())"));
 
 function settings(): { dockLocked: boolean; lastPlayerSize: [number, number] | null } {
   return JSON.parse(readFileSync(join(process.env.LINEA_CONFIG_DIR ?? "", "settings.json"), "utf8"));
@@ -407,22 +419,28 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect(await surfaceIs("bar")).toBe(true);
     expect(await until(async () => existsSync(join(process.env.LINEA_CONFIG_DIR ?? "", "settings.json")) && settings().dockLocked)).toBe(true);
     const docked = await resizes();
+    const bar = await windowInfo();
     await evaluate(RECORD_RESIZES);
+    const openAt = await now();
     expect((await ctl("player", "open")).code).toBe(0);
     expect(await surfaceIs("youtube")).toBe(true);
     expect(await until(async () => (await windowInfo()).height >= 520)).toBe(true);
     await Bun.sleep(1_000);
     const entered = await resizes();
+    const player = await windowInfo();
     await evaluate(RECORD_RESIZES);
+    const leaveAt = await now();
     expect((await ctl("player", "leave")).code).toBe(0);
     expect(await surfaceIs("bar")).toBe(true);
     expect(await until(async () => (await windowInfo()).height <= 90)).toBe(true);
     // Any late or stray event lands in this second.
     await Bun.sleep(1_500);
     const left = await resizes();
-    console.log(`MEASURE resizes ${process.platform} bar: dock ${JSON.stringify(docked)} enter ${JSON.stringify(entered)} leave ${JSON.stringify(left)} window ${JSON.stringify(await windowInfo())}`);
+    console.log(`MEASURE resizes ${process.platform} bar: dock ${JSON.stringify(docked)} open at ${openAt} enter ${JSON.stringify(entered)} leave at ${leaveAt} ${JSON.stringify(left)} window ${JSON.stringify(await windowInfo())}`);
     expect(await surface()).toBe("bar");
     expect(settings().dockLocked).toBe(true);
+    expect(landedInOneStep(entered, bar, player)).toBe(true);
+    expect(landedInOneStep(left, player, bar)).toBe(true);
     // Back to a tall window: dragging the bar taller unlocks it.
     expect((await ctl("window", "--size", "600x600")).code).toBe(0);
     expect(await until(async () => !settings().dockLocked)).toBe(true);
@@ -439,7 +457,9 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
         return width === 320 && height === 590;
       };
       expect(await until(mini)).toBe(true);
+      const small = await windowInfo();
       await evaluate(RECORD_RESIZES);
+      const openAt = await now();
       expect((await ctl("player", "open")).code).toBe(0);
       expect(await surfaceIs("youtube")).toBe(true);
       expect(await until(async () => {
@@ -448,13 +468,18 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
       })).toBe(true);
       await Bun.sleep(1_000);
       const entered = await resizes();
+      const player = await windowInfo();
       await evaluate(RECORD_RESIZES);
+      const leaveAt = await now();
       expect((await ctl("player", "leave")).code).toBe(0);
       expect(await surfaceIs("nolyrics")).toBe(true);
       expect(await until(mini)).toBe(true);
       await Bun.sleep(1_500);
-      console.log(`MEASURE resizes ${process.platform} mini: enter ${JSON.stringify(entered)} leave ${JSON.stringify(await resizes())} window ${JSON.stringify(await windowInfo())}`);
+      const left = await resizes();
+      console.log(`MEASURE resizes ${process.platform} mini: open at ${openAt} enter ${JSON.stringify(entered)} leave at ${leaveAt} ${JSON.stringify(left)} window ${JSON.stringify(await windowInfo())}`);
       expect(await mini()).toBe(true);
+      expect(landedInOneStep(entered, small, player)).toBe(true);
+      expect(landedInOneStep(left, player, small)).toBe(true);
     } finally {
       await ctl("fake", "--clear");
     }
