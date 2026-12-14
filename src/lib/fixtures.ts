@@ -13,6 +13,7 @@
  */
 
 import { instrumentalDisplayLines } from "./instrumental";
+import type { PlayerStatus, QueueItem, SearchResult } from "./state";
 
 export type FixtureLine = {
   id: string;
@@ -128,7 +129,11 @@ export type PfbFixture = {
    * quem escolhe o componente é o App — e no fixture não há `resize` para
    * derivar dele com confiança.
    */
-  surface?: "oneColumn" | "twoColumn" | "dock";
+  surface?: "oneColumn" | "twoColumn" | "dock" | "youtube";
+  /** A letra tem tempo (padrão `true`); sem tempo, nenhuma linha fica destacada. */
+  synced?: boolean;
+  /** A superfície `youtube`: a fila, a aba aberta e a busca, sem rede (o quadro vira um bloco vazio). */
+  youtube?: YouTubeFixture;
   /** A capa é uma IMAGEM (`data:`), não um `background-image` de CSS. */
   coverIsImage?: boolean;
   /** Estados da letra, para os snapshots `playing1col-resolving` e afins. */
@@ -143,6 +148,43 @@ export type PfbFixture = {
    */
   commandError?: string;
 };
+
+export type YouTubeFixture = {
+  tab: "lyrics" | "queue" | "search";
+  queue: QueueItem[];
+  current: number | null;
+  status: PlayerStatus;
+  query?: string;
+  results?: SearchResult[];
+};
+
+/** Vídeos de teste (ids de 11 caracteres, canal "Linea E2E"), o mesmo catálogo do e2e. */
+const YT_ITEM = (videoId: string, title: string | null, durationMs: number | null, over: Partial<QueueItem> = {}): QueueItem => ({
+  videoId,
+  title,
+  channel: title === null ? null : "Linea E2E",
+  durationMs,
+  thumbnailUrl: null,
+  unplayable: null,
+  from: "innertube",
+  fetchedAtMs: 0,
+  ...over,
+});
+
+const YT_QUEUE: QueueItem[] = [
+  YT_ITEM("lineaplay01", "Red Bottoms", 18_000),
+  YT_ITEM("lineaplay02", "Linea player two", 20_000),
+  YT_ITEM("lineaadvid1", "Linea player ad", 30_000),
+];
+
+const YT_RESULTS: SearchResult[] = [
+  { videoId: "lineaplay01", title: "Linea player one", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: FIXTURE_THUMB, from: "innertube" },
+  { videoId: "lineaplay02", title: "Linea player two", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: FIXTURE_THUMB, from: "innertube" },
+  { videoId: "lineablock1", title: "Linea player blocked", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: FIXTURE_THUMB, from: "innertube" },
+  { videoId: "lineaadvid1", title: "Linea player ad, a title long enough to wrap in a narrow panel", channel: "Linea E2E", durationMs: 30_000, thumbnailUrl: FIXTURE_THUMB, from: "innertube" },
+];
+
+const YT_PLAYING: YouTubeFixture = { tab: "lyrics", queue: YT_QUEUE, current: 0, status: { status: "playing" } };
 
 const BASE: Omit<PfbFixture, "name" | "cover"> = {
   title: "Red Bottoms",
@@ -244,4 +286,36 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     cover: DARK_COVER,
     commandError: "Não deu para fazer isso. Tente de novo.",
   },
+  /** A superfície `youtube` larga: letra ao lado do vídeo (1100×600). */
+  "youtube-beside": { ...BASE, name: "youtube-beside", cover: DARK_COVER, surface: "youtube", youtube: YT_PLAYING },
+  /** A superfície `youtube` alta: letra embaixo do vídeo (520×700). */
+  "youtube-below": { ...BASE, name: "youtube-below", cover: DARK_COVER, surface: "youtube", youtube: YT_PLAYING },
+  /** A aba de busca com resultados (miniaturas de 128×72). */
+  "youtube-search": {
+    ...BASE,
+    name: "youtube-search",
+    cover: DARK_COVER,
+    surface: "youtube",
+    youtube: { ...YT_PLAYING, tab: "search", query: "linea player", results: YT_RESULTS },
+  },
+  /** A fila com um item bloqueado e um item sem título (guarda de 30 dias). */
+  "youtube-queue-blocked": {
+    ...BASE,
+    name: "youtube-queue-blocked",
+    cover: DARK_COVER,
+    surface: "youtube",
+    youtube: {
+      ...YT_PLAYING,
+      tab: "queue",
+      current: 2,
+      queue: [
+        YT_ITEM("lineaplay01", "Linea player one", 20_000),
+        YT_ITEM("lineablock1", "Linea player blocked", 20_000, { unplayable: "embed-blocked" }),
+        YT_ITEM("lineaplay02", "Linea player two", 20_000),
+        YT_ITEM("dQw4w9WgXcQ", null, null, { from: "player" }),
+      ],
+    },
+  },
+  /** Letra sem tempo: todas as linhas, nenhuma destacada. */
+  "youtube-lyrics-unsynced": { ...BASE, name: "youtube-lyrics-unsynced", cover: DARK_COVER, surface: "youtube", synced: false, youtube: YT_PLAYING },
 };

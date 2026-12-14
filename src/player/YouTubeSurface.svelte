@@ -1,0 +1,236 @@
+<script lang="ts">
+  import Icon from "../lib/Icon.svelte";
+  import { t } from "../lib/i18n";
+  import type { LyricLine } from "../lib/instrumental";
+  import type { LyricsPhase, NoLyricsCause } from "../lib/lyricsPhase";
+  import type { SearchResult, SyncStatus, WirePlayer } from "../lib/state";
+  import { playerLayout } from "./layout";
+  import PlayerFrame from "./PlayerFrame.svelte";
+  import PlayerLyrics from "./PlayerLyrics.svelte";
+  import QueuePanel from "./QueuePanel.svelte";
+  import SearchPanel from "./SearchPanel.svelte";
+
+  /**
+   * The YouTube mode: the top strip, the video and the panel (lyrics, queue, search), each in its own
+   * rectangle (`playerLayout`). Nothing sits over the video: no glass, scrim, lens, drag area or
+   * control, and the background is opaque. Only the top strip drags the window.
+   */
+  type Tab = "lyrics" | "queue" | "search";
+  type QueueOp =
+    | { op: "play"; index: number }
+    | { op: "remove"; index: number }
+    | { op: "move"; from: number; to: number };
+
+  let {
+    player,
+    fallbackTitle,
+    lyrics,
+    fixture = null,
+    onQueue,
+    onPlayResult,
+    onAddResult,
+    onLeave,
+    onHide,
+  }: {
+    player: WirePlayer | null;
+    /** The track's title when the queue has none (the state's `nowPlaying`). */
+    fallbackTitle: string;
+    lyrics: {
+      lines: LyricLine[];
+      synced: boolean;
+      currentLineId: string | null;
+      positionMs: number;
+      calibrationOffsetMs: number;
+      phase: LyricsPhase;
+      cause: NoLyricsCause;
+      sync: SyncStatus | null;
+    };
+    /** The snapshot rig: the frame is an empty block, the tab and the search are given. */
+    fixture?: { tab: Tab; query?: string; results?: SearchResult[] } | null;
+    onQueue: (op: QueueOp) => void;
+    onPlayResult: (result: SearchResult) => void;
+    onAddResult: (result: SearchResult) => void;
+    onLeave: () => void;
+    onHide: () => void;
+  } = $props();
+
+  let width = $state(0);
+  let height = $state(0);
+  // svelte-ignore state_referenced_locally
+  let tab = $state<Tab>(fixture?.tab ?? "lyrics");
+
+  const layout = $derived(playerLayout(width, height));
+  const queue = $derived(player?.queue ?? []);
+  const current = $derived(player?.current ?? null);
+  const currentItem = $derived(current === null ? null : (queue[current] ?? null));
+  const title = $derived(currentItem ? (currentItem.title ?? t("youtubeVideo")) : fallbackTitle);
+  const status = $derived(player?.status ?? { status: "idle" as const });
+  const note = $derived(status.status === "failed" ? t("playerFailed") : status.status === "loading" ? t("playerLoading") : null);
+
+  const TABS: { id: Tab; label: "tabLyrics" | "tabQueue" | "tabSearch" }[] = [
+    { id: "lyrics", label: "tabLyrics" },
+    { id: "queue", label: "tabQueue" },
+    { id: "search", label: "tabSearch" },
+  ];
+</script>
+
+<div
+  class="yt"
+  bind:clientWidth={width}
+  bind:clientHeight={height}
+  data-player-layout={layout.mode}
+  data-player-status={status.status}
+  data-player-reason={status.status === "failed" ? status.reason : undefined}
+>
+  <header
+    class="yt__top"
+    style:left="{layout.header.x}px"
+    style:top="{layout.header.y}px"
+    style:width="{layout.header.width}px"
+    style:height="{layout.header.height}px"
+    data-tauri-drag-region
+  >
+    <button type="button" class="yt__button" aria-label={t("leavePlayer")} title={t("leavePlayer")} data-action="leavePlayer" onclick={onLeave}>
+      <Icon name="lyrics" size={14} />
+    </button>
+    <p class="yt__title" data-tauri-drag-region>
+      <span data-tauri-drag-region>{title}</span>
+      {#if note}<span class="yt__note" data-tauri-drag-region>{note}</span>{/if}
+    </p>
+    <button type="button" class="yt__button" aria-label={t("hideWindow")} title={t("hideWindow")} data-action="hideWindow" onclick={onHide}>
+      <Icon name="close" size={12} />
+    </button>
+  </header>
+
+  <PlayerFrame rect={layout.video} placeholder={fixture !== null} />
+
+  <section
+    class="yt__panel"
+    class:is-below={layout.mode === "below"}
+    style:left="{layout.panel.x}px"
+    style:top="{layout.panel.y}px"
+    style:width="{layout.panel.width}px"
+    style:height="{layout.panel.height}px"
+  >
+    <div class="yt__tabs" role="tablist">
+      {#each TABS as entry (entry.id)}
+        <button
+          type="button"
+          role="tab"
+          class="yt__tab"
+          class:is-active={tab === entry.id}
+          aria-selected={tab === entry.id}
+          data-player-tab={entry.id}
+          onclick={() => (tab = entry.id)}
+        >
+          {t(entry.label)}
+        </button>
+      {/each}
+    </div>
+    <div class="yt__body" role="tabpanel">
+      {#if tab === "lyrics"}
+        <PlayerLyrics {...lyrics} />
+      {:else if tab === "queue"}
+        <QueuePanel {queue} {current} onOp={onQueue} />
+      {:else}
+        <SearchPanel
+          onPlay={onPlayResult}
+          onAdd={onAddResult}
+          initial={fixture ? { query: fixture.query ?? "", results: fixture.results ?? [] } : null}
+        />
+      {/if}
+    </div>
+  </section>
+</div>
+
+<style>
+  .yt {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    border-radius: var(--panel-radius);
+    background: var(--surface-base);
+  }
+  .yt__top {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    box-sizing: border-box;
+    padding: 0 8px;
+    border-bottom: 1px solid var(--surface-divider);
+  }
+  .yt__title {
+    display: flex;
+    flex: 1;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    font: var(--font-body-emphasis);
+    color: var(--text-primary);
+    white-space: nowrap;
+  }
+  .yt__title > span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .yt__note {
+    flex: none;
+    font: var(--font-caption);
+    color: var(--text-secondary);
+  }
+  .yt__button {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 28px;
+    height: 24px;
+    border: 0;
+    border-radius: 6px;
+    color: var(--text-control-label);
+    background: var(--surface-control-fill);
+    cursor: pointer;
+  }
+  .yt__button:hover {
+    background: var(--surface-lit-fill);
+  }
+  .yt__panel {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    border-left: 1px solid var(--surface-divider);
+  }
+  .yt__panel.is-below {
+    border-left: 0;
+    border-top: 1px solid var(--surface-divider);
+  }
+  .yt__tabs {
+    display: flex;
+    flex: none;
+    gap: 4px;
+    padding: 12px 12px 0;
+  }
+  .yt__tab {
+    height: 28px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 14px;
+    font: var(--font-chrome);
+    color: var(--text-secondary);
+    background: transparent;
+    cursor: pointer;
+  }
+  .yt__tab.is-active {
+    color: var(--text-primary);
+    background: var(--surface-lit-fill);
+  }
+  .yt__body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+</style>
