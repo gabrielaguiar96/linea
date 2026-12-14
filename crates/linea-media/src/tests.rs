@@ -187,6 +187,12 @@ mod own_session {
     /// A cell holding `author`, written the way the app writes it: by the player's accepted report.
     fn cell_with(author: &str) -> (OwnCell, YouTubePlayer) {
         let cell = OwnCell::default();
+        let player = reporting_into(cell.clone(), author);
+        (cell, player)
+    }
+
+    /// A player whose accepted report writes `author` into `cell`.
+    fn reporting_into(cell: OwnCell, author: &str) -> YouTubePlayer {
         let item = QueueItem {
             video_id: "a".into(),
             title: Some("Shape of You".into()),
@@ -206,13 +212,13 @@ mod own_session {
             video_id: "a".into(),
             state: ReportedState::Playing,
             position_ms: 0,
-            position_at_ms: 0,
+            position_at_ms: linea_core::playback::now_ms(),
             duration_ms: Some(234_000),
             error: None,
             title: Some("Shape of You".into()),
             author: Some(author.into()),
         });
-        (cell, player)
+        player
     }
 
     fn linux() -> OwnIdentity {
@@ -282,6 +288,23 @@ mod own_session {
             let latest = Latest::with_own(OwnIdentity::for_os(os, Path::new(EXE), cell.clone()));
             latest.update(Ok(vec![session(source, "Ed Sheeran", false, 0)]), 0);
             assert!(latest.current_at(0).is_none(), "{os:?}: the paused ghost of the frame");
+        }
+    }
+
+    #[test]
+    fn a_ghost_cached_before_the_author_is_known_is_dropped() {
+        for (os, source) in [(Os::Mac, MAC_WEBVIEW), (Os::Windows, WINDOWS_WEBVIEW)] {
+            // The webview publishes its session before the frame's first report brings the author.
+            let cell = OwnCell::default();
+            let read = Latest::with_own(OwnIdentity::for_os(os, Path::new(EXE), cell.clone()));
+            read.update(Ok(vec![session(source, "Ed Sheeran", true, 0)]), 0);
+            let held = Latest::with_own(OwnIdentity::for_os(os, Path::new(EXE), cell.clone()));
+            held.update(Ok(vec![session(source, "Ed Sheeran", true, 0)]), 0);
+            assert!(read.current_at(0).is_some(), "{os:?}: no author yet, nothing to tell it by");
+            let _player = reporting_into(cell.clone(), "Ed Sheeran");
+            assert!(read.current_at(100).is_none(), "{os:?}: the cached ghost goes when read");
+            held.update(Ok(vec![]), 100);
+            assert!(held.current_at(100).is_none(), "{os:?}: and is never held for the grace");
         }
     }
 }

@@ -30,6 +30,12 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   ```
   The app runs under Xvfb with its own D-Bus session and no sound server; drive it with
   `bun tools/linea-ctl.ts` (`state`, `fake`, `action`, `dom`, `wait`).
+- The system player over MPRIS, end to end (Linux; its own app instance, with the lyric sources on a
+  local fake, so its 3 s limit measures the app and not the network; `LINEA_E2E_MEDIA=1` selects it):
+  ```sh
+  LINEA_E2E=1 LINEA_E2E_MEDIA=1 LINEA_LRCLIB_URL=http://127.0.0.1:47911 \
+    LINEA_NETEASE_URL=http://127.0.0.1:47911 sh scripts/headless/run-linux.sh "bun test tests/e2e/media.e2e.test.ts"
+  ```
 - `LINEA_SYNC_OFFLINE=1` (control builds only, read once at startup): the audio sync takes its audio
   only from the file the control server was given (`fake --audio FILE`), never from yt-dlp or
   YouTube; with no file, a session ends in `unavailable("no-equivalent")`. Every script that runs

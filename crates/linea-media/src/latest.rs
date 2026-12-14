@@ -74,6 +74,19 @@ impl Latest {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Drops a cached own session: on the Mac and on Windows it is known by the player's author,
+    /// which may arrive after the session was cached. Never held for the grace: it goes at once.
+    fn forget_own(&self, state: &mut State) {
+        let own = |np: &Option<NowPlaying>| np.as_ref().is_some_and(|np| is_own_session(np, &self.own));
+        if own(&state.after_grace) {
+            state.after_grace = None;
+        }
+        if own(&state.current) {
+            let replacement = state.after_grace.take();
+            state.settle(replacement);
+        }
+    }
+
     /// Record one read of every session the system reports, at `now_ms`.
     pub fn update(&self, read: Result<Vec<NowPlaying>, String>, now_ms: u64) {
         let mut state = self.lock();
@@ -93,6 +106,7 @@ impl Latest {
                 return;
             }
         };
+        self.forget_own(&mut state);
         let owner = state.current.as_ref().map(|np| np.source.clone());
         match choose(sessions, owner.as_deref()) {
             Some(chosen) if owner_blanked(state.current.as_ref(), &chosen) => state.hold(Some(chosen), now_ms),
@@ -126,6 +140,7 @@ impl Latest {
     /// report arrives (event-driven readers send one blank report and then nothing).
     pub fn current_at(&self, now_ms: u64) -> Option<NowPlaying> {
         let mut state = self.lock();
+        self.forget_own(&mut state);
         if state.blank_since.is_some_and(|since| now_ms.saturating_sub(since) > EMPTY_GRACE_MS) {
             let replacement = state.after_grace.clone();
             state.settle(replacement);
