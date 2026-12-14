@@ -168,8 +168,9 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     );
     expect((await ctl("player", "open")).code).toBe(0);
     expect(await surfaceIs("youtube")).toBe(true);
-    const src = await evaluate("document.querySelector('iframe[data-yt-player]')?.getAttribute('src') ?? ''");
-    expect(await until(async () => /^http:\/\/localhost:\d+\/yt-frame\.html$/.test(await evaluate("document.querySelector('iframe[data-yt-player]')?.getAttribute('src') ?? ''")))).toBe(true);
+    const frameSrc = () => evaluate("document.querySelector('iframe[data-yt-player]')?.getAttribute('src') ?? ''");
+    expect(await until(async () => /^http:\/\/localhost:\d+\/yt-frame\.html$/.test(await frameSrc()))).toBe(true);
+    const src = await frameSrc();
     // frame -> page: the frame's `ready` reached `player_frame_ready` through the page's origin check.
     expect(await until(async () => (await state()).player?.frameReady === true)).toBe(true);
     // page -> frame: a `Load` passes the frame's origin check, and its reports come back.
@@ -182,7 +183,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     const page = await evaluate("location.origin");
     const fromFrame = JSON.parse(await evaluate("JSON.stringify(window.__lineaFrameOrigins)")) as Record<string, number>;
     const probe = JSON.parse(await evaluate("JSON.stringify(window.__lineaProbe)")) as { seen: string; origin: string; ancestor: string | null; referrer: string; parentOrigin: string | null };
-    console.log(`MEASURE origins ${process.platform}: ${JSON.stringify({ page, src: src || "(set later)", frameMessagesByOrigin: fromFrame, frameSeesPageAs: probe.seen, frameOrigin: probe.origin, ancestor: probe.ancestor, referrer: probe.referrer, frameParentOrigin: probe.parentOrigin })}`);
+    console.log(`MEASURE origins ${process.platform}: ${JSON.stringify({ page, src, frameMessagesByOrigin: fromFrame, frameSeesPageAs: probe.seen, frameOrigin: probe.origin, ancestor: probe.ancestor, referrer: probe.referrer, frameParentOrigin: probe.parentOrigin })}`);
     expect(Object.keys(fromFrame)).toEqual([probe.origin]);
     expect(probe.seen).toBe(probe.parentOrigin!);
   }, TEST_LIMIT);
