@@ -354,8 +354,17 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     // The bands drag: each is a drag region, the topmost element at its centre, and clear of the video;
     // the video is still the topmost element at all 25 points.
     const probe = `(() => { const f = document.querySelector('iframe[data-yt-player]'); const r = f.getBoundingClientRect(); let hits = 0; for (let i = 0; i < 5; i += 1) for (let j = 0; j < 5; j += 1) if (document.elementFromPoint(r.left + (r.width * (i + 0.5)) / 5, r.top + (r.height * (j + 0.5)) / 5) === f) hits += 1; const bands = [...document.querySelectorAll('[data-player-band]')].map((b) => { const q = b.getBoundingClientRect(); const clear = q.right <= r.left || r.right <= q.left || q.bottom <= r.top || r.bottom <= q.top; return { drag: b.hasAttribute('data-tauri-drag-region'), top: document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2) === b, clear, height: q.height }; }); return JSON.stringify({ hits, bands }); })()`;
-    const seen = JSON.parse(await evaluate(probe)) as { hits: number; bands: { drag: boolean; top: boolean; clear: boolean; height: number }[] };
+    // Read once the resize has landed: "beside" already holds while the window is still growing
+    // (measured on Windows: bands of 75 and 76 px, a page about 1009 px wide).
+    type Bands = { hits: number; innerWidth: number; bands: { drag: boolean; top: boolean; clear: boolean; height: number }[] };
+    let seen: Bands = { hits: 0, innerWidth: 0, bands: [] };
+    const sized = `(() => { const out = JSON.parse(${probe}); out.innerWidth = window.innerWidth; return JSON.stringify(out); })()`;
+    await until(async () => {
+      seen = JSON.parse(await evaluate(sized)) as Bands;
+      return seen.innerWidth === 1100;
+    });
     console.log(`MEASURE bands ${process.platform} 1100x600: ${JSON.stringify(seen)}`);
+    expect(seen.innerWidth).toBe(1100);
     expect(seen.hits).toBe(25);
     expect(seen.bands).toEqual([
       { drag: true, top: true, clear: true, height: 50 },
