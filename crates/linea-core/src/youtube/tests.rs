@@ -445,3 +445,30 @@ fn the_system_language_gives_hl_and_gl() {
     assert!(body["context"]["client"].get("hl").is_none());
 }
 
+
+#[test]
+fn the_sync_query_names_the_artist_once_and_keeps_the_video_label() {
+    // The owner's track, as Chrome reports it over MPRIS.
+    assert_eq!(equivalent_query("Harry Styles - Coming Up Roses (Official Video)", "HarryStylesVEVO"), "Harry Styles Coming Up Roses (Official Video)");
+    assert_eq!(equivalent_query("Coming Up Roses", "Harry Styles - Topic"), "Harry Styles Coming Up Roses");
+    // An app reports the artist and the song plainly: the query is the two, as before.
+    assert_eq!(equivalent_query("the cure", "Olivia Rodrigo"), "Olivia Rodrigo the cure");
+    assert_eq!(equivalent_query(" Exhibitionism ", " Rebecca Black "), "Rebecca Black Exhibitionism");
+    // Somebody else's name before the dash stays: it is part of the title.
+    assert_eq!(equivalent_query("Here Comes the Sun - Remastered 2009", "The Beatles"), "The Beatles Here Comes the Sun - Remastered 2009");
+    assert_eq!(equivalent_query("Song", ""), "Song");
+}
+
+/// The audio sync's query for the owner's track, as YouTube Music answered it (captured by
+/// `scripts/fixtures/capture-youtube-music.sh roses`): the official video first, with its 4:17.
+#[tokio::test]
+async fn the_owners_sync_query_finds_the_official_video_first() {
+    let fake = fake(|path| match path {
+        p if p.starts_with("/youtubei/v1/search") => (200, include_str!("fixtures/ytm-search-roses.json")),
+        _ => (200, include_str!("fixtures/ytm-queue-roses.json")),
+    })
+    .await;
+    let found = music(&fake.url).search(&equivalent_query("Harry Styles - Coming Up Roses (Official Video)", "HarryStylesVEVO")).await.unwrap();
+    assert_eq!((found[0].video_id.as_str(), found[0].kind, found[0].duration_ms), ("M4qX5wzx-wY", ResultKind::Video, 257_000));
+    assert_eq!((found[1].video_id.as_str(), found[1].kind), ("fO_Z9W1OEfs", ResultKind::Song));
+}
