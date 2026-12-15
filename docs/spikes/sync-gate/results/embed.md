@@ -351,3 +351,7 @@ um `window.open` sem gesto, vindo do quadro, chega a esse gancho (e abriria o na
 Conclusão: no WebView2, uma página dentro do quadro pode abrir o navegador do sistema sem gesto, uma vez por
 chamada. A regra (`player::window::PopupGate`, `POPUP_GAP_MS` = 5 s): no máximo uma abertura a cada 5 s; uma
 recusada não move a janela de tempo e fica no log (warn). Teste `the_browser_opens_at_most_once_per_gap`.
+
+Com a regra, na mesma VM (2026-12-15 11:49 UTC, `youtube-bin-windows` do run 49530556882, commit 4bd7106): as 3
+chamadas sem gesto, 400 ms uma da outra, abriram o navegador **1** vez; as janelas do app ficaram em 1, e
+`a_popup_from_the_frame_opens_no_window` passou.
