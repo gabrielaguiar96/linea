@@ -91,7 +91,7 @@ passo entre leituras.
 
 Não observado em 32 vídeos (PC Linux, IP residencial), em 32 vídeos (Mac do dono), em 32 vídeos (VM Windows) nem nos liberados do GitHub: nenhum vídeo mudou de duração ou
 de id durante a reprodução, e nenhum teve a posição voltando (`timeResets` 0). Para o modo de anúncio do player falso (Task 7),
-não há sequência medida a reproduzir.
+não há sequência medida a reproduzir. Os modos de anúncio do player falso são um modelo, não uma medição.
 
 ## Sessão de mídia do próprio webview
 
@@ -106,7 +106,10 @@ Linea com essa regra.
 | Windows (GSMTC) | `gsmtc:msedgewebview2.exe` | o título do vídeo; artista = canal | o executável do WebView2, igual para qualquer app com WebView2, não o AUMID do app |
 
 No Mac e no Windows o `source` não distingue o Linea de outro app com webview: a Task 3 precisa casar também o
-título e o canal do item atual, não só o `source`.
+canal do item atual, não só o `source`. (Como foi feito: só o canal, contra o artista da sessão, na `OwnCell`; o
+título não entra na regra. Entre dois vídeos a célula aceita o canal do item que está carregando e o último
+relatado, porque o webview pode publicar a sessão nova antes do primeiro relatório; teste
+`between_videos_both_sessions_are_own`.)
 
 ## Decisão
 
@@ -333,3 +336,18 @@ desta rodada, a mesma falha apareceu no `.deb` extraído no PC Linux, com o text
   `.deb` extraído, todas passaram. 2 dos 9 downloads foram recusados (um em cada build), e a nova tentativa
   baixou nos dois: `corrected` 13,6 e 6,6 s depois de `found`, contra 8,6 a 10,0 s (debug) e 4,0 a 4,1 s
   (`.deb`) nas rodadas sem recusa. O `downloadMs` do log soma as duas tentativas (5,3 e 5,0 s).
+
+## Janelas novas sem gesto (revisão final)
+
+O `on_new_window` do wry 0.58.2 recebe só a URL e as `NewWindowFeatures`, sem dizer se houve gesto. A pergunta:
+um `window.open` sem gesto, vindo do quadro, chega a esse gancho (e abriria o navegador do sistema)?
+
+- **WebView2, VM Windows 11 (2026-12-15)**, binário `youtube-bin-windows` do run 49487049339 (commit fa6b1f2),
+  WebView2 do sistema, `LINEA_YT_FAKE=1`, o app na sessão interativa. O teste
+  `a_popup_from_the_frame_opens_no_window` passou (1 pass). Um roteiro de medição chamou `window.open` 3 vezes
+  seguidas, sem gesto, de dentro do quadro: as **3 chegaram ao `on_new_window`** e as janelas do app ficaram em 1.
+- No CI do mesmo commit (`player-windows`) o teste do popup passou, com a mesma leitura.
+
+Conclusão: no WebView2, uma página dentro do quadro pode abrir o navegador do sistema sem gesto, uma vez por
+chamada. A regra (`player::window::PopupGate`, `POPUP_GAP_MS` = 5 s): no máximo uma abertura a cada 5 s; uma
+recusada não move a janela de tempo e fica no log (warn). Teste `the_browser_opens_at_most_once_per_gap`.
