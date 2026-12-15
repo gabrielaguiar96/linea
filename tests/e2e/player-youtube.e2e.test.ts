@@ -11,12 +11,17 @@
 //   cargo build -p linea --features control,tauri/custom-protocol
 //   cargo build -p linea-sync --example transcribe && cargo build -p linea-media --example probe
 //   LINEA_E2E=1 LINEA_E2E_YOUTUBE=1 LINEA_SYNC_OFFLINE=0 LINEA_E2E_RUNTIME_DIR=<dir> \
+//     GST_DEBUG=autodetect:5,GST_ELEMENT_FACTORY:4 \
 //     sh scripts/headless/run-linux.sh "bun test tests/e2e/player-youtube.e2e.test.ts"
+// (on Linux, GST_DEBUG shows which audio sink GStreamer picks: the test requires `fakesink` and no
+// real sink tried.)
 // On macOS and Windows: `bun scripts/run-app.ts bun test tests/e2e/player-youtube.e2e.test.ts` with the
 // same variables and LINEA_ALLOW_WINDOWS=1 (scripts/youtube-real.ts runs it from the CI's binaries).
 // LINEA_E2E_SHOTS=<dir> (Linux): the `youtube` surface in `beside` and `below`, with the search and the
 // queue, captured from the virtual screen.
-// Lines starting with `MEASURE` are the per-OS numbers the plan records (embed.md, heranca.md).
+// Lines starting with `MEASURE` are the per-OS numbers the plan records (embed.md, heranca.md). The
+// sync's own lines (each step's time, each chunk's, why a session ended) come from the control
+// build's app.log (src-tauri/src/control/log.rs), in `$LINEA_CACHE_DIR/app.log` on every runner.
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -41,6 +46,14 @@ const STALL_GAP_MS = 100;
 const HANG = 60_000;
 const CORRECTED_HANG_MS = 360_000;
 const TEST_LIMIT = 15 * 60_000;
+/** What this test cannot measure, by platform, and why: printed with the checks, never a silent pass. */
+const KNOWN_GAPS: Partial<Record<NodeJS.Platform, Record<string, string>>> = {
+  // run-linux.sh is the only Linux runner: Xvfb, with no window manager to minimize a window.
+  linux: { deminiaturize: "Xvfb has no window manager: no window ever reads minimized" },
+};
+/** The `widget_referrer` the frame asks for (yt-frame.js); the page's Referer must not replace it
+ *  (owner's decision 7: the iframe sends none, `referrerpolicy="no-referrer"`). */
+const WIDGET_REFERRER = "https://app.linea.desktop";
 
 type Sync = { status: string; reason?: string; percent?: number } | null;
 type State = {
@@ -130,10 +143,50 @@ function appLog(): string {
   return existsSync(file) ? readFileSync(file, "utf8") : "";
 }
 
-/** The own webview's session as the system source names it (embed.md, "Sessão de mídia do próprio webview"). */
-function ownSource(): string {
+/** The sync's lines in app.log (target `linea_sync`), without the timestamp. */
+function syncLog(): string[] {
+  return appLog()
+    .split("\n")
+    .filter((line) => / linea_sync::/.test(line))
+    .map((line) => line.replace(/^\S+\s+/, "").slice(0, 600));
+}
+
+/** A `key=value` number from a log line. */
+const field = (line: string, key: string) => {
+  const m = line.match(new RegExp(`\\b${key}=(\\d+)`));
+  return m ? Number(m[1]) : null;
+};
+
+/** Where the sync's time went, from its own log: yt-dlp's provisioning, the download and the decode
+ *  (the audio part), the speech server's start, and each chunk's request (the speech part). */
+function syncSplit(lines: string[]) {
+  const one = (message: string, key: string) => {
+    const line = lines.find((l) => l.includes(message));
+    return line ? field(line, key) : null;
+  };
+  const chunks = lines.filter((l) => l.includes("sync chunk transcribed")).map((l) => field(l, "ms"));
+  const done = lines.find((l) => l.includes("sync chunks done"));
+  return {
+    ytdlpReadyMs: one("yt-dlp ready", "ms"),
+    downloadMs: one("sync audio downloaded", "ms"),
+    downloadBytes: one("sync audio downloaded", "bytes"),
+    decodeMs: one("sync audio decoded", "ms"),
+    audioMs: one("sync audio decoded", "audio_ms"),
+    serverReadyMs: one("speech server ready", "ms"),
+    chunkMs: chunks,
+    chunksDone: done ? { sent: field(done, "sent"), silent: field(done, "silent") } : null,
+  };
+}
+
+/** The own webview's session as the system source names it (embed.md, "Sessão de mídia do próprio
+ *  webview"). On Linux, the SHA-256 of the app's own executable path: the process the control server
+ *  runs in (`control.pid`), not the runner's child, which for an AppImage is its launcher. */
+async function ownSource(): Promise<string> {
   if (os === "linux") {
-    const exe = readlinkSync(`/proc/${process.env.LINEA_APP_PID}/exe`);
+    const pid = ((await ctl("state")).output as { control?: { pid?: number } }).control?.pid;
+    if (!pid) throw new Error("the state has no control.pid");
+    const exe = readlinkSync(`/proc/${pid}/exe`);
+    log(`own executable linux: ${exe}`);
     return `mpris:org.webkit.app-${new Bun.CryptoHasher("sha256").update(exe).digest("hex")}`;
   }
   return os === "darwin" ? "mediaremote:com.apple.WebKit.GPU" : "gsmtc:msedgewebview2.exe";
@@ -143,7 +196,7 @@ function ownSource(): string {
  *  rule filters its own executable, never the app's webview). stdin stays open: it ends on close. */
 async function probeSources(seconds: number): Promise<string[]> {
   const bin = process.env.LINEA_PROBE_BIN ? resolve(process.env.LINEA_PROBE_BIN) : resolve(import.meta.dir, `../../target/debug/examples/probe${os === "win32" ? ".exe" : ""}`);
-  expect(existsSync(bin)).toBe(true); // cargo build -p linea-media --example probe
+  if (!existsSync(bin)) throw new Error(`missing ${bin} (cargo build -p linea-media --example probe)`);
   const probe = Bun.spawn([bin, "watch", String(seconds)], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
   const out = await new Response(probe.stdout).text();
   probe.stdin.end();
@@ -151,8 +204,12 @@ async function probeSources(seconds: number): Promise<string[]> {
   const seen = new Set<string>();
   for (const line of out.split("\n")) {
     if (!line.trim()) continue;
-    const np = (JSON.parse(line) as { nowPlaying: { source: string; artist?: string } | null }).nowPlaying;
-    seen.add(np ? `${np.source}|${np.artist ?? ""}` : "none");
+    try {
+      const np = (JSON.parse(line) as { nowPlaying: { source: string; artist?: string } | null }).nowPlaying;
+      seen.add(np ? `${np.source}|${np.artist ?? ""}` : "none");
+    } catch {
+      seen.add(`not json: ${line.slice(0, 80)}`);
+    }
   }
   return [...seen];
 }
@@ -263,59 +320,19 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
     expect(process.env.LINEA_SYNC_OFFLINE).toBe("0"); // the sync downloads the video's own audio
     expect(process.env.LINEA_E2E_RUNTIME_DIR).toBeTruthy();
     expect(process.env.LINEA_CACHE_DIR).toBeTruthy();
-    if (os === "linux") log(`load linux: ${readFileSync("/proc/loadavg", "utf8").trim()}`);
-
-    expect((await ctl("fake", "--clear")).code).toBe(0);
-    expect((await ctl("player", "key", "--clear")).code).toBe(0);
-    expect((await ctl("player", "clear")).code).toBe(0);
-    expect(await evaluate(RECORDER)).toBe("recording");
-
-    // The real search (InnerTube, no key) has the video.
-    const searched = Date.now();
-    const found = await ctl("player", "search", QUERY);
-    log(`search ${os}: ${Date.now() - searched} ms, code ${found.code}`);
-    expect(found.code).toBe(0);
-    const results = (found.output as { results: Result[] }).results;
-    log(`search results ${os}: ${JSON.stringify(results.slice(0, 5).map((r) => [r.videoId, r.title, r.channel, r.durationMs]))}`);
-    const hit = results.find((r) => r.videoId === VIDEO);
-    expect(hit).toBeDefined();
-
-    // Add and play: the position at 10 s within 30 s, with no error (153 included).
-    const add = ["player", "add", "--id", hit!.videoId, "--title", hit!.title, "--channel", hit!.channel, "--duration", String(hit!.durationMs)];
-    expect((await ctl(...add)).code).toBe(0);
-    const played = Date.now();
-    expect((await ctl("player", "play", "0")).code).toBe(0);
-    const watch = watchState(played);
-    const early: [number, string, number | null, number | null, string, string | null | undefined][] = [];
-    let firstPlaying: number | null = null;
-    let at10: number | null = null;
-    let failed: string | null = null;
-    while (Date.now() - played < PLAYED_WITHIN_MS && at10 === null && failed === null) {
-      const s = await state();
-      const status = s.player?.status.status ?? "";
-      early.push([Date.now() - played, status, s.positionMs, s.activeLine, s.lyrics.status, s.nowPlaying?.videoId]);
-      if (status === "playing" && firstPlaying === null) firstPlaying = Date.now() - played;
-      if (status === "failed" || s.player?.queue[0]?.unplayable) failed = JSON.stringify({ status: s.player?.status, unplayable: s.player?.queue[0]?.unplayable });
-      if (status === "playing" && s.nowPlaying?.videoId === VIDEO && (s.positionMs ?? 0) >= PLAYED_S * 1000) at10 = Date.now() - played;
-      await Bun.sleep(100);
+    if (os === "linux") {
+      expect(process.env.GST_DEBUG ?? "").toContain("autodetect:5"); // the audio sink check below
+      log(`load linux: ${readFileSync("/proc/loadavg", "utf8").trim()}`);
     }
-    const startSnaps = await snaps();
-    const firstState1 = startSnaps.find((s) => s[1] === 1);
-    log(`play ${os}: status playing ${firstPlaying} ms after the play command, frame's first state 1 ${firstState1 ? firstState1[0] - played : null} ms, position ${PLAYED_S} s at ${at10} ms`);
-    log(`play timeline ${os}: ${JSON.stringify(timeline(startSnaps, played))}`);
-    const errors = startSnaps.filter((s) => s[5] !== null).map((s) => s[5]);
-    // Only the search and the playing stop the test here: nothing else can be measured without them.
-    if (failed !== null || errors.length > 0 || at10 === null) await watch.stop();
-    expect(failed).toBeNull();
-    expect(errors).toEqual([]);
-    expect(at10).not.toBeNull();
+    // The speech server's backend, as the provisioning chose it (Linux, Windows); the Mac is Metal.
+    const backendFile = join(process.env.LINEA_E2E_RUNTIME_DIR!, "models", "backend.json");
+    log(`speech backend ${os}: ${existsSync(backendFile) ? readFileSync(backendFile, "utf8").trim() : os === "darwin" ? "Metal (the Mac build)" : "no backend.json"}`);
 
-    // From here on, every check is collected and asserted at the very end, after every MEASURE line:
-    // the Mac runs once, with its owner present, and one failed check must not lose the rest.
     const failures: string[] = [];
     const check = (name: string, ok: boolean, detail: unknown = "") => {
       if (!ok) failures.push(`${name}${detail === "" ? "" : `: ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`);
     };
+    // A step that throws is a failure of that step only: the later ones still run and print.
     const attempt = async (name: string, step: () => Promise<void>) => {
       try {
         await step();
@@ -323,25 +340,84 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
         failures.push(`${name}: ${error instanceof Error ? error.message.split("\n")[0] : error}`);
       }
     };
+    const gaps = KNOWN_GAPS[os] ?? {};
+    let watch: ReturnType<typeof watchState> | null = null;
     try {
+      expect((await ctl("fake", "--clear")).code).toBe(0);
+      expect((await ctl("player", "key", "--clear")).code).toBe(0);
+      expect((await ctl("player", "clear")).code).toBe(0);
+      expect(await evaluate(RECORDER)).toBe("recording");
+
+      // The real search (InnerTube, no key) has the video.
+      const searched = Date.now();
+      const found = await ctl("player", "search", QUERY);
+      log(`search ${os}: ${Date.now() - searched} ms, code ${found.code}`);
+      expect(found.code).toBe(0);
+      const results = (found.output as { results: Result[] }).results;
+      log(`search results ${os}: ${JSON.stringify(results.slice(0, 5).map((r) => [r.videoId, r.title, r.channel, r.durationMs]))}`);
+      const hit = results.find((r) => r.videoId === VIDEO);
+      expect(hit).toBeDefined();
+
+      // Add and play: the position at 10 s within 30 s, with no error (153 included).
+      const add = ["player", "add", "--id", hit!.videoId, "--title", hit!.title, "--channel", hit!.channel, "--duration", String(hit!.durationMs)];
+      expect((await ctl(...add)).code).toBe(0);
+      const played = Date.now();
+      expect((await ctl("player", "play", "0")).code).toBe(0);
+      watch = watchState(played);
+      const early: [number, string, number | null, number | null, string, string | null | undefined][] = [];
+      let firstPlaying: number | null = null;
+      let at10: number | null = null;
+      let failed: string | null = null;
+      while (Date.now() - played < PLAYED_WITHIN_MS && at10 === null && failed === null) {
+        const s = await state();
+        const status = s.player?.status.status ?? "";
+        early.push([Date.now() - played, status, s.positionMs, s.activeLine, s.lyrics.status, s.nowPlaying?.videoId]);
+        if (status === "playing" && firstPlaying === null) firstPlaying = Date.now() - played;
+        if (status === "failed" || s.player?.queue[0]?.unplayable) failed = JSON.stringify({ status: s.player?.status, unplayable: s.player?.queue[0]?.unplayable });
+        if (status === "playing" && s.nowPlaying?.videoId === VIDEO && (s.positionMs ?? 0) >= PLAYED_S * 1000) at10 = Date.now() - played;
+        await Bun.sleep(100);
+      }
+      const startSnaps = await snaps();
+      const firstState1 = startSnaps.find((s) => s[1] === 1);
+      log(`play ${os}: status playing ${firstPlaying} ms after the play command, frame's first state 1 ${firstState1 ? firstState1[0] - played : null} ms, position ${PLAYED_S} s at ${at10} ms`);
+      log(`play timeline ${os}: ${JSON.stringify(timeline(startSnaps, played))}`);
+      const errors = startSnaps.filter((s) => s[5] !== null).map((s) => s[5]);
+      // Only the search and the playing stop the test here (the `finally` still clears the player):
+      // nothing else can be measured without them.
+      expect(failed).toBeNull();
+      expect(errors).toEqual([]);
+      expect(at10).not.toBeNull();
+
+      // From here on, every check is collected and asserted at the very end, after every MEASURE line:
+      // the Mac runs once, with its owner present, and one failed check must not lose the rest.
+
       // The position moves at the wall clock's pace (a sink that ignores the clock would run fast).
-      const rateFrom = (await snaps()).filter((s) => s[1] === 1 && s[3] === VIDEO).at(-1)!;
-      await Bun.sleep(RATE_WINDOW_MS);
-      const rateTo = (await snaps()).filter((s) => s[1] === 1 && s[3] === VIDEO).at(-1)!;
-      const rate = (rateTo[2] - rateFrom[2]) / ((rateTo[0] - rateFrom[0]) / 1000);
-      log(`rate ${os}: ${rate.toFixed(4)} (${(rateTo[2] - rateFrom[2]).toFixed(3)} s of video in ${rateTo[0] - rateFrom[0]} ms)`);
-      check("rate within ±10 %", Math.abs(rate - 1) <= RATE_SLACK, rate);
+      await attempt("rate", async () => {
+        const playingSnap = async () => {
+          const last = (await snaps()).filter((s) => s[1] === 1 && s[3] === VIDEO).at(-1);
+          if (!last) throw new Error("no PLAYING snapshot of the video");
+          return last;
+        };
+        const rateFrom = await playingSnap();
+        await Bun.sleep(RATE_WINDOW_MS);
+        const rateTo = await playingSnap();
+        const rate = (rateTo[2] - rateFrom[2]) / ((rateTo[0] - rateFrom[0]) / 1000);
+        log(`rate ${os}: ${rate.toFixed(4)} (${(rateTo[2] - rateFrom[2]).toFixed(3)} s of video in ${rateTo[0] - rateFrom[0]} ms)`);
+        check("rate within ±10 %", Math.abs(rate - 1) <= RATE_SLACK, rate);
+      });
 
       // The lyrics, from the real LRCLIB and NetEase.
-      await until(async () => watch.first(([, , lyrics]) => lyrics === "found") !== null);
-      const foundMs = watch.first(([, , lyrics]) => lyrics === "found");
+      const watching = watch;
+      await until(async () => watching.first(([, , lyrics]) => lyrics === "found") !== null);
+      const foundMs = watching.first(([, , lyrics]) => lyrics === "found");
       const shown = await state();
       log(`lyrics ${os}: ${foundMs === null ? `not found (${shown.lyrics.status})` : `found ${foundMs} ms after the play command`} (origin ${shown.lyrics.origin}); now playing ${JSON.stringify(shown.nowPlaying && { source: shown.nowPlaying.source, title: shown.nowPlaying.title, artist: shown.nowPlaying.artist })}`);
       log(`lyrics early ${os}: ${JSON.stringify(early.filter((_, i) => i % 5 === 0))}`);
       check("lyrics found", foundMs !== null, shown.lyrics.status);
 
-      // Identity (owner's decision 7): what YouTube's frame was given, as the frame reads it. Recorded
-      // only: the IFrame API, not Linea, writes `widget_referrer` and `gporigin` into the embed's URL.
+      // Identity (owner's decision 7): what YouTube's frame was given, as the control build's
+      // yt-identity.js reads it. The IFrame API writes `widget_referrer` and `gporigin` into the embed's
+      // URL; with no Referer from the page it keeps the `widget_referrer` the frame asks for.
       await attempt("identity", async () => {
         await evaluate("(() => { const f = document.querySelector('iframe[data-yt-player]'); f.contentWindow.postMessage({ linea: 1, identity: true }, new URL(f.src).origin); return 'asked'; })()");
         if (!(await until(async () => (await evaluate("String(!!window.__lineaIdentity)")) === "true", 10_000))) throw new Error("the frame never answered");
@@ -350,15 +426,20 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
         const params = { embedOrigin: src?.searchParams.get("origin"), widgetReferrer: src?.searchParams.get("widget_referrer"), gporigin: src?.searchParams.get("gporigin") };
         log(`identity ${os}: ${JSON.stringify({ page: await evaluate("location.origin"), ...identity, ...params })}`);
         check("the embed's origin is the frame's", params.embedOrigin === identity.frameOrigin, params.embedOrigin);
+        check("the frame gets no Referer from the page", identity.referrer === "", identity.referrer);
+        check(`widget_referrer is ${WIDGET_REFERRER}`, params.widgetReferrer === WIDGET_REFERRER, params.widgetReferrer);
       });
 
       // The webview's own session: the system sees it, and the app's clock is never it.
-      const own = ownSource();
-      const whilePlaying = await probeSources(3);
-      const app = await state();
-      log(`own session ${os}: expected ${own}; the system source sees ${JSON.stringify(whilePlaying)}; the app's clock ${app.nowPlaying?.source}`);
-      check("the system source sees the webview's own session", whilePlaying.some((s) => s.startsWith(own)), whilePlaying);
-      check("the app's clock is the player while it plays", app.nowPlaying?.source === "linea:youtube", app.nowPlaying?.source);
+      let own = "";
+      await attempt("own session", async () => {
+        own = await ownSource();
+        const whilePlaying = await probeSources(3);
+        const app = await state();
+        log(`own session ${os}: expected ${own}; the system source sees ${JSON.stringify(whilePlaying)}; the app's clock ${app.nowPlaying?.source}`);
+        check("the system source sees the webview's own session", whilePlaying.some((s) => s.startsWith(own)), whilePlaying);
+        check("the app's clock is the player while it plays", app.nowPlaying?.source === "linea:youtube", app.nowPlaying?.source);
+      });
 
       // The video is never covered, in both layouts, with the search and the queue showing; on Linux,
       // the captures for the owner.
@@ -386,11 +467,14 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
       // Minimizing pauses; playing again brings the window back, and the player keeps playing while the
       // OS un-minimizes it (plan 5, Task 5: a reading of "minimized" after the reopen would pause it).
       await attempt("deminiaturize", async () => {
-        expect((await ctl("window", "--minimize")).code).toBe(0);
-        if (!(await until(async () => (await windowInfo()).minimized, 5_000))) {
-          log(`deminiaturize ${os}: the window never read minimized within 5 s (Xvfb has no window manager; a borderless window may not minimize): not measured`);
+        if (gaps.deminiaturize) {
+          log(`deminiaturize ${os}: not measured (known gap: ${gaps.deminiaturize})`);
           return;
         }
+        expect((await ctl("window", "--minimize")).code).toBe(0);
+        const minimized = await until(async () => (await windowInfo()).minimized, 5_000);
+        check("the window minimizes", minimized, await windowInfo());
+        if (!minimized) return;
         const paused = await until(async () => (await state()).player?.status.status === "paused", 10_000);
         check("minimizing pauses", paused, (await state()).player?.status);
         // The lyrics' play (the router's `Play`): from where it paused, and it shows the window first.
@@ -418,13 +502,16 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
 
       // The audio sync, from the video's own audio: `corrected`, timed from `found` (the watch saw both).
       const settled = ([, , , sync]: [number, string, string, string]) => sync.includes('"corrected"') || sync.includes('"unavailable"');
-      await until(async () => watch.first(settled) !== null, CORRECTED_HANG_MS);
-      await watch.stop();
-      const correctedMs = watch.first(([, , , sync]) => sync.includes('"corrected"'));
-      const steps = watch.samples.filter((sample, i) => i === 0 || sample[3] !== watch.samples[i - 1][3]).map(([t, , , sync]) => `+${t}ms ${sync}`);
-      log(`sync ${os}: ${correctedMs === null ? "not corrected" : `corrected ${foundMs === null ? "?" : correctedMs - foundMs} ms after found (${correctedMs} ms after the play command)`}; steps ${JSON.stringify(steps)}`);
-      if (correctedMs === null) console.log(appLog().split("\n").slice(-40).join("\n"));
-      check("the sync corrected the lyrics", correctedMs !== null, steps.at(-1));
+      await until(async () => watching.first(settled) !== null, CORRECTED_HANG_MS);
+      await watching.stop();
+      const atSettled = syncLog();
+      const correctedMs = watching.first(([, , , sync]) => sync.includes('"corrected"'));
+      const steps = watching.samples.filter((sample, i) => i === 0 || sample[3] !== watching.samples[i - 1][3]).map(([t, , , sync]) => `+${t}ms ${sync}`);
+      // Why it ended, in the sync's own words (yt-dlp's last stderr lines for a download).
+      const warnings = atSettled.filter((line) => line.startsWith("WARN"));
+      log(`sync ${os}: ${correctedMs === null ? "not corrected" : `corrected ${foundMs === null ? "?" : correctedMs - foundMs} ms after found (${correctedMs} ms after the play command)`}; steps ${JSON.stringify(steps)}; app.log warnings ${JSON.stringify(warnings)}`);
+      log(`sync split ${os} (until it settled): ${JSON.stringify(syncSplit(atSettled))}`);
+      check("the sync corrected the lyrics", correctedMs !== null, `${steps.at(-1)} ${JSON.stringify(warnings)}`);
 
       // The clock's readings while genuinely playing: how often the stall rule would fire falsely.
       const all = await snaps();
@@ -444,28 +531,37 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
         expect((await ctl("window", "--hide")).code).toBe(0);
         check("hiding stops the player", await until(async () => (await state()).player?.status.status === "idle"), (await state()).player?.status);
         const hidden: (string | null)[] = [];
-        const watching = probeSources(3);
+        const probing = probeSources(3);
         const watchEnd = Date.now() + 3_000;
         while (Date.now() < watchEnd) {
           hidden.push((await state()).nowPlaying?.source ?? null);
           await Bun.sleep(200);
         }
-        const afterHide = await watching;
+        const afterHide = await probing;
         log(`own session after hide ${os}: the system source sees ${JSON.stringify(afterHide)}; the app's clock ${JSON.stringify([...new Set(hidden)])}`);
+        // Exercised only while the system still sees the webview's session: otherwise the clock check
+        // below would pass on nothing.
+        check("after hide, the system source still sees the webview's own session", own !== "" && afterHide.some((s) => s.startsWith(own)), afterHide);
         check("after hide, the app's clock is never the webview's own session", hidden.every((source) => source === null || !source.startsWith(own)), [...new Set(hidden)]);
       });
 
+      // The whole sync, once the session is over (the hide ended it): every chunk it sent.
+      log(`sync split ${os} (end): ${JSON.stringify(syncSplit(syncLog()))}`);
+
       if (os === "linux") {
-        // autoaudiosink's choice: with no usable sink it plugs `fakesink`, named `fake-audio-sink`.
-        const sinks = appLog().split("\n").filter((line) => /fake-audio-sink|creating element "fakesink"|autoaudiosink.*(Testing|done trying|kid)/.test(line));
-        log(`audio sink linux (GST_DEBUG=${process.env.GST_DEBUG ?? ""}): ${JSON.stringify(sinks.slice(0, 12).map((l) => l.replace(/\x1b\[[0-9;]*m/g, "").replace(/^.*?(\w+\.c:\d+)/, "$1").slice(0, 160)))}`);
+        // autoaudiosink's choice: every real sink ranked out (run-linux.sh), so it tries none and
+        // plugs `fakesink`, named `fake-audio-sink`.
+        const sinks = appLog().split("\n").filter((line) => /fake-audio-sink|creating element "fakesink"|autoaudiosink.*(Testing|done trying|kid)/.test(line)).map((l) => l.replace(/\x1b\[[0-9;]*m/g, "").replace(/^.*?(\w+\.c:\d+)/, "$1").slice(0, 160));
+        log(`audio sink linux (GST_DEBUG=${process.env.GST_DEBUG ?? ""}): ${JSON.stringify(sinks.slice(0, 12))}`);
+        check("no real audio sink is tried", !sinks.some((line) => /Testing/.test(line)), sinks.filter((line) => /Testing/.test(line)));
+        check("the audio goes to fakesink", sinks.some((line) => /fakesink|fake-audio-sink/.test(line)), sinks.slice(0, 4));
         log(`load linux end: ${readFileSync("/proc/loadavg", "utf8").trim()}`);
       }
     } finally {
-      await watch.stop();
+      await watch?.stop();
       await ctl("player", "clear");
     }
-    log(`checks ${os}: ${failures.length === 0 ? "all passed" : JSON.stringify(failures)}`);
+    log(`checks ${os}: ${failures.length === 0 ? "all passed" : JSON.stringify(failures)}; known gaps ${JSON.stringify(gaps)}`);
     expect(failures).toEqual([]);
   }, TEST_LIMIT);
 });

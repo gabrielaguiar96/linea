@@ -370,7 +370,12 @@ impl OnDemandYtDlp {
     pub fn new(cache: PathBuf) -> Self {
         Self(OnDemand::new(move || {
             let cache = cache.clone();
-            Box::pin(async move { YtDlp::new(&cache).await })
+            Box::pin(async move {
+                let started = std::time::Instant::now();
+                let ytdlp = YtDlp::new(&cache).await?;
+                tracing::info!(ms = started.elapsed().as_millis() as u64, "yt-dlp ready");
+                Ok(ytdlp)
+            })
         }))
     }
 }

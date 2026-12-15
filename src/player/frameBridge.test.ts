@@ -114,8 +114,15 @@ describe("frame bridge", () => {
     expect(attributes).toEqual({
       sandbox: "allow-scripts allow-same-origin allow-popups allow-presentation",
       allow: "autoplay; encrypted-media; fullscreen; picture-in-picture",
+      referrerpolicy: "no-referrer",
     });
     expect(attributes.sandbox).not.toContain("allow-top-navigation");
+  });
+
+  test("the_page_sends_the_frame_no_referer", () => {
+    // Owner's decision 7 (2026-12-14): WebView2's page (http://tauri.localhost) sent its Referer to
+    // the frame, and YouTube's IFrame API put it in place of the `widget_referrer` the frame asks for.
+    expect(frameAttributes().referrerpolicy).toBe("no-referrer");
   });
 
   test("a_ready_from_an_earlier_stay_never_drives_the_new_frame", async () => {

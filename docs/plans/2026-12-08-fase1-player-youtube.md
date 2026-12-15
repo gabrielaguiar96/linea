@@ -732,7 +732,7 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
 - **Create:** `tests/e2e/player-youtube.e2e.test.ts` (`LINEA_E2E_YOUTUBE=1`; sem ele, pula; com ele, a falta de rede ou de codec reprova).
 - **Modify:**
   - `scripts/headless/run-linux.sh`:
-    - `GST_PLUGIN_FEATURE_RANK=pulsesink:NONE,pipewiresink:NONE,alsasink:NONE,osssink:NONE,jackaudiosink:NONE`, para o `autoaudiosink` do WebKitGTK cair no `fakesink`: o player anda e nenhum som sai;
+    - `GST_PLUGIN_FEATURE_RANK=pulsesink:NONE,pipewiresink:NONE,alsasink:NONE,osssink:NONE,oss4sink:NONE,openalsink:NONE,jackaudiosink:NONE`, para o `autoaudiosink` do WebKitGTK cair no `fakesink`: o player anda e nenhum som sai (emenda da Task 8, rodada 1: `oss4sink` e `openalsink` entraram na lista, porque o `autoaudiosink` testava os dois antes do `fakesink`; a regra 4 do AGENTS.md vence o valor literal original);
     - `LINEA_SYNC_OFFLINE` passa a aceitar `0` explícito, só para este teste.
   - `.github/workflows/player.yml`: um job manual (`workflow_dispatch`) por SO para o teste real.
   - `AGENTS.md`: a seção do player (modo YouTube na janela flutuante, quadro por localhost, seams, como rodar cada e2e).

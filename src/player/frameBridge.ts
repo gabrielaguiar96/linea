@@ -17,11 +17,15 @@ export interface PlayerConfig {
 /**
  * The frame's iframe attributes, in one place. No `allow-top-navigation` (not even by gesture):
  * neither the frame nor YouTube's iframe inside it can take the `main` window away from the app.
+ * No Referer to the frame (owner's decision 7): on Windows the page's `http://tauri.localhost/` became
+ * the frame's `document.referrer`, and YouTube's IFrame API sent it in place of the frame's own
+ * `widget_referrer`.
  */
-export function frameAttributes(): { sandbox: string; allow: string } {
+export function frameAttributes(): { sandbox: string; allow: string; referrerpolicy: "no-referrer" } {
   return {
     sandbox: "allow-scripts allow-same-origin allow-popups allow-presentation",
     allow: "autoplay; encrypted-media; fullscreen; picture-in-picture",
+    referrerpolicy: "no-referrer",
   };
 }
 

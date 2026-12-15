@@ -18,6 +18,8 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(feature = "control")]
+    control::log::init();
     let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
     #[cfg(feature = "control")]
     let builder = builder.invoke_handler(tauri::generate_handler![

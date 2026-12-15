@@ -50,8 +50,9 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
     sh scripts/headless/run-linux.sh "bun test tests/e2e/player.e2e.test.ts"
   ```
   On macOS and Windows the same suite runs through `bun scripts/run-app.ts <command>`, which opens the
-  app's window and so refuses to run without `LINEA_ALLOW_WINDOWS=1`: only the CI machines
-  (`.github/workflows/player.yml`) set it.
+  app's window and so refuses to run without `LINEA_ALLOW_WINDOWS=1`. The CI machines
+  (`.github/workflows/player.yml`) set it; a person sets it only to run the real-YouTube e2e on their
+  own machine, knowingly (`scripts/youtube-real.ts`, below), never as a default.
 - `LINEA_SYNC_OFFLINE=1` (control builds only, read once at startup): the audio sync takes its audio
   only from the file the control server was given (`fake --audio FILE`, or `player audio ID FILE` for
   that player video), never from yt-dlp or YouTube; with no file, a session ends in
@@ -86,8 +87,12 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   checking the other's origin (`yt-frame.js`, `src/player/frameBridge.ts`).
 - **Seams, control builds only** (the release guard checks none is in a release binary):
   `LINEA_INNERTUBE_URL` and `LINEA_DATA_API_URL` (the searches' base) and `LINEA_YT_FAKE=1` (the frame
-  loads the fake player, `yt-fake.js`, instead of YouTube's). The control CLI drives the player:
-  `player search | add | play | remove | move | clear | open | leave | key | audio`,
+  loads the fake player, `yt-fake.js`, instead of YouTube's). The frame page of a control build also
+  loads `yt-identity.js`, which tells the page what YouTube's frame was given (its `origin`,
+  `widget_referrer`). The page sends the frame no Referer (`referrerpolicy="no-referrer"`, owner's
+  decision 7). A control build logs to stderr (`src-tauri/src/control/log.rs`: the sync at info,
+  the rest at warn), which every runner keeps as the app's `app.log`. The control CLI drives the
+  player: `player search | add | play | remove | move | clear | open | leave | key | audio`,
   `window --size | --hide | --minimize` and `wait --player`.
 - **Its e2e with the fake player:** above, in "How to test".
 - **The e2e with the real YouTube** (`tests/e2e/player-youtube.e2e.test.ts`, `LINEA_E2E_YOUTUBE=1`):
@@ -95,12 +100,15 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   GitHub's machines, so **in CI it only runs by `workflow_dispatch`** (the `youtube-*` jobs of
   `player.yml`), and its numbers come from machines with a residential IP:
   - Linux, under Xvfb, with the audio to `fakesink` (needs the GStreamer codecs
-    `gstreamer1.0-plugins-bad` and `gstreamer1.0-libav`):
+    `gstreamer1.0-plugins-bad` and `gstreamer1.0-libav`; `GST_DEBUG` lets the test check that no
+    real sink was tried):
     ```sh
     cargo build -p linea-sync --example transcribe && cargo build -p linea-media --example probe
     LINEA_E2E=1 LINEA_E2E_YOUTUBE=1 LINEA_SYNC_OFFLINE=0 LINEA_E2E_RUNTIME_DIR=<dir> \
+      GST_DEBUG=autodetect:5,GST_ELEMENT_FACTORY:4 \
       sh scripts/headless/run-linux.sh "bun test tests/e2e/player-youtube.e2e.test.ts"
     ```
+    `LINEA_APP_BIN` runs another build under the same runner (a packaged one, built with `control`).
   - Mac and Windows, from the binaries the `player` workflow uploads (`youtube-bin-macos`,
     `youtube-bin-windows`): `LINEA_ALLOW_WINDOWS=1 bun scripts/youtube-real.ts <run id | .tgz>`. It opens
     the app's window and plays sound, so on a person's Mac it runs only when that person chooses to.

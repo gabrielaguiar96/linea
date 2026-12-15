@@ -1,5 +1,6 @@
 //! Control CLI endpoint (spec 7.4). Compiled only with the `control` feature.
 pub mod local_audio;
+pub mod log;
 pub mod server;
 
 #[cfg(test)]

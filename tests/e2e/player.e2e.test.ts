@@ -428,16 +428,34 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     // The adversarial ad: the player says PLAYING through the 5 s ad while the content's time stands
     // at 0. The clock must hold there (no run ahead and snap back at every report), the first line
     // (1 s) must never show, and once the content plays the clock only moves forward.
+    // The window is timed from the frame's own start of the ad (its first PLAYING snapshot, by the
+    // frame's clock), not from when a poll saw it: on a loaded machine a poll, or the wait for the
+    // lyrics, can come seconds late, and the window would run past the ad.
     await reset();
     await add("lineaadply1");
+    expect(
+      await evaluate(`(() => {
+        window.__lineaAdStart = null;
+        if (!window.__lineaAdWatch) {
+          window.__lineaAdWatch = true;
+          window.addEventListener('message', (e) => {
+            const f = document.querySelector('iframe[data-yt-player]');
+            const s = e.data && e.data.linea === 1 ? e.data.snapshot : null;
+            if (f && e.source === f.contentWindow && s && s.videoId === 'lineaadply1' && s.state === 1 && window.__lineaAdStart === null) window.__lineaAdStart = s.nowMs;
+          });
+        }
+        return 'watching';
+      })()`),
+    ).toBe("watching");
     expect((await ctl("player", "play", "0")).code).toBe(0);
-    expect(await playerIs("playing", "lineaadply1")).toBe(true);
-    const started = Date.now();
-    expect((await ctl("wait", "--state", "found", "--timeout", "3000")).code).toBe(0);
-    const during: [number, number | null, number | null, string | undefined, boolean | undefined][] = [];
-    while (Date.now() - started < 3_500) {
+    let adStart = 0;
+    expect(await until(async () => (adStart = Number(await evaluate("String(window.__lineaAdStart ?? 0)"))) > 0, 10_000)).toBe(true);
+    // [ms since the ad started, position, active line, player status, clock moving, lyrics status]
+    const during: [number, number | null, number | null, string | undefined, boolean | undefined, string][] = [];
+    // The ad lasts 5 s from `adStart`: the window ends 0.5 s before that, so it stays inside the ad.
+    while (Date.now() < adStart + 4_500) {
       const s = await state();
-      during.push([Date.now() - started, s.positionMs, s.activeLine, s.player?.status.status, s.nowPlaying?.playing]);
+      during.push([Date.now() - adStart, s.positionMs, s.activeLine, s.player?.status.status, s.nowPlaying?.playing, s.lyrics.status]);
       await Bun.sleep(100);
     }
     // Still in the ad: the mode is open, so the lyrics' play/pause button is not on screen (it is
@@ -445,15 +463,18 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     // playing, its clock held) is `transportPlaying`, covered by `src/lib/state.test.ts`.
     expect(await surface()).toBe("youtube");
     expect(await evaluate("String(document.querySelector('[data-action=playPause]') === null)")).toBe("true");
-    // Two reports a snapshot apart (250 ms) show the stand; from 700 ms on, the clock holds still.
-    const held = during.filter(([t]) => t >= 700).map(([, p]) => p);
-    console.log(`MEASURE stalled ad ${process.platform}: ${during.length} samples, positions ${JSON.stringify([...new Set(during.map(([, p]) => p))])}`);
+    // Two reports a snapshot apart (250 ms) show the stand; from 700 ms on, the clock holds still. The
+    // line check means something only once the lyrics are there: the held samples are those with
+    // the lyrics found (a local fake: found well inside the ad).
+    const split = during.filter(([t, , , , , lyrics]) => t >= 700 && lyrics === "found");
+    const held = split.map(([, p]) => p);
+    console.log(`MEASURE stalled ad ${process.platform}: ${during.length} samples from the ad's start (${split.length} held with lyrics), positions ${JSON.stringify([...new Set(during.map(([, p]) => p))])}, load ${process.platform === "linux" ? readFileSync("/proc/loadavg", "utf8").trim() : "n/a"}`);
+    console.log(`MEASURE stalled ad samples ${process.platform}: ${JSON.stringify(during)}`);
     expect(during.every(([, , line]) => line === null)).toBe(true);
     expect(during.every(([, p]) => (p ?? 0) < 1_000)).toBe(true);
     expect(held.length).toBeGreaterThan(10);
     expect(new Set(held).size).toBe(1);
     // The split that rule answers: the player says playing while the clock it gives stands.
-    const split = during.filter(([t]) => t >= 700);
     expect(split.every(([, , , status, moving]) => status === "playing" && moving === false)).toBe(true);
     // The content: its lines come, and its clock never goes back.
     expect(await until(async () => (await state()).activeLine !== null, 10_000)).toBe(true);

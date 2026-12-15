@@ -287,8 +287,12 @@ impl Session {
         })
         .await
         .map_err(|e| failed("download", &e))?;
+        let started = std::time::Instant::now();
         let file = self.fetcher.download(video_id, dir.path()).await.map_err(|e| failed("download", &e))?;
+        let bytes = std::fs::metadata(&file).map_or(0, |m| m.len());
+        tracing::info!(video_id, ms = started.elapsed().as_millis() as u64, bytes, "sync audio downloaded");
         let decode = self.hooks.decode.clone();
+        let started = std::time::Instant::now();
         let decoded = tokio::task::spawn_blocking(move || {
             let pcm = decode(&file);
             // No audio cache: the file goes as soon as it is decoded.
@@ -298,7 +302,10 @@ impl Session {
         .await
         .map_err(|e| failed("decode", &e))?;
         drop(dir);
-        decoded.map_err(|e| failed("decode", &e))
+        let pcm = decoded.map_err(|e| failed("decode", &e))?;
+        let audio_ms = pcm.0.len() as u64 * 1000 / SAMPLE_RATE;
+        tracing::info!(ms = started.elapsed().as_millis() as u64, audio_ms, "sync audio decoded");
+        Ok(pcm)
     }
 
     /// Every chunk the coverage rule hands out, until the whole track was visited. A silent chunk
@@ -308,12 +315,21 @@ impl Session {
         let duration = heard.duration_ms;
         let mut visited: Coverage = heard.covered.clone();
         let mut last_end = None;
+        // For the log: chunks sent to the speech server, and silent ones covered without it.
+        let (mut sent, mut silent) = (0u32, 0u32);
         while let Some((start, end)) = visited.next_chunk(duration, (self.playhead)(), last_end) {
             visited.add(start, end);
             last_end = Some(end);
-            if !is_silent(pcm, start, end) {
+            if is_silent(pcm, start, end) {
+                silent += 1;
+            } else {
                 (self.hooks.on_chunk)(start, end);
-                match self.asr.transcribe(wav_bytes(pcm, start, end), language).await {
+                sent += 1;
+                let asked = std::time::Instant::now();
+                let answer = self.asr.transcribe(wav_bytes(pcm, start, end), language).await;
+                // The first chunk's time includes the speech server's start (logged on its own).
+                tracing::info!(start, end, ms = asked.elapsed().as_millis() as u64, ok = answer.is_ok(), "sync chunk transcribed");
+                match answer {
                     Ok(words) => {
                         let words = words
                             .into_iter()
@@ -338,6 +354,7 @@ impl Session {
                 }
             }
         }
+        tracing::info!(sent, silent, "sync chunks done");
         Ok(())
     }
 
