@@ -6,6 +6,8 @@ use std::sync::{Arc, Mutex};
 use linea_sync::fetch::{youtube_video_id, AudioFetcher, FetchError, OnDemandYtDlp, SourceKind};
 use sha2::{Digest, Sha256};
 
+use crate::sync_search::{SearchedAudio, SearcherFor};
+
 /// The audio the control server was given for the sync: a file, and the player's video it is the
 /// audio of (`player/audio`), or no video (`fake --audio`, served as `local-<hash>`). The id names
 /// the session's copy of the file, so it can only be a YouTube video id: the fields are private and
@@ -49,11 +51,13 @@ pub fn audio_source(offline: Option<&str>) -> AudioSource {
     }
 }
 
-/// The sync's audio fetcher for `LINEA_SYNC_OFFLINE` = `offline` (see [`audio_source`]).
-pub fn sync_fetcher(offline: Option<&str>, cache: PathBuf, slot: AudioSlot) -> Arc<dyn AudioFetcher> {
+/// The sync's audio fetcher for `LINEA_SYNC_OFFLINE` = `offline` (see [`audio_source`]): offline,
+/// the given file and nothing else; otherwise what a release build has, the app's YouTube search
+/// (`searcher`) and yt-dlp's download.
+pub fn sync_fetcher(offline: Option<&str>, cache: PathBuf, slot: AudioSlot, searcher: SearcherFor) -> Arc<dyn AudioFetcher> {
     match audio_source(offline) {
         AudioSource::Local => Arc::new(LocalAudio::new(slot)),
-        AudioSource::YouTube => Arc::new(OnDemandYtDlp::new(cache)),
+        AudioSource::YouTube => Arc::new(SearchedAudio::new(searcher, Arc::new(OnDemandYtDlp::new(cache)))),
     }
 }
 
@@ -272,25 +276,46 @@ mod tests {
         assert_eq!(local.find(SourceKind::Browser, "the cure", "Olivia Rodrigo", 214_000).await.unwrap(), None);
     }
 
-    /// `AppContext::new` takes its fetcher from here: offline, the given file and never yt-dlp;
-    /// otherwise the on-demand yt-dlp of `<cache>/bin`.
+    /// A search that counts its calls and finds nothing.
+    struct Counted(std::sync::atomic::AtomicUsize);
+    #[async_trait::async_trait]
+    impl linea_core::youtube::Searcher for Counted {
+        async fn search(&self, _: &str) -> Result<Vec<linea_core::youtube::SearchResult>, linea_core::youtube::SearchError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(Vec::new())
+        }
+    }
+
+    /// `AppContext::new` takes its fetcher from here: offline, the given file and never yt-dlp nor
+    /// the YouTube search; otherwise the app's YouTube search finds, and the on-demand yt-dlp of
+    /// `<cache>/bin` downloads.
     #[cfg(unix)]
     #[tokio::test]
     async fn the_switch_decides_the_fetcher() {
         use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
         let cache = tempfile::tempdir().unwrap();
         let bin = cache.path().join("bin");
         std::fs::create_dir(&bin).unwrap();
         let mark = cache.path().join("ran");
         std::fs::write(bin.join("yt-dlp"), format!("#!/bin/sh\ntouch '{}'\n", mark.display())).unwrap();
         std::fs::set_permissions(bin.join("yt-dlp"), std::fs::Permissions::from_mode(0o755)).unwrap();
-        let find = |offline: Option<&str>| {
-            let fetcher = sync_fetcher(offline, cache.path().to_path_buf(), AudioSlot::default());
-            async move { fetcher.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await }
+        let searches = Arc::new(Counted(AtomicUsize::new(0)));
+        let searcher: SearcherFor = {
+            let searches = searches.clone();
+            Arc::new(move || (searches.clone() as Arc<dyn linea_core::youtube::Searcher>, "innertube"))
         };
-        assert_eq!(find(Some("1")).await.unwrap(), None);
+        let fetcher = |offline: Option<&str>| sync_fetcher(offline, cache.path().to_path_buf(), AudioSlot::default(), searcher.clone());
+        let offline = fetcher(Some("1"));
+        assert_eq!(offline.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await.unwrap(), None);
+        assert_eq!(searches.0.load(Ordering::SeqCst), 0, "offline: no YouTube search");
         assert!(!mark.exists(), "offline: yt-dlp never runs");
-        let _ = find(None).await;
-        assert!(mark.exists(), "online: the search runs yt-dlp");
+        let online = fetcher(None);
+        assert_eq!(online.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await.unwrap(), None);
+        assert_eq!(searches.0.load(Ordering::SeqCst), 1, "online: the app's search finds");
+        assert!(!mark.exists(), "online: yt-dlp does not search");
+        let dir = tempfile::tempdir().unwrap();
+        let _ = online.download("OA2YUsJyQI0", dir.path()).await;
+        assert!(mark.exists(), "online: yt-dlp downloads");
     }
 }

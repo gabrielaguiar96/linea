@@ -881,6 +881,7 @@ async fn sync_status_is_in_the_state_json() {
     let session = sync.sessions()[0].clone();
     let cases = [
         (SyncStatus::FindingAudio, serde_json::json!({"status": "finding-audio"})),
+        (SyncStatus::DownloadingAudio, serde_json::json!({"status": "downloading-audio"})),
         (SyncStatus::Preparing { percent: 40 }, serde_json::json!({"status": "preparing", "percent": 40})),
         (SyncStatus::Transcribing, serde_json::json!({"status": "transcribing"})),
         (SyncStatus::Corrected, serde_json::json!({"status": "corrected"})),

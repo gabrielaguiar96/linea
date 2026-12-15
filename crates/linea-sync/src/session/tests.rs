@@ -73,6 +73,7 @@ fn request(lines: Vec<LyricLine>) -> SyncRequest {
         duration_ms: 200_000,
         lines,
         video_id: None,
+        detected_at: std::time::Instant::now(),
     }
 }
 
@@ -181,16 +182,23 @@ struct FakeAsr {
     fatal_call: Option<usize>,
     /// This call (1-based) never returns.
     hold_call: Option<(usize, Hold)>,
+    /// How many times the session asked the server to get ready.
+    warms: AtomicUsize,
 }
 
 impl FakeAsr {
     fn new(sung: Vec<(String, u64)>, chunk: Arc<Mutex<Option<(u64, u64)>>>) -> Self {
-        Self { sung, chunk, calls: AtomicUsize::new(0), error: Mutex::new(None), fail_call: None, fatal_call: None, hold_call: None }
+        Self { sung, chunk, calls: AtomicUsize::new(0), error: Mutex::new(None), fail_call: None, fatal_call: None, hold_call: None, warms: AtomicUsize::new(0) }
     }
 }
 
 #[async_trait::async_trait]
 impl Transcriber for FakeAsr {
+    async fn warm(&self) -> Result<(), AsrError> {
+        self.warms.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
     async fn transcribe(&self, _wav: Vec<u8>, language: &str) -> Result<Vec<Word>, AsrError> {
         assert_eq!(language, "en");
         let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
@@ -389,6 +397,11 @@ fn statuses(updates: &[SyncUpdate]) -> Vec<SyncStatus> {
         .collect()
 }
 
+/// The statuses without the model's percents, which the speech side sends from its own task.
+fn without_preparing(statuses: &[SyncStatus]) -> Vec<SyncStatus> {
+    statuses.iter().filter(|s| !matches!(s, SyncStatus::Preparing { .. })).cloned().collect()
+}
+
 fn unavailable(reason: &str) -> SyncStatus {
     SyncStatus::Unavailable { reason: reason.into() }
 }
@@ -497,7 +510,7 @@ async fn unsynced_lyrics_with_under_half_of_their_lines_heard_end_in_no_match() 
     *rig.playhead.lock().unwrap() = Some(0);
     let all = collect(rig.start(unsynced_lines())).await;
     assert!(times(&all).is_empty(), "the lyrics stay without timing");
-    assert_eq!(statuses(&all), [SyncStatus::FindingAudio, SyncStatus::Transcribing, unavailable("no-match")]);
+    assert_eq!(statuses(&all), [SyncStatus::FindingAudio, SyncStatus::DownloadingAudio, SyncStatus::Transcribing, unavailable("no-match")]);
     assert!(kept(rig.cache.path()).complete());
     // Resumed from the kept words: still under half, still no correction.
     let again = Rig::with_audio(FakeFetcher::with_id("vid-a"), first_20());
@@ -709,8 +722,11 @@ async fn an_interrupted_session_is_resumed_by_the_next() {
     resumed.progress = vec![0, 50, 100];
     let all = collect(resumed.start_in(first.cache.path(), synced_lines())).await;
     // The kept words correct the lyrics before anything is downloaded; after `Corrected` no other
-    // status follows (no `Preparing`, no `Transcribing`), so `Corrected` is the last.
-    assert_eq!(statuses(&all), [SyncStatus::FindingAudio, SyncStatus::Corrected]);
+    // status follows (no `Preparing`, no `DownloadingAudio`, no `Transcribing`), so `Corrected` is
+    // the last. The model's percents, on their own task since the session started, can only come
+    // before it.
+    assert_eq!(without_preparing(&statuses(&all)), [SyncStatus::FindingAudio, SyncStatus::Corrected]);
+    assert_eq!(statuses(&all).last(), Some(&SyncStatus::Corrected));
     let chunks = resumed.chunks();
     // The playhead (60 s) is inside what was kept: the first chunk is the gap ahead of it.
     assert_eq!(chunks[0], (84_000, 99_000));
@@ -731,7 +747,8 @@ async fn a_step_that_fails_after_corrected_keeps_the_correction() {
         resumed.fail_decode = step == "decode";
         resumed.progress = vec![0, 100];
         let all = collect(resumed.start_in(first.cache.path(), synced_lines())).await;
-        assert_eq!(statuses(&all), [SyncStatus::FindingAudio, SyncStatus::Corrected], "{step}");
+        assert_eq!(without_preparing(&statuses(&all)), [SyncStatus::FindingAudio, SyncStatus::Corrected], "{step}");
+        assert_eq!(statuses(&all).last(), Some(&SyncStatus::Corrected), "{step}");
         assert_eq!(times(&all).len(), 1, "{step}");
         assert_eq!(first.tmp_entries(), 0, "{step}");
     }
@@ -739,7 +756,7 @@ async fn a_step_that_fails_after_corrected_keeps_the_correction() {
     let mut rig = Rig::new(FakeFetcher::with_id("vid-a"));
     Arc::get_mut(&mut rig.asr).unwrap().fatal_call = Some(2);
     let all = collect(rig.start(synced_lines())).await;
-    assert_eq!(statuses(&all), [SyncStatus::FindingAudio, SyncStatus::Transcribing, SyncStatus::Corrected]);
+    assert_eq!(statuses(&all), [SyncStatus::FindingAudio, SyncStatus::DownloadingAudio, SyncStatus::Transcribing, SyncStatus::Corrected]);
     assert_eq!(rig.asr.calls.load(Ordering::SeqCst), 2, "no retry");
 }
 
@@ -866,7 +883,12 @@ async fn model_progress_is_sent_once_per_percent() {
     let preparing: Vec<SyncStatus> = statuses(&all).into_iter().filter(|s| matches!(s, SyncStatus::Preparing { .. })).collect();
     let expected: Vec<SyncStatus> = [0, 1, 2, 100].map(|percent| SyncStatus::Preparing { percent }).to_vec();
     assert_eq!(preparing, expected);
-    assert_eq!(statuses(&all)[..2], [SyncStatus::FindingAudio, SyncStatus::Preparing { percent: 0 }]);
+    // The model starts with the session, beside the search and the download: its percents come
+    // after `FindingAudio` and before `Transcribing`, wherever the audio's steps fall.
+    let all_statuses = statuses(&all);
+    assert_eq!(all_statuses[0], SyncStatus::FindingAudio);
+    let transcribing = all_statuses.iter().position(|s| *s == SyncStatus::Transcribing).expect("transcribing");
+    assert!(all_statuses.iter().rposition(|s| matches!(s, SyncStatus::Preparing { .. })).unwrap() < transcribing, "{all_statuses:?}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -883,10 +905,45 @@ async fn transcriber_errors_end_the_session_with_a_reason() {
     }
 }
 
+/// The owner's ruling (2026-12-15): the model and the speech server start when the session does,
+/// beside the search and the download, not after the decode (the Mac's first chunk waited 8.3 s for
+/// the server).
+#[tokio::test(start_paused = true)]
+async fn the_speech_server_starts_with_the_session_beside_the_download() {
+    let hold = Hold::default();
+    let _dropped = hold.arm();
+    let fetcher = Arc::new(FakeFetcher { id: Some("vid-a".into()), hang: Some(hold), ..Default::default() });
+    let rig = Rig::new(fetcher.clone());
+    let mut rx = rig.start(synced_lines());
+    within(fetcher.hang.as_ref().unwrap().started.notified()).await;
+    // The download has not ended, and the speech side is already up.
+    within(async {
+        while rig.asr.warms.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert_eq!(rig.prepared.load(Ordering::SeqCst), 1, "the model was checked first");
+    assert_eq!(rig.asr.calls.load(Ordering::SeqCst), 0, "nothing transcribed yet");
+    assert_eq!(next(&mut rx).await, Some(SyncUpdate::Status(SyncStatus::FindingAudio)));
+    assert_eq!(next(&mut rx).await, Some(SyncUpdate::Status(SyncStatus::DownloadingAudio)));
+}
+
+/// A session that needs no speech (no equivalent upload) still started the speech side, and
+/// stopping the session stops it: nothing is transcribed.
+#[tokio::test(start_paused = true)]
+async fn a_session_without_audio_transcribes_nothing() {
+    let rig = Rig::new(Arc::new(FakeFetcher::default()));
+    let all = collect(rig.start(synced_lines())).await;
+    assert_eq!(statuses(&all), vec![SyncStatus::FindingAudio, unavailable("no-equivalent")]);
+    assert_eq!(rig.asr.calls.load(Ordering::SeqCst), 0);
+}
+
 #[test]
 fn status_json_matches_the_contract() {
     let json = |s: SyncStatus| serde_json::to_value(s).unwrap();
     assert_eq!(json(SyncStatus::FindingAudio), serde_json::json!({"status": "finding-audio"}));
+    assert_eq!(json(SyncStatus::DownloadingAudio), serde_json::json!({"status": "downloading-audio"}));
     assert_eq!(json(SyncStatus::Preparing { percent: 42 }), serde_json::json!({"status": "preparing", "percent": 42}));
     assert_eq!(json(SyncStatus::Transcribing), serde_json::json!({"status": "transcribing"}));
     assert_eq!(json(SyncStatus::Corrected), serde_json::json!({"status": "corrected"}));

@@ -1,6 +1,9 @@
 //! The control build's log: tracing events on stderr, which every test runner keeps as the app's
-//! `app.log` (run-linux.sh, run-app.ts). The sync at info (each step's time, each chunk's, and why a
-//! session ended), everything else at warn. Release builds have no subscriber; this is not the
+//! `app.log` (run-linux.sh, run-app.ts). At info, the track's pipeline from its detection: the hub
+//! (`linea_core::playback`: the track, its lyrics, its cover, the session's start), the sync
+//! (`linea_sync`: each step's time, each chunk's, and why a session ended) and the sync's search
+//! (`linea_lib::sync_search`); everything else at warn. Each pipeline line carries `at_ms`, the ms
+//! since the track was detected. Release builds have no subscriber; this is not the
 //! app's logging (plan 8), only what the e2e reads.
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::fmt::MakeWriter;
@@ -11,7 +14,11 @@ fn subscriber<W>(writer: W) -> impl tracing::Subscriber + Send + Sync
 where
     W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
 {
-    let filter = Targets::new().with_target("linea_sync", LevelFilter::INFO).with_default(LevelFilter::WARN);
+    let filter = Targets::new()
+        .with_target("linea_sync", LevelFilter::INFO)
+        .with_target("linea_core::playback", LevelFilter::INFO)
+        .with_target("linea_lib::sync_search", LevelFilter::INFO)
+        .with_default(LevelFilter::WARN);
     Registry::default().with(tracing_subscriber::fmt::layer().with_ansi(false).with_writer(writer)).with(filter)
 }
 
@@ -38,21 +45,27 @@ mod tests {
     }
 
     #[test]
-    fn the_sync_logs_at_info_and_the_rest_only_at_warn() {
+    fn the_pipeline_logs_at_info_and_the_rest_only_at_warn() {
         let text = Arc::new(Mutex::new(Vec::new()));
         let writer = text.clone();
         let subscriber = super::subscriber(move || Buffer(writer.clone()));
         tracing::subscriber::with_default(subscriber, || {
             tracing::info!(target: "linea_sync::session", ms = 812, "sync audio downloaded");
             tracing::warn!(target: "linea_sync::session", step = "download", error = "ERROR: HTTP Error 403: Forbidden", "sync unavailable");
+            tracing::info!(target: "linea_core::playback::hub", at_ms = 0, "track detected");
+            tracing::info!(target: "linea_lib::sync_search", how = "innertube", "sync search");
             tracing::info!(target: "linea_lib::player", "an info line from elsewhere");
+            tracing::info!(target: "linea_core::lyrics::resolve", "an info line from the resolver");
             tracing::warn!(target: "linea_media::mpris", "a warning from elsewhere");
         });
         let text = String::from_utf8(text.lock().unwrap().clone()).unwrap();
         assert!(text.contains("sync audio downloaded ms=812"), "{text}");
         assert!(text.contains("sync unavailable step=\"download\" error=\"ERROR: HTTP Error 403: Forbidden\""), "{text}");
         assert!(text.contains("a warning from elsewhere"), "{text}");
+        assert!(text.contains("track detected at_ms=0"), "{text}");
+        assert!(text.contains("sync search how=\"innertube\""), "{text}");
         assert!(!text.contains("an info line from elsewhere"), "{text}");
+        assert!(!text.contains("an info line from the resolver"), "{text}");
         assert!(!text.contains('\u{1b}'), "no colour codes in a file: {text}");
     }
 }

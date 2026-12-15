@@ -23,10 +23,13 @@ pub struct SyncRequestCore {
     /// The YouTube video playing ([`NowPlaying::video_id`](super::NowPlaying)): the session takes
     /// that video's audio and does not search for an equivalent upload.
     pub video_id: Option<String>,
+    /// When the hub detected the track: the session logs each step in ms since then, on the same
+    /// clock as the hub's own lines.
+    pub detected_at: std::time::Instant,
 }
 
 /// `linea_sync::session::SyncStatus`, with the same JSON:
-/// `{"status": "finding-audio" | "preparing" | "transcribing" | "corrected" | "unavailable", "percent"?, "reason"?}`.
+/// `{"status": "finding-audio" | "downloading-audio" | "preparing" | "transcribing" | "corrected" | "unavailable", "percent"?, "reason"?}`.
 /// `Corrected` comes with the first `Times` and no other status follows it: from then on the shown
 /// lyrics are synced. `Unavailable` ends a session that never sent `Times` (the lyrics keep the
 /// provider's timing); for lyrics without timing that is also the end when fewer than half of
@@ -35,6 +38,8 @@ pub struct SyncRequestCore {
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub enum SyncStatus {
     FindingAudio,
+    /// The audio of the upload found is downloading (and then decoding).
+    DownloadingAudio,
     /// The speech model is downloading (first use).
     Preparing { percent: u8 },
     Transcribing,

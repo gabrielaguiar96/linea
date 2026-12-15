@@ -137,7 +137,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // `SYNC_PROBE_FROZEN=1` holds the playhead still, to place the chunks where the spike placed them.
     let frozen = std::env::var_os("SYNC_PROBE_FROZEN").is_some();
     let playhead = Arc::new(move || Some(playhead_ms + if frozen { 0 } else { started.elapsed().as_millis() as u64 }));
-    let request = SyncRequest { source: source.clone(), title: title.clone(), artist: artist.clone(), duration_ms, lines: lines.clone(), video_id };
+    let request = SyncRequest { source: source.clone(), title: title.clone(), artist: artist.clone(), duration_ms, lines: lines.clone(), video_id, detected_at: std::time::Instant::now() };
     let mut rx = run(request, playhead, fetcher.clone(), asr, cache.clone());
     let mut first = true;
     let mut updates = 0;
