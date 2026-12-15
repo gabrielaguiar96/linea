@@ -167,8 +167,9 @@ As faixas abaixo deixam de fora a rodada B do Windows (PC sob carga de 50 a 66, 
 - **Sessão do próprio webview:** no Linux, o nome MPRIS é `org.webkit.app-<sha256 do executável>`, sem nome de
   GApplication, também no `.deb` extraído e no AppImage (o caminho do executável montado, que muda a cada
   abertura); `OwnIdentity` calcula o mesmo nome nos três. Com a janela escondida (o player para), a sessão
-  continua visível no Linux e no Mac; no Windows, só na rodada C (carga ~14), não em B (VM travando) nem em D1 e
-  D2 (PC quieto): ao acaso ou por carga, ainda não separado. O relógio do app nunca a toma; o teste diz se o
+  continua visível no Mac e quase sempre no Linux (sumiu em 1 das 9 rodadas de bf1c6ce); no Windows, só na
+  rodada C (carga ~14), não em B (VM travando) nem em D1 e D2 (PC quieto): ao acaso ou por carga, ainda não
+  separado. O relógio do app nunca a toma; o teste diz se o
   filtro foi exercitado (a prova ao vivo no Windows é a rodada C).
 - **Identidade:** o quadro não recebe Referer nos três sistemas (no Windows, desde o `referrerpolicy="no-referrer"`
   no iframe, decisão 7 do dono) e o `widget_referrer` chega como pedido (`https://app.linea.desktop`), sem
