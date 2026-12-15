@@ -26,6 +26,15 @@ export const SHAKE_IT_OFF: FakeLyrics = {
   }).join("\n"),
 };
 
+/** Lyrics without timing (LRCLIB gives only `plainLyrics`): the window says the sync's state. */
+export const PLAIN_SONG: FakeLyrics = {
+  title: "plain song",
+  artist: "Olivia Rodrigo",
+  durationMs: 214_000,
+  plain: true,
+  lrc: Array.from({ length: 12 }, (_, i) => `[00:${String(5 + 4 * i).padStart(2, "0")}.00] plain song line ${i + 1}`).join("\n"),
+};
+
 /** A test video of the YouTube player's fakes (channel "Linea E2E"): a line every 2 s. */
 export function lineaE2ELyrics(title: string, durationS: number): FakeLyrics {
   const lines = [];
@@ -47,5 +56,5 @@ export function startLyricsFake(): { hits: () => number; stop: () => void } {
   if (!lrclib || netease !== lrclib) {
     throw new Error("run the app with LINEA_LRCLIB_URL and LINEA_NETEASE_URL at the same local fake (AGENTS.md)");
   }
-  return startLrclibFake(Number(new URL(lrclib).port), THE_CURE);
+  return startLrclibFake(Number(new URL(lrclib).port), [THE_CURE, PLAIN_SONG]);
 }

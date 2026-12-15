@@ -5,11 +5,15 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { run } from "../../tools/linea-ctl";
+import { STRINGS } from "../../src/lib/i18n";
 import { startLyricsFake } from "./lyrics-fake";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
 const ctl = (...argv: string[]) => run(argv, { port });
-type State = { nowPlaying: { title: string; playing: boolean } | null; lyrics: { status: string } };
+type State = {
+  nowPlaying: { title: string; playing: boolean } | null;
+  lyrics: { status: string; document: { synced: boolean } | null; sync?: { status: string; reason?: string } | null };
+};
 const state = async () => (await ctl("state")).output as State;
 const dom = async () => ((await ctl("dom")).output as { html?: string })?.html ?? "";
 const windowSize = async () => (await ctl("window")).output as { width: number; height: number };
@@ -124,6 +128,20 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     expect(await until(async () => {
       const now = await activeLine();
       return now !== null && now !== first;
+    })).toBe(true);
+  }, TEST_LIMIT);
+
+  test("plain lyrics whose sync found no audio say plainly they have no timing", async () => {
+    // LINEA_SYNC_OFFLINE=1 and no audio given: the sync ends `unavailable`, deterministically.
+    await ctl("window", "--size", "380x600");
+    await play("plain song", 15_000);
+    expect(await until(async () => (await state()).lyrics.sync?.status === "unavailable")).toBe(true);
+    const shown = await state();
+    expect(shown.lyrics.document?.synced).toBe(false);
+    const pill = async () => /data-sync-status[^>]*>([^<]*)</.exec(await dom())?.[1] ?? null;
+    expect(await until(async () => {
+      const text = await pill();
+      return text === STRINGS.en.unsynced || text === STRINGS["pt-BR"].unsynced;
     })).toBe(true);
   }, TEST_LIMIT);
 });

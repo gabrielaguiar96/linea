@@ -9,6 +9,7 @@ export type ArtworkStatus = "idle" | "loading" | "found" | "none";
 /** The audio sync of the shown lyrics (Rust `SyncStatus`). */
 export type SyncStatus =
   | { status: "finding-audio" }
+  | { status: "downloading-audio" }
   | { status: "preparing"; percent: number }
   | { status: "transcribing" }
   | { status: "corrected" }

@@ -103,6 +103,8 @@
     lines = [] as Line[],
     lyricsSynced = true,
     approximateTiming = false,
+    /** O selo da sincronia pelo áudio (`syncPill`), no lugar do selo de tempo aproximado. */
+    syncText = null as string | null,
     /** `LayoutTunePreference.lyricsHorizontalInset` — o dono ajusta por slider. */
     horizontalInset = LYRICS_HORIZONTAL_INSET,
     textScale = DEFAULT_LYRIC_TEXT_SCALE,
@@ -139,6 +141,7 @@
     lines?: Line[];
     lyricsSynced?: boolean;
     approximateTiming?: boolean;
+    syncText?: string | null;
     horizontalInset?: number;
     textScale?: number;
     currentLineId?: string | null;
@@ -782,6 +785,8 @@
            do fluxo de altura, como no nativo (não reflui a letra). -->
       {#if approximateTiming && mostraSeloAproximado && lines.length > 0}
         <span class="ptc__approx">{t("approximateTiming")}</span>
+      {:else if syncText !== null}
+        <span class="ptc__approx" data-sync-status>{syncText}</span>
       {/if}
   </div>
 </div>
