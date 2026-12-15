@@ -150,3 +150,69 @@ async fn itunes_provider_failure_is_an_error_not_a_miss() {
     let provider = ItunesArtwork::with_base_url(url);
     assert!(provider.cover("the cure", "Olivia Rodrigo").await.is_err());
 }
+
+/// The owner's track (2026-12-15): Chrome playing a YouTube video reports the video's title and
+/// its channel. Searched as reported, iTunes finds nothing ("HarryStylesVEVO Harry Styles - …"
+/// gives 0 results), and the channel would discard the right result anyway.
+#[test]
+fn cover_identity_reads_the_song_out_of_a_youtube_title_and_channel() {
+    assert_eq!(
+        cover_identity("Harry Styles - Coming Up Roses (Official Video)", "HarryStylesVEVO"),
+        ("Coming Up Roses".to_string(), "Harry Styles".to_string())
+    );
+    // A channel without the artist in the title: only the channel suffix goes.
+    assert_eq!(cover_identity("Coming Up Roses (Official Video)", "HarryStylesVEVO"), ("Coming Up Roses (Official Video)".to_string(), "Harry Styles".to_string()));
+    assert_eq!(cover_identity("drivers license", "Olivia Rodrigo - Topic"), ("drivers license".to_string(), "Olivia Rodrigo".to_string()));
+}
+
+/// What a music app reports is kept as it is: a dash in its title is part of the song unless the
+/// part before it is the artist, and an artist that is not a channel name is never re-spaced.
+#[test]
+fn cover_identity_keeps_what_a_music_app_reports() {
+    assert_eq!(cover_identity("Coming Up Roses", "Harry Styles"), ("Coming Up Roses".to_string(), "Harry Styles".to_string()));
+    assert_eq!(cover_identity("Here Comes the Sun - Remastered 2009", "The Beatles"), ("Here Comes the Sun - Remastered 2009".to_string(), "The Beatles".to_string()));
+    assert_eq!(cover_identity("Counting Stars", "OneRepublic"), ("Counting Stars".to_string(), "OneRepublic".to_string()));
+    // The artist's name before the dash, the same artist reported: the song is what follows.
+    assert_eq!(cover_identity("Olivia Rodrigo - drivers license", "Olivia Rodrigo"), ("drivers license".to_string(), "Olivia Rodrigo".to_string()));
+    // A channel that is not the artist (a TV show): the title is left alone.
+    assert_eq!(
+        cover_identity("Olivia Rodrigo - drivers license (Live)", "Jimmy Kimmel Live"),
+        ("Olivia Rodrigo - drivers license (Live)".to_string(), "Jimmy Kimmel Live".to_string())
+    );
+}
+
+/// A local iTunes that keeps the `term` of every search and answers `body`.
+async fn serve_recording(body: &'static [u8]) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let terms = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = terms.clone();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut buf = [0u8; 4096];
+            let n = socket.read(&mut buf).await.unwrap_or(0);
+            let head = String::from_utf8_lossy(&buf[..n]).to_string();
+            let target = head.split_whitespace().nth(1).unwrap_or("").to_string();
+            let term = reqwest::Url::parse(&format!("http://x{target}")).ok().and_then(|u| u.query_pairs().find(|(k, _)| k == "term").map(|(_, v)| v.into_owned()));
+            seen.lock().unwrap().push(term.unwrap_or_default());
+            let reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = socket.write_all(reply.as_bytes()).await;
+            let _ = socket.write_all(body).await;
+        }
+    });
+    (url, terms)
+}
+
+#[tokio::test]
+async fn itunes_provider_finds_the_cover_of_a_youtube_video() {
+    let body = br#"{"resultCount":3,"results":[
+        {"artworkUrl100":"https://is1-ssl.mzstatic.com/image/thumb/H/source/100x100bb.jpg","trackName":"Coming Up Roses","artistName":"Harry Styles"},
+        {"artworkUrl100":"https://is1-ssl.mzstatic.com/image/thumb/P/source/100x100bb.jpg","trackName":"Coming Up Roses (Instrumental)","artistName":"Piano Dreamers"},
+        {"artworkUrl100":"https://is1-ssl.mzstatic.com/image/thumb/K/source/100x100bb.jpg","trackName":"Coming Up Roses","artistName":"Keira Knightley"}]}"#;
+    let (url, terms) = serve_recording(body).await;
+    let provider = ItunesArtwork::with_base_url(url);
+    let cover = provider.cover("Harry Styles - Coming Up Roses (Official Video)", "HarryStylesVEVO").await.unwrap();
+    assert_eq!(cover.as_deref(), Some("https://is1-ssl.mzstatic.com/image/thumb/H/source/1200x1200bb.jpg"));
+    assert_eq!(*terms.lock().unwrap(), vec!["Harry Styles Coming Up Roses".to_string()]);
+}
