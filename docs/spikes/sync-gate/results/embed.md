@@ -150,7 +150,7 @@ letra real (LRCLIB) e a sincronia real (CrispASR com o nano Q8). O teste é `tes
 | Linux (3, ~36) | 1137 ms | 2569 ms | 12527 ms | 1,0000 | 4599 ms | 16494 ms |
 | Linux (4, ~8, revisão 1) | 1238 ms | 2860 ms | 12817 ms | 1,0000 | 3216 ms | 12294 ms |
 | Linux `.deb` extraído (release, ~10) | 1167 ms | 2862 ms | 12833 ms | 1,0001 | 3617 ms | não: `unavailable(download)`, o 403 abaixo |
-| Linux AppImage (release, ~10) | 1071 ms | 6270 ms | 16166 ms | 1,0000 | 7219 ms | 4902 ms |
+| Linux AppImage (release, build local com `bundleMediaFramework`, ~10) | 1071 ms | 6270 ms | 16166 ms | 1,0000 | 7219 ms | 4902 ms |
 | Windows (A, ~10) | 1296 ms | 1861 ms | 11980 ms | 1,0000 | 2884 ms | (não chegou: a rodada parou antes, ver "Identidade") |
 | Windows (B, 50–66) | 1226 ms | 4953 ms | 15119 ms | 0,9842 | 6120 ms | não: `unavailable(asr)` 195 s depois |
 | Windows (C, ~14) | 1627 ms | 2686 ms | 12657 ms | 0,9996 | 4575 ms | 68738 ms |
@@ -182,14 +182,17 @@ Tempos contados do comando de tocar, menos a busca e o `corrected`. Em todas as 
   com `LINEA_APP_BIN` apontando para o pacote:
   - `.deb` extraído (`dpkg-deb -x`): executável `<pasta>/usr/bin/linea`; a fonte do sistema viu
     `org.webkit.app-<sha256 desse caminho>.Sandboxed.instance-57`, o nome que `OwnIdentity` calculou.
-  - AppImage, montado pelo FUSE: executável `/tmp/.mount_Linea_<aleatório>/usr/bin/linea` (muda a cada
-    abertura); a fonte do sistema viu o hash desse caminho, o mesmo de `OwnIdentity` na mesma abertura. Passou
-    inteiro: tocar em 6,3 s (carga ~10), letra, `corrected` 4,9 s depois de `found`, sessão própria vista e
+  - AppImage, montado pelo FUSE (um build local com `bundleMediaFramework: true`, ver abaixo): executável
+    `/tmp/.mount_Linea_<aleatório>/usr/bin/linea` (muda a cada abertura); a fonte do sistema viu o hash desse
+    caminho, o mesmo de `OwnIdentity` na mesma abertura. Passou inteiro: tocar em 6,3 s (carga ~10), letra, `corrected` 4,9 s depois de `found`, sessão própria vista e
     nunca tomada como relógio.
-  - Na 1ª tentativa, o AppImage não tocava: sem o GStreamer dentro do pacote, o WebKitGTK não achou o `appsink`
-    e o player caiu no erro 5 em 1,7 s. Corrigido com `bundle.linux.appimage.bundleMediaFramework` no
-    `tauri.conf.json` (testado em `scripts/bundle-config.test.ts`). O plugin gstreamer do linuxdeploy precisa
-    de `patchelf` na máquina que empacota. O `.deb` segue declarando as dependências.
+  - Sem `bundleMediaFramework`, o AppImage não toca: sem o GStreamer dentro do pacote, o WebKitGTK não achou o
+    `appsink` e o player caiu no erro 5 em 1,7 s. Com `bundle.linux.appimage.bundleMediaFramework: true`, num
+    build local (a chave não está no repositório), o mesmo e2e passou inteiro. O plugin gstreamer do
+    linuxdeploy precisa de `patchelf` na máquina que empacota. O `.deb` segue declarando as dependências.
+  - Dono da chave: o plano 8, Task 1 (`docs/plans/2026-12-14-fase1-empacotamento.md`), no
+    `tauri.linux.conf.json`, com a máquina de build fixada (e o `patchelf` nela) e a prova num `ubuntu:24.04`
+    vazio.
 - **O filtro não é vazio no Linux:** com a janela escondida, a fonte do sistema ainda vê a sessão do webview
   (`…|OliviaRodrigoVEVO`) e o relógio do app fica em `null`: o app não toma a própria sessão como relógio.
 - **Mac (rodadas 1 e 2):** tocando, a fonte do sistema vê `mediaremote:com.apple.WebKit.GPU|OliviaRodrigoVEVO` e
@@ -200,11 +203,11 @@ Tempos contados do comando de tocar, menos a busca e o `corrected`. Em todas as 
   binários novos) ela some (`none`) já na 1ª leitura. O bloco do teste que esconde e lê não mudou de C para D, e
   o código do produto entre os dois binários (0da9672 → 7c848f1) não mexe na janela nem no esconder. Duas
   leituras cabem nos dados: o WebView2 desfaz a sessão ao acaso, ou ela dura mais sob carga; só uma rodada A/B
-  seguida, com o PC quieto (binários de C contra os novos), separa as duas. Desde a revisão, o teste exige ver a
-  sessão depois de esconder; no Windows essa checagem falhou em D1 e D2. Em todas as rodadas o relógio do app
-  ficou em `null`, nunca na sessão própria.
+  seguida, com o PC quieto (binários de C contra os novos), separa as duas. A 1ª versão da revisão exigia ver a
+  sessão depois de esconder, e no Windows essa checagem falhou em D1 e D2; a regra abaixo a substituiu. Em todas
+  as rodadas o relógio do app ficou em `null`.
 - **Regra do teste depois de esconder (decisão do coordenador, 2026-12-15):** o que importa é o relógio do app
-  nunca tomar a sessão própria, e isso é sempre exigido. Se a fonte do sistema ainda vê a sessão, o filtro foi
+  em `null` depois de esconder (nem a sessão própria nem outra), e isso é sempre exigido. Se a fonte do sistema ainda vê a sessão, o filtro foi
   exercitado (`exercised`); se ela sumiu, nada pode tomar o relógio, e o teste passa dizendo `not exercised
   (session gone)` na linha `MEASURE checks`. A prova ao vivo de que o filtro funciona no Windows é a rodada C:
   a sessão visível depois de esconder e o relógio do app em `null`.
@@ -239,7 +242,7 @@ Paradas falsas = leituras seguidas em `PLAYING`, a ≥ 100 ms uma da outra, com 
 | Linux (3, ~36) | 107 | 0 | 0 | 270 / 4241 ms |
 | Linux (4, ~8) | 103 | 0 | 0 | 270 / 612 ms |
 | Linux `.deb` (~10) | 104 | 0 | 0 | 270 / 308 ms |
-| Linux AppImage (~10) | 103 | 0 | 0 | 270 / 299 ms |
+| Linux AppImage (build local com `bundleMediaFramework`, ~10) | 103 | 0 | 0 | 270 / 299 ms |
 | Mac (1) | 113 | 0 | 0 | 270 / 320 ms |
 | Mac (2) | 111 | 0 | 0 | 270 / 274 ms |
 | Windows (B, 50–66) | 339 | 30 | 2 | 251 / 34078 ms |
@@ -285,7 +288,7 @@ falha de um passo chega à linha `MEASURE sync` com o texto do erro (o fim do st
 | Rodada (build, carga) | yt-dlp pronto | Download | Decodificação | Servidor pronto | Pedaços | 1º pedaço | Demais (mediana, faixa) | `corrected` desde `found` |
 |---|---|---|---|---|---|---|---|---|
 | Linux 4 (debug, ~8) | 0 ms (no cache) | 3580 ms (5,2 MB) | 7218 ms | 421 ms | 23 (0 em silêncio) | 912 ms | 203 ms (88–273) | 12294 ms |
-| Linux AppImage (release, ~10) | 0 ms (no cache) | 3081 ms (5,2 MB) | 720 ms | 408 ms | 24 (0 em silêncio) | 565 ms | 172 ms (62–242) | 4902 ms |
+| Linux AppImage (release, build local com `bundleMediaFramework`, ~10) | 0 ms (no cache) | 3081 ms (5,2 MB) | 720 ms | 408 ms | 24 (0 em silêncio) | 565 ms | 172 ms (62–242) | 4902 ms |
 | Windows D1 (debug, ~3) | 1902 ms (1º download) | 7088 ms (5,2 MB) | 10776 ms | 527 ms | 8 até o fim do teste | 1636 ms | 1461 ms (993–1802) | 20355 ms |
 | Windows D2 (debug, ~3) | 0 ms (no cache) | 10580 ms (5,2 MB) | 10528 ms | 1027 ms | 6 até o fim do teste | 1900 ms | 1144 ms (1104–1283) | 24193 ms |
 | Mac 2 (debug, Metal) | 0 ms (no cache) | 8507 ms (5,2 MB) | 5553 ms | 285 ms | 23 (0 em silêncio) | 432 ms | 106 ms (50–144) | 14808 ms |

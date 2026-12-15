@@ -317,17 +317,21 @@ echo '{"id":"nodur","title":"the cure","channel":"Olivia","duration":null}'
         let dir = tempfile::tempdir().unwrap();
         let out = tempfile::tempdir().unwrap();
         let first_part = out.path().join("abc.webm.part");
-        // The 1st run leaves a partial file and is refused; the 2nd finds no partial file and writes the audio.
+        // The 1st run leaves a partial file and a whole `abc.webm` (which yt-dlp would take as already
+        // downloaded) and is refused; the 2nd finds neither and writes the audio. `run` deletes only the
+        // partial files: the whole file is the retry's own cleanup.
         let body = format!(
             "{count}; {OUT}; f=\"$(echo \"$out\" | sed 's/%(ext)s/webm/')\"
-if [ $n = 1 ]; then echo x > \"$f.part\"; echo \"{REFUSED}\" >&2; exit 1; fi
+if [ $n = 1 ]; then echo x > \"$f.part\"; echo refused > \"$f\"; echo \"{REFUSED}\" >&2; exit 1; fi
 [ -e \"$f.part\" ] && {{ echo 'ERROR: the partial file of the refused run is still there' >&2; exit 1; }}
+[ -e \"$f\" ] && {{ echo 'ERROR: the file of the refused run is still there' >&2; exit 1; }}
 echo audio > \"$f\"",
             count = counted(dir.path())
         );
         let ytdlp = fake_ytdlp(dir.path(), &body);
         let file = ytdlp.download("abc", out.path()).await.unwrap();
         assert_eq!(file, out.path().join("abc.webm"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "audio\n");
         assert!(!first_part.exists());
         assert_eq!(calls(dir.path()).len(), 2);
     }

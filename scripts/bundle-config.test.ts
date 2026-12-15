@@ -77,12 +77,6 @@ describe("player mode", () => {
   test("deb_declares_the_gstreamer_codecs", () => {
     expect(conf.bundle.linux.deb.depends).toEqual(expect.arrayContaining(["gstreamer1.0-plugins-bad", "gstreamer1.0-libav"]));
   });
-
-  // The AppImage cannot declare dependencies: without the media framework inside it, WebKitGTK finds
-  // no `appsink` and the YouTube player fails with error 5 (measured on the packaged app, Task 8).
-  test("appimage_bundles_the_gstreamer_media_framework", () => {
-    expect(conf.bundle.linux.appimage?.bundleMediaFramework).toBe(true);
-  });
 });
 
 describe("macOS bundle config", () => {

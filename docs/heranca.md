@@ -138,7 +138,8 @@ máquinas com IP residencial. O detalhe de cada rodada e as medições 1 a 5 fic
 `docs/spikes/sync-gate/results/embed.md` ("YouTube real no app").
 
 As faixas abaixo deixam de fora a rodada B do Windows (PC sob carga de 50 a 66, VM travando), que está só no
-`embed.md`.
+`embed.md`. Os números do AppImage vêm de um build local com `bundleMediaFramework: true`, chave que não está no
+repositório: o dono dela é o plano 8, Task 1 (sem ela, o AppImage não toca: erro 5).
 
 - **Tocar:** da ordem de tocar ao estado `playing`, 1,9 a 2,9 s no Linux e no Windows (carga do PC de 3 a 36) e
   1,8 a 3,2 s no Mac do dono (6,3 s na 1ª rodada do AppImage, carga ~10); 10 s de posição em 11,8 a

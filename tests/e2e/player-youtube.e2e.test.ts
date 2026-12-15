@@ -541,13 +541,14 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
         }
         const afterHide = await probing;
         log(`own session after hide ${os}: the system source sees ${JSON.stringify(afterHide)}; the app's clock ${JSON.stringify([...new Set(hidden)])}`);
-        // What matters is the app's clock: never the webview's own session. The filter is exercised only
+        // What matters is the app's clock: null after hide (no session at all, the webview's own least of
+        // all; the coordinator's ruling, 2026-12-15). The own-session filter is exercised only
         // while the system still sees that session; WebView2 sometimes drops it as soon as the player stops
         // (Windows runs B, D1, D2; seen in run C), and then nothing can take the clock. Either way it is
         // said, never a silent pass.
         afterHideFilter = own === "" ? "not exercised (own session unknown)" : afterHide.some((s) => s.startsWith(own)) ? "exercised" : "not exercised (session gone)";
         log(`own session after hide ${os}: ${afterHideFilter}`);
-        check("after hide, the app's clock is never the webview's own session", hidden.every((source) => source === null || !source.startsWith(own)), [...new Set(hidden)]);
+        check("after hide, the app's clock is null", hidden.every((source) => source === null), [...new Set(hidden)]);
       });
 
       // The whole sync, once the session is over (the hide ended it): every chunk it sent.
