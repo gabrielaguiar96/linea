@@ -136,8 +136,11 @@ letra real (LRCLIB) e a sincronia real (CrispASR com o nano Q8). O teste é `tes
   `youtube-bin-windows` do CI por `scripts/youtube-real.ts`. O Mac do dono roda o mesmo roteiro com o artefato
   `youtube-bin-macos`.
 - **Som no Linux:** `run-linux.sh` tira de cena os sinks de verdade (`GST_PLUGIN_FEATURE_RANK=pulsesink:NONE,…`).
-  Com `GST_DEBUG=autodetect:5,GST_ELEMENT_FACTORY:4`, o `autoaudiosink` testa `oss4sink` e `openalsink`, termina
-  ("done trying") e cria um `fakesink`: o vídeo toca e nada sai em dispositivo nenhum.
+  Na 1ª rodada, com `GST_DEBUG=autodetect:5,GST_ELEMENT_FACTORY:4`, o `autoaudiosink` ainda testava `oss4sink` e
+  `openalsink`, que não estavam na lista. Na rodada 1 da revisão eles entraram (também no `embed-gate.yml` e no
+  plano), e o teste passou a exigir `GST_DEBUG` com `autodetect:5` no Linux e a checar o log: nenhuma linha
+  `Testing` e um `fakesink` criado. Medido no PC Linux: o `autoaudiosink` termina ("done trying") sem testar sink
+  nenhum e cria o `fakesink`; o vídeo toca e nada sai em dispositivo nenhum.
 - **Carga:** o PC é compartilhado com o CI de outro projeto; a carga (em 12 núcleos) vai em cada linha.
 
 | SO (rodada, carga) | Busca | `playing` | 10 s de posição | Ritmo | `found` | `corrected` (desde `found`) |
@@ -145,10 +148,13 @@ letra real (LRCLIB) e a sincronia real (CrispASR com o nano Q8). O teste é `tes
 | Linux (1, ~9) | 1198 ms | 2220 ms | 12253 ms | 1,0000 | (medido tarde nesta rodada) | (medido tarde nesta rodada) |
 | Linux (2, ~10) | 1541 ms | 2470 ms | 12377 ms | 1,0000 | 3219 ms | 10924 ms |
 | Linux (3, ~36) | 1137 ms | 2569 ms | 12527 ms | 1,0000 | 4599 ms | 16494 ms |
+| Linux (4, ~8, revisão 1) | 1238 ms | 2860 ms | 12817 ms | 1,0000 | 3216 ms | 12294 ms |
 | Windows (A, ~10) | 1296 ms | 1861 ms | 11980 ms | 1,0000 | 2884 ms | (não chegou: a rodada parou antes, ver "Identidade") |
 | Windows (B, 50–66) | 1226 ms | 4953 ms | 15119 ms | 0,9842 | 6120 ms | não: `unavailable(asr)` 195 s depois |
 | Windows (C, ~14) | 1627 ms | 2686 ms | 12657 ms | 0,9996 | 4575 ms | 68738 ms |
-| Mac | pendente | | | | | |
+| Windows (D1, ~3, revisão 1) | 1087 ms | 2470 ms | 12464 ms | 1,0000 | 5253 ms | 20355 ms |
+| Windows (D2, ~3, revisão 1) | 1136 ms | 2652 ms | 12575 ms | 0,9999 | 3630 ms | 24193 ms |
+| Mac (1, Mac do dono) | 1167 ms | 3209 ms | 13095 ms | 1,0000 | 6269 ms | não: `unavailable(download)` 18,0 s depois |
 
 Tempos contados do comando de tocar, menos a busca e o `corrected`. Em todas as rodadas, a origem da letra foi
 `lrclib` e o `nowPlaying` foi `linea:youtube` com o título do vídeo.
@@ -158,6 +164,9 @@ Tempos contados do comando de tocar, menos a busca e o `corrected`. Em todas as 
   entre leituras do quadro de 34 s). Cada pedido ao CrispASR tem 60 s de limite (`asr/crisp.rs`).
 - **Windows, rodada C** (os mesmos binários, o PC de volta a carga ~14): passou inteira. Dos 68,7 s até
   `corrected`, 39,8 s foram achando o áudio (`finding-audio`) e 28,9 s ouvindo, no CPU.
+- **Windows, rodadas D1 e D2** (binários de 7c848f1, PC quieto: carga de 2,6 a 3,7 durante a rodada e nenhum CI
+  de outro projeto rodando): `corrected` 20,4 e 24,2 s depois de `found`. Tudo passou menos uma checagem nova da
+  revisão: a sessão do webview depois de esconder a janela (ver medição 1). Por partes em "Sincronia por partes".
 
 ## Sessão de mídia do próprio webview, no app (medição 1)
 
@@ -165,23 +174,45 @@ Tempos contados do comando de tocar, menos a busca e o `corrected`. Em todas as 
   `org.mpris.MediaPlayer2.org.webkit.app-<sha256>.Sandboxed.instance-<n>`, e `<sha256>` é o SHA-256 do caminho
   do executável (`/proc/<pid>/exe`), o mesmo que `OwnIdentity` calcula. Nenhum nome de GApplication aparece no
   barramento: o Tauri só passa um app id ao GTK com `app.enableGTKAppId`, que o `tauri.conf.json` não liga. Por
-  isso o app empacotado segue a mesma regra, com o hash do caminho onde ele estiver instalado (não medido ao vivo:
-  o build de release não tem controle).
+  isso o app empacotado segue a mesma regra, com o hash do caminho onde ele estiver instalado.
+- **App empacotado (Linux, rodada 1 da revisão):** `bun tauri build --features control` no PC Linux, e o mesmo e2e
+  com `LINEA_APP_BIN` apontando para o pacote:
+  - `.deb` extraído (`dpkg-deb -x`): executável `<pasta>/usr/bin/linea`; a fonte do sistema viu
+    `org.webkit.app-<sha256 desse caminho>.Sandboxed.instance-57`, o nome que `OwnIdentity` calculou.
+  - AppImage, montado pelo FUSE: executável `/tmp/.mount_Linea_<aleatório>/usr/bin/linea` (muda a cada
+    abertura); a fonte do sistema viu o hash desse caminho, o mesmo de `OwnIdentity` na mesma abertura. Passou
+    inteiro: tocar em 6,3 s (carga ~10), letra, `corrected` 4,9 s depois de `found`, sessão própria vista e
+    nunca tomada como relógio.
+  - Na 1ª tentativa, o AppImage não tocava: sem o GStreamer dentro do pacote, o WebKitGTK não achou o `appsink`
+    e o player caiu no erro 5 em 1,7 s. Corrigido com `bundle.linux.appimage.bundleMediaFramework` no
+    `tauri.conf.json` (testado em `scripts/bundle-config.test.ts`). O plugin gstreamer do linuxdeploy precisa
+    de `patchelf` na máquina que empacota. O `.deb` segue declarando as dependências.
 - **O filtro não é vazio no Linux:** com a janela escondida, a fonte do sistema ainda vê a sessão do webview
   (`…|OliviaRodrigoVEVO`) e o relógio do app fica em `null`: o app não toma a própria sessão como relógio.
+- **Mac (rodada 1):** tocando, a fonte do sistema vê `mediaremote:com.apple.WebKit.GPU|OliviaRodrigoVEVO` e o
+  relógio do app é `linea:youtube`; com a janela escondida, a sessão continua visível e o relógio fica em `null`.
 - **Windows:** tocando, a fonte do sistema vê `gsmtc:msedgewebview2.exe|OliviaRodrigoVEVO` e o relógio do app é
-  `linea:youtube`. Com a janela escondida, na rodada C a sessão continuou visível e o relógio do app ficou em
-  `null`, como no Linux. Na rodada B, com a VM travando, a sessão sumiu (`none`) e o filtro não foi exercitado.
+  `linea:youtube` (todas as rodadas). Com a janela escondida (o player para), a sessão continuou visível só na
+  rodada C; nas rodadas B, D1 e D2 ela some (`none`) já na 1ª leitura. B e C rodaram os mesmos binários, e o
+  bloco do teste que esconde e lê não mudou de C para D: o WebView2 às vezes desfaz a sessão assim que o vídeo
+  para, às vezes não (1 em 4). Desde a revisão, o teste exige ver a sessão depois de esconder (para que o filtro
+  seja exercitado de fato); no Windows essa checagem falha quando a sessão some. Em todas as rodadas o relógio do
+  app ficou em `null`, nunca na sessão própria.
 
 ## Minimizar e voltar (medição 2)
 
 - **Linux:** não medido. Sob Xvfb não há gerenciador de janelas, e a janela nunca lê `minimized`.
+- **Windows (rodadas D1 e D2):** depois de `action play`, visível e não minimizada em 13 e 12 ms, `playing` em 286
+  e 277 ms.
 - **Windows (rodada C):** minimizar pausou o vídeo (estado 2 em 29,72 s). Depois de `action play` (o tocar da
   letra, que mostra a janela e retoma), a janela leu visível e não minimizada em 133 ms e o player voltou a
   `playing` em 386 ms, de 29,80 s, sem voltar ao zero; não pausou de novo.
 - **Windows (rodada B):** 141 e 549 ms, mas com `player play 0`, que recomeça o item do zero (é o contrato da
   fila); por isso o teste passou a usar `action play`.
-- **Mac:** pendente.
+- **Mac (rodada 1):** minimizar pausou o vídeo; depois de `action play`, a janela leu visível e não minimizada em
+  464 ms e o player voltou a `playing` em 485 ms.
+- O que não é medido fica explícito e fixo por SO no teste (`KNOWN_GAPS`): hoje só o Linux, pelo Xvfb sem
+  gerenciador de janelas; no Mac e no Windows minimizar é exigido.
 
 ## Granularidade de `getCurrentTime` (medição 3)
 
@@ -193,8 +224,12 @@ Paradas falsas = leituras seguidas em `PLAYING`, a ≥ 100 ms uma da outra, com 
 | Linux (1) | 122 | 0 | 0 | 270 / 291 ms |
 | Linux (2) | 121 | 0 | 0 | 270 / 290 ms |
 | Linux (3, ~36) | 107 | 0 | 0 | 270 / 4241 ms |
+| Linux (4, ~8) | 103 | 0 | 0 | 270 / 612 ms |
+| Mac (1) | 113 | 0 | 0 | 270 / 320 ms |
 | Windows (B, 50–66) | 339 | 30 | 2 | 251 / 34078 ms |
 | Windows (C, ~14) | 284 | 0 | 0 | 252 / 266 ms |
+| Windows (D1, ~3) | 125 | 0 | 0 | 251 / 264 ms |
+| Windows (D2, ~3) | 121 | 0 | 0 | 251 / 265 ms |
 
 No Windows B, as 30 repetições caem nas travadas da VM (as 2 isoladas com 520 e 540 ms entre leituras); com a VM
 sem travar (rodada C), nenhuma. A posição muda a cada leitura, e a regra fica como está.
@@ -212,10 +247,59 @@ O que o quadro do YouTube recebe, lido do próprio `src` do iframe que a IFrame 
 | SO | Página | Quadro | `document.referrer` do quadro | `origin` | `widget_referrer` | `gporigin` |
 |---|---|---|---|---|---|---|
 | Linux | `tauri://localhost` | `http://localhost:<porta>` | vazio | o do quadro | `https://app.linea.desktop` | ausente |
-| Windows | `http://tauri.localhost` | `http://localhost:<porta>` | `http://tauri.localhost/` | o do quadro | `http://tauri.localhost/` | `http://tauri.localhost/` |
+| Mac | `tauri://localhost` | `http://localhost:<porta>` | vazio | o do quadro | `https://app.linea.desktop` | ausente |
+| Windows (antes) | `http://tauri.localhost` | `http://localhost:<porta>` | `http://tauri.localhost/` | o do quadro | `http://tauri.localhost/` | `http://tauri.localhost/` |
+| Windows (com `referrerpolicy="no-referrer"`, D1 e D2) | `http://tauri.localhost` | `http://localhost:<porta>` | vazio | o do quadro | `https://app.linea.desktop` | ausente |
 
 - No Linux, o `widget_referrer` que o quadro pede (`https://app.linea.desktop`) chega como está.
 - No Windows, a página `http://tauri.localhost` manda Referer ao quadro (é http para http), e a IFrame API troca o
-  `widget_referrer` pedido pelo `document.referrer` e acrescenta `gporigin`. Candidata a correção, para o dono
-  decidir: `referrerpolicy="no-referrer"` no iframe do quadro (`src/player/PlayerFrame.svelte`).
+  `widget_referrer` pedido pelo `document.referrer` e acrescenta `gporigin`. O dono decidiu (2026-12-14) pôr
+  `referrerpolicy="no-referrer"` no iframe do quadro (`src/player/PlayerFrame.svelte`, fixado em
+  `frameBridge.test.ts`). Medido depois, na VM Windows (D1 e D2): o quadro não recebe Referer, o
+  `widget_referrer` chega como pedido (`https://app.linea.desktop`), sem `gporigin`, e o vídeo toca igual.
 - Nenhum sinal de "funcionalidade reduzida": tocou com som, sem 153, sem tela anti-bot, título e canal lidos.
+
+## Sincronia por partes (rodada 1 da revisão)
+
+No build de controle, o log do app (`app.log`) recebe os passos da sessão de sincronia (`linea_sync` em INFO,
+`src-tauri/src/control/log.rs`): o yt-dlp pronto, o download (ms e bytes), a decodificação, o servidor de fala
+pronto, cada pedaço transcrito (ms) e o total de pedaços. O teste imprime isso em `MEASURE sync split`, e a
+falha de um passo chega à linha `MEASURE sync` com o texto do erro (o fim do stderr do yt-dlp incluso).
+
+| Rodada (build, carga) | yt-dlp pronto | Download | Decodificação | Servidor pronto | Pedaços | 1º pedaço | Demais (mediana, faixa) | `corrected` desde `found` |
+|---|---|---|---|---|---|---|---|---|
+| Linux 4 (debug, ~8) | 0 ms (no cache) | 3580 ms (5,2 MB) | 7218 ms | 421 ms | 23 (0 em silêncio) | 912 ms | 203 ms (88–273) | 12294 ms |
+| Linux AppImage (release, ~10) | 0 ms (no cache) | 3081 ms (5,2 MB) | 720 ms | 408 ms | 24 (0 em silêncio) | 565 ms | 172 ms (62–242) | 4902 ms |
+| Windows D1 (debug, ~3) | 1902 ms (1º download) | 7088 ms (5,2 MB) | 10776 ms | 527 ms | 8 até o fim do teste | 1636 ms | 1461 ms (993–1802) | 20355 ms |
+| Windows D2 (debug, ~3) | 0 ms (no cache) | 10580 ms (5,2 MB) | 10528 ms | 1027 ms | 6 até o fim do teste | 1900 ms | 1144 ms (1104–1283) | 24193 ms |
+
+- Pedaços: no Linux, o total da sessão (a faixa inteira); no Windows, os enviados até o teste esconder a janela
+  (a sessão ainda não tinha terminado, por isso sem total).
+- No Linux, o áudio (download e decodificação) é a maior parte. A decodificação no build debug leva 10 vezes a do
+  release. O CrispASR em Vulkan (`{"backend":"vulkan"}` no `backend.json`, impresso pelo teste em
+  `MEASURE speech backend`) transcreve a faixa inteira em 4 a 5 s.
+- No Windows (VM sem placa de vídeo: `{"backend":"cpu"}`; os binários do CI são debug), de `found` a `corrected`
+  (20,4 e 24,2 s): de `finding-audio` a `transcribing`, 18,3 e 21,1 s, quase tudo download (7,1 e 10,6 s) e
+  decodificação (10,8 e 10,5 s); de `transcribing` a `corrected`, 2,0 e 3,1 s (o servidor e os primeiros
+  pedaços, de 1,0 a 1,9 s cada no CPU). A rodada C (68,7 s) tinha o PC sob carga ~14.
+
+## Download do áudio: 403 do YouTube
+
+Na rodada do Mac (3ed0d3c), a sincronia terminou em `unavailable(download)` sem texto de erro no log. Com o log
+desta rodada, a mesma falha apareceu no `.deb` extraído no PC Linux, com o texto:
+`yt-dlp failed: ERROR: unable to download video data: HTTP Error 403: Forbidden`.
+
+- **Medido fora do app** (PC Linux, sem app nenhum tocando, o comando exato do app: `-f 251/140
+  --no-js-runtimes`, mesmo vídeo): 403 em 2 de 6 e 1 de 8 com o yt-dlp do cache (2026.12.06), 2 de 10 com o mais
+  novo (2026.12.12), e, intercalados, 4 de 20 sem runtime de JS e 2 de 20 com `--js-runtimes node`. Todas as
+  rodadas, com e sem 403, usaram o mesmo cliente do YouTube (`c=VISIONOS`). O 403 vem na URL do áudio, depois
+  da extração: a falha leva 2,4 a 2,7 s, o sucesso 2,8 a 3,2 s.
+- **Não é nosso nem de concorrência:** acontece sem o player tocar, com o yt-dlp atualizado e com runtime de JS.
+  O `-U` não roda, porque a linha não é `ERROR: [youtube]` (não é extrator desatualizado).
+- **Mac:** o yt-dlp da rodada viveu ~2,7 s (log unificado do macOS: início do Python às 20:01:44,3, três nomes
+  resolvidos, saída às 20:01:47,0), coerente com um 403, sem prova: o log da rodada não tinha o texto. O binário
+  baixado na hora, rodado de novo do mesmo jeito, baixou o áudio em 11 s.
+- **Efeito:** em cerca de 1 rodada em 6, a sincronia de uma faixa termina em `unavailable(download)`, e o e2e do
+  YouTube real falha na checagem da sincronia com esse texto. Proposta de regra para o dono decidir (a regra 1
+  do AGENTS.md não aceita "tentar de novo" sem regra explícita): um 403 no download (a linha `HTTP Error 403`)
+  repete o mesmo download uma vez, com URL nova; medido acima, cada tentativa falha em ~1/6, as duas em ~1/36.

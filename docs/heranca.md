@@ -137,20 +137,36 @@ O app inteiro com o YouTube real (`tests/e2e/player-youtube.e2e.test.ts`, plano 
 máquinas com IP residencial. O detalhe de cada rodada e as medições 1 a 5 ficam em
 `docs/spikes/sync-gate/results/embed.md` ("YouTube real no app").
 
-- **Tocar:** da ordem de tocar ao estado `playing`, 1,9 a 2,7 s (Linux e Windows, carga do PC de 9 a 36); 10 s
-  de posição em 12,0 a 12,7 s; o relógio do player andou no ritmo do relógio da parede (0,9996 a 1,0000).
-- **Letra:** `found` 2,9 a 4,6 s depois da ordem de tocar, vinda do LRCLIB.
-- **Sincronia:** `corrected` 10,9 a 16,5 s depois de `found` no PC Linux (CrispASR em Vulkan) e 68,7 s na VM Windows
-  (só CPU). Com o PC sob carga de 50 a 66, a VM terminou em `unavailable(asr)`.
-- **Paradas falsas:** 0 em 350 pares de leituras no Linux e 0 em 284 no Windows; só aparecem nas travadas da VM
-  sob carga.
-- **Minimizar e voltar (Windows):** minimizar pausa; `action play` mostra a janela em 133 ms e volta a tocar em
-  386 ms, do mesmo ponto.
+As faixas abaixo deixam de fora a rodada B do Windows (PC sob carga de 50 a 66, VM travando), que está só no
+`embed.md`.
+
+- **Tocar:** da ordem de tocar ao estado `playing`, 1,9 a 2,9 s no Linux e no Windows (carga do PC de 3 a 36) e
+  3,2 s no Mac do dono (6,3 s na 1ª rodada do AppImage, carga ~10); 10 s de posição em 12,0 a
+  13,1 s (16,2 s no AppImage); o relógio do player andou no ritmo do relógio da parede
+  (0,9996 a 1,0000).
+- **Letra:** `found` 2,9 a 5,3 s depois da ordem de tocar no Linux e no Windows, 6,3 s no Mac; sempre do LRCLIB.
+- **Sincronia:** `corrected` 10,9 a 16,5 s depois de `found` no PC Linux em build debug e 4,9 s no AppImage
+  (release), com o CrispASR em Vulkan (o teste imprime o `backend.json` do runtime: `{"backend":"vulkan"}`);
+  na VM Windows (só CPU, build debug), 20,4 e 24,2 s com o PC quieto (carga ~3) e 68,7 s com carga ~14. Por
+  partes (log do app): no Linux, o download leva 3,1 a 3,6 s, a decodificação 7,2 s no debug e 0,7 s no release,
+  e a transcrição da faixa inteira 4 a 5 s em 23 a 24 pedaços; no Windows quieto, o download leva 7,1 e 10,6 s, a
+  decodificação (debug) 10,5 a 10,8 s, e cada pedaço 1,0 a 1,9 s no CPU (6 e 8 pedaços até o fim do teste).
+- **Download do áudio:** o YouTube responde 403 a cerca de 1 em 6 downloads do yt-dlp, sem relação com o player
+  tocar ou com a versão do yt-dlp; a sessão termina em `unavailable(download)`. Foi o que parou a sincronia no
+  `.deb`; no Mac do dono, a falha é coerente com isso, sem prova (medição e proposta de regra no `embed.md`).
+- **Paradas falsas:** 0 em 660 pares de leituras no Linux, 0 em 530 no Windows e 0 em 113 no Mac; só aparecem
+  nas travadas da VM sob carga.
+- **Minimizar e voltar:** minimizar pausa; `action play` mostra a janela em 12 a 133 ms (Windows) e 464 ms (Mac)
+  e volta a tocar em 277 a 386 ms (Windows) e 485 ms (Mac), do mesmo ponto. No Linux não é medido (Xvfb sem gerenciador de janelas).
 - **Anúncio:** nenhum visto.
 - **Sessão do próprio webview:** no Linux, o nome MPRIS é `org.webkit.app-<sha256 do executável>`, sem nome de
-  GApplication; com a janela escondida, a sessão continua visível (Linux e Windows) e o relógio do app não a toma.
-- **Identidade:** no Windows, a IFrame API troca o `widget_referrer` pedido pelo Referer da página
-  (`http://tauri.localhost/`); no Linux ele chega como pedido.
+  GApplication, também no `.deb` extraído e no AppImage (o caminho do executável montado, que muda a cada
+  abertura); `OwnIdentity` calcula o mesmo nome nos três. Com a janela escondida (o player para), a sessão
+  continua visível no Linux e no Mac; no Windows, só em 1 de 4 rodadas (o WebView2 às vezes a desfaz na hora).
+  O relógio do app nunca a toma.
+- **Identidade:** o quadro não recebe Referer nos três sistemas (no Windows, desde o `referrerpolicy="no-referrer"`
+  no iframe, decisão 7 do dono) e o `widget_referrer` chega como pedido (`https://app.linea.desktop`), sem
+  `gporigin`. Antes, no Windows, a IFrame API o trocava pelo Referer da página (`http://tauri.localhost/`).
 
 ## Inventário das branches nunca mergeadas (spec 7.1)
 
