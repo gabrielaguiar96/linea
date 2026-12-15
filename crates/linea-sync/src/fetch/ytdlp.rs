@@ -319,7 +319,7 @@ impl YtDlp {
             if output.refused() {
                 let Some(files) = refusal_retry.filter(|_| !retried) else { return Ok(output) };
                 retried = true;
-                tracing::warn!(error = %output.error_text(), "yt-dlp was refused: one more try");
+                tracing::warn!(at_ms = crate::timeline::at_ms(), error = %output.error_text(), "yt-dlp was refused: one more try");
                 for file in files.iter().chain(partials) {
                     let _ = std::fs::remove_file(file);
                 }
@@ -333,9 +333,9 @@ impl YtDlp {
                 return Ok(output);
             }
             match self.run(&["-U".to_string()], UPDATE_TIMEOUT, &[]).await {
-                Ok(update) if update.failed() => tracing::warn!(error = %update.error_text(), "yt-dlp -U failed"),
-                Ok(_) => tracing::info!("yt-dlp updated itself"),
-                Err(error) => tracing::warn!(%error, "yt-dlp -U did not finish"),
+                Ok(update) if update.failed() => tracing::warn!(at_ms = crate::timeline::at_ms(), error = %update.error_text(), "yt-dlp -U failed"),
+                Ok(_) => tracing::info!(at_ms = crate::timeline::at_ms(), "yt-dlp updated itself"),
+                Err(error) => tracing::warn!(at_ms = crate::timeline::at_ms(), %error, "yt-dlp -U did not finish"),
             }
         }
     }
@@ -347,7 +347,7 @@ impl YtDlp {
         let last = std::fs::read_to_string(self.stamp()).ok().and_then(|text| text.trim().parse().ok());
         let now = unix_now();
         if !update_due(last, now) {
-            tracing::info!(last = ?last, "yt-dlp -U not due: no update");
+            tracing::info!(at_ms = crate::timeline::at_ms(), last = ?last, "yt-dlp -U not due: no update");
             return false;
         }
         if let Err(error) = std::fs::write(self.stamp(), now.to_string()) {
@@ -370,7 +370,7 @@ impl AudioFetcher for YtDlp {
         let results = parse_results(&output.stdout);
         let chosen = pick_equivalent(kind, title, duration_ms, &results);
         let ids: Vec<&str> = results.iter().map(|r| r.id.as_str()).collect();
-        tracing::info!(how = "yt-dlp", ms = started.elapsed().as_millis() as u64, ?ids, ?chosen, "sync search");
+        tracing::info!(at_ms = crate::timeline::at_ms(), how = "yt-dlp", ms = started.elapsed().as_millis() as u64, ?ids, ?chosen, "sync search");
         Ok(chosen)
     }
 
@@ -412,7 +412,7 @@ impl OnDemandYtDlp {
             Box::pin(async move {
                 let started = std::time::Instant::now();
                 let ytdlp = YtDlp::new(&cache).await?;
-                tracing::info!(ms = started.elapsed().as_millis() as u64, "yt-dlp ready");
+                tracing::info!(at_ms = crate::timeline::at_ms(), ms = started.elapsed().as_millis() as u64, "yt-dlp ready");
                 Ok(ytdlp)
             })
         }))
