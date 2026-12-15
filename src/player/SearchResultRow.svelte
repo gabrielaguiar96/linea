@@ -56,6 +56,8 @@
   style:border-radius="{ROW.cardRadius}px"
   style:--row-fill="rgba(255,255,255,{fill})"
   style:--row-stroke-top="rgba(255,255,255,{strokeTop})"
+  style:--row-pad-y="{ROW.paddingY}px"
+  style:--row-text-x="{ROW.paddingX + THUMB.width + ROW.gap}px"
   onmouseenter={() => (hovering = true)}
   onmouseleave={() => (hovering = false)}
 >
@@ -88,6 +90,7 @@
     background: var(--row-fill);
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
+    container-type: inline-size;
   }
   .row::before {
     content: "";
@@ -189,6 +192,18 @@
     color: rgba(255, 255, 255, 0.75);
     background: rgba(255, 255, 255, 0.08);
     cursor: pointer;
+  }
+  /* A narrow panel (320 px beside the video): the ＋ goes under the text, as the queue's pill does,
+     so the title keeps the whole column next to the thumbnail. */
+  @container (max-width: 330px) {
+    .row__text {
+      padding-bottom: 32px;
+    }
+    .row__add {
+      position: absolute;
+      bottom: var(--row-pad-y);
+      left: var(--row-text-x);
+    }
   }
   .row__add:hover {
     color: #fff;
