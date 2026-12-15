@@ -543,10 +543,16 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
         const hidden: (string | null)[] = [];
         const probing = probeTimeline(3);
         const watchEnd = Date.now() + 3_000;
+        // The frame itself leaves the page: nothing is left there to play the video's sound. Its
+        // removal is the proof; the system's session (below) may lag behind it.
+        let frameGoneMs: number | null = null;
         while (Date.now() < watchEnd) {
           hidden.push((await state()).nowPlaying?.source ?? null);
-          await Bun.sleep(200);
+          if (frameGoneMs === null && (await evaluate("String(document.querySelector('iframe[data-yt-player]') === null)")) === "true") frameGoneMs = Date.now() - hidAt;
+          await Bun.sleep(100);
         }
+        log(`frame after hide ${os}: ${frameGoneMs === null ? "still in the page 3 s after the hide command" : `gone ${frameGoneMs} ms after the hide command (first look that saw it gone)`}`);
+        check("after hide, the frame is gone from the page", frameGoneMs !== null);
         const afterHideTimeline = await probing;
         const afterHide = [...new Set(afterHideTimeline.map(([, reading]) => reading))];
         log(`own session after hide ${os}: the system source sees ${JSON.stringify(afterHide)}; the app's clock ${JSON.stringify([...new Set(hidden)])}`);
@@ -558,9 +564,10 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
         afterHideFilter = own === "" ? "not exercised (own session unknown)" : afterHide.some((s) => s.startsWith(own)) ? "exercised" : "not exercised (session gone)";
         log(`own session after hide ${os}: ${afterHideFilter}`);
         check("after hide, the app's clock is null", hidden.every((source) => source === null), [...new Set(hidden)]);
-        // Hiding silences the frame: the system's last reading (the probe watched 3 s from the hide) is
-        // not the webview's own session playing. Until when it still read playing is measured: the
-        // session can outlive the frame for a moment (WebKitGTK drops it, seen in the Linux run).
+        // The system's last reading (the probe watched 3 s from the hide) is not the webview's own
+        // session playing. Until when it still read playing is measured: on Linux the MPRIS session read
+        // playing up to 1.2 s after the hide while the frame was already gone (its properties lag the
+        // frame), so "never seen playing after the hide" would measure that lag, not the sound.
         const ownPlaying = afterHideTimeline.filter(([, reading]) => own !== "" && reading.startsWith(own) && reading.endsWith("|playing"));
         const last = afterHideTimeline.at(-1)?.[1] ?? "none";
         log(`own session after hide ${os}: last seen playing ${ownPlaying.length === 0 ? "never" : `${ownPlaying.at(-1)![0] - hidAt} ms after the hide command`}; last reading ${JSON.stringify(last)} ${afterHideTimeline.length === 0 ? "" : `${afterHideTimeline.at(-1)![0] - hidAt} ms after it`}`);
