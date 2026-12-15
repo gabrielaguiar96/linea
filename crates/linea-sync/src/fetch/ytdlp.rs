@@ -144,6 +144,8 @@ pub(crate) fn parse_results(stdout: &str) -> Vec<Candidate> {
                 title: r.title.unwrap_or_default(),
                 channel: r.channel.or(r.uploader).unwrap_or_default(),
                 duration_ms: (seconds * 1000.0).round() as u64,
+                // yt-dlp's search names an art track by its "- Topic" channel.
+                art_track: false,
             })
         })
         .collect()

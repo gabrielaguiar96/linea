@@ -1,7 +1,7 @@
 name: player
 # Linea's own YouTube player end to end, in the background, on the three systems (plan 5, Task 7): the
 # real frame (player::frame, from http://localhost) with the fake `YT.Player` (LINEA_YT_FAKE=1), the
-# searches on a local InnerTube and Data API and the lyrics on a local LRCLIB, all started by the
+# search on a local YouTube Music and the lyrics on a local LRCLIB, all started by the
 # suite (tests/e2e/player.e2e.test.ts). Linux runs it under Xvfb (run-linux.sh); macOS and Windows
 # open the app's window on the CI machine (run-app.ts). Nothing reaches YouTube or plays a sound.
 # The `MEASURE` lines of each job's log are the per-OS measurements (origins, resize events).
@@ -69,7 +69,6 @@ jobs:
       LINEA_LRCLIB_URL: http://127.0.0.1:47913
       LINEA_NETEASE_URL: http://127.0.0.1:47913
       LINEA_INNERTUBE_URL: http://127.0.0.1:47914
-      LINEA_DATA_API_URL: http://127.0.0.1:47914
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -101,7 +100,6 @@ jobs:
       LINEA_LRCLIB_URL: http://127.0.0.1:47913
       LINEA_NETEASE_URL: http://127.0.0.1:47913
       LINEA_INNERTUBE_URL: http://127.0.0.1:47914
-      LINEA_DATA_API_URL: http://127.0.0.1:47914
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -127,7 +125,6 @@ jobs:
       LINEA_LRCLIB_URL: http://127.0.0.1:47913
       LINEA_NETEASE_URL: http://127.0.0.1:47913
       LINEA_INNERTUBE_URL: http://127.0.0.1:47914
-      LINEA_DATA_API_URL: http://127.0.0.1:47914
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master

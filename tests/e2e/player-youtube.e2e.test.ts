@@ -1,5 +1,5 @@
 // The real YouTube, end to end (plan 5, Task 8): the official player in the app's frame
-// (player::frame, from http://localhost), the real InnerTube search, the real LRCLIB and NetEase and
+// (player::frame, from http://localhost), the real YouTube Music search, the real LRCLIB and NetEase and
 // the real audio sync (yt-dlp downloads the video's own audio, the speech server hears it). Driven
 // by the control CLI only.
 //
@@ -71,7 +71,7 @@ type State = {
   } | null;
 };
 type Window = { width: number; height: number; visible: boolean; minimized: boolean };
-type Result = { videoId: string; title: string; channel: string; durationMs: number; thumbnailUrl: string | null };
+type Result = { videoId: string; title: string; channel: string; durationMs: number; thumbnailUrl: string | null; kind: "song" | "video" };
 /** `player add`'s thumbnail flag, when the result has one: the surface's tint and the queue's cards use it. */
 const thumbnailFlag = (r: Result) => (r.thumbnailUrl ? ["--thumbnail", r.thumbnailUrl] : []);
 /** One frame snapshot as the page got it: `[nowMs, state, currentTimeS, videoId, durationS, error, title, author]`. */
@@ -327,7 +327,7 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
   test("real_youtube_plays_with_lyrics_and_sync", async () => {
     // Selected: a missing piece of the setup is a failure, not a skip.
     expect(process.env.LINEA_E2E).toBe("1");
-    for (const fake of ["LINEA_LRCLIB_URL", "LINEA_NETEASE_URL", "LINEA_INNERTUBE_URL", "LINEA_DATA_API_URL", "LINEA_YT_FAKE"]) {
+    for (const fake of ["LINEA_LRCLIB_URL", "LINEA_NETEASE_URL", "LINEA_INNERTUBE_URL", "LINEA_YT_FAKE"]) {
       expect([fake, process.env[fake] ?? null]).toEqual([fake, null]); // the real sources, the real player
     }
     expect(process.env.LINEA_SYNC_OFFLINE).toBe("0"); // the sync downloads the video's own audio
@@ -359,11 +359,19 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
     let watch: ReturnType<typeof watchState> | null = null;
     try {
       expect((await ctl("fake", "--clear")).code).toBe(0);
-      expect((await ctl("player", "key", "--clear")).code).toBe(0);
       expect((await ctl("player", "clear")).code).toBe(0);
       expect(await evaluate(RECORDER)).toBe("recording");
 
-      // The real search (InnerTube, no key) has the video.
+      // The owner's search (YouTube Music, the 🔍's one searcher): Rebecca Black's song comes first.
+      await attempt("exhibitionism", async () => {
+        const asked = Date.now();
+        const answer = await ctl("player", "search", "exhibitionism");
+        const first = (answer.output as { results?: Result[] }).results?.[0];
+        log(`search exhibitionism ${os}: ${Date.now() - asked} ms, first ${JSON.stringify(first ? [first.videoId, first.title, first.channel, first.durationMs, first.kind] : null)}`);
+        check("exhibitionism finds Rebecca Black's song first", first?.videoId === "FbuYgl5iMrA" && first.kind === "song", first ?? answer.output);
+      });
+
+      // The real search (YouTube Music) has the video.
       const searched = Date.now();
       const found = await ctl("player", "search", QUERY);
       log(`search ${os}: ${Date.now() - searched} ms, code ${found.code}`);

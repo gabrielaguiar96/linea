@@ -13,7 +13,7 @@ use crate::control::local_audio::{sync_fetcher, AudioSlot};
 use linea_core::playback::FakeSource;
 use linea_core::playback::{AppState, HubOptions, NowPlayingSource, PlaybackHub, SourceRouter, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
 use linea_core::player::{PlayerCommand, Queue, YouTubePlayer};
-use linea_core::youtube::{InnerTube, DATA_API_BASE_URL, INNERTUBE_BASE_URL};
+use linea_core::youtube::{Searcher, YouTubeMusic, YOUTUBE_MUSIC_BASE_URL};
 use linea_sync::align::LyricLine as SyncLine;
 use linea_sync::asr::{OnDemandServer, Transcriber};
 use linea_sync::fetch::AudioFetcher;
@@ -45,12 +45,8 @@ pub struct AppContext {
     pub player: Arc<YouTubePlayer>,
     /// The player's frame, on its own port for the app's whole life.
     pub frame: FrameServer,
-    /// The search without a key, in the system's language.
-    pub innertube: InnerTube,
-    /// The Data API's base URL, for the searches with the person's key.
-    pub data_api_base: String,
-    /// The person's own Data API key: read for every search, never kept in memory.
-    pub key_path: PathBuf,
+    /// YouTube Music's search, in the system's language: the 🔍's and the sync's, one searcher.
+    pub youtube_music: YouTubeMusic,
     /// The ticker's last reading of the window, shared with the paths that hide and show it.
     pub window_watch: WindowWatch,
     /// Driven only by the control CLI.
@@ -65,8 +61,8 @@ pub struct AppContext {
 /// its tests name.
 pub struct PlayerEnds {
     pub frame: FrameApi,
-    pub innertube: String,
-    pub data_api: String,
+    /// The search's base: YouTube Music's (an InnerTube endpoint, hence the variable's name).
+    pub search: String,
 }
 
 impl PlayerEnds {
@@ -76,26 +72,22 @@ impl PlayerEnds {
         Self::youtube()
     }
 
-    /// Control builds: `LINEA_YT_FAKE`, `LINEA_INNERTUBE_URL` and `LINEA_DATA_API_URL`, read once.
+    /// Control builds: `LINEA_YT_FAKE` and `LINEA_INNERTUBE_URL`, read once.
     #[cfg(feature = "control")]
     fn of_process() -> Self {
         let env = |name: &str| std::env::var(name).ok();
-        Self::from_env(env("LINEA_YT_FAKE").as_deref(), env("LINEA_INNERTUBE_URL").as_deref(), env("LINEA_DATA_API_URL").as_deref())
+        Self::from_env(env("LINEA_YT_FAKE").as_deref(), env("LINEA_INNERTUBE_URL").as_deref())
     }
 
     #[cfg(any(test, not(feature = "control")))]
     fn youtube() -> Self {
-        Self { frame: FrameApi::YouTube, innertube: INNERTUBE_BASE_URL.to_string(), data_api: DATA_API_BASE_URL.to_string() }
+        Self { frame: FrameApi::YouTube, search: YOUTUBE_MUSIC_BASE_URL.to_string() }
     }
 
-    /// `fake` exactly `1` runs the fake player; a non-empty URL replaces that search's base.
+    /// `fake` exactly `1` runs the fake player; a non-empty URL replaces the search's base.
     #[cfg(feature = "control")]
-    pub fn from_env(fake: Option<&str>, innertube: Option<&str>, data_api: Option<&str>) -> Self {
-        Self {
-            frame: if fake == Some("1") { FrameApi::Fake } else { FrameApi::YouTube },
-            innertube: provider_base_url(innertube, INNERTUBE_BASE_URL),
-            data_api: provider_base_url(data_api, DATA_API_BASE_URL),
-        }
+    pub fn from_env(fake: Option<&str>, search: Option<&str>) -> Self {
+        Self { frame: if fake == Some("1") { FrameApi::Fake } else { FrameApi::YouTube }, search: provider_base_url(search, YOUTUBE_MUSIC_BASE_URL) }
     }
 }
 
@@ -114,22 +106,23 @@ fn player_sink(app: AppHandle) -> Arc<dyn Fn(PlayerCommand) + Send + Sync> {
 
 impl AppContext {
     /// The app's context, at the start of `setup`: the player's commands go through `app`, the
-    /// queue and the key live in the config dir, and the frame server binds its port now.
+    /// queue lives in the config dir, and the frame server binds its port now.
     pub fn new(app: &AppHandle) -> std::io::Result<Self> {
-        Self::assemble(player_sink(app.clone()), store::queue_path(), store::key_path(), linea_media::system_source(), PlayerEnds::of_process())
+        Self::assemble(player_sink(app.clone()), store::queue_path(), store::legacy_key_path(), linea_media::system_source(), PlayerEnds::of_process())
     }
 
-    /// The context over `sink`, the queue and key files, and the platform's `system` source. The
-    /// saved queue is read once, with the 30-day guard applied (and written back) before the player
-    /// gets it.
+    /// The context over `sink`, the queue file and the platform's `system` source. The saved queue
+    /// is read once (an older build's Data API items without their metadata, written back) before
+    /// the player gets it, and the Data API key an older build saved at `legacy_key` is deleted.
     fn assemble(
         sink: Arc<dyn Fn(PlayerCommand) + Send + Sync>,
         queue_path: PathBuf,
-        key_path: PathBuf,
+        legacy_key: PathBuf,
         system: Option<Arc<dyn NowPlayingSource>>,
         ends: PlayerEnds,
     ) -> std::io::Result<Self> {
-        let queue = store::load_queue(&queue_path, now_ms());
+        store::drop_legacy_key(&legacy_key);
+        let queue = store::load_queue(&queue_path);
         let persist = Arc::new(move |queue: &Queue| {
             if let Err(error) = store::save_queue(&queue_path, queue) {
                 tracing::warn!(%error, "queue not saved");
@@ -138,7 +131,7 @@ impl AppContext {
         let player = Arc::new(YouTubePlayer::new(queue, sink, persist));
         let frame = FrameServer::start(ends.frame)
             .map_err(|error| std::io::Error::new(error.kind(), format!("the YouTube player's frame server could not listen on 127.0.0.1: {error}")))?;
-        let innertube = InnerTube::new(ends.innertube, sys_locale::get_locale());
+        let youtube_music = YouTubeMusic::new(ends.search, sys_locale::get_locale());
         #[cfg(feature = "control")]
         let (lrclib, netease) = {
             use linea_core::lyrics::{lrclib::LRCLIB_BASE_URL, netease::NETEASE_BASE_URL};
@@ -165,9 +158,8 @@ impl AppContext {
         let cache = linea_core::cache_root();
         #[cfg(feature = "control")]
         let sync_audio = AudioSlot::default();
-        // The sync finds the equivalent upload with the InnerTube search, never the Data API: with
-        // the person's key, a search per track would spend their quota (`crate::sync_search`).
-        let searcher: Arc<dyn linea_core::youtube::Searcher> = Arc::new(innertube.clone());
+        // The sync finds the equivalent upload with the same search as the 🔍 (`crate::sync_search`).
+        let searcher: Arc<dyn Searcher> = Arc::new(youtube_music.clone());
         #[cfg(feature = "control")]
         let fetcher = sync_fetcher(std::env::var("LINEA_SYNC_OFFLINE").ok().as_deref(), cache.clone(), sync_audio.clone(), searcher);
         #[cfg(not(feature = "control"))]
@@ -183,9 +175,7 @@ impl AppContext {
             router,
             player,
             frame,
-            innertube,
-            data_api_base: ends.data_api,
-            key_path,
+            youtube_music,
             window_watch: WindowWatch::default(),
             #[cfg(feature = "control")]
             fake,
@@ -471,18 +461,18 @@ mod tests {
         assert!(!mark.exists(), "yt-dlp never ran");
     }
 
-    /// `LINEA_YT_FAKE`, `LINEA_INNERTUBE_URL` and `LINEA_DATA_API_URL` (control builds): exactly `1`
-    /// runs the fake player; a URL replaces only its own search's base.
+    /// `LINEA_YT_FAKE` and `LINEA_INNERTUBE_URL` (control builds): exactly `1` runs the fake
+    /// player; a URL replaces the search's base.
     #[cfg(feature = "control")]
     #[test]
     fn the_player_ends_come_from_the_control_variables() {
-        let ends = PlayerEnds::from_env(None, None, None);
-        assert_eq!((ends.frame, ends.innertube.as_str(), ends.data_api.as_str()), (FrameApi::YouTube, INNERTUBE_BASE_URL, DATA_API_BASE_URL));
+        let ends = PlayerEnds::from_env(None, None);
+        assert_eq!((ends.frame, ends.search.as_str()), (FrameApi::YouTube, YOUTUBE_MUSIC_BASE_URL));
         for other in ["", "0", "true", " 1"] {
-            assert_eq!(PlayerEnds::from_env(Some(other), None, None).frame, FrameApi::YouTube, "{other:?}");
+            assert_eq!(PlayerEnds::from_env(Some(other), None).frame, FrameApi::YouTube, "{other:?}");
         }
-        let ends = PlayerEnds::from_env(Some("1"), Some("http://127.0.0.1:47914/"), Some("http://127.0.0.1:47915"));
-        assert_eq!((ends.frame, ends.innertube.as_str(), ends.data_api.as_str()), (FrameApi::Fake, "http://127.0.0.1:47914", "http://127.0.0.1:47915"));
+        let ends = PlayerEnds::from_env(Some("1"), Some("http://127.0.0.1:47914/"));
+        assert_eq!((ends.frame, ends.search.as_str()), (FrameApi::Fake, "http://127.0.0.1:47914"));
     }
 
     /// The fake player's ends make a fake frame, and `player_config` says so.
@@ -491,7 +481,7 @@ mod tests {
     fn the_fake_ends_serve_the_fake_frame() {
         use crate::player::commands::config_of;
         let dir = tempfile::tempdir().unwrap();
-        let ends = PlayerEnds::from_env(Some("1"), None, None);
+        let ends = PlayerEnds::from_env(Some("1"), None);
         let context = AppContext::assemble(Arc::new(|_| {}), dir.path().join("queue.json"), dir.path().join("youtube-api-key"), None, ends).expect("the context");
         assert!(context.frame.is_fake());
         assert!(config_of(&context).fake);
@@ -515,33 +505,37 @@ mod tests {
         AppContext::assemble(Arc::new(|_| {}), dir.join("queue.json"), dir.join("youtube-api-key"), None, PlayerEnds::youtube()).expect("the context")
     }
 
+    /// An older build's Data API key, saved in the config dir, is deleted at startup, and nothing
+    /// the startup logs carries it (control builds, which have the log).
+    #[cfg(feature = "control")]
     #[test]
-    fn the_key_never_reaches_the_state_json() {
-        use crate::player::commands::{config_of, key_present, set_key};
-        use linea_core::player::{ItemSource, QueueItem};
+    fn an_older_builds_key_is_deleted_at_startup_and_never_logged() {
+        use std::io::Write;
         const KEY: &str = "AIzaSyPrivateKeyOfThePerson0123456789";
+        #[derive(Clone, Default)]
+        struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
+        impl Write for Captured {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
         let dir = tempfile::tempdir().unwrap();
-        let context = context_in(dir.path());
-        assert!(!key_present(&context));
-        assert!(set_key(&context, Some(KEY)));
-        assert!(key_present(&context));
-        assert_eq!(std::fs::read_to_string(&context.key_path).unwrap(), KEY, "the key is on disk");
-        let item = QueueItem {
-            video_id: "OA2YUsJyQI0".into(),
-            title: Some("the cure".into()),
-            channel: Some("Olivia Rodrigo".into()),
-            duration_ms: Some(214_000),
-            thumbnail_url: None,
-            unplayable: None,
-            from: ItemSource::DataApi,
-            fetched_at_ms: now_ms(),
-        };
-        context.player.add(vec![item], false, false);
+        let key = dir.path().join("youtube-api-key");
+        std::fs::write(&key, KEY).unwrap();
+        let log = Captured::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt().with_max_level(tracing::Level::TRACE).with_writer(move || writer.clone()).finish();
+        let context = tracing::subscriber::with_default(subscriber, || context_in(dir.path()));
+        assert!(!key.exists(), "the key file is gone");
+        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("Data API key was deleted"), "the deletion is logged: {log}");
+        assert!(!log.contains(KEY), "{log}");
         let state = serde_json::to_string(&context.hub.state(now_ms())).unwrap();
-        assert!(state.contains("OA2YUsJyQI0"), "the state carries the player: {state}");
         assert!(!state.contains(KEY), "{state}");
-        let config = serde_json::to_string(&config_of(&context)).unwrap();
-        assert!(!config.contains(KEY), "{config}");
     }
 
     /// "Tocar" on a search result: the page sends the result as the search gave it, and one call adds
@@ -555,7 +549,7 @@ mod tests {
         let context = context_in(dir.path());
         let from_page = serde_json::json!({
             "videoId": "OA2YUsJyQI0", "title": "the cure", "channel": "Olivia Rodrigo",
-            "durationMs": 214_000, "thumbnailUrl": null, "from": "innertube"
+            "durationMs": 214_000, "thumbnailUrl": null, "kind": "song"
         });
         let result: SearchResult = serde_json::from_value(from_page).expect("the page's result");
         let state = add_result(&context, result.clone(), false, false);
@@ -566,7 +560,6 @@ mod tests {
         assert!(state.shown, "playing opens the mode");
         let item = &state.queue[0];
         assert_eq!((item.video_id.as_str(), item.title.as_deref(), item.from), ("OA2YUsJyQI0", Some("the cure"), ItemSource::Innertube));
-        assert!(item.fetched_at_ms > 0, "the item is stamped when added");
         let saved: Queue = serde_json::from_str(&std::fs::read_to_string(dir.path().join("queue.json")).unwrap()).unwrap();
         assert_eq!(saved.current, Some(0));
     }
@@ -590,7 +583,6 @@ mod tests {
             thumbnail_url: None,
             unplayable: None,
             from: ItemSource::Player,
-            fetched_at_ms: 0,
         };
         context.player.add(vec![item], false, false);
         context.player.show();
@@ -673,7 +665,6 @@ mod tests {
             thumbnail_url: None,
             unplayable: None,
             from: ItemSource::Innertube,
-            fetched_at_ms: now_ms(),
         };
         context.player.add(vec![item], false, false);
         context.player.queue(QueueOp::Play { index: 0 });
@@ -693,7 +684,7 @@ mod tests {
         context.player.report(report(59_750));
         context.player.report(report(60_000));
         save_on_exit(&context);
-        let saved = store::load_queue(&dir.path().join("queue.json"), now_ms());
+        let saved = store::load_queue(&dir.path().join("queue.json"));
         assert_eq!(saved.current, Some(0));
         assert!((60_000..61_000).contains(&saved.position_ms), "saved at {} ms", saved.position_ms);
         // The next start cues the video there.
@@ -716,23 +707,13 @@ mod tests {
         assert_eq!(load, Some(("OA2YUsJyQI0".to_string(), false, saved.position_ms)));
     }
 
-    /// The startup reads the saved queue through the 30-day guard: an old Data API item's title
-    /// leaves the disk before the player ever sees it.
+    /// The startup reads an older build's queue: a Data API item keeps its place and its id, and
+    /// its title leaves the disk before the player ever sees it.
     #[test]
-    fn the_startup_expires_the_saved_queue() {
-        use linea_core::player::{ItemSource, QueueItem};
+    fn the_startup_reads_an_older_queue() {
         let dir = tempfile::tempdir().unwrap();
-        let old = QueueItem {
-            video_id: "dQw4w9WgXcQ".into(),
-            title: Some("an old title".into()),
-            channel: Some("a channel".into()),
-            duration_ms: Some(213_000),
-            thumbnail_url: Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg".into()),
-            unplayable: None,
-            from: ItemSource::DataApi,
-            fetched_at_ms: now_ms() - 31 * 24 * 60 * 60 * 1_000,
-        };
-        store::save_queue(&dir.path().join("queue.json"), &Queue { items: vec![old], current: Some(0), position_ms: 42_000 }).unwrap();
+        let old = r#"{"items":[{"videoId":"dQw4w9WgXcQ","title":"an old title","channel":"a channel","durationMs":213000,"thumbnailUrl":null,"unplayable":null,"from":"data-api","fetchedAtMs":1}],"current":0,"positionMs":42000}"#;
+        std::fs::write(dir.path().join("queue.json"), old).unwrap();
         let context = context_in(dir.path());
         let player = context.player.state();
         assert_eq!((player.queue.len(), player.queue[0].title.as_deref(), player.current), (1, None, Some(0)));

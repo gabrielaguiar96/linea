@@ -89,6 +89,20 @@ const THUMB_TEAL = videoThumb("#1d5f63", "#0c2629", "#e8c36a");
 const THUMB_GOLD = videoThumb("#a5772a", "#3d2a0c", "#f1ece2");
 const THUMB_BLUE = videoThumb("#27408f", "#0d1533", "#9fd3ff");
 
+/** A capa quadrada de uma música (o YouTube Music dá as das músicas, ATV, em 544 × 544). */
+function songArt(from: string, to: string, ring: string): string {
+  return (
+    "data:image/svg+xml;utf8," +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240">' +
+        `<defs><linearGradient id="g" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient></defs>` +
+        `<rect width="240" height="240" fill="url(#g)"/><circle cx="120" cy="120" r="70" fill="none" stroke="${ring}" stroke-width="14"/></svg>`,
+    )
+  );
+}
+const ART_PINK = songArt("#e0507a", "#4a1030", "#ffd6e2");
+const ART_GREEN = songArt("#2f8f5b", "#0e2a1c", "#c9f2d8");
+
 /** `SnapshotRigTests.testPlayingOneColumn_queue` — os mesmos cinco itens. */
 const INSTRUMENTAL_LINES: FixtureLine[] = [
   { id: "a", text: "primeira linha", timestampMs: 0 },
@@ -148,15 +162,15 @@ export type PfbFixture = {
    * quem escolhe o componente é o App — e no fixture não há `resize` para
    * derivar dele com confiança.
    */
-  surface?: "oneColumn" | "twoColumn" | "dock" | "youtube";
+  surface?: "oneColumn" | "twoColumn" | "dock" | "youtube" | "idle";
   /** A letra tem tempo (padrão `true`); sem tempo, nenhuma linha fica destacada. */
   synced?: boolean;
   /** A sincronia pelo áudio em curso (o selo "Sincronizando com o áudio…"); sem ela, nenhuma. */
   sync?: SyncStatus;
   /** A superfície `youtube`: a fila, a aba aberta e a busca, sem rede (o quadro vira um bloco vazio). */
   youtube?: YouTubeFixture;
-  /** A barra da janela comum com a busca (e os resultados dados, sem rede) ou a chave abertas. */
-  regular?: { tab: "search" | "key"; query?: string; results?: SearchResult[] };
+  /** A barra da janela comum com a busca aberta (e os resultados dados, sem rede). */
+  regular?: { query?: string; results?: SearchResult[] };
   /** A capa é uma IMAGEM (`data:`), não um `background-image` de CSS. */
   coverIsImage?: boolean;
   /** Estados da letra, para os snapshots `playing1col-resolving` e afins. */
@@ -190,7 +204,6 @@ const YT_ITEM = (videoId: string, title: string | null, durationMs: number | nul
   thumbnailUrl: null,
   unplayable: null,
   from: "innertube",
-  fetchedAtMs: 0,
   ...over,
 });
 
@@ -200,11 +213,14 @@ const YT_QUEUE: QueueItem[] = [
   YT_ITEM("lineaadvid1", "Linea player ad", 30_000, { thumbnailUrl: THUMB_GOLD }),
 ];
 
+/** A busca do YouTube Music: músicas (capa quadrada) e vídeos (16:9), na ordem dele. */
 const YT_RESULTS: SearchResult[] = [
-  { videoId: "lineaplay01", title: "Linea player one", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: THUMB_RED, from: "innertube" },
-  { videoId: "lineaplay02", title: "Linea player two", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: THUMB_TEAL, from: "innertube" },
-  { videoId: "lineablock1", title: "Linea player blocked", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: THUMB_GOLD, from: "innertube" },
-  { videoId: "lineaadvid1", title: "Linea player ad, a title long enough to wrap in a narrow panel", channel: "Linea E2E", durationMs: 30_000, thumbnailUrl: THUMB_BLUE, from: "innertube" },
+  { videoId: "lineasong01", title: "Linea song one", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: ART_PINK, kind: "song" },
+  { videoId: "lineaplay01", title: "Linea player one", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: THUMB_RED, kind: "video" },
+  { videoId: "lineasong02", title: "Linea song two", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: ART_GREEN, kind: "song" },
+  { videoId: "lineaplay02", title: "Linea player two", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: THUMB_TEAL, kind: "video" },
+  { videoId: "lineablock1", title: "Linea player blocked", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: THUMB_GOLD, kind: "video" },
+  { videoId: "lineaadvid1", title: "Linea player ad, a title long enough to wrap in a narrow panel", channel: "Linea E2E", durationMs: 30_000, thumbnailUrl: THUMB_BLUE, kind: "video" },
 ];
 
 const YT_PLAYING: YouTubeFixture = { tab: "lyrics", queue: YT_QUEUE, current: 0, status: { status: "playing" } };
@@ -330,7 +346,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   /** A busca com resultados (cartões com miniatura de 128×72), larga e alta. */
   "youtube-beside-search": { ...BASE, name: "youtube-beside-search", cover: DARK_COVER, surface: "youtube", youtube: YT_SEARCH },
   "youtube-below-search": { ...BASE, name: "youtube-below-search", cover: DARK_COVER, surface: "youtube", youtube: YT_SEARCH },
-  /** A fila com um item bloqueado e um item sem título (guarda de 30 dias), larga e alta. */
+  /** A fila com um item bloqueado e um item sem título (o que o player ainda não preencheu), larga e alta. */
   "youtube-beside-queue": { ...BASE, name: "youtube-beside-queue", cover: DARK_COVER, surface: "youtube", youtube: YT_QUEUE_BLOCKED },
   "youtube-below-queue": { ...BASE, name: "youtube-below-queue", cover: DARK_COVER, surface: "youtube", youtube: YT_QUEUE_BLOCKED },
   /** Letra sem tempo: todas as linhas, nenhuma destacada. */
@@ -351,7 +367,15 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     name: "playing1col-tall-search",
     cover: FIXTURE_THUMB,
     coverIsImage: true,
-    regular: { tab: "search", query: "linea player", results: YT_RESULTS },
+    regular: { query: "linea player", results: YT_RESULTS },
+  },
+  /** A busca sobre a tela sem nada tocando: no lugar do texto dela, que não é desenhado embaixo. */
+  "idle-search": {
+    ...BASE,
+    name: "idle-search",
+    cover: FIXTURE_THUMB,
+    surface: "idle",
+    regular: { query: "linea player", results: YT_RESULTS },
   },
   /** A mesma busca em duas colunas: dona da coluna de vidro, a capa 28% mais escura. */
   "playing2col-search": {
@@ -360,7 +384,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     cover: FIXTURE_THUMB,
     coverIsImage: true,
     surface: "twoColumn",
-    regular: { tab: "search", query: "linea player", results: YT_RESULTS },
+    regular: { query: "linea player", results: YT_RESULTS },
   },
   /** O mesmo selo na janela comum (uma coluna e duas), ouvindo a música. */
   "playing1col-tall-syncing": {

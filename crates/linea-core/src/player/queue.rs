@@ -1,9 +1,13 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use super::{ItemSource, QueueItem, QueueOp};
+use super::{QueueItem, QueueOp};
 
-/// How long a `DataApi` item may keep its metadata (YouTube API Developer Policies).
-const DATA_API_KEEP_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
+/// The source name of the items an older build found with the Data API (removed).
+const LEGACY_DATA_API: &str = "data-api";
+/// What a Data API item loses when it is read: YouTube's terms let that metadata stay 30 days
+/// only, and nothing keeps the date any more. The player fills them again.
+const LEGACY_FIELDS: [&str; 4] = ["title", "channel", "durationMs", "thumbnailUrl"];
 
 /// The local queue (`queue.json`): its items, the current one, and where it was left.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,21 +88,24 @@ impl Queue {
         (0..current).rev().find(|&index| self.items[index].unplayable.is_none())
     }
 
-    /// The 30-day guard: clears the title, channel, duration and thumbnail of every `DataApi` item
-    /// fetched more than 30 days before `now_ms` (the id stays), and marks it `Player`, since what
-    /// comes back to it comes from the player. `true` only when it cleared a field.
-    pub fn expire(&mut self, now_ms: u64) -> bool {
-        let mut cleared = false;
-        for item in &mut self.items {
-            if item.from != ItemSource::DataApi || now_ms.saturating_sub(item.fetched_at_ms) <= DATA_API_KEEP_MS {
+    /// A `queue.json` as written by this build or an older one, and whether it held items from the
+    /// removed Data API search. Those are read as `Player` items that know only their id (and
+    /// whether they play): the old `fetchedAtMs` is ignored like any unknown field.
+    pub fn from_json(bytes: &[u8]) -> serde_json::Result<(Queue, bool)> {
+        let mut value: Value = serde_json::from_slice(bytes)?;
+        let mut legacy = false;
+        for item in value.get_mut("items").and_then(Value::as_array_mut).into_iter().flatten() {
+            if item.get("from").and_then(Value::as_str) != Some(LEGACY_DATA_API) {
                 continue;
             }
-            cleared |= item.title.take().is_some();
-            cleared |= item.channel.take().is_some();
-            cleared |= item.duration_ms.take().is_some();
-            cleared |= item.thumbnail_url.take().is_some();
-            item.from = ItemSource::Player;
+            legacy = true;
+            if let Some(item) = item.as_object_mut() {
+                for field in LEGACY_FIELDS {
+                    item.remove(field);
+                }
+                item.insert("from".into(), Value::from("player"));
+            }
         }
-        cleared
+        Ok((serde_json::from_value(value)?, legacy))
     }
 }

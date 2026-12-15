@@ -10,12 +10,12 @@ OUT="${1:-shots}"
 mkdir -p "$OUT"
 # LINEA_SYNC_OFFLINE=1: the audio sync of the fake tracks never reaches YouTube (see AGENTS.md).
 # LINEA_YT_FAKE=1: the YouTube surface frames the fake player, so its captures need no network.
-# The search goes to a local InnerTube (tests/media/youtube-fake.ts), so its captures need no network
-# either; its thumbnails are left empty.
+# The search goes to a local YouTube Music (tests/media/youtube-fake.ts), so its captures need no
+# network either; its thumbnails are left empty.
 # The lyrics come from a local LRCLIB and NetEase (tests/e2e/lyrics-fake.ts, `CAPTURE_TRACKS`) for the
 # app's whole life, so the waits below measure the app, never the network (AGENTS.md).
 export LINEA_CACHE_DIR="$(mktemp -d)" LINEA_CONFIG_DIR="$(mktemp -d)" LINEA_SYNC_OFFLINE=1 LINEA_YT_FAKE=1
-export LINEA_INNERTUBE_URL=http://127.0.0.1:47914 LINEA_DATA_API_URL=http://127.0.0.1:47914
+export LINEA_INNERTUBE_URL=http://127.0.0.1:47914
 export LINEA_LRCLIB_URL=http://127.0.0.1:47915 LINEA_NETEASE_URL=http://127.0.0.1:47915 LINEA_ITUNES_URL=http://127.0.0.1:47915
 APP=
 SEARCH=
@@ -44,6 +44,15 @@ done
 shoot() { sleep "${2:-2.5}"; screencapture -x "$OUT/$1.png"; echo "captured $1"; }
 
 shoot idle 1
+# The search over the idle screen: it takes the idle text's place (never drawn under it).
+typeSearch() {
+  ctl eval "(() => { const input = document.querySelector('[data-search-input]'); input.value = 'linea player'; input.dispatchEvent(new Event('input', { bubbles: true })); return 'typed'; })()" >/dev/null
+  ctl click "[data-action=search]" >/dev/null
+}
+ctl click "[data-player-tab=search]" >/dev/null
+typeSearch
+shoot idle-search
+ctl click "[data-player-tab=search]" >/dev/null
 # A dark cover, then a light one: the lyrics must stay legible on both.
 for track in "the cure|Olivia Rodrigo|dark" "Shake It Off|Taylor Swift|light"; do
   title="${track%%|*}"; rest="${track#*|}"; artist="${rest%%|*}"; tone="${rest#*|}"
@@ -54,26 +63,26 @@ for track in "the cure|Olivia Rodrigo|dark" "Shake It Off|Taylor Swift|light"; d
   ctl window --size 420x70 >/dev/null; shoot "bar-$tone"
   ctl window --size 600x600 >/dev/null
 done
-# The regular window's bar (✕, —, the dock; 🔍; ⚙): its search, as a person types it, in the lyrics'
+# The regular window's bar (✕, —, the dock; 🔍): its search, as a person types it, in the lyrics'
 # place, in one column and in two (where it owns the glass column and the cover darkens).
 ctl fake --title "the cure" --artist "Olivia Rodrigo" --duration 214000 --position 60000 >/dev/null
 ctl wait --state found --timeout 10000 >/dev/null
 ctl window --size 380x600 >/dev/null
 ctl click "[data-player-tab=search]" >/dev/null
-ctl eval "(() => { const input = document.querySelector('[data-search-input]'); input.value = 'linea player'; input.dispatchEvent(new Event('input', { bubbles: true })); return 'typed'; })()" >/dev/null
-ctl click "[data-action=search]" >/dev/null
+typeSearch
 shoot column-search
 ctl window --size 810x520 >/dev/null; shoot wide-search
 ctl click "[data-player-tab=search]" >/dev/null
 # Lyrics without timing while the audio sync runs (the fixture's audio, given to the offline sync):
 # the pill says "Syncing to the audio…" and the step. The model is not on this machine, so the step
 # is most likely "preparing the model"; whatever the pill says when it first shows the sync is shot.
+# No pill is a failure of the capture, never a capture without it.
 ctl fake --title "Linea sync fixture" --artist "Linea E2E" --duration 44000 --position 0 --paused --audio tests/media/fixtures/sync-fixture.m4a >/dev/null
 ctl wait --state found --timeout 10000 >/dev/null
 ctl window --size 380x600 >/dev/null
 tries=0
 until ctl eval "document.querySelector('[data-sync-status]')?.textContent ?? ''" | grep -q -e "Sincronizando" -e "Syncing"; do
-  tries=$((tries + 1)); [ $tries -gt 80 ] && { echo "no syncing pill"; break; }
+  tries=$((tries + 1)); [ $tries -gt 80 ] && { echo "no syncing pill"; tail -30 "$OUT/app.log"; exit 4; }
   sleep 0.25
 done
 shoot column-syncing 0.5
@@ -113,8 +122,7 @@ ctl click "[data-player-tab=queue]" >/dev/null; shoot youtube-below-queue
 # then the queue beside.
 playFirst
 ctl click "[data-player-tab=search]" >/dev/null
-ctl eval "(() => { const input = document.querySelector('[data-search-input]'); input.value = 'linea player'; input.dispatchEvent(new Event('input', { bubbles: true })); return 'typed'; })()" >/dev/null
-ctl click "[data-action=search]" >/dev/null
+typeSearch
 shoot youtube-below-search
 ctl window --size 810x520 >/dev/null; shoot youtube-beside-search
 playFirst

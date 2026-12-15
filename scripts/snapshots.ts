@@ -35,6 +35,7 @@ const SHOTS: { fixture: string; width: number; height: number; name?: string }[]
   { fixture: "playing2col-syncing", width: 820, height: 560 },
   { fixture: "playing1col-tall-search", width: 380, height: 600 },
   { fixture: "playing2col-search", width: 820, height: 560 },
+  { fixture: "idle-search", width: 380, height: 600 },
 ];
 const DESKTOP = { r: 58, g: 61, b: 69, a: 1 };
 

@@ -1,6 +1,6 @@
 import type { SearchResult } from "../lib/state";
 
-/** What the search tab shows. `error` is the command's code (`network | changed | quota | key-rejected`). */
+/** What the search tab shows. `error` is the command's code (`network | changed`). */
 export interface SearchView {
   query: string;
   results: SearchResult[] | null;
@@ -20,7 +20,7 @@ export interface SearchSession {
 /**
  * The YouTube search of one stay in the mode, owned by the surface and not by the search tab: the
  * query and the results outlive a switch to the lyrics or the queue, so coming back costs no new
- * search (and no Data API quota). `search` is `player_search`; `null` (the snapshot rig) shows
+ * search. `search` is `player_search`; `null` (the snapshot rig) shows
  * `initial` as is and never searches.
  */
 export function createSearchSession(

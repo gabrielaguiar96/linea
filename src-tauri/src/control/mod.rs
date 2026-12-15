@@ -116,13 +116,12 @@ mod tests {
         assert_eq!(route("POST", "/__linea_control/player/queue", r#"{"op":"clear"}"#), Ok(ControlRequest::PlayerQueue(QueueOp::Clear)));
         assert_eq!(route("POST", "/__linea_control/player/mode", r#"{"open":true}"#), Ok(ControlRequest::PlayerMode(true)));
         assert_eq!(route("POST", "/__linea_control/player/mode", r#"{"open":false}"#), Ok(ControlRequest::PlayerMode(false)));
-        assert_eq!(route("POST", "/__linea_control/player/key", r#"{"key":"quota"}"#), Ok(ControlRequest::PlayerKey(Some("quota".into()))));
-        assert_eq!(route("POST", "/__linea_control/player/key", r#"{"key":null}"#), Ok(ControlRequest::PlayerKey(None)));
+        assert_eq!(route("POST", "/__linea_control/player/key", r#"{"key":"k"}"#), Err(RouteError::NotFound), "the key option is gone");
         assert_eq!(
             route("POST", "/__linea_control/player/audio", r#"{"videoId":"lineasyncfx","file":"/fixtures/sync-fixture.m4a"}"#),
             Ok(ControlRequest::PlayerAudio { video_id: "lineasyncfx".into(), file: std::path::PathBuf::from("/fixtures/sync-fixture.m4a") })
         );
-        for bad in [("search", "{}"), ("queue", r#"{"op":"dance"}"#), ("mode", "{}"), ("key", "{}"), ("audio", r#"{"videoId":"x"}"#)] {
+        for bad in [("search", "{}"), ("queue", r#"{"op":"dance"}"#), ("mode", "{}"), ("audio", r#"{"videoId":"x"}"#)] {
             assert!(matches!(route("POST", &format!("/__linea_control/player/{}", bad.0), bad.1), Err(RouteError::BadRequest(_))), "{bad:?}");
         }
     }
@@ -131,20 +130,19 @@ mod tests {
     /// `player_add`'s own path) makes it a queue item, and nothing adds a hand-built item.
     #[test]
     fn player_add_takes_a_search_result_and_no_queue_item() {
-        use linea_core::player::ItemSource;
-        use linea_core::youtube::SearchResult;
-        let body = r#"{"result":{"videoId":"lineaplay01","title":"Linea player one","channel":"Linea E2E","durationMs":20000,"thumbnailUrl":null,"from":"innertube"},"next":true,"play":false}"#;
+        use linea_core::youtube::{ResultKind, SearchResult};
+        let body = r#"{"result":{"videoId":"lineaplay01","title":"Linea player one","channel":"Linea E2E","durationMs":20000,"thumbnailUrl":null,"kind":"song"},"next":true,"play":false}"#;
         let result = SearchResult {
             video_id: "lineaplay01".into(),
             title: "Linea player one".into(),
             channel: "Linea E2E".into(),
             duration_ms: 20_000,
             thumbnail_url: None,
-            from: ItemSource::Innertube,
+            kind: ResultKind::Song,
         };
         assert_eq!(route("POST", "/__linea_control/player/add", body), Ok(ControlRequest::PlayerAdd { result, next: true, play: false }));
-        // A queue item (`fetchedAtMs`, `unplayable`) is not a result.
-        let item = r#"{"result":{"videoId":"lineaplay01","from":"innertube","fetchedAtMs":1},"next":false,"play":false}"#;
+        // A queue item (no title, channel nor duration) is not a result.
+        let item = r#"{"result":{"videoId":"lineaplay01","from":"innertube","unplayable":null},"next":false,"play":false}"#;
         assert!(matches!(route("POST", "/__linea_control/player/add", item), Err(RouteError::BadRequest(_))));
         // The queue takes no adds at all: adding is `player/add`'s.
         let add = r#"{"op":"add","items":[],"next":false}"#;
@@ -154,16 +152,16 @@ mod tests {
     /// `player choose` sends a search result as the regular window's search does (`player_choose`).
     #[test]
     fn player_choose_takes_a_search_result() {
-        use linea_core::player::ItemSource;
-        use linea_core::youtube::SearchResult;
-        let body = r#"{"result":{"videoId":"lineaplay02","title":"Linea player two","channel":"Linea E2E","durationMs":20000,"thumbnailUrl":null,"from":"innertube"}}"#;
+        use linea_core::youtube::{ResultKind, SearchResult};
+        // The CLI sends no kind: a video.
+        let body = r#"{"result":{"videoId":"lineaplay02","title":"Linea player two","channel":"Linea E2E","durationMs":20000,"thumbnailUrl":null}}"#;
         let result = SearchResult {
             video_id: "lineaplay02".into(),
             title: "Linea player two".into(),
             channel: "Linea E2E".into(),
             duration_ms: 20_000,
             thumbnail_url: None,
-            from: ItemSource::Innertube,
+            kind: ResultKind::Video,
         };
         assert_eq!(route("POST", "/__linea_control/player/choose", body), Ok(ControlRequest::PlayerChoose(result)));
         assert!(matches!(route("POST", "/__linea_control/player/choose", "{}"), Err(RouteError::BadRequest(_))));

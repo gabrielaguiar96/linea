@@ -52,31 +52,31 @@ describe("buildRequest", () => {
     expect(buildRequest(["window", "--minimize"])).toEqual({ method: "POST", path: "/__linea_control/window", body: { minimize: true } });
   });
 
-  test("player search, open, leave and key", () => {
+  test("player search, open and leave; no key any more", () => {
     expect(buildRequest(["player", "search", "linea", "player"])).toEqual({ method: "POST", path: "/__linea_control/player/search", body: { query: "linea player" } });
     expect(() => buildRequest(["player", "search"])).toThrow();
     expect(buildRequest(["player", "open"])).toEqual({ method: "POST", path: "/__linea_control/player/mode", body: { open: true } });
     expect(buildRequest(["player", "leave"])).toEqual({ method: "POST", path: "/__linea_control/player/mode", body: { open: false } });
-    expect(buildRequest(["player", "key", "quota"])).toEqual({ method: "POST", path: "/__linea_control/player/key", body: { key: "quota" } });
-    expect(buildRequest(["player", "key", "--clear"])).toEqual({ method: "POST", path: "/__linea_control/player/key", body: { key: null } });
-    expect(() => buildRequest(["player", "key"])).toThrow();
+    expect(() => buildRequest(["player", "key", "--clear"])).toThrow();
   });
 
   test("player add sends a search result, as the page does", () => {
     const add = ["player", "add", "--id", "lineaplay01", "--title", "Linea player one", "--channel", "Linea E2E", "--duration", "20000"];
-    const result = { videoId: "lineaplay01", title: "Linea player one", channel: "Linea E2E", durationMs: 20000, thumbnailUrl: null, from: "innertube" };
+    const result = { videoId: "lineaplay01", title: "Linea player one", channel: "Linea E2E", durationMs: 20000, thumbnailUrl: null, kind: "video" };
     expect(buildRequest(add)).toEqual({ method: "POST", path: "/__linea_control/player/add", body: { result, next: false, play: false } });
     expect(buildRequest([...add, "--next"]).body).toEqual({ result, next: true, play: false });
     // A thumbnail, as a search result carries it (the queue's card shows it).
     const thumbnail = "https://i.ytimg.com/vi/lineaplay01/hqdefault.jpg";
     expect(buildRequest([...add, "--thumbnail", thumbnail]).body).toEqual({ result: { ...result, thumbnailUrl: thumbnail }, next: false, play: false });
+    // A song, as YouTube Music marks its art tracks.
+    expect(buildRequest([...add, "--song"]).body).toEqual({ result: { ...result, kind: "song" }, next: false, play: false });
     expect(() => buildRequest(["player", "add", "--id", "lineaplay01"])).toThrow();
     expect(() => buildRequest([...add.slice(0, -1), "twenty"])).toThrow();
   });
 
   test("player choose sends the search result the regular window chose", () => {
     const choose = ["player", "choose", "--id", "lineaplay02", "--title", "Linea player two", "--channel", "Linea E2E", "--duration", "20000"];
-    const result = { videoId: "lineaplay02", title: "Linea player two", channel: "Linea E2E", durationMs: 20000, thumbnailUrl: null, from: "innertube" };
+    const result = { videoId: "lineaplay02", title: "Linea player two", channel: "Linea E2E", durationMs: 20000, thumbnailUrl: null, kind: "video" };
     expect(buildRequest(choose)).toEqual({ method: "POST", path: "/__linea_control/player/choose", body: { result } });
     expect(() => buildRequest(["player", "choose", "--id", "lineaplay02"])).toThrow();
   });

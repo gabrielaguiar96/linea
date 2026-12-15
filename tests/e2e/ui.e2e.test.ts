@@ -85,7 +85,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     const rects = async () =>
       JSON.parse(
         await evaluate(
-          "JSON.stringify((() => { const r = (s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; }; return { bar: r('.regular-chrome'), body: r('.ptc__body'), input: r('[data-search-input]') }; })())",
+          "JSON.stringify((() => { const r = (s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; }; return { bar: r('[data-regular-chrome]'), body: r('.ptc__body'), input: r('[data-search-input]') }; })())",
         ),
       ) as { bar: number[] | null; body: number[] | null; input: number[] | null };
     const overlaps = (a: number[], b: number[]) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
@@ -106,16 +106,34 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
       expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
       expect(await until(async () => (await rects()).input === null)).toBe(true);
     }
-    // ⚙ opens the API key's settings in the same place.
-    expect((await ctl("click", "[data-player-tab=key]")).code).toBe(0);
-    expect(await until(async () => (await dom()).includes('data-player-tab="key"') && /data-player-tab="key"[^>]*aria-selected="true"|aria-selected="true"[^>]*data-player-tab="key"/.test(await dom()))).toBe(true);
-    expect((await ctl("click", "[data-player-tab=key]")).code).toBe(0);
+    // 🔍 is the bar's one pill: the key's ⚙ went with the key.
+    expect(await evaluate("JSON.stringify([...document.querySelectorAll('[data-player-tab]')].map((e) => e.dataset.playerTab))")).toBe(JSON.stringify(["search"]));
     // The dock bar has no top bar.
     expect((await ctl("window", "--size", "600x90")).code).toBe(0);
     expect(await surfaceIs("bar")).toBe(true);
     expect((await rects()).bar).toBeNull();
     expect((await ctl("window", "--size", "600x600")).code).toBe(0);
     expect(await surfaceIs("column")).toBe(true);
+  }, TEST_LIMIT);
+
+  test("the search over the idle screen takes the idle text's place", async () => {
+    expect((await ctl("fake", "--clear")).code).toBe(0);
+    expect(await surfaceIs("idle")).toBe(true);
+    const shown = async () => {
+      const html = await dom();
+      return { idle: html.includes('data-action="openPlayer"'), search: html.includes("data-search-input") };
+    };
+    expect(await shown()).toEqual({ idle: true, search: false });
+    expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+    expect(await until(async () => {
+      const now = await shown();
+      return now.search && !now.idle;
+    })).toBe(true);
+    expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+    expect(await until(async () => {
+      const now = await shown();
+      return now.idle && !now.search;
+    })).toBe(true);
   }, TEST_LIMIT);
 
   test("no lyrics turns the window into the fixed mini-player, and back", async () => {

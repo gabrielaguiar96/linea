@@ -10,8 +10,8 @@
 // without LINEA_ALLOW_WINDOWS=1 (AGENTS.md, rule 4): the CI machines set it, and a person sets it
 // only to run the real-YouTube e2e on their own machine, knowingly (scripts/youtube-real.ts). On
 // Linux, use run-linux.sh (Xvfb, no audio).
-// Env: LINEA_CONTROL_PORT (default 47900); LINEA_LRCLIB_URL, LINEA_NETEASE_URL, LINEA_INNERTUBE_URL,
-// LINEA_DATA_API_URL and LINEA_YT_FAKE reach the app as given; LINEA_ITUNES_URL (the covers) too, and
+// Env: LINEA_CONTROL_PORT (default 47900); LINEA_LRCLIB_URL, LINEA_NETEASE_URL, LINEA_INNERTUBE_URL
+// and LINEA_YT_FAKE reach the app as given; LINEA_ITUNES_URL (the covers) too, and
 // it defaults to LINEA_LRCLIB_URL, whose fake answers the cover searches as well. The command gets LINEA_APP_PID,
 // LINEA_CACHE_DIR and LINEA_CONFIG_DIR.
 // LINEA_APP_BIN runs that binary instead of target/debug/linea (a CI artifact on a machine outside CI).

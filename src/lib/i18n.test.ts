@@ -17,9 +17,14 @@ describe("i18n", () => {
   test("i18n_has_every_key_in_both_languages", () => {
     const en = Object.keys(STRINGS.en).sort();
     // The YouTube mode's strings (plan 5, Tasks 6 and 9).
-    for (const key of ["openPlayer", "leavePlayer", "hideWindow", "tabLyrics", "tabQueue", "tabSearch", "addToQueue", "youtubeVideo", "keyTitle", "searchQuota", "unplayableEmbedBlocked", "minimize", "upNext", "videoBadge", "clearSearch"]) {
+    for (const key of ["openPlayer", "leavePlayer", "hideWindow", "tabLyrics", "tabQueue", "tabSearch", "addToQueue", "youtubeVideo", "unplayableEmbedBlocked", "minimize", "upNext", "videoBadge", "songBadge", "clearSearch"]) {
       expect(en).toContain(key);
     }
+    // The API key's strings went with the key (the 🔍 searches YouTube Music only).
+    for (const key of ["keySettings", "keyTitle", "keyPlaceholder", "keySave", "keyRemove", "keyPresent", "keyAbsent", "keySaveFailed", "searchQuota", "searchKeyRejected"]) {
+      expect(en).not.toContain(key);
+    }
+    expect([STRINGS.en.songBadge, STRINGS["pt-BR"].songBadge, STRINGS.en.videoBadge, STRINGS["pt-BR"].videoBadge]).toEqual(["Song", "Música", "Video", "Vídeo"]);
     expect(Object.keys(STRINGS["pt-BR"]).sort()).toEqual(en);
     for (const locale of ["en", "pt-BR"] as const) {
       for (const text of Object.values(STRINGS[locale])) expect(text.trim().length).toBeGreaterThan(0);

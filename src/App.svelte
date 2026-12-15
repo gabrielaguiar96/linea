@@ -7,15 +7,14 @@
   import { onMount, untrack } from "svelte";
   import DockBar from "./lib/DockBar.svelte";
   import FloatingPanel from "./lib/FloatingPanel.svelte";
+  import IdleScreen from "./lib/IdleScreen.svelte";
   import PlayingTwoCol from "./lib/PlayingTwoCol.svelte";
   import { activeLineId } from "./lib/activeLine";
   import { artworkDataUrl } from "./lib/artwork";
   import { COMPACT_DEBOUNCE_MS, COMPACT_SIZE, restoreStillValid } from "./lib/autoCompact";
-  import { CHROME_ROW_HEIGHT } from "./lib/design";
   import { DOCK_DEFAULT_HEIGHT } from "./lib/dock";
   import { PFB_FIXTURES } from "./lib/fixtures";
   import { type Hold, armHold, consumeHold, seekArrived } from "./lib/hold";
-  import { t } from "./lib/i18n";
   import { instrumentalDisplayLines, instrumentalEndsAtMs, type LyricLine } from "./lib/instrumental";
   import { interpolatedPositionMs } from "./lib/playhead";
   import { type Stamp, stamped } from "./lib/stamp";
@@ -39,10 +38,7 @@
   import { syncPill } from "./lib/syncPill";
   import { columnSplit, twoColumnProgress } from "./lib/twoColumn";
   import { currentWordIndex } from "./lib/wordHighlight";
-  import KeySettings from "./player/KeySettings.svelte";
-  import PlayerChrome, { type PlayerPanel, REGULAR_GROUPS } from "./player/PlayerChrome.svelte";
-  import { createSearchSession } from "./player/search";
-  import SearchPanel from "./player/SearchPanel.svelte";
+  import RegularWindow from "./player/RegularWindow.svelte";
   import YouTubeSurface from "./player/YouTubeSurface.svelte";
 
   type Size = { width: number; height: number };
@@ -57,17 +53,6 @@
   let now = $state(Date.now());
   let size = $state<Size>({ width: window.innerWidth, height: window.innerHeight });
   let settings = $state<Settings>({ dockLocked: false, lastTallSize: null, lastPlayerSize: null });
-  /**
-   * The regular window's bar (`PlayerChrome`, 🔍 and ⚙): the lyrics, or the search or the key
-   * settings in their place. Its search outlives a switch of panel, like the YouTube mode's.
-   */
-  // svelte-ignore state_referenced_locally
-  let regularPanel = $state<PlayerPanel>(fixture?.regular?.tab ?? "lyrics");
-  const regularSearch = untrack(() =>
-    fixture?.regular
-      ? createSearchSession(null, { query: fixture.regular.query ?? "", results: fixture.regular.results ?? [] })
-      : createSearchSession((query) => invoke<SearchResult[]>("player_search", { query })),
-  );
   /** After a seek, show the target until the player reports it (or a few reports pass). */
   let seekHold = $state<Hold<number> | null>(null);
   /** After play/pause, show the asked state until the player reports it: the state arrives at 4 Hz,
@@ -88,7 +73,9 @@
   );
   const playerShown = $derived(player?.shown ?? false);
   const surface = $derived(
-    fixture?.surface === "dock"
+    fixture?.surface === "idle"
+      ? "idle"
+      : fixture?.surface === "dock"
       ? "bar"
       : fixture?.surface === "twoColumn"
         ? "wide"
@@ -308,13 +295,6 @@
     if (!fixture) void invoke<WirePlayer>("player_add", { result, next: play, play }).catch(() => {});
   }
 
-  /** A result chosen in the regular window's search: Rust pauses the system player if it plays,
-   *  opens the YouTube mode and plays the result (`player_choose`), in one call. */
-  function chooseResult(result: SearchResult) {
-    regularPanel = "lyrics";
-    if (!fixture) void invoke<WirePlayer>("player_choose", { result }).catch(() => {});
-  }
-
   function playerMode(open: boolean) {
     if (!fixture) void invoke("player_mode", { open });
   }
@@ -442,124 +422,56 @@
     />
   {:else}
     <FloatingPanel>
-      {#if surface === "idle"}
-        <div class="idle" data-tauri-drag-region>
-          <p class="idle__title" data-tauri-drag-region>{t("nothingPlaying")}</p>
-          <p class="idle__detail" data-tauri-drag-region>{t("playSomething")}</p>
-          <button type="button" class="idle__player" data-action="openPlayer" onclick={() => playerMode(true)}>{t("openPlayer")}</button>
-        </div>
-        {#if regularPanel !== "lyrics"}
-          <div class="regular-panel" style:top="{CHROME_ROW_HEIGHT}px">{@render regularBody()}</div>
-        {/if}
-      {:else}
-        <PlayingTwoCol
-          title={shown.title}
-          artist={shown.artist}
-          isPlaying={playing}
-          {positionMs}
-          {durationMs}
-          calibrationOffsetMs={offsetMs}
-          cover={shown.cover}
-          coverIsCss={shown.coverIsCss}
-          {lines}
-          lyricsSynced={synced}
-          syncText={synced ? null : syncPill(lines.length > 0, synced, sync)}
-          {currentLineId}
-          lyricsPhase={lyrics.phase}
-          noLyricsCause={lyrics.cause}
-          onPlayPause={() => act({ kind: "playPause" })}
-          onPrevious={() => act({ kind: "previous" })}
-          onNext={() => act({ kind: "next" })}
-          onSeek={fixture ? undefined : seekToFraction}
-          panel={regularPanel === "lyrics" ? undefined : regularBody}
-        />
-      {/if}
-      <!-- The old bar, over the cover column (all of a one-column window): never over the lyrics,
-           whose rectangle starts under it in one column (`lyricsRect`) and in the glass column in two. -->
-      <div class="regular-chrome" style:width="{chromeWidth}px" style:height="{CHROME_ROW_HEIGHT}px">
-        <PlayerChrome
-          panel={regularPanel}
-          groups={REGULAR_GROUPS}
-          onPanel={(next) => (regularPanel = regularPanel === next ? "lyrics" : next)}
-          onHide={() => {
-            if (!fixture) void invoke("hide_main");
-          }}
-          onMinimize={() => {
-            if (!fixture) void getCurrentWindow().minimize();
-          }}
-          onDock={surface === "nolyrics" ? undefined : fixture ? () => {} : dock}
-        />
-      </div>
+      <!-- The bar and its search (`RegularWindow`); the surface under it, given the search to show in
+           the lyrics' place. -->
+      <RegularWindow
+        initial={fixture?.regular ?? null}
+        offline={fixture !== null}
+        width={chromeWidth}
+        idle={surface === "idle"}
+        onHide={() => {
+          if (!fixture) void invoke("hide_main");
+        }}
+        onMinimize={() => {
+          if (!fixture) void getCurrentWindow().minimize();
+        }}
+        onDock={surface === "nolyrics" ? undefined : fixture ? () => {} : dock}
+      >
+        {#snippet content(panel)}
+          {#if surface === "idle"}
+            <IdleScreen onOpenPlayer={() => playerMode(true)} />
+          {:else}
+            <PlayingTwoCol
+              title={shown.title}
+              artist={shown.artist}
+              isPlaying={playing}
+              {positionMs}
+              {durationMs}
+              calibrationOffsetMs={offsetMs}
+              cover={shown.cover}
+              coverIsCss={shown.coverIsCss}
+              {lines}
+              lyricsSynced={synced}
+              syncText={synced ? null : syncPill(lines.length > 0, synced, sync)}
+              {currentLineId}
+              lyricsPhase={lyrics.phase}
+              noLyricsCause={lyrics.cause}
+              onPlayPause={() => act({ kind: "playPause" })}
+              onPrevious={() => act({ kind: "previous" })}
+              onNext={() => act({ kind: "next" })}
+              onSeek={fixture ? undefined : seekToFraction}
+              {panel}
+            />
+          {/if}
+        {/snippet}
+      </RegularWindow>
     </FloatingPanel>
   {/if}
 </main>
-
-{#snippet regularBody()}
-  {#if regularPanel === "search"}
-    <SearchPanel session={regularSearch} onPlay={chooseResult} onAdd={(result) => addResult(result, false)} />
-  {:else}
-    <div class="regular-key"><KeySettings offline={fixture !== null} /></div>
-  {/if}
-{/snippet}
 
 <style>
   #linea {
     position: fixed;
     inset: 0;
-  }
-  .regular-chrome {
-    position: absolute;
-    top: 0;
-    left: 0;
-    z-index: 20;
-  }
-  .regular-panel {
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  .regular-panel > :global(*) {
-    flex: 1;
-    min-height: 0;
-  }
-  .regular-key {
-    padding: 12px;
-    overflow-y: auto;
-  }
-  .idle {
-    display: grid;
-    place-content: center;
-    gap: 6px;
-    height: 100%;
-    padding: 24px;
-    text-align: center;
-  }
-  .idle__title {
-    margin: 0;
-    font: var(--font-heading);
-    color: var(--text-primary);
-  }
-  .idle__detail {
-    margin: 0;
-    font: var(--font-caption);
-    color: var(--text-secondary);
-  }
-  .idle__player {
-    justify-self: center;
-    margin-top: 12px;
-    height: 30px;
-    padding: 0 14px;
-    border: 0;
-    border-radius: 15px;
-    font: var(--font-chrome);
-    color: var(--text-primary);
-    background: var(--surface-control-fill);
-    cursor: pointer;
-  }
-  .idle__player:hover {
-    background: var(--surface-lit-fill);
   }
 </style>

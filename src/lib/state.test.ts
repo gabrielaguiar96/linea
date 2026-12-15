@@ -125,8 +125,8 @@ describe("applyState", () => {
   test("state_maps_the_player_and_the_video_id", () => {
     const player: WirePlayer = {
       queue: [
-        { videoId: "OA2YUsJyQI0", title: "the cure", channel: "Olivia Rodrigo", durationMs: 214_000, thumbnailUrl: null, unplayable: null, from: "innertube", fetchedAtMs: 0 },
-        { videoId: "dQw4w9WgXcQ", title: null, channel: null, durationMs: null, thumbnailUrl: null, unplayable: "embed-blocked", from: "data-api", fetchedAtMs: 0 },
+        { videoId: "OA2YUsJyQI0", title: "the cure", channel: "Olivia Rodrigo", durationMs: 214_000, thumbnailUrl: null, unplayable: null, from: "innertube" },
+        { videoId: "dQw4w9WgXcQ", title: null, channel: null, durationMs: null, thumbnailUrl: null, unplayable: "embed-blocked", from: "player" },
       ],
       current: 0,
       status: { status: "playing" },

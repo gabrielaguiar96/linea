@@ -1066,7 +1066,6 @@ fn player_state_is_in_the_state_json() {
         thumbnail_url: None,
         unplayable: None,
         from: ItemSource::Innertube,
-        fetched_at_ms: 0,
     };
     let queue = Queue { items: vec![item], current: Some(0), position_ms: 0 };
     let player = Arc::new(YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), OwnCell::default()));

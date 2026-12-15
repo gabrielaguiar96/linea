@@ -15,14 +15,13 @@
 //   linea-ctl wait --state found|not-found|retrying|loading|idle [--timeout MS]
 //   linea-ctl wait --player playing|paused|ended|idle|failed [--timeout MS]
 //   linea-ctl player search QUERY
-//   linea-ctl player add --id ID --title T --channel C --duration MS [--thumbnail URL] [--next]
+//   linea-ctl player add --id ID --title T --channel C --duration MS [--thumbnail URL] [--song] [--next]
 //     (a search result, as the page sends it: the app makes the queue item)
-//   linea-ctl player choose --id ID --title T --channel C --duration MS [--thumbnail URL]
+//   linea-ctl player choose --id ID --title T --channel C --duration MS [--thumbnail URL] [--song]
 //     (a result chosen in the regular window's search: the system player paused if it plays, the
 //     YouTube mode opened, the result played)
 //   linea-ctl player play N | remove N | move FROM TO | clear
 //   linea-ctl player open | leave
-//   linea-ctl player key KEY | --clear
 //   linea-ctl player audio VIDEO_ID FILE   (the sync's audio for that video, with LINEA_SYNC_OFFLINE=1)
 //
 // Port: $LINEA_CONTROL_PORT (default 47900).
@@ -66,7 +65,8 @@ function count(value: string | undefined, what: string): number {
 
 const PLAYER_STATUSES = ["playing", "paused", "ended", "idle", "failed"];
 
-/** A search result, as the page sends it: the app makes the queue item. */
+/** A search result, as the page sends it: the app makes the queue item. `--song` marks a song
+ *  (YouTube Music's art track); a video otherwise. */
 function searchResult(f: Record<string, string | true>) {
   return {
     videoId: required(f, "id"),
@@ -74,7 +74,7 @@ function searchResult(f: Record<string, string | true>) {
     channel: required(f, "channel"),
     durationMs: count(required(f, "duration"), "--duration"),
     thumbnailUrl: typeof f.thumbnail === "string" ? f.thumbnail : null,
-    from: "innertube",
+    kind: f.song === true ? "song" : "video",
   };
 }
 
@@ -104,12 +104,6 @@ function playerRequest(args: string[]): ControlRequest {
     case "open":
     case "leave":
       return post("mode", { open: sub === "open" });
-    case "key": {
-      const [key] = rest;
-      if (key === "--clear") return post("key", { key: null });
-      if (!key) throw new Error("player key needs a key, or --clear");
-      return post("key", { key });
-    }
     case "audio": {
       const [videoId, file] = rest;
       if (!videoId || !file) throw new Error("player audio needs a video id and a file");

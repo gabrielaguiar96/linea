@@ -1,13 +1,13 @@
 // Linea's own YouTube player end to end, in the background, on Linux, macOS and Windows: the real
 // frame (player::frame, from http://localhost) runs the fake `YT.Player` (yt-fake.js, LINEA_YT_FAKE=1),
-// the searches go to a local InnerTube and Data API (tests/media/youtube-fake.ts) and the lyrics to a
+// the searches go to a local YouTube Music (tests/media/youtube-fake.ts) and the lyrics to a
 // local LRCLIB (tests/media/lrclib-fake.ts). Driven by the control CLI only.
 //
 // Its own app instance (the lyric sources and the searches are the fakes for the app's whole life).
 // LINEA_E2E_PLAYER=1 selects it, and then a missing piece of the setup fails it:
 //   LINEA_E2E=1 LINEA_E2E_PLAYER=1 LINEA_YT_FAKE=1 \
 //     LINEA_LRCLIB_URL=http://127.0.0.1:47913 LINEA_NETEASE_URL=http://127.0.0.1:47913 \
-//     LINEA_INNERTUBE_URL=http://127.0.0.1:47914 LINEA_DATA_API_URL=http://127.0.0.1:47914 \
+//     LINEA_INNERTUBE_URL=http://127.0.0.1:47914 \
 //     sh scripts/headless/run-linux.sh "bun test tests/e2e/player.e2e.test.ts"
 // On macOS and Windows, `bun scripts/run-app.ts bun test tests/e2e/player.e2e.test.ts` in place of
 // run-linux.sh (CI only: it opens the app's window).
@@ -115,11 +115,10 @@ async function windowAt(size: { width: number; height: number }): Promise<boolea
   });
 }
 
-/** Every test starts here: no fake track, no key, an empty queue, the window shown at 600 × 600 with
+/** Every test starts here: no fake track, an empty queue, the window shown at 600 × 600 with
  *  the bar released, the mode closed and its remembered size back at its default. */
 async function reset() {
   expect((await ctl("fake", "--clear")).code).toBe(0);
-  expect((await ctl("player", "key", "--clear")).code).toBe(0);
   expect((await ctl("player", "clear")).code).toBe(0);
   if (!(await windowInfo()).visible) expect((await ctl("player", "open")).code).toBe(0);
   if ((await state()).player?.shown) expect((await ctl("player", "leave")).code).toBe(0);
@@ -203,7 +202,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
   let youtube: YouTubeFake | null = null;
   beforeAll(() => {
     if (!lrclibUrl || process.env.LINEA_NETEASE_URL !== lrclibUrl) throw new Error("LINEA_LRCLIB_URL and LINEA_NETEASE_URL must name one local fake (AGENTS.md)");
-    if (!innertubeUrl || process.env.LINEA_DATA_API_URL !== innertubeUrl) throw new Error("LINEA_INNERTUBE_URL and LINEA_DATA_API_URL must name one local fake (AGENTS.md)");
+    if (!innertubeUrl) throw new Error("LINEA_INNERTUBE_URL must name the local YouTube Music (AGENTS.md)");
     if (process.env.LINEA_YT_FAKE !== "1") throw new Error("the app must run with LINEA_YT_FAKE=1");
     if (!process.env.LINEA_CONFIG_DIR) throw new Error("the app must run with its own LINEA_CONFIG_DIR (run-linux.sh, run-app.ts)");
     const sync = readFileSync(join(import.meta.dir, "../media/fixtures/sync-fixture.lrc"), "utf8");
@@ -259,13 +258,15 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
   test("search_queue_play_and_the_player_owns_the_clock", async () => {
     await reset();
     await openMode();
-    const before = { innertube: youtube!.innertubeHits(), dataApi: youtube!.dataApiHits() };
+    const before = youtube!.searchHits();
     const found = await ctl("player", "search", "linea player");
     expect(found.code).toBe(0);
-    const ids = (found.output as { results: { videoId: string }[] }).results.map((r) => r.videoId);
-    expect(ids).toEqual(["lineaplay01", "lineaplay02", "lineablock1", "lineaadvid1"]);
-    expect(youtube!.innertubeHits()).toBe(before.innertube + 1);
-    expect(youtube!.dataApiHits()).toBe(before.dataApi);
+    const results = (found.output as { results: { videoId: string; kind: string; durationMs: number }[] }).results;
+    expect(results.map((r) => r.videoId)).toEqual(["lineaplay01", "lineaplay02", "lineablock1", "lineaadvid1"]);
+    expect(results.map((r) => r.kind)).toEqual(["video", "video", "video", "video"]);
+    // The length comes from YouTube Music's queue call (`music/get_queue`), not from the search.
+    expect(results.map((r) => r.durationMs)).toEqual([20_000, 20_000, 20_000, 30_000]);
+    expect(youtube!.searchHits()).toBe(before + 1);
     // The same search in the UI: the thumbnails that start playback are at least 120 × 70.
     await searchInUi("linea player");
     expect(await until(async () => (await evaluate("String(document.querySelectorAll('[data-result-index]').length)")) === "4")).toBe(true);
@@ -275,7 +276,9 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     console.log(`MEASURE thumbnails ${process.platform}: ${JSON.stringify(thumbs)}`);
     expect(thumbs).toHaveLength(4);
     for (const [w, h] of thumbs) expect(w >= 120 && h >= 70).toBe(true);
-    expect(youtube!.dataApiHits()).toBe(before.dataApi);
+    // Each card says it is a video, as YouTube Music does, and has its ＋ (the queue is right here).
+    expect(await evaluate("JSON.stringify([...document.querySelectorAll('[data-result-index] [data-kind]')].map((e) => e.dataset.kind))")).toBe(JSON.stringify(["video", "video", "video", "video"]));
+    expect(await evaluate("String(document.querySelectorAll('[data-result-index] [data-action=resultAdd]').length)")).toBe("4");
     // "Play" on the first result: added next and played, in one step; the lyrics' 3 s run from the click.
     const sent = Date.now();
     expect((await ctl("click", '[data-result-index="0"] [data-action=resultPlay]')).code).toBe(0);
@@ -592,27 +595,20 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect(back).toBeLessThanOrEqual(150);
   }, TEST_LIMIT);
 
-  test("quota_error_never_falls_back_to_innertube", async () => {
+  test("a_song_is_marked_as_a_song_and_its_square_art_shown_whole", async () => {
     await reset();
     await openMode();
-    try {
-      expect((await ctl("player", "key", "quota")).code).toBe(0);
-      const innertube = youtube!.innertubeHits();
-      const dataApi = youtube!.dataApiHits();
-      const cli = await ctl("player", "search", "linea player");
-      expect(cli.code).toBe(1);
-      expect(cli.output).toEqual({ error: "quota" });
-      await searchInUi("linea player");
-      expect(await until(async () => (await evaluate("document.querySelector('[data-search-error]')?.dataset.searchError ?? ''")) === "quota")).toBe(true);
-      expect(youtube!.dataApiHits()).toBeGreaterThan(dataApi);
-      // A refused key is its own error, and never the InnerTube either.
-      expect((await ctl("player", "key", "bad")).code).toBe(0);
-      expect((await ctl("click", "[data-action=search]")).code).toBe(0);
-      expect(await until(async () => (await evaluate("document.querySelector('[data-search-error]')?.dataset.searchError ?? ''")) === "key-rejected")).toBe(true);
-      expect(youtube!.innertubeHits()).toBe(innertube);
-    } finally {
-      await ctl("player", "key", "--clear");
-    }
+    const found = await ctl("player", "search", "linea song");
+    expect(found.code).toBe(0);
+    expect((found.output as { results: { videoId: string; kind: string }[] }).results).toMatchObject([{ videoId: "lineasong01", kind: "song" }]);
+    await searchInUi("linea song");
+    expect(await until(async () => (await evaluate("String(document.querySelectorAll('[data-result-index]').length)")) === "1")).toBe(true);
+    // The badge says "Song" (or "Música"), and the card keeps YouTube's 128 × 72.
+    expect(await evaluate("document.querySelector('[data-result-index] [data-kind]')?.dataset.kind ?? ''")).toBe("song");
+    expect(await evaluate("document.querySelector('[data-result-index] [data-kind]')?.textContent ?? ''")).toMatch(/^(Song|Música)$/);
+    // Chosen, it plays as any video does.
+    expect((await ctl("click", '[data-result-index="0"] [data-action=resultPlay]')).code).toBe(0);
+    expect(await playerIs("playing", "lineasong01")).toBe(true);
   }, TEST_LIMIT);
 
   test("a_popup_from_the_frame_opens_no_window", async () => {
@@ -756,20 +752,22 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
       })).toBe(true);
       expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
       expect(await surfaceIs("column")).toBe(true);
-      // The bar: ✕, —, the dock, 🔍 and ⚙, and no ♫ ☰.
+      // The bar: ✕, —, the dock and 🔍, and no ♫ ☰ (nor the key's ⚙, which went with the key).
       const tabs = JSON.parse(await evaluate("JSON.stringify([...document.querySelectorAll('[data-player-tab]')].map((e) => e.dataset.playerTab))"));
-      expect(tabs).toEqual(["search", "key"]);
+      expect(tabs).toEqual(["search"]);
       for (const action of ["hideWindow", "minimize", "dock"]) expect(await evaluate(`String(!!document.querySelector('[data-action=${action}]'))`)).toBe("true");
       expect(await evaluate("String(!!document.querySelector('[data-action=leavePlayer]'))")).toBe("false");
       // The bar is over the cover column and above the lyrics: their rectangle starts under it.
       const overlap = await evaluate(
-        "(() => { const bar = document.querySelector('.regular-chrome').getBoundingClientRect(); const body = document.querySelector('.ptc__body').getBoundingClientRect(); return String(body.top < bar.bottom && body.bottom > bar.top && body.left < bar.right && body.right > bar.left); })()",
+        "(() => { const bar = document.querySelector('[data-regular-chrome]').getBoundingClientRect(); const body = document.querySelector('.ptc__body').getBoundingClientRect(); return String(body.top < bar.bottom && body.bottom > bar.top && body.left < bar.right && body.right > bar.left); })()",
       );
       expect(overlap).toBe("false");
 
       // 🔍 in the regular window, the search typed as a person does, and "Play" on the first result.
       await searchInUi("linea player");
       expect(await until(async () => (await evaluate("String(document.querySelectorAll('[data-result-index]').length)")) === "4")).toBe(true);
+      // No ＋ here: this window shows no queue to add to (review M6).
+      expect(await evaluate("String(document.querySelectorAll('[data-action=resultAdd]').length)")).toBe("0");
       expect((await ctl("click", '[data-result-index="0"] [data-action=resultPlay]')).code).toBe(0);
 
       // The YouTube mode, the system player paused, and the result playing.
@@ -777,6 +775,37 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
       expect(await until(async () => (await browser.media())?.paused === true)).toBe(true);
       expect(await playerIs("playing", "lineaplay01")).toBe(true);
       expect((await state()).nowPlaying?.source).toBe("linea:youtube");
+    } finally {
+      await browser.close();
+      tone.stop();
+    }
+  }, TEST_LIMIT);
+
+  // The same choice through the control CLI (`player choose`), with no click: the command the page
+  // calls, given the result, does the whole of it.
+  test.if(process.platform === "linux")("player_choose_from_the_cli_pauses_the_system_player_and_plays", async () => {
+    await reset();
+    const tone = startToneServer({ seconds: 120 });
+    const browser = await launchChrome(tone.url("Linea system song", "Linea E2E"));
+    try {
+      expect(await until(async () => {
+        const reading = await browser.media();
+        if (reading?.paused) await browser.evaluate("document.querySelector('audio').play().then(() => 'ok')");
+        return reading !== null && !reading.paused;
+      })).toBe(true);
+      expect(await until(async () => {
+        const now = (await state()).nowPlaying;
+        return now?.source.startsWith("mpris:") === true && now.playing === true;
+      })).toBe(true);
+      expect(await surfaceIs("column")).toBe(true);
+      const chosen = await ctl("player", "choose", "--id", "lineaplay02", "--title", "Linea player two", "--channel", "Linea E2E", "--duration", "20000");
+      expect(chosen.code).toBe(0);
+      expect(await surfaceIs("youtube")).toBe(true);
+      expect(await until(async () => (await browser.media())?.paused === true)).toBe(true);
+      expect(await playerIs("playing", "lineaplay02")).toBe(true);
+      const after = await state();
+      expect(after.nowPlaying?.source).toBe("linea:youtube");
+      expect(after.player?.queue.map((item) => item.videoId)).toEqual(["lineaplay02"]);
     } finally {
       await browser.close();
       tone.stop();
