@@ -73,6 +73,8 @@
   style:border-radius="{QUEUE_ROW.cardRadius}px"
   style:--row-fill="rgba(255,255,255,{fill})"
   style:--row-stroke-top="rgba(255,255,255,{strokeTop})"
+  style:--row-pad-y="{QUEUE_ROW.paddingY}px"
+  style:--row-text-x="{QUEUE_ROW.paddingX + THUMB.width + QUEUE_ROW.gap}px"
   onmouseenter={() => (hovering = true)}
   onmouseleave={() => (hovering = false)}
 >
@@ -118,6 +120,7 @@
     background: var(--row-fill);
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
+    container-type: inline-size;
   }
   .row::before {
     content: "";
@@ -232,6 +235,18 @@
   .row__controls button:disabled {
     opacity: 0.3;
     cursor: default;
+  }
+  /* A narrow panel (320 px beside the video): the pill goes under the text, so the title keeps the
+     whole column next to the thumbnail instead of giving it up to the pill. */
+  @container (max-width: 330px) {
+    .row__text {
+      padding-bottom: 30px;
+    }
+    .row__controls {
+      position: absolute;
+      bottom: var(--row-pad-y);
+      left: var(--row-text-x);
+    }
   }
   .row__divider {
     width: 1px;
