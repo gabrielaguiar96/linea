@@ -60,27 +60,38 @@ shoot nolyrics 3
 
 # The YouTube surface, with a queue built by the CLI, and its six captures: beside and below, each with
 # the lyrics, the search and the queue. The runner's screen is 1024 × 768 with the window's left edge
-# at 212, so every shot is at most 812 wide (the mode's own 960 × 600 would put the right of the panel
-# off the screen): `youtube` at 800 × 600, the narrowest beside (at least 800 wide and 1.3 times wider
-# than tall), where the video is at its 480 × 270 minimum; beside at 810 × 520; below (the panel under
-# the video) at 520 × 700. No item has a thumbnail (the fakes give none), so the surface keeps its
-# fallback tint here; the tint from a real thumbnail is in the Linux real-YouTube captures.
+# at 212 and its top at 46, under the Dock from about 712: every shot is at most 812 wide (the mode's
+# own 960 × 600 would put the right of the panel off the screen) and at most 660 tall. `youtube` at
+# 800 × 600, the narrowest beside (at least 800 wide and 1.3 times wider than tall), where the video is
+# at its 480 × 270 minimum; beside at 810 × 520; below (the panel under the video) at 520 × 660.
+# The two items carry a thumbnail (`data:`, as the rig's: the fakes give none), so the surface wears
+# its tint and the video's area its blurred thumbnail here too; the fake player's video is black.
+thumb() {
+  bun -e 'const [from, to, disc] = process.argv.slice(1); console.log("data:image/svg+xml;utf8," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient></defs><rect width="320" height="180" fill="url(#g)"/><circle cx="210" cy="88" r="52" fill="${disc}"/></svg>`));' "$@"
+}
 ctl fake --clear >/dev/null
-ctl player add --id lineaplay01 --title "Linea player one" --channel "Linea E2E" --duration 20000 >/dev/null
-ctl player add --id lineaplay02 --title "Linea player two" --channel "Linea E2E" --duration 20000 >/dev/null
-ctl player play 0 >/dev/null
-ctl wait --player playing --timeout 30000 >/dev/null
-ctl wait --state found --timeout 10000 >/dev/null
+ctl player add --id lineaplay01 --title "Linea player one" --channel "Linea E2E" --duration 20000 --thumbnail "$(thumb '#8f1d1d' '#3a0a0e' '#d9d4cf')" >/dev/null
+ctl player add --id lineaplay02 --title "Linea player two" --channel "Linea E2E" --duration 20000 --thumbnail "$(thumb '#1d5f63' '#0c2629' '#e8c36a')" >/dev/null
+# The fake tracks last 20 s, so each group of shots starts the first item again: every shot shows it
+# playing, with "UP NEXT · 1", never the end of the track or the second one loading.
+playFirst() {
+  ctl player play 0 >/dev/null
+  ctl wait --player playing --timeout 30000 >/dev/null
+  ctl wait --state found --timeout 10000 >/dev/null
+}
+playFirst
 ctl window --size 800x600 >/dev/null; shoot youtube 3
 ctl window --size 810x520 >/dev/null; shoot youtube-beside-lyrics
-ctl window --size 520x700 >/dev/null; shoot youtube-below-lyrics
+ctl window --size 520x660 >/dev/null; shoot youtube-below-lyrics
 ctl click "[data-player-tab=queue]" >/dev/null; shoot youtube-below-queue
 # The search, as a person types it (the input's own `input` event, then the button), in both layouts;
 # then the queue beside.
+playFirst
 ctl click "[data-player-tab=search]" >/dev/null
 ctl eval "(() => { const input = document.querySelector('[data-search-input]'); input.value = 'linea player'; input.dispatchEvent(new Event('input', { bubbles: true })); return 'typed'; })()" >/dev/null
 ctl click "[data-action=search]" >/dev/null
 shoot youtube-below-search
 ctl window --size 810x520 >/dev/null; shoot youtube-beside-search
+playFirst
 ctl click "[data-player-tab=queue]" >/dev/null; shoot youtube-beside-queue
 ctl player clear >/dev/null

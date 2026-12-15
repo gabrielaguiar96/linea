@@ -612,7 +612,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     await add("lineaplay02");
     expect((await ctl("player", "play", "0")).code).toBe(0);
     expect(await playerIs("playing", "lineaplay01")).toBe(true);
-    // The strip under the video: pause, play again, then the next item; the button follows the player.
+    // The strip under the video: pause, play again, the next item, then back; the button follows the player.
     const button = ".yt__strip [data-action=playPause]";
     expect((await ctl("click", button)).code).toBe(0);
     expect(await playerIs("paused", "lineaplay01")).toBe(true);
@@ -622,6 +622,10 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect((await ctl("click", ".yt__strip [data-action=next]")).code).toBe(0);
     expect(await playerIs("playing", "lineaplay02")).toBe(true);
     expect((await state()).player?.current).toBe(1);
+    // ⏮: the last playable item before the current one (`Queue::previous`), not a rewind of this one.
+    expect((await ctl("click", ".yt__strip [data-action=previous]")).code).toBe(0);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    expect((await state()).player?.current).toBe(0);
   }, TEST_LIMIT);
 
   test("bar_to_player_and_back_keeps_the_bar_locked", async () => {

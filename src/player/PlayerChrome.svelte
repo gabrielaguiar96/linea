@@ -1,4 +1,4 @@
-<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/ChromeBar.svelte (só a barra do modo YouTube: ✕ esconde, — minimiza, o terceiro botão volta à letra; as pílulas trocam o painel entre letra, fila, busca e chave; sem recado, marca de serviço, "Tocar no Linea", spinner nem auto-hide do dock) -->
+<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/ChromeBar.svelte (só a barra do modo YouTube: ✕ esconde, — minimiza, o terceiro botão, ⤡, sai do modo e volta à letra; as pílulas trocam o painel entre letra, fila, busca e chave; sem recado, marca de serviço, "Tocar no Linea", spinner nem auto-hide do dock) -->
 <script lang="ts" module>
   /** What the panel shows: the pills' tabs. */
   export type PlayerPanel = "lyrics" | "queue" | "search" | "key";
@@ -80,9 +80,10 @@
     <button class="btn" type="button" onclick={onMinimize} aria-label={t("minimize")} title={t("minimize")} data-action="minimize">
       <Icon name="minimize" size={CHROME_BUTTON.iconSize} />
     </button>
-    <!-- The old "one column" glyph (the lyrics window): leaving the mode goes back to it. -->
+    <!-- ⤡, arrows pointing in: leaving the mode shrinks the window back to the lyrics. The old slot
+         here was "full screen"; a plain square would read as maximize, the opposite of what it does. -->
     <button class="btn" type="button" onclick={onLeave} aria-label={t("leavePlayer")} title={t("leavePlayer")} data-action="leavePlayer">
-      <Icon name="oneColumn" size={CHROME_BUTTON.iconSize} rotate={90} />
+      <Icon name="collapse" size={CHROME_BUTTON.iconSize} />
     </button>
   </div>
 

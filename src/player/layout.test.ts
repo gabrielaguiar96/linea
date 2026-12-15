@@ -64,12 +64,12 @@ describe("player layout", () => {
     expect(layout.strip).toEqual({ x: 0, y: CHROME_ROW_HEIGHT + 293, width: 520, height: STRIP_HEIGHT });
     const panelTop = CHROME_ROW_HEIGHT + 293 + STRIP_HEIGHT;
     expect(layout.panel).toEqual({ x: 0, y: panelTop, width: 520, height: 700 - panelTop });
-    // Under 800 wide it is below even when wide; the height leaves 140 to the panel.
+    // Under 800 wide it is below even when wide; the height leaves 146 to the panel.
     const narrow = playerLayout(799, 520);
     expect(narrow.mode).toBe("below");
-    expect(narrow.video).toEqual({ x: Math.floor((799 - 491) / 2), y: CHROME_ROW_HEIGHT, width: 491, height: 276 });
-    expect(narrow.strip).toEqual({ x: narrow.video.x, y: CHROME_ROW_HEIGHT + 276, width: 491, height: STRIP_HEIGHT });
-    expect(narrow.panel.height).toBe(140);
+    expect(narrow.video).toEqual({ x: Math.floor((799 - 480) / 2), y: CHROME_ROW_HEIGHT, width: 480, height: 270 });
+    expect(narrow.strip).toEqual({ x: narrow.video.x, y: CHROME_ROW_HEIGHT + 270, width: 480, height: STRIP_HEIGHT });
+    expect(narrow.panel.height).toBe(146);
     // The mode's minimum: the 480 × 270 video and a 146 px panel.
     expect(playerLayout(480, 520).panel.height).toBe(146);
     // Not 1.3 times wider than tall: below.
@@ -110,6 +110,24 @@ describe("player layout", () => {
       const { video } = playerLayout(width, height);
       expect({ size: [width, height], clear: video.y >= WINDOW_RADIUS && video.y + video.height <= height - WINDOW_RADIUS }).toEqual({ size: [width, height], clear: true });
     }
+  });
+
+  test("the_backdrop_fills_the_video_area_and_never_the_panel", () => {
+    const contains = (outer: Rect, r: Rect) =>
+      r.x >= outer.x && r.y >= outer.y && r.x + r.width <= outer.x + outer.width && r.y + r.height <= outer.y + outer.height;
+    for (const [width, height] of grid()) {
+      const { header, video, strip, panel, backdrop } = playerLayout(width, height);
+      expect({ size: [width, height], holds: [header, video, strip].every((r) => contains(backdrop, r)), clearOfPanel: disjoint(backdrop, panel), inside: inside(backdrop, width, height) }).toEqual({
+        size: [width, height],
+        holds: true,
+        clearOfPanel: true,
+        inside: true,
+      });
+    }
+    // Beside: the whole left area, top to bottom, so both bands around the video are the backdrop.
+    expect(playerLayout(1100, 600).backdrop).toEqual({ x: 0, y: 0, width: 704, height: 600 });
+    // Below: from the top to the strip's foot, the full width.
+    expect(playerLayout(520, 700).backdrop).toEqual({ x: 0, y: 0, width: 520, height: CHROME_ROW_HEIGHT + 293 + STRIP_HEIGHT });
   });
 
   test("a window still on its way to the mode's size gives no negative box", () => {

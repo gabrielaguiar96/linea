@@ -6,7 +6,12 @@ import { CHROME_ROW_HEIGHT } from "../lib/design";
 
 export type Rect = { x: number; y: number; width: number; height: number };
 
-export type PlayerLayout = { mode: "beside" | "below"; header: Rect; video: Rect; strip: Rect; panel: Rect };
+/**
+ * `backdrop`: the area the video lives in (the pill bar, the video and the strip, and the bands the
+ * 16:9 video leaves around them), painted with the thumbnail, blurred and tinted, BEHIND them all.
+ * It never reaches the panel, whose glass column (beside) or tint (below) stays as it is.
+ */
+export type PlayerLayout = { mode: "beside" | "below"; header: Rect; video: Rect; strip: Rect; panel: Rect; backdrop: Rect };
 
 /** The mode's smallest window: the 480 × 270 video, the pill bar, the strip and a panel below. */
 export const PLAYER_MIN_SIZE = { width: 480, height: 520 } as const;
@@ -19,7 +24,8 @@ export const VIDEO_MIN = { width: 480, height: 270 } as const;
 /**
  * The title and transport strip under the video: the old corner's 50 px play button with 8 px above
  * and below (`PlayingTwoCol`'s `.ptc__play`). It is the most the 480 × 520 window gives after the
- * pill bar and the 270 px video while still leaving a queue card (72 px thumbnail) to the panel.
+ * pill bar and the 270 px video while still leaving the panel 146 px: the queue's header and one card,
+ * or the search's compact field and one whole result card (`searchFit.test.ts`).
  */
 export const STRIP_HEIGHT = 66;
 
@@ -33,8 +39,9 @@ export function videoFits(video: Rect): boolean {
 }
 
 /** The panel's height below the strip never goes under this: 520 − 38 − 270 − 66 = 146 at the
- *  mode's minimum, so 140 keeps the 480 × 270 video there. */
-const BELOW_PANEL_MIN = 140;
+ *  mode's minimum, the most a 520-tall window gives while keeping the 480 × 270 video. It holds the
+ *  search field (compact, `searchFit.ts`) and one whole result card, or the queue's header and one card. */
+export const BELOW_PANEL_MIN = 146;
 const PANEL_SHARE = 0.36;
 const PANEL_MIN = 320;
 const PANEL_MAX = 440;
@@ -54,9 +61,11 @@ function fit16x9(width: number, height: number): { width: number; height: number
  * - `beside` when the window is at least 800 wide and 1.3 times wider than tall (the old two-column
  *   screen): the panel on the right, full height, `clamp(round(width × 0.36), 320, 440)` wide. The
  *   pill bar spans the left area only. The video takes the rest of the left area, 16:9, centred
- *   across; the video and its strip, together, are centred in the height under the pill bar;
+ *   across; the video and its strip, together, are centred in the height under the pill bar (the
+ *   bands left above and below are filled by the backdrop, the thumbnail blurred, as the old cover
+ *   column was by the cover: centred, the video sits framed in it, as the old cover sat centred);
  * - `below` otherwise (the old one-column screen): the pill bar across, the video under it the full
- *   width, `min(round(width × 9 / 16), free height − strip − 140)` tall (its width drops to keep
+ *   width, `min(round(width × 9 / 16), free height − strip − 146)` tall (its width drops to keep
  *   16:9), the strip under the video and the panel under the strip;
  * - the strip has the video's x and width: the title starts at the video's left edge and the
  *   transport ends at its right edge;
@@ -81,6 +90,7 @@ export function playerLayout(width: number, height: number): PlayerLayout {
       video: { x: videoX, y: videoY, ...video },
       strip: { x: videoX, y: videoY + video.height, width: video.width, height: strip },
       panel: { x: area, y: 0, width: panelWidth, height: h },
+      backdrop: { x: 0, y: 0, width: area, height: h },
     };
   }
 
@@ -93,5 +103,6 @@ export function playerLayout(width: number, height: number): PlayerLayout {
     video: { x: videoX, y: top, ...video },
     strip: { x: videoX, y: top + video.height, width: video.width, height: strip },
     panel: { x: 0, y: panelTop, width: w, height: Math.max(0, h - panelTop) },
+    backdrop: { x: 0, y: 0, width: w, height: Math.min(h, panelTop) },
   };
 }
