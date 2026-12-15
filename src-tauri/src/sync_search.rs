@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use linea_core::youtube::{ResultKind, SearchResult, Searcher};
+use linea_core::youtube::{equivalent_query, ResultKind, SearchResult, Searcher};
 use linea_sync::fetch::{pick_equivalent, AudioFetcher, Candidate, FetchError, SourceKind};
 
 /// How many results the rule sees: yt-dlp's `ytsearch5`, the search the rule was measured on
@@ -26,9 +26,9 @@ impl SearchedAudio {
     }
 }
 
-/// The query yt-dlp was given: the artist, then the title, as the source reports them.
+/// The query: the artist once, then the title with its labels (`equivalent_query`'s rule).
 pub(crate) fn query(title: &str, artist: &str) -> String {
-    format!("{artist} {title}").trim().to_string()
+    equivalent_query(title, artist)
 }
 
 /// The first results, as the rule's candidates.
@@ -112,23 +112,54 @@ mod tests {
         (SearchedAudio::new(fixed.clone(), Arc::new(NoAudio)), fixed)
     }
 
-    /// The owner's track (2026-12-15), as YouTube Music answered it (its first five songs and
-    /// videos, with get_queue's lengths): the official video is the one, its 4:17 within 2 s of the
+    /// A local YouTube Music that answers with the captured answers of the owner's track
+    /// (`scripts/fixtures/capture-youtube-music.sh roses`), and keeps each request body it got.
+    fn captured_roses() -> (String, Arc<Mutex<Vec<String>>>) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        const SEARCH: &str = include_str!("../../crates/linea-core/src/youtube/fixtures/ytm-search-roses.json");
+        const QUEUE: &str = include_str!("../../crates/linea-core/src/youtube/fixtures/ytm-queue-roses.json");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let bodies = Arc::new(Mutex::new(Vec::new()));
+        let kept = bodies.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(2) {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let mut length = 0;
+                loop {
+                    let mut header = String::new();
+                    reader.read_line(&mut header).unwrap();
+                    if header.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                kept.lock().unwrap().push(String::from_utf8(body).unwrap());
+                let answer = if line.contains("/youtubei/v1/search") { SEARCH } else { QUEUE };
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()).unwrap();
+            }
+        });
+        (url, bodies)
+    }
+
+    /// The owner's track (2026-12-15), as Chrome reports it over MPRIS and as YouTube Music answered
+    /// the query the app sends for it: the official video is the one, its 4:17 within 2 s of the
     /// 256 440 ms Chrome reports; the song (4:09) is too far.
     #[tokio::test]
     async fn the_owners_track_finds_its_official_video() {
-        let song = |id: &str, title: &str, channel: &str, ms: u64| SearchResult { kind: ResultKind::Song, ..result(id, title, channel, ms) };
-        let (audio, fixed) = searched(Ok(vec![
-            result("wVxGSh_RLlw", "Harry Styles - Coming Up Roses (Official Music Video)", "SEZUS MELODY", 227_000),
-            result("hoV7ZyIODB0", "COMING UP ROSES - HARRY STYLES {tradução/legendado}", "Melodrama", 244_000),
-            result("7sxVHYZ_PnA", "Aperture", "Harry Styles", 352_000),
-            song("fO_Z9W1OEfs", "Coming Up Roses", "Harry Styles", 249_000),
-            result("M4qX5wzx-wY", "Coming Up Roses", "Harry Styles", 257_000),
-        ]));
-        let title = "Harry Styles - Coming Up Roses (Official Video)";
-        let found = audio.find(SourceKind::Browser, title, "HarryStylesVEVO", 256_440).await.unwrap();
+        let (url, bodies) = captured_roses();
+        let audio = SearchedAudio::new(Arc::new(linea_core::youtube::YouTubeMusic::new(url, Some("pt-BR".into()))), Arc::new(NoAudio));
+        let found = audio.find(SourceKind::Browser, "Harry Styles - Coming Up Roses (Official Video)", "HarryStylesVEVO", 256_440).await.unwrap();
         assert_eq!(found.as_deref(), Some("M4qX5wzx-wY"));
-        assert_eq!(*fixed.queries.lock().unwrap(), vec![format!("HarryStylesVEVO {title}")]);
+        let search: serde_json::Value = serde_json::from_str(&bodies.lock().unwrap()[0]).unwrap();
+        assert_eq!(search["query"], "Harry Styles Coming Up Roses (Official Video)");
     }
 
     /// A song is the studio audio to the app rule, as a "- Topic" upload was.

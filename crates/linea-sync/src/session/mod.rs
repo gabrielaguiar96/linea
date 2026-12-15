@@ -275,12 +275,28 @@ impl Session {
         // Before any download: a Windows that cannot run the speech server needs none of them.
         (self.hooks.runtime)().map_err(|e| asr_failed("asr", &e))?;
         self.status(SyncStatus::FindingAudio).await;
+        // The speech side starts as soon as the session may transcribe (`start_speech`): with the
+        // search, when it has to search; once the words kept are known to be incomplete, when the
+        // player names its video. It is dropped (stopped) the moment the session knows it will not
+        // transcribe: no equivalent, or every word already kept.
+        let mut speech = match &self.request.video_id {
+            Some(id) => {
+                let heard = self.heard(id).await;
+                (!heard.complete()).then(|| self.start_speech())
+            }
+            None => Some(self.start_speech()),
+        };
         let request = &self.request;
         let started = std::time::Instant::now();
-        let found = match &request.video_id {
+        let found = match (&request.video_id, speech.as_mut()) {
             // The player names its video: that is the audio, with no search.
-            Some(id) => self.fetcher.known(id),
-            None => self.fetcher.find(source_kind(&request.source), &request.title, &request.artist, request.duration_ms).await,
+            (Some(id), _) => self.fetcher.known(id),
+            // A speech failure during the search ends the session at once.
+            (None, Some(speech)) => {
+                let find = async { Ok(self.fetcher.find(source_kind(&request.source), &request.title, &request.artist, request.duration_ms).await) };
+                speech.beside(find).await?
+            }
+            (None, None) => self.fetcher.find(source_kind(&request.source), &request.title, &request.artist, request.duration_ms).await,
         };
         tracing::info!(
             at_ms = self.at_ms(),
@@ -292,16 +308,15 @@ impl Session {
         let video_id = found.map_err(|e| failed("search", &e))?.ok_or("no-equivalent")?;
 
         let file = cache::words_file(&self.cache, &video_id);
-        let mut heard = match file.clone() {
-            Some(path) => blocking(move || Ok(cache::load(&path))).await.ok().flatten().unwrap_or_default(),
-            None => Heard::default(),
-        };
+        let mut heard = self.heard(&video_id).await;
         if !heard.words.is_empty() {
             self.update(&heard.words).await;
         }
-        if !heard.complete() {
-            // Now the session knows it will transcribe: the speech side starts, beside the audio.
-            let mut speech = self.start_speech();
+        if heard.complete() {
+            // Nothing to hear: the speech side, if it started, stops here.
+            drop(speech.take());
+        } else {
+            let mut speech = speech.take().unwrap_or_else(|| self.start_speech());
             // The directory is made outside the race: a failure of the speech side drops the
             // download and the decode, and with them the directory, never one half made.
             let dir = self.download_dir().await?;
@@ -320,6 +335,14 @@ impl Session {
         }
     }
 
+    /// The words already heard in `video_id`'s audio, kept from an earlier session (none if none).
+    async fn heard(&self, video_id: &str) -> Heard {
+        match cache::words_file(&self.cache, video_id) {
+            Some(path) => blocking(move || Ok(cache::load(&path))).await.ok().flatten().unwrap_or_default(),
+            None => Heard::default(),
+        }
+    }
+
     /// Milliseconds since the track was detected: the timeline's one clock.
     fn at_ms(&self) -> u64 {
         self.request.detected_at.elapsed().as_millis() as u64
@@ -327,9 +350,11 @@ impl Session {
 
     /// The speech side, started now, run beside the download and the decode: the model (downloaded
     /// on first use, its percent kept for [`Session::speech_ready`]), then the speech server. The
-    /// owner's ruling (2026-12-15), refined by the task's review: it starts with the session's
-    /// first need of it (the upload found, its words not all kept), never with the app, so no RAM is
-    /// held for a session that will not transcribe. Dropping the handle stops it.
+    /// owner's ruling (2026-12-15), refined by the task's review: it starts with the session, beside
+    /// the search (a searched source) or once the words kept are known to be incomplete (a named
+    /// video), never with the app; it is stopped as soon as the session knows it will not
+    /// transcribe. A search that finds nothing after it started is accepted (review M2): the time it
+    /// saves on every other track is the search's whole length. Dropping the handle stops it.
     fn start_speech(&self) -> Speech {
         let (percent_tx, percent) = watch::channel(None);
         let progress: Progress = Box::new(move |p| {

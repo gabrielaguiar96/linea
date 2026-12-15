@@ -16,6 +16,25 @@ use crate::player::{ItemSource, QueueItem};
 
 pub use music::{YouTubeMusic, YOUTUBE_MUSIC_BASE_URL, YOUTUBE_MUSIC_CLIENT_VERSION};
 
+/// The query that finds the upload with a playing track's audio (the audio sync's search), from the
+/// title and artist as the source reports them. One rule, the same for every source:
+/// - a channel name gives its artist back ("HarryStylesVEVO" → "Harry Styles", "X - Topic" → "X");
+///   any other artist is kept as it is;
+/// - the title loses its own "Artist - " prefix when that is the same artist, and keeps the rest,
+///   its labels included: "(Official Video)" is what tells YouTube Music which upload is meant
+///   (measured 2026-12-15: with it the official video is first, without it the video is missing);
+/// - the artist, then the title.
+pub fn equivalent_query(title: &str, artist: &str) -> String {
+    use crate::track_normalization::{is_channel_artist, normalize_for_match, split_artist_title_parts, strip_vevo_suffix};
+    let artist = if is_channel_artist(artist) { strip_vevo_suffix(artist) } else { artist.trim().to_string() };
+    let title = title.trim();
+    let title = match split_artist_title_parts(title) {
+        Some((named, song)) if !song.trim().is_empty() && !artist.is_empty() && normalize_for_match(named) == normalize_for_match(&artist) => song.trim(),
+        _ => title,
+    };
+    format!("{artist} {title}").trim().to_string()
+}
+
 /// The whole search stops here, both of its calls included.
 const SEARCH_DEADLINE: Duration = Duration::from_secs(10);
 /// A search returns at most this many results.

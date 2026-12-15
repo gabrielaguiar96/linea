@@ -124,6 +124,8 @@ struct FakeFetcher {
     fail_download: bool,
     /// The download waits for this before going on.
     gate: Option<Arc<Notify>>,
+    /// The search waits for this before answering.
+    find_gate: Option<Arc<Notify>>,
     finds: AtomicUsize,
     /// The ids `download` was given, in order.
     downloads: Mutex<Vec<String>>,
@@ -144,6 +146,9 @@ impl AudioFetcher for FakeFetcher {
     async fn find(&self, _: SourceKind, _: &str, _: &str, _: u64) -> Result<Option<String>, FetchError> {
         self.finds.fetch_add(1, Ordering::SeqCst);
         assert!(!self.no_search, "the session searched for a video it already knew");
+        if let Some(gate) = &self.find_gate {
+            gate.notified().await;
+        }
         if self.fail_find {
             return Err(FetchError::Failed("search failed".into()));
         }
@@ -1012,8 +1017,8 @@ async fn transcriber_errors_end_the_session_with_a_reason() {
 }
 
 /// The owner's ruling (2026-12-15): the model and the speech server start beside the download, not
-/// after the decode (the Mac's first chunk waited 8.3 s for the server); refined by the review (M2):
-/// once the upload was found and its words are not all kept.
+/// after the decode (the Mac's first chunk waited 8.3 s for the server); with the search, for a
+/// source that needs one (review M2, W1).
 #[tokio::test(start_paused = true)]
 async fn the_speech_side_starts_beside_the_download() {
     let hold = Hold::default();
@@ -1035,19 +1040,41 @@ async fn the_speech_side_starts_beside_the_download() {
     assert_eq!(next(&mut rx).await, Some(SyncUpdate::Status(SyncStatus::DownloadingAudio)));
 }
 
-/// Review M2: a session that will not transcribe starts no speech side: no upload found, or every
-/// word of the upload already kept.
+/// Review M2 and W1: a source that needs a search starts the speech side with the search, beside
+/// it, and a session that then will not transcribe stops it the moment it knows: no upload found,
+/// or every word of the upload already kept.
 #[tokio::test(start_paused = true)]
-async fn a_session_that_will_not_transcribe_starts_no_speech() {
-    let rig = Rig::new(Arc::new(FakeFetcher::default()));
-    let all = collect(rig.start(synced_lines())).await;
-    assert_eq!(statuses(&all), vec![SyncStatus::FindingAudio, unavailable("no-equivalent")]);
-    assert_eq!((rig.prepared.load(Ordering::SeqCst), rig.asr.warms.load(Ordering::SeqCst)), (0, 0), "no model, no server");
-
+async fn the_speech_side_starts_with_the_search_and_stops_when_nothing_will_be_heard() {
     let first = Rig::new(FakeFetcher::with_id("vid-a"));
     collect(first.start(synced_lines())).await;
     assert!(kept(first.cache.path()).complete());
-    let again = Rig::new(FakeFetcher::with_id("vid-a"));
+    for (id, last) in [(None, unavailable("no-equivalent")), (Some("vid-a"), SyncStatus::Corrected)] {
+        let gate = Arc::new(Notify::new());
+        let fetcher = Arc::new(FakeFetcher { id: id.map(Into::into), find_gate: Some(gate.clone()), ..Default::default() });
+        let mut rig = Rig::new(fetcher);
+        Arc::get_mut(&mut rig.asr).unwrap().warm_hold = Some(Hold::default());
+        let stopped = rig.asr.warm_hold.as_ref().unwrap().arm();
+        let rx = rig.start_in(first.cache.path(), synced_lines());
+        // The search has not answered, and the speech server is already starting.
+        within(rig.asr.warm_hold.as_ref().unwrap().started.notified()).await;
+        assert_eq!((rig.fetcher.finds.load(Ordering::SeqCst), rig.prepared.load(Ordering::SeqCst)), (1, 1), "{id:?}");
+        gate.notify_one();
+        let all = collect(rx).await;
+        assert_eq!(statuses(&all), vec![SyncStatus::FindingAudio, last], "{id:?}");
+        within(stopped).await.expect("the speech side was stopped once nothing was to be heard");
+        assert_eq!((rig.asr.calls.load(Ordering::SeqCst), rig.fetcher.downloads()), (0, 0), "{id:?}");
+    }
+}
+
+/// Review M2: a session that names its video, every word of which is already kept, starts no
+/// speech side at all (the words kept are known before the session would search).
+#[tokio::test(start_paused = true)]
+async fn a_named_video_already_heard_starts_no_speech() {
+    let first = Rig::new(FakeFetcher::with_id("vid-a"));
+    collect(first.start(synced_lines())).await;
+    assert!(kept(first.cache.path()).complete());
+    let mut again = Rig::new(Arc::new(FakeFetcher { id: Some("vid-a".into()), no_search: true, ..Default::default() }));
+    again.video_id = Some("vid-a".into());
     let all = collect(again.start_in(first.cache.path(), synced_lines())).await;
     assert_eq!(statuses(&all), vec![SyncStatus::FindingAudio, SyncStatus::Corrected]);
     assert_eq!((again.prepared.load(Ordering::SeqCst), again.asr.warms.load(Ordering::SeqCst)), (0, 0), "every word kept: no model, no server");
