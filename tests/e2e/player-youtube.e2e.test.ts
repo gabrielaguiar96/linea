@@ -193,32 +193,32 @@ async function ownSource(): Promise<string> {
 }
 
 /** What the system source sees for `seconds`, through `linea-media`'s probe (another process: its own
- *  rule filters its own executable, never the app's webview), as `source|artist|playing` or
- *  `source|artist|paused`, ordered by last sighting. stdin stays open: it ends on close. */
-async function probeSources(seconds: number): Promise<string[]> {
+ *  rule filters its own executable, never the app's webview): one `[wallMs, reading]` per probe line,
+ *  the reading as `source|artist|playing`, `source|artist|paused` or `none` (the playing flag last, so
+ *  a check on the start of the string, the session, still holds). stdin stays open: it ends on close. */
+async function probeTimeline(seconds: number): Promise<[number, string][]> {
   const bin = process.env.LINEA_PROBE_BIN ? resolve(process.env.LINEA_PROBE_BIN) : resolve(import.meta.dir, `../../target/debug/examples/probe${os === "win32" ? ".exe" : ""}`);
   if (!existsSync(bin)) throw new Error(`missing ${bin} (cargo build -p linea-media --example probe)`);
   const probe = Bun.spawn([bin, "watch", String(seconds)], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
   const out = await new Response(probe.stdout).text();
   probe.stdin.end();
   await probe.exited;
-  const seen = new Set<string>();
+  const readings: [number, string][] = [];
   for (const line of out.split("\n")) {
     if (!line.trim()) continue;
     try {
-      const np = (JSON.parse(line) as { nowPlaying: { source: string; artist?: string; playing?: boolean } | null }).nowPlaying;
-      // The playing flag last, so a check on the start of the string (the session) still holds.
-      // Ordered by last sighting: the last entry of a session is its latest state.
-      const key = np ? `${np.source}|${np.artist ?? ""}|${np.playing ? "playing" : "paused"}` : "none";
-      seen.delete(key);
-      seen.add(key);
+      const { wallMs, nowPlaying: np } = JSON.parse(line) as { wallMs: number; nowPlaying: { source: string; artist?: string; playing?: boolean } | null };
+      readings.push([wallMs, np ? `${np.source}|${np.artist ?? ""}|${np.playing ? "playing" : "paused"}` : "none"]);
     } catch {
-      const key = `not json: ${line.slice(0, 80)}`;
-      seen.delete(key);
-      seen.add(key);
+      readings.push([Date.now(), `not json: ${line.slice(0, 80)}`]);
     }
   }
-  return [...seen];
+  return readings;
+}
+
+/** The distinct readings of `probeTimeline`, in order of first sighting. */
+async function probeSources(seconds: number): Promise<string[]> {
+  return [...new Set((await probeTimeline(seconds)).map(([, reading]) => reading))];
 }
 
 /** The video's box, the panel's and a 5 × 5 hit grid over the video, against the layout rule. */
@@ -539,14 +539,16 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
       await attempt("hide", async () => {
         expect((await ctl("window", "--hide")).code).toBe(0);
         check("hiding stops the player", await until(async () => (await state()).player?.status.status === "idle"), (await state()).player?.status);
+        const hidAt = Date.now();
         const hidden: (string | null)[] = [];
-        const probing = probeSources(3);
+        const probing = probeTimeline(3);
         const watchEnd = Date.now() + 3_000;
         while (Date.now() < watchEnd) {
           hidden.push((await state()).nowPlaying?.source ?? null);
           await Bun.sleep(200);
         }
-        const afterHide = await probing;
+        const afterHideTimeline = await probing;
+        const afterHide = [...new Set(afterHideTimeline.map(([, reading]) => reading))];
         log(`own session after hide ${os}: the system source sees ${JSON.stringify(afterHide)}; the app's clock ${JSON.stringify([...new Set(hidden)])}`);
         // What matters is the app's clock: null after hide (no session at all, the webview's own least of
         // all; the coordinator's ruling, 2026-12-15). The own-session filter is exercised only
@@ -556,10 +558,13 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
         afterHideFilter = own === "" ? "not exercised (own session unknown)" : afterHide.some((s) => s.startsWith(own)) ? "exercised" : "not exercised (session gone)";
         log(`own session after hide ${os}: ${afterHideFilter}`);
         check("after hide, the app's clock is null", hidden.every((source) => source === null), [...new Set(hidden)]);
-        // Hiding silences the frame: if the system still sees the webview's own session, its latest
-        // state (the probe watched for 3 s after the hide) is not playing.
-        const ownAfterHide = own === "" ? [] : afterHide.filter((s) => s.startsWith(own));
-        check("after hide, the webview's own session is not playing", ownAfterHide.length === 0 || !ownAfterHide.at(-1)!.endsWith("|playing"), ownAfterHide);
+        // Hiding silences the frame: the system's last reading (the probe watched 3 s from the hide) is
+        // not the webview's own session playing. Until when it still read playing is measured: the
+        // session can outlive the frame for a moment (WebKitGTK drops it, seen in the Linux run).
+        const ownPlaying = afterHideTimeline.filter(([, reading]) => own !== "" && reading.startsWith(own) && reading.endsWith("|playing"));
+        const last = afterHideTimeline.at(-1)?.[1] ?? "none";
+        log(`own session after hide ${os}: last seen playing ${ownPlaying.length === 0 ? "never" : `${ownPlaying.at(-1)![0] - hidAt} ms after the hide command`}; last reading ${JSON.stringify(last)} ${afterHideTimeline.length === 0 ? "" : `${afterHideTimeline.at(-1)![0] - hidAt} ms after it`}`);
+        check("after hide, the webview's own session ends not playing", !(own !== "" && last.startsWith(own) && last.endsWith("|playing")), afterHideTimeline.map(([t, reading]) => [t - hidAt, reading]));
       });
 
       // The whole sync, once the session is over (the hide ended it): every chunk it sent.
