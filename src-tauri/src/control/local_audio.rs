@@ -276,8 +276,10 @@ mod tests {
         assert_eq!(local.find(SourceKind::Browser, "the cure", "Olivia Rodrigo", 214_000).await.unwrap(), None);
     }
 
-    /// A search that counts its calls and finds nothing.
+    /// A search that counts its calls and finds nothing (for the Unix-only test below).
+    #[cfg(unix)]
     struct Counted(std::sync::atomic::AtomicUsize);
+    #[cfg(unix)]
     #[async_trait::async_trait]
     impl linea_core::youtube::Searcher for Counted {
         async fn search(&self, _: &str) -> Result<Vec<linea_core::youtube::SearchResult>, linea_core::youtube::SearchError> {
