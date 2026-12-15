@@ -31,8 +31,11 @@ import { playerLayout, type Rect } from "../../src/player/layout";
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
 const ctl = (...argv: string[]) => run(argv, { port });
 
+/** The 🔍's top official video for the query: "Olivia Rodrigo - the cure (Official Music Video)" on
+ *  OliviaRodrigoVEVO (oEmbed, 2026-12-15). It was "OA2YUsJyQI0", the performance video, which the
+ *  search by YouTube Music does not return for this query. */
 const QUERY = "Olivia Rodrigo the cure official video";
-const VIDEO = "OA2YUsJyQI0";
+const VIDEO = "B402rKl4bUg";
 /** Playing from the play command: the position at 10 s within 30 s. */
 const PLAYED_S = 10;
 const PLAYED_WITHIN_MS = 30_000;

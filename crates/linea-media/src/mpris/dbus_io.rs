@@ -90,12 +90,44 @@ fn parse_metadata(meta: Option<&Variant<Box<dyn RefArg>>>, props: &mut MprisPlay
     }
 }
 
+/// What the reader logs about the players it reads, once per change: a player that leaves the
+/// bus, and one still on the bus that does not answer its `GetAll` (then back).
+#[derive(Default)]
+struct Watch {
+    listed: std::collections::HashSet<String>,
+    unanswered: std::collections::HashSet<String>,
+}
+
+impl Watch {
+    fn listed(&mut self, names: &[String]) {
+        for gone in self.listed.iter().filter(|name| !names.contains(name)) {
+            tracing::warn!(player = %gone, "mpris player left the bus");
+        }
+        self.listed = names.iter().cloned().collect();
+        self.unanswered.retain(|name| names.contains(name));
+    }
+
+    fn answered(&mut self, bus_name: &str, outcome: &Result<MprisPlayerProps, dbus::Error>) {
+        match outcome {
+            Err(error) if self.unanswered.insert(bus_name.to_string()) => {
+                tracing::warn!(player = %bus_name, %error, "mpris player on the bus did not answer");
+            }
+            Ok(_) if self.unanswered.remove(bus_name) => tracing::warn!(player = %bus_name, "mpris player answers again"),
+            _ => {}
+        }
+    }
+}
+
 /// Every player on the bus, each stamped at the middle of its own call (`Position` is live).
-fn read_players(conn: &Connection) -> Result<Vec<NowPlaying>, dbus::Error> {
+fn read_players(conn: &Connection, watch: &mut Watch) -> Result<Vec<NowPlaying>, dbus::Error> {
     let mut players = Vec::new();
-    for bus_name in list_players(conn)? {
+    let names = list_players(conn)?;
+    watch.listed(&names);
+    for bus_name in names {
         let before = now_ms();
-        let Ok(props) = get_all(&player(conn, &bus_name)) else { continue }; // the player just quit
+        let outcome = get_all(&player(conn, &bus_name));
+        watch.answered(&bus_name, &outcome);
+        let Ok(props) = outcome else { continue }; // the player just quit
         let read_at = before + now_ms().saturating_sub(before) / 2;
         players.extend(now_playing_from_props(&bus_name, &props, read_at));
     }
@@ -104,12 +136,12 @@ fn read_players(conn: &Connection) -> Result<Vec<NowPlaying>, dbus::Error> {
 
 /// One read for the poller: no bus is no player; a bus that breaks mid-run is an error, and the
 /// next read reconnects.
-fn read_once(conn: &mut Option<Connection>, address: Option<&str>) -> Result<Vec<NowPlaying>, String> {
+fn read_once(conn: &mut Option<Connection>, address: Option<&str>, watch: &mut Watch) -> Result<Vec<NowPlaying>, String> {
     if conn.is_none() {
         *conn = connect(address).ok();
     }
     let Some(connection) = conn.as_ref() else { return Ok(Vec::new()) };
-    read_players(connection).map_err(|error| {
+    read_players(connection, watch).map_err(|error| {
         *conn = None;
         error.to_string()
     })
@@ -152,7 +184,8 @@ impl MprisSource {
     pub fn start() -> Arc<Self> {
         let latest = Latest::default();
         let mut conn = None;
-        let poller = spawn_poller("mpris", POLL, latest.clone(), move || read_once(&mut conn, None));
+        let mut watch = Watch::default();
+        let poller = spawn_poller("mpris", POLL, latest.clone(), move || read_once(&mut conn, None, &mut watch));
         Arc::new(Self { latest, _poller: poller })
     }
 }
@@ -254,7 +287,7 @@ mod tests {
     #[test]
     fn no_session_bus_means_no_source() {
         let mut conn = None;
-        assert_eq!(read_once(&mut conn, Some("unix:path=/nonexistent/linea-bus")), Ok(Vec::new()));
+        assert_eq!(read_once(&mut conn, Some("unix:path=/nonexistent/linea-bus"), &mut Watch::default()), Ok(Vec::new()));
         assert!(conn.is_none());
     }
 }

@@ -100,10 +100,19 @@ pub struct HubOptions {
     pub player: Option<Arc<YouTubePlayer>>,
 }
 
+/// How long the followed track may be missing from the source (it reads nothing) and still be the
+/// same track when it comes back: its epoch, its lyrics and its audio sync session are kept. Past
+/// this, nothing playing is a track change. A different track is a change at once, whenever it
+/// comes. The UI follows the source live (`state`), so it shows nothing playing meanwhile.
+pub const TRACK_GONE_AFTER_MS: u64 = 60_000;
+
 /// The track being followed and its lyrics. `epoch` is bumped on every track change, under
 /// the same lock as `key`, and a resolution only lands if its epoch is still current.
 struct Current {
     key: Option<String>,
+    /// Since when (the tick's clock) the source has read nothing while `key` is a track; `None`
+    /// while it reads one. See [`TRACK_GONE_AFTER_MS`].
+    gone_since: Option<u64>,
     epoch: u64,
     /// When this track was detected: every step of its pipeline is logged in ms since then.
     detected_at: Instant,
@@ -179,7 +188,7 @@ impl PlaybackHub {
 
     pub fn with_options(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>, options: HubOptions) -> Self {
         let HubOptions { artwork, sync, player } = options;
-        let current = Current { key: None, epoch: 0, detected_at: Instant::now(), lyrics: LyricsState::idle(), artwork: ArtworkState::idle(), original: None, sync: TrackSync::None };
+        let current = Current { key: None, gone_since: None, epoch: 0, detected_at: Instant::now(), lyrics: LyricsState::idle(), artwork: ArtworkState::idle(), original: None, sync: TrackSync::None };
         Self { shared: Arc::new(Shared { source, resolver, artwork, sync, player, current: Mutex::new(current) }) }
     }
 
@@ -192,17 +201,20 @@ impl PlaybackHub {
         }
     }
 
-    /// Detect a track change and start resolving its lyrics, then report the state.
+    /// Detect a track change and start resolving its lyrics, then report the state. `now_ms` is
+    /// the clock [`TRACK_GONE_AFTER_MS`] is measured on.
     pub async fn tick(&self, now_ms: u64) -> AppState {
         let np = self.shared.source.current();
-        let key = np.as_ref().map(NowPlaying::track_key);
+        let read = np.as_ref().map(NowPlaying::track_key);
         let changed_epoch = {
             let mut current = self.shared.current();
+            let key = followed(&mut current, read, now_ms);
             if current.key == key {
                 start_pending_sync(&self.shared, &mut current, np.as_ref());
                 None
             } else {
                 current.key = key.clone();
+                current.gone_since = None;
                 current.epoch += 1;
                 current.detected_at = Instant::now();
                 if let Some(np) = &np {
@@ -253,6 +265,33 @@ impl PlaybackHub {
         // Read outside the hub's lock: the two locks never nest.
         let player = self.shared.player.as_ref().map(|player| player.state());
         AppState { now_playing, position_ms, lyrics, active_line, artwork, player }
+    }
+}
+
+/// The track the hub follows after the source read `read` at `now_ms`: the source's own track,
+/// except that nothing read while a track is followed keeps that track for [`TRACK_GONE_AFTER_MS`]
+/// (`gone_since` counts it). Logs when the track goes, comes back, and is given up.
+fn followed(current: &mut Current, read: Option<String>, now_ms: u64) -> Option<String> {
+    match (read, &current.key) {
+        (None, Some(_)) => {
+            if current.gone_since.is_none() {
+                tracing::info!(epoch = current.epoch, at_ms = since(current.detected_at), "track missing from the source");
+                current.gone_since = Some(now_ms);
+            }
+            let gone_ms = now_ms.saturating_sub(current.gone_since.unwrap_or(now_ms));
+            if gone_ms < TRACK_GONE_AFTER_MS {
+                return current.key.clone();
+            }
+            tracing::info!(epoch = current.epoch, gone_ms, "track gone");
+            None
+        }
+        (read, _) => {
+            if let Some(since) = current.gone_since.take() {
+                let kept = read.is_some() && read == current.key;
+                tracing::info!(epoch = current.epoch, gone_ms = now_ms.saturating_sub(since), kept, "track back in the source");
+            }
+            read
+        }
     }
 }
 
