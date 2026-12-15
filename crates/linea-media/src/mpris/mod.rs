@@ -65,5 +65,6 @@ pub(crate) fn now_playing_from_props(bus_name: &str, props: &MprisPlayerProps, r
         position_at_ms: read_at_ms,
         playing: props.playback_status == "Playing",
         video_id: None,
+        rate_permille: None,
     })
 }

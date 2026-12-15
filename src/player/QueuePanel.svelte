@@ -6,7 +6,8 @@
 
   /**
    * The local queue: the current item marked, why an item cannot play, and play, remove, move up and
-   * move down. No thumbnails: a thumbnail that starts playback must be at least 120 × 70 (YouTube's
+   * move down. Play stays on for a marked item: playing it on purpose clears the mark and tries it
+   * again (a block can pass), and if it fails again it is marked again. No thumbnails: a thumbnail that starts playback must be at least 120 × 70 (YouTube's
    * rules), and the title, the channel and the duration are enough here. An item whose metadata
    * the 30-day guard cleared shows "YouTube video" and its id.
    */
@@ -51,7 +52,7 @@
           {/if}
         </div>
         <div class="q__actions">
-          <button type="button" class="q__button" aria-label={t("play")} data-action="queuePlay" disabled={item.unplayable != null} onclick={() => onOp({ op: "play", index })}>
+          <button type="button" class="q__button" aria-label={t("play")} data-action="queuePlay" onclick={() => onOp({ op: "play", index })}>
             <Icon name="play" size={12} />
           </button>
           <button type="button" class="q__button" aria-label={t("moveUp")} data-action="queueUp" disabled={index === 0} onclick={() => onOp({ op: "move", from: index, to: index - 1 })}>

@@ -36,6 +36,8 @@ fn report(id: &str, state: ReportedState, position_ms: u64, at_ms: u64) -> Playe
         position_at_ms: at_ms,
         duration_ms: Some(200_000),
         error: None,
+        error_code: None,
+        rate_permille: None,
         title: None,
         author: None,
     }
@@ -556,6 +558,189 @@ fn unplayable_follows_the_error_table() {
     assert_eq!(unplayable_for(101), Some(Unplayable::EmbedBlocked));
     assert_eq!(unplayable_for(150), Some(Unplayable::EmbedBlocked));
     assert_eq!(unplayable_for(153), None);
+}
+
+#[test]
+fn each_error_has_one_rule() {
+    assert_eq!(error_rule(150, Some("auth")), ErrorRule::Stop("anti-bot".into()), "YouTube's anti-bot screen");
+    assert_eq!(error_rule(150, Some(" auth ")), ErrorRule::Stop("anti-bot".into()));
+    assert_eq!(error_rule(150, None), ErrorRule::Mark(Unplayable::EmbedBlocked));
+    assert_eq!(error_rule(150, Some("other")), ErrorRule::Mark(Unplayable::EmbedBlocked));
+    assert_eq!(error_rule(101, Some("auth")), ErrorRule::Mark(Unplayable::EmbedBlocked), "only 150 is the anti-bot screen");
+    assert_eq!(error_rule(153, None), ErrorRule::Stop("player-config".into()));
+    assert_eq!(error_rule(153, Some("auth")), ErrorRule::Stop("player-config".into()));
+    assert_eq!(error_rule(2, None), ErrorRule::Mark(Unplayable::Invalid));
+    assert_eq!(error_rule(5, None), ErrorRule::Mark(Unplayable::Html5));
+    assert_eq!(error_rule(100, None), ErrorRule::Mark(Unplayable::NotFound));
+    assert_eq!(error_rule(7, None), ErrorRule::Stop("player-error-7".into()));
+}
+
+#[test]
+fn the_anti_bot_screen_stops_without_marking() {
+    let rig = playing(&["a", "b", "c"], 0);
+    let saves = rig.saves();
+    rig.player.report(PlayerReport { error_code: Some("auth".into()), ..failed("a", 150) });
+    assert_eq!(rig.take(), [], "no Load: the next video would get the same screen");
+    let state = rig.player.state();
+    assert_eq!(state.status, PlayerStatus::Failed { reason: "anti-bot".into() });
+    assert_eq!(state.current, Some(0));
+    assert!(state.queue.iter().all(|item| item.unplayable.is_none()), "nothing is marked");
+    assert_eq!(rig.saves(), saves, "nothing to save: the queue did not change");
+    // The condition passes: playing it again tries it again.
+    rig.player.queue(QueueOp::Play { index: 0 });
+    assert_eq!(rig.take(), [load("a", true, 0)]);
+    assert_eq!(rig.player.state().status, PlayerStatus::Loading);
+}
+
+#[test]
+fn playing_a_marked_item_on_purpose_clears_its_mark() {
+    let rig = playing(&["a", "b"], 0);
+    rig.player.report(failed("a", 5));
+    assert_eq!(rig.player.state().queue[0].unplayable, Some(Unplayable::Html5));
+    rig.take();
+    let state = rig.player.queue(QueueOp::Play { index: 0 });
+    assert_eq!(state.queue[0].unplayable, None, "an explicit play tries it again");
+    assert_eq!(rig.take(), [load("a", true, 0)]);
+    assert_eq!(rig.saved.lock().unwrap().last().unwrap().items[0].unplayable, None, "and the clear is saved");
+    // It fails again: marked again, and the queue goes on.
+    rig.player.report(PlayerReport { position_at_ms: T + 100, ..failed("a", 5) });
+    assert_eq!(rig.player.state().queue[0].unplayable, Some(Unplayable::Html5));
+    assert_eq!(rig.take(), [load("b", true, 0)]);
+}
+
+#[test]
+fn a_marked_item_seen_playing_loses_its_mark() {
+    // A marked item loaded without an explicit play (the current one removed, the next one marked).
+    let mut queue = queue_of(&["a", "b"]);
+    queue.items[1].unplayable = Some(Unplayable::EmbedBlocked);
+    let rig = playing_queue(queue, 0);
+    rig.player.queue(QueueOp::Remove { index: 0 });
+    assert_eq!(rig.player.state().queue[0].unplayable, Some(Unplayable::EmbedBlocked));
+    let saves = rig.saves();
+    rig.player.report(report("b", ReportedState::Playing, 0, T + 10));
+    assert_eq!(rig.player.state().queue[0].unplayable, None, "it plays, so it is playable");
+    assert_eq!(rig.saves(), saves + 1);
+    assert_eq!(rig.saved.lock().unwrap().last().unwrap().items[0].unplayable, None);
+}
+
+#[test]
+fn quitting_while_playing_keeps_where_it_was() {
+    // Reports up to 60 s, then the app quits (the exit path calls `hide`) half a second later.
+    let rig = playing(&["a", "b"], 0);
+    for k in 0..=200u64 {
+        rig.at(T + k * 250);
+        rig.player.report(report("a", ReportedState::Playing, 10_000 + k * 250, T + k * 250));
+    }
+    rig.at(T + 50_500);
+    rig.player.hide();
+    let saved = rig.saved.lock().unwrap().last().unwrap().clone();
+    assert_eq!((saved.current, saved.position_ms), (Some(0), 60_500));
+    // The next start cues it there.
+    let next = Rig::new(saved);
+    next.player.show();
+    next.player.frame_ready(next.player.state().session);
+    assert_eq!(next.take(), [PlayerCommand::Show, load("a", false, 60_500)]);
+}
+
+#[test]
+fn quit_waits_for_its_save_behind_another_threads_delivery() {
+    use std::sync::mpsc;
+    let saved = Arc::new(Mutex::new(Vec::<Queue>::new()));
+    let (entered_tx, entered) = mpsc::channel::<()>();
+    let (release_tx, release) = mpsc::channel::<()>();
+    let release = Mutex::new(release);
+    let kept = saved.clone();
+    let sink: Arc<dyn Fn(PlayerCommand) + Send + Sync> = Arc::new(move |command| {
+        if matches!(command, PlayerCommand::Seek { .. }) {
+            entered_tx.send(()).unwrap();
+            release.lock().unwrap().recv().unwrap();
+        }
+    });
+    let player = Arc::new(
+        YouTubePlayer::with_own_cell(queue_of(&["a"]), sink, Arc::new(move |queue: &Queue| kept.lock().unwrap().push(queue.clone())), OwnCell::default())
+            .with_clock(Arc::new(|| T + 1_000)),
+    );
+    player.show();
+    player.frame_ready(player.state().session);
+    player.queue(QueueOp::Play { index: 0 });
+    player.report(report("a", ReportedState::Playing, 60_000, T + 1_000));
+    // Another thread is delivering a Seek, and its sink has not returned.
+    let seeking = { let player = player.clone(); std::thread::spawn(move || player.act(PlaybackAction::Seek(70_000), T)) };
+    entered.recv().unwrap();
+    let quitting = { let player = player.clone(); std::thread::spawn(move || player.quit()) };
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(!quitting.is_finished(), "quit waits: its save is queued behind the Seek");
+    release_tx.send(()).unwrap();
+    quitting.join().unwrap();
+    assert_eq!(saved.lock().unwrap().last().unwrap().position_ms, 60_000, "on disk when quit returns");
+    seeking.join().unwrap();
+}
+
+#[test]
+fn the_position_is_saved_while_playing_and_never_while_paused() {
+    let rig = playing(&["a"], 0);
+    let start = rig.saves();
+    // 25 s of PLAYING reports every 250 ms: a save at 10 s and at 20 s.
+    for k in 1..=100u64 {
+        rig.at(T + k * 250);
+        rig.player.report(report("a", ReportedState::Playing, 10_000 + k * 250, T + k * 250));
+    }
+    let saved = rig.saved.lock().unwrap()[start..].iter().map(|q| q.position_ms).collect::<Vec<_>>();
+    assert_eq!(saved, [20_000, 30_000], "one save per PLAYING_SAVE_MS ({PLAYING_SAVE_MS} ms)");
+    // Paused for 30 s: the pause saves once, the reports after it never.
+    rig.player.report(report("a", ReportedState::Paused, 35_000, T + 25_250));
+    let paused = rig.saves();
+    for k in 1..=120u64 {
+        rig.at(T + 25_250 + k * 250);
+        rig.player.report(report("a", ReportedState::Paused, 35_000, T + 25_250 + k * 250));
+    }
+    assert_eq!(rig.saves(), paused, "no save while paused");
+    // Idle (hidden): no reports are taken, nothing is saved.
+    rig.player.hide();
+    let hidden = rig.saves();
+    for k in 1..=60u64 {
+        rig.at(T + 60_000 + k * 250);
+        rig.player.report(report("a", ReportedState::Playing, 40_000, T + 60_000 + k * 250));
+    }
+    assert_eq!(rig.saves(), hidden, "no save while idle");
+}
+
+#[test]
+fn the_clock_runs_at_the_playback_rate() {
+    let rig = playing(&["a"], 0);
+    rig.player.report(PlayerReport { rate_permille: Some(2_000), ..report("a", ReportedState::Playing, 20_000, T + 1_000) });
+    let np = rig.player.current().unwrap();
+    assert_eq!(np.rate_permille, Some(2_000));
+    assert_eq!(np.position_now(T + 1_250), 20_500, "2× between reports: 250 ms of wall clock is 500 ms of video");
+    // Leaving freezes it at the same rate.
+    rig.at(T + 1_500);
+    rig.player.leave();
+    assert_eq!(rig.player.current().unwrap().position_ms, 21_000);
+    // A rate of 0 (never sent by the page) is 1×, never a clock that stands.
+    let rig = playing(&["a"], 0);
+    rig.player.report(PlayerReport { rate_permille: Some(0), ..report("a", ReportedState::Playing, 20_000, T + 1_000) });
+    assert_eq!(rig.player.current().unwrap().position_now(T + 1_250), 20_250);
+}
+
+#[test]
+fn the_own_cell_takes_the_loading_items_channel() {
+    let cell = OwnCell::default();
+    let mut queue = queue_of(&["a", "b"]);
+    queue.items[0].channel = Some("Ed Sheeran".into());
+    queue.items[1].channel = Some("Olivia Rodrigo".into());
+    let player = YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone()).with_clock(Arc::new(|| T));
+    player.show();
+    player.frame_ready(player.state().session);
+    player.queue(QueueOp::Play { index: 0 });
+    assert!(cell.matches("Ed Sheeran"), "the Load is out: the item's channel, before any report");
+    player.report(PlayerReport { author: Some("EdSheeranVEVO".into()), ..report("a", ReportedState::Playing, 0, T) });
+    assert!(cell.matches("EdSheeranVEVO") && cell.matches("Ed Sheeran"));
+    // The next video, on another channel: while it buffers, both sessions are the webview's own.
+    player.queue(QueueOp::Play { index: 1 });
+    assert!(cell.matches("EdSheeranVEVO"), "the previous video's session, lingering");
+    assert!(cell.matches("Olivia Rodrigo"), "the new video's session, before its first report");
+    assert!(!cell.matches("Ed Sheeran"), "the previous item's channel goes with its load");
+    assert!(!cell.matches("Someone else") && !cell.matches("  "));
 }
 
 #[test]

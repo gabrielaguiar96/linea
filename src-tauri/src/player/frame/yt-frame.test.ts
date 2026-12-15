@@ -27,7 +27,7 @@ function boot(parents: string[] = PARENTS, ancestor: string | null = PARENTS[0])
   };
   const document = { documentElement: { dataset: { parentOrigins: parents.join(" ") } } };
   const calls: unknown[][] = [];
-  const video = { state: -1, timeS: 0, durationS: 0, data: { video_id: "", title: "", author: "" } };
+  const video: { state: number; timeS: number; durationS: number; rate: number; data: Record<string, string> } = { state: -1, timeS: 0, durationS: 0, rate: 1, data: { video_id: "", title: "", author: "" } };
   let created: { element: string; options: any } | null = null;
   class Player {
     constructor(element: string, options: any) {
@@ -43,6 +43,7 @@ function boot(parents: string[] = PARENTS, ancestor: string | null = PARENTS[0])
     getCurrentTime() { return video.timeS; }
     getDuration() { return video.durationS; }
     getVideoData() { return video.data; }
+    getPlaybackRate() { return video.rate; }
   }
   class FakeEvent {
     constructor(public type: string, public init?: unknown) {}
@@ -123,7 +124,7 @@ describe("yt-frame.js", () => {
 
     Object.assign(frame.video, { state: 1, timeS: 12.5, durationS: 214, data: { video_id: "OA2YUsJyQI0", title: "the cure", author: "Olivia Rodrigo" } });
     frame.intervals[0].run();
-    const snapshot = { videoId: "OA2YUsJyQI0", state: 1, currentTimeS: 12.5, durationS: 214, nowMs: frame.clock.ms, error: null, title: "the cure", author: "Olivia Rodrigo" };
+    const snapshot = { videoId: "OA2YUsJyQI0", state: 1, currentTimeS: 12.5, durationS: 214, nowMs: frame.clock.ms, error: null, errorCode: null, rate: 1, title: "the cure", author: "Olivia Rodrigo" };
     expect(frame.toParent).toEqual([[{ linea: 1, snapshot }, PARENTS[0]]]);
     frame.toParent.length = 0;
 
@@ -137,12 +138,40 @@ describe("yt-frame.js", () => {
     Object.assign(frame.video, { state: -1, timeS: 0, durationS: 0, data: { video_id: "", title: "", author: "" } });
     frame.events().onError({ data: 150 });
     expect(frame.toParent[0]).toEqual([
-      { linea: 1, snapshot: { videoId: "lineablock1", state: -1, currentTimeS: 0, durationS: 0, nowMs: frame.clock.ms, error: 150, title: null, author: null } },
+      { linea: 1, snapshot: { videoId: "lineablock1", state: -1, currentTimeS: 0, durationS: 0, nowMs: frame.clock.ms, error: 150, errorCode: null, rate: 1, title: null, author: null } },
       PARENTS[0],
     ]);
 
     // The page's own scripts (the embed gate) still hear the player.
     expect(frame.announced).toEqual(["linea-frame:ready", "linea-frame:state", "linea-frame:error"]);
+  });
+
+  test("an_error_names_the_loaded_video_even_when_the_id_lags", () => {
+    const frame = boot();
+    frame.events().onReady({});
+    // The previous video's data is still there when the new load's error fires.
+    Object.assign(frame.video, { state: 1, timeS: 30, durationS: 200, data: { video_id: "OA2YUsJyQI0", title: "the cure", author: "Olivia Rodrigo" } });
+    frame.fromParent({ linea: 1, command: { command: "load", videoId: "lineablock1", play: true, startMs: 0 } });
+    frame.toParent.length = 0;
+    frame.events().onError({ data: 150 });
+    const [message] = frame.toParent[0] as [{ snapshot: Record<string, unknown> }, string];
+    expect(message.snapshot.videoId).toBe("lineablock1");
+    expect(message.snapshot.error).toBe(150);
+    expect([message.snapshot.title, message.snapshot.author]).toEqual([null, null]); // not the previous video's
+    // The anti-bot screen: 150 with `errorCode: "auth"`, carried as the player gives it.
+    Object.assign(frame.video, { state: -1, timeS: 0, durationS: 0, data: { video_id: "lineablock1", title: "", author: "", errorCode: "auth" } });
+    frame.toParent.length = 0;
+    frame.events().onError({ data: 150 });
+    expect((frame.toParent[0] as [{ snapshot: Record<string, unknown> }, string])[0].snapshot).toMatchObject({ videoId: "lineablock1", error: 150, errorCode: "auth" });
+  });
+
+  test("the_playback_rate_reaches_the_parent", () => {
+    const frame = boot();
+    frame.events().onReady({});
+    Object.assign(frame.video, { state: 1, timeS: 10, durationS: 200, rate: 2, data: { video_id: "OA2YUsJyQI0", title: "", author: "" } });
+    frame.toParent.length = 0;
+    frame.intervals[0].run();
+    expect((frame.toParent[0] as [{ snapshot: Record<string, unknown> }, string])[0].snapshot.rate).toBe(2);
   });
 
   test("the_frame_posts_only_to_its_parents_origin", () => {

@@ -87,7 +87,7 @@
   const positionMs = $derived.by(() => {
     if (fixture) return fixture.positionMs;
     if (seekShownAt) {
-      const shownAt = seekShownAt.positionMs + (clockMoves ? now - seekShownAt.atMs : 0);
+      const shownAt = seekShownAt.positionMs + (clockMoves ? (now - seekShownAt.atMs) * (view.clock?.rate ?? 1) : 0);
       return Math.max(0, durationMs > 0 ? Math.min(durationMs, shownAt) : shownAt);
     }
     return view.clock ? interpolatedPositionMs(clockInput(view.clock), now) : 0;
@@ -310,7 +310,7 @@
     if (playHold !== null) playHold = consumeHold(playHold, transportPlaying(view)).hold;
     if (seekHold !== null) {
       const polled = view.clock ? interpolatedPositionMs(clockInput(view.clock), Date.now()) : 0;
-      const target = seekShownAt ? seekShownAt.positionMs + (clockMoves ? Date.now() - seekShownAt.atMs : 0) : seekHold.target;
+      const target = seekShownAt ? seekShownAt.positionMs + (clockMoves ? (Date.now() - seekShownAt.atMs) * (view.clock?.rate ?? 1) : 0) : seekHold.target;
       const { hold, apply } = consumeHold({ ...seekHold, target }, polled, seekArrived);
       seekHold = hold;
       if (apply) seekShownAt = null;

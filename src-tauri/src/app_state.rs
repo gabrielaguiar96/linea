@@ -630,6 +630,65 @@ mod tests {
         assert!(!context.frame.is_fake(), "the app's frame runs the real player");
     }
 
+    /// Quitting while a video plays (owner's decision 5): the exit path saves where it was, and the
+    /// next start cues it there.
+    #[test]
+    fn quitting_while_playing_restores_the_position() {
+        use crate::player::window::save_on_exit;
+        use linea_core::player::{ItemSource, PlayerReport, QueueItem, QueueOp, ReportedState};
+        let dir = tempfile::tempdir().unwrap();
+        let context = context_in(dir.path());
+        let item = QueueItem {
+            video_id: "OA2YUsJyQI0".into(),
+            title: Some("the cure".into()),
+            channel: Some("Olivia Rodrigo".into()),
+            duration_ms: Some(214_000),
+            thumbnail_url: None,
+            unplayable: None,
+            from: ItemSource::Innertube,
+            fetched_at_ms: now_ms(),
+        };
+        context.player.add(vec![item], false, false);
+        context.player.queue(QueueOp::Play { index: 0 });
+        context.player.frame_ready(context.player.state().session);
+        let report = |position_ms: u64| PlayerReport {
+            video_id: "OA2YUsJyQI0".into(),
+            state: ReportedState::Playing,
+            position_ms,
+            position_at_ms: now_ms(),
+            duration_ms: Some(214_000),
+            error: None,
+            error_code: None,
+            rate_permille: None,
+            title: None,
+            author: None,
+        };
+        context.player.report(report(59_750));
+        context.player.report(report(60_000));
+        save_on_exit(&context);
+        let saved = store::load_queue(&dir.path().join("queue.json"), now_ms());
+        assert_eq!(saved.current, Some(0));
+        assert!((60_000..61_000).contains(&saved.position_ms), "saved at {} ms", saved.position_ms);
+        // The next start cues the video there.
+        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorder = sent.clone();
+        let next = AppContext::assemble(
+            Arc::new(move |command| recorder.lock().unwrap().push(command)),
+            dir.path().join("queue.json"),
+            dir.path().join("youtube-api-key"),
+            None,
+            PlayerEnds::youtube(),
+        )
+        .expect("the context");
+        next.player.show();
+        next.player.frame_ready(next.player.state().session);
+        let load = sent.lock().unwrap().iter().find_map(|command| match command {
+            PlayerCommand::Load { video_id, play, start_ms } => Some((video_id.clone(), *play, *start_ms)),
+            _ => None,
+        });
+        assert_eq!(load, Some(("OA2YUsJyQI0".to_string(), false, saved.position_ms)));
+    }
+
     /// The startup reads the saved queue through the 30-day guard: an old Data API item's title
     /// leaves the disk before the player ever sees it.
     #[test]

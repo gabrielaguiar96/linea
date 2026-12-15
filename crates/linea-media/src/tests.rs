@@ -15,6 +15,7 @@ fn np(source: &str, title: &str, playing: bool, at_ms: u64) -> NowPlaying {
         position_at_ms: at_ms,
         playing,
         video_id: None,
+        rate_permille: None,
     }
 }
 
@@ -215,6 +216,8 @@ mod own_session {
             position_at_ms: linea_core::playback::now_ms(),
             duration_ms: Some(234_000),
             error: None,
+            error_code: None,
+            rate_permille: None,
             title: Some("Shape of You".into()),
             author: Some(author.into()),
         });
@@ -288,6 +291,48 @@ mod own_session {
             let latest = Latest::with_own(OwnIdentity::for_os(os, Path::new(EXE), cell.clone()));
             latest.update(Ok(vec![session(source, "Ed Sheeran", false, 0)]), 0);
             assert!(latest.current_at(0).is_none(), "{os:?}: the paused ghost of the frame");
+        }
+    }
+
+    /// Between two videos on different channels (Mac and Windows): from the moment the next `Load` goes
+    /// out, the webview's session of either video is Linea's own, while the new one buffers and before
+    /// its first report names its author.
+    #[test]
+    fn between_videos_both_sessions_are_own() {
+        let cell = OwnCell::default();
+        let item = |id: &str, channel: &str| QueueItem {
+            video_id: id.into(),
+            title: Some(format!("title {id}")),
+            channel: Some(channel.into()),
+            duration_ms: Some(234_000),
+            thumbnail_url: None,
+            unplayable: None,
+            from: ItemSource::Innertube,
+            fetched_at_ms: 0,
+        };
+        let queue = Queue { items: vec![item("a", "Ed Sheeran"), item("b", "Olivia Rodrigo")], current: None, position_ms: 0 };
+        let player = YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone());
+        player.show();
+        player.frame_ready(player.state().session);
+        player.queue(QueueOp::Play { index: 0 });
+        player.report(PlayerReport {
+            video_id: "a".into(),
+            state: ReportedState::Playing,
+            position_ms: 0,
+            position_at_ms: linea_core::playback::now_ms(),
+            duration_ms: Some(234_000),
+            error: None,
+            error_code: None,
+            rate_permille: None,
+            title: None,
+            author: Some("Ed Sheeran".into()),
+        });
+        player.queue(QueueOp::Play { index: 1 });
+        for (os, source) in [(Os::Mac, MAC_WEBVIEW), (Os::Windows, WINDOWS_WEBVIEW)] {
+            let own = OwnIdentity::for_os(os, Path::new(EXE), cell.clone());
+            assert!(is_own_session(&session(source, "Olivia Rodrigo", true, 0), &own), "{os:?}: the new video, buffering");
+            assert!(is_own_session(&session(source, "Ed Sheeran", false, 0), &own), "{os:?}: the previous one, lingering");
+            assert!(!is_own_session(&session(source, "Someone else", true, 0), &own), "{os:?}: another app's webview");
         }
     }
 

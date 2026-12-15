@@ -24,6 +24,8 @@ export interface WireNowPlaying {
   playing?: boolean;
   /** The YouTube video, when the source is Linea's own player. */
   videoId?: string | null;
+  /** The playback rate in thousandths (Linea's own player); absent is 1×. */
+  ratePermille?: number | null;
 }
 
 export interface WireDocument {
@@ -101,12 +103,14 @@ export interface WireState {
   player?: WirePlayer | null;
 }
 
-/** Where the track was (`positionMs`) at `atMs` (unix ms), and whether it moves. */
+/** Where the track was (`positionMs`) at `atMs` (unix ms), whether it moves, and how fast. */
 export interface Clock {
   positionMs: number;
   atMs: number;
   playing: boolean;
   durationMs: number;
+  /** The playback rate (1 is normal speed). */
+  rate: number;
 }
 
 export interface ViewState {
@@ -155,7 +159,8 @@ const sameLines = (a: LyricLine[], b: LyricLine[]) =>
 
 function clockFrom(np: WireNowPlaying | null): Clock | null {
   if (!np || np.positionMs === undefined || np.positionAtMs === undefined) return null;
-  return { positionMs: np.positionMs, atMs: np.positionAtMs, playing: np.playing ?? false, durationMs: np.durationMs ?? 0 };
+  const rate = typeof np.ratePermille === "number" && np.ratePermille > 0 ? np.ratePermille / 1000 : 1;
+  return { positionMs: np.positionMs, atMs: np.positionAtMs, playing: np.playing ?? false, durationMs: np.durationMs ?? 0, rate };
 }
 
 export function applyState(prev: ViewState, next: WireState): ViewState {
@@ -195,6 +200,7 @@ export function clockInput(clock: Clock): PlayheadInput {
     positionMs: clock.positionMs,
     lastUpdatedAt: clock.atMs,
     playbackState: clock.playing ? "playing" : "paused",
+    playbackRate: clock.rate,
     durationMs: clock.durationMs,
   };
 }

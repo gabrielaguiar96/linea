@@ -13,7 +13,9 @@
 // - `loadVideoById`: unstarted (-1), buffering (3), then playing (1) from `startSeconds`;
 //   `cueVideoById`: unstarted, then cued (5); `playVideo` from cued buffers, then plays from where it
 //   was cued; `seekTo` keeps a pause paused and plays from any other state; at the duration, ended (0);
-// - a catalog `error` fires `onError` with that code after the load; an id not in the catalog, 100;
+// - a catalog `error` fires `onError` with that code after the load (with the catalog's `errorCode`, if
+//   any, in `getVideoData()`, as the anti-bot screen's `"auth"`); an id not in the catalog, 100;
+// - `getPlaybackRate()` / `setPlaybackRate()`: the clock runs at that rate (1 until set);
 // - `onReady`, `onStateChange` and `onError` get `{ target, data }`.
 // A catalog `adS` plays an ad first, for that many seconds of play. Task 1 never saw an ad
 // (docs/spikes/sync-gate/results/embed.md, "Anúncio"): what it measured is that no video changed id
@@ -58,6 +60,7 @@
       this.started = false;
       this.adLeftMs = 0;
       this.adSince = null;
+      this.rate = 1;
       /** Bumped by every command: a timer of an older one does nothing. */
       this.generation = 0;
       setTimeout(() => this.fire("onReady"), READY_DELAY_MS);
@@ -88,7 +91,7 @@
 
     position() {
       if (this.state !== S.PLAYING || this.since === null) return this.base;
-      return Math.min(this.durationS(), this.base + (Date.now() - this.since) / 1000);
+      return Math.min(this.durationS(), this.base + ((Date.now() - this.since) / 1000) * this.rate);
     }
 
     /** The content plays from `base`. */
@@ -217,7 +220,22 @@
     getVideoData() {
       const video = this.video;
       if (!video || video.error === 100) return { video_id: "", title: "", author: "" };
-      return { video_id: video.videoId, title: video.title, author: video.channel };
+      const data = { video_id: video.videoId, title: video.title, author: video.channel };
+      return video.errorCode ? Object.assign(data, { errorCode: video.errorCode }) : data;
+    }
+
+    getPlaybackRate() {
+      return this.rate;
+    }
+
+    setPlaybackRate(rate) {
+      const next = Number(rate);
+      if (!(next > 0)) return;
+      if (this.state === S.PLAYING && this.since !== null) {
+        this.base = this.position();
+        this.since = Date.now();
+      }
+      this.rate = next;
     }
 
     isMuted() {

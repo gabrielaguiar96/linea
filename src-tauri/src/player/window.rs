@@ -25,6 +25,30 @@ pub fn outside_action(url: &str) -> Outside {
     }
 }
 
+/// At most one new window reaches the system browser per this many ms. A frame's `window.open` with
+/// no gesture reaches `on_new_window` on WebView2 and WKWebView (and WebKitGTK in the control build), as
+/// measured (`docs/spikes/sync-gate/results/embed.md`, "Janelas novas sem gesto"), and wry gives the
+/// hook no gesture flag, so a click cannot be told from a script there: an ad's script could otherwise
+/// open tab after tab. A person's click on the logo or on "watch on YouTube" is one window.
+pub const POPUP_GAP_MS: u64 = 5_000;
+
+/// The one rule for how often the browser opens ([`POPUP_GAP_MS`]).
+#[derive(Default)]
+pub struct PopupGate(Mutex<Option<u64>>);
+
+impl PopupGate {
+    /// `true` when nothing opened in the last `POPUP_GAP_MS` before `now_ms` (then this one counts);
+    /// a denied window never moves the gap.
+    pub fn allow(&self, now_ms: u64) -> bool {
+        let mut last = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_some_and(|at| now_ms < at.saturating_add(POPUP_GAP_MS)) {
+            return false;
+        }
+        *last = Some(now_ms);
+        true
+    }
+}
+
 /// A reading of the window, `(visible, minimized)`, as the player is told it. A minimized window
 /// reads as visible and minimized whatever `is_visible` says: the Mac reports a minimized window
 /// as not visible, and minimizing pauses where hiding stops.
@@ -105,16 +129,21 @@ pub fn note_hidden(context: &AppContext, hide_window: impl FnOnce()) {
 
 /// Creates `main` from its own `tauri.conf.json` entry (`"create": false`), so it keeps all the
 /// configuration gave it, plus the `on_new_window` hook: a new window is always denied in the app,
-/// and an `http(s)` link opens in the system browser. The hook also covers `window.open` from a
+/// and an `http(s)` link opens in the system browser, at most one per [`POPUP_GAP_MS`]. The hook also covers `window.open` from a
 /// frame, on the three webviews. No `on_navigation`: the frame's sandbox keeps the top in place,
 /// and wry calls that hook for frame navigations too.
 pub fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let config = app.config().app.windows.iter().find(|window| window.label == "main").cloned().ok_or(tauri::Error::WindowNotFound)?;
     let opener = app.clone();
+    let gate = PopupGate::default();
     let main = WebviewWindowBuilder::from_config(app, &config)?
         .on_new_window(move |url, _features| {
             if outside_action(url.as_str()) == Outside::OpenInBrowser {
-                open_in_browser(&opener, url.as_str());
+                if gate.allow(crate::app_state::now_ms()) {
+                    open_in_browser(&opener, url.as_str());
+                } else {
+                    tracing::warn!("a new window within {POPUP_GAP_MS} ms of the last one: not opened");
+                }
             }
             NewWindowResponse::Deny
         })
@@ -154,6 +183,44 @@ fn allow_popups_without_gesture(main: &WebviewWindow) {
     if let Err(error) = set {
         tracing::warn!(%error, "popups without a gesture not allowed");
     }
+}
+
+/// The app is ending: the player stops and saves where the video was (the owner's decision 5: the
+/// queue comes back at that point), on disk before this returns. The one exit path: the tray's Quit,
+/// `RunEvent::ExitRequested` (`app.exit`), `RunEvent::Exit` (Cmd+Q and the session's end on the Mac,
+/// the session's end on Windows) and SIGTERM on Unix (the session's end on Linux). Idempotent.
+pub fn save_on_exit(context: &AppContext) {
+    context.player.quit();
+}
+
+/// [`save_on_exit`], for whatever the app holds.
+pub fn before_exit(app: &AppHandle) {
+    if let Some(context) = app.try_state::<AppContext>() {
+        save_on_exit(&context);
+    }
+}
+
+/// The tray's Quit.
+pub fn quit(app: &AppHandle) {
+    before_exit(app);
+    app.exit(0);
+}
+
+/// SIGTERM (Linux sends it when the session ends; `kill` too) saves like any other exit, then ends the
+/// process with the signal's usual status. Without it the periodic save (`PLAYING_SAVE_MS`) is the bound.
+#[cfg(unix)]
+pub fn save_on_sigterm(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut term = match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(term) => term,
+            Err(error) => return tracing::warn!(%error, "no SIGTERM handler: a kill saves only what the periodic save saved"),
+        };
+        if term.recv().await.is_some() {
+            before_exit(&app);
+            std::process::exit(128 + 15);
+        }
+    });
 }
 
 /// Shows, unminimizes and focuses `main`, and tells the ticker and the player the window is back
@@ -244,6 +311,19 @@ mod tests {
         let generation = watch.generation();
         assert_eq!(watch.observe(generation, MINIMIZED), Some(MINIMIZED));
         assert_eq!(watch.observe(watch.generation(), MINIMIZED), None);
+    }
+
+    #[test]
+    fn the_browser_opens_at_most_once_per_gap() {
+        let gate = PopupGate::default();
+        assert!(gate.allow(1_000), "the first window opens");
+        assert!(!gate.allow(1_000), "a second one at once does not");
+        assert!(!gate.allow(1_000 + POPUP_GAP_MS - 1), "nor within the gap");
+        assert!(gate.allow(1_000 + POPUP_GAP_MS), "after the gap, one more");
+        // A burst (an ad's script opening in a loop) opens one window per gap, however long it lasts.
+        let gate = PopupGate::default();
+        let burst = (0..100u64).filter(|k| gate.allow(1_000 + 100 * k)).count();
+        assert_eq!(burst, 2, "10 s of a window every 100 ms: one at its start and one after {POPUP_GAP_MS} ms");
     }
 
     #[test]

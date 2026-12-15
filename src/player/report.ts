@@ -13,6 +13,10 @@ export interface FrameSnapshot {
   nowMs: number;
   /** The `onError` code, on the snapshot taken for it. */
   error: number | null;
+  /** `getVideoData().errorCode` (`"auth"` on YouTube's anti-bot screen). */
+  errorCode?: string | null;
+  /** `getPlaybackRate()`. */
+  rate?: number | null;
   title: string | null;
   author: string | null;
 }
@@ -28,6 +32,9 @@ export interface PlayerReport {
   positionAtMs: number;
   durationMs: number | null;
   error: number | null;
+  errorCode: string | null;
+  /** The playback rate in thousandths; `null` is 1×. */
+  ratePermille: number | null;
   title: string | null;
   author: string | null;
 }
@@ -48,6 +55,9 @@ const ms = (seconds: number) => (Number.isFinite(seconds) && seconds > 0 ? Math.
  * - the state by the IFrame API's numbers (an undocumented one reads `unstarted`, never playing);
  * - the position is `round(currentTimeS × 1000)`, at `nowMs`;
  * - `durationMs` is `null` when `durationS ≤ 0`;
+ * - `errorCode` passes as a short string (the Rust anti-bot rule reads it), anything else is `null`;
+ * - `ratePermille` is `round(rate × 1000)` for a finite rate above 0 (YouTube offers 0.25× to 2×), else
+ *   `null` (1×);
  * - no ad rule: none was measured (embed.md, "Anúncio"), so the content's own reading passes.
  */
 export function toReport(snap: FrameSnapshot): PlayerReport {
@@ -59,6 +69,8 @@ export function toReport(snap: FrameSnapshot): PlayerReport {
     positionAtMs: Number.isFinite(snap.nowMs) && snap.nowMs > 0 ? Math.round(snap.nowMs) : 0,
     durationMs: snap.durationS > 0 ? ms(snap.durationS) : null,
     error,
+    errorCode: typeof snap.errorCode === "string" && snap.errorCode.length > 0 && snap.errorCode.length <= 64 ? snap.errorCode : null,
+    ratePermille: typeof snap.rate === "number" && Number.isFinite(snap.rate) && snap.rate > 0 ? Math.round(snap.rate * 1000) : null,
     title: snap.title || null,
     author: snap.author || null,
   };

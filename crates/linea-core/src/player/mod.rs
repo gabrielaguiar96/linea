@@ -11,7 +11,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 use serde::{Deserialize, Serialize};
 
 pub use queue::Queue;
-pub use source::YouTubePlayer;
+pub use source::{YouTubePlayer, PLAYING_SAVE_MS};
 
 /// Where a queue item's metadata came from. Only `DataApi` items expire (the 30-day guard).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,7 +47,41 @@ pub fn unplayable_for(code: u16) -> Option<Unplayable> {
 }
 
 /// The IFrame API error that is Linea's own (the embed got no Referer): it would hit every video.
-pub(crate) const PLAYER_CONFIG_ERROR: u16 = 153;
+const PLAYER_CONFIG_ERROR: u16 = 153;
+/// The error YouTube's anti-bot screen ("Sign in to confirm you're not a bot") arrives as: `150` with
+/// `getVideoData().errorCode == "auth"` (measured on the three webviews in GitHub's machines,
+/// `docs/spikes/sync-gate/results/embed.md`).
+const ANTI_BOT_ERROR: (u16, &str) = (150, "auth");
+
+/// What one player error does: mark the item and go on, or stop the queue where it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ErrorRule {
+    /// The video itself cannot play here: the item is marked and the queue advances.
+    Mark(Unplayable),
+    /// Not the video's fault, and it would hit every video (Linea's own `153`, YouTube's anti-bot
+    /// screen): the queue stops with `Failed { reason }`, nothing is marked and nothing advances. The
+    /// next load (an explicit play) tries again.
+    Stop(String),
+}
+
+/// The one rule for a player error: `code` from `onError`, `error_code` from `getVideoData().errorCode`.
+/// - `150` with `errorCode == "auth"`: `Stop("anti-bot")` (YouTube asks the person to sign in: the
+///   condition passes, the video is fine);
+/// - `153`: `Stop("player-config")`;
+/// - the table of [`unplayable_for`]: `Mark`;
+/// - any other code: `Stop("player-error-<code>")`.
+pub fn error_rule(code: u16, error_code: Option<&str>) -> ErrorRule {
+    if (code, error_code.map(str::trim)) == (ANTI_BOT_ERROR.0, Some(ANTI_BOT_ERROR.1)) {
+        return ErrorRule::Stop("anti-bot".into());
+    }
+    if code == PLAYER_CONFIG_ERROR {
+        return ErrorRule::Stop("player-config".into());
+    }
+    match unplayable_for(code) {
+        Some(mark) => ErrorRule::Mark(mark),
+        None => ErrorRule::Stop(format!("player-error-{code}")),
+    }
+}
 
 /// One video in the local queue. `title`, `channel`, `duration_ms` and `thumbnail_url` are
 /// optional because the 30-day guard clears them from `DataApi` items.
@@ -123,7 +157,8 @@ pub enum ReportedState {
 }
 
 /// One snapshot of the frame's player: `getCurrentTime()` read at `position_at_ms` (wall clock,
-/// ms since the Unix epoch), and `getVideoData()`'s title and author.
+/// ms since the Unix epoch), `getPlaybackRate()` in thousandths, and `getVideoData()`'s title,
+/// author and `errorCode`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerReport {
@@ -135,6 +170,12 @@ pub struct PlayerReport {
     pub duration_ms: Option<u64>,
     #[serde(default)]
     pub error: Option<u16>,
+    /// `getVideoData().errorCode` (`"auth"` on the anti-bot screen).
+    #[serde(default)]
+    pub error_code: Option<String>,
+    /// `getPlaybackRate() × 1000`, the speed the clock runs at between reports; `None` is 1×.
+    #[serde(default)]
+    pub rate_permille: Option<u32>,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]
@@ -154,11 +195,20 @@ pub enum PlayerCommand {
     Stop,
 }
 
-/// The `author` of the last report the player accepted: how the system media readers tell
-/// Linea's own webview session from another app's on the Mac and on Windows. Never cleared by
-/// leaving the mode or hiding: the webview may keep publishing a paused session for a moment.
+/// How the system media readers tell Linea's own webview session from another app's on the Mac and on
+/// Windows: the `author` of the last report the player accepted, and the channel of the item whose
+/// `Load` went to the frame last. Between a `Load` and the new video's first report the webview may
+/// publish either video's session (the previous one lingering, the new one buffering): both are its
+/// own. Never cleared by leaving the mode or hiding: the webview may keep publishing a paused session
+/// for a moment.
 #[derive(Debug, Clone, Default)]
-pub struct OwnCell(Arc<RwLock<Option<String>>>);
+pub struct OwnCell(Arc<RwLock<OwnAuthors>>);
+
+#[derive(Debug, Clone, Default)]
+struct OwnAuthors {
+    reported: Option<String>,
+    loading: Option<String>,
+}
 
 impl OwnCell {
     /// The one cell of this process, shared by the player and the system readers.
@@ -167,11 +217,26 @@ impl OwnCell {
         GLOBAL.get_or_init(OwnCell::default).clone()
     }
 
+    /// The author of the last accepted report.
     pub fn author(&self) -> Option<String> {
-        self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.0.read().unwrap_or_else(|e| e.into_inner()).reported.clone()
+    }
+
+    /// `artist` (trimmed, not empty) is the last accepted report's author or the loading item's channel.
+    pub fn matches(&self, artist: &str) -> bool {
+        let artist = artist.trim();
+        let own = self.0.read().unwrap_or_else(|e| e.into_inner());
+        !artist.is_empty() && [&own.reported, &own.loading].into_iter().flatten().any(|author| author.trim() == artist)
     }
 
     pub(crate) fn set(&self, author: &str) {
-        *self.0.write().unwrap_or_else(|e| e.into_inner()) = Some(author.to_string());
+        self.0.write().unwrap_or_else(|e| e.into_inner()).reported = Some(author.to_string());
+    }
+
+    /// A `Load` went to the frame: the item's channel (from the search) is the new video's author
+    /// until its own report says so.
+    pub(crate) fn loading(&self, channel: Option<&str>) {
+        let channel = channel.map(str::trim).filter(|c| !c.is_empty()).map(str::to_string);
+        self.0.write().unwrap_or_else(|e| e.into_inner()).loading = channel;
     }
 }

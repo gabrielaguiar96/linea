@@ -6,7 +6,7 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, WindowEvent};
 
 use crate::app_state::AppContext;
-use crate::player::window::{hide_main, toggle_main};
+use crate::player::window::{hide_main, quit, toggle_main};
 
 /// The tray's labels for a system locale: Portuguese of any region reads pt-BR, else English.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,7 +43,7 @@ pub fn install_tray(app: &AppHandle) {
         let mut tray = TrayIconBuilder::with_id("linea").menu(&menu).tooltip("Linea").on_menu_event(|app, event| match event.id.as_ref() {
             "toggle" => toggle_main(app),
             "youtube" => open_youtube(app),
-            "quit" => app.exit(0),
+            "quit" => quit(app),
             _ => {}
         });
         if let Some(icon) = app.default_window_icon() {

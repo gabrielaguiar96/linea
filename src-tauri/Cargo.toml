@@ -26,7 +26,7 @@ sha2 = "0.10"
 tracing = "0.1"
 directories = "6"
 sys-locale = "0.3"
-tokio = { version = "1", features = ["fs", "macros", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["fs", "macros", "rt", "signal", "sync", "time"] }
 # The player's frame server (player::frame) and the control endpoint.
 tiny_http = "0.12"
 # Links from the player's frame (YouTube's logo, an ad) open in the system browser.

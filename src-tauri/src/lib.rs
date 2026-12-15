@@ -58,20 +58,44 @@ pub fn run() {
         youtube_key_present,
         set_youtube_key
     ]);
-    builder
+    let app = builder
         .on_window_event(window::hide_on_close)
         .setup(|app| {
             // The player's sink needs the handle, and everything after counts on the context and
             // on `main` (created here, not from the config, to have its `on_new_window`).
-            let context = AppContext::new(app.handle()).inspect_err(|error| tracing::error!(%error, "Linea cannot start"))?;
+            let context = AppContext::new(app.handle()).inspect_err(|error| startup_failed(&mut std::io::stderr(), error))?;
             app.manage(context);
             player::window::build_main(app.handle())?;
             window::install_tray(app.handle());
             start_ticker(app.handle());
+            #[cfg(unix)]
+            player::window::save_on_sigterm(app.handle());
             #[cfg(feature = "control")]
             control::server::start(app.handle().clone());
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+    // Every way out saves the player's position first (`player::window::before_exit`).
+    app.run(|app, event| {
+        if matches!(event, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
+            player::window::before_exit(app);
+        }
+    });
+}
+
+/// Why the app could not start, on stderr in every build: release builds have no log subscriber yet
+/// (plan 8 adds one), so a `tracing` event would go nowhere. Tauri's own panic message follows it.
+fn startup_failed(out: &mut impl std::io::Write, error: &std::io::Error) {
+    let _ = writeln!(out, "Linea cannot start: {error}");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_startup_failure_reaches_stderr() {
+        let mut out = Vec::new();
+        super::startup_failed(&mut out, &std::io::Error::other("the YouTube player's frame server could not listen on 127.0.0.1: denied"));
+        assert_eq!(String::from_utf8(out).unwrap(), "Linea cannot start: the YouTube player's frame server could not listen on 127.0.0.1: denied\n");
+    }
 }

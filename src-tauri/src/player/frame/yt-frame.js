@@ -37,12 +37,16 @@
 
   // The id is the player's own (`getVideoData()`), never the one asked for: on a change it lags the
   // `load` with the previous video's position (Task 1), and the parent must see that reading as the
-  // previous video's. Only an error snapshot without any id falls back to the one asked for.
+  // previous video's. An error is always about the video of the last `load` (it fired for that load):
+  // its snapshot names `loadedId`, so a lagging id never makes the parent drop it, and carries the
+  // title and author only when the player's data is that video's.
   const snapshot = (error) => {
     const player = frame.player;
     const data = player.getVideoData() || {};
-    const videoId = data.video_id || (error === null ? "" : loadedId);
+    const videoId = error === null ? data.video_id || "" : loadedId || data.video_id || "";
     if (!videoId) return null;
+    const own = data.video_id === videoId;
+    const rate = typeof player.getPlaybackRate === "function" ? player.getPlaybackRate() : 1;
     return {
       videoId,
       state: player.getPlayerState(),
@@ -50,8 +54,10 @@
       durationS: player.getDuration(),
       nowMs: Date.now(),
       error,
-      title: data.title || null,
-      author: data.author || null,
+      errorCode: typeof data.errorCode === "string" ? data.errorCode : null,
+      rate: typeof rate === "number" ? rate : 1,
+      title: (own && data.title) || null,
+      author: (own && data.author) || null,
     };
   };
 
