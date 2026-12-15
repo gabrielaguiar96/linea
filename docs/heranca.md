@@ -141,30 +141,35 @@ As faixas abaixo deixam de fora a rodada B do Windows (PC sob carga de 50 a 66, 
 `embed.md`.
 
 - **Tocar:** da ordem de tocar ao estado `playing`, 1,9 a 2,9 s no Linux e no Windows (carga do PC de 3 a 36) e
-  3,2 s no Mac do dono (6,3 s na 1ª rodada do AppImage, carga ~10); 10 s de posição em 12,0 a
+  1,8 a 3,2 s no Mac do dono (6,3 s na 1ª rodada do AppImage, carga ~10); 10 s de posição em 11,8 a
   13,1 s (16,2 s no AppImage); o relógio do player andou no ritmo do relógio da parede
   (0,9996 a 1,0001).
 - **Letra:** `found` 2,9 a 5,3 s depois da ordem de tocar no Linux e no Windows (7,2 s na 1ª rodada do AppImage),
-  6,3 s no Mac; sempre do LRCLIB.
+  3,8 e 6,3 s no Mac; sempre do LRCLIB.
 - **Sincronia:** `corrected` 10,9 a 16,5 s depois de `found` no PC Linux em build debug e 4,9 s no AppImage
   (release), com o CrispASR em Vulkan (o teste imprime o `backend.json` do runtime: `{"backend":"vulkan"}`);
-  na VM Windows (só CPU, build debug), 20,4 e 24,2 s com o PC quieto (carga ~3) e 68,7 s com carga ~14. Por
-  partes (log do app): no Linux, o download leva 3,1 a 3,6 s, a decodificação 7,2 s no debug e 0,7 s no release,
-  e a transcrição da faixa inteira 4 a 5 s em 23 a 24 pedaços; no Windows quieto, o download leva 7,1 e 10,6 s, a
-  decodificação (debug) 10,5 a 10,8 s, e cada pedaço 1,0 a 1,9 s no CPU (6 e 8 pedaços até o fim do teste).
+  na VM Windows (só CPU, build debug), 20,4 e 24,2 s com o PC quieto (carga ~3) e 68,7 s com carga ~14; 14,8 s
+  no Mac (Metal, build debug). Por partes (log do app): no Linux, o download leva 3,1 a 3,6 s, a decodificação
+  7,2 s no debug e 0,7 s no release, e a transcrição da faixa inteira 4 a 5 s em 23 a 24 pedaços; no Windows
+  quieto, o download leva 7,1 e 10,6 s, a decodificação (debug) 10,5 a 10,8 s, e cada pedaço 1,0 a 1,9 s no CPU
+  (6 e 8 pedaços até o fim do teste); no Mac, o download 8,5 s, a decodificação (debug) 5,6 s, e a faixa inteira
+  2,7 s em 23 pedaços de 50 a 432 ms.
 - **Download do áudio:** o YouTube responde 403 a cerca de 1 em 6 downloads do yt-dlp, sem relação com o player
-  tocar ou com a versão do yt-dlp; a sessão termina em `unavailable(download)`. Foi o que parou a sincronia no
-  `.deb`; no Mac do dono, a falha é coerente com isso, sem prova (medição e proposta de regra no `embed.md`).
-- **Paradas falsas:** 0 em 660 pares de leituras no Linux, 0 em 530 no Windows e 0 em 113 no Mac; só aparecem
+  tocar ou com a versão do yt-dlp. Foi o que parou a sincronia no `.deb`; a 1ª rodada do Mac do dono é a 1ª
+  ocorrência vista, provável e sem prova. Desde a decisão do dono (2026-12-15), o download recusado roda de novo
+  uma vez (medição e regra no `embed.md`).
+- **Paradas falsas:** 0 em 660 pares de leituras no Linux, 0 em 530 no Windows e 0 em 224 no Mac; só aparecem
   nas travadas da VM sob carga.
-- **Minimizar e voltar:** minimizar pausa; `action play` mostra a janela em 12 a 133 ms (Windows) e 464 ms (Mac)
-  e volta a tocar em 277 a 386 ms (Windows) e 485 ms (Mac), do mesmo ponto. No Linux não é medido (Xvfb sem gerenciador de janelas).
+- **Minimizar e voltar:** minimizar pausa; `action play` mostra a janela em 12 a 133 ms (Windows) e 382 a 464 ms
+  (Mac) e volta a tocar em 277 a 386 ms (Windows) e 485 a 628 ms (Mac), do mesmo ponto. No Linux não é medido
+  (Xvfb sem gerenciador de janelas).
 - **Anúncio:** nenhum visto.
 - **Sessão do próprio webview:** no Linux, o nome MPRIS é `org.webkit.app-<sha256 do executável>`, sem nome de
   GApplication, também no `.deb` extraído e no AppImage (o caminho do executável montado, que muda a cada
   abertura); `OwnIdentity` calcula o mesmo nome nos três. Com a janela escondida (o player para), a sessão
   continua visível no Linux e no Mac; no Windows, só na rodada C (carga ~14), não em B (VM travando) nem em D1 e
-  D2 (PC quieto): ao acaso ou por carga, ainda não separado. O relógio do app nunca a toma.
+  D2 (PC quieto): ao acaso ou por carga, ainda não separado. O relógio do app nunca a toma; o teste diz se o
+  filtro foi exercitado (a prova ao vivo no Windows é a rodada C).
 - **Identidade:** o quadro não recebe Referer nos três sistemas (no Windows, desde o `referrerpolicy="no-referrer"`
   no iframe, decisão 7 do dono) e o `widget_referrer` chega como pedido (`https://app.linea.desktop`), sem
   `gporigin`. Antes, no Windows, a IFrame API o trocava pelo Referer da página (`http://tauri.localhost/`).

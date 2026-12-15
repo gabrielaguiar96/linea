@@ -156,7 +156,8 @@ letra real (LRCLIB) e a sincronia real (CrispASR com o nano Q8). O teste é `tes
 | Windows (C, ~14) | 1627 ms | 2686 ms | 12657 ms | 0,9996 | 4575 ms | 68738 ms |
 | Windows (D1, ~3, revisão 1) | 1087 ms | 2470 ms | 12464 ms | 1,0000 | 5253 ms | 20355 ms |
 | Windows (D2, ~3, revisão 1) | 1136 ms | 2652 ms | 12575 ms | 0,9999 | 3630 ms | 24193 ms |
-| Mac (1, Mac do dono) | 1167 ms | 3209 ms | 13095 ms | 1,0000 | 6269 ms | não: `unavailable(download)` 18,0 s depois |
+| Mac (1, Mac do dono, 3ed0d3c) | 1167 ms | 3209 ms | 13095 ms | 1,0000 | 6269 ms | não: `unavailable(download)` 18,0 s depois |
+| Mac (2, Mac do dono, 65f0735) | 919 ms | 1846 ms | 11824 ms | 1,0000 | 3848 ms | 14808 ms |
 
 Tempos contados do comando de tocar, menos a busca e o `corrected`. Em todas as rodadas, a origem da letra foi
 `lrclib` e o `nowPlaying` foi `linea:youtube` com o título do vídeo.
@@ -191,8 +192,8 @@ Tempos contados do comando de tocar, menos a busca e o `corrected`. Em todas as 
     de `patchelf` na máquina que empacota. O `.deb` segue declarando as dependências.
 - **O filtro não é vazio no Linux:** com a janela escondida, a fonte do sistema ainda vê a sessão do webview
   (`…|OliviaRodrigoVEVO`) e o relógio do app fica em `null`: o app não toma a própria sessão como relógio.
-- **Mac (rodada 1):** tocando, a fonte do sistema vê `mediaremote:com.apple.WebKit.GPU|OliviaRodrigoVEVO` e o
-  relógio do app é `linea:youtube`; com a janela escondida, a sessão continua visível e o relógio fica em `null`.
+- **Mac (rodadas 1 e 2):** tocando, a fonte do sistema vê `mediaremote:com.apple.WebKit.GPU|OliviaRodrigoVEVO` e
+  o relógio do app é `linea:youtube`; com a janela escondida, a sessão continua visível e o relógio fica em `null`.
 - **Windows:** tocando, a fonte do sistema vê `gsmtc:msedgewebview2.exe|OliviaRodrigoVEVO` e o relógio do app é
   `linea:youtube` (todas as rodadas). Com a janela escondida (o player para), a sessão continuou visível só na
   rodada C (carga ~14); nas rodadas B (os mesmos binários de C, mas com a VM travando), D1 e D2 (PC quieto,
@@ -200,8 +201,16 @@ Tempos contados do comando de tocar, menos a busca e o `corrected`. Em todas as 
   o código do produto entre os dois binários (0da9672 → 7c848f1) não mexe na janela nem no esconder. Duas
   leituras cabem nos dados: o WebView2 desfaz a sessão ao acaso, ou ela dura mais sob carga; só uma rodada A/B
   seguida, com o PC quieto (binários de C contra os novos), separa as duas. Desde a revisão, o teste exige ver a
-  sessão depois de esconder (para que o filtro seja exercitado de fato); no Windows essa checagem falhou em D1 e
-  D2. Em todas as rodadas o relógio do app ficou em `null`, nunca na sessão própria.
+  sessão depois de esconder; no Windows essa checagem falhou em D1 e D2. Em todas as rodadas o relógio do app
+  ficou em `null`, nunca na sessão própria.
+- **Regra do teste depois de esconder (decisão do coordenador, 2026-12-15):** o que importa é o relógio do app
+  nunca tomar a sessão própria, e isso é sempre exigido. Se a fonte do sistema ainda vê a sessão, o filtro foi
+  exercitado (`exercised`); se ela sumiu, nada pode tomar o relógio, e o teste passa dizendo `not exercised
+  (session gone)` na linha `MEASURE checks`. A prova ao vivo de que o filtro funciona no Windows é a rodada C:
+  a sessão visível depois de esconder e o relógio do app em `null`.
+- **Linux também:** em 1 das 9 rodadas com a regra nova (bf1c6ce, debug 6), a sessão MPRIS do webview já tinha
+  sumido na 1ª leitura depois de esconder (`not exercised (session gone)`); nas outras 8, e em todas as
+  anteriores, continuou visível. Então sumir não é só do WebView2.
 
 ## Minimizar e voltar (medição 2)
 
@@ -213,8 +222,8 @@ Tempos contados do comando de tocar, menos a busca e o `corrected`. Em todas as 
   `playing` em 386 ms, de 29,80 s, sem voltar ao zero; não pausou de novo.
 - **Windows (rodada B):** 141 e 549 ms, mas com `player play 0`, que recomeça o item do zero (é o contrato da
   fila); por isso o teste passou a usar `action play`.
-- **Mac (rodada 1):** minimizar pausou o vídeo; depois de `action play`, a janela leu visível e não minimizada em
-  464 ms e o player voltou a `playing` em 485 ms.
+- **Mac (rodadas 1 e 2):** minimizar pausou o vídeo; depois de `action play`, a janela leu visível e não
+  minimizada em 464 e 382 ms e o player voltou a `playing` em 485 e 628 ms.
 - O que não é medido fica explícito e fixo por SO no teste (`KNOWN_GAPS`): hoje só o Linux, pelo Xvfb sem
   gerenciador de janelas; no Mac e no Windows minimizar é exigido.
 
@@ -232,6 +241,7 @@ Paradas falsas = leituras seguidas em `PLAYING`, a ≥ 100 ms uma da outra, com 
 | Linux `.deb` (~10) | 104 | 0 | 0 | 270 / 308 ms |
 | Linux AppImage (~10) | 103 | 0 | 0 | 270 / 299 ms |
 | Mac (1) | 113 | 0 | 0 | 270 / 320 ms |
+| Mac (2) | 111 | 0 | 0 | 270 / 274 ms |
 | Windows (B, 50–66) | 339 | 30 | 2 | 251 / 34078 ms |
 | Windows (C, ~14) | 284 | 0 | 0 | 252 / 266 ms |
 | Windows (D1, ~3) | 125 | 0 | 0 | 251 / 264 ms |
@@ -278,6 +288,7 @@ falha de um passo chega à linha `MEASURE sync` com o texto do erro (o fim do st
 | Linux AppImage (release, ~10) | 0 ms (no cache) | 3081 ms (5,2 MB) | 720 ms | 408 ms | 24 (0 em silêncio) | 565 ms | 172 ms (62–242) | 4902 ms |
 | Windows D1 (debug, ~3) | 1902 ms (1º download) | 7088 ms (5,2 MB) | 10776 ms | 527 ms | 8 até o fim do teste | 1636 ms | 1461 ms (993–1802) | 20355 ms |
 | Windows D2 (debug, ~3) | 0 ms (no cache) | 10580 ms (5,2 MB) | 10528 ms | 1027 ms | 6 até o fim do teste | 1900 ms | 1144 ms (1104–1283) | 24193 ms |
+| Mac 2 (debug, Metal) | 0 ms (no cache) | 8507 ms (5,2 MB) | 5553 ms | 285 ms | 23 (0 em silêncio) | 432 ms | 106 ms (50–144) | 14808 ms |
 
 - Pedaços: no Linux, o total da sessão (a faixa inteira); no Windows, os enviados até o teste esconder a janela
   (a sessão ainda não tinha terminado, por isso sem total).
@@ -302,10 +313,20 @@ desta rodada, a mesma falha apareceu no `.deb` extraído no PC Linux, com o text
   da extração: a falha leva 2,4 a 2,7 s, o sucesso 2,8 a 3,2 s.
 - **Não é nosso nem de concorrência:** acontece sem o player tocar, com o yt-dlp atualizado e com runtime de JS.
   O `-U` não roda, porque a linha não é `ERROR: [youtube]` (não é extrator desatualizado).
-- **Mac:** o yt-dlp da rodada viveu ~2,7 s (log unificado do macOS: início do Python às 20:01:44,3, três nomes
+- **Mac, rodada 1:** a 1ª ocorrência vista desta classe de falha, provável e não provada (o log da rodada não
+  tinha o texto do erro). O yt-dlp da rodada viveu ~2,7 s (log unificado do macOS: início do Python às 20:01:44,3, três nomes
   resolvidos, saída às 20:01:47,0), coerente com um 403, sem prova: o log da rodada não tinha o texto. O binário
   baixado na hora, rodado de novo do mesmo jeito, baixou o áudio em 11 s.
-- **Efeito:** em cerca de 1 rodada em 6, a sincronia de uma faixa termina em `unavailable(download)`, e o e2e do
-  YouTube real falha na checagem da sincronia com esse texto. Proposta de regra para o dono decidir (a regra 1
-  do AGENTS.md não aceita "tentar de novo" sem regra explícita): um 403 no download (a linha `HTTP Error 403`)
-  repete o mesmo download uma vez, com URL nova; medido acima, cada tentativa falha em ~1/6, as duas em ~1/36.
+- **Efeito, sem regra:** em cerca de 1 rodada em 6, a sincronia de uma faixa termina em `unavailable(download)`.
+- **Regra (decisão do dono, 2026-12-15):** um download que o YouTube recusa (uma linha `ERROR:` com
+  `HTTP Error 403`) roda de novo, o mesmo comando, uma vez só, depois de apagar os arquivos da tentativa
+  recusada; nunca em outro erro, e nunca numa busca. Um 403 não é erro de extrator e não roda `-U`, mesmo com
+  `[youtube]` na linha. Cada motivo dá no máximo uma nova tentativa por chamada, em qualquer ordem: no máximo 3
+  execuções do yt-dlp e um `-U`. Dono único: `run_updating` em `crates/linea-sync/src/fetch/ytdlp.rs`
+  (`REFUSAL`), com os testes em `fetch/tests.rs`. Se a 2ª também for recusada, a sessão termina em
+  `unavailable(download)` com o texto do erro no log; a nova tentativa deixa um `WARN` "yt-dlp was refused:
+  one more try".
+- **Medido com a regra** (bf1c6ce, PC Linux, carga de 3 a 22): 6 rodadas do e2e real no build de controle e 3 no
+  `.deb` extraído, todas passaram. 2 dos 9 downloads foram recusados (um em cada build), e a nova tentativa
+  baixou nos dois: `corrected` 13,6 e 6,6 s depois de `found`, contra 8,6 a 10,0 s (debug) e 4,0 a 4,1 s
+  (`.deb`) nas rodadas sem recusa. O `downloadMs` do log soma as duas tentativas (5,3 e 5,0 s).
