@@ -29,10 +29,8 @@ use crate::lyrics::ProviderError;
 /// Otherwise the title goes as reported: the iTunes search drops its video label itself
 /// (`itunes::itunes_search_term`).
 pub(crate) fn cover_identity(title: &str, artist: &str) -> (String, String) {
-    use crate::track_normalization::{clean_youtube_title, normalize_for_match, split_artist_title_parts, strip_vevo_suffix};
-    let lower = artist.trim().to_lowercase();
-    let channel = lower.ends_with("vevo") || [" - topic", " – topic", " — topic"].iter().any(|suffix| lower.ends_with(suffix));
-    let artist = if channel { strip_vevo_suffix(artist) } else { artist.trim().to_string() };
+    use crate::track_normalization::{clean_youtube_title, is_channel_artist, normalize_for_match, split_artist_title_parts, strip_vevo_suffix};
+    let artist = if is_channel_artist(artist) { strip_vevo_suffix(artist) } else { artist.trim().to_string() };
     let cleaned = clean_youtube_title(title);
     if let Some((named, song)) = split_artist_title_parts(&cleaned) {
         let song = song.trim();

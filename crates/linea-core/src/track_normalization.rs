@@ -279,6 +279,18 @@ pub(crate) fn strip_terminal_punctuation(title: &str) -> String {
         .to_string()
 }
 
+/// The suffix YouTube gives an artist's auto-generated channel, lowercased, with each dash it is
+/// written with: " - Topic".
+const TOPIC_SUFFIXES: [&str; 3] = [" - topic", " – topic", " — topic"];
+
+/// Whether `artist` is a channel name and not the artist as written: an auto-generated
+/// " - Topic" channel (any dash) or a VEVO channel ("HarryStylesVEVO"). [`strip_vevo_suffix`] gives
+/// the artist back from one; anything else is the artist already.
+pub(crate) fn is_channel_artist(artist: &str) -> bool {
+    let lower = artist.trim().to_ascii_lowercase();
+    lower.ends_with("vevo") || TOPIC_SUFFIXES.iter().any(|suffix| lower.ends_with(suffix))
+}
+
 pub(crate) fn strip_vevo_suffix(artist: &str) -> String {
     let trimmed = artist.trim();
     let topic_stripped = strip_topic_suffix(trimmed);
@@ -298,7 +310,7 @@ pub(crate) fn strip_topic_suffix(artist: &str) -> String {
     let trimmed = artist.trim();
     let lower = trimmed.to_ascii_lowercase();
 
-    for suffix in [" - topic", " – topic", " — topic"] {
+    for suffix in TOPIC_SUFFIXES {
         if lower.ends_with(suffix) {
             return trimmed[..trimmed.len() - suffix.len()].trim().to_string();
         }
@@ -445,6 +457,19 @@ pub(crate) fn join_compound_surname(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn channel_artists_are_the_topic_and_vevo_channels_only() {
+        for channel in ["Harry Styles - Topic", "Harry Styles – Topic", "Harry Styles — topic", "HarryStylesVEVO", "  OliviaRodrigoVEVO  "] {
+            assert!(is_channel_artist(channel), "{channel}");
+        }
+        for artist in ["Harry Styles", "Topic", "Rebecca Black", "The Topic Band", "Vevo Lover"] {
+            assert!(!is_channel_artist(artist), "{artist}");
+        }
+        // The strippers agree: a channel gives its artist back.
+        assert_eq!(strip_vevo_suffix("Harry Styles — Topic"), "Harry Styles");
+        assert_eq!(strip_topic_suffix("Harry Styles – Topic"), "Harry Styles");
+    }
 
     #[test]
     fn normalize_candidate_part_trims_leading_and_trailing_whitespace() {
