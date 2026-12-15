@@ -8,11 +8,7 @@
 #                                  (its length is not a duration)
 #   ytm-search-rebecca.json        "Rebecca Black Exhibitionism": a video card first
 #   ytm-queue-rebecca.json         `music/get_queue` for its songs and videos
-#   ytm-search-roses.json          the audio sync's query for the owner's track (title "Harry Styles -
-#                                  Coming Up Roses (Official Video)" by "HarryStylesVEVO", as
-#                                  `equivalent_query` writes it): its official video first
-#   ytm-queue-roses.json           `music/get_queue` for its songs and videos
-# Names given as arguments (exhibitionism, rebecca, roses) capture only those; none, all of them.
+# Names given as arguments (exhibitionism, rebecca) capture only those; none, all of them.
 # The client version is the one the code sends (YOUTUBE_MUSIC_CLIENT_VERSION in music.rs).
 set -eu
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -71,12 +67,11 @@ capture() { # capture <name> <query> [extra id]
   call music/get_queue "$(jq -c '{videoIds: .}' "$tmp/$1-ids.json")" > "$tmp/$1-queue-raw.json" || fail "the queue of \"$2\" failed"
   jq -c "$trim_queue" "$tmp/$1-queue-raw.json" > "$tmp/ytm-queue-$1.json" || fail "the queue of \"$2\" is not in the known shape"
 }
-names="${*:-exhibitionism rebecca roses}"
+names="${*:-exhibitionism rebecca}"
 for name in $names; do
   case "$name" in
     exhibitionism) capture exhibitionism "exhibitionism" "$live" ;;
     rebecca) capture rebecca "Rebecca Black Exhibitionism" ;;
-    roses) capture roses "Harry Styles Coming Up Roses (Official Video)" ;;
     *) fail "unknown capture $name" ;;
   esac
 done

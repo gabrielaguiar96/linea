@@ -53,7 +53,7 @@ mod tests {
             tracing::info!(target: "linea_sync::session", ms = 812, "sync audio downloaded");
             tracing::warn!(target: "linea_sync::session", step = "download", error = "ERROR: HTTP Error 403: Forbidden", "sync unavailable");
             tracing::info!(target: "linea_core::playback::hub", at_ms = 0, "track detected");
-            tracing::info!(target: "linea_lib::sync_search", how = "youtube-music", "sync search");
+            tracing::info!(target: "linea_lib::sync_search", how = "youtube-videos", "sync search");
             tracing::info!(target: "linea_lib::player", "an info line from elsewhere");
             tracing::info!(target: "linea_core::lyrics::resolve", "an info line from the resolver");
             tracing::warn!(target: "linea_media::mpris", "a warning from elsewhere");
@@ -63,7 +63,7 @@ mod tests {
         assert!(text.contains("sync unavailable step=\"download\" error=\"ERROR: HTTP Error 403: Forbidden\""), "{text}");
         assert!(text.contains("a warning from elsewhere"), "{text}");
         assert!(text.contains("track detected at_ms=0"), "{text}");
-        assert!(text.contains("sync search how=\"youtube-music\""), "{text}");
+        assert!(text.contains("sync search how=\"youtube-videos\""), "{text}");
         assert!(!text.contains("an info line from elsewhere"), "{text}");
         assert!(!text.contains("an info line from the resolver"), "{text}");
         assert!(!text.contains('\u{1b}'), "no colour codes in a file: {text}");

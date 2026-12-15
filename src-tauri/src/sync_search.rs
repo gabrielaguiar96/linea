@@ -1,20 +1,27 @@
-//! The sync's audio when it comes from YouTube: the equivalent upload is found by the same search
-//! as the 🔍, YouTube Music's (`linea_core::youtube::YouTubeMusic`), and its audio is downloaded by
-//! yt-dlp. That search replaced yt-dlp's own (`ytsearch5`), measured at 7.2–7.4 s a call on the Mac
-//! against about 1 s (task 10): there is no fallback from one to the other. Which result carries
-//! the same audio is still `pick_equivalent`'s alone; a song (the art track) counts as the studio
-//! audio, as a "- Topic" upload did.
+//! The sync's audio when it comes from YouTube: the equivalent upload is found by YouTube's own video
+//! search (`linea_core::youtube::YouTubeVideos`, the WEB client, one call), and its audio is
+//! downloaded by yt-dlp. That search replaced yt-dlp's own (`ytsearch5`), measured at 7.2–7.4 s a
+//! call on the Mac against about 1 s (task 10): there is no fallback from one to the other. Which
+//! result carries the same audio is still `pick_equivalent`'s alone.
+//!
+//! The sync's question is not the 🔍's: it needs the exact upload that is playing (the same length,
+//! the same intro), and the 🔍 (YouTube Music) is for the song a person wants. Measured on
+//! 2026-12-15 with six official uploads (English, Spanish), 10 spaced calls each, the query being
+//! the artist and the title as the browser reports them: the playing video was among the first five
+//! results of YouTube's video search in 55 of 60 calls (the 5 misses were YouTube answering "no
+//! results"), against 29 of 60 for YouTube Music with its "Videos" filter, which left out three of
+//! the six videos most of the time.
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use linea_core::youtube::{equivalent_query, ResultKind, SearchResult, Searcher};
+use linea_core::youtube::{ResultKind, SearchResult, Searcher};
 use linea_sync::fetch::{pick_equivalent, AudioFetcher, Candidate, FetchError, SourceKind};
 
 /// How many results the rule sees: yt-dlp's `ytsearch5`, the search the rule was measured on
 /// (spike: 12/12 browser clips, 10/12 app clips).
 const RESULTS: usize = 5;
 
-/// `find` by the YouTube Music search (`searcher`); `known` and `download` by `audio` (yt-dlp).
+/// `find` by the video search (`searcher`); `known` and `download` by `audio` (yt-dlp).
 pub struct SearchedAudio {
     searcher: Arc<dyn Searcher>,
     audio: Arc<dyn AudioFetcher>,
@@ -26,9 +33,9 @@ impl SearchedAudio {
     }
 }
 
-/// The query: the artist once, then the title with its labels (`equivalent_query`'s rule).
+/// The query yt-dlp was given: the artist, then the title, as the source reports them.
 pub(crate) fn query(title: &str, artist: &str) -> String {
-    equivalent_query(title, artist)
+    format!("{artist} {title}").trim().to_string()
 }
 
 /// The first results, as the rule's candidates.
@@ -50,11 +57,11 @@ pub(crate) fn candidates(results: &[SearchResult]) -> Vec<Candidate> {
 impl AudioFetcher for SearchedAudio {
     async fn find(&self, kind: SourceKind, title: &str, artist: &str, duration_ms: u64) -> Result<Option<String>, FetchError> {
         let started = std::time::Instant::now();
-        let results = self.searcher.search(&query(title, artist)).await.map_err(|error| FetchError::Failed(format!("youtube music: {error}")))?;
+        let results = self.searcher.search(&query(title, artist)).await.map_err(|error| FetchError::Failed(format!("youtube videos: {error}")))?;
         let candidates = candidates(&results);
         let chosen = pick_equivalent(kind, title, duration_ms, &candidates);
         let ids: Vec<&str> = candidates.iter().map(|c| c.id.as_str()).collect();
-        tracing::info!(at_ms = linea_sync::timeline::at_ms(), how = "youtube-music", ms = started.elapsed().as_millis() as u64, ?ids, ?chosen, "sync search");
+        tracing::info!(at_ms = linea_sync::timeline::at_ms(), how = "youtube-videos", ms = started.elapsed().as_millis() as u64, ?ids, ?chosen, "sync search");
         Ok(chosen)
     }
 
@@ -112,18 +119,17 @@ mod tests {
         (SearchedAudio::new(fixed.clone(), Arc::new(NoAudio)), fixed)
     }
 
-    /// A local YouTube Music that answers with the captured answers of the owner's track
-    /// (`scripts/fixtures/capture-youtube-music.sh roses`), and keeps each request body it got.
+    /// A local YouTube that answers with the captured answer for the owner's track
+    /// (`scripts/fixtures/capture-youtube-videos.sh roses`), and keeps the request body it got.
     fn captured_roses() -> (String, Arc<Mutex<Vec<String>>>) {
         use std::io::{BufRead, BufReader, Read, Write};
-        const SEARCH: &str = include_str!("../../crates/linea-core/src/youtube/fixtures/ytm-search-roses.json");
-        const QUEUE: &str = include_str!("../../crates/linea-core/src/youtube/fixtures/ytm-queue-roses.json");
+        const SEARCH: &str = include_str!("../../crates/linea-core/src/youtube/fixtures/videos-roses.json");
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let bodies = Arc::new(Mutex::new(Vec::new()));
         let kept = bodies.clone();
         std::thread::spawn(move || {
-            for stream in listener.incoming().take(2) {
+            for stream in listener.incoming().take(1) {
                 let mut stream = stream.unwrap();
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut line = String::new();
@@ -142,24 +148,35 @@ mod tests {
                 let mut body = vec![0; length];
                 reader.read_exact(&mut body).unwrap();
                 kept.lock().unwrap().push(String::from_utf8(body).unwrap());
-                let answer = if line.contains("/youtubei/v1/search") { SEARCH } else { QUEUE };
-                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()).unwrap();
+                let (status, answer) = if line.starts_with("POST /youtubei/v1/search?") { ("200 OK", SEARCH) } else { ("404 Not Found", "{}") };
+                write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()).unwrap();
             }
         });
         (url, bodies)
     }
 
-    /// The owner's track (2026-12-15), as Chrome reports it over MPRIS and as YouTube Music answered
-    /// the query the app sends for it: the official video is the one, its 4:17 within 2 s of the
-    /// 256 440 ms Chrome reports; the song (4:09) is too far.
+    /// The owner's track (2026-12-15), as Chrome reports it over MPRIS: the query is the artist and
+    /// the title as they come, and the official video is the one, its 4:17 within 2 s of the
+    /// 256 440 ms Chrome reports.
     #[tokio::test]
     async fn the_owners_track_finds_its_official_video() {
         let (url, bodies) = captured_roses();
-        let audio = SearchedAudio::new(Arc::new(linea_core::youtube::YouTubeMusic::new(url, Some("pt-BR".into()))), Arc::new(NoAudio));
+        let audio = SearchedAudio::new(Arc::new(linea_core::youtube::YouTubeVideos::new(url, Some("pt-BR".into()))), Arc::new(NoAudio));
         let found = audio.find(SourceKind::Browser, "Harry Styles - Coming Up Roses (Official Video)", "HarryStylesVEVO", 256_440).await.unwrap();
         assert_eq!(found.as_deref(), Some("M4qX5wzx-wY"));
-        let search: serde_json::Value = serde_json::from_str(&bodies.lock().unwrap()[0]).unwrap();
-        assert_eq!(search["query"], "Harry Styles Coming Up Roses (Official Video)");
+        let bodies = bodies.lock().unwrap();
+        assert_eq!(bodies.len(), 1, "one call");
+        let search: serde_json::Value = serde_json::from_str(&bodies[0]).unwrap();
+        assert_eq!(search["query"], "HarryStylesVEVO Harry Styles - Coming Up Roses (Official Video)");
+        assert_eq!(search["context"]["client"]["clientName"], "WEB");
+    }
+
+    /// The query is the artist and the title, trimmed, nothing reworded.
+    #[test]
+    fn the_query_is_the_artist_and_the_title_as_reported() {
+        assert_eq!(query("Harry Styles - Coming Up Roses (Official Video)", "HarryStylesVEVO"), "HarryStylesVEVO Harry Styles - Coming Up Roses (Official Video)");
+        assert_eq!(query("the cure", "Olivia Rodrigo"), "Olivia Rodrigo the cure");
+        assert_eq!(query("Song", ""), "Song");
     }
 
     /// A song is the studio audio to the app rule, as a "- Topic" upload was.

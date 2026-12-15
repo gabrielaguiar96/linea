@@ -1,0 +1,24 @@
+{
+  "contents": {
+    "twoColumnSearchResultsRenderer": {
+      "primaryContents": {
+        "sectionListRenderer": {
+          "contents": [
+            {
+              "itemSectionRenderer": {
+                "contents": [
+                  {
+                    "didYouMeanRenderer": {}
+                  },
+                  {
+                    "backgroundPromoRenderer": {}
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

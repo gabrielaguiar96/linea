@@ -13,7 +13,7 @@ use crate::control::local_audio::{sync_fetcher, AudioSlot};
 use linea_core::playback::FakeSource;
 use linea_core::playback::{AppState, HubOptions, NowPlayingSource, PlaybackHub, SourceRouter, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
 use linea_core::player::{PlayerCommand, Queue, YouTubePlayer};
-use linea_core::youtube::{Searcher, YouTubeMusic, YOUTUBE_MUSIC_BASE_URL};
+use linea_core::youtube::{Searcher, YouTubeMusic, YouTubeVideos, YOUTUBE_BASE_URL, YOUTUBE_MUSIC_BASE_URL};
 use linea_sync::align::LyricLine as SyncLine;
 use linea_sync::asr::{OnDemandServer, Transcriber};
 use linea_sync::fetch::AudioFetcher;
@@ -45,7 +45,7 @@ pub struct AppContext {
     pub player: Arc<YouTubePlayer>,
     /// The player's frame, on its own port for the app's whole life.
     pub frame: FrameServer,
-    /// YouTube Music's search, in the system's language: the 🔍's and the sync's, one searcher.
+    /// YouTube Music's search, in the system's language: the 🔍's (the sync has its own, `crate::sync_search`).
     pub youtube_music: YouTubeMusic,
     /// The ticker's last reading of the window, shared with the paths that hide and show it.
     pub window_watch: WindowWatch,
@@ -57,12 +57,14 @@ pub struct AppContext {
     pub sync_audio: AudioSlot,
 }
 
-/// Where the player's frame and its searches go: YouTube's own, and in the control build the fakes
+/// Where the player's frame and the searches go: YouTube's own, and in the control build the fakes
 /// its tests name.
 pub struct PlayerEnds {
     pub frame: FrameApi,
-    /// The search's base: YouTube Music's (an InnerTube endpoint, hence the variable's name).
+    /// The 🔍's base: YouTube Music's (an InnerTube endpoint, hence the variable's name).
     pub search: String,
+    /// The audio sync's video search base: YouTube's (an InnerTube endpoint too).
+    pub sync_search: String,
 }
 
 impl PlayerEnds {
@@ -81,13 +83,19 @@ impl PlayerEnds {
 
     #[cfg(any(test, not(feature = "control")))]
     fn youtube() -> Self {
-        Self { frame: FrameApi::YouTube, search: YOUTUBE_MUSIC_BASE_URL.to_string() }
+        Self { frame: FrameApi::YouTube, search: YOUTUBE_MUSIC_BASE_URL.to_string(), sync_search: YOUTUBE_BASE_URL.to_string() }
     }
 
-    /// `fake` exactly `1` runs the fake player; a non-empty URL replaces the search's base.
+    /// `fake` exactly `1` runs the fake player; a non-empty URL replaces both searches' base (the
+    /// tests' fakes answer the 🔍; the sync searches only with `LINEA_SYNC_OFFLINE=0`, which no
+    /// fake-based run sets).
     #[cfg(feature = "control")]
     pub fn from_env(fake: Option<&str>, search: Option<&str>) -> Self {
-        Self { frame: if fake == Some("1") { FrameApi::Fake } else { FrameApi::YouTube }, search: provider_base_url(search, YOUTUBE_MUSIC_BASE_URL) }
+        Self {
+            frame: if fake == Some("1") { FrameApi::Fake } else { FrameApi::YouTube },
+            search: provider_base_url(search, YOUTUBE_MUSIC_BASE_URL),
+            sync_search: provider_base_url(search, YOUTUBE_BASE_URL),
+        }
     }
 }
 
@@ -131,7 +139,8 @@ impl AppContext {
         let player = Arc::new(YouTubePlayer::new(queue, sink, persist));
         let frame = FrameServer::start(ends.frame)
             .map_err(|error| std::io::Error::new(error.kind(), format!("the YouTube player's frame server could not listen on 127.0.0.1: {error}")))?;
-        let youtube_music = YouTubeMusic::new(ends.search, sys_locale::get_locale());
+        let locale = sys_locale::get_locale();
+        let youtube_music = YouTubeMusic::new(ends.search, locale.clone());
         #[cfg(feature = "control")]
         let (lrclib, netease) = {
             use linea_core::lyrics::{lrclib::LRCLIB_BASE_URL, netease::NETEASE_BASE_URL};
@@ -158,8 +167,8 @@ impl AppContext {
         let cache = linea_core::cache_root();
         #[cfg(feature = "control")]
         let sync_audio = AudioSlot::default();
-        // The sync finds the equivalent upload with the same search as the 🔍 (`crate::sync_search`).
-        let searcher: Arc<dyn Searcher> = Arc::new(youtube_music.clone());
+        // The sync finds the playing upload with YouTube's video search, not the 🔍's (`crate::sync_search`).
+        let searcher: Arc<dyn Searcher> = Arc::new(YouTubeVideos::new(ends.sync_search, locale));
         #[cfg(feature = "control")]
         let fetcher = sync_fetcher(std::env::var("LINEA_SYNC_OFFLINE").ok().as_deref(), cache.clone(), sync_audio.clone(), searcher);
         #[cfg(not(feature = "control"))]
@@ -462,17 +471,17 @@ mod tests {
     }
 
     /// `LINEA_YT_FAKE` and `LINEA_INNERTUBE_URL` (control builds): exactly `1` runs the fake
-    /// player; a URL replaces the search's base.
+    /// player; a URL replaces both searches' base.
     #[cfg(feature = "control")]
     #[test]
     fn the_player_ends_come_from_the_control_variables() {
         let ends = PlayerEnds::from_env(None, None);
-        assert_eq!((ends.frame, ends.search.as_str()), (FrameApi::YouTube, YOUTUBE_MUSIC_BASE_URL));
+        assert_eq!((ends.frame, ends.search.as_str(), ends.sync_search.as_str()), (FrameApi::YouTube, YOUTUBE_MUSIC_BASE_URL, YOUTUBE_BASE_URL));
         for other in ["", "0", "true", " 1"] {
             assert_eq!(PlayerEnds::from_env(Some(other), None).frame, FrameApi::YouTube, "{other:?}");
         }
         let ends = PlayerEnds::from_env(Some("1"), Some("http://127.0.0.1:47914/"));
-        assert_eq!((ends.frame, ends.search.as_str()), (FrameApi::Fake, "http://127.0.0.1:47914"));
+        assert_eq!((ends.frame, ends.search.as_str(), ends.sync_search.as_str()), (FrameApi::Fake, "http://127.0.0.1:47914", "http://127.0.0.1:47914"));
     }
 
     /// The fake player's ends make a fake frame, and `player_config` says so.
