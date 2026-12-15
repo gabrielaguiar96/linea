@@ -42,7 +42,22 @@ until ctl state >/dev/null 2>&1; do
 done
 
 shoot() { sleep "${2:-2.5}"; screencapture -x "$OUT/$1.png"; echo "captured $1"; }
+# The control server answers before the page has mounted (on a loaded CI Mac, seconds before): wait
+# for the element the capture needs, so a click never lands on a page that is not there yet.
+waitFor() {
+  tries=0
+  until ctl eval "String(!!document.querySelector('$1'))" 2>/dev/null | grep -q '"value": "true"'; do
+    tries=$((tries + 1)); [ $tries -gt 120 ] && { echo "the page never showed $1"; tail -30 "$OUT/app.log"; exit 3; }
+    sleep 0.5
+  done
+}
 
+waitFor "[data-player-tab=search]"
+tries=0
+until ctl window 2>/dev/null | grep -q '"visible": true'; do
+  tries=$((tries + 1)); [ $tries -gt 120 ] && { echo "the window never showed"; tail -30 "$OUT/app.log"; exit 3; }
+  sleep 0.5
+done
 shoot idle 1
 # The search over the idle screen: it takes the idle text's place (never drawn under it).
 typeSearch() {

@@ -23,9 +23,13 @@ struct State {
 
 impl State {
     fn hold(&mut self, replacement: Option<NowPlaying>, now_ms: u64) {
+        if self.blank_since.is_none() {
+            tracing::warn!(source = ?self.current.as_ref().map(|np| &np.source), "media track blank: held for the grace");
+        }
         let since = *self.blank_since.get_or_insert(now_ms);
         self.after_grace = replacement;
         if now_ms.saturating_sub(since) > EMPTY_GRACE_MS {
+            tracing::warn!(blank_ms = now_ms.saturating_sub(since), "media track blank past the grace: given up");
             self.settle(self.after_grace.clone());
         }
     }
@@ -141,7 +145,8 @@ impl Latest {
     pub fn current_at(&self, now_ms: u64) -> Option<NowPlaying> {
         let mut state = self.lock();
         self.forget_own(&mut state);
-        if state.blank_since.is_some_and(|since| now_ms.saturating_sub(since) > EMPTY_GRACE_MS) {
+        if let Some(since) = state.blank_since.filter(|since| now_ms.saturating_sub(*since) > EMPTY_GRACE_MS) {
+            tracing::warn!(blank_ms = now_ms.saturating_sub(since), "media track blank past the grace: given up");
             let replacement = state.after_grace.clone();
             state.settle(replacement);
         }
