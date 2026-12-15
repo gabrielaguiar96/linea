@@ -347,6 +347,7 @@ impl YtDlp {
         let last = std::fs::read_to_string(self.stamp()).ok().and_then(|text| text.trim().parse().ok());
         let now = unix_now();
         if !update_due(last, now) {
+            tracing::info!(last = ?last, "yt-dlp -U not due: no update");
             return false;
         }
         if let Err(error) = std::fs::write(self.stamp(), now.to_string()) {
@@ -361,11 +362,16 @@ impl YtDlp {
 #[async_trait::async_trait]
 impl AudioFetcher for YtDlp {
     async fn find(&self, kind: SourceKind, title: &str, artist: &str, duration_ms: u64) -> Result<Option<String>, FetchError> {
+        let started = std::time::Instant::now();
         let output = self.run_updating(&search_args(artist, title), self.limits.0, &[], None).await?;
         if output.failed() {
             return Err(FetchError::Failed(output.error_text()));
         }
-        Ok(pick_equivalent(kind, title, duration_ms, &parse_results(&output.stdout)))
+        let results = parse_results(&output.stdout);
+        let chosen = pick_equivalent(kind, title, duration_ms, &results);
+        let ids: Vec<&str> = results.iter().map(|r| r.id.as_str()).collect();
+        tracing::info!(how = "yt-dlp", ms = started.elapsed().as_millis() as u64, ?ids, ?chosen, "sync search");
+        Ok(chosen)
     }
 
     fn known(&self, video_id: &str) -> Result<Option<String>, FetchError> {

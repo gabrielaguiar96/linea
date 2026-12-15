@@ -2,6 +2,7 @@ mod app_state;
 mod media_commands;
 mod player;
 mod settings;
+mod sync_search;
 mod window;
 #[cfg(feature = "control")]
 mod control;

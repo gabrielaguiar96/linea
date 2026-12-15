@@ -1,6 +1,6 @@
 use serde::Serialize;
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
 
@@ -105,6 +105,8 @@ pub struct HubOptions {
 struct Current {
     key: Option<String>,
     epoch: u64,
+    /// When this track was detected: every step of its pipeline is logged in ms since then.
+    detected_at: Instant,
     lyrics: LyricsState,
     artwork: ArtworkState,
     /// The lyrics as found, before any sync times: every `Times` is applied to these.
@@ -177,7 +179,7 @@ impl PlaybackHub {
 
     pub fn with_options(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>, options: HubOptions) -> Self {
         let HubOptions { artwork, sync, player } = options;
-        let current = Current { key: None, epoch: 0, lyrics: LyricsState::idle(), artwork: ArtworkState::idle(), original: None, sync: TrackSync::None };
+        let current = Current { key: None, epoch: 0, detected_at: Instant::now(), lyrics: LyricsState::idle(), artwork: ArtworkState::idle(), original: None, sync: TrackSync::None };
         Self { shared: Arc::new(Shared { source, resolver, artwork, sync, player, current: Mutex::new(current) }) }
     }
 
@@ -202,6 +204,18 @@ impl PlaybackHub {
             } else {
                 current.key = key.clone();
                 current.epoch += 1;
+                current.detected_at = Instant::now();
+                if let Some(np) = &np {
+                    tracing::info!(
+                        epoch = current.epoch,
+                        source = %np.source,
+                        title = %np.title,
+                        artist = %np.artist,
+                        duration_ms = ?np.duration_ms,
+                        video_id = ?np.video_id,
+                        "track detected"
+                    );
+                }
                 current.lyrics = if key.is_some() { LyricsState::loading() } else { LyricsState::idle() };
                 current.artwork = self.pending_artwork(key.is_some());
                 current.original = None;
@@ -242,6 +256,11 @@ impl PlaybackHub {
     }
 }
 
+/// Milliseconds since `instant`: the pipeline's one clock, read from the track's detection.
+pub(crate) fn since(instant: Instant) -> u64 {
+    instant.elapsed().as_millis() as u64
+}
+
 /// Resolve the lyrics of the track at `epoch`; on a source failure, try again with backoff
 /// while that track is still the current one. Holds only a `Weak`, so a dropped hub stops it.
 /// Found lyrics are shown at once, and their audio sync is started (or left pending) under the same lock.
@@ -270,6 +289,15 @@ async fn resolve_with_retry(shared: Weak<Shared>, epoch: u64, request: crate::ty
                 }
                 start_pending_sync(&strong, &mut current, live.as_ref());
             }
+            tracing::info!(
+                epoch,
+                at_ms = since(current.detected_at),
+                status = ?status,
+                origin = ?resolution.origin,
+                synced = ?resolution.document.as_ref().map(|d| d.synced),
+                lines = resolution.document.as_ref().map_or(0, |d| d.lines.len()),
+                "lyrics resolved"
+            );
             current.lyrics = LyricsState { status, origin: Some(resolution.origin), document: resolution.document, sync: None };
         }
         drop(strong);
@@ -301,6 +329,10 @@ async fn resolve_artwork(shared: Weak<Shared>, provider: Arc<dyn ArtworkProvider
                 Ok(Some(url)) => ArtworkState { status: ArtworkStatus::Found, url: Some(url.clone()) },
                 Ok(None) | Err(_) => ArtworkState { status: ArtworkStatus::None, url: None },
             };
+            match &found {
+                Ok(cover) => tracing::info!(epoch, at_ms = since(current.detected_at), found = cover.is_some(), "artwork resolved"),
+                Err(error) => tracing::warn!(epoch, at_ms = since(current.detected_at), %error, "artwork lookup failed; trying again"),
+            }
             found.is_err()
         };
         drop(strong);
@@ -335,7 +367,9 @@ fn start_pending_sync(shared: &Arc<Shared>, current: &mut Current, np: Option<&N
         duration_ms,
         lines: lines.clone(),
         video_id: np.video_id.clone(),
+        detected_at: current.detected_at,
     };
+    tracing::info!(epoch = current.epoch, at_ms = since(current.detected_at), duration_ms, video_id = ?np.video_id, "sync session started");
     let updates = provider.start(request, playhead(Arc::downgrade(shared)));
     let task = SyncTask(tokio::spawn(follow_sync(Arc::downgrade(shared), current.epoch, updates)).abort_handle());
     current.sync = TrackSync::Running { _task: task };
