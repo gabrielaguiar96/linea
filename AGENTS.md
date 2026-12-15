@@ -130,7 +130,9 @@ One model and one runtime, everywhere (decided 2026-12-07):
 2. **Lyrics never come from speech recognition.** Audio is used only to sync lyrics that already exist.
 3. **No synthetic clicks.** Drive the app through the control CLI, never by simulating input.
 4. Tests never play audio or open windows on a developer's desktop: app tests run under Xvfb with no
-   audio device.
+   audio device. The one exception is the owner's: the real-YouTube e2e on macOS and Windows
+   (`scripts/youtube-real.ts`) opens the app's window and plays sound, and runs on a person's machine
+   only when that person chooses to, with `LINEA_ALLOW_WINDOWS=1` set by hand (see "YouTube player").
 5. The control CLI exists only with the `control` cargo feature; release builds must not contain it.
 6. Every transplanted file starts with `// Origem: lyric-overlay-plus <ref>:<path>`.
 7. No personal infrastructure in this repo: no hostnames, IPs, machine names or agent memories.

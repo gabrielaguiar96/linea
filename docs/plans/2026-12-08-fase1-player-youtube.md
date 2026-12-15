@@ -58,6 +58,7 @@
     - mínimo de 200 × 200 px (regra);
     - o Linea nunca deixa o vídeo abaixo de 480 × 270 (a recomendação para 16:9). Por isso o modo YouTube não existe na Barra nem no mini-player, e a janela tem mínimo de 480 × 520 nele.
   - **Anúncios:** rodam normalmente. Nenhum `playerVars` esconde, pula ou bloqueia nada.
+    - Como um anúncio aparece no player (estado, posição, id) **não foi medido**: o portão da Task 1 não viu nenhum anúncio nos 32 vídeos. Os modos de anúncio do player falso (`lineaadvid1`, `lineaadply1`) são um **modelo** do que poderia acontecer (estado não-PLAYING com a posição parada; PLAYING com a posição parada em 0), não uma cópia de algo medido. Os testes de anúncio provam a regra contra esse modelo, não contra o YouTube.
     - Os `playerVars` são só `playsinline: 1`, `enablejsapi: 1`, `origin` (a origem real do quadro, `http://localhost:<porta>`) e `widget_referrer: "https://app.linea.desktop"` (o identificador do app, como pede a regra de identidade).
     - Os controles do YouTube ficam ligados.
     - O quadro declara `<meta name="referrer" content="strict-origin-when-cross-origin">`, para o Referer ser sempre a origem do quadro.
@@ -66,6 +67,7 @@
     - tocar fora do modo (pela fila, pela bandeja, pela CLI) primeiro abre o modo e mostra a janela.
   - **Miniatura que inicia a reprodução:** ≥ 120 × 70 px. O Linea usa 128 × 72.
   - **Links e janelas novas:** um link que abre janela nova (logo do YouTube, "assistir no YouTube", clique num anúncio) abre no navegador do sistema. Nunca abre janela do webview.
+    - **No máximo uma a cada `POPUP_GAP_MS` (5 s)** (`player::window::PopupGate`, teste `the_browser_opens_at_most_once_per_gap`): o `on_new_window` do wry 0.58.2 não diz se houve gesto (`NewWindowFeatures` não tem esse campo), e no WebView2 um `window.open` sem gesto, vindo do quadro, chega ao `on_new_window` (medido na VM Windows em 2026-12-15: 3 de 3; `docs/spikes/sync-gate/results/embed.md`, "Janelas novas sem gesto"). Uma janela recusada não move a janela de tempo.
   - **O quadro não tira a `main` do app:** o iframe do quadro leva `sandbox="allow-scripts allow-same-origin allow-popups allow-presentation"` e `allow="autoplay; encrypted-media; fullscreen; picture-in-picture"`, sem `allow-top-navigation` (nem por gesto), e `referrerpolicy="no-referrer"` (emenda da Task 8, decisão do dono de 2026-12-14: no Windows a página `http://tauri.localhost` mandava Referer ao quadro, e a IFrame API trocava o `widget_referrer` pedido pelo Referer e acrescentava `gporigin`; sem Referer, o `widget_referrer` chega como pedido nos três sistemas, medido em `docs/spikes/sync-gate/results/embed.md`, "Identidade"). O sandbox vale também para o iframe do YouTube dentro dele, então nenhum dos dois navega o topo. Não há `on_navigation`: no WKWebView e no WebKitGTK o wry chama esse gancho também para a navegação dos quadros, só com a URL, e uma regra de "só o app" barraria o quadro e o YouTube (conferido na fonte do `wry` 0.58.2: `wkwebview/navigation.rs` e `webkitgtk/mod.rs`, sem distinção de quadro; no WebView2 só o quadro principal).
 - **Sem login no YouTube no beta** (spec 8, item 16). A fila é local.
 - **Fechar, minimizar, sair do modo** (decisão do dono, 2026-12-08):
@@ -110,6 +112,7 @@
 - **Fila** (decisão do dono, 2026-12-08):
   - fica em `$LINEA_CONFIG_DIR/queue.json`, gravada atomicamente como o `settings.json`;
   - volta na abertura do app parada no item em que estava (`cue` na posição salva), sem tocar sozinha.
+  - **A posição é gravada** (uma regra só, em `YouTubePlayer`): ao congelar (`leave`, `hide`, minimizar), a cada `PLAYING_SAVE_MS` (10 s) enquanto um relatório diz PLAYING (nunca pausado, parado ou escondido), e ao sair do app por qualquer caminho: o "Sair" da bandeja, o Cmd+Q e o fim da sessão do SO (`RunEvent::ExitRequested` e `RunEvent::Exit`), e o SIGTERM no Unix, todos por `player::window::before_exit` → `YouTubePlayer::quit`, que espera a gravação sair (até 2 s). Testes `quitting_while_playing_keeps_where_it_was`, `quit_waits_for_its_save_behind_another_threads_delivery`, `the_position_is_saved_while_playing_and_never_while_paused` (core) e `quitting_while_playing_restores_the_position` (app).
 - **Erros do player:** cada código da IFrame API tem uma regra só.
   - `2` → `invalid`; `5` → `html5`; `100` → `not-found`; `101` e `150` → `embed-blocked`:
     - o item fica marcado e a fila avança para o próximo tocável;
@@ -117,11 +120,17 @@
   - `153`:
     - para a fila com o status `failed { reason: "player-config" }`;
     - é erro do próprio Linea (falta de Referer) e atingiria todos os vídeos, por isso não marca o item nem avança.
+  - `150` com `getVideoData().errorCode == "auth"` é a tela anti-bot do YouTube (medida no portão, nas máquinas do GitHub), não um vídeo bloqueado: para com `failed { reason: "anti-bot" }`, como o `153`, sem marcar nem avançar. O quadro manda o `errorCode` no retrato.
+  - Qualquer outro código para com `failed { reason: "player-error-<código>" }`.
+  - A regra é `error_rule(code, error_code)` (`linea-core`, teste `each_error_has_one_rule`).
+  - **A marca não é para sempre:** um `play` explícito do item (`QueueOp::Play`) a limpa antes do `Load`, e um relatório PLAYING do item a limpa também (o erro era passageiro). Por isso o botão de tocar de um item marcado continua ativo. Testes `playing_a_marked_item_on_purpose_clears_its_mark` e `a_marked_item_seen_playing_loses_its_mark`.
+  - O retrato de erro nomeia o vídeo carregado (`loadedId`), nunca o `getVideoData().video_id`, que pode ainda ser o anterior.
 - **Relógio do player (spec 4.5):**
   - a posição é o `getCurrentTime()`, lido no instante `Date.now()`;
   - `playing` só com o estado `1` (PLAYING);
   - os retratos vêm a cada evento e a cada 250 ms por `setInterval`, nunca por `requestAnimationFrame` (que para em janela escondida);
-  - um relatório de outro vídeo que não o atual é ignorado.
+  - um relatório de outro vídeo que não o atual é ignorado;
+  - a velocidade (`getPlaybackRate()`) vem no retrato e o relógio anda nela entre dois relatórios (`rate_permille`, inteiro, `None` = 1×; teste `the_clock_runs_at_the_playback_rate`).
 - **Seams de teste** (só no build `control`; o `release-guard` confere que nenhum aparece no binário de release):
   - `LINEA_INNERTUBE_URL` e `LINEA_DATA_API_URL`: base das buscas;
   - `LINEA_YT_FAKE=1`: o quadro carrega o player falso (`/yt-fake.js`) no lugar do `iframe_api`.
@@ -158,7 +167,7 @@
    - Testes `blocked_videos_are_marked_and_skipped`, `a_queue_of_blocked_videos_ends_without_looping` e `error_153_stops_instead_of_skipping_every_video` (Task 3); `ended_advances_and_a_blocked_video_is_skipped` (Task 7).
 4. **Anúncio antes do vídeo.** A letra e a sincronia não andam no tempo do anúncio.
    - Teste `an_ad_keeps_the_content_position` (Task 6).
-   - Teste `an_ad_never_moves_the_active_line` (Task 7), com o modo de anúncio do falso copiando o que a Task 1 mediu.
+   - Teste `an_ad_never_moves_the_active_line` (Task 7), com o modo de anúncio do falso. A Task 1 não viu anúncio nenhum: o modo é um modelo, não uma cópia de algo medido (Global Constraints, "Anúncios").
 5. **A sessão de mídia que o próprio webview publica no sistema** (WebView2 → GSMTC, WKWebView → MediaRemote, talvez WebKitGTK → MPRIS).
    - Pausar o player não entrega o relógio a um "fantasma" dele mesmo.
    - Teste `lineas_own_session_is_never_a_candidate` (Task 3), com a regra de id que a Task 1 registrou; conferido no app real na Task 8.
@@ -298,7 +307,7 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
     - `enum ItemSource { Innertube, DataApi, Player }`.
     - `title`, `channel` e `thumbnail_url` são `Option` por causa da guarda de 30 dias.
   - `enum Unplayable { Invalid, Html5, NotFound, EmbedBlocked }`. A função `unplayable_for(code: u16) -> Option<Unplayable>` segue a tabela das Global Constraints.
-  - `enum QueueOp { Add { items: Vec<QueueItem>, next: bool }, Remove { index: usize }, Move { from: usize, to: usize }, Play { index: usize }, Clear }`, com `#[serde(tag = "op", rename_all = "kebab-case")]`.
+  - `enum QueueOp { Remove { index: usize }, Move { from: usize, to: usize }, Play { index: usize }, Clear }`, com `#[serde(tag = "op", rename_all = "kebab-case")]`. (Como foi feito: a adição saiu do `QueueOp`; é `YouTubePlayer::add(items, next, play)`, chamada pelo comando `player_add(result: SearchResult, next, play)`, que monta o `QueueItem` no Rust a partir do resultado da busca.)
   - `struct Queue { items: Vec<QueueItem>, current: Option<usize>, position_ms: u64 }`, pura e com `Serialize`/`Deserialize`:
     - `apply(&mut self, op: &QueueOp)`: Remove e Move mantêm o `current` apontando para o mesmo item;
     - `next_playable(&self) -> Option<usize>`;
@@ -308,7 +317,7 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
   - `struct PlayerState { queue: Vec<QueueItem>, current: Option<usize>, status: PlayerStatus, shown: bool, visible: bool, frame_ready: bool }`.
     - `shown`: o modo YouTube está aberto. `visible`: `shown` e a janela visível e não minimizada.
   - `enum ReportedState { Unstarted, Ended, Playing, Paused, Buffering, Cued }`, em kebab-case.
-  - `struct PlayerReport { video_id: String, state: ReportedState, position_ms: u64, position_at_ms: u64, duration_ms: Option<u64>, error: Option<u16>, title: Option<String>, author: Option<String> }`.
+  - `struct PlayerReport { video_id: String, state: ReportedState, position_ms: u64, position_at_ms: u64, duration_ms: Option<u64>, error: Option<u16>, title: Option<String>, author: Option<String>, error_code: Option<String>, rate_permille: Option<u32> }` (os dois últimos vieram da revisão final: o `errorCode` do `getVideoData()` e a velocidade).
     - `title` e `author` vêm de `getVideoData()`. Eles só **preenchem** o que falta no item atual (o caso da guarda de 30 dias, e a duração idem); nunca trocam um título ou canal que veio da busca. Assim o `track_key()` não muda no começo da música (mudar reiniciaria letra, capa e sincronia no hub); só muda quando um item expirado ganha o título real, o único caso em que resolver a letra de novo é o certo.
   - `enum PlayerCommand { Show, Load { video_id: String, play: bool, start_ms: u64 }, Play, Pause, Seek { position_ms: u64 }, Stop }`, com `#[serde(tag = "command", rename_all = "kebab-case")]`.
   - `struct YouTubePlayer`:
@@ -319,7 +328,7 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
     - `leave(&self)`: sai do modo. Manda `Pause` se o quadro estiver pronto e, na hora, sem esperar relatório (o quadro vai ser desmontado e o `Paused` pode nunca chegar): se o status era `Playing`, `Loading` ou `Buffering`, vira `Paused` (`Idle`, `Ended` e `Failed` ficam como estão), o último relatório congelado com `playing = false` na posição extrapolada, `shown = false`, quadro não pronto;
     - `set_window(&self, visible: bool, minimized: bool)`: o ticker chama só quando o par observado muda (transição), e os caminhos de esconder chamam direto; escondida → `hide`; minimizada → pausa;
     - `hide(&self)`: idempotente (só age na primeira vez, com o player ainda vivo, aberto ou só pausado depois de `leave`): manda `Stop` se o quadro estiver pronto; `shown = false`; quadro não pronto e nenhum `Load` guardado (a UI desmonta o quadro); `status = Idle`; `current()` fica `None` e os relatórios são ignorados até o próximo `Load` aceito; a fila, o `current` e a posição ficam;
-    - `frame_ready(&self)`: o quadro está pronto; manda o `Load` guardado ou, sem ele, `Load { play: false, start_ms: posição salva }` do item atual;
+    - `frame_ready(&self, session: u64)`: o quadro está pronto; manda o `Load` guardado ou, sem ele, `Load { play: false, start_ms: posição salva }` do item atual. (Como foi feito: leva a `session`, a estadia no modo, `PlayerState::session`, que cada abertura de um modo fechado incrementa; um `ready` de um quadro de outra estadia é ignorado);
     - `state(&self) -> PlayerState`.
   - `impl NowPlayingSource for YouTubePlayer`:
     - `name()` é `"youtube"`.
@@ -490,7 +499,8 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
   - **Comandos Tauri** (todos da janela `main`):
     - `player_mode(open: bool)`: `true` chama `show`; `false` chama `leave`;
     - `hide_main()`;
-    - `player_frame_ready()`;
+    - `player_frame_ready(session: u64)` (a estadia do quadro que ficou pronto, ver `frame_ready`);
+    - `player_add(result: SearchResult, next: bool, play: bool) -> PlayerState` (a adição; o `player_queue` não adiciona);
     - `player_search(query: String) -> Result<Vec<SearchResult>, String>`. O erro é o kebab de `SearchError`, e o buscador é escolhido por `searcher_for` a cada busca, com a chave do disco;
     - `player_queue(op: QueueOp) -> PlayerState`;
     - `player_report(report: PlayerReport)`;
@@ -575,7 +585,7 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
     - `Load{play:true}` → `loadVideoById({ videoId, startSeconds })`; `Load{play:false}` → `cueVideoById({ videoId, startSeconds })`; `Play` → `playVideo`; `Pause` → `pauseVideo`; `Seek` → `seekTo(s, true)`; `Stop` → `stopVideo`;
     - aceita mensagens só de `window.parent` e das origens de `data-parent-origins`.
   - `frameAttributes(): { sandbox: string; allow: string }` em `frameBridge.ts`: os atributos do iframe do quadro, numa função só, usada pelo `PlayerFrame` e pelo teste.
-  - `frameBridge.ts` (pai): liga `linea://player-command` ao `postMessage` do quadro; aceita só mensagens do `contentWindow` do quadro e da origem `frame_origin`; converte retratos com `toReport` e chama `player_report`; o `ready` chama `player_frame_ready`.
+  - `frameBridge.ts` (pai): liga `linea://player-command` ao `postMessage` do quadro; aceita só mensagens do `contentWindow` do quadro e da origem `frame_origin`; converte retratos com `toReport` e chama `player_report`; o `ready` chama `player_frame_ready` com a `session` do quadro.
   - **DOM:**
     - `data-surface="youtube"`, `data-player-layout="beside|below"`;
     - `data-yt-player` no iframe do quadro;
@@ -593,7 +603,7 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
   - `dock_keeps_the_other_settings`: a função que monta as configurações do `dock()` preserva `lastPlayerSize`.
   - `track_key_includes_the_video_id`.
   - `buffering_is_not_playing`.
-  - `an_ad_keeps_the_content_position`: um retrato com o estado e a posição que a Task 1 mediu durante o anúncio dá a posição do conteúdo e o estado conforme a regra.
+  - `an_ad_keeps_the_content_position`: um retrato com o estado e a posição do modelo de anúncio dá a posição do conteúdo e o estado conforme a regra. (A Task 1 não viu anúncio: o retrato é do modelo, Global Constraints, "Anúncios", não de uma medição.)
   - `error_codes_pass_through`.
   - `state_maps_the_player_and_the_video_id`.
   - `frame_messages_from_other_origins_are_ignored` (`frameBridge.test.ts`): uma mensagem de outra origem, ou de outra janela com a origem certa, não chama `player_report`.
@@ -672,7 +682,7 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
   - `lineaplay01`: "Linea player one", 20 s;
   - `lineaplay02`: "Linea player two", 20 s;
   - `lineablock1`: "Linea player blocked", erro 150;
-  - `lineaadvid1`: "Linea player ad", 5 s de anúncio, com o comportamento medido na Task 1, e depois 30 s;
+  - `lineaadvid1`: "Linea player ad", 5 s de anúncio e depois 30 s. A Task 1 não observou anúncio, então o comportamento é um modelo (estado não-PLAYING com a posição parada), não uma medição;
   - `lineasyncfx`: "Linea sync fixture", 44 s.
 - **As buscas falsas:**
   - devolvem os itens cujo título contém a consulta, sem diferenciar maiúsculas;
