@@ -1,7 +1,11 @@
-<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/ChromeBar.svelte (só a barra do modo YouTube: ✕ esconde, — minimiza, o terceiro botão, ⤡, sai do modo e volta à letra; as pílulas trocam o painel entre letra, fila, busca e chave; sem recado, marca de serviço, "Tocar no Linea", spinner nem auto-hide do dock) -->
+<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/ChromeBar.svelte (✕ esconde, — minimiza, o terceiro botão: ⤡ sai do modo YouTube e volta à letra, ou, na janela comum, recolhe à barra; as pílulas trocam o painel entre letra, fila, busca e chave, e a janela comum só tem 🔍 e ⚙; sem recado, marca de serviço, "Tocar no Linea", spinner nem auto-hide do dock) -->
 <script lang="ts" module>
   /** What the panel shows: the pills' tabs. */
   export type PlayerPanel = "lyrics" | "queue" | "search" | "key";
+  /** The YouTube mode's pills: ♫ ☰, then 🔍, then ⚙. */
+  export const PLAYER_GROUPS: PlayerPanel[][] = [["lyrics", "queue"], ["search"], ["key"]];
+  /** The regular window's: 🔍, then ⚙ (its lyrics are the window itself, and it has no queue). */
+  export const REGULAR_GROUPS: PlayerPanel[][] = [["search"], ["key"]];
 </script>
 
 <script lang="ts">
@@ -18,9 +22,12 @@
   import { t } from "../lib/i18n";
 
   /**
-   * The YouTube mode's chrome bar: what makes the window a window (hide, minimize, back to the
-   * lyrics) and the pills that switch the panel. It sits in its own rectangle above the video
-   * (`playerLayout().header`), never over it.
+   * The chrome bar: what makes the window a window (hide, minimize, and a third button) and the
+   * pills that switch the panel. In the YouTube mode it sits in its own rectangle above the video
+   * (`playerLayout().header`), never over it, the third button leaves the mode and the pills are
+   * ♫ ☰, 🔍, ⚙. In the regular window it sits over the cover column (`App.svelte`), above the
+   * lyrics' rectangle, the third button shrinks the window to the bar, and the pills are 🔍 and ⚙
+   * only (`groups`).
    *
    * The old bar's grammar, unchanged: bare 28 × 24 buttons, neutral white, never a brand colour; the
    * state reads by LIGHT (lit = full white on the 0.16 capsule). The glass bubbles group them: ♫ ☰,
@@ -35,20 +42,28 @@
     onHide,
     onMinimize,
     onLeave,
+    onDock,
+    groups = PLAYER_GROUPS,
   }: {
     panel: PlayerPanel;
     onPanel: (panel: PlayerPanel) => void;
     onHide: () => void;
     onMinimize: () => void;
-    onLeave: () => void;
+    /** ⤡: leaves the YouTube mode. */
+    onLeave?: () => void;
+    /** The regular window's "shrink to the bar", in the same slot; none where the window cannot. */
+    onDock?: () => void;
+    /** The pills, by glass bubble. */
+    groups?: PlayerPanel[][];
   } = $props();
 
-  const pill = (id: PlayerPanel, icon: "lyrics" | "queue" | "search" | "settings", label: string) => ({ id, icon, label });
-  const groups = $derived([
-    [pill("lyrics", "lyrics", t("tabLyrics")), pill("queue", "queue", t("tabQueue"))],
-    [pill("search", "search", t("tabSearch"))],
-    [pill("key", "settings", t("keySettings"))],
-  ]);
+  const PILLS: Record<PlayerPanel, { icon: "lyrics" | "queue" | "search" | "settings"; label: () => string }> = {
+    lyrics: { icon: "lyrics", label: () => t("tabLyrics") },
+    queue: { icon: "queue", label: () => t("tabQueue") },
+    search: { icon: "search", label: () => t("tabSearch") },
+    key: { icon: "settings", label: () => t("keySettings") },
+  };
+  const bubbles = $derived(groups.map((group) => group.map((id) => ({ id, icon: PILLS[id].icon, label: PILLS[id].label() }))));
 </script>
 
 <div
@@ -82,15 +97,22 @@
     </button>
     <!-- ⤡, arrows pointing in: leaving the mode shrinks the window back to the lyrics. The old slot
          here was "full screen"; a plain square would read as maximize, the opposite of what it does. -->
-    <button class="btn" type="button" onclick={onLeave} aria-label={t("leavePlayer")} title={t("leavePlayer")} data-action="leavePlayer">
-      <Icon name="collapse" size={CHROME_BUTTON.iconSize} />
-    </button>
+    {#if onLeave}
+      <button class="btn" type="button" onclick={onLeave} aria-label={t("leavePlayer")} title={t("leavePlayer")} data-action="leavePlayer">
+        <Icon name="collapse" size={CHROME_BUTTON.iconSize} />
+      </button>
+    {:else if onDock}
+      <!-- The old bar's "dock" preset, in the same slot: the window shrinks to the bar. -->
+      <button class="btn" type="button" onclick={onDock} aria-label={t("dock")} title={t("dock")} data-action="dock">
+        <Icon name="dock" size={CHROME_BUTTON.iconSize} />
+      </button>
+    {/if}
   </div>
 
   <div class="spacer" data-tauri-drag-region></div>
 
   <div class="tabs" role="tablist">
-  {#each groups as group, index (index)}
+  {#each bubbles as group, index (index)}
     <div class="bubble">
       {#each group as entry (entry.id)}
         <button

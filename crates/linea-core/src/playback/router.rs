@@ -42,6 +42,15 @@ impl SourceRouter {
         };
         chosen.map_or((None, None), |(source, np)| (Some(source), np))
     }
+
+    /// Pauses the system's player, and only when it is playing: Linea's own player is about to
+    /// play, and two players at once would mix. `None` when it was not playing (or there is none),
+    /// so nothing was asked; otherwise whether it took the pause. Asked once, never again.
+    pub fn pause_system(&self, now_ms: u64) -> Option<bool> {
+        let system = self.system.as_deref()?;
+        system.current().filter(|np| np.playing)?;
+        Some(system.act(PlaybackAction::Pause, now_ms))
+    }
 }
 
 impl NowPlayingSource for SourceRouter {

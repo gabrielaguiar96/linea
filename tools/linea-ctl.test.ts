@@ -74,6 +74,13 @@ describe("buildRequest", () => {
     expect(() => buildRequest([...add.slice(0, -1), "twenty"])).toThrow();
   });
 
+  test("player choose sends the search result the regular window chose", () => {
+    const choose = ["player", "choose", "--id", "lineaplay02", "--title", "Linea player two", "--channel", "Linea E2E", "--duration", "20000"];
+    const result = { videoId: "lineaplay02", title: "Linea player two", channel: "Linea E2E", durationMs: 20000, thumbnailUrl: null, from: "innertube" };
+    expect(buildRequest(choose)).toEqual({ method: "POST", path: "/__linea_control/player/choose", body: { result } });
+    expect(() => buildRequest(["player", "choose", "--id", "lineaplay02"])).toThrow();
+  });
+
   test("player play, remove, move and clear are queue ops", () => {
     const queue = (body: unknown) => ({ method: "POST" as const, path: "/__linea_control/player/queue", body });
     expect(buildRequest(["player", "play", "0"])).toEqual(queue({ op: "play", index: 0 }));

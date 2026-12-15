@@ -1,4 +1,4 @@
-<!-- Origem: lyric-overlay-plus 346c2e17:src/lib/PlayingTwoCol.svelte (só letra: sem fila, busca, volume, aleatório e repetir) -->
+<!-- Origem: lyric-overlay-plus 346c2e17:src/lib/PlayingTwoCol.svelte (sem fila, volume, aleatório e repetir; a busca e a chave da barra entram como `panel` no retângulo da letra, com o escurecimento da capa do `searchColumn` de 88cc64d6) -->
 <script lang="ts">
   import {
     COVER_SCRIMS,
@@ -16,9 +16,9 @@
     lyricsScrollInset,
     scrimSideWidths,
   } from "./design";
-  import { columnSplit, lyricsRect, twoColumnProgress } from "./twoColumn";
+  import { columnSplit, lyricsRect, searchOwnsColumn, twoColumnProgress } from "./twoColumn";
   import { APPROXIMATE_CUE_MS, shouldAutoFollow } from "./playhead";
-  import { tick, untrack } from "svelte";
+  import { type Snippet, tick, untrack } from "svelte";
   import Icon from "./Icon.svelte";
   import { t } from "./i18n";
   import InstrumentalDots from "./InstrumentalDots.svelte";
@@ -105,6 +105,12 @@
     approximateTiming = false,
     /** O selo da sincronia pelo áudio (`syncPill`), no lugar do selo de tempo aproximado. */
     syncText = null as string | null,
+    /**
+     * A busca ou a chave da barra (`App.svelte`), no lugar da letra: no MESMO retângulo
+     * (`lyricsRect`), embaixo da barra em uma coluna e na coluna de vidro em duas, com a capa 28%
+     * mais escura enquanto ela é dona da coluna (`searchOwnsColumn`), como na tela antiga.
+     */
+    panel = undefined as Snippet | undefined,
     /** `LayoutTunePreference.lyricsHorizontalInset` — o dono ajusta por slider. */
     horizontalInset = LYRICS_HORIZONTAL_INSET,
     textScale = DEFAULT_LYRIC_TEXT_SCALE,
@@ -142,6 +148,7 @@
     lyricsSynced?: boolean;
     approximateTiming?: boolean;
     syncText?: string | null;
+    panel?: Snippet;
     horizontalInset?: number;
     textScale?: number;
     currentLineId?: string | null;
@@ -192,6 +199,8 @@
   const progress = $derived(twoColumnProgress(frameWidth));
   const split = $derived(columnSplit(frameWidth, frameHeight, progress));
   const lyrics = $derived(lyricsRect(frameWidth, frameHeight, progress));
+  /** O painel da barra é dono da coluna de vidro (opaca, e a capa escurece). */
+  const panelInColumn = $derived(panel !== undefined && searchOwnsColumn(split.panel));
 
   // A letra recebe 8pt A MENOS que o painel como largura de viewport, e é essa
   // largura que entra em `lyricsFontSize`. A ALTURA do painel é o teto do
@@ -497,6 +506,11 @@
     {:else if cover}
       <img class="ptc__art" src={cover} alt="" onload={readCoverTint} data-tauri-drag-region />
     {/if}
+    {#if panelInColumn}
+      <!-- `Color.black.opacity(0.28)`: a capa CONTINUA à vista enquanto o painel é dono da coluna
+           de vidro. Depois da arte (por cima dela) e antes dos scrims e do cantinho; não pega clique. -->
+      <div class="ptc__cover-dim" aria-hidden="true"></div>
+    {/if}
 
     <!-- Scrims sempre ligados sobre a capa INTEIRA (owner 2026-07-18), não só
          na junta. Sem eles a letra branca some numa capa clara. -->
@@ -644,7 +658,7 @@
     <div
       class="ptc__glass"
       style:width="{split.panel}px"
-      style:opacity={Math.max(0, Math.min(1, progress))}
+      style:opacity={panelInColumn ? 1 : Math.max(0, Math.min(1, progress))}
       style:--glass-top={glass.top}
       style:--glass-bottom={glass.bottom}
       style:--glass-opacity={PANEL_COVER_OPACITY}
@@ -672,9 +686,11 @@
     style:top="{lyrics.y}px"
     style:width="{lyrics.width}px"
     style:height="{lyrics.height}px"
-    data-tauri-drag-region
+    data-tauri-drag-region={panel ? undefined : ""}
   >
-      {#if displayLines.length > 0}
+      {#if panel}
+        <div class="ptc__panel">{@render panel()}</div>
+      {:else if displayLines.length > 0}
         <div
           class="ptc__scroller"
           bind:this={scroller}
@@ -783,7 +799,9 @@
 
       <!-- Os tempos foram fabricados: dizer isso é obrigação, não enfeite. Fora
            do fluxo de altura, como no nativo (não reflui a letra). -->
-      {#if approximateTiming && mostraSeloAproximado && lines.length > 0}
+      {#if panel}
+        <!-- Sem selo sobre a busca. -->
+      {:else if approximateTiming && mostraSeloAproximado && lines.length > 0}
         <span class="ptc__approx">{t("approximateTiming")}</span>
       {:else if syncText !== null}
         <span class="ptc__approx" data-sync-status>{syncText}</span>
@@ -929,6 +947,24 @@
   .ptc__body {
     position: absolute;
     overflow: hidden;
+  }
+
+  .ptc__panel {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .ptc__panel > :global(*) {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .ptc__cover-dim {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.28);
+    pointer-events: none;
   }
 
   /* Fade simétrico: o meio óptico coincide com o meio geométrico.

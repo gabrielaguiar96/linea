@@ -155,6 +155,8 @@ export type PfbFixture = {
   sync?: SyncStatus;
   /** A superfície `youtube`: a fila, a aba aberta e a busca, sem rede (o quadro vira um bloco vazio). */
   youtube?: YouTubeFixture;
+  /** A barra da janela comum com a busca (e os resultados dados, sem rede) ou a chave abertas. */
+  regular?: { tab: "search" | "key"; query?: string; results?: SearchResult[] };
   /** A capa é uma IMAGEM (`data:`), não um `background-image` de CSS. */
   coverIsImage?: boolean;
   /** Estados da letra, para os snapshots `playing1col-resolving` e afins. */
@@ -342,6 +344,23 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     synced: false,
     sync: { status: "preparing", percent: 42 },
     youtube: YT_PLAYING,
+  },
+  /** A busca da barra na janela comum: no retângulo da letra, embaixo da barra (uma coluna). */
+  "playing1col-tall-search": {
+    ...BASE,
+    name: "playing1col-tall-search",
+    cover: FIXTURE_THUMB,
+    coverIsImage: true,
+    regular: { tab: "search", query: "linea player", results: YT_RESULTS },
+  },
+  /** A mesma busca em duas colunas: dona da coluna de vidro, a capa 28% mais escura. */
+  "playing2col-search": {
+    ...BASE,
+    name: "playing2col-search",
+    cover: FIXTURE_THUMB,
+    coverIsImage: true,
+    surface: "twoColumn",
+    regular: { tab: "search", query: "linea player", results: YT_RESULTS },
   },
   /** O mesmo selo na janela comum (uma coluna e duas), ouvindo a música. */
   "playing1col-tall-syncing": {

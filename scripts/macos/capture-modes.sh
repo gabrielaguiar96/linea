@@ -54,6 +54,31 @@ for track in "the cure|Olivia Rodrigo|dark" "Shake It Off|Taylor Swift|light"; d
   ctl window --size 420x70 >/dev/null; shoot "bar-$tone"
   ctl window --size 600x600 >/dev/null
 done
+# The regular window's bar (✕, —, the dock; 🔍; ⚙): its search, as a person types it, in the lyrics'
+# place, in one column and in two (where it owns the glass column and the cover darkens).
+ctl fake --title "the cure" --artist "Olivia Rodrigo" --duration 214000 --position 60000 >/dev/null
+ctl wait --state found --timeout 10000 >/dev/null
+ctl window --size 380x600 >/dev/null
+ctl click "[data-player-tab=search]" >/dev/null
+ctl eval "(() => { const input = document.querySelector('[data-search-input]'); input.value = 'linea player'; input.dispatchEvent(new Event('input', { bubbles: true })); return 'typed'; })()" >/dev/null
+ctl click "[data-action=search]" >/dev/null
+shoot column-search
+ctl window --size 820x560 >/dev/null; shoot wide-search
+ctl click "[data-player-tab=search]" >/dev/null
+# Lyrics without timing while the audio sync runs (the fixture's audio, given to the offline sync):
+# the pill says "Syncing to the audio…" and the step. The model is not on this machine, so the step
+# is most likely "preparing the model"; whatever the pill says when it first shows the sync is shot.
+ctl fake --title "Linea sync fixture" --artist "Linea E2E" --duration 44000 --position 0 --paused --audio tests/media/fixtures/sync-fixture.m4a >/dev/null
+ctl wait --state found --timeout 10000 >/dev/null
+ctl window --size 380x600 >/dev/null
+tries=0
+until ctl eval "document.querySelector('[data-sync-status]')?.textContent ?? ''" | grep -q -e "Sincronizando" -e "Syncing"; do
+  tries=$((tries + 1)); [ $tries -gt 80 ] && { echo "no syncing pill"; break; }
+  sleep 0.25
+done
+shoot column-syncing 0.5
+ctl window --size 820x560 >/dev/null; shoot wide-syncing 1
+ctl window --size 600x600 >/dev/null
 ctl fake --title "zzqx linea sem letra" --artist "Ninguém" --duration 180000 --position 0 >/dev/null
 ctl wait --state not-found --timeout 10000 >/dev/null
 shoot nolyrics 3

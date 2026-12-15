@@ -24,7 +24,9 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
+import { launchChrome } from "../media/cdp";
 import { startLrclibFake } from "../media/lrclib-fake";
+import { startToneServer } from "../media/tone-server";
 import { lineaE2ELyrics } from "./lyrics-fake";
 import { CATALOG, startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
 
@@ -210,6 +212,13 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
       lyricsFor("Linea player two", 20),
       lyricsFor("Linea player ad", 30),
       lyricsFor("Linea stalled ad", 30),
+      // The system player's song (MPRIS, a 120 s tone in Chrome) of the regular window's search.
+      {
+        title: "Linea system song",
+        artist: "Linea E2E",
+        durationMs: 120_000,
+        lrc: Array.from({ length: 59 }, (_, i) => `[${String(Math.floor((1 + 2 * i) / 60)).padStart(2, "0")}:${String((1 + 2 * i) % 60).padStart(2, "0")}.00] linea system song line ${i + 1}`).join("\n"),
+      },
       { title: "Linea sync fixture", artist: "Linea E2E", durationMs: 44_000, lrc: sync },
     ]);
     youtube = startYouTubeFake(Number(new URL(innertubeUrl).port));
@@ -725,6 +734,52 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
       expect(landedInOneStep(left, { ...player, surface: "youtube" }, mini)).toBe(true);
     } finally {
       await ctl("fake", "--clear");
+    }
+  }, TEST_LIMIT);
+
+  // The system player is MPRIS here: a tone in Chrome, in the runner's own D-Bus session, with no
+  // audio output (tests/media/cdp.ts).
+  test.if(process.platform === "linux")("a_result_chosen_in_the_regular_window_pauses_the_system_player_and_plays", async () => {
+    await reset();
+    const tone = startToneServer({ seconds: 120 });
+    const browser = await launchChrome(tone.url("Linea system song", "Linea E2E"));
+    try {
+      // The tone plays, the app reads it over MPRIS, and the regular window shows its lyrics.
+      expect(await until(async () => {
+        const reading = await browser.media();
+        if (reading?.paused) await browser.evaluate("document.querySelector('audio').play().then(() => 'ok')");
+        return reading !== null && !reading.paused;
+      })).toBe(true);
+      expect(await until(async () => {
+        const now = (await state()).nowPlaying;
+        return now?.source.startsWith("mpris:") === true && now.playing === true;
+      })).toBe(true);
+      expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
+      expect(await surfaceIs("column")).toBe(true);
+      // The bar: ✕, —, the dock, 🔍 and ⚙, and no ♫ ☰.
+      const tabs = JSON.parse(await evaluate("JSON.stringify([...document.querySelectorAll('[data-player-tab]')].map((e) => e.dataset.playerTab))"));
+      expect(tabs).toEqual(["search", "key"]);
+      for (const action of ["hideWindow", "minimize", "dock"]) expect(await evaluate(`String(!!document.querySelector('[data-action=${action}]'))`)).toBe("true");
+      expect(await evaluate("String(!!document.querySelector('[data-action=leavePlayer]'))")).toBe("false");
+      // The bar is over the cover column and above the lyrics: their rectangle starts under it.
+      const overlap = await evaluate(
+        "(() => { const bar = document.querySelector('.regular-chrome').getBoundingClientRect(); const body = document.querySelector('.ptc__body').getBoundingClientRect(); return String(body.top < bar.bottom && body.bottom > bar.top && body.left < bar.right && body.right > bar.left); })()",
+      );
+      expect(overlap).toBe("false");
+
+      // 🔍 in the regular window, the search typed as a person does, and "Play" on the first result.
+      await searchInUi("linea player");
+      expect(await until(async () => (await evaluate("String(document.querySelectorAll('[data-result-index]').length)")) === "4")).toBe(true);
+      expect((await ctl("click", '[data-result-index="0"] [data-action=resultPlay]')).code).toBe(0);
+
+      // The YouTube mode, the system player paused, and the result playing.
+      expect(await surfaceIs("youtube")).toBe(true);
+      expect(await until(async () => (await browser.media())?.paused === true)).toBe(true);
+      expect(await playerIs("playing", "lineaplay01")).toBe(true);
+      expect((await state()).nowPlaying?.source).toBe("linea:youtube");
+    } finally {
+      await browser.close();
+      tone.stop();
     }
   }, TEST_LIMIT);
 });

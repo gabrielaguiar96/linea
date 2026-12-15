@@ -2,6 +2,8 @@
 // app runs with LINEA_LRCLIB_URL and LINEA_NETEASE_URL pointing at it for its whole life, so "found
 // in under 3 s" and "not-found" measure the app, never the network. Each e2e file starts it for
 // its own tests (bun runs the files one after the other); a missing URL fails them.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { type FakeLyrics, startLrclibFake } from "../media/lrclib-fake";
 
 /** One line every 4 s from 5 s to 209 s: 0 is before the first verse, 15 s and 60 s are on a line. */
@@ -42,12 +44,28 @@ export function lineaE2ELyrics(title: string, durationS: number): FakeLyrics {
   return { title, artist: "Linea E2E", durationMs: durationS * 1000, lrc: lines.join("\n") };
 }
 
+/** The sync fixture's lyrics without timing (`tests/media/fixtures/`): the sync times them from its audio. */
+export const PLAIN_SYNC_FIXTURE: FakeLyrics = {
+  title: "Linea sync fixture",
+  artist: "Linea E2E",
+  durationMs: 44_000,
+  plain: true,
+  lrc: readFileSync(join(import.meta.dir, "../media/fixtures/sync-fixture.lrc"), "utf8"),
+};
+
 /**
  * What the Mac captures play (`scripts/macos/capture-modes.sh`): the dark and the light cover's
- * tracks and the two YouTube test videos. Anything else, such as its "zzqx linea sem letra", is
- * not found, which is the no-lyrics capture.
+ * tracks, the two YouTube test videos and the sync fixture without timing (the "Syncing to the
+ * audio…" pill). Anything else, such as its "zzqx linea sem letra", is not found, which is the
+ * no-lyrics capture.
  */
-export const CAPTURE_TRACKS: FakeLyrics[] = [THE_CURE, SHAKE_IT_OFF, lineaE2ELyrics("Linea player one", 20), lineaE2ELyrics("Linea player two", 20)];
+export const CAPTURE_TRACKS: FakeLyrics[] = [
+  THE_CURE,
+  SHAKE_IT_OFF,
+  lineaE2ELyrics("Linea player one", 20),
+  lineaE2ELyrics("Linea player two", 20),
+  PLAIN_SYNC_FIXTURE,
+];
 
 /** Starts the fake where the app reads its lyrics; throws when the app was not pointed at one. */
 export function startLyricsFake(): { hits: () => number; stop: () => void } {

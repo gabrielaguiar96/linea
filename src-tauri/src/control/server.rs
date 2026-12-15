@@ -14,7 +14,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::app_state::{now_ms, AppContext};
 use crate::control::local_audio::GivenAudio;
-use crate::player::commands::{add_result, search, set_key, set_mode};
+use crate::player::commands::{add_result, choose, search, set_key, set_mode};
 
 pub const PREFIX: &str = "/__linea_control/";
 pub const DEFAULT_PORT: u16 = 47900;
@@ -65,6 +65,9 @@ pub enum ControlRequest {
     PlayerQueue(QueueOp),
     /// A search result into the queue, through `player_add`'s own path (only it makes queue items).
     PlayerAdd { result: SearchResult, next: bool, play: bool },
+    /// A search result chosen in the regular window, through `player_choose`'s own path: the system
+    /// player paused if it plays, the YouTube mode opened, the result played.
+    PlayerChoose(SearchResult),
     /// Opens (`true`) or leaves the YouTube mode (`player_mode`).
     PlayerMode(bool),
     /// Saves (`Some`) or clears the Data API key (`set_youtube_key`).
@@ -103,6 +106,11 @@ struct AddBody {
     result: SearchResult,
     next: bool,
     play: bool,
+}
+
+#[derive(Deserialize)]
+struct ChooseBody {
+    result: SearchResult,
 }
 
 #[derive(Deserialize)]
@@ -168,6 +176,7 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
         ("POST", Some("player/add")) => {
             serde_json::from_str::<AddBody>(body).map(|b| ControlRequest::PlayerAdd { result: b.result, next: b.next, play: b.play }).map_err(bad)
         }
+        ("POST", Some("player/choose")) => serde_json::from_str::<ChooseBody>(body).map(|b| ControlRequest::PlayerChoose(b.result)).map_err(bad),
         ("POST", Some("player/mode")) => serde_json::from_str::<ModeBody>(body).map(|b| ControlRequest::PlayerMode(b.open)).map_err(bad),
         ("POST", Some("player/key")) => {
             // `{}` is not `{"key": null}`: clearing the key is said, never implied.
@@ -273,6 +282,7 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
         },
         Ok(ControlRequest::PlayerQueue(op)) => (200, serde_json::to_string(&context.player.queue(op)).unwrap_or_default()),
         Ok(ControlRequest::PlayerAdd { result, next, play }) => (200, serde_json::to_string(&add_result(&context, result, next, play)).unwrap_or_default()),
+        Ok(ControlRequest::PlayerChoose(result)) => (200, serde_json::to_string(&choose(&context, result)).unwrap_or_default()),
         Ok(ControlRequest::PlayerMode(open)) => {
             set_mode(&context, open);
             (204, String::new())
