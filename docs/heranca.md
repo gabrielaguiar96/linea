@@ -143,8 +143,9 @@ As faixas abaixo deixam de fora a rodada B do Windows (PC sob carga de 50 a 66, 
 - **Tocar:** da ordem de tocar ao estado `playing`, 1,9 a 2,9 s no Linux e no Windows (carga do PC de 3 a 36) e
   3,2 s no Mac do dono (6,3 s na 1ª rodada do AppImage, carga ~10); 10 s de posição em 12,0 a
   13,1 s (16,2 s no AppImage); o relógio do player andou no ritmo do relógio da parede
-  (0,9996 a 1,0000).
-- **Letra:** `found` 2,9 a 5,3 s depois da ordem de tocar no Linux e no Windows, 6,3 s no Mac; sempre do LRCLIB.
+  (0,9996 a 1,0001).
+- **Letra:** `found` 2,9 a 5,3 s depois da ordem de tocar no Linux e no Windows (7,2 s na 1ª rodada do AppImage),
+  6,3 s no Mac; sempre do LRCLIB.
 - **Sincronia:** `corrected` 10,9 a 16,5 s depois de `found` no PC Linux em build debug e 4,9 s no AppImage
   (release), com o CrispASR em Vulkan (o teste imprime o `backend.json` do runtime: `{"backend":"vulkan"}`);
   na VM Windows (só CPU, build debug), 20,4 e 24,2 s com o PC quieto (carga ~3) e 68,7 s com carga ~14. Por
@@ -162,8 +163,8 @@ As faixas abaixo deixam de fora a rodada B do Windows (PC sob carga de 50 a 66, 
 - **Sessão do próprio webview:** no Linux, o nome MPRIS é `org.webkit.app-<sha256 do executável>`, sem nome de
   GApplication, também no `.deb` extraído e no AppImage (o caminho do executável montado, que muda a cada
   abertura); `OwnIdentity` calcula o mesmo nome nos três. Com a janela escondida (o player para), a sessão
-  continua visível no Linux e no Mac; no Windows, só em 1 de 4 rodadas (o WebView2 às vezes a desfaz na hora).
-  O relógio do app nunca a toma.
+  continua visível no Linux e no Mac; no Windows, só na rodada C (carga ~14), não em B (VM travando) nem em D1 e
+  D2 (PC quieto): ao acaso ou por carga, ainda não separado. O relógio do app nunca a toma.
 - **Identidade:** o quadro não recebe Referer nos três sistemas (no Windows, desde o `referrerpolicy="no-referrer"`
   no iframe, decisão 7 do dono) e o `widget_referrer` chega como pedido (`https://app.linea.desktop`), sem
   `gporigin`. Antes, no Windows, a IFrame API o trocava pelo Referer da página (`http://tauri.localhost/`).
