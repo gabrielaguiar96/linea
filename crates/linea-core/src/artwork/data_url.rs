@@ -84,10 +84,26 @@ pub(crate) fn encode(bytes: &[u8]) -> String {
 /// The image at `url` as a `data:` URL: an iTunes cover (from `dir` when it was fetched before)
 /// or a YouTube thumbnail (always downloaded, never written to `dir`).
 pub async fn artwork_data_url(url: &str, dir: &Path) -> Result<String, ArtworkFetchError> {
-    let Some(kind) = kind_of(url) else {
+    artwork_data_url_also(url, dir, None).await
+}
+
+/// [`artwork_data_url`], where covers may also come from `covers_origin` (`scheme://host:port`,
+/// exactly): the local iTunes of the e2e (`LINEA_ITUNES_URL`, control builds only). `None` is
+/// [`artwork_data_url`].
+pub async fn artwork_data_url_also(url: &str, dir: &Path, covers_origin: Option<&str>) -> Result<String, ArtworkFetchError> {
+    let local = covers_origin.is_some_and(|origin| same_origin(url, origin));
+    let Some(kind) = (if local { Some(ImageKind::Cover) } else { kind_of(url) }) else {
         return Err(ArtworkFetchError::NotAllowed);
     };
     fetch_data_url(url, dir, kind).await
+}
+
+/// Whether `url` is on `origin` (`scheme://host[:port]`), read by the download's own parser.
+pub(crate) fn same_origin(url: &str, origin: &str) -> bool {
+    match (reqwest::Url::parse(url), reqwest::Url::parse(origin)) {
+        (Ok(url), Ok(origin)) => url.username().is_empty() && url.password().is_none() && url.origin() == origin.origin(),
+        _ => false,
+    }
 }
 
 /// The download itself, without the host check (tests point it at a local server). Only a

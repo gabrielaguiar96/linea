@@ -12,7 +12,7 @@ use serde::Deserialize;
 use super::ArtworkProvider;
 use crate::lyrics::ProviderError;
 
-const ITUNES_SEARCH_URL: &str = "https://itunes.apple.com/search";
+pub const ITUNES_SEARCH_URL: &str = "https://itunes.apple.com/search";
 const ITUNES_TIMEOUT: Duration = Duration::from_secs(8);
 /// The old resolver used `limit=5`; changing it changes which results the pick sees.
 const ITUNES_RESULT_LIMIT: &str = "5";

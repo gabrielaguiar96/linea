@@ -17,7 +17,8 @@
 #      else, the words heard included, starts empty on every run.
 #      LINEA_LRCLIB_URL, LINEA_NETEASE_URL reach the app (control builds read the lyric sources there),
 #      and so do LINEA_INNERTUBE_URL, LINEA_DATA_API_URL (the YouTube searches) and LINEA_YT_FAKE=1
-#      (the frame loads the fake player).
+#      (the frame loads the fake player). LINEA_ITUNES_URL (the covers) defaults to LINEA_LRCLIB_URL:
+#      the lyrics fake answers the cover searches too (tests/media/lrclib-fake.ts).
 # The app runs with LINEA_SYNC_OFFLINE=1: the audio sync never reaches YouTube (see AGENTS.md). Only
 # the real-YouTube e2e (tests/e2e/player-youtube.e2e.test.ts) passes LINEA_SYNC_OFFLINE=0, so the sync
 # downloads the video's own audio with yt-dlp; any other value is refused.
@@ -42,6 +43,9 @@ case "$LINEA_SYNC_OFFLINE" in
   *) echo "LINEA_SYNC_OFFLINE must be 0 or 1 (got $LINEA_SYNC_OFFLINE)" >&2; exit 2 ;;
 esac
 export LINEA_CONTROL_PORT="${LINEA_CONTROL_PORT:-47900}"
+if [ -n "${LINEA_LRCLIB_URL:-}" ] && [ -z "${LINEA_ITUNES_URL:-}" ]; then
+  export LINEA_ITUNES_URL="$LINEA_LRCLIB_URL"
+fi
 LINEA_CACHE_DIR="$(mktemp -d)"
 LINEA_CONFIG_DIR="$(mktemp -d)"
 export LINEA_CACHE_DIR LINEA_CONFIG_DIR LINEA_SYNC_OFFLINE

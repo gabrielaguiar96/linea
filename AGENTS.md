@@ -30,7 +30,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
     LINEA_NETEASE_URL=http://127.0.0.1:47912 sh scripts/headless/run-linux.sh "bun test tests/e2e"
   ```
   The lyric sources are a local fake (`tests/e2e/lyrics-fake.ts`) for the app's whole life, so the
-  time limits measure the app and not the network; without the two URLs those tests fail.
+  time limits measure the app and not the network; without the two URLs those tests fail. The same fake
+  is the covers' iTunes: the runners set `LINEA_ITUNES_URL` (control builds only) to `LINEA_LRCLIB_URL`.
   The app runs under Xvfb with its own D-Bus session and no sound server; drive it with
   `bun tools/linea-ctl.ts` (`state`, `fake`, `action`, `dom`, `wait`).
 - The system player over MPRIS, end to end (Linux; its own app instance, with the lyric sources on a

@@ -82,7 +82,7 @@ try {
     LINEA_PROBE_BIN: join(bin, `probe${exe}`),
   };
   // The real sources and the real player: no fake may reach the app.
-  for (const fake of ["LINEA_LRCLIB_URL", "LINEA_NETEASE_URL", "LINEA_INNERTUBE_URL", "LINEA_DATA_API_URL", "LINEA_YT_FAKE"]) delete env[fake];
+  for (const fake of ["LINEA_LRCLIB_URL", "LINEA_NETEASE_URL", "LINEA_ITUNES_URL", "LINEA_INNERTUBE_URL", "LINEA_DATA_API_URL", "LINEA_YT_FAKE"]) delete env[fake];
   if (os === "macos") {
     env.LINEA_MEDIAREMOTE_DIR = join(bin, "mra");
     env.LINEA_CRISPASR_BIN = join(bin, "crispasr");
