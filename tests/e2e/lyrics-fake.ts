@@ -11,6 +11,10 @@ export const THE_CURE: FakeLyrics = {
   title: "the cure",
   artist: "Olivia Rodrigo",
   durationMs: 214_000,
+  cover: [
+    [92, 48, 132],
+    [22, 14, 44],
+  ],
   lrc: Array.from({ length: 52 }, (_, i) => {
     const s = 5 + 4 * i;
     return `[${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}.00] the cure line ${i + 1}`;
@@ -22,6 +26,10 @@ export const SHAKE_IT_OFF: FakeLyrics = {
   title: "Shake It Off",
   artist: "Taylor Swift",
   durationMs: 214_000,
+  cover: [
+    [246, 242, 228],
+    [214, 222, 186],
+  ],
   lrc: Array.from({ length: 52 }, (_, i) => {
     const s = 5 + 4 * i;
     return `[${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}.00] shake it off line ${i + 1}`;

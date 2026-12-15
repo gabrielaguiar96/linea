@@ -1,4 +1,4 @@
-<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/ChromeBar.svelte (✕ esconde, — minimiza, o terceiro botão: ⤡ sai do modo YouTube e volta à letra, ou, na janela comum, recolhe à barra; as pílulas trocam o painel entre letra, fila, busca e chave, e a janela comum só tem 🔍 e ⚙; sem recado, marca de serviço, "Tocar no Linea", spinner nem auto-hide do dock) -->
+<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/ChromeBar.svelte (✕ esconde, — minimiza, o terceiro botão, ⤡, sai do modo YouTube e volta à letra; na janela comum, o seletor de layout fica só com o "dock", numa bolha antes da 🔍; as pílulas trocam o painel entre letra, fila, busca e chave, e a janela comum só tem 🔍 e ⚙; sem recado, marca de serviço, "Tocar no Linea", spinner nem auto-hide do dock) -->
 <script lang="ts" module>
   /** What the panel shows: the pills' tabs. */
   export type PlayerPanel = "lyrics" | "queue" | "search" | "key";
@@ -26,8 +26,8 @@
    * pills that switch the panel. In the YouTube mode it sits in its own rectangle above the video
    * (`playerLayout().header`), never over it, the third button leaves the mode and the pills are
    * ♫ ☰, 🔍, ⚙. In the regular window it sits over the cover column (`App.svelte`), above the
-   * lyrics' rectangle, the third button shrinks the window to the bar, and the pills are 🔍 and ⚙
-   * only (`groups`).
+   * lyrics' rectangle, has no third button but the old layout selector's "dock" in its own bubble
+   * (`onDock`), and its pills are 🔍 and ⚙ only (`groups`).
    *
    * The old bar's grammar, unchanged: bare 28 × 24 buttons, neutral white, never a brand colour; the
    * state reads by LIGHT (lit = full white on the 0.16 capsule). The glass bubbles group them: ♫ ☰,
@@ -51,7 +51,7 @@
     onMinimize: () => void;
     /** ⤡: leaves the YouTube mode. */
     onLeave?: () => void;
-    /** The regular window's "shrink to the bar", in the same slot; none where the window cannot. */
+    /** The regular window's "shrink to the bar", a bubble before the pills; none where it cannot. */
     onDock?: () => void;
     /** The pills, by glass bubble. */
     groups?: PlayerPanel[][];
@@ -101,15 +101,20 @@
       <button class="btn" type="button" onclick={onLeave} aria-label={t("leavePlayer")} title={t("leavePlayer")} data-action="leavePlayer">
         <Icon name="collapse" size={CHROME_BUTTON.iconSize} />
       </button>
-    {:else if onDock}
-      <!-- The old bar's "dock" preset, in the same slot: the window shrinks to the bar. -->
-      <button class="btn" type="button" onclick={onDock} aria-label={t("dock")} title={t("dock")} data-action="dock">
-        <Icon name="dock" size={CHROME_BUTTON.iconSize} />
-      </button>
     {/if}
   </div>
 
   <div class="spacer" data-tauri-drag-region></div>
+
+  {#if onDock}
+    <!-- The old bar's layout selector kept its "dock" preset only: a bubble of its own, before 🔍. In
+         the leading group a rectangle would read as the window's maximize. -->
+    <div class="bubble">
+      <button class="btn" type="button" onclick={onDock} aria-label={t("dock")} title={t("dock")} data-action="dock">
+        <Icon name="dock" size={CHROME_BUTTON.iconSize} />
+      </button>
+    </div>
+  {/if}
 
   <div class="tabs" role="tablist">
   {#each bubbles as group, index (index)}
