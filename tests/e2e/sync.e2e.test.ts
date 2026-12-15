@@ -276,8 +276,14 @@ describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background",
       // Timed by the audio: the lyrics are synced now, and the pill says where the timing came from.
       expect(last.lyrics.sync).toEqual({ status: "corrected" });
       expect((await state()).lyrics.document?.synced).toBe(true);
-      const after = await pill();
-      expect([STRINGS.en.syncCorrected, STRINGS["pt-BR"].syncCorrected]).toContain(after ?? "");
+      // The page draws the state it is sent a moment after the state reads it: wait for the pill.
+      const corrected = [STRINGS.en.syncCorrected, STRINGS["pt-BR"].syncCorrected];
+      let after = await pill();
+      for (let i = 0; i < 50 && !corrected.includes(after ?? ""); i += 1) {
+        await Bun.sleep(100);
+        after = await pill();
+      }
+      expect(corrected).toContain(after ?? "");
     } finally {
       lrclib.stop();
       await ctl("player", "clear");

@@ -31,7 +31,9 @@ import { playerLayout, type Rect } from "../../src/player/layout";
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
 const ctl = (...argv: string[]) => run(argv, { port });
 
-const QUERY = "Olivia Rodrigo the cure official video";
+/** The search as YouTube Music takes it: artist and song (with "official video" it ranks other
+ *  uploads and leaves the official video out, measured 2026-12-15). */
+const QUERY = "Olivia Rodrigo the cure";
 const VIDEO = "OA2YUsJyQI0";
 /** Playing from the play command: the position at 10 s within 30 s. */
 const PLAYED_S = 10;

@@ -17,7 +17,7 @@
   import { shouldAutoFollow } from "../lib/playhead";
   import type { SyncStatus } from "../lib/state";
   import SyncPill from "../lib/SyncPill.svelte";
-  import { syncPill } from "../lib/syncPill";
+  import { SYNC_PILL_CLEARANCE, syncPill } from "../lib/syncPill";
   import { WORD_TONE_COLORS, currentWordIndex, wordPieces } from "../lib/wordHighlight";
 
   /**
@@ -54,6 +54,9 @@
 
   const fontSize = $derived(lyricsFontSize(Math.max(1, width - LYRICS_VIEWPORT_INSET), height));
   const inset = $derived(synced ? lyricsScrollInset(height) : LYRICS_LINE_GAP);
+  const status = $derived(syncPill(lines.length > 0, synced, sync));
+  /** The top: never under the pill, while it shows (`SYNC_PILL_CLEARANCE`). */
+  const insetTop = $derived(status === null ? inset : Math.max(inset, SYNC_PILL_CLEARANCE));
   /**
    * An end of the scroller that has more lyrics past it fades over a line box and a half: a line scrolled
    * half out never shows a cut glyph. An end with nothing past it does not fade, so the first line
@@ -72,6 +75,7 @@
     void lines;
     void fontSize;
     void inset;
+    void insetTop;
     void height;
     void tick().then(readEdges);
   });
@@ -83,7 +87,6 @@
   const lyricTimeMs = $derived(positionMs - calibrationOffsetMs);
   const activeWord = $derived(currentWordIndex(lines, currentLineId, lyricTimeMs));
 
-  const status = $derived(syncPill(lines.length > 0, synced, sync));
 
   // The current line in the panel's optical centre; `tick()`, never `requestAnimationFrame`, which
   // stops in a hidden window. A manual scroll holds it for a while.
@@ -113,7 +116,7 @@
       bind:this={scroller}
       onwheel={() => (manualScrollAt = Date.now())}
       onscroll={readEdges}
-      style:padding="{inset}px {LYRICS_HORIZONTAL_INSET}px"
+      style:padding="{insetTop}px {LYRICS_HORIZONTAL_INSET}px {inset}px"
       style:gap="{LYRICS_LINE_GAP}px"
       style:font-size="{fontSize}px"
       style:line-height={LYRICS_LINE_HEIGHT}
