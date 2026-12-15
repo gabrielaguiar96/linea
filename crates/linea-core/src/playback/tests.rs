@@ -29,6 +29,7 @@ fn now_playing(title: &str, position_ms: u64, at_ms: u64, playing: bool) -> NowP
         position_at_ms: at_ms,
         playing,
         video_id: None,
+        rate_permille: None,
     }
 }
 

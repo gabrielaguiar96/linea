@@ -101,6 +101,20 @@ describe("yt-fake.js", () => {
     expect(states(fake.events)).toEqual([-1, 3, 1, 2]);
   });
 
+  test("the_clock_runs_at_the_playback_rate", () => {
+    const fake = boot();
+    fake.advance(300);
+    expect(fake.player.getPlaybackRate()).toBe(1);
+    fake.player.loadVideoById({ videoId: "lineaplay01", startSeconds: 0 });
+    fake.advance(400);
+    fake.advance(2_000);
+    expect(fake.player.getCurrentTime()).toBeCloseTo(2, 5);
+    fake.player.setPlaybackRate(2);
+    expect(fake.player.getPlaybackRate()).toBe(2);
+    fake.advance(1_000);
+    expect(fake.player.getCurrentTime()).toBeCloseTo(4, 5);
+  });
+
   test("a_cue_reads_0_until_it_plays_from_where_it_was_cued", () => {
     const fake = boot();
     fake.player.cueVideoById({ videoId: "lineaplay01", startSeconds: 7 });

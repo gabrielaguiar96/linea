@@ -231,6 +231,7 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
                 position_at_ms: now,
                 playing: t.playing,
                 video_id: None,
+                rate_permille: None,
             }));
             (204, String::new())
         }

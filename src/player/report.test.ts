@@ -22,6 +22,8 @@ describe("toReport", () => {
       positionAtMs: 1_765_000_000_123,
       durationMs: 214_500,
       error: null,
+      errorCode: null,
+      ratePermille: null,
       title: "the cure",
       author: "Olivia Rodrigo",
     });
@@ -51,6 +53,15 @@ describe("toReport", () => {
   test("error_codes_pass_through", () => {
     for (const code of [2, 5, 100, 101, 150, 153]) expect(toReport(snap({ error: code, state: -1 })).error).toBe(code);
     expect(toReport(snap()).error).toBeNull();
+  });
+
+  test("the_anti_bot_error_code_and_the_rate_pass_through", () => {
+    expect(toReport(snap({ error: 150, errorCode: "auth", state: -1 }))).toMatchObject({ error: 150, errorCode: "auth" });
+    expect(toReport(snap({ errorCode: "" })).errorCode).toBeNull();
+    expect(toReport(snap({ errorCode: "x".repeat(65) })).errorCode).toBeNull();
+    expect(toReport(snap({ rate: 2 })).ratePermille).toBe(2_000);
+    expect(toReport(snap({ rate: 0.25 })).ratePermille).toBe(250);
+    for (const rate of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, null, undefined]) expect(toReport(snap({ rate })).ratePermille).toBeNull();
   });
 
   test("no duration is null, and the position is never negative", () => {

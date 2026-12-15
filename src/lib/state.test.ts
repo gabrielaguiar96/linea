@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { applyState, initialView, trackKey, transportPlaying, type PlayerStatus, type WirePlayer, type WireState } from "./state";
+import { applyState, clockInput, initialView, trackKey, transportPlaying, type PlayerStatus, type WirePlayer, type WireState } from "./state";
+import { interpolatedPositionMs } from "./playhead";
 import { toControl } from "./surfaceAction";
 
 const wire = (over: Partial<WireState> = {}): WireState => ({
@@ -77,9 +78,21 @@ describe("applyState", () => {
     const view = applyState(initialView, wire({
       nowPlaying: { title: "the cure", artist: "Olivia Rodrigo", album: "GUTS", durationMs: 214_000, positionMs: 60_000, positionAtMs: 1_000, playing: true },
     }));
-    expect(view.clock).toEqual({ positionMs: 60_000, atMs: 1_000, playing: true, durationMs: 214_000 });
+    expect(view.clock).toEqual({ positionMs: 60_000, atMs: 1_000, playing: true, durationMs: 214_000, rate: 1 });
     expect(view.album).toBe("GUTS");
     expect(applyState(initialView, wire({ nowPlaying: null })).clock).toBeNull();
+  });
+
+  test("the_clock_runs_at_the_players_rate", () => {
+    // Linea's own player at 2× (YouTube's speed menu): between two states the lyrics move at 2×.
+    const view = applyState(initialView, wire({
+      nowPlaying: { title: "the cure", artist: "Olivia Rodrigo", durationMs: 214_000, positionMs: 60_000, positionAtMs: 1_000, playing: true, videoId: "OA2YUsJyQI0", ratePermille: 2_000 },
+    }));
+    expect(view.clock?.rate).toBe(2);
+    expect(interpolatedPositionMs(clockInput(view.clock!), 1_250)).toBe(60_500);
+    // A system source sends no rate: 1×.
+    const system = applyState(initialView, wire({ nowPlaying: { title: "x", artist: "y", positionMs: 0, positionAtMs: 0, playing: true } }));
+    expect(interpolatedPositionMs(clockInput(system.clock!), 1_000)).toBe(1_000);
   });
 
   test("lines keep their timing and words; the calibration offset comes along", () => {

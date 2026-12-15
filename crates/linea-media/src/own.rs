@@ -49,7 +49,7 @@ pub struct OwnIdentity {
 enum Rule {
     /// Linux: the source alone decides; `mpris:org.webkit.app-<hash>`, then the end or a `.`.
     Session(String),
-    /// Mac and Windows: the webview's source, and the artist equal to the player's last author.
+    /// Mac and Windows: the webview's source, and the artist one of the player's own (`OwnCell::matches`).
     Webview { source: &'static str, cell: OwnCell },
     /// No rule for this OS (or no executable path): nothing is filtered.
     None,
@@ -97,7 +97,7 @@ pub fn is_own_session(np: &NowPlaying, own: &OwnIdentity) -> bool {
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('.')),
         Rule::Webview { source, cell } => {
             let artist = np.artist.trim();
-            np.source == *source && !artist.is_empty() && cell.author().is_some_and(|author| author.trim() == artist)
+            np.source == *source && cell.matches(artist)
         }
         Rule::None => false,
     }

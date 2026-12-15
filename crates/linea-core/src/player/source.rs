@@ -1,11 +1,8 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use super::{
-    unplayable_for, OwnCell, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, QueueItem, QueueOp, ReportedState,
-    PLAYER_CONFIG_ERROR,
-};
-use crate::playback::{now_ms, NowPlaying, NowPlayingSource, PlaybackAction};
+use super::{error_rule, ErrorRule, OwnCell, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, QueueItem, QueueOp, ReportedState};
+use crate::playback::{advanced_ms, now_ms, NowPlaying, NowPlayingSource, PlaybackAction};
 
 /// Where the player's commands go (the app: `Show` shows the window, the rest go to the frame).
 pub type CommandSink = Arc<dyn Fn(PlayerCommand) + Send + Sync>;
@@ -21,6 +18,14 @@ const SOURCE: &str = "linea:youtube";
 /// (an ad that reports itself as playback, or a stall): the frame reports every 250 ms, and a state
 /// change's snapshot and the interval's can land a few ms apart at the same reading.
 const STALL_GAP_MS: u64 = 100;
+
+/// While the video plays, the queue (with the position) is saved at least this often: a kill or a crash
+/// loses at most this much of where the video was. Pausing, leaving, hiding and quitting save at once.
+pub const PLAYING_SAVE_MS: u64 = 10_000;
+
+/// How long [`YouTubePlayer::quit`] waits for another thread that is delivering effects: the save it
+/// queued behind them must be on disk before the process ends.
+const QUIT_FLUSH_MS: u64 = 2_000;
 
 /// Everything the player knows, behind its one `Mutex`.
 struct Inner {
@@ -48,6 +53,10 @@ struct Inner {
     /// 0 while unstarted, cued or buffering: the IFrame API reads 0 there, and that 0 is not where
     /// the video is.
     restored_at_ms: Option<u64>,
+    /// When the queue was last saved (the player's clock): the coarse save while playing counts from it.
+    saved_at_ms: u64,
+    /// Where the player writes its own authors, for the system readers.
+    own: OwnCell,
 }
 
 /// What a step decided at `now`: the commands in order, then the save.
@@ -66,7 +75,8 @@ impl Inner {
         self.queue.current.and_then(|index| self.queue.items.get(index)).map(|item| item.video_id.clone())
     }
 
-    fn save(&self, fx: &mut Effects) {
+    fn save(&mut self, fx: &mut Effects) {
+        self.saved_at_ms = fx.now;
         fx.save = Some(self.queue.clone());
     }
 
@@ -92,6 +102,9 @@ impl Inner {
             PlayerCommand::Load { start_ms, .. } if start_ms > 0 => Some(start_ms),
             _ => None,
         };
+        // The webview may publish the new video's session before its first report names the author.
+        let channel = self.queue.current.and_then(|index| self.queue.items.get(index)).and_then(|item| item.channel.clone());
+        self.own.loading(channel.as_deref());
         fx.commands.push(load);
     }
 
@@ -155,6 +168,8 @@ impl Inner {
                 position_at_ms: fx.now,
                 duration_ms,
                 error: None,
+                error_code: None,
+                rate_permille: None,
                 title: None,
                 author: None,
             });
@@ -192,17 +207,19 @@ impl Inner {
     fn freeze(&mut self, now_ms: u64) {
         let stalled = std::mem::take(&mut self.stalled);
         let Some(last) = self.last.as_mut() else { return };
+        last.position_ms = position_at(last, stalled, now_ms);
         if last.state == ReportedState::Playing {
-            if !stalled {
-                last.position_ms += now_ms.saturating_sub(last.position_at_ms);
-            }
-            if let Some(duration) = last.duration_ms {
-                last.position_ms = last.position_ms.min(duration);
-            }
             last.state = ReportedState::Paused;
         }
         last.position_at_ms = now_ms;
         self.queue.position_ms = last.position_ms;
+    }
+
+    /// The current item's mark goes (playing it on purpose, or seeing it play, tries it again): `true`
+    /// when there was one.
+    fn unmark_current(&mut self) -> bool {
+        let Some(item) = self.queue.current.and_then(|index| self.queue.items.get_mut(index)) else { return false };
+        item.unplayable.take().is_some()
     }
 
     fn state(&self) -> PlayerState {
@@ -216,6 +233,16 @@ impl Inner {
             session: self.session,
         }
     }
+}
+
+/// Where the video of `last` is at `now_ms`: it moves only while playing (at the reported rate) and not
+/// stalled, never past the duration.
+fn position_at(last: &PlayerReport, stalled: bool, now_ms: u64) -> u64 {
+    let mut position = last.position_ms;
+    if last.state == ReportedState::Playing && !stalled {
+        position += advanced_ms(now_ms.saturating_sub(last.position_at_ms), last.rate_permille);
+    }
+    last.duration_ms.map_or(position, |duration| position.min(duration))
 }
 
 enum Effect {
@@ -258,7 +285,6 @@ pub struct YouTubePlayer {
     outbox: Mutex<Outbox>,
     sink: CommandSink,
     persist: QueueSink,
-    own: OwnCell,
     clock: Clock,
 }
 
@@ -282,8 +308,10 @@ impl YouTubePlayer {
             pending: None,
             loaded_at_ms: 0,
             restored_at_ms: None,
+            saved_at_ms: 0,
+            own,
         };
-        Self { inner: Mutex::new(inner), outbox: Mutex::default(), sink, persist, own, clock: Arc::new(now_ms) }
+        Self { inner: Mutex::new(inner), outbox: Mutex::default(), sink, persist, clock: Arc::new(now_ms) }
     }
 
     /// The same player on another wall clock (tests).
@@ -335,7 +363,8 @@ impl YouTubePlayer {
     }
 
     /// Changes the queue. `Play` loads and plays that item (opening the mode first when it is out
-    /// of sight); removing or clearing the current item loads the new one, or stops.
+    /// of sight), and clears its mark: playing a marked item on purpose tries it again. Removing or
+    /// clearing the current item loads the new one, or stops.
     pub fn queue(&self, op: QueueOp) -> PlayerState {
         self.step(|inner, fx| {
             let before = inner.queue.clone();
@@ -343,7 +372,10 @@ impl YouTubePlayer {
             let held = inner.last.is_some();
             let playing = matches!(inner.status, PlayerStatus::Playing | PlayerStatus::Buffering);
             match op {
-                QueueOp::Play { index } if index < inner.queue.items.len() => inner.load(index, true, fx),
+                QueueOp::Play { index } if index < inner.queue.items.len() => {
+                    inner.queue.items[index].unplayable = None;
+                    inner.load(index, true, fx);
+                }
                 op => {
                     inner.queue.apply(&op);
                     let now_current = inner.current_id();
@@ -395,6 +427,8 @@ impl YouTubePlayer {
     /// it was read after the current item's `Load`; while failed, only another error counts. The
     /// one owner of where a restored video is: after a `Load` from a saved position, a 0 read
     /// unstarted, cued or buffering reads as that position, so it never overwrites the saved one.
+    /// An error follows [`error_rule`]. A PLAYING report clears the item's mark, and saves the queue
+    /// when the last save is [`PLAYING_SAVE_MS`] old.
     pub fn report(&self, mut report: PlayerReport) {
         self.step(|inner, fx| {
             if !inner.frame_ready
@@ -408,25 +442,23 @@ impl YouTubePlayer {
             }
             let author = report.author.as_deref().map(str::trim).filter(|a| !a.is_empty());
             if let Some(author) = author {
-                self.own.set(author);
+                inner.own.set(author);
             }
             if let Some(code) = report.error {
                 inner.freeze(report.position_at_ms);
-                match unplayable_for(code) {
-                    Some(mark) => {
+                match error_rule(code, report.error_code.as_deref()) {
+                    ErrorRule::Mark(mark) => {
                         if let Some(index) = inner.queue.current {
                             inner.queue.items[index].unplayable = Some(mark);
                         }
                         inner.save(fx);
                         inner.advance(fx);
                     }
-                    None => {
-                        let reason = if code == PLAYER_CONFIG_ERROR { "player-config".to_string() } else { format!("player-error-{code}") };
-                        inner.status = PlayerStatus::Failed { reason };
-                    }
+                    ErrorRule::Stop(reason) => inner.status = PlayerStatus::Failed { reason },
                 }
                 return;
             }
+            report.rate_permille = report.rate_permille.filter(|&rate| rate > 0);
             match (report.state, report.position_ms, inner.restored_at_ms) {
                 // Before the load lands (unstarted), while cued, and while play on it buffers, the
                 // player reads 0: the video is where it was restored.
@@ -450,6 +482,11 @@ impl YouTubePlayer {
                     if !inner.visible() {
                         // Started while minimized (a Load that crossed the minimize): pause it.
                         inner.send(PlayerCommand::Pause, fx);
+                    }
+                    // It plays, so it is playable (a mark from a passing condition goes); and a kill
+                    // loses at most `PLAYING_SAVE_MS` of where it is.
+                    if inner.unmark_current() || fx.now >= inner.saved_at_ms + PLAYING_SAVE_MS {
+                        inner.save(fx);
                     }
                 }
                 ReportedState::Buffering => inner.status = PlayerStatus::Buffering,
@@ -531,6 +568,28 @@ impl YouTubePlayer {
         });
     }
 
+    /// The app is quitting (the tray's Quit, the OS ending the app or the session): [`hide`] stops the
+    /// frame and saves where the video was, and this returns only once that save went to the persist,
+    /// even when another thread was delivering effects at that moment (at most `QUIT_FLUSH_MS`).
+    ///
+    /// [`hide`]: Self::hide
+    pub fn quit(&self) {
+        self.hide();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(QUIT_FLUSH_MS);
+        loop {
+            {
+                let outbox = lock(&self.outbox);
+                if !outbox.draining && outbox.effects.is_empty() {
+                    return;
+                }
+            }
+            if std::time::Instant::now() >= deadline {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
     /// The frame framed for stay `session` (`PlayerState::session`) is ready: the waiting `Load`, or
     /// the current item cued where it was left. A frame of another stay is ignored: it came up after
     /// the mode closed and is being torn down, or it is one the page has not replaced yet.
@@ -597,6 +656,7 @@ impl NowPlayingSource for YouTubePlayer {
                 // A stalled PLAYING holds the clock: the content is not moving.
                 playing: last.state == ReportedState::Playing && !inner.stalled,
                 video_id: Some(item.video_id.clone()),
+                rate_permille: last.rate_permille,
             })
         })
     }

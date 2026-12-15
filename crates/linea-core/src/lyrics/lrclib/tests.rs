@@ -1012,6 +1012,7 @@ async fn youtube_video_metadata_reaches_lrclib_as_the_song() {
         position_at_ms: 0,
         playing: true,
         video_id: Some("OA2YUsJyQI0".to_string()),
+        rate_permille: None,
     };
 
     let found = super::fetch_lyrics(&url, &playing.to_request()).await.unwrap();
