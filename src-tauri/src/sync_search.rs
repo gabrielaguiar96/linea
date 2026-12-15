@@ -1,9 +1,10 @@
-//! The sync's audio when it comes from YouTube: the equivalent upload is found by the app's one
-//! YouTube search (`linea_core::youtube::searcher_for`: the InnerTube, or the Data API with the
-//! person's key) and its audio is downloaded by yt-dlp. The search replaced yt-dlp's own
-//! (`ytsearch5`), measured at 7.2–7.4 s a call on the Mac against 0.8–0.9 s for the InnerTube
-//! (task 10): there is no fallback from one to the other. Which result carries the same audio is
-//! still `pick_equivalent`'s alone.
+//! The sync's audio when it comes from YouTube: the equivalent upload is found by the InnerTube
+//! search, always (never the Data API, even with the person's key: a background search per track
+//! would spend their quota, 100 units each, and their own searches would then fail with `quota`),
+//! and its audio is downloaded by yt-dlp. The InnerTube replaced yt-dlp's own search (`ytsearch5`),
+//! measured at 7.2–7.4 s a call on the Mac against 0.8–0.9 s for the InnerTube (task 10): there is
+//! no fallback from one to the other. Which result carries the same audio is still
+//! `pick_equivalent`'s alone.
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -14,18 +15,14 @@ use linea_sync::fetch::{pick_equivalent, AudioFetcher, Candidate, FetchError, So
 /// (spike: 12/12 browser clips, 10/12 app clips).
 const RESULTS: usize = 5;
 
-/// The searcher to use for one search, read again each time (the key can change), and its name for
-/// the log (`innertube` or `data-api`).
-pub type SearcherFor = Arc<dyn Fn() -> (Arc<dyn Searcher>, &'static str) + Send + Sync>;
-
-/// `find` by the app's YouTube search; `known` and `download` by `audio` (yt-dlp).
+/// `find` by the InnerTube search (`searcher`); `known` and `download` by `audio` (yt-dlp).
 pub struct SearchedAudio {
-    searcher: SearcherFor,
+    searcher: Arc<dyn Searcher>,
     audio: Arc<dyn AudioFetcher>,
 }
 
 impl SearchedAudio {
-    pub fn new(searcher: SearcherFor, audio: Arc<dyn AudioFetcher>) -> Self {
+    pub fn new(searcher: Arc<dyn Searcher>, audio: Arc<dyn AudioFetcher>) -> Self {
         Self { searcher, audio }
     }
 }
@@ -47,13 +44,12 @@ pub(crate) fn candidates(results: &[SearchResult]) -> Vec<Candidate> {
 #[async_trait::async_trait]
 impl AudioFetcher for SearchedAudio {
     async fn find(&self, kind: SourceKind, title: &str, artist: &str, duration_ms: u64) -> Result<Option<String>, FetchError> {
-        let (searcher, how) = (self.searcher)();
         let started = std::time::Instant::now();
-        let results = searcher.search(&query(title, artist)).await.map_err(|error| FetchError::Failed(format!("{how}: {error}")))?;
+        let results = self.searcher.search(&query(title, artist)).await.map_err(|error| FetchError::Failed(format!("innertube: {error}")))?;
         let candidates = candidates(&results);
         let chosen = pick_equivalent(kind, title, duration_ms, &candidates);
         let ids: Vec<&str> = candidates.iter().map(|c| c.id.as_str()).collect();
-        tracing::info!(how, ms = started.elapsed().as_millis() as u64, ?ids, ?chosen, "sync search");
+        tracing::info!(how = "innertube", ms = started.elapsed().as_millis() as u64, ?ids, ?chosen, "sync search");
         Ok(chosen)
     }
 
@@ -109,8 +105,7 @@ mod tests {
 
     fn searched(results: Result<Vec<SearchResult>, SearchError>) -> (SearchedAudio, Arc<Fixed>) {
         let fixed = Arc::new(Fixed { results, queries: Mutex::default() });
-        let searcher = fixed.clone();
-        (SearchedAudio::new(Arc::new(move || (searcher.clone() as Arc<dyn Searcher>, "innertube")), Arc::new(NoAudio)), fixed)
+        (SearchedAudio::new(fixed.clone(), Arc::new(NoAudio)), fixed)
     }
 
     /// The owner's track (2026-12-15), as the InnerTube answered it: the official video is the one,
