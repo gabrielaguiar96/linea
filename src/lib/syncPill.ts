@@ -9,13 +9,17 @@ import type { SyncStatus } from "./state";
  * - no lines: no pill;
  * - lyrics without timing (`synced: false`) while a sync runs: "Syncing to the audio…" and its step
  *   (finding the video, downloading, preparing the model with its percent, listening);
- * - lyrics without timing and no sync running, or a sync that ended `unavailable`: they have no
- *   timing, said plainly;
+ * - lyrics without timing whose sync has not started yet (`sync: null`): no pill, since every
+ *   found lyrics get a sync (`start_pending_sync`, once the duration is known) and "no timing"
+ *   would flash before "Syncing…";
+ * - lyrics without timing whose sync ended and left them so (`unavailable`, or a `corrected` whose
+ *   times could not be applied): they have no timing, said plainly. Only an ended sync says it;
  * - timed lyrics: the sync's status, if there is one.
  */
 export function syncPill(hasLines: boolean, synced: boolean, sync: SyncStatus | null, loc: Locale = locale()): string | null {
   if (!hasLines) return null;
   if (!synced) {
+    if (sync === null) return null;
     const step = syncStep(sync, loc);
     return step === null ? t("unsynced", loc) : `${t("syncing", loc)} · ${step}`;
   }
@@ -31,7 +35,7 @@ export function syncPill(hasLines: boolean, synced: boolean, sync: SyncStatus | 
   return sync.status === "preparing" ? `${t(keys.preparing, loc)} ${Math.round(sync.percent)}%` : t(keys[sync.status], loc);
 }
 
-/** The step of a running sync, or `null` when none runs (none started, corrected or unavailable). */
+/** The step of a running sync, or `null` once it has ended (corrected or unavailable). */
 function syncStep(sync: SyncStatus | null, loc: Locale): string | null {
   switch (sync?.status) {
     case "finding-audio":

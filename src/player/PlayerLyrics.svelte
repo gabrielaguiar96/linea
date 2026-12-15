@@ -16,14 +16,15 @@
   import type { LyricsPhase, NoLyricsCause } from "../lib/lyricsPhase";
   import { shouldAutoFollow } from "../lib/playhead";
   import type { SyncStatus } from "../lib/state";
+  import SyncPill from "../lib/SyncPill.svelte";
   import { syncPill } from "../lib/syncPill";
   import { WORD_TONE_COLORS, currentWordIndex, wordPieces } from "../lib/wordHighlight";
 
   /**
    * The lyrics in the YouTube surface's panel: the same pure pieces and the same look as the
    * lyrics surfaces (`PlayingTwoCol`: big, centred, white with a soft shadow, the current line a
-   * little larger and brighter, added light over the tinted glass), never over the video. One small
-   * line tells the sync's status.
+   * little larger and brighter, added light over the tinted glass), never over the video. The sync's
+   * status is the same pill, in the same place, as the regular window's (`SyncPill`: at the top).
    */
   let {
     lines,
@@ -145,7 +146,7 @@
     </p>
   {/if}
   {#if status !== null}
-    <p class="pl__status" data-sync-status>{status}</p>
+    <SyncPill text={status} sync />
   {/if}
 </div>
 
@@ -198,18 +199,5 @@
     font-weight: 600;
     color: rgba(255, 255, 255, 0.72);
     text-align: center;
-  }
-  /* The old "approximate timing" pill (`.ptc__approx`), at the panel's foot. */
-  .pl__status {
-    flex: none;
-    align-self: center;
-    margin: 0 0 12px;
-    padding: 5px 10px;
-    border-radius: 999px;
-    font-size: 11px;
-    font-weight: 500;
-    color: rgba(255, 255, 255, 0.62);
-    white-space: nowrap;
-    background: rgba(0, 0, 0, 0.28);
   }
 </style>
