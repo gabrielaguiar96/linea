@@ -325,6 +325,32 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     }
   }, TEST_LIMIT);
 
+  test("the_video_area_wears_the_thumbnail_and_its_bands_drag", async () => {
+    await reset();
+    // A `data:` thumbnail, as the rig's: the fake catalog's videos have none.
+    const thumbnail =
+      "data:image/svg+xml;utf8," +
+      encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#8f1d1d"/><circle cx="210" cy="88" r="52" fill="#d9d4cf"/></svg>');
+    const v = video("lineaplay01");
+    expect((await ctl("player", "add", "--id", v.videoId, "--title", v.title, "--channel", v.channel, "--duration", String(v.durationS * 1000), "--thumbnail", thumbnail)).code).toBe(0);
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    expect((await ctl("window", "--size", "1100x600")).code).toBe(0);
+    // The tint and the blurred thumbnail behind the video's area (`readThumbnail`, stamped by URL).
+    const surface = `(() => { const s = document.querySelector('[data-player-layout]'); return JSON.stringify({ layout: s?.dataset.playerLayout ?? '', tinted: s?.dataset.playerTinted ?? '', filled: s?.dataset.playerBackdrop ?? '' }); })()`;
+    expect(await until(async () => (await evaluate(surface)) === JSON.stringify({ layout: "beside", tinted: "true", filled: "true" }))).toBe(true);
+    // The bands drag: each is a drag region, the topmost element at its centre, and clear of the video;
+    // the video is still the topmost element at all 25 points.
+    const probe = `(() => { const f = document.querySelector('iframe[data-yt-player]'); const r = f.getBoundingClientRect(); let hits = 0; for (let i = 0; i < 5; i += 1) for (let j = 0; j < 5; j += 1) if (document.elementFromPoint(r.left + (r.width * (i + 0.5)) / 5, r.top + (r.height * (j + 0.5)) / 5) === f) hits += 1; const bands = [...document.querySelectorAll('[data-player-band]')].map((b) => { const q = b.getBoundingClientRect(); const clear = q.right <= r.left || r.right <= q.left || q.bottom <= r.top || r.bottom <= q.top; return { drag: b.hasAttribute('data-tauri-drag-region'), top: document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2) === b, clear, height: q.height }; }); return JSON.stringify({ hits, bands }); })()`;
+    const seen = JSON.parse(await evaluate(probe)) as { hits: number; bands: { drag: boolean; top: boolean; clear: boolean; height: number }[] };
+    console.log(`MEASURE bands ${process.platform} 1100x600: ${JSON.stringify(seen)}`);
+    expect(seen.hits).toBe(25);
+    expect(seen.bands).toEqual([
+      { drag: true, top: true, clear: true, height: 50 },
+      { drag: true, top: true, clear: true, height: 50 },
+    ]);
+  }, TEST_LIMIT);
+
   test("ended_advances_and_a_blocked_video_is_skipped", async () => {
     await reset();
     for (const id of ["lineaplay01", "lineablock1", "lineaplay02"]) await add(id);

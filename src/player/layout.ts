@@ -11,7 +11,31 @@ export type Rect = { x: number; y: number; width: number; height: number };
  * 16:9 video leaves around them), painted with the thumbnail, blurred and tinted, BEHIND them all.
  * It never reaches the panel, whose glass column (beside) or tint (below) stays as it is.
  */
-export type PlayerLayout = { mode: "beside" | "below"; header: Rect; video: Rect; strip: Rect; panel: Rect; backdrop: Rect };
+export type PlayerLayout = {
+  mode: "beside" | "below";
+  header: Rect;
+  video: Rect;
+  strip: Rect;
+  panel: Rect;
+  backdrop: Rect;
+  /** The backdrop's parts outside the pill bar, the video and the strip (the bands the 16:9 video
+   *  leaves): they drag the window, as the pill bar and the strip do. None of them holds any of the
+   *  video, so the video never drags. */
+  bands: Rect[];
+};
+
+/** The backdrop minus the pill bar (its top), the video and the strip (its column under the bar). */
+function bandsOf(backdrop: Rect, header: Rect, video: Rect, strip: Rect): Rect[] {
+  const top = header.y + header.height;
+  const columnBottom = strip.y + strip.height;
+  const right = video.x + video.width;
+  return [
+    { x: backdrop.x, y: top, width: backdrop.width, height: video.y - top },
+    { x: backdrop.x, y: columnBottom, width: backdrop.width, height: backdrop.y + backdrop.height - columnBottom },
+    { x: backdrop.x, y: video.y, width: video.x - backdrop.x, height: columnBottom - video.y },
+    { x: right, y: video.y, width: backdrop.x + backdrop.width - right, height: columnBottom - video.y },
+  ].filter((r) => r.width > 0 && r.height > 0);
+}
 
 /** The mode's smallest window: the 480 × 270 video, the pill bar, the strip and a panel below. */
 export const PLAYER_MIN_SIZE = { width: 480, height: 520 } as const;
@@ -84,25 +108,33 @@ export function playerLayout(width: number, height: number): PlayerLayout {
     const video = fit16x9(area, free - strip);
     const videoY = top + Math.floor((free - strip - video.height) / 2);
     const videoX = Math.floor((area - video.width) / 2);
-    return {
-      mode: "beside",
+    const rects = {
       header: { x: 0, y: 0, width: area, height: top },
       video: { x: videoX, y: videoY, ...video },
       strip: { x: videoX, y: videoY + video.height, width: video.width, height: strip },
-      panel: { x: area, y: 0, width: panelWidth, height: h },
       backdrop: { x: 0, y: 0, width: area, height: h },
+    };
+    return {
+      mode: "beside",
+      ...rects,
+      panel: { x: area, y: 0, width: panelWidth, height: h },
+      bands: bandsOf(rects.backdrop, rects.header, rects.video, rects.strip),
     };
   }
 
   const video = fit16x9(w, Math.max(0, Math.min(Math.round((w * 9) / 16), free - strip - BELOW_PANEL_MIN)));
   const videoX = Math.floor((w - video.width) / 2);
   const panelTop = top + video.height + strip;
-  return {
-    mode: "below",
+  const rects = {
     header: { x: 0, y: 0, width: w, height: top },
     video: { x: videoX, y: top, ...video },
     strip: { x: videoX, y: top + video.height, width: video.width, height: strip },
-    panel: { x: 0, y: panelTop, width: w, height: Math.max(0, h - panelTop) },
     backdrop: { x: 0, y: 0, width: w, height: Math.min(h, panelTop) },
+  };
+  return {
+    mode: "below",
+    ...rects,
+    panel: { x: 0, y: panelTop, width: w, height: Math.max(0, h - panelTop) },
+    bands: bandsOf(rects.backdrop, rects.header, rects.video, rects.strip),
   };
 }
