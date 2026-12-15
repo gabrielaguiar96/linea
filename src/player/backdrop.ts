@@ -80,30 +80,31 @@ export function backdropDarken(cells: RGB[], tint: HSB | null): number {
 /**
  * The thumbnail's 16:9 picture (YouTube's 4:3 thumbnails carry it between black bars, which a cover
  * fit of the tall area would show), as a small image for the page to blur, and its cells, 0..1.
- * `null` when the canvas cannot be read. The image must be readable (`waitUntilReadable`).
+ * `null` when any canvas step fails (the flat tint stays). The image must be readable (`waitUntilReadable`).
  */
 export function readThumbnail(image: HTMLImageElement): { src: string; cells: RGB[] } | null {
-  const width = image.naturalWidth;
-  const height = image.naturalHeight;
-  if (width < 1 || height < 1) return null;
-  const cropH = Math.min(height, (width * 9) / 16);
-  const cropW = Math.min(width, (cropH * 16) / 9);
-  const picture = document.createElement("canvas");
-  picture.width = BACKDROP.imageWidth;
-  picture.height = BACKDROP.imageHeight;
-  const context = picture.getContext("2d");
-  if (context === null) return null;
-  context.imageSmoothingQuality = "high";
-  context.drawImage(image, (width - cropW) / 2, (height - cropH) / 2, cropW, cropH, 0, 0, picture.width, picture.height);
-
-  const grid = document.createElement("canvas");
-  grid.width = BACKDROP.cols;
-  grid.height = BACKDROP.rows;
-  const gridContext = grid.getContext("2d", { willReadFrequently: true });
-  if (gridContext === null) return null;
-  gridContext.imageSmoothingQuality = "high";
-  gridContext.drawImage(picture, 0, 0, grid.width, grid.height);
+  // Any canvas step can throw on an odd image (drawing, reading, encoding): the flat tint stays.
   try {
+    const width = image.naturalWidth;
+    const height = image.naturalHeight;
+    if (width < 1 || height < 1) return null;
+    const cropH = Math.min(height, (width * 9) / 16);
+    const cropW = Math.min(width, (cropH * 16) / 9);
+    const picture = document.createElement("canvas");
+    picture.width = BACKDROP.imageWidth;
+    picture.height = BACKDROP.imageHeight;
+    const context = picture.getContext("2d");
+    if (context === null) return null;
+    context.imageSmoothingQuality = "high";
+    context.drawImage(image, (width - cropW) / 2, (height - cropH) / 2, cropW, cropH, 0, 0, picture.width, picture.height);
+
+    const grid = document.createElement("canvas");
+    grid.width = BACKDROP.cols;
+    grid.height = BACKDROP.rows;
+    const gridContext = grid.getContext("2d", { willReadFrequently: true });
+    if (gridContext === null) return null;
+    gridContext.imageSmoothingQuality = "high";
+    gridContext.drawImage(picture, 0, 0, grid.width, grid.height);
     const { data } = gridContext.getImageData(0, 0, grid.width, grid.height);
     const cells: RGB[] = [];
     for (let i = 0; i < data.length; i += 4) cells.push({ r: data[i] / 255, g: data[i + 1] / 255, b: data[i + 2] / 255 });

@@ -32,7 +32,7 @@
    *
    * Nothing sits over the video: no glass, scrim, lens, drag area or control. The rectangles never
    * overlap it, and no element whose box holds it drags the window or filters what is behind it:
-   * only the pill bar and the strip drag.
+   * the pill bar, the strip and the backdrop's bands around the video (`layout.bands`) drag.
    */
   let {
     player,
@@ -166,6 +166,11 @@
       <div class="yt__backdrop-darken" style:background="rgba(0,0,0,{backdrop.darken})"></div>
     {/if}
   </div>
+  <!-- The bands the 16:9 video leaves in the backdrop drag the window, as the pill bar and the strip
+       do: each is its own empty box, clear of the video and of every control (`layout.bands`). -->
+  {#each layout.bands as band, index (index)}
+    <div class="yt__band" style={place(band)} data-player-band data-tauri-drag-region></div>
+  {/each}
 
   <!-- The glass column beside the video: in its own rectangle, under the panel's content. -->
   {#if layout.mode === "beside"}
@@ -226,7 +231,8 @@
   .yt__strip,
   .yt__panel,
   .yt__glass,
-  .yt__backdrop {
+  .yt__backdrop,
+  .yt__band {
     position: absolute;
     box-sizing: border-box;
   }

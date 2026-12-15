@@ -130,6 +130,33 @@ describe("player layout", () => {
     expect(playerLayout(520, 700).backdrop).toEqual({ x: 0, y: 0, width: 520, height: CHROME_ROW_HEIGHT + 293 + STRIP_HEIGHT });
   });
 
+  test("the_bands_drag_and_never_hold_the_video_or_a_control", () => {
+    const area = (r: Rect) => r.width * r.height;
+    const contains = (outer: Rect, r: Rect) =>
+      r.x >= outer.x && r.y >= outer.y && r.x + r.width <= outer.x + outer.width && r.y + r.height <= outer.y + outer.height;
+    for (const [width, height] of grid()) {
+      const { header, video, strip, panel, backdrop, bands } = playerLayout(width, height);
+      for (const band of bands) {
+        // Clear of the video, the pill bar, the strip (the controls) and the panel; inside the backdrop.
+        const clear = [video, header, strip, panel].every((r) => disjoint(band, r));
+        expect({ size: [width, height], band, clear, inBackdrop: contains(backdrop, band) }).toEqual({ size: [width, height], band, clear: true, inBackdrop: true });
+      }
+      for (let i = 0; i < bands.length; i += 1) for (let j = i + 1; j < bands.length; j += 1) expect(disjoint(bands[i], bands[j])).toBe(true);
+      // Together with the pill bar, the video and the strip they are the whole backdrop: no gap left.
+      const covered = [header, video, strip, ...bands].reduce((sum, r) => sum + area(r), 0);
+      expect({ size: [width, height], covered }).toEqual({ size: [width, height], covered: area(backdrop) });
+    }
+    // Beside at 1100 × 600: the band above the video and the band under the strip.
+    expect(playerLayout(1100, 600).bands).toEqual([
+      { x: 0, y: CHROME_ROW_HEIGHT, width: 704, height: 50 },
+      { x: 0, y: CHROME_ROW_HEIGHT + 50 + 396 + STRIP_HEIGHT, width: 704, height: 50 },
+    ]);
+    // Below at full width: the video and the strip fill the backdrop under the bar, no band.
+    expect(playerLayout(520, 700).bands).toEqual([]);
+    // Below at 799 × 520: the 480-wide video leaves a band on each side of it and its strip.
+    expect(playerLayout(799, 520).bands.map((r) => r.width)).toEqual([159, 160]);
+  });
+
   test("a window still on its way to the mode's size gives no negative box", () => {
     for (const [width, height] of [
       [320, 54],
