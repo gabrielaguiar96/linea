@@ -19,9 +19,10 @@
   import { WORD_TONE_COLORS, currentWordIndex, wordPieces } from "../lib/wordHighlight";
 
   /**
-   * The lyrics in the YouTube surface's panel: the same pure pieces as the lyrics surfaces (the
-   * active line, the instrumental rows, the word sweep, the measures of `design.ts`), on an opaque
-   * panel with no cover, no glass and no lens. One small line tells the sync's status.
+   * The lyrics in the YouTube surface's panel: the same pure pieces and the same look as the
+   * lyrics surfaces (`PlayingTwoCol`: big, centred, white with a soft shadow, the current line a
+   * little larger and brighter, added light over the tinted glass), never over the video. One small
+   * line tells the sync's status.
    */
   let {
     lines,
@@ -132,7 +133,7 @@
       {#each lines as line, index (line.id)}
         {@const role = lineRole(index, currentIndex, synced)}
         {@const words = line.words ?? []}
-        <p class="pl__line" data-line={line.id} data-active={role === "current" ? "true" : "false"} style:opacity={LYRICS_OPACITY[role]}>
+        <p class="pl__line" class:is-current={role === "current"} data-line={line.id} data-active={role === "current" ? "true" : "false"} style:opacity={LYRICS_OPACITY[role]}>
           {#if line.isInstrumental}
             <InstrumentalDots startMs={line.timestampMs ?? 0} endsAtMs={instrumentalEndsAtMs(lines, index)} positionMs={lyricTimeMs} />
           {:else if words.length > 0}
@@ -161,6 +162,8 @@
 
 <style>
   .pl {
+    /* Contains the lines' additive blend (`plus-lighter`), as in `PlayingTwoCol`. */
+    isolation: isolate;
     position: relative;
     display: flex;
     flex-direction: column;
@@ -169,6 +172,8 @@
     min-height: 0;
   }
   .pl__scroller {
+    /* `.blendMode(.plusLighter)`: the neighbour lines add to the tinted glass instead of greying. */
+    mix-blend-mode: plus-lighter;
     display: flex;
     flex: 1;
     flex-direction: column;
@@ -186,7 +191,13 @@
     text-align: center;
     font-weight: 700;
     color: #fff;
+    text-shadow: 0 1px 12px rgba(0, 0, 0, 0.5);
     overflow-wrap: anywhere;
+  }
+  .pl__line.is-current {
+    transform: scale(1.03);
+    filter: brightness(1.05);
+    text-shadow: 0 1px 20px rgba(0, 0, 0, 0.72);
   }
   .pl__empty {
     display: grid;
@@ -194,17 +205,22 @@
     place-content: center;
     margin: 0;
     padding: 16px;
-    font: var(--font-body);
-    color: var(--text-secondary);
+    font-size: 15px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.72);
     text-align: center;
   }
+  /* The old "approximate timing" pill (`.ptc__approx`), at the panel's foot. */
   .pl__status {
     flex: none;
-    margin: 0;
-    padding: 8px 16px;
-    font: var(--font-caption);
-    color: var(--text-tertiary);
-    text-align: center;
-    border-top: 1px solid var(--surface-divider);
+    align-self: center;
+    margin: 0 0 12px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.62);
+    white-space: nowrap;
+    background: rgba(0, 0, 0, 0.28);
   }
 </style>

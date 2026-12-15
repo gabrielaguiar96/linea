@@ -624,14 +624,14 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
     - título, canal e duração;
     - "Tocar" adiciona como próximo e toca;
     - "Adicionar à fila".
-  - **Fila:** item atual marcado, motivo de "indisponível", tocar, remover, subir e descer. Item sem título (guarda de 30 dias) mostra "Vídeo do YouTube" e o id. A fila não mostra miniatura (a medida `QUEUE_ROW.thumb` de 48 px do painel antigo violaria os 120 × 70 de uma miniatura que inicia a reprodução); título, canal e duração bastam.
+  - **Fila:** item atual marcado, motivo de "indisponível", tocar, remover, subir e descer. Item sem título (guarda de 30 dias) mostra "Vídeo do YouTube" e o id. A fila mostra a miniatura de cada item, em 128 × 72 (decisão do dono de 2026-12-15, na Task 9: os cartões das telas antigas, com a miniatura do vídeo). Não é a medida `QUEUE_ROW.thumb` de 48 px do painel antigo: o cartão da fila toca o item, e uma miniatura que inicia a reprodução tem ≥ 120 × 70, então vale a mesma de 128 × 72 da busca.
   - **Letra (`PlayerLyrics`):** usa as peças puras de hoje (`activeLineId`, `instrumentalDisplayLines`, `wordHighlight`, as medidas de `design.ts`), com uma linha pequena de status da sincronia.
     - A lente do `PlayingTwoCol` não é extraída: ela é amarrada à capa e ao vidro, que não existem na superfície `youtube`.
   - **`KeySettings`:** "Usar a minha chave da API do YouTube", com campo, salvar, remover e a indicação de chave presente. Nunca mostra o valor salvo.
   - **Fixtures do rig:** com `?fixture=youtube-…`, o `PlayerFrame` desenha um bloco vazio no lugar do iframe (sem rede), com as mesmas medidas.
 - [ ] **Step 4: Verificar.**
   - Os testes passam; `bun run typecheck` limpo.
-  - `scripts/snapshots.ts` gera `youtube-beside`, `youtube-below`, `youtube-search`, `youtube-queue-blocked` e `youtube-lyrics-unsynced`.
+  - `scripts/snapshots.ts` gera `youtube-beside`, `youtube-below`, `youtube-search`, `youtube-queue-blocked` e `youtube-lyrics-unsynced` (na Task 9 viraram as seis capturas `youtube-{beside,below}-{lyrics,search,queue}`, mais `youtube-lyrics-unsynced`).
   - Lidos e medidos por mim:
     - nada sobre o vídeo;
     - vídeo ≥ 480 × 270;

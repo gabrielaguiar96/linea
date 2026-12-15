@@ -16,8 +16,8 @@ describe("i18n", () => {
 
   test("i18n_has_every_key_in_both_languages", () => {
     const en = Object.keys(STRINGS.en).sort();
-    // The YouTube mode's strings (plan 5, Task 6).
-    for (const key of ["openPlayer", "leavePlayer", "hideWindow", "tabLyrics", "tabQueue", "tabSearch", "addToQueue", "youtubeVideo", "keyTitle", "searchQuota", "unplayableEmbedBlocked"]) {
+    // The YouTube mode's strings (plan 5, Tasks 6 and 9).
+    for (const key of ["openPlayer", "leavePlayer", "hideWindow", "tabLyrics", "tabQueue", "tabSearch", "addToQueue", "youtubeVideo", "keyTitle", "searchQuota", "unplayableEmbedBlocked", "minimize", "upNext", "videoBadge", "clearSearch"]) {
       expect(en).toContain(key);
     }
     expect(Object.keys(STRINGS["pt-BR"]).sort()).toEqual(en);

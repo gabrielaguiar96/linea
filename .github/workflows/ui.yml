@@ -8,6 +8,9 @@ on:
       - src-tauri/**
       - crates/**
       - scripts/macos/**
+      # The captures' fakes: lyrics (tests/e2e/lyrics-fake.ts) and YouTube search (tests/media/).
+      - tests/e2e/lyrics-fake.ts
+      - tests/media/**
       - .github/workflows/ui.yml
   workflow_dispatch:
 

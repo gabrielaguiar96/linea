@@ -15,6 +15,31 @@ export const THE_CURE: FakeLyrics = {
   }).join("\n"),
 };
 
+/** The light cover's track of the Mac captures (`scripts/macos/capture-modes.sh`): the same timing. */
+export const SHAKE_IT_OFF: FakeLyrics = {
+  title: "Shake It Off",
+  artist: "Taylor Swift",
+  durationMs: 214_000,
+  lrc: Array.from({ length: 52 }, (_, i) => {
+    const s = 5 + 4 * i;
+    return `[${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}.00] shake it off line ${i + 1}`;
+  }).join("\n"),
+};
+
+/** A test video of the YouTube player's fakes (channel "Linea E2E"): a line every 2 s. */
+export function lineaE2ELyrics(title: string, durationS: number): FakeLyrics {
+  const lines = [];
+  for (let s = 1; s < durationS; s += 2) lines.push(`[00:${String(s).padStart(2, "0")}.00] ${title.toLowerCase()} line ${(s + 1) / 2}`);
+  return { title, artist: "Linea E2E", durationMs: durationS * 1000, lrc: lines.join("\n") };
+}
+
+/**
+ * What the Mac captures play (`scripts/macos/capture-modes.sh`): the dark and the light cover's
+ * tracks and the two YouTube test videos. Anything else, such as its "zzqx linea sem letra", is
+ * not found, which is the no-lyrics capture.
+ */
+export const CAPTURE_TRACKS: FakeLyrics[] = [THE_CURE, SHAKE_IT_OFF, lineaE2ELyrics("Linea player one", 20), lineaE2ELyrics("Linea player two", 20)];
+
 /** Starts the fake where the app reads its lyrics; throws when the app was not pointed at one. */
 export function startLyricsFake(): { hits: () => number; stop: () => void } {
   const lrclib = process.env.LINEA_LRCLIB_URL;

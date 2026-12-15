@@ -71,7 +71,9 @@ type State = {
   } | null;
 };
 type Window = { width: number; height: number; visible: boolean; minimized: boolean };
-type Result = { videoId: string; title: string; channel: string; durationMs: number };
+type Result = { videoId: string; title: string; channel: string; durationMs: number; thumbnailUrl: string | null };
+/** `player add`'s thumbnail flag, when the result has one: the surface's tint and the queue's cards use it. */
+const thumbnailFlag = (r: Result) => (r.thumbnailUrl ? ["--thumbnail", r.thumbnailUrl] : []);
 /** One frame snapshot as the page got it: `[nowMs, state, currentTimeS, videoId, durationS, error, title, author]`. */
 type Snap = [number, number, number, string, number, number | null, string | null, string | null];
 
@@ -221,19 +223,22 @@ async function probeSources(seconds: number): Promise<string[]> {
   return [...new Set((await probeTimeline(seconds)).map(([, reading]) => reading))];
 }
 
-/** The video's box, the panel's and a 5 × 5 hit grid over the video, against the layout rule. */
+/** The video's box, the panel's, the pill bar's and the strip's, and a 5 × 5 hit grid over the
+ *  video, against the layout rule. */
 const GRID = `(() => {
   const f = document.querySelector('iframe[data-yt-player]');
   const p = document.querySelector('.yt__panel');
+  const h = document.querySelector('.yt__top');
+  const s = document.querySelector('.yt__strip');
   const layout = document.querySelector('[data-player-layout]')?.dataset.playerLayout ?? '';
-  if (!f || !p) return JSON.stringify({ layout, hits: -1 });
+  if (!f || !p || !h || !s) return JSON.stringify({ layout, hits: -1 });
+  const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height }; };
   const r = f.getBoundingClientRect();
-  const q = p.getBoundingClientRect();
   let hits = 0;
   for (let i = 0; i < 5; i += 1) for (let j = 0; j < 5; j += 1) if (document.elementFromPoint(r.left + (r.width * (i + 0.5)) / 5, r.top + (r.height * (j + 0.5)) / 5) === f) hits += 1;
-  return JSON.stringify({ layout, hits, video: { x: r.left, y: r.top, width: r.width, height: r.height }, panel: { x: q.left, y: q.top, width: q.width, height: q.height }, innerWidth, innerHeight });
+  return JSON.stringify({ layout, hits, video: box(f), panel: box(p), header: box(h), strip: box(s), tinted: document.querySelector('[data-player-tinted]')?.dataset.playerTinted ?? '', innerWidth, innerHeight });
 })()`;
-type Grid = { layout: string; hits: number; video: Rect; panel: Rect; innerWidth: number; innerHeight: number };
+type Grid = { layout: string; hits: number; video: Rect; panel: Rect; header: Rect; strip: Rect; tinted: string; innerWidth: number; innerHeight: number };
 const near = (a: Rect, b: Rect) => Math.abs(a.x - b.x) <= 1 && Math.abs(a.y - b.y) <= 1 && Math.abs(a.width - b.width) <= 1 && Math.abs(a.height - b.height) <= 1;
 
 /** The settled grid at `size`: the requested layout, the same twice in a row. */
@@ -368,7 +373,7 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
       expect(hit).toBeDefined();
 
       // Add and play: the position at 10 s within 30 s, with no error (153 included).
-      const add = ["player", "add", "--id", hit!.videoId, "--title", hit!.title, "--channel", hit!.channel, "--duration", String(hit!.durationMs)];
+      const add = ["player", "add", "--id", hit!.videoId, "--title", hit!.title, "--channel", hit!.channel, "--duration", String(hit!.durationMs), ...thumbnailFlag(hit!)];
       expect((await ctl(...add)).code).toBe(0);
       const played = Date.now();
       expect((await ctl("player", "play", "0")).code).toBe(0);
@@ -454,20 +459,29 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
       // the captures for the owner.
       await attempt("layouts", async () => {
         const second = results.find((r) => r.videoId !== VIDEO);
-        if (second) expect((await ctl("player", "add", "--id", second.videoId, "--title", second.title, "--channel", second.channel, "--duration", String(second.durationMs))).code).toBe(0);
+        if (second) expect((await ctl("player", "add", "--id", second.videoId, "--title", second.title, "--channel", second.channel, "--duration", String(second.durationMs), ...thumbnailFlag(second))).code).toBe(0);
         for (const [size, mode] of [["1100x600", "beside"], ["520x700", "below"]] as const) {
           await searchInUi(QUERY);
           const grid = await gridAt(size, mode);
           const rule = playerLayout(grid.innerWidth, grid.innerHeight);
-          log(`grid ${os} ${size}: ${JSON.stringify(grid)} rule ${JSON.stringify({ video: rule.video, panel: rule.panel })}`);
+          log(`grid ${os} ${size}: ${JSON.stringify(grid)} rule ${JSON.stringify({ header: rule.header, video: rule.video, strip: rule.strip, panel: rule.panel })}`);
           check(`${mode}: 25 of 25 points on the video`, grid.hits === 25, grid.hits);
           check(`${mode}: the video at least 480 × 270`, grid.video.width >= 480 && grid.video.height >= 270, grid.video);
-          check(`${mode}: the video and the panel where the layout rule puts them`, near(grid.video, rule.video) && near(grid.panel, rule.panel), { grid, rule });
+          check(
+            `${mode}: the video, the strip, the pill bar and the panel where the layout rule puts them`,
+            near(grid.video, rule.video) && near(grid.panel, rule.panel) && near(grid.header, rule.header) && near(grid.strip, rule.strip),
+            { grid, rule },
+          );
+          check(`${mode}: the surface is tinted by the thumbnail`, grid.tinted === "true", grid.tinted);
           shoot(`youtube-${mode}-search`);
-          expect((await ctl("click", "[data-player-tab=queue]")).code).toBe(0);
-          expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-player-tab=queue][aria-selected=true]'))")) === "true")).toBe(true);
-          await Bun.sleep(500);
-          shoot(`youtube-${mode}-queue`);
+          for (const tab of ["queue", "lyrics"] as const) {
+            expect((await ctl("click", `[data-player-tab=${tab}]`)).code).toBe(0);
+            expect(await until(async () => (await evaluate(`String(!!document.querySelector('[data-player-tab=${tab}][aria-selected=true]'))`)) === "true")).toBe(true);
+            // The queue's thumbnails come through the app's `data:` command too: wait for them to be drawn.
+            if (tab === "queue") await until(async () => (await evaluate("String([...document.querySelectorAll('[data-queue-index] [data-thumb]')].every((t) => { const i = t.querySelector('img'); return i !== null && i.complete && i.naturalWidth > 0; }))")) === "true", 10_000);
+            await Bun.sleep(500);
+            shoot(`youtube-${mode}-${tab}`);
+          }
         }
         if (second) expect((await ctl("player", "remove", "1")).code).toBe(0);
         expect((await ctl("window", "--size", "960x600")).code).toBe(0);

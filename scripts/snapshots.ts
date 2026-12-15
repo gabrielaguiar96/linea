@@ -20,10 +20,12 @@ const SHOTS: { fixture: string; width: number; height: number }[] = [
   { fixture: "playing1col-tall-none-stalled", width: 320, height: 590 },
   { fixture: "playing1col-tall-instrumental", width: 380, height: 600 },
   { fixture: "playing1col-tall-words", width: 380, height: 600 },
-  { fixture: "youtube-beside", width: 1100, height: 600 },
-  { fixture: "youtube-below", width: 520, height: 700 },
-  { fixture: "youtube-search", width: 1100, height: 600 },
-  { fixture: "youtube-queue-blocked", width: 520, height: 700 },
+  { fixture: "youtube-beside-lyrics", width: 1100, height: 600 },
+  { fixture: "youtube-beside-search", width: 1100, height: 600 },
+  { fixture: "youtube-beside-queue", width: 1100, height: 600 },
+  { fixture: "youtube-below-lyrics", width: 520, height: 700 },
+  { fixture: "youtube-below-search", width: 520, height: 700 },
+  { fixture: "youtube-below-queue", width: 520, height: 700 },
   { fixture: "youtube-lyrics-unsynced", width: 960, height: 600 },
 ];
 const DESKTOP = { r: 58, g: 61, b: 69, a: 1 };

@@ -67,6 +67,9 @@ describe("buildRequest", () => {
     const result = { videoId: "lineaplay01", title: "Linea player one", channel: "Linea E2E", durationMs: 20000, thumbnailUrl: null, from: "innertube" };
     expect(buildRequest(add)).toEqual({ method: "POST", path: "/__linea_control/player/add", body: { result, next: false, play: false } });
     expect(buildRequest([...add, "--next"]).body).toEqual({ result, next: true, play: false });
+    // A thumbnail, as a search result carries it (the queue's card shows it).
+    const thumbnail = "https://i.ytimg.com/vi/lineaplay01/hqdefault.jpg";
+    expect(buildRequest([...add, "--thumbnail", thumbnail]).body).toEqual({ result: { ...result, thumbnailUrl: thumbnail }, next: false, play: false });
     expect(() => buildRequest(["player", "add", "--id", "lineaplay01"])).toThrow();
     expect(() => buildRequest([...add.slice(0, -1), "twenty"])).toThrow();
   });

@@ -1,13 +1,14 @@
-// Where the YouTube surface puts the video and the panel (lyrics, queue, search): one rule, below
-// the top strip. Nothing ever overlaps the video (YouTube's Required Minimum Functionality), and
-// the video is never below 480 × 270 inside the mode's 480 × 520 minimum window.
+// Where the YouTube surface puts its pieces: the pill bar on top, the video, the title and
+// transport strip right under the video, and the panel (lyrics, queue, search, key). One rule.
+// Nothing ever overlaps the video (YouTube's Required Minimum Functionality), and the video is never
+// below 480 × 270 inside the mode's 480 × 520 minimum window.
 import { CHROME_ROW_HEIGHT } from "../lib/design";
 
 export type Rect = { x: number; y: number; width: number; height: number };
 
-export type PlayerLayout = { mode: "beside" | "below"; header: Rect; video: Rect; panel: Rect };
+export type PlayerLayout = { mode: "beside" | "below"; header: Rect; video: Rect; strip: Rect; panel: Rect };
 
-/** The mode's smallest window: the 480 × 270 video plus a 200 px panel below and the top strip. */
+/** The mode's smallest window: the 480 × 270 video, the pill bar, the strip and a panel below. */
 export const PLAYER_MIN_SIZE = { width: 480, height: 520 } as const;
 /** The mode's first size, until the owner resizes it (`lastPlayerSize`). */
 export const PLAYER_DEFAULT_SIZE = { width: 960, height: 600 } as const;
@@ -15,14 +16,25 @@ export const PLAYER_DEFAULT_SIZE = { width: 960, height: 600 } as const;
 /** The smallest video the mode shows (YouTube's minimum embed size). */
 export const VIDEO_MIN = { width: 480, height: 270 } as const;
 
+/**
+ * The title and transport strip under the video: the old corner's 50 px play button with 8 px above
+ * and below (`PlayingTwoCol`'s `.ptc__play`). It is the most the 480 × 520 window gives after the
+ * pill bar and the 270 px video while still leaving a queue card (72 px thumbnail) to the panel.
+ */
+export const STRIP_HEIGHT = 66;
+
+/** The window's rounded corners (`--panel-radius`): the video never reaches one. */
+export const WINDOW_RADIUS = 18;
+
 /** The video box is at least 480 × 270: before that (the page not laid out yet, the window still
  *  on its way to the mode's size), the player is not loaded at all. */
 export function videoFits(video: Rect): boolean {
   return video.width >= VIDEO_MIN.width && video.height >= VIDEO_MIN.height;
 }
 
-/** The panel's height below the video never goes under this. */
-const BELOW_PANEL_MIN = 200;
+/** The panel's height below the strip never goes under this: 520 − 38 − 270 − 66 = 146 at the
+ *  mode's minimum, so 140 keeps the 480 × 270 video there. */
+const BELOW_PANEL_MIN = 140;
 const PANEL_SHARE = 0.36;
 const PANEL_MIN = 320;
 const PANEL_MAX = 440;
@@ -39,38 +51,47 @@ function fit16x9(width: number, height: number): { width: number; height: number
 }
 
 /**
- * - `beside` when the window is at least 800 wide and 1.3 times wider than tall: the panel on the
- *   right, `clamp(round(width × 0.36), 320, 440)` wide; the video takes the rest, 16:9, centred in
- *   it (its width drops when the free height limits it);
- * - `below` otherwise: the video the full width, `min(round(width × 9 / 16), free height − 200)`
- *   tall (its width drops to keep 16:9), and the panel under it;
- * - no margin around the video: it touches the edges of its area, so 480 × 270 fits in 480 × 520.
+ * - `beside` when the window is at least 800 wide and 1.3 times wider than tall (the old two-column
+ *   screen): the panel on the right, full height, `clamp(round(width × 0.36), 320, 440)` wide. The
+ *   pill bar spans the left area only. The video takes the rest of the left area, 16:9, centred
+ *   across; the video and its strip, together, are centred in the height under the pill bar;
+ * - `below` otherwise (the old one-column screen): the pill bar across, the video under it the full
+ *   width, `min(round(width × 9 / 16), free height − strip − 140)` tall (its width drops to keep
+ *   16:9), the strip under the video and the panel under the strip;
+ * - the strip has the video's x and width: the title starts at the video's left edge and the
+ *   transport ends at its right edge;
+ * - no margin beside the video when the width limits it, so 480 × 270 fits in 480 × 520.
  */
 export function playerLayout(width: number, height: number): PlayerLayout {
   const w = Math.max(0, Math.floor(width));
   const h = Math.max(0, Math.floor(height));
   const top = Math.min(CHROME_ROW_HEIGHT, h);
   const free = h - top;
-  const header: Rect = { x: 0, y: 0, width: w, height: top };
+  const strip = Math.min(STRIP_HEIGHT, free);
 
   if (w >= 800 && w / Math.max(1, h) >= 1.3) {
     const panelWidth = clamp(Math.round(w * PANEL_SHARE), PANEL_MIN, PANEL_MAX);
     const area = w - panelWidth;
-    const video = fit16x9(area, free);
+    const video = fit16x9(area, free - strip);
+    const videoY = top + Math.floor((free - strip - video.height) / 2);
+    const videoX = Math.floor((area - video.width) / 2);
     return {
       mode: "beside",
-      header,
-      video: { x: Math.floor((area - video.width) / 2), y: top + Math.floor((free - video.height) / 2), ...video },
-      panel: { x: area, y: top, width: panelWidth, height: free },
+      header: { x: 0, y: 0, width: area, height: top },
+      video: { x: videoX, y: videoY, ...video },
+      strip: { x: videoX, y: videoY + video.height, width: video.width, height: strip },
+      panel: { x: area, y: 0, width: panelWidth, height: h },
     };
   }
 
-  const video = fit16x9(w, Math.max(0, Math.min(Math.round((w * 9) / 16), free - BELOW_PANEL_MIN)));
-  const panelTop = top + video.height;
+  const video = fit16x9(w, Math.max(0, Math.min(Math.round((w * 9) / 16), free - strip - BELOW_PANEL_MIN)));
+  const videoX = Math.floor((w - video.width) / 2);
+  const panelTop = top + video.height + strip;
   return {
     mode: "below",
-    header,
-    video: { x: Math.floor((w - video.width) / 2), y: top, ...video },
+    header: { x: 0, y: 0, width: w, height: top },
+    video: { x: videoX, y: top, ...video },
+    strip: { x: videoX, y: top + video.height, width: video.width, height: strip },
     panel: { x: 0, y: panelTop, width: w, height: Math.max(0, h - panelTop) },
   };
 }

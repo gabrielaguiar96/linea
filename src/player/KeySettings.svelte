@@ -5,7 +5,8 @@
 
   /**
    * "Use my own YouTube API key": a field, save, remove, and whether a key is saved. The saved key is
-   * never shown, never read back: the page only learns whether there is one.
+   * never shown, never read back: the page only learns whether there is one. It is the panel the ⚙
+   * pill opens, a glass card like the queue's and the search's.
    */
   let { offline = false }: { /** The snapshot rig: no Tauri behind the page. */ offline?: boolean } = $props();
 
@@ -53,25 +54,31 @@
 </form>
 
 <style>
+  /* The old glass card (`rowGlass`) with the search's dark-plated pill field and capsule buttons. */
   .key {
+    position: relative;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 10px;
     margin: 0;
-    padding: 12px;
-    border-radius: 10px;
-    background: var(--surface-row-highlight);
+    padding: 14px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.1);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    box-shadow: inset 0 0.8px 0 rgba(255, 255, 255, 0.22);
   }
   .key__title {
     margin: 0;
-    font: var(--font-body-emphasis);
-    color: var(--text-primary);
+    font-size: 15px;
+    font-weight: 600;
+    color: #fff;
   }
   .key__state,
   .key__error {
     margin: 0;
-    font: var(--font-caption);
-    color: var(--text-secondary);
+    font-size: 12.5px;
+    color: rgba(255, 255, 255, 0.62);
   }
   .key__error {
     color: #f0a35b;
@@ -83,29 +90,44 @@
   .key__input {
     flex: 1;
     min-width: 0;
-    height: 32px;
-    padding: 0 10px;
-    border: 1px solid var(--surface-border);
-    border-radius: 8px;
-    font: var(--font-body);
-    color: var(--text-primary);
-    background: var(--surface-control-fill);
+    height: 36px;
+    box-sizing: border-box;
+    padding: 0 14px;
+    border: 0.5px solid rgba(255, 255, 255, 0.22);
+    border-radius: 999px;
+    outline: none;
+    font-family: inherit;
+    font-size: 14px;
+    color: #fff;
+    background:
+      linear-gradient(rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.1)),
+      rgba(0, 0, 0, 0.42);
+  }
+  .key__input::placeholder {
+    color: rgba(255, 255, 255, 0.5);
   }
   .key__button,
   .key__remove {
-    height: 32px;
-    padding: 0 12px;
+    height: 36px;
+    padding: 0 16px;
     border: 0;
-    border-radius: 8px;
-    font: var(--font-body-emphasis);
-    color: var(--text-primary);
-    background: var(--surface-lit-fill);
+    border-radius: 999px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.92);
+    background: rgba(255, 255, 255, 0.16);
     cursor: pointer;
+  }
+  .key__button:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.24);
   }
   .key__remove {
     align-self: flex-start;
-    background: transparent;
-    color: var(--text-secondary);
+    height: 30px;
+    padding: 0 12px;
+    color: rgba(255, 255, 255, 0.72);
+    background: rgba(255, 255, 255, 0.08);
   }
   .key__button:disabled {
     opacity: 0.4;

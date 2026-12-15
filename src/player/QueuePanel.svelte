@@ -1,15 +1,17 @@
+<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/QueueBody.svelte (o cabeçalho "A SEGUIR · N" e a lista de cartões; a fila local inteira, com o item atual marcado, em vez do "a seguir" sem o atual; sem as fases da ponte do YouTube Music) -->
 <script lang="ts">
-  import Icon from "../lib/Icon.svelte";
-  import { formatTime } from "../lib/design";
+  import { QUEUE_HEADER, QUEUE_LIST, QUEUE_ROW, formatTime } from "../lib/design";
   import { type StringKey, t } from "../lib/i18n";
   import type { QueueItem, QueueOp, Unplayable } from "../lib/state";
+  import { upNextCount } from "./queue";
+  import QueueRow from "./QueueRow.svelte";
 
   /**
-   * The local queue: the current item marked, why an item cannot play, and play, remove, move up and
-   * move down. Play stays on for a marked item: playing it on purpose clears the mark and tries it
-   * again (a block can pass), and if it fails again it is marked again. No thumbnails: a thumbnail that starts playback must be at least 120 × 70 (YouTube's
-   * rules), and the title, the channel and the duration are enough here. An item whose metadata
-   * the 30-day guard cleared shows "YouTube video" and its id.
+   * Linea's local queue: "Up next · N" and a glass card per item, each with its 128 × 72
+   * thumbnail (the owner's decision of 2026-12-15: the cards of the old screens; a thumbnail that
+   * starts playback is at least 120 × 70, so 128 × 72). The current item is lit; why an item cannot
+   * play is said under it. Play, move up, move down and remove on every item. An item whose
+   * metadata the 30-day guard cleared shows "YouTube video", its id and no thumbnail.
    */
   let { queue, current, onOp }: { queue: QueueItem[]; current: number | null; onOp: (op: QueueOp) => void } = $props();
 
@@ -19,146 +21,91 @@
     "not-found": "unplayableNotFound",
     "embed-blocked": "unplayableEmbedBlocked",
   };
+
+  function detail(item: QueueItem): string {
+    if (item.title == null) return item.videoId;
+    return [item.channel, item.durationMs != null ? formatTime(item.durationMs) : null].filter(Boolean).join(" · ");
+  }
 </script>
 
 {#if queue.length === 0}
-  <p class="q__empty">{t("queueEmpty")}</p>
+  <p class="hint">{t("queueEmpty")}</p>
 {:else}
-  <ol class="q">
-    {#each queue as item, index (`${index}:${item.videoId}`)}
-      <li
-        class="q__row"
-        class:is-current={index === current}
-        class:is-unplayable={item.unplayable != null}
-        data-queue-index={index}
-        data-queue-current={index === current ? "true" : undefined}
-        data-unplayable={item.unplayable ?? undefined}
-        aria-current={index === current ? "true" : undefined}
-      >
-        <div class="q__text">
-          <span class="q__title">
-            {#if index === current}<span class="q__now">{t("nowPlayingItem")}</span>{/if}
-            {item.title ?? t("youtubeVideo")}
-          </span>
-          <span class="q__detail">
-            {#if item.title == null}
-              {item.videoId}
-            {:else}
-              {[item.channel, item.durationMs != null ? formatTime(item.durationMs) : null].filter(Boolean).join(" · ")}
-            {/if}
-          </span>
-          {#if item.unplayable}
-            <span class="q__reason">{t(REASONS[item.unplayable])}</span>
-          {/if}
-        </div>
-        <div class="q__actions">
-          <button type="button" class="q__button" aria-label={t("play")} data-action="queuePlay" onclick={() => onOp({ op: "play", index })}>
-            <Icon name="play" size={12} />
-          </button>
-          <button type="button" class="q__button" aria-label={t("moveUp")} data-action="queueUp" disabled={index === 0} onclick={() => onOp({ op: "move", from: index, to: index - 1 })}>
-            <Icon name="moveUp" size={12} />
-          </button>
-          <button
-            type="button"
-            class="q__button"
-            aria-label={t("moveDown")}
-            data-action="queueDown"
-            disabled={index === queue.length - 1}
-            onclick={() => onOp({ op: "move", from: index, to: index + 1 })}
-          >
-            <Icon name="moveDown" size={12} />
-          </button>
-          <button type="button" class="q__button" aria-label={t("remove")} data-action="queueRemove" onclick={() => onOp({ op: "remove", index })}>
-            <Icon name="removeRow" size={12} />
-          </button>
-        </div>
-      </li>
-    {/each}
-  </ol>
+  <div class="queue">
+    <div
+      class="queue__header"
+      style:font-size="{QUEUE_HEADER.fontSize}px"
+      style:letter-spacing="{QUEUE_HEADER.tracking}px"
+      style:color="rgba(255,255,255,{QUEUE_HEADER.opacity})"
+      style:padding="{QUEUE_HEADER.paddingTop}px {QUEUE_HEADER.paddingX}px {QUEUE_HEADER.paddingBottom}px"
+      data-queue-header
+    >
+      {t("upNext")} · {upNextCount(queue, current)}
+    </div>
+    <ol class="queue__list" style:gap="{QUEUE_ROW.spacing}px" style:padding="0 {QUEUE_LIST.paddingX}px {QUEUE_LIST.paddingBottom}px">
+      {#each queue as item, index (`${index}:${item.videoId}`)}
+        <li
+          data-queue-index={index}
+          data-queue-current={index === current ? "true" : undefined}
+          data-unplayable={item.unplayable ?? undefined}
+          aria-current={index === current ? "true" : undefined}
+        >
+          <QueueRow
+            title={item.title ?? t("youtubeVideo")}
+            detail={detail(item)}
+            reason={item.unplayable ? t(REASONS[item.unplayable]) : null}
+            thumbnailUrl={item.thumbnailUrl ?? null}
+            isCurrent={index === current}
+            unplayable={item.unplayable != null}
+            canMoveUp={index > 0}
+            canMoveDown={index < queue.length - 1}
+            onPlay={() => onOp({ op: "play", index })}
+            onMove={(up) => onOp({ op: "move", from: index, to: up ? index - 1 : index + 1 })}
+            onRemove={() => onOp({ op: "remove", index })}
+          />
+        </li>
+      {/each}
+    </ol>
+  </div>
 {/if}
 
 <style>
-  .q {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    margin: 0;
-    padding: 12px;
-    list-style: none;
-  }
-  .q__empty {
-    margin: 0;
-    padding: 24px 16px;
-    font: var(--font-body);
-    color: var(--text-secondary);
-    text-align: center;
-  }
-  .q__row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 8px 8px 8px 12px;
-    border-radius: 10px;
-  }
-  .q__row.is-current {
-    background: var(--surface-lit-fill);
-  }
-  .q__row.is-unplayable .q__title,
-  .q__row.is-unplayable .q__detail {
-    opacity: 0.5;
-  }
-  .q__text {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-  }
-  .q__title {
-    overflow: hidden;
-    font: var(--font-body-emphasis);
-    color: var(--text-primary);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .q__now {
-    margin-right: 6px;
-    font: var(--font-chrome);
-    color: var(--brand-accent);
-    text-transform: uppercase;
-  }
-  .q__detail,
-  .q__reason {
-    overflow: hidden;
-    font: var(--font-caption);
-    color: var(--text-secondary);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .q__reason {
-    color: #f0a35b;
-  }
-  .q__actions {
-    display: flex;
-    flex: none;
-    gap: 2px;
-  }
-  .q__button {
+  .hint {
     display: grid;
     place-items: center;
-    width: 28px;
-    height: 28px;
-    border: 0;
-    border-radius: 8px;
-    color: var(--text-control-label);
-    background: transparent;
-    cursor: pointer;
+    height: 100%;
+    margin: 0;
+    padding: 0 16px;
+    font-size: 13px;
+    color: rgba(255, 255, 255, 0.55);
+    text-align: center;
   }
-  .q__button:hover:not(:disabled) {
-    background: var(--surface-hover-fill);
+  .queue {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
   }
-  .q__button:disabled {
-    opacity: 0.3;
-    cursor: default;
+  .queue__header {
+    flex: none;
+    font-weight: 600;
+    text-transform: uppercase;
+  }
+  .queue__list {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    margin: 0;
+    overflow-y: auto;
+    list-style: none;
+    scrollbar-width: none;
+  }
+  .queue__list::-webkit-scrollbar {
+    display: none;
+  }
+  .queue__list > li {
+    display: flex;
+    flex-direction: column;
+    flex: none;
   }
 </style>

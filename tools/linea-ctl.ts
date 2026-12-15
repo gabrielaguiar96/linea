@@ -15,7 +15,7 @@
 //   linea-ctl wait --state found|not-found|retrying|loading|idle [--timeout MS]
 //   linea-ctl wait --player playing|paused|ended|idle|failed [--timeout MS]
 //   linea-ctl player search QUERY
-//   linea-ctl player add --id ID --title T --channel C --duration MS [--next]
+//   linea-ctl player add --id ID --title T --channel C --duration MS [--thumbnail URL] [--next]
 //     (a search result, as the page sends it: the app makes the queue item)
 //   linea-ctl player play N | remove N | move FROM TO | clear
 //   linea-ctl player open | leave
@@ -79,7 +79,7 @@ function playerRequest(args: string[]): ControlRequest {
         title: required(f, "title"),
         channel: required(f, "channel"),
         durationMs: count(required(f, "duration"), "--duration"),
-        thumbnailUrl: null,
+        thumbnailUrl: typeof f.thumbnail === "string" ? f.thumbnail : null,
         from: "innertube",
       };
       return post("add", { result, next: f.next === true, play: false });
