@@ -4,6 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use linea_core::artwork::{ArtworkProvider, ItunesArtwork};
+#[cfg(feature = "control")]
+use linea_core::artwork::ITUNES_SEARCH_URL;
 use linea_core::lyrics::{LrclibProvider, LyricsCache, NetEaseProvider, Resolver};
 #[cfg(feature = "control")]
 use crate::control::local_audio::{sync_fetcher, AudioSlot};
@@ -179,6 +181,9 @@ impl AppContext {
         #[cfg(not(feature = "control"))]
         let fetcher: Arc<dyn AudioFetcher> = Arc::new(SearchedAudio::new(searcher, Arc::new(OnDemandYtDlp::new(cache.clone()))));
         let sync: Arc<dyn SyncProvider> = Arc::new(AudioSync::new(fetcher, cache));
+        #[cfg(feature = "control")]
+        let artwork: Arc<dyn ArtworkProvider> = Arc::new(ItunesArtwork::with_base_url(local_itunes().map_or(ITUNES_SEARCH_URL.to_string(), |url| format!("{url}/search"))));
+        #[cfg(not(feature = "control"))]
         let artwork: Arc<dyn ArtworkProvider> = Arc::new(ItunesArtwork::default());
         let options = HubOptions { artwork: Some(artwork), sync: Some(sync), player: Some(player.clone()) };
         Ok(Self {
@@ -207,6 +212,20 @@ fn provider_base_url(env: Option<&str>, default: &str) -> String {
         Some(url) if !url.is_empty() => url.to_string(),
         _ => default.to_string(),
     }
+}
+
+/// `LINEA_ITUNES_URL` (control builds only; release builds always ask Apple): the base of a local
+/// iTunes, read once, without a trailing `/`. Its `/search` answers the cover searches, and covers on
+/// its origin pass the host check (`artwork_data_url_also`). The e2e runners point it at the lyrics
+/// fake, which answers both (`tests/media/lrclib-fake.ts`). Unset or empty: the real iTunes.
+#[cfg(feature = "control")]
+pub fn local_itunes() -> Option<&'static str> {
+    static URL: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    URL.get_or_init(|| {
+        let url = provider_base_url(std::env::var("LINEA_ITUNES_URL").ok().as_deref(), "");
+        (!url.is_empty()).then_some(url)
+    })
+    .as_deref()
 }
 
 /// The hub's audio sync: one `linea_sync::session` per track, with one speech server and one

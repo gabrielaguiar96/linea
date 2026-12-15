@@ -8,7 +8,7 @@ import { startLyricsFake } from "./lyrics-fake";
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
 const ctl = (...argv: string[]) => run(argv, { port });
 
-type State = { activeLine: number | null; lyrics: { status: string } };
+type State = { activeLine: number | null; lyrics: { status: string }; artwork?: { status: string; url: string | null } };
 const state = async () => (await ctl("state")).output as State;
 
 async function domContains(needles: string[], timeoutMs = 2_000): Promise<string> {
@@ -41,6 +41,22 @@ describe.if(process.env.LINEA_E2E === "1")("base, in the background", () => {
     expect(html).toContain('data-active="true"');
     // The fake's lyrics, never LRCLIB's (the ui e2e, run in the same app, may have fetched them first).
     expect(html).toContain("the cure line");
+  }, 20_000);
+
+  test("the cover comes from the local iTunes and is shown", async () => {
+    // The runners point LINEA_ITUNES_URL at the lyrics fake, which answers the cover searches too.
+    expect(process.env.LINEA_ITUNES_URL ?? process.env.LINEA_LRCLIB_URL).toBeTruthy();
+    let artwork: State["artwork"];
+    for (let i = 0; i < 50; i += 1) {
+      artwork = (await state()).artwork;
+      if (artwork?.status === "found") break;
+      await Bun.sleep(100);
+    }
+    expect(artwork?.status).toBe("found");
+    expect(artwork?.url).toStartWith(`${process.env.LINEA_LRCLIB_URL}/cover/`);
+    // Through `artwork_data_url`, as a `data:` image (the CSP allows no other).
+    const html = await domContains(['src="data:image/png;base64,']);
+    expect(html).toContain('src="data:image/png;base64,');
   }, 20_000);
 
   test("pause freezes the active line", async () => {

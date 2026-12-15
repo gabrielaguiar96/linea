@@ -9,8 +9,8 @@ mod tests;
 
 use async_trait::async_trait;
 
-pub use data_url::{artwork_data_url, default_artwork_dir, ArtworkFetchError};
-pub use itunes::ItunesArtwork;
+pub use data_url::{artwork_data_url, artwork_data_url_also, default_artwork_dir, ArtworkFetchError};
+pub use itunes::{ItunesArtwork, ITUNES_SEARCH_URL};
 
 use crate::lyrics::ProviderError;
 

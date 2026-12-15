@@ -216,3 +216,26 @@ async fn itunes_provider_finds_the_cover_of_a_youtube_video() {
     assert_eq!(cover.as_deref(), Some("https://is1-ssl.mzstatic.com/image/thumb/H/source/1200x1200bb.jpg"));
     assert_eq!(*terms.lock().unwrap(), vec!["Harry Styles Coming Up Roses".to_string()]);
 }
+
+/// The e2e's local iTunes (control builds, `LINEA_ITUNES_URL`): its covers are allowed from its own
+/// origin only, exactly (scheme, host and port), and every other host keeps the usual rule.
+#[test]
+fn a_local_covers_origin_is_matched_exactly() {
+    assert!(same_origin("http://127.0.0.1:47912/cover/a/1200x1200bb.png", "http://127.0.0.1:47912"));
+    assert!(same_origin("http://127.0.0.1:47912/x", "http://127.0.0.1:47912/search"));
+    assert!(!same_origin("http://127.0.0.1:47913/x", "http://127.0.0.1:47912"));
+    assert!(!same_origin("https://127.0.0.1:47912/x", "http://127.0.0.1:47912"));
+    assert!(!same_origin("http://user@127.0.0.1:47912/x", "http://127.0.0.1:47912"));
+    assert!(!same_origin("http://127.0.0.1.evil.example:47912/x", "http://127.0.0.1:47912"));
+}
+
+#[tokio::test]
+async fn a_local_covers_origin_serves_covers_and_nothing_else_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = serve(&[0x89, b'P', b'N', b'G', 9]).await;
+    let url = format!("{base}/cover/1200x1200bb.png");
+    assert!(matches!(artwork_data_url(&url, dir.path()).await, Err(ArtworkFetchError::NotAllowed)), "without the origin, refused");
+    let data = artwork_data_url_also(&url, dir.path(), Some(&base)).await.unwrap();
+    assert!(data.starts_with("data:image/png;base64,"));
+    assert!(matches!(artwork_data_url_also("https://evil.example/a.jpg", dir.path(), Some(&base)).await, Err(ArtworkFetchError::NotAllowed)));
+}

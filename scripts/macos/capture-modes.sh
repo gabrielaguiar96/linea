@@ -16,7 +16,7 @@ mkdir -p "$OUT"
 # app's whole life, so the waits below measure the app, never the network (AGENTS.md).
 export LINEA_CACHE_DIR="$(mktemp -d)" LINEA_CONFIG_DIR="$(mktemp -d)" LINEA_SYNC_OFFLINE=1 LINEA_YT_FAKE=1
 export LINEA_INNERTUBE_URL=http://127.0.0.1:47914 LINEA_DATA_API_URL=http://127.0.0.1:47914
-export LINEA_LRCLIB_URL=http://127.0.0.1:47915 LINEA_NETEASE_URL=http://127.0.0.1:47915
+export LINEA_LRCLIB_URL=http://127.0.0.1:47915 LINEA_NETEASE_URL=http://127.0.0.1:47915 LINEA_ITUNES_URL=http://127.0.0.1:47915
 APP=
 SEARCH=
 LYRICS=

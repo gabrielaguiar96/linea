@@ -11,7 +11,8 @@
 // only to run the real-YouTube e2e on their own machine, knowingly (scripts/youtube-real.ts). On
 // Linux, use run-linux.sh (Xvfb, no audio).
 // Env: LINEA_CONTROL_PORT (default 47900); LINEA_LRCLIB_URL, LINEA_NETEASE_URL, LINEA_INNERTUBE_URL,
-// LINEA_DATA_API_URL and LINEA_YT_FAKE reach the app as given. The command gets LINEA_APP_PID,
+// LINEA_DATA_API_URL and LINEA_YT_FAKE reach the app as given; LINEA_ITUNES_URL (the covers) too, and
+// it defaults to LINEA_LRCLIB_URL, whose fake answers the cover searches as well. The command gets LINEA_APP_PID,
 // LINEA_CACHE_DIR and LINEA_CONFIG_DIR.
 // LINEA_APP_BIN runs that binary instead of target/debug/linea (a CI artifact on a machine outside CI).
 // LINEA_SYNC_OFFLINE: 1 (the default) or 0, which only the real-YouTube e2e passes (the sync downloads
@@ -112,7 +113,9 @@ const config = mkdtempSync(join(tmpdir(), "linea-config-"));
 const links = runtime === null ? [] : ["models", "bin"].map((name) => join(cache, name));
 for (const link of links) symlinkSync(join(runtime!, link.slice(cache.length + 1)), link, process.platform === "win32" ? "junction" : "dir");
 const log = join(cache, "app.log");
-const env = { ...process.env, LINEA_CONTROL_PORT: port, LINEA_CACHE_DIR: cache, LINEA_CONFIG_DIR: config, LINEA_SYNC_OFFLINE: offline };
+/** The covers: the lyrics fake is the iTunes too (tests/media/lrclib-fake.ts), unless told otherwise. */
+const itunes = process.env.LINEA_ITUNES_URL ?? process.env.LINEA_LRCLIB_URL;
+const env = { ...process.env, LINEA_CONTROL_PORT: port, LINEA_CACHE_DIR: cache, LINEA_CONFIG_DIR: config, LINEA_SYNC_OFFLINE: offline, ...(itunes ? { LINEA_ITUNES_URL: itunes } : {}) };
 
 const logFd = openSync(log, "a");
 const child = Bun.spawn([app], { cwd: root, env, stdin: "ignore", stdout: logFd, stderr: logFd });
