@@ -79,6 +79,45 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     }
   }, TEST_LIMIT);
 
+  test("the_bar_sits_over_the_cover_column_and_never_over_the_lyrics", async () => {
+    await play("the cure", 60_000);
+    const evaluate = async (expression: string) => ((await ctl("eval", expression)).output as { value?: string } | null)?.value ?? "";
+    const rects = async () =>
+      JSON.parse(
+        await evaluate(
+          "JSON.stringify((() => { const r = (s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; }; return { bar: r('.regular-chrome'), body: r('.ptc__body'), input: r('[data-search-input]') }; })())",
+        ),
+      ) as { bar: number[] | null; body: number[] | null; input: number[] | null };
+    const overlaps = (a: number[], b: number[]) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+    for (const [size, surface] of [["420x640", "column"], ["820x480", "wide"]] as const) {
+      expect((await ctl("window", "--size", size)).code).toBe(0);
+      expect(await surfaceIs(surface)).toBe(true);
+      expect(await until(async () => {
+        const { bar, body } = await rects();
+        return bar !== null && body !== null && !overlaps(bar, body);
+      })).toBe(true);
+      // 🔍 opens the search in the lyrics' rectangle, under the bar (beside it in two columns).
+      expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+      expect(await until(async () => {
+        const { bar, body, input } = await rects();
+        return bar !== null && body !== null && input !== null && !overlaps(bar, input) && input[0] >= body[0] - 1 && input[2] <= body[2] + 1;
+      })).toBe(true);
+      // Again: back to the lyrics.
+      expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+      expect(await until(async () => (await rects()).input === null)).toBe(true);
+    }
+    // ⚙ opens the API key's settings in the same place.
+    expect((await ctl("click", "[data-player-tab=key]")).code).toBe(0);
+    expect(await until(async () => (await dom()).includes('data-player-tab="key"') && /data-player-tab="key"[^>]*aria-selected="true"|aria-selected="true"[^>]*data-player-tab="key"/.test(await dom()))).toBe(true);
+    expect((await ctl("click", "[data-player-tab=key]")).code).toBe(0);
+    // The dock bar has no top bar.
+    expect((await ctl("window", "--size", "600x90")).code).toBe(0);
+    expect(await surfaceIs("bar")).toBe(true);
+    expect((await rects()).bar).toBeNull();
+    expect((await ctl("window", "--size", "600x600")).code).toBe(0);
+    expect(await surfaceIs("column")).toBe(true);
+  }, TEST_LIMIT);
+
   test("no lyrics turns the window into the fixed mini-player, and back", async () => {
     await play("zzqx linea sem letra", 0, "not-found");
     expect(await surfaceIs("nolyrics")).toBe(true);

@@ -17,6 +17,9 @@
 //   linea-ctl player search QUERY
 //   linea-ctl player add --id ID --title T --channel C --duration MS [--thumbnail URL] [--next]
 //     (a search result, as the page sends it: the app makes the queue item)
+//   linea-ctl player choose --id ID --title T --channel C --duration MS [--thumbnail URL]
+//     (a result chosen in the regular window's search: the system player paused if it plays, the
+//     YouTube mode opened, the result played)
 //   linea-ctl player play N | remove N | move FROM TO | clear
 //   linea-ctl player open | leave
 //   linea-ctl player key KEY | --clear
@@ -63,6 +66,18 @@ function count(value: string | undefined, what: string): number {
 
 const PLAYER_STATUSES = ["playing", "paused", "ended", "idle", "failed"];
 
+/** A search result, as the page sends it: the app makes the queue item. */
+function searchResult(f: Record<string, string | true>) {
+  return {
+    videoId: required(f, "id"),
+    title: required(f, "title"),
+    channel: required(f, "channel"),
+    durationMs: count(required(f, "duration"), "--duration"),
+    thumbnailUrl: typeof f.thumbnail === "string" ? f.thumbnail : null,
+    from: "innertube",
+  };
+}
+
 function playerRequest(args: string[]): ControlRequest {
   const [sub, ...rest] = args;
   const post = (path: string, body: unknown): ControlRequest => ({ method: "POST", path: `${PREFIX}player/${path}`, body });
@@ -74,16 +89,10 @@ function playerRequest(args: string[]): ControlRequest {
     }
     case "add": {
       const f = flags(rest);
-      const result = {
-        videoId: required(f, "id"),
-        title: required(f, "title"),
-        channel: required(f, "channel"),
-        durationMs: count(required(f, "duration"), "--duration"),
-        thumbnailUrl: typeof f.thumbnail === "string" ? f.thumbnail : null,
-        from: "innertube",
-      };
-      return post("add", { result, next: f.next === true, play: false });
+      return post("add", { result: searchResult(f), next: f.next === true, play: false });
     }
+    case "choose":
+      return post("choose", { result: searchResult(flags(rest)) });
     case "play":
       return post("queue", { op: "play", index: count(rest[0], "player play N") });
     case "remove":

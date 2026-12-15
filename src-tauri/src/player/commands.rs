@@ -81,6 +81,22 @@ pub fn add_result(context: &AppContext, result: SearchResult, next: bool, play: 
     context.player.add(vec![result.into_item(now_ms())], next, play)
 }
 
+/// A search result chosen in the regular window: Linea's player takes over. The system's player is
+/// paused first, only if it is playing (asked once: a refusal is logged and the result plays
+/// anyway), then the YouTube mode opens and the result plays, next in the queue.
+#[tauri::command]
+pub fn player_choose(context: State<'_, AppContext>, result: SearchResult) -> PlayerState {
+    choose(&context, result)
+}
+
+pub fn choose(context: &AppContext, result: SearchResult) -> PlayerState {
+    if context.router.pause_system(now_ms()) == Some(false) {
+        tracing::warn!("the system player did not take the pause; Linea's player plays anyway");
+    }
+    set_mode(context, true);
+    add_result(context, result, true, true)
+}
+
 #[tauri::command]
 pub fn player_report(context: State<'_, AppContext>, report: PlayerReport) {
     context.player.report(report);

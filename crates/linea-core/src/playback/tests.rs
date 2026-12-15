@@ -398,6 +398,54 @@ fn router_acts_on_the_source_that_owns_the_clock() {
 }
 
 #[test]
+fn pausing_the_system_player_asks_only_a_playing_one() {
+    let system = system_playing("drivers license");
+    let router = SourceRouter::new(None, None, Some(system.clone()));
+    assert_eq!(router.pause_system(0), Some(true));
+    assert_eq!(*system.acted.lock().unwrap(), vec![PlaybackAction::Pause]);
+
+    // Paused already: nothing is asked.
+    system.track.lock().unwrap().as_mut().unwrap().playing = false;
+    assert_eq!(router.pause_system(0), None);
+    assert_eq!(system.acted.lock().unwrap().len(), 1);
+
+    // Nothing playing, or no system source at all.
+    *system.track.lock().unwrap() = None;
+    assert_eq!(router.pause_system(0), None);
+    assert_eq!(SourceRouter::new(None, None, None).pause_system(0), None);
+}
+
+#[test]
+fn pausing_the_system_player_leaves_the_fake_and_the_player_alone() {
+    // The fake owns the clock: the system player is still the one paused, and the fake keeps playing.
+    let fake = Arc::new(FakeSource::default());
+    fake.set(Some(now_playing("the cure", 0, 0, true)));
+    let system = system_playing("drivers license");
+    let router = SourceRouter::new(Some(fake.clone()), None, Some(system.clone()));
+    assert_eq!(router.pause_system(0), Some(true));
+    assert!(fake.current().unwrap().playing);
+    assert_eq!(*system.acted.lock().unwrap(), vec![PlaybackAction::Pause]);
+}
+
+/// A player that refuses every action.
+struct Refusing(NowPlaying);
+
+impl NowPlayingSource for Refusing {
+    fn name(&self) -> &'static str {
+        "system"
+    }
+    fn current(&self) -> Option<NowPlaying> {
+        Some(self.0.clone())
+    }
+}
+
+#[test]
+fn a_system_player_that_refuses_the_pause_is_reported() {
+    let router = SourceRouter::new(None, None, Some(Arc::new(Refusing(now_playing("drivers license", 0, 0, true)))));
+    assert_eq!(router.pause_system(0), Some(false));
+}
+
+#[test]
 fn router_without_sources_is_empty() {
     let router = SourceRouter::new(None, None, None);
     assert!(router.current().is_none());

@@ -93,7 +93,7 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   `widget_referrer`). The page sends the frame no Referer (`referrerpolicy="no-referrer"`, owner's
   decision 7). A control build logs to stderr (`src-tauri/src/control/log.rs`: the sync at info,
   the rest at warn), which every runner keeps as the app's `app.log`. The control CLI drives the
-  player: `player search | add | play | remove | move | clear | open | leave | key | audio`,
+  player: `player search | add | choose | play | remove | move | clear | open | leave | key | audio`,
   `window --size | --hide | --minimize` and `wait --player`.
 - **Its e2e with the fake player:** above, in "How to test".
 - **The e2e with the real YouTube** (`tests/e2e/player-youtube.e2e.test.ts`, `LINEA_E2E_YOUTUBE=1`):

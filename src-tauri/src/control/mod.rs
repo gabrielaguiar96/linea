@@ -151,6 +151,24 @@ mod tests {
         assert!(matches!(route("POST", "/__linea_control/player/queue", add), Err(RouteError::BadRequest(_))));
     }
 
+    /// `player choose` sends a search result as the regular window's search does (`player_choose`).
+    #[test]
+    fn player_choose_takes_a_search_result() {
+        use linea_core::player::ItemSource;
+        use linea_core::youtube::SearchResult;
+        let body = r#"{"result":{"videoId":"lineaplay02","title":"Linea player two","channel":"Linea E2E","durationMs":20000,"thumbnailUrl":null,"from":"innertube"}}"#;
+        let result = SearchResult {
+            video_id: "lineaplay02".into(),
+            title: "Linea player two".into(),
+            channel: "Linea E2E".into(),
+            duration_ms: 20_000,
+            thumbnail_url: None,
+            from: ItemSource::Innertube,
+        };
+        assert_eq!(route("POST", "/__linea_control/player/choose", body), Ok(ControlRequest::PlayerChoose(result)));
+        assert!(matches!(route("POST", "/__linea_control/player/choose", "{}"), Err(RouteError::BadRequest(_))));
+    }
+
     /// `player/audio` gives the sync the audio of one player video, and only a YouTube video id can
     /// name it.
     #[test]
