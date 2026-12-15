@@ -10,6 +10,7 @@
   import { panelTintAlpha } from "../lib/panelContrast";
   import { type Stamp, stamped } from "../lib/stamp";
   import type { QueueOp, SearchResult, SyncStatus, WirePlayer } from "../lib/state";
+  import { BACKDROP, backdropDarken, readThumbnail } from "./backdrop";
   import KeySettings from "./KeySettings.svelte";
   import { type Rect, playerLayout } from "./layout";
   import PlayerChrome, { type PlayerPanel } from "./PlayerChrome.svelte";
@@ -24,8 +25,10 @@
    * The YouTube mode, in the old app's look (owner's decision, 2026-12-15): the glass pill bar on
    * top, the video, the title and transport strip right under it, and the panel (lyrics, queue,
    * search, API key), each in its own rectangle (`playerLayout`). The whole surface is tinted by the
-   * playing video's thumbnail (`coverTint`, as the old screens are by the cover); beside the video
-   * the panel is the old glass column.
+   * playing video's thumbnail (`coverTint`, as the old screens are by the cover); the video's area
+   * (`layout.backdrop`) is the thumbnail itself, blurred and tinted, behind the pill bar, the video and
+   * the strip, as the old cover column was the cover (`backdrop.ts`); beside the video the panel is
+   * the old glass column.
    *
    * Nothing sits over the video: no glass, scrim, lens, drag area or control. The rectangles never
    * overlap it, and no element whose box holds it drags the window or filters what is behind it:
@@ -100,11 +103,15 @@
   const status = $derived(player?.status ?? { status: "idle" as const });
   const note = $derived(status.status === "failed" ? t("playerFailed") : status.status === "loading" ? t("playerLoading") : null);
 
-  // The tint: the edge of the playing video's thumbnail, read once it can be read (the same path as
-  // the covers), stamped with the thumbnail it came from so a new video never wears the last one's.
+  // The tint (the edge of the playing video's thumbnail) and the backdrop (its picture, small, for the
+  // page to blur, and the darkening white text needs on it), read once the thumbnail can be read (the
+  // same path as the covers), stamped with the thumbnail they came from so a new video never wears
+  // the last one's.
   const thumbnailUrl = $derived(currentItem?.thumbnailUrl ?? null);
   let tintStamp = $state<Stamp<HSB>>(null);
   const tint = $derived(stamped(tintStamp, thumbnailUrl));
+  let backdropStamp = $state<Stamp<{ src: string; darken: number }>>(null);
+  const backdrop = $derived(stamped(backdropStamp, thumbnailUrl));
   $effect(() => {
     const url = thumbnailUrl;
     if (url === null) return;
@@ -118,7 +125,10 @@
           const edge = sampleEdgeHSB(image);
           if (edge === null) return;
           const read = edgeTint(edge);
-          tintStamp = { key: url, value: glassColorForWhiteLyrics(read.color, read.isLight) };
+          const color = glassColorForWhiteLyrics(read.color, read.isLight);
+          tintStamp = { key: url, value: color };
+          const picture = readThumbnail(image);
+          if (picture !== null) backdropStamp = { key: url, value: { src: picture.src, darken: backdropDarken(picture.cells, color) } };
         });
       };
       image.src = dataUrl;
@@ -144,7 +154,19 @@
   data-player-status={status.status}
   data-player-reason={status.status === "failed" ? status.reason : undefined}
   data-player-tinted={tint === null ? "false" : "true"}
+  data-player-backdrop={backdrop === null ? "false" : "true"}
 >
+  <!-- The video's area: the thumbnail, blurred and tinted, BEHIND the pill bar, the video and the
+       strip (it comes first, and nothing in it takes the pointer). Without a thumbnail the surface's
+       flat tint shows, as before. -->
+  <div class="yt__backdrop" class:is-below={layout.mode === "below"} style={place(layout.backdrop)} aria-hidden="true">
+    {#if backdrop}
+      <img class="yt__backdrop-art" src={backdrop.src} alt="" style:filter="blur({BACKDROP.blurPx}px) saturate(1.15)" />
+      <div class="yt__backdrop-tint" style:opacity={BACKDROP.tintOpacity}></div>
+      <div class="yt__backdrop-darken" style:background="rgba(0,0,0,{backdrop.darken})"></div>
+    {/if}
+  </div>
+
   <!-- The glass column beside the video: in its own rectangle, under the panel's content. -->
   {#if layout.mode === "beside"}
     <div class="yt__glass" style={place(layout.panel)} aria-hidden="true">
@@ -203,9 +225,36 @@
   .yt__top,
   .yt__strip,
   .yt__panel,
-  .yt__glass {
+  .yt__glass,
+  .yt__backdrop {
     position: absolute;
     box-sizing: border-box;
+  }
+  /* The old cover column (`.ptc__art`, `object-fit: cover`), blurred: scaled past its box so the
+     blur's soft rim falls outside, clipped by the box. */
+  .yt__backdrop {
+    overflow: hidden;
+    pointer-events: none;
+  }
+  /* Below, the panel's tint continues it: its foot fades into the panel instead of a hard edge. */
+  .yt__backdrop.is-below {
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+  }
+  .yt__backdrop-art,
+  .yt__backdrop-tint,
+  .yt__backdrop-darken {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .yt__backdrop-art {
+    object-fit: cover;
+    transform: scale(1.2);
+  }
+  .yt__backdrop-tint {
+    background-image: linear-gradient(to bottom, var(--tint-top), var(--tint-bottom));
   }
   /* `.ptc__glass`: the light base under the tint is what makes the column glass and not a grey
      slab; the 1 px highlight on its left edge is the seam. */

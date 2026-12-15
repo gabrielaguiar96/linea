@@ -223,22 +223,23 @@ async function probeSources(seconds: number): Promise<string[]> {
   return [...new Set((await probeTimeline(seconds)).map(([, reading]) => reading))];
 }
 
-/** The video's box, the panel's, the pill bar's and the strip's, and a 5 × 5 hit grid over the
- *  video, against the layout rule. */
+/** The video's box, the panel's, the pill bar's, the strip's and the backdrop's, and a 5 × 5 hit grid
+ *  over the video, against the layout rule. */
 const GRID = `(() => {
   const f = document.querySelector('iframe[data-yt-player]');
   const p = document.querySelector('.yt__panel');
   const h = document.querySelector('.yt__top');
   const s = document.querySelector('.yt__strip');
+  const b = document.querySelector('.yt__backdrop');
   const layout = document.querySelector('[data-player-layout]')?.dataset.playerLayout ?? '';
-  if (!f || !p || !h || !s) return JSON.stringify({ layout, hits: -1 });
+  if (!f || !p || !h || !s || !b) return JSON.stringify({ layout, hits: -1 });
   const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height }; };
   const r = f.getBoundingClientRect();
   let hits = 0;
   for (let i = 0; i < 5; i += 1) for (let j = 0; j < 5; j += 1) if (document.elementFromPoint(r.left + (r.width * (i + 0.5)) / 5, r.top + (r.height * (j + 0.5)) / 5) === f) hits += 1;
-  return JSON.stringify({ layout, hits, video: box(f), panel: box(p), header: box(h), strip: box(s), tinted: document.querySelector('[data-player-tinted]')?.dataset.playerTinted ?? '', innerWidth, innerHeight });
+  return JSON.stringify({ layout, hits, video: box(f), panel: box(p), header: box(h), strip: box(s), backdrop: box(b), tinted: document.querySelector('[data-player-tinted]')?.dataset.playerTinted ?? '', filled: document.querySelector('[data-player-backdrop]')?.dataset.playerBackdrop ?? '', innerWidth, innerHeight });
 })()`;
-type Grid = { layout: string; hits: number; video: Rect; panel: Rect; header: Rect; strip: Rect; tinted: string; innerWidth: number; innerHeight: number };
+type Grid = { layout: string; hits: number; video: Rect; panel: Rect; header: Rect; strip: Rect; backdrop: Rect; tinted: string; filled: string; innerWidth: number; innerHeight: number };
 const near = (a: Rect, b: Rect) => Math.abs(a.x - b.x) <= 1 && Math.abs(a.y - b.y) <= 1 && Math.abs(a.width - b.width) <= 1 && Math.abs(a.height - b.height) <= 1;
 
 /** The settled grid at `size`: the requested layout, the same twice in a row. */
@@ -464,15 +465,18 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
           await searchInUi(QUERY);
           const grid = await gridAt(size, mode);
           const rule = playerLayout(grid.innerWidth, grid.innerHeight);
-          log(`grid ${os} ${size}: ${JSON.stringify(grid)} rule ${JSON.stringify({ header: rule.header, video: rule.video, strip: rule.strip, panel: rule.panel })}`);
+          log(`grid ${os} ${size}: ${JSON.stringify(grid)} rule ${JSON.stringify({ header: rule.header, video: rule.video, strip: rule.strip, panel: rule.panel, backdrop: rule.backdrop })}`);
           check(`${mode}: 25 of 25 points on the video`, grid.hits === 25, grid.hits);
           check(`${mode}: the video at least 480 × 270`, grid.video.width >= 480 && grid.video.height >= 270, grid.video);
           check(
-            `${mode}: the video, the strip, the pill bar and the panel where the layout rule puts them`,
-            near(grid.video, rule.video) && near(grid.panel, rule.panel) && near(grid.header, rule.header) && near(grid.strip, rule.strip),
+            `${mode}: the video, the strip, the pill bar, the panel and the backdrop where the layout rule puts them`,
+            near(grid.video, rule.video) && near(grid.panel, rule.panel) && near(grid.header, rule.header) && near(grid.strip, rule.strip) && near(grid.backdrop, rule.backdrop),
             { grid, rule },
           );
           check(`${mode}: the surface is tinted by the thumbnail`, grid.tinted === "true", grid.tinted);
+          // The bands around the video are the thumbnail, blurred, behind it (the 25 hits above say
+          // it is behind): the owner's decision of 2026-12-15.
+          check(`${mode}: the video's area is filled with the thumbnail`, grid.filled === "true", grid.filled);
           shoot(`youtube-${mode}-search`);
           for (const tab of ["queue", "lyrics"] as const) {
             expect((await ctl("click", `[data-player-tab=${tab}]`)).code).toBe(0);

@@ -5,6 +5,7 @@
   import { QUEUE_ROW_OPACITY, formatTime } from "../lib/design";
   import { t } from "../lib/i18n";
   import type { SearchResult } from "../lib/state";
+  import { RESULT_CARD_PADDING_Y } from "./searchFit";
   import { THUMB } from "./thumb";
 
   /**
@@ -21,7 +22,7 @@
     cardRadius: 12,
     gap: 12,
     paddingX: 10,
-    paddingY: 9,
+    paddingY: RESULT_CARD_PADDING_Y,
     titleSize: 15,
     subtitleSize: 12.5,
     subtitleOpacity: 0.62,

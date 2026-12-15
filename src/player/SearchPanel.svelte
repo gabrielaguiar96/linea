@@ -5,6 +5,7 @@
   import { type StringKey, t } from "../lib/i18n";
   import type { SearchResult } from "../lib/state";
   import type { SearchSession, SearchView } from "./search";
+  import { searchFieldRow } from "./searchFit";
   import SearchResultRow from "./SearchResultRow.svelte";
 
   /**
@@ -27,6 +28,9 @@
   let view = $state<SearchView>(untrack(() => session.get()));
   $effect(() => session.subscribe((next) => (view = next)));
   const results = $derived(view.results);
+  let panelHeight = $state(0);
+  /** The old spacing, or the compact one where it would clip the first card (`searchFit.ts`). */
+  const row = $derived(searchFieldRow(panelHeight));
 
   const ERRORS: Record<string, StringKey> = {
     network: "searchNetwork",
@@ -36,9 +40,10 @@
   };
 </script>
 
-<div class="search">
+<div class="search" bind:clientHeight={panelHeight}>
   <form
     class="field-row"
+    style:padding="{row.top}px 12px {row.below}px"
     onsubmit={(event) => {
       event.preventDefault();
       void session.run();
@@ -46,7 +51,7 @@
   >
     <!-- `resumeGlassBackground(Capsule, darkPlate: true)`: a black plate under the glass, so white
          text stays legible on a light tint. -->
-    <div class="field">
+    <div class="field" style:height="{row.height}px">
       <button class="field__icon" type="submit" aria-label={t("searchButton")} title={t("searchButton")} data-action="search">
         <Icon name="search" size={14} />
       </button>
@@ -69,7 +74,7 @@
     </div>
   </form>
 
-  <div class="results">
+  <div class="results" style:padding-bottom="{row.bottom}px">
     {#if view.searching}
       <div class="searching">
         <svg class="spinner" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
@@ -102,7 +107,8 @@
   }
 
   /* `InPlayerSearchColumn`: 12 at the sides; 12 above (16 in the old column, which had no bar over it
-     in the beside layout; here the pill bar or the strip is the neighbour) and 10 below the field. */
+     in the beside layout; here the pill bar or the strip is the neighbour) and 10 below the field.
+     The vertical numbers come from `searchFieldRow` (compact in the short panels below the video). */
   .field-row {
     flex: none;
     margin: 0;
@@ -129,7 +135,7 @@
     flex: none;
     place-items: center;
     width: 36px;
-    height: 36px;
+    height: min(36px, 100%);
     margin-left: 6px;
     padding: 0;
     border: 0;
@@ -174,7 +180,7 @@
     flex: none;
     place-items: center;
     width: 36px;
-    height: 36px;
+    height: min(36px, 100%);
     margin-right: 4px;
     padding: 0;
     border: 0;
@@ -184,7 +190,7 @@
     cursor: pointer;
   }
 
-  /* `SearchResultsList`: 10 at the sides (the old column), 14 below. */
+  /* `SearchResultsList`: 10 at the sides (the old column), 14 below (or 4, compact). */
   .results {
     display: flex;
     flex: 1;
