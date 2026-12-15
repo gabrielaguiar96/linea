@@ -22,6 +22,11 @@ const PIPE_SETTLE: Duration = Duration::from_secs(2);
 const UPDATE_EVERY_SECS: u64 = 24 * 60 * 60;
 /// What yt-dlp prints when YouTube changed and the extractor is out of date.
 const EXTRACTION_ERROR: &str = "ERROR: [youtube]";
+/// What yt-dlp prints when YouTube refuses the URL it was given (an `ERROR:` line with it). Measured
+/// on the exact download command, with no player running: 11 of 64 downloads refused, with the pinned
+/// and the newest yt-dlp alike, with and without a JS runtime, and the same client every time
+/// (docs/spikes/sync-gate/results/embed.md, "Download do áudio: 403 do YouTube").
+const REFUSAL: &str = "HTTP Error 403";
 /// Written next to the binary: when `-U` last ran (Unix seconds).
 const UPDATE_STAMP: &str = "yt-dlp.last-update";
 
@@ -166,9 +171,15 @@ impl Output {
         !self.success || self.stderr.lines().any(|line| line.starts_with("ERROR:"))
     }
 
-    /// yt-dlp's extractor is out of date: an `ERROR: [youtube]` line (not text that merely mentions it).
+    /// yt-dlp's extractor is out of date: an `ERROR: [youtube]` line (not text that merely mentions it)
+    /// that is not a refusal.
     fn extraction_failed(&self) -> bool {
-        self.stderr.lines().any(|line| line.starts_with(EXTRACTION_ERROR))
+        !self.refused() && self.stderr.lines().any(|line| line.starts_with(EXTRACTION_ERROR))
+    }
+
+    /// YouTube refused the request: an `ERROR:` line with `HTTP Error 403`, whatever else it names.
+    fn refused(&self) -> bool {
+        self.stderr.lines().any(|line| line.starts_with("ERROR:") && line.contains(REFUSAL))
     }
 
     fn error_text(&self) -> String {
@@ -293,18 +304,40 @@ impl YtDlp {
         Ok(Output { success: status.success(), stdout, stderr })
     }
 
-    /// `run`, and on an extraction error (YouTube changed) one `-U` per 24 h, then one more try.
-    async fn run_updating(&self, args: &[String], limit: Duration, partials: &[PathBuf]) -> Result<Output, FetchError> {
-        let output = self.run(args, limit, partials).await?;
-        if !output.extraction_failed() || !self.take_update_slot().await {
-            return Ok(output);
+    /// `run`, and the same run again on two outputs, each at most once per call, whatever the order:
+    /// - an extraction error (YouTube changed): one `-U` per 24 h, then one more try;
+    /// - a refusal (`HTTP Error 403`), only when `refusal_retry` holds (a download): one more try, after
+    ///   the files of the refused one are deleted. The owner's rule (2026-12-15) for a transient refusal,
+    ///   measured at about 1 in 6 downloads: a retry fails alone with about the same odds, so both fail
+    ///   in about 1 in 36. Never on another error, and a refusal never runs `-U`.
+    ///
+    /// So a call runs yt-dlp at most 3 times, plus one `-U`.
+    async fn run_updating(&self, args: &[String], limit: Duration, partials: &[PathBuf], refusal_retry: Option<&[PathBuf]>) -> Result<Output, FetchError> {
+        let (mut updated, mut retried) = (false, false);
+        loop {
+            let output = self.run(args, limit, partials).await?;
+            if output.refused() {
+                let Some(files) = refusal_retry.filter(|_| !retried) else { return Ok(output) };
+                retried = true;
+                tracing::warn!(error = %output.error_text(), "yt-dlp was refused: one more try");
+                for file in files.iter().chain(partials) {
+                    let _ = std::fs::remove_file(file);
+                }
+                continue;
+            }
+            if !output.extraction_failed() || updated {
+                return Ok(output);
+            }
+            updated = true;
+            if !self.take_update_slot().await {
+                return Ok(output);
+            }
+            match self.run(&["-U".to_string()], UPDATE_TIMEOUT, &[]).await {
+                Ok(update) if update.failed() => tracing::warn!(error = %update.error_text(), "yt-dlp -U failed"),
+                Ok(_) => tracing::info!("yt-dlp updated itself"),
+                Err(error) => tracing::warn!(%error, "yt-dlp -U did not finish"),
+            }
         }
-        match self.run(&["-U".to_string()], UPDATE_TIMEOUT, &[]).await {
-            Ok(update) if update.failed() => tracing::warn!(error = %update.error_text(), "yt-dlp -U failed"),
-            Ok(_) => tracing::info!("yt-dlp updated itself"),
-            Err(error) => tracing::warn!(%error, "yt-dlp -U did not finish"),
-        }
-        self.run(args, limit, partials).await
     }
 
     /// Whether this call may run `-U`: the last one was 24 h ago or more. The time is written first,
@@ -328,7 +361,7 @@ impl YtDlp {
 #[async_trait::async_trait]
 impl AudioFetcher for YtDlp {
     async fn find(&self, kind: SourceKind, title: &str, artist: &str, duration_ms: u64) -> Result<Option<String>, FetchError> {
-        let output = self.run_updating(&search_args(artist, title), self.limits.0, &[]).await?;
+        let output = self.run_updating(&search_args(artist, title), self.limits.0, &[], None).await?;
         if output.failed() {
             return Err(FetchError::Failed(output.error_text()));
         }
@@ -343,7 +376,7 @@ impl AudioFetcher for YtDlp {
         check_video_id(video_id)?;
         let files = audio_paths(dir, video_id);
         let partials = partial_files(&files);
-        let result = self.run_updating(&download_args(video_id, dir), self.limits.1, &partials).await;
+        let result = self.run_updating(&download_args(video_id, dir), self.limits.1, &partials, Some(&files)).await;
         let written = files.iter().find(|file| file.is_file()).cloned();
         let failure = match (result, &written) {
             (Ok(output), _) if output.failed() => FetchError::Failed(output.error_text()),

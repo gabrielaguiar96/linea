@@ -290,19 +290,114 @@ echo '{"id":"nodur","title":"the cure","channel":"Olivia","duration":null}'
         assert_eq!(file, out.path().join("abc.m4a"));
     }
 
+    /// What yt-dlp prints when YouTube refuses the audio URL (measured on the real one).
+    const REFUSED: &str = "ERROR: unable to download video data: HTTP Error 403: Forbidden";
+
+    /// The number of this run of the fake (1, 2, ...), kept in `dir/runs`.
+    fn counted(dir: &Path) -> String {
+        format!("n=$(( $(cat '{0}' 2>/dev/null || echo 0) + 1 )); echo $n > '{0}'", dir.join("runs").display())
+    }
+
     #[tokio::test]
-    async fn a_failed_download_leaves_no_partial_file_and_no_update() {
+    async fn two_refused_downloads_give_up_and_leave_no_partial_file_nor_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let ytdlp = fake_ytdlp(dir.path(), &format!("{OUT}; echo x > \"$(echo \"$out\" | sed 's/%(ext)s/webm/').part\"; echo \"{REFUSED}\" >&2; exit 1"));
+        let error = ytdlp.download("abc", out.path()).await.unwrap_err();
+        assert!(matches!(&error, FetchError::Failed(text) if text.contains("HTTP Error 403")), "{error}");
+        assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
+        // The refusal is retried once, never more, and is not an extraction error: no `-U`.
+        let runs = calls(dir.path());
+        assert_eq!(runs.len(), 2, "{runs:?}");
+        assert_eq!(runs[0], runs[1]);
+    }
+
+    #[tokio::test]
+    async fn a_refused_download_is_retried_once_and_can_succeed() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let first_part = out.path().join("abc.webm.part");
+        // The 1st run leaves a partial file and is refused; the 2nd finds no partial file and writes the audio.
+        let body = format!(
+            "{count}; {OUT}; f=\"$(echo \"$out\" | sed 's/%(ext)s/webm/')\"
+if [ $n = 1 ]; then echo x > \"$f.part\"; echo \"{REFUSED}\" >&2; exit 1; fi
+[ -e \"$f.part\" ] && {{ echo 'ERROR: the partial file of the refused run is still there' >&2; exit 1; }}
+echo audio > \"$f\"",
+            count = counted(dir.path())
+        );
+        let ytdlp = fake_ytdlp(dir.path(), &body);
+        let file = ytdlp.download("abc", out.path()).await.unwrap();
+        assert_eq!(file, out.path().join("abc.webm"));
+        assert!(!first_part.exists());
+        assert_eq!(calls(dir.path()).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_failed_download_that_is_not_a_refusal_is_not_retried() {
+        for error in ["ERROR: unable to download video data: HTTP Error 404: Not Found", "ERROR: Unable to download webpage: timed out"] {
+            let dir = tempfile::tempdir().unwrap();
+            let out = tempfile::tempdir().unwrap();
+            let ytdlp = fake_ytdlp(dir.path(), &format!("echo \"{error}\" >&2; exit 1"));
+            assert!(ytdlp.download("abc", out.path()).await.is_err());
+            assert_eq!(calls(dir.path()).len(), 1, "{error}");
+        }
+        // A search is never retried on a refusal: only the download is (the owner's rule).
+        let dir = tempfile::tempdir().unwrap();
+        let ytdlp = fake_ytdlp(dir.path(), &format!("echo \"{REFUSED}\" >&2; exit 1"));
+        assert!(ytdlp.find(SourceKind::App, "t", "a", 1000).await.is_err());
+        assert_eq!(calls(dir.path()).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_refusal_never_triggers_the_update() {
+        // Even when yt-dlp tags it with the extractor's name.
         let dir = tempfile::tempdir().unwrap();
         let out = tempfile::tempdir().unwrap();
         let ytdlp = fake_ytdlp(
             dir.path(),
-            &format!("{OUT}; echo x > \"$(echo \"$out\" | sed 's/%(ext)s/webm/').part\"; echo \"ERROR: unable to download video data: HTTP Error 403\" >&2"),
+            r#"[ "$1" = "-U" ] && exit 0
+echo "ERROR: [youtube] abc: Unable to download API page: HTTP Error 403: Forbidden" >&2; exit 1"#,
         );
+        assert!(ytdlp.download("abc", out.path()).await.is_err());
+        let runs = calls(dir.path());
+        assert_eq!(runs.len(), 2, "{runs:?}");
+        assert!(!runs.iter().any(|c| c == "-U"), "{runs:?}");
+        assert!(!dir.path().join("yt-dlp.last-update").exists());
+    }
+
+    #[tokio::test]
+    async fn a_download_retries_at_most_once_for_each_reason() {
+        // Refused, then an extraction error (`-U` and its retry), then refused again: no 3rd retry.
+        let dir = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let body = format!(
+            r#"[ "$1" = "-U" ] && exit 0
+{count}
+[ $n = 2 ] && {{ echo "ERROR: [youtube] abc: extractor is outdated" >&2; exit 1; }}
+echo "{REFUSED}" >&2; exit 1"#,
+            count = counted(dir.path())
+        );
+        let ytdlp = fake_ytdlp(dir.path(), &body);
         let error = ytdlp.download("abc", out.path()).await.unwrap_err();
         assert!(matches!(&error, FetchError::Failed(text) if text.contains("HTTP Error 403")), "{error}");
-        assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
-        // Not an extraction error: no `-U`, no retry.
-        assert_eq!(calls(dir.path()).len(), 1);
+        let runs = calls(dir.path());
+        assert_eq!(runs.len(), 4, "{runs:?}");
+        assert_eq!(runs.iter().filter(|c| *c == "-U").count(), 1, "{runs:?}");
+        assert_eq!(runs[2], "-U");
+        // The other order: an extraction error first, then two refusals.
+        let dir = tempfile::tempdir().unwrap();
+        let body = format!(
+            r#"[ "$1" = "-U" ] && exit 0
+{count}
+[ $n = 1 ] && {{ echo "ERROR: [youtube] abc: extractor is outdated" >&2; exit 1; }}
+echo "{REFUSED}" >&2; exit 1"#,
+            count = counted(dir.path())
+        );
+        let ytdlp = fake_ytdlp(dir.path(), &body);
+        assert!(ytdlp.download("abc", out.path()).await.is_err());
+        let runs = calls(dir.path());
+        assert_eq!(runs.len(), 4, "{runs:?}");
+        assert_eq!(runs[1], "-U");
     }
 
     #[tokio::test]
