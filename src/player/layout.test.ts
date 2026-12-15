@@ -141,8 +141,14 @@ describe("player layout", () => {
         const clear = [video, header, strip, panel].every((r) => disjoint(band, r));
         expect({ size: [width, height], band, clear, inBackdrop: contains(backdrop, band) }).toEqual({ size: [width, height], band, clear: true, inBackdrop: true });
       }
-      for (let i = 0; i < bands.length; i += 1) for (let j = i + 1; j < bands.length; j += 1) expect(disjoint(bands[i], bands[j])).toBe(true);
       // Together with the pill bar, the video and the strip they are the whole backdrop: no gap left.
+      // The area sum counts that only if every piece is disjoint from every other, so say so here too.
+      const pieces = [header, video, strip, ...bands];
+      for (let i = 0; i < pieces.length; i += 1) {
+        for (let j = i + 1; j < pieces.length; j += 1) {
+          expect({ size: [width, height], a: pieces[i], b: pieces[j], disjoint: disjoint(pieces[i], pieces[j]) }).toEqual({ size: [width, height], a: pieces[i], b: pieces[j], disjoint: true });
+        }
+      }
       const covered = [header, video, strip, ...bands].reduce((sum, r) => sum + area(r), 0);
       expect({ size: [width, height], covered }).toEqual({ size: [width, height], covered: area(backdrop) });
     }
