@@ -57,15 +57,9 @@ jobs:
       - name: Gate (Xvfb, the app and the probe on one private D-Bus, audio to fakesink)
         if: github.event_name == 'workflow_dispatch'
         timeout-minutes: 45
-        run: |
-          Xvfb :97 -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 &
-          sleep 1
-          export DISPLAY=:97 PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
-          export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
-          # No sound server: the WebKitGTK autoaudiosink falls to fakesink, so the player runs and nothing sounds.
-          export GST_PLUGIN_FEATURE_RANK=pulsesink:NONE,pipewiresink:NONE,alsasink:NONE,osssink:NONE,oss4sink:NONE,openalsink:NONE,jackaudiosink:NONE
-          export GST_DEBUG=autodetect:4
-          dbus-run-session -- bash scripts/embed-gate/run.sh gate-out
+        # run.sh makes its own Xvfb, its own private D-Bus session and the silent audio on Linux; the
+        # outer session only keeps the job off the runner's bus.
+        run: dbus-run-session -- bash scripts/embed-gate/run.sh gate-out
       - uses: actions/upload-artifact@v4
         if: always() && github.event_name == 'workflow_dispatch'
         with:
