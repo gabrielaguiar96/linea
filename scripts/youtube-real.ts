@@ -40,6 +40,21 @@ function sh(argv: string[], cwd = root): void {
 }
 
 let status = 1;
+let child: ReturnType<typeof Bun.spawn> | null = null;
+/** The extracted binaries go once nothing runs them: after the child (which got the same Ctrl-C and
+ *  cleans up its own app) has ended. */
+let removing: Promise<void> | null = null;
+const removeWork = () =>
+  (removing ??= (async () => {
+    if (child) await child.exited;
+    rmSync(work, { recursive: true, force: true });
+  })());
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
+  process.on(signal, () => {
+    console.error(`youtube-real.ts: ${signal}; waiting for the run to stop, then deleting ${work}`);
+    void removeWork().then(() => process.exit(code));
+  });
+}
 try {
   let tgz = resolve(source);
   if (/^\d+$/.test(source)) {
@@ -72,11 +87,11 @@ try {
     env.LINEA_MEDIAREMOTE_DIR = join(bin, "mra");
     env.LINEA_CRISPASR_BIN = join(bin, "crispasr");
   }
-  const run = Bun.spawn(["bun", "scripts/run-app.ts", "bun", "test", "tests/e2e/player-youtube.e2e.test.ts"], { cwd: root, env, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
-  status = await run.exited;
+  child = Bun.spawn(["bun", "scripts/run-app.ts", "bun", "test", "tests/e2e/player-youtube.e2e.test.ts"], { cwd: root, env, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+  status = await child.exited;
 } catch (error) {
   console.error(`youtube-real.ts: ${error instanceof Error ? error.message : error}`);
 } finally {
-  rmSync(work, { recursive: true, force: true });
+  await removeWork();
 }
 process.exit(status);

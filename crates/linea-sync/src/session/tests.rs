@@ -954,3 +954,80 @@ async fn a_hang_in_blocking_work_fails_the_test() {
     });
     within_wall(Duration::from_millis(200), blocked).await.unwrap();
 }
+
+/// What the session logs, as text. One subscriber for the whole test binary, set once: a
+/// subscriber per test (`set_default`) races with the other tests over each callsite's cached
+/// interest. Each line carries its thread's name, and a `#[tokio::test]` runs its session on the
+/// test's own thread, named after the test.
+struct Logged;
+
+static LOG: std::sync::OnceLock<Arc<Mutex<Vec<u8>>>> = std::sync::OnceLock::new();
+
+impl Logged {
+    fn capture() -> Self {
+        LOG.get_or_init(|| {
+            let buffer = Arc::new(Mutex::new(Vec::new()));
+            let writer = buffer.clone();
+            let subscriber = tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::INFO)
+                .with_ansi(false)
+                .with_thread_names(true)
+                .with_writer(move || LoggedWriter(writer.clone()))
+                .finish();
+            tracing::subscriber::set_global_default(subscriber).expect("the only subscriber of the session tests");
+            buffer
+        });
+        Logged
+    }
+
+    /// This test's lines with `message`.
+    fn lines(&self, message: &str) -> Vec<String> {
+        let thread = std::thread::current().name().expect("a test thread has a name").to_string();
+        let text = String::from_utf8_lossy(&LOG.get().expect("captured").lock().unwrap()).into_owned();
+        text.lines().filter(|line| line.contains(&thread) && line.contains(message)).map(String::from).collect()
+    }
+}
+
+struct LoggedWriter(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for LoggedWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_audio_steps_and_each_chunk_are_logged_with_their_times() {
+    let logged = Logged::capture();
+    let rig = Rig::new(FakeFetcher::with_id("vid-a"));
+    let all = collect(rig.start(synced_lines())).await;
+    assert_eq!(statuses(&all).last(), Some(&SyncStatus::Corrected));
+    let downloaded = logged.lines("sync audio downloaded");
+    assert_eq!(downloaded.len(), 1, "{downloaded:?}");
+    assert!(downloaded[0].contains("video_id=\"vid-a\"") && downloaded[0].contains(" ms="), "{downloaded:?}");
+    let decoded = logged.lines("sync audio decoded");
+    assert_eq!(decoded.len(), 1, "{decoded:?}");
+    assert!(decoded[0].contains(" ms=") && decoded[0].contains(" audio_ms="), "{decoded:?}");
+    let chunks = logged.lines("sync chunk transcribed");
+    assert_eq!(chunks.len(), rig.asr.calls.load(Ordering::SeqCst), "one line per chunk sent to the speech server");
+    assert!(chunks.iter().all(|line| line.contains(" start=") && line.contains(" end=") && line.contains(" ms=")), "{chunks:?}");
+    let total = logged.lines("sync chunks done");
+    assert_eq!(total.len(), 1, "{total:?}");
+    assert!(total[0].contains(&format!(" sent={}", chunks.len())), "{total:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_step_logs_its_error_text() {
+    let logged = Logged::capture();
+    let fetcher = Arc::new(FakeFetcher { id: Some("vid-a".into()), fail_download: true, ..Default::default() });
+    let all = collect(Rig::new(fetcher).start(synced_lines())).await;
+    assert_eq!(statuses(&all).last(), Some(&unavailable("download")));
+    let failed = logged.lines("sync unavailable");
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert!(failed[0].contains("WARN") && failed[0].contains("step=\"download\"") && failed[0].contains("download failed"), "{failed:?}");
+}

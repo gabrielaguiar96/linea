@@ -21,15 +21,19 @@
 # The app runs with LINEA_SYNC_OFFLINE=1: the audio sync never reaches YouTube (see AGENTS.md). Only
 # the real-YouTube e2e (tests/e2e/player-youtube.e2e.test.ts) passes LINEA_SYNC_OFFLINE=0, so the sync
 # downloads the video's own audio with yt-dlp; any other value is refused.
-# Audio goes nowhere: with no sound server, GST_PLUGIN_FEATURE_RANK drops every real sink, so the
-# WebKitGTK `autoaudiosink` falls to `fakesink` (a real video plays, at the clock's pace, and nothing
-# sounds). GST_DEBUG=autodetect:4 shows that choice in the app's log.
+# Audio goes nowhere: with no sound server, GST_PLUGIN_FEATURE_RANK drops every real sink (OpenAL and
+# OSS4 too: they reach ALSA on their own), so the WebKitGTK `autoaudiosink` tries none and falls to
+# `fakesink` (a real video plays, at the clock's pace, and nothing sounds).
+# GST_DEBUG=autodetect:5,GST_ELEMENT_FACTORY:4 shows that choice in the app's log.
 # Its cache and its config (LINEA_CACHE_DIR, LINEA_CONFIG_DIR: settings, queue, API key) are fresh
 # on every run and gone on exit, so nothing reaches the person's own.
-# The command gets LINEA_APP_PID, the app's process id.
+# The command gets LINEA_APP_PID, the id of the process started (for an AppImage, its launcher; the
+# app's own id is the state's `control.pid`).
+# LINEA_APP_BIN runs another build of the app (a packaged one, with the control feature) instead of
+# target/debug/linea.
 set -eu
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-APP="$ROOT/target/debug/linea"
+APP="${LINEA_APP_BIN:-$ROOT/target/debug/linea}"
 [ -x "$APP" ] || { echo "missing $APP (cargo build -p linea --features control,tauri/custom-protocol)" >&2; exit 2; }
 DISPLAY_NUM="${DISPLAY_NUM:-95}"
 LINEA_SYNC_OFFLINE="${LINEA_SYNC_OFFLINE:-1}"
@@ -68,7 +72,7 @@ sleep 1
 
 export DISPLAY=":$DISPLAY_NUM" PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
 export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
-export GST_PLUGIN_FEATURE_RANK=pulsesink:NONE,pipewiresink:NONE,alsasink:NONE,osssink:NONE,jackaudiosink:NONE
+export GST_PLUGIN_FEATURE_RANK=pulsesink:NONE,pipewiresink:NONE,alsasink:NONE,osssink:NONE,oss4sink:NONE,openalsink:NONE,jackaudiosink:NONE
 export APP CMD="$1" LINEA_SHOT="${LINEA_SHOT:-}"
 
 dbus-run-session -- sh -c '

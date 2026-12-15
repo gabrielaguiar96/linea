@@ -22,6 +22,15 @@ const FAKE_JS: &str = concat!(
     ";\n",
     include_str!("frame/yt-fake.js")
 );
+/// The real-YouTube e2e's identity probe (plan 5, Task 8): control builds only.
+#[cfg(feature = "control")]
+const IDENTITY_JS: &str = include_str!("frame/yt-identity.js");
+/// The scripts every page of this build loads right after `/yt-frame.js`: test instrumentation, so
+/// none in a release build.
+#[cfg(feature = "control")]
+const PROBES: &[&str] = &["/yt-identity.js"];
+#[cfg(not(feature = "control"))]
+const PROBES: &[&str] = &[];
 #[cfg(any(test, feature = "embed-gate"))]
 const GATE_JS: &str = include_str!("frame/gate.js");
 #[cfg(any(test, feature = "embed-gate"))]
@@ -97,7 +106,7 @@ pub fn frame_csp(api: FrameApi, parents: &[String]) -> String {
 /// The page `/yt-frame.html`: the player's element, the frame script and the API's script tag. The
 /// parent origins go in an attribute for the frame script, so the page has no inline script.
 pub fn frame_html(api: FrameApi, parents: &[String]) -> String {
-    let scripts: String = std::iter::once("/yt-frame.js").chain(api.scripts().iter().copied()).map(|src| format!("<script src=\"{src}\"></script>\n")).collect();
+    let scripts: String = std::iter::once("/yt-frame.js").chain(PROBES.iter().copied()).chain(api.scripts().iter().copied()).map(|src| format!("<script src=\"{src}\"></script>\n")).collect();
     format!(
         concat!(
             "<!doctype html>\n",
@@ -254,6 +263,8 @@ impl Routes {
             (tiny_http::Method::Get, "/yt-frame.js") => ok(JAVASCRIPT, FRAME_JS),
             #[cfg(feature = "control")]
             (tiny_http::Method::Get, "/yt-fake.js") if self.api == FrameApi::Fake => ok(JAVASCRIPT, FAKE_JS),
+            #[cfg(feature = "control")]
+            (tiny_http::Method::Get, "/yt-identity.js") => ok(JAVASCRIPT, IDENTITY_JS),
             #[cfg(any(test, feature = "embed-gate"))]
             (tiny_http::Method::Get, "/gate.js") if self.api == FrameApi::Gate => ok(JAVASCRIPT, GATE_JS),
             #[cfg(any(test, feature = "embed-gate"))]
@@ -430,6 +441,24 @@ mod tests {
             let reply = send_to(&server, &host, "GET", "/yt-frame.html", "");
             assert_eq!(reply.status, 421, "Host: {host}");
             assert!(reply.body.is_empty() && reply.header("Content-Security-Policy").is_none());
+        }
+    }
+
+    /// The identity probe of the real-YouTube e2e (plan 5, Task 8) is test instrumentation: only the
+    /// control build's page loads it and only its server serves it.
+    #[test]
+    fn only_the_control_build_has_the_identity_probe() {
+        let parents = parent_origins(false, false);
+        let server = FrameServer::start(FrameApi::YouTube).expect("start");
+        let page = get(&server, "/yt-frame.html").body;
+        let probe = get(&server, "/yt-identity.js");
+        if cfg!(feature = "control") {
+            assert!(page.contains("<script src=\"/yt-frame.js\"></script>\n<script src=\"/yt-identity.js\"></script>\n<script src=\"https://www.youtube.com/iframe_api\"></script>"), "{page}");
+            assert_eq!(probe.status, 200);
+            assert!(probe.body.contains("linea-identity-probe"));
+        } else {
+            assert!(!page.contains("yt-identity") && !frame_html(FrameApi::YouTube, &parents).contains("yt-identity"), "{page}");
+            assert_eq!(probe.status, 404);
         }
     }
 

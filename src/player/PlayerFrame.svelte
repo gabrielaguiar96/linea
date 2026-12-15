@@ -69,6 +69,7 @@
     {src}
     sandbox={attributes.sandbox}
     allow={attributes.allow}
+    referrerpolicy={attributes.referrerpolicy}
     style:left="{rect.x}px"
     style:top="{rect.y}px"
     style:width="{rect.width}px"

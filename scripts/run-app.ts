@@ -7,8 +7,9 @@
 //   LINEA_ALLOW_WINDOWS=1 bun scripts/run-app.ts bun test tests/e2e/player.e2e.test.ts
 //
 // The app opens a real window (macOS and Windows have no virtual display here), so this refuses to run
-// without LINEA_ALLOW_WINDOWS=1: only CI machines set it, never a developer's desktop (AGENTS.md,
-// rule 4). On Linux, use run-linux.sh (Xvfb, no audio).
+// without LINEA_ALLOW_WINDOWS=1 (AGENTS.md, rule 4): the CI machines set it, and a person sets it
+// only to run the real-YouTube e2e on their own machine, knowingly (scripts/youtube-real.ts). On
+// Linux, use run-linux.sh (Xvfb, no audio).
 // Env: LINEA_CONTROL_PORT (default 47900); LINEA_LRCLIB_URL, LINEA_NETEASE_URL, LINEA_INNERTUBE_URL,
 // LINEA_DATA_API_URL and LINEA_YT_FAKE reach the app as given. The command gets LINEA_APP_PID,
 // LINEA_CACHE_DIR and LINEA_CONFIG_DIR.
@@ -25,7 +26,7 @@ import { join, resolve } from "node:path";
 
 const command = process.argv.slice(2);
 if (process.env.LINEA_ALLOW_WINDOWS !== "1") {
-  console.error("run-app.ts opens the app's window: it runs only with LINEA_ALLOW_WINDOWS=1 (CI machines), never on a developer's desktop");
+  console.error("run-app.ts opens the app's window: it runs only with LINEA_ALLOW_WINDOWS=1 (the CI machines, or a person running the real-YouTube e2e knowingly)");
   process.exit(2);
 }
 if (process.platform === "linux") {
@@ -151,6 +152,41 @@ async function answering(): Promise<"own" | "other" | "none"> {
   }
 }
 
+/** Stop the app, then delete its cache and config: once, from the end of the run or from a signal. */
+let cleaning: Promise<void> | null = null;
+function cleanup(): Promise<void> {
+  cleaning ??= (async () => {
+    await stop();
+    // The app is gone before its cache and config are; the runtime links go first, as links.
+    let linked = false;
+    for (const link of links) {
+      try {
+        if (process.platform === "win32") rmdirSync(link);
+        else unlinkSync(link);
+      } catch (error) {
+        linked = linked || existsSync(link);
+        console.error(`run-app.ts: ${link} not unlinked: ${error}`);
+      }
+    }
+    // A link still there would take the runtime dir with the cache: the cache stays instead.
+    for (const dir of linked ? [config] : [cache, config]) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch (error) {
+        console.error(`run-app.ts: ${dir} not deleted: ${error}`);
+      }
+    }
+  })();
+  return cleaning;
+}
+// Ctrl-C (or a kill) still stops the app and deletes what this run made.
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
+  process.on(signal, () => {
+    console.error(`run-app.ts: ${signal}; stopping the app and deleting its cache and config`);
+    void cleanup().then(() => process.exit(code));
+  });
+}
+
 let status = 3;
 try {
   // The control CLI answers once the app is up, and it must be this run's app: an older instance
@@ -171,25 +207,6 @@ try {
     if (status !== 0) console.error(`run-app.ts: exit ${status}; app.log, last 40 lines:\n${tail()}`);
   }
 } finally {
-  await stop();
-  // The app is gone before its cache and config are; the runtime links go first, as links.
-  let linked = false;
-  for (const link of links) {
-    try {
-      if (process.platform === "win32") rmdirSync(link);
-      else unlinkSync(link);
-    } catch (error) {
-      linked = linked || existsSync(link);
-      console.error(`run-app.ts: ${link} not unlinked: ${error}`);
-    }
-  }
-  // A link still there would take the runtime dir with the cache: the cache stays instead.
-  for (const dir of linked ? [config] : [cache, config]) {
-    try {
-      rmSync(dir, { recursive: true, force: true });
-    } catch (error) {
-      console.error(`run-app.ts: ${dir} not deleted: ${error}`);
-    }
-  }
+  await cleanup();
 }
 process.exit(status);

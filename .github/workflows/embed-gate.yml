@@ -63,7 +63,7 @@ jobs:
           export DISPLAY=:97 PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
           export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
           # No sound server: the WebKitGTK autoaudiosink falls to fakesink, so the player runs and nothing sounds.
-          export GST_PLUGIN_FEATURE_RANK=pulsesink:NONE,pipewiresink:NONE,alsasink:NONE,osssink:NONE,jackaudiosink:NONE
+          export GST_PLUGIN_FEATURE_RANK=pulsesink:NONE,pipewiresink:NONE,alsasink:NONE,osssink:NONE,oss4sink:NONE,openalsink:NONE,jackaudiosink:NONE
           export GST_DEBUG=autodetect:4
           dbus-run-session -- bash scripts/embed-gate/run.sh gate-out
       - uses: actions/upload-artifact@v4

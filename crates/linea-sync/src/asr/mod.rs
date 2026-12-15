@@ -154,8 +154,11 @@ impl OnDemandServer {
         Self(OnDemand::new(move || {
             let cache = cache.clone();
             Box::pin(async move {
+                let started = std::time::Instant::now();
                 let model = ensure_model(&cache, |_| {}).await?;
-                start_for_machine(&cache, model).await
+                let server = start_for_machine(&cache, model).await?;
+                tracing::info!(ms = started.elapsed().as_millis() as u64, "speech server ready");
+                Ok(server)
             })
         }))
     }
