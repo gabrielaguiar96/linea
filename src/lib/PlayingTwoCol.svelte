@@ -1,4 +1,4 @@
-<!-- Origem: lyric-overlay-plus 346c2e17:src/lib/PlayingTwoCol.svelte (sem fila, volume, aleatório e repetir; a busca e a chave da barra entram como `panel` no retângulo da letra, com o escurecimento da capa do `searchColumn` de 88cc64d6) -->
+<!-- Origem: lyric-overlay-plus 346c2e17:src/lib/PlayingTwoCol.svelte (sem fila, volume, aleatório e repetir; a busca da barra entra como `panel`; o selo é o `SyncPill` no retângulo da letra, com o escurecimento da capa do `searchColumn` de 88cc64d6) -->
 <script lang="ts">
   import {
     COVER_SCRIMS,
@@ -22,6 +22,7 @@
   import Icon from "./Icon.svelte";
   import { t } from "./i18n";
   import InstrumentalDots from "./InstrumentalDots.svelte";
+  import SyncPill from "./SyncPill.svelte";
   import LyricsStates from "./LyricsStates.svelte";
   import {
     type HSB,
@@ -106,7 +107,7 @@
     /** O selo da sincronia pelo áudio (`syncPill`), no lugar do selo de tempo aproximado. */
     syncText = null as string | null,
     /**
-     * A busca ou a chave da barra (`App.svelte`), no lugar da letra: no MESMO retângulo
+     * A busca da barra (`RegularWindow.svelte`), no lugar da letra: no MESMO retângulo
      * (`lyricsRect`), embaixo da barra em uma coluna e na coluna de vidro em duas, com a capa 28%
      * mais escura enquanto ela é dona da coluna (`searchOwnsColumn`), como na tela antiga.
      */
@@ -802,9 +803,9 @@
       {#if panel}
         <!-- Sem selo sobre a busca. -->
       {:else if approximateTiming && mostraSeloAproximado && lines.length > 0}
-        <span class="ptc__approx">{t("approximateTiming")}</span>
+        <SyncPill text={t("approximateTiming")} />
       {:else if syncText !== null}
-        <span class="ptc__approx" data-sync-status>{syncText}</span>
+        <SyncPill text={syncText} sync />
       {/if}
   </div>
 </div>
@@ -1010,20 +1011,6 @@
   }
 
 
-  .ptc__approx {
-    position: absolute;
-    top: 10px;
-    left: 50%;
-    transform: translateX(-50%);
-    padding: 5px 10px;
-    border-radius: 999px;
-    background: rgba(0, 0, 0, 0.28);
-    color: rgba(255, 255, 255, 0.55);
-    font-size: 11px;
-    font-weight: 500;
-    white-space: nowrap;
-    pointer-events: none;
-  }
 
   .ptc__chrome {
     position: absolute;

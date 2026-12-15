@@ -10,10 +10,16 @@ describe("syncPill", () => {
     expect(syncPill(true, false, { status: "transcribing" }, "en")).toBe("Syncing to the audio… · listening");
   });
 
-  test("plain lyrics with no sync running say plainly they have no timing", () => {
+  test("plain lyrics whose sync ended without timing them say plainly they have no timing", () => {
     expect(syncPill(true, false, { status: "unavailable", reason: "no-equivalent" }, "pt-BR")).toBe("Esta letra não tem tempo");
-    expect(syncPill(true, false, null, "en")).toBe("These lyrics have no timing");
     expect(syncPill(true, false, { status: "corrected" }, "en")).toBe("These lyrics have no timing");
+  });
+
+  test("plain lyrics whose sync has not started yet show no pill, never a flash of 'no timing'", () => {
+    expect(syncPill(true, false, null, "en")).toBeNull();
+    // The order the app sees: the lyrics land, then the sync's first status.
+    const seen = [null, { status: "finding-audio" } as const].map((sync) => syncPill(true, false, sync, "en"));
+    expect(seen).toEqual([null, "Syncing to the audio… · finding the video"]);
   });
 
   test("timed lyrics show the sync's status, and nothing without one", () => {
