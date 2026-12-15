@@ -35,12 +35,12 @@ export interface WireDocument {
   calibrationOffsetMs?: number;
 }
 
-/** Rust `ItemSource`. */
-export type ItemSource = "innertube" | "data-api" | "player";
+/** Rust `ItemSource`: a search's item, or one only the player filled. */
+export type ItemSource = "innertube" | "player";
 /** Rust `Unplayable`: why a video cannot play in the embed. */
 export type Unplayable = "invalid" | "html5" | "not-found" | "embed-blocked";
 
-/** Rust `QueueItem`: the metadata is optional (the 30-day guard clears it). */
+/** Rust `QueueItem`: the metadata is optional (an item may know only its id until the player fills it). */
 export interface QueueItem {
   videoId: string;
   title?: string | null;
@@ -49,17 +49,20 @@ export interface QueueItem {
   thumbnailUrl?: string | null;
   unplayable?: Unplayable | null;
   from: ItemSource;
-  fetchedAtMs: number;
 }
 
-/** Rust `SearchResult`: one playable video from `player_search`, sent back as is to `player_add`. */
+/** Rust `ResultKind`: what YouTube Music says a result is. */
+export type ResultKind = "song" | "video";
+
+/** Rust `SearchResult`: one playable song or video from `player_search`, sent back as is to
+ *  `player_add` and `player_choose`. A song's picture is its album art, square. */
 export interface SearchResult {
   videoId: string;
   title: string;
   channel: string;
   durationMs: number;
   thumbnailUrl: string | null;
-  from: ItemSource;
+  kind: ResultKind;
 }
 
 /** Rust `QueueOp`, the changes the page sends to `player_queue`. Adding goes through `player_add`

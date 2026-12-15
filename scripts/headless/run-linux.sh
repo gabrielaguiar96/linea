@@ -16,7 +16,7 @@
 #      and timed apart (provision-sync-runtime.sh; needs the `transcribe` example built); everything
 #      else, the words heard included, starts empty on every run.
 #      LINEA_LRCLIB_URL, LINEA_NETEASE_URL reach the app (control builds read the lyric sources there),
-#      and so do LINEA_INNERTUBE_URL, LINEA_DATA_API_URL (the YouTube searches) and LINEA_YT_FAKE=1
+#      and so do LINEA_INNERTUBE_URL (the YouTube Music search) and LINEA_YT_FAKE=1
 #      (the frame loads the fake player). LINEA_ITUNES_URL (the covers) defaults to LINEA_LRCLIB_URL:
 #      the lyrics fake answers the cover searches too (tests/media/lrclib-fake.ts).
 # The app runs with LINEA_SYNC_OFFLINE=1: the audio sync never reaches YouTube (see AGENTS.md). Only

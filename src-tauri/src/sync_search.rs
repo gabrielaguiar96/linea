@@ -1,21 +1,20 @@
-//! The sync's audio when it comes from YouTube: the equivalent upload is found by the InnerTube
-//! search, always (never the Data API, even with the person's key: a background search per track
-//! would spend their quota, 100 units each, and their own searches would then fail with `quota`),
-//! and its audio is downloaded by yt-dlp. The InnerTube replaced yt-dlp's own search (`ytsearch5`),
-//! measured at 7.2–7.4 s a call on the Mac against 0.8–0.9 s for the InnerTube (task 10): there is
-//! no fallback from one to the other. Which result carries the same audio is still
-//! `pick_equivalent`'s alone.
+//! The sync's audio when it comes from YouTube: the equivalent upload is found by the same search
+//! as the 🔍, YouTube Music's (`linea_core::youtube::YouTubeMusic`), and its audio is downloaded by
+//! yt-dlp. That search replaced yt-dlp's own (`ytsearch5`), measured at 7.2–7.4 s a call on the Mac
+//! against about 1 s (task 10): there is no fallback from one to the other. Which result carries
+//! the same audio is still `pick_equivalent`'s alone; a song (the art track) counts as the studio
+//! audio, as a "- Topic" upload did.
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use linea_core::youtube::{SearchResult, Searcher};
+use linea_core::youtube::{ResultKind, SearchResult, Searcher};
 use linea_sync::fetch::{pick_equivalent, AudioFetcher, Candidate, FetchError, SourceKind};
 
 /// How many results the rule sees: yt-dlp's `ytsearch5`, the search the rule was measured on
 /// (spike: 12/12 browser clips, 10/12 app clips).
 const RESULTS: usize = 5;
 
-/// `find` by the InnerTube search (`searcher`); `known` and `download` by `audio` (yt-dlp).
+/// `find` by the YouTube Music search (`searcher`); `known` and `download` by `audio` (yt-dlp).
 pub struct SearchedAudio {
     searcher: Arc<dyn Searcher>,
     audio: Arc<dyn AudioFetcher>,
@@ -37,7 +36,13 @@ pub(crate) fn candidates(results: &[SearchResult]) -> Vec<Candidate> {
     results
         .iter()
         .take(RESULTS)
-        .map(|r| Candidate { id: r.video_id.clone(), title: r.title.clone(), channel: r.channel.clone(), duration_ms: r.duration_ms })
+        .map(|r| Candidate {
+            id: r.video_id.clone(),
+            title: r.title.clone(),
+            channel: r.channel.clone(),
+            duration_ms: r.duration_ms,
+            art_track: r.kind == ResultKind::Song,
+        })
         .collect()
 }
 
@@ -45,11 +50,11 @@ pub(crate) fn candidates(results: &[SearchResult]) -> Vec<Candidate> {
 impl AudioFetcher for SearchedAudio {
     async fn find(&self, kind: SourceKind, title: &str, artist: &str, duration_ms: u64) -> Result<Option<String>, FetchError> {
         let started = std::time::Instant::now();
-        let results = self.searcher.search(&query(title, artist)).await.map_err(|error| FetchError::Failed(format!("innertube: {error}")))?;
+        let results = self.searcher.search(&query(title, artist)).await.map_err(|error| FetchError::Failed(format!("youtube music: {error}")))?;
         let candidates = candidates(&results);
         let chosen = pick_equivalent(kind, title, duration_ms, &candidates);
         let ids: Vec<&str> = candidates.iter().map(|c| c.id.as_str()).collect();
-        tracing::info!(how = "innertube", ms = started.elapsed().as_millis() as u64, ?ids, ?chosen, "sync search");
+        tracing::info!(at_ms = linea_sync::timeline::at_ms(), how = "youtube-music", ms = started.elapsed().as_millis() as u64, ?ids, ?chosen, "sync search");
         Ok(chosen)
     }
 
@@ -65,7 +70,6 @@ impl AudioFetcher for SearchedAudio {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use linea_core::player::ItemSource;
     use linea_core::youtube::SearchError;
     use std::sync::Mutex;
 
@@ -100,7 +104,7 @@ mod tests {
     }
 
     fn result(id: &str, title: &str, channel: &str, duration_ms: u64) -> SearchResult {
-        SearchResult { video_id: id.into(), title: title.into(), channel: channel.into(), duration_ms, thumbnail_url: None, from: ItemSource::Innertube }
+        SearchResult { video_id: id.into(), title: title.into(), channel: channel.into(), duration_ms, thumbnail_url: None, kind: ResultKind::Video }
     }
 
     fn searched(results: Result<Vec<SearchResult>, SearchError>) -> (SearchedAudio, Arc<Fixed>) {
@@ -108,19 +112,33 @@ mod tests {
         (SearchedAudio::new(fixed.clone(), Arc::new(NoAudio)), fixed)
     }
 
-    /// The owner's track (2026-12-15), as the InnerTube answered it: the official video is the one,
-    /// its 4:17 within 2 s of the 256 440 ms Chrome reports.
+    /// The owner's track (2026-12-15), as YouTube Music answered it (its first five songs and
+    /// videos, with get_queue's lengths): the official video is the one, its 4:17 within 2 s of the
+    /// 256 440 ms Chrome reports; the song (4:09) is too far.
     #[tokio::test]
     async fn the_owners_track_finds_its_official_video() {
+        let song = |id: &str, title: &str, channel: &str, ms: u64| SearchResult { kind: ResultKind::Song, ..result(id, title, channel, ms) };
         let (audio, fixed) = searched(Ok(vec![
-            result("M4qX5wzx-wY", "Harry Styles - Coming Up Roses (Official Video)", "Harry Styles", 257_000),
-            result("2XdPlgeg71Y", "Harry Styles - Coming Up Roses (Live from Funkhaus)", "Harry Styles", 284_000),
-            result("_3GKsIFtEoE", "Harry Styles - Coming Up Roses (Official Lyric Video)", "Harry Styles", 250_000),
+            result("wVxGSh_RLlw", "Harry Styles - Coming Up Roses (Official Music Video)", "SEZUS MELODY", 227_000),
+            result("hoV7ZyIODB0", "COMING UP ROSES - HARRY STYLES {tradução/legendado}", "Melodrama", 244_000),
+            result("7sxVHYZ_PnA", "Aperture", "Harry Styles", 352_000),
+            song("fO_Z9W1OEfs", "Coming Up Roses", "Harry Styles", 249_000),
+            result("M4qX5wzx-wY", "Coming Up Roses", "Harry Styles", 257_000),
         ]));
         let title = "Harry Styles - Coming Up Roses (Official Video)";
         let found = audio.find(SourceKind::Browser, title, "HarryStylesVEVO", 256_440).await.unwrap();
         assert_eq!(found.as_deref(), Some("M4qX5wzx-wY"));
         assert_eq!(*fixed.queries.lock().unwrap(), vec![format!("HarryStylesVEVO {title}")]);
+    }
+
+    /// A song is the studio audio to the app rule, as a "- Topic" upload was.
+    #[tokio::test]
+    async fn a_song_is_the_studio_audio() {
+        let (audio, _) = searched(Ok(vec![
+            result("video", "the cure", "Olivia Rodrigo", 214_000),
+            SearchResult { kind: ResultKind::Song, ..result("song", "the cure", "Olivia Rodrigo", 215_000) },
+        ]));
+        assert_eq!(audio.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await.unwrap().as_deref(), Some("song"));
     }
 
     /// The rule sees the first five results only, as it did with `ytsearch5`.

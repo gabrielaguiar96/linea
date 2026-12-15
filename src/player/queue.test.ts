@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import type { QueueItem } from "../lib/state";
 import { upNextCount } from "./queue";
 
-const item = (videoId: string): QueueItem => ({ videoId, title: videoId, from: "innertube", fetchedAtMs: 0 });
+const item = (videoId: string): QueueItem => ({ videoId, title: videoId, from: "innertube" });
 const queue = [item("aaaaaaaaaaa"), item("bbbbbbbbbbb"), item("ccccccccccc")];
 
 describe("up next", () => {

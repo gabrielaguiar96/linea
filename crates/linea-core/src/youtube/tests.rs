@@ -1,21 +1,26 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::data_api::*;
-use super::innertube::*;
+use super::music::*;
 use super::*;
 
-/// A real InnerTube answer, trimmed by `scripts/fixtures/capture-innertube.sh`.
-const INNERTUBE_SEARCH: &str = include_str!("fixtures/innertube-search.json");
-const INNERTUBE_EMPTY: &str = include_str!("fixtures/innertube-empty.json");
-/// Hand-made from the Data API's documented shape (no key to capture with).
-const DATA_API_SEARCH: &str = include_str!("fixtures/data-api-search.json");
-const DATA_API_VIDEOS: &str = include_str!("fixtures/data-api-videos.json");
+/// Real YouTube Music answers, trimmed by `scripts/fixtures/capture-youtube-music.sh`.
+/// "exhibitionism": an album card (no song: left out), then songs, videos, artists, podcast
+/// episodes, singles, albums, playlists and profiles. YouTube's own search answers the same query
+/// with an age gate and no video at all (task 10, review 1).
+const SEARCH_EXHIBITIONISM: &str = include_str!("fixtures/ytm-search-exhibitionism.json");
+/// `music/get_queue` for its songs and videos, plus a live stream (`jfKfPfyJRdk`).
+const QUEUE_EXHIBITIONISM: &str = include_str!("fixtures/ytm-queue-exhibitionism.json");
+/// "Rebecca Black Exhibitionism": the official video as the top result's card, an
+/// `OFFICIAL_SOURCE_MUSIC` video, and the song.
+const SEARCH_REBECCA: &str = include_str!("fixtures/ytm-search-rebecca.json");
+const QUEUE_REBECCA: &str = include_str!("fixtures/ytm-queue-rebecca.json");
 
 /// One request as the fake server saw it: the request line and the whole body.
 #[derive(Debug, Clone)]
 struct Seen {
     line: String,
+    head: String,
     body: String,
 }
 
@@ -64,7 +69,7 @@ async fn fake(answer: fn(&str) -> (u16, &'static str)) -> Fake {
             };
             let line = head.lines().next().unwrap_or_default().to_string();
             let path = line.split_whitespace().nth(1).unwrap_or("/").to_string();
-            log.lock().unwrap().push(Seen { line, body });
+            log.lock().unwrap().push(Seen { line, head: head.clone(), body });
             let (status, body) = answer(&path);
             if status == 0 {
                 tokio::time::sleep(Duration::from_secs(60)).await;
@@ -94,89 +99,312 @@ fn refused() -> Refused {
     Refused { url, _socket: socket }
 }
 
-fn innertube(base: &str) -> InnerTube {
-    InnerTube::new(base.to_string(), Some("pt-BR".into()))
+fn music(base: &str) -> YouTubeMusic {
+    YouTubeMusic::new(base.to_string(), Some("pt-BR".into()))
 }
 
-fn data_api_answer(path: &str) -> (u16, &'static str) {
-    if path.starts_with("/youtube/v3/search?") {
-        (200, DATA_API_SEARCH)
-    } else if path.starts_with("/youtube/v3/videos?") {
-        (200, DATA_API_VIDEOS)
+/// The search answer for `/youtubei/v1/search`, the queue answer for `/youtubei/v1/music/get_queue`.
+fn exhibitionism(path: &str) -> (u16, &'static str) {
+    if path.starts_with("/youtubei/v1/search?") {
+        (200, SEARCH_EXHIBITIONISM)
+    } else if path.starts_with("/youtubei/v1/music/get_queue?") {
+        (200, QUEUE_EXHIBITIONISM)
     } else {
         (404, "{}")
     }
 }
 
-#[tokio::test]
-async fn innertube_results_parse_id_title_channel_duration_thumbnail() {
+fn rebecca(path: &str) -> (u16, &'static str) {
+    if path.starts_with("/youtubei/v1/search?") {
+        (200, SEARCH_REBECCA)
+    } else if path.starts_with("/youtubei/v1/music/get_queue?") {
+        (200, QUEUE_REBECCA)
+    } else {
+        (404, "{}")
+    }
+}
+
+fn ids(results: &[SearchResult]) -> Vec<&str> {
+    results.iter().map(|r| r.video_id.as_str()).collect()
+}
+
+#[test]
+fn lengths_read_as_durations() {
     assert_eq!(length_ms("3:34"), Some(214_000));
     assert_eq!(length_ms("1:02:03"), Some(3_723_000));
     assert_eq!(length_ms("0:07"), Some(7_000));
     assert_eq!(length_ms("75:00"), Some(4_500_000), "only the first field may pass 59");
-    for bad in ["", "3:", ":34", "ao vivo", "1:2:3:4", "3:3a", "3:99", "3:60", "1:60:00"] {
+    for bad in ["", "3:", ":34", "ao vivo", "1:2:3:4", "3:3a", "3:99", "3:60", "1:60:00", "33.778:11:52"] {
         assert_eq!(length_ms(bad), None, "{bad:?}");
     }
+}
 
-    let fake = fake(|_| (200, INNERTUBE_SEARCH)).await;
-    let results = innertube(&fake.url).search("Olivia Rodrigo the cure").await.unwrap();
+#[tokio::test]
+async fn exhibitionism_finds_rebecca_blacks_song_first() {
+    let fake = fake(exhibitionism).await;
+    let results = music(&fake.url).search("exhibitionism").await.unwrap();
     assert_eq!(
         results[0],
         SearchResult {
-            video_id: "9Fnn91hjFQE".into(),
-            title: "Olivia Rodrigo - a cura (Ao vivo da The Unraveled Tour)".into(),
-            channel: "Olivia Rodrigo".into(),
-            duration_ms: 307_000,
-            // The largest of the two (360x202, 720x404).
-            thumbnail_url: Some("https://i.ytimg.com/vi/9Fnn91hjFQE/hq720.jpg?sqp=-oaymwEXCNAFEJQDSFryq4qpAwkIARUAAIhCGAE=&rs=AOn4CLCgqEtNuCuepZiGg7WpOJBL22ARTA".into()),
-            from: ItemSource::Innertube,
+            video_id: "FbuYgl5iMrA".into(),
+            title: "Exhibitionism".into(),
+            channel: "Rebecca Black".into(),
+            duration_ms: 218_000,
+            // get_queue's largest: the album art, square.
+            thumbnail_url: Some(results[0].thumbnail_url.clone().filter(|url| url.contains("=w544-h544")).expect("the 544 × 544 album art")),
+            kind: ResultKind::Song,
         }
     );
-    let ids: Vec<_> = results.iter().map(|r| r.video_id.as_str()).collect();
-    assert_eq!(ids, ["9Fnn91hjFQE", "B402rKl4bUg", "LJTZXZWxEAY", "9hVuwcKjaKk", "LuxizOvIbog", "UbbrZTfjkdk"]);
-    assert_eq!(results[2].channel, "BBCRadio1VEVO");
-    assert_eq!(results[4].duration_ms, 298_000);
+    // Songs and videos only, in YouTube Music's order: the album card, the artists, the episodes
+    // (which have an id but no video type), singles, albums, playlists and profiles are left out.
+    assert_eq!(
+        ids(&results),
+        ["FbuYgl5iMrA", "_h79SsVMcC0", "B78ZpJ7036E", "GrpjztrP0PY", "7I4Oxu3cFTM", "cEi_Ya8TZzw", "Ee7k4GiQnTM", "cSdPALUDsnw", "VX0Bu_klgvo", "vjBFftpQxxM", "Q7TO91aNNsI", "S3_Pm1Yn0tA", "U8BlNEKq0r8"]
+    );
+    for episode in ["RIyzL1rA6pQ", "P6ghLDJMpGY", "i0W557DnHho"] {
+        assert!(SEARCH_EXHIBITIONISM.contains(episode) && !ids(&results).contains(&episode), "{episode}: a podcast episode is no result");
+    }
+    let video = &results[1];
+    assert_eq!((video.title.as_str(), video.channel.as_str(), video.kind), ("Exhibitionism", "Rebecca Black", ResultKind::Video));
+    assert!(video.thumbnail_url.as_deref().is_some_and(|url| url.starts_with("https://i.ytimg.com/vi/_h79SsVMcC0/")), "a video's picture is its still");
+    assert_eq!(results.iter().filter(|r| r.kind == ResultKind::Song).count(), 8);
+}
+
+#[tokio::test]
+async fn the_top_result_card_comes_first() {
+    let fake = fake(rebecca).await;
+    let results = music(&fake.url).search("Rebecca Black Exhibitionism").await.unwrap();
+    assert_eq!(
+        ids(&results)[..4],
+        ["_h79SsVMcC0", "FbuYgl5iMrA", "e-dgt7IQ3bo", "gFs36oIqltQ"],
+        "the card's official video, the song (after an album left out), an official channel's other upload, a fan's"
+    );
+    assert_eq!(results[0].kind, ResultKind::Video);
+    assert_eq!(results[0].duration_ms, 218_000);
+    assert_eq!(results[2].kind, ResultKind::Video, "OFFICIAL_SOURCE_MUSIC is a video");
 }
 
 #[test]
-fn the_largest_thumbnail_wins_wherever_it_is() {
-    // Largest first: picking the last one would pick the small one.
-    let renderer = serde_json::json!({
-        "videoId": "abc", "title": {"runs": [{"text": "t"}]}, "ownerText": {"runs": [{"text": "c"}]},
-        "lengthText": {"simpleText": "3:34"},
-        "thumbnail": {"thumbnails": [
-            {"url": "https://i.ytimg.com/vi/abc/big.jpg", "width": 720, "height": 404},
-            {"url": "https://i.ytimg.com/vi/abc/small.jpg", "width": 360, "height": 202}]},
-    });
-    assert_eq!(video(&renderer).unwrap().thumbnail_url.as_deref(), Some("https://i.ytimg.com/vi/abc/big.jpg"));
+fn video_types_follow_an_explicit_list() {
+    assert_eq!(kind_of("MUSIC_VIDEO_TYPE_ATV"), Some(ResultKind::Song));
+    for video in ["MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_UGC", "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC"] {
+        assert_eq!(kind_of(video), Some(ResultKind::Video), "{video}");
+    }
+    for other in ["MUSIC_VIDEO_TYPE_PODCAST_EPISODE", "MUSIC_VIDEO_TYPE_PRIVATELY_OWNED_TRACK", ""] {
+        assert_eq!(kind_of(other), None, "{other}");
+    }
 }
 
 #[tokio::test]
 async fn live_streams_are_left_out() {
-    // The fixture's last video is a live stream: it has no lengthText.
-    assert!(INNERTUBE_SEARCH.contains("rFZHOHl-L8A"));
-    let fake = fake(|_| (200, INNERTUBE_SEARCH)).await;
-    let results = innertube(&fake.url).search("q").await.unwrap();
-    assert_eq!(results.len(), 6);
-    assert!(results.iter().all(|r| r.video_id != "rFZHOHl-L8A"));
+    // The live stream's length is "33.778:11:52": no duration, so no result.
+    let live = serde_json::from_str::<serde_json::Value>(QUEUE_EXHIBITIONISM).unwrap()["queueDatas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|data| data["content"]["playlistPanelVideoRenderer"]["videoId"] == "jfKfPfyJRdk")
+        .cloned()
+        .expect("the live stream is in the fixture");
+    assert_eq!(panel(&live["content"]["playlistPanelVideoRenderer"]), None);
+    // An id that get_queue describes without a length (or not at all) is left out of the results.
+    let mut answer: serde_json::Value = serde_json::from_str(QUEUE_EXHIBITIONISM).unwrap();
+    answer["queueDatas"].as_array_mut().unwrap().retain(|data| data["content"]["playlistPanelVideoRenderer"]["videoId"] != "_h79SsVMcC0");
+    let details = details_in(&answer).unwrap();
+    assert!(!details.contains_key("_h79SsVMcC0") && details.contains_key("FbuYgl5iMrA"));
+}
+
+#[test]
+fn a_song_with_its_video_is_read_from_the_wrapper() {
+    // get_queue gives a song that has a video as the primary of a wrapper.
+    let queue: serde_json::Value = serde_json::from_str(QUEUE_EXHIBITIONISM).unwrap();
+    let song = queue["queueDatas"][0]["content"]["playlistPanelVideoRenderer"].clone();
+    let wrapped = serde_json::json!({"queueDatas": [{"content": {"playlistPanelVideoWrapperRenderer": {
+        "primaryRenderer": {"playlistPanelVideoRenderer": song},
+        "counterpart": [{"counterpartRenderer": {"playlistPanelVideoRenderer": {"videoId": "other", "lengthText": {"runs": [{"text": "3:38"}]}}}}]}}}]});
+    let details = details_in(&wrapped).unwrap();
+    assert_eq!(details.keys().collect::<Vec<_>>(), ["FbuYgl5iMrA"], "the primary only, matched by id");
+    assert_eq!(details_in(&serde_json::json!({"nothing": []})), Err(SearchError::Changed));
 }
 
 #[tokio::test]
-async fn innertube_request_is_fixed() {
-    let fake = fake(|_| (200, INNERTUBE_EMPTY)).await;
-    innertube(&fake.url).search("the cure").await.unwrap();
+async fn a_search_is_two_fixed_calls() {
+    let fake = fake(exhibitionism).await;
+    music(&fake.url).search("exhibitionism").await.unwrap();
     let seen = fake.seen();
-    assert_eq!(seen.len(), 1);
+    assert_eq!(seen.len(), 2);
     assert!(seen[0].line.starts_with("POST /youtubei/v1/search?prettyPrint=false "), "{}", seen[0].line);
-    let body: serde_json::Value = serde_json::from_str(&seen[0].body).unwrap();
+    assert!(seen[1].line.starts_with("POST /youtubei/v1/music/get_queue?prettyPrint=false "), "{}", seen[1].line);
+    let client = serde_json::json!({"clientName": "WEB_REMIX", "clientVersion": YOUTUBE_MUSIC_CLIENT_VERSION, "hl": "pt", "gl": "BR"});
+    let search: serde_json::Value = serde_json::from_str(&seen[0].body).unwrap();
+    assert_eq!(search, serde_json::json!({"context": {"client": client}, "query": "exhibitionism"}), "no filter: songs and videos in one order");
+    let queue: serde_json::Value = serde_json::from_str(&seen[1].body).unwrap();
+    assert_eq!(queue["context"]["client"], client);
+    assert_eq!(queue["videoIds"].as_array().unwrap().len(), 13, "only the kept songs and videos, at most {MAX_RESULTS}");
+    assert_eq!(queue["videoIds"][0], "FbuYgl5iMrA");
+    for head in [&seen[0].head, &seen[1].head] {
+        assert!(head.lines().any(|line| line.eq_ignore_ascii_case("origin: https://music.youtube.com")), "the fixed origin: {head}");
+    }
+}
+
+#[test]
+fn at_most_twenty_ids_go_to_the_queue_call() {
+    let items: Vec<serde_json::Value> = (0..30)
+        .map(|n| serde_json::json!({"musicResponsiveListItemRenderer": {"flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "t",
+            "navigationEndpoint": {"watchEndpoint": {"videoId": format!("id{n}"), "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_ATV"}}}}}]}}}]}}))
+        .collect();
+    let mut answer = search_with(vec![serde_json::json!({"itemSectionRenderer": {"contents": items}})]);
+    // A repeat counts once.
+    answer["contents"]["tabbedSearchResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, serde_json::json!({"musicCardShelfRenderer": {"title": {"runs": [{"text": "t", "navigationEndpoint": {"watchEndpoint": {"videoId": "id3", "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_OMV"}}}}}]}}}));
+    let found = found_in(&answer).unwrap();
+    assert_eq!(found.len(), MAX_RESULTS);
+    assert_eq!(found[0], ("id3".to_string(), ResultKind::Video), "the card first, then never again");
+    assert_eq!(found[1].0, "id0");
+    assert_eq!(found.iter().filter(|(id, _)| id == "id3").count(), 1);
+}
+
+/// A search answer with these sections.
+fn search_with(sections: Vec<serde_json::Value>) -> serde_json::Value {
+    serde_json::json!({"contents": {"tabbedSearchResultsRenderer": {"tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": sections}}}}]}}})
+}
+
+#[tokio::test]
+async fn an_unknown_shape_is_changed_not_empty() {
+    let fake_shape = fake(|_| (200, r#"{"contents":{"twoColumnSearchResultsRenderer":{}}}"#)).await;
+    assert_eq!(music(&fake_shape.url).search("q").await, Err(SearchError::Changed));
+    let not_json = fake(|_| (200, "<html>consent</html>")).await;
+    assert_eq!(music(&not_json.url).search("q").await, Err(SearchError::Changed));
+    // The real answer with its items in a renderer the parser does not read is no empty search.
+    let renamed = SEARCH_EXHIBITIONISM.replace("\"musicResponsiveListItemRenderer\"", "\"musicTwoRowItemRenderer\"").replace("\"musicCardShelfRenderer\"", "\"musicNewCardRenderer\"");
+    assert_eq!(found_in(&serde_json::from_str(&renamed).unwrap()), Err(SearchError::Changed));
+    // A search that answers but whose queue call changed shape.
+    let queue_changed = fake(|path| if path.starts_with("/youtubei/v1/search?") { (200, SEARCH_EXHIBITIONISM) } else { (200, "{}") }).await;
+    assert_eq!(music(&queue_changed.url).search("q").await, Err(SearchError::Changed));
+}
+
+#[tokio::test]
+async fn no_songs_nor_videos_is_an_empty_list_with_one_call() {
+    // Only things that are no result (an artist, a "did you mean"), in renderers the parser knows.
+    let artist = serde_json::json!({"musicResponsiveListItemRenderer": {"flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Rebecca Black"}]}}}]}});
+    let answer = search_with(vec![
+        serde_json::json!({"itemSectionRenderer": {"contents": [{"didYouMeanRenderer": {}}]}}),
+        serde_json::json!({"itemSectionRenderer": {"contents": [artist]}}),
+    ]);
+    assert_eq!(found_in(&answer), Ok(vec![]));
+    assert_eq!(found_in(&search_with(vec![])), Ok(vec![]));
+    static EMPTY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    EMPTY.set(search_with(vec![serde_json::json!({"itemSectionRenderer": {"contents": []}})]).to_string()).unwrap();
+    let fake = fake(|_| (200, EMPTY.get().unwrap().as_str())).await;
+    assert_eq!(music(&fake.url).search("q").await, Ok(vec![]));
+    assert_eq!(fake.seen().len(), 1, "nothing to describe: no queue call");
+}
+
+#[tokio::test]
+async fn server_errors_are_network_errors() {
+    let fake = fake(|_| (503, "{}")).await;
+    assert!(matches!(music(&fake.url).search("q").await, Err(SearchError::Network(_))));
+    let queue_down = fake_queue_down().await;
+    assert!(matches!(music(&queue_down.url).search("q").await, Err(SearchError::Network(_))), "either call failing fails the search");
+    let refused = refused();
+    assert!(matches!(music(&refused.url).search("q").await, Err(SearchError::Network(_))));
+}
+
+async fn fake_queue_down() -> Fake {
+    fake(|path| if path.starts_with("/youtubei/v1/search?") { (200, SEARCH_EXHIBITIONISM) } else { (500, "{}") }).await
+}
+
+#[tokio::test]
+async fn the_deadline_covers_both_calls() {
+    // The search answers at once; the queue call never does.
+    let slow = fake(|path| if path.starts_with("/youtubei/v1/search?") { (200, SEARCH_EXHIBITIONISM) } else { (0, "") }).await;
+    let deadline = Duration::from_millis(300);
+    let started = Instant::now();
+    let outcome = music(&slow.url).with_deadline(deadline).search("q").await;
+    assert!(matches!(outcome, Err(SearchError::Network(ref message)) if message.contains("300 ms")), "{outcome:?}");
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(slow.seen().len(), 2, "the search answered, the queue call was cut");
+}
+
+#[test]
+fn search_errors_have_ui_codes() {
+    assert_eq!(SearchError::Network("x".into()).code(), "network");
+    assert_eq!(SearchError::Changed.code(), "changed");
+}
+
+#[tokio::test]
+#[ignore]
+async fn live_search_finds_rebecca_blacks_song_first() {
+    let searcher = YouTubeMusic::new(YOUTUBE_MUSIC_BASE_URL.into(), Some("pt-BR".into()));
+    let started = std::time::Instant::now();
+    let results = searcher.search("exhibitionism").await.unwrap();
+    eprintln!("youtube music live search: {} results in {} ms: {:?}", results.len(), started.elapsed().as_millis(), ids(&results));
+    assert_eq!(results.first().map(|r| r.video_id.as_str()), Some("FbuYgl5iMrA"), "{results:#?}");
+}
+
+fn result(kind: ResultKind) -> SearchResult {
+    SearchResult {
+        video_id: "OA2YUsJyQI0".into(),
+        title: "Olivia Rodrigo - the cure".into(),
+        channel: "Olivia Rodrigo".into(),
+        duration_ms: 214_000,
+        thumbnail_url: Some("https://i.ytimg.com/vi/OA2YUsJyQI0/hqdefault.jpg".into()),
+        kind,
+    }
+}
+
+#[test]
+fn a_search_result_becomes_a_queue_item() {
     assert_eq!(
-        body,
-        serde_json::json!({
-            "context": {"client": {"clientName": "WEB", "clientVersion": INNERTUBE_CLIENT_VERSION, "hl": "pt", "gl": "BR"}},
-            "query": "the cure",
-            "params": "EgIQAQ%3D%3D",
-        })
+        result(ResultKind::Song).into_item(),
+        QueueItem {
+            video_id: "OA2YUsJyQI0".into(),
+            title: Some("Olivia Rodrigo - the cure".into()),
+            channel: Some("Olivia Rodrigo".into()),
+            duration_ms: Some(214_000),
+            thumbnail_url: Some("https://i.ytimg.com/vi/OA2YUsJyQI0/hqdefault.jpg".into()),
+            unplayable: None,
+            from: ItemSource::Innertube,
+        }
     );
+}
+
+#[test]
+fn a_search_result_comes_back_from_the_ui_as_it_went() {
+    let sent = result(ResultKind::Song);
+    let back: SearchResult = serde_json::from_value(serde_json::to_value(&sent).unwrap()).unwrap();
+    assert_eq!(back, sent);
+    // Without a kind (the control CLI's `player choose`), a video.
+    let bare = serde_json::json!({"videoId": "a", "title": "t", "channel": "c", "durationMs": 1, "thumbnailUrl": null});
+    assert_eq!(serde_json::from_value::<SearchResult>(bare).unwrap().kind, ResultKind::Video);
+}
+
+#[tokio::test]
+async fn a_refused_url_stays_refused_while_other_servers_start() {
+    let refused = refused();
+    let mut servers = Vec::new();
+    for _ in 0..64 {
+        servers.push(fake(exhibitionism).await);
+    }
+    assert!(servers.iter().all(|server| server.url != refused.url), "no server took the refused port");
+    assert!(matches!(music(&refused.url).search("q").await, Err(SearchError::Network(_))));
+}
+
+#[test]
+fn a_result_without_a_thumbnail_becomes_an_item_without_one() {
+    let without = SearchResult { thumbnail_url: None, ..result(ResultKind::Video) };
+    assert_eq!(without.into_item().thumbnail_url, None);
+}
+
+#[test]
+fn the_search_result_keeps_its_wire_names() {
+    let song = serde_json::to_value(result(ResultKind::Song)).unwrap();
+    assert_eq!((song["videoId"].as_str(), song["kind"].as_str()), (Some("OA2YUsJyQI0"), Some("song")));
+    assert_eq!(serde_json::to_value(result(ResultKind::Video)).unwrap()["kind"], "video");
+    assert!(song.get("from").is_none(), "one searcher: a result names no backend");
+    let item = serde_json::to_value(result(ResultKind::Song).into_item()).unwrap();
+    assert_eq!(item["from"], "innertube", "the name queue.json always had");
 }
 
 #[test]
@@ -192,7 +420,7 @@ fn the_system_language_gives_hl_and_gl() {
     assert_eq!(language_and_region("fr-CA"), pair(Some("fr-CA"), Some("CA")));
     assert_eq!(language_and_region("es-419"), pair(Some("es-419"), None));
     assert_eq!(language_and_region("es-MX"), pair(Some("es"), Some("MX")));
-    // Measured: "de-AT" as hl makes the search answer 400, so it goes as "de".
+    // Measured (WEB, then WEB_REMIX): "de-AT" as hl makes the search answer 400, so it goes as "de".
     assert_eq!(language_and_region("de-AT"), pair(Some("de"), Some("AT")));
     // Scripts and the codes YouTube spells its own way.
     assert_eq!(language_and_region("sr-Latn-RS"), pair(Some("sr-Latn"), Some("RS")));
@@ -210,264 +438,10 @@ fn the_system_language_gives_hl_and_gl() {
     assert_eq!(language_and_region("C"), pair(None, None));
     assert_eq!(language_and_region(""), pair(None, None));
     // Without a region, the body has no gl at all; without a language, no hl.
-    let body = InnerTube::new("http://x".into(), Some("en".into())).body("q");
+    let body = YouTubeMusic::new("http://x".into(), Some("en".into())).body(serde_json::json!({"query": "q"}));
     assert_eq!(body["context"]["client"]["hl"], "en");
     assert!(body["context"]["client"].get("gl").is_none());
-    let body = InnerTube::new("http://x".into(), None).body("q");
+    let body = YouTubeMusic::new("http://x".into(), None).body(serde_json::json!({"query": "q"}));
     assert!(body["context"]["client"].get("hl").is_none());
 }
 
-#[tokio::test]
-async fn an_unknown_shape_is_changed_not_empty() {
-    let fake_shape = fake(|_| (200, r#"{"contents":{"singleColumnSearchResultsRenderer":{}}}"#)).await;
-    assert_eq!(innertube(&fake_shape.url).search("q").await, Err(SearchError::Changed));
-    let not_json = fake(|_| (200, "<html>consent</html>")).await;
-    assert_eq!(innertube(&not_json.url).search("q").await, Err(SearchError::Changed));
-    // The real answer with its videos in a renderer the parser does not read is no empty search.
-    let lockups = fake(|_| (200, INNERTUBE_LOCKUPS.get_or_init(|| INNERTUBE_SEARCH.replace("\"videoRenderer\"", "\"lockupViewModel\"")).as_str())).await;
-    assert_eq!(innertube(&lockups.url).search("q").await, Err(SearchError::Changed));
-}
-
-/// The real search answer with `lockupViewModel` where it had `videoRenderer`.
-static INNERTUBE_LOCKUPS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-
-#[tokio::test]
-async fn no_results_is_an_empty_list() {
-    // The real empty answer: YouTube's "no results" card (backgroundPromoRenderer), no videos.
-    let real = fake(|_| (200, INNERTUBE_EMPTY)).await;
-    assert_eq!(innertube(&real.url).search("zqxjv wpfkq").await, Ok(vec![]));
-    let empty_sections = fake(|_| (200, r#"{"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"sectionListRenderer":{"contents":[{"itemSectionRenderer":{"contents":[]}}]}}}}}"#)).await;
-    assert_eq!(innertube(&empty_sections.url).search("q").await, Ok(vec![]));
-}
-
-#[tokio::test]
-async fn innertube_server_errors_are_network_errors() {
-    let fake = fake(|_| (503, "{}")).await;
-    assert!(matches!(innertube(&fake.url).search("q").await, Err(SearchError::Network(_))));
-    let refused = refused();
-    assert!(matches!(innertube(&refused.url).search("q").await, Err(SearchError::Network(_))));
-}
-
-#[tokio::test]
-async fn data_api_needs_two_calls_and_reads_iso_durations() {
-    assert_eq!(iso_duration_ms("PT3M34S"), Some(214_000));
-    assert_eq!(iso_duration_ms("PT1H2M3S"), Some(3_723_000));
-    assert_eq!(iso_duration_ms("PT45S"), Some(45_000));
-    assert_eq!(iso_duration_ms("P1DT2H"), Some(93_600_000));
-    assert_eq!(iso_duration_ms("P0D"), Some(0));
-    for bad in ["", "3:34", "PT", "PT3X", "T3M", "PT3M34"] {
-        assert_eq!(iso_duration_ms(bad), None, "{bad:?}");
-    }
-
-    let fake = fake(data_api_answer).await;
-    let results = DataApi::new(fake.url.clone(), "k".into()).search("the cure").await.unwrap();
-    let seen = fake.seen();
-    assert_eq!(seen.len(), 2, "search, then videos");
-    let first = &seen[0].line;
-    assert!(first.starts_with("GET /youtube/v3/search?"), "{first}");
-    for part in ["part=snippet", "type=video", "videoEmbeddable=true", "maxResults=20", "q=the+cure", "key=k"] {
-        assert!(first.contains(part), "{part} in {first}");
-    }
-    let second = &seen[1].line;
-    assert!(second.starts_with("GET /youtube/v3/videos?"), "{second}");
-    for part in ["part=contentDetails", "id=dataapivid1%2Cdataapivid2%2Cdataapilive", "key=k"] {
-        assert!(second.contains(part), "{part} in {second}");
-    }
-    // The live one (P0D) is left out; the order is the search's, not the videos answer's.
-    assert_eq!(
-        results,
-        vec![
-            SearchResult {
-                video_id: "dataapivid1".into(),
-                title: "Olivia Rodrigo - the cure (Official Video)".into(),
-                channel: "Olivia Rodrigo".into(),
-                duration_ms: 214_000,
-                thumbnail_url: Some("https://i.ytimg.com/vi/dataapivid1/hqdefault.jpg".into()),
-                from: ItemSource::DataApi,
-            },
-            SearchResult {
-                video_id: "dataapivid2".into(),
-                // The Data API escapes HTML in titles and channel names.
-                title: "Don't Stop & Listen: the cure, full set".into(),
-                channel: "Rock & Roll Sessions".into(),
-                duration_ms: 3_723_000,
-                thumbnail_url: Some("https://i.ytimg.com/vi/dataapivid2/hqdefault.jpg".into()),
-                from: ItemSource::DataApi,
-            },
-        ]
-    );
-}
-
-#[tokio::test]
-async fn data_api_with_no_videos_makes_one_call() {
-    let fake = fake(|_| (200, r#"{"kind":"youtube#searchListResponse","items":[]}"#)).await;
-    assert_eq!(DataApi::new(fake.url.clone(), "k".into()).search("q").await, Ok(vec![]));
-    assert_eq!(fake.seen().len(), 1);
-}
-
-const QUOTA: &str = r#"{"error":{"code":403,"message":"The request cannot be completed because you have exceeded your <a href=\"/youtube/v3/getting-started#quota\">quota</a>.","errors":[{"message":"quota","domain":"youtube.quota","reason":"quotaExceeded"}]}}"#;
-
-#[tokio::test]
-async fn data_api_quota_is_its_own_error() {
-    let on_search = fake(|_| (403, QUOTA)).await;
-    assert_eq!(DataApi::new(on_search.url.clone(), "k".into()).search("q").await, Err(SearchError::Quota));
-    // Google sends it with 403, but the reason decides, whatever the status.
-    let other_status = fake(|_| (429, QUOTA)).await;
-    assert_eq!(DataApi::new(other_status.url.clone(), "k".into()).search("q").await, Err(SearchError::Quota));
-    // The quota can also run out between the two calls.
-    let on_videos = fake(|path| if path.starts_with("/youtube/v3/search?") { (200, DATA_API_SEARCH) } else { (403, QUOTA) }).await;
-    assert_eq!(DataApi::new(on_videos.url.clone(), "k".into()).search("q").await, Err(SearchError::Quota));
-}
-
-#[tokio::test]
-async fn a_rejected_key_is_its_own_error() {
-    let key_invalid = fake(|_| (400, r#"{"error":{"code":400,"message":"Bad Request","errors":[{"message":"Bad Request","domain":"usageLimits","reason":"keyInvalid"}]}}"#)).await;
-    // Google's general error model: the reason is in details[] (ErrorInfo), errors[] says badRequest.
-    let api_key_invalid = fake(|_| (400, r#"{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","errors":[{"message":"API key not valid. Please pass a valid API key.","domain":"global","reason":"badRequest"}],"status":"INVALID_ARGUMENT","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"API_KEY_INVALID","domain":"googleapis.com"}]}}"#)).await;
-    let forbidden = fake(|_| (403, r#"{"error":{"code":403,"message":"Forbidden","errors":[{"message":"Forbidden","domain":"global","reason":"forbidden"}]}}"#)).await;
-    // A key whose project never enabled the Data API.
-    let disabled = fake(|_| (403, r#"{"error":{"code":403,"message":"YouTube Data API v3 has not been used in project 0 before or it is disabled.","errors":[{"message":"disabled","domain":"usageLimits","reason":"accessNotConfigured"}],"status":"PERMISSION_DENIED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"SERVICE_DISABLED","domain":"googleapis.com"}]}}"#)).await;
-    for fake in [key_invalid, api_key_invalid, forbidden, disabled] {
-        assert_eq!(DataApi::new(fake.url.clone(), "k".into()).search("q").await, Err(SearchError::KeyRejected));
-    }
-    // A 4xx with another reason is not a key problem.
-    let other = fake(|_| (400, r#"{"error":{"code":400,"errors":[{"reason":"invalidSearchFilter"}]}}"#)).await;
-    assert!(matches!(DataApi::new(other.url.clone(), "k".into()).search("q").await, Err(SearchError::Network(_))));
-}
-
-#[tokio::test]
-async fn a_network_error_never_shows_the_key() {
-    let refused = refused();
-    let Err(SearchError::Network(message)) = DataApi::new(refused.url.clone(), "sekret".into()).search("q").await else {
-        panic!("a refused connection is a network error")
-    };
-    assert!(!message.contains("sekret"), "{message}");
-    let server = fake(|_| (500, "{}")).await;
-    let Err(SearchError::Network(message)) = DataApi::new(server.url.clone(), "sekret".into()).search("q").await else {
-        panic!("a 500 is a network error")
-    };
-    assert!(!message.contains("sekret"), "{message}");
-}
-
-#[tokio::test]
-async fn the_deadline_covers_the_whole_search() {
-    let deadline = Duration::from_millis(300);
-    // The Data API answers the search, then never answers the durations.
-    let data = fake(|path| if path.starts_with("/youtube/v3/search?") { (200, DATA_API_SEARCH) } else { (0, "") }).await;
-    let started = Instant::now();
-    let outcome = DataApi::new(data.url.clone(), "k".into()).with_deadline(deadline).search("q").await;
-    assert!(matches!(outcome, Err(SearchError::Network(_))), "{outcome:?}");
-    assert_eq!(data.seen().len(), 2, "the first call answered");
-    assert!(started.elapsed() < deadline * 3, "{:?}", started.elapsed());
-    // The InnerTube, under the same deadline.
-    let inner = fake(|_| (0, "")).await;
-    let started = Instant::now();
-    let outcome = innertube(&inner.url).with_deadline(deadline).search("q").await;
-    assert!(matches!(outcome, Err(SearchError::Network(_))), "{outcome:?}");
-    assert!(started.elapsed() < deadline * 3, "{:?}", started.elapsed());
-}
-
-#[tokio::test]
-async fn the_key_decides_the_backend() {
-    for key in [None, Some(""), Some("  ")] {
-        let inner = fake(|_| (200, INNERTUBE_EMPTY)).await;
-        let data = fake(data_api_answer).await;
-        searcher_for(key, innertube(&inner.url), data.url.clone()).search("q").await.unwrap();
-        assert_eq!((inner.seen().len(), data.seen().len()), (1, 0), "{key:?} searches the InnerTube");
-    }
-    let inner = fake(|_| (200, INNERTUBE_EMPTY)).await;
-    let data = fake(data_api_answer).await;
-    let results = searcher_for(Some("k"), innertube(&inner.url), data.url.clone()).search("q").await.unwrap();
-    assert_eq!((inner.seen().len(), data.seen().len()), (0, 2), "a key searches the Data API");
-    assert!(results.iter().all(|r| r.from == ItemSource::DataApi));
-    // An error from the Data API stays an error: nothing falls back to the InnerTube.
-    let inner = fake(|_| (200, INNERTUBE_SEARCH)).await;
-    let data = fake(|_| (403, QUOTA)).await;
-    let outcome = searcher_for(Some("k"), innertube(&inner.url), data.url.clone()).search("q").await;
-    assert_eq!(outcome, Err(SearchError::Quota));
-    assert_eq!(inner.seen().len(), 0);
-}
-
-#[test]
-fn search_errors_have_ui_codes() {
-    assert_eq!(SearchError::Network("x".into()).code(), "network");
-    assert_eq!(SearchError::Changed.code(), "changed");
-    assert_eq!(SearchError::Quota.code(), "quota");
-    assert_eq!(SearchError::KeyRejected.code(), "key-rejected");
-}
-
-/// The real YouTube, from a residential IP only: `cargo test -p linea-core -- --ignored innertube_live --nocapture`.
-#[tokio::test]
-#[ignore]
-async fn innertube_live_search_finds_a_known_clip() {
-    let searcher = InnerTube::new(INNERTUBE_BASE_URL.into(), Some("pt-BR".into()));
-    let started = std::time::Instant::now();
-    let results = searcher.search("Olivia Rodrigo the cure").await.unwrap();
-    eprintln!("innertube live search: {} results in {} ms", results.len(), started.elapsed().as_millis());
-    assert!(results.iter().any(|r| r.video_id == "OA2YUsJyQI0"), "{results:#?}");
-}
-
-fn result(from: ItemSource) -> SearchResult {
-    SearchResult {
-        video_id: "OA2YUsJyQI0".into(),
-        title: "Olivia Rodrigo - the cure".into(),
-        channel: "Olivia Rodrigo".into(),
-        duration_ms: 214_000,
-        thumbnail_url: Some("https://i.ytimg.com/vi/OA2YUsJyQI0/hqdefault.jpg".into()),
-        from,
-    }
-}
-
-#[test]
-fn a_search_result_becomes_a_queue_item() {
-    let item = result(ItemSource::DataApi).into_item(1_700_000_000_000);
-    assert_eq!(
-        item,
-        QueueItem {
-            video_id: "OA2YUsJyQI0".into(),
-            title: Some("Olivia Rodrigo - the cure".into()),
-            channel: Some("Olivia Rodrigo".into()),
-            duration_ms: Some(214_000),
-            thumbnail_url: Some("https://i.ytimg.com/vi/OA2YUsJyQI0/hqdefault.jpg".into()),
-            unplayable: None,
-            from: ItemSource::DataApi,
-            fetched_at_ms: 1_700_000_000_000,
-        }
-    );
-    assert_eq!(result(ItemSource::Innertube).into_item(0).from, ItemSource::Innertube);
-}
-
-#[test]
-fn a_search_result_comes_back_from_the_ui_as_it_went() {
-    let sent = result(ItemSource::DataApi);
-    let back: SearchResult = serde_json::from_value(serde_json::to_value(&sent).unwrap()).unwrap();
-    assert_eq!(back, sent);
-}
-
-#[tokio::test]
-async fn a_refused_url_stays_refused_while_other_servers_start() {
-    let refused = refused();
-    let mut servers = Vec::new();
-    for _ in 0..64 {
-        servers.push(fake(|_| (200, INNERTUBE_EMPTY)).await);
-    }
-    assert!(servers.iter().all(|server| server.url != refused.url), "no server took the refused port");
-    assert!(matches!(innertube(&refused.url).search("q").await, Err(SearchError::Network(_))));
-}
-
-#[test]
-fn a_result_without_a_thumbnail_becomes_an_item_without_one() {
-    let without = SearchResult { thumbnail_url: None, ..result(ItemSource::Innertube) };
-    assert_eq!(without.into_item(0).thumbnail_url, None);
-}
-
-#[test]
-fn the_search_source_keeps_its_wire_names() {
-    let innertube = serde_json::to_value(result(ItemSource::Innertube)).unwrap();
-    assert_eq!(innertube["from"], "innertube");
-    assert_eq!(innertube["videoId"], "OA2YUsJyQI0");
-    assert_eq!(serde_json::to_value(result(ItemSource::DataApi)).unwrap()["from"], "data-api");
-    // The item a result becomes keeps the same name in queue.json.
-    let item = serde_json::to_value(result(ItemSource::DataApi).into_item(5)).unwrap();
-    assert_eq!((item["from"].as_str(), item["fetchedAtMs"].as_u64()), (Some("data-api"), Some(5)));
-}

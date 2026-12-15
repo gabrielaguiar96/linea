@@ -81,7 +81,6 @@ impl Inner {
     }
 
     /// Opens the mode: the player marks it shown and the window visible, then the sink shows it.
-    /// Every opening runs the 30-day guard.
     fn open(&mut self, fx: &mut Effects) {
         if !self.shown {
             self.session += 1;
@@ -89,9 +88,6 @@ impl Inner {
         self.shown = true;
         self.window_visible = true;
         fx.commands.push(PlayerCommand::Show);
-        if self.queue.expire(fx.now) {
-            self.save(fx);
-        }
     }
 
     /// A `Load` reaches the frame now; a new load also ends a failure.

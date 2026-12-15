@@ -1,6 +1,7 @@
 //! What the player keeps on disk, in the config dir (the same rule as `settings.json`): the local
-//! queue (`queue.json`) and the person's own YouTube Data API key (`youtube-api-key`).
-use std::io::{self, Write};
+//! queue (`queue.json`). An older build also kept the person's own YouTube Data API key there
+//! (`youtube-api-key`); the key option is gone, and the startup deletes that file.
+use std::io;
 use std::path::{Path, PathBuf};
 
 use linea_core::player::Queue;
@@ -12,19 +13,18 @@ pub fn queue_path() -> PathBuf {
     config_dir().join("queue.json")
 }
 
-/// `youtube-api-key` in the config dir.
-pub fn key_path() -> PathBuf {
+/// Where an older build saved the Data API key.
+pub fn legacy_key_path() -> PathBuf {
     config_dir().join("youtube-api-key")
 }
 
-/// The saved queue, with the 30-day guard applied at `now_ms`: when it cleared something, the file
-/// is written again at once, so what the guard cleared does not stay on disk. No file, or one that
-/// cannot be read, is an empty queue. A file that is there but does not parse is replaced by the
-/// empty queue at once, so nothing it held (a Data API title, say) outlives the 30 days on disk. A
-/// current index past the end is no current item.
-pub fn load_queue(path: &Path, now_ms: u64) -> Queue {
+/// The saved queue. No file, or one that cannot be read, is an empty queue. A file that is there
+/// but does not parse is replaced by the empty queue at once. A file from an older build with Data
+/// API items is read with those items' metadata dropped ([`Queue::from_json`]) and written back at
+/// once, so that metadata leaves the disk. A current index past the end is no current item.
+pub fn load_queue(path: &Path) -> Queue {
     let Ok(bytes) = std::fs::read(path) else { return Queue::default() };
-    let Ok(mut queue) = serde_json::from_slice::<Queue>(&bytes) else {
+    let Ok((mut queue, legacy)) = Queue::from_json(&bytes) else {
         let empty = Queue::default();
         if let Err(error) = save_queue(path, &empty) {
             tracing::warn!(%error, "corrupt queue not replaced");
@@ -35,9 +35,9 @@ pub fn load_queue(path: &Path, now_ms: u64) -> Queue {
         queue.current = None;
         queue.position_ms = 0;
     }
-    if queue.expire(now_ms) {
+    if legacy {
         if let Err(error) = save_queue(path, &queue) {
-            tracing::warn!(%error, "expired queue items not written back");
+            tracing::warn!(%error, "an older queue's Data API items not written back");
         }
     }
     queue
@@ -48,38 +48,15 @@ pub fn save_queue(path: &Path, queue: &Queue) -> io::Result<()> {
     write_atomic(path, &serde_json::to_vec_pretty(queue).map_err(io::Error::other)?)
 }
 
-/// The saved key, trimmed; `None` without a file or with an empty one.
-pub fn load_key(path: &Path) -> Option<String> {
-    let key = std::fs::read_to_string(path).ok()?;
-    let key = key.trim();
-    (!key.is_empty()).then(|| key.to_string())
-}
-
-/// Saves the key, readable only by its owner on Unix (`0600`, from the moment the file exists).
-/// `None`, or a key that is empty after `trim`, removes the file.
-pub fn save_key(path: &Path, key: Option<&str>) -> io::Result<()> {
-    let Some(key) = key.map(str::trim).filter(|key| !key.is_empty()) else {
-        return match std::fs::remove_file(path) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        };
-    };
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+/// Deletes the Data API key an older build saved at `path`, without ever reading it: nothing of
+/// it can reach a log. No file is nothing to do; a file that cannot be deleted is logged by the
+/// error's kind alone.
+pub fn drop_legacy_key(path: &Path) {
+    match std::fs::remove_file(path) {
+        Ok(()) => tracing::info!("an older build's YouTube Data API key was deleted"),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => tracing::warn!(kind = ?error.kind(), "an older build's YouTube Data API key could not be deleted"),
     }
-    let mut partial = path.as_os_str().to_owned();
-    partial.push(".partial");
-    // A partial left by a crash may have another mode: `create_new` only ever makes a fresh one.
-    let _ = std::fs::remove_file(&partial);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(&partial)?;
-    file.write_all(key.as_bytes())?;
-    file.sync_all()?;
-    drop(file);
-    std::fs::rename(partial, path)
 }
 
 #[cfg(test)]
@@ -87,9 +64,7 @@ mod tests {
     use super::*;
     use linea_core::player::{ItemSource, QueueItem};
 
-    const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
-
-    fn item(video_id: &str, from: ItemSource, fetched_at_ms: u64) -> QueueItem {
+    fn item(video_id: &str, from: ItemSource) -> QueueItem {
         QueueItem {
             video_id: video_id.into(),
             title: Some(format!("title of {video_id}")),
@@ -98,7 +73,6 @@ mod tests {
             thumbnail_url: Some(format!("https://i.ytimg.com/vi/{video_id}/mqdefault.jpg")),
             unplayable: None,
             from,
-            fetched_at_ms,
         }
     }
 
@@ -106,88 +80,68 @@ mod tests {
     fn queue_survives_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join("queue.json");
-        assert_eq!(load_queue(&path, 0), Queue::default(), "no file yet: an empty queue");
-        let queue = Queue { items: vec![item("OA2YUsJyQI0", ItemSource::Innertube, 0), item("dQw4w9WgXcQ", ItemSource::DataApi, 5)], current: Some(1), position_ms: 61_250 };
+        assert_eq!(load_queue(&path), Queue::default(), "no file yet: an empty queue");
+        let queue = Queue { items: vec![item("OA2YUsJyQI0", ItemSource::Innertube), item("dQw4w9WgXcQ", ItemSource::Player)], current: Some(1), position_ms: 61_250 };
         save_queue(&path, &queue).unwrap();
-        assert_eq!(load_queue(&path, 10), queue, "the same items, the same current one, the same position");
+        assert_eq!(load_queue(&path), queue, "the same items, the same current one, the same position");
 
         std::fs::write(&path, "{\"items\": [ not json").unwrap();
-        assert_eq!(load_queue(&path, 10), Queue::default(), "a corrupt file is an empty queue");
+        assert_eq!(load_queue(&path), Queue::default(), "a corrupt file is an empty queue");
         std::fs::write(&path, r#"{"items":[],"current":3,"positionMs":9000}"#).unwrap();
-        assert_eq!(load_queue(&path, 10), Queue::default(), "a current item past the end is none");
+        assert_eq!(load_queue(&path), Queue::default(), "a current item past the end is none");
     }
 
     #[test]
     fn a_corrupt_queue_is_replaced_on_disk() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("queue.json");
-        // Cut mid-write by something other than Linea: a Data API title still readable in it.
-        std::fs::write(&path, r#"{"items":[{"videoId":"dQw4w9WgXcQ","title":"a Data API title","from":"data-api","fetchedAtMs":1"#).unwrap();
-        assert_eq!(load_queue(&path, 10), Queue::default());
+        // Cut mid-write by something other than Linea.
+        std::fs::write(&path, r#"{"items":[{"videoId":"dQw4w9WgXcQ","title":"a title","from":"innertube""#).unwrap();
+        assert_eq!(load_queue(&path), Queue::default());
         let on_disk = std::fs::read_to_string(&path).unwrap();
-        assert!(!on_disk.contains("a Data API title") && !on_disk.contains("dQw4w9WgXcQ"), "{on_disk}");
+        assert!(!on_disk.contains("a title") && !on_disk.contains("dQw4w9WgXcQ"), "{on_disk}");
         assert_eq!(serde_json::from_str::<Queue>(&on_disk).unwrap(), Queue::default(), "the empty queue, written whole");
         // Not JSON text at all (not even UTF-8) is corrupt too.
         std::fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
-        assert_eq!(load_queue(&path, 10), Queue::default());
+        assert_eq!(load_queue(&path), Queue::default());
         assert_eq!(serde_json::from_str::<Queue>(&std::fs::read_to_string(&path).unwrap()).unwrap(), Queue::default());
         // No file stays no file.
         let missing = dir.path().join("none.json");
-        assert_eq!(load_queue(&missing, 10), Queue::default());
+        assert_eq!(load_queue(&missing), Queue::default());
         assert!(!missing.exists());
     }
 
+    /// An older build's queue, with Data API items (and `fetchedAtMs`), loads without error: those
+    /// items keep their id and lose their metadata, on disk too; the others keep everything.
     #[test]
-    fn loading_rewrites_expired_items() {
+    fn an_older_queue_loads_and_its_data_api_metadata_leaves_the_disk() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("queue.json");
-        let now = 100 * DAY_MS;
-        let old = item("dQw4w9WgXcQ", ItemSource::DataApi, now - 31 * DAY_MS);
-        let fresh = item("OA2YUsJyQI0", ItemSource::DataApi, now - DAY_MS);
-        save_queue(&path, &Queue { items: vec![old, fresh], current: Some(0), position_ms: 0 }).unwrap();
-
-        let queue = load_queue(&path, now);
-        assert_eq!(queue.items[0].title, None, "31 days: cleared in memory");
-        assert_eq!(queue.items[1].title.as_deref(), Some("title of OA2YUsJyQI0"), "1 day: kept");
+        std::fs::write(
+            &path,
+            r#"{"items":[
+                {"videoId":"dQw4w9WgXcQ","title":"a Data API title","channel":"a channel","durationMs":213000,"thumbnailUrl":"https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg","unplayable":null,"from":"data-api","fetchedAtMs":1700000000000},
+                {"videoId":"OA2YUsJyQI0","title":"title of OA2YUsJyQI0","channel":"Olivia Rodrigo","durationMs":214000,"thumbnailUrl":"https://i.ytimg.com/vi/OA2YUsJyQI0/mqdefault.jpg","unplayable":null,"from":"innertube","fetchedAtMs":1700000000000}
+            ],"current":0,"positionMs":42000}"#,
+        )
+        .unwrap();
+        let queue = load_queue(&path);
+        assert_eq!((queue.items.len(), queue.current, queue.position_ms), (2, Some(0), 42_000), "nothing lost but the metadata");
+        let old = &queue.items[0];
+        assert_eq!((old.video_id.as_str(), old.title.as_ref(), old.from), ("dQw4w9WgXcQ", None, ItemSource::Player));
+        assert_eq!(queue.items[1], item("OA2YUsJyQI0", ItemSource::Innertube));
         let on_disk = std::fs::read_to_string(&path).unwrap();
-        assert!(!on_disk.contains("title of dQw4w9WgXcQ"), "the cleared title left the disk: {on_disk}");
-        assert!(on_disk.contains("dQw4w9WgXcQ") && on_disk.contains("title of OA2YUsJyQI0"), "the id stays, and so does the fresh item");
-        assert_eq!(load_queue(&path, now), queue, "what was written back reads the same");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_key_file_is_private() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config").join("youtube-api-key");
-        save_key(&path, Some("  AIzaFirstKey \n")).unwrap();
-        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
-        assert_eq!(load_key(&path).as_deref(), Some("AIzaFirstKey"), "kept trimmed");
-        // A partial left behind by a crash, readable by all, never becomes the key file.
-        let mut partial = path.as_os_str().to_owned();
-        partial.push(".partial");
-        std::fs::write(&partial, "stale").unwrap();
-        std::fs::set_permissions(&partial, std::fs::Permissions::from_mode(0o644)).unwrap();
-        save_key(&path, Some("AIzaSecondKey")).unwrap();
-        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
-        assert_eq!(load_key(&path).as_deref(), Some("AIzaSecondKey"));
+        assert!(!on_disk.contains("a Data API title") && !on_disk.contains("data-api") && !on_disk.contains("fetchedAtMs"), "{on_disk}");
+        assert_eq!(load_queue(&path), queue, "what was written back reads the same");
     }
 
     #[test]
-    fn clearing_the_key_removes_the_file() {
+    fn the_legacy_key_file_is_deleted() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("youtube-api-key");
-        assert_eq!(load_key(&path), None, "no file: no key");
-        save_key(&path, Some("AIzaKey")).unwrap();
-        save_key(&path, None).unwrap();
+        drop_legacy_key(&path); // no file: nothing to do
+        std::fs::write(&path, "AIzaSyPrivateKeyOfThePerson0123456789").unwrap();
+        drop_legacy_key(&path);
         assert!(!path.exists());
-        assert_eq!(load_key(&path), None);
-        save_key(&path, None).unwrap(); // clearing twice is fine
-        save_key(&path, Some("AIzaKey")).unwrap();
-        save_key(&path, Some("   ")).unwrap();
-        assert!(!path.exists(), "an empty key clears it too");
-        std::fs::write(&path, " \n").unwrap();
-        assert_eq!(load_key(&path), None, "an empty file is no key");
     }
 }

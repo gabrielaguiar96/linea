@@ -202,7 +202,6 @@ mod own_session {
             thumbnail_url: None,
             unplayable: None,
             from: ItemSource::Innertube,
-            fetched_at_ms: 0,
         };
         let queue = Queue { items: vec![item], current: None, position_ms: 0 };
         let player = YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone());
@@ -308,7 +307,6 @@ mod own_session {
             thumbnail_url: None,
             unplayable: None,
             from: ItemSource::Innertube,
-            fetched_at_ms: 0,
         };
         let queue = Queue { items: vec![item("a", "Ed Sheeran"), item("b", "Olivia Rodrigo")], current: None, position_ms: 0 };
         let player = YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone());

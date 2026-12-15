@@ -1,11 +1,11 @@
-<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/ChromeBar.svelte (✕ esconde, — minimiza, o terceiro botão, ⤡, sai do modo YouTube e volta à letra; na janela comum, o seletor de layout fica só com o "dock", numa bolha antes da 🔍; as pílulas trocam o painel entre letra, fila, busca e chave, e a janela comum só tem 🔍 e ⚙; sem recado, marca de serviço, "Tocar no Linea", spinner nem auto-hide do dock) -->
+<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/ChromeBar.svelte (✕ esconde, — minimiza, o terceiro botão, ⤡, sai do modo YouTube e volta à letra; na janela comum, o seletor de layout fica só com o "dock", numa bolha antes da 🔍; as pílulas trocam o painel entre letra, fila e busca (o ⚙ da chave saiu com a opção da chave), e a janela comum só tem a 🔍; sem recado, marca de serviço, "Tocar no Linea", spinner nem auto-hide do dock) -->
 <script lang="ts" module>
   /** What the panel shows: the pills' tabs. */
-  export type PlayerPanel = "lyrics" | "queue" | "search" | "key";
-  /** The YouTube mode's pills: ♫ ☰, then 🔍, then ⚙. */
-  export const PLAYER_GROUPS: PlayerPanel[][] = [["lyrics", "queue"], ["search"], ["key"]];
-  /** The regular window's: 🔍, then ⚙ (its lyrics are the window itself, and it has no queue). */
-  export const REGULAR_GROUPS: PlayerPanel[][] = [["search"], ["key"]];
+  export type PlayerPanel = "lyrics" | "queue" | "search";
+  /** The YouTube mode's pills: ♫ ☰, then 🔍. */
+  export const PLAYER_GROUPS: PlayerPanel[][] = [["lyrics", "queue"], ["search"]];
+  /** The regular window's: 🔍 alone (its lyrics are the window itself, and it has no queue). */
+  export const REGULAR_GROUPS: PlayerPanel[][] = [["search"]];
 </script>
 
 <script lang="ts">
@@ -25,13 +25,13 @@
    * The chrome bar: what makes the window a window (hide, minimize, and a third button) and the
    * pills that switch the panel. In the YouTube mode it sits in its own rectangle above the video
    * (`playerLayout().header`), never over it, the third button leaves the mode and the pills are
-   * ♫ ☰, 🔍, ⚙. In the regular window it sits over the cover column (`App.svelte`), above the
+   * ♫ ☰, 🔍. In the regular window it sits over the cover column (`RegularWindow.svelte`), above the
    * lyrics' rectangle, has no third button but the old layout selector's "dock" in its own bubble
-   * (`onDock`), and its pills are 🔍 and ⚙ only (`groups`).
+   * (`onDock`), and its one pill is 🔍 (`groups`).
    *
    * The old bar's grammar, unchanged: bare 28 × 24 buttons, neutral white, never a brand colour; the
    * state reads by LIGHT (lit = full white on the 0.16 capsule). The glass bubbles group them: ♫ ☰,
-   * then 🔍, then ⚙. The pills are tabs of the panel (`role="tab"`, `data-player-tab`).
+   * then 🔍. The pills are tabs of the panel (`role="tab"`, `data-player-tab`).
    *
    * Dragging the bar moves the window: the bar and its spacer carry `data-tauri-drag-region`; the
    * buttons do not, so they click.
@@ -57,11 +57,10 @@
     groups?: PlayerPanel[][];
   } = $props();
 
-  const PILLS: Record<PlayerPanel, { icon: "lyrics" | "queue" | "search" | "settings"; label: () => string }> = {
+  const PILLS: Record<PlayerPanel, { icon: "lyrics" | "queue" | "search"; label: () => string }> = {
     lyrics: { icon: "lyrics", label: () => t("tabLyrics") },
     queue: { icon: "queue", label: () => t("tabQueue") },
     search: { icon: "search", label: () => t("tabSearch") },
-    key: { icon: "settings", label: () => t("keySettings") },
   };
   const bubbles = $derived(groups.map((group) => group.map((id) => ({ id, icon: PILLS[id].icon, label: PILLS[id].label() }))));
 </script>
@@ -129,7 +128,6 @@
           aria-label={entry.label}
           title={entry.label}
           data-player-tab={entry.id}
-          data-action={entry.id === "key" ? "keySettings" : undefined}
           onclick={() => onPanel(entry.id)}
         >
           <Icon name={entry.icon} size={CHROME_BUTTON.iconSize} />

@@ -16,7 +16,6 @@ fn item(id: &str) -> QueueItem {
         thumbnail_url: Some(format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg")),
         unplayable: None,
         from: ItemSource::Innertube,
-        fetched_at_ms: 0,
     }
 }
 
@@ -380,58 +379,49 @@ fn the_players_title_never_replaces_the_search_title() {
     assert_eq!(rig.player.current().unwrap().track_key(), key);
 }
 
-fn from_data_api(id: &str, fetched_at_ms: u64) -> QueueItem {
-    QueueItem { from: ItemSource::DataApi, fetched_at_ms, ..item(id) }
+/// A `queue.json` item as an older build wrote it: with `fetchedAtMs`, and `from` as given.
+fn legacy(id: &str, from: &str) -> serde_json::Value {
+    serde_json::json!({
+        "videoId": id, "title": format!("title {id}"), "channel": "Channel", "durationMs": 200000,
+        "thumbnailUrl": format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg"), "unplayable": null,
+        "from": from, "fetchedAtMs": 1_700_000_000_000u64,
+    })
 }
 
 #[test]
-fn data_api_items_expire_after_30_days() {
-    let now = 100 * DAY_MS;
-    let mut queue = Queue {
-        items: vec![
-            from_data_api("old", now - 31 * DAY_MS),
-            from_data_api("young", now - 29 * DAY_MS),
-            QueueItem { fetched_at_ms: now - 31 * DAY_MS, ..item("search") },
-        ],
-        current: None,
-        position_ms: 0,
-    };
-    assert!(queue.expire(now));
-    let old = &queue.items[0];
-    assert_eq!((old.title.as_ref(), old.channel.as_ref(), old.duration_ms, old.thumbnail_url.as_ref()), (None, None, None, None));
-    assert_eq!(old.video_id, "old", "the id stays");
-    assert_eq!(old.from, ItemSource::Player);
-    assert_eq!(queue.items[1], from_data_api("young", now - 29 * DAY_MS));
-    assert_eq!(queue.items[2].title.as_deref(), Some("title search"), "InnerTube items never expire");
-    assert!(!queue.expire(now), "nothing left to clear");
+fn an_older_queue_with_data_api_items_still_loads() {
+    let old = serde_json::json!({
+        "items": [legacy("a", "data-api"), legacy("b", "innertube"), {"videoId": "c", "unplayable": "embed-blocked", "from": "data-api", "fetchedAtMs": 0}],
+        "current": 1,
+        "positionMs": 5000,
+    });
+    let (queue, legacy_found) = Queue::from_json(old.to_string().as_bytes()).unwrap();
+    assert!(legacy_found, "it says it found Data API items, so the store writes the file again");
+    let a = &queue.items[0];
+    assert_eq!((a.video_id.as_str(), a.from), ("a", ItemSource::Player), "a Data API item becomes the player's");
+    assert_eq!((a.title.as_ref(), a.channel.as_ref(), a.duration_ms, a.thumbnail_url.as_ref()), (None, None, None, None), "its metadata is dropped");
+    assert_eq!(queue.items[1], item("b"), "a search item keeps everything (its old fetchedAtMs is ignored)");
+    assert_eq!((queue.items[2].unplayable, queue.items[2].from), (Some(Unplayable::EmbedBlocked), ItemSource::Player), "the unplayable mark stays");
+    assert_eq!((queue.current, queue.position_ms), (Some(1), 5000));
+
+    let (now, none) = Queue::from_json(serde_json::to_vec(&queue).unwrap().as_slice()).unwrap();
+    assert_eq!((now, none), (queue, false), "what this build writes reads back the same, with nothing legacy");
+    assert!(Queue::from_json(b"{\"items\": [ not json").is_err());
+    assert!(Queue::from_json(br#"{"items":[{"videoId":"x","from":"somewhere"}]}"#).is_err(), "an unknown source is still an error");
 }
 
 #[test]
-fn opening_the_mode_expires_old_items() {
-    let queue = Queue { items: vec![from_data_api("a", T - 31 * DAY_MS)], current: None, position_ms: 0 };
-    let rig = Rig::new(queue);
-    rig.player.show();
-    assert_eq!(rig.saves(), 1);
-    assert_eq!(rig.saved.lock().unwrap()[0].items[0].title, None);
-    assert_eq!(rig.player.state().queue[0].title, None);
-    rig.player.show();
-    assert_eq!(rig.saves(), 1, "nothing expired the second time");
-}
-
-#[test]
-fn a_refilled_item_does_not_expire_again() {
-    let queue = Queue { items: vec![from_data_api("a", T - 31 * DAY_MS)], current: None, position_ms: 0 };
+fn a_legacy_item_is_refilled_by_the_player() {
+    let old = serde_json::json!({"items": [legacy("a", "data-api")], "current": null, "positionMs": 0});
+    let (queue, _) = Queue::from_json(old.to_string().as_bytes()).unwrap();
     let rig = Rig::new(queue);
     rig.player.show();
     rig.player.frame_ready(rig.player.state().session);
     rig.player.queue(QueueOp::Play { index: 0 });
     rig.player.report(PlayerReport { title: Some("Real title".into()), author: Some("Real channel".into()), ..report("a", ReportedState::Playing, 0, T) });
-    rig.player.show();
     let refilled = &rig.player.state().queue[0];
     assert_eq!(refilled.from, ItemSource::Player);
-    assert_eq!(refilled.title.as_deref(), Some("Real title"));
-    let mut queue = Queue { items: rig.player.state().queue, current: Some(0), position_ms: 0 };
-    assert!(!queue.expire(crate::playback::now_ms() + 365 * DAY_MS));
+    assert_eq!((refilled.title.as_deref(), refilled.channel.as_deref()), (Some("Real title"), Some("Real channel")));
 }
 
 #[test]
@@ -546,7 +536,8 @@ fn commands_and_ops_use_the_wire_names() {
     let report: PlayerReport =
         serde_json::from_value(serde_json::json!({"videoId": "a", "state": "playing", "positionMs": 1, "positionAtMs": 2})).unwrap();
     assert_eq!(report.state, ReportedState::Playing);
-    assert_eq!(serde_json::to_value(ItemSource::DataApi).unwrap(), "data-api");
+    assert_eq!(serde_json::to_value(ItemSource::Innertube).unwrap(), "innertube");
+    assert_eq!(serde_json::to_value(ItemSource::Player).unwrap(), "player");
     assert_eq!(serde_json::to_value(Unplayable::EmbedBlocked).unwrap(), "embed-blocked");
 }
 

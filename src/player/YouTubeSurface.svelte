@@ -11,7 +11,6 @@
   import { type Stamp, stamped } from "../lib/stamp";
   import type { QueueOp, SearchResult, SyncStatus, WirePlayer } from "../lib/state";
   import { BACKDROP, backdropDarken, readThumbnail } from "./backdrop";
-  import KeySettings from "./KeySettings.svelte";
   import { type Rect, playerLayout } from "./layout";
   import PlayerChrome, { type PlayerPanel } from "./PlayerChrome.svelte";
   import PlayerFrame from "./PlayerFrame.svelte";
@@ -24,7 +23,7 @@
   /**
    * The YouTube mode, in the old app's look (owner's decision, 2026-12-15): the glass pill bar on
    * top, the video, the title and transport strip right under it, and the panel (lyrics, queue,
-   * search, API key), each in its own rectangle (`playerLayout`). The whole surface is tinted by the
+   * search), each in its own rectangle (`playerLayout`). The whole surface is tinted by the
    * playing video's thumbnail (`coverTint`, as the old screens are by the cover); the video's area
    * (`layout.backdrop`) is the thumbnail itself, blurred and tinted, behind the pill bar, the video and
    * the strip, as the old cover column was the cover (`backdrop.ts`); beside the video the panel is
@@ -198,12 +197,8 @@
       <PlayerLyrics {...lyrics} />
     {:else if panel === "queue"}
       <QueuePanel {queue} {current} onOp={onQueue} />
-    {:else if panel === "search"}
-      <SearchPanel session={search} onPlay={onPlayResult} onAdd={onAddResult} />
     {:else}
-      <div class="yt__key">
-        <KeySettings offline={fixture !== null} />
-      </div>
+      <SearchPanel session={search} onPlay={onPlayResult} onAdd={onAddResult} />
     {/if}
   </section>
 </div>
@@ -301,9 +296,5 @@
   .yt__panel > :global(*) {
     flex: 1;
     min-height: 0;
-  }
-  .yt__key {
-    padding: 12px;
-    overflow-y: auto;
   }
 </style>

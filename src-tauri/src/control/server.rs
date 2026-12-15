@@ -14,7 +14,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::app_state::{now_ms, AppContext};
 use crate::control::local_audio::GivenAudio;
-use crate::player::commands::{add_result, choose, search, set_key, set_mode};
+use crate::player::commands::{add_result, choose, search, set_mode};
 
 pub const PREFIX: &str = "/__linea_control/";
 pub const DEFAULT_PORT: u16 = 47900;
@@ -59,7 +59,7 @@ pub enum ControlRequest {
     /// Minimizes the window as the person's minimize does: nothing tells the player, which learns it
     /// from the ticker's watch of the window, as for any change the OS makes.
     WindowMinimize,
-    /// The YouTube search, with the backend the saved key picks (`player_search`).
+    /// The YouTube Music search (`player_search`).
     PlayerSearch(String),
     /// A change to the queue (`player_queue`).
     PlayerQueue(QueueOp),
@@ -70,8 +70,6 @@ pub enum ControlRequest {
     PlayerChoose(SearchResult),
     /// Opens (`true`) or leaves the YouTube mode (`player_mode`).
     PlayerMode(bool),
-    /// Saves (`Some`) or clears the Data API key (`set_youtube_key`).
-    PlayerKey(Option<String>),
     /// The sync's audio for the player's video `video_id` (with `LINEA_SYNC_OFFLINE=1`).
     PlayerAudio { video_id: String, file: PathBuf },
     /// Click the first element matching a CSS selector (spec 7.4: drive the UI without a mouse).
@@ -116,12 +114,6 @@ struct ChooseBody {
 #[derive(Deserialize)]
 struct ModeBody {
     open: bool,
-}
-
-/// `key` is required: `null` clears it.
-#[derive(Deserialize)]
-struct KeyBody {
-    key: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -178,14 +170,6 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
         }
         ("POST", Some("player/choose")) => serde_json::from_str::<ChooseBody>(body).map(|b| ControlRequest::PlayerChoose(b.result)).map_err(bad),
         ("POST", Some("player/mode")) => serde_json::from_str::<ModeBody>(body).map(|b| ControlRequest::PlayerMode(b.open)).map_err(bad),
-        ("POST", Some("player/key")) => {
-            // `{}` is not `{"key": null}`: clearing the key is said, never implied.
-            let value: serde_json::Value = serde_json::from_str(body).map_err(bad)?;
-            if value.get("key").is_none() {
-                return Err(RouteError::BadRequest("key is required (null clears it)".into()));
-            }
-            serde_json::from_value::<KeyBody>(value).map(|b| ControlRequest::PlayerKey(b.key)).map_err(bad)
-        }
         ("POST", Some("player/audio")) => {
             serde_json::from_str::<AudioBody>(body).map(|b| ControlRequest::PlayerAudio { video_id: b.video_id, file: b.file }).map_err(bad)
         }
@@ -286,13 +270,6 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
         Ok(ControlRequest::PlayerMode(open)) => {
             set_mode(&context, open);
             (204, String::new())
-        }
-        Ok(ControlRequest::PlayerKey(key)) => {
-            if set_key(&context, key.as_deref()) {
-                (204, String::new())
-            } else {
-                (500, r#"{"error":"key not saved"}"#.into())
-            }
         }
         Ok(ControlRequest::PlayerAudio { video_id, file }) => match player_audio(&video_id, file) {
             Some(audio) => {

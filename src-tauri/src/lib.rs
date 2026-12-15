@@ -13,7 +13,7 @@ pub use player::frame;
 
 use app_state::{get_state, start_ticker, AppContext};
 use media_commands::{artwork_data_url, control_media};
-use player::commands::{hide_main, player_add, player_choose, player_config, player_frame_ready, player_mode, player_queue, player_report, player_search, set_youtube_key, youtube_key_present};
+use player::commands::{hide_main, player_add, player_choose, player_config, player_frame_ready, player_mode, player_queue, player_report, player_search};
 use settings::{get_settings, set_settings};
 use tauri::Manager;
 
@@ -38,8 +38,6 @@ pub fn run() {
         player_choose,
         player_report,
         player_config,
-        youtube_key_present,
-        set_youtube_key,
         control::server::control_dom_reply
     ]);
     #[cfg(not(feature = "control"))]
@@ -57,9 +55,7 @@ pub fn run() {
         player_add,
         player_choose,
         player_report,
-        player_config,
-        youtube_key_present,
-        set_youtube_key
+        player_config
     ]);
     let app = builder
         .on_window_event(window::hide_on_close)

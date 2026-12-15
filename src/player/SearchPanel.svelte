@@ -10,9 +10,9 @@
 
   /**
    * The YouTube search, in the panel: the old in-player search column. It runs on Enter or the
-   * magnifier, never on every key. The search error is the code the command gives
-   * (`network | changed | quota | key-rejected`), shown as it is: one backend never falls back to
-   * the other.
+   * magnifier, never on every key. It searches YouTube Music, always (`music.rs`), and its error is
+   * the code the command gives (`network | changed`), shown as it is. Where no queue is shown (the
+   * regular window), `onAdd` is absent and the cards have no ＋.
    */
   let {
     session,
@@ -22,7 +22,7 @@
     /** The surface's search: it outlives this panel, so switching panels keeps the query and the results. */
     session: SearchSession;
     onPlay: (result: SearchResult) => void;
-    onAdd: (result: SearchResult) => void;
+    onAdd?: (result: SearchResult) => void;
   } = $props();
 
   let view = $state<SearchView>(untrack(() => session.get()));
@@ -35,8 +35,6 @@
   const ERRORS: Record<string, StringKey> = {
     network: "searchNetwork",
     changed: "searchChanged",
-    quota: "searchQuota",
-    "key-rejected": "searchKeyRejected",
   };
 </script>
 
@@ -90,7 +88,7 @@
       <ol class="list">
         {#each results as result, index (`${index}:${result.videoId}`)}
           <li data-result-index={index}>
-            <SearchResultRow {result} onPlay={() => onPlay(result)} onAdd={() => onAdd(result)} />
+            <SearchResultRow {result} onPlay={() => onPlay(result)} onAdd={onAdd ? () => onAdd(result) : undefined} />
           </li>
         {/each}
       </ol>

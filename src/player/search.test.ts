@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { SearchResult } from "../lib/state";
 import { createSearchSession, type SearchView } from "./search";
 
-const RESULT: SearchResult = { videoId: "OA2YUsJyQI0", title: "the cure", channel: "Olivia Rodrigo", durationMs: 214_000, thumbnailUrl: null, from: "innertube" };
+const RESULT: SearchResult = { videoId: "OA2YUsJyQI0", title: "the cure", channel: "Olivia Rodrigo", durationMs: 214_000, thumbnailUrl: null, kind: "video" };
 
 describe("search session", () => {
   test("the_search_survives_a_tab_switch", async () => {
@@ -44,14 +44,14 @@ describe("search session", () => {
   test("an error is the command's code and clears the results", async () => {
     let fail = false;
     const session = createSearchSession(async () => {
-      if (fail) throw "quota";
+      if (fail) throw "changed";
       return [RESULT];
     });
     session.setQuery("q");
     await session.run();
     fail = true;
     await session.run();
-    expect(session.get()).toMatchObject({ results: null, error: "quota", searching: false });
+    expect(session.get()).toMatchObject({ results: null, error: "changed", searching: false });
   });
 
   test("an empty query and the rig never search", async () => {

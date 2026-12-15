@@ -13,13 +13,14 @@ use serde::{Deserialize, Serialize};
 pub use queue::Queue;
 pub use source::{YouTubePlayer, PLAYING_SAVE_MS};
 
-/// Where a queue item's metadata came from. Only `DataApi` items expire (the 30-day guard).
+/// Where a queue item's metadata came from. A `queue.json` from an older build may still name
+/// `data-api` (the removed Data API search): [`Queue::from_json`] reads those items as `Player`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ItemSource {
+    /// A search (YouTube Music's, an InnerTube endpoint; the wire name is the one older builds wrote).
     Innertube,
-    DataApi,
-    /// Filled by the player itself (`getVideoData()`), never by a search: it does not expire.
+    /// Filled by the player itself (`getVideoData()`), never by a search.
     Player,
 }
 
@@ -84,7 +85,7 @@ pub fn error_rule(code: u16, error_code: Option<&str>) -> ErrorRule {
 }
 
 /// One video in the local queue. `title`, `channel`, `duration_ms` and `thumbnail_url` are
-/// optional because the 30-day guard clears them from `DataApi` items.
+/// optional: an item may know only its id until the player fills them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueItem {
@@ -100,7 +101,6 @@ pub struct QueueItem {
     #[serde(default)]
     pub unplayable: Option<Unplayable>,
     pub from: ItemSource,
-    pub fetched_at_ms: u64,
 }
 
 /// A change to the queue, as the UI and the control CLI send it. Adding is not one: only

@@ -41,13 +41,13 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
     LINEA_NETEASE_URL=http://127.0.0.1:47911 sh scripts/headless/run-linux.sh "bun test tests/e2e/media.e2e.test.ts"
   ```
 - Linea's own YouTube player, end to end (its own app instance: the frame runs the fake `YT.Player`
-  with `LINEA_YT_FAKE=1`, and the suite starts a local LRCLIB and a local InnerTube and Data API for
-  `LINEA_LRCLIB_URL`, `LINEA_NETEASE_URL`, `LINEA_INNERTUBE_URL` and `LINEA_DATA_API_URL`, control builds
-  only; `LINEA_E2E_PLAYER=1` selects it):
+  with `LINEA_YT_FAKE=1`, and the suite starts a local LRCLIB and a local YouTube Music for
+  `LINEA_LRCLIB_URL`, `LINEA_NETEASE_URL` and `LINEA_INNERTUBE_URL`, control builds only;
+  `LINEA_E2E_PLAYER=1` selects it):
   ```sh
   LINEA_E2E=1 LINEA_E2E_PLAYER=1 LINEA_YT_FAKE=1 \
     LINEA_LRCLIB_URL=http://127.0.0.1:47913 LINEA_NETEASE_URL=http://127.0.0.1:47913 \
-    LINEA_INNERTUBE_URL=http://127.0.0.1:47914 LINEA_DATA_API_URL=http://127.0.0.1:47914 \
+    LINEA_INNERTUBE_URL=http://127.0.0.1:47914 \
     sh scripts/headless/run-linux.sh "bun test tests/e2e/player.e2e.test.ts"
   ```
   On macOS and Windows the same suite runs through `bun scripts/run-app.ts <command>`, which opens the
@@ -86,14 +86,21 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   IFrame Player API. The page from the app's own scheme frames it: that scheme sends no Referer, and
   YouTube answers error 153 without one. The frame and the page talk only by `postMessage`, each
   checking the other's origin (`yt-frame.js`, `src/player/frameBridge.ts`).
-- **Seams, control builds only** (the release guard checks none is in a release binary):
-  `LINEA_INNERTUBE_URL` and `LINEA_DATA_API_URL` (the searches' base) and `LINEA_YT_FAKE=1` (the frame
-  loads the fake player, `yt-fake.js`, instead of YouTube's). The frame page of a control build also
-  loads `yt-identity.js`, which tells the page what YouTube's frame was given (its `origin`,
-  `widget_referrer`). The page sends the frame no Referer (`referrerpolicy="no-referrer"`, owner's
+- **The search is YouTube Music's, always** (`crates/linea-core/src/youtube/music.rs`, the WEB_REMIX
+  client, no key): the 🔍 of both windows and the audio sync's search for an equivalent upload use it,
+  and nothing else searches (no fallback). It keeps songs (art tracks) and videos, in YouTube Music's
+  order, and leaves out artists, albums, playlists and episodes; the lengths come from its
+  `music/get_queue`. `scripts/fixtures/capture-youtube-music.sh` captures its test answers.
+- **Seams, control builds only**, every one the app reads (the release guard in `ci.yml` checks none
+  is in a release binary): `LINEA_LRCLIB_URL` and `LINEA_NETEASE_URL` (the lyric sources' base),
+  `LINEA_ITUNES_URL` (the covers' iTunes), `LINEA_INNERTUBE_URL` (YouTube Music's base, for the
+  search), `LINEA_YT_FAKE=1` (the frame loads the fake player, `yt-fake.js`, instead of YouTube's) and
+  `LINEA_SYNC_OFFLINE` (above); `LINEA_CONTROL_PORT` is the control server's own port. The frame
+  page of a control build also loads `yt-identity.js`, which tells the page what YouTube's frame was
+  given (its `origin`, `widget_referrer`). The page sends the frame no Referer (`referrerpolicy="no-referrer"`, owner's
   decision 7). A control build logs to stderr (`src-tauri/src/control/log.rs`: the sync at info,
   the rest at warn), which every runner keeps as the app's `app.log`. The control CLI drives the
-  player: `player search | add | choose | play | remove | move | clear | open | leave | key | audio`,
+  player: `player search | add | choose | play | remove | move | clear | open | leave | audio`,
   `window --size | --hide | --minimize` and `wait --player`.
 - **Its e2e with the fake player:** above, in "How to test".
 - **The e2e with the real YouTube** (`tests/e2e/player-youtube.e2e.test.ts`, `LINEA_E2E_YOUTUBE=1`):
