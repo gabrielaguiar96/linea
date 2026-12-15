@@ -4,6 +4,12 @@ import { type Locale, type StringKey, locale, t } from "./i18n";
 import type { SyncStatus } from "./state";
 
 /**
+ * What the lyrics leave free at the top of their rectangle while the pill shows, so the first line
+ * at rest never sits under it: the pill's 10 px from the top, its ~24 px box, and 10 px of air.
+ */
+export const SYNC_PILL_CLEARANCE = 44;
+
+/**
  * The pill's text, or `null` for no pill. One rule for every surface that shows lyrics
  * (`PlayerLyrics` in the YouTube mode, `PlayingTwoCol` in the regular window):
  * - no lines: no pill;
