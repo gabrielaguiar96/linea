@@ -17,11 +17,10 @@ mod tests;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use serde::Serialize;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 pub use lang::language_of;
 
@@ -29,6 +28,7 @@ use crate::align::{align_unsynced, line_times, word_anchors, LyricLine, Word};
 use crate::asr::{check_windows_runtime, ensure_model, AsrError, Transcriber};
 use crate::audio::{decode, is_silent, wav_bytes, AudioError, Pcm16k};
 use crate::fetch::{source_kind, AudioFetcher};
+use crate::timeline;
 use cache::Heard;
 use coverage::Coverage;
 
@@ -50,15 +50,18 @@ pub struct SyncRequest {
 
 /// In JSON: `{"status": "finding-audio" | "downloading-audio" | "preparing" | "transcribing" | "corrected" | "unavailable", "percent"?, "reason"?}`.
 ///
-/// Order: `FindingAudio`, then `DownloadingAudio`, then `Transcribing`, then `Corrected` with the
-/// first `Times`. `Preparing` (only while the model downloads, on first use) can come anywhere
-/// between `FindingAudio` and `Transcribing`: the model and the speech server start with the
-/// session, beside the search and the download. `Corrected` is final: once it was sent the session
-/// sends no other status, only more `Times`; a step that fails after it is logged and the session
-/// ends with the times already sent. A session resumed from kept words can send `Corrected` right
-/// after `FindingAudio`. `Unavailable` ends a session that never sent `Times`; for `language`,
-/// `too-long` and `windows-runtime` it is the only status. So the last status of a session is
-/// `Corrected` when it sent `Times`, else `Unavailable`.
+/// Order: `FindingAudio`, then `DownloadingAudio`, then `Preparing` (only when the model still
+/// downloads once the audio is decoded: each new percent), then `Transcribing`, then `Corrected`
+/// with the first `Times`. The one rule for the step shown: the audio's steps until the audio is
+/// decoded, then the model's percent while it is not ready, then listening. The model and the
+/// speech server start as soon as the session knows it will transcribe (the upload found, its
+/// words not all kept), beside the download and the decode, but only the session sends statuses.
+/// `Corrected` is final: once it was sent the session sends no other status, only more `Times`; a
+/// step that fails after it is logged and the session ends with the times already sent. A session
+/// resumed from kept words can send `Corrected` right after `FindingAudio`. `Unavailable` ends a
+/// session that never sent `Times`; for `language`, `too-long` and `windows-runtime` it is the only
+/// status. So the last status of a session is `Corrected` when it sent `Times`, else
+/// `Unavailable`, and nothing follows it.
 ///
 /// `Corrected` means the shown lyrics are synced from then on: a `Times` is only sent when the
 /// lyrics can be shown with it (see [`SyncUpdate::Times`]).
@@ -68,7 +71,7 @@ pub enum SyncStatus {
     FindingAudio,
     /// The audio of the upload found is downloading (and then decoding).
     DownloadingAudio,
-    /// The speech model is downloading (first use).
+    /// The audio is ready and the speech model is still downloading (first use).
     Preparing { percent: u8 },
     Transcribing,
     /// The first line times were sent; later ones refine them. No other status follows.
@@ -99,7 +102,7 @@ pub enum SyncUpdate {
     Times(Vec<Option<u64>>),
 }
 
-/// Room for every model progress step (they are sent without waiting).
+/// Room for the updates the receiver has not read yet.
 const CHANNEL: usize = 128;
 const SAMPLE_RATE: u64 = 16_000;
 /// Longer tracks are not synced: a 1 h track would hold ~0.9 GB of PCM at once.
@@ -153,15 +156,16 @@ pub(crate) fn run_with(
 ) -> mpsc::Receiver<SyncUpdate> {
     let (tx, rx) = mpsc::channel(CHANNEL);
     let unsynced = request.lines.iter().all(|l| l.timestamp_ms.is_none());
-    let session = Session { request, unsynced, playhead, fetcher, asr, cache, hooks, tx: tx.clone(), sent: None, lost: false, corrected: Arc::default() };
-    tokio::spawn(async move {
-        // Dropping the session future stops whatever it awaits (yt-dlp, the transcriber) and
-        // removes its temporary directory.
+    let detected_at = request.detected_at;
+    let session = Session { request, unsynced, playhead, fetcher, asr, cache, hooks, tx: tx.clone(), sent: None, lost: false };
+    tokio::spawn(timeline::scope(detected_at, async move {
+        // Dropping the session future stops whatever it awaits (yt-dlp, the transcriber, the
+        // speech side) and removes its temporary directory.
         tokio::select! {
             () = tx.closed() => {}
             () = session.drive() => {}
         }
-    });
+    }));
     rx
 }
 
@@ -178,23 +182,42 @@ struct Session {
     sent: Option<Vec<Option<u64>>>,
     /// A chunk was lost to the speech server in this session.
     lost: bool,
-    /// `Corrected` was sent: the speech side sends no more `Preparing` (it runs on its own task).
-    corrected: Arc<AtomicBool>,
 }
 
-/// The speech side of a session ([`Session::start_speech`]), on its own task; dropped, it stops.
-struct Speech(tokio::task::JoinHandle<Result<(), String>>);
+/// The speech side of a session ([`Session::start_speech`]): the model and the speech server, on a
+/// task of their own that never sends an update (only the session does, so nothing can follow its
+/// last status). Dropped, it stops.
+struct Speech {
+    /// `None` once it is ready.
+    task: Option<tokio::task::JoinHandle<Result<(), String>>>,
+    /// The model's download percent, while it downloads.
+    percent: watch::Receiver<Option<u8>>,
+}
 
 impl Speech {
-    /// Waits for the model and the speech server; the error is the session's reason.
-    async fn ready(mut self) -> Result<(), String> {
-        (&mut self.0).await.map_err(|e| failed("asr", &e))?
+    /// `step`, with the speech side running beside it: a speech failure ends the step at once (it is
+    /// dropped, and its error is the session's reason); the speech side getting ready meanwhile is
+    /// kept, and the step goes on.
+    async fn beside<T>(&mut self, step: impl Future<Output = Result<T, String>>) -> Result<T, String> {
+        tokio::pin!(step);
+        loop {
+            let Some(task) = self.task.as_mut() else { return step.await };
+            tokio::select! {
+                out = &mut step => return out,
+                done = task => {
+                    self.task = None;
+                    done.map_err(|e| failed("asr", &e))??;
+                }
+            }
+        }
     }
 }
 
 impl Drop for Speech {
     fn drop(&mut self) {
-        self.0.abort();
+        if let Some(task) = &self.task {
+            task.abort();
+        }
     }
 }
 
@@ -252,7 +275,6 @@ impl Session {
         // Before any download: a Windows that cannot run the speech server needs none of them.
         (self.hooks.runtime)().map_err(|e| asr_failed("asr", &e))?;
         self.status(SyncStatus::FindingAudio).await;
-        let speech = self.start_speech();
         let request = &self.request;
         let started = std::time::Instant::now();
         let found = match &request.video_id {
@@ -278,9 +300,14 @@ impl Session {
             self.update(&heard.words).await;
         }
         if !heard.complete() {
-            let pcm = self.audio(&video_id).await?;
+            // Now the session knows it will transcribe: the speech side starts, beside the audio.
+            let mut speech = self.start_speech();
+            // The directory is made outside the race: a failure of the speech side drops the
+            // download and the decode, and with them the directory, never one half made.
+            let dir = self.download_dir().await?;
+            let pcm = speech.beside(self.audio(dir, &video_id)).await?;
             heard.duration_ms = pcm.0.len() as u64 * 1000 / SAMPLE_RATE;
-            speech.ready().await?;
+            self.speech_ready(&mut speech).await?;
             if self.sent.is_none() {
                 self.status(SyncStatus::Transcribing).await;
             }
@@ -298,48 +325,71 @@ impl Session {
         self.request.detected_at.elapsed().as_millis() as u64
     }
 
-    /// The speech side, started now and run beside the search, the download and the decode: the
-    /// model (downloaded on first use; `Preparing` each time its percent changes, until the lyrics
-    /// were corrected), then the speech server. The owner's ruling (2026-12-15): it starts with the
-    /// session, never with the app, so no RAM is held while nothing needs syncing. Dropping the
-    /// handle stops it.
+    /// The speech side, started now, run beside the download and the decode: the model (downloaded
+    /// on first use, its percent kept for [`Session::speech_ready`]), then the speech server. The
+    /// owner's ruling (2026-12-15), refined by the task's review: it starts with the session's
+    /// first need of it (the upload found, its words not all kept), never with the app, so no RAM is
+    /// held for a session that will not transcribe. Dropping the handle stops it.
     fn start_speech(&self) -> Speech {
-        let tx = self.tx.clone();
-        let corrected = self.corrected.clone();
-        let last = Mutex::new(None::<u8>);
-        let progress: Progress = Box::new(move |percent| {
-            if corrected.load(Ordering::SeqCst) {
-                return;
-            }
-            let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
-            if *last != Some(percent) && tx.try_send(SyncUpdate::Status(SyncStatus::Preparing { percent })).is_ok() {
-                *last = Some(percent);
-            }
+        let (percent_tx, percent) = watch::channel(None);
+        let progress: Progress = Box::new(move |p| {
+            percent_tx.send_if_modified(|last| {
+                let changed = *last != Some(p);
+                *last = Some(p);
+                changed
+            });
         });
-        let (prepare, asr, detected_at) = (self.hooks.prepare.clone(), self.asr.clone(), self.request.detected_at);
-        let at_ms = move || detected_at.elapsed().as_millis() as u64;
-        Speech(tokio::spawn(async move {
+        let (prepare, asr) = (self.hooks.prepare.clone(), self.asr.clone());
+        let task = tokio::spawn(timeline::scope(self.request.detected_at, async move {
+            tracing::info!(at_ms = timeline::at_ms(), "sync speech side started");
             let started = std::time::Instant::now();
             prepare(progress).await.map_err(|e| asr_failed("model", &e))?;
-            tracing::info!(at_ms = at_ms(), ms = started.elapsed().as_millis() as u64, "sync model ready");
+            tracing::info!(at_ms = timeline::at_ms(), ms = started.elapsed().as_millis() as u64, "sync model ready");
             let started = std::time::Instant::now();
             asr.warm().await.map_err(|e| asr_failed("asr", &e))?;
-            tracing::info!(at_ms = at_ms(), ms = started.elapsed().as_millis() as u64, "sync speech server ready");
+            tracing::info!(at_ms = timeline::at_ms(), ms = started.elapsed().as_millis() as u64, "sync speech server ready");
             Ok(())
-        }))
+        }));
+        Speech { task: Some(task), percent }
     }
 
-    /// The audio of `video_id`, downloaded into a directory of this session's own and decoded; the
-    /// file and the directory are gone when this returns, or when the session is dropped (a
-    /// directory that could not be removed is swept by a later session).
-    async fn audio(&self, video_id: &str) -> Result<Pcm16k, String> {
+    /// Waits, once the audio is decoded, for the speech side: while the model downloads, each new
+    /// percent is the step shown (`Preparing`, not after `Corrected`). Its error is the reason.
+    async fn speech_ready(&self, speech: &mut Speech) -> Result<(), String> {
+        let mut shown = None;
+        let mut progress_open = true;
+        loop {
+            let Some(task) = speech.task.as_mut() else { return Ok(()) };
+            let percent = *speech.percent.borrow_and_update();
+            if let Some(percent) = percent.filter(|p| shown != Some(*p) && self.sent.is_none()) {
+                self.status(SyncStatus::Preparing { percent }).await;
+                shown = Some(percent);
+            }
+            tokio::select! {
+                done = task => {
+                    speech.task = None;
+                    return done.map_err(|e| failed("asr", &e))?;
+                }
+                changed = speech.percent.changed(), if progress_open => progress_open = changed.is_ok(),
+            }
+        }
+    }
+
+    /// A directory of this session's own for the download, under `<cache>/sync/tmp/`.
+    async fn download_dir(&self) -> Result<tempfile::TempDir, String> {
         let parent = self.cache.join("sync").join("tmp");
-        let dir = blocking(move || {
+        blocking(move || {
             std::fs::create_dir_all(&parent)?;
             tempfile::Builder::new().prefix(cache::TMP_PREFIX).tempdir_in(&parent)
         })
         .await
-        .map_err(|e| failed("download", &e))?;
+        .map_err(|e| failed("download", &e))
+    }
+
+    /// The audio of `video_id`, downloaded into `dir` and decoded; the file and the directory are
+    /// gone when this returns, or when it is dropped (a directory that could not be removed is
+    /// swept by a later session).
+    async fn audio(&self, dir: tempfile::TempDir, video_id: &str) -> Result<Pcm16k, String> {
         let started = std::time::Instant::now();
         tracing::info!(at_ms = self.at_ms(), video_id, "sync audio download started");
         if self.sent.is_none() {
@@ -430,9 +480,6 @@ impl Session {
             return;
         }
         let first = self.sent.is_none();
-        if first {
-            self.corrected.store(true, Ordering::SeqCst);
-        }
         let _ = self.tx.send(SyncUpdate::Times(times.clone())).await;
         self.sent = Some(times);
         if first {

@@ -122,6 +122,8 @@ struct FakeFetcher {
     bad_id: bool,
     /// The download writes part of the file, then fails.
     fail_download: bool,
+    /// The download waits for this before going on.
+    gate: Option<Arc<Notify>>,
     finds: AtomicUsize,
     /// The ids `download` was given, in order.
     downloads: Mutex<Vec<String>>,
@@ -159,6 +161,9 @@ impl AudioFetcher for FakeFetcher {
         self.downloads.lock().unwrap().push(video_id.into());
         let file = dir.join(format!("{video_id}.m4a"));
         std::fs::write(&file, b"not really audio")?;
+        if let Some(gate) = &self.gate {
+            gate.notified().await;
+        }
         if self.fail_download {
             return Err(FetchError::Failed("download failed".into()));
         }
@@ -184,11 +189,26 @@ struct FakeAsr {
     hold_call: Option<(usize, Hold)>,
     /// How many times the session asked the server to get ready.
     warms: AtomicUsize,
+    /// Getting ready never ends (to see it stopped).
+    warm_hold: Option<Hold>,
+    /// Getting ready fails with this.
+    warm_error: Mutex<Option<AsrError>>,
 }
 
 impl FakeAsr {
     fn new(sung: Vec<(String, u64)>, chunk: Arc<Mutex<Option<(u64, u64)>>>) -> Self {
-        Self { sung, chunk, calls: AtomicUsize::new(0), error: Mutex::new(None), fail_call: None, fatal_call: None, hold_call: None, warms: AtomicUsize::new(0) }
+        Self {
+            sung,
+            chunk,
+            calls: AtomicUsize::new(0),
+            error: Mutex::new(None),
+            fail_call: None,
+            fatal_call: None,
+            hold_call: None,
+            warms: AtomicUsize::new(0),
+            warm_hold: None,
+            warm_error: Mutex::new(None),
+        }
     }
 }
 
@@ -196,6 +216,12 @@ impl FakeAsr {
 impl Transcriber for FakeAsr {
     async fn warm(&self) -> Result<(), AsrError> {
         self.warms.fetch_add(1, Ordering::SeqCst);
+        if let Some(error) = self.warm_error.lock().unwrap().take() {
+            return Err(error);
+        }
+        if let Some(hold) = &self.warm_hold {
+            hold.forever().await;
+        }
         Ok(())
     }
 
@@ -250,6 +276,13 @@ struct Rig {
     prepared: Arc<AtomicUsize>,
     /// The request's video id: the session then skips the search.
     video_id: Option<String>,
+    /// The model reports `progress`, then waits for the audio to be decoded, then for this, then
+    /// reports `progress_after` and is ready.
+    model_gate: Option<Arc<Notify>>,
+    progress_after: Vec<u8>,
+    /// The model hands its progress to a thread of its own (as a download on the blocking pool
+    /// would), which reports this percent when told to, whatever the session is doing then.
+    late_progress: Option<Arc<Mutex<Option<std::sync::mpsc::Receiver<u8>>>>>,
 }
 
 fn sung_at(shift: impl Fn(usize) -> u64) -> Vec<(String, u64)> {
@@ -278,6 +311,9 @@ impl Rig {
             fail_runtime: false,
             prepared: Arc::new(AtomicUsize::new(0)),
             video_id: None,
+            model_gate: None,
+            progress_after: Vec::new(),
+            late_progress: None,
         }
     }
 
@@ -287,8 +323,11 @@ impl Rig {
 
     fn start_in(&self, cache: &Path, lines: Vec<LyricLine>) -> mpsc::Receiver<SyncUpdate> {
         let (silent, fail_decode, fail_model, fail_runtime) = (self.silent, self.fail_decode, self.fail_model, self.fail_runtime);
+        let decoded = Arc::new(Notify::new());
+        let on_decoded = decoded.clone();
         let decode: Decode = Arc::new(move |path: &Path| {
             assert!(path.is_file(), "the session decodes the downloaded file");
+            on_decoded.notify_one();
             if fail_decode {
                 return Err(AudioError::Decode("not audio".into()));
             }
@@ -305,12 +344,28 @@ impl Rig {
             Ok(Pcm16k(samples))
         });
         let (steps, prepared) = (self.progress.clone(), self.prepared.clone());
+        let (gate, after, late) = (self.model_gate.clone(), self.progress_after.clone(), self.late_progress.clone());
         let prepare: Prepare = Arc::new(move |progress: Progress| -> Prepared {
-            let steps = steps.clone();
+            let (steps, gate, after, decoded) = (steps.clone(), gate.clone(), after.clone(), decoded.clone());
             prepared.fetch_add(1, Ordering::SeqCst);
+            if let Some(late) = late.as_ref().and_then(|late| late.lock().unwrap().take()) {
+                std::thread::spawn(move || {
+                    if let Ok(percent) = late.recv() {
+                        progress(percent);
+                    }
+                });
+                return Box::pin(std::future::pending());
+            }
             Box::pin(async move {
                 for p in steps {
                     progress(p);
+                }
+                if let Some(gate) = gate {
+                    decoded.notified().await;
+                    gate.notified().await;
+                    for p in after {
+                        progress(p);
+                    }
                 }
                 if fail_model {
                     return Err(AsrError::Start("the model download failed".into()));
@@ -875,20 +930,71 @@ async fn silent_chunks_skip_the_model() {
     assert!(kept(rig.cache.path()).complete(), "the silent part is covered too");
 }
 
+/// The one rule for the step shown (review M4): the audio's steps until the audio is decoded, then
+/// the model's percent while it still downloads, then listening. The percents the model reports
+/// while the audio downloads are never shown: they would hide the download.
 #[tokio::test(start_paused = true)]
-async fn model_progress_is_sent_once_per_percent() {
+async fn the_model_percent_shows_only_once_the_audio_is_decoded() {
     let mut rig = Rig::new(FakeFetcher::with_id("vid-a"));
-    rig.progress = vec![0, 0, 1, 1, 1, 2, 100];
-    let all = collect(rig.start(synced_lines())).await;
-    let preparing: Vec<SyncStatus> = statuses(&all).into_iter().filter(|s| matches!(s, SyncStatus::Preparing { .. })).collect();
-    let expected: Vec<SyncStatus> = [0, 1, 2, 100].map(|percent| SyncStatus::Preparing { percent }).to_vec();
-    assert_eq!(preparing, expected);
-    // The model starts with the session, beside the search and the download: its percents come
-    // after `FindingAudio` and before `Transcribing`, wherever the audio's steps fall.
-    let all_statuses = statuses(&all);
-    assert_eq!(all_statuses[0], SyncStatus::FindingAudio);
-    let transcribing = all_statuses.iter().position(|s| *s == SyncStatus::Transcribing).expect("transcribing");
-    assert!(all_statuses.iter().rposition(|s| matches!(s, SyncStatus::Preparing { .. })).unwrap() < transcribing, "{all_statuses:?}");
+    rig.progress = vec![0, 0, 1, 1, 1, 2];
+    let gate = Arc::new(Notify::new());
+    rig.model_gate = Some(gate.clone());
+    rig.progress_after = vec![100];
+    let mut rx = rig.start(synced_lines());
+    assert_eq!(next(&mut rx).await, Some(SyncUpdate::Status(SyncStatus::FindingAudio)));
+    assert_eq!(next(&mut rx).await, Some(SyncUpdate::Status(SyncStatus::DownloadingAudio)));
+    // The audio is decoded and the model is not ready: its last percent, once.
+    assert_eq!(next(&mut rx).await, Some(SyncUpdate::Status(SyncStatus::Preparing { percent: 2 })));
+    gate.notify_one();
+    let rest = statuses(&collect(rx).await);
+    // 100 shows when the session reads it before the model is ready; then listening.
+    let listening = rest.iter().position(|s| *s == SyncStatus::Transcribing).expect("transcribing");
+    assert!(rest[..listening].iter().all(|s| *s == SyncStatus::Preparing { percent: 100 }), "{rest:?}");
+    assert_eq!(rest.last(), Some(&SyncStatus::Corrected));
+    assert!(rest[listening..].iter().all(|s| !matches!(s, SyncStatus::Preparing { .. })), "{rest:?}");
+}
+
+/// A model already there (or whose download ended during the audio's) shows no percent at all.
+#[tokio::test(start_paused = true)]
+async fn a_model_ready_before_the_audio_shows_no_percent() {
+    let mut rig = Rig::new(FakeFetcher::with_id("vid-a"));
+    rig.progress = vec![0, 50, 100];
+    let all = statuses(&collect(rig.start(synced_lines())).await);
+    assert_eq!(all[..3], [SyncStatus::FindingAudio, SyncStatus::DownloadingAudio, SyncStatus::Transcribing], "{all:?}");
+    assert!(!all.iter().any(|s| matches!(s, SyncStatus::Preparing { .. })), "{all:?}");
+}
+
+/// Review I1: a percent the model reports after the session ended is never sent: the last status
+/// stays the final one. (Before, the progress callback held its own sender: a download thread
+/// reporting after `Unavailable` put a `Preparing` after it, and the pill froze on it.)
+#[tokio::test(start_paused = true)]
+async fn nothing_follows_the_final_status() {
+    let gate = Arc::new(Notify::new());
+    let fetcher = Arc::new(FakeFetcher { id: Some("vid-a".into()), fail_download: true, gate: Some(gate.clone()), ..Default::default() });
+    let mut rig = Rig::new(fetcher);
+    let (report, late) = std::sync::mpsc::channel();
+    rig.late_progress = Some(Arc::new(Mutex::new(Some(late))));
+    let mut rx = rig.start(synced_lines());
+    // The model's download is under way before the audio's fails.
+    within(async {
+        while rig.prepared.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    gate.notify_one();
+    let mut seen = Vec::new();
+    while let Some(update) = next(&mut rx).await {
+        let last = matches!(update, SyncUpdate::Status(SyncStatus::Unavailable { .. }));
+        seen.push(update);
+        if last {
+            break;
+        }
+    }
+    assert_eq!(statuses(&seen).last(), Some(&unavailable("download")));
+    // The model's thread reports now, after the session's last status.
+    report.send(42).unwrap();
+    assert_eq!(next(&mut rx).await, None, "the session ended on its final status");
 }
 
 #[tokio::test(start_paused = true)]
@@ -905,11 +1011,11 @@ async fn transcriber_errors_end_the_session_with_a_reason() {
     }
 }
 
-/// The owner's ruling (2026-12-15): the model and the speech server start when the session does,
-/// beside the search and the download, not after the decode (the Mac's first chunk waited 8.3 s for
-/// the server).
+/// The owner's ruling (2026-12-15): the model and the speech server start beside the download, not
+/// after the decode (the Mac's first chunk waited 8.3 s for the server); refined by the review (M2):
+/// once the upload was found and its words are not all kept.
 #[tokio::test(start_paused = true)]
-async fn the_speech_server_starts_with_the_session_beside_the_download() {
+async fn the_speech_side_starts_beside_the_download() {
     let hold = Hold::default();
     let _dropped = hold.arm();
     let fetcher = Arc::new(FakeFetcher { id: Some("vid-a".into()), hang: Some(hold), ..Default::default() });
@@ -929,14 +1035,69 @@ async fn the_speech_server_starts_with_the_session_beside_the_download() {
     assert_eq!(next(&mut rx).await, Some(SyncUpdate::Status(SyncStatus::DownloadingAudio)));
 }
 
-/// A session that needs no speech (no equivalent upload) still started the speech side, and
-/// stopping the session stops it: nothing is transcribed.
+/// Review M2: a session that will not transcribe starts no speech side: no upload found, or every
+/// word of the upload already kept.
 #[tokio::test(start_paused = true)]
-async fn a_session_without_audio_transcribes_nothing() {
+async fn a_session_that_will_not_transcribe_starts_no_speech() {
     let rig = Rig::new(Arc::new(FakeFetcher::default()));
     let all = collect(rig.start(synced_lines())).await;
     assert_eq!(statuses(&all), vec![SyncStatus::FindingAudio, unavailable("no-equivalent")]);
+    assert_eq!((rig.prepared.load(Ordering::SeqCst), rig.asr.warms.load(Ordering::SeqCst)), (0, 0), "no model, no server");
+
+    let first = Rig::new(FakeFetcher::with_id("vid-a"));
+    collect(first.start(synced_lines())).await;
+    assert!(kept(first.cache.path()).complete());
+    let again = Rig::new(FakeFetcher::with_id("vid-a"));
+    let all = collect(again.start_in(first.cache.path(), synced_lines())).await;
+    assert_eq!(statuses(&all), vec![SyncStatus::FindingAudio, SyncStatus::Corrected]);
+    assert_eq!((again.prepared.load(Ordering::SeqCst), again.asr.warms.load(Ordering::SeqCst)), (0, 0), "every word kept: no model, no server");
+}
+
+/// Review I2: the speech side is stopped when the session ends before it is ready.
+#[tokio::test(start_paused = true)]
+async fn an_early_end_stops_the_speech_side() {
+    let gate = Arc::new(Notify::new());
+    let fetcher = Arc::new(FakeFetcher { id: Some("vid-a".into()), fail_download: true, gate: Some(gate.clone()), ..Default::default() });
+    let mut rig = Rig::new(fetcher);
+    Arc::get_mut(&mut rig.asr).unwrap().warm_hold = Some(Hold::default());
+    let stopped = rig.asr.warm_hold.as_ref().unwrap().arm();
+    let rx = rig.start(synced_lines());
+    // The server is starting when the download fails.
+    within(rig.asr.warm_hold.as_ref().unwrap().started.notified()).await;
+    gate.notify_one();
+    let all = collect(rx).await;
+    assert_eq!(statuses(&all).last(), Some(&unavailable("download")));
+    within(stopped).await.expect("the speech server's start was dropped with the session");
     assert_eq!(rig.asr.calls.load(Ordering::SeqCst), 0);
+}
+
+/// Review I2 and M1: a speech side that fails ends the session at once, with its reason, without
+/// waiting for the audio (the download is dropped, nothing is decoded).
+#[tokio::test(start_paused = true)]
+async fn a_speech_failure_ends_the_session_without_waiting_for_the_audio() {
+    for (error, reason) in [
+        (AsrError::Start("the server cannot start".into()), "asr"),
+        (AsrError::WindowsRuntimeMissing(vec!["VCRUNTIME140.dll".into()]), "windows-runtime"),
+    ] {
+        // The download never ends: only the speech side's failure can end this session.
+        let fetcher = Arc::new(FakeFetcher { id: Some("vid-a".into()), hang: Some(Hold::default()), ..Default::default() });
+        let mut rig = Rig::new(fetcher);
+        rig.fail_decode = true; // a decode would end in `decode`: it must never run
+        *rig.asr.warm_error.lock().unwrap() = Some(error);
+        let all = statuses(&collect(rig.start(synced_lines())).await);
+        assert_eq!(all.first(), Some(&SyncStatus::FindingAudio), "{reason}");
+        assert_eq!(all.last(), Some(&unavailable(reason)), "{reason}");
+        assert!(all.iter().all(|s| matches!(s, SyncStatus::FindingAudio | SyncStatus::DownloadingAudio | SyncStatus::Unavailable { .. })), "{reason}: {all:?}");
+        assert!(rig.fetcher.downloads() <= 1, "{reason}");
+        assert_eq!(rig.tmp_entries(), 0, "{reason}: the dropped download's directory is gone");
+    }
+    // The model's own failure is `model`, as soon as it is known.
+    let fetcher = Arc::new(FakeFetcher { id: Some("vid-a".into()), hang: Some(Hold::default()), ..Default::default() });
+    let mut rig = Rig::new(fetcher);
+    rig.fail_model = true;
+    let all = collect(rig.start(synced_lines())).await;
+    assert_eq!(statuses(&all).last(), Some(&unavailable("model")));
+    assert_eq!(rig.asr.warms.load(Ordering::SeqCst), 0, "no server without its model");
 }
 
 #[test]
