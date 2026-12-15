@@ -13,7 +13,7 @@ use crate::control::local_audio::{sync_fetcher, AudioSlot};
 use linea_core::playback::FakeSource;
 use linea_core::playback::{AppState, HubOptions, NowPlayingSource, PlaybackHub, SourceRouter, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
 use linea_core::player::{PlayerCommand, Queue, YouTubePlayer};
-use linea_core::youtube::{searcher_for, InnerTube, DATA_API_BASE_URL, INNERTUBE_BASE_URL};
+use linea_core::youtube::{InnerTube, DATA_API_BASE_URL, INNERTUBE_BASE_URL};
 use linea_sync::align::LyricLine as SyncLine;
 use linea_sync::asr::{OnDemandServer, Transcriber};
 use linea_sync::fetch::AudioFetcher;
@@ -28,7 +28,6 @@ use crate::player::store;
 use crate::player::window::WindowWatch;
 #[cfg(not(feature = "control"))]
 use crate::sync_search::SearchedAudio;
-use crate::sync_search::SearcherFor;
 
 pub const STATE_EVENT: &str = "linea://state";
 /// The player's commands to the frame, emitted only to `main`.
@@ -166,16 +165,9 @@ impl AppContext {
         let cache = linea_core::cache_root();
         #[cfg(feature = "control")]
         let sync_audio = AudioSlot::default();
-        // The sync finds the equivalent upload with the app's one YouTube search, the key read again
-        // for each search (`crate::sync_search`).
-        let searcher: SearcherFor = {
-            let (key_path, innertube, data_api) = (key_path.clone(), innertube.clone(), ends.data_api.clone());
-            Arc::new(move || {
-                let key = store::load_key(&key_path);
-                let how = if key.is_some() { "data-api" } else { "innertube" };
-                (searcher_for(key.as_deref(), innertube.clone(), data_api.clone()), how)
-            })
-        };
+        // The sync finds the equivalent upload with the InnerTube search, never the Data API: with
+        // the person's key, a search per track would spend their quota (`crate::sync_search`).
+        let searcher: Arc<dyn linea_core::youtube::Searcher> = Arc::new(innertube.clone());
         #[cfg(feature = "control")]
         let fetcher = sync_fetcher(std::env::var("LINEA_SYNC_OFFLINE").ok().as_deref(), cache.clone(), sync_audio.clone(), searcher);
         #[cfg(not(feature = "control"))]
