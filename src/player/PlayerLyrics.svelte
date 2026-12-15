@@ -11,11 +11,12 @@
     lyricsFontSize,
     lyricsScrollInset,
   } from "../lib/design";
-  import { type StringKey, t } from "../lib/i18n";
+  import { t } from "../lib/i18n";
   import { type LyricLine, instrumentalEndsAtMs } from "../lib/instrumental";
   import type { LyricsPhase, NoLyricsCause } from "../lib/lyricsPhase";
   import { shouldAutoFollow } from "../lib/playhead";
   import type { SyncStatus } from "../lib/state";
+  import { syncPill } from "../lib/syncPill";
   import { WORD_TONE_COLORS, currentWordIndex, wordPieces } from "../lib/wordHighlight";
 
   /**
@@ -81,19 +82,7 @@
   const lyricTimeMs = $derived(positionMs - calibrationOffsetMs);
   const activeWord = $derived(currentWordIndex(lines, currentLineId, lyricTimeMs));
 
-  const status = $derived.by((): string | null => {
-    if (lines.length === 0) return null;
-    if (!synced) return t("unsynced");
-    const keys: Record<SyncStatus["status"], StringKey> = {
-      "finding-audio": "syncFindingAudio",
-      preparing: "syncPreparing",
-      transcribing: "syncTranscribing",
-      corrected: "syncCorrected",
-      unavailable: "syncUnavailable",
-    };
-    if (sync === null) return null;
-    return sync.status === "preparing" ? `${t(keys.preparing)} ${Math.round(sync.percent)}%` : t(keys[sync.status]);
-  });
+  const status = $derived(syncPill(lines.length > 0, synced, sync));
 
   // The current line in the panel's optical centre; `tick()`, never `requestAnimationFrame`, which
   // stops in a hidden window. A manual scroll holds it for a while.

@@ -16,6 +16,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { run } from "../../tools/linea-ctl";
+import { STRINGS } from "../../src/lib/i18n";
 import { startLrclibFake } from "../media/lrclib-fake";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
@@ -25,10 +26,13 @@ type State = {
   activeLine: number | null;
   positionMs: number | null;
   nowPlaying: { videoId?: string | null; playing?: boolean } | null;
-  lyrics: { status: string; origin: string | null; sync: Sync };
+  lyrics: { status: string; origin: string | null; sync: Sync; document: { synced: boolean } | null };
   player: { queue: unknown[]; status: { status: string } } | null;
 };
 const state = async () => (await ctl("state")).output as State;
+const dom = async () => ((await ctl("dom")).output as { html?: string })?.html ?? "";
+/** The glass pill over the lyrics (`syncPill`), as the page shows it. */
+const pill = async () => /data-sync-status[^>]*>([^<]*)</.exec(await dom())?.[1] ?? null;
 
 const FIXTURES = resolve(import.meta.dir, "../media/fixtures");
 const AUDIO = join(FIXTURES, "sync-fixture.m4a");
@@ -215,6 +219,53 @@ describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background",
       }
       expect(Math.abs((at.positionMs ?? 0) - PLAYHEAD_MS)).toBeLessThanOrEqual(300);
       expect(at.activeLine).toBe(AUDIO_LINE_AT_PLAYHEAD);
+    } finally {
+      lrclib.stop();
+      await ctl("player", "clear");
+      await ctl("window", "--hide");
+    }
+  }, 180_000);
+
+  test("plain_lyrics_show_the_sync_steps_until_the_audio_times_them", async () => {
+    expect(process.platform).toBe("linux");
+    expect(process.env.LINEA_YT_FAKE).toBe("1");
+    expect(lrclibUrl).toBeTruthy();
+    // A video of its own: its words are not in the cache yet, so the whole sync runs cold.
+    const VIDEO = "lineasyncpl";
+    const lrclib = startLrclibFake(Number(new URL(lrclibUrl!).port), { ...TRACK, lrc: LRC, plain: true });
+    const syncing = [STRINGS.en.syncing, STRINGS["pt-BR"].syncing];
+    const seen = new Set<string>();
+    try {
+      expect((await ctl("fake", "--clear")).code).toBe(0);
+      expect((await ctl("player", "audio", VIDEO, AUDIO)).code).toBe(0);
+      const add = ["player", "add", "--id", VIDEO, "--title", TRACK.title, "--channel", TRACK.artist, "--duration", String(TRACK.durationMs)];
+      expect((await ctl(...add)).code).toBe(0);
+      const queued = (await state()).player?.queue.length ?? 0;
+      expect((await ctl("player", "open")).code).toBe(0);
+      expect((await ctl("player", "play", String(queued - 1))).code).toBe(0);
+      expect((await ctl("wait", "--state", "found", "--timeout", "15000")).code).toBe(0);
+      expect((await ctl("action", "pause")).code).toBe(0);
+      expect((await state()).lyrics.document?.synced).toBe(false);
+
+      // While the sync runs over lyrics without timing, the pill says so and names the step.
+      let last = await state();
+      const deadline = Date.now() + 150_000;
+      while (Date.now() < deadline) {
+        last = await state();
+        const text = await pill();
+        if (text !== null && syncing.some((s) => text.startsWith(s))) seen.add(text);
+        if (last.lyrics.sync?.status === "corrected" || last.lyrics.sync?.status === "unavailable") break;
+        await Bun.sleep(100);
+      }
+      console.log(`pill texts seen: ${JSON.stringify([...seen])}`);
+      if (last.lyrics.sync?.status !== "corrected") console.log(`sync: ${JSON.stringify(last.lyrics.sync)}\napp.log:\n${appLogTail()}`);
+      expect(seen.size).toBeGreaterThan(0);
+
+      // Timed by the audio: the lyrics are synced now, and the pill says where the timing came from.
+      expect(last.lyrics.sync).toEqual({ status: "corrected" });
+      expect((await state()).lyrics.document?.synced).toBe(true);
+      const after = await pill();
+      expect([STRINGS.en.syncCorrected, STRINGS["pt-BR"].syncCorrected]).toContain(after ?? "");
     } finally {
       lrclib.stop();
       await ctl("player", "clear");

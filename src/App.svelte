@@ -36,6 +36,7 @@
     surfaceFor,
   } from "./lib/surface";
   import { type SurfaceAction, toControl } from "./lib/surfaceAction";
+  import { syncPill } from "./lib/syncPill";
   import { currentWordIndex } from "./lib/wordHighlight";
   import YouTubeSurface from "./player/YouTubeSurface.svelte";
 
@@ -94,6 +95,7 @@
   });
   const durationMs = $derived(fixture ? fixture.durationMs : (view.clock?.durationMs ?? 0));
   const synced = $derived(fixture ? (fixture.synced ?? true) : view.synced);
+  const sync = $derived(fixture ? (fixture.sync ?? null) : view.sync);
   const offsetMs = $derived(fixture ? 0 : view.calibrationOffsetMs);
   const lines = $derived<LyricLine[]>(fixture ? fixture.lines : view.lines);
   // The surfaces add instrumental rows; the active line is resolved over that same list.
@@ -377,7 +379,7 @@
         calibrationOffsetMs: offsetMs,
         phase: lyrics.phase,
         cause: lyrics.cause,
-        sync: fixture ? null : view.sync,
+        sync,
       }}
       isPlaying={fixture?.youtube ? fixture.youtube.status.status === "playing" : playing}
       fixture={fixture?.youtube ? { tab: fixture.youtube.tab, query: fixture.youtube.query, results: fixture.youtube.results } : null}
@@ -435,6 +437,7 @@
           coverIsCss={shown.coverIsCss}
           {lines}
           lyricsSynced={synced}
+          syncText={syncPill(lines.length > 0, synced, sync)}
           {currentLineId}
           lyricsPhase={lyrics.phase}
           noLyricsCause={lyrics.cause}

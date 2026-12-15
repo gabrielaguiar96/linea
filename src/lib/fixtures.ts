@@ -13,7 +13,7 @@
  */
 
 import { instrumentalDisplayLines } from "./instrumental";
-import type { PlayerStatus, QueueItem, SearchResult } from "./state";
+import type { PlayerStatus, QueueItem, SearchResult, SyncStatus } from "./state";
 
 export type FixtureLine = {
   id: string;
@@ -151,6 +151,8 @@ export type PfbFixture = {
   surface?: "oneColumn" | "twoColumn" | "dock" | "youtube";
   /** A letra tem tempo (padrão `true`); sem tempo, nenhuma linha fica destacada. */
   synced?: boolean;
+  /** A sincronia pelo áudio em curso (o selo "Sincronizando com o áudio…"); sem ela, nenhuma. */
+  sync?: SyncStatus;
   /** A superfície `youtube`: a fila, a aba aberta e a busca, sem rede (o quadro vira um bloco vazio). */
   youtube?: YouTubeFixture;
   /** A capa é uma IMAGEM (`data:`), não um `background-image` de CSS. */
@@ -331,4 +333,32 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "youtube-below-queue": { ...BASE, name: "youtube-below-queue", cover: DARK_COVER, surface: "youtube", youtube: YT_QUEUE_BLOCKED },
   /** Letra sem tempo: todas as linhas, nenhuma destacada. */
   "youtube-lyrics-unsynced": { ...BASE, name: "youtube-lyrics-unsynced", cover: DARK_COVER, surface: "youtube", synced: false, youtube: YT_PLAYING },
+  /** Letra sem tempo enquanto a sincronia pelo áudio prepara o modelo: o selo de vidro diz o passo. */
+  "youtube-lyrics-syncing": {
+    ...BASE,
+    name: "youtube-lyrics-syncing",
+    cover: DARK_COVER,
+    surface: "youtube",
+    synced: false,
+    sync: { status: "preparing", percent: 42 },
+    youtube: YT_PLAYING,
+  },
+  /** O mesmo selo na janela comum (uma coluna e duas), ouvindo a música. */
+  "playing1col-tall-syncing": {
+    ...BASE,
+    name: "playing1col-tall-syncing",
+    cover: FIXTURE_THUMB,
+    coverIsImage: true,
+    synced: false,
+    sync: { status: "transcribing" },
+  },
+  "playing2col-syncing": {
+    ...BASE,
+    name: "playing2col-syncing",
+    cover: FIXTURE_THUMB,
+    coverIsImage: true,
+    surface: "twoColumn",
+    synced: false,
+    sync: { status: "downloading-audio" },
+  },
 };

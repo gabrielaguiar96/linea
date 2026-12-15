@@ -27,7 +27,7 @@ function chunk(type: string, data: Uint8Array): Uint8Array {
 export type Rgb = [number, number, number];
 
 /** A `size` × `size` PNG: `top` to `bottom` from top to bottom, a soft disc of `top` lightened. */
-export function coverPng(top: Rgb, bottom: Rgb, size = 120): Uint8Array {
+export function coverPng(top: Rgb, bottom: Rgb, size = 120): Uint8Array<ArrayBuffer> {
   const raw = new Uint8Array(size * (1 + size * 3));
   for (let y = 0; y < size; y += 1) {
     raw[y * (1 + size * 3)] = 0;
@@ -48,7 +48,7 @@ export function coverPng(top: Rgb, bottom: Rgb, size = 120): Uint8Array {
   header.set([8, 2, 0, 0, 0], 8);
   const signature = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const parts = [signature, chunk("IHDR", header), chunk("IDAT", new Uint8Array(deflateSync(raw))), chunk("IEND", new Uint8Array(0))];
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  const out: Uint8Array<ArrayBuffer> = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let at = 0;
   for (const p of parts) {
     out.set(p, at);

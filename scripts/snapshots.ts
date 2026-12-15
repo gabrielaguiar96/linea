@@ -30,6 +30,9 @@ const SHOTS: { fixture: string; width: number; height: number; name?: string }[]
   // The mode's minimum: the search's compact field and one whole result card in the 146 px panel.
   { fixture: "youtube-below-search", width: 480, height: 520, name: "youtube-below-search-min" },
   { fixture: "youtube-lyrics-unsynced", width: 960, height: 600 },
+  { fixture: "youtube-lyrics-syncing", width: 960, height: 600 },
+  { fixture: "playing1col-tall-syncing", width: 380, height: 600 },
+  { fixture: "playing2col-syncing", width: 820, height: 560 },
 ];
 const DESKTOP = { r: 58, g: 61, b: 69, a: 1 };
 
