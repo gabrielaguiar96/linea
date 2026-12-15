@@ -1,30 +1,25 @@
+<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/SearchBody.svelte (a variante de coluna, `InPlayerSearchColumn`: o campo-pílula de vidro no topo e a lista de cartões; a lupa é o botão de buscar e o ✕ da pílula limpa o campo; sem véu, título clássico, pôster de retomada, álbum nem seleção por teclado; a busca roda no Enter ou na lupa, nunca a cada tecla) -->
 <script lang="ts">
   import { untrack } from "svelte";
   import Icon from "../lib/Icon.svelte";
-  import { artworkDataUrl } from "../lib/artwork";
-  import { formatTime } from "../lib/design";
   import { type StringKey, t } from "../lib/i18n";
   import type { SearchResult } from "../lib/state";
-  import KeySettings from "./KeySettings.svelte";
   import type { SearchSession, SearchView } from "./search";
+  import SearchResultRow from "./SearchResultRow.svelte";
 
   /**
-   * The YouTube search: it runs on Enter or the button, never on every key. Each result has its
-   * 128 × 72 thumbnail (through the same `data:` command as the covers), its title, channel and
-   * duration, "Play" (added as next, and played) and "Add to queue". The search error is the code
-   * the command gives (`network | changed | quota | key-rejected`), shown as it is: one backend
-   * never falls back to the other.
+   * The YouTube search, in the panel: the old in-player search column. It runs on Enter or the
+   * magnifier, never on every key. The search error is the code the command gives
+   * (`network | changed | quota | key-rejected`), shown as it is: one backend never falls back to
+   * the other.
    */
   let {
     session,
-    offline,
     onPlay,
     onAdd,
   }: {
-    /** The surface's search: it outlives this tab, so switching tabs keeps the query and the results. */
+    /** The surface's search: it outlives this panel, so switching panels keeps the query and the results. */
     session: SearchSession;
-    /** The snapshot rig: no Tauri behind the page. */
-    offline: boolean;
     onPlay: (result: SearchResult) => void;
     onAdd: (result: SearchResult) => void;
   } = $props();
@@ -32,8 +27,6 @@
   let view = $state<SearchView>(untrack(() => session.get()));
   $effect(() => session.subscribe((next) => (view = next)));
   const results = $derived(view.results);
-  let showKey = $state(false);
-  let thumbnails = $state<Record<string, string>>({});
 
   const ERRORS: Record<string, StringKey> = {
     network: "searchNetwork",
@@ -41,203 +34,231 @@
     quota: "searchQuota",
     "key-rejected": "searchKeyRejected",
   };
-
-  // Thumbnails as `data:`, in the page's memory only (the command keeps i.ytimg.com off the disk).
-  $effect(() => {
-    for (const result of results ?? []) {
-      const url = result.thumbnailUrl;
-      if (!url || thumbnails[url]) continue;
-      void artworkDataUrl(url).then((dataUrl) => {
-        if (dataUrl) thumbnails = { ...thumbnails, [url]: dataUrl };
-      });
-    }
-  });
 </script>
 
-<div class="s">
+<div class="search">
   <form
-    class="s__bar"
+    class="field-row"
     onsubmit={(event) => {
       event.preventDefault();
       void session.run();
     }}
   >
-    <input
-      class="s__input"
-      type="search"
-      placeholder={t("searchPlaceholder")}
-      aria-label={t("searchPlaceholder")}
-      value={view.query}
-      oninput={(event) => session.setQuery(event.currentTarget.value)}
-      data-search-input
-    />
-    <button class="s__button" type="submit" aria-label={t("searchButton")} data-action="search">
-      <Icon name="search" size={14} />
-    </button>
-    <button class="s__button" type="button" aria-label={t("keySettings")} aria-expanded={showKey} data-action="keySettings" onclick={() => (showKey = !showKey)}>
-      <Icon name="settings" size={14} />
-    </button>
+    <!-- `resumeGlassBackground(Capsule, darkPlate: true)`: a black plate under the glass, so white
+         text stays legible on a light tint. -->
+    <div class="field">
+      <button class="field__icon" type="submit" aria-label={t("searchButton")} title={t("searchButton")} data-action="search">
+        <Icon name="search" size={14} />
+      </button>
+      <input
+        class="field__input"
+        type="text"
+        enterkeyhint="search"
+        placeholder={t("searchPlaceholder")}
+        aria-label={t("searchPlaceholder")}
+        value={view.query}
+        oninput={(event) => session.setQuery(event.currentTarget.value)}
+        data-search-input
+      />
+      {#if view.query !== ""}
+        <span class="field__divider"></span>
+        <button class="field__close" type="button" aria-label={t("clearSearch")} title={t("clearSearch")} data-action="clearSearch" onclick={() => session.setQuery("")}>
+          <Icon name="close" size={11} />
+        </button>
+      {/if}
+    </div>
   </form>
 
-  {#if showKey}
-    <KeySettings {offline} />
-  {/if}
-
-  {#if view.searching}
-    <p class="s__note">{t("searching")}</p>
-  {:else if view.error !== null}
-    <p class="s__note s__note--error" data-search-error={view.error} role="alert">{t(ERRORS[view.error] ?? "searchNetwork")}</p>
-  {:else if results !== null && results.length === 0}
-    <p class="s__note">{t("searchNothing")}</p>
-  {:else if results !== null}
-    <ol class="s__results">
-      {#each results as result, index (`${index}:${result.videoId}`)}
-        {@const thumbnail = result.thumbnailUrl ? (thumbnails[result.thumbnailUrl] ?? null) : null}
-        <li class="s__result" data-result-index={index}>
-          {#if thumbnail}
-            <img class="s__thumb" src={thumbnail} alt="" />
-          {:else}
-            <div class="s__thumb" aria-hidden="true"></div>
-          {/if}
-          <div class="s__text">
-            <span class="s__title">{result.title}</span>
-            <span class="s__detail">{result.channel} · {formatTime(result.durationMs)}</span>
-            <div class="s__actions">
-              <button class="s__action s__action--play" type="button" data-action="resultPlay" onclick={() => onPlay(result)}>
-                <Icon name="play" size={11} />
-                {t("play")}
-              </button>
-              <button class="s__action" type="button" data-action="resultAdd" onclick={() => onAdd(result)}>{t("addToQueue")}</button>
-            </div>
-          </div>
-        </li>
-      {/each}
-    </ol>
-  {/if}
+  <div class="results">
+    {#if view.searching}
+      <div class="searching">
+        <svg class="spinner" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+          <circle cx="12" cy="12" r="10.9" pathLength="100" stroke-dasharray="70 30" stroke-dashoffset="-8" transform="rotate(-90 12 12)" />
+        </svg>
+        <p class="searching__label">{t("searching")}</p>
+      </div>
+    {:else if view.error !== null}
+      <p class="hint hint--error" data-search-error={view.error} role="alert">{t(ERRORS[view.error] ?? "searchNetwork")}</p>
+    {:else if results !== null && results.length === 0}
+      <p class="hint">{t("searchNothing")}</p>
+    {:else if results !== null}
+      <ol class="list">
+        {#each results as result, index (`${index}:${result.videoId}`)}
+          <li data-result-index={index}>
+            <SearchResultRow {result} onPlay={() => onPlay(result)} onAdd={() => onAdd(result)} />
+          </li>
+        {/each}
+      </ol>
+    {/if}
+  </div>
 </div>
 
 <style>
-  .s {
+  .search {
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    padding: 12px;
+    height: 100%;
+    min-height: 0;
   }
-  .s__bar {
-    display: flex;
-    gap: 8px;
+
+  /* `InPlayerSearchColumn`: 12 at the sides; 12 above (16 in the old column, which had no bar over it
+     in the beside layout; here the pill bar or the strip is the neighbour) and 10 below the field. */
+  .field-row {
+    flex: none;
     margin: 0;
+    padding: 12px 12px 10px;
   }
-  .s__input {
-    flex: 1;
-    min-width: 0;
-    height: 32px;
-    padding: 0 10px;
-    border: 1px solid var(--surface-border);
-    border-radius: 8px;
-    font: var(--font-body);
-    color: var(--text-primary);
-    background: var(--surface-control-fill);
+
+  .field {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    height: 44px;
+    box-sizing: border-box;
+    border: 0.5px solid rgba(255, 255, 255, 0.22);
+    border-radius: 999px;
+    background:
+      linear-gradient(rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.1)),
+      rgba(0, 0, 0, 0.42);
+    backdrop-filter: blur(20px) saturate(130%);
+    -webkit-backdrop-filter: blur(20px) saturate(130%);
   }
-  /* The webview's own clear button sits right after the text: a long query must not run into it. */
-  .s__input::-webkit-search-cancel-button {
-    margin-left: 8px;
-  }
-  .s__button {
+
+  .field__icon {
     display: grid;
     flex: none;
     place-items: center;
-    width: 32px;
-    height: 32px;
+    width: 36px;
+    height: 36px;
+    margin-left: 6px;
+    padding: 0;
     border: 0;
-    border-radius: 8px;
-    color: var(--text-control-label);
-    background: var(--surface-control-fill);
+    border-radius: 50%;
+    color: rgba(255, 255, 255, 0.7);
+    background: none;
     cursor: pointer;
   }
-  .s__button:hover {
-    background: var(--surface-lit-fill);
+  .field__icon:hover {
+    color: #fff;
+    background: rgba(255, 255, 255, 0.08);
   }
-  .s__note {
-    margin: 0;
-    padding: 12px 4px;
-    font: var(--font-body);
-    color: var(--text-secondary);
-    text-align: center;
+
+  .field__input {
+    flex: 1;
+    min-width: 0;
+    padding: 0 10px 0 4px;
+    border: 0;
+    outline: none;
+    /* `input` does not inherit the font: without this the field types in Arial. */
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 500;
+    color: #fff;
+    background: none;
   }
-  .s__note--error {
-    color: #f0a35b;
+  .field__input::placeholder {
+    color: rgba(255, 255, 255, 0.5);
   }
-  .s__results {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .s__result {
-    display: flex;
-    gap: 12px;
-    align-items: flex-start;
-  }
-  /* YouTube's rule for a thumbnail that starts playback: at least 120 × 70. Linea uses 128 × 72. */
-  .s__thumb {
+
+  .field__divider {
     flex: none;
-    width: 128px;
-    height: 72px;
-    min-width: 120px;
-    min-height: 70px;
-    border-radius: 6px;
-    object-fit: cover;
-    background: var(--surface-control-fill);
+    width: 1px;
+    height: 18px;
+    margin-right: 4px;
+    background: rgba(255, 255, 255, 0.18);
   }
-  .s__text {
+
+  /* ✕ of 11 in a 36 × 36 target, inside the same capsule. */
+  .field__close {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    margin-right: 4px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    color: rgba(255, 255, 255, 0.78);
+    background: none;
+    cursor: pointer;
+  }
+
+  /* `SearchResultsList`: 10 at the sides (the old column), 14 below. */
+  .results {
     display: flex;
     flex: 1;
     flex-direction: column;
-    gap: 2px;
-    min-width: 0;
+    min-height: 0;
+    padding: 0 10px 14px;
   }
-  .s__title {
-    display: -webkit-box;
-    overflow: hidden;
-    font: var(--font-body-emphasis);
-    color: var(--text-primary);
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-  }
-  .s__detail {
-    overflow: hidden;
-    font: var(--font-caption);
-    color: var(--text-secondary);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .s__actions {
+
+  /* `LazyVStack(spacing: 8)` + `.padding(.horizontal, 4)`. */
+  .list {
     display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 6px;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+    margin: 0;
+    padding: 0 4px;
+    overflow-y: auto;
+    list-style: none;
+    scrollbar-width: none;
   }
-  .s__action {
-    display: inline-flex;
+  .list::-webkit-scrollbar {
+    display: none;
+  }
+  .list > li {
+    display: flex;
+    flex-direction: column;
+    flex: none;
+  }
+
+  .hint {
+    display: grid;
+    flex: 1;
+    place-items: center;
+    margin: 0;
+    padding: 0 16px;
+    font-size: 13px;
+    color: rgba(255, 255, 255, 0.7);
+    text-align: center;
+  }
+  .hint--error {
+    color: #f0a35b;
+  }
+
+  .searching {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
     align-items: center;
-    gap: 5px;
-    height: 26px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: 13px;
-    font: var(--font-chrome);
-    color: var(--text-primary);
-    background: var(--surface-control-fill);
-    cursor: pointer;
+    justify-content: center;
+    gap: 12px;
+    pointer-events: none;
   }
-  .s__action--play {
-    background: var(--brand-accent);
+  .searching__label {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.72);
   }
-  .s__action:hover {
-    filter: brightness(1.15);
+  .spinner {
+    display: block;
+    fill: none;
+    stroke: rgba(255, 255, 255, 0.92);
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    animation: spin 0.85s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spinner {
+      animation: none;
+    }
   }
 </style>

@@ -368,6 +368,7 @@
     <YouTubeSurface
       {player}
       fallbackTitle={shown.title}
+      fallbackDetail={shown.artist}
       lyrics={{
         lines: displayLines,
         synced,
@@ -378,13 +379,21 @@
         cause: lyrics.cause,
         sync: fixture ? null : view.sync,
       }}
+      isPlaying={fixture?.youtube ? fixture.youtube.status.status === "playing" : playing}
       fixture={fixture?.youtube ? { tab: fixture.youtube.tab, query: fixture.youtube.query, results: fixture.youtube.results } : null}
       onQueue={queueOp}
       onPlayResult={(result) => addResult(result, true)}
       onAddResult={(result) => addResult(result, false)}
+      onPlayPause={() => act({ kind: "playPause" })}
+      onPrevious={() => act({ kind: "previous" })}
+      onNext={() => act({ kind: "next" })}
       onLeave={() => playerMode(false)}
       onHide={() => {
         if (!fixture) void invoke("hide_main");
+      }}
+      onMinimize={() => {
+        // Minimizing pauses the player (the window's own rule, `player::window`).
+        if (!fixture) void getCurrentWindow().minimize();
       }}
     />
   {:else if surface === "bar"}

@@ -70,6 +70,25 @@ export const FIXTURE_THUMB =
       '</linearGradient></defs><rect width="96" height="96" fill="url(#g)"/></svg>',
   );
 
+/**
+ * Miniaturas de vídeo do modo YouTube (16:9), em cores de capa diferentes, para a tinta da
+ * superfície e os cartões da fila e da busca terem o que mostrar no rig (plano 5, Task 9).
+ */
+function videoThumb(from: string, to: string, disc: string): string {
+  return (
+    "data:image/svg+xml;utf8," +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180">' +
+        `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient></defs>` +
+        `<rect width="320" height="180" fill="url(#g)"/><circle cx="210" cy="88" r="52" fill="${disc}"/></svg>`,
+    )
+  );
+}
+const THUMB_RED = videoThumb("#8f1d1d", "#3a0a0e", "#d9d4cf");
+const THUMB_TEAL = videoThumb("#1d5f63", "#0c2629", "#e8c36a");
+const THUMB_GOLD = videoThumb("#a5772a", "#3d2a0c", "#f1ece2");
+const THUMB_BLUE = videoThumb("#27408f", "#0d1533", "#9fd3ff");
+
 /** `SnapshotRigTests.testPlayingOneColumn_queue` — os mesmos cinco itens. */
 const INSTRUMENTAL_LINES: FixtureLine[] = [
   { id: "a", text: "primeira linha", timestampMs: 0 },
@@ -172,19 +191,33 @@ const YT_ITEM = (videoId: string, title: string | null, durationMs: number | nul
 });
 
 const YT_QUEUE: QueueItem[] = [
-  YT_ITEM("lineaplay01", "Red Bottoms", 18_000),
-  YT_ITEM("lineaplay02", "Linea player two", 20_000),
-  YT_ITEM("lineaadvid1", "Linea player ad", 30_000),
+  YT_ITEM("lineaplay01", "Red Bottoms", 18_000, { thumbnailUrl: THUMB_RED }),
+  YT_ITEM("lineaplay02", "Linea player two", 20_000, { thumbnailUrl: THUMB_TEAL }),
+  YT_ITEM("lineaadvid1", "Linea player ad", 30_000, { thumbnailUrl: THUMB_GOLD }),
 ];
 
 const YT_RESULTS: SearchResult[] = [
-  { videoId: "lineaplay01", title: "Linea player one", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: FIXTURE_THUMB, from: "innertube" },
-  { videoId: "lineaplay02", title: "Linea player two", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: FIXTURE_THUMB, from: "innertube" },
-  { videoId: "lineablock1", title: "Linea player blocked", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: FIXTURE_THUMB, from: "innertube" },
-  { videoId: "lineaadvid1", title: "Linea player ad, a title long enough to wrap in a narrow panel", channel: "Linea E2E", durationMs: 30_000, thumbnailUrl: FIXTURE_THUMB, from: "innertube" },
+  { videoId: "lineaplay01", title: "Linea player one", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: THUMB_RED, from: "innertube" },
+  { videoId: "lineaplay02", title: "Linea player two", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: THUMB_TEAL, from: "innertube" },
+  { videoId: "lineablock1", title: "Linea player blocked", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: THUMB_GOLD, from: "innertube" },
+  { videoId: "lineaadvid1", title: "Linea player ad, a title long enough to wrap in a narrow panel", channel: "Linea E2E", durationMs: 30_000, thumbnailUrl: THUMB_BLUE, from: "innertube" },
 ];
 
 const YT_PLAYING: YouTubeFixture = { tab: "lyrics", queue: YT_QUEUE, current: 0, status: { status: "playing" } };
+
+const YT_SEARCH: YouTubeFixture = { ...YT_PLAYING, tab: "search", query: "linea player", results: YT_RESULTS };
+
+const YT_QUEUE_BLOCKED: YouTubeFixture = {
+  ...YT_PLAYING,
+  tab: "queue",
+  current: 2,
+  queue: [
+    YT_ITEM("lineaplay01", "Linea player one", 20_000, { thumbnailUrl: THUMB_TEAL }),
+    YT_ITEM("lineablock1", "Linea player blocked", 20_000, { unplayable: "embed-blocked", thumbnailUrl: THUMB_GOLD }),
+    YT_ITEM("lineaplay02", "Linea player two", 20_000, { thumbnailUrl: THUMB_RED }),
+    YT_ITEM("dQw4w9WgXcQ", null, null, { from: "player" }),
+  ],
+};
 
 const BASE: Omit<PfbFixture, "name" | "cover"> = {
   title: "Red Bottoms",
@@ -287,35 +320,15 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     commandError: "Não deu para fazer isso. Tente de novo.",
   },
   /** A superfície `youtube` larga: letra ao lado do vídeo (1100×600). */
-  "youtube-beside": { ...BASE, name: "youtube-beside", cover: DARK_COVER, surface: "youtube", youtube: YT_PLAYING },
+  "youtube-beside-lyrics": { ...BASE, name: "youtube-beside-lyrics", cover: DARK_COVER, surface: "youtube", youtube: YT_PLAYING },
   /** A superfície `youtube` alta: letra embaixo do vídeo (520×700). */
-  "youtube-below": { ...BASE, name: "youtube-below", cover: DARK_COVER, surface: "youtube", youtube: YT_PLAYING },
-  /** A aba de busca com resultados (miniaturas de 128×72). */
-  "youtube-search": {
-    ...BASE,
-    name: "youtube-search",
-    cover: DARK_COVER,
-    surface: "youtube",
-    youtube: { ...YT_PLAYING, tab: "search", query: "linea player", results: YT_RESULTS },
-  },
-  /** A fila com um item bloqueado e um item sem título (guarda de 30 dias). */
-  "youtube-queue-blocked": {
-    ...BASE,
-    name: "youtube-queue-blocked",
-    cover: DARK_COVER,
-    surface: "youtube",
-    youtube: {
-      ...YT_PLAYING,
-      tab: "queue",
-      current: 2,
-      queue: [
-        YT_ITEM("lineaplay01", "Linea player one", 20_000),
-        YT_ITEM("lineablock1", "Linea player blocked", 20_000, { unplayable: "embed-blocked" }),
-        YT_ITEM("lineaplay02", "Linea player two", 20_000),
-        YT_ITEM("dQw4w9WgXcQ", null, null, { from: "player" }),
-      ],
-    },
-  },
+  "youtube-below-lyrics": { ...BASE, name: "youtube-below-lyrics", cover: DARK_COVER, surface: "youtube", youtube: YT_PLAYING },
+  /** A busca com resultados (cartões com miniatura de 128×72), larga e alta. */
+  "youtube-beside-search": { ...BASE, name: "youtube-beside-search", cover: DARK_COVER, surface: "youtube", youtube: YT_SEARCH },
+  "youtube-below-search": { ...BASE, name: "youtube-below-search", cover: DARK_COVER, surface: "youtube", youtube: YT_SEARCH },
+  /** A fila com um item bloqueado e um item sem título (guarda de 30 dias), larga e alta. */
+  "youtube-beside-queue": { ...BASE, name: "youtube-beside-queue", cover: DARK_COVER, surface: "youtube", youtube: YT_QUEUE_BLOCKED },
+  "youtube-below-queue": { ...BASE, name: "youtube-below-queue", cover: DARK_COVER, surface: "youtube", youtube: YT_QUEUE_BLOCKED },
   /** Letra sem tempo: todas as linhas, nenhuma destacada. */
   "youtube-lyrics-unsynced": { ...BASE, name: "youtube-lyrics-unsynced", cover: DARK_COVER, surface: "youtube", synced: false, youtube: YT_PLAYING },
 };

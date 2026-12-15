@@ -1,39 +1,57 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { untrack } from "svelte";
-  import Icon from "../lib/Icon.svelte";
+  import { artworkDataUrl } from "../lib/artwork";
+  import { type HSB, edgeTint, glassColorForWhiteLyrics, sampleEdgeHSB, surfaceGradient, waitUntilReadable } from "../lib/coverTint";
+  import { QUEUE_PLATE } from "../lib/design";
   import { t } from "../lib/i18n";
   import type { LyricLine } from "../lib/instrumental";
   import type { LyricsPhase, NoLyricsCause } from "../lib/lyricsPhase";
+  import { panelTintAlpha } from "../lib/panelContrast";
+  import { type Stamp, stamped } from "../lib/stamp";
   import type { QueueOp, SearchResult, SyncStatus, WirePlayer } from "../lib/state";
-  import { playerLayout } from "./layout";
+  import KeySettings from "./KeySettings.svelte";
+  import { type Rect, playerLayout } from "./layout";
+  import PlayerChrome, { type PlayerPanel } from "./PlayerChrome.svelte";
   import PlayerFrame from "./PlayerFrame.svelte";
   import PlayerLyrics from "./PlayerLyrics.svelte";
+  import PlayerStrip from "./PlayerStrip.svelte";
   import QueuePanel from "./QueuePanel.svelte";
   import { createSearchSession } from "./search";
   import SearchPanel from "./SearchPanel.svelte";
 
   /**
-   * The YouTube mode: the top strip, the video and the panel (lyrics, queue, search), each in its own
-   * rectangle (`playerLayout`). Nothing sits over the video: no glass, scrim, lens, drag area or
-   * control, and the background is opaque. Only the top strip drags the window.
+   * The YouTube mode, in the old app's look (owner's decision, 2026-12-15): the glass pill bar on
+   * top, the video, the title and transport strip right under it, and the panel (lyrics, queue,
+   * search, API key), each in its own rectangle (`playerLayout`). The whole surface is tinted by the
+   * playing video's thumbnail (`coverTint`, as the old screens are by the cover); beside the video
+   * the panel is the old glass column.
+   *
+   * Nothing sits over the video: no glass, scrim, lens, drag area or control. The rectangles never
+   * overlap it, and no element whose box holds it drags the window or filters what is behind it:
+   * only the pill bar and the strip drag.
    */
-  type Tab = "lyrics" | "queue" | "search";
-
   let {
     player,
     fallbackTitle,
+    fallbackDetail,
     lyrics,
+    isPlaying,
     fixture = null,
     onQueue,
     onPlayResult,
     onAddResult,
+    onPlayPause,
+    onPrevious,
+    onNext,
     onLeave,
     onHide,
+    onMinimize,
   }: {
     player: WirePlayer | null;
-    /** The track's title when the queue has none (the state's `nowPlaying`). */
+    /** The track's title and artist when the queue has none (the state's `nowPlaying`). */
     fallbackTitle: string;
+    fallbackDetail: string;
     lyrics: {
       lines: LyricLine[];
       synced: boolean;
@@ -44,21 +62,27 @@
       cause: NoLyricsCause;
       sync: SyncStatus | null;
     };
-    /** The snapshot rig: the frame is an empty block, the tab and the search are given. */
-    fixture?: { tab: Tab; query?: string; results?: SearchResult[] } | null;
+    /** What the play/pause button shows (`transportPlaying`). */
+    isPlaying: boolean;
+    /** The snapshot rig: the frame is an empty block, the panel and the search are given. */
+    fixture?: { tab: "lyrics" | "queue" | "search"; query?: string; results?: SearchResult[] } | null;
     onQueue: (op: QueueOp) => void;
     onPlayResult: (result: SearchResult) => void;
     onAddResult: (result: SearchResult) => void;
+    onPlayPause: () => void;
+    onPrevious: () => void;
+    onNext: () => void;
     onLeave: () => void;
     onHide: () => void;
+    onMinimize: () => void;
   } = $props();
 
   let width = $state(0);
   let height = $state(0);
   // svelte-ignore state_referenced_locally
-  let tab = $state<Tab>(fixture?.tab ?? "lyrics");
-  /** The search of this stay in the mode: here, not in the tab, so a tab switch keeps it. The rig's
-   *  search is fixed for the page's life. */
+  let panel = $state<PlayerPanel>(fixture?.tab ?? "lyrics");
+  /** The search of this stay in the mode: here, not in the panel, so a panel switch keeps it. The
+   *  rig's search is fixed for the page's life. */
   const search = untrack(() =>
     fixture
       ? createSearchSession(null, { query: fixture.query ?? "", results: fixture.results ?? [] })
@@ -72,42 +96,64 @@
   const current = $derived(player?.current ?? null);
   const currentItem = $derived(current === null ? null : (queue[current] ?? null));
   const title = $derived(currentItem ? (currentItem.title ?? t("youtubeVideo")) : fallbackTitle);
+  const detail = $derived(currentItem ? (currentItem.channel ?? null) : fallbackDetail || null);
   const status = $derived(player?.status ?? { status: "idle" as const });
   const note = $derived(status.status === "failed" ? t("playerFailed") : status.status === "loading" ? t("playerLoading") : null);
 
-  const TABS: { id: Tab; label: "tabLyrics" | "tabQueue" | "tabSearch" }[] = [
-    { id: "lyrics", label: "tabLyrics" },
-    { id: "queue", label: "tabQueue" },
-    { id: "search", label: "tabSearch" },
-  ];
+  // The tint: the edge of the playing video's thumbnail, read once it can be read (the same path as
+  // the covers), stamped with the thumbnail it came from so a new video never wears the last one's.
+  const thumbnailUrl = $derived(currentItem?.thumbnailUrl ?? null);
+  let tintStamp = $state<Stamp<HSB>>(null);
+  const tint = $derived(stamped(tintStamp, thumbnailUrl));
+  $effect(() => {
+    const url = thumbnailUrl;
+    if (url === null) return;
+    let cancelled = false;
+    void artworkDataUrl(url).then((dataUrl) => {
+      if (cancelled || dataUrl === null) return;
+      const image = new Image();
+      image.onload = () => {
+        void waitUntilReadable(image).then(() => {
+          if (cancelled) return;
+          const edge = sampleEdgeHSB(image);
+          if (edge === null) return;
+          const read = edgeTint(edge);
+          tintStamp = { key: url, value: glassColorForWhiteLyrics(read.color, read.isLight) };
+        });
+      };
+      image.src = dataUrl;
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+  const gradient = $derived(tint === null ? { top: QUEUE_PLATE.fallbackColor, bottom: QUEUE_PLATE.fallbackColor } : surfaceGradient(tint));
+  /** Darkening the glass column needs for white lyrics to keep 4.5:1 (`panelContrast`). */
+  const glassDarken = $derived(tint === null ? 0 : panelTintAlpha(tint));
+
+  const place = (r: Rect) => `left:${r.x}px;top:${r.y}px;width:${r.width}px;height:${r.height}px`;
 </script>
 
 <div
   class="yt"
   bind:clientWidth={width}
   bind:clientHeight={height}
+  style:--tint-top={gradient.top}
+  style:--tint-bottom={gradient.bottom}
   data-player-layout={layout.mode}
   data-player-status={status.status}
   data-player-reason={status.status === "failed" ? status.reason : undefined}
+  data-player-tinted={tint === null ? "false" : "true"}
 >
-  <header
-    class="yt__top"
-    style:left="{layout.header.x}px"
-    style:top="{layout.header.y}px"
-    style:width="{layout.header.width}px"
-    style:height="{layout.header.height}px"
-    data-tauri-drag-region
-  >
-    <button type="button" class="yt__button" aria-label={t("leavePlayer")} title={t("leavePlayer")} data-action="leavePlayer" onclick={onLeave}>
-      <Icon name="lyrics" size={14} />
-    </button>
-    <p class="yt__title" data-tauri-drag-region>
-      <span data-tauri-drag-region>{title}</span>
-      {#if note}<span class="yt__note" data-tauri-drag-region>{note}</span>{/if}
-    </p>
-    <button type="button" class="yt__button" aria-label={t("hideWindow")} title={t("hideWindow")} data-action="hideWindow" onclick={onHide}>
-      <Icon name="close" size={12} />
-    </button>
+  <!-- The glass column beside the video: in its own rectangle, under the panel's content. -->
+  {#if layout.mode === "beside"}
+    <div class="yt__glass" style={place(layout.panel)} aria-hidden="true">
+      {#if glassDarken > 0}<div class="yt__glass-darken" style:background="rgba(0,0,0,{glassDarken})"></div>{/if}
+    </div>
+  {/if}
+
+  <header class="yt__top" style={place(layout.header)}>
+    <PlayerChrome {panel} onPanel={(next) => (panel = next)} {onHide} {onMinimize} {onLeave} />
   </header>
 
   <!-- One frame per stay in the mode: a stay the page never saw end (hidden and reopened within one
@@ -116,130 +162,93 @@
     <PlayerFrame rect={layout.video} session={stay} placeholder={fixture !== null} />
   {/key}
 
-  <section
-    class="yt__panel"
-    class:is-below={layout.mode === "below"}
-    style:left="{layout.panel.x}px"
-    style:top="{layout.panel.y}px"
-    style:width="{layout.panel.width}px"
-    style:height="{layout.panel.height}px"
-  >
-    <div class="yt__tabs" role="tablist">
-      {#each TABS as entry (entry.id)}
-        <button
-          type="button"
-          role="tab"
-          class="yt__tab"
-          class:is-active={tab === entry.id}
-          aria-selected={tab === entry.id}
-          data-player-tab={entry.id}
-          onclick={() => (tab = entry.id)}
-        >
-          {t(entry.label)}
-        </button>
-      {/each}
-    </div>
-    <div class="yt__body" role="tabpanel">
-      {#if tab === "lyrics"}
-        <PlayerLyrics {...lyrics} />
-      {:else if tab === "queue"}
-        <QueuePanel {queue} {current} onOp={onQueue} />
-      {:else}
-        <SearchPanel session={search} offline={fixture !== null} onPlay={onPlayResult} onAdd={onAddResult} />
-      {/if}
-    </div>
+  <div class="yt__strip" style={place(layout.strip)}>
+    <PlayerStrip {title} {detail} {note} {isPlaying} {onPlayPause} {onPrevious} {onNext} />
+  </div>
+
+  <section class="yt__panel" class:is-beside={layout.mode === "beside"} style={place(layout.panel)} role="tabpanel">
+    {#if panel === "lyrics"}
+      <PlayerLyrics {...lyrics} />
+    {:else if panel === "queue"}
+      <QueuePanel {queue} {current} onOp={onQueue} />
+    {:else if panel === "search"}
+      <SearchPanel session={search} onPlay={onPlayResult} onAdd={onAddResult} />
+    {:else}
+      <div class="yt__key">
+        <KeySettings offline={fixture !== null} />
+      </div>
+    {/if}
   </section>
 </div>
 
 <style>
+  /* The old screens: every surface is the cover's colour. Here the thumbnail's edge tint, top lighter
+     and bottom darker, over the panel's dark floor, across the whole window: no grey band anywhere. */
   .yt {
     position: relative;
     width: 100%;
     height: 100%;
     overflow: hidden;
-    /* Square corners: a rounded clip would cut the video's corners, and nothing covers the video. */
-    border-radius: 0;
-    background: var(--surface-base);
+    /* The video never reaches a corner (the pill bar is above it and the strip below:
+       `the_video_never_reaches_a_rounded_corner`), so the window keeps its rounded corners. */
+    border-radius: var(--panel-radius);
+    background-color: #0b0b0f;
+    background-image: linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--tint-top) 62%, transparent),
+      color-mix(in srgb, var(--tint-bottom) 62%, transparent)
+    );
+    box-shadow: inset 0 0 0 1px var(--surface-border);
   }
-  .yt__top {
+  .yt__top,
+  .yt__strip,
+  .yt__panel,
+  .yt__glass {
     position: absolute;
-    display: flex;
-    align-items: center;
-    gap: 8px;
     box-sizing: border-box;
-    padding: 0 8px;
-    border-bottom: 1px solid var(--surface-divider);
   }
-  .yt__title {
-    display: flex;
-    flex: 1;
-    align-items: baseline;
-    gap: 8px;
-    min-width: 0;
-    margin: 0;
+  /* `.ptc__glass`: the light base under the tint is what makes the column glass and not a grey
+     slab; the 1 px highlight on its left edge is the seam. */
+  .yt__glass {
     overflow: hidden;
-    font: var(--font-body-emphasis);
-    color: var(--text-primary);
-    white-space: nowrap;
+    background-color: rgba(255, 255, 255, 0.34);
+    background-image: linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--tint-top) 62%, transparent),
+      color-mix(in srgb, var(--tint-bottom) 62%, transparent)
+    );
   }
-  .yt__title > span:first-child {
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .yt__glass::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    padding: 0 0 0 1px;
+    background: linear-gradient(to bottom, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.06), transparent);
+    mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    -webkit-mask-composite: xor;
+    pointer-events: none;
   }
-  .yt__note {
-    flex: none;
-    font: var(--font-caption);
-    color: var(--text-secondary);
-  }
-  .yt__button {
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 28px;
-    height: 24px;
-    border: 0;
-    border-radius: 6px;
-    color: var(--text-control-label);
-    background: var(--surface-control-fill);
-    cursor: pointer;
-  }
-  .yt__button:hover {
-    background: var(--surface-lit-fill);
+  .yt__glass-darken {
+    position: absolute;
+    inset: 0;
   }
   .yt__panel {
-    position: absolute;
     display: flex;
     flex-direction: column;
-    box-sizing: border-box;
-    border-left: 1px solid var(--surface-divider);
+    overflow: hidden;
   }
-  .yt__panel.is-below {
-    border-left: 0;
-    border-top: 1px solid var(--surface-divider);
-  }
-  .yt__tabs {
-    display: flex;
-    flex: none;
-    gap: 4px;
-    padding: 12px 12px 0;
-  }
-  .yt__tab {
-    height: 28px;
-    padding: 0 12px;
-    border: 0;
-    border-radius: 14px;
-    font: var(--font-chrome);
-    color: var(--text-secondary);
-    background: transparent;
-    cursor: pointer;
-  }
-  .yt__tab.is-active {
-    color: var(--text-primary);
-    background: var(--surface-lit-fill);
-  }
-  .yt__body {
+  .yt__panel > :global(*) {
     flex: 1;
     min-height: 0;
+  }
+  .yt__key {
+    padding: 12px;
     overflow-y: auto;
   }
 </style>

@@ -68,6 +68,10 @@ const en = {
   keyPresent: "Key saved: searches use the YouTube Data API",
   keyAbsent: "No key: searches go to YouTube directly",
   keySaveFailed: "The key could not be saved",
+  minimize: "Minimize",
+  upNext: "Up next",
+  videoBadge: "video",
+  clearSearch: "Clear the search",
 } as const;
 
 export type StringKey = keyof typeof en;
@@ -140,6 +144,10 @@ export const STRINGS: Record<Locale, Record<StringKey, string>> = {
     keyPresent: "Chave salva: a busca usa a YouTube Data API",
     keyAbsent: "Sem chave: a busca vai direto ao YouTube",
     keySaveFailed: "Não deu para salvar a chave",
+    minimize: "Minimizar",
+    upNext: "A seguir",
+    videoBadge: "vídeo",
+    clearSearch: "Limpar a busca",
   },
 };
 

@@ -24,7 +24,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
-import { type FakeLyrics, startLrclibFake } from "../media/lrclib-fake";
+import { startLrclibFake } from "../media/lrclib-fake";
+import { lineaE2ELyrics } from "./lyrics-fake";
 import { CATALOG, startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
@@ -190,11 +191,7 @@ function settings(): { dockLocked: boolean; lastPlayerSize: [number, number] | n
 }
 
 /** One line every 2 s from 1 s, so a clock that moves shows a line within 2 s. */
-function lyricsFor(title: string, durationS: number): FakeLyrics {
-  const lines = [];
-  for (let s = 1; s < durationS; s += 2) lines.push(`[00:${String(s).padStart(2, "0")}.00] ${title.toLowerCase()} line ${(s + 1) / 2}`);
-  return { title, artist: "Linea E2E", durationMs: durationS * 1000, lrc: lines.join("\n") };
-}
+const lyricsFor = lineaE2ELyrics;
 
 const lrclibUrl = process.env.LINEA_LRCLIB_URL;
 const innertubeUrl = process.env.LINEA_INNERTUBE_URL;
@@ -264,7 +261,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     await searchInUi("linea player");
     expect(await until(async () => (await evaluate("String(document.querySelectorAll('[data-result-index]').length)")) === "4")).toBe(true);
     const thumbs = JSON.parse(
-      await evaluate("JSON.stringify([...document.querySelectorAll('[data-result-index] .s__thumb')].map((e) => { const r = e.getBoundingClientRect(); return [r.width, r.height]; }))"),
+      await evaluate("JSON.stringify([...document.querySelectorAll('[data-result-index] [data-thumb]')].map((e) => { const r = e.getBoundingClientRect(); return [r.width, r.height]; }))"),
     ) as [number, number][];
     console.log(`MEASURE thumbnails ${process.platform}: ${JSON.stringify(thumbs)}`);
     expect(thumbs).toHaveLength(4);
@@ -530,11 +527,11 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
       during.push([Date.now() - adStart, s.positionMs, s.activeLine, s.player?.status.status, s.nowPlaying?.playing, s.lyrics.status]);
       await Bun.sleep(100);
     }
-    // Still in the ad: the mode is open, so the lyrics' play/pause button is not on screen (it is
-    // only outside the mode, and leaving pauses). The button's rule for this split (the player
-    // playing, its clock held) is `transportPlaying`, covered by `src/lib/state.test.ts`.
+    // Still in the ad: the mode is open, and its own transport (the strip under the video) shows
+    // "pause" while the player says playing and its clock holds: the split `transportPlaying` rules
+    // (also covered by `src/lib/state.test.ts`).
     expect(await surface()).toBe("youtube");
-    expect(await evaluate("String(document.querySelector('[data-action=playPause]') === null)")).toBe("true");
+    expect(await evaluate("document.querySelector('.yt__strip [data-action=playPause]')?.dataset.playing ?? 'none'")).toBe("true");
     // Two reports a snapshot apart (250 ms) show the stand; from 700 ms on, the clock holds still. The
     // line check means something only once the lyrics are there: the held samples are those with
     // the lyrics found (a local fake: found well inside the ad).
@@ -607,6 +604,24 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect((await ctl("click", "[data-action=playPause]")).code).toBe(0);
     expect(await surfaceIs("youtube")).toBe(true);
     expect(await playerIs("playing", "lineaplay01")).toBe(true);
+  }, TEST_LIMIT);
+
+  test("the_strip_transport_drives_the_player", async () => {
+    await reset();
+    await add("lineaplay01");
+    await add("lineaplay02");
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    // The strip under the video: pause, play again, then the next item; the button follows the player.
+    const button = ".yt__strip [data-action=playPause]";
+    expect((await ctl("click", button)).code).toBe(0);
+    expect(await playerIs("paused", "lineaplay01")).toBe(true);
+    expect(await until(async () => (await evaluate(`document.querySelector('${button}')?.dataset.playing ?? ''`)) === "false")).toBe(true);
+    expect((await ctl("click", button)).code).toBe(0);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    expect((await ctl("click", ".yt__strip [data-action=next]")).code).toBe(0);
+    expect(await playerIs("playing", "lineaplay02")).toBe(true);
+    expect((await state()).player?.current).toBe(1);
   }, TEST_LIMIT);
 
   test("bar_to_player_and_back_keeps_the_bar_locked", async () => {

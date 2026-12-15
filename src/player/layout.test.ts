@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { CHROME_ROW_HEIGHT } from "../lib/design";
-import { type Rect, PLAYER_MIN_SIZE, playerLayout, videoFits } from "./layout";
+import { type Rect, PLAYER_MIN_SIZE, STRIP_HEIGHT, WINDOW_RADIUS, playerLayout, videoFits } from "./layout";
 
 /** Every window size of the mode, 480 × 520 to 1920 × 1200, with the edges named in the brief. */
 function grid(): [number, number][] {
@@ -38,44 +38,77 @@ describe("player layout", () => {
   test("wide_windows_put_lyrics_beside", () => {
     const layout = playerLayout(1100, 600);
     expect(layout.mode).toBe("beside");
-    expect(layout.panel).toEqual({ x: 1100 - 396, y: CHROME_ROW_HEIGHT, width: 396, height: 600 - CHROME_ROW_HEIGHT });
+    // The panel runs the full height on the right; the pill bar spans the left area only.
+    expect(layout.panel).toEqual({ x: 1100 - 396, y: 0, width: 396, height: 600 });
+    expect(layout.header).toEqual({ x: 0, y: 0, width: 1100 - 396, height: CHROME_ROW_HEIGHT });
+    // The video and its strip, together, centred under the pill bar: (600 − 38 − 66 − 396) / 2 = 50.
+    expect(layout.video).toEqual({ x: 0, y: CHROME_ROW_HEIGHT + 50, width: 704, height: 396 });
+    expect(layout.strip).toEqual({ x: 0, y: CHROME_ROW_HEIGHT + 50 + 396, width: 704, height: STRIP_HEIGHT });
     expect(layout.video.width / layout.video.height).toBeCloseTo(16 / 9, 1);
     // Panel width: clamp(round(width × 0.36), 320, 440).
     expect(playerLayout(800, 520).panel.width).toBe(320);
     expect(playerLayout(1920, 520).panel.width).toBe(440);
-    // The free height limits the video: its width drops, and it is centred.
-    expect(playerLayout(1920, 520).video).toEqual({ x: Math.floor((1480 - 857) / 2), y: CHROME_ROW_HEIGHT, width: 857, height: 482 });
+    // At 800 × 520 the video is at its 480 × 270 minimum.
+    expect(playerLayout(800, 520).video).toMatchObject({ width: 480, height: 270 });
+    // The free height limits the video: its width drops, it is centred, and the strip follows it.
+    const short = playerLayout(1920, 520);
+    expect(short.video).toEqual({ x: Math.floor((1480 - 740) / 2), y: CHROME_ROW_HEIGHT, width: 740, height: 416 });
+    expect(short.strip).toEqual({ x: short.video.x, y: CHROME_ROW_HEIGHT + 416, width: 740, height: STRIP_HEIGHT });
   });
 
   test("tall_windows_put_lyrics_below", () => {
     const layout = playerLayout(520, 700);
     expect(layout.mode).toBe("below");
+    expect(layout.header).toEqual({ x: 0, y: 0, width: 520, height: CHROME_ROW_HEIGHT });
     expect(layout.video).toEqual({ x: 0, y: CHROME_ROW_HEIGHT, width: 520, height: 293 });
-    expect(layout.panel).toEqual({ x: 0, y: CHROME_ROW_HEIGHT + 293, width: 520, height: 700 - CHROME_ROW_HEIGHT - 293 });
-    // Under 800 wide it is below even when wide; the height leaves 200 to the panel.
+    expect(layout.strip).toEqual({ x: 0, y: CHROME_ROW_HEIGHT + 293, width: 520, height: STRIP_HEIGHT });
+    const panelTop = CHROME_ROW_HEIGHT + 293 + STRIP_HEIGHT;
+    expect(layout.panel).toEqual({ x: 0, y: panelTop, width: 520, height: 700 - panelTop });
+    // Under 800 wide it is below even when wide; the height leaves 140 to the panel.
     const narrow = playerLayout(799, 520);
     expect(narrow.mode).toBe("below");
-    expect(narrow.video).toEqual({ x: Math.floor((799 - 501) / 2), y: CHROME_ROW_HEIGHT, width: 501, height: 282 });
-    expect(narrow.panel.height).toBe(200);
+    expect(narrow.video).toEqual({ x: Math.floor((799 - 491) / 2), y: CHROME_ROW_HEIGHT, width: 491, height: 276 });
+    expect(narrow.strip).toEqual({ x: narrow.video.x, y: CHROME_ROW_HEIGHT + 276, width: 491, height: STRIP_HEIGHT });
+    expect(narrow.panel.height).toBe(140);
+    // The mode's minimum: the 480 × 270 video and a 146 px panel.
+    expect(playerLayout(480, 520).panel.height).toBe(146);
     // Not 1.3 times wider than tall: below.
     expect(playerLayout(1000, 800).mode).toBe("below");
   });
 
   test("the_panel_never_overlaps_the_video", () => {
     for (const [width, height] of grid()) {
-      const { header, video, panel } = playerLayout(width, height);
+      const { header, video, strip, panel } = playerLayout(width, height);
       for (const [a, b] of [
         [video, panel],
         [video, header],
         [panel, header],
+        [strip, panel],
+        [strip, header],
       ] as const) {
         expect({ size: [width, height], a, b, disjoint: disjoint(a, b) }).toEqual({ size: [width, height], a, b, disjoint: true });
       }
-      for (const r of [header, video, panel]) {
+      for (const r of [header, video, strip, panel]) {
         expect(Number.isInteger(r.x) && Number.isInteger(r.y) && Number.isInteger(r.width) && Number.isInteger(r.height)).toBe(true);
         expect(inside(r, width, height)).toBe(true);
       }
-      expect(header).toEqual({ x: 0, y: 0, width, height: CHROME_ROW_HEIGHT });
+      expect(header).toMatchObject({ x: 0, y: 0, height: CHROME_ROW_HEIGHT });
+    }
+  });
+
+  test("the_title_and_transport_never_overlap_the_video", () => {
+    for (const [width, height] of grid()) {
+      const { video, strip } = playerLayout(width, height);
+      expect({ size: [width, height], video, strip, disjoint: disjoint(video, strip) }).toEqual({ size: [width, height], video, strip, disjoint: true });
+      // Right under the video, as wide as it.
+      expect(strip).toEqual({ x: video.x, y: video.y + video.height, width: video.width, height: STRIP_HEIGHT });
+    }
+  });
+
+  test("the_video_never_reaches_a_rounded_corner", () => {
+    for (const [width, height] of grid()) {
+      const { video } = playerLayout(width, height);
+      expect({ size: [width, height], clear: video.y >= WINDOW_RADIUS && video.y + video.height <= height - WINDOW_RADIUS }).toEqual({ size: [width, height], clear: true });
     }
   });
 
@@ -85,8 +118,8 @@ describe("player layout", () => {
       [600, 70],
       [0, 0],
     ]) {
-      const { header, video, panel } = playerLayout(width, height);
-      for (const r of [header, video, panel]) {
+      const { header, video, strip, panel } = playerLayout(width, height);
+      for (const r of [header, video, strip, panel]) {
         expect(r.width >= 0 && r.height >= 0).toBe(true);
       }
     }
