@@ -9,14 +9,36 @@
 # gate-bin artifact of a CI run, for a machine outside CI that does not build):
 #   cargo build -p linea --example embed_gate --features embed-gate,tauri/custom-protocol
 #   cargo build -p linea-media --example probe
-# On Linux, run it inside the display and the D-Bus session both should share (see embed-gate.yml).
-# It opens a window and plays YouTube, so it runs only in CI (CI=true) or when asked with
-# LINEA_ALLOW_WINDOWS=1 (AGENTS.md, rule 4).
+# On Linux it makes its own place, as run-linux.sh does: a private Xvfb display, its own D-Bus session
+# (the app and the probe share it, and no desktop widget sees them), no route to a sound server and
+# every real GStreamer sink ranked out, so the WebKitGTK `autoaudiosink` falls to `fakesink`: nothing
+# appears on a screen and nothing sounds (AGENTS.md, rule 4). DISPLAY_NUM (default 97) picks the display.
+# On macOS and Windows it opens a window and plays YouTube, so it runs only in CI (CI=true) or when asked
+# with LINEA_ALLOW_WINDOWS=1.
 # Exits with the gate app's code (0 = every video measured; see examples/embed_gate.rs).
 #
 #   bash scripts/embed-gate/run.sh <outDir>
 set -u
-if [ "${CI:-}" != "true" ] && [ "${LINEA_ALLOW_WINDOWS:-}" != "1" ]; then
+if [ "$(uname -s)" = "Linux" ] && [ "${LINEA_GATE_PLACE:-}" != "own" ]; then
+  [ "$#" -eq 1 ] || { echo "usage: bash scripts/embed-gate/run.sh <outDir>" >&2; exit 2; }
+  DISPLAY_NUM="${DISPLAY_NUM:-97}"
+  Xvfb ":$DISPLAY_NUM" -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 &
+  XVFB=$!
+  sleep 1
+  kill -0 "$XVFB" 2>/dev/null || { echo "run.sh: Xvfb :$DISPLAY_NUM did not start" >&2; exit 2; }
+  export DISPLAY=":$DISPLAY_NUM" PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
+  export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
+  # Every real sink, OpenAL and OSS4 too (they reach ALSA on their own): see run-linux.sh.
+  export GST_PLUGIN_FEATURE_RANK=pulsesink:NONE,pipewiresink:NONE,alsasink:NONE,osssink:NONE,oss4sink:NONE,openalsink:NONE,jackaudiosink:NONE
+  export GST_DEBUG="${GST_DEBUG:-autodetect:4}"
+  LINEA_GATE_PLACE=own dbus-run-session -- bash "$0" "$1"
+  STATUS=$?
+  kill "$XVFB" 2>/dev/null
+  wait "$XVFB" 2>/dev/null
+  exit "$STATUS"
+fi
+# Linux is silent and invisible by the block above; elsewhere a window opens and YouTube plays.
+if [ "$(uname -s)" != "Linux" ] && [ "${CI:-}" != "true" ] && [ "${LINEA_ALLOW_WINDOWS:-}" != "1" ]; then
   echo "run.sh: the embed gate opens a window and plays YouTube; it runs in CI (CI=true) or with LINEA_ALLOW_WINDOWS=1" >&2
   exit 2
 fi
