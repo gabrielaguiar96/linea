@@ -149,6 +149,8 @@ letra real (LRCLIB) e a sincronia real (CrispASR com o nano Q8). O teste é `tes
 | Linux (2, ~10) | 1541 ms | 2470 ms | 12377 ms | 1,0000 | 3219 ms | 10924 ms |
 | Linux (3, ~36) | 1137 ms | 2569 ms | 12527 ms | 1,0000 | 4599 ms | 16494 ms |
 | Linux (4, ~8, revisão 1) | 1238 ms | 2860 ms | 12817 ms | 1,0000 | 3216 ms | 12294 ms |
+| Linux `.deb` extraído (release, ~10) | 1167 ms | 2862 ms | 12833 ms | 1,0001 | 3617 ms | não: `unavailable(download)`, o 403 abaixo |
+| Linux AppImage (release, ~10) | 1071 ms | 6270 ms | 16166 ms | 1,0000 | 7219 ms | 4902 ms |
 | Windows (A, ~10) | 1296 ms | 1861 ms | 11980 ms | 1,0000 | 2884 ms | (não chegou: a rodada parou antes, ver "Identidade") |
 | Windows (B, 50–66) | 1226 ms | 4953 ms | 15119 ms | 0,9842 | 6120 ms | não: `unavailable(asr)` 195 s depois |
 | Windows (C, ~14) | 1627 ms | 2686 ms | 12657 ms | 0,9996 | 4575 ms | 68738 ms |
@@ -193,11 +195,13 @@ Tempos contados do comando de tocar, menos a busca e o `corrected`. Em todas as 
   relógio do app é `linea:youtube`; com a janela escondida, a sessão continua visível e o relógio fica em `null`.
 - **Windows:** tocando, a fonte do sistema vê `gsmtc:msedgewebview2.exe|OliviaRodrigoVEVO` e o relógio do app é
   `linea:youtube` (todas as rodadas). Com a janela escondida (o player para), a sessão continuou visível só na
-  rodada C; nas rodadas B, D1 e D2 ela some (`none`) já na 1ª leitura. B e C rodaram os mesmos binários, e o
-  bloco do teste que esconde e lê não mudou de C para D: o WebView2 às vezes desfaz a sessão assim que o vídeo
-  para, às vezes não (1 em 4). Desde a revisão, o teste exige ver a sessão depois de esconder (para que o filtro
-  seja exercitado de fato); no Windows essa checagem falha quando a sessão some. Em todas as rodadas o relógio do
-  app ficou em `null`, nunca na sessão própria.
+  rodada C (carga ~14); nas rodadas B (os mesmos binários de C, mas com a VM travando), D1 e D2 (PC quieto,
+  binários novos) ela some (`none`) já na 1ª leitura. O bloco do teste que esconde e lê não mudou de C para D, e
+  o código do produto entre os dois binários (0da9672 → 7c848f1) não mexe na janela nem no esconder. Duas
+  leituras cabem nos dados: o WebView2 desfaz a sessão ao acaso, ou ela dura mais sob carga; só uma rodada A/B
+  seguida, com o PC quieto (binários de C contra os novos), separa as duas. Desde a revisão, o teste exige ver a
+  sessão depois de esconder (para que o filtro seja exercitado de fato); no Windows essa checagem falhou em D1 e
+  D2. Em todas as rodadas o relógio do app ficou em `null`, nunca na sessão própria.
 
 ## Minimizar e voltar (medição 2)
 
@@ -225,6 +229,8 @@ Paradas falsas = leituras seguidas em `PLAYING`, a ≥ 100 ms uma da outra, com 
 | Linux (2) | 121 | 0 | 0 | 270 / 290 ms |
 | Linux (3, ~36) | 107 | 0 | 0 | 270 / 4241 ms |
 | Linux (4, ~8) | 103 | 0 | 0 | 270 / 612 ms |
+| Linux `.deb` (~10) | 104 | 0 | 0 | 270 / 308 ms |
+| Linux AppImage (~10) | 103 | 0 | 0 | 270 / 299 ms |
 | Mac (1) | 113 | 0 | 0 | 270 / 320 ms |
 | Windows (B, 50–66) | 339 | 30 | 2 | 251 / 34078 ms |
 | Windows (C, ~14) | 284 | 0 | 0 | 252 / 266 ms |
