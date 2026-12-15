@@ -230,15 +230,17 @@ describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background",
     expect(process.platform).toBe("linux");
     expect(process.env.LINEA_YT_FAKE).toBe("1");
     expect(lrclibUrl).toBeTruthy();
-    // A video of its own: its words are not in the cache yet, so the whole sync runs cold.
+    // A video (and a title) of its own: neither its words nor its lyrics are in the cache yet, so the
+    // lyrics come without timing and the whole sync runs cold.
     const VIDEO = "lineasyncpl";
-    const lrclib = startLrclibFake(Number(new URL(lrclibUrl!).port), { ...TRACK, lrc: LRC, plain: true });
+    const PLAIN = { ...TRACK, title: "Linea sync plain" };
+    const lrclib = startLrclibFake(Number(new URL(lrclibUrl!).port), { ...PLAIN, lrc: LRC, plain: true });
     const syncing = [STRINGS.en.syncing, STRINGS["pt-BR"].syncing];
     const seen = new Set<string>();
     try {
       expect((await ctl("fake", "--clear")).code).toBe(0);
       expect((await ctl("player", "audio", VIDEO, AUDIO)).code).toBe(0);
-      const add = ["player", "add", "--id", VIDEO, "--title", TRACK.title, "--channel", TRACK.artist, "--duration", String(TRACK.durationMs)];
+      const add = ["player", "add", "--id", VIDEO, "--title", PLAIN.title, "--channel", PLAIN.artist, "--duration", String(PLAIN.durationMs)];
       expect((await ctl(...add)).code).toBe(0);
       const queued = (await state()).player?.queue.length ?? 0;
       expect((await ctl("player", "open")).code).toBe(0);
