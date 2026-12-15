@@ -463,7 +463,7 @@
           coverIsCss={shown.coverIsCss}
           {lines}
           lyricsSynced={synced}
-          syncText={syncPill(lines.length > 0, synced, sync)}
+          syncText={synced ? null : syncPill(lines.length > 0, synced, sync)}
           {currentLineId}
           lyricsPhase={lyrics.phase}
           noLyricsCause={lyrics.cause}
