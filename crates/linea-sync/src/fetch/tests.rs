@@ -23,6 +23,22 @@ fn app_pick_prefers_the_art_track_as_a_topic_upload() {
     assert_eq!(pick_equivalent(SourceKind::Browser, "Olivia Rodrigo - the cure", 214_000, &results).as_deref(), Some("video"));
 }
 
+/// The owner's track: the official video runs 4:17 (Chrome reports 256 440 ms) and opens with an
+/// intro the studio audio does not have, which runs 4:09. The studio audio, as an art track or a
+/// "- Topic" upload, is never the equivalent of the video: its lyrics would land 8 s early. Both rules
+/// take the video; with the studio audio alone, nothing.
+#[test]
+fn the_studio_audio_of_another_length_is_never_the_videos_equivalent() {
+    let video = cand("official", "Harry Styles - Coming Up Roses (Official Video)", "Harry Styles", 257);
+    let art_track = song("song", "Coming Up Roses", "Harry Styles", 249);
+    let topic = cand("topic", "Coming Up Roses", "Harry Styles - Topic", 249);
+    let results = [art_track.clone(), topic.clone(), video];
+    for kind in [SourceKind::App, SourceKind::Browser] {
+        assert_eq!(pick_equivalent(kind, "Harry Styles - Coming Up Roses (Official Video)", 256_440, &results).as_deref(), Some("official"), "{kind:?}");
+        assert_eq!(pick_equivalent(kind, "Harry Styles - Coming Up Roses (Official Video)", 256_440, &[art_track.clone(), topic.clone()]), None, "{kind:?}");
+    }
+}
+
 #[test]
 fn app_pick_prefers_topic_within_two_seconds() {
     let results = [

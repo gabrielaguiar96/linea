@@ -2,6 +2,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::music::*;
+use super::videos::*;
 use super::*;
 
 /// Real YouTube Music answers, trimmed by `scripts/fixtures/capture-youtube-music.sh`.
@@ -211,6 +212,43 @@ async fn live_streams_are_left_out() {
     answer["queueDatas"].as_array_mut().unwrap().retain(|data| data["content"]["playlistPanelVideoRenderer"]["videoId"] != "_h79SsVMcC0");
     let details = details_in(&answer).unwrap();
     assert!(!details.contains_key("_h79SsVMcC0") && details.contains_key("FbuYgl5iMrA"));
+}
+
+/// `get_queue` with its videos in reverse and one of them (`_h79SsVMcC0`) left without a length.
+static QUEUE_REVERSED_ONE_LENGTHLESS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// The second call only describes: the order is the search's whatever order `get_queue` answers in,
+/// and an id it gives no length is dropped, never searched again.
+#[tokio::test]
+async fn the_queue_call_keeps_the_search_order_and_drops_an_id_without_a_length() {
+    let fake = fake(|path| {
+        if path.starts_with("/youtubei/v1/search?") {
+            return (200, SEARCH_EXHIBITIONISM);
+        }
+        let queue = QUEUE_REVERSED_ONE_LENGTHLESS.get_or_init(|| {
+            let mut answer: serde_json::Value = serde_json::from_str(QUEUE_EXHIBITIONISM).unwrap();
+            let datas = answer["queueDatas"].as_array_mut().unwrap();
+            datas.reverse();
+            for data in datas.iter_mut() {
+                for at in ["/content/playlistPanelVideoRenderer", "/content/playlistPanelVideoWrapperRenderer/primaryRenderer/playlistPanelVideoRenderer"] {
+                    if let Some(renderer) = data.pointer_mut(at).and_then(|r| r.as_object_mut()) {
+                        if renderer.get("videoId").and_then(|id| id.as_str()) == Some("_h79SsVMcC0") {
+                            renderer.remove("lengthText");
+                        }
+                    }
+                }
+            }
+            answer.to_string()
+        });
+        (200, queue.as_str())
+    })
+    .await;
+    let results = music(&fake.url).search("exhibitionism").await.unwrap();
+    assert_eq!(
+        ids(&results),
+        ["FbuYgl5iMrA", "B78ZpJ7036E", "GrpjztrP0PY", "7I4Oxu3cFTM", "cEi_Ya8TZzw", "Ee7k4GiQnTM", "cSdPALUDsnw", "VX0Bu_klgvo", "vjBFftpQxxM", "Q7TO91aNNsI", "S3_Pm1Yn0tA", "U8BlNEKq0r8"]
+    );
+    assert_eq!(fake.seen().len(), 2, "two calls, no retry for the id without a length");
 }
 
 #[test]
@@ -445,30 +483,140 @@ fn the_system_language_gives_hl_and_gl() {
     assert!(body["context"]["client"].get("hl").is_none());
 }
 
+// YouTube's own video search (the WEB client): the audio sync's search.
 
-#[test]
-fn the_sync_query_names_the_artist_once_and_keeps_the_video_label() {
-    // The owner's track, as Chrome reports it over MPRIS.
-    assert_eq!(equivalent_query("Harry Styles - Coming Up Roses (Official Video)", "HarryStylesVEVO"), "Harry Styles Coming Up Roses (Official Video)");
-    assert_eq!(equivalent_query("Coming Up Roses", "Harry Styles - Topic"), "Harry Styles Coming Up Roses");
-    // An app reports the artist and the song plainly: the query is the two, as before.
-    assert_eq!(equivalent_query("the cure", "Olivia Rodrigo"), "Olivia Rodrigo the cure");
-    assert_eq!(equivalent_query(" Exhibitionism ", " Rebecca Black "), "Rebecca Black Exhibitionism");
-    // Somebody else's name before the dash stays: it is part of the title.
-    assert_eq!(equivalent_query("Here Comes the Sun - Remastered 2009", "The Beatles"), "The Beatles Here Comes the Sun - Remastered 2009");
-    assert_eq!(equivalent_query("Song", ""), "Song");
+/// Real answers of YouTube's video search, trimmed by `scripts/fixtures/capture-youtube-videos.sh`:
+/// "Olivia Rodrigo the cure" (6 videos, then a live stream with no length), a query with no results,
+/// and the sync's query for the owner's track.
+const VIDEOS_SEARCH: &str = include_str!("fixtures/videos-search.json");
+const VIDEOS_EMPTY: &str = include_str!("fixtures/videos-empty.json");
+const VIDEOS_ROSES: &str = include_str!("fixtures/videos-roses.json");
+
+fn videos(base: &str) -> YouTubeVideos {
+    YouTubeVideos::new(base.to_string(), Some("pt-BR".into()))
 }
 
-/// The audio sync's query for the owner's track, as YouTube Music answered it (captured by
-/// `scripts/fixtures/capture-youtube-music.sh roses`): the official video first, with its 4:17.
 #[tokio::test]
-async fn the_owners_sync_query_finds_the_official_video_first() {
-    let fake = fake(|path| match path {
-        p if p.starts_with("/youtubei/v1/search") => (200, include_str!("fixtures/ytm-search-roses.json")),
-        _ => (200, include_str!("fixtures/ytm-queue-roses.json")),
-    })
-    .await;
-    let found = music(&fake.url).search(&equivalent_query("Harry Styles - Coming Up Roses (Official Video)", "HarryStylesVEVO")).await.unwrap();
-    assert_eq!((found[0].video_id.as_str(), found[0].kind, found[0].duration_ms), ("M4qX5wzx-wY", ResultKind::Video, 257_000));
-    assert_eq!((found[1].video_id.as_str(), found[1].kind), ("fO_Z9W1OEfs", ResultKind::Song));
+async fn video_results_parse_id_title_channel_duration_thumbnail() {
+    let fake = fake(|_| (200, VIDEOS_SEARCH)).await;
+    let results = videos(&fake.url).search("Olivia Rodrigo the cure").await.unwrap();
+    assert_eq!(
+        results[0],
+        SearchResult {
+            video_id: "9Fnn91hjFQE".into(),
+            title: "Olivia Rodrigo - a cura (Ao vivo da The Unraveled Tour)".into(),
+            channel: "Olivia Rodrigo".into(),
+            duration_ms: 307_000,
+            // The largest of the two (360x202, 720x404).
+            thumbnail_url: Some("https://i.ytimg.com/vi/9Fnn91hjFQE/hq720.jpg?sqp=-oaymwEXCNAFEJQDSFryq4qpAwkIARUAAIhCGAE=&rs=AOn4CLCgqEtNuCuepZiGg7WpOJBL22ARTA".into()),
+            kind: ResultKind::Video,
+        }
+    );
+    assert_eq!(ids(&results), ["9Fnn91hjFQE", "B402rKl4bUg", "LJTZXZWxEAY", "9hVuwcKjaKk", "LuxizOvIbog", "UbbrZTfjkdk"]);
+    assert_eq!(results[2].channel, "BBCRadio1VEVO");
+    assert_eq!(results[4].duration_ms, 298_000);
+    assert!(results.iter().all(|r| r.kind == ResultKind::Video), "the video search only finds videos");
+}
+
+#[test]
+fn the_largest_video_thumbnail_wins_wherever_it_is() {
+    // Largest first: picking the last one would pick the small one.
+    let renderer = serde_json::json!({
+        "videoId": "abc", "title": {"runs": [{"text": "t"}]}, "ownerText": {"runs": [{"text": "c"}]},
+        "lengthText": {"simpleText": "3:34"},
+        "thumbnail": {"thumbnails": [
+            {"url": "https://i.ytimg.com/vi/abc/big.jpg", "width": 720, "height": 404},
+            {"url": "https://i.ytimg.com/vi/abc/small.jpg", "width": 360, "height": 202}]},
+    });
+    assert_eq!(video(&renderer).unwrap().thumbnail_url.as_deref(), Some("https://i.ytimg.com/vi/abc/big.jpg"));
+}
+
+#[tokio::test]
+async fn live_videos_are_left_out() {
+    // The fixture's last video is a live stream: it has no lengthText.
+    assert!(VIDEOS_SEARCH.contains("rFZHOHl-L8A"));
+    let fake = fake(|_| (200, VIDEOS_SEARCH)).await;
+    let results = videos(&fake.url).search("q").await.unwrap();
+    assert_eq!(results.len(), 6);
+    assert!(results.iter().all(|r| r.video_id != "rFZHOHl-L8A"));
+}
+
+/// One call, always the same: the WEB client, its fixed version, the system language, only videos.
+#[tokio::test]
+async fn a_video_search_is_one_fixed_call() {
+    let fake = fake(|_| (200, VIDEOS_EMPTY)).await;
+    videos(&fake.url).search("the cure").await.unwrap();
+    let seen = fake.seen();
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0].line.starts_with("POST /youtubei/v1/search?prettyPrint=false "), "{}", seen[0].line);
+    let body: serde_json::Value = serde_json::from_str(&seen[0].body).unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "context": {"client": {"clientName": "WEB", "clientVersion": YOUTUBE_WEB_CLIENT_VERSION, "hl": "pt", "gl": "BR"}},
+            "query": "the cure",
+            "params": "EgIQAQ%3D%3D",
+        })
+    );
+    let body = YouTubeVideos::new("http://x".into(), None).body("q");
+    assert!(body["context"]["client"].get("hl").is_none() && body["context"]["client"].get("gl").is_none());
+}
+
+#[tokio::test]
+async fn an_unknown_video_answer_is_changed_not_empty() {
+    let fake_shape = fake(|_| (200, r#"{"contents":{"singleColumnSearchResultsRenderer":{}}}"#)).await;
+    assert_eq!(videos(&fake_shape.url).search("q").await, Err(SearchError::Changed));
+    let not_json = fake(|_| (200, "<html>consent</html>")).await;
+    assert_eq!(videos(&not_json.url).search("q").await, Err(SearchError::Changed));
+    // The real answer with its videos in a renderer the parser does not read is no empty search.
+    let lockups = fake(|_| (200, VIDEOS_LOCKUPS.get_or_init(|| VIDEOS_SEARCH.replace("\"videoRenderer\"", "\"lockupViewModel\"")).as_str())).await;
+    assert_eq!(videos(&lockups.url).search("q").await, Err(SearchError::Changed));
+}
+
+/// The real search answer with `lockupViewModel` where it had `videoRenderer`.
+static VIDEOS_LOCKUPS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+#[tokio::test]
+async fn no_videos_is_an_empty_list() {
+    // The real empty answer: YouTube's "no results" card (backgroundPromoRenderer), no videos.
+    let real = fake(|_| (200, VIDEOS_EMPTY)).await;
+    assert_eq!(videos(&real.url).search("zqxjv wpfkq").await, Ok(vec![]));
+    let empty_sections = fake(|_| (200, r#"{"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"sectionListRenderer":{"contents":[{"itemSectionRenderer":{"contents":[]}}]}}}}}"#)).await;
+    assert_eq!(videos(&empty_sections.url).search("q").await, Ok(vec![]));
+}
+
+#[tokio::test]
+async fn video_search_errors_are_network_errors_within_the_deadline() {
+    let down = fake(|_| (503, "{}")).await;
+    assert!(matches!(videos(&down.url).search("q").await, Err(SearchError::Network(_))));
+    let refused = refused();
+    assert!(matches!(videos(&refused.url).search("q").await, Err(SearchError::Network(_))));
+    let silent = fake(|_| (0, "")).await;
+    let deadline = Duration::from_millis(300);
+    let started = Instant::now();
+    let outcome = videos(&silent.url).with_deadline(deadline).search("q").await;
+    assert!(matches!(outcome, Err(SearchError::Network(ref message)) if message.contains("300 ms")), "{outcome:?}");
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+/// The sync's query for the owner's track, the artist and the title as Chrome reports them, as
+/// YouTube's video search answered it: the official video first, with its 4:17.
+#[tokio::test]
+async fn the_owners_track_finds_its_official_video_first() {
+    let fake = fake(|_| (200, VIDEOS_ROSES)).await;
+    let found = videos(&fake.url).search("HarryStylesVEVO Harry Styles - Coming Up Roses (Official Video)").await.unwrap();
+    assert_eq!((found[0].video_id.as_str(), found[0].duration_ms), ("M4qX5wzx-wY", 257_000));
+    assert_eq!(found[0].title, "Harry Styles - Coming Up Roses (Official Video)");
+}
+
+/// The real YouTube, from a residential IP only:
+/// `cargo test -p linea-core -- --ignored live_video_search --nocapture`.
+#[tokio::test]
+#[ignore]
+async fn live_video_search_finds_the_owners_official_video() {
+    let searcher = YouTubeVideos::new(YOUTUBE_BASE_URL.into(), Some("pt-BR".into()));
+    let started = Instant::now();
+    let results = searcher.search("HarryStylesVEVO Harry Styles - Coming Up Roses (Official Video)").await.unwrap();
+    eprintln!("youtube video live search: {} results in {} ms: {:?}", results.len(), started.elapsed().as_millis(), ids(&results));
+    assert_eq!(results.first().map(|r| r.video_id.as_str()), Some("M4qX5wzx-wY"), "{results:#?}");
 }

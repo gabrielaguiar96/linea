@@ -86,15 +86,20 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   IFrame Player API. The page from the app's own scheme frames it: that scheme sends no Referer, and
   YouTube answers error 153 without one. The frame and the page talk only by `postMessage`, each
   checking the other's origin (`yt-frame.js`, `src/player/frameBridge.ts`).
-- **The search is YouTube Music's, always** (`crates/linea-core/src/youtube/music.rs`, the WEB_REMIX
-  client, no key): the 🔍 of both windows and the audio sync's search for an equivalent upload use it,
-  and nothing else searches (no fallback). It keeps songs (art tracks) and videos, in YouTube Music's
-  order, and leaves out artists, albums, playlists and episodes; the lengths come from its
-  `music/get_queue`. `scripts/fixtures/capture-youtube-music.sh` captures its test answers.
+- **Two searches, two decisions, one searcher each** (no key, no fallback):
+  - **the 🔍 of both windows is YouTube Music's** (`crates/linea-core/src/youtube/music.rs`, the
+    WEB_REMIX client): the song a person wants. It keeps songs (art tracks) and videos, in YouTube
+    Music's order, and leaves out artists, albums, playlists and episodes; the lengths come from its
+    `music/get_queue`. `scripts/fixtures/capture-youtube-music.sh` captures its test answers.
+  - **the audio sync's search is YouTube's own video search** (`crates/linea-core/src/youtube/videos.rs`,
+    the WEB client, "Type: Video", one call): the exact upload that is playing, the same length and
+    intro, which YouTube Music leaves out of its answers (`src-tauri/src/sync_search.rs` has the
+    measurement). The query is the artist and the title as the source reports them.
+    `scripts/fixtures/capture-youtube-videos.sh` captures its test answers.
 - **Seams, control builds only**, every one the app reads (the release guard in `ci.yml` checks none
   is in a release binary): `LINEA_LRCLIB_URL` and `LINEA_NETEASE_URL` (the lyric sources' base),
-  `LINEA_ITUNES_URL` (the covers' iTunes), `LINEA_INNERTUBE_URL` (YouTube Music's base, for the
-  search), `LINEA_YT_FAKE=1` (the frame loads the fake player, `yt-fake.js`, instead of YouTube's) and
+  `LINEA_ITUNES_URL` (the covers' iTunes), `LINEA_INNERTUBE_URL` (the base of both searches,
+  YouTube Music's and the sync's), `LINEA_YT_FAKE=1` (the frame loads the fake player, `yt-fake.js`, instead of YouTube's) and
   `LINEA_SYNC_OFFLINE` (above); `LINEA_CONTROL_PORT` is the control server's own port. The frame
   page of a control build also loads `yt-identity.js`, which tells the page what YouTube's frame was
   given (its `origin`, `widget_referrer`). The page sends the frame no Referer (`referrerpolicy="no-referrer"`, owner's

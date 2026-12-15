@@ -10,7 +10,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use super::{largest, network, within, ResultKind, SearchError, SearchResult, Searcher, MAX_RESULTS, SEARCH_DEADLINE};
+use super::{language_and_region, largest, length_ms, network, text_of, within, ResultKind, SearchError, SearchResult, Searcher, MAX_RESULTS, SEARCH_DEADLINE};
 
 pub const YOUTUBE_MUSIC_BASE_URL: &str = "https://music.youtube.com";
 /// The WEB_REMIX client version, fixed (the one music.youtube.com sent on 2026-12-15). The capture
@@ -18,19 +18,6 @@ pub const YOUTUBE_MUSIC_BASE_URL: &str = "https://music.youtube.com";
 pub const YOUTUBE_MUSIC_CLIENT_VERSION: &str = "1.20261213.16.00";
 /// YouTube Music answers its own origin; the header is fixed, whatever the base URL.
 const ORIGIN: &str = "https://music.youtube.com";
-
-/// The `hl` values YouTube offers in its own language menu (`account/account_menu`, read on
-/// 2026-12-14). Any other `hl` makes the whole search answer 400 (measured on WEB, and again on
-/// WEB_REMIX on 2026-12-15: all 83 answer 200, `de-AT`, `pt-AO` and `xx` answer 400).
-const YOUTUBE_LANGUAGES: [&str; 83] = [
-    "af", "am", "ar", "as", "az", "be", "bg", "bn", "bs", "ca", "cs", "da", "de", "el", "en", "en-GB", "en-IN", "es", "es-419",
-    "es-US", "et", "eu", "fa", "fi", "fil", "fr", "fr-CA", "gl", "gu", "hi", "hr", "hu", "hy", "id", "is", "it", "iw", "ja", "ka",
-    "kk", "km", "kn", "ko", "ky", "lo", "lt", "lv", "mk", "ml", "mn", "mr", "ms", "my", "ne", "nl", "no", "or", "pa", "pl", "pt",
-    "pt-PT", "ro", "ru", "si", "sk", "sl", "sq", "sr", "sr-Latn", "sv", "sw", "ta", "te", "th", "tr", "uk", "ur", "uz", "vi",
-    "zh-CN", "zh-HK", "zh-TW", "zu",
-];
-/// Languages whose own code is not in YouTube's menu, and the code YouTube uses for them.
-const LANGUAGE_ALIASES: [(&str, &str); 4] = [("he", "iw"), ("nb", "no"), ("nn", "no"), ("tl", "fil")];
 
 /// Cheap to clone: the clones share one connection pool.
 #[derive(Clone)]
@@ -96,79 +83,6 @@ impl YouTubeMusic {
         let details = details_in(&self.call("music/get_queue", json!({"videoIds": ids})).await?)?;
         Ok(found.into_iter().filter_map(|(id, kind)| details.get(&id).map(|d| d.result(id, kind))).collect())
     }
-}
-
-/// The system language as (`hl`, `gl`). A POSIX locale (`pt_BR.UTF-8`) is read too.
-/// - `hl` is the first of `language-Script`, `language-REGION` and `language` that is in
-///   [`YOUTUBE_LANGUAGES`] (after [`LANGUAGE_ALIASES`]); Chinese, whose bare code is not there, goes
-///   by region and script. None of them in the table: no `hl`, never one YouTube refuses.
-/// - `gl` is the two-letter region, when there is one (YouTube accepts any, measured).
-///
-/// `pt-BR` gives (`pt`, `BR`), `pt-PT` (`pt-PT`, `PT`), `zh-Hant-TW` (`zh-TW`, `TW`), `C` neither.
-pub(crate) fn language_and_region(locale: &str) -> (Option<String>, Option<String>) {
-    let tag = locale.split(['.', '@']).next().unwrap_or_default();
-    let mut parts = tag.split(['-', '_']);
-    let language = parts.next().unwrap_or_default().to_ascii_lowercase();
-    if !(2..=3).contains(&language.len()) || !language.chars().all(|c| c.is_ascii_alphabetic()) {
-        return (None, None);
-    }
-    let (mut script, mut region) = (None, None);
-    for part in parts {
-        if part.len() == 4 && part.chars().all(|c| c.is_ascii_alphabetic()) && script.is_none() && region.is_none() {
-            script = Some(format!("{}{}", part[..1].to_ascii_uppercase(), part[1..].to_ascii_lowercase()));
-        } else if part.len() == 2 && part.chars().all(|c| c.is_ascii_alphabetic()) && region.is_none() {
-            region = Some(part.to_ascii_uppercase());
-        } else if part.len() == 3 && part.chars().all(|c| c.is_ascii_digit()) && region.is_none() {
-            region = Some(part.to_string());
-        }
-    }
-    let language = LANGUAGE_ALIASES.iter().find(|(code, _)| *code == language).map_or(language.as_str(), |(_, alias)| alias);
-    let hl = if language == "zh" {
-        let traditional = script.as_deref() == Some("Hant");
-        let hl = match region.as_deref() {
-            Some("HK" | "MO") => "zh-HK",
-            Some("TW") => "zh-TW",
-            _ if traditional => "zh-TW",
-            _ => "zh-CN",
-        };
-        Some(hl.to_string())
-    } else {
-        [script.as_ref().map(|s| format!("{language}-{s}")), region.as_ref().map(|r| format!("{language}-{r}")), Some(language.to_string())]
-            .into_iter()
-            .flatten()
-            .find(|tag| YOUTUBE_LANGUAGES.contains(&tag.as_str()))
-    };
-    let gl = region.filter(|r| r.len() == 2);
-    (hl, gl)
-}
-
-/// `"3:34"` → 214 000 ms, `"1:02:03"` → 3 723 000 ms; anything else is `None` (a live stream's
-/// `"33.778:11:52"` too). Only the first field may be 60 or more (`"75:00"` is fine, `"3:99"` is not).
-pub(crate) fn length_ms(text: &str) -> Option<u64> {
-    let parts: Vec<&str> = text.split(':').collect();
-    if !(2..=3).contains(&parts.len()) {
-        return None;
-    }
-    parts.iter().enumerate().try_fold(0u64, |seconds, (at, part)| {
-        if part.is_empty() || !part.chars().all(|c| c.is_ascii_digit()) {
-            return None;
-        }
-        let value: u64 = part.parse().ok()?;
-        if at > 0 && value >= 60 {
-            return None;
-        }
-        seconds.checked_mul(60)?.checked_add(value)
-    })?
-    .checked_mul(1000)
-}
-
-/// The text of a `{"runs": [{"text": …}]}` or `{"simpleText": …}` field.
-fn text_of(field: &Value) -> Option<String> {
-    if let Some(text) = field["simpleText"].as_str() {
-        return Some(text.to_string());
-    }
-    let runs = field["runs"].as_array()?;
-    Some(runs.iter().filter_map(|run| run["text"].as_str()).collect())
 }
 
 /// What a YouTube Music video type is, by an explicit list: the art track (`ATV`) is a song; the
