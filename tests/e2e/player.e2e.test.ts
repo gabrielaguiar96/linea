@@ -47,7 +47,7 @@ type State = {
   control: { openedUrls: string[]; windows: number; pid: number };
 };
 const state = async () => (await ctl("state")).output as State;
-const windowInfo = async () => (await ctl("window")).output as { width: number; height: number; visible: boolean };
+const windowInfo = async () => (await ctl("window")).output as { width: number; height: number; visible: boolean; minimized: boolean };
 
 /** Every wait below is for a state or an event; this limit only stops a hang, it is not a budget. */
 const HANG = 60_000;
@@ -339,6 +339,32 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
       return s.player?.current === 2 && s.player.status.status === "playing" && s.nowPlaying?.videoId === "lineaplay02";
     })).toBe(true);
     expect((await state()).player?.queue[1].unplayable).toBe("embed-blocked");
+    // The marked item can still be played on purpose: the mark goes, the video is tried again, and the
+    // fake blocks it again, so it is marked again and the queue moves on.
+    expect((await ctl("click", "[data-player-tab=queue]")).code).toBe(0);
+    const playMarked = '[data-queue-index="1"] [data-action=queuePlay]';
+    expect(await until(async () => (await evaluate(`String(document.querySelector('${playMarked}')?.disabled)`)) === "false")).toBe(true);
+    // The frame's own error report for the blocked video, counted from here.
+    expect(
+      await evaluate(`(() => {
+        window.__lineaBlockErrors = 0;
+        if (!window.__lineaBlockWatch) {
+          window.__lineaBlockWatch = true;
+          window.addEventListener('message', (e) => {
+            const f = document.querySelector('iframe[data-yt-player]');
+            const s = e.data && e.data.linea === 1 ? e.data.snapshot : null;
+            if (f && e.source === f.contentWindow && s && s.videoId === 'lineablock1' && s.error !== null) window.__lineaBlockErrors += 1;
+          });
+        }
+        return 'watching';
+      })()`),
+    ).toBe("watching");
+    expect((await ctl("click", playMarked)).code).toBe(0);
+    expect(await until(async () => Number(await evaluate("String(window.__lineaBlockErrors)")) >= 1)).toBe(true);
+    expect(await until(async () => {
+      const s = await state();
+      return s.player?.queue[1].unplayable === "embed-blocked" && s.player.current === 2 && s.nowPlaying?.videoId === "lineaplay02";
+    })).toBe(true);
   }, TEST_LIMIT);
 
   test("hiding_the_window_stops_the_player_and_frees_the_clock", async () => {
@@ -353,6 +379,52 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     })).toBe(true);
     expect((await state()).player?.status.status).toBe("idle");
     expect((await windowInfo()).visible).toBe(false);
+    // The frame itself is gone with the mode: nothing is left in the page to play the video's sound.
+    expect(await until(async () => (await evaluate("String(document.querySelector('iframe[data-yt-player]') === null)")) === "true")).toBe(true);
+  }, TEST_LIMIT);
+
+  test("minimizing_pauses_the_frame_itself", async () => {
+    // The player's own status says paused from the core's side; this checks the frame's own report,
+    // so the video in the page stopped, not only the app's idea of it. Xvfb has no window manager:
+    // nothing minimizes a window there, so on Linux this is a declared known gap.
+    if (process.platform === "linux") {
+      console.log("KNOWN GAP minimize linux: Xvfb has no window manager, no window ever reads minimized");
+      return;
+    }
+    await reset();
+    await add("lineaplay01");
+    expect(
+      await evaluate(`(() => {
+        window.__lineaFrameState = null;
+        if (!window.__lineaFrameStateWatch) {
+          window.__lineaFrameStateWatch = true;
+          window.addEventListener('message', (e) => {
+            const f = document.querySelector('iframe[data-yt-player]');
+            const s = e.data && e.data.linea === 1 ? e.data.snapshot : null;
+            if (f && e.source === f.contentWindow && s && s.videoId === 'lineaplay01') window.__lineaFrameState = s.state;
+          });
+        }
+        return 'watching';
+      })()`),
+    ).toBe("watching");
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    expect(await until(async () => (await evaluate("String(window.__lineaFrameState)")) === "1")).toBe(true);
+    try {
+      expect((await ctl("window", "--minimize")).code).toBe(0);
+      expect(await until(async () => (await windowInfo()).minimized, 10_000)).toBe(true);
+      expect(await playerIs("paused", "lineaplay01")).toBe(true);
+      // YT.PlayerState.PAUSED, in the frame's own snapshot.
+      expect(await until(async () => (await evaluate("String(window.__lineaFrameState)")) === "2")).toBe(true);
+      console.log(`MEASURE minimize ${process.platform}: the frame reports paused`);
+    } finally {
+      // The lyrics' play shows the window first; `reset` only reopens a window that is not visible.
+      await ctl("action", "play");
+      await until(async () => {
+        const w = await windowInfo();
+        return w.visible && !w.minimized;
+      });
+    }
   }, TEST_LIMIT);
 
   test("leaving_the_mode_pauses_and_coming_back_shows_it_paused", async () => {
