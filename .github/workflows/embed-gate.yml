@@ -36,7 +36,7 @@ jobs:
   gate-linux:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
@@ -60,7 +60,7 @@ jobs:
         # run.sh makes its own Xvfb, its own private D-Bus session and the silent audio on Linux; the
         # outer session only keeps the job off the runner's bus.
         run: dbus-run-session -- bash scripts/embed-gate/run.sh gate-out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always() && github.event_name == 'workflow_dispatch'
         with:
           name: embed-gate-linux
@@ -69,7 +69,7 @@ jobs:
   gate-macos:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
@@ -92,7 +92,7 @@ jobs:
           cp "$LINEA_MEDIAREMOTE_DIR/mediaremote-adapter.pl" gate-bin/mra/
           # tar keeps the framework's symlinks, which the artifact zip would not.
           tar -czf gate-bin-macos.tgz -C gate-bin .
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: gate-bin-macos
           path: gate-bin-macos.tgz
@@ -100,7 +100,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         timeout-minutes: 45
         run: bash scripts/embed-gate/run.sh gate-out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always() && github.event_name == 'workflow_dispatch'
         with:
           name: embed-gate-macos
@@ -109,7 +109,7 @@ jobs:
   gate-windows:
     runs-on: windows-2025
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
@@ -126,7 +126,7 @@ jobs:
           mkdir -p gate-bin
           cp target/debug/examples/embed_gate.exe target/debug/examples/probe.exe gate-bin/
           tar -czf gate-bin-windows.tgz -C gate-bin .
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: gate-bin-windows
           path: gate-bin-windows.tgz
@@ -134,7 +134,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         timeout-minutes: 45
         run: bash scripts/embed-gate/run.sh gate-out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always() && github.event_name == 'workflow_dispatch'
         with:
           name: embed-gate-windows
