@@ -89,12 +89,12 @@ impl AudioFetcher for LocalAudio {
     }
 
     async fn download(&self, video_id: &str, dir: &Path) -> Result<PathBuf, FetchError> {
-        let given = self.given().ok_or_else(|| FetchError::Failed("no local audio was given".into()))?;
+        let given = self.given().ok_or_else(|| FetchError::LocalAudio("none was given".into()))?;
         // The slot may have changed since `find` or `known`: the audio checked is the audio written.
         let audio = tokio::fs::read(&given.file).await?;
         let id = given.video_id.unwrap_or_else(|| local_id(&audio));
         if id != video_id {
-            return Err(FetchError::Failed(format!("the local audio is no longer {video_id}")));
+            return Err(FetchError::LocalAudio(format!("it is no longer {video_id}")));
         }
         let file = given.file;
         let copy = match file.extension() {
@@ -205,8 +205,11 @@ mod tests {
         let id = local.find(SourceKind::App, "t", "a", 1).await.unwrap().unwrap();
         *slot.lock().unwrap() = given(&second, None);
         let session_dir = tempfile::tempdir().unwrap();
-        assert!(matches!(local.download(&id, session_dir.path()).await, Err(FetchError::Failed(_))));
+        let refused = local.download(&id, session_dir.path()).await.unwrap_err();
+        assert_eq!(refused.to_string(), format!("local audio: it is no longer {id}"), "never said to be yt-dlp's");
         assert_eq!(std::fs::read_dir(session_dir.path()).unwrap().count(), 0, "nothing was copied");
+        *slot.lock().unwrap() = None;
+        assert_eq!(local.download(&id, session_dir.path()).await.unwrap_err().to_string(), "local audio: none was given");
         // Back to the audio that was found: served.
         *slot.lock().unwrap() = given(&first, None);
         let file = local.download(&id, session_dir.path()).await.unwrap();
@@ -239,7 +242,7 @@ mod tests {
         assert_eq!(local.known("lineasyncfx").unwrap().as_deref(), Some("lineasyncfx"));
         assert_eq!(local.known("outro_video").unwrap(), None);
         let session_dir = tempfile::tempdir().unwrap();
-        assert!(matches!(local.download("outro_video", session_dir.path()).await, Err(FetchError::Failed(_))));
+        assert!(matches!(local.download("outro_video", session_dir.path()).await, Err(FetchError::LocalAudio(_))));
         let file = local.download("lineasyncfx", session_dir.path()).await.unwrap();
         assert_eq!(file, session_dir.path().join("lineasyncfx.m4a"));
         assert_eq!(std::fs::read(&file).unwrap(), b"audio bytes");
@@ -258,7 +261,7 @@ mod tests {
         assert_eq!(local.known(&id).unwrap(), None, "no video was given");
         assert_eq!(local.known("lineasyncfx").unwrap(), None);
         let session_dir = tempfile::tempdir().unwrap();
-        assert!(matches!(local.download("lineasyncfx", session_dir.path()).await, Err(FetchError::Failed(_))));
+        assert!(matches!(local.download("lineasyncfx", session_dir.path()).await, Err(FetchError::LocalAudio(_))));
         let file = local.download(&id, session_dir.path()).await.unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"audio bytes");
     }
