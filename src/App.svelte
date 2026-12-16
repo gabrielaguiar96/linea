@@ -16,7 +16,7 @@
   import { DOCK_DEFAULT_HEIGHT, nextLyricLine } from "./lib/dock";
   import { fixtureFor } from "./lib/fixtures";
   import { type Hold, armHold, consumeHold, seekArrived } from "./lib/hold";
-  import { retryLyrics } from "./lib/retry";
+  import { retryLyrics, retryShown } from "./lib/retry";
   import { instrumentalDisplayLines, instrumentalEndsAtMs, type LyricLine } from "./lib/instrumental";
   import { interpolatedPositionMs } from "./lib/playhead";
   import { type Stamp, stamped } from "./lib/stamp";
@@ -156,20 +156,22 @@
     });
   }
 
-  /** "Try again" on lyrics that did not load: the track it was pressed on, from the press until the core
-   *  answers; shown only while that track is the one playing (the gallery's fixture sets it, since no
-   *  one presses there). */
+  /** "Try again" on lyrics that did not load: the track it was pressed on, from the press until the
+   *  state shows its lyrics or the core answers "not found" (`retryShown`); shown only while that track
+   *  is the one playing (the gallery's fixture sets it, since no one presses there). */
   let retryingTrack = $state<string | null>(null);
-  const retrying = $derived(fixture ? (fixture.retrying ?? false) : retryingTrack !== null && retryingTrack === trackKey(view));
+  const retrying = $derived(fixture ? (fixture.retrying ?? false) : retryShown(retryingTrack, trackKey(view), lyricsPhase));
+  // The lyrics shown, or another track: the press is over.
+  $effect(() => {
+    if (retryingTrack !== null && !retryShown(retryingTrack, trackKey(view), lyricsPhase)) retryingTrack = null;
+  });
   async function retryNow() {
     if (retrying) return;
     const track = trackKey(view);
     retryingTrack = track;
-    try {
-      await retryLyrics();
-    } finally {
-      if (retryingTrack === track) retryingTrack = null;
-    }
+    // Found: kept until the state shows the lyrics (the next tick), so the pill never comes back enabled.
+    const found = await retryLyrics();
+    if (!found && retryingTrack === track) retryingTrack = null;
   }
 
   function seekToFraction(fraction: number) {
