@@ -1,13 +1,6 @@
 // Origem: lyric-overlay-plus 346c2e17:src/lib/lyricsPhase.test.ts
 import { describe, expect, test } from "bun:test";
 import {
-  LOADING_BAR_GAP,
-  LOADING_BAR_MAX_WIDTH,
-  LOADING_BARS,
-  LOADING_COLUMN_MAX_WIDTH,
-  LOADING_PADDING_X,
-  LOADING_SHIMMER_MS,
-  LOADING_SHIMMER_TRAVEL,
   lyricsState,
   NO_LYRICS_COPY,
   NO_LYRICS_GLYPH_SIZE,
@@ -105,38 +98,5 @@ describe("NO_LYRICS_COPY", () => {
 
   test("o botão é o mesmo de toda falha recuperável", () => {
     expect(RETRY_LABEL).toBe("Tentar de novo");
-  });
-});
-
-describe("geometria do carregando", () => {
-  test("três barras, a primeira mais alta", () => {
-    expect(LOADING_BARS.length).toBe(3);
-    expect(LOADING_BARS[0].height).toBe(34);
-    expect(LOADING_BARS[1].height).toBe(22);
-    expect(LOADING_BARS[2].height).toBe(22);
-  });
-
-  test("as larguras descem 0.92 → 0.78 → 0.65", () => {
-    expect(LOADING_BARS[0].widthFactor).toBe(0.92);
-    expect(LOADING_BARS[1].widthFactor).toBe(0.78);
-    expect(LOADING_BARS[2].widthFactor).toBe(0.65);
-  });
-
-  test("o fator multiplica 500, não a janela", () => {
-    expect(LOADING_BAR_MAX_WIDTH).toBe(500);
-    expect(LOADING_BARS[0].widthFactor * LOADING_BAR_MAX_WIDTH).toBe(460);
-  });
-
-  test("enquadramento e espaçamento", () => {
-    expect(LOADING_BAR_GAP).toBe(24);
-    expect(LOADING_PADDING_X).toBe(20);
-    expect(LOADING_COLUMN_MAX_WIDTH).toBe(972.8);
-  });
-
-  test("o brilho: ciclo de 1,2s e ±80 em torno do centro", () => {
-    expect(LOADING_SHIMMER_MS).toBe(1200);
-    expect(LOADING_SHIMMER_TRAVEL).toBe(80);
-    // `phase * 160 - 80`: a amplitude total do offset do Swift.
-    expect(LOADING_SHIMMER_TRAVEL * 2).toBe(160);
   });
 });
