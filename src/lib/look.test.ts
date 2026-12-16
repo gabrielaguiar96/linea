@@ -106,7 +106,7 @@ describe("a line the fade cannot soften", () => {
   const fade = { ...lyricFade(24, 104, 0.5) };
   const L = 24 * 1.18;
   const P = L + 24 * 0.55;
-  const lines = [0, 1, 2, 3, 4].map((i) => ({ top: 200 + i * P, height: L }));
+  const lines = [0, 1, 2, 3, 4].map((i) => [{ top: 200 + i * P, height: L }]);
   const view = { top: 200 + 2 * P + L / 2 - 52, height: 104 };
 
   test("the_youtube_min_neighbours_across_the_edges_are_hidden", () => {
@@ -127,8 +127,21 @@ describe("a line the fade cannot soften", () => {
     expect(cutLines(lines, { top: 200, height: 104 }, { ...fade, top: 0, bottom: 0 }, null)).toEqual([2]);
   });
 
+  test("only_the_row_across_the_edge_decides", () => {
+    // A two-row line at the bottom of a 104 px scroller with a 40 px fade (clear for its last 24 px, the
+    // ramp from 64 to 80): its first row whole and in the ramp, its second across the edge.
+    const bare = { ...fade, top: 0, bottom: 40 };
+    const twoRows = (second: number) => [[{ top: second - L, height: L }, { top: second, height: L }]];
+    // The crossing row shows 20 px, inside the clear zone: the line stays, its first row melting in the ramp.
+    expect(cutLines(twoRows(104 - 20), { top: 0, height: 104 }, bare, null)).toEqual([]);
+    // It shows 26 px, past the clear zone less the margin (22.5): the whole line goes.
+    expect(cutLines(twoRows(104 - 26), { top: 0, height: 104 }, bare, null)).toEqual([0]);
+    // The edge between the rows of a line (its aux row's margin): no row across it, nothing to hide.
+    expect(cutLines([[{ top: 40, height: 28 }, { top: 112, height: 20 }]], { top: 0, height: 104 }, bare, null)).toEqual([]);
+  });
+
   test("the_current_line_is_never_hidden", () => {
-    const tall = [{ top: 0, height: 200 }];
+    const tall = [[{ top: 0, height: 200 }]];
     expect(cutLines(tall, { top: 50, height: 104 }, fade, 0)).toEqual([]);
     expect(cutLines(tall, { top: 50, height: 104 }, fade, null)).toEqual([0]);
   });

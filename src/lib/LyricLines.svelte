@@ -94,10 +94,39 @@
   const fadeTop = $derived(more.above ? fades.top : 0);
   const fadeBottom = $derived(more.below ? fades.bottom : 0);
   /**
-   * The lines hidden whole because the fade cannot soften them (`cutLines`): across an edge, past its clear
-   * zone. Read with the edges, after each follow and scroll; the follow never reads it, so it cannot loop.
+   * The lines hidden whole because the fade cannot soften them (`cutLines`): a row across an edge, past its
+   * clear zone. Read with the edges, after each follow and scroll; the follow never reads it, so it cannot loop.
    */
   let cut = $state<ReadonlySet<string>>(new Set());
+  /**
+   * A line's rows of text in the scroller's coordinates, as the gallery reads them (`measure.ts`): its text
+   * rects, each trimmed to its line box, merged by row. A line with no text (the instrumental dots) is its box.
+   */
+  function rowsOf(line: HTMLElement, element: HTMLElement): { top: number; height: number }[] {
+    const origin = element.getBoundingClientRect().top - element.scrollTop;
+    const rows: { top: number; bottom: number }[] = [];
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    const rects: { top: number; bottom: number }[] = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.textContent?.trim() || !node.parentElement) continue;
+      const lineHeight = parseFloat(getComputedStyle(node.parentElement).lineHeight);
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      for (const r of range.getClientRects()) {
+        if (r.width === 0 || r.height === 0) continue;
+        const trim = lineHeight < r.height ? (r.height - lineHeight) / 2 : 0;
+        rects.push({ top: r.top + trim - origin, bottom: r.bottom - trim - origin });
+      }
+    }
+    rects.sort((a, b) => a.top - b.top);
+    for (const r of rects) {
+      const last = rows[rows.length - 1];
+      if (last && (r.top + r.bottom) / 2 < last.bottom) last.bottom = Math.max(last.bottom, r.bottom);
+      else rows.push({ ...r });
+    }
+    if (rows.length === 0) return [{ top: line.offsetTop, height: line.offsetHeight }];
+    return rows.map((r) => ({ top: r.top, height: r.bottom - r.top }));
+  }
   function readEdges() {
     const element = scroller;
     if (element === null) return;
@@ -108,9 +137,13 @@
     const below = last !== undefined && last.offsetTop + last.offsetHeight > element.scrollTop + element.clientHeight + 0.5;
     if (above !== more.above || below !== more.below) more = { above, below };
     const currentId = currentIndex === null ? null : (lines[currentIndex]?.id ?? null);
+    const view = { top: element.scrollTop, height: element.clientHeight };
+    // Only a line across an edge can be cut: its rows are read; any other is its box, whole inside or out.
+    const across = (row: HTMLElement) =>
+      [view.top, view.top + view.height].some((edge) => row.offsetTop < edge && row.offsetTop + row.offsetHeight > edge);
     const hidden = cutLines(
-      rows.map((row) => ({ top: row.offsetTop, height: row.offsetHeight })),
-      { top: element.scrollTop, height: element.clientHeight },
+      rows.map((row) => (across(row) ? rowsOf(row, element) : [{ top: row.offsetTop, height: row.offsetHeight }])),
+      view,
       { top: above ? fades.top : 0, bottom: below ? fades.bottom : 0, clear: fades.clear, power: fades.power },
       rows.findIndex((row) => row.dataset.line === currentId),
     ).map((index) => rows[index].dataset.line ?? "");
