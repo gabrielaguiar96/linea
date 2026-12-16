@@ -406,6 +406,30 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "youtube-loading": { ...BASE, name: "youtube-loading", cover: COVERS.dark, surface: "youtube", isPlaying: false, youtube: YT_LOADING },
   "youtube-failed": { ...BASE, name: "youtube-failed", cover: COVERS.dark, surface: "youtube", isPlaying: false, youtube: YT_FAILED },
   "youtube-blocked": { ...BASE, name: "youtube-blocked", cover: COVERS.dark, surface: "youtube", isPlaying: false, youtube: YT_BLOCKED },
+  /** Os estados vazios do painel da letra ao lado do vídeo: buscando, sem letra, não carregou e tentando de novo. */
+  "youtube-lyrics-resolving": { ...BASE, name: "youtube-lyrics-resolving", cover: COVERS.dark, surface: "youtube", lines: [], lyricsPhase: "resolving", youtube: YT_PLAYING },
+  "youtube-nolyrics": { ...BASE, name: "youtube-nolyrics", cover: COVERS.dark, surface: "youtube", lines: [], lyricsPhase: "none", youtube: YT_PLAYING },
+  "youtube-lyrics-stalled": {
+    ...BASE,
+    name: "youtube-lyrics-stalled",
+    cover: COVERS.dark,
+    surface: "youtube",
+    lines: [],
+    lyricsPhase: "none",
+    noLyricsCause: "stalled",
+    youtube: YT_PLAYING,
+  },
+  "youtube-lyrics-retrying": {
+    ...BASE,
+    name: "youtube-lyrics-retrying",
+    cover: COVERS.dark,
+    surface: "youtube",
+    lines: [],
+    lyricsPhase: "none",
+    noLyricsCause: "stalled",
+    retrying: true,
+    youtube: YT_PLAYING,
+  },
   /** A janela mínima do modo (480×536): o vídeo de 480×270, a linha de informação e a letra num painel de 146. */
   "youtube-min": { ...BASE, name: "youtube-min", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING },
   /** Título, canal e uma linha de 120 caracteres sem espaço: reticências na linha de informação, a letra quebra no painel. */
