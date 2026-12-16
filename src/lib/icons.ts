@@ -72,12 +72,13 @@ export const ICONS = {
   collapse:
     "M213.66,53.66,163.31,104H192a8,8,0,0,1,0,16H144a8,8,0,0,1-8-8V64a8,8,0,0,1,16,0V92.69l50.34-50.35a8,8,0,0,1,11.32,11.32ZM112,136H64a8,8,0,0,0,0,16H92.69L42.34,202.34a8,8,0,0,0,11.32,11.32L104,163.31V192a8,8,0,0,0,16,0V144A8,8,0,0,0,112,136Z",
   // Filled glyphs of the redesign's transport and "now playing" marker, drawn by hand in the 256 box
-  // (the generator stayed in lyric-overlay-plus): `backward` and `forward` are a bar and a triangle
-  // with rounded corners (the skip pair at the sizes of `TRANSPORT`), `equalizer` is three rounded bars.
+  // (the generator stayed in lyric-overlay-plus): `backward` and `forward` are two triangles, tip to
+  // base, with rounded corners (the ◀◀ ▶▶ of the mockups, lote 1 frame 1; at the sizes of `TRANSPORT`),
+  // `equalizer` is three rounded bars.
   backward:
-    "M208,60.1V195.9a12,12,0,0,1-18.9,9.8L96,140.6V200a12,12,0,0,1-24,0V56a12,12,0,0,1,24,0V115.4L189.1,50.3A12,12,0,0,1,208,60.1Z",
+    "M27.8,135.6Q16,128,27.8,120.4L116.2,63.6Q128,56,128,70L128,186Q128,200,116.2,192.4ZM139.8,135.6Q128,128,139.8,120.4L228.2,63.6Q240,56,240,70L240,186Q240,200,228.2,192.4Z",
   forward:
-    "M48,60.1V195.9a12,12,0,0,0,18.9,9.8L160,140.6V200a12,12,0,0,0,24,0V56a12,12,0,0,0-24,0V115.4L66.9,50.3A12,12,0,0,0,48,60.1Z",
+    "M228.2,135.6Q240,128,228.2,120.4L139.8,63.6Q128,56,128,70L128,186Q128,200,139.8,192.4ZM116.2,135.6Q128,128,116.2,120.4L27.8,63.6Q16,56,16,70L16,186Q16,200,27.8,192.4Z",
   equalizer:
     "M60,100h0a12,12,0,0,1,12,12v88a12,12,0,0,1-24,0V112A12,12,0,0,1,60,100Zm68-56a12,12,0,0,1,12,12V200a12,12,0,0,1-24,0V56A12,12,0,0,1,128,44Zm68,88a12,12,0,0,1,12,12v56a12,12,0,0,1-24,0V144A12,12,0,0,1,196,132Z",
   plus: "M228,128a12,12,0,0,1-12,12H140v76a12,12,0,0,1-24,0V140H40a12,12,0,0,1,0-24h76V40a12,12,0,0,1,24,0v76h76A12,12,0,0,1,228,128Z",
