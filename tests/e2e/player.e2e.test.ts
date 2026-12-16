@@ -504,6 +504,34 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect(await until(async () => (await evaluate("document.querySelector('[data-player-reason]')?.dataset.playerReason ?? ''")) === "anti-bot", STEP_MS)).toBe(true);
   }, TEST_LIMIT);
 
+  test("a_load_that_starts_after_the_anti_bot_limit_plays_with_a_running_clock", async () => {
+    // lineastuckp stays unstarted with no data for 15 s, then plays (a load frozen past the limit, or
+    // an ad that holds -1): the app first says failed, anti-bot, and then the video's PLAYING ends the
+    // failure. The player is playing, its clock runs, and nothing is marked.
+    await reset();
+    for (const id of ["lineastuckp", "lineaplay01"]) await add(id);
+    const playedAt = Date.now();
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    const failed = await until(async () => {
+      const s = await state();
+      return s.player?.status.status === "failed" && s.player.status.reason === "anti-bot";
+    }, UNSTARTED_LIMIT_MS + STEP_MS);
+    expect(failed).toBe(true);
+    const failedMs = Date.now() - playedAt;
+    const playing = await until(async () => (await state()).player?.status.status === "playing", 15_000 + STEP_MS);
+    const playingMs = Date.now() - playedAt;
+    console.log(`MEASURE late start ${process.platform}: failed anti-bot ${failedMs} ms, playing ${playingMs} ms after the play command`);
+    expect(playing).toBe(true);
+    const first = await state();
+    expect(first.nowPlaying?.videoId).toBe("lineastuckp");
+    expect(first.nowPlaying?.playing).toBe(true);
+    expect(first.player?.current).toBe(0);
+    expect(first.player?.queue.map((item) => item.unplayable ?? null)).toEqual([null, null]);
+    // The clock runs: a later reading is further on.
+    expect(await until(async () => ((await state()).positionMs ?? 0) >= (first.positionMs ?? 0) + 1_000, STEP_MS)).toBe(true);
+    expect(await until(async () => (await evaluate("document.querySelector('[data-player-reason]')?.dataset.playerReason ?? ''")) === "", STEP_MS)).toBe(true);
+  }, TEST_LIMIT);
+
   test("a_late_error_of_the_previous_video_never_marks_the_next", async () => {
     // lineaslower's error fires 3 s after its load; the next video is played before that, and the
     // fake delivers the error after that load, with lineaslower's data (an error already on its way).

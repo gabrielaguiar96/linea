@@ -20,7 +20,10 @@
 //   error first, with the previous video's data, as an error already on its way from YouTube's iframe
 //   reaches the page after the page sent the next load;
 // - a catalog `stuck` video is the anti-bot screen's second form: it stays unstarted (-1), with no data
-//   (`getVideoData()` empty) and no error, whatever is asked of it (`playVideo`, `pauseVideo`);
+//   (`getVideoData()` empty) and no error, whatever is asked of it (`playVideo`, `pauseVideo`, `seekTo`);
+//   a `stuckMs` video does the same for that many ms after its load, then starts as the load asked
+//   (buffering then playing, or cued), whatever was asked meanwhile: a load that starts late (a freeze
+//   past the app's unstarted limit, or an ad that holds -1; neither was measured);
 // - `getPlaybackRate()` / `setPlaybackRate()`: the clock runs at that rate (1 until set);
 // - `onReady`, `onStateChange` and `onError` get `{ target, data }`.
 // A catalog `adS` plays an ad first, for that many seconds of play. Task 1 never saw an ad
@@ -71,6 +74,8 @@
       this.rate = 1;
       /** The `onError` code of the current video, until it fires. */
       this.dueError = null;
+      /** Until when a `stuckMs` video stays unstarted with no data (`null`: not stuck for a time). */
+      this.stuckUntil = null;
       /** When the current video's `errorCode` shows in its data (`ERROR_CODE_LAG_MS` after its error). */
       this.errorCodeAt = null;
       /** Bumped by every command: a timer of an older one does nothing. */
@@ -141,9 +146,18 @@
       this.adLeftMs = (this.video.adS || 0) * 1000;
       this.adSince = null;
       this.errorCodeAt = null;
+      this.stuckUntil = this.video.stuckMs ? Date.now() + this.video.stuckMs : null;
       this.state = null; // a load always announces unstarted, whatever came before
       this.setState(S.UNSTARTED);
       if (this.video.stuck) return;
+      if (this.stuckUntil !== null) {
+        this.later(this.video.stuckMs, () => {
+          this.stuckUntil = null;
+          if (play) this.start();
+          else this.setState(S.CUED);
+        });
+        return;
+      }
       if (this.video.error) {
         this.dueError = this.video.error;
         this.later(this.video.errorDelayMs || ERROR_DELAY_MS, () => {
@@ -167,8 +181,13 @@
       this.load(args, false);
     }
 
+    /** Unstarted with no data, whatever is asked: a `stuck` video, or a `stuckMs` one before its time. */
+    isStuck() {
+      return Boolean(this.video && (this.video.stuck || (this.stuckUntil !== null && Date.now() < this.stuckUntil)));
+    }
+
     playVideo() {
-      if (!this.video || this.video.error || this.video.stuck) return;
+      if (!this.video || this.video.error || this.isStuck()) return;
       if (this.state === S.PLAYING || this.state === S.BUFFERING) return;
       this.generation += 1;
       if (this.state === S.ENDED) this.base = 0;
@@ -177,7 +196,7 @@
     }
 
     pauseVideo() {
-      if (!this.video || this.video.error || this.video.stuck) return; // a stuck load stays at −1
+      if (!this.video || this.video.error || this.isStuck()) return; // a stuck load stays at −1
       this.generation += 1;
       if (this.adSince !== null) {
         this.adLeftMs = Math.max(0, this.adLeftMs - (Date.now() - this.adSince));
@@ -192,7 +211,7 @@
     }
 
     seekTo(seconds) {
-      if (!this.video || this.video.error) return;
+      if (!this.video || this.video.error || this.isStuck()) return;
       if (this.adLeftMs > 0) return; // an ad is never sought past
       this.generation += 1;
       this.base = Math.min(this.durationS(), Math.max(0, Number(seconds) || 0));
@@ -246,7 +265,7 @@
 
     getVideoData() {
       const video = this.video;
-      if (!video || video.error === 100 || video.stuck) return NO_DATA;
+      if (!video || video.error === 100 || this.isStuck()) return NO_DATA;
       const data = { video_id: video.videoId, title: video.title, author: video.channel };
       const shown = video.errorCode && this.errorCodeAt !== null && Date.now() >= this.errorCodeAt;
       return shown ? Object.assign(data, { errorCode: video.errorCode }) : data;
