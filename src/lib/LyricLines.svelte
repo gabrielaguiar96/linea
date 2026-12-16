@@ -85,9 +85,8 @@
 
   /**
    * An end of the scroller with a line cut past it fades (`lyricFade`: as long as the room allows, `look.ts`).
-   * The fade is clear for its first part and then rises (`FADE`'s two shapes: with room to spare, clear 0.6 and
-   * a cubic ease-in, so no row cut by the edge shows a sliver; short of room, clear 0.1 and linear, so the line
-   * before the previous one still shows). An end with nothing cut does not fade: the line there is whole. The lengths are
+   * The fade is clear for its first 0.6 and then rises along a cubic ease-in, so no row cut by the edge shows a
+   * sliver. An end with nothing cut does not fade: the line there is whole. The lengths are
    * on the scroller (`data-fade-*`) for the gallery, which measures a line through the mask.
    */
   const fades = $derived(lyricFade(fontPx, viewHeight, anchor));

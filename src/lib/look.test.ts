@@ -71,11 +71,10 @@ describe("the lyrics' edge fade", () => {
     // 820 x 560: font 32 and the anchor 0.278 over 446 px. The previous line's top is at 30 px at the
     // lowest (the current one on two rows): the fade has ended before it.
     const fade = lyricFade(32, 446, 124 / 446);
-    expect(fade).toMatchObject({ top: 27, clear: 0.1, power: 1 });
+    expect(fade).toMatchObject({ top: 27, clear: 0.6, power: 3 });
     expect(fadeAlpha(30.2, fade.top, fade)).toBe(1);
-    // The line before the previous one, cut at the top: its last 12 px show, faint, and the first 2.7 do not.
-    expect(fadeAlpha(2, fade.top, fade)).toBe(0);
-    expect(fadeAlpha(12, fade.top, fade)).toBeGreaterThan(0.3);
+    // The line before the previous one has only its last 12.6 px inside the scroller: all of them clear.
+    expect(fadeAlpha(12.6, fade.top, fade)).toBe(0);
   });
 
   test("a_short_scroller_gets_a_short_fade_and_never_none", () => {
@@ -90,7 +89,6 @@ describe("the lyrics' edge fade", () => {
     expect(fadeAlpha(80, 100, roomy)).toBeCloseTo(0.125, 6);
     expect(fadeAlpha(100, 100, roomy)).toBe(1);
     expect(fadeAlpha(5, 0, roomy)).toBe(1);
-    expect(fadeAlpha(55, 100, { clear: 0.1, power: 1 })).toBeCloseTo(0.5, 6);
   });
 
   test("the_mask_names_both_edges", () => {
