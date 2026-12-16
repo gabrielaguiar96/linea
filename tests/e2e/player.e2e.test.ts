@@ -62,6 +62,8 @@ const HANG = 60_000;
 const STEP_MS = 5_000;
 /** How long a check that nothing happens watches (see the header). */
 const QUIET_MS = 1_000;
+/** `control::log::EXIT_LINE`: a control build's stderr line when `RunEvent::Exit` runs. */
+const EXIT_LINE = "linea: RunEvent::Exit";
 /** `player::window::POPUP_GAP_MS`. */
 const POPUP_GAP_MS = 5_000;
 /** `linea_core::player::UNSTARTED_LIMIT_MS`: how long a load stays unstarted before it is the anti-bot screen. */
@@ -572,8 +574,10 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
       env: { ...process.env, LINEA_CONTROL_PORT: String(sigPort), LINEA_CONFIG_DIR: config, LINEA_CACHE_DIR: cache, LINEA_SYNC_OFFLINE: "1" },
       stdin: "ignore",
       stdout: "ignore",
-      stderr: "ignore",
+      stderr: "pipe",
     });
+    // Its stderr, read whole (it ends when the process does).
+    const stderr = new Response(second.stderr).text();
     const ctl2 = (...argv: string[]) => run(argv, { port: sigPort });
     const state2 = async () => (await ctl2("state")).output as State;
     try {
@@ -594,6 +598,9 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
       console.log(`MEASURE sigterm ${process.platform}: exit ${code} (signal ${second.signalCode}) ${elapsed} ms after the signal`);
       expect(second.signalCode).toBeNull();
       expect(code).toBe(143);
+      // Through the app's own exit path: `RunEvent::Exit` ran (a control build says so on stderr,
+      // `control::log::EXIT_LINE`); an exit from the signal's thread never gets there.
+      expect((await stderr).split("\n")).toContain(EXIT_LINE);
       const saved = JSON.parse(readFileSync(join(config, "queue.json"), "utf8")) as { current: number | null; positionMs: number; items: { videoId: string }[] };
       expect(saved.items.map((item) => item.videoId)).toEqual(["lineaplay01"]);
       expect(saved.current).toBe(0);
