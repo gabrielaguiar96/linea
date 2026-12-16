@@ -11,7 +11,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 use serde::{Deserialize, Serialize};
 
 pub use queue::Queue;
-pub use source::{YouTubePlayer, PLAYING_SAVE_MS};
+pub use source::{YouTubePlayer, PLAYING_SAVE_MS, UNSTARTED_LIMIT_MS};
 
 /// Where a queue item's metadata came from. A `queue.json` from an older build may still name
 /// `data-api` (the removed Data API search): [`Queue::from_json`] reads those items as `Player`.
@@ -176,6 +176,11 @@ pub struct PlayerReport {
     /// `getPlaybackRate() × 1000`, the speed the clock runs at between reports; `None` is 1×.
     #[serde(default)]
     pub rate_permille: Option<u32>,
+    /// On an error, the `load_id` of the `Load` it belongs to: the frame gives it the load whose video
+    /// the player's data names (`yt-frame.js`). An error of an earlier load is dropped, so a late error
+    /// of the previous video never marks the new one. `None` (no tag) counts as the current load.
+    #[serde(default)]
+    pub load_id: Option<u64>,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]
@@ -188,7 +193,8 @@ pub struct PlayerReport {
 pub enum PlayerCommand {
     /// Show the main window in the YouTube mode. Only the `YouTubePlayer` writes `shown`.
     Show,
-    Load { video_id: String, play: bool, start_ms: u64 },
+    /// `load_id` numbers the loads that reach the frame (1, 2, …): the frame tags the errors with it.
+    Load { video_id: String, play: bool, start_ms: u64, load_id: u64 },
     Play,
     Pause,
     Seek { position_ms: u64 },

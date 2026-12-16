@@ -37,6 +37,7 @@ fn report(id: &str, state: ReportedState, position_ms: u64, at_ms: u64) -> Playe
         error: None,
         error_code: None,
         rate_permille: None,
+        load_id: None,
         title: None,
         author: None,
     }
@@ -46,8 +47,9 @@ fn failed(id: &str, code: u16) -> PlayerReport {
     PlayerReport { error: Some(code), ..report(id, ReportedState::Unstarted, 0, T) }
 }
 
+/// A `Load` as [`Rig::take`] shows it: its `load_id` is checked apart (`each_load_has_its_own_id`).
 fn load(id: &str, play: bool, start_ms: u64) -> PlayerCommand {
-    PlayerCommand::Load { video_id: id.into(), play, start_ms }
+    PlayerCommand::Load { video_id: id.into(), play, start_ms, load_id: 0 }
 }
 
 /// A player with a sink and a persist that record what they get, on a wall clock at `T` until moved.
@@ -79,9 +81,23 @@ impl Rig {
         self.clock.store(ms, Ordering::SeqCst);
     }
 
-    /// The commands sent since the last call.
+    /// The commands sent since the last call, each `Load`'s `load_id` set to 0 ([`load`]).
     fn take(&self) -> Vec<PlayerCommand> {
-        std::mem::take(&mut *self.commands.lock().unwrap())
+        let mut commands = std::mem::take(&mut *self.commands.lock().unwrap());
+        for command in &mut commands {
+            if let PlayerCommand::Load { load_id, .. } = command {
+                *load_id = 0;
+            }
+        }
+        commands
+    }
+
+    /// The `load_id` of the last `Load` sent, without taking the commands.
+    fn last_load_id(&self) -> u64 {
+        self.commands.lock().unwrap().iter().rev().find_map(|c| match c {
+            PlayerCommand::Load { load_id, .. } => Some(*load_id),
+            _ => None,
+        }).expect("a Load was sent")
     }
 
     fn saves(&self) -> usize {
@@ -524,7 +540,7 @@ fn the_player_writes_its_author_in_the_own_cell() {
 #[test]
 fn commands_and_ops_use_the_wire_names() {
     let wire = serde_json::to_value(load("a", true, 1_500)).unwrap();
-    assert_eq!(wire, serde_json::json!({"command": "load", "videoId": "a", "play": true, "startMs": 1_500}));
+    assert_eq!(wire, serde_json::json!({"command": "load", "videoId": "a", "play": true, "startMs": 1_500, "loadId": 0}));
     assert_eq!(serde_json::to_value(PlayerCommand::Seek { position_ms: 3 }).unwrap(), serde_json::json!({"command": "seek", "positionMs": 3}));
     let op: QueueOp = serde_json::from_value(serde_json::json!({"op": "move", "from": 0, "to": 2})).unwrap();
     assert_eq!(op, QueueOp::Move { from: 0, to: 2 });
@@ -634,7 +650,63 @@ fn quitting_while_playing_keeps_where_it_was() {
 }
 
 #[test]
-fn quit_waits_for_its_save_behind_another_threads_delivery() {
+fn quit_never_waits_for_a_delivery_and_its_save_is_the_last() {
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+    // Another thread is delivering a `Show` that never returns while the app quits (a `Show` may need
+    // the very thread that quits); behind it, a save of an older queue.
+    let saved = Arc::new(Mutex::new(Vec::<Queue>::new()));
+    let (entered_tx, entered) = mpsc::channel::<()>();
+    let (release_tx, release) = mpsc::channel::<()>();
+    let release = Mutex::new(release);
+    let blocking = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (kept, block) = (saved.clone(), blocking.clone());
+    let sink: Arc<dyn Fn(PlayerCommand) + Send + Sync> = Arc::new(move |command| {
+        if command == PlayerCommand::Show && block.load(Ordering::SeqCst) {
+            entered_tx.send(()).unwrap();
+            release.lock().unwrap().recv().unwrap();
+        }
+    });
+    let clock = Arc::new(AtomicU64::new(T));
+    let now = clock.clone();
+    let player = Arc::new(
+        YouTubePlayer::with_own_cell(queue_of(&["a", "b"]), sink, Arc::new(move |queue: &Queue| kept.lock().unwrap().push(queue.clone())), OwnCell::default())
+            .with_clock(Arc::new(move || now.load(Ordering::SeqCst))),
+    );
+    player.show();
+    player.frame_ready(player.state().session);
+    player.queue(QueueOp::Play { index: 0 });
+    player.report(report("a", ReportedState::Playing, 60_000, T));
+    // Leaving the mode saves 60 s; playing `b` from the closed mode shows the window (blocked) and
+    // queues the save of the queue at `b`.
+    player.leave();
+    blocking.store(true, Ordering::SeqCst);
+    let showing = {
+        let player = player.clone();
+        std::thread::spawn(move || {
+            player.queue(QueueOp::Play { index: 1 });
+        })
+    };
+    entered.recv().unwrap();
+    clock.store(T + 1_000, Ordering::SeqCst);
+    let started = Instant::now();
+    player.quit();
+    let took = started.elapsed();
+    assert!(took < Duration::from_millis(500), "quit returned after {took:?}: it never waits for the Show");
+    let on_disk = saved.lock().unwrap().last().unwrap().clone();
+    assert_eq!((on_disk.current, on_disk.position_ms), (Some(1), 0), "quit's save, the newest queue, is on disk when quit returns");
+    let count = saved.lock().unwrap().len();
+    // The Show returns: what it had queued (an older save) never overwrites quit's.
+    release_tx.send(()).unwrap();
+    showing.join().unwrap();
+    player.queue(QueueOp::Remove { index: 0 });
+    assert_eq!(saved.lock().unwrap().len(), count, "nothing reaches the disk after quit's save");
+    player.quit();
+    assert_eq!(saved.lock().unwrap().len(), count, "a second quit does nothing");
+}
+
+#[test]
+fn quit_saves_where_the_video_was_while_another_thread_delivers() {
     use std::sync::mpsc;
     let saved = Arc::new(Mutex::new(Vec::<Queue>::new()));
     let (entered_tx, entered) = mpsc::channel::<()>();
@@ -658,13 +730,11 @@ fn quit_waits_for_its_save_behind_another_threads_delivery() {
     // Another thread is delivering a Seek, and its sink has not returned.
     let seeking = { let player = player.clone(); std::thread::spawn(move || player.act(PlaybackAction::Seek(70_000), T)) };
     entered.recv().unwrap();
-    let quitting = { let player = player.clone(); std::thread::spawn(move || player.quit()) };
-    std::thread::sleep(std::time::Duration::from_millis(100));
-    assert!(!quitting.is_finished(), "quit waits: its save is queued behind the Seek");
-    release_tx.send(()).unwrap();
-    quitting.join().unwrap();
+    player.quit();
     assert_eq!(saved.lock().unwrap().last().unwrap().position_ms, 60_000, "on disk when quit returns");
+    release_tx.send(()).unwrap();
     seeking.join().unwrap();
+    assert_eq!(saved.lock().unwrap().last().unwrap().position_ms, 60_000, "and still the last save");
 }
 
 #[test]
@@ -852,7 +922,8 @@ fn a_sink_that_calls_back_keeps_the_order() {
     player.frame_ready(player.state().session);
     commands.lock().unwrap().clear();
     player.queue(QueueOp::Play { index: 0 });
-    assert_eq!(*commands.lock().unwrap(), [PlayerCommand::Show, load("a", true, 0), PlayerCommand::Pause], "the Pause decided during Show goes after the Load");
+    let first = PlayerCommand::Load { video_id: "a".into(), play: true, start_ms: 0, load_id: 1 };
+    assert_eq!(*commands.lock().unwrap(), [PlayerCommand::Show, first, PlayerCommand::Pause], "the Pause decided during Show goes after the Load");
 }
 
 #[test]
@@ -1060,4 +1131,117 @@ fn two_snapshots_taken_together_are_not_a_stall() {
     rig.player.report(report("a", ReportedState::Paused, 10_000, T + 250));
     rig.player.report(report("a", ReportedState::Playing, 10_000, T + 500));
     assert!(rig.player.current().unwrap().playing, "a play from a pause starts where it stood");
+}
+
+#[test]
+fn each_load_has_its_own_id() {
+    let rig = Rig::new(queue_of(&["a", "b"]));
+    rig.player.show();
+    rig.player.frame_ready(rig.player.state().session);
+    rig.player.queue(QueueOp::Play { index: 0 });
+    assert_eq!(rig.last_load_id(), 1);
+    rig.player.queue(QueueOp::Play { index: 1 });
+    assert_eq!(rig.last_load_id(), 2);
+    // A Load that waited for the frame gets its id when it reaches it.
+    rig.player.leave();
+    rig.player.queue(QueueOp::Play { index: 0 });
+    rig.player.frame_ready(rig.player.state().session);
+    assert_eq!(rig.last_load_id(), 3);
+}
+
+#[test]
+fn a_late_error_of_the_previous_load_never_marks_the_new_item() {
+    let rig = playing(&["a", "b", "c"], 0);
+    rig.player.queue(QueueOp::Play { index: 1 });
+    let (first, second) = (rig.last_load_id() - 1, rig.last_load_id());
+    rig.take();
+    // `a`'s error arrives after `b`'s Load: the frame tags it with `a`'s load. Here it names `b` (the
+    // id is checked apart): the tag alone drops it.
+    rig.player.report(PlayerReport { load_id: Some(first), position_at_ms: T + 100, ..failed("b", 150) });
+    assert_eq!(rig.take(), [], "no advance");
+    let state = rig.player.state();
+    assert_eq!((state.current, state.status.clone(), state.queue[1].unplayable), (Some(1), PlayerStatus::Loading, None));
+    // `b`'s own error marks it and the queue goes on.
+    rig.player.report(PlayerReport { load_id: Some(second), position_at_ms: T + 200, ..failed("b", 150) });
+    assert_eq!(rig.player.state().queue[1].unplayable, Some(Unplayable::EmbedBlocked));
+    assert_eq!(rig.take(), [load("c", true, 0)]);
+}
+
+#[test]
+fn a_late_error_never_marks_the_same_video_played_again() {
+    // The same video twice in a row: only the tag tells the loads apart.
+    let rig = playing(&["x", "x", "y"], 0);
+    rig.at(T + 1_000);
+    rig.player.report(report("x", ReportedState::Ended, 200_000, T + 1_000));
+    assert_eq!(rig.take(), [load("x", true, 0)]);
+    rig.player.report(PlayerReport { load_id: Some(1), position_at_ms: T + 1_100, ..failed("x", 101) });
+    assert_eq!(rig.take(), []);
+    assert_eq!(rig.player.state().queue[1].unplayable, None);
+}
+
+/// `b` loaded at `T + 1_000`, from a queue where `a` played.
+fn loading_b() -> Rig {
+    let rig = playing(&["a", "b", "c"], 0);
+    rig.at(T + 1_000);
+    rig.player.queue(QueueOp::Play { index: 1 });
+    rig.take();
+    rig
+}
+
+#[test]
+fn a_load_that_stays_unstarted_is_the_anti_bot_screen() {
+    // Its second form: −1 and no error. Reports every 250 ms, as the frame sends them.
+    let rig = loading_b();
+    let mut at = T + 1_000;
+    while at < T + 1_000 + UNSTARTED_LIMIT_MS {
+        rig.at(at);
+        rig.player.report(report("b", ReportedState::Unstarted, 0, at));
+        assert_eq!(rig.player.state().status, PlayerStatus::Loading, "{} ms after the Load", at - T - 1_000);
+        at += 250;
+    }
+    rig.at(at);
+    rig.player.report(report("b", ReportedState::Unstarted, 0, at));
+    let state = rig.player.state();
+    assert_eq!(state.status, PlayerStatus::Failed { reason: "anti-bot".into() }, "{UNSTARTED_LIMIT_MS} ms after the Load");
+    assert_eq!((state.current, rig.take()), (Some(1), vec![]), "it stops where it is, like the first form");
+    assert!(state.queue.iter().all(|item| item.unplayable.is_none()), "nothing is marked");
+    // Playing it again tries again, with a new limit.
+    rig.player.queue(QueueOp::Play { index: 1 });
+    assert_eq!(rig.take(), [load("b", true, 0)]);
+    rig.player.report(report("b", ReportedState::Unstarted, 0, at + 250));
+    assert_eq!(rig.player.state().status, PlayerStatus::Loading);
+}
+
+#[test]
+fn buffering_back_to_unstarted_still_counts_as_unstarted() {
+    // The first form's sequence (3, then −1) without its error.
+    let rig = loading_b();
+    rig.at(T + 1_050);
+    rig.player.report(report("b", ReportedState::Buffering, 0, T + 1_050));
+    rig.at(T + 1_200);
+    rig.player.report(report("b", ReportedState::Unstarted, 0, T + 1_200));
+    let at = T + 1_000 + UNSTARTED_LIMIT_MS;
+    rig.at(at);
+    rig.player.report(report("b", ReportedState::Unstarted, 0, at));
+    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "anti-bot".into() });
+}
+
+#[test]
+fn a_slow_load_or_a_cue_is_never_the_anti_bot_screen() {
+    // Buffering for long (the Mac's 7.2 s, and more) is a slow start, not the screen.
+    let rig = loading_b();
+    for k in 0..=(3 * UNSTARTED_LIMIT_MS / 250) {
+        let at = T + 1_000 + k * 250;
+        rig.at(at);
+        rig.player.report(report("b", ReportedState::Buffering, 0, at));
+    }
+    assert_eq!(rig.player.state().status, PlayerStatus::Buffering);
+    // A load that started (here cued) and reads −1 later (a stop) is not either.
+    let rig = loading_b();
+    rig.at(T + 1_100);
+    rig.player.report(report("b", ReportedState::Cued, 0, T + 1_100));
+    let at = T + 1_000 + 2 * UNSTARTED_LIMIT_MS;
+    rig.at(at);
+    rig.player.report(report("b", ReportedState::Unstarted, 0, at));
+    assert_eq!(rig.player.state().status, PlayerStatus::Loading);
 }
