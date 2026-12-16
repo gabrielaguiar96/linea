@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Rect, PLAYER_MIN_SIZE, STRIP_HEIGHT, VIDEO_INSET_MAX, WINDOW_RADIUS, playerLayout, videoFits } from "./layout";
+import { type Rect, PLAYER_MIN_SIZE, STRIP_HEIGHT, VIDEO_INSET_MAX, WINDOW_RADIUS, lyricsAnchor, playerLayout, videoFits } from "./layout";
 
 /** Every window size of the mode, 480 × 536 to 1920 × 1200, with the edges named in the brief. */
 function grid(): [number, number][] {
@@ -167,6 +167,19 @@ describe("player layout", () => {
       }
       const covered = pieces.reduce((sum, r) => sum + area(r), 0);
       expect({ size: [width, height], covered }).toEqual({ size: [width, height], covered: area(col) });
+    }
+  });
+
+  test("beside_the_current_line_rests_at_the_videos_middle_height", () => {
+    // 1100 × 600: the video's middle is 48 + 378 / 2 = 237; the scroller starts under the pill's 42 px
+    // band (48 + 42 = 90) and is 552 − 42 = 510 tall, so the anchor is (237 − 90) / 510.
+    expect(lyricsAnchor(playerLayout(1100, 600))).toBeCloseTo(147 / 510, 6);
+    // Below, the panel is under the video: the current line rests mid-panel, as in the column.
+    expect(lyricsAnchor(playerLayout(520, 700))).toBe(0.5);
+    expect(lyricsAnchor(playerLayout(480, 536))).toBe(0.5);
+    for (const [width, height] of grid()) {
+      const anchor = lyricsAnchor(playerLayout(width, height));
+      expect({ size: [width, height], ok: anchor >= 0 && anchor <= 1 }).toEqual({ size: [width, height], ok: true });
     }
   });
 

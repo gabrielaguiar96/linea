@@ -9,7 +9,8 @@
    * The lyrics in the YouTube surface's panel, never over the video: the same list as the regular window
    * (`LyricLines`: the look, the follow, the karaoke, the dots), with the same pill (`pill`, App's
    * `cuedSyncPill`) in the same band, reserved whenever there are lines. The lines do not seek on a tap
-   * here and do not drag the window, as before. The size is the surface's (`lyricFontPx` of the mode).
+   * here and do not drag the window, as before. The size and the anchor are the surface's (`lyricFontPx` of
+   * the mode, `lyricsAnchor`).
    *
    * With no lines, the state in the panel's place (`StateMessage`): looking for the lyrics; none for this
    * track; or did not load, with "Try again" (the App's `onRetry`, the one the no-lyrics screen has), which
@@ -26,6 +27,7 @@
     pill,
     fontPx,
     padX,
+    anchor,
     retrying = false,
     onRetry,
   }: {
@@ -41,6 +43,8 @@
     pill: { text: string; kind: "working" | "done" | "plain" } | null;
     fontPx: number;
     padX: number;
+    /** Where the current line rests (`lyricsAnchor`). */
+    anchor: number;
     /** "Try again" is running. */
     retrying?: boolean;
     onRetry: () => void;
@@ -49,7 +53,7 @@
 
 <div class="pl">
   {#if lines.length > 0}
-    <LyricLines {lines} {currentLineId} {synced} {positionMs} {calibrationOffsetMs} {fontPx} {padX} {pill} reserveBand drag={false} />
+    <LyricLines {lines} {currentLineId} {synced} {positionMs} {calibrationOffsetMs} {fontPx} {padX} {anchor} {pill} reserveBand drag={false} />
   {:else if phase === "resolving"}
     <StateMessage spinner title={t("loadingLyrics")} size="panel" />
   {:else if phase === "none" && cause === "stalled"}

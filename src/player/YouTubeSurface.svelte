@@ -9,7 +9,7 @@
   import type { LyricsPhase, NoLyricsCause } from "../lib/lyricsPhase";
   import { type Stamp, stamped } from "../lib/stamp";
   import type { QueueOp, SearchResult, WirePlayer } from "../lib/state";
-  import { type Rect, VIDEO_INSET_MAX, playerLayout } from "./layout";
+  import { type Rect, VIDEO_INSET_MAX, lyricsAnchor, playerLayout } from "./layout";
   import PlayerChrome, { type PlayerPanel } from "./PlayerChrome.svelte";
   import PlayerFrame from "./PlayerFrame.svelte";
   import PlayerLyrics from "./PlayerLyrics.svelte";
@@ -184,7 +184,7 @@
 
   <section class="yt__panel" class:is-beside={layout.mode === "beside"} style={place(layout.panel)} role="tabpanel">
     {#if panel === "lyrics"}
-      <PlayerLyrics {...lyrics} {fontPx} padX={LYRICS.youtubePadX} {retrying} {onRetry} />
+      <PlayerLyrics {...lyrics} {fontPx} padX={LYRICS.youtubePadX} anchor={lyricsAnchor(layout)} {retrying} {onRetry} />
     {:else if panel === "queue"}
       <QueuePanel {queue} {current} onOp={onQueue} />
     {:else}

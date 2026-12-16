@@ -4,6 +4,7 @@
 // video is never below 480 × 270 inside the mode's 480 × 536 minimum window. The window's one background
 // (the thumbnail, blurred, `Backdrop`) is behind all of it; there is no area of its own for it here.
 import { TOP_BAR } from "../lib/look";
+import { SYNC_PILL_BAND } from "../lib/syncPill";
 
 export type Rect = { x: number; y: number; width: number; height: number };
 
@@ -122,4 +123,19 @@ export function playerLayout(width: number, height: number): PlayerLayout {
     panel: { x: 0, y: stripBottom, width: w, height: Math.max(0, h - stripBottom) },
     bands: bandsOf({ x: 0, y: top, width: w, height: stripBottom - top }, videoRect, stripRect),
   };
+}
+
+/**
+ * Where the lyrics' current line rests in the panel's scroller (`LyricLines`' `anchor`), as side by side
+ * rests it at the cover's middle (`wideLayout`): beside, at the video's middle height, so the pill sits
+ * right above the lyrics and the current line faces the video; below, mid-panel, as in the column. The
+ * scroller starts under the pill's reserved band.
+ */
+export function lyricsAnchor(layout: PlayerLayout): number {
+  if (layout.mode === "below") return 0.5;
+  const { video, panel } = layout;
+  const scroller = panel.height - SYNC_PILL_BAND;
+  if (scroller <= 0) return 0.5;
+  const raw = (video.y + video.height / 2 - (panel.y + SYNC_PILL_BAND)) / scroller;
+  return Math.min(1, Math.max(0, raw));
 }
