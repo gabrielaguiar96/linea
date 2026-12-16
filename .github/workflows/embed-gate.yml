@@ -17,6 +17,9 @@ on:
       - src-tauri/Cargo.toml
       - scripts/fixtures/embed-gate-videos.json
       - scripts/embed-gate/**
+      # run.sh's place on Linux: the Xvfb it starts and the D-Bus session it runs in.
+      - scripts/headless/xvfb.sh
+      - scripts/headless/session-bus.conf
       - .github/workflows/embed-gate.yml
   workflow_dispatch:
 
