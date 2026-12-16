@@ -7,8 +7,8 @@
  * `color`; for an `svg` it is the `fill` unless that is `none`, else the `stroke` (`currentColor` is the
  * `color`: stroke icons have `fill="none"`, so they count by the stroke). The alpha is multiplied by the
  * `opacity` of the element and of each ancestor. `inTopBar` marks the descendants of `[data-optic=top-bar]`.
- * `clips` are the rects of the element and of its ancestors whose overflow is not `visible`: what they cut
- * is not drawn (`visiblePart`).
+ * `clips` are the rects of the element and of its ancestors whose overflow is not `visible`, each with
+ * `scrolls` when that overflow is `auto` or `scroll`: what they cut is not drawn (`measuredPart`).
  */
 export const MARKED_BOXES = `(() => {
   const parse = (css) => {
@@ -50,7 +50,8 @@ export const MARKED_BOXES = `(() => {
       const style = getComputedStyle(a);
       if (style.overflowX === "visible" && style.overflowY === "visible") continue;
       const r = a.getBoundingClientRect();
-      clips.push({ x: r.x, y: r.y, width: r.width, height: r.height });
+      const scrolls = [style.overflowX, style.overflowY].some((o) => o === "auto" || o === "scroll");
+      clips.push({ x: r.x, y: r.y, width: r.width, height: r.height, scrolls });
     }
     return clips;
   };
