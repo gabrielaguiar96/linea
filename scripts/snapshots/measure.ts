@@ -7,8 +7,9 @@
  * `color`; for an `svg` it is the `fill` unless that is `none`, else the `stroke` (`currentColor` is the
  * `color`: stroke icons have `fill="none"`, so they count by the stroke). The alpha is multiplied by the
  * `opacity` of the element and of each ancestor. `inTopBar` marks the descendants of `[data-optic=top-bar]`.
- * `clips` are the rects of the element and of its ancestors whose overflow is not `visible`, each with
- * `scrolls` when that overflow is `auto` or `scroll`: what they cut is not drawn (`measuredPart`).
+ * `clips` are the rects of the element and of the ancestors that clip it (up its containing blocks) whose
+ * overflow is not `visible`, each with `scrollsX` / `scrollsY` when that axis's overflow is `auto` or
+ * `scroll`: what they cut is not drawn (`measuredPart`).
  */
 export const MARKED_BOXES = `(() => {
   const parse = (css) => {
@@ -44,14 +45,19 @@ export const MARKED_BOXES = `(() => {
     const fill = pick(style.fill);
     return parse(fill !== "none" ? fill : pick(style.stroke));
   };
+  // Up the containing blocks, not the parents: an ancestor between an absolutely positioned box and its
+  // positioned ancestor (\`offsetParent\`) does not clip it, and nothing above a fixed one does.
   const clipsOf = (el) => {
     const clips = [];
-    for (let a = el; a; a = a.parentElement) {
+    for (let a = el; a; ) {
       const style = getComputedStyle(a);
-      if (style.overflowX === "visible" && style.overflowY === "visible") continue;
-      const r = a.getBoundingClientRect();
-      const scrolls = [style.overflowX, style.overflowY].some((o) => o === "auto" || o === "scroll");
-      clips.push({ x: r.x, y: r.y, width: r.width, height: r.height, scrolls });
+      if (style.overflowX !== "visible" || style.overflowY !== "visible") {
+        const r = a.getBoundingClientRect();
+        const scrolls = (o) => o === "auto" || o === "scroll";
+        clips.push({ x: r.x, y: r.y, width: r.width, height: r.height, scrollsX: scrolls(style.overflowX), scrollsY: scrolls(style.overflowY) });
+      }
+      if (style.position === "fixed") break;
+      a = style.position === "absolute" ? a.offsetParent : a.parentElement;
     }
     return clips;
   };
