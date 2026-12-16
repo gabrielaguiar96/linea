@@ -53,6 +53,12 @@ export const SHOTS: Shot[] = [
   { fixture: "youtube-failed", width: 960, height: 600, group: "youtube", tones: BOTH, check: true },
   { fixture: "youtube-blocked", width: 960, height: 600, group: "youtube", tones: BOTH, check: true },
   { fixture: "youtube-min", width: 480, height: 536, group: "youtube", tones: BOTH, check: true },
+  // The shortest beside window `capture-modes.sh` takes: the anchor at 0.21, the top fade at 19 px.
+  { fixture: "youtube-beside-lyrics", width: 810, height: 536, group: "youtube", tones: BOTH, check: true, name: "youtube-beside-lyrics-810" },
+  { fixture: "youtube-lyrics-resolving", width: 960, height: 600, group: "youtube", tones: BOTH, check: true },
+  { fixture: "youtube-nolyrics", width: 960, height: 600, group: "youtube", tones: BOTH, check: true },
+  { fixture: "youtube-lyrics-stalled", width: 960, height: 600, group: "youtube", tones: BOTH, check: true },
+  { fixture: "youtube-lyrics-retrying", width: 960, height: 600, group: "youtube", tones: BOTH, check: true },
   { fixture: "youtube-long", width: 960, height: 600, group: "youtube", tones: BOTH, check: true },
   // The queue and the search in the YouTube mode (screens 9 and 10), at the mode's new minimum: shot
   // unmeasured until their rows are redrawn and marked (Task 8).
