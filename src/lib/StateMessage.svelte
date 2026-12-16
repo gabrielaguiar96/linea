@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { NO_LYRICS } from "./look";
+  import { BUSY_ACTION_ALPHA } from "./look";
 
   /**
    * A state in place of the lyrics or of a panel's list (looking for the lyrics, a search that found
@@ -37,7 +37,7 @@
       type="button"
       onclick={action.onClick}
       disabled={action.disabled ?? false}
-      style:opacity={action.disabled ? NO_LYRICS.retryBusyAlpha : 1}
+      style:opacity={action.disabled ? BUSY_ACTION_ALPHA : 1}
       data-action={action.name}
     >
       <span data-contrast={action.disabled ? "inactive" : "control"}>{action.label}</span>

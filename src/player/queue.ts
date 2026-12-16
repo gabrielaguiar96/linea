@@ -1,5 +1,14 @@
 // Origem: lyric-overlay-plus 88cc64d6:src/lib/queue.ts (de `upcomingItems` fica só a conta do "a seguir"; a lista mostra a fila inteira)
-import type { QueueItem } from "../lib/state";
+import type { StringKey } from "../lib/i18n";
+import type { QueueItem, Unplayable } from "../lib/state";
+
+/** Why an item cannot play, as said under it in the queue and, for the current item, in the strip under the video. */
+export const UNPLAYABLE_REASONS: Record<Unplayable, StringKey> = {
+  invalid: "unplayableInvalid",
+  html5: "unplayableHtml5",
+  "not-found": "unplayableNotFound",
+  "embed-blocked": "unplayableEmbedBlocked",
+};
 
 /**
  * How many items come after the one playing: the N of "Up next · N".

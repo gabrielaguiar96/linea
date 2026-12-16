@@ -14,7 +14,8 @@
   import PlayerFrame from "./PlayerFrame.svelte";
   import PlayerLyrics from "./PlayerLyrics.svelte";
   import PlayerStrip from "./PlayerStrip.svelte";
-  import QueuePanel, { UNPLAYABLE_REASONS } from "./QueuePanel.svelte";
+  import QueuePanel from "./QueuePanel.svelte";
+  import { UNPLAYABLE_REASONS } from "./queue";
   import { createSearchSession } from "./search";
   import SearchPanel from "./SearchPanel.svelte";
 

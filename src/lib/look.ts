@@ -165,6 +165,12 @@ export const BACKDROP = {
  */
 export const TOP_SCRIM = { solid: TOP_BAR.height, height: 96, floor: 0.3, min: 3 } as const;
 
+/**
+ * An action's ink while it runs (a retry under way): dimmed and locked, never hidden (it then measures as
+ * `inactive`). Every state message's button and the no-lyrics screen's pill share it.
+ */
+export const BUSY_ACTION_ALPHA = 0.5;
+
 /** The no-lyrics screen (spec 5.2, item 6): the sharp cover on top, then the track and its state. */
 export const NO_LYRICS = {
   cover: 320,
@@ -182,8 +188,8 @@ export const NO_LYRICS = {
   retry: 32,
   /** The least room between the text and the progress; the rest of the window goes there. */
   progressGap: 14,
-  /** The pill's ink while its retry runs: dimmed and locked, never hidden (it then measures as `inactive`). */
-  retryBusyAlpha: 0.5,
+  /** The pill's ink while its retry runs (`BUSY_ACTION_ALPHA`). */
+  retryBusyAlpha: BUSY_ACTION_ALPHA,
   emptyNote: 96,
 } as const;
 
