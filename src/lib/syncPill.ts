@@ -5,15 +5,9 @@ import { APPROXIMATE_CUE_MS } from "./playhead";
 import type { SyncStatus } from "./state";
 
 /**
- * The band the pill takes at the top of the lyrics' rectangle while it shows: the pill's 10 px from
- * the top, its ~24 px box, and 10 px of air. The lyrics' scroller (which clips its lines) starts
- * below it, so no line, at rest or scrolled, is ever under the pill (`PlayerLyrics`, `PlayingTwoCol`).
- */
-export const SYNC_PILL_CLEARANCE = 44;
-
-/**
- * The band the pill reserves at the top of the lyrics' rectangle (`PILL.top` + `PILL.height` + air):
- * no line is ever under the pill. Replaces `SYNC_PILL_CLEARANCE`, which goes with its last importers.
+ * The band the pill reserves at the top of the lyrics' rectangle (`PILL.top` + `PILL.height` + air)
+ * whenever there are lines, shown or not: the lyrics' scroller (which clips its lines) starts below it,
+ * so no line is ever under the pill and the lines never jump when it comes or goes (`LyricLines`).
  */
 export const SYNC_PILL_BAND = 42;
 

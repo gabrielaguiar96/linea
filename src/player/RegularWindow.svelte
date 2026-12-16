@@ -1,16 +1,16 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { type Snippet, untrack } from "svelte";
-  import { CHROME_ROW_HEIGHT } from "../lib/design";
+  import { TOP_BAR } from "../lib/look";
   import type { SearchResult, WirePlayer } from "../lib/state";
   import PlayerChrome, { type PlayerPanel, REGULAR_GROUPS } from "./PlayerChrome.svelte";
   import { createSearchSession } from "./search";
   import SearchPanel from "./SearchPanel.svelte";
 
   /**
-   * The regular window's bar and its one panel: the old bar (`PlayerChrome`: ✕, —, the "dock"
-   * bubble and 🔍) over the cover column, and the YouTube Music search in the lyrics' place while
-   * 🔍 is lit. Its search outlives closing the panel, like the YouTube mode's.
+   * The regular window's bar and its one panel: the 48 px top bar (`PlayerChrome`: ✕, –, "dock" and
+   * 🔍) across the window, and the YouTube Music search in the lyrics' place while 🔍 is lit. Its search
+   * outlives closing the panel, like the YouTube mode's.
    *
    * Where the panel goes is one rule: over the lyrics, in their own rectangle (`content` gets it and
    * hands it to `PlayingTwoCol`); on the idle screen, under the bar, in place of the idle text, which
@@ -34,7 +34,7 @@
     initial: { query?: string; results?: SearchResult[] } | null;
     /** The snapshot rig: nothing is invoked and the search never runs. */
     offline: boolean;
-    /** The bar's width: the cover column's. */
+    /** The bar's width: the window's. */
     width: number;
     idle: boolean;
     onDock?: () => void;
@@ -58,13 +58,12 @@
 </script>
 
 {#if idle && panel !== "lyrics"}
-  <div class="panel" style:top="{CHROME_ROW_HEIGHT}px" data-regular-panel>{@render body()}</div>
+  <div class="panel" style:top="{TOP_BAR.height}px" data-regular-panel>{@render body()}</div>
 {:else}
   {@render content(panel === "lyrics" ? undefined : body)}
 {/if}
-<!-- Over the cover column (all of a one-column window): never over the lyrics, whose rectangle starts
-     under it in one column (`lyricsRect`) and in the glass column in two. -->
-<div class="chrome" style:width="{width}px" style:height="{CHROME_ROW_HEIGHT}px" data-regular-chrome>
+<!-- Across the window, above the lyrics, whose rectangle starts under it (`columnLayout`). -->
+<div class="chrome" style:width="{width}px" style:height="{TOP_BAR.height}px" data-regular-chrome>
   <PlayerChrome {panel} groups={REGULAR_GROUPS} onPanel={(next) => (panel = panel === next ? "lyrics" : next)} {onHide} {onMinimize} {onDock} />
 </div>
 

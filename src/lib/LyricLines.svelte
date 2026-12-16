@@ -1,0 +1,275 @@
+<!-- Origem: lyric-overlay-plus 346c2e17:src/lib/PlayingTwoCol.svelte (a lista da letra: a linha atual seguida, a rolagem manual que cala o seguir, o karaokê por palavra, as bolinhas do instrumental na linha e o toque na linha que busca; agora alinhada ao início, com a faixa reservada do selo e a linha auxiliar) -->
+<script lang="ts">
+  import { tick, untrack } from "svelte";
+  import { lineRole } from "./design";
+  import { t } from "./i18n";
+  import InstrumentalDots from "./InstrumentalDots.svelte";
+  import { type LyricLine, instrumentalEndsAtMs } from "./instrumental";
+  import { LYRICS, auxLook, lineLook } from "./look";
+  import { shouldAutoFollow } from "./playhead";
+  import SyncPill from "./SyncPill.svelte";
+  import { SYNC_PILL_BAND } from "./syncPill";
+  import { WORD_TONE_COLORS, currentWordIndex, wordPieces } from "./wordHighlight";
+
+  /**
+   * The lyrics, as every surface shows them: big, left-aligned (each line at its own start, `dir="auto"`),
+   * the current line white and the others receding by distance (`lineLook`), with no shadow, blend or
+   * scale. The current line rests at `anchor` of the scroller's height; blank space before the first line
+   * and after the last lets either reach it. Lyrics without timing start at the top, all at one look.
+   *
+   * The sync pill and the scroller are siblings in this one parent: while `reserveBand`, the scroller starts
+   * `SYNC_PILL_BAND` below the top whether or not the pill shows, so no line is ever under the pill and the
+   * lines never jump when it comes or goes.
+   *
+   * A line's auxiliary lines (`aux[line.id]`: the romanization and the translation, plan 6) stack under
+   * its text, smaller and lighter (`auxLook`), with no karaoke. Lines and auxiliaries are content
+   * (`data-content`), not interface text.
+   */
+  let {
+    lines,
+    currentLineId,
+    synced,
+    positionMs,
+    calibrationOffsetMs,
+    fontPx,
+    padX,
+    anchor = 0.5,
+    pill,
+    reserveBand,
+    aux = null,
+    onSeekLine = undefined,
+  }: {
+    /** With the instrumental rows (`instrumentalDisplayLines`): the current line is resolved on them. */
+    lines: LyricLine[];
+    currentLineId: string | null;
+    synced: boolean;
+    positionMs: number;
+    calibrationOffsetMs: number;
+    fontPx: number;
+    /** The lyrics' inset from the sides; the pill lines up with it. */
+    padX: number;
+    /** Where the current line rests, as a fraction of the scroller's height. */
+    anchor?: number;
+    /** `sync: false` for a pill that is not the audio sync's (the e2e reads only the sync's). */
+    pill: { text: string; kind: "working" | "done" | "plain"; sync?: boolean } | null;
+    reserveBand: boolean;
+    aux?: Record<string, string[]> | null;
+    /** A tap on a timed line seeks to it; absent, the lines are only shown (and drag the window). */
+    onSeekLine?: (line: LyricLine) => void;
+  } = $props();
+
+  let scroller = $state<HTMLDivElement | null>(null);
+  let viewHeight = $state(0);
+  /** When the lyrics were last scrolled by hand: the follow keeps quiet for a while after it. */
+  let manualScrollAt = $state<number | null>(null);
+
+  const band = $derived(reserveBand ? SYNC_PILL_BAND : 0);
+  const currentIndex = $derived.by(() => {
+    if (currentLineId === null) return null;
+    const index = lines.findIndex((line) => line.id === currentLineId);
+    return index < 0 ? null : index;
+  });
+  // Lyric time: the track position minus the calibration offset (a line plays at `timestamp + offset`).
+  const lyricTimeMs = $derived(positionMs - calibrationOffsetMs);
+  const activeWord = $derived(currentWordIndex(lines, currentLineId, lyricTimeMs));
+  /** The blank before the first line and after the last, so either can rest at the anchor. Timed lyrics only. */
+  const lead = $derived(Math.round(anchor * viewHeight));
+  const trail = $derived(Math.round((1 - anchor) * viewHeight));
+
+  /**
+   * An end of the scroller with a line cut past it fades over a line box and a half, so a line half out
+   * never shows a cut glyph. An end with nothing cut does not fade: the line there is whole.
+   */
+  const fade = $derived(Math.round(1.5 * fontPx * LYRICS.lineHeight));
+  let more = $state({ above: false, below: false });
+  function readEdges() {
+    const element = scroller;
+    if (element === null) return;
+    const rows = element.querySelectorAll<HTMLElement>("[data-line]");
+    const first = rows[0];
+    const last = rows[rows.length - 1];
+    const above = first !== undefined && first.offsetTop < element.scrollTop - 0.5;
+    const below = last !== undefined && last.offsetTop + last.offsetHeight > element.scrollTop + element.clientHeight + 0.5;
+    if (above !== more.above || below !== more.below) more = { above, below };
+  }
+
+  // The current line at the anchor; with none, the top. `tick()`, never `requestAnimationFrame`, which
+  // stops in a hidden window (measured live 2026-09-06: the lyrics stayed on the first line). The scroll is
+  // computed, not `scrollIntoView`, so the anchor can be any fraction and nothing outside scrolls.
+  $effect(() => {
+    const id = currentIndex === null ? null : lines[currentIndex].id;
+    void fontPx;
+    void viewHeight;
+    void band;
+    void lead;
+    void synced;
+    void lines;
+    const element = scroller;
+    if (element === null) return;
+    // A hand scroll rules while its window lasts. `untrack`: a guard, not a dependency.
+    if (!shouldAutoFollow(untrack(() => manualScrollAt), Date.now())) return;
+    let cancelled = false;
+    void tick().then(() => {
+      if (cancelled) return;
+      const row = id === null ? null : element.querySelector<HTMLElement>(`[data-line="${CSS.escape(id)}"]`);
+      element.scrollTop = row ? Math.max(0, row.offsetTop + row.offsetHeight / 2 - anchor * element.clientHeight) : 0;
+      readEdges();
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  function seek(line: LyricLine) {
+    if (line.timestampMs !== null && line.timestampMs !== undefined) onSeekLine?.(line);
+  }
+</script>
+
+<div class="ll">
+  {#if pill}
+    <SyncPill text={pill.text} kind={pill.kind} left={padX} sync={pill.sync ?? true} />
+  {/if}
+  <!-- svelte-ignore a11y_no_static_element_interactions: the wheel and the touch only note a hand scroll, which quiets the follow -->
+  <div
+    class="ll__scroller"
+    data-lyrics-scroller
+    bind:this={scroller}
+    bind:clientHeight={viewHeight}
+    onwheel={() => (manualScrollAt = Date.now())}
+    ontouchmove={() => (manualScrollAt = Date.now())}
+    onscroll={readEdges}
+    style:margin-top="{band}px"
+    style:padding="0 {padX}px"
+    style:font-size="{fontPx}px"
+    style:font-weight={LYRICS.weight}
+    style:letter-spacing={LYRICS.tracking}
+    style:line-height={LYRICS.lineHeight}
+    style:gap="{LYRICS.gapEm}em"
+    style:--fade-top="{more.above ? fade : 0}px"
+    style:--fade-bottom="{more.below ? fade : 0}px"
+    data-tauri-drag-region
+  >
+    <!-- Only timed lyrics have the blank (a flex gap would still part an empty one from the first line). -->
+    {#if synced}<div class="ll__space" style:height="{lead}px" aria-hidden="true" data-tauri-drag-region></div>{/if}
+    {#each lines as line, index (line.id)}
+      {@const look = lineLook(index, currentIndex, synced)}
+      {@const words = line.words ?? []}
+      {@const seekable = onSeekLine !== undefined && line.timestampMs != null}
+      {@const auxLines = aux?.[line.id] ?? []}
+      <!-- `data-tauri-drag-region` only when the line does not seek: the bare attribute is "direct click"
+           in Tauri, so a seekable line keeping it would drag the window and swallow the tap. -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex: the line only takes a tabindex when it is role=button (seekable) -->
+      <div
+        class="line"
+        class:is-seekable={seekable}
+        dir="auto"
+        data-line={line.id}
+        data-active={look.role === "current" ? "true" : "false"}
+        data-contrast={look.role}
+        data-content
+        style:opacity={look.opacity}
+        style:filter={look.blurPx > 0 ? `blur(${look.blurPx}px)` : undefined}
+        data-tauri-drag-region={seekable ? undefined : ""}
+        role={seekable ? "button" : undefined}
+        tabindex={seekable ? -1 : undefined}
+        aria-label={seekable && !line.isInstrumental ? `${t("goToLine")}: ${line.text}` : undefined}
+        onclick={() => seekable && seek(line)}
+        onkeydown={(event) => {
+          if (seekable && (event.key === "Enter" || event.key === " ")) {
+            event.preventDefault();
+            seek(line);
+          }
+        }}
+      >
+        {#if line.isInstrumental}
+          <!-- The dots take the text's place, in the same row of the list: that is how they share the
+               look and the scroll with no parallel path. The gap's end comes from the AUGMENTED list. -->
+          <InstrumentalDots startMs={line.timestampMs ?? 0} endsAtMs={instrumentalEndsAtMs(lines, index)} positionMs={lyricTimeMs} />
+        {:else if words.length > 0}
+          <!-- Karaoke: marked by colour only (anything that changes the advance width reflows the line).
+               The joiner is inside each piece, so the spans stay glued. Each span keeps the drag region:
+               a bare text node is no event target, and wrapping words would otherwise kill the drag. -->
+          {#each wordPieces(words, look.role === "current" ? activeWord : null, lineRole(index, currentIndex, synced)) as piece, wordIndex (wordIndex)}<span
+              style:color={WORD_TONE_COLORS[piece.tone]}
+              data-tauri-drag-region={seekable ? undefined : ""}>{piece.text}</span
+            >{/each}
+        {:else}
+          {line.text}
+        {/if}
+        {#each auxLines as text, auxIndex (auxIndex)}
+          <!-- Inside the line, whose opacity it inherits: its own is the ratio, so it shows at `auxLook`'s. -->
+          <span
+            class="line__aux"
+            data-aux
+            data-contrast="inactive"
+            data-content
+            style:font-size="{auxLook(look).sizeRatio}em"
+            style:font-weight={auxLook(look).weight}
+            style:opacity={auxLook(look).opacity / look.opacity}
+            data-tauri-drag-region={seekable ? undefined : ""}>{text}</span
+          >
+        {/each}
+      </div>
+    {/each}
+    {#if synced}<div class="ll__space" style:height="{trail}px" aria-hidden="true" data-tauri-drag-region></div>{/if}
+  </div>
+</div>
+
+<style>
+  /* A flex column, so the scroller's band (its top margin) stays inside: in a block it would collapse
+     through this parent and push the pill down with it. */
+  .ll {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+  }
+  /* Positioned, so a line's `offsetTop` is measured from here (the follow's arithmetic). */
+  .ll__scroller {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    overflow-y: auto;
+    scrollbar-width: none;
+    color: #fff;
+    text-align: start;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent 100%);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent 100%);
+  }
+  .ll__scroller::-webkit-scrollbar {
+    display: none;
+  }
+  .ll__space {
+    flex: none;
+  }
+  .line {
+    flex: none;
+    margin: 0;
+    overflow-wrap: anywhere;
+    transition:
+      opacity 0.25s ease-out,
+      filter 0.25s ease-out;
+  }
+  .line.is-seekable {
+    cursor: pointer;
+  }
+  /* The dots start where the line's text would: at the line's start, not centred. */
+  .ll .line :global(.instr) {
+    margin-inline: 0 auto;
+  }
+  .line__aux {
+    display: block;
+    margin-top: 0.2em;
+    line-height: 1.25;
+    letter-spacing: 0;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .line {
+      transition: none;
+    }
+  }
+</style>

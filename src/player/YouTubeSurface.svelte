@@ -62,8 +62,8 @@
       calibrationOffsetMs: number;
       phase: LyricsPhase;
       cause: NoLyricsCause;
-      /** The pill over the lyrics (`cuedSyncPill`, App's), or `null`. */
-      syncText: string | null;
+      /** The pill over the lyrics (`cuedSyncPill`, App's, drawn by `syncPillKind`), or `null`. */
+      pill: { text: string; kind: "working" | "done" | "plain" } | null;
     };
     /** What the play/pause button shows (`transportPlaying`). */
     isPlaying: boolean;

@@ -85,6 +85,27 @@ const WORD_LINES: FixtureLine[] = [
   PFB_LINES[4],
 ];
 
+/** A linha auxiliar: duas sob cada uma das três linhas do meio (texto de teste, como a letra). */
+const AUX_LINES: Record<string, string[]> = {
+  l2: ["Cada um tem a sua estação", "Cada uno tiene su estación"],
+  l3: ["Tudo se encaixa", "Todo encaja en su lugar"],
+  l4: ["Testemunhe a queda da Graça", "Testigo de la caída de Gracia"],
+};
+
+/** Uma linha de 120 caracteres sem espaço: tem de quebrar (`overflow-wrap: anywhere`), nunca vazar. */
+const LONG_WORD = "Everythingfallsintoplace".repeat(5);
+
+const LONG_LINES: FixtureLine[] = [PFB_LINES[0], PFB_LINES[1], { ...PFB_LINES[2], text: LONG_WORD }, PFB_LINES[3], PFB_LINES[4]];
+
+/** A letra em hebraico (a tradução das linhas de teste): da direita para a esquerda. */
+const RTL_LINES: FixtureLine[] = [
+  { id: "l1", text: "הכובד מושך אותו אל האדמה", timestampMs: 0 },
+  { id: "l2", text: "לכל אחד יש עונה", timestampMs: 3000 },
+  { id: "l3", text: "הכול נופל למקומו", timestampMs: 6000 },
+  { id: "l4", text: "עדים לנפילת החסד", timestampMs: 9000 },
+  { id: "l5", text: "חסד, אף אחד מאיתנו לא האשים אותך", timestampMs: 12000 },
+];
+
 export type PfbFixture = {
   name: string;
   /** `null`: a faixa sem capa (a `playing-nocover`). */
@@ -112,6 +133,8 @@ export type PfbFixture = {
   regular?: { query?: string; results?: SearchResult[] };
   /** A capa é uma IMAGEM (`data:`), não um `background-image` de CSS. */
   coverIsImage?: boolean;
+  /** As linhas auxiliares (romanização e tradução, plano 6) por id de linha. */
+  aux?: Record<string, string[]>;
   /** Estados da letra, para os snapshots `playing1col-resolving` e afins. */
   lyricsPhase?: "idle" | "resolving" | "found" | "none";
   noLyricsCause?: "track" | "stalled";
@@ -181,13 +204,49 @@ const BASE: Omit<PfbFixture, "name" | "cover"> = {
 };
 
 export const PFB_FIXTURES: Record<string, PfbFixture> = {
-  /** O mesmo fixture no tamanho REAL de uso (preset `oneColumn`, 380×600). */
-  "playing1col-tall": {
+  /** Tocando, na coluna (tela 1, 380×600): a letra grande à esquerda e o bloco de baixo. */
+  "playing-column": { ...BASE, name: "playing-column", cover: COVERS.dark },
+  /** Procurando a letra, dentro da coluna (tela 7): o anel e "Procurando a letra…", com o bloco de baixo. */
+  "playing-resolving": { ...BASE, name: "playing-resolving", cover: COVERS.dark, lines: [], lyricsPhase: "resolving" },
+  /** Letra sem tempo (tela 7): o selo "Esta letra não tem tempo" e todas as linhas em 85%, nenhuma atual. */
+  "playing-unsynced": {
     ...BASE,
-    name: "playing1col-tall",
+    name: "playing-unsynced",
     cover: COVERS.dark,
-    coverIsImage: true,
+    synced: false,
+    sync: { status: "unavailable", reason: "no-equivalent" },
   },
+  /** O instrumental (tela 7): a linha anterior, as bolinhas e a próxima, no fluxo da letra. */
+  "playing-instrumental": {
+    ...BASE,
+    name: "playing-instrumental",
+    cover: COVERS.dark,
+    lines: INSTRUMENTAL_LINES,
+    currentLineId: INSTRUMENTAL_CURRENT_ID,
+    positionMs: 6_000,
+    durationMs: 30_000,
+  },
+  /** Karaokê por palavra: a linha com palavras ocupa a mesma caixa da linha só-texto. */
+  "playing-words": { ...BASE, name: "playing-words", cover: COVERS.dark, lines: WORD_LINES, positionMs: 7_500 },
+  /** A sincronia pelo áudio ouvindo: o selo trabalha na faixa reservada e a letra não pula. */
+  "playing-syncing": { ...BASE, name: "playing-syncing", cover: COVERS.dark, sync: { status: "transcribing" } },
+  /** A sincronia concluída sobre letra com tempo: o selo com ✓ (parado na galeria, sem depender do relógio). */
+  "playing-sync-done": { ...BASE, name: "playing-sync-done", cover: COVERS.dark, sync: { status: "corrected" } },
+  /** A linha auxiliar (plano 6): duas sob cada uma das três linhas do meio. */
+  "playing-aux": { ...BASE, name: "playing-aux", cover: COVERS.dark, aux: AUX_LINES },
+  /** Sem capa: o fundo de reserva, nunca preto chapado nem a capa da faixa anterior. */
+  "playing-nocover": { ...BASE, name: "playing-nocover", cover: null },
+  /** Título, artista e uma linha de 120 caracteres sem espaço: reticências no bloco, a letra quebra. */
+  "playing-long": {
+    ...BASE,
+    name: "playing-long",
+    cover: COVERS.dark,
+    title: "Gravity (Live at the Old Cathedral, Remastered Extended Version with the Full Choir)",
+    artist: "Josh Woodward and the Very Long Name of a Band That Never Ends",
+    lines: LONG_LINES,
+  },
+  /** Letra da direita para a esquerda: cada linha alinha ao início dela (`dir="auto"`). */
+  "playing-rtl": { ...BASE, name: "playing-rtl", cover: COVERS.dark, lines: RTL_LINES },
   /** 2 colunas, contra `playing2col-dark.png` (820×560). */
   "playing2col-dark": {
     ...BASE,
@@ -198,14 +257,6 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   },
   /** O dock, contra `playing-dock.png` (420×56). */
   "playing-dock": { ...BASE, name: "playing-dock", cover: COVERS.dark, surface: "dock" },
-  /** Procurando a letra, contra `playing1col-resolving.png` (380×600). */
-  "playing1col-tall-resolving": {
-    ...BASE,
-    name: "playing1col-tall-resolving",
-    cover: COVERS.dark,
-    lines: [],
-    lyricsPhase: "resolving",
-  },
   /** Sem letra por travamento, contra `playing1col-none-stalled.png`. */
   "playing1col-tall-none-stalled": {
     ...BASE,
@@ -214,24 +265,6 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     lines: [],
     lyricsPhase: "none",
     noLyricsCause: "stalled",
-  },
-  /** As bolinhas do interlúdio, contra `playing1col-instrumental.png`. */
-  "playing1col-tall-instrumental": {
-    ...BASE,
-    name: "playing1col-tall-instrumental",
-    cover: COVERS.dark,
-    lines: INSTRUMENTAL_LINES,
-    currentLineId: INSTRUMENTAL_CURRENT_ID,
-    positionMs: 6_000,
-    durationMs: 30_000,
-  },
-  /** Karaokê por palavra. Sem gêmeo no rig — ver `WORD_LINES`. */
-  "playing1col-tall-words": {
-    ...BASE,
-    name: "playing1col-tall-words",
-    cover: COVERS.dark,
-    lines: WORD_LINES,
-    positionMs: 7_500,
   },
   /** A superfície `youtube` larga: letra ao lado do vídeo (1100×600). */
   "youtube-beside-lyrics": { ...BASE, name: "youtube-beside-lyrics", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING },
@@ -279,15 +312,6 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     coverIsImage: true,
     surface: "twoColumn",
     regular: { query: "josh woodward", results: YT_RESULTS },
-  },
-  /** O mesmo selo na janela comum (uma coluna e duas), ouvindo a música. */
-  "playing1col-tall-syncing": {
-    ...BASE,
-    name: "playing1col-tall-syncing",
-    cover: COVERS.dark,
-    coverIsImage: true,
-    synced: false,
-    sync: { status: "transcribing" },
   },
   "playing2col-syncing": {
     ...BASE,

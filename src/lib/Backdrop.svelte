@@ -1,0 +1,66 @@
+<script lang="ts">
+  import { BACKDROP } from "./look";
+  import { type Stamp, stamped } from "./stamp";
+  import { coverCells, veilFor, veilShown } from "./veil";
+
+  /**
+   * The window's one background, edge to edge: the cover (on YouTube, the video's thumbnail) blurred,
+   * saturated, darkened and enlarged past its edges, under a black veil from 10% at the top to 30% at the
+   * bottom, plus the extra black the cover's brightest cell needs (`veilFor`) so white text keeps its
+   * floors anywhere on it.
+   *
+   * The cells come from the one cover reader (`coverCells`), stamped with the cover they were read for:
+   * the veil shown is always this cover's (`veilShown`), never the last track's. With no cover, or before
+   * this one is read, the flat fallback with the gradient shows instead, never a black slab and never the
+   * previous cover. A cover that cannot be read is shown with the darkest veil, which passes on any cover.
+   * It takes no pointer; it marks the area as the window's drag region.
+   */
+  let { src, aspect }: { src: string | null; aspect: "square" | "16:9" } = $props();
+
+  let read = $state<Stamp<number>>(null);
+  $effect(() => {
+    const cover = src;
+    if (cover === null) return;
+    let cancelled = false;
+    void coverCells(cover, aspect).then((cells) => {
+      if (!cancelled) read = { key: cover, value: cells === null ? BACKDROP.maxExtra : veilFor(cells.value) };
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+  /** The cover is shown once it was read for this very `src`. */
+  const ready = $derived(stamped(read, src) !== null);
+  const veil = $derived(veilShown(read, src));
+  const filter = `blur(${BACKDROP.blurPx}px) saturate(${BACKDROP.saturate}) brightness(${BACKDROP.brightness})`;
+</script>
+
+<div class="backdrop" style:background={BACKDROP.fallback} data-backdrop-veil={veil} data-tauri-drag-region aria-hidden="true">
+  {#if ready && src}
+    <img class="backdrop__art" {src} alt="" style:filter style:transform="scale({BACKDROP.scale})" />
+    <div class="backdrop__layer" style:background="rgba(0,0,0,{veil})"></div>
+  {/if}
+  <div
+    class="backdrop__layer"
+    style:background="linear-gradient(to bottom, rgba(0,0,0,{BACKDROP.veilTop}), rgba(0,0,0,{BACKDROP.veilBottom}))"
+  ></div>
+</div>
+
+<style>
+  .backdrop {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .backdrop__art,
+  .backdrop__layer {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .backdrop__art {
+    object-fit: cover;
+  }
+</style>

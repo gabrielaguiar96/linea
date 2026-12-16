@@ -20,6 +20,12 @@ export const PILL_PROBE = `(() => {
   });
 })()`;
 
+/**
+ * The pill's text as the page shows it (`null`: no pill), as JSON. Read from the element and not from
+ * the HTML: the pill draws a ring or a check before its text, where a regex over the markup would stop.
+ */
+export const PILL_TEXT = "JSON.stringify(document.querySelector('[data-sync-status]')?.textContent.trim() ?? null)";
+
 export interface Pill {
   text: string | null;
   pillTop: number | null;

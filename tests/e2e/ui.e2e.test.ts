@@ -7,7 +7,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { run } from "../../tools/linea-ctl";
 import { STRINGS } from "../../src/lib/i18n";
 import { startLyricsFake } from "./lyrics-fake";
-import { type Pill, PILL_PROBE, clear } from "./pill-probe";
+import { SYNC_PILL_BAND } from "../../src/lib/syncPill";
+import { type Pill, PILL_PROBE, PILL_TEXT, clear } from "./pill-probe";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
 const ctl = (...argv: string[]) => run(argv, { port });
@@ -196,7 +197,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     expect(await until(async () => (await state()).lyrics.sync?.status === "unavailable")).toBe(true);
     const shown = await state();
     expect(shown.lyrics.document?.synced).toBe(false);
-    const pill = async () => /data-sync-status[^>]*>([^<]*)</.exec(await dom())?.[1] ?? null;
+    const pill = async () => JSON.parse((await evaluate(PILL_TEXT)) || "null") as string | null;
     expect(await until(async () => {
       const text = await pill();
       return text === STRINGS.en.unsynced || text === STRINGS["pt-BR"].unsynced;
@@ -233,7 +234,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     }, 15_000);
     console.log(`MEASURE no-duration ${process.platform}: ${JSON.stringify(sync)}`);
     expect(said).toBe(true);
-    const pill = async () => /data-sync-status[^>]*>([^<]*)</.exec(await dom())?.[1] ?? null;
+    const pill = async () => JSON.parse((await evaluate(PILL_TEXT)) || "null") as string | null;
     expect(await until(async () => {
       const text = await pill();
       return text === STRINGS.en.unsynced || text === STRINGS["pt-BR"].unsynced;
@@ -244,7 +245,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     // The same rule as the YouTube mode (`syncPill`, App's `cuedSyncPill`): with no audio
     // (LINEA_SYNC_OFFLINE=1) the sync of timed lyrics ends `unavailable`, and the pill says the
     // timing is the lyrics source's for 4 s, as the old "approximate timing" pill did; then it goes,
-    // and its band with it.
+    // and its band stays: the lines never jump when the pill comes or goes.
     await ctl("window", "--size", "820x560");
     await play("the cure", 15_000);
     const source = [STRINGS.en.syncUnavailable, STRINGS["pt-BR"].syncUnavailable];
@@ -262,6 +263,26 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     const gone = JSON.parse(await evaluate(PILL_PROBE)) as Pill;
     console.log(`MEASURE cue ${process.platform}: gone after ${Date.now() - shownAt} ms, ${JSON.stringify(gone)}`);
     expect(Date.now() - shownAt).toBeGreaterThanOrEqual(2_500);
-    expect(gone.scrollerTop).toBe(0);
+    expect(gone.scrollerTop).toBe(SYNC_PILL_BAND);
+  }, TEST_LIMIT);
+
+  test("the_bottom_block_and_the_bar_are_always_shown", async () => {
+    // The owner's rule (2026-12-16): the transport, the title and the bar never wait for the pointer.
+    // No mouse event at all here: each is laid out and fully opaque at rest.
+    await ctl("window", "--size", "380x600");
+    await play("the cure", 60_000);
+    expect(await surfaceIs("column")).toBe(true);
+    const shown = async () =>
+      JSON.parse(
+        await evaluate(
+          "JSON.stringify(['[data-action=playPause]', '[data-optic=bottom-block] [data-contrast=meta]', '[data-action=hideWindow]'].map((s) => { const e = document.querySelector(s); if (!e) return null; return { height: e.getBoundingClientRect().height, opacity: getComputedStyle(e).opacity }; }))",
+        ),
+      ) as ({ height: number; opacity: string } | null)[];
+    let seen: ({ height: number; opacity: string } | null)[] = [];
+    expect(await until(async () => {
+      seen = await shown();
+      return seen.every((e) => e !== null && e.height > 0 && Number(e.opacity) === 1);
+    })).toBe(true);
+    console.log(`MEASURE always shown ${process.platform}: ${JSON.stringify(seen)}`);
   }, TEST_LIMIT);
 });

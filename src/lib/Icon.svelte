@@ -15,7 +15,9 @@
     size = 16,
     /** Alguns ícones só existem numa orientação (o retângulo é largo). */
     rotate = 0,
-  }: { name: IconName; size?: number; rotate?: number } = $props();
+    /** A mark for the gallery's measurement (`data-contrast`), on the `svg`: an icon counts by its own box. */
+    contrast = undefined,
+  }: { name: IconName; size?: number; rotate?: number; contrast?: "control" | "inactive" | "meta" } = $props();
 </script>
 
 <svg
@@ -23,6 +25,7 @@
   width={size}
   height={size}
   aria-hidden="true"
+  data-contrast={contrast}
   style:transform={rotate ? `rotate(${rotate}deg)` : undefined}
 >
   <path d={ICONS[name]} />
