@@ -280,13 +280,15 @@ impl Session {
         // player names its video. It is dropped (stopped) the moment the session knows it will not
         // transcribe: no equivalent, or every word already kept.
         let request = &self.request;
-        let (found, mut speech, started) = match &request.video_id {
+        // The player names its video: its kept words are read once, here, and go on with the session
+        // when `known` takes that same id.
+        let (found, mut speech, started, named) = match &request.video_id {
             // The player names its video: that is the audio, with no search.
             Some(id) => {
                 let heard = self.heard(id).await;
                 let speech = (!heard.complete()).then(|| self.start_speech());
                 let started = std::time::Instant::now();
-                (self.fetcher.known(id), speech, started)
+                (self.fetcher.known(id), speech, started, Some((id.clone(), heard)))
             }
             // A search: the speech side runs beside it, and a speech failure during the search ends
             // the session at once.
@@ -294,7 +296,7 @@ impl Session {
                 let mut speech = self.start_speech();
                 let started = std::time::Instant::now();
                 let find = async { Ok(self.fetcher.find(source_kind(&request.source), &request.title, &request.artist, request.duration_ms).await) };
-                (speech.beside(find).await?, Some(speech), started)
+                (speech.beside(find).await?, Some(speech), started, None)
             }
         };
         tracing::info!(
@@ -307,7 +309,10 @@ impl Session {
         let video_id = found.map_err(|e| failed("search", &e))?.ok_or("no-equivalent")?;
 
         let file = cache::words_file(&self.cache, &video_id);
-        let mut heard = self.heard(&video_id).await;
+        let mut heard = match named {
+            Some((id, heard)) if id == video_id => heard,
+            _ => self.heard(&video_id).await,
+        };
         if !heard.words.is_empty() {
             self.update(&heard.words).await;
         }

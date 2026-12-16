@@ -1080,6 +1080,22 @@ async fn a_named_video_already_heard_starts_no_speech() {
     assert_eq!((again.prepared.load(Ordering::SeqCst), again.asr.warms.load(Ordering::SeqCst)), (0, 0), "every word kept: no model, no server");
 }
 
+/// A session that names its video reads the words kept for it once: the read that decides whether
+/// the speech side starts is the one the session goes on with.
+#[tokio::test(start_paused = true)]
+async fn a_named_video_reads_its_kept_words_once() {
+    let first = Rig::new(FakeFetcher::with_id("vid-a"));
+    collect(first.start(synced_lines())).await;
+    let path = first.cache.path().join("sync/words/vid-a.json");
+    let reads = || cache::LOADED.lock().unwrap().iter().filter(|read| **read == path).count();
+    let before = reads();
+    let mut again = Rig::new(Arc::new(FakeFetcher { id: Some("vid-a".into()), no_search: true, ..Default::default() }));
+    again.video_id = Some("vid-a".into());
+    let all = collect(again.start_in(first.cache.path(), synced_lines())).await;
+    assert_eq!(statuses(&all), vec![SyncStatus::FindingAudio, SyncStatus::Corrected]);
+    assert_eq!(reads() - before, 1, "the kept words are read once");
+}
+
 /// Review I2: the speech side is stopped when the session ends before it is ready.
 #[tokio::test(start_paused = true)]
 async fn an_early_end_stops_the_speech_side() {
