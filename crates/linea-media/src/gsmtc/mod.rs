@@ -103,28 +103,54 @@ pub(crate) trait SessionRead {
 }
 
 /// Every listed session, by the rule of [`Presence`]: a session is there while `GetSessions` lists
-/// it, known by its app id, and one whose read fails is its last answer under the limit. A session
-/// has a name to hold only when its app id is readable and unique in the listing: a browser may list
-/// several sessions under one app id, and a failed read of one of them must never come back as its
-/// sibling's answer (another track, a new epoch), so such a session is read when it answers and left
-/// out when it does not. Each one is stamped right after its own read: a slow session before it must
-/// not age its clock.
+/// it, known by its app id, and one whose read fails is its last answer under the limit. A browser
+/// may list several sessions under one app id, and nothing tells them apart from one listing to the
+/// next, so the app id names them together: their tracks when every one of them answered, or else
+/// their last full answer (under the same limit). A failed tab thus never drops out for a tick and
+/// hands the clock to its paused sibling (a new epoch, then another when it answers again). A
+/// session whose app id cannot be read has no name: it is read when it answers and left out when it
+/// does not. Each name is stamped right after its own reads: a slow session before it must not age
+/// its clock.
 pub(crate) fn read_sessions<S: SessionRead>(sessions: &[S], presence: &mut Presence, now_ms: impl Fn() -> u64) -> Vec<NowPlaying> {
-    let ids: Vec<Option<String>> = sessions.iter().map(|session| session.app_id().ok()).collect();
-    let unique = |id: &Option<String>| id.as_ref().filter(|id| ids.iter().filter(|other| other.as_ref() == Some(*id)).count() == 1).cloned();
-    let names: Vec<Option<String>> = ids.iter().map(unique).collect();
-    presence.listed(&names.iter().flatten().cloned().collect::<Vec<_>>());
-    sessions
-        .iter()
-        .zip(&names)
-        .filter_map(|(session, name)| {
-            let outcome = session.read();
-            match name {
-                Some(name) => presence.answered(name, outcome, now_ms()),
-                None => outcome.ok().flatten(),
+    // The listing, in order: each app id once, where it first appears, and each session with none.
+    enum Slot<'a, S> {
+        Named(String, Vec<&'a S>),
+        Unnamed(&'a S),
+    }
+    let mut slots: Vec<Slot<S>> = Vec::new();
+    for session in sessions {
+        let Ok(id) = session.app_id() else {
+            slots.push(Slot::Unnamed(session));
+            continue;
+        };
+        match slots.iter_mut().find_map(|slot| match slot {
+            Slot::Named(name, members) if *name == id => Some(members),
+            _ => None,
+        }) {
+            Some(members) => members.push(session),
+            None => slots.push(Slot::Named(id, vec![session])),
+        }
+    }
+    let names: Vec<String> = slots.iter().filter_map(|slot| if let Slot::Named(name, _) = slot { Some(name.clone()) } else { None }).collect();
+    presence.listed(&names);
+    let mut tracks = Vec::new();
+    for slot in &slots {
+        match slot {
+            Slot::Unnamed(session) => tracks.extend(session.read().ok().flatten()),
+            Slot::Named(name, members) => {
+                let mut outcome: Result<Vec<NowPlaying>, S::Error> = Ok(Vec::new());
+                for member in members {
+                    match (member.read(), &mut outcome) {
+                        (Ok(track), Ok(read)) => read.extend(track),
+                        (Err(error), Ok(_)) => outcome = Err(error),
+                        (_, Err(_)) => {}
+                    }
+                }
+                tracks.extend(presence.answered_all(name, outcome, now_ms()));
             }
-        })
-        .collect()
+        }
+    }
+    tracks
 }
 
 /// One poll of the GSMTC reader: the manager (`cached`, asked for with `manager` when there is
