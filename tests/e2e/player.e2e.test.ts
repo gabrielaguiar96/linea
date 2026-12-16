@@ -30,6 +30,7 @@ import { startLrclibFake } from "../media/lrclib-fake";
 import { startToneServer } from "../media/tone-server";
 import { STRINGS } from "../../src/lib/i18n";
 import { lineaE2ELyrics } from "./lyrics-fake";
+import { SYNC_PILL_BAND } from "../../src/lib/syncPill";
 import { type Pill, PILL_PROBE, clear } from "./pill-probe";
 import { CATALOG, startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
 
@@ -906,9 +907,9 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     console.log(`MEASURE pill cue ${process.platform}: ${JSON.stringify(cue)}`);
     expect([STRINGS.en.syncUnavailable, STRINGS["pt-BR"].syncUnavailable]).toContain(cue!.text ?? "");
     expect(clear(cue!)).toBe(true);
-    // The cue goes, and the band with it: the lines have the whole panel again.
+    // The cue goes, and its band stays (reserved whenever there are lines): the lines never jump.
     expect(await until(async () => (JSON.parse(await evaluate(PILL_PROBE)) as Pill).text === null, 15_000)).toBe(true);
-    expect((JSON.parse(await evaluate(PILL_PROBE)) as Pill).scrollerTop).toBe(0);
+    expect((JSON.parse(await evaluate(PILL_PROBE)) as Pill).scrollerTop).toBe(SYNC_PILL_BAND);
     // Lyrics without timing: the pill stays ("no timing"), beside the video and below it, and no
     // line is ever under it, the current one centred or not.
     await add("lineasyncpl");

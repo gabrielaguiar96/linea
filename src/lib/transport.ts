@@ -18,6 +18,7 @@
  */
 
 import { formatTime } from "./design";
+import { t } from "./i18n";
 
 /** `FloatingRepeatMode` (FloatingHostViewModel.swift:11-12). */
 export type RepeatMode = "off" | "all" | "one";
@@ -137,6 +138,21 @@ export function adjustedSeekFraction(
 export function progressAccessibilityValue(positionMs: number, durationMs: number, of: string): string {
   if (durationMs <= 0) return formatTime(positionMs);
   return `${formatTime(positionMs)} ${of} ${formatTime(durationMs)}`;
+}
+
+/**
+ * The progress bar's attributes. With a seek it is today's slider (focusable, the arrows step ±5%);
+ * without one it only shows (R8): a `progressbar` with its value and nothing to focus or steer.
+ */
+export function progressAttributes(seekable: boolean, positionMs: number, durationMs: number): Record<string, string | number | boolean> {
+  const shown = {
+    "aria-label": t("trackProgress"),
+    "aria-valuemin": 0,
+    "aria-valuemax": 100,
+    "aria-valuenow": Math.round(positionFraction(positionMs, durationMs) * 100),
+    "aria-valuetext": progressAccessibilityValue(positionMs, durationMs, t("of")),
+  };
+  return seekable ? { role: "slider", tabindex: 0, "aria-disabled": durationMs <= 0, ...shown } : { role: "progressbar", ...shown };
 }
 
 // --- Volume ---------------------------------------------------------------

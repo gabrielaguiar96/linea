@@ -35,8 +35,8 @@
     surfaceFor,
   } from "./lib/surface";
   import { type SurfaceAction, toControl } from "./lib/surfaceAction";
+  import { syncPillKind } from "./lib/syncPill";
   import { cuedSyncPill } from "./lib/syncPillCue.svelte";
-  import { columnSplit, twoColumnProgress } from "./lib/twoColumn";
   import { currentWordIndex } from "./lib/wordHighlight";
   import RegularWindow from "./player/RegularWindow.svelte";
   import YouTubeSurface from "./player/YouTubeSurface.svelte";
@@ -84,12 +84,11 @@
         ? "wide"
         : surfaceFor({ width: size.width, height: size.height, hasTrack, phase: lyricsPhase, dockLocked: settings.dockLocked, playerShown }),
   );
-  /** The bar's width: the cover column's (`columnSplit`), all of a one-column window; the idle
-   *  screen has no columns. */
-  const chromeWidth = $derived(surface === "idle" ? size.width : columnSplit(size.width, size.height, twoColumnProgress(size.width)).cover);
+  /** The top bar's width: the whole window's, on every surface that has it. */
+  const chromeWidth = $derived(size.width);
 
   /** The play/pause button: what it shows and what a press asks (`transportPlaying` owns the rule). */
-  const playing = $derived(fixture ? false : (playHold?.target ?? transportPlaying(view)));
+  const playing = $derived(fixture ? fixture.isPlaying : (playHold?.target ?? transportPlaying(view)));
   /** Whether the clock moves: the playhead and the seek display follow it, never the button, so a
    *  clock the player holds (a stalled ad) keeps holding the lyrics. */
   const clockMoves = $derived(fixture ? false : (playHold?.target ?? view.clock?.playing ?? false));
@@ -109,8 +108,10 @@
   // The surfaces add instrumental rows; the active line is resolved over that same list.
   const displayLines = $derived(instrumentalDisplayLines(lines, { synced, approximateTiming: false, durationMs }));
   const currentLineId = $derived(fixture ? (synced ? fixture.currentLineId : null) : activeLineId(displayLines, positionMs, offsetMs, synced));
-  // The pill over the lyrics: one rule (`syncPill`, its cue) and one owner, for both surfaces.
-  const pill = cuedSyncPill(() => ({ lines, synced, sync }));
+  // The pill over the lyrics: one rule (`syncPill`, its cue) and one owner, for both surfaces. The
+  // gallery holds an ended sync's cue, so its shot never depends on the clock.
+  const pill = cuedSyncPill(() => ({ lines, synced, sync }), { hold: fixture !== null });
+  const pillShown = $derived(pill.text === null ? null : { text: pill.text, kind: syncPillKind(synced, sync) });
   const currentIndex = $derived(displayLines.findIndex((line) => line.id === currentLineId));
   const currentLine = $derived(currentIndex >= 0 ? displayLines[currentIndex] : null);
 
@@ -124,6 +125,8 @@
     // Every fixture cover is an image (a JPEG the gallery serves): the same path as a real cover, tint included.
     coverIsCss: false,
   });
+  /** The lines' auxiliary lines (the romanization and the translation, plan 6): only the gallery's for now. */
+  const aux = $derived(fixture?.aux ?? null);
 
   /** Bumped at every action: a refusal only clears the holds of the action it answers. */
   let actionGeneration = 0;
@@ -387,7 +390,7 @@
         calibrationOffsetMs: offsetMs,
         phase: lyrics.phase,
         cause: lyrics.cause,
-        syncText: pill.text,
+        pill: pillShown,
       }}
       isPlaying={fixture?.youtube ? fixture.youtube.status.status === "playing" : playing}
       fixture={fixture?.youtube ? { tab: fixture.youtube.tab, query: fixture.youtube.query, results: fixture.youtube.results } : null}
@@ -454,10 +457,12 @@
               {durationMs}
               calibrationOffsetMs={offsetMs}
               cover={shown.cover}
-              coverIsCss={shown.coverIsCss}
               {lines}
               lyricsSynced={synced}
-              syncText={pill.text}
+              pill={pillShown}
+              reserveBand={lines.length > 0}
+              {aux}
+              layout={surface === "wide" ? "wide" : "column"}
               {currentLineId}
               lyricsPhase={lyrics.phase}
               noLyricsCause={lyrics.cause}

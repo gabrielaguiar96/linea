@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { PILL } from "./look";
-import { SYNC_CUE_MS, SYNC_PILL_BAND, SYNC_PILL_CLEARANCE, shownSyncPill, syncPill, syncPillIsCue, syncPillKind } from "./syncPill";
+import { SYNC_CUE_MS, SYNC_PILL_BAND, shownSyncPill, syncPill, syncPillIsCue, syncPillKind } from "./syncPill";
 
 describe("syncPill", () => {
   test("plain lyrics while a sync runs say it is syncing and the step", () => {
@@ -58,11 +58,6 @@ describe("the pill's cue", () => {
     expect(text).toBe("These lyrics have no timing");
     expect(shownSyncPill(text, false, 60_000)).toBe(text);
     expect(shownSyncPill(null, true, 0)).toBeNull();
-  });
-
-  test("the band the pill takes is below its box", () => {
-    // 10 px from the top, an 11 px font with 5 px of padding (~24 px), and air below.
-    expect(SYNC_PILL_CLEARANCE).toBeGreaterThanOrEqual(10 + 24 + 8);
   });
 
   test("the_pill_says_working_or_done", () => {

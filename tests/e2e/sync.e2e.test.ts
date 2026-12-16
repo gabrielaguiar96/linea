@@ -18,6 +18,7 @@ import { join, resolve } from "node:path";
 import { run } from "../../tools/linea-ctl";
 import { STRINGS } from "../../src/lib/i18n";
 import { startLrclibFake } from "../media/lrclib-fake";
+import { PILL_TEXT } from "./pill-probe";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
 const ctl = (...argv: string[]) => run(argv, { port });
@@ -30,9 +31,9 @@ type State = {
   player: { queue: unknown[]; status: { status: string } } | null;
 };
 const state = async () => (await ctl("state")).output as State;
-const dom = async () => ((await ctl("dom")).output as { html?: string })?.html ?? "";
-/** The glass pill over the lyrics (`syncPill`), as the page shows it. */
-const pill = async () => /data-sync-status[^>]*>([^<]*)</.exec(await dom())?.[1] ?? null;
+const evaluate = async (expression: string) => ((await ctl("eval", expression)).output as { value?: string } | null)?.value ?? "";
+/** The pill over the lyrics (`syncPill`), as the page shows it: its text, read from the element. */
+const pill = async () => JSON.parse((await evaluate(PILL_TEXT)) || "null") as string | null;
 
 const FIXTURES = resolve(import.meta.dir, "../media/fixtures");
 const AUDIO = join(FIXTURES, "sync-fixture.m4a");
