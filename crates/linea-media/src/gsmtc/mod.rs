@@ -114,13 +114,19 @@ pub(crate) fn session_name(app_id: &str, place: usize, count: usize) -> String {
 /// answers is read fresh. A browser lists several sessions under one app id and WinRT gives a
 /// session no other identity, so a session is known by its app id and its place among the sessions
 /// listed under that app id ([`session_name`]): a failed tab never drops out for a tick and hands
-/// the clock to its paused sibling (a new epoch, then another when it answers again), and it hides
-/// nothing of the tabs that answer. The count is part of the name: when a tab opens or closes, the
-/// places may name other sessions, so no last answer is carried across that change (a tab closed
-/// during a failure is gone, and a tab that fails right then is left out until it answers). A
-/// session whose app id cannot be read has no name: it is read when it answers and left out when it
-/// does not. Each session is stamped right after its own read: a slow session before it must not
-/// age its clock.
+/// the clock to its paused sibling (two track switches: to the sibling, and back when it answers
+/// again), and it hides nothing of the tabs that answer. The count is part of the name: when a tab
+/// opens or closes, the places may name other sessions, so no last answer is carried across that
+/// change (a tab closed during a failure is gone, and a tab that fails right then is left out until
+/// it answers: the two track switches above, when a sibling is there). Known cost: the place assumes
+/// `GetSessions` keeps its order while the count stays the same. A reorder, or a tab closed and
+/// another opened within one poll (250 ms), while the session that moved fails, reads another
+/// session's last answer for up to `QUIET_LIMIT_MS` (30 s); whether WinRT returns the same session
+/// objects from one listing to the next (an identity that could replace the place) is still to be
+/// measured on Windows. A session whose app id cannot be read has no name: it is read when it
+/// answers and left out when it does not, and it is counted under no app id, so its siblings' places
+/// and count shift as if it had closed (the change above). Each session is stamped right after its
+/// own read: a slow session before it must not age its clock.
 pub(crate) fn read_sessions<S: SessionRead>(sessions: &[S], presence: &mut Presence, now_ms: impl Fn() -> u64) -> Vec<NowPlaying> {
     let ids: Vec<Option<String>> = sessions.iter().map(|session| session.app_id().ok()).collect();
     let count = |id: &str| ids.iter().flatten().filter(|other| other.as_str() == id).count();
