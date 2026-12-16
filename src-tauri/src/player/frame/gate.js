@@ -8,7 +8,10 @@
 //   csp      a load the frame's CSP blocked;  load-error  a script that did not load
 //   ready    the player's onReady;            fatal       no onReady within 30 s
 //   sample   { id, index, t, state, time, duration, videoId, muted } every 250 ms
-//   state    an onStateChange;                error       an onError (153 = no Referer)
+//   state    an onStateChange;                error       an onError (153 = no Referer), with what
+//            getVideoData() says at that instant (`atError`: its errorCode and video_id) and the ms
+//            since the video's load;  error-later  the same reading 0 ms and 250 ms after it (is the
+//            errorCode already there when onError fires, or does it come later?)
 //   video    the summary of one video (see summarize)
 //   done     the totals, last
 (() => {
@@ -79,9 +82,23 @@
     if (current) current.states.push([Date.now() - current.t0, e.detail]);
     post("state", { id: current && current.id, state: e.detail });
   });
+  // What the player's data says at a given instant: the anti-bot rule reads `errorCode`, and the frame
+  // tags an error by the video the data names.
+  const dataNow = () => {
+    const player = window.lineaFrame && window.lineaFrame.player;
+    const data = (player && safe(() => player.getVideoData())) || {};
+    return { errorCode: data.errorCode ?? null, videoId: data.video_id || null, state: player ? safe(() => player.getPlayerState()) : null };
+  };
   window.addEventListener("linea-frame:error", (e) => {
+    // Read first, in the onError call itself (yt-frame.js announces before it reports).
+    const atError = dataNow();
+    const id = current && current.id;
+    const msSinceLoad = current ? Date.now() - current.t0 : null;
     if (current) current.errors.push(e.detail);
-    post("error", { id: current && current.id, code: e.detail });
+    if (current) current.errorReads.push({ code: e.detail, atError });
+    post("error", { id, code: e.detail, atError, msSinceLoad });
+    setTimeout(() => post("error-later", { id, code: e.detail, afterMs: 0, read: dataNow() }), 0);
+    setTimeout(() => post("error-later", { id, code: e.detail, afterMs: 250, read: dataNow() }), 250);
   });
 
   function read(player) {
@@ -182,6 +199,7 @@
       unmutedPlaying: playing.some((s) => s.muted === false),
       mutedPlaying: playing.some((s) => s.muted === true),
       errors: record.errors,
+      errorReads: record.errorReads,
       error153: record.errors.includes(153),
       states: record.states,
       finalState: last.state === undefined ? null : last.state,
@@ -208,7 +226,7 @@
   }
 
   async function play(player, index, video) {
-    const record = { id: video.id, t0: Date.now(), states: [], errors: [] };
+    const record = { id: video.id, t0: Date.now(), states: [], errors: [], errorReads: [] };
     current = record;
     const samples = [];
     safe(() => player.loadVideoById(video.id));
