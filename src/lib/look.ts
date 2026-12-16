@@ -314,15 +314,17 @@ export function lyricFade(fontPx: number, height: number, anchor: number): { top
 export const CUT_MARGIN = 1.5;
 
 /**
- * The lines a fade cannot soften, by index: a line across an edge of the scroller (`view`, in the
- * scroller's own coordinates) that shows past the fade's fully clear zone would be cut hard where the
- * scroller ends. They are hidden whole. A short scroller has room for no fade long enough to melt a row
- * (`youtube-min`: 10 px against a line box of 28), so its neighbours go and the current line stays alone;
- * a roomy one hides nothing, since its clear zone covers whatever crosses. The current line is never
- * hidden. `fade` is the one drawn: 0 at an end with nothing past it.
+ * The lines a fade cannot soften, by index. Each line is its rows of text (`lines[i]`, in the scroller's
+ * own coordinates, as `view`): a row across an edge of the scroller that shows past the fade's fully clear
+ * zone would be cut hard where the scroller ends, and its line is hidden whole. Only the row across the
+ * edge counts: a wrapped line whose other row sits in the ramp stays when the crossing row shows only
+ * inside the clear zone (the gallery's `hardCuts` judges the same row). A short scroller has room for no
+ * fade long enough to melt a row (`youtube-min`: 10 px against a line box of 28), so its neighbours go and
+ * the current line stays alone; a roomy one hides nothing. The current line is never hidden. `fade` is the
+ * one drawn: 0 at an end with nothing past it.
  */
 export function cutLines(
-  lines: { top: number; height: number }[],
+  lines: { top: number; height: number }[][],
   view: { top: number; height: number },
   fade: { top: number; bottom: number } & FadeShape,
   current: number | null,
@@ -330,12 +332,15 @@ export function cutLines(
   const top = view.top;
   const bottom = view.top + view.height;
   const out: number[] = [];
-  lines.forEach((line, index) => {
+  lines.forEach((rows, index) => {
     if (index === current) return;
-    const end = line.top + line.height;
-    const acrossTop = line.top < top - 0.5 && end > top + 0.5 && end - top > fade.top * fade.clear - CUT_MARGIN;
-    const acrossBottom = line.top < bottom - 0.5 && end > bottom + 0.5 && bottom - line.top > fade.bottom * fade.clear - CUT_MARGIN;
-    if (acrossTop || acrossBottom) out.push(index);
+    const cut = rows.some((row) => {
+      const end = row.top + row.height;
+      const acrossTop = row.top < top - 0.5 && end > top + 0.5 && end - top > fade.top * fade.clear - CUT_MARGIN;
+      const acrossBottom = row.top < bottom - 0.5 && end > bottom + 0.5 && bottom - row.top > fade.bottom * fade.clear - CUT_MARGIN;
+      return acrossTop || acrossBottom;
+    });
+    if (cut) out.push(index);
   });
   return out;
 }

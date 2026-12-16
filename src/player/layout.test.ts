@@ -235,29 +235,33 @@ describe("player layout", () => {
       const H = layout.panel.height - SYNC_PILL_BAND;
       const box = fontPx * 1.18;
       const gap = fontPx * 0.55;
-      for (const rows of [[1], [2, 1]]) {
-        const lines: { top: number; height: number }[] = [];
+      for (const pattern of [[1], [2, 1]]) {
+        // Each line as its rows; the current one (index 10) on one row.
+        const lines: { top: number; height: number }[][] = [];
         let top = Math.round(anchor * H) + gap;
         for (let i = 0; i < 21; i++) {
-          const height = (i === 10 ? 1 : rows[i % rows.length]) * box;
-          lines.push({ top, height });
-          top += height + gap;
+          const count = i === 10 ? 1 : pattern[i % pattern.length];
+          lines.push(Array.from({ length: count }, (_, k) => ({ top: top + k * box, height: box })));
+          top += count * box + gap;
         }
         const fade = lyricFade(fontPx, H, anchor);
-        const current = lines[10];
+        const [current] = lines[10];
         const scroll = anchorScrollTop({ offsetTop: current.top, offsetHeight: current.height }, anchor, H, fade.top);
         const view = { top: scroll, height: H };
         const hidden = new Set(cutLines(lines, view, fade, 10));
-        const label = `${width}x${height} ${rows.join("/")}`;
+        const label = `${width}x${height} ${pattern.join("/")}`;
         expect(hidden.has(10), label).toBe(false);
         expect(fadeAlpha(current.top - scroll, fade.top, fade), label).toBe(1);
         expect(fadeAlpha(scroll + H - (current.top + current.height), fade.bottom, fade), label).toBe(1);
-        // Across an edge by more than half a pixel (less is the line box's empty top or foot, no ink).
-        lines.forEach((line, index) => {
+        // Each row across an edge by more than half a pixel (less is the line box's empty top or foot, no
+        // ink), as the gallery's `hardCuts` judges it: what shows is all inside the clear zone.
+        lines.forEach((rows, index) => {
           if (hidden.has(index)) return;
-          const end = line.top + line.height;
-          if (line.top < scroll - 0.5 && end > scroll + 0.5) expect(fadeAlpha(end - scroll, fade.top, fade), `${label} #${index} top`).toBe(0);
-          if (line.top < scroll + H - 0.5 && end > scroll + H + 0.5) expect(fadeAlpha(scroll + H - line.top, fade.bottom, fade), `${label} #${index} bottom`).toBe(0);
+          for (const row of rows) {
+            const end = row.top + row.height;
+            if (row.top < scroll - 0.5 && end > scroll + 0.5) expect(fadeAlpha(end - scroll, fade.top, fade), `${label} #${index} top`).toBe(0);
+            if (row.top < scroll + H - 0.5 && end > scroll + H + 0.5) expect(fadeAlpha(scroll + H - row.top, fade.bottom, fade), `${label} #${index} bottom`).toBe(0);
+          }
         });
       }
     }
