@@ -19,7 +19,7 @@ export type Box = {
   height: number;
   color: { r: number; g: number; b: number; a: number };
   /** The soft edges of the scroller this box lives in (its rect and the two fade lengths in px), when it has them. */
-  fade?: { y: number; height: number; top: number; bottom: number };
+  fade?: { y: number; height: number; top: number; bottom: number; clear: number; power: number };
 };
 
 type Pixel = { r: number; g: number; b: number };
@@ -51,7 +51,7 @@ export function maskAlpha(box: Pick<Box, "role" | "y" | "height" | "fade">): num
   if (!fade || !MASKED_ROLES.has(box.role)) return 1;
   const fromTop = box.y - fade.y;
   const fromBottom = fade.y + fade.height - (box.y + box.height);
-  return Math.min(fadeAlpha(fromTop, fade.top), fadeAlpha(fromBottom, fade.bottom));
+  return Math.min(fadeAlpha(fromTop, fade.top, fade), fadeAlpha(fromBottom, fade.bottom, fade));
 }
 
 /** A box's verdict from the lightest and darkest pixel behind it; `null` pixels (off the canvas) mean unmeasured, which fails. */

@@ -23,6 +23,18 @@ describe("playingLayout", () => {
     expect(anchorScrollTop({ offsetTop: 400, offsetHeight: 60 }, 0.5, 300, 27)).toBe(280);
   });
 
+  test("a_normal_column_line_rests_where_the_old_formula_put_it", () => {
+    // The column: 30 px type (35.4 px a row, 0.55 em gaps), the scroller 375 px, the anchor 0.5, the fade 71.
+    const old = (row: { offsetTop: number; offsetHeight: number }, anchor: number, clientHeight: number) =>
+      Math.max(0, row.offsetTop + row.offsetHeight / 2 - anchor * clientHeight);
+    for (const offsetHeight of [35, 71]) {
+      for (const offsetTop of [0, 40, 187, 300, 612, 900]) {
+        const row = { offsetTop: offsetTop + 187, offsetHeight };
+        expect(anchorScrollTop(row, 0.5, 375, 71)).toBe(old(row, 0.5, 375));
+      }
+    }
+  });
+
   test("no_current_line_or_one_near_the_top_scrolls_to_the_top", () => {
     expect(anchorScrollTop(null, 0.5, 300)).toBe(0);
     expect(anchorScrollTop({ offsetTop: 20, offsetHeight: 40 }, 0.5, 300)).toBe(0);
