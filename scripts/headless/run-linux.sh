@@ -76,6 +76,11 @@ on_exit() {
   rm -rf "$LINEA_CACHE_DIR" "$LINEA_CONFIG_DIR" "$XVFB_DIR" || true
 }
 trap on_exit EXIT
+# A signal goes through on_exit too: dash runs the EXIT trap only on an exit, and a signal with no
+# trap of its own would end the shell without it (and leave the Xvfb behind).
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 if [ -n "${LINEA_E2E_RUNTIME_DIR:-}" ]; then
   sh "$ROOT/scripts/headless/provision-sync-runtime.sh" "$LINEA_E2E_RUNTIME_DIR"
   mkdir -p "$LINEA_E2E_RUNTIME_DIR/models" "$LINEA_E2E_RUNTIME_DIR/bin"

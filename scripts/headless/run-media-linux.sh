@@ -26,6 +26,11 @@ on_exit() {
   rm -rf "$XVFB_DIR" || true
 }
 trap on_exit EXIT
+# A signal goes through on_exit too: dash runs the EXIT trap only on an exit, and a signal with no
+# trap of its own would end the shell without it (and leave the Xvfb behind).
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 xvfb_start "$XVFB_DIR" "${DISPLAY_NUM:-}" || exit 3
 export DISPLAY="$XVFB_DISPLAY" PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
 dbus-run-session -- sh -c "$1"
