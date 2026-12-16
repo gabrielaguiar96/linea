@@ -272,16 +272,19 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     await ctl("window", "--size", "380x600");
     await play("the cure", 60_000);
     expect(await surfaceIs("column")).toBe(true);
+    // Shown means: the opacity multiplied up every ancestor is 1 (a fade on a parent, the old hover
+    // and idle look, would hide it all the same), not `visibility: hidden`, and inside the window.
+    type Shown = { height: number; opacity: number; visibility: string; inside: boolean };
     const shown = async () =>
       JSON.parse(
         await evaluate(
-          "JSON.stringify(['[data-action=playPause]', '[data-optic=bottom-block] [data-contrast=meta]', '[data-action=hideWindow]'].map((s) => { const e = document.querySelector(s); if (!e) return null; return { height: e.getBoundingClientRect().height, opacity: getComputedStyle(e).opacity }; }))",
+          "JSON.stringify(['[data-action=playPause]', '[data-optic=bottom-block] [data-contrast=meta]', '[data-action=hideWindow]'].map((s) => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); let opacity = 1; for (let a = e; a; a = a.parentElement) opacity *= +getComputedStyle(a).opacity; return { height: r.height, opacity, visibility: getComputedStyle(e).visibility, inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight }; }))",
         ),
-      ) as ({ height: number; opacity: string } | null)[];
-    let seen: ({ height: number; opacity: string } | null)[] = [];
+      ) as (Shown | null)[];
+    let seen: (Shown | null)[] = [];
     expect(await until(async () => {
       seen = await shown();
-      return seen.every((e) => e !== null && e.height > 0 && Number(e.opacity) === 1);
+      return seen.every((e) => e !== null && e.height > 0 && e.opacity === 1 && e.visibility !== "hidden" && e.inside);
     })).toBe(true);
     console.log(`MEASURE always shown ${process.platform}: ${JSON.stringify(seen)}`);
   }, TEST_LIMIT);
