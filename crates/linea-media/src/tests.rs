@@ -536,6 +536,18 @@ mod quiet_sources {
         assert_eq!(presence.unlisted("Did not receive a reply", 40_250).len(), 1, "a new silence, a new limit");
     }
 
+    /// The source not answering during a hold is no news: the paused player that replaces the owner
+    /// after the 1 s of `owner_blanked` still does, not nothing.
+    #[test]
+    fn an_unanswered_source_keeps_the_held_replacement() {
+        let latest = Latest::event_driven(linux());
+        latest.update(Ok(vec![np("mediaremote:com.apple.Music", "Song", true, 1_000)]), 1_000);
+        latest.update(Ok(vec![np("mediaremote:com.spotify.client", "Other", false, 2_000)]), 2_000);
+        latest.unanswered(2_500);
+        assert_eq!(latest.current_at(2_500).unwrap().title, "Song", "within the second: still the owner");
+        assert_eq!(latest.current_at(3_001).map(|np| np.title), Some("Other".to_string()), "after it: the paused player");
+    }
+
     /// Two holds at once: the shorter wins. The Mac's adapter stops (a 30 s hold of a playing track)
     /// and the restarted one names a paused app instead: the old track goes after the 1 s of
     /// `owner_blanked`, counted from the start of the hold, not after 30 s.
