@@ -8,9 +8,9 @@ use super::active_line::active_line_index;
 use super::now_playing::{now_ms, NowPlaying, NowPlayingSource};
 use super::sync::{with_times, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
 use crate::artwork::ArtworkProvider;
-use crate::lyrics::{ResolutionOrigin, Resolver};
+use crate::lyrics::{Resolution, ResolutionOrigin, Resolver};
 use crate::player::{PlayerState, YouTubePlayer};
-use crate::types::{LyricDocument, LyricLine};
+use crate::types::{LyricDocument, LyricLine, LyricsTrackRequest};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -116,6 +116,9 @@ struct Current {
     /// When this track was detected: every step of its pipeline is logged in ms since then.
     detected_at: Instant,
     lyrics: LyricsState,
+    /// What the lyrics of this track are resolved with (`None` when nothing plays): the retry loop's
+    /// request, kept for "Try again" (`PlaybackHub::retry_lyrics`).
+    request: Option<LyricsTrackRequest>,
     artwork: ArtworkState,
     /// The lyrics as found, before any sync times: every `Times` is applied to these.
     original: Option<LyricDocument>,
@@ -188,7 +191,7 @@ impl PlaybackHub {
 
     pub fn with_options(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>, options: HubOptions) -> Self {
         let HubOptions { artwork, sync, player } = options;
-        let current = Current { key: None, epoch: 0, detected_at: Instant::now(), lyrics: LyricsState::idle(), artwork: ArtworkState::idle(), original: None, sync: TrackSync::None };
+        let current = Current { key: None, epoch: 0, detected_at: Instant::now(), lyrics: LyricsState::idle(), request: None, artwork: ArtworkState::idle(), original: None, sync: TrackSync::None };
         Self { shared: Arc::new(Shared { source, resolver, artwork, sync, player, current: Mutex::new(current) }) }
     }
 
@@ -229,6 +232,7 @@ impl PlaybackHub {
                     );
                 }
                 current.lyrics = if key.is_some() { LyricsState::loading() } else { LyricsState::idle() };
+                current.request = np.as_ref().map(NowPlaying::to_request);
                 current.artwork = self.pending_artwork(key.is_some());
                 current.original = None;
                 current.sync = TrackSync::None; // stops the previous track's session, or drops its pending one
@@ -266,6 +270,27 @@ impl PlaybackHub {
         let player = self.shared.player.as_ref().map(|player| player.state());
         AppState { now_playing, position_ms, lyrics, active_line, artwork, player }
     }
+
+    /// "Try again": while the current track's lyrics wait for a retry (`Retrying`), resolve them once,
+    /// now, with the track's own request, and land the result through the retry loop's path
+    /// (`apply_resolution_to`). No second loop: the loop of that track goes on with its backoff, and ends
+    /// when it wakes to lyrics no longer `Retrying`. `true` when the lyrics are found; in any other state
+    /// nothing is asked and the answer is `false`.
+    pub async fn retry_lyrics(&self) -> bool {
+        let (epoch, request) = {
+            let current = self.shared.current();
+            match (&current.request, current.lyrics.status) {
+                (Some(request), LyricsStatus::Retrying) => (current.epoch, request.clone()),
+                _ => return false,
+            }
+        };
+        tracing::info!(epoch, "lyrics retried now");
+        let resolution = self.shared.resolver.resolve(&request).await;
+        let live = self.shared.source.current();
+        apply_resolution_to(&self.shared, epoch, resolution, live.as_ref());
+        let current = self.shared.current();
+        current.epoch == epoch && current.lyrics.status == LyricsStatus::Found
+    }
 }
 
 /// Milliseconds since `instant`: the pipeline's one clock, read from the track's detection.
@@ -274,44 +299,17 @@ pub(crate) fn since(instant: Instant) -> u64 {
 }
 
 /// Resolve the lyrics of the track at `epoch`; on a source failure, try again with backoff
-/// while that track is still the current one. Holds only a `Weak`, so a dropped hub stops it.
-/// Found lyrics are shown at once, and their audio sync is started (or left pending) under the same lock.
-async fn resolve_with_retry(shared: Weak<Shared>, epoch: u64, request: crate::types::LyricsTrackRequest) {
+/// while that track is still the current one and its lyrics still wait for a retry (`Retrying`: lyrics
+/// found by "Try again", `PlaybackHub::retry_lyrics`, end the loop). Holds only a `Weak`, so a dropped
+/// hub stops it. Each result lands through `apply_resolution_to`.
+async fn resolve_with_retry(shared: Weak<Shared>, epoch: u64, request: LyricsTrackRequest) {
     let mut attempt = 0;
     loop {
         let Some(strong) = shared.upgrade() else { return };
         let resolution = strong.resolver.resolve(&request).await;
         // The duration the sync needs is read now: players often report it after the title.
         let live = strong.source.current();
-        let retry = resolution.document.is_none() && resolution.provider_failed;
-        {
-            let mut current = strong.current();
-            if current.epoch != epoch {
-                return; // the track changed while we were resolving
-            }
-            let status = match (&resolution.document, retry) {
-                (Some(_), _) => LyricsStatus::Found,
-                (None, true) => LyricsStatus::Retrying,
-                (None, false) => LyricsStatus::NotFound,
-            };
-            if let Some(document) = &resolution.document {
-                current.original = Some(document.clone());
-                if strong.sync.is_some() {
-                    current.sync = TrackSync::Pending { lines: document.lines.clone(), waiting_since: None };
-                }
-                start_pending_sync(&strong, &mut current, live.as_ref(), None);
-            }
-            tracing::info!(
-                epoch,
-                at_ms = since(current.detected_at),
-                status = ?status,
-                origin = ?resolution.origin,
-                synced = ?resolution.document.as_ref().map(|d| d.synced),
-                lines = resolution.document.as_ref().map_or(0, |d| d.lines.len()),
-                "lyrics resolved"
-            );
-            current.lyrics = LyricsState { status, origin: Some(resolution.origin), document: resolution.document, sync: None };
-        }
+        let retry = apply_resolution_to(&strong, epoch, resolution, live.as_ref());
         drop(strong);
         if !retry {
             return;
@@ -319,10 +317,55 @@ async fn resolve_with_retry(shared: Weak<Shared>, epoch: u64, request: crate::ty
         tokio::time::sleep(retry_delay(attempt)).await;
         attempt = attempt.saturating_add(1);
         match shared.upgrade() {
-            Some(strong) if strong.current().epoch == epoch => {}
-            _ => return, // the hub is gone, or so is the track
+            Some(strong) if still_retrying(&strong.current(), epoch) => {}
+            _ => return, // the hub is gone, or so is the track, or its lyrics were found meanwhile
         }
     }
+}
+
+/// Whether the lyrics of the track at `epoch` still wait for a retry.
+fn still_retrying(current: &Current, epoch: u64) -> bool {
+    current.epoch == epoch && current.lyrics.status == LyricsStatus::Retrying
+}
+
+/// Lands one resolution of the lyrics of the track at `epoch`, the loop's and "Try again"'s alike: the
+/// lyrics are shown at once and their audio sync is started (or left pending) under the same lock.
+/// `live` is the source's track as read when the resolution came back. It lands only while the lyrics of
+/// that track are still unsettled (`Loading` or `Retrying`), so a late result, the loop's or the button's,
+/// never turns found lyrics back into a retry. `true` while the lyrics are to be tried again (a source
+/// failed and found nothing).
+fn apply_resolution_to(shared: &Arc<Shared>, epoch: u64, resolution: Resolution, live: Option<&NowPlaying>) -> bool {
+    let mut current = shared.current();
+    if current.epoch != epoch {
+        return false; // the track changed while we were resolving
+    }
+    if !matches!(current.lyrics.status, LyricsStatus::Loading | LyricsStatus::Retrying) {
+        return false; // already settled by the other path
+    }
+    let retry = resolution.document.is_none() && resolution.provider_failed;
+    let status = match (&resolution.document, retry) {
+        (Some(_), _) => LyricsStatus::Found,
+        (None, true) => LyricsStatus::Retrying,
+        (None, false) => LyricsStatus::NotFound,
+    };
+    if let Some(document) = &resolution.document {
+        current.original = Some(document.clone());
+        if shared.sync.is_some() {
+            current.sync = TrackSync::Pending { lines: document.lines.clone(), waiting_since: None };
+        }
+        start_pending_sync(shared, &mut current, live, None);
+    }
+    tracing::info!(
+        epoch,
+        at_ms = since(current.detected_at),
+        status = ?status,
+        origin = ?resolution.origin,
+        synced = ?resolution.document.as_ref().map(|d| d.synced),
+        lines = resolution.document.as_ref().map_or(0, |d| d.lines.len()),
+        "lyrics resolved"
+    );
+    current.lyrics = LyricsState { status, origin: Some(resolution.origin), document: resolution.document, sync: None };
+    retry
 }
 
 /// Find the cover of the track at `epoch`; on a failed lookup, show the no-cover design and try
@@ -445,5 +488,10 @@ impl PlaybackHub {
 
     pub(super) fn epoch(&self) -> u64 {
         self.shared.current().epoch
+    }
+
+    /// Lands `resolution` as a resolution of the track at `epoch` would (the loop's and "Try again"'s path).
+    pub(super) fn apply_resolution(&self, epoch: u64, resolution: Resolution, live: Option<&NowPlaying>) -> bool {
+        apply_resolution_to(&self.shared, epoch, resolution, live)
     }
 }

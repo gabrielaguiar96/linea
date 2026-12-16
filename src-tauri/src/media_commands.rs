@@ -1,4 +1,5 @@
-//! Commands the UI calls: the transport of the player that owns the clock, and the cover bytes.
+//! Commands the UI calls: the transport of the player that owns the clock, "Try again" for lyrics
+//! that did not load, and the cover bytes.
 use linea_core::playback::{NowPlayingSource, PlaybackAction};
 
 use crate::app_state::{now_ms, AppContext};
@@ -19,6 +20,14 @@ pub fn parse_action(action: &str, position_ms: Option<u64>) -> Option<PlaybackAc
 #[tauri::command]
 pub fn control_media(context: tauri::State<'_, AppContext>, action: String, position_ms: Option<u64>) -> bool {
     parse_action(&action, position_ms).is_some_and(|action| context.router.act(action, now_ms()))
+}
+
+/// "Try again" on lyrics that did not load: the core resolves them once, now (`PlaybackHub::retry_lyrics`).
+/// `true` when they are found. Always `Ok`: an async command that takes `State` must answer a `Result`
+/// in Tauri 2 (like `player_search`).
+#[tauri::command]
+pub async fn retry_lyrics(context: tauri::State<'_, AppContext>) -> Result<bool, String> {
+    Ok(context.hub.retry_lyrics().await)
 }
 
 /// The album cover or the YouTube thumbnail at `url` as a `data:` URL (`None` when it cannot be had).
