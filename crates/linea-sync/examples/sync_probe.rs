@@ -1,5 +1,6 @@
-//! Runs one sync session against the real YouTube, yt-dlp and CrispASR, as the app does it, and
-//! prints each update with the time since the session started (search and download included).
+//! Runs one sync session against the real YouTube, yt-dlp and CrispASR, as the app does it (the
+//! equivalent upload found by `SearchedAudio`, YouTube's video search), and prints each update with
+//! the time since the session started (search and download included).
 //!
 //! Usage: `sync_probe [--video-id ID] <source> <title> <artist> <duration_ms> <lrc_path> <playhead_ms>`,
 //! with `LINEA_CACHE_DIR` set.
@@ -29,12 +30,13 @@ use std::time::Instant;
 use common::parse_lrc;
 use linea_sync::asr::{ensure_model, start_for_machine, OnDemandServer, Transcriber};
 use linea_sync::audio::decode;
-use linea_sync::fetch::{AudioFetcher, FetchError, SourceKind, YtDlp};
+use linea_core::youtube::{YouTubeVideos, YOUTUBE_BASE_URL};
+use linea_sync::fetch::{AudioFetcher, FetchError, SearchedAudio, SourceKind, YtDlp};
 use linea_sync::session::{language_of, run, SyncRequest, SyncUpdate};
 
-/// The real yt-dlp, remembering the picked id and timing each call.
+/// The app's search and the real yt-dlp, remembering the picked id and timing each call.
 struct Recording {
-    inner: YtDlp,
+    inner: SearchedAudio,
     picked: Mutex<Option<String>>,
     started: Instant,
 }
@@ -113,7 +115,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         if first_use { "FIRST-USE" } else { "WARM" },
         video_id.as_deref().map_or("with search".into(), |id| format!("video {id}, no search"))
     );
-    let ytdlp = YtDlp::new(&cache).await?;
+    let ytdlp = Arc::new(YtDlp::new(&cache).await?);
 
     let warm = if first_use {
         None
@@ -133,7 +135,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Some(server) => Arc::new(server),
         None => lazy.clone(),
     };
-    let fetcher = Arc::new(Recording { inner: ytdlp, picked: Mutex::new(None), started });
+    let inner = SearchedAudio::new(Arc::new(YouTubeVideos::new(YOUTUBE_BASE_URL.to_string(), None)), ytdlp);
+    let fetcher = Arc::new(Recording { inner, picked: Mutex::new(None), started });
     // `SYNC_PROBE_FROZEN=1` holds the playhead still, to place the chunks where the spike placed them.
     let frozen = std::env::var_os("SYNC_PROBE_FROZEN").is_some();
     let playhead = Arc::new(move || Some(playhead_ms + if frozen { 0 } else { started.elapsed().as_millis() as u64 }));

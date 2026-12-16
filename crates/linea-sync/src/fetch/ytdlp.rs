@@ -6,14 +6,12 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use linea_proc::{spawn_guarded, Guarded};
-use serde::Deserialize;
 
-use super::{pick_equivalent, youtube_video_id, AudioFetcher, Candidate, FetchError, SourceKind};
+use super::{youtube_video_id, AudioDownload, FetchError};
 use crate::asr::provision::{download_verified, lock_target};
 use crate::on_demand::OnDemand;
 
 const RELEASE: &str = "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06";
-const SEARCH_TIMEOUT: Duration = Duration::from_secs(20);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
 /// `yt-dlp -U` downloads a whole new binary.
 const UPDATE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -74,15 +72,6 @@ fn make_executable(_bin: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// `yt-dlp ... "ytsearch5:{artist} {title}"`: the 5 top results, one JSON object per line.
-pub(crate) fn search_args(artist: &str, title: &str) -> Vec<String> {
-    ["--flat-playlist", "--dump-json", "--no-js-runtimes", "--no-warnings"]
-        .into_iter()
-        .map(String::from)
-        .chain([format!("ytsearch5:{artist} {title}")])
-        .collect()
-}
-
 /// The extensions of the two formats `-f 251/140` can give: Opus in WebM, AAC in M4A.
 const AUDIO_EXTENSIONS: [&str; 2] = ["webm", "m4a"];
 
@@ -121,34 +110,6 @@ fn known_youtube_video(id: &str) -> Result<Option<String>, FetchError> {
     youtube_video_id(id).then(|| Some(id.to_string())).ok_or_else(|| FetchError::BadVideoId(id.to_string()))
 }
 
-#[derive(Deserialize)]
-struct SearchLine {
-    id: String,
-    title: Option<String>,
-    channel: Option<String>,
-    uploader: Option<String>,
-    /// Seconds; null for live streams and some premieres.
-    duration: Option<f64>,
-}
-
-/// The results in yt-dlp's `--dump-json` output. A result without a duration cannot be checked
-/// against the playing track, so it is left out.
-pub(crate) fn parse_results(stdout: &str) -> Vec<Candidate> {
-    stdout
-        .lines()
-        .filter_map(|line| serde_json::from_str::<SearchLine>(line).ok())
-        .filter_map(|r| {
-            let seconds = r.duration.filter(|s| s.is_finite() && *s > 0.0)?;
-            Some(Candidate {
-                id: r.id,
-                title: r.title.unwrap_or_default(),
-                channel: r.channel.or(r.uploader).unwrap_or_default(),
-                duration_ms: (seconds * 1000.0).round() as u64,
-            })
-        })
-        .collect()
-}
-
 /// Whether the last update ran 24 h ago or more (or never, or the clock moved back).
 pub(crate) fn update_due(last: Option<u64>, now: u64) -> bool {
     last.is_none_or(|last| now < last || now - last >= UPDATE_EVERY_SECS)
@@ -160,7 +121,6 @@ fn unix_now() -> u64 {
 
 struct Output {
     success: bool,
-    stdout: String,
     stderr: String,
 }
 
@@ -241,8 +201,8 @@ fn read_to_end(pipe: Option<impl Read + Send + 'static>) -> Result<tokio::sync::
 /// yt-dlp from the official release.
 pub struct YtDlp {
     bin: PathBuf,
-    /// How long a search and a download may run: `SEARCH_TIMEOUT` and `DOWNLOAD_TIMEOUT`.
-    limits: (Duration, Duration),
+    /// How long a download may run: `DOWNLOAD_TIMEOUT`.
+    limit: Duration,
     /// `-U` runs one at a time, so that a second failing call finds the stamp already written.
     update: tokio::sync::Mutex<()>,
 }
@@ -255,14 +215,14 @@ impl YtDlp {
 
     /// A yt-dlp that is already in place.
     pub fn with_binary(bin: PathBuf) -> Self {
-        Self { bin, limits: (SEARCH_TIMEOUT, DOWNLOAD_TIMEOUT), update: tokio::sync::Mutex::new(()) }
+        Self { bin, limit: DOWNLOAD_TIMEOUT, update: tokio::sync::Mutex::new(()) }
     }
 
     /// Tests that drop a call on purpose: the call must not end first at its own time limit,
     /// which a loaded machine can reach before a fake has even started.
     #[cfg(all(test, unix))]
-    pub(crate) fn with_limits(mut self, limit: Duration) -> Self {
-        self.limits = (limit, limit);
+    pub(crate) fn with_limit(mut self, limit: Duration) -> Self {
+        self.limit = limit;
         self
     }
 
@@ -282,6 +242,8 @@ impl YtDlp {
         let (out_pipe, err_pipe) = (process.take_stdout(), process.take_stderr());
         // The job exists before the readers: if one cannot start, the process is stopped with it.
         let mut job = Job { process: Some(process), partials: partials.to_vec() };
+        // Nothing reads yt-dlp's stdout (a download says what it did in the file), but it is drained,
+        // so a full pipe never stops the process.
         let stdout = read_to_end(out_pipe)?;
         let stderr = read_to_end(err_pipe)?;
         let exited = async {
@@ -299,25 +261,27 @@ impl YtDlp {
         let pipes = async { (stdout.await, stderr.await) };
         let output_error = |why: &str| FetchError::Failed(format!("cannot read yt-dlp's output: {why}"));
         let (stdout, stderr) = tokio::time::timeout(PIPE_SETTLE, pipes).await.map_err(|_| output_error("its pipes stayed open"))?;
-        let stdout = stdout.map_err(|_| output_error("the reader stopped"))?;
+        stdout.map_err(|_| output_error("the reader stopped"))?;
         let stderr = stderr.map_err(|_| output_error("the reader stopped"))?;
-        Ok(Output { success: status.success(), stdout, stderr })
+        Ok(Output { success: status.success(), stderr })
     }
 
     /// `run`, and the same run again on two outputs, each at most once per call, whatever the order:
     /// - an extraction error (YouTube changed): one `-U` per 24 h, then one more try;
-    /// - a refusal (`HTTP Error 403`), only when `refusal_retry` holds (a download): one more try, after
-    ///   the files of the refused one are deleted. The owner's rule (2026-12-15) for a transient refusal,
+    /// - a refusal (`HTTP Error 403`): one more try, after the files of the refused one (`files`) are
+    ///   deleted. The owner's rule (2026-12-15) for a transient refusal,
     ///   measured at about 1 in 6 downloads: a retry fails alone with about the same odds, so both fail
     ///   in about 1 in 36. Never on another error, and a refusal never runs `-U`.
     ///
     /// So a call runs yt-dlp at most 3 times, plus one `-U`.
-    async fn run_updating(&self, args: &[String], limit: Duration, partials: &[PathBuf], refusal_retry: Option<&[PathBuf]>) -> Result<Output, FetchError> {
+    async fn run_updating(&self, args: &[String], limit: Duration, partials: &[PathBuf], files: &[PathBuf]) -> Result<Output, FetchError> {
         let (mut updated, mut retried) = (false, false);
         loop {
             let output = self.run(args, limit, partials).await?;
             if output.refused() {
-                let Some(files) = refusal_retry.filter(|_| !retried) else { return Ok(output) };
+                if retried {
+                    return Ok(output);
+                }
                 retried = true;
                 tracing::warn!(at_ms = crate::timeline::at_ms(), error = %output.error_text(), "yt-dlp was refused: one more try");
                 for file in files.iter().chain(partials) {
@@ -360,20 +324,7 @@ impl YtDlp {
 }
 
 #[async_trait::async_trait]
-impl AudioFetcher for YtDlp {
-    async fn find(&self, kind: SourceKind, title: &str, artist: &str, duration_ms: u64) -> Result<Option<String>, FetchError> {
-        let started = std::time::Instant::now();
-        let output = self.run_updating(&search_args(artist, title), self.limits.0, &[], None).await?;
-        if output.failed() {
-            return Err(FetchError::Failed(output.error_text()));
-        }
-        let results = parse_results(&output.stdout);
-        let chosen = pick_equivalent(kind, title, duration_ms, &results);
-        let ids: Vec<&str> = results.iter().map(|r| r.id.as_str()).collect();
-        tracing::info!(at_ms = crate::timeline::at_ms(), how = "yt-dlp", ms = started.elapsed().as_millis() as u64, ?ids, ?chosen, "sync search");
-        Ok(chosen)
-    }
-
+impl AudioDownload for YtDlp {
     fn known(&self, video_id: &str) -> Result<Option<String>, FetchError> {
         known_youtube_video(video_id)
     }
@@ -382,7 +333,7 @@ impl AudioFetcher for YtDlp {
         check_video_id(video_id)?;
         let files = audio_paths(dir, video_id);
         let partials = partial_files(&files);
-        let result = self.run_updating(&download_args(video_id, dir), self.limits.1, &partials, Some(&files)).await;
+        let result = self.run_updating(&download_args(video_id, dir), self.limit, &partials, &files).await;
         let written = files.iter().find(|file| file.is_file()).cloned();
         let failure = match (result, &written) {
             (Ok(output), _) if output.failed() => FetchError::Failed(output.error_text()),
@@ -398,8 +349,8 @@ impl AudioFetcher for YtDlp {
     }
 }
 
-/// The yt-dlp the app keeps for its whole life, provisioned ([`YtDlp::new`]) by the first `find` or
-/// `download`, never earlier (`known` runs nothing). A failed provisioning is that call's error and
+/// The yt-dlp the app keeps for its whole life, provisioned ([`YtDlp::new`]) by the first `download`,
+/// never earlier (`known` runs nothing). A failed provisioning is that call's error and
 /// leaves it unprovisioned: a session ends on that error, so each session tries at most once and the
 /// next session tries again.
 pub struct OnDemandYtDlp(OnDemand<YtDlp, FetchError>);
@@ -420,11 +371,7 @@ impl OnDemandYtDlp {
 }
 
 #[async_trait::async_trait]
-impl AudioFetcher for OnDemandYtDlp {
-    async fn find(&self, kind: SourceKind, title: &str, artist: &str, duration_ms: u64) -> Result<Option<String>, FetchError> {
-        self.0.get().await?.find(kind, title, artist, duration_ms).await
-    }
-
+impl AudioDownload for OnDemandYtDlp {
     fn known(&self, video_id: &str) -> Result<Option<String>, FetchError> {
         known_youtube_video(video_id)
     }

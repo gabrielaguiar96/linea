@@ -1,8 +1,8 @@
 //! The sync's audio when it comes from YouTube: the equivalent upload is found by YouTube's own video
 //! search (`linea_core::youtube::YouTubeVideos`, the WEB client, one call), and its audio is
-//! downloaded by yt-dlp. That search replaced yt-dlp's own (`ytsearch5`), measured at 7.2–7.4 s a
-//! call on the Mac against about 1 s (task 10): there is no fallback from one to the other. Which
-//! result carries the same audio is still `pick_equivalent`'s alone.
+//! downloaded by yt-dlp ([`AudioDownload`]). That search replaced yt-dlp's own (`ytsearch5`, removed),
+//! measured at 7.2–7.4 s a call on the Mac against about 1 s (task 10): the app and the examples
+//! search only this way. Which result carries the same audio is still `pick_equivalent`'s alone.
 //!
 //! The sync's question is not the 🔍's: it needs the exact upload that is playing (the same length,
 //! the same intro), and the 🔍 (YouTube Music) is for the song a person wants. Measured on
@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use linea_core::youtube::{SearchResult, Searcher};
-use linea_sync::fetch::{pick_equivalent, AudioFetcher, Candidate, FetchError, SourceKind};
+
+use super::{pick_equivalent, AudioDownload, AudioFetcher, Candidate, FetchError, SourceKind};
 
 /// How many results the rule sees: yt-dlp's `ytsearch5`, the search the rule was measured on
 /// (spike: 12/12 browser clips, 10/12 app clips).
@@ -24,11 +25,11 @@ const RESULTS: usize = 5;
 /// `find` by the video search (`searcher`); `known` and `download` by `audio` (yt-dlp).
 pub struct SearchedAudio {
     searcher: Arc<dyn Searcher>,
-    audio: Arc<dyn AudioFetcher>,
+    audio: Arc<dyn AudioDownload>,
 }
 
 impl SearchedAudio {
-    pub fn new(searcher: Arc<dyn Searcher>, audio: Arc<dyn AudioFetcher>) -> Self {
+    pub fn new(searcher: Arc<dyn Searcher>, audio: Arc<dyn AudioDownload>) -> Self {
         Self { searcher, audio }
     }
 }
@@ -56,11 +57,11 @@ pub(crate) fn candidates(results: &[SearchResult]) -> Vec<Candidate> {
 impl AudioFetcher for SearchedAudio {
     async fn find(&self, kind: SourceKind, title: &str, artist: &str, duration_ms: u64) -> Result<Option<String>, FetchError> {
         let started = std::time::Instant::now();
-        let results = self.searcher.search(&query(title, artist)).await.map_err(|error| FetchError::Failed(format!("youtube videos: {error}")))?;
+        let results = self.searcher.search(&query(title, artist)).await.map_err(|error| FetchError::Search(error.to_string()))?;
         let candidates = candidates(&results);
         let chosen = pick_equivalent(kind, title, duration_ms, &candidates);
         let ids: Vec<&str> = candidates.iter().map(|c| c.id.as_str()).collect();
-        tracing::info!(at_ms = linea_sync::timeline::at_ms(), how = "youtube-videos", ms = started.elapsed().as_millis() as u64, ?ids, ?chosen, "sync search");
+        tracing::info!(at_ms = crate::timeline::at_ms(), how = "youtube-videos", ms = started.elapsed().as_millis() as u64, ?ids, ?chosen, "sync search");
         Ok(chosen)
     }
 
@@ -97,10 +98,7 @@ mod tests {
 
     struct NoAudio;
     #[async_trait::async_trait]
-    impl AudioFetcher for NoAudio {
-        async fn find(&self, _: SourceKind, _: &str, _: &str, _: u64) -> Result<Option<String>, FetchError> {
-            unreachable!("the search is the app's, never the audio fetcher's")
-        }
+    impl AudioDownload for NoAudio {
         fn known(&self, _: &str) -> Result<Option<String>, FetchError> {
             Ok(None)
         }
@@ -122,7 +120,7 @@ mod tests {
     /// (`scripts/fixtures/capture-youtube-videos.sh roses`), and keeps the request body it got.
     fn captured_roses() -> (String, Arc<Mutex<Vec<String>>>) {
         use std::io::{BufRead, BufReader, Read, Write};
-        const SEARCH: &str = include_str!("../../crates/linea-core/src/youtube/fixtures/videos-roses.json");
+        const SEARCH: &str = include_str!("../../../linea-core/src/youtube/fixtures/videos-roses.json");
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let bodies = Arc::new(Mutex::new(Vec::new()));
@@ -198,10 +196,13 @@ mod tests {
         assert_eq!(audio.find(SourceKind::App, "Song", "Artist", 200_000).await.unwrap(), None);
     }
 
-    /// A failed search is the session's `search` failure: nothing else is tried.
+    /// A failed search is the session's `search` failure: nothing else is tried, and its error says
+    /// the search failed (not yt-dlp, which never searches).
     #[tokio::test]
     async fn a_failed_search_is_an_error() {
         let (audio, _) = searched(Err(SearchError::Changed));
-        assert!(matches!(audio.find(SourceKind::App, "Song", "Artist", 200_000).await, Err(FetchError::Failed(_))));
+        let error = audio.find(SourceKind::App, "Song", "Artist", 200_000).await.unwrap_err();
+        assert!(matches!(&error, FetchError::Search(_)), "{error:?}");
+        assert_eq!(error.to_string(), "youtube video search: the search answer changed shape");
     }
 }

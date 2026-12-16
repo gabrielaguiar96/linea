@@ -2092,6 +2092,7 @@ dependencies = [
  "async-trait",
  "flate2",
  "hound",
+ "linea-core",
  "linea-proc",
  "opus",
  "regex",

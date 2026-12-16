@@ -14,6 +14,7 @@ rubato = "0.16"
 hound = "3"
 thiserror = "2"
 linea-proc = { path = "../linea-proc" }
+linea-core = { path = "../linea-core" }
 async-trait = "0.1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls-native-roots"] }
 serde = { version = "1", features = ["derive"] }

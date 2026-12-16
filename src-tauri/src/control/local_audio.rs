@@ -3,10 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use linea_sync::fetch::{youtube_video_id, AudioFetcher, FetchError, OnDemandYtDlp, SourceKind};
+use linea_sync::fetch::{youtube_video_id, AudioFetcher, FetchError, OnDemandYtDlp, SearchedAudio, SourceKind};
 use sha2::{Digest, Sha256};
-
-use crate::sync_search::SearchedAudio;
 
 /// The audio the control server was given for the sync: a file, and the player's video it is the
 /// audio of (`player/audio`), or no video (`fake --audio`, served as `local-<hash>`). The id names

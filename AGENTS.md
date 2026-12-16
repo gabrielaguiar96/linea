@@ -93,7 +93,7 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
     `music/get_queue`. `scripts/fixtures/capture-youtube-music.sh` captures its test answers.
   - **the audio sync's search is YouTube's own video search** (`crates/linea-core/src/youtube/videos.rs`,
     the WEB client, "Type: Video", one call): the exact upload that is playing, the same length and
-    intro, which YouTube Music leaves out of its answers (`src-tauri/src/sync_search.rs` has the
+    intro, which YouTube Music leaves out of its answers (`crates/linea-sync/src/fetch/searched.rs` has the
     measurement). The query is the artist and the title as the source reports them.
     `scripts/fixtures/capture-youtube-videos.sh` captures its test answers.
 - **Seams, control builds only**, every one the app reads (the release guard in `ci.yml` checks none

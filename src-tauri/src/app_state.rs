@@ -18,7 +18,7 @@ use linea_sync::align::LyricLine as SyncLine;
 use linea_sync::asr::{OnDemandServer, Transcriber};
 use linea_sync::fetch::AudioFetcher;
 #[cfg(not(feature = "control"))]
-use linea_sync::fetch::OnDemandYtDlp;
+use linea_sync::fetch::{OnDemandYtDlp, SearchedAudio};
 use linea_sync::session::{self, SyncRequest, SyncUpdate};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc;
@@ -26,8 +26,6 @@ use tokio::sync::mpsc;
 use crate::player::frame::{FrameApi, FrameServer};
 use crate::player::store;
 use crate::player::window::WindowWatch;
-#[cfg(not(feature = "control"))]
-use crate::sync_search::SearchedAudio;
 
 pub const STATE_EVENT: &str = "linea://state";
 /// The player's commands to the frame, emitted only to `main`.
@@ -45,7 +43,7 @@ pub struct AppContext {
     pub player: Arc<YouTubePlayer>,
     /// The player's frame, on its own port for the app's whole life.
     pub frame: FrameServer,
-    /// YouTube Music's search, in the system's language: the 🔍's (the sync has its own, `crate::sync_search`).
+    /// YouTube Music's search, in the system's language: the 🔍's (the sync has its own, `linea_sync::fetch::SearchedAudio`).
     pub youtube_music: YouTubeMusic,
     /// The ticker's last reading of the window, shared with the paths that hide and show it.
     pub window_watch: WindowWatch,
@@ -167,7 +165,7 @@ impl AppContext {
         let cache = linea_core::cache_root();
         #[cfg(feature = "control")]
         let sync_audio = AudioSlot::default();
-        // The sync finds the playing upload with YouTube's video search, not the 🔍's (`crate::sync_search`).
+        // The sync finds the playing upload with YouTube's video search, not the 🔍's (`linea_sync::fetch::SearchedAudio`).
         let searcher: Arc<dyn Searcher> = Arc::new(YouTubeVideos::new(ends.sync_search, locale));
         #[cfg(feature = "control")]
         let fetcher = sync_fetcher(std::env::var("LINEA_SYNC_OFFLINE").ok().as_deref(), cache.clone(), sync_audio.clone(), searcher);
