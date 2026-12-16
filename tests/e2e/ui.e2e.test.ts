@@ -206,7 +206,8 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
 
   test("a_track_change_through_nothing_never_resizes_the_window", async () => {
     // A player that lets the track go for a moment between two songs: nothing playing for less than the
-    // mini-player's debounce (`COMPACT_DEBOUNCE_MS`, 350 ms) never moves the window (Review Focus 5).
+    // mini-player's debounce (`COMPACT_DEBOUNCE_MS`, 600 ms: two 250 ms state ticks plus a margin, since a
+    // gap shorter than a tick can show for two) never moves the window (Review Focus 5).
     await play("the cure", 60_000);
     expect(await windowAt(COLUMN)).toBe(true);
     expect(await surfaceIs("column")).toBe(true);
@@ -254,7 +255,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
   }, TEST_LIMIT);
 
   test("from_nothing_playing_a_slow_song_without_lyrics_never_moves_the_window", async () => {
-    // The lookup outlasts the mini-player's debounce (0.8 s against 350 ms): while the lyrics resolve the
+    // The lookup outlasts the mini-player's debounce (1.5 s against 600 ms): while the lyrics resolve the
     // window keeps its size, and the outcome (no lyrics: the mini-player) is where it already is.
     await play("the cure", 60_000);
     expect(await windowAt(COLUMN)).toBe(true);

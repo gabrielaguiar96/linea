@@ -30,6 +30,8 @@ use crate::player::window::WindowWatch;
 pub const STATE_EVENT: &str = "linea://state";
 /// The player's commands to the frame, emitted only to `main`.
 pub const PLAYER_COMMAND_EVENT: &str = "linea://player-command";
+/// How often the state reaches the UI. Mirrored by `STATE_TICK_MS` in `src/lib/autoCompact.ts`, whose
+/// mini-player debounce is two ticks plus a margin.
 const TICK: Duration = Duration::from_millis(250);
 
 /// Shared app objects: the hub follows the router, which picks the clock owner by its one rule
