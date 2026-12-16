@@ -16,3 +16,13 @@ export function columnLayout(width: number, height: number): { lyrics: Rect; blo
     block: { x: BOTTOM_BLOCK.marginX, width: Math.max(0, width - 2 * BOTTOM_BLOCK.marginX), bottom: BOTTOM_BLOCK.marginBottom },
   };
 }
+
+/**
+ * The scroll that rests the current line's middle at `anchor` of the scroller's height (`row` measured
+ * from the scroller: its `offsetTop` and `offsetHeight`). No current line, or one too near the top to
+ * reach the anchor, scrolls to the top.
+ */
+export function anchorScrollTop(row: { offsetTop: number; offsetHeight: number } | null, anchor: number, clientHeight: number): number {
+  if (row === null) return 0;
+  return Math.max(0, row.offsetTop + row.offsetHeight / 2 - anchor * clientHeight);
+}

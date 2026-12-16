@@ -9,8 +9,8 @@
    * The lyrics in the YouTube surface's panel, never over the video: the same list as the regular window
    * (`LyricLines`: the look, the follow, the karaoke, the dots), with the same pill (`pill`, App's
    * `cuedSyncPill`) in the same band, reserved whenever there are lines. The lines do not seek on a tap
-   * here, as before. The size is today's (`lyricsFontSize` of the panel) until the YouTube mode gets its
-   * own (Task 7 of the redesign plan).
+   * here and do not drag the window, as before. The size is today's (`lyricsFontSize` of the panel)
+   * until the YouTube mode gets its own (Task 7 of the redesign plan).
    */
   let {
     lines,
@@ -51,6 +51,7 @@
       padX={LYRICS_HORIZONTAL_INSET}
       {pill}
       reserveBand
+      drag={false}
     />
   {:else}
     <p class="pl__empty">
