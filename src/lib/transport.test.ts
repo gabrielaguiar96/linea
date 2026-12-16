@@ -79,16 +79,20 @@ describe("fractionAtX", () => {
 
 describe("formatRemaining", () => {
   test("leva o sinal: 3480000ms de faixa aos 21000ms restam -57:39", () => {
-    expect(formatRemaining(21000, 3480000)).toBe("-57:39");
+    expect(formatRemaining(21000, 3480000)).toBe("−57:39");
   });
 
   test("no fim exato é -0:00, e nunca passa disso", () => {
-    expect(formatRemaining(1000, 1000)).toBe("-0:00");
+    expect(formatRemaining(1000, 1000)).toBe("−0:00");
     // Posição interpolada além do fim NÃO pode virar tempo negativo.
-    expect(formatRemaining(5000, 1000)).toBe("-0:00");
+    expect(formatRemaining(5000, 1000)).toBe("−0:00");
   });
 
-  test("sem duração é travessão, não -0:00", () => {
+  test("o sinal é o menos tipográfico (U+2212), com a duração conhecida", () => {
+    expect(formatRemaining(84_000, 227_000)).toBe("\u22122:23");
+  });
+
+  test("sem duração é travessão, não −0:00", () => {
     expect(formatRemaining(1000, 0)).toBe("—");
     expect(formatRemaining(0, 0)).toBe("—");
   });

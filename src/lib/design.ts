@@ -87,10 +87,8 @@ export type LyricRole = keyof typeof LYRICS_OPACITY;
 /**
  * Preferência de tamanho da letra (`LineaDesign.LyricTextScale`, A11YCOPY-09).
  *
- * O default é `large`, NÃO `medium` — `LyricTextScale.resolve` cai em `.large`
- * quando não há nada gravado. Passar 1 aqui encolhe a letra em 20% em relação
- * ao app nativo; a medição óptica pegou isso (linha de 28pt virando 23pt),
- * o olho não.
+ * O default é `medium` (1): o redesenho mede a letra por `lyricFontPx` (`look.ts`), que já
+ * entrega o tamanho final, e a escala do usuário só multiplica esse número.
  */
 export type LyricTextScaleName = "small" | "medium" | "large";
 
@@ -100,11 +98,11 @@ export const LYRIC_TEXT_SCALE = {
   large: 1.2,
 } as const;
 
-export const DEFAULT_LYRIC_TEXT_SCALE = LYRIC_TEXT_SCALE.large;
+export const DEFAULT_LYRIC_TEXT_SCALE = LYRIC_TEXT_SCALE.medium;
 
-/** O multiplicador de um nome de escala, com `large` como último recurso. */
+/** O multiplicador de um nome de escala, com `medium` como último recurso. */
 export function lyricTextScale(name: string | undefined): number {
-  return LYRIC_TEXT_SCALE[(name ?? "large") as LyricTextScaleName] ?? DEFAULT_LYRIC_TEXT_SCALE;
+  return LYRIC_TEXT_SCALE[(name ?? "medium") as LyricTextScaleName] ?? DEFAULT_LYRIC_TEXT_SCALE;
 }
 
 /**

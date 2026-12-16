@@ -9,7 +9,8 @@
 // than the old cover's wash.
 import { type HSB, SURFACE_SATURATE_BOOST, brightnessScaled, hsbToRgb, saturate } from "../lib/coverTint";
 import { COVER_SCRIMS } from "../lib/design";
-import { type RGB, contrastRatio, relativeLuminance } from "../lib/lyricLens";
+import { type RGB, contrastRatio, relativeLuminance } from "../lib/contrast";
+import { crop16x9 } from "../lib/veil";
 
 export const BACKDROP = {
   /** The blur over the thumbnail (CSS px). */
@@ -88,15 +89,14 @@ export function readThumbnail(image: HTMLImageElement): { src: string; cells: RG
     const width = image.naturalWidth;
     const height = image.naturalHeight;
     if (width < 1 || height < 1) return null;
-    const cropH = Math.min(height, (width * 9) / 16);
-    const cropW = Math.min(width, (cropH * 16) / 9);
+    const crop = crop16x9(width, height);
     const picture = document.createElement("canvas");
     picture.width = BACKDROP.imageWidth;
     picture.height = BACKDROP.imageHeight;
     const context = picture.getContext("2d");
     if (context === null) return null;
     context.imageSmoothingQuality = "high";
-    context.drawImage(image, (width - cropW) / 2, (height - cropH) / 2, cropW, cropH, 0, 0, picture.width, picture.height);
+    context.drawImage(image, crop.x, crop.y, crop.width, crop.height, 0, 0, picture.width, picture.height);
 
     const grid = document.createElement("canvas");
     grid.width = BACKDROP.cols;

@@ -11,6 +11,12 @@ import type { SyncStatus } from "./state";
  */
 export const SYNC_PILL_CLEARANCE = 44;
 
+/**
+ * The band the pill reserves at the top of the lyrics' rectangle (`PILL.top` + `PILL.height` + air):
+ * no line is ever under the pill. Replaces `SYNC_PILL_CLEARANCE`, which goes with its last importers.
+ */
+export const SYNC_PILL_BAND = 42;
+
 /** How long a cue shows: the old "approximate timing" pill's 4 s (`.ptc__approx`, `APPROXIMATE_CUE_MS`). */
 export const SYNC_CUE_MS = APPROXIMATE_CUE_MS;
 
@@ -77,4 +83,14 @@ export function syncPillIsCue(synced: boolean, sync: SyncStatus | null): boolean
 /** The pill `shownMs` after `text` first showed: a cue is gone after `SYNC_CUE_MS`. */
 export function shownSyncPill(text: string | null, cue: boolean, shownMs: number): string | null {
   return text !== null && cue && shownMs >= SYNC_CUE_MS ? null : text;
+}
+
+/**
+ * The pill's look: "working" while a sync runs, "done" once it corrected timed lyrics, "plain" for
+ * everything else (no sync yet, no timing, an ended sync that changed nothing).
+ */
+export function syncPillKind(synced: boolean, sync: SyncStatus | null): "working" | "done" | "plain" {
+  if (sync === null || sync.status === "unavailable") return "plain";
+  if (sync.status === "corrected") return synced ? "done" : "plain";
+  return "working";
 }
