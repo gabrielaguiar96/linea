@@ -6,6 +6,7 @@ use linea_core::playback::NowPlaying;
 
 use crate::choose::choose;
 use crate::own::{is_own_session, OwnIdentity};
+use crate::presence::QUIET_LIMIT_MS;
 
 /// How long a track survives its player going blank: a track change often blanks the title for
 /// a few hundred ms, and that must not reset the lyrics.
@@ -14,21 +15,26 @@ pub const EMPTY_GRACE_MS: u64 = 1_000;
 #[derive(Default)]
 struct State {
     current: Option<NowPlaying>,
-    /// When the current track's player went blank; the track is held for `EMPTY_GRACE_MS`.
+    /// When the current track's player went blank (or the source stopped answering); the track is
+    /// held for `hold_ms` from then.
     blank_since: Option<u64>,
+    hold_ms: u64,
     /// What replaces the held track once the grace runs out (a paused player, or nothing).
     after_grace: Option<NowPlaying>,
     failing: bool,
 }
 
 impl State {
-    fn hold(&mut self, replacement: Option<NowPlaying>, now_ms: u64) {
+    /// Hold the current track from `now_ms` (or from the start of a hold already running) for
+    /// `hold_ms`, then give it up for `replacement`.
+    fn hold(&mut self, replacement: Option<NowPlaying>, now_ms: u64, hold_ms: u64) {
         if self.blank_since.is_none() {
-            tracing::info!(source = ?self.current.as_ref().map(|np| &np.source), "media track blank: held for the grace");
+            tracing::info!(source = ?self.current.as_ref().map(|np| &np.source), hold_ms, "media track blank: held for the grace");
+            self.hold_ms = hold_ms;
         }
         let since = *self.blank_since.get_or_insert(now_ms);
         self.after_grace = replacement;
-        if now_ms.saturating_sub(since) > EMPTY_GRACE_MS {
+        if now_ms.saturating_sub(since) > self.hold_ms {
             tracing::info!(blank_ms = now_ms.saturating_sub(since), "media track blank past the grace: given up");
             self.settle(self.after_grace.clone());
         }
@@ -53,6 +59,9 @@ fn owner_blanked(current: Option<&NowPlaying>, chosen: &NowPlaying) -> bool {
 pub struct Latest {
     state: Arc<Mutex<State>>,
     own: OwnIdentity,
+    /// The source lists nothing and reports only changes (the Mac's MediaRemote): a blank is held
+    /// paused for `QUIET_LIMIT_MS` instead of `EMPTY_GRACE_MS` (`event_driven`).
+    event_driven: bool,
 }
 
 /// Filters the own session by the rule of the OS this runs on: every reader starts from here.
@@ -65,7 +74,23 @@ impl Default for Latest {
 impl Latest {
     /// A cache that filters the own session by `own` (tests use any OS's rule).
     pub fn with_own(own: OwnIdentity) -> Self {
-        Self { state: Arc::default(), own }
+        Self { state: Arc::default(), own, event_driven: false }
+    }
+
+    /// The cache of a source that lists no players and reports only changes (the Mac's
+    /// MediaRemote). The polled readers own a player's presence by the system's listing
+    /// (`presence.rs`); this one has no listing, so the cache owns it, with one rule:
+    /// - a blank (an empty report: the player stopped, or MediaRemote blinked) holds the track,
+    ///   paused where its clock was, for `QUIET_LIMIT_MS`; the same track coming back keeps its
+    ///   epoch, another track replaces it at once, and past the limit it is given up;
+    /// - the source not answering ([`Latest::unanswered`]: the adapter stopped and is being
+    ///   restarted) holds the track as it was, its clock running, for `QUIET_LIMIT_MS`, then gives
+    ///   it up; the restarted adapter's first report settles it.
+    ///
+    /// A seek's re-read (`refresh_if_newer`) is refused while a track is held.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn event_driven(own: OwnIdentity) -> Self {
+        Self { state: Arc::default(), own, event_driven: true }
     }
 
     /// The rule that tells Linea's own session apart.
@@ -113,10 +138,26 @@ impl Latest {
         self.forget_own(&mut state);
         let owner = state.current.as_ref().map(|np| np.source.clone());
         match choose(sessions, owner.as_deref()) {
-            Some(chosen) if owner_blanked(state.current.as_ref(), &chosen) => state.hold(Some(chosen), now_ms),
+            Some(chosen) if owner_blanked(state.current.as_ref(), &chosen) => state.hold(Some(chosen), now_ms, EMPTY_GRACE_MS),
             Some(chosen) => state.settle(Some(chosen)),
-            None if state.current.is_some() => state.hold(None, now_ms),
+            None if state.current.is_some() && self.event_driven => {
+                if state.current.as_ref().is_some_and(|np| np.playing) {
+                    state.current = state.current.take().map(|np| NowPlaying { position_ms: np.position_now(now_ms), position_at_ms: now_ms, playing: false, ..np });
+                }
+                state.hold(None, now_ms, QUIET_LIMIT_MS);
+            }
+            None if state.current.is_some() => state.hold(None, now_ms, EMPTY_GRACE_MS),
             None => {}
+        }
+    }
+
+    /// The source did not answer at `now_ms` (the Mac's adapter stopped): its track is held as it
+    /// was, its clock running, for `QUIET_LIMIT_MS` (see [`Latest::event_driven`]).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn unanswered(&self, now_ms: u64) {
+        let mut state = self.lock();
+        if state.current.is_some() {
+            state.hold(None, now_ms, QUIET_LIMIT_MS);
         }
     }
 
@@ -145,7 +186,8 @@ impl Latest {
     pub fn current_at(&self, now_ms: u64) -> Option<NowPlaying> {
         let mut state = self.lock();
         self.forget_own(&mut state);
-        if let Some(since) = state.blank_since.filter(|since| now_ms.saturating_sub(*since) > EMPTY_GRACE_MS) {
+        let hold_ms = state.hold_ms;
+        if let Some(since) = state.blank_since.filter(|since| now_ms.saturating_sub(*since) > hold_ms) {
             tracing::info!(blank_ms = now_ms.saturating_sub(since), "media track blank past the grace: given up");
             let replacement = state.after_grace.clone();
             state.settle(replacement);

@@ -424,3 +424,165 @@ mod own_session {
         }
     }
 }
+
+/// A source that stops answering, by reader: the polled ones (MPRIS, GSMTC) by the system's listing
+/// (`presence.rs`), the Mac's MediaRemote by its cache (`Latest::event_driven`). One limit for all,
+/// `QUIET_LIMIT_MS`.
+mod quiet_sources {
+    use super::np;
+    use crate::own::{Os, OwnIdentity};
+    use crate::presence::Presence;
+    use crate::{Latest, QUIET_LIMIT_MS};
+    use linea_core::playback::NowPlaying;
+    use linea_core::player::OwnCell;
+
+    const CHROME: &str = "mpris:chromium.instance1";
+    const NO_ANSWER: Result<Option<NowPlaying>, &str> = Err("Did not receive a reply");
+
+    fn linux() -> OwnIdentity {
+        OwnIdentity::for_os(Os::Linux, std::path::Path::new("/x/linea"), OwnCell::default())
+    }
+
+    /// Chrome playing "Song" at 10 s, read at 1 s.
+    fn song() -> NowPlaying {
+        NowPlaying { position_ms: 10_000, ..np(CHROME, "Song", true, 1_000) }
+    }
+
+    /// One poll of a polled reader: the listing, then each listed player's read.
+    fn poll(presence: &mut Presence, latest: &Latest, reads: Vec<(&str, Result<Option<NowPlaying>, &str>)>, at: u64) -> Option<NowPlaying> {
+        presence.listed(&reads.iter().map(|(name, _)| name.to_string()).collect::<Vec<_>>());
+        let players = reads.into_iter().filter_map(|(name, outcome)| presence.answered(name, outcome, at)).collect();
+        latest.update(Ok(players), at);
+        latest.current_at(at)
+    }
+
+    /// A player the system still lists but that misses its reads (Chrome under load) is still there,
+    /// at its last answer, its clock running, for `QUIET_LIMIT_MS`: no blank, so nothing gives the
+    /// track up. Past the limit it reads as paused where its clock was at the limit, and stays while
+    /// listed; answering again, it plays on. Leaving the list takes it away; an answer with no track
+    /// is a blank (`Latest`'s grace).
+    #[test]
+    fn a_listed_player_that_does_not_answer_is_its_last_answer_then_paused_past_the_limit() {
+        let mut presence = Presence::new("mpris player");
+        let latest = Latest::with_own(linux());
+        poll(&mut presence, &latest, vec![(CHROME, Ok(Some(song())))], 1_000).expect("the track");
+        // A read every 250 ms that gets no answer: the same track, its clock running, up to the limit.
+        let mut at = 1_000;
+        while at < 1_250 + QUIET_LIMIT_MS {
+            at += 250;
+            let held = poll(&mut presence, &latest, vec![(CHROME, NO_ANSWER)], at).expect("never blank while listed");
+            assert_eq!((held.title.as_str(), held.playing, held.position_at_ms), ("Song", true, 1_000), "at {at}");
+            assert_eq!(held.position_now(at), 10_000 + (at - 1_000));
+        }
+        // Past the limit (the first miss was at 1 250 ms): paused at the clock of the limit, still there.
+        let stopped = 1_250 + QUIET_LIMIT_MS;
+        for at in [stopped + 250, stopped + 60_000] {
+            let held = poll(&mut presence, &latest, vec![(CHROME, NO_ANSWER)], at).expect("still listed");
+            assert_eq!((held.title.as_str(), held.playing, held.position_ms), ("Song", false, 10_000 + (stopped - 1_000)), "at {at}");
+        }
+        let back = poll(&mut presence, &latest, vec![(CHROME, Ok(Some(NowPlaying { position_ms: 100_000, ..np(CHROME, "Song", true, stopped + 60_250) })))], stopped + 60_250);
+        assert_eq!(back.map(|np| (np.playing, np.position_ms)), Some((true, 100_000)), "it answers again");
+        // An answer with no track is a blank, and a later miss keeps that blank.
+        assert!(presence.answered(CHROME, Ok::<_, &str>(None), stopped + 60_500).is_none());
+        assert!(presence.answered(CHROME, NO_ANSWER, stopped + 60_750).is_none());
+        // Off the list, it is gone: a miss after that is nothing.
+        presence.answered(CHROME, Ok::<_, &str>(Some(song())), stopped + 61_000);
+        presence.listed(&[]);
+        assert!(presence.answered(CHROME, NO_ANSWER, stopped + 61_250).is_none());
+    }
+
+    /// The held clock never runs past the track's length, and the limit hands the clock over: a hung
+    /// player keeps it from another that plays (the owner keeps the clock between equals) only until
+    /// the limit, then it is paused and the other one plays.
+    #[test]
+    fn a_hung_player_keeps_the_clock_only_until_the_limit_and_never_past_its_length() {
+        let mut presence = Presence::new("mpris player");
+        let latest = Latest::with_own(linux());
+        const SPOTIFY: &str = "mpris:spotify";
+        let short = NowPlaying { duration_ms: Some(20_000), ..song() };
+        poll(&mut presence, &latest, vec![(CHROME, Ok(Some(short)))], 1_000);
+        poll(&mut presence, &latest, vec![(CHROME, NO_ANSWER)], 1_250);
+        let spotify = |at| Ok(Some(np(SPOTIFY, "Other", true, at)));
+        let before = poll(&mut presence, &latest, vec![(CHROME, NO_ANSWER), (SPOTIFY, spotify(1_250 + QUIET_LIMIT_MS))], 1_250 + QUIET_LIMIT_MS).unwrap();
+        assert_eq!(before.source, CHROME, "within the limit the hung owner keeps the clock");
+        assert_eq!(before.position_now(1_250 + QUIET_LIMIT_MS), 20_000, "never past its length");
+        let after = poll(&mut presence, &latest, vec![(CHROME, NO_ANSWER), (SPOTIFY, spotify(1_500 + QUIET_LIMIT_MS))], 1_500 + QUIET_LIMIT_MS).unwrap();
+        assert_eq!(after.source, SPOTIFY, "past the limit the one that plays takes the clock");
+        let held = presence.answered(CHROME, NO_ANSWER, 1_750 + QUIET_LIMIT_MS).unwrap();
+        assert_eq!((held.playing, held.position_ms), (false, 20_000), "paused at its length");
+    }
+
+    /// The listing itself gets no answer (D-Bus `ListNames` or GSMTC `GetSessions` past its
+    /// timeout): every player of the last listing is read as unanswered, under the same limit.
+    #[test]
+    fn a_listing_that_does_not_answer_keeps_the_last_list() {
+        let mut presence = Presence::new("mpris player");
+        let latest = Latest::with_own(linux());
+        poll(&mut presence, &latest, vec![(CHROME, Ok(Some(song()))), ("mpris:vlc", Ok(None))], 1_000);
+        let read = |presence: &mut Presence, at| {
+            let players = presence.unlisted("Did not receive a reply", at);
+            latest.update(Ok(players), at);
+            latest.current_at(at)
+        };
+        let held = read(&mut presence, 5_000).expect("the last list stands");
+        assert_eq!((held.title.as_str(), held.playing, held.position_now(5_000)), ("Song", true, 14_000));
+        let past = read(&mut presence, 5_001 + QUIET_LIMIT_MS).expect("still the last list");
+        assert_eq!((past.playing, past.position_ms), (false, 10_000 + 4_000 + QUIET_LIMIT_MS), "paused past the limit");
+        // The listing answers again, without the player: gone.
+        presence.listed(&[]);
+        assert!(presence.unlisted("Did not receive a reply", 40_000).is_empty());
+    }
+
+    /// The Mac: MediaRemote reports one track, only when it changes. An empty report holds the track
+    /// paused where its clock was for the limit: the same track coming back keeps it (no new epoch),
+    /// another track replaces it at once, and past the limit it is given up.
+    #[test]
+    fn a_mediaremote_blank_holds_the_track_paused_for_the_limit() {
+        const MUSIC: &str = "mediaremote:com.apple.Music";
+        let latest = Latest::event_driven(linux());
+        let track = |at| NowPlaying { position_ms: 10_000, ..np(MUSIC, "Song", true, at) };
+        latest.update(Ok(vec![track(1_000)]), 1_000);
+        latest.update(Ok(vec![]), 3_000);
+        for at in [3_000, 3_000 + QUIET_LIMIT_MS] {
+            let held = latest.current_at(at).expect("held through the limit");
+            assert_eq!((held.title.as_str(), held.playing, held.position_now(at)), ("Song", false, 12_000), "at {at}");
+        }
+        assert!(latest.current_at(3_001 + QUIET_LIMIT_MS).is_none(), "past the limit: given up");
+        // Back within the limit: the same track; another track instead replaces it at once.
+        latest.update(Ok(vec![track(40_000)]), 40_000);
+        latest.update(Ok(vec![]), 41_000);
+        latest.update(Ok(vec![track(50_000)]), 50_000);
+        assert_eq!(latest.current_at(50_000).map(|np| (np.title, np.playing)), Some(("Song".to_string(), true)));
+        latest.update(Ok(vec![]), 51_000);
+        latest.update(Ok(vec![np(MUSIC, "Next", true, 51_200)]), 51_200);
+        assert_eq!(latest.current_at(51_200).unwrap().title, "Next");
+    }
+
+    /// The Mac's adapter stops and is restarted (1, 2, 4, 8 s apart): the source does not answer,
+    /// so its track is held as it was, its clock running, for the limit; the restarted adapter's
+    /// first report of the same track keeps it, and with no report the track is given up at the limit.
+    #[test]
+    fn a_stopped_mediaremote_adapter_holds_the_track_running_for_the_limit() {
+        const MUSIC: &str = "mediaremote:com.apple.Music";
+        let latest = Latest::event_driven(linux());
+        let track = NowPlaying { position_ms: 10_000, ..np(MUSIC, "Song", true, 1_000) };
+        latest.update(Ok(vec![track.clone()]), 1_000);
+        latest.unanswered(2_000);
+        let held = latest.current_at(17_000).expect("held while the adapter restarts");
+        assert_eq!((held.playing, held.position_now(17_000)), (true, 26_000));
+        latest.update(Ok(vec![NowPlaying { position_ms: 27_000, position_at_ms: 18_000, ..track.clone() }]), 18_000);
+        assert_eq!(latest.current_at(18_000).map(|np| np.position_ms), Some(27_000), "the restarted adapter's report settles it");
+        latest.unanswered(20_000);
+        assert!(latest.current_at(20_000 + QUIET_LIMIT_MS).is_some());
+        assert!(latest.current_at(20_001 + QUIET_LIMIT_MS).is_none(), "no report within the limit: given up");
+    }
+
+    /// The polled readers keep the 1 s grace for a blank: their listing owns presence.
+    #[test]
+    fn a_polled_reader_still_gives_a_blank_up_after_the_grace() {
+        let latest = Latest::with_own(linux());
+        latest.update(Ok(vec![song()]), 1_000);
+        latest.update(Ok(vec![]), 2_000);
+        assert!(latest.current_at(3_001).is_none());
+    }
+}

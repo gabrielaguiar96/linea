@@ -10,6 +10,7 @@ use linea_core::playback::{NowPlaying, NowPlayingSource, PlaybackAction};
 
 use super::{bus_name_for_source, now_playing_from_props, MprisPlayerProps, BUS_PREFIX};
 use crate::latest::{now_ms, spawn_poller, Latest, PollerHandle};
+use crate::presence::Presence;
 
 const DBUS_TIMEOUT: Duration = Duration::from_millis(200);
 const POLL: Duration = Duration::from_millis(250);
@@ -90,79 +91,36 @@ fn parse_metadata(meta: Option<&Variant<Box<dyn RefArg>>>, props: &mut MprisPlay
     }
 }
 
-/// What the reader knows of the players it reads. The one rule of a player's presence: it is there
-/// while the bus lists it (`ListNames`). A listed player whose `GetAll` gets no answer within
-/// `DBUS_TIMEOUT` is still there, read as its last answer (its clock runs on from that answer): under
-/// load, Chrome missed the 200 ms for seconds on end while it played (measured: the media e2e at load
-/// 6–7 on the Linux test machine, each miss a blank the reader used to give up after
-/// `EMPTY_GRACE_MS`, and the latency runs at load 26–53, a blank of about 44 s that restarted the
-/// track's sync session). Logged once per change: a player that leaves the bus, and one on the bus
-/// that does not answer (then back).
-#[derive(Default)]
-struct Watch {
-    listed: std::collections::HashSet<String>,
-    unanswered: std::collections::HashSet<String>,
-    /// Each listed player's last answer, as a track (`None`: it answered with no track).
-    last: HashMap<String, Option<NowPlaying>>,
-}
-
-impl Watch {
-    fn listed(&mut self, names: &[String]) {
-        for gone in self.listed.iter().filter(|name| !names.contains(name)) {
-            tracing::info!(player = %gone, "mpris player left the bus");
-        }
-        self.listed = names.iter().cloned().collect();
-        self.unanswered.retain(|name| names.contains(name));
-        self.last.retain(|name, _| names.contains(name));
-    }
-
-    /// The track of the listed player `bus_name` after its `GetAll` (`outcome`), read at `read_at`:
-    /// its answer, or without one its last answer.
-    fn answered<E: std::fmt::Display>(&mut self, bus_name: &str, outcome: Result<MprisPlayerProps, E>, read_at: u64) -> Option<NowPlaying> {
-        match outcome {
-            Ok(props) => {
-                if self.unanswered.remove(bus_name) {
-                    tracing::info!(player = %bus_name, "mpris player answers again");
-                }
-                let track = now_playing_from_props(bus_name, &props, read_at);
-                self.last.insert(bus_name.to_string(), track.clone());
-                track
-            }
-            Err(error) => {
-                if self.unanswered.insert(bus_name.to_string()) {
-                    tracing::warn!(player = %bus_name, %error, "mpris player on the bus did not answer: read as its last answer");
-                }
-                self.last.get(bus_name).cloned().flatten()
-            }
-        }
-    }
-}
-
 /// Every player on the bus, each stamped at the middle of its own call (`Position` is live).
-fn read_players(conn: &Connection, watch: &mut Watch) -> Result<Vec<NowPlaying>, dbus::Error> {
+/// A player's presence is the bus's listing (`ListNames`), and an unanswered `GetAll` is its last
+/// answer, under the limit: the rule of [`Presence`].
+fn read_players(conn: &Connection, presence: &mut Presence) -> Result<Vec<NowPlaying>, dbus::Error> {
     let mut players = Vec::new();
     let names = list_players(conn)?;
-    watch.listed(&names);
+    presence.listed(&names);
     for bus_name in names {
         let before = now_ms();
         let outcome = get_all(&player(conn, &bus_name));
         let read_at = before + now_ms().saturating_sub(before) / 2;
-        players.extend(watch.answered(&bus_name, outcome, read_at));
+        let outcome = outcome.map(|props| now_playing_from_props(&bus_name, &props, read_at));
+        players.extend(presence.answered(&bus_name, outcome, read_at));
     }
     Ok(players)
 }
 
-/// One read for the poller: no bus is no player; a bus that breaks mid-run is an error, and the
-/// next read reconnects.
-fn read_once(conn: &mut Option<Connection>, address: Option<&str>, watch: &mut Watch) -> Result<Vec<NowPlaying>, String> {
+/// One read for the poller: no bus is no player. A listing that gets no answer (the same 200 ms
+/// timeout, under load) reads every player of the last listing as unanswered; the connection is
+/// dropped all the same, so the next read reconnects, and a bus that is really gone gives no
+/// listing at all (no player) once reconnecting fails.
+fn read_once(conn: &mut Option<Connection>, address: Option<&str>, presence: &mut Presence) -> Result<Vec<NowPlaying>, String> {
     if conn.is_none() {
         *conn = connect(address).ok();
     }
     let Some(connection) = conn.as_ref() else { return Ok(Vec::new()) };
-    read_players(connection, watch).map_err(|error| {
+    Ok(read_players(connection, presence).unwrap_or_else(|error| {
         *conn = None;
-        error.to_string()
-    })
+        presence.unlisted(error, now_ms())
+    }))
 }
 
 fn perform(bus_name: &str, action: PlaybackAction) -> Result<(), dbus::Error> {
@@ -202,8 +160,8 @@ impl MprisSource {
     pub fn start() -> Arc<Self> {
         let latest = Latest::default();
         let mut conn = None;
-        let mut watch = Watch::default();
-        let poller = spawn_poller("mpris", POLL, latest.clone(), move || read_once(&mut conn, None, &mut watch));
+        let mut presence = Presence::new("mpris player");
+        let poller = spawn_poller("mpris", POLL, latest.clone(), move || read_once(&mut conn, None, &mut presence));
         Arc::new(Self { latest, _poller: poller })
     }
 }
@@ -302,57 +260,10 @@ mod tests {
         }
     }
 
-    fn playing(title: &str, position_us: i64) -> MprisPlayerProps {
-        MprisPlayerProps {
-            playback_status: "Playing".into(),
-            position_us: Some(position_us),
-            title: Some(title.into()),
-            artists: vec!["Artist".into()],
-            length_us: Some(200_000_000),
-            can_control: true,
-            ..Default::default()
-        }
-    }
-
-    /// A player the bus still lists but that misses its `GetAll` (Chrome under load) is still there,
-    /// at its last answer, its clock running on: no blank, so nothing gives the track up. Only leaving
-    /// the bus takes it away; an answer with no track is a blank (`Latest`'s grace).
-    #[test]
-    fn a_listed_player_that_does_not_answer_is_read_as_its_last_answer() {
-        const CHROME: &str = "org.mpris.MediaPlayer2.chromium.instance1";
-        let mut watch = Watch::default();
-        let latest = Latest::with_own(crate::own::OwnIdentity::for_os(crate::own::Os::Linux, std::path::Path::new("/x/linea"), linea_core::player::OwnCell::default()));
-        let names = vec![CHROME.to_string()];
-        let read = |watch: &mut Watch, outcome: Result<MprisPlayerProps, &str>, at: u64| {
-            watch.listed(&names);
-            let players: Vec<NowPlaying> = watch.answered(CHROME, outcome, at).into_iter().collect();
-            latest.update(Ok(players), at);
-            latest.current_at(at)
-        };
-        let first = read(&mut watch, Ok(playing("Song", 10_000_000)), 1_000).expect("the track");
-        // 44 s of missed answers, one read every 250 ms: the same track all along, its clock running.
-        for k in 1..=176u64 {
-            let at = 1_000 + k * 250;
-            let held = read(&mut watch, Err("Did not receive a reply"), at).expect("never blank while listed");
-            assert_eq!((held.title.as_str(), held.position_at_ms), ("Song", 1_000));
-            assert_eq!(held.position_now(at), 10_000 + k * 250);
-        }
-        assert_eq!(read(&mut watch, Ok(playing("Song", 54_100_000)), 45_100).unwrap().position_ms, 54_100, "it answers again");
-        assert_eq!(first.title, "Song");
-        // An answer with no track is a blank, and a later miss keeps that blank.
-        let blank = MprisPlayerProps { playback_status: "Playing".into(), ..Default::default() };
-        assert!(watch.answered(CHROME, Ok::<_, &str>(blank), 45_350).is_none());
-        assert!(watch.answered(CHROME, Err("Did not receive a reply"), 45_600).is_none());
-        // Off the bus, it is gone: a miss after that is nothing.
-        watch.answered(CHROME, Ok::<_, &str>(playing("Song", 0)), 45_850);
-        watch.listed(&[]);
-        assert!(watch.answered(CHROME, Err("Did not receive a reply"), 46_100).is_none());
-    }
-
     #[test]
     fn no_session_bus_means_no_source() {
         let mut conn = None;
-        assert_eq!(read_once(&mut conn, Some("unix:path=/nonexistent/linea-bus"), &mut Watch::default()), Ok(Vec::new()));
+        assert_eq!(read_once(&mut conn, Some("unix:path=/nonexistent/linea-bus"), &mut Presence::new("mpris player")), Ok(Vec::new()));
         assert!(conn.is_none());
     }
 }

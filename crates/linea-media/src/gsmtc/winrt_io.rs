@@ -11,6 +11,7 @@ use windows::Media::Control::{
 
 use super::{now_playing_from_fields, pick_session, GsmtcFields, GsmtcStatus};
 use crate::latest::{now_ms, spawn_poller, Latest, PollerHandle};
+use crate::presence::Presence;
 
 const POLL: Duration = Duration::from_millis(250);
 
@@ -48,11 +49,20 @@ fn fields(session: &Session) -> windows::core::Result<GsmtcFields> {
     })
 }
 
-fn read_all(manager: &Manager) -> Result<Vec<NowPlaying>, String> {
-    let sessions = sessions(manager).map_err(|e| e.to_string())?;
-    // A session that fails to answer (its app is closing) is skipped, not fatal. Each one is
-    // stamped right after its own read: a slow session before it must not age its clock.
-    Ok(sessions.iter().filter_map(|s| fields(s).ok()).filter_map(|f| now_playing_from_fields(&f, now_ms())).collect())
+/// Every listed session, by the rule of [`Presence`]: a session is there while `GetSessions` lists
+/// it, known by its app id; one whose read fails is its last answer under the limit (a session
+/// whose app id cannot be read has no name to hold, and is left out). Each one is stamped right
+/// after its own read: a slow session before it must not age its clock.
+fn read_sessions(sessions: &[Session], presence: &mut Presence) -> Vec<NowPlaying> {
+    let named: Vec<(String, &Session)> = sessions.iter().filter_map(|s| Some((s.SourceAppUserModelId().ok()?.to_string_lossy(), s))).collect();
+    presence.listed(&named.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>());
+    named
+        .iter()
+        .filter_map(|(name, session)| {
+            let outcome = fields(session).map(|f| now_playing_from_fields(&f, now_ms()));
+            presence.answered(name, outcome, now_ms())
+        })
+        .collect()
 }
 
 fn perform(current: &NowPlaying, action: PlaybackAction) -> windows::core::Result<bool> {
@@ -84,15 +94,21 @@ impl GsmtcSource {
     pub fn start() -> Arc<Self> {
         let latest = Latest::default();
         let mut cached: Option<Manager> = None;
+        let mut presence = Presence::new("gsmtc session");
         let poller = spawn_poller("gsmtc", POLL, latest.clone(), move || {
             if cached.is_none() {
                 cached = Some(manager().map_err(|e| e.to_string())?);
             }
-            let result = read_all(cached.as_ref().expect("set above"));
-            if result.is_err() {
-                cached = None; // ask for a fresh manager on the next read
+            let listing = sessions(cached.as_ref().expect("set above"));
+            match listing {
+                Ok(sessions) => Ok(read_sessions(&sessions, &mut presence)),
+                // The listing got no answer: the last one stands, and the next read asks for a
+                // fresh manager.
+                Err(error) => {
+                    cached = None;
+                    Ok(presence.unlisted(error, now_ms()))
+                }
             }
-            result
         });
         Arc::new(Self { latest, _poller: poller })
     }
