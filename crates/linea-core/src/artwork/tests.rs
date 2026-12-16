@@ -58,7 +58,7 @@ fn song_art_on_yt3_is_a_thumbnail_and_lookalikes_are_not() {
 
 #[tokio::test]
 async fn ytimg_thumbnails_are_not_kept_on_disk() {
-    // The host decides: a cover is kept, a video thumbnail is not (the YouTube API Services' 30-day rule).
+    // The host decides: a cover is kept, a video thumbnail is not (`ImageKind`: nothing of YouTube's on disk).
     assert_eq!(kind_of("https://i.ytimg.com/vi/x/hqdefault.jpg"), Some(ImageKind::Thumbnail));
     assert_eq!(kind_of("https://is1-ssl.mzstatic.com/image/thumb/a/1200x1200bb.jpg"), Some(ImageKind::Cover));
     let dir = tempfile::tempdir().unwrap();

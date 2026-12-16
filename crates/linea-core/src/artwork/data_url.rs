@@ -26,9 +26,9 @@ pub fn default_artwork_dir() -> PathBuf {
     crate::cache_root().join("artwork")
 }
 
-/// What an allowed image is, by its host. A cover is kept on disk; a video thumbnail is not: the
-/// YouTube API Services' Developer Policies cap what an app keeps of a video at 30 days, so it
-/// lives only in the page's memory.
+/// What an allowed image is, by its host. A cover is kept on disk; a video thumbnail is not: it lives
+/// only in the page's memory. The rule came with the removed Data API search (its Developer Policies
+/// capped what an app keeps of a video at 30 days) and stays: nothing of YouTube's is cached on disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ImageKind {
     Cover,
