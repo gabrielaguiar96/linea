@@ -36,8 +36,20 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 
 # Control builds only: the test's `window.open` from the player's frame, which comes from no gesture,
 # must reach `on_new_window` (WebKitGTK blocks it by default, and wry leaves that setting alone).
+# Every build: a new window from a gesture (a press on the webview) always opens (player::window).
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = { version = "3.1", optional = true }
+gtk = "0.19"
+
+# A new window from a gesture always opens (player::window): the presses the app gets (macOS), and
+# WebView2's own IsUserInitiated (Windows), the versions Tauri's webview already uses.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", features = ["NSEvent", "block2"] }
+block2 = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows-core = "0.62"
 
 [features]
 # Control CLI (spec 7.4): development builds only, never in release.
