@@ -157,13 +157,11 @@ export const BACKDROP = {
 /**
  * The black at the top of the no-lyrics screen's sharp cover, under the top bar: solid for the bar's
  * 48 px, then fading to nothing at 96 px. Its alpha is `topScrimFor`'s: the least that keeps the bar's
- * icons (white `TOP_BAR.alpha`) at `min`:1 over the brightest cell of the cover's top `rows` (of 16), and
- * never below `floor` (the design's gradient). The cover there is sharp, so a pixel can be lighter than
- * its cell's mean (paper grain, a highlight): the cell is taken `lift` of the way to white first. One
- * margin for every cover, never a fix per cover (measured: a light paper cover's brightest top cell at
- * luminance 0.58, its lightest pixel at 0.72). White stays white, so a white cover still needs 0.51.
+ * icons (white `TOP_BAR.alpha`) at `min`:1 over the brightest pixel under the bar, read on a fine grid
+ * (`coverTopBand`, one cell per device pixel: a sharp cover's grain is lighter than any coarse cell), and
+ * never below `floor` (the design's gradient).
  */
-export const TOP_SCRIM = { solid: TOP_BAR.height, height: 96, rows: 3, floor: 0.3, min: 3, lift: 0.5 } as const;
+export const TOP_SCRIM = { solid: TOP_BAR.height, height: 96, floor: 0.3, min: 3 } as const;
 
 /** The no-lyrics screen (spec 5.2, item 6): the sharp cover on top, then the track and its state. */
 export const NO_LYRICS = {
