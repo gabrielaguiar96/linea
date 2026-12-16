@@ -18,7 +18,7 @@
   - Ninguém mediu esse encaixe ainda (pai `tauri://` → quadro `http://localhost` → YouTube). Por isso ele é o portão da Task 1, nos três webviews.
 - **Núcleo (`linea-core`):**
   - `player/`: a fila (pura) e o `YouTubePlayer`, que é um `NowPlayingSource` alimentado pelos relatórios do quadro e que manda comandos para ele.
-  - `youtube/`: a busca. Sem chave, pela InnerTube; com a chave da API oficial nas configurações, pela YouTube Data API v3.
+  - ~~`youtube/`: a busca. Sem chave, pela InnerTube; com a chave da API oficial nas configurações, pela YouTube Data API v3.~~ (Como foi feito: `youtube/` tem as duas buscas da emenda de 2026-12-15, a do YouTube Music para a 🔍 e a de vídeos do YouTube para a sincronia, sem chave; a Data API saiu.)
   - `SourceRouter`: ganha o player, com a ordem fake > player tocando > sistema tocando > player pausado > sistema.
 - **Id do vídeo de ponta a ponta:**
   - `NowPlaying.video_id` entra na chave da faixa e no pedido de letra, e o cache de letra passa a usar a chave `youtube-video::<id>` que já existe (com o prefixo de versão de hoje, `v4::`).
@@ -29,7 +29,7 @@
   - **Quadro pronto:** o quadro avisa a pai quando o `YT.Player` dispara `onReady`; a pai chama `player_frame_ready`. Antes disso, o Rust guarda o último `Load` e não manda nada.
   - **Estado:** a fila e o status do player entram no `AppState`, de modo que a UI e a CLI leem um estado só.
 
-**Tech Stack:** Rust (tokio, reqwest, serde, tiny_http), Tauri 2.13 com `tauri-plugin-opener`, Svelte 5, TypeScript, YouTube IFrame Player API, InnerTube (`youtubei/v1/search`), YouTube Data API v3 (opcional), bun para e2e.
+**Tech Stack:** Rust (tokio, reqwest, serde, tiny_http), Tauri 2.13 com `tauri-plugin-opener`, Svelte 5, TypeScript, YouTube IFrame Player API, InnerTube (`youtubei/v1/search`, os clientes `WEB_REMIX` e `WEB`), ~~YouTube Data API v3 (opcional)~~ (saiu em 2026-12-15), bun para e2e.
 
 **Spec:** `docs/specs/2026-12-05-linea-revival-design.md`.
 - **Escopo:** seção 4.5.
@@ -44,9 +44,19 @@
 
 **Números do spike:** `docs/spikes/sync-gate/results/embed.md` e `docs/spikes/sync-gate/RESULTS.md` (condição 3 da Fase 1: localhost, codecs do GStreamer, WKWebView e WebView2 não medidos; tela anti-bot do YouTube observada nas máquinas do GitHub, `RESULTS.md`, item 115).
 
-**Regras do YouTube** citadas abaixo: "YouTube API Services: Required Minimum Functionality" (`developers.google.com/youtube/terms/required-minimum-functionality`) e, para a chave da pessoa, as "YouTube API Services Developer Policies" (guarda de dados por no máximo 30 dias).
+**Regras do YouTube** citadas abaixo: "YouTube API Services: Required Minimum Functionality" (`developers.google.com/youtube/terms/required-minimum-functionality`) ~~e, para a chave da pessoa, as "YouTube API Services Developer Policies" (guarda de dados por no máximo 30 dias)~~ (a chave saiu em 2026-12-15).
 
 ## Global Constraints
+
+- **Emenda de 2026-12-15** (decisões do dono depois da Task 9, no PR #10; onde o resto do plano diz outra coisa, vale esta emenda, e os itens superados estão riscados no lugar):
+  - **A 🔍 busca sempre no YouTube Music, só músicas e vídeos** (`crates/linea-core/src/youtube/music.rs`: `youtubei/v1/search` com o cliente `WEB_REMIX`, sem chave, e depois `music/get_queue`, que dá título, artistas, duração e miniatura dos ids mantidos; a ordem é a do YouTube Music). Motivo medido no teste ao vivo do dono: a busca WEB deslogada devolve 0 resultados para uma consulta com restrição de idade, e o YouTube Music devolve a música. O resultado guarda os artistas da linha de crédito, um por um (`SearchResult::artists`, que a sessão própria do webview usa até o primeiro relatório do player).
+  - **A opção da chave da Data API saiu inteira:** a configuração (`KeySettings` e o ⚙, que só guardava a chave), o buscador `DataApi`, `searcher_for`, a guarda de 30 dias (`fetched_at_ms`, `expire`), `ItemSource::DataApi`, a rota `player/key`, o `player key` da CLI e o seam `LINEA_DATA_API_URL`. Um build antigo deixado para trás: a chave salva em `youtube-api-key` é apagada na partida, sem ir para o log; um item `data-api` do `queue.json` antigo é lido como item do player só com o id (`Queue::from_json`), e o player preenche o resto ao tocar.
+  - **A sincronia busca na busca de vídeos do YouTube** (`youtube/videos.rs`: o cliente `WEB`, filtro "Vídeo", uma chamada), escolhida por medição: ela acha o upload exato que toca, com a duração e a introdução dele, que o YouTube Music deixa fora (WEB 6 de 6, YouTube Music 0 de 4). São duas decisões, cada uma com o seu buscador (regra 1): a 🔍 responde "qual música a pessoa quer"; a sincronia, "qual vídeo está tocando". O `SearchedAudio` (`crates/linea-sync/src/fetch/searched.rs`) junta essa busca, `pick_equivalent` e o download do yt-dlp; a busca do próprio yt-dlp (`ytsearch`) saiu.
+  - **A barra antiga volta na janela comum** (✕ e — sobre a coluna da capa; o "dock" numa bolha; a 🔍): a 🔍 abre a busca no retângulo da letra, e escolher um resultado chama `player_choose`, que pausa o player do sistema e toca o vídeo no modo YouTube.
+  - **A pílula "Sincronizando com o áudio…"** (`src/lib/syncPill.ts`), com o passo da sincronia ("procurando o vídeo", "baixando", "preparando o modelo N%", "ouvindo"), sobre letra sem tempo; sem sincronia andando, ela diz que a letra não tem tempo. Na janela comum aparece só sobre letra sem tempo; no modo YouTube fica no pé da coluna da letra.
+  - **A faixa que some da fonte:** a regra de 60 s no hub (`TRACK_GONE_AFTER_MS`, uma faixa sumida por até 60 s mantinha a sessão) saiu na revisão final. A causa do sumiço foi medida: um player MPRIS listado no barramento que não respondia o `GetAll` em 200 ms sob carga era lido como "nada tocando". A regra agora é do leitor MPRIS, dona única: um player está presente enquanto o barramento o lista, e uma leitura sem resposta vale a última resposta dele (`mpris/dbus_io.rs`, teste `a_listed_player_that_does_not_answer_is_read_as_its_last_answer`); o hub troca de faixa no mesmo tick em que a fonte diz outra coisa (`a_track_missing_from_the_source_is_gone_at_once`).
+  - **A capa vem do iTunes** (`artwork/itunes.rs`, transplantado): a regra é a capa da fonte, senão o iTunes; hoje nenhuma fonte dá capa, então é o iTunes para toda faixa, sem cadeia. A busca lê a música de um título de vídeo (`cover_identity`). O seam `LINEA_ITUNES_URL` (só no `control`) aponta para o falso dos testes.
+  - **Duas regras do player, da revisão final:** um relatório PLAYING encerra qualquer `failed` (o vídeo começou: um começo depois dos 10 s da regra do −1, um anúncio que segurou o −1, o play do próprio YouTube depois de um erro), e minimizar sempre pausa um quadro pronto, qualquer que seja o status. Testes `a_failure_stays_until_the_next_load_or_a_playing_report`, `a_load_that_plays_after_the_anti_bot_limit_is_playing`, `minimizing_while_failed_pauses` (core) e `a_load_that_starts_after_the_anti_bot_limit_plays_with_a_running_clock` (e2e).
 
 - **Regras do YouTube (spec 4.5 e Required Minimum Functionality):**
   - **Visível:**
@@ -86,11 +96,11 @@
   - As miniaturas passam pelo mesmo comando `data:` das capas. A lista de hosts permitidos ganha `i.ytimg.com`: https, sem porta e sem usuário.
 - **Linux:** o `.deb` declara `gstreamer1.0-plugins-bad` e `gstreamer1.0-libav`. Sem eles, o WebKitGTK não toca áudio e o player fica parado em −1 (spike).
   - Embutir o GStreamer no AppImage é do plano 8 (empacotamento, spec 7.2, item 8).
-- **Busca, uma fonte dona por regra** (AGENTS.md, regra 1; decisão do dono, 2026-12-08):
-  - chave da API vazia ou ausente: InnerTube;
-  - chave presente: Data API v3;
-  - um erro de um nunca cai no outro. Cota esgotada ou chave recusada viram erro visível.
-- **InnerTube:**
+- ~~**Busca, uma fonte dona por regra** (AGENTS.md, regra 1; decisão do dono, 2026-12-08):~~ (Como foi feito: saiu em 2026-12-15, ver a emenda no início das Global Constraints.)
+  - ~~chave da API vazia ou ausente: InnerTube;~~
+  - ~~chave presente: Data API v3;~~
+  - ~~um erro de um nunca cai no outro. Cota esgotada ou chave recusada viram erro visível.~~
+- **InnerTube:** (Como foi feito: este pedido, com o cliente `WEB` e o filtro de vídeos, é hoje o da busca da sincronia, `youtube/videos.rs`; a 🔍 usa o YouTube Music com a mesma tabela de `hl` e o mesmo teto, emenda de 2026-12-15.)
   - `POST {base}/youtubei/v1/search?prettyPrint=false`;
   - cliente `WEB` com `clientVersion` fixado no código;
   - `params: "EgIQAQ%3D%3D"` (só vídeos);
@@ -99,16 +109,16 @@
     - Exemplos: `pt-BR` dá `pt`, `pt-PT` dá `pt-PT`, `zh-Hant-TW` dá `zh-TW`, `sr-Latn-RS` dá `sr-Latn`.
     - O motivo, medido: um `hl` que o YouTube não conhece (`de-AT`, `pt-AO`, `xx`) faz a busca inteira responder 400.
     - `gl` é a região de duas letras, quando há. Um `gl` desconhecido não quebra nada (medido com `ZZ` e `AQ`: 200).
-  - teto de 10 s para a busca inteira, nos dois backends (na Data API, cobre as duas chamadas); estourar vira `network`; até 20 resultados;
+  - teto de 10 s para a busca inteira, nos dois backends ~~(na Data API, cobre as duas chamadas)~~ (no YouTube Music, cobre as duas chamadas); estourar vira `network`; até 20 resultados;
   - um resultado sem duração (ao vivo ou estreia) fica fora.
-- **Data API v3:**
-  - `GET {base}/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&maxResults=20&q=…&key=…` (100 unidades);
-  - depois `GET {base}/youtube/v3/videos?part=contentDetails&id=…&key=…` para a duração ISO 8601 (1 unidade);
-  - erros: `quotaExceeded` vira `quota` em qualquer status (o Google usa 403); `400`/`403` com `keyInvalid`, `forbidden`, `API_KEY_INVALID`, `accessNotConfigured` ou `SERVICE_DISABLED` vira `key-rejected`.
-  - **Guarda de 30 dias** (Developer Policies): um item da fila que veio da Data API guarda `fetched_at_ms`; depois de 30 dias, apaga-se dele o título, o canal, a duração e a miniatura (fica o id, que a política permite guardar). A expiração roda ao ler a fila na partida (e regrava o `queue.json` se algo expirou) e a cada abertura do modo YouTube (um app de bandeja fica aberto por semanas). Quando o vídeo toca, o título, o canal e a duração voltam do próprio player (`getVideoData()`, `getDuration()`), sem gastar cota. Miniaturas de `i.ytimg.com` não vão para o cache de disco das capas: ficam só na memória da página.
-- **A chave da API** (decisão do dono, 2026-12-08):
-  - fica em `$LINEA_CONFIG_DIR/youtube-api-key` (ou na pasta de configuração do usuário), com modo `0600` no Unix;
-  - nunca entra no `AppState`, nos logs, nem na resposta da CLI.
+- ~~**Data API v3:**~~ (Como foi feito: saiu em 2026-12-15, ver a emenda no início das Global Constraints.)
+  - ~~`GET {base}/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&maxResults=20&q=…&key=…` (100 unidades);~~
+  - ~~depois `GET {base}/youtube/v3/videos?part=contentDetails&id=…&key=…` para a duração ISO 8601 (1 unidade);~~
+  - ~~erros: `quotaExceeded` vira `quota` em qualquer status (o Google usa 403); `400`/`403` com `keyInvalid`, `forbidden`, `API_KEY_INVALID`, `accessNotConfigured` ou `SERVICE_DISABLED` vira `key-rejected`.~~
+  - ~~**Guarda de 30 dias** (Developer Policies): um item da fila que veio da Data API guarda `fetched_at_ms`; depois de 30 dias, apaga-se dele o título, o canal, a duração e a miniatura (fica o id, que a política permite guardar). A expiração roda ao ler a fila na partida (e regrava o `queue.json` se algo expirou) e a cada abertura do modo YouTube (um app de bandeja fica aberto por semanas). Quando o vídeo toca, o título, o canal e a duração voltam do próprio player (`getVideoData()`, `getDuration()`), sem gastar cota. Miniaturas de `i.ytimg.com` não vão para o cache de disco das capas: ficam só na memória da página.~~ (Como foi feito: saiu com a chave; nada do YouTube vai para o disco, as miniaturas ficam só na memória.)
+- ~~**A chave da API** (decisão do dono, 2026-12-08):~~ (Como foi feito: saiu em 2026-12-15, ver a emenda no início das Global Constraints.)
+  - ~~fica em `$LINEA_CONFIG_DIR/youtube-api-key` (ou na pasta de configuração do usuário), com modo `0600` no Unix;~~
+  - ~~nunca entra no `AppState`, nos logs, nem na resposta da CLI.~~
 - **Fila** (decisão do dono, 2026-12-08):
   - fica em `$LINEA_CONFIG_DIR/queue.json`, gravada atomicamente como o `settings.json`;
   - volta na abertura do app parada no item em que estava (`cue` na posição salva), sem tocar sozinha.
@@ -120,7 +130,7 @@
   - `153`:
     - para a fila com o status `failed { reason: "player-config" }`;
     - é erro do próprio Linea (falta de Referer) e atingiria todos os vídeos, por isso não marca o item nem avança.
-  - `150` com `getVideoData().errorCode == "auth"` é a tela anti-bot do YouTube (medida no portão, nas máquinas do GitHub), não um vídeo bloqueado: para com `failed { reason: "anti-bot" }`, como o `153`, sem marcar nem avançar. O quadro manda o `errorCode` no retrato. No `onError` o `errorCode` ainda está vazio (31 de 31 no Linux e no Windows, run 49715929081, e `"auth"` 250 ms depois), então o quadro manda um `150` só quando o código chegou, ou depois de 1 s sem ele (`ERROR_CODE_WAIT_MS`, `yt-frame.js`); um `150` sem código depois disso é o bloqueio do próprio vídeo e marca o item. A segunda forma da tela (o player fica em −1, sem erro) tem a sua regra: um load que fica só em −1 (e 3) por `UNSTARTED_LIMIT_MS` (10 s) enquanto se quer tocá-lo à vista vira `failed { reason: "anti-bot" }`, sem nova tentativa (todo load medido saiu de −1 em até 194 ms). A contagem começa no `Load` com `play` ou no último `Play`; um cue, um `Pause` (o de minimizar também), um `Stop` ou esconder a encerram. Depois de qualquer falha, um `play` explícito carrega o item de novo (a falha ignora todo relatório até o próximo `Load`). Testes `a_minimize_during_a_load_ends_the_unstarted_count`, `a_cue_never_counts_until_it_is_played` e `play_after_a_failure_loads_the_item_again` (core). Cada erro leva o `loadId` do load cujo vídeo o `getVideoData()` nomeia, e o de um load anterior é descartado (um erro atrasado do vídeo anterior nunca marca o novo item). Testes `a_150_waits_for_its_error_code` (quadro), `a_late_error_of_the_previous_load_never_marks_the_new_item`, `a_load_that_stays_unstarted_is_the_anti_bot_screen` (core), `the_anti_bot_error_stops_the_queue_and_marks_nothing`, `a_load_that_never_starts_is_the_anti_bot_screen` e `a_late_error_of_the_previous_video_never_marks_the_next` (e2e).
+  - `150` com `getVideoData().errorCode == "auth"` é a tela anti-bot do YouTube (medida no portão, nas máquinas do GitHub), não um vídeo bloqueado: para com `failed { reason: "anti-bot" }`, como o `153`, sem marcar nem avançar. O quadro manda o `errorCode` no retrato. No `onError` o `errorCode` ainda está vazio (31 de 31 no Linux e no Windows, run 49715929081, e `"auth"` 250 ms depois), então o quadro manda um `150` só quando o código chegou, ou depois de 1 s sem ele (`ERROR_CODE_WAIT_MS`, `yt-frame.js`); um `150` sem código depois disso é o bloqueio do próprio vídeo e marca o item. A segunda forma da tela (o player fica em −1, sem erro) tem a sua regra: um load que fica só em −1 (e 3) por `UNSTARTED_LIMIT_MS` (10 s) enquanto se quer tocá-lo à vista vira `failed { reason: "anti-bot" }`, sem nova tentativa (todo load medido saiu de −1 em até 194 ms). A contagem começa no `Load` com `play` ou no último `Play`; um cue, um `Pause` (o de minimizar também), um `Stop` ou esconder a encerram. Depois de qualquer falha, um `play` explícito carrega o item de novo (~~a falha ignora todo relatório até o próximo `Load`~~; como foi feito: a falha ignora todo relatório até o próximo `Load` ou até um PLAYING, emenda de 2026-12-15). Os dois parecidos nunca medidos, um webview que barrou o autoplay e um anúncio que segura o −1, podem começar depois dos 10 s: o PLAYING encerra a falha, e minimizar pausa qualquer que seja o status. Testes `a_minimize_during_a_load_ends_the_unstarted_count`, `a_cue_never_counts_until_it_is_played` e `play_after_a_failure_loads_the_item_again` (core). Cada erro leva o `loadId` do load cujo vídeo o `getVideoData()` nomeia, e o de um load anterior é descartado (um erro atrasado do vídeo anterior nunca marca o novo item). Testes `a_150_waits_for_its_error_code` (quadro), `a_late_error_of_the_previous_load_never_marks_the_new_item`, `a_load_that_stays_unstarted_is_the_anti_bot_screen` (core), `the_anti_bot_error_stops_the_queue_and_marks_nothing`, `a_load_that_never_starts_is_the_anti_bot_screen` e `a_late_error_of_the_previous_video_never_marks_the_next` (e2e).
   - Qualquer outro código para com `failed { reason: "player-error-<código>" }`.
   - A regra é `error_rule(code, error_code)` (`linea-core`, teste `each_error_has_one_rule`).
   - **A marca não é para sempre:** um `play` explícito do item (`QueueOp::Play`) a limpa antes do `Load`, e um relatório PLAYING do item a limpa também (o erro era passageiro). Por isso o botão de tocar de um item marcado continua ativo. Testes `playing_a_marked_item_on_purpose_clears_its_mark` e `a_marked_item_seen_playing_loses_its_mark`.
@@ -132,7 +142,7 @@
   - um relatório de outro vídeo que não o atual é ignorado;
   - a velocidade (`getPlaybackRate()`) vem no retrato e o relógio anda nela entre dois relatórios (`rate_permille`, inteiro, `None` = 1×; teste `the_clock_runs_at_the_playback_rate`).
 - **Seams de teste** (só no build `control`; o `release-guard` confere que nenhum aparece no binário de release):
-  - `LINEA_INNERTUBE_URL` e `LINEA_DATA_API_URL`: base das buscas;
+  - `LINEA_INNERTUBE_URL` ~~e `LINEA_DATA_API_URL`~~: base das buscas (as duas do YouTube; o `LINEA_DATA_API_URL` saiu em 2026-12-15); `LINEA_ITUNES_URL`: o iTunes das capas;
   - `LINEA_YT_FAKE=1`: o quadro carrega o player falso (`/yt-fake.js`) no lugar do `iframe_api`.
 - **Testes:**
   - nenhum toca som nem abre janela na máquina de quem desenvolve;
@@ -173,8 +183,8 @@
    - Teste `lineas_own_session_is_never_a_candidate` (Task 3), com a regra de id que a Task 1 registrou; conferido no app real na Task 8.
 6. **O quadro por localhost não abre porta para o resto da máquina.** Só o `127.0.0.1`, só as rotas fixas, `frame-ancestors` só com as origens da pai, mensagens só de origens conferidas.
    - Testes `the_frame_server_serves_only_its_routes`, `the_frame_page_has_the_player_csp` e `the_frame_refuses_other_parents` (Task 5); `frame_messages_from_other_origins_are_ignored` (Task 6).
-7. **Cota da chave esgotada ou chave errada.** A busca mostra o erro e não cai na InnerTube.
-   - Testes `data_api_quota_is_its_own_error` (Task 4) e `quota_error_never_falls_back_to_innertube` (Task 7).
+7. ~~**Cota da chave esgotada ou chave errada.** A busca mostra o erro e não cai na InnerTube.~~ (Como foi feito: saiu em 2026-12-15, ver a emenda no início das Global Constraints.)
+   - ~~Testes `data_api_quota_is_its_own_error` (Task 4) e `quota_error_never_falls_back_to_innertube` (Task 7).~~
 
 ---
 
@@ -303,22 +313,22 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
 
 **Interfaces:**
 - **Produces** (`linea_core::player`, JSON em camelCase; enums em kebab-case):
-  - `QueueItem { video_id: String, title: Option<String>, channel: Option<String>, duration_ms: Option<u64>, thumbnail_url: Option<String>, unplayable: Option<Unplayable>, from: ItemSource, fetched_at_ms: u64 }`.
-    - `enum ItemSource { Innertube, DataApi, Player }`.
-    - `title`, `channel` e `thumbnail_url` são `Option` por causa da guarda de 30 dias.
+  - `QueueItem { video_id: String, title: Option<String>, channel: Option<String>, duration_ms: Option<u64>, thumbnail_url: Option<String>, unplayable: Option<Unplayable>, from: ItemSource, ~~fetched_at_ms: u64~~ }` (como foi feito: ganhou `artists: Vec<String>`, os artistas da linha de crédito do YouTube Music; o `fetched_at_ms` saiu com a guarda, emenda de 2026-12-15).
+    - `enum ItemSource { Innertube, ~~DataApi,~~ Player }` (o `DataApi` saiu em 2026-12-15; um item `data-api` antigo é lido como `Player`).
+    - `title`, `channel` e `thumbnail_url` são `Option` ~~por causa da guarda de 30 dias~~ (hoje, por causa do item de um build antigo, que volta só com o id, e do item que o player preenche).
   - `enum Unplayable { Invalid, Html5, NotFound, EmbedBlocked }`. A função `unplayable_for(code: u16) -> Option<Unplayable>` segue a tabela das Global Constraints.
   - `enum QueueOp { Remove { index: usize }, Move { from: usize, to: usize }, Play { index: usize }, Clear }`, com `#[serde(tag = "op", rename_all = "kebab-case")]`. (Como foi feito: a adição saiu do `QueueOp`; é `YouTubePlayer::add(items, next, play)`, chamada pelo comando `player_add(result: SearchResult, next, play)`, que monta o `QueueItem` no Rust a partir do resultado da busca.)
   - `struct Queue { items: Vec<QueueItem>, current: Option<usize>, position_ms: u64 }`, pura e com `Serialize`/`Deserialize`:
     - `apply(&mut self, op: &QueueOp)`: Remove e Move mantêm o `current` apontando para o mesmo item;
     - `next_playable(&self) -> Option<usize>`;
     - `previous(&self) -> Option<usize>`;
-    - `expire(&mut self, now_ms: u64) -> bool`: a guarda de 30 dias dos itens `DataApi`. Ao limpar um item vencido, troca o `from` para `Player` (o que voltar a ele vem do player, não da API, e não expira de novo). Devolve `true` só quando limpou algum campo; só então há regravação.
+    - ~~`expire(&mut self, now_ms: u64) -> bool`: a guarda de 30 dias dos itens `DataApi`. Ao limpar um item vencido, troca o `from` para `Player` (o que voltar a ele vem do player, não da API, e não expira de novo). Devolve `true` só quando limpou algum campo; só então há regravação.~~ (Como foi feito: saiu em 2026-12-15, ver a emenda no início das Global Constraints.)
   - `enum PlayerStatus { Idle, Loading, Playing, Paused, Buffering, Ended, Failed { reason: String } }`, com `#[serde(tag = "status", rename_all = "kebab-case")]`.
   - `struct PlayerState { queue: Vec<QueueItem>, current: Option<usize>, status: PlayerStatus, shown: bool, visible: bool, frame_ready: bool }`.
     - `shown`: o modo YouTube está aberto. `visible`: `shown` e a janela visível e não minimizada.
   - `enum ReportedState { Unstarted, Ended, Playing, Paused, Buffering, Cued }`, em kebab-case.
   - `struct PlayerReport { video_id: String, state: ReportedState, position_ms: u64, position_at_ms: u64, duration_ms: Option<u64>, error: Option<u16>, title: Option<String>, author: Option<String>, error_code: Option<String>, rate_permille: Option<u32> }` (os dois últimos vieram da revisão final: o `errorCode` do `getVideoData()` e a velocidade).
-    - `title` e `author` vêm de `getVideoData()`. Eles só **preenchem** o que falta no item atual (o caso da guarda de 30 dias, e a duração idem); nunca trocam um título ou canal que veio da busca. Assim o `track_key()` não muda no começo da música (mudar reiniciaria letra, capa e sincronia no hub); só muda quando um item expirado ganha o título real, o único caso em que resolver a letra de novo é o certo.
+    - `title` e `author` vêm de `getVideoData()`. Eles só **preenchem** o que falta no item atual (o caso ~~da guarda de 30 dias~~ do item de um build antigo, que volta só com o id, e a duração idem); nunca trocam um título ou canal que veio da busca. Assim o `track_key()` não muda no começo da música (mudar reiniciaria letra, capa e sincronia no hub); só muda quando um item ~~expirado~~ sem título ganha o título real, o único caso em que resolver a letra de novo é o certo.
   - `enum PlayerCommand { Show, Load { video_id: String, play: bool, start_ms: u64 }, Play, Pause, Seek { position_ms: u64 }, Stop }`, com `#[serde(tag = "command", rename_all = "kebab-case")]`.
   - `struct YouTubePlayer`:
     - `new(queue: Queue, sink: Arc<dyn Fn(PlayerCommand) + Send + Sync>, persist: Arc<dyn Fn(&Queue) + Send + Sync>) -> Self`;
@@ -396,9 +406,9 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
   - `a_report_for_the_previous_video_is_ignored`.
   - `the_players_title_fills_a_stale_item`: um item sem título recebe o `title`/`author` do relatório.
   - `the_players_title_never_replaces_the_search_title`: um item com título da busca mantém título, canal e `track_key()` quando o relatório traz outro `author`.
-  - `data_api_items_expire_after_30_days`: `expire` apaga título, canal, duração e miniatura de um item `DataApi` com 31 dias e mantém os de 29 dias e os `Innertube`.
-  - `opening_the_mode_expires_old_items`: `show` aplica `expire` e chama `persist` só quando algo expirou; um segundo `show` não chama `persist`.
-  - `a_refilled_item_does_not_expire_again`: um item `DataApi` vencido, limpo, depois preenchido pelo relatório do player, mantém o título no `expire` seguinte (`from == Player`).
+  - ~~`data_api_items_expire_after_30_days`: `expire` apaga título, canal, duração e miniatura de um item `DataApi` com 31 dias e mantém os de 29 dias e os `Innertube`.~~ (Como foi feito: saiu em 2026-12-15, ver a emenda no início das Global Constraints.)
+  - ~~`opening_the_mode_expires_old_items`: `show` aplica `expire` e chama `persist` só quando algo expirou; um segundo `show` não chama `persist`.~~ (Como foi feito: saiu em 2026-12-15, ver a emenda no início das Global Constraints.)
+  - ~~`a_refilled_item_does_not_expire_again`: um item `DataApi` vencido, limpo, depois preenchido pelo relatório do player, mantém o título no `expire` seguinte (`from == Player`).~~ (Como foi feito: saiu em 2026-12-15, ver a emenda no início das Global Constraints.)
   - `the_clock_is_the_players_last_report`: `position_now` extrapola a partir de `position_at_ms`, só no estado `Playing`.
   - `every_queue_change_is_persisted`.
   - **Roteador** (`playback/tests.rs`):
@@ -419,31 +429,33 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
 
 ### Task 4: Busca: InnerTube e chave própria da API
 
+(Como foi feito: a Task 4 entregou a busca WEB e a Data API como está abaixo; em 2026-12-15 a 🔍 passou ao YouTube Music, a busca WEB passou à sincronia e a Data API saiu, emenda no início das Global Constraints. Os itens que saíram estão riscados.)
+
 **Files:**
 - **Create:**
-  - `crates/linea-core/src/youtube/{mod.rs,innertube.rs,data_api.rs,tests.rs}`;
-  - `crates/linea-core/src/youtube/fixtures/{innertube-search.json,innertube-empty.json,data-api-search.json,data-api-videos.json}`;
-  - `scripts/fixtures/capture-innertube.sh`: grava uma resposta real, aparada.
+  - `crates/linea-core/src/youtube/{mod.rs,innertube.rs,data_api.rs,tests.rs}` (hoje `{mod.rs,music.rs,videos.rs,tests.rs}`);
+  - `crates/linea-core/src/youtube/fixtures/{innertube-search.json,innertube-empty.json,~~data-api-search.json,data-api-videos.json~~}` (hoje, as respostas do YouTube Music e de vídeos);
+  - `scripts/fixtures/capture-innertube.sh`: grava uma resposta real, aparada (hoje `capture-youtube-music.sh` e `capture-youtube-videos.sh`).
 - **Modify:** `crates/linea-core/src/{lib.rs,artwork/data_url.rs,artwork/tests.rs}`.
 
 **Interfaces:**
 - **Produces:**
-  - `SearchResult { video_id: String, title: String, channel: String, duration_ms: u64, thumbnail_url: Option<String>, from: ItemSource }`, com `SearchResult::into_item(self, now_ms: u64) -> QueueItem`.
+  - `SearchResult { video_id: String, title: String, channel: String, duration_ms: u64, thumbnail_url: Option<String>, from: ItemSource }`, com `SearchResult::into_item(self, now_ms: u64) -> QueueItem` (como foi feito: o resultado diz se é música ou vídeo, `kind`, e traz os `artists`; `into_item(self)` não leva mais a hora).
   - `#[async_trait] trait Searcher: Send + Sync { async fn search(&self, query: &str) -> Result<Vec<SearchResult>, SearchError>; }`
-  - `enum SearchError { Network(String), Changed, Quota, KeyRejected }`. Para a UI, em kebab-case: `network | changed | quota | key-rejected`.
+  - `enum SearchError { Network(String), Changed, ~~Quota, KeyRejected~~ }`. Para a UI, em kebab-case: `network | changed` ~~`| quota | key-rejected`~~ (os dois da chave saíram em 2026-12-15).
     - `Changed`: a InnerTube respondeu 200 num formato sem `twoColumnSearchResultsRenderer` (o YouTube mudou).
     - Zero vídeos num formato conhecido é `Ok(vec![])`.
   - `InnerTube::new(base_url: String, locale: Option<String>)`, com as constantes `INNERTUBE_BASE_URL = "https://www.youtube.com"` e `INNERTUBE_CLIENT_VERSION` (fixada).
-  - `DataApi::new(base_url: String, key: String)`, com `DATA_API_BASE_URL = "https://www.googleapis.com"`.
-  - `searcher_for(key: Option<&str>, innertube: InnerTube, data_api_base: String) -> Arc<dyn Searcher>`: a chave, depois de `trim`, vazia ou ausente dá InnerTube; senão, `DataApi`.
+  - ~~`DataApi::new(base_url: String, key: String)`, com `DATA_API_BASE_URL = "https://www.googleapis.com"`.~~ (Como foi feito: saiu em 2026-12-15, ver a emenda no início das Global Constraints.)
+  - ~~`searcher_for(key: Option<&str>, innertube: InnerTube, data_api_base: String) -> Arc<dyn Searcher>`: a chave, depois de `trim`, vazia ou ausente dá InnerTube; senão, `DataApi`.~~ (Como foi feito: saiu em 2026-12-15, ver a emenda no início das Global Constraints.)
   - `artwork::data_url::kind_of(url: &str) -> Option<ImageKind>` (`pub(crate)`, com `enum ImageKind { Cover, Thumbnail }`):
-    - `https://i.ytimg.com/...` dá `Thumbnail`, com as mesmas travas do `mzstatic.com` (https, sem porta, sem usuário);
+    - `https://i.ytimg.com/...` (e, desde 2026-12-15, `https://yt3.googleusercontent.com/...`, a arte quadrada de uma música do YouTube Music) dá `Thumbnail`, com as mesmas travas do `mzstatic.com` (https, sem porta, sem usuário);
     - `*.mzstatic.com` dá `Cover`;
     - qualquer outra URL dá `None`;
     - o tipo do host decide também o cache em disco.
 
     A mensagem de `ArtworkFetchError::NotAllowed` passa a citar os dois hosts.
-  - O download de uma miniatura de `i.ytimg.com` não grava no cache de disco (guarda de 30 dias); a capa do `mzstatic.com` continua gravando.
+  - O download de uma miniatura de `i.ytimg.com` não grava no cache de disco ~~(guarda de 30 dias)~~ (nada do YouTube vai para o disco; a regra veio da guarda, que saiu); a capa do `mzstatic.com` continua gravando.
 
 - [ ] **Step 1: Testes que falham**, contra um servidor local com os fixtures:
   - `innertube_results_parse_id_title_channel_duration_thumbnail`: `lengthText` `"3:34"` dá 214.000 ms e `"1:02:03"` dá 3.723.000; a miniatura é a maior da lista.
@@ -451,10 +463,10 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
   - `innertube_request_is_fixed`: o corpo leva `clientName: "WEB"`, a versão fixada, `params: "EgIQAQ%3D%3D"` e `hl`/`gl` de `"pt-BR"`.
   - `an_unknown_shape_is_changed_not_empty`.
   - `no_results_is_an_empty_list`.
-  - `data_api_needs_two_calls_and_reads_iso_durations`: `PT3M34S` dá 214.000 e `PT1H2M3S` dá 3.723.000; o 1º pedido leva `videoEmbeddable=true`.
-  - `data_api_quota_is_its_own_error`.
-  - `a_rejected_key_is_its_own_error`.
-  - `the_key_decides_the_backend`: `None`, `""` e `"  "` dão InnerTube; `"k"` dá a Data API.
+  - ~~`data_api_needs_two_calls_and_reads_iso_durations`: `PT3M34S` dá 214.000 e `PT1H2M3S` dá 3.723.000; o 1º pedido leva `videoEmbeddable=true`.~~ (Como foi feito: saiu em 2026-12-15, ver a emenda no início das Global Constraints.)
+  - ~~`data_api_quota_is_its_own_error`.~~ (Como foi feito: saiu em 2026-12-15, ver a emenda no início das Global Constraints.)
+  - ~~`a_rejected_key_is_its_own_error`.~~ (Como foi feito: saiu em 2026-12-15, ver a emenda no início das Global Constraints.)
+  - ~~`the_key_decides_the_backend`: `None`, `""` e `"  "` dão InnerTube; `"k"` dá a Data API.~~ (Como foi feito: saiu em 2026-12-15, ver a emenda no início das Global Constraints.)
   - `ytimg_thumbnails_are_allowed_and_lookalikes_are_not`: `https://i.ytimg.com/vi/x/hqdefault.jpg` passa; `http://i.ytimg.com/…`, `https://i.ytimg.com.evil.example/…` e `https://i.ytimg.com:8443/…` não passam.
   - `ytimg_thumbnails_are_not_kept_on_disk`: depois de baixar uma miniatura do servidor local (com o host permitido por um seam de teste do próprio módulo), o diretório do cache não tem arquivo novo; uma capa continua gravando.
   - `#[ignore] innertube_live_search_finds_a_known_clip`: a busca real `"Olivia Rodrigo the cure"` tem `OA2YUsJyQI0` entre os resultados.
@@ -463,7 +475,7 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
 - [ ] **Step 4: Verificar.**
   - Os testes passam.
   - Na máquina Linux de testes: `cargo test -p linea-core -- --ignored innertube_live` passa, e o tempo da busca real vai para a mensagem do commit.
-- [ ] **Step 5:** commit `feat(youtube): busca pela InnerTube, ou pela Data API com a chave da pessoa`.
+- [ ] **Step 5:** commit `feat(youtube): busca pela InnerTube, ou pela Data API com a chave da pessoa`. (Como foi feito: o commit saiu assim; a emenda de 2026-12-15 mudou o resto.)
 
 ### Task 5: O modo YouTube no app (Rust)
 
@@ -491,21 +503,22 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
     - `Show` é tratado no Rust: só `show_main` (síncrono). Quem escreve `shown` é o `YouTubePlayer`;
     - o resto vai como `app.emit_to("main", "linea://player-command", cmd)`.
   - **`player::store`:**
-    - `queue_path()` e `key_path()`, em `$LINEA_CONFIG_DIR` (mesma regra de `settings_path`);
-    - `load_queue(&Path, now_ms: u64) -> Queue`: arquivo corrompido dá fila vazia; aplica `expire` e regrava o arquivo se algo expirou;
+    - `queue_path()` e ~~`key_path()`~~ (hoje `legacy_key_path()` e `drop_legacy_key`, só para apagar a chave de um build antigo), em `$LINEA_CONFIG_DIR` (mesma regra de `settings_path`);
+    - `load_queue(&Path, now_ms: u64) -> Queue` (hoje `load_queue(&Path)`): arquivo corrompido dá fila vazia; ~~aplica `expire` e regrava o arquivo se algo expirou~~ (hoje: regrava o arquivo quando ele tinha itens `data-api` de um build antigo, `Queue::from_json`);
     - `save_queue(&Path, &Queue) -> io::Result<()>`, atômica;
-    - `load_key(&Path) -> Option<String>`;
-    - `save_key(&Path, Option<&str>) -> io::Result<()>`: modo `0600` no Unix; `None` apaga.
+    - ~~`load_key(&Path) -> Option<String>`;~~ (Como foi feito: saiu em 2026-12-15, ver a emenda no início das Global Constraints.)
+    - ~~`save_key(&Path, Option<&str>) -> io::Result<()>`: modo `0600` no Unix; `None` apaga.~~ (Como foi feito: saiu em 2026-12-15, ver a emenda no início das Global Constraints.)
   - **Comandos Tauri** (todos da janela `main`):
     - `player_mode(open: bool)`: `true` chama `show`; `false` chama `leave`;
     - `hide_main()`;
     - `player_frame_ready(session: u64)` (a estadia do quadro que ficou pronto, ver `frame_ready`);
     - `player_add(result: SearchResult, next: bool, play: bool) -> PlayerState` (a adição; o `player_queue` não adiciona);
-    - `player_search(query: String) -> Result<Vec<SearchResult>, String>`. O erro é o kebab de `SearchError`, e o buscador é escolhido por `searcher_for` a cada busca, com a chave do disco;
+    - `player_search(query: String) -> Result<Vec<SearchResult>, String>`. O erro é o kebab de `SearchError`~~, e o buscador é escolhido por `searcher_for` a cada busca, com a chave do disco~~ (hoje a busca é sempre a do YouTube Music);
+    - `player_choose(result: SearchResult) -> PlayerState` (2026-12-15): escolher um resultado na janela comum pausa o player do sistema e toca o vídeo no modo YouTube;
     - `player_queue(op: QueueOp) -> PlayerState`;
     - `player_report(report: PlayerReport)`;
     - `player_config() -> PlayerConfig { frame_url: String, frame_origin: String, fake: bool }`. No release, `fake` é sempre `false`;
-    - `youtube_key_present() -> bool` e `set_youtube_key(key: Option<String>) -> bool`.
+    - ~~`youtube_key_present() -> bool` e `set_youtube_key(key: Option<String>) -> bool`.~~ (Como foi feito: saiu em 2026-12-15, ver a emenda no início das Global Constraints.)
   - **Configurações:** `Settings.last_player_size: Option<[u32; 2]>` (o tamanho do modo YouTube, lembrado).
   - **Partida (`lib.rs`):**
     - o builder registra `.plugin(tauri_plugin_opener::init())`;
@@ -521,9 +534,9 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
   - `window_transition_reports_only_changes`: a mesma leitura duas vezes não dá nada; visível → escondida dá `(false, false)`; visível → minimizada dá `(true, true)`.
   - `outside_links_open_in_the_browser`: `https://www.youtube.com/watch?v=x` e `https://ads.example/x` vão para o navegador; `file:///etc/passwd` e `javascript:x` são negados.
   - `queue_survives_a_restart`: a gravação e a leitura dão a mesma fila e a mesma posição; um arquivo corrompido dá fila vazia.
-  - `loading_rewrites_expired_items`: um `queue.json` com um item `DataApi` de 31 dias, depois de `load_queue`, já não tem o título no disco.
-  - `the_key_file_is_private` (Unix, modo `0600`) e `clearing_the_key_removes_the_file`.
-  - `the_key_never_reaches_the_state_json`: com chave salva, o JSON do `AppState` não contém o valor.
+  - ~~`loading_rewrites_expired_items`: um `queue.json` com um item `DataApi` de 31 dias, depois de `load_queue`, já não tem o título no disco.~~ (Como foi feito: virou a leitura de um `queue.json` antigo, `app_state.rs`, que mantém o id e o lugar de um item `data-api` e apaga dele o resto no disco.)
+  - ~~`the_key_file_is_private` (Unix, modo `0600`) e `clearing_the_key_removes_the_file`.~~ (Como foi feito: virou `an_older_builds_key_is_deleted_at_startup_and_never_logged`.)
+  - ~~`the_key_never_reaches_the_state_json`: com chave salva, o JSON do `AppState` não contém o valor.~~ (Como foi feito: saiu em 2026-12-15, ver a emenda no início das Global Constraints.)
   - `the_frame_refuses_other_parents`: o `frame-ancestors` do `/yt-frame.html` servido pelo `AppContext` é exatamente `parent_origins(cfg!(windows), tauri::is_dev())`.
   - Em `bundle-config.test.ts`:
     - `the_global_csp_only_adds_the_player_frame`: a `csp` e a `devCsp` são as de hoje mais `frame-src http://localhost:*`, e nada mais muda (sem script, imagem ou conexão remota).
@@ -544,7 +557,7 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
 **Files:**
 - **Create:**
   - `src/player/{YouTubeSurface.svelte,PlayerFrame.svelte,frameBridge.ts,frameBridge.test.ts,report.ts,report.test.ts,layout.ts,layout.test.ts}`;
-  - `src/player/{SearchPanel.svelte,QueuePanel.svelte,PlayerLyrics.svelte,KeySettings.svelte}`;
+  - `src/player/{SearchPanel.svelte,QueuePanel.svelte,PlayerLyrics.svelte,~~KeySettings.svelte~~}` (o `KeySettings` saiu com a chave em 2026-12-15);
   - `src-tauri/src/player/frame/yt-frame.test.ts`: testes do script do quadro com um `YT` e uma `window` falsos (bun).
 - **Modify:**
   - `src-tauri/src/player/frame/yt-frame.js` (o script do quadro da Task 1 ganha o protocolo de mensagens completo);
@@ -624,10 +637,10 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
     - título, canal e duração;
     - "Tocar" adiciona como próximo e toca;
     - "Adicionar à fila".
-  - **Fila:** item atual marcado, motivo de "indisponível", tocar, remover, subir e descer. Item sem título (guarda de 30 dias) mostra "Vídeo do YouTube" e o id. A fila mostra a miniatura de cada item, em 128 × 72 (decisão do dono de 2026-12-15, na Task 9: os cartões das telas antigas, com a miniatura do vídeo). Não é a medida `QUEUE_ROW.thumb` de 48 px do painel antigo: o cartão da fila toca o item, e uma miniatura que inicia a reprodução tem ≥ 120 × 70, então vale a mesma de 128 × 72 da busca.
+  - **Fila:** item atual marcado, motivo de "indisponível", tocar, remover, subir e descer. Item sem título (~~guarda de 30 dias~~ um item de um build antigo, que voltou só com o id) mostra "Vídeo do YouTube" e o id. A fila mostra a miniatura de cada item, em 128 × 72 (decisão do dono de 2026-12-15, na Task 9: os cartões das telas antigas, com a miniatura do vídeo). Não é a medida `QUEUE_ROW.thumb` de 48 px do painel antigo: o cartão da fila toca o item, e uma miniatura que inicia a reprodução tem ≥ 120 × 70, então vale a mesma de 128 × 72 da busca.
   - **Letra (`PlayerLyrics`):** usa as peças puras de hoje (`activeLineId`, `instrumentalDisplayLines`, `wordHighlight`, as medidas de `design.ts`), com uma linha pequena de status da sincronia.
     - A lente do `PlayingTwoCol` não é extraída: ela é amarrada à capa e ao vidro, que não existem na superfície `youtube`.
-  - **`KeySettings`:** "Usar a minha chave da API do YouTube", com campo, salvar, remover e a indicação de chave presente. Nunca mostra o valor salvo.
+  - ~~**`KeySettings`:** "Usar a minha chave da API do YouTube", com campo, salvar, remover e a indicação de chave presente. Nunca mostra o valor salvo.~~ (Como foi feito: saiu em 2026-12-15, ver a emenda no início das Global Constraints.)
   - **Fixtures do rig:** com `?fixture=youtube-…`, o `PlayerFrame` desenha um bloco vazio no lugar do iframe (sem rede), com as mesmas medidas.
 - [ ] **Step 4: Verificar.**
   - Os testes passam; `bun run typecheck` limpo.
@@ -646,17 +659,17 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
 - **Create:**
   - `src-tauri/src/player/frame/yt-fake.js`: o `YT.Player` falso, servido em `/yt-fake.js` só no build `control` com `LINEA_YT_FAKE=1`.
   - `tests/media/fixtures/youtube-catalog.json`;
-  - `tests/media/youtube-fake.ts`: InnerTube e Data API falsas, no formato real, a partir do catálogo e contando os acessos.
+  - `tests/media/youtube-fake.ts`: InnerTube ~~e Data API falsas~~ falsa (hoje o YouTube Music e a busca de vídeos), no formato real, a partir do catálogo e contando os acessos.
   - `tests/e2e/player.e2e.test.ts`;
   - `scripts/run-app.ts`: sobe o app de teste no Mac e no Windows e roda um comando. Recusa rodar sem `LINEA_ALLOW_WINDOWS=1`, para nunca abrir janela na máquina de quem desenvolve.
   - `.github/workflows/player.yml`: `player-linux` (`run-linux.sh`), `player-macos` (`macos-15`) e `player-windows` (`windows-2025`).
 - **Modify:**
-  - `src-tauri/src/control/{server.rs,mod.rs}`, `src-tauri/src/app_state.rs`, `src-tauri/src/player/frame.rs` (`LINEA_INNERTUBE_URL`, `LINEA_DATA_API_URL` e `LINEA_YT_FAKE`, só no `control`), `src-tauri/src/player/window.rs` (o opener gravado no `control`), `src-tauri/Cargo.toml` (o `webkit2gtk` opcional);
+  - `src-tauri/src/control/{server.rs,mod.rs}`, `src-tauri/src/app_state.rs`, `src-tauri/src/player/frame.rs` (`LINEA_INNERTUBE_URL`, ~~`LINEA_DATA_API_URL`~~ e `LINEA_YT_FAKE`, só no `control`), `src-tauri/src/player/window.rs` (o opener gravado no `control`), `src-tauri/Cargo.toml` (o `webkit2gtk` opcional);
   - `tools/linea-ctl.ts`, `tools/linea-ctl.test.ts`;
   - `tests/media/lrclib-fake.ts`: aceita uma lista de letras, para servir ao mesmo tempo "Linea player one" e as letras dos testes de hoje;
   - `scripts/headless/run-linux.sh`: cria e exporta `LINEA_CONFIG_DIR="$(mktemp -d)"` (apagado no `on_exit`), como já faz com o cache, e passa as variáveis novas;
   - `tests/e2e/sync.e2e.test.ts`: `wordsFile(prefix)` passa a receber o prefixo do arquivo (`"local-"` no teste de hoje, `"lineasyncfx"` no novo), para um teste nunca ler o arquivo do outro no mesmo cache; o teste novo limpa o player (`player clear` e `window --hide`) no `finally`;
-  - `.github/workflows/ci.yml`: o `release-guard` ganha `LINEA_INNERTUBE_URL`, `LINEA_DATA_API_URL`, `LINEA_YT_FAKE`, `yt-fake` e `openedUrls` (`gate-record` entrou na Task 1); o `sync-linux` ganha `LINEA_YT_FAKE=1`.
+  - `.github/workflows/ci.yml`: o `release-guard` ganha `LINEA_INNERTUBE_URL`, ~~`LINEA_DATA_API_URL`~~ (saiu em 2026-12-15), `LINEA_YT_FAKE`, `yt-fake` e `openedUrls` (`gate-record` entrou na Task 1); o `sync-linux` ganha `LINEA_YT_FAKE=1`.
   - `scripts/macos/capture-modes.sh`: exporta `LINEA_YT_FAKE=1` e captura também a superfície `youtube`, `beside` e `below`, com a fila montada por `ctl player add` (sem rede).
 
 **Interfaces:**
@@ -664,7 +677,7 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
   - `POST player/search {query}` → `{results}` ou `{error}`;
   - `POST player/queue {op...}` → `PlayerState`;
   - `POST player/mode {open: bool}`;
-  - `POST player/key {key: string | null}`;
+  - ~~`POST player/key {key: string | null}`;~~ (Como foi feito: saiu em 2026-12-15, ver a emenda no início das Global Constraints.)
   - `POST player/audio {videoId, file}`: o áudio local da sincronia para aquele vídeo, como `GivenAudio`.
   - No build `control` no Linux, a `main` liga `javascript-can-open-windows-automatically` do WebKitGTK (por `with_webview`, com o `webkit2gtk` como dependência opcional do alvo Linux ligada só pela feature `control`). O padrão do WebKitGTK é desligado e o wry não muda (`wry-0.58.2/src/webkitgtk/mod.rs`): sem isso, o `window.open` do teste, que não vem de um gesto, seria barrado antes do `on_new_window`. No release continua desligado (o clique real tem gesto); no WKWebView e no WebView2 o `window.open` chega ao gancho sem mudança.
   - No build `control`, o "abrir no navegador" é gravado (`state.control.openedUrls`) e não executado, para um teste nunca abrir o navegador; `state.control.windows` conta as janelas do app. O `GET state` da CLI passa a embrulhar o `AppState` (`#[serde(flatten)]`) com `control: { openedUrls, windows }`, em `control/server.rs`; nada disso entra no `linea-core` nem no release. O `release-guard` ganha `openedUrls`.
@@ -674,7 +687,7 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
   - `player add --id --title --channel --duration [--next]`;
   - `player play N`, `player remove N`, `player move A B`, `player clear`;
   - `player open|leave`;
-  - `player key K|--clear`;
+  - ~~`player key K|--clear`;~~ (Como foi feito: saiu em 2026-12-15, ver a emenda no início das Global Constraints.)
   - `player audio ID FILE`;
   - `window --hide`;
   - `wait --player playing|paused|ended|idle|failed`.
@@ -686,7 +699,7 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
   - `lineasyncfx`: "Linea sync fixture", 44 s.
 - **As buscas falsas:**
   - devolvem os itens cujo título contém a consulta, sem diferenciar maiúsculas;
-  - a Data API falsa responde `403 quotaExceeded` para a chave `quota` e `400 keyInvalid` para `bad`.
+  - ~~a Data API falsa responde `403 quotaExceeded` para a chave `quota` e `400 keyInvalid` para `bad`.~~ (Como foi feito: saiu em 2026-12-15, ver a emenda no início das Global Constraints.)
 - **O `YT.Player` falso:**
   - roda dentro do quadro de verdade (servido pelo `FrameServer`, por `http://localhost`), então o e2e passa pelo mesmo caminho de mensagens, origens e CSP da produção;
   - cria um elemento vazio no lugar do iframe do YouTube, com o mesmo tamanho;
@@ -697,7 +710,7 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
 - [ ] **Step 1: Testes que falham.** Instância própria (`LINEA_E2E_PLAYER=1`), com LRCLIB e NetEase falsos que conhecem "Linea player one" / "Linea E2E" e o LRC de `tests/media/fixtures/sync-fixture.lrc`:
   - `the_frame_loads_inside_the_main_window`, o primeiro, porque todos os outros dependem dele: `player open` dá `data-surface="youtube"`, o iframe `[data-yt-player]` aponta para `http://localhost:<porta>/yt-frame.html`, e `player_frame_ready` chega (o `state.player` registra).
   - `search_queue_play_and_the_player_owns_the_clock`:
-    - a busca `"linea player"` devolve os 4 itens `lineaplay01`, `lineaplay02`, `lineablock1` e `lineaadvid1`, sem chave e só pela InnerTube falsa;
+    - a busca `"linea player"` devolve os 4 itens `lineaplay01`, `lineaplay02`, `lineablock1` e `lineaadvid1`, ~~sem chave e só pela InnerTube falsa~~ (hoje pelo YouTube Music falso);
     - adicionar `lineaplay01` e tocar dá `nowPlaying.source == "linea:youtube"` e `videoId == "lineaplay01"`;
     - a posição anda;
     - a letra fica `found` em < 3 s;
@@ -713,7 +726,7 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
   - `leaving_the_mode_pauses_and_coming_back_shows_it_paused`: tocando, `player leave` dá `status: paused` e a superfície deixa de ser `youtube`; `player open` volta com o mesmo vídeo parado, na posição de antes (±500 ms).
   - `playing_from_the_queue_reopens_the_mode`: depois de `window --hide`, `action play` dá 409 e `player play 0` deixa a janela visível, a superfície `youtube` e o player tocando.
   - `an_ad_never_moves_the_active_line`: com `lineaadvid1` no anúncio, `positionMs < 500` e a linha ativa nula durante os 5 s.
-  - `quota_error_never_falls_back_to_innertube`: com `player key quota`, a busca dá `data-search-error="quota"`, e os acessos à InnerTube falsa não mudam.
+  - ~~`quota_error_never_falls_back_to_innertube`: com `player key quota`, a busca dá `data-search-error="quota"`, e os acessos à InnerTube falsa não mudam.~~ (Como foi feito: saiu em 2026-12-15, ver a emenda no início das Global Constraints.)
   - `a_popup_from_the_frame_opens_no_window`: o falso abre `window.open("https://www.youtube.com/watch?v=lineaplay01")` a pedido do teste (mensagem `{ linea: 1, test: "open" }`, só no `yt-fake.js`); o app continua com uma janela só (`state.control.windows == 1`) e a URL aparece em `state.control.openedUrls`.
   - `transport_from_the_lyrics_drives_the_player`: com o player tocando, `player leave`, depois `click [data-action=playPause]` na superfície da letra retoma o player (o modo volta a abrir antes de tocar).
   - **Em `sync.e2e.test.ts`:** `player_video_is_corrected_from_its_own_audio`. Com `player audio lineasyncfx <fixture>`, adicionar e tocar `lineasyncfx` leva `lyrics.sync.status` a `corrected` em ≤ 60 s desde `found`, sem nenhuma busca de faixa equivalente.
@@ -782,11 +795,11 @@ Esta task constrói o servidor do quadro de produção e um app de medição mí
 3. **Onde rodam o portão e o teste com YouTube real:** nas máquinas do GitHub, primeiro.
    - A tela anti-bot já foi vista lá (`RESULTS.md`, item 115). Se aparecer de novo, é resultado do portão: o plano para e os números vão ao dono.
    - Apareceu (2026-12-08, duas rodadas): ver a decisão 8.
-4. **Chave da API:** arquivo próprio com modo `0600` na pasta de configuração.
+4. ~~**Chave da API:** arquivo próprio com modo `0600` na pasta de configuração.~~ (Superada em 2026-12-15: a opção da chave saiu, ver a emenda.)
 5. **A fila volta ao reabrir o app**, parada no item e na posição em que estava, sem tocar sozinha.
 6. **Busca sem chave: InnerTube próprio.**
    - O dono perguntou por que não o yt-dlp: cada busca abre um processo Python novo (~2 s, medido na busca da faixa equivalente), contra um pedido HTTP direto.
-   - Se a InnerTube mudar, a busca mostra "mudou" até a próxima versão do app; quem tiver a própria chave segue buscando.
+   - Se a InnerTube mudar, a busca mostra "mudou" até a próxima versão do app~~; quem tiver a própria chave segue buscando~~ (a chave saiu em 2026-12-15).
 7. **Identidade do cliente para o YouTube:** aceitar o risco.
    - A regra pede Referer `https://<id do app>`; o caminho medido manda `http://localhost:<porta>`, e não há como pôr um Referer https próprio num iframe do WKWebView e do WebKitGTK. O plano manda também `widget_referrer` com o id do app; a regra prevê só "funcionalidade reduzida".
    - O teste real (Task 8) acompanha; se o YouTube reduzir algo, volta ao dono com os números.
