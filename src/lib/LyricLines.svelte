@@ -104,12 +104,22 @@
     if (above !== more.above || below !== more.below) more = { above, below };
   }
 
+  // `font-display: block` keeps the system font's metrics until Inter arrives, and the lines wrap again when
+  // it does: the follow runs once more then, or the current line would rest where the old wrap put it.
+  let fontsLoaded = $state(0);
+  $effect(() => {
+    const onLoaded = () => fontsLoaded++;
+    document.fonts.addEventListener("loadingdone", onLoaded);
+    return () => document.fonts.removeEventListener("loadingdone", onLoaded);
+  });
+
   // The current line at the anchor; with none, the top. `tick()`, never `requestAnimationFrame`, which
   // stops in a hidden window (measured live 2026-09-06: the lyrics stayed on the first line). The scroll is
   // computed, not `scrollIntoView`, so the anchor can be any fraction and nothing outside scrolls.
   $effect(() => {
     const id = currentIndex === null ? null : lines[currentIndex].id;
     void fontPx;
+    void fontsLoaded;
     void viewHeight;
     void band;
     void lead;

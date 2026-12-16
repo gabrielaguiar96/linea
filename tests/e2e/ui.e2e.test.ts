@@ -82,6 +82,21 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     }
   }, TEST_LIMIT);
 
+  test("crossing_the_switch_back_and_forth_leaves_one_transport", async () => {
+    // The switch is a short fade of the new layout, with no exit: the old one goes at once, so a quick
+    // run across the line (750) never leaves two transports mounted.
+    await play("the cure", 60_000);
+    for (const size of ["740x560", "760x560", "740x560", "760x560"]) expect((await ctl("window", "--size", size)).code).toBe(0);
+    expect(await surfaceIs("wide")).toBe(true);
+    const transports = () => evaluate("String(document.querySelectorAll('[data-action=playPause]').length)");
+    expect(await until(async () => (await transports()) === "1")).toBe(true);
+    await Bun.sleep(500);
+    expect(await transports()).toBe("1");
+    const before = await playing();
+    expect((await ctl("click", "[data-action=playPause]")).code).toBe(0);
+    expect(await until(async () => (await playing()) !== before)).toBe(true);
+  }, TEST_LIMIT);
+
   test("the_bar_sits_over_the_cover_column_and_never_over_the_lyrics", async () => {
     await play("the cure", 60_000);
     const rects = async () =>

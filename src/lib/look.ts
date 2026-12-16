@@ -44,6 +44,18 @@ export function bottomBlockHeight(): number {
   return b.row + b.rowGap + b.timeGap + PROGRESS.height + b.timeRow + b.transportGap + b.transportRow;
 }
 
+/** Side by side: the sharp cover, and the title and artist under it (the progress and the transport are the block's own). */
+export const WIDE_COVER = {
+  radius: 10,
+  shadow: "0 12px 40px rgba(0,0,0,0.45)",
+  titlePx: 17,
+  artistPx: 15,
+  /** The artist's white, as the bottom block's. */
+  artistAlpha: BOTTOM_BLOCK.artistAlpha,
+  artistGap: 2,
+  progressGap: BOTTOM_BLOCK.rowGap,
+} as const;
+
 export const PROGRESS = {
   height: 4,
   track: "rgba(255,255,255,0.22)",
