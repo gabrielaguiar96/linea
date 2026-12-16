@@ -15,7 +15,7 @@ use linea_core::player::OwnCell;
 const TOLD_KEPT: usize = 8;
 
 /// What the cell held when a mismatch was logged: its last report's author, its loading item's channel.
-type Held = (Option<String>, Option<String>);
+type Held = (Option<String>, Vec<String>);
 
 /// The mismatches already logged: the session's artist and what the cell held.
 #[derive(Debug, Default)]

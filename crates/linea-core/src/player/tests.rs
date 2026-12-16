@@ -16,6 +16,7 @@ fn item(id: &str) -> QueueItem {
         thumbnail_url: Some(format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg")),
         unplayable: None,
         from: ItemSource::Innertube,
+        artists: Vec::new(),
     }
 }
 
@@ -529,12 +530,12 @@ fn the_player_writes_its_author_in_the_own_cell() {
     player.frame_ready(player.state().session);
     player.queue(QueueOp::Play { index: 0 });
     player.report(PlayerReport { author: Some("  Ed Sheeran ".into()), ..report("a", ReportedState::Playing, 0, T) });
-    assert_eq!(cell.author().as_deref(), Some("Ed Sheeran"));
+    assert_eq!(cell.names().0.as_deref(), Some("Ed Sheeran"));
     player.leave();
     player.hide();
-    assert_eq!(cell.author().as_deref(), Some("Ed Sheeran"), "leaving and hiding keep it");
+    assert_eq!(cell.names().0.as_deref(), Some("Ed Sheeran"), "leaving and hiding keep it");
     player.report(PlayerReport { author: Some("Someone else".into()), ..report("b", ReportedState::Playing, 0, T) });
-    assert_eq!(cell.author().as_deref(), Some("Ed Sheeran"), "an ignored report changes nothing");
+    assert_eq!(cell.names().0.as_deref(), Some("Ed Sheeran"), "an ignored report changes nothing");
 }
 
 #[test]
@@ -795,14 +796,36 @@ fn the_own_cell_takes_the_loading_items_channel() {
     player.queue(QueueOp::Play { index: 0 });
     assert!(cell.matches("Linea Records"), "the Load is out: the item's channel, before any report");
     player.report(PlayerReport { author: Some("EdSheeranVEVO".into()), ..report("a", ReportedState::Playing, 0, T) });
-    assert!(cell.matches("EdSheeranVEVO") && cell.matches("Linea Records"));
+    assert!(cell.matches("EdSheeranVEVO"));
     assert!(cell.matches("Ed Sheeran"), "the reported author, read as a channel name");
+    assert!(!cell.matches("Linea Records"), "once a report names the author, the search's names go");
     // The next video, on another channel: while it buffers, both sessions are the webview's own.
     player.queue(QueueOp::Play { index: 1 });
     assert!(cell.matches("EdSheeranVEVO"), "the previous video's session, lingering");
     assert!(cell.matches("Olivia Rodrigo"), "the new video's session, before its first report");
     assert!(!cell.matches("Linea Records"), "the previous item's channel goes with its load");
     assert!(!cell.matches("Someone else") && !cell.matches("  "));
+}
+
+#[test]
+fn the_own_cell_takes_every_artist_a_byline_names_until_the_first_report() {
+    // YouTube Music's byline "A & B" is the item's channel; the webview's session names the uploader's
+    // channel, "A - Topic". Before the first report, each artist the byline names is the webview's.
+    let cell = OwnCell::default();
+    let mut queue = queue_of(&["a"]);
+    queue.items[0].channel = Some("Artist A & Artist B".into());
+    queue.items[0].artists = vec!["Artist A".into(), "Artist B".into()];
+    let player = YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone()).with_clock(Arc::new(|| T));
+    player.show();
+    player.frame_ready(player.state().session);
+    player.queue(QueueOp::Play { index: 0 });
+    assert!(cell.matches("Artist A - Topic"), "the first artist's Topic channel, before any report");
+    assert!(cell.matches("ArtistBVEVO") && cell.matches("Artist A & Artist B"));
+    assert!(!cell.matches("Artist") && !cell.matches("Artist C - Topic"));
+    // The report names the author: that is the session's name now, and the byline's go.
+    player.report(PlayerReport { author: Some("Artist A - Topic".into()), ..report("a", ReportedState::Playing, 0, T) });
+    assert!(cell.matches("Artist A - Topic") && cell.matches("Artist A"));
+    assert!(!cell.matches("Artist B") && !cell.matches("Artist A & Artist B"));
 }
 
 #[test]

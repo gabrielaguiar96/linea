@@ -202,6 +202,7 @@ mod own_session {
             thumbnail_url: None,
             unplayable: None,
             from: ItemSource::Innertube,
+            artists: Vec::new(),
         };
         let queue = Queue { items: vec![item], current: None, position_ms: 0 };
         let player = YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone());
@@ -287,7 +288,7 @@ mod own_session {
         // Two other apps' WebView2 sessions, polled in turn: each mismatch is logged once, not on
         // every poll.
         let told = crate::own::Told::default();
-        let cell = || (Some("Linea E2E".to_string()), None);
+        let cell = || (Some("Linea E2E".to_string()), Vec::new());
         assert!(told.first_time("Artist A", cell()));
         assert!(told.first_time("Artist B", cell()));
         for _ in 0..10 {
@@ -295,7 +296,7 @@ mod own_session {
             assert!(!told.first_time("Artist B", cell()));
         }
         // The cell moved on (another item): the same artist against it is a new mismatch.
-        assert!(told.first_time("Artist A", (Some("Other".to_string()), None)));
+        assert!(told.first_time("Artist A", (Some("Other".to_string()), Vec::new())));
     }
 
     /// The search names the artist ("Olivia Rodrigo"); the webview's session may name the channel
@@ -312,6 +313,7 @@ mod own_session {
             thumbnail_url: None,
             unplayable: None,
             from: ItemSource::Innertube,
+            artists: Vec::new(),
         };
         let player = YouTubePlayer::with_own_cell(Queue { items: vec![item], current: None, position_ms: 0 }, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone());
         player.show();
@@ -321,6 +323,32 @@ mod own_session {
             let own = OwnIdentity::for_os(os, Path::new(EXE), cell.clone());
             assert!(is_own_session(&session(source, "OliviaRodrigoVEVO", true, 0), &own), "{os:?}");
             assert!(!is_own_session(&session(source, "Olivia Rodrigo Fans", true, 0), &own), "{os:?}: another channel");
+        }
+    }
+
+    /// A YouTube Music song by two artists: the item's channel is the byline "A & B", and the webview's
+    /// session names the uploader's channel, "A - Topic". Own before any report: no phantom track.
+    #[test]
+    fn the_session_of_a_two_artist_song_is_own_before_any_report() {
+        let cell = OwnCell::default();
+        let item = QueueItem {
+            video_id: "OA2YUsJyQI0".into(),
+            title: Some("Song".into()),
+            channel: Some("Artist A & Artist B".into()),
+            duration_ms: Some(214_000),
+            thumbnail_url: None,
+            unplayable: None,
+            from: ItemSource::Innertube,
+            artists: vec!["Artist A".into(), "Artist B".into()],
+        };
+        let player = YouTubePlayer::with_own_cell(Queue { items: vec![item], current: None, position_ms: 0 }, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone());
+        player.show();
+        player.frame_ready(player.state().session);
+        player.queue(QueueOp::Play { index: 0 });
+        for (os, source) in [(Os::Mac, MAC_WEBVIEW), (Os::Windows, WINDOWS_WEBVIEW)] {
+            let latest = Latest::with_own(OwnIdentity::for_os(os, Path::new(EXE), cell.clone()));
+            latest.update(Ok(vec![session(source, "Artist A - Topic", true, 0)]), 0);
+            assert!(latest.current_at(0).is_none(), "{os:?}: the webview's own session, never a track");
         }
     }
 
@@ -350,6 +378,7 @@ mod own_session {
             thumbnail_url: None,
             unplayable: None,
             from: ItemSource::Innertube,
+            artists: Vec::new(),
         };
         let queue = Queue { items: vec![item("a", "Ed Sheeran"), item("b", "Olivia Rodrigo")], current: None, position_ms: 0 };
         let player = YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone());

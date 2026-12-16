@@ -127,8 +127,8 @@ impl Inner {
             _ => None,
         };
         // The webview may publish the new video's session before its first report names the author.
-        let channel = self.queue.current.and_then(|index| self.queue.items.get(index)).and_then(|item| item.channel.clone());
-        self.own.loading(channel.as_deref());
+        let item = self.queue.current.and_then(|index| self.queue.items.get(index));
+        self.own.loading(item.and_then(|item| item.channel.as_deref()), item.map_or(&[][..], |item| &item.artists));
         fx.commands.push(load);
     }
 

@@ -49,6 +49,8 @@ export interface QueueItem {
   thumbnailUrl?: string | null;
   unplayable?: Unplayable | null;
   from: ItemSource;
+  /** The artists the search's byline names one by one, when more than one (absent otherwise). */
+  artists?: string[];
 }
 
 /** Rust `ResultKind`: what YouTube Music says a result is. */
@@ -63,6 +65,8 @@ export interface SearchResult {
   durationMs: number;
   thumbnailUrl: string | null;
   kind: ResultKind;
+  /** The artists a YouTube Music byline names one by one, when more than one (absent otherwise). */
+  artists?: string[];
 }
 
 /** Rust `QueueOp`, the changes the page sends to `player_queue`. Adding goes through `player_add`
