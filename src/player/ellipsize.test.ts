@@ -18,4 +18,16 @@ describe("a name cut to its room", () => {
   test("with_no_room_for_a_glyph_only_the_ellipsis_is_left", () => {
     expect(fitToWidth("Josh Woodward", room(0))).toBe("…");
   });
+
+  test("an_emoji_or_an_accent_is_never_split", () => {
+    // A family emoji is 8 UTF-16 units but one character; "é" as e + U+0301 is two units but one.
+    const family = "👨‍👩‍👧";
+    expect(fitToWidth(`Jo ${family} Woodward`, (c) => Array.from(new Intl.Segmenter().segment(c)).length <= 6)).toBe(`Jo ${family}…`);
+    const accent = "Jose\u0301 Woodward";
+    expect(fitToWidth(accent, (c) => Array.from(new Intl.Segmenter().segment(c)).length <= 5)).toBe("Jose\u0301…");
+    for (const out of [fitToWidth(`Jo ${family} Woodward`, room(5)), fitToWidth(accent, room(4))]) {
+      expect(out.replace(/…$/, "")).toBe(Array.from(new Intl.Segmenter().segment(out.replace(/…$/, "")), (p) => p.segment).join(""));
+      expect(/[\ud800-\udbff]$/.test(out.replace(/…$/, ""))).toBe(false);
+    }
+  });
 });
