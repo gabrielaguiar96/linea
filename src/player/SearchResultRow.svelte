@@ -16,8 +16,10 @@
    * is shown (`onAdd` absent: the regular window). The ＋ stays there at every width the mode allows
    * (the narrowest card is the 320 px panel beside the video, `PANEL_MIN`): the title gives way
    * beside it, and the subtitle (badge, channel, length) takes the text's whole width under both.
-   * The card's play button lies under its content, the whole card (a button cannot hold the ＋). The thumbnail that starts playback is 128 × 72 (YouTube's rule: at least
-   * 120 × 70). A song's art is square: it is shown whole, centred, over a blurred copy of itself
+   * The play button is an empty button that covers the whole card, laid under the card's content
+   * (the content lets the pointer through to it), because a button cannot hold another button, the
+   * ＋. The thumbnail, which also starts playback, is 128 × 72 (YouTube's rule: at least 120 × 70).
+   * A song's art is square: it is shown whole, centred, over a blurred copy of itself
    * that fills the plate, so neither the cover is cropped nor the card gets bars. The badge says
    * which of the two it is, as YouTube Music does ("Song" / "Video").
    */
