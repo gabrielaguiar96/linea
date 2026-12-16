@@ -101,3 +101,87 @@ fn act_targets_the_session_playing_the_current_track() {
     assert_eq!(pick_session(&[paused.clone()], &current), Some(0), "same app, no better match");
     assert_eq!(pick_session(&[other_app], &current), None);
 }
+
+/// Sessions for `read_sessions` and `poll`: an app id (or none) and a read (or no answer).
+mod presence {
+    use super::super::{poll, read_sessions, SessionRead};
+    use crate::presence::Presence;
+    use linea_core::playback::NowPlaying;
+
+    #[derive(Clone)]
+    struct Fake {
+        id: Option<&'static str>,
+        read: Result<Option<NowPlaying>, &'static str>,
+    }
+
+    impl SessionRead for Fake {
+        type Error = &'static str;
+        fn app_id(&self) -> Result<String, &'static str> {
+            self.id.map(str::to_string).ok_or("no app id")
+        }
+        fn read(&self) -> Result<Option<NowPlaying>, &'static str> {
+            self.read.clone()
+        }
+    }
+
+    fn track(title: &str, playing: bool) -> NowPlaying {
+        NowPlaying {
+            source: format!("gsmtc:{title}"),
+            title: title.into(),
+            artist: "Artist".into(),
+            album: None,
+            duration_ms: Some(200_000),
+            position_ms: 1_000,
+            position_at_ms: 1_000,
+            playing,
+            video_id: None,
+            rate_permille: None,
+        }
+    }
+
+    fn answers(id: &'static str, title: &str, playing: bool) -> Fake {
+        Fake { id: Some(id), read: Ok(Some(track(title, playing))) }
+    }
+
+    fn silent(id: &'static str) -> Fake {
+        Fake { id: Some(id), read: Err("RPC_E_DISCONNECTED") }
+    }
+
+    fn titles(tracks: &[NowPlaying]) -> Vec<&str> {
+        tracks.iter().map(|np| np.title.as_str()).collect()
+    }
+
+    /// A session with a unique app id that fails to read is its last answer; two sessions under one
+    /// app id (a browser's tabs) are read when they answer and left out when they do not, so a
+    /// failed one never comes back as its sibling's track.
+    #[test]
+    fn a_failed_session_is_held_only_when_its_app_id_is_unique() {
+        let mut presence = Presence::new("gsmtc session");
+        let first = vec![answers("Spotify.exe", "Spotify song", true), answers("chrome", "Tab A", true), answers("chrome", "Tab B", false)];
+        assert_eq!(titles(&read_sessions(&first, &mut presence, || 1_000)), ["Spotify song", "Tab A", "Tab B"]);
+        let second = vec![silent("Spotify.exe"), silent("chrome"), answers("chrome", "Tab B", false)];
+        assert_eq!(titles(&read_sessions(&second, &mut presence, || 1_250)), ["Spotify song", "Tab B"], "Tab A is never read as Tab B, nor B as A");
+        // A session whose app id cannot be read has no name: read when it answers, else left out.
+        let third = vec![Fake { id: None, read: Ok(Some(track("No id", true))) }, Fake { id: None, read: Err("gone") }];
+        assert_eq!(titles(&read_sessions(&third, &mut presence, || 1_500)), ["No id"]);
+    }
+
+    /// The poll: a listing with no answer, and then a manager that does not come, both read the
+    /// last listing's sessions as their last answers (the next poll asks for a fresh manager);
+    /// before any listing, a manager that does not come is an error (nothing to hold).
+    #[test]
+    fn a_listing_or_a_manager_with_no_answer_after_a_listing_keeps_the_last_list() {
+        let mut presence = Presence::new("gsmtc session");
+        let mut cached: Option<()> = None;
+        let listing = |list: Result<Vec<Fake>, &'static str>| move |_: &()| list;
+        let read = poll(&mut cached, || Ok::<_, &str>(()), listing(Ok(vec![answers("Spotify.exe", "Song", true)])), &mut presence, || 1_000);
+        assert_eq!(titles(&read.unwrap()), ["Song"]);
+        let read = poll(&mut cached, || Ok::<_, &str>(()), listing(Err("RPC_E_DISCONNECTED")), &mut presence, || 1_250);
+        assert_eq!(titles(&read.unwrap()), ["Song"], "the listing with no answer");
+        assert!(cached.is_none(), "a fresh manager next time");
+        let read = poll(&mut cached, || Err::<(), _>("no manager"), listing(Ok(Vec::new())), &mut presence, || 1_500);
+        assert_eq!(titles(&read.unwrap()), ["Song"], "the manager that does not come, after a listing");
+        let read = poll(&mut None::<()>, || Err::<(), _>("no manager"), listing(Ok(Vec::new())), &mut Presence::new("gsmtc session"), || 1_500);
+        assert_eq!(read.unwrap_err(), "no manager", "before any listing: an error");
+    }
+}

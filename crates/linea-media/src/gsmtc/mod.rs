@@ -17,6 +17,8 @@ pub use winrt_io::GsmtcSource;
 
 use linea_core::playback::NowPlaying;
 
+use crate::presence::Presence;
+
 /// 100 ns intervals from 1601-01-01 (WinRT `DateTime`) to 1970-01-01 UTC.
 const UNIX_EPOCH_IN_UNIVERSAL_TIME: i64 = 116_444_736_000_000_000;
 const TICKS_PER_MS: i64 = 10_000;
@@ -89,4 +91,66 @@ pub(crate) fn pick_session(sessions: &[GsmtcFields], current: &NowPlaying) -> Op
             (same_track, f.status == GsmtcStatus::Playing, std::cmp::Reverse(*i))
         })
         .map(|(i, _)| i)
+}
+
+/// One GSMTC session, as the reader sees it: its app id (AUMID) and its read. WinRT's `Session` in
+/// the app; a stand-in in the tests.
+pub(crate) trait SessionRead {
+    type Error: std::fmt::Display;
+    fn app_id(&self) -> Result<String, Self::Error>;
+    /// Its track, read now (`None`: it names none).
+    fn read(&self) -> Result<Option<NowPlaying>, Self::Error>;
+}
+
+/// Every listed session, by the rule of [`Presence`]: a session is there while `GetSessions` lists
+/// it, known by its app id, and one whose read fails is its last answer under the limit. A session
+/// has a name to hold only when its app id is readable and unique in the listing: a browser may list
+/// several sessions under one app id, and a failed read of one of them must never come back as its
+/// sibling's answer (another track, a new epoch), so such a session is read when it answers and left
+/// out when it does not. Each one is stamped right after its own read: a slow session before it must
+/// not age its clock.
+pub(crate) fn read_sessions<S: SessionRead>(sessions: &[S], presence: &mut Presence, now_ms: impl Fn() -> u64) -> Vec<NowPlaying> {
+    let ids: Vec<Option<String>> = sessions.iter().map(|session| session.app_id().ok()).collect();
+    let unique = |id: &Option<String>| id.as_ref().filter(|id| ids.iter().filter(|other| other.as_ref() == Some(*id)).count() == 1).cloned();
+    let names: Vec<Option<String>> = ids.iter().map(unique).collect();
+    presence.listed(&names.iter().flatten().cloned().collect::<Vec<_>>());
+    sessions
+        .iter()
+        .zip(&names)
+        .filter_map(|(session, name)| {
+            let outcome = session.read();
+            match name {
+                Some(name) => presence.answered(name, outcome, now_ms()),
+                None => outcome.ok().flatten(),
+            }
+        })
+        .collect()
+}
+
+/// One poll of the GSMTC reader: the manager (`cached`, asked for with `manager` when there is
+/// none), its listing (`sessions`), then each session. A listing that gets no answer, and a manager
+/// that does not come after a listing that named players, are the listing with no answer (the rule
+/// and limit of [`Presence`]); the next poll asks for a fresh manager. With no manager and no
+/// listing yet, the source cannot be read (`Err`: nothing is held).
+pub(crate) fn poll<M, S: SessionRead, E: std::fmt::Display>(
+    cached: &mut Option<M>,
+    manager: impl FnOnce() -> Result<M, E>,
+    sessions: impl FnOnce(&M) -> Result<Vec<S>, E>,
+    presence: &mut Presence,
+    now_ms: impl Fn() -> u64,
+) -> Result<Vec<NowPlaying>, String> {
+    if cached.is_none() {
+        match manager() {
+            Ok(fresh) => *cached = Some(fresh),
+            Err(error) if presence.has_players() => return Ok(presence.unlisted(error, now_ms())),
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    match sessions(cached.as_ref().expect("set above")) {
+        Ok(sessions) => Ok(read_sessions(&sessions, presence, now_ms)),
+        Err(error) => {
+            *cached = None;
+            Ok(presence.unlisted(error, now_ms()))
+        }
+    }
 }
