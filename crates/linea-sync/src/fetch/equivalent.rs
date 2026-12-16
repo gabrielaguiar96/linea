@@ -16,16 +16,13 @@ pub struct Candidate {
     pub title: String,
     pub channel: String,
     pub duration_ms: u64,
-    /// The search says this is the art track (YouTube Music's "song", `MUSIC_VIDEO_TYPE_ATV`): the
-    /// upload a "- Topic" channel carries, whose channel YouTube Music names as the artist alone.
-    pub art_track: bool,
 }
 
 impl Candidate {
-    /// The studio audio itself: an art track, or an upload on a "- Topic" channel (how YouTube's
-    /// own search, and yt-dlp's, name the same art tracks).
+    /// The studio audio itself: an upload on a "- Topic" channel, which is how YouTube's video search
+    /// (the app's) and yt-dlp's name an art track.
     fn studio(&self) -> bool {
-        self.art_track || self.channel.ends_with(" - Topic")
+        self.channel.ends_with(" - Topic")
     }
 }
 
@@ -91,8 +88,8 @@ fn distance(candidate: &Candidate, duration_ms: u64) -> u64 {
 /// The id of the result that carries the same audio as the playing track, if any. Only durations
 /// within ±2 s qualify. Ties keep the search order.
 ///
-/// - `App`: never an alternate version (live, remix, ...); the studio audio first (an art track, or a
-///   "- Topic" channel: [`Candidate::studio`]), then the closest duration.
+/// - `App`: never an alternate version (live, remix, ...); the studio audio first (a "- Topic"
+///   channel: [`Candidate::studio`]), then the closest duration.
 /// - `Browser`: a title identical to the playing one (trimmed, case aside) first, then the closest
 ///   duration. Without an identical title, the alternate-version filter applies, and no Topic preference.
 pub fn pick_equivalent(kind: SourceKind, title: &str, duration_ms: u64, results: &[Candidate]) -> Option<String> {

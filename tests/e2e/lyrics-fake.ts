@@ -45,6 +45,10 @@ export const PLAIN_SONG: FakeLyrics = {
   lrc: Array.from({ length: 12 }, (_, i) => `[00:${String(5 + 4 * i).padStart(2, "0")}.00] plain song line ${i + 1}`).join("\n"),
 };
 
+/** Lyrics without timing for a player that never reports a duration (ui.e2e: a title of its own, so
+ *  the hub takes it for a new track and not for "plain song" back within its gone window). */
+export const PLAIN_NO_DURATION: FakeLyrics = { ...PLAIN_SONG, title: "plain song no duration", lrc: PLAIN_SONG.lrc.replaceAll("plain song", "plain song no duration") };
+
 /** A test video of the YouTube player's fakes (channel "Linea E2E"): a line every 2 s. */
 export function lineaE2ELyrics(title: string, durationS: number): FakeLyrics {
   const lines = [];
@@ -82,5 +86,5 @@ export function startLyricsFake(): { hits: () => number; stop: () => void } {
   if (!lrclib || netease !== lrclib) {
     throw new Error("run the app with LINEA_LRCLIB_URL and LINEA_NETEASE_URL at the same local fake (AGENTS.md)");
   }
-  return startLrclibFake(Number(new URL(lrclib).port), [THE_CURE, PLAIN_SONG]);
+  return startLrclibFake(Number(new URL(lrclib).port), [THE_CURE, PLAIN_SONG, PLAIN_NO_DURATION]);
 }

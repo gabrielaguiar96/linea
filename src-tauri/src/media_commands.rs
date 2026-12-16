@@ -21,13 +21,19 @@ pub fn control_media(context: tauri::State<'_, AppContext>, action: String, posi
     parse_action(&action, position_ms).is_some_and(|action| context.router.act(action, now_ms()))
 }
 
-/// The album cover at `url` as a `data:` URL (`None` when it cannot be had). Only iTunes covers
-/// (and, in a control build, the local iTunes of the e2e: `crate::app_state::local_itunes`).
+/// The album cover or the YouTube thumbnail at `url` as a `data:` URL (`None` when it cannot be had).
+/// Only iTunes covers and YouTube's image hosts (and, in a control build, the e2e's local iTunes and
+/// local YouTube Music: `crate::app_state::local_itunes`, `crate::app_state::local_innertube`).
 #[tauri::command]
 pub async fn artwork_data_url(url: String) -> Option<String> {
     let dir = linea_core::artwork::default_artwork_dir();
     #[cfg(feature = "control")]
-    let fetched = linea_core::artwork::artwork_data_url_also(&url, &dir, crate::app_state::local_itunes()).await;
+    let fetched = linea_core::artwork::artwork_data_url_also(
+        &url,
+        &dir,
+        linea_core::artwork::LocalImages { covers: crate::app_state::local_itunes(), thumbnails: crate::app_state::local_innertube() },
+    )
+    .await;
     #[cfg(not(feature = "control"))]
     let fetched = linea_core::artwork::artwork_data_url(&url, &dir).await;
     fetched.map_err(|error| tracing::warn!(%error, "cover not fetched")).ok()

@@ -14,7 +14,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use linea_core::youtube::{ResultKind, SearchResult, Searcher};
+use linea_core::youtube::{SearchResult, Searcher};
 use linea_sync::fetch::{pick_equivalent, AudioFetcher, Candidate, FetchError, SourceKind};
 
 /// How many results the rule sees: yt-dlp's `ytsearch5`, the search the rule was measured on
@@ -48,7 +48,6 @@ pub(crate) fn candidates(results: &[SearchResult]) -> Vec<Candidate> {
             title: r.title.clone(),
             channel: r.channel.clone(),
             duration_ms: r.duration_ms,
-            art_track: r.kind == ResultKind::Song,
         })
         .collect()
 }
@@ -111,7 +110,7 @@ mod tests {
     }
 
     fn result(id: &str, title: &str, channel: &str, duration_ms: u64) -> SearchResult {
-        SearchResult { video_id: id.into(), title: title.into(), channel: channel.into(), duration_ms, thumbnail_url: None, kind: ResultKind::Video }
+        SearchResult { video_id: id.into(), title: title.into(), channel: channel.into(), duration_ms, thumbnail_url: None, kind: linea_core::youtube::ResultKind::Video }
     }
 
     fn searched(results: Result<Vec<SearchResult>, SearchError>) -> (SearchedAudio, Arc<Fixed>) {
@@ -179,14 +178,15 @@ mod tests {
         assert_eq!(query("Song", ""), "Song");
     }
 
-    /// A song is the studio audio to the app rule, as a "- Topic" upload was.
+    /// YouTube's video search names an art track by its "- Topic" channel: the studio audio, which
+    /// the app rule takes within the 2 s, as the search hands it over.
     #[tokio::test]
-    async fn a_song_is_the_studio_audio() {
+    async fn a_topic_upload_is_the_studio_audio() {
         let (audio, _) = searched(Ok(vec![
             result("video", "the cure", "Olivia Rodrigo", 214_000),
-            SearchResult { kind: ResultKind::Song, ..result("song", "the cure", "Olivia Rodrigo", 215_000) },
+            result("topic", "the cure", "Olivia Rodrigo - Topic", 215_000),
         ]));
-        assert_eq!(audio.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await.unwrap().as_deref(), Some("song"));
+        assert_eq!(audio.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await.unwrap().as_deref(), Some("topic"));
     }
 
     /// The rule sees the first five results only, as it did with `ytsearch5`.

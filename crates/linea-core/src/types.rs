@@ -212,28 +212,9 @@ pub fn normalize_youtube_artist(artist: &str) -> Option<String> {
         return None;
     }
 
-    // Strip channel suffixes (case-insensitive), matching the JS regexes:
-    //   .replace(/\s+[-\u2013\u2014]\s+topic$/i, "")
-    //   .replace(/musicvevo$/i, "")
-    //   .replace(/vevo$/i, "")
-    let lower = trimmed.to_ascii_lowercase();
-    let without_suffix = if lower.ends_with(" - topic")
-        || lower.ends_with(" – topic")
-        || lower.ends_with(" — topic")
-    {
-        // Find the dash position (could be ASCII -, en-dash –, or em-dash —).
-        let dash_pos = trimmed[..trimmed.len() - 6] // strip " topic" (6 chars = " topic")
-            .rfind(['-', '\u{2013}', '\u{2014}'])
-            .unwrap_or(0);
-        &trimmed[..dash_pos]
-    } else if lower.ends_with("musicvevo") {
-        &trimmed[..trimmed.len() - 9]
-    } else if lower.ends_with("vevo") {
-        &trimmed[..trimmed.len() - 4]
-    } else {
-        trimmed
-    };
-    let without_suffix = without_suffix.trim();
+    // The channel suffixes (" - Topic" with any dash, "MusicVEVO", "VEVO"), by the one rule
+    // `track_normalization` keeps for them.
+    let without_suffix = crate::track_normalization::strip_channel_suffix(trimmed);
 
     // Insert space before uppercase that follows lowercase: "OliviaRodrigo" → "Olivia Rodrigo"
     let mut normalized = String::with_capacity(without_suffix.len() + 4);

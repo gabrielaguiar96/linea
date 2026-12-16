@@ -98,13 +98,18 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
     `scripts/fixtures/capture-youtube-videos.sh` captures its test answers.
 - **Seams, control builds only**, every one the app reads (the release guard in `ci.yml` checks none
   is in a release binary): `LINEA_LRCLIB_URL` and `LINEA_NETEASE_URL` (the lyric sources' base),
-  `LINEA_ITUNES_URL` (the covers' iTunes), `LINEA_INNERTUBE_URL` (the base of both searches,
-  YouTube Music's and the sync's), `LINEA_YT_FAKE=1` (the frame loads the fake player, `yt-fake.js`, instead of YouTube's) and
-  `LINEA_SYNC_OFFLINE` (above); `LINEA_CONTROL_PORT` is the control server's own port. The frame
+  `LINEA_ITUNES_URL` (the covers' iTunes, whose covers pass the image host check),
+  `LINEA_INNERTUBE_URL` (the base of both searches, YouTube Music's and the sync's, whose thumbnails
+  pass the image host check as thumbnails), `LINEA_YT_FAKE=1` (the frame loads the fake player,
+  `yt-fake.js`, instead of YouTube's), `LINEA_SYNC_OFFLINE` (above) and `LINEA_CONTROL_PORT` (the
+  control server's own port). Outside the seams, images come only from `*.mzstatic.com` (covers, kept
+  on disk) and `i.ytimg.com` and `yt3.googleusercontent.com` (a video's thumbnail, a song's square
+  art: never on disk), `crates/linea-core/src/artwork/data_url.rs`. The frame
   page of a control build also loads `yt-identity.js`, which tells the page what YouTube's frame was
   given (its `origin`, `widget_referrer`). The page sends the frame no Referer (`referrerpolicy="no-referrer"`, owner's
-  decision 7). A control build logs to stderr (`src-tauri/src/control/log.rs`: the sync at info,
-  the rest at warn), which every runner keeps as the app's `app.log`. The control CLI drives the
+  decision 7). A control build logs to stderr (`src-tauri/src/control/log.rs`: the track's pipeline
+  and the system player's reports at info, the rest at warn, so a warning is a real problem), which
+  every runner keeps as the app's `app.log`. The control CLI drives the
   player: `player search | add | choose | play | remove | move | clear | open | leave | audio`,
   `window --size | --hide | --minimize` and `wait --player`.
 - **Its e2e with the fake player:** above, in "How to test".

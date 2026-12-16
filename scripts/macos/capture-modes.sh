@@ -11,7 +11,8 @@ mkdir -p "$OUT"
 # LINEA_SYNC_OFFLINE=1: the audio sync of the fake tracks never reaches YouTube (see AGENTS.md).
 # LINEA_YT_FAKE=1: the YouTube surface frames the fake player, so its captures need no network.
 # The search goes to a local YouTube Music (tests/media/youtube-fake.ts), so its captures need no
-# network either; its thumbnails are left empty.
+# network either; its pictures, in YouTube Music's shapes (a song's square art, a video's 16:9 frame),
+# come from the fake too, through the app's own `data:` command.
 # The lyrics come from a local LRCLIB and NetEase (tests/e2e/lyrics-fake.ts, `CAPTURE_TRACKS`) for the
 # app's whole life, so the waits below measure the app, never the network (AGENTS.md).
 export LINEA_CACHE_DIR="$(mktemp -d)" LINEA_CONFIG_DIR="$(mktemp -d)" LINEA_SYNC_OFFLINE=1 LINEA_YT_FAKE=1
@@ -61,8 +62,10 @@ done
 shoot idle 1
 # The search over the idle screen: it takes the idle text's place (never drawn under it).
 typeSearch() {
-  ctl eval "(() => { const input = document.querySelector('[data-search-input]'); input.value = 'linea player'; input.dispatchEvent(new Event('input', { bubbles: true })); return 'typed'; })()" >/dev/null
+  ctl eval "(() => { const input = document.querySelector('[data-search-input]'); input.value = 'linea'; input.dispatchEvent(new Event('input', { bubbles: true })); return 'typed'; })()" >/dev/null
   ctl click "[data-action=search]" >/dev/null
+  # The pictures come through the app's `data:` command: shoot once the first card has its picture.
+  waitFor "[data-result-index] [data-thumb] img"
 }
 ctl click "[data-player-tab=search]" >/dev/null
 typeSearch
@@ -113,14 +116,11 @@ shoot nolyrics 3
 # own 960 × 600 would put the right of the panel off the screen) and at most 660 tall. `youtube` at
 # 800 × 600, the narrowest beside (at least 800 wide and 1.3 times wider than tall), where the video is
 # at its 480 × 270 minimum; beside at 810 × 520; below (the panel under the video) at 520 × 660.
-# The two items carry a thumbnail (`data:`, as the rig's: the fakes give none), so the surface wears
+# The two items carry the fake's thumbnails (its `i.ytimg.com`-shaped frames), so the surface wears
 # its tint and the video's area its blurred thumbnail here too; the fake player's video is black.
-thumb() {
-  bun -e 'const [from, to, disc] = process.argv.slice(1); console.log("data:image/svg+xml;utf8," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient></defs><rect width="320" height="180" fill="url(#g)"/><circle cx="210" cy="88" r="52" fill="${disc}"/></svg>`));' "$@"
-}
 ctl fake --clear >/dev/null
-ctl player add --id lineaplay01 --title "Linea player one" --channel "Linea E2E" --duration 20000 --thumbnail "$(thumb '#8f1d1d' '#3a0a0e' '#d9d4cf')" >/dev/null
-ctl player add --id lineaplay02 --title "Linea player two" --channel "Linea E2E" --duration 20000 --thumbnail "$(thumb '#1d5f63' '#0c2629' '#e8c36a')" >/dev/null
+ctl player add --id lineaplay01 --title "Linea player one" --channel "Linea E2E" --duration 20000 --thumbnail "$LINEA_INNERTUBE_URL/vi/lineaplay01/hq720.jpg" >/dev/null
+ctl player add --id lineaplay02 --title "Linea player two" --channel "Linea E2E" --duration 20000 --thumbnail "$LINEA_INNERTUBE_URL/vi/lineaplay02/hq720.jpg" >/dev/null
 # The fake tracks last 20 s, so each group of shots starts the first item again: every shot shows it
 # playing, with "UP NEXT · 1", never the end of the track or the second one loading.
 playFirst() {

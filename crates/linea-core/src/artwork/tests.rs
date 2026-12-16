@@ -38,6 +38,24 @@ fn ytimg_thumbnails_are_allowed_and_lookalikes_are_not() {
     assert!(ArtworkFetchError::NotAllowed.to_string().contains("i.ytimg.com"));
 }
 
+/// A song's square art, as YouTube Music's `music/get_queue` gives it (the fixture's own URL), is a
+/// thumbnail: allowed, never kept on disk; lookalikes of its host are not.
+#[test]
+fn song_art_on_yt3_is_a_thumbnail_and_lookalikes_are_not() {
+    let queue: serde_json::Value = serde_json::from_str(include_str!("../youtube/fixtures/ytm-queue-exhibitionism.json")).unwrap();
+    let song = queue["queueDatas"][0]["content"]["playlistPanelVideoRenderer"]["thumbnail"]["thumbnails"][5]["url"].as_str().unwrap();
+    assert!(song.starts_with("https://yt3.googleusercontent.com/") && song.ends_with("=w544-h544-l90-rj"), "{song}");
+    assert_eq!(kind_of(song), Some(ImageKind::Thumbnail));
+    assert_eq!(kind_of("http://yt3.googleusercontent.com/a=w544-h544-l90-rj"), None, "https only");
+    assert_eq!(kind_of("https://yt3.googleusercontent.com:8443/a=w544-h544"), None, "no other port");
+    assert_eq!(kind_of("https://user@yt3.googleusercontent.com/a=w544-h544"), None, "no userinfo");
+    assert_eq!(kind_of("https://yt3.googleusercontent.com.evil.example/a"), None);
+    assert_eq!(kind_of("https://evil.yt3.googleusercontent.com/a"), None, "that host only");
+    assert_eq!(kind_of("https://googleusercontent.com/a"), None, "that host only");
+    assert_eq!(kind_of("https://lh3.googleusercontent.com/a"), None, "not measured in YouTube Music's answers");
+    assert!(ArtworkFetchError::NotAllowed.to_string().contains("yt3.googleusercontent.com"));
+}
+
 #[tokio::test]
 async fn ytimg_thumbnails_are_not_kept_on_disk() {
     // The host decides: a cover is kept, a video thumbnail is not (the YouTube API Services' 30-day rule).
@@ -217,8 +235,9 @@ async fn itunes_provider_finds_the_cover_of_a_youtube_video() {
     assert_eq!(*terms.lock().unwrap(), vec!["Harry Styles Coming Up Roses".to_string()]);
 }
 
-/// The e2e's local iTunes (control builds, `LINEA_ITUNES_URL`): its covers are allowed from its own
-/// origin only, exactly (scheme, host and port), and every other host keeps the usual rule.
+/// The e2e's local servers (control builds: `LINEA_ITUNES_URL`, `LINEA_INNERTUBE_URL`): their images
+/// are allowed from their own origin only, exactly (scheme, host and port), and every other host keeps
+/// the usual rule.
 #[test]
 fn a_local_covers_origin_is_matched_exactly() {
     assert!(same_origin("http://127.0.0.1:47912/cover/a/1200x1200bb.png", "http://127.0.0.1:47912"));
@@ -234,8 +253,27 @@ async fn a_local_covers_origin_serves_covers_and_nothing_else_changes() {
     let dir = tempfile::tempdir().unwrap();
     let base = serve(&[0x89, b'P', b'N', b'G', 9]).await;
     let url = format!("{base}/cover/1200x1200bb.png");
+    let local = LocalImages { covers: Some(&base), thumbnails: None };
     assert!(matches!(artwork_data_url(&url, dir.path()).await, Err(ArtworkFetchError::NotAllowed)), "without the origin, refused");
-    let data = artwork_data_url_also(&url, dir.path(), Some(&base)).await.unwrap();
+    let data = artwork_data_url_also(&url, dir.path(), local).await.unwrap();
     assert!(data.starts_with("data:image/png;base64,"));
-    assert!(matches!(artwork_data_url_also("https://evil.example/a.jpg", dir.path(), Some(&base)).await, Err(ArtworkFetchError::NotAllowed)));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "a cover is kept on disk");
+    assert!(matches!(artwork_data_url_also("https://evil.example/a.jpg", dir.path(), local).await, Err(ArtworkFetchError::NotAllowed)));
+}
+
+/// The local YouTube Music's thumbnails (the song art of the e2e's 🔍) pass on its origin, as
+/// thumbnails: fetched, never written to disk; another local port is still refused.
+#[tokio::test]
+async fn a_local_thumbnails_origin_serves_thumbnails_kept_off_the_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = serve(&[0x89, b'P', b'N', b'G', 7]).await;
+    let other = serve(&[0x89, b'P', b'N', b'G', 8]).await;
+    let url = format!("{base}/yt3/lineasong01=w544-h544-l90-rj");
+    let local = LocalImages { covers: Some(&other), thumbnails: Some(&base) };
+    assert!(matches!(artwork_data_url(&url, dir.path()).await, Err(ArtworkFetchError::NotAllowed)), "without the origin, refused");
+    let data = artwork_data_url_also(&url, dir.path(), local).await.unwrap();
+    assert!(data.starts_with("data:image/png;base64,"));
+    assert_eq!(std::fs::read_dir(dir.path()).map(|d| d.count()).unwrap_or(0), 0, "a thumbnail stays in memory");
+    let elsewhere = LocalImages { covers: None, thumbnails: Some(&other) };
+    assert!(matches!(artwork_data_url_also(&url, dir.path(), elsewhere).await, Err(ArtworkFetchError::NotAllowed)));
 }

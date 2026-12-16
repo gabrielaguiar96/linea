@@ -1,8 +1,10 @@
 //! The control build's log: tracing events on stderr, which every test runner keeps as the app's
 //! `app.log` (run-linux.sh, run-app.ts). At info, the track's pipeline from its detection: the hub
 //! (`linea_core::playback`: the track, its lyrics, its cover, the session's start), the sync
-//! (`linea_sync`: each step's time, each chunk's, and why a session ended) and the sync's search
-//! (`linea_lib::sync_search`); everything else at warn. Each pipeline line carries `at_ms`, the ms
+//! (`linea_sync`: each step's time, each chunk's, and why a session ended), the sync's search
+//! (`linea_lib::sync_search`) and the system player's reports (`linea_media`: a track gone blank and
+//! held for its grace, a player leaving the bus, normal events at info); everything else at warn, so
+//! a warning is a real problem. Each pipeline line carries `at_ms`, the ms
 //! since the track was detected. Release builds have no subscriber; this is not the
 //! app's logging (plan 8), only what the e2e reads.
 use tracing_subscriber::filter::{LevelFilter, Targets};
@@ -18,6 +20,7 @@ where
         .with_target("linea_sync", LevelFilter::INFO)
         .with_target("linea_core::playback", LevelFilter::INFO)
         .with_target("linea_lib::sync_search", LevelFilter::INFO)
+        .with_target("linea_media", LevelFilter::INFO)
         .with_default(LevelFilter::WARN);
     Registry::default().with(tracing_subscriber::fmt::layer().with_ansi(false).with_writer(writer)).with(filter)
 }
@@ -56,12 +59,14 @@ mod tests {
             tracing::info!(target: "linea_lib::sync_search", how = "youtube-videos", "sync search");
             tracing::info!(target: "linea_lib::player", "an info line from elsewhere");
             tracing::info!(target: "linea_core::lyrics::resolve", "an info line from the resolver");
-            tracing::warn!(target: "linea_media::mpris", "a warning from elsewhere");
+            tracing::info!(target: "linea_media::latest", "media track blank: held for the grace");
+            tracing::warn!(target: "linea_lib::player", "a warning from elsewhere");
         });
         let text = String::from_utf8(text.lock().unwrap().clone()).unwrap();
         assert!(text.contains("sync audio downloaded ms=812"), "{text}");
         assert!(text.contains("sync unavailable step=\"download\" error=\"ERROR: HTTP Error 403: Forbidden\""), "{text}");
         assert!(text.contains("a warning from elsewhere"), "{text}");
+        assert!(text.contains(" INFO linea_media::latest: media track blank: held for the grace"), "{text}");
         assert!(text.contains("track detected at_ms=0"), "{text}");
         assert!(text.contains("sync search how=\"youtube-videos\""), "{text}");
         assert!(!text.contains("an info line from elsewhere"), "{text}");

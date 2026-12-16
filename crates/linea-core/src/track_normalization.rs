@@ -287,36 +287,38 @@ const TOPIC_SUFFIXES: [&str; 3] = [" - topic", " – topic", " — topic"];
 /// " - Topic" channel (any dash) or a VEVO channel ("HarryStylesVEVO"). [`strip_vevo_suffix`] gives
 /// the artist back from one; anything else is the artist already.
 pub(crate) fn is_channel_artist(artist: &str) -> bool {
-    let lower = artist.trim().to_ascii_lowercase();
-    lower.ends_with("vevo") || TOPIC_SUFFIXES.iter().any(|suffix| lower.ends_with(suffix))
+    strip_channel_suffix(artist).len() != artist.trim().len()
+}
+
+/// The artist without its channel suffix ([`is_channel_artist`]'s rule, the one copy of it): a
+/// " - Topic" (any dash), then a "MusicVEVO" or "VEVO", case aside. Empty when the name is only the
+/// suffix ("VEVO").
+pub(crate) fn strip_channel_suffix(artist: &str) -> &str {
+    let without_topic = strip_topic_suffix(artist);
+    // `to_ascii_lowercase` keeps every byte where it was, so the lowercased suffix's length cuts the
+    // original at the same place.
+    let lower = without_topic.to_ascii_lowercase();
+    match ["musicvevo", "vevo"].into_iter().find(|suffix| lower.ends_with(suffix)) {
+        Some(suffix) => without_topic[..without_topic.len() - suffix.len()].trim(),
+        None => without_topic,
+    }
 }
 
 pub(crate) fn strip_vevo_suffix(artist: &str) -> String {
-    let trimmed = artist.trim();
-    let topic_stripped = strip_topic_suffix(trimmed);
-    let lower = topic_stripped.to_ascii_lowercase();
-
-    for suffix in ["musicvevo", "vevo"] {
-        if lower.ends_with(suffix) && topic_stripped.len() > suffix.len() {
-            let stripped = topic_stripped[..topic_stripped.len() - suffix.len()].trim();
-            return split_camel_case_artist(stripped);
-        }
+    // A name that is only the suffix stays as it is (without a " - Topic").
+    match strip_channel_suffix(artist) {
+        "" => split_camel_case_artist(strip_topic_suffix(artist)),
+        stripped => split_camel_case_artist(stripped),
     }
-
-    split_camel_case_artist(&topic_stripped)
 }
 
-pub(crate) fn strip_topic_suffix(artist: &str) -> String {
+pub(crate) fn strip_topic_suffix(artist: &str) -> &str {
     let trimmed = artist.trim();
     let lower = trimmed.to_ascii_lowercase();
-
-    for suffix in TOPIC_SUFFIXES {
-        if lower.ends_with(suffix) {
-            return trimmed[..trimmed.len() - suffix.len()].trim().to_string();
-        }
+    match TOPIC_SUFFIXES.iter().find(|suffix| lower.ends_with(*suffix)) {
+        Some(suffix) => trimmed[..trimmed.len() - suffix.len()].trim(),
+        None => trimmed,
     }
-
-    trimmed.to_string()
 }
 
 pub(crate) fn split_camel_case_artist(artist: &str) -> String {
@@ -469,6 +471,32 @@ mod tests {
         // The strippers agree: a channel gives its artist back.
         assert_eq!(strip_vevo_suffix("Harry Styles — Topic"), "Harry Styles");
         assert_eq!(strip_topic_suffix("Harry Styles – Topic"), "Harry Styles");
+    }
+
+    /// One rule for a channel name: what `is_channel_artist` calls a channel is what the strippers
+    /// (and `types::normalize_youtube_artist`) take a suffix off, and nothing else.
+    #[test]
+    fn the_channel_suffix_rule_is_one() {
+        use crate::types::normalize_youtube_artist;
+        for (name, artist) in [
+            ("Harry Styles - Topic", "Harry Styles"),
+            ("ROSALÍA — Topic", "ROSALÍA"),
+            ("OliviaRodrigoMusicVEVO", "Olivia Rodrigo"),
+            ("HarryStylesVEVO", "Harry Styles"),
+            ("ROSALÍAVEVO", "ROSALÍA"),
+            ("HarryStylesVEVO - Topic", "Harry Styles"),
+        ] {
+            assert!(is_channel_artist(name), "{name}");
+            assert_eq!(strip_vevo_suffix(name), artist, "{name}");
+            assert_eq!(normalize_youtube_artist(name).as_deref(), Some(artist), "{name}");
+        }
+        for name in ["Harry Styles", "Topic", "The Topic Band", "Vevo Lover"] {
+            assert!(!is_channel_artist(name), "{name}");
+            assert_eq!(strip_channel_suffix(name), name, "{name}");
+        }
+        // Only the suffix: a channel, with no artist left (`normalize_youtube_artist` says none).
+        assert!(is_channel_artist("VEVO"));
+        assert_eq!(normalize_youtube_artist("VEVO"), None);
     }
 
     #[test]

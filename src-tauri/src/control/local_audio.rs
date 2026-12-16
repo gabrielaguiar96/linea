@@ -52,8 +52,8 @@ pub fn audio_source(offline: Option<&str>) -> AudioSource {
 }
 
 /// The sync's audio fetcher for `LINEA_SYNC_OFFLINE` = `offline` (see [`audio_source`]): offline,
-/// the given file and nothing else; otherwise what a release build has, the YouTube Music search
-/// (`searcher`) and yt-dlp's download.
+/// the given file and nothing else; otherwise what a release build has, YouTube's video search
+/// (`searcher`, a `linea_core::youtube::YouTubeVideos`) and yt-dlp's download.
 pub fn sync_fetcher(offline: Option<&str>, cache: PathBuf, slot: AudioSlot, searcher: Arc<dyn linea_core::youtube::Searcher>) -> Arc<dyn AudioFetcher> {
     match audio_source(offline) {
         AudioSource::Local => Arc::new(LocalAudio::new(slot)),
@@ -289,7 +289,7 @@ mod tests {
     }
 
     /// `AppContext::new` takes its fetcher from here: offline, the given file and never yt-dlp nor
-    /// the YouTube search; otherwise the YouTube Music search finds, and the on-demand yt-dlp of
+    /// the YouTube search; otherwise YouTube's video search finds, and the on-demand yt-dlp of
     /// `<cache>/bin` downloads.
     #[cfg(unix)]
     #[tokio::test]
@@ -311,7 +311,7 @@ mod tests {
         assert!(!mark.exists(), "offline: yt-dlp never runs");
         let online = fetcher(None);
         assert_eq!(online.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await.unwrap(), None);
-        assert_eq!(searches.0.load(Ordering::SeqCst), 1, "online: the YouTube Music search finds");
+        assert_eq!(searches.0.load(Ordering::SeqCst), 1, "online: YouTube's video search finds");
         assert!(!mark.exists(), "online: yt-dlp does not search");
         let dir = tempfile::tempdir().unwrap();
         let _ = online.download("OA2YUsJyQI0", dir.path()).await;

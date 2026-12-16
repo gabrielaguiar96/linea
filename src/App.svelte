@@ -35,7 +35,7 @@
     surfaceFor,
   } from "./lib/surface";
   import { type SurfaceAction, toControl } from "./lib/surfaceAction";
-  import { syncPill } from "./lib/syncPill";
+  import { cuedSyncPill } from "./lib/syncPillCue.svelte";
   import { columnSplit, twoColumnProgress } from "./lib/twoColumn";
   import { currentWordIndex } from "./lib/wordHighlight";
   import RegularWindow from "./player/RegularWindow.svelte";
@@ -106,6 +106,8 @@
   // The surfaces add instrumental rows; the active line is resolved over that same list.
   const displayLines = $derived(instrumentalDisplayLines(lines, { synced, approximateTiming: false, durationMs }));
   const currentLineId = $derived(fixture ? (synced ? fixture.currentLineId : null) : activeLineId(displayLines, positionMs, offsetMs, synced));
+  // The pill over the lyrics: one rule (`syncPill`, its cue) and one owner, for both surfaces.
+  const pill = cuedSyncPill(() => ({ lines, synced, sync }));
   const currentIndex = $derived(displayLines.findIndex((line) => line.id === currentLineId));
   const currentLine = $derived(currentIndex >= 0 ? displayLines[currentIndex] : null);
 
@@ -382,7 +384,7 @@
         calibrationOffsetMs: offsetMs,
         phase: lyrics.phase,
         cause: lyrics.cause,
-        sync,
+        syncText: pill.text,
       }}
       isPlaying={fixture?.youtube ? fixture.youtube.status.status === "playing" : playing}
       fixture={fixture?.youtube ? { tab: fixture.youtube.tab, query: fixture.youtube.query, results: fixture.youtube.results } : null}
@@ -452,7 +454,7 @@
               coverIsCss={shown.coverIsCss}
               {lines}
               lyricsSynced={synced}
-              syncText={synced ? null : syncPill(lines.length > 0, synced, sync)}
+              syncText={pill.text}
               {currentLineId}
               lyricsPhase={lyrics.phase}
               noLyricsCause={lyrics.cause}

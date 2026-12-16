@@ -77,7 +77,7 @@ fn drain_lines(
         on_end();
     });
     if let Err(error) = spawned {
-        tracing::warn!(%error, "cannot read the speech server's log");
+        tracing::warn!(at_ms = crate::timeline::at_ms(), %error, "cannot read the speech server's log");
     }
 }
 
@@ -227,7 +227,7 @@ impl CrispServer {
     fn crashed(&self, state: &mut State, why: &str) {
         self.crashes.fetch_add(1, Ordering::SeqCst);
         let tail = state.running.as_ref().map(|running| running.tail.text()).unwrap_or_default();
-        tracing::warn!(why, %tail, "speech server failed; it will restart");
+        tracing::warn!(at_ms = crate::timeline::at_ms(), why, %tail, "speech server failed; it will restart");
         drop(state.running.take()); // stops in the background
         state.backoff.failed(Instant::now());
     }

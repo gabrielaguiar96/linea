@@ -2,40 +2,21 @@ use super::ytdlp::{check_video_id, download_args, parse_results, search_args, up
 use super::*;
 
 fn cand(id: &str, title: &str, channel: &str, seconds: u64) -> Candidate {
-    Candidate { id: id.into(), title: title.into(), channel: channel.into(), duration_ms: seconds * 1000, art_track: false }
-}
-
-fn song(id: &str, title: &str, artist: &str, seconds: u64) -> Candidate {
-    Candidate { art_track: true, ..cand(id, title, artist, seconds) }
-}
-
-/// YouTube Music names the art track's channel as the artist alone, and says it is a song: it is
-/// the studio audio as a "- Topic" upload is.
-#[test]
-fn app_pick_prefers_the_art_track_as_a_topic_upload() {
-    let results = [cand("official", "the cure", "Olivia Rodrigo", 214), song("song", "the cure", "Olivia Rodrigo", 215)];
-    assert_eq!(pick_equivalent(SourceKind::App, "the cure", 214_000, &results).as_deref(), Some("song"));
-    // Out of range, or an alternate version, it is still no equivalent.
-    let results = [cand("official", "the cure", "Olivia Rodrigo", 214), song("far", "the cure", "Olivia Rodrigo", 220), song("live", "the cure (Live)", "Olivia Rodrigo", 214)];
-    assert_eq!(pick_equivalent(SourceKind::App, "the cure", 214_000, &results).as_deref(), Some("official"));
-    // The browser rule is unchanged: the same title, then the closest duration.
-    let results = [song("song", "the cure", "Olivia Rodrigo", 215), cand("video", "Olivia Rodrigo - the cure", "Olivia Rodrigo", 214)];
-    assert_eq!(pick_equivalent(SourceKind::Browser, "Olivia Rodrigo - the cure", 214_000, &results).as_deref(), Some("video"));
+    Candidate { id: id.into(), title: title.into(), channel: channel.into(), duration_ms: seconds * 1000 }
 }
 
 /// The owner's track: the official video runs 4:17 (Chrome reports 256 440 ms) and opens with an
-/// intro the studio audio does not have, which runs 4:09. The studio audio, as an art track or a
-/// "- Topic" upload, is never the equivalent of the video: its lyrics would land 8 s early. Both rules
-/// take the video; with the studio audio alone, nothing.
+/// intro the studio audio does not have, which runs 4:09. The studio audio, a "- Topic" upload, is
+/// never the equivalent of the video: its lyrics would land 8 s early. Both rules take the video;
+/// with the studio audio alone, nothing.
 #[test]
 fn the_studio_audio_of_another_length_is_never_the_videos_equivalent() {
     let video = cand("official", "Harry Styles - Coming Up Roses (Official Video)", "Harry Styles", 257);
-    let art_track = song("song", "Coming Up Roses", "Harry Styles", 249);
     let topic = cand("topic", "Coming Up Roses", "Harry Styles - Topic", 249);
-    let results = [art_track.clone(), topic.clone(), video];
+    let results = [topic.clone(), video];
     for kind in [SourceKind::App, SourceKind::Browser] {
         assert_eq!(pick_equivalent(kind, "Harry Styles - Coming Up Roses (Official Video)", 256_440, &results).as_deref(), Some("official"), "{kind:?}");
-        assert_eq!(pick_equivalent(kind, "Harry Styles - Coming Up Roses (Official Video)", 256_440, &[art_track.clone(), topic.clone()]), None, "{kind:?}");
+        assert_eq!(pick_equivalent(kind, "Harry Styles - Coming Up Roses (Official Video)", 256_440, std::slice::from_ref(&topic)), None, "{kind:?}");
     }
 }
 
@@ -148,8 +129,8 @@ fn search_output_becomes_candidates() {
         "\nnot json\n",
     );
     assert_eq!(parse_results(out), [
-        Candidate { id: "a".into(), title: "T".into(), channel: "C".into(), duration_ms: 214_400, art_track: false },
-        Candidate { id: "b".into(), title: "T2".into(), channel: "U2".into(), duration_ms: 200_000, art_track: false },
+        Candidate { id: "a".into(), title: "T".into(), channel: "C".into(), duration_ms: 214_400 },
+        Candidate { id: "b".into(), title: "T2".into(), channel: "U2".into(), duration_ms: 200_000 },
     ]);
 }
 

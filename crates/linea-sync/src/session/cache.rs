@@ -109,7 +109,7 @@ fn sweep(dir: &Path, now: SystemTime, ours: impl Fn(&str) -> bool) {
             _ => std::fs::remove_file(entry.path()),
         };
         if let Err(error) = removed {
-            tracing::warn!(%error, path = %entry.path().display(), "cannot remove an old sync leftover");
+            tracing::warn!(at_ms = crate::timeline::at_ms(), %error, path = %entry.path().display(), "cannot remove an old sync leftover");
         }
     }
 }

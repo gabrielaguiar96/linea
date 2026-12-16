@@ -144,8 +144,6 @@ pub(crate) fn parse_results(stdout: &str) -> Vec<Candidate> {
                 title: r.title.unwrap_or_default(),
                 channel: r.channel.or(r.uploader).unwrap_or_default(),
                 duration_ms: (seconds * 1000.0).round() as u64,
-                // yt-dlp's search names an art track by its "- Topic" channel.
-                art_track: false,
             })
         })
         .collect()
@@ -354,7 +352,7 @@ impl YtDlp {
         }
         if let Err(error) = std::fs::write(self.stamp(), now.to_string()) {
             // Without the stamp every extraction error would update again: do not update.
-            tracing::warn!(%error, "cannot record the yt-dlp update time");
+            tracing::warn!(at_ms = crate::timeline::at_ms(), %error, "cannot record the yt-dlp update time");
             return false;
         }
         true

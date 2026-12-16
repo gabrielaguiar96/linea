@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { syncPill } from "./syncPill";
+import { SYNC_CUE_MS, SYNC_PILL_CLEARANCE, shownSyncPill, syncPill, syncPillIsCue } from "./syncPill";
 
 describe("syncPill", () => {
   test("plain lyrics while a sync runs say it is syncing and the step", () => {
@@ -31,5 +31,36 @@ describe("syncPill", () => {
 
   test("no lines, no pill", () => {
     expect(syncPill(false, false, { status: "transcribing" }, "en")).toBeNull();
+  });
+});
+
+describe("the pill's cue", () => {
+  test("an ended sync over timed lyrics is a cue: it shows 4 s, as the old 'approximate timing' pill", () => {
+    expect(SYNC_CUE_MS).toBe(4_000);
+    expect(syncPillIsCue(true, { status: "corrected" })).toBe(true);
+    expect(syncPillIsCue(true, { status: "unavailable", reason: "no-equivalent" })).toBe(true);
+    const text = syncPill(true, true, { status: "unavailable", reason: "no-equivalent" }, "en");
+    expect(text).toBe("Timing from the lyrics source");
+    expect(shownSyncPill(text, true, 0)).toBe(text);
+    expect(shownSyncPill(text, true, SYNC_CUE_MS - 1)).toBe(text);
+    expect(shownSyncPill(text, true, SYNC_CUE_MS)).toBeNull();
+  });
+
+  test("a running sync's step and plain lyrics' 'no timing' stay while they hold", () => {
+    for (const sync of [{ status: "finding-audio" }, { status: "downloading-audio" }, { status: "preparing", percent: 3 }, { status: "transcribing" }] as const) {
+      expect(syncPillIsCue(true, sync)).toBe(false);
+      expect(syncPillIsCue(false, sync)).toBe(false);
+    }
+    expect(syncPillIsCue(false, { status: "unavailable", reason: "no-duration" })).toBe(false);
+    expect(syncPillIsCue(false, { status: "corrected" })).toBe(false);
+    const text = syncPill(true, false, { status: "unavailable", reason: "no-duration" }, "en");
+    expect(text).toBe("These lyrics have no timing");
+    expect(shownSyncPill(text, false, 60_000)).toBe(text);
+    expect(shownSyncPill(null, true, 0)).toBeNull();
+  });
+
+  test("the band the pill takes is below its box", () => {
+    // 10 px from the top, an 11 px font with 5 px of padding (~24 px), and air below.
+    expect(SYNC_PILL_CLEARANCE).toBeGreaterThanOrEqual(10 + 24 + 8);
   });
 });
