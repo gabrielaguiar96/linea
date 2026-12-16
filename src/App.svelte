@@ -58,6 +58,9 @@
   let now = $state(Date.now());
   let size = $state<Size>({ width: window.innerWidth, height: window.innerHeight });
   let settings = $state<Settings>({ dockLocked: false, lastTallSize: null, lastPlayerSize: null });
+  /** The saved settings have arrived: before that a locked bar reads as unlocked, so the mini-player's
+   *  rule decides nothing (`compactFor`). */
+  let settingsLoaded = $state(false);
   /** After a seek, show the target until the player reports it (or a few reports pass). */
   let seekHold = $state<Hold<number> | null>(null);
   /** After play/pause, show the asked state until the player reports it: the state arrives at 4 Hz,
@@ -229,7 +232,7 @@
   $effect(() => {
     if (fixture) return;
     // The YouTube mode has its own size and minimum: the mini-player rule stays out of it.
-    const compact = compactFor(surface, lyricsPhase);
+    const compact = compactFor(surface, lyricsPhase, settingsLoaded);
     if (compact === null) return;
     const timer = setTimeout(() => {
       inWindow(async () => {
@@ -296,7 +299,7 @@
       const appWindow = getCurrentWindow();
       saveSettings({ ...settings, lastPlayerSize: playerSizeToKeep(size) });
       // Where to: still no lyrics, straight to the mini-player (one landing); else back where it came from.
-      const exit = playerExit(sizeBeforePlayer, size, compactFor(surface, lyricsPhase) === true);
+      const exit = playerExit(sizeBeforePlayer, size, compactFor(surface, lyricsPhase, settingsLoaded) === true);
       sizeBeforePlayer = null;
       await appWindow.setMinSize(new LogicalSize(MIN_SIZE.width, MIN_SIZE.height));
       // Set before asking: the event that answers the request may come before `setSize` resolves.
@@ -366,11 +369,15 @@
   onMount(() => {
     if (!fixture) {
       void invoke<WireState>("get_state").then(onState);
-      void invoke<Settings>("get_settings").then((saved) => {
-        settings = saved;
-        // Closed as a bar: open as a bar.
-        if (saved.dockLocked) inWindow(() => resize({ width: size.width, height: DOCK_DEFAULT_HEIGHT }));
-      });
+      void invoke<Settings>("get_settings")
+        .then((saved) => {
+          settings = saved;
+          // Closed as a bar: open as a bar.
+          if (saved.dockLocked) inWindow(() => resize({ width: size.width, height: DOCK_DEFAULT_HEIGHT }));
+        })
+        .catch(() => {})
+        // Unreadable settings are the defaults (unlocked): the rule may decide then too.
+        .finally(() => (settingsLoaded = true));
     }
     const stop = fixture ? Promise.resolve(() => {}) : listen<WireState>("linea://state", (event) => onState(event.payload));
     const onResize = () => {

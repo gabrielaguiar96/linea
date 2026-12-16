@@ -59,6 +59,9 @@ export const FLAKY_SONG: FakeLyrics = {
   lrc: THE_CURE.lrc.replaceAll("the cure", "flaky song"),
 };
 
+/** A song without lyrics whose lookup is slow (0.8 s, past the mini-player's 350 ms debounce): ui.e2e. */
+export const SLOW_NO_LYRICS: FakeLyrics = { title: "slow song without lyrics", artist: "Olivia Rodrigo", durationMs: 214_000, lrc: "", delayMs: 800, absent: true };
+
 /** A test video of the YouTube player's fakes (channel "Linea E2E"): a line every 2 s. */
 export function lineaE2ELyrics(title: string, durationS: number): FakeLyrics {
   const lines = [];
@@ -96,5 +99,5 @@ export function startLyricsFake(): { hits: () => number; stop: () => void } {
   if (!lrclib || netease !== lrclib) {
     throw new Error("run the app with LINEA_LRCLIB_URL and LINEA_NETEASE_URL at the same local fake (AGENTS.md)");
   }
-  return startLrclibFake(Number(new URL(lrclib).port), [THE_CURE, PLAIN_SONG, PLAIN_NO_DURATION, FLAKY_SONG]);
+  return startLrclibFake(Number(new URL(lrclib).port), [THE_CURE, PLAIN_SONG, PLAIN_NO_DURATION, FLAKY_SONG, SLOW_NO_LYRICS]);
 }

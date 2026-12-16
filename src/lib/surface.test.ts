@@ -63,17 +63,35 @@ describe("surface", () => {
     expect(dockLockOnResize("wide", false, 70)).toBe(false);
     // The mini-player rule does nothing in the player: no compact, and no release (whose `unfix`
     // would put back the 320 × 54 minimum).
-    expect(compactFor("youtube", "none")).toBeNull();
-    expect(compactFor("youtube", "found")).toBeNull();
-    expect(compactFor("column", "none")).toBe(true);
-    expect(compactFor("column", "found")).toBe(false);
-    expect(compactFor("bar", "none")).toBe(false);
+    expect(compactFor("youtube", "none", true)).toBeNull();
+    expect(compactFor("youtube", "found", true)).toBeNull();
+    expect(compactFor("column", "none", true)).toBe(true);
+    expect(compactFor("column", "found", true)).toBe(false);
+    expect(compactFor("bar", "none", true)).toBe(false);
   });
 
   test("nothing_playing_is_the_mini_player", () => {
     // Nothing playing compacts the window as no lyrics does (spec 5.2, item 5); the locked bar stays a bar.
-    expect(compactFor("idle", "idle")).toBe(true);
-    expect(compactFor("bar", "idle")).toBe(false);
+    expect(compactFor("idle", "idle", true)).toBe(true);
+    expect(compactFor("bar", "idle", true)).toBe(false);
+  });
+
+  test("while_the_lyrics_resolve_the_window_keeps_its_size", () => {
+    // From nothing playing to a song: no decision until the lyrics' outcome is known, so the window
+    // changes once (found: the size before the mini-player; none: the mini-player), never back and forth.
+    expect(compactFor("column", "resolving", true)).toBeNull();
+    expect(compactFor("wide", "resolving", true)).toBeNull();
+    expect(compactFor("column", "found", true)).toBe(false);
+    expect(compactFor("nolyrics", "none", true)).toBe(true);
+  });
+
+  test("no_compact_decision_before_the_saved_settings", () => {
+    // Before the saved settings arrive, a locked bar still reads as unlocked: deciding then could pin a
+    // bar inside the mini-player's 320 × 590.
+    expect(compactFor("idle", "idle", false)).toBeNull();
+    expect(compactFor("nolyrics", "none", false)).toBeNull();
+    expect(compactFor("column", "found", false)).toBeNull();
+    expect(compactFor("idle", "idle", true)).toBe(true);
   });
 
   test("entering the player remembers where to come back to", () => {
