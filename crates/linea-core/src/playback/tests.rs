@@ -1115,11 +1115,10 @@ fn player_state_is_in_the_state_json() {
     assert!(serde_json::to_value(without.state(0)).unwrap()["player"].is_null());
 }
 
-/// The followed track missing from the source (it reads nothing) for less than
-/// `TRACK_GONE_AFTER_MS` and back: the same track, its lyrics and its one audio sync session.
+/// The source reading nothing is a change at once: a player briefly blank is the reader's to hold
+/// (`linea-media`), never the hub's. The session stops; the track coming back is a new detection.
 #[tokio::test(start_paused = true)]
-async fn a_track_missing_for_a_while_keeps_its_session() {
-    use super::hub::TRACK_GONE_AFTER_MS;
+async fn a_track_missing_from_the_source_is_gone_at_once() {
     let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
     let np = now_playing("the cure", 63_000, 0, false);
     fake.set(Some(np.clone()));
@@ -1127,33 +1126,11 @@ async fn a_track_missing_for_a_while_keeps_its_session() {
     assert_eq!(sync.sessions().len(), 1);
     fake.set(None);
     let missing = hub.tick(1_000).await;
-    assert_eq!((missing.now_playing, missing.lyrics.status), (None, LyricsStatus::Idle), "the UI follows the source: nothing plays");
-    hub.tick(1_000 + TRACK_GONE_AFTER_MS - 1).await;
-    fake.set(Some(np));
-    let back = hub.tick(1_000 + TRACK_GONE_AFTER_MS).await;
-    assert_eq!(back.lyrics.status, LyricsStatus::Found, "the lyrics never left");
-    assert!(!sync.sessions()[0].tx.is_closed(), "the session still runs");
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    hub.tick(1_000 + TRACK_GONE_AFTER_MS + 250).await;
-    assert_eq!(sync.sessions().len(), 1, "no second session");
-}
-
-/// Missing for `TRACK_GONE_AFTER_MS`, the track is gone: its session stops, and when it comes back
-/// it is a new track, with a new session.
-#[tokio::test(start_paused = true)]
-async fn a_track_missing_for_too_long_is_gone() {
-    use super::hub::TRACK_GONE_AFTER_MS;
-    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
-    let np = now_playing("the cure", 63_000, 0, false);
-    fake.set(Some(np.clone()));
-    found(&hub).await;
-    fake.set(None);
-    hub.tick(1_000).await;
-    hub.tick(1_000 + TRACK_GONE_AFTER_MS).await;
+    assert_eq!((missing.now_playing, missing.lyrics.status), (None, LyricsStatus::Idle));
     tokio::time::sleep(Duration::from_millis(10)).await;
     assert!(sync.sessions()[0].tx.is_closed(), "the session stopped with its track");
     fake.set(Some(np));
-    assert_eq!(hub.tick(1_000 + TRACK_GONE_AFTER_MS + 250).await.lyrics.status, LyricsStatus::Loading, "detected again");
+    assert_eq!(hub.tick(1_250).await.lyrics.status, LyricsStatus::Loading, "detected again");
     found(&hub).await;
     assert_eq!(sync.sessions().len(), 2);
 }
