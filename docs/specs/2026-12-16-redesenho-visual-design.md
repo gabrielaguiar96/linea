@@ -21,7 +21,7 @@ O dono olhou o app ao vivo, na tela "Nada tocando", e disse: "tá visualmente ru
 
 **A régua passa a ser o Apple Music** [dono]. O objetivo é que cada tela do Linea pareça algo que a Apple faria, sem copiar a marca nem os ícones dela.
 
-Os desenhos aprovados pelo dono estão em `assets/2026-12-16-redesenho/lote1.png` e `lote2.png`. A arte é de Josh Woodward, CC BY 4.0, recortada e reduzida. São a referência visual deste documento: as medidas da seção 5 saem deles.
+Os desenhos aprovados pelo dono estão em `assets/2026-12-16-redesenho/lote1.png` e `lote2.png`. O rótulo "320×528" do lote 1 está errado: o formato é 320×590, o `COMPACT_SIZE` do código. A arte é de Josh Woodward, CC BY 4.0, recortada e reduzida. São a referência visual deste documento: as medidas da seção 5 saem deles.
 
 ## 2. Objetivos, não-objetivos, anti-objetivos
 
@@ -31,7 +31,11 @@ Os desenhos aprovados pelo dono estão em `assets/2026-12-16-redesenho/lote1.png
 - Criar uma galeria de capturas de todas as telas em pt-BR, com capas reais, que o dono aprova antes do merge.
 
 **Não-objetivos**
-- Mudar o comportamento: a escolha da superfície (`surface.ts`), a sincronia, a fila, a busca e o player continuam iguais. Este trabalho é a camada visual.
+- Mudar o comportamento: a sincronia, a fila, a busca e o player continuam iguais. Este trabalho é a camada visual. Há quatro exceções, todas listadas na seção 5:
+  - "Nada tocando" compacta a janela, e a barra travada continua barra (`surface.ts`);
+  - a barra mostra o transporte o tempo todo;
+  - a fila separa as já tocadas;
+  - o botão "Tentar de novo", que hoje existe sem ação, passa a pedir a letra de novo ao núcleo (comando `retry_lyrics`).
 - Mudar o que a extensão desenha no vídeo do YouTube.
 - Criar tela de configurações ou de boas-vindas.
 
@@ -72,7 +76,7 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
 - **Um fundo só por janela.** O fundo é a capa da música, borrada (~60 px), com saturação ~1,6 e brilho ~0,58, ampliada para não mostrar borda. Por cima vai um véu escuro em gradiente, de 10% no topo a 30% embaixo.
   - No modo lado a lado e no modo YouTube, o fundo também é um só. A letra não tem painel próprio.
   - No YouTube, a imagem do fundo é a miniatura do vídeo.
-  - Para capas claras, o véu escurece mais, usando a luminância que o `coverTint.ts` já calcula. A regra exata fica com quem constrói, mas os contrastes da seção 6 precisam passar.
+  - Para capas claras, o véu escurece mais, pela luminância da parte mais clara da capa. O `coverTint.ts` só lê a borda, então a medida é nova. A regra exata fica com quem constrói, mas os contrastes da seção 6 precisam passar.
 - **Letra:**
   - alinhada à esquerda [dono, aceitou no lote 1 e não pediu centralizada];
   - Inter com peso ~750, espaçamento −0,01 em, altura de linha 1,18 e intervalo de ~0,55 em entre linhas;
@@ -81,7 +85,7 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
   - a escala de texto (`LYRIC_TEXT_SCALE`) passa a valer em relação à escala padrão, que vale 1;
   - o tamanho cresce com a largura da janela, proporcional a esses pontos de referência, até 40 px [autor];
   - na coluna cabem ~5 linhas visíveis, não 11.
-- **Linha auxiliar** (tradução e romanização, plano 6): fica sob a linha original, com ~60% do tamanho, peso ~500 e a mesma regra de opacidade da linha, multiplicada por ~0,8 [autor]. Não aparece na barra. Não foi desenhada nos lotes; quem constrói faz uma captura com ela e mostra ao dono junto com a galeria.
+- **Linha auxiliar** (tradução e romanização, plano 6): fica sob a linha original, em 0,72× da fonte, com a opacidade da linha dona × 0,75, como o dono decidiu no plano 6 (decisão 8). Peso ~500 [autor]. Não aparece na barra. Não foi desenhada nos lotes; quem constrói faz uma captura com ela e mostra ao dono junto com a galeria.
 - **Barra do topo** (48 px):
   - à esquerda, ✕ e –; à direita, as ações que a janela tem hoje (`PlayerChrome.svelte`);
   - ícones de traço com 16 px e traço de 1,6, em branco 75%, sem círculo nem borda em volta;
@@ -117,7 +121,7 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
    - sob a capa: título (17 px), artista (15 px), barra de progresso e transporte;
    - a letra começa em x≈412, com 32 px;
    - não há divisória entre os dois lados.
-3. **A passagem de 1 para 2 colunas** (o `twoColumnProgress` de hoje): não pode haver largura com layout quebrado. Como as duas disposições são diferentes (a capa só aparece no lado a lado), a regra é uma troca com animação curta perto de 700 px, não um morph contínuo [autor]. Quem constrói tira capturas em 650, 700 e 760 de largura.
+3. **A passagem de 1 para 2 colunas**: não pode haver largura com layout quebrado. Como as duas disposições são diferentes (a capa só aparece no lado a lado), a regra é uma troca com animação curta, não um morph contínuo [autor]. A troca acontece no mesmo ponto em que o `surfaceFor` troca hoje (750 px). Quem constrói tira capturas em 650, 700 e 760 de largura.
 4. **Barra** (o tamanho atual de `WINDOW_PRESETS.dock`/`DOCK_DEFAULT_HEIGHT`):
    - à esquerda, a capa de 48×48 com cantos de 8 px;
    - a linha atual com 17 px e peso 750, numa linha só, cortada com reticências;
@@ -141,8 +145,7 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
    - embaixo, título (16 px), artista (14 px), a linha "Sem letra para esta música" (12 px, branco 45%), a barra de progresso e o transporte.
 7. **Estados da letra dentro da coluna** (lote 2, quadro 8). Todos mantêm o bloco de baixo:
    - **procurando:** indicador de 22 px girando e "Procurando a letra…" em 19 px;
-   - **não carregou:** "A letra não carregou", "Verifique sua conexão" e o botão branco em pílula "Tentar de novo";
-   - **"tentando de novo":** a mesma tela, com o texto de hoje;
+   - **não carregou / tentando de novo** (um estado só no núcleo, que hoje cai na superfície sem letra): "A letra não carregou", "Verifique sua conexão" e o botão branco em pílula "Tentar de novo", que pede a letra de novo (`retry_lyrics`). Aparece no formato do mini-player, como a tela sem letra, e não na coluna do desenho;
    - **letra sem tempo:** o selo "Esta letra não tem tempo" e todas as linhas em branco 85%, sem linha atual;
    - **instrumental:** a linha anterior, as bolinhas com a animação atual e a próxima linha, tudo no fluxo da letra.
 8. **YouTube, letra ao lado** (lote 2, quadro 5):
@@ -156,7 +159,7 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
      - as já tocadas continuam na lista, como hoje (`queue.ts`), numa seção "Já tocadas" acima, com 60% de opacidade e as mesmas ações de hoje [autor];
      - seção "Tocando agora", com a música atual destacada e um ícone de equalizador; ela mantém as ações que tem hoje;
      - seção "A seguir · N", em que N é o `upNextCount` de hoje, que já conta só as próximas;
-     - cada linha tem uma miniatura 16:9 de 64×36, o título, "Artista · 3:53" e, à direita, ↑ ↓ ✕ em branco 55%;
+     - cada linha tem a miniatura de hoje (128×72), o título, "Artista · 3:53" e, à direita, ↑ ↓ ✕ em branco 55%;
      - um botão que não se aplica, como ↑ na primeira, fica em 30%.
 10. **Busca** (na coluna e no YouTube; lote 2, quadro 7):
     - campo de 36 px com cantos de 10 px e fundo branco 12%;
