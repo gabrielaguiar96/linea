@@ -97,7 +97,7 @@ fn an_exiting_adapter_leaves_its_track_held_while_it_restarts() {
     use crate::own::{Os, OwnIdentity};
     let line = r#"{"type":"data","payload":{"processIdentifier":7,"bundleIdentifier":"com.apple.Music","title":"Song","playing":true}}"#;
     let own = OwnIdentity::for_os(Os::Mac, std::path::Path::new("/x/linea"), linea_core::player::OwnCell::default());
-    let feed = Arc::new(Feed::new(Latest::event_driven(own), |_| true));
+    let feed = Arc::new(Feed::new(Latest::event_driven(own), Box::new(|_| true)));
     let control = Arc::new(StreamControl::default());
     let exits = Arc::new(AtomicUsize::new(0));
     let (c, f, g, e) = (control.clone(), feed.clone(), feed.clone(), exits.clone());

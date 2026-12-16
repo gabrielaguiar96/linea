@@ -147,38 +147,81 @@ pub(crate) fn blank(payload: &Value, owner_pid: Option<u32>, running: impl Fn(u3
     }
 }
 
+/// How often a held blink re-checks that the app behind it still runs: an app may clear its
+/// now-playing info a moment before its process exits (a quit read as a blink at first), and
+/// MediaRemote sends nothing after that, so the check is repeated while the track is held.
+pub(crate) const BLINK_RECHECK_MS: u64 = 250;
+
+/// Whether a process still runs (`kill -0` on the Mac; a stand-in in the tests).
+pub(crate) type Running = Box<dyn Fn(u32) -> bool + Send + Sync>;
+
+#[derive(Default)]
+struct FeedState {
+    /// The process of the app whose track the cache holds, from its last report.
+    owner_pid: Option<u32>,
+    /// A blink being held: the process that makes it a blink, and when that was last checked.
+    blink: Option<(u32, u64)>,
+}
+
 /// The Mac reader's side of its cache: what each report of the stream and the adapter stopping do
-/// to it. `running` tells whether a process still runs (`kill -0` on the Mac).
+/// to it, and the re-check of a held blink. `running` tells whether a process still runs.
 pub(crate) struct Feed {
     pub(crate) latest: Latest,
-    /// The process of the app whose track the cache holds, from its last report.
-    owner_pid: Mutex<Option<u32>>,
-    running: fn(u32) -> bool,
+    state: Mutex<FeedState>,
+    running: Running,
 }
 
 impl Feed {
-    pub(crate) fn new(latest: Latest, running: fn(u32) -> bool) -> Self {
-        Self { latest, owner_pid: Mutex::new(None), running }
+    pub(crate) fn new(latest: Latest, running: Running) -> Self {
+        Self { latest, state: Mutex::default(), running }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, FeedState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// One report (`payload`, with its track as `now_playing_from_payload` reads it), at `read_at`.
     pub(crate) fn report(&self, payload: &Value, track: Option<NowPlaying>, read_at: u64) {
-        let mut owner_pid = self.owner_pid.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.lock();
         match track {
             Some(track) => {
                 if !is_own_session(&track, self.latest.own()) {
-                    *owner_pid = payload_pid(payload);
+                    state.owner_pid = payload_pid(payload);
                 }
+                state.blink = None;
                 self.latest.update(Ok(vec![track]), read_at);
             }
-            None => match blank(payload, *owner_pid, self.running) {
-                Blank::Blink => self.latest.update(Ok(Vec::new()), read_at),
-                Blank::Quit => {
-                    *owner_pid = None;
-                    self.latest.gone();
+            None => match blank(payload, state.owner_pid, &self.running) {
+                Blank::Blink => {
+                    state.blink = state.owner_pid.or_else(|| payload_pid(payload)).map(|pid| (pid, read_at));
+                    self.latest.update(Ok(Vec::new()), read_at);
                 }
+                Blank::Quit => self.quit(&mut state),
             },
         }
+    }
+
+    /// The track at `now_ms`. While a blink is held, the app behind it is checked again every
+    /// `BLINK_RECHECK_MS`: once it no longer runs, the blink was a quit and the track goes.
+    pub(crate) fn current(&self, now_ms: u64) -> Option<NowPlaying> {
+        let mut state = self.lock();
+        if let Some((pid, _)) = state.blink.filter(|(_, checked)| now_ms.saturating_sub(*checked) >= BLINK_RECHECK_MS) {
+            if (self.running)(pid) {
+                state.blink = Some((pid, now_ms));
+            } else {
+                self.quit(&mut state);
+            }
+        }
+        let current = self.latest.current_at(now_ms);
+        if current.is_none() {
+            state.blink = None; // the hold ran out: nothing left to check
+        }
+        current
+    }
+
+    fn quit(&self, state: &mut FeedState) {
+        *state = FeedState::default();
+        self.latest.gone();
     }
 
     /// The adapter stopped at `now_ms` and is being restarted: the source does not answer.

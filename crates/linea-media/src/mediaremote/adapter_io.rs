@@ -78,7 +78,7 @@ impl MediaRemoteSource {
             tracing::warn!("LINEA_MEDIAREMOTE_DIR does not hold mediaremote-adapter: no system source");
             return None;
         };
-        let shared = Arc::new(Shared { dir, feed: Feed::new(Latest::event_driven(OwnIdentity::current()), running), control: Arc::default(), rechecks: RecheckGate::default() });
+        let shared = Arc::new(Shared { dir, feed: Feed::new(Latest::event_driven(OwnIdentity::current()), Box::new(running)), control: Arc::default(), rechecks: RecheckGate::default() });
         let reader = shared.clone();
         let spawned = std::thread::Builder::new().name("linea-media-mediaremote".into()).spawn(move || {
             let stream_args = script_args(&reader.dir, &["stream", "--no-diff", "--micros", "--no-artwork"]);
@@ -115,7 +115,7 @@ impl NowPlayingSource for MediaRemoteSource {
     }
 
     fn current(&self) -> Option<NowPlaying> {
-        self.shared.feed.latest.current()
+        self.shared.feed.current(now_ms())
     }
 
     fn act(&self, action: PlaybackAction, _now_ms: u64) -> bool {
