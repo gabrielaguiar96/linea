@@ -526,11 +526,14 @@ mod quiet_sources {
         };
         let held = read(&mut presence, 5_000).expect("the last list stands");
         assert_eq!((held.title.as_str(), held.playing, held.position_now(5_000)), ("Song", true, 14_000));
-        let past = read(&mut presence, 5_001 + QUIET_LIMIT_MS).expect("still the last list");
-        assert_eq!((past.playing, past.position_ms), (false, 10_000 + 4_000 + QUIET_LIMIT_MS), "paused past the limit");
-        // The listing answers again, without the player: gone.
-        presence.listed(&[]);
-        assert!(presence.unlisted("Did not receive a reply", 40_000).is_empty());
+        assert!(read(&mut presence, 5_000 + QUIET_LIMIT_MS).is_some_and(|np| np.playing), "up to the limit");
+        // A listing that has not answered past the limit is no listing: its players are gone.
+        assert!(presence.unlisted("Did not receive a reply", 5_001 + QUIET_LIMIT_MS).is_empty(), "gone past the limit");
+        assert!(!presence.has_players());
+        // A listing that answers again starts over, and so does its silence.
+        presence.listed(&[CHROME.to_string()]);
+        presence.answered(CHROME, Ok::<_, &str>(Some(song())), 40_000);
+        assert_eq!(presence.unlisted("Did not receive a reply", 40_250).len(), 1, "a new silence, a new limit");
     }
 
     /// The Mac: MediaRemote reports one track, only when it changes. An empty report holds the track

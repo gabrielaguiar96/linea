@@ -51,19 +51,19 @@ pub(crate) struct Presence {
     kind: &'static str,
     listed: HashSet<String>,
     answers: HashMap<String, Answer>,
-    /// The listing got no answer last time (logged once per streak).
-    list_quiet: bool,
+    /// Since when the listing has got no answer (`None`: it answered last time).
+    list_quiet_since: Option<u64>,
 }
 
 impl Presence {
     pub(crate) fn new(kind: &'static str) -> Self {
-        Self { kind, listed: HashSet::new(), answers: HashMap::new(), list_quiet: false }
+        Self { kind, listed: HashSet::new(), answers: HashMap::new(), list_quiet_since: None }
     }
 
     /// The system's listing: a player off it is gone, with its last answer.
     pub(crate) fn listed(&mut self, names: &[String]) {
         let kind = self.kind;
-        if std::mem::take(&mut self.list_quiet) {
+        if self.list_quiet_since.take().is_some() {
             tracing::info!("the {kind}s' list answers again");
         }
         for gone in self.listed.iter().filter(|name| !names.contains(name)) {
@@ -96,11 +96,28 @@ impl Presence {
         }
     }
 
+    /// Whether the last listing named any player: a reader that cannot even reach the system (no
+    /// D-Bus connection, no GSMTC manager) reads as unlisted only then.
+    pub(crate) fn has_players(&self) -> bool {
+        !self.listed.is_empty()
+    }
+
     /// The listing itself got no answer (`error`): every player of the last listing is read as
-    /// unanswered, at `now_ms`.
+    /// unanswered, at `now_ms`, under the same limit. A listing that has not answered for longer
+    /// than [`QUIET_LIMIT_MS`] is no listing: its players are gone.
     pub(crate) fn unlisted<E: std::fmt::Display>(&mut self, error: E, now_ms: u64) -> Vec<NowPlaying> {
-        if !std::mem::replace(&mut self.list_quiet, true) {
-            tracing::warn!(%error, "the {}s' list did not answer: the last list stands", self.kind);
+        let kind = self.kind;
+        if self.list_quiet_since.is_none() {
+            tracing::warn!(%error, "the {kind}s' list did not answer: the last list stands");
+        }
+        let since = *self.list_quiet_since.get_or_insert(now_ms);
+        if now_ms.saturating_sub(since) > QUIET_LIMIT_MS {
+            if !self.listed.is_empty() {
+                tracing::warn!(quiet_ms = now_ms - since, "the {kind}s' list did not answer past the limit: its players are gone");
+            }
+            self.listed.clear();
+            self.answers.clear();
+            return Vec::new();
         }
         let mut names: Vec<String> = self.listed.iter().cloned().collect();
         names.sort();
