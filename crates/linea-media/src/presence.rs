@@ -75,7 +75,9 @@ impl Presence {
     }
 
     /// The track of the listed player `name` after its read (`outcome`: its track, or no answer), at
-    /// `now_ms`: its answer, or without one its last answer under the limit.
+    /// `now_ms`: its answer, or without one its last answer under the limit. (MPRIS's; GSMTC reads
+    /// by app id, [`Presence::answered_all`].)
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) fn answered<E: std::fmt::Display>(&mut self, name: &str, outcome: Result<Option<NowPlaying>, E>, now_ms: u64) -> Option<NowPlaying> {
         self.answered_all(name, outcome.map(|track| track.into_iter().collect()), now_ms).into_iter().next()
     }
