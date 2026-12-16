@@ -282,6 +282,22 @@ mod own_session {
         }
     }
 
+    #[test]
+    fn a_mismatch_is_said_once_even_when_two_sessions_alternate() {
+        // Two other apps' WebView2 sessions, polled in turn: each mismatch is logged once, not on
+        // every poll.
+        let told = crate::own::Told::default();
+        let cell = || (Some("Linea E2E".to_string()), None);
+        assert!(told.first_time("Artist A", cell()));
+        assert!(told.first_time("Artist B", cell()));
+        for _ in 0..10 {
+            assert!(!told.first_time("Artist A", cell()));
+            assert!(!told.first_time("Artist B", cell()));
+        }
+        // The cell moved on (another item): the same artist against it is a new mismatch.
+        assert!(told.first_time("Artist A", (Some("Other".to_string()), None)));
+    }
+
     /// The search names the artist ("Olivia Rodrigo"); the webview's session may name the channel
     /// ("OliviaRodrigoVEVO", seen on MPRIS). The match reads both as channel names, so the session is
     /// Linea's own from the `Load`, before the first report (`final-fix-report.md`, concern 3).

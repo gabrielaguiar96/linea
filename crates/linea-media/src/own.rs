@@ -3,11 +3,36 @@
 //! One fixed rule per OS, measured in the gate (`docs/spikes/sync-gate/results/embed.md`,
 //! "Sessão de mídia do próprio webview"): rule 1 of `AGENTS.md`.
 
+use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use linea_core::playback::NowPlaying;
 use linea_core::player::OwnCell;
+
+/// How many mismatches [`Told`] remembers: two other apps' sessions polled in turn are each said
+/// once, and an old one may be said again only after this many others.
+const TOLD_KEPT: usize = 8;
+
+/// The mismatches already logged: the session's artist and what the cell held (its last report's
+/// author, its loading item's channel).
+#[derive(Debug, Default)]
+pub(crate) struct Told(Mutex<VecDeque<(String, (Option<String>, Option<String>))>>);
+
+impl Told {
+    /// Whether this mismatch is new: then it is remembered (the oldest goes past [`TOLD_KEPT`]).
+    pub(crate) fn first_time(&self, artist: &str, cell: (Option<String>, Option<String>)) -> bool {
+        let mut told = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if told.iter().any(|(said, held)| said.as_str() == artist && *held == cell) {
+            return false;
+        }
+        told.push_back((artist.to_string(), cell));
+        while told.len() > TOLD_KEPT {
+            told.pop_front();
+        }
+        true
+    }
+}
 
 /// The OS whose rule applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,8 +76,8 @@ enum Rule {
     /// Linux: the source alone decides; `mpris:org.webkit.app-<hash>`, then the end or a `.`.
     Session(String),
     /// Mac and Windows: the webview's source, and the artist one of the player's own (`OwnCell::matches`).
-    /// `told` is the last mismatch logged, so each one is logged once.
-    Webview { source: &'static str, cell: OwnCell, told: Arc<Mutex<Option<String>>> },
+    /// `told`: the mismatches already logged, so each one is logged once.
+    Webview { source: &'static str, cell: OwnCell, told: Arc<Told> },
     /// No rule for this OS (or no executable path): nothing is filtered.
     None,
 }
@@ -102,15 +127,10 @@ pub fn is_own_session(np: &NowPlaying, own: &OwnIdentity) -> bool {
                 return false;
             }
             let own = cell.matches(&np.artist);
-            if !own {
-                // A webview session the cell does not name: another app's, or Linea's own under a name
-                // the channel rule does not reach. Said once per artist and cell, at info.
-                let mismatch = format!("{:?} vs {}", np.artist, cell.describe());
-                let mut told = told.lock().unwrap_or_else(|e| e.into_inner());
-                if told.as_deref() != Some(mismatch.as_str()) {
-                    tracing::info!(source = %np.source, artist = %np.artist, own = %cell.describe(), "a webview session the own cell does not name: kept as a clock candidate");
-                    *told = Some(mismatch);
-                }
+            // A webview session the cell does not name: another app's, or Linea's own under a name the
+            // channel rule does not reach. Said once per artist and cell, at info.
+            if !own && told.first_time(&np.artist, cell.names()) {
+                tracing::info!(source = %np.source, artist = %np.artist, own = %cell.describe(), "a webview session the own cell does not name: kept as a clock candidate");
             }
             own
         }
