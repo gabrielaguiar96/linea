@@ -1,8 +1,21 @@
 <!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/QueueBody.svelte (o cabeçalho "A SEGUIR · N" e a lista de cartões; a fila local inteira, com o item atual marcado, em vez do "a seguir" sem o atual; sem as fases da ponte do YouTube Music) -->
+<script lang="ts" module>
+  import type { StringKey } from "../lib/i18n";
+  import type { Unplayable } from "../lib/state";
+
+  /** Why an item cannot play, as said under it here and, for the current item, in the strip under the video. */
+  export const UNPLAYABLE_REASONS: Record<Unplayable, StringKey> = {
+    invalid: "unplayableInvalid",
+    html5: "unplayableHtml5",
+    "not-found": "unplayableNotFound",
+    "embed-blocked": "unplayableEmbedBlocked",
+  };
+</script>
+
 <script lang="ts">
   import { QUEUE_HEADER, QUEUE_LIST, QUEUE_ROW, formatTime } from "../lib/design";
-  import { type StringKey, t } from "../lib/i18n";
-  import type { QueueItem, QueueOp, Unplayable } from "../lib/state";
+  import { t } from "../lib/i18n";
+  import type { QueueItem, QueueOp } from "../lib/state";
   import { upNextCount } from "./queue";
   import QueueRow from "./QueueRow.svelte";
 
@@ -15,13 +28,6 @@
    * the queue was read) shows "YouTube video", its id and no thumbnail.
    */
   let { queue, current, onOp }: { queue: QueueItem[]; current: number | null; onOp: (op: QueueOp) => void } = $props();
-
-  const REASONS: Record<Unplayable, StringKey> = {
-    invalid: "unplayableInvalid",
-    html5: "unplayableHtml5",
-    "not-found": "unplayableNotFound",
-    "embed-blocked": "unplayableEmbedBlocked",
-  };
 
   function detail(item: QueueItem): string {
     if (item.title == null) return item.videoId;
@@ -54,7 +60,7 @@
           <QueueRow
             title={item.title ?? t("youtubeVideo")}
             detail={detail(item)}
-            reason={item.unplayable ? t(REASONS[item.unplayable]) : null}
+            reason={item.unplayable ? t(UNPLAYABLE_REASONS[item.unplayable]) : null}
             thumbnailUrl={item.thumbnailUrl ?? null}
             isCurrent={index === current}
             unplayable={item.unplayable != null}

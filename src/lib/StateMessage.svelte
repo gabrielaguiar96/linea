@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { NO_LYRICS } from "./look";
+
   /**
    * A state in place of the lyrics or of a panel's list (looking for the lyrics, a search that found
    * nothing): an optional spinning ring, a title, a detail and a white pill button. `lyric` is the size
@@ -15,7 +17,8 @@
     spinner?: boolean;
     title: string;
     detail?: string | null;
-    action?: { label: string; onClick: () => void } | null;
+    /** `name` is the button's `data-action`; `disabled` locks and dims it (the work it asks is running). */
+    action?: { label: string; onClick: () => void; name?: string; disabled?: boolean } | null;
     size: "lyric" | "panel";
   } = $props();
 </script>
@@ -29,7 +32,16 @@
     <p class="state__detail" data-contrast="meta" data-tauri-drag-region>{detail}</p>
   {/if}
   {#if action}
-    <button class="state__action" type="button" onclick={action.onClick}><span data-contrast="control">{action.label}</span></button>
+    <button
+      class="state__action"
+      type="button"
+      onclick={action.onClick}
+      disabled={action.disabled ?? false}
+      style:opacity={action.disabled ? NO_LYRICS.retryBusyAlpha : 1}
+      data-action={action.name}
+    >
+      <span data-contrast={action.disabled ? "inactive" : "control"}>{action.label}</span>
+    </button>
   {/if}
 </div>
 
@@ -85,6 +97,9 @@
     font-size: 14px;
     font-weight: 600;
     cursor: pointer;
+  }
+  .state__action:disabled {
+    cursor: default;
   }
   @keyframes state-spin {
     to {

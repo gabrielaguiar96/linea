@@ -418,7 +418,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect((await ctl("player", "play", "0")).code).toBe(0);
     expect(await playerIs("playing", "lineaplay01")).toBe(true);
     expect((await ctl("window", "--size", "1100x600")).code).toBe(0);
-    // The tint and the blurred thumbnail behind the video's area (`readThumbnail`, stamped by URL).
+    // The window's one background, the thumbnail blurred (`Backdrop`, read for this very thumbnail).
     const surface = `(() => { const s = document.querySelector('[data-player-layout]'); return JSON.stringify({ layout: s?.dataset.playerLayout ?? '', tinted: s?.dataset.playerTinted ?? '', filled: s?.dataset.playerBackdrop ?? '' }); })()`;
     expect(await until(async () => (await evaluate(surface)) === JSON.stringify({ layout: "beside", tinted: "true", filled: "true" }))).toBe(true);
     // The bands drag: each is a drag region, the topmost element at its centre, and clear of the video;
@@ -438,9 +438,11 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     const read = seen.read!;
     console.log(`MEASURE bands ${process.platform} 1100x600: ${JSON.stringify(read)}`);
     expect(read.hits).toBe(25);
+    // Under the strip, then left and right of the video and the strip (`playerLayout`).
     expect(read.bands).toEqual([
-      { drag: true, top: true, clear: true, height: 50 },
-      { drag: true, top: true, clear: true, height: 50 },
+      { drag: true, top: true, clear: true, height: 102 },
+      { drag: true, top: true, clear: true, height: 450 },
+      { drag: true, top: true, clear: true, height: 450 },
     ]);
   }, TEST_LIMIT);
 
@@ -522,6 +524,29 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect(s.player?.current).toBe(0);
     // The surface says it as soon as the page has the state.
     expect(await until(async () => (await evaluate("document.querySelector('[data-player-reason]')?.dataset.playerReason ?? ''")) === "anti-bot", STEP_MS)).toBe(true);
+  }, TEST_LIMIT);
+
+  test("the_strip_says_loading_and_the_video_stays_visible", async () => {
+    // lineastuck1 stays unstarted with no data (the anti-bot screen's second form): while the player
+    // says loading, the strip under the video says it, and the frame is still the topmost element at
+    // all 25 points of the video (the same probe as `the_video_is_never_covered`).
+    await reset();
+    await openMode();
+    for (const id of ["lineastuck1", "lineaplay01"]) await add(id);
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    const probe = `(() => { const s = document.querySelector('[data-player-layout]'); const status = s?.dataset.playerStatus ?? ''; const note = document.querySelector('.yt__strip [data-player-note]')?.textContent.trim() ?? null; const f = document.querySelector('iframe[data-yt-player]'); if (!f) return JSON.stringify({ status, note, hits: -1 }); const r = f.getBoundingClientRect(); let hits = 0; for (let i = 0; i < 5; i += 1) for (let j = 0; j < 5; j += 1) { if (document.elementFromPoint(r.left + (r.width * (i + 0.5)) / 5, r.top + (r.height * (j + 0.5)) / 5) === f) hits += 1; } return JSON.stringify({ status, note, hits, width: r.width, height: r.height }); })()`;
+    type Read = { status: string; note: string | null; hits: number; width?: number; height?: number };
+    const seen: { read: Read | null } = { read: null };
+    // Read in one evaluation while loading lasts (UNSTARTED_LIMIT_MS from the load).
+    expect(await until(async () => {
+      seen.read = JSON.parse(await evaluate(probe)) as Read;
+      return seen.read.status === "loading" && seen.read.note !== null && seen.read.hits === 25;
+    }, UNSTARTED_LIMIT_MS - 1_000)).toBe(true);
+    const read = seen.read!;
+    console.log(`MEASURE loading strip ${process.platform}: ${JSON.stringify(read)}`);
+    expect(read.note).not.toBe("");
+    expect(read.width).toBeGreaterThanOrEqual(480);
+    expect(read.height).toBeGreaterThanOrEqual(270);
   }, TEST_LIMIT);
 
   test("a_load_that_starts_after_the_anti_bot_limit_plays_with_a_running_clock", async () => {
@@ -875,16 +900,16 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     });
     expect(JSON.parse(await evaluate(CARD_FILTERS))).toEqual([]);
     expect(youtube!.pictureHits()).toContain("/yt3/lineasong01=w544-h544-l90-rj");
-    // The narrowest card: beside at 810 × 520 (the panel's 320 px column), where the badge, the
+    // The narrowest card: beside at 810 × 536 (the panel's 320 px column), where the badge, the
     // channel and the length share the subtitle's line. The length stays whole.
-    expect(await windowAt({ width: 810, height: 520 })).toBe(true);
-    expect(await laidOutAt({ width: 810, height: 520 })).toBe(true);
+    expect(await windowAt({ width: 810, height: 536 })).toBe(true);
+    expect(await laidOutAt({ width: 810, height: 536 })).toBe(true);
     expect(await until(async () => (JSON.parse(await evaluate(RESULT_LENGTHS)) as { layout: string }).layout === "beside")).toBe(true);
     await Bun.sleep(300);
     expect(JSON.parse(await evaluate(RESULT_LENGTHS))).toEqual({ layout: "beside", lengths: [["· 0:20", true]] });
     // The ＋ stays at the right, on the title's row, in the narrowest card too (the panel's 320 px).
     const narrow = JSON.parse(await evaluate(ADD_PLACEMENT));
-    console.log(`MEASURE add ${process.platform} 810x520: ${JSON.stringify(narrow)}`);
+    console.log(`MEASURE add ${process.platform} 810x536: ${JSON.stringify(narrow)}`);
     expect(narrow.panel).toBe(320);
     expectAddPlacement(narrow, "beside", 1);
     // Chosen, it plays as any video does.

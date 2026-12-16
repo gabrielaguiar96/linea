@@ -422,7 +422,10 @@
         cause: lyrics.cause,
         pill: pillShown,
       }}
+      {durationMs}
       isPlaying={fixture?.youtube ? fixture.youtube.status.status === "playing" : playing}
+      onRetry={fixture ? noop : retryNow}
+      {retrying}
       fixture={fixture?.youtube ? { tab: fixture.youtube.tab, query: fixture.youtube.query, results: fixture.youtube.results } : null}
       onQueue={queueOp}
       onPlayResult={(result) => addResult(result, true)}

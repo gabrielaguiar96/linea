@@ -12,9 +12,15 @@
    * video's box is at least 480 × 270 (the page not laid out yet, or the window still growing into
    * the mode, never loads a smaller player); from then on it stays.
    *
-   * `placeholder` (the snapshot rig's `?fixture=`): an empty block of the same size, no network.
+   * `placeholder` (the snapshot rig's `?fixture=`): a block of the same size, no network, showing the
+   * current item's thumbnail (`thumbnail`) where the video would be, for the comparison with the design.
    */
-  let { rect, session, placeholder = false }: { rect: Rect; session: number; placeholder?: boolean } = $props();
+  let {
+    rect,
+    session,
+    placeholder = false,
+    thumbnail = null,
+  }: { rect: Rect; session: number; placeholder?: boolean; thumbnail?: string | null } = $props();
 
   const attributes = frameAttributes();
   let iframe = $state<HTMLIFrameElement | null>(null);
@@ -59,7 +65,9 @@
     style:top="{rect.y}px"
     style:width="{rect.width}px"
     style:height="{rect.height}px"
-  ></div>
+  >
+    {#if thumbnail}<img class="frame__thumbnail" src={thumbnail} alt="" />{/if}
+  </div>
 {:else if src !== null}
   <iframe
     bind:this={iframe}
@@ -93,5 +101,11 @@
     padding: 0;
     border: 0;
     background: #000;
+  }
+  .frame__thumbnail {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
   }
 </style>

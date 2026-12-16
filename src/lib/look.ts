@@ -84,6 +84,8 @@ export const LYRICS = {
   minPx: 24,
   maxPx: 40,
   distantBlurPx: 1.2,
+  /** The lyrics' inset from the sides of the YouTube mode's panel (the pill lines up with it). */
+  youtubePadX: 24,
   /** The size at a width: `px` when the measure is `width`. */
   refs: {
     column: { width: 380, px: 30 },
