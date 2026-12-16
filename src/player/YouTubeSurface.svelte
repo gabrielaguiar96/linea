@@ -5,11 +5,10 @@
   import Backdrop from "../lib/Backdrop.svelte";
   import { t } from "../lib/i18n";
   import type { LyricLine } from "../lib/instrumental";
-  import { LYRICS, lyricFontPx } from "../lib/look";
   import type { LyricsPhase, NoLyricsCause } from "../lib/lyricsPhase";
   import { type Stamp, stamped } from "../lib/stamp";
   import type { QueueOp, SearchResult, WirePlayer } from "../lib/state";
-  import { type Rect, VIDEO_INSET_MAX, lyricsAnchor, playerLayout } from "./layout";
+  import { type Rect, VIDEO_INSET_MAX, lyricsAnchor, lyricsText, playerLayout } from "./layout";
   import PlayerChrome, { type PlayerPanel } from "./PlayerChrome.svelte";
   import PlayerFrame from "./PlayerFrame.svelte";
   import PlayerLyrics from "./PlayerLyrics.svelte";
@@ -136,8 +135,8 @@
   /** The `Backdrop` read this thumbnail (`data-player-tinted` and `data-player-backdrop` say it). */
   let thumbnailRead = $state(false);
 
-  /** The lyric size: the panel's width beside (396 gives 28 px), the window's below (520 gives 24 px). */
-  const fontPx = $derived(layout.mode === "beside" ? lyricFontPx("youtubeBeside", layout.panel.width) : lyricFontPx("youtubeBelow", width));
+  /** The lyrics' type and side padding (`lyricsText`): below, they start where the strip's text does. */
+  const text = $derived(lyricsText(layout));
   /** The strip's text and transport keep 16 px from the window's edges where the video reaches them. */
   const stripPad = $derived({
     left: Math.max(0, VIDEO_INSET_MAX - layout.strip.x),
@@ -185,7 +184,7 @@
 
   <section class="yt__panel" class:is-beside={layout.mode === "beside"} style={place(layout.panel)} role="tabpanel">
     {#if panel === "lyrics"}
-      <PlayerLyrics {...lyrics} {fontPx} padX={LYRICS.youtubePadX} anchor={lyricsAnchor(layout)} {retrying} {onRetry} />
+      <PlayerLyrics {...lyrics} fontPx={text.fontPx} padX={text.padX} anchor={lyricsAnchor(layout)} {retrying} {onRetry} />
     {:else if panel === "queue"}
       <QueuePanel {queue} {current} onOp={onQueue} />
     {:else}
