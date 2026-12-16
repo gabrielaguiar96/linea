@@ -5,10 +5,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { run } from "../../tools/linea-ctl";
+import { COMPACT_SIZE } from "../../src/lib/autoCompact";
 import { STRINGS } from "../../src/lib/i18n";
 import { startLyricsFake } from "./lyrics-fake";
 import { SYNC_PILL_BAND } from "../../src/lib/syncPill";
 import { type Pill, PILL_PROBE, PILL_TEXT, clear } from "./pill-probe";
+import { RECORDER, between, resizes } from "./resize-recorder";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
 const ctl = (...argv: string[]) => run(argv, { port });
@@ -36,6 +38,28 @@ async function until(condition: () => Promise<boolean>, timeoutMs = HANG): Promi
 }
 
 const surfaceIs = (surface: string) => until(async () => (await dom()).includes(`data-surface="${surface}"`));
+const surfaceNow = () => evaluate("document.getElementById('linea')?.dataset.surface ?? ''");
+
+/** The window at `size`, without asking for it. */
+const windowIs = (size: { width: number; height: number }) =>
+  until(async () => {
+    const now = await windowSize();
+    return now.width === size.width && now.height === size.height;
+  });
+
+/** The window at `size`, asked again while something else still moves it: the mini-player of a moment
+ *  ago is fixed until its rule lets go (`COMPACT_DEBOUNCE_MS` after the lyrics come), and gives back the
+ *  size it had then. */
+const windowAt = (size: { width: number; height: number }) =>
+  until(async () => {
+    const now = await windowSize();
+    if (now.width === size.width && now.height === size.height) return true;
+    expect((await ctl("window", "--size", `${size.width}x${size.height}`)).code).toBe(0);
+    return false;
+  });
+const COLUMN = { width: 600, height: 600 };
+/** How long a check that nothing happens watches. */
+const QUIET_MS = 1_000;
 const activeLine = async () => /data-line="([^"]+)"[^>]*data-active="true"/.exec(await dom())?.[1] ?? null;
 
 async function play(title: string, positionMs: number, status = "found") {
@@ -77,7 +101,8 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
   test("each_size_shows_its_surface", async () => {
     await play("the cure", 60_000);
     for (const [size, surface] of [["420x640", "column"], ["820x480", "wide"], ["600x90", "bar"], ["600x600", "column"]] as const) {
-      expect((await ctl("window", "--size", size)).code).toBe(0);
+      const [width, height] = size.split("x").map(Number);
+      expect(await windowAt({ width, height })).toBe(true);
       expect(await surfaceIs(surface)).toBe(true);
     }
   }, TEST_LIMIT);
@@ -165,6 +190,66 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
       const { width, height } = await windowSize();
       return width === 600 && height === 600;
     })).toBe(true);
+    expect(await surfaceIs("column")).toBe(true);
+  }, TEST_LIMIT);
+
+  test("nothing_playing_is_the_mini_player_and_a_song_brings_the_size_back", async () => {
+    await play("the cure", 60_000);
+    expect(await windowAt(COLUMN)).toBe(true);
+    expect((await ctl("fake", "--clear")).code).toBe(0);
+    expect(await windowIs(COMPACT_SIZE)).toBe(true);
+    expect(await surfaceIs("idle")).toBe(true);
+    await play("the cure", 60_000);
+    expect(await windowIs(COLUMN)).toBe(true);
+    expect(await surfaceIs("column")).toBe(true);
+  }, TEST_LIMIT);
+
+  test("a_track_change_through_nothing_never_resizes_the_window", async () => {
+    // A player that lets the track go for a moment between two songs: nothing playing for less than the
+    // mini-player's debounce (`COMPACT_DEBOUNCE_MS`, 350 ms) never moves the window (Review Focus 5).
+    await play("the cure", 60_000);
+    expect(await windowAt(COLUMN)).toBe(true);
+    expect(await surfaceIs("column")).toBe(true);
+    await evaluate(RECORDER);
+    const last = async () => (await resizes(evaluate)).at(-1)?.[0] ?? 0;
+    const pageNow = async () => Number(await evaluate("Math.round(performance.now())"));
+    expect(await until(async () => (await pageNow()) - (await last()) >= QUIET_MS)).toBe(true);
+    const mark = await pageNow();
+    expect((await ctl("fake", "--clear")).code).toBe(0);
+    // The page's surface, read every ~20 ms (the state comes every 250 ms) until nothing plays; the next
+    // song at that same moment, so it comes within the debounce even a tick late.
+    const deadline = Date.now() + HANG;
+    while ((await surfaceNow()) !== "idle" && Date.now() < deadline) await Bun.sleep(20);
+    await ctl("fake", "--title", "plain song", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "15000");
+    expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
+    await Bun.sleep(QUIET_MS);
+    const moved = between(await resizes(evaluate), mark);
+    console.log(`MEASURE through nothing ${process.platform}: ${JSON.stringify(moved)} window ${JSON.stringify(await windowSize())}`);
+    expect(moved).toEqual([]);
+    const size = await windowSize();
+    expect({ width: size.width, height: size.height }).toEqual(COLUMN);
+  }, TEST_LIMIT);
+
+  test("retry_now_finds_the_lyrics_that_failed", async () => {
+    // LRCLIB answers the flaky song's first lookup with a 503: the lyrics did not load, the core retries
+    // in the background (the first retry 2 s after the failure, `retry_delay`), and the screen offers
+    // "Try again", which asks the core now.
+    await play("the cure", 60_000);
+    expect(await windowAt(COLUMN)).toBe(true);
+    const t0 = Date.now();
+    expect((await ctl("fake", "--title", "flaky song", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "15000")).code).toBe(0);
+    const pill = async () => (await evaluate("String(!!document.querySelector('[data-action=retryLyrics]'))")) === "true";
+    const deadline = Date.now() + HANG;
+    while (!(await pill()) && Date.now() < deadline) await Bun.sleep(20);
+    expect((await ctl("click", "[data-action=retryLyrics]")).code).toBe(0);
+    expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
+    const foundMs = Date.now() - t0;
+    console.log(`MEASURE retry now ${process.platform}: found ${foundMs} ms after the track`);
+    // The failure comes after t0, so the core's own retry is never before t0 + 2 s: found before 1.5 s
+    // was the button.
+    expect(foundMs).toBeLessThan(1_500);
+    // Lyrics: the mini-player gives the window back.
+    expect(await windowIs(COLUMN)).toBe(true);
     expect(await surfaceIs("column")).toBe(true);
   }, TEST_LIMIT);
 

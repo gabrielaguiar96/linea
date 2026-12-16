@@ -59,12 +59,23 @@ waitFor() {
   done
 }
 
+# The window at W × H (`ctl window`): the mini-player's size is the app's, never asked.
+waitSize() {
+  tries=0
+  until out=$(ctl window 2>/dev/null) && echo "$out" | grep -Eq "\"width\": $1([^0-9.]|\$)" && echo "$out" | grep -Eq "\"height\": $2([^0-9.]|\$)"; do
+    tries=$((tries + 1)); [ $tries -gt 120 ] && { echo "the window never got to $1x$2"; tail -30 "$OUT/app.log"; exit 3; }
+    sleep 0.5
+  done
+}
+
 waitFor "[data-player-tab=search]"
 tries=0
 until ctl window 2>/dev/null | grep -q '"visible": true'; do
   tries=$((tries + 1)); [ $tries -gt 120 ] && { echo "the window never showed"; tail -30 "$OUT/app.log"; exit 3; }
   sleep 0.5
 done
+# Nothing playing is the mini-player (320 × 590).
+waitSize 320 590
 shoot idle 1
 # The search over the idle screen: it takes the idle text's place (never drawn under it).
 typeSearch() {
@@ -82,6 +93,9 @@ for track in "the cure|Olivia Rodrigo|dark" "Shake It Off|Taylor Swift|light"; d
   title="${track%%|*}"; rest="${track#*|}"; artist="${rest%%|*}"; tone="${rest#*|}"
   ctl fake --title "$title" --artist "$artist" --duration 214000 --position 60000 >/dev/null
   ctl wait --state found --timeout 10000 >/dev/null
+  # From nothing playing (the first track), the mini-player gives the window back (600 × 600) before
+  # it takes any other size: asked while still the mini-player, a size would be lost.
+  waitSize 600 600
   ctl window --size 380x600 >/dev/null; shoot "column-$tone"
   ctl window --size 820x560 >/dev/null; shoot "wide-$tone"
   ctl window --size 420x70 >/dev/null; shoot "bar-$tone"

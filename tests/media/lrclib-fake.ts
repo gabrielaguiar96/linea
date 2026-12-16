@@ -1,5 +1,5 @@
 // A local LRCLIB that knows a few tracks: `/api/get` answers each in LRCLIB's wire format
-// (camelCase), anything else is a 404, and `/api/search` finds nothing. It also stands in for NetEase, whose
+// (camelCase), after a 503 for each of its first `failures` lookups, anything else is a 404, and `/api/search` finds nothing. It also stands in for NetEase, whose
 // search (`/api/search/get`) finds no song. A control build started with LINEA_LRCLIB_URL and
 // LINEA_NETEASE_URL pointing here asks no one else for lyrics (tests/e2e/*.e2e.test.ts).
 // It is the iTunes of the covers too (LINEA_ITUNES_URL, the same URL: the e2e runners set it):
@@ -17,6 +17,9 @@ export interface FakeLyrics {
   plain?: boolean;
   // The cover's colours (top, bottom); a track without them gets a colour from its title.
   cover?: [Rgb, Rgb];
+  // LRCLIB is down for this track's first `failures` lookups (`/api/get` answers 503), then finds it:
+  // a source failure, which the app retries, never a miss.
+  failures?: number;
 }
 
 /** The track's cover colours, or a pair from its title. */
@@ -28,6 +31,8 @@ export function startLrclibFake(port: number, known: FakeLyrics | FakeLyrics[]):
   const tracks = Array.isArray(known) ? known : [known];
   let hits = 0;
   let neteaseHits = 0;
+  /** Each track's lookups so far, for `failures`. */
+  const lookups = new Map<FakeLyrics, number>();
   const same = (a: string | null, b: string) => a?.trim().toLowerCase() === b.toLowerCase();
   const server = Bun.serve({
     port,
@@ -54,6 +59,9 @@ export function startLrclibFake(port: number, known: FakeLyrics | FakeLyrics[]):
       }
       const track = tracks.find((t) => same(url.searchParams.get("track_name"), t.title) && same(url.searchParams.get("artist_name"), t.artist));
       if (url.pathname === "/api/get" && track) {
+        const lookup = (lookups.get(track) ?? 0) + 1;
+        lookups.set(track, lookup);
+        if (lookup <= (track.failures ?? 0)) return new Response("Service Unavailable", { status: 503 });
         hits += 1;
         return Response.json({
           id: 1,

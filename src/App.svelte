@@ -8,6 +8,7 @@
   import DockBar from "./lib/DockBar.svelte";
   import FloatingPanel from "./lib/FloatingPanel.svelte";
   import IdleScreen from "./lib/IdleScreen.svelte";
+  import NoLyricsScreen from "./lib/NoLyricsScreen.svelte";
   import PlayingTwoCol from "./lib/PlayingTwoCol.svelte";
   import { activeLineId } from "./lib/activeLine";
   import { artworkDataUrl } from "./lib/artwork";
@@ -15,6 +16,7 @@
   import { DOCK_DEFAULT_HEIGHT, nextLyricLine } from "./lib/dock";
   import { fixtureFor } from "./lib/fixtures";
   import { type Hold, armHold, consumeHold, seekArrived } from "./lib/hold";
+  import { retryLyrics } from "./lib/retry";
   import { instrumentalDisplayLines, instrumentalEndsAtMs, type LyricLine } from "./lib/instrumental";
   import { interpolatedPositionMs } from "./lib/playhead";
   import { type Stamp, stamped } from "./lib/stamp";
@@ -149,6 +151,22 @@
       // The player refused: stop showing what it would have done.
       if (!applied && generation === actionGeneration) clearHolds();
     });
+  }
+
+  /** "Try again" on lyrics that did not load: the track it was pressed on, from the press until the core
+   *  answers; shown only while that track is the one playing (the gallery's fixture sets it, since no
+   *  one presses there). */
+  let retryingTrack = $state<string | null>(null);
+  const retrying = $derived(fixture ? (fixture.retrying ?? false) : retryingTrack !== null && retryingTrack === trackKey(view));
+  async function retryNow() {
+    if (retrying) return;
+    const track = trackKey(view);
+    retryingTrack = track;
+    try {
+      await retryLyrics();
+    } finally {
+      if (retryingTrack === track) retryingTrack = null;
+    }
   }
 
   function seekToFraction(fraction: number) {
@@ -447,11 +465,28 @@
         onMinimize={() => {
           if (!fixture) void getCurrentWindow().minimize();
         }}
-        onDock={surface === "nolyrics" ? undefined : fixture ? () => {} : dock}
+        onDock={surface === "nolyrics" || surface === "idle" ? undefined : fixture ? noop : dock}
       >
         {#snippet content(panel)}
           {#if surface === "idle"}
             <IdleScreen onOpenPlayer={() => playerMode(true)} />
+          {:else if surface === "nolyrics"}
+            <NoLyricsScreen
+              title={shown.title}
+              artist={shown.artist}
+              cover={shown.cover}
+              cause={lyrics.cause}
+              {positionMs}
+              {durationMs}
+              isPlaying={playing}
+              onPlayPause={() => act({ kind: "playPause" })}
+              onPrevious={() => act({ kind: "previous" })}
+              onNext={() => act({ kind: "next" })}
+              onSeek={fixture ? undefined : seekToFraction}
+              onRetry={fixture ? noop : retryNow}
+              {retrying}
+              {panel}
+            />
           {:else}
             <PlayingTwoCol
               title={shown.title}

@@ -42,7 +42,6 @@ export const SHOTS: Shot[] = [
   { fixture: "dock-long", width: 420, height: 70, group: "dock", tones: BOTH, check: true },
   { fixture: "dock-wide", width: 820, height: 70, group: "dock", tones: BOTH, check: true },
   { fixture: "dock-idle", width: 420, height: 70, group: "dock", tones: BOTH, check: true },
-  { fixture: "playing1col-tall-none-stalled", width: 320, height: 590, group: "column", tones: BOTH, check: false },
   { fixture: "youtube-beside-lyrics", width: 1100, height: 600, group: "youtube", tones: BOTH, check: false },
   { fixture: "youtube-beside-search", width: 810, height: 520, group: "youtube", tones: BOTH, check: false },
   { fixture: "youtube-beside-queue", width: 810, height: 520, group: "youtube", tones: BOTH, check: false },
@@ -54,5 +53,12 @@ export const SHOTS: Shot[] = [
   { fixture: "youtube-lyrics-syncing", width: 960, height: 600, group: "youtube", tones: BOTH, check: false },
   { fixture: "playing1col-tall-search", width: 380, height: 600, group: "column", tones: BOTH, check: false },
   { fixture: "playing2col-search", width: 820, height: 560, group: "wide", tones: BOTH, check: false },
-  { fixture: "idle-search", width: 380, height: 600, group: "idle", tones: BOTH, check: false },
+  // Nothing playing (screen 5) and no lyrics (screen 6), both the 320 × 590 mini-player: measured, the gate
+  // of Task 6. The search over the idle screen is shot unmeasured until its text is marked (Task 8, R21).
+  { fixture: "idle", width: 320, height: 590, group: "idle", tones: BOTH, check: true },
+  { fixture: "idle-search", width: 320, height: 590, group: "idle", tones: BOTH, check: false },
+  { fixture: "nolyrics", width: 320, height: 590, group: "nolyrics", tones: BOTH, check: true },
+  { fixture: "nolyrics-stalled", width: 320, height: 590, group: "nolyrics", tones: BOTH, check: true },
+  { fixture: "nolyrics-retrying", width: 320, height: 590, group: "nolyrics", tones: BOTH, check: true },
+  { fixture: "nolyrics-nocover", width: 320, height: 590, group: "nolyrics", tones: BOTH, check: true },
 ];

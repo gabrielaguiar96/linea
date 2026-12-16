@@ -70,6 +70,12 @@ describe("surface", () => {
     expect(compactFor("bar", "none")).toBe(false);
   });
 
+  test("nothing_playing_is_the_mini_player", () => {
+    // Nothing playing compacts the window as no lyrics does (spec 5.2, item 5); the locked bar stays a bar.
+    expect(compactFor("idle", "idle")).toBe(true);
+    expect(compactFor("bar", "idle")).toBe(false);
+  });
+
   test("entering the player remembers where to come back to", () => {
     const size = { width: 600, height: 70 };
     expect(playerEntry({ size, compact: null, sizeBeforeCompact: null, lastPlayerSize: null })).toEqual({

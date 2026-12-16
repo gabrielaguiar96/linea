@@ -151,10 +151,13 @@ export function playerSizeToKeep(size: Size): [number, number] {
 
 /**
  * Whether the window should be the fixed mini-player; `null` in the YouTube mode, where the rule
- * does nothing at all (releasing it would put back the 320 × 54 minimum under the player).
+ * does nothing at all (releasing it would put back the 320 × 54 minimum under the player). Nothing
+ * playing is the mini-player too (spec 5.2, item 5), by the same rule and its debounce; the locked bar
+ * with nothing playing is the `bar` surface, which stays a bar.
  */
 export function compactFor(surface: Surface, lyricsPhase: string): boolean | null {
   if (surface === "youtube") return null;
+  if (surface === "idle") return true;
   return wantsCompact(lyricsPhase, false, surface === "bar");
 }
 

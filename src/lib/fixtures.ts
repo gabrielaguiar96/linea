@@ -149,6 +149,8 @@ export type PfbFixture = {
   /** Estados da letra, para os snapshots `playing1col-resolving` e afins. */
   lyricsPhase?: "idle" | "resolving" | "found" | "none";
   noLyricsCause?: "track" | "stalled";
+  /** "Tentar de novo" em curso (no app, do toque até a resposta do núcleo): a galeria o liga direto. */
+  retrying?: boolean;
 };
 
 export type YouTubeFixture = {
@@ -293,14 +295,45 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "dock-wide": { ...BASE, name: "dock-wide", cover: COVERS.dark, surface: "dock" },
   /** A barra travada sem música: capa vazia, "Nada tocando" e só o expandir. */
   "dock-idle": { ...BASE, name: "dock-idle", cover: null, title: "", artist: "", hasTrack: false, surface: "dock" },
-  /** Sem letra por travamento, contra `playing1col-none-stalled.png`. */
-  "playing1col-tall-none-stalled": {
+  /** Nada tocando (tela 5, 320×590): a capa vazia, os dois textos e o botão do YouTube. */
+  idle: { ...BASE, name: "idle", cover: null, title: "", artist: "", lines: [], hasTrack: false, surface: "idle" },
+  /** Sem letra (tela 6, 320×590): a capa nítida no topo, os ícones sobre ela, e "Sem letra para esta música". */
+  nolyrics: { ...BASE, name: "nolyrics", cover: COVERS.dark, title: "Let It In", positionMs: 48_000, durationMs: 230_000, lines: [], lyricsPhase: "none" },
+  /** A letra não carregou: "A letra não carregou · Verifique sua conexão" e a pílula "Tentar de novo". */
+  "nolyrics-stalled": {
     ...BASE,
-    name: "playing1col-tall-none-stalled",
+    name: "nolyrics-stalled",
     cover: COVERS.dark,
+    title: "Let It In",
+    positionMs: 48_000,
+    durationMs: 230_000,
     lines: [],
     lyricsPhase: "none",
     noLyricsCause: "stalled",
+  },
+  /** "Tentar de novo" em curso: o indicador e "Tentando de novo…" na linha de estado, a pílula travada. */
+  "nolyrics-retrying": {
+    ...BASE,
+    name: "nolyrics-retrying",
+    cover: COVERS.dark,
+    title: "Let It In",
+    positionMs: 48_000,
+    durationMs: 230_000,
+    lines: [],
+    lyricsPhase: "none",
+    noLyricsCause: "stalled",
+    retrying: true,
+  },
+  /** Sem letra e sem capa: a capa vazia (branco 8% com a nota), nunca preto chapado. */
+  "nolyrics-nocover": {
+    ...BASE,
+    name: "nolyrics-nocover",
+    cover: null,
+    title: "Let It In",
+    positionMs: 48_000,
+    durationMs: 230_000,
+    lines: [],
+    lyricsPhase: "none",
   },
   /** A superfície `youtube` larga: letra ao lado do vídeo (1100×600). */
   "youtube-beside-lyrics": { ...BASE, name: "youtube-beside-lyrics", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING },

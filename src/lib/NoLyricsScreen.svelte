@@ -1,0 +1,290 @@
+<!-- Origem: lyric-overlay-plus 346c2e17:src/lib/LyricsStates.svelte (o ramo "sem letra": a cópia por causa e o "Tentar de novo" só no travamento; agora a tela do mini-player, com a capa nítida, o progresso e o transporte) -->
+<script lang="ts">
+  import type { Snippet } from "svelte";
+  import Backdrop from "./Backdrop.svelte";
+  import { t } from "./i18n";
+  import { BOTTOM_BLOCK, EMPTY_COVER, NO_LYRICS, TOP_BAR, TOP_SCRIM } from "./look";
+  import type { NoLyricsCause } from "./lyricsPhase";
+  import ProgressBar from "./ProgressBar.svelte";
+  import { type Stamp, stamped } from "./stamp";
+  import StrokeIcon from "./StrokeIcon.svelte";
+  import Transport from "./Transport.svelte";
+  import { coverCells, topScrimFor } from "./veil";
+
+  /**
+   * No lyrics (spec 5.2, item 6), the mini-player of 320 × 590: the sharp cover edge to edge in the top
+   * 320 × 320, the top bar's icons over it on a black that fades out by 96 px (`topScrimFor`), then the
+   * title, the artist, the state line, the progress and the transport, over the cover's backdrop.
+   *
+   * The state line says why there are no lyrics: the track has none (`track`), or they did not load
+   * (`stalled`, the core retrying in the background), with the white "Try again" pill under it. While the
+   * pill's retry runs (`retrying`, the App's), the line spins and says so, and the pill is locked.
+   *
+   * The text hangs under the cover and the progress and the transport sit at the bottom, 20/20/18 like
+   * the bottom block (`data-optic="bottom-block"`); the window's spare height goes between the two.
+   * With `panel` (the bar's search), the search takes the cover's place, from under the bar to the title.
+   */
+  let {
+    title,
+    artist,
+    cover,
+    cause,
+    positionMs,
+    durationMs,
+    isPlaying,
+    onPlayPause,
+    onPrevious,
+    onNext,
+    onSeek = undefined,
+    skipDisabled = false,
+    onRetry = undefined,
+    retrying = false,
+    panel = undefined,
+  }: {
+    title: string;
+    artist: string;
+    cover: string | null;
+    cause: NoLyricsCause;
+    positionMs: number;
+    durationMs: number;
+    isPlaying: boolean;
+    onPlayPause: () => void;
+    onPrevious: () => void;
+    onNext: () => void;
+    onSeek?: (fraction: number) => void;
+    /** `isNavigatingTrack`: the skips lock and dim, never hide (R7). */
+    skipDisabled?: boolean;
+    /** "Try again": asks the core for the lyrics now. Without it, no pill. */
+    onRetry?: () => void;
+    /** The pill's retry is running. */
+    retrying?: boolean;
+    panel?: Snippet;
+  } = $props();
+
+  const n = NO_LYRICS;
+
+  /** The top scrim read for this cover, from the one cover reader (R9); stamped with the cover it was read for. */
+  let read = $state<Stamp<number>>(null);
+  $effect(() => {
+    const src = cover;
+    if (src === null) return;
+    let cancelled = false;
+    void coverCells(src, "square").then((cells) => {
+      if (!cancelled) read = { key: src, value: topScrimFor(cells?.value ?? []) };
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+  /** Before this cover is read (or when it cannot be), the black a white cover needs: it holds on any. */
+  const scrim = $derived(stamped(read, cover) ?? topScrimFor([]));
+
+  const showRetry = $derived(cause === "stalled" && onRetry !== undefined);
+  const status = $derived(retrying ? t("retrying") : cause === "stalled" ? `${t("stalledTitle")} · ${t("stalledDetail")}` : t("noLyrics"));
+</script>
+
+<div class="nls" data-tauri-drag-region>
+  <Backdrop src={cover} aspect="square" />
+
+  {#if panel}
+    <div class="nls__panel" style:top="{TOP_BAR.height}px" style:height="{n.cover + n.coverGap - TOP_BAR.height}px">{@render panel()}</div>
+  {:else}
+    <div class="nls__cover" style:height="{n.cover}px" data-tauri-drag-region>
+      {#if cover}
+        <img src={cover} alt="" data-tauri-drag-region />
+        <div
+          class="nls__scrim"
+          style:height="{TOP_SCRIM.height}px"
+          style:background="linear-gradient(to bottom, rgba(0,0,0,{scrim}) 0, rgba(0,0,0,{scrim}) {TOP_SCRIM.solid}px, rgba(0,0,0,0) {TOP_SCRIM.height}px)"
+          data-top-scrim={scrim}
+          aria-hidden="true"
+        ></div>
+      {:else}
+        <div class="nls__empty" style:color={EMPTY_COVER.note} style:background={EMPTY_COVER.fill} data-tauri-drag-region>
+          <!-- Decorative: the empty cover's note says nothing the title does not, so it carries no mark. -->
+          <StrokeIcon name="note" size={n.emptyNote} strokePx={EMPTY_COVER.strokePx} />
+        </div>
+      {/if}
+    </div>
+  {/if}
+
+  <div
+    class="nls__block"
+    style:top="{n.cover + n.coverGap}px"
+    style:right="{BOTTOM_BLOCK.marginX}px"
+    style:bottom="{BOTTOM_BLOCK.marginBottom}px"
+    style:left="{BOTTOM_BLOCK.marginX}px"
+    data-optic="bottom-block"
+    data-tauri-drag-region
+  >
+    <span
+      class="nls__line"
+      style:font-size="{n.titlePx}px"
+      style:line-height="{n.titleRow}px"
+      style:font-weight={BOTTOM_BLOCK.titleWeight}
+      data-contrast="meta"
+      data-content
+      data-tauri-drag-region>{title}</span
+    >
+    {#if artist}
+      <span
+        class="nls__line"
+        style:margin-top="{n.artistGap}px"
+        style:font-size="{n.artistPx}px"
+        style:line-height="{n.artistRow}px"
+        style:color="rgba(255,255,255,{BOTTOM_BLOCK.artistAlpha})"
+        data-contrast="meta"
+        data-content
+        data-tauri-drag-region>{artist}</span
+      >
+    {/if}
+    <p
+      class="nls__status"
+      style:margin-top="{n.statusGap}px"
+      style:font-size="{n.statusPx}px"
+      style:line-height="{n.statusRow}px"
+      style:color="rgba(255,255,255,{n.statusAlpha})"
+      data-no-lyrics={retrying ? "retrying" : cause}
+      data-tauri-drag-region
+    >
+      {#if retrying}
+        <span class="nls__spinner" style:width="{n.statusPx}px" style:height="{n.statusPx}px" aria-hidden="true"></span>
+      {/if}
+      <span data-contrast="meta" data-tauri-drag-region>{status}</span>
+    </p>
+    {#if showRetry}
+      <!-- No drag region on the pill: the drag would swallow the click. -->
+      <button
+        type="button"
+        class="nls__retry"
+        style:margin-top="{n.retryGap}px"
+        style:height="{n.retry}px"
+        style:opacity={retrying ? n.retryBusyAlpha : 1}
+        disabled={retrying}
+        data-action="retryLyrics"
+        onclick={onRetry}
+      >
+        <span data-contrast={retrying ? "inactive" : "control"}>{t("retry")}</span>
+      </button>
+    {/if}
+    <div class="nls__spare" style:flex-basis="{n.progressGap}px" data-tauri-drag-region></div>
+    <ProgressBar {positionMs} {durationMs} {onSeek} />
+    <div class="nls__transport" style:margin-top="{BOTTOM_BLOCK.transportGap}px" style:height="{BOTTOM_BLOCK.transportRow}px" data-tauri-drag-region>
+      <Transport {isPlaying} size="regular" {onPrevious} {onPlayPause} {onNext} {skipDisabled} />
+    </div>
+  </div>
+</div>
+
+<style>
+  .nls {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+  }
+  .nls__cover,
+  .nls__panel {
+    position: absolute;
+    right: 0;
+    left: 0;
+  }
+  .nls__cover {
+    top: 0;
+    overflow: hidden;
+  }
+  .nls__cover img,
+  .nls__empty {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .nls__empty {
+    display: grid;
+    place-items: center;
+  }
+  .nls__scrim {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    pointer-events: none;
+  }
+  .nls__panel {
+    display: flex;
+    flex-direction: column;
+  }
+  .nls__panel > :global(*) {
+    flex: 1;
+    min-height: 0;
+  }
+  .nls__block {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    min-width: 0;
+  }
+  .nls__line {
+    overflow: hidden;
+    color: #fff;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nls__status {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-right: 0;
+    margin-bottom: 0;
+    margin-left: 0;
+  }
+  .nls__spinner {
+    flex: none;
+    box-sizing: border-box;
+    border: 1.5px solid rgba(255, 255, 255, 0.25);
+    border-top-color: #fff;
+    border-radius: 50%;
+    animation: nls-spin 0.9s linear infinite;
+  }
+  .nls__retry {
+    align-self: flex-start;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 999px;
+    color: #111;
+    background: #fff;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .nls__retry:disabled {
+    cursor: default;
+  }
+  .nls__retry:focus-visible {
+    outline: 2px solid rgba(255, 255, 255, 0.85);
+    outline-offset: 2px;
+  }
+  .nls__spare {
+    flex-grow: 1;
+    flex-shrink: 0;
+  }
+  .nls__transport {
+    display: flex;
+    justify-content: center;
+  }
+  .nls__transport > :global(.transport) {
+    height: 100%;
+  }
+  @keyframes nls-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .nls__spinner {
+      animation: none;
+    }
+  }
+</style>
