@@ -6,6 +6,7 @@
   import { t } from "../lib/i18n";
   import type { SearchResult } from "../lib/state";
   import { RESULT_CARD_PADDING_Y } from "./searchFit";
+  import { songBackdropOf } from "./songArt";
   import { THUMB } from "./thumb";
 
   /**
@@ -33,6 +34,8 @@
 
   let hovering = $state(false);
   let thumb = $state<string | null>(null);
+  /** A song's blurred copy, blurred on a canvas (`songArt.ts` says why never by a CSS `filter`). */
+  let backdrop = $state<string | null>(null);
 
   /** `rowGlass`: `emphasized ? min(1, base + 0.06) : base`. */
   const fill = $derived(hovering ? Math.min(1, QUEUE_ROW_OPACITY + 0.06) : QUEUE_ROW_OPACITY);
@@ -41,10 +44,16 @@
   // Thumbnails as `data:`, in the page's memory only (the command keeps i.ytimg.com off the disk).
   $effect(() => {
     const url = result.thumbnailUrl;
+    const song = result.kind === "song";
     let cancelled = false;
     thumb = null;
-    void artworkDataUrl(url).then((dataUrl) => {
-      if (!cancelled) thumb = dataUrl;
+    backdrop = null;
+    void artworkDataUrl(url).then(async (dataUrl) => {
+      if (cancelled) return;
+      thumb = dataUrl;
+      if (!song || dataUrl === null) return;
+      const blurred = await songBackdropOf(dataUrl);
+      if (!cancelled) backdrop = blurred;
     });
     return () => {
       cancelled = true;
@@ -68,7 +77,7 @@
   <button class="row__main" type="button" style:gap="{ROW.gap}px" aria-label="{t('play')}: {result.title}" data-action="resultPlay" onclick={onPlay}>
     <span class="row__thumb" style:width="{THUMB.width}px" style:height="{THUMB.height}px" style:border-radius="{ROW.thumbRadius}px" data-thumb>
       {#if thumb && result.kind === "song"}
-        <img class="row__backdrop" src={thumb} alt="" />
+        {#if backdrop}<img class="row__backdrop" src={backdrop} alt="" data-song-backdrop />{/if}
         <img class="row__square" src={thumb} alt="" data-square />
       {:else if thumb}
         <img src={thumb} alt="" />
@@ -156,10 +165,8 @@
   /* A song: its square cover, whole, on its own blur. */
   .row__thumb .row__backdrop {
     position: absolute;
-    inset: -8px;
-    width: calc(100% + 16px);
-    height: calc(100% + 16px);
-    filter: blur(10px) brightness(0.7);
+    inset: 0;
+    object-fit: cover;
   }
   .row__thumb .row__square {
     position: relative;

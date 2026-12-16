@@ -273,6 +273,10 @@ async function searchInUi(query: string) {
   // no picture is a blank plate, and fails).
   const drawn = `String((() => { const rows = [...document.querySelectorAll('[data-result-index]')].slice(0, 4); return rows.length > 0 && rows.every((r) => { const imgs = [...r.querySelectorAll('[data-thumb] img')]; return imgs.length > 0 && imgs.every((i) => i.complete && i.naturalWidth > 0); }); })())`;
   expect(await until(async () => (await evaluate(drawn)) === "true", 10_000)).toBe(true);
+  // A song's blurred copy is drawn on a canvas: no CSS `filter` inside a glass card, which WebKitGTK's
+  // software path paints as a transparent block over the ✕ (seen with this search's song card).
+  const filters = `JSON.stringify([...document.querySelectorAll('[data-result-index] *')].filter((e) => getComputedStyle(e).filter !== 'none').map((e) => e.tagName + '.' + (e.getAttribute('class') ?? '')))`;
+  expect(JSON.parse(await evaluate(filters))).toEqual([]);
 }
 
 function shoot(name: string) {

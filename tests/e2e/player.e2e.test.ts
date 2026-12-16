@@ -156,6 +156,11 @@ async function searchInUi(query: string) {
 const ROW_ART_DRAWN = (n: number) =>
   `String((() => { const rows = [...document.querySelectorAll('[data-result-index]')].slice(0, ${n}); return rows.length === ${n} && rows.every((r) => { const imgs = [...r.querySelectorAll('[data-thumb] img')]; return imgs.length > 0 && imgs.every((i) => i.complete && i.naturalWidth > 0); }); })())`;
 
+/** Elements inside a glass card (a search result's or a queue item's, `backdrop-filter`) that carry a
+ *  CSS `filter`: WebKitGTK's software path paints such a nested filter as a transparent block at the
+ *  window's top-left (measured over the ✕ in the real-YouTube captures), so there must be none. */
+const CARD_FILTERS = `JSON.stringify([...document.querySelectorAll('[data-result-index] *, [data-queue-index] *')].filter((e) => getComputedStyle(e).filter !== 'none').map((e) => e.tagName + '.' + (e.getAttribute('class') ?? '')))`;
+
 /** Each search result's length, and whether it is whole: never cut to "…" (`scrollWidth` within its
  *  box) and inside its card; the channel's name gives way instead. With the layout. */
 const RESULT_LENGTHS = `JSON.stringify({ layout: document.querySelector('[data-player-layout]')?.dataset.playerLayout ?? '', lengths: [...document.querySelectorAll('[data-result-index]')].map((r) => { const d = r.querySelector('[data-duration]'); if (!d) return null; const box = r.getBoundingClientRect(); const b = d.getBoundingClientRect(); return [d.textContent.trim(), d.scrollWidth <= d.clientWidth + 0.5 && b.width > 0 && b.right <= box.right + 0.5]; }) })`;
@@ -638,14 +643,25 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     // Its square art, in the shape YouTube Music gives a song's (`yt3.googleusercontent.com`'s
     // `=w544-h544-l90-rj`, served by the fake), comes through the app's `data:` command and is drawn:
     // whole (`contain`) in the 128 × 72 card, over its own blur.
+    // The blur is the art drawn small on a canvas and back up (`songArt.ts`), never a CSS `filter`
+    // inside the glass card.
+    expect(await until(async () => (await evaluate("String(document.querySelectorAll('[data-result-index] [data-thumb] img').length)")) === "2", 10_000)).toBe(true);
     expect(await until(async () => (await evaluate(ROW_ART_DRAWN(1))) === "true", 10_000)).toBe(true);
     const art = JSON.parse(
       await evaluate(
-        "(() => { const t = document.querySelector('[data-result-index] [data-thumb]'); const sq = t.querySelector('img[data-square]'); const r = t.getBoundingClientRect(); const s = sq.getBoundingClientRect(); return JSON.stringify({ src: sq.src.slice(0, 22), natural: [sq.naturalWidth, sq.naturalHeight], fit: getComputedStyle(sq).objectFit, box: [Math.round(r.width), Math.round(r.height)], square: [Math.round(s.width), Math.round(s.height)], backdrop: t.querySelectorAll('img').length }); })()",
+        "(() => { const t = document.querySelector('[data-result-index] [data-thumb]'); const sq = t.querySelector('img[data-square]'); const bd = t.querySelector('img[data-song-backdrop]'); const r = t.getBoundingClientRect(); const s = sq.getBoundingClientRect(); const b = bd.getBoundingClientRect(); return JSON.stringify({ src: sq.src.slice(0, 22), natural: [sq.naturalWidth, sq.naturalHeight], fit: getComputedStyle(sq).objectFit, box: [Math.round(r.width), Math.round(r.height)], square: [Math.round(s.width), Math.round(s.height)], backdrop: { natural: [bd.naturalWidth, bd.naturalHeight], box: [Math.round(b.width), Math.round(b.height)], fit: getComputedStyle(bd).objectFit } }); })()",
       ),
     );
     console.log(`MEASURE song art ${process.platform}: ${JSON.stringify(art)}`);
-    expect(art).toEqual({ src: "data:image/png;base64,", natural: [544, 544], fit: "contain", box: [128, 72], square: [128, 72], backdrop: 2 });
+    expect(art).toEqual({
+      src: "data:image/png;base64,",
+      natural: [544, 544],
+      fit: "contain",
+      box: [128, 72],
+      square: [128, 72],
+      backdrop: { natural: [48, 48], box: [128, 72], fit: "cover" },
+    });
+    expect(JSON.parse(await evaluate(CARD_FILTERS))).toEqual([]);
     expect(youtube!.pictureHits()).toContain("/yt3/lineasong01=w544-h544-l90-rj");
     // The narrowest card: beside at 810 × 520 (the panel's 320 px column), where the badge, the
     // channel and the length share the subtitle's line. The length stays whole.
