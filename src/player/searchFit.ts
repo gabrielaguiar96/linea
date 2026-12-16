@@ -1,6 +1,6 @@
 // The search panel's field row, by the panel's height: the old column's spacing (12 above, a 44 px
 // pill, 10 below, 14 under the list) wherever it leaves room for one whole result card, and a compact
-// one (8, 36, 6, 4) in the short panels below the video (146 px at the mode's 480 × 520 minimum),
+// one (8, 36, 6, 4) in the short panels below the video (146 px at the mode's 480 × 536 minimum),
 // where the regular one would clip the first card.
 import { THUMB } from "./thumb";
 
