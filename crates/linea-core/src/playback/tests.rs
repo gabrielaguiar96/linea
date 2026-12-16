@@ -740,16 +740,48 @@ async fn a_duration_that_arrives_after_the_lyrics_starts_the_session() {
     assert_eq!(hub.state(0).lyrics.sync, Some(SyncStatus::Transcribing), "and followed");
 }
 
+/// The source never reports a duration: no session can start (no upload is the equivalent without
+/// one), and after `DURATION_WAIT_MS` on the tick's clock the hub says the sync is unavailable, so
+/// the lyrics say why they have no timing. A duration that comes after that still starts the session.
 #[tokio::test(start_paused = true)]
-async fn a_duration_that_never_arrives_starts_no_session() {
-    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+async fn a_duration_that_never_arrives_makes_the_sync_unavailable() {
+    use super::hub::DURATION_WAIT_MS;
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, false);
     fake.set(Some(without_duration("the cure")));
+    // `found` ticks at 0: the tick that saw the lyrics land started the wait.
     found(&hub).await;
-    for _ in 0..40 {
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        assert_eq!(hub.tick(0).await.lyrics.sync, None);
+    assert_eq!(hub.tick(DURATION_WAIT_MS - 1).await.lyrics.sync, None, "still within the wait");
+    let unavailable = Some(SyncStatus::Unavailable { reason: "no-duration".into() });
+    assert_eq!(hub.tick(DURATION_WAIT_MS).await.lyrics.sync, unavailable);
+    for at in 1..20 {
+        assert_eq!(hub.tick(DURATION_WAIT_MS + at * 250).await.lyrics.sync, unavailable, "said once, and kept");
     }
     assert!(sync.sessions().is_empty());
+    // The duration comes late: the session starts, and its statuses replace the hub's.
+    let mut np = without_duration("the cure");
+    np.duration_ms = Some(214_000);
+    fake.set(Some(np));
+    assert_eq!(hub.tick(DURATION_WAIT_MS + 6_000).await.lyrics.sync, None);
+    let sessions = sync.sessions();
+    assert_eq!(sessions.len(), 1);
+    deliver(&sessions[0], SyncEvent::Status(SyncStatus::FindingAudio)).await;
+    assert_eq!(hub.state(0).lyrics.sync, Some(SyncStatus::FindingAudio));
+}
+
+/// A duration that arrives within the wait starts the session and nothing says "no duration".
+#[tokio::test(start_paused = true)]
+async fn a_duration_within_the_wait_starts_the_session() {
+    use super::hub::DURATION_WAIT_MS;
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, false);
+    fake.set(Some(without_duration("the cure")));
+    found(&hub).await;
+    assert_eq!(hub.tick(1_000).await.lyrics.sync, None);
+    let mut np = without_duration("the cure");
+    np.duration_ms = Some(214_000);
+    fake.set(Some(np));
+    assert_eq!(hub.tick(DURATION_WAIT_MS - 1).await.lyrics.sync, None);
+    assert_eq!(sync.sessions().len(), 1);
+    assert_eq!(hub.tick(DURATION_WAIT_MS * 3).await.lyrics.sync, None, "a running session's status is its own");
 }
 
 #[tokio::test(start_paused = true)]

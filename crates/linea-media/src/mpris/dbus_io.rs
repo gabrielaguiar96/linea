@@ -101,7 +101,7 @@ struct Watch {
 impl Watch {
     fn listed(&mut self, names: &[String]) {
         for gone in self.listed.iter().filter(|name| !names.contains(name)) {
-            tracing::warn!(player = %gone, "mpris player left the bus");
+            tracing::info!(player = %gone, "mpris player left the bus");
         }
         self.listed = names.iter().cloned().collect();
         self.unanswered.retain(|name| names.contains(name));
@@ -112,7 +112,7 @@ impl Watch {
             Err(error) if self.unanswered.insert(bus_name.to_string()) => {
                 tracing::warn!(player = %bus_name, %error, "mpris player on the bus did not answer");
             }
-            Ok(_) if self.unanswered.remove(bus_name) => tracing::warn!(player = %bus_name, "mpris player answers again"),
+            Ok(_) if self.unanswered.remove(bus_name) => tracing::info!(player = %bus_name, "mpris player answers again"),
             _ => {}
         }
     }

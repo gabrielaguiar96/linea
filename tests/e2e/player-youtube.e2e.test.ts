@@ -268,8 +268,11 @@ async function searchInUi(query: string) {
   );
   expect((await ctl("click", "[data-action=search]")).code).toBe(0);
   expect(await until(async () => Number(await evaluate("String(document.querySelectorAll('[data-result-index]').length)")) > 0)).toBe(true);
-  // The thumbnails come through the app's `data:` command: wait for them to be drawn.
-  await until(async () => (await evaluate("String([...document.querySelectorAll('[data-result-index] img')].slice(0, 4).every((i) => i.complete && i.naturalWidth > 0))")) === "true", 10_000);
+  // The thumbnails (a video's frame from i.ytimg.com, a song's square art from yt3.googleusercontent.com)
+  // come through the app's `data:` command: each of the first cards has its picture drawn (a card with
+  // no picture is a blank plate, and fails).
+  const drawn = `String((() => { const rows = [...document.querySelectorAll('[data-result-index]')].slice(0, 4); return rows.length > 0 && rows.every((r) => { const imgs = [...r.querySelectorAll('[data-thumb] img')]; return imgs.length > 0 && imgs.every((i) => i.complete && i.naturalWidth > 0); }); })())`;
+  expect(await until(async () => (await evaluate(drawn)) === "true", 10_000)).toBe(true);
 }
 
 function shoot(name: string) {
@@ -493,7 +496,7 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
             expect((await ctl("click", `[data-player-tab=${tab}]`)).code).toBe(0);
             expect(await until(async () => (await evaluate(`String(!!document.querySelector('[data-player-tab=${tab}][aria-selected=true]'))`)) === "true")).toBe(true);
             // The queue's thumbnails come through the app's `data:` command too: wait for them to be drawn.
-            if (tab === "queue") await until(async () => (await evaluate("String([...document.querySelectorAll('[data-queue-index] [data-thumb]')].every((t) => { const i = t.querySelector('img'); return i !== null && i.complete && i.naturalWidth > 0; }))")) === "true", 10_000);
+            if (tab === "queue") expect(await until(async () => (await evaluate("String([...document.querySelectorAll('[data-queue-index] [data-thumb]')].every((t) => { const i = t.querySelector('img'); return i !== null && i.complete && i.naturalWidth > 0; }))")) === "true", 10_000)).toBe(true);
             await Bun.sleep(500);
             shoot(`youtube-${mode}-${tab}`);
           }

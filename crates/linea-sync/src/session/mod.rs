@@ -230,7 +230,7 @@ fn shown_synced(times: &[Option<u64>]) -> bool {
 
 /// A failed step: logged, and reported by its short name.
 fn failed(step: &'static str, error: &dyn std::fmt::Display) -> String {
-    tracing::warn!(step, %error, "sync unavailable");
+    tracing::warn!(at_ms = crate::timeline::at_ms(), step, %error, "sync unavailable");
     step.to_string()
 }
 
@@ -250,7 +250,7 @@ impl Session {
     /// After `Corrected` a failure is only logged: the lyrics keep the times already sent.
     async fn drive(mut self) {
         match self.sync().await {
-            Err(reason) if self.sent.is_some() => tracing::warn!(reason, "sync stopped after its correction"),
+            Err(reason) if self.sent.is_some() => tracing::warn!(at_ms = self.at_ms(), reason, "sync stopped after its correction"),
             Err(reason) => self.status(SyncStatus::Unavailable { reason }).await,
             Ok(()) => {}
         }
@@ -279,24 +279,23 @@ impl Session {
         // search, when it has to search; once the words kept are known to be incomplete, when the
         // player names its video. It is dropped (stopped) the moment the session knows it will not
         // transcribe: no equivalent, or every word already kept.
-        let mut speech = match &self.request.video_id {
+        let request = &self.request;
+        let (found, mut speech, started) = match &request.video_id {
+            // The player names its video: that is the audio, with no search.
             Some(id) => {
                 let heard = self.heard(id).await;
-                (!heard.complete()).then(|| self.start_speech())
+                let speech = (!heard.complete()).then(|| self.start_speech());
+                let started = std::time::Instant::now();
+                (self.fetcher.known(id), speech, started)
             }
-            None => Some(self.start_speech()),
-        };
-        let request = &self.request;
-        let started = std::time::Instant::now();
-        let found = match (&request.video_id, speech.as_mut()) {
-            // The player names its video: that is the audio, with no search.
-            (Some(id), _) => self.fetcher.known(id),
-            // A speech failure during the search ends the session at once.
-            (None, Some(speech)) => {
+            // A search: the speech side runs beside it, and a speech failure during the search ends
+            // the session at once.
+            None => {
+                let mut speech = self.start_speech();
+                let started = std::time::Instant::now();
                 let find = async { Ok(self.fetcher.find(source_kind(&request.source), &request.title, &request.artist, request.duration_ms).await) };
-                speech.beside(find).await?
+                (speech.beside(find).await?, Some(speech), started)
             }
-            (None, None) => self.fetcher.find(source_kind(&request.source), &request.title, &request.artist, request.duration_ms).await,
         };
         tracing::info!(
             at_ms = self.at_ms(),
@@ -471,7 +470,7 @@ impl Session {
                         self.update(&heard.words).await;
                     }
                     Err(AsrError::ChunkFailed(why)) => {
-                        tracing::warn!(start, end, %why, "chunk lost; a later session transcribes it again");
+                        tracing::warn!(at_ms = self.at_ms(), start, end, %why, "chunk lost; a later session transcribes it again");
                         self.lost = true;
                         continue;
                     }
@@ -482,7 +481,7 @@ impl Session {
             if let Some(path) = file.clone() {
                 let snapshot = heard.clone();
                 if let Err(error) = blocking(move || cache::store(&path, &snapshot)).await {
-                    tracing::warn!(%error, "cannot keep the transcribed words");
+                    tracing::warn!(at_ms = self.at_ms(), %error, "cannot keep the transcribed words");
                 }
             }
         }

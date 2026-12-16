@@ -5,7 +5,7 @@
 // It is the iTunes of the covers too (LINEA_ITUNES_URL, the same URL: the e2e runners set it):
 // `/search?term=` finds each known track whose artist and title are both in the term, in iTunes'
 // wire format, with a cover served from `/cover/<n>/<size>bb.png` (`cover-png.ts`).
-import { coverPng, type Rgb } from "./cover-png";
+import { colourPair, coverPng, type Rgb } from "./cover-png";
 
 export interface FakeLyrics {
   title: string;
@@ -19,19 +19,9 @@ export interface FakeLyrics {
   cover?: [Rgb, Rgb];
 }
 
-/** A dark colour pair from a title, so every fake track has a cover of its own. */
+/** The track's cover colours, or a pair from its title. */
 function coverOf(track: FakeLyrics): [Rgb, Rgb] {
-  if (track.cover) return track.cover;
-  let h = 0;
-  for (const c of track.title) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  const hue = h % 360;
-  const rgb = (l: number): Rgb => {
-    const k = (n: number) => (n + hue / 30) % 12;
-    const a = 0.6 * Math.min(l, 1 - l);
-    const f = (n: number) => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))));
-    return [f(0), f(8), f(4)];
-  };
-  return [rgb(0.42), rgb(0.18)];
+  return track.cover ?? colourPair(track.title);
 }
 
 export function startLrclibFake(port: number, known: FakeLyrics | FakeLyrics[]): { hits: () => number; neteaseHits: () => number; stop: () => void } {

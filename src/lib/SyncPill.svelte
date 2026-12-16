@@ -3,8 +3,9 @@
   /**
    * The small pill over the lyrics: the old "approximate timing" pill (`.ptc__approx`), which also
    * tells what the audio sync is doing (`syncPill`). One look and one place for every surface that
-   * shows lyrics: centred at the top of the lyrics' rectangle, out of the lines' flow (it never
-   * reflows them) and never catching a click. The parent is the rectangle and is positioned.
+   * shows lyrics: centred at the top of the lyrics' rectangle, in the band (`SYNC_PILL_CLEARANCE`)
+   * the lines' scroller starts below while it shows, so it never covers a line, and never catching
+   * a click. The parent is the rectangle and is positioned.
    */
   let { text, sync = false }: { text: string; /** A sync status (the e2e reads it by `data-sync-status`). */ sync?: boolean } = $props();
 </script>

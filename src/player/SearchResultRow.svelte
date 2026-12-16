@@ -80,7 +80,9 @@
         <!-- In the old card the badge sat at the right end; beside a 128 px thumbnail and the ＋, a
              320 px panel has no room left there, so it opens the subtitle line. -->
         <span class="row__badge" data-kind={result.kind}>{t(result.kind === "song" ? "songBadge" : "videoBadge")}</span>
-        <span class="row__channel">{result.channel} · {formatTime(result.durationMs)}</span>
+        <!-- The channel gives way, never the length: a narrow card cuts the channel's name to "…" and
+             keeps "· 3:45" whole. -->
+        <span class="row__meta"><span class="row__channel" data-channel>{result.channel}</span><span class="row__duration" data-duration>&nbsp;· {formatTime(result.durationMs)}</span></span>
       </span>
     </span>
   </button>
@@ -186,10 +188,18 @@
     gap: 6px;
     min-width: 0;
   }
+  .row__meta {
+    display: flex;
+    min-width: 0;
+    white-space: nowrap;
+  }
   .row__channel {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
+  }
+  .row__duration {
+    flex: none;
   }
 
   /* `.caption2`: ~11 px regular, the old "vídeo" badge. */

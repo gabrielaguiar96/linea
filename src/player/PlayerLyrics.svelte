@@ -15,16 +15,17 @@
   import { type LyricLine, instrumentalEndsAtMs } from "../lib/instrumental";
   import type { LyricsPhase, NoLyricsCause } from "../lib/lyricsPhase";
   import { shouldAutoFollow } from "../lib/playhead";
-  import type { SyncStatus } from "../lib/state";
   import SyncPill from "../lib/SyncPill.svelte";
-  import { SYNC_PILL_CLEARANCE, syncPill } from "../lib/syncPill";
+  import { SYNC_PILL_CLEARANCE } from "../lib/syncPill";
   import { WORD_TONE_COLORS, currentWordIndex, wordPieces } from "../lib/wordHighlight";
 
   /**
    * The lyrics in the YouTube surface's panel: the same pure pieces and the same look as the
    * lyrics surfaces (`PlayingTwoCol`: big, centred, white with a soft shadow, the current line a
    * little larger and brighter, added light over the tinted glass), never over the video. The sync's
-   * status is the same pill, in the same place, as the regular window's (`SyncPill`: at the top).
+   * status is the same pill, with the same text (`syncText`, App's `cuedSyncPill`) and in the same
+   * place, as the regular window's: at the top, in a band the lines' scroller starts below, so no
+   * line is ever under it (`SYNC_PILL_CLEARANCE`).
    */
   let {
     lines,
@@ -34,7 +35,7 @@
     calibrationOffsetMs,
     phase,
     cause,
-    sync,
+    syncText,
   }: {
     /** With the instrumental rows (`instrumentalDisplayLines`), as the active line is resolved on. */
     lines: LyricLine[];
@@ -44,7 +45,8 @@
     calibrationOffsetMs: number;
     phase: LyricsPhase;
     cause: NoLyricsCause;
-    sync: SyncStatus | null;
+    /** The pill over the lyrics, or `null`. */
+    syncText: string | null;
   } = $props();
 
   let width = $state(0);
@@ -54,9 +56,8 @@
 
   const fontSize = $derived(lyricsFontSize(Math.max(1, width - LYRICS_VIEWPORT_INSET), height));
   const inset = $derived(synced ? lyricsScrollInset(height) : LYRICS_LINE_GAP);
-  const status = $derived(syncPill(lines.length > 0, synced, sync));
-  /** The top: never under the pill, while it shows (`SYNC_PILL_CLEARANCE`). */
-  const insetTop = $derived(status === null ? inset : Math.max(inset, SYNC_PILL_CLEARANCE));
+  /** The pill's band at the top, while it shows: the scroller (which clips the lines) starts below it. */
+  const band = $derived(syncText === null || lines.length === 0 ? 0 : SYNC_PILL_CLEARANCE);
   /**
    * An end of the scroller that has more lyrics past it fades over a line box and a half: a line scrolled
    * half out never shows a cut glyph. An end with nothing past it does not fade, so the first line
@@ -75,7 +76,7 @@
     void lines;
     void fontSize;
     void inset;
-    void insetTop;
+    void band;
     void height;
     void tick().then(readEdges);
   });
@@ -94,6 +95,8 @@
     const id = currentIndex === null ? null : lines[currentIndex].id;
     void fontSize;
     void inset;
+    // The band changes the scroller's height: the current line is centred again when it comes or goes.
+    void band;
     if (id === null || scroller === null) return;
     if (!shouldAutoFollow(untrack(() => manualScrollAt), Date.now())) return;
     const element = scroller;
@@ -113,10 +116,12 @@
   {#if lines.length > 0}
     <div
       class="pl__scroller"
+      data-lyrics-scroller
       bind:this={scroller}
       onwheel={() => (manualScrollAt = Date.now())}
       onscroll={readEdges}
-      style:padding="{insetTop}px {LYRICS_HORIZONTAL_INSET}px {inset}px"
+      style:margin-top="{band}px"
+      style:padding="{inset}px {LYRICS_HORIZONTAL_INSET}px"
       style:gap="{LYRICS_LINE_GAP}px"
       style:font-size="{fontSize}px"
       style:line-height={LYRICS_LINE_HEIGHT}
@@ -148,8 +153,8 @@
       {/if}
     </p>
   {/if}
-  {#if status !== null}
-    <SyncPill text={status} sync />
+  {#if band > 0 && syncText !== null}
+    <SyncPill text={syncText} sync />
   {/if}
 </div>
 

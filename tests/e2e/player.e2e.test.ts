@@ -27,7 +27,9 @@ import { run } from "../../tools/linea-ctl";
 import { launchChrome } from "../media/cdp";
 import { startLrclibFake } from "../media/lrclib-fake";
 import { startToneServer } from "../media/tone-server";
+import { STRINGS } from "../../src/lib/i18n";
 import { lineaE2ELyrics } from "./lyrics-fake";
+import { type Pill, PILL_PROBE, clear } from "./pill-probe";
 import { CATALOG, startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
@@ -149,6 +151,15 @@ async function searchInUi(query: string) {
   expect((await ctl("click", "[data-action=search]")).code).toBe(0);
 }
 
+/** Whether the first `n` search results each have their picture drawn (every `img` of the card loaded
+ *  and decoded; a card with no `img` is a blank plate, not drawn). */
+const ROW_ART_DRAWN = (n: number) =>
+  `String((() => { const rows = [...document.querySelectorAll('[data-result-index]')].slice(0, ${n}); return rows.length === ${n} && rows.every((r) => { const imgs = [...r.querySelectorAll('[data-thumb] img')]; return imgs.length > 0 && imgs.every((i) => i.complete && i.naturalWidth > 0); }); })())`;
+
+/** Each search result's length, and whether it is whole: never cut to "…" (`scrollWidth` within its
+ *  box) and inside its card; the channel's name gives way instead. With the layout. */
+const RESULT_LENGTHS = `JSON.stringify({ layout: document.querySelector('[data-player-layout]')?.dataset.playerLayout ?? '', lengths: [...document.querySelectorAll('[data-result-index]')].map((r) => { const d = r.querySelector('[data-duration]'); if (!d) return null; const box = r.getBoundingClientRect(); const b = d.getBoundingClientRect(); return [d.textContent.trim(), d.scrollWidth <= d.clientWidth + 0.5 && b.width > 0 && b.right <= box.right + 0.5]; }) })`;
+
 /** A resize recorder in the page, installed once and never cleared: every DOM `resize` (the event the
  *  bar lock reads), as `[performance.now(), innerWidth, innerHeight, data-surface]`. Steps are cut out
  *  of it by marks, so no event is dropped between two readings. */
@@ -219,6 +230,8 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
         lrc: Array.from({ length: 59 }, (_, i) => `[${String(Math.floor((1 + 2 * i) / 60)).padStart(2, "0")}:${String((1 + 2 * i) % 60).padStart(2, "0")}.00] linea system song line ${i + 1}`).join("\n"),
       },
       { title: "Linea sync fixture", artist: "Linea E2E", durationMs: 44_000, lrc: sync },
+      // Lyrics without timing (the sync, with no audio here, leaves them so): the pill that stays.
+      { title: "Linea sync plain", artist: "Linea E2E", durationMs: 44_000, lrc: sync, plain: true },
     ]);
     youtube = startYouTubeFake(Number(new URL(innertubeUrl).port));
   });
@@ -276,6 +289,13 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     console.log(`MEASURE thumbnails ${process.platform}: ${JSON.stringify(thumbs)}`);
     expect(thumbs).toHaveLength(4);
     for (const [w, h] of thumbs) expect(w >= 120 && h >= 70).toBe(true);
+    // Each video's frame (`i.ytimg.com`'s shape, served by the fake: the largest, 800 × 450) comes
+    // through the app's `data:` command and is drawn.
+    expect(await until(async () => (await evaluate(ROW_ART_DRAWN(4))) === "true", 10_000)).toBe(true);
+    expect(await evaluate("JSON.stringify([...document.querySelectorAll('[data-result-index] [data-thumb] img')].map((i) => [i.naturalWidth, i.naturalHeight]))")).toBe(JSON.stringify(Array(4).fill([800, 450])));
+    // Beside the video (the mode's first size), the card's text column is narrow: the badge, the
+    // channel and the length share one line, and the length stays whole.
+    expect(JSON.parse(await evaluate(RESULT_LENGTHS))).toEqual({ layout: "beside", lengths: [["· 0:20", true], ["· 0:20", true], ["· 0:20", true], ["· 0:30", true]] });
     // Each card says it is a video, as YouTube Music does, and has its ＋ (the queue is right here).
     expect(await evaluate("JSON.stringify([...document.querySelectorAll('[data-result-index] [data-kind]')].map((e) => e.dataset.kind))")).toBe(JSON.stringify(["video", "video", "video", "video"]));
     expect(await evaluate("String(document.querySelectorAll('[data-result-index] [data-action=resultAdd]').length)")).toBe("4");
@@ -615,9 +635,70 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     // The badge says "Song" (or "Música"), and the card keeps YouTube's 128 × 72.
     expect(await evaluate("document.querySelector('[data-result-index] [data-kind]')?.dataset.kind ?? ''")).toBe("song");
     expect(await evaluate("document.querySelector('[data-result-index] [data-kind]')?.textContent ?? ''")).toMatch(/^(Song|Música)$/);
+    // Its square art, in the shape YouTube Music gives a song's (`yt3.googleusercontent.com`'s
+    // `=w544-h544-l90-rj`, served by the fake), comes through the app's `data:` command and is drawn:
+    // whole (`contain`) in the 128 × 72 card, over its own blur.
+    expect(await until(async () => (await evaluate(ROW_ART_DRAWN(1))) === "true", 10_000)).toBe(true);
+    const art = JSON.parse(
+      await evaluate(
+        "(() => { const t = document.querySelector('[data-result-index] [data-thumb]'); const sq = t.querySelector('img[data-square]'); const r = t.getBoundingClientRect(); const s = sq.getBoundingClientRect(); return JSON.stringify({ src: sq.src.slice(0, 22), natural: [sq.naturalWidth, sq.naturalHeight], fit: getComputedStyle(sq).objectFit, box: [Math.round(r.width), Math.round(r.height)], square: [Math.round(s.width), Math.round(s.height)], backdrop: t.querySelectorAll('img').length }); })()",
+      ),
+    );
+    console.log(`MEASURE song art ${process.platform}: ${JSON.stringify(art)}`);
+    expect(art).toEqual({ src: "data:image/png;base64,", natural: [544, 544], fit: "contain", box: [128, 72], square: [128, 72], backdrop: 2 });
+    expect(youtube!.pictureHits()).toContain("/yt3/lineasong01=w544-h544-l90-rj");
+    // The narrowest card: beside at 810 × 520 (the panel's 320 px column), where the badge, the
+    // channel and the length share the subtitle's line. The length stays whole.
+    expect(await windowAt({ width: 810, height: 520 })).toBe(true);
+    expect(await until(async () => (JSON.parse(await evaluate(RESULT_LENGTHS)) as { layout: string }).layout === "beside")).toBe(true);
+    await Bun.sleep(300);
+    expect(JSON.parse(await evaluate(RESULT_LENGTHS))).toEqual({ layout: "beside", lengths: [["· 0:20", true]] });
     // Chosen, it plays as any video does.
     expect((await ctl("click", '[data-result-index="0"] [data-action=resultPlay]')).code).toBe(0);
     expect(await playerIs("playing", "lineasong01")).toBe(true);
+  }, TEST_LIMIT);
+
+  test("the_pill_never_covers_a_line", async () => {
+    await reset();
+    await openMode();
+    // Timed lyrics: with no audio (LINEA_SYNC_OFFLINE=1) their sync ends `unavailable`, and the pill
+    // says the timing is the lyrics source's as a 4 s cue (the regular window's rule too).
+    expect(await windowAt({ width: 1100, height: 600 })).toBe(true);
+    await add("lineaplay01");
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
+    let cue: Pill | null = null;
+    expect(await until(async () => {
+      const now = JSON.parse(await evaluate(PILL_PROBE)) as Pill | null;
+      if (now !== null && now.text !== null) cue = now;
+      return cue !== null;
+    }, 15_000)).toBe(true);
+    console.log(`MEASURE pill cue ${process.platform}: ${JSON.stringify(cue)}`);
+    expect([STRINGS.en.syncUnavailable, STRINGS["pt-BR"].syncUnavailable]).toContain(cue!.text ?? "");
+    expect(clear(cue!)).toBe(true);
+    // The cue goes, and the band with it: the lines have the whole panel again.
+    expect(await until(async () => (JSON.parse(await evaluate(PILL_PROBE)) as Pill).text === null, 15_000)).toBe(true);
+    expect((JSON.parse(await evaluate(PILL_PROBE)) as Pill).scrollerTop).toBe(0);
+    // Lyrics without timing: the pill stays ("no timing"), beside the video and below it, and no
+    // line is ever under it, the current one centred or not.
+    await add("lineasyncpl");
+    expect((await ctl("player", "play", "1")).code).toBe(0);
+    expect(await playerIs("playing", "lineasyncpl")).toBe(true);
+    expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
+    for (const [size, mode] of [[{ width: 1100, height: 600 }, "beside"], [{ width: 520, height: 700 }, "below"]] as const) {
+      expect(await windowAt(size)).toBe(true);
+      const seen: { pill: Pill | null } = { pill: null };
+      expect(await until(async () => {
+        const layout = await evaluate("document.querySelector('[data-player-layout]')?.dataset.playerLayout ?? ''");
+        seen.pill = JSON.parse(await evaluate(PILL_PROBE)) as Pill | null;
+        return layout === mode && seen.pill !== null && [STRINGS.en.unsynced, STRINGS["pt-BR"].unsynced].includes(seen.pill.text ?? "");
+      }, 15_000)).toBe(true);
+      await Bun.sleep(300);
+      const pill = JSON.parse(await evaluate(PILL_PROBE)) as Pill;
+      console.log(`MEASURE pill ${process.platform} ${mode}: ${JSON.stringify(pill)}`);
+      expect(clear(pill)).toBe(true);
+    }
   }, TEST_LIMIT);
 
   test("a_popup_from_the_frame_opens_no_window", async () => {

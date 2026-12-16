@@ -13,7 +13,7 @@ const MAX_ARTWORK_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ArtworkFetchError {
-    #[error("only https://*.mzstatic.com covers and https://i.ytimg.com thumbnails are fetched")]
+    #[error("only https://*.mzstatic.com covers and https://i.ytimg.com and https://yt3.googleusercontent.com thumbnails are fetched")]
     NotAllowed,
     #[error("download failed: {0}")]
     Http(String),
@@ -41,8 +41,11 @@ thread_local! {
     pub(crate) static LOCAL_HOST_AS: std::cell::Cell<Option<ImageKind>> = const { std::cell::Cell::new(None) };
 }
 
-/// Covers come only from the iTunes CDN and thumbnails only from `i.ytimg.com`, over https on the
-/// default port, without userinfo; `None` for any other URL. The URL is read by the same parser the
+/// Covers come only from the iTunes CDN and thumbnails only from YouTube's two image hosts, over https
+/// on the default port, without userinfo; `None` for any other URL. YouTube Music describes a video by
+/// `i.ytimg.com` and a song (an art track) by its square art on `yt3.googleusercontent.com`: the only
+/// two hosts in `music/get_queue`'s answers (measured 2026-12-15 over 4 searches). Both are a
+/// video's picture, so both are a [`ImageKind::Thumbnail`], never written to disk. The URL is read by the same parser the
 /// download uses (a hand split would let "a\\.mzstatic.com" through).
 pub(crate) fn kind_of(url: &str) -> Option<ImageKind> {
     let parsed = reqwest::Url::parse(url).ok()?;
@@ -56,7 +59,7 @@ pub(crate) fn kind_of(url: &str) -> Option<ImageKind> {
         return None;
     }
     match parsed.host_str()? {
-        "i.ytimg.com" => Some(ImageKind::Thumbnail),
+        "i.ytimg.com" | "yt3.googleusercontent.com" => Some(ImageKind::Thumbnail),
         host if host == "mzstatic.com" || host.ends_with(".mzstatic.com") => Some(ImageKind::Cover),
         _ => None,
     }
@@ -84,15 +87,36 @@ pub(crate) fn encode(bytes: &[u8]) -> String {
 /// The image at `url` as a `data:` URL: an iTunes cover (from `dir` when it was fetched before)
 /// or a YouTube thumbnail (always downloaded, never written to `dir`).
 pub async fn artwork_data_url(url: &str, dir: &Path) -> Result<String, ArtworkFetchError> {
-    artwork_data_url_also(url, dir, None).await
+    artwork_data_url_also(url, dir, LocalImages::default()).await
 }
 
-/// [`artwork_data_url`], where covers may also come from `covers_origin` (`scheme://host:port`,
-/// exactly): the local iTunes of the e2e (`LINEA_ITUNES_URL`, control builds only). `None` is
-/// [`artwork_data_url`].
-pub async fn artwork_data_url_also(url: &str, dir: &Path, covers_origin: Option<&str>) -> Result<String, ArtworkFetchError> {
-    let local = covers_origin.is_some_and(|origin| same_origin(url, origin));
-    let Some(kind) = (if local { Some(ImageKind::Cover) } else { kind_of(url) }) else {
+/// The e2e's local servers whose images pass the host check (`scheme://host:port`, matched exactly),
+/// control builds only: the local iTunes's covers (`LINEA_ITUNES_URL`) and the local YouTube
+/// Music's thumbnails (`LINEA_INNERTUBE_URL`). Each keeps its kind: a cover is kept on disk, a
+/// thumbnail is not. The default is none, which is [`artwork_data_url`].
+#[derive(Debug, Default, Clone, Copy)]
+pub struct LocalImages<'a> {
+    pub covers: Option<&'a str>,
+    pub thumbnails: Option<&'a str>,
+}
+
+impl LocalImages<'_> {
+    /// The kind of `url` when it is on one of these origins.
+    fn kind_of(&self, url: &str) -> Option<ImageKind> {
+        let on = |origin: Option<&str>| origin.is_some_and(|origin| same_origin(url, origin));
+        if on(self.covers) {
+            Some(ImageKind::Cover)
+        } else if on(self.thumbnails) {
+            Some(ImageKind::Thumbnail)
+        } else {
+            None
+        }
+    }
+}
+
+/// [`artwork_data_url`], where images may also come from the e2e's `local` servers.
+pub async fn artwork_data_url_also(url: &str, dir: &Path, local: LocalImages<'_>) -> Result<String, ArtworkFetchError> {
+    let Some(kind) = local.kind_of(url).or_else(|| kind_of(url)) else {
         return Err(ArtworkFetchError::NotAllowed);
     };
     fetch_data_url(url, dir, kind).await

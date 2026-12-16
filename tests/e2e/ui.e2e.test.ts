@@ -7,6 +7,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { run } from "../../tools/linea-ctl";
 import { STRINGS } from "../../src/lib/i18n";
 import { startLyricsFake } from "./lyrics-fake";
+import { type Pill, PILL_PROBE, clear } from "./pill-probe";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
 const ctl = (...argv: string[]) => run(argv, { port });
@@ -16,6 +17,7 @@ type State = {
 };
 const state = async () => (await ctl("state")).output as State;
 const dom = async () => ((await ctl("dom")).output as { html?: string })?.html ?? "";
+const evaluate = async (expression: string) => ((await ctl("eval", expression)).output as { value?: string } | null)?.value ?? "";
 const windowSize = async () => (await ctl("window")).output as { width: number; height: number };
 
 /** Every wait below is for a state or an event; this limit only stops a hang, it is not a budget. */
@@ -81,7 +83,6 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
 
   test("the_bar_sits_over_the_cover_column_and_never_over_the_lyrics", async () => {
     await play("the cure", 60_000);
-    const evaluate = async (expression: string) => ((await ctl("eval", expression)).output as { value?: string } | null)?.value ?? "";
     const rects = async () =>
       JSON.parse(
         await evaluate(
@@ -200,5 +201,67 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
       const text = await pill();
       return text === STRINGS.en.unsynced || text === STRINGS["pt-BR"].unsynced;
     })).toBe(true);
+    // The pill takes a band at the top of the lyrics: their scroller, which clips the lines, starts
+    // below it, so no line is ever under it, in one column and in two.
+    for (const size of ["380x600", "820x560"]) {
+      expect((await ctl("window", "--size", size)).code).toBe(0);
+      const [w, h] = size.split("x").map(Number);
+      expect(await until(async () => {
+        const now = await windowSize();
+        return now.width === w && now.height === h;
+      })).toBe(true);
+      await Bun.sleep(300);
+      const shown = JSON.parse(await evaluate(PILL_PROBE)) as Pill;
+      console.log(`MEASURE pill ${process.platform} ${size}: ${JSON.stringify(shown)}`);
+      expect(clear(shown)).toBe(true);
+    }
+  }, TEST_LIMIT);
+
+  test("plain lyrics of a player that never reports a duration say they have no timing", async () => {
+    // A duration of 0 is a player that has not read it: no sync session can start (no upload is
+    // the equivalent without one), and after the hub's wait (`DURATION_WAIT_MS`, 5 s) the sync is
+    // unavailable, so the grey lines say why.
+    await ctl("window", "--size", "380x600");
+    await ctl("fake", "--title", "plain song no duration", "--artist", "Olivia Rodrigo", "--duration", "0", "--position", "15000");
+    expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
+    expect((await state()).lyrics.document?.synced).toBe(false);
+    let sync: unknown = null;
+    const said = await until(async () => {
+      sync = (await state()).lyrics.sync;
+      const s = sync as { status?: string; reason?: string } | null;
+      return s?.status === "unavailable" && s.reason === "no-duration";
+    }, 15_000);
+    console.log(`MEASURE no-duration ${process.platform}: ${JSON.stringify(sync)}`);
+    expect(said).toBe(true);
+    const pill = async () => /data-sync-status[^>]*>([^<]*)</.exec(await dom())?.[1] ?? null;
+    expect(await until(async () => {
+      const text = await pill();
+      return text === STRINGS.en.unsynced || text === STRINGS["pt-BR"].unsynced;
+    })).toBe(true);
+  }, TEST_LIMIT);
+
+  test("timed lyrics whose sync ended show its word as a cue, then the lyrics alone", async () => {
+    // The same rule as the YouTube mode (`syncPill`, App's `cuedSyncPill`): with no audio
+    // (LINEA_SYNC_OFFLINE=1) the sync of timed lyrics ends `unavailable`, and the pill says the
+    // timing is the lyrics source's for 4 s, as the old "approximate timing" pill did; then it goes,
+    // and its band with it.
+    await ctl("window", "--size", "820x560");
+    await play("the cure", 15_000);
+    const source = [STRINGS.en.syncUnavailable, STRINGS["pt-BR"].syncUnavailable];
+    let seen: Pill | null = null;
+    expect(await until(async () => {
+      const now = JSON.parse(await evaluate(PILL_PROBE)) as Pill | null;
+      if (now !== null && now.text !== null) seen = now;
+      return seen !== null;
+    }, 15_000)).toBe(true);
+    console.log(`MEASURE cue ${process.platform}: ${JSON.stringify(seen)}`);
+    expect(source).toContain(seen!.text ?? "");
+    expect(clear(seen!)).toBe(true);
+    const shownAt = Date.now();
+    expect(await until(async () => (JSON.parse(await evaluate(PILL_PROBE)) as Pill).text === null, 15_000)).toBe(true);
+    const gone = JSON.parse(await evaluate(PILL_PROBE)) as Pill;
+    console.log(`MEASURE cue ${process.platform}: gone after ${Date.now() - shownAt} ms, ${JSON.stringify(gone)}`);
+    expect(Date.now() - shownAt).toBeGreaterThanOrEqual(2_500);
+    expect(gone.scrollerTop).toBe(0);
   }, TEST_LIMIT);
 });

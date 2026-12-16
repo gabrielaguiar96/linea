@@ -106,6 +106,14 @@ pub struct HubOptions {
 /// comes. The UI follows the source live (`state`), so it shows nothing playing meanwhile.
 pub const TRACK_GONE_AFTER_MS: u64 = 60_000;
 
+/// How long found lyrics wait for the source to report the track's duration before the hub says
+/// their sync is unavailable (`Unavailable { reason: "no-duration" }`): without a duration no
+/// upload can be the track's equivalent (±2 s), and without a status, lyrics without timing would
+/// stay grey with nothing saying why. A player reports the length with the title or within a tick
+/// or two after it; 5 s is several times that, measured on the tick's clock. A duration that comes
+/// later still starts the session, whose statuses replace this one.
+pub const DURATION_WAIT_MS: u64 = 5_000;
+
 /// The track being followed and its lyrics. `epoch` is bumped on every track change, under
 /// the same lock as `key`, and a resolution only lands if its epoch is still current.
 struct Current {
@@ -127,8 +135,9 @@ struct Current {
 enum TrackSync {
     /// No session: no lyrics found yet, or no sync provider.
     None,
-    /// The found lyrics' lines wait for the track's duration to start their session.
-    Pending(Vec<LyricLine>),
+    /// The found lyrics' lines wait for the track's duration to start their session; `waiting_since`
+    /// is the tick's clock when a tick first saw them wait (see [`DURATION_WAIT_MS`]).
+    Pending { lines: Vec<LyricLine>, waiting_since: Option<u64> },
     /// Held for its `Drop`, which stops the session.
     Running { _task: SyncTask },
 }
@@ -210,7 +219,7 @@ impl PlaybackHub {
             let mut current = self.shared.current();
             let key = followed(&mut current, read, now_ms);
             if current.key == key {
-                start_pending_sync(&self.shared, &mut current, np.as_ref());
+                start_pending_sync(&self.shared, &mut current, np.as_ref(), Some(now_ms));
                 None
             } else {
                 current.key = key.clone();
@@ -324,9 +333,9 @@ async fn resolve_with_retry(shared: Weak<Shared>, epoch: u64, request: crate::ty
             if let Some(document) = &resolution.document {
                 current.original = Some(document.clone());
                 if strong.sync.is_some() {
-                    current.sync = TrackSync::Pending(document.lines.clone());
+                    current.sync = TrackSync::Pending { lines: document.lines.clone(), waiting_since: None };
                 }
-                start_pending_sync(&strong, &mut current, live.as_ref());
+                start_pending_sync(&strong, &mut current, live.as_ref(), None);
             }
             tracing::info!(
                 epoch,
@@ -390,15 +399,26 @@ async fn resolve_artwork(shared: Weak<Shared>, provider: Arc<dyn ArtworkProvider
 /// Starts the pending sync of the current track's found lyrics once its duration is known (the
 /// equivalent upload is the one within ±2 s of it), under the lock that holds the current epoch.
 /// `np` is the source's live track: it counts only while it is still the current track. Called
-/// when the lyrics land and on every tick after that, until the session starts or the track goes.
-fn start_pending_sync(shared: &Arc<Shared>, current: &mut Current, np: Option<&NowPlaying>) {
-    let TrackSync::Pending(lines) = &current.sync else { return };
+/// when the lyrics land (`now_ms` `None`: no tick's clock there) and on every tick after that
+/// (`now_ms`, the tick's clock), until the session starts or the track goes. A tick that finds the
+/// duration still unknown [`DURATION_WAIT_MS`] after the first tick that saw the lyrics wait says
+/// the sync is unavailable, once; the lyrics keep waiting for a duration.
+fn start_pending_sync(shared: &Arc<Shared>, current: &mut Current, np: Option<&NowPlaying>, now_ms: Option<u64>) {
+    let TrackSync::Pending { lines, waiting_since } = &mut current.sync else { return };
     let (Some(provider), Some(np)) = (shared.sync.as_ref(), np) else { return };
-    // A player that reports 0 has not read the duration yet.
-    let Some(duration_ms) = np.duration_ms.filter(|&d| d > 0) else { return };
     if current.key.as_deref() != Some(np.track_key().as_str()) {
         return;
     }
+    // A player that reports 0 has not read the duration yet.
+    let Some(duration_ms) = np.duration_ms.filter(|&d| d > 0) else {
+        let Some(now_ms) = now_ms else { return };
+        let waiting = *waiting_since.get_or_insert(now_ms);
+        if now_ms.saturating_sub(waiting) >= DURATION_WAIT_MS && current.lyrics.sync.is_none() {
+            tracing::info!(epoch = current.epoch, at_ms = since(current.detected_at), waited_ms = now_ms - waiting, "sync unavailable: no duration");
+            current.lyrics.sync = Some(SyncStatus::Unavailable { reason: "no-duration".into() });
+        }
+        return;
+    };
     let request = SyncRequestCore {
         source: np.source.clone(),
         title: np.title.clone(),
@@ -409,6 +429,8 @@ fn start_pending_sync(shared: &Arc<Shared>, current: &mut Current, np: Option<&N
         detected_at: current.detected_at,
     };
     tracing::info!(epoch = current.epoch, at_ms = since(current.detected_at), duration_ms, video_id = ?np.video_id, "sync session started");
+    // The session's statuses replace a "no-duration" said while it waited.
+    current.lyrics.sync = None;
     let updates = provider.start(request, playhead(Arc::downgrade(shared)));
     let task = SyncTask(tokio::spawn(follow_sync(Arc::downgrade(shared), current.epoch, updates)).abort_handle());
     current.sync = TrackSync::Running { _task: task };

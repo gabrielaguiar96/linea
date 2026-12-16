@@ -23,6 +23,7 @@
   import { t } from "./i18n";
   import InstrumentalDots from "./InstrumentalDots.svelte";
   import SyncPill from "./SyncPill.svelte";
+  import { SYNC_PILL_CLEARANCE } from "./syncPill";
   import LyricsStates from "./LyricsStates.svelte";
   import {
     type HSB,
@@ -104,7 +105,8 @@
     lines = [] as Line[],
     lyricsSynced = true,
     approximateTiming = false,
-    /** O selo da sincronia pelo áudio (`syncPill`), no lugar do selo de tempo aproximado. */
+    /** O selo da sincronia pelo áudio (`cuedSyncPill`, do App: a mesma regra e o mesmo texto do
+     *  modo YouTube), no lugar do selo de tempo aproximado. */
     syncText = null as string | null,
     /**
      * A busca da barra (`RegularWindow.svelte`), no lugar da letra: no MESMO retângulo
@@ -196,6 +198,14 @@
     return () => clearTimeout(timer);
   });
   let hovering = $state(false);
+
+  /** O selo que aparece agora (nenhum sobre a busca), e a faixa que ele ocupa no topo do retângulo
+   *  da letra: o scroller (que recorta as linhas) começa abaixo dela, e nenhuma linha passa por
+   *  baixo do selo, parada ou rolada (`SYNC_PILL_CLEARANCE`). */
+  const pillText = $derived(
+    panel || lines.length === 0 ? null : approximateTiming && mostraSeloAproximado ? t("approximateTiming") : syncText,
+  );
+  const pillBand = $derived(pillText === null ? 0 : SYNC_PILL_CLEARANCE);
 
   const progress = $derived(twoColumnProgress(frameWidth));
   const split = $derived(columnSplit(frameWidth, frameHeight, progress));
@@ -456,6 +466,8 @@
     // Leitura explícita: é o que assina o efeito para o re-layout.
     void fontSize;
     void scrollInset;
+    // A faixa do selo muda a altura do scroller: a linha atual volta ao centro quando ela vem ou vai.
+    void pillBand;
     if (id === null || scroller === null) return;
     // A rolagem MANUAL manda enquanto a janela dura. `untrack` porque isto é
     // uma leitura de guarda: assinar o efeito ao carimbo o faria re-disparar
@@ -694,9 +706,12 @@
       {:else if displayLines.length > 0}
         <div
           class="ptc__scroller"
+          data-lyrics-scroller
           bind:this={scroller}
           onwheel={() => (ultimaRolagemManual = Date.now())}
           ontouchmove={() => (ultimaRolagemManual = Date.now())}
+          style:margin-top="{pillBand}px"
+          style:height="calc(100% - {pillBand}px)"
           style:padding="{scrollInset}px {horizontalInset}px"
           style:gap="{LYRICS_LINE_GAP}px"
           style:font-size="{fontSize}px"
@@ -800,12 +815,9 @@
 
       <!-- Os tempos foram fabricados: dizer isso é obrigação, não enfeite. Fora
            do fluxo de altura, como no nativo (não reflui a letra). -->
-      {#if panel}
-        <!-- Sem selo sobre a busca. -->
-      {:else if approximateTiming && mostraSeloAproximado && lines.length > 0}
-        <SyncPill text={t("approximateTiming")} />
-      {:else if syncText !== null}
-        <SyncPill text={syncText} sync />
+      <!-- Sem selo sobre a busca (`pillText`). -->
+      {#if pillText !== null}
+        <SyncPill text={pillText} sync={pillText === syncText} />
       {/if}
   </div>
 </div>

@@ -219,6 +219,20 @@ pub fn local_itunes() -> Option<&'static str> {
     .as_deref()
 }
 
+/// `LINEA_INNERTUBE_URL` (control builds only), read once, without a trailing `/`: the local YouTube
+/// Music of the e2e. Besides the searches' base (`PlayerEnds`), thumbnails on its origin pass the host
+/// check as thumbnails (`artwork_data_url_also`): the fake gives its songs and videos their pictures
+/// in YouTube Music's shapes, served from itself. Unset or empty: none.
+#[cfg(feature = "control")]
+pub fn local_innertube() -> Option<&'static str> {
+    static URL: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    URL.get_or_init(|| {
+        let url = provider_base_url(std::env::var("LINEA_INNERTUBE_URL").ok().as_deref(), "");
+        (!url.is_empty()).then_some(url)
+    })
+    .as_deref()
+}
+
 /// The hub's audio sync: one `linea_sync::session` per track, with one speech server and one
 /// audio fetcher for the app's whole life.
 struct AudioSync {

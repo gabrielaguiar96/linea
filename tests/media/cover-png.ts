@@ -1,5 +1,6 @@
-// A small PNG of a cover, made here so the fakes need no image file: a vertical gradient between two
-// colours, with a lighter disc, enough for the cover tint to read a real colour from its edge.
+// A small PNG of a cover (or a video's thumbnail), made here so the fakes need no image file: a vertical
+// gradient between two colours, with a lighter disc, enough for the cover tint to read a real colour
+// from its edge.
 import { deflateSync } from "node:zlib";
 
 const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
@@ -26,25 +27,44 @@ function chunk(type: string, data: Uint8Array): Uint8Array {
 
 export type Rgb = [number, number, number];
 
-/** A `size` × `size` PNG: `top` to `bottom` from top to bottom, a soft disc of `top` lightened. */
-export function coverPng(top: Rgb, bottom: Rgb, size = 120): Uint8Array<ArrayBuffer> {
-  const raw = new Uint8Array(size * (1 + size * 3));
-  for (let y = 0; y < size; y += 1) {
-    raw[y * (1 + size * 3)] = 0;
-    const t = y / (size - 1);
-    for (let x = 0; x < size; x += 1) {
-      const d = Math.hypot(x - size * 0.6, y - size * 0.45) / (size * 0.3);
+/** A dark colour pair from a text (a title, an id), so every fake picture has a colour of its own. */
+export function colourPair(text: string): [Rgb, Rgb] {
+  // FNV-1a: ids that differ by one letter ("lineaplay01", "lineaplay02") get far-apart hues.
+  let h = 0x811c9dc5;
+  for (const c of text) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0;
+  const hue = h % 360;
+  const rgb = (l: number): Rgb => {
+    const k = (n: number) => (n + hue / 30) % 12;
+    const a = 0.6 * Math.min(l, 1 - l);
+    const f = (n: number) => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))));
+    return [f(0), f(8), f(4)];
+  };
+  return [rgb(0.42), rgb(0.18)];
+}
+
+/** A `size` × `size` PNG (`height` tall when given): `top` to `bottom` from top to bottom, a soft disc
+ *  of `top` lightened. */
+export function coverPng(top: Rgb, bottom: Rgb, size = 120, height = size): Uint8Array<ArrayBuffer> {
+  const width = size;
+  const row = 1 + width * 3;
+  const raw = new Uint8Array(height * row);
+  const disc = Math.min(width, height);
+  for (let y = 0; y < height; y += 1) {
+    raw[y * row] = 0;
+    const t = y / Math.max(1, height - 1);
+    for (let x = 0; x < width; x += 1) {
+      const d = Math.hypot(x - width * 0.6, y - height * 0.45) / (disc * 0.3);
       const light = d < 1 ? 0.45 * (1 - d) : 0;
       for (let c = 0; c < 3; c += 1) {
         const base = top[c] + (bottom[c] - top[c]) * t;
-        raw[y * (1 + size * 3) + 1 + x * 3 + c] = Math.round(base + (255 - base) * light);
+        raw[y * row + 1 + x * 3 + c] = Math.round(base + (255 - base) * light);
       }
     }
   }
   const header = new Uint8Array(13);
   const view = new DataView(header.buffer);
-  view.setUint32(0, size);
-  view.setUint32(4, size);
+  view.setUint32(0, width);
+  view.setUint32(4, height);
   header.set([8, 2, 0, 0, 0], 8);
   const signature = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const parts = [signature, chunk("IHDR", header), chunk("IDAT", new Uint8Array(deflateSync(raw))), chunk("IEND", new Uint8Array(0))];

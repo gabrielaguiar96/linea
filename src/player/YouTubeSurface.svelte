@@ -9,7 +9,7 @@
   import type { LyricsPhase, NoLyricsCause } from "../lib/lyricsPhase";
   import { panelTintAlpha } from "../lib/panelContrast";
   import { type Stamp, stamped } from "../lib/stamp";
-  import type { QueueOp, SearchResult, SyncStatus, WirePlayer } from "../lib/state";
+  import type { QueueOp, SearchResult, WirePlayer } from "../lib/state";
   import { BACKDROP, backdropDarken, readThumbnail } from "./backdrop";
   import { type Rect, playerLayout } from "./layout";
   import PlayerChrome, { type PlayerPanel } from "./PlayerChrome.svelte";
@@ -62,7 +62,8 @@
       calibrationOffsetMs: number;
       phase: LyricsPhase;
       cause: NoLyricsCause;
-      sync: SyncStatus | null;
+      /** The pill over the lyrics (`cuedSyncPill`, App's), or `null`. */
+      syncText: string | null;
     };
     /** What the play/pause button shows (`transportPlaying`). */
     isPlaying: boolean;
