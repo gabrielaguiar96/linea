@@ -6,6 +6,12 @@
 #   sh scripts/macos/capture-modes.sh <outDir>
 # Needs: target/debug/linea built with `--features control,tauri/custom-protocol`.
 set -eu
+# It opens the app's window over the desktop and captures the screen: a CI machine (CI=true) runs it,
+# a person only knowingly, with LINEA_ALLOW_WINDOWS=1 (AGENTS.md, rule 4).
+if [ "${CI:-}" != "true" ] && [ "${LINEA_ALLOW_WINDOWS:-}" != "1" ]; then
+  echo "capture-modes.sh opens the app's window and captures the screen: it runs in CI (CI=true) or with LINEA_ALLOW_WINDOWS=1" >&2
+  exit 2
+fi
 OUT="${1:-shots}"
 mkdir -p "$OUT"
 # LINEA_SYNC_OFFLINE=1: the audio sync of the fake tracks never reaches YouTube (see AGENTS.md).
