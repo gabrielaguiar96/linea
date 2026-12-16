@@ -252,6 +252,12 @@ impl OwnCell {
         !artist.is_empty() && [&own.reported, &own.loading].into_iter().flatten().any(|author| channel_key(author) == artist)
     }
 
+    /// What the cell holds: the last report's author and the loading item's channel.
+    pub fn names(&self) -> (Option<String>, Option<String>) {
+        let own = self.0.read().unwrap_or_else(|e| e.into_inner());
+        (own.reported.clone(), own.loading.clone())
+    }
+
     /// What the cell holds, for a log line: the last report's author and the loading item's channel.
     pub fn describe(&self) -> String {
         let own = self.0.read().unwrap_or_else(|e| e.into_inner());
