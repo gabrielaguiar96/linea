@@ -698,7 +698,7 @@
     - `a_track_change_through_nothing_never_resizes_the_window` (Review Focus 5):
       1. com a faixa em 600×600, grava os `resize` (o `RECORDER` de `tests/e2e/resize-recorder.ts`);
       2. `fake --clear` e lê a superfície da página a cada ~20 ms, até ela ser `idle` (o estado chega a cada 250 ms);
-      3. no mesmo instante em que vê `idle`, sem espera, o `ctl fake` da outra faixa com letra. Assim, a faixa nova chega dentro dos 350 ms do `COMPACT_DEBOUNCE_MS`, mesmo com o atraso de um tique;
+      3. no mesmo instante em que vê `idle`, sem espera, o `ctl fake` da outra faixa com letra. Assim, a faixa nova chega dentro dos 600 ms do `COMPACT_DEBOUNCE_MS`. O valor é dois tiques do estado (`STATE_TICK_MS`, 250 ms, o `TICK` de `app_state.rs`) mais 100 ms de folga, porque um intervalo sem faixa mais curto que um tique pode ficar visível para a UI por até dois tiques. Com 350 ms, menos que dois tiques, o teste falhava às vezes e uma pessoa trocando de faixa também via a janela mudar;
       4. espera 1 s;
       5. nenhum `resize` foi gravado, e a janela continua 600×600.
     - `retry_now_finds_the_lyrics_that_failed`:

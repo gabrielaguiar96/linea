@@ -59,8 +59,8 @@ export const FLAKY_SONG: FakeLyrics = {
   lrc: THE_CURE.lrc.replaceAll("the cure", "flaky song"),
 };
 
-/** A song without lyrics whose lookup is slow (0.8 s, past the mini-player's 350 ms debounce): ui.e2e. */
-export const SLOW_NO_LYRICS: FakeLyrics = { title: "slow song without lyrics", artist: "Olivia Rodrigo", durationMs: 214_000, lrc: "", delayMs: 800, absent: true };
+/** A song without lyrics whose lookup is slow (1.5 s, past the mini-player's 600 ms debounce): ui.e2e. */
+export const SLOW_NO_LYRICS: FakeLyrics = { title: "slow song without lyrics", artist: "Olivia Rodrigo", durationMs: 214_000, lrc: "", delayMs: 1_500, absent: true };
 
 /** A test video of the YouTube player's fakes (channel "Linea E2E"): a line every 2 s. */
 export function lineaE2ELyrics(title: string, durationS: number): FakeLyrics {

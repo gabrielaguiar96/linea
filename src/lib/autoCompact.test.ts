@@ -6,6 +6,7 @@ import {
   COMPACT_SIZE,
   compactPresetSize,
   restoreStillValid,
+  STATE_TICK_MS,
   wantsCompact,
 } from "./autoCompact";
 
@@ -29,7 +30,10 @@ describe("auto-compactar sem letra", () => {
   });
 
   test("o debounce existe para o `.none` transitório da troca de faixa", () => {
-    expect(COMPACT_DEBOUNCE_MS).toBe(350);
+    // Dois tiques do estado mais folga: um "nada" mais curto que um tique pode durar dois tiques na UI.
+    expect(STATE_TICK_MS).toBe(250);
+    expect(COMPACT_DEBOUNCE_MS).toBe(600);
+    expect(COMPACT_DEBOUNCE_MS).toBeGreaterThan(2 * STATE_TICK_MS);
   });
 });
 
