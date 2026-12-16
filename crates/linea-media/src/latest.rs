@@ -124,12 +124,14 @@ impl Latest {
     /// Record one read of every session the system reports, at `now_ms`.
     pub fn update(&self, read: Result<Vec<NowPlaying>, String>, now_ms: u64) {
         let mut state = self.lock();
-        let sessions = match read {
+        let (sessions, only_own) = match read {
             Ok(mut sessions) => {
                 state.failing = false;
                 // Linea's own webview is never a candidate: gone before the choice, it is just absent.
+                let reported = sessions.len();
                 sessions.retain(|np| !is_own_session(np, &self.own));
-                sessions
+                let only_own = reported > 0 && sessions.is_empty();
+                (sessions, only_own)
             }
             Err(error) => {
                 if !state.failing {
@@ -149,7 +151,10 @@ impl Latest {
                 if state.current.as_ref().is_some_and(|np| np.playing) {
                     state.current = state.current.take().map(|np| NowPlaying { position_ms: np.position_now(now_ms), position_at_ms: now_ms, playing: false, ..np });
                 }
-                state.hold(None, now_ms, QUIET_LIMIT_MS);
+                // A report of Linea's own session alone is no news of the other apps: a hold already
+                // running keeps what replaces the track after it. A report with no track is news.
+                let replacement = state.after_grace.take().filter(|_| only_own);
+                state.hold(replacement, now_ms, QUIET_LIMIT_MS);
             }
             None if state.current.is_some() => state.hold(None, now_ms, EMPTY_GRACE_MS),
             None => {}

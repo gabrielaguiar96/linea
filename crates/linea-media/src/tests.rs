@@ -548,6 +548,23 @@ mod quiet_sources {
         assert_eq!(latest.current_at(3_001).map(|np| np.title), Some("Other".to_string()), "after it: the paused player");
     }
 
+    /// A report of Linea's own session is no news of the other apps either (the cache leaves it
+    /// out, so the read is empty): during the 1 s of `owner_blanked` the paused player that replaces
+    /// the owner still does. A report with no track at all is news: nothing replaces the owner.
+    #[test]
+    fn an_own_report_keeps_the_held_replacement() {
+        /// `printf %s /x/linea | shasum -a 256`: Linea's own session under the Linux rule.
+        const OWN: &str = "mpris:org.webkit.app-9c4e05720764a308b53150d54fed17c15b33f9610b29daefb07f24cd7b8b130c";
+        for (report, after) in [(vec![np(OWN, "Video", true, 2_500)], Some("Other".to_string())), (Vec::new(), None)] {
+            let latest = Latest::event_driven(linux());
+            latest.update(Ok(vec![np("mediaremote:com.apple.Music", "Song", true, 1_000)]), 1_000);
+            latest.update(Ok(vec![np("mediaremote:com.spotify.client", "Other", false, 2_000)]), 2_000);
+            latest.update(Ok(report), 2_500);
+            assert_eq!(latest.current_at(2_500).unwrap().title, "Song", "within the second: still the owner");
+            assert_eq!(latest.current_at(3_001).map(|np| np.title), after, "after it");
+        }
+    }
+
     /// Two holds at once: the shorter wins. The Mac's adapter stops (a 30 s hold of a playing track)
     /// and the restarted one names a paused app instead: the old track goes after the 1 s of
     /// `owner_blanked`, counted from the start of the hold, not after 30 s.
