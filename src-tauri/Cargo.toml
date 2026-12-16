@@ -44,7 +44,7 @@ gtk = "0.19"
 # A new window from a gesture always opens (player::window): the presses the app gets (macOS), and
 # WebView2's own IsUserInitiated (Windows), the versions Tauri's webview already uses.
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = { version = "0.3", features = ["NSEvent", "block2"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "block2"] }
 block2 = "0.6"
 
 [target.'cfg(windows)'.dependencies]
