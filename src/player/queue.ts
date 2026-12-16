@@ -10,8 +10,13 @@ import type { QueueItem } from "../lib/state";
  * is still to come. With nothing playing, every item is still to come.
  */
 export function upNextCount(queue: readonly QueueItem[], current: number | null): number {
-  if (current === null || current < 0 || current >= queue.length) return queue.length;
-  return queue.length - current - 1;
+  const at = currentInQueue(queue, current);
+  return at === null ? queue.length : queue.length - at - 1;
+}
+
+/** The current index when it points inside the queue, `null` otherwise (nothing playing, or a stale index). */
+function currentInQueue(queue: readonly QueueItem[], current: number | null): number | null {
+  return current !== null && current >= 0 && current < queue.length ? current : null;
 }
 
 /**
@@ -21,6 +26,7 @@ export function upNextCount(queue: readonly QueueItem[], current: number | null)
  */
 export function queueSections(queue: readonly QueueItem[], current: number | null): { played: number[]; now: number | null; next: number[] } {
   const indexes = queue.map((_, i) => i);
-  if (current === null || current < 0 || current >= queue.length) return { played: [], now: null, next: indexes };
-  return { played: indexes.slice(0, current), now: current, next: indexes.slice(current + 1) };
+  const at = currentInQueue(queue, current);
+  if (at === null) return { played: [], now: null, next: indexes };
+  return { played: indexes.slice(0, at), now: at, next: indexes.slice(at + 1) };
 }
