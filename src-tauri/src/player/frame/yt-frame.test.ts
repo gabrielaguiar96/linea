@@ -13,10 +13,13 @@ type Listener = (event: { source: unknown; origin: string; data: unknown }) => v
 
 /** The frame under `parents`, framed by a page whose origin the browser reports as `ancestor`. */
 function boot(parents: string[] = PARENTS, ancestor: string | null = PARENTS[0]) {
+  const clock = { ms: 1_765_000_000_000 };
   const listeners: Listener[] = [];
   const toParent: [unknown, string][] = [];
   const parent = { postMessage: (message: unknown, origin: string) => toParent.push([message, origin]) };
   const intervals: { run: () => void; ms: number }[] = [];
+  /** The frame's timeouts, run by `advance` on the fake clock. */
+  const timeouts: { at: number; run: () => void }[] = [];
   const announced: string[] = [];
   const win: Record<string, any> = {
     parent,
@@ -24,6 +27,7 @@ function boot(parents: string[] = PARENTS, ancestor: string | null = PARENTS[0])
     addEventListener: (type: string, listener: Listener) => type === "message" && listeners.push(listener),
     dispatchEvent: (event: { type: string }) => announced.push(event.type),
     setInterval: (run: () => void, ms: number) => intervals.push({ run, ms }),
+    setTimeout: (run: () => void, ms: number) => timeouts.push({ at: clock.ms + ms, run }),
   };
   const document = { documentElement: { dataset: { parentOrigins: parents.join(" ") } } };
   const calls: unknown[][] = [];
@@ -48,7 +52,6 @@ function boot(parents: string[] = PARENTS, ancestor: string | null = PARENTS[0])
   class FakeEvent {
     constructor(public type: string, public init?: unknown) {}
   }
-  const clock = { ms: 1_765_000_000_000 };
   const errors: string[] = [];
   const console = { error: (message: string) => errors.push(message) };
   new Function("window", "document", "YT", "CustomEvent", "Date", "console", SOURCE)(win, document, { Player }, FakeEvent, { now: () => clock.ms }, console);
@@ -57,7 +60,20 @@ function boot(parents: string[] = PARENTS, ancestor: string | null = PARENTS[0])
   const fromParent = (data: unknown, origin = PARENTS[0], source: unknown = parent) => {
     for (const listener of listeners) listener({ source, origin, data });
   };
-  return { win, created: () => created!, events, calls, video, clock, toParent, intervals, announced, fromParent, errors };
+  /** Moves the clock `ms` on, running the timeouts due on the way. */
+  const advance = (ms: number) => {
+    const end = clock.ms + ms;
+    for (;;) {
+      timeouts.sort((a, b) => a.at - b.at);
+      const next = timeouts[0];
+      if (!next || next.at > end) break;
+      timeouts.shift();
+      clock.ms = next.at;
+      next.run();
+    }
+    clock.ms = end;
+  };
+  return { win, created: () => created!, events, calls, video, clock, toParent, intervals, announced, fromParent, errors, advance, timeouts };
 }
 
 describe("yt-frame.js", () => {
@@ -137,9 +153,12 @@ describe("yt-frame.js", () => {
     // the error is that load's.
     frame.fromParent({ linea: 1, command: { command: "load", videoId: "lineablock1", play: true, startMs: 0, loadId: 4 } });
     Object.assign(frame.video, { state: -1, timeS: 0, durationS: 0, data: { video_id: "", title: "", author: "" } });
+    const erredAt = frame.clock.ms;
     frame.events().onError({ data: 150 });
+    // A 150 with no error code waits for it (a_150_waits_for_its_error_code); none comes here.
+    frame.advance(1_000);
     expect(frame.toParent[0]).toEqual([
-      { linea: 1, snapshot: { videoId: "lineablock1", state: -1, currentTimeS: 0, durationS: 0, nowMs: frame.clock.ms, error: 150, errorCode: null, rate: 1, loadId: 4, title: null, author: null } },
+      { linea: 1, snapshot: { videoId: "lineablock1", state: -1, currentTimeS: 0, durationS: 0, nowMs: erredAt, error: 150, errorCode: null, rate: 1, loadId: 4, title: null, author: null } },
       PARENTS[0],
     ]);
 
@@ -158,6 +177,7 @@ describe("yt-frame.js", () => {
     // video: a late error of that load, never the new one's.
     load("lineablock1", 2);
     frame.events().onError({ data: 150 });
+    frame.advance(1_000);
     expect(lastError()).toMatchObject({ videoId: "OA2YUsJyQI0", error: 150, loadId: 1, title: "the cure", author: "Olivia Rodrigo" });
     // The player took the new load: its data names it, and the error is that load's.
     Object.assign(frame.video, { state: -1, timeS: 0, durationS: 0, data: { video_id: "lineablock1", title: "", author: "", errorCode: "auth" } });
@@ -166,7 +186,58 @@ describe("yt-frame.js", () => {
     // The same video loaded again: the data names it, so the error is the last load's.
     load("lineablock1", 3);
     frame.events().onError({ data: 150 });
+    frame.advance(1_000);
     expect(lastError()).toMatchObject({ videoId: "lineablock1", loadId: 3 });
+  });
+
+  test("a_150_waits_for_its_error_code", () => {
+    // Measured on YouTube's anti-bot screen (embed gate, run 49715929081, Linux and Windows, 31 of 31
+    // each): `getVideoData().errorCode` is still empty when `onError` fires with 150, and is "auth"
+    // 250 ms later. So a 150 with no code yet goes to the parent once the code is there, or with none
+    // after ERROR_CODE_WAIT_MS: then it is a 150 with no code (the video's own embed block).
+    const frame = boot();
+    frame.events().onReady({});
+    const load = (videoId: string, loadId: number) => frame.fromParent({ linea: 1, command: { command: "load", videoId, play: true, startMs: 0, loadId } });
+    const errorsSent = () => frame.toParent.map(([message]) => (message as { snapshot?: Record<string, unknown> }).snapshot).filter((snapshot) => snapshot && snapshot.error !== null) as Record<string, unknown>[];
+    load("OA2YUsJyQI0", 1);
+    Object.assign(frame.video, { state: 3, data: { video_id: "OA2YUsJyQI0", title: "", author: "" } });
+    frame.events().onError({ data: 150 });
+    expect(errorsSent()).toEqual([]);
+    frame.advance(100);
+    expect(errorsSent()).toEqual([]);
+    Object.assign(frame.video, { state: -1, data: { video_id: "OA2YUsJyQI0", title: "", author: "", errorCode: "auth" } });
+    frame.advance(100);
+    expect(errorsSent()).toHaveLength(1);
+    expect(errorsSent()[0]).toMatchObject({ videoId: "OA2YUsJyQI0", error: 150, errorCode: "auth", loadId: 1 });
+    frame.advance(5_000);
+    expect(errorsSent()).toHaveLength(1);
+
+    // No code ever: the error goes once, after the wait, with none.
+    frame.toParent.length = 0;
+    load("lineablock1", 2);
+    Object.assign(frame.video, { state: -1, data: { video_id: "lineablock1", title: "", author: "" } });
+    frame.events().onError({ data: 150 });
+    frame.advance(999);
+    expect(errorsSent()).toEqual([]);
+    frame.advance(100);
+    expect(errorsSent()).toEqual([expect.objectContaining({ videoId: "lineablock1", error: 150, errorCode: null, loadId: 2 })]);
+
+    // The next load goes out while the code is awaited: the error goes at once, with its own load's
+    // tag and no code (the data is the next video's now), and the parent drops it as stale.
+    frame.toParent.length = 0;
+    load("OA2YUsJyQI0", 3);
+    Object.assign(frame.video, { state: 3, data: { video_id: "OA2YUsJyQI0", title: "", author: "" } });
+    frame.events().onError({ data: 150 });
+    load("lineaplay01", 4);
+    Object.assign(frame.video, { state: 3, data: { video_id: "lineaplay01", title: "", author: "" } });
+    frame.advance(50);
+    expect(errorsSent()).toEqual([expect.objectContaining({ videoId: "OA2YUsJyQI0", error: 150, errorCode: null, loadId: 3 })]);
+
+    // Any other code, or a 150 whose code is already there, goes at once.
+    frame.toParent.length = 0;
+    frame.events().onError({ data: 101 });
+    expect(errorsSent()).toEqual([expect.objectContaining({ error: 101, loadId: 4 })]);
+    frame.timeouts.length = 0;
   });
 
   test("a_load_with_no_data_still_reaches_the_parent", () => {

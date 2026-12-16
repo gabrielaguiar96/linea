@@ -7,6 +7,7 @@
   { "videoId": "lineaadply1", "title": "Linea stalled ad", "channel": "Linea E2E", "durationS": 30, "adS": 5, "adState": "playing" },
   { "videoId": "lineasyncfx", "title": "Linea sync fixture", "channel": "Linea E2E", "durationS": 44 },
   { "videoId": "lineasyncpl", "title": "Linea sync plain", "channel": "Linea E2E", "durationS": 44 },
+  { "videoId": "lineaantibt", "title": "Linea anti-bot", "channel": "Linea E2E", "durationS": 20, "error": 150, "errorCode": "auth" },
   { "videoId": "lineastuck1", "title": "Linea anti-bot stuck", "channel": "Linea E2E", "durationS": 20, "stuck": true },
   { "videoId": "lineaslower", "title": "Linea slow error", "channel": "Linea E2E", "durationS": 20, "error": 150, "errorDelayMs": 3000 }
 ]

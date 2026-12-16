@@ -51,7 +51,9 @@ pub fn unplayable_for(code: u16) -> Option<Unplayable> {
 const PLAYER_CONFIG_ERROR: u16 = 153;
 /// The error YouTube's anti-bot screen ("Sign in to confirm you're not a bot") arrives as: `150` with
 /// `getVideoData().errorCode == "auth"` (measured on the three webviews in GitHub's machines,
-/// `docs/spikes/sync-gate/results/embed.md`).
+/// `docs/spikes/sync-gate/results/embed.md`). The code is not there yet when `onError` fires (empty in
+/// 31 of 31 errors on Linux and Windows, "auth" 250 ms later: embed gate, run 49715929081), so the frame
+/// sends a 150 once its code is known or after it waited `ERROR_CODE_WAIT_MS` (`yt-frame.js`).
 const ANTI_BOT_ERROR: (u16, &str) = (150, "auth");
 
 /// What one player error does: mark the item and go on, or stop the queue where it is.
@@ -68,6 +70,8 @@ pub enum ErrorRule {
 /// The one rule for a player error: `code` from `onError`, `error_code` from `getVideoData().errorCode`.
 /// - `150` with `errorCode == "auth"`: `Stop("anti-bot")` (YouTube asks the person to sign in: the
 ///   condition passes, the video is fine);
+/// - `150` with no `errorCode` (the frame waited for one and none came) or another one: the video's own
+///   embed block, `Mark(EmbedBlocked)` through the table;
 /// - `153`: `Stop("player-config")`;
 /// - the table of [`unplayable_for`]: `Mark`;
 /// - any other code: `Stop("player-error-<code>")`.
