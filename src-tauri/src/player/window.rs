@@ -106,7 +106,7 @@ impl Gestures {
         let url = same_url(url);
         let mut requests = self.requests.lock().unwrap_or_else(|e| e.into_inner());
         match requests.iter().position(|(asked, _)| *asked == url) {
-            Some(index) => requests.drain(..=index).last().is_some_and(|(_, user)| user),
+            Some(index) => requests.drain(..=index).next_back().is_some_and(|(_, user)| user),
             None => false,
         }
     }

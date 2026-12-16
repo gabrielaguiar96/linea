@@ -14,14 +14,16 @@ use linea_core::player::OwnCell;
 /// once, and an old one may be said again only after this many others.
 const TOLD_KEPT: usize = 8;
 
-/// The mismatches already logged: the session's artist and what the cell held (its last report's
-/// author, its loading item's channel).
+/// What the cell held when a mismatch was logged: its last report's author, its loading item's channel.
+type Held = (Option<String>, Option<String>);
+
+/// The mismatches already logged: the session's artist and what the cell held.
 #[derive(Debug, Default)]
-pub(crate) struct Told(Mutex<VecDeque<(String, (Option<String>, Option<String>))>>);
+pub(crate) struct Told(Mutex<VecDeque<(String, Held)>>);
 
 impl Told {
     /// Whether this mismatch is new: then it is remembered (the oldest goes past [`TOLD_KEPT`]).
-    pub(crate) fn first_time(&self, artist: &str, cell: (Option<String>, Option<String>)) -> bool {
+    pub(crate) fn first_time(&self, artist: &str, cell: Held) -> bool {
         let mut told = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if told.iter().any(|(said, held)| said.as_str() == artist && *held == cell) {
             return false;
