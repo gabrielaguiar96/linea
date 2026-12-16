@@ -9,7 +9,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { type Box, type Clip, boxVerdict, englishLeaks, marginFailures, measuredPart, opticFailures } from "./snapshots/check";
+import { type Box, type Clip, boxVerdict, englishLeaks, hardCuts, marginFailures, measuredPart, opticFailures } from "./snapshots/check";
 import { HIDE_MARKED, MARKED_BOXES, OPTIC_GROUPS, SHOW_MARKED, VISIBLE_TEXTS, WORST_PIXELS } from "./snapshots/measure";
 import { SHOTS } from "./snapshots/shots";
 
@@ -91,7 +91,7 @@ async function evaluate<T>(send: Send, expression: string): Promise<T> {
   return answer.result?.value as T;
 }
 
-type MarkedBox = Box & { inTopBar: boolean; clips: Clip[] };
+type MarkedBox = Box & { inTopBar: boolean; clips: Clip[]; rows: { x: number; y: number; width: number; height: number }[] };
 type Extremes = { light: { r: number; g: number; b: number }; dark: { r: number; g: number; b: number } } | null;
 type Group = { name: string; x: number; y: number; width: number; height: number };
 
@@ -137,7 +137,8 @@ for (const shot of shots) {
     }));
     const topBar = groups.find((g) => g.name === "top-bar")?.height ?? 0;
     const exempt = marked.filter((box) => box.inTopBar).map((box) => box.label);
-    const optics = opticFailures(marked, size, { topBar, radius: WINDOW_RADIUS, exempt });
+    // A lyric row the scroller cuts hard is an optic failure: judged on the whole rows, before any cut.
+    const optics = [...opticFailures(marked, size, { topBar, radius: WINDOW_RADIUS, exempt }), ...hardCuts(found)];
     const margins = marginFailures(groups, size);
     const english = englishLeaks(texts);
     report.push({ shot: shot.name ?? shot.fixture, tone, check: shot.check, boxes, clipped, optics, margins, english });
