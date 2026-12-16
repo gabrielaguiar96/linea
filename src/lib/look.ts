@@ -275,7 +275,8 @@ export function auxLook(line: LineLook): { opacity: number; sizeRatio: number; w
  * more: 2 line boxes at most (the column's look), 20% of the scroller's height at most, and short of
  * the lines that must stay whole around the current one (the previous and the next, at their own
  * `lineLook`), with the current line's worst case of two rows. Never below the lesser of 10% of the
- * height and half a line box, so a row cut at an edge always melts in and is never cut hard.
+ * height and half a line box. A row across an edge melts in when the fade's clear zone covers what shows
+ * of it; where the room is too short for that, `cutLines` hides its line, so no row is ever cut hard.
  *
  * Its shape is the alpha along the fade: fully clear for the first `clear` of it, then rising as
  * `t^power` (0.6 and cubic: a row cut by the edge shows no sliver, however short the fade). One shape for
@@ -304,6 +305,39 @@ export function lyricFade(fontPx: number, height: number, anchor: number): { top
   const floor = Math.min(FADE.floorShare * height, FADE.floorLines * lineBox);
   const edge = (room: number) => Math.round(Math.max(floor, wanted(room)));
   return { top: edge(anchor * height - whole), bottom: edge((1 - anchor) * height - whole), ...FADE.shape };
+}
+
+/**
+ * How much of a line across an edge must stay inside the fade's fully clear zone, in px: the gallery
+ * (`hardCuts`) reads text rects, which overhang the layout by up to a pixel, with half a pixel to spare.
+ */
+export const CUT_MARGIN = 1.5;
+
+/**
+ * The lines a fade cannot soften, by index: a line across an edge of the scroller (`view`, in the
+ * scroller's own coordinates) that shows past the fade's fully clear zone would be cut hard where the
+ * scroller ends. They are hidden whole. A short scroller has room for no fade long enough to melt a row
+ * (`youtube-min`: 10 px against a line box of 28), so its neighbours go and the current line stays alone;
+ * a roomy one hides nothing, since its clear zone covers whatever crosses. The current line is never
+ * hidden. `fade` is the one drawn: 0 at an end with nothing past it.
+ */
+export function cutLines(
+  lines: { top: number; height: number }[],
+  view: { top: number; height: number },
+  fade: { top: number; bottom: number } & FadeShape,
+  current: number | null,
+): number[] {
+  const top = view.top;
+  const bottom = view.top + view.height;
+  const out: number[] = [];
+  lines.forEach((line, index) => {
+    if (index === current) return;
+    const end = line.top + line.height;
+    const acrossTop = line.top < top - 0.5 && end > top + 0.5 && end - top > fade.top * fade.clear - CUT_MARGIN;
+    const acrossBottom = line.top < bottom - 0.5 && end > bottom + 0.5 && bottom - line.top > fade.bottom * fade.clear - CUT_MARGIN;
+    if (acrossTop || acrossBottom) out.push(index);
+  });
+  return out;
 }
 
 /** The mask's stops along a fade: the share of its length and the alpha there (the gradient is linear between them). */
