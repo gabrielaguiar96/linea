@@ -73,7 +73,7 @@
     /** The lyrics' "Try again" is running (App's, the no-lyrics screen's). */
     retrying?: boolean;
     /** The snapshot rig: the frame is a block with the thumbnail, the panel and the search are given. */
-    fixture?: { tab: "lyrics" | "queue" | "search"; query?: string; results?: SearchResult[] } | null;
+    fixture?: { tab: "lyrics" | "queue" | "search"; query?: string; results?: SearchResult[]; searching?: boolean; error?: "network" | "changed" } | null;
     onQueue: (op: QueueOp) => void;
     onPlayResult: (result: SearchResult) => void;
     onAddResult: (result: SearchResult) => void;
@@ -95,7 +95,7 @@
    *  rig's search is fixed for the page's life. */
   const search = untrack(() =>
     fixture
-      ? createSearchSession(null, { query: fixture.query ?? "", results: fixture.results ?? [] })
+      ? createSearchSession(null, { query: fixture.query ?? "", results: fixture.results, searching: fixture.searching, error: fixture.error })
       : createSearchSession((query) => invoke<SearchResult[]>("player_search", { query })),
   );
 

@@ -62,22 +62,28 @@ export const SHOTS: Shot[] = [
   { fixture: "youtube-lyrics-stalled", width: 960, height: 600, group: "youtube", tones: BOTH, check: true },
   { fixture: "youtube-lyrics-retrying", width: 960, height: 600, group: "youtube", tones: BOTH, check: true },
   { fixture: "youtube-long", width: 960, height: 600, group: "youtube", tones: BOTH, check: true },
-  // The queue and the search in the YouTube mode (screens 9 and 10), at the mode's new minimum: shot
-  // unmeasured until their rows are redrawn and marked (Task 8).
-  { fixture: "youtube-beside-search", width: 810, height: 536, group: "lists", tones: BOTH, check: false },
-  { fixture: "youtube-beside-queue", width: 810, height: 536, group: "lists", tones: BOTH, check: false },
-  { fixture: "youtube-below-search", width: 520, height: 700, group: "lists", tones: BOTH, check: false },
-  { fixture: "youtube-below-queue", width: 520, height: 700, group: "lists", tones: BOTH, check: false },
-  { fixture: "youtube-below-search", width: 480, height: 536, group: "lists", tones: BOTH, check: false, name: "youtube-below-search-min" },
-  { fixture: "playing1col-tall-search", width: 380, height: 600, group: "column", tones: BOTH, check: false },
-  { fixture: "playing2col-search", width: 820, height: 560, group: "wide", tones: BOTH, check: false },
+  // The queue and the search (screens 9 and 10), in the YouTube mode at the mode's sizes and over the
+  // column and side by side: loose rows, measured, the gate of Task 8. Each shows only the rows whose
+  // controls the list does not hide whole (`firstResults` in `fixtures.ts`).
+  { fixture: "youtube-beside-search", width: 810, height: 536, group: "lists", tones: BOTH, check: true },
+  { fixture: "youtube-beside-queue", width: 810, height: 536, group: "lists", tones: BOTH, check: true },
+  { fixture: "youtube-below-search", width: 520, height: 700, group: "lists", tones: BOTH, check: true },
+  { fixture: "youtube-below-queue", width: 520, height: 700, group: "lists", tones: BOTH, check: true },
+  { fixture: "youtube-below-search-min", width: 480, height: 536, group: "lists", tones: BOTH, check: true },
+  { fixture: "youtube-queue-empty", width: 810, height: 536, group: "lists", tones: BOTH, check: true },
+  { fixture: "youtube-search-searching", width: 810, height: 536, group: "lists", tones: BOTH, check: true },
+  { fixture: "youtube-search-nothing", width: 810, height: 536, group: "lists", tones: BOTH, check: true },
+  { fixture: "youtube-search-offline", width: 810, height: 536, group: "lists", tones: BOTH, check: true },
+  { fixture: "youtube-search-changed", width: 810, height: 536, group: "lists", tones: BOTH, check: true },
+  { fixture: "playing-search", width: 380, height: 600, group: "column", tones: BOTH, check: true },
+  { fixture: "playing-wide-search", width: 820, height: 560, group: "wide", tones: BOTH, check: true },
   // Nothing playing (screen 5) and no lyrics (screen 6), both the 320 × 590 mini-player: measured, the gate
-  // of Task 6. The search over both is shot unmeasured until its text is marked (Task 8, R21).
+  // of Task 6. The search over both is measured too (Task 8).
   { fixture: "idle", width: 320, height: 590, group: "idle", tones: BOTH, check: true },
-  { fixture: "idle-search", width: 320, height: 590, group: "idle", tones: BOTH, check: false },
+  { fixture: "idle-search", width: 320, height: 590, group: "idle", tones: BOTH, check: true },
   { fixture: "nolyrics", width: 320, height: 590, group: "nolyrics", tones: BOTH, check: true },
   { fixture: "nolyrics-stalled", width: 320, height: 590, group: "nolyrics", tones: BOTH, check: true },
   { fixture: "nolyrics-retrying", width: 320, height: 590, group: "nolyrics", tones: BOTH, check: true },
   { fixture: "nolyrics-nocover", width: 320, height: 590, group: "nolyrics", tones: BOTH, check: true },
-  { fixture: "nolyrics-search", width: 320, height: 590, group: "nolyrics", tones: BOTH, check: false },
+  { fixture: "nolyrics-search", width: 320, height: 590, group: "nolyrics", tones: BOTH, check: true },
 ];

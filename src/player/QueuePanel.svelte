@@ -1,103 +1,135 @@
-<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/QueueBody.svelte (o cabeçalho "A SEGUIR · N" e a lista de cartões; a fila local inteira, com o item atual marcado, em vez do "a seguir" sem o atual; sem as fases da ponte do YouTube Music) -->
+<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/QueueBody.svelte (o cabeçalho "A SEGUIR · N" e a lista; a fila local inteira, com o item atual marcado, em vez do "a seguir" sem o atual; sem as fases da ponte do YouTube Music; as linhas ficam soltas, em seções) -->
 <script lang="ts">
-  import { QUEUE_HEADER, QUEUE_LIST, QUEUE_ROW, formatTime } from "../lib/design";
+  import { formatTime } from "../lib/design";
   import { t } from "../lib/i18n";
+  import { LIST } from "../lib/look";
+  import StateMessage from "../lib/StateMessage.svelte";
   import type { QueueItem, QueueOp } from "../lib/state";
-  import { UNPLAYABLE_REASONS, upNextCount } from "./queue";
+  import { moreBelow } from "./moreBelow";
+  import { UNPLAYABLE_REASONS, queueSections, upNextCount } from "./queue";
   import QueueRow from "./QueueRow.svelte";
 
   /**
-   * Linea's local queue: "Up next · N" and a glass card per item, each with its 128 × 72
-   * thumbnail (the owner's decision of 2026-12-15: the cards of the old screens; a thumbnail that
-   * starts playback is at least 120 × 70, so 128 × 72). The current item is lit; why an item cannot
-   * play is said under it. Play, move up, move down and remove on every item. An item with no title
-   * (one an older build found with the removed Data API search, whose metadata left the disk when
-   * the queue was read) shows "YouTube video", its id and no thumbnail.
+   * Linea's local queue, in loose rows on the window's background, in sections: "Played" (dimmed),
+   * "Now playing" and "Up next · N". Each row has its 128 × 72 thumbnail (the owner's decision of
+   * 2026-12-15; a thumbnail that starts playback is at least 120 × 70). The current item is lit; why an
+   * item cannot play is said under it. Play, move up, move down and remove on every item. An item with
+   * no title (one an older build found with the removed Data API search, whose metadata left the disk
+   * when the queue was read) shows "YouTube video", its id and no thumbnail.
+   *
+   * "Played" and "Now playing" show only when they hold an item; "Up next · N" shows with any queue,
+   * even at N = 0. Every row keeps its index in the whole queue, the one the queue commands take.
    */
   let { queue, current, onOp }: { queue: QueueItem[]; current: number | null; onOp: (op: QueueOp) => void } = $props();
 
+  const sections = $derived(queueSections(queue, current));
+
+  /** An item with no title has only its id to say; otherwise the channel, and the length kept apart. */
   function detail(item: QueueItem): string {
-    if (item.title == null) return item.videoId;
-    return [item.channel, item.durationMs != null ? formatTime(item.durationMs) : null].filter(Boolean).join(" · ");
+    return item.title == null ? item.videoId : (item.channel ?? "");
+  }
+  function length(item: QueueItem): string | null {
+    return item.title == null || item.durationMs == null ? null : formatTime(item.durationMs);
   }
 </script>
 
+{#snippet heading(text: string, header = false)}
+  <h3
+    class="queue__title"
+    style:font-size="{LIST.sectionPx}px"
+    style:font-weight={LIST.sectionWeight}
+    style:letter-spacing={LIST.sectionTracking}
+    style:color="rgba(255,255,255,{LIST.sectionAlpha})"
+    data-contrast="meta"
+    data-queue-header={header ? "" : undefined}
+  >
+    {text}
+  </h3>
+{/snippet}
+
+{#snippet rows(indexes: number[], played: boolean)}
+  <ol class="queue__rows">
+    {#each indexes as index (`${index}:${queue[index].videoId}`)}
+      {@const item = queue[index]}
+      <li
+        data-queue-index={index}
+        data-queue-current={index === current ? "true" : undefined}
+        data-unplayable={item.unplayable ?? undefined}
+        aria-current={index === current ? "true" : undefined}
+      >
+        <QueueRow
+          title={item.title ?? t("youtubeVideo")}
+          detail={detail(item)}
+          length={length(item)}
+          reason={item.unplayable ? t(UNPLAYABLE_REASONS[item.unplayable]) : null}
+          thumbnailUrl={item.thumbnailUrl ?? null}
+          isCurrent={index === current}
+          isPlayed={played}
+          unplayable={item.unplayable != null}
+          canMoveUp={index > 0}
+          canMoveDown={index < queue.length - 1}
+          onPlay={() => onOp({ op: "play", index })}
+          onMove={(up) => onOp({ op: "move", from: index, to: up ? index - 1 : index + 1 })}
+          onRemove={() => onOp({ op: "remove", index })}
+        />
+      </li>
+    {/each}
+  </ol>
+{/snippet}
+
 {#if queue.length === 0}
-  <p class="hint">{t("queueEmpty")}</p>
+  <StateMessage size="panel" title={t("queueEmpty")} />
 {:else}
-  <div class="queue">
-    <div
-      class="queue__header"
-      style:font-size="{QUEUE_HEADER.fontSize}px"
-      style:letter-spacing="{QUEUE_HEADER.tracking}px"
-      style:color="rgba(255,255,255,{QUEUE_HEADER.opacity})"
-      style:padding="{QUEUE_HEADER.paddingTop}px {QUEUE_HEADER.paddingX}px {QUEUE_HEADER.paddingBottom}px"
-      data-queue-header
-    >
-      {t("upNext")} · {upNextCount(queue, current)}
-    </div>
-    <ol class="queue__list" style:gap="{QUEUE_ROW.spacing}px" style:padding="0 {QUEUE_LIST.paddingX}px {QUEUE_LIST.paddingBottom}px">
-      {#each queue as item, index (`${index}:${item.videoId}`)}
-        <li
-          data-queue-index={index}
-          data-queue-current={index === current ? "true" : undefined}
-          data-unplayable={item.unplayable ?? undefined}
-          aria-current={index === current ? "true" : undefined}
-        >
-          <QueueRow
-            title={item.title ?? t("youtubeVideo")}
-            detail={detail(item)}
-            reason={item.unplayable ? t(UNPLAYABLE_REASONS[item.unplayable]) : null}
-            thumbnailUrl={item.thumbnailUrl ?? null}
-            isCurrent={index === current}
-            unplayable={item.unplayable != null}
-            canMoveUp={index > 0}
-            canMoveDown={index < queue.length - 1}
-            onPlay={() => onOp({ op: "play", index })}
-            onMove={(up) => onOp({ op: "move", from: index, to: up ? index - 1 : index + 1 })}
-            onRemove={() => onOp({ op: "remove", index })}
-          />
-        </li>
-      {/each}
-    </ol>
+  <div class="queue" style:--fade="{LIST.fadePx}px" use:moreBelow>
+    {#if sections.played.length > 0}
+      <section data-queue-section="played">
+        {@render heading(t("playedSection"))}
+        {@render rows(sections.played, true)}
+      </section>
+    {/if}
+    {#if sections.now !== null}
+      <section data-queue-section="now">
+        {@render heading(t("nowPlayingSection"))}
+        {@render rows([sections.now], false)}
+      </section>
+    {/if}
+    <section data-queue-section="next">
+      {@render heading(`${t("upNext")} · ${upNextCount(queue, current)}`, true)}
+      {@render rows(sections.next, false)}
+    </section>
   </div>
 {/if}
 
 <style>
-  .hint {
-    display: grid;
-    place-items: center;
-    height: 100%;
-    margin: 0;
-    padding: 0 16px;
-    font-size: 13px;
-    color: rgba(255, 255, 255, 0.55);
-    text-align: center;
-  }
+  /* One scroller for the three sections, with its bottom edge melting while rows go on below. */
   .queue {
-    display: flex;
-    flex-direction: column;
+    box-sizing: border-box;
     height: 100%;
     min-height: 0;
-  }
-  .queue__header {
-    flex: none;
-    font-weight: 600;
-    text-transform: uppercase;
-  }
-  .queue__list {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    margin: 0;
+    padding: 0 12px;
     overflow-y: auto;
-    list-style: none;
     scrollbar-width: none;
   }
-  .queue__list::-webkit-scrollbar {
+  .queue::-webkit-scrollbar {
     display: none;
   }
-  .queue__list > li {
+  .queue:global([data-more-below="true"]) {
+    mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade)), transparent);
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade)), transparent);
+  }
+  .queue__title {
+    margin: 0;
+    padding: 12px 10px 4px;
+    text-transform: uppercase;
+  }
+  .queue__rows {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .queue__rows > li {
     display: flex;
     flex-direction: column;
     flex: none;

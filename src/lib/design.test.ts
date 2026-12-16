@@ -5,10 +5,6 @@ import {
   DEFAULT_LYRIC_TEXT_SCALE,
   formatTime,
   lineRole,
-  QUEUE_HEADER,
-  QUEUE_LIST,
-  QUEUE_ROW,
-  QUEUE_ROW_OPACITY,
   showsBodyToggle,
   WINDOW_PRESETS,
 } from "./design";
@@ -98,43 +94,5 @@ describe("formatTime", () => {
 
   test("acima de uma hora conta os minutos, sem campo de hora", () => {
     expect(formatTime(3_723_000)).toBe("62:03");
-  });
-});
-
-/**
- * A fila, com os números lidos linha a linha de `QueueBodyView` /`QueueRow`
- * no modo `fullBleed`. Mesma regra do resto do arquivo: valor absoluto, nunca
- * a constante — um teste contra a própria constante não vigia nada.
- */
-describe("constantes da fila", () => {
-  test("o cartão de cada linha", () => {
-    // `GlassOpacityPreference.defaultQueue`.
-    expect(QUEUE_ROW_OPACITY).toBe(0.04);
-  });
-
-  test("a linha da fila", () => {
-    expect(QUEUE_ROW.thumb).toBe(48);
-    expect(QUEUE_ROW.thumbRadius).toBe(8);
-    expect(QUEUE_ROW.cardRadius).toBe(12);
-    expect(QUEUE_ROW.gap).toBe(12);
-    expect(QUEUE_ROW.paddingX).toBe(10);
-    expect(QUEUE_ROW.paddingY).toBe(9);
-    expect(QUEUE_ROW.titleSize).toBe(15);
-    expect(QUEUE_ROW.artistSize).toBe(12.5);
-    expect(QUEUE_ROW.artistOpacity).toBe(0.62);
-    expect(QUEUE_ROW.controlOpacity).toBe(0.75);
-    expect(QUEUE_ROW.controlSize).toBe(24);
-    expect(QUEUE_ROW.spacing).toBe(8);
-  });
-
-  test("o cabeçalho e as margens da lista", () => {
-    expect(QUEUE_HEADER.fontSize).toBe(12);
-    expect(QUEUE_HEADER.opacity).toBe(0.55);
-    expect(QUEUE_HEADER.tracking).toBe(0.6);
-    expect(QUEUE_HEADER.paddingX).toBe(14);
-    expect(QUEUE_HEADER.paddingTop).toBe(14);
-    expect(QUEUE_HEADER.paddingBottom).toBe(6);
-    expect(QUEUE_LIST.paddingX).toBe(10);
-    expect(QUEUE_LIST.paddingBottom).toBe(12);
   });
 });

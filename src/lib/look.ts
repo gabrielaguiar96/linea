@@ -134,6 +134,8 @@ export const LIST = {
   titlePx: 14,
   detailPx: 13,
   detailAlpha: 0.62,
+  /** The soft edge at the bottom of a list that goes on below (`moreBelow`): a row never ends in a hard cut. */
+  fadePx: 24,
 } as const;
 
 export const SEARCH = {

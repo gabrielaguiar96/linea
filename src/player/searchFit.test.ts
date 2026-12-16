@@ -23,4 +23,9 @@ describe("the search panel's fit", () => {
     expect(searchFieldRow(playerLayout(1100, 600).panel.height)).toBe(SEARCH_FIELD.regular);
     expect(searchFieldRow(playerLayout(480, 536).panel.height)).toBe(SEARCH_FIELD.compact);
   });
+
+  test("the_field_is_36_tall_in_both_rows", () => {
+    expect(SEARCH_FIELD.regular.height).toBe(36);
+    expect(SEARCH_FIELD.compact.height).toBe(36);
+  });
 });

@@ -25,9 +25,14 @@ export interface SearchSession {
  */
 export function createSearchSession(
   search: ((query: string) => Promise<SearchResult[]>) | null,
-  initial: { query: string; results: SearchResult[] } | null = null,
+  initial: Partial<SearchView> | null = null,
 ): SearchSession {
-  let view: SearchView = { query: initial?.query ?? "", results: initial?.results ?? null, error: null, searching: false };
+  let view: SearchView = {
+    query: initial?.query ?? "",
+    results: initial?.results ?? null,
+    error: initial?.error ?? null,
+    searching: initial?.searching ?? false,
+  };
   const listeners = new Set<(view: SearchView) => void>();
   let generation = 0;
 

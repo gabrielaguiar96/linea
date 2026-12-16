@@ -4,7 +4,7 @@
   import { TOP_BAR } from "../lib/look";
   import type { SearchResult, WirePlayer } from "../lib/state";
   import PlayerChrome, { type PlayerPanel, REGULAR_GROUPS } from "./PlayerChrome.svelte";
-  import { createSearchSession } from "./search";
+  import { type SearchView, createSearchSession } from "./search";
   import SearchPanel from "./SearchPanel.svelte";
 
   /**
@@ -31,7 +31,7 @@
     content,
   }: {
     /** The snapshot rig's search, open and with its results; `null` opens on the lyrics. */
-    initial: { query?: string; results?: SearchResult[] } | null;
+    initial: Partial<SearchView> | null;
     /** The snapshot rig: nothing is invoked and the search never runs. */
     offline: boolean;
     /** The bar's width: the window's. */
@@ -47,7 +47,7 @@
   let panel = $state<PlayerPanel>(untrack(() => (initial ? "search" : "lyrics")));
   const search = untrack(() =>
     offline
-      ? createSearchSession(null, { query: initial?.query ?? "", results: initial?.results ?? [] })
+      ? createSearchSession(null, initial)
       : createSearchSession((query) => invoke<SearchResult[]>("player_search", { query })),
   );
 
