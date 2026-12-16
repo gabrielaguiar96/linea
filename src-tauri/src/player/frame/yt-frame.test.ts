@@ -183,11 +183,22 @@ describe("yt-frame.js", () => {
     Object.assign(frame.video, { state: -1, timeS: 0, durationS: 0, data: { video_id: "lineablock1", title: "", author: "", errorCode: "auth" } });
     frame.events().onError({ data: 150 });
     expect(lastError()).toMatchObject({ videoId: "lineablock1", error: 150, errorCode: "auth", loadId: 2 });
-    // The same video loaded again: the data names it, so the error is the last load's.
+    // The same video loaded again: its data names it either way. An error before the player says
+    // anything about the new load is the previous load's; after a state change, the new load's.
     load("lineablock1", 3);
     frame.events().onError({ data: 150 });
     frame.advance(1_000);
+    expect(lastError()).toMatchObject({ videoId: "lineablock1", loadId: 2 });
+    frame.events().onStateChange({ data: 3 });
+    frame.events().onError({ data: 150 });
+    frame.advance(1_000);
     expect(lastError()).toMatchObject({ videoId: "lineablock1", loadId: 3 });
+    // Another video in between: the data tells them apart, whatever was heard.
+    load("OA2YUsJyQI0", 4);
+    load("lineablock1", 5);
+    frame.events().onError({ data: 150 });
+    frame.advance(1_000);
+    expect(lastError()).toMatchObject({ videoId: "lineablock1", loadId: 5 });
   });
 
   test("a_150_waits_for_its_error_code", () => {
