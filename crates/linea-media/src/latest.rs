@@ -83,9 +83,11 @@ impl Latest {
     /// The cache of a source that lists no players and reports only changes (the Mac's
     /// MediaRemote). The polled readers own a player's presence by the system's listing
     /// (`presence.rs`); this one has no listing, so the cache owns it, with one rule:
-    /// - a blank (an empty report: the player stopped, or MediaRemote blinked) holds the track,
-    ///   paused where its clock was, for `QUIET_LIMIT_MS`; the same track coming back keeps its
-    ///   epoch, another track replaces it at once, and past the limit it is given up;
+    /// - a blink (an empty report while the app that owned the track still runs) holds the track,
+    ///   paused where its clock was, for `QUIET_LIMIT_MS`;
+    ///   the same track coming back keeps its epoch, another track replaces it at once, and past
+    ///   the limit it is given up. A player that quit is [`Latest::gone`]: no hold (the rule that
+    ///   tells the two apart is `mediaremote::blank`);
     /// - the source not answering ([`Latest::unanswered`]: the adapter stopped and is being
     ///   restarted) holds the track as it was, its clock running, for `QUIET_LIMIT_MS`, then gives
     ///   it up; the restarted adapter's first report settles it.
@@ -152,6 +154,17 @@ impl Latest {
             None if state.current.is_some() => state.hold(None, now_ms, EMPTY_GRACE_MS),
             None => {}
         }
+    }
+
+    /// The player that owned the track is gone (the Mac: a report with no track after the owner's
+    /// process quit): the track goes at once, held for nothing.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn gone(&self) {
+        let mut state = self.lock();
+        if state.current.is_some() {
+            tracing::info!(source = ?state.current.as_ref().map(|np| &np.source), "media player gone: its track goes at once");
+        }
+        state.settle(None);
     }
 
     /// The source did not answer at `now_ms` (the Mac's adapter stopped): its track is held as it

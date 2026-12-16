@@ -19,10 +19,14 @@ mod tests;
 pub use adapter_io::MediaRemoteSource;
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use linea_core::playback::{NowPlaying, PlaybackAction};
 use serde_json::Value;
+
+use crate::latest::Latest;
+use crate::own::is_own_session;
 
 const SOURCE_PREFIX: &str = "mediaremote:";
 /// A position this far from where the previous report predicts is a seek, not drift.
@@ -110,5 +114,76 @@ impl RecheckGate {
 
     pub(crate) fn is_current(&self, generation: u64) -> bool {
         self.0.load(Ordering::SeqCst) == generation
+    }
+}
+
+/// The process MediaRemote names as the now-playing app (`processIdentifier`), if any.
+fn payload_pid(payload: &Value) -> Option<u32> {
+    payload.get("processIdentifier").and_then(Value::as_u64).filter(|pid| *pid > 0).and_then(|pid| u32::try_from(pid).ok())
+}
+
+/// What a report with no track means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Blank {
+    /// MediaRemote blinked: the track may come back. Held (`Latest::event_driven`).
+    Blink,
+    /// The player quit: its track goes at once (`Latest::gone`).
+    Quit,
+}
+
+/// The one rule that tells a blink from a quit, for a report with no track: with the process of the
+/// app that owned the track known (`owner_pid`), it is a blink while that process still runs and a
+/// quit once it does not, whatever app MediaRemote names now; with no owner known, it is a blink
+/// while MediaRemote still names an app (`processIdentifier`) and a quit when it names none.
+pub(crate) fn blank(payload: &Value, owner_pid: Option<u32>, running: impl Fn(u32) -> bool) -> Blank {
+    let blink = match owner_pid {
+        Some(pid) => running(pid),
+        None => payload_pid(payload).is_some(),
+    };
+    if blink {
+        Blank::Blink
+    } else {
+        Blank::Quit
+    }
+}
+
+/// The Mac reader's side of its cache: what each report of the stream and the adapter stopping do
+/// to it. `running` tells whether a process still runs (`kill -0` on the Mac).
+pub(crate) struct Feed {
+    pub(crate) latest: Latest,
+    /// The process of the app whose track the cache holds, from its last report.
+    owner_pid: Mutex<Option<u32>>,
+    running: fn(u32) -> bool,
+}
+
+impl Feed {
+    pub(crate) fn new(latest: Latest, running: fn(u32) -> bool) -> Self {
+        Self { latest, owner_pid: Mutex::new(None), running }
+    }
+
+    /// One report (`payload`, with its track as `now_playing_from_payload` reads it), at `read_at`.
+    pub(crate) fn report(&self, payload: &Value, track: Option<NowPlaying>, read_at: u64) {
+        let mut owner_pid = self.owner_pid.lock().unwrap_or_else(|e| e.into_inner());
+        match track {
+            Some(track) => {
+                if !is_own_session(&track, self.latest.own()) {
+                    *owner_pid = payload_pid(payload);
+                }
+                self.latest.update(Ok(vec![track]), read_at);
+            }
+            None => match blank(payload, *owner_pid, self.running) {
+                Blank::Blink => self.latest.update(Ok(Vec::new()), read_at),
+                Blank::Quit => {
+                    *owner_pid = None;
+                    self.latest.gone();
+                }
+            },
+        }
+    }
+
+    /// The adapter stopped at `now_ms` and is being restarted: the source does not answer.
+    pub(crate) fn stopped(&self, now_ms: u64) {
+        tracing::warn!("mediaremote-adapter stopped: its last track is held while it restarts");
+        self.latest.unanswered(now_ms);
     }
 }

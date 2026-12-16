@@ -124,3 +124,54 @@ fn a_new_recheck_supersedes_the_previous_one() {
     assert!(!gate.is_current(first), "the older recheck stops");
     assert!(gate.is_current(second));
 }
+
+/// A report with no track: a blink (held) or a quit (gone at once), by one rule.
+mod blanks {
+    use super::super::{blank, now_playing_from_payload, Blank, Feed};
+    use crate::latest::Latest;
+    use crate::own::{Os, OwnIdentity};
+    use linea_core::player::OwnCell;
+    use serde_json::json;
+
+    fn cache() -> Latest {
+        Latest::event_driven(OwnIdentity::for_os(Os::Mac, std::path::Path::new("/x/linea"), OwnCell::default()))
+    }
+
+    #[test]
+    fn a_blank_is_a_blink_while_its_owner_runs() {
+        assert_eq!(blank(&json!({}), Some(7), |pid| pid == 7), Blank::Blink, "the owner still runs");
+        assert_eq!(blank(&json!({}), Some(7), |_| false), Blank::Quit, "the owner quit");
+        assert_eq!(blank(&json!({"processIdentifier": 42}), Some(7), |pid| pid == 42), Blank::Quit, "the owner quit, another app is named");
+        assert_eq!(blank(&json!({"processIdentifier": 42}), None, |_| false), Blank::Blink, "no owner known: MediaRemote still names an app");
+        assert_eq!(blank(&json!({}), None, |_| true), Blank::Quit, "no owner known, no app named");
+        assert_eq!(blank(&json!({"processIdentifier": 0}), None, |_| true), Blank::Quit, "pid 0 names no app");
+    }
+
+    /// Quitting Music drops its track at once; a blink while Music runs holds it paused, and the same
+    /// track coming back keeps it.
+    #[test]
+    fn quitting_the_player_drops_its_track_at_once_and_a_blink_holds_it() {
+        let playing = json!({"processIdentifier": 7, "bundleIdentifier": "com.apple.Music", "title": "Song", "artist": "Artist", "playing": true});
+        for (running, held) in [(false, false), (true, true)] {
+            let feed = Feed::new(cache(), if running { |_| true } else { |_| false });
+            feed.report(&playing, now_playing_from_payload(&playing, 1_000), 1_000);
+            feed.report(&json!({}), None, 2_000);
+            assert_eq!(feed.latest.current_at(2_000).is_some(), held, "owner running: {running}");
+            if held {
+                assert!(!feed.latest.current_at(2_000).unwrap().playing, "a blink holds it paused");
+                feed.report(&playing, now_playing_from_payload(&playing, 3_000), 3_000);
+                assert!(feed.latest.current_at(3_000).unwrap().playing, "back: the same track");
+            }
+        }
+    }
+
+    /// The adapter stopping holds the track as it was, its clock running.
+    #[test]
+    fn the_adapter_stopping_holds_the_track_running() {
+        let playing = json!({"processIdentifier": 7, "bundleIdentifier": "com.apple.Music", "title": "Song", "playing": true});
+        let feed = Feed::new(cache(), |_| false);
+        feed.report(&playing, now_playing_from_payload(&playing, 1_000), 1_000);
+        feed.stopped(2_000);
+        assert!(feed.latest.current_at(10_000).is_some_and(|np| np.playing));
+    }
+}
