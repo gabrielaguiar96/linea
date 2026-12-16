@@ -153,25 +153,58 @@ mod blanks {
     fn quitting_the_player_drops_its_track_at_once_and_a_blink_holds_it() {
         let playing = json!({"processIdentifier": 7, "bundleIdentifier": "com.apple.Music", "title": "Song", "artist": "Artist", "playing": true});
         for (running, held) in [(false, false), (true, true)] {
-            let feed = Feed::new(cache(), if running { |_| true } else { |_| false });
+            let feed = Feed::new(cache(), Box::new(move |_| running));
             feed.report(&playing, now_playing_from_payload(&playing, 1_000), 1_000);
             feed.report(&json!({}), None, 2_000);
-            assert_eq!(feed.latest.current_at(2_000).is_some(), held, "owner running: {running}");
+            assert_eq!(feed.current(2_000).is_some(), held, "owner running: {running}");
             if held {
-                assert!(!feed.latest.current_at(2_000).unwrap().playing, "a blink holds it paused");
+                assert!(!feed.current(2_000).unwrap().playing, "a blink holds it paused");
                 feed.report(&playing, now_playing_from_payload(&playing, 3_000), 3_000);
-                assert!(feed.latest.current_at(3_000).unwrap().playing, "back: the same track");
+                assert!(feed.current(3_000).unwrap().playing, "back: the same track");
             }
         }
+    }
+
+    /// An app that clears its now-playing info a moment before its process exits reads as a blink
+    /// at first; MediaRemote sends nothing after that, so the held blink checks its app again every
+    /// `BLINK_RECHECK_MS`, and the track goes at the first check after the app is gone, not 30 s
+    /// later.
+    #[test]
+    fn a_held_blink_goes_once_its_app_stops_running() {
+        use super::super::BLINK_RECHECK_MS;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let alive = Arc::new(AtomicBool::new(true));
+        let checks = Arc::new(AtomicUsize::new(0));
+        let (a, c) = (alive.clone(), checks.clone());
+        let feed = Feed::new(
+            cache(),
+            Box::new(move |pid| {
+                c.fetch_add(1, Ordering::SeqCst);
+                pid == 7 && a.load(Ordering::SeqCst)
+            }),
+        );
+        let playing = json!({"processIdentifier": 7, "bundleIdentifier": "com.spotify.client", "title": "Song", "playing": true});
+        feed.report(&playing, now_playing_from_payload(&playing, 1_000), 1_000);
+        feed.report(&json!({}), None, 2_000);
+        assert!(feed.current(2_000).is_some(), "still running: a blink");
+        assert!(feed.current(2_000 + BLINK_RECHECK_MS).is_some(), "checked again: still running");
+        let after_two = checks.load(Ordering::SeqCst);
+        assert!(feed.current(2_100 + BLINK_RECHECK_MS).is_some(), "not checked again before its time");
+        assert_eq!(checks.load(Ordering::SeqCst), after_two);
+        alive.store(false, Ordering::SeqCst);
+        assert!(feed.current(2_000 + 2 * BLINK_RECHECK_MS).is_none(), "its app quit: gone at the next check");
+        assert!(feed.current(2_000 + 3 * BLINK_RECHECK_MS).is_none());
+        assert_eq!(checks.load(Ordering::SeqCst), after_two + 1, "nothing left to check");
     }
 
     /// The adapter stopping holds the track as it was, its clock running.
     #[test]
     fn the_adapter_stopping_holds_the_track_running() {
         let playing = json!({"processIdentifier": 7, "bundleIdentifier": "com.apple.Music", "title": "Song", "playing": true});
-        let feed = Feed::new(cache(), |_| false);
+        let feed = Feed::new(cache(), Box::new(|_| false));
         feed.report(&playing, now_playing_from_payload(&playing, 1_000), 1_000);
         feed.stopped(2_000);
-        assert!(feed.latest.current_at(10_000).is_some_and(|np| np.playing));
+        assert!(feed.current(10_000).is_some_and(|np| np.playing));
     }
 }
