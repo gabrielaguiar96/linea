@@ -102,52 +102,45 @@ pub(crate) trait SessionRead {
     fn read(&self) -> Result<Option<NowPlaying>, Self::Error>;
 }
 
+/// The name of a session for [`Presence`]: its place among the `count` sessions listed under its
+/// app id, then the app id (`1/2 chrome`; the place comes first, so no app id can spell another
+/// session's name).
+pub(crate) fn session_name(app_id: &str, place: usize, count: usize) -> String {
+    format!("{}/{count} {app_id}", place + 1)
+}
+
 /// Every listed session, by the rule of [`Presence`]: a session is there while `GetSessions` lists
-/// it, known by its app id, and one whose read fails is its last answer under the limit. A browser
-/// may list several sessions under one app id, and nothing tells them apart from one listing to the
-/// next, so the app id names them together: their tracks when every one of them answered, or else
-/// their last full answer (under the same limit). A failed tab thus never drops out for a tick and
-/// hands the clock to its paused sibling (a new epoch, then another when it answers again). A
+/// it, and one whose read fails is its own last answer under the limit, while every session that
+/// answers is read fresh. A browser lists several sessions under one app id and WinRT gives a
+/// session no other identity, so a session is known by its app id and its place among the sessions
+/// listed under that app id ([`session_name`]): a failed tab never drops out for a tick and hands
+/// the clock to its paused sibling (a new epoch, then another when it answers again), and it hides
+/// nothing of the tabs that answer. The count is part of the name: when a tab opens or closes, the
+/// places may name other sessions, so no last answer is carried across that change (a tab closed
+/// during a failure is gone, and a tab that fails right then is left out until it answers). A
 /// session whose app id cannot be read has no name: it is read when it answers and left out when it
-/// does not. Each name is stamped right after its own reads: a slow session before it must not age
-/// its clock.
+/// does not. Each session is stamped right after its own read: a slow session before it must not
+/// age its clock.
 pub(crate) fn read_sessions<S: SessionRead>(sessions: &[S], presence: &mut Presence, now_ms: impl Fn() -> u64) -> Vec<NowPlaying> {
-    // The listing, in order: each app id once, where it first appears, and each session with none.
-    enum Slot<'a, S> {
-        Named(String, Vec<&'a S>),
-        Unnamed(&'a S),
-    }
-    let mut slots: Vec<Slot<S>> = Vec::new();
-    for session in sessions {
-        let Ok(id) = session.app_id() else {
-            slots.push(Slot::Unnamed(session));
-            continue;
-        };
-        match slots.iter_mut().find_map(|slot| match slot {
-            Slot::Named(name, members) if *name == id => Some(members),
-            _ => None,
-        }) {
-            Some(members) => members.push(session),
-            None => slots.push(Slot::Named(id, vec![session])),
-        }
-    }
-    let names: Vec<String> = slots.iter().filter_map(|slot| if let Slot::Named(name, _) = slot { Some(name.clone()) } else { None }).collect();
-    presence.listed(&names);
+    let ids: Vec<Option<String>> = sessions.iter().map(|session| session.app_id().ok()).collect();
+    let count = |id: &str| ids.iter().flatten().filter(|other| other.as_str() == id).count();
+    // Each session's name, in the listing's order (`None`: its app id cannot be read).
+    let mut seen: Vec<&str> = Vec::new();
+    let names: Vec<Option<String>> = ids
+        .iter()
+        .map(|id| {
+            let id = id.as_deref()?;
+            let place = seen.iter().filter(|other| **other == id).count();
+            seen.push(id);
+            Some(session_name(id, place, count(id)))
+        })
+        .collect();
+    presence.listed(&names.iter().flatten().cloned().collect::<Vec<_>>());
     let mut tracks = Vec::new();
-    for slot in &slots {
-        match slot {
-            Slot::Unnamed(session) => tracks.extend(session.read().ok().flatten()),
-            Slot::Named(name, members) => {
-                let mut outcome: Result<Vec<NowPlaying>, S::Error> = Ok(Vec::new());
-                for member in members {
-                    match (member.read(), &mut outcome) {
-                        (Ok(track), Ok(read)) => read.extend(track),
-                        (Err(error), Ok(_)) => outcome = Err(error),
-                        (_, Err(_)) => {}
-                    }
-                }
-                tracks.extend(presence.answered_all(name, outcome, now_ms()));
-            }
+    for (session, name) in sessions.iter().zip(&names) {
+        match name {
+            None => tracks.extend(session.read().ok().flatten()),
+            Some(name) => tracks.extend(presence.answered(name, session.read(), now_ms())),
         }
     }
     tracks

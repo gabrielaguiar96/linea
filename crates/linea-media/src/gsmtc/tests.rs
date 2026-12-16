@@ -106,7 +106,7 @@ fn act_targets_the_session_playing_the_current_track() {
 mod presence {
     use super::super::{poll, read_sessions, SessionRead};
     use crate::presence::Presence;
-    use crate::Latest;
+    use crate::{Latest, EMPTY_GRACE_MS, QUIET_LIMIT_MS};
     use linea_core::playback::NowPlaying;
 
     #[derive(Clone)]
@@ -145,6 +145,11 @@ mod presence {
         Fake { id: Some(id), read: Ok(Some(track(id, title, playing))) }
     }
 
+    /// The same, with its clock anchored at `at` (GSMTC's `LastUpdatedTime`).
+    fn answers_at(id: &'static str, title: &str, playing: bool, at: u64) -> Fake {
+        Fake { id: Some(id), read: Ok(Some(NowPlaying { position_at_ms: at, ..track(id, title, playing) })) }
+    }
+
     fn silent(id: &'static str) -> Fake {
         Fake { id: Some(id), read: Err("RPC_E_DISCONNECTED") }
     }
@@ -153,20 +158,34 @@ mod presence {
         tracks.iter().map(|np| np.title.as_str()).collect()
     }
 
-    /// The sessions under one app id (a browser's tabs) answer together: when one of them fails, the
-    /// app id's last full answer stands (under the limit), so a failed tab is never read as its
-    /// sibling's track; when all of them fail, the same. A unique app id is its own last answer.
+    /// One poll through the cache: what the reader read, and the track the cache then holds.
+    fn tick(presence: &mut Presence, latest: &Latest, sessions: Vec<Fake>, at: u64) -> (Vec<String>, Option<(String, bool)>) {
+        let read = read_sessions(&sessions, presence, || at);
+        let read_titles = read.iter().map(|np| np.title.clone()).collect();
+        latest.update(Ok(read), at);
+        (read_titles, latest.current_at(at).map(|np| (np.title, np.playing)))
+    }
+
+    fn shows(title: &str, playing: bool) -> Option<(String, bool)> {
+        Some((title.to_string(), playing))
+    }
+
+    /// Each session is its own player, known by its app id and its place among that app id's
+    /// sessions: one that fails is its own last answer (under the limit) and the ones that answered
+    /// are read fresh; when all of them fail, each is its last answer. A unique app id is its own
+    /// last answer. With a session fewer under the app id, the places name other sessions: nothing
+    /// is carried over.
     #[test]
-    fn the_sessions_under_one_app_id_are_held_together() {
+    fn a_session_that_fails_is_its_own_last_answer_and_its_siblings_are_read_fresh() {
         let mut presence = Presence::new("gsmtc session");
         let first = vec![answers("Spotify.exe", "Spotify song", true), answers("chrome", "Tab A", true), answers("chrome", "Tab B", false)];
         assert_eq!(titles(&read_sessions(&first, &mut presence, || 1_000)), ["Spotify song", "Tab A", "Tab B"]);
-        let second = vec![silent("Spotify.exe"), silent("chrome"), answers("chrome", "Tab B", false)];
-        assert_eq!(titles(&read_sessions(&second, &mut presence, || 1_250)), ["Spotify song", "Tab A", "Tab B"], "one tab failed: the app id's last answer");
+        let second = vec![silent("Spotify.exe"), silent("chrome"), answers("chrome", "Tab B2", false)];
+        assert_eq!(titles(&read_sessions(&second, &mut presence, || 1_250)), ["Spotify song", "Tab A", "Tab B2"], "one tab failed: its last answer, its sibling fresh");
         let third = vec![answers("Spotify.exe", "Spotify song", true), silent("chrome"), silent("chrome")];
-        assert_eq!(titles(&read_sessions(&third, &mut presence, || 1_500)), ["Spotify song", "Tab A", "Tab B"], "every tab failed: the same");
-        let fourth = vec![answers("Spotify.exe", "Spotify song", true), answers("chrome", "Tab B", false)];
-        assert_eq!(titles(&read_sessions(&fourth, &mut presence, || 1_750)), ["Spotify song", "Tab B"], "all answered: Tab A closed");
+        assert_eq!(titles(&read_sessions(&third, &mut presence, || 1_500)), ["Spotify song", "Tab A", "Tab B2"], "every tab failed: each one's last answer");
+        let fourth = vec![answers("Spotify.exe", "Spotify song", true), answers("chrome", "Tab B2", false)];
+        assert_eq!(titles(&read_sessions(&fourth, &mut presence, || 1_750)), ["Spotify song", "Tab B2"], "all answered: Tab A closed");
         // A session whose app id cannot be read has no name: read when it answers, else left out.
         let fifth = vec![Fake { id: None, read: Ok(Some(track("none", "No id", true))) }, Fake { id: None, read: Err("gone") }];
         assert_eq!(titles(&read_sessions(&fifth, &mut presence, || 2_000)), ["No id"]);
@@ -186,7 +205,71 @@ mod presence {
         let a = Some(("Tab A".to_string(), true, 1_000));
         assert_eq!(tick(&mut presence, vec![answers("chrome", "Tab A", true), answers("chrome", "Tab B", false)], 1_000), a);
         assert_eq!(tick(&mut presence, vec![silent("chrome"), answers("chrome", "Tab B", false)], 1_250), a, "A's read failed");
-        assert_eq!(tick(&mut presence, vec![answers("chrome", "Tab A", true), answers("chrome", "Tab B", false)], 1_500), a, "A answers again");
+        assert_eq!(tick(&mut presence, vec![silent("chrome"), answers("chrome", "Tab B", false)], 1_500), a, "and again");
+        assert_eq!(tick(&mut presence, vec![answers("chrome", "Tab A", true), answers("chrome", "Tab B", false)], 1_750), a, "A answers again");
+    }
+
+    /// A paused tab keeps failing: its sibling that starts playing, and then changes track, is seen
+    /// at once, before the limit and after it, and the failing tab stays (listed) as its last answer.
+    #[test]
+    fn a_tab_that_keeps_failing_does_not_hide_its_sibling() {
+        let mut presence = Presence::new("gsmtc session");
+        let latest = Latest::default();
+        tick(&mut presence, &latest, vec![answers("chrome", "Tab A", false), answers("chrome", "Tab B", false)], 1_000);
+        let (read, current) = tick(&mut presence, &latest, vec![silent("chrome"), answers("chrome", "Tab B", true)], 1_250);
+        assert_eq!((read, current), (vec!["Tab A".to_string(), "Tab B".to_string()], shows("Tab B", true)), "B starts playing");
+        let (_, current) = tick(&mut presence, &latest, vec![silent("chrome"), answers("chrome", "Next", true)], 1_500);
+        assert_eq!(current, shows("Next", true), "B changes track");
+        let past = 1_250 + QUIET_LIMIT_MS + 250;
+        let (read, current) = tick(&mut presence, &latest, vec![silent("chrome"), answers("chrome", "Later", true)], past);
+        assert_eq!((read, current), (vec!["Tab A".to_string(), "Later".to_string()], shows("Later", true)), "past the limit: the same");
+    }
+
+    /// The playing tab keeps failing and its sibling starts playing: the sibling, with the fresher
+    /// clock, is seen at once (`choose`). Past the limit the failing tab reads as paused.
+    #[test]
+    fn a_playing_tab_that_keeps_failing_does_not_hide_a_sibling_that_starts_playing() {
+        let mut presence = Presence::new("gsmtc session");
+        let latest = Latest::default();
+        let (_, current) = tick(&mut presence, &latest, vec![answers("chrome", "Tab A", true), answers("chrome", "Tab B", false)], 1_000);
+        assert_eq!(current, shows("Tab A", true));
+        let (_, current) = tick(&mut presence, &latest, vec![silent("chrome"), answers("chrome", "Tab B", false)], 1_250);
+        assert_eq!(current, shows("Tab A", true), "A's read failed: still A");
+        let (_, current) = tick(&mut presence, &latest, vec![silent("chrome"), answers_at("chrome", "Tab B", true, 1_500)], 1_500);
+        assert_eq!(current, shows("Tab B", true), "B starts playing");
+        let past = 1_250 + QUIET_LIMIT_MS + 250;
+        let read = read_sessions(&[silent("chrome"), answers_at("chrome", "Tab B", true, 1_500)], &mut presence, || past);
+        assert_eq!(read.iter().map(|np| (np.title.as_str(), np.playing)).collect::<Vec<_>>(), [("Tab A", false), ("Tab B", true)], "past the limit: A paused");
+    }
+
+    /// A tab that fails from the first poll has no last answer: it is left out, and the healthy
+    /// tab under the same app id is read.
+    #[test]
+    fn a_tab_that_fails_from_the_first_poll_hides_no_sibling() {
+        let mut presence = Presence::new("gsmtc session");
+        let latest = Latest::default();
+        for at in [1_000, 1_250, 1_250 + QUIET_LIMIT_MS + 250] {
+            let (read, current) = tick(&mut presence, &latest, vec![silent("chrome"), answers("chrome", "Tab B", true)], at);
+            assert_eq!((read, current), (vec!["Tab B".to_string()], shows("Tab B", true)), "at {at}");
+        }
+    }
+
+    /// A tab closed while its sibling fails is gone (it is no longer listed): with a session fewer
+    /// under the app id, no last answer is carried over, so the closed tab's track is a blank the
+    /// cache gives up after its grace. A tab opened during a failure is read at once.
+    #[test]
+    fn a_tab_closed_or_opened_while_its_sibling_fails_is_seen() {
+        let mut presence = Presence::new("gsmtc session");
+        let latest = Latest::default();
+        tick(&mut presence, &latest, vec![answers("chrome", "Tab A", false), answers("chrome", "Tab B", true)], 1_000);
+        let (_, current) = tick(&mut presence, &latest, vec![silent("chrome"), answers("chrome", "Tab B", true)], 1_250);
+        assert_eq!(current, shows("Tab B", true));
+        let (read, _) = tick(&mut presence, &latest, vec![silent("chrome")], 1_500);
+        assert_eq!(read, Vec::<String>::new(), "B closed: not read as its last answer");
+        let (_, current) = tick(&mut presence, &latest, vec![silent("chrome")], 1_500 + EMPTY_GRACE_MS + 1);
+        assert_eq!(current, None, "and gone after the cache's grace");
+        let (read, current) = tick(&mut presence, &latest, vec![silent("chrome"), answers("chrome", "Tab C", true)], 3_000);
+        assert_eq!((read, current), (vec!["Tab C".to_string()], shows("Tab C", true)), "a new tab during the failure");
     }
 
     /// The poll: a listing with no answer, and then a manager that does not come, both read the
