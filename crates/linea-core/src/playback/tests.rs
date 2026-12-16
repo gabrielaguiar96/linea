@@ -303,6 +303,47 @@ async fn provider_failure_retries_in_background_until_found() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn retry_lyrics_resolves_now_and_ends_the_loop() {
+    let (hub, fake, calls, _dir) = flaky_hub("the cure", 1);
+    fake.set(Some(now_playing("the cure", 15_000, 0, false)));
+    hub.tick(0).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(hub.tick(0).await.lyrics.status, LyricsStatus::Retrying);
+    // "Try again", before the loop's own retry (2 s): resolved now, through the loop's path.
+    assert!(hub.retry_lyrics().await, "found by the button");
+    assert_eq!(hub.state(0).lyrics.status, LyricsStatus::Found);
+    // The loop wakes up, sees the lyrics found and ends: no second lookup, now or later.
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    assert_eq!(hub.tick(0).await.lyrics.status, LyricsStatus::Found);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2, "the failure, then the button's lookup");
+}
+
+#[tokio::test(start_paused = true)]
+async fn retry_lyrics_does_nothing_unless_retrying() {
+    let (hub, fake, calls, _dir) = flaky_hub("the cure", 0);
+    fake.set(Some(now_playing("the cure", 15_000, 0, false)));
+    hub.tick(0).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(hub.tick(0).await.lyrics.status, LyricsStatus::Found);
+    assert!(!hub.retry_lyrics().await);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1, "no lookup for lyrics already found");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_resolution_never_overwrites_found_lyrics() {
+    let (hub, fake, _calls, _dir) = flaky_hub("the cure", 0);
+    fake.set(Some(now_playing("the cure", 15_000, 0, false)));
+    hub.tick(0).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let found = hub.tick(0).await.lyrics;
+    assert_eq!(found.status, LyricsStatus::Found);
+    // A late result (the loop's or the button's) of a lookup that failed and found nothing.
+    let failed = crate::lyrics::Resolution { document: None, origin: ResolutionOrigin::NotFound, elapsed_ms: 0, provider_failed: true };
+    assert!(!hub.apply_resolution(hub.epoch(), failed, None), "nothing to try again");
+    assert_eq!(hub.state(0).lyrics, found, "the found lyrics stay as they were");
+}
+
+#[tokio::test(start_paused = true)]
 async fn clean_miss_is_not_retried() {
     let (hub, fake, calls, _dir) = flaky_hub("the cure", 0);
     fake.set(Some(now_playing("zzqx linea sem letra", 0, 0, true)));
