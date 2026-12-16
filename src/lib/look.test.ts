@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_LYRIC_TEXT_SCALE, lyricTextScale } from "./design";
-import { auxLook, bottomBlockHeight, lineLook, lyricFontPx } from "./look";
+import { auxLook, bottomBlockHeight, lineLook, lineMark, lyricFontPx, wordMark } from "./look";
 
 describe("look", () => {
   test("lyric_sizes_at_their_reference_widths", () => {
@@ -38,4 +38,25 @@ describe("look", () => {
   });
 
   test("the_bottom_block_is_117_tall", () => expect(bottomBlockHeight()).toBe(117));
+
+  test("a_plain_line_is_measured_whole_in_its_role", () => {
+    expect(lineMark("current", "text")).toBe("current");
+    expect(lineMark("inactive", "text")).toBe("inactive");
+  });
+
+  test("a_karaoke_line_is_measured_by_its_words", () => {
+    // The line carries no mark: the sung and active words are the current line's white, the unsung ones
+    // (white 0.62) informative text, at least 3:1.
+    expect(lineMark("current", "words")).toBeNull();
+    expect(wordMark("current", "active")).toBe("current");
+    expect(wordMark("current", "upcoming")).toBe("meta");
+    // Off the current line every word is "active" in tone and takes the line's own role.
+    expect(wordMark("inactive", "active")).toBe("inactive");
+  });
+
+  test("an_instrumental_row_has_no_text_to_measure", () => {
+    // The dots are drawn shapes, not text: the row carries no mark, so the gallery never looks for a
+    // text box that is not there.
+    expect(lineMark("current", "instrumental")).toBeNull();
+  });
 });

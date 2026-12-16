@@ -61,6 +61,7 @@
   class="bar"
   style:--btn={`${TOP_BAR.button}px`}
   style:--btn-color={TOP_BAR.color}
+  style:--btn-lit-color={TOP_BAR.activeColor}
   style:--btn-lit-fill={TOP_BAR.activeFill}
   style:--btn-radius={`${TOP_BAR.activeRadius}px`}
   style:--btn-gap={`${TOP_BAR.gap}px`}
@@ -157,11 +158,11 @@
       background-color 120ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
   .btn:hover {
-    color: #fff;
+    color: var(--btn-lit-color);
   }
   /* The open panel: full white on the 16% fill. Never a colour: the bar is neutral white. */
   .btn.lit {
-    color: #fff;
+    color: var(--btn-lit-color);
     background: var(--btn-lit-fill);
   }
   .btn:focus-visible {

@@ -43,7 +43,7 @@
 </script>
 
 <div class="npb" data-tauri-drag-region>
-  <div class="npb__scrim" style:height="{b.scrim}px" aria-hidden="true"></div>
+  <div class="npb__scrim" style:height="{b.scrim}px" style:--scrim-alpha={b.scrimAlpha} aria-hidden="true"></div>
   <div class="npb__block" style:margin="0 {b.marginX}px {b.marginBottom}px" data-optic="bottom-block" data-tauri-drag-region>
     <div class="npb__track" style:height="{b.row}px" data-tauri-drag-region>
       <div class="npb__thumb" style:width="{b.thumb}px" style:height="{b.thumb}px" style:border-radius="{b.thumbRadius}px" data-tauri-drag-region>
@@ -96,7 +96,7 @@
     right: 0;
     bottom: 0;
     left: 0;
-    background: linear-gradient(to bottom, rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.42));
+    background: linear-gradient(to bottom, rgba(0, 0, 0, 0), rgba(0, 0, 0, var(--scrim-alpha)));
     pointer-events: none;
   }
   .npb__block {

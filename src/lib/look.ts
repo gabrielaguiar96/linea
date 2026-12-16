@@ -11,6 +11,8 @@ export const TOP_BAR = {
   padX: 10,
   gap: 4,
   color: "rgba(255,255,255,0.75)",
+  /** A button under the pointer, and the open panel's (on `activeFill`): full white. */
+  activeColor: "#fff",
   activeFill: "rgba(255,255,255,0.16)",
   activeRadius: 7,
 } as const;
@@ -26,6 +28,8 @@ export const BOTTOM_BLOCK = {
   artistPx: 13,
   artistAlpha: 0.62,
   scrim: 190,
+  /** The scrim's darkness at the window's bottom edge: black at this alpha, from clear at its top. */
+  scrimAlpha: 0.42,
   row: 40,
   rowGap: 12,
   timeGap: 4,
@@ -164,6 +168,24 @@ export function lineLook(index: number, currentIndex: number | null, synced: boo
   if (distance === -1) return { opacity: 0.3, blurPx: 0, role: "inactive" };
   if (distance === 1) return { opacity: 0.4, blurPx: 0, role: "inactive" };
   return { opacity: 0.28, blurPx: LYRICS.distantBlurPx, role: "inactive" };
+}
+
+/**
+ * The role a lyric line is measured in (`data-contrast` on the line), by what it holds. A plain line is
+ * one box in its look's role. A karaoke line carries no mark: its words do (`wordMark`). An instrumental
+ * row is dots, drawn shapes with no text, so it carries no mark either.
+ */
+export function lineMark(role: LineLook["role"], kind: "text" | "words" | "instrumental"): LineLook["role"] | null {
+  return kind === "text" ? role : null;
+}
+
+/**
+ * The role a karaoke word is measured in: on the current line the sung and active words are its white
+ * (`current`) and the unsung, white at 0.62, informative text (`meta`, at least 3:1); off it every word
+ * has the line's role. The tones are `WORD_TONE_COLORS`'s.
+ */
+export function wordMark(role: LineLook["role"], tone: "active" | "upcoming"): LineLook["role"] {
+  return tone === "upcoming" ? "meta" : role;
 }
 
 /** The auxiliary line of a line: smaller, lighter and at three quarters of its line's opacity. */

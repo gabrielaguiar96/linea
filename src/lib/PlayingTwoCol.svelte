@@ -5,7 +5,7 @@
   import { DEFAULT_LYRIC_TEXT_SCALE } from "./design";
   import { t } from "./i18n";
   import { type LyricLine, instrumentalDisplayLines } from "./instrumental";
-  import { lyricFontPx } from "./look";
+  import { BOTTOM_BLOCK, lyricFontPx } from "./look";
   import LyricLines from "./LyricLines.svelte";
   import LyricsStates from "./LyricsStates.svelte";
   import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
@@ -92,8 +92,8 @@
     skipDisabled?: boolean;
   } = $props();
 
-  /** The lyrics' inset from the window's sides, the bottom block's too. */
-  const PAD_X = 20;
+  /** The lyrics' inset from the window's sides: the bottom block's, so both start on one edge. */
+  const PAD_X = BOTTOM_BLOCK.marginX;
 
   let frameWidth = $state(0);
   let frameHeight = $state(0);

@@ -5,8 +5,9 @@
   import { t } from "./i18n";
   import InstrumentalDots from "./InstrumentalDots.svelte";
   import { type LyricLine, instrumentalEndsAtMs } from "./instrumental";
-  import { LYRICS, auxLook, lineLook } from "./look";
+  import { LYRICS, auxLook, lineLook, lineMark, wordMark } from "./look";
   import { shouldAutoFollow } from "./playhead";
+  import { anchorScrollTop } from "./playingLayout";
   import SyncPill from "./SyncPill.svelte";
   import { SYNC_PILL_BAND } from "./syncPill";
   import { WORD_TONE_COLORS, currentWordIndex, wordPieces } from "./wordHighlight";
@@ -38,6 +39,7 @@
     reserveBand,
     aux = null,
     onSeekLine = undefined,
+    drag = true,
   }: {
     /** With the instrumental rows (`instrumentalDisplayLines`): the current line is resolved on them. */
     lines: LyricLine[];
@@ -56,7 +58,12 @@
     aux?: Record<string, string[]> | null;
     /** A tap on a timed line seeks to it; absent, the lines are only shown (and drag the window). */
     onSeekLine?: (line: LyricLine) => void;
+    /** Whether the lyrics drag the window (`data-tauri-drag-region`). The YouTube mode's panel does not. */
+    drag?: boolean;
   } = $props();
+
+  /** The drag attribute's value: on (`""`) where the lyrics drag and the spot does not seek, else absent. */
+  const dragRegion = (seekable: boolean) => (drag && !seekable ? "" : undefined);
 
   let scroller = $state<HTMLDivElement | null>(null);
   let viewHeight = $state(0);
@@ -77,10 +84,12 @@
   const trail = $derived(Math.round((1 - anchor) * viewHeight));
 
   /**
-   * An end of the scroller with a line cut past it fades over a line box and a half, so a line half out
-   * never shows a cut glyph. An end with nothing cut does not fade: the line there is whole.
+   * An end of the scroller with a line cut past it fades over two line boxes: the first is fully clear, so
+   * no row cut by the edge (a row is at most a line box tall) shows a sliver, and the second ramps up to
+   * opaque, so the row before it fades whole instead of showing specks. An end with nothing cut does not
+   * fade: the line there is whole.
    */
-  const fade = $derived(Math.round(1.5 * fontPx * LYRICS.lineHeight));
+  const fade = $derived(Math.round(2 * fontPx * LYRICS.lineHeight));
   let more = $state({ above: false, below: false });
   function readEdges() {
     const element = scroller;
@@ -112,7 +121,7 @@
     void tick().then(() => {
       if (cancelled) return;
       const row = id === null ? null : element.querySelector<HTMLElement>(`[data-line="${CSS.escape(id)}"]`);
-      element.scrollTop = row ? Math.max(0, row.offsetTop + row.offsetHeight / 2 - anchor * element.clientHeight) : 0;
+      element.scrollTop = anchorScrollTop(row, anchor, element.clientHeight);
       readEdges();
     });
     return () => {
@@ -147,15 +156,16 @@
     style:gap="{LYRICS.gapEm}em"
     style:--fade-top="{more.above ? fade : 0}px"
     style:--fade-bottom="{more.below ? fade : 0}px"
-    data-tauri-drag-region
+    data-tauri-drag-region={dragRegion(false)}
   >
     <!-- Only timed lyrics have the blank (a flex gap would still part an empty one from the first line). -->
-    {#if synced}<div class="ll__space" style:height="{lead}px" aria-hidden="true" data-tauri-drag-region></div>{/if}
+    {#if synced}<div class="ll__space" style:height="{lead}px" aria-hidden="true" data-tauri-drag-region={dragRegion(false)}></div>{/if}
     {#each lines as line, index (line.id)}
       {@const look = lineLook(index, currentIndex, synced)}
       {@const words = line.words ?? []}
       {@const seekable = onSeekLine !== undefined && line.timestampMs != null}
       {@const auxLines = aux?.[line.id] ?? []}
+      {@const kind = line.isInstrumental ? "instrumental" : words.length > 0 ? "words" : "text"}
       <!-- `data-tauri-drag-region` only when the line does not seek: the bare attribute is "direct click"
            in Tauri, so a seekable line keeping it would drag the window and swallow the tap. -->
       <!-- svelte-ignore a11y_no_noninteractive_tabindex: the line only takes a tabindex when it is role=button (seekable) -->
@@ -165,11 +175,11 @@
         dir="auto"
         data-line={line.id}
         data-active={look.role === "current" ? "true" : "false"}
-        data-contrast={look.role}
+        data-contrast={lineMark(look.role, kind)}
         data-content
         style:opacity={look.opacity}
         style:filter={look.blurPx > 0 ? `blur(${look.blurPx}px)` : undefined}
-        data-tauri-drag-region={seekable ? undefined : ""}
+        data-tauri-drag-region={dragRegion(seekable)}
         role={seekable ? "button" : undefined}
         tabindex={seekable ? -1 : undefined}
         aria-label={seekable && !line.isInstrumental ? `${t("goToLine")}: ${line.text}` : undefined}
@@ -191,7 +201,8 @@
                a bare text node is no event target, and wrapping words would otherwise kill the drag. -->
           {#each wordPieces(words, look.role === "current" ? activeWord : null, lineRole(index, currentIndex, synced)) as piece, wordIndex (wordIndex)}<span
               style:color={WORD_TONE_COLORS[piece.tone]}
-              data-tauri-drag-region={seekable ? undefined : ""}>{piece.text}</span
+              data-contrast={wordMark(look.role, piece.tone)}
+              data-tauri-drag-region={dragRegion(seekable)}>{piece.text}</span
             >{/each}
         {:else}
           {line.text}
@@ -206,12 +217,12 @@
             style:font-size="{auxLook(look).sizeRatio}em"
             style:font-weight={auxLook(look).weight}
             style:opacity={auxLook(look).opacity / look.opacity}
-            data-tauri-drag-region={seekable ? undefined : ""}>{text}</span
+            data-tauri-drag-region={dragRegion(seekable)}>{text}</span
           >
         {/each}
       </div>
     {/each}
-    {#if synced}<div class="ll__space" style:height="{trail}px" aria-hidden="true" data-tauri-drag-region></div>{/if}
+    {#if synced}<div class="ll__space" style:height="{trail}px" aria-hidden="true" data-tauri-drag-region={dragRegion(false)}></div>{/if}
   </div>
 </div>
 
@@ -237,8 +248,8 @@
     scrollbar-width: none;
     color: #fff;
     text-align: start;
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent 100%);
-    mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent 100%);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, transparent calc(var(--fade-top) / 2), #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent calc(100% - var(--fade-bottom) / 2), transparent 100%);
+    mask-image: linear-gradient(to bottom, transparent 0, transparent calc(var(--fade-top) / 2), #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent calc(100% - var(--fade-bottom) / 2), transparent 100%);
   }
   .ll__scroller::-webkit-scrollbar {
     display: none;
