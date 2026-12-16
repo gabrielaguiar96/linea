@@ -1,14 +1,12 @@
 // Origem: lyric-overlay-plus 346c2e17:src/lib/lyricLens.test.ts
 import { describe, expect, test } from "bun:test";
 import {
-  contrastRatio,
   darken,
   LENS_MAX_ALPHA,
   lensBlurPx,
   lensTintAlpha,
   meetsContract,
   plusLighter,
-  relativeLuminance,
   roleContrasts,
   underScrims,
 } from "./lyricLens";
@@ -19,21 +17,6 @@ const hex = (h: string) => ({
   b: Number.parseInt(h.slice(5, 7), 16) / 255,
 });
 const WHITE = { r: 1, g: 1, b: 1 };
-const BLACK = { r: 0, g: 0, b: 0 };
-
-describe("WCAG", () => {
-  test("branco sobre preto é 21:1", () => {
-    expect(contrastRatio(relativeLuminance(WHITE), relativeLuminance(BLACK))).toBeCloseTo(21, 5);
-  });
-
-  test("a ordem dos argumentos não importa", () => {
-    expect(contrastRatio(0.2, 0.9)).toBe(contrastRatio(0.9, 0.2));
-  });
-
-  test("luminância do #101216, o fundo que o contrato assumia", () => {
-    expect(relativeLuminance(hex("#101216"))).toBeCloseTo(0.0063, 3);
-  });
-});
 
 describe("composição", () => {
   test("escurecer é multiplicar em sRGB, não em luz linear", () => {

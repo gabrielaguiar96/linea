@@ -13,7 +13,7 @@
   import { artworkDataUrl } from "./lib/artwork";
   import { COMPACT_DEBOUNCE_MS, COMPACT_SIZE, restoreStillValid } from "./lib/autoCompact";
   import { DOCK_DEFAULT_HEIGHT } from "./lib/dock";
-  import { PFB_FIXTURES } from "./lib/fixtures";
+  import { fixtureFor } from "./lib/fixtures";
   import { type Hold, armHold, consumeHold, seekArrived } from "./lib/hold";
   import { instrumentalDisplayLines, instrumentalEndsAtMs, type LyricLine } from "./lib/instrumental";
   import { interpolatedPositionMs } from "./lib/playhead";
@@ -44,8 +44,11 @@
   type Size = { width: number; height: number };
   type Settings = WindowSettings;
 
-  /** `?fixture=<name>` renders a fixed surface (the snapshot rig); it changes nothing else. */
-  const fixture = PFB_FIXTURES[new URLSearchParams(location.search).get("fixture") ?? ""] ?? null;
+  /** `?fixture=<name>&tone=<dark|light>` renders a fixed surface (the snapshot rig); it changes nothing else. */
+  const fixture = (() => {
+    const query = new URLSearchParams(location.search);
+    return fixtureFor(query.get("fixture") ?? "", query.get("tone") === "light" ? "light" : "dark");
+  })();
 
   let view = $state(initialView);
   /** The cover as loaded, stamped with its URL: shown only while that URL is the track's. */
@@ -118,7 +121,7 @@
     title: fixture?.title ?? view.title ?? "",
     artist: fixture?.artist ?? view.artist ?? "",
     cover: fixture?.cover ?? cover,
-    // Every fixture cover is an image (`data:` SVG): the same path as a real cover, tint included.
+    // Every fixture cover is an image (a JPEG the gallery serves): the same path as a real cover, tint included.
     coverIsCss: false,
   });
 

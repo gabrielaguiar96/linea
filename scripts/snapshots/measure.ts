@@ -1,0 +1,133 @@
+// Expressions for the browser's `Runtime.evaluate`: they only read boxes, texts and pixels. The verdicts
+// are `check.ts`, which is tested without a browser.
+
+/**
+ * The boxes of every `[data-contrast="<role>"]`. The rectangle is the union of the `Range.getClientRects()`
+ * of the element's text nodes; for an `svg` it is the `getBoundingClientRect()`. The color is the computed
+ * `color`; for an `svg` it is the `fill` unless that is `none`, else the `stroke` (`currentColor` is the
+ * `color`: stroke icons have `fill="none"`, so they count by the stroke). The alpha is multiplied by the
+ * `opacity` of the element and of each ancestor. `inTopBar` marks the descendants of `[data-optic=top-bar]`.
+ */
+export const MARKED_BOXES = `(() => {
+  const parse = (css) => {
+    const m = css.match(/[\\d.]+/g);
+    if (css === "transparent" || !m || m.length < 3) return { r: 0, g: 0, b: 0, a: 0 };
+    return { r: +m[0], g: +m[1], b: +m[2], a: m.length > 3 ? +m[3] : 1 };
+  };
+  const rectOf = (el) => {
+    if (el instanceof SVGElement) {
+      const r = el.getBoundingClientRect();
+      return { x: r.x, y: r.y, width: r.width, height: r.height };
+    }
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!n.textContent.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      for (const r of range.getClientRects()) {
+        if (r.width === 0 || r.height === 0) continue;
+        x0 = Math.min(x0, r.left); y0 = Math.min(y0, r.top);
+        x1 = Math.max(x1, r.right); y1 = Math.max(y1, r.bottom);
+      }
+    }
+    if (x0 === Infinity) return null;
+    return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+  };
+  const colorOf = (el) => {
+    const style = getComputedStyle(el);
+    if (!(el instanceof SVGElement)) return parse(style.color);
+    const pick = (value) => (value.toLowerCase() === "currentcolor" ? style.color : value);
+    const fill = pick(style.fill);
+    return parse(fill !== "none" ? fill : pick(style.stroke));
+  };
+  const out = [];
+  document.querySelectorAll("[data-contrast]").forEach((el, i) => {
+    const rect = rectOf(el);
+    if (!rect) return;
+    const color = colorOf(el);
+    for (let a = el; a; a = a.parentElement) color.a *= +getComputedStyle(a).opacity;
+    const text = el.getAttribute("aria-label") || el.textContent.trim().replace(/\\s+/g, " ").slice(0, 40) || el.tagName.toLowerCase();
+    const topBar = document.querySelector("[data-optic=top-bar]");
+    out.push({
+      label: el.getAttribute("data-contrast") + ":" + text + "#" + i,
+      role: el.getAttribute("data-contrast"),
+      ...rect,
+      color,
+      inTopBar: !!topBar && topBar.contains(el) && topBar !== el,
+    });
+  });
+  return out;
+})()`;
+
+/**
+ * Hides what is marked and nothing else: color, fill, stroke and text-shadow go transparent. `!important`
+ * beats the inline `style:color` of the karaoke words. Not `visibility`: that would hide the background
+ * of a button too.
+ */
+export const HIDE_MARKED = `(() => {
+  const style = document.createElement("style");
+  style.id = "linea-hide-marked";
+  style.textContent = "[data-contrast], [data-contrast] * { color: transparent !important; -webkit-text-fill-color: transparent !important; fill: transparent !important; stroke: transparent !important; text-shadow: none !important; }";
+  document.head.appendChild(style);
+})()`;
+
+export const SHOW_MARKED = `document.getElementById("linea-hide-marked")?.remove()`;
+
+/** The visible texts outside `[data-content]` (the content is not the interface), and every `aria-label` and `title`. */
+export const VISIBLE_TEXTS = `(() => {
+  const out = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const text = n.textContent.replace(/\\s+/g, " ").trim();
+    const parent = n.parentElement;
+    if (!text || !parent || parent.closest("[data-content], script, style")) continue;
+    out.push(text);
+  }
+  document.querySelectorAll("[aria-label], [title]").forEach((el) => {
+    for (const name of ["aria-label", "title"]) {
+      const value = el.getAttribute(name);
+      if (value) out.push(value);
+    }
+  });
+  return out;
+})()`;
+
+/** The rectangles of every `[data-optic]`, by name. */
+export const OPTIC_GROUPS = `Array.from(document.querySelectorAll("[data-optic]")).map((el) => {
+  const r = el.getBoundingClientRect();
+  return { name: el.getAttribute("data-optic"), x: r.x, y: r.y, width: r.width, height: r.height };
+})`;
+
+/**
+ * Runs in a second target (`about:blank`) of the same Chrome: decodes the PNG into a canvas and, for each
+ * box (CSS pixels, scaled by `dpr`), returns the lightest and the darkest pixel inside it.
+ */
+export function WORST_PIXELS(
+  pngBase64: string,
+  boxes: { x: number; y: number; width: number; height: number }[],
+  dpr: number,
+): string {
+  return `(async () => {
+  const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64,${pngBase64}")).blob());
+  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(bitmap, 0, 0);
+  const lin = Array.from({ length: 256 }, (_, v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+  return ${JSON.stringify(boxes)}.map((box) => {
+    const x0 = Math.max(0, Math.floor(box.x * ${dpr}));
+    const y0 = Math.max(0, Math.floor(box.y * ${dpr}));
+    const x1 = Math.min(bitmap.width, Math.ceil((box.x + box.width) * ${dpr}));
+    const y1 = Math.min(bitmap.height, Math.ceil((box.y + box.height) * ${dpr}));
+    if (x1 <= x0 || y1 <= y0) return null;
+    const { data } = ctx.getImageData(x0, y0, x1 - x0, y1 - y0);
+    let light = null, dark = null, lightL = -1, darkL = 2;
+    for (let i = 0; i < data.length; i += 4) {
+      const l = 0.2126 * lin[data[i]] + 0.7152 * lin[data[i + 1]] + 0.0722 * lin[data[i + 2]];
+      if (l > lightL) { lightL = l; light = { r: data[i], g: data[i + 1], b: data[i + 2] }; }
+      if (l < darkL) { darkL = l; dark = { r: data[i], g: data[i + 1], b: data[i + 2] }; }
+    }
+    return { light, dark };
+  });
+})()`;
+}

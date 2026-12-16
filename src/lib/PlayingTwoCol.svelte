@@ -568,8 +568,8 @@
         {#if hovering && durationMs > 0}
           <span class="ptc__time">{formatTime(positionMs)} / {formatTime(durationMs)}</span>
         {/if}
-        <span class="ptc__title" data-tauri-drag-region>{title}</span>
-        {#if artist}<span class="ptc__artist" data-tauri-drag-region>{artist}</span>{/if}
+        <span class="ptc__title" data-tauri-drag-region data-content data-contrast="meta">{title}</span>
+        {#if artist}<span class="ptc__artist" data-tauri-drag-region data-content>{artist}</span>{/if}
       </div>
       <!-- No modo alto os slots dos skips são RESERVADOS (`reserveSkipSlots:
            true`); só o dock os esconde fora do hover.
@@ -736,6 +736,8 @@
               class:is-current={role === "current"}
               class:is-seekable={podeBuscarNaLinha && line.timestampMs != null}
               data-line={line.id}
+              data-content
+              data-contrast={role === "current" ? "current" : "inactive"}
               data-active={role === "current" ? "true" : "false"}
               style:opacity={LYRICS_OPACITY[role]}
               data-tauri-drag-region={podeBuscarNaLinha && line.timestampMs != null
