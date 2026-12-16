@@ -216,10 +216,11 @@ describe("player layout", () => {
     // 480 x 536: the strip from x 0 pads its text to 16; the lyrics match it.
     expect(lyricsText(playerLayout(480, 536))).toEqual({ padX: 16, fontPx: 24 });
     // 799 x 536: the video (and the strip) start at x 159; the lyrics take that column, 481 px of text,
-    // and the type from it, not from the window's 799.
+    // but the type still comes from the window's 799 (R16), as the panel is the window's width below.
     const short = playerLayout(799, 536);
     expect(short.strip.x).toBe(159);
-    expect(lyricsText(short)).toEqual({ padX: 159, fontPx: 24 });
+    expect(short.panel.width).toBe(799);
+    expect(lyricsText(short)).toEqual({ padX: 159, fontPx: (24 * 799) / 520 });
     // Beside: 24 px into the panel, as before.
     expect(lyricsText(playerLayout(1100, 600))).toEqual({ padX: LYRICS.youtubePadX, fontPx: 28 });
   });
