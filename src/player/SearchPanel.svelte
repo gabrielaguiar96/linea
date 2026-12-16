@@ -1,9 +1,12 @@
-<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/SearchBody.svelte (a variante de coluna, `InPlayerSearchColumn`: o campo-pílula de vidro no topo e a lista de cartões; a lupa é o botão de buscar e o ✕ da pílula limpa o campo; sem véu, título clássico, pôster de retomada, álbum nem seleção por teclado; a busca roda no Enter ou na lupa, nunca a cada tecla) -->
+<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/SearchBody.svelte (a variante de coluna, `InPlayerSearchColumn`: o campo no topo e a lista; o campo é um retângulo de 36 px de cantos de 10 e fundo branco 12%, a lista são linhas soltas sem cartão; a lupa é o botão de buscar e o ✕ do campo limpa o campo; sem véu, título clássico, pôster de retomada, álbum nem seleção por teclado; a busca roda no Enter ou na lupa, nunca a cada tecla) -->
 <script lang="ts">
   import { untrack } from "svelte";
-  import Icon from "../lib/Icon.svelte";
   import { type StringKey, t } from "../lib/i18n";
+  import { LIST, SEARCH, TOP_BAR } from "../lib/look";
+  import StateMessage from "../lib/StateMessage.svelte";
+  import StrokeIcon from "../lib/StrokeIcon.svelte";
   import type { SearchResult } from "../lib/state";
+  import { moreBelow } from "./moreBelow";
   import type { SearchSession, SearchView } from "./search";
   import { searchFieldRow } from "./searchFit";
   import SearchResultRow from "./SearchResultRow.svelte";
@@ -11,8 +14,9 @@
   /**
    * The YouTube search, in the panel: the old in-player search column. It runs on Enter or the
    * magnifier, never on every key. It searches YouTube Music, always (`music.rs`), and its error is
-   * the code the command gives (`network | changed`), shown as it is. Where no queue is shown (the
-   * regular window), `onAdd` is absent and the cards have no ＋.
+   * the code the command gives (`network | changed`), shown as it is. The results are loose rows in the
+   * order YouTube Music gives them, with no sections. Where no queue is shown (the regular window),
+   * `onAdd` is absent and the rows have no ＋.
    */
   let {
     session,
@@ -47,11 +51,9 @@
       void session.run();
     }}
   >
-    <!-- `resumeGlassBackground(Capsule, darkPlate: true)`: a black plate under the glass, so white
-         text stays legible on a light tint. -->
-    <div class="field" style:height="{row.height}px">
-      <button class="field__icon" type="submit" aria-label={t("searchButton")} title={t("searchButton")} data-action="search">
-        <Icon name="search" size={14} />
+    <div class="field" style:height="{row.height}px" style:border-radius="{SEARCH.fieldRadius}px" style:background={SEARCH.fieldFill}>
+      <button class="field__icon" type="submit" style:color={TOP_BAR.color} aria-label={t("searchButton")} title={t("searchButton")} data-action="search">
+        <StrokeIcon name="search" size={14} contrast="control" />
       </button>
       <input
         class="field__input"
@@ -64,9 +66,8 @@
         data-search-input
       />
       {#if view.query !== ""}
-        <span class="field__divider"></span>
-        <button class="field__close" type="button" aria-label={t("clearSearch")} title={t("clearSearch")} data-action="clearSearch" onclick={() => session.setQuery("")}>
-          <Icon name="close" size={11} />
+        <button class="field__close" type="button" style:color={TOP_BAR.color} aria-label={t("clearSearch")} title={t("clearSearch")} data-action="clearSearch" onclick={() => session.setQuery("")}>
+          <StrokeIcon name="close" size={12} contrast="control" />
         </button>
       {/if}
     </div>
@@ -74,18 +75,15 @@
 
   <div class="results" style:padding-bottom="{row.bottom}px">
     {#if view.searching}
-      <div class="searching">
-        <svg class="spinner" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
-          <circle cx="12" cy="12" r="10.9" pathLength="100" stroke-dasharray="70 30" stroke-dashoffset="-8" transform="rotate(-90 12 12)" />
-        </svg>
-        <p class="searching__label">{t("searching")}</p>
-      </div>
+      <StateMessage size="panel" spinner title={t("searching")} />
     {:else if view.error !== null}
-      <p class="hint hint--error" data-search-error={view.error} role="alert">{t(ERRORS[view.error] ?? "searchNetwork")}</p>
+      <div class="state" data-search-error={view.error} role="alert">
+        <StateMessage size="panel" title={t(ERRORS[view.error] ?? "searchNetwork")} />
+      </div>
     {:else if results !== null && results.length === 0}
-      <p class="hint">{t("searchNothing")}</p>
+      <StateMessage size="panel" title={t("searchNothing")} />
     {:else if results !== null}
-      <ol class="list">
+      <ol class="list" style:--fade="{LIST.fadePx}px" use:moreBelow>
         {#each results as result, index (`${index}:${result.videoId}`)}
           <li data-result-index={index}>
             <SearchResultRow {result} onPlay={() => onPlay(result)} onAdd={onAdd ? () => onAdd(result) : undefined} />
@@ -104,8 +102,7 @@
     min-height: 0;
   }
 
-  /* `InPlayerSearchColumn`: 12 at the sides; 12 above (16 in the old column, which had no bar over it
-     in the beside layout; here the pill bar or the strip is the neighbour) and 10 below the field.
+  /* 12 at the sides; 12 above and 10 below the field (the pill bar or the strip is the neighbour above).
      The vertical numbers come from `searchFieldRow` (compact in the short panels below the video). */
   .field-row {
     flex: none;
@@ -113,49 +110,37 @@
     padding: 12px 12px 10px;
   }
 
+  /* No border, no glass: the fill is white 12% (`SEARCH.fieldFill`). */
   .field {
     display: flex;
     align-items: center;
     width: 100%;
-    height: 44px;
     box-sizing: border-box;
-    border: 0.5px solid rgba(255, 255, 255, 0.22);
-    border-radius: 999px;
-    background:
-      linear-gradient(rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.1)),
-      rgba(0, 0, 0, 0.42);
-    backdrop-filter: blur(20px) saturate(130%);
-    -webkit-backdrop-filter: blur(20px) saturate(130%);
   }
 
-  .field__icon {
+  .field__icon,
+  .field__close {
     display: grid;
     flex: none;
     place-items: center;
     width: 36px;
-    height: min(36px, 100%);
-    margin-left: 6px;
+    height: 100%;
     padding: 0;
     border: 0;
-    border-radius: 50%;
-    color: rgba(255, 255, 255, 0.7);
+    border-radius: inherit;
     background: none;
     cursor: pointer;
-  }
-  .field__icon:hover {
-    color: #fff;
-    background: rgba(255, 255, 255, 0.08);
   }
 
   .field__input {
     flex: 1;
     min-width: 0;
-    padding: 0 10px 0 4px;
+    padding: 0 8px 0 0;
     border: 0;
     outline: none;
     /* `input` does not inherit the font: without this the field types in Arial. */
     font-family: inherit;
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 500;
     color: #fff;
     background: none;
@@ -164,47 +149,22 @@
     color: rgba(255, 255, 255, 0.5);
   }
 
-  .field__divider {
-    flex: none;
-    width: 1px;
-    height: 18px;
-    margin-right: 4px;
-    background: rgba(255, 255, 255, 0.18);
-  }
-
-  /* ✕ of 11 in a 36 × 36 target, inside the same capsule. */
-  .field__close {
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 36px;
-    height: min(36px, 100%);
-    margin-right: 4px;
-    padding: 0;
-    border: 0;
-    border-radius: 50%;
-    color: rgba(255, 255, 255, 0.78);
-    background: none;
-    cursor: pointer;
-  }
-
-  /* `SearchResultsList`: 10 at the sides (the old column), 14 below (or 4, compact). */
+  /* The rows start at the field's edges (12), each with its own 10 inside. */
   .results {
     display: flex;
     flex: 1;
     flex-direction: column;
     min-height: 0;
-    padding: 0 10px 14px;
+    padding: 0 12px 14px;
   }
 
-  /* `LazyVStack(spacing: 8)` + `.padding(.horizontal, 4)`. */
   .list {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 4px;
     min-height: 0;
     margin: 0;
-    padding: 0 4px;
+    padding: 0;
     overflow-y: auto;
     list-style: none;
     scrollbar-width: none;
@@ -212,57 +172,19 @@
   .list::-webkit-scrollbar {
     display: none;
   }
+  /* The bottom edge melts only while rows go on below (`moreBelow`): no row ends in a hard cut. */
+  .list:global([data-more-below="true"]) {
+    mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade)), transparent);
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade)), transparent);
+  }
   .list > li {
     display: flex;
     flex-direction: column;
     flex: none;
   }
 
-  .hint {
-    display: grid;
+  .state {
     flex: 1;
-    place-items: center;
-    margin: 0;
-    padding: 0 16px;
-    font-size: 13px;
-    color: rgba(255, 255, 255, 0.7);
-    text-align: center;
-  }
-  .hint--error {
-    color: #f0a35b;
-  }
-
-  .searching {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 12px;
-    pointer-events: none;
-  }
-  .searching__label {
-    margin: 0;
-    font-size: 13px;
-    font-weight: 500;
-    color: rgba(255, 255, 255, 0.72);
-  }
-  .spinner {
-    display: block;
-    fill: none;
-    stroke: rgba(255, 255, 255, 0.92);
-    stroke-width: 2.2;
-    stroke-linecap: round;
-    animation: spin 0.85s linear infinite;
-  }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .spinner {
-      animation: none;
-    }
+    min-height: 0;
   }
 </style>

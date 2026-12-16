@@ -10,17 +10,9 @@ export const UNPLAYABLE_REASONS: Record<Unplayable, StringKey> = {
   "embed-blocked": "unplayableEmbedBlocked",
 };
 
-/**
- * How many items come after the one playing: the N of "Up next · N".
- *
- * The old `upcomingItems` dropped the current item and everything before it from the list. Linea's
- * local queue keeps them on screen (a played item can be played again, moved or removed, and each
- * row's index is the one the queue commands take), so only the count is kept: the header says what
- * is still to come. With nothing playing, every item is still to come.
- */
+/** How many items come after the one playing: the N of "Up next · N" (`queueSections`' `next`). */
 export function upNextCount(queue: readonly QueueItem[], current: number | null): number {
-  const at = currentInQueue(queue, current);
-  return at === null ? queue.length : queue.length - at - 1;
+  return queueSections(queue, current).next.length;
 }
 
 /** The current index when it points inside the queue, `null` otherwise (nothing playing, or a stale index). */

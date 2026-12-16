@@ -426,7 +426,7 @@
       isPlaying={fixture?.youtube ? fixture.youtube.status.status === "playing" : playing}
       onRetry={fixture ? noop : retryNow}
       {retrying}
-      fixture={fixture?.youtube ? { tab: fixture.youtube.tab, query: fixture.youtube.query, results: fixture.youtube.results } : null}
+      fixture={fixture?.youtube ? { tab: fixture.youtube.tab, query: fixture.youtube.query, results: fixture.youtube.results, searching: fixture.youtube.searching, error: fixture.youtube.error } : null}
       onQueue={queueOp}
       onPlayResult={(result) => addResult(result, true)}
       onAddResult={(result) => addResult(result, false)}
