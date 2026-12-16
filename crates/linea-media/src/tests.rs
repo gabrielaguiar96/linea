@@ -282,6 +282,32 @@ mod own_session {
         }
     }
 
+    /// The search names the artist ("Olivia Rodrigo"); the webview's session may name the channel
+    /// ("OliviaRodrigoVEVO", seen on MPRIS). The match reads both as channel names, so the session is
+    /// Linea's own from the `Load`, before the first report (`final-fix-report.md`, concern 3).
+    #[test]
+    fn the_session_of_a_vevo_channel_is_own_before_any_report() {
+        let cell = OwnCell::default();
+        let item = QueueItem {
+            video_id: "OA2YUsJyQI0".into(),
+            title: Some("the cure".into()),
+            channel: Some("Olivia Rodrigo".into()),
+            duration_ms: Some(214_000),
+            thumbnail_url: None,
+            unplayable: None,
+            from: ItemSource::Innertube,
+        };
+        let player = YouTubePlayer::with_own_cell(Queue { items: vec![item], current: None, position_ms: 0 }, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone());
+        player.show();
+        player.frame_ready(player.state().session);
+        player.queue(QueueOp::Play { index: 0 });
+        for (os, source) in [(Os::Mac, MAC_WEBVIEW), (Os::Windows, WINDOWS_WEBVIEW)] {
+            let own = OwnIdentity::for_os(os, Path::new(EXE), cell.clone());
+            assert!(is_own_session(&session(source, "OliviaRodrigoVEVO", true, 0), &own), "{os:?}");
+            assert!(!is_own_session(&session(source, "Olivia Rodrigo Fans", true, 0), &own), "{os:?}: another channel");
+        }
+    }
+
     #[test]
     fn the_own_session_stays_filtered_after_leave_and_hide() {
         let (cell, player) = cell_with("Ed Sheeran");
