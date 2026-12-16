@@ -35,8 +35,12 @@ pub const POPUP_GAP_MS: u64 = 5_000;
 
 /// How long after the person's last click or key press in the app a new window is still theirs
 /// (macOS and Linux, [`Gestures`]): the click reaches the app, then the page, then the hook, within
-/// a few tens of ms.
+/// a few tens of ms. One press is one gesture: the first window after it takes it.
 pub const GESTURE_MS: u64 = 1_000;
+
+/// WebView2 requests kept for the hook to match (Windows, [`Gestures`]): a request the hook never
+/// takes (a `window.open` to `about:blank`) is dropped by a later match or past this many.
+pub const REQUESTS_KEPT: usize = 16;
 
 /// The one rule for when the browser opens, on the monotonic clock: a window from a gesture always
 /// opens; one with no gesture opens only when nothing opened in the last [`POPUP_GAP_MS`] (then it
@@ -58,10 +62,12 @@ impl PopupGate {
 /// Whether a new window comes from the person, by one rule per OS (wry's hook gives no gesture flag):
 /// - Windows: WebView2's own `IsUserInitiated` for that very request, read by a second
 ///   `NewWindowRequested` handler, which runs before wry's hook (wry posts the hook to the message
-///   loop): one entry per request, in order;
+///   loop). The hook takes the entry for its URL; older entries (requests the hook never took) go
+///   with it, and at most [`REQUESTS_KEPT`] are kept;
 /// - macOS and Linux: a mouse button or a key pressed in the app within [`GESTURE_MS`] before the
-///   request (an AppKit local event monitor; GTK's press events on the webview). A script can open a
-///   window, never press a key or a button.
+///   request (an AppKit local event monitor; GTK's press events on the webview), taken by the first
+///   window after it: one press, one window. A script can open a window, never press a key or a
+///   button.
 #[derive(Default)]
 pub struct Gestures {
     input: Mutex<Option<Instant>>,
@@ -75,21 +81,34 @@ impl Gestures {
         *self.input.lock().unwrap_or_else(|e| e.into_inner()) = Some(at);
     }
 
-    /// A press within [`GESTURE_MS`] before `now`.
-    pub fn pressed_recently(&self, now: Instant) -> bool {
-        self.input.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|at| now.saturating_duration_since(at) <= Duration::from_millis(GESTURE_MS))
+    /// A press within [`GESTURE_MS`] before `now`, not taken yet: this window takes it.
+    pub fn take_press(&self, now: Instant) -> bool {
+        let mut input = self.input.lock().unwrap_or_else(|e| e.into_inner());
+        let fresh = input.is_some_and(|at| now.saturating_duration_since(at) <= Duration::from_millis(GESTURE_MS));
+        *input = None;
+        fresh
     }
 
     /// WebView2 asked for a window to `url`, `user_initiated` or not (Windows; the other systems only
     /// test it).
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn requested(&self, url: String, user_initiated: bool) {
-        self.requests.lock().unwrap_or_else(|e| e.into_inner()).push_back((url, user_initiated));
+        let mut requests = self.requests.lock().unwrap_or_else(|e| e.into_inner());
+        requests.push_back((same_url(&url), user_initiated));
+        while requests.len() > REQUESTS_KEPT {
+            requests.pop_front();
+        }
     }
 
-    /// The oldest request's flag, when it is for `url`; anything else is no gesture (Windows).
+    /// The flag of the oldest request for `url`, which goes with every request before it (Windows).
+    /// No request for `url`: no gesture.
     pub fn take_request(&self, url: &str) -> bool {
-        self.requests.lock().unwrap_or_else(|e| e.into_inner()).pop_front().is_some_and(|(asked, user)| user && asked == url)
+        let url = same_url(url);
+        let mut requests = self.requests.lock().unwrap_or_else(|e| e.into_inner());
+        match requests.iter().position(|(asked, _)| *asked == url) {
+            Some(index) => requests.drain(..=index).last().is_some_and(|(_, user)| user),
+            None => false,
+        }
     }
 
     /// The rule of this OS for the window to `url` asked for at `now`.
@@ -97,9 +116,14 @@ impl Gestures {
         if cfg!(windows) {
             self.take_request(url)
         } else {
-            self.pressed_recently(now)
+            self.take_press(now)
         }
     }
+}
+
+/// A URL as WebView2 and the hook both name it: parsed (the hook gets a parsed `Url`), else as is.
+fn same_url(url: &str) -> String {
+    tauri::Url::parse(url).map(String::from).unwrap_or_else(|_| url.to_string())
 }
 
 /// A reading of the window, `(visible, minimized)`, as the player is told it. A minimized window
@@ -482,13 +506,14 @@ mod tests {
     #[test]
     fn a_press_is_a_gesture_for_a_second() {
         let (gestures, t) = (Gestures::default(), Instant::now());
-        assert!(!gestures.pressed_recently(t), "no press yet");
+        assert!(!gestures.take_press(t), "no press yet");
         gestures.pressed(t);
-        assert!(gestures.pressed_recently(t + ms(GESTURE_MS)));
-        assert!(!gestures.pressed_recently(t + ms(GESTURE_MS + 1)));
+        assert!(gestures.take_press(t + ms(GESTURE_MS)));
+        gestures.pressed(t);
+        assert!(!gestures.take_press(t + ms(GESTURE_MS + 1)));
         // A press read just after the request was asked for (the monitor ran first) still counts.
         gestures.pressed(t + ms(5_000));
-        assert!(gestures.pressed_recently(t + ms(4_999)));
+        assert!(gestures.take_press(t + ms(4_999)));
     }
 
     #[test]
@@ -502,6 +527,46 @@ mod tests {
         // A request that is not the hook's (out of step) never counts as a gesture.
         gestures.requested("https://www.youtube.com/watch?v=b".into(), true);
         assert!(!gestures.take_request("https://www.youtube.com/watch?v=c"));
+    }
+
+    #[test]
+    fn one_press_lets_one_window_through() {
+        // A click, then the frame's script opens windows in a loop: the click is one gesture, so one
+        // window opens by it and the rest fall under the gap.
+        let (gestures, gate, t) = (Gestures::default(), PopupGate::default(), Instant::now());
+        gestures.pressed(t);
+        assert!(gestures.take_press(t + ms(10)), "the window the click asked for");
+        assert!(!gestures.take_press(t + ms(20)), "the press is spent");
+        assert!(gate.allow(t + ms(10), true));
+        assert!(!gate.allow(t + ms(20), false), "the next one is a script's, within the gap");
+        // Keys typed one after another are one gesture each.
+        gestures.pressed(t + ms(100));
+        assert!(gestures.take_press(t + ms(110)));
+        gestures.pressed(t + ms(200));
+        assert!(gestures.take_press(t + ms(210)));
+        assert!(!gestures.take_press(t + ms(220)));
+    }
+
+    #[test]
+    fn a_request_the_hook_never_saw_never_shifts_the_next() {
+        // `window.open('about:blank')` reaches WebView2's event, never the hook's open-in-browser path:
+        // its entry must not take the place of the person's next click.
+        let gestures = Gestures::default();
+        gestures.requested("about:blank".into(), false);
+        gestures.requested("https://www.youtube.com/watch?v=a".into(), true);
+        assert!(gestures.take_request("https://www.youtube.com/watch?v=a"), "the click's own flag");
+        assert!(!gestures.take_request("about:blank"), "older entries went with the match");
+        // The same URL as WebView2 and as the hook's parsed `Url` (a bare host gains its "/").
+        gestures.requested("https://www.youtube.com".into(), true);
+        assert!(gestures.take_request("https://www.youtube.com/"));
+        // Entries no hook takes are bounded.
+        for k in 0..(4 * REQUESTS_KEPT) {
+            gestures.requested(format!("about:blank#{k}"), false);
+        }
+        assert_eq!(gestures.requests.lock().unwrap().len(), REQUESTS_KEPT);
+        gestures.requested("https://www.youtube.com/watch?v=b".into(), true);
+        assert!(gestures.take_request("https://www.youtube.com/watch?v=b"));
+        assert!(gestures.requests.lock().unwrap().is_empty());
     }
 
     #[test]
