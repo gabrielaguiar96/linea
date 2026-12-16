@@ -29,9 +29,10 @@ use linea_core::playback::NowPlaying;
 /// freezes the lyrics for its last 14 s but keeps the track, its lyrics and its sync session).
 pub const QUIET_LIMIT_MS: u64 = 30_000;
 
-/// The answer a player gave last, and since when it has not answered.
+/// The answer a player gave last (its tracks: one player, or every session under one app id), and
+/// since when it has not answered.
 struct Answer {
-    track: Option<NowPlaying>,
+    tracks: Vec<NowPlaying>,
     quiet_since: Option<u64>,
 }
 
@@ -76,22 +77,29 @@ impl Presence {
     /// The track of the listed player `name` after its read (`outcome`: its track, or no answer), at
     /// `now_ms`: its answer, or without one its last answer under the limit.
     pub(crate) fn answered<E: std::fmt::Display>(&mut self, name: &str, outcome: Result<Option<NowPlaying>, E>, now_ms: u64) -> Option<NowPlaying> {
+        self.answered_all(name, outcome.map(|track| track.into_iter().collect()), now_ms).into_iter().next()
+    }
+
+    /// [`Presence::answered`] for a name that stands for several players read together (the GSMTC
+    /// sessions under one app id): their tracks when every read answered, or else the name's last
+    /// full answer under the limit.
+    pub(crate) fn answered_all<E: std::fmt::Display>(&mut self, name: &str, outcome: Result<Vec<NowPlaying>, E>, now_ms: u64) -> Vec<NowPlaying> {
         let kind = self.kind;
         match outcome {
-            Ok(track) => {
-                let previous = self.answers.insert(name.to_string(), Answer { track: track.clone(), quiet_since: None });
+            Ok(tracks) => {
+                let previous = self.answers.insert(name.to_string(), Answer { tracks: tracks.clone(), quiet_since: None });
                 if previous.is_some_and(|answer| answer.quiet_since.is_some()) {
                     tracing::info!(player = %name, "{kind} answers again");
                 }
-                track
+                tracks
             }
             Err(error) => {
-                let answer = self.answers.entry(name.to_string()).or_insert(Answer { track: None, quiet_since: None });
+                let answer = self.answers.entry(name.to_string()).or_insert(Answer { tracks: Vec::new(), quiet_since: None });
                 if answer.quiet_since.is_none() {
                     tracing::warn!(player = %name, %error, "{kind} did not answer: read as its last answer");
                 }
                 let since = *answer.quiet_since.get_or_insert(now_ms);
-                answer.track.as_ref().map(|track| held(track, since, now_ms))
+                answer.tracks.iter().map(|track| held(track, since, now_ms)).collect()
             }
         }
     }
@@ -121,6 +129,6 @@ impl Presence {
         }
         let mut names: Vec<String> = self.listed.iter().cloned().collect();
         names.sort();
-        names.iter().filter_map(|name| self.answered(name, Err::<Option<NowPlaying>, _>("the list did not answer"), now_ms)).collect()
+        names.iter().flat_map(|name| self.answered_all(name, Err::<Vec<NowPlaying>, _>("the list did not answer"), now_ms)).collect()
     }
 }
