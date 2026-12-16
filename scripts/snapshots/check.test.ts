@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Box, ROLE_MIN, contrastOf, englishLeaks, marginFailures, opticFailures } from "./check";
+import { type Box, ROLE_MIN, boxVerdict, contrastOf, englishLeaks, marginFailures, opticFailures } from "./check";
 
 const SIZE = { width: 380, height: 600 };
 const box = (over: Partial<Box> = {}): Box => ({
@@ -61,5 +61,22 @@ describe("inglês", () => {
       "Up next · 3",
       "Now playing: Gravity",
     ]);
+  });
+
+  test("a_text_that_is_the_portuguese_of_another_key_is_not_a_leak", () => {
+    const table = {
+      en: { a: "Close", b: "Play" },
+      "pt-BR": { a: "Fechar", b: "Close" },
+    };
+    expect(englishLeaks(["Close", "Fechar", "Play"], table)).toEqual(["Play"]);
+  });
+});
+
+describe("caixa sem medida", () => {
+  test("a_box_with_no_pixels_is_unmeasured_and_fails", () => {
+    const verdict = boxVerdict(box(), null);
+    expect(verdict).toMatchObject({ ratio: null, pass: false, measured: false });
+    const ok = boxVerdict(box(), { light: { r: 0, g: 0, b: 0 }, dark: { r: 0, g: 0, b: 0 } });
+    expect(ok).toMatchObject({ pass: true, measured: true });
   });
 });
