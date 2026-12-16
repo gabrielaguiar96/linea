@@ -39,6 +39,8 @@
    *  it belongs to. */
   let loaded = { loadId: 0, videoId: "" };
   let previous = { loadId: 0, videoId: "" };
+  /** The player said something (a state change) since the last `load`: it took that load. */
+  let heardSinceLoad = false;
 
   const toParent = (message) => {
     if (parentOrigin !== null) window.parent.postMessage(Object.assign({ linea: 1 }, message), parentOrigin);
@@ -49,14 +51,18 @@
   // previous video's. With no id at all (no data yet, or a load that never got any: the anti-bot
   // screen's second form stays at −1), the reading names the last load's video, so the parent still
   // hears a load that never starts.
-  // An error is tagged with the load it belongs to (`loadId`): the last one, unless the player's data
-  // still names another video, and then it is the previous load's (a late error, fired before the
-  // player took the last load: it never marks the new video). The title and author go only when the
-  // player's data is that video's.
+  // An error is tagged with the load it belongs to (`loadId`): the last one, unless it is a late error
+  // of the previous load, fired before the player took the last one (it never marks the new video):
+  // - the player's data still names another video than the last load's;
+  // - or the last load is the same video again and the player has said nothing since it (no state
+  //   change): its data cannot tell the two loads apart. Every error measured came after a state
+  //   change of its own load (state 3 at 12–194 ms, the error after it: embed gate, run 49715929081).
+  // The title and author go only when the player's data is that video's.
   const snapshot = (error) => {
     const player = frame.player;
     const data = player.getVideoData() || {};
-    const late = error !== null && !!data.video_id && data.video_id !== loaded.videoId;
+    const replayed = previous.loadId > 0 && previous.videoId === loaded.videoId;
+    const late = error !== null && ((!!data.video_id && data.video_id !== loaded.videoId) || (replayed && !heardSinceLoad));
     const videoId = error === null || late ? data.video_id || loaded.videoId : loaded.videoId || data.video_id || "";
     if (!videoId) return null;
     const own = data.video_id === videoId;
@@ -109,6 +115,7 @@
       case "load": {
         previous = loaded;
         loaded = { loadId: typeof command.loadId === "number" ? command.loadId : 0, videoId: command.videoId };
+        heardSinceLoad = false;
         const args = { videoId: command.videoId, startSeconds: command.startMs / 1000 };
         if (command.play) player.loadVideoById(args);
         else player.cueVideoById(args);
@@ -155,6 +162,7 @@
           window.setInterval(() => report(null), SNAPSHOT_MS);
         },
         onStateChange: (event) => {
+          heardSinceLoad = true;
           announce("linea-frame:state", event.data);
           report(null);
         },
