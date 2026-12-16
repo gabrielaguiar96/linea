@@ -1,5 +1,6 @@
 // The window's resize events, as the page sees them, for the e2e that check how the window moves
-// (player.e2e, ui.e2e): a recorder installed in the page once, and the events of one step cut out of it.
+// (player.e2e, ui.e2e): a recorder installed in the page once, and the events of one step cut out of it;
+// and the wait for the window at a size, the same in both.
 
 /** One DOM `resize`: `[performance.now(), innerWidth, innerHeight, data-surface]`. */
 export type Resize = [number, number, number, string];
@@ -15,3 +16,15 @@ export const resizes = async (evaluate: (expression: string) => Promise<string>)
 
 /** The events of one step: from its mark up to the next step's. */
 export const between = (events: Resize[], from: number, to = Infinity) => events.filter(([t]) => t >= from && t < to);
+
+export type WindowSize = { width: number; height: number };
+
+/** The window at `size`, without asking for it (the mini-player's is fixed: asking moves nothing), as
+ *  `windowIsWith(until, read)(size)`: `until` is the file's wait, `read` its reading of the window. */
+export const windowIsWith =
+  (until: (condition: () => Promise<boolean>) => Promise<boolean>, read: () => Promise<WindowSize>) =>
+  (size: WindowSize) =>
+    until(async () => {
+      const now = await read();
+      return now.width === size.width && now.height === size.height;
+    });

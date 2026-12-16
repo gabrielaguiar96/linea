@@ -35,7 +35,7 @@ import { STRINGS } from "../../src/lib/i18n";
 import { lineaE2ELyrics } from "./lyrics-fake";
 import { SYNC_PILL_BAND } from "../../src/lib/syncPill";
 import { type Pill, PILL_PROBE, clear } from "./pill-probe";
-import { RECORDER, type Resize, between, resizes } from "./resize-recorder";
+import { RECORDER, type Resize, between, resizes, windowIsWith } from "./resize-recorder";
 import { CATALOG, startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
@@ -146,12 +146,8 @@ async function laidOutAt(size: { width: number; height: number }): Promise<boole
   return until(async () => laidOutIs(await evaluate(LAID_OUT), size));
 }
 
-/** The window at `size`, without asking for it (the mini-player's is fixed: asking moves nothing). */
-const windowIs = (size: { width: number; height: number }) =>
-  until(async () => {
-    const w = await windowInfo();
-    return w.width === size.width && w.height === size.height;
-  });
+/** The window at `size`, without asking for it (`windowIsWith`). */
+const windowIs = windowIsWith(until, windowInfo);
 
 /** Every test starts here: no fake track, an empty queue, the mode closed and its remembered size back
  *  at its default, the bar released, and the window shown as the mini-player of nothing playing. */

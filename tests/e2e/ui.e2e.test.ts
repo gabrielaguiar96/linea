@@ -10,7 +10,7 @@ import { STRINGS } from "../../src/lib/i18n";
 import { startLyricsFake } from "./lyrics-fake";
 import { SYNC_PILL_BAND } from "../../src/lib/syncPill";
 import { type Pill, PILL_PROBE, PILL_TEXT, clear } from "./pill-probe";
-import { RECORDER, between, resizes } from "./resize-recorder";
+import { RECORDER, between, resizes, windowIsWith } from "./resize-recorder";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
 const ctl = (...argv: string[]) => run(argv, { port });
@@ -40,12 +40,8 @@ async function until(condition: () => Promise<boolean>, timeoutMs = HANG): Promi
 const surfaceIs = (surface: string) => until(async () => (await dom()).includes(`data-surface="${surface}"`));
 const surfaceNow = () => evaluate("document.getElementById('linea')?.dataset.surface ?? ''");
 
-/** The window at `size`, without asking for it. */
-const windowIs = (size: { width: number; height: number }) =>
-  until(async () => {
-    const now = await windowSize();
-    return now.width === size.width && now.height === size.height;
-  });
+/** The window at `size`, without asking for it (`windowIsWith`). */
+const windowIs = windowIsWith(until, windowSize);
 
 /** The window at `size`, asked again while something else still moves it: the mini-player of a moment
  *  ago is fixed until its rule lets go (`COMPACT_DEBOUNCE_MS` after the lyrics come), and gives back the
@@ -111,6 +107,8 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     // The switch is a short fade of the new layout, with no exit: the old one goes at once, so a quick
     // run across the line (750) never leaves two transports mounted.
     await play("the cure", 60_000);
+    // Asked after the track plays: run alone, the app opens on nothing playing, the fixed mini-player.
+    expect(await windowAt({ width: 740, height: 560 })).toBe(true);
     for (const size of ["740x560", "760x560", "740x560", "760x560"]) expect((await ctl("window", "--size", size)).code).toBe(0);
     expect(await surfaceIs("wide")).toBe(true);
     const transports = () => evaluate("String(document.querySelectorAll('[data-action=playPause]').length)");
@@ -124,6 +122,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
 
   test("the_bar_sits_over_the_cover_column_and_never_over_the_lyrics", async () => {
     await play("the cure", 60_000);
+    expect(await windowAt({ width: 420, height: 640 })).toBe(true);
     const rects = async () =>
       JSON.parse(
         await evaluate(
@@ -320,8 +319,8 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
 
   test("plain lyrics whose sync found no audio say plainly they have no timing", async () => {
     // LINEA_SYNC_OFFLINE=1 and no audio given: the sync ends `unavailable`, deterministically.
-    await ctl("window", "--size", "380x600");
     await play("plain song", 15_000);
+    expect(await windowAt({ width: 380, height: 600 })).toBe(true);
     expect(await until(async () => (await state()).lyrics.sync?.status === "unavailable")).toBe(true);
     const shown = await state();
     expect(shown.lyrics.document?.synced).toBe(false);
@@ -350,9 +349,9 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     // A duration of 0 is a player that has not read it: no sync session can start (no upload is
     // the equivalent without one), and after the hub's wait (`DURATION_WAIT_MS`, 5 s) the sync is
     // unavailable, so the grey lines say why.
-    await ctl("window", "--size", "380x600");
     await ctl("fake", "--title", "plain song no duration", "--artist", "Olivia Rodrigo", "--duration", "0", "--position", "15000");
     expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
+    expect(await windowAt({ width: 380, height: 600 })).toBe(true);
     expect((await state()).lyrics.document?.synced).toBe(false);
     let sync: unknown = null;
     const said = await until(async () => {
@@ -374,8 +373,11 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     // (LINEA_SYNC_OFFLINE=1) the sync of timed lyrics ends `unavailable`, and the pill says the
     // timing is the lyrics source's for 4 s, as the old "approximate timing" pill did; then it goes,
     // and its band stays: the lines never jump when the pill comes or goes.
+    // Asked before the track too, so the cue is laid out at this size from its first frame when the
+    // window is free; after it, for a run alone, which opens on the fixed mini-player of nothing playing.
     await ctl("window", "--size", "820x560");
     await play("the cure", 15_000);
+    expect(await windowAt({ width: 820, height: 560 })).toBe(true);
     const source = [STRINGS.en.syncUnavailable, STRINGS["pt-BR"].syncUnavailable];
     let seen: Pill | null = null;
     expect(await until(async () => {
@@ -397,8 +399,8 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
   test("the_bottom_block_and_the_bar_are_always_shown", async () => {
     // The owner's rule (2026-12-16): the transport, the title and the bar never wait for the pointer.
     // No mouse event at all here: each is laid out and fully opaque at rest.
-    await ctl("window", "--size", "380x600");
     await play("the cure", 60_000);
+    expect(await windowAt({ width: 380, height: 600 })).toBe(true);
     expect(await surfaceIs("column")).toBe(true);
     // Shown means: the opacity multiplied up every ancestor is 1 (a fade on a parent, the old hover
     // and idle look, would hide it all the same), not `visibility: hidden`, and inside the window.
