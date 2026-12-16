@@ -813,9 +813,12 @@
         />
       {/if}
 
-      <!-- Os tempos foram fabricados: dizer isso é obrigação, não enfeite. Fora
-           do fluxo de altura, como no nativo (não reflui a letra). -->
-      <!-- Sem selo sobre a busca (`pillText`). -->
+      <!-- O selo (`pillText`): o tempo aproximado, que é obrigação dizer, ou o
+           estado da sincronia. Ele mesmo fica fora do fluxo (absoluto, no topo),
+           mas enquanto aparece a rolagem da letra começa abaixo dele
+           (`pillBand`, `SYNC_PILL_CLEARANCE` = 44 px): a letra desce 44 px quando
+           o selo chega e sobe quando ele sai, e a linha atual é recentrada.
+           Sem selo sobre a busca. -->
       {#if pillText !== null}
         <SyncPill text={pillText} sync={pillText === syncText} />
       {/if}

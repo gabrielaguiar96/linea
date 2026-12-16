@@ -156,6 +156,18 @@ async function searchInUi(query: string) {
 const ROW_ART_DRAWN = (n: number) =>
   `String((() => { const rows = [...document.querySelectorAll('[data-result-index]')].slice(0, ${n}); return rows.length === ${n} && rows.every((r) => { const imgs = [...r.querySelectorAll('[data-thumb] img')]; return imgs.length > 0 && imgs.every((i) => i.complete && i.naturalWidth > 0); }); })())`;
 
+/** Where each search card's ＋ sits: inside its card, at its right (within the card's 10 px
+ *  padding), centred on the title's row (its centre between the title's top and bottom), with the
+ *  subtitle under it; and each card keeps its one height (`RESULT_CARD_HEIGHT`, 90 px), never taller
+ *  for a ＋ wrapped below the text. With the layout and the panel's width. */
+const ADD_PLACEMENT = `JSON.stringify({ layout: document.querySelector('[data-player-layout]')?.dataset.playerLayout ?? '', panel: Math.round(document.querySelector('[data-result-index]')?.closest('.yt__panel')?.getBoundingClientRect().width ?? -1), cards: [...document.querySelectorAll('[data-result-index]')].map((li) => { const card = li.firstElementChild.getBoundingClientRect(); const add = li.querySelector('[data-action=resultAdd]').getBoundingClientRect(); const title = li.querySelector('[data-title]').getBoundingClientRect(); const sub = li.querySelector('[data-kind]').parentElement.getBoundingClientRect(); const mid = (add.top + add.bottom) / 2; return { height: Math.round(card.height), inside: add.left >= card.left && add.right <= card.right && add.top >= card.top && add.bottom <= card.bottom, right: Math.round(card.right - add.right), titleRow: mid >= title.top && mid <= title.bottom && add.left >= title.right, underAdd: sub.top >= add.bottom - 0.5 }; }) })`;
+
+/** Every card's ＋ where `ADD_PLACEMENT` wants it. */
+function expectAddPlacement(seen: { layout: string; cards: { height: number; inside: boolean; right: number; titleRow: boolean; underAdd: boolean }[] }, layout: string, count: number) {
+  expect(seen.layout).toBe(layout);
+  expect(seen.cards).toEqual(Array(count).fill({ height: 90, inside: true, right: 10, titleRow: true, underAdd: true }));
+}
+
 /** Elements inside a glass card (a search result's or a queue item's, `backdrop-filter`) that carry a
  *  CSS `filter`: WebKitGTK's software path paints such a nested filter as a transparent block at the
  *  window's top-left (measured over the ✕ in the real-YouTube captures), so there must be none. */
@@ -304,6 +316,10 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     // Each card says it is a video, as YouTube Music does, and has its ＋ (the queue is right here).
     expect(await evaluate("JSON.stringify([...document.querySelectorAll('[data-result-index] [data-kind]')].map((e) => e.dataset.kind))")).toBe(JSON.stringify(["video", "video", "video", "video"]));
     expect(await evaluate("String(document.querySelectorAll('[data-result-index] [data-action=resultAdd]').length)")).toBe("4");
+    // Its ＋ at the card's right, on the title's row, and no card taller for it.
+    const placed = JSON.parse(await evaluate(ADD_PLACEMENT));
+    console.log(`MEASURE add ${process.platform} 960x600: ${JSON.stringify(placed)}`);
+    expectAddPlacement(placed, "beside", 4);
     // "Play" on the first result: added next and played, in one step; the lyrics' 3 s run from the click.
     const sent = Date.now();
     expect((await ctl("click", '[data-result-index="0"] [data-action=resultPlay]')).code).toBe(0);
@@ -670,6 +686,11 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect(await until(async () => (JSON.parse(await evaluate(RESULT_LENGTHS)) as { layout: string }).layout === "beside")).toBe(true);
     await Bun.sleep(300);
     expect(JSON.parse(await evaluate(RESULT_LENGTHS))).toEqual({ layout: "beside", lengths: [["· 0:20", true]] });
+    // The ＋ stays at the right, on the title's row, in the narrowest card too (the panel's 320 px).
+    const narrow = JSON.parse(await evaluate(ADD_PLACEMENT));
+    console.log(`MEASURE add ${process.platform} 810x520: ${JSON.stringify(narrow)}`);
+    expect(narrow.panel).toBe(320);
+    expectAddPlacement(narrow, "beside", 1);
     // Chosen, it plays as any video does.
     expect((await ctl("click", '[data-result-index="0"] [data-action=resultPlay]')).code).toBe(0);
     expect(await playerIs("playing", "lineasong01")).toBe(true);

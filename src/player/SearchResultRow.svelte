@@ -11,9 +11,12 @@
 
   /**
    * One search result: the same glass card as the queue's row (in the old app both lists were the
-   * same row design). Pressing the card plays the video (added next, and played); the ＋ beside it
-   * adds it to the end of the queue, and is left out where no queue is shown (`onAdd` absent: the
-   * regular window). The thumbnail that starts playback is 128 × 72 (YouTube's rule: at least
+   * same row design). Pressing the card plays the video (added next, and played); the ＋ at the
+   * card's right, on the title's row, adds it to the end of the queue, and is left out where no queue
+   * is shown (`onAdd` absent: the regular window). The ＋ stays there at every width the mode allows
+   * (the narrowest card is the 320 px panel beside the video, `PANEL_MIN`): the title gives way
+   * beside it, and the subtitle (badge, channel, length) takes the text's whole width under both.
+   * The card's play button lies under its content, the whole card (a button cannot hold the ＋). The thumbnail that starts playback is 128 × 72 (YouTube's rule: at least
    * 120 × 70). A song's art is square: it is shown whole, centred, over a blurred copy of itself
    * that fills the plate, so neither the cover is cropped nor the card gets bars. The badge says
    * which of the two it is, as YouTube Music does ("Song" / "Video").
@@ -69,12 +72,11 @@
   style:border-radius="{ROW.cardRadius}px"
   style:--row-fill="rgba(255,255,255,{fill})"
   style:--row-stroke-top="rgba(255,255,255,{strokeTop})"
-  style:--row-pad-y="{ROW.paddingY}px"
-  style:--row-text-x="{ROW.paddingX + THUMB.width + ROW.gap}px"
   onmouseenter={() => (hovering = true)}
   onmouseleave={() => (hovering = false)}
 >
-  <button class="row__main" type="button" style:gap="{ROW.gap}px" aria-label="{t('play')}: {result.title}" data-action="resultPlay" onclick={onPlay}>
+  <button class="row__play" type="button" aria-label="{t('play')}: {result.title}" data-action="resultPlay" onclick={onPlay}></button>
+  <span class="row__body" style:gap="{ROW.gap}px">
     <span class="row__thumb" style:width="{THUMB.width}px" style:height="{THUMB.height}px" style:border-radius="{ROW.thumbRadius}px" data-thumb>
       {#if thumb && result.kind === "song"}
         {#if backdrop}<img class="row__backdrop" src={backdrop} alt="" data-song-backdrop />{/if}
@@ -84,22 +86,24 @@
       {/if}
     </span>
     <span class="row__text">
-      <span class="row__title" style:font-size="{ROW.titleSize}px">{result.title}</span>
+      <span class="row__head">
+        <span class="row__title" style:font-size="{ROW.titleSize}px" data-title>{result.title}</span>
+        {#if onAdd}
+          <button class="row__add" type="button" aria-label={t("addToQueue")} title={t("addToQueue")} data-action="resultAdd" onclick={onAdd}>
+            <Icon name="plus" size={13} />
+          </button>
+        {/if}
+      </span>
       <span class="row__subtitle" style:font-size="{ROW.subtitleSize}px" style:color="rgba(255,255,255,{ROW.subtitleOpacity})">
         <!-- In the old card the badge sat at the right end; beside a 128 px thumbnail and the ＋, a
-             320 px panel has no room left there, so it opens the subtitle line. -->
+             320 px panel has no room left there, so it opens the subtitle line, under the ＋. -->
         <span class="row__badge" data-kind={result.kind}>{t(result.kind === "song" ? "songBadge" : "videoBadge")}</span>
         <!-- The channel gives way, never the length: a narrow card cuts the channel's name to "…" and
              keeps "· 3:45" whole. -->
         <span class="row__meta"><span class="row__channel" data-channel>{result.channel}</span><span class="row__duration" data-duration>&nbsp;· {formatTime(result.durationMs)}</span></span>
       </span>
     </span>
-  </button>
-  {#if onAdd}
-    <button class="row__add" type="button" aria-label={t("addToQueue")} title={t("addToQueue")} data-action="resultAdd" onclick={onAdd}>
-      <Icon name="plus" size={13} />
-    </button>
-  {/if}
+  </span>
 </div>
 
 <style>
@@ -112,7 +116,6 @@
     background: var(--row-fill);
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
-    container-type: inline-size;
   }
   .row::before {
     content: "";
@@ -132,19 +135,28 @@
     pointer-events: none;
   }
 
-  .row__main {
+  /* The whole card plays: a button under the content, which lets pointers through to it (only the
+     ＋ takes its own). */
+  .row__play {
+    position: absolute;
+    inset: 0;
+    padding: 0;
+    border: 0;
+    border-radius: inherit;
+    background: none;
+    cursor: pointer;
+  }
+  .row__play:focus-visible {
+    outline: 2px solid rgba(255, 255, 255, 0.7);
+    outline-offset: -2px;
+  }
+  .row__body {
+    position: relative;
     display: flex;
     flex: 1;
     align-items: center;
     min-width: 0;
-    padding: 0;
-    border: 0;
-    /* `button` brings the form font (Arial): the card keeps the panel's font. */
-    font-family: inherit;
-    color: inherit;
-    text-align: left;
-    background: none;
-    cursor: pointer;
+    pointer-events: none;
   }
 
   /* YouTube's rule for a thumbnail that starts playback: at least 120 × 70. Linea uses 128 × 72. */
@@ -180,7 +192,16 @@
     gap: 2px;
     min-width: 0;
   }
+  /* The title and the ＋ share a row; the ＋ is centred on it and the title gives way. */
+  .row__head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
   .row__title {
+    flex: 1;
+    min-width: 0;
     display: -webkit-box;
     overflow: hidden;
     font-weight: 600;
@@ -233,18 +254,7 @@
     color: rgba(255, 255, 255, 0.75);
     background: rgba(255, 255, 255, 0.08);
     cursor: pointer;
-  }
-  /* A narrow panel (320 px beside the video): the ＋ goes under the text, as the queue's pill does,
-     so the title keeps the whole column next to the thumbnail. */
-  @container (max-width: 330px) {
-    .row__text {
-      padding-bottom: 32px;
-    }
-    .row__add {
-      position: absolute;
-      bottom: var(--row-pad-y);
-      left: var(--row-text-x);
-    }
+    pointer-events: auto;
   }
   .row__add:hover {
     color: #fff;
