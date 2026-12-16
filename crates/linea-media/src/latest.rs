@@ -26,12 +26,15 @@ struct State {
 
 impl State {
     /// Hold the current track from `now_ms` (or from the start of a hold already running) for
-    /// `hold_ms`, then give it up for `replacement`.
+    /// `hold_ms`, then give it up for `replacement`. A hold already running takes the shorter of
+    /// the two lengths: a long hold of a source that went quiet ends as soon as the source names
+    /// a paused player instead (the 1 s of `owner_blanked`), counted from the start of the hold.
     fn hold(&mut self, replacement: Option<NowPlaying>, now_ms: u64, hold_ms: u64) {
         if self.blank_since.is_none() {
             tracing::info!(source = ?self.current.as_ref().map(|np| &np.source), hold_ms, "media track blank: held for the grace");
             self.hold_ms = hold_ms;
         }
+        self.hold_ms = self.hold_ms.min(hold_ms);
         let since = *self.blank_since.get_or_insert(now_ms);
         self.after_grace = replacement;
         if now_ms.saturating_sub(since) > self.hold_ms {
