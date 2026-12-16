@@ -2,6 +2,9 @@
 // the pill, the lists, the search card and the backdrop. The screens read them from here; none
 // writes its own.
 
+/** The top bar's icons' white. */
+const TOP_BAR_ALPHA = 0.75;
+
 /** The top bar: a 48 px strip of 30 px buttons with 16 px stroke icons. */
 export const TOP_BAR = {
   height: 48,
@@ -10,7 +13,8 @@ export const TOP_BAR = {
   stroke: 1.6,
   padX: 10,
   gap: 4,
-  color: "rgba(255,255,255,0.75)",
+  alpha: TOP_BAR_ALPHA,
+  color: `rgba(255,255,255,${TOP_BAR_ALPHA})`,
   /** A button under the pointer, and the open panel's (on `activeFill`): full white. */
   activeColor: "#fff",
   activeFill: "rgba(255,255,255,0.16)",
@@ -148,6 +152,61 @@ export const BACKDROP = {
   veilBottom: 0.3,
   maxExtra: 0.6,
   fallback: "#14141a",
+} as const;
+
+/**
+ * The black at the top of the no-lyrics screen's sharp cover, under the top bar: solid for the bar's
+ * 48 px, then fading to nothing at 96 px. Its alpha is `topScrimFor`'s: the least that keeps the bar's
+ * icons (white `TOP_BAR.alpha`) at `min`:1 over the brightest cell of the cover's top `rows` (of 16), and
+ * never below `floor` (the design's gradient). The cover there is sharp, so a pixel can be lighter than
+ * its cell's mean (paper grain, a highlight): the cell is taken `lift` of the way to white first. One
+ * margin for every cover, never a fix per cover (measured: a light paper cover's brightest top cell at
+ * luminance 0.58, its lightest pixel at 0.72). White stays white, so a white cover still needs 0.51.
+ */
+export const TOP_SCRIM = { solid: TOP_BAR.height, height: 96, rows: 3, floor: 0.3, min: 3, lift: 0.5 } as const;
+
+/** The no-lyrics screen (spec 5.2, item 6): the sharp cover on top, then the track and its state. */
+export const NO_LYRICS = {
+  cover: 320,
+  coverGap: 14,
+  titlePx: 16,
+  titleRow: 20,
+  artistGap: 2,
+  artistPx: 14,
+  artistRow: 18,
+  statusGap: 6,
+  statusPx: 12,
+  statusRow: 16,
+  statusAlpha: 0.45,
+  retryGap: 10,
+  retry: 32,
+  /** The least room between the text and the progress; the rest of the window goes there. */
+  progressGap: 14,
+  /** The pill's ink while its retry runs: dimmed and locked, never hidden (it then measures as `inactive`). */
+  retryBusyAlpha: 0.5,
+  emptyNote: 96,
+} as const;
+
+/** A cover that is not there (no cover, nothing playing): white 8% with the note in white 50%. */
+export const EMPTY_COVER = { fill: "rgba(255,255,255,0.08)", note: "rgba(255,255,255,0.5)", strokePx: 3 } as const;
+
+/** Nothing playing (spec 5.2, item 5): the empty cover, the two lines and the YouTube pill. */
+export const IDLE = {
+  background: "linear-gradient(160deg, color-mix(in srgb, var(--brand-accent) 45%, #14141a), #14141a 70%)",
+  /** Below the top bar, before the empty cover. */
+  top: 28,
+  sideX: 24,
+  bottom: 40,
+  cover: 200,
+  coverRadius: 12,
+  coverGap: 24,
+  note: 64,
+  titlePx: 20,
+  titleWeight: 700,
+  detailGap: 8,
+  detailPx: 14,
+  detailAlpha: 0.6,
+  button: 40,
 } as const;
 
 /** The cross-fade between two screens' looks, in ms. */

@@ -66,7 +66,6 @@
     /** Os estados da letra, vindos do estado: aqui só chega o resultado. */
     lyricsPhase = "idle" as LyricsPhase,
     noLyricsCause = "track" as NoLyricsCause,
-    onRetryLyrics,
     /** A busca de posição (o progresso e o toque na linha). AUSENTE = o progresso só mostra (R8). */
     onSeek,
     /** `isNavigatingTrack`: os pulos travam e esmaecem, sem sumir (R7). */
@@ -95,7 +94,6 @@
     onNext?: () => void;
     lyricsPhase?: LyricsPhase;
     noLyricsCause?: NoLyricsCause;
-    onRetryLyrics?: () => void;
     onSeek?: (fraction: number) => void;
     skipDisabled?: boolean;
   } = $props();
@@ -214,7 +212,7 @@
               onSeekLine={podeBuscarNaLinha ? buscarLinha : undefined}
             />
           {:else}
-            <LyricsStates phase={lyricsPhase} cause={noLyricsCause} {hasTrack} onRetry={onRetryLyrics} />
+            <LyricsStates phase={lyricsPhase} cause={noLyricsCause} {hasTrack} />
           {/if}
         </div>
 

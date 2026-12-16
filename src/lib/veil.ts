@@ -4,7 +4,7 @@
 import { artworkDataUrl } from "./artwork";
 import { type RGB, contrastRatio, over, relativeLuminance } from "./contrast";
 import { waitUntilReadable } from "./coverTint";
-import { BACKDROP, VEIL_FLOORS } from "./look";
+import { BACKDROP, TOP_BAR, TOP_SCRIM, VEIL_FLOORS } from "./look";
 import { type Stamp, stamped } from "./stamp";
 
 const WHITE: RGB = { r: 1, g: 1, b: 1 };
@@ -63,9 +63,8 @@ function floorsHold(cell: RGB, extra: number): boolean {
  * fix per cover.
  */
 export function veilFor(cells: RGB[]): number {
-  if (cells.length === 0) return BACKDROP.maxExtra;
-  let brightest = cells[0];
-  for (const cell of cells) if (relativeLuminance(cell) > relativeLuminance(brightest)) brightest = cell;
+  const brightest = brightestOf(cells);
+  if (brightest === null) return BACKDROP.maxExtra;
   if (!floorsHold(brightest, STEPS / 100)) return BACKDROP.maxExtra;
   // The ratio only grows with the black, so the least passing step is found by bisection.
   let lo = -1;
@@ -78,11 +77,35 @@ export function veilFor(cells: RGB[]): number {
   return hi / 100;
 }
 
+/** Each cover's read, by aspect and `src`: the backdrop and the no-lyrics screen share one. Only the
+ *  last few are kept (a cover's `src` is its whole `data:` URL), and a read that failed is forgotten, so
+ *  the next ask tries again, as `artworkDataUrl` does. */
+const reads = new Map<string, Promise<Stamp<RGB[]> | null>>();
+const KEPT_READS = 8;
+
 /**
  * The only reader of a cover's cells: loads it as the covers are loaded, reads it once readable and
- * stamps the cells with `src`. `null` when it cannot be read. No component opens a second canvas.
+ * stamps the cells with `src`. `null` when it cannot be read. A cover is read once, whoever asks (the
+ * `Backdrop`, the no-lyrics screen's top scrim): no component opens a second canvas.
  */
-export async function coverCells(src: string, aspect: "square" | "16:9"): Promise<Stamp<RGB[]> | null> {
+export function coverCells(src: string, aspect: "square" | "16:9"): Promise<Stamp<RGB[]> | null> {
+  const key = `${aspect}|${src}`;
+  let read = reads.get(key);
+  if (read === undefined) {
+    read = readCover(src, aspect).then((cells) => {
+      if (cells === null) reads.delete(key);
+      return cells;
+    });
+    reads.set(key, read);
+    for (const oldest of reads.keys()) {
+      if (reads.size <= KEPT_READS) break;
+      reads.delete(oldest);
+    }
+  }
+  return read;
+}
+
+async function readCover(src: string, aspect: "square" | "16:9"): Promise<Stamp<RGB[]> | null> {
   const dataUrl = await artworkDataUrl(src);
   if (dataUrl === null) return null;
   const image = new Image();
@@ -103,4 +126,28 @@ export async function coverCells(src: string, aspect: "square" | "16:9"): Promis
  */
 export function veilShown(stamp: Stamp<number> | null, src: string | null): number {
   return stamped(stamp, src) ?? BACKDROP.maxExtra;
+}
+
+/** The brightest of `cells`, by relative luminance; `null` when there is none. */
+function brightestOf(cells: RGB[]): RGB | null {
+  let brightest: RGB | null = null;
+  for (const cell of cells) if (brightest === null || relativeLuminance(cell) > relativeLuminance(brightest)) brightest = cell;
+  return brightest;
+}
+
+/**
+ * The black at the top of the no-lyrics screen's sharp cover (`TOP_SCRIM`), from the floor in steps of
+ * 0.01: the least that keeps the top bar's icons (white `TOP_BAR.alpha`) at `TOP_SCRIM.min`:1 over the
+ * brightest cell of the top `TOP_SCRIM.rows` rows of the cover's 16 × 16 grid, lifted `TOP_SCRIM.lift` of
+ * the way to white (a sharp cover's pixel can be lighter than its cell). No blur and no dimming there. A
+ * white cover needs 0.51; no cells at all (a cover not read yet) are taken as white.
+ */
+export function topScrimFor(cells: RGB[]): number {
+  const brightest = over(WHITE, TOP_SCRIM.lift, brightestOf(cells.slice(0, TOP_SCRIM.rows * 16)) ?? WHITE);
+  for (let step = Math.round(TOP_SCRIM.floor * 100); step < 100; step++) {
+    const bg = over(BLACK, step / 100, brightest);
+    const icon = over(WHITE, TOP_BAR.alpha, bg);
+    if (contrastRatio(relativeLuminance(icon), relativeLuminance(bg)) >= TOP_SCRIM.min) return step / 100;
+  }
+  return 1;
 }
