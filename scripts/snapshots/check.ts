@@ -66,6 +66,45 @@ type Size = { width: number; height: number };
 type Rect = { x: number; y: number; width: number; height: number };
 
 /**
+ * How far a row may overhang an edge and not be across it, and how far into the ramp it may show: the
+ * text's rect and the layout disagree by up to a pixel (measured: a column's first line, whole at the top
+ * of its scroller, reads 0.7 px over it).
+ */
+const CUT_TOLERANCE = 1;
+
+/**
+ * The rows a lyrics scroller cuts hard. A row across an edge (its whole rect, `rows`, one per row of text,
+ * not cut to the scroller) is drawn up to where the scroller ends; if any of what shows inside is past the
+ * fade's fully clear zone, the mask is above 0 right where the glyphs are cut, a sharp edge. A row that
+ * shows only inside the clear zone is not drawn at all, and a whole row is never cut, even in the fade.
+ * An edge with no fade cuts any row across it.
+ */
+export function hardCuts(boxes: { label: string; fade?: Box["fade"]; rows?: Rect[] }[]): string[] {
+  const out: string[] = [];
+  for (const { label, fade, rows } of boxes) {
+    if (!fade || !rows) continue;
+    const top = fade.y;
+    const bottom = fade.y + fade.height;
+    for (const row of rows) {
+      const end = row.y + row.height;
+      if (row.y < top - CUT_TOLERANCE && end > top + CUT_TOLERANCE) {
+        const inside = end - top;
+        if (fadeAlpha(inside - CUT_TOLERANCE, fade.top, fade) > 0) {
+          out.push(`${label}: cut hard at the top edge (${round(inside)} px inside, clear for ${round(fade.top * fade.clear)})`);
+        }
+      }
+      if (row.y < bottom - CUT_TOLERANCE && end > bottom + CUT_TOLERANCE) {
+        const inside = bottom - row.y;
+        if (fadeAlpha(inside - CUT_TOLERANCE, fade.bottom, fade) > 0) {
+          out.push(`${label}: cut hard at the bottom edge (${round(inside)} px inside, clear for ${round(fade.bottom * fade.clear)})`);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * The part of a box that is drawn: the box cut by every clipping ancestor's rect (`clips`, the elements
  * whose overflow is not `visible`) and by the window. `null` when nothing of it is drawn (a lyric line
  * scrolled out of its scroller, a box off the window). Only the drawn part is measured: a line's hidden

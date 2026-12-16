@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Box, ROLE_MIN, boxVerdict, contrastOf, englishLeaks, marginFailures, maskAlpha, measuredPart, opticFailures, visiblePart } from "./check";
+import { type Box, ROLE_MIN, boxVerdict, contrastOf, englishLeaks, hardCuts, marginFailures, maskAlpha, measuredPart, opticFailures, visiblePart } from "./check";
 
 const SIZE = { width: 380, height: 600 };
 const box = (over: Partial<Box> = {}): Box => ({
@@ -184,5 +184,56 @@ describe("a máscara da borda da letra", () => {
   test("a_receding_line_and_a_box_with_no_fade_are_not_masked", () => {
     expect(maskAlpha(current({ role: "inactive" }))).toBe(1);
     expect(maskAlpha(current({ fade: undefined }))).toBe(1);
+  });
+});
+
+describe("um corte seco na borda da letra", () => {
+  // `youtube-min` (480 x 536): the scroller from y 432 to 536 (104 px), 10 px of fade at each end (6 px
+  // fully clear), 24 px type. The current line at the middle; the previous one ends 24.6 px under the top
+  // edge, the next starts 24.6 px over the bottom one: each shows 18 px of glyphs past the clear zone, cut
+  // where the scroller ends.
+  const fade = { y: 432, height: 104, top: 10, bottom: 10, clear: 0.6, power: 3 };
+  const row = (y: number, height = 29) => ({ x: 16, y, width: 300, height });
+  const line = (label: string, rows: ReturnType<typeof row>[]) => ({ label, fade, rows });
+
+  test("the_youtube_min_neighbours_are_cut_hard_and_fail", () => {
+    const failures = hardCuts([
+      line("inactive:previous#14", [row(432 + 24.6 - 29)]),
+      line("current:now#15", [row(432 + 52 - 14.5)]),
+      line("inactive:next#16", [row(536 - 24.6)]),
+    ]);
+    expect(failures).toHaveLength(2);
+    expect(failures[0]).toContain("inactive:previous#14");
+    expect(failures[0]).toContain("top");
+    expect(failures[1]).toContain("inactive:next#16");
+    expect(failures[1]).toContain("bottom");
+  });
+
+  test("a_row_cut_only_inside_the_clear_zone_passes", () => {
+    // A 40 px fade: clear for its first 24 px. A row showing 20 px past each edge is all clear.
+    const roomy = { ...fade, top: 40, bottom: 40 };
+    expect(hardCuts([{ label: "a", fade: roomy, rows: [row(432 + 20 - 29)] }])).toEqual([]);
+    expect(hardCuts([{ label: "b", fade: roomy, rows: [row(536 - 20)] }])).toEqual([]);
+    // 26 px past the top edge: 2 px into the ramp, and it fails.
+    expect(hardCuts([{ label: "c", fade: roomy, rows: [row(432 + 26 - 29)] }])).toHaveLength(1);
+  });
+
+  test("a_whole_row_is_never_a_cut_even_inside_the_fade", () => {
+    expect(hardCuts([line("a", [row(433, 29)]), line("b", [row(536 - 29, 29)])])).toEqual([]);
+  });
+
+  test("an_edge_with_no_fade_cuts_any_row_across_it", () => {
+    const bare = { ...fade, top: 0, bottom: 0 };
+    expect(hardCuts([{ label: "a", fade: bare, rows: [row(432 - 20)] }])).toHaveLength(1);
+    expect(hardCuts([{ label: "b", fade: bare, rows: [row(536 - 3)] }])).toHaveLength(1);
+  });
+
+  test("only_the_row_across_the_edge_counts_and_a_sub_pixel_overlap_does_not", () => {
+    // A wrapped line: its first row across the top edge, deep in the clear zone; its second row whole.
+    expect(hardCuts([line("a", [row(432 + 4 - 29), row(432 + 4)])])).toEqual([]);
+    // The row overhangs the edge by 0.7 px (the text's rect against the layout): not across it.
+    expect(hardCuts([line("b", [row(432 - 0.7)])])).toEqual([]);
+    // A box with no fade (not in a lyrics scroller) or no rows is not judged.
+    expect(hardCuts([{ label: "c", rows: [row(0)] }, { label: "d", fade }])).toEqual([]);
   });
 });

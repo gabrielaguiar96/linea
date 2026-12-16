@@ -9,7 +9,9 @@
  * `opacity` of the element and of each ancestor. `inTopBar` marks the descendants of `[data-optic=top-bar]`.
  * `clips` are the rects of the element and of the ancestors that clip it (up its containing blocks) whose
  * overflow is not `visible`, each with `scrollsX` / `scrollsY` when that axis's overflow is `auto` or
- * `scroll`: what they cut is not drawn (`measuredPart`).
+ * `scroll`: what they cut is not drawn (`measuredPart`). `rows` are the element's rows of text, whole (not cut
+ * to any scroller): its text rects, each trimmed to its line box, merged where they share a row (`hardCuts`). An element whose computed
+ * `visibility` is not `visible` is not drawn, and is left out.
  */
 export const MARKED_BOXES = `(() => {
   const parse = (css) => {
@@ -21,22 +23,39 @@ export const MARKED_BOXES = `(() => {
   const rectOf = (el) => {
     if (el instanceof SVGElement) {
       const r = el.getBoundingClientRect();
-      return { x: r.x, y: r.y, width: r.width, height: r.height };
+      const rect = { x: r.x, y: r.y, width: r.width, height: r.height };
+      return { ...rect, rows: [rect] };
     }
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const rects = [];
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       if (!n.textContent.trim()) continue;
       const range = document.createRange();
       range.selectNodeContents(n);
+      // A row's line box: the text rect is the font's content area, which overhangs a tight line-height
+      // by a pixel or so above and below (no ink there); the half-leading is even, so the middles agree.
+      const lineHeight = parseFloat(getComputedStyle(n.parentElement).lineHeight);
       for (const r of range.getClientRects()) {
         if (r.width === 0 || r.height === 0) continue;
         x0 = Math.min(x0, r.left); y0 = Math.min(y0, r.top);
         x1 = Math.max(x1, r.right); y1 = Math.max(y1, r.bottom);
+        const trim = lineHeight < r.height ? (r.height - lineHeight) / 2 : 0;
+        rects.push({ x0: r.left, y0: r.top + trim, x1: r.right, y1: r.bottom - trim });
       }
     }
     if (x0 === Infinity) return null;
-    return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+    // One row per band: a rect whose middle is inside the last row belongs to it (the words of a row; the
+    // next row's content area overlaps this one's by a pixel or so, but its middle is far below).
+    rects.sort((a, b) => a.y0 - b.y0);
+    const rows = [];
+    for (const r of rects) {
+      const last = rows[rows.length - 1];
+      if (last && (r.y0 + r.y1) / 2 < last.y1) {
+        last.x0 = Math.min(last.x0, r.x0); last.x1 = Math.max(last.x1, r.x1); last.y1 = Math.max(last.y1, r.y1);
+      } else rows.push({ ...r });
+    }
+    return { x: x0, y: y0, width: x1 - x0, height: y1 - y0, rows: rows.map((r) => ({ x: r.x0, y: r.y0, width: r.x1 - r.x0, height: r.y1 - r.y0 })) };
   };
   const colorOf = (el) => {
     const style = getComputedStyle(el);
@@ -66,6 +85,7 @@ export const MARKED_BOXES = `(() => {
   };
   const out = [];
   document.querySelectorAll("[data-contrast]").forEach((el, i) => {
+    if (getComputedStyle(el).visibility !== "visible") return;
     const rect = rectOf(el);
     if (!rect) return;
     const color = colorOf(el);
