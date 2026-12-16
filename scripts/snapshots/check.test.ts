@@ -237,3 +237,51 @@ describe("um corte seco na borda da letra", () => {
     expect(hardCuts([{ label: "c", rows: [row(0)] }, { label: "d", fade }])).toEqual([]);
   });
 });
+
+describe("as listas rolam", () => {
+  const list = { x: 0, y: 90, width: 380, height: 375, scrollsX: false, scrollsY: true };
+  const window = { x: 0, y: 0, width: 380, height: 600, scrollsX: false, scrollsY: false };
+  // The list's fade: 24 px at the bottom, fully clear for the first 0.6 of it (14.4 px), nothing at the top.
+  const fade = { y: 90, height: 375, top: 0, bottom: 24, clear: 0.6, power: 3 };
+  const inList = (over: Partial<Box> & { inList?: boolean }) => ({ ...box({ x: 20, width: 24, height: 24 }), inList: true, fade, ...over });
+
+  test("a_list_control_scrolled_out_is_not_a_failure", () => {
+    for (const role of ["control", "meta"] as const) {
+      expect(measuredPart(inList({ role, y: 500 }), [list, window], SIZE)).toBe("scrolled");
+      expect(measuredPart(inList({ role, y: 20 }), [list, window], SIZE)).toBe("scrolled");
+    }
+  });
+
+  test("a_list_control_in_the_fade_is_melting_out_and_is_not_measured", () => {
+    // The bottom fade is the last 24 px (y 441 to 465), clear for the first 14.4 of them from the edge.
+    expect(measuredPart(inList({ role: "control", y: 452, height: 12 }), [list, window], SIZE)).toBe("scrolled");
+    // One straddling the zone's start, or sitting in the ramp, is melting too.
+    expect(measuredPart(inList({ role: "control", y: 440, height: 24 }), [list, window], SIZE)).toBe("scrolled");
+    expect(measuredPart(inList({ role: "meta", y: 442, height: 10 }), [list, window], SIZE)).toBe("scrolled");
+  });
+
+  test("a_list_control_that_shows_is_measured", () => {
+    const shown = inList({ role: "control", y: 200 });
+    expect(measuredPart(shown, [list, window], SIZE)).toEqual(shown);
+  });
+
+  test("a_non_list_control_hidden_whole_still_fails", () => {
+    const hidden = box({ role: "control", y: 40, height: 36 });
+    expect(measuredPart({ ...hidden, fade }, [list, window], SIZE)).toEqual({ ...hidden, fade });
+    expect(measuredPart(hidden, [list, window], SIZE)).toEqual(hidden);
+  });
+
+  test("a_current_box_in_a_list_is_never_scrolled_out", () => {
+    const hidden = inList({ role: "current", y: 500 });
+    expect(measuredPart(hidden, [list, window], SIZE)).toEqual(hidden);
+  });
+
+  test("a_list_row_the_edge_cuts_hard_still_fails_through_hardCuts", () => {
+    // A title row from y 445 to 470 crosses the scroller's bottom edge (465): 20 px of it show, more than the
+    // 14.4 px of the clear zone, so the glyphs are cut where the mask is above 0: cut hard.
+    const rows = [{ x: 20, y: 445, width: 100, height: 25 }];
+    expect(hardCuts([{ label: "meta:Gravity#1", fade, rows }])).toHaveLength(1);
+    // A row wholly inside the clear zone shows nothing and is no cut.
+    expect(hardCuts([{ label: "meta:Gravity#2", fade, rows: [{ x: 20, y: 462, width: 100, height: 17 }] }])).toEqual([]);
+  });
+});
