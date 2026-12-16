@@ -72,7 +72,10 @@ export const MARKED_BOXES = `(() => {
     for (let a = el; a; a = a.parentElement) color.a *= +getComputedStyle(a).opacity;
     const text = el.getAttribute("aria-label") || el.textContent.trim().replace(/\\s+/g, " ").slice(0, 40) || el.tagName.toLowerCase();
     const topBar = document.querySelector("[data-optic=top-bar]");
+    const scroller = el.closest("[data-fade-top]");
+    const sr = scroller && scroller.getBoundingClientRect();
     out.push({
+      fade: scroller ? { y: sr.y, height: sr.height, top: +scroller.dataset.fadeTop, bottom: +scroller.dataset.fadeBottom } : undefined,
       label: el.getAttribute("data-contrast") + ":" + text + "#" + i,
       role: el.getAttribute("data-contrast"),
       ...rect,

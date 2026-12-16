@@ -5,7 +5,7 @@
   import { t } from "./i18n";
   import InstrumentalDots from "./InstrumentalDots.svelte";
   import { type LyricLine, instrumentalEndsAtMs } from "./instrumental";
-  import { LYRICS, auxLook, lineLook, lineMark, wordMark } from "./look";
+  import { FADE, LYRICS, auxLook, fadeMask, lineLook, lineMark, lyricFade, wordMark } from "./look";
   import { shouldAutoFollow } from "./playhead";
   import { anchorScrollTop } from "./playingLayout";
   import SyncPill from "./SyncPill.svelte";
@@ -84,15 +84,15 @@
   const trail = $derived(Math.round((1 - anchor) * viewHeight));
 
   /**
-   * An end of the scroller with a line cut past it fades over two line boxes. The 1.2 line boxes at the
-   * edge are fully clear, so no row cut by the edge (a row is at most a line box tall) shows a sliver.
-   * The last 0.8 ramps up along a cubic ease-in (t³: 1.6%, 12.5%, 42%, 100% at each quarter), so a row
-   * whose ascenders just reach past the clear part stays under 2% there (under 0.5% at a distant line's
-   * 0.28) and shows nothing, while the row further in fades whole. An end with nothing cut does not fade:
-   * the line there is whole.
+   * An end of the scroller with a line cut past it fades (`lyricFade`: as long as the room allows, `look.ts`).
+   * The first 0.6 of the fade is fully clear, so no row cut by the edge shows a sliver, and the rest rises
+   * along a cubic ease-in. An end with nothing cut does not fade: the line there is whole. The lengths are
+   * on the scroller (`data-fade-*`) for the gallery, which measures a line through the mask.
    */
-  const fade = $derived(Math.round(2 * fontPx * LYRICS.lineHeight));
+  const fades = $derived(lyricFade(fontPx, viewHeight, anchor));
   let more = $state({ above: false, below: false });
+  const fadeTop = $derived(more.above ? fades.top : 0);
+  const fadeBottom = $derived(more.below ? fades.bottom : 0);
   function readEdges() {
     const element = scroller;
     if (element === null) return;
@@ -120,6 +120,7 @@
     const id = currentIndex === null ? null : lines[currentIndex].id;
     void fontPx;
     void fontsLoaded;
+    void fades;
     void viewHeight;
     void band;
     void lead;
@@ -133,7 +134,7 @@
     void tick().then(() => {
       if (cancelled) return;
       const row = id === null ? null : element.querySelector<HTMLElement>(`[data-line="${CSS.escape(id)}"]`);
-      element.scrollTop = anchorScrollTop(row, anchor, element.clientHeight);
+      element.scrollTop = anchorScrollTop(row, anchor, element.clientHeight, fades.top);
       readEdges();
     });
     return () => {
@@ -166,8 +167,11 @@
     style:letter-spacing={LYRICS.tracking}
     style:line-height={LYRICS.lineHeight}
     style:gap="{LYRICS.gapEm}em"
-    style:--fade-top="{more.above ? fade : 0}px"
-    style:--fade-bottom="{more.below ? fade : 0}px"
+    style:mask-image={fadeMask(fadeTop, fadeBottom)}
+    style:-webkit-mask-image={fadeMask(fadeTop, fadeBottom)}
+    data-fade-top={fadeTop}
+    data-fade-bottom={fadeBottom}
+    data-fade-clear={FADE.clear}
     data-tauri-drag-region={dragRegion(false)}
   >
     <!-- Only timed lyrics have the blank (a flex gap would still part an empty one from the first line). -->
@@ -260,24 +264,6 @@
     scrollbar-width: none;
     color: #fff;
     text-align: start;
-    /* The fade's stops, from each edge in: clear to 0.6 of it, then t³ at each quarter of the rest. */
-    --mask: linear-gradient(
-      to bottom,
-      transparent 0,
-      transparent calc(var(--fade-top) * 0.6),
-      rgba(0, 0, 0, 0.016) calc(var(--fade-top) * 0.7),
-      rgba(0, 0, 0, 0.125) calc(var(--fade-top) * 0.8),
-      rgba(0, 0, 0, 0.42) calc(var(--fade-top) * 0.9),
-      #000 var(--fade-top),
-      #000 calc(100% - var(--fade-bottom)),
-      rgba(0, 0, 0, 0.42) calc(100% - var(--fade-bottom) * 0.9),
-      rgba(0, 0, 0, 0.125) calc(100% - var(--fade-bottom) * 0.8),
-      rgba(0, 0, 0, 0.016) calc(100% - var(--fade-bottom) * 0.7),
-      transparent calc(100% - var(--fade-bottom) * 0.6),
-      transparent 100%
-    );
-    -webkit-mask-image: var(--mask);
-    mask-image: var(--mask);
   }
   .ll__scroller::-webkit-scrollbar {
     display: none;

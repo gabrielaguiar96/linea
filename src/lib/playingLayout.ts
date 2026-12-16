@@ -20,12 +20,15 @@ export function columnLayout(width: number, height: number): { lyrics: Rect; blo
 
 /**
  * The scroll that rests the current line's middle at `anchor` of the scroller's height (`row` measured
- * from the scroller: its `offsetTop` and `offsetHeight`). No current line, or one too near the top to
- * reach the anchor, scrolls to the top.
+ * from the scroller: its `offsetTop` and `offsetHeight`), but never with its top under the top fade
+ * (`clearTop` px): a line taller than the room above the anchor (a long one, wrapped on many rows) starts
+ * at `clearTop` and runs down instead. No current line, or one too near the top to reach the anchor,
+ * scrolls to the top.
  */
-export function anchorScrollTop(row: { offsetTop: number; offsetHeight: number } | null, anchor: number, clientHeight: number): number {
+export function anchorScrollTop(row: { offsetTop: number; offsetHeight: number } | null, anchor: number, clientHeight: number, clearTop = 0): number {
   if (row === null) return 0;
-  return Math.max(0, row.offsetTop + row.offsetHeight / 2 - anchor * clientHeight);
+  const atAnchor = row.offsetTop + row.offsetHeight / 2 - anchor * clientHeight;
+  return Math.max(0, Math.min(atAnchor, row.offsetTop - clearTop));
 }
 
 /** The least cover side by side: under it the window draws the column instead (it has the bottom block). */

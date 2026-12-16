@@ -16,6 +16,13 @@ describe("playingLayout", () => {
     expect(anchorScrollTop({ offsetTop: 400, offsetHeight: 60 }, 0.25, 300)).toBe(355);
   });
 
+  test("a_line_taller_than_the_room_above_the_anchor_starts_below_the_fade", () => {
+    // 228 px tall at 400: its middle (514) at 0.278 of 446 would put its top at 10; the fade ends at 27.
+    expect(anchorScrollTop({ offsetTop: 400, offsetHeight: 228 }, 124 / 446, 446, 27)).toBe(373);
+    // A line that fits keeps the anchor.
+    expect(anchorScrollTop({ offsetTop: 400, offsetHeight: 60 }, 0.5, 300, 27)).toBe(280);
+  });
+
   test("no_current_line_or_one_near_the_top_scrolls_to_the_top", () => {
     expect(anchorScrollTop(null, 0.5, 300)).toBe(0);
     expect(anchorScrollTop({ offsetTop: 20, offsetHeight: 40 }, 0.5, 300)).toBe(0);

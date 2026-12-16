@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Box, ROLE_MIN, boxVerdict, contrastOf, englishLeaks, marginFailures, measuredPart, opticFailures, visiblePart } from "./check";
+import { type Box, ROLE_MIN, boxVerdict, contrastOf, englishLeaks, marginFailures, maskAlpha, measuredPart, opticFailures, visiblePart } from "./check";
 
 const SIZE = { width: 380, height: 600 };
 const box = (over: Partial<Box> = {}): Box => ({
@@ -143,5 +143,39 @@ describe("só a rolagem esconde uma caixa", () => {
       const hidden = box({ role, y: 40, height: 36 });
       expect(measuredPart(hidden, [scroller, window], SIZE)).toEqual(hidden);
     }
+  });
+});
+
+describe("a máscara da borda da letra", () => {
+  const dark = { light: { r: 0, g: 0, b: 0 }, dark: { r: 0, g: 0, b: 0 } };
+  // A scroller from y 90 to 165 (75 px) with a 94 px fade at each end: its fully clear part (0.6) is 56 px.
+  const fade = { y: 90, height: 75, top: 94, bottom: 94 };
+  const current = (over: Partial<Box> = {}) => box({ role: "current", y: 103, height: 49, fade, ...over });
+
+  test("a_current_line_inside_a_fully_transparent_fade_fails", () => {
+    expect(maskAlpha(current())).toBe(0);
+    const verdict = boxVerdict(current(), dark);
+    expect(verdict).toMatchObject({ pass: false, measured: true });
+    expect(verdict.ratio).toBeCloseTo(1, 1);
+  });
+
+  test("the_same_line_with_a_fade_that_leaves_it_clear_passes", () => {
+    const short = { ...fade, top: 8, bottom: 8 };
+    expect(maskAlpha(current({ fade: short }))).toBe(1);
+    expect(boxVerdict(current({ fade: short }), dark)).toMatchObject({ pass: true });
+  });
+
+  test("the_least_alpha_over_the_visible_part_decides", () => {
+    // 4 px into a 20 px fade: 0.2 of it, inside the clear 0.6.
+    expect(maskAlpha(current({ y: 94, height: 20, fade: { y: 90, height: 400, top: 20, bottom: 0 } }))).toBe(0);
+    // Its end nearest the bottom edge: 10 px from it, in a 20 px fade (0.5 of it, still clear).
+    expect(maskAlpha(current({ y: 300, height: 80, fade: { y: 90, height: 300, top: 0, bottom: 20 } }))).toBe(0);
+    // 18 px in of 20: 0.9, where the ramp is 0.42.
+    expect(maskAlpha(current({ y: 108, height: 40, fade: { y: 90, height: 400, top: 20, bottom: 0 } }))).toBeCloseTo(0.42, 2);
+  });
+
+  test("a_receding_line_and_a_box_with_no_fade_are_not_masked", () => {
+    expect(maskAlpha(current({ role: "inactive" }))).toBe(1);
+    expect(maskAlpha(current({ fade: undefined }))).toBe(1);
   });
 });
