@@ -213,10 +213,8 @@ export function auxLook(line: LineLook): { opacity: number; sizeRatio: number; w
  * height and half a line box, so a row cut at an edge always melts in and is never cut hard.
  *
  * Its shape is the alpha along the fade: fully clear for the first `clear` of it, then rising as
- * `t^power`. With room to spare the fade is `roomy` (clear 0.6, cubic: a row cut by the edge shows no
- * sliver). When the room limits it (side by side: the previous line right under it) it is `tight`: a short
- * clear part and a linear rise, so the line before the previous one still shows, faint, in the little
- * room it has. Both edges of a scroller share the shape.
+ * `t^power` (0.6 and cubic: a row cut by the edge shows no sliver, however short the fade). One shape for
+ * every layout; the scroller exposes it (`data-fade-clear`, `data-fade-power`) for the gallery.
  */
 export const FADE = {
   lines: 2,
@@ -224,15 +222,14 @@ export const FADE = {
   floorShare: 0.1,
   floorLines: 0.5,
   margin: 4,
-  roomy: { clear: 0.6, power: 3 },
-  tight: { clear: 0.1, power: 1 },
+  shape: { clear: 0.6, power: 3 },
 } as const;
 
 export type FadeShape = { clear: number; power: number };
 
 /**
  * The top and bottom fade lengths, in px, for a scroller `height` tall with the current line at `anchor`
- * of it, and the shape they share.
+ * of it, and the shape.
  */
 export function lyricFade(fontPx: number, height: number, anchor: number): { top: number; bottom: number } & FadeShape {
   const lineBox = fontPx * LYRICS.lineHeight;
@@ -240,10 +237,8 @@ export function lyricFade(fontPx: number, height: number, anchor: number): { top
   const whole = 2 * lineBox + gap;
   const wanted = (room: number) => Math.min(FADE.lines * lineBox, FADE.capShare * height, room - FADE.margin);
   const floor = Math.min(FADE.floorShare * height, FADE.floorLines * lineBox);
-  const rooms = [anchor * height - whole, (1 - anchor) * height - whole];
-  const [top, bottom] = rooms.map((room) => Math.round(Math.max(floor, wanted(room))));
-  const limited = rooms.some((room) => room - FADE.margin < Math.min(FADE.lines * lineBox, FADE.capShare * height));
-  return { top, bottom, ...(limited ? FADE.tight : FADE.roomy) };
+  const edge = (room: number) => Math.round(Math.max(floor, wanted(room)));
+  return { top: edge(anchor * height - whole), bottom: edge((1 - anchor) * height - whole), ...FADE.shape };
 }
 
 /** The mask's stops along a fade: the share of its length and the alpha there (the gradient is linear between them). */
