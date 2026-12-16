@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { type RGB, contrastRatio, over, relativeLuminance } from "./contrast";
-import { BACKDROP, TOP_BAR, TOP_SCRIM, VEIL_FLOORS } from "./look";
-import { topScrimFor, veilFor, veilShown } from "./veil";
+import { BACKDROP, VEIL_FLOORS } from "./look";
+import { topBandRect, topScrimFor, veilFor, veilShown } from "./veil";
 
 const cells = (n: number, c: RGB): RGB[] => Array.from({ length: n }, () => c);
 const WHITE: RGB = { r: 1, g: 1, b: 1 };
@@ -45,21 +45,21 @@ describe("veil", () => {
   });
 
   test("the_top_scrim_keeps_the_top_icons_readable", () => {
+    // The band behind the scrim (`coverTopBand`), any grid: its top half is under the bar.
     // White 0.75 over the sharp cover (no blur, no dimming) needs 0.51 of black on a white cover.
-    expect(topScrimFor(cells(256, WHITE))).toBe(0.51);
+    expect(topScrimFor(cells(64, WHITE))).toBe(0.51);
     // A dark cover: the design's floor.
-    expect(topScrimFor(cells(256, { r: 0.08, g: 0.06, b: 0.1 }))).toBe(0.3);
-    // Only the top three rows of the 16 × 16 grid are under the bar: white below them does not count.
-    expect(topScrimFor([...cells(48, BLACK), ...cells(208, WHITE)])).toBe(0.3);
+    expect(topScrimFor(cells(64, { r: 0.08, g: 0.06, b: 0.1 }))).toBe(0.3);
+    // Only the rows under the bar (the band's top half) count: white below them does not.
+    expect(topScrimFor([...cells(32, BLACK), ...cells(32, WHITE)])).toBe(0.3);
+    // One light pixel under the bar decides: the grid is fine enough to see the paper's grain.
+    expect(topScrimFor([...cells(31, BLACK), WHITE, ...cells(32, BLACK)])).toBe(0.51);
   });
 
-  test("the_top_scrim_holds_on_a_pixel_lighter_than_its_cell", () => {
-    // Measured on a light paper cover: its brightest top cell, and the lightest pixel under the icons.
-    const cell: RGB = { r: 224 / 255, g: 196 / 255, b: 157 / 255 };
-    const pixel: RGB = { r: 232 / 255, g: 220 / 255, b: 192 / 255 };
-    const scrim = topScrimFor(cells(256, cell));
-    const bg = over(BLACK, scrim, pixel);
-    const icon = over(WHITE, TOP_BAR.alpha, bg);
-    expect(contrastRatio(relativeLuminance(icon), relativeLuminance(bg))).toBeGreaterThanOrEqual(TOP_SCRIM.min);
+  test("the_top_band_is_the_top_of_the_square_the_cover_shows", () => {
+    // `object-fit: cover` shows the centred square: the band is its top 96/320.
+    expect(topBandRect(600, 600)).toEqual({ x: 0, y: 0, width: 600, height: 180 });
+    expect(topBandRect(800, 600)).toEqual({ x: 100, y: 0, width: 600, height: 180 });
+    expect(topBandRect(600, 800)).toEqual({ x: 0, y: 100, width: 600, height: 180 });
   });
 });

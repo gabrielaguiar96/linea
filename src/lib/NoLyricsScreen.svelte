@@ -9,7 +9,7 @@
   import { type Stamp, stamped } from "./stamp";
   import StrokeIcon from "./StrokeIcon.svelte";
   import Transport from "./Transport.svelte";
-  import { coverCells, topScrimFor } from "./veil";
+  import { coverTopBand, topScrimFor } from "./veil";
 
   /**
    * No lyrics (spec 5.2, item 6), the mini-player of 320 × 590: the sharp cover edge to edge in the top
@@ -63,13 +63,14 @@
 
   const n = NO_LYRICS;
 
-  /** The top scrim read for this cover, from the one cover reader (R9); stamped with the cover it was read for. */
+  /** The top scrim read for this cover, from its top band at one cell per device pixel (`coverTopBand`);
+   *  stamped with the cover it was read for. */
   let read = $state<Stamp<number>>(null);
   $effect(() => {
     const src = cover;
     if (src === null) return;
     let cancelled = false;
-    void coverCells(src, "square").then((cells) => {
+    void coverTopBand(src, Math.round(n.cover * (window.devicePixelRatio || 1))).then((cells) => {
       if (!cancelled) read = { key: src, value: topScrimFor(cells?.value ?? []) };
     });
     return () => {

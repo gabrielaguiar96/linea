@@ -4,7 +4,7 @@
 import { artworkDataUrl } from "./artwork";
 import { type RGB, contrastRatio, over, relativeLuminance } from "./contrast";
 import { waitUntilReadable } from "./coverTint";
-import { BACKDROP, TOP_BAR, TOP_SCRIM, VEIL_FLOORS } from "./look";
+import { BACKDROP, NO_LYRICS, TOP_BAR, TOP_SCRIM, VEIL_FLOORS } from "./look";
 import { type Stamp, stamped } from "./stamp";
 
 const WHITE: RGB = { r: 1, g: 1, b: 1 };
@@ -22,30 +22,57 @@ export function crop16x9(width: number, height: number): { x: number; y: number;
 }
 
 /**
- * A cover's cells, 0..1: a 16×16 grid ("square") or a 16×9 grid of the 16:9 crop ("16:9"). `null` when
- * any canvas step fails. The image must be readable (`waitUntilReadable`).
+ * The cells of `source` (a rectangle of the image, in its own pixels) on a `cols` × `rows` grid, 0..1,
+ * row by row. `null` when any canvas step fails. The image must be readable (`waitUntilReadable`).
  */
-export function readCells(image: HTMLImageElement, aspect: "square" | "16:9"): RGB[] | null {
+function readGrid(image: HTMLImageElement, source: { x: number; y: number; width: number; height: number }, cols: number, rows: number): RGB[] | null {
   try {
-    const width = image.naturalWidth;
-    const height = image.naturalHeight;
-    if (width < 1 || height < 1) return null;
-    const rows = aspect === "square" ? 16 : 9;
-    const source = aspect === "square" ? { x: 0, y: 0, width, height } : crop16x9(width, height);
     const grid = document.createElement("canvas");
-    grid.width = 16;
+    grid.width = cols;
     grid.height = rows;
     const context = grid.getContext("2d", { willReadFrequently: true });
     if (context === null) return null;
     context.imageSmoothingQuality = "high";
-    context.drawImage(image, source.x, source.y, source.width, source.height, 0, 0, grid.width, grid.height);
-    const { data } = context.getImageData(0, 0, grid.width, grid.height);
+    context.drawImage(image, source.x, source.y, source.width, source.height, 0, 0, cols, rows);
+    const { data } = context.getImageData(0, 0, cols, rows);
     const cells: RGB[] = [];
     for (let i = 0; i < data.length; i += 4) cells.push({ r: data[i] / 255, g: data[i + 1] / 255, b: data[i + 2] / 255 });
     return cells;
   } catch {
     return null;
   }
+}
+
+/**
+ * A cover's cells, 0..1: a 16×16 grid ("square") or a 16×9 grid of the 16:9 crop ("16:9"). `null` when
+ * any canvas step fails. The image must be readable (`waitUntilReadable`).
+ */
+export function readCells(image: HTMLImageElement, aspect: "square" | "16:9"): RGB[] | null {
+  const width = image.naturalWidth;
+  const height = image.naturalHeight;
+  if (width < 1 || height < 1) return null;
+  const source = aspect === "square" ? { x: 0, y: 0, width, height } : crop16x9(width, height);
+  return readGrid(image, source, 16, aspect === "square" ? 16 : 9);
+}
+
+/**
+ * The band behind the no-lyrics screen's top scrim, in the image's own pixels: the top `TOP_SCRIM.height`
+ * of the `NO_LYRICS.cover` square the screen shows (`object-fit: cover`: the centred square).
+ */
+export function topBandRect(width: number, height: number): { x: number; y: number; width: number; height: number } {
+  const side = Math.min(width, height);
+  return { x: (width - side) / 2, y: (height - side) / 2, width: side, height: (side * TOP_SCRIM.height) / NO_LYRICS.cover };
+}
+
+/**
+ * The top band's cells (`topBandRect`) on a fine grid, `cols` across: at one cell per device pixel, the
+ * pixels the scrim and the top bar's icons are drawn over, grain and highlights included. `null` when it
+ * cannot be read.
+ */
+export function readTopBand(image: HTMLImageElement, cols: number): RGB[] | null {
+  if (image.naturalWidth < 1 || image.naturalHeight < 1) return null;
+  const rows = Math.max(2, Math.round((cols * TOP_SCRIM.height) / NO_LYRICS.cover));
+  return readGrid(image, topBandRect(image.naturalWidth, image.naturalHeight), cols, rows);
 }
 
 /** Whether every floor holds over `cell` once the backdrop's brightness, its top veil and `extra` black are on it. */
@@ -77,35 +104,30 @@ export function veilFor(cells: RGB[]): number {
   return hi / 100;
 }
 
-/** Each cover's read, by aspect and `src`: the backdrop and the no-lyrics screen share one. Only the
+/** The cover reads, by what is read and `src`: the backdrop and the no-lyrics screen share them. Only the
  *  last few are kept (a cover's `src` is its whole `data:` URL), and a read that failed is forgotten, so
  *  the next ask tries again, as `artworkDataUrl` does. */
-const reads = new Map<string, Promise<Stamp<RGB[]> | null>>();
+const reads = new Map<string, Promise<unknown>>();
 const KEPT_READS = 8;
 
-/**
- * The only reader of a cover's cells: loads it as the covers are loaded, reads it once readable and
- * stamps the cells with `src`. `null` when it cannot be read. A cover is read once, whoever asks (the
- * `Backdrop`, the no-lyrics screen's top scrim): no component opens a second canvas.
- */
-export function coverCells(src: string, aspect: "square" | "16:9"): Promise<Stamp<RGB[]> | null> {
-  const key = `${aspect}|${src}`;
-  let read = reads.get(key);
-  if (read === undefined) {
-    read = readCover(src, aspect).then((cells) => {
-      if (cells === null) reads.delete(key);
-      return cells;
+function remembered<T>(key: string, read: () => Promise<T | null>): Promise<T | null> {
+  let pending = reads.get(key) as Promise<T | null> | undefined;
+  if (pending === undefined) {
+    pending = read().then((value) => {
+      if (value === null) reads.delete(key);
+      return value;
     });
-    reads.set(key, read);
+    reads.set(key, pending);
     for (const oldest of reads.keys()) {
       if (reads.size <= KEPT_READS) break;
       reads.delete(oldest);
     }
   }
-  return read;
+  return pending;
 }
 
-async function readCover(src: string, aspect: "square" | "16:9"): Promise<Stamp<RGB[]> | null> {
+/** The cover at `src`, loaded as the covers are loaded and readable by a canvas; `null` when it cannot be. */
+async function loadReadable(src: string): Promise<HTMLImageElement | null> {
   const dataUrl = await artworkDataUrl(src);
   if (dataUrl === null) return null;
   const image = new Image();
@@ -116,8 +138,29 @@ async function readCover(src: string, aspect: "square" | "16:9"): Promise<Stamp<
   image.src = dataUrl;
   if (!(await loaded)) return null;
   await waitUntilReadable(image);
-  const cells = readCells(image, aspect);
-  return cells === null ? null : { key: src, value: cells };
+  return image;
+}
+
+/**
+ * The only reader of a cover's cells: loads it as the covers are loaded, reads it once readable and
+ * stamps the cells with `src`. `null` when it cannot be read. A cover is read once, whoever asks: no
+ * component opens a canvas of its own.
+ */
+export function coverCells(src: string, aspect: "square" | "16:9"): Promise<Stamp<RGB[]> | null> {
+  return remembered(`${aspect}|${src}`, async () => {
+    const image = await loadReadable(src);
+    const cells = image && readCells(image, aspect);
+    return cells ? { key: src, value: cells } : null;
+  });
+}
+
+/** The cover's top band (`readTopBand`, `cols` across), stamped with `src`: the no-lyrics screen's top scrim. */
+export function coverTopBand(src: string, cols: number): Promise<Stamp<RGB[]> | null> {
+  return remembered(`top${cols}|${src}`, async () => {
+    const image = await loadReadable(src);
+    const cells = image && readTopBand(image, cols);
+    return cells ? { key: src, value: cells } : null;
+  });
 }
 
 /**
@@ -131,19 +174,27 @@ export function veilShown(stamp: Stamp<number> | null, src: string | null): numb
 /** The brightest of `cells`, by relative luminance; `null` when there is none. */
 function brightestOf(cells: RGB[]): RGB | null {
   let brightest: RGB | null = null;
-  for (const cell of cells) if (brightest === null || relativeLuminance(cell) > relativeLuminance(brightest)) brightest = cell;
+  let most = -1;
+  for (const cell of cells) {
+    const luminance = relativeLuminance(cell);
+    if (luminance > most) {
+      most = luminance;
+      brightest = cell;
+    }
+  }
   return brightest;
 }
 
 /**
  * The black at the top of the no-lyrics screen's sharp cover (`TOP_SCRIM`), from the floor in steps of
  * 0.01: the least that keeps the top bar's icons (white `TOP_BAR.alpha`) at `TOP_SCRIM.min`:1 over the
- * brightest cell of the top `TOP_SCRIM.rows` rows of the cover's 16 × 16 grid, lifted `TOP_SCRIM.lift` of
- * the way to white (a sharp cover's pixel can be lighter than its cell). No blur and no dimming there. A
- * white cover needs 0.51; no cells at all (a cover not read yet) are taken as white.
+ * brightest cell under the bar. `cells` is the top band (`coverTopBand`), row by row, on any grid: its top
+ * `TOP_SCRIM.solid / TOP_SCRIM.height` is under the bar. No blur and no dimming there. A white cover needs
+ * 0.51; no cells at all (a cover not read yet) are taken as white.
  */
 export function topScrimFor(cells: RGB[]): number {
-  const brightest = over(WHITE, TOP_SCRIM.lift, brightestOf(cells.slice(0, TOP_SCRIM.rows * 16)) ?? WHITE);
+  const underBar = cells.slice(0, Math.ceil((cells.length * TOP_SCRIM.solid) / TOP_SCRIM.height));
+  const brightest = brightestOf(underBar) ?? WHITE;
   for (let step = Math.round(TOP_SCRIM.floor * 100); step < 100; step++) {
     const bg = over(BLACK, step / 100, brightest);
     const icon = over(WHITE, TOP_BAR.alpha, bg);
