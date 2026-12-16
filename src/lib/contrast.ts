@@ -1,3 +1,4 @@
+// Origem: lyric-overlay-plus 346c2e17:src/lib/lyricLens.ts
 /** WCAG contrast, in sRGB. Pure: the gallery's measurement (`scripts/snapshots/check.ts`) imports only this. */
 
 /** Cor sRGB com componentes 0…1. */

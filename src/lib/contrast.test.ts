@@ -1,3 +1,4 @@
+// Origem: lyric-overlay-plus 346c2e17:src/lib/lyricLens.test.ts
 import { describe, expect, test } from "bun:test";
 import { contrastRatio, over, relativeLuminance } from "./contrast";
 

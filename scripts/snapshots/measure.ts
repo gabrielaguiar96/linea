@@ -11,7 +11,8 @@
 export const MARKED_BOXES = `(() => {
   const parse = (css) => {
     const m = css.match(/[\\d.]+/g);
-    if (css === "transparent" || !m || m.length < 3) return { r: 0, g: 0, b: 0, a: 0 };
+    if (css === "transparent") return { r: 0, g: 0, b: 0, a: 0 };
+    if (!css.startsWith("rgb") || !m || m.length < 3) throw new Error("unsupported computed color: " + css);
     return { r: +m[0], g: +m[1], b: +m[2], a: m.length > 3 ? +m[3] : 1 };
   };
   const rectOf = (el) => {

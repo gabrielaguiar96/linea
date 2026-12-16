@@ -9,14 +9,14 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { ROLE_MIN, type Box, contrastOf, englishLeaks, marginFailures, opticFailures } from "./snapshots/check";
+import { type Box, boxVerdict, englishLeaks, marginFailures, opticFailures } from "./snapshots/check";
 import { HIDE_MARKED, MARKED_BOXES, OPTIC_GROUPS, SHOW_MARKED, VISIBLE_TEXTS, WORST_PIXELS } from "./snapshots/measure";
 import { SHOTS } from "./snapshots/shots";
 
 const args = process.argv.slice(2);
 const onlyAt = args.indexOf("--only");
 const only = onlyAt >= 0 ? (args[onlyAt + 1] ?? "").split(",").filter(Boolean) : null;
-const OUT = args.find((a, i) => !a.startsWith("--") && (onlyAt < 0 || i !== onlyAt + 1)) ?? "snapshots";
+const OUT = args.find((a, i) => !a.startsWith("--") && (onlyAt < 0 || i !== onlyAt + 1)) ?? "shots/gallery";
 const DIST = join(import.meta.dir, "../dist");
 const COVERS_DIR = join(import.meta.dir, "../tests/fixtures/covers");
 const DESKTOP = { r: 58, g: 61, b: 69, a: 1 };
@@ -124,12 +124,7 @@ for (const shot of shots) {
     await evaluate(page.send, SHOW_MARKED);
     const pixels = await evaluate<Extremes[]>(decoder.send, WORST_PIXELS(bare.data, marked, DPR));
 
-    const boxes = marked.map((box, i) => {
-      const extremes = pixels[i];
-      const ratio = extremes ? contrastOf(box.color, [extremes.light, extremes.dark]) : Number.NaN;
-      const min = ROLE_MIN[box.role];
-      return { label: box.label, role: box.role, ratio: Math.round(ratio * 100) / 100, min, pass: ratio >= min };
-    });
+    const boxes = marked.map((box, i) => boxVerdict(box, pixels[i]));
     const size = { width: shot.width, height: shot.height };
     const topBar = groups.find((g) => g.name === "top-bar")?.height ?? 0;
     const exempt = marked.filter((box) => box.inTopBar).map((box) => box.label);
@@ -139,7 +134,7 @@ for (const shot of shots) {
     report.push({ shot: shot.name ?? shot.fixture, tone, check: shot.check, boxes, optics, margins, english });
 
     const problems = [
-      ...boxes.filter((b) => !b.pass).map((b) => `contrast ${b.label} ${b.ratio} < ${b.min}`),
+      ...boxes.filter((b) => !b.pass).map((b) => (b.measured ? `contrast ${b.label} ${b.ratio} < ${b.min}` : `unmeasured ${b.label}: could not be measured`)),
       ...optics,
       ...margins,
       ...english.map((text) => `english "${text}"`),

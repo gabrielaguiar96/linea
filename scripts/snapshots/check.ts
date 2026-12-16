@@ -34,6 +34,16 @@ export function contrastOf(color: Box["color"], background: Pixel[]): number {
   return worst;
 }
 
+export type Verdict = { label: string; role: Role; ratio: number | null; min: number; pass: boolean; measured: boolean };
+
+/** A box's verdict from the lightest and darkest pixel behind it; `null` pixels (off the canvas) mean unmeasured, which fails. */
+export function boxVerdict(box: Box, extremes: { light: Pixel; dark: Pixel } | null): Verdict {
+  const min = ROLE_MIN[box.role];
+  if (!extremes) return { label: box.label, role: box.role, ratio: null, min, pass: false, measured: false };
+  const ratio = contrastOf(box.color, [extremes.light, extremes.dark]);
+  return { label: box.label, role: box.role, ratio: Math.round(ratio * 100) / 100, min, pass: ratio >= min, measured: true };
+}
+
 type Size = { width: number; height: number };
 
 const round = (n: number) => Math.round(n * 10) / 10;
@@ -115,13 +125,15 @@ const stripEllipsis = (s: string) => s.replace(/(…|\.\.\.)$/, "");
  * "office" or "Playlist".
  */
 export function englishLeaks(texts: string[], strings: Table = STRINGS): string[] {
+  const portuguese = new Set(Object.values(strings["pt-BR"]).map(stripEllipsis));
   const english = new Set<string>();
   for (const key of Object.keys(strings.en)) {
     const en = strings.en[key];
     const pt = strings["pt-BR"][key];
     if (en === pt) continue;
     const value = stripEllipsis(en);
-    if (value) english.add(value);
+    // What is the right Portuguese for another key is not a leak.
+    if (value && !portuguese.has(value)) english.add(value);
   }
   const leaks = (text: string): boolean => {
     const pieces = text.split(/ · |: /);
