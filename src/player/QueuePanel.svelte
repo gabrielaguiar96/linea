@@ -10,8 +10,9 @@
    * Linea's local queue: "Up next · N" and a glass card per item, each with its 128 × 72
    * thumbnail (the owner's decision of 2026-12-15: the cards of the old screens; a thumbnail that
    * starts playback is at least 120 × 70, so 128 × 72). The current item is lit; why an item cannot
-   * play is said under it. Play, move up, move down and remove on every item. An item whose
-   * metadata the 30-day guard cleared shows "YouTube video", its id and no thumbnail.
+   * play is said under it. Play, move up, move down and remove on every item. An item with no title
+   * (one an older build found with the removed Data API search, whose metadata left the disk when
+   * the queue was read) shows "YouTube video", its id and no thumbnail.
    */
   let { queue, current, onOp }: { queue: QueueItem[]; current: number | null; onOp: (op: QueueOp) => void } = $props();
 

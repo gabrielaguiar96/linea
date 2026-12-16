@@ -711,8 +711,9 @@ impl YouTubePlayer {
     }
 }
 
-/// Fills what the current item lacks from the player's `getVideoData()` (a 30-day-old item has no
-/// title): never replaces what the search gave, so the track key holds. `true` when it filled.
+/// Fills what the current item lacks from the player's `getVideoData()` (an item an older build found
+/// with the removed Data API search has no title, `Queue::from_json`): never replaces what the search
+/// gave, so the track key holds. `true` when it filled.
 fn fill_item(inner: &mut Inner, report: &PlayerReport, author: Option<&str>) -> bool {
     let Some(item) = inner.queue.current.and_then(|index| inner.queue.items.get_mut(index)) else { return false };
     let title = report.title.as_deref().map(str::trim).filter(|t| !t.is_empty());
