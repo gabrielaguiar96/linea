@@ -4,7 +4,7 @@ export type Locale = "pt-BR" | "en";
 
 const en = {
   nothingPlaying: "Nothing playing",
-  playSomething: "Play a song in any player",
+  playSomething: "Play a song in any player and the lyrics show up here",
   loadingLyrics: "Looking for the lyrics…",
   noLyrics: "No lyrics for this song",
   retrying: "Lyrics sources unreachable. Trying again…",
@@ -28,7 +28,7 @@ const en = {
   retry: "Try again",
   instrumental: "Instrumental",
   of: "of",
-  openPlayer: "Or let Linea play: YouTube",
+  openPlayer: "Play with YouTube",
   leavePlayer: "Leave the YouTube mode",
   hideWindow: "Hide",
   tabLyrics: "Lyrics",
@@ -69,6 +69,8 @@ const en = {
   songBadge: "Song",
   videoBadge: "Video",
   clearSearch: "Clear the search",
+  nowPlayingSection: "Now playing",
+  playedSection: "Played",
 } as const;
 
 export type StringKey = keyof typeof en;
@@ -77,7 +79,7 @@ export const STRINGS: Record<Locale, Record<StringKey, string>> = {
   en,
   "pt-BR": {
     nothingPlaying: "Nada tocando",
-    playSomething: "Toque uma música em qualquer player",
+    playSomething: "Toque uma música em qualquer player e a letra aparece aqui",
     loadingLyrics: "Procurando a letra…",
     noLyrics: "Sem letra para esta música",
     retrying: "As fontes de letra não respondem. Tentando de novo…",
@@ -101,7 +103,7 @@ export const STRINGS: Record<Locale, Record<StringKey, string>> = {
     retry: "Tentar de novo",
     instrumental: "Trecho instrumental",
     of: "de",
-    openPlayer: "Ou deixe o Linea tocar: YouTube",
+    openPlayer: "Tocar pelo YouTube",
     leavePlayer: "Sair do modo YouTube",
     hideWindow: "Esconder",
     tabLyrics: "Letra",
@@ -142,6 +144,8 @@ export const STRINGS: Record<Locale, Record<StringKey, string>> = {
     songBadge: "Música",
     videoBadge: "Vídeo",
     clearSearch: "Limpar a busca",
+    nowPlayingSection: "Tocando agora",
+    playedSection: "Já tocadas",
   },
 };
 

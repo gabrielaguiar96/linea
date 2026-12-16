@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { SYNC_CUE_MS, SYNC_PILL_CLEARANCE, shownSyncPill, syncPill, syncPillIsCue } from "./syncPill";
+import { PILL } from "./look";
+import { SYNC_CUE_MS, SYNC_PILL_BAND, SYNC_PILL_CLEARANCE, shownSyncPill, syncPill, syncPillIsCue, syncPillKind } from "./syncPill";
 
 describe("syncPill", () => {
   test("plain lyrics while a sync runs say it is syncing and the step", () => {
@@ -62,5 +63,17 @@ describe("the pill's cue", () => {
   test("the band the pill takes is below its box", () => {
     // 10 px from the top, an 11 px font with 5 px of padding (~24 px), and air below.
     expect(SYNC_PILL_CLEARANCE).toBeGreaterThanOrEqual(10 + 24 + 8);
+  });
+
+  test("the_pill_says_working_or_done", () => {
+    expect(syncPillKind(false, { status: "transcribing" })).toBe("working");
+    expect(syncPillKind(true, { status: "corrected" })).toBe("done");
+    expect(syncPillKind(true, { status: "unavailable", reason: "no-equivalent" })).toBe("plain");
+    expect(syncPillKind(false, { status: "unavailable", reason: "no-equivalent" })).toBe("plain");
+  });
+
+  test("the_reserved_band_holds_the_pill", () => {
+    expect(SYNC_PILL_BAND).toBe(42);
+    expect(SYNC_PILL_BAND).toBeGreaterThanOrEqual(PILL.top + PILL.height + 8);
   });
 });

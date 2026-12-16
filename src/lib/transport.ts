@@ -65,7 +65,7 @@ export function fractionAtX(clientX: number, left: number, width: number): numbe
 // --- Tempos ---------------------------------------------------------------
 
 /**
- * O rótulo da direita: `"-57:39"`, COM o sinal.
+ * O rótulo da direita: `"−57:39"`, COM o sinal (o menos tipográfico, U+2212).
  *
  * Quando o provedor não expõe duração, o texto é um travessão em vez de
  * "-0:00" — um restante negativo forjado é pior do que assumir a ignorância
@@ -74,7 +74,7 @@ export function fractionAtX(clientX: number, left: number, width: number): numbe
  */
 export function formatRemaining(positionMs: number, durationMs: number): string {
   if (durationMs <= 0) return "—";
-  return `-${formatTime(Math.max(0, durationMs - positionMs))}`;
+  return `−${formatTime(Math.max(0, durationMs - positionMs))}`;
 }
 
 // --- Coalescência do arrasto do scrubber ----------------------------------

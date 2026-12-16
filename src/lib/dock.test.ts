@@ -74,10 +74,9 @@ describe("os valores portados, um a um", () => {
     expect(DOCK_TITLE_MIN_SCALE).toBe(0.6); // PlayingSurfaceView.swift:498
     expect(DOCK_LINE_MIN_SCALE).toBe(0.4); // FloatingLyricLineView.swift:370
     expect(DOCK_LINE_CURRENT_SCALE).toBe(1.03); // FloatingLyricLineView.swift:119
-    // O erro mais caro da fase 1, e no dock o pior em proporção: o default da
-    // escala do usuário é LARGE. A cadeia largura→fonte abaixo escreve 1.2 à
-    // mão, então sem esta linha nada prova que é ISTO que o componente passa.
-    expect(DEFAULT_LYRIC_TEXT_SCALE).toBe(1.2);
+    // O default da escala do usuário é `medium` (1). A cadeia largura→fonte abaixo escreve a
+    // escala à mão, então sem esta linha nada prova que é ISTO que o componente passa.
+    expect(DEFAULT_LYRIC_TEXT_SCALE).toBe(1);
   });
 
   test("caixas do transporte", () => {
@@ -194,20 +193,20 @@ describe("a cadeia largura → fonte da linha", () => {
    * O elo que mais dói quebrar: o dock NÃO passa `viewportHeight` para o
    * `lyricsFontSize`, então o corte por altura (`max(14, h * 0.14)`) não se
    * aplica — numa faixa de 56pt a linha é dimensionada em ~23.7pt e só cabe
-   * porque encolhe. E a escala de texto default é LARGE (1.2), não medium.
+   * porque encolhe. E a escala de texto default é medium (1).
    */
-  test("420×56 dá 23.668pt na escala default", () => {
-    expect(lyricsFontSize(dockLineWidth(420, 56), undefined, 1.2)).toBeCloseTo(23.668, 3);
+  test("420×56 dá 19.723pt na escala default", () => {
+    expect(lyricsFontSize(dockLineWidth(420, 56), undefined, DEFAULT_LYRIC_TEXT_SCALE)).toBeCloseTo(19.723, 3);
   });
 
-  test("420×70 dá 23.151pt", () => {
-    expect(lyricsFontSize(dockLineWidth(420, 70), undefined, 1.2)).toBeCloseTo(23.151, 3);
+  test("420×70 dá 19.292pt", () => {
+    expect(lyricsFontSize(dockLineWidth(420, 70), undefined, DEFAULT_LYRIC_TEXT_SCALE)).toBeCloseTo(19.292, 3);
   });
 
   test("passar a altura da faixa mudaria a aparência do dock — este é o valor errado", () => {
     // Documenta o defeito: com `viewportHeight = 56` o corte por altura entra
-    // (56 * 0.14 = 7.84 → piso 14) e a linha cairia para 16.8pt.
-    expect(lyricsFontSize(dockLineWidth(420, 56), 56, 1.2)).toBeCloseTo(16.8, 6);
+    // (56 * 0.14 = 7.84 → piso 14) e a linha cairia para 14pt.
+    expect(lyricsFontSize(dockLineWidth(420, 56), 56, DEFAULT_LYRIC_TEXT_SCALE)).toBeCloseTo(14, 6);
   });
 });
 

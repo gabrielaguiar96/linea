@@ -59,13 +59,12 @@ describe("lyricsFontSize", () => {
     expect(lyricsFontSize(720, undefined, 1.5)).toBe(51);
   });
 
-  test("o default da preferência é large (1.2), não 1", () => {
-    // O nativo cai em `.large` quando nada foi gravado. Um default 1 encolhe a
-    // letra 20% — a captura de 2026-09-06 mediu 23pt onde o nativo dá 27.5pt.
-    expect(DEFAULT_LYRIC_TEXT_SCALE).toBe(1.2);
-    expect(lyricsFontSize(720, 400)).toBeCloseTo(40.8, 6);
+  test("o default é 1", () => {
+    // O redesenho mede a letra por `lyricFontPx` (`look.ts`), relativa a 1: a escala padrão é `medium`.
+    expect(DEFAULT_LYRIC_TEXT_SCALE).toBe(1);
+    expect(lyricsFontSize(720, 400)).toBe(34);
     // O cartão pfb 360×372: painel de 250pt de altura.
-    expect(lyricsFontSize(360, 250)).toBeCloseTo(27.508, 3);
+    expect(lyricsFontSize(360, 250)).toBeCloseTo(22.923, 3);
   });
 });
 
