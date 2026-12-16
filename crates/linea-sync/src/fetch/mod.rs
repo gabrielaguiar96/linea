@@ -38,6 +38,10 @@ pub enum FetchError {
     Search(String),
     #[error("not a YouTube video id: {0:?}")]
     BadVideoId(String),
+    /// The audio a test gave the control build (`LINEA_SYNC_OFFLINE`): none was given, or it is no
+    /// longer the one asked for.
+    #[error("local audio: {0}")]
+    LocalAudio(String),
 }
 
 /// Whether `id` is a YouTube video id: exactly 11 characters of `[A-Za-z0-9_-]`.
