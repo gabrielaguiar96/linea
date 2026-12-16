@@ -10,7 +10,7 @@ use linea_core::playback::{NowPlaying, NowPlayingSource, PlaybackAction};
 use super::stream::{run_stream, spawn_adapter, StreamControl};
 use super::{adapter_args, needs_recheck, now_playing_from_payload, payload_from_stream_line, RecheckGate, SOURCE_PREFIX};
 use crate::latest::{now_ms, Latest};
-use crate::own::is_own_session;
+use crate::own::{is_own_session, OwnIdentity};
 
 const FRAMEWORK: &str = "MediaRemoteAdapter.framework";
 const SCRIPT: &str = "mediaremote-adapter.pl";
@@ -73,7 +73,7 @@ impl MediaRemoteSource {
             tracing::warn!("LINEA_MEDIAREMOTE_DIR does not hold mediaremote-adapter: no system source");
             return None;
         };
-        let shared = Arc::new(Shared { dir, latest: Latest::default(), control: Arc::default(), rechecks: RecheckGate::default() });
+        let shared = Arc::new(Shared { dir, latest: Latest::event_driven(OwnIdentity::current()), control: Arc::default(), rechecks: RecheckGate::default() });
         let reader = shared.clone();
         let spawned = std::thread::Builder::new().name("linea-media-mediaremote".into()).spawn(move || {
             let stream_args = script_args(&reader.dir, &["stream", "--no-diff", "--micros", "--no-artwork"]);
@@ -86,7 +86,11 @@ impl MediaRemoteSource {
                 }
                 reader.latest.update(Ok(track.into_iter().collect()), read_at);
             };
-            let on_exit = || reader.latest.update(Err("mediaremote-adapter stopped".into()), now_ms());
+            // The adapter stopped: an unanswered source, held until the restarted one reports.
+            let on_exit = || {
+                tracing::warn!("mediaremote-adapter stopped: its last track is held while it restarts");
+                reader.latest.unanswered(now_ms());
+            };
             run_stream(reader.control.clone(), || spawn_adapter(PERL, &stream_args), on_line, on_exit);
         });
         if let Err(error) = spawned {
