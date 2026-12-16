@@ -217,6 +217,7 @@ mod own_session {
             error: None,
             error_code: None,
             rate_permille: None,
+            load_id: None,
             title: Some("Shape of You".into()),
             author: Some(author.into()),
         });
@@ -322,6 +323,7 @@ mod own_session {
             error: None,
             error_code: None,
             rate_permille: None,
+            load_id: None,
             title: None,
             author: Some("Ed Sheeran".into()),
         });

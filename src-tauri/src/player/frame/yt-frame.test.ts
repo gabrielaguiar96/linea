@@ -124,7 +124,7 @@ describe("yt-frame.js", () => {
 
     Object.assign(frame.video, { state: 1, timeS: 12.5, durationS: 214, data: { video_id: "OA2YUsJyQI0", title: "the cure", author: "Olivia Rodrigo" } });
     frame.intervals[0].run();
-    const snapshot = { videoId: "OA2YUsJyQI0", state: 1, currentTimeS: 12.5, durationS: 214, nowMs: frame.clock.ms, error: null, errorCode: null, rate: 1, title: "the cure", author: "Olivia Rodrigo" };
+    const snapshot = { videoId: "OA2YUsJyQI0", state: 1, currentTimeS: 12.5, durationS: 214, nowMs: frame.clock.ms, error: null, errorCode: null, rate: 1, loadId: null, title: "the cure", author: "Olivia Rodrigo" };
     expect(frame.toParent).toEqual([[{ linea: 1, snapshot }, PARENTS[0]]]);
     frame.toParent.length = 0;
 
@@ -133,12 +133,13 @@ describe("yt-frame.js", () => {
     expect(frame.toParent[0]).toEqual([{ linea: 1, snapshot: { ...snapshot, state: 2 } }, PARENTS[0]]);
     frame.toParent.length = 0;
 
-    // An error before the player has the video's data: the id is the one the parent asked for.
-    frame.fromParent({ linea: 1, command: { command: "load", videoId: "lineablock1", play: true, startMs: 0 } });
+    // An error before the player has the video's data: the id is the one the parent asked for, and
+    // the error is that load's.
+    frame.fromParent({ linea: 1, command: { command: "load", videoId: "lineablock1", play: true, startMs: 0, loadId: 4 } });
     Object.assign(frame.video, { state: -1, timeS: 0, durationS: 0, data: { video_id: "", title: "", author: "" } });
     frame.events().onError({ data: 150 });
     expect(frame.toParent[0]).toEqual([
-      { linea: 1, snapshot: { videoId: "lineablock1", state: -1, currentTimeS: 0, durationS: 0, nowMs: frame.clock.ms, error: 150, errorCode: null, rate: 1, title: null, author: null } },
+      { linea: 1, snapshot: { videoId: "lineablock1", state: -1, currentTimeS: 0, durationS: 0, nowMs: frame.clock.ms, error: 150, errorCode: null, rate: 1, loadId: 4, title: null, author: null } },
       PARENTS[0],
     ]);
 
@@ -146,23 +147,38 @@ describe("yt-frame.js", () => {
     expect(frame.announced).toEqual(["linea-frame:ready", "linea-frame:state", "linea-frame:error"]);
   });
 
-  test("an_error_names_the_loaded_video_even_when_the_id_lags", () => {
+  test("an_error_is_tagged_with_the_load_whose_video_the_data_names", () => {
     const frame = boot();
     frame.events().onReady({});
-    // The previous video's data is still there when the new load's error fires.
+    const load = (videoId: string, loadId: number) => frame.fromParent({ linea: 1, command: { command: "load", videoId, play: true, startMs: 0, loadId } });
+    const lastError = () => (frame.toParent.at(-1) as [{ snapshot: Record<string, unknown> }, string])[0].snapshot;
+    load("OA2YUsJyQI0", 1);
     Object.assign(frame.video, { state: 1, timeS: 30, durationS: 200, data: { video_id: "OA2YUsJyQI0", title: "the cure", author: "Olivia Rodrigo" } });
-    frame.fromParent({ linea: 1, command: { command: "load", videoId: "lineablock1", play: true, startMs: 0 } });
-    frame.toParent.length = 0;
+    // The next load is out, and an error arrives while the player's data still names the previous
+    // video: a late error of that load, never the new one's.
+    load("lineablock1", 2);
     frame.events().onError({ data: 150 });
-    const [message] = frame.toParent[0] as [{ snapshot: Record<string, unknown> }, string];
-    expect(message.snapshot.videoId).toBe("lineablock1");
-    expect(message.snapshot.error).toBe(150);
-    expect([message.snapshot.title, message.snapshot.author]).toEqual([null, null]); // not the previous video's
-    // The anti-bot screen: 150 with `errorCode: "auth"`, carried as the player gives it.
+    expect(lastError()).toMatchObject({ videoId: "OA2YUsJyQI0", error: 150, loadId: 1, title: "the cure", author: "Olivia Rodrigo" });
+    // The player took the new load: its data names it, and the error is that load's.
     Object.assign(frame.video, { state: -1, timeS: 0, durationS: 0, data: { video_id: "lineablock1", title: "", author: "", errorCode: "auth" } });
-    frame.toParent.length = 0;
     frame.events().onError({ data: 150 });
-    expect((frame.toParent[0] as [{ snapshot: Record<string, unknown> }, string])[0].snapshot).toMatchObject({ videoId: "lineablock1", error: 150, errorCode: "auth" });
+    expect(lastError()).toMatchObject({ videoId: "lineablock1", error: 150, errorCode: "auth", loadId: 2 });
+    // The same video loaded again: the data names it, so the error is the last load's.
+    load("lineablock1", 3);
+    frame.events().onError({ data: 150 });
+    expect(lastError()).toMatchObject({ videoId: "lineablock1", loadId: 3 });
+  });
+
+  test("a_load_with_no_data_still_reaches_the_parent", () => {
+    // The anti-bot screen's second form stays at −1 and may never give the player any data: the
+    // reading names the last load's video, so the parent sees it never start.
+    const frame = boot();
+    frame.events().onReady({});
+    frame.fromParent({ linea: 1, command: { command: "load", videoId: "lineastuck1", play: true, startMs: 0, loadId: 1 } });
+    Object.assign(frame.video, { state: -1, timeS: 0, durationS: 0, data: { video_id: "", title: "", author: "" } });
+    frame.toParent.length = 0;
+    frame.intervals[0].run();
+    expect((frame.toParent[0] as [{ snapshot: Record<string, unknown> }, string])[0].snapshot).toMatchObject({ videoId: "lineastuck1", state: -1, error: null, loadId: null, title: null });
   });
 
   test("the_playback_rate_reaches_the_parent", () => {

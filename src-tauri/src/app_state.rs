@@ -701,6 +701,7 @@ mod tests {
             error: None,
             error_code: None,
             rate_permille: None,
+            load_id: None,
             title: None,
             author: None,
         };
@@ -724,7 +725,7 @@ mod tests {
         next.player.show();
         next.player.frame_ready(next.player.state().session);
         let load = sent.lock().unwrap().iter().find_map(|command| match command {
-            PlayerCommand::Load { video_id, play, start_ms } => Some((video_id.clone(), *play, *start_ms)),
+            PlayerCommand::Load { video_id, play, start_ms, .. } => Some((video_id.clone(), *play, *start_ms)),
             _ => None,
         });
         assert_eq!(load, Some(("OA2YUsJyQI0".to_string(), false, saved.position_ms)));

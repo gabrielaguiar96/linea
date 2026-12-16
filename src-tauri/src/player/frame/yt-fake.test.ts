@@ -155,6 +155,37 @@ describe("yt-fake.js", () => {
     expect(fake.player.getVideoData().video_id).toBe("");
   });
 
+  test("an_error_on_its_way_arrives_after_the_next_load_with_the_previous_data", () => {
+    const fake = boot();
+    fake.player.loadVideoById({ videoId: "lineaslower", startSeconds: 0 });
+    fake.advance(2_000);
+    expect(fake.events.filter(([kind]) => kind === "error")).toEqual([]);
+    // The next load goes out before the error fired: the error arrives first, still about lineaslower.
+    let dataAtError: unknown = null;
+    const fire = fake.player.fire.bind(fake.player);
+    fake.player.fire = (name: string, data: unknown) => {
+      if (name === "onError") dataAtError = fake.player.getVideoData().video_id;
+      fire(name, data);
+    };
+    fake.player.loadVideoById({ videoId: "lineaplay01", startSeconds: 0 });
+    expect(fake.events.filter(([kind]) => kind === "error")).toEqual([["error", 150]]);
+    expect(dataAtError).toBe("lineaslower");
+    // Only once, and lineaplay01 plays.
+    fake.advance(5_000);
+    expect(fake.events.filter(([kind]) => kind === "error")).toHaveLength(1);
+    expect(fake.player.getPlayerState()).toBe(1);
+  });
+
+  test("a_stuck_video_stays_unstarted_with_no_data_and_no_error", () => {
+    const fake = boot();
+    fake.player.loadVideoById({ videoId: "lineastuck1", startSeconds: 0 });
+    fake.player.playVideo();
+    fake.advance(60_000);
+    expect(fake.player.getPlayerState()).toBe(-1);
+    expect(fake.player.getVideoData()).toEqual({ video_id: "", title: "", author: "" });
+    expect(fake.events.filter(([kind]) => kind !== "ready")).toEqual([["state", -1]]);
+  });
+
   test("the_ad_keeps_the_content_at_0_with_its_id_and_duration", () => {
     const fake = boot();
     fake.player.loadVideoById({ videoId: "lineaadvid1", startSeconds: 0 });

@@ -24,6 +24,7 @@ describe("toReport", () => {
       error: null,
       errorCode: null,
       ratePermille: null,
+      loadId: null,
       title: "the cure",
       author: "Olivia Rodrigo",
     });
@@ -62,6 +63,12 @@ describe("toReport", () => {
     expect(toReport(snap({ rate: 2 })).ratePermille).toBe(2_000);
     expect(toReport(snap({ rate: 0.25 })).ratePermille).toBe(250);
     for (const rate of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, null, undefined]) expect(toReport(snap({ rate })).ratePermille).toBeNull();
+  });
+
+  test("an_errors_load_tag_passes_as_a_whole_number", () => {
+    expect(toReport(snap({ error: 150, loadId: 7, state: -1 })).loadId).toBe(7);
+    expect(toReport(snap({ error: 150, loadId: 0, state: -1 })).loadId).toBe(0);
+    for (const loadId of [-1, 1.5, Number.NaN, null, undefined]) expect(toReport(snap({ loadId })).loadId).toBeNull();
   });
 
   test("no duration is null, and the position is never negative", () => {

@@ -82,9 +82,10 @@ describe("frame bridge", () => {
             error: null,
             title: "the cure",
             author: "Olivia Rodrigo",
-            // A snapshot with no `errorCode` and no `rate` (an older frame): none and 1×.
+            // A snapshot with no `errorCode`, no `rate` and no `loadId` (an older frame): none, 1× and untagged.
             errorCode: null,
             ratePermille: null,
+            loadId: null,
           },
         },
       ],

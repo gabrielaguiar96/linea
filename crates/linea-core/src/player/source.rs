@@ -23,9 +23,15 @@ const STALL_GAP_MS: u64 = 100;
 /// loses at most this much of where the video was. Pausing, leaving, hiding and quitting save at once.
 pub const PLAYING_SAVE_MS: u64 = 10_000;
 
-/// How long [`YouTubePlayer::quit`] waits for another thread that is delivering effects: the save it
-/// queued behind them must be on disk before the process ends.
-const QUIT_FLUSH_MS: u64 = 2_000;
+/// How long a load may stay unstarted (state −1, with nothing but unstarted and buffering read since the
+/// `Load` reached the frame) before it is the anti-bot screen's second form: the player stays at −1 and
+/// never fires an error (`docs/spikes/sync-gate/results/embed.md`, "Tela anti-bot"). A load that plays
+/// leaves −1 within ~0.1 s on the three webviews (state 3 at 20–100 ms, measured on GitHub's machines,
+/// run 48109923068); a slow one buffers (state 3, the Mac's 7.2 s in the same run), which never counts.
+pub const UNSTARTED_LIMIT_MS: u64 = 10_000;
+
+/// The reason of the failure for YouTube's anti-bot screen, in both of its forms.
+const ANTI_BOT: &str = "anti-bot";
 
 /// Everything the player knows, behind its one `Mutex`.
 struct Inner {
@@ -48,6 +54,11 @@ struct Inner {
     /// When the last `Load` reached the sink: a report read before it is about the previous load,
     /// even when it names the same video (the same video twice in a row in the queue).
     loaded_at_ms: u64,
+    /// The `load_id` of the last `Load` that reached the sink (0 before any).
+    loads: u64,
+    /// Since the last `Load`, a report other than unstarted or buffering was accepted: the load
+    /// started ([`UNSTARTED_LIMIT_MS`]).
+    started: bool,
     /// Where the last `Load` started the current item from a saved position (cued, or played: a
     /// resumed play and a waiting cue flipped to play too), until a seek or a reading that is not a
     /// 0 while unstarted, cued or buffering: the IFrame API reads 0 there, and that 0 is not where
@@ -91,9 +102,14 @@ impl Inner {
     }
 
     /// A `Load` reaches the frame now; a new load also ends a failure.
-    fn push_load(&mut self, load: PlayerCommand, fx: &mut Effects) {
+    fn push_load(&mut self, mut load: PlayerCommand, fx: &mut Effects) {
         self.status = PlayerStatus::Loading;
         self.loaded_at_ms = fx.now;
+        self.loads += 1;
+        self.started = false;
+        if let PlayerCommand::Load { load_id, .. } = &mut load {
+            *load_id = self.loads;
+        }
         self.restored_at_ms = match load {
             PlayerCommand::Load { start_ms, .. } if start_ms > 0 => Some(start_ms),
             _ => None,
@@ -132,7 +148,7 @@ impl Inner {
                     *play = true;
                 } else if let Some(video_id) = self.current_id() {
                     // Back to playing after leaving the mode: from the same point.
-                    self.pending = Some(PlayerCommand::Load { video_id, play: true, start_ms: self.queue.position_ms });
+                    self.pending = Some(PlayerCommand::Load { video_id, play: true, start_ms: self.queue.position_ms, load_id: 0 });
                 }
             }
             PlayerCommand::Pause | PlayerCommand::Seek { .. } | PlayerCommand::Stop => {
@@ -155,7 +171,7 @@ impl Inner {
         self.last = None;
         let item = &self.queue.items[index];
         let (video_id, duration_ms) = (item.video_id.clone(), item.duration_ms);
-        self.send(PlayerCommand::Load { video_id: video_id.clone(), play, start_ms: 0 }, fx);
+        self.send(PlayerCommand::Load { video_id: video_id.clone(), play, start_ms: 0, load_id: 0 }, fx);
         if !self.shown && held {
             self.last = Some(PlayerReport {
                 video_id,
@@ -166,6 +182,7 @@ impl Inner {
                 error: None,
                 error_code: None,
                 rate_permille: None,
+                load_id: None,
                 title: None,
                 author: None,
             });
@@ -218,6 +235,23 @@ impl Inner {
         item.unplayable.take().is_some()
     }
 
+    /// The window is hidden: stop, and give the clock back to the system ([`YouTubePlayer::hide`]).
+    fn hide(&mut self, fx: &mut Effects) {
+        self.window_visible = false;
+        let alive = self.shown || self.frame_ready || self.pending.is_some() || self.last.is_some() || self.status != PlayerStatus::Idle;
+        if !alive {
+            return;
+        }
+        self.send(PlayerCommand::Stop, fx);
+        self.freeze(fx.now);
+        self.shown = false;
+        self.frame_ready = false;
+        self.pending = None;
+        self.last = None;
+        self.status = PlayerStatus::Idle;
+        self.save(fx);
+    }
+
     fn state(&self) -> PlayerState {
         PlayerState {
             queue: self.queue.items.clone(),
@@ -252,6 +286,8 @@ enum Effect {
 struct Outbox {
     effects: VecDeque<Effect>,
     draining: bool,
+    /// [`YouTubePlayer::quit`] wrote the last save: no save reaches the persist after it.
+    closed: bool,
 }
 
 /// Lets another thread drain the outbox if the sink or the persist panics mid-drain.
@@ -279,6 +315,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct YouTubePlayer {
     inner: Mutex<Inner>,
     outbox: Mutex<Outbox>,
+    /// Held while a save is being written: one write at a time, so quit's save is never overtaken by
+    /// an older one still being written.
+    writing: Mutex<()>,
     sink: CommandSink,
     persist: QueueSink,
     clock: Clock,
@@ -303,11 +342,13 @@ impl YouTubePlayer {
             session: 0,
             pending: None,
             loaded_at_ms: 0,
+            loads: 0,
+            started: false,
             restored_at_ms: None,
             saved_at_ms: 0,
             own,
         };
-        Self { inner: Mutex::new(inner), outbox: Mutex::default(), sink, persist, clock: Arc::new(now_ms) }
+        Self { inner: Mutex::new(inner), outbox: Mutex::default(), writing: Mutex::default(), sink, persist, clock: Arc::new(now_ms) }
     }
 
     /// The same player on another wall clock (tests).
@@ -353,9 +394,18 @@ impl YouTubePlayer {
             };
             match effect {
                 Effect::Command(command) => (self.sink)(command),
-                Effect::Save(queue) => (self.persist)(&queue),
+                Effect::Save(queue) => self.write(&queue),
             }
         }
+    }
+
+    /// Writes one save, unless quit already wrote the last one.
+    fn write(&self, queue: &Queue) {
+        let _writing = lock(&self.writing);
+        if lock(&self.outbox).closed {
+            return;
+        }
+        (self.persist)(queue);
     }
 
     /// Changes the queue. `Play` loads and plays that item (opening the mode first when it is out
@@ -433,6 +483,12 @@ impl YouTubePlayer {
             {
                 return;
             }
+            if report.error.is_some() && report.load_id.is_some_and(|load| load != inner.loads) {
+                // A late error of an earlier load (the frame named it by the player's data): never
+                // the current item's.
+                tracing::info!(load = ?report.load_id, current = inner.loads, error = ?report.error, "an error of an earlier load: dropped");
+                return;
+            }
             if matches!(inner.status, PlayerStatus::Failed { .. }) && report.error.is_none() {
                 return; // a failure lasts until the next `Load`
             }
@@ -452,6 +508,17 @@ impl YouTubePlayer {
                     }
                     ErrorRule::Stop(reason) => inner.status = PlayerStatus::Failed { reason },
                 }
+                return;
+            }
+            // The anti-bot screen's second form: still unstarted, with nothing but unstarted and
+            // buffering since the `Load`, `UNSTARTED_LIMIT_MS` after it. It stops like the first form.
+            match report.state {
+                ReportedState::Unstarted | ReportedState::Buffering => {}
+                _ => inner.started = true,
+            }
+            if report.state == ReportedState::Unstarted && !inner.started && fx.now >= inner.loaded_at_ms + UNSTARTED_LIMIT_MS {
+                inner.freeze(report.position_at_ms);
+                inner.status = PlayerStatus::Failed { reason: ANTI_BOT.into() };
                 return;
             }
             report.rate_permille = report.rate_permille.filter(|&rate| rate > 0);
@@ -547,43 +614,36 @@ impl YouTubePlayer {
     /// The window is hidden: stop, and give the clock back to the system. Only the first call acts;
     /// the queue keeps its place, and only the queue (or opening the mode) plays again.
     pub fn hide(&self) {
-        self.step(|inner, fx| {
-            inner.window_visible = false;
-            let alive = inner.shown || inner.frame_ready || inner.pending.is_some() || inner.last.is_some() || inner.status != PlayerStatus::Idle;
-            if !alive {
-                return;
-            }
-            inner.send(PlayerCommand::Stop, fx);
-            inner.freeze(fx.now);
-            inner.shown = false;
-            inner.frame_ready = false;
-            inner.pending = None;
-            inner.last = None;
-            inner.status = PlayerStatus::Idle;
-            inner.save(fx);
-        });
+        self.step(Inner::hide);
     }
 
-    /// The app is quitting (the tray's Quit, the OS ending the app or the session): [`hide`] stops the
-    /// frame and saves where the video was, and this returns only once that save went to the persist,
-    /// even when another thread was delivering effects at that moment (at most `QUIT_FLUSH_MS`).
+    /// The app is quitting (the tray's Quit, the OS ending the app or the session): it stops like
+    /// [`hide`], and this thread writes the save itself before returning, never waiting for a command
+    /// another thread is delivering (a `Show` may need the very thread that is quitting). The rule:
+    /// - quit's save is the last: the saves still queued are dropped (each save is the whole queue,
+    ///   and quit's is the newest) and none reaches the persist after it;
+    /// - it waits only for a save already being written (a disk write);
+    /// - the `Stop` goes like any command: delivered here, or queued behind the delivery in progress.
+    ///
+    /// Idempotent: a second call does nothing.
     ///
     /// [`hide`]: Self::hide
     pub fn quit(&self) {
-        self.hide();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(QUIT_FLUSH_MS);
-        loop {
-            {
-                let outbox = lock(&self.outbox);
-                if !outbox.draining && outbox.effects.is_empty() {
-                    return;
-                }
-            }
-            if std::time::Instant::now() >= deadline {
+        let last = self.step(|inner, fx| {
+            inner.hide(fx);
+            fx.save = None;
+            inner.queue.clone()
+        });
+        {
+            let mut outbox = lock(&self.outbox);
+            if outbox.closed {
                 return;
             }
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            outbox.effects.retain(|effect| !matches!(effect, Effect::Save(_)));
+            outbox.closed = true;
         }
+        let _writing = lock(&self.writing);
+        (self.persist)(&last);
     }
 
     /// The frame framed for stay `session` (`PlayerState::session`) is ready: the waiting `Load`, or
@@ -597,7 +657,7 @@ impl YouTubePlayer {
             inner.frame_ready = true;
             let load = inner.pending.take().or_else(|| {
                 let video_id = inner.current_id()?;
-                Some(PlayerCommand::Load { video_id, play: false, start_ms: inner.queue.position_ms })
+                Some(PlayerCommand::Load { video_id, play: false, start_ms: inner.queue.position_ms, load_id: 0 })
             });
             if let Some(load) = load {
                 inner.push_load(load, fx);

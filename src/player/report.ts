@@ -17,6 +17,8 @@ export interface FrameSnapshot {
   errorCode?: string | null;
   /** `getPlaybackRate()`. */
   rate?: number | null;
+  /** On an error, the `loadId` of the load it belongs to (yt-frame.js); `null` otherwise. */
+  loadId?: number | null;
   title: string | null;
   author: string | null;
 }
@@ -35,6 +37,8 @@ export interface PlayerReport {
   errorCode: string | null;
   /** The playback rate in thousandths; `null` is 1×. */
   ratePermille: number | null;
+  /** On an error, the load it belongs to; the Rust player drops an error of an earlier load. */
+  loadId: number | null;
   title: string | null;
   author: string | null;
 }
@@ -58,6 +62,7 @@ const ms = (seconds: number) => (Number.isFinite(seconds) && seconds > 0 ? Math.
  * - `errorCode` passes as a short string (the Rust anti-bot rule reads it), anything else is `null`;
  * - `ratePermille` is `round(rate × 1000)` for a finite rate above 0 (YouTube offers 0.25× to 2×), else
  *   `null` (1×);
+ * - `loadId` passes as a whole number ≥ 0 (the Rust `u64`), anything else is `null` (untagged);
  * - no ad rule: none was measured (embed.md, "Anúncio"), so the content's own reading passes.
  */
 export function toReport(snap: FrameSnapshot): PlayerReport {
@@ -71,6 +76,7 @@ export function toReport(snap: FrameSnapshot): PlayerReport {
     error,
     errorCode: typeof snap.errorCode === "string" && snap.errorCode.length > 0 && snap.errorCode.length <= 64 ? snap.errorCode : null,
     ratePermille: typeof snap.rate === "number" && Number.isFinite(snap.rate) && snap.rate > 0 ? Math.round(snap.rate * 1000) : null,
+    loadId: Number.isSafeInteger(snap.loadId) && (snap.loadId as number) >= 0 ? (snap.loadId as number) : null,
     title: snap.title || null,
     author: snap.author || null,
   };

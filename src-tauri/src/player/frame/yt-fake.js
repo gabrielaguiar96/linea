@@ -13,8 +13,13 @@
 // - `loadVideoById`: unstarted (-1), buffering (3), then playing (1) from `startSeconds`;
 //   `cueVideoById`: unstarted, then cued (5); `playVideo` from cued buffers, then plays from where it
 //   was cued; `seekTo` keeps a pause paused and plays from any other state; at the duration, ended (0);
-// - a catalog `error` fires `onError` with that code after the load (with the catalog's `errorCode`, if
-//   any, in `getVideoData()`, as the anti-bot screen's `"auth"`); an id not in the catalog, 100;
+// - a catalog `error` fires `onError` with that code `errorDelayMs` after the load (50 by default; with
+//   the catalog's `errorCode`, if any, already in `getVideoData()` when it fires, as the anti-bot
+//   screen's `"auth"`); an id not in the catalog, 100. A load while an error is still due fires that
+//   error first, with the previous video's data, as an error already on its way from YouTube's iframe
+//   reaches the page after the page sent the next load;
+// - a catalog `stuck` video is the anti-bot screen's second form: it stays unstarted (-1), with no data
+//   (`getVideoData()` empty) and no error;
 // - `getPlaybackRate()` / `setPlaybackRate()`: the clock runs at that rate (1 until set);
 // - `onReady`, `onStateChange` and `onError` get `{ target, data }`.
 // A catalog `adS` plays an ad first, for that many seconds of play. Task 1 never saw an ad
@@ -36,6 +41,7 @@
   const BUFFER_MS = 200;
   const TICK_MS = 50;
   const ERROR_DELAY_MS = 50;
+  const NO_DATA = { video_id: "", title: "", author: "" };
   const S = { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 };
   const catalog = new Map((window.lineaFakeCatalog || []).map((video) => [video.videoId, video]));
   const cssSize = (value) => (typeof value === "number" ? `${value}px` : value || "100%");
@@ -61,6 +67,8 @@
       this.adLeftMs = 0;
       this.adSince = null;
       this.rate = 1;
+      /** The `onError` code of the current video, until it fires. */
+      this.dueError = null;
       /** Bumped by every command: a timer of an older one does nothing. */
       this.generation = 0;
       setTimeout(() => this.fire("onReady"), READY_DELAY_MS);
@@ -113,6 +121,12 @@
     }
 
     load(args, play) {
+      if (this.dueError !== null) {
+        // Already on its way: it arrives now, about the previous video (its data still in place).
+        const code = this.dueError;
+        this.dueError = null;
+        this.fire("onError", code);
+      }
       this.generation += 1;
       const videoId = typeof args === "string" ? args : String((args && args.videoId) || "");
       const startS = Number((typeof args === "object" && args && args.startSeconds) || 0);
@@ -124,9 +138,14 @@
       this.adSince = null;
       this.state = null; // a load always announces unstarted, whatever came before
       this.setState(S.UNSTARTED);
+      if (this.video.stuck) return;
       if (this.video.error) {
-        const code = this.video.error;
-        this.later(ERROR_DELAY_MS, () => this.fire("onError", code));
+        this.dueError = this.video.error;
+        this.later(this.video.errorDelayMs || ERROR_DELAY_MS, () => {
+          const code = this.dueError;
+          this.dueError = null;
+          if (code !== null) this.fire("onError", code);
+        });
         return;
       }
       if (play) this.later(BUFFER_MS, () => this.start());
@@ -142,7 +161,7 @@
     }
 
     playVideo() {
-      if (!this.video || this.video.error) return;
+      if (!this.video || this.video.error || this.video.stuck) return;
       if (this.state === S.PLAYING || this.state === S.BUFFERING) return;
       this.generation += 1;
       if (this.state === S.ENDED) this.base = 0;
@@ -182,6 +201,7 @@
 
     stopVideo() {
       this.generation += 1;
+      this.dueError = null;
       this.base = 0;
       this.since = null;
       this.started = false;
@@ -219,7 +239,7 @@
 
     getVideoData() {
       const video = this.video;
-      if (!video || video.error === 100) return { video_id: "", title: "", author: "" };
+      if (!video || video.error === 100 || video.stuck) return NO_DATA;
       const data = { video_id: video.videoId, title: video.title, author: video.channel };
       return video.errorCode ? Object.assign(data, { errorCode: video.errorCode }) : data;
     }

@@ -28,8 +28,10 @@
   const frame = { player: null, parentOrigins, parentOrigin };
   window.lineaFrame = frame;
   const announce = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }));
-  /** The video of the last `load`: an error before the player has the video's data is about it. */
-  let loadedId = "";
+  /** The last `load` (its `loadId` and video) and the one before it: an error is tagged with the load
+   *  it belongs to. */
+  let loaded = { loadId: 0, videoId: "" };
+  let previous = { loadId: 0, videoId: "" };
 
   const toParent = (message) => {
     if (parentOrigin !== null) window.parent.postMessage(Object.assign({ linea: 1 }, message), parentOrigin);
@@ -37,13 +39,18 @@
 
   // The id is the player's own (`getVideoData()`), never the one asked for: on a change it lags the
   // `load` with the previous video's position (Task 1), and the parent must see that reading as the
-  // previous video's. An error is always about the video of the last `load` (it fired for that load):
-  // its snapshot names `loadedId`, so a lagging id never makes the parent drop it, and carries the
-  // title and author only when the player's data is that video's.
+  // previous video's. With no id at all (no data yet, or a load that never got any: the anti-bot
+  // screen's second form stays at −1), the reading names the last load's video, so the parent still
+  // hears a load that never starts.
+  // An error is tagged with the load it belongs to (`loadId`): the last one, unless the player's data
+  // still names another video, and then it is the previous load's (a late error, fired before the
+  // player took the last load: it never marks the new video). The title and author go only when the
+  // player's data is that video's.
   const snapshot = (error) => {
     const player = frame.player;
     const data = player.getVideoData() || {};
-    const videoId = error === null ? data.video_id || "" : loadedId || data.video_id || "";
+    const late = error !== null && !!data.video_id && data.video_id !== loaded.videoId;
+    const videoId = error === null || late ? data.video_id || loaded.videoId : loaded.videoId || data.video_id || "";
     if (!videoId) return null;
     const own = data.video_id === videoId;
     const rate = typeof player.getPlaybackRate === "function" ? player.getPlaybackRate() : 1;
@@ -56,6 +63,7 @@
       error,
       errorCode: typeof data.errorCode === "string" ? data.errorCode : null,
       rate: typeof rate === "number" ? rate : 1,
+      loadId: error === null ? null : late ? previous.loadId : loaded.loadId,
       title: (own && data.title) || null,
       author: (own && data.author) || null,
     };
@@ -70,7 +78,8 @@
     const player = frame.player;
     switch (command.command) {
       case "load": {
-        loadedId = command.videoId;
+        previous = loaded;
+        loaded = { loadId: typeof command.loadId === "number" ? command.loadId : 0, videoId: command.videoId };
         const args = { videoId: command.videoId, startSeconds: command.startMs / 1000 };
         if (command.play) player.loadVideoById(args);
         else player.cueVideoById(args);
