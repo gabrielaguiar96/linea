@@ -8,9 +8,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const SCRIPT = join(import.meta.dir, "capture-modes.sh");
+// A POSIX shell script with POSIX stand-ins: Windows has neither.
+const posix = process.platform !== "win32";
+if (!posix) console.log("SKIP capture-modes.sh tests: not on Windows");
 
 describe("capture-modes.sh", () => {
-  test("without CI=true or LINEA_ALLOW_WINDOWS=1 it refuses before starting anything", () => {
+  test.skipIf(!posix)("without CI=true or LINEA_ALLOW_WINDOWS=1 it refuses before starting anything", () => {
     const dir = mkdtempSync(join(tmpdir(), "capture-modes-"));
     const stubs = join(dir, "stubs");
     const mark = join(dir, "started");
