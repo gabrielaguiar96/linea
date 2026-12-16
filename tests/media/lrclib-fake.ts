@@ -1,5 +1,6 @@
 // A local LRCLIB that knows a few tracks: `/api/get` answers each in LRCLIB's wire format
-// (camelCase), after a 503 for each of its first `failures` lookups, anything else is a 404, and `/api/search` finds nothing. It also stands in for NetEase, whose
+// (camelCase), after a 503 for each of its first `failures` lookups (and after `delayMs`; an `absent`
+// track's is a 404), anything else is a 404, and `/api/search` finds nothing. It also stands in for NetEase, whose
 // search (`/api/search/get`) finds no song. A control build started with LINEA_LRCLIB_URL and
 // LINEA_NETEASE_URL pointing here asks no one else for lyrics (tests/e2e/*.e2e.test.ts).
 // It is the iTunes of the covers too (LINEA_ITUNES_URL, the same URL: the e2e runners set it):
@@ -20,6 +21,10 @@ export interface FakeLyrics {
   // LRCLIB is down for this track's first `failures` lookups (`/api/get` answers 503), then finds it:
   // a source failure, which the app retries, never a miss.
   failures?: number;
+  // LRCLIB takes this long to answer this track's `/api/get` (a slow lookup; under the app's 2.8 s budget).
+  delayMs?: number;
+  // LRCLIB has no lyrics for this track: its `/api/get` answers 404, like an unknown track's.
+  absent?: boolean;
 }
 
 /** The track's cover colours, or a pair from its title. */
@@ -37,7 +42,7 @@ export function startLrclibFake(port: number, known: FakeLyrics | FakeLyrics[]):
   const server = Bun.serve({
     port,
     hostname: "127.0.0.1",
-    fetch(req) {
+    async fetch(req) {
       const url = new URL(req.url);
       if (url.pathname === "/api/search/get") {
         neteaseHits += 1;
@@ -58,7 +63,8 @@ export function startLrclibFake(port: number, known: FakeLyrics | FakeLyrics[]):
         return new Response(coverPng(top, bottom), { headers: { "Content-Type": "image/png" } });
       }
       const track = tracks.find((t) => same(url.searchParams.get("track_name"), t.title) && same(url.searchParams.get("artist_name"), t.artist));
-      if (url.pathname === "/api/get" && track) {
+      if (url.pathname === "/api/get" && track?.delayMs) await Bun.sleep(track.delayMs);
+      if (url.pathname === "/api/get" && track && !track.absent) {
         const lookup = (lookups.get(track) ?? 0) + 1;
         lookups.set(track, lookup);
         if (lookup <= (track.failures ?? 0)) return new Response("Service Unavailable", { status: 503 });

@@ -253,6 +253,33 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     expect(await surfaceIs("column")).toBe(true);
   }, TEST_LIMIT);
 
+  test("from_nothing_playing_a_slow_song_without_lyrics_never_moves_the_window", async () => {
+    // The lookup outlasts the mini-player's debounce (0.8 s against 350 ms): while the lyrics resolve the
+    // window keeps its size, and the outcome (no lyrics: the mini-player) is where it already is.
+    await play("the cure", 60_000);
+    expect(await windowAt(COLUMN)).toBe(true);
+    expect((await ctl("fake", "--clear")).code).toBe(0);
+    expect(await windowIs(COMPACT_SIZE)).toBe(true);
+    expect(await surfaceIs("idle")).toBe(true);
+    await evaluate(RECORDER);
+    const last = async () => (await resizes(evaluate)).at(-1)?.[0] ?? 0;
+    const pageNow = async () => Number(await evaluate("Math.round(performance.now())"));
+    expect(await until(async () => (await pageNow()) - (await last()) >= QUIET_MS)).toBe(true);
+    const mark = await pageNow();
+    const asked = Date.now();
+    await play("slow song without lyrics", 0, "not-found");
+    console.log(`MEASURE slow lookup ${process.platform}: not-found ${Date.now() - asked} ms after the track`);
+    expect(await surfaceIs("nolyrics")).toBe(true);
+    await Bun.sleep(QUIET_MS);
+    const moved = between(await resizes(evaluate), mark);
+    console.log(`MEASURE slow no lyrics ${process.platform}: ${JSON.stringify(moved)} window ${JSON.stringify(await windowSize())}`);
+    expect(moved).toEqual([]);
+    expect(await windowIs(COMPACT_SIZE)).toBe(true);
+    // Lyrics again: the size from before the mini-player, once.
+    await play("the cure", 60_000);
+    expect(await windowIs(COLUMN)).toBe(true);
+  }, TEST_LIMIT);
+
   test("transport_buttons_drive_the_player", async () => {
     await play("the cure", 60_000);
     expect(await playing()).toBe(true);
