@@ -57,19 +57,26 @@ export function visiblePart<B extends Rect>(box: B, clips: Rect[], size: Size): 
   return cutBy(box, [...clips, { x: 0, y: 0, width: size.width, height: size.height }]);
 }
 
-/** A clipping ancestor's rect; `scrolls` when its overflow is `auto` or `scroll` (a scroller). */
-export type Clip = Rect & { scrolls: boolean };
+/** A clipping ancestor's rect; `scrollsX` / `scrollsY` when its overflow on that axis is `auto` or `scroll`. */
+export type Clip = Rect & { scrollsX: boolean; scrollsY: boolean };
+
+/** The roles that are what a screen is for: never hidden by a scroll, so a hidden one is a defect. */
+const NEVER_SCROLLED: ReadonlySet<Role> = new Set(["current", "control"]);
 
 /**
- * What a box is measured by. Drawn, even in part: its visible part. Cut whole by scrollers alone (a lyric
- * line scrolled out): `"scrolled"`, not measured and listed as clipped. Cut whole by anything else (a
- * title or a control pushed off the window, or hidden by a frame that does not scroll): the whole box, as
- * before, whose pixels are not on the canvas, so it fails as unmeasured. Only a scroller may hide a box.
+ * What a box is measured by. Drawn, even in part: its visible part. Missed whole by a scroller along an
+ * axis it scrolls (a lyric line scrolled out above or below): `"scrolled"`, not measured and listed as
+ * clipped. Anything else that hides it whole (off the window; past the side of a list that only scrolls
+ * up and down; a frame that does not scroll) leaves the whole box, as before, whose pixels are not on the
+ * canvas, so it fails as unmeasured. A `current` or `control` box is never scrolled: hidden, it fails.
  */
-export function measuredPart<B extends Rect>(box: B, clips: Clip[], size: Size): B | "scrolled" {
+export function measuredPart<B extends Rect & { role: Role }>(box: B, clips: Clip[], size: Size): B | "scrolled" {
   const drawn = visiblePart(box, clips, size);
   if (drawn !== null) return drawn;
-  if (cutBy(box, clips.filter((clip) => clip.scrolls)) === null) return "scrolled";
+  if (NEVER_SCROLLED.has(box.role)) return box;
+  const missesY = (clip: Clip) => box.y + box.height <= clip.y || box.y >= clip.y + clip.height;
+  const missesX = (clip: Clip) => box.x + box.width <= clip.x || box.x >= clip.x + clip.width;
+  if (clips.some((clip) => (clip.scrollsY && missesY(clip)) || (clip.scrollsX && missesX(clip)))) return "scrolled";
   return box;
 }
 

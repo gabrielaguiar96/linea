@@ -104,8 +104,8 @@ describe("o que é desenhado", () => {
 });
 
 describe("só a rolagem esconde uma caixa", () => {
-  const scroller = { x: 0, y: 90, width: 380, height: 375, scrolls: true };
-  const window = { x: 0, y: 0, width: 380, height: 600, scrolls: false };
+  const scroller = { x: 0, y: 90, width: 380, height: 375, scrollsX: false, scrollsY: true };
+  const window = { x: 0, y: 0, width: 380, height: 600, scrollsX: false, scrollsY: false };
 
   test("a_drawn_box_is_measured_by_its_visible_part", () => {
     const line = box({ x: 20, y: 416, width: 300, height: 71 });
@@ -113,7 +113,7 @@ describe("só a rolagem esconde uma caixa", () => {
   });
 
   test("a_line_scrolled_out_of_its_scroller_is_not_measured", () => {
-    expect(measuredPart(box({ y: 40, height: 36 }), [scroller, window], SIZE)).toBe("scrolled");
+    expect(measuredPart(box({ role: "inactive", y: 40, height: 36 }), [scroller, window], SIZE)).toBe("scrolled");
   });
 
   test("a_box_off_the_window_stays_whole_and_fails_unmeasured", () => {
@@ -121,5 +121,27 @@ describe("só a rolagem esconde uma caixa", () => {
     // pixels are off the canvas, so it fails as unmeasured.
     const title = box({ y: 640, height: 18 });
     expect(measuredPart(title, [window], SIZE)).toEqual(title);
+  });
+
+  test("a_box_pushed_sideways_out_of_a_vertical_list_fails", () => {
+    // The queue's list scrolls up and down only (`overflow-x: hidden`): a long title that pushes a row's
+    // text past the right edge is cut by a clip that does not scroll that way, so it is a defect.
+    const list = { x: 0, y: 90, width: 380, height: 375, scrollsX: false, scrollsY: true };
+    const pushed = box({ role: "meta", x: 392, y: 200, width: 24, height: 24 });
+    expect(measuredPart(pushed, [list, window], SIZE)).toEqual(pushed);
+  });
+
+  test("a_box_scrolled_out_sideways_of_a_horizontal_list_is_not_measured", () => {
+    const strip = { x: 0, y: 90, width: 380, height: 60, scrollsX: true, scrollsY: false };
+    expect(measuredPart(box({ role: "meta", x: 400, y: 100, width: 24, height: 24 }), [strip, window], SIZE)).toBe("scrolled");
+  });
+
+  test("a_current_or_control_box_is_never_scrolled_out", () => {
+    // The current line and the controls are what the screen is for: one a scroller hides whole is a
+    // defect, kept whole so it fails as unmeasured.
+    for (const role of ["current", "control"] as const) {
+      const hidden = box({ role, y: 40, height: 36 });
+      expect(measuredPart(hidden, [scroller, window], SIZE)).toEqual(hidden);
+    }
   });
 });
