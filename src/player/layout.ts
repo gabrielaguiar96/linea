@@ -3,7 +3,7 @@
 // search). One rule. Nothing ever overlaps the video (YouTube's Required Minimum Functionality), and the
 // video is never below 480 × 270 inside the mode's 480 × 536 minimum window. The window's one background
 // (the thumbnail, blurred, `Backdrop`) is behind all of it; there is no area of its own for it here.
-import { TOP_BAR } from "../lib/look";
+import { LYRICS, TOP_BAR, lyricFontPx } from "../lib/look";
 import { SYNC_PILL_BAND } from "../lib/syncPill";
 
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -138,4 +138,16 @@ export function lyricsAnchor(layout: PlayerLayout): number {
   if (scroller <= 0) return 0.5;
   const raw = (video.y + video.height / 2 - (panel.y + SYNC_PILL_BAND)) / scroller;
   return Math.min(1, Math.max(0, raw));
+}
+
+/**
+ * The lyrics' side padding and type. Beside, 24 px into the panel, the type from the panel's width.
+ * Below, the lyrics start where the strip's text does (the video's x, padded to 16 px at the least) and
+ * end as far from the right, so the left edges of video, title and lyrics line up; the type comes from
+ * that column (`youtubeBelow` is set at 520 px wide, a column of 488 px between 16 px pads).
+ */
+export function lyricsText(layout: PlayerLayout): { padX: number; fontPx: number } {
+  if (layout.mode === "beside") return { padX: LYRICS.youtubePadX, fontPx: lyricFontPx("youtubeBeside", layout.panel.width) };
+  const padX = Math.max(VIDEO_INSET_MAX, layout.strip.x);
+  return { padX, fontPx: lyricFontPx("youtubeBelow", layout.panel.width - 2 * (padX - VIDEO_INSET_MAX)) };
 }

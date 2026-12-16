@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { type Rect, PLAYER_MIN_SIZE, STRIP_HEIGHT, VIDEO_INSET_MAX, WINDOW_RADIUS, lyricsAnchor, playerLayout, videoFits } from "./layout";
+import { LYRICS, cutLines, fadeAlpha, lyricFade } from "../lib/look";
+import { anchorScrollTop } from "../lib/playingLayout";
+import { SYNC_PILL_BAND } from "../lib/syncPill";
+import { type Rect, PLAYER_MIN_SIZE, STRIP_HEIGHT, VIDEO_INSET_MAX, WINDOW_RADIUS, lyricsAnchor, lyricsText, playerLayout, videoFits } from "./layout";
 
 /** Every window size of the mode, 480 × 536 to 1920 × 1200, with the edges named in the brief. */
 function grid(): [number, number][] {
@@ -204,5 +207,59 @@ describe("player layout", () => {
     expect(videoFits({ x: 0, y: 0, width: 479, height: 270 })).toBe(false);
     expect(videoFits(playerLayout(PLAYER_MIN_SIZE.width, PLAYER_MIN_SIZE.height).video)).toBe(true);
     expect(videoFits(playerLayout(960, 600).video)).toBe(true);
+  });
+
+  test("below_the_lyrics_start_where_the_strip_text_does", () => {
+    // 520 x 700: the strip's text at x 16 (the strip's own), and the lyrics too, on both sides; the type
+    // from the window's 520, as before.
+    expect(lyricsText(playerLayout(520, 700))).toEqual({ padX: 16, fontPx: 24 });
+    // 480 x 536: the strip from x 0 pads its text to 16; the lyrics match it.
+    expect(lyricsText(playerLayout(480, 536))).toEqual({ padX: 16, fontPx: 24 });
+    // 799 x 536: the video (and the strip) start at x 159; the lyrics take that column, 481 px of text,
+    // and the type from it, not from the window's 799.
+    const short = playerLayout(799, 536);
+    expect(short.strip.x).toBe(159);
+    expect(lyricsText(short)).toEqual({ padX: 159, fontPx: 24 });
+    // Beside: 24 px into the panel, as before.
+    expect(lyricsText(playerLayout(1100, 600))).toEqual({ padX: LYRICS.youtubePadX, fontPx: 28 });
+  });
+
+  test("no_neighbour_of_a_one_row_current_line_is_ever_cut_hard", () => {
+    // The scroller as the follow leaves it: one-row lines (and, a harder case, neighbours on two rows),
+    // the current one at the anchor; the lines `cutLines` hides are gone. Whatever else crosses an edge
+    // shows only inside the fade's clear zone, and the current line is never masked.
+    for (const [width, height] of grid()) {
+      const layout = playerLayout(width, height);
+      const { fontPx } = lyricsText(layout);
+      const anchor = lyricsAnchor(layout);
+      const H = layout.panel.height - SYNC_PILL_BAND;
+      const box = fontPx * 1.18;
+      const gap = fontPx * 0.55;
+      for (const rows of [[1], [2, 1]]) {
+        const lines: { top: number; height: number }[] = [];
+        let top = Math.round(anchor * H) + gap;
+        for (let i = 0; i < 21; i++) {
+          const height = (i === 10 ? 1 : rows[i % rows.length]) * box;
+          lines.push({ top, height });
+          top += height + gap;
+        }
+        const fade = lyricFade(fontPx, H, anchor);
+        const current = lines[10];
+        const scroll = anchorScrollTop({ offsetTop: current.top, offsetHeight: current.height }, anchor, H, fade.top);
+        const view = { top: scroll, height: H };
+        const hidden = new Set(cutLines(lines, view, fade, 10));
+        const label = `${width}x${height} ${rows.join("/")}`;
+        expect(hidden.has(10), label).toBe(false);
+        expect(fadeAlpha(current.top - scroll, fade.top, fade), label).toBe(1);
+        expect(fadeAlpha(scroll + H - (current.top + current.height), fade.bottom, fade), label).toBe(1);
+        // Across an edge by more than half a pixel (less is the line box's empty top or foot, no ink).
+        lines.forEach((line, index) => {
+          if (hidden.has(index)) return;
+          const end = line.top + line.height;
+          if (line.top < scroll - 0.5 && end > scroll + 0.5) expect(fadeAlpha(end - scroll, fade.top, fade), `${label} #${index} top`).toBe(0);
+          if (line.top < scroll + H - 0.5 && end > scroll + H + 0.5) expect(fadeAlpha(scroll + H - line.top, fade.bottom, fade), `${label} #${index} bottom`).toBe(0);
+        });
+      }
+    }
   });
 });
