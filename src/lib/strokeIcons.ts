@@ -11,7 +11,7 @@ export const STROKE_ICONS: Record<"close" | "minimize" | "dock" | "search" | "ly
   // A window shrunk to a bar: the frame and the bar along its bottom edge.
   dock: "M2.5 4.5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1ZM2.5 9.5H13.5",
   search: "M7 2.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9ZM10.3 10.3L13.5 13.5",
-  // Lyrics: a speech-like page of three lines, the last one short.
+  // Lyrics: three horizontal lines, the last one shorter.
   lyrics: "M3 4H13M3 8H13M3 12H9",
   queue: "M3 4H13M3 8H13M3 12H8.5M11 10.5v3M9.5 12h3",
   // Leave the YouTube mode: arrows pointing in.
