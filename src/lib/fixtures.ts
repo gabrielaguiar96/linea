@@ -247,14 +247,33 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   },
   /** Letra da direita para a esquerda: cada linha alinha ao início dela (`dir="auto"`). */
   "playing-rtl": { ...BASE, name: "playing-rtl", cover: COVERS.dark, lines: RTL_LINES },
-  /** 2 colunas, contra `playing2col-dark.png` (820×560). */
-  "playing2col-dark": {
+  /** Tocando, lado a lado (tela 2, 820×560): a capa nítida à esquerda e a letra grande à direita. */
+  "playing-wide": { ...BASE, name: "playing-wide", cover: COVERS.dark, coverIsImage: true, surface: "twoColumn" },
+  /** O lado a lado com a sincronia pelo áudio em curso: o selo na faixa reservada da letra. */
+  "playing-wide-syncing": {
     ...BASE,
-    name: "playing2col-dark",
+    name: "playing-wide-syncing",
     cover: COVERS.dark,
     coverIsImage: true,
     surface: "twoColumn",
+    synced: false,
+    sync: { status: "downloading-audio" },
   },
+  /** O lado a lado com título e artista longos e uma linha sem espaço: reticências sob a capa, a letra quebra. */
+  "playing-wide-long": {
+    ...BASE,
+    name: "playing-wide-long",
+    cover: COVERS.dark,
+    coverIsImage: true,
+    surface: "twoColumn",
+    title: "Gravity (Live at the Old Cathedral, Remastered Extended Version with the Full Choir)",
+    artist: "Josh Woodward and the Very Long Name of a Band That Never Ends",
+    lines: LONG_LINES,
+  },
+  /** Janela larga e baixa demais para a capa (820×300): a disposição da coluna, que tem o bloco de baixo. */
+  "playing-wide-short": { ...BASE, name: "playing-wide-short", cover: COVERS.dark, coverIsImage: true, surface: "twoColumn" },
+  /** Sem `surface` forçada: a superfície sai do tamanho da janela (a troca entre a coluna e o lado a lado). */
+  "playing-auto": { ...BASE, name: "playing-auto", cover: COVERS.dark, coverIsImage: true },
   /** O dock, contra `playing-dock.png` (420×56). */
   "playing-dock": { ...BASE, name: "playing-dock", cover: COVERS.dark, surface: "dock" },
   /** Sem letra por travamento, contra `playing1col-none-stalled.png`. */
@@ -312,15 +331,6 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     coverIsImage: true,
     surface: "twoColumn",
     regular: { query: "josh woodward", results: YT_RESULTS },
-  },
-  "playing2col-syncing": {
-    ...BASE,
-    name: "playing2col-syncing",
-    cover: COVERS.dark,
-    coverIsImage: true,
-    surface: "twoColumn",
-    synced: false,
-    sync: { status: "downloading-audio" },
   },
 };
 

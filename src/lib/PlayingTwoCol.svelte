@@ -5,13 +5,17 @@
   import { DEFAULT_LYRIC_TEXT_SCALE } from "./design";
   import { t } from "./i18n";
   import { type LyricLine, instrumentalDisplayLines } from "./instrumental";
-  import { BOTTOM_BLOCK, lyricFontPx } from "./look";
+  import { fade } from "svelte/transition";
+  import { BOTTOM_BLOCK, SWITCH_MS, WIDE_COVER, lyricFontPx } from "./look";
   import LyricLines from "./LyricLines.svelte";
   import LyricsStates from "./LyricsStates.svelte";
   import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
   import NowPlayingBlock from "./NowPlayingBlock.svelte";
   import { APPROXIMATE_CUE_MS } from "./playhead";
-  import { columnLayout } from "./playingLayout";
+  import { columnLayout, wideLayout } from "./playingLayout";
+  import ProgressBar from "./ProgressBar.svelte";
+  import StrokeIcon from "./StrokeIcon.svelte";
+  import Transport from "./Transport.svelte";
   import { lyricSeekFraction } from "./transport";
 
   /**
@@ -20,7 +24,11 @@
    * (`columnLayout`), e o bloco de baixo sempre à vista (`NowPlayingBlock`). Nesta ordem, de baixo para
    * cima: fundo, corpo (a letra, os estados dela ou a busca da barra) e bloco.
    *
-   * `layout="wide"` desenha a coluna até o lado a lado ganhar o desenho dele (Task 4 do plano).
+   * `layout="wide"` desenha o lado a lado (`wideLayout`): a capa nítida à esquerda, com título, artista,
+   * progresso e transporte embaixo, e a letra grande à direita, sobre o MESMO fundo. Uma janela larga e
+   * baixa demais para a capa (`wideLayout` dá `null`) desenha a coluna, que tem o bloco de baixo. A troca
+   * entre as duas disposições é um fade curto de entrada (`SWITCH_MS`), sem saída: a antiga some na hora,
+   * então nunca há dois transportes montados.
    *
    * `lines` chega CRU: as janelas instrumentais são fabricadas aqui (`instrumentalDisplayLines`), e a
    * linha atual é resolvida sobre a lista AUMENTADA. `words` chega sempre, como `[]` sem tempo por
@@ -124,10 +132,25 @@
         : pill,
   );
 
-  // Both layouts draw the column for now: the side-by-side screen gets its own in Task 4.
-  const rect = $derived(columnLayout(frameWidth, frameHeight).lyrics);
-  /** The column's size by the WINDOW's width (R16), never the lyrics rectangle's. */
-  const fontPx = $derived(lyricFontPx("column", frameWidth, textScale));
+  /** `null` na coluna, e na janela larga e baixa demais para a capa. */
+  const wide = $derived(layout === "wide" ? wideLayout(frameWidth, frameHeight) : null);
+  const mode = $derived(wide ? "wide" : "column");
+  const rect = $derived(wide ? wide.lyrics : columnLayout(frameWidth, frameHeight).lyrics);
+  /** O tamanho pela largura da JANELA (R16), nunca pela do retângulo da letra (368 daria o piso de 24). */
+  const fontPx = $derived(lyricFontPx(mode, frameWidth, textScale));
+  const padX = $derived(wide ? 0 : PAD_X);
+
+  /**
+   * A duração do fade de entrada da camada. A primeira camada (a da abertura, quando a janela ainda não foi
+   * medida) entra seca: só a TROCA de disposição tem fade. Com `prefers-reduced-motion`, a troca é seca.
+   */
+  let firstLayer = true;
+  function switchMs(): number {
+    const first = firstLayer;
+    firstLayer = false;
+    const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    return first || reduced ? 0 : SWITCH_MS;
+  }
 
   const displayLines = $derived(
     instrumentalDisplayLines(lines, {
@@ -158,50 +181,93 @@
 <div class="ptc" bind:clientWidth={frameWidth} bind:clientHeight={frameHeight} data-layout={layout} data-tauri-drag-region>
   <Backdrop src={cover} aspect="square" />
 
-  <!-- A letra, os estados dela ou a busca, no retângulo entre a barra do topo e o bloco de baixo. Com a
-       busca não há área de arrasto: um retângulo vazio que arrasta ficaria por cima dela. -->
-  <div
-    class="ptc__body"
-    style:left="{rect.x}px"
-    style:top="{rect.y}px"
-    style:width="{rect.width}px"
-    style:height="{rect.height}px"
-    data-tauri-drag-region={panel ? undefined : ""}
-  >
-    {#if panel}
-      <div class="ptc__panel">{@render panel()}</div>
-    {:else if displayLines.length > 0}
-      <LyricLines
-        lines={displayLines}
-        {currentLineId}
-        synced={lyricsSynced}
-        {positionMs}
-        {calibrationOffsetMs}
-        {fontPx}
-        padX={PAD_X}
-        pill={pillShown}
-        {reserveBand}
-        {aux}
-        onSeekLine={podeBuscarNaLinha ? buscarLinha : undefined}
-      />
-    {:else}
-      <LyricsStates phase={lyricsPhase} cause={noLyricsCause} {hasTrack} onRetry={onRetryLyrics} />
-    {/if}
-  </div>
+  <!-- Tudo menos o fundo muda de disposição na troca: a chave remonta a camada, que entra em fade. -->
+  <!-- A janela ainda não medida (0) não desenha camada: a primeira disposição já nasce a certa. -->
+  {#if frameWidth > 0}
+    {#key mode}
+      <div class="ptc__layer" in:fade={{ duration: switchMs() }} data-tauri-drag-region>
+        <!-- A letra, os estados dela ou a busca, no retângulo da disposição. Com a busca não há área de
+             arrasto: um retângulo vazio que arrasta ficaria por cima dela. -->
+        <div
+          class="ptc__body"
+          style:left="{rect.x}px"
+          style:top="{rect.y}px"
+          style:width="{rect.width}px"
+          style:height="{rect.height}px"
+          data-tauri-drag-region={panel ? undefined : ""}
+        >
+          {#if panel}
+            <div class="ptc__panel">{@render panel()}</div>
+          {:else if displayLines.length > 0}
+            <LyricLines
+              lines={displayLines}
+              {currentLineId}
+              synced={lyricsSynced}
+              {positionMs}
+              {calibrationOffsetMs}
+              {fontPx}
+              {padX}
+              anchor={wide ? wide.anchor : 0.5}
+              pill={pillShown}
+              {reserveBand}
+              {aux}
+              onSeekLine={podeBuscarNaLinha ? buscarLinha : undefined}
+            />
+          {:else}
+            <LyricsStates phase={lyricsPhase} cause={noLyricsCause} {hasTrack} onRetry={onRetryLyrics} />
+          {/if}
+        </div>
 
-  <NowPlayingBlock
-    {title}
-    {artist}
-    {cover}
-    {positionMs}
-    {durationMs}
-    {isPlaying}
-    {onPlayPause}
-    {onPrevious}
-    {onNext}
-    {onSeek}
-    {skipDisabled}
-  />
+        {#if wide}
+          <div
+            class="ptc__cover"
+            style:left="{wide.cover.x}px"
+            style:top="{wide.cover.y}px"
+            style:width="{wide.cover.size}px"
+            style:height="{wide.cover.size}px"
+            style:border-radius="{WIDE_COVER.radius}px"
+            style:box-shadow={WIDE_COVER.shadow}
+            data-tauri-drag-region
+          >
+            {#if cover}
+              <img src={cover} alt="" data-tauri-drag-region />
+            {:else}
+              <StrokeIcon name="note" size={Math.round(wide.cover.size / 4)} />
+            {/if}
+          </div>
+          <div class="ptc__meta" style:left="{wide.meta.x}px" style:top="{wide.meta.y}px" style:width="{wide.meta.width}px" data-tauri-drag-region>
+            <span class="ptc__title" style:font-size="{WIDE_COVER.titlePx}px" style:font-weight={BOTTOM_BLOCK.titleWeight} data-contrast="meta" data-content data-tauri-drag-region>{title}</span>
+            {#if artist}
+              <span
+                class="ptc__artist"
+                style:font-size="{WIDE_COVER.artistPx}px"
+                style:margin-top="{WIDE_COVER.artistGap}px"
+                style:color="rgba(255,255,255,{WIDE_COVER.artistAlpha})"
+                data-contrast="meta" data-content data-tauri-drag-region>{artist}</span>
+            {/if}
+            <div style:margin-top="{WIDE_COVER.progressGap}px"><ProgressBar {positionMs} {durationMs} {onSeek} /></div>
+            <div class="ptc__transport" style:margin-top="{BOTTOM_BLOCK.transportGap}px" style:height="{BOTTOM_BLOCK.transportRow}px" data-tauri-drag-region>
+              <Transport {isPlaying} size="regular" {onPrevious} {onPlayPause} {onNext} {skipDisabled} />
+            </div>
+          </div>
+        {:else}
+          <NowPlayingBlock
+            {title}
+            {artist}
+            {cover}
+            {positionMs}
+            {durationMs}
+            {isPlaying}
+            {onPlayPause}
+            {onPrevious}
+            {onNext}
+            {onSeek}
+            {skipDisabled}
+          />
+        {/if}
+      </div>
+    {/key}
+  {/if}
 </div>
 
 <style>
@@ -212,9 +278,50 @@
     overflow: hidden;
   }
 
+  .ptc__layer {
+    position: absolute;
+    inset: 0;
+  }
+
   .ptc__body {
     position: absolute;
     overflow: hidden;
+  }
+
+  .ptc__cover {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    color: rgba(255, 255, 255, 0.6);
+    background: rgba(255, 255, 255, 0.12);
+  }
+  .ptc__cover img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .ptc__meta {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .ptc__title,
+  .ptc__artist {
+    overflow: hidden;
+    color: #fff;
+    line-height: 1.25;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ptc__transport {
+    display: flex;
+    justify-content: center;
+  }
+  .ptc__transport > :global(.transport) {
+    height: 100%;
   }
 
   .ptc__panel {

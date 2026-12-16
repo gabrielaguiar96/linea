@@ -1,6 +1,7 @@
 // Where the playing screen puts its pieces: the lyrics' rectangle between the top bar and the bottom
 // block, and the block itself. One rule, from the look's numbers (`look.ts`).
 import { BOTTOM_BLOCK, TOP_BAR, bottomBlockHeight } from "./look";
+import { SYNC_PILL_BAND } from "./syncPill";
 
 export type Rect = { x: number; y: number; width: number; height: number };
 
@@ -25,4 +26,45 @@ export function columnLayout(width: number, height: number): { lyrics: Rect; blo
 export function anchorScrollTop(row: { offsetTop: number; offsetHeight: number } | null, anchor: number, clientHeight: number): number {
   if (row === null) return 0;
   return Math.max(0, row.offsetTop + row.offsetHeight / 2 - anchor * clientHeight);
+}
+
+/** The least cover side by side: under it the window draws the column instead (it has the bottom block). */
+export const WIDE_MIN_COVER = 96;
+
+/** What side by side keeps around the cover: 48 from the left, 64 from the top, 64 between cover and lyrics, 40 on the right. */
+const WIDE = { coverX: 48, coverY: 64, gap: 64, right: 40, lyricsTop: 48, lyricsBottom: 24, metaGap: 16, belowCover: 260, widthShare: 0.366 } as const;
+
+/**
+ * Side by side (the wide window): a sharp cover at the left, its meta, progress and transport under it,
+ * and the lyrics at its right, down to 24 px from the bottom. The cover is as big as the height and 36.6%
+ * of the width allow. The anchor puts the current line at the cover's middle height. A window too short
+ * for the least cover (a wide, low one) gives `null`: the caller draws the column, and no measure is
+ * ever negative.
+ */
+export function wideLayout(
+  width: number,
+  height: number,
+): {
+  cover: { x: number; y: number; size: number };
+  meta: { x: number; y: number; width: number };
+  lyrics: Rect;
+  anchor: number;
+} | null {
+  const size = Math.min(height - WIDE.belowCover, Math.round(WIDE.widthShare * width));
+  if (size < WIDE_MIN_COVER) return null;
+  const lyricsX = WIDE.coverX + size + WIDE.gap;
+  const lyrics: Rect = {
+    x: lyricsX,
+    y: WIDE.lyricsTop,
+    width: Math.max(0, width - lyricsX - WIDE.right),
+    height: Math.max(0, height - WIDE.lyricsTop - WIDE.lyricsBottom),
+  };
+  const scroller = lyrics.height - SYNC_PILL_BAND;
+  const raw = scroller > 0 ? (WIDE.coverY + size / 2 - (WIDE.lyricsTop + SYNC_PILL_BAND)) / scroller : 0.5;
+  return {
+    cover: { x: WIDE.coverX, y: WIDE.coverY, size },
+    meta: { x: WIDE.coverX, y: WIDE.coverY + size + WIDE.metaGap, width: size },
+    lyrics,
+    anchor: Math.min(1, Math.max(0, raw)),
+  };
 }
