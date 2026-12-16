@@ -245,6 +245,59 @@ mod blanks {
         assert!(feed.current(2_000 + BLINK_RECHECK_MS).is_none(), "Music quit: gone at the next check");
     }
 
+    /// A report of Linea's own webview while another app's track is shown (no blink held) hides
+    /// that app from MediaRemote: its track is held by the rule of a blank report, so it is
+    /// re-checked, and the app quitting later drops its track at the next check, not 30 s later. An
+    /// app that already quit drops it at once.
+    #[test]
+    fn lineas_own_report_over_another_apps_track_is_rechecked() {
+        use super::super::BLINK_RECHECK_MS;
+        use linea_core::playback::NowPlaying;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::Arc;
+        /// `printf %s /x/linea | shasum -a 256`: Linea's own session under the Linux rule.
+        const OWN: &str = "mpris:org.webkit.app-9c4e05720764a308b53150d54fed17c15b33f9610b29daefb07f24cd7b8b130c";
+        const MUSIC: &str = "mediaremote:com.apple.Music";
+        let music = json!({"processIdentifier": 7, "bundleIdentifier": "com.apple.Music", "title": "Song", "playing": true});
+        let linea = |at| NowPlaying { source: OWN.into(), ..now_playing_from_payload(&music, at).unwrap() };
+        let feed_with = |alive: Arc<AtomicBool>, checks: Arc<AtomicUsize>| {
+            let own = OwnIdentity::for_os(Os::Linux, std::path::Path::new("/x/linea"), OwnCell::default());
+            Feed::new(
+                Latest::event_driven(own),
+                Box::new(move |pid| {
+                    checks.fetch_add(1, Ordering::SeqCst);
+                    pid == 7 && alive.load(Ordering::SeqCst)
+                }),
+            )
+        };
+
+        let (alive, checks) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicUsize::new(0)));
+        let feed = feed_with(alive.clone(), checks.clone());
+        feed.report(&music, now_playing_from_payload(&music, 1_000), 1_000);
+        feed.report(&json!({"processIdentifier": 99}), Some(linea(2_000)), 2_000);
+        assert_eq!(feed.current(2_000).map(|np| np.source), Some(MUSIC.to_string()), "Music runs: held");
+        // Linea's player reports again and again: the re-check keeps its own pace.
+        feed.report(&json!({"processIdentifier": 99}), Some(linea(2_100)), 2_100);
+        feed.report(&json!({"processIdentifier": 99}), Some(linea(2_200)), 2_200);
+        let before = checks.load(Ordering::SeqCst);
+        assert!(feed.current(2_000 + BLINK_RECHECK_MS).is_some(), "checked again: still running");
+        assert_eq!(checks.load(Ordering::SeqCst), before + 1);
+        alive.store(false, Ordering::SeqCst);
+        assert!(feed.current(2_000 + 2 * BLINK_RECHECK_MS).is_none(), "Music quit: gone at the next check");
+
+        let feed = feed_with(Arc::new(AtomicBool::new(true)), Arc::default());
+        feed.report(&music, now_playing_from_payload(&music, 1_000), 1_000);
+        let quit = Arc::new(AtomicBool::new(false));
+        let feed_quit = feed_with(quit, Arc::default());
+        feed_quit.report(&music, now_playing_from_payload(&music, 1_000), 1_000);
+        feed_quit.report(&json!({"processIdentifier": 99}), Some(linea(2_000)), 2_000);
+        assert!(feed_quit.current(2_000).is_none(), "Music already quit: gone at once");
+        // The same track of Music coming back ends the hold: it plays on, with nothing to re-check.
+        feed.report(&json!({"processIdentifier": 99}), Some(linea(2_000)), 2_000);
+        feed.report(&music, now_playing_from_payload(&music, 3_000), 3_000);
+        assert!(feed.current(3_000 + BLINK_RECHECK_MS).is_some_and(|np| np.playing));
+    }
+
     /// The adapter stopping holds the track as it was, its clock running.
     #[test]
     fn the_adapter_stopping_holds_the_track_running() {

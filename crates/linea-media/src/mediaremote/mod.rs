@@ -198,16 +198,26 @@ impl Feed {
     }
 
     /// One report (`payload`, with its track as `now_playing_from_payload` reads it), at `read_at`.
-    /// A track of Linea's own webview is not another app's: it neither names an owner nor ends the
-    /// re-check of a blink being held (the cache leaves it out, so the blink is still held).
+    /// A track of Linea's own webview is not another app's: it names no owner, and to the app whose
+    /// track the cache holds it is a report with no track (the cache leaves the own track out and
+    /// holds the other, `Latest::event_driven`), so the rule of [`blank`] decides it too, with no
+    /// app named: a quit drops the track at once, and a blink is re-checked like any other. A blink
+    /// already held goes on as it is.
     pub(crate) fn report(&self, payload: &Value, track: Option<NowPlaying>, read_at: u64) {
         let mut state = self.lock();
         match track {
-            Some(track) => {
-                if !is_own_session(&track, self.latest.own()) {
-                    state.owner_pid = payload_pid(payload);
-                    state.blink = None;
+            Some(track) if is_own_session(&track, self.latest.own()) => {
+                if state.blink.is_none() {
+                    match blank(state.owner_pid, None, &self.running) {
+                        Blank::Blink => state.blink = Some(Blinking { named_pid: None, checked_at: read_at }),
+                        Blank::Quit => self.quit(&mut state),
+                    }
                 }
+                self.latest.update(Ok(vec![track]), read_at);
+            }
+            Some(track) => {
+                state.owner_pid = payload_pid(payload);
+                state.blink = None;
                 self.latest.update(Ok(vec![track]), read_at);
             }
             None => {
