@@ -26,10 +26,11 @@
  * do DOM.
  */
 
+import { type RGB, contrastRatio, relativeLuminance } from "./contrast";
 import { COVER_SCRIMS, LYRICS_OPACITY } from "./design";
 
-/** Cor sRGB com componentes 0…1. */
-export type RGB = { r: number; g: number; b: number };
+// Até a lente sair (Task 7), quem a importa continua achando estes três aqui.
+export { contrastRatio, relativeLuminance, type RGB } from "./contrast";
 
 export const LENS_CONTRACT = { current: 4.5, others: 3 } as const;
 /** Teto da tinta: acima disso a capa vira um retângulo preto. */
@@ -61,20 +62,6 @@ export const LENS_SAMPLE_END = 0.86;
 
 /** Tamanho da célula de amostragem, em px da janela (ver o percentil). */
 const SAMPLE_CELL = 4;
-
-function linearize(c: number): number {
-  return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-}
-
-/** Luminância relativa WCAG. */
-export function relativeLuminance({ r, g, b }: RGB): number {
-  return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b);
-}
-
-/** Razão de contraste WCAG entre duas luminâncias. */
-export function contrastRatio(l1: number, l2: number): number {
-  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
-}
 
 /** Preto a `alpha` por cima, composto em sRGB como o navegador faz. */
 export function darken(c: RGB, alpha: number): RGB {
