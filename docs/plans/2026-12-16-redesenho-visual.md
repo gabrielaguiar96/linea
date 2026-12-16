@@ -123,7 +123,7 @@
 - **Atributos que os e2e leem e que ficam como estão:**
   - `data-surface`, `data-action=*`, `data-player-tab`, `data-regular-chrome` e `data-regular-panel`;
   - `.ptc__body`, `[data-lyrics-scroller]` (com o selo como irmão dentro do mesmo pai), `[data-sync-status]` e `[data-line]`;
-  - `.yt__strip`, `.yt__panel`, `[data-player-band]`, `data-player-layout`, `data-player-size`, `data-player-status`, `data-player-reason`, `data-player-tinted` e `data-player-backdrop`;
+  - `.yt__top` (a barra do topo do modo YouTube, que o `GRID` do `player-youtube.e2e` lê), `.yt__strip`, `.yt__panel`, `[data-player-band]`, `data-player-layout`, `data-player-size`, `data-player-status`, `data-player-reason`, `data-player-tinted` e `data-player-backdrop`;
   - `[data-queue-index]`, `data-queue-current`, `[data-queue-header]`, `[data-result-index]`, `[data-thumb]`, `[data-title]`, `[data-kind]`, `[data-channel]`, `[data-duration]` (texto "· m:ss"), `[data-square]`, `[data-song-backdrop]`, `[data-search-input]` e `[data-search-error]`;
   - `data-playing` no tocar/pausar, que o `Transport` desenha sempre (o e2e lê o do `.yt__strip`);
   - as regiões `data-tauri-drag-region` continuam nas áreas sem controle.
@@ -212,7 +212,7 @@
   - `contrastOf(color: Box["color"], background: RGB[]): number`: compõe a cor sobre cada pixel (alfa normal, em sRGB) e devolve a menor razão;
   - `opticFailures(boxes: Box[], size: { width: number; height: number }, rules: { topBar: number; radius: number; exempt?: string[] }): string[]`. O `topBar` é a altura medida do `[data-optic=top-bar]` da captura, ou 0 quando a tela não tem barra do topo (a barra encolhida);
   - `marginFailures(groups: { name: string; x: number; y: number; width: number; height: number }[], size): string[]`, com `MARGIN_RULES = { "bottom-block": { left: 20, right: 20, bottom: 18 }, "top-bar": { left: 10, right: 10 } }` e tolerância de 1 px;
-  - `englishLeaks(texts: string[], strings = STRINGS): string[]`: os textos que vazam inglês. Um texto vaza quando ele, um começo dele ou um pedaço dele separado por " · " ou ": " é igual a um `strings.en[k]` que difere de `strings["pt-BR"][k]` (sem as reticências do fim);
+  - `englishLeaks(texts: string[], strings = STRINGS): string[]`: os textos que vazam inglês. Um texto vaza quando ele inteiro, ou um pedaço dele separado por " · " ou ": ", é igual a um `strings.en[k]` que difere de `strings["pt-BR"][k]` (sem as reticências do fim). Também vaza quando começa com esse valor seguido de um delimitador (espaço, " · ", ": " ou "…"). Um começo sem delimitador não conta, para que palavras curtas como "of" ou "Play" não acusem "office" ou "Playlist";
   - `type Shot = { fixture: string; width: number; height: number; group: string; tones: ("dark" | "light")[]; check: boolean; name?: string }` e `SHOTS: Shot[]` (`shots.ts`). O `check` liga a medição como portão daquela captura;
   - `PfbFixture.cover` passa a `string | null` (a `playing-nocover` da Task 3); o `fixtureFor` deixa `null` como está;
   - `fixtureFor(name: string, tone: "dark" | "light"): PfbFixture | null` (`fixtures.ts`). O `App.svelte` lê `?fixture=<nome>&tone=<tom>` por ela, com `dark` como padrão;
@@ -248,7 +248,7 @@
     - `a_box_under_the_top_bar_fails`: uma caixa `meta` em y=20, numa janela de 380×600 com `topBar: 48`, dá uma falha; a mesma caixa em `exempt` não dá.
     - `a_box_in_a_rounded_corner_fails`: (2, 2, 10, 10) falha com `radius: 18`; (20, 20, 10, 10) passa.
     - `the_bottom_block_has_its_margins`: um grupo `bottom-block` em x=20, largura 340, base em 582 (380×600) passa; com x=24, falha.
-    - `english_on_a_portuguese_system_leaks`: com `const table = { en: { a: "Now playing", b: "Up next", c: "Gravity" }, "pt-BR": { a: "Tocando agora", b: "A seguir", c: "Gravity" } }`, `englishLeaks(["A seguir · 3", "Up next · 3", "Now playing: Gravity", "Gravity"], table)` dá `["Up next · 3", "Now playing: Gravity"]`;
+    - `english_on_a_portuguese_system_leaks`: com `const table = { en: { a: "Now playing", b: "Up next", c: "Gravity" }, "pt-BR": { a: "Tocando agora", b: "A seguir", c: "Gravity" } }`, `englishLeaks(["A seguir · 3", "Up next · 3", "Now playing: Gravity", "Gravity", "Now playingX"], table)` dá `["Up next · 3", "Now playing: Gravity"]` (o último não tem delimitador depois do valor);
     - `no_top_bar_means_no_top_bar_rule`: a mesma caixa em y=20, com `topBar: 0`, não dá falha.
   - **`fixtures.test.ts`:**
     - `every_fixture_wears_both_tones`: para cada nome de `PFB_FIXTURES` que tem capa, a capa de `fixtureFor(nome, "dark")` difere da de `"light"`, e a de `light` é `COVERS.light`;
@@ -420,7 +420,7 @@
 - **Modify:**
   - `src/lib/{PlayingTwoCol,LyricsStates,SyncPill}.svelte`;
   - `src/lib/{syncPill.ts,syncPill.test.ts,syncPillCue.svelte.ts}` (sai o `SYNC_PILL_CLEARANCE`; o aviso pode ficar parado numa fixture);
-  - `src/lib/design.ts` (o `LyricRole` vira o tipo literal `"current" | "previous" | "next" | "inactive"` e o `LYRICS_OPACITY` sai; o `lineRole` fica);
+  - `src/lib/design.ts`: nada sai ainda. O `LYRICS_OPACITY` e o `COVER_SCRIMS` ficam até a Task 7, porque o `lyricLens.ts` os importa até lá. O `lineRole` fica para sempre, porque o `wordPieces` usa o papel dele;
   - `src/player/{PlayerChrome,RegularWindow,PlayerLyrics,YouTubeSurface}.svelte` (a barra nova, a lista comum e a altura da barra dada pelo pai; o resto do YouTube é da Task 7);
   - `src/App.svelte`: a barra ocupa a largura inteira (`chromeWidth = size.width`) e o `PlayingTwoCol` recebe `layout: "column" | "wide"` a partir de `surface`;
   - `src/lib/fixtures.ts` e `scripts/snapshots/shots.ts`;
@@ -630,6 +630,7 @@
 
 **Files:**
 - **Create:** `src/lib/{NoLyricsScreen,YouTubeMark}.svelte` e `src/lib/{retry.ts,retry.test.ts}`.
+- **Modify (o resto):** `src/lib/{veil.ts,veil.test.ts}` (`topScrimFor`).
 - **Modify:**
   - `crates/linea-core/src/playback/{hub.rs,tests.rs}`;
   - `tests/media/lrclib-fake.ts` (`FakeLyrics.failures?: number`: responde 503 às primeiras N buscas daquele título) e `tests/e2e/lyrics-fake.ts` (uma faixa "flaky song" com `failures: 1`, na lista do e2e);
@@ -646,7 +647,7 @@
   - **`NoLyricsScreen.svelte`:**
     - props `{ title; artist; cover: string | null; cause: NoLyricsCause; positionMs; durationMs; isPlaying; onPlayPause; onPrevious; onNext; onSeek?; onRetry?: () => void; retrying?: boolean; panel?: Snippet }`;
     - atrás de tudo, o `Backdrop` da capa (sem capa, o de `src: null`);
-    - capa nítida de 320×320 no topo, com gradiente preto de 0,45 a 0 nos 96 px de cima. Sem capa, o quadrado é a capa vazia: branco 8% com o ícone `note` de 96 px em branco 50%;
+    - capa nítida de 320×320 no topo. Por cima dela, nos 96 px de cima, um preto de `topScrimFor(células da capa)` (de 0 a 48 px, sob a barra do topo) que some até 0 em 96 px. Os ícones da barra (branco 75%, `control`) ficam ≥ 3:1 sobre a capa nítida, que não tem o véu do `Backdrop`. Sem capa, o quadrado é a capa vazia: branco 8% com o ícone `note` de 96 px em branco 50%;
     - embaixo, título de 16 px, artista de 14 px, a linha de estado (12 px, branco 45%), progresso e transporte `regular`;
     - com a causa `track`, a linha de estado diz `t("noLyrics")`;
     - com `stalled`, ela diz `t("stalledTitle")` · `t("stalledDetail")` ("A letra não carregou" · "Verifique sua conexão"). Embaixo dela vem a pílula branca de 32 px `t("retry")` ("Tentar de novo"), com `data-action="retryLyrics"`;
@@ -661,6 +662,7 @@
     - O `resolve_with_retry` passa a sair, depois de cada espera, também quando a letra da época dele já não está em `Retrying`. Assim, uma letra achada pelo botão encerra o laço.
   - **`#[tauri::command] pub async fn retry_lyrics(context: tauri::State<'_, AppContext>) -> bool`** (`media_commands.rs`).
   - **`retryLyrics(call = invoke): Promise<boolean>`** (`src/lib/retry.ts`): chama `call("retry_lyrics")`. O `App.svelte` passa à `NoLyricsScreen` um `onRetry` que liga o `retrying`, espera o `retryLyrics()` e desliga.
+  - **`topScrimFor(cells: RGB[]): number`** (`src/lib/veil.ts`): o menor preto (passos de 0,01, piso de 0,3 pelo desenho) que faz branco 0,75 ≥ 3:1 sobre a célula mais clara das três fileiras de cima da grade de 16×16 da capa, sem desfoque e sem brilho reduzido. Numa capa branca, dá 0,51.
 
 - [ ] **Step 1: Testes que falham.**
   - **`crates/linea-core/src/playback/tests.rs`**, com o `flaky_hub(title, failures)` que o módulo já tem (ele conta as chamadas do LRCLIB) e o tempo do tokio pausado:
@@ -670,6 +672,10 @@
       3. depois de avançar 120 s, as chamadas continuam 2.
     - `retry_lyrics_does_nothing_unless_retrying`: com a letra já `Found`, `retry_lyrics().await` é `false` e não chama o LRCLIB;
     - `a_failed_resolution_never_overwrites_found_lyrics`: com a letra da época já `Found`, um `apply_resolution` de uma resolução sem documento e com `provider_failed` deixa `Found` e o documento como estavam.
+  - **`veil.test.ts`:** `the_top_scrim_keeps_the_top_icons_readable`:
+    - 256 células brancas dão 0,51;
+    - 256 células escuras dão 0,3, o piso;
+    - células brancas só nas fileiras de baixo também dão 0,3, porque só as três de cima contam.
   - **`src/lib/retry.test.ts`:** `the_button_asks_the_core_with_retry_lyrics`: com um `call` falso que guarda os argumentos, `retryLyrics(call)` chama `call("retry_lyrics")` uma vez e devolve o que ele devolveu.
   - **`surface.test.ts`:** `nothing_playing_is_the_mini_player`: `compactFor("idle", "idle")` é `true`. Sair do YouTube sem nada tocando já tem teste de unidade (`still_without_lyrics_it_goes_straight_to_the_mini_player`, que recebe o booleano); o que muda é o `compactFor`, e o `reset()` do e2e prova a saída de ponta a ponta.
   - **`ui.e2e.test.ts`:**
@@ -679,21 +685,22 @@
       3. toca "the cure" e espera 600×600 de volta.
     - `a_track_change_through_nothing_never_resizes_the_window` (Review Focus 5):
       1. com a faixa em 600×600, grava os `resize` (o `RECORDER` do `player.e2e`, movido para um helper comum);
-      2. `fake --clear` e espera `surfaceIs("idle")`: a página já viu "nada tocando" (o estado chega a cada 250 ms);
-      3. em menos de 150 ms depois disso, outra faixa com letra;
+      2. `fake --clear` e lê a superfície da página a cada ~20 ms, até ela ser `idle` (o estado chega a cada 250 ms);
+      3. no mesmo instante em que vê `idle`, sem espera, o `ctl fake` da outra faixa com letra. Assim, a faixa nova chega dentro dos 350 ms do `COMPACT_DEBOUNCE_MS`, mesmo com o atraso de um tique;
       4. espera 1 s;
       5. nenhum `resize` foi gravado, e a janela continua 600×600.
     - `retry_now_finds_the_lyrics_that_failed`:
-      1. toca a "flaky song" (o LRCLIB falso responde 503 à primeira busca);
-      2. espera `[data-action=retryLyrics]` na página e anota a hora;
-      3. `ctl click "[data-action=retryLyrics]"`;
-      4. a letra aparece (`wait --state found`) em menos de 1,5 s da hora anotada, antes da primeira nova tentativa automática (2 s).
+      1. anota a hora `t0` **antes** de tocar a faixa;
+      2. toca a "flaky song" (o LRCLIB falso responde 503 à primeira busca);
+      3. espera `[data-action=retryLyrics]` na página;
+      4. `ctl click "[data-action=retryLyrics]"`;
+      5. a letra aparece (`wait --state found`) em menos de 1,5 s depois de `t0`. A falha só acontece depois de `t0`, então a nova tentativa automática nunca vem antes de `t0` + 2 s, e achar antes disso prova que foi o botão.
   - **`player.e2e.test.ts`:**
     - o `reset()`, depois de sair do player, destrava a barra se ela estiver travada: se `settings().dockLocked`, `window --size 600x600` (a altura acima da barra destrava, como no fim do `bar_to_player_and_back_keeps_the_bar_locked`) e espera `!dockLocked`. Sem isso, um teste que falhou com a barra travada deixaria o próximo `reset()` esperando um `idle` que nunca vem;
     - depois, ele termina em `surfaceIs("idle")` e na janela 320×590, sem `windowAt(WINDOW_DEFAULT)`. Sai o `WINDOW_DEFAULT`;
     - o tamanho de antes do compacto volta quando a próxima faixa toca. Por isso, todo teste que espera uma superfície (entre eles os dois que esperam `column` no fim do arquivo) faz `window --size` explícito depois de a faixa tocar, em vez de herdar o tamanho do teste anterior.
 
-- [ ] **Step 2: Ver falhar.** `bun test src/lib/surface.test.ts` e `cargo test -p linea-core retry_lyrics`. Esperado: FAIL nos dois.
+- [ ] **Step 2: Ver falhar.** `bun test src/lib/surface.test.ts src/lib/retry.test.ts src/lib/veil.test.ts` e `cargo test -p linea-core retry_lyrics`. Esperado: FAIL nos testes novos.
 
 - [ ] **Step 3: Implementar.**
   - **`App.svelte`:** `idle` → `IdleScreen`; `nolyrics` → `NoLyricsScreen`; o resto → `PlayingTwoCol`. No `idle`, `onDock` fica `undefined`, e o topo fica só com ✕, – e busca.
@@ -729,9 +736,10 @@
 **Files:**
 - **Modify:**
   - `src/player/{layout.ts,layout.test.ts,searchFit.test.ts,YouTubeSurface.svelte,PlayerStrip.svelte,PlayerLyrics.svelte,PlayerFrame.svelte}`;
-  - `src/App.svelte` (`durationMs` para o modo YouTube);
+  - `src/App.svelte` (`durationMs` para o modo YouTube, e o mesmo `onRetry` e `retrying` da `NoLyricsScreen` para o `PlayerLyrics`, pela `YouTubeSurface`);
   - `src/lib/surface.test.ts` (o mínimo novo; tabela de expectativas);
   - `src/lib/coverTint.ts` e `coverTint.test.ts` (saem as funções sem chamador; `waitUntilReadable` fica);
+  - `src/lib/design.ts` e `design.test.ts`: saem o `LYRICS_OPACITY` e o `COVER_SCRIMS`, junto com o `lyricLens.ts`, e o `LyricRole` passa a ser o tipo literal `"current" | "previous" | "next" | "inactive"`;
   - `src/lib/lyrics.test.ts` (saem os dois testes da lente; o `playhead_resyncs_after_hidden` fica);
   - `src/lib/fixtures.ts` e `scripts/snapshots/shots.ts`;
   - `tests/e2e/player.e2e.test.ts`, `tests/e2e/player-youtube.e2e.test.ts` (o `GRID` sem o `.yt__backdrop` e sem o `rule.backdrop`) e `scripts/macos/capture-modes.sh`.
@@ -891,7 +899,7 @@
   - `tests/e2e/lyrics-fake.ts`: só o `CAPTURE_TRACKS` usa as capas CC BY, por cópias (`{ ...THE_CURE, coverFile: "tests/fixtures/covers/dirty-wings.jpg" }` e o mesmo para "Shake It Off" com `the-beautiful-machine.jpg`). O `THE_CURE` da lista do e2e continua com a capa PNG gerada, então o `base.e2e.test.ts` continua achando `data:image/png;base64,` (o Rust escolhe o tipo pelos bytes, `sniff_mime`);
   - `scripts/macos/capture-modes.sh`: o `shoot` usa `screencapture -x` no macOS e `ffmpeg -f x11grab` do `$DISPLAY` no Linux. A trava passa a aceitar também `LINEA_HEADLESS=1`, mas só quando o `uname -s` é `Linux` e o `$DISPLAY` está definido (o Xvfb do `run-linux.sh`, que exporta a variável). Num Mac, ou sem `$DISPLAY`, ela recusa com a mesma frase de hoje (`runs in CI (CI=true) or with LINEA_ALLOW_WINDOWS=1`), porque abriria a janela na mesa de alguém (regra 4);
   - `scripts/macos/capture-modes.test.ts`: o teste de hoje continua igual;
-  - `scripts/headless/run-linux.sh`: com `LINEA_HEADLESS_ONLY=1`, prepara o Xvfb, o D-Bus e o ambiente e roda o comando sem subir o app (o `capture-modes.sh` sobe o dele depois dos falsos).
+  - `scripts/headless/run-linux.sh`: passa a exportar `LINEA_HEADLESS=1` junto com o `DISPLAY`. Com `LINEA_HEADLESS_ONLY=1`, prepara o Xvfb, o D-Bus (`dbus-run-session`) e o ambiente e roda o comando sem subir o app (o `capture-modes.sh` sobe o dele depois dos falsos).
 
 **Interfaces:**
 - **Produces:**
@@ -910,8 +918,13 @@
   - **`capture-modes.test.ts`**, com os mesmos substitutos de hoje e mais um `uname` falso:
     - `headless_on_a_mac_refuses`: `LINEA_HEADLESS=1`, `DISPLAY=:9` e `uname` dizendo `Darwin` saem com 2, a frase de hoje e nenhuma marca;
     - `headless_without_a_display_refuses`: `LINEA_HEADLESS=1`, `uname` dizendo `Linux` e sem `DISPLAY` saem com 2, sem marca;
-    - `headless_on_linux_with_a_display_starts`: `LINEA_HEADLESS=1`, `DISPLAY=:9` e `uname` dizendo `Linux` passam da trava (o `bun` falso deixa a marca).
-  - **`scripts/headless/run-linux.test.ts`:** `headless_only_runs_the_command_without_the_app`. Com `Xvfb` e `dbus-daemon` falsos no `PATH` (o `Xvfb` escreve um número de tela no descritor do `-displayfd`), `LINEA_HEADLESS_ONLY=1 sh scripts/headless/run-linux.sh "echo ran"` imprime `ran`, sai com 0 e não deixa a marca do app.
+    - `headless_on_linux_with_a_display_starts`: `LINEA_HEADLESS=1`, `DISPLAY=:9` e `uname` dizendo `Linux` passam da trava (o `bun` falso deixa a marca). Os substitutos ganham um `sleep` que sai com 0 na hora. Sem ele, o laço que espera o `curl` (61 voltas de 0,5 s, 30,5 s) passaria do limite de 5 s do teste. O script sai com 3 ("the lyrics fake did not start"), e o teste confere a marca, não o status.
+  - **`scripts/headless/run-linux.test.ts`:** `headless_only_runs_the_command_without_the_app`, só no Linux (`test.skipIf(process.platform !== "linux")`, como o `capture-modes.test.ts` pula o Windows; o `xvfb.sh` usa o `/proc`). Os substitutos no `PATH`:
+    - um `Xvfb` que escreve um número de tela no descritor do `-displayfd` e fica esperando;
+    - um `dbus-run-session` que descarta os argumentos até o `--` e faz `exec "$@"`;
+    - o `LINEA_APP_BIN` aponta para um app falso executável que só deixa uma marca. Sem ele, o `run-linux.sh` sai com 2 numa máquina sem `target/debug/linea`, como o job `web` do CI.
+    
+    `LINEA_HEADLESS_ONLY=1 sh scripts/headless/run-linux.sh 'echo "ran:$LINEA_HEADLESS:$DISPLAY"'` imprime `ran:1:` seguido da tela do `Xvfb` falso, sai com 0 e não deixa a marca do app.
 
 - [ ] **Step 2: Ver falhar.** `bun test scripts/gallery-page.test.ts scripts/macos/capture-modes.test.ts scripts/headless/run-linux.test.ts`. Esperado: FAIL nos testes novos.
 
