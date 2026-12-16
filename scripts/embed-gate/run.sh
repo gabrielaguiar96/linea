@@ -38,12 +38,12 @@ if [ "$(uname -s)" = "Linux" ] && [ "${LINEA_GATE_PLACE:-}" = "own" ]; then
 elif [ "$(uname -s)" = "Linux" ]; then
   [ "$#" -eq 1 ] || { echo "usage: bash scripts/embed-gate/run.sh <outDir>" >&2; exit 2; }
   DISPLAY_NUM="${DISPLAY_NUM:-97}"
-  Xvfb ":$DISPLAY_NUM" -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 &
-  XVFB=$!
+  XVFB=
   GATE=
   # Its own Xvfb goes, by pid, however this run ends: the gate's end, an error, a signal. A signal also
   # ends the inner run, its whole process group (the gate app, the probe, the screenshots).
   stop_place() {
+    [ -z "$XVFB" ] && return
     kill "$XVFB" 2>/dev/null
     wait "$XVFB" 2>/dev/null
   }
@@ -55,10 +55,13 @@ elif [ "$(uname -s)" = "Linux" ]; then
   trap 'on_signal 129' HUP
   trap 'on_signal 130' INT
   trap 'on_signal 143' TERM
-  sleep 1
-  kill -0 "$XVFB" 2>/dev/null || { echo "run.sh: Xvfb :$DISPLAY_NUM did not start" >&2; exit 2; }
+  # Ready before anything draws on it (scripts/headless/xvfb.sh: the server's own word, not a sleep),
+  # with its log in <outDir>/xvfb.log. The display stays the first argument: own_place finds it there.
+  mkdir -p "$1"
+  . "$(cd "$(dirname "$0")/../.." && pwd)/scripts/headless/xvfb.sh"
+  xvfb_start "$1" "$DISPLAY_NUM" || { echo "run.sh: Xvfb :$DISPLAY_NUM did not start" >&2; exit 2; }
   export LINEA_GATE_XVFB="$XVFB" LINEA_GATE_OUTER_BUS="${DBUS_SESSION_BUS_ADDRESS:-}"
-  export DISPLAY=":$DISPLAY_NUM" PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
+  export DISPLAY="$XVFB_DISPLAY" PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
   export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
   # No accessibility bridge, and (below) a session that starts nothing on demand: no portal and no
   # accessibility bus, as run-linux.sh (scripts/headless/session-bus.conf).
