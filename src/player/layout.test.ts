@@ -142,7 +142,9 @@ describe("player layout", () => {
         expect({ size: [width, height], band, clear, inBackdrop: contains(backdrop, band) }).toEqual({ size: [width, height], band, clear: true, inBackdrop: true });
       }
       // Together with the pill bar, the video and the strip they are the whole backdrop: no gap left.
-      // The area sum counts that only if every piece is disjoint from every other, so say so here too.
+      // The area sum counts that only if every piece is inside the backdrop (a piece out of it by some
+      // pixels and a gap of as many would add up the same) and disjoint from every other, so say both.
+      expect({ size: [width, height], inBackdrop: [header, video, strip].map((r) => contains(backdrop, r)) }).toEqual({ size: [width, height], inBackdrop: [true, true, true] });
       const pieces = [header, video, strip, ...bands];
       for (let i = 0; i < pieces.length; i += 1) {
         for (let j = i + 1; j < pieces.length; j += 1) {
