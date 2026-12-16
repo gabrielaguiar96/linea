@@ -3,6 +3,7 @@
 // Imports only `src/lib/contrast.ts` (never the lens), so the lens can go without touching this.
 import { type RGB, contrastRatio, over, relativeLuminance } from "../../src/lib/contrast";
 import { STRINGS } from "../../src/lib/i18n";
+import { fadeAlpha } from "../../src/lib/look";
 
 export type Role = "current" | "meta" | "control" | "inactive";
 
@@ -17,6 +18,8 @@ export type Box = {
   width: number;
   height: number;
   color: { r: number; g: number; b: number; a: number };
+  /** The soft edges of the scroller this box lives in (its rect and the two fade lengths in px), when it has them. */
+  fade?: { y: number; height: number; top: number; bottom: number };
 };
 
 type Pixel = { r: number; g: number; b: number };
@@ -36,11 +39,26 @@ export function contrastOf(color: Box["color"], background: Pixel[]): number {
 
 export type Verdict = { label: string; role: Role; ratio: number | null; min: number; pass: boolean; measured: boolean };
 
+/** The roles the scroller's fade is measured on. A lyric line that recedes (`inactive`) is meant to melt away. */
+const MASKED_ROLES: ReadonlySet<Role> = new Set(["current", "meta", "control"]);
+
+/**
+ * The mask's alpha over a box (already cut to its visible part): the least over the part drawn, which is at
+ * its end nearest each edge since the fade only rises inward. 1 for a box with no fade, or whose role recedes.
+ */
+export function maskAlpha(box: Pick<Box, "role" | "y" | "height" | "fade">): number {
+  const fade = box.fade;
+  if (!fade || !MASKED_ROLES.has(box.role)) return 1;
+  const fromTop = box.y - fade.y;
+  const fromBottom = fade.y + fade.height - (box.y + box.height);
+  return Math.min(fadeAlpha(fromTop, fade.top), fadeAlpha(fromBottom, fade.bottom));
+}
+
 /** A box's verdict from the lightest and darkest pixel behind it; `null` pixels (off the canvas) mean unmeasured, which fails. */
 export function boxVerdict(box: Box, extremes: { light: Pixel; dark: Pixel } | null): Verdict {
   const min = ROLE_MIN[box.role];
   if (!extremes) return { label: box.label, role: box.role, ratio: null, min, pass: false, measured: false };
-  const ratio = contrastOf(box.color, [extremes.light, extremes.dark]);
+  const ratio = contrastOf({ ...box.color, a: box.color.a * maskAlpha(box) }, [extremes.light, extremes.dark]);
   return { label: box.label, role: box.role, ratio: Math.round(ratio * 100) / 100, min, pass: ratio >= min, measured: true };
 }
 

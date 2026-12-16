@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_LYRIC_TEXT_SCALE, lyricTextScale } from "./design";
-import { auxLook, bottomBlockHeight, lineLook, lineMark, lyricFontPx, wordMark } from "./look";
+import { auxLook, bottomBlockHeight, fadeAlpha, fadeMask, lineLook, lineMark, lyricFade, lyricFontPx, wordMark } from "./look";
 
 describe("look", () => {
   test("lyric_sizes_at_their_reference_widths", () => {
@@ -58,5 +58,39 @@ describe("look", () => {
     // The dots are drawn shapes, not text: the row carries no mark, so the gallery never looks for a
     // text box that is not there.
     expect(lineMark("current", "instrumental")).toBeNull();
+  });
+});
+
+describe("the lyrics' edge fade", () => {
+  test("the_column_keeps_two_line_boxes", () => {
+    // 380 x 600: font 30, scroller 375 high, the current line at the middle.
+    expect(lyricFade(30, 375, 0.5)).toEqual({ top: 71, bottom: 71 });
+  });
+
+  test("side_by_side_leaves_the_previous_line_whole", () => {
+    // 820 x 560: font 32 and the anchor 0.278 over 446 px. The previous line's top is at 30 px at the
+    // lowest (the current one on two rows): the fade has ended before it.
+    const { top } = lyricFade(32, 446, 124 / 446);
+    expect(top).toBeLessThan(30);
+    expect(fadeAlpha(30.2, top)).toBe(1);
+  });
+
+  test("a_short_scroller_gets_a_short_fade_and_never_none", () => {
+    // The column at 820 x 300: 75 px high, 40 px type.
+    expect(lyricFade(40, 75, 0.5)).toEqual({ top: 8, bottom: 8 });
+  });
+
+  test("the_fade_is_clear_then_rises_to_one", () => {
+    expect(fadeAlpha(0, 100)).toBe(0);
+    expect(fadeAlpha(60, 100)).toBe(0);
+    expect(fadeAlpha(80, 100)).toBeCloseTo(0.125, 6);
+    expect(fadeAlpha(100, 100)).toBe(1);
+    expect(fadeAlpha(5, 0)).toBe(1);
+  });
+
+  test("the_mask_names_both_edges", () => {
+    expect(fadeMask(0, 0)).toBe("linear-gradient(to bottom, #000, #000)");
+    expect(fadeMask(10, 0)).toContain("rgba(0, 0, 0, 0.42) 9px");
+    expect(fadeMask(0, 10)).toContain("calc(100% - 9px)");
   });
 });

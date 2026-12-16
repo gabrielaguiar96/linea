@@ -204,3 +204,64 @@ export function wordMark(role: LineLook["role"], tone: "active" | "upcoming"): L
 export function auxLook(line: LineLook): { opacity: number; sizeRatio: number; weight: number } {
   return { opacity: line.opacity * AUX.opacityRatio, sizeRatio: AUX.sizeRatio, weight: AUX.weight };
 }
+
+/**
+ * The soft edge of the lyrics' scroller, where a line is cut. A fade is as long as the room allows, never
+ * more: 2 line boxes at most (the column's look), 20% of the scroller's height at most, and short of
+ * the lines that must stay whole around the current one (the previous and the next, at their own
+ * `lineLook`), with the current line's worst case of two rows. Never below the lesser of 10% of the height and half a line box, so a row
+ * cut at an edge always melts in and is never cut hard. The first `clear` of it is fully transparent,
+ * then it rises along a cubic ease-in (`stops`: the share of the fade, and the alpha there).
+ */
+export const FADE = {
+  lines: 2,
+  capShare: 0.2,
+  floorShare: 0.1,
+  floorLines: 0.5,
+  margin: 4,
+  clear: 0.6,
+  stops: [
+    [0, 0],
+    [0.6, 0],
+    [0.7, 0.016],
+    [0.8, 0.125],
+    [0.9, 0.42],
+    [1, 1],
+  ],
+} as const;
+
+/** The top and bottom fade lengths, in px, for a scroller `height` tall with the current line at `anchor` of it. */
+export function lyricFade(fontPx: number, height: number, anchor: number): { top: number; bottom: number } {
+  const lineBox = fontPx * LYRICS.lineHeight;
+  const gap = fontPx * LYRICS.gapEm;
+  const whole = 2 * lineBox + gap;
+  const edge = (room: number) => {
+    const wanted = Math.min(FADE.lines * lineBox, FADE.capShare * height, room - FADE.margin);
+    return Math.round(Math.max(Math.min(FADE.floorShare * height, FADE.floorLines * lineBox), wanted));
+  };
+  return { top: edge(anchor * height - whole), bottom: edge((1 - anchor) * height - whole) };
+}
+
+/** The mask's alpha at `distance` px from an edge whose fade is `fade` px long (linear between the stops, as the gradient is). */
+export function fadeAlpha(distance: number, fade: number): number {
+  if (fade <= 0 || distance >= fade) return 1;
+  const at = Math.max(0, distance) / fade;
+  for (let i = 1; i < FADE.stops.length; i++) {
+    const [x0, a0] = FADE.stops[i - 1];
+    const [x1, a1] = FADE.stops[i];
+    if (at <= x1) return a0 + ((a1 - a0) * (at - x0)) / (x1 - x0);
+  }
+  return 1;
+}
+
+/** The scroller's `mask-image`: the two fades along the edges, opaque between them. */
+export function fadeMask(top: number, bottom: number): string {
+  const stop = ([share, alpha]: readonly [number, number], length: number, from: "top" | "bottom") => {
+    const at = `${Math.round(share * length * 100) / 100}px`;
+    return `rgba(0, 0, 0, ${alpha}) ${from === "top" ? at : `calc(100% - ${at})`}`;
+  };
+  if (top <= 0 && bottom <= 0) return "linear-gradient(to bottom, #000, #000)";
+  const up = top > 0 ? FADE.stops.map((s) => stop(s, top, "top")) : [];
+  const down = bottom > 0 ? [...FADE.stops].reverse().map((s) => stop(s, bottom, "bottom")) : [];
+  return `linear-gradient(to bottom, ${[...up, ...down].join(", ")})`;
+}
