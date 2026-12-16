@@ -75,7 +75,7 @@ export const MARKED_BOXES = `(() => {
     const scroller = el.closest("[data-fade-top]");
     const sr = scroller && scroller.getBoundingClientRect();
     out.push({
-      fade: scroller ? { y: sr.y, height: sr.height, top: +scroller.dataset.fadeTop, bottom: +scroller.dataset.fadeBottom } : undefined,
+      fade: scroller ? { y: sr.y, height: sr.height, top: +scroller.dataset.fadeTop, bottom: +scroller.dataset.fadeBottom, clear: +scroller.dataset.fadeClear, power: +scroller.dataset.fadePower } : undefined,
       label: el.getAttribute("data-contrast") + ":" + text + "#" + i,
       role: el.getAttribute("data-contrast"),
       ...rect,

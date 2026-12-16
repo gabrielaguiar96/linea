@@ -5,7 +5,7 @@
   import { t } from "./i18n";
   import InstrumentalDots from "./InstrumentalDots.svelte";
   import { type LyricLine, instrumentalEndsAtMs } from "./instrumental";
-  import { FADE, LYRICS, auxLook, fadeMask, lineLook, lineMark, lyricFade, wordMark } from "./look";
+  import { LYRICS, auxLook, fadeMask, lineLook, lineMark, lyricFade, wordMark } from "./look";
   import { shouldAutoFollow } from "./playhead";
   import { anchorScrollTop } from "./playingLayout";
   import SyncPill from "./SyncPill.svelte";
@@ -85,8 +85,9 @@
 
   /**
    * An end of the scroller with a line cut past it fades (`lyricFade`: as long as the room allows, `look.ts`).
-   * The first 0.6 of the fade is fully clear, so no row cut by the edge shows a sliver, and the rest rises
-   * along a cubic ease-in. An end with nothing cut does not fade: the line there is whole. The lengths are
+   * The fade is clear for its first part and then rises (`FADE`'s two shapes: with room to spare, clear 0.6 and
+   * a cubic ease-in, so no row cut by the edge shows a sliver; short of room, clear 0.1 and linear, so the line
+   * before the previous one still shows). An end with nothing cut does not fade: the line there is whole. The lengths are
    * on the scroller (`data-fade-*`) for the gallery, which measures a line through the mask.
    */
   const fades = $derived(lyricFade(fontPx, viewHeight, anchor));
@@ -167,11 +168,12 @@
     style:letter-spacing={LYRICS.tracking}
     style:line-height={LYRICS.lineHeight}
     style:gap="{LYRICS.gapEm}em"
-    style:mask-image={fadeMask(fadeTop, fadeBottom)}
-    style:-webkit-mask-image={fadeMask(fadeTop, fadeBottom)}
+    style:mask-image={fadeMask(fadeTop, fadeBottom, fades)}
+    style:-webkit-mask-image={fadeMask(fadeTop, fadeBottom, fades)}
     data-fade-top={fadeTop}
     data-fade-bottom={fadeBottom}
-    data-fade-clear={FADE.clear}
+    data-fade-clear={fades.clear}
+    data-fade-power={fades.power}
     data-tauri-drag-region={dragRegion(false)}
   >
     <!-- Only timed lyrics have the blank (a flex gap would still part an empty one from the first line). -->
