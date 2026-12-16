@@ -158,7 +158,7 @@ export const BACKDROP = {
  * The black at the top of the no-lyrics screen's sharp cover, under the top bar: solid for the bar's
  * 48 px, then fading to nothing at 96 px. Its alpha is `topScrimFor`'s: the least that keeps the bar's
  * icons (white `TOP_BAR.alpha`) at `min`:1 over the brightest pixel under the bar, read on a fine grid
- * (`coverTopBand`, one cell per device pixel: a sharp cover's grain is lighter than any coarse cell), and
+ * (`coverTopScrim`, one cell per device pixel: a sharp cover's grain is lighter than any coarse cell), and
  * never below `floor` (the design's gradient).
  */
 export const TOP_SCRIM = { solid: TOP_BAR.height, height: 96, floor: 0.3, min: 3 } as const;
