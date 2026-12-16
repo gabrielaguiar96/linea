@@ -663,7 +663,15 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     const state2 = async () => (await ctl2("state")).output as State;
     try {
       // Its control port answers once it is up (refused until then).
-      expect(await until(async () => (await ctl2("state").catch(() => ({ code: -1 }))).code === 0)).toBe(true);
+      const up = await until(async () => (await ctl2("state").catch(() => ({ code: -1 }))).code === 0);
+      if (!up) {
+        // Say why before failing: whether it died or hung, and the end of what it printed.
+        const exited = second.exitCode !== null || second.signalCode !== null;
+        if (!exited) second.kill("SIGKILL");
+        await second.exited;
+        console.log(`SIGTERM second app never answered on ${sigPort}: ${exited ? `exited ${second.exitCode} (signal ${second.signalCode})` : "still running, killed"}\n${(await stderr).split("\n").slice(-40).join("\n")}`);
+      }
+      expect(up).toBe(true);
       const v = video("lineaplay01");
       expect((await ctl2("player", "add", "--id", v.videoId, "--title", v.title, "--channel", v.channel, "--duration", String(v.durationS * 1000))).code).toBe(0);
       expect((await ctl2("player", "play", "0")).code).toBe(0);
