@@ -91,7 +91,7 @@ async function evaluate<T>(send: Send, expression: string): Promise<T> {
   return answer.result?.value as T;
 }
 
-type MarkedBox = Box & { inTopBar: boolean; clips: Clip[]; rows: { x: number; y: number; width: number; height: number }[] };
+type MarkedBox = Box & { inTopBar: boolean; inList: boolean; clips: Clip[]; rows: { x: number; y: number; width: number; height: number }[] };
 type Extremes = { light: { r: number; g: number; b: number }; dark: { r: number; g: number; b: number } } | null;
 type Group = { name: string; x: number; y: number; width: number; height: number };
 

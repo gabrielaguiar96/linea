@@ -2,11 +2,11 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { type StringKey, t } from "../lib/i18n";
-  import { LIST, SEARCH, TOP_BAR } from "../lib/look";
+  import { SEARCH, TOP_BAR } from "../lib/look";
   import StateMessage from "../lib/StateMessage.svelte";
   import StrokeIcon from "../lib/StrokeIcon.svelte";
   import type { SearchResult } from "../lib/state";
-  import { moreBelow } from "./moreBelow";
+  import { listFade } from "./listFade";
   import type { SearchSession, SearchView } from "./search";
   import { searchFieldRow } from "./searchFit";
   import SearchResultRow from "./SearchResultRow.svelte";
@@ -63,6 +63,7 @@
         aria-label={t("searchPlaceholder")}
         value={view.query}
         oninput={(event) => session.setQuery(event.currentTarget.value)}
+        data-contrast="meta"
         data-search-input
       />
       {#if view.query !== ""}
@@ -83,7 +84,7 @@
     {:else if results !== null && results.length === 0}
       <StateMessage size="panel" title={t("searchNothing")} />
     {:else if results !== null}
-      <ol class="list" style:--fade="{LIST.fadePx}px" use:moreBelow>
+      <ol class="list" use:listFade>
         {#each results as result, index (`${index}:${result.videoId}`)}
           <li data-result-index={index}>
             <SearchResultRow {result} onPlay={() => onPlay(result)} onAdd={onAdd ? () => onAdd(result) : undefined} />
@@ -171,11 +172,6 @@
   }
   .list::-webkit-scrollbar {
     display: none;
-  }
-  /* The bottom edge melts only while rows go on below (`moreBelow`): no row ends in a hard cut. */
-  .list:global([data-more-below="true"]) {
-    mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade)), transparent);
-    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade)), transparent);
   }
   .list > li {
     display: flex;

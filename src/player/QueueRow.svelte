@@ -3,7 +3,8 @@
   import Icon from "../lib/Icon.svelte";
   import { artworkDataUrl } from "../lib/artwork";
   import { t } from "../lib/i18n";
-  import { LIST, VEIL_FLOORS } from "../lib/look";
+  import { INACTIVE_FLOOR, LIST } from "../lib/look";
+  import { fitText } from "./ellipsize";
   import { THUMB } from "./thumb";
 
   /**
@@ -51,9 +52,7 @@
   } = $props();
 
   /** The row's own numbers (the list's numbers are `LIST`'s). */
-  const ROW = { gap: 12, paddingX: 10, paddingY: 4, thumbRadius: 8, controlSize: 24, controlIcon: 12, nowIcon: 16 } as const;
-  /** The least alpha the veil guarantees to a role that recedes (`VEIL_FLOORS`' last). */
-  const FLOOR = VEIL_FLOORS[VEIL_FLOORS.length - 1].alpha;
+  const ROW = { gap: 12, paddingX: 10, paddingY: LIST.queuePadY, thumbRadius: 8, controlSize: LIST.controlBox, controlIcon: 12, nowIcon: 16 } as const;
 
   let hovering = $state(false);
   let thumb = $state<string | null>(null);
@@ -62,7 +61,7 @@
   const rowAlpha = $derived(isPlayed ? LIST.playedAlpha : 1);
   const controlInk = LIST.controlAlpha;
   /** A disabled control is `LIST.disabledAlpha`, and never under the floor once the row is dimmed. */
-  const disabledInk = $derived(Math.max(LIST.disabledAlpha, FLOOR / rowAlpha));
+  const disabledInk = $derived(Math.max(LIST.disabledAlpha, INACTIVE_FLOOR / rowAlpha));
   const lit = $derived(isCurrent || hovering);
 
   // Thumbnails as `data:`, in the page's memory only (the command keeps i.ytimg.com off the disk).
@@ -107,7 +106,7 @@
         style:color="rgba(255,255,255,{LIST.detailAlpha})"
         data-contrast={isPlayed ? "inactive" : "meta"}
       >
-        {#if detail}<span class="row__channel" data-content>{detail}</span>{/if}{#if length}<span class="row__length" data-content>{detail ? "\u00a0· " : ""}{length}</span>{/if}
+        {#if detail}<span class="row__channel" data-content use:fitText={detail}></span>{/if}{#if length}<span class="row__length" data-content>{detail ? "\u00a0· " : ""}{length}</span>{/if}
       </span>
       {#if reason}
         <span class="row__reason" style:font-size="{LIST.detailPx}px" data-contrast="meta">{reason}</span>
@@ -115,13 +114,13 @@
     </span>
   </button>
 
-  {#if isCurrent}
-    <span class="row__now" role="img" aria-label={t("nowPlayingItem")} title={t("nowPlayingItem")}>
-      <Icon name="equalizer" size={ROW.nowIcon} contrast="meta" />
-    </span>
-  {/if}
-
   <div class="row__controls" style:--control="{ROW.controlSize}px">
+    <!-- The equalizer of the current row sits on the controls' line, before ↑ ↓ ✕, so the title never gives up width for it. -->
+    {#if isCurrent}
+      <span class="row__now" role="img" aria-label={t("nowPlayingItem")} title={t("nowPlayingItem")}>
+        <Icon name="equalizer" size={ROW.nowIcon} contrast="meta" />
+      </span>
+    {/if}
     <button type="button" onclick={() => onMove(true)} disabled={!canMoveUp} style:color="rgba(255,255,255,{canMoveUp ? controlInk : disabledInk})" aria-label={t("moveUp")} data-action="queueUp">
       <Icon name="moveUp" size={ROW.controlIcon} contrast={canMoveUp && !isPlayed ? "control" : "inactive"} />
     </button>
@@ -194,10 +193,10 @@
     min-width: 0;
     white-space: nowrap;
   }
+  /* `fitText` cuts the name to its room, "…" and all, so the gap to the length is the same in every row. */
   .row__channel {
     min-width: 0;
     overflow: hidden;
-    text-overflow: ellipsis;
   }
   .row__length {
     flex: none;
@@ -216,10 +215,10 @@
     color: #f0a35b;
   }
 
-  /* The equalizer of the current row: before ↑ ↓ ✕, in the title's white. */
   .row__now {
     display: inline-flex;
     flex: none;
+    margin-right: 4px;
     color: #fff;
   }
 

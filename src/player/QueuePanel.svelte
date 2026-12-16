@@ -5,7 +5,7 @@
   import { LIST } from "../lib/look";
   import StateMessage from "../lib/StateMessage.svelte";
   import type { QueueItem, QueueOp } from "../lib/state";
-  import { moreBelow } from "./moreBelow";
+  import { listFade } from "./listFade";
   import { UNPLAYABLE_REASONS, queueSections, upNextCount } from "./queue";
   import QueueRow from "./QueueRow.svelte";
 
@@ -80,7 +80,7 @@
 {#if queue.length === 0}
   <StateMessage size="panel" title={t("queueEmpty")} />
 {:else}
-  <div class="queue" style:--fade="{LIST.fadePx}px" use:moreBelow>
+  <div class="queue" use:listFade>
     {#if sections.played.length > 0}
       <section data-queue-section="played">
         {@render heading(t("playedSection"))}
@@ -101,7 +101,7 @@
 {/if}
 
 <style>
-  /* One scroller for the three sections, with its bottom edge melting while rows go on below. */
+  /* One scroller for the three sections, whose ends melt where rows go on past them (`listFade`). */
   .queue {
     box-sizing: border-box;
     height: 100%;
@@ -112,10 +112,6 @@
   }
   .queue::-webkit-scrollbar {
     display: none;
-  }
-  .queue:global([data-more-below="true"]) {
-    mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade)), transparent);
-    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade)), transparent);
   }
   .queue__title {
     margin: 0;

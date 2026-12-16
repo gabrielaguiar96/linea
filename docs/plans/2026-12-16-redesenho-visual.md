@@ -1029,3 +1029,4 @@ A spec atualizada já resolve as miniaturas da fila (128×72), o mini-player em 
 5. **O progresso do modo YouTube só mostra.** Ele não busca posição: buscar seria uma quinta mudança de comportamento, fora das quatro da spec.
 6. **O mínimo do modo YouTube sobe de 480×520 para 480×536,** pela barra de 48 e pelo progresso sob o vídeo.
 7. **A fixture `playing1col-tall-erro` sai.** Nenhum componente desenha `commandError`.
+8. **Na fila, um item que não toca escurece só a miniatura.** Antes o título e o detalhe também caíam para 0,5. Numa linha de "Já tocadas" (0,6) isso daria 0,3 no título, abaixo do piso de 0,45 do `meta`, e 0,19 no detalhe, abaixo do piso de 0,21 do `inactive`. O texto fica inteiro, e o motivo, em laranja, diz por que o item não toca.

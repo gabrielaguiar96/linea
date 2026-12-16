@@ -6,7 +6,9 @@
  * of the element's text nodes; for an `svg` it is the `getBoundingClientRect()`. The color is the computed
  * `color`; for an `svg` it is the `fill` unless that is `none`, else the `stroke` (`currentColor` is the
  * `color`: stroke icons have `fill="none"`, so they count by the stroke). The alpha is multiplied by the
- * `opacity` of the element and of each ancestor. `inTopBar` marks the descendants of `[data-optic=top-bar]`.
+ * `opacity` of the element and of each ancestor. `inTopBar` marks the descendants of `[data-optic=top-bar]`; `inList`,
+ * those of a `[data-list]` scroller (the queue's and the search's). A text field is its content box, in its typed
+ * text's color, or its placeholder's while empty.
  * `clips` are the rects of the element and of the ancestors that clip it (up its containing blocks) whose
  * overflow is not `visible`, each with `scrollsX` / `scrollsY` when that axis's overflow is `auto` or
  * `scroll`: what they cut is not drawn (`measuredPart`). `rows` are the element's rows of text, whole (not cut
@@ -21,6 +23,18 @@ export const MARKED_BOXES = `(() => {
     return { r: +m[0], g: +m[1], b: +m[2], a: m.length > 3 ? +m[3] : 1 };
   };
   const rectOf = (el) => {
+    // A text field has no text node: its text is its content box (the rect less its padding), one row.
+    if (el instanceof HTMLInputElement) {
+      const r = el.getBoundingClientRect();
+      const st = getComputedStyle(el);
+      const rect = {
+        x: r.x + parseFloat(st.paddingLeft) + parseFloat(st.borderLeftWidth),
+        y: r.y + parseFloat(st.paddingTop) + parseFloat(st.borderTopWidth),
+        width: r.width - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight) - parseFloat(st.borderLeftWidth) - parseFloat(st.borderRightWidth),
+        height: r.height - parseFloat(st.paddingTop) - parseFloat(st.paddingBottom) - parseFloat(st.borderTopWidth) - parseFloat(st.borderBottomWidth),
+      };
+      return rect.width > 0 && rect.height > 0 ? { ...rect, rows: [rect] } : null;
+    }
     if (el instanceof SVGElement) {
       const r = el.getBoundingClientRect();
       const rect = { x: r.x, y: r.y, width: r.width, height: r.height };
@@ -58,6 +72,8 @@ export const MARKED_BOXES = `(() => {
     return { x: x0, y: y0, width: x1 - x0, height: y1 - y0, rows: rows.map((r) => ({ x: r.x0, y: r.y0, width: r.x1 - r.x0, height: r.y1 - r.y0 })) };
   };
   const colorOf = (el) => {
+    // A text field's ink is what it shows: its typed text, or its placeholder when it is empty.
+    if (el instanceof HTMLInputElement) return parse(getComputedStyle(el, el.value ? null : "::placeholder").color);
     const style = getComputedStyle(el);
     if (!(el instanceof SVGElement)) return parse(style.color);
     const pick = (value) => (value.toLowerCase() === "currentcolor" ? style.color : value);
@@ -101,6 +117,7 @@ export const MARKED_BOXES = `(() => {
       ...rect,
       color,
       inTopBar: !!topBar && topBar.contains(el) && topBar !== el,
+      inList: !!el.closest("[data-list]"),
       clips: clipsOf(el),
     });
   });
@@ -115,7 +132,7 @@ export const MARKED_BOXES = `(() => {
 export const HIDE_MARKED = `(() => {
   const style = document.createElement("style");
   style.id = "linea-hide-marked";
-  style.textContent = "[data-contrast], [data-contrast] * { color: transparent !important; -webkit-text-fill-color: transparent !important; fill: transparent !important; stroke: transparent !important; text-shadow: none !important; }";
+  style.textContent = "[data-contrast], [data-contrast] * { color: transparent !important; -webkit-text-fill-color: transparent !important; fill: transparent !important; stroke: transparent !important; text-shadow: none !important; } [data-contrast]::placeholder { color: transparent !important; -webkit-text-fill-color: transparent !important; }";
   document.head.appendChild(style);
 })()`;
 

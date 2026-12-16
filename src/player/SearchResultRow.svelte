@@ -6,6 +6,7 @@
   import { t } from "../lib/i18n";
   import { LIST, SEARCH } from "../lib/look";
   import type { SearchResult } from "../lib/state";
+  import { fitText } from "./ellipsize";
   import { RESULT_CARD_PADDING_Y } from "./searchFit";
   import { songBackdropOf } from "./songArt";
   import { THUMB } from "./thumb";
@@ -96,7 +97,7 @@
       <!-- The kind opens the detail line, as plain text; the channel gives way, never the length: a
            narrow row cuts the channel's name to "…" and keeps "· 3:45" whole. -->
       <span class="row__detail" style:font-size="{LIST.detailPx}px" style:color="rgba(255,255,255,{LIST.detailAlpha})" data-contrast="meta">
-        <span class="row__kind" data-kind={result.kind}>{t(result.kind === "song" ? "songBadge" : "videoBadge")}</span>&nbsp;·&nbsp;<span class="row__meta"><span class="row__channel" data-channel data-content>{result.channel}</span><span class="row__duration" data-duration>&nbsp;· {formatTime(result.durationMs)}</span></span>
+        <span class="row__kind" data-kind={result.kind}>{t(result.kind === "song" ? "songBadge" : "videoBadge")}</span>&nbsp;·&nbsp;<span class="row__meta"><span class="row__channel" data-channel data-content use:fitText={result.channel}></span><span class="row__duration" data-duration>&nbsp;· {formatTime(result.durationMs)}</span></span>
       </span>
     </span>
   </span>
@@ -198,10 +199,10 @@
     display: flex;
     min-width: 0;
   }
+  /* `fitText` cuts the name to its room, "…" and all, so the gap to the length is the same in every row. */
   .row__channel {
     min-width: 0;
     overflow: hidden;
-    text-overflow: ellipsis;
   }
   .row__duration {
     flex: none;

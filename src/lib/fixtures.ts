@@ -183,10 +183,7 @@ const YT_QUEUE: QueueItem[] = [
   YT_ITEM("lineaadvid1", "Space Camp", 30_000, { thumbnailUrl: COVERS.perAspera }),
 ];
 
-/**
- * A busca do YouTube Music: músicas e vídeos, na ordem dele, sem seções. A lista rola, e uma caixa de controle
- * que a rolagem esconde inteira reprova a captura: cada tela mostra só as primeiras linhas que cabem (`firstResults`).
- */
+/** A busca do YouTube Music: músicas e vídeos, na ordem dele, sem seções. A lista rola: o que a rolagem esconde não é medido. */
 const YT_RESULTS: SearchResult[] = [
   { videoId: "lineasong01", title: "Saboteurs", channel: "Josh Woodward", durationMs: 20_000, thumbnailUrl: COVERS.standardDeviations, kind: "song" },
   { videoId: "lineaplay01", title: "Gravity", channel: "Josh Woodward", durationMs: 20_000, thumbnailUrl: COVERS.dark, kind: "video" },
@@ -196,12 +193,9 @@ const YT_RESULTS: SearchResult[] = [
   { videoId: "lineablock1", title: "The Key", channel: "Josh Woodward", durationMs: 20_000, thumbnailUrl: COVERS.addressedToTheStars, kind: "video" },
 ];
 
-const firstResults = (count: number): SearchResult[] => YT_RESULTS.slice(0, count);
-
 const YT_PLAYING: YouTubeFixture = { tab: "lyrics", queue: YT_QUEUE, current: 0, status: { status: "playing" } };
 
-/** A busca ao lado do vídeo (painel de 488 de altura: cinco linhas), embaixo dele (305: três) e na janela mínima (92: uma). */
-const ytSearch = (results: SearchResult[]): YouTubeFixture => ({ ...YT_PLAYING, tab: "search", query: "josh woodward", results });
+const YT_SEARCH: YouTubeFixture = { ...YT_PLAYING, tab: "search", query: "josh woodward", results: YT_RESULTS };
 /** Os estados da busca no painel: buscando, nada encontrado e os dois erros do comando. */
 const YT_SEARCH_STATES: Record<"searching" | "nothing" | "offline" | "changed", YouTubeFixture> = {
   searching: { ...YT_PLAYING, tab: "search", query: "josh woodward", searching: true },
@@ -234,11 +228,10 @@ const YT_LONG: YouTubeFixture = {
 };
 
 /**
- * A fila ao lado do vídeo (810×536, painel de 488): uma tocada, a atual e três a seguir, com um item que o dono
- * não deixa tocar fora do YouTube e um sem título (o que o player ainda não preencheu). A terceira a seguir é
- * cortada pela borda, que derrete: só os controles escondidos inteiros reprovam.
+ * A fila: uma tocada, a atual e três a seguir, com um item que o dono não deixa tocar fora do YouTube e um sem
+ * título (o que o player ainda não preencheu). A lista rola e as bordas derretem: o que a rolagem esconde não é medido.
  */
-const YT_QUEUE_BESIDE: YouTubeFixture = {
+const YT_QUEUE_LIST: YouTubeFixture = {
   ...YT_PLAYING,
   tab: "queue",
   current: 1,
@@ -248,18 +241,6 @@ const YT_QUEUE_BESIDE: YouTubeFixture = {
     YT_ITEM("lineablock1", "The Key", 20_000, { unplayable: "embed-blocked", thumbnailUrl: COVERS.addressedToTheStars }),
     YT_ITEM("lineaplay03", "Let It In", 20_000, { thumbnailUrl: COVERS.ashes }),
     YT_ITEM("dQw4w9WgXcQ", null, null, { from: "player" }),
-  ],
-};
-
-/** A fila embaixo do vídeo (520×700, painel de 305): a atual e duas a seguir, uma delas bloqueada. */
-const YT_QUEUE_BELOW: YouTubeFixture = {
-  ...YT_PLAYING,
-  tab: "queue",
-  current: 0,
-  queue: [
-    YT_ITEM("lineaplay01", "Gravity", 20_000, { thumbnailUrl: COVERS.dark }),
-    YT_ITEM("lineablock1", "The Key", 20_000, { unplayable: "embed-blocked", thumbnailUrl: COVERS.addressedToTheStars }),
-    YT_ITEM("lineaplay03", "Let It In", 20_000, { thumbnailUrl: COVERS.ashes }),
   ],
 };
 
@@ -394,7 +375,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     durationMs: 230_000,
     lines: [],
     lyricsPhase: "none",
-    regular: { query: "josh woodward", results: firstResults(3) },
+    regular: { query: "josh woodward", results: YT_RESULTS },
   },
   /** Sem letra e sem capa: a capa vazia (branco 8% com a nota), nunca preto chapado. */
   "nolyrics-nocover": {
@@ -411,18 +392,17 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "youtube-beside-lyrics": { ...BASE, name: "youtube-beside-lyrics", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING },
   /** A superfície `youtube` alta: letra embaixo do vídeo (520×700). */
   "youtube-below-lyrics": { ...BASE, name: "youtube-below-lyrics", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING },
-  /** A busca com resultados (linhas soltas com miniatura de 128×72), ao lado do vídeo, embaixo dele e na janela mínima. */
-  "youtube-beside-search": { ...BASE, name: "youtube-beside-search", cover: COVERS.dark, surface: "youtube", youtube: ytSearch(firstResults(5)) },
-  "youtube-below-search": { ...BASE, name: "youtube-below-search", cover: COVERS.dark, surface: "youtube", youtube: ytSearch(firstResults(3)) },
-  "youtube-below-search-min": { ...BASE, name: "youtube-below-search-min", cover: COVERS.dark, surface: "youtube", youtube: ytSearch(firstResults(1)) },
+  /** A busca com resultados (linhas soltas com miniatura de 128×72), ao lado do vídeo e embaixo dele (a mesma, na janela mínima). */
+  "youtube-beside-search": { ...BASE, name: "youtube-beside-search", cover: COVERS.dark, surface: "youtube", youtube: YT_SEARCH },
+  "youtube-below-search": { ...BASE, name: "youtube-below-search", cover: COVERS.dark, surface: "youtube", youtube: YT_SEARCH },
   /** Os estados da busca (tela 10): buscando, nada encontrado, sem rede e a busca mudou. */
   "youtube-search-searching": { ...BASE, name: "youtube-search-searching", cover: COVERS.dark, surface: "youtube", youtube: YT_SEARCH_STATES.searching },
   "youtube-search-nothing": { ...BASE, name: "youtube-search-nothing", cover: COVERS.dark, surface: "youtube", youtube: YT_SEARCH_STATES.nothing },
   "youtube-search-offline": { ...BASE, name: "youtube-search-offline", cover: COVERS.dark, surface: "youtube", youtube: YT_SEARCH_STATES.offline },
   "youtube-search-changed": { ...BASE, name: "youtube-search-changed", cover: COVERS.dark, surface: "youtube", youtube: YT_SEARCH_STATES.changed },
   /** A fila em seções (tela 9), ao lado do vídeo e embaixo dele, e a fila vazia. */
-  "youtube-beside-queue": { ...BASE, name: "youtube-beside-queue", cover: COVERS.dark, surface: "youtube", youtube: YT_QUEUE_BESIDE },
-  "youtube-below-queue": { ...BASE, name: "youtube-below-queue", cover: COVERS.dark, surface: "youtube", youtube: YT_QUEUE_BELOW },
+  "youtube-beside-queue": { ...BASE, name: "youtube-beside-queue", cover: COVERS.dark, surface: "youtube", youtube: YT_QUEUE_LIST },
+  "youtube-below-queue": { ...BASE, name: "youtube-below-queue", cover: COVERS.dark, surface: "youtube", youtube: YT_QUEUE_LIST },
   "youtube-queue-empty": { ...BASE, name: "youtube-queue-empty", cover: COVERS.dark, surface: "youtube", youtube: YT_QUEUE_EMPTY },
   /** Letra sem tempo (como a `playing-unsynced`): o selo "Esta letra não tem tempo" e todas as linhas, nenhuma destacada. */
   "youtube-lyrics-unsynced": {
@@ -484,7 +464,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     name: "playing-search",
     cover: COVERS.dark,
     coverIsImage: true,
-    regular: { query: "josh woodward", results: firstResults(4) },
+    regular: { query: "josh woodward", results: YT_RESULTS },
   },
   /** A busca sobre a tela sem nada tocando: no lugar do texto dela, que não é desenhado embaixo. */
   "idle-search": {
@@ -492,7 +472,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     name: "idle-search",
     cover: COVERS.dark,
     surface: "idle",
-    regular: { query: "josh woodward", results: firstResults(5) },
+    regular: { query: "josh woodward", results: YT_RESULTS },
   },
   /** A mesma busca em duas colunas, no lado a lado: dona da coluna da direita. */
   "playing-wide-search": {
@@ -501,7 +481,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     cover: COVERS.dark,
     coverIsImage: true,
     surface: "twoColumn",
-    regular: { query: "josh woodward", results: firstResults(5) },
+    regular: { query: "josh woodward", results: YT_RESULTS },
   },
 };
 

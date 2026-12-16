@@ -110,6 +110,9 @@ export const PILL = {
   weight: 550,
 } as const;
 
+/** The least alpha the veil guarantees to a role that recedes (`inactive`): 1.6:1 over the brightest cover. */
+export const INACTIVE_FLOOR = 0.21;
+
 /**
  * What the veil guarantees, one floor per role: white at `alpha` over the backdrop keeps `min`:1.
  * The ratio grows with the alpha, so guaranteeing the least alpha of a role guarantees all its greater
@@ -118,7 +121,7 @@ export const PILL = {
 export const VEIL_FLOORS = [
   { alpha: 1, min: 4.5 },
   { alpha: 0.45, min: 3 },
-  { alpha: 0.21, min: 1.6 },
+  { alpha: INACTIVE_FLOOR, min: 1.6 },
 ] as const;
 
 export const LIST = {
@@ -134,8 +137,12 @@ export const LIST = {
   titlePx: 14,
   detailPx: 13,
   detailAlpha: 0.62,
-  /** The soft edge at the bottom of a list that goes on below (`moreBelow`): a row never ends in a hard cut. */
+  /** The soft edge of a list at an end with rows past it (`listFade`): a row never ends in a hard cut. */
   fadePx: 24,
+  /** A queue row's padding above and below its 72 px thumbnail (80 px a row: three titles and five rows fit the 488 px panel beside the video, the last one cut by the fade). */
+  queuePadY: 4,
+  /** The side of a queue row's ↑ ↓ ✕ button. */
+  controlBox: 24,
 } as const;
 
 export const SEARCH = {

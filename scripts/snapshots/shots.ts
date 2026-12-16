@@ -63,13 +63,13 @@ export const SHOTS: Shot[] = [
   { fixture: "youtube-lyrics-retrying", width: 960, height: 600, group: "youtube", tones: BOTH, check: true },
   { fixture: "youtube-long", width: 960, height: 600, group: "youtube", tones: BOTH, check: true },
   // The queue and the search (screens 9 and 10), in the YouTube mode at the mode's sizes and over the
-  // column and side by side: loose rows, measured, the gate of Task 8. Each shows only the rows whose
-  // controls the list does not hide whole (`firstResults` in `fixtures.ts`).
+  // column and side by side: loose rows, measured, the gate of Task 8. The lists scroll and fade at their
+  // ends: what the scroll hides, or the fade leaves clear, is not measured (`measuredPart`).
   { fixture: "youtube-beside-search", width: 810, height: 536, group: "lists", tones: BOTH, check: true },
   { fixture: "youtube-beside-queue", width: 810, height: 536, group: "lists", tones: BOTH, check: true },
   { fixture: "youtube-below-search", width: 520, height: 700, group: "lists", tones: BOTH, check: true },
   { fixture: "youtube-below-queue", width: 520, height: 700, group: "lists", tones: BOTH, check: true },
-  { fixture: "youtube-below-search-min", width: 480, height: 536, group: "lists", tones: BOTH, check: true },
+  { fixture: "youtube-below-search", width: 480, height: 536, group: "lists", tones: BOTH, check: true, name: "youtube-below-search-min" },
   { fixture: "youtube-queue-empty", width: 810, height: 536, group: "lists", tones: BOTH, check: true },
   { fixture: "youtube-search-searching", width: 810, height: 536, group: "lists", tones: BOTH, check: true },
   { fixture: "youtube-search-nothing", width: 810, height: 536, group: "lists", tones: BOTH, check: true },
