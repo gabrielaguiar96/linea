@@ -3,13 +3,13 @@
   import type { Snippet } from "svelte";
   import Backdrop from "./Backdrop.svelte";
   import { t } from "./i18n";
-  import { BOTTOM_BLOCK, EMPTY_COVER, NO_LYRICS, TOP_BAR, TOP_SCRIM } from "./look";
+  import { BOTTOM_BLOCK, EMPTY_COVER, NO_LYRICS, SWITCH_MS, TOP_BAR, TOP_SCRIM } from "./look";
   import type { NoLyricsCause } from "./lyricsPhase";
   import ProgressBar from "./ProgressBar.svelte";
   import { type Stamp, stamped } from "./stamp";
   import StrokeIcon from "./StrokeIcon.svelte";
   import Transport from "./Transport.svelte";
-  import { coverTopBand, topScrimFor } from "./veil";
+  import { coverTopScrim, topScrimFor } from "./veil";
 
   /**
    * No lyrics (spec 5.2, item 6), the mini-player of 320 × 590: the sharp cover edge to edge in the top
@@ -63,21 +63,23 @@
 
   const n = NO_LYRICS;
 
-  /** The top scrim read for this cover, from its top band at one cell per device pixel (`coverTopBand`);
+  /** The top scrim read for this cover, from its top band at one cell per device pixel (`coverTopScrim`);
    *  stamped with the cover it was read for. */
   let read = $state<Stamp<number>>(null);
   $effect(() => {
     const src = cover;
     if (src === null) return;
     let cancelled = false;
-    void coverTopBand(src, Math.round(n.cover * (window.devicePixelRatio || 1))).then((cells) => {
-      if (!cancelled) read = { key: src, value: topScrimFor(cells?.value ?? []) };
+    void coverTopScrim(src, Math.round(n.cover * (window.devicePixelRatio || 1))).then((stamp) => {
+      if (!cancelled) read = { key: src, value: stamp?.value ?? topScrimFor([]) };
     });
     return () => {
       cancelled = true;
     };
   });
-  /** Before this cover is read (or when it cannot be), the black a white cover needs: it holds on any. */
+  /** Before this cover is read (or when it cannot be), the black a white cover needs: it holds on any.
+   *  The read value comes in over `SWITCH_MS` (the scrim's opacity), so a dark cover's lighter black never
+   *  pops; with `prefers-reduced-motion`, at once. */
   const scrim = $derived(stamped(read, cover) ?? topScrimFor([]));
 
   const showRetry = $derived(cause === "stalled" && onRetry !== undefined);
@@ -96,7 +98,9 @@
         <div
           class="nls__scrim"
           style:height="{TOP_SCRIM.height}px"
-          style:background="linear-gradient(to bottom, rgba(0,0,0,{scrim}) 0, rgba(0,0,0,{scrim}) {TOP_SCRIM.solid}px, rgba(0,0,0,0) {TOP_SCRIM.height}px)"
+          style:background="linear-gradient(to bottom, #000 0, #000 {TOP_SCRIM.solid}px, rgba(0,0,0,0) {TOP_SCRIM.height}px)"
+          style:opacity={scrim}
+          style:transition="opacity {SWITCH_MS}ms ease-out"
           data-top-scrim={scrim}
           aria-hidden="true"
         ></div>
@@ -286,6 +290,9 @@
   @media (prefers-reduced-motion: reduce) {
     .nls__spinner {
       animation: none;
+    }
+    .nls__scrim {
+      transition: none !important;
     }
   }
 </style>

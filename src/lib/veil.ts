@@ -104,9 +104,10 @@ export function veilFor(cells: RGB[]): number {
   return hi / 100;
 }
 
-/** The cover reads, by what is read and `src`: the backdrop and the no-lyrics screen share them. Only the
- *  last few are kept (a cover's `src` is its whole `data:` URL), and a read that failed is forgotten, so
- *  the next ask tries again, as `artworkDataUrl` does. */
+/** The cover reads, by what is read and `src`: the backdrop's cells (`coverCells`) and the no-lyrics
+ *  screen's top scrim (`coverTopScrim`, only the number: never its fine grid). Only the last few are kept
+ *  (a cover's `src` is its whole `data:` URL), and a read that failed is forgotten, so the next ask tries
+ *  again, as `artworkDataUrl` does. */
 const reads = new Map<string, Promise<unknown>>();
 const KEPT_READS = 8;
 
@@ -154,12 +155,16 @@ export function coverCells(src: string, aspect: "square" | "16:9"): Promise<Stam
   });
 }
 
-/** The cover's top band (`readTopBand`, `cols` across), stamped with `src`: the no-lyrics screen's top scrim. */
-export function coverTopBand(src: string, cols: number): Promise<Stamp<RGB[]> | null> {
+/**
+ * The no-lyrics screen's top scrim for the cover at `src` (`topScrimFor` over its top band, `readTopBand`
+ * with `cols` across), stamped with `src`. Only the number is kept: the band at one cell per device pixel
+ * is about 120 000 cells at a device pixel ratio of 2, read once and let go.
+ */
+export function coverTopScrim(src: string, cols: number): Promise<Stamp<number> | null> {
   return remembered(`top${cols}|${src}`, async () => {
     const image = await loadReadable(src);
     const cells = image && readTopBand(image, cols);
-    return cells ? { key: src, value: cells } : null;
+    return cells ? { key: src, value: topScrimFor(cells) } : null;
   });
 }
 
@@ -188,7 +193,7 @@ function brightestOf(cells: RGB[]): RGB | null {
 /**
  * The black at the top of the no-lyrics screen's sharp cover (`TOP_SCRIM`), from the floor in steps of
  * 0.01: the least that keeps the top bar's icons (white `TOP_BAR.alpha`) at `TOP_SCRIM.min`:1 over the
- * brightest cell under the bar. `cells` is the top band (`coverTopBand`), row by row, on any grid: its top
+ * brightest cell under the bar. `cells` is the top band (`readTopBand`), row by row, on any grid: its top
  * `TOP_SCRIM.solid / TOP_SCRIM.height` is under the bar. No blur and no dimming there. A white cover needs
  * 0.51; no cells at all (a cover not read yet) are taken as white.
  */

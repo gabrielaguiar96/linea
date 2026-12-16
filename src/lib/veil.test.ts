@@ -45,7 +45,7 @@ describe("veil", () => {
   });
 
   test("the_top_scrim_keeps_the_top_icons_readable", () => {
-    // The band behind the scrim (`coverTopBand`), any grid: its top half is under the bar.
+    // The band behind the scrim (`readTopBand`), any grid: its top half is under the bar.
     // White 0.75 over the sharp cover (no blur, no dimming) needs 0.51 of black on a white cover.
     expect(topScrimFor(cells(64, WHITE))).toBe(0.51);
     // A dark cover: the design's floor.
