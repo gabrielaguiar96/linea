@@ -168,12 +168,15 @@ impl Latest {
     }
 
     /// The source did not answer at `now_ms` (the Mac's adapter stopped): its track is held as it
-    /// was, its clock running, for `QUIET_LIMIT_MS` (see [`Latest::event_driven`]).
+    /// was, its clock running, for `QUIET_LIMIT_MS` (see [`Latest::event_driven`]). No answer is no
+    /// news: a hold already running keeps what replaces the track after it (the paused player of
+    /// `owner_blanked`) and its shorter length.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn unanswered(&self, now_ms: u64) {
         let mut state = self.lock();
         if state.current.is_some() {
-            state.hold(None, now_ms, QUIET_LIMIT_MS);
+            let replacement = state.after_grace.take();
+            state.hold(replacement, now_ms, QUIET_LIMIT_MS);
         }
     }
 
