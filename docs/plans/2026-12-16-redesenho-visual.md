@@ -24,7 +24,7 @@
   - o `scripts/snapshots.ts` renderiza cada tela num Chrome headless, em pt-BR, com as capas CC BY reais, uma escura e uma clara;
   - ele mede o contraste contra o pior pixel de fundo e a geometria óptica, e falha quando uma tela marcada como conferida não passa.
 
-**Tech Stack:** Svelte 5, TypeScript, bun (testes e scripts), Chrome headless pelo CDP (o mesmo do `snapshots.ts` de hoje), Tauri 2 (só nos e2e e nas capturas da janela real). O Rust não muda.
+**Tech Stack:** Svelte 5, TypeScript, bun (testes e scripts), Chrome headless pelo CDP (o mesmo do `snapshots.ts` de hoje), Tauri 2 (só nos e2e e nas capturas da janela real). O Rust muda só no "Tentar de novo" (Task 6): um comando que refaz agora a busca da letra que falhou.
 
 **Spec:** `docs/specs/2026-12-16-redesenho-visual-design.md`.
 - Desenhos aprovados: `docs/specs/assets/2026-12-16-redesenho/lote1.png` e `lote2.png`.
@@ -47,11 +47,15 @@
     - **unidade:** `on-pc bun test` e `on-pc bun run typecheck`;
     - **capturas** (`SHOTS <pasta> [--only grupo,…]`):
       ```sh
-      on-pc sh -c 'bun install --frozen-lockfile >&2 && bun run build >&2 && bun scripts/snapshots.ts shots/<pasta> <args> --pack' \
-        | grep '^LINEA-SHOTS ' | cut -d' ' -f2 | base64 -d > "$SCRATCH/<pasta>.tgz" \
-        && mkdir -p "$SCRATCH/<pasta>" && tar -xzf "$SCRATCH/<pasta>.tgz" -C "$SCRATCH/<pasta>"
+      line=$(on-pc sh -c 'bun install --frozen-lockfile >&2 && bun run build >&2 && bun scripts/snapshots.ts shots/<pasta> <args> --pack' | grep '^LINEA-SHOTS ')
+      code=$(printf '%s' "$line" | cut -d' ' -f2)
+      printf '%s' "$line" | cut -d' ' -f3 | base64 -d > "$SCRATCH/<pasta>.tgz"
+      mkdir -p "$SCRATCH/<pasta>" && tar -xzf "$SCRATCH/<pasta>.tgz" -C "$SCRATCH/<pasta>"
+      test "$code" = 0 && jq -e '[.[] | select(.check and ((.boxes | any(.pass | not)) or (.optics | length > 0) or (.margins | length > 0) or (.english | length > 0)))] | length == 0' "$SCRATCH/<pasta>/report.json"
       ```
-      O `--pack` imprime numa linha só, `LINEA-SHOTS <base64 do .tgz>`, os PNGs e o `report.json`. Todo o resto sai no stderr, e o status de saída é o da medição;
+      - O `--pack` imprime numa linha só, `LINEA-SHOTS <status> <base64 do .tgz>`, com os PNGs, o `report.json` e o `index.html`. Todo o resto sai no stderr.
+      - O status viaja **dentro da linha**, porque o status de um pipeline é o do último comando (o `tar`), não o da medição.
+      - O último comando confere duas vezes: o status e o `report.json`, que precisa ter zero falhas nas capturas com `check`. "Esperado: status 0" nos passos quer dizer que essa última linha saiu com 0. Sem a linha `LINEA-SHOTS`, o `code` fica vazio e a conferência falha;
     - **e2e da janela (`E2E_UI`):**
       ```sh
       on-pc sh -c 'export PATH=$HOME/.cargo/bin:$PATH && bun install --frozen-lockfile && bun run build \
@@ -242,12 +246,14 @@
   - **`fixtures.test.ts`:**
     - `every_fixture_wears_both_tones`: para cada nome de `PFB_FIXTURES` que tem capa, a capa de `fixtureFor(nome, "dark")` difere da de `"light"`, e a de `light` é `COVERS.light`;
     - `every_shot_names_a_fixture`: todo `SHOTS[i].fixture` existe.
-  - **`reviewFixes.test.ts`:** `F11: a same-origin path is its own image URL`. `artworkDataUrl("/fixture-covers/ashes.jpg")` resolve para o mesmo texto, sem chamar o `invoke`.
+  - **`reviewFixes.test.ts`:** `F11: the rig's covers are their own image URL`.
+    - `artworkDataUrl("/fixture-covers/ashes.jpg")` resolve para o mesmo texto, sem chamar o `invoke`;
+    - `artworkDataUrl("/Users/x/cover.jpg")` ainda passa pelo `invoke`: só o prefixo exato do rig é aceito.
 
 - [ ] **Step 4: Rodar e ver falhar.** `on-pc bun test scripts/snapshots src/lib/fixtures.test.ts src/lib/reviewFixes.test.ts`. Esperado: FAIL nos testes novos.
 
 - [ ] **Step 5: Implementar.**
-  - **`artwork.ts`:** um caminho que começa com `/` devolve a si mesmo, como o `data:` de hoje. O fundo do rig vem da mesma origem, e no app real nenhuma capa começa com `/`.
+  - **`artwork.ts`:** só um caminho que começa com o prefixo exato `/fixture-covers/` devolve a si mesmo, como o `data:` de hoje. Qualquer outro caminho continua passando pelo `artwork_data_url`, para que uma capa do disco nunca vire uma `<img>` quebrada.
   - **`fixtures.ts`:**
     - as capas passam a vir de `COVERS`, e as miniaturas da fila e da busca também;
     - saem os SVGs `DARK_COVER`, `BRIGHT_COVER`, `FIXTURE_THUMB`, `videoThumb` e `songArt`;
@@ -602,6 +608,8 @@
 **Files:**
 - **Create:** `src/lib/{NoLyricsScreen,YouTubeMark}.svelte`.
 - **Modify:**
+  - `crates/linea-core/src/playback/{hub.rs,tests.rs}`;
+  - `src-tauri/src/media_commands.rs` e `src-tauri/src/lib.rs` (o comando novo nos dois `generate_handler!`);
   - `src/lib/{IdleScreen,LyricsStates}.svelte`;
   - `src/lib/{surface.ts,surface.test.ts}` e `src/App.svelte`;
   - `src/lib/fixtures.ts` e `scripts/snapshots/shots.ts`;
@@ -612,13 +620,28 @@
 - **Produces:**
   - `compactFor(surface, lyricsPhase)`: `null` no YouTube; `true` em `idle`; senão, como hoje;
   - **`NoLyricsScreen.svelte`:**
-    - props `{ title; artist; cover; cause: NoLyricsCause; positionMs; durationMs; isPlaying; onPlayPause; onPrevious; onNext; onSeek?; panel?: Snippet }`;
+    - props `{ title; artist; cover; cause: NoLyricsCause; positionMs; durationMs; isPlaying; onPlayPause; onPrevious; onNext; onSeek?; onRetry?: () => Promise<unknown>; panel?: Snippet }`;
     - capa nítida de 320×320 no topo, com gradiente preto de 0,45 a 0 nos 96 px de cima;
     - embaixo, título de 16 px, artista de 14 px, a linha de estado (12 px, branco 45%), progresso e transporte `regular`;
-    - a linha de estado diz `t("noLyrics")` com a causa `track` e `t("stalledTitle")` · `t("stalledDetail")` com `stalled`;
+    - com a causa `track`, a linha de estado diz `t("noLyrics")`;
+    - com `stalled`, ela diz `t("stalledTitle")` · `t("stalledDetail")` ("A letra não carregou" · "Verifique sua conexão"). Embaixo dela vem a pílula branca de 32 px `t("retry")` ("Tentar de novo"), com `data-action="retryLyrics"`;
+    - **"tentando de novo"**: enquanto a promessa do `onRetry` não volta, a mesma tela mostra o indicador e `t("retrying")` (o texto de hoje) na linha de estado, e a pílula fica desabilitada;
+    - tudo cabe em 320×590: 320 + 14 + 20 + 2 + 18 + 6 + 16 + 10 + 32 + 14 + 4 + 4 + 13 + 8 + 36 + 18 = 539;
     - com `panel`, a busca ocupa de 48 px até o título, no lugar da capa.
+  - **`PlaybackHub::retry_lyrics(&self) -> bool`** (`hub.rs`):
+    - se a letra da faixa atual está em `Retrying`, resolve uma vez agora, com o pedido guardado no `Current` (um campo `request: Option<LyricsTrackRequest>`, preenchido onde a faixa muda);
+    - aplica o resultado pelo mesmo caminho do laço (o corpo do laço vira `apply_resolution(&strong, epoch, resolution, live) -> bool`, que devolve se ainda é para tentar de novo);
+    - devolve `true` se a letra foi achada; em qualquer outro estado, não faz nada e devolve `false`.
+    - O `resolve_with_retry` passa a sair, depois de cada espera, também quando a letra da época dele já não está em `Retrying`. Assim, uma letra achada pelo botão encerra o laço.
+  - **`#[tauri::command] pub async fn retry_lyrics(context: tauri::State<'_, AppContext>) -> bool`** (`media_commands.rs`). O `App.svelte` passa `onRetry = () => invoke("retry_lyrics")` à `NoLyricsScreen`.
 
 - [ ] **Step 1: Testes que falham.**
+  - **`crates/linea-core/src/playback/tests.rs`**, com o `flaky_hub(title, failures)` que o módulo já tem (ele conta as chamadas do LRCLIB) e o tempo do tokio pausado:
+    - `retry_lyrics_resolves_now_and_ends_the_loop`:
+      1. com `flaky_hub("t", 1)`, o primeiro `tick` dá `Retrying`;
+      2. sem avançar o tempo, `hub.retry_lyrics().await` é `true`, e o estado é `Found`;
+      3. depois de avançar 120 s, as chamadas continuam 2.
+    - `retry_lyrics_does_nothing_unless_retrying`: com a letra já `Found`, `retry_lyrics().await` é `false` e não chama o LRCLIB.
   - **`surface.test.ts`:**
     - `nothing_playing_is_the_mini_player`: `compactFor("idle", "idle")` é `true`;
     - `leaving_youtube_with_nothing_playing_lands_on_the_mini_player`: `playerExit({ width: 600, height: 600 }, { width: 960, height: 600 }, true)` dá `{ target: COMPACT_SIZE, compactFrom: { width: 600, height: 600 } }`.
@@ -636,7 +659,7 @@
     - o `reset()` termina em `surfaceIs("idle")` e na janela 320×590, sem `windowAt(WINDOW_DEFAULT)`. Sai o `WINDOW_DEFAULT`;
     - os testes que dependiam dele medem o tamanho de onde saíram (como o `bar_to_player_and_back_keeps_the_bar_locked` já faz com `column`) ou o definem depois de a faixa tocar.
 
-- [ ] **Step 2: Ver falhar.** `on-pc bun test src/lib/surface.test.ts`. Esperado: FAIL.
+- [ ] **Step 2: Ver falhar.** `on-pc bun test src/lib/surface.test.ts` e `on-pc sh -c 'export PATH=$HOME/.cargo/bin:$PATH && cargo test -p linea-core retry_lyrics'`. Esperado: FAIL nos dois.
 
 - [ ] **Step 3: Implementar.**
   - **`App.svelte`:** `idle` → `IdleScreen`; `nolyrics` → `NoLyricsScreen`; o resto → `PlayingTwoCol`. No `idle`, `onDock` fica `undefined`, e o topo fica só com ✕, – e busca.
@@ -646,16 +669,16 @@
     - `nothingPlaying` com 20 px e peso 700;
     - `playSomething` com 14 px, branco 60%;
     - botão branco em pílula de 40 px com o `YouTubeMark` (o símbolo de play do YouTube, vermelho, 20×14) e `t("openPlayer")`. Ele mantém `data-action="openPlayer"`.
-  - **`LyricsStates.svelte`:** o ramo "sem letra" sai (a tela sem letra é dona dele). O botão "Tentar de novo" não aparece em lugar nenhum, porque nenhuma ação o alimenta hoje (Decisões, item 3).
+  - **`LyricsStates.svelte`:** o ramo "sem letra" sai, junto com o `onRetry` dele. A tela sem letra é dona do "não carregou", porque o `retrying` do core vira a superfície `nolyrics` (Decisões, item 3).
   - **`capture-modes.sh`:**
     - o `shoot idle` espera a janela em 320×590 (`ctl window`);
     - depois de cada `ctl fake` vindo do "nada tocando", espera o tamanho voltar antes do `window --size`.
   - **Fixtures:**
     - `idle` e `idle-search` (a 320×590, grupo `idle`);
-    - `nolyrics` e `nolyrics-stalled` (a 320×590, grupo `nolyrics`);
+    - `nolyrics`, `nolyrics-stalled` e `nolyrics-retrying` (a 320×590, grupo `nolyrics`). A última usa um campo novo da fixture, `retryPending: true`, que deixa a promessa do `onRetry` sem voltar;
     - todas com `check: true`.
 
-- [ ] **Step 4: Ver passar.** `on-pc bun test` e `on-pc bun run typecheck`. Esperado: PASS.
+- [ ] **Step 4: Ver passar.** `on-pc bun test`, `on-pc bun run typecheck` e `on-pc sh -c 'export PATH=$HOME/.cargo/bin:$PATH && cargo test -p linea-core && cargo clippy --workspace --all-targets -- -D warnings'`. Esperado: PASS.
 
 - [ ] **Step 5: e2e.** `E2E_UI` e `E2E_PLAYER`, completos. Esperado: PASS. Toda expectativa que mudou está na tabela, linha do `reset()`.
 
@@ -663,9 +686,9 @@
   - 320×590, e não os 320×528 do rótulo do desenho;
   - capa vazia, os dois textos e o botão;
   - a capa de borda a borda com os ícones por cima;
-  - a linha de estado nos dois casos.
+  - a linha de estado nos três casos, e a pílula "Tentar de novo" no `stalled`.
 
-- [ ] **Step 7: Commit.** `feat(ui): nada tocando e sem letra no formato do mini-player`.
+- [ ] **Step 7: Commit.** `feat(ui): nada tocando e sem letra no formato do mini-player, com "Tentar de novo" que refaz a busca da letra`.
 
 ### Task 7: O modo YouTube (telas 8, 9 e 11)
 
@@ -704,6 +727,7 @@
     - `beside_at_1100x600`: o painel é `{ 704, 48, 396, 552 }`, o vídeo `{ 16, 48, 672, 378 }`, a faixa `{ 16, 426, 672, 72 }` e as bandas `[{ 0, 498, 704, 102 }, { 0, 48, 16, 450 }, { 688, 48, 16, 450 }]`;
     - `below_at_520x700`: o vídeo é `{ 16, 48, 488, 275 }`, a faixa `{ 16, 323, 488, 72 }`, o painel `{ 0, 395, 520, 305 }` e as bandas `[{ 0, 48, 16, 347 }, { 504, 48, 16, 347 }]`;
     - `the_minimum_window_keeps_the_480x270_video`: em 480×536, o vídeo é `{ 0, 48, 480, 270 }` e o painel tem 146 de altura;
+    - `a_size_saved_under_the_old_minimum_opens_at_the_new_one` (`surface.test.ts`): `playerEntry({ size: { width: 600, height: 600 }, compact: null, sizeBeforeCompact: null, lastPlayerSize: [480, 520] }).target` é `{ width: 480, height: 536 }`. O `playerSizeToKeep` já sobe para o mínimo; o teste prende isso;
     - continuam, com os números novos: `the_panel_never_overlaps_the_video`, `the_title_and_transport_never_overlap_the_video`, `the_video_never_reaches_a_rounded_corner`, `the_bands_drag_and_never_hold_the_video_or_a_control`, `a window still on its way…` e `the_player_loads_only_once_the_video_fits`.
   - **`player.e2e.test.ts`:**
     - as bandas em 1100×600 viram `[{…height: 102}, {…height: 450}, {…height: 450}]`;
@@ -816,9 +840,7 @@
 ### Task 9: Galeria completa, página para o dono, janela real e revisão da branch
 
 **Files:**
-- **Create:**
-  - `scripts/gallery-page.ts` e `scripts/gallery-page.test.ts`;
-  - `scripts/headless/capture-modes-linux.sh`.
+- **Create:** `scripts/gallery-page.ts` e `scripts/gallery-page.test.ts`.
 - **Modify:**
   - `scripts/snapshots/shots.ts` (todas as capturas com `check: true`);
   - `tests/media/lrclib-fake.ts` (`FakeLyrics.coverFile?: string`, servido como `image/jpeg`);
@@ -845,21 +867,23 @@
 
 - [ ] **Step 4: Ver passar.** `on-pc bun test` e `on-pc bun run typecheck`. Esperado: PASS.
 
-- [ ] **Step 5: A galeria inteira.** `SHOTS final`. Esperado: status 0 em todas as capturas, nos dois tons. O executor abre `$SCRATCH/final/index.html` no Mac (é um arquivo local, sem app) e lê página por página.
+- [ ] **Step 5: A galeria inteira.** `SHOTS final`. Esperado: status 0 em todas as capturas, nos dois tons. O executor lê os PNGs de `$SCRATCH/final/` um por um, ao lado dos recortes dos desenhos. Ele não abre o `index.html` num navegador, que abriria uma janela na mesa do dono: a página é para o dono.
 
 - [ ] **Step 6: A janela real no Linux.**
   ```sh
-  on-pc sh -c 'export PATH=$HOME/.cargo/bin:$PATH && bun install --frozen-lockfile >&2 && bun run build >&2 \
-    && cargo build -p linea --features control,tauri/custom-protocol >&2 \
-    && LINEA_HEADLESS_ONLY=1 sh scripts/headless/run-linux.sh "sh scripts/macos/capture-modes.sh shots/linux" >&2 \
-    && tar -C shots/linux -czf - . | base64 -w0 | sed "s/^/LINEA-SHOTS /"' \
-    | grep '^LINEA-SHOTS ' | cut -d' ' -f2 | base64 -d > "$SCRATCH/linux.tgz"
+  line=$(on-pc sh -c 'export PATH=$HOME/.cargo/bin:$PATH; { bun install --frozen-lockfile && bun run build \
+    && cargo build -p linea --features control,tauri/custom-protocol \
+    && LINEA_HEADLESS_ONLY=1 sh scripts/headless/run-linux.sh "sh scripts/macos/capture-modes.sh shots/linux"; } >&2; \
+    code=$?; printf "LINEA-SHOTS %s " "$code"; tar -C shots/linux -czf - . | base64 -w0; echo' | grep '^LINEA-SHOTS ')
+  code=$(printf '%s' "$line" | cut -d' ' -f2)
+  printf '%s' "$line" | cut -d' ' -f3 | base64 -d > "$SCRATCH/linux.tgz"
+  mkdir -p "$SCRATCH/linux" && tar -xzf "$SCRATCH/linux.tgz" -C "$SCRATCH/linux" && test "$code" = 0
   ```
   Esperado: um PNG por modo, com transparência e cantos sobre o fundo do Xvfb.
 
 - [ ] **Step 7: A janela real no Mac do CI.**
   - Commit, push da branch e PR em rascunho, com base `feat/fase1-player-youtube` (`gh pr create --draft --base feat/fase1-player-youtube`).
-  - O `ui.yml` roda no `pull_request`. Com `gh run download <id> -n ui-macos-shots`, o executor lê as capturas do Mac e o `shot.png` do job `app-linux` do `ci.yml`.
+  - O `ui.yml` roda em todo `pull_request` que toca `src/**` ou `scripts/macos/**`, sem filtro de branch de base, então o PR empilhado também o dispara. Com `gh run download <id> -n ui-macos-shots`, o executor lê as capturas do Mac e o `shot.png` do job `app-linux` do `ci.yml`.
   - Esperado: os jobs verdes e as capturas com as capas CC BY, na escura e na clara.
 
 - [ ] **Step 8: Revisão da branch inteira** (a revisão final do subagent-driven-development):
@@ -907,10 +931,10 @@
 
 1. **Miniaturas da fila.** A spec 5.2, item 9, diz 64×36, e a 5.1 e a 8.11 dizem 128×72. Vale 128×72: a linha toca o item, e a regra do YouTube pede ≥ 120×70.
 2. **"Nada tocando" em 320×590** (`COMPACT_SIZE`), como diz o texto. O rótulo do `lote1.png` diz 320×528.
-3. **"Não carregou" e "tentando de novo" são um estado só no código.**
-   - O `retrying` do core vira `none/stalled` (`lyricsPhaseFor`), e `none` vai para a superfície `nolyrics` (`surfaceFor`). Por isso, o estado aparece na tela sem letra, não dentro da coluna como no quadro 8.
-   - O botão "Tentar de novo" não tem ação: o `App.svelte` não passa `onRetryLyrics`, nenhum comando do Tauri refaz a busca da letra, e o core já tenta sozinho (2, 4, 8, 16 e depois a cada 30 s).
-   - O plano não cria um comando novo, porque a spec 2 deixa o comportamento como está. Se o dono quiser o botão, é um comando no Rust que acorda o laço de nova tentativa.
+3. **"Não carregou" e "tentando de novo".**
+   - No core, os dois são o mesmo estado (`Retrying`). Ele vira `none/stalled` (`lyricsPhaseFor`), e `none` vai para a superfície `nolyrics` (`surfaceFor`). Por isso, o estado aparece na tela sem letra, não dentro da coluna como no quadro 8.
+   - Hoje o botão "Tentar de novo" não tinha ação: o `App.svelte` não passava `onRetryLyrics`, e nenhum comando refazia a busca. O core só tentava sozinho (2, 4, 8, 16 e depois a cada 30 s).
+   - Para a tela da spec existir de verdade, a Task 6 cria o `retry_lyrics`, que tenta agora. A espera dele é o "tentando de novo". É a única mudança de comportamento fora da lista da spec. O laço automático continua igual.
 4. **A troca entre coluna e lado a lado fica em 750 px** (`twoColumnProgress > 0.5`, a regra de hoje do `surfaceFor`), e não "perto de 700". As capturas em 650, 700 e 760 continuam.
 5. **Estados do player.** O recado fica no lugar do artista, como hoje, e não do título. "Vídeo bloqueado" não é um status do player: é a marca do item (a fila avança). O recado só aparece quando o item atual ficou marcado.
 6. **O véu é calculado pela célula mais clara de uma grade da capa,** não pela luminância da borda que o `coverTint` calcula. A borda não vê uma parte clara no meio da capa.
