@@ -2,7 +2,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   lyricsState,
-  NO_LYRICS_COPY,
   NO_LYRICS_GLYPH_SIZE,
   RETRY_LABEL,
 } from "./lyricsPhase";
@@ -74,24 +73,7 @@ describe("lyricsState", () => {
   });
 });
 
-describe("NO_LYRICS_COPY", () => {
-  test("veredito da faixa: sem sublinha e sem botão", () => {
-    expect(NO_LYRICS_COPY.track.title).toBe("Sem letra disponível");
-    expect(NO_LYRICS_COPY.track.detail).toBe(null);
-    expect(NO_LYRICS_COPY.track.retry).toBe(false);
-    // O nome do símbolo SF do gêmeo, não uma chave de `icons.ts` (que é
-    // gerado e não tem nenhum dos dois).
-    expect(NO_LYRICS_COPY.track.icon).toBe("text.badge.xmark");
-  });
-
-  test("estol: cópia própria, sublinha e botão", () => {
-    // Nada aqui pode virar afirmação sobre a faixa.
-    expect(NO_LYRICS_COPY.stalled.title).toBe("A letra não carregou");
-    expect(NO_LYRICS_COPY.stalled.detail).toBe("Verifique sua conexão");
-    expect(NO_LYRICS_COPY.stalled.retry).toBe(true);
-    expect(NO_LYRICS_COPY.stalled.icon).toBe("wifi.slash");
-  });
-
+describe("constantes do sem letra", () => {
   test("o glifo mede 30", () => {
     expect(NO_LYRICS_GLYPH_SIZE).toBe(30);
   });

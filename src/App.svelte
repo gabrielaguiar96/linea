@@ -513,7 +513,6 @@
               layout={surface === "wide" ? "wide" : "column"}
               {currentLineId}
               lyricsPhase={lyrics.phase}
-              noLyricsCause={lyrics.cause}
               onPlayPause={() => act({ kind: "playPause" })}
               onPrevious={() => act({ kind: "previous" })}
               onNext={() => act({ kind: "next" })}

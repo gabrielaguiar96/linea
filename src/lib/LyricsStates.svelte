@@ -1,7 +1,7 @@
 <!-- Origem: lyric-overlay-plus 346c2e17:src/lib/LyricsStates.svelte -->
 <script lang="ts">
   import { t } from "./i18n";
-  import { type LyricsPhase, lyricsState, type NoLyricsCause } from "./lyricsPhase";
+  import { type LyricsPhase, lyricsState } from "./lyricsPhase";
   import StateMessage from "./StateMessage.svelte";
 
   /**
@@ -24,12 +24,10 @@
 
   let {
     phase,
-    cause = "track",
     hasTrack,
     lineCount = 0,
   }: {
     phase: LyricsPhase;
-    cause?: NoLyricsCause;
     hasTrack: boolean;
     /**
      * Quantas linhas estão na tela. HAVENDO LINHAS este componente some, e é
@@ -39,7 +37,7 @@
     lineCount?: number;
   } = $props();
 
-  const state = $derived(lyricsState({ phase, cause, lineCount, hasTrack }));
+  const state = $derived(lyricsState({ phase, lineCount, hasTrack }));
 </script>
 
 {#if state.kind === "loading"}

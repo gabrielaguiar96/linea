@@ -96,36 +96,6 @@ export function lyricsState(input: LyricsStateInput): LyricsState {
 }
 
 /**
- * A cópia de cada causa, VERBATIM de `LineaStrings.Lyrics`
- * (`unavailable`, `didNotLoad`, `checkConnection`).
- *
- * `icon` é o NOME DO SÍMBOLO SF do gêmeo (`FloatingNoLyricsView.swift:37`),
- * escrito aqui como provenance, não como chave de `icons.ts`: aquele arquivo é
- * GERADO por `scripts/generate-icons.mjs` e hoje não tem nenhum dos dois. O
- * Swift registra por que o glifo da faixa NÃO é uma nota musical cortada:
- * aquilo se lê como "sem áudio / mudo", a ideia errada enquanto a música está
- * tocando (revisão do dono, 2026-07-04) — o que também descarta reaproveitar o
- * `lyrics` que já existe em `icons.ts`.
- *
- * `retry` só existe no estol: re-rodar a resolução para uma faixa que o
- * backend já disse não ter letra não conserta nada.
- */
-export const NO_LYRICS_COPY = {
-  track: {
-    icon: "text.badge.xmark",
-    title: "Sem letra disponível",
-    detail: null,
-    retry: false,
-  },
-  stalled: {
-    icon: "wifi.slash",
-    title: "A letra não carregou",
-    detail: "Verifique sua conexão",
-    retry: true,
-  },
-} as const;
-
-/**
  * `.font(.system(size: 30, weight: .light))` do glifo
  * (`FloatingNoLyricsView.swift:38`). Guardado aqui porque o glifo ainda não é
  * desenhado (falta em `icons.ts`) e o número não pode se perder no caminho.
