@@ -127,6 +127,19 @@ async function windowAt(size: { width: number; height: number }): Promise<boolea
   });
 }
 
+/** The mode's surface, read in one evaluation: the size its layout was computed from
+ *  (`data-player-size`, from `bind:clientWidth/clientHeight`) and the page's inner size. */
+const LAID_OUT = `JSON.stringify([document.querySelector('[data-player-size]')?.dataset.playerSize ?? '', innerWidth, innerHeight])`;
+const laidOutIs = (read: string, size: { width: number; height: number }) =>
+  read === JSON.stringify([`${size.width}x${size.height}`, size.width, size.height]);
+
+/** The mode's surface laid out at `size`. The window's size and `innerWidth` land before the layout:
+ *  it comes from a ResizeObserver, a frame or more later (on Windows, bands of 75 and 76 px were read
+ *  with the page already at 1100 × 600), so a layout is read only once it says the size itself. */
+async function laidOutAt(size: { width: number; height: number }): Promise<boolean> {
+  return until(async () => laidOutIs(await evaluate(LAID_OUT), size));
+}
+
 /** Every test starts here: no fake track, an empty queue, the window shown at 600 × 600 with
  *  the bar released, the mode closed and its remembered size back at its default. */
 async function reset() {
@@ -369,16 +382,17 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     await openMode();
     for (const [size, mode] of [["1100x600", "beside"], ["520x700", "below"]] as const) {
       expect((await ctl("window", "--size", size)).code).toBe(0);
-      const probe = `(() => { const f = document.querySelector('iframe[data-yt-player]'); const layout = document.querySelector('[data-player-layout]')?.dataset.playerLayout ?? ''; if (!f) return JSON.stringify({ layout, hits: -1 }); const r = f.getBoundingClientRect(); let hits = 0; for (let i = 0; i < 5; i += 1) for (let j = 0; j < 5; j += 1) { if (document.elementFromPoint(r.left + (r.width * (i + 0.5)) / 5, r.top + (r.height * (j + 0.5)) / 5) === f) hits += 1; } return JSON.stringify({ layout, hits, x: r.left, y: r.top, width: r.width, height: r.height, innerWidth, innerHeight }); })()`;
-      type Grid = { layout: string; hits: number; x: number; y: number; width: number; height: number; innerWidth: number; innerHeight: number };
+      const probe = `(() => { const f = document.querySelector('iframe[data-yt-player]'); const s = document.querySelector('[data-player-layout]'); const layout = s?.dataset.playerLayout ?? ''; const laidOut = s?.dataset.playerSize ?? ''; if (!f) return JSON.stringify({ layout, laidOut, hits: -1 }); const r = f.getBoundingClientRect(); let hits = 0; for (let i = 0; i < 5; i += 1) for (let j = 0; j < 5; j += 1) { if (document.elementFromPoint(r.left + (r.width * (i + 0.5)) / 5, r.top + (r.height * (j + 0.5)) / 5) === f) hits += 1; } return JSON.stringify({ layout, laidOut, hits, x: r.left, y: r.top, width: r.width, height: r.height, innerWidth, innerHeight }); })()`;
+      type Grid = { layout: string; laidOut: string; hits: number; x: number; y: number; width: number; height: number; innerWidth: number; innerHeight: number };
       const seen: { grid: Grid | null } = { grid: null };
-      // Settled: the requested layout, and the same box twice in a row.
+      // Settled: the requested layout, laid out at the size asked for (`laidOutAt`: the window's size
+      // lands before the layout), and the same box twice in a row.
       expect(await until(async () => {
         const a = JSON.parse(await evaluate(probe)) as Grid;
         await Bun.sleep(300);
         const b = JSON.parse(await evaluate(probe)) as Grid;
         seen.grid = b;
-        return a.layout === mode && JSON.stringify(a) === JSON.stringify(b);
+        return a.layout === mode && a.laidOut === size && JSON.stringify(a) === JSON.stringify(b);
       })).toBe(true);
       const grid = seen.grid!;
       console.log(`MEASURE grid ${process.platform} ${size}: ${JSON.stringify(grid)} window ${JSON.stringify(await windowInfo())}`);
@@ -405,20 +419,21 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     // The bands drag: each is a drag region, the topmost element at its centre, and clear of the video;
     // the video is still the topmost element at all 25 points.
     const probe = `(() => { const f = document.querySelector('iframe[data-yt-player]'); const r = f.getBoundingClientRect(); let hits = 0; for (let i = 0; i < 5; i += 1) for (let j = 0; j < 5; j += 1) if (document.elementFromPoint(r.left + (r.width * (i + 0.5)) / 5, r.top + (r.height * (j + 0.5)) / 5) === f) hits += 1; const bands = [...document.querySelectorAll('[data-player-band]')].map((b) => { const q = b.getBoundingClientRect(); const clear = q.right <= r.left || r.right <= q.left || q.bottom <= r.top || r.bottom <= q.top; return { drag: b.hasAttribute('data-tauri-drag-region'), top: document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2) === b, clear, height: q.height }; }); return JSON.stringify({ hits, bands }); })()`;
-    // Read once the resize has landed in both directions: "beside" already holds while the window is
-    // still growing, and on Windows the width can land before the height (measured: bands of 75 and
-    // 76 px, first with a page about 1009 px wide, then with the width at 1100 and the height not yet 600).
-    type Bands = { hits: number; inner: [number, number]; bands: { drag: boolean; top: boolean; clear: boolean; height: number }[] };
-    let seen: Bands = { hits: 0, inner: [0, 0], bands: [] };
-    const sized = `(() => { const out = JSON.parse(${probe}); out.inner = [window.innerWidth, window.innerHeight]; return JSON.stringify(out); })()`;
-    await until(async () => {
-      seen = JSON.parse(await evaluate(sized)) as Bands;
-      return seen.inner[0] === 1100 && seen.inner[1] === 600;
-    });
-    console.log(`MEASURE bands ${process.platform} 1100x600: ${JSON.stringify(seen)}`);
-    expect(seen.inner).toEqual([1100, 600]);
-    expect(seen.hits).toBe(25);
-    expect(seen.bands).toEqual([
+    // Read once laid out at 1100 × 600, in the same evaluation as the bands (`laidOutAt`): "beside"
+    // already holds while the window is still growing, and the page's size lands before its layout
+    // (measured on Windows: bands of 75 and 76 px with a page about 1009 px wide, then again with the
+    // page already at 1100 × 600).
+    type Bands = { hits: number; laidOut: string; bands: { drag: boolean; top: boolean; clear: boolean; height: number }[] };
+    const sized = `(() => { const out = JSON.parse(${probe}); out.laidOut = ${LAID_OUT}; return JSON.stringify(out); })()`;
+    const seen: { read: Bands | null } = { read: null };
+    expect(await until(async () => {
+      seen.read = JSON.parse(await evaluate(sized)) as Bands;
+      return laidOutIs(seen.read.laidOut, { width: 1100, height: 600 });
+    })).toBe(true);
+    const read = seen.read!;
+    console.log(`MEASURE bands ${process.platform} 1100x600: ${JSON.stringify(read)}`);
+    expect(read.hits).toBe(25);
+    expect(read.bands).toEqual([
       { drag: true, top: true, clear: true, height: 50 },
       { drag: true, top: true, clear: true, height: 50 },
     ]);
@@ -858,6 +873,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     // The narrowest card: beside at 810 × 520 (the panel's 320 px column), where the badge, the
     // channel and the length share the subtitle's line. The length stays whole.
     expect(await windowAt({ width: 810, height: 520 })).toBe(true);
+    expect(await laidOutAt({ width: 810, height: 520 })).toBe(true);
     expect(await until(async () => (JSON.parse(await evaluate(RESULT_LENGTHS)) as { layout: string }).layout === "beside")).toBe(true);
     await Bun.sleep(300);
     expect(JSON.parse(await evaluate(RESULT_LENGTHS))).toEqual({ layout: "beside", lengths: [["· 0:20", true]] });
@@ -901,6 +917,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
     for (const [size, mode] of [[{ width: 1100, height: 600 }, "beside"], [{ width: 520, height: 700 }, "below"]] as const) {
       expect(await windowAt(size)).toBe(true);
+      expect(await laidOutAt(size)).toBe(true);
       const seen: { pill: Pill | null } = { pill: null };
       expect(await until(async () => {
         const layout = await evaluate("document.querySelector('[data-player-layout]')?.dataset.playerLayout ?? ''");
