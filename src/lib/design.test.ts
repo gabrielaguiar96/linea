@@ -5,11 +5,8 @@ import {
   DEFAULT_LYRIC_TEXT_SCALE,
   formatTime,
   lineRole,
-  lyricsFontSize,
-  lyricsScrollInset,
   QUEUE_HEADER,
   QUEUE_LIST,
-  QUEUE_PLATE,
   QUEUE_ROW,
   QUEUE_ROW_OPACITY,
   showsBodyToggle,
@@ -22,59 +19,10 @@ import {
  * constante errada — foi o que deixou um `700` virar `640` sem nenhum vermelho.
  * Os valores de referência saem de `LineaDesign.Layout` (Swift).
  */
-describe("lyricsFontSize", () => {
-  test("as pontas da rampa linear são exatas", () => {
-    expect(lyricsFontSize(200, undefined, 1)).toBe(18);
-    expect(lyricsFontSize(720, undefined, 1)).toBe(34);
-  });
-
-  test("abaixo de 200pt trava no piso em vez de encolher", () => {
-    expect(lyricsFontSize(100, undefined, 1)).toBe(18);
-    expect(lyricsFontSize(0, undefined, 1)).toBe(18);
-  });
-
-  test("acima de 720pt entra na segunda rampa, até 48pt", () => {
-    expect(lyricsFontSize(1120, undefined, 1)).toBe(41);
-    expect(lyricsFontSize(1520, undefined, 1)).toBe(48);
-    expect(lyricsFontSize(4000, undefined, 1)).toBe(48);
-  });
-
-  test("o cartão de 360pt do rig pfb dá ~22.9pt", () => {
-    expect(lyricsFontSize(360, undefined, 1)).toBeCloseTo(22.923, 3);
-  });
-
-  test("painel baixo limita pela altura, não pela largura", () => {
-    // 720pt de largura pediria 34pt, mas uma faixa de 100pt de altura não
-    // comporta o glifo (owner 2026-07-18).
-    expect(lyricsFontSize(720, 100, 1)).toBeCloseTo(14, 9);
-    // Piso de 14pt: nem uma faixa de 10pt desce abaixo disso.
-    expect(lyricsFontSize(720, 10, 1)).toBe(14);
-  });
-
-  test("painel alto não é limitado pela altura", () => {
-    expect(lyricsFontSize(360, 250, 1)).toBeCloseTo(22.923, 3);
-  });
-
-  test("a preferência de tamanho multiplica o resultado final", () => {
-    expect(lyricsFontSize(720, undefined, 1.5)).toBe(51);
-  });
-
+describe("escala da letra", () => {
   test("o default é 1", () => {
     // O redesenho mede a letra por `lyricFontPx` (`look.ts`), relativa a 1: a escala padrão é `medium`.
     expect(DEFAULT_LYRIC_TEXT_SCALE).toBe(1);
-    expect(lyricsFontSize(720, 400)).toBe(34);
-    // O cartão pfb 360×372: painel de 250pt de altura.
-    expect(lyricsFontSize(360, 250)).toBeCloseTo(22.923, 3);
-  });
-});
-
-describe("lyricsScrollInset", () => {
-  test("é 42% da altura do painel", () => {
-    expect(lyricsScrollInset(250)).toBe(105);
-  });
-
-  test("painel baixo trava em 20pt", () => {
-    expect(lyricsScrollInset(40)).toBe(20);
   });
 });
 
@@ -159,15 +107,8 @@ describe("formatTime", () => {
  * a constante — um teste contra a própria constante não vigia nada.
  */
 describe("constantes da fila", () => {
-  test("a placa de vidro em 1 coluna", () => {
-    // `14 * (1 - p)` e `16 * (1 - p)` com `twoColumnProgress == 0`.
-    expect(QUEUE_PLATE.inset).toBe(14);
-    expect(QUEUE_PLATE.radius).toBe(16);
-    // `Color(red: 0.07, green: 0.08, blue: 0.11)`.
-    expect(QUEUE_PLATE.fallbackColor).toBe("#12141c");
-    // `GlassOpacityPreference.defaultQueueFloor`.
-    expect(QUEUE_PLATE.floorOpacity).toBe(0.55);
-    // `GlassOpacityPreference.defaultQueue` — bem mais fraco que o chão.
+  test("o cartão de cada linha", () => {
+    // `GlassOpacityPreference.defaultQueue`.
     expect(QUEUE_ROW_OPACITY).toBe(0.04);
   });
 

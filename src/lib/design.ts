@@ -16,74 +16,6 @@
 /** `LineaDesign.Layout.chromeRowHeight` = 8 + 24 + 6. */
 export const CHROME_ROW_HEIGHT = 38;
 
-/** `PlayingSurfaceGeometry.chromeBottomReserve`: a faixa do cantinho. */
-export const PFB_FOOTER_RESERVE = 84;
-
-/**
- * A letra recebe 8pt A MENOS que a janela como largura de viewport
- * (`wrapW = liveW - 8` em `PlayingSurfaceView`), e é essa largura que entra no
- * `lyricsFontSize`. Parece detalhe, mas é o que separa 27.5pt de 27.2pt.
- */
-export const LYRICS_VIEWPORT_INSET = 8;
-
-/**
- * Scrims de legibilidade SEMPRE ligados sobre a capa (owner 2026-07-18):
- * `PlayingSurfaceView.coverLegibilityScrims`. É o que distingue a superfície em
- * uso da `PlayingFullBleedView` (que não tem call site e declara não ter
- * scrim): sobre uma capa branca pura eles levam o branco de 1.17:1 para
- * 2.31:1, medido nos PNGs do rig.
- */
-export const COVER_SCRIMS = {
-  /** Véu uniforme sobre a capa inteira. */
-  wash: 0.18,
-  /** Vinheta vertical, borda a borda. */
-  vignette: [
-    { at: 0, alpha: 0.5 },
-    { at: 0.35, alpha: 0.12 },
-    { at: 0.55, alpha: 0.12 },
-    { at: 1, alpha: 0.58 },
-  ],
-  /** Queda lateral: a direita é mais forte por causa do transporte. */
-  leftAlpha: 0.25,
-  rightAlpha: 0.35,
-} as const;
-
-/** `min(width * 0.12, 48)` e `min(width * 0.18, 72)`. */
-export function scrimSideWidths(width: number): { left: number; right: number } {
-  return {
-    left: Math.min(width * 0.12, 48),
-    right: Math.min(width * 0.18, 72),
-  };
-}
-
-/**
- * Largura reservada do cluster de transporte no 1-coluna:
- * `playSize + skipSize * 2 + dockExpandWidth + 24`. Os três botões somam 138 e
- * o resto vira folga simétrica — é o que afasta o "próxima" da borda em 36pt
- * quando o padding do cantinho é 20.
- */
-export const TRANSPORT_CLUSTER_WIDTH = 50 + 36 * 2 + 24 + 24;
-
-/** `FloatingLyricsPanel`: `lineBottom = lyricsLineMarginBottomMin`. NÃO é o
- * `lyricsLineMarginBottom(for:)` responsivo — o 1-coluna usa o piso. */
-export const LYRICS_LINE_GAP = 12;
-
-/** `LayoutTunePreference.defaultLyricsInset`. */
-export const LYRICS_HORIZONTAL_INSET = 16;
-
-/** `--lyrics-line-line-height` do Apple Music web. */
-export const LYRICS_LINE_HEIGHT = 1.214;
-
-/** Opacidades por papel — a ÚNICA camada de esmaecimento (A11YCOPY-03). */
-export const LYRICS_OPACITY = {
-  current: 1.0,
-  previous: 0.55,
-  next: 0.55,
-  inactive: 0.4,
-} as const;
-
-export type LyricRole = keyof typeof LYRICS_OPACITY;
-
 /**
  * Preferência de tamanho da letra (`LineaDesign.LyricTextScale`, A11YCOPY-09).
  *
@@ -105,45 +37,14 @@ export function lyricTextScale(name: string | undefined): number {
   return LYRIC_TEXT_SCALE[(name ?? "medium") as LyricTextScaleName] ?? DEFAULT_LYRIC_TEXT_SCALE;
 }
 
-/**
- * Tamanho da fonte da letra. Portado de `LineaDesign.Layout.lyricsFontSize`.
- *
- * LINEAR com a largura (owner 2026-07-19): a escada discreta fazia o tipo
- * pular / crescer-e-encolher no meio do resize. Mapeia 200…720pt → 18…34pt.
- */
-export function lyricsFontSize(
-  viewportWidth: number,
-  viewportHeight?: number,
-  scale: number = DEFAULT_LYRIC_TEXT_SCALE,
-): number {
-  const w = Math.max(0, viewportWidth);
-  const t = Math.max(0, Math.min(1, (w - 200) / (720 - 200)));
-  let base = 18 + t * (34 - 18);
-  if (w > 720) {
-    const t2 = Math.min(1, (w - 720) / 800);
-    base = 34 + t2 * (48 - 34);
-  }
-  if (viewportHeight !== undefined && viewportHeight > 0) {
-    // Painéis baixos: limita para o glifo não transbordar a faixa.
-    base = Math.min(base, Math.max(14, viewportHeight * 0.14));
-  }
-  return base * scale;
-}
-
-/**
- * Respiro no topo e na base da lista de letra, que permite a PRIMEIRA e a
- * ÚLTIMA linha chegarem ao centro óptico. `FloatingLyricsPanel.lyricsScroller`:
- * `max(20, geo.size.height * 0.42)`.
- */
-export function lyricsScrollInset(panelHeight: number): number {
-  return Math.max(20, panelHeight * 0.42);
-}
+/** O papel de uma linha da letra (`lineRole`); o visual de cada papel é do `lineLook` (`look.ts`). */
+export type LyricRole = "current" | "previous" | "next" | "inactive";
 
 /**
  * Papel de uma linha. Portado de `FloatingLyricsPanel.lineRole`.
  *
  * Sutileza que se perde fácil: TUDO antes da atual é `previous` e TUDO depois é
- * `next` (ambos 0.55). `inactive` (0.40) só aparece quando NÃO há linha atual.
+ * `next`. `inactive` só aparece quando NÃO há linha atual.
  */
 export function lineRole(index: number, currentIndex: number | null, synced: boolean): LyricRole {
   if (currentIndex === null) return synced ? "inactive" : "next";
@@ -296,27 +197,6 @@ export function formatTime(ms: number): string {
 }
 
 // --- Fila (`QueueBodyView` no modo full-bleed) ---------------------------
-
-/**
- * A placa de vidro que a fila ocupa dentro da superfície de reprodução.
- *
- * A fila NÃO é uma tela à parte: ela troca de lugar com a letra dentro do
- * mesmo painel (`PlayingSurfaceView`, ramo `showQueue`), com a capa, o rodapé
- * e o fio do scrubber intactos. Em 1 coluna o `twoColumnProgress` é 0, e é daí
- * que saem estes dois números — `14 * (1 - p)` e `16 * (1 - p)`.
- */
-export const QUEUE_PLATE = {
-  inset: 14,
-  radius: 16,
-  /**
-   * `Color(red: 0.07, green: 0.08, blue: 0.11)` — o `@State panelColor` ANTES
-   * de a extração de cor da capa resolver. É o que o painel nativo pinta
-   * enquanto o `edgeTint` não volta, então é o piso honesto, não um chute.
-   */
-  fallbackColor: "#12141c",
-  /** `GlassOpacityPreference.defaultQueueFloor` — densidade do vidro do chão. */
-  floorOpacity: 0.55,
-} as const;
 
 /** `GlassOpacityPreference.defaultQueue` — o cartão de cada linha. */
 export const QUEUE_ROW_OPACITY = 0.04;
