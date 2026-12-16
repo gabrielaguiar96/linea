@@ -46,6 +46,8 @@ export const SHOTS: Shot[] = [
   // the player's states in it. Measured, the gate of Task 7.
   { fixture: "youtube-beside-lyrics", width: 1100, height: 600, group: "youtube", tones: BOTH, check: true },
   { fixture: "youtube-below-lyrics", width: 520, height: 700, group: "youtube", tones: BOTH, check: true },
+  // Below the video in a window wider than 520: the lyrics in the strip's column (x 159), the type from the window (R16).
+  { fixture: "youtube-below-lyrics", width: 799, height: 536, group: "youtube", tones: BOTH, check: true, name: "youtube-below-lyrics-799" },
   { fixture: "youtube-lyrics-unsynced", width: 960, height: 600, group: "youtube", tones: BOTH, check: true },
   { fixture: "youtube-lyrics-syncing", width: 960, height: 600, group: "youtube", tones: BOTH, check: true },
   { fixture: "youtube-sync-done", width: 960, height: 600, group: "youtube", tones: BOTH, check: true },

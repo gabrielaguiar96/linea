@@ -143,11 +143,11 @@ export function lyricsAnchor(layout: PlayerLayout): number {
 /**
  * The lyrics' side padding and type. Beside, 24 px into the panel, the type from the panel's width.
  * Below, the lyrics start where the strip's text does (the video's x, padded to 16 px at the least) and
- * end as far from the right, so the left edges of video, title and lyrics line up; the type comes from
- * that column (`youtubeBelow` is set at 520 px wide, a column of 488 px between 16 px pads).
+ * end as far from the right, so the left edges of video, title and lyrics line up; the type comes from the
+ * window's width (R16: `youtubeBelow` is set at a 520 px window), never from the column's.
  */
 export function lyricsText(layout: PlayerLayout): { padX: number; fontPx: number } {
   if (layout.mode === "beside") return { padX: LYRICS.youtubePadX, fontPx: lyricFontPx("youtubeBeside", layout.panel.width) };
   const padX = Math.max(VIDEO_INSET_MAX, layout.strip.x);
-  return { padX, fontPx: lyricFontPx("youtubeBelow", layout.panel.width - 2 * (padX - VIDEO_INSET_MAX)) };
+  return { padX, fontPx: lyricFontPx("youtubeBelow", layout.panel.width) };
 }
