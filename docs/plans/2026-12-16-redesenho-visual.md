@@ -16,10 +16,12 @@
   - os números do design ficam em `src/lib/look.ts`;
   - a geometria da coluna e do lado a lado, em `src/lib/playingLayout.ts`;
   - o véu por luminância, em `src/lib/veil.ts`.
-- **O que muda de comportamento:** a escolha da superfície (`surface.ts`) continua a mesma, com duas exceções pedidas pela spec 5.2.5:
-  - "nada tocando" entra no formato compacto;
-  - a barra travada continua barra sem música.
-- **O que não muda:** a sincronia, a fila, a busca e o player.
+- **O que muda de comportamento:** só as quatro exceções dos não-objetivos da spec (seção 2):
+  - "nada tocando" entra no formato compacto, e a barra travada continua barra sem música (`surface.ts`, Tasks 5 e 6);
+  - a barra mostra o transporte o tempo todo (Task 5);
+  - a fila separa as já tocadas (Task 8);
+  - "Tentar de novo" pede a letra de novo ao núcleo, pelo comando `retry_lyrics` (Task 6).
+- **O que não muda:** a sincronia, a busca e o player. O ponto da troca entre coluna e lado a lado continua em 750 px.
 - **Verificação:**
   - o `scripts/snapshots.ts` renderiza cada tela num Chrome headless, em pt-BR, com as capas CC BY reais, uma escura e uma clara;
   - ele mede o contraste contra o pior pixel de fundo e a geometria óptica, e falha quando uma tela marcada como conferida não passa.
@@ -80,7 +82,7 @@
     - 30 px na coluna de 380, 32 no lado a lado de 820, 28 no YouTube ao lado (painel de 396) e 24 no YouTube embaixo (janela de 520);
     - proporcional à largura de referência, com piso de 24 e teto de 40, aplicados antes da escala;
     - `LYRIC_TEXT_SCALE` relativo à escala padrão 1.
-  - **Linha auxiliar:** 0,6 do tamanho da linha, peso 500, opacidade da linha × 0,8, sem karaokê, nunca na barra.
+  - **Linha auxiliar** (decisão 8 do dono, no plano 6): 0,72× a fonte da linha, opacidade da linha dona × 0,75, peso 500, sem karaokê, nunca na barra.
   - **Barra do topo** (48 px):
     - ✕ e – à esquerda;
     - à direita, as ações de hoje: na janela normal, "encolher para barra" e "busca"; no modo YouTube, "sair", "letra", "fila" e "busca";
@@ -319,7 +321,7 @@
   - `PROGRESS = { height: 4, track: "rgba(255,255,255,0.22)", fill: "rgba(255,255,255,0.85)", timePx: 10.5, timeAlpha: 0.62, hit: 16 }`;
   - `TRANSPORT = { regular: { play: 30, skip: 22, gap: 32 }, compact: { play: 24, skip: 18, gap: 24 }, bar: { play: 20, skip: 16, gap: 14 } }` (tamanho dos glifos em px);
   - `LYRICS = { weight: 750, tracking: "-0.01em", lineHeight: 1.18, gapEm: 0.55, minPx: 24, maxPx: 40, distantBlurPx: 1.2, refs: { column: { width: 380, px: 30 }, wide: { width: 820, px: 32 }, youtubeBeside: { width: 396, px: 28 }, youtubeBelow: { width: 520, px: 24 } } }`;
-  - `AUX = { sizeRatio: 0.6, weight: 500, opacityRatio: 0.8 }`;
+  - `AUX = { sizeRatio: 0.72, weight: 500, opacityRatio: 0.75 }`;
   - `PILL = { height: 26, top: 8, fill: "rgba(255,255,255,0.14)", textPx: 12, weight: 550 }` e `SYNC_PILL_BAND = 42`, que fica em `syncPill.ts` no lugar de `SYNC_PILL_CLEARANCE`;
   - `LIST = { highlight: "rgba(255,255,255,0.10)", radius: 10, sectionPx: 11, sectionWeight: 700, sectionTracking: "0.06em", sectionAlpha: 0.5, controlAlpha: 0.55, disabledAlpha: 0.3, playedAlpha: 0.6, titlePx: 14, detailPx: 13, detailAlpha: 0.62 }`;
   - `SEARCH = { field: 36, fieldRadius: 10, fieldFill: "rgba(255,255,255,0.12)", add: 28, addFill: "rgba(255,255,255,0.14)" }`;
@@ -359,7 +361,7 @@
       expect(lineLook(2, null, true).opacity).toBe(0.28);
       expect(lineLook(5, null, false)).toEqual({ opacity: 0.85, blurPx: 0, role: "meta" });
     });
-    test("the_aux_line_follows_its_line", () => expect(auxLook(lineLook(2, 3, true))).toEqual({ opacity: 0.24, sizeRatio: 0.6, weight: 500 }));
+    test("the_aux_line_follows_its_line", () => expect(auxLook(lineLook(2, 3, true))).toEqual({ opacity: 0.225, sizeRatio: 0.72, weight: 500 }));
     test("the_bottom_block_is_117_tall", () => expect(bottomBlockHeight()).toBe(117));
     ```
   - **`contrast.test.ts`:** os três testes de WCAG de `lyricLens.test.ts` ("branco sobre preto é 21:1", ordem dos argumentos, `#101216`), mais `over_is_alpha_in_srgb`: `over({r:1,g:1,b:1}, 0.3, {r:0.2,g:0.2,b:0.2})` dá 0,44 por canal.
@@ -669,7 +671,7 @@
     - `nothingPlaying` com 20 px e peso 700;
     - `playSomething` com 14 px, branco 60%;
     - botão branco em pílula de 40 px com o `YouTubeMark` (o símbolo de play do YouTube, vermelho, 20×14) e `t("openPlayer")`. Ele mantém `data-action="openPlayer"`.
-  - **`LyricsStates.svelte`:** o ramo "sem letra" sai, junto com o `onRetry` dele. A tela sem letra é dona do "não carregou", porque o `retrying` do core vira a superfície `nolyrics` (Decisões, item 3).
+  - **`LyricsStates.svelte`:** o ramo "sem letra" sai, junto com o `onRetry` dele. A tela sem letra é dona do "não carregou", porque o `retrying` do core vira a superfície `nolyrics` (spec 5.2, item 7).
   - **`capture-modes.sh`:**
     - o `shoot idle` espera a janela em 320×590 (`ctl window`);
     - depois de cada `ctl fake` vindo do "nada tocando", espera o tamanho voltar antes do `window --size`.
@@ -911,7 +913,7 @@
     - a lista é o `LyricLines.svelte`, e a linha auxiliar já é desenhada pela prop `aux: Record<string, string[]>`, com a romanização e depois a tradução;
     - o plano 6 só alimenta essa prop a partir do `state`, no `App.svelte`, para o `PlayingTwoCol` (Coluna e Wide);
     - o `PlayerLyrics` do modo YouTube recebe `aux: null`, porque o plano 6 diz Coluna e Wide.
-  - **Os valores da linha auxiliar** passam a ser os da spec do redesenho, 5.1: 0,6 do tamanho, peso 500 e opacidade × 0,8 (`AUX` em `look.ts`), no lugar de 0,72 e × 0,75. A nota diz que a mudança é do redesenho e que o dono confere na galeria.
+  - **Os números da linha auxiliar do plano 6 não mudam** (0,72× e × 0,75, a decisão 8 do dono). Só o lugar deles muda: eles já moram no `AUX` de `look.ts`, e o plano 6 aponta para lá em vez de definir os valores no componente.
   - **O aviso de preparo:**
     - `.ptc__approx`, `WindowControls.svelte` e `top: 38px` não existem mais;
     - o aviso é uma segunda pílula do `SyncPill`, na mesma faixa reservada (`SYNC_PILL_BAND`), depois do selo quando os dois aparecem;
@@ -929,17 +931,12 @@
 
 ## Decisões deste plano (para o dono conferir junto com a spec 8)
 
-1. **Miniaturas da fila.** A spec 5.2, item 9, diz 64×36, e a 5.1 e a 8.11 dizem 128×72. Vale 128×72: a linha toca o item, e a regra do YouTube pede ≥ 120×70.
-2. **"Nada tocando" em 320×590** (`COMPACT_SIZE`), como diz o texto. O rótulo do `lote1.png` diz 320×528.
-3. **"Não carregou" e "tentando de novo".**
-   - No core, os dois são o mesmo estado (`Retrying`). Ele vira `none/stalled` (`lyricsPhaseFor`), e `none` vai para a superfície `nolyrics` (`surfaceFor`). Por isso, o estado aparece na tela sem letra, não dentro da coluna como no quadro 8.
-   - Hoje o botão "Tentar de novo" não tinha ação: o `App.svelte` não passava `onRetryLyrics`, e nenhum comando refazia a busca. O core só tentava sozinho (2, 4, 8, 16 e depois a cada 30 s).
-   - Para a tela da spec existir de verdade, a Task 6 cria o `retry_lyrics`, que tenta agora. A espera dele é o "tentando de novo". É a única mudança de comportamento fora da lista da spec. O laço automático continua igual.
-4. **A troca entre coluna e lado a lado fica em 750 px** (`twoColumnProgress > 0.5`, a regra de hoje do `surfaceFor`), e não "perto de 700". As capturas em 650, 700 e 760 continuam.
-5. **Estados do player.** O recado fica no lugar do artista, como hoje, e não do título. "Vídeo bloqueado" não é um status do player: é a marca do item (a fila avança). O recado só aparece quando o item atual ficou marcado.
-6. **O véu é calculado pela célula mais clara de uma grade da capa,** não pela luminância da borda que o `coverTint` calcula. A borda não vê uma parte clara no meio da capa.
-7. **"24 nas janelas pequenas"** virou um piso de 24 para toda letra, com o YouTube embaixo tendo 24 na janela de 520 como referência.
-8. **O progresso do modo YouTube busca posição** com o mesmo comando da janela comum (`control_media` `seek`). Hoje esse modo não tinha barra de progresso.
-9. **O mínimo do modo YouTube sobe de 480×520 para 480×536,** pela barra de 48 e pelo progresso sob o vídeo.
-10. **Linha auxiliar:** a spec do redesenho (0,6 e × 0,8) passa por cima do plano 6 (0,72 e × 0,75). A Task 10 registra isso no plano 6.
-11. **A fixture `playing1col-tall-erro` sai.** Nenhum componente desenha `commandError`.
+A spec atualizada já resolve as miniaturas da fila (128×72), o mini-player em 320×590, as quatro mudanças de comportamento (com o `retry_lyrics`), o "não carregou" no formato do mini-player, a troca de colunas em 750 px, o véu pela parte mais clara da capa e a linha auxiliar da decisão 8. Ficam as escolhas do plano que a spec não fixa:
+
+1. **Estados do player.** O recado fica no lugar do artista, como hoje, e não do título. "Vídeo bloqueado" não é um status do player: é a marca do item (a fila avança). O recado só aparece quando o item atual ficou marcado.
+2. **O véu é medido numa grade da capa** (16×16, ou 16×9 no YouTube), e a célula mais clara decide. A borda que o `coverTint` lê não vê uma parte clara no meio da capa.
+3. **"Tentando de novo" é a espera do `retry_lyrics`.** No núcleo, o estado é um só (`Retrying`). A tela mostra o texto `retrying` enquanto o pedido do botão não volta. O laço automático continua igual.
+4. **"24 nas janelas pequenas"** virou um piso de 24 para toda letra, com o YouTube embaixo tendo 24 na janela de 520 como referência.
+5. **O progresso do modo YouTube busca posição** com o mesmo comando da janela comum (`control_media` `seek`). Hoje esse modo não tinha barra de progresso.
+6. **O mínimo do modo YouTube sobe de 480×520 para 480×536,** pela barra de 48 e pelo progresso sob o vídeo.
+7. **A fixture `playing1col-tall-erro` sai.** Nenhum componente desenha `commandError`.
