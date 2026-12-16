@@ -536,6 +536,19 @@ mod quiet_sources {
         assert_eq!(presence.unlisted("Did not receive a reply", 40_250).len(), 1, "a new silence, a new limit");
     }
 
+    /// Two holds at once: the shorter wins. The Mac's adapter stops (a 30 s hold of a playing track)
+    /// and the restarted one names a paused app instead: the old track goes after the 1 s of
+    /// `owner_blanked`, counted from the start of the hold, not after 30 s.
+    #[test]
+    fn a_long_hold_ends_after_the_owner_blanked_second_when_another_app_is_named() {
+        let latest = Latest::event_driven(linux());
+        latest.update(Ok(vec![np("mediaremote:com.apple.Music", "Song", true, 1_000)]), 1_000);
+        latest.unanswered(2_000);
+        latest.update(Ok(vec![np("mediaremote:com.spotify.client", "Other", false, 2_500)]), 2_500);
+        assert_eq!(latest.current_at(2_500).unwrap().title, "Song", "within the second: still the owner");
+        assert_eq!(latest.current_at(3_001).unwrap().title, "Other", "after it: the named app, not 30 s later");
+    }
+
     /// The Mac: MediaRemote reports one track, only when it changes. An empty report holds the track
     /// paused where its clock was for the limit: the same track coming back keeps it (no new epoch),
     /// another track replaces it at once, and past the limit it is given up.
