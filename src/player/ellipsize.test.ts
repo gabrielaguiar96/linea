@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { fitToWidth } from "./ellipsize";
+import { fitToWidth, graphemes } from "./ellipsize";
 
 /** A stand-in for the browser's measure: every glyph is one unit wide. */
 const room = (units: number) => (candidate: string) => candidate.length <= units;
@@ -19,15 +19,31 @@ describe("a name cut to its room", () => {
     expect(fitToWidth("Josh Woodward", room(0))).toBe("…");
   });
 
-  test("an_emoji_or_an_accent_is_never_split", () => {
-    // A family emoji is 8 UTF-16 units but one character; "é" as e + U+0301 is two units but one.
-    const family = "👨‍👩‍👧";
-    expect(fitToWidth(`Jo ${family} Woodward`, (c) => Array.from(new Intl.Segmenter().segment(c)).length <= 6)).toBe(`Jo ${family}…`);
-    const accent = "Jose\u0301 Woodward";
-    expect(fitToWidth(accent, (c) => Array.from(new Intl.Segmenter().segment(c)).length <= 5)).toBe("Jose\u0301…");
-    for (const out of [fitToWidth(`Jo ${family} Woodward`, room(5)), fitToWidth(accent, room(4))]) {
-      expect(out.replace(/…$/, "")).toBe(Array.from(new Intl.Segmenter().segment(out.replace(/…$/, "")), (p) => p.segment).join(""));
-      expect(/[\ud800-\udbff]$/.test(out.replace(/…$/, ""))).toBe(false);
-    }
+  // Room measured in UTF-16 units, the way a code-unit cut would see it: every width below makes a code-unit
+  // binary search land inside the sequence, so only a cut by whole graphemes gives the expected string.
+  const units = (limit: number) => (candidate: string) => candidate.length <= limit;
+  const loneSurrogate = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+
+  test("a_surrogate_pair_is_never_split", () => {
+    // "😀" is two units; a room of 4 units holds "ab" + "…" (the emoji would need 5), and a unit cut gives "ab\ud83d…".
+    const out = fitToWidth("ab😀cd", units(4));
+    expect(out).toBe("ab…");
+    expect(loneSurrogate.test(out)).toBe(false);
+  });
+
+  test("a_zwj_sequence_is_never_split", () => {
+    // The family is 8 units: a room of 6 would cut a unit search inside it.
+    const out = fitToWidth("x👨‍👩‍👧y", units(6));
+    expect(out).toBe("x…");
+  });
+
+  test("a_letter_never_loses_its_combining_accent", () => {
+    // "é" as e + U+0301 is two units: a room of 5 would give "Jose…", the accent lost.
+    expect(fitToWidth("Jose\u0301!", units(5))).toBe("Jos…");
+  });
+
+  test("without_a_segmenter_it_falls_back_to_code_points", () => {
+    expect(graphemes("ab😀c", null)).toEqual(["a", "b", "😀", "c"]);
+    expect(graphemes("ab😀c")).toEqual(["a", "b", "😀", "c"]);
   });
 });
