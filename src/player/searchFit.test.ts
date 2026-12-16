@@ -11,8 +11,8 @@ describe("the search panel's fit", () => {
         expect({ size: [width, height], fits: space >= RESULT_CARD_HEIGHT }).toEqual({ size: [width, height], fits: true });
       }
     }
-    // The edges: the mode's minimum and the narrowest below at 520 tall.
-    for (const [width, height] of [[480, 520], [799, 520], [520, 700]] as const) {
+    // The edges: the mode's minimum and the narrowest below at 536 tall.
+    for (const [width, height] of [[480, 536], [799, 536], [520, 700]] as const) {
       const { panel } = playerLayout(width, height);
       expect(resultSpace(panel.height, searchFieldRow(panel.height))).toBeGreaterThanOrEqual(RESULT_CARD_HEIGHT);
     }
@@ -21,6 +21,6 @@ describe("the search panel's fit", () => {
   test("the_old_spacing_stays_wherever_it_fits", () => {
     expect(searchFieldRow(playerLayout(520, 700).panel.height)).toBe(SEARCH_FIELD.regular);
     expect(searchFieldRow(playerLayout(1100, 600).panel.height)).toBe(SEARCH_FIELD.regular);
-    expect(searchFieldRow(playerLayout(480, 520).panel.height)).toBe(SEARCH_FIELD.compact);
+    expect(searchFieldRow(playerLayout(480, 536).panel.height)).toBe(SEARCH_FIELD.compact);
   });
 });

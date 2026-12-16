@@ -194,6 +194,29 @@ const YT_PLAYING: YouTubeFixture = { tab: "lyrics", queue: YT_QUEUE, current: 0,
 
 const YT_SEARCH: YouTubeFixture = { ...YT_PLAYING, tab: "search", query: "josh woodward", results: YT_RESULTS };
 
+/** O player carregando o vídeo atual e o player que falhou: o recado na linha de informação, no lugar do canal. */
+const YT_LOADING: YouTubeFixture = { ...YT_PLAYING, status: { status: "loading" } };
+const YT_FAILED: YouTubeFixture = { ...YT_PLAYING, status: { status: "failed", reason: "anti-bot" } };
+
+/** O item atual que o dono não deixa tocar fora do YouTube: a fila avançou e ele ficou marcado. */
+const YT_BLOCKED: YouTubeFixture = {
+  ...YT_PLAYING,
+  status: { status: "ended" },
+  queue: [YT_ITEM("lineablock1", "The Key", 20_000, { unplayable: "embed-blocked", thumbnailUrl: COVERS.addressedToTheStars }), ...YT_QUEUE.slice(1)],
+};
+
+/** Título e canal longos no item atual: a linha de informação reticencia antes do transporte. */
+const YT_LONG: YouTubeFixture = {
+  ...YT_PLAYING,
+  queue: [
+    YT_ITEM("lineaplay01", "Gravity (Live at the Old Cathedral, Remastered Extended Version with the Full Choir)", 18_000, {
+      channel: "Josh Woodward and the Very Long Name of a Band That Never Ends",
+      thumbnailUrl: COVERS.dark,
+    }),
+    ...YT_QUEUE.slice(1),
+  ],
+};
+
 const YT_QUEUE_BLOCKED: YouTubeFixture = {
   ...YT_PLAYING,
   tab: "queue",
@@ -357,8 +380,16 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   /** A fila com um item bloqueado e um item sem título (o que o player ainda não preencheu), larga e alta. */
   "youtube-beside-queue": { ...BASE, name: "youtube-beside-queue", cover: COVERS.dark, surface: "youtube", youtube: YT_QUEUE_BLOCKED },
   "youtube-below-queue": { ...BASE, name: "youtube-below-queue", cover: COVERS.dark, surface: "youtube", youtube: YT_QUEUE_BLOCKED },
-  /** Letra sem tempo: todas as linhas, nenhuma destacada. */
-  "youtube-lyrics-unsynced": { ...BASE, name: "youtube-lyrics-unsynced", cover: COVERS.dark, surface: "youtube", synced: false, youtube: YT_PLAYING },
+  /** Letra sem tempo (como a `playing-unsynced`): o selo "Esta letra não tem tempo" e todas as linhas, nenhuma destacada. */
+  "youtube-lyrics-unsynced": {
+    ...BASE,
+    name: "youtube-lyrics-unsynced",
+    cover: COVERS.dark,
+    surface: "youtube",
+    synced: false,
+    sync: { status: "unavailable", reason: "no-equivalent" },
+    youtube: YT_PLAYING,
+  },
   /** Letra sem tempo enquanto a sincronia pelo áudio prepara o modelo: o selo de vidro diz o passo. */
   "youtube-lyrics-syncing": {
     ...BASE,
@@ -369,6 +400,16 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     sync: { status: "preparing", percent: 42 },
     youtube: YT_PLAYING,
   },
+  /** A sincronia concluída (tela 11): o selo com ✓ na faixa reservada (parado na galeria, sem depender do relógio). */
+  "youtube-sync-done": { ...BASE, name: "youtube-sync-done", cover: COVERS.dark, surface: "youtube", sync: { status: "corrected" }, youtube: YT_PLAYING },
+  /** Os estados do player (tela 11), na linha de informação sob o vídeo, com o retângulo do vídeo intacto. */
+  "youtube-loading": { ...BASE, name: "youtube-loading", cover: COVERS.dark, surface: "youtube", isPlaying: false, youtube: YT_LOADING },
+  "youtube-failed": { ...BASE, name: "youtube-failed", cover: COVERS.dark, surface: "youtube", isPlaying: false, youtube: YT_FAILED },
+  "youtube-blocked": { ...BASE, name: "youtube-blocked", cover: COVERS.dark, surface: "youtube", isPlaying: false, youtube: YT_BLOCKED },
+  /** A janela mínima do modo (480×536): o vídeo de 480×270, a linha de informação e a letra num painel de 146. */
+  "youtube-min": { ...BASE, name: "youtube-min", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING },
+  /** Título, canal e uma linha de 120 caracteres sem espaço: reticências na linha de informação, a letra quebra no painel. */
+  "youtube-long": { ...BASE, name: "youtube-long", cover: COVERS.dark, surface: "youtube", lines: LONG_LINES, youtube: YT_LONG },
   /** A busca da barra na janela comum: no retângulo da letra, embaixo da barra (uma coluna). */
   "playing1col-tall-search": {
     ...BASE,

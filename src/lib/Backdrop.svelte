@@ -14,20 +14,32 @@
    * this one is read, the flat fallback with the gradient shows instead, never a black slab and never the
    * previous cover. A cover that cannot be read is shown with the darkest veil, which passes on any cover.
    * It takes no pointer; it marks the area as the window's drag region.
+   *
+   * `cellsRead` (bindable, for the YouTube mode's `data-player-backdrop`): this very `src` was read.
    */
-  let { src, aspect }: { src: string | null; aspect: "square" | "16:9" } = $props();
+  let {
+    src,
+    aspect,
+    cellsRead = $bindable(false),
+  }: { src: string | null; aspect: "square" | "16:9"; cellsRead?: boolean } = $props();
 
   let read = $state<Stamp<number>>(null);
+  let found = $state<Stamp<boolean>>(null);
   $effect(() => {
     const cover = src;
     if (cover === null) return;
     let cancelled = false;
     void coverCells(cover, aspect).then((cells) => {
-      if (!cancelled) read = { key: cover, value: cells === null ? BACKDROP.maxExtra : veilFor(cells.value) };
+      if (cancelled) return;
+      read = { key: cover, value: cells === null ? BACKDROP.maxExtra : veilFor(cells.value) };
+      found = { key: cover, value: cells !== null };
     });
     return () => {
       cancelled = true;
     };
+  });
+  $effect(() => {
+    cellsRead = stamped(found, src) ?? false;
   });
   /** The cover is shown once it was read for this very `src`. */
   const ready = $derived(stamped(read, src) !== null);

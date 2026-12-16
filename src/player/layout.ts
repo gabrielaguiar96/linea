@@ -1,57 +1,51 @@
-// Where the YouTube surface puts its pieces: the pill bar on top, the video, the title and
-// transport strip right under the video, and the panel (lyrics, queue, search, key). One rule.
-// Nothing ever overlaps the video (YouTube's Required Minimum Functionality), and the video is never
-// below 480 × 270 inside the mode's 480 × 520 minimum window.
-import { CHROME_ROW_HEIGHT } from "../lib/design";
+// Where the YouTube surface puts its pieces: the 48 px top bar across the window, the video right under
+// it, the info strip (title, transport, progress) right under the video, and the panel (lyrics, queue,
+// search). One rule. Nothing ever overlaps the video (YouTube's Required Minimum Functionality), and the
+// video is never below 480 × 270 inside the mode's 480 × 536 minimum window. The window's one background
+// (the thumbnail, blurred, `Backdrop`) is behind all of it; there is no area of its own for it here.
+import { TOP_BAR } from "../lib/look";
 
 export type Rect = { x: number; y: number; width: number; height: number };
 
-/**
- * `backdrop`: the area the video lives in (the pill bar, the video and the strip, and the bands the
- * 16:9 video leaves around them), painted with the thumbnail, blurred and tinted, BEHIND them all.
- * It never reaches the panel, whose glass column (beside) or tint (below) stays as it is.
- */
 export type PlayerLayout = {
   mode: "beside" | "below";
   header: Rect;
   video: Rect;
   strip: Rect;
   panel: Rect;
-  backdrop: Rect;
-  /** The backdrop's parts outside the pill bar, the video and the strip (the bands the 16:9 video
-   *  leaves): they drag the window, as the pill bar and the strip do. None of them holds any of the
-   *  video, so the video never drags. */
+  /** The video's column minus the video and the strip: the empty space the 16:9 video leaves around
+   *  them, top, bottom, left and right, only the non-empty ones. They drag the window, as the bar and
+   *  the strip do. None of them holds any of the video, so the video never drags. */
   bands: Rect[];
 };
 
-/** The backdrop minus the pill bar (its top), the video and the strip (its column under the bar). */
-function bandsOf(backdrop: Rect, header: Rect, video: Rect, strip: Rect): Rect[] {
-  const top = header.y + header.height;
-  const columnBottom = strip.y + strip.height;
+/** `column` minus the video and the strip under it, top, bottom, left and right, only the non-empty ones. */
+function bandsOf(column: Rect, video: Rect, strip: Rect): Rect[] {
+  const columnBottom = column.y + column.height;
+  const stripBottom = strip.y + strip.height;
   const right = video.x + video.width;
   return [
-    { x: backdrop.x, y: top, width: backdrop.width, height: video.y - top },
-    { x: backdrop.x, y: columnBottom, width: backdrop.width, height: backdrop.y + backdrop.height - columnBottom },
-    { x: backdrop.x, y: video.y, width: video.x - backdrop.x, height: columnBottom - video.y },
-    { x: right, y: video.y, width: backdrop.x + backdrop.width - right, height: columnBottom - video.y },
+    { x: column.x, y: column.y, width: column.width, height: video.y - column.y },
+    { x: column.x, y: stripBottom, width: column.width, height: columnBottom - stripBottom },
+    { x: column.x, y: video.y, width: video.x - column.x, height: stripBottom - video.y },
+    { x: right, y: video.y, width: column.x + column.width - right, height: stripBottom - video.y },
   ].filter((r) => r.width > 0 && r.height > 0);
 }
 
-/** The mode's smallest window: the 480 × 270 video, the pill bar, the strip and a panel below. */
-export const PLAYER_MIN_SIZE = { width: 480, height: 520 } as const;
+/** The info strip under the video: the 44 px line (title and artist or the player's note, and the
+ *  compact transport) and the 28 px progress with its times. */
+export const STRIP_HEIGHT = 72;
+
+/** The mode's smallest window: the 48 px bar, the 480 × 270 video, the strip and a 146 px panel below. */
+export const PLAYER_MIN_SIZE = { width: 480, height: 536 } as const;
 /** The mode's first size, until the owner resizes it (`lastPlayerSize`). */
 export const PLAYER_DEFAULT_SIZE = { width: 960, height: 600 } as const;
 
 /** The smallest video the mode shows (YouTube's minimum embed size). */
 export const VIDEO_MIN = { width: 480, height: 270 } as const;
 
-/**
- * The title and transport strip under the video: the old corner's 50 px play button with 8 px above
- * and below (`PlayingTwoCol`'s `.ptc__play`). It is the most the 480 × 520 window gives after the
- * pill bar and the 270 px video while still leaving the panel 146 px: the queue's header and one card,
- * or the search's compact field and one whole result card (`searchFit.test.ts`).
- */
-export const STRIP_HEIGHT = 66;
+/** The most the video stays in from its column's sides: `(area − 480) / 2`, up to this. */
+export const VIDEO_INSET_MAX = 16;
 
 /** The window's rounded corners (`--panel-radius`): the video never reaches one. */
 export const WINDOW_RADIUS = 18;
@@ -62,9 +56,9 @@ export function videoFits(video: Rect): boolean {
   return video.width >= VIDEO_MIN.width && video.height >= VIDEO_MIN.height;
 }
 
-/** The panel's height below the strip never goes under this: 520 − 38 − 270 − 66 = 146 at the
- *  mode's minimum, the most a 520-tall window gives while keeping the 480 × 270 video. It holds the
- *  search field (compact, `searchFit.ts`) and one whole result card, or the queue's header and one card. */
+/** The panel's height below the strip never goes under this: 536 − 48 − 270 − 72 = 146 at the mode's
+ *  minimum. It holds the search field (compact, `searchFit.ts`) and one whole result card, or the
+ *  queue's header and one row. */
 export const BELOW_PANEL_MIN = 146;
 const PANEL_SHARE = 0.36;
 const PANEL_MIN = 320;
@@ -82,59 +76,50 @@ function fit16x9(width: number, height: number): { width: number; height: number
 }
 
 /**
- * - `beside` when the window is at least 800 wide and 1.3 times wider than tall (the old two-column
- *   screen): the panel on the right, full height, `clamp(round(width × 0.36), 320, 440)` wide. The
- *   pill bar spans the left area only. The video takes the rest of the left area, 16:9, centred
- *   across; the video and its strip, together, are centred in the height under the pill bar (the
- *   bands left above and below are filled by the backdrop, the thumbnail blurred, as the old cover
- *   column was by the cover: centred, the video sits framed in it, as the old cover sat centred);
- * - `below` otherwise (the old one-column screen): the pill bar across, the video under it the full
- *   width, `min(round(width × 9 / 16), free height − strip − 146)` tall (its width drops to keep
- *   16:9), the strip under the video and the panel under the strip;
- * - the strip has the video's x and width: the title starts at the video's left edge and the
- *   transport ends at its right edge;
- * - no margin beside the video when the width limits it, so 480 × 270 fits in 480 × 520.
+ * - the bar is `{ 0, 0, w, 48 }` in both modes;
+ * - `beside` when the window is at least 800 wide and 1.3 times wider than tall: the panel on the right,
+ *   under the bar, `clamp(round(w × 0.36), 320, 440)` wide; the video's area is the rest of the width;
+ * - `below` otherwise: the video's area is the whole width, and the panel takes what is left under the
+ *   strip, never less than 146;
+ * - the video is the largest 16:9 in the area less `inset` on each side (`clamp((area − 480) / 2, 0, 16)`)
+ *   by the height under the bar less the strip (and less the panel's 146, below), centred across the
+ *   area, right under the bar (`y = 48`);
+ * - the strip has the video's x and width: the title starts at the video's left edge and the transport
+ *   ends at its right edge;
+ * - whatever the video's column has left over (`bands`) is the window's one background.
  */
 export function playerLayout(width: number, height: number): PlayerLayout {
   const w = Math.max(0, Math.floor(width));
   const h = Math.max(0, Math.floor(height));
-  const top = Math.min(CHROME_ROW_HEIGHT, h);
+  const top = Math.min(TOP_BAR.height, h);
   const free = h - top;
   const strip = Math.min(STRIP_HEIGHT, free);
+  const beside = w >= 800 && w / Math.max(1, h) >= 1.3;
+  const panelWidth = beside ? clamp(Math.round(w * PANEL_SHARE), PANEL_MIN, PANEL_MAX) : 0;
+  const area = w - panelWidth;
+  const inset = clamp((area - VIDEO_MIN.width) / 2, 0, VIDEO_INSET_MAX);
+  const video = fit16x9(area - 2 * inset, free - strip - (beside ? 0 : BELOW_PANEL_MIN));
+  const videoRect = { x: Math.floor((area - video.width) / 2), y: top, ...video };
+  const stripRect = { x: videoRect.x, y: top + video.height, width: video.width, height: strip };
+  const stripBottom = stripRect.y + strip;
+  const header = { x: 0, y: 0, width: w, height: top };
 
-  if (w >= 800 && w / Math.max(1, h) >= 1.3) {
-    const panelWidth = clamp(Math.round(w * PANEL_SHARE), PANEL_MIN, PANEL_MAX);
-    const area = w - panelWidth;
-    const video = fit16x9(area, free - strip);
-    const videoY = top + Math.floor((free - strip - video.height) / 2);
-    const videoX = Math.floor((area - video.width) / 2);
-    const rects = {
-      header: { x: 0, y: 0, width: area, height: top },
-      video: { x: videoX, y: videoY, ...video },
-      strip: { x: videoX, y: videoY + video.height, width: video.width, height: strip },
-      backdrop: { x: 0, y: 0, width: area, height: h },
-    };
+  if (beside) {
     return {
       mode: "beside",
-      ...rects,
-      panel: { x: area, y: 0, width: panelWidth, height: h },
-      bands: bandsOf(rects.backdrop, rects.header, rects.video, rects.strip),
+      header,
+      video: videoRect,
+      strip: stripRect,
+      panel: { x: area, y: top, width: panelWidth, height: free },
+      bands: bandsOf({ x: 0, y: top, width: area, height: free }, videoRect, stripRect),
     };
   }
-
-  const video = fit16x9(w, Math.max(0, Math.min(Math.round((w * 9) / 16), free - strip - BELOW_PANEL_MIN)));
-  const videoX = Math.floor((w - video.width) / 2);
-  const panelTop = top + video.height + strip;
-  const rects = {
-    header: { x: 0, y: 0, width: w, height: top },
-    video: { x: videoX, y: top, ...video },
-    strip: { x: videoX, y: top + video.height, width: video.width, height: strip },
-    backdrop: { x: 0, y: 0, width: w, height: Math.min(h, panelTop) },
-  };
   return {
     mode: "below",
-    ...rects,
-    panel: { x: 0, y: panelTop, width: w, height: Math.max(0, h - panelTop) },
-    bands: bandsOf(rects.backdrop, rects.header, rects.video, rects.strip),
+    header,
+    video: videoRect,
+    strip: stripRect,
+    panel: { x: 0, y: stripBottom, width: w, height: Math.max(0, h - stripBottom) },
+    bands: bandsOf({ x: 0, y: top, width: w, height: stripBottom - top }, videoRect, stripRect),
   };
 }

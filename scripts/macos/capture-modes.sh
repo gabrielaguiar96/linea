@@ -135,9 +135,9 @@ shoot nolyrics 3
 # at 212 and its top at 46, under the Dock from about 712: every shot is at most 812 wide (the mode's
 # own 960 × 600 would put the right of the panel off the screen) and at most 660 tall. `youtube` at
 # 800 × 600, the narrowest beside (at least 800 wide and 1.3 times wider than tall), where the video is
-# at its 480 × 270 minimum; beside at 810 × 520; below (the panel under the video) at 520 × 660.
-# The two items carry the fake's thumbnails (its `i.ytimg.com`-shaped frames), so the surface wears
-# its tint and the video's area its blurred thumbnail here too; the fake player's video is black.
+# at its 480 × 270 minimum; beside at 810 × 536 (the mode's minimum height); below (the panel under the
+# video) at 520 × 660. The two items carry the fake's thumbnails (its `i.ytimg.com`-shaped frames), so
+# the window's one background is the blurred thumbnail here too; the fake player's video is black.
 ctl fake --clear >/dev/null
 ctl player add --id lineaplay01 --title "Linea player one" --channel "Linea E2E" --duration 20000 --thumbnail "$LINEA_INNERTUBE_URL/vi/lineaplay01/hq720.jpg" >/dev/null
 ctl player add --id lineaplay02 --title "Linea player two" --channel "Linea E2E" --duration 20000 --thumbnail "$LINEA_INNERTUBE_URL/vi/lineaplay02/hq720.jpg" >/dev/null
@@ -150,7 +150,7 @@ playFirst() {
 }
 playFirst
 ctl window --size 800x600 >/dev/null; shoot youtube 3
-ctl window --size 810x520 >/dev/null; shoot youtube-beside-lyrics
+ctl window --size 810x536 >/dev/null; shoot youtube-beside-lyrics
 ctl window --size 520x660 >/dev/null; shoot youtube-below-lyrics
 ctl click "[data-player-tab=queue]" >/dev/null; shoot youtube-below-queue
 # The search, as a person types it (the input's own `input` event, then the button), in both layouts;
@@ -159,7 +159,7 @@ playFirst
 ctl click "[data-player-tab=search]" >/dev/null
 typeSearch
 shoot youtube-below-search
-ctl window --size 810x520 >/dev/null; shoot youtube-beside-search
+ctl window --size 810x536 >/dev/null; shoot youtube-beside-search
 playFirst
 ctl click "[data-player-tab=queue]" >/dev/null; shoot youtube-beside-queue
 ctl player clear >/dev/null
