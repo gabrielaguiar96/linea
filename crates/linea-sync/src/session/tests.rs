@@ -150,7 +150,7 @@ impl AudioFetcher for FakeFetcher {
             gate.notified().await;
         }
         if self.fail_find {
-            return Err(FetchError::Failed("search failed".into()));
+            return Err(FetchError::Search("search failed".into()));
         }
         Ok(self.id.clone())
     }

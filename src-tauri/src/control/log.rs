@@ -1,8 +1,8 @@
 //! The control build's log: tracing events on stderr, which every test runner keeps as the app's
 //! `app.log` (run-linux.sh, run-app.ts). At info, the track's pipeline from its detection: the hub
 //! (`linea_core::playback`: the track, its lyrics, its cover, the session's start), the sync
-//! (`linea_sync`: each step's time, each chunk's, and why a session ended), the sync's search
-//! (`linea_lib::sync_search`) and the system player's reports (`linea_media`: a track gone blank and
+//! (`linea_sync`: each step's time, each chunk's, why a session ended, and the sync's search,
+//! `linea_sync::fetch::searched`) and the system player's reports (`linea_media`: a track gone blank and
 //! held for its grace, a player leaving the bus, normal events at info); everything else at warn, so
 //! a warning is a real problem. Each pipeline line carries `at_ms`, the ms
 //! since the track was detected. Release builds have no subscriber; this is not the
@@ -19,7 +19,6 @@ where
     let filter = Targets::new()
         .with_target("linea_sync", LevelFilter::INFO)
         .with_target("linea_core::playback", LevelFilter::INFO)
-        .with_target("linea_lib::sync_search", LevelFilter::INFO)
         .with_target("linea_media", LevelFilter::INFO)
         .with_default(LevelFilter::WARN);
     Registry::default().with(tracing_subscriber::fmt::layer().with_ansi(false).with_writer(writer)).with(filter)
@@ -65,7 +64,7 @@ mod tests {
             tracing::info!(target: "linea_sync::session", ms = 812, "sync audio downloaded");
             tracing::warn!(target: "linea_sync::session", step = "download", error = "ERROR: HTTP Error 403: Forbidden", "sync unavailable");
             tracing::info!(target: "linea_core::playback::hub", at_ms = 0, "track detected");
-            tracing::info!(target: "linea_lib::sync_search", how = "youtube-videos", "sync search");
+            tracing::info!(target: "linea_sync::fetch::searched", how = "youtube-videos", "sync search");
             tracing::info!(target: "linea_lib::player", "an info line from elsewhere");
             tracing::info!(target: "linea_core::lyrics::resolve", "an info line from the resolver");
             tracing::info!(target: "linea_media::latest", "media track blank: held for the grace");

@@ -1,4 +1,4 @@
-use super::ytdlp::{check_video_id, download_args, parse_results, search_args, update_due, ytdlp_asset};
+use super::ytdlp::{check_video_id, download_args, update_due, ytdlp_asset};
 use super::*;
 
 fn cand(id: &str, title: &str, channel: &str, seconds: u64) -> Candidate {
@@ -96,10 +96,6 @@ fn pick_none_when_no_duration_matches() {
 
 #[test]
 fn ytdlp_args_are_fixed() {
-    assert_eq!(
-        search_args("Olivia Rodrigo", "the cure"),
-        ["--flat-playlist", "--dump-json", "--no-js-runtimes", "--no-warnings", "ytsearch5:Olivia Rodrigo the cure"]
-    );
     let args = download_args("OA2YUsJyQI0", Path::new("/tmp/d"));
     assert_eq!(
         args[..5],
@@ -108,30 +104,6 @@ fn ytdlp_args_are_fixed() {
     assert_eq!(args[5], Path::new("/tmp/d").join("OA2YUsJyQI0.%(ext)s").display().to_string());
     assert_eq!(args[6], "https://www.youtube.com/watch?v=OA2YUsJyQI0");
     assert_eq!(args.len(), 7);
-}
-
-#[test]
-fn a_hostile_title_stays_one_search_argument() {
-    let args = search_args("Artist $(touch pwned)", "-x; rm -rf ~ `id` \"q\"");
-    assert_eq!(args.len(), 5);
-    assert_eq!(args[4], "ytsearch5:Artist $(touch pwned) -x; rm -rf ~ `id` \"q\"");
-    assert!(args[..4].iter().all(|a| a.starts_with("--")));
-}
-
-#[test]
-fn search_output_becomes_candidates() {
-    let out = concat!(
-        r#"{"id":"a","title":"T","channel":"C","uploader":"U","duration":214.4}"#,
-        "\n",
-        r#"{"id":"b","title":"T2","channel":null,"uploader":"U2","duration":200}"#,
-        "\n",
-        r#"{"id":"live","title":"stream","channel":"C","duration":null}"#,
-        "\nnot json\n",
-    );
-    assert_eq!(parse_results(out), [
-        Candidate { id: "a".into(), title: "T".into(), channel: "C".into(), duration_ms: 214_400 },
-        Candidate { id: "b".into(), title: "T2".into(), channel: "U2".into(), duration_ms: 200_000 },
-    ]);
 }
 
 #[test]
@@ -200,7 +172,7 @@ mod fake {
     }
 
     /// Only stops a hang, never a budget for work a loaded machine can slow down. The tests that
-    /// wait on a call give it this limit too (`with_limits`), so it never ends on its own first.
+    /// wait on a call give it this limit too (`with_limit`), so it never ends on its own first.
     const HANG: Duration = Duration::from_secs(120);
 
     /// Waits until `done` holds, checking every 10 ms; fails with `what` after [`HANG`].
@@ -224,51 +196,51 @@ mod fake {
     /// Reads the `-o` template into `$out` (it still holds `%(ext)s`, which the fakes expand).
     const OUT: &str = r#"while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done"#;
 
-    const SEARCH_OUTPUT: &str = r#"
-echo '{"id":"live1","title":"the cure (Live)","channel":"Olivia","duration":214}'
-echo '{"id":"topic1","title":"the cure","channel":"Olivia Rodrigo - Topic","duration":214.2}'
-echo '{"id":"nodur","title":"the cure","channel":"Olivia","duration":null}'
-"#;
+    /// A download that writes its `.webm` where `-o` says.
+    fn writes_audio() -> String {
+        format!("{OUT}; echo audio > \"$(echo \"$out\" | sed 's/%(ext)s/webm/')\"")
+    }
 
     #[tokio::test]
-    async fn the_on_demand_ytdlp_provisions_on_the_first_find() {
+    async fn the_on_demand_ytdlp_provisions_on_the_first_download() {
         let cache = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
         let ytdlp = OnDemandYtDlp::new(cache.path().to_path_buf());
         assert_eq!(std::fs::read_dir(cache.path()).unwrap().count(), 0, "nothing provisioned before the first use");
-        // A binary already in `<cache>/bin` is used as is (no download).
+        // A binary already in `<cache>/bin` is used as is (no download of it).
         let bin = cache.path().join("bin");
         std::fs::create_dir(&bin).unwrap();
-        fake_ytdlp(&bin, SEARCH_OUTPUT);
-        let found = ytdlp.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await.unwrap();
-        assert_eq!(found.as_deref(), Some("topic1"));
+        fake_ytdlp(&bin, &writes_audio());
+        let file = ytdlp.download("OA2YUsJyQI0", out.path()).await.unwrap();
+        assert_eq!(file, out.path().join("OA2YUsJyQI0.webm"));
         assert_eq!(calls(&bin).len(), 1);
     }
 
     #[tokio::test]
     async fn a_failed_ytdlp_provisioning_is_the_error_of_that_call_and_the_next_one_tries_again() {
         let cache = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
         let ytdlp = OnDemandYtDlp::new(cache.path().to_path_buf());
         // `<cache>/bin` is a file: nothing can be provisioned, without any network.
         std::fs::write(cache.path().join("bin"), b"not a directory").unwrap();
-        assert!(matches!(ytdlp.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await, Err(FetchError::Io(_))));
+        assert!(matches!(ytdlp.download("OA2YUsJyQI0", out.path()).await, Err(FetchError::Io(_))));
         // Fixed: the next call provisions it.
         std::fs::remove_file(cache.path().join("bin")).unwrap();
         let bin = cache.path().join("bin");
         std::fs::create_dir(&bin).unwrap();
-        fake_ytdlp(&bin, SEARCH_OUTPUT);
-        let found = ytdlp.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await.unwrap();
-        assert_eq!(found.as_deref(), Some("topic1"));
+        fake_ytdlp(&bin, &writes_audio());
+        assert!(ytdlp.download("OA2YUsJyQI0", out.path()).await.is_ok());
     }
 
-    /// A known id is checked, never searched or fetched: the fake yt-dlp would leave a call, and the
-    /// on-demand one would provision `<cache>/bin`.
+    /// A known id is checked, never fetched: the fake yt-dlp would leave a call, and the on-demand
+    /// one would provision `<cache>/bin`.
     #[test]
     fn ytdlp_known_checks_the_id_without_running_it() {
         let dir = tempfile::tempdir().unwrap();
         let ytdlp = fake_ytdlp(dir.path(), "true");
         let cache = tempfile::tempdir().unwrap();
         let on_demand = OnDemandYtDlp::new(cache.path().to_path_buf());
-        let fetchers: [&dyn AudioFetcher; 2] = [&ytdlp, &on_demand];
+        let fetchers: [&dyn AudioDownload; 2] = [&ytdlp, &on_demand];
         for fetcher in fetchers {
             assert_eq!(fetcher.known("OA2YUsJyQI0").unwrap().as_deref(), Some("OA2YUsJyQI0"));
             assert_eq!(fetcher.known("a-_9ZbcdEF0").unwrap().as_deref(), Some("a-_9ZbcdEF0"));
@@ -278,17 +250,6 @@ echo '{"id":"nodur","title":"the cure","channel":"Olivia","duration":null}'
         }
         assert!(calls(dir.path()).is_empty(), "yt-dlp never ran");
         assert_eq!(std::fs::read_dir(cache.path()).unwrap().count(), 0, "nothing provisioned");
-    }
-
-    #[tokio::test]
-    async fn find_runs_the_search_and_applies_the_rule() {
-        let dir = tempfile::tempdir().unwrap();
-        let ytdlp = fake_ytdlp(dir.path(), SEARCH_OUTPUT);
-        let app = ytdlp.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await.unwrap();
-        assert_eq!(app.as_deref(), Some("topic1"));
-        let browser = ytdlp.find(SourceKind::Browser, "the cure (Live)", "Olivia Rodrigo", 214_000).await.unwrap();
-        assert_eq!(browser.as_deref(), Some("live1"));
-        assert_eq!(calls(dir.path())[0], search_args("Olivia Rodrigo", "the cure").join(" "));
     }
 
     #[tokio::test]
@@ -360,11 +321,6 @@ echo audio > \"$f\"",
             assert!(ytdlp.download("abc", out.path()).await.is_err());
             assert_eq!(calls(dir.path()).len(), 1, "{error}");
         }
-        // A search is never retried on a refusal: only the download is (the owner's rule).
-        let dir = tempfile::tempdir().unwrap();
-        let ytdlp = fake_ytdlp(dir.path(), &format!("echo \"{REFUSED}\" >&2; exit 1"));
-        assert!(ytdlp.find(SourceKind::App, "t", "a", 1000).await.is_err());
-        assert_eq!(calls(dir.path()).len(), 1);
     }
 
     #[tokio::test]
@@ -431,10 +387,11 @@ echo "{REFUSED}" >&2; exit 1"#,
         let dir = tempfile::tempdir().unwrap();
         let pid_file = dir.path().join("pid");
         // It would outlive the test's guard on its own: only the dropped call can end it in time.
-        let ytdlp = std::sync::Arc::new(fake_ytdlp(dir.path(), &format!("echo $$ > '{}'; exec sleep 600", pid_file.display())).with_limits(HANG));
+        let out = tempfile::tempdir().unwrap();
+        let ytdlp = std::sync::Arc::new(fake_ytdlp(dir.path(), &format!("echo $$ > '{}'; exec sleep 600", pid_file.display())).with_limit(HANG));
         let task = tokio::spawn({
-            let ytdlp = ytdlp.clone();
-            async move { ytdlp.find(SourceKind::App, "t", "a", 1000).await }
+            let (ytdlp, out) = (ytdlp.clone(), out.path().to_path_buf());
+            async move { ytdlp.download("abc", &out).await }
         });
         let written = || std::fs::read_to_string(&pid_file).ok().filter(|p| p.ends_with('\n'));
         until("the fake never started", || written().is_some() || task.is_finished()).await;
@@ -451,53 +408,43 @@ echo "{REFUSED}" >&2; exit 1"#,
     #[tokio::test]
     async fn extraction_error_triggers_one_update_per_day() {
         let dir = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
         let ytdlp = fake_ytdlp(
             dir.path(),
             r#"[ "$1" = "-U" ] && { echo "Updated yt-dlp"; exit 0; }
 echo "ERROR: [youtube] abc: Sign in to confirm you are not a bot" >&2; exit 1"#,
         );
-        let first = ytdlp.find(SourceKind::App, "t", "a", 1000).await.unwrap_err();
+        let first = ytdlp.download("abc", out.path()).await.unwrap_err();
         assert!(matches!(&first, FetchError::Failed(text) if text.contains("[youtube]")), "{first}");
         // Failed, `-U`, retried once.
         let after_first = calls(dir.path());
         assert_eq!(after_first.len(), 3, "{after_first:?}");
         assert_eq!(after_first[1], "-U");
         assert_eq!(after_first[0], after_first[2]);
-        assert!(ytdlp.find(SourceKind::App, "t", "a", 1000).await.is_err());
+        assert!(ytdlp.download("abc", out.path()).await.is_err());
         let all = calls(dir.path());
         assert_eq!(all.len(), 4, "{all:?}");
         assert_eq!(all.iter().filter(|c| *c == "-U").count(), 1);
         // The time is on disk: a new handle (an app restart) does not update either.
         let again = YtDlp::with_binary(dir.path().join("yt-dlp"));
-        assert!(again.find(SourceKind::App, "t", "a", 1000).await.is_err());
+        assert!(again.download("abc", out.path()).await.is_err());
         assert_eq!(calls(dir.path()).iter().filter(|c| *c == "-U").count(), 1);
     }
 
     #[tokio::test]
     async fn the_retry_after_an_update_can_succeed() {
         let dir = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
         let body = format!(
             r#"[ "$1" = "-U" ] && {{ touch '{u}'; exit 0; }}
-[ -f '{u}' ] && {{ {SEARCH_OUTPUT}
-exit 0; }}
-echo "ERROR: [youtube] abc: extractor is outdated" >&2"#,
-            u = dir.path().join("updated").display()
+[ -f '{u}' ] && {{ {audio}; exit 0; }}
+echo "ERROR: [youtube] abc: extractor is outdated" >&2; exit 1"#,
+            u = dir.path().join("updated").display(),
+            audio = writes_audio()
         );
         let ytdlp = fake_ytdlp(dir.path(), &body);
-        let found = ytdlp.find(SourceKind::App, "the cure", "Olivia Rodrigo", 214_000).await.unwrap();
-        assert_eq!(found.as_deref(), Some("topic1"));
-    }
-
-    #[tokio::test]
-    async fn a_hostile_title_reaches_yt_dlp_as_one_argument_and_runs_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        let ytdlp = fake_ytdlp(dir.path(), &format!("printf '%s\\n' \"$#\" \"$5\" > '{}'", dir.path().join("argv").display()));
-        let pwned = dir.path().join("pwned");
-        let artist = format!("A $(touch '{0}') `touch '{0}'`", pwned.display());
-        ytdlp.find(SourceKind::App, "-x; rm -rf ~", &artist, 1000).await.unwrap();
-        let argv = std::fs::read_to_string(dir.path().join("argv")).unwrap();
-        assert_eq!(argv, format!("5\nytsearch5:{artist} -x; rm -rf ~\n"));
-        assert!(!pwned.exists());
+        let file = ytdlp.download("abc", out.path()).await.unwrap();
+        assert_eq!(file, out.path().join("abc.webm"));
     }
 
     #[tokio::test]
@@ -508,7 +455,7 @@ echo "ERROR: [youtube] abc: extractor is outdated" >&2"#,
             dir.path(),
             &format!("{OUT}; f=\"$(echo \"$out\" | sed 's/%(ext)s/webm/')\"; echo x > \"$f.part\"; echo x > \"$f.ytdl\"; exec sleep 600"),
         )
-        .with_limits(HANG));
+        .with_limit(HANG));
         let task = tokio::spawn({
             let (ytdlp, out) = (ytdlp.clone(), out.path().to_path_buf());
             async move { ytdlp.download("abc", &out).await }
@@ -527,16 +474,18 @@ echo "ERROR: [youtube] abc: extractor is outdated" >&2"#,
     #[tokio::test]
     async fn text_that_only_mentions_an_extraction_error_does_not_update() {
         let dir = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
         let ytdlp = fake_ytdlp(dir.path(), r#"echo "ERROR: Unable to download webpage (see ERROR: [youtube] docs)" >&2"#);
-        assert!(ytdlp.find(SourceKind::App, "t", "a", 1000).await.is_err());
+        assert!(ytdlp.download("abc", out.path()).await.is_err());
         assert_eq!(calls(dir.path()).len(), 1);
     }
 
     #[tokio::test]
     async fn a_network_error_does_not_update() {
         let dir = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
         let ytdlp = fake_ytdlp(dir.path(), r#"echo "ERROR: Unable to download webpage: timed out" >&2"#);
-        assert!(ytdlp.find(SourceKind::App, "t", "a", 1000).await.is_err());
+        assert!(ytdlp.download("abc", out.path()).await.is_err());
         assert_eq!(calls(dir.path()).len(), 1);
     }
 

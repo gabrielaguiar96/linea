@@ -4,7 +4,7 @@
 //!   ([`YouTubeMusic`], songs and videos);
 //! - the audio sync's equivalent upload ("which exact video is playing"): YouTube's own video search
 //!   ([`YouTubeVideos`], the WEB client with the "Type: Video" filter), which finds the playing
-//!   upload where YouTube Music leaves it out (measured 2026-12-15: `src-tauri/src/sync_search.rs`).
+//!   upload where YouTube Music leaves it out (measured 2026-12-15: `crates/linea-sync/src/fetch/searched.rs`).
 mod music;
 mod videos;
 #[cfg(test)]
