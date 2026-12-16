@@ -707,6 +707,46 @@ fn quit_never_waits_for_a_delivery_and_its_save_is_the_last() {
 }
 
 #[test]
+fn a_save_made_while_quit_delivers_its_stop_is_never_overwritten_by_an_older_one() {
+    use std::sync::mpsc;
+    // Quit's own thread delivers its Stop, and the sink has not returned; meanwhile another thread
+    // changes the queue (a save, queued behind the Stop). That save must not be followed by an older
+    // queue: quit writes the latest state.
+    let saved = Arc::new(Mutex::new(Vec::<Queue>::new()));
+    let (entered_tx, entered) = mpsc::channel::<()>();
+    let (release_tx, release) = mpsc::channel::<()>();
+    let release = Mutex::new(release);
+    let kept = saved.clone();
+    let sink: Arc<dyn Fn(PlayerCommand) + Send + Sync> = Arc::new(move |command| {
+        if command == PlayerCommand::Stop {
+            entered_tx.send(()).unwrap();
+            release.lock().unwrap().recv().unwrap();
+        }
+    });
+    let player = Arc::new(
+        YouTubePlayer::with_own_cell(queue_of(&["a", "b"]), sink, Arc::new(move |queue: &Queue| kept.lock().unwrap().push(queue.clone())), OwnCell::default())
+            .with_clock(Arc::new(|| T + 1_000)),
+    );
+    player.show();
+    player.frame_ready(player.state().session);
+    player.queue(QueueOp::Play { index: 0 });
+    player.report(report("a", ReportedState::Playing, 60_000, T + 1_000));
+    let quitting = { let player = player.clone(); std::thread::spawn(move || player.quit()) };
+    entered.recv().unwrap();
+    player.queue(QueueOp::Move { from: 0, to: 1 });
+    let moved: Vec<String> = player.state().queue.iter().map(|item| item.video_id.clone()).collect();
+    assert_eq!(moved, ["b", "a"]);
+    release_tx.send(()).unwrap();
+    quitting.join().unwrap();
+    let saves = saved.lock().unwrap().clone();
+    let order = |queue: &Queue| queue.items.iter().map(|item| item.video_id.clone()).collect::<Vec<_>>();
+    assert_eq!(order(saves.last().unwrap()), moved, "the last save on disk has the move");
+    let first_moved = saves.iter().position(|queue| order(queue) == moved).unwrap();
+    assert!(saves[first_moved..].iter().all(|queue| order(queue) == moved), "no older queue after the newer one: {saves:?}");
+    assert_eq!(saves.last().unwrap().position_ms, 60_000, "and where the video was");
+}
+
+#[test]
 fn quit_saves_where_the_video_was_while_another_thread_delivers() {
     use std::sync::mpsc;
     let saved = Arc::new(Mutex::new(Vec::<Queue>::new()));

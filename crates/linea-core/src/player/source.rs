@@ -658,7 +658,8 @@ impl YouTubePlayer {
     /// [`hide`], and this thread writes the save itself before returning, never waiting for a command
     /// another thread is delivering (a `Show` may need the very thread that is quitting). The rule:
     /// - quit's save is the last: the saves still queued are dropped (each save is the whole queue,
-    ///   and quit's is the newest) and none reaches the persist after it;
+    ///   and quit's, the state read after the outbox closed, is the newest) and none reaches the
+    ///   persist after it;
     /// - it waits only for a save already being written (a disk write);
     /// - the `Stop` goes like any command: delivered here, or queued behind the delivery in progress.
     ///
@@ -666,10 +667,9 @@ impl YouTubePlayer {
     ///
     /// [`hide`]: Self::hide
     pub fn quit(&self) {
-        let last = self.step(|inner, fx| {
+        self.step(|inner, fx| {
             inner.hide(fx);
             fx.save = None;
-            inner.queue.clone()
         });
         {
             let mut outbox = lock(&self.outbox);
@@ -679,7 +679,11 @@ impl YouTubePlayer {
             outbox.effects.retain(|effect| !matches!(effect, Effect::Save(_)));
             outbox.closed = true;
         }
+        // The outbox is closed: no save reaches the persist from now on. What quit writes is the
+        // state as it is now, taken after any save written before the close, so a step that saved
+        // between quit's own step and the close is never overwritten by an older queue.
         let _writing = lock(&self.writing);
+        let last = lock(&self.inner).queue.clone();
         (self.persist)(&last);
     }
 
