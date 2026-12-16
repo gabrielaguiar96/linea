@@ -57,7 +57,10 @@ export const MARKED_BOXES = `(() => {
         clips.push({ x: r.x, y: r.y, width: r.width, height: r.height, scrollsX: scrolls(style.overflowX), scrollsY: scrolls(style.overflowY) });
       }
       if (style.position === "fixed") break;
-      a = style.position === "absolute" ? a.offsetParent : a.parentElement;
+      // An svg has no \`offsetParent\` (undefined), and an HTML box's is null in a fixed or undisplayed
+      // ancestor: either way the walk goes on by the parent, so no ancestor's clip is dropped. This runs
+      // in the browser only, so \`check.ts\` cannot reach it for a unit test.
+      a = style.position === "absolute" ? (a.offsetParent ?? a.parentElement) : a.parentElement;
     }
     return clips;
   };
