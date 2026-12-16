@@ -75,10 +75,17 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
-    // Every way out saves the player's position first (`player::window::before_exit`).
+    // Every way out saves the player's position first (`player::window::before_exit`). That save is
+    // the player's last: `YouTubePlayer::quit` closes its outbox for good, so nothing is saved after
+    // it. Nothing here may call `api.prevent_exit()` on `ExitRequested`: the app would go on running
+    // with every later save silently dropped.
     app.run(|app, event| {
         if matches!(event, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
             player::window::before_exit(app);
+        }
+        #[cfg(feature = "control")]
+        if matches!(event, tauri::RunEvent::Exit) {
+            control::log::exit_reached();
         }
     });
 }
