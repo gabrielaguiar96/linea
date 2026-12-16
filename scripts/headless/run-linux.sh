@@ -11,7 +11,7 @@
 #   sh scripts/headless/run-linux.sh "bun test tests/e2e"
 #
 # Env: LINEA_SHOT=<file.png> captures the virtual screen before exiting;
-#      DISPLAY_NUM (default 95), LINEA_CONTROL_PORT (default 47900).
+#      DISPLAY_NUM (default: the first free display, see xvfb.sh), LINEA_CONTROL_PORT (default 47900).
 #      LINEA_E2E_RUNTIME_DIR=<dir> keeps the speech model and CrispASR there (its models/ and bin/
 #      are linked into the fresh cache), so the sync e2e downloads them once, before the app starts
 #      and timed apart (provision-sync-runtime.sh; needs the `transcribe` example built); everything
@@ -37,7 +37,6 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 APP="${LINEA_APP_BIN:-$ROOT/target/debug/linea}"
 [ -x "$APP" ] || { echo "missing $APP (cargo build -p linea --features control,tauri/custom-protocol)" >&2; exit 2; }
-DISPLAY_NUM="${DISPLAY_NUM:-95}"
 LINEA_SYNC_OFFLINE="${LINEA_SYNC_OFFLINE:-1}"
 case "$LINEA_SYNC_OFFLINE" in
   0 | 1) ;;
@@ -50,18 +49,31 @@ fi
 LINEA_CACHE_DIR="$(mktemp -d)"
 LINEA_CONFIG_DIR="$(mktemp -d)"
 export LINEA_CACHE_DIR LINEA_CONFIG_DIR LINEA_SYNC_OFFLINE
+# The Xvfb's own place (its log and its display number), apart from the app's cache.
+XVFB_DIR="$(mktemp -d)"
 XVFB=
-# The fresh cache and config go on exit; on a failure, the end of the app's log (kept in it) goes to stderr
+XVFB_DISPLAY=
+. "$ROOT/scripts/headless/xvfb.sh"
+# The Xvfb goes, and is waited for: the next run must not meet it on its way out. The fresh cache and
+# config go on exit; on a failure, the end of the app's log (kept in it) and of the Xvfb's go to stderr
 # first. Its models/ and bin/ are symlinks: `rm -r` unlinks a symlink and never descends into it,
 # so LINEA_E2E_RUNTIME_DIR stays.
 on_exit() {
   status=$?
-  [ -z "$XVFB" ] || kill "$XVFB" 2>/dev/null || true
+  if [ -n "$XVFB" ]; then
+    kill "$XVFB" 2>/dev/null || true
+    wait "$XVFB" 2>/dev/null || true
+  fi
   if [ "$status" -ne 0 ] && [ -s "$LINEA_CACHE_DIR/app.log" ]; then
     echo "run-linux.sh: exit $status; app.log, last 40 lines:" >&2
     tail -40 "$LINEA_CACHE_DIR/app.log" >&2
   fi
-  rm -rf "$LINEA_CACHE_DIR" "$LINEA_CONFIG_DIR" || true
+  # (A start that failed has printed its log already.)
+  if [ "$status" -ne 0 ] && [ -n "$XVFB_DISPLAY" ] && [ -s "$XVFB_DIR/xvfb.log" ]; then
+    echo "run-linux.sh: exit $status; xvfb.log, last 20 lines:" >&2
+    tail -20 "$XVFB_DIR/xvfb.log" >&2
+  fi
+  rm -rf "$LINEA_CACHE_DIR" "$LINEA_CONFIG_DIR" "$XVFB_DIR" || true
 }
 trap on_exit EXIT
 if [ -n "${LINEA_E2E_RUNTIME_DIR:-}" ]; then
@@ -71,11 +83,9 @@ if [ -n "${LINEA_E2E_RUNTIME_DIR:-}" ]; then
   ln -s "$LINEA_E2E_RUNTIME_DIR/bin" "$LINEA_CACHE_DIR/bin"
 fi
 
-Xvfb ":$DISPLAY_NUM" -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 &
-XVFB=$!
-sleep 1
+xvfb_start "$XVFB_DIR" "${DISPLAY_NUM:-}" || exit 3
 
-export DISPLAY=":$DISPLAY_NUM" PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
+export DISPLAY="$XVFB_DISPLAY" PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
 export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
 # No accessibility bridge: GTK never looks for the accessibility bus, which this session does not have.
 export NO_AT_BRIDGE=1

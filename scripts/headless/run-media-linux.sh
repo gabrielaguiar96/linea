@@ -4,12 +4,28 @@
 #
 #   sh scripts/headless/run-media-linux.sh "LINEA_MEDIA_E2E=1 bun test tests/media"
 #
-# Env: DISPLAY_NUM (default 96).
+# Env: DISPLAY_NUM (default: the first free display, see xvfb.sh).
 set -eu
-DISPLAY_NUM="${DISPLAY_NUM:-96}"
-Xvfb ":$DISPLAY_NUM" -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 &
-XVFB=$!
-trap 'kill $XVFB 2>/dev/null || true' EXIT
-sleep 1
-export DISPLAY=":$DISPLAY_NUM" PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+XVFB_DIR="$(mktemp -d)"
+XVFB=
+XVFB_DISPLAY=
+. "$ROOT/scripts/headless/xvfb.sh"
+# The Xvfb goes, and is waited for: the next run must not meet it on its way out. On a failure, the end
+# of its log goes to stderr first (a start that failed has printed it already).
+on_exit() {
+  status=$?
+  if [ -n "$XVFB" ]; then
+    kill "$XVFB" 2>/dev/null || true
+    wait "$XVFB" 2>/dev/null || true
+  fi
+  if [ "$status" -ne 0 ] && [ -n "$XVFB_DISPLAY" ] && [ -s "$XVFB_DIR/xvfb.log" ]; then
+    echo "run-media-linux.sh: exit $status; xvfb.log, last 20 lines:" >&2
+    tail -20 "$XVFB_DIR/xvfb.log" >&2
+  fi
+  rm -rf "$XVFB_DIR" || true
+}
+trap on_exit EXIT
+xvfb_start "$XVFB_DIR" "${DISPLAY_NUM:-}" || exit 3
+export DISPLAY="$XVFB_DISPLAY" PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
 dbus-run-session -- sh -c "$1"
