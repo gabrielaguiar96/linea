@@ -37,7 +37,11 @@ export const SHOTS: Shot[] = [
   { fixture: "playing-auto", width: 650, height: 560, group: "switch", tones: BOTH, check: true, name: "playing-auto-650" },
   { fixture: "playing-auto", width: 700, height: 560, group: "switch", tones: BOTH, check: true, name: "playing-auto-700" },
   { fixture: "playing-auto", width: 760, height: 560, group: "switch", tones: BOTH, check: true, name: "playing-auto-760" },
-  { fixture: "playing-dock", width: 420, height: 70, group: "dock", tones: BOTH, check: false },
+  // The bar (screen 4) and the locked bar with nothing playing: measured, the gate of Task 5.
+  { fixture: "dock", width: 420, height: 70, group: "dock", tones: BOTH, check: true },
+  { fixture: "dock-long", width: 420, height: 70, group: "dock", tones: BOTH, check: true },
+  { fixture: "dock-wide", width: 820, height: 70, group: "dock", tones: BOTH, check: true },
+  { fixture: "dock-idle", width: 420, height: 70, group: "dock", tones: BOTH, check: true },
   { fixture: "playing1col-tall-none-stalled", width: 320, height: 590, group: "column", tones: BOTH, check: false },
   { fixture: "youtube-beside-lyrics", width: 1100, height: 600, group: "youtube", tones: BOTH, check: false },
   { fixture: "youtube-beside-search", width: 810, height: 520, group: "youtube", tones: BOTH, check: false },

@@ -21,14 +21,14 @@ export interface SurfaceInput {
 
 /**
  * - the YouTube mode open: `youtube`, before any other rule (the window grows to fit it);
- * - nothing playing: `idle`;
+ * - nothing playing: the locked bar stays a bar, otherwise `idle`;
  * - short (≤ 220 px) or the bar locked: `bar` (with or without lyrics);
  * - no lyrics: `nolyrics`, the fixed mini-player;
  * - otherwise the 1↔2 column morph: `wide` past its midpoint, `column` before.
  */
 export function surfaceFor(input: SurfaceInput): Surface {
   if (input.playerShown) return "youtube";
-  if (!input.hasTrack) return "idle";
+  if (!input.hasTrack) return input.dockLocked ? "bar" : "idle";
   if (isDockSurface(input.height, input.dockLocked)) return "bar";
   if (input.phase === "none") return "nolyrics";
   return twoColumnProgress(input.width) > 0.5 ? "wide" : "column";
