@@ -60,12 +60,15 @@ elif [ "$(uname -s)" = "Linux" ]; then
   export LINEA_GATE_XVFB="$XVFB" LINEA_GATE_OUTER_BUS="${DBUS_SESSION_BUS_ADDRESS:-}"
   export DISPLAY=":$DISPLAY_NUM" PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
   export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
+  # No accessibility bridge, and (below) a session that starts nothing on demand: no portal and no
+  # accessibility bus, as run-linux.sh (scripts/headless/session-bus.conf).
+  export NO_AT_BRIDGE=1
   # Every real sink, OpenAL and OSS4 too (they reach ALSA on their own): see run-linux.sh.
   export GST_PLUGIN_FEATURE_RANK="$SILENT_RANK"
   export GST_DEBUG="${GST_DEBUG:-autodetect:4}"
   # In the background and waited for: a signal reaches the traps above at once, not after the gate. In
   # a process group of its own (setsid), whose id is its pid, so a signal ends all of it.
-  LINEA_GATE_PLACE=own setsid dbus-run-session -- bash "$0" "$1" &
+  LINEA_GATE_PLACE=own setsid dbus-run-session --config-file="$(cd "$(dirname "$0")/../.." && pwd)/scripts/headless/session-bus.conf" -- bash "$0" "$1" &
   GATE=$!
   wait "$GATE"
   exit $?

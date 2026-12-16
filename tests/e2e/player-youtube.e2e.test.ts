@@ -38,6 +38,10 @@ const QUERY = "Olivia Rodrigo the cure official video";
 const VIDEO = "B402rKl4bUg";
 /** Playing from the play command: the position at 10 s within 30 s. */
 const PLAYED_S = 10;
+/** After the hide stopped the player, the app's clock is watched at least this long… */
+const HIDDEN_WATCH_MS = 2_000;
+/** …and read at least this many times (about every 100 ms between readings). */
+const HIDDEN_SAMPLES = 10;
 const PLAYED_WITHIN_MS = 30_000;
 /** The position against the wall clock, over this window, within ±10 %. */
 const RATE_WINDOW_MS = 10_000;
@@ -577,12 +581,15 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
         // so the wait for the player to stop is inside them, never before them.
         const hidAt = Date.now();
         const probing = probeTimeline(3);
-        const watchEnd = hidAt + 3_000;
         expect((await ctl("window", "--hide")).code).toBe(0);
         check("hiding stops the player", await until(async () => (await state()).player?.status.status === "idle"), (await state()).player?.status);
-        // The app's clock from the player's stop on (before it, the clock may still name the player).
+        // The app's clock from the player's stop on (before it, the clock may still name the player):
+        // watched to 3 s after the hide and at least HIDDEN_WATCH_MS after the stop, so the check
+        // rests on at least HIDDEN_SAMPLES readings however late the stop came.
         const hidden: (string | null)[] = [];
-        log(`idle after hide ${os}: ${Date.now() - hidAt} ms after the hide command (first look that saw it)`);
+        const idleAt = Date.now();
+        const watchEnd = Math.max(hidAt + 3_000, idleAt + HIDDEN_WATCH_MS);
+        log(`idle after hide ${os}: ${idleAt - hidAt} ms after the hide command (first look that saw it)`);
         // The frame itself leaves the page: nothing is left there to play the video's sound. Its
         // removal is the proof; the system's session (below) may lag behind it.
         let frameGoneMs: number | null = null;
@@ -603,6 +610,7 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
         // said, never a silent pass.
         afterHideFilter = own === "" ? "not exercised (own session unknown)" : afterHide.some((s) => s.startsWith(own)) ? "exercised" : "not exercised (session gone)";
         log(`own session after hide ${os}: ${afterHideFilter}`);
+        check(`after hide, the app's clock is read at least ${HIDDEN_SAMPLES} times`, hidden.length >= HIDDEN_SAMPLES, hidden.length);
         check("after hide, the app's clock is null", hidden.every((source) => source === null), [...new Set(hidden)]);
         // The system's last reading (the probe watched 3 s from the hide) is not the webview's own
         // session playing. Until when it still read playing is measured: on Linux the MPRIS session read
