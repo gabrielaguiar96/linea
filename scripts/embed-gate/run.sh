@@ -19,23 +19,56 @@
 #
 #   bash scripts/embed-gate/run.sh <outDir>
 set -u
-if [ "$(uname -s)" = "Linux" ] && [ "${LINEA_GATE_PLACE:-}" != "own" ]; then
+# The env that keeps the gate silent and invisible on Linux (AGENTS.md, rule 4). The outer run sets it
+# and the inner run (LINEA_GATE_PLACE=own) checks it is still there before anything starts.
+SILENT_RANK=pulsesink:NONE,pipewiresink:NONE,alsasink:NONE,osssink:NONE,oss4sink:NONE,openalsink:NONE,jackaudiosink:NONE
+# The inner run's place, checked rather than trusted: LINEA_GATE_PLACE=own alone never skips a guard.
+# Its own Xvfb (by pid, a live Xvfb on the display it was started for), its own D-Bus session (not the
+# outer one) and no route to any sound.
+own_place() {
+  [ -n "${LINEA_GATE_XVFB:-}" ] && kill -0 "$LINEA_GATE_XVFB" 2>/dev/null || { echo "no Xvfb of run.sh's own (LINEA_GATE_XVFB)"; return 1; }
+  [ "$(cat "/proc/$LINEA_GATE_XVFB/comm" 2>/dev/null)" = Xvfb ] || { echo "process $LINEA_GATE_XVFB is not an Xvfb"; return 1; }
+  tr '\0' ' ' < "/proc/$LINEA_GATE_XVFB/cmdline" | grep -q -e " ${DISPLAY:-none} " || { echo "DISPLAY ${DISPLAY:-unset} is not that Xvfb's"; return 1; }
+  [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ "$DBUS_SESSION_BUS_ADDRESS" != "${LINEA_GATE_OUTER_BUS:-}" ] || { echo "not on a D-Bus session of its own"; return 1; }
+  [ "${PULSE_SERVER:-}" = unix:/nonexistent ] && [ "${PIPEWIRE_REMOTE:-}" = /nonexistent ] || { echo "a sound server is reachable"; return 1; }
+  [ "${GST_PLUGIN_FEATURE_RANK:-}" = "$SILENT_RANK" ] || { echo "a real audio sink is not ranked out"; return 1; }
+}
+if [ "$(uname -s)" = "Linux" ] && [ "${LINEA_GATE_PLACE:-}" = "own" ]; then
+  WHY="$(own_place)" || { echo "run.sh: LINEA_GATE_PLACE=own outside run.sh's own place ($WHY); run it without LINEA_GATE_PLACE" >&2; exit 2; }
+elif [ "$(uname -s)" = "Linux" ]; then
   [ "$#" -eq 1 ] || { echo "usage: bash scripts/embed-gate/run.sh <outDir>" >&2; exit 2; }
   DISPLAY_NUM="${DISPLAY_NUM:-97}"
   Xvfb ":$DISPLAY_NUM" -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 &
   XVFB=$!
+  GATE=
+  # Its own Xvfb goes, by pid, however this run ends: the gate's end, an error, a signal. A signal also
+  # ends the inner run, its whole process group (the gate app, the probe, the screenshots).
+  stop_place() {
+    kill "$XVFB" 2>/dev/null
+    wait "$XVFB" 2>/dev/null
+  }
+  trap stop_place EXIT
+  on_signal() {
+    [ -z "$GATE" ] || kill -TERM -- "-$GATE" 2>/dev/null
+    exit "$1"
+  }
+  trap 'on_signal 129' HUP
+  trap 'on_signal 130' INT
+  trap 'on_signal 143' TERM
   sleep 1
   kill -0 "$XVFB" 2>/dev/null || { echo "run.sh: Xvfb :$DISPLAY_NUM did not start" >&2; exit 2; }
+  export LINEA_GATE_XVFB="$XVFB" LINEA_GATE_OUTER_BUS="${DBUS_SESSION_BUS_ADDRESS:-}"
   export DISPLAY=":$DISPLAY_NUM" PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
   export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
   # Every real sink, OpenAL and OSS4 too (they reach ALSA on their own): see run-linux.sh.
-  export GST_PLUGIN_FEATURE_RANK=pulsesink:NONE,pipewiresink:NONE,alsasink:NONE,osssink:NONE,oss4sink:NONE,openalsink:NONE,jackaudiosink:NONE
+  export GST_PLUGIN_FEATURE_RANK="$SILENT_RANK"
   export GST_DEBUG="${GST_DEBUG:-autodetect:4}"
-  LINEA_GATE_PLACE=own dbus-run-session -- bash "$0" "$1"
-  STATUS=$?
-  kill "$XVFB" 2>/dev/null
-  wait "$XVFB" 2>/dev/null
-  exit "$STATUS"
+  # In the background and waited for: a signal reaches the traps above at once, not after the gate. In
+  # a process group of its own (setsid), whose id is its pid, so a signal ends all of it.
+  LINEA_GATE_PLACE=own setsid dbus-run-session -- bash "$0" "$1" &
+  GATE=$!
+  wait "$GATE"
+  exit $?
 fi
 # Linux is silent and invisible by the block above; elsewhere a window opens and YouTube plays.
 if [ "$(uname -s)" != "Linux" ] && [ "${CI:-}" != "true" ] && [ "${LINEA_ALLOW_WINDOWS:-}" != "1" ]; then
@@ -143,6 +176,13 @@ esac
   echo "Onde o id do player diverge (conteúdo em 15 s contado sem exigir getVideoData().video_id):"
   echo
   jq -r 'select(.kind == "video" and ((.playedSecAnyId - .playedSec) | if . < 0 then -. else . end) > 0.5) | "- \(.index) \(.id): com o id \(.playedSec) s, sem o id \(.playedSecAnyId) s; ids vistos: \(.videoIds | join(","))"' "$LINEA_GATE_OUT"
+  echo
+  echo "O getVideoData() no instante do onError (o errorCode já está lá? o video_id é o do vídeo carregado?), e 250 ms depois:"
+  echo
+  echo '```'
+  jq -r 'select(.kind == "error") | "no onError: \(.code) errorCode=\(.atError.errorCode) video_id=\(if .atError.videoId == .id then "o carregado" else (.atError.videoId // "vazio") end)"' "$LINEA_GATE_OUT" | sort | uniq -c
+  jq -r 'select(.kind == "error-later" and .afterMs == 250) | "250 ms depois: \(.code) errorCode=\(.read.errorCode) video_id=\(if .read.videoId == .id then "o carregado" else (.read.videoId // "vazio") end)"' "$LINEA_GATE_OUT" | sort | uniq -c
+  echo '```'
   echo
   echo "Fonte do sistema (probe), source e título distintos:"
   echo
