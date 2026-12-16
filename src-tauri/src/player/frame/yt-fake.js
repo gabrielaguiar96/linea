@@ -13,9 +13,10 @@
 // - `loadVideoById`: unstarted (-1), buffering (3), then playing (1) from `startSeconds`;
 //   `cueVideoById`: unstarted, then cued (5); `playVideo` from cued buffers, then plays from where it
 //   was cued; `seekTo` keeps a pause paused and plays from any other state; at the duration, ended (0);
-// - a catalog `error` fires `onError` with that code `errorDelayMs` after the load (50 by default; with
-//   the catalog's `errorCode`, if any, already in `getVideoData()` when it fires, as the anti-bot
-//   screen's `"auth"`); an id not in the catalog, 100. A load while an error is still due fires that
+// - a catalog `error` fires `onError` with that code `errorDelayMs` after the load (50 by default); the
+//   catalog's `errorCode`, if any (the anti-bot screen's `"auth"`), is in `getVideoData()` only
+//   ERROR_CODE_LAG_MS after `onError`, as measured (empty at the call, there 250 ms later: embed gate,
+//   run 49715929081); an id not in the catalog, 100. A load while an error is still due fires that
 //   error first, with the previous video's data, as an error already on its way from YouTube's iframe
 //   reaches the page after the page sent the next load;
 // - a catalog `stuck` video is the anti-bot screen's second form: it stays unstarted (-1), with no data
@@ -41,6 +42,7 @@
   const BUFFER_MS = 200;
   const TICK_MS = 50;
   const ERROR_DELAY_MS = 50;
+  const ERROR_CODE_LAG_MS = 100;
   const NO_DATA = { video_id: "", title: "", author: "" };
   const S = { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 };
   const catalog = new Map((window.lineaFakeCatalog || []).map((video) => [video.videoId, video]));
@@ -69,6 +71,8 @@
       this.rate = 1;
       /** The `onError` code of the current video, until it fires. */
       this.dueError = null;
+      /** When the current video's `errorCode` shows in its data (`ERROR_CODE_LAG_MS` after its error). */
+      this.errorCodeAt = null;
       /** Bumped by every command: a timer of an older one does nothing. */
       this.generation = 0;
       setTimeout(() => this.fire("onReady"), READY_DELAY_MS);
@@ -136,6 +140,7 @@
       this.started = false;
       this.adLeftMs = (this.video.adS || 0) * 1000;
       this.adSince = null;
+      this.errorCodeAt = null;
       this.state = null; // a load always announces unstarted, whatever came before
       this.setState(S.UNSTARTED);
       if (this.video.stuck) return;
@@ -144,7 +149,9 @@
         this.later(this.video.errorDelayMs || ERROR_DELAY_MS, () => {
           const code = this.dueError;
           this.dueError = null;
-          if (code !== null) this.fire("onError", code);
+          if (code === null) return;
+          this.errorCodeAt = Date.now() + ERROR_CODE_LAG_MS;
+          this.fire("onError", code);
         });
         return;
       }
@@ -241,7 +248,8 @@
       const video = this.video;
       if (!video || video.error === 100 || video.stuck) return NO_DATA;
       const data = { video_id: video.videoId, title: video.title, author: video.channel };
-      return video.errorCode ? Object.assign(data, { errorCode: video.errorCode }) : data;
+      const shown = video.errorCode && this.errorCodeAt !== null && Date.now() >= this.errorCodeAt;
+      return shown ? Object.assign(data, { errorCode: video.errorCode }) : data;
     }
 
     getPlaybackRate() {

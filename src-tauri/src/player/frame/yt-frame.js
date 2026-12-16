@@ -6,13 +6,20 @@
 // - parent → frame: `{ linea: 1, command }`, the Rust `PlayerCommand` (camelCase), taken only from
 //   `window.parent` and only from the parent origins;
 // - frame → parent (to the parent's origin only, see `parentOrigin`): `{ linea: 1, ready: true }` on `onReady`, and `{ linea: 1, snapshot }` on every
-//   `onStateChange`, every `onError` and every 250 ms (a timer, never `requestAnimationFrame`, which
+//   `onStateChange`, every `onError` (a 150 once its error code is known, see ERROR_CODE_WAIT_MS) and every 250 ms (a timer, never `requestAnimationFrame`, which
 //   stops in a hidden window).
 // The page's own scripts (the embed gate) still hear the player through `window.lineaFrame` and the
 // `linea-frame:*` events.
 (() => {
   "use strict";
   const SNAPSHOT_MS = 250;
+  // On YouTube's anti-bot screen `onError` fires with 150 before `getVideoData().errorCode` is "auth":
+  // empty at the call in 31 of 31 errors on Linux and on Windows, "auth" 250 ms later in all of them
+  // (embed gate, run 49715929081). A 150 with no code yet goes to the parent when the code is there,
+  // when the player's data names another video (the next load is out), or after ERROR_CODE_WAIT_MS
+  // with no code: then it is a 150 without one, the video's own embed block (`error_rule`).
+  const ERROR_CODE_WAIT_MS = 1000;
+  const ERROR_CODE_POLL_MS = 50;
   const parentOrigins = (document.documentElement.dataset.parentOrigins || "").split(" ").filter(Boolean);
   // Where the frame posts: the page's one parent origin or, when it has two (dev builds: the app's
   // scheme and the dev server), the one the browser names as this frame's parent. Never a guess: a
@@ -74,6 +81,28 @@
     if (taken) toParent({ snapshot: taken });
   };
 
+  /** `onError`: the reading taken now (its video and load), sent once its error code is known. */
+  const reportError = (code) => {
+    const taken = snapshot(code);
+    if (!taken) return;
+    if (code !== 150 || taken.errorCode !== null) {
+      toParent({ snapshot: taken });
+      return;
+    }
+    const since = Date.now();
+    const poll = () => {
+      const data = frame.player.getVideoData() || {};
+      const moved = !!data.video_id && data.video_id !== taken.videoId;
+      const errorCode = !moved && typeof data.errorCode === "string" ? data.errorCode : null;
+      if (errorCode !== null || moved || Date.now() - since >= ERROR_CODE_WAIT_MS) {
+        toParent({ snapshot: Object.assign({}, taken, { errorCode }) });
+      } else {
+        window.setTimeout(poll, ERROR_CODE_POLL_MS);
+      }
+    };
+    window.setTimeout(poll, ERROR_CODE_POLL_MS);
+  };
+
   const run = (command) => {
     const player = frame.player;
     switch (command.command) {
@@ -131,7 +160,7 @@
         },
         onError: (event) => {
           announce("linea-frame:error", event.data);
-          report(event.data);
+          reportError(event.data);
         },
       },
     });

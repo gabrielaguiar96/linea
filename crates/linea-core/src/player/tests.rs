@@ -571,7 +571,7 @@ fn unplayable_follows_the_error_table() {
 fn each_error_has_one_rule() {
     assert_eq!(error_rule(150, Some("auth")), ErrorRule::Stop("anti-bot".into()), "YouTube's anti-bot screen");
     assert_eq!(error_rule(150, Some(" auth ")), ErrorRule::Stop("anti-bot".into()));
-    assert_eq!(error_rule(150, None), ErrorRule::Mark(Unplayable::EmbedBlocked));
+    assert_eq!(error_rule(150, None), ErrorRule::Mark(Unplayable::EmbedBlocked), "a 150 whose code never came (yt-frame.js waited for it)");
     assert_eq!(error_rule(150, Some("other")), ErrorRule::Mark(Unplayable::EmbedBlocked));
     assert_eq!(error_rule(101, Some("auth")), ErrorRule::Mark(Unplayable::EmbedBlocked), "only 150 is the anti-bot screen");
     assert_eq!(error_rule(153, None), ErrorRule::Stop("player-config".into()));

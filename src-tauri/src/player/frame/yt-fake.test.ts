@@ -155,6 +155,28 @@ describe("yt-fake.js", () => {
     expect(fake.player.getVideoData().video_id).toBe("");
   });
 
+  test("the_anti_bot_error_code_comes_after_its_150", () => {
+    // As measured (embed gate, run 49715929081): `errorCode` is empty when `onError` fires with 150,
+    // and "auth" within 250 ms.
+    const fake = boot();
+    let codeAtError: unknown = "unread";
+    const fire = fake.player.fire.bind(fake.player);
+    fake.player.fire = (name: string, data: unknown) => {
+      if (name === "onError") codeAtError = fake.player.getVideoData().errorCode;
+      fire(name, data);
+    };
+    fake.player.loadVideoById({ videoId: "lineaantibt", startSeconds: 0 });
+    fake.advance(50);
+    expect(fake.events.filter(([kind]) => kind === "error")).toEqual([["error", 150]]);
+    expect(codeAtError).toBeUndefined();
+    expect(fake.player.getVideoData()).toEqual({ video_id: "lineaantibt", title: "Linea anti-bot", author: "Linea E2E" });
+    fake.advance(100);
+    expect(fake.player.getVideoData().errorCode).toBe("auth");
+    // The next load has its own data.
+    fake.player.loadVideoById({ videoId: "lineaplay01", startSeconds: 0 });
+    expect(fake.player.getVideoData().errorCode).toBeUndefined();
+  });
+
   test("an_error_on_its_way_arrives_after_the_next_load_with_the_previous_data", () => {
     const fake = boot();
     fake.player.loadVideoById({ videoId: "lineaslower", startSeconds: 0 });
