@@ -1,7 +1,8 @@
 #!/usr/bin/env sh
 # Run a command against the Linea dev build, invisible and silent:
 # - its own virtual display (Xvfb), so nothing appears on any screen;
-# - its own D-Bus session, so desktop media widgets never see it;
+# - its own D-Bus session, so desktop media widgets never see it, that starts nothing on demand
+#   (session-bus.conf: no desktop portal, no accessibility bus);
 # - no route to a sound server;
 # - software rendering (Xvfb has no DRI3; GPU compositing renders black).
 # The app is target/debug/linea built with the UI embedded and the control endpoint:
@@ -76,10 +77,12 @@ sleep 1
 
 export DISPLAY=":$DISPLAY_NUM" PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
 export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
+# No accessibility bridge: GTK never looks for the accessibility bus, which this session does not have.
+export NO_AT_BRIDGE=1
 export GST_PLUGIN_FEATURE_RANK=pulsesink:NONE,pipewiresink:NONE,alsasink:NONE,osssink:NONE,oss4sink:NONE,openalsink:NONE,jackaudiosink:NONE
 export APP CMD="$1" LINEA_SHOT="${LINEA_SHOT:-}"
 
-dbus-run-session -- sh -c '
+dbus-run-session --config-file="$ROOT/scripts/headless/session-bus.conf" -- sh -c '
   "$APP" > "$LINEA_CACHE_DIR/app.log" 2>&1 &
   PID=$!
   export LINEA_APP_PID=$PID # tests that need the app process (its page process is a descendant)
