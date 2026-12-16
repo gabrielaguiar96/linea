@@ -9,7 +9,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { type Box, boxVerdict, englishLeaks, marginFailures, opticFailures } from "./snapshots/check";
+import { type Box, boxVerdict, englishLeaks, marginFailures, opticFailures, visiblePart } from "./snapshots/check";
 import { HIDE_MARKED, MARKED_BOXES, OPTIC_GROUPS, SHOW_MARKED, VISIBLE_TEXTS, WORST_PIXELS } from "./snapshots/measure";
 import { SHOTS } from "./snapshots/shots";
 
@@ -91,7 +91,8 @@ async function evaluate<T>(send: Send, expression: string): Promise<T> {
   return answer.result?.value as T;
 }
 
-type MarkedBox = Box & { inTopBar: boolean };
+type Rect = { x: number; y: number; width: number; height: number };
+type MarkedBox = Box & { inTopBar: boolean; clips: Rect[] };
 type Extremes = { light: { r: number; g: number; b: number }; dark: { r: number; g: number; b: number } } | null;
 type Group = { name: string; x: number; y: number; width: number; height: number };
 
@@ -115,7 +116,15 @@ for (const shot of shots) {
     const shotPng = (await page.send("Page.captureScreenshot", { format: "png" })) as { data: string };
     writeFileSync(join(OUT, `${name}.png`), Buffer.from(shotPng.data, "base64"));
 
-    const marked = await evaluate<MarkedBox[]>(page.send, MARKED_BOXES);
+    const size = { width: shot.width, height: shot.height };
+    // Only what is drawn is measured: a box cut by its scroller counts by its visible part, and one cut
+    // whole (a line scrolled out) is not measured at all; the report lists it as clipped.
+    const found = await evaluate<MarkedBox[]>(page.send, MARKED_BOXES);
+    const marked = found.flatMap((box) => {
+      const part = visiblePart(box, box.clips, size);
+      return part === null ? [] : [part];
+    });
+    const clipped = found.filter((box) => visiblePart(box, box.clips, size) === null).map((box) => box.label);
     const texts = await evaluate<string[]>(page.send, VISIBLE_TEXTS);
     const groups = await evaluate<Group[]>(page.send, OPTIC_GROUPS);
     await evaluate(page.send, HIDE_MARKED);
@@ -124,14 +133,16 @@ for (const shot of shots) {
     await evaluate(page.send, SHOW_MARKED);
     const pixels = await evaluate<Extremes[]>(decoder.send, WORST_PIXELS(bare.data, marked, DPR));
 
-    const boxes = marked.map((box, i) => boxVerdict(box, pixels[i]));
-    const size = { width: shot.width, height: shot.height };
+    const boxes = marked.map((box, i) => ({
+      ...boxVerdict(box, pixels[i]),
+      rect: { x: Math.round(box.x * 10) / 10, y: Math.round(box.y * 10) / 10, width: Math.round(box.width * 10) / 10, height: Math.round(box.height * 10) / 10 },
+    }));
     const topBar = groups.find((g) => g.name === "top-bar")?.height ?? 0;
     const exempt = marked.filter((box) => box.inTopBar).map((box) => box.label);
     const optics = opticFailures(marked, size, { topBar, radius: WINDOW_RADIUS, exempt });
     const margins = marginFailures(groups, size);
     const english = englishLeaks(texts);
-    report.push({ shot: shot.name ?? shot.fixture, tone, check: shot.check, boxes, optics, margins, english });
+    report.push({ shot: shot.name ?? shot.fixture, tone, check: shot.check, boxes, clipped, optics, margins, english });
 
     const problems = [
       ...boxes.filter((b) => !b.pass).map((b) => (b.measured ? `contrast ${b.label} ${b.ratio} < ${b.min}` : `unmeasured ${b.label}: could not be measured`)),

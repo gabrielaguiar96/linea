@@ -45,6 +45,28 @@ export function boxVerdict(box: Box, extremes: { light: Pixel; dark: Pixel } | n
 }
 
 type Size = { width: number; height: number };
+type Rect = { x: number; y: number; width: number; height: number };
+
+/**
+ * The part of a box that is drawn: the box cut by every clipping ancestor's rect (`clips`, the elements
+ * whose overflow is not `visible`) and by the window. `null` when nothing of it is drawn (a lyric line
+ * scrolled out of its scroller, a box off the window). Only the drawn part is measured: a line's hidden
+ * second row under the bottom block is not text anyone sees over the thumbnail.
+ */
+export function visiblePart<B extends Rect>(box: B, clips: Rect[], size: Size): B | null {
+  let x0 = box.x;
+  let y0 = box.y;
+  let x1 = box.x + box.width;
+  let y1 = box.y + box.height;
+  for (const clip of [...clips, { x: 0, y: 0, width: size.width, height: size.height }]) {
+    x0 = Math.max(x0, clip.x);
+    y0 = Math.max(y0, clip.y);
+    x1 = Math.min(x1, clip.x + clip.width);
+    y1 = Math.min(y1, clip.y + clip.height);
+  }
+  if (x1 - x0 <= 0 || y1 - y0 <= 0) return null;
+  return { ...box, x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
 
 const round = (n: number) => Math.round(n * 10) / 10;
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Box, ROLE_MIN, boxVerdict, contrastOf, englishLeaks, marginFailures, opticFailures } from "./check";
+import { type Box, ROLE_MIN, boxVerdict, contrastOf, englishLeaks, marginFailures, opticFailures, visiblePart } from "./check";
 
 const SIZE = { width: 380, height: 600 };
 const box = (over: Partial<Box> = {}): Box => ({
@@ -78,5 +78,27 @@ describe("caixa sem medida", () => {
     expect(verdict).toMatchObject({ ratio: null, pass: false, measured: false });
     const ok = boxVerdict(box(), { light: { r: 0, g: 0, b: 0 }, dark: { r: 0, g: 0, b: 0 } });
     expect(ok).toMatchObject({ pass: true, measured: true });
+  });
+});
+
+describe("o que é desenhado", () => {
+  const rect = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
+
+  test("a_box_cut_by_its_scroller_is_measured_only_where_it_shows", () => {
+    // A lyric line whose second row runs past the scroller's bottom (y 465) under the bottom block.
+    const line = box({ x: 20, y: 416, width: 300, height: 71 });
+    expect(visiblePart(line, [rect(0, 90, 380, 375)], SIZE)).toEqual({ ...line, height: 49 });
+  });
+
+  test("a_box_wholly_outside_its_scroller_is_not_drawn", () => {
+    // A line scrolled above the scroller's top (y 90): not painted at all.
+    expect(visiblePart(box({ y: 40, height: 36 }), [rect(0, 90, 380, 375)], SIZE)).toBeNull();
+    // Off the window.
+    expect(visiblePart(box({ y: 640, height: 36 }), [], SIZE)).toBeNull();
+  });
+
+  test("a_box_with_no_clipping_ancestor_is_whole", () => {
+    const title = box({ x: 72, y: 470, width: 80, height: 18 });
+    expect(visiblePart(title, [], SIZE)).toEqual(title);
   });
 });
