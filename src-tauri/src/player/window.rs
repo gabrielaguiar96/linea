@@ -69,7 +69,8 @@ pub struct Gestures {
 }
 
 impl Gestures {
-    /// A mouse button or a key was pressed in the app at `at` (macOS and Linux).
+    /// A mouse button or a key was pressed in the app at `at` (macOS and Linux; Windows only tests it).
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn pressed(&self, at: Instant) {
         *self.input.lock().unwrap_or_else(|e| e.into_inner()) = Some(at);
     }
