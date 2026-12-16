@@ -54,11 +54,31 @@ type Rect = { x: number; y: number; width: number; height: number };
  * second row under the bottom block is not text anyone sees over the thumbnail.
  */
 export function visiblePart<B extends Rect>(box: B, clips: Rect[], size: Size): B | null {
+  return cutBy(box, [...clips, { x: 0, y: 0, width: size.width, height: size.height }]);
+}
+
+/** A clipping ancestor's rect; `scrolls` when its overflow is `auto` or `scroll` (a scroller). */
+export type Clip = Rect & { scrolls: boolean };
+
+/**
+ * What a box is measured by. Drawn, even in part: its visible part. Cut whole by scrollers alone (a lyric
+ * line scrolled out): `"scrolled"`, not measured and listed as clipped. Cut whole by anything else (a
+ * title or a control pushed off the window, or hidden by a frame that does not scroll): the whole box, as
+ * before, whose pixels are not on the canvas, so it fails as unmeasured. Only a scroller may hide a box.
+ */
+export function measuredPart<B extends Rect>(box: B, clips: Clip[], size: Size): B | "scrolled" {
+  const drawn = visiblePart(box, clips, size);
+  if (drawn !== null) return drawn;
+  if (cutBy(box, clips.filter((clip) => clip.scrolls)) === null) return "scrolled";
+  return box;
+}
+
+function cutBy<B extends Rect>(box: B, rects: Rect[]): B | null {
   let x0 = box.x;
   let y0 = box.y;
   let x1 = box.x + box.width;
   let y1 = box.y + box.height;
-  for (const clip of [...clips, { x: 0, y: 0, width: size.width, height: size.height }]) {
+  for (const clip of rects) {
     x0 = Math.max(x0, clip.x);
     y0 = Math.max(y0, clip.y);
     x1 = Math.min(x1, clip.x + clip.width);

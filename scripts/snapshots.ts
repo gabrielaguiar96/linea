@@ -9,7 +9,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { type Box, boxVerdict, englishLeaks, marginFailures, opticFailures, visiblePart } from "./snapshots/check";
+import { type Box, type Clip, boxVerdict, englishLeaks, marginFailures, measuredPart, opticFailures } from "./snapshots/check";
 import { HIDE_MARKED, MARKED_BOXES, OPTIC_GROUPS, SHOW_MARKED, VISIBLE_TEXTS, WORST_PIXELS } from "./snapshots/measure";
 import { SHOTS } from "./snapshots/shots";
 
@@ -91,8 +91,7 @@ async function evaluate<T>(send: Send, expression: string): Promise<T> {
   return answer.result?.value as T;
 }
 
-type Rect = { x: number; y: number; width: number; height: number };
-type MarkedBox = Box & { inTopBar: boolean; clips: Rect[] };
+type MarkedBox = Box & { inTopBar: boolean; clips: Clip[] };
 type Extremes = { light: { r: number; g: number; b: number }; dark: { r: number; g: number; b: number } } | null;
 type Group = { name: string; x: number; y: number; width: number; height: number };
 
@@ -117,14 +116,13 @@ for (const shot of shots) {
     writeFileSync(join(OUT, `${name}.png`), Buffer.from(shotPng.data, "base64"));
 
     const size = { width: shot.width, height: shot.height };
-    // Only what is drawn is measured: a box cut by its scroller counts by its visible part, and one cut
-    // whole (a line scrolled out) is not measured at all; the report lists it as clipped.
+    // Only what is drawn is measured: a box cut by its scroller counts by its visible part, and one a
+    // scroller cuts whole (a line scrolled out) is not measured at all; the report lists it as clipped.
+    // A box cut whole by anything else (off the window) stays whole and fails as unmeasured.
     const found = await evaluate<MarkedBox[]>(page.send, MARKED_BOXES);
-    const marked = found.flatMap((box) => {
-      const part = visiblePart(box, box.clips, size);
-      return part === null ? [] : [part];
-    });
-    const clipped = found.filter((box) => visiblePart(box, box.clips, size) === null).map((box) => box.label);
+    const parts = found.map((box) => ({ label: box.label, part: measuredPart(box, box.clips, size) }));
+    const marked = parts.flatMap(({ part }) => (part === "scrolled" ? [] : [part]));
+    const clipped = parts.filter(({ part }) => part === "scrolled").map(({ label }) => label);
     const texts = await evaluate<string[]>(page.send, VISIBLE_TEXTS);
     const groups = await evaluate<Group[]>(page.send, OPTIC_GROUPS);
     await evaluate(page.send, HIDE_MARKED);

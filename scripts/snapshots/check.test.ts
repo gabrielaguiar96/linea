@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Box, ROLE_MIN, boxVerdict, contrastOf, englishLeaks, marginFailures, opticFailures, visiblePart } from "./check";
+import { type Box, ROLE_MIN, boxVerdict, contrastOf, englishLeaks, marginFailures, measuredPart, opticFailures, visiblePart } from "./check";
 
 const SIZE = { width: 380, height: 600 };
 const box = (over: Partial<Box> = {}): Box => ({
@@ -100,5 +100,26 @@ describe("o que é desenhado", () => {
   test("a_box_with_no_clipping_ancestor_is_whole", () => {
     const title = box({ x: 72, y: 470, width: 80, height: 18 });
     expect(visiblePart(title, [], SIZE)).toEqual(title);
+  });
+});
+
+describe("só a rolagem esconde uma caixa", () => {
+  const scroller = { x: 0, y: 90, width: 380, height: 375, scrolls: true };
+  const window = { x: 0, y: 0, width: 380, height: 600, scrolls: false };
+
+  test("a_drawn_box_is_measured_by_its_visible_part", () => {
+    const line = box({ x: 20, y: 416, width: 300, height: 71 });
+    expect(measuredPart(line, [scroller, window], SIZE)).toEqual({ ...line, height: 49 });
+  });
+
+  test("a_line_scrolled_out_of_its_scroller_is_not_measured", () => {
+    expect(measuredPart(box({ y: 40, height: 36 }), [scroller, window], SIZE)).toBe("scrolled");
+  });
+
+  test("a_box_off_the_window_stays_whole_and_fails_unmeasured", () => {
+    // A title or a control pushed out of the window is a defect, not a scroll: it keeps its box, whose
+    // pixels are off the canvas, so it fails as unmeasured.
+    const title = box({ y: 640, height: 18 });
+    expect(measuredPart(title, [window], SIZE)).toEqual(title);
   });
 });
