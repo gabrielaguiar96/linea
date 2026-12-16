@@ -105,6 +105,10 @@ pub struct QueueItem {
     #[serde(default)]
     pub unplayable: Option<Unplayable>,
     pub from: ItemSource,
+    /// The artists the search's byline names one by one (`SearchResult::artists`): before the
+    /// player's first report of the item, the webview's session may name any of them as a channel.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artists: Vec<String>,
 }
 
 /// A change to the queue, as the UI and the control CLI send it. Adding is not one: only
@@ -217,18 +221,20 @@ pub fn channel_key(name: &str) -> String {
 }
 
 /// How the system media readers tell Linea's own webview session from another app's on the Mac and on
-/// Windows: the `author` of the last report the player accepted, and the channel of the item whose
-/// `Load` went to the frame last. Between a `Load` and the new video's first report the webview may
-/// publish either video's session (the previous one lingering, the new one buffering): both are its
-/// own. Never cleared by leaving the mode or hiding: the webview may keep publishing a paused session
-/// for a moment.
+/// Windows: the `author` of the last report the player accepted and, until the loading item's own
+/// report names its author, the names the search gave that item (its channel, which for a YouTube
+/// Music song is the byline, and each artist the byline names: `QueueItem::artists`). Between a
+/// `Load` and the new video's first report the webview may publish either video's session (the
+/// previous one lingering, the new one buffering): both are its own. Once a report names the author,
+/// that is what the session says, and the search's names go. Never cleared by leaving the mode or
+/// hiding: the webview may keep publishing a paused session for a moment.
 #[derive(Debug, Clone, Default)]
 pub struct OwnCell(Arc<RwLock<OwnAuthors>>);
 
 #[derive(Debug, Clone, Default)]
 struct OwnAuthors {
     reported: Option<String>,
-    loading: Option<String>,
+    loading: Vec<String>,
 }
 
 impl OwnCell {
@@ -238,40 +244,39 @@ impl OwnCell {
         GLOBAL.get_or_init(OwnCell::default).clone()
     }
 
-    /// The author of the last accepted report.
-    pub fn author(&self) -> Option<String> {
-        self.0.read().unwrap_or_else(|e| e.into_inner()).reported.clone()
-    }
-
-    /// `artist` is the last accepted report's author or the loading item's channel, both read as a
-    /// channel name ([`channel_key`]): the search's "Olivia Rodrigo" is the session's
-    /// "OliviaRodrigoVEVO". An empty name matches nothing.
+    /// `artist` is the last accepted report's author or one of the loading item's names, all read as
+    /// channel names ([`channel_key`]): the search's "Olivia Rodrigo" is the session's
+    /// "OliviaRodrigoVEVO", and the byline "A & B" names "A - Topic". An empty name matches nothing.
     pub fn matches(&self, artist: &str) -> bool {
         let artist = channel_key(artist);
         let own = self.0.read().unwrap_or_else(|e| e.into_inner());
-        !artist.is_empty() && [&own.reported, &own.loading].into_iter().flatten().any(|author| channel_key(author) == artist)
+        !artist.is_empty() && own.reported.iter().chain(&own.loading).any(|author| channel_key(author) == artist)
     }
 
-    /// What the cell holds: the last report's author and the loading item's channel.
-    pub fn names(&self) -> (Option<String>, Option<String>) {
+    /// What the cell holds: the last report's author and the loading item's names.
+    pub fn names(&self) -> (Option<String>, Vec<String>) {
         let own = self.0.read().unwrap_or_else(|e| e.into_inner());
         (own.reported.clone(), own.loading.clone())
     }
 
-    /// What the cell holds, for a log line: the last report's author and the loading item's channel.
+    /// What the cell holds, for a log line: the last report's author and the loading item's names.
     pub fn describe(&self) -> String {
         let own = self.0.read().unwrap_or_else(|e| e.into_inner());
         format!("reported {:?}, loading {:?}", own.reported, own.loading)
     }
 
+    /// A report of the current load named its author: that is what the webview's session says, and
+    /// the search's names of the item go.
     pub(crate) fn set(&self, author: &str) {
-        self.0.write().unwrap_or_else(|e| e.into_inner()).reported = Some(author.to_string());
+        let mut own = self.0.write().unwrap_or_else(|e| e.into_inner());
+        own.reported = Some(author.to_string());
+        own.loading.clear();
     }
 
-    /// A `Load` went to the frame: the item's channel (from the search) is the new video's author
-    /// until its own report says so.
-    pub(crate) fn loading(&self, channel: Option<&str>) {
-        let channel = channel.map(str::trim).filter(|c| !c.is_empty()).map(str::to_string);
-        self.0.write().unwrap_or_else(|e| e.into_inner()).loading = channel;
+    /// A `Load` went to the frame: the item's names from the search (its channel, then each artist
+    /// its byline names) are the new video's author until its own report says so.
+    pub(crate) fn loading(&self, channel: Option<&str>, artists: &[String]) {
+        let names = channel.into_iter().chain(artists.iter().map(String::as_str)).map(str::trim).filter(|c| !c.is_empty()).map(str::to_string).collect();
+        self.0.write().unwrap_or_else(|e| e.into_inner()).loading = names;
     }
 }

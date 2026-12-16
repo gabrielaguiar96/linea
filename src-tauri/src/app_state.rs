@@ -604,6 +604,7 @@ mod tests {
             thumbnail_url: None,
             unplayable: None,
             from: ItemSource::Player,
+            artists: Vec::new(),
         };
         context.player.add(vec![item], false, false);
         context.player.show();
@@ -686,6 +687,7 @@ mod tests {
             thumbnail_url: None,
             unplayable: None,
             from: ItemSource::Innertube,
+            artists: Vec::new(),
         };
         context.player.add(vec![item], false, false);
         context.player.queue(QueueOp::Play { index: 0 });
