@@ -77,8 +77,9 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
   - alinhada à esquerda [dono, aceitou no lote 1 e não pediu centralizada];
   - Inter com peso ~750, espaçamento −0,01 em, altura de linha 1,18 e intervalo de ~0,55 em entre linhas;
   - a linha atual em branco 100%; a anterior em ~30%; a próxima em ~40%; as que estão a duas ou mais de distância em ~28%, com desfoque de ~1,2 px;
-  - tamanhos de referência: 30 px na coluna (380 de largura), 32 no lado a lado, 28 no YouTube ao lado e 24 nas janelas pequenas;
-  - a escala de texto do usuário (`LYRIC_TEXT_SCALE`) continua multiplicando esses tamanhos;
+  - tamanhos **na tela, com a escala padrão**: 30 px na coluna (380 de largura), 32 no lado a lado, 28 no YouTube ao lado e 24 nas janelas pequenas;
+  - a escala de texto (`LYRIC_TEXT_SCALE`) passa a valer em relação à escala padrão, que vale 1;
+  - o tamanho cresce com a largura da janela, proporcional a esses pontos de referência, até 40 px [autor];
   - na coluna cabem ~5 linhas visíveis, não 11.
 - **Linha auxiliar** (tradução e romanização, plano 6): fica sob a linha original, com ~60% do tamanho, peso ~500 e a mesma regra de opacidade da linha, multiplicada por ~0,8 [autor]. Não aparece na barra. Não foi desenhada nos lotes; quem constrói faz uma captura com ela e mostra ao dono junto com a galeria.
 - **Barra do topo** (48 px):
@@ -99,6 +100,7 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
   - um gradiente escuro de ~190 px atrás do bloco separa o bloco da letra.
 - **Listas** (busca e fila):
   - as linhas ficam soltas sobre o fundo, sem borda nem cartão;
+  - as miniaturas mantêm os tamanhos de hoje (`src/player/thumb.ts`: 128×72, pela regra do YouTube de no mínimo 120×70 para uma miniatura que começa a tocar). As miniaturas menores dos desenhos são só ilustração;
   - a linha destacada tem fundo branco de 10% e cantos de 10 px;
   - os títulos de seção vêm em maiúsculas, 11 px, peso 700, espaçamento 0,06 em e branco 50%.
 - **Selos** (sincronia, letra sem tempo):
@@ -120,10 +122,13 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
    - à esquerda, a capa de 48×48 com cantos de 8 px;
    - a linha atual com 17 px e peso 750, numa linha só, cortada com reticências;
    - sob ela, a próxima linha com 13 px em branco 50%;
-   - à direita, o glifo de pausa;
+   - à direita, anterior, pausa/tocar e próxima, mais o ícone de expandir, todos sempre visíveis (a regra do dono vale também na barra) [autor: hoje só aparecem com o mouse em cima; o desenho mostrava só a pausa]. Na largura padrão, a letra cabe no espaço que sobra, cortada com reticências;
    - o progresso tem 2 px e fica por dentro: começa depois da capa e termina antes da pausa, sem cruzar os cantos arredondados.
 5. **Nada tocando** (lote 1, quadro 4 da esquerda):
-   - mesmo formato do mini-player sem letra, `COMPACT_SIZE` (320×590) [autor: hoje a janela fica do tamanho que tinha, e por isso apareceu o bloco de 600×600];
+   - mesmo formato do mini-player sem letra, `COMPACT_SIZE` (320×590), pela mesma máquina do `autoCompact`, com as mesmas regras de hoje [autor: hoje a janela fica do tamanho que tinha, e por isso apareceu o bloco de 600×600]:
+     - ao ficar sem música, inclusive ao abrir o app ou sair do modo YouTube sem nada tocando, a janela vai para o formato compacto;
+     - quando uma música começa, a janela volta ao tamanho que tinha, se o usuário não a redimensionou nesse meio tempo (`restoreStillValid`);
+     - com a barra travada (`dockLocked`), a janela continua barra, com "Nada tocando" no lugar da letra;
    - fundo em gradiente com a cor de destaque da marca;
    - uma capa vazia de 200×200 com o ícone de nota;
    - "Nada tocando" em 20 px com peso 700;
@@ -141,27 +146,27 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
    - **letra sem tempo:** o selo "Esta letra não tem tempo" e todas as linhas em branco 85%, sem linha atual;
    - **instrumental:** a linha anterior, as bolinhas com a animação atual e a próxima linha, tudo no fluxo da letra.
 8. **YouTube, letra ao lado** (lote 2, quadro 5):
-   - o vídeo de 480×270 encosta embaixo da barra do topo, sem faixas vazias acima nem abaixo;
+   - o vídeo encosta embaixo da barra do topo e cresce com a largura da coluna dele, sempre 16:9 e no mínimo 480×270;
    - sob o vídeo, numa linha só, o título e o artista à esquerda e o transporte à direita; embaixo, a barra de progresso;
    - à direita, o selo da sincronia e a letra, sobre o mesmo fundo;
-   - a altura da janela é a soma do conteúdo. A regra de tamanho do `layout.ts` muda para eliminar as faixas.
+   - se a janela for mais alta que o conteúdo, a sobra embaixo é o mesmo fundo da janela. As "faixas" de hoje eram áreas com tinta diferente do resto. O redimensionamento livre, o tamanho lembrado (`lastPlayerSize`) e os mínimos do `layout.ts` continuam; só a disposição muda [autor]. Os mínimos são recalculados com a barra de 48 px.
 9. **YouTube, painel embaixo** (fila, busca ou letra; lote 2, quadro 6):
    - vídeo, linha de informação, progresso e o painel ocupando o resto;
    - **fila:**
-     - seção "Tocando agora", com a música atual destacada e um ícone de equalizador;
-     - seção "A seguir · N", em que N conta **só as próximas** (hoje conta a atual junto);
+     - as já tocadas continuam na lista, como hoje (`queue.ts`), numa seção "Já tocadas" acima, com 60% de opacidade e as mesmas ações de hoje [autor];
+     - seção "Tocando agora", com a música atual destacada e um ícone de equalizador; ela mantém as ações que tem hoje;
+     - seção "A seguir · N", em que N é o `upNextCount` de hoje, que já conta só as próximas;
      - cada linha tem uma miniatura 16:9 de 64×36, o título, "Artista · 3:53" e, à direita, ↑ ↓ ✕ em branco 55%;
      - um botão que não se aplica, como ↑ na primeira, fica em 30%.
 10. **Busca** (na coluna e no YouTube; lote 2, quadro 7):
     - campo de 36 px com cantos de 10 px e fundo branco 12%;
-    - seções "Músicas", com capa quadrada de 44×44, e "Vídeos", com miniatura de 64×36;
-    - a linha de detalhe diz "Música · Artista · 3:47" ou "Vídeo · Canal · 12:40";
+    - sem títulos de seção: os resultados ficam **na ordem do YouTube Music**, como manda o `AGENTS.md`. O desenho separava "Músicas" de "Vídeos", e isso mudaria a ordem [autor];
+    - a linha de detalhe diz "Música · Artista · 3:47" ou "Vídeo · Canal · 12:40". O formato da miniatura, quadrada ou 16:9 como hoje, também distingue os dois;
     - o botão "+" é um círculo de 28 px com fundo branco 14%;
     - o bloco de baixo continua visível.
     - Estados da busca, no mesmo estilo dos da letra, com o texto de hoje: "buscando", "nada encontrado", "sem rede" e "a busca mudou".
 11. **Estados do player do YouTube** (lote 2, quadro 9):
-    - **carregando, falhou e vídeo bloqueado** aparecem **no lugar do vídeo**: no retângulo de 480×270, com fundo preto 35%, centralizados, com o texto de hoje;
-    - nunca ficam por cima de um vídeo tocando;
+    - **carregando, falhou e vídeo bloqueado** aparecem na linha de informação sob o vídeo, no lugar do título, como hoje, com o estilo novo e o texto de hoje [autor: o desenho os punha dentro do retângulo do vídeo, mas o `iframe` precisa continuar montado e visível, e nada pode ficar por cima dele; o retângulo continua sendo do YouTube];
     - **sincronia concluída:** "✓ Sincronizada pelo áudio" por 4 s, na faixa reservada do selo.
 
 ### 5.3 Textos
@@ -170,7 +175,7 @@ Todos os textos visíveis vêm do `i18n.ts`, com pt-BR completo. Muda um texto [
 - `openPlayer`: de "Ou deixe o Linea tocar: YouTube" para **"Tocar pelo YouTube"** em pt-BR, e "Play with YouTube" em inglês;
 - `playSomething`: ganha "e a letra aparece aqui".
 
-A fila ganha a chave "Tocando agora" (`nowPlayingSection`), e "A seguir" passa a contar só as próximas. A busca ganha as seções "Músicas" e "Vídeos".
+A fila ganha as chaves "Tocando agora" (`nowPlayingSection`) e "Já tocadas" (`playedSection`). A busca ganha "Música" e "Vídeo" na linha de detalhe; hoje já existem as chaves `songBadge` e `videoBadge`.
 
 ## 6. Como se verifica
 
@@ -187,7 +192,8 @@ A fila ganha a chave "Tocando agora" (`nowPlayingSection`), e "A seguir" passa a
     - as larguras 650, 700 e 760;
     - a linha auxiliar.
   - A fixture `playing1col-tall-erro` existe, mas não está na lista de capturas.
-  - As fixtures passam a usar capas reais com licença CC BY 4.0 (Josh Woodward, as mesmas dos desenhos), guardadas no repo com crédito num arquivo de atribuição. Cada tela é capturada com uma capa escura e com uma clara.
+  - As fixtures passam a usar capas reais com licença CC BY 4.0, as mesmas dos desenhos: as seis capas de Josh Woodward do `landing/assets/covers/` do repo antigo (Dirty Wings, Ashes, The Beautiful Machine, Per Aspera, Addressed to the Stars e Standard Deviations; originais em joshwoodward.com). Elas são copiadas para as fixtures, reduzidas, com o crédito num arquivo de atribuição.
+  - Cada tela é capturada com uma capa escura (Dirty Wings ou Per Aspera) e com uma clara (The Beautiful Machine).
 - **Contraste medido** nas capturas, contra o pior pixel de fundo atrás do texto:
   - linha atual ≥ 4,5:1;
   - controles e título ≥ 3:1;
@@ -213,6 +219,12 @@ A fila ganha a chave "Tocando agora" (`nowPlayingSection`), e "A seguir" passa a
 5. Os textos novos: "Tocar pelo YouTube" e "…e a letra aparece aqui".
 6. O redesenho vem antes do plano 6, e o plano 6 é reapontado.
 7. O contraste mínimo das linhas inativas é 1,6:1.
+8. A barra mostra anterior, pausa/tocar, próxima e expandir o tempo todo. O desenho tinha só a pausa.
+9. Na busca não há seções: fica a ordem do YouTube Music, e o tipo aparece na linha de detalhe.
+10. Os estados do player (carregando, falhou, bloqueado) ficam sob o vídeo, não dentro dele.
+11. As miniaturas da busca e da fila ficam em 128×72, pela regra do YouTube, maiores que nos desenhos.
+12. A fila mostra as já tocadas numa seção própria, mais apagada.
+13. No YouTube, a janela continua redimensionável e a sobra embaixo é o próprio fundo, sem travar a altura.
 
 ## 9. Fica para quem construir
 
