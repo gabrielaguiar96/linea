@@ -5,7 +5,7 @@
   import { t } from "./i18n";
   import InstrumentalDots from "./InstrumentalDots.svelte";
   import { type LyricLine, instrumentalEndsAtMs } from "./instrumental";
-  import { LYRICS, auxLook, fadeMask, lineLook, lineMark, lyricFade, wordMark } from "./look";
+  import { LYRICS, auxLook, cutLines, fadeMask, lineLook, lineMark, lyricFade, wordMark } from "./look";
   import { shouldAutoFollow } from "./playhead";
   import { anchorScrollTop } from "./playingLayout";
   import SyncPill from "./SyncPill.svelte";
@@ -93,15 +93,28 @@
   let more = $state({ above: false, below: false });
   const fadeTop = $derived(more.above ? fades.top : 0);
   const fadeBottom = $derived(more.below ? fades.bottom : 0);
+  /**
+   * The lines hidden whole because the fade cannot soften them (`cutLines`): across an edge, past its clear
+   * zone. Read with the edges, after each follow and scroll; the follow never reads it, so it cannot loop.
+   */
+  let cut = $state<ReadonlySet<string>>(new Set());
   function readEdges() {
     const element = scroller;
     if (element === null) return;
-    const rows = element.querySelectorAll<HTMLElement>("[data-line]");
+    const rows = Array.from(element.querySelectorAll<HTMLElement>("[data-line]"));
     const first = rows[0];
     const last = rows[rows.length - 1];
     const above = first !== undefined && first.offsetTop < element.scrollTop - 0.5;
     const below = last !== undefined && last.offsetTop + last.offsetHeight > element.scrollTop + element.clientHeight + 0.5;
     if (above !== more.above || below !== more.below) more = { above, below };
+    const currentId = currentIndex === null ? null : (lines[currentIndex]?.id ?? null);
+    const hidden = cutLines(
+      rows.map((row) => ({ top: row.offsetTop, height: row.offsetHeight })),
+      { top: element.scrollTop, height: element.clientHeight },
+      { top: above ? fades.top : 0, bottom: below ? fades.bottom : 0, clear: fades.clear, power: fades.power },
+      rows.findIndex((row) => row.dataset.line === currentId),
+    ).map((index) => rows[index].dataset.line ?? "");
+    if (hidden.length !== cut.size || hidden.some((id) => !cut.has(id))) cut = new Set(hidden);
   }
 
   // `font-display: block` keeps the system font's metrics until Inter arrives, and the lines wrap again when
@@ -192,6 +205,7 @@
         dir="auto"
         data-line={line.id}
         data-active={look.role === "current" ? "true" : "false"}
+        data-cut={cut.has(line.id) ? "true" : undefined}
         data-contrast={lineMark(look.role, kind)}
         data-content
         style:opacity={look.opacity}
@@ -279,6 +293,10 @@
     transition:
       opacity 0.25s ease-out,
       filter 0.25s ease-out;
+  }
+  /* Across an edge where the fade cannot melt it (`cutLines`): hidden whole, never cut hard. */
+  .line[data-cut] {
+    visibility: hidden;
   }
   .line.is-seekable {
     cursor: pointer;

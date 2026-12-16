@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_LYRIC_TEXT_SCALE, lyricTextScale } from "./design";
-import { auxLook, bottomBlockHeight, fadeAlpha, fadeMask, lineLook, lineMark, lyricFade, lyricFontPx, wordMark } from "./look";
+import { auxLook, bottomBlockHeight, cutLines, fadeAlpha, fadeMask, lineLook, lineMark, lyricFade, lyricFontPx, wordMark } from "./look";
 
 describe("look", () => {
   test("lyric_sizes_at_their_reference_widths", () => {
@@ -96,5 +96,40 @@ describe("the lyrics' edge fade", () => {
     expect(fadeMask(0, 0, roomy)).toBe("linear-gradient(to bottom, #000, #000)");
     expect(fadeMask(10, 0, roomy)).toContain("rgba(0, 0, 0, 0.422) 9px");
     expect(fadeMask(0, 10, roomy)).toContain("calc(100% - 9px)");
+  });
+});
+
+describe("a line the fade cannot soften", () => {
+  // `youtube-min`: 104 px of scroller, 24 px type (line box 28.32, gap 13.2), the current line at the
+  // middle, 10 px fades (6 px clear). The previous line ends 24.6 px under the top, the next starts 24.6 px
+  // over the bottom: each would show 18 px of glyphs past the clear zone, cut where the scroller ends.
+  const fade = { ...lyricFade(24, 104, 0.5) };
+  const L = 24 * 1.18;
+  const P = L + 24 * 0.55;
+  const lines = [0, 1, 2, 3, 4].map((i) => ({ top: 200 + i * P, height: L }));
+  const view = { top: 200 + 2 * P + L / 2 - 52, height: 104 };
+
+  test("the_youtube_min_neighbours_across_the_edges_are_hidden", () => {
+    expect(fade).toMatchObject({ top: 10, bottom: 10 });
+    expect(cutLines(lines, view, fade, 2)).toEqual([1, 3]);
+  });
+
+  test("a_line_across_an_edge_only_inside_the_clear_zone_stays", () => {
+    // A 50 px fade is clear for 30: 24.6 px of the neighbour sit inside it, drawn as nothing.
+    expect(cutLines(lines, view, { ...fade, top: 50, bottom: 50 }, 2)).toEqual([]);
+    // 41 px of fade: 24.6 clear, short of the 1.5 px the gallery's tolerance needs. Hidden.
+    expect(cutLines(lines, view, { ...fade, top: 41, bottom: 41 }, 2)).toEqual([1, 3]);
+  });
+
+  test("an_edge_with_no_fade_hides_any_line_across_it_and_a_whole_line_is_never_hidden", () => {
+    expect(cutLines(lines, view, { ...fade, top: 0, bottom: 0 }, 2)).toEqual([1, 3]);
+    // The first line flush with the top of a scroller that has not scrolled: whole.
+    expect(cutLines(lines, { top: 200, height: 104 }, { ...fade, top: 0, bottom: 0 }, null)).toEqual([2]);
+  });
+
+  test("the_current_line_is_never_hidden", () => {
+    const tall = [{ top: 0, height: 200 }];
+    expect(cutLines(tall, { top: 50, height: 104 }, fade, 0)).toEqual([]);
+    expect(cutLines(tall, { top: 50, height: 104 }, fade, null)).toEqual([0]);
   });
 });
