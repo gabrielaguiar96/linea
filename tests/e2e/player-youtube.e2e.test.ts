@@ -573,12 +573,16 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
 
       // Hiding stops the player and gives the clock back: the webview's lingering session never takes it.
       await attempt("hide", async () => {
+        // Every time below counts from the hide command itself: the probe and the watch start with it,
+        // so the wait for the player to stop is inside them, never before them.
+        const hidAt = Date.now();
+        const probing = probeTimeline(3);
+        const watchEnd = hidAt + 3_000;
         expect((await ctl("window", "--hide")).code).toBe(0);
         check("hiding stops the player", await until(async () => (await state()).player?.status.status === "idle"), (await state()).player?.status);
-        const hidAt = Date.now();
+        // The app's clock from the player's stop on (before it, the clock may still name the player).
         const hidden: (string | null)[] = [];
-        const probing = probeTimeline(3);
-        const watchEnd = Date.now() + 3_000;
+        log(`idle after hide ${os}: ${Date.now() - hidAt} ms after the hide command (first look that saw it)`);
         // The frame itself leaves the page: nothing is left there to play the video's sound. Its
         // removal is the proof; the system's session (below) may lag behind it.
         let frameGoneMs: number | null = null;
