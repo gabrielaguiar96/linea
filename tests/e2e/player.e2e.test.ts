@@ -387,8 +387,8 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     await openMode();
     for (const [size, mode] of [["1100x600", "beside"], ["520x700", "below"]] as const) {
       expect((await ctl("window", "--size", size)).code).toBe(0);
-      const probe = `(() => { const f = document.querySelector('iframe[data-yt-player]'); const s = document.querySelector('[data-player-layout]'); const layout = s?.dataset.playerLayout ?? ''; const laidOut = s?.dataset.playerSize ?? ''; if (!f) return JSON.stringify({ layout, laidOut, hits: -1 }); const r = f.getBoundingClientRect(); let hits = 0; for (let i = 0; i < 5; i += 1) for (let j = 0; j < 5; j += 1) { if (document.elementFromPoint(r.left + (r.width * (i + 0.5)) / 5, r.top + (r.height * (j + 0.5)) / 5) === f) hits += 1; } return JSON.stringify({ layout, laidOut, hits, x: r.left, y: r.top, width: r.width, height: r.height, innerWidth, innerHeight }); })()`;
-      type Grid = { layout: string; laidOut: string; hits: number; x: number; y: number; width: number; height: number; innerWidth: number; innerHeight: number };
+      const probe = `(() => { const f = document.querySelector('iframe[data-yt-player]'); const s = document.querySelector('[data-player-layout]'); const layout = s?.dataset.playerLayout ?? ''; const laidOut = s?.dataset.playerSize ?? ''; if (!f) return JSON.stringify({ layout, laidOut, hits: -1 }); const r = f.getBoundingClientRect(); let hits = 0; for (let i = 0; i < 5; i += 1) for (let j = 0; j < 5; j += 1) { if (document.elementFromPoint(r.left + (r.width * (i + 0.5)) / 5, r.top + (r.height * (j + 0.5)) / 5) === f) hits += 1; } const b = document.querySelector('.yt [data-backdrop-veil]'); const backdropFirst = !!b && (b.compareDocumentPosition(f) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0; const backdropZ = b ? getComputedStyle(b).zIndex : null; return JSON.stringify({ layout, laidOut, hits, backdropFirst, backdropZ, x: r.left, y: r.top, width: r.width, height: r.height, innerWidth, innerHeight }); })()`;
+      type Grid = { layout: string; laidOut: string; hits: number; backdropFirst: boolean; backdropZ: string | null; x: number; y: number; width: number; height: number; innerWidth: number; innerHeight: number };
       const seen: { grid: Grid | null } = { grid: null };
       // Settled: the requested layout, laid out at the size asked for (`laidOutAt`: the window's size
       // lands before the layout), and the same box twice in a row.
@@ -402,6 +402,10 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
       const grid = seen.grid!;
       console.log(`MEASURE grid ${process.platform} ${size}: ${JSON.stringify(grid)} window ${JSON.stringify(await windowInfo())}`);
       expect(grid.hits).toBe(25);
+      // `elementFromPoint` does not see a layer with `pointer-events: none`: the backdrop (which has it)
+      // must come before the frame in the document and set no z-index, so it can only paint under it.
+      expect(grid.backdropFirst).toBe(true);
+      expect(grid.backdropZ).toBe("auto");
       expect(grid.width).toBeGreaterThanOrEqual(480);
       expect(grid.height).toBeGreaterThanOrEqual(270);
     }
@@ -537,14 +541,18 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     const probe = `(() => { const s = document.querySelector('[data-player-layout]'); const status = s?.dataset.playerStatus ?? ''; const note = document.querySelector('.yt__strip [data-player-note]')?.textContent.trim() ?? null; const f = document.querySelector('iframe[data-yt-player]'); if (!f) return JSON.stringify({ status, note, hits: -1 }); const r = f.getBoundingClientRect(); let hits = 0; for (let i = 0; i < 5; i += 1) for (let j = 0; j < 5; j += 1) { if (document.elementFromPoint(r.left + (r.width * (i + 0.5)) / 5, r.top + (r.height * (j + 0.5)) / 5) === f) hits += 1; } return JSON.stringify({ status, note, hits, width: r.width, height: r.height }); })()`;
     type Read = { status: string; note: string | null; hits: number; width?: number; height?: number };
     const seen: { read: Read | null } = { read: null };
+    // The loading text, in whichever language the runner's system has.
+    const loading = [STRINGS.en.playerLoading, STRINGS["pt-BR"].playerLoading];
     // Read in one evaluation while loading lasts (UNSTARTED_LIMIT_MS from the load).
-    expect(await until(async () => {
+    const settled = await until(async () => {
       seen.read = JSON.parse(await evaluate(probe)) as Read;
-      return seen.read.status === "loading" && seen.read.note !== null && seen.read.hits === 25;
-    }, UNSTARTED_LIMIT_MS - 1_000)).toBe(true);
+      return seen.read.status === "loading" && loading.includes(seen.read.note ?? "") && seen.read.hits === 25;
+    }, UNSTARTED_LIMIT_MS - 1_000);
+    // Logged before any verdict, so a failure still says what the strip and the frame were.
+    console.log(`MEASURE loading strip ${process.platform}: ${JSON.stringify(seen.read)}`);
+    expect(settled).toBe(true);
     const read = seen.read!;
-    console.log(`MEASURE loading strip ${process.platform}: ${JSON.stringify(read)}`);
-    expect(read.note).not.toBe("");
+    expect(loading).toContain(read.note ?? "");
     expect(read.width).toBeGreaterThanOrEqual(480);
     expect(read.height).toBeGreaterThanOrEqual(270);
   }, TEST_LIMIT);
