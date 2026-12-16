@@ -202,6 +202,7 @@ describe("yt-fake.js", () => {
     const fake = boot();
     fake.player.loadVideoById({ videoId: "lineastuck1", startSeconds: 0 });
     fake.player.playVideo();
+    fake.player.pauseVideo(); // a minimize's pause: still −1, never paused
     fake.advance(60_000);
     expect(fake.player.getPlayerState()).toBe(-1);
     expect(fake.player.getVideoData()).toEqual({ video_id: "", title: "", author: "" });

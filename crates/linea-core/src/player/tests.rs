@@ -1191,7 +1191,9 @@ fn a_late_error_of_the_previous_load_never_marks_the_new_item() {
 
 #[test]
 fn a_late_error_never_marks_the_same_video_played_again() {
-    // The same video twice in a row: only the tag tells the loads apart.
+    // The same video twice in a row: only the tag tells the loads apart. The frame gives a late error
+    // the previous load's tag when the player said nothing since the new load (`yt-frame.js`,
+    // `heardSinceLoad`; its test `an_error_is_tagged_with_the_load_whose_video_the_data_names`).
     let rig = playing(&["x", "x", "y"], 0);
     rig.at(T + 1_000);
     rig.player.report(report("x", ReportedState::Ended, 200_000, T + 1_000));
@@ -1232,6 +1234,73 @@ fn a_load_that_stays_unstarted_is_the_anti_bot_screen() {
     assert_eq!(rig.take(), [load("b", true, 0)]);
     rig.player.report(report("b", ReportedState::Unstarted, 0, at + 250));
     assert_eq!(rig.player.state().status, PlayerStatus::Loading);
+}
+
+#[test]
+fn a_minimize_during_a_load_ends_the_unstarted_count() {
+    // The count runs only while a play is wanted in sight: minimizing pauses the load, and a paused
+    // load that stays at −1 is not the anti-bot screen.
+    let rig = loading_b();
+    rig.at(T + 1_250);
+    rig.player.report(report("b", ReportedState::Unstarted, 0, T + 1_250));
+    rig.at(T + 2_000);
+    rig.player.set_window(true, true);
+    assert_eq!(rig.take(), [PlayerCommand::Pause]);
+    let mut at = T + 2_250;
+    while at <= T + 1_000 + 3 * UNSTARTED_LIMIT_MS {
+        rig.at(at);
+        rig.player.report(report("b", ReportedState::Unstarted, 0, at));
+        assert!(!matches!(rig.player.state().status, PlayerStatus::Failed { .. }), "{} ms after the Load, minimized", at - T - 1_000);
+        at += 250;
+    }
+    // Back in sight, the person plays: the count starts again from that play.
+    rig.player.set_window(true, false);
+    let played_at = at;
+    rig.at(played_at);
+    assert!(rig.player.act(PlaybackAction::Play, played_at));
+    assert_eq!(rig.take(), [PlayerCommand::Play]);
+    rig.at(played_at + UNSTARTED_LIMIT_MS - 1);
+    rig.player.report(report("b", ReportedState::Unstarted, 0, played_at + UNSTARTED_LIMIT_MS - 1));
+    assert_eq!(rig.player.state().status, PlayerStatus::Loading);
+    rig.at(played_at + UNSTARTED_LIMIT_MS);
+    rig.player.report(report("b", ReportedState::Unstarted, 0, played_at + UNSTARTED_LIMIT_MS));
+    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "anti-bot".into() });
+}
+
+#[test]
+fn a_cue_never_counts_until_it_is_played() {
+    // A cued load (no play wanted) that the screen keeps at −1: the count starts only with a play.
+    let rig = Rig::new(Queue { current: Some(1), position_ms: 0, ..queue_of(&["a", "b"]) });
+    rig.player.show();
+    rig.player.frame_ready(rig.player.state().session);
+    assert_eq!(rig.take(), [PlayerCommand::Show, load("b", false, 0)]);
+    let at = T + 2 * UNSTARTED_LIMIT_MS;
+    rig.at(at);
+    rig.player.report(report("b", ReportedState::Unstarted, 0, at));
+    assert!(!matches!(rig.player.state().status, PlayerStatus::Failed { .. }), "cued: no play wanted");
+    // Played: the count runs from the play.
+    assert!(rig.player.act(PlaybackAction::Play, at));
+    assert_eq!(rig.take(), [PlayerCommand::Play]);
+    rig.at(at + UNSTARTED_LIMIT_MS);
+    rig.player.report(report("b", ReportedState::Unstarted, 0, at + UNSTARTED_LIMIT_MS));
+    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "anti-bot".into() });
+}
+
+#[test]
+fn play_after_a_failure_loads_the_item_again() {
+    // A failure ignores every report until the next Load, so a bare Play would leave the clock dead
+    // while the video plays: an explicit play after a failure loads the item again.
+    let rig = loading_b();
+    let at = T + 1_000 + UNSTARTED_LIMIT_MS;
+    rig.at(at);
+    rig.player.report(report("b", ReportedState::Unstarted, 0, at));
+    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "anti-bot".into() });
+    rig.take();
+    assert!(rig.player.act(PlaybackAction::Play, at + 500));
+    assert_eq!(rig.take(), [load("b", true, 0)]);
+    rig.at(at + 900);
+    rig.player.report(report("b", ReportedState::Playing, 100, at + 900));
+    assert_eq!(rig.player.state().status, PlayerStatus::Playing, "the clock is the player's again");
 }
 
 #[test]

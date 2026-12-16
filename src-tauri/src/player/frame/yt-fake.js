@@ -20,7 +20,7 @@
 //   error first, with the previous video's data, as an error already on its way from YouTube's iframe
 //   reaches the page after the page sent the next load;
 // - a catalog `stuck` video is the anti-bot screen's second form: it stays unstarted (-1), with no data
-//   (`getVideoData()` empty) and no error;
+//   (`getVideoData()` empty) and no error, whatever is asked of it (`playVideo`, `pauseVideo`);
 // - `getPlaybackRate()` / `setPlaybackRate()`: the clock runs at that rate (1 until set);
 // - `onReady`, `onStateChange` and `onError` get `{ target, data }`.
 // A catalog `adS` plays an ad first, for that many seconds of play. Task 1 never saw an ad
@@ -177,7 +177,7 @@
     }
 
     pauseVideo() {
-      if (!this.video || this.video.error) return;
+      if (!this.video || this.video.error || this.video.stuck) return; // a stuck load stays at −1
       this.generation += 1;
       if (this.adSince !== null) {
         this.adLeftMs = Math.max(0, this.adLeftMs - (Date.now() - this.adSince));

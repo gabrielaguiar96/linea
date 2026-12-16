@@ -23,9 +23,13 @@ const STALL_GAP_MS: u64 = 100;
 /// loses at most this much of where the video was. Pausing, leaving, hiding and quitting save at once.
 pub const PLAYING_SAVE_MS: u64 = 10_000;
 
-/// How long a load may stay unstarted (state −1, with nothing but unstarted and buffering read since the
-/// `Load` reached the frame) before it is the anti-bot screen's second form: the player stays at −1 and
-/// never fires an error (`docs/spikes/sync-gate/results/embed.md`, "Tela anti-bot"). A load that plays
+/// How long a load may stay unstarted while a play of it is wanted in sight (state −1, with nothing but
+/// unstarted and buffering read since the `Load`; the count starts at the `Load` with `play` or at the
+/// last `Play`, and a cue, a `Pause` such as a minimize's, a `Stop` or a hide ends it) before it is the
+/// anti-bot screen's second form: the player stays at −1 and never fires an error
+/// (`docs/spikes/sync-gate/results/embed.md`, "Tela anti-bot"). A webview that blocked autoplay would
+/// also stay at −1 and read as this form; none is known to: the three webviews played every clip with
+/// sound and no gesture on residential machines (32/32 each, `embed.md`, "Som sem gesto"). A load that plays
 /// leaves −1 within ~0.2 s (state 3 at 20–100 ms on the three webviews, GitHub's machines, run
 /// 48109923068; all 64 loads of run 49715929081, Linux and Windows, within 12–194 ms); a slow one buffers
 /// (state 3, the Mac's 7.2 s in the first run), which never counts. The Windows VM under load froze up to
@@ -61,6 +65,10 @@ struct Inner {
     /// Since the last `Load`, a report other than unstarted or buffering was accepted: the load
     /// started ([`UNSTARTED_LIMIT_MS`]).
     started: bool,
+    /// When the count of [`UNSTARTED_LIMIT_MS`] started: the last time a play of the unstarted load
+    /// was asked for in sight (its `Load` with `play`, or a `Play`). `None` while no play is wanted:
+    /// a cue, a `Pause` (minimizing sends one), a `Stop`, a hide; and once the load started.
+    unstarted_since: Option<u64>,
     /// Where the last `Load` started the current item from a saved position (cued, or played: a
     /// resumed play and a waiting cue flipped to play too), until a seek or a reading that is not a
     /// 0 while unstarted, cued or buffering: the IFrame API reads 0 there, and that 0 is not where
@@ -109,6 +117,8 @@ impl Inner {
         self.loaded_at_ms = fx.now;
         self.loads += 1;
         self.started = false;
+        let play = matches!(load, PlayerCommand::Load { play: true, .. });
+        self.unstarted_since = (play && self.visible()).then_some(fx.now);
         if let PlayerCommand::Load { load_id, .. } = &mut load {
             *load_id = self.loads;
         }
@@ -144,7 +154,16 @@ impl Inner {
                 if !self.visible() {
                     self.open(fx);
                 }
-                if self.frame_ready {
+                if self.frame_ready && matches!(self.status, PlayerStatus::Failed { .. }) {
+                    // A failure ignores every report until the next `Load`: an explicit play loads
+                    // the item again (the rule of `ErrorRule::Stop`), from where it stopped.
+                    if let Some(video_id) = self.current_id() {
+                        self.push_load(PlayerCommand::Load { video_id, play: true, start_ms: self.queue.position_ms, load_id: 0 }, fx);
+                    }
+                } else if self.frame_ready {
+                    if !self.started {
+                        self.unstarted_since = Some(fx.now);
+                    }
                     fx.commands.push(command);
                 } else if let Some(PlayerCommand::Load { play, .. }) = &mut self.pending {
                     *play = true;
@@ -154,6 +173,9 @@ impl Inner {
                 }
             }
             PlayerCommand::Pause | PlayerCommand::Seek { .. } | PlayerCommand::Stop => {
+                if !matches!(command, PlayerCommand::Seek { .. }) {
+                    self.unstarted_since = None; // no play wanted: the unstarted count ends
+                }
                 if self.frame_ready {
                     if matches!(command, PlayerCommand::Seek { .. }) {
                         self.restored_at_ms = None; // after a seek, a 0 is where the video is
@@ -240,6 +262,7 @@ impl Inner {
     /// The window is hidden: stop, and give the clock back to the system ([`YouTubePlayer::hide`]).
     fn hide(&mut self, fx: &mut Effects) {
         self.window_visible = false;
+        self.unstarted_since = None;
         let alive = self.shown || self.frame_ready || self.pending.is_some() || self.last.is_some() || self.status != PlayerStatus::Idle;
         if !alive {
             return;
@@ -346,6 +369,7 @@ impl YouTubePlayer {
             loaded_at_ms: 0,
             loads: 0,
             started: false,
+            unstarted_since: None,
             restored_at_ms: None,
             saved_at_ms: 0,
             own,
@@ -514,11 +538,15 @@ impl YouTubePlayer {
             }
             // The anti-bot screen's second form: still unstarted, with nothing but unstarted and
             // buffering since the `Load`, `UNSTARTED_LIMIT_MS` after it. It stops like the first form.
+            // The count runs only while a play is wanted in sight (`unstarted_since`).
             match report.state {
                 ReportedState::Unstarted | ReportedState::Buffering => {}
-                _ => inner.started = true,
+                _ => {
+                    inner.started = true;
+                    inner.unstarted_since = None;
+                }
             }
-            if report.state == ReportedState::Unstarted && !inner.started && fx.now >= inner.loaded_at_ms + UNSTARTED_LIMIT_MS {
+            if report.state == ReportedState::Unstarted && inner.unstarted_since.is_some_and(|since| fx.now >= since + UNSTARTED_LIMIT_MS) {
                 inner.freeze(report.position_at_ms);
                 inner.status = PlayerStatus::Failed { reason: ANTI_BOT.into() };
                 return;
@@ -604,6 +632,7 @@ impl YouTubePlayer {
             if !minimized {
                 return;
             }
+            inner.unstarted_since = None;
             if let Some(PlayerCommand::Load { play, .. }) = &mut inner.pending {
                 *play = false;
             }
