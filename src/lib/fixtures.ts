@@ -97,12 +97,12 @@ const LONG_WORD = "Everythingfallsintoplace".repeat(5);
 
 const LONG_LINES: FixtureLine[] = [PFB_LINES[0], PFB_LINES[1], { ...PFB_LINES[2], text: LONG_WORD }, PFB_LINES[3], PFB_LINES[4]];
 
-/** A barra com uma linha atual de mais de 80 caracteres, com espaços: não cabe em 420 px e reticencia. */
+/** A barra com a linha atual e a próxima de mais de 100 caracteres, com espaços: nenhuma cabe em 420 px e as duas reticenciam. */
 const DOCK_LONG_LINES: FixtureLine[] = [
   PFB_LINES[0],
   PFB_LINES[1],
-  { ...PFB_LINES[2], text: "Everything falls into place when the whole choir sings the last verse of the old song" },
-  PFB_LINES[3],
+  { ...PFB_LINES[2], text: "Everything falls into place when the whole choir sings the last verse of the old song at the end of the night" },
+  { ...PFB_LINES[3], text: "Witness the fall of Grace as the lanterns go out one by one along the quiet river and the town falls asleep" },
   PFB_LINES[4],
 ];
 
@@ -131,6 +131,8 @@ export type PfbFixture = {
    * quem escolhe o componente é o App — e no fixture não há `resize` para
    * derivar dele com confiança.
    */
+  /** `false`: nothing is playing (the locked bar's "Nada tocando"); the default is a track. */
+  hasTrack?: boolean;
   surface?: "oneColumn" | "twoColumn" | "dock" | "youtube" | "idle";
   /** A letra tem tempo (padrão `true`); sem tempo, nenhuma linha fica destacada. */
   synced?: boolean;
@@ -290,7 +292,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   /** A barra larga (820×70): a linha atual cabe inteira. */
   "dock-wide": { ...BASE, name: "dock-wide", cover: COVERS.dark, surface: "dock" },
   /** A barra travada sem música: capa vazia, "Nada tocando" e só o expandir. */
-  "dock-idle": { ...BASE, name: "dock-idle", cover: null, title: "", artist: "", surface: "dock" },
+  "dock-idle": { ...BASE, name: "dock-idle", cover: null, title: "", artist: "", hasTrack: false, surface: "dock" },
   /** Sem letra por travamento, contra `playing1col-none-stalled.png`. */
   "playing1col-tall-none-stalled": {
     ...BASE,

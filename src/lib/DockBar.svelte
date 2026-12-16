@@ -1,7 +1,7 @@
 <!-- Origem: lyric-overlay-plus 346c2e17:src/lib/DockBar.svelte -->
 <script lang="ts">
   import Backdrop from "./Backdrop.svelte";
-  import { DOCK, DOCK_RESIZE_EDGE, dockBarHeight, dockProgressRect } from "./dock";
+  import { DOCK, DOCK_RESIZE_EDGE, dockBarHeight, dockCenter, dockProgressRect } from "./dock";
   import { t } from "./i18n";
   import InstrumentalDots from "./InstrumentalDots.svelte";
   import type { LyricLine } from "./instrumental";
@@ -16,7 +16,7 @@
    * The progress runs inside the bar, from after the cover to before the transport, 2 px on its bottom edge,
    * so it never crosses the rounded corners. One backdrop, the same as every screen.
    *
-   * With no track (`title === ""`, the locked bar with nothing playing) it stays a bar: an empty cover, "Nothing
+   * With no track (`hasTrack` false, the locked bar with nothing playing) it stays a bar: an empty cover, "Nothing
    * playing" where the line goes, only the expand on the right and no progress.
    *
    * The whole window drags, except its bottom 8 px: that strip stays the window's resize edge, and the
@@ -24,6 +24,7 @@
    */
   let {
     title,
+    hasTrack,
     cover = null,
     /** The current line's text (the parent resolves its id); `null` falls back to the title. */
     currentLine = null,
@@ -48,6 +49,8 @@
     onExpand,
   }: {
     title: string;
+    /** Whether there is a track at all: `title` is only what is displayed, an empty one is still a track. */
+    hasTrack: boolean;
     cover?: string | null;
     currentLine?: string | null;
     currentLineData?: LyricLine | null;
@@ -63,7 +66,7 @@
     onPrevious?: () => void;
     onNext?: () => void;
     expandDestination?: "oneColumn" | "twoColumn" | null;
-    onExpand?: () => void;
+    onExpand: () => void;
   } = $props();
 
   const expandLabel = $derived(expandDestination === "twoColumn" ? t("expandWide") : t("expandColumn"));
@@ -72,14 +75,15 @@
   let frameHeight = $state(0);
   let controlsWidth = $state(0);
 
-  const noTrack = $derived(title === "");
+  const center = $derived(dockCenter({ hasTrack, title, currentLine }));
+  const noTrack = $derived(center === "idle");
   /** `barH = min(size.height, heightDock)`: the strip inside the window (a locked bar may still be tall mid-morph). */
   const barHeight = $derived(dockBarHeight(frameHeight));
-  const showLine = $derived(currentLine !== null && currentLine !== "");
+  const showLine = $derived(center === "line");
   const played = $derived(durationMs > 0 ? Math.min(1, Math.max(0, positionMs / durationMs)) : 0);
-  const progress = $derived(
-    dockProgressRect(frameWidth, barHeight, frameWidth - DOCK.padX - controlsWidth),
-  );
+  const progress = $derived(dockProgressRect(frameWidth, barHeight, frameWidth - DOCK.padX - controlsWidth));
+  /** The controls are measured by a resize observer: until then the progress would run under them. */
+  const progressShown = $derived(controlsWidth > 0 && frameWidth > 0);
   const words = $derived(showLine ? (currentLineData?.words ?? []) : []);
   /** The expand button is a glyph with the transport's hit area, so glyph to glyph is the transport's gap. */
   const HIT = 12;
@@ -102,6 +106,7 @@
           data-tauri-drag-region
         />
       {:else}
+        <!-- The note is decorative: it carries no contrast mark. -->
         <div
           class="dock__cover dock__cover--empty"
           style:width="{DOCK.cover}px"
@@ -157,36 +162,35 @@
         {#if !noTrack}
           <Transport {isPlaying} size="bar" {onPrevious} {onPlayPause} {onNext} {skipDisabled} />
         {/if}
-        {#if onExpand}
-          <button
+        <button
             class="dock__expand"
             type="button"
             style:width="{TRANSPORT.bar.skip + HIT}px"
             style:color={TOP_BAR.activeColor}
-            onclick={() => onExpand?.()}
+            onclick={onExpand}
             title={expandLabel}
             aria-label={expandLabel}
             data-action="expand"
           >
             <StrokeIcon name="expand" size={TRANSPORT.bar.skip} contrast="control" />
           </button>
-        {/if}
       </div>
     </div>
 
-    {#if !noTrack}
-      <!-- The window's bottom edge stays its resize: this strip has no drag mark, and the progress in it
-           takes no pointer. -->
-      <div class="dock__edge" style:height="{DOCK_RESIZE_EDGE}px" aria-hidden="true">
-        <div
-          class="dock__progress"
-          style:left="{progress.x}px"
-          style:width="{progress.width}px"
-          style:height="{progress.height}px"
-          style:background={PROGRESS.track}
-        >
-          <span style:width="{played * 100}%" style:background={PROGRESS.fill}></span>
-        </div>
+    <!-- The window's bottom edge stays its resize: this strip has no drag mark, and the progress over it
+         takes no pointer. -->
+    <div class="dock__edge" style:height="{DOCK_RESIZE_EDGE}px" aria-hidden="true"></div>
+    {#if !noTrack && progressShown}
+      <div
+        class="dock__progress"
+        style:left="{progress.x}px"
+        style:top="{progress.y}px"
+        style:width="{progress.width}px"
+        style:height="{progress.height}px"
+        style:background={PROGRESS.track}
+        aria-hidden="true"
+      >
+        <span style:width="{played * 100}%" style:background={PROGRESS.fill}></span>
       </div>
     {/if}
   </div>
@@ -290,7 +294,6 @@
   }
   .dock__progress {
     position: absolute;
-    bottom: 0;
     border-radius: 1px;
     overflow: hidden;
     pointer-events: none;

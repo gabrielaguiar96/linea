@@ -11,18 +11,16 @@ import {
   expandTarget,
   HEIGHT_COMPACT_BAR,
   isDockSurface,
+  dockCenter,
   nextLyricLine,
   shouldRecordTallPreset,
 } from "./dock";
 
 /**
- * Os números aqui são ABSOLUTOS, escritos à mão a partir do Swift — nunca
- * expressos em termos das constantes de `dock.ts`. Um teste escrito contra a
- * própria constante passa mesmo com a constante errada, e foi exatamente assim
- * que um `700` portado como `640` passou verde na fase 1.
- *
- * Fontes: `PlayingSurfaceGeometry.makeDock`, `DockMetrics.swift`,
- * `DockTransportPolicy.swift` e o ramo `dockBody` de `PlayingSurfaceView.swift`.
+ * Os números aqui são ABSOLUTOS, nunca expressos em termos das constantes de `dock.ts`. Um teste escrito
+ * contra a própria constante passa mesmo com a constante errada, e foi exatamente assim que um `700`
+ * portado como `640` passou verde na fase 1. Cobrem a geometria da janela da barra (`isDockSurface`,
+ * `dockBarHeight`, a saída do dock) e os valores da barra nova (`DOCK`, o progresso, a próxima linha).
  */
 
 describe("os valores portados", () => {
@@ -158,5 +156,14 @@ describe("the next line", () => {
     expect(nextLyricLine(lines, 0)).toBe("two");
     expect(nextLyricLine(lines, 2)).toBeNull();
     expect(nextLyricLine(lines, -1)).toBeNull();
+  });
+});
+
+describe("what the line slot shows", () => {
+  test("an_empty_title_with_a_track_is_still_a_track", () => {
+    expect(dockCenter({ hasTrack: true, title: "", currentLine: null })).toBe("title");
+    expect(dockCenter({ hasTrack: true, title: "", currentLine: "a line" })).toBe("line");
+    expect(dockCenter({ hasTrack: false, title: "", currentLine: null })).toBe("idle");
+    expect(dockCenter({ hasTrack: false, title: "Gravity", currentLine: "a line" })).toBe("idle");
   });
 });
