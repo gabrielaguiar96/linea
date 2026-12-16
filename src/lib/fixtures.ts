@@ -97,6 +97,15 @@ const LONG_WORD = "Everythingfallsintoplace".repeat(5);
 
 const LONG_LINES: FixtureLine[] = [PFB_LINES[0], PFB_LINES[1], { ...PFB_LINES[2], text: LONG_WORD }, PFB_LINES[3], PFB_LINES[4]];
 
+/** A barra com uma linha atual de mais de 80 caracteres, com espaços: não cabe em 420 px e reticencia. */
+const DOCK_LONG_LINES: FixtureLine[] = [
+  PFB_LINES[0],
+  PFB_LINES[1],
+  { ...PFB_LINES[2], text: "Everything falls into place when the whole choir sings the last verse of the old song" },
+  PFB_LINES[3],
+  PFB_LINES[4],
+];
+
 /** A letra em hebraico (a tradução das linhas de teste): da direita para a esquerda. */
 const RTL_LINES: FixtureLine[] = [
   { id: "l1", text: "הכובד מושך אותו אל האדמה", timestampMs: 0 },
@@ -274,8 +283,14 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "playing-wide-short": { ...BASE, name: "playing-wide-short", cover: COVERS.dark, coverIsImage: true, surface: "twoColumn" },
   /** Sem `surface` forçada: a superfície sai do tamanho da janela (a troca entre a coluna e o lado a lado). */
   "playing-auto": { ...BASE, name: "playing-auto", cover: COVERS.dark, coverIsImage: true },
-  /** O dock, contra `playing-dock.png` (420×56). */
-  "playing-dock": { ...BASE, name: "playing-dock", cover: COVERS.dark, surface: "dock" },
+  /** A barra (tela 4, 420×70): a linha atual e a próxima, o transporte sempre à vista e o progresso por dentro. */
+  dock: { ...BASE, name: "dock", cover: COVERS.dark, surface: "dock" },
+  /** A barra com uma linha longa demais para o espaço: reticências antes do transporte. */
+  "dock-long": { ...BASE, name: "dock-long", cover: COVERS.dark, surface: "dock", lines: DOCK_LONG_LINES },
+  /** A barra larga (820×70): a linha atual cabe inteira. */
+  "dock-wide": { ...BASE, name: "dock-wide", cover: COVERS.dark, surface: "dock" },
+  /** A barra travada sem música: capa vazia, "Nada tocando" e só o expandir. */
+  "dock-idle": { ...BASE, name: "dock-idle", cover: null, title: "", artist: "", surface: "dock" },
   /** Sem letra por travamento, contra `playing1col-none-stalled.png`. */
   "playing1col-tall-none-stalled": {
     ...BASE,

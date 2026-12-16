@@ -34,6 +34,13 @@ describe("surface", () => {
     expect(surfaceFor({ ...found, phase: "none", width: 600, height: 90 })).toBe("bar");
   });
 
+  test("a_locked_bar_stays_a_bar_with_nothing_playing", () => {
+    const nothing = { ...found, hasTrack: false, phase: "idle" as const, width: 420, height: 70 };
+    expect(surfaceFor({ ...nothing, dockLocked: true })).toBe("bar");
+    expect(surfaceFor({ ...nothing, dockLocked: false })).toBe("idle");
+    expect(surfaceFor({ ...nothing, dockLocked: true, playerShown: true })).toBe("youtube");
+  });
+
   test("the morph flips to wide past its midpoint", () => {
     expect(surfaceFor({ ...found, width: 700, height: 600 })).toBe("column");
     expect(surfaceFor({ ...found, width: 760, height: 600 })).toBe("wide");

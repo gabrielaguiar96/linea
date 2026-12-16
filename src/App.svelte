@@ -12,7 +12,7 @@
   import { activeLineId } from "./lib/activeLine";
   import { artworkDataUrl } from "./lib/artwork";
   import { COMPACT_DEBOUNCE_MS, COMPACT_SIZE, restoreStillValid } from "./lib/autoCompact";
-  import { DOCK_DEFAULT_HEIGHT } from "./lib/dock";
+  import { DOCK_DEFAULT_HEIGHT, nextLyricLine } from "./lib/dock";
   import { fixtureFor } from "./lib/fixtures";
   import { type Hold, armHold, consumeHold, seekArrived } from "./lib/hold";
   import { instrumentalDisplayLines, instrumentalEndsAtMs, type LyricLine } from "./lib/instrumental";
@@ -413,9 +413,9 @@
     <DockBar
       title={shown.title}
       cover={shown.cover}
-      coverIsCss={shown.coverIsCss}
       currentLine={currentLine?.text ?? null}
       currentLineData={currentLine}
+      nextLine={nextLyricLine(displayLines, currentIndex)}
       currentLineEndsAtMs={currentIndex >= 0 ? instrumentalEndsAtMs(displayLines, currentIndex) : null}
       currentWordIndex={currentWordIndex(displayLines, currentLineId, positionMs - offsetMs)}
       isPlaying={playing}
@@ -426,7 +426,7 @@
       onPrevious={() => act({ kind: "previous" })}
       onNext={() => act({ kind: "next" })}
       expandDestination={settings.lastTallSize && settings.lastTallSize[0] > 760 ? "twoColumn" : "oneColumn"}
-      onExpand={fixture ? undefined : expand}
+      onExpand={fixture ? () => {} : expand}
     />
   {:else}
     <FloatingPanel>
