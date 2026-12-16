@@ -850,7 +850,7 @@ fn the_own_cell_reads_both_sides_as_channel_names() {
 }
 
 #[test]
-fn a_failure_stays_until_the_next_load() {
+fn a_failure_stays_until_the_next_load_or_a_playing_report() {
     let rig = playing(&["a", "b"], 0);
     rig.player.report(failed("a", 153));
     rig.player.report(report("a", ReportedState::Unstarted, 0, T + 250));
@@ -862,14 +862,66 @@ fn a_failure_stays_until_the_next_load() {
     rig.player.queue(QueueOp::Play { index: 0 });
     assert_eq!(rig.player.state().status, PlayerStatus::Loading, "a new Load ends the failure");
     rig.player.report(failed("a", 7));
-    rig.player.report(report("a", ReportedState::Playing, 0, T + 750));
+    rig.player.report(report("a", ReportedState::Paused, 0, T + 600));
     assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "player-error-7".into() });
     assert_eq!(rig.player.state().queue[0].unplayable, None, "an unknown code never marks the video");
+    // The person presses YouTube's own play in the frame, and it plays: PLAYING disproves the failure.
+    rig.player.report(report("a", ReportedState::Playing, 0, T + 750));
+    assert_eq!(rig.player.state().status, PlayerStatus::Playing);
+    rig.player.report(failed("a", 7));
     rig.player.frame_ready(rig.player.state().session);
     rig.player.leave();
     rig.player.show();
     rig.player.frame_ready(rig.player.state().session);
     assert_eq!(rig.player.state().status, PlayerStatus::Loading, "the frame's Load ends it too");
+}
+
+#[test]
+fn a_load_that_plays_after_the_anti_bot_limit_is_playing() {
+    // A load at −1 past `UNSTARTED_LIMIT_MS` (a freeze, or an ad that holds −1) that then plays: the
+    // failure was wrong, and the clock is the player's again, with nothing marked.
+    let rig = loading_b();
+    let at = T + 1_000 + UNSTARTED_LIMIT_MS;
+    rig.at(at);
+    rig.player.report(report("b", ReportedState::Unstarted, 0, at));
+    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "anti-bot".into() });
+    rig.at(at + 2_000);
+    rig.player.report(report("b", ReportedState::Playing, 500, at + 2_000));
+    let state = rig.player.state();
+    assert_eq!(state.status, PlayerStatus::Playing);
+    assert!(state.queue.iter().all(|item| item.unplayable.is_none()), "nothing is marked");
+    let np = rig.player.current().unwrap();
+    assert!(np.playing, "the clock runs");
+    assert_eq!(np.position_now(at + 3_000), 1_500);
+    assert_eq!(rig.take(), [], "in sight: nothing to pause");
+}
+
+#[test]
+fn minimizing_while_failed_pauses() {
+    // A failed video may still start (a late start, or YouTube's own play): minimizing pauses it
+    // whatever the status says.
+    let rig = loading_b();
+    let at = T + 1_000 + UNSTARTED_LIMIT_MS;
+    rig.at(at);
+    rig.player.report(report("b", ReportedState::Unstarted, 0, at));
+    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "anti-bot".into() });
+    rig.player.set_window(true, true);
+    assert_eq!(rig.take(), [PlayerCommand::Pause]);
+    // It starts anyway while minimized: the guard pauses it again.
+    rig.at(at + 2_000);
+    rig.player.report(report("b", ReportedState::Playing, 0, at + 2_000));
+    assert_eq!(rig.take(), [PlayerCommand::Pause], "never plays minimized");
+    // After a player error too.
+    let rig = playing(&["a"], 0);
+    rig.player.report(failed("a", 153));
+    rig.player.set_window(true, true);
+    assert_eq!(rig.take(), [PlayerCommand::Pause]);
+    // And with nothing playing (paused): one Pause, harmless.
+    let rig = playing(&["a"], 0);
+    rig.player.report(report("a", ReportedState::Paused, 10_000, T + 100));
+    rig.take();
+    rig.player.set_window(true, true);
+    assert_eq!(rig.take(), [PlayerCommand::Pause]);
 }
 
 #[test]

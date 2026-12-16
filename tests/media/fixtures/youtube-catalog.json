@@ -9,5 +9,6 @@
   { "videoId": "lineasyncpl", "title": "Linea sync plain", "channel": "Linea E2E", "durationS": 44 },
   { "videoId": "lineaantibt", "title": "Linea anti-bot", "channel": "Linea E2E", "durationS": 20, "error": 150, "errorCode": "auth" },
   { "videoId": "lineastuck1", "title": "Linea anti-bot stuck", "channel": "Linea E2E", "durationS": 20, "stuck": true },
+  { "videoId": "lineastuckp", "title": "Linea late start", "channel": "Linea E2E", "durationS": 40, "stuckMs": 15000 },
   { "videoId": "lineaslower", "title": "Linea slow error", "channel": "Linea E2E", "durationS": 20, "error": 150, "errorDelayMs": 3000 }
 ]

@@ -33,7 +33,10 @@ pub const PLAYING_SAVE_MS: u64 = 10_000;
 /// leaves −1 within ~0.2 s (state 3 at 20–100 ms on the three webviews, GitHub's machines, run
 /// 48109923068; all 64 loads of run 49715929081, Linux and Windows, within 12–194 ms); a slow one buffers
 /// (state 3, the Mac's 7.2 s in the first run), which never counts. The Windows VM under load froze up to
-/// 8 s between readings (`embed.md`): the limit stays above that.
+/// 8 s between readings (`embed.md`): the limit stays above that. Two look-alikes were never
+/// measured: a webview that blocked autoplay, and a pre-roll ad that holds −1 (no ad was seen in any
+/// gate run; the fake models ads as buffering). Either may start later: a PLAYING report ends the
+/// failure ([`YouTubePlayer::report`]), and minimizing pauses whatever the status says.
 pub const UNSTARTED_LIMIT_MS: u64 = 10_000;
 
 /// The reason of the failure for YouTube's anti-bot screen, in both of its forms.
@@ -155,8 +158,9 @@ impl Inner {
                     self.open(fx);
                 }
                 if self.frame_ready && matches!(self.status, PlayerStatus::Failed { .. }) {
-                    // A failure ignores every report until the next `Load`: an explicit play loads
-                    // the item again (the rule of `ErrorRule::Stop`), from where it stopped.
+                    // A failure ignores every report but an error or a PLAYING until the next
+                    // `Load`: an explicit play loads the item again (the rule of `ErrorRule::Stop`),
+                    // from where it stopped.
                     if let Some(video_id) = self.current_id() {
                         self.push_load(PlayerCommand::Load { video_id, play: true, start_ms: self.queue.position_ms, load_id: 0 }, fx);
                     }
@@ -496,7 +500,10 @@ impl YouTubePlayer {
     }
 
     /// One report of the frame. Ignored unless the frame is ready, it is about the current item and
-    /// it was read after the current item's `Load`; while failed, only another error counts. The
+    /// it was read after the current item's `Load`; while failed, only another error or a PLAYING
+    /// counts: the video plays (a load that started after the unstarted limit, or YouTube's own play
+    /// pressed after an error), so the failure was wrong or is over, and the clock is the player's
+    /// again (and a video that started while minimized is paused). The
     /// one owner of where a restored video is: after a `Load` from a saved position, a 0 read
     /// unstarted, cued or buffering reads as that position, so it never overwrites the saved one.
     /// An error follows [`error_rule`]. A PLAYING report clears the item's mark, and saves the queue
@@ -515,8 +522,8 @@ impl YouTubePlayer {
                 tracing::info!(load = ?report.load_id, current = inner.loads, error = ?report.error, "an error of an earlier load: dropped");
                 return;
             }
-            if matches!(inner.status, PlayerStatus::Failed { .. }) && report.error.is_none() {
-                return; // a failure lasts until the next `Load`
+            if matches!(inner.status, PlayerStatus::Failed { .. }) && report.error.is_none() && report.state != ReportedState::Playing {
+                return; // a failure lasts until the next `Load`, or until the video plays
             }
             let author = report.author.as_deref().map(str::trim).filter(|a| !a.is_empty());
             if let Some(author) = author {
@@ -622,7 +629,8 @@ impl YouTubePlayer {
         });
     }
 
-    /// What the window looks like, on every change: hidden stops, minimized pauses.
+    /// What the window looks like, on every change: hidden stops, minimized pauses. The `Pause` goes
+    /// whatever the status says (only a ready frame gets it): a video may start behind a failure.
     pub fn set_window(&self, visible: bool, minimized: bool) {
         if !visible {
             return self.hide();
@@ -636,9 +644,7 @@ impl YouTubePlayer {
             if let Some(PlayerCommand::Load { play, .. }) = &mut inner.pending {
                 *play = false;
             }
-            if matches!(inner.status, PlayerStatus::Playing | PlayerStatus::Loading | PlayerStatus::Buffering) {
-                inner.send(PlayerCommand::Pause, fx);
-            }
+            inner.send(PlayerCommand::Pause, fx);
         });
     }
 

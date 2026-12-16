@@ -209,6 +209,35 @@ describe("yt-fake.js", () => {
     expect(fake.events.filter(([kind]) => kind !== "ready")).toEqual([["state", -1]]);
   });
 
+  test("a_late_start_stays_unstarted_for_its_time_then_plays_whatever_was_asked", () => {
+    const fake = boot();
+    fake.player.loadVideoById({ videoId: "lineastuckp", startSeconds: 0 });
+    fake.player.pauseVideo(); // a minimize's pause, and a seek: neither does anything while it is stuck
+    fake.player.seekTo(5, true);
+    fake.player.playVideo();
+    fake.advance(14_999);
+    expect(fake.player.getPlayerState()).toBe(-1);
+    expect(fake.player.getVideoData()).toEqual({ video_id: "", title: "", author: "" });
+    fake.advance(1);
+    expect(fake.player.getPlayerState()).toBe(3);
+    fake.advance(200);
+    expect(fake.player.getPlayerState()).toBe(1);
+    expect(fake.player.getVideoData().video_id).toBe("lineastuckp");
+    fake.advance(2_000);
+    expect(fake.player.getCurrentTime()).toBeCloseTo(2, 5);
+    expect(fake.events.filter(([kind]) => kind !== "ready")).toEqual([["state", -1], ["state", 3], ["state", 1]]);
+    // Cued, it comes up cued; a stop before its time cancels the start.
+    const cued = boot();
+    cued.player.cueVideoById({ videoId: "lineastuckp", startSeconds: 0 });
+    cued.advance(15_000);
+    expect(cued.player.getPlayerState()).toBe(5);
+    const stopped = boot();
+    stopped.player.loadVideoById({ videoId: "lineastuckp", startSeconds: 0 });
+    stopped.player.stopVideo();
+    stopped.advance(30_000);
+    expect(stopped.player.getPlayerState()).toBe(-1);
+  });
+
   test("the_ad_keeps_the_content_at_0_with_its_id_and_duration", () => {
     const fake = boot();
     fake.player.loadVideoById({ videoId: "lineaadvid1", startSeconds: 0 });
