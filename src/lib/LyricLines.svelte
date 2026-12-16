@@ -84,10 +84,12 @@
   const trail = $derived(Math.round((1 - anchor) * viewHeight));
 
   /**
-   * An end of the scroller with a line cut past it fades over two line boxes: the first is fully clear, so
-   * no row cut by the edge (a row is at most a line box tall) shows a sliver, and the second ramps up to
-   * opaque, so the row before it fades whole instead of showing specks. An end with nothing cut does not
-   * fade: the line there is whole.
+   * An end of the scroller with a line cut past it fades over two line boxes. The 1.2 line boxes at the
+   * edge are fully clear, so no row cut by the edge (a row is at most a line box tall) shows a sliver.
+   * The last 0.8 ramps up along a cubic ease-in (t³: 1.6%, 12.5%, 42%, 100% at each quarter), so a row
+   * whose ascenders just reach past the clear part stays under 2% there (under 0.5% at a distant line's
+   * 0.28) and shows nothing, while the row further in fades whole. An end with nothing cut does not fade:
+   * the line there is whole.
    */
   const fade = $derived(Math.round(2 * fontPx * LYRICS.lineHeight));
   let more = $state({ above: false, below: false });
@@ -248,8 +250,24 @@
     scrollbar-width: none;
     color: #fff;
     text-align: start;
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0, transparent calc(var(--fade-top) / 2), #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent calc(100% - var(--fade-bottom) / 2), transparent 100%);
-    mask-image: linear-gradient(to bottom, transparent 0, transparent calc(var(--fade-top) / 2), #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent calc(100% - var(--fade-bottom) / 2), transparent 100%);
+    /* The fade's stops, from each edge in: clear to 0.6 of it, then t³ at each quarter of the rest. */
+    --mask: linear-gradient(
+      to bottom,
+      transparent 0,
+      transparent calc(var(--fade-top) * 0.6),
+      rgba(0, 0, 0, 0.016) calc(var(--fade-top) * 0.7),
+      rgba(0, 0, 0, 0.125) calc(var(--fade-top) * 0.8),
+      rgba(0, 0, 0, 0.42) calc(var(--fade-top) * 0.9),
+      #000 var(--fade-top),
+      #000 calc(100% - var(--fade-bottom)),
+      rgba(0, 0, 0, 0.42) calc(100% - var(--fade-bottom) * 0.9),
+      rgba(0, 0, 0, 0.125) calc(100% - var(--fade-bottom) * 0.8),
+      rgba(0, 0, 0, 0.016) calc(100% - var(--fade-bottom) * 0.7),
+      transparent calc(100% - var(--fade-bottom) * 0.6),
+      transparent 100%
+    );
+    -webkit-mask-image: var(--mask);
+    mask-image: var(--mask);
   }
   .ll__scroller::-webkit-scrollbar {
     display: none;
