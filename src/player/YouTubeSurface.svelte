@@ -144,6 +144,9 @@
   const place = (r: Rect) => `left:${r.x}px;top:${r.y}px;width:${r.width}px;height:${r.height}px`;
 </script>
 
+<!-- `data-player-size` is the size the layout was computed from (`bind:clientWidth/clientHeight`, a
+     ResizeObserver, which lands after the window's own size and `innerWidth`): the e2e reads a layout
+     once it says the size the window was given. -->
 <div
   class="yt"
   bind:clientWidth={width}
@@ -151,6 +154,7 @@
   style:--tint-top={gradient.top}
   style:--tint-bottom={gradient.bottom}
   data-player-layout={layout.mode}
+  data-player-size="{width}x{height}"
   data-player-status={status.status}
   data-player-reason={status.status === "failed" ? status.reason : undefined}
   data-player-tinted={tint === null ? "false" : "true"}

@@ -244,12 +244,13 @@ const GRID = `(() => {
   const r = f.getBoundingClientRect();
   let hits = 0;
   for (let i = 0; i < 5; i += 1) for (let j = 0; j < 5; j += 1) if (document.elementFromPoint(r.left + (r.width * (i + 0.5)) / 5, r.top + (r.height * (j + 0.5)) / 5) === f) hits += 1;
-  return JSON.stringify({ layout, hits, video: box(f), panel: box(p), header: box(h), strip: box(s), backdrop: box(b), tinted: document.querySelector('[data-player-tinted]')?.dataset.playerTinted ?? '', filled: document.querySelector('[data-player-backdrop]')?.dataset.playerBackdrop ?? '', innerWidth, innerHeight });
+  return JSON.stringify({ layout, hits, video: box(f), panel: box(p), header: box(h), strip: box(s), backdrop: box(b), tinted: document.querySelector('[data-player-tinted]')?.dataset.playerTinted ?? '', filled: document.querySelector('[data-player-backdrop]')?.dataset.playerBackdrop ?? '', laidOut: document.querySelector('[data-player-size]')?.dataset.playerSize ?? '', innerWidth, innerHeight });
 })()`;
-type Grid = { layout: string; hits: number; video: Rect; panel: Rect; header: Rect; strip: Rect; backdrop: Rect; tinted: string; filled: string; innerWidth: number; innerHeight: number };
+type Grid = { layout: string; hits: number; video: Rect; panel: Rect; header: Rect; strip: Rect; backdrop: Rect; tinted: string; filled: string; laidOut: string; innerWidth: number; innerHeight: number };
 const near = (a: Rect, b: Rect) => Math.abs(a.x - b.x) <= 1 && Math.abs(a.y - b.y) <= 1 && Math.abs(a.width - b.width) <= 1 && Math.abs(a.height - b.height) <= 1;
 
-/** The settled grid at `size`: the requested layout, the same twice in a row. */
+/** The settled grid at `size`: the requested layout, laid out at `size` (`data-player-size`: the window's
+ *  size lands before the layout), the same twice in a row. */
 async function gridAt(size: string, mode: string): Promise<Grid> {
   expect((await ctl("window", "--size", size)).code).toBe(0);
   const seen: { grid: Grid | null } = { grid: null };
@@ -258,7 +259,7 @@ async function gridAt(size: string, mode: string): Promise<Grid> {
     await Bun.sleep(300);
     const b = await evaluate(GRID);
     seen.grid = JSON.parse(b) as Grid;
-    return seen.grid.layout === mode && a === b;
+    return seen.grid.layout === mode && seen.grid.laidOut === size && a === b;
   })).toBe(true);
   return seen.grid!;
 }
