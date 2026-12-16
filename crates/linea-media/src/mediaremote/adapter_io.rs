@@ -8,14 +8,9 @@ use std::time::Duration;
 use linea_core::playback::{NowPlaying, NowPlayingSource, PlaybackAction};
 
 use super::stream::{run_stream, spawn_adapter, StreamControl};
-use super::{adapter_args, needs_recheck, now_playing_from_payload, payload_from_stream_line, Feed, RecheckGate, SOURCE_PREFIX};
+use super::{adapter_args, needs_recheck, now_playing_from_payload, payload_from_stream_line, process_runs, Feed, RecheckGate, SOURCE_PREFIX};
 use crate::latest::{now_ms, Latest};
 use crate::own::{is_own_session, OwnIdentity};
-
-/// Whether process `pid` still runs (`kill -0`; the app's own processes are the user's).
-fn running(pid: u32) -> bool {
-    Command::new("/bin/kill").args(["-0", &pid.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|status| status.success())
-}
 
 const FRAMEWORK: &str = "MediaRemoteAdapter.framework";
 const SCRIPT: &str = "mediaremote-adapter.pl";
@@ -78,7 +73,7 @@ impl MediaRemoteSource {
             tracing::warn!("LINEA_MEDIAREMOTE_DIR does not hold mediaremote-adapter: no system source");
             return None;
         };
-        let shared = Arc::new(Shared { dir, feed: Feed::new(Latest::event_driven(OwnIdentity::current()), Box::new(running)), control: Arc::default(), rechecks: RecheckGate::default() });
+        let shared = Arc::new(Shared { dir, feed: Feed::new(Latest::event_driven(OwnIdentity::current()), Box::new(process_runs)), control: Arc::default(), rechecks: RecheckGate::default() });
         let reader = shared.clone();
         let spawned = std::thread::Builder::new().name("linea-media-mediaremote".into()).spawn(move || {
             let stream_args = script_args(&reader.dir, &["stream", "--no-diff", "--micros", "--no-artwork"]);

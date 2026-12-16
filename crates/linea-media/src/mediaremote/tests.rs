@@ -137,14 +137,36 @@ mod blanks {
         Latest::event_driven(OwnIdentity::for_os(Os::Mac, std::path::Path::new("/x/linea"), OwnCell::default()))
     }
 
+    /// One rule, for the blank report and for each re-check: the app behind the blank (its owner, or
+    /// with none known the app MediaRemote names) still runs.
     #[test]
-    fn a_blank_is_a_blink_while_its_owner_runs() {
-        assert_eq!(blank(&json!({}), Some(7), |pid| pid == 7), Blank::Blink, "the owner still runs");
-        assert_eq!(blank(&json!({}), Some(7), |_| false), Blank::Quit, "the owner quit");
-        assert_eq!(blank(&json!({"processIdentifier": 42}), Some(7), |pid| pid == 42), Blank::Quit, "the owner quit, another app is named");
-        assert_eq!(blank(&json!({"processIdentifier": 42}), None, |_| false), Blank::Blink, "no owner known: MediaRemote still names an app");
-        assert_eq!(blank(&json!({}), None, |_| true), Blank::Quit, "no owner known, no app named");
-        assert_eq!(blank(&json!({"processIdentifier": 0}), None, |_| true), Blank::Quit, "pid 0 names no app");
+    fn a_blank_is_a_blink_while_its_app_runs() {
+        assert_eq!(blank(Some(7), None, |pid| pid == 7), Blank::Blink, "the owner still runs");
+        assert_eq!(blank(Some(7), None, |_| false), Blank::Quit, "the owner quit");
+        assert_eq!(blank(Some(7), Some(42), |pid| pid == 42), Blank::Quit, "the owner quit, another app is named");
+        assert_eq!(blank(None, Some(42), |pid| pid == 42), Blank::Blink, "no owner known: the named app runs");
+        assert_eq!(blank(None, Some(42), |_| false), Blank::Quit, "no owner known: the named app is gone");
+        assert_eq!(blank(None, None, |_| true), Blank::Quit, "no owner known, no app named");
+    }
+
+    /// `kill(pid, 0)`: this process runs; pid 1 (launchd, init) runs as another user and answers
+    /// `EPERM`, which is running too; a child that exited and was reaped is gone; pid 0 is no app.
+    #[cfg(unix)]
+    #[test]
+    fn a_process_runs_until_it_exits_even_as_another_user() {
+        use super::super::process_runs;
+        assert!(process_runs(std::process::id()));
+        // SAFETY: plain reads of this process's ids and a signal 0, which sends nothing.
+        if unsafe { libc::geteuid() } != 0 {
+            assert_eq!(unsafe { libc::kill(1, 0) }, -1);
+            assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::EPERM), "pid 1 is another user's");
+        }
+        assert!(process_runs(1), "EPERM: running");
+        let mut child = std::process::Command::new("/bin/sh").args(["-c", "exit 0"]).spawn().expect("sh");
+        let pid = child.id();
+        child.wait().expect("reaped");
+        assert!(!process_runs(pid), "exited and reaped");
+        assert!(!process_runs(0));
     }
 
     /// Quitting Music drops its track at once; a blink while Music runs holds it paused, and the same
@@ -196,6 +218,31 @@ mod blanks {
         assert!(feed.current(2_000 + 2 * BLINK_RECHECK_MS).is_none(), "its app quit: gone at the next check");
         assert!(feed.current(2_000 + 3 * BLINK_RECHECK_MS).is_none());
         assert_eq!(checks.load(Ordering::SeqCst), after_two + 1, "nothing left to check");
+    }
+
+    /// A report of Linea's own webview while another app's blink is held is not that app's: the
+    /// blink is still held, and still re-checked, so the app quitting later drops its track at the
+    /// next check.
+    #[test]
+    fn lineas_own_report_keeps_a_held_blinks_recheck() {
+        use super::super::BLINK_RECHECK_MS;
+        use linea_core::playback::NowPlaying;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        /// `printf %s /x/linea | shasum -a 256`: Linea's own session under the Linux rule.
+        const OWN: &str = "mpris:org.webkit.app-9c4e05720764a308b53150d54fed17c15b33f9610b29daefb07f24cd7b8b130c";
+        let alive = Arc::new(AtomicBool::new(true));
+        let a = alive.clone();
+        let own = OwnIdentity::for_os(Os::Linux, std::path::Path::new("/x/linea"), OwnCell::default());
+        let feed = Feed::new(Latest::event_driven(own), Box::new(move |pid| pid == 7 && a.load(Ordering::SeqCst)));
+        let music = json!({"processIdentifier": 7, "bundleIdentifier": "com.apple.Music", "title": "Song", "playing": true});
+        feed.report(&music, now_playing_from_payload(&music, 1_000), 1_000);
+        feed.report(&json!({}), None, 2_000);
+        let linea = NowPlaying { source: OWN.into(), ..now_playing_from_payload(&music, 2_100).unwrap() };
+        feed.report(&json!({"processIdentifier": 99}), Some(linea), 2_100);
+        assert_eq!(feed.current(2_100).map(|np| np.source), Some("mediaremote:com.apple.Music".to_string()), "still the held blink");
+        alive.store(false, Ordering::SeqCst);
+        assert!(feed.current(2_000 + BLINK_RECHECK_MS).is_none(), "Music quit: gone at the next check");
     }
 
     /// The adapter stopping holds the track as it was, its clock running.

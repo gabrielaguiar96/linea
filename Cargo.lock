@@ -2070,6 +2070,7 @@ name = "linea-media"
 version = "0.1.0"
 dependencies = [
  "dbus",
+ "libc",
  "linea-core",
  "linea-proc",
  "serde_json",

@@ -131,20 +131,31 @@ pub(crate) enum Blank {
     Quit,
 }
 
-/// The one rule that tells a blink from a quit, for a report with no track: with the process of the
-/// app that owned the track known (`owner_pid`), it is a blink while that process still runs and a
-/// quit once it does not, whatever app MediaRemote names now; with no owner known, it is a blink
-/// while MediaRemote still names an app (`processIdentifier`) and a quit when it names none.
-pub(crate) fn blank(payload: &Value, owner_pid: Option<u32>, running: impl Fn(u32) -> bool) -> Blank {
-    let blink = match owner_pid {
-        Some(pid) => running(pid),
-        None => payload_pid(payload).is_some(),
-    };
-    if blink {
-        Blank::Blink
-    } else {
-        Blank::Quit
+/// The one rule that tells a blink from a quit, for a report with no track and again while a blink
+/// is held: the app behind the blank is the one that owned the track (`owner_pid`, from its last
+/// report) or, with no owner known, the one MediaRemote names in the blank report (`named_pid`).
+/// While that app's process runs it is a blink; once it does not (or with no app at all), a quit.
+pub(crate) fn blank(owner_pid: Option<u32>, named_pid: Option<u32>, running: impl Fn(u32) -> bool) -> Blank {
+    match owner_pid.or(named_pid) {
+        Some(pid) if running(pid) => Blank::Blink,
+        _ => Blank::Quit,
     }
+}
+
+/// Whether process `pid` still runs: `kill(pid, 0)`, which sends nothing. `EPERM` means it runs as
+/// another user (a system process), so it counts as running; `ESRCH` means it is gone. One system
+/// call, no process spawned, so it is cheap enough to make under the feed's lock.
+#[cfg(unix)]
+pub(crate) fn process_runs(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
+    if pid <= 0 {
+        return false;
+    }
+    // SAFETY: signal 0 only checks that the process exists and may be signalled; nothing is sent.
+    if unsafe { libc::kill(pid, 0) } == 0 {
+        return true;
+    }
+    std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 /// How often a held blink re-checks that the app behind it still runs: an app may clear its
@@ -152,15 +163,21 @@ pub(crate) fn blank(payload: &Value, owner_pid: Option<u32>, running: impl Fn(u3
 /// MediaRemote sends nothing after that, so the check is repeated while the track is held.
 pub(crate) const BLINK_RECHECK_MS: u64 = 250;
 
-/// Whether a process still runs (`kill -0` on the Mac; a stand-in in the tests).
+/// Whether a process still runs ([`process_runs`] in the app; a stand-in in the tests).
 pub(crate) type Running = Box<dyn Fn(u32) -> bool + Send + Sync>;
+
+/// A blink being held: the app the blank report named, and when the rule was last applied.
+#[derive(Clone, Copy)]
+struct Blinking {
+    named_pid: Option<u32>,
+    checked_at: u64,
+}
 
 #[derive(Default)]
 struct FeedState {
     /// The process of the app whose track the cache holds, from its last report.
     owner_pid: Option<u32>,
-    /// A blink being held: the process that makes it a blink, and when that was last checked.
-    blink: Option<(u32, u64)>,
+    blink: Option<Blinking>,
 }
 
 /// The Mac reader's side of its cache: what each report of the stream and the adapter stopping do
@@ -181,35 +198,39 @@ impl Feed {
     }
 
     /// One report (`payload`, with its track as `now_playing_from_payload` reads it), at `read_at`.
+    /// A track of Linea's own webview is not another app's: it neither names an owner nor ends the
+    /// re-check of a blink being held (the cache leaves it out, so the blink is still held).
     pub(crate) fn report(&self, payload: &Value, track: Option<NowPlaying>, read_at: u64) {
         let mut state = self.lock();
         match track {
             Some(track) => {
                 if !is_own_session(&track, self.latest.own()) {
                     state.owner_pid = payload_pid(payload);
+                    state.blink = None;
                 }
-                state.blink = None;
                 self.latest.update(Ok(vec![track]), read_at);
             }
-            None => match blank(payload, state.owner_pid, &self.running) {
-                Blank::Blink => {
-                    state.blink = state.owner_pid.or_else(|| payload_pid(payload)).map(|pid| (pid, read_at));
-                    self.latest.update(Ok(Vec::new()), read_at);
+            None => {
+                let named_pid = payload_pid(payload);
+                match blank(state.owner_pid, named_pid, &self.running) {
+                    Blank::Blink => {
+                        state.blink = Some(Blinking { named_pid, checked_at: read_at });
+                        self.latest.update(Ok(Vec::new()), read_at);
+                    }
+                    Blank::Quit => self.quit(&mut state),
                 }
-                Blank::Quit => self.quit(&mut state),
-            },
+            }
         }
     }
 
-    /// The track at `now_ms`. While a blink is held, the app behind it is checked again every
-    /// `BLINK_RECHECK_MS`: once it no longer runs, the blink was a quit and the track goes.
+    /// The track at `now_ms`. While a blink is held, the rule of [`blank`] is applied again every
+    /// `BLINK_RECHECK_MS`: once it says quit, the track goes.
     pub(crate) fn current(&self, now_ms: u64) -> Option<NowPlaying> {
         let mut state = self.lock();
-        if let Some((pid, _)) = state.blink.filter(|(_, checked)| now_ms.saturating_sub(*checked) >= BLINK_RECHECK_MS) {
-            if (self.running)(pid) {
-                state.blink = Some((pid, now_ms));
-            } else {
-                self.quit(&mut state);
+        if let Some(blinking) = state.blink.filter(|b| now_ms.saturating_sub(b.checked_at) >= BLINK_RECHECK_MS) {
+            match blank(state.owner_pid, blinking.named_pid, &self.running) {
+                Blank::Blink => state.blink = Some(Blinking { checked_at: now_ms, ..blinking }),
+                Blank::Quit => self.quit(&mut state),
             }
         }
         let current = self.latest.current_at(now_ms);
