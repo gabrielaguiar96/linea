@@ -21,7 +21,8 @@
 // shown at 600 × 600 with the bar released, and the mode's remembered size at its default, so each one
 // also passes alone (`bun test … -t <name>`).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
 import { launchChrome } from "../media/cdp";
@@ -56,8 +57,15 @@ const windowInfo = async () => (await ctl("window")).output as { width: number; 
 
 /** Every wait below is for a state or an event; this limit only stops a hang, it is not a budget. */
 const HANG = 60_000;
+/** The bound of one step the app takes at once (a hide: the player stops and the frame leaves the
+ *  page), measured from the command; a hang is not waited for. */
+const STEP_MS = 5_000;
 /** How long a check that nothing happens watches (see the header). */
 const QUIET_MS = 1_000;
+/** `player::window::POPUP_GAP_MS`. */
+const POPUP_GAP_MS = 5_000;
+/** `linea_core::player::UNSTARTED_LIMIT_MS`: how long a load stays unstarted before it is the anti-bot screen. */
+const UNSTARTED_LIMIT_MS = 10_000;
 const TEST_LIMIT = 4 * HANG;
 
 async function until(condition: () => Promise<boolean>, timeoutMs = HANG): Promise<boolean> {
@@ -453,20 +461,152 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     })).toBe(true);
   }, TEST_LIMIT);
 
+  test("the_anti_bot_error_stops_the_queue_and_marks_nothing", async () => {
+    // YouTube's anti-bot screen: 150 whose errorCode "auth" comes after the error (the fake models the
+    // measured lag): the frame waits for the code, so the video is not marked as embed-blocked and the
+    // queue stops where it is, saying so.
+    await reset();
+    for (const id of ["lineaantibt", "lineaplay01"]) await add(id);
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect(await until(async () => {
+      const s = await state();
+      return s.player?.status.status === "failed" && s.player.status.reason === "anti-bot";
+    })).toBe(true);
+    const s = await state();
+    expect(s.player?.queue.map((item) => item.unplayable ?? null)).toEqual([null, null]);
+    expect(s.player?.current).toBe(0);
+    // The surface says it as soon as the page has the state.
+    expect(await until(async () => (await evaluate("document.querySelector('[data-player-reason]')?.dataset.playerReason ?? ''")) === "anti-bot", STEP_MS)).toBe(true);
+  }, TEST_LIMIT);
+
+  test("a_load_that_never_starts_is_the_anti_bot_screen", async () => {
+    // The anti-bot screen's second form: the player stays unstarted (-1) with no data and no error.
+    // After UNSTARTED_LIMIT_MS from the load the player says failed, anti-bot, and moves nothing.
+    await reset();
+    for (const id of ["lineastuck1", "lineaplay01"]) await add(id);
+    const playedAt = Date.now();
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect(await until(async () => (await state()).player?.status.status === "loading")).toBe(true);
+    const failed = await until(async () => {
+      const s = await state();
+      return s.player?.status.status === "failed" && s.player.status.reason === "anti-bot";
+    }, UNSTARTED_LIMIT_MS + STEP_MS);
+    const tookMs = Date.now() - playedAt;
+    console.log(`MEASURE unstarted ${process.platform}: failed anti-bot ${tookMs} ms after the play command`);
+    expect(failed).toBe(true);
+    expect(tookMs).toBeGreaterThanOrEqual(UNSTARTED_LIMIT_MS);
+    const s = await state();
+    expect(s.player?.queue.map((item) => item.unplayable ?? null)).toEqual([null, null]);
+    expect(s.player?.current).toBe(0);
+    // The surface says it as soon as the page has the state.
+    expect(await until(async () => (await evaluate("document.querySelector('[data-player-reason]')?.dataset.playerReason ?? ''")) === "anti-bot", STEP_MS)).toBe(true);
+  }, TEST_LIMIT);
+
+  test("a_late_error_of_the_previous_video_never_marks_the_next", async () => {
+    // lineaslower's error fires 3 s after its load; the next video is played before that, and the
+    // fake delivers the error after that load, with lineaslower's data (an error already on its way).
+    // It is that load's error: the next item is neither marked nor skipped.
+    await reset();
+    for (const id of ["lineaslower", "lineaplay01"]) await add(id);
+    // The frame up first, so each play's load reaches it at once; the frame's error reports counted.
+    await openMode();
+    expect(
+      await evaluate(`(() => {
+        window.__lineaLateErrors = [];
+        if (!window.__lineaLateWatch) {
+          window.__lineaLateWatch = true;
+          window.addEventListener('message', (e) => {
+            const f = document.querySelector('iframe[data-yt-player]');
+            const s = e.data && e.data.linea === 1 ? e.data.snapshot : null;
+            if (f && e.source === f.contentWindow && s && s.error !== null) window.__lineaLateErrors.push([s.videoId, s.loadId]);
+          });
+        }
+        return 'watching';
+      })()`),
+    ).toBe("watching");
+    const startedAt = Date.now();
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect((await ctl("player", "play", "1")).code).toBe(0);
+    // Both plays within lineaslower's 3 s, so its error is still on its way when the next load goes.
+    expect(Date.now() - startedAt).toBeLessThan(3_000);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    // The late error did reach the page, about lineaslower (otherwise this test proves nothing).
+    expect(await until(async () => (await evaluate("JSON.stringify(window.__lineaLateErrors)")).includes('"lineaslower"'))).toBe(true);
+    // Nothing is marked, now or a moment later (a check that nothing happens: see the header).
+    await Bun.sleep(QUIET_MS);
+    const s = await state();
+    expect(s.player?.queue.map((item) => item.unplayable ?? null)).toEqual([null, null]);
+    expect(s.player?.current).toBe(1);
+    expect(s.player?.status.status).toBe("playing");
+  }, TEST_LIMIT);
+
   test("hiding_the_window_stops_the_player_and_frees_the_clock", async () => {
     await reset();
     await add("lineaplay01");
     expect((await ctl("player", "play", "0")).code).toBe(0);
     expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    // One step of the app: the player stops, the clock is free and the frame is gone from the page (so
+    // nothing is left there to play the video's sound), all seen in one look within STEP_MS of the hide.
+    const hidAt = Date.now();
     expect((await ctl("window", "--hide")).code).toBe(0);
-    expect(await until(async () => {
+    const hidden = await until(async () => {
       const s = await state();
-      return s.player?.shown === false && s.nowPlaying === null;
-    })).toBe(true);
-    expect((await state()).player?.status.status).toBe("idle");
+      if (s.player?.shown !== false || s.player.status.status !== "idle" || s.nowPlaying !== null) return false;
+      return (await evaluate("String(document.querySelector('iframe[data-yt-player]') === null && document.getElementById('linea')?.dataset.surface !== 'youtube')")) === "true";
+    }, STEP_MS);
+    console.log(`MEASURE hide ${process.platform}: player idle, clock free and frame gone ${Date.now() - hidAt} ms after the hide command`);
+    expect(hidden).toBe(true);
     expect((await windowInfo()).visible).toBe(false);
-    // The frame itself is gone with the mode: nothing is left in the page to play the video's sound.
-    expect(await until(async () => (await evaluate("String(document.querySelector('iframe[data-yt-player]') === null)")) === "true")).toBe(true);
+  }, TEST_LIMIT);
+
+  // SIGTERM (the session's end on Linux, a `kill`) ends the app through its normal exit (`app.exit`),
+  // which saves where the video was; the process exits with 143 by itself, not killed by the signal.
+  // A second app instance of its own (its own control port, config and cache), so this suite's app
+  // stays up. Unix only: Windows has no SIGTERM.
+  test.if(process.platform !== "win32")("a_sigterm_saves_the_position_and_exits_143", async () => {
+    const bin = process.env.APP ?? process.env.LINEA_APP_BIN ?? join(import.meta.dir, "../../target/debug/linea");
+    const config = mkdtempSync(join(tmpdir(), "linea-sigterm-config-"));
+    const cache = mkdtempSync(join(tmpdir(), "linea-sigterm-cache-"));
+    const sigPort = port + 16;
+    const second = Bun.spawn([bin], {
+      env: { ...process.env, LINEA_CONTROL_PORT: String(sigPort), LINEA_CONFIG_DIR: config, LINEA_CACHE_DIR: cache, LINEA_SYNC_OFFLINE: "1" },
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    const ctl2 = (...argv: string[]) => run(argv, { port: sigPort });
+    const state2 = async () => (await ctl2("state")).output as State;
+    try {
+      // Its control port answers once it is up (refused until then).
+      expect(await until(async () => (await ctl2("state").catch(() => ({ code: -1 }))).code === 0)).toBe(true);
+      const v = video("lineaplay01");
+      expect((await ctl2("player", "add", "--id", v.videoId, "--title", v.title, "--channel", v.channel, "--duration", String(v.durationS * 1000))).code).toBe(0);
+      expect((await ctl2("player", "play", "0")).code).toBe(0);
+      expect(await until(async () => {
+        const s = await state2();
+        return s.player?.status.status === "playing" && (s.positionMs ?? 0) >= 2_000;
+      })).toBe(true);
+      const before = (await state2()).positionMs ?? 0;
+      const readAt = Date.now();
+      second.kill("SIGTERM");
+      const code = await second.exited;
+      const elapsed = Date.now() - readAt;
+      console.log(`MEASURE sigterm ${process.platform}: exit ${code} (signal ${second.signalCode}) ${elapsed} ms after the signal`);
+      expect(second.signalCode).toBeNull();
+      expect(code).toBe(143);
+      const saved = JSON.parse(readFileSync(join(config, "queue.json"), "utf8")) as { current: number | null; positionMs: number; items: { videoId: string }[] };
+      expect(saved.items.map((item) => item.videoId)).toEqual(["lineaplay01"]);
+      expect(saved.current).toBe(0);
+      // Where the video was when the signal came: past the last reading, and no further than the
+      // time the exit took.
+      expect(saved.positionMs).toBeGreaterThanOrEqual(before - 250);
+      expect(saved.positionMs).toBeLessThanOrEqual(before + elapsed + 1_000);
+    } finally {
+      if (second.exitCode === null && second.signalCode === null) second.kill("SIGKILL");
+      await second.exited;
+      rmSync(config, { recursive: true, force: true });
+      rmSync(cache, { recursive: true, force: true });
+    }
   }, TEST_LIMIT);
 
   test("minimizing_pauses_the_frame_itself", async () => {
@@ -749,6 +889,25 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     // No window follows (a check that nothing happens: see the header).
     await Bun.sleep(QUIET_MS);
     expect((await state()).control.windows).toBe(1);
+  }, TEST_LIMIT);
+
+  test("popups_with_no_gesture_open_the_browser_at_most_once_per_gap", async () => {
+    // Two popups from the frame's script, back to back, with no gesture (the control CLI makes no
+    // input event): the first opens the browser, the second is within POPUP_GAP_MS (5 s) and does not.
+    await reset();
+    await openMode();
+    // Past the gap of any popup an earlier test opened.
+    await Bun.sleep(POPUP_GAP_MS);
+    const url = "https://www.youtube.com/watch?v=lineaplay01";
+    const before = (await state()).control.openedUrls.filter((u) => u === url).length;
+    const open = "(() => { const f = document.querySelector('iframe[data-yt-player]'); const to = new URL(f.src).origin; f.contentWindow.postMessage({ linea: 1, test: 'open' }, to); f.contentWindow.postMessage({ linea: 1, test: 'open' }, to); return 'sent'; })()";
+    expect(await evaluate(open)).toBe("sent");
+    expect(await until(async () => (await state()).control.openedUrls.filter((u) => u === url).length > before)).toBe(true);
+    // The second never opens (a check that nothing happens: see the header).
+    await Bun.sleep(QUIET_MS);
+    const after = await state();
+    expect(after.control.openedUrls.filter((u) => u === url).length).toBe(before + 1);
+    expect(after.control.windows).toBe(1);
   }, TEST_LIMIT);
 
   test("transport_from_the_lyrics_drives_the_player", async () => {

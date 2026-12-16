@@ -26,8 +26,10 @@ pub const PLAYING_SAVE_MS: u64 = 10_000;
 /// How long a load may stay unstarted (state −1, with nothing but unstarted and buffering read since the
 /// `Load` reached the frame) before it is the anti-bot screen's second form: the player stays at −1 and
 /// never fires an error (`docs/spikes/sync-gate/results/embed.md`, "Tela anti-bot"). A load that plays
-/// leaves −1 within ~0.1 s on the three webviews (state 3 at 20–100 ms, measured on GitHub's machines,
-/// run 48109923068); a slow one buffers (state 3, the Mac's 7.2 s in the same run), which never counts.
+/// leaves −1 within ~0.2 s (state 3 at 20–100 ms on the three webviews, GitHub's machines, run
+/// 48109923068; all 64 loads of run 49715929081, Linux and Windows, within 12–194 ms); a slow one buffers
+/// (state 3, the Mac's 7.2 s in the first run), which never counts. The Windows VM under load froze up to
+/// 8 s between readings (`embed.md`): the limit stays above that.
 pub const UNSTARTED_LIMIT_MS: u64 = 10_000;
 
 /// The reason of the failure for YouTube's anti-bot screen, in both of its forms.
