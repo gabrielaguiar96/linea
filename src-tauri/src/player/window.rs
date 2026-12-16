@@ -1,6 +1,8 @@
 //! The `main` window as the player sees it: it is created here (for its `on_new_window`), shown
 //! and hidden through one path each, and watched at 4 Hz for what the OS does to it.
-use std::sync::Mutex;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder};
@@ -25,27 +27,77 @@ pub fn outside_action(url: &str) -> Outside {
     }
 }
 
-/// At most one new window reaches the system browser per this many ms. A frame's `window.open` with
-/// no gesture reaches `on_new_window` on WebView2 and WKWebView (and WebKitGTK in the control build), as
-/// measured (`docs/spikes/sync-gate/results/embed.md`, "Janelas novas sem gesto"), and wry gives the
-/// hook no gesture flag, so a click cannot be told from a script there: an ad's script could otherwise
-/// open tab after tab. A person's click on the logo or on "watch on YouTube" is one window.
+/// Without a gesture, at most one new window reaches the system browser per this many ms. A frame's
+/// `window.open` with no gesture reaches `on_new_window` on WebView2 and WKWebView (and WebKitGTK in the
+/// control build), as measured (`docs/spikes/sync-gate/results/embed.md`, "Janelas novas sem gesto"):
+/// an ad's script could otherwise open tab after tab.
 pub const POPUP_GAP_MS: u64 = 5_000;
 
-/// The one rule for how often the browser opens ([`POPUP_GAP_MS`]).
+/// How long after the person's last click or key press in the app a new window is still theirs
+/// (macOS and Linux, [`Gestures`]): the click reaches the app, then the page, then the hook, within
+/// a few tens of ms.
+pub const GESTURE_MS: u64 = 1_000;
+
+/// The one rule for when the browser opens, on the monotonic clock: a window from a gesture always
+/// opens; one with no gesture opens only when nothing opened in the last [`POPUP_GAP_MS`] (then it
+/// counts). Every window that opens starts the gap; a denied one never moves it.
 #[derive(Default)]
-pub struct PopupGate(Mutex<Option<u64>>);
+pub struct PopupGate(Mutex<Option<Instant>>);
 
 impl PopupGate {
-    /// `true` when nothing opened in the last `POPUP_GAP_MS` before `now_ms` (then this one counts);
-    /// a denied window never moves the gap.
-    pub fn allow(&self, now_ms: u64) -> bool {
+    pub fn allow(&self, now: Instant, gesture: bool) -> bool {
         let mut last = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if last.is_some_and(|at| now_ms < at.saturating_add(POPUP_GAP_MS)) {
+        if !gesture && last.is_some_and(|at| now < at + Duration::from_millis(POPUP_GAP_MS)) {
             return false;
         }
-        *last = Some(now_ms);
+        *last = Some(now);
         true
+    }
+}
+
+/// Whether a new window comes from the person, by one rule per OS (wry's hook gives no gesture flag):
+/// - Windows: WebView2's own `IsUserInitiated` for that very request, read by a second
+///   `NewWindowRequested` handler, which runs before wry's hook (wry posts the hook to the message
+///   loop): one entry per request, in order;
+/// - macOS and Linux: a mouse button or a key pressed in the app within [`GESTURE_MS`] before the
+///   request (an AppKit local event monitor; GTK's press events on the webview). A script can open a
+///   window, never press a key or a button.
+#[derive(Default)]
+pub struct Gestures {
+    input: Mutex<Option<Instant>>,
+    requests: Mutex<VecDeque<(String, bool)>>,
+}
+
+impl Gestures {
+    /// A mouse button or a key was pressed in the app at `at` (macOS and Linux).
+    pub fn pressed(&self, at: Instant) {
+        *self.input.lock().unwrap_or_else(|e| e.into_inner()) = Some(at);
+    }
+
+    /// A press within [`GESTURE_MS`] before `now`.
+    pub fn pressed_recently(&self, now: Instant) -> bool {
+        self.input.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|at| now.saturating_duration_since(at) <= Duration::from_millis(GESTURE_MS))
+    }
+
+    /// WebView2 asked for a window to `url`, `user_initiated` or not (Windows; the other systems only
+    /// test it).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn requested(&self, url: String, user_initiated: bool) {
+        self.requests.lock().unwrap_or_else(|e| e.into_inner()).push_back((url, user_initiated));
+    }
+
+    /// The oldest request's flag, when it is for `url`; anything else is no gesture (Windows).
+    pub fn take_request(&self, url: &str) -> bool {
+        self.requests.lock().unwrap_or_else(|e| e.into_inner()).pop_front().is_some_and(|(asked, user)| user && asked == url)
+    }
+
+    /// The rule of this OS for the window to `url` asked for at `now`.
+    pub fn of(&self, url: &str, now: Instant) -> bool {
+        if cfg!(windows) {
+            self.take_request(url)
+        } else {
+            self.pressed_recently(now)
+        }
     }
 }
 
@@ -129,28 +181,106 @@ pub fn note_hidden(context: &AppContext, hide_window: impl FnOnce()) {
 
 /// Creates `main` from its own `tauri.conf.json` entry (`"create": false`), so it keeps all the
 /// configuration gave it, plus the `on_new_window` hook: a new window is always denied in the app,
-/// and an `http(s)` link opens in the system browser, at most one per [`POPUP_GAP_MS`]. The hook also covers `window.open` from a
-/// frame, on the three webviews. No `on_navigation`: the frame's sandbox keeps the top in place,
-/// and wry calls that hook for frame navigations too.
+/// and an `http(s)` link opens in the system browser by [`PopupGate`] (a gesture always; without one,
+/// at most one per [`POPUP_GAP_MS`]). The hook also covers `window.open` from a frame, on the three
+/// webviews. No `on_navigation`: the frame's sandbox keeps the top in place, and wry calls that hook
+/// for frame navigations too.
 pub fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let config = app.config().app.windows.iter().find(|window| window.label == "main").cloned().ok_or(tauri::Error::WindowNotFound)?;
     let opener = app.clone();
     let gate = PopupGate::default();
+    let gestures = Arc::new(Gestures::default());
+    let seen = gestures.clone();
     let main = WebviewWindowBuilder::from_config(app, &config)?
         .on_new_window(move |url, _features| {
             if outside_action(url.as_str()) == Outside::OpenInBrowser {
-                if gate.allow(crate::app_state::now_ms()) {
+                let now = Instant::now();
+                let gesture = seen.of(url.as_str(), now);
+                if gate.allow(now, gesture) {
                     open_in_browser(&opener, url.as_str());
                 } else {
-                    tracing::warn!("a new window within {POPUP_GAP_MS} ms of the last one: not opened");
+                    tracing::warn!("a new window with no gesture within {POPUP_GAP_MS} ms of the last one: not opened");
                 }
             }
             NewWindowResponse::Deny
         })
         .build()?;
+    watch_gestures(&main, gestures);
     #[cfg(all(feature = "control", target_os = "linux"))]
     allow_popups_without_gesture(&main);
     Ok(main)
+}
+
+/// Linux: GTK's button and key presses on the webview (the page's frames included) are the person's.
+#[cfg(target_os = "linux")]
+fn watch_gestures(main: &WebviewWindow, gestures: Arc<Gestures>) {
+    let watched = main.with_webview(move |webview| {
+        use gtk::prelude::WidgetExt;
+        let view = webview.inner();
+        let on_key = gestures.clone();
+        view.connect_button_press_event(move |_, _| {
+            gestures.pressed(Instant::now());
+            gtk::glib::Propagation::Proceed
+        });
+        view.connect_key_press_event(move |_, _| {
+            on_key.pressed(Instant::now());
+            gtk::glib::Propagation::Proceed
+        });
+    });
+    if let Err(error) = watched {
+        tracing::warn!(%error, "presses not watched: every new window counts as one with no gesture");
+    }
+}
+
+/// macOS: an AppKit local monitor sees every mouse-down and key-down the app gets, before its views.
+#[cfg(target_os = "macos")]
+fn watch_gestures(_main: &WebviewWindow, gestures: Arc<Gestures>) {
+    use objc2_app_kit::{NSEvent, NSEventMask};
+    use std::ptr::NonNull;
+    let block = block2::RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+        gestures.pressed(Instant::now());
+        event.as_ptr()
+    });
+    let mask = NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown | NSEventMask::KeyDown;
+    // SAFETY: the handler returns the event it was given, a valid pointer. AppKit keeps the monitor
+    // for the app's life (it is never removed).
+    let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block) };
+    if monitor.is_none() {
+        tracing::warn!("presses not watched: every new window counts as one with no gesture");
+    }
+}
+
+/// Windows: a second `NewWindowRequested` handler on the webview reads `IsUserInitiated`. It is added
+/// after wry's, and wry's posts the hook to the message loop, so this one runs first for each request.
+#[cfg(windows)]
+fn watch_gestures(main: &WebviewWindow, gestures: Arc<Gestures>) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2NewWindowRequestedEventArgs;
+    let watched = main.with_webview(move |webview| {
+        // SAFETY: the WebView2 calls run on the webview's thread, where `with_webview` runs this.
+        let added = unsafe {
+            webview.controller().CoreWebView2().and_then(|core| {
+                let handler = webview2_com::NewWindowRequestedEventHandler::create(Box::new(
+                    move |_, args: Option<ICoreWebView2NewWindowRequestedEventArgs>| {
+                        let Some(args) = args else { return Ok(()) };
+                        let mut user = windows_core::BOOL::default();
+                        args.IsUserInitiated(&mut user)?;
+                        let mut uri = windows_core::PWSTR::null();
+                        args.Uri(&mut uri)?;
+                        gestures.requested(webview2_com::take_pwstr(uri), user.as_bool());
+                        Ok(())
+                    },
+                ));
+                let mut token = 0i64;
+                core.add_NewWindowRequested(&handler, &mut token)
+            })
+        };
+        if let Err(error) = added {
+            tracing::warn!(%error, "IsUserInitiated not read: every new window counts as one with no gesture");
+        }
+    });
+    if let Err(error) = watched {
+        tracing::warn!(%error, "IsUserInitiated not read: every new window counts as one with no gesture");
+    }
 }
 
 /// The system browser opens `url`.
@@ -206,8 +336,15 @@ pub fn quit(app: &AppHandle) {
     app.exit(0);
 }
 
-/// SIGTERM (Linux sends it when the session ends; `kill` too) saves like any other exit, then ends the
-/// process with the signal's usual status. Without it the periodic save (`PLAYING_SAVE_MS`) is the bound.
+/// The exit status of a SIGTERM: 128 + 15, as a process ended by the signal reports it.
+#[cfg(unix)]
+pub const SIGTERM_EXIT: i32 = 128 + 15;
+
+/// SIGTERM (Linux sends it when the session ends; `kill` too) ends the app through its normal exit,
+/// `app.exit`: `RunEvent::ExitRequested` and `RunEvent::Exit` run on the main thread, where
+/// [`before_exit`] saves, then Tauri cleans up and the process exits with [`SIGTERM_EXIT`] (the code
+/// `app.exit` gives the event loop). This task only asks; nothing exits from its thread. Without the
+/// handler the periodic save (`PLAYING_SAVE_MS`) is the bound.
 #[cfg(unix)]
 pub fn save_on_sigterm(app: &AppHandle) {
     let app = app.clone();
@@ -217,8 +354,8 @@ pub fn save_on_sigterm(app: &AppHandle) {
             Err(error) => return tracing::warn!(%error, "no SIGTERM handler: a kill saves only what the periodic save saved"),
         };
         if term.recv().await.is_some() {
-            before_exit(&app);
-            std::process::exit(128 + 15);
+            tracing::info!("SIGTERM: the app exits through app.exit({SIGTERM_EXIT})");
+            app.exit(SIGTERM_EXIT);
         }
     });
 }
@@ -313,17 +450,57 @@ mod tests {
         assert_eq!(watch.observe(watch.generation(), MINIMIZED), None);
     }
 
+    const fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
     #[test]
     fn the_browser_opens_at_most_once_per_gap() {
-        let gate = PopupGate::default();
-        assert!(gate.allow(1_000), "the first window opens");
-        assert!(!gate.allow(1_000), "a second one at once does not");
-        assert!(!gate.allow(1_000 + POPUP_GAP_MS - 1), "nor within the gap");
-        assert!(gate.allow(1_000 + POPUP_GAP_MS), "after the gap, one more");
+        let (gate, t) = (PopupGate::default(), Instant::now());
+        assert!(gate.allow(t, false), "the first window opens");
+        assert!(!gate.allow(t, false), "a second one at once does not");
+        assert!(!gate.allow(t + ms(POPUP_GAP_MS - 1), false), "nor within the gap");
+        assert!(gate.allow(t + ms(POPUP_GAP_MS), false), "after the gap, one more");
         // A burst (an ad's script opening in a loop) opens one window per gap, however long it lasts.
         let gate = PopupGate::default();
-        let burst = (0..100u64).filter(|k| gate.allow(1_000 + 100 * k)).count();
+        let burst = (0..100u64).filter(|k| gate.allow(t + ms(100 * k), false)).count();
         assert_eq!(burst, 2, "10 s of a window every 100 ms: one at its start and one after {POPUP_GAP_MS} ms");
+    }
+
+    #[test]
+    fn a_gesture_always_opens() {
+        let (gate, t) = (PopupGate::default(), Instant::now());
+        assert!(gate.allow(t, false), "a script's window opens");
+        assert!(gate.allow(t + ms(100), true), "a person's click 100 ms later opens too");
+        assert!(gate.allow(t + ms(150), true), "and the next one");
+        // The gap counts from the last window that opened, the person's included.
+        assert!(!gate.allow(t + ms(150 + POPUP_GAP_MS - 1), false));
+        assert!(gate.allow(t + ms(150 + POPUP_GAP_MS), false));
+    }
+
+    #[test]
+    fn a_press_is_a_gesture_for_a_second() {
+        let (gestures, t) = (Gestures::default(), Instant::now());
+        assert!(!gestures.pressed_recently(t), "no press yet");
+        gestures.pressed(t);
+        assert!(gestures.pressed_recently(t + ms(GESTURE_MS)));
+        assert!(!gestures.pressed_recently(t + ms(GESTURE_MS + 1)));
+        // A press read just after the request was asked for (the monitor ran first) still counts.
+        gestures.pressed(t + ms(5_000));
+        assert!(gestures.pressed_recently(t + ms(4_999)));
+    }
+
+    #[test]
+    fn each_webview2_request_carries_its_own_flag() {
+        let gestures = Gestures::default();
+        gestures.requested("https://www.youtube.com/watch?v=a".into(), true);
+        gestures.requested("https://ads.example/x".into(), false);
+        assert!(gestures.take_request("https://www.youtube.com/watch?v=a"));
+        assert!(!gestures.take_request("https://ads.example/x"));
+        assert!(!gestures.take_request("https://ads.example/x"), "no request left: no gesture");
+        // A request that is not the hook's (out of step) never counts as a gesture.
+        gestures.requested("https://www.youtube.com/watch?v=b".into(), true);
+        assert!(!gestures.take_request("https://www.youtube.com/watch?v=c"));
     }
 
     #[test]
