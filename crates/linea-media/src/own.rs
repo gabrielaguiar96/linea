@@ -4,6 +4,7 @@
 //! "Sessão de mídia do próprio webview"): rule 1 of `AGENTS.md`.
 
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use linea_core::playback::NowPlaying;
 use linea_core::player::OwnCell;
@@ -50,7 +51,8 @@ enum Rule {
     /// Linux: the source alone decides; `mpris:org.webkit.app-<hash>`, then the end or a `.`.
     Session(String),
     /// Mac and Windows: the webview's source, and the artist one of the player's own (`OwnCell::matches`).
-    Webview { source: &'static str, cell: OwnCell },
+    /// `told` is the last mismatch logged, so each one is logged once.
+    Webview { source: &'static str, cell: OwnCell, told: Arc<Mutex<Option<String>>> },
     /// No rule for this OS (or no executable path): nothing is filtered.
     None,
 }
@@ -74,8 +76,8 @@ impl OwnIdentity {
     pub fn for_os(os: Os, exe_path: &Path, cell: OwnCell) -> Self {
         let rule = match os {
             Os::Linux => Rule::Session(format!("{LINUX_PREFIX}{}", sha256_hex(exe_path.as_os_str().as_encoded_bytes()))),
-            Os::Mac => Rule::Webview { source: MAC_WEBVIEW, cell },
-            Os::Windows => Rule::Webview { source: WINDOWS_WEBVIEW, cell },
+            Os::Mac => Rule::Webview { source: MAC_WEBVIEW, cell, told: Arc::default() },
+            Os::Windows => Rule::Webview { source: WINDOWS_WEBVIEW, cell, told: Arc::default() },
             Os::Other => Rule::None,
         };
         Self { rule }
@@ -95,9 +97,22 @@ pub fn is_own_session(np: &NowPlaying, own: &OwnIdentity) -> bool {
             .source
             .strip_prefix(session.as_str())
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('.')),
-        Rule::Webview { source, cell } => {
-            let artist = np.artist.trim();
-            np.source == *source && cell.matches(artist)
+        Rule::Webview { source, cell, told } => {
+            if np.source != *source {
+                return false;
+            }
+            let own = cell.matches(&np.artist);
+            if !own {
+                // A webview session the cell does not name: another app's, or Linea's own under a name
+                // the channel rule does not reach. Said once per artist and cell, at info.
+                let mismatch = format!("{:?} vs {}", np.artist, cell.describe());
+                let mut told = told.lock().unwrap_or_else(|e| e.into_inner());
+                if told.as_deref() != Some(mismatch.as_str()) {
+                    tracing::info!(source = %np.source, artist = %np.artist, own = %cell.describe(), "a webview session the own cell does not name: kept as a clock candidate");
+                    *told = Some(mismatch);
+                }
+            }
+            own
         }
         Rule::None => false,
     }

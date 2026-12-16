@@ -201,6 +201,17 @@ pub enum PlayerCommand {
     Stop,
 }
 
+/// A channel name as the own-session match compares it: without its channel suffix (" - Topic",
+/// "VEVO": `track_normalization::strip_channel_suffix`, the one copy of that rule), without spaces,
+/// lowercased. A name that is only the suffix ("VEVO") keeps it.
+pub fn channel_key(name: &str) -> String {
+    let stripped = match crate::track_normalization::strip_channel_suffix(name) {
+        "" => name.trim(),
+        stripped => stripped,
+    };
+    stripped.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect()
+}
+
 /// How the system media readers tell Linea's own webview session from another app's on the Mac and on
 /// Windows: the `author` of the last report the player accepted, and the channel of the item whose
 /// `Load` went to the frame last. Between a `Load` and the new video's first report the webview may
@@ -228,11 +239,19 @@ impl OwnCell {
         self.0.read().unwrap_or_else(|e| e.into_inner()).reported.clone()
     }
 
-    /// `artist` (trimmed, not empty) is the last accepted report's author or the loading item's channel.
+    /// `artist` is the last accepted report's author or the loading item's channel, both read as a
+    /// channel name ([`channel_key`]): the search's "Olivia Rodrigo" is the session's
+    /// "OliviaRodrigoVEVO". An empty name matches nothing.
     pub fn matches(&self, artist: &str) -> bool {
-        let artist = artist.trim();
+        let artist = channel_key(artist);
         let own = self.0.read().unwrap_or_else(|e| e.into_inner());
-        !artist.is_empty() && [&own.reported, &own.loading].into_iter().flatten().any(|author| author.trim() == artist)
+        !artist.is_empty() && [&own.reported, &own.loading].into_iter().flatten().any(|author| channel_key(author) == artist)
+    }
+
+    /// What the cell holds, for a log line: the last report's author and the loading item's channel.
+    pub fn describe(&self) -> String {
+        let own = self.0.read().unwrap_or_else(|e| e.into_inner());
+        format!("reported {:?}, loading {:?}", own.reported, own.loading)
     }
 
     pub(crate) fn set(&self, author: &str) {

@@ -787,21 +787,43 @@ fn the_clock_runs_at_the_playback_rate() {
 fn the_own_cell_takes_the_loading_items_channel() {
     let cell = OwnCell::default();
     let mut queue = queue_of(&["a", "b"]);
-    queue.items[0].channel = Some("Ed Sheeran".into());
+    queue.items[0].channel = Some("Linea Records".into());
     queue.items[1].channel = Some("Olivia Rodrigo".into());
     let player = YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone()).with_clock(Arc::new(|| T));
     player.show();
     player.frame_ready(player.state().session);
     player.queue(QueueOp::Play { index: 0 });
-    assert!(cell.matches("Ed Sheeran"), "the Load is out: the item's channel, before any report");
+    assert!(cell.matches("Linea Records"), "the Load is out: the item's channel, before any report");
     player.report(PlayerReport { author: Some("EdSheeranVEVO".into()), ..report("a", ReportedState::Playing, 0, T) });
-    assert!(cell.matches("EdSheeranVEVO") && cell.matches("Ed Sheeran"));
+    assert!(cell.matches("EdSheeranVEVO") && cell.matches("Linea Records"));
+    assert!(cell.matches("Ed Sheeran"), "the reported author, read as a channel name");
     // The next video, on another channel: while it buffers, both sessions are the webview's own.
     player.queue(QueueOp::Play { index: 1 });
     assert!(cell.matches("EdSheeranVEVO"), "the previous video's session, lingering");
     assert!(cell.matches("Olivia Rodrigo"), "the new video's session, before its first report");
-    assert!(!cell.matches("Ed Sheeran"), "the previous item's channel goes with its load");
+    assert!(!cell.matches("Linea Records"), "the previous item's channel goes with its load");
     assert!(!cell.matches("Someone else") && !cell.matches("  "));
+}
+
+#[test]
+fn the_own_cell_reads_both_sides_as_channel_names() {
+    // The search names the artist; the webview's session may name the VEVO channel (seen on MPRIS),
+    // and the other way round: one rule for both sides (`channel_key`, from track_normalization).
+    let cell = OwnCell::default();
+    let mut queue = queue_of(&["a"]);
+    queue.items[0].channel = Some("Olivia Rodrigo".into());
+    let player = YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone()).with_clock(Arc::new(|| T));
+    player.show();
+    player.frame_ready(player.state().session);
+    player.queue(QueueOp::Play { index: 0 });
+    assert!(cell.matches("OliviaRodrigoVEVO"), "before any report: the item's channel against the session's VEVO name");
+    assert!(cell.matches("Olivia Rodrigo - Topic") && cell.matches("olivia rodrigo") && cell.matches(" Olivia Rodrigo "));
+    assert!(!cell.matches("Olivia") && !cell.matches("Olivia Rodrigo Fans") && !cell.matches("VEVO"));
+    let reported = OwnCell::default();
+    reported.set("OliviaRodrigoVEVO");
+    assert!(reported.matches("Olivia Rodrigo"), "a VEVO author against the artist's name");
+    assert_eq!(channel_key("OliviaRodrigoVEVO"), channel_key("Olivia Rodrigo"));
+    assert_eq!(channel_key("VEVO"), "vevo", "a name that is only the suffix keeps it");
 }
 
 #[test]
