@@ -324,6 +324,18 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     noLyricsCause: "stalled",
     retrying: true,
   },
+  /** A busca da barra sobre a tela sem letra: de 48 px até o título, no lugar da capa. */
+  "nolyrics-search": {
+    ...BASE,
+    name: "nolyrics-search",
+    cover: COVERS.dark,
+    title: "Let It In",
+    positionMs: 48_000,
+    durationMs: 230_000,
+    lines: [],
+    lyricsPhase: "none",
+    regular: { query: "josh woodward", results: YT_RESULTS },
+  },
   /** Sem letra e sem capa: a capa vazia (branco 8% com a nota), nunca preto chapado. */
   "nolyrics-nocover": {
     ...BASE,

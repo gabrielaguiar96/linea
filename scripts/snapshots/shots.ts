@@ -54,11 +54,12 @@ export const SHOTS: Shot[] = [
   { fixture: "playing1col-tall-search", width: 380, height: 600, group: "column", tones: BOTH, check: false },
   { fixture: "playing2col-search", width: 820, height: 560, group: "wide", tones: BOTH, check: false },
   // Nothing playing (screen 5) and no lyrics (screen 6), both the 320 × 590 mini-player: measured, the gate
-  // of Task 6. The search over the idle screen is shot unmeasured until its text is marked (Task 8, R21).
+  // of Task 6. The search over both is shot unmeasured until its text is marked (Task 8, R21).
   { fixture: "idle", width: 320, height: 590, group: "idle", tones: BOTH, check: true },
   { fixture: "idle-search", width: 320, height: 590, group: "idle", tones: BOTH, check: false },
   { fixture: "nolyrics", width: 320, height: 590, group: "nolyrics", tones: BOTH, check: true },
   { fixture: "nolyrics-stalled", width: 320, height: 590, group: "nolyrics", tones: BOTH, check: true },
   { fixture: "nolyrics-retrying", width: 320, height: 590, group: "nolyrics", tones: BOTH, check: true },
   { fixture: "nolyrics-nocover", width: 320, height: 590, group: "nolyrics", tones: BOTH, check: true },
+  { fixture: "nolyrics-search", width: 320, height: 590, group: "nolyrics", tones: BOTH, check: false },
 ];
