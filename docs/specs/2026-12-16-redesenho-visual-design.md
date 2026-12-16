@@ -169,7 +169,7 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
     - o bloco de baixo continua visível.
     - Estados da busca, no mesmo estilo dos da letra, com o texto de hoje: "buscando", "nada encontrado", "sem rede" e "a busca mudou".
 11. **Estados do player do YouTube** (lote 2, quadro 9):
-    - **carregando, falhou e vídeo bloqueado** aparecem na linha de informação sob o vídeo, no lugar do título, como hoje, com o estilo novo e o texto de hoje [autor: o desenho os punha dentro do retângulo do vídeo, mas o `iframe` precisa continuar montado e visível, e nada pode ficar por cima dele; o retângulo continua sendo do YouTube];
+    - **carregando, falhou e vídeo bloqueado** aparecem na linha de informação sob o vídeo, no lugar do artista, como hoje (o título continua), com o estilo novo e o texto de hoje [autor: o desenho os punha dentro do retângulo do vídeo, mas o `iframe` precisa continuar montado e visível, e nada pode ficar por cima dele; o retângulo continua sendo do YouTube];
     - **sincronia concluída:** "✓ Sincronizada pelo áudio" por 4 s, na faixa reservada do selo.
 
 ### 5.3 Textos
@@ -224,7 +224,7 @@ A fila ganha as chaves "Tocando agora" (`nowPlayingSection`) e "Já tocadas" (`p
 7. O contraste mínimo das linhas inativas é 1,6:1.
 8. A barra mostra anterior, pausa/tocar, próxima e expandir o tempo todo. O desenho tinha só a pausa.
 9. Na busca não há seções: fica a ordem do YouTube Music, e o tipo aparece na linha de detalhe.
-10. Os estados do player (carregando, falhou, bloqueado) ficam sob o vídeo, não dentro dele.
+10. Os estados do player (carregando, falhou, bloqueado) ficam sob o vídeo, não dentro dele, no lugar do artista, como o código faz hoje (`PlayerStrip.svelte`). O texto desta spec dizia "no lugar do título"; a Decisão 1 do plano de implementação (`docs/plans/2026-12-16-redesenho-visual.md`) manteve o comportamento de hoje, e a 5.2(11) foi corrigida.
 11. As miniaturas da busca e da fila ficam em 128×72, pela regra do YouTube, maiores que nos desenhos.
 12. A fila mostra as já tocadas numa seção própria, mais apagada.
 13. No YouTube, a janela continua redimensionável e a sobra embaixo é o próprio fundo, sem travar a altura.
