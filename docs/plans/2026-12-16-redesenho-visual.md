@@ -114,8 +114,8 @@
   - `current` ≥ 4,5:1: a linha atual da letra;
   - `meta` ≥ 3:1: todo texto que informa, com opacidade efetiva ≥ 0,45. Entram título, artista e tempos (0,62), a próxima linha da barra (0,5), os títulos de seção (0,5), a linha "Sem letra para esta música" (0,45), a letra sem tempo (0,85), o título das linhas da fila e da busca (também na seção "Já tocadas", 0,6), as mensagens de estado, o texto do selo (0,9) e o texto do campo de busca;
   - `control` ≥ 3:1: todo controle habilitado, com opacidade efetiva ≥ 0,45. Entram os ícones da barra do topo (0,75), o transporte (1), ↑ ↓ ✕ (0,55) e o "+" da busca;
-  - `inactive` ≥ 1,6:1: todo o resto que é desenhado em menos de 0,45. Entram as linhas da letra fora da atual (0,28 a 0,40), o artista e os controles das linhas "Já tocadas" (0,62 × 0,6 e 0,55 × 0,6) e os controles desabilitados (0,30).
-  - **A regra que fecha as duas pontas:** nenhum elemento marcado `meta` ou `control` usa opacidade efetiva abaixo de 0,45, e nenhum `inactive` usa abaixo de 0,28. O `veilFor` (Task 2) garante branco 0,45 ≥ 3:1 e branco 0,28 ≥ 1,6:1 sobre a célula mais clara da capa, além de branco 1 ≥ 4,5:1. Numa capa toda branca, isso pede 0,39 de preto extra, abaixo do teto de 0,6.
+  - `inactive` ≥ 1,6:1: todo o resto que é desenhado em menos de 0,45. Entram as linhas da letra fora da atual (0,28 a 0,40), a linha auxiliar (0,21 a 0,30: a opacidade da linha dona × 0,75, decisão do dono), o artista e os controles das linhas "Já tocadas" (0,62 × 0,6 e 0,55 × 0,6) e os controles desabilitados (0,30).
+  - **A regra que fecha as duas pontas:** nenhum elemento marcado `meta` ou `control` usa opacidade efetiva abaixo de 0,45, e nenhum `inactive` usa abaixo de 0,21. O `veilFor` (Task 2) garante branco 0,45 ≥ 3:1 e branco 0,21 ≥ 1,6:1 sobre a célula mais clara da capa, além de branco 1 ≥ 4,5:1. Numa capa toda branca, isso pede 0,39 de preto extra (é o piso de 0,45 que manda; o de 0,21 sozinho pediria 0,26), abaixo do teto de 0,6. Com 0,39, o branco 0,21 mede 1,73:1.
 - **Medição óptica:**
   - nenhuma caixa de texto marcada fica sob a barra do topo, exceto os botões da própria barra;
   - nenhuma caixa cruza um canto arredondado de 18 px;
@@ -149,11 +149,11 @@
 | Teste | Muda para | Task |
 |---|---|---|
 | `design.test.ts`: "o default da preferência é large (1.2), não 1" e `dock.test.ts`: `DEFAULT_LYRIC_TEXT_SCALE` 1.2 | a escala padrão é 1: `lyricsFontSize(720, 400)` dá 34 e `lyricsFontSize(360, 250)` ≈ 22,923 | 2 |
-| `design.test.ts`: `lyricsFontSize`, constantes da fila e do cromo | saem com o último chamador; entram `look.test.ts` (`lyricFontPx`, `lineLook`). `lineRole` e os testes dele ficam, porque o `wordPieces` usa o papel | 3, 5, 8 |
+| `design.test.ts`: `lyricsFontSize` e as constantes da letra; constantes da fila e do cromo | saem com o último chamador: as da letra na Task 7 (o `PlayerLyrics` usa até lá), as da fila e do cromo na Task 8; entram `look.test.ts` (`lyricFontPx`, `lineLook`). `lineRole` e os testes dele ficam, porque o `wordPieces` usa o papel | 7, 8 |
 | `transport.test.ts`: `formatRemaining` | "−2:23" com U+2212 | 2 |
 | `i18n.test.ts` | `openPlayer` e `playSomething` novos; chaves `nowPlayingSection` e `playedSection` | 2 |
 | `syncPill.test.ts`: "the band the pill takes is below its box" | `SYNC_PILL_BAND` = 42 ≥ 8 + 26 + 8. O `SYNC_PILL_CLEARANCE` continua exportado até a Task 3 tirar os importadores dele | 2, 3 |
-| `lyricLens.test.ts`, `panelContrast.test.ts`, `src/player/backdrop.test.ts` e os dois testes da lente em `src/lib/lyrics.test.ts` | saem com os módulos; os testes de WCAG vão para `contrast.test.ts` e o véu para `veil.test.ts`; o `playhead_resyncs_after_hidden` fica | 7 |
+| `lyricLens.test.ts`, `panelContrast.test.ts`, `src/player/backdrop.test.ts` e os dois testes da lente em `src/lib/lyrics.test.ts` | os três testes de WCAG vão para `contrast.test.ts` já na Task 1 (movidos, não copiados); o resto sai com os módulos na Task 7, e o véu é testado em `veil.test.ts`; o `playhead_resyncs_after_hidden` fica | 1, 7 |
 | `twoColumn.test.ts`: `columnSplit`, `lyricsRect`, `coverWidth`, `panelWidth`, `preferredPanelWidth`, `liveTwoColumnProgress`, `snappedTallSurface`, `searchOwnsColumn` | saem (o morph vira troca); ficam `smoothstep` e `twoColumnProgress` | 4 |
 | `ui.e2e.test.ts` e `player.e2e.test.ts`: `gone.scrollerTop` / `scrollerTop` `toBe(0)` depois do aviso | `toBe(SYNC_PILL_BAND)` (a faixa fica reservada nas duas janelas desde a Task 3) | 3 |
 | `ui.e2e.test.ts` (os dois `pill`) e `sync.e2e.test.ts` (`pill`): o texto do selo pela regex do HTML | o `textContent` do `[data-sync-status]` pelo `ctl eval`, como o `PILL_PROBE`: o selo ganha um ícone antes do texto | 3 |
@@ -196,34 +196,33 @@
 - **Create:**
   - `tests/fixtures/covers/{dirty-wings,ashes,the-beautiful-machine,per-aspera,addressed-to-the-stars,standard-deviations}.jpg` e `tests/fixtures/covers/ATTRIBUTION.md`;
   - `scripts/snapshots/{shots.ts,measure.ts,check.ts,check.test.ts}`;
+  - `src/lib/contrast.ts` e `src/lib/contrast.test.ts` (R1: nascem aqui, porque o `check.ts` precisa deles);
   - `src/lib/fixtures.test.ts`.
 - **Modify:**
+  - `src/lib/lyricLens.ts` (reexporta `RGB`, `relativeLuminance` e `contrastRatio` de `contrast.ts` até sair, na Task 7) e `src/lib/lyricLens.test.ts` (perde os três testes de WCAG, que vão para `contrast.test.ts`);
   - `scripts/snapshots.ts`;
   - `src/lib/fixtures.ts`;
   - `src/lib/artwork.ts` e `src/lib/reviewFixes.test.ts`;
   - `src/App.svelte` (o parâmetro `tone`);
-  - `src/lib/PlayingTwoCol.svelte` (só as marcas `data-contrast` nas linhas e no título, para a medição ter o que medir antes do redesenho);
+  - `src/lib/PlayingTwoCol.svelte` (só as marcas `data-contrast` nas linhas e no título, e `data-content` no conteúdo, para a medição ter o que medir antes do redesenho);
   - `.gitignore` (`shots/`).
 
 **Interfaces:**
 - **Produces:**
+  - `contrast.ts`: `type RGB = { r: number; g: number; b: number }` (de 0 a 1), `relativeLuminance(c: RGB)`, `contrastRatio(l1, l2)` e `over(color: RGB, alpha: number, bg: RGB): RGB`. O `check.ts` importa só de `src/lib/contrast.ts` (nunca do `lyricLens`, para a Task 7 poder apagá-lo sem mexer na medição) e converte na borda os canais de 0 a 255 dos pixels para 0 a 1;
   - `type Role = "current" | "meta" | "control" | "inactive"` e `ROLE_MIN: Record<Role, number> = { current: 4.5, meta: 3, control: 3, inactive: 1.6 }` (`check.ts`);
   - `type Box = { label: string; role: Role; x: number; y: number; width: number; height: number; color: { r: number; g: number; b: number; a: number } }`, em pixels CSS;
   - `contrastOf(color: Box["color"], background: RGB[]): number`: compõe a cor sobre cada pixel (alfa normal, em sRGB) e devolve a menor razão;
-  - `opticFailures(boxes: Box[], size: { width: number; height: number }, rules: { topBar: number; radius: number; exempt?: string[] }): string[]`. O `topBar` é a altura medida do `[data-optic=top-bar]` da captura, ou 0 quando a tela não tem barra do topo (a barra encolhida);
+  - `opticFailures(boxes: Box[], size: { width: number; height: number }, rules: { topBar: number; radius: number; exempt?: string[] }): string[]`. O `topBar` é a altura medida do `[data-optic=top-bar]` da captura, ou 0 quando a tela não tem barra do topo (a barra encolhida). O `[data-optic=top-bar]` é **uma só marca**: um invólucro de 48 px de altura dentro da barra, com `margin: 0 10px`, que contém todos os ícones (R6). Os descendentes dele estão isentos da regra da barra;
   - `marginFailures(groups: { name: string; x: number; y: number; width: number; height: number }[], size): string[]`, com `MARGIN_RULES = { "bottom-block": { left: 20, right: 20, bottom: 18 }, "top-bar": { left: 10, right: 10 } }` e tolerância de 1 px;
   - `englishLeaks(texts: string[], strings = STRINGS): string[]`: os textos que vazam inglês. Um texto vaza quando ele inteiro, ou um pedaço dele separado por " · " ou ": ", é igual a um `strings.en[k]` que difere de `strings["pt-BR"][k]` (sem as reticências do fim). Também vaza quando começa com esse valor seguido de um delimitador (espaço, " · ", ": " ou "…"). Um começo sem delimitador não conta, para que palavras curtas como "of" ou "Play" não acusem "office" ou "Playlist";
   - `type Shot = { fixture: string; width: number; height: number; group: string; tones: ("dark" | "light")[]; check: boolean; name?: string }` e `SHOTS: Shot[]` (`shots.ts`). O `check` liga a medição como portão daquela captura;
   - `PfbFixture.cover` passa a `string | null` (a `playing-nocover` da Task 3); o `fixtureFor` deixa `null` como está;
+  - `data-content`: a marca do conteúdo que não é da interface (as linhas da letra, `[data-title]` e `[data-channel]` das listas, título e artista da faixa). O `englishLeaks` não olha esses textos (R22); o `aria-label` e o `title` continuam sendo olhados;
   - `fixtureFor(name: string, tone: "dark" | "light"): PfbFixture | null` (`fixtures.ts`). O `App.svelte` lê `?fixture=<nome>&tone=<tom>` por ela, com `dark` como padrão;
   - `COVERS = { dark: "/fixture-covers/dirty-wings.jpg", light: "/fixture-covers/the-beautiful-machine.jpg" }`, com as outras quatro capas para as miniaturas das listas.
 
-- [ ] **Step 1: Branch e documentos.**
-  ```sh
-  git switch -c feat/redesenho-visual feat/fase1-player-youtube
-  git merge --no-ff docs/redesenho-visual -m "merge: spec, desenhos e plano do redesenho visual (e os planos 6 a 8 de main)"
-  ```
-  Esperado: o merge entra sem conflito. A branch de docs só acrescenta arquivos em `docs/`.
+- [x] **Step 1: Branch e documentos.** Feito: a `feat/redesenho-visual` saiu da branch do PR #10 e recebeu o merge da `docs/redesenho-visual` (`d193103`), sem conflito.
 
 - [ ] **Step 2: As capas.**
   - Copiar as seis de `landing/assets/covers/` do repositório antigo (`lyric-overlay-plus`), reduzidas a 600 px no lado maior, em JPEG de qualidade ~82.
@@ -250,6 +249,7 @@
     - `the_bottom_block_has_its_margins`: um grupo `bottom-block` em x=20, largura 340, base em 582 (380×600) passa; com x=24, falha.
     - `english_on_a_portuguese_system_leaks`: com `const table = { en: { a: "Now playing", b: "Up next", c: "Gravity" }, "pt-BR": { a: "Tocando agora", b: "A seguir", c: "Gravity" } }`, `englishLeaks(["A seguir · 3", "Up next · 3", "Now playing: Gravity", "Gravity", "Now playingX"], table)` dá `["Up next · 3", "Now playing: Gravity"]` (o último não tem delimitador depois do valor);
     - `no_top_bar_means_no_top_bar_rule`: a mesma caixa em y=20, com `topBar: 0`, não dá falha.
+  - **`contrast.test.ts`:** os três testes de WCAG **movidos** de `lyricLens.test.ts` ("branco sobre preto é 21:1", ordem dos argumentos, `#101216`), mais `over_is_alpha_in_srgb`: `over({r:1,g:1,b:1}, 0.3, {r:0.2,g:0.2,b:0.2})` dá 0,44 por canal.
   - **`fixtures.test.ts`:**
     - `every_fixture_wears_both_tones`: para cada nome de `PFB_FIXTURES` que tem capa, a capa de `fixtureFor(nome, "dark")` difere da de `"light"`, e a de `light` é `COVERS.light`;
     - `every_shot_names_a_fixture`: todo `SHOTS[i].fixture` existe.
@@ -257,7 +257,7 @@
     - `artworkDataUrl("/fixture-covers/ashes.jpg")` resolve para o mesmo texto, sem chamar o `invoke`;
     - `artworkDataUrl("/Users/x/cover.jpg")` ainda passa pelo `invoke`: só o prefixo exato do rig é aceito.
 
-- [ ] **Step 4: Rodar e ver falhar.** `bun test scripts/snapshots src/lib/fixtures.test.ts src/lib/reviewFixes.test.ts`. Esperado: FAIL nos testes novos.
+- [ ] **Step 4: Rodar e ver falhar.** `bun test scripts/snapshots src/lib/contrast.test.ts src/lib/fixtures.test.ts src/lib/reviewFixes.test.ts`. Esperado: FAIL nos testes novos.
 
 - [ ] **Step 5: Implementar.**
   - **`artwork.ts`:** só um caminho que começa com o prefixo exato `/fixture-covers/` devolve a si mesmo, como o `data:` de hoje. Qualquer outro caminho continua passando pelo `artwork_data_url`, para que uma capa do disco nunca vire uma `<img>` quebrada.
@@ -266,7 +266,7 @@
     - saem os SVGs `DARK_COVER`, `BRIGHT_COVER`, `FIXTURE_THUMB`, `videoThumb` e `songArt`;
     - a `BASE` vira "Gravity" de "Josh Woodward", com as cinco linhas do `lote1.png`;
     - os itens do YouTube viram "Saboteurs", "Gravity", "Let It In", "Space Camp" e "The Key", do canal "Josh Woodward";
-    - saem as duplicatas de tom (`*-bright` e `playing1col-dark`), a `playing1col-tall-dark` vira `playing1col-tall` (a coluna base até a Task 3 trocar os nomes), sai a `playing2col-tinted` (o caminho do vidro tingido acaba na Task 3) e a `playing1col-tall-erro`. Esta última existe só no `fixtures.ts`: nenhum componente desenha `commandError`, então não há o que capturar.
+    - **o remapeamento (R23):** `playing1col-dark`, `playing1col-bright` e `playing1col-tall-dark` viram uma só, `playing1col-tall` (a coluna base até a Task 3 trocar os nomes); `playing2col-bright` e `playing2col-tinted` saem (o vidro tingido acaba na Task 3); `playing2col-dark` fica até a Task 4; os outros `*-bright` saem. A lista do `shots.ts` segue o mesmo remapeamento, e a regra vale para todas as tasks: **cada task apaga as fixtures e as capturas que substitui**. Sai também a `playing1col-tall-erro`. Esta última existe só no `fixtures.ts`: nenhum componente desenha `commandError`, então não há o que capturar.
   - **`fixtureFor`:** troca a capa da fixture e a miniatura do item atual do YouTube pela capa do tom.
   - **`measure.ts`** (expressões em texto para o `Runtime.evaluate`):
     - `MARKED_BOXES`: as caixas de cada `[data-contrast]`.
@@ -274,7 +274,7 @@
       - A cor é o `color` computado. Num `svg`, é o `fill` quando ele não é `none`; senão, o `stroke`; e `currentColor` vira o `color`. Os ícones de traço têm `fill="none"`, então valem pelo `stroke`.
       - O alfa é multiplicado pelo `opacity` de cada ancestral.
     - `HIDE_MARKED`: um `<style>` que deixa `[data-contrast]` e os filhos com `color: transparent !important`, `fill`/`stroke: transparent !important` e `text-shadow: none !important`. O `!important` vence o `style:color` em linha das palavras do karaokê. Não usa `visibility`, que apagaria também o fundo de um botão.
-    - `VISIBLE_TEXTS`: os textos visíveis, mais `aria-label` e `title`.
+    - `VISIBLE_TEXTS`: os textos visíveis fora de `[data-content]`, mais todos os `aria-label` e `title`.
     - `OPTIC_GROUPS`: os retângulos de `[data-optic]`.
     - `WORST_PIXELS(pngBase64, boxes, dpr)`: roda num segundo alvo `about:blank` do mesmo Chrome. Decodifica o PNG num `canvas` e devolve, para cada caixa, o pixel mais claro e o mais escuro dentro dela, considerando o `dpr`.
   - **`snapshots.ts`:**
@@ -311,12 +311,11 @@
 ### Task 2: Fundamentos: números, véu, contraste, ícones e textos
 
 **Files:**
-- **Create:** `src/lib/{look.ts,look.test.ts,contrast.ts,contrast.test.ts,veil.ts,veil.test.ts,strokeIcons.ts}`.
+- **Create:** `src/lib/{look.ts,look.test.ts,veil.ts,veil.test.ts,strokeIcons.ts}`. O `contrast.ts` já existe (Task 1).
 - **Modify:**
   - `src/lib/icons.ts` (glifos cheios `backward`, `forward` e `equalizer`, à mão, com comentário como o do `plus`);
   - `src/lib/{i18n.ts,i18n.test.ts,syncPill.ts,syncPill.test.ts,transport.ts,transport.test.ts}`;
   - `src/player/{queue.ts,queue.test.ts,backdrop.ts}` (o `backdrop.ts` passa a importar de `contrast.ts`);
-  - `src/lib/lyricLens.ts` (reexporta `RGB`, `relativeLuminance` e `contrastRatio` de `contrast.ts` até sair, na Task 7);
   - `src/lib/design.ts` (`LYRIC_TEXT_SCALE` relativo a 1), `src/lib/design.test.ts` e `src/lib/dock.test.ts` (as asserções da escala padrão; tabela de expectativas).
 
 **Interfaces:**
@@ -330,17 +329,19 @@
   - `AUX = { sizeRatio: 0.72, weight: 500, opacityRatio: 0.75 }`;
   - `PILL = { height: 26, top: 8, fill: "rgba(255,255,255,0.14)", text: "rgba(255,255,255,0.9)", textPx: 12, weight: 550 }`. O texto do selo é `meta`: o branco 55% de hoje não passa 3:1 numa capa clara;
   - `SYNC_PILL_BAND = 42`, em `syncPill.ts`. O `SYNC_PILL_CLEARANCE` continua exportado nesta task, porque o `PlayingTwoCol` e o `PlayerLyrics` ainda o importam; a Task 3 tira os dois importadores e a constante;
-  - `VEIL_FLOORS = [{ alpha: 1, min: 4.5 }, { alpha: 0.45, min: 3 }, { alpha: 0.28, min: 1.6 }]`: o que o véu garante, um por papel. A razão cresce com o alfa, então garantir o menor alfa de cada papel garante todos os maiores (Global Constraints, "Contraste medido");
+  - `VEIL_FLOORS = [{ alpha: 1, min: 4.5 }, { alpha: 0.45, min: 3 }, { alpha: 0.21, min: 1.6 }]` (o 0,21 é o menor alfa da linha auxiliar, que mede como `inactive`): o que o véu garante, um por papel. A razão cresce com o alfa, então garantir o menor alfa de cada papel garante todos os maiores (Global Constraints, "Contraste medido");
   - `LIST = { highlight: "rgba(255,255,255,0.10)", radius: 10, sectionPx: 11, sectionWeight: 700, sectionTracking: "0.06em", sectionAlpha: 0.5, controlAlpha: 0.55, disabledAlpha: 0.3, playedAlpha: 0.6, titlePx: 14, detailPx: 13, detailAlpha: 0.62 }`;
   - `SEARCH = { field: 36, fieldRadius: 10, fieldFill: "rgba(255,255,255,0.12)", add: 28, addFill: "rgba(255,255,255,0.14)" }`;
   - `BACKDROP = { blurPx: 60, saturate: 1.6, brightness: 0.58, scale: 1.25, veilTop: 0.1, veilBottom: 0.3, maxExtra: 0.6, fallback: "#14141a" }`;
   - `SWITCH_MS = 180`;
-  - `type LyricKind = keyof typeof LYRICS.refs` e `lyricFontPx(kind: LyricKind, width: number, scale = 1): number`;
+  - `type LyricKind = keyof typeof LYRICS.refs` e `lyricFontPx(kind: LyricKind, width: number, scale = 1): number`. O `width` é a medida da referência (R16): a largura da **janela** na coluna, no lado a lado e no YouTube embaixo; a largura do **painel** no YouTube ao lado. Nunca a largura do retângulo da letra (no lado a lado, 368 daria o piso de 24);
   - `type LineLook = { opacity: number; blurPx: number; role: "current" | "inactive" | "meta" }`, `lineLook(index: number, currentIndex: number | null, synced: boolean): LineLook` e `auxLook(line: LineLook): { opacity: number; sizeRatio: number; weight: number }`.
-- **Produces (`contrast.ts`):** `type RGB = { r: number; g: number; b: number }` (de 0 a 1), `relativeLuminance(c: RGB)`, `contrastRatio(l1, l2)` e `over(color: RGB, alpha: number, bg: RGB): RGB`. A Task 1 usa canais de 0 a 255 no `check.ts`, que converte antes de chamar.
+- **Consumes:** `contrast.ts` (Task 1).
 - **Produces (`veil.ts`):**
   - `readCells(image: HTMLImageElement, aspect: "square" | "16:9"): RGB[] | null`: uma grade de 16×16 ou 16×9, com o recorte 16:9 do `readThumbnail` de hoje; `null` se o canvas falhar;
-  - `veilFor(cells: RGB[]): number`: o preto extra, de 0 a `BACKDROP.maxExtra`, em passos de 0,01.
+  - `veilFor(cells: RGB[]): number`: o preto extra, de 0 a `BACKDROP.maxExtra`, em passos de 0,01;
+  - `coverCells(src: string, aspect: "square" | "16:9"): Promise<Stamp<RGB[]> | null>` (R9): o **leitor único** das células de uma capa, carimbado com o `src` pelo `stamped`. O `Backdrop` (Task 3) e a `NoLyricsScreen` (Task 6) usam este, e nenhum componente abre um segundo canvas;
+  - `veilShown(stamp: Stamp<number> | null, src: string | null): number` (R10): o véu que o `Backdrop` desenha. É o véu lido só quando o carimbo é da mesma capa; sem capa, com a capa ainda carregando ou com o carimbo de outra capa, é o véu do fallback (`BACKDROP.maxExtra`, o mais escuro, que passa em qualquer capa).
 - **Produces (`strokeIcons.ts`):** `STROKE_VIEWBOX = "0 0 16 16"` e `STROKE_ICONS: Record<"close" | "minimize" | "dock" | "search" | "lyrics" | "queue" | "leave" | "expand" | "note", string>` (traços desenhados à mão, `stroke-linecap: round`).
 - **Produces (outros):**
   - `syncPillKind(synced: boolean, sync: SyncStatus | null): "working" | "done" | "plain"` (`syncPill.ts`);
@@ -369,20 +370,23 @@
       expect(lineLook(2, null, true).opacity).toBe(0.28);
       expect(lineLook(5, null, false)).toEqual({ opacity: 0.85, blurPx: 0, role: "meta" });
     });
-    test("the_aux_line_follows_its_line", () => expect(auxLook(lineLook(2, 3, true))).toEqual({ opacity: 0.225, sizeRatio: 0.72, weight: 500 }));
+    test("the_aux_line_follows_its_line", () => {
+      const aux = auxLook(lineLook(2, 3, true));
+      expect(aux.opacity).toBeCloseTo(0.225, 6); // 0.3 × 0.75 is not exactly 0.225 in floating point
+      expect({ sizeRatio: aux.sizeRatio, weight: aux.weight }).toEqual({ sizeRatio: 0.72, weight: 500 });
+    });
     test("the_bottom_block_is_117_tall", () => expect(bottomBlockHeight()).toBe(117));
     ```
-  - **`contrast.test.ts`:** os três testes de WCAG de `lyricLens.test.ts` ("branco sobre preto é 21:1", ordem dos argumentos, `#101216`), mais `over_is_alpha_in_srgb`: `over({r:1,g:1,b:1}, 0.3, {r:0.2,g:0.2,b:0.2})` dá 0,44 por canal.
   - **`veil.test.ts`:**
     - `a_dark_cover_gets_no_extra_veil`: 256 células `{0.15, 0.05, 0.05}` dão `0`;
-    - `a_white_cover_gets_the_least_veil_that_passes_every_role`: 256 células brancas dão `v`, e `v` é 0,39 (± 0,01). Com `v`, o modelo (célula × 0,58, véu de 0,10 e `v`) passa os três `VEIL_FLOORS`: branco 1 ≥ 4,5, branco 0,45 ≥ 3 e branco 0,28 ≥ 1,6. Com `v − 0.01`, algum falha;
+    - `a_white_cover_gets_the_least_veil_that_passes_every_role`: 256 células brancas dão `v`, e `v` é 0,39 (± 0,01). Com `v`, o modelo (célula × 0,58, véu de 0,10 e `v`) passa os três `VEIL_FLOORS`: branco 1 ≥ 4,5, branco 0,45 ≥ 3 e branco 0,21 ≥ 1,6. Com `v − 0.01`, algum falha;
     - `the_brightest_cell_decides_the_veil`: 240 células vermelho-escuras e 16 brancas dão o mesmo véu que 256 brancas (Review Focus 1);
     - `never_above_the_cap`: o resultado é `<= BACKDROP.maxExtra` sempre;
-    - `a_veil_read_for_another_cover_is_never_shown`: `stamped({ key: "a.jpg", value: 0.3 }, "b.jpg")` é `null` (o `stamp.ts` de hoje, usado pelo `Backdrop`; Review Focus 2).
+    - `a_veil_read_for_another_cover_is_never_shown` (Review Focus 2): `veilShown({ key: "a.jpg", value: 0.1 }, "b.jpg")` é `BACKDROP.maxExtra`; `veilShown({ key: "a.jpg", value: 0.1 }, "a.jpg")` é 0,1; `veilShown(null, "a.jpg")` (capa ainda carregando) e `veilShown(null, null)` (sem capa) são `BACKDROP.maxExtra`.
   - **`syncPill.test.ts`:**
     - `the_pill_says_working_or_done`: `syncPillKind(false, { status: "transcribing" })` é `"working"`; `(true, { status: "corrected" })` é `"done"`; `(true, { status: "unavailable" })` e `(false, { status: "unavailable" })` são `"plain"`;
     - entra `the_reserved_band_holds_the_pill`: `expect(SYNC_PILL_BAND).toBe(42)` e `>= PILL.top + PILL.height + 8`. O teste antigo do `SYNC_PILL_CLEARANCE` fica até a Task 3.
-  - **`transport.test.ts`:** `formatRemaining(84_000, 227_000)` é `"−2:23"`, com U+2212; sem duração, continua `"—"`.
+  - **`transport.test.ts`:** `formatRemaining(84_000, 227_000)` é `"−2:23"`, com U+2212; sem duração, continua `"—"`. As três asserções de hoje com hífen no `formatRemaining` passam a U+2212 (R19).
   - **`queue.test.ts`:**
     - `sections_split_played_now_and_next`: com 5 itens e `current = 2`, dá `{ played: [0, 1], now: 2, next: [3, 4] }`;
     - com `null` ou fora da fila, dá `{ played: [], now: null, next: [0, 1, 2, 3, 4] }`.
@@ -405,7 +409,7 @@
     3. procura por bisseção o menor preto extra (passos de 0,01, arredondado para cima) que faz os três `VEIL_FLOORS` passarem, todos com `over`.
     - O modelo ignora o `saturate`. Se a medição das capturas reprovar uma capa clara que o modelo aprova, sobe-se uma margem única `VEIL_MARGIN` (somada a cada mínimo), nunca um ajuste por capa.
   - **`design.ts`:** `DEFAULT_LYRIC_TEXT_SCALE = LYRIC_TEXT_SCALE.medium` (1), e `lyricTextScale(undefined)` cai em `medium`.
-  - **`design.test.ts` e `dock.test.ts`:** as asserções `toBe(1.2)` da escala padrão passam a `toBe(1)`. No teste do default, `lyricsFontSize(720, 400)` passa a 34 e `lyricsFontSize(360, 250)` a ≈ 22,923 (os valores de hoje ÷ 1,2). Até as Tasks 3 e 5, a letra antiga fica 1/1,2 menor; as capturas dessas telas só viram portão quando elas são refeitas.
+  - **`design.test.ts` e `dock.test.ts`:** as asserções `toBe(1.2)` da escala padrão passam a `toBe(1)`, e o título do teste do default passa a "o default é 1". No teste do default, `lyricsFontSize(720, 400)` passa a 34 e `lyricsFontSize(360, 250)` a ≈ 22,923 (os valores de hoje ÷ 1,2). Até as Tasks 3 e 5, a letra antiga fica 1/1,2 menor; as capturas dessas telas só viram portão quando elas são refeitas.
 
 - [ ] **Step 4: Ver passar.** `bun test` e `bun run typecheck`. Esperado: PASS.
 
@@ -418,6 +422,7 @@
   - `src/lib/{Backdrop,LyricLines,NowPlayingBlock,ProgressBar,Transport,StateMessage,StrokeIcon}.svelte`;
   - `src/lib/playingLayout.ts` e `src/lib/playingLayout.test.ts`.
 - **Modify:**
+  - `src/lib/{transport.ts,transport.test.ts}` (`progressAttributes`, R8);
   - `src/lib/{PlayingTwoCol,LyricsStates,SyncPill}.svelte`;
   - `src/lib/{syncPill.ts,syncPill.test.ts,syncPillCue.svelte.ts}` (sai o `SYNC_PILL_CLEARANCE`; o aviso pode ficar parado numa fixture);
   - `src/lib/design.ts`: nada sai ainda. O `LYRICS_OPACITY` e o `COVER_SCRIMS` ficam até a Task 7, porque o `lyricLens.ts` os importa até lá. O `lineRole` fica para sempre, porque o `wordPieces` usa o papel dele;
@@ -431,7 +436,8 @@
 - **Produces:**
   - **`Backdrop.svelte`:**
     - props `{ src: string | null; aspect: "square" | "16:9" }`;
-    - pinta o fundo de borda a borda (imagem com o filtro de `BACKDROP`, o véu em gradiente e o véu extra de `veilFor`, carimbado com o `src` pelo `stamped`);
+    - pinta o fundo de borda a borda (imagem com o filtro de `BACKDROP`, o véu em gradiente e o véu extra);
+    - lê as células pelo `coverCells(src, aspect)` da Task 2 (o leitor único) e desenha o véu de `veilShown(carimbo, src)`, nunca um véu de outra capa;
     - sem `src`, ou antes de ler a capa, pinta `BACKDROP.fallback` com o gradiente;
     - expõe `data-backdrop-veil="<número>"`, não pega ponteiro e leva `data-tauri-drag-region`.
   - **`LyricLines.svelte`:**
@@ -442,13 +448,15 @@
     - mantém a rolagem manual (`shouldAutoFollow`), o karaokê (`wordPieces`), as bolinhas (`InstrumentalDots`, sem mudar a animação), o fade nas bordas que têm mais letra e o toque na linha para buscar (com `onSeekLine`).
     - As linhas levam `dir="auto"`, `data-line`, `data-active` e `data-contrast` (o `role` do `lineLook`).
     - O `lineLook` decide a opacidade, o desfoque e o papel da medição. O `wordPieces` continua recebendo o papel do `lineRole(index, currentIndex, synced)`, que é o `LyricRole` que ele aceita.
-    - O `aux[lineId]` vira um `<span class="line__aux" data-aux>` por item, em bloco, sob o texto, com o `auxLook`. É o encaixe que o plano 6 alimenta.
+    - O `aux[lineId]` vira um `<span class="line__aux" data-aux data-contrast="inactive">` por item, em bloco, sob o texto, com o `auxLook`. A opacidade dela vai de 0,21 a 0,30 e mede como `inactive` (R5). É o encaixe que o plano 6 alimenta.
+    - As linhas e as auxiliares levam `data-content` (R22): são letra, não texto da interface.
   - **`ProgressBar.svelte`:**
     - props `{ positionMs; durationMs; onSeek?: (fraction: number) => void; showTimes?: boolean; height?: number }`;
+    - **sem `onSeek`, só mostra** (R8): `role="progressbar"`, com `aria-valuenow` e `aria-valuetext`, sem ponteiro e sem teclado. Com `onSeek`, é o `role="slider"` de hoje. Os atributos vêm de `progressAttributes(seekable: boolean, positionMs, durationMs)` (`transport.ts`), que o teste cobre;
     - o arrasto e o teclado (`scrubStep`, `fractionAtX`, `adjustedSeekFraction`, `progressAccessibilityValue`, `role="slider"`) saem do fio de hoje do `PlayingTwoCol`, com o `Origem:` dele;
     - os tempos ficam embaixo: `formatTime` à esquerda e `formatRemaining` à direita.
   - **`Transport.svelte`:** props `{ isPlaying; size: "regular" | "compact" | "bar"; onPrevious; onPlayPause; onNext; skipDisabled?: boolean }`, com os glifos `backward`, `play`/`pause` e `forward`, `data-action="previous" | "playPause" | "next"` e `data-playing={String(isPlaying)}` no tocar/pausar.
-  - **`NowPlayingBlock.svelte`:** props `{ title; artist; cover: string | null; positionMs; durationMs; isPlaying; onPlayPause; onPrevious; onNext; onSeek? }`, com o gradiente de 190 px atrás, `data-optic="bottom-block"` e título e artista `data-contrast="meta"`.
+  - **`NowPlayingBlock.svelte`:** props `{ title; artist; cover: string | null; positionMs; durationMs; isPlaying; onPlayPause; onPrevious; onNext; onSeek?; skipDisabled?: boolean }`, com o gradiente de 190 px atrás, `data-optic="bottom-block"` e título e artista `data-contrast="meta"` e `data-content`. O `skipDisabled` vai para o `Transport` (R7: a defesa contra o pulo duplo, `TRANSPORT_METRICS.skipDisabledOpacity`, não muda).
   - **`StateMessage.svelte`:** props `{ spinner?: boolean; title: string; detail?: string | null; action?: { label: string; onClick: () => void } | null; size: "lyric" | "panel" }`:
     - `lyric`: título de 19 px, peso 650, e indicador de 22 px;
     - `panel`: título de 15 px, peso 600;
@@ -459,6 +467,7 @@
   - **`playingLayout.ts`:** `columnLayout(width: number, height: number): { lyrics: Rect; block: { x: number; width: number; bottom: number } }`, com `lyrics = { x: 0, y: 48, width, height: height − 48 − 18 − 117 }`.
 
 - [ ] **Step 1: Testes que falham.**
+  - **`transport.test.ts`:** `a_progress_bar_without_seek_only_shows` (R8): `progressAttributes(false, 60_000, 214_000)` tem `role: "progressbar"`, `aria-valuenow` e `aria-valuetext`, e nem `tabindex` nem `aria-orientation`; `progressAttributes(true, …)` tem `role: "slider"` e `tabindex: 0`.
   - **`playingLayout.test.ts`:**
     - `column_layout_at_380x600`: `columnLayout(380, 600)` dá `{ lyrics: { x: 0, y: 48, width: 380, height: 417 }, block: { x: 20, width: 340, bottom: 18 } }`;
     - `a_short_window_gives_no_negative_box`: `columnLayout(320, 100).lyrics.height` é 0.
@@ -468,7 +477,7 @@
   - **`sync.e2e.test.ts`:** o `pill` muda do mesmo jeito.
   - **`player.e2e.test.ts`:** o `scrollerTop` depois do aviso passa a `SYNC_PILL_BAND`, porque o `PlayerLyrics` já reserva a faixa nesta task.
   - **`ui.e2e.test.ts`, teste novo** `the_bottom_block_and_the_bar_are_always_shown`: com a faixa tocando em 380×600, sem nenhum evento de mouse, `[data-action=playPause]`, o título (`[data-optic=bottom-block] [data-contrast=meta]`) e `[data-action=hideWindow]` existem e têm `getBoundingClientRect().height > 0` e `opacity` computada 1.
-  - **`fixtures.ts`, as capturas novas** (grupo `column`, `check: true`, 380×600, dois tons). Elas substituem as `playing1col-*`, que saem. A `playing-unsynced` tem `synced: false` e `sync: { status: "unavailable", reason: "no-equivalent" }`, porque sem sincronia o `syncPill` não mostra o selo "Esta letra não tem tempo". As fixtures: `playing-column`, `playing-resolving`, `playing-unsynced`, `playing-instrumental`, `playing-words`, `playing-syncing`, `playing-sync-done` (sincronia `corrected` sobre letra com tempo), `playing-aux` (duas linhas auxiliares sob as três linhas do meio), `playing-nocover` (`cover: null`), `playing-long` (título, artista e uma linha de 120 caracteres sem espaço) e `playing-rtl` (linhas em hebraico). A busca na coluna fica para a Task 8.
+  - **`fixtures.ts`, as capturas novas** (grupo `column`, `check: true`, 380×600, dois tons). Elas substituem, e esta task apaga das fixtures e do `shots.ts` (R23), a `playing1col-tall`, a `playing1col-tall-resolving`, a `playing1col-tall-instrumental`, a `playing1col-tall-words` e a `playing1col-tall-syncing`. A `playing1col-tall-none-stalled` sai na Task 6, e a `playing1col-tall-search` na Task 8. A `playing-unsynced` tem `synced: false` e `sync: { status: "unavailable", reason: "no-equivalent" }`, porque sem sincronia o `syncPill` não mostra o selo "Esta letra não tem tempo". As fixtures: `playing-column`, `playing-resolving`, `playing-unsynced`, `playing-instrumental`, `playing-words`, `playing-syncing`, `playing-sync-done` (sincronia `corrected` sobre letra com tempo), `playing-aux` (duas linhas auxiliares sob as três linhas do meio), `playing-nocover` (`cover: null`), `playing-long` (título, artista e uma linha de 120 caracteres sem espaço) e `playing-rtl` (linhas em hebraico). A busca na coluna fica para a Task 8.
 
 - [ ] **Step 2: Ver falhar.** `bun test src/lib/playingLayout.test.ts`. Esperado: FAIL.
 
@@ -476,14 +485,16 @@
   - **`PlayingTwoCol.svelte`:**
     - **Estrutura**, nesta ordem: `Backdrop` → `.ptc__body` (`LyricLines`, `LyricsStates` ou o painel da busca) → `NowPlayingBlock`.
     - **Retângulo da letra:** em `layout="column"`, a letra fica no `columnLayout().lyrics`; o `layout="wide"` desenha a coluna até a Task 4.
-    - **Tamanho da letra:** `lyricFontPx("column", width, textScale)`, com `padX` 20.
+    - **Tamanho da letra:** `lyricFontPx("column", width, textScale)`, em que `width` é a largura da **janela** (R16), com `padX` 20.
+    - **`skipDisabled`:** continua chegando ao `NowPlayingBlock` (R7).
     - **O que sai:** o vidro, a lente, os scrims e a tinta da borda; o hover do tempo; o fio de 3 px (o progresso agora é o do bloco); o selo de 44 px.
     - **O que fica:** a prop `approximateTiming` e o selo dela, `onSeek` no toque da linha, `skipDisabled` e o painel da barra no lugar da letra.
   - **`PlayerChrome.svelte`:**
     - 48 px, sem bolhas;
     - ✕ – à esquerda, e à direita "encolher" (se `onDock`) e as abas;
     - a aba ativa ganha `TOP_BAR.activeFill`;
-    - `StrokeIcon` nos glifos, `data-optic="top-bar"` e `data-contrast="control"` em cada ícone;
+    - `StrokeIcon` nos glifos e `data-contrast="control"` em cada ícone;
+    - **uma só** marca `data-optic="top-bar"` (R6): um invólucro de 48 px de altura dentro da barra, com `margin: 0 10px`, que contém os dois grupos de ícones. A margem medida dá 10/10 e a altura dá 48, como a medição da Task 1 espera;
     - o `onLeave` passa para o grupo da direita, antes das abas.
   - **`RegularWindow.svelte`:** a barra com `height: 48px` e a largura dada. A busca no "nada tocando" começa em `top: 48px`.
   - **`LyricsStates.svelte`:** só o "procurando" na coluna: `StateMessage` com `spinner` e `t("loadingLyrics")`, no lugar das barras redigidas. O ramo "sem letra" fica para a tela sem letra (Task 6).
@@ -543,8 +554,8 @@
 - [ ] **Step 3: Implementar.**
   - **`layout="wide"`:**
     - capa nítida (`<img>`, cantos de 10, sombra `0 12px 40px rgba(0,0,0,0.45)`) no retângulo da capa;
-    - sob ela, título de 17 px, artista de 15 px, `ProgressBar` na largura da capa e `Transport` `regular` centrado;
-    - a letra em `wideLayout().lyrics`, com `lyricFontPx("wide", width, textScale)`, `padX` 0 e o `anchor` dado;
+    - sob ela, título de 17 px, artista de 15 px (os dois com `data-contrast="meta"` e `data-content`), `ProgressBar` na largura da capa e `Transport` `regular` centrado, que recebe o `skipDisabled` (R7);
+    - a letra em `wideLayout().lyrics`, com `lyricFontPx("wide", width, textScale)`, em que `width` é a largura da **janela** e não a do retângulo da letra (R16: 820 dá 32 px; 368 daria o piso de 24), `padX` 0 e o `anchor` dado;
     - sem divisória e sem segundo painel;
     - a busca da barra ocupa o retângulo da letra.
   - **A troca:**
@@ -559,13 +570,13 @@
 
 - [ ] **Step 6: Capturas.**
   - Grupos novos, todos com `check: true`:
-    - `wide`: `playing-wide`, `playing-wide-syncing` e `playing-wide-long`, a 820×560, e `playing-wide-short`, a 820×300 (a disposição da coluna);
+    - `wide`: `playing-wide`, `playing-wide-syncing` e `playing-wide-long`, a 820×560, e `playing-wide-short`, a 820×300 (a disposição da coluna). Saem a `playing2col-dark` e a `playing2col-syncing`, que elas substituem (R23); a `playing2col-search` sai na Task 8;
     - `switch`: `playing-auto`, sem `surface` forçada, a 650×560, 700×560 e 760×560.
   - Comando: `SHOTS t4 --only column,wide,switch`. Esperado: status 0.
   - O revisor confere contra o quadro 2 do `lote1.png`:
     - capa de 300 a 48 da borda e a 64 do topo;
     - letra em x≈412 com 32 px;
-    - a linha atual na altura do meio da capa, com as duas linhas anteriores inteiras acima dela (o `anchor` ≈ 0,278 deixa uns 124 px; duas linhas de 32 px com o intervalo ocupam uns 111);
+    - a linha atual na altura do meio da capa, com a linha anterior inteira acima dela e a anterior a essa cortada pelo esmaecido do topo (R15: o `anchor` ≈ 0,278 deixa uns 124 px acima do centro da atual, e meia linha atual, o intervalo e duas linhas anteriores pedem uns 130; o `anchor` não muda);
     - nenhuma das três larguras com layout quebrado (texto cortado, sobreposto ou fora da janela).
 
 - [ ] **Step 7: Commit.** `feat(ui): lado a lado num fundo só, com troca curta no lugar do morph`.
@@ -611,7 +622,7 @@
     - `dock` e `dock-long`, a 420×70, com a linha atual e a próxima;
     - `dock-wide`, a 820×70;
     - `dock-idle`, com `title: ""` e `surface: "dock"`;
-    - todas no grupo `dock`, com `check: true`.
+    - todas no grupo `dock`, com `check: true`. Sai a `playing-dock`, que elas substituem (R23).
 
 - [ ] **Step 4: Ver passar.** `bun test` e `bun run typecheck`. Esperado: PASS.
 
@@ -629,7 +640,7 @@
 ### Task 6: Sem letra (tela 6) e nada tocando (tela 5) no formato compacto
 
 **Files:**
-- **Create:** `src/lib/{NoLyricsScreen,YouTubeMark}.svelte` e `src/lib/{retry.ts,retry.test.ts}`.
+- **Create:** `src/lib/{NoLyricsScreen,YouTubeMark}.svelte`, `src/lib/{retry.ts,retry.test.ts}` e `tests/e2e/resize-recorder.ts` (R17: o `RECORDER`, `resizes` e `between`, saídos do `player.e2e.test.ts`; o `player.e2e` e o `ui.e2e` importam dele. O do `player-youtube.e2e` fica como está, a menos que seja idêntico, e aí também passa a importar).
 - **Modify (o resto):** `src/lib/{veil.ts,veil.test.ts}` (`topScrimFor`).
 - **Modify:**
   - `crates/linea-core/src/playback/{hub.rs,tests.rs}`;
@@ -645,9 +656,10 @@
 - **Produces:**
   - `compactFor(surface, lyricsPhase)`: `null` no YouTube; `true` em `idle`; senão, como hoje;
   - **`NoLyricsScreen.svelte`:**
-    - props `{ title; artist; cover: string | null; cause: NoLyricsCause; positionMs; durationMs; isPlaying; onPlayPause; onPrevious; onNext; onSeek?; onRetry?: () => void; retrying?: boolean; panel?: Snippet }`;
+    - props `{ title; artist; cover: string | null; cause: NoLyricsCause; positionMs; durationMs; isPlaying; onPlayPause; onPrevious; onNext; onSeek?; skipDisabled?: boolean; onRetry?: () => void; retrying?: boolean; panel?: Snippet }`. O `skipDisabled` vai para o `Transport` (R7);
+    - título e artista com `data-contrast="meta"` e `data-content` (R22);
     - atrás de tudo, o `Backdrop` da capa (sem capa, o de `src: null`);
-    - capa nítida de 320×320 no topo. Por cima dela, nos 96 px de cima, um preto de `topScrimFor(células da capa)` (de 0 a 48 px, sob a barra do topo) que some até 0 em 96 px. Os ícones da barra (branco 75%, `control`) ficam ≥ 3:1 sobre a capa nítida, que não tem o véu do `Backdrop`. Sem capa, o quadrado é a capa vazia: branco 8% com o ícone `note` de 96 px em branco 50%;
+    - capa nítida de 320×320 no topo. Por cima dela, nos 96 px de cima, um preto de `topScrimFor(células)` (as células vêm do mesmo `coverCells(cover, "square")` que o `Backdrop` lê, R9; de 0 a 48 px, sob a barra do topo) que some até 0 em 96 px. Os ícones da barra (branco 75%, `control`) ficam ≥ 3:1 sobre a capa nítida, que não tem o véu do `Backdrop`. Sem capa, o quadrado é a capa vazia: branco 8% com o ícone `note` de 96 px em branco 50%;
     - embaixo, título de 16 px, artista de 14 px, a linha de estado (12 px, branco 45%), progresso e transporte `regular`;
     - com a causa `track`, a linha de estado diz `t("noLyrics")`;
     - com `stalled`, ela diz `t("stalledTitle")` · `t("stalledDetail")` ("A letra não carregou" · "Verifique sua conexão"). Embaixo dela vem a pílula branca de 32 px `t("retry")` ("Tentar de novo"), com `data-action="retryLyrics"`;
@@ -656,27 +668,27 @@
     - com `panel`, a busca ocupa de 48 px até o título, no lugar da capa.
   - **`PlaybackHub::retry_lyrics(&self) -> bool`** (`hub.rs`):
     - se a letra da faixa atual está em `Retrying`, resolve uma vez agora, com o pedido guardado no `Current` (um campo `request: Option<LyricsTrackRequest>`, preenchido onde a faixa muda);
-    - aplica o resultado pelo mesmo caminho do laço: o corpo do laço vira `pub(super) fn apply_resolution(&strong, epoch, resolution, live) -> bool`, que devolve se ainda é para tentar de novo;
+    - aplica o resultado pelo mesmo caminho do laço (R3). O `Shared` é privado (`hub.rs`), então: o corpo do laço vira uma função interna sobre `&Shared` (`fn apply_resolution_to(shared: &Shared, epoch, resolution, live) -> bool`, que devolve se ainda é para tentar de novo), e o teste chega nela por um método `pub(super) fn apply_resolution(&self, epoch, resolution, live) -> bool` de `PlaybackHub`, como o `deliver_sync` e o `epoch` de hoje;
     - o `apply_resolution` só escreve quando a letra da época está em `Loading` ou `Retrying`. Assim, um resultado que chega atrasado (o do laço ou o do botão) nunca troca um `Found` por `Retrying`;
     - devolve `true` se a letra foi achada; em qualquer outro estado, não faz nada e devolve `false`.
     - O `resolve_with_retry` passa a sair, depois de cada espera, também quando a letra da época dele já não está em `Retrying`. Assim, uma letra achada pelo botão encerra o laço.
-  - **`#[tauri::command] pub async fn retry_lyrics(context: tauri::State<'_, AppContext>) -> bool`** (`media_commands.rs`).
-  - **`retryLyrics(call = invoke): Promise<boolean>`** (`src/lib/retry.ts`): chama `call("retry_lyrics")`. O `App.svelte` passa à `NoLyricsScreen` um `onRetry` que liga o `retrying`, espera o `retryLyrics()` e desliga.
+  - **`#[tauri::command] pub async fn retry_lyrics(context: tauri::State<'_, AppContext>) -> Result<bool, String>`** (`media_commands.rs`), sempre `Ok` (R2): no Tauri 2, um comando `async` que recebe `State<'_, …>` precisa devolver `Result`, como o `player_search` (`player/commands.rs`).
+  - **`retryLyrics(call = invoke): Promise<boolean>`** (`src/lib/retry.ts`): chama `call("retry_lyrics")` e devolve `false` se a chamada rejeitar (R2). O `App.svelte` passa à `NoLyricsScreen` um `onRetry` que liga o `retrying`, espera o `retryLyrics()` e desliga.
   - **`topScrimFor(cells: RGB[]): number`** (`src/lib/veil.ts`): o menor preto (passos de 0,01, piso de 0,3 pelo desenho) que faz branco 0,75 ≥ 3:1 sobre a célula mais clara das três fileiras de cima da grade de 16×16 da capa, sem desfoque e sem brilho reduzido. Numa capa branca, dá 0,51.
 
 - [ ] **Step 1: Testes que falham.**
   - **`crates/linea-core/src/playback/tests.rs`**, com o `flaky_hub(title, failures)` que o módulo já tem (ele conta as chamadas do LRCLIB) e o tempo do tokio pausado:
     - `retry_lyrics_resolves_now_and_ends_the_loop`:
-      1. com `flaky_hub("t", 1)`, o primeiro `tick` dá `Retrying`;
+      1. com `flaky_hub("t", 1)`: `tick`, `sleep(100 ms)` e o segundo `tick` dá `Retrying` (R4: o primeiro `tick` devolve `Loading`; a falha chega depois da tarefa, como no `provider_failure_retries_in_background_until_found`);
       2. sem avançar o tempo, `hub.retry_lyrics().await` é `true`, e o estado é `Found`;
       3. depois de avançar 120 s, as chamadas continuam 2.
     - `retry_lyrics_does_nothing_unless_retrying`: com a letra já `Found`, `retry_lyrics().await` é `false` e não chama o LRCLIB;
-    - `a_failed_resolution_never_overwrites_found_lyrics`: com a letra da época já `Found`, um `apply_resolution` de uma resolução sem documento e com `provider_failed` deixa `Found` e o documento como estavam.
+    - `a_failed_resolution_never_overwrites_found_lyrics`: com a letra da época já `Found`, um `hub.apply_resolution(…)` de uma resolução sem documento e com `provider_failed` deixa `Found` e o documento como estavam.
   - **`veil.test.ts`:** `the_top_scrim_keeps_the_top_icons_readable`:
     - 256 células brancas dão 0,51;
     - 256 células escuras dão 0,3, o piso;
     - células brancas só nas fileiras de baixo também dão 0,3, porque só as três de cima contam.
-  - **`src/lib/retry.test.ts`:** `the_button_asks_the_core_with_retry_lyrics`: com um `call` falso que guarda os argumentos, `retryLyrics(call)` chama `call("retry_lyrics")` uma vez e devolve o que ele devolveu.
+  - **`src/lib/retry.test.ts`:** `the_button_asks_the_core_with_retry_lyrics`: com um `call` falso que guarda os argumentos, `retryLyrics(call)` chama `call("retry_lyrics")` uma vez e devolve o que ele devolveu; com um `call` que rejeita, devolve `false`.
   - **`surface.test.ts`:** `nothing_playing_is_the_mini_player`: `compactFor("idle", "idle")` é `true`. Sair do YouTube sem nada tocando já tem teste de unidade (`still_without_lyrics_it_goes_straight_to_the_mini_player`, que recebe o booleano); o que muda é o `compactFor`, e o `reset()` do e2e prova a saída de ponta a ponta.
   - **`ui.e2e.test.ts`:**
     - `nothing_playing_is_the_mini_player_and_a_song_brings_the_size_back`:
@@ -684,7 +696,7 @@
       2. espera a janela em 320×590 e `surfaceIs("idle")`;
       3. toca "the cure" e espera 600×600 de volta.
     - `a_track_change_through_nothing_never_resizes_the_window` (Review Focus 5):
-      1. com a faixa em 600×600, grava os `resize` (o `RECORDER` do `player.e2e`, movido para um helper comum);
+      1. com a faixa em 600×600, grava os `resize` (o `RECORDER` de `tests/e2e/resize-recorder.ts`);
       2. `fake --clear` e lê a superfície da página a cada ~20 ms, até ela ser `idle` (o estado chega a cada 250 ms);
       3. no mesmo instante em que vê `idle`, sem espera, o `ctl fake` da outra faixa com letra. Assim, a faixa nova chega dentro dos 350 ms do `COMPACT_DEBOUNCE_MS`, mesmo com o atraso de um tique;
       4. espera 1 s;
@@ -715,9 +727,9 @@
     - o `shoot idle` espera a janela em 320×590 (`ctl window`);
     - depois de cada `ctl fake` vindo do "nada tocando", espera o tamanho voltar antes do `window --size`.
   - **Fixtures:**
-    - `idle` e `idle-search` (a 320×590, grupo `idle`);
-    - `nolyrics`, `nolyrics-stalled`, `nolyrics-retrying` e `nolyrics-nocover` (a 320×590, grupo `nolyrics`). A `nolyrics-retrying` usa um campo novo da fixture, `retrying: true`;
-    - todas com `check: true`.
+    - `idle` (a 320×590, grupo `idle`, `check: true`);
+    - `idle-search` (a 320×590, grupo `idle`) entra com `check: false` (R21): o texto da busca só ganha `data-contrast` na Task 8, então aqui ela passaria sem medir. A Task 8 a liga;
+    - `nolyrics`, `nolyrics-stalled`, `nolyrics-retrying` e `nolyrics-nocover` (a 320×590, grupo `nolyrics`, `check: true`). A `nolyrics-retrying` usa um campo novo da fixture, `retrying: true`. Sai a `playing1col-tall-none-stalled`, que a `nolyrics-stalled` substitui (R23).
 
 - [ ] **Step 4: Ver passar.** `bun test`, `bun run typecheck` e `cargo test -p linea-core` e `cargo clippy --workspace --all-targets -- -D warnings`. Esperado: PASS.
 
@@ -739,7 +751,7 @@
   - `src/App.svelte` (`durationMs` para o modo YouTube, e o mesmo `onRetry` e `retrying` da `NoLyricsScreen` para o `PlayerLyrics`, pela `YouTubeSurface`);
   - `src/lib/surface.test.ts` (o mínimo novo; tabela de expectativas);
   - `src/lib/coverTint.ts` e `coverTint.test.ts` (saem as funções sem chamador; `waitUntilReadable` fica);
-  - `src/lib/design.ts` e `design.test.ts`: saem o `LYRICS_OPACITY` e o `COVER_SCRIMS`, junto com o `lyricLens.ts`, e o `LyricRole` passa a ser o tipo literal `"current" | "previous" | "next" | "inactive"`;
+  - `src/lib/design.ts` e `design.test.ts`: saem o `LYRICS_OPACITY` e o `COVER_SCRIMS`, junto com o `lyricLens.ts`, e o `LyricRole` passa a ser o tipo literal `"current" | "previous" | "next" | "inactive"`. Saem também, com os testes deles (R18), os exports da letra e do transporte antigos que ficaram sem chamador: `lyricsFontSize`, `lyricsScrollInset`, `scrimSideWidths`, `LYRICS_LINE_GAP`, `LYRICS_HORIZONTAL_INSET`, `LYRICS_LINE_HEIGHT`, `LYRICS_VIEWPORT_INSET`, `PFB_FOOTER_RESERVE`, `TRANSPORT_CLUSTER_WIDTH` e `QUEUE_PLATE`. Antes de apagar cada um, um `grep` confirma que não sobrou chamador;
   - `src/lib/lyrics.test.ts` (saem os dois testes da lente; o `playhead_resyncs_after_hidden` fica);
   - `src/lib/fixtures.ts` e `scripts/snapshots/shots.ts`;
   - `tests/e2e/player.e2e.test.ts`, `tests/e2e/player-youtube.e2e.test.ts` (o `GRID` sem o `.yt__backdrop` e sem o `rule.backdrop`) e `scripts/macos/capture-modes.sh`.
@@ -760,11 +772,12 @@
   - `bands`: a coluna do vídeo (ao lado, `{ 0, 48, area, h − 48 }`; embaixo, `{ 0, 48, w, vídeo + 72 }`) menos o vídeo e a faixa, na ordem de cima, de baixo, da esquerda e da direita, só as não vazias.
 - **Produces (`PlayerStrip`):**
   - props `{ title; detail; note: { text: string; spinner: boolean } | null; isPlaying; positionMs; durationMs; onPlayPause; onPrevious; onNext }`;
-  - linha de informação com título (14/650) e artista ou recado (13, branco 62%) à esquerda e `Transport` `compact` à direita;
+  - linha de informação com título (14/650) e artista ou recado (13, branco 62%) à esquerda e `Transport` `compact` à direita. O recado fica **no lugar do artista**, como hoje (`strip__detail--note`), e o título continua (R12; a spec 5.2(11) foi corrigida para dizer isso);
+  - título e artista com `data-contrast="meta"` e `data-content` (R22);
   - embaixo, `ProgressBar` sem `onSeek`: no modo YouTube a barra só mostra (`role="progressbar"`, sem arrasto nem teclado). Buscar posição ali seria uma quinta mudança de comportamento, fora da spec.
 - **Produces (`YouTubeSurface`):**
   - o recado é: `loading` → `t("playerLoading")` com o indicador; `failed` → `t("playerFailed")`; o item atual marcado `unplayable` → o motivo dele (`unplayable*`); senão, `null`;
-  - a letra usa `LyricLines` com `lyricFontPx(mode === "beside" ? "youtubeBeside" : "youtubeBelow", largura do painel ao lado / da janela embaixo)` e `padX` 24.
+  - a letra usa `LyricLines` com `lyricFontPx(mode === "beside" ? "youtubeBeside" : "youtubeBelow", largura)` e `padX` 24. A `largura` é a do **painel** ao lado (396 em 1100 dá 28 px) e a da **janela** embaixo (520 dá 24 px), nunca a do retângulo da letra (R16).
 - **Produces (`PlayerLyrics`, sem linhas):** o `pl__empty` vira `StateMessage` `panel`:
   - procurando: com o indicador e `t("loadingLyrics")`;
   - sem letra (`track`): `t("noLyricsTitle")`;
@@ -802,7 +815,8 @@
     - `youtube-lyrics-unsynced` (com `synced: false` e `sync: { status: "unavailable", reason: "no-equivalent" }`, como a `playing-unsynced`) e `youtube-lyrics-syncing`, a 960×600;
     - `youtube-sync-done`, a 960×600;
     - `youtube-loading`, `youtube-failed` e `youtube-blocked` (o item atual com `embed-blocked` e status `ended`), a 960×600;
-    - `youtube-min`, a 480×536.
+    - `youtube-min`, a 480×536;
+    - `youtube-long`, a 960×600 (R14, Review Focus 3): título, canal e uma linha de letra de 120 caracteres sem espaço. A linha de informação mostra reticências antes do transporte, e a letra quebra sem passar do painel.
 
 - [ ] **Step 4: Ver passar.** `bun test` e `bun run typecheck`. Esperado: PASS, e `grep -rn "lyricLens\|panelContrast\|player/backdrop\|yt__backdrop" src tests scripts` vazio.
 
@@ -823,7 +837,8 @@
 - **Modify:**
   - `src/player/{QueuePanel,QueueRow,SearchPanel,SearchResultRow}.svelte`;
   - `src/player/{searchFit.ts,searchFit.test.ts,search.ts,search.test.ts}`;
-  - `src/lib/design.ts` (saem `QUEUE_*` e `CHROME_*` sem chamador) e `src/lib/design.test.ts`;
+  - `src/lib/design.ts` (saem os `QUEUE_*` e `CHROME_*` que ficaram sem chamador; o `QUEUE_PLATE` já saiu na Task 7) e `src/lib/design.test.ts`;
+  - `src/player/{queue.ts,queue.test.ts}` (R18): o `upNextCount` passa a ser `queueSections(queue, current).next.length`, num invólucro de uma linha que mantém o nome e os testes de hoje;
   - `src/lib/fixtures.ts` e `scripts/snapshots/shots.ts`.
 
 **Interfaces:**
@@ -857,12 +872,13 @@
     - a linha atual ganha `LIST.highlight` com cantos de 10 e o glifo `equalizer` antes de ↑ ↓ ✕ (`aria-label` `nowPlayingItem`);
     - ↑ ↓ ✕ em branco 55% (`control`), e os desabilitados em 30% (`inactive`);
     - o arranjo estreito (container query de 330 px) continua;
-    - o título é `data-contrast="meta"`.
+    - o título é `data-contrast="meta"`; título e detalhe levam `data-content` (R22).
   - **`SearchPanel.svelte`:**
     - campo de 36, cantos de 10, branco 12%, sem borda e sem `backdrop-filter`;
     - estados com `StateMessage` `panel`: buscando (com indicador), nada encontrado, sem rede e a busca mudou, com os textos de hoje.
   - **`SearchResultRow.svelte`:**
-    - sem cartão visível. O primeiro filho do `<li>` continua sendo a caixa da linha, com o `padding` de hoje (`ROW.paddingY` e `ROW.paddingX` = 10) e a altura de 90 (`RESULT_CARD_HEIGHT`): o `ADD_PLACEMENT` mede essa caixa e espera altura 90 e o "+" a 10 da direita;
+    - título (`[data-title]`) e canal (`[data-channel]`) com `data-content` (R22);
+    - sem cartão visível. O primeiro filho do `<li>` continua sendo a caixa da linha, com o `padding` de hoje (`ROW.paddingX` = 10 e `ROW.paddingY` = 9, de `searchFit.ts`; R11) e a altura de 90 (`RESULT_CARD_HEIGHT`): o `ADD_PLACEMENT` mede essa caixa e espera altura 90 e o "+" a 10 da direita;
     - realce `LIST.highlight` no hover;
     - "+" de 28 px no círculo branco 14%, na linha do título;
     - o detalhe é `<span data-kind={result.kind}>Música</span>&nbsp;·&nbsp;<span data-channel>` mais `<span data-duration>&nbsp;· 3:47</span>`, sem pílula na etiqueta. O `data-kind` tem o valor do tipo (`song` ou `video`), que o `player.e2e` lê pelo `dataset.kind`.
@@ -872,7 +888,8 @@
     - `youtube-below-search-min`, a 480×536;
     - `youtube-queue-empty`, a 810×536;
     - `youtube-search-searching`, `youtube-search-nothing`, `youtube-search-offline` e `youtube-search-changed`, a 810×536;
-    - `playing-search` (coluna, 380×600) e `playing-wide-search` (820×560);
+    - `playing-search` (coluna, 380×600) e `playing-wide-search` (820×560). Saem a `playing1col-tall-search` e a `playing2col-search`, que elas substituem (R23);
+    - a `idle-search` da Task 6 passa a `check: true` (R21);
     - a fila de `youtube-*-queue` tem uma tocada, a atual e três a seguir.
 
 - [ ] **Step 4: Ver passar.** `bun test` e `bun run typecheck`. Esperado: PASS.
@@ -893,13 +910,15 @@
 
 **Files:**
 - **Create:** `scripts/gallery-page.ts`, `scripts/gallery-page.test.ts` e `scripts/headless/run-linux.test.ts`.
+- **Modify (testes):** `src/lib/fixtures.test.ts` (`every_fixture_is_shot`).
+- **Modify (docs):** `AGENTS.md`, em "How to test": o `LINEA_HEADLESS_ONLY=1` do `run-linux.sh` e o `LINEA_HEADLESS=1` (com o `XVFB_DISPLAY`) que deixa o `capture-modes.sh` rodar sob o Xvfb dele (R20).
 - **Modify:**
   - `scripts/snapshots/shots.ts` (todas as capturas com `check: true`);
   - `tests/media/lrclib-fake.ts` (`FakeLyrics.coverFile?: string`: a capa daquela faixa é o arquivo, servido como `image/jpeg`, no lugar do PNG gerado);
   - `tests/e2e/lyrics-fake.ts`: só o `CAPTURE_TRACKS` usa as capas CC BY, por cópias (`{ ...THE_CURE, coverFile: "tests/fixtures/covers/dirty-wings.jpg" }` e o mesmo para "Shake It Off" com `the-beautiful-machine.jpg`). O `THE_CURE` da lista do e2e continua com a capa PNG gerada, então o `base.e2e.test.ts` continua achando `data:image/png;base64,` (o Rust escolhe o tipo pelos bytes, `sniff_mime`);
-  - `scripts/macos/capture-modes.sh`: o `shoot` usa `screencapture -x` no macOS e `ffmpeg -f x11grab` do `$DISPLAY` no Linux. A trava passa a aceitar também `LINEA_HEADLESS=1`, mas só quando o `uname -s` é `Linux` e o `$DISPLAY` está definido (o Xvfb do `run-linux.sh`, que exporta a variável). Num Mac, ou sem `$DISPLAY`, ela recusa com a mesma frase de hoje (`runs in CI (CI=true) or with LINEA_ALLOW_WINDOWS=1`), porque abriria a janela na mesa de alguém (regra 4);
+  - `scripts/macos/capture-modes.sh`: o `shoot` usa `screencapture -x` no macOS e `ffmpeg -f x11grab` do `$DISPLAY` no Linux. A trava passa a aceitar também `LINEA_HEADLESS=1`, mas só quando o `uname -s` é `Linux` **e** o `XVFB_DISPLAY` existe e é igual ao `$DISPLAY` (R20). Essa dupla só existe quando o próprio `run-linux.sh` subiu o Xvfb; um `$DISPLAY` qualquer, de uma mesa X de verdade, não basta. Num Mac, sem `$DISPLAY` ou com um `$DISPLAY` que não é o Xvfb, ela recusa com a mesma frase de hoje (`runs in CI (CI=true) or with LINEA_ALLOW_WINDOWS=1`), porque abriria a janela na mesa de alguém (regra 4);
   - `scripts/macos/capture-modes.test.ts`: o teste de hoje continua igual;
-  - `scripts/headless/run-linux.sh`: passa a exportar `LINEA_HEADLESS=1` junto com o `DISPLAY`. Com `LINEA_HEADLESS_ONLY=1`, prepara o Xvfb, o D-Bus (`dbus-run-session`) e o ambiente e roda o comando sem subir o app (o `capture-modes.sh` sobe o dele depois dos falsos).
+  - `scripts/headless/run-linux.sh`: passa a exportar `LINEA_HEADLESS=1` e `XVFB_DISPLAY` junto com o `DISPLAY`, só depois de subir o Xvfb dele. Com `LINEA_HEADLESS_ONLY=1`, prepara o Xvfb, o D-Bus (`dbus-run-session`) e o ambiente e roda o comando sem subir o app (o `capture-modes.sh` sobe o dele depois dos falsos).
 
 **Interfaces:**
 - **Produces:**
@@ -914,17 +933,19 @@
     - `every_shot_has_a_mockup_or_says_why_not`: toda captura de `SHOTS` tem uma chave em `MOCKUP_FRAMES`, e todo `none` tem um motivo não vazio;
     - `each_frame_is_inside_its_sheet`: cada recorte cabe nas dimensões reais da folha, lidas do cabeçalho IHDR do PNG;
     - `the_page_pairs_both_tones_with_the_frame`: com duas capturas e um recorte, o HTML tem as duas `<img>` e o recorte.
+  - **`fixtures.test.ts`:** `every_fixture_is_shot` (R23): todo nome de `PFB_FIXTURES` aparece em algum `SHOTS[i].fixture`. Junto com o `every_shot_names_a_fixture` da Task 1, os dois sentidos ficam conferidos e nenhuma fixture antiga sobra.
 
   - **`capture-modes.test.ts`**, com os mesmos substitutos de hoje e mais um `uname` falso:
     - `headless_on_a_mac_refuses`: `LINEA_HEADLESS=1`, `DISPLAY=:9` e `uname` dizendo `Darwin` saem com 2, a frase de hoje e nenhuma marca;
     - `headless_without_a_display_refuses`: `LINEA_HEADLESS=1`, `uname` dizendo `Linux` e sem `DISPLAY` saem com 2, sem marca;
-    - `headless_on_linux_with_a_display_starts`: `LINEA_HEADLESS=1`, `DISPLAY=:9` e `uname` dizendo `Linux` passam da trava (o `bun` falso deixa a marca). Os substitutos ganham um `sleep` que sai com 0 na hora. Sem ele, o laço que espera o `curl` (61 voltas de 0,5 s, 30,5 s) passaria do limite de 5 s do teste. O script sai com 3 ("the lyrics fake did not start"), e o teste confere a marca, não o status.
+    - `headless_on_a_real_display_refuses` (R20): `LINEA_HEADLESS=1`, `uname` dizendo `Linux`, `DISPLAY=:0` e `XVFB_DISPLAY` ausente (e, num segundo caso, `XVFB_DISPLAY=:9`) saem com 2, sem marca;
+    - `headless_on_linux_with_a_display_starts`: `LINEA_HEADLESS=1`, `DISPLAY=:9`, `XVFB_DISPLAY=:9` e `uname` dizendo `Linux` passam da trava (o `bun` falso deixa a marca). Os substitutos ganham um `sleep` que sai com 0 na hora. Sem ele, o laço que espera o `curl` (61 voltas de 0,5 s, 30,5 s) passaria do limite de 5 s do teste. O script sai com 3 ("the lyrics fake did not start"), e o teste confere a marca, não o status.
   - **`scripts/headless/run-linux.test.ts`:** `headless_only_runs_the_command_without_the_app`, só no Linux (`test.skipIf(process.platform !== "linux")`, como o `capture-modes.test.ts` pula o Windows; o `xvfb.sh` usa o `/proc`). Os substitutos no `PATH`:
     - um `Xvfb` que escreve um número de tela no descritor do `-displayfd` e fica esperando;
     - um `dbus-run-session` que descarta os argumentos até o `--` e faz `exec "$@"`;
     - o `LINEA_APP_BIN` aponta para um app falso executável que só deixa uma marca. Sem ele, o `run-linux.sh` sai com 2 numa máquina sem `target/debug/linea`, como o job `web` do CI.
     
-    `LINEA_HEADLESS_ONLY=1 sh scripts/headless/run-linux.sh 'echo "ran:$LINEA_HEADLESS:$DISPLAY"'` imprime `ran:1:` seguido da tela do `Xvfb` falso, sai com 0 e não deixa a marca do app.
+    `LINEA_HEADLESS_ONLY=1 sh scripts/headless/run-linux.sh 'echo "ran:$LINEA_HEADLESS:$XVFB_DISPLAY:$DISPLAY"'` imprime `ran:1:` seguido duas vezes da mesma tela do `Xvfb` falso, sai com 0 e não deixa a marca do app.
 
 - [ ] **Step 2: Ver falhar.** `bun test scripts/gallery-page.test.ts scripts/macos/capture-modes.test.ts scripts/headless/run-linux.test.ts`. Esperado: FAIL nos testes novos.
 
@@ -942,7 +963,7 @@
     && cargo build -p linea --features control,tauri/custom-protocol \
     && LINEA_HEADLESS_ONLY=1 sh scripts/headless/run-linux.sh "sh scripts/macos/capture-modes.sh shots/linux"
   ```
-  Esperado: status 0 e um PNG por modo em `shots/linux/`, com transparência e cantos sobre o fundo do Xvfb.
+  Esperado: status 0 e um PNG por modo em `shots/linux/`, com a janela no tamanho daquele modo (o revisor confere as dimensões de cada PNG contra o `window --size` do modo). Aqui não há promessa de transparência: o Xvfb não tem compositor. A transparência, a sombra e os cantos ficam provados pelas capturas do Mac do CI (Step 7; spec 6, "janela real") (R20).
 
 - [ ] **Step 7: A janela real no Mac do CI.**
   - Antes do push, `E2E_UI` e `E2E_PLAYER` completos. Esperado: PASS, com o `base.e2e` ainda achando a capa PNG.
@@ -984,8 +1005,14 @@
   - **`App.svelte:153`, `:160`, `:242`, `:290-308` e `:75`:** viram `dock()`, `expand()`, o `onResize` do `onMount`, o `<PlayingTwoCol>` e a prop `approximateTiming`.
   - **`PlayingTwoCol.svelte:740-750` (a regra do `data-tauri-drag-region` da linha):** vira a mesma regra no `LyricLines.svelte`.
   - **A conferência de geometria que o plano 6 punha no `snapshots.ts`:** passa a ser marcas `data-optic` medidas pelo `scripts/snapshots/check.ts`. A fixture `playing2col-notice-approx` usa as capas de `COVERS`.
+  - **Os seletores e campos que o plano 6 cita** (R13):
+    - `.ptc__aux` vira `[data-aux]` (classe `.line__aux`), o span que o `LyricLines` já desenha;
+    - `.ptc__notice` vira a segunda pílula do `SyncPill`, como acima;
+    - o `aux?` da `PfbFixture` já existe depois da Task 3 deste plano; o plano 6 só o preenche;
+    - o `.wc` do teste da linha 660 do plano 6 vira `[data-regular-chrome]`;
+    - o que o plano 6 diz do `sync.e2e.test.ts` continua valendo, sem mudança.
 
-- [ ] **Step 2: Conferir.** `grep -n "PlayingTwoCol.svelte:\|WindowControls\|ptc__approx\|App.svelte:[0-9]" docs/plans/2026-12-14-fase1-traducao-romanizacao.md` não acha nada.
+- [ ] **Step 2: Conferir.** `grep -n "PlayingTwoCol.svelte:\|WindowControls\|ptc__\|App.svelte:[0-9]\|\.wc\b" docs/plans/2026-12-14-fase1-traducao-romanizacao.md` não acha nada (R13).
 
 - [ ] **Step 3: Commit.** `docs(plano 6): a linha auxiliar e o aviso apontam para o código do redesenho`.
 
@@ -995,7 +1022,7 @@
 
 A spec atualizada já resolve as miniaturas da fila (128×72), o mini-player em 320×590, as quatro mudanças de comportamento (com o `retry_lyrics`), o "não carregou" no formato do mini-player, a troca de colunas em 750 px, o véu pela parte mais clara da capa e a linha auxiliar da decisão 8. Ficam as escolhas do plano que a spec não fixa:
 
-1. **Estados do player.** O recado fica no lugar do artista, como hoje, e não do título. "Vídeo bloqueado" não é um status do player: é a marca do item (a fila avança). O recado só aparece quando o item atual ficou marcado.
+1. **Estados do player.** O recado fica no lugar do artista, como hoje, e não do título (R12; a spec 5.2(11) foi corrigida no mesmo PR e cita esta decisão na seção 8, item 10). "Vídeo bloqueado" não é um status do player: é a marca do item (a fila avança). O recado só aparece quando o item atual ficou marcado.
 2. **O véu é medido numa grade da capa** (16×16, ou 16×9 no YouTube), e a célula mais clara decide. A borda que o `coverTint` lê não vê uma parte clara no meio da capa.
 3. **"Tentando de novo" é a espera do `retry_lyrics`.** No núcleo, o estado é um só (`Retrying`). A tela mostra o texto `retrying` enquanto o pedido do botão não volta. O laço automático continua igual.
 4. **"24 nas janelas pequenas"** virou um piso de 24 para toda letra, com o YouTube embaixo tendo 24 na janela de 520 como referência.
