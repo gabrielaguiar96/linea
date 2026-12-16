@@ -63,7 +63,7 @@
   let playHold = $state<Hold<boolean> | null>(null);
   let seekShownAt = $state<{ positionMs: number; atMs: number } | null>(null);
 
-  const hasTrack = $derived(fixture !== null || view.title !== null);
+  const hasTrack = $derived(fixture ? (fixture.hasTrack ?? true) : view.title !== null);
   const lyrics = $derived(fixture ? { phase: fixture.lyricsPhase ?? "found", cause: fixture.noLyricsCause ?? "track" } : lyricsPhaseFor(view.status));
   // Strings, so they only notify when they change: `lyrics` is a new object at every state tick
   // (4 Hz), and an effect keyed on it would restart before its debounce ever fired.
@@ -193,6 +193,9 @@
       saveSettings(dockedSettings(settings, tall));
     });
   }
+
+  /** The gallery's expand: the bar draws the button, nothing resizes. */
+  const noop = () => {};
 
   function expand() {
     inWindow(async () => {
@@ -412,6 +415,7 @@
   {:else if surface === "bar"}
     <DockBar
       title={shown.title}
+      {hasTrack}
       cover={shown.cover}
       currentLine={currentLine?.text ?? null}
       currentLineData={currentLine}
@@ -426,7 +430,7 @@
       onPrevious={() => act({ kind: "previous" })}
       onNext={() => act({ kind: "next" })}
       expandDestination={settings.lastTallSize && settings.lastTallSize[0] > 760 ? "twoColumn" : "oneColumn"}
-      onExpand={fixture ? () => {} : expand}
+      onExpand={fixture ? noop : expand}
     />
   {:else}
     <FloatingPanel>

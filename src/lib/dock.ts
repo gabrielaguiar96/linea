@@ -67,6 +67,15 @@ export function dockProgressRect(
 }
 
 /**
+ * What the bar's line slot shows: `idle` with no track ("Nothing playing"), the current `line`, or the
+ * track's `title` when there is no current line. An empty title does not make "no track".
+ */
+export function dockCenter(input: { hasTrack: boolean; title: string; currentLine: string | null }): "idle" | "line" | "title" {
+  if (!input.hasTrack) return "idle";
+  return input.currentLine !== null && input.currentLine !== "" ? "line" : "title";
+}
+
+/**
  * The line under the current one in the bar: the next line after `currentIndex` that is not an
  * instrumental row (its dots have no text), or `null` with no current line or none after it.
  */
@@ -142,8 +151,8 @@ export function dockEntryHeight(measuredHeight: number): number {
  * GÊMEO: `DockExitPolicy.expandTarget` (Swift) e `dock_exit::expand_target`
  * (Rust) — a versão Rust também está sem chamador. As três precisam concordar.
  *
- * `null` = primeira sessão, sem memória → o botão fica OCULTO, porque não há
- * para onde expandir ainda. Chave presente mas vazia ou inválida cai em
+ * `null` = primeira sessão, sem memória de um modo alto. O botão de expandir da barra aparece
+ * sempre; quem chama usa o tamanho padrão nesse caso. Chave presente mas vazia ou inválida cai em
  * `oneColumn`: 380×600 é o menor salto visual saindo do dock.
  */
 export type TallDestination = "oneColumn" | "twoColumn";
