@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SHOTS } from "./snapshots/shots";
-import { MOCKUP_FRAMES, galleryPage } from "./gallery-page";
+import { MOCKUP_FRAMES, OWNER_DECISIONS, galleryPage } from "./gallery-page";
 
 const ASSETS = join(import.meta.dir, "../docs/specs/assets/2026-12-16-redesenho");
 
@@ -45,6 +45,7 @@ describe("gallery page", () => {
         { name: "playing-column", tone: "light", file: "playing-column-light.png" },
       ],
       { "playing-column": { sheet: "lote1", x: 8, y: 31, width: 323, height: 510 } },
+      { look: [], author: [], plan: [] },
     );
     expect(html.match(/<img /g)?.length).toBe(2);
     expect(html).toContain('src="playing-column-dark.png"');
@@ -76,6 +77,45 @@ describe("gallery page", () => {
     const html = galleryPage([{ name: "x", tone: "dark", file: "x-dark.png", width: 380 }], {});
     expect(html).toContain('width="380"');
     expect(html).not.toContain("onload");
+  });
+
+  test("every_shot_the_owner_list_names_exists", () => {
+    // The look items each point to a capture (a shot and a tone that the gallery takes); the spec's
+    // author choices (section 8, 13 items) and the plan's decisions (8) follow, one line each.
+    for (const item of OWNER_DECISIONS.look) {
+      const shot = SHOTS.find((s) => (s.name ?? s.fixture) === item.shot.name);
+      expect(shot, item.shot.name).toBeDefined();
+      expect(shot?.tones, item.shot.name).toContain(item.shot.tone);
+      expect(item.text.trim().length, item.shot.name).toBeGreaterThan(0);
+    }
+    expect(OWNER_DECISIONS.look.map((item) => `${item.shot.name}-${item.shot.tone}`)).toEqual([
+      "playing-column-light",
+      "playing-long-light",
+      "playing-wide-dark",
+      "nolyrics-light",
+      "playing-aux-light",
+    ]);
+    expect(OWNER_DECISIONS.author.length).toBe(13);
+    expect(OWNER_DECISIONS.plan.length).toBe(8);
+  });
+
+  test("the_owner_list_opens_the_page", () => {
+    const shots = [
+      { name: "playing-column", tone: "light", file: "playing-column-light.png", width: 380 },
+      { name: "playing-aux", tone: "light", file: "playing-aux-light.png", width: 380 },
+    ];
+    const html = galleryPage(shots, MOCKUP_FRAMES);
+    const owner = html.indexOf("Para o dono decidir");
+    expect(owner).toBeGreaterThan(0);
+    expect(owner).toBeLessThan(html.indexOf("<section>"));
+    // The darkness item: the capture next to lote 1's right-hand frame.
+    const block = html.slice(owner, html.indexOf("<section>"));
+    expect(block).toContain('src="playing-column-light.png"');
+    expect(block).toContain("-346px -31px");
+    // The aux line was never drawn: its capture, and the reason in the frame's place.
+    expect(block).toContain('src="playing-aux-light.png"');
+    expect(block).toContain("nunca desenhada");
+    for (const line of [...OWNER_DECISIONS.author, ...OWNER_DECISIONS.plan]) expect(block).toContain(line.replace(/"/g, "&quot;"));
   });
 
   test("a_shot_with_no_frame_shows_the_reason", () => {
