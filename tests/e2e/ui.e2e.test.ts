@@ -3,7 +3,8 @@
 // Runs with LINEA_E2E=1 through scripts/headless/run-linux.sh, like base.e2e.test.ts (and, like it,
 // with the lyric sources on a local fake).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
 import { COMPACT_SIZE } from "../../src/lib/autoCompact";
 import { STRINGS } from "../../src/lib/i18n";
@@ -66,6 +67,24 @@ async function play(title: string, positionMs: number, status = "found") {
 }
 
 const playing = async () => (await state()).nowPlaying?.playing;
+
+/** How many times app.log (run-linux.sh keeps the app's stderr in `$LINEA_CACHE_DIR/app.log`) has `line`. */
+function appLogCount(line: string): number {
+  const file = join(process.env.LINEA_CACHE_DIR ?? "", "app.log");
+  return existsSync(file) ? readFileSync(file, "utf8").split(line).length - 1 : 0;
+}
+
+/** app.log's hub lines from the last one that has `mark` on. */
+function appLogFrom(mark: string): string {
+  const file = join(process.env.LINEA_CACHE_DIR ?? "", "app.log");
+  if (!existsSync(file)) return "(no app.log)";
+  const lines = readFileSync(file, "utf8").split("\n");
+  let at = 0;
+  lines.forEach((line, i) => {
+    if (line.includes(mark)) at = i;
+  });
+  return lines.slice(at).filter((line) => line.includes("linea_core::playback")).join("\n");
+}
 
 /**
  * The lyrics' scroller as the follow sees it: its width, height and scroll, the current line's box, the
@@ -280,6 +299,8 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     // "Try again", which asks the core now.
     await play("the cure", 60_000);
     expect(await windowAt(COLUMN)).toBe(true);
+    const RETRIED = "lyrics retried now";
+    const retriedBefore = appLogCount(RETRIED);
     const t0 = Date.now();
     expect((await ctl("fake", "--title", "flaky song", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "15000")).code).toBe(0);
     const pill = async () => (await evaluate("String(!!document.querySelector('[data-action=retryLyrics]'))")) === "true";
@@ -287,11 +308,14 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     while (!(await pill()) && Date.now() < deadline) await Bun.sleep(20);
     expect((await ctl("click", "[data-action=retryLyrics]")).code).toBe(0);
     expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
-    const foundMs = Date.now() - t0;
-    console.log(`MEASURE retry now ${process.platform}: found ${foundMs} ms after the track`);
-    // The failure comes after t0, so the core's own retry is never before t0 + 2 s: found before 1.5 s
-    // was the button.
-    expect(foundMs).toBeLessThan(1_500);
+    console.log(`MEASURE retry now ${process.platform}: found ${Date.now() - t0} ms after the track`);
+    // The button asked the core while the lyrics waited for a retry: `retry_lyrics` logs this line only
+    // then (hub.rs), and it lands its answer, so "found" after it is the button's. Read from the log,
+    // never from the clock: on a loaded machine the core's own retry (2 s after the failure) may win too.
+    const asked = await until(async () => appLogCount(RETRIED) === retriedBefore + 1, QUIET_MS);
+    // A red says why: the hub's lines from this track on (its detection, each resolution, the retry).
+    if (!asked) console.log(`app.log from the flaky song:\n${appLogFrom("title=flaky song")}`);
+    expect(asked).toBe(true);
     // Lyrics: the mini-player gives the window back.
     expect(await windowIs(COLUMN)).toBe(true);
     expect(await surfaceIs("column")).toBe(true);
