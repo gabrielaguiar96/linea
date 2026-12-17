@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Box, auxMin, boxVerdict, contrastOf, domFailures, englishLeaks, groupFailures, hardCuts, litMin, marginFailures, maskAlpha, measuredPart, nextLineFailures, opticFailures, roleMin, visiblePart } from "./check";
+import { type Box, type LookSample, auxMin, boxVerdict, contrastOf, domFailures, englishLeaks, groupFailures, hardCuts, litMin, lookShare, marginFailures, maskAlpha, measuredPart, nextLineFailures, opticFailures, roleMin, switchFailures, visiblePart } from "./check";
 
 const SIZE = { width: 380, height: 600 };
 const box = (over: Partial<Box> = {}): Box => ({
@@ -350,17 +350,17 @@ describe("o que o DOM diz", () => {
     // All held: no failure.
     expect(
       domFailures(facts, [
-        { count: 1, attrs: [{ "data-backdrop-look": "sharp" }], texts: [""] },
-        { count: 1, attrs: [{}], texts: ["Sincronizando"] },
-        { count: 0, attrs: [], texts: [] },
+        { count: 1, attrs: [{ "data-backdrop-look": "sharp" }], texts: [""], heights: [600] },
+        { count: 1, attrs: [{}], texts: ["Sincronizando"], heights: [30] },
+        { count: 0, attrs: [], texts: [], heights: [] },
       ]),
     ).toEqual([]);
     // The wrong look, no pill at all, and a ✕ on the current row.
     expect(
       domFailures(facts, [
-        { count: 1, attrs: [{ "data-backdrop-look": "blurred" }], texts: [""] },
-        { count: 0, attrs: [], texts: [] },
-        { count: 1, attrs: [{}], texts: [""] },
+        { count: 1, attrs: [{ "data-backdrop-look": "blurred" }], texts: [""], heights: [600] },
+        { count: 0, attrs: [], texts: [], heights: [] },
+        { count: 1, attrs: [{}], texts: [""], heights: [32] },
       ]),
     ).toEqual([
       'dom [data-backdrop-look] #0: data-backdrop-look="blurred" (want "sharp")',
@@ -368,9 +368,34 @@ describe("o que o DOM diz", () => {
       "dom .row.is-current [data-action=queueRemove]: 1 found (want 0)",
     ]);
     // A missing attribute and a different text.
-    expect(domFailures([{ selector: ".pill", attrs: { role: "status" }, text: "Sincronizada" }], [{ count: 1, attrs: [{ role: null }], texts: ["Sincronizando"] }])).toEqual([
+    expect(domFailures([{ selector: ".pill", attrs: { role: "status" }, text: "Sincronizada" }], [{ count: 1, attrs: [{ role: null }], texts: ["Sincronizando"], heights: [30] }])).toEqual([
       'dom .pill #0: role=null (want "status")',
       'dom .pill #0: text "Sincronizando" (want "Sincronizada")',
+    ]);
+  });
+
+  test("a_box_height_pins_a_row_that_must_not_wrap", () => {
+    // "Tentando de novo" on its one 16 px row, under the 32 px pill (nolyrics-retrying).
+    const facts = [
+      { selector: ".nls__status[data-no-lyrics=retrying]", count: 1, height: 16 },
+      { selector: "[data-action=retryLyrics]", count: 1, height: 32 },
+    ];
+    // One row and the pill: no failure, within the subpixel tolerance.
+    expect(
+      domFailures(facts, [
+        { count: 1, attrs: [{}], texts: ["Sem letra · Tentando de novo"], heights: [16.4] },
+        { count: 1, attrs: [{}], texts: ["Tentar de novo"], heights: [32] },
+      ]),
+    ).toEqual([]);
+    // The line wrapped to two rows, and the pill shrank.
+    expect(
+      domFailures(facts, [
+        { count: 1, attrs: [{}], texts: ["Sem letra · Tentando de novo"], heights: [32] },
+        { count: 1, attrs: [{}], texts: ["Tentar de novo"], heights: [28] },
+      ]),
+    ).toEqual([
+      "dom .nls__status[data-no-lyrics=retrying] #0: height 32 (want 16)",
+      "dom [data-action=retryLyrics] #0: height 28 (want 32)",
     ]);
   });
 });
@@ -416,5 +441,82 @@ describe("a linha seguinte da coluna", () => {
     const tall = box("current", "current", 160.3, 6);
     expect(nextLineFailures([tall, box("next", "inactive", 389.1, 2)], "gone")).toEqual(["next line: next shows, but the next line and those after it must be gone"]);
     expect(nextLineFailures([tall, box("after", "inactive", 460, 2)], "gone")).toEqual([]);
+  });
+});
+
+describe("a troca de fundo lida no meio", () => {
+  // Reads every 10 ms of a 180 ms switch; `ease-out` as the browser draws it, near enough.
+  const MS = 180;
+  const ease = (x: number) => 1 - (1 - Math.min(1, Math.max(0, x))) ** 2;
+  const whole = (look: string) => [{ look, opacity: 1 }];
+  const over = (bottom: string, top: string, opacity: number) => [{ look: bottom, opacity: 1 }, { look: top, opacity }];
+  const reads = (layersAt: (t: number) => LookSample["layers"], until = 400) =>
+    Array.from({ length: until / 10 + 1 }, (_, i) => ({ t: i * 10, layers: layersAt(i * 10) }));
+  /** Blurred until 40 ms, then the sharp layer fades in over it and the blurred one goes at its end. */
+  const across = (t: number) => (t < 40 ? whole("blurred") : t < 40 + MS ? over("blurred", "sharp", ease((t - 40) / MS)) : whole("sharp"));
+
+  test("the_share_of_a_look_is_the_top_layer_s_opacity_over_a_whole_one", () => {
+    expect(lookShare({ t: 0, layers: whole("sharp") }, "sharp")).toBe(1);
+    expect(lookShare({ t: 0, layers: whole("sharp") }, "blurred")).toBe(0);
+    expect(lookShare({ t: 0, layers: over("blurred", "sharp", 0.3) }, "sharp")).toBeCloseTo(0.3);
+    expect(lookShare({ t: 0, layers: over("blurred", "sharp", 0.3) }, "blurred")).toBeCloseTo(0.7);
+    // No layer, a lone layer half drawn, an under layer not whole: no state the switch draws.
+    expect(lookShare({ t: 0, layers: [] }, "sharp")).toBeNull();
+    expect(lookShare({ t: 0, layers: [{ look: "sharp", opacity: 0.5 }] }, "sharp")).toBeNull();
+    expect(lookShare({ t: 0, layers: [{ look: "blurred", opacity: 0.5 }, { look: "sharp", opacity: 0.5 }] }, "sharp")).toBeNull();
+  });
+
+  test("a_cross_fade_and_a_change_back_from_the_mix_pass", () => {
+    expect(switchFailures(reads(across), { from: "blurred", to: "sharp", ms: MS, back: false })).toEqual([]);
+    // Back 54 ms in (51% blurred): the blurred layer fades out from there, over the sharp one kept whole.
+    const at = ease(0.3);
+    const back = (t: number) =>
+      t < 40 ? whole("sharp") : t < 94 ? over("sharp", "blurred", ease((t - 40) / MS)) : t < 94 + MS * at ? over("sharp", "blurred", at * (1 - ease((t - 94) / (MS * at)))) : whole("sharp");
+    expect(switchFailures(reads(back), { from: "sharp", to: "blurred", ms: MS, back: true })).toEqual([]);
+    // Read every 4 ms, as the gallery does: the page draws a value a frame (60 Hz), so the share holds
+    // within a frame and steps at its end, by up to a frame's worth of the fade.
+    const frames = Array.from({ length: 101 }, (_, i) => ({ t: i * 4, layers: across(Math.floor((i * 4) / (1000 / 60)) * (1000 / 60)) }));
+    expect(switchFailures(frames, { from: "blurred", to: "sharp", ms: MS, back: false })).toEqual([]);
+  });
+
+  test("a_change_back_that_snaps_to_the_old_look_fails", () => {
+    // E2's switch: back 54 ms in, the blurred layer drops its fade (whole at once) and the sharp one starts
+    // again from 0 over it.
+    const snap = (t: number) =>
+      t < 40 ? whole("sharp") : t < 94 ? over("sharp", "blurred", ease((t - 40) / MS)) : t < 94 + MS ? over("blurred", "sharp", ease((t - 94) / MS)) : whole("sharp");
+    // The snap is a jump, and it shows the blurred look nearly whole, as a late change back would.
+    expect(switchFailures(reads(snap), { from: "sharp", to: "blurred", ms: MS, back: true })).toEqual([
+      "switch at 100 ms: blurred jumps from 47.8% to 93.4% (want at most 27.2%)",
+      "switch back: blurred reached 93.4% before the change back (want it changed back mid-fade)",
+    ]);
+  });
+
+  test("a_change_back_that_drops_the_mix_at_once_fails", () => {
+    // Back 54 ms in, the blurred layer is taken away whole instead of fading out.
+    const dropped = (t: number) => (t < 40 ? whole("sharp") : t < 94 ? over("sharp", "blurred", ease((t - 40) / MS)) : whole("sharp"));
+    expect(switchFailures(reads(dropped), { from: "sharp", to: "blurred", ms: MS, back: true })).toEqual([
+      "switch at 100 ms: blurred jumps from 47.8% to 0% (want at most 27.2%)",
+      "switch back: no fade from 47.8% of blurred back to sharp (want the change back to reverse from the mix)",
+    ]);
+  });
+
+  test("a_switch_with_no_fade_or_an_under_layer_left_fails", () => {
+    // Swapped at once: no mix, and a jump.
+    expect(switchFailures(reads((t) => (t < 40 ? whole("blurred") : whole("sharp"))), { from: "blurred", to: "sharp", ms: MS, back: false })).toEqual([
+      "switch: no mix of blurred and sharp drawn (want a cross-fade)",
+      "switch at 40 ms: sharp jumps from 0% to 100% (want at most 60.6%)",
+    ]);
+    // The fade runs, but the under layer is never taken away.
+    const kept = (t: number) => (t < 40 ? whole("blurred") : over("blurred", "sharp", ease((t - 40) / MS)));
+    expect(switchFailures(reads(kept, 600), { from: "blurred", to: "sharp", ms: MS, back: false })).toEqual([
+      "switch: ends on blurred@1 under sharp@1 (want sharp whole)",
+      "switch: two layers for 560 ms (want the under one gone within 360)",
+    ]);
+  });
+
+  test("a_change_back_after_the_fade_ended_proves_nothing", () => {
+    const late = (t: number) =>
+      t < 40 ? whole("sharp") : t < 200 ? over("sharp", "blurred", ease((t - 40) / MS)) : t < 380 ? over("sharp", "blurred", ease(160 / MS) * (1 - ease((t - 200) / MS))) : whole("sharp");
+    expect(switchFailures(reads(late, 500), { from: "sharp", to: "blurred", ms: MS, back: true })).toEqual(["switch back: blurred reached 98.8% before the change back (want it changed back mid-fade)"]);
   });
 });

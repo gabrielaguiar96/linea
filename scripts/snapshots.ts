@@ -11,8 +11,9 @@ import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { MOCKUP_FRAMES, SHEETS, galleryPage } from "./gallery-page";
-import { type Box, type Clip, type DomFound, boxVerdict, domFailures, englishLeaks, groupFailures, hardCuts, marginFailures, measuredPart, nextLineFailures, opticFailures } from "./snapshots/check";
-import { DOM_FACTS, HIDE_MARKED, MARKED_BOXES, OPTIC_GROUPS, SHOW_MARKED, VISIBLE_TEXTS, WORST_PIXELS } from "./snapshots/measure";
+import { SWITCH_MS } from "../src/lib/look";
+import { type Box, type Clip, type DomFound, type LookSample, boxVerdict, domFailures, englishLeaks, groupFailures, hardCuts, marginFailures, measuredPart, nextLineFailures, opticFailures, switchFailures } from "./snapshots/check";
+import { DOM_FACTS, HIDE_MARKED, LOOK_MIX, LOOK_SAMPLER, LOOK_SAMPLES, MARKED_BOXES, OPTIC_GROUPS, SHOW_MARKED, VISIBLE_TEXTS, WORST_PIXELS } from "./snapshots/measure";
 import { SHOTS } from "./snapshots/shots";
 
 const args = process.argv.slice(2);
@@ -164,6 +165,41 @@ for (const shot of shots) {
     console.log(`${name} ${shot.width}x${shot.height}${problems.length ? ` (${problems.length} to fix)` : ""}`);
     if (shot.check) for (const problem of problems) failures.push(`${name}: ${problem}`);
   }
+}
+// The backdrop's cross-fade, read while it runs (spec 5.2(3)), on the window whose surface follows its
+// width (`playing-auto`): from the side by side (blurred) to the column (sharp) across 750 px, then to the
+// side by side and back to the column once the blurred layer shows in part (a change back mid-fade). No
+// still shot sees the layers, the fade's wiring or a snap; the verdicts are `switchFailures`.
+if (!only || only.includes("switch")) {
+  const metrics = (width: number) => page.send("Emulation.setDeviceMetricsOverride", { width, height: 560, deviceScaleFactor: DPR, mobile: false });
+  const [COLUMN, SIDE] = [650, 820];
+  // The decoder's tab hides this one: hidden, a page gets no resize, no frame and timers at 1 Hz.
+  await page.send("Page.bringToFront");
+  await metrics(SIDE);
+  await page.send("Page.navigate", { url: `http://127.0.0.1:${server.port}/?fixture=playing-auto&tone=dark` });
+  await Bun.sleep(1_500);
+  const visibility = await evaluate<string>(page.send, "document.visibilityState");
+  if (visibility !== "visible") throw new Error(`playing-auto-switch: the page must be visible to read the switch, got "${visibility}"`);
+  await evaluate(page.send, LOOK_SAMPLER);
+  await Bun.sleep(100);
+  await metrics(COLUMN);
+  await Bun.sleep(4 * SWITCH_MS);
+  const across = await evaluate<LookSample[]>(page.send, LOOK_SAMPLES);
+  await evaluate(page.send, LOOK_SAMPLER);
+  await Bun.sleep(100);
+  await metrics(SIDE);
+  // Back once the blurred layer shows at 40%: a snap or a drop from there is well past a frame's step.
+  for (let i = 0; i < 200 && (await evaluate<number>(page.send, LOOK_MIX)) < 0.4; i++) await Bun.sleep(1);
+  await metrics(COLUMN);
+  await Bun.sleep(4 * SWITCH_MS);
+  const back = await evaluate<LookSample[]>(page.send, LOOK_SAMPLES);
+  const dom = [
+    ...switchFailures(across, { from: "blurred", to: "sharp", ms: SWITCH_MS, back: false }),
+    ...switchFailures(back, { from: "sharp", to: "blurred", ms: SWITCH_MS, back: true }),
+  ];
+  report.push({ shot: "playing-auto-switch", tone: "dark", check: true, reads: { across: across.length, back: back.length }, dom });
+  console.log(`playing-auto-switch-dark ${COLUMN}<->${SIDE}x560${dom.length ? ` (${dom.length} to fix)` : ""}`);
+  for (const problem of dom) failures.push(`playing-auto-switch-dark: ${problem}`);
 }
 // The page for the owner: each screen's captures beside its frame of the mockup sheets (copied here, so
 // the folder is self-contained).

@@ -1,5 +1,6 @@
 // The gallery: every screen the redesign draws, at the size its window has in that mode.
 import type { DomFact, NextLine, OpticGroup } from "./check";
+import { NO_LYRICS } from "../../src/lib/look";
 
 // `check` turns the measurement (contrast, optics, margins, English) into the gate of that shot;
 // each visual task turns on its own and deletes the fixtures and shots it replaces.
@@ -60,6 +61,12 @@ const CURRENT_ROW: DomFact[] = [
 ];
 /** The pill of a sync preparing the model at 42%: "Sincronizando", the step whole in its name and title, the ring at 42. */
 const PILL_AT_42 = "Sincronizando pelo áudio · preparando o modelo 42%";
+/** The retry running (spec 5.2, item 6): its state on one row, `NO_LYRICS.statusRow` high, over the pill, still `NO_LYRICS.retry`. */
+const RETRYING_ROW: DomFact[] = [
+  { selector: ".nls__status[data-no-lyrics=retrying]", count: 1, height: NO_LYRICS.statusRow },
+  { selector: "[data-action=retryLyrics]", count: 1, height: NO_LYRICS.retry },
+];
+
 const PILL_PERCENT: DomFact[] = [
   { selector: "[data-sync-status]", count: 1, attrs: { role: "status", "aria-label": PILL_AT_42, title: PILL_AT_42 } },
   { selector: "[data-sync-status] .pill__text", count: 1, text: "Sincronizando" },
@@ -149,7 +156,7 @@ export const SHOTS: Shot[] = [
   { fixture: "idle-queue", width: 320, height: 528, group: "idle", tones: BOTH, check: true, optics: BAR },
   { fixture: "nolyrics", width: 320, height: 528, group: "nolyrics", tones: ALL, check: true, optics: BAR_AND_BLOCK },
   { fixture: "nolyrics-stalled", width: 320, height: 528, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
-  { fixture: "nolyrics-retrying", width: 320, height: 528, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
+  { fixture: "nolyrics-retrying", width: 320, height: 528, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK, dom: RETRYING_ROW },
   { fixture: "nolyrics-nocover", width: 320, height: 528, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "nolyrics-search", width: 320, height: 528, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "nolyrics-queue", width: 320, height: 528, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
