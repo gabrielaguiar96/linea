@@ -53,6 +53,7 @@
     pillTop = PILL.top,
     reserveBand,
     end = 0,
+    fadeLastLine = false,
     aux = null,
     onSeekLine = undefined,
     drag = true,
@@ -84,6 +85,8 @@
     reserveBand: boolean;
     /** How far above this parent's bottom the scroller ends, in px (the column's, `columnLyricsEnd`); 0, at it. */
     end?: number;
+    /** Whether a last timed line that only reaches into the bottom fade fades too (the column's); else only one past the edge. */
+    fadeLastLine?: boolean;
     aux?: Record<string, string[]> | null;
     /** A tap on a timed line seeks to it; absent, the lines are only shown (and drag the window). */
     onSeekLine?: (line: LyricLine) => void;
@@ -119,12 +122,13 @@
   /**
    * An end of the scroller with a line cut past it fades (`lyricFade`: as long as the room allows, `look.ts`).
    * The fade is clear for its first 0.6 and then rises along a cubic ease-in, so no row cut by the edge shows a
-   * sliver. An end with nothing cut does not fade: the line there is whole. Timed lyrics also fade the bottom
-   * when their last line only reaches into the fade: the lines past the next one melt before the end whether
-   * or not more follow (the column's air above its block, `coluna-capa-nitida.png`), and the follow brings
-   * that line up to the anchor in its time. Untimed lyrics have no blank to scroll it up into, so theirs stays
-   * whole. The lengths are on the scroller (`data-fade-*`) for the gallery, which measures a line through the
-   * mask.
+   * sliver. An end with nothing cut does not fade: the line there is whole, as side by side and the YouTube
+   * mode draw their last line (lote 1, frame 2). With `fadeLastLine` (the column, which leaves air above its
+   * bottom block, `coluna-capa-nitida.png`), timed lyrics also fade the bottom when their last line only
+   * reaches into the fade: the lines past the next one melt before the end whether or not more follow, and
+   * the follow brings that line up to the anchor in its time. Untimed lyrics have no blank to scroll it up
+   * into, so theirs stays whole. The lengths are on the scroller (`data-fade-*`) for the gallery, which
+   * measures a line through the mask.
    */
   const fades = $derived(lyricFade(linePx, viewHeight, middleAnchor(anchor, anchorEdge, linePx, viewHeight)));
   let more = $state({ above: false, below: false });
@@ -176,7 +180,7 @@
     const first = rows[0];
     const last = rows[rows.length - 1];
     const above = first !== undefined && first.offsetTop < element.scrollTop - 0.5;
-    const reach = synced ? fades.bottom : 0;
+    const reach = fadeLastLine && synced ? fades.bottom : 0;
     const below = last !== undefined && last.offsetTop + last.offsetHeight > element.scrollTop + element.clientHeight - reach + 0.5;
     if (above !== more.above || below !== more.below) more = { above, below };
     const currentId = currentIndex === null ? null : (lines[currentIndex]?.id ?? null);
