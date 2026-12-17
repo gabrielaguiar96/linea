@@ -94,7 +94,10 @@ function startAccountsFake() {
         case "/":
           return page("<p>home</p>");
         case "/echo":
-          return page(`<script>document.cookie = "LINEA_THIRD=1; ${attributes}"; const image = new Image(); image.src = "/echo-back?at=" + Date.now(); document.body.append(image);</script>`);
+          // DIAG (temporary): a header cookie too, and a second image after 500 ms.
+          return page(`<script>document.cookie = "LINEA_THIRD=1; ${attributes}"; const image = new Image(); image.src = "/echo-back?at=" + Date.now(); document.body.append(image); setTimeout(() => { const late = new Image(); late.src = "/echo-late?seen=" + encodeURIComponent(document.cookie); document.body.append(late); }, 500);</script>`, { "set-cookie": `H_PLAIN=1; ${attributes}` });
+        case "/echo-late":
+          return new Response(GIF, { headers: { "content-type": "image/gif", "cache-control": "no-store" } });
         case "/echo-back":
           return new Response(GIF, { headers: { "content-type": "image/gif", "cache-control": "no-store" } });
         default:
@@ -141,6 +144,11 @@ describe.if(process.env.LINEA_E2E_PREMIUM === "1")("YouTube Premium: the frame's
 
   test("signed_in_through_the_tray_window_the_frame_keeps_its_cookies_and_signed_out_loses_them", async () => {
     const mark = join(process.env.LINEA_CONFIG_DIR!, "youtube-signed-in");
+    // The cookie checks are collected, not thrown at once: one run reports every reading.
+    const missed: string[] = [];
+    const check = (ok: boolean, what: string) => {
+      if (!ok) missed.push(what);
+    };
     expect((await premium()).signedIn).toBe(false);
     expect(existsSync(mark)).toBe(false);
 
@@ -153,8 +161,10 @@ describe.if(process.env.LINEA_E2E_PREMIUM === "1")("YouTube Premium: the frame's
     const signedOutEcho = await visitFrom(opened, "/echo");
     const signedOutBack = await visitFrom(opened, "/echo-back");
     console.log(`MEASURE echo signed out ${process.platform}: ${JSON.stringify([signedOutEcho.cookies, signedOutBack.cookies])}`);
-    expect(signedOutEcho.cookies).not.toContain("LINEA_SESSION");
-    expect(signedOutBack.cookies).toContain("LINEA_THIRD");
+    await Bun.sleep(1000);
+    console.log(`MEASURE DIAG late ${process.platform}: ${JSON.stringify(fake!.visits.slice(opened).filter((v) => v.path === "/echo-late"))}`);
+    check(!signedOutEcho.cookies.includes("LINEA_SESSION"), "signed out, the echo has no session");
+    check(signedOutBack.cookies.includes("LINEA_THIRD"), "signed out, the echo's own cookie comes back");
 
     // The tray's sign-in, on the fake: one window, at the account page; asked again while open, the same
     // window comes to the front.
@@ -185,8 +195,8 @@ describe.if(process.env.LINEA_E2E_PREMIUM === "1")("YouTube Premium: the frame's
     const signedInEcho = await visitFrom(home, "/echo");
     const signedInBack = await visitFrom(home, "/echo-back");
     console.log(`MEASURE echo signed in ${process.platform}: ${JSON.stringify([signedInEcho.cookies, signedInBack.cookies])}`);
-    expect(signedInEcho.cookies).toContain("LINEA_SESSION");
-    expect(signedInBack.cookies).toEqual(expect.arrayContaining(["LINEA_SESSION", "LINEA_THIRD"]));
+    check(signedInEcho.cookies.includes("LINEA_SESSION"), "signed in, the echo has the session");
+    check(signedInBack.cookies.includes("LINEA_SESSION") && signedInBack.cookies.includes("LINEA_THIRD"), "signed in, the echo's image has both cookies");
 
     // The tray's sign-out (and the fake's own data): the mark goes, the player frames again and the
     // echo has no cookie left.
@@ -199,8 +209,11 @@ describe.if(process.env.LINEA_E2E_PREMIUM === "1")("YouTube Premium: the frame's
     expect((await premium()).signedIn).toBe(false);
     expect(existsSync(mark)).toBe(false);
     expect(await framedAgainAfter(reframed)).toBe(true);
-    expect((await visitFrom(signOut, "/echo")).cookies).toEqual([]);
+    const signedOutAgain = await visitFrom(signOut, "/echo");
+    console.log(`MEASURE echo after sign-out ${process.platform}: ${JSON.stringify(signedOutAgain.cookies)}`);
+    check(signedOutAgain.cookies.length === 0, "signed out again, the echo has no cookie");
 
     expect((await ctl("player", "leave")).code).toBe(0);
+    expect(missed).toEqual([]);
   }, TEST_LIMIT);
 });
