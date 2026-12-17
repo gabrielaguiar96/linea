@@ -85,8 +85,10 @@ export const PLAIN_SYNC_FIXTURE: FakeLyrics = {
  * no-lyrics capture.
  */
 export const CAPTURE_TRACKS: FakeLyrics[] = [
-  THE_CURE,
-  SHAKE_IT_OFF,
+  // Only here the covers are the CC BY ones (tests/fixtures/covers/ATTRIBUTION.md); the e2e's own
+  // THE_CURE keeps the generated PNG (base.e2e.test.ts looks for `data:image/png;base64,`).
+  { ...THE_CURE, coverFile: "tests/fixtures/covers/dirty-wings.jpg" },
+  { ...SHAKE_IT_OFF, coverFile: "tests/fixtures/covers/the-beautiful-machine.jpg" },
   lineaE2ELyrics("Linea player one", 20),
   lineaE2ELyrics("Linea player two", 20),
   PLAIN_SYNC_FIXTURE,

@@ -16,4 +16,9 @@ describe("fixtures", () => {
   test("every_shot_names_a_fixture", () => {
     for (const shot of SHOTS) expect(PFB_FIXTURES[shot.fixture]).toBeDefined();
   });
+
+  test("every_fixture_is_shot", () => {
+    const shot = new Set(SHOTS.map((s) => s.fixture));
+    for (const name of Object.keys(PFB_FIXTURES)) expect(shot.has(name), `${name} has no shot`).toBe(true);
+  });
 });
