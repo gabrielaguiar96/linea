@@ -15,6 +15,7 @@ import {
   lyricFade,
   lyricFontPx,
   playingBackdrop,
+  switchLook,
   veilGradient,
   wordMark,
 } from "./look";
@@ -114,6 +115,22 @@ describe("the backdrop by surface", () => {
     // Not measured yet: the layout asked for, so a wide window never shows the sharp cover for a frame.
     expect(playingBackdrop("wide", null)).toBe("blurred");
     expect(playingBackdrop("column", null)).toBe("sharp");
+  });
+
+  test("the_switch_across_750_px_cross_fades_the_backdrop_but_never_its_first_look", () => {
+    const opening = { shown: "blurred" as const, under: null, fadeMs: 0, armed: false };
+    // The first measure (the fade still 0) settles a wide window too short for the cover on the column at once.
+    const settled = switchLook(opening, "sharp", 180, false);
+    expect(settled).toEqual({ shown: "sharp", under: null, fadeMs: 0, armed: true });
+    // A later resize across the switch fades the new look in over the old, whole under it.
+    const widened = switchLook(settled, "blurred", 180, false);
+    expect(widened).toEqual({ shown: "blurred", under: "sharp", fadeMs: 180, armed: true });
+    // With reduced motion, the same resize is instant.
+    expect(switchLook(settled, "blurred", 180, true)).toEqual({ shown: "blurred", under: null, fadeMs: 0, armed: true });
+    // The look the window already wears changes nothing, not even a fade running.
+    expect(switchLook(widened, "blurred", 180, false)).toBe(widened);
+    // Before the window is measured (0 ms) no change fades, and none arms the next.
+    expect(switchLook(opening, "sharp", 0, false)).toEqual({ shown: "sharp", under: null, fadeMs: 0, armed: false });
   });
 
   test("the_column_draws_the_approved_mockup", () => {

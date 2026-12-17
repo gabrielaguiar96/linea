@@ -189,7 +189,8 @@
 <!-- A janela INTEIRA arrasta, como no painel nativo; os botões, o progresso e as linhas que buscam não
      levam o atributo, e por isso continuam clicando em vez de arrastar. -->
 <div class="ptc" bind:clientWidth={frameWidth} bind:clientHeight={frameHeight} data-layout={layout} data-floors={backdrop} data-tauri-drag-region>
-  <Backdrop src={cover} aspect="square" look={backdrop} />
+  <!-- The backdrop's look cross-fades with the layout (`SWITCH_MS`), never before the first measure. -->
+  <Backdrop src={cover} aspect="square" look={backdrop} switchMs={frameWidth > 0 ? SWITCH_MS : 0} />
 
   <!-- Tudo menos o fundo muda de disposição na troca: a chave remonta a camada, que entra em fade. -->
   <!-- A janela ainda não medida (0) não desenha camada: a primeira disposição já nasce a certa. -->

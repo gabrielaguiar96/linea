@@ -338,6 +338,12 @@ export type BackdropLook = {
   readonly veil: readonly (readonly [number, number])[];
   /** What the veil guarantees over this backdrop, and what the gallery measures it by (`data-floors`). */
   readonly floors: RoleFloors;
+  /**
+   * Whether the veil reads the cover for this look. `false` where every floor holds over the brightest a
+   * cover can be (white) with no black past the gradient: `veilFor` then gives 0 on any cover, so the
+   * cover is never read for it (`veil.test.ts` proves it over the colour cube).
+   */
+  readonly readsCover: boolean;
 };
 
 /**
@@ -356,6 +362,7 @@ export const BACKDROP = {
     [1, 0.3],
   ],
   floors: BLURRED_FLOORS,
+  readsCover: true,
   /** The most extra black any cover gets (`veilFor`), and the one a cover not read yet shows. */
   maxExtra: 0.6,
   fallback: "#14141a",
@@ -365,8 +372,10 @@ export const BACKDROP = {
  * The column's backdrop (owner, 2026-12-17; `docs/specs/assets/2026-12-16-redesenho/coluna-capa-nitida.png`):
  * the cover itself, nearly sharp and darkened, with no saturation (on a sharp cover it would look garish),
  * enlarged to 640 px for the 600 px reference window so the blur never shows a soft edge, under a black
- * gradient that strengthens toward the bottom block. Under 2.5 px of blur the veil is read on a 128 grid:
- * a cell is 5 px of the reference's 640, so a bright spot the blur still shows is not averaged away.
+ * gradient that strengthens toward the bottom block. Its floors (`SHEET_FLOORS`) hold over a white cover
+ * with no extra black, so no cover needs any and the cover is never read for it (`readsCover`). `cols` is
+ * the grid a read would need (under 2.5 px of blur a cell is 5 px of the reference's 640, so a bright spot
+ * the blur still shows is not averaged away), should the floors ever ask for more.
  */
 export const SHARP_BACKDROP = {
   blurPx: 2.5,
@@ -382,6 +391,7 @@ export const SHARP_BACKDROP = {
     [1, 0.88],
   ],
   floors: SHEET_FLOORS,
+  readsCover: false,
 } as const satisfies BackdropLook;
 
 /** The backdrops by name: `Backdrop`'s `look`. */
@@ -413,6 +423,25 @@ export function backdropFilter(look: BackdropLook): string {
  */
 export function playingBackdrop(layout: "column" | "wide", shown: "column" | "wide" | null): BackdropLookName {
   return (shown ?? layout) === "column" ? "sharp" : "blurred";
+}
+
+/**
+ * A backdrop's looks while it switches: the one drawn on top (`shown`), the one it fades in over (`under`,
+ * `null` with no fade running) for `fadeMs`, and whether the next change may fade (`armed`).
+ */
+export type LookSwitch = { shown: BackdropLookName; under: BackdropLookName | null; fadeMs: number; armed: boolean };
+
+/**
+ * The backdrop asked for `next` with a fade of `ms` (0 while the window is not measured). A change fades
+ * only once a look was shown with the fade on, so the look the window first settles on (its first
+ * measure) never fades in, and never with `prefers-reduced-motion` (`reduced`). The old look stays whole
+ * under the new one until the fade ends.
+ */
+export function switchLook(at: LookSwitch, next: BackdropLookName, ms: number, reduced: boolean): LookSwitch {
+  const armed = ms > 0;
+  if (next === at.shown) return at.armed === armed ? at : { ...at, armed };
+  const fade = at.armed && armed && !reduced;
+  return { shown: next, under: fade ? at.shown : null, fadeMs: fade ? ms : 0, armed };
 }
 
 /**

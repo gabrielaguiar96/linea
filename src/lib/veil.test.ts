@@ -45,14 +45,37 @@ describe("veil", () => {
   });
 
   test("the_blur_in_cells_follows_the_window", () => {
-    // 600 tall: the square shown 600 × 1.25 = 750 px, 46.9 px a cell; the blur of 60 px is 1.28 cells.
-    expect(blurInCells(380, 600, "square")).toBeCloseTo(1.28, 2);
+    // 600 tall: the square shown 600 × 1.25 = 750 px, 46.9 px a cell. The scale scales the filter too: the
+    // 60 px blur is 75 on screen, 1.6 cells; each cell is already its square's mean (a box of variance
+    // 1/12), so the model adds √(1.6² − 1/12) = 1.57.
+    expect(blurInCells(380, 600, "square")).toBeCloseTo(1.574, 3);
     // A bigger window shows bigger cells: less blur in cells.
     expect(blurInCells(1600, 1000, "square")).toBeLessThan(blurInCells(380, 600, "square"));
-    // A thumbnail is taken as 4:3, the smallest picture: 600 × 4/3 × 1.25 = 1000 px, 62.5 px a cell.
-    expect(blurInCells(520, 600, "16:9")).toBeCloseTo(0.96, 2);
+    // A thumbnail is taken as 4:3, the smallest picture: 600 × 4/3 × 1.25 = 1000 px, 62.5 px a cell, 1.2
+    // cells of blur, 1.16 once the box is taken off.
+    expect(blurInCells(520, 600, "16:9")).toBeCloseTo(1.165, 3);
+    // A blur no wider than the cells' own box adds nothing.
+    expect(blurInCells(380, 600, "square", { ...BACKDROP, blurPx: 1 })).toBe(0);
     // No size yet: the raw grid.
     expect(blurInCells(0, 0, "square")).toBe(0);
+  });
+
+  test("a_look_that_never_reads_the_cover_needs_no_veil_on_any_colour", () => {
+    // The proof `readsCover: false` rests on: over every colour of the cube (17 steps a channel, white
+    // included, the brightest a cover can be), the column's floors hold with no black past its gradient.
+    // A blurred cell is a mean of cells, so it is inside the cube too.
+    expect(SHARP_BACKDROP.readsCover).toBe(false);
+    for (let r = 0; r <= 16; r++) {
+      for (let g = 0; g <= 16; g++) {
+        for (let b = 0; b <= 16; b++) {
+          const cell: RGB = { r: r / 16, g: g / 16, b: b / 16 };
+          if (!passes(cell, 0, SHARP_BACKDROP)) throw new Error(`the column needs a veil over ${JSON.stringify(cell)}`);
+        }
+      }
+    }
+    // The blurred look does need one on a white cover, so it reads the cover.
+    expect(BACKDROP.readsCover).toBe(true);
+    expect(passes(WHITE, 0, BACKDROP)).toBe(false);
   });
 
   test("the_column_needs_no_extra_veil_on_any_cover", () => {
@@ -104,12 +127,13 @@ describe("veil", () => {
   });
 
   test("the_column_blur_is_half_a_cell_of_its_fine_grid", () => {
-    // 600 tall: the square shown 600 × 640/600 = 640 px (the mockup's), 5 px a cell of 128; 2.5 px is 0.5.
+    // 600 tall: the square shown 600 × 640/600 = 640 px (the mockup's), 5 px a cell of 128; 2.5 px is 2.67
+    // on screen, 0.53 of a cell, 0.45 once the cell's own box is taken off.
     expect(SHARP_BACKDROP.cols).toBe(128);
-    expect(blurInCells(380, 600, "square", SHARP_BACKDROP)).toBeCloseTo(0.5, 9);
+    expect(blurInCells(380, 600, "square", SHARP_BACKDROP)).toBeCloseTo(0.4485, 3);
     // Never the blurred look's 60 px: that would melt the bright spots the sharp cover shows.
     expect(blurInCells(380, 600, "square", SHARP_BACKDROP)).toBeLessThan(1);
-    expect(blurInCells(380, 600, "square")).toBeCloseTo(1.28, 2);
+    expect(blurInCells(380, 600, "square")).toBeCloseTo(1.574, 3);
   });
 
   test("the_sharp_look_sees_a_bright_spot_the_blurred_look_melts", () => {
@@ -158,34 +182,47 @@ describe("veil", () => {
     expect(lookVeil(read, "a.jpg", "blurred", 0)).toBe(own);
     expect(lookVeil(read, "b.jpg", "blurred", 0)).toBe(BACKDROP.maxExtra);
     expect(lookVeil(null, "a.jpg", "blurred", 0)).toBe(BACKDROP.maxExtra);
-    expect(lookVeil(null, null, "sharp", 0)).toBe(BACKDROP.maxExtra);
+    expect(lookVeil(null, null, "blurred", 0)).toBe(BACKDROP.maxExtra);
     // A grid that could not be read: the darkest, which passes on any cover.
-    expect(lookVeil({ key: "a.jpg", value: { blurred: null, sharp: null } }, "a.jpg", "sharp", 0)).toBe(BACKDROP.maxExtra);
+    expect(lookVeil({ key: "a.jpg", value: { blurred: null, sharp: null } }, "a.jpg", "blurred", 0)).toBe(BACKDROP.maxExtra);
+    // The column's look never reads the cover: no veil, read or not.
+    expect(lookVeil(null, null, "sharp", 0)).toBe(0);
+    expect(lookVeil(read, "b.jpg", "sharp", 0)).toBe(0);
   });
 
   test("a_change_of_look_shows_the_covers_own_veil_at_once", async () => {
-    // Both grids are read when the cover loads, one call per look's grid: switching look (a resize across
-    // the column's width) reads nothing and never passes through the darkest veil.
+    // A cover is read once, when it loads, on the one grid a look reads it for (the blurred look's: the
+    // column's never needs a veil): switching look (a resize across the column's width) reads nothing and
+    // never passes through the darkest veil.
     const asked: number[] = [];
-    const light: RGB = { r: 0.7, g: 0.72, b: 0.75 };
+    const light: RGB = { r: 0.95, g: 0.95, b: 0.95 };
     const read = await lookCells("a.jpg", "square", async (src, _aspect, cols = BACKDROP.cols) => {
       asked.push(cols);
       return { key: src, value: cells(cols * cols, light) };
     });
-    expect(asked.sort((a, b) => a - b)).toEqual([BACKDROP_LOOKS.blurred.cols, BACKDROP_LOOKS.sharp.cols].sort((a, b) => a - b));
+    expect(asked).toEqual([BACKDROP_LOOKS.blurred.cols]);
     expect(read.key).toBe("a.jpg");
-    for (const look of ["blurred", "sharp"] as const) {
-      const shown = lookVeil(read, "a.jpg", look, 0);
-      expect(shown).toBe(veilFor(cells(BACKDROP_LOOKS[look].cols ** 2, light), 0, BACKDROP_LOOKS[look]));
-      expect(shown).toBeLessThan(BACKDROP.maxExtra);
+    expect(read.value.sharp).toBeNull();
+    const blurred = lookVeil(read, "a.jpg", "blurred", 0);
+    expect(blurred).toBe(veilFor(cells(256, light), 0, BACKDROP));
+    expect(blurred).toBeGreaterThan(0);
+    expect(blurred).toBeLessThan(BACKDROP.maxExtra);
+    expect(lookVeil(read, "a.jpg", "sharp", 0)).toBe(0);
+    // The grid unreadable: the blurred look gets the darkest; the column's still none.
+    const failed = await lookCells("b.jpg", "square", async () => null);
+    expect(lookVeil(failed, "b.jpg", "blurred", 0)).toBe(BACKDROP.maxExtra);
+    expect(lookVeil(failed, "b.jpg", "sharp", 0)).toBe(0);
+  });
+
+  test("the_veil_follows_sigma_to_the_hundredth_and_is_asked_once", () => {
+    // A live resize moves σ on every frame: the answer is `veilFor`'s at σ to the hundredth, kept per grid.
+    const grid = cells(256, { r: 0.1, g: 0.02, b: 0.02 });
+    for (const at of [7 * 16 + 7, 7 * 16 + 8, 8 * 16 + 7, 8 * 16 + 8]) grid[at] = WHITE;
+    const read = { key: "a.jpg", value: { blurred: grid, sharp: null } };
+    for (const sigma of [0, 0.5, 1.234, 1.57, 2.005]) {
+      expect(lookVeil(read, "a.jpg", "blurred", sigma)).toBe(veilFor(grid, Math.round(sigma * 100) / 100, BACKDROP));
     }
-    // One grid unreadable: that look gets the darkest, the other its own.
-    const half = await lookCells("b.jpg", "square", async (src, _aspect, cols = BACKDROP.cols) =>
-      cols === BACKDROP_LOOKS.sharp.cols ? null : { key: src, value: cells(cols * cols, light) },
-    );
-    expect(half.value.sharp).toBeNull();
-    expect(lookVeil(half, "b.jpg", "sharp", 0)).toBe(BACKDROP.maxExtra);
-    expect(lookVeil(half, "b.jpg", "blurred", 0)).toBeLessThan(BACKDROP.maxExtra);
+    expect(lookVeil(read, "a.jpg", "blurred", 1.5701)).toBe(lookVeil(read, "a.jpg", "blurred", 1.57));
   });
 
   test("the_top_scrim_keeps_the_top_icons_readable", () => {
