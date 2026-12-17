@@ -19,12 +19,32 @@ export function columnLayout(width: number, height: number): { lyrics: Rect; blo
 }
 
 /**
- * Where the column rests the current line's middle, as a share of its scroller (the lyrics under the sync
- * pill's band): at 380 x 600, 48 + 42 + 0.435 x 375 = 253 px from the window's top, where
- * `coluna-capa-nitida.png` draws it (its ink's middle at 255, and the ink sits 2 px under the line box's
- * middle, as ours does). The scroller's middle (0.5) put it 24.5 px lower than the drawing.
+ * How far above the bottom block the column's lyrics end: their scroller stops `gap` px short of the
+ * lyrics' rectangle (`LyricLines`' `end`), and its bottom fade (two line boxes, the first 60% of it clear)
+ * melts the lines past the next one out before the block, as the approved column draws it: the two lines
+ * before the current, the current and the next, then only the darkening background down to the title
+ * (`coluna-capa-nitida.png`: ~103 px of air between the next line's ink, 366 px from the window's top, and
+ * the title's, 469). At 380 x 600 the scroller ends at 445: the next line (on two rows, to 376) stays whole
+ * above the fade's ramp (374 to 402), and the line after it starts inside its clear zone. A column shorter
+ * than `room` (the four drawn lines' span at the reference: two rows each for the current and the next,
+ * one for each line before) gives the gap back first, so a wide window too low for the cover, which draws
+ * the column at 75 px, keeps its whole height.
  */
-export const COLUMN_ANCHOR = 0.435;
+export const COLUMN_END = { gap: 20, room: 262 } as const;
+
+/** The column's `COLUMN_END` gap for a scroller `height` px tall (under the pill's band): the whole gap, less where the column is short. */
+export function columnLyricsEnd(height: number): number {
+  return Math.min(COLUMN_END.gap, Math.max(0, height - COLUMN_END.room));
+}
+
+/**
+ * Where the column rests the current line's middle, as a share of its scroller (the lyrics under the sync
+ * pill's band, ending `COLUMN_END.gap` above the bottom block): at 380 x 600, 48 + 42 + 0.4595 x 355 = 253
+ * px from the window's top, where `coluna-capa-nitida.png` draws it (its ink's middle at 255, and the ink
+ * sits 2 px under the line box's middle, as ours does). The scroller's middle (0.5) put it 24.5 px lower
+ * than the drawing.
+ */
+export const COLUMN_ANCHOR = 0.4595;
 
 /**
  * The part of the current line that rests at the anchor: its `middle` (the column, side by side, the

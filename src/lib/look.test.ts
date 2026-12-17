@@ -132,9 +132,10 @@ describe("the backdrop by surface", () => {
 
 describe("the lyrics' edge fade", () => {
   test("the_column_keeps_two_line_boxes", () => {
-    // 380 x 600: font 30, scroller 375 high, the current line at the column's anchor (163 px down): two
-    // line boxes (70.8) still fit above it with the two lines and the gap before it.
-    expect(lyricFade(30, 375, COLUMN_ANCHOR)).toEqual({ top: 71, bottom: 71, clear: 0.6, power: 3 });
+    // 380 x 600: font 30, scroller 355 high (ending 20 px above the block), the current line at the
+    // column's anchor (163 px down): two line boxes (70.8) still fit above it with the two lines and the
+    // gap before it, and below it with the next line on two rows.
+    expect(lyricFade(30, 355, COLUMN_ANCHOR)).toEqual({ top: 71, bottom: 71, clear: 0.6, power: 3 });
   });
 
   test("side_by_side_leaves_the_previous_line_whole", () => {
