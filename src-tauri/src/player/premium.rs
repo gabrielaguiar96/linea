@@ -199,12 +199,7 @@ mod mac {
             let _: () = msg_send![&*store, _setResourceLoadStatisticsEnabled: false];
             msg_send![&*store, _resourceLoadStatisticsEnabled]
         };
-        // DIAG (temporary): the shared cookie storage's accept policy, which WebKit's default session follows.
-        let policy: usize = unsafe {
-            let storage: *mut objc2::runtime::AnyObject = msg_send![objc2::class!(NSHTTPCookieStorage), sharedHTTPCookieStorage];
-            msg_send![storage, cookieAcceptPolicy]
-        };
-        record(!enabled, Some(format!("DIAG cookieAcceptPolicy={policy}")));
+        record(!enabled, enabled.then(|| "ITP still on after _setResourceLoadStatisticsEnabled:NO".into()));
     }
 
     /// The default store's records whose `displayName` (a registrable domain) is Google's or YouTube's,

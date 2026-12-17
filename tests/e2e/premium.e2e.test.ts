@@ -8,7 +8,8 @@
 //   - the echo reads the cookie the sign-in set first-party (what a Premium session is to the embed);
 //   - the cookie the echo's script sets, a third party's, comes back on its image (the embed's own
 //     writes: its session renewals).
-// Without the lever, the Mac (ITP) fails both and Linux (NO_THIRD_PARTY) the second.
+// Without the lever, the Mac (ITP) fails both and Linux (NO_THIRD_PARTY) the second. On the Mac the
+// second is checked signed in only: there a third party writes once its site holds a cookie.
 //
 // Its own app instance; LINEA_E2E_PREMIUM=1 selects it, and then a missing piece fails it:
 //   LINEA_E2E=1 LINEA_E2E_PREMIUM=1 LINEA_YT_FAKE=1 \
@@ -94,10 +95,7 @@ function startAccountsFake() {
         case "/":
           return page("<p>home</p>");
         case "/echo":
-          // DIAG (temporary): a header cookie too, and a second image after 500 ms.
-          return page(`<script>document.cookie = "LINEA_THIRD=1; ${attributes}"; const image = new Image(); image.src = "/echo-back?at=" + Date.now(); document.body.append(image); setTimeout(() => { const late = new Image(); late.src = "/echo-late?seen=" + encodeURIComponent(document.cookie); document.body.append(late); }, 500);</script>`, { "set-cookie": `H_PLAIN=1; ${attributes}` });
-        case "/echo-late":
-          return new Response(GIF, { headers: { "content-type": "image/gif", "cache-control": "no-store" } });
+          return page(`<script>document.cookie = "LINEA_THIRD=1; ${attributes}"; const image = new Image(); image.src = "/echo-back?at=" + Date.now(); document.body.append(image);</script>`);
         case "/echo-back":
           return new Response(GIF, { headers: { "content-type": "image/gif", "cache-control": "no-store" } });
         default:
@@ -161,10 +159,11 @@ describe.if(process.env.LINEA_E2E_PREMIUM === "1")("YouTube Premium: the frame's
     const signedOutEcho = await visitFrom(opened, "/echo");
     const signedOutBack = await visitFrom(opened, "/echo-back");
     console.log(`MEASURE echo signed out ${process.platform}: ${JSON.stringify([signedOutEcho.cookies, signedOutBack.cookies])}`);
-    await Bun.sleep(1000);
-    console.log(`MEASURE DIAG late ${process.platform}: ${JSON.stringify(fake!.visits.slice(opened).filter((v) => v.path === "/echo-late"))}`);
     check(!signedOutEcho.cookies.includes("LINEA_SESSION"), "signed out, the echo has no session");
-    check(signedOutBack.cookies.includes("LINEA_THIRD"), "signed out, the echo's own cookie comes back");
+    // On the Mac, a third party writes only once its site holds a cookie: the app's cookie accept policy
+    // is `OnlyFromMainDocumentDomain` (read 2 on the CI's macOS 15), apart from ITP. Signed in, its site
+    // does, as youtube.com does once the person signs in: that write is checked below.
+    if (process.platform !== "darwin") check(signedOutBack.cookies.includes("LINEA_THIRD"), "signed out, the echo's own cookie comes back");
 
     // The tray's sign-in, on the fake: one window, at the account page; asked again while open, the same
     // window comes to the front.
