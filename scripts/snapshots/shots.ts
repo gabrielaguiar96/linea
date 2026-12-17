@@ -38,6 +38,11 @@ const NONE: OpticGroup[] = [];
 
 /** The backdrop a playing window wears, by the layout drawn (`playingBackdrop`). */
 const wears = (look: "sharp" | "blurred"): DomFact[] => [{ selector: "[data-backdrop-look]", count: 1, attrs: { "data-backdrop-look": look } }];
+/**
+ * The lyrics' bottom fade, in px: the column's 71 melts its fifth line, which only reaches into it, before
+ * the block (`fadeLastLine`); side by side keeps its last line whole, as lote 1 frame 2 draws it.
+ */
+const bottomFade = (px: number): DomFact[] => [{ selector: "[data-lyrics-scroller]", count: 1, attrs: { "data-fade-bottom": String(px) } }];
 /** The queue's current row: the equalizer alone, no ↑ ↓ ✕ (lote 2, frame 9). */
 const CURRENT_ROW: DomFact[] = [
   { selector: ".row.is-current", count: 1 },
@@ -54,7 +59,7 @@ const PILL_PERCENT: DomFact[] = [
 
 export const SHOTS: Shot[] = [
   // The column (screen 1) and the lyrics' states in it (screen 7): measured, the gate of Task 3.
-  { fixture: "playing-column", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK, dom: wears("sharp") },
+  { fixture: "playing-column", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK, dom: [...wears("sharp"), ...bottomFade(71)] },
   { fixture: "playing-resolving", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-unsynced", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-instrumental", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
@@ -66,7 +71,7 @@ export const SHOTS: Shot[] = [
   { fixture: "playing-long", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-rtl", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   // Side by side (screen 2) and the switch between it and the column (screen 3): measured, the gate of Task 4.
-  { fixture: "playing-wide", width: 820, height: 560, group: "wide", tones: ALL, check: true, optics: BAR, dom: wears("blurred") },
+  { fixture: "playing-wide", width: 820, height: 560, group: "wide", tones: ALL, check: true, optics: BAR, dom: [...wears("blurred"), ...bottomFade(0)] },
   { fixture: "playing-wide-syncing", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
   { fixture: "playing-wide-long", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
   { fixture: "playing-wide-short", width: 820, height: 300, group: "wide", tones: BOTH, check: true, optics: BAR_AND_BLOCK, dom: wears("sharp") },
