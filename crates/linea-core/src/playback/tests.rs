@@ -1128,7 +1128,7 @@ fn fake_still_owns_the_clock() {
 
 #[test]
 fn player_state_is_in_the_state_json() {
-    use crate::player::{Queue, QueueItem, ItemSource, YouTubePlayer, OwnCell};
+    use crate::player::{Queue, QueueItem, QueueOp, ItemSource, YouTubePlayer, OwnCell};
     let dir = tempfile::tempdir().unwrap();
     let resolver = Arc::new(Resolver::new(Arc::new(Empty), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf())));
     let item = QueueItem {
@@ -1144,7 +1144,7 @@ fn player_state_is_in_the_state_json() {
     let queue = Queue { items: vec![item], current: Some(0), position_ms: 0 };
     let player = Arc::new(YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), OwnCell::default()));
     let fake = Arc::new(FakeSource::default());
-    let with_player = PlaybackHub::with_options(fake.clone(), resolver.clone(), HubOptions { player: Some(player), ..HubOptions::default() });
+    let with_player = PlaybackHub::with_options(fake.clone(), resolver.clone(), HubOptions { player: Some(player.clone()), ..HubOptions::default() });
     let wire = serde_json::to_value(with_player.state(0)).unwrap();
     assert_eq!(wire["player"]["queue"][0]["videoId"], "a");
     assert_eq!(wire["player"]["current"], 0);
@@ -1152,6 +1152,12 @@ fn player_state_is_in_the_state_json() {
     assert_eq!(wire["player"]["shown"], false);
     assert_eq!(wire["player"]["visible"], false);
     assert_eq!(wire["player"]["frameReady"], false);
+    assert_eq!(wire["player"]["loadingPlays"], false);
+    // A play waiting for the frame: the page reads it as `loadingPlays` (the transport shows ⏸).
+    player.queue(QueueOp::Play { index: 0 });
+    let wire = serde_json::to_value(with_player.state(0)).unwrap();
+    assert_eq!(wire["player"]["status"]["status"], "loading");
+    assert_eq!(wire["player"]["loadingPlays"], true);
     let without = PlaybackHub::new(fake, resolver);
     assert!(serde_json::to_value(without.state(0)).unwrap()["player"].is_null());
 }

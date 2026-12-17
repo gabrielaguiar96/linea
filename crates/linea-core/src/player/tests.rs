@@ -1521,4 +1521,24 @@ fn loading_says_whether_the_load_will_play() {
     rig.player.frame_ready(rig.player.state().session);
     rig.player.set_window(true, true);
     assert_eq!(loading(&rig), (PlayerStatus::Loading, false));
+
+    // A pause pressed while the frame comes up holds: the waiting Load becomes a cue, the transport shows
+    // ▶, and the frame cues the item once it is ready instead of playing it.
+    let rig = Rig::new(queue_of(&["a", "b"]));
+    rig.player.queue(QueueOp::Play { index: 0 });
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, true));
+    assert!(rig.player.act(PlaybackAction::Pause, T));
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, false), "the pause is not dropped");
+    rig.player.frame_ready(rig.player.state().session);
+    assert_eq!(rig.take(), [PlayerCommand::Show, load("a", false, 0)], "cued, not played");
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, false));
+    // A play asked for after it plays again.
+    assert!(rig.player.act(PlaybackAction::Play, T));
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, true));
+
+    // A seek while the frame comes up keeps the play.
+    let rig = Rig::new(queue_of(&["a", "b"]));
+    rig.player.queue(QueueOp::Play { index: 0 });
+    assert!(rig.player.act(PlaybackAction::Seek(5_000), T));
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, true), "a seek is no pause");
 }
