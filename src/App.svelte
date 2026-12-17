@@ -15,6 +15,7 @@
   import { COMPACT_DEBOUNCE_MS, COMPACT_SIZE, restoreStillValid } from "./lib/autoCompact";
   import { DOCK_DEFAULT_HEIGHT, nextLyricLine } from "./lib/dock";
   import { fixtureFor } from "./lib/fixtures";
+  import { IDLE } from "./lib/look";
   import { type Hold, armHold, consumeHold, seekArrived } from "./lib/hold";
   import { retryLyrics, retryShown } from "./lib/retry";
   import { instrumentalDisplayLines, instrumentalEndsAtMs, type LyricLine } from "./lib/instrumental";
@@ -463,7 +464,7 @@
       onExpand={fixture ? noop : expand}
     />
   {:else}
-    <FloatingPanel>
+    <FloatingPanel background={surface === "idle" ? IDLE.background : undefined}>
       <!-- The bar and its search (`RegularWindow`); the surface under it, given the search to show in
            the lyrics' place. -->
       <RegularWindow
