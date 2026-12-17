@@ -8,7 +8,7 @@
   import type { LyricsPhase, NoLyricsCause } from "../lib/lyricsPhase";
   import { type Stamp, stamped } from "../lib/stamp";
   import type { QueueOp, SearchResult, WirePlayer } from "../lib/state";
-  import { type Rect, VIDEO_INSET_MAX, lyricsAnchor, lyricsText, playerLayout } from "./layout";
+  import { type Rect, lyricsAnchor, lyricsText, playerLayout } from "./layout";
   import PlayerChrome, { type PlayerPanel } from "./PlayerChrome.svelte";
   import PlayerFrame from "./PlayerFrame.svelte";
   import PlayerLyrics from "./PlayerLyrics.svelte";
@@ -137,10 +137,11 @@
 
   /** The lyrics' type and side padding (`lyricsText`): below, they start where the strip's text does. */
   const text = $derived(lyricsText(layout));
-  /** The strip's text and transport keep 16 px from the window's edges where the video reaches them. */
+  /** The strip's text and transport where the layout puts them (`layout.text`): on the video's edges, or 16
+   *  px from the window's side where the video reaches it. */
   const stripPad = $derived({
-    left: Math.max(0, VIDEO_INSET_MAX - layout.strip.x),
-    right: Math.max(0, VIDEO_INSET_MAX - (width - layout.strip.x - layout.strip.width)),
+    left: layout.text.left - layout.strip.x,
+    right: layout.strip.x + layout.strip.width - layout.text.right,
   });
 
   const place = (r: Rect) => `left:${r.x}px;top:${r.y}px;width:${r.width}px;height:${r.height}px`;

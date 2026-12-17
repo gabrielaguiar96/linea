@@ -13,6 +13,11 @@ export type PlayerLayout = {
   header: Rect;
   video: Rect;
   strip: Rect;
+  /**
+   * Where the strip's text starts and its transport ends, in the window's x: the video's own edges, or 16
+   * px from the window's side where the video reaches it (`stripTextOf`).
+   */
+  text: { left: number; right: number };
   panel: Rect;
   /** The video's column minus the video and the strip: the empty space the 16:9 video leaves around
    *  them, top, bottom, left and right, only the non-empty ones. They drag the window, as the bar and
@@ -45,7 +50,11 @@ export const PLAYER_DEFAULT_SIZE = { width: 960, height: 600 } as const;
 /** The smallest video the mode shows (YouTube's minimum embed size). */
 export const VIDEO_MIN = { width: 480, height: 270 } as const;
 
-/** The most the video stays in from its column's sides: `(area − 480) / 2`, up to this. */
+/**
+ * How far the video stays in from its column's sides where the column has room for it on both sides of
+ * the 480 px video; with less room it stays in 0 and spans the column. The strip's text keeps this from the
+ * window's side when the video reaches it.
+ */
 export const VIDEO_INSET_MAX = 16;
 
 /** The window's rounded corners (`--panel-radius`): the video never reaches one. */
@@ -77,16 +86,37 @@ function fit16x9(width: number, height: number): { width: number; height: number
 }
 
 /**
+ * The strip's text, by one rule: it starts at the video's left edge and the transport ends at its right
+ * edge; where the video reaches the window's side (x 0, or its right edge at the window's), that end keeps
+ * 16 px from the window's side instead. With the inset of `playerLayout` (16 or 0), that is, per layout:
+ * - **beside**, 832 px wide and up (an area of 512 or more), and **below**, 512 and up: the video is 16 px
+ *   in, or more where the height holds it, and the text shares both its edges;
+ * - **beside**, 800 to 831 (an area of 480 to 511): the video spans its area from x 0, the text starts 16
+ *   px in and ends at the video's right edge, against the panel;
+ * - **below**, 480 to 511, and **the minimum**, 480 × 536: where the width holds the video it spans the
+ *   window and the text keeps 16 on both sides; where the height does (480 × 270 under a 146 px panel) it
+ *   is centred 0 to 15 px in, and the text shares its edges, whatever they are.
+ * So the video's edge and the text are never 1 to 15 px apart: they are the same edge, or the video is the
+ * window's full width and the text is 16 in.
+ */
+function stripTextOf(video: Rect, windowWidth: number): { left: number; right: number } {
+  const right = video.x + video.width;
+  return {
+    left: video.x === 0 ? VIDEO_INSET_MAX : video.x,
+    right: right >= windowWidth ? windowWidth - VIDEO_INSET_MAX : right,
+  };
+}
+
+/**
  * - the bar is `{ 0, 0, w, 48 }` in both modes;
  * - `beside` when the window is at least 800 wide and 1.3 times wider than tall: the panel on the right,
  *   under the bar, `clamp(round(w × 0.36), 320, 440)` wide; the video's area is the rest of the width;
  * - `below` otherwise: the video's area is the whole width, and the panel takes what is left under the
  *   strip, never less than 146;
- * - the video is the largest 16:9 in the area less `inset` on each side (`clamp((area − 480) / 2, 0, 16)`)
- *   by the height under the bar less the strip (and less the panel's 146, below), centred across the
- *   area, right under the bar (`y = 48`);
- * - the strip has the video's x and width: the title starts at the video's left edge and the transport
- *   ends at its right edge;
+ * - the video is the largest 16:9 in the area less `inset` on each side (16 where the area is at least
+ *   480 + 2 × 16, else 0: never between, `stripTextOf`) by the height under the bar less the strip (and
+ *   less the panel's 146, below), centred across the area, right under the bar (`y = 48`);
+ * - the strip has the video's x and width; its text starts and ends where `stripTextOf` says;
  * - whatever the video's column has left over (`bands`) is the window's one background.
  */
 export function playerLayout(width: number, height: number): PlayerLayout {
@@ -98,12 +128,13 @@ export function playerLayout(width: number, height: number): PlayerLayout {
   const beside = w >= 800 && w / Math.max(1, h) >= 1.3;
   const panelWidth = beside ? clamp(Math.round(w * PANEL_SHARE), PANEL_MIN, PANEL_MAX) : 0;
   const area = w - panelWidth;
-  const inset = clamp((area - VIDEO_MIN.width) / 2, 0, VIDEO_INSET_MAX);
+  const inset = area - VIDEO_MIN.width >= 2 * VIDEO_INSET_MAX ? VIDEO_INSET_MAX : 0;
   const video = fit16x9(area - 2 * inset, free - strip - (beside ? 0 : BELOW_PANEL_MIN));
   const videoRect = { x: Math.floor((area - video.width) / 2), y: top, ...video };
   const stripRect = { x: videoRect.x, y: top + video.height, width: video.width, height: strip };
   const stripBottom = stripRect.y + strip;
   const header = { x: 0, y: 0, width: w, height: top };
+  const text = stripTextOf(videoRect, w);
 
   if (beside) {
     return {
@@ -111,6 +142,7 @@ export function playerLayout(width: number, height: number): PlayerLayout {
       header,
       video: videoRect,
       strip: stripRect,
+      text,
       panel: { x: area, y: top, width: panelWidth, height: free },
       bands: bandsOf({ x: 0, y: top, width: area, height: free }, videoRect, stripRect),
     };
@@ -120,6 +152,7 @@ export function playerLayout(width: number, height: number): PlayerLayout {
     header,
     video: videoRect,
     strip: stripRect,
+    text,
     panel: { x: 0, y: stripBottom, width: w, height: Math.max(0, h - stripBottom) },
     bands: bandsOf({ x: 0, y: top, width: w, height: stripBottom - top }, videoRect, stripRect),
   };
@@ -142,12 +175,11 @@ export function lyricsAnchor(layout: PlayerLayout): number {
 
 /**
  * The lyrics' side padding and type. Beside, 24 px into the panel, the type from the panel's width.
- * Below, the lyrics start where the strip's text does (the video's x, padded to 16 px at the least) and
- * end as far from the right, so the left edges of video, title and lyrics line up; the type comes from the
- * window's width (R16: `youtubeBelow` is set at a 520 px window), never from the column's.
+ * Below, the lyrics start where the strip's text does (`text.left`) and end as far from the right, so the
+ * title and the lyrics share one left edge, the video's where they share it (`stripTextOf`); the type comes
+ * from the window's width (R16: `youtubeBelow` is set at a 520 px window), never from the column's.
  */
 export function lyricsText(layout: PlayerLayout): { padX: number; fontPx: number } {
   if (layout.mode === "beside") return { padX: LYRICS.youtubePadX, fontPx: lyricFontPx("youtubeBeside", layout.panel.width) };
-  const padX = Math.max(VIDEO_INSET_MAX, layout.strip.x);
-  return { padX, fontPx: lyricFontPx("youtubeBelow", layout.panel.width) };
+  return { padX: layout.text.left, fontPx: lyricFontPx("youtubeBelow", layout.panel.width) };
 }

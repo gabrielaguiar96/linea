@@ -213,7 +213,7 @@ describe("player layout", () => {
     // 520 x 700: the strip's text at x 16 (the strip's own), and the lyrics too, on both sides; the type
     // from the window's 520, as before.
     expect(lyricsText(playerLayout(520, 700))).toEqual({ padX: 16, fontPx: 24 });
-    // 480 x 536: the strip from x 0 pads its text to 16; the lyrics match it.
+    // 480 x 536: the strip from x 0 pads its text to 16; the lyrics match it (the strip's `text`).
     expect(lyricsText(playerLayout(480, 536))).toEqual({ padX: 16, fontPx: 24 });
     // 799 x 536: the video (and the strip) start at x 159; the lyrics take that column, 481 px of text,
     // but the type still comes from the window's 799 (R16), as the panel is the window's width below.
@@ -223,6 +223,46 @@ describe("player layout", () => {
     expect(lyricsText(short)).toEqual({ padX: 159, fontPx: (24 * 799) / 520 });
     // Beside: 24 px into the panel, as before.
     expect(lyricsText(playerLayout(1100, 600))).toEqual({ padX: LYRICS.youtubePadX, fontPx: 28 });
+  });
+
+  test("the_strip_text_and_the_video_never_miss_by_1_to_15_px", () => {
+    // Either the strip's text shares the video's edge, or the video spans its column (from x 0) and the
+    // text keeps its 16 px from the window's side; never a video 1 to 15 px in with the text at 16.
+    // Every width from the minimum to 1000 at heights from 536 (where the height limits the video
+    // below) to 700, every 2 px, and the edges named: 480, 512, 800 and 830, beside, below and the minimum.
+    const sizes: [number, number][] = [];
+    for (let width = 480; width <= 1000; width += 1) for (let height = 536; height <= 700; height += 2) sizes.push([width, height]);
+    for (const width of [480, 481, 495, 511, 512, 513, 799, 800, 801, 815, 830, 831, 832, 890]) for (const height of [536, 537, 545, 553, 560, 600]) sizes.push([width, height]);
+    for (const [width, height] of [...sizes, ...grid()]) {
+      const layout = playerLayout(width, height);
+      const { video, strip, text } = layout;
+      const right = video.x + video.width;
+      const left = video.x === 0 ? VIDEO_INSET_MAX : video.x;
+      const end = right === width ? width - VIDEO_INSET_MAX : right;
+      const at = { size: [width, height], mode: layout.mode, video: [video.x, right] };
+      expect({ ...at, text }).toEqual({ ...at, text: { left, right: end } });
+      // The text is inside the strip, which is the video's width.
+      expect({ ...at, inside: text.left >= strip.x && text.right <= strip.x + strip.width }).toEqual({ ...at, inside: true });
+      // Below, the lyrics start where the text does (and the type, from the window, is unchanged).
+      if (layout.mode === "below") expect({ ...at, padX: lyricsText(layout).padX }).toEqual({ ...at, padX: text.left });
+    }
+  });
+
+  test("the_video_is_in_16_px_or_spans_its_column", () => {
+    // The minimum: the 480 video from x 0, the text at 16.
+    expect(playerLayout(480, 536)).toMatchObject({ mode: "below", video: { x: 0, width: 480 }, text: { left: 16, right: 464 } });
+    // 512 wide, below: room for 16 on each side of 480.
+    expect(playerLayout(512, 600)).toMatchObject({ mode: "below", video: { x: 16, width: 480 }, text: { left: 16, right: 496 } });
+    // 500 wide and tall enough: the video spans the window, the text keeps 16.
+    expect(playerLayout(500, 700)).toMatchObject({ mode: "below", video: { x: 0, width: 500 }, text: { left: 16, right: 484 } });
+    // 500 × 536: the height holds the video at 480 × 270, 10 px in: the text shares its edges.
+    expect(playerLayout(500, 536)).toMatchObject({ mode: "below", video: { x: 10, width: 480 }, text: { left: 10, right: 490 } });
+    // Beside at 800 and 830 (an area of 480 and 510 px): the video spans it, the text keeps 16 from the
+    // window's left and ends at the video's right edge, against the panel.
+    expect(playerLayout(800, 536)).toMatchObject({ mode: "beside", video: { x: 0, width: 480 }, text: { left: 16, right: 480 } });
+    expect(playerLayout(830, 536)).toMatchObject({ mode: "beside", video: { x: 0, width: 510 }, text: { left: 16, right: 510 } });
+    // 832: an area of 512, the video 16 px in, the text with it.
+    expect(playerLayout(832, 536)).toMatchObject({ mode: "beside", video: { x: 16, width: 480 }, text: { left: 16, right: 496 } });
   });
 
   test("no_neighbour_of_a_one_row_current_line_is_ever_cut_hard", () => {
