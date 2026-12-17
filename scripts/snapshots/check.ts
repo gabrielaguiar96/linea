@@ -282,6 +282,35 @@ export function groupFailures(groups: { name: string }[], expected: readonly str
   ];
 }
 
+/**
+ * A fact a shot's DOM must show, which no pixel says (an attribute, an accessible name, an element that must
+ * not be there): `count` elements match `selector` (absent: at least one), each with the attributes `attrs`
+ * and, when given, the trimmed text `text`.
+ */
+export type DomFact = { selector: string; count?: number; attrs?: Record<string, string>; text?: string };
+
+/** What the page holds for one fact (`DOM_FACTS`): how many match, and each one's attributes and text. */
+export type DomFound = { count: number; attrs: Record<string, string | null>[]; texts: string[] };
+
+/** The facts a shot's DOM breaks, one line each; `found[i]` is what the page holds for `facts[i]`. */
+export function domFailures(facts: readonly DomFact[], found: readonly DomFound[]): string[] {
+  const out: string[] = [];
+  facts.forEach((fact, i) => {
+    const have = found[i] ?? { count: 0, attrs: [], texts: [] };
+    if (fact.count === undefined ? have.count === 0 : have.count !== fact.count) {
+      out.push(`dom ${fact.selector}: ${have.count} found (want ${fact.count ?? "at least 1"})`);
+    }
+    for (const [index, attrs] of have.attrs.entries()) {
+      for (const [name, want] of Object.entries(fact.attrs ?? {})) {
+        if (attrs[name] !== want) out.push(`dom ${fact.selector} #${index}: ${name}=${JSON.stringify(attrs[name])} (want ${JSON.stringify(want)})`);
+      }
+      const text = have.texts[index];
+      if (fact.text !== undefined && text !== fact.text) out.push(`dom ${fact.selector} #${index}: text ${JSON.stringify(text)} (want ${JSON.stringify(fact.text)})`);
+    }
+  });
+  return out;
+}
+
 export function marginFailures(
   groups: { name: string; x: number; y: number; width: number; height: number }[],
   size: Size,

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Box, auxMin, boxVerdict, contrastOf, englishLeaks, groupFailures, hardCuts, litMin, marginFailures, maskAlpha, measuredPart, opticFailures, roleMin, visiblePart } from "./check";
+import { type Box, auxMin, boxVerdict, contrastOf, domFailures, englishLeaks, groupFailures, hardCuts, litMin, marginFailures, maskAlpha, measuredPart, opticFailures, roleMin, visiblePart } from "./check";
 
 const SIZE = { width: 380, height: 600 };
 const box = (over: Partial<Box> = {}): Box => ({
@@ -337,5 +337,40 @@ describe("as listas rolam", () => {
     expect(hardCuts([{ label: "meta:Gravity#1", fade, rows }])).toHaveLength(1);
     // A row wholly inside the clear zone shows nothing and is no cut.
     expect(hardCuts([{ label: "meta:Gravity#2", fade, rows: [{ x: 20, y: 462, width: 100, height: 17 }] }])).toEqual([]);
+  });
+});
+
+describe("o que o DOM diz", () => {
+  test("a_fact_the_dom_breaks_is_one_failure_each", () => {
+    const facts = [
+      { selector: "[data-backdrop-look]", count: 1, attrs: { "data-backdrop-look": "sharp" } },
+      { selector: ".pill", text: "Sincronizando" },
+      { selector: ".row.is-current [data-action=queueRemove]", count: 0 },
+    ];
+    // All held: no failure.
+    expect(
+      domFailures(facts, [
+        { count: 1, attrs: [{ "data-backdrop-look": "sharp" }], texts: [""] },
+        { count: 1, attrs: [{}], texts: ["Sincronizando"] },
+        { count: 0, attrs: [], texts: [] },
+      ]),
+    ).toEqual([]);
+    // The wrong look, no pill at all, and a ✕ on the current row.
+    expect(
+      domFailures(facts, [
+        { count: 1, attrs: [{ "data-backdrop-look": "blurred" }], texts: [""] },
+        { count: 0, attrs: [], texts: [] },
+        { count: 1, attrs: [{}], texts: [""] },
+      ]),
+    ).toEqual([
+      'dom [data-backdrop-look] #0: data-backdrop-look="blurred" (want "sharp")',
+      "dom .pill: 0 found (want at least 1)",
+      "dom .row.is-current [data-action=queueRemove]: 1 found (want 0)",
+    ]);
+    // A missing attribute and a different text.
+    expect(domFailures([{ selector: ".pill", attrs: { role: "status" }, text: "Sincronizada" }], [{ count: 1, attrs: [{ role: null }], texts: ["Sincronizando"] }])).toEqual([
+      'dom .pill #0: role=null (want "status")',
+      'dom .pill #0: text "Sincronizando" (want "Sincronizada")',
+    ]);
   });
 });

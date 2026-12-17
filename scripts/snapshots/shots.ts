@@ -1,5 +1,5 @@
 // The gallery: every screen the redesign draws, at the size its window has in that mode.
-import type { OpticGroup } from "./check";
+import type { DomFact, OpticGroup } from "./check";
 
 // `check` turns the measurement (contrast, optics, margins, English) into the gate of that shot;
 // each visual task turns on its own and deletes the fixtures and shots it replaces.
@@ -21,6 +21,8 @@ export type Shot = {
    * dock none.
    */
   optics: OpticGroup[];
+  /** What the shot's DOM must show that no pixel says (`domFailures`): a look, an accessible name, a missing control. */
+  dom?: DomFact[];
 };
 
 const BOTH: Shot["tones"] = ["dark", "light"];
@@ -34,9 +36,25 @@ const BAR_AND_BLOCK: OpticGroup[] = ["top-bar", "bottom-block"];
 const BAR: OpticGroup[] = ["top-bar"];
 const NONE: OpticGroup[] = [];
 
+/** The backdrop a playing window wears, by the layout drawn (`playingBackdrop`). */
+const wears = (look: "sharp" | "blurred"): DomFact[] => [{ selector: "[data-backdrop-look]", count: 1, attrs: { "data-backdrop-look": look } }];
+/** The queue's current row: the equalizer alone, no ↑ ↓ ✕ (lote 2, frame 9). */
+const CURRENT_ROW: DomFact[] = [
+  { selector: ".row.is-current", count: 1 },
+  { selector: ".row.is-current .row__now", count: 1, attrs: { role: "img" } },
+  { selector: ".row.is-current [data-action=queueUp], .row.is-current [data-action=queueDown], .row.is-current [data-action=queueRemove]", count: 0 },
+];
+/** The pill of a sync preparing the model at 42%: "Sincronizando", the step whole in its name and title, the ring at 42. */
+const PILL_AT_42 = "Sincronizando pelo áudio · preparando o modelo 42%";
+const PILL_PERCENT: DomFact[] = [
+  { selector: "[data-sync-status]", count: 1, attrs: { role: "status", "aria-label": PILL_AT_42, title: PILL_AT_42 } },
+  { selector: "[data-sync-status] .pill__text", count: 1, text: "Sincronizando" },
+  { selector: "[data-sync-status] [data-pill-percent]", count: 1, attrs: { "data-pill-percent": "42" } },
+];
+
 export const SHOTS: Shot[] = [
   // The column (screen 1) and the lyrics' states in it (screen 7): measured, the gate of Task 3.
-  { fixture: "playing-column", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK },
+  { fixture: "playing-column", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK, dom: wears("sharp") },
   { fixture: "playing-resolving", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-unsynced", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-instrumental", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
@@ -48,10 +66,10 @@ export const SHOTS: Shot[] = [
   { fixture: "playing-long", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-rtl", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   // Side by side (screen 2) and the switch between it and the column (screen 3): measured, the gate of Task 4.
-  { fixture: "playing-wide", width: 820, height: 560, group: "wide", tones: ALL, check: true, optics: BAR },
+  { fixture: "playing-wide", width: 820, height: 560, group: "wide", tones: ALL, check: true, optics: BAR, dom: wears("blurred") },
   { fixture: "playing-wide-syncing", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
   { fixture: "playing-wide-long", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
-  { fixture: "playing-wide-short", width: 820, height: 300, group: "wide", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
+  { fixture: "playing-wide-short", width: 820, height: 300, group: "wide", tones: BOTH, check: true, optics: BAR_AND_BLOCK, dom: wears("sharp") },
   { fixture: "playing-auto", width: 650, height: 560, group: "switch", tones: BOTH, check: true, name: "playing-auto-650", optics: BAR_AND_BLOCK },
   { fixture: "playing-auto", width: 700, height: 560, group: "switch", tones: BOTH, check: true, name: "playing-auto-700", optics: BAR_AND_BLOCK },
   { fixture: "playing-auto", width: 760, height: 560, group: "switch", tones: BOTH, check: true, name: "playing-auto-760", optics: BAR },
@@ -69,7 +87,7 @@ export const SHOTS: Shot[] = [
   { fixture: "youtube-lyrics-unsynced", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-lyrics-syncing", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
   // A sync that knows its percent (preparing the model, 42%): the pill's ring is filled to it.
-  { fixture: "youtube-lyrics-syncing-percent", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
+  { fixture: "youtube-lyrics-syncing-percent", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR, dom: PILL_PERCENT },
   { fixture: "youtube-sync-done", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-loading", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-failed", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
@@ -91,7 +109,7 @@ export const SHOTS: Shot[] = [
   { fixture: "youtube-beside-search", width: 800, height: 536, group: "lists", tones: BOTH, check: true, name: "youtube-beside-search-800", optics: BAR },
   { fixture: "youtube-beside-queue", width: 810, height: 536, group: "lists", tones: ALL, check: true, optics: BAR },
   { fixture: "youtube-below-search", width: 520, height: 700, group: "lists", tones: BOTH, check: true, optics: BAR },
-  { fixture: "youtube-below-queue", width: 520, height: 700, group: "lists", tones: BOTH, check: true, optics: BAR },
+  { fixture: "youtube-below-queue", width: 520, height: 700, group: "lists", tones: BOTH, check: true, optics: BAR, dom: CURRENT_ROW },
   { fixture: "youtube-below-search", width: 480, height: 536, group: "lists", tones: BOTH, check: true, name: "youtube-below-search-min", optics: BAR },
   { fixture: "youtube-queue-empty", width: 810, height: 536, group: "lists", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-search-searching", width: 810, height: 536, group: "lists", tones: BOTH, check: true, optics: BAR },
@@ -101,7 +119,7 @@ export const SHOTS: Shot[] = [
   { fixture: "playing-search", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-wide-search", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
   // Linea's queue in the regular window (its ≡), over the column, side by side, no lyrics and nothing playing.
-  { fixture: "playing-queue", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK },
+  { fixture: "playing-queue", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK, dom: CURRENT_ROW },
   { fixture: "playing-wide-queue", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
   // Nothing playing (screen 5) and no lyrics (screen 6), both the 320 × 528 mini-player: measured, the gate
   // of Task 6. The search over both is measured too (Task 8).
