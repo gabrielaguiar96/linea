@@ -105,7 +105,8 @@ export const LYRICS = {
   columnIndent: 10,
   /**
    * The column's lyrics, over the nearly sharp cover (`SHARP_BACKDROP`), carry a soft shadow on every
-   * line (coluna-capa-nitida.png). A line's opacity fades its shadow with it.
+   * line (coluna-capa-nitida.png), whole: a line recedes by its text's colour, never by an opacity that
+   * would fade the shadow with it (`LyricLines`).
    */
   columnShadow: "0 1px 10px rgba(0,0,0,0.45)",
   /** Lyrics without timing, at this share of the size (lote 2, frame 8: "Everything falls into place" on one row). */
