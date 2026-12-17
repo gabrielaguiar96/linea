@@ -198,6 +198,117 @@ export function nextLineFailures(boxes: { label: string; role: string; fade?: Bo
   return out;
 }
 
+/** The lyrics' scroller and its lines, as `LYRICS_READ` reads them (window coordinates). */
+export type LyricsRead = {
+  scroller: { y: number; height: number; fadeTop: number; clear: number; power: number; clearTop: number; anchorAt: number; edge: string };
+  lines: {
+    id: string;
+    active: boolean;
+    drawn: boolean;
+    clip: number | null;
+    y: number;
+    height: number;
+    rows: { y: number; height: number }[];
+    auxRows?: { y: number; height: number }[];
+  }[];
+} | null;
+
+/**
+ * The line above the current one never vanishes (spec 5.1; the owner's, 2026-12-17), on every lyrics
+ * scroller with a current line and a line before it: every row of it (its own text's and its aux rows, its
+ * last ones) that lies whole between the scroller's top and the current line is drawn (the line not hidden,
+ * the row not under its clip), and the first of them starts clear of the top fade drawn (within `NEXT_SLACK`
+ * and the text rect's pixel), so its ink shows at its ladder's alpha. A row across the scroller's top is
+ * `hardCuts`' to judge (clipped, or melted inside the clear zone). With `rows`, the line above's own text
+ * must wrap to that many rows (the fixture's case: one, two or three), and some of it must show. Nothing to
+ * say without a scroller or a line above, unless `rows` asks for one.
+ */
+export function aboveLineFailures(read: LyricsRead, rows?: number): string[] {
+  const want = rows === undefined ? [] : [`line above: none to read (want one on ${rows} rows)`];
+  if (!read) return want;
+  const at = read.lines.findIndex((line) => line.active);
+  if (at <= 0) return want;
+  const { scroller } = read;
+  const above = read.lines[at - 1];
+  const current = read.lines[at];
+  const out: string[] = [];
+  if (rows !== undefined && above.rows.length !== rows) out.push(`line above: ${above.rows.length} rows (want ${rows})`);
+  const all = [...above.rows, ...(above.auxRows ?? [])].sort((a, b) => a.y - b.y);
+  const fits = all.filter((row) => row.y >= scroller.y - CUT_TOLERANCE && row.y + row.height <= current.y + CUT_TOLERANCE);
+  if (fits.length === 0) return rows === undefined ? out : [...out, "line above: no row of it fits above the current line"];
+  if (!above.drawn) return [...out, `line above: hidden whole, though ${fits.length} of its rows fit above the current line`];
+  const shown = fits.filter((row) => above.clip === null || row.y >= above.clip - CUT_TOLERANCE);
+  if (shown.length < fits.length) out.push(`line above: ${fits.length - shown.length} of its rows that fit are clipped`);
+  const first = shown[0];
+  if (first !== undefined && first.y - scroller.y + NEXT_SLACK + CUT_TOLERANCE < scroller.fadeTop) {
+    out.push(`line above: its first row starts ${round(scroller.fadeTop - (first.y - scroller.y))} px inside the top fade (want it clear)`);
+  }
+  return out;
+}
+
+/**
+ * The start of timed lyrics (spec 5.1; the owner's, 2026-12-17), on a shot whose first line is current: the
+ * first line rests in the slot above the anchor, fully clear of the top fade (the default one, `clearTop`,
+ * and the one drawn), and the second line at the anchor (its top or its middle, by `edge`), within a pixel. A
+ * first line too tall for the slot starts at the fade's end, and the second rests under the anchor.
+ */
+export function firstLineFailures(read: LyricsRead): string[] {
+  if (!read) return ["first line: no lyrics scroller"];
+  const [first, second] = read.lines;
+  if (first === undefined || second === undefined) return ["first line: fewer than two lines"];
+  if (!first.active) return [`first line: ${first.id} is not the current line`];
+  const { scroller } = read;
+  const top = first.y - scroller.y;
+  const out: string[] = [];
+  if (top < scroller.clearTop - CUT_TOLERANCE) out.push(`first line: its top ${round(top)} px under the scroller's, inside the top fade (${scroller.clearTop})`);
+  if (top < scroller.fadeTop - CUT_TOLERANCE) out.push(`first line: its top ${round(top)} px under the scroller's, inside the fade drawn (${scroller.fadeTop})`);
+  const rests = second.y - scroller.y + (scroller.edge === "middle" ? second.height / 2 : 0);
+  const held = top <= scroller.clearTop + CUT_TOLERANCE;
+  if (held ? rests < scroller.anchorAt - CUT_TOLERANCE : Math.abs(rests - scroller.anchorAt) > CUT_TOLERANCE) {
+    out.push(`first line: the second line's ${scroller.edge} at ${round(rests)} px (want the anchor, ${round(scroller.anchorAt)})`);
+  }
+  return out;
+}
+
+/** The YouTube mode beside the video, as `PLAYER_BOXES` reads it (window coordinates). */
+export type PlayerBoxes = {
+  height: number;
+  header: Rect | null;
+  video: Rect | null;
+  strip: Rect | null;
+  panel: Rect | null;
+  scroller: Rect | null;
+  pill: Rect | null;
+} | null;
+
+/** How far apart two edges the layout puts together may read: subpixel layout. */
+const EDGE_TOLERANCE = 0.5;
+
+/**
+ * The YouTube mode beside the video centres its composition in the height (spec 5.2(8); the owner's,
+ * 2026-12-17): the panel's top is the video's; the leftover above the video (under the top bar) and the one
+ * under the strip differ by a pixel at most; the panel, and the lyrics' scroller in it, end at the strip's
+ * foot (the bottom fade ends there); the sync pill, when shown, sits 15 px under the video's top. Nothing to
+ * say on another surface.
+ */
+export function centredFailures(boxes: PlayerBoxes, pillTop: number): string[] {
+  if (!boxes) return [];
+  const { header, video, strip, panel, scroller, pill } = boxes;
+  if (!header || !video || !strip || !panel) return ["centred: the bar, the video, the strip or the panel is missing"];
+  const out: string[] = [];
+  const stripFoot = strip.y + strip.height;
+  if (Math.abs(video.y - panel.y) > EDGE_TOLERANCE) out.push(`centred: the video's top (${round(video.y)}) is not the panel's (${round(panel.y)})`);
+  const above = video.y - (header.y + header.height);
+  const below = boxes.height - stripFoot;
+  if (Math.abs(above - below) > 1 + EDGE_TOLERANCE) out.push(`centred: ${round(above)} px over the video and ${round(below)} under the strip (want them within 1 px)`);
+  if (Math.abs(panel.y + panel.height - stripFoot) > EDGE_TOLERANCE) out.push(`centred: the panel ends at ${round(panel.y + panel.height)} (want the strip's foot, ${round(stripFoot)})`);
+  if (scroller && Math.abs(scroller.y + scroller.height - stripFoot) > EDGE_TOLERANCE) {
+    out.push(`centred: the lyrics end at ${round(scroller.y + scroller.height)} (want the strip's foot, ${round(stripFoot)})`);
+  }
+  if (pill && Math.abs(pill.y - video.y - pillTop) > EDGE_TOLERANCE) out.push(`centred: the pill ${round(pill.y - video.y)} px under the video's top (want ${pillTop})`);
+  return out;
+}
+
 /**
  * The part of a box that is drawn: the box cut by every clipping ancestor's rect (`clips`, the elements
  * whose overflow is not `visible`) and by the window. `null` when nothing of it is drawn (a lyric line

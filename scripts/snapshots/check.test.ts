@@ -1,5 +1,29 @@
 import { describe, expect, test } from "bun:test";
-import { type Box, type LookSample, auxMin, boxVerdict, contrastOf, domFailures, englishLeaks, groupFailures, hardCuts, litMin, lookShare, marginFailures, maskAlpha, measuredPart, nextLineFailures, opticFailures, roleMin, switchFailures, visiblePart } from "./check";
+import {
+  type Box,
+  type LookSample,
+  type LyricsRead,
+  aboveLineFailures,
+  auxMin,
+  boxVerdict,
+  centredFailures,
+  contrastOf,
+  domFailures,
+  englishLeaks,
+  firstLineFailures,
+  groupFailures,
+  hardCuts,
+  litMin,
+  lookShare,
+  marginFailures,
+  maskAlpha,
+  measuredPart,
+  nextLineFailures,
+  opticFailures,
+  roleMin,
+  switchFailures,
+  visiblePart,
+} from "./check";
 
 const SIZE = { width: 380, height: 600 };
 const box = (over: Partial<Box> = {}): Box => ({
@@ -441,6 +465,123 @@ describe("a linha seguinte da coluna", () => {
     const tall = box("current", "current", 160.3, 6);
     expect(nextLineFailures([tall, box("next", "inactive", 389.1, 2)], "gone")).toEqual(["next line: next shows, but the next line and those after it must be gone"]);
     expect(nextLineFailures([tall, box("after", "inactive", 460, 2)], "gone")).toEqual([]);
+  });
+});
+
+describe("a linha de cima e a primeira linha", () => {
+  // Beside the video at 960 x 600: the scroller from 160 (the panel at 118, the pill's band), its rows 35.3
+  // tall, 16.4 between lines, the current line's top at 242.2 (2.75 em under the scroller's top), the top fade 18.
+  const ROW = 35.3;
+  const GAP = 16.4;
+  const scroller = { y: 160, height: 370, fadeTop: 18, clear: 0.6, power: 3, clearTop: 18, anchorAt: 82.2, edge: "top" };
+  const line = (id: string, y: number, rows: number, over: Partial<NonNullable<LyricsRead>["lines"][number]> = {}) => ({
+    id,
+    active: false,
+    drawn: true,
+    clip: null,
+    y,
+    height: rows * ROW,
+    rows: Array.from({ length: rows }, (_, i) => ({ y: y + i * ROW, height: ROW })),
+    ...over,
+  });
+  /** The line above on `rows` rows, its last one ending a gap over the current line at 242.2. */
+  const read = (rows: number, over: Partial<NonNullable<LyricsRead>["lines"][number]> = {}): LyricsRead => {
+    const current = 160 + 82.2;
+    return { scroller, lines: [line("l2", current - GAP - rows * ROW, rows, over), line("l3", current, 2, { active: true })] };
+  };
+
+  test("the_rows_of_the_line_above_that_fit_show_clear_of_the_fade", () => {
+    expect(aboveLineFailures(read(1), 1)).toEqual([]);
+    // Two and three rows: the first ones across the top, clipped where the last one starts.
+    expect(aboveLineFailures(read(2, { clip: 160 + 82.2 - GAP - ROW }), 2)).toEqual([]);
+    expect(aboveLineFailures(read(3, { clip: 160 + 82.2 - GAP - ROW }), 3)).toEqual([]);
+    // Without `rows`, every shot runs it, and the same holds.
+    expect(aboveLineFailures(read(2, { clip: 160 + 82.2 - GAP - ROW }))).toEqual([]);
+    // Its own row across the top and two aux rows (27.2 px, 31.3 apart) that fit, its last rows (the column's
+    // `playing-aux`): they show under the clip, the top fade shortened to end where they start (7.3 px under
+    // the scroller's top); clipped or hidden with the text, it fails.
+    const auxRows = [0, 1].map((i) => ({ y: 160 + 82.2 - GAP - 58.5 + i * 31.3, height: 27.2 }));
+    const withAux = (over: Partial<NonNullable<LyricsRead>["lines"][number]>): LyricsRead => {
+      const current = 160 + 82.2;
+      return { scroller: { ...scroller, fadeTop: 9 }, lines: [line("l2", auxRows[0].y - 5 - ROW, 1, { auxRows, ...over }), line("l3", current, 2, { active: true })] };
+    };
+    expect(aboveLineFailures(withAux({ clip: auxRows[0].y }), 1)).toEqual([]);
+    expect(aboveLineFailures(withAux({ drawn: false }), 1)).toEqual(["line above: hidden whole, though 2 of its rows fit above the current line"]);
+    expect(aboveLineFailures(withAux({ clip: auxRows[1].y }), 1)).toEqual(["line above: 1 of its rows that fit are clipped"]);
+  });
+
+  test("the_line_above_hidden_whole_or_clipped_or_melted_fails", () => {
+    // E3's defect: the line on two rows hidden whole, though its last row fits.
+    expect(aboveLineFailures(read(2, { drawn: false }), 2)).toEqual(["line above: hidden whole, though 1 of its rows fit above the current line"]);
+    expect(aboveLineFailures(read(2, { drawn: false }))).toEqual(["line above: hidden whole, though 1 of its rows fit above the current line"]);
+    // Its last row under its clip.
+    expect(aboveLineFailures(read(2, { clip: 242 }))).toEqual(["line above: 1 of its rows that fit are clipped"]);
+    // Its row inside the fade drawn (the column's 71 over a line above at 19 px): wiped, not shown.
+    expect(aboveLineFailures({ scroller: { ...scroller, fadeTop: 71 }, lines: read(1)!.lines })).toEqual(["line above: its first row starts 40.5 px inside the top fade (want it clear)"]);
+    // A shot made for it: the line above on the rows it says, and some of it shown.
+    expect(aboveLineFailures(read(1), 2)).toEqual(["line above: 1 rows (want 2)"]);
+    expect(aboveLineFailures(null, 2)).toEqual(["line above: none to read (want one on 2 rows)"]);
+  });
+
+  test("nothing_to_say_without_a_line_above_or_one_that_does_not_fit", () => {
+    expect(aboveLineFailures(null)).toEqual([]);
+    expect(aboveLineFailures({ scroller, lines: [line("l1", 190, 1, { active: true }), line("l2", 241.7, 1)] })).toEqual([]);
+    // Its only row across the scroller's top (the YouTube mode's minimum window): hidden whole is right.
+    expect(aboveLineFailures({ scroller, lines: [line("l2", 150, 1, { drawn: false }), line("l3", 201.7, 1, { active: true })] })).toEqual([]);
+  });
+
+  test("the_first_line_rests_in_the_slot_above_the_anchor", () => {
+    const first = 160 + 82.2 - GAP - ROW;
+    const ok: LyricsRead = { scroller: { ...scroller, fadeTop: 0 }, lines: [line("l1", first, 1, { active: true }), line("l2", first + ROW + GAP, 1)] };
+    expect(firstLineFailures(ok)).toEqual([]);
+    // The old start: the first line at the anchor, the second under it.
+    const old: LyricsRead = { scroller: { ...scroller, fadeTop: 0 }, lines: [line("l1", 160 + 82.2, 1, { active: true }), line("l2", 160 + 82.2 + ROW + GAP, 1)] };
+    expect(firstLineFailures(old)).toEqual(["first line: the second line's top at 133.9 px (want the anchor, 82.2)"]);
+    // A first line under the top fade.
+    const under: LyricsRead = { scroller: { ...scroller, fadeTop: 0 }, lines: [line("l1", 165, 1, { active: true }), line("l2", 165 + ROW + GAP, 1)] };
+    expect(firstLineFailures(under)).toContain("first line: its top 5 px under the scroller's, inside the top fade (18)");
+    // A first line too tall for the slot: at the fade's end, the second under the anchor.
+    const tall: LyricsRead = { scroller: { ...scroller, fadeTop: 0 }, lines: [line("l1", 178, 3, { active: true }), line("l2", 178 + 3 * ROW + GAP, 1)] };
+    expect(firstLineFailures(tall)).toEqual([]);
+    // The middle as the anchor (the column): the second line's middle there.
+    const column: LyricsRead = {
+      scroller: { ...scroller, fadeTop: 0, clearTop: 71, anchorAt: 163.1, edge: "middle" },
+      lines: [line("l1", 160 + 163.1 - ROW / 2 - GAP - ROW, 1, { active: true }), line("l2", 160 + 163.1 - ROW / 2, 1)],
+    };
+    expect(firstLineFailures(column)).toEqual([]);
+    expect(firstLineFailures({ ...column!, lines: [{ ...column!.lines[0], active: false }, column!.lines[1]] })).toEqual(["first line: l1 is not the current line"]);
+  });
+});
+
+describe("o modo YouTube ao lado centrado", () => {
+  // 960 x 600: the video at 118 (327 tall), the strip to 530, the panel 118 to 530, the pill 15 under the video.
+  const centred = {
+    height: 600,
+    header: { x: 0, y: 0, width: 960, height: 48 },
+    video: { x: 16, y: 118, width: 582, height: 327 },
+    strip: { x: 16, y: 445, width: 582, height: 85 },
+    panel: { x: 614, y: 118, width: 346, height: 412 },
+    scroller: { x: 614, y: 160, width: 346, height: 370 },
+    pill: { x: 630, y: 133, width: 120, height: 26 },
+  };
+
+  test("the_video_the_strip_and_the_panel_share_one_centred_band", () => {
+    expect(centredFailures(centred, 15)).toEqual([]);
+    // 89 left over at 1100 x 600: 44 above, 45 below.
+    expect(centredFailures({ ...centred, video: { ...centred.video, y: 92 }, strip: { ...centred.strip, y: 470, height: 85 }, panel: { ...centred.panel, y: 92, height: 463 }, scroller: { ...centred.scroller, y: 134, height: 421 }, pill: { ...centred.pill, y: 107 } }, 15)).toEqual([]);
+    expect(centredFailures(null, 15)).toEqual([]);
+  });
+
+  test("the_old_layout_fails", () => {
+    // Before: the video under the bar, the panel down to the window's bottom.
+    const old = { ...centred, video: { ...centred.video, y: 48 }, strip: { ...centred.strip, y: 375 }, panel: { ...centred.panel, y: 48, height: 552 }, scroller: { ...centred.scroller, y: 90, height: 510 }, pill: { ...centred.pill, y: 63 } };
+    expect(centredFailures(old, 15)).toEqual([
+      "centred: 0 px over the video and 140 under the strip (want them within 1 px)",
+      "centred: the panel ends at 600 (want the strip's foot, 460)",
+      "centred: the lyrics end at 600 (want the strip's foot, 460)",
+    ]);
+    expect(centredFailures({ ...centred, panel: { ...centred.panel, y: 48, height: 482 } }, 15)).toContain("centred: the video's top (118) is not the panel's (48)");
+    expect(centredFailures({ ...centred, pill: { ...centred.pill, y: 140 } }, 15)).toEqual(["centred: the pill 22 px under the video's top (want 15)"]);
   });
 });
 

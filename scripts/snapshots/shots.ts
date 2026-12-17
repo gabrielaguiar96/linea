@@ -26,6 +26,14 @@ export type Shot = {
   dom?: DomFact[];
   /** The column's next line: whole above the bottom fade with this many aux lines, or gone (`nextLineFailures`). */
   next?: NextLine;
+  /**
+   * How many rows the line above the current one wraps to, for a shot made for it (`aboveLineFailures`, which
+   * every shot runs: the rows of it that fit always show, clear of the top fade); here it must also be there,
+   * on these rows, and show.
+   */
+  above?: number;
+  /** The first line is current: it rests in the slot above the anchor, clear of the top fade, the second at the anchor (`firstLineFailures`). */
+  first?: true;
 };
 
 const BOTH: Shot["tones"] = ["dark", "light"];
@@ -90,11 +98,20 @@ export const SHOTS: Shot[] = [
   // A current line on three rows: the fade starts under the next line, the air above the block shrinks.
   { fixture: "playing-three-rows", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, next: { aux: 0 } },
   { fixture: "playing-rtl", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, next: { aux: 0 } },
+  // The first line current (nothing above it): in the slot above the anchor, the second line at it.
+  { fixture: "playing-first", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, first: true },
+  // The start's other cases: a first line too tall for the slot (it starts at the fade's end), aux lines,
+  // right to left, and the instrumental intro (the dots are the first row).
+  { fixture: "playing-first-long", width: 380, height: 600, group: "column", tones: ["dark"], check: true, optics: BAR_AND_BLOCK, first: true },
+  { fixture: "playing-first-aux", width: 380, height: 600, group: "column", tones: ["dark"], check: true, optics: BAR_AND_BLOCK, first: true },
+  { fixture: "playing-first-rtl", width: 380, height: 600, group: "column", tones: ["dark"], check: true, optics: BAR_AND_BLOCK, first: true },
+  { fixture: "playing-intro", width: 380, height: 600, group: "column", tones: ["dark"], check: true, optics: BAR_AND_BLOCK, first: true },
   // Side by side (screen 2) and the switch between it and the column (screen 3): measured, the gate of Task 4.
   { fixture: "playing-wide", width: 820, height: 560, group: "wide", tones: ALL, check: true, optics: BAR, dom: [...wears("blurred"), ...bottomFade(0)] },
   { fixture: "playing-wide-syncing", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
   { fixture: "playing-wide-long", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
   { fixture: "playing-wide-short", width: 820, height: 300, group: "wide", tones: BOTH, check: true, optics: BAR_AND_BLOCK, dom: wears("sharp") },
+  { fixture: "playing-wide-first", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR, first: true },
   { fixture: "playing-auto", width: 650, height: 560, group: "switch", tones: BOTH, check: true, name: "playing-auto-650", optics: BAR_AND_BLOCK },
   { fixture: "playing-auto", width: 700, height: 560, group: "switch", tones: BOTH, check: true, name: "playing-auto-700", optics: BAR_AND_BLOCK },
   { fixture: "playing-auto", width: 760, height: 560, group: "switch", tones: BOTH, check: true, name: "playing-auto-760", optics: BAR },
@@ -105,7 +122,17 @@ export const SHOTS: Shot[] = [
   { fixture: "dock-idle", width: 420, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
   // The YouTube mode (screens 8, 9 and 11): one background, the video under the bar, the info strip and
   // the player's states in it. Measured, the gate of Task 7.
-  { fixture: "youtube-beside-lyrics", width: 1100, height: 600, group: "youtube", tones: ALL_VIDEO, check: true, optics: BAR },
+  { fixture: "youtube-beside-lyrics", width: 1100, height: 600, group: "youtube", tones: ALL_VIDEO, check: true, optics: BAR, above: 1 },
+  // The owner's window (960 x 600): mid-song and at the first line; the composition centred in the height.
+  { fixture: "youtube-beside-lyrics", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, name: "youtube-beside-lyrics-960", optics: BAR, above: 1 },
+  { fixture: "youtube-beside-first", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR, first: true },
+  // The line above the current one on two and three rows (the owner's screenshot, the Mac CI's capture): its
+  // last rows show at the top of the lyrics, its first ones are hidden whole, at 960 x 600 and at the Mac
+  // CI's 810 x 536.
+  { fixture: "youtube-above-two", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR, above: 2 },
+  { fixture: "youtube-above-three", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR, above: 3 },
+  { fixture: "youtube-above-two", width: 810, height: 536, group: "youtube", tones: BOTH, check: true, name: "youtube-above-two-810", optics: BAR, above: 2 },
+  { fixture: "youtube-above-three", width: 810, height: 536, group: "youtube", tones: BOTH, check: true, name: "youtube-above-three-810", optics: BAR, above: 3 },
   { fixture: "youtube-below-lyrics", width: 520, height: 700, group: "youtube", tones: VIDEO, check: true, optics: BAR },
   // Below the video in a window wider than 520: the lyrics in the strip's column (x 159), the type from the window (R16).
   { fixture: "youtube-below-lyrics", width: 799, height: 536, group: "youtube", tones: BOTH, check: true, name: "youtube-below-lyrics-799", optics: BAR },
@@ -120,7 +147,7 @@ export const SHOTS: Shot[] = [
   { fixture: "youtube-min", width: 480, height: 536, group: "youtube", tones: BOTH, check: true, optics: BAR },
   // The shortest beside window `capture-modes.sh` takes: the panel at 298 (the video 16 px in), the anchor
   // at 0.21, the top fade at 18 px.
-  { fixture: "youtube-beside-lyrics", width: 810, height: 536, group: "youtube", tones: BOTH, check: true, name: "youtube-beside-lyrics-810", optics: BAR },
+  { fixture: "youtube-beside-lyrics", width: 810, height: 536, group: "youtube", tones: BOTH, check: true, name: "youtube-beside-lyrics-810", optics: BAR, above: 1 },
   { fixture: "youtube-lyrics-resolving", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-nolyrics", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-lyrics-stalled", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
