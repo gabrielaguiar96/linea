@@ -7,7 +7,10 @@
 use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::borrow::Cow;
 use std::sync::Arc;
+#[cfg(feature = "control")]
+use std::sync::Mutex;
 use std::thread::JoinHandle;
 
 /// The `devUrl` origin of `tauri.conf.json`: the page's origin in dev builds.
@@ -128,6 +131,19 @@ pub fn frame_html(api: FrameApi, parents: &[String]) -> String {
     )
 }
 
+/// The control build's cookie echo (docs/plans/2026-12-17-youtube-premium-login.md): a hidden iframe of
+/// `echo`, another site than the frame's, as YouTube's frame is, and that site's origin in the page's
+/// `frame-src`. The e2e's server reads the `Cookie` header that iframe's requests carry.
+#[cfg(feature = "control")]
+fn with_echo(html: &str, csp: &str, echo: &tauri::Url) -> (String, String) {
+    let iframe = format!(
+        "<iframe id=\"linea-echo\" title=\"echo\" src=\"{}\" style=\"position:absolute;width:1px;height:1px;left:-10px;border:0\"></iframe>\n</body>",
+        escape_attribute(echo.as_str())
+    );
+    let origin = echo.origin().ascii_serialization();
+    (html.replacen("</body>", &iframe, 1), csp.replacen("; style-src", &format!(" {origin}; style-src"), 1))
+}
+
 fn escape_attribute(value: &str) -> String {
     value.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;")
 }
@@ -137,6 +153,9 @@ pub struct FrameServer {
     /// Only a control build can serve the fake player.
     #[cfg(feature = "control")]
     api: FrameApi,
+    /// The control build's cookie echo, once the e2e asks for it ([`FrameServer::set_echo`]).
+    #[cfg(feature = "control")]
+    echo: Arc<Mutex<Option<tauri::Url>>>,
     server: Arc<tiny_http::Server>,
     addr: SocketAddr,
     thread: Option<JoinHandle<()>>,
@@ -155,7 +174,11 @@ impl FrameServer {
         let server = tiny_http::Server::http("127.0.0.1:0").map_err(io::Error::other)?;
         let addr = server.server_addr().to_ip().ok_or_else(|| io::Error::other("the frame server is not on an IP socket"))?;
         let server = Arc::new(server);
+        #[cfg(feature = "control")]
+        let echo = Arc::new(Mutex::new(None));
         let routes = Routes {
+            #[cfg(feature = "control")]
+            echo: Arc::clone(&echo),
             #[cfg(any(test, feature = "control", feature = "embed-gate"))]
             api,
             hosts: [format!("localhost:{}", addr.port()), format!("127.0.0.1:{}", addr.port())],
@@ -173,6 +196,8 @@ impl FrameServer {
         Ok(FrameServer {
             #[cfg(feature = "control")]
             api,
+            #[cfg(feature = "control")]
+            echo,
             server,
             addr,
             thread: Some(thread),
@@ -186,6 +211,12 @@ impl FrameServer {
     /// `http://localhost:<port>/yt-frame.html`.
     pub fn url(&self) -> String {
         format!("http://localhost:{}/yt-frame.html", self.port())
+    }
+
+    /// The pages served from now on frame `echo` too (control builds only: the Premium e2e).
+    #[cfg(feature = "control")]
+    pub fn set_echo(&self, echo: Option<tauri::Url>) {
+        *self.echo.lock().unwrap_or_else(|e| e.into_inner()) = echo;
     }
 
     /// The frame runs the fake player; never in a release build, which has no fake.
@@ -239,11 +270,24 @@ struct Routes {
     hosts: [String; 2],
     html: String,
     csp: String,
+    /// The control build's cookie echo ([`with_echo`]).
+    #[cfg(feature = "control")]
+    echo: Arc<Mutex<Option<tauri::Url>>>,
     #[cfg(any(test, feature = "embed-gate"))]
     gate_out: Option<PathBuf>,
 }
 
 impl Routes {
+    /// The page and its CSP: the same for every request, but for a control build's echo.
+    fn page(&self) -> (Cow<'_, str>, Cow<'_, str>) {
+        #[cfg(feature = "control")]
+        if let Some(echo) = self.echo.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            let (html, csp) = with_echo(&self.html, &self.csp, echo);
+            return (Cow::Owned(html), Cow::Owned(csp));
+        }
+        (Cow::Borrowed(&self.html), Cow::Borrowed(&self.csp))
+    }
+
     #[allow(unused_mut)] // `request` is only read from in the gate's builds
     fn respond(&self, mut request: tiny_http::Request) {
         let path = request.url().split('?').next().unwrap_or_default().to_string();
@@ -258,7 +302,8 @@ impl Routes {
         }
         let reply = match (request.method(), path.as_str()) {
             (tiny_http::Method::Get, "/yt-frame.html") => {
-                ok(HTML, &self.html).with_header(header("Content-Security-Policy", &self.csp)).with_header(header("Referrer-Policy", "strict-origin-when-cross-origin"))
+                let (html, csp) = self.page();
+                ok(HTML, &html).with_header(header("Content-Security-Policy", &csp)).with_header(header("Referrer-Policy", "strict-origin-when-cross-origin"))
             }
             (tiny_http::Method::Get, "/yt-frame.js") => ok(JAVASCRIPT, FRAME_JS),
             #[cfg(feature = "control")]
@@ -459,6 +504,26 @@ mod tests {
         } else {
             assert!(!page.contains("yt-identity") && !frame_html(FrameApi::YouTube, &parents).contains("yt-identity"), "{page}");
             assert_eq!(probe.status, 404);
+        }
+    }
+
+    /// The Premium e2e's echo: only a control build's page frames it, with its origin in `frame-src`,
+    /// and only once asked; the release page never has it.
+    #[test]
+    fn only_the_control_build_frames_the_cookie_echo() {
+        let server = FrameServer::start(FrameApi::YouTube).expect("start");
+        let before = get(&server, "/yt-frame.html");
+        assert!(!before.body.contains("linea-echo"));
+        #[cfg(feature = "control")]
+        {
+            server.set_echo(Some(tauri::Url::parse("http://127.0.0.1:47915/echo?a=1&b=2").unwrap()));
+            let after = get(&server, "/yt-frame.html");
+            assert!(after.body.contains(r#"<iframe id="linea-echo" title="echo" src="http://127.0.0.1:47915/echo?a=1&amp;b=2""#), "{}", after.body);
+            assert!(after.body.contains("</iframe>\n</body>\n</html>"), "the echo goes last in the body");
+            let csp = after.header("Content-Security-Policy").unwrap();
+            assert!(csp.contains("frame-src https://www.youtube.com http://127.0.0.1:47915; style-src"), "{csp}");
+            server.set_echo(None);
+            assert_eq!(get(&server, "/yt-frame.html").body, before.body);
         }
     }
 

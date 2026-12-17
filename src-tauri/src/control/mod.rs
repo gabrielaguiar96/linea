@@ -194,6 +194,31 @@ mod tests {
         assert_eq!(ControlView::of_process(vec![], 1).pid, std::process::id());
     }
 
+    /// The Premium routes: the sign-in on the test's fakes, the sign-out with their hosts, the echo.
+    #[test]
+    fn routes_premium() {
+        let url = |s: &str| tauri::Url::parse(s).unwrap();
+        assert_eq!(route("GET", "/__linea_control/premium/state", ""), Ok(ControlRequest::PremiumState));
+        assert_eq!(
+            route("POST", "/__linea_control/premium/signin", r#"{"start":"http://localhost:47915/ServiceLogin","home":"http://127.0.0.1:47915/"}"#),
+            Ok(ControlRequest::PremiumSignIn { start: url("http://localhost:47915/ServiceLogin"), home: url("http://127.0.0.1:47915/") })
+        );
+        assert_eq!(
+            route("POST", "/__linea_control/premium/signout", r#"{"extra":["localhost","127.0.0.1"]}"#),
+            Ok(ControlRequest::PremiumSignOut { extra: vec!["localhost".into(), "127.0.0.1".into()] })
+        );
+        assert_eq!(route("POST", "/__linea_control/premium/signout", "{}"), Ok(ControlRequest::PremiumSignOut { extra: vec![] }));
+        assert_eq!(route("POST", "/__linea_control/premium/echo", r#"{"url":"http://127.0.0.1:47915/echo"}"#), Ok(ControlRequest::PremiumEcho(url("http://127.0.0.1:47915/echo"))));
+        for (path, body) in [
+            ("signin", r#"{"start":"file:///etc/passwd","home":"http://127.0.0.1:1/"}"#),
+            ("signin", r#"{"start":"http://localhost:1/"}"#),
+            ("echo", r#"{"url":"javascript:alert(1)"}"#),
+            ("echo", "{}"),
+        ] {
+            assert!(matches!(route("POST", &format!("/__linea_control/premium/{path}"), body), Err(RouteError::BadRequest(_))), "{path} {body}");
+        }
+    }
+
     #[test]
     fn click_script_quotes_the_selector() {
         let script = super::server::click_expression(r#"a[title="x'y"]"#);

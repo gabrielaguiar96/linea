@@ -76,6 +76,16 @@ pub enum ControlRequest {
     Click(String),
     /// Evaluate a JavaScript expression in the window and return it as a string (debugging).
     Eval(String),
+    /// The Premium state: the mark, the lever read back, whether the sign-in window is open.
+    PremiumState,
+    /// Opens the YouTube sign-in window on the test's fakes: `start` (its account page) and `home` (the
+    /// page that ends it), through `premium::open_sign_in`, the tray's path.
+    PremiumSignIn { start: tauri::Url, home: tauri::Url },
+    /// Signs out through `premium::sign_out`, the tray's path, removing also the `extra` hosts' data
+    /// (the test's fakes); answers once the data is gone.
+    PremiumSignOut { extra: Vec<String> },
+    /// The player's frame page frames this URL too, from the next page on (`FrameServer::set_echo`).
+    PremiumEcho(tauri::Url),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,6 +144,32 @@ struct EvalBody {
 }
 
 #[derive(Deserialize)]
+struct SignInBody {
+    start: tauri::Url,
+    home: tauri::Url,
+}
+
+#[derive(Deserialize)]
+struct SignOutBody {
+    #[serde(default)]
+    extra: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct EchoBody {
+    url: tauri::Url,
+}
+
+/// Only an `http(s)` URL with a host is a page the sign-in window or the echo may open.
+fn web_url(url: tauri::Url) -> Result<tauri::Url, RouteError> {
+    if matches!(url.scheme(), "http" | "https") && url.host_str().is_some() {
+        Ok(url)
+    } else {
+        Err(RouteError::BadRequest(format!("{url} is not an http(s) URL")))
+    }
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ActionBody {
     action: String,
@@ -174,6 +210,13 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
             serde_json::from_str::<AudioBody>(body).map(|b| ControlRequest::PlayerAudio { video_id: b.video_id, file: b.file }).map_err(bad)
         }
         ("POST", Some("eval")) => serde_json::from_str::<EvalBody>(body).map(|b| ControlRequest::Eval(b.expression)).map_err(bad),
+        ("GET", Some("premium/state")) => Ok(ControlRequest::PremiumState),
+        ("POST", Some("premium/signin")) => {
+            let body: SignInBody = serde_json::from_str(body).map_err(bad)?;
+            Ok(ControlRequest::PremiumSignIn { start: web_url(body.start)?, home: web_url(body.home)? })
+        }
+        ("POST", Some("premium/signout")) => serde_json::from_str::<SignOutBody>(body).map(|b| ControlRequest::PremiumSignOut { extra: b.extra }).map_err(bad),
+        ("POST", Some("premium/echo")) => Ok(ControlRequest::PremiumEcho(web_url(serde_json::from_str::<EchoBody>(body).map_err(bad)?.url)?)),
         ("POST", Some("click")) => serde_json::from_str::<ClickBody>(body).map(|b| ControlRequest::Click(b.selector)).map_err(bad),
         _ => Err(RouteError::NotFound),
     }
@@ -286,6 +329,33 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
                 (500, r#"{"error":"window not resized"}"#.into())
             }
         }
+        Ok(ControlRequest::PremiumState) => {
+            let state = PremiumState {
+                signed_in: crate::player::account::is_marked(&crate::player::account::mark_path()),
+                lever: crate::player::premium::lever(),
+                sign_in_open: app.get_webview_window(crate::player::premium::SIGN_IN_LABEL).is_some(),
+            };
+            (200, serde_json::to_string(&state).unwrap_or_default())
+        }
+        Ok(ControlRequest::PremiumSignIn { start, home }) => {
+            crate::player::premium::open_sign_in(app, crate::player::account::SignInEnds { start, home });
+            (204, String::new())
+        }
+        Ok(ControlRequest::PremiumSignOut { extra }) => {
+            let (tx, rx) = mpsc::channel();
+            crate::player::premium::sign_out(app, extra, move |removed| {
+                let _ = tx.send(removed);
+            });
+            match rx.recv_timeout(DOM_TIMEOUT) {
+                Ok(Ok(sites)) => (200, serde_json::json!({ "removedSites": sites }).to_string()),
+                Ok(Err(error)) => (500, serde_json::json!({ "error": error }).to_string()),
+                Err(_) => (504, r#"{"error":"the sign-out did not finish"}"#.into()),
+            }
+        }
+        Ok(ControlRequest::PremiumEcho(url)) => {
+            context.frame.set_echo(Some(url));
+            (204, String::new())
+        }
         Err(RouteError::NotFound) => (404, r#"{"error":"not found"}"#.into()),
         Err(RouteError::BadRequest(message)) => (400, serde_json::json!({ "error": message }).to_string()),
     }
@@ -294,6 +364,17 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
 /// The audio the sync gets for the player's video `video_id`; `None` when that is not a video id.
 pub fn player_audio(video_id: &str, file: PathBuf) -> Option<GivenAudio> {
     GivenAudio::for_video(file, video_id)
+}
+
+/// `GET premium/state`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PremiumState {
+    /// The mark: signed in to YouTube through Linea.
+    pub signed_in: bool,
+    /// This system's lever, as read back.
+    pub lever: crate::player::premium::LeverReading,
+    pub sign_in_open: bool,
 }
 
 /// What only the control build sees, next to the app's state in `GET state`.
