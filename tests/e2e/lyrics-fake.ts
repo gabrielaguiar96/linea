@@ -49,13 +49,14 @@ export const PLAIN_SONG: FakeLyrics = {
  *  the hub takes it for a new track and not for "plain song" back within its gone window). */
 export const PLAIN_NO_DURATION: FakeLyrics = { ...PLAIN_SONG, title: "plain song no duration", lrc: PLAIN_SONG.lrc.replaceAll("plain song", "plain song no duration") };
 
-/** "Try again" (ui.e2e): LRCLIB answers its first lookup with a 503, so the lyrics did not load and the
- *  app retries; the second lookup finds them. */
+/** "Try again" (ui.e2e): LRCLIB is down for it (a 503 on every lookup) until the test lets it up
+ *  (`release`), so the lyrics did not load and wait for a retry for as long as the test needs, whatever
+ *  the app's own retries do meanwhile. */
 export const FLAKY_SONG: FakeLyrics = {
   title: "flaky song",
   artist: "Olivia Rodrigo",
   durationMs: 214_000,
-  failures: 1,
+  down: true,
   lrc: THE_CURE.lrc.replaceAll("the cure", "flaky song"),
 };
 
@@ -108,7 +109,7 @@ export const CAPTURE_TRACKS: FakeLyrics[] = [
 ];
 
 /** Starts the fake where the app reads its lyrics; throws when the app was not pointed at one. */
-export function startLyricsFake(): { hits: () => number; stop: () => void } {
+export function startLyricsFake(): { hits: () => number; release: (title: string) => void; stop: () => void } {
   const lrclib = process.env.LINEA_LRCLIB_URL;
   const netease = process.env.LINEA_NETEASE_URL;
   if (!lrclib || netease !== lrclib) {
