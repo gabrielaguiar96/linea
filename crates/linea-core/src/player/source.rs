@@ -290,6 +290,16 @@ impl Inner {
             visible: self.visible(),
             frame_ready: self.frame_ready,
             session: self.session,
+            loading_plays: self.status == PlayerStatus::Loading && self.play_wanted(),
+        }
+    }
+
+    /// A play is wanted for the load not started yet: the waiting `Load`'s `play` (a `Play` or a minimize
+    /// sets it), or, once it reached the frame, a play asked for in sight since (`unstarted_since`).
+    fn play_wanted(&self) -> bool {
+        match &self.pending {
+            Some(PlayerCommand::Load { play, .. }) => *play,
+            _ => self.unstarted_since.is_some(),
         }
     }
 }

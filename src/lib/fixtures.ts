@@ -437,7 +437,8 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   /** A sincronia concluída (tela 11): o selo com ✓ na faixa reservada (parado na galeria, sem depender do relógio). */
   "youtube-sync-done": { ...BASE, name: "youtube-sync-done", cover: COVERS.dark, surface: "youtube", sync: { status: "corrected" }, youtube: YT_PLAYING },
   /** Os estados do player (tela 11), na linha de informação sob o vídeo, com o retângulo do vídeo intacto. */
-  "youtube-loading": { ...BASE, name: "youtube-loading", cover: COVERS.dark, surface: "youtube", isPlaying: false, youtube: YT_LOADING },
+  /** Carregando porque se pediu para tocar: o transporte mostra a intenção (⏸), como no desenho e no YouTube. */
+  "youtube-loading": { ...BASE, name: "youtube-loading", cover: COVERS.dark, surface: "youtube", isPlaying: true, youtube: YT_LOADING },
   "youtube-failed": { ...BASE, name: "youtube-failed", cover: COVERS.dark, surface: "youtube", isPlaying: false, youtube: YT_FAILED },
   "youtube-blocked": { ...BASE, name: "youtube-blocked", cover: COVERS.dark, surface: "youtube", isPlaying: false, youtube: YT_BLOCKED },
   /** Os estados vazios do painel da letra ao lado do vídeo: buscando, sem letra, não carregou e tentando de novo. */
