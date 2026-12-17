@@ -18,8 +18,10 @@ export const SYNC_CUE_MS = APPROXIMATE_CUE_MS;
  * The pill's text, or `null` for no pill. One rule for every surface that shows lyrics
  * (`PlayerLyrics` in the YouTube mode, `PlayingTwoCol` in the regular window):
  * - no lines: no pill;
- * - lyrics without timing (`synced: false`) while a sync runs: "Syncing to the audio…" and its step
- *   (finding the video, downloading, preparing the model with its percent, listening);
+ * - lyrics without timing (`synced: false`) while a sync runs: "Syncing to the audio" and its step
+ *   (finding the video, downloading, preparing the model with its percent, listening), the drawing's
+ *   "Sincronizando pelo áudio · ouvindo" (lote 2, frame 5); where it does not fit, the pill shows the step
+ *   alone (`syncPillStep`, `SyncPill`);
  * - lyrics without timing whose sync has not started yet (`sync: null`): no pill, since every
  *   found lyrics get a sync (`start_pending_sync`, once the duration is known; without one for
  *   `DURATION_WAIT_MS`, the hub says `unavailable("no-duration")`) and "no timing" would flash
@@ -46,6 +48,14 @@ export function syncPill(hasLines: boolean, synced: boolean, sync: SyncStatus | 
     unavailable: "syncUnavailable",
   };
   return sync.status === "preparing" ? `${t(keys.preparing, loc)} ${Math.round(sync.percent)}%` : t(keys[sync.status], loc);
+}
+
+/**
+ * The step alone of a pill that says "Syncing to the audio · <step>" (`syncPill`'s text ends with it), or
+ * `null` for any other pill: what the pill shows where its whole text does not fit (`SyncPill`).
+ */
+export function syncPillStep(synced: boolean, sync: SyncStatus | null, loc: Locale = locale()): string | null {
+  return synced ? null : syncStep(sync, loc);
 }
 
 /** The step of a running sync, or `null` once it has ended (corrected or unavailable). */

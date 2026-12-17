@@ -64,7 +64,7 @@
       phase: LyricsPhase;
       cause: NoLyricsCause;
       /** The pill over the lyrics (`cuedSyncPill`, App's, drawn by `syncPillKind`), or `null`. */
-      pill: { text: string; kind: "working" | "done" | "plain" } | null;
+      pill: { text: string; kind: "working" | "done" | "plain"; step?: string | null } | null;
     };
     /** The track's length, for the strip's progress. */
     durationMs: number;
