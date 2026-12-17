@@ -3,7 +3,7 @@
 
 import type { DomFact } from "./check";
 
-/** What the page holds for each fact (`DomFound`): the matches' count, the attributes the fact names and their text. */
+/** What the page holds for each fact (`DomFound`): the matches' count, the attributes the fact names, their text and their box's height. */
 export function DOM_FACTS(facts: readonly DomFact[]): string {
   return `${JSON.stringify(facts)}.map((fact) => {
   const found = Array.from(document.querySelectorAll(fact.selector));
@@ -12,9 +12,40 @@ export function DOM_FACTS(facts: readonly DomFact[]): string {
     count: found.length,
     attrs: found.map((el) => Object.fromEntries(names.map((name) => [name, el.getAttribute(name)]))),
     texts: found.map((el) => (el.textContent ?? "").trim()),
+    heights: found.map((el) => el.getBoundingClientRect().height),
   };
 })`;
 }
+
+/**
+ * Starts reading the backdrop's layers every 4 ms into the page (`LookSample`), dropping any earlier reads;
+ * `LOOK_SAMPLES` stops and takes them. Read in the page, so the reads keep the fade's own clock.
+ */
+export const LOOK_SAMPLER = `(() => {
+  clearInterval(window.__lineaLookTimer);
+  const start = performance.now();
+  const samples = [];
+  window.__lineaLookSamples = samples;
+  const read = () =>
+    samples.push({
+      t: performance.now() - start,
+      layers: Array.from(document.querySelectorAll("[data-look]")).map((el) => ({ look: el.getAttribute("data-look"), opacity: Number(getComputedStyle(el).opacity) })),
+    });
+  read();
+  window.__lineaLookTimer = setInterval(read, 4);
+})()`;
+
+/** Stops the reads `LOOK_SAMPLER` started and returns them. */
+export const LOOK_SAMPLES = `(() => {
+  clearInterval(window.__lineaLookTimer);
+  return window.__lineaLookSamples ?? [];
+})()`;
+
+/** The top layer's opacity while two are drawn (a look fading in), else -1. */
+export const LOOK_MIX = `(() => {
+  const layers = document.querySelectorAll("[data-look]");
+  return layers.length === 2 ? Number(getComputedStyle(layers[1]).opacity) : -1;
+})()`;
 
 /**
  * The boxes of every `[data-contrast="<role>"]`. The rectangle is the union of the `Range.getClientRects()`

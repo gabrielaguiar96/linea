@@ -45,8 +45,9 @@ describe("Backdrop", () => {
     }
   });
 
-  test("the_read_asks_for_every_look_s_cells_at_once", () => {
-    // `lookCells` takes no look: the cells of every look that reads the cover come in the one read.
+  test("the_read_takes_the_cover_and_its_aspect_and_no_look", () => {
+    // `lookCells` is given no look: a change of look reads nothing. Which looks' grids the one read fills
+    // (those that read the cover) is `lookCells`'s, tested in `veil.test.ts`.
     expect(SOURCE).toMatch(/lookCells\(cover, aspect\)/);
   });
 });
