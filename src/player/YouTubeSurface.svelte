@@ -138,7 +138,7 @@
   /** The lyrics' type and side padding (`lyricsText`): below, they start where the strip's text does. */
   const text = $derived(lyricsText(layout));
   /** The strip's text and transport where the layout puts them (`layout.text`): on the video's edges, or 16
-   *  px from the window's side where the video reaches it. */
+   *  px from the window's side where the video reaches it; its line starts `layout.stripGap` under the video. */
   const stripPad = $derived({
     left: layout.text.left - layout.strip.x,
     right: layout.strip.x + layout.strip.width - layout.text.right,
@@ -179,7 +179,7 @@
     <PlayerFrame rect={layout.video} session={stay} placeholder={fixture !== null} {thumbnail} />
   {/key}
 
-  <div class="yt__strip" style={place(layout.strip)} style:padding="0 {stripPad.right}px 0 {stripPad.left}px">
+  <div class="yt__strip" style={place(layout.strip)} style:padding="{layout.stripGap}px {stripPad.right}px 0 {stripPad.left}px">
     <PlayerStrip {title} {detail} {note} {isPlaying} positionMs={lyrics.positionMs} {durationMs} {onPlayPause} {onPrevious} {onNext} />
   </div>
 
