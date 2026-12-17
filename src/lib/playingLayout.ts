@@ -35,12 +35,13 @@ export function anchorScrollTop(row: { offsetTop: number; offsetHeight: number }
 export const WIDE_MIN_COVER = 96;
 
 /** What side by side keeps around the cover: 48 from the left, 64 from the top, 64 between cover and lyrics, 40 on the right. */
-const WIDE = { coverX: 48, coverY: 64, gap: 64, right: 40, lyricsTop: 48, lyricsBottom: 24, metaGap: 16, belowCover: 260, widthShare: 0.366 } as const;
+const WIDE = { coverX: 48, coverY: 64, gap: 64, right: 40, lyricsTop: 48, lyricsBottom: 24, metaGap: 16, belowCover: 260, widthShare: 0.366, anchorShare: 0.48 } as const;
 
 /**
  * Side by side (the wide window): a sharp cover at the left, its meta, progress and transport under it,
  * and the lyrics at its right, down to 24 px from the bottom. The cover is as big as the height and 36.6%
- * of the width allow. The anchor puts the current line at the cover's middle height. A window too short
+ * of the width allow. The anchor puts the current line's middle at 48% of the window's height, as the drawing (lote 1, frame 2)
+ * does: two lines above it and two below, where the cover's middle left room for only one above. A window too short
  * for the least cover (a wide, low one) gives `null`: the caller draws the column, and no measure is
  * ever negative.
  */
@@ -63,7 +64,7 @@ export function wideLayout(
     height: Math.max(0, height - WIDE.lyricsTop - WIDE.lyricsBottom),
   };
   const scroller = lyrics.height - SYNC_PILL_BAND;
-  const raw = scroller > 0 ? (WIDE.coverY + size / 2 - (WIDE.lyricsTop + SYNC_PILL_BAND)) / scroller : 0.5;
+  const raw = scroller > 0 ? (WIDE.anchorShare * height - (WIDE.lyricsTop + SYNC_PILL_BAND)) / scroller : 0.5;
   return {
     cover: { x: WIDE.coverX, y: WIDE.coverY, size },
     meta: { x: WIDE.coverX, y: WIDE.coverY + size + WIDE.metaGap, width: size },

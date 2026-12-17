@@ -45,7 +45,8 @@ describe("playingLayout", () => {
     expect(wide.cover).toEqual({ x: 48, y: 64, size: 300 });
     expect(wide.meta.y).toBe(380);
     expect(wide.lyrics).toEqual({ x: 412, y: 48, width: 368, height: 488 });
-    expect(wide.anchor).toBeCloseTo(0.278, 3);
+    // The current line at 48% of the window, as the drawing: (0.48 × 560 − 48 − 42) / 446.
+    expect(wide.anchor).toBeCloseTo(0.401, 3);
   });
 
   test("the_cover_fits_the_height", () => {
