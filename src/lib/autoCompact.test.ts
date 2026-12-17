@@ -19,7 +19,7 @@ describe("auto-compactar sem letra", () => {
     expect(wantsCompact("none", true, false)).toBe(false);
   });
 
-  test("o DOCK não compacta: encolher para 320×590 o faria CRESCER", () => {
+  test("o DOCK não compacta: encolher para 320×528 o faria CRESCER", () => {
     expect(wantsCompact("none", false, true)).toBe(false);
   });
 
@@ -59,14 +59,14 @@ describe("preset enquanto sem letra", () => {
 
 describe("restauração", () => {
   test("vale enquanto a janela ainda tem o tamanho que aplicamos", () => {
-    expect(restoreStillValid({ width: 320, height: 590 }, { width: 320, height: 590 })).toBe(true);
+    expect(restoreStillValid({ width: 320, height: 528 }, { width: 320, height: 528 })).toBe(true);
   });
 
   test("o dono redimensionou: o tamanho DELE vence e a restauração cai", () => {
-    expect(restoreStillValid({ width: 500, height: 700 }, { width: 320, height: 590 })).toBe(false);
+    expect(restoreStillValid({ width: 500, height: 700 }, { width: 320, height: 528 })).toBe(false);
   });
 
   test("sem compacto aplicado não há o que restaurar", () => {
-    expect(restoreStillValid({ width: 320, height: 590 }, null)).toBe(false);
+    expect(restoreStillValid({ width: 320, height: 528 }, null)).toBe(false);
   });
 });

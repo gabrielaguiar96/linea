@@ -122,7 +122,7 @@ export const OWNER_DECISIONS: { look: OwnerLook[]; author: string[]; plan: strin
   author: [
     "A letra fica alinhada à esquerda (o dono não reclamou no lote 1, mas também não confirmou com todas as letras).",
     "O selo da sincronia ocupa uma faixa reservada acima da letra, e a letra não pula quando ele aparece ou some.",
-    "\"Nada tocando\" usa o formato do mini-player (320 × 590).",
+    "\"Nada tocando\" usa o formato do mini-player (320 × 528).",
     "Na passagem de 1 para 2 colunas há uma troca com animação curta, não um morph contínuo.",
     "Os textos novos: \"Tocar pelo YouTube\" e \"…e a letra aparece aqui\".",
     "O redesenho vem antes do plano 6, e o plano 6 é reapontado para o código novo.",

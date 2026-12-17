@@ -245,7 +245,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     expect(await surfaceIs("nolyrics")).toBe(true);
     expect(await until(async () => {
       const { width, height } = await windowSize();
-      return width === 320 && height === 590;
+      return width === 320 && height === 528;
     })).toBe(true);
     await play("the cure", 60_000);
     expect(await until(async () => {

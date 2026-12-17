@@ -26,7 +26,7 @@ describe("surface", () => {
     expect(surfaceFor({ ...found, width: 420, height: 640 })).toBe("column");
     expect(surfaceFor({ ...found, width: 820, height: 480 })).toBe("wide");
     expect(surfaceFor({ ...found, width: 600, height: 90 })).toBe("bar");
-    expect(surfaceFor({ ...found, phase: "none", width: 320, height: 590 })).toBe("nolyrics");
+    expect(surfaceFor({ ...found, phase: "none", width: 320, height: 528 })).toBe("nolyrics");
   });
 
   test("the bar wins when locked, even tall; no lyrics in the bar stays a bar", () => {
@@ -52,7 +52,7 @@ describe("surface", () => {
     expect(surfaceFor({ ...shown, hasTrack: false, width: 600, height: 600 })).toBe("youtube");
     expect(surfaceFor({ ...shown, width: 600, height: 70 })).toBe("youtube");
     expect(surfaceFor({ ...shown, dockLocked: true, width: 600, height: 70 })).toBe("youtube");
-    expect(surfaceFor({ ...shown, phase: "none", width: 320, height: 590 })).toBe("youtube");
+    expect(surfaceFor({ ...shown, phase: "none", width: 320, height: 528 })).toBe("youtube");
   });
 
   test("entering_youtube_keeps_the_dock_lock_and_the_player_minimum", () => {
@@ -87,7 +87,7 @@ describe("surface", () => {
 
   test("no_compact_decision_before_the_saved_settings", () => {
     // Before the saved settings arrive, a locked bar still reads as unlocked: deciding then could pin a
-    // bar inside the mini-player's 320 × 590.
+    // bar inside the mini-player's 320 × 528.
     expect(compactFor("idle", "idle", false)).toBeNull();
     expect(compactFor("nolyrics", "none", false)).toBeNull();
     expect(compactFor("column", "found", false)).toBeNull();
@@ -102,7 +102,7 @@ describe("surface", () => {
     });
     // From the mini-player: the size before it, as `dock()` does.
     expect(
-      playerEntry({ size: { width: 320, height: 590 }, compact: { width: 320, height: 590 }, sizeBeforeCompact: { width: 820, height: 560 }, lastPlayerSize: [1100, 640] }),
+      playerEntry({ size: { width: 320, height: 528 }, compact: { width: 320, height: 528 }, sizeBeforeCompact: { width: 820, height: 560 }, lastPlayerSize: [1100, 640] }),
     ).toEqual({ back: { width: 820, height: 560 }, target: { width: 1100, height: 640 } });
   });
 
@@ -274,12 +274,12 @@ describe("leaving the player's window", () => {
     // Entered from the mini-player, whose size to come back to is the one before it (600 × 600): while
     // the track still has no lyrics, leaving lands on the mini-player in one step and keeps that size.
     expect(playerExit({ width: 600, height: 600 }, { width: 960, height: 600 }, true)).toEqual({
-      target: { width: 320, height: 590 },
+      target: { width: 320, height: 528 },
       compactFrom: { width: 600, height: 600 },
     });
     // Nothing to go back to: the mini-player all the same, from the size the window has.
     expect(playerExit(null, { width: 960, height: 600 }, true)).toEqual({
-      target: { width: 320, height: 590 },
+      target: { width: 320, height: 528 },
       compactFrom: { width: 960, height: 600 },
     });
   });

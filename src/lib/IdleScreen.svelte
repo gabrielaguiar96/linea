@@ -5,7 +5,7 @@
   import YouTubeMark from "./YouTubeMark.svelte";
 
   /**
-   * Nothing playing (spec 5.2, item 5), in the mini-player's 320 × 590: an empty cover with the note, what
+   * Nothing playing (spec 5.2, item 5), in the mini-player's 320 × 528: an empty cover with the note, what
    * to do, and the white pill that opens Linea's YouTube player, over the gradient of the brand's accent
    * (`IDLE.background`), which is the window's (`FloatingPanel`'s), so the bar's search keeps it. The
    * top bar over it has only ✕, – and the search (`App` gives no "dock" here).

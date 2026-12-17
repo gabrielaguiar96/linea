@@ -336,9 +336,9 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "dock-wide": { ...BASE, name: "dock-wide", cover: COVERS.dark, surface: "dock" },
   /** A barra travada sem música: capa vazia, "Nada tocando" e só o expandir. */
   "dock-idle": { ...BASE, name: "dock-idle", cover: null, title: "", artist: "", hasTrack: false, surface: "dock" },
-  /** Nada tocando (tela 5, 320×590): a capa vazia, os dois textos e o botão do YouTube. */
+  /** Nada tocando (tela 5, 320×528): a capa vazia, os dois textos e o botão do YouTube. */
   idle: { ...BASE, name: "idle", cover: null, title: "", artist: "", lines: [], hasTrack: false, surface: "idle" },
-  /** Sem letra (tela 6, 320×590): a capa nítida no topo, os ícones sobre ela, e "Sem letra para esta música". */
+  /** Sem letra (tela 6, 320×528): a capa nítida no topo, os ícones sobre ela, e "Sem letra para esta música". */
   nolyrics: { ...BASE, name: "nolyrics", cover: COVERS.dark, title: "Let It In", positionMs: 48_000, durationMs: 230_000, lines: [], lyricsPhase: "none" },
   /** A letra não carregou: "A letra não carregou · Verifique sua conexão" e a pílula "Tentar de novo". */
   "nolyrics-stalled": {

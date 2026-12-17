@@ -12,7 +12,7 @@
   import { coverTopScrim, topScrimFor } from "./veil";
 
   /**
-   * No lyrics (spec 5.2, item 6), the mini-player of 320 × 590: the sharp cover edge to edge in the top
+   * No lyrics (spec 5.2, item 6), the mini-player of 320 × 528: the sharp cover edge to edge in the top
    * 320 × 320, the top bar's icons over it on a black that fades out by 96 px (`topScrimFor`), then the
    * title, the artist, the state line, the progress and the transport, over the cover's backdrop.
    *
@@ -21,7 +21,8 @@
    * pill's retry runs (`retrying`, the App's), the line spins and says so, and the pill is locked.
    *
    * The text hangs under the cover and the progress and the transport sit at the bottom, 20/20/18 like
-   * the bottom block (`data-optic="bottom-block"`); the window's spare height goes between the two.
+   * the bottom block (`data-optic="bottom-block"`); the window's spare height goes between the two: at
+   * 320 × 528, the drawing's size (lote 1, frame 4), 35 px over `progressGap` without the retry pill.
    * With `panel` (the bar's search), the search takes the cover's place and the spare height, from under
    * the bar down to the title: the text, the progress and the transport keep their order and their 20/20/18,
    * on the bottom margin, always shown.
