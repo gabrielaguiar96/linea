@@ -1451,3 +1451,41 @@ fn a_slow_load_or_a_cue_is_never_the_anti_bot_screen() {
     rig.player.report(report("b", ReportedState::Unstarted, 0, at));
     assert_eq!(rig.player.state().status, PlayerStatus::Loading);
 }
+
+#[test]
+fn loading_says_whether_the_load_will_play() {
+    let loading = |rig: &Rig| {
+        let state = rig.player.state();
+        (state.status, state.loading_plays)
+    };
+    // A play: the `Load` waiting for the frame, then sent once it is up, until the video plays.
+    let rig = Rig::new(queue_of(&["a", "b"]));
+    rig.player.queue(QueueOp::Play { index: 0 });
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, true), "the frame is coming up");
+    rig.player.frame_ready(rig.player.state().session);
+    assert_eq!(rig.take(), [PlayerCommand::Show, load("a", true, 0)]);
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, true));
+    rig.player.report(report("a", ReportedState::Playing, 0, T));
+    assert_eq!(loading(&rig), (PlayerStatus::Playing, false), "only while loading");
+
+    // A cue: the queue restored when the mode opens loads without playing; a play asked for meanwhile
+    // makes it a play.
+    let rig = restored_at_42s();
+    rig.player.show();
+    rig.player.frame_ready(rig.player.state().session);
+    assert_eq!(rig.take(), [PlayerCommand::Show, load("b", false, 42_000)]);
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, false));
+    assert!(rig.player.act(PlaybackAction::Play, T));
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, true));
+
+    // A minimize while a play loads pauses it: no play is wanted any more, waiting or sent.
+    let rig = Rig::new(queue_of(&["a", "b"]));
+    rig.player.queue(QueueOp::Play { index: 0 });
+    rig.player.set_window(true, true);
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, false), "the waiting Load became a cue");
+    let rig = Rig::new(queue_of(&["a", "b"]));
+    rig.player.queue(QueueOp::Play { index: 0 });
+    rig.player.frame_ready(rig.player.state().session);
+    rig.player.set_window(true, true);
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, false));
+}

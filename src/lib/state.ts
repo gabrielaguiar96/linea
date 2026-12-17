@@ -98,6 +98,8 @@ export interface WirePlayer {
   frameReady: boolean;
   /** Which stay in the mode this is: the page frames one player per stay (Rust `PlayerState::session`). */
   session: number;
+  /** While `loading`, the load plays once it can (a play asked for, not a cue). `false` outside `loading`. */
+  loadingPlays: boolean;
 }
 
 export interface WireState {
@@ -222,13 +224,15 @@ export function trackKey(view: ViewState): string {
 /** Whether the play/pause button shows "pause" (and a press pauses). The one owner of that rule:
  *  - Linea's own player is the source (`videoId` set, a player present): the player's status, since
  *    its clock may hold while it plays (an ad that reports PLAYING with the content's time standing
- *    still). Playing, buffering and loading are on their way to sound, so they show "pause".
+ *    still). Playing and buffering are on their way to sound, so they show "pause"; loading shows it
+ *    only when the load will play (`loadingPlays`), as YouTube and Apple Music do while a play
+ *    buffers, and "play" while it only cues the item.
  *  - Any other source: its clock. A player kept around while the system plays something else is
  *    not what the button drives. */
 export function transportPlaying(view: Pick<ViewState, "videoId" | "player" | "clock">): boolean {
   if (view.videoId !== null && view.player !== null) {
     const status = view.player.status.status;
-    return status === "playing" || status === "buffering" || status === "loading";
+    return status === "playing" || status === "buffering" || (status === "loading" && view.player.loadingPlays);
   }
   return view.clock?.playing ?? false;
 }

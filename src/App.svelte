@@ -77,7 +77,16 @@
   /** Linea's YouTube player: the fixture's queue in the rig, the state's otherwise. */
   const player = $derived<WirePlayer | null>(
     fixture?.youtube
-      ? { queue: fixture.youtube.queue, current: fixture.youtube.current, status: fixture.youtube.status, shown: true, visible: true, frameReady: true, session: 0 }
+      ? {
+          queue: fixture.youtube.queue,
+          current: fixture.youtube.current,
+          status: fixture.youtube.status,
+          shown: true,
+          visible: true,
+          frameReady: true,
+          session: 0,
+          loadingPlays: fixture.youtube.status.status === "loading" && fixture.isPlaying,
+        }
       : view.player,
   );
   const playerShown = $derived(player?.shown ?? false);
@@ -424,7 +433,7 @@
         pill: pillShown,
       }}
       {durationMs}
-      isPlaying={fixture?.youtube ? fixture.youtube.status.status === "playing" : playing}
+      isPlaying={fixture?.youtube ? transportPlaying({ videoId: "", player, clock: null }) : playing}
       onRetry={fixture ? noop : retryNow}
       {retrying}
       fixture={fixture?.youtube ? { tab: fixture.youtube.tab, query: fixture.youtube.query, results: fixture.youtube.results, searching: fixture.youtube.searching, error: fixture.youtube.error } : null}
