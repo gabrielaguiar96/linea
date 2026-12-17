@@ -503,6 +503,7 @@
             <PlayingTwoCol
               title={shown.title}
               artist={shown.artist}
+              {hasTrack}
               isPlaying={playing}
               {positionMs}
               {durationMs}

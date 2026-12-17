@@ -37,6 +37,7 @@
   let {
     title,
     artist,
+    hasTrack,
     isPlaying = true,
     positionMs = 0,
     durationMs = 0,
@@ -72,6 +73,11 @@
   }: {
     title: string;
     artist: string;
+    /**
+     * Há uma faixa (o `hasTrack` do App, como o da barra): sem ela, os estados da letra dizem "nada
+     * tocando". Nunca o título vazio, que um player MPRIS pode mandar por um instante com a faixa já ali.
+     */
+    hasTrack: boolean;
     isPlaying?: boolean;
     positionMs?: number;
     durationMs?: number;
@@ -155,9 +161,6 @@
       durationMs,
     }),
   );
-
-  /** `!title.isEmpty`: o mesmo portão que o `noLyricsCollapsed` do view model usa. */
-  const hasTrack = $derived(title !== "");
 
   /**
    * Tocar numa linha busca aquele trecho. Sem duração não há fração honesta, e com tempo aproximado o
