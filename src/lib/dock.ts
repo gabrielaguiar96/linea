@@ -48,13 +48,16 @@ export const DOCK = {
   nextPx: 13,
   nextAlpha: 0.5,
   progress: 2,
+  /** The progress's bottom edge above the bar's (lote 1, frame 3: 6 drawing px, ~7 px). */
+  progressInset: 7,
   padX: 12,
   gap: 12,
 } as const;
 
 /**
  * The progress, drawn inside the bar: from after the cover (`padX + cover + gap`) to `gap` before the
- * transport (`transportLeft`), on the bar's bottom edge, so it never touches the rounded corners.
+ * transport (`transportLeft`), `progressInset` above the bar's bottom edge, so it never touches the
+ * rounded corners.
  */
 export function dockProgressRect(
   width: number,
@@ -63,7 +66,7 @@ export function dockProgressRect(
 ): { x: number; width: number; y: number; height: number } {
   const x = DOCK.padX + DOCK.cover + DOCK.gap;
   const end = Math.min(transportLeft - DOCK.gap, width - DOCK.padX);
-  return { x, width: Math.max(0, end - x), y: height - DOCK.progress, height: DOCK.progress };
+  return { x, width: Math.max(0, end - x), y: height - DOCK.progressInset - DOCK.progress, height: DOCK.progress };
 }
 
 /**

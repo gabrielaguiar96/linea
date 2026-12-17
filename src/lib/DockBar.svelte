@@ -13,8 +13,8 @@
   /**
    * The bar: the whole window is one strip. The cover (48), the current line big on one row (ellipsis, never
    * shrunk), the next line under it, and on the right previous, play/pause, next and expand, always drawn.
-   * The progress runs inside the bar, from after the cover to before the transport, 2 px on its bottom edge,
-   * so it never crosses the rounded corners. One backdrop, the same as every screen.
+   * The progress runs inside the bar, from after the cover to before the transport, 2 px tall and 7 px above
+   * its bottom edge (`DOCK.progressInset`), so it never crosses the rounded corners. One backdrop, the same as every screen.
    *
    * With no track (`hasTrack` false, the locked bar with nothing playing) it stays a bar: an empty cover, "Nothing
    * playing" where the line goes, only the expand on the right and no progress.

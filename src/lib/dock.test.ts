@@ -139,12 +139,13 @@ describe("dock travado", () => {
 
 describe("the bar", () => {
   test("the_bar_values", () => {
-    expect(DOCK).toEqual({ cover: 48, coverRadius: 8, linePx: 17, lineWeight: 750, nextPx: 13, nextAlpha: 0.5, progress: 2, padX: 12, gap: 12 });
+    expect(DOCK).toEqual({ cover: 48, coverRadius: 8, linePx: 17, lineWeight: 750, nextPx: 13, nextAlpha: 0.5, progress: 2, progressInset: 7, padX: 12, gap: 12 });
   });
 
   test("the_progress_runs_inside_the_bar", () => {
-    // From after the cover (12 + 48 + 12) to 12 before the transport, never touching the corners.
-    expect(dockProgressRect(420, 70, 300)).toEqual({ x: 72, width: 216, y: 68, height: 2 });
+    // From after the cover (12 + 48 + 12) to 12 before the transport, 7 above the bottom edge, never
+    // touching the corners.
+    expect(dockProgressRect(420, 70, 300)).toEqual({ x: 72, width: 216, y: 61, height: 2 });
   });
 });
 
