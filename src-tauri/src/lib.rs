@@ -63,7 +63,7 @@ pub fn run() {
             // on `main` (created here, not from the config, to have its `on_new_window`).
             let context = AppContext::new(app.handle()).inspect_err(|error| startup_failed(&mut std::io::stderr(), error))?;
             app.manage(context);
-            player::window::build_main(app.handle())?;
+            player::premium::allow_youtube_cookies(|| player::window::build_main(app.handle()))?;
             window::install_tray(app.handle());
             start_ticker(app.handle());
             #[cfg(unix)]
