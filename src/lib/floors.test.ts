@@ -15,7 +15,6 @@ import {
   PILL,
   PROGRESS,
   REASON_INK,
-  REASON_LIT_INK,
   TOP_BAR,
   WIDE_COVER,
   auxLook,
@@ -50,9 +49,6 @@ const SHIPPED: [string, number, ContrastRole][] = [
   ["played row detail", LIST.playedAlpha * LIST.detailAlpha, "inactive"],
   ["played row control", LIST.playedAlpha * LIST.controlAlpha, "inactive"],
   ["played row disabled control", LIST.playedAlpha * disabledInk(LIST.playedAlpha), "inactive"],
-  ["lit row detail and controls", LIST.litAlpha, "meta"],
-  ["lit row disabled control", disabledInk(1, true), "inactive"],
-  ["lit played row disabled control", LIST.playedAlpha * disabledInk(LIST.playedAlpha, true), "inactive"],
   ["no-lyrics status", NO_LYRICS.statusAlpha, "meta"],
   ["an action while it runs", BUSY_ACTION_ALPHA, "inactive"],
   ["idle detail", IDLE.detailAlpha, "meta"],
@@ -63,7 +59,7 @@ const SHIPPED: [string, number, ContrastRole][] = [
 const WHITE: RGB = { r: 1, g: 1, b: 1 };
 const unit = (c: { r: number; g: number; b: number }): RGB => ({ r: c.r / 255, g: c.g / 255, b: c.b / 255 });
 const ratio = (ink: RGB, alpha: number, bg: RGB) => contrastRatio(relativeLuminance(over(ink, alpha, bg)), relativeLuminance(bg));
-/** White 10%, the lit row's highlight (`LIST.highlight`). */
+/** White 10%, the lit row's highlight (`LIST.highlight`), read from its CSS. */
 const HIGHLIGHT = whiteAlpha(LIST.highlight);
 
 /** Every grey backdrop on which a look's white floors hold bare: what the veil guarantees. */
@@ -109,23 +105,33 @@ describe("floors", () => {
     expect(auxLook(lineLook(0, 5, true)).opacity).toBeLessThan(INACTIVE_FLOOR);
   });
 
-  test("a_lit_rows_inks_hold_their_floors_over_its_highlight", () => {
-    expect(HIGHLIGHT).toBe(0.1);
+  test("a_lit_row_keeps_the_drawn_inks_and_each_holds_its_roles_floor_ink_over_the_highlight", () => {
+    // A lit row is measured by a floor derived from its role's (`LitRole`): the floor's ink over the
+    // highlight on the brightest held grey. Every ink a lit row draws, on every held grey, keeps at least
+    // what the floor's own ink keeps there, so the derived floor holds wherever the role's floor does.
+    expect(HIGHLIGHT).toBe(LIST.highlightAlpha);
+    const inks: [string, RGB, number, "meta" | "control" | "inactive"][] = [
+      ["title", WHITE, 1, "meta"],
+      ["detail", WHITE, LIST.detailAlpha, "meta"],
+      ["control", WHITE, LIST.controlAlpha, "control"],
+      ["disabled control", WHITE, disabledInk(1), "inactive"],
+      ["played title", WHITE, LIST.playedAlpha, "meta"],
+      ["played detail", WHITE, LIST.playedAlpha * LIST.detailAlpha, "inactive"],
+      ["played control", WHITE, LIST.playedAlpha * LIST.controlAlpha, "inactive"],
+      ["played disabled control", WHITE, LIST.playedAlpha * disabledInk(LIST.playedAlpha), "inactive"],
+      ["reason", unit(REASON_INK), 1, "meta"],
+      ["played reason", unit(REASON_INK), LIST.playedAlpha, "inactive"],
+    ];
     for (const look of Object.values(BACKDROP_LOOKS)) {
-      const { meta, inactive } = look.floors;
       for (const bare of heldGreys(look.floors)) {
         const lit = over(WHITE, HIGHLIGHT, bare);
-        expect(ratio(WHITE, LIST.litAlpha, lit)).toBeGreaterThanOrEqual(meta.min);
-        expect(ratio(WHITE, disabledInk(1, true), lit)).toBeGreaterThanOrEqual(inactive.min);
-        expect(ratio(WHITE, LIST.playedAlpha * disabledInk(LIST.playedAlpha, true), lit)).toBeGreaterThanOrEqual(inactive.min);
-        expect(ratio(unit(REASON_LIT_INK), 1, lit)).toBeGreaterThanOrEqual(meta.min);
-        expect(ratio(unit(REASON_LIT_INK), LIST.playedAlpha, lit)).toBeGreaterThanOrEqual(inactive.min);
-        // Unlit, the reason's own orange holds bare, as white at the meta floor does.
-        expect(ratio(unit(REASON_INK), 1, bare)).toBeGreaterThanOrEqual(meta.min);
+        for (const [name, ink, alpha, role] of inks) {
+          const floor = look.floors[role];
+          expect(ratio(ink, alpha, lit), `lit ${name}`).toBeGreaterThanOrEqual(ratio(WHITE, floor.alpha, lit) - 1e-9);
+          // Unlit, the same ink holds its role's floor bare, as white at the floor's alpha does.
+          expect(ratio(ink, alpha, bare), name).toBeGreaterThanOrEqual(ratio(WHITE, floor.alpha, bare) - 1e-9);
+        }
       }
-      // The drawn 0.62 does not hold there, which is why a lit row's inks rise.
-      const worst = heldGreys(look.floors).at(-1) as RGB;
-      expect(ratio(WHITE, LIST.detailAlpha, over(WHITE, HIGHLIGHT, worst))).toBeLessThan(meta.min);
     }
   });
 });

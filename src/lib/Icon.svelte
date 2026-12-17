@@ -1,6 +1,7 @@
 <!-- Origem: lyric-overlay-plus 346c2e17:src/lib/Icon.svelte -->
 <script lang="ts">
   import { ICON_VIEWBOX, ICONS, type IconName } from "./icons";
+  import type { LitRole } from "./look";
 
   /**
    * Um ícone do Phosphor.
@@ -17,7 +18,7 @@
     rotate = 0,
     /** A mark for the gallery's measurement (`data-contrast`), on the `svg`: an icon counts by its own box. */
     contrast = undefined,
-  }: { name: IconName; size?: number; rotate?: number; contrast?: "control" | "inactive" | "meta" } = $props();
+  }: { name: IconName; size?: number; rotate?: number; contrast?: "control" | "inactive" | "meta" | LitRole } = $props();
 </script>
 
 <svg

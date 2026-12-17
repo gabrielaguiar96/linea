@@ -224,21 +224,27 @@ export const SHEET_FLOORS = {
 
 /**
  * Meta text in a colour of its own: the queue's reason an item does not play (`QueueRow`). The orange of
- * before (#f0a35b, hue 29°) lightened to 76% lightness, so it keeps the meta floor wherever white at the
- * floor's alpha does: #f0a35b fell to 2.17:1 over the column's brightest backdrop, this one keeps 2.76:1.
- * The veil holds it as it holds the white floors (`veil.ts`).
+ * before (#f0a35b, hue 29°, saturation 83%) at 78% lightness, the darkest of that family that keeps every
+ * floor white at the floor's alpha keeps: the meta floor bare (#f0a35b fell to 2.17:1 over the column's
+ * brightest backdrop; this one keeps 2.87:1), and a lit row's (`LitRole`) over the row's highlight. The
+ * veil holds it as it holds the white floors (`veil.ts`).
  */
-export const REASON_INK = { r: 245, g: 192, b: 143 } as const;
+export const REASON_INK = { r: 246, g: 197, b: 152 } as const;
 export const REASON_COLOR = `rgb(${REASON_INK.r}, ${REASON_INK.g}, ${REASON_INK.b})`;
+
 /**
- * The reason in a lit row (the current item, a row under the pointer), as the lit row's white inks rise
- * (`LIST.litAlpha`): the same hue at 85% lightness keeps the meta floor over the row's highlight.
+ * The role of text in a lit row (the current queue item, a row under the pointer), measured over the row's
+ * highlight (`LIST.highlight`): its floor is derived from the role's own, as the drawings set it: the
+ * floor's ink over the highlight laid on the brightest grey where the role's floor holds (the gallery's
+ * `roleMin`). So a lit row keeps the drawn inks (its detail 0.62, its controls 0.6) and asks the veil for
+ * nothing: the highlight is part of the drawing.
  */
-export const REASON_LIT_INK = { r: 249, g: 216, b: 185 } as const;
-export const REASON_LIT_COLOR = `rgb(${REASON_LIT_INK.r}, ${REASON_LIT_INK.g}, ${REASON_LIT_INK.b})`;
+export type LitRole = `lit-${"meta" | "control" | "inactive"}`;
 
 export const LIST = {
   highlight: "rgba(255,255,255,0.10)",
+  /** The highlight's white (`highlight`), which a lit row's floors are derived over (`LitRole`). */
+  highlightAlpha: 0.1,
   radius: 10,
   sectionPx: 11,
   /** A queue section's heading: its 15 px line, 12 px above it and 4 below (`QueuePanel`, `QUEUE_HEADING`). */
@@ -251,15 +257,6 @@ export const LIST = {
   controlAlpha: 0.6,
   disabledAlpha: 0.3,
   playedAlpha: 0.6,
-  /**
-   * A lit row's inks (the current queue item, a row under the pointer). Over the row's highlight (white
-   * 10%) the backdrop is lighter, so its detail and its controls rise to what keeps the meta floor there
-   * wherever the backdrop keeps it bare: 0.72 (the drawn 0.62 falls to 2.65:1 over a near-white cover's lit
-   * row; holding it through the veil instead would darken the drawings' own covers, Dirty Wings by 0.10
-   * and The Beautiful Machine by 0.09). A disabled control there keeps the inactive floor at 0.33.
-   */
-  litAlpha: 0.72,
-  litDisabledAlpha: 0.33,
   titlePx: 14,
   /**
    * A row's title, on one line cut with "…" (`fitText`), in a 17 px line box; the detail's line box puts its
@@ -286,11 +283,10 @@ export const LIST = {
 
 /**
  * A disabled control's white in a row dimmed whole to `rowAlpha` (a played queue row): `LIST.disabledAlpha`,
- * raised so that once the row has multiplied it, it is never under the inactive floor (`INACTIVE_FLOOR`),
- * or, in a lit row, under the lit row's (`LIST.litDisabledAlpha`).
+ * raised so that once the row has multiplied it, it is never under the inactive floor (`INACTIVE_FLOOR`).
  */
-export function disabledInk(rowAlpha: number, lit = false): number {
-  return Math.max(LIST.disabledAlpha, (lit ? LIST.litDisabledAlpha : INACTIVE_FLOOR) / rowAlpha);
+export function disabledInk(rowAlpha: number): number {
+  return Math.max(LIST.disabledAlpha, INACTIVE_FLOOR / rowAlpha);
 }
 
 export const SEARCH = {
