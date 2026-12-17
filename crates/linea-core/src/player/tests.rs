@@ -1451,3 +1451,78 @@ fn a_slow_load_or_a_cue_is_never_the_anti_bot_screen() {
     rig.player.report(report("b", ReportedState::Unstarted, 0, at));
     assert_eq!(rig.player.state().status, PlayerStatus::Loading);
 }
+
+/// Signing in or out of YouTube frames a new player without leaving the mode: the clock freezes, the
+/// stay changes, and the new frame plays the item from where it was.
+#[test]
+fn reframe_starts_a_new_stay_where_the_video_was() {
+    let rig = playing(&["a", "b"], 0);
+    let before = rig.player.state();
+    rig.at(T + 5_000);
+    rig.player.reframe();
+    assert_eq!(rig.take(), [PlayerCommand::Pause], "only the old frame's pause: the new one is not there yet");
+    let state = rig.player.state();
+    assert!(state.shown && state.visible && !state.frame_ready, "the mode stays open");
+    assert_eq!(state.session, before.session + 1, "a new stay: the page frames a new player");
+    assert_eq!(state.status, PlayerStatus::Loading);
+    let np = rig.player.current().expect("the paused clock stays");
+    assert!(!np.playing);
+    assert_eq!(np.position_now(T + 60_000), 15_000);
+    assert_eq!(rig.saved.lock().unwrap().last().unwrap().position_ms, 15_000, "the position is saved");
+    // The old frame's late ready and reports count no more.
+    rig.player.frame_ready(before.session);
+    rig.player.report(report("a", ReportedState::Playing, 16_000, T + 6_000));
+    assert_eq!(rig.take(), []);
+    assert!(!rig.player.current().unwrap().playing);
+    rig.player.frame_ready(state.session);
+    assert_eq!(rig.take(), [load("a", true, 15_000)]);
+}
+
+#[test]
+fn reframe_keeps_a_paused_video_paused() {
+    let rig = playing(&["a"], 0);
+    rig.player.report(report("a", ReportedState::Paused, 12_000, T + 1_000));
+    rig.at(T + 9_000);
+    rig.player.reframe();
+    rig.take();
+    rig.player.frame_ready(rig.player.state().session);
+    assert_eq!(rig.take(), [load("a", false, 12_000)]);
+}
+
+#[test]
+fn reframe_while_the_frame_comes_up_keeps_the_waiting_load() {
+    let rig = Rig::new(queue_of(&["a", "b"]));
+    rig.player.queue(QueueOp::Play { index: 1 });
+    assert_eq!(rig.take(), [PlayerCommand::Show]);
+    let session = rig.player.state().session;
+    rig.player.reframe();
+    assert_eq!(rig.take(), []);
+    assert_eq!(rig.player.state().session, session + 1);
+    rig.player.frame_ready(session);
+    assert_eq!(rig.take(), [], "the frame of the old stay");
+    rig.player.frame_ready(session + 1);
+    assert_eq!(rig.take(), [load("b", true, 0)]);
+}
+
+#[test]
+fn reframe_with_the_mode_closed_does_nothing() {
+    let rig = playing(&["a"], 0);
+    rig.player.leave();
+    rig.take();
+    let (state, saves) = (rig.player.state(), rig.saves());
+    rig.player.reframe();
+    assert_eq!(rig.take(), []);
+    assert_eq!(rig.player.state(), state);
+    assert_eq!(rig.saves(), saves);
+}
+
+#[test]
+fn reframe_while_minimized_never_plays_out_of_sight() {
+    let rig = playing(&["a"], 0);
+    rig.player.set_window(true, true);
+    assert_eq!(rig.take(), [PlayerCommand::Pause]);
+    rig.player.reframe();
+    assert_eq!(rig.take(), [PlayerCommand::Pause]);
+    rig.player.frame_ready(rig.player.state().session);
+    assert_eq!(rig.take(), [load("a", false, 10_000)], "cued, and the window is not shown");
+}
