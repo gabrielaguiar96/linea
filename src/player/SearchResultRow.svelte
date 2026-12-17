@@ -6,6 +6,7 @@
   import { t } from "../lib/i18n";
   import { LIST, SEARCH } from "../lib/look";
   import type { SearchResult } from "../lib/state";
+  import { addButton } from "./addButton";
   import { fitText } from "./ellipsize";
   import { songBackdropOf } from "./songArt";
   import { THUMB } from "./thumb";
@@ -14,14 +15,15 @@
    * One search result, a loose row on the window's background (no card, no glass: the hover lights it
    * with `LIST.highlight`). Pressing the row plays the video (added next, and played); the ＋ adds it to the
    * end of the queue, in both windows (the regular window's queue is the one the YouTube mode shows under
-   * "Up next"), and shows ✓ for `SEARCH.addedMs` once the queue has it. The title is one line, cut with "…"
+   * "Up next"), and shows ✓ for `SEARCH.addedMs` once the queue has it; a press while the add is in flight
+   * or while ✓ shows is ignored (`addButton`). The title is one line, cut with "…"
    * by graphemes (`fitText`, which keeps the whole title as the node's name and `title`); the row's play
    * button is named with it too.
    *
    * Where the ＋ sits is one rule, by the row's width (`SEARCH.addBesideMin`, 374 px): in a row that wide or
    * wider (the panel below the video; beside it from 398 px) it is centred on the row at its right, as drawn
    * (lote 2, frame 7), and both lines give way beside it; in a narrower one (the column's 356 px rows; the
-   * panel beside the video, 288 to 440 px; the 320 px windows; the narrowest row is 264 px) it sits on the
+   * panel beside the video, 288 to 397 px; the 320 px windows; the narrowest row is 264 px) it sits on the
    * title's row, the title gives way beside it, and the detail line (kind, channel, length) takes the text's
    * whole width under both, so the drawn detail shows whole. There the ＋ never sets the title row's
    * height: the row is the title's line (`LIST.titleLine`), so the two baselines are 16 px apart as drawn,
@@ -45,7 +47,8 @@
   let backdrop = $state<string | null>(null);
   /** The ＋ shows ✓: the queue took this result a moment ago. */
   let added = $state(false);
-  let addedTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The ＋'s rule (`addButton`): one add per press, none while one is in flight or ✓ shows. */
+  const adder = addButton((value) => (added = value));
 
   // Thumbnails as `data:`, in the page's memory only (the command keeps i.ytimg.com off the disk).
   $effect(() => {
@@ -66,19 +69,12 @@
     };
   });
 
-  $effect(() => () => clearTimeout(addedTimer));
+  // The row unmounted: ✓ is never shown nor reverted on it again, even by an add still in flight.
+  $effect(() => () => adder.dispose());
 
   /** Adds the result; ✓ only once the queue has it (a refused add shows nothing). */
   function add() {
-    if (!onAdd) return;
-    void onAdd().then(
-      () => {
-        clearTimeout(addedTimer);
-        added = true;
-        addedTimer = setTimeout(() => (added = false), SEARCH.addedMs);
-      },
-      () => {},
-    );
+    if (onAdd) adder.press(onAdd);
   }
 </script>
 
