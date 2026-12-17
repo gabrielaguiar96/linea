@@ -2,12 +2,16 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
 
-  let { children }: { children: Snippet } = $props();
+  /**
+   * `background`: the surface's own ground, in place of the substrate, under everything the window
+   * draws (the idle screen's brand gradient stays under the bar's search when it opens over it).
+   */
+  let { children, background = undefined }: { children: Snippet; background?: string } = $props();
 </script>
 
 <!-- The window stays transparent for its rounded corners and attached mode.
      The floating shell owns the readable substrate, including before playback. -->
-<div class="floating-panel" data-tauri-drag-region>
+<div class="floating-panel" style:background data-tauri-drag-region>
   {@render children()}
 </div>
 
