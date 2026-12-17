@@ -77,31 +77,34 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
   - No modo lado a lado e no modo YouTube, o fundo também é um só. A letra não tem painel próprio.
   - No YouTube, a imagem do fundo é a miniatura do vídeo.
   - **A coluna é a exceção** [dono, 2026-12-17; `coluna-capa-nitida.png`]: o fundo é a própria capa, quase nítida (blur de 2,5 px), com brilho 0,58 e sem saturação, cobrindo a janela e ampliada um pouco além das bordas (640 px para a janela de 600), para o blur nunca mostrar borda mole. Por cima vai um degradê preto que escurece até o bloco de baixo: 25% no topo, 20% a 20% da altura, 35% a 55%, 75% a 76% e 88% embaixo. O bloco de baixo fica na ponta escura, sem gradiente próprio. O lado a lado (que já mostra a capa nítida de 300×300), o modo YouTube, a barra, "nada tocando" e "sem letra" continuam com o fundo borrado. A troca é pela disposição desenhada: o lado a lado que fica baixo demais para a capa vira coluna e usa o fundo da coluna.
-  - Para capas claras, o véu escurece mais, pela luminância da parte mais clara da capa, medida como o fundo a desenha, já borrada. O `coverTint.ts` só lê a borda, então a medida é nova. A regra exata fica com quem constrói, mas os contrastes da seção 6 precisam passar. Na coluna, a capa é medida numa grade fina (128 células de lado: uma célula tem ~5 px da capa desenhada, e o blur de 2,5 px não apaga um ponto claro desse tamanho), sob o preto mais leve do degradê (20%). Das seis capas das fixtures, três pedem véu a mais na coluna: Dirty Wings 9% (a lua branca), Ashes 8% e Standard Deviations 7%; The Beautiful Machine, Per Aspera e Addressed to the Stars, nenhum.
+  - Para capas claras, o véu escurece mais, pela luminância da parte mais clara da capa, medida como o fundo a desenha, já borrada. O `coverTint.ts` só lê a borda, então a medida é nova. A regra exata fica com quem constrói, mas os contrastes da seção 6 precisam passar. Na coluna, a capa é medida numa grade fina (128 células de lado: uma célula tem ~5 px da capa desenhada, e o blur de 2,5 px não apaga um ponto claro desse tamanho), sob o preto mais leve do degradê (20%), e os pisos são os do desenho aprovado (seção 6): o pior fundo dele é a lua branca de Dirty Wings, e nenhuma capa é mais clara que o branco, então nenhuma pede véu a mais na coluna. Das seis capas das fixtures e da quase branca gerada, nenhuma pede véu a mais na coluna (antes: Dirty Wings 9%, Ashes 8% e Standard Deviations 7%).
 - **Letra:**
   - alinhada à esquerda [dono, aceitou no lote 1 e não pediu centralizada];
   - Inter com peso ~750, espaçamento −0,01 em, altura de linha 1,18 e intervalo de ~0,55 em entre linhas;
-  - a linha atual em branco 100%; a anterior em ~30%; a próxima em ~40%; as que estão a duas ou mais de distância em ~28%, com desfoque de ~1,2 px;
-  - tamanhos **na tela, com a escala padrão**: 30 px na coluna (380 de largura), 32 no lado a lado, 28 no YouTube ao lado e 24 nas janelas pequenas;
+  - a linha atual em branco 100%;
+  - no lado a lado e no YouTube (lote 1, quadro 2; lote 2, quadros 5 e 8): a anterior em ~30%; a próxima em ~40%; as que estão a duas ou mais de distância em ~28%; as que estão duas ou mais **abaixo** da atual levam um desfoque de ~1,2 px, e as de cima ficam nítidas;
+  - na coluna (`coluna-capa-nitida.png`): as duas linhas antes da atual e a seguinte em branco 45%, todas nítidas; as mais distantes caem a partir daí nas mesmas razões de antes: 42% acima (45% × 28/30) e 31,5% abaixo (45% × 28/40);
+  - tamanhos **na tela, com a escala padrão**: 30 px na coluna (380 de largura), 32 no lado a lado, 28 no YouTube ao lado (com a janela de ~900 px do desenho, um painel de 324 px; antes a referência era o painel de 396 px da janela de 1100, e o desenho ficava com 24) e 24 nas janelas pequenas;
   - a escala de texto (`LYRIC_TEXT_SCALE`) passa a valer em relação à escala padrão, que vale 1;
   - o tamanho cresce com a largura da janela, proporcional a esses pontos de referência, até 40 px [autor];
   - na coluna cabem ~5 linhas visíveis, não 11;
-  - na coluna, sobre a capa quase nítida, toda linha (a atual e as apagadas) leva uma sombra suave, `0 1px 10px` em preto 45% [dono, 2026-12-17]. A sombra fica inteira em toda linha, como no desenho: as linhas apagadas se apagam pela cor do texto (o mesmo branco 30%, 40% ou 28% de antes), não pela opacidade, que esmaeceria a sombra junto.
-- **Linha auxiliar** (tradução e romanização, plano 6): fica sob a linha original, em 0,72× da fonte, com a opacidade da linha dona × 0,75, como o dono decidiu no plano 6 (decisão 8). Peso ~500 [autor]. Não aparece na barra. Não foi desenhada nos lotes; quem constrói faz uma captura com ela e mostra ao dono junto com a galeria.
+  - na coluna, sobre a capa quase nítida, toda linha (a atual e as apagadas) leva uma sombra suave, `0 1px 10px` em preto 45% [dono, 2026-12-17]. A sombra fica inteira em toda linha, como no desenho: as linhas apagadas se apagam pela cor do texto (o branco 45%, 42% ou 31,5% da coluna), não pela opacidade, que esmaeceria a sombra junto.
+- **Linha auxiliar** (tradução e romanização, plano 6): fica sob a linha original, em 0,72× da fonte, com a opacidade da linha dona × 0,75, sem piso próprio (sob a anterior de 30%, ela fica em 22,5%), como o dono decidiu no plano 6 (decisão 8). O contraste dela tem um piso derivado do da linha dona: o branco a 0,75× o alfa do piso da linha, sobre o fundo mais claro em que o piso da linha vale exato (na galeria, os papéis `aux-current`, `aux-meta` e `aux-inactive`). Ela vale onde a linha dona vale e nunca pede véu a mais. Peso ~500 [autor]. Não aparece na barra. Não foi desenhada nos lotes; quem constrói faz uma captura com ela e mostra ao dono junto com a galeria.
 - **Barra do topo** (48 px):
   - à esquerda, ✕ e –; à direita, as ações que a janela tem hoje (`PlayerChrome.svelte`);
   - ícones de traço com 16 px e traço de 1,6, em branco 75%, sem círculo nem borda em volta;
   - a ação ativa, como o painel aberto no YouTube, ganha um fundo branco de 16% com cantos de 7 px.
-  - Os ícones dos desenhos ilustram o estilo; o conjunto de ações é o de hoje:
-    - na janela normal, "encolher para barra" e "busca";
-    - no modo YouTube, "sair do YouTube", "letra", "fila" e "busca".
-  - A fila só existe no modo YouTube. O ícone de fila do desenho da coluna é ilustrativo e não entra na janela normal.
+  - Os ícones seguem os desenhos:
+    - na janela normal, "fila" (≡: três linhas a partir da esquerda, cada uma mais curta), "encolher para barra" (um quadrado de cantos redondos dividido ao meio, o desenho de duas metades) e "busca", nessa ordem, como o lote 1 desenha na coluna e no lado a lado. "Encolher para barra" só aparece onde a janela pode encolher (coluna e lado a lado);
+    - no modo YouTube, "sair do YouTube" (uma diagonal com setas para fora nas duas pontas, ↗↙), "letra" (♫, duas colcheias unidas), "fila" (≡) e "busca", como o lote 2 desenha.
+  - Os botões ficam a 30 px de centro a centro, como em todos os desenhos (lote 1: ✕ – 28,8, ≡ ▭ ⌕ 29,7 a 30,8; lote 2: 30); "sair do YouTube" fica a 52 px da primeira aba.
+  - A fila da janela normal é a mesma do modo YouTube (`QueuePanel`), aberta pelo ≡ como painel no lugar da letra, como a busca: sobre a coluna, o lado a lado, a tela sem letra e "nada tocando". Tocar um item segue a regra da fila: o Linea mostra a janela, abre o modo YouTube e toca o item. Subir, descer e tirar um item funcionam como no modo YouTube. A lista termina 14 px acima do fim do painel, como a da busca. Em "nada tocando" o desenho só tem a busca; o ≡ entra ali também porque o "+" da busca põe itens na fila nessa tela, e é a fila que os mostra.
   - Todo ícone mantém o seu `aria-label` e a sua dica.
 - **Bloco de baixo** (coluna, sem letra e avisos):
   - sempre visível [dono];
   - margens de 20 px dos lados e 18 px embaixo;
-  - uma linha com o título (14 px, peso 650) e o artista (13 px, branco 62%), começando na margem de 20 px. Na coluna não há miniatura da capa: a capa já é o fundo e não se repete sobre os controles [dono, 2026-12-17];
-  - a barra de progresso: 4 px de altura, trilho em branco 22% e parte tocada em branco 85%; abaixo dela, o tempo tocado e o que falta ("−2:23"), em 10,5 px e números tabulares;
+  - uma linha com o título e o artista, começando na margem de 20 px: na coluna, como o desenho aprovado (`coluna-capa-nitida.png`), o título em 15 px negrito e o artista em 15 px branco 65%, em linhas de 1,35; sem letra e no YouTube, o título em 14 px peso 650 e o artista em 13 px branco 62%. Na coluna não há miniatura da capa: a capa já é o fundo e não se repete sobre os controles [dono, 2026-12-17];
+  - a barra de progresso: 4 px de altura; abaixo dela, o tempo tocado e o que falta ("−2:23"), em números tabulares. Na coluna, como o desenho aprovado, trilho em branco 25%, parte tocada em branco e tempos em 11 px branco 65%; nas outras telas, trilho em branco 22%, parte tocada em branco 85% e tempos em 10,5 px branco 62%;
   - o transporte: anterior, pausa/tocar e próxima, em glifos cheios brancos, sem círculo, com ~32 px entre eles;
   - na coluna, a ponta escura do degradê do fundo (75% a 88% de preto) separa o bloco da letra; o bloco não tem gradiente próprio [dono, 2026-12-17; antes, um gradiente de ~190 px].
 - **Listas** (busca e fila):
@@ -127,9 +130,9 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
    - não há divisória entre os dois lados.
 3. **A passagem de 1 para 2 colunas**: não pode haver largura com layout quebrado. Como as duas disposições são diferentes (a capa só aparece no lado a lado), a regra é uma troca com animação curta, não um morph contínuo [autor]. A troca acontece no mesmo ponto em que o `surfaceFor` troca hoje (750 px). Quem constrói tira capturas em 650, 700 e 760 de largura.
 4. **Barra** (o tamanho atual de `WINDOW_PRESETS.dock`/`DOCK_DEFAULT_HEIGHT`):
-   - à esquerda, a capa de 48×48 com cantos de 8 px;
+   - à esquerda, a capa de 46×46 com cantos de 8 px, a 11 px da borda, e o texto começando em 69 px, como no desenho (lote 1, quadro 3);
    - a linha atual com 17 px e peso 750, numa linha só, cortada com reticências;
-   - sob ela, a próxima linha com 13 px em branco 50%;
+   - sob ela, a próxima linha com 13 px em branco 50%, como no desenho; ela é uma linha da letra fora da atual e se mede como as outras linhas apagadas (≥ 1,6:1), então o véu da barra não escurece por ela;
    - à direita, anterior, pausa/tocar e próxima, mais o ícone de expandir, todos sempre visíveis (a regra do dono vale também na barra) [autor: hoje só aparecem com o mouse em cima; o desenho mostrava só a pausa]. Na largura padrão, a letra cabe no espaço que sobra, cortada com reticências;
    - o progresso tem 2 px e fica por dentro: começa depois da capa e termina antes da pausa, sem cruzar os cantos arredondados.
 5. **Nada tocando** (lote 1, quadro 4 da esquerda):
@@ -142,20 +145,20 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
    - "Nada tocando" em 20 px com peso 700;
    - "Toque uma música em qualquer player e a letra aparece aqui", em 14 px e branco 60%;
    - um botão branco em pílula, de 40 px, com o logo do YouTube e "Tocar pelo YouTube";
-   - no topo, só ✕, – e a busca.
+   - no topo, ✕, –, a fila e a busca (o desenho tem só a busca; a fila entra pelo motivo da 5.1, "Barra do topo").
 6. **Sem letra** (320×528; lote 1, quadro 4 da direita):
    - a capa nítida, de borda a borda, nos 320×320 de cima;
    - os ícones do topo por cima dela, com um gradiente escuro no alto;
-   - embaixo, título (16 px), artista (14 px), a linha "Sem letra para esta música" (12 px, branco 45%), a barra de progresso e o transporte.
+   - embaixo, título (16 px), artista (14 px), a linha "Sem letra para esta música" (12 px, branco 45%), a barra de progresso e o transporte. O progresso fica ~17,5 px sob a linha de estado e a sobra de altura da janela fica sob o transporte, como no desenho (o transporte a ~51 px da borda de baixo em 320×528); com o botão "Tentar de novo", a folga acima do progresso cede até 7 px para caber.
 7. **Estados da letra dentro da coluna** (lote 2, quadro 8). Todos mantêm o bloco de baixo:
-   - **procurando:** indicador de 31 px girando e "Procurando a letra…" em 22 px, com o meio do grupo a 41% da altura da área da letra, acima do meio, como no desenho (medido na escala do quadro);
+   - **procurando:** indicador de 31 px girando e "Procurando a letra…" em 23 px (223 px de largura, como no desenho), com o meio do grupo a 41% da altura da área da letra, acima do meio, como no desenho (medido na escala do quadro);
    - **não carregou / tentando de novo** (um estado só no núcleo, que hoje cai na superfície sem letra): "A letra não carregou", "Verifique sua conexão" e o botão branco em pílula "Tentar de novo", que pede a letra de novo (`retry_lyrics`). Aparece no formato do mini-player, como a tela sem letra, e não na coluna do desenho;
    - **letra sem tempo:** o selo "Esta letra não tem tempo" e todas as linhas em branco 85%, sem linha atual; a primeira linha começa 18 px abaixo da faixa reservada do selo (as maiúsculas ~40 px abaixo da linha de base do selo, como no desenho), com ou sem selo, e a faixa fica onde está na letra com tempo;
    - **instrumental:** a linha anterior, as bolinhas com a animação atual e a próxima linha, tudo no fluxo da letra. Na letra, as bolinhas têm 13 px e 27 px de centro a centro, e a que ainda não encheu é um disco de branco 35%, como no desenho; na barra ficam com as de hoje (10 px, 15 de centro a centro, anel vazio). A varredura da esquerda para a direita é a mesma nas duas.
 8. **YouTube, letra ao lado** (lote 2, quadro 5):
    - o vídeo encosta embaixo da barra do topo e cresce com a largura da coluna dele, sempre 16:9 e no mínimo 480×270;
    - sob o vídeo, numa linha só, o título e o artista à esquerda e o transporte à direita; embaixo, a barra de progresso;
-   - à direita, o selo da sincronia e a letra, sobre o mesmo fundo;
+   - à direita, o selo da sincronia e a letra, sobre o mesmo fundo. O selo fica 15 px abaixo da barra do topo (a caixa dele de 63 a 89 px do alto da janela, como no desenho), ainda dentro da faixa reservada de 42 px. A linha atual repousa pelo **topo**, a 2,75 em do tipo da letra abaixo da faixa, e não pelo meio: assim a linha de cima fica logo sob o selo (as maiúsculas a ~35 px da caixa dele, como no desenho) quer a atual quebre em duas linhas, quer não. Pelo meio, a linha de cima de uma atual de uma linha só ficava meia linha mais baixa (~15 px a 1100);
    - se a janela for mais alta que o conteúdo, a sobra embaixo é o mesmo fundo da janela. As "faixas" de hoje eram áreas com tinta diferente do resto. O redimensionamento livre, o tamanho lembrado (`lastPlayerSize`) e os mínimos do `layout.ts` continuam; só a disposição muda [autor]. Os mínimos são recalculados com a barra de 48 px.
 9. **YouTube, painel embaixo** (fila, busca ou letra; lote 2, quadro 6):
    - vídeo, linha de informação, progresso e o painel ocupando o resto;
@@ -171,12 +174,14 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
     - sem títulos de seção: os resultados ficam **na ordem do YouTube Music**, como manda o `AGENTS.md`. O desenho separava "Músicas" de "Vídeos", e isso mudaria a ordem [autor];
     - a linha de detalhe diz "Música · Artista · 3:47" ou "Vídeo · Canal · 12:40". O formato da miniatura, quadrada ou 16:9 como hoje, também distingue os dois;
     - o botão "+" é um círculo de 28 px com fundo branco 14%, em toda linha, nas duas janelas: na janela normal ele põe o resultado no fim da fila do Linea, sem abrir o modo YouTube e sem tocar nada (a pessoa o acha em "A seguir" ao abrir o modo); nas duas, ele vira ✓ por um momento quando a fila o recebeu [desenho, lote 2, quadro 7; substitui a decisão da revisão M6, de 2026-12-15, que tirava o "+" da janela normal];
-    - numa linha de 374 px ou mais (o painel embaixo do vídeo; o painel ao lado dele a partir de 398 px) o "+" fica centrado na altura da linha, à direita, como no desenho; numa mais estreita (as linhas de 356 px da coluna, o painel ao lado do vídeo, as janelas de 320 px) ele fica na altura do título, e a linha de detalhe usa a largura toda embaixo: com a miniatura de 128 px (regra do YouTube) não cabem os dois, e o detalhe desenhado ("Música · Josh Woodward · 3:47", 178 px) fica inteiro;
+    - numa linha de 374 px ou mais (o painel embaixo do vídeo; o painel ao lado dele a partir de 398 px) o "+" fica centrado na altura da linha, à direita, como no desenho; numa mais estreita (as linhas de 356 px da coluna, o painel ao lado do vídeo, as janelas de 320 px) ele fica na altura do título, 4,5 px acima do meio dela, para o círculo terminar antes da caixa do texto do detalhe, e a linha de detalhe usa a largura toda embaixo: com a miniatura de 128 px (regra do YouTube) não cabem os dois, e o detalhe desenhado ("Música · Josh Woodward · 3:47", 178 px) fica inteiro;
     - o campo começa 4 px abaixo da barra do topo, como no desenho (52 px do alto da janela); sob a faixa do vídeo, 12 px;
     - o bloco de baixo continua visível.
     - Estados da busca, no mesmo estilo dos da letra, com o texto de hoje: "buscando", "nada encontrado", "sem rede" e "a busca mudou".
 11. **Estados do player do YouTube** (lote 2, quadro 9):
-    - **carregando, falhou e vídeo bloqueado** aparecem na linha de informação sob o vídeo, no lugar do artista, como hoje (o título continua), com o estilo novo e o texto de hoje [autor: o desenho os punha dentro do retângulo do vídeo, mas o `iframe` precisa continuar montado e visível, e nada pode ficar por cima dele; o retângulo continua sendo do YouTube];
+    - **carregando, falhou e vídeo bloqueado** aparecem na linha de informação sob o vídeo, no lugar do artista, como hoje (o título continua), com o texto de hoje [autor: o desenho os punha dentro do retângulo do vídeo, mas o `iframe` precisa continuar montado e visível, e nada pode ficar por cima dele; o retângulo continua sendo do YouTube];
+    - "Carregando o vídeo…" tem o estilo do canal, como no desenho: 13 px, peso normal, branco 62%, com o indicador girando antes;
+    - "falhou" e o motivo de um vídeo bloqueado são um alerta, como no desenho: branco, no peso do título (650), em 14,6 px (a frase desenhada tem ~280 px de largura);
     - **sincronia concluída:** "✓ Sincronizada" por 4 s, na faixa reservada do selo; "Sincronizada pelo áudio" fica no `aria-label` e no `title` [decisão do dono, 2026-12-17].
 
 ### 5.3 Textos
@@ -205,9 +210,11 @@ A fila ganha as chaves "Tocando agora" (`nowPlayingSection`) e "Já tocadas" (`p
   - As fixtures passam a usar capas reais com licença CC BY 4.0, as mesmas dos desenhos: as seis capas de Josh Woodward do `landing/assets/covers/` do repo antigo (Dirty Wings, Ashes, The Beautiful Machine, Per Aspera, Addressed to the Stars e Standard Deviations; originais em joshwoodward.com). Elas são copiadas para as fixtures, reduzidas, com o crédito num arquivo de atribuição.
   - Cada tela é capturada com uma capa escura (Dirty Wings ou Per Aspera) e com uma clara (The Beautiful Machine).
 - **Contraste medido** nas capturas, contra o pior pixel de fundo atrás do texto:
-  - linha atual ≥ 4,5:1;
-  - controles e título ≥ 3:1;
-  - linhas inativas ≥ 1,6:1, para que sejam legíveis, mas recuadas [autor].
+  - no fundo borrado (lado a lado, YouTube, barra, sem letra): linha atual ≥ 4,5:1; controles e título ≥ 3:1; linhas inativas ≥ 1,6:1, para que sejam legíveis, mas recuadas [autor];
+  - na coluna, os pisos vêm do desenho aprovado (`coluna-capa-nitida.png`), e não do 1,6:1: o pior fundo dele é a lua branca de Dirty Wings sob o brilho 0,58 e o preto mais leve do degradê (20%), cinza 0,464 (117 de 255 no desenho, junto às primeiras linhas). Ali, as linhas inativas do desenho (branco 45%) ficam em 2,18:1, e cada piso é o que o alfa dele dá sobre esse fundo, arredondado para baixo: atual ≥ 4,5:1 (4,52), controles e título ≥ 2,7:1 (branco 60%: 2,71), inativas ≥ 1,65:1 (branco 28%: 1,66). As linhas da coluna ficam acima disso (45%: 2,18; 42%: 2,08; 31,5%: 1,76);
+  - texto de cor própria tem o seu próprio piso: o motivo de um item da fila que não toca, em laranja, vale o piso de controles e título onde o branco 60% vale (#f5c08f, o mesmo tom do #f0a35b de antes, mais claro: 2,76:1 sobre a lua do desenho); o véu também o confere;
+  - a linha auxiliar mede-se pelo piso derivado da linha dona (5.1);
+  - cada tela com texto que recua também é capturada sobre uma capa quase branca gerada (245, 244, 240), o pior caso do véu.
 - **Medição óptica:** margens iguais entre grupos iguais, nada cortado sob a barra do topo e nada cruzando os cantos.
 - **Janela real:** as capturas da janela de verdade no Mac do CI (`scripts/macos/capture-modes.sh`) e no Linux, nos modos que já existem.
 - **Aprovação do dono:** antes do merge, uma página com cada captura ao lado do desenho equivalente. O dono aprova vendo as imagens. Depois disso, o teste ao vivo no Mac dele.
