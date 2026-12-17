@@ -90,7 +90,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="dock" bind:clientWidth={frameWidth} bind:clientHeight={frameHeight} data-tauri-drag-region>
+<div class="dock window-shape" bind:clientWidth={frameWidth} bind:clientHeight={frameHeight} data-tauri-drag-region>
   <Backdrop src={cover} aspect="square" />
 
   <div class="dock__strip" style:height="{barHeight}px">
@@ -201,8 +201,7 @@
     position: relative;
     width: 100%;
     height: 100%;
-    overflow: hidden;
-    border-radius: var(--panel-radius);
+    /* The rounded edge, its own layer and its clip: `.window-shape` (tokens.css). */
     display: flex;
     flex-direction: column;
     justify-content: center;

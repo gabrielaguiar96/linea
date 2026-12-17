@@ -110,6 +110,23 @@ html {
   border-radius: var(--panel-radius);
 }
 
+/* The root of every window surface (`FloatingPanel`, `DockBar`, `YouTubeSurface`): the window is
+   transparent, so this rounded edge is its shape. In macOS's WKWebView, a surface painted into the
+   page's own layer kept, after the window shrank while the surface stayed the same (600 × 600 to the
+   column's 380 × 600, or to the mini-player's 320 × 590), the old opaque pixels outside its new corners:
+   WebKit repainted the surface inside its rounded edge, never the transparent corners the old, larger
+   frame had painted. The CI captures showed them square on the right and bottom, the edges that moved.
+   Its own compositing layer (`translateZ(0)`) takes the surface's pixels off the page's layer, and a
+   backing that changes size is drawn again whole. The `clip-path` is the same rounded edge, applied when
+   the layers are composited (a mask on that layer), so nothing inside it, a composited descendant
+   included, ever shows past a corner. One rule for all of them (`panelShape.test.ts`). */
+.window-shape {
+  border-radius: var(--panel-radius);
+  overflow: hidden;
+  transform: translateZ(0);
+  clip-path: inset(0 round var(--panel-radius));
+}
+
 body {
   font: var(--font-body);
   color: var(--text-primary);

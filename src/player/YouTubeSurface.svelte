@@ -151,7 +151,7 @@
      ResizeObserver, which lands after the window's own size and `innerWidth`): the e2e reads a layout
      once it says the size the window was given. -->
 <div
-  class="yt"
+  class="yt window-shape"
   bind:clientWidth={width}
   bind:clientHeight={height}
   data-player-layout={layout.mode}
@@ -199,10 +199,9 @@
     position: relative;
     width: 100%;
     height: 100%;
-    overflow: hidden;
-    /* The video never reaches a corner (the bar is above it and the strip below:
+    /* The rounded edge, its own layer and its clip: `.window-shape` (tokens.css). The video never
+       reaches a corner (the bar is above it and the strip below:
        `the_video_never_reaches_a_rounded_corner`), so the window keeps its rounded corners. */
-    border-radius: var(--panel-radius);
     box-shadow: inset 0 0 0 1px var(--surface-border);
   }
   .yt__top,
