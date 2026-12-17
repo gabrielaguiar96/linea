@@ -69,11 +69,16 @@ export const PROGRESS = {
   hit: 16,
 } as const;
 
-/** The glyphs' sizes and the gap between buttons, in px, by where the transport is. */
+/**
+ * The glyphs' sizes and the gap between buttons, in px, by where the transport is. Measured on the drawings
+ * by summed coverage: the column's skips are 25.7 × 15 and its pause 23.9 tall (lote 1, frame 1), the
+ * YouTube row's pause about 22 (lote 2, frame 5), the bar's about 17.7 (lote 1, frame 3). The bar keeps
+ * its small skips: the drawing has none there, and every pixel they take cuts the line shorter.
+ */
 export const TRANSPORT = {
-  regular: { play: 30, skip: 22, gap: 32 },
-  compact: { play: 24, skip: 18, gap: 24 },
-  bar: { play: 20, skip: 16, gap: 14 },
+  regular: { play: 30, skip: 30, gap: 32 },
+  compact: { play: 28, skip: 26, gap: 26 },
+  bar: { play: 22, skip: 16, gap: 14 },
 } as const;
 
 export const LYRICS = {
