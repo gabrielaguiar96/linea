@@ -45,7 +45,6 @@ export const COVERS = {
   white: "/fixture-covers/near-white.jpg",
 } as const;
 
-/** `SnapshotRigTests.testPlayingOneColumn_queue` — os mesmos cinco itens. */
 /**
  * O instrumental como o desenho (lote 2, quadro "instrumental"): "Everything falls into place", as bolinhas
  * e "Witness the fall of Grace", e nada depois. Um vão só: a duração acaba antes de a última linha deixar
