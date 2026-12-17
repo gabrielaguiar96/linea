@@ -22,7 +22,7 @@
    * It takes no pointer, so it is never what a press lands on and carries no drag mark: the containers
    * above it (`data-tauri-drag-region` on the window's empty areas) are what drag the window.
    *
-   * `cellsRead` (bindable, for the YouTube mode's `data-player-backdrop`): this very `src` was read.
+   * `cellsRead` (bindable, for the YouTube mode's `data-player-backdrop`): this very `src` was read, on either grid; a read that failed is not.
    */
   let {
     src,
@@ -49,7 +49,7 @@
     };
   });
   $effect(() => {
-    cellsRead = stamped(read, src) !== null;
+    cellsRead = (stamped(read, src)?.cells ?? null) !== null;
   });
   /** The cover is shown once it was read for this very `src`, on either grid. */
   const ready = $derived(read !== null && read.key === src);
