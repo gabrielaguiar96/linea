@@ -1,5 +1,5 @@
 // The gallery: every screen the redesign draws, at the size its window has in that mode.
-import type { DomFact, NextLine, OpticGroup } from "./check";
+import type { DomFact, FirstLine, NextLine, OpticGroup } from "./check";
 import { NO_LYRICS } from "../../src/lib/look";
 
 // `check` turns the measurement (contrast, optics, margins, English) into the gate of that shot;
@@ -32,8 +32,11 @@ export type Shot = {
    * on these rows, and show.
    */
   above?: number;
-  /** The first line is current: it rests in the slot above the anchor, clear of the top fade, the second at the anchor (`firstLineFailures`). */
-  first?: true;
+  /**
+   * The first line is current, clear of the top fade (`firstLineFailures`): in the slot above the anchor with
+   * the second line at it, or, too tall for the slot, held at the fade's end with the second under the anchor.
+   */
+  first?: FirstLine;
 };
 
 const BOTH: Shot["tones"] = ["dark", "light"];
@@ -99,19 +102,20 @@ export const SHOTS: Shot[] = [
   { fixture: "playing-three-rows", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, next: { aux: 0 } },
   { fixture: "playing-rtl", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, next: { aux: 0 } },
   // The first line current (nothing above it): in the slot above the anchor, the second line at it.
-  { fixture: "playing-first", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, first: true },
-  // The start's other cases: a first line too tall for the slot (it starts at the fade's end), aux lines,
-  // right to left, and the instrumental intro (the dots are the first row).
-  { fixture: "playing-first-long", width: 380, height: 600, group: "column", tones: ["dark"], check: true, optics: BAR_AND_BLOCK, first: true },
-  { fixture: "playing-first-aux", width: 380, height: 600, group: "column", tones: ["dark"], check: true, optics: BAR_AND_BLOCK, first: true },
-  { fixture: "playing-first-rtl", width: 380, height: 600, group: "column", tones: ["dark"], check: true, optics: BAR_AND_BLOCK, first: true },
-  { fixture: "playing-intro", width: 380, height: 600, group: "column", tones: ["dark"], check: true, optics: BAR_AND_BLOCK, first: true },
+  { fixture: "playing-first", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, first: "slot" },
+  // The start's other cases: a first line too tall for the slot (held at the fade's end), one with aux lines
+  // (too tall for the column's slot too), right to left, and the instrumental intro (the dots are the first
+  // row, in the slot; the first line at the anchor).
+  { fixture: "playing-first-long", width: 380, height: 600, group: "column", tones: ["dark"], check: true, optics: BAR_AND_BLOCK, first: "held" },
+  { fixture: "playing-first-aux", width: 380, height: 600, group: "column", tones: ["dark"], check: true, optics: BAR_AND_BLOCK, first: "held" },
+  { fixture: "playing-first-rtl", width: 380, height: 600, group: "column", tones: ["dark"], check: true, optics: BAR_AND_BLOCK, first: "slot" },
+  { fixture: "playing-intro", width: 380, height: 600, group: "column", tones: ["dark"], check: true, optics: BAR_AND_BLOCK, first: "slot" },
   // Side by side (screen 2) and the switch between it and the column (screen 3): measured, the gate of Task 4.
   { fixture: "playing-wide", width: 820, height: 560, group: "wide", tones: ALL, check: true, optics: BAR, dom: [...wears("blurred"), ...bottomFade(0)] },
   { fixture: "playing-wide-syncing", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
   { fixture: "playing-wide-long", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
   { fixture: "playing-wide-short", width: 820, height: 300, group: "wide", tones: BOTH, check: true, optics: BAR_AND_BLOCK, dom: wears("sharp") },
-  { fixture: "playing-wide-first", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR, first: true },
+  { fixture: "playing-wide-first", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR, first: "slot" },
   { fixture: "playing-auto", width: 650, height: 560, group: "switch", tones: BOTH, check: true, name: "playing-auto-650", optics: BAR_AND_BLOCK },
   { fixture: "playing-auto", width: 700, height: 560, group: "switch", tones: BOTH, check: true, name: "playing-auto-700", optics: BAR_AND_BLOCK },
   { fixture: "playing-auto", width: 760, height: 560, group: "switch", tones: BOTH, check: true, name: "playing-auto-760", optics: BAR },
@@ -125,7 +129,9 @@ export const SHOTS: Shot[] = [
   { fixture: "youtube-beside-lyrics", width: 1100, height: 600, group: "youtube", tones: ALL_VIDEO, check: true, optics: BAR, above: 1 },
   // The owner's window (960 x 600): mid-song and at the first line; the composition centred in the height.
   { fixture: "youtube-beside-lyrics", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, name: "youtube-beside-lyrics-960", optics: BAR, above: 1 },
-  { fixture: "youtube-beside-first", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR, first: true },
+  { fixture: "youtube-beside-first", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR, first: "slot" },
+  // A first line that wraps there (the default one): held at the fade's end, the second under the anchor.
+  { fixture: "youtube-beside-first-long", width: 960, height: 600, group: "youtube", tones: ["dark"], check: true, optics: BAR, first: "held" },
   // The line above the current one on two and three rows (the owner's screenshot, the Mac CI's capture): its
   // last rows show at the top of the lyrics, its first ones are hidden whole, at 960 x 600 and at the Mac
   // CI's 810 x 536.
