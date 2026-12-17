@@ -23,6 +23,11 @@
 //   linea-ctl player play N | remove N | move FROM TO | clear
 //   linea-ctl player open | leave
 //   linea-ctl player audio VIDEO_ID FILE   (the sync's audio for that video, with LINEA_SYNC_OFFLINE=1)
+//   linea-ctl premium state
+//   linea-ctl premium signin --start URL --home URL
+//     (the tray's sign-in window on other ends: the account page it opens and the home that ends it)
+//   linea-ctl premium signout [--extra HOST,HOST]   (the tray's sign-out, plus these sites)
+//   linea-ctl premium echo URL   (a cookie echo framed in the player's frame page, beside YouTube's)
 //
 // Port: $LINEA_CONTROL_PORT (default 47900).
 
@@ -115,6 +120,33 @@ function playerRequest(args: string[]): ControlRequest {
   }
 }
 
+/** The Premium routes (docs/plans/2026-12-17-youtube-premium-login.md): the tray's sign-in and
+ *  sign-out on the test's local fakes, and the cookie echo in the player's frame. */
+function premiumRequest(args: string[]): ControlRequest {
+  const [sub, ...rest] = args;
+  const post = (path: string, body: unknown): ControlRequest => ({ method: "POST", path: `${PREFIX}premium/${path}`, body });
+  switch (sub) {
+    case "state":
+      return { method: "GET", path: `${PREFIX}premium/state` };
+    case "signin": {
+      const f = flags(rest);
+      return post("signin", { start: required(f, "start"), home: required(f, "home") });
+    }
+    case "signout": {
+      const f = flags(rest);
+      const extra = typeof f.extra === "string" ? f.extra.split(",").map((host) => host.trim()).filter(Boolean) : [];
+      return post("signout", { extra });
+    }
+    case "echo": {
+      const [url] = rest;
+      if (!url) throw new Error("premium echo needs a URL");
+      return post("echo", { url });
+    }
+    default:
+      throw new Error(`unknown premium command ${sub ?? "(none)"}`);
+  }
+}
+
 export function buildRequest(argv: string[]): ControlRequest {
   const [command, ...rest] = argv;
   switch (command) {
@@ -124,6 +156,8 @@ export function buildRequest(argv: string[]): ControlRequest {
       return { method: "GET", path: `${PREFIX}dom` };
     case "player":
       return playerRequest(rest);
+    case "premium":
+      return premiumRequest(rest);
     case "window": {
       const f = flags(rest);
       if (f.hide === true) return { method: "POST", path: `${PREFIX}window`, body: { hide: true } };
