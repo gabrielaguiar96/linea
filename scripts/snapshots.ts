@@ -104,7 +104,7 @@ await page.send("Emulation.setDefaultBackgroundColorOverride", { color: DESKTOP 
 
 const report: Record<string, unknown>[] = [];
 const failures: string[] = [];
-const written: { name: string; tone: string; file: string }[] = [];
+const written: { name: string; tone: string; file: string; width: number }[] = [];
 const shots = only ? SHOTS.filter((shot) => only.includes(shot.group)) : SHOTS;
 for (const shot of shots) {
   await page.send("Emulation.setDeviceMetricsOverride", { width: shot.width, height: shot.height, deviceScaleFactor: DPR, mobile: false });
@@ -117,7 +117,7 @@ for (const shot of shots) {
 
     const shotPng = (await page.send("Page.captureScreenshot", { format: "png" })) as { data: string };
     writeFileSync(join(OUT, `${name}.png`), Buffer.from(shotPng.data, "base64"));
-    written.push({ name: shot.name ?? shot.fixture, tone, file: `${name}.png` });
+    written.push({ name: shot.name ?? shot.fixture, tone, file: `${name}.png`, width: shot.width });
 
     const size = { width: shot.width, height: shot.height };
     // Only what is drawn is measured: a box cut by its scroller counts by its visible part, and one a

@@ -34,10 +34,23 @@ export LINEA_CACHE_DIR="$(mktemp -d)" LINEA_CONFIG_DIR="$(mktemp -d)" LINEA_SYNC
 export LINEA_INNERTUBE_URL=http://127.0.0.1:47914
 export LINEA_LRCLIB_URL=http://127.0.0.1:47915 LINEA_NETEASE_URL=http://127.0.0.1:47915 LINEA_ITUNES_URL=http://127.0.0.1:47915
 APP=
+LOCALES=
 SEARCH=
 LYRICS=
 # The app goes first, then the fakes, then the app's fresh cache and config.
-trap '[ -z "$APP" ] || { kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; } || true; [ -z "$SEARCH" ] || kill "$SEARCH" 2>/dev/null || true; [ -z "$LYRICS" ] || kill "$LYRICS" 2>/dev/null || true; rm -rf "$LINEA_CACHE_DIR" "$LINEA_CONFIG_DIR" || true' EXIT
+trap '[ -z "$APP" ] || { kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; } || true; [ -z "$SEARCH" ] || kill "$SEARCH" 2>/dev/null || true; [ -z "$LYRICS" ] || kill "$LYRICS" 2>/dev/null || true; rm -rf "$LINEA_CACHE_DIR" "$LINEA_CONFIG_DIR" "$LOCALES" || true' EXIT
+# The Linux run shows the real window in Brazilian Portuguese: the app and its webview read the system language,
+# which a machine without the pt_BR locale (a CI box) would not give. The locale is made for this run only,
+# in a directory of its own (LOCPATH), so nothing is installed.
+if [ -n "$headless" ]; then
+  if ! locale -a 2>/dev/null | grep -qi '^pt_BR\.utf-\?8$'; then
+    LOCALES="$(mktemp -d)"
+    localedef -i pt_BR -f UTF-8 "$LOCALES/pt_BR.UTF-8" >/dev/null 2>&1 || true
+    [ -d "$LOCALES/pt_BR.UTF-8" ] || { echo "could not make the pt_BR.UTF-8 locale (localedef)" >&2; exit 5; }
+    export LOCPATH="$LOCALES"
+  fi
+  export LANG=pt_BR.UTF-8 LC_ALL=pt_BR.UTF-8 LANGUAGE=pt_BR:pt
+fi
 bun -e 'const { startYouTubeFake } = await import("./tests/media/youtube-fake.ts"); startYouTubeFake(47914); setInterval(() => {}, 1 << 30);' &
 SEARCH=$!
 bun -e 'const { startLrclibFake } = await import("./tests/media/lrclib-fake.ts"); const { CAPTURE_TRACKS } = await import("./tests/e2e/lyrics-fake.ts"); startLrclibFake(47915, CAPTURE_TRACKS); setInterval(() => {}, 1 << 30);' &
@@ -48,7 +61,7 @@ until curl -sf -o /dev/null "http://127.0.0.1:47915/api/get?track_name=the%20cur
   tries=$((tries + 1)); [ $tries -gt 60 ] && { echo "the lyrics fake did not start"; exit 3; }
   sleep 0.5
 done
-./target/debug/linea > "$OUT/app.log" 2>&1 &
+"${LINEA_APP_BIN:-./target/debug/linea}" > "$OUT/app.log" 2>&1 &
 APP=$!
 ctl() { bun tools/linea-ctl.ts "$@"; }
 tries=0
@@ -58,15 +71,17 @@ until ctl state >/dev/null 2>&1; do
 done
 
 # macOS grabs the whole screen (the shadow and the desktop show). Linux grabs the Xvfb's display (1280 × 800,
-# from run-linux.sh) and keeps the window's own rectangle: with no window manager the window sits at the
-# display's origin, and its size is the one the app reports (`ctl window`), so a capture's size is the mode's.
+# from run-linux.sh) and keeps the window's own rectangle: its size is the one the app reports (`ctl window`),
+# its place is the one the X server reports (window-geometry.sh). No size or no place is a failure, never a
+# whole-screen grab in its stead.
 shoot() {
   sleep "${2:-2.5}"
   if [ "$(uname -s)" = "Linux" ]; then
     win=$(ctl window 2>/dev/null | tr -d ' \n')
     w=$(echo "$win" | sed -n 's/.*"width":\([0-9]*\).*/\1/p'); h=$(echo "$win" | sed -n 's/.*"height":\([0-9]*\).*/\1/p')
-    crop=; [ -z "$w" ] || [ -z "$h" ] || crop="crop=$w:$h:0:0"
-    ffmpeg -y -loglevel error -draw_mouse 0 -f x11grab -video_size 1280x800 -i "$DISPLAY" -frames:v 1 ${crop:+-vf "$crop"} "$OUT/$1.png"
+    [ -n "$w" ] && [ -n "$h" ] || { echo "capture $1: the app did not report its window size" >&2; exit 5; }
+    at=$(sh scripts/headless/window-geometry.sh "$APP" "$w" "$h") || { echo "capture $1: the X server shows no ${w}x${h} window of the app" >&2; exit 5; }
+    ffmpeg -y -loglevel error -draw_mouse 0 -f x11grab -video_size 1280x800 -i "$DISPLAY" -frames:v 1 -vf "crop=$w:$h:${at% *}:${at#* }" "$OUT/$1.png"
   else
     screencapture -x "$OUT/$1.png"
   fi

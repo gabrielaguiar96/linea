@@ -6,9 +6,12 @@ export type MockupFrame = { sheet: "lote1" | "lote2"; x: number; y: number; widt
 
 // Pixels of the sheets' own PNGs (docs/specs/assets/2026-12-16-redesenho/lote1.png, 728 × 1670, and
 // lote2.png, 728 × 2086). Each key is a shot's name (`SHOTS[i].name ?? .fixture`). A shot points to the
-// frame that draws the same surface in the same state; when only the content changes (a long title, no
+// frame that draws the same surface in the same state (spec 5.2: the search is lote 2 frame 7 wherever it
+// opens, the YouTube panel below the video, queue or lyrics, is frame 6); when only the content changes (a long title, no
 // cover, right-to-left lyrics, the aux line, a short window, the idle bar) it points to the frame of the same surface.
-const COLUMN = { sheet: "lote1", x: 8, y: 31, width: 323, height: 510 } as const;
+// Spec 5.2(1): "lote 1, quadro da direita" (the one with the top bar, title and transport). The left drawing,
+// "sem o mouse (só a letra)", is the anti-objective of spec 2 and is never the reference (gallery-page.test.ts pins it).
+const COLUMN = { sheet: "lote1", x: 346, y: 31, width: 323, height: 510 } as const;
 const WIDE = { sheet: "lote1", x: 8, y: 586, width: 697, height: 476 } as const;
 const BAR = { sheet: "lote1", x: 8, y: 1107, width: 374, height: 61 } as const;
 const IDLE = { sheet: "lote1", x: 8, y: 1213, width: 272, height: 449 } as const;
@@ -22,10 +25,6 @@ const INSTRUMENTAL = { sheet: "lote2", x: 8, y: 1279, width: 179, height: 246 } 
 const YT_LOADING = { sheet: "lote2", x: 8, y: 1587, width: 291, height: 235 } as const;
 const YT_BLOCKED = { sheet: "lote2", x: 308, y: 1587, width: 291, height: 235 } as const;
 const SYNC_DONE = { sheet: "lote2", x: 8, y: 1831, width: 179, height: 247 } as const;
-
-const NO_SEARCH_OVER_WIDE = "nenhum quadro desenha a busca ao lado da letra em duas colunas (o quadro 7 é a coluna única)";
-const NO_BESIDE_LIST = "nenhum quadro desenha a lista (fila ou busca) ao lado do vídeo: o quadro 6 é a coluna de baixo";
-const NO_MINI_SEARCH = "nenhum quadro desenha a busca sobre o mini-player";
 
 export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "playing-column": COLUMN,
@@ -44,7 +43,7 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "playing-wide-syncing": WIDE,
   "playing-wide-long": WIDE,
   "playing-wide-short": WIDE,
-  "playing-wide-search": { none: NO_SEARCH_OVER_WIDE },
+  "playing-wide-search": SEARCH,
   "playing-auto-650": COLUMN,
   "playing-auto-700": COLUMN,
   "playing-auto-760": WIDE,
@@ -53,12 +52,12 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "dock-wide": BAR,
   "dock-idle": BAR,
   idle: IDLE,
-  "idle-search": { none: NO_MINI_SEARCH },
+  "idle-search": SEARCH,
   nolyrics: NO_LYRICS,
   "nolyrics-stalled": NO_LYRICS,
   "nolyrics-retrying": NO_LYRICS,
   "nolyrics-nocover": NO_LYRICS,
-  "nolyrics-search": { none: NO_MINI_SEARCH },
+  "nolyrics-search": SEARCH,
   "youtube-beside-lyrics": YT_BESIDE,
   "youtube-beside-lyrics-810": YT_BESIDE,
   "youtube-below-lyrics": YT_BELOW,
@@ -75,29 +74,29 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "youtube-lyrics-stalled": YT_BESIDE,
   "youtube-lyrics-retrying": YT_BESIDE,
   "youtube-long": YT_BESIDE,
-  "youtube-beside-search": { none: NO_BESIDE_LIST },
-  "youtube-beside-queue": { none: NO_BESIDE_LIST },
+  "youtube-beside-search": SEARCH,
+  "youtube-beside-queue": YT_BELOW,
   "youtube-below-search": SEARCH,
   "youtube-below-queue": YT_BELOW,
   "youtube-below-search-min": SEARCH,
-  "youtube-queue-empty": { none: "nenhum quadro desenha a fila vazia" },
-  "youtube-search-searching": { none: "nenhum quadro desenha a busca procurando" },
-  "youtube-search-nothing": { none: "nenhum quadro desenha a busca sem resultado" },
-  "youtube-search-offline": { none: "nenhum quadro desenha a busca sem conexão" },
-  "youtube-search-changed": { none: "nenhum quadro desenha o aviso de busca que mudou" },
+  "youtube-queue-empty": YT_BELOW,
+  "youtube-search-searching": SEARCH,
+  "youtube-search-nothing": SEARCH,
+  "youtube-search-offline": SEARCH,
+  "youtube-search-changed": SEARCH,
 };
 
 const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** The HTML: a row per screen, in the order the shots come, with the dark and the light capture and the frame. */
-export function galleryPage(shots: { name: string; tone: string; file: string }[], frames: Record<string, MockupFrame>): string {
+export function galleryPage(shots: { name: string; tone: string; file: string; width?: number }[], frames: Record<string, MockupFrame>): string {
   const names = [...new Set(shots.map((shot) => shot.name))];
   const rows = names.map((name) => {
     const captures = shots
       .filter((shot) => shot.name === name)
       .map(
         (shot) =>
-          `<figure><img src="${escapeHtml(shot.file)}" alt="${escapeHtml(name)} (${escapeHtml(shot.tone)})" onload="this.style.width=this.naturalWidth/2+'px'"><figcaption>${escapeHtml(shot.tone === "dark" ? "escuro" : "claro")}</figcaption></figure>`,
+          `<figure><img src="${escapeHtml(shot.file)}"${shot.width ? ` width="${shot.width}"` : ""} alt="${escapeHtml(name)} (${escapeHtml(shot.tone)})"><figcaption>${escapeHtml(shot.tone === "dark" ? "escuro" : "claro")}</figcaption></figure>`,
       )
       .join("\n      ");
     const frame = frames[name];

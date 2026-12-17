@@ -53,6 +53,31 @@ describe("gallery page", () => {
     expect(html).toContain("-8px -31px");
   });
 
+  test("the_column_is_the_right_hand_drawing_of_lote1", () => {
+    // Spec 5.2(1): "lote 1, quadro da direita". The left one (x 8) has no top bar, title or transport.
+    const sheet = pngSize(join(ASSETS, "lote1.png"));
+    const frame = MOCKUP_FRAMES["playing-column"];
+    expect("none" in frame).toBe(false);
+    if ("none" in frame) return;
+    expect(frame.sheet).toBe("lote1");
+    expect(frame.x + frame.width / 2).toBeGreaterThan(sheet.width / 2);
+    for (const name of ["playing-words", "playing-syncing", "playing-aux", "playing-nocover", "playing-long", "playing-rtl", "playing-auto-650", "playing-auto-700"]) {
+      expect(MOCKUP_FRAMES[name], name).toEqual(frame);
+    }
+  });
+
+  test("every_search_shot_uses_the_search_frame", () => {
+    for (const key of Object.keys(MOCKUP_FRAMES)) {
+      if (key.includes("search")) expect(MOCKUP_FRAMES[key], key).toEqual(MOCKUP_FRAMES["playing-search"]);
+    }
+  });
+
+  test("the_width_of_a_shot_is_its_css_width", () => {
+    const html = galleryPage([{ name: "x", tone: "dark", file: "x-dark.png", width: 380 }], {});
+    expect(html).toContain('width="380"');
+    expect(html).not.toContain("onload");
+  });
+
   test("a_shot_with_no_frame_shows_the_reason", () => {
     const html = galleryPage([{ name: "x", tone: "dark", file: "x-dark.png" }], { x: { none: "nenhum quadro desenha isto" } });
     expect(html).toContain("nenhum quadro desenha isto");
