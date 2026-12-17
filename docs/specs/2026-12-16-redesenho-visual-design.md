@@ -86,7 +86,7 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
   - a escala de texto (`LYRIC_TEXT_SCALE`) passa a valer em relação à escala padrão, que vale 1;
   - o tamanho cresce com a largura da janela, proporcional a esses pontos de referência, até 40 px [autor];
   - na coluna cabem ~5 linhas visíveis, não 11;
-  - na coluna, sobre a capa quase nítida, toda linha (a atual e as apagadas) leva uma sombra suave, `0 1px 10px` em preto 45%; a opacidade da linha esmaece a sombra junto [dono, 2026-12-17].
+  - na coluna, sobre a capa quase nítida, toda linha (a atual e as apagadas) leva uma sombra suave, `0 1px 10px` em preto 45% [dono, 2026-12-17]. A sombra fica inteira em toda linha, como no desenho: as linhas apagadas se apagam pela cor do texto (o mesmo branco 30%, 40% ou 28% de antes), não pela opacidade, que esmaeceria a sombra junto.
 - **Linha auxiliar** (tradução e romanização, plano 6): fica sob a linha original, em 0,72× da fonte, com a opacidade da linha dona × 0,75, como o dono decidiu no plano 6 (decisão 8). Peso ~500 [autor]. Não aparece na barra. Não foi desenhada nos lotes; quem constrói faz uma captura com ela e mostra ao dono junto com a galeria.
 - **Barra do topo** (48 px):
   - à esquerda, ✕ e –; à direita, as ações que a janela tem hoje (`PlayerChrome.svelte`);

@@ -23,6 +23,12 @@ export const WORD_TONE_COLORS = {
   upcoming: "rgba(255,255,255,0.62)",
 } as const;
 
+/**
+ * Os mesmos tons como alfa do branco: o painel de letra multiplica pelo alfa da linha (`--dim`), que
+ * esmaece a linha pela cor e não pela opacidade, para a sombra da coluna ficar inteira.
+ */
+export const WORD_TONE_ALPHAS = { active: 1, upcoming: 0.62 } as const satisfies Record<keyof typeof WORD_TONE_COLORS, number>;
+
 export type WordTone = keyof typeof WORD_TONE_COLORS;
 
 /** Um token pronto para virar um `<span>`: o texto JÁ COM a emenda. */

@@ -10,13 +10,18 @@
   import { anchorScrollTop } from "./playingLayout";
   import SyncPill from "./SyncPill.svelte";
   import { SYNC_PILL_BAND } from "./syncPill";
-  import { WORD_TONE_COLORS, currentWordIndex, wordPieces } from "./wordHighlight";
+  import { WORD_TONE_ALPHAS, currentWordIndex, wordPieces } from "./wordHighlight";
 
   /**
    * The lyrics, as every surface shows them: big, left-aligned (each line at its own start, `dir="auto"`),
    * the current line white and the others receding by distance (`lineLook`), with no blend or scale, and
    * no shadow but the column's (`shadow`: over its nearly sharp cover, every line carries the soft one of
-   * `LYRICS.columnShadow`, faded with the line's opacity). The current line rests at `anchor` of the
+   * `LYRICS.columnShadow`, whole). A line recedes by its text's colour, not by `opacity`, which would fade
+   * its shadow with it (the approved column, `coluna-capa-nitida.png`, keeps the shadow at 0.45 on every
+   * line): `--dim` is the line's alpha, its words' and its aux lines' colours are white at it times their
+   * own (`--tone`, `--aux`), and it moves over 0.25 s as the opacity did (`@property --dim`, tokens.css), so
+   * a karaoke line fades in and out with its words as before. The instrumental row, dots with no text, keeps
+   * `opacity`. The current line rests at `anchor` of the
    * scroller's height; blank space before the first line and after the last lets either reach it. Lyrics
    * without timing start near the top (`LYRICS.unsyncedLead` under the band), all at one look and at 85% of
    * the size (`LYRICS.unsyncedScale`).
@@ -283,7 +288,8 @@
         data-cut={cut.has(line.id) ? "true" : undefined}
         data-contrast={lineMark(look.role, kind)}
         data-content
-        style:opacity={look.opacity}
+        style:--dim={line.isInstrumental ? 1 : look.opacity}
+        style:opacity={line.isInstrumental ? look.opacity : undefined}
         style:padding-inline-start={indent ? `${indent}px` : undefined}
         data-tauri-drag-region={dragRegion(seekable)}
         role={seekable ? "button" : undefined}
@@ -308,11 +314,13 @@
             gap={INSTRUMENTAL_LYRIC_DOTS.gap}
           />
         {:else if words.length > 0}
-          <!-- Karaoke: marked by colour only (anything that changes the advance width reflows the line).
-               The joiner is inside each piece, so the spans stay glued. Each span keeps the drag region:
-               a bare text node is no event target, and wrapping words would otherwise kill the drag. -->
+          <!-- Karaoke: marked by colour only (anything that changes the advance width reflows the line), its
+               tone's alpha times the line's (`--dim`). The joiner is inside each piece, so the spans stay
+               glued. Each span keeps the drag region: a bare text node is no event target, and wrapping
+               words would otherwise kill the drag. -->
           {#each wordPieces(words, look.role === "current" ? activeWord : null, lineRole(index, currentIndex, synced)) as piece, wordIndex (wordIndex)}<span
-              style:color={WORD_TONE_COLORS[piece.tone]}
+              class="line__word"
+              style:--tone={WORD_TONE_ALPHAS[piece.tone]}
               data-contrast={wordMark(look.role, piece.tone)}
               data-tauri-drag-region={dragRegion(seekable)}>{piece.text}</span
             >{/each}
@@ -320,7 +328,7 @@
           {line.text}
         {/if}
         {#each auxLines as text, auxIndex (auxIndex)}
-          <!-- Inside the line, whose opacity it inherits: its own is the ratio, so it shows at `auxLook`'s. -->
+          <!-- Inside the line, whose alpha (`--dim`) it takes: its own is the ratio, so it shows at `auxLook`'s. -->
           <span
             class="line__aux"
             data-aux
@@ -328,7 +336,7 @@
             data-content
             style:font-size="{auxLook(look).sizeRatio}em"
             style:font-weight={auxLook(look).weight}
-            style:opacity={auxLook(look).opacity / look.opacity}
+            style:--aux={auxLook(look).opacity / look.opacity}
             data-tauri-drag-region={dragRegion(seekable)}>{text}</span
           >
         {/each}
@@ -367,13 +375,19 @@
   .ll__space {
     flex: none;
   }
+  /* The line's text at its alpha (`--dim`, registered in tokens.css so it moves): its shadow stays whole. */
   .line {
     flex: none;
     margin: 0;
     overflow-wrap: anywhere;
+    color: rgba(255, 255, 255, var(--dim));
     transition:
+      --dim 0.25s ease-out,
       opacity 0.25s ease-out,
       filter 0.25s ease-out;
+  }
+  .line__word {
+    color: rgba(255, 255, 255, calc(var(--dim) * var(--tone)));
   }
   /* Across an edge where the fade cannot melt it (`cutLines`): hidden whole, never cut hard. */
   .line[data-cut] {
@@ -388,6 +402,7 @@
   }
   .line__aux {
     display: block;
+    color: rgba(255, 255, 255, calc(var(--dim) * var(--aux)));
     margin-top: 0.2em;
     line-height: 1.25;
     letter-spacing: 0;
