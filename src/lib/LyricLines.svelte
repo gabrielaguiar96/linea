@@ -16,7 +16,8 @@
    * The lyrics, as every surface shows them: big, left-aligned (each line at its own start, `dir="auto"`),
    * the current line white and the others receding by distance (`lineLook`), with no shadow, blend or
    * scale. The current line rests at `anchor` of the scroller's height; blank space before the first line
-   * and after the last lets either reach it. Lyrics without timing start at the top, all at one look.
+   * and after the last lets either reach it. Lyrics without timing start at the top, all at one look and
+   * at 85% of the size (`LYRICS.unsyncedScale`).
    *
    * The sync pill and the scroller are siblings in this one parent: while `reserveBand`, the scroller starts
    * `SYNC_PILL_BAND` below the top whether or not the pill shows, so no line is ever under the pill and the
@@ -34,6 +35,7 @@
     calibrationOffsetMs,
     fontPx,
     padX,
+    indent = 0,
     anchor = 0.5,
     pill,
     reserveBand,
@@ -50,6 +52,8 @@
     fontPx: number;
     /** The lyrics' inset from the sides; the pill lines up with it. */
     padX: number;
+    /** More inset at each line's start (its own, by `dir="auto"`) and the pill's; the column's. */
+    indent?: number;
     /** Where the current line rests, as a fraction of the scroller's height. */
     anchor?: number;
     /** `sync: false` for a pill that is not the audio sync's (the e2e reads only the sync's). */
@@ -73,6 +77,8 @@
   let manualScrollAt = $state<number | null>(null);
 
   const band = $derived(reserveBand ? SYNC_PILL_BAND : 0);
+  /** The size the lines are drawn at: lyrics without timing are smaller (`LYRICS.unsyncedScale`). */
+  const linePx = $derived(synced ? fontPx : fontPx * LYRICS.unsyncedScale);
   const currentIndex = $derived.by(() => {
     if (currentLineId === null) return null;
     const index = lines.findIndex((line) => line.id === currentLineId);
@@ -91,7 +97,7 @@
    * sliver. An end with nothing cut does not fade: the line there is whole. The lengths are
    * on the scroller (`data-fade-*`) for the gallery, which measures a line through the mask.
    */
-  const fades = $derived(lyricFade(fontPx, viewHeight, anchor));
+  const fades = $derived(lyricFade(linePx, viewHeight, anchor));
   let more = $state({ above: false, below: false });
   const fadeTop = $derived(more.above ? fades.top : 0);
   const fadeBottom = $derived(more.below ? fades.bottom : 0);
@@ -177,7 +183,7 @@
   // computed, not `scrollIntoView`, so the anchor can be any fraction and nothing outside scrolls.
   $effect(() => {
     const id = currentIndex === null ? null : lines[currentIndex].id;
-    void fontPx;
+    void linePx;
     void fontsLoaded;
     void fades;
     void viewHeight;
@@ -223,7 +229,7 @@
 
 <div class="ll">
   {#if pill}
-    <SyncPill text={pill.text} kind={pill.kind} left={padX} sync={pill.sync ?? true} />
+    <SyncPill text={pill.text} kind={pill.kind} left={padX + indent} right={padX} sync={pill.sync ?? true} />
   {/if}
   <!-- svelte-ignore a11y_no_static_element_interactions: the wheel and the touch only note a hand scroll, which quiets the follow -->
   <div
@@ -237,7 +243,7 @@
     onscroll={readEdges}
     style:margin-top="{band}px"
     style:padding="0 {padX}px"
-    style:font-size="{fontPx}px"
+    style:font-size="{linePx}px"
     style:font-weight={LYRICS.weight}
     style:letter-spacing={LYRICS.tracking}
     style:line-height={LYRICS.lineHeight}
@@ -271,6 +277,7 @@
         data-contrast={lineMark(look.role, kind)}
         data-content
         style:opacity={look.opacity}
+        style:padding-inline-start={indent ? `${indent}px` : undefined}
         data-tauri-drag-region={dragRegion(seekable)}
         role={seekable ? "button" : undefined}
         tabindex={seekable ? -1 : undefined}
