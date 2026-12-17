@@ -12,9 +12,10 @@
   import type { LyricsPhase } from "./lyricsPhase";
   import NowPlayingBlock from "./NowPlayingBlock.svelte";
   import { APPROXIMATE_CUE_MS } from "./playhead";
-  import { COLUMN_ANCHOR, columnLayout, wideLayout } from "./playingLayout";
+  import { COLUMN_ANCHOR, columnLayout, columnLyricsEnd, wideLayout } from "./playingLayout";
   import ProgressBar from "./ProgressBar.svelte";
   import StrokeIcon from "./StrokeIcon.svelte";
+  import { SYNC_PILL_BAND } from "./syncPill";
   import Transport from "./Transport.svelte";
   import { lyricSeekFraction } from "./transport";
 
@@ -146,6 +147,11 @@
   const indent = $derived(wide ? 0 : LYRICS.columnIndent);
   /** O fundo pela disposição desenhada; antes de medir, pela pedida (`playingBackdrop`). */
   const backdrop = $derived(playingBackdrop(layout, frameWidth > 0 ? mode : null));
+  /**
+   * In the column the lyrics end above the bottom block with the sheet's air (`columnLyricsEnd`): the lines
+   * after the next one fade out before the title. Side by side, at the rectangle's end.
+   */
+  const lyricsEnd = $derived(wide ? 0 : columnLyricsEnd(rect.height - (reserveBand ? SYNC_PILL_BAND : 0)));
 
   /**
    * A duração do fade de entrada da camada. A primeira camada (a da abertura, quando a janela ainda não foi
@@ -217,6 +223,7 @@
               anchor={wide ? wide.anchor : COLUMN_ANCHOR}
               pill={pillShown}
               {reserveBand}
+              end={lyricsEnd}
               {aux}
               onSeekLine={podeBuscarNaLinha ? buscarLinha : undefined}
             />

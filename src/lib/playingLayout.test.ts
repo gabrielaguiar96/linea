@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { SYNC_PILL_BAND } from "./syncPill";
-import { COLUMN_ANCHOR, WIDE_MIN_COVER, anchorScrollTop, columnLayout, wideLayout } from "./playingLayout";
+import { LYRICS, fadeAlpha, lyricFade } from "./look";
+import { COLUMN_ANCHOR, COLUMN_END, WIDE_MIN_COVER, anchorScrollTop, columnLayout, columnLyricsEnd, wideLayout } from "./playingLayout";
 
 describe("playingLayout", () => {
   test("column_layout_at_380x600", () => {
@@ -8,12 +9,46 @@ describe("playingLayout", () => {
   });
 
   test("the_column_rests_the_current_line_where_the_drawing_does", () => {
-    // 380 x 600: the scroller starts under the pill's band and is 375 px high. The line box's middle at
-    // 253 px from the window's top, 2 px over the drawing's ink middle (255, coluna-capa-nitida.png).
+    // 380 x 600: the scroller starts under the pill's band and ends 20 px above the block, 355 px high. The
+    // line box's middle at 253 px from the window's top, 2 px over the drawing's ink middle (255,
+    // coluna-capa-nitida.png).
     const { lyrics } = columnLayout(380, 600);
-    const scroller = lyrics.height - SYNC_PILL_BAND;
-    expect(scroller).toBe(375);
+    const band = lyrics.height - SYNC_PILL_BAND;
+    expect(band).toBe(375);
+    expect(columnLyricsEnd(band)).toBe(COLUMN_END.gap);
+    const scroller = band - columnLyricsEnd(band);
+    expect(scroller).toBe(355);
     expect(Math.round(lyrics.y + SYNC_PILL_BAND + COLUMN_ANCHOR * scroller)).toBe(253);
+  });
+
+  test("the_column_ends_its_lyrics_where_the_drawing_leaves_air_above_the_block", () => {
+    // 380 x 600, the fixture's lines at 30 px (35.4 a row, 16.5 between lines): the current line on two rows
+    // with its middle at 253, the next on two rows after it, and the line after that.
+    const { lyrics } = columnLayout(380, 600);
+    const top = lyrics.y + SYNC_PILL_BAND;
+    const height = lyrics.height - SYNC_PILL_BAND - columnLyricsEnd(lyrics.height - SYNC_PILL_BAND);
+    const end = top + height;
+    const row = 30 * LYRICS.lineHeight;
+    const gap = 30 * LYRICS.gapEm;
+    const middle = top + COLUMN_ANCHOR * height;
+    const nextBottom = middle + row + gap + 2 * row;
+    const afterTop = nextBottom + gap;
+    const fade = lyricFade(30, height, COLUMN_ANCHOR);
+    // The next line is whole: it ends before the fade's ramp starts.
+    expect(nextBottom).toBeLessThanOrEqual(end - fade.bottom + 2);
+    expect(fadeAlpha(end - (nextBottom - 7), fade.bottom, fade)).toBe(1);
+    // The line after it starts in the ramp's last stretch (its box under 7%, its ink under 2%), then the clear zone.
+    expect(fadeAlpha(end - afterTop, fade.bottom, fade)).toBeLessThan(0.07);
+    expect(fadeAlpha(end - (afterTop + 5), fade.bottom, fade)).toBeLessThan(0.02);
+    // Nothing drawn reaches closer to the title (its ink at 469, the block's top at 465) than the drawing's air, give or take its 3 px.
+    expect(469 - (nextBottom - 7)).toBeGreaterThanOrEqual(100);
+  });
+
+  test("a_short_column_keeps_its_whole_height", () => {
+    // 820 x 300 draws the column (too low for the cover): its 75 px scroller gives the gap back.
+    expect(columnLyricsEnd(75)).toBe(0);
+    expect(columnLyricsEnd(COLUMN_END.room + 5)).toBe(5);
+    expect(columnLyricsEnd(1000)).toBe(COLUMN_END.gap);
   });
 
   test("a_short_window_gives_no_negative_box", () => {
@@ -34,13 +69,13 @@ describe("playingLayout", () => {
   });
 
   test("a_normal_column_line_rests_where_the_old_formula_put_it", () => {
-    // The column: 30 px type (35.4 px a row, 0.55 em gaps), the scroller 375 px, its anchor, the fade 71.
+    // The column: 30 px type (35.4 px a row, 0.55 em gaps), the scroller 355 px, its anchor, the fade 71.
     const old = (row: { offsetTop: number; offsetHeight: number }, anchor: number, clientHeight: number) =>
       Math.max(0, row.offsetTop + row.offsetHeight / 2 - anchor * clientHeight);
     for (const offsetHeight of [35, 71]) {
       for (const offsetTop of [0, 40, 187, 300, 612, 900]) {
         const row = { offsetTop: offsetTop + 187, offsetHeight };
-        expect(anchorScrollTop(row, COLUMN_ANCHOR, 375, 71)).toBe(old(row, COLUMN_ANCHOR, 375));
+        expect(anchorScrollTop(row, COLUMN_ANCHOR, 355, 71)).toBe(old(row, COLUMN_ANCHOR, 355));
       }
     }
   });
