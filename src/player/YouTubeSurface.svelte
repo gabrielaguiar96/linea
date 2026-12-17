@@ -14,7 +14,7 @@
   import PlayerLyrics from "./PlayerLyrics.svelte";
   import PlayerStrip from "./PlayerStrip.svelte";
   import QueuePanel from "./QueuePanel.svelte";
-  import { UNPLAYABLE_REASONS } from "./queue";
+  import { UNPLAYABLE_REASONS, queueLead } from "./queue";
   import { createSearchSession } from "./search";
   import SearchPanel from "./SearchPanel.svelte";
 
@@ -76,7 +76,8 @@
     fixture?: { tab: "lyrics" | "queue" | "search"; query?: string; results?: SearchResult[]; searching?: boolean; error?: "network" | "changed" } | null;
     onQueue: (op: QueueOp) => void;
     onPlayResult: (result: SearchResult) => void;
-    onAddResult: (result: SearchResult) => void;
+    /** The ＋: adds the result to the queue; resolves once the queue has it. */
+    onAddResult: (result: SearchResult) => Promise<unknown>;
     onPlayPause: () => void;
     onPrevious: () => void;
     onNext: () => void;
@@ -187,9 +188,9 @@
     {#if panel === "lyrics"}
       <PlayerLyrics {...lyrics} fontPx={text.fontPx} padX={text.padX} anchor={lyricsAnchor(layout)} {retrying} {onRetry} />
     {:else if panel === "queue"}
-      <QueuePanel {queue} {current} onOp={onQueue} />
+      <QueuePanel {queue} {current} lead={queueLead(layout.mode, layout.panel.height)} onOp={onQueue} />
     {:else}
-      <SearchPanel session={search} onPlay={onPlayResult} onAdd={onAddResult} />
+      <SearchPanel session={search} onPlay={onPlayResult} onAdd={onAddResult} under={layout.mode === "below" ? "strip" : "bar"} />
     {/if}
   </section>
 </div>

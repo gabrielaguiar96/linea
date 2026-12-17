@@ -1,4 +1,4 @@
-<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/SearchResultRow.svelte (miniatura de 48 → 128 × 72, a do YouTube, com a capa quadrada da música inteira no centro sobre a própria capa desfocada; o cartão toca e um ＋ ao lado põe na fila, só onde há fila; o tipo diz "Música" ou "Vídeo" na linha de detalhe, como no YouTube Music, sem pílula; a linha é solta sobre o fundo, sem cartão; sem álbum, spinner de navegação nem seleção por teclado) -->
+<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/SearchResultRow.svelte (miniatura de 48 → 128 × 72, a do YouTube, com a capa quadrada da música inteira no centro sobre a própria capa desfocada; o cartão toca e um ＋ ao lado põe na fila, nas duas janelas; o tipo diz "Música" ou "Vídeo" na linha de detalhe, como no YouTube Music, sem pílula; a linha é solta sobre o fundo, sem cartão; sem álbum, spinner de navegação nem seleção por teclado) -->
 <script lang="ts">
   import Icon from "../lib/Icon.svelte";
   import { artworkDataUrl } from "../lib/artwork";
@@ -7,33 +7,43 @@
   import { LIST, SEARCH } from "../lib/look";
   import type { SearchResult } from "../lib/state";
   import { fitText } from "./ellipsize";
-  import { RESULT_CARD_PADDING_Y } from "./searchFit";
   import { songBackdropOf } from "./songArt";
   import { THUMB } from "./thumb";
 
   /**
    * One search result, a loose row on the window's background (no card, no glass: the hover lights it
-   * with `LIST.highlight`). Pressing the row plays the video (added next, and played); the ＋ at the
-   * row's right, on the title's row, adds it to the end of the queue, and is left out where no queue
-   * is shown (`onAdd` absent: the regular window). The ＋ stays there at every width the mode allows
-   * (the narrowest row is the 320 px panel beside the video, `PANEL_MIN`): the title gives way
-   * beside it, and the detail line (kind, channel, length) takes the text's whole width under both.
-   * The play button is an empty button that covers the whole row, laid under the row's content
-   * (the content lets the pointer through to it), because a button cannot hold another button, the
-   * ＋. The thumbnail, which also starts playback, is 128 × 72 (YouTube's rule: at least 120 × 70).
-   * A song's art is square: it is shown whole, centred, over a blurred copy of itself
-   * that fills the plate, so neither the cover is cropped nor the row gets bars. The detail says
-   * which of the two it is, as YouTube Music does ("Song" / "Video"), as plain text.
+   * with `LIST.highlight`). Pressing the row plays the video (added next, and played); the ＋ adds it to the
+   * end of the queue, in both windows (the regular window's queue is the one the YouTube mode shows under
+   * "Up next"), and shows ✓ for `SEARCH.addedMs` once the queue has it. The title is one line, cut with "…"
+   * by graphemes (`fitText`, which keeps the whole title as the node's name and `title`); the row's play
+   * button is named with it too.
+   *
+   * Where the ＋ sits is one rule, by the row's width (`SEARCH.addBesideMin`, 374 px): in a row that wide or
+   * wider (the panel below the video; beside it from 398 px) it is centred on the row at its right, as drawn
+   * (lote 2, frame 7), and both lines give way beside it; in a narrower one (the column's 356 px rows; the
+   * panel beside the video, 288 to 440 px; the 320 px windows; the narrowest row is 264 px) it sits on the
+   * title's row, the title gives way beside it, and the detail line (kind, channel, length) takes the text's
+   * whole width under both, so the drawn detail shows whole.
+   *
+   * The play button is an empty button that covers the whole row, laid under the row's content (the content
+   * lets the pointer through to it), because a button cannot hold another button, the ＋. The thumbnail,
+   * which also starts playback, is 128 × 72 (YouTube's rule: at least 120 × 70). A song's art is square: it
+   * is shown whole, centred, over a blurred copy of itself that fills the plate, so neither the cover is
+   * cropped nor the row gets bars. The detail says which of the two it is, as YouTube Music does ("Song" /
+   * "Video"), as plain text.
    */
-  let { result, onPlay, onAdd }: { result: SearchResult; onPlay: () => void; onAdd?: () => void } = $props();
+  let { result, onPlay, onAdd }: { result: SearchResult; onPlay: () => void; onAdd?: () => Promise<unknown> } = $props();
 
-  /** The row's own numbers (the list's are `LIST`'s and `SEARCH`'s): the 10 px sides and the 9 px above and below make its 90. */
-  const ROW = { thumbRadius: 8, gap: 12, paddingX: 10, paddingY: RESULT_CARD_PADDING_Y, addIcon: 12 } as const;
+  /** The row's own numbers (the lists' are `LIST`'s and `SEARCH`'s): the 10 px sides and the 8 px above and below make its 88. */
+  const ROW = { gap: 12, paddingX: 10, paddingY: LIST.rowPadY, addGap: 8, addIcon: 12 } as const;
 
   let hovering = $state(false);
   let thumb = $state<string | null>(null);
   /** A song's blurred copy, blurred on a canvas (`songArt.ts` says why never by a CSS `filter`). */
   let backdrop = $state<string | null>(null);
+  /** The ＋ shows ✓: the queue took this result a moment ago. */
+  let added = $state(false);
+  let addedTimer: ReturnType<typeof setTimeout> | undefined;
 
   // Thumbnails as `data:`, in the page's memory only (the command keeps i.ytimg.com off the disk).
   $effect(() => {
@@ -53,21 +63,39 @@
       cancelled = true;
     };
   });
+
+  $effect(() => () => clearTimeout(addedTimer));
+
+  /** Adds the result; ✓ only once the queue has it (a refused add shows nothing). */
+  function add() {
+    if (!onAdd) return;
+    void onAdd().then(
+      () => {
+        clearTimeout(addedTimer);
+        added = true;
+        addedTimer = setTimeout(() => (added = false), SEARCH.addedMs);
+      },
+      () => {},
+    );
+  }
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="row"
+  class:has-add={onAdd !== undefined}
   style:gap="{ROW.gap}px"
   style:padding="{ROW.paddingY}px {ROW.paddingX}px"
   style:border-radius="{LIST.radius}px"
   style:background={hovering ? LIST.highlight : "none"}
+  style:--add="{SEARCH.add}px"
+  style:--add-gap="{ROW.addGap}px"
   onmouseenter={() => (hovering = true)}
   onmouseleave={() => (hovering = false)}
 >
   <button class="row__play" type="button" aria-label="{t('play')}: {result.title}" data-action="resultPlay" onclick={onPlay}></button>
   <span class="row__body" style:gap="{ROW.gap}px">
-    <span class="row__thumb" style:width="{THUMB.width}px" style:height="{THUMB.height}px" style:border-radius="{ROW.thumbRadius}px" data-thumb>
+    <span class="row__thumb" style:width="{THUMB.width}px" style:height="{THUMB.height}px" style:border-radius="{LIST.thumbRadius}px" data-thumb>
       {#if thumb && result.kind === "song"}
         {#if backdrop}<img class="row__backdrop" src={backdrop} alt="" data-song-backdrop />{/if}
         <img class="row__square" src={thumb} alt="" data-square />
@@ -77,26 +105,39 @@
     </span>
     <span class="row__text">
       <span class="row__head">
-        <span class="row__title" style:font-size="{LIST.titlePx}px" data-contrast="meta" data-content data-title>{result.title}</span>
+        <span
+          class="row__title"
+          style:font-size="{LIST.titlePx}px"
+          style:line-height="{LIST.titleLine}px"
+          data-contrast="meta"
+          data-content
+          data-title
+          use:fitText={result.title}
+        ></span>
         {#if onAdd}
           <button
             class="row__add"
             type="button"
-            style:width="{SEARCH.add}px"
-            style:height="{SEARCH.add}px"
             style:background={SEARCH.addFill}
-            aria-label={t("addToQueue")}
-            title={t("addToQueue")}
+            aria-label={t(added ? "addedToQueue" : "addToQueue")}
+            title={t(added ? "addedToQueue" : "addToQueue")}
             data-action="resultAdd"
-            onclick={onAdd}
+            data-added={added ? "" : undefined}
+            onclick={add}
           >
-            <Icon name="plus" size={ROW.addIcon} contrast="control" />
+            <Icon name={added ? "check" : "plus"} size={ROW.addIcon} contrast="control" />
           </button>
         {/if}
       </span>
       <!-- The kind opens the detail line, as plain text; the channel gives way, never the length: a
            narrow row cuts the channel's name to "…" and keeps "· 3:45" whole. -->
-      <span class="row__detail" style:font-size="{LIST.detailPx}px" style:color="rgba(255,255,255,{LIST.detailAlpha})" data-contrast="meta">
+      <span
+        class="row__detail"
+        style:font-size="{SEARCH.detailPx}px"
+        style:line-height="{SEARCH.detailLine}px"
+        style:color="rgba(255,255,255,{LIST.detailAlpha})"
+        data-contrast="meta"
+      >
         <span class="row__kind" data-kind={result.kind}>{t(result.kind === "song" ? "songBadge" : "videoBadge")}</span>&nbsp;·&nbsp;<span class="row__meta"><span class="row__channel" data-channel data-content use:fitText={result.channel}></span><span class="row__duration" data-duration>&nbsp;· {formatTime(result.durationMs)}</span></span>
       </span>
     </span>
@@ -104,11 +145,13 @@
 </div>
 
 <style>
+  /* The row's width picks where the ＋ sits (`SEARCH.addBesideMin`). */
   .row {
     position: relative;
     display: flex;
     flex: none;
     align-items: center;
+    container-type: inline-size;
   }
 
   /* The whole row plays: a button under the content, which lets pointers through to it (only the
@@ -165,26 +208,23 @@
     display: flex;
     flex: 1;
     flex-direction: column;
-    gap: 2px;
     min-width: 0;
   }
-  /* The title and the ＋ share a row; the ＋ is centred on it and the title gives way. */
+  /* The title and, in a narrow row, the ＋ share a row; the ＋ is centred on it and the title gives way. */
   .row__head {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--add-gap);
     min-width: 0;
   }
+  /* One line: `fitText` cuts it to its room by graphemes, "…" and all. */
   .row__title {
     flex: 1;
     min-width: 0;
-    display: -webkit-box;
     overflow: hidden;
+    white-space: nowrap;
     font-weight: 600;
     color: #fff;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
   }
   .row__detail {
     display: flex;
@@ -213,11 +253,27 @@
     display: grid;
     flex: none;
     place-items: center;
+    width: var(--add);
+    height: var(--add);
     padding: 0;
     border: 0;
     border-radius: 50%;
     color: #fff;
     cursor: pointer;
     pointer-events: auto;
+  }
+
+  /* A row wide enough (`SEARCH.addBesideMin`, 374 px; the query reads the row's content box, the 374 less
+     its 10 px sides): the ＋ centred on the row at its right, as drawn, and both lines giving way beside it. */
+  @container (min-width: 354px) {
+    .has-add .row__text {
+      padding-right: calc(var(--add) + var(--add-gap));
+    }
+    .row__add {
+      position: absolute;
+      top: 50%;
+      right: 0;
+      transform: translateY(-50%);
+    }
   }
 </style>

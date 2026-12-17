@@ -162,6 +162,10 @@ export const LIST = {
   highlight: "rgba(255,255,255,0.10)",
   radius: 10,
   sectionPx: 11,
+  /** A queue section's heading: its 15 px line, 12 px above it and 4 below (`QueuePanel`, `QUEUE_HEADING`). */
+  sectionLine: 15,
+  sectionPadTop: 12,
+  sectionPadBottom: 4,
   sectionWeight: 700,
   sectionTracking: "0.06em",
   sectionAlpha: 0.6,
@@ -169,12 +173,25 @@ export const LIST = {
   disabledAlpha: 0.3,
   playedAlpha: 0.6,
   titlePx: 14,
+  /**
+   * A row's title, on one line cut with "…" (`fitText`), in a 17 px line box; the detail's line box puts its
+   * baseline 16 px under the title's, as drawn in both lists (lote 2, frames 6 and 7: 12 drawing px).
+   */
+  titleLine: 17,
+  /** The queue's detail ("Artist · 3:47"): 13 px, as drawn (frame 6), on a 16 px line box. */
   detailPx: 13,
+  detailLine: 16,
   detailAlpha: 0.62,
   /** The soft edge of a list at an end with rows past it (`listFade`): a row never ends in a hard cut. */
   fadePx: 24,
-  /** A queue row's padding above and below its 72 px thumbnail (80 px a row: three titles and five rows fit the 488 px panel beside the video, the last one cut by the fade). */
-  queuePadY: 4,
+  /**
+   * A row's padding above and below its 72 px thumbnail, in both lists, the rows abutting: 88 px a row and
+   * 16 between thumbnails, as drawn (lote 2, frames 6 and 7: 12 drawing px); the lit row's highlight is
+   * 8 px around its thumbnail, as the drawn "Now playing" row's.
+   */
+  rowPadY: 8,
+  /** A thumbnail's corners, in both lists (lote 2, frames 6 and 7: 3 drawing px). */
+  thumbRadius: 4,
   /** The side of a queue row's ↑ ↓ ✕ button. */
   controlBox: 24,
 } as const;
@@ -183,8 +200,25 @@ export const SEARCH = {
   field: 36,
   fieldRadius: 10,
   fieldFill: "rgba(255,255,255,0.12)",
+  /**
+   * A result's detail ("Música · Josh Woodward · 3:47"): 12 px, smaller than the queue's, as drawn (frame 7:
+   * "Josh Woodward" 90.6 px wide against the queue's 97.3), on a 17 px line box (its baseline 16 under the title's).
+   */
+  detailPx: 12,
+  detailLine: 17,
   add: 28,
   addFill: "rgba(255,255,255,0.14)",
+  /**
+   * The ＋ sits as drawn, centred on the row at its right, in a row at least this wide: there the text beside
+   * it (the row less its 10 px sides, the 128 px thumbnail, the 12 px gap, the ＋ and its 8 px) is 178 px or
+   * more, the drawn detail's width ("Música · Josh Woodward · 3:47", frame 7), so the detail shows whole
+   * beside it. In a narrower row (the column's 356 px; the panel beside the video, under 398 px; the 320 px
+   * windows) the ＋ moves onto the title's row and the detail takes the text's whole width under it: with
+   * the 128 px thumbnail (YouTube's rule) there is no room for both, and the detail keeps the channel's name.
+   */
+  addBesideMin: 374,
+  /** How long the ＋ shows ✓ once the result is in the queue: the one feedback of adding, in both windows. */
+  addedMs: 1500,
 } as const;
 
 /**

@@ -32,6 +32,7 @@ import { startLrclibFake } from "../media/lrclib-fake";
 import { startToneServer } from "../media/tone-server";
 import { COMPACT_SIZE } from "../../src/lib/autoCompact";
 import { STRINGS } from "../../src/lib/i18n";
+import { RESULT_CARD_HEIGHT } from "../../src/player/searchFit";
 import { lineaE2ELyrics } from "./lyrics-fake";
 import { SYNC_PILL_BAND } from "../../src/lib/syncPill";
 import { type Pill, PILL_PROBE, clear } from "./pill-probe";
@@ -193,16 +194,17 @@ async function searchInUi(query: string) {
 const ROW_ART_DRAWN = (n: number) =>
   `String((() => { const rows = [...document.querySelectorAll('[data-result-index]')].slice(0, ${n}); return rows.length === ${n} && rows.every((r) => { const imgs = [...r.querySelectorAll('[data-thumb] img')]; return imgs.length > 0 && imgs.every((i) => i.complete && i.naturalWidth > 0); }); })())`;
 
-/** Where each search card's ＋ sits: inside its card, at its right (within the card's 10 px
- *  padding), centred on the title's row (its centre between the title's top and bottom), with the
- *  subtitle under it; and each card keeps its one height (`RESULT_CARD_HEIGHT`, 90 px), never taller
- *  for a ＋ wrapped below the text. With the layout and the panel's width. */
+/** Where each search card's ＋ sits in a card narrower than `SEARCH.addBesideMin` (the panel beside the
+ *  video at these sizes): inside its card, at its right (within the card's 10 px padding), centred on the
+ *  title's row (its centre between the title's top and bottom), with the subtitle under it; and each card
+ *  keeps its one height (`RESULT_CARD_HEIGHT`), never taller for a ＋ wrapped below the text. With the
+ *  layout and the panel's width. */
 const ADD_PLACEMENT = `JSON.stringify({ layout: document.querySelector('[data-player-layout]')?.dataset.playerLayout ?? '', panel: Math.round(document.querySelector('[data-result-index]')?.closest('.yt__panel')?.getBoundingClientRect().width ?? -1), cards: [...document.querySelectorAll('[data-result-index]')].map((li) => { const card = li.firstElementChild.getBoundingClientRect(); const add = li.querySelector('[data-action=resultAdd]').getBoundingClientRect(); const title = li.querySelector('[data-title]').getBoundingClientRect(); const sub = li.querySelector('[data-kind]').parentElement.getBoundingClientRect(); const mid = (add.top + add.bottom) / 2; return { height: Math.round(card.height), inside: add.left >= card.left && add.right <= card.right && add.top >= card.top && add.bottom <= card.bottom, right: Math.round(card.right - add.right), titleRow: mid >= title.top && mid <= title.bottom && add.left >= title.right, underAdd: sub.top >= add.bottom - 0.5 }; }) })`;
 
 /** Every card's ＋ where `ADD_PLACEMENT` wants it. */
 function expectAddPlacement(seen: { layout: string; cards: { height: number; inside: boolean; right: number; titleRow: boolean; underAdd: boolean }[] }, layout: string, count: number) {
   expect(seen.layout).toBe(layout);
-  expect(seen.cards).toEqual(Array(count).fill({ height: 90, inside: true, right: 10, titleRow: true, underAdd: true }));
+  expect(seen.cards).toEqual(Array(count).fill({ height: RESULT_CARD_HEIGHT, inside: true, right: 10, titleRow: true, underAdd: true }));
 }
 
 /** Elements inside a glass card (a search result's or a queue item's, `backdrop-filter`) that carry a
@@ -1158,15 +1160,29 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
       // 🔍 in the regular window, the search typed as a person does, and "Play" on the first result.
       await searchInUi("linea player");
       expect(await until(async () => (await evaluate("String(document.querySelectorAll('[data-result-index]').length)")) === "4")).toBe(true);
-      // No ＋ here: this window shows no queue to add to (review M6).
-      expect(await evaluate("String(document.querySelectorAll('[data-action=resultAdd]').length)")).toBe("0");
+      // Each result has its ＋ here too (spec 5.2, item 10). It adds to Linea's queue and nothing else:
+      // the ＋ shows ✓, the window stays the column, the mode stays closed and the system player plays on.
+      expect(await evaluate("String(document.querySelectorAll('[data-result-index] [data-action=resultAdd]').length)")).toBe("4");
+      const before = await state();
+      expect((await ctl("click", '[data-result-index="1"] [data-action=resultAdd]')).code).toBe(0);
+      expect(await until(async () => JSON.stringify((await state()).player?.queue.map((item) => item.videoId)) === JSON.stringify(["lineaplay02"]))).toBe(true);
+      expect(await until(async () => (await evaluate("String(document.querySelector('[data-result-index=\"1\"] [data-action=resultAdd]')?.hasAttribute('data-added'))")) === "true")).toBe(true);
+      await Bun.sleep(500);
+      const added = await state();
+      expect({ shown: added.player?.shown, status: added.player?.status, current: added.player?.current }).toEqual({ shown: false, status: before.player?.status, current: null });
+      expect(added.nowPlaying?.source.startsWith("mpris:")).toBe(true);
+      expect(await surfaceIs("column")).toBe(true);
+      expect((await browser.media())?.paused).toBe(false);
       expect((await ctl("click", '[data-result-index="0"] [data-action=resultPlay]')).code).toBe(0);
 
       // The YouTube mode, the system player paused, and the result playing.
       expect(await surfaceIs("youtube")).toBe(true);
       expect(await until(async () => (await browser.media())?.paused === true)).toBe(true);
       expect(await playerIs("playing", "lineaplay01")).toBe(true);
-      expect((await state()).nowPlaying?.source).toBe("linea:youtube");
+      const chosen = await state();
+      expect(chosen.nowPlaying?.source).toBe("linea:youtube");
+      // The chosen one went in next, before the one the ＋ added.
+      expect(chosen.player?.queue.map((item) => item.videoId)).toEqual(["lineaplay01", "lineaplay02"]);
     } finally {
       await browser.close();
       tone.stop();

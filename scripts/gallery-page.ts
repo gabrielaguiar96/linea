@@ -87,6 +87,7 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "youtube-lyrics-retrying": YT_BESIDE,
   "youtube-long": YT_BESIDE,
   "youtube-beside-search": SEARCH,
+  "youtube-beside-search-800": SEARCH,
   "youtube-beside-queue": YT_BELOW,
   "youtube-below-search": SEARCH,
   "youtube-below-queue": YT_BELOW,

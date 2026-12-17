@@ -19,8 +19,15 @@
    *
    * "Played" and "Now playing" show only when they hold an item; "Up next · N" shows with any queue,
    * even at N = 0. Every row keeps its index in the whole queue, the one the queue commands take.
+   *
+   * `lead` is the room above the first heading, outside the scroller (`queueLead`: below the video, as drawn).
    */
-  let { queue, current, onOp }: { queue: QueueItem[]; current: number | null; onOp: (op: QueueOp) => void } = $props();
+  let {
+    queue,
+    current,
+    lead = 0,
+    onOp,
+  }: { queue: QueueItem[]; current: number | null; lead?: number; onOp: (op: QueueOp) => void } = $props();
 
   const sections = $derived(queueSections(queue, current));
 
@@ -37,6 +44,8 @@
   <h3
     class="queue__title"
     style:font-size="{LIST.sectionPx}px"
+    style:line-height="{LIST.sectionLine}px"
+    style:padding="{LIST.sectionPadTop}px 10px {LIST.sectionPadBottom}px"
     style:font-weight={LIST.sectionWeight}
     style:letter-spacing={LIST.sectionTracking}
     style:color="rgba(255,255,255,{LIST.sectionAlpha})"
@@ -80,7 +89,7 @@
 {#if queue.length === 0}
   <StateMessage size="panel" title={t("queueEmpty")} />
 {:else}
-  <div class="queue" use:listFade>
+  <div class="queue" style:margin-top="{lead}px" use:listFade>
     {#if sections.played.length > 0}
       <section data-queue-section="played">
         {@render heading(t("playedSection"))}
@@ -115,7 +124,6 @@
   }
   .queue__title {
     margin: 0;
-    padding: 12px 10px 4px;
     text-transform: uppercase;
   }
   .queue__rows {
