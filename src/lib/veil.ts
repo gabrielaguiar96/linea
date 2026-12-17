@@ -1,6 +1,7 @@
 // The veil: the black the cover's backdrop needs on top of its own darkening so that white text keeps
-// its floors (the look's `floors`, and the queue's orange reason at the meta floor) on the lightest part of the cover, for either look (`BACKDROP`, blurred, and
-// the column's `SHARP_BACKDROP`), and the single reader of a cover's cells.
+// its floors (the look's `floors`, and the queue's orange reason at the meta floor) on the lightest part of
+// the cover, for either look (`BACKDROP`, blurred, and the column's `SHARP_BACKDROP`, which never needs any:
+// `readsCover`), and the single reader of a cover's cells.
 
 import { artworkDataUrl } from "./artwork";
 import { type RGB, contrastRatio, over, relativeLuminance } from "./contrast";
@@ -106,18 +107,24 @@ function floorsHold(cell: RGB, extra: number, look: BackdropLook): boolean {
   return veilFloors(look).every(({ ink, alpha, min }) => contrastRatio(relativeLuminance(over(ink, alpha, bg)), bgLuminance) >= min);
 }
 
+/** The spread a cell already has, as a variance in cells²: each is the mean of its square of the cover (`drawImage`), a box one cell wide. */
+const CELL_BOX_VARIANCE = 1 / 12;
+
 /**
- * How many cells of the cover's grid the look's `blur()` spans (its standard deviation), in a `width` ×
- * `height` window: the picture is shown to cover the window (`object-fit: cover`) and scaled by the look's
- * `scale`, so a cell is that width over the grid's `cols`. A 16:9 grid is the full width of a thumbnail,
- * taken as 4:3 (YouTube's narrowest, with bars): the smallest picture, so the least blur, the safe side.
- * No size yet: 0, the raw grid. The blurred look's 60 px is 1.28 of its 16 cells in a 380 × 600 window;
- * the sharp look's 2.5 px is half of one of its 128.
+ * The Gaussian, in cells of the cover's grid, that takes the read cells to the picture the look draws, in
+ * a `width` × `height` window. The picture is shown to cover the window (`object-fit: cover`) and scaled by
+ * the look's `scale`, which scales its `blur()` too: on screen the blur is `blurPx × scale`, and a cell is
+ * the picture's width over the grid's `cols`. Each cell is already the mean of its square (a box one cell
+ * wide, `CELL_BOX_VARIANCE`), so only the rest of the blur is left to add. A 16:9 grid is the full width of
+ * a thumbnail, taken as 4:3 (YouTube's narrowest, with bars): the smallest picture, so the least blur, the
+ * safe side. No size yet: 0, the raw grid. The blurred look's 60 px (75 on screen) is 1.6 of its 16 cells
+ * in a 380 × 600 window, 1.57 once the cells' own box is taken off.
  */
 export function blurInCells(width: number, height: number, aspect: "square" | "16:9", look: BackdropLook = BACKDROP): number {
   if (width <= 0 || height <= 0) return 0;
   const shown = Math.max(width, height * (aspect === "square" ? 1 : 4 / 3)) * look.scale;
-  return look.blurPx / (shown / look.cols);
+  const sigma = (look.blurPx * look.scale) / (shown / look.cols);
+  return Math.sqrt(Math.max(0, sigma * sigma - CELL_BOX_VARIANCE));
 }
 
 /**
@@ -241,14 +248,18 @@ export function coverTopScrim(src: string, cols: number): Promise<Stamp<number> 
   });
 }
 
-/** A cover's cells on each look's grid (`BACKDROP_LOOKS`), 0..1; `null` for a grid that could not be read. */
+/**
+ * A cover's cells on the grid of each look that reads the cover (`readsCover`), 0..1; `null` for a grid
+ * that could not be read, and for a look that never reads the cover.
+ */
 export type LookCells = Record<BackdropLookName, RGB[] | null>;
 
 /**
- * A cover's cells on every look's grid, read together when the cover loads (`coverCells`, or `read` in a
- * test) and stamped with `src`: a window that changes look (a resize across the column's width) finds the
- * other look's cells already read, so its veil is the cover's own from the first frame, never the darkest
- * while a grid is read.
+ * A cover's cells on the grid of every look that reads the cover, read when the cover loads (`coverCells`,
+ * or `read` in a test) and stamped with `src`: a window that changes look (a resize across the column's
+ * width) finds them already read, so its veil is the cover's own from the first frame, never the darkest
+ * while a grid is read. The column's sharp look never reads the cover (its veil is 0 on any cover), so a
+ * cover is read once, on the blurred look's 16 × 16 grid, whatever the window shows.
  */
 export async function lookCells(
   src: string,
@@ -256,7 +267,7 @@ export async function lookCells(
   read: typeof coverCells = coverCells,
 ): Promise<NonNullable<Stamp<LookCells>>> {
   const names = Object.keys(BACKDROP_LOOKS) as BackdropLookName[];
-  const grids = await Promise.all(names.map((name) => read(src, aspect, BACKDROP_LOOKS[name].cols)));
+  const grids = await Promise.all(names.map((name) => (BACKDROP_LOOKS[name].readsCover ? read(src, aspect, BACKDROP_LOOKS[name].cols) : null)));
   const value = {} as LookCells;
   names.forEach((name, index) => {
     value[name] = grids[index]?.value ?? null;
@@ -264,15 +275,27 @@ export async function lookCells(
   return { key: src, value };
 }
 
+/** `lookVeil`'s answers per read grid, by look and σ in hundredths: a live resize asks again on every frame. */
+const veils = new WeakMap<RGB[], Map<string, number>>();
+
 /**
- * The veil the backdrop draws for `look`: the one its own grid gives (`veilFor`, blurred by `sigma` cells as
- * the look draws it), only while the cells were read for this cover. With no cover, a cover still loading,
- * cells read for another cover or a grid that could not be read, the darkest (`BACKDROP.maxExtra`), which
- * passes on any cover.
+ * The veil the backdrop draws for `look`: none for a look that never reads the cover (`readsCover`: its
+ * floors hold on any cover); else the one its own grid gives (`veilFor`, blurred by `sigma` cells as the look
+ * draws it, to the hundredth: a resize that moves σ less asks for nothing), only while the cells were read
+ * for this cover. With no cover, a cover still loading, cells read for another cover or a grid that could
+ * not be read, the darkest (`BACKDROP.maxExtra`), which passes on any cover.
  */
 export function lookVeil(read: Stamp<LookCells>, src: string | null, look: BackdropLookName, sigma: number): number {
+  if (!BACKDROP_LOOKS[look].readsCover) return 0;
   const cells = stamped(read, src)?.[look] ?? null;
-  return cells === null ? BACKDROP.maxExtra : veilFor(cells, sigma, BACKDROP_LOOKS[look]);
+  if (cells === null) return BACKDROP.maxExtra;
+  const hundredths = Math.round(sigma * 100);
+  let known = veils.get(cells);
+  if (known === undefined) veils.set(cells, (known = new Map()));
+  const key = `${look}|${hundredths}`;
+  let veil = known.get(key);
+  if (veil === undefined) known.set(key, (veil = veilFor(cells, hundredths / 100, BACKDROP_LOOKS[look])));
+  return veil;
 }
 
 /** The brightest of `cells`, by relative luminance; `null` when there is none. */
