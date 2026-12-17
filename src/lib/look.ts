@@ -323,6 +323,13 @@ export function lyricFade(fontPx: number, height: number, anchor: number): { top
 export const CUT_MARGIN = 1.5;
 
 /**
+ * Below this share of its ink (the mask's alpha at its most visible point) a lyric line cannot be read: a
+ * tenth of the previous line's 0.3 is 0.03 of white. Its aux rows, nearer the middle and so more visible,
+ * would read alone under nothing (`cutLines` hides the unit).
+ */
+export const FADED_OUT = 0.1;
+
+/**
  * The lines a fade cannot soften, by index. Each line is its rows of text (`lines[i]`, in the scroller's
  * own coordinates, as `view`): a row across an edge of the scroller that shows past the fade's fully clear
  * zone would be cut hard where the scroller ends, and its line is hidden whole. Only the row across the
@@ -331,9 +338,14 @@ export const CUT_MARGIN = 1.5;
  * fade long enough to melt a row (`youtube-min`: 10 px against a line box of 28), so its neighbours go and
  * the current line stays alone; a roomy one hides nothing. The current line is never hidden. `fade` is the
  * one drawn: 0 at an end with nothing past it.
+ *
+ * A line and its auxiliary rows (`aux: true`: the romanization and the translation under it) are one
+ * unit: an aux row never shows under a line that does not. When the line's own text is faded out (the
+ * mask shows less than `FADED_OUT` of its ink anywhere on it, or it is off the scroller), the line goes
+ * whole, aux and all, even if its aux rows reach past the clear zone.
  */
 export function cutLines(
-  lines: { top: number; height: number }[][],
+  lines: { top: number; height: number; aux?: boolean }[][],
   view: { top: number; height: number },
   fade: { top: number; bottom: number } & FadeShape,
   current: number | null,
@@ -349,7 +361,15 @@ export function cutLines(
       const acrossBottom = row.top < bottom - 0.5 && end > bottom + 0.5 && bottom - row.top > fade.bottom * fade.clear - CUT_MARGIN;
       return acrossTop || acrossBottom;
     });
-    if (cut) out.push(index);
+    const own = rows.filter((row) => !row.aux);
+    // The most of its ink the mask shows: at its end nearest the middle, since the fade only rises inward.
+    const shown = (row: { top: number; height: number }) => {
+      const end = row.top + row.height;
+      if (end <= top || row.top >= bottom) return 0;
+      return Math.min(fadeAlpha(Math.min(end, bottom) - top, fade.top, fade), fadeAlpha(bottom - Math.max(row.top, top), fade.bottom, fade));
+    };
+    const ownFaded = own.length > 0 && rows.some((row) => row.aux) && own.every((row) => shown(row) < FADED_OUT);
+    if (cut || ownFaded) out.push(index);
   });
   return out;
 }

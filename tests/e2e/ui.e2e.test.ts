@@ -7,6 +7,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { run } from "../../tools/linea-ctl";
 import { COMPACT_SIZE } from "../../src/lib/autoCompact";
 import { STRINGS } from "../../src/lib/i18n";
+import { anchorScrollTop } from "../../src/lib/playingLayout";
+import { hardCuts } from "../../scripts/snapshots/check";
 import { startLyricsFake } from "./lyrics-fake";
 import { SYNC_PILL_BAND } from "../../src/lib/syncPill";
 import { type Pill, PILL_PROBE, PILL_TEXT, clear } from "./pill-probe";
@@ -64,6 +66,48 @@ async function play(title: string, positionMs: number, status = "found") {
 }
 
 const playing = async () => (await state()).nowPlaying?.playing;
+
+/**
+ * The lyrics' scroller as the follow sees it: its width, height and scroll, the current line's box, the
+ * fade it draws and, for each line drawn (`visibility` visible), its rows of text in the window, each
+ * trimmed to its line box (`measure.ts`'s reading), for `hardCuts`.
+ */
+const SCROLLER = `JSON.stringify((() => {
+  const s = document.querySelector('[data-lyrics-scroller]');
+  const row = s && s.querySelector('[data-line][data-active="true"]');
+  if (!s || !row) return null;
+  const r = s.getBoundingClientRect();
+  const fade = { y: r.top, height: r.height, top: +s.dataset.fadeTop, bottom: +s.dataset.fadeBottom, clear: +s.dataset.fadeClear, power: +s.dataset.fadePower };
+  const lines = [...s.querySelectorAll('[data-line]')].filter((l) => getComputedStyle(l).visibility === 'visible').map((l) => {
+    const rows = [];
+    const walker = document.createTreeWalker(l, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!n.textContent.trim()) continue;
+      const lineHeight = parseFloat(getComputedStyle(n.parentElement).lineHeight);
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      for (const q of range.getClientRects()) {
+        if (!q.width || !q.height) continue;
+        const trim = lineHeight < q.height ? (q.height - lineHeight) / 2 : 0;
+        rows.push({ x: q.left, y: q.top + trim, width: q.width, height: q.height - 2 * trim });
+      }
+    }
+    return { label: l.dataset.line, fade, rows };
+  });
+  return { width: s.clientWidth, height: s.clientHeight, scrollTop: s.scrollTop, offsetTop: row.offsetTop, offsetHeight: row.offsetHeight, fadeTop: fade.top, lines };
+})())`;
+type Scroller = {
+  width: number;
+  height: number;
+  scrollTop: number;
+  offsetTop: number;
+  offsetHeight: number;
+  fadeTop: number;
+  lines: Parameters<typeof hardCuts>[0];
+};
+const scroller = async () => JSON.parse((await evaluate(SCROLLER)) || "null") as Scroller | null;
+/** How far the scroll is from the one that rests the current line at the column's anchor (0.5). */
+const offAnchor = (s: Scroller) => Math.abs(s.scrollTop - anchorScrollTop({ offsetTop: s.offsetTop, offsetHeight: s.offsetHeight }, 0.5, s.height, s.fadeTop));
 
 /** The app's page process (WebKitGTK's web process): a descendant of `LINEA_APP_PID` (run-linux.sh). */
 function pageProcess(): number | null {
@@ -315,6 +359,30 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
       const now = await activeLine();
       return now !== null && now !== first;
     })).toBe(true);
+  }, TEST_LIMIT);
+
+  test("a_width_only_resize_keeps_the_current_line_at_its_anchor", async () => {
+    // At a fixed height the column's type stays at its 40 px cap from about 507 px wide, so a drag of
+    // the width rewraps the lines while the font, the height and the current line stay: the follow (and
+    // the lines the edges hide) must still run again, or the current line rests where the old wrap put
+    // it. Paused, so no new line re-runs the follow for it.
+    expect((await ctl("fake", "--title", "wrap song", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "60000", "--paused")).code).toBe(0);
+    expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
+    expect(await windowAt({ width: 600, height: 600 })).toBe(true);
+    expect(await surfaceIs("column")).toBe(true);
+    let before: Scroller | null = null;
+    expect(await until(async () => (before = await scroller()) !== null && offAnchor(before) <= 2)).toBe(true);
+    expect(await windowAt({ width: 700, height: 600 })).toBe(true);
+    let after: Scroller | null = null;
+    expect(await until(async () => (after = await scroller()) !== null && after.width > before!.width)).toBe(true);
+    // The follow lands on the next tick: give it the quiet time, then read where the line rests.
+    await until(async () => offAnchor((after = (await scroller())!)) <= 2, QUIET_MS);
+    console.log(`MEASURE width-only resize ${process.platform}: ${JSON.stringify({ before: { ...before!, lines: undefined }, after: { ...after!, lines: undefined } })}`);
+    // The resize moved the current line in its scroller (the lines above it rewrapped): else this proves nothing.
+    expect(Math.abs(after!.offsetTop - before!.offsetTop)).toBeGreaterThan(2);
+    expect(after!.height).toBe(before!.height);
+    expect(offAnchor(after!)).toBeLessThanOrEqual(2);
+    expect(hardCuts(after!.lines)).toEqual([]);
   }, TEST_LIMIT);
 
   test("plain lyrics whose sync found no audio say plainly they have no timing", async () => {

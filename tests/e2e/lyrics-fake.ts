@@ -59,6 +59,19 @@ export const FLAKY_SONG: FakeLyrics = {
   lrc: THE_CURE.lrc.replaceAll("the cure", "flaky song"),
 };
 
+/** Lines of four lengths, 39 to 102 characters (ui.e2e): at the column's 40 px they wrap on a different
+ *  number of rows at 600 and at 700 px wide, so a width-only resize moves the lines above the current one. */
+export const WRAP_SONG: FakeLyrics = {
+  title: "wrap song",
+  artist: "Olivia Rodrigo",
+  durationMs: 214_000,
+  lrc: Array.from({ length: 52 }, (_, i) => {
+    const s = 5 + 4 * i;
+    const text = `wrap song line ${i + 1} ${"and the words run on ".repeat(1 + (i % 4)).trim()}`;
+    return `[${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}.00] ${text}`;
+  }).join("\n"),
+};
+
 /** A song without lyrics whose lookup is slow (1.5 s, past the mini-player's 600 ms debounce): ui.e2e. */
 export const SLOW_NO_LYRICS: FakeLyrics = { title: "slow song without lyrics", artist: "Olivia Rodrigo", durationMs: 214_000, lrc: "", delayMs: 1_500, absent: true };
 
@@ -101,5 +114,5 @@ export function startLyricsFake(): { hits: () => number; stop: () => void } {
   if (!lrclib || netease !== lrclib) {
     throw new Error("run the app with LINEA_LRCLIB_URL and LINEA_NETEASE_URL at the same local fake (AGENTS.md)");
   }
-  return startLrclibFake(Number(new URL(lrclib).port), [THE_CURE, PLAIN_SONG, PLAIN_NO_DURATION, FLAKY_SONG, SLOW_NO_LYRICS]);
+  return startLrclibFake(Number(new URL(lrclib).port), [THE_CURE, PLAIN_SONG, PLAIN_NO_DURATION, FLAKY_SONG, SLOW_NO_LYRICS, WRAP_SONG]);
 }
