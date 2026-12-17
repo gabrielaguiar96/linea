@@ -5,6 +5,9 @@ name: player
 # suite (tests/e2e/player.e2e.test.ts). Linux runs it under Xvfb (run-linux.sh); macOS and Windows
 # open the app's window on the CI machine (run-app.ts). Nothing reaches YouTube or plays a sound.
 # The `MEASURE` lines of each job's log are the per-OS measurements (origins, resize events).
+# Each player job then runs the Premium e2e in its own app instance (tests/e2e/premium.e2e.test.ts,
+# LINEA_E2E_PREMIUM=1): the lever that lets YouTube's frame keep its cookies, the tray's sign-in window
+# and sign-out, on a local fake of the account pages and a cookie echo in the frame page.
 # The real YouTube (tests/e2e/player-youtube.e2e.test.ts, Task 8) runs on machines with a residential IP
 # (owner's decision 8: GitHub's machines get YouTube's anti-bot screen): the `youtube-bin-*` jobs,
 # apart from the fake e2e (which never waits on them), upload its binaries for scripts/youtube-real.ts
@@ -85,6 +88,12 @@ jobs:
         env:
           LINEA_SHOT: player-linux.png
         run: sh scripts/headless/run-linux.sh "bun test tests/e2e/player.e2e.test.ts"
+      - name: Premium end-to-end (Xvfb; the frame's cookies, the sign-in window and the sign-out, on local fakes)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          LINEA_E2E_PREMIUM: "1"
+        run: sh scripts/headless/run-linux.sh "bun test tests/e2e/premium.e2e.test.ts"
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -115,6 +124,13 @@ jobs:
         env:
           LINEA_ALLOW_WINDOWS: "1"
         run: bun scripts/run-app.ts bun test tests/e2e/player.e2e.test.ts
+      - name: Premium end-to-end (the frame's cookies, the sign-in window and the sign-out, on local fakes)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          LINEA_ALLOW_WINDOWS: "1"
+          LINEA_E2E_PREMIUM: "1"
+        run: bun scripts/run-app.ts bun test tests/e2e/premium.e2e.test.ts
 
   player-windows:
     runs-on: windows-2025
@@ -141,6 +157,13 @@ jobs:
         env:
           LINEA_ALLOW_WINDOWS: "1"
         run: bun scripts/run-app.ts bun test tests/e2e/player.e2e.test.ts
+      - name: Premium end-to-end (the frame's cookies, the sign-in window and the sign-out, on local fakes)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          LINEA_ALLOW_WINDOWS: "1"
+          LINEA_E2E_PREMIUM: "1"
+        run: bun scripts/run-app.ts bun test tests/e2e/premium.e2e.test.ts
 
   # The real-YouTube e2e's binaries, apart from the fake e2e: the player jobs never wait on CrispASR,
   # the mediaremote-adapter or the examples. Same artifact names as before (scripts/youtube-real.ts).
