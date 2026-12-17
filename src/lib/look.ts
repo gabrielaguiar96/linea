@@ -226,9 +226,21 @@ export const NO_LYRICS = {
 /** A cover that is not there (no cover, nothing playing): white 8% with the note in white 50%. */
 export const EMPTY_COVER = { fill: "rgba(255,255,255,0.08)", note: "rgba(255,255,255,0.5)", strokePx: 3 } as const;
 
-/** Nothing playing (spec 5.2, item 5): the empty cover, the two lines and the YouTube pill. */
+/** The idle window's body: the drawing's (lote 1, frame 4), sampled at (28, 28, 34) everywhere the glow does not reach. */
+const IDLE_BASE = "#1c1c22";
+
+/**
+ * Nothing playing (spec 5.2, item 5): the empty cover, the two lines and the YouTube pill. The background
+ * is a glow of the brand's accent in the top-left corner only, as the drawing: brightest at 29% of the
+ * width on the top edge (the accent at 45%, the drawing's (55, 69, 132)), falling off evenly to the body
+ * by 250 px, so the top-right corner is already the body. The empty cover is lit the same way: white 14%
+ * at its top-left to 5.5% at its bottom-right, inside a 1 px rim of white 10%; the note is 74 px (the
+ * drawing's 49 × 52).
+ */
 export const IDLE = {
-  background: "linear-gradient(160deg, color-mix(in srgb, var(--brand-accent) 45%, #14141a), #14141a 70%)",
+  background: `radial-gradient(circle 250px at 29% 2%, color-mix(in srgb, var(--brand-accent) 45%, ${IDLE_BASE}), ${IDLE_BASE}) ${IDLE_BASE}`,
+  coverFill: "linear-gradient(135deg, rgba(255,255,255,0.14), rgba(255,255,255,0.055))",
+  coverRim: "inset 0 0 0 1px rgba(255,255,255,0.1)",
   /** Below the top bar, before the empty cover. */
   top: 28,
   sideX: 24,
@@ -236,7 +248,7 @@ export const IDLE = {
   cover: 200,
   coverRadius: 12,
   coverGap: 24,
-  note: 64,
+  note: 74,
   titlePx: 20,
   titleWeight: 700,
   detailGap: 8,
