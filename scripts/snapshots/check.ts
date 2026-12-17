@@ -209,11 +209,32 @@ export function opticFailures(
   return out;
 }
 
-export const MARGIN_RULES: Record<string, { left?: number; right?: number; bottom?: number }> = {
+type MarginRule = { left?: number; right?: number; bottom?: number };
+export const MARGIN_RULES = {
   "bottom-block": { left: 20, right: 20, bottom: 18 },
   "top-bar": { left: 10, right: 10 },
-};
+} satisfies Record<string, MarginRule>;
+const marginRule = (name: string): MarginRule | undefined =>
+  Object.hasOwn(MARGIN_RULES, name) ? (MARGIN_RULES as Record<string, MarginRule>)[name] : undefined;
 const MARGIN_TOLERANCE = 1;
+
+/** An optic group a shot is measured on (`data-optic`): the ones with a margin rule. */
+export type OpticGroup = keyof typeof MARGIN_RULES;
+
+/**
+ * The groups a shot was declared to have (`Shot.optics`) against the ones measured on it. A missing one
+ * fails: `marginFailures` only reads the groups that are there, so a lost `data-optic` mark would report
+ * no margin at all and pass. One that is there but not declared fails too, so the declaration stays the
+ * truth. A mark with no margin rule is not a group of this check.
+ */
+export function groupFailures(groups: { name: string }[], expected: readonly string[]): string[] {
+  const found = new Set(groups.map((g) => g.name).filter((name) => marginRule(name) !== undefined));
+  const want = new Set(expected);
+  return [
+    ...[...want].filter((name) => !found.has(name)).map((name) => `${name}: the group is missing`),
+    ...[...found].filter((name) => !want.has(name)).map((name) => `${name}: a group this shot does not expect`),
+  ];
+}
 
 export function marginFailures(
   groups: { name: string; x: number; y: number; width: number; height: number }[],
@@ -221,7 +242,7 @@ export function marginFailures(
 ): string[] {
   const out: string[] = [];
   for (const group of groups) {
-    const rule = MARGIN_RULES[group.name];
+    const rule = marginRule(group.name);
     if (!rule) continue;
     const have = {
       left: group.x,

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Box, ROLE_MIN, boxVerdict, contrastOf, englishLeaks, hardCuts, marginFailures, maskAlpha, measuredPart, opticFailures, visiblePart } from "./check";
+import { type Box, ROLE_MIN, boxVerdict, contrastOf, englishLeaks, groupFailures, hardCuts, marginFailures, maskAlpha, measuredPart, opticFailures, visiblePart } from "./check";
 
 const SIZE = { width: 380, height: 600 };
 const box = (over: Partial<Box> = {}): Box => ({
@@ -48,6 +48,21 @@ describe("óptica", () => {
     const group = { name: "bottom-block", x: 20, y: 582 - 100, width: 340, height: 100 };
     expect(marginFailures([group], SIZE)).toEqual([]);
     expect(marginFailures([{ ...group, x: 24 }], SIZE).length).toBeGreaterThan(0);
+  });
+
+  test("a_shot_without_a_group_it_should_have_fails", () => {
+    // The margins are proved only where the mark is: a shot that lost its bottom block's or its bar's
+    // mark would report no margin at all. Each shot says its groups, and the measured ones must match.
+    const bar = { name: "top-bar", x: 10, y: 0, width: 360, height: 48 };
+    const block = { name: "bottom-block", x: 20, y: 470, width: 340, height: 112 };
+    expect(groupFailures([bar, block], ["top-bar", "bottom-block"])).toEqual([]);
+    expect(groupFailures([bar], ["top-bar", "bottom-block"])).toEqual(["bottom-block: the group is missing"]);
+    expect(groupFailures([], ["top-bar"])).toEqual(["top-bar: the group is missing"]);
+    // The bar (dock) has none; a group it does not expect fails too, so the list stays the truth.
+    expect(groupFailures([], [])).toEqual([]);
+    expect(groupFailures([bar], [])).toEqual(["top-bar: a group this shot does not expect"]);
+    // A mark with no margin rule (any other name) is not a group of this check.
+    expect(groupFailures([{ ...bar, name: "other" }], [])).toEqual([]);
   });
 });
 

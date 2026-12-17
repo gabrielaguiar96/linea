@@ -10,7 +10,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { MOCKUP_FRAMES, galleryPage } from "./gallery-page";
-import { type Box, type Clip, boxVerdict, englishLeaks, hardCuts, marginFailures, measuredPart, opticFailures } from "./snapshots/check";
+import { type Box, type Clip, boxVerdict, englishLeaks, groupFailures, hardCuts, marginFailures, measuredPart, opticFailures } from "./snapshots/check";
 import { HIDE_MARKED, MARKED_BOXES, OPTIC_GROUPS, SHOW_MARKED, VISIBLE_TEXTS, WORST_PIXELS } from "./snapshots/measure";
 import { SHOTS } from "./snapshots/shots";
 
@@ -143,7 +143,8 @@ for (const shot of shots) {
     const exempt = marked.filter((box) => box.inTopBar).map((box) => box.label);
     // A lyric row the scroller cuts hard is an optic failure: judged on the whole rows, before any cut.
     const optics = [...opticFailures(marked, size, { topBar, radius: WINDOW_RADIUS, exempt }), ...hardCuts(found)];
-    const margins = marginFailures(groups, size);
+    // The margins of the groups there, and the groups this shot must have (`Shot.optics`).
+    const margins = [...groupFailures(groups, shot.optics), ...marginFailures(groups, size)];
     const english = englishLeaks(texts);
     report.push({ shot: shot.name ?? shot.fixture, tone, check: shot.check, boxes, clipped, optics, margins, english });
 
