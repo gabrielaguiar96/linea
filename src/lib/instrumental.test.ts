@@ -43,6 +43,8 @@ describe("as bolinhas na letra", () => {
     expect(INSTRUMENTAL_LYRIC_DOTS.size).toBe(13);
     expect(INSTRUMENTAL_LYRIC_DOTS.size + INSTRUMENTAL_LYRIC_DOTS.gap).toBe(27);
     expect(instrumentalRowWidth(INSTRUMENTAL_LYRIC_DOTS.size, INSTRUMENTAL_LYRIC_DOTS.gap)).toBe(67);
+    // A bolinha ainda não cheia é um disco de branco 35%, como no desenho.
+    expect(INSTRUMENTAL_LYRIC_DOTS.track).toBe(0.35);
   });
 });
 

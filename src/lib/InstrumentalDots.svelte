@@ -34,6 +34,10 @@
    * `size` e `gap`: os da barra por omissão (os do Swift); a letra passa os
    * seus (`INSTRUMENTAL_LYRIC_DOTS`, como no desenho). A máscara anda sobre a
    * fileira inteira em qualquer tamanho.
+   *
+   * `track`: o que fica sob a máscara. `null` (a barra) são os anéis vazios;
+   * um número é um disco de branco com essa opacidade (a letra, como no
+   * desenho do lote 2). A varredura é a mesma nos dois.
    */
 
   let {
@@ -54,6 +58,8 @@
     size = INSTRUMENTAL_DOT_SIZE,
     /** O vão entre duas bolinhas (px). */
     gap = INSTRUMENTAL_DOT_GAP,
+    /** A bolinha ainda não cheia: `null` = anel vazio; um número = disco de branco com essa opacidade. */
+    track = null,
   }: {
     startMs: number;
     endsAtMs?: number | null;
@@ -61,6 +67,7 @@
     reduceMotion?: boolean | null;
     size?: number;
     gap?: number;
+    track?: number | null;
   } = $props();
 
   /** A fileira inteira: derivada, para a máscara nunca desencontrar das bolinhas. */
@@ -119,7 +126,13 @@
       ></span>
     </div>
   {:else}
-    <div class="instr__row instr__row--ring" aria-hidden="true">
+    <div
+      class="instr__row"
+      class:instr__row--ring={track === null}
+      class:instr__row--disc={track !== null}
+      style:--track={track ?? undefined}
+      aria-hidden="true"
+    >
       <span class="instr__dot"></span><span class="instr__dot"></span><span
         class="instr__dot"
       ></span>
@@ -184,9 +197,14 @@
     background: rgba(255, 255, 255, 0.5);
   }
 
-  /* Camada de baixo: o anel vazio. */
+  /* Camada de baixo: o anel vazio (a barra)… */
   .instr__row--ring .instr__dot {
     border: 1.5px solid rgba(255, 255, 255, 0.3);
+  }
+
+  /* …ou o disco esmaecido (a letra, `track`). */
+  .instr__row--disc .instr__dot {
+    background: rgba(255, 255, 255, var(--track));
   }
 
   /* Camada de cima: a fileira sólida, revelada pela máscara. */
