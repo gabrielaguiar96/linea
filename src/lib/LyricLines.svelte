@@ -271,7 +271,6 @@
         data-contrast={lineMark(look.role, kind)}
         data-content
         style:opacity={look.opacity}
-        style:filter={look.blurPx > 0 ? `blur(${look.blurPx}px)` : undefined}
         data-tauri-drag-region={dragRegion(seekable)}
         role={seekable ? "button" : undefined}
         tabindex={seekable ? -1 : undefined}

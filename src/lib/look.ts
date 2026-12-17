@@ -83,7 +83,6 @@ export const LYRICS = {
   gapEm: 0.55,
   minPx: 24,
   maxPx: 40,
-  distantBlurPx: 1.2,
   /** The lyrics' inset from the sides of the YouTube mode's panel (the pill lines up with it). */
   youtubePadX: 24,
   /** The size at a width: `px` when the measure is `width`. */
@@ -110,17 +109,21 @@ export const PILL = {
   weight: 550,
 } as const;
 
-/** The least alpha the veil guarantees to a role that recedes (`inactive`): 1.6:1 over the brightest cover. */
-export const INACTIVE_FLOOR = 0.21;
+/**
+ * The least alpha the veil guarantees to a role that recedes (`inactive`): 1.6:1 over the brightest cover.
+ * 0.28, the distant line's: the drawings' lightest backdrop (#696969) holds it at 1.79:1, where 0.21 would
+ * fall to 1.56:1 and darken every light cover past the drawings for one auxiliary row.
+ */
+export const INACTIVE_FLOOR = 0.28;
 
 /**
  * What the veil guarantees, one floor per role: white at `alpha` over the backdrop keeps `min`:1.
  * The ratio grows with the alpha, so guaranteeing the least alpha of a role guarantees all its greater
- * ones. 0.21 is the least alpha of the auxiliary line (0.28 × 0.75), which measures as `inactive`.
+ * ones. Text that recedes is never under `INACTIVE_FLOOR` (the auxiliary line is held at it, `auxLook`).
  */
 export const VEIL_FLOORS = [
   { alpha: 1, min: 4.5 },
-  { alpha: 0.45, min: 3 },
+  { alpha: 0.6, min: 3 },
   { alpha: INACTIVE_FLOOR, min: 1.6 },
 ] as const;
 
@@ -130,8 +133,8 @@ export const LIST = {
   sectionPx: 11,
   sectionWeight: 700,
   sectionTracking: "0.06em",
-  sectionAlpha: 0.5,
-  controlAlpha: 0.55,
+  sectionAlpha: 0.6,
+  controlAlpha: 0.6,
   disabledAlpha: 0.3,
   playedAlpha: 0.6,
   titlePx: 14,
@@ -192,11 +195,11 @@ export const NO_LYRICS = {
   statusGap: 6,
   statusPx: 12,
   statusRow: 16,
-  statusAlpha: 0.45,
+  statusAlpha: 0.6,
   retryGap: 10,
   retry: 32,
-  /** The least room between the text and the progress; the rest of the window goes there. */
-  progressGap: 14,
+  /** The least room between the text and the progress (the retry pill's case fills 320 × 528 with it); the rest of the window goes there. */
+  progressGap: 7,
   /** The pill's ink while its retry runs (`BUSY_ACTION_ALPHA`). */
   retryBusyAlpha: BUSY_ACTION_ALPHA,
   emptyNote: 96,
@@ -240,20 +243,20 @@ export function lyricFontPx(kind: LyricKind, width: number, scale = 1): number {
   return Math.min(Math.max(px, LYRICS.minPx), LYRICS.maxPx) * scale;
 }
 
-export type LineLook = { opacity: number; blurPx: number; role: "current" | "inactive" | "meta" };
+export type LineLook = { opacity: number; role: "current" | "inactive" | "meta" };
 
 /**
  * A line's look by its distance from the current one: the current at 1, the previous at 0.3, the next
- * at 0.4 and the distant at 0.28 and blurred. Without timing there is no current line: 0.85, `meta`.
+ * at 0.4 and the distant at 0.28, sharp as in the drawings. Without timing there is no current line: 0.85, `meta`.
  * Before the first line the current is −1, so the first line is the "next".
  */
 export function lineLook(index: number, currentIndex: number | null, synced: boolean): LineLook {
-  if (!synced) return { opacity: 0.85, blurPx: 0, role: "meta" };
+  if (!synced) return { opacity: 0.85, role: "meta" };
   const distance = index - (currentIndex ?? -1);
-  if (distance === 0) return { opacity: 1, blurPx: 0, role: "current" };
-  if (distance === -1) return { opacity: 0.3, blurPx: 0, role: "inactive" };
-  if (distance === 1) return { opacity: 0.4, blurPx: 0, role: "inactive" };
-  return { opacity: 0.28, blurPx: LYRICS.distantBlurPx, role: "inactive" };
+  if (distance === 0) return { opacity: 1, role: "current" };
+  if (distance === -1) return { opacity: 0.3, role: "inactive" };
+  if (distance === 1) return { opacity: 0.4, role: "inactive" };
+  return { opacity: 0.28, role: "inactive" };
 }
 
 /**
@@ -274,9 +277,12 @@ export function wordMark(role: LineLook["role"], tone: "active" | "upcoming"): L
   return tone === "upcoming" ? "meta" : role;
 }
 
-/** The auxiliary line of a line: smaller, lighter and at three quarters of its line's opacity. */
+/**
+ * The auxiliary line of a line: smaller, lighter and at three quarters of its line's opacity, never under
+ * `INACTIVE_FLOOR` (under the previous and the distant lines it is held there).
+ */
 export function auxLook(line: LineLook): { opacity: number; sizeRatio: number; weight: number } {
-  return { opacity: line.opacity * AUX.opacityRatio, sizeRatio: AUX.sizeRatio, weight: AUX.weight };
+  return { opacity: Math.max(INACTIVE_FLOOR, line.opacity * AUX.opacityRatio), sizeRatio: AUX.sizeRatio, weight: AUX.weight };
 }
 
 /**

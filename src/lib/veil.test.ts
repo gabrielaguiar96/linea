@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { type RGB, contrastRatio, over, relativeLuminance } from "./contrast";
 import { BACKDROP, VEIL_FLOORS } from "./look";
-import { topBandRect, topScrimFor, veilFor, veilShown } from "./veil";
+import { blurCells, blurInCells, topBandRect, topScrimFor, veilFor, veilShown } from "./veil";
 
 const cells = (n: number, c: RGB): RGB[] => Array.from({ length: n }, () => c);
 const WHITE: RGB = { r: 1, g: 1, b: 1 };
@@ -21,8 +21,8 @@ describe("veil", () => {
 
   test("a_white_cover_gets_the_least_veil_that_passes_every_role", () => {
     const v = veilFor(cells(256, WHITE));
-    expect(v).toBeCloseTo(0.39, 1);
-    expect(Math.abs(v - 0.39)).toBeLessThanOrEqual(0.01 + 1e-9);
+    expect(v).toBeCloseTo(0.19, 1);
+    expect(Math.abs(v - 0.19)).toBeLessThanOrEqual(0.01 + 1e-9);
     expect(passes(WHITE, v)).toBe(true);
     expect(passes(WHITE, v - 0.01)).toBe(false);
   });
@@ -30,6 +30,44 @@ describe("veil", () => {
   test("the_brightest_cell_decides_the_veil", () => {
     const mixed = [...cells(240, { r: 0.3, g: 0.02, b: 0.02 }), ...cells(16, WHITE)];
     expect(veilFor(mixed)).toBe(veilFor(cells(256, WHITE)));
+  });
+
+  test("the_veil_is_measured_on_the_cells_blurred_as_the_backdrop_draws_them", () => {
+    // A white spot of one cell in a dark grid: the backdrop's blur never shows it white, so it needs less.
+    const spot = cells(256, { r: 0.1, g: 0.02, b: 0.02 });
+    spot[8 * 16 + 8] = WHITE;
+    const raw = veilFor(spot);
+    const blurred = veilFor(spot, blurInCells(380, 600, "square"));
+    expect(raw).toBe(veilFor(cells(256, WHITE)));
+    expect(blurred).toBeLessThan(raw);
+    // A cover that is white all over stays white under any blur: the same veil.
+    expect(veilFor(cells(256, WHITE), 1.3)).toBe(veilFor(cells(256, WHITE)));
+  });
+
+  test("the_blur_in_cells_follows_the_window", () => {
+    // 600 tall: the square shown 600 × 1.25 = 750 px, 46.9 px a cell; the blur of 60 px is 1.28 cells.
+    expect(blurInCells(380, 600, "square")).toBeCloseTo(1.28, 2);
+    // A bigger window shows bigger cells: less blur in cells.
+    expect(blurInCells(1600, 1000, "square")).toBeLessThan(blurInCells(380, 600, "square"));
+    // A thumbnail is taken as 4:3, the smallest picture: 600 × 4/3 × 1.25 = 1000 px, 62.5 px a cell.
+    expect(blurInCells(520, 600, "16:9")).toBeCloseTo(0.96, 2);
+    // No size yet: the raw grid.
+    expect(blurInCells(0, 0, "square")).toBe(0);
+  });
+
+  test("blurring_keeps_a_flat_grid_and_spreads_a_spot", () => {
+    const flat = cells(16 * 9, { r: 0.4, g: 0.5, b: 0.6 });
+    for (const cell of blurCells(flat, 16, 1.3)) {
+      expect(cell.r).toBeCloseTo(0.4, 9);
+      expect(cell.b).toBeCloseTo(0.6, 9);
+    }
+    const spot = cells(256, BLACK);
+    spot[0] = WHITE;
+    const spread = blurCells(spot, 16, 1);
+    expect(spread[0].r).toBeLessThan(1);
+    expect(spread[1].r).toBeGreaterThan(0);
+    expect(spread[16].r).toBeCloseTo(spread[1].r, 9);
+    expect(blurCells(spot, 16, 0)).toBe(spot);
   });
 
   test("never_above_the_cap", () => {

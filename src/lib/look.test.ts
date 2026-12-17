@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_LYRIC_TEXT_SCALE, lyricTextScale } from "./design";
-import { auxLook, bottomBlockHeight, cutLines, fadeAlpha, fadeMask, lineLook, lineMark, lyricFade, lyricFontPx, wordMark } from "./look";
+import { INACTIVE_FLOOR, auxLook, bottomBlockHeight, cutLines, fadeAlpha, fadeMask, lineLook, lineMark, lyricFade, lyricFontPx, wordMark } from "./look";
 
 describe("look", () => {
   test("lyric_sizes_at_their_reference_widths", () => {
@@ -22,18 +22,22 @@ describe("look", () => {
   });
 
   test("line_look_by_distance", () => {
-    expect(lineLook(3, 3, true)).toEqual({ opacity: 1, blurPx: 0, role: "current" });
-    expect(lineLook(2, 3, true)).toEqual({ opacity: 0.3, blurPx: 0, role: "inactive" });
-    expect(lineLook(4, 3, true)).toEqual({ opacity: 0.4, blurPx: 0, role: "inactive" });
-    expect(lineLook(1, 3, true)).toEqual({ opacity: 0.28, blurPx: 1.2, role: "inactive" });
-    expect(lineLook(0, null, true)).toEqual({ opacity: 0.4, blurPx: 0, role: "inactive" }); // before the first line, it is "next"
+    expect(lineLook(3, 3, true)).toEqual({ opacity: 1, role: "current" });
+    expect(lineLook(2, 3, true)).toEqual({ opacity: 0.3, role: "inactive" });
+    expect(lineLook(4, 3, true)).toEqual({ opacity: 0.4, role: "inactive" });
+    expect(lineLook(1, 3, true)).toEqual({ opacity: 0.28, role: "inactive" });
+    expect(lineLook(0, null, true)).toEqual({ opacity: 0.4, role: "inactive" }); // before the first line, it is "next"
     expect(lineLook(2, null, true).opacity).toBe(0.28);
-    expect(lineLook(5, null, false)).toEqual({ opacity: 0.85, blurPx: 0, role: "meta" });
+    expect(lineLook(5, null, false)).toEqual({ opacity: 0.85, role: "meta" });
   });
 
   test("the_aux_line_follows_its_line", () => {
+    expect(auxLook(lineLook(4, 3, true)).opacity).toBeCloseTo(0.3, 6); // the next line's 0.4 × 0.75
+    expect(auxLook(lineLook(3, 3, true)).opacity).toBeCloseTo(0.75, 6);
+    // Under the previous (0.3) and the distant (0.28) lines it is held at the inactive floor.
+    expect(auxLook(lineLook(2, 3, true)).opacity).toBe(INACTIVE_FLOOR);
+    expect(auxLook(lineLook(0, 3, true)).opacity).toBe(INACTIVE_FLOOR);
     const aux = auxLook(lineLook(2, 3, true));
-    expect(aux.opacity).toBeCloseTo(0.225, 6); // 0.3 × 0.75 is not exactly 0.225 in floating point
     expect({ sizeRatio: aux.sizeRatio, weight: aux.weight }).toEqual({ sizeRatio: 0.72, weight: 500 });
   });
 

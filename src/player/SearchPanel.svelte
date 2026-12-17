@@ -147,7 +147,7 @@
     background: none;
   }
   .field__input::placeholder {
-    color: rgba(255, 255, 255, 0.5);
+    color: rgba(255, 255, 255, 0.6);
   }
 
   /* The rows start at the field's edges (12), each with its own 10 inside. */
