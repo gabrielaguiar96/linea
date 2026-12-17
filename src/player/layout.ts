@@ -95,10 +95,12 @@ function fit16x9(width: number, height: number): { width: number; height: number
  *   px in and ends at the video's right edge, against the panel;
  * - **below**, 480 to 511, and **the minimum**, 480 × 536: the video is at x 0, as beside at 800 to 831.
  *   Where the width holds it, it spans the window and the text keeps 16 on both sides; where the height
- *   does (482 to 511 by 536 to 552: 480 × 270 to 508 × 286 over the 146 px panel) it starts at x 0, the
+ *   does (481 to 511 by 536 to 552: 480 × 270 to 508 × 286 over the 146 px panel) it starts at x 0, the
  *   text starts 16 in and ends at the video's right edge, and the right band fills the 1 to 31 px left.
- * So the video's edge and the text are never 1 to 15 px apart, nor is the video ever 1 to 15 px in: the
- * text shares the video's edge, or the video is at the window's side and the text is 16 in.
+ * So the video's edge and the text are never 1 to 15 px apart, and the video's left edge is never 1 to 15
+ * px in. Its right edge still is, where the height bounds it below: 1 to 15 px from the window's side at
+ * 481 to 511 by 536 to 552 (the transport ends there with it), since the full width would take height
+ * from the 146 px panel.
  */
 function stripTextOf(video: Rect, windowWidth: number): { left: number; right: number } {
   const right = video.x + video.width;
