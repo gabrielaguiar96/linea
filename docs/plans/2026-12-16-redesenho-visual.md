@@ -159,7 +159,7 @@
 | `ui.e2e.test.ts` (os dois `pill`) e `sync.e2e.test.ts` (`pill`): o texto do selo pela regex do HTML | o `textContent` do `[data-sync-status]` pelo `ctl eval`, como o `PILL_PROBE`: o selo ganha um ícone antes do texto | 3 |
 | `dock.test.ts`: "visibilidade do transporte", "largura do cluster", `dockLineFitScale`, "a cadeia largura → fonte", `dockThumbSize` | transporte sempre visível, linha com reticências e capa fixa de 48 | 5 |
 | `surface.test.ts` | `idle` com `dockLocked` dá `bar`; `compactFor("idle", …)` é `true` | 5, 6 |
-| `player.e2e.test.ts`: `reset()` termina em 600×600 (`WINDOW_DEFAULT`) | destrava a barra se estiver travada e termina no mini-player 320×590 de "nada tocando"; os testes que esperam uma superfície (entre eles os que esperam `column`) definem o tamanho depois de a faixa tocar | 6 |
+| `player.e2e.test.ts`: `reset()` termina em 600×600 (`WINDOW_DEFAULT`) | destrava a barra se estiver travada e termina no mini-player 320×528 de "nada tocando"; os testes que esperam uma superfície (entre eles os que esperam `column`) definem o tamanho depois de a faixa tocar | 6 |
 | `layout.test.ts` | barra de 48, vídeo encostado no topo, faixa de 72 (`STRIP_HEIGHT`), mínimo 480×536, sem `backdrop` no layout | 7 |
 | `surface.test.ts`: `the_player_size_kept_is_never_below_its_minimum` | `[480, 536]`, `[900, 536]` e `{ width: 480, height: 536 }` | 7 |
 | `player-youtube.e2e.test.ts`: o `GRID` exige `.yt__backdrop` e compara `rule.backdrop` | o `GRID` não exige mais o `.yt__backdrop` e confere que o `Backdrop` cobre a janela inteira | 7 |
@@ -652,7 +652,7 @@
   - `tests/e2e/{player.e2e.test.ts,ui.e2e.test.ts}` e `scripts/macos/capture-modes.sh`.
 
 **Interfaces:**
-- **Consumes:** `Backdrop`, `ProgressBar`, `Transport`, `StateMessage` e `COMPACT_SIZE` (320×590).
+- **Consumes:** `Backdrop`, `ProgressBar`, `Transport`, `StateMessage` e `COMPACT_SIZE` (320×528).
 - **Produces:**
   - `compactFor(surface, lyricsPhase)`: `null` no YouTube; `true` em `idle`; senão, como hoje;
   - **`NoLyricsScreen.svelte`:**
@@ -664,7 +664,7 @@
     - com a causa `track`, a linha de estado diz `t("noLyrics")`;
     - com `stalled`, ela diz `t("stalledTitle")` · `t("stalledDetail")` ("A letra não carregou" · "Verifique sua conexão"). Embaixo dela vem a pílula branca de 32 px `t("retry")` ("Tentar de novo"), com `data-action="retryLyrics"`;
     - **"tentando de novo"**: com `retrying`, a mesma tela mostra o indicador e `t("retrying")` (o texto de hoje) na linha de estado, e a pílula fica desabilitada. O `App.svelte` é dono do `retrying`: liga ao tocar no botão e desliga quando o `retryLyrics()` volta. A fixture o liga direto, porque no rig ninguém toca no botão;
-    - tudo cabe em 320×590: 320 + 14 + 20 + 2 + 18 + 6 + 16 + 10 + 32 + 14 + 4 + 4 + 13 + 8 + 36 + 18 = 535;
+    - tudo cabe em 320×528: 320 + 14 + 20 + 2 + 18 + 6 + 16 + 10 + 32 + 7 + 4 + 4 + 13 + 8 + 36 + 18 = 528 (o vão mínimo até o progresso é 7);
     - com `panel`, a busca ocupa de 48 px até o título, no lugar da capa.
   - **`PlaybackHub::retry_lyrics(&self) -> bool`** (`hub.rs`):
     - se a letra da faixa atual está em `Retrying`, resolve uma vez agora, com o pedido guardado no `Current` (um campo `request: Option<LyricsTrackRequest>`, preenchido onde a faixa muda);
@@ -693,7 +693,7 @@
   - **`ui.e2e.test.ts`:**
     - `nothing_playing_is_the_mini_player_and_a_song_brings_the_size_back`:
       1. com a faixa em 600×600, `fake --clear`;
-      2. espera a janela em 320×590 e `surfaceIs("idle")`;
+      2. espera a janela em 320×528 e `surfaceIs("idle")`;
       3. toca "the cure" e espera 600×600 de volta.
     - `a_track_change_through_nothing_never_resizes_the_window` (Review Focus 5):
       1. com a faixa em 600×600, grava os `resize` (o `RECORDER` de `tests/e2e/resize-recorder.ts`);
@@ -709,7 +709,7 @@
       5. a letra aparece (`wait --state found`) em menos de 1,5 s depois de `t0`. A falha só acontece depois de `t0`, então a nova tentativa automática nunca vem antes de `t0` + 2 s, e achar antes disso prova que foi o botão.
   - **`player.e2e.test.ts`:**
     - o `reset()`, depois de sair do player, destrava a barra se ela estiver travada: se `settings().dockLocked`, `window --size 600x600` (a altura acima da barra destrava, como no fim do `bar_to_player_and_back_keeps_the_bar_locked`) e espera `!dockLocked`. Sem isso, um teste que falhou com a barra travada deixaria o próximo `reset()` esperando um `idle` que nunca vem;
-    - depois, ele termina em `surfaceIs("idle")` e na janela 320×590, sem `windowAt(WINDOW_DEFAULT)`. Sai o `WINDOW_DEFAULT`;
+    - depois, ele termina em `surfaceIs("idle")` e na janela 320×528, sem `windowAt(WINDOW_DEFAULT)`. Sai o `WINDOW_DEFAULT`;
     - o tamanho de antes do compacto volta quando a próxima faixa toca. Por isso, todo teste que espera uma superfície (entre eles os dois que esperam `column` no fim do arquivo) faz `window --size` explícito depois de a faixa tocar, em vez de herdar o tamanho do teste anterior.
 
 - [ ] **Step 2: Ver falhar.** `bun test src/lib/surface.test.ts src/lib/retry.test.ts src/lib/veil.test.ts` e `cargo test -p linea-core retry_lyrics`. Esperado: FAIL nos testes novos.
@@ -724,19 +724,19 @@
     - botão branco em pílula de 40 px com o `YouTubeMark` (o símbolo de play do YouTube, vermelho, 20×14) e `t("openPlayer")`. Ele mantém `data-action="openPlayer"`.
   - **`LyricsStates.svelte`:** o ramo "sem letra" sai, junto com o `onRetry` dele. A tela sem letra é dona do "não carregou", porque o `retrying` do core vira a superfície `nolyrics` (spec 5.2, item 7).
   - **`capture-modes.sh`:**
-    - o `shoot idle` espera a janela em 320×590 (`ctl window`);
+    - o `shoot idle` espera a janela em 320×528 (`ctl window`);
     - depois de cada `ctl fake` vindo do "nada tocando", espera o tamanho voltar antes do `window --size`.
   - **Fixtures:**
-    - `idle` (a 320×590, grupo `idle`, `check: true`);
-    - `idle-search` (a 320×590, grupo `idle`) entra com `check: false` (R21): o texto da busca só ganha `data-contrast` na Task 8, então aqui ela passaria sem medir. A Task 8 a liga;
-    - `nolyrics`, `nolyrics-stalled`, `nolyrics-retrying` e `nolyrics-nocover` (a 320×590, grupo `nolyrics`, `check: true`). A `nolyrics-retrying` usa um campo novo da fixture, `retrying: true`. Sai a `playing1col-tall-none-stalled`, que a `nolyrics-stalled` substitui (R23).
+    - `idle` (a 320×528, grupo `idle`, `check: true`);
+    - `idle-search` (a 320×528, grupo `idle`) entra com `check: false` (R21): o texto da busca só ganha `data-contrast` na Task 8, então aqui ela passaria sem medir. A Task 8 a liga;
+    - `nolyrics`, `nolyrics-stalled`, `nolyrics-retrying` e `nolyrics-nocover` (a 320×528, grupo `nolyrics`, `check: true`). A `nolyrics-retrying` usa um campo novo da fixture, `retrying: true`. Sai a `playing1col-tall-none-stalled`, que a `nolyrics-stalled` substitui (R23).
 
 - [ ] **Step 4: Ver passar.** `bun test`, `bun run typecheck` e `cargo test -p linea-core` e `cargo clippy --workspace --all-targets -- -D warnings`. Esperado: PASS.
 
 - [ ] **Step 5: e2e.** `E2E_UI` e `E2E_PLAYER`, completos. Esperado: PASS. Toda expectativa que mudou está na tabela, linha do `reset()`.
 
 - [ ] **Step 6: Capturas.** `SHOTS t6 --only idle,nolyrics`. Esperado: status 0. O revisor confere contra o quadro 4 do `lote1.png`:
-  - 320×590, e não os 320×528 do rótulo do desenho;
+  - 320×528, o rótulo do desenho (a primeira versão deste plano usou 320 × 590, o `COMPACT_SIZE` de então, e deixou ~110 px vazios no "sem letra"; corrigido em 2026-12-17);
   - capa vazia, os dois textos e o botão;
   - a capa de borda a borda com os ícones por cima;
   - a linha de estado nos três casos, e a pílula "Tentar de novo" no `stalled`.
@@ -1020,7 +1020,7 @@
 
 ## Decisões deste plano (para o dono conferir junto com a spec 8)
 
-A spec atualizada já resolve as miniaturas da fila (128×72), o mini-player em 320×590, as quatro mudanças de comportamento (com o `retry_lyrics`), o "não carregou" no formato do mini-player, a troca de colunas em 750 px, o véu pela parte mais clara da capa e a linha auxiliar da decisão 8. Ficam as escolhas do plano que a spec não fixa:
+A spec atualizada já resolve as miniaturas da fila (128×72), o mini-player em 320×528, as quatro mudanças de comportamento (com o `retry_lyrics`), o "não carregou" no formato do mini-player, a troca de colunas em 750 px, o véu pela parte mais clara da capa e a linha auxiliar da decisão 8. Ficam as escolhas do plano que a spec não fixa:
 
 1. **Estados do player.** O recado fica no lugar do artista, como hoje, e não do título (R12; a spec 5.2(11) foi corrigida no mesmo PR e cita esta decisão na seção 8, item 10). "Vídeo bloqueado" não é um status do player: é a marca do item (a fila avança). O recado só aparece quando o item atual ficou marcado.
 2. **O véu é medido numa grade da capa** (16×16, ou 16×9 no YouTube), e a célula mais clara decide. A borda que o `coverTint` lê não vê uma parte clara no meio da capa.
