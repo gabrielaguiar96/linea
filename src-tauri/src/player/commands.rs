@@ -77,10 +77,14 @@ pub fn player_queue(context: State<'_, AppContext>, op: QueueOp) -> PlayerState 
     queue(&context, op)
 }
 
-/// A change to the queue; playing an item first pauses the system's player (`take_over`).
+/// A change to the queue; playing an item first pauses the system's player (`take_over`). Only a play
+/// of an item the queue has: an index past its end (a row gone stale under the UI, the control CLI's
+/// `player play 9`) plays nothing, so it pauses nothing either.
 pub fn queue(context: &AppContext, op: QueueOp) -> PlayerState {
-    if matches!(op, QueueOp::Play { .. }) {
-        take_over(context);
+    if let QueueOp::Play { index } = &op {
+        if *index < context.player.state().queue.len() {
+            take_over(context);
+        }
     }
     context.player.queue(op)
 }

@@ -669,6 +669,13 @@ mod tests {
         // A system player already paused is not asked again.
         queue(&context, QueueOp::Play { index: 0 });
         assert_eq!(pauses(), 3);
+
+        // A play of an index past the queue's end (a stale row, `linea-ctl player play 9`) plays nothing,
+        // so the system player keeps playing.
+        play_system();
+        let len = context.player.state().queue.len();
+        queue(&context, QueueOp::Play { index: len + 5 });
+        assert_eq!(pauses(), 3, "a bad index pauses nothing");
     }
 
     /// The tray's and the close button's paths (`show_main`, `hide_main`, `toggle_main`, and the
