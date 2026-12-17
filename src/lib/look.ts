@@ -25,19 +25,19 @@ export const TOP_BAR = {
   activeRadius: 7,
 } as const;
 
-/** The block at the bottom of the window: the track line, the progress and the transport. */
+/**
+ * The block at the bottom of the window: the track line, the progress and the transport. The track line
+ * is the title and the artist at the margin, with no thumbnail: the column's background is the cover
+ * itself (owner, 2026-12-17), and nothing behind the block but that background's gradient.
+ */
 export const BOTTOM_BLOCK = {
   marginX: 20,
   marginBottom: 18,
-  thumb: 40,
-  thumbRadius: 6,
   titlePx: 14,
   titleWeight: 650,
   artistPx: 13,
   artistAlpha: 0.62,
-  scrim: 190,
-  /** The scrim's darkness at the window's bottom edge: black at this alpha, from clear at its top. */
-  scrimAlpha: 0.42,
+  /** The track line's height (the thumbnail's 40 before 2026-12-17): the block keeps its 117. */
   row: 40,
   rowGap: 12,
   /**
@@ -99,10 +99,15 @@ export const LYRICS = {
   maxPx: 40,
   /**
    * The column's lines and pill start this much inside the bottom block's edge (lote 1, frame 1: the
-   * lyrics' ink at ~30 px, the thumbnail's at 20). At each line's own start, so a right-to-left line is
+   * lyrics' ink at ~30 px, the block's at 20). At each line's own start, so a right-to-left line is
    * indented from the right.
    */
   columnIndent: 10,
+  /**
+   * The column's lyrics, over the nearly sharp cover (`SHARP_BACKDROP`), carry a soft shadow on every
+   * line (coluna-capa-nitida.png). A line's opacity fades its shadow with it.
+   */
+  columnShadow: "0 1px 10px rgba(0,0,0,0.45)",
   /** Lyrics without timing, at this share of the size (lote 2, frame 8: "Everything falls into place" on one row). */
   unsyncedScale: 0.85,
   /**
@@ -182,17 +187,93 @@ export const SEARCH = {
   addFill: "rgba(255,255,255,0.14)",
 } as const;
 
-/** The cover's backdrop: blurred, saturated and darkened, under the veil that `veilFor` completes. */
+/**
+ * How a backdrop draws the cover: its `filter` (blur, saturation, brightness), enlarged by `scale` past
+ * the window's edges, under a black gradient (`veil`: [where, 0..1 down the window; alpha] stops, top to
+ * bottom). The veil that `veilFor` completes is measured on a `cols`-across grid of the cover: fine
+ * enough that a cell is no coarser than the blur draws the cover.
+ */
+export type BackdropLook = {
+  readonly blurPx: number;
+  readonly saturate: number;
+  readonly brightness: number;
+  readonly scale: number;
+  readonly cols: number;
+  readonly veil: readonly (readonly [number, number])[];
+};
+
+/**
+ * The cover's backdrop on every surface but the column (side by side, the YouTube mode, the bar, the
+ * no-lyrics screen): blurred, saturated and darkened, under a veil from 10% at the top to 30% at the
+ * bottom. Under 60 px of blur a 16 × 16 grid is enough.
+ */
 export const BACKDROP = {
   blurPx: 60,
   saturate: 1.6,
   brightness: 0.58,
   scale: 1.25,
-  veilTop: 0.1,
-  veilBottom: 0.3,
+  cols: 16,
+  veil: [
+    [0, 0.1],
+    [1, 0.3],
+  ],
+  /** The most extra black any cover gets (`veilFor`), and the one a cover not read yet shows. */
   maxExtra: 0.6,
   fallback: "#14141a",
-} as const;
+} as const satisfies BackdropLook & { maxExtra: number; fallback: string };
+
+/**
+ * The column's backdrop (owner, 2026-12-17; `docs/specs/assets/2026-12-16-redesenho/coluna-capa-nitida.png`):
+ * the cover itself, nearly sharp and darkened, with no saturation (on a sharp cover it would look garish),
+ * enlarged to 640 px for the 600 px reference window so the blur never shows a soft edge, under a black
+ * gradient that strengthens toward the bottom block. Under 2.5 px of blur the veil is read on a 128 grid:
+ * a cell is 5 px of the reference's 640, so a bright spot the blur still shows is not averaged away.
+ */
+export const SHARP_BACKDROP = {
+  blurPx: 2.5,
+  saturate: 1,
+  brightness: 0.58,
+  scale: 640 / 600,
+  cols: 128,
+  veil: [
+    [0, 0.25],
+    [0.2, 0.2],
+    [0.55, 0.35],
+    [0.76, 0.75],
+    [1, 0.88],
+  ],
+} as const satisfies BackdropLook;
+
+/** The backdrops by name: `Backdrop`'s `look`. */
+export const BACKDROP_LOOKS = { blurred: BACKDROP, sharp: SHARP_BACKDROP } as const satisfies Record<string, BackdropLook>;
+export type BackdropLookName = keyof typeof BACKDROP_LOOKS;
+
+/** The lightest black of a look's gradient: the floors are held over it, wherever the text sits. */
+export function lightestVeil(look: BackdropLook): number {
+  return Math.min(...look.veil.map(([, alpha]) => alpha));
+}
+
+/** A look's gradient, as CSS. */
+export function veilGradient(look: BackdropLook): string {
+  const stops = look.veil.map(([at, alpha]) => `rgba(0,0,0,${alpha}) ${Math.round(at * 1000) / 10}%`);
+  return `linear-gradient(to bottom, ${stops.join(", ")})`;
+}
+
+/** A look's `filter` on the cover. */
+export function backdropFilter(look: BackdropLook): string {
+  return `blur(${look.blurPx}px) saturate(${look.saturate}) brightness(${look.brightness})`;
+}
+
+/**
+ * The backdrop a playing window wears: the column the sharp cover, side by side the blurred one (it shows
+ * its own sharp cover, and a sharp background behind it would repeat the art). `shown` is the layout drawn
+ * (`null` while the window is not measured yet): until then the window wears the layout it asked for, so
+ * a wide window never shows the sharp cover for a frame. A wide window too short for the cover draws the
+ * column, and wears the column's.
+ */
+export function playingBackdrop(layout: "column" | "wide", shown: "column" | "wide" | null): BackdropLookName {
+  return (shown ?? layout) === "column" ? "sharp" : "blurred";
+}
 
 /**
  * The black at the top of the no-lyrics screen's sharp cover, under the top bar: solid for the bar's

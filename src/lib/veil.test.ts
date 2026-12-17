@@ -1,16 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { type RGB, contrastRatio, over, relativeLuminance } from "./contrast";
-import { BACKDROP, VEIL_FLOORS } from "./look";
+import { BACKDROP, type BackdropLook, SHARP_BACKDROP, VEIL_FLOORS, lightestVeil } from "./look";
 import { blurCells, blurInCells, topBandRect, topScrimFor, veilFor, veilShown } from "./veil";
 
 const cells = (n: number, c: RGB): RGB[] => Array.from({ length: n }, () => c);
 const WHITE: RGB = { r: 1, g: 1, b: 1 };
 const BLACK: RGB = { r: 0, g: 0, b: 0 };
 
-/** The veil's own model: the cell under the backdrop's brightness and top veil, then `extra` of black. */
-function passes(cell: RGB, extra: number): boolean {
-  const lit: RGB = { r: cell.r * BACKDROP.brightness, g: cell.g * BACKDROP.brightness, b: cell.b * BACKDROP.brightness };
-  const bg = over(BLACK, extra, over(BLACK, BACKDROP.veilTop, lit));
+/** The veil's own model: the cell under the look's brightness and its gradient's lightest black, then `extra` of black. */
+function passes(cell: RGB, extra: number, look: BackdropLook = BACKDROP): boolean {
+  const lit: RGB = { r: cell.r * look.brightness, g: cell.g * look.brightness, b: cell.b * look.brightness };
+  const bg = over(BLACK, extra, over(BLACK, lightestVeil(look), lit));
   return VEIL_FLOORS.every(({ alpha, min }) => contrastRatio(relativeLuminance(over(WHITE, alpha, bg)), relativeLuminance(bg)) >= min);
 }
 
@@ -53,6 +53,43 @@ describe("veil", () => {
     expect(blurInCells(520, 600, "16:9")).toBeCloseTo(0.96, 2);
     // No size yet: the raw grid.
     expect(blurInCells(0, 0, "square")).toBe(0);
+  });
+
+  test("the_column_holds_the_floors_over_its_gradients_lightest_black", () => {
+    // The sharp cover's gradient is never lighter than 20% black (at a fifth of the way down), the
+    // blurred one's than 10% (the top): a white cover needs less extra black in the column.
+    expect(lightestVeil(SHARP_BACKDROP)).toBe(0.2);
+    expect(lightestVeil(BACKDROP)).toBe(0.1);
+    const white = cells(128 * 128, WHITE);
+    const v = veilFor(white, blurInCells(380, 600, "square", SHARP_BACKDROP), SHARP_BACKDROP);
+    expect(v).toBe(0.09);
+    expect(passes(WHITE, v, SHARP_BACKDROP)).toBe(true);
+    expect(passes(WHITE, v - 0.01, SHARP_BACKDROP)).toBe(false);
+    // A dark cover gets none in either look.
+    expect(veilFor(cells(128 * 128, { r: 0.15, g: 0.05, b: 0.05 }), 0.5, SHARP_BACKDROP)).toBe(0);
+  });
+
+  test("the_column_blur_is_half_a_cell_of_its_fine_grid", () => {
+    // 600 tall: the square shown 600 × 640/600 = 640 px (the mockup's), 5 px a cell of 128; 2.5 px is 0.5.
+    expect(SHARP_BACKDROP.cols).toBe(128);
+    expect(blurInCells(380, 600, "square", SHARP_BACKDROP)).toBeCloseTo(0.5, 9);
+    // Never the blurred look's 60 px: that would melt the bright spots the sharp cover shows.
+    expect(blurInCells(380, 600, "square", SHARP_BACKDROP)).toBeLessThan(1);
+    expect(blurInCells(380, 600, "square")).toBeCloseTo(1.28, 2);
+  });
+
+  test("the_sharp_look_sees_a_bright_spot_the_blurred_look_melts", () => {
+    // A white square an eighth of the cover wide, in a dark cover: 16 × 16 cells of the column's grid,
+    // 2 × 2 of the blurred look's. The column draws it nearly white, so it gets the white cover's veil;
+    // under 60 px of blur it never reaches the screen white.
+    const dark: RGB = { r: 0.1, g: 0.02, b: 0.02 };
+    const fine = cells(128 * 128, dark);
+    for (let row = 56; row < 72; row++) for (let col = 56; col < 72; col++) fine[row * 128 + col] = WHITE;
+    const coarse = cells(256, dark);
+    for (const at of [7 * 16 + 7, 7 * 16 + 8, 8 * 16 + 7, 8 * 16 + 8]) coarse[at] = WHITE;
+    const sharp = veilFor(fine, blurInCells(380, 600, "square", SHARP_BACKDROP), SHARP_BACKDROP);
+    expect(sharp).toBe(veilFor(cells(128 * 128, WHITE), 0, SHARP_BACKDROP));
+    expect(veilFor(coarse, blurInCells(380, 600, "square"))).toBeLessThan(veilFor(cells(256, WHITE)));
   });
 
   test("blurring_keeps_a_flat_grid_and_spreads_a_spot", () => {
