@@ -319,6 +319,7 @@
   - `src/lib/design.ts` (`LYRIC_TEXT_SCALE` relativo a 1), `src/lib/design.test.ts` e `src/lib/dock.test.ts` (as asserções da escala padrão; tabela de expectativas).
 
 **Interfaces:**
+- **Depois da onda 2 (2026-12-17), o `look.ts` é a fonte; estes valores são os da primeira versão.** Mudaram: `TRANSPORT` (pulos de 30, pausa de barras finas), `BOTTOM_BLOCK` (`timeGap` 7, `transportGap` 9, `transportRow` 32; na coluna sem `thumb` nem `scrim`, porque o fundo é a capa quase nítida, decisão do dono), `LYRICS` (sem `distantBlurPx`; `unsyncedScale` 0,85 e `columnIndent` 10) e o texto do `PILL` ("Sincronizando" / "Sincronizada", decisão do dono).
 - **Produces (`look.ts`):**
   - `TOP_BAR = { height: 48, button: 30, icon: 16, stroke: 1.6, padX: 10, gap: 4, color: "rgba(255,255,255,0.75)", activeFill: "rgba(255,255,255,0.16)", activeRadius: 7 }`;
   - `BOTTOM_BLOCK = { marginX: 20, marginBottom: 18, thumb: 40, thumbRadius: 6, titlePx: 14, titleWeight: 650, artistPx: 13, artistAlpha: 0.62, scrim: 190, row: 40, rowGap: 12, timeGap: 4, timeRow: 13, transportGap: 8, transportRow: 36 }`;
