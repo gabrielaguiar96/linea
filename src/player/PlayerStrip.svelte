@@ -8,10 +8,12 @@
    * The info strip right under the video (`playerLayout().strip`), never over it: the old corner of the
    * playing screen, moved under the video because nothing may sit over it.
    *
-   * - The info line: the title (14/650) and, under it, the channel, or the player's note in its place
-   *   (loading, failed, the current item's reason it cannot play), at 13 px white 62%; the compact
-   *   transport on the right. The title starts at the strip's left edge and the transport ends at its
-   *   right edge; a long title or channel ends in an ellipsis before the transport.
+   * - The info line: the title (14/650) and, under it, the channel at 13 px white 62%, or the player's
+   *   note in its place (loading, failed, the current item's reason it cannot play) with the emphasis the
+   *   drawings give it (lote 2, frame 9: white, in the title's weight), at the channel's 13 px so the title
+   *   still leads; the compact transport on the right. The title starts at the strip's left edge and the
+   *   transport ends at its right edge; a long title, channel or note ends in an ellipsis before the
+   *   transport.
    * - Under it, the progress, display only (no `onSeek`): a seek here would be a behaviour the spec
    *   does not have.
    *
@@ -61,7 +63,7 @@
         <span
           class="strip__detail strip__detail--note"
           style:font-size="{b.artistPx}px"
-          style:color="rgba(255,255,255,{b.artistAlpha})"
+          style:font-weight={b.titleWeight}
           data-tauri-drag-region
           data-player-note
         >
@@ -129,6 +131,7 @@
     align-items: center;
     gap: 6px;
     min-width: 0;
+    color: #fff;
   }
   .strip__spinner {
     flex: none;
