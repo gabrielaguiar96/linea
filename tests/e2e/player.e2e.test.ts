@@ -445,9 +445,11 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     const read = seen.read!;
     console.log(`MEASURE bands ${process.platform} 1100x600: ${JSON.stringify(read)}`);
     expect(read.hits).toBe(25);
-    // Under the strip, then left and right of the video and the strip with its 13 px gap (`playerLayout`).
+    // Over the video and under the strip (the 89 px the height leaves over, 44 and 45: the composition
+    // centred), then left and right of the video and the strip with its 13 px gap (`playerLayout`).
     expect(read.bands).toEqual([
-      { drag: true, top: true, clear: true, height: 89 },
+      { drag: true, top: true, clear: true, height: 44 },
+      { drag: true, top: true, clear: true, height: 45 },
       { drag: true, top: true, clear: true, height: 463 },
       { drag: true, top: true, clear: true, height: 463 },
     ]);
