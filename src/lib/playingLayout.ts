@@ -34,8 +34,11 @@ export function anchorScrollTop(row: { offsetTop: number; offsetHeight: number }
 /** The least cover side by side: under it the window draws the column instead (it has the bottom block). */
 export const WIDE_MIN_COVER = 96;
 
-/** What side by side keeps around the cover: 48 from the left, 64 from the top, 64 between cover and lyrics, 40 on the right. */
-const WIDE = { coverX: 48, coverY: 64, gap: 64, right: 40, lyricsTop: 48, lyricsBottom: 24, metaGap: 16, belowCover: 260, widthShare: 0.366, anchorShare: 0.48 } as const;
+/**
+ * What side by side keeps around the cover: 48 from the left, 64 from the top, 64 between cover and lyrics, 40 on the right,
+ * and 21 from the cover to the title's line box (24 to its ink, the drawing's 23.5: lote 1, frame 2).
+ */
+const WIDE = { coverX: 48, coverY: 64, gap: 64, right: 40, lyricsTop: 48, lyricsBottom: 24, metaGap: 21, belowCover: 260, widthShare: 0.366, anchorShare: 0.48 } as const;
 
 /**
  * Side by side (the wide window): a sharp cover at the left, its meta, progress and transport under it,
