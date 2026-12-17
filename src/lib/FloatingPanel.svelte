@@ -20,8 +20,8 @@
     position: relative;
     width: 100%;
     height: 100%;
-    /* The rounded edge, its own layer and its clip: `.window-shape` (tokens.css). */
+    /* The rounded edge, its own layer and its clip: `.window-shape` (tokens.css). No rim: the drawings
+       have none (lote 1, frame 4: the idle body runs to the edge). */
     background: var(--surface-base);
-    box-shadow: inset 0 0 0 1px var(--surface-border);
   }
 </style>

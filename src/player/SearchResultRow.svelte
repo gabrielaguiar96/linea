@@ -23,7 +23,9 @@
    * (lote 2, frame 7), and both lines give way beside it; in a narrower one (the column's 356 px rows; the
    * panel beside the video, 288 to 440 px; the 320 px windows; the narrowest row is 264 px) it sits on the
    * title's row, the title gives way beside it, and the detail line (kind, channel, length) takes the text's
-   * whole width under both, so the drawn detail shows whole.
+   * whole width under both, so the drawn detail shows whole. There the ＋ never sets the title row's
+   * height: the row is the title's line (`LIST.titleLine`), so the two baselines are 16 px apart as drawn,
+   * and the ＋ hangs over it, lifted `SEARCH.addLift` so it clears the detail's ink.
    *
    * The play button is an empty button that covers the whole row, laid under the row's content (the content
    * lets the pointer through to it), because a button cannot hold another button, the ＋. The thumbnail,
@@ -90,6 +92,7 @@
   style:background={hovering ? LIST.highlight : "none"}
   style:--add="{SEARCH.add}px"
   style:--add-gap="{ROW.addGap}px"
+  style:--add-lift="{SEARCH.addLift}px"
   onmouseenter={() => (hovering = true)}
   onmouseleave={() => (hovering = false)}
 >
@@ -104,7 +107,7 @@
       {/if}
     </span>
     <span class="row__text">
-      <span class="row__head">
+      <span class="row__head" style:height="{LIST.titleLine}px">
         <span
           class="row__title"
           style:font-size="{LIST.titlePx}px"
@@ -210,7 +213,8 @@
     flex-direction: column;
     min-width: 0;
   }
-  /* The title and, in a narrow row, the ＋ share a row; the ＋ is centred on it and the title gives way. */
+  /* The title and, in a narrow row, the ＋ share a row, the title's line tall: the ＋ is centred on it,
+     lifted a little (`--add-lift`), and hangs over its edges; the title gives way beside it. */
   .row__head {
     display: flex;
     align-items: center;
@@ -261,6 +265,8 @@
     color: #fff;
     cursor: pointer;
     pointer-events: auto;
+    position: relative;
+    top: calc(-1 * var(--add-lift));
   }
 
   /* A row wide enough (`SEARCH.addBesideMin`, 374 px; the query reads the row's content box, the 374 less
