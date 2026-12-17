@@ -67,6 +67,8 @@
 
   let scroller = $state<HTMLDivElement | null>(null);
   let viewHeight = $state(0);
+  /** The scroller's width: a width-only resize rewraps the lines (the type sits at its cap from ~507 px). */
+  let viewWidth = $state(0);
   /** When the lyrics were last scrolled by hand: the follow keeps quiet for a while after it. */
   let manualScrollAt = $state<number | null>(null);
 
@@ -100,32 +102,37 @@
   let cut = $state<ReadonlySet<string>>(new Set());
   /**
    * A line's rows of text in the scroller's coordinates, as the gallery reads them (`measure.ts`): its text
-   * rects, each trimmed to its line box, merged by row. A line with no text (the instrumental dots) is its box.
+   * rects, each trimmed to its line box, merged by row. Its own text and its aux rows (`[data-aux]`) are
+   * merged apart, and an aux row says so (`aux: true`): `cutLines` takes the line and its aux as one unit.
+   * A line with no text (the instrumental dots) is its box.
    */
-  function rowsOf(line: HTMLElement, element: HTMLElement): { top: number; height: number }[] {
+  type Row = { top: number; height: number; aux?: boolean };
+  function rowsOf(line: HTMLElement, element: HTMLElement): Row[] {
     const origin = element.getBoundingClientRect().top - element.scrollTop;
-    const rows: { top: number; bottom: number }[] = [];
+    const rects: { top: number; bottom: number; aux: boolean }[] = [];
     const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
-    const rects: { top: number; bottom: number }[] = [];
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (!node.textContent?.trim() || !node.parentElement) continue;
+      const aux = node.parentElement.closest("[data-aux]") !== null;
       const lineHeight = parseFloat(getComputedStyle(node.parentElement).lineHeight);
       const range = document.createRange();
       range.selectNodeContents(node);
       for (const r of range.getClientRects()) {
         if (r.width === 0 || r.height === 0) continue;
         const trim = lineHeight < r.height ? (r.height - lineHeight) / 2 : 0;
-        rects.push({ top: r.top + trim - origin, bottom: r.bottom - trim - origin });
+        rects.push({ top: r.top + trim - origin, bottom: r.bottom - trim - origin, aux });
       }
     }
     rects.sort((a, b) => a.top - b.top);
+    const rows: { top: number; bottom: number; aux: boolean }[] = [];
     for (const r of rects) {
-      const last = rows[rows.length - 1];
+      let last: (typeof rows)[number] | undefined;
+      for (const row of rows) if (row.aux === r.aux) last = row;
       if (last && (r.top + r.bottom) / 2 < last.bottom) last.bottom = Math.max(last.bottom, r.bottom);
       else rows.push({ ...r });
     }
     if (rows.length === 0) return [{ top: line.offsetTop, height: line.offsetHeight }];
-    return rows.map((r) => ({ top: r.top, height: r.bottom - r.top }));
+    return rows.map((r) => (r.aux ? { top: r.top, height: r.bottom - r.top, aux: true } : { top: r.top, height: r.bottom - r.top }));
   }
   function readEdges() {
     const element = scroller;
@@ -138,13 +145,18 @@
     if (above !== more.above || below !== more.below) more = { above, below };
     const currentId = currentIndex === null ? null : (lines[currentIndex]?.id ?? null);
     const view = { top: element.scrollTop, height: element.clientHeight };
-    // Only a line across an edge can be cut: its rows are read; any other is its box, whole inside or out.
+    const fade = { top: above ? fades.top : 0, bottom: below ? fades.bottom : 0, clear: fades.clear, power: fades.power };
+    // Only a line across an edge can be cut, and only a line with aux rows reaching into a fade (or past
+    // an edge) can be faded out under them: their rows are read; any other is its box, whole inside or out.
     const across = (row: HTMLElement) =>
       [view.top, view.top + view.height].some((edge) => row.offsetTop < edge && row.offsetTop + row.offsetHeight > edge);
+    const nearAnEdge = (row: HTMLElement) =>
+      row.querySelector("[data-aux]") !== null &&
+      (row.offsetTop < view.top + fade.top || row.offsetTop + row.offsetHeight > view.top + view.height - fade.bottom);
     const hidden = cutLines(
-      rows.map((row) => (across(row) ? rowsOf(row, element) : [{ top: row.offsetTop, height: row.offsetHeight }])),
+      rows.map((row) => (across(row) || nearAnEdge(row) ? rowsOf(row, element) : [{ top: row.offsetTop, height: row.offsetHeight }])),
       view,
-      { top: above ? fades.top : 0, bottom: below ? fades.bottom : 0, clear: fades.clear, power: fades.power },
+      fade,
       rows.findIndex((row) => row.dataset.line === currentId),
     ).map((index) => rows[index].dataset.line ?? "");
     if (hidden.length !== cut.size || hidden.some((id) => !cut.has(id))) cut = new Set(hidden);
@@ -159,7 +171,8 @@
     return () => document.fonts.removeEventListener("loadingdone", onLoaded);
   });
 
-  // The current line at the anchor; with none, the top. `tick()`, never `requestAnimationFrame`, which
+  // The current line at the anchor; with none, the top, again whenever the scroller's size or the lines'
+  // wrap changes (the width rewraps the lines even at the same type). `tick()`, never `requestAnimationFrame`, which
   // stops in a hidden window (measured live 2026-09-06: the lyrics stayed on the first line). The scroll is
   // computed, not `scrollIntoView`, so the anchor can be any fraction and nothing outside scrolls.
   $effect(() => {
@@ -168,6 +181,7 @@
     void fontsLoaded;
     void fades;
     void viewHeight;
+    void viewWidth;
     void band;
     void lead;
     void synced;
@@ -182,6 +196,20 @@
       const row = id === null ? null : element.querySelector<HTMLElement>(`[data-line="${CSS.escape(id)}"]`);
       element.scrollTop = anchorScrollTop(row, anchor, element.clientHeight, fades.top);
       readEdges();
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  // A resize rewraps the lines: the edges and the lines they hide are read again even while a hand scroll
+  // keeps the follow quiet (the follow reads them too when it runs). `tick()`, after the new wrap.
+  $effect(() => {
+    void viewWidth;
+    void viewHeight;
+    let cancelled = false;
+    void tick().then(() => {
+      if (!cancelled) readEdges();
     });
     return () => {
       cancelled = true;
@@ -203,6 +231,7 @@
     data-lyrics-scroller
     bind:this={scroller}
     bind:clientHeight={viewHeight}
+    bind:clientWidth={viewWidth}
     onwheel={() => (manualScrollAt = Date.now())}
     ontouchmove={() => (manualScrollAt = Date.now())}
     onscroll={readEdges}

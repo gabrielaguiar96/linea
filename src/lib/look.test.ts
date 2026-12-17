@@ -140,6 +140,31 @@ describe("a line the fade cannot soften", () => {
     expect(cutLines([[{ top: 40, height: 28 }, { top: 112, height: 20 }]], { top: 0, height: 104 }, bare, null)).toEqual([]);
   });
 
+  test("a_line_and_its_aux_rows_are_one_unit", () => {
+    // `playing-aux`: the previous line sits in the top fade's clear zone, drawn as nothing, and its two
+    // aux rows (the translation and the romanization, under it) in the ramp, drawn. A 60 px fade is clear
+    // for 36: the owner's row ends at 34, its aux rows reach 78. The whole line goes, aux and all.
+    const top = { ...fade, top: 60, bottom: 0 };
+    const view = { top: 0, height: 300 };
+    const owner = { top: 0, height: 34 };
+    const aux = [
+      { top: 36, height: 18, aux: true },
+      { top: 60, height: 18, aux: true },
+    ];
+    expect(cutLines([[owner, ...aux]], view, top, null)).toEqual([0]);
+    // The same line with no aux is left as it is: nothing of it shows anyway.
+    expect(cutLines([[owner]], view, top, null)).toEqual([]);
+    // An owner scrolled out above whole, its aux rows still inside: the same.
+    expect(cutLines([[{ top: -40, height: 34 }, ...aux]], view, top, null)).toEqual([0]);
+    // An owner that shows in the ramp (its end 50 px in: past a tenth of its ink) stays, with its aux.
+    expect(cutLines([[{ top: 16, height: 34 }, { top: 52, height: 18, aux: true }]], view, top, null)).toEqual([]);
+    // At the bottom: the owner in the clear zone, its aux past the edge: the unit goes.
+    const bottom = { ...fade, top: 0, bottom: 60 };
+    expect(cutLines([[{ top: 270, height: 28 }, { top: 300, height: 18, aux: true }]], view, bottom, null)).toEqual([0]);
+    // The current line keeps its aux, wherever it is.
+    expect(cutLines([[owner, ...aux]], view, top, 0)).toEqual([]);
+  });
+
   test("the_current_line_is_never_hidden", () => {
     const tall = [[{ top: 0, height: 200 }]];
     expect(cutLines(tall, { top: 50, height: 104 }, fade, 0)).toEqual([]);
