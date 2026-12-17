@@ -13,7 +13,8 @@
    * the veil shown is always this cover's (`veilShown`), never the last track's. With no cover, or before
    * this one is read, the flat fallback with the gradient shows instead, never a black slab and never the
    * previous cover. A cover that cannot be read is shown with the darkest veil, which passes on any cover.
-   * It takes no pointer; it marks the area as the window's drag region.
+   * It takes no pointer, so it is never what a press lands on and carries no drag mark: the containers
+   * above it (`data-tauri-drag-region` on the window's empty areas) are what drag the window.
    *
    * `cellsRead` (bindable, for the YouTube mode's `data-player-backdrop`): this very `src` was read.
    */
@@ -47,7 +48,7 @@
   const filter = `blur(${BACKDROP.blurPx}px) saturate(${BACKDROP.saturate}) brightness(${BACKDROP.brightness})`;
 </script>
 
-<div class="backdrop" style:background={BACKDROP.fallback} data-backdrop-veil={veil} data-tauri-drag-region aria-hidden="true">
+<div class="backdrop" style:background={BACKDROP.fallback} data-backdrop-veil={veil} aria-hidden="true">
   {#if ready && src}
     <img class="backdrop__art" {src} alt="" style:filter style:transform="scale({BACKDROP.scale})" />
     <div class="backdrop__layer" style:background="rgba(0,0,0,{veil})"></div>

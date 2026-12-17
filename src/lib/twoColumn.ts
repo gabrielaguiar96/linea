@@ -5,9 +5,8 @@
  * saiu no redesenho de 2026-12-16: a troca é um fade curto (`SWITCH_MS`), e as disposições são
  * `columnLayout` e `wideLayout` (`playingLayout.ts`).
  *
- * GÊMEO EM RUST: `src-tauri/src/overlay/policy/playing_morph.rs`, que porta a decisão. Os testes usam
- * números ABSOLUTOS, nunca as constantes do módulo: um limiar escrito 640 contra os 700 reais já passou
- * verde por estar escrito em termos da própria constante.
+ * Os testes usam números ABSOLUTOS, nunca as constantes do módulo: um limiar escrito 640 contra os 700
+ * reais já passou verde por estar escrito em termos da própria constante.
  */
 
 import { WIDTH_TWO_COLUMN_MIN } from "./design";

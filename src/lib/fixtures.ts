@@ -126,13 +126,13 @@ export type PfbFixture = {
   durationMs: number;
   lines: FixtureLine[];
   currentLineId: string;
+  /** `false`: nothing is playing (the locked bar's "Nada tocando"); the default is a track. */
+  hasTrack?: boolean;
   /**
    * Qual SUPERFÍCIE o fixture desenha. A janela do rig manda o tamanho, mas
    * quem escolhe o componente é o App — e no fixture não há `resize` para
    * derivar dele com confiança.
    */
-  /** `false`: nothing is playing (the locked bar's "Nada tocando"); the default is a track. */
-  hasTrack?: boolean;
   surface?: "oneColumn" | "twoColumn" | "dock" | "youtube" | "idle";
   /** A letra tem tempo (padrão `true`); sem tempo, nenhuma linha fica destacada. */
   synced?: boolean;
