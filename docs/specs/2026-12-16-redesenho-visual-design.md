@@ -92,7 +92,7 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
   - tamanhos **na tela, com a escala padrão**: 30 px na coluna (380 de largura), 32 no lado a lado, 28 no YouTube ao lado (com a janela de ~900 px do desenho, um painel de 324 px; antes a referência era o painel de 396 px da janela de 1100, e o desenho ficava com 24) e 24 nas janelas pequenas;
   - a escala de texto (`LYRIC_TEXT_SCALE`) passa a valer em relação à escala padrão, que vale 1;
   - o tamanho cresce com a largura da janela, proporcional a esses pontos de referência, até 40 px [autor];
-  - na coluna aparecem quatro linhas, como no desenho: as duas antes da atual, a atual e a seguinte. A seguinte fica sempre inteira, fora do esmaecimento de baixo, e as que vêm depois dela aparecem inteiras ou somem, nunca cortadas nem meio apagadas; o bloco de baixo fica com o ar do desenho (~100 px entre a tinta da última linha e a do título; no desenho, 103) (5.2(1));
+  - na coluna aparecem quatro linhas, como no desenho: as duas antes da atual, a atual e a seguinte. Enquanto a letra sincronizada segue a música, a seguinte nunca entra no esmaecimento de baixo: aparece inteira ou some inteira, e as que vêm depois dela também, nunca cortadas nem meio apagadas; o bloco de baixo fica com o ar do desenho (~100 px entre a tinta da última linha e a do título; no desenho, 103) (5.2(1));
   - na coluna, sobre a capa quase nítida, toda linha (a atual e as apagadas) leva uma sombra suave, `0 1px 10px` em preto 45% [dono, 2026-12-17]. A sombra fica inteira em toda linha, como no desenho: as linhas apagadas se apagam pela cor do texto (o branco 45%, 42% ou 31,5% da coluna), não pela opacidade, que esmaeceria a sombra junto.
 - **Linha auxiliar** (tradução e romanização, plano 6): fica sob a linha original, em 0,72× da fonte, com a opacidade da linha dona × 0,75, sem piso próprio (sob a anterior de 30%, ela fica em 22,5%), como o dono decidiu no plano 6 (decisão 8). O contraste dela tem um piso derivado do da linha dona: o branco a 0,75× o alfa do piso da linha, sobre o fundo mais claro em que o piso da linha vale exato (na galeria, os papéis `aux-current`, `aux-meta` e `aux-inactive`). Ela vale onde a linha dona vale e nunca pede véu a mais. Peso ~500 [autor]. Não aparece na barra. Não foi desenhada nos lotes; quem constrói faz uma captura com ela e mostra ao dono junto com a galeria.
 - **Barra do topo** (48 px):
@@ -220,6 +220,7 @@ A fila ganha as chaves "Tocando agora" (`nowPlayingSection`) e "Já tocadas" (`p
 
 ## 7. Decidido pelo dono
 
+- A fila mostra a miniatura de cada item em 128×72, a mesma da busca (2026-12-15, `docs/plans/2026-12-08-fase1-player-youtube.md`, na Task 9).
 - A régua é o Apple Music (2026-12-16).
 - Os controles e os metadados da música ficam sempre visíveis, nunca só com o mouse (2026-12-16).
 - Os lotes 1 e 2 dos desenhos estão aprovados ("parece bom, segue", 2026-12-16).
@@ -242,7 +243,7 @@ A fila ganha as chaves "Tocando agora" (`nowPlayingSection`) e "Já tocadas" (`p
 8. Decidido pelo dono em 2026-12-17 (seção 7): a barra mostra anterior, pausa/tocar, próxima e expandir o tempo todo. O desenho tinha só a pausa.
 9. Na busca não há seções: fica a ordem do YouTube Music, e o tipo aparece na linha de detalhe.
 10. Os estados do player (carregando, falhou, bloqueado) ficam sob o vídeo, não dentro dele, no lugar do artista, como o código faz hoje (`PlayerStrip.svelte`). O texto desta spec dizia "no lugar do título"; a Decisão 1 do plano de implementação (`docs/plans/2026-12-16-redesenho-visual.md`) manteve o comportamento de hoje, e a 5.2(11) foi corrigida.
-11. As miniaturas da busca e da fila ficam em 128×72, maiores que nos desenhos: o YouTube pede pelo menos 120×70, e o dono decidiu os 128×72 da fila em 2026-12-15.
+11. Decidido pelo dono em 2026-12-15 (seção 7): a fila tem miniaturas de 128×72, as mesmas da busca, maiores que nos desenhos; o YouTube pede pelo menos 120×70 para uma miniatura que começa a tocar.
 12. A fila mostra as já tocadas numa seção própria, mais apagada.
 13. No YouTube, a janela continua redimensionável e a sobra embaixo é o próprio fundo, sem travar a altura.
 
