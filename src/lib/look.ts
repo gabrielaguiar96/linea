@@ -36,10 +36,15 @@ export const BOTTOM_BLOCK = {
   scrimAlpha: 0.42,
   row: 40,
   rowGap: 12,
-  timeGap: 4,
+  /**
+   * The progress to its times: 9 px from the bar to the digits, as the drawings (8.6 in the column, 9.9
+   * in the no-lyrics screen). The transport's row gives the 3 px back (32, its buttons' least height), so
+   * the block keeps its 117 and the pause sits as low as drawn (its middle 34 px above the window's bottom).
+   */
+  timeGap: 7,
   timeRow: 13,
-  transportGap: 8,
-  transportRow: 36,
+  transportGap: 9,
+  transportRow: 32,
 } as const;
 
 /** The block's height: the track row, the gap, the progress and its times, the gap and the transport. */
