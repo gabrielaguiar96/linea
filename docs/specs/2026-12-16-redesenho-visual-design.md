@@ -21,7 +21,7 @@ O dono olhou o app ao vivo, na tela "Nada tocando", e disse: "tá visualmente ru
 
 **A régua passa a ser o Apple Music** [dono]. O objetivo é que cada tela do Linea pareça algo que a Apple faria, sem copiar a marca nem os ícones dela.
 
-Os desenhos aprovados pelo dono estão em `assets/2026-12-16-redesenho/lote1.png` e `lote2.png`. O mini-player tem o formato do rótulo do lote 1, 320×528, o `COMPACT_SIZE` do código (antes 320×590, que deixava ~110 px vazios no "sem letra"; corrigido em 2026-12-17). A arte é de Josh Woodward, CC BY 4.0, recortada e reduzida. São a referência visual deste documento: as medidas da seção 5 saem deles.
+Os desenhos aprovados pelo dono estão em `assets/2026-12-16-redesenho/lote1.png` e `lote2.png`. Em 2026-12-17 o dono trocou a tela da coluna pela de `assets/2026-12-16-redesenho/coluna-capa-nitida.png` (a capa quase nítida atrás da letra, sobre uma capa escura, Dirty Wings, e uma clara, The Beautiful Machine, cada uma em 380×600). O mini-player tem o formato do rótulo do lote 1, 320×528, o `COMPACT_SIZE` do código (antes 320×590, que deixava ~110 px vazios no "sem letra"; corrigido em 2026-12-17). A arte das três imagens é de Josh Woodward, CC BY 4.0, recortada e reduzida (as mesmas capas de `tests/fixtures/covers/`). São a referência visual deste documento: as medidas da seção 5 saem delas.
 
 ## 2. Objetivos, não-objetivos, anti-objetivos
 
@@ -76,7 +76,8 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
 - **Um fundo só por janela.** O fundo é a capa da música, borrada (~60 px), com saturação ~1,6 e brilho ~0,58, ampliada para não mostrar borda. Por cima vai um véu escuro em gradiente, de 10% no topo a 30% embaixo.
   - No modo lado a lado e no modo YouTube, o fundo também é um só. A letra não tem painel próprio.
   - No YouTube, a imagem do fundo é a miniatura do vídeo.
-  - Para capas claras, o véu escurece mais, pela luminância da parte mais clara da capa, medida como o fundo a desenha, já borrada. O `coverTint.ts` só lê a borda, então a medida é nova. A regra exata fica com quem constrói, mas os contrastes da seção 6 precisam passar.
+  - **A coluna é a exceção** [dono, 2026-12-17; `coluna-capa-nitida.png`]: o fundo é a própria capa, quase nítida (blur de 2,5 px), com brilho 0,58 e sem saturação, cobrindo a janela e ampliada um pouco além das bordas (640 px para a janela de 600), para o blur nunca mostrar borda mole. Por cima vai um degradê preto que escurece até o bloco de baixo: 25% no topo, 20% a 20% da altura, 35% a 55%, 75% a 76% e 88% embaixo. O bloco de baixo fica na ponta escura, sem gradiente próprio. O lado a lado (que já mostra a capa nítida de 300×300), o modo YouTube, a barra, "nada tocando" e "sem letra" continuam com o fundo borrado. A troca é pela disposição desenhada: o lado a lado que fica baixo demais para a capa vira coluna e usa o fundo da coluna.
+  - Para capas claras, o véu escurece mais, pela luminância da parte mais clara da capa, medida como o fundo a desenha, já borrada. O `coverTint.ts` só lê a borda, então a medida é nova. A regra exata fica com quem constrói, mas os contrastes da seção 6 precisam passar. Na coluna, a capa é medida numa grade fina (128 células de lado: uma célula tem ~5 px da capa desenhada, e o blur de 2,5 px não apaga um ponto claro desse tamanho), sob o preto mais leve do degradê (20%). Das seis capas das fixtures, três pedem véu a mais na coluna: Dirty Wings 9% (a lua branca), Ashes 8% e Standard Deviations 7%; The Beautiful Machine, Per Aspera e Addressed to the Stars, nenhum.
 - **Letra:**
   - alinhada à esquerda [dono, aceitou no lote 1 e não pediu centralizada];
   - Inter com peso ~750, espaçamento −0,01 em, altura de linha 1,18 e intervalo de ~0,55 em entre linhas;
@@ -84,7 +85,8 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
   - tamanhos **na tela, com a escala padrão**: 30 px na coluna (380 de largura), 32 no lado a lado, 28 no YouTube ao lado e 24 nas janelas pequenas;
   - a escala de texto (`LYRIC_TEXT_SCALE`) passa a valer em relação à escala padrão, que vale 1;
   - o tamanho cresce com a largura da janela, proporcional a esses pontos de referência, até 40 px [autor];
-  - na coluna cabem ~5 linhas visíveis, não 11.
+  - na coluna cabem ~5 linhas visíveis, não 11;
+  - na coluna, sobre a capa quase nítida, toda linha (a atual e as apagadas) leva uma sombra suave, `0 1px 10px` em preto 45%; a opacidade da linha esmaece a sombra junto [dono, 2026-12-17].
 - **Linha auxiliar** (tradução e romanização, plano 6): fica sob a linha original, em 0,72× da fonte, com a opacidade da linha dona × 0,75, como o dono decidiu no plano 6 (decisão 8). Peso ~500 [autor]. Não aparece na barra. Não foi desenhada nos lotes; quem constrói faz uma captura com ela e mostra ao dono junto com a galeria.
 - **Barra do topo** (48 px):
   - à esquerda, ✕ e –; à direita, as ações que a janela tem hoje (`PlayerChrome.svelte`);
@@ -98,10 +100,10 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
 - **Bloco de baixo** (coluna, sem letra e avisos):
   - sempre visível [dono];
   - margens de 20 px dos lados e 18 px embaixo;
-  - uma linha com a miniatura da capa (40×40, cantos de 6 px), o título (14 px, peso 650) e o artista (13 px, branco 62%);
+  - uma linha com o título (14 px, peso 650) e o artista (13 px, branco 62%), começando na margem de 20 px. Na coluna não há miniatura da capa: a capa já é o fundo e não se repete sobre os controles [dono, 2026-12-17];
   - a barra de progresso: 4 px de altura, trilho em branco 22% e parte tocada em branco 85%; abaixo dela, o tempo tocado e o que falta ("−2:23"), em 10,5 px e números tabulares;
   - o transporte: anterior, pausa/tocar e próxima, em glifos cheios brancos, sem círculo, com ~32 px entre eles;
-  - um gradiente escuro de ~190 px atrás do bloco separa o bloco da letra.
+  - na coluna, a ponta escura do degradê do fundo (75% a 88% de preto) separa o bloco da letra; o bloco não tem gradiente próprio [dono, 2026-12-17; antes, um gradiente de ~190 px].
 - **Listas** (busca e fila):
   - as linhas ficam soltas sobre o fundo, sem borda nem cartão;
   - as miniaturas mantêm os tamanhos de hoje (`src/player/thumb.ts`: 128×72, pela regra do YouTube de no mínimo 120×70 para uma miniatura que começa a tocar). As miniaturas menores dos desenhos são só ilustração;
@@ -116,7 +118,7 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
 
 ### 5.2 Tela por tela (referência: os desenhos)
 
-1. **Tocando, coluna** (380×600; lote 1, quadro da direita): o fundo da capa, a letra a partir de ~150 px do topo e o bloco de baixo.
+1. **Tocando, coluna** (380×600; `coluna-capa-nitida.png`, que substitui o quadro da direita do lote 1 [dono, 2026-12-17]): a capa quase nítida e escurecida de fundo, com o degradê até o bloco de baixo (5.1), a letra com sombra suave a partir de ~150 px do topo e o bloco de baixo sem a miniatura da capa, com o título e o artista na margem.
 2. **Tocando, lado a lado** (820×560; lote 1, quadro 2):
    - capa nítida de 300×300 à esquerda (48 px da borda, 64 px do topo), com cantos de 10 px e sombra;
    - sob a capa: título (17 px), artista (15 px), barra de progresso e transporte;
@@ -213,6 +215,7 @@ A fila ganha as chaves "Tocando agora" (`nowPlayingSection`) e "Já tocadas" (`p
 - Os controles e os metadados da música ficam sempre visíveis, nunca só com o mouse (2026-12-16).
 - Os lotes 1 e 2 dos desenhos estão aprovados ("parece bom, segue", 2026-12-16).
 - O trabalho é um PR próprio, depois do merge do PR #10 (2026-12-16).
+- 2026-12-17: na coluna, a capa fica quase nítida atrás da letra (blur 2,5 px, brilho 58%, degradê escuro até o bloco de baixo), e o bloco de baixo não repete a capa.
 
 ## 8. Escolhas do autor para o dono conferir
 
