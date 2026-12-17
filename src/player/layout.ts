@@ -3,7 +3,8 @@
 // search). One rule. Nothing ever overlaps the video (YouTube's Required Minimum Functionality), and the
 // video is never below 480 × 270 inside the mode's 480 × 536 minimum window. The window's one background
 // (the thumbnail, blurred, `Backdrop`) is behind all of it; there is no area of its own for it here.
-import { LYRICS, TOP_BAR, lyricFontPx } from "../lib/look";
+import { LYRICS, PILL, TOP_BAR, lyricFontPx } from "../lib/look";
+import type { AnchorEdge } from "../lib/playingLayout";
 import { SYNC_PILL_BAND } from "../lib/syncPill";
 
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -182,24 +183,44 @@ export function playerLayout(width: number, height: number): PlayerLayout {
 }
 
 /**
- * Beside the video, the current line's middle rests this many of its type's em under the pill's band: the
- * drawing's (lote 2, frame 5), whose current line's middle is 107 px under the band at its 28 px type, with
- * one line above it, right under the pill, at every window height.
+ * Beside the video, the current line's **top** rests this many of its type's em under the pill's band, so
+ * the one line above it starts right under the pill however many rows the current line wraps to: the
+ * drawing's (lote 2, frame 5, at its 28 px type), whose line above has its caps 125 px from the window's
+ * top, 35 under the pill, with the band ending at 90: 2.75 em puts the line above's box 28.6 px under the
+ * band and its caps (0.226 em into the box) at 34.9. The middle of the current line, the anchor before, put
+ * the line above a one-row current line half a line box (0.59 em) lower than above a wrapped one.
  */
-export const BESIDE_ANCHOR_EM = 3.83;
+export const BESIDE_TOP_EM = 2.75;
 
 /**
- * Where the lyrics' current line rests in the panel's scroller (`LyricLines`' `anchor`): beside, at
- * `BESIDE_ANCHOR_EM` of the lyrics' type under the scroller's top, so one line shows above it, under the
- * pill, as drawn, however tall the video (at the video's middle a 378 px video left room for two); below,
- * mid-panel, as in the column. The scroller starts under the pill's reserved band.
+ * The pill's top beside the video, in its band (under the bar): 15, as drawn (lote 2, frame 5: the pill's
+ * box at 63 to 89 from the window's top, the video's top at 48). It still ends inside the reserved band
+ * (15 + 26 = 41 of `SYNC_PILL_BAND`'s 42), so no line is ever under it. Elsewhere it is `PILL.top`.
+ */
+export const BESIDE_PILL_TOP = 15;
+
+/**
+ * Where the lyrics' current line rests in the panel's scroller (`LyricLines`' `anchor`): beside, its top
+ * at `BESIDE_TOP_EM` of the lyrics' type under the scroller's top (`lyricsAnchorEdge`), so one line shows
+ * above it, under the pill, as drawn, however tall the video and however the current line wraps; below,
+ * its middle mid-panel, as in the column. The scroller starts under the pill's reserved band.
  */
 export function lyricsAnchor(layout: PlayerLayout): number {
   if (layout.mode === "below") return 0.5;
   const scroller = layout.panel.height - SYNC_PILL_BAND;
   if (scroller <= 0) return 0.5;
-  const raw = (BESIDE_ANCHOR_EM * lyricsText(layout).fontPx) / scroller;
+  const raw = (BESIDE_TOP_EM * lyricsText(layout).fontPx) / scroller;
   return Math.min(1, Math.max(0, raw));
+}
+
+/** The part of the current line at `lyricsAnchor`: its top beside the video, its middle below. */
+export function lyricsAnchorEdge(layout: PlayerLayout): AnchorEdge {
+  return layout.mode === "beside" ? "top" : "middle";
+}
+
+/** The pill's top in its band: `BESIDE_PILL_TOP` beside the video, `PILL.top` below it. */
+export function pillTopOf(layout: PlayerLayout): number {
+  return layout.mode === "beside" ? BESIDE_PILL_TOP : PILL.top;
 }
 
 /**

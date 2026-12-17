@@ -209,9 +209,15 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
       // Again: back to the lyrics.
       expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
       expect(await until(async () => (await rects()).input === null)).toBe(true);
+      // ≡ opens Linea's queue in the same place, lit while it shows; again, back to the lyrics.
+      const queueShown = () => evaluate("String(!!document.querySelector('.ptc__panel') && !!document.querySelector('[data-player-tab=queue][aria-selected=true]'))");
+      expect((await ctl("click", "[data-player-tab=queue]")).code).toBe(0);
+      expect(await until(async () => (await queueShown()) === "true")).toBe(true);
+      expect((await ctl("click", "[data-player-tab=queue]")).code).toBe(0);
+      expect(await until(async () => (await queueShown()) === "false")).toBe(true);
     }
-    // 🔍 is the bar's one pill: the key's ⚙ went with the key.
-    expect(await evaluate("JSON.stringify([...document.querySelectorAll('[data-player-tab]')].map((e) => e.dataset.playerTab))")).toBe(JSON.stringify(["search"]));
+    // ≡ and 🔍 are the bar's tabs: no ♫ (the window is the lyrics), and the key's ⚙ went with the key.
+    expect(await evaluate("JSON.stringify([...document.querySelectorAll('[data-player-tab]')].map((e) => e.dataset.playerTab))")).toBe(JSON.stringify(["queue", "search"]));
     // The dock bar has no top bar.
     expect((await ctl("window", "--size", "600x90")).code).toBe(0);
     expect(await surfaceIs("bar")).toBe(true);

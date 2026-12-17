@@ -1,17 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import { LYRICS, cutLines, fadeAlpha, lyricFade } from "../lib/look";
-import { anchorScrollTop } from "../lib/playingLayout";
+import { LYRICS, PILL, cutLines, fadeAlpha, lyricFade } from "../lib/look";
+import { anchorScrollTop, middleAnchor } from "../lib/playingLayout";
 import { SYNC_PILL_BAND } from "../lib/syncPill";
 import {
   type Rect,
-  BESIDE_ANCHOR_EM,
+  BESIDE_PILL_TOP,
+  BESIDE_TOP_EM,
   PLAYER_MIN_SIZE,
   STRIP_GAP,
   STRIP_HEIGHT,
   VIDEO_INSET_MAX,
   WINDOW_RADIUS,
   lyricsAnchor,
+  lyricsAnchorEdge,
   lyricsText,
+  pillTopOf,
   playerLayout,
   videoFits,
 } from "./layout";
@@ -209,16 +212,21 @@ describe("player layout", () => {
   });
 
   test("beside_the_current_line_rests_one_line_under_the_pill", () => {
-    // 1100 × 600: the type is 28 px, so the current line's middle is 3.83 × 28 = 107.24 px under the
-    // scroller's top (the pill's 42 px band under the bar), which is 552 − 42 = 510 tall.
-    expect(lyricsAnchor(playerLayout(1100, 600))).toBeCloseTo((BESIDE_ANCHOR_EM * 28) / 510, 6);
-    // The same distance whatever the video's height: one line above the current one, as drawn. At
-    // 810 × 536 (24 px type) it is 92 px, where the 270 px video's middle was (183 − 90 = 93).
-    expect(lyricsAnchor(playerLayout(810, 536)) * (536 - 48 - 42)).toBeCloseTo(BESIDE_ANCHOR_EM * 24, 6);
-    expect(lyricsAnchor(playerLayout(1600, 1100)) * (1100 - 48 - 42)).toBeCloseTo(BESIDE_ANCHOR_EM * lyricsText(playerLayout(1600, 1100)).fontPx, 6);
-    // Below, the panel is under the video: the current line rests mid-panel, as in the column.
+    // 900 × 600, the drawing's window: the panel is 324 wide, so the type is 28 px, and the current
+    // line's top is 2.75 × 28 = 77 px under the scroller's top (the pill's 42 px band under the bar),
+    // which is 552 − 42 = 510 tall: the line above's caps at 34.9 under it, as drawn.
+    expect(lyricsText(playerLayout(900, 600)).fontPx).toBe(28);
+    expect(lyricsAnchor(playerLayout(900, 600))).toBeCloseTo((BESIDE_TOP_EM * 28) / 510, 6);
+    expect(lyricsAnchorEdge(playerLayout(900, 600))).toBe("top");
+    // The same em whatever the video's height and the window's width: one line above the current one.
+    for (const [width, height] of [[810, 536], [1100, 600], [1600, 1100]]) {
+      const layout = playerLayout(width, height);
+      expect(lyricsAnchor(layout) * (height - 48 - 42)).toBeCloseTo(BESIDE_TOP_EM * lyricsText(layout).fontPx, 6);
+    }
+    // Below, the panel is under the video: the current line's middle rests mid-panel, as in the column.
     expect(lyricsAnchor(playerLayout(520, 700))).toBe(0.5);
     expect(lyricsAnchor(playerLayout(480, 536))).toBe(0.5);
+    expect(lyricsAnchorEdge(playerLayout(520, 700))).toBe("middle");
     for (const [width, height] of grid()) {
       const anchor = lyricsAnchor(playerLayout(width, height));
       expect({ size: [width, height], ok: anchor >= 0 && anchor <= 1 }).toEqual({ size: [width, height], ok: true });
@@ -260,8 +268,19 @@ describe("player layout", () => {
     expect(short.strip.x).toBe(159);
     expect(short.panel.width).toBe(799);
     expect(lyricsText(short)).toEqual({ padX: 159, fontPx: (24 * 799) / 520 });
-    // Beside: 16 px into the panel.
-    expect(lyricsText(playerLayout(1100, 600))).toEqual({ padX: LYRICS.youtubePadX, fontPx: 28 });
+    // Beside: 16 px into the panel; the type 28 at the drawing's ~900 px window (a 324 px panel), and in
+    // proportion to the panel's width on either side of it.
+    expect(lyricsText(playerLayout(900, 600))).toEqual({ padX: LYRICS.youtubePadX, fontPx: 28 });
+    expect(lyricsText(playerLayout(1100, 600)).fontPx).toBeCloseTo((28 * 396) / 324, 6);
+    expect(lyricsText(playerLayout(810, 536)).fontPx).toBeCloseTo((28 * 298) / 324, 6);
+  });
+
+  test("beside_the_pill_sits_as_drawn_inside_its_band", () => {
+    // Beside: 15 px under the bar (the drawing's box at 63 to 89), still inside the 42 px band.
+    expect(pillTopOf(playerLayout(900, 600))).toBe(BESIDE_PILL_TOP);
+    expect(BESIDE_PILL_TOP + PILL.height).toBeLessThanOrEqual(SYNC_PILL_BAND);
+    // Below: where the regular window has it.
+    expect(pillTopOf(playerLayout(520, 700))).toBe(PILL.top);
   });
 
   test("beside_the_lyrics_start_32_px_from_the_video", () => {
@@ -329,6 +348,7 @@ describe("player layout", () => {
       const layout = playerLayout(width, height);
       const { fontPx } = lyricsText(layout);
       const anchor = lyricsAnchor(layout);
+      const edge = lyricsAnchorEdge(layout);
       const H = layout.panel.height - SYNC_PILL_BAND;
       const box = fontPx * 1.18;
       const gap = fontPx * 0.55;
@@ -341,9 +361,9 @@ describe("player layout", () => {
           lines.push(Array.from({ length: count }, (_, k) => ({ top: top + k * box, height: box })));
           top += count * box + gap;
         }
-        const fade = lyricFade(fontPx, H, anchor);
+        const fade = lyricFade(fontPx, H, middleAnchor(anchor, edge, fontPx, H));
         const [current] = lines[10];
-        const scroll = anchorScrollTop({ offsetTop: current.top, offsetHeight: current.height }, anchor, H, fade.top);
+        const scroll = anchorScrollTop({ offsetTop: current.top, offsetHeight: current.height }, anchor, H, fade.top, edge);
         const view = { top: scroll, height: H };
         const hidden = new Set(cutLines(lines, view, fade, 10));
         const label = `${width}x${height} ${pattern.join("/")}`;

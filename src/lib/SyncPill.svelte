@@ -18,6 +18,7 @@
     label = null,
     percent = null,
     kind = "plain",
+    top = PILL.top,
     left,
     right = left,
     sync = false,
@@ -28,6 +29,8 @@
     /** The percent a working sync knows (`syncPillPercent`): the ring fills to it instead of spinning. */
     percent?: number | null;
     kind?: "working" | "done" | "plain";
+    /** Its top in the band (`PILL.top`; beside the YouTube video, `pillTopOf`). */
+    top?: number;
     /** Where the lyrics start, so the pill lines up with them. */
     left: number;
     /** Where the lyrics end: the pill is never wider than the room between. */
@@ -45,7 +48,7 @@
   role={label === null ? undefined : "status"}
   aria-label={label ?? undefined}
   title={label ?? undefined}
-  style:top="{PILL.top}px"
+  style:top="{top}px"
   style:inset-inline-start="{left}px"
   style:max-width="calc(100% - {left + right}px)"
   style:height="{PILL.height}px"

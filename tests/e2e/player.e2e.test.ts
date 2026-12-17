@@ -1147,9 +1147,9 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
       expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
       expect(await windowAt(COLUMN)).toBe(true);
       expect(await surfaceIs("column")).toBe(true);
-      // The bar: ✕, —, the dock and 🔍, and no ♫ ☰ (nor the key's ⚙, which went with the key).
+      // The bar: ✕, —, ≡, the dock and 🔍, and no ♫ (nor the key's ⚙, which went with the key).
       const tabs = JSON.parse(await evaluate("JSON.stringify([...document.querySelectorAll('[data-player-tab]')].map((e) => e.dataset.playerTab))"));
-      expect(tabs).toEqual(["search"]);
+      expect(tabs).toEqual(["queue", "search"]);
       for (const action of ["hideWindow", "minimize", "dock"]) expect(await evaluate(`String(!!document.querySelector('[data-action=${action}]'))`)).toBe("true");
       expect(await evaluate("String(!!document.querySelector('[data-action=leavePlayer]'))")).toBe("false");
       // The bar is over the cover column and above the lyrics: their rectangle starts under it.

@@ -1,11 +1,14 @@
-<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/ChromeBar.svelte (✕ esconde, — minimiza; à direita, o "sair do modo YouTube" ou o "dock" da janela comum, e as abas que trocam o painel entre letra, fila e busca (o ⚙ da chave saiu com a opção da chave), e a janela comum só tem a 🔍; sem recado, marca de serviço, "Tocar no Linea", spinner nem auto-hide do dock; no redesenho, ícones de traço sem bolhas, numa barra de 48 px) -->
+<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/ChromeBar.svelte (✕ esconde, — minimiza; à direita, o "sair do modo YouTube" ou o "dock" da janela comum, e as abas que trocam o painel entre letra, fila e busca (o ⚙ da chave saiu com a opção da chave), e a janela comum tem a fila e a 🔍; sem recado, marca de serviço, "Tocar no Linea", spinner nem auto-hide do dock; no redesenho, ícones de traço sem bolhas, numa barra de 48 px) -->
 <script lang="ts" module>
   /** What the panel shows: the pills' tabs. */
   export type PlayerPanel = "lyrics" | "queue" | "search";
-  /** The YouTube mode's tabs: ♫ ☰, then 🔍. */
+  /** The YouTube mode's tabs: ♫ ≡, then 🔍. */
   export const PLAYER_GROUPS: PlayerPanel[][] = [["lyrics", "queue"], ["search"]];
-  /** The regular window's: 🔍 alone (its lyrics are the window itself, and it has no queue). */
-  export const REGULAR_GROUPS: PlayerPanel[][] = [["search"]];
+  /**
+   * The regular window's: ≡, then 🔍 (its lyrics are the window itself, so no ♫). "Shrink to the bar"
+   * sits between the two where the window can shrink, as drawn (lote 1, frames 1 and 2: ≡ ▭ ⌕).
+   */
+  export const REGULAR_GROUPS: PlayerPanel[][] = [["queue"], ["search"]];
 </script>
 
 <script lang="ts">
@@ -16,15 +19,16 @@
   /**
    * The top bar of the redesign (spec 5.1): ✕ and – on the left; on the right, the actions the window has,
    * then the panel's tabs. In the YouTube mode it sits in its own rectangle above the video
-   * (`playerLayout().header`), never over it: "leave the mode", then ♫ ☰ 🔍. In the regular window it is
-   * the whole window's width, above the lyrics' rectangle (`RegularWindow.svelte`): "shrink to the bar"
-   * (`onDock`), then 🔍 (`groups`).
+   * (`playerLayout().header`), never over it: "leave the mode", then ♫ ≡ 🔍. In the regular window it is
+   * the whole window's width, above the lyrics' rectangle (`RegularWindow.svelte`): ≡, "shrink to the bar"
+   * (`onDock`, where the window can shrink) and 🔍. "Shrink to the bar" follows the first group of tabs.
    *
    * Bare stroke icons (16 px, 1.6 wide, white 75%), no circle, no border, no glass bubble; the open
    * panel's tab is lit with a white 16% fill and 7 px corners. Every button keeps its `aria-label` and
    * its `title`. It takes the height its parent gives (`height: 100%`): 48 px in the regular window.
    * The two groups sit in one wrapper 10 px in from each side, the bar's optical group (`top-bar`). The
-   * tabs are 30 px apart centre to centre, and "leave the mode" 52 from the first, as drawn.
+   * buttons are 30 px apart centre to centre (`TOP_BAR.gap`), and "leave the mode" 52 from the first tab,
+   * as drawn. Each group of tabs is its own tablist.
    *
    * Dragging the bar moves the window: the bar, the wrapper and its spacer carry `data-tauri-drag-region`;
    * the buttons do not, so they click.
@@ -55,7 +59,6 @@
     queue: { icon: "queue", label: () => t("tabQueue") },
     search: { icon: "search", label: () => t("tabSearch") },
   };
-  const tabs = $derived(groups.flat().map((id) => ({ id, icon: TABS[id].icon, label: TABS[id].label() })));
 </script>
 
 <div
@@ -81,14 +84,8 @@
     <div class="spacer" data-tauri-drag-region></div>
 
     <div class="group">
-      {#if onDock}
-        <button class="btn" type="button" onclick={onDock} aria-label={t("dock")} title={t("dock")} data-action="dock">
-          <StrokeIcon name="dock" contrast="control" />
-        </button>
-      {/if}
       {#if onLeave}
-        <!-- Arrows pointing in: leaving the mode shrinks the window back to the lyrics. It stands apart
-             from the tabs, which sit closer together, as drawn (`TOP_BAR.leaveGap`, `TOP_BAR.tabGap`). -->
+        <!-- Arrows pointing out (↗↙), as drawn. It stands apart from the tabs (`TOP_BAR.leaveGap`). -->
         <button
           class="btn"
           type="button"
@@ -101,23 +98,30 @@
           <StrokeIcon name="leave" contrast="control" />
         </button>
       {/if}
-      <div class="group" role="tablist" style:gap="{TOP_BAR.tabGap}px">
-        {#each tabs as tab (tab.id)}
-          <button
-            class="btn"
-            class:lit={panel === tab.id}
-            type="button"
-            role="tab"
-            aria-selected={panel === tab.id}
-            aria-label={tab.label}
-            title={tab.label}
-            data-player-tab={tab.id}
-            onclick={() => onPanel(tab.id)}
-          >
-            <StrokeIcon name={tab.icon} contrast="control" />
+      {#each groups as group, groupIndex (groupIndex)}
+        <div class="group" role="tablist">
+          {#each group.map((id) => ({ id, icon: TABS[id].icon, label: TABS[id].label() })) as tab (tab.id)}
+            <button
+              class="btn"
+              class:lit={panel === tab.id}
+              type="button"
+              role="tab"
+              aria-selected={panel === tab.id}
+              aria-label={tab.label}
+              title={tab.label}
+              data-player-tab={tab.id}
+              onclick={() => onPanel(tab.id)}
+            >
+              <StrokeIcon name={tab.icon} contrast="control" />
+            </button>
+          {/each}
+        </div>
+        {#if groupIndex === 0 && onDock}
+          <button class="btn" type="button" onclick={onDock} aria-label={t("dock")} title={t("dock")} data-action="dock">
+            <StrokeIcon name="dock" contrast="control" />
           </button>
-        {/each}
-      </div>
+        {/if}
+      {/each}
     </div>
   </div>
 </div>

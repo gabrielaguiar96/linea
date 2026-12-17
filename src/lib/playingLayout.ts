@@ -1,6 +1,6 @@
 // Where the playing screen puts its pieces: the lyrics' rectangle between the top bar and the bottom
 // block, and the block itself. One rule, from the look's numbers (`look.ts`).
-import { BOTTOM_BLOCK, TOP_BAR, bottomBlockHeight } from "./look";
+import { BOTTOM_BLOCK, LYRICS, TOP_BAR, bottomBlockHeight } from "./look";
 import { SYNC_PILL_BAND } from "./syncPill";
 
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -27,16 +27,38 @@ export function columnLayout(width: number, height: number): { lyrics: Rect; blo
 export const COLUMN_ANCHOR = 0.435;
 
 /**
- * The scroll that rests the current line's middle at `anchor` of the scroller's height (`row` measured
- * from the scroller: its `offsetTop` and `offsetHeight`), but never with its top under the top fade
- * (`clearTop` px): a line taller than the room above the anchor (a long one, wrapped on many rows) starts
- * at `clearTop` and runs down instead. No current line, or one too near the top to reach the anchor,
- * scrolls to the top.
+ * The part of the current line that rests at the anchor: its `middle` (the column, side by side, the
+ * YouTube mode below), or its `top` (the YouTube mode beside, where the line above must stay right under
+ * the pill however many rows the current line wraps to).
  */
-export function anchorScrollTop(row: { offsetTop: number; offsetHeight: number } | null, anchor: number, clientHeight: number, clearTop = 0): number {
+export type AnchorEdge = "middle" | "top";
+
+/**
+ * The scroll that rests the current line's middle (or its top, `edge`) at `anchor` of the scroller's
+ * height (`row` measured from the scroller: its `offsetTop` and `offsetHeight`), but never with its top
+ * under the top fade (`clearTop` px): a line taller than the room above the anchor (a long one, wrapped on
+ * many rows) starts at `clearTop` and runs down instead. No current line, or one too near the top to reach
+ * the anchor, scrolls to the top.
+ */
+export function anchorScrollTop(
+  row: { offsetTop: number; offsetHeight: number } | null,
+  anchor: number,
+  clientHeight: number,
+  clearTop = 0,
+  edge: AnchorEdge = "middle",
+): number {
   if (row === null) return 0;
-  const atAnchor = row.offsetTop + row.offsetHeight / 2 - anchor * clientHeight;
+  const atAnchor = row.offsetTop + (edge === "middle" ? row.offsetHeight / 2 : 0) - anchor * clientHeight;
   return Math.max(0, Math.min(atAnchor, row.offsetTop - clearTop));
+}
+
+/**
+ * The anchor as the middle of a one-row current line, for the fades (`lyricFade`), which size the room
+ * around that middle: a `top` anchor sits half a line box above it.
+ */
+export function middleAnchor(anchor: number, edge: AnchorEdge, linePx: number, height: number): number {
+  if (edge === "middle" || height <= 0) return anchor;
+  return anchor + (linePx * LYRICS.lineHeight) / 2 / height;
 }
 
 /** The least cover side by side: under it the window draws the column instead (it has the bottom block). */
