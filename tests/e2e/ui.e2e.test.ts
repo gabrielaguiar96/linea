@@ -326,6 +326,28 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     expect(await surfaceIs("column")).toBe(true);
   }, TEST_LIMIT);
 
+  test("the_search_over_no_lyrics_leaves_its_margins_dragging", async () => {
+    // With the search open, the panel stacks over the bottom block: the 20 px sides, the 18 px foot and
+    // the gap between the panel and the block hold no control, so they drag the window (Tauri drags only
+    // when the element under the press carries the mark itself).
+    await play("zzqx linea sem letra", 0, "not-found");
+    expect(await surfaceIs("nolyrics")).toBe(true);
+    expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+    expect(await until(async () => (await dom()).includes("data-search-input"))).toBe(true);
+    const probe = `JSON.stringify((() => {
+      const b = document.querySelector('[data-optic="bottom-block"]').getBoundingClientRect();
+      const mid = (b.top + b.bottom) / 2;
+      const points = { left: [b.left / 2, mid], right: [(b.right + innerWidth) / 2, mid], foot: [innerWidth / 2, (b.bottom + innerHeight) / 2], gap: [innerWidth / 2, b.top - 4] };
+      return Object.fromEntries(Object.entries(points).map(([name, [x, y]]) => {
+        const el = document.elementFromPoint(x, y);
+        return [name, !!el && el.hasAttribute('data-tauri-drag-region')];
+      }));
+    })())`;
+    expect(JSON.parse(await evaluate(probe))).toEqual({ left: true, right: true, foot: true, gap: true });
+    expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+    expect(await until(async () => !(await dom()).includes("data-search-input"))).toBe(true);
+  }, TEST_LIMIT);
+
   test("from_nothing_playing_a_slow_song_without_lyrics_never_moves_the_window", async () => {
     // The lookup outlasts the mini-player's debounce (1.5 s against 600 ms): while the lyrics resolve the
     // window keeps its size, and the outcome (no lyrics: the mini-player) is where it already is.
