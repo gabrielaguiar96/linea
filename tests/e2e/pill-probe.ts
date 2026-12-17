@@ -27,11 +27,16 @@ export const PILL_PROBE = `(() => {
 export const PILL_TEXT = "JSON.stringify(document.querySelector('[data-sync-status]')?.textContent.trim() ?? null)";
 
 /**
- * The pill's whole sentence (`null`: no pill, or one whose text says it all), as JSON: its `aria-label`, which
- * a running sync's pill fills with its step ("Syncing to the audio · listening"), its short text being only
- * "Syncing".
+ * The pill's text and whole sentence, read from the one element in one eval (`null`: no pill), as JSON: its
+ * `aria-label` (`null`: one whose text says it all), which a running sync's pill fills with its step
+ * ("Syncing to the audio · listening"), its short text being only "Syncing". One read, so a label is always
+ * judged with the text drawn beside it, never one of the next step's pill.
  */
-export const PILL_LABEL = "JSON.stringify(document.querySelector('[data-sync-status]')?.getAttribute('aria-label') ?? null)";
+export const PILL_READ =
+  "JSON.stringify(((pill) => (pill ? { text: pill.textContent.trim(), label: pill.getAttribute('aria-label') } : null))(document.querySelector('[data-sync-status]')))";
+
+/** What `PILL_READ` reads. */
+export type PillRead = { text: string; label: string | null } | null;
 
 export interface Pill {
   text: string | null;

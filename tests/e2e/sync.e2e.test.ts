@@ -18,7 +18,7 @@ import { join, resolve } from "node:path";
 import { run } from "../../tools/linea-ctl";
 import { STRINGS } from "../../src/lib/i18n";
 import { startLrclibFake } from "../media/lrclib-fake";
-import { PILL_LABEL, PILL_TEXT } from "./pill-probe";
+import { PILL_READ, PILL_TEXT, type PillRead } from "./pill-probe";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
 const ctl = (...argv: string[]) => run(argv, { port });
@@ -34,7 +34,8 @@ const state = async () => (await ctl("state")).output as State;
 const evaluate = async (expression: string) => ((await ctl("eval", expression)).output as { value?: string } | null)?.value ?? "";
 /** The pill over the lyrics (`syncPill`), as the page shows it: its text, read from the element. */
 const pill = async () => JSON.parse((await evaluate(PILL_TEXT)) || "null") as string | null;
-const pillLabel = async () => JSON.parse((await evaluate(PILL_LABEL)) || "null") as string | null;
+/** The pill's text and label in one read (`PILL_READ`). */
+const pillRead = async () => JSON.parse((await evaluate(PILL_READ)) || "null") as PillRead;
 
 const FIXTURES = resolve(import.meta.dir, "../media/fixtures");
 const AUDIO = join(FIXTURES, "sync-fixture.m4a");
@@ -277,11 +278,10 @@ describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background",
       const deadline = Date.now() + 150_000;
       while (Date.now() < deadline) {
         last = await state();
-        const text = await pill();
-        if (text !== null && syncing.some((s) => text.startsWith(s))) {
-          seen.add(text);
-          const label = await pillLabel();
-          if (label !== null) labels.add(label);
+        const read = await pillRead();
+        if (read !== null && syncing.some((s) => read.text.startsWith(s))) {
+          seen.add(read.text);
+          if (read.label !== null) labels.add(read.label);
         }
         if (last.lyrics.sync?.status === "corrected" || last.lyrics.sync?.status === "unavailable") break;
         await Bun.sleep(100);
