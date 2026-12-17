@@ -41,16 +41,23 @@ export const DOCK_RESIZE_EDGE = 8;
 
 /** The bar's numbers: the cover, the current line, the next one, the progress and the spacing, in px. */
 export const DOCK = {
-  cover: 48,
+  /** 46, 11 px in from the left edge, as drawn (lote 1, frame 3: the cover spans ~11 to ~57). */
+  cover: 46,
   coverRadius: 8,
   linePx: 17,
   lineWeight: 750,
   nextPx: 13,
+  /**
+   * The next lyric line's white, as drawn (lote 1, frame 3: its strokes peak at ~140 over a ~48 backdrop,
+   * about 0.5 once thin strokes are allowed for). It is a lyric line off the current one, so it recedes
+   * (`inactive`, as the lyrics' next line), and the veil needs no more black for it.
+   */
   nextAlpha: 0.5,
   progress: 2,
   /** The progress's bottom edge above the bar's (lote 1, frame 3: 6 drawing px, ~7 px). */
   progressInset: 7,
-  padX: 12,
+  /** So the text starts at 69 (its ink at ~69.5), as drawn (69.3 to 69.9). */
+  padX: 11,
   gap: 12,
 } as const;
 

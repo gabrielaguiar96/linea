@@ -41,7 +41,6 @@
   --surface-hover-fill: rgba(255, 255, 255, 0.08);
   --surface-row-highlight: rgba(255, 255, 255, 0.06);
   --surface-divider: rgba(255, 255, 255, 0.06);
-  --surface-border: rgba(255, 255, 255, 0.08);
   /* Substrate for the shared floating shell; album-art bodies paint above it (5fa935bc). */
   --surface-base: #14141a;
 

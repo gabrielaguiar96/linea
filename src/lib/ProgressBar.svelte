@@ -1,7 +1,7 @@
 <!-- Origem: lyric-overlay-plus 346c2e17:src/lib/PlayingTwoCol.svelte (o fio de borda com arrasto, `edgeScrubberInteractive`: a prévia que anda no arrasto, o seek só no soltar, o clique seco que busca, o cancelamento sem comando e as setas de ±5%; agora a barra de 4 px do bloco de baixo, com os tempos embaixo) -->
 <script lang="ts">
   import { formatTime } from "./design";
-  import { BOTTOM_BLOCK, PROGRESS } from "./look";
+  import { BOTTOM_BLOCK, PROGRESS, type ProgressLook } from "./look";
   import {
     type DragPhase,
     adjustedSeekFraction,
@@ -24,12 +24,15 @@
     onSeek = undefined,
     showTimes = true,
     height = PROGRESS.height,
+    look = PROGRESS,
   }: {
     positionMs: number;
     durationMs: number;
     onSeek?: (fraction: number) => void;
     showTimes?: boolean;
     height?: number;
+    /** The track's, the played part's and the times' look: `PROGRESS`, or the column's (`COLUMN_BLOCK.progress`). */
+    look?: ProgressLook;
   } = $props();
 
   let track: HTMLDivElement | null = $state(null);
@@ -115,14 +118,14 @@
       onpointercancel={onPointerCancel}
       onkeydown={onKeyDown}
     >
-      <div class="progress__track" bind:this={track} style:height="{height}px" style:background={PROGRESS.track}>
-        <span style:width="{fraction * 100}%" style:background={PROGRESS.fill}></span>
+      <div class="progress__track" bind:this={track} style:height="{height}px" style:background={look.track}>
+        <span style:width="{fraction * 100}%" style:background={look.fill}></span>
       </div>
     </div>
   {:else}
     <div class="progress__band" style:height="{height}px" {...attributes} data-tauri-drag-region>
-      <div class="progress__track" bind:this={track} style:height="{height}px" style:background={PROGRESS.track} data-tauri-drag-region>
-        <span style:width="{fraction * 100}%" style:background={PROGRESS.fill}></span>
+      <div class="progress__track" bind:this={track} style:height="{height}px" style:background={look.track} data-tauri-drag-region>
+        <span style:width="{fraction * 100}%" style:background={look.fill}></span>
       </div>
     </div>
   {/if}
@@ -131,8 +134,8 @@
       class="progress__times"
       style:margin-top="{BOTTOM_BLOCK.timeGap}px"
       style:line-height="{BOTTOM_BLOCK.timeRow}px"
-      style:font-size="{PROGRESS.timePx}px"
-      style:color="rgba(255,255,255,{PROGRESS.timeAlpha})"
+      style:font-size="{look.timePx}px"
+      style:color="rgba(255,255,255,{look.timeAlpha})"
       data-tauri-drag-region
     >
       <span data-contrast="meta" data-tauri-drag-region>{formatTime(shownMs)}</span>

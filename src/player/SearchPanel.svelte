@@ -49,7 +49,7 @@
 <div class="search" bind:clientHeight={panelHeight}>
   <form
     class="field-row"
-    style:padding="{row.top}px 12px {row.below}px"
+    style:padding="{row.top}px {SEARCH.fieldInsetX}px {row.below}px"
     onsubmit={(event) => {
       event.preventDefault();
       void session.run();
@@ -107,12 +107,12 @@
     min-height: 0;
   }
 
-  /* 12 at the sides; above and below the field, `searchFieldRow`'s numbers (4 under the top bar, 12 under
-     the strip; compact in the short panels). */
+  /* `SEARCH.fieldInsetX` at the sides; above and below the field, `searchFieldRow`'s numbers (4 under the
+     top bar, 12 under the strip; compact in the short panels). */
   .field-row {
     flex: none;
     margin: 0;
-    padding: 12px 12px 10px;
+    padding: 12px 16px 10px;
   }
 
   /* No border, no glass: the fill is white 12% (`SEARCH.fieldFill`). */
@@ -154,7 +154,7 @@
     color: rgba(255, 255, 255, 0.6);
   }
 
-  /* The rows start at the field's edges (12), each with its own 10 inside. */
+  /* The rows start 12 in, 4 outside the field's edges, each with its own 10 inside (the thumbnails 22 in). */
   .results {
     display: flex;
     flex: 1;

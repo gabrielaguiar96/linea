@@ -202,8 +202,8 @@
     height: 100%;
     /* The rounded edge, its own layer and its clip: `.window-shape` (tokens.css). The video never
        reaches a corner (the bar is above it and the strip below:
-       `the_video_never_reaches_a_rounded_corner`), so the window keeps its rounded corners. */
-    box-shadow: inset 0 0 0 1px var(--surface-border);
+       `the_video_never_reaches_a_rounded_corner`), so the window keeps its rounded corners. No rim, as
+       drawn. */
   }
   .yt__top,
   .yt__strip,

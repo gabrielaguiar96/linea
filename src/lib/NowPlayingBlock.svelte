@@ -1,6 +1,6 @@
 <!-- Origem: lyric-overlay-plus 346c2e17:src/lib/PlayingTwoCol.svelte (o cantinho: título, artista e o transporte, sempre à vista; agora com a barra de progresso, no bloco de baixo, e sem a miniatura da capa, que é o fundo da coluna desde 2026-12-17) -->
 <script lang="ts">
-  import { BOTTOM_BLOCK } from "./look";
+  import { BOTTOM_BLOCK, COLUMN_BLOCK } from "./look";
   import ProgressBar from "./ProgressBar.svelte";
   import Transport from "./Transport.svelte";
 
@@ -38,6 +38,7 @@
   } = $props();
 
   const b = BOTTOM_BLOCK;
+  const c = COLUMN_BLOCK;
 </script>
 
 <div class="npb" data-tauri-drag-region>
@@ -46,8 +47,9 @@
       <div class="npb__meta" data-tauri-drag-region>
         <span
           class="npb__title"
-          style:font-size="{b.titlePx}px"
-          style:font-weight={b.titleWeight}
+          style:font-size="{c.titlePx}px"
+          style:font-weight={c.titleWeight}
+          style:line-height={c.lineHeight}
           data-contrast="meta"
           data-content
           data-tauri-drag-region>{title}</span
@@ -55,8 +57,9 @@
         {#if artist}
           <span
             class="npb__artist"
-            style:font-size="{b.artistPx}px"
-            style:color="rgba(255,255,255,{b.artistAlpha})"
+            style:font-size="{c.artistPx}px"
+            style:line-height={c.lineHeight}
+            style:color="rgba(255,255,255,{c.artistAlpha})"
             data-contrast="meta"
             data-content
             data-tauri-drag-region>{artist}</span
@@ -65,7 +68,7 @@
       </div>
     </div>
     <div style:margin-top="{b.rowGap}px">
-      <ProgressBar {positionMs} {durationMs} {onSeek} />
+      <ProgressBar {positionMs} {durationMs} {onSeek} look={c.progress} />
     </div>
     <div class="npb__transport" style:margin-top="{b.transportGap}px" style:height="{b.transportRow}px" data-tauri-drag-region>
       <Transport {isPlaying} size="regular" {onPrevious} {onPlayPause} {onNext} {skipDisabled} />
@@ -94,14 +97,12 @@
     display: flex;
     flex: 1;
     flex-direction: column;
-    gap: 2px;
     min-width: 0;
   }
   .npb__title,
   .npb__artist {
     overflow: hidden;
     color: #fff;
-    line-height: 1.25;
     text-overflow: ellipsis;
     white-space: nowrap;
   }

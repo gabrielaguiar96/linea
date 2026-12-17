@@ -20,9 +20,11 @@
    * (`stalled`, the core retrying in the background), with the white "Try again" pill under it. While the
    * pill's retry runs (`retrying`, the App's), the line spins and says so, and the pill is locked.
    *
-   * The text hangs under the cover and the progress and the transport sit at the bottom, 20/20/18 like
-   * the bottom block (`data-optic="bottom-block"`); the window's spare height goes between the two: at
-   * 320 × 528, the drawing's size (lote 1, frame 4), 35 px over `progressGap` without the retry pill.
+   * The text hangs under the cover, and the progress and the transport follow it, `NO_LYRICS.progressGap`
+   * under the state line, as drawn (lote 1, frame 4); the window's spare height goes under the transport,
+   * where the drawing leaves it, inside the block's 20/20/18 (`data-optic="bottom-block"`). With the retry
+   * pill the room above the progress gives way first, down to `progressGapMin`, so the pill's case fits
+   * 320 × 528; while the retry runs, its two-line state line still squeezes the block's rows a little.
    * With `panel` (the bar's search), the search takes the cover's place and the spare height, from under
    * the bar down to the title: the text, the progress and the transport keep their order and their 20/20/18,
    * on the bottom margin, always shown.
@@ -193,11 +195,18 @@
       <span data-contrast={retrying ? "inactive" : "control"}>{t("retry")}</span>
     </button>
   {/if}
-  <div class="nls__spare" style:flex-basis="{n.progressGap}px" data-tauri-drag-region></div>
+  <!-- Over the search (`panel`) the block keeps its least height, so the list keeps the room. -->
+  <div
+    class="nls__gap"
+    style:flex-basis="{panel ? n.progressGapMin : n.progressGap}px"
+    style:min-height="{n.progressGapMin}px"
+    data-tauri-drag-region
+  ></div>
   <ProgressBar {positionMs} {durationMs} {onSeek} />
   <div class="nls__transport" style:margin-top="{BOTTOM_BLOCK.transportGap}px" style:height="{BOTTOM_BLOCK.transportRow}px" data-tauri-drag-region>
     <Transport {isPlaying} size="regular" {onPrevious} {onPlayPause} {onNext} {skipDisabled} />
   </div>
+  {#if !panel}<div class="nls__spare" data-tauri-drag-region></div>{/if}
 {/snippet}
 
 <style>
@@ -302,6 +311,13 @@
   .nls__retry:focus-visible {
     outline: 2px solid rgba(255, 255, 255, 0.85);
     outline-offset: 2px;
+  }
+  /* The room above the progress gives way first, down to its least (its shrink outweighs every other
+     item's); only a block taller still (the two-line "Trying again" over the pill) squeezes the rest, as it
+     did before. The spare height is under the transport. */
+  .nls__gap {
+    flex-grow: 0;
+    flex-shrink: 1000;
   }
   .nls__spare {
     flex-grow: 1;

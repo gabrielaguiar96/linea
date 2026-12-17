@@ -51,11 +51,35 @@ export const BOTTOM_BLOCK = {
   transportRow: 32,
 } as const;
 
+/**
+ * The YouTube strip's alert (the player failed, or the current item cannot play) in the channel's place:
+ * white, in the title's weight, at 14.6 px, as drawn (lote 2, frame 9, right: the headline 173 drawing px
+ * wide at 1.62 px each, 280 px, where 13 px set it at 250).
+ */
+export const STRIP_ALERT = { px: 14.6, weight: 650 } as const;
+
 /** The block's height: the track row, the gap, the progress and its times, the gap and the transport. */
 export function bottomBlockHeight(): number {
   const b = BOTTOM_BLOCK;
   return b.row + b.rowGap + b.timeGap + PROGRESS.height + b.timeRow + b.transportGap + b.transportRow;
 }
+
+/**
+ * The column's own block, as the approved column draws it (`coluna-capa-nitida.png`: `.meta`, `.bar`,
+ * `.times`): the title 15 px bold and the artist 15 px at white 65%, on 1.35 lines with no gap between them
+ * (the block's 40 px row), and the progress with its track at white 25%, its played part white and its
+ * times 11 px at 65%. Its rows and gaps are `BOTTOM_BLOCK`'s, which put each where the sheet does. The
+ * YouTube strip, side by side and the no-lyrics screen keep `BOTTOM_BLOCK`'s type and `PROGRESS`'s look,
+ * as their frames draw them.
+ */
+export const COLUMN_BLOCK = {
+  titlePx: 15,
+  titleWeight: 700,
+  artistPx: 15,
+  artistAlpha: 0.65,
+  lineHeight: 1.35,
+  progress: { track: "rgba(255,255,255,0.25)", fill: "#fff", timePx: 11, timeAlpha: 0.65 },
+} as const;
 
 /** Side by side: the sharp cover, and the title and artist under it (the progress and the transport are the block's own). */
 export const WIDE_COVER = {
@@ -68,6 +92,9 @@ export const WIDE_COVER = {
   artistGap: 2,
   progressGap: BOTTOM_BLOCK.rowGap,
 } as const;
+
+/** A progress's colours and its times' type: `PROGRESS`'s, or the column's (`COLUMN_BLOCK.progress`). */
+export type ProgressLook = { readonly track: string; readonly fill: string; readonly timePx: number; readonly timeAlpha: number };
 
 export const PROGRESS = {
   height: 4,
@@ -205,6 +232,8 @@ export const LIST = {
 
 export const SEARCH = {
   field: 36,
+  /** The field's inset from the panel's sides, as drawn (lote 2, frame 7: 16.2 px each side of the column). */
+  fieldInsetX: 16,
   fieldRadius: 10,
   fieldFill: "rgba(255,255,255,0.12)",
   /**
@@ -224,6 +253,13 @@ export const SEARCH = {
    * the 128 px thumbnail (YouTube's rule) there is no room for both, and the detail keeps the channel's name.
    */
   addBesideMin: 374,
+  /**
+   * In a narrower row the ＋ sits on the title's line, which keeps its 17 px (the baselines 16 apart, as
+   * drawn): the 28 px ＋ would hang 5.5 px below it, behind the top of the detail's text box (its 12 px
+   * type's content area starts 1.25 px into its 17 px line), where a long detail runs under the ＋. Lifted
+   * this much, the circle ends 0.25 px above that box: nothing of it is ever behind the detail's text.
+   */
+  addLift: 4.5,
   /** How long the ＋ shows ✓ once the result is in the queue: the one feedback of adding, in both windows. */
   addedMs: 1500,
 } as const;
@@ -336,13 +372,13 @@ export const BUSY_ACTION_ALPHA = 0.5;
  * (with the column's 8 px between items), its title and where the group's middle sits, as a share of the
  * height it is shown in.
  * - `lyric`, in the lyrics' place, as drawn (lote 2, "procurando", measured at the frame's 2.12 scale): a 31 px
- *   ring, "Procurando a letra…" at 22 px with its caps 25 px under the ring, and the group above the
- *   rectangle's middle, at 41% of it.
+ *   ring, "Procurando a letra…" at 23 px (223 px wide, as drawn) with its caps 25 px under the ring, and the
+ *   group above the rectangle's middle, at 41% of it.
  * - `panel`, in a list's place (the YouTube mode's lyrics, the search, the queue): 22 px ring, 15 px title,
  *   centred.
  */
 export const STATE_MESSAGE = {
-  lyric: { spinner: 31, spinnerBelow: 11, titlePx: 22, titleWeight: 650, middle: 0.41 },
+  lyric: { spinner: 31, spinnerBelow: 11, titlePx: 23, titleWeight: 650, middle: 0.41 },
   panel: { spinner: 22, spinnerBelow: 6, titlePx: 15, titleWeight: 600, middle: 0.5 },
 } as const;
 
@@ -361,8 +397,14 @@ export const NO_LYRICS = {
   statusAlpha: 0.6,
   retryGap: 10,
   retry: 32,
-  /** The least room between the text and the progress (the retry pill's case fills 320 × 528 with it); the rest of the window goes there. */
-  progressGap: 7,
+  /**
+   * The room between the state line and the progress, as drawn (lote 1, frame 4: "Sem letra" to the
+   * progress ~21 px of ink); the window's spare height goes under the transport, as drawn (51.5 px from
+   * the bottom at 320 × 528).
+   */
+  progressGap: 17.5,
+  /** The least that room gives way to: the retry pill's case fills 320 × 528 with it. */
+  progressGapMin: 7,
   /** The pill's ink while its retry runs (`BUSY_ACTION_ALPHA`). */
   retryBusyAlpha: BUSY_ACTION_ALPHA,
   emptyNote: 96,
@@ -389,14 +431,16 @@ export const IDLE = {
   /** Below the top bar, before the empty cover. */
   top: 28,
   sideX: 24,
-  bottom: 40,
+  /** The pill's bottom edge 44.5 px above the window's, as drawn at 320 × 528 (443.5 to 483.5). */
+  bottom: 44.5,
   cover: 200,
   coverRadius: 12,
-  coverGap: 24,
+  /** The cover to the title's line: the title's ink centred at 318 and the text's first line at 350, as drawn. */
+  coverGap: 29,
   note: 74,
   titlePx: 20,
   titleWeight: 700,
-  detailGap: 8,
+  detailGap: 10,
   detailPx: 14,
   detailAlpha: 0.6,
   button: 40,
