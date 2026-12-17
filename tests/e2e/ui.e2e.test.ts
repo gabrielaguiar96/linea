@@ -89,7 +89,7 @@ function appLogFrom(mark: string): string {
 /**
  * The lyrics' scroller as the follow sees it: its width, height and scroll, the current line's box, the
  * fade it draws and, for each line drawn (`visibility` visible), its rows of text in the window, each
- * trimmed to its line box (`measure.ts`'s reading), for `hardCuts`.
+ * trimmed to its line box, less those over the line above's clip (`measure.ts`'s reading), for `hardCuts`.
  */
 const SCROLLER = `JSON.stringify((() => {
   const s = document.querySelector('[data-lyrics-scroller]');
@@ -100,13 +100,15 @@ const SCROLLER = `JSON.stringify((() => {
   const lines = [...s.querySelectorAll('[data-line]')].filter((l) => getComputedStyle(l).visibility === 'visible').map((l) => {
     const rows = [];
     const walker = document.createTreeWalker(l, NodeFilter.SHOW_TEXT);
+    // The line above's rows over its clip (\`data-clip-top\`, px into its box) are not drawn.
+    const clipY = l.hasAttribute('data-clip-top') ? l.getBoundingClientRect().top + Number(l.getAttribute('data-clip-top')) : -Infinity;
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       if (!n.textContent.trim()) continue;
       const lineHeight = parseFloat(getComputedStyle(n.parentElement).lineHeight);
       const range = document.createRange();
       range.selectNodeContents(n);
       for (const q of range.getClientRects()) {
-        if (!q.width || !q.height) continue;
+        if (!q.width || !q.height || (q.top + q.bottom) / 2 < clipY) continue;
         const trim = lineHeight < q.height ? (q.height - lineHeight) / 2 : 0;
         rows.push({ x: q.left, y: q.top + trim, width: q.width, height: q.height - 2 * trim });
       }

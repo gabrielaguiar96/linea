@@ -772,6 +772,36 @@ export function columnBottom(
   return { bottom, aux, hidden: after(next + 1, end - bottom) };
 }
 
+/**
+ * The line above the current one, at the top (spec 5.1): the mirror of `columnBottom`, on every surface with
+ * timed lyrics while the follow leads (the owner's, 2026-12-17: beside the video a wrapped line above
+ * vanished whole, its first row across the scroller's top, and the lyrics looked dropped). `rows` are its own
+ * rows and its aux rows (`aux: true`, under them), in the scroller's coordinates, as `view`; `fade` is the
+ * default top fade (`lyricFade`).
+ * - Its rows that start above the scroller's top are hidden whole, never cut by the edge nor melted by the
+ *   fade; the rows from the first one that starts inside show. So a line above that wraps shows its last
+ *   rows, as many as fit between the top of the lyrics' area and the current line. Its aux rows are its last
+ *   rows: with its own text all above the top, the aux rows that fit show alone (the owner's rule has no
+ *   exception, so the unit of `cutLines`, which hides aux rows under a text the fade melts, gives way to it
+ *   here: the text is not melted but clipped). `cut` is where the rows kept start (a row of wrapped text
+ *   cannot be hidden alone: the caller clips the line there); `null` when nothing of it is above the
+ *   scroller.
+ * - The top fade is shortened, when needed, to end where the first row kept starts (within `NEXT_SLACK`):
+ *   it softens only what is above, never the line above, which keeps its ladder's alpha (`lineLook`).
+ * - `"gone"` when no row of it starts inside the scroller (no room above the current line): the line goes
+ *   whole, under the default fade.
+ */
+export function lineAbove(
+  rows: { top: number; height: number; aux?: boolean }[],
+  view: { top: number; height: number },
+  fade: number,
+): { top: number; cut: number | null } | "gone" {
+  const first = rows.findIndex((row) => row.top >= view.top - 0.5);
+  if (first < 0) return "gone";
+  const kept = rows[first].top;
+  return { top: Math.max(0, Math.min(fade, Math.floor(kept - view.top + NEXT_SLACK))), cut: first > 0 ? kept : null };
+}
+
 /** The mask's stops along a fade: the share of its length and the alpha there (the gradient is linear between them). */
 export function fadeStops({ clear, power }: FadeShape): [number, number][] {
   const out: [number, number][] = [

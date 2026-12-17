@@ -73,6 +73,38 @@ export function anchorScrollTop(
 }
 
 /**
+ * The blank before the first row of timed lyrics, on every surface (the owner's, 2026-12-17: the first line
+ * rested at the anchor with an empty room above it, as tall as the anchor's, so the lyrics looked dropped).
+ * The first row (the first line, or the instrumental intro's dots) rests in the slot where the line above the
+ * current one rests, and the row after it at the anchor: while the first row is current (or nothing is yet,
+ * the first line waiting as the next), the start draws a line above the anchor as every other line does, and
+ * the second row becomes current where it already is, with no scroll. From the second row on the follow
+ * scrolls as before. Never less than `clearTop` (the top fade's length, `anchorScrollTop`'s): a first row too
+ * tall for the slot starts there, clear of the fade, and the second one comes to the anchor by the follow's
+ * scroll, as any other line. `first` and `second` are the first two rows as the scroller lays them out
+ * (`offsetTop`, `offsetHeight`) under a blank of `blank` px: the first row starts the scroller's gap under
+ * the blank, and the blank returned puts the row's top, not the blank's end, in the slot. With no second
+ * row, the first rests at the anchor; with none at all, the anchor's room, as before. Rounded down, so the
+ * second row's scroll is never above 0 (a jump of a fraction of a pixel).
+ */
+export function leadBlank(
+  first: { offsetTop: number; offsetHeight: number } | null,
+  second: { offsetTop: number; offsetHeight: number } | null,
+  blank: number,
+  anchor: number,
+  clientHeight: number,
+  clearTop: number,
+  edge: AnchorEdge = "middle",
+): number {
+  const at = anchor * clientHeight;
+  if (first === null) return Math.round(at);
+  const restsAt = (row: { offsetHeight: number }) => at - (edge === "middle" ? row.offsetHeight / 2 : 0);
+  const top = second === null ? restsAt(first) : restsAt(second) - (second.offsetTop - first.offsetTop);
+  const under = first.offsetTop - blank;
+  return Math.max(0, Math.max(Math.ceil(clearTop), Math.floor(top)) - under);
+}
+
+/**
  * The anchor as the middle of a one-row current line, for the fades (`lyricFade`), which size the room
  * around that middle: a `top` anchor sits half a line box above it.
  */
