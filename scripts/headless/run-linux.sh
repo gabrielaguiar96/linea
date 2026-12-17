@@ -1,7 +1,8 @@
 #!/usr/bin/env sh
 # Run a command against the Linea dev build, invisible and silent:
 # - its own virtual display (Xvfb), so nothing appears on any screen;
-# - its own D-Bus session, so desktop media widgets never see it;
+# - its own D-Bus session, so desktop media widgets never see it, that starts nothing on demand
+#   (session-bus.conf: no desktop portal, no accessibility bus);
 # - no route to a sound server;
 # - software rendering (Xvfb has no DRI3; GPU compositing renders black).
 # The app is target/debug/linea built with the UI embedded and the control endpoint:
@@ -10,36 +11,76 @@
 #   sh scripts/headless/run-linux.sh "bun test tests/e2e"
 #
 # Env: LINEA_SHOT=<file.png> captures the virtual screen before exiting;
-#      DISPLAY_NUM (default 95), LINEA_CONTROL_PORT (default 47900).
+#      DISPLAY_NUM (default: the first free display, see xvfb.sh), LINEA_CONTROL_PORT (default 47900).
 #      LINEA_E2E_RUNTIME_DIR=<dir> keeps the speech model and CrispASR there (its models/ and bin/
 #      are linked into the fresh cache), so the sync e2e downloads them once, before the app starts
 #      and timed apart (provision-sync-runtime.sh; needs the `transcribe` example built); everything
 #      else, the words heard included, starts empty on every run.
-#      LINEA_LRCLIB_URL, LINEA_NETEASE_URL reach the app (control builds read the lyric sources there).
-# The app runs with LINEA_SYNC_OFFLINE=1: the audio sync never reaches YouTube (see AGENTS.md).
-# The command gets LINEA_APP_PID, the app's process id.
+#      LINEA_LRCLIB_URL, LINEA_NETEASE_URL reach the app (control builds read the lyric sources there),
+#      and so do LINEA_INNERTUBE_URL (the YouTube Music search) and LINEA_YT_FAKE=1
+#      (the frame loads the fake player). LINEA_ITUNES_URL (the covers) defaults to LINEA_LRCLIB_URL:
+#      the lyrics fake answers the cover searches too (tests/media/lrclib-fake.ts).
+# The app runs with LINEA_SYNC_OFFLINE=1: the audio sync never reaches YouTube (see AGENTS.md). Only
+# the real-YouTube e2e (tests/e2e/player-youtube.e2e.test.ts) passes LINEA_SYNC_OFFLINE=0, so the sync
+# downloads the video's own audio with yt-dlp; any other value is refused.
+# Audio goes nowhere: with no sound server, GST_PLUGIN_FEATURE_RANK drops every real sink (OpenAL and
+# OSS4 too: they reach ALSA on their own), so the WebKitGTK `autoaudiosink` tries none and falls to
+# `fakesink` (a real video plays, at the clock's pace, and nothing sounds).
+# GST_DEBUG=autodetect:5,GST_ELEMENT_FACTORY:4 shows that choice in the app's log.
+# Its cache and its config (LINEA_CACHE_DIR, LINEA_CONFIG_DIR: settings, queue, API key) are fresh
+# on every run and gone on exit, so nothing reaches the person's own.
+# The command gets LINEA_APP_PID, the id of the process started (for an AppImage, its launcher; the
+# app's own id is the state's `control.pid`).
+# LINEA_APP_BIN runs another build of the app (a packaged one, with the control feature) instead of
+# target/debug/linea.
 set -eu
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-APP="$ROOT/target/debug/linea"
+APP="${LINEA_APP_BIN:-$ROOT/target/debug/linea}"
 [ -x "$APP" ] || { echo "missing $APP (cargo build -p linea --features control,tauri/custom-protocol)" >&2; exit 2; }
-DISPLAY_NUM="${DISPLAY_NUM:-95}"
+LINEA_SYNC_OFFLINE="${LINEA_SYNC_OFFLINE:-1}"
+case "$LINEA_SYNC_OFFLINE" in
+  0 | 1) ;;
+  *) echo "LINEA_SYNC_OFFLINE must be 0 or 1 (got $LINEA_SYNC_OFFLINE)" >&2; exit 2 ;;
+esac
 export LINEA_CONTROL_PORT="${LINEA_CONTROL_PORT:-47900}"
+if [ -n "${LINEA_LRCLIB_URL:-}" ] && [ -z "${LINEA_ITUNES_URL:-}" ]; then
+  export LINEA_ITUNES_URL="$LINEA_LRCLIB_URL"
+fi
 LINEA_CACHE_DIR="$(mktemp -d)"
-export LINEA_CACHE_DIR LINEA_SYNC_OFFLINE=1
+LINEA_CONFIG_DIR="$(mktemp -d)"
+export LINEA_CACHE_DIR LINEA_CONFIG_DIR LINEA_SYNC_OFFLINE
+# The Xvfb's own place (its log and its display number), apart from the app's cache.
+XVFB_DIR="$(mktemp -d)"
 XVFB=
-# The fresh cache goes on exit; on a failure, the end of the app's log (kept in it) goes to stderr
+XVFB_DISPLAY=
+. "$ROOT/scripts/headless/xvfb.sh"
+# The Xvfb goes, and is waited for: the next run must not meet it on its way out. The fresh cache and
+# config go on exit; on a failure, the end of the app's log (kept in it) and of the Xvfb's go to stderr
 # first. Its models/ and bin/ are symlinks: `rm -r` unlinks a symlink and never descends into it,
 # so LINEA_E2E_RUNTIME_DIR stays.
 on_exit() {
   status=$?
-  [ -z "$XVFB" ] || kill "$XVFB" 2>/dev/null || true
+  if [ -n "$XVFB" ]; then
+    kill "$XVFB" 2>/dev/null || true
+    wait "$XVFB" 2>/dev/null || true
+  fi
   if [ "$status" -ne 0 ] && [ -s "$LINEA_CACHE_DIR/app.log" ]; then
     echo "run-linux.sh: exit $status; app.log, last 40 lines:" >&2
     tail -40 "$LINEA_CACHE_DIR/app.log" >&2
   fi
-  rm -rf "$LINEA_CACHE_DIR" || true
+  # (A start that failed has printed its log already.)
+  if [ "$status" -ne 0 ] && [ -n "$XVFB_DISPLAY" ] && [ -s "$XVFB_DIR/xvfb.log" ]; then
+    echo "run-linux.sh: exit $status; xvfb.log, last 20 lines:" >&2
+    tail -20 "$XVFB_DIR/xvfb.log" >&2
+  fi
+  rm -rf "$LINEA_CACHE_DIR" "$LINEA_CONFIG_DIR" "$XVFB_DIR" || true
 }
 trap on_exit EXIT
+# A signal goes through on_exit too: dash runs the EXIT trap only on an exit, and a signal with no
+# trap of its own would end the shell without it (and leave the Xvfb behind).
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 if [ -n "${LINEA_E2E_RUNTIME_DIR:-}" ]; then
   sh "$ROOT/scripts/headless/provision-sync-runtime.sh" "$LINEA_E2E_RUNTIME_DIR"
   mkdir -p "$LINEA_E2E_RUNTIME_DIR/models" "$LINEA_E2E_RUNTIME_DIR/bin"
@@ -47,15 +88,16 @@ if [ -n "${LINEA_E2E_RUNTIME_DIR:-}" ]; then
   ln -s "$LINEA_E2E_RUNTIME_DIR/bin" "$LINEA_CACHE_DIR/bin"
 fi
 
-Xvfb ":$DISPLAY_NUM" -screen 0 1280x800x24 -nolisten tcp >/dev/null 2>&1 &
-XVFB=$!
-sleep 1
+xvfb_start "$XVFB_DIR" "${DISPLAY_NUM:-}" || exit 3
 
-export DISPLAY=":$DISPLAY_NUM" PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
+export DISPLAY="$XVFB_DISPLAY" PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
 export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
+# No accessibility bridge: GTK never looks for the accessibility bus, which this session does not have.
+export NO_AT_BRIDGE=1
+export GST_PLUGIN_FEATURE_RANK=pulsesink:NONE,pipewiresink:NONE,alsasink:NONE,osssink:NONE,oss4sink:NONE,openalsink:NONE,jackaudiosink:NONE
 export APP CMD="$1" LINEA_SHOT="${LINEA_SHOT:-}"
 
-dbus-run-session -- sh -c '
+dbus-run-session --config-file="$ROOT/scripts/headless/session-bus.conf" -- sh -c '
   "$APP" > "$LINEA_CACHE_DIR/app.log" 2>&1 &
   PID=$!
   export LINEA_APP_PID=$PID # tests that need the app process (its page process is a descendant)

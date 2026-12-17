@@ -26,21 +26,48 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   ```sh
   bun run build
   cargo build -p linea --features control,tauri/custom-protocol
-  LINEA_E2E=1 LINEA_SHOT=shot.png sh scripts/headless/run-linux.sh "bun test tests/e2e"
+  LINEA_E2E=1 LINEA_SHOT=shot.png LINEA_LRCLIB_URL=http://127.0.0.1:47912 \
+    LINEA_NETEASE_URL=http://127.0.0.1:47912 sh scripts/headless/run-linux.sh "bun test tests/e2e"
   ```
+  The lyric sources are a local fake (`tests/e2e/lyrics-fake.ts`) for the app's whole life, so the
+  time limits measure the app and not the network; without the two URLs those tests fail. The same fake
+  is the covers' iTunes: the runners set `LINEA_ITUNES_URL` (control builds only) to `LINEA_LRCLIB_URL`.
   The app runs under Xvfb with its own D-Bus session and no sound server; drive it with
   `bun tools/linea-ctl.ts` (`state`, `fake`, `action`, `dom`, `wait`).
+- The system player over MPRIS, end to end (Linux; its own app instance, with the lyric sources on a
+  local fake, so its 3 s limit measures the app and not the network; `LINEA_E2E_MEDIA=1` selects it):
+  ```sh
+  LINEA_E2E=1 LINEA_E2E_MEDIA=1 LINEA_LRCLIB_URL=http://127.0.0.1:47911 \
+    LINEA_NETEASE_URL=http://127.0.0.1:47911 sh scripts/headless/run-linux.sh "bun test tests/e2e/media.e2e.test.ts"
+  ```
+- Linea's own YouTube player, end to end (its own app instance: the frame runs the fake `YT.Player`
+  with `LINEA_YT_FAKE=1`, and the suite starts a local LRCLIB and a local YouTube Music for
+  `LINEA_LRCLIB_URL`, `LINEA_NETEASE_URL` and `LINEA_INNERTUBE_URL`, control builds only;
+  `LINEA_E2E_PLAYER=1` selects it):
+  ```sh
+  LINEA_E2E=1 LINEA_E2E_PLAYER=1 LINEA_YT_FAKE=1 \
+    LINEA_LRCLIB_URL=http://127.0.0.1:47913 LINEA_NETEASE_URL=http://127.0.0.1:47913 \
+    LINEA_INNERTUBE_URL=http://127.0.0.1:47914 \
+    sh scripts/headless/run-linux.sh "bun test tests/e2e/player.e2e.test.ts"
+  ```
+  On macOS and Windows the same suite runs through `bun scripts/run-app.ts <command>`, which opens the
+  app's window and so refuses to run without `LINEA_ALLOW_WINDOWS=1`. The CI machines
+  (`.github/workflows/player.yml`) set it; a person sets it only to run the real-YouTube e2e on their
+  own machine, knowingly (`scripts/youtube-real.ts`, below), never as a default.
 - `LINEA_SYNC_OFFLINE=1` (control builds only, read once at startup): the audio sync takes its audio
-  only from the file the control server was given (`fake --audio FILE`), never from yt-dlp or
-  YouTube; with no file, a session ends in `unavailable("no-equivalent")`. Every script that runs
-  the app for tests sets it (`scripts/headless/run-linux.sh`, `scripts/macos/capture-modes.sh`).
-  Unset, or in release builds, the sync uses yt-dlp.
+  only from the file the control server was given (`fake --audio FILE`, or `player audio ID FILE` for
+  that player video), never from yt-dlp or YouTube; with no file, a session ends in
+  `unavailable("no-equivalent")`. Every script that runs the app for tests sets it
+  (`scripts/headless/run-linux.sh`, `scripts/run-app.ts`, `scripts/macos/capture-modes.sh`).
+  Unset, or in release builds, the sync uses yt-dlp. The two runners also take an explicit
+  `LINEA_SYNC_OFFLINE=0`, which only the real-YouTube e2e passes (see "YouTube player" below); any other
+  value is refused.
 - Audio sync, end to end, with the real speech server and model (Linux; its own app instance, since
   `LINEA_LRCLIB_URL` and `LINEA_NETEASE_URL`, control builds only, point the lyric sources at a local
   fake for the app's whole life):
   ```sh
   cargo build -p linea-sync --example anchors --example transcribe
-  LINEA_E2E=1 LINEA_E2E_SYNC=1 LINEA_LRCLIB_URL=http://127.0.0.1:47910 \
+  LINEA_E2E=1 LINEA_E2E_SYNC=1 LINEA_YT_FAKE=1 LINEA_LRCLIB_URL=http://127.0.0.1:47910 \
     LINEA_NETEASE_URL=http://127.0.0.1:47910 LINEA_E2E_RUNTIME_DIR=<dir> \
     sh scripts/headless/run-linux.sh "bun test tests/e2e/sync.e2e.test.ts"
   ```
@@ -48,6 +75,61 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   the only test that downloads the model and CrispASR, once, into `LINEA_E2E_RUNTIME_DIR`, before the
   app starts and timed apart (`scripts/headless/provision-sync-runtime.sh`); its 60 s limit covers
   only `found` to `corrected`. The fixture comes from `scripts/fixtures/make-sync-fixture.sh`.
+
+## YouTube player
+
+- **The YouTube player is the YouTube mode of the floating window**, not a window of its own. In that
+  mode the window is never the bar nor the mini-player: the video needs 480 × 270, and nothing (glass,
+  drag area, lyrics, search, queue, the top strip) is ever over it (`src/player/layout.ts`).
+- **The video comes from a frame served from `http://localhost`**: `src-tauri/src/player/frame.rs`
+  binds `127.0.0.1:0` at startup and serves `yt-frame.html` and `yt-frame.js`, which loads the official
+  IFrame Player API. The page from the app's own scheme frames it: that scheme sends no Referer, and
+  YouTube answers error 153 without one. The frame and the page talk only by `postMessage`, each
+  checking the other's origin (`yt-frame.js`, `src/player/frameBridge.ts`).
+- **Two searches, two decisions, one searcher each** (no key, no fallback):
+  - **the 🔍 of both windows is YouTube Music's** (`crates/linea-core/src/youtube/music.rs`, the
+    WEB_REMIX client): the song a person wants. It keeps songs (art tracks) and videos, in YouTube
+    Music's order, and leaves out artists, albums, playlists and episodes; the lengths come from its
+    `music/get_queue`. `scripts/fixtures/capture-youtube-music.sh` captures its test answers.
+  - **the audio sync's search is YouTube's own video search** (`crates/linea-core/src/youtube/videos.rs`,
+    the WEB client, "Type: Video", one call): the exact upload that is playing, the same length and
+    intro, which YouTube Music leaves out of its answers (`crates/linea-sync/src/fetch/searched.rs` has the
+    measurement). The query is the artist and the title as the source reports them.
+    `scripts/fixtures/capture-youtube-videos.sh` captures its test answers.
+- **Seams, control builds only**, every one the app reads (the release guard in `ci.yml` checks none
+  is in a release binary): `LINEA_LRCLIB_URL` and `LINEA_NETEASE_URL` (the lyric sources' base),
+  `LINEA_ITUNES_URL` (the covers' iTunes, whose covers pass the image host check),
+  `LINEA_INNERTUBE_URL` (the base of both searches, YouTube Music's and the sync's, whose thumbnails
+  pass the image host check as thumbnails), `LINEA_YT_FAKE=1` (the frame loads the fake player,
+  `yt-fake.js`, instead of YouTube's), `LINEA_SYNC_OFFLINE` (above) and `LINEA_CONTROL_PORT` (the
+  control server's own port). Outside the seams, images come only from `*.mzstatic.com` (covers, kept
+  on disk) and `i.ytimg.com` and `yt3.googleusercontent.com` (a video's thumbnail, a song's square
+  art: never on disk), `crates/linea-core/src/artwork/data_url.rs`. The frame
+  page of a control build also loads `yt-identity.js`, which tells the page what YouTube's frame was
+  given (its `origin`, `widget_referrer`). The page sends the frame no Referer (`referrerpolicy="no-referrer"`, owner's
+  decision 7). A control build logs to stderr (`src-tauri/src/control/log.rs`: the track's pipeline
+  and the system player's reports at info, the rest at warn, so a warning is a real problem), which
+  every runner keeps as the app's `app.log`. The control CLI drives the
+  player: `player search | add | choose | play | remove | move | clear | open | leave | audio`,
+  `window --size | --hide | --minimize` and `wait --player`.
+- **Its e2e with the fake player:** above, in "How to test".
+- **The e2e with the real YouTube** (`tests/e2e/player-youtube.e2e.test.ts`, `LINEA_E2E_YOUTUBE=1`):
+  the real search, player, LRCLIB, NetEase and audio sync. YouTube shows its anti-bot screen to
+  GitHub's machines, so **in CI it only runs by `workflow_dispatch`** (the `youtube-*` jobs of
+  `player.yml`), and its numbers come from machines with a residential IP:
+  - Linux, under Xvfb, with the audio to `fakesink` (needs the GStreamer codecs
+    `gstreamer1.0-plugins-bad` and `gstreamer1.0-libav`; `GST_DEBUG` lets the test check that no
+    real sink was tried):
+    ```sh
+    cargo build -p linea-sync --example transcribe && cargo build -p linea-media --example probe
+    LINEA_E2E=1 LINEA_E2E_YOUTUBE=1 LINEA_SYNC_OFFLINE=0 LINEA_E2E_RUNTIME_DIR=<dir> \
+      GST_DEBUG=autodetect:5,GST_ELEMENT_FACTORY:4 \
+      sh scripts/headless/run-linux.sh "bun test tests/e2e/player-youtube.e2e.test.ts"
+    ```
+    `LINEA_APP_BIN` runs another build under the same runner (a packaged one, built with `control`).
+  - Mac and Windows, from the binaries the `player` workflow uploads (`youtube-bin-macos`,
+    `youtube-bin-windows`): `LINEA_ALLOW_WINDOWS=1 bun scripts/youtube-real.ts <run id | .tgz>`. It opens
+    the app's window and plays sound, so on a person's Mac it runs only when that person chooses to.
 
 ## Speech runtime
 
@@ -66,7 +148,9 @@ One model and one runtime, everywhere (decided 2026-12-07):
 2. **Lyrics never come from speech recognition.** Audio is used only to sync lyrics that already exist.
 3. **No synthetic clicks.** Drive the app through the control CLI, never by simulating input.
 4. Tests never play audio or open windows on a developer's desktop: app tests run under Xvfb with no
-   audio device.
+   audio device. The one exception is the owner's: the real-YouTube e2e on macOS and Windows
+   (`scripts/youtube-real.ts`) opens the app's window and plays sound, and runs on a person's machine
+   only when that person chooses to, with `LINEA_ALLOW_WINDOWS=1` set by hand (see "YouTube player").
 5. The control CLI exists only with the `control` cargo feature; release builds must not contain it.
 6. Every transplanted file starts with `// Origem: lyric-overlay-plus <ref>:<path>`.
 7. No personal infrastructure in this repo: no hostnames, IPs, machine names or agent memories.

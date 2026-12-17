@@ -28,6 +28,8 @@ fn now_playing(title: &str, position_ms: u64, at_ms: u64, playing: bool) -> NowP
         position_ms,
         position_at_ms: at_ms,
         playing,
+        video_id: None,
+        rate_permille: None,
     }
 }
 
@@ -95,6 +97,35 @@ fn track_key_ignores_youtube_noise() {
     noisy.title = "Olivia Rodrigo - the cure (Official Video)".into();
     noisy.artist = "OliviaRodrigoVEVO".into();
     assert_eq!(clean.track_key(), noisy.track_key());
+}
+
+#[test]
+fn track_key_tells_two_videos_of_the_same_song_apart() {
+    let without = now_playing("the cure", 0, 0, true);
+    let identity = crate::identity::document_identity("the cure", "Olivia Rodrigo");
+    assert_eq!(without.track_key(), identity, "without an id, the key of the song alone");
+    let (mut clip, mut studio) = (without.clone(), without.clone());
+    clip.video_id = Some("OA2YUsJyQI0".into());
+    studio.video_id = Some("gqfCRqKDXrA".into());
+    assert_ne!(clip.track_key(), studio.track_key(), "same title and channel, two videos");
+    assert_eq!(clip.track_key(), format!("{identity}#OA2YUsJyQI0"));
+}
+
+#[test]
+fn to_request_carries_the_video_id() {
+    let mut np = now_playing("the cure", 0, 0, true);
+    assert_eq!(np.to_request().video_id, None);
+    np.video_id = Some("OA2YUsJyQI0".into());
+    assert_eq!(np.to_request().video_id.as_deref(), Some("OA2YUsJyQI0"));
+}
+
+#[test]
+fn the_video_id_is_optional_in_json() {
+    let wire = r#"{"source":"fake","title":"t","artist":"a","positionMs":0,"positionAtMs":0,"playing":true}"#;
+    assert_eq!(serde_json::from_str::<NowPlaying>(wire).unwrap().video_id, None);
+    let mut np = now_playing("the cure", 0, 0, true);
+    np.video_id = Some("OA2YUsJyQI0".into());
+    assert_eq!(serde_json::to_value(&np).unwrap()["videoId"], "OA2YUsJyQI0");
 }
 
 #[test]
@@ -210,7 +241,7 @@ async fn stale_resolution_is_dropped_after_track_change() {
 
 #[test]
 fn app_state_serializes_in_camel_case() {
-    let state = AppState { now_playing: None, position_ms: Some(1), lyrics: LyricsState::idle(), active_line: Some(0), artwork: ArtworkState::idle() };
+    let state = AppState { now_playing: None, position_ms: Some(1), lyrics: LyricsState::idle(), active_line: Some(0), artwork: ArtworkState::idle(), player: None };
     let wire = serde_json::to_value(&state).unwrap();
     assert_eq!(wire["positionMs"], 1);
     assert_eq!(wire["activeLine"], 0);
@@ -345,7 +376,7 @@ fn system_playing(title: &str) -> Arc<RecordingSource> {
 fn router_prefers_the_fake_while_it_has_a_track() {
     let fake = Arc::new(FakeSource::default());
     let system = system_playing("drivers license");
-    let router = SourceRouter::new(Some(fake.clone()), Some(system));
+    let router = SourceRouter::new(Some(fake.clone()), None, Some(system));
     assert_eq!(router.current().unwrap().title, "drivers license");
     fake.set(Some(now_playing("the cure", 0, 0, true)));
     assert_eq!(router.current().unwrap().title, "the cure");
@@ -357,7 +388,7 @@ fn router_prefers_the_fake_while_it_has_a_track() {
 fn router_acts_on_the_source_that_owns_the_clock() {
     let fake = Arc::new(FakeSource::default());
     let system = system_playing("drivers license");
-    let router = SourceRouter::new(Some(fake.clone()), Some(system.clone()));
+    let router = SourceRouter::new(Some(fake.clone()), None, Some(system.clone()));
     assert!(router.act(PlaybackAction::Pause, 0));
     assert_eq!(*system.acted.lock().unwrap(), vec![PlaybackAction::Pause]);
     fake.set(Some(now_playing("the cure", 0, 0, true)));
@@ -367,8 +398,56 @@ fn router_acts_on_the_source_that_owns_the_clock() {
 }
 
 #[test]
+fn pausing_the_system_player_asks_only_a_playing_one() {
+    let system = system_playing("drivers license");
+    let router = SourceRouter::new(None, None, Some(system.clone()));
+    assert_eq!(router.pause_system(0), Some(true));
+    assert_eq!(*system.acted.lock().unwrap(), vec![PlaybackAction::Pause]);
+
+    // Paused already: nothing is asked.
+    system.track.lock().unwrap().as_mut().unwrap().playing = false;
+    assert_eq!(router.pause_system(0), None);
+    assert_eq!(system.acted.lock().unwrap().len(), 1);
+
+    // Nothing playing, or no system source at all.
+    *system.track.lock().unwrap() = None;
+    assert_eq!(router.pause_system(0), None);
+    assert_eq!(SourceRouter::new(None, None, None).pause_system(0), None);
+}
+
+#[test]
+fn pausing_the_system_player_leaves_the_fake_and_the_player_alone() {
+    // The fake owns the clock: the system player is still the one paused, and the fake keeps playing.
+    let fake = Arc::new(FakeSource::default());
+    fake.set(Some(now_playing("the cure", 0, 0, true)));
+    let system = system_playing("drivers license");
+    let router = SourceRouter::new(Some(fake.clone()), None, Some(system.clone()));
+    assert_eq!(router.pause_system(0), Some(true));
+    assert!(fake.current().unwrap().playing);
+    assert_eq!(*system.acted.lock().unwrap(), vec![PlaybackAction::Pause]);
+}
+
+/// A player that refuses every action.
+struct Refusing(NowPlaying);
+
+impl NowPlayingSource for Refusing {
+    fn name(&self) -> &'static str {
+        "system"
+    }
+    fn current(&self) -> Option<NowPlaying> {
+        Some(self.0.clone())
+    }
+}
+
+#[test]
+fn a_system_player_that_refuses_the_pause_is_reported() {
+    let router = SourceRouter::new(None, None, Some(Arc::new(Refusing(now_playing("drivers license", 0, 0, true)))));
+    assert_eq!(router.pause_system(0), Some(false));
+}
+
+#[test]
 fn router_without_sources_is_empty() {
-    let router = SourceRouter::new(None, None);
+    let router = SourceRouter::new(None, None, None);
     assert!(router.current().is_none());
     assert!(!router.act(PlaybackAction::Play, 0));
 }
@@ -587,10 +666,23 @@ async fn sync_starts_when_lyrics_are_found() {
     let request = &sessions[0].request;
     assert_eq!(request.source, "mediaremote:com.google.Chrome", "the source id, unchanged");
     assert_eq!((request.title.as_str(), request.artist.as_str(), request.duration_ms), ("the cure", "Olivia Rodrigo", 214_000));
+    assert_eq!(request.video_id, None, "a source without an id");
     assert_eq!(request.lines, state.lyrics.document.unwrap().lines, "the found lyrics' lines");
     assert_eq!(state.lyrics.sync, None, "no status before the session sends one");
     hub.tick(0).await;
     assert_eq!(sync.sessions().len(), 1, "one session per track");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_sync_request_carries_the_video_id() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    let mut np = now_playing("the cure", 63_000, 0, false);
+    np.video_id = Some("OA2YUsJyQI0".into());
+    fake.set(Some(np));
+    found(&hub).await;
+    let sessions = sync.sessions();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].request.video_id.as_deref(), Some("OA2YUsJyQI0"), "the live track's id");
 }
 
 #[tokio::test(start_paused = true)]
@@ -648,16 +740,48 @@ async fn a_duration_that_arrives_after_the_lyrics_starts_the_session() {
     assert_eq!(hub.state(0).lyrics.sync, Some(SyncStatus::Transcribing), "and followed");
 }
 
+/// The source never reports a duration: no session can start (no upload is the equivalent without
+/// one), and after `DURATION_WAIT_MS` on the tick's clock the hub says the sync is unavailable, so
+/// the lyrics say why they have no timing. A duration that comes after that still starts the session.
 #[tokio::test(start_paused = true)]
-async fn a_duration_that_never_arrives_starts_no_session() {
-    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+async fn a_duration_that_never_arrives_makes_the_sync_unavailable() {
+    use super::hub::DURATION_WAIT_MS;
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, false);
     fake.set(Some(without_duration("the cure")));
+    // `found` ticks at 0: the tick that saw the lyrics land started the wait.
     found(&hub).await;
-    for _ in 0..40 {
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        assert_eq!(hub.tick(0).await.lyrics.sync, None);
+    assert_eq!(hub.tick(DURATION_WAIT_MS - 1).await.lyrics.sync, None, "still within the wait");
+    let unavailable = Some(SyncStatus::Unavailable { reason: "no-duration".into() });
+    assert_eq!(hub.tick(DURATION_WAIT_MS).await.lyrics.sync, unavailable);
+    for at in 1..20 {
+        assert_eq!(hub.tick(DURATION_WAIT_MS + at * 250).await.lyrics.sync, unavailable, "said once, and kept");
     }
     assert!(sync.sessions().is_empty());
+    // The duration comes late: the session starts, and its statuses replace the hub's.
+    let mut np = without_duration("the cure");
+    np.duration_ms = Some(214_000);
+    fake.set(Some(np));
+    assert_eq!(hub.tick(DURATION_WAIT_MS + 6_000).await.lyrics.sync, None);
+    let sessions = sync.sessions();
+    assert_eq!(sessions.len(), 1);
+    deliver(&sessions[0], SyncEvent::Status(SyncStatus::FindingAudio)).await;
+    assert_eq!(hub.state(0).lyrics.sync, Some(SyncStatus::FindingAudio));
+}
+
+/// A duration that arrives within the wait starts the session and nothing says "no duration".
+#[tokio::test(start_paused = true)]
+async fn a_duration_within_the_wait_starts_the_session() {
+    use super::hub::DURATION_WAIT_MS;
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, false);
+    fake.set(Some(without_duration("the cure")));
+    found(&hub).await;
+    assert_eq!(hub.tick(1_000).await.lyrics.sync, None);
+    let mut np = without_duration("the cure");
+    np.duration_ms = Some(214_000);
+    fake.set(Some(np));
+    assert_eq!(hub.tick(DURATION_WAIT_MS - 1).await.lyrics.sync, None);
+    assert_eq!(sync.sessions().len(), 1);
+    assert_eq!(hub.tick(DURATION_WAIT_MS * 3).await.lyrics.sync, None, "a running session's status is its own");
 }
 
 #[tokio::test(start_paused = true)]
@@ -837,6 +961,7 @@ async fn sync_status_is_in_the_state_json() {
     let session = sync.sessions()[0].clone();
     let cases = [
         (SyncStatus::FindingAudio, serde_json::json!({"status": "finding-audio"})),
+        (SyncStatus::DownloadingAudio, serde_json::json!({"status": "downloading-audio"})),
         (SyncStatus::Preparing { percent: 40 }, serde_json::json!({"status": "preparing", "percent": 40})),
         (SyncStatus::Transcribing, serde_json::json!({"status": "transcribing"})),
         (SyncStatus::Corrected, serde_json::json!({"status": "corrected"})),
@@ -894,4 +1019,135 @@ fn the_words_move_with_their_line() {
     unsynced.lines[0].timestamp_ms = None;
     unsynced.lines[0].words = vec![word("all", 0)];
     assert!(super::sync::with_times(&unsynced, &[Some(5_000)]).unwrap().lines[0].words.is_empty());
+}
+
+/// A source with a fixed track from `source`, playing or paused, recording what it was asked.
+fn fixed(source: &str, playing: bool) -> Arc<RecordingSource> {
+    let fixed = Arc::new(RecordingSource::default());
+    let mut np = now_playing(source, 0, 0, playing);
+    np.source = source.into();
+    *fixed.track.lock().unwrap() = Some(np);
+    fixed
+}
+
+fn owner(router: &SourceRouter) -> String {
+    router.current().unwrap().source
+}
+
+#[test]
+fn player_playing_owns_the_clock() {
+    let player = fixed("linea:youtube", true);
+    let spotify = fixed("mpris:spotify", true);
+    let router = SourceRouter::new(None, Some(player.clone()), Some(spotify.clone()));
+    assert_eq!(owner(&router), "linea:youtube");
+    assert!(router.act(PlaybackAction::Pause, 0));
+    assert_eq!(*player.acted.lock().unwrap(), vec![PlaybackAction::Pause]);
+    assert!(spotify.acted.lock().unwrap().is_empty());
+}
+
+#[test]
+fn another_player_playing_takes_over_a_paused_player() {
+    let player = fixed("linea:youtube", false);
+    let spotify = fixed("mpris:spotify", true);
+    let router = SourceRouter::new(None, Some(player.clone()), Some(spotify.clone()));
+    assert_eq!(owner(&router), "mpris:spotify");
+    assert!(router.act(PlaybackAction::Pause, 0));
+    assert_eq!(spotify.acted.lock().unwrap().len(), 1);
+    assert!(player.acted.lock().unwrap().is_empty());
+}
+
+#[test]
+fn paused_player_keeps_the_clock_over_a_paused_system() {
+    let player = fixed("linea:youtube", false);
+    let spotify = fixed("mpris:spotify", false);
+    let router = SourceRouter::new(None, Some(player.clone()), Some(spotify.clone()));
+    assert_eq!(owner(&router), "linea:youtube");
+    *player.track.lock().unwrap() = None;
+    assert_eq!(owner(&router), "mpris:spotify", "a player without a track is no candidate");
+    *spotify.track.lock().unwrap() = None;
+    assert!(router.current().is_none());
+    assert!(!router.act(PlaybackAction::Play, 0), "nothing to play");
+    assert!(player.acted.lock().unwrap().is_empty());
+}
+
+#[test]
+fn fake_still_owns_the_clock() {
+    let fake = Arc::new(FakeSource::default());
+    let player = fixed("linea:youtube", true);
+    let spotify = fixed("mpris:spotify", true);
+    let router = SourceRouter::new(Some(fake.clone()), Some(player.clone()), Some(spotify));
+    fake.set(Some(now_playing("the cure", 0, 0, false)));
+    assert_eq!(owner(&router), "fake", "even paused, over a playing player");
+    assert_eq!(router.name(), "fake");
+    assert!(router.act(PlaybackAction::Play, 0));
+    assert!(player.acted.lock().unwrap().is_empty());
+    fake.set(None);
+    assert_eq!(owner(&router), "linea:youtube");
+}
+
+#[test]
+fn player_state_is_in_the_state_json() {
+    use crate::player::{Queue, QueueItem, ItemSource, YouTubePlayer, OwnCell};
+    let dir = tempfile::tempdir().unwrap();
+    let resolver = Arc::new(Resolver::new(Arc::new(Empty), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf())));
+    let item = QueueItem {
+        video_id: "a".into(),
+        title: Some("Shape of You".into()),
+        channel: Some("Ed Sheeran".into()),
+        duration_ms: Some(234_000),
+        thumbnail_url: None,
+        unplayable: None,
+        from: ItemSource::Innertube,
+        artists: Vec::new(),
+    };
+    let queue = Queue { items: vec![item], current: Some(0), position_ms: 0 };
+    let player = Arc::new(YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), OwnCell::default()));
+    let fake = Arc::new(FakeSource::default());
+    let with_player = PlaybackHub::with_options(fake.clone(), resolver.clone(), HubOptions { player: Some(player), ..HubOptions::default() });
+    let wire = serde_json::to_value(with_player.state(0)).unwrap();
+    assert_eq!(wire["player"]["queue"][0]["videoId"], "a");
+    assert_eq!(wire["player"]["current"], 0);
+    assert_eq!(wire["player"]["status"]["status"], "idle");
+    assert_eq!(wire["player"]["shown"], false);
+    assert_eq!(wire["player"]["visible"], false);
+    assert_eq!(wire["player"]["frameReady"], false);
+    let without = PlaybackHub::new(fake, resolver);
+    assert!(serde_json::to_value(without.state(0)).unwrap()["player"].is_null());
+}
+
+/// The source reading nothing is a change at once: a player briefly blank is the reader's to hold
+/// (`linea-media`), never the hub's. The session stops; the track coming back is a new detection.
+#[tokio::test(start_paused = true)]
+async fn a_track_missing_from_the_source_is_gone_at_once() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    let np = now_playing("the cure", 63_000, 0, false);
+    fake.set(Some(np.clone()));
+    found(&hub).await;
+    assert_eq!(sync.sessions().len(), 1);
+    fake.set(None);
+    let missing = hub.tick(1_000).await;
+    assert_eq!((missing.now_playing, missing.lyrics.status), (None, LyricsStatus::Idle));
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert!(sync.sessions()[0].tx.is_closed(), "the session stopped with its track");
+    fake.set(Some(np));
+    assert_eq!(hub.tick(1_250).await.lyrics.status, LyricsStatus::Loading, "detected again");
+    found(&hub).await;
+    assert_eq!(sync.sessions().len(), 2);
+}
+
+/// Another track while the followed one is missing is a change at once.
+#[tokio::test(start_paused = true)]
+async fn another_track_while_one_is_missing_changes_at_once() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(now_playing("the cure", 63_000, 0, false)));
+    found(&hub).await;
+    fake.set(None);
+    hub.tick(1_000).await;
+    fake.set(Some(now_playing("vampire", 0, 0, false)));
+    assert_eq!(hub.tick(1_250).await.lyrics.status, LyricsStatus::Loading);
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert!(sync.sessions()[0].tx.is_closed(), "the first track's session stopped");
+    found(&hub).await;
+    let titles: Vec<String> = sync.sessions().iter().map(|s| s.request.title.clone()).collect();
+    assert_eq!(titles, ["the cure", "vampire"]);
 }

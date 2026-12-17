@@ -13,6 +13,7 @@
  */
 
 import { instrumentalDisplayLines } from "./instrumental";
+import type { PlayerStatus, QueueItem, SearchResult, SyncStatus } from "./state";
 
 export type FixtureLine = {
   id: string;
@@ -68,6 +69,39 @@ export const FIXTURE_THUMB =
       '<stop offset="0" stop-color="#131725"/><stop offset="1" stop-color="#362242"/>' +
       '</linearGradient></defs><rect width="96" height="96" fill="url(#g)"/></svg>',
   );
+
+/**
+ * Miniaturas de vídeo do modo YouTube (16:9), em cores de capa diferentes, para a tinta da
+ * superfície e os cartões da fila e da busca terem o que mostrar no rig (plano 5, Task 9).
+ */
+function videoThumb(from: string, to: string, disc: string): string {
+  return (
+    "data:image/svg+xml;utf8," +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180">' +
+        `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient></defs>` +
+        `<rect width="320" height="180" fill="url(#g)"/><circle cx="210" cy="88" r="52" fill="${disc}"/></svg>`,
+    )
+  );
+}
+const THUMB_RED = videoThumb("#8f1d1d", "#3a0a0e", "#d9d4cf");
+const THUMB_TEAL = videoThumb("#1d5f63", "#0c2629", "#e8c36a");
+const THUMB_GOLD = videoThumb("#a5772a", "#3d2a0c", "#f1ece2");
+const THUMB_BLUE = videoThumb("#27408f", "#0d1533", "#9fd3ff");
+
+/** A capa quadrada de uma música (o YouTube Music dá as das músicas, ATV, em 544 × 544). */
+function songArt(from: string, to: string, ring: string): string {
+  return (
+    "data:image/svg+xml;utf8," +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240">' +
+        `<defs><linearGradient id="g" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient></defs>` +
+        `<rect width="240" height="240" fill="url(#g)"/><circle cx="120" cy="120" r="70" fill="none" stroke="${ring}" stroke-width="14"/></svg>`,
+    )
+  );
+}
+const ART_PINK = songArt("#e0507a", "#4a1030", "#ffd6e2");
+const ART_GREEN = songArt("#2f8f5b", "#0e2a1c", "#c9f2d8");
 
 /** `SnapshotRigTests.testPlayingOneColumn_queue` — os mesmos cinco itens. */
 const INSTRUMENTAL_LINES: FixtureLine[] = [
@@ -128,7 +162,15 @@ export type PfbFixture = {
    * quem escolhe o componente é o App — e no fixture não há `resize` para
    * derivar dele com confiança.
    */
-  surface?: "oneColumn" | "twoColumn" | "dock";
+  surface?: "oneColumn" | "twoColumn" | "dock" | "youtube" | "idle";
+  /** A letra tem tempo (padrão `true`); sem tempo, nenhuma linha fica destacada. */
+  synced?: boolean;
+  /** A sincronia pelo áudio em curso (o selo "Sincronizando com o áudio…"); sem ela, nenhuma. */
+  sync?: SyncStatus;
+  /** A superfície `youtube`: a fila, a aba aberta e a busca, sem rede (o quadro vira um bloco vazio). */
+  youtube?: YouTubeFixture;
+  /** A barra da janela comum com a busca aberta (e os resultados dados, sem rede). */
+  regular?: { query?: string; results?: SearchResult[] };
   /** A capa é uma IMAGEM (`data:`), não um `background-image` de CSS. */
   coverIsImage?: boolean;
   /** Estados da letra, para os snapshots `playing1col-resolving` e afins. */
@@ -142,6 +184,59 @@ export type PfbFixture = {
    * `invoke` (o módulo do Tauri captura a função no import).
    */
   commandError?: string;
+};
+
+export type YouTubeFixture = {
+  tab: "lyrics" | "queue" | "search";
+  queue: QueueItem[];
+  current: number | null;
+  status: PlayerStatus;
+  query?: string;
+  results?: SearchResult[];
+};
+
+/** Vídeos de teste (ids de 11 caracteres, canal "Linea E2E"), o mesmo catálogo do e2e. */
+const YT_ITEM = (videoId: string, title: string | null, durationMs: number | null, over: Partial<QueueItem> = {}): QueueItem => ({
+  videoId,
+  title,
+  channel: title === null ? null : "Linea E2E",
+  durationMs,
+  thumbnailUrl: null,
+  unplayable: null,
+  from: "innertube",
+  ...over,
+});
+
+const YT_QUEUE: QueueItem[] = [
+  YT_ITEM("lineaplay01", "Red Bottoms", 18_000, { thumbnailUrl: THUMB_RED }),
+  YT_ITEM("lineaplay02", "Linea player two", 20_000, { thumbnailUrl: THUMB_TEAL }),
+  YT_ITEM("lineaadvid1", "Linea player ad", 30_000, { thumbnailUrl: THUMB_GOLD }),
+];
+
+/** A busca do YouTube Music: músicas (capa quadrada) e vídeos (16:9), na ordem dele. */
+const YT_RESULTS: SearchResult[] = [
+  { videoId: "lineasong01", title: "Linea song one", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: ART_PINK, kind: "song" },
+  { videoId: "lineaplay01", title: "Linea player one", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: THUMB_RED, kind: "video" },
+  { videoId: "lineasong02", title: "Linea song two", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: ART_GREEN, kind: "song" },
+  { videoId: "lineaplay02", title: "Linea player two", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: THUMB_TEAL, kind: "video" },
+  { videoId: "lineablock1", title: "Linea player blocked", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: THUMB_GOLD, kind: "video" },
+  { videoId: "lineaadvid1", title: "Linea player ad, a title long enough to wrap in a narrow panel", channel: "Linea E2E", durationMs: 30_000, thumbnailUrl: THUMB_BLUE, kind: "video" },
+];
+
+const YT_PLAYING: YouTubeFixture = { tab: "lyrics", queue: YT_QUEUE, current: 0, status: { status: "playing" } };
+
+const YT_SEARCH: YouTubeFixture = { ...YT_PLAYING, tab: "search", query: "linea player", results: YT_RESULTS };
+
+const YT_QUEUE_BLOCKED: YouTubeFixture = {
+  ...YT_PLAYING,
+  tab: "queue",
+  current: 2,
+  queue: [
+    YT_ITEM("lineaplay01", "Linea player one", 20_000, { thumbnailUrl: THUMB_TEAL }),
+    YT_ITEM("lineablock1", "Linea player blocked", 20_000, { unplayable: "embed-blocked", thumbnailUrl: THUMB_GOLD }),
+    YT_ITEM("lineaplay02", "Linea player two", 20_000, { thumbnailUrl: THUMB_RED }),
+    YT_ITEM("dQw4w9WgXcQ", null, null, { from: "player" }),
+  ],
 };
 
 const BASE: Omit<PfbFixture, "name" | "cover"> = {
@@ -243,5 +338,70 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     name: "playing1col-tall-erro",
     cover: DARK_COVER,
     commandError: "Não deu para fazer isso. Tente de novo.",
+  },
+  /** A superfície `youtube` larga: letra ao lado do vídeo (1100×600). */
+  "youtube-beside-lyrics": { ...BASE, name: "youtube-beside-lyrics", cover: DARK_COVER, surface: "youtube", youtube: YT_PLAYING },
+  /** A superfície `youtube` alta: letra embaixo do vídeo (520×700). */
+  "youtube-below-lyrics": { ...BASE, name: "youtube-below-lyrics", cover: DARK_COVER, surface: "youtube", youtube: YT_PLAYING },
+  /** A busca com resultados (cartões com miniatura de 128×72), larga e alta. */
+  "youtube-beside-search": { ...BASE, name: "youtube-beside-search", cover: DARK_COVER, surface: "youtube", youtube: YT_SEARCH },
+  "youtube-below-search": { ...BASE, name: "youtube-below-search", cover: DARK_COVER, surface: "youtube", youtube: YT_SEARCH },
+  /** A fila com um item bloqueado e um item sem título (o que o player ainda não preencheu), larga e alta. */
+  "youtube-beside-queue": { ...BASE, name: "youtube-beside-queue", cover: DARK_COVER, surface: "youtube", youtube: YT_QUEUE_BLOCKED },
+  "youtube-below-queue": { ...BASE, name: "youtube-below-queue", cover: DARK_COVER, surface: "youtube", youtube: YT_QUEUE_BLOCKED },
+  /** Letra sem tempo: todas as linhas, nenhuma destacada. */
+  "youtube-lyrics-unsynced": { ...BASE, name: "youtube-lyrics-unsynced", cover: DARK_COVER, surface: "youtube", synced: false, youtube: YT_PLAYING },
+  /** Letra sem tempo enquanto a sincronia pelo áudio prepara o modelo: o selo de vidro diz o passo. */
+  "youtube-lyrics-syncing": {
+    ...BASE,
+    name: "youtube-lyrics-syncing",
+    cover: DARK_COVER,
+    surface: "youtube",
+    synced: false,
+    sync: { status: "preparing", percent: 42 },
+    youtube: YT_PLAYING,
+  },
+  /** A busca da barra na janela comum: no retângulo da letra, embaixo da barra (uma coluna). */
+  "playing1col-tall-search": {
+    ...BASE,
+    name: "playing1col-tall-search",
+    cover: FIXTURE_THUMB,
+    coverIsImage: true,
+    regular: { query: "linea player", results: YT_RESULTS },
+  },
+  /** A busca sobre a tela sem nada tocando: no lugar do texto dela, que não é desenhado embaixo. */
+  "idle-search": {
+    ...BASE,
+    name: "idle-search",
+    cover: FIXTURE_THUMB,
+    surface: "idle",
+    regular: { query: "linea player", results: YT_RESULTS },
+  },
+  /** A mesma busca em duas colunas: dona da coluna de vidro, a capa 28% mais escura. */
+  "playing2col-search": {
+    ...BASE,
+    name: "playing2col-search",
+    cover: FIXTURE_THUMB,
+    coverIsImage: true,
+    surface: "twoColumn",
+    regular: { query: "linea player", results: YT_RESULTS },
+  },
+  /** O mesmo selo na janela comum (uma coluna e duas), ouvindo a música. */
+  "playing1col-tall-syncing": {
+    ...BASE,
+    name: "playing1col-tall-syncing",
+    cover: FIXTURE_THUMB,
+    coverIsImage: true,
+    synced: false,
+    sync: { status: "transcribing" },
+  },
+  "playing2col-syncing": {
+    ...BASE,
+    name: "playing2col-syncing",
+    cover: FIXTURE_THUMB,
+    coverIsImage: true,
+    surface: "twoColumn",
+    synced: false,
+    sync: { status: "downloading-audio" },
   },
 };

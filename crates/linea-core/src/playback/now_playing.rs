@@ -23,22 +23,44 @@ pub struct NowPlaying {
     pub position_ms: u64,
     pub position_at_ms: u64,
     pub playing: bool,
+    /// The YouTube video playing, when the source knows it (Linea's own player); `None` for the
+    /// system sources, which only report title and artist.
+    #[serde(default)]
+    pub video_id: Option<String>,
+    /// The speed the position moves at while playing, in thousandths (`1000` is 1×): Linea's own
+    /// player reads it from the frame (`getPlaybackRate()`); `None` (the system sources) is 1×.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate_permille: Option<u32>,
+}
+
+/// How far a position playing at `rate_permille` (`None` is 1×) moves in `elapsed_ms` of wall clock.
+pub fn advanced_ms(elapsed_ms: u64, rate_permille: Option<u32>) -> u64 {
+    match rate_permille {
+        None | Some(1_000) => elapsed_ms,
+        Some(rate) => elapsed_ms.saturating_mul(u64::from(rate)) / 1_000,
+    }
 }
 
 impl NowPlaying {
-    /// Position at `now_ms`: moves with the clock only while playing, never past the duration.
+    /// Position at `now_ms`: moves with the clock, at the playback rate, only while playing, never past
+    /// the duration.
     pub fn position_now(&self, now_ms: u64) -> u64 {
         let position = if self.playing {
-            self.position_ms + now_ms.saturating_sub(self.position_at_ms)
+            self.position_ms + advanced_ms(now_ms.saturating_sub(self.position_at_ms), self.rate_permille)
         } else {
             self.position_ms
         };
         self.duration_ms.map_or(position, |duration| position.min(duration))
     }
 
-    /// Same song, same key, whatever channel noise the title or artist carries.
+    /// Same song, same key, whatever channel noise the title or artist carries; with a video id,
+    /// one key per video (`{identity}#{id}`), so two uploads of the same song are two tracks.
     pub fn track_key(&self) -> String {
-        crate::identity::document_identity(&self.title, &self.artist)
+        let identity = crate::identity::document_identity(&self.title, &self.artist);
+        match &self.video_id {
+            Some(id) => format!("{identity}#{id}"),
+            None => identity,
+        }
     }
 
     pub fn to_request(&self) -> LyricsTrackRequest {
@@ -48,7 +70,7 @@ impl NowPlaying {
             featured_artists: vec![],
             album: self.album.clone(),
             duration_ms: self.duration_ms,
-            video_id: None,
+            video_id: self.video_id.clone(),
             source_url: None,
         }
     }

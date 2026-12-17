@@ -1,0 +1,14 @@
+[
+  { "videoId": "lineaplay01", "title": "Linea player one", "channel": "Linea E2E", "durationS": 20 },
+  { "videoId": "lineaplay02", "title": "Linea player two", "channel": "Linea E2E", "durationS": 20 },
+  { "videoId": "lineasong01", "title": "Linea song one", "channel": "Linea E2E", "durationS": 20, "kind": "song" },
+  { "videoId": "lineablock1", "title": "Linea player blocked", "channel": "Linea E2E", "durationS": 20, "error": 150 },
+  { "videoId": "lineaadvid1", "title": "Linea player ad", "channel": "Linea E2E", "durationS": 30, "adS": 5 },
+  { "videoId": "lineaadply1", "title": "Linea stalled ad", "channel": "Linea E2E", "durationS": 30, "adS": 5, "adState": "playing" },
+  { "videoId": "lineasyncfx", "title": "Linea sync fixture", "channel": "Linea E2E", "durationS": 44 },
+  { "videoId": "lineasyncpl", "title": "Linea sync plain", "channel": "Linea E2E", "durationS": 44 },
+  { "videoId": "lineaantibt", "title": "Linea anti-bot", "channel": "Linea E2E", "durationS": 20, "error": 150, "errorCode": "auth" },
+  { "videoId": "lineastuck1", "title": "Linea anti-bot stuck", "channel": "Linea E2E", "durationS": 20, "stuck": true },
+  { "videoId": "lineastuckp", "title": "Linea late start", "channel": "Linea E2E", "durationS": 40, "stuckMs": 15000 },
+  { "videoId": "lineaslower", "title": "Linea slow error", "channel": "Linea E2E", "durationS": 20, "error": 150, "errorDelayMs": 3000 }
+]

@@ -8,11 +8,14 @@ mod latest;
 mod gsmtc;
 mod mediaremote;
 mod mpris;
+pub mod own;
+mod presence;
 #[cfg(test)]
 mod tests;
 
 pub use choose::choose;
 pub use latest::{spawn_poller, Latest, PollerHandle, EMPTY_GRACE_MS};
+pub use presence::QUIET_LIMIT_MS;
 
 use linea_core::playback::NowPlayingSource;
 use std::sync::Arc;

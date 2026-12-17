@@ -1,5 +1,6 @@
 //! Control CLI endpoint (spec 7.4). Compiled only with the `control` feature.
 pub mod local_audio;
+pub mod log;
 pub mod server;
 
 #[cfg(test)]
@@ -42,6 +43,7 @@ mod tests {
     /// a later track never gets an earlier track's audio.
     #[test]
     fn the_sync_audio_follows_the_fake_track() {
+        use super::local_audio::GivenAudio;
         use super::server::{sync_audio_of, FakeTrack};
         let track = |audio: Option<&str>| FakeTrack {
             title: "t".into(),
@@ -52,7 +54,8 @@ mod tests {
             playing: false,
             audio: audio.map(std::path::PathBuf::from),
         };
-        assert_eq!(sync_audio_of(Some(&track(Some("/f.m4a")))), Some(std::path::PathBuf::from("/f.m4a")));
+        let fake_audio = GivenAudio::local(std::path::PathBuf::from("/f.m4a"));
+        assert_eq!(sync_audio_of(Some(&track(Some("/f.m4a")))), Some(fake_audio), "`fake --audio` names no video");
         assert_eq!(sync_audio_of(Some(&track(None))), None);
         assert_eq!(sync_audio_of(None), None);
     }
@@ -90,11 +93,105 @@ mod tests {
             Ok(ControlRequest::Click("[data-action=playPause]".into()))
         );
         assert!(matches!(route("POST", "/__linea_control/window", r#"{"width":420}"#), Err(RouteError::BadRequest(_))));
+        // `window --hide`: the close button's path; only `true` hides.
+        assert_eq!(route("POST", "/__linea_control/window", r#"{"hide":true}"#), Ok(ControlRequest::WindowHide));
+        assert!(matches!(route("POST", "/__linea_control/window", r#"{"hide":false}"#), Err(RouteError::BadRequest(_))));
+        // `window --minimize`: what the person's minimize does; the ticker sees it, as any OS change.
+        assert_eq!(route("POST", "/__linea_control/window", r#"{"minimize":true}"#), Ok(ControlRequest::WindowMinimize));
+        assert!(matches!(route("POST", "/__linea_control/window", r#"{"minimize":false}"#), Err(RouteError::BadRequest(_))));
+        assert!(matches!(route("POST", "/__linea_control/window", "{}"), Err(RouteError::BadRequest(_))));
         assert!(matches!(route("POST", "/__linea_control/click", "{}"), Err(RouteError::BadRequest(_))));
         assert_eq!(
             route("POST", "/__linea_control/eval", r#"{"expression":"window.innerWidth"}"#),
             Ok(ControlRequest::Eval("window.innerWidth".into()))
         );
+    }
+
+    #[test]
+    fn routes_the_player() {
+        use linea_core::player::QueueOp;
+        assert_eq!(route("POST", "/__linea_control/player/search", r#"{"query":"linea player"}"#), Ok(ControlRequest::PlayerSearch("linea player".into())));
+        assert_eq!(route("POST", "/__linea_control/player/queue", r#"{"op":"play","index":2}"#), Ok(ControlRequest::PlayerQueue(QueueOp::Play { index: 2 })));
+        assert_eq!(route("POST", "/__linea_control/player/queue", r#"{"op":"move","from":0,"to":1}"#), Ok(ControlRequest::PlayerQueue(QueueOp::Move { from: 0, to: 1 })));
+        assert_eq!(route("POST", "/__linea_control/player/queue", r#"{"op":"clear"}"#), Ok(ControlRequest::PlayerQueue(QueueOp::Clear)));
+        assert_eq!(route("POST", "/__linea_control/player/mode", r#"{"open":true}"#), Ok(ControlRequest::PlayerMode(true)));
+        assert_eq!(route("POST", "/__linea_control/player/mode", r#"{"open":false}"#), Ok(ControlRequest::PlayerMode(false)));
+        assert_eq!(route("POST", "/__linea_control/player/key", r#"{"key":"k"}"#), Err(RouteError::NotFound), "the key option is gone");
+        assert_eq!(
+            route("POST", "/__linea_control/player/audio", r#"{"videoId":"lineasyncfx","file":"/fixtures/sync-fixture.m4a"}"#),
+            Ok(ControlRequest::PlayerAudio { video_id: "lineasyncfx".into(), file: std::path::PathBuf::from("/fixtures/sync-fixture.m4a") })
+        );
+        for bad in [("search", "{}"), ("queue", r#"{"op":"dance"}"#), ("mode", "{}"), ("audio", r#"{"videoId":"x"}"#)] {
+            assert!(matches!(route("POST", &format!("/__linea_control/player/{}", bad.0), bad.1), Err(RouteError::BadRequest(_))), "{bad:?}");
+        }
+    }
+
+    /// `player add` sends a search result, as the page does: only `SearchResult::into_item` (through
+    /// `player_add`'s own path) makes it a queue item, and nothing adds a hand-built item.
+    #[test]
+    fn player_add_takes_a_search_result_and_no_queue_item() {
+        use linea_core::youtube::{ResultKind, SearchResult};
+        let body = r#"{"result":{"videoId":"lineaplay01","title":"Linea player one","channel":"Linea E2E","durationMs":20000,"thumbnailUrl":null,"kind":"song"},"next":true,"play":false}"#;
+        let result = SearchResult {
+            video_id: "lineaplay01".into(),
+            title: "Linea player one".into(),
+            channel: "Linea E2E".into(),
+            duration_ms: 20_000,
+            thumbnail_url: None,
+            kind: ResultKind::Song,
+            artists: Vec::new(),
+        };
+        assert_eq!(route("POST", "/__linea_control/player/add", body), Ok(ControlRequest::PlayerAdd { result, next: true, play: false }));
+        // A queue item (no title, channel nor duration) is not a result.
+        let item = r#"{"result":{"videoId":"lineaplay01","from":"innertube","unplayable":null},"next":false,"play":false}"#;
+        assert!(matches!(route("POST", "/__linea_control/player/add", item), Err(RouteError::BadRequest(_))));
+        // The queue takes no adds at all: adding is `player/add`'s.
+        let add = r#"{"op":"add","items":[],"next":false}"#;
+        assert!(matches!(route("POST", "/__linea_control/player/queue", add), Err(RouteError::BadRequest(_))));
+    }
+
+    /// `player choose` sends a search result as the regular window's search does (`player_choose`).
+    #[test]
+    fn player_choose_takes_a_search_result() {
+        use linea_core::youtube::{ResultKind, SearchResult};
+        // The CLI sends no kind: a video.
+        let body = r#"{"result":{"videoId":"lineaplay02","title":"Linea player two","channel":"Linea E2E","durationMs":20000,"thumbnailUrl":null}}"#;
+        let result = SearchResult {
+            video_id: "lineaplay02".into(),
+            title: "Linea player two".into(),
+            channel: "Linea E2E".into(),
+            duration_ms: 20_000,
+            thumbnail_url: None,
+            kind: ResultKind::Video,
+            artists: Vec::new(),
+        };
+        assert_eq!(route("POST", "/__linea_control/player/choose", body), Ok(ControlRequest::PlayerChoose(result)));
+        assert!(matches!(route("POST", "/__linea_control/player/choose", "{}"), Err(RouteError::BadRequest(_))));
+    }
+
+    /// `player/audio` gives the sync the audio of one player video, and only a YouTube video id can
+    /// name it.
+    #[test]
+    fn player_audio_is_given_for_a_video_id_only() {
+        use super::server::player_audio;
+        let file = std::path::PathBuf::from("/fixtures/sync-fixture.m4a");
+        assert_eq!(player_audio("lineasyncfx", file.clone()), super::local_audio::GivenAudio::for_video(file.clone(), "lineasyncfx"));
+        assert!(player_audio("lineasyncfx", file.clone()).is_some());
+        assert_eq!(player_audio("../../etc", file), None);
+    }
+
+    /// `GET state` is the app's state plus what only the control build sees: the links the frame
+    /// asked to open (never opened) and how many windows the app has.
+    #[test]
+    fn the_state_carries_the_control_view() {
+        use super::server::{control_state, ControlView};
+        let app = serde_json::json!({ "nowPlaying": null, "positionMs": null });
+        let view = ControlView { opened_urls: vec!["https://www.youtube.com/watch?v=lineaplay01".into()], windows: 1, pid: 4242 };
+        let state = control_state(app, view);
+        assert_eq!(state["nowPlaying"], serde_json::Value::Null);
+        assert_eq!(state["control"], serde_json::json!({ "openedUrls": ["https://www.youtube.com/watch?v=lineaplay01"], "windows": 1, "pid": 4242 }));
+        // The app answering is this process: scripts/run-app.ts checks it is its own child.
+        assert_eq!(ControlView::of_process(vec![], 1).pid, std::process::id());
     }
 
     #[test]

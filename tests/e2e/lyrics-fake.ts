@@ -1,0 +1,90 @@
+// The lyrics of the base and ui e2e, from a local LRCLIB fake (tests/media/lrclib-fake.ts): the
+// app runs with LINEA_LRCLIB_URL and LINEA_NETEASE_URL pointing at it for its whole life, so "found
+// in under 3 s" and "not-found" measure the app, never the network. Each e2e file starts it for
+// its own tests (bun runs the files one after the other); a missing URL fails them.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { type FakeLyrics, startLrclibFake } from "../media/lrclib-fake";
+
+/** One line every 4 s from 5 s to 209 s: 0 is before the first verse, 15 s and 60 s are on a line. */
+export const THE_CURE: FakeLyrics = {
+  title: "the cure",
+  artist: "Olivia Rodrigo",
+  durationMs: 214_000,
+  cover: [
+    [92, 48, 132],
+    [22, 14, 44],
+  ],
+  lrc: Array.from({ length: 52 }, (_, i) => {
+    const s = 5 + 4 * i;
+    return `[${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}.00] the cure line ${i + 1}`;
+  }).join("\n"),
+};
+
+/** The light cover's track of the Mac captures (`scripts/macos/capture-modes.sh`): the same timing. */
+export const SHAKE_IT_OFF: FakeLyrics = {
+  title: "Shake It Off",
+  artist: "Taylor Swift",
+  durationMs: 214_000,
+  cover: [
+    [246, 242, 228],
+    [214, 222, 186],
+  ],
+  lrc: Array.from({ length: 52 }, (_, i) => {
+    const s = 5 + 4 * i;
+    return `[${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}.00] shake it off line ${i + 1}`;
+  }).join("\n"),
+};
+
+/** Lyrics without timing (LRCLIB gives only `plainLyrics`): the window says the sync's state. */
+export const PLAIN_SONG: FakeLyrics = {
+  title: "plain song",
+  artist: "Olivia Rodrigo",
+  durationMs: 214_000,
+  plain: true,
+  lrc: Array.from({ length: 12 }, (_, i) => `[00:${String(5 + 4 * i).padStart(2, "0")}.00] plain song line ${i + 1}`).join("\n"),
+};
+
+/** Lyrics without timing for a player that never reports a duration (ui.e2e: a title of its own, so
+ *  the hub takes it for a new track and not for "plain song" back within its gone window). */
+export const PLAIN_NO_DURATION: FakeLyrics = { ...PLAIN_SONG, title: "plain song no duration", lrc: PLAIN_SONG.lrc.replaceAll("plain song", "plain song no duration") };
+
+/** A test video of the YouTube player's fakes (channel "Linea E2E"): a line every 2 s. */
+export function lineaE2ELyrics(title: string, durationS: number): FakeLyrics {
+  const lines = [];
+  for (let s = 1; s < durationS; s += 2) lines.push(`[00:${String(s).padStart(2, "0")}.00] ${title.toLowerCase()} line ${(s + 1) / 2}`);
+  return { title, artist: "Linea E2E", durationMs: durationS * 1000, lrc: lines.join("\n") };
+}
+
+/** The sync fixture's lyrics without timing (`tests/media/fixtures/`): the sync times them from its audio. */
+export const PLAIN_SYNC_FIXTURE: FakeLyrics = {
+  title: "Linea sync fixture",
+  artist: "Linea E2E",
+  durationMs: 44_000,
+  plain: true,
+  lrc: readFileSync(join(import.meta.dir, "../media/fixtures/sync-fixture.lrc"), "utf8"),
+};
+
+/**
+ * What the Mac captures play (`scripts/macos/capture-modes.sh`): the dark and the light cover's
+ * tracks, the two YouTube test videos and the sync fixture without timing (the "Syncing to the
+ * audio…" pill). Anything else, such as its "zzqx linea sem letra", is not found, which is the
+ * no-lyrics capture.
+ */
+export const CAPTURE_TRACKS: FakeLyrics[] = [
+  THE_CURE,
+  SHAKE_IT_OFF,
+  lineaE2ELyrics("Linea player one", 20),
+  lineaE2ELyrics("Linea player two", 20),
+  PLAIN_SYNC_FIXTURE,
+];
+
+/** Starts the fake where the app reads its lyrics; throws when the app was not pointed at one. */
+export function startLyricsFake(): { hits: () => number; stop: () => void } {
+  const lrclib = process.env.LINEA_LRCLIB_URL;
+  const netease = process.env.LINEA_NETEASE_URL;
+  if (!lrclib || netease !== lrclib) {
+    throw new Error("run the app with LINEA_LRCLIB_URL and LINEA_NETEASE_URL at the same local fake (AGENTS.md)");
+  }
+  return startLrclibFake(Number(new URL(lrclib).port), [THE_CURE, PLAIN_SONG, PLAIN_NO_DURATION]);
+}

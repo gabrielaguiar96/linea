@@ -8,8 +8,9 @@ use std::time::Duration;
 use linea_core::playback::{NowPlaying, NowPlayingSource, PlaybackAction};
 
 use super::stream::{run_stream, spawn_adapter, StreamControl};
-use super::{adapter_args, needs_recheck, now_playing_from_payload, payload_from_stream_line, RecheckGate, SOURCE_PREFIX};
+use super::{adapter_args, needs_recheck, now_playing_from_payload, payload_from_stream_line, process_runs, Feed, RecheckGate, SOURCE_PREFIX};
 use crate::latest::{now_ms, Latest};
+use crate::own::{is_own_session, OwnIdentity};
 
 const FRAMEWORK: &str = "MediaRemoteAdapter.framework";
 const SCRIPT: &str = "mediaremote-adapter.pl";
@@ -38,7 +39,7 @@ fn adapter(dir: &Path, args: &[&str]) -> Command {
 
 struct Shared {
     dir: PathBuf,
-    latest: Latest,
+    feed: Feed,
     control: Arc<StreamControl>,
     rechecks: RecheckGate,
 }
@@ -54,7 +55,7 @@ fn spawn_recheck(shared: Arc<Shared>) {
             let Ok(output) = adapter(&shared.dir, &["get", "--micros", "--no-artwork"]).output() else { return };
             let Ok(payload) = serde_json::from_slice(&output.stdout) else { continue };
             if let Some(fresh) = now_playing_from_payload(&payload, now_ms()) {
-                shared.latest.refresh_if_newer(fresh);
+                shared.feed.latest.refresh_if_newer(fresh);
             }
         }
     });
@@ -72,7 +73,7 @@ impl MediaRemoteSource {
             tracing::warn!("LINEA_MEDIAREMOTE_DIR does not hold mediaremote-adapter: no system source");
             return None;
         };
-        let shared = Arc::new(Shared { dir, latest: Latest::default(), control: Arc::default(), rechecks: RecheckGate::default() });
+        let shared = Arc::new(Shared { dir, feed: Feed::new(Latest::event_driven(OwnIdentity::current()), Box::new(process_runs)), control: Arc::default(), rechecks: RecheckGate::default() });
         let reader = shared.clone();
         let spawned = std::thread::Builder::new().name("linea-media-mediaremote".into()).spawn(move || {
             let stream_args = script_args(&reader.dir, &["stream", "--no-diff", "--micros", "--no-artwork"]);
@@ -80,12 +81,13 @@ impl MediaRemoteSource {
                 let Some(payload) = payload_from_stream_line(line) else { return };
                 let read_at = now_ms();
                 let track = now_playing_from_payload(&payload, read_at);
-                if track.as_ref().is_some_and(|next| needs_recheck(reader.latest.current().as_ref(), next)) {
+                let latest = &reader.feed.latest;
+                if track.as_ref().is_some_and(|next| !is_own_session(next, latest.own()) && needs_recheck(latest.current().as_ref(), next)) {
                     spawn_recheck(reader.clone());
                 }
-                reader.latest.update(Ok(track.into_iter().collect()), read_at);
+                reader.feed.report(&payload, track, read_at);
             };
-            let on_exit = || reader.latest.update(Err("mediaremote-adapter stopped".into()), now_ms());
+            let on_exit = || reader.feed.stopped(now_ms());
             run_stream(reader.control.clone(), || spawn_adapter(PERL, &stream_args), on_line, on_exit);
         });
         if let Err(error) = spawned {
@@ -108,7 +110,7 @@ impl NowPlayingSource for MediaRemoteSource {
     }
 
     fn current(&self) -> Option<NowPlaying> {
-        self.shared.latest.current()
+        self.shared.feed.current(now_ms())
     }
 
     fn act(&self, action: PlaybackAction, _now_ms: u64) -> bool {

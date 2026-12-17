@@ -33,7 +33,7 @@ jobs:
   media-linux:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
@@ -41,6 +41,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: oven-sh/setup-bun@v2
       - run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev xvfb dbus dbus-x11
+        timeout-minutes: 15
       - run: cargo clippy -p linea-media --all-targets -- -D warnings
       - run: cargo test -p linea-media
       - run: cargo build -p linea-media --example probe
@@ -51,7 +52,7 @@ jobs:
   media-windows:
     runs-on: windows-2025
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
@@ -68,7 +69,7 @@ jobs:
   media-macos:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1

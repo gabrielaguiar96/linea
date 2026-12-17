@@ -1,0 +1,1153 @@
+// Linea's own YouTube player end to end, in the background, on Linux, macOS and Windows: the real
+// frame (player::frame, from http://localhost) runs the fake `YT.Player` (yt-fake.js, LINEA_YT_FAKE=1),
+// the searches go to a local YouTube Music (tests/media/youtube-fake.ts) and the lyrics to a
+// local LRCLIB (tests/media/lrclib-fake.ts). Driven by the control CLI only.
+//
+// Its own app instance (the lyric sources and the searches are the fakes for the app's whole life).
+// LINEA_E2E_PLAYER=1 selects it, and then a missing piece of the setup fails it:
+//   LINEA_E2E=1 LINEA_E2E_PLAYER=1 LINEA_YT_FAKE=1 \
+//     LINEA_LRCLIB_URL=http://127.0.0.1:47913 LINEA_NETEASE_URL=http://127.0.0.1:47913 \
+//     LINEA_INNERTUBE_URL=http://127.0.0.1:47914 \
+//     sh scripts/headless/run-linux.sh "bun test tests/e2e/player.e2e.test.ts"
+// On macOS and Windows, `bun scripts/run-app.ts bun test tests/e2e/player.e2e.test.ts` in place of
+// run-linux.sh (CI only: it opens the app's window).
+// Lines starting with `MEASURE` are the per-OS measurements (origins, resize events) the plan records.
+//
+// Waits are for a state or an event, with one kind of exception: a check that something does NOT
+// happen (the clock stays frozen while paused, a popup opens no second window, no late or stray resize
+// event follows a landing) has no event to wait for, so it watches for a fixed time; an event after
+// that window would be missed, which is why those windows are generous (`QUIET_MS`).
+// Every test starts from the same state (`reset`): no track, an empty queue, the mode closed, the window
+// shown at 600 × 600 with the bar released, and the mode's remembered size at its default, so each one
+// also passes alone (`bun test … -t <name>`).
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { run } from "../../tools/linea-ctl";
+import { launchChrome } from "../media/cdp";
+import { startLrclibFake } from "../media/lrclib-fake";
+import { startToneServer } from "../media/tone-server";
+import { STRINGS } from "../../src/lib/i18n";
+import { lineaE2ELyrics } from "./lyrics-fake";
+import { type Pill, PILL_PROBE, clear } from "./pill-probe";
+import { CATALOG, startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
+
+const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
+const ctl = (...argv: string[]) => run(argv, { port });
+
+type Player = {
+  queue: { videoId: string; unplayable?: string | null }[];
+  current: number | null;
+  status: { status: string; reason?: string };
+  shown: boolean;
+  visible: boolean;
+  frameReady: boolean;
+};
+type State = {
+  nowPlaying: { source: string; title: string; videoId?: string | null; playing?: boolean; positionAtMs?: number } | null;
+  positionMs: number | null;
+  activeLine: number | null;
+  lyrics: { status: string };
+  player: Player | null;
+  control: { openedUrls: string[]; windows: number; pid: number };
+};
+const state = async () => (await ctl("state")).output as State;
+const windowInfo = async () => (await ctl("window")).output as { width: number; height: number; visible: boolean; minimized: boolean };
+
+/** Every wait below is for a state or an event; this limit only stops a hang, it is not a budget. */
+const HANG = 60_000;
+/** The bound of one step the app takes at once (a hide: the player stops and the frame leaves the
+ *  page), measured from the command; a hang is not waited for. */
+const STEP_MS = 5_000;
+/** How long a check that nothing happens watches (see the header). */
+const QUIET_MS = 1_000;
+/** `control::log::EXIT_LINE`: a control build's stderr line when `RunEvent::Exit` runs. */
+const EXIT_LINE = "linea: RunEvent::Exit";
+/** `player::window::POPUP_GAP_MS`. */
+const POPUP_GAP_MS = 5_000;
+/** `linea_core::player::UNSTARTED_LIMIT_MS`: how long a load stays unstarted before it is the anti-bot screen. */
+const UNSTARTED_LIMIT_MS = 10_000;
+const TEST_LIMIT = 4 * HANG;
+
+async function until(condition: () => Promise<boolean>, timeoutMs = HANG): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await condition()) return true;
+    await Bun.sleep(100);
+  }
+  return false;
+}
+
+/** A JavaScript expression in the app's page, as a string. */
+async function evaluate(expression: string): Promise<string> {
+  const out = await ctl("eval", expression);
+  return (out.output as { value?: string } | null)?.value ?? "";
+}
+
+const surface = () => evaluate("document.getElementById('linea')?.dataset.surface ?? ''");
+const surfaceIs = (name: string) => until(async () => (await surface()) === name);
+const playerIs = (status: string, videoId?: string) =>
+  until(async () => {
+    const s = await state();
+    return s.player?.status.status === status && (videoId === undefined || s.nowPlaying?.videoId === videoId);
+  });
+
+function video(id: string) {
+  const found = CATALOG.find((v) => v.videoId === id);
+  if (!found) throw new Error(`${id} is not in the catalog`);
+  return found;
+}
+
+/** `player add` of a catalog video, as a search result. */
+async function add(id: string) {
+  const v = video(id);
+  expect((await ctl("player", "add", "--id", v.videoId, "--title", v.title, "--channel", v.channel, "--duration", String(v.durationS * 1000))).code).toBe(0);
+}
+
+/** The mode open with the frame up. */
+async function openMode() {
+  expect((await ctl("player", "open")).code).toBe(0);
+  expect(await surfaceIs("youtube")).toBe(true);
+  expect(await until(async () => (await state()).player?.frameReady === true)).toBe(true);
+}
+
+/** The mode's first size (`PLAYER_DEFAULT_SIZE`) and the window's size between tests. */
+const PLAYER_DEFAULT: [number, number] = [960, 600];
+const WINDOW_DEFAULT = { width: 600, height: 600 };
+const settingsFile = () => join(process.env.LINEA_CONFIG_DIR ?? "", "settings.json");
+
+/** The window at `size`, asked again while something else (the mini-player letting go) still moves it. */
+async function windowAt(size: { width: number; height: number }): Promise<boolean> {
+  return until(async () => {
+    const w = await windowInfo();
+    if (w.width === size.width && w.height === size.height) return true;
+    expect((await ctl("window", "--size", `${size.width}x${size.height}`)).code).toBe(0);
+    return false;
+  });
+}
+
+/** The mode's surface, read in one evaluation: the size its layout was computed from
+ *  (`data-player-size`, from `bind:clientWidth/clientHeight`) and the page's inner size. */
+const LAID_OUT = `JSON.stringify([document.querySelector('[data-player-size]')?.dataset.playerSize ?? '', innerWidth, innerHeight])`;
+const laidOutIs = (read: string, size: { width: number; height: number }) =>
+  read === JSON.stringify([`${size.width}x${size.height}`, size.width, size.height]);
+
+/** The mode's surface laid out at `size`. The window's size and `innerWidth` land before the layout:
+ *  it comes from a ResizeObserver, a frame or more later (on Windows, bands of 75 and 76 px were read
+ *  with the page already at 1100 × 600), so a layout is read only once it says the size itself. */
+async function laidOutAt(size: { width: number; height: number }): Promise<boolean> {
+  return until(async () => laidOutIs(await evaluate(LAID_OUT), size));
+}
+
+/** Every test starts here: no fake track, an empty queue, the window shown at 600 × 600 with
+ *  the bar released, the mode closed and its remembered size back at its default. */
+async function reset() {
+  expect((await ctl("fake", "--clear")).code).toBe(0);
+  expect((await ctl("player", "clear")).code).toBe(0);
+  if (!(await windowInfo()).visible) expect((await ctl("player", "open")).code).toBe(0);
+  if ((await state()).player?.shown) expect((await ctl("player", "leave")).code).toBe(0);
+  expect(await until(async () => (await surface()) !== "youtube" && (await state()).player?.shown === false)).toBe(true);
+  // The mode's remembered size: leaving keeps the size it had, so open it, size it, leave.
+  const kept = existsSync(settingsFile()) ? settings().lastPlayerSize : null;
+  if (kept !== null && (kept[0] !== PLAYER_DEFAULT[0] || kept[1] !== PLAYER_DEFAULT[1])) {
+    expect((await ctl("player", "open")).code).toBe(0);
+    expect(await surfaceIs("youtube")).toBe(true);
+    expect(await windowAt({ width: PLAYER_DEFAULT[0], height: PLAYER_DEFAULT[1] })).toBe(true);
+    expect((await ctl("player", "leave")).code).toBe(0);
+    expect(await until(async () => (await surface()) !== "youtube" && JSON.stringify(settings().lastPlayerSize) === JSON.stringify(PLAYER_DEFAULT))).toBe(true);
+  }
+  // The window between tests; a size taller than a bar also releases a locked bar.
+  expect(await until(async () => (await surface()) !== "nolyrics")).toBe(true);
+  expect(await windowAt(WINDOW_DEFAULT)).toBe(true);
+  expect(await until(async () => !existsSync(settingsFile()) || !settings().dockLocked)).toBe(true);
+}
+
+/** The search tab with `query` typed and searched, as a person does it (no synthetic input events
+ *  beyond the input's own `input`). */
+async function searchInUi(query: string) {
+  expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+  expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-search-input]'))")) === "true")).toBe(true);
+  await evaluate(
+    `(() => { const input = document.querySelector('[data-search-input]'); input.value = ${JSON.stringify(query)}; input.dispatchEvent(new Event('input', { bubbles: true })); return 'typed'; })()`,
+  );
+  expect((await ctl("click", "[data-action=search]")).code).toBe(0);
+}
+
+/** Whether the first `n` search results each have their picture drawn (every `img` of the card loaded
+ *  and decoded; a card with no `img` is a blank plate, not drawn). */
+const ROW_ART_DRAWN = (n: number) =>
+  `String((() => { const rows = [...document.querySelectorAll('[data-result-index]')].slice(0, ${n}); return rows.length === ${n} && rows.every((r) => { const imgs = [...r.querySelectorAll('[data-thumb] img')]; return imgs.length > 0 && imgs.every((i) => i.complete && i.naturalWidth > 0); }); })())`;
+
+/** Where each search card's ＋ sits: inside its card, at its right (within the card's 10 px
+ *  padding), centred on the title's row (its centre between the title's top and bottom), with the
+ *  subtitle under it; and each card keeps its one height (`RESULT_CARD_HEIGHT`, 90 px), never taller
+ *  for a ＋ wrapped below the text. With the layout and the panel's width. */
+const ADD_PLACEMENT = `JSON.stringify({ layout: document.querySelector('[data-player-layout]')?.dataset.playerLayout ?? '', panel: Math.round(document.querySelector('[data-result-index]')?.closest('.yt__panel')?.getBoundingClientRect().width ?? -1), cards: [...document.querySelectorAll('[data-result-index]')].map((li) => { const card = li.firstElementChild.getBoundingClientRect(); const add = li.querySelector('[data-action=resultAdd]').getBoundingClientRect(); const title = li.querySelector('[data-title]').getBoundingClientRect(); const sub = li.querySelector('[data-kind]').parentElement.getBoundingClientRect(); const mid = (add.top + add.bottom) / 2; return { height: Math.round(card.height), inside: add.left >= card.left && add.right <= card.right && add.top >= card.top && add.bottom <= card.bottom, right: Math.round(card.right - add.right), titleRow: mid >= title.top && mid <= title.bottom && add.left >= title.right, underAdd: sub.top >= add.bottom - 0.5 }; }) })`;
+
+/** Every card's ＋ where `ADD_PLACEMENT` wants it. */
+function expectAddPlacement(seen: { layout: string; cards: { height: number; inside: boolean; right: number; titleRow: boolean; underAdd: boolean }[] }, layout: string, count: number) {
+  expect(seen.layout).toBe(layout);
+  expect(seen.cards).toEqual(Array(count).fill({ height: 90, inside: true, right: 10, titleRow: true, underAdd: true }));
+}
+
+/** Elements inside a glass card (a search result's or a queue item's, `backdrop-filter`) that carry a
+ *  CSS `filter`: WebKitGTK's software path paints such a nested filter as a transparent block at the
+ *  window's top-left (measured over the ✕ in the real-YouTube captures), so there must be none. */
+const CARD_FILTERS = `JSON.stringify([...document.querySelectorAll('[data-result-index] *, [data-queue-index] *')].filter((e) => getComputedStyle(e).filter !== 'none').map((e) => e.tagName + '.' + (e.getAttribute('class') ?? '')))`;
+
+/** Each search result's length, and whether it is whole: never cut to "…" (`scrollWidth` within its
+ *  box) and inside its card; the channel's name gives way instead. With the layout. */
+const RESULT_LENGTHS = `JSON.stringify({ layout: document.querySelector('[data-player-layout]')?.dataset.playerLayout ?? '', lengths: [...document.querySelectorAll('[data-result-index]')].map((r) => { const d = r.querySelector('[data-duration]'); if (!d) return null; const box = r.getBoundingClientRect(); const b = d.getBoundingClientRect(); return [d.textContent.trim(), d.scrollWidth <= d.clientWidth + 0.5 && b.width > 0 && b.right <= box.right + 0.5]; }) })`;
+
+/** A resize recorder in the page, installed once and never cleared: every DOM `resize` (the event the
+ *  bar lock reads), as `[performance.now(), innerWidth, innerHeight, data-surface]`. Steps are cut out
+ *  of it by marks, so no event is dropped between two readings. */
+const RECORDER = `(() => { if (!window.__lineaResizeHooked) { window.__lineaResizeHooked = true; window.__lineaResizes = []; window.addEventListener('resize', () => window.__lineaResizes.push([Math.round(performance.now()), innerWidth, innerHeight, document.getElementById('linea')?.dataset.surface ?? ''])); } return 'recording'; })()`;
+const resizes = async () => JSON.parse((await evaluate("JSON.stringify(window.__lineaResizes ?? [])")) || "[]") as Resize[];
+
+type Resize = [number, number, number, string];
+type Landing = { width: number; height: number };
+
+/** The page's clock, the recorder's time base. */
+const now = async () => Number(await evaluate("Math.round(performance.now())"));
+/** The events of one step: from its mark up to the next step's. */
+const between = (events: Resize[], from: number, to = Infinity) => events.filter(([t]) => t >= from && t < to);
+const at = ([, w, h]: Resize, size: Landing) => w === size.width && h === size.height;
+
+/** No resize for `QUIET_MS`: whatever the last step caused is in, before the next step's mark, so a
+ *  late event of one step is never counted in the next. */
+async function quiet(): Promise<void> {
+  expect(await until(async () => (await now()) - ((await resizes()).at(-1)?.[0] ?? 0) >= QUIET_MS)).toBe(true);
+}
+
+/** A step's own events until the window is at `end` (an event there), then quiet. */
+async function landsAt(from: number, end: Landing): Promise<void> {
+  expect(await until(async () => between(await resizes(), from).some((event) => at(event, end)))).toBe(true);
+  await quiet();
+}
+
+/**
+ * The window landed in one step: before its first event at `end`, only echoes (the size it started
+ * from, with the page still on the surface it started on: nothing moved yet); from that event on,
+ * only `end`. A size on the way, or a bounce back after landing, fails.
+ */
+function landedInOneStep(events: Resize[], start: Landing & { surface: string }, end: Landing): boolean {
+  const landing = events.findIndex((event) => at(event, end));
+  if (landing < 0) return false;
+  return events.slice(0, landing).every((event) => at(event, start) && event[3] === start.surface) && events.slice(landing).every((event) => at(event, end));
+}
+
+function settings(): { dockLocked: boolean; lastPlayerSize: [number, number] | null } {
+  return JSON.parse(readFileSync(settingsFile(), "utf8"));
+}
+
+/** One line every 2 s from 1 s, so a clock that moves shows a line within 2 s. */
+const lyricsFor = lineaE2ELyrics;
+
+const lrclibUrl = process.env.LINEA_LRCLIB_URL;
+const innertubeUrl = process.env.LINEA_INNERTUBE_URL;
+
+describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the background", () => {
+  let lyrics: { stop: () => void } | null = null;
+  let youtube: YouTubeFake | null = null;
+  beforeAll(() => {
+    if (!lrclibUrl || process.env.LINEA_NETEASE_URL !== lrclibUrl) throw new Error("LINEA_LRCLIB_URL and LINEA_NETEASE_URL must name one local fake (AGENTS.md)");
+    if (!innertubeUrl) throw new Error("LINEA_INNERTUBE_URL must name the local YouTube Music (AGENTS.md)");
+    if (process.env.LINEA_YT_FAKE !== "1") throw new Error("the app must run with LINEA_YT_FAKE=1");
+    if (!process.env.LINEA_CONFIG_DIR) throw new Error("the app must run with its own LINEA_CONFIG_DIR (run-linux.sh, run-app.ts)");
+    const sync = readFileSync(join(import.meta.dir, "../media/fixtures/sync-fixture.lrc"), "utf8");
+    lyrics = startLrclibFake(Number(new URL(lrclibUrl).port), [
+      lyricsFor("Linea player one", 20),
+      lyricsFor("Linea player two", 20),
+      lyricsFor("Linea player ad", 30),
+      lyricsFor("Linea stalled ad", 30),
+      // The system player's song (MPRIS, a 120 s tone in Chrome) of the regular window's search.
+      {
+        title: "Linea system song",
+        artist: "Linea E2E",
+        durationMs: 120_000,
+        lrc: Array.from({ length: 59 }, (_, i) => `[${String(Math.floor((1 + 2 * i) / 60)).padStart(2, "0")}:${String((1 + 2 * i) % 60).padStart(2, "0")}.00] linea system song line ${i + 1}`).join("\n"),
+      },
+      { title: "Linea sync fixture", artist: "Linea E2E", durationMs: 44_000, lrc: sync },
+      // Lyrics without timing (the sync, with no audio here, leaves them so): the pill that stays.
+      { title: "Linea sync plain", artist: "Linea E2E", durationMs: 44_000, lrc: sync, plain: true },
+    ]);
+    youtube = startYouTubeFake(Number(new URL(innertubeUrl).port));
+  });
+  afterAll(() => {
+    lyrics?.stop();
+    youtube?.stop();
+  });
+
+  test("the_frame_loads_inside_the_main_window", async () => {
+    await reset();
+    // Every message from the frame's window, counted by origin, and the probe's answer.
+    await evaluate(
+      `(() => { if (!window.__lineaFrameOrigins) { window.__lineaFrameOrigins = {}; window.addEventListener('message', (e) => { const f = document.querySelector('iframe[data-yt-player]'); if (!f || e.source !== f.contentWindow) return; window.__lineaFrameOrigins[e.origin] = (window.__lineaFrameOrigins[e.origin] ?? 0) + 1; if (e.data && e.data.test === 'probe') window.__lineaProbe = e.data; }); } window.__lineaProbe = null; return 'listening'; })()`,
+    );
+    expect((await ctl("player", "open")).code).toBe(0);
+    expect(await surfaceIs("youtube")).toBe(true);
+    const frameSrc = () => evaluate("document.querySelector('iframe[data-yt-player]')?.getAttribute('src') ?? ''");
+    expect(await until(async () => /^http:\/\/localhost:\d+\/yt-frame\.html$/.test(await frameSrc()))).toBe(true);
+    const src = await frameSrc();
+    // frame -> page: the frame's `ready` reached `player_frame_ready` through the page's origin check.
+    expect(await until(async () => (await state()).player?.frameReady === true)).toBe(true);
+    // page -> frame: a `Load` passes the frame's origin check, and its reports come back.
+    await add("lineaplay01");
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    // The origins each side sees, for the record (the probe is answered to "*").
+    await evaluate("(() => { document.querySelector('iframe[data-yt-player]').contentWindow.postMessage({ linea: 1, test: 'probe' }, '*'); return 'sent'; })()");
+    expect(await until(async () => (await evaluate("String(!!window.__lineaProbe)")) === "true")).toBe(true);
+    const page = await evaluate("location.origin");
+    const fromFrame = JSON.parse(await evaluate("JSON.stringify(window.__lineaFrameOrigins)")) as Record<string, number>;
+    const probe = JSON.parse(await evaluate("JSON.stringify(window.__lineaProbe)")) as { seen: string; origin: string; ancestor: string | null; referrer: string; parentOrigin: string | null };
+    console.log(`MEASURE origins ${process.platform}: ${JSON.stringify({ page, src, frameMessagesByOrigin: fromFrame, frameSeesPageAs: probe.seen, frameOrigin: probe.origin, ancestor: probe.ancestor, referrer: probe.referrer, frameParentOrigin: probe.parentOrigin })}`);
+    expect(Object.keys(fromFrame)).toEqual([probe.origin]);
+    expect(probe.seen).toBe(probe.parentOrigin!);
+  }, TEST_LIMIT);
+
+  test("search_queue_play_and_the_player_owns_the_clock", async () => {
+    await reset();
+    await openMode();
+    const before = youtube!.searchHits();
+    const found = await ctl("player", "search", "linea player");
+    expect(found.code).toBe(0);
+    const results = (found.output as { results: { videoId: string; kind: string; durationMs: number }[] }).results;
+    expect(results.map((r) => r.videoId)).toEqual(["lineaplay01", "lineaplay02", "lineablock1", "lineaadvid1"]);
+    expect(results.map((r) => r.kind)).toEqual(["video", "video", "video", "video"]);
+    // The length comes from YouTube Music's queue call (`music/get_queue`), not from the search.
+    expect(results.map((r) => r.durationMs)).toEqual([20_000, 20_000, 20_000, 30_000]);
+    expect(youtube!.searchHits()).toBe(before + 1);
+    // The same search in the UI: the thumbnails that start playback are at least 120 × 70.
+    await searchInUi("linea player");
+    expect(await until(async () => (await evaluate("String(document.querySelectorAll('[data-result-index]').length)")) === "4")).toBe(true);
+    const thumbs = JSON.parse(
+      await evaluate("JSON.stringify([...document.querySelectorAll('[data-result-index] [data-thumb]')].map((e) => { const r = e.getBoundingClientRect(); return [r.width, r.height]; }))"),
+    ) as [number, number][];
+    console.log(`MEASURE thumbnails ${process.platform}: ${JSON.stringify(thumbs)}`);
+    expect(thumbs).toHaveLength(4);
+    for (const [w, h] of thumbs) expect(w >= 120 && h >= 70).toBe(true);
+    // Each video's frame (`i.ytimg.com`'s shape, served by the fake: the largest, 800 × 450) comes
+    // through the app's `data:` command and is drawn.
+    expect(await until(async () => (await evaluate(ROW_ART_DRAWN(4))) === "true", 10_000)).toBe(true);
+    expect(await evaluate("JSON.stringify([...document.querySelectorAll('[data-result-index] [data-thumb] img')].map((i) => [i.naturalWidth, i.naturalHeight]))")).toBe(JSON.stringify(Array(4).fill([800, 450])));
+    // Beside the video (the mode's first size), the card's text column is narrow: the badge, the
+    // channel and the length share one line, and the length stays whole.
+    expect(JSON.parse(await evaluate(RESULT_LENGTHS))).toEqual({ layout: "beside", lengths: [["· 0:20", true], ["· 0:20", true], ["· 0:20", true], ["· 0:30", true]] });
+    // Each card says it is a video, as YouTube Music does, and has its ＋ (the queue is right here).
+    expect(await evaluate("JSON.stringify([...document.querySelectorAll('[data-result-index] [data-kind]')].map((e) => e.dataset.kind))")).toBe(JSON.stringify(["video", "video", "video", "video"]));
+    expect(await evaluate("String(document.querySelectorAll('[data-result-index] [data-action=resultAdd]').length)")).toBe("4");
+    // Its ＋ at the card's right, on the title's row, and no card taller for it.
+    const placed = JSON.parse(await evaluate(ADD_PLACEMENT));
+    console.log(`MEASURE add ${process.platform} 960x600: ${JSON.stringify(placed)}`);
+    expectAddPlacement(placed, "beside", 4);
+    // "Play" on the first result: added next and played, in one step; the lyrics' 3 s run from the click.
+    const sent = Date.now();
+    expect((await ctl("click", '[data-result-index="0"] [data-action=resultPlay]')).code).toBe(0);
+    expect(await until(async () => {
+      const s = await state();
+      return s.nowPlaying?.source === "linea:youtube" && s.nowPlaying.videoId === "lineaplay01";
+    }, 3_000)).toBe(true);
+    const waited = await ctl("wait", "--state", "found", "--timeout", String(Math.max(1, 3_000 - (Date.now() - sent))));
+    expect(waited.code).toBe(0);
+    console.log(`MEASURE lyrics ${process.platform}: found ${Date.now() - sent} ms after the play click`);
+    expect(Date.now() - sent).toBeLessThan(3_000);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    // The clock moves: how far over one second (a rate, so a fixed second by nature).
+    const first = (await state()).positionMs ?? 0;
+    await Bun.sleep(1_000);
+    expect(((await state()).positionMs ?? 0) - first).toBeGreaterThan(500);
+    expect(await until(async () => (await state()).activeLine !== null, 5_000)).toBe(true);
+    // The lyrics tab shows it.
+    expect((await ctl("click", "[data-player-tab=lyrics]")).code).toBe(0);
+    expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-active=\"true\"]'))")) === "true", 5_000)).toBe(true);
+  }, TEST_LIMIT);
+
+  test("the_first_play_after_entering_the_mode_is_not_lost", async () => {
+    await reset();
+    await add("lineaplay02");
+    const closed = await state();
+    expect(closed.player?.shown).toBe(false);
+    // The mode is closed: playing opens it, and the `Load` waits for the frame's late `onReady`.
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect(await surfaceIs("youtube")).toBe(true);
+    expect(await playerIs("playing", "lineaplay02")).toBe(true);
+    expect((await state()).nowPlaying?.playing).toBe(true);
+  }, TEST_LIMIT);
+
+  test("the_video_is_never_covered", async () => {
+    await reset();
+    await openMode();
+    for (const [size, mode] of [["1100x600", "beside"], ["520x700", "below"]] as const) {
+      expect((await ctl("window", "--size", size)).code).toBe(0);
+      const probe = `(() => { const f = document.querySelector('iframe[data-yt-player]'); const s = document.querySelector('[data-player-layout]'); const layout = s?.dataset.playerLayout ?? ''; const laidOut = s?.dataset.playerSize ?? ''; if (!f) return JSON.stringify({ layout, laidOut, hits: -1 }); const r = f.getBoundingClientRect(); let hits = 0; for (let i = 0; i < 5; i += 1) for (let j = 0; j < 5; j += 1) { if (document.elementFromPoint(r.left + (r.width * (i + 0.5)) / 5, r.top + (r.height * (j + 0.5)) / 5) === f) hits += 1; } return JSON.stringify({ layout, laidOut, hits, x: r.left, y: r.top, width: r.width, height: r.height, innerWidth, innerHeight }); })()`;
+      type Grid = { layout: string; laidOut: string; hits: number; x: number; y: number; width: number; height: number; innerWidth: number; innerHeight: number };
+      const seen: { grid: Grid | null } = { grid: null };
+      // Settled: the requested layout, laid out at the size asked for (`laidOutAt`: the window's size
+      // lands before the layout), and the same box twice in a row.
+      expect(await until(async () => {
+        const a = JSON.parse(await evaluate(probe)) as Grid;
+        await Bun.sleep(300);
+        const b = JSON.parse(await evaluate(probe)) as Grid;
+        seen.grid = b;
+        return a.layout === mode && a.laidOut === size && JSON.stringify(a) === JSON.stringify(b);
+      })).toBe(true);
+      const grid = seen.grid!;
+      console.log(`MEASURE grid ${process.platform} ${size}: ${JSON.stringify(grid)} window ${JSON.stringify(await windowInfo())}`);
+      expect(grid.hits).toBe(25);
+      expect(grid.width).toBeGreaterThanOrEqual(480);
+      expect(grid.height).toBeGreaterThanOrEqual(270);
+    }
+  }, TEST_LIMIT);
+
+  test("the_video_area_wears_the_thumbnail_and_its_bands_drag", async () => {
+    await reset();
+    // A `data:` thumbnail, as the rig's: the fake catalog's videos have none.
+    const thumbnail =
+      "data:image/svg+xml;utf8," +
+      encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#8f1d1d"/><circle cx="210" cy="88" r="52" fill="#d9d4cf"/></svg>');
+    const v = video("lineaplay01");
+    expect((await ctl("player", "add", "--id", v.videoId, "--title", v.title, "--channel", v.channel, "--duration", String(v.durationS * 1000), "--thumbnail", thumbnail)).code).toBe(0);
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    expect((await ctl("window", "--size", "1100x600")).code).toBe(0);
+    // The tint and the blurred thumbnail behind the video's area (`readThumbnail`, stamped by URL).
+    const surface = `(() => { const s = document.querySelector('[data-player-layout]'); return JSON.stringify({ layout: s?.dataset.playerLayout ?? '', tinted: s?.dataset.playerTinted ?? '', filled: s?.dataset.playerBackdrop ?? '' }); })()`;
+    expect(await until(async () => (await evaluate(surface)) === JSON.stringify({ layout: "beside", tinted: "true", filled: "true" }))).toBe(true);
+    // The bands drag: each is a drag region, the topmost element at its centre, and clear of the video;
+    // the video is still the topmost element at all 25 points.
+    const probe = `(() => { const f = document.querySelector('iframe[data-yt-player]'); const r = f.getBoundingClientRect(); let hits = 0; for (let i = 0; i < 5; i += 1) for (let j = 0; j < 5; j += 1) if (document.elementFromPoint(r.left + (r.width * (i + 0.5)) / 5, r.top + (r.height * (j + 0.5)) / 5) === f) hits += 1; const bands = [...document.querySelectorAll('[data-player-band]')].map((b) => { const q = b.getBoundingClientRect(); const clear = q.right <= r.left || r.right <= q.left || q.bottom <= r.top || r.bottom <= q.top; return { drag: b.hasAttribute('data-tauri-drag-region'), top: document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2) === b, clear, height: q.height }; }); return JSON.stringify({ hits, bands }); })()`;
+    // Read once laid out at 1100 × 600, in the same evaluation as the bands (`laidOutAt`): "beside"
+    // already holds while the window is still growing, and the page's size lands before its layout
+    // (measured on Windows: bands of 75 and 76 px with a page about 1009 px wide, then again with the
+    // page already at 1100 × 600).
+    type Bands = { hits: number; laidOut: string; bands: { drag: boolean; top: boolean; clear: boolean; height: number }[] };
+    const sized = `(() => { const out = JSON.parse(${probe}); out.laidOut = ${LAID_OUT}; return JSON.stringify(out); })()`;
+    const seen: { read: Bands | null } = { read: null };
+    expect(await until(async () => {
+      seen.read = JSON.parse(await evaluate(sized)) as Bands;
+      return laidOutIs(seen.read.laidOut, { width: 1100, height: 600 });
+    })).toBe(true);
+    const read = seen.read!;
+    console.log(`MEASURE bands ${process.platform} 1100x600: ${JSON.stringify(read)}`);
+    expect(read.hits).toBe(25);
+    expect(read.bands).toEqual([
+      { drag: true, top: true, clear: true, height: 50 },
+      { drag: true, top: true, clear: true, height: 50 },
+    ]);
+  }, TEST_LIMIT);
+
+  test("ended_advances_and_a_blocked_video_is_skipped", async () => {
+    await reset();
+    for (const id of ["lineaplay01", "lineablock1", "lineaplay02"]) await add(id);
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    expect((await ctl("action", "seek", "19000")).code).toBe(0);
+    expect(await until(async () => {
+      const s = await state();
+      return s.player?.current === 2 && s.player.status.status === "playing" && s.nowPlaying?.videoId === "lineaplay02";
+    })).toBe(true);
+    expect((await state()).player?.queue[1].unplayable).toBe("embed-blocked");
+    // The marked item can still be played on purpose: the mark goes, the video is tried again, and the
+    // fake blocks it again, so it is marked again and the queue moves on.
+    expect((await ctl("click", "[data-player-tab=queue]")).code).toBe(0);
+    const playMarked = '[data-queue-index="1"] [data-action=queuePlay]';
+    expect(await until(async () => (await evaluate(`String(document.querySelector('${playMarked}')?.disabled)`)) === "false")).toBe(true);
+    // The frame's own error report for the blocked video, counted from here.
+    expect(
+      await evaluate(`(() => {
+        window.__lineaBlockErrors = 0;
+        if (!window.__lineaBlockWatch) {
+          window.__lineaBlockWatch = true;
+          window.addEventListener('message', (e) => {
+            const f = document.querySelector('iframe[data-yt-player]');
+            const s = e.data && e.data.linea === 1 ? e.data.snapshot : null;
+            if (f && e.source === f.contentWindow && s && s.videoId === 'lineablock1' && s.error !== null) window.__lineaBlockErrors += 1;
+          });
+        }
+        return 'watching';
+      })()`),
+    ).toBe("watching");
+    expect((await ctl("click", playMarked)).code).toBe(0);
+    expect(await until(async () => Number(await evaluate("String(window.__lineaBlockErrors)")) >= 1)).toBe(true);
+    expect(await until(async () => {
+      const s = await state();
+      return s.player?.queue[1].unplayable === "embed-blocked" && s.player.current === 2 && s.nowPlaying?.videoId === "lineaplay02";
+    })).toBe(true);
+  }, TEST_LIMIT);
+
+  test("the_anti_bot_error_stops_the_queue_and_marks_nothing", async () => {
+    // YouTube's anti-bot screen: 150 whose errorCode "auth" comes after the error (the fake models the
+    // measured lag): the frame waits for the code, so the video is not marked as embed-blocked and the
+    // queue stops where it is, saying so.
+    await reset();
+    for (const id of ["lineaantibt", "lineaplay01"]) await add(id);
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect(await until(async () => {
+      const s = await state();
+      return s.player?.status.status === "failed" && s.player.status.reason === "anti-bot";
+    })).toBe(true);
+    const s = await state();
+    expect(s.player?.queue.map((item) => item.unplayable ?? null)).toEqual([null, null]);
+    expect(s.player?.current).toBe(0);
+    // The surface says it as soon as the page has the state.
+    expect(await until(async () => (await evaluate("document.querySelector('[data-player-reason]')?.dataset.playerReason ?? ''")) === "anti-bot", STEP_MS)).toBe(true);
+  }, TEST_LIMIT);
+
+  test("a_load_that_never_starts_is_the_anti_bot_screen", async () => {
+    // The anti-bot screen's second form: the player stays unstarted (-1) with no data and no error.
+    // After UNSTARTED_LIMIT_MS from the load the player says failed, anti-bot, and moves nothing.
+    await reset();
+    for (const id of ["lineastuck1", "lineaplay01"]) await add(id);
+    const playedAt = Date.now();
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect(await until(async () => (await state()).player?.status.status === "loading")).toBe(true);
+    const failed = await until(async () => {
+      const s = await state();
+      return s.player?.status.status === "failed" && s.player.status.reason === "anti-bot";
+    }, UNSTARTED_LIMIT_MS + STEP_MS);
+    const tookMs = Date.now() - playedAt;
+    console.log(`MEASURE unstarted ${process.platform}: failed anti-bot ${tookMs} ms after the play command`);
+    expect(failed).toBe(true);
+    expect(tookMs).toBeGreaterThanOrEqual(UNSTARTED_LIMIT_MS);
+    const s = await state();
+    expect(s.player?.queue.map((item) => item.unplayable ?? null)).toEqual([null, null]);
+    expect(s.player?.current).toBe(0);
+    // The surface says it as soon as the page has the state.
+    expect(await until(async () => (await evaluate("document.querySelector('[data-player-reason]')?.dataset.playerReason ?? ''")) === "anti-bot", STEP_MS)).toBe(true);
+  }, TEST_LIMIT);
+
+  test("a_load_that_starts_after_the_anti_bot_limit_plays_with_a_running_clock", async () => {
+    // lineastuckp stays unstarted with no data for 15 s, then plays (a load frozen past the limit, or
+    // an ad that holds -1): the app first says failed, anti-bot, and then the video's PLAYING ends the
+    // failure. The player is playing, its clock runs, and nothing is marked.
+    await reset();
+    for (const id of ["lineastuckp", "lineaplay01"]) await add(id);
+    const playedAt = Date.now();
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    const failed = await until(async () => {
+      const s = await state();
+      return s.player?.status.status === "failed" && s.player.status.reason === "anti-bot";
+    }, UNSTARTED_LIMIT_MS + STEP_MS);
+    expect(failed).toBe(true);
+    const failedMs = Date.now() - playedAt;
+    const playing = await until(async () => (await state()).player?.status.status === "playing", 15_000 + STEP_MS);
+    const playingMs = Date.now() - playedAt;
+    console.log(`MEASURE late start ${process.platform}: failed anti-bot ${failedMs} ms, playing ${playingMs} ms after the play command`);
+    expect(playing).toBe(true);
+    const first = await state();
+    expect(first.nowPlaying?.videoId).toBe("lineastuckp");
+    expect(first.nowPlaying?.playing).toBe(true);
+    expect(first.player?.current).toBe(0);
+    expect(first.player?.queue.map((item) => item.unplayable ?? null)).toEqual([null, null]);
+    // The clock runs: a later reading is further on.
+    expect(await until(async () => ((await state()).positionMs ?? 0) >= (first.positionMs ?? 0) + 1_000, STEP_MS)).toBe(true);
+    expect(await until(async () => (await evaluate("document.querySelector('[data-player-reason]')?.dataset.playerReason ?? ''")) === "", STEP_MS)).toBe(true);
+  }, TEST_LIMIT);
+
+  test("a_late_error_of_the_previous_video_never_marks_the_next", async () => {
+    // lineaslower's error fires 3 s after its load; the next video is played before that, and the
+    // fake delivers the error after that load, with lineaslower's data (an error already on its way).
+    // It is that load's error: the next item is neither marked nor skipped.
+    await reset();
+    for (const id of ["lineaslower", "lineaplay01"]) await add(id);
+    // The frame up first, so each play's load reaches it at once; the frame's error reports counted.
+    await openMode();
+    expect(
+      await evaluate(`(() => {
+        window.__lineaLateErrors = [];
+        if (!window.__lineaLateWatch) {
+          window.__lineaLateWatch = true;
+          window.addEventListener('message', (e) => {
+            const f = document.querySelector('iframe[data-yt-player]');
+            const s = e.data && e.data.linea === 1 ? e.data.snapshot : null;
+            if (f && e.source === f.contentWindow && s && s.error !== null) window.__lineaLateErrors.push([s.videoId, s.loadId]);
+          });
+        }
+        return 'watching';
+      })()`),
+    ).toBe("watching");
+    const startedAt = Date.now();
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect((await ctl("player", "play", "1")).code).toBe(0);
+    // Both plays within lineaslower's 3 s, so its error is still on its way when the next load goes.
+    expect(Date.now() - startedAt).toBeLessThan(3_000);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    // The late error did reach the page, about lineaslower (otherwise this test proves nothing).
+    expect(await until(async () => (await evaluate("JSON.stringify(window.__lineaLateErrors)")).includes('"lineaslower"'))).toBe(true);
+    // Nothing is marked, now or a moment later (a check that nothing happens: see the header).
+    await Bun.sleep(QUIET_MS);
+    const s = await state();
+    expect(s.player?.queue.map((item) => item.unplayable ?? null)).toEqual([null, null]);
+    expect(s.player?.current).toBe(1);
+    expect(s.player?.status.status).toBe("playing");
+  }, TEST_LIMIT);
+
+  test("hiding_the_window_stops_the_player_and_frees_the_clock", async () => {
+    await reset();
+    await add("lineaplay01");
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    // One step of the app: the player stops, the clock is free and the frame is gone from the page (so
+    // nothing is left there to play the video's sound), all seen in one look within STEP_MS of the hide.
+    const hidAt = Date.now();
+    expect((await ctl("window", "--hide")).code).toBe(0);
+    const hidden = await until(async () => {
+      const s = await state();
+      if (s.player?.shown !== false || s.player.status.status !== "idle" || s.nowPlaying !== null) return false;
+      return (await evaluate("String(document.querySelector('iframe[data-yt-player]') === null && document.getElementById('linea')?.dataset.surface !== 'youtube')")) === "true";
+    }, STEP_MS);
+    console.log(`MEASURE hide ${process.platform}: player idle, clock free and frame gone ${Date.now() - hidAt} ms after the hide command`);
+    expect(hidden).toBe(true);
+    expect((await windowInfo()).visible).toBe(false);
+  }, TEST_LIMIT);
+
+  // SIGTERM (the session's end on Linux, a `kill`) ends the app through its normal exit (`app.exit`),
+  // which saves where the video was; the process exits with 143 by itself, not killed by the signal.
+  // A second app instance of its own (its own control port, config and cache), so this suite's app
+  // stays up. Unix only: Windows has no SIGTERM.
+  test.if(process.platform !== "win32")("a_sigterm_saves_the_position_and_exits_143", async () => {
+    const bin = process.env.APP ?? process.env.LINEA_APP_BIN ?? join(import.meta.dir, "../../target/debug/linea");
+    const config = mkdtempSync(join(tmpdir(), "linea-sigterm-config-"));
+    const cache = mkdtempSync(join(tmpdir(), "linea-sigterm-cache-"));
+    const sigPort = port + 16;
+    const second = Bun.spawn([bin], {
+      env: { ...process.env, LINEA_CONTROL_PORT: String(sigPort), LINEA_CONFIG_DIR: config, LINEA_CACHE_DIR: cache, LINEA_SYNC_OFFLINE: "1" },
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+    // Its stderr, read whole (it ends when the process does).
+    const stderr = new Response(second.stderr).text();
+    const ctl2 = (...argv: string[]) => run(argv, { port: sigPort });
+    const state2 = async () => (await ctl2("state")).output as State;
+    try {
+      // Its control port answers once it is up (refused until then).
+      expect(await until(async () => (await ctl2("state").catch(() => ({ code: -1 }))).code === 0)).toBe(true);
+      const v = video("lineaplay01");
+      expect((await ctl2("player", "add", "--id", v.videoId, "--title", v.title, "--channel", v.channel, "--duration", String(v.durationS * 1000))).code).toBe(0);
+      expect((await ctl2("player", "play", "0")).code).toBe(0);
+      expect(await until(async () => {
+        const s = await state2();
+        return s.player?.status.status === "playing" && (s.positionMs ?? 0) >= 2_000;
+      })).toBe(true);
+      const before = (await state2()).positionMs ?? 0;
+      const readAt = Date.now();
+      second.kill("SIGTERM");
+      const code = await second.exited;
+      const elapsed = Date.now() - readAt;
+      console.log(`MEASURE sigterm ${process.platform}: exit ${code} (signal ${second.signalCode}) ${elapsed} ms after the signal`);
+      expect(second.signalCode).toBeNull();
+      expect(code).toBe(143);
+      // Through the app's own exit path: `RunEvent::Exit` ran (a control build says so on stderr,
+      // `control::log::EXIT_LINE`); an exit from the signal's thread never gets there.
+      expect((await stderr).split("\n")).toContain(EXIT_LINE);
+      const saved = JSON.parse(readFileSync(join(config, "queue.json"), "utf8")) as { current: number | null; positionMs: number; items: { videoId: string }[] };
+      expect(saved.items.map((item) => item.videoId)).toEqual(["lineaplay01"]);
+      expect(saved.current).toBe(0);
+      // Where the video was when the signal came: past the last reading, and no further than the
+      // time the exit took.
+      expect(saved.positionMs).toBeGreaterThanOrEqual(before - 250);
+      expect(saved.positionMs).toBeLessThanOrEqual(before + elapsed + 1_000);
+    } finally {
+      if (second.exitCode === null && second.signalCode === null) second.kill("SIGKILL");
+      await second.exited;
+      rmSync(config, { recursive: true, force: true });
+      rmSync(cache, { recursive: true, force: true });
+    }
+  }, TEST_LIMIT);
+
+  test("minimizing_pauses_the_frame_itself", async () => {
+    // The player's own status says paused from the core's side; this checks the frame's own report,
+    // so the video in the page stopped, not only the app's idea of it. Xvfb has no window manager:
+    // nothing minimizes a window there, so on Linux this is a declared known gap.
+    if (process.platform === "linux") {
+      console.log("KNOWN GAP minimize linux: Xvfb has no window manager, no window ever reads minimized");
+      return;
+    }
+    await reset();
+    await add("lineaplay01");
+    expect(
+      await evaluate(`(() => {
+        window.__lineaFrameState = null;
+        if (!window.__lineaFrameStateWatch) {
+          window.__lineaFrameStateWatch = true;
+          window.addEventListener('message', (e) => {
+            const f = document.querySelector('iframe[data-yt-player]');
+            const s = e.data && e.data.linea === 1 ? e.data.snapshot : null;
+            if (f && e.source === f.contentWindow && s && s.videoId === 'lineaplay01') window.__lineaFrameState = s.state;
+          });
+        }
+        return 'watching';
+      })()`),
+    ).toBe("watching");
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    expect(await until(async () => (await evaluate("String(window.__lineaFrameState)")) === "1")).toBe(true);
+    try {
+      expect((await ctl("window", "--minimize")).code).toBe(0);
+      expect(await until(async () => (await windowInfo()).minimized, 10_000)).toBe(true);
+      expect(await playerIs("paused", "lineaplay01")).toBe(true);
+      // YT.PlayerState.PAUSED, in the frame's own snapshot.
+      expect(await until(async () => (await evaluate("String(window.__lineaFrameState)")) === "2")).toBe(true);
+      console.log(`MEASURE minimize ${process.platform}: the frame reports paused`);
+    } finally {
+      // The lyrics' play shows the window first; `reset` only reopens a window that is not visible.
+      await ctl("action", "play");
+      await until(async () => {
+        const w = await windowInfo();
+        return w.visible && !w.minimized;
+      });
+    }
+  }, TEST_LIMIT);
+
+  test("leaving_the_mode_pauses_and_coming_back_shows_it_paused", async () => {
+    await reset();
+    await add("lineaplay01");
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect(await until(async () => {
+      const s = await state();
+      return s.player?.status.status === "playing" && (s.positionMs ?? 0) > 3_000;
+    })).toBe(true);
+    expect((await ctl("player", "leave")).code).toBe(0);
+    expect(await until(async () => (await state()).player?.status.status === "paused" && (await surface()) !== "youtube")).toBe(true);
+    const left = (await state()).positionMs ?? 0;
+    // Nothing moves it while left (a check that nothing happens: see the header).
+    await Bun.sleep(QUIET_MS);
+    expect((await state()).positionMs).toBe(left);
+    expect((await ctl("player", "open")).code).toBe(0);
+    expect(await surfaceIs("youtube")).toBe(true);
+    expect(await until(async () => (await state()).player?.frameReady === true)).toBe(true);
+    // The frame cues the video where it was left, and reads 0 while cued: a report taken by the new
+    // frame (stamped after it was ready) still says that point.
+    const readyAt = Date.now();
+    expect(await until(async () => ((await state()).nowPlaying?.positionAtMs ?? 0) >= readyAt)).toBe(true);
+    const back = await state();
+    console.log(`MEASURE back ${process.platform}: left ${left} ms, back ${back.positionMs} ms`);
+    expect(back.player?.status.status).toBe("paused");
+    expect(back.nowPlaying?.videoId).toBe("lineaplay01");
+    expect(back.nowPlaying?.playing).toBe(false);
+    expect(Math.abs((back.positionMs ?? 0) - left)).toBeLessThanOrEqual(500);
+  }, TEST_LIMIT);
+
+  test("playing_from_the_queue_reopens_the_mode", async () => {
+    await reset();
+    await add("lineaplay01");
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    expect((await ctl("window", "--hide")).code).toBe(0);
+    expect(await until(async () => (await state()).player?.shown === false)).toBe(true);
+    const refused = await ctl("action", "play");
+    expect(refused.code).toBe(1);
+    expect(refused.output).toEqual({ error: "not applied" });
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect(await until(async () => (await windowInfo()).visible)).toBe(true);
+    expect(await surfaceIs("youtube")).toBe(true);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+  }, TEST_LIMIT);
+
+  test("an_ad_never_moves_the_active_line", async () => {
+    await reset();
+    await add("lineaadvid1");
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect(await until(async () => (await state()).nowPlaying?.videoId === "lineaadvid1")).toBe(true);
+    const started = Date.now();
+    expect((await ctl("wait", "--state", "found", "--timeout", "3000")).code).toBe(0);
+    // Through the ad: the content stays at 0, under its first line (1 s), with no active line.
+    const samples: [number, string, number | null, number | null][] = [];
+    let last = await state();
+    while (Date.now() - started < 15_000) {
+      last = await state();
+      if (last.player?.status.status === "playing") break;
+      samples.push([Date.now() - started, last.player?.status.status ?? "", last.positionMs, last.activeLine]);
+      expect(last.positionMs ?? 0).toBeLessThan(500);
+      expect(last.activeLine).toBeNull();
+      await Bun.sleep(100);
+    }
+    console.log(`MEASURE ad ${process.platform}: ${samples.length} samples over ${samples.at(-1)?.[0]} ms, statuses ${[...new Set(samples.map((s) => s[1]))].join(",")}`);
+    expect(samples.at(-1)![0]).toBeGreaterThanOrEqual(4_000);
+    // After the ad, the content plays and its lines come.
+    expect(await until(async () => (await state()).activeLine !== null, 10_000)).toBe(true);
+  }, TEST_LIMIT);
+
+  test("an_ad_that_says_playing_never_moves_the_line_nor_the_clock", async () => {
+    // The adversarial ad: the player says PLAYING through the 5 s ad while the content's time stands
+    // at 0. The clock must hold there (no run ahead and snap back at every report), the first line
+    // (1 s) must never show, and once the content plays the clock only moves forward.
+    // The window is timed from the frame's own start of the ad (its first PLAYING snapshot, by the
+    // frame's clock), not from when a poll saw it: on a loaded machine a poll, or the wait for the
+    // lyrics, can come seconds late, and the window would run past the ad.
+    await reset();
+    await add("lineaadply1");
+    expect(
+      await evaluate(`(() => {
+        window.__lineaAdStart = null;
+        if (!window.__lineaAdWatch) {
+          window.__lineaAdWatch = true;
+          window.addEventListener('message', (e) => {
+            const f = document.querySelector('iframe[data-yt-player]');
+            const s = e.data && e.data.linea === 1 ? e.data.snapshot : null;
+            if (f && e.source === f.contentWindow && s && s.videoId === 'lineaadply1' && s.state === 1 && window.__lineaAdStart === null) window.__lineaAdStart = s.nowMs;
+          });
+        }
+        return 'watching';
+      })()`),
+    ).toBe("watching");
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    let adStart = 0;
+    expect(await until(async () => (adStart = Number(await evaluate("String(window.__lineaAdStart ?? 0)"))) > 0, 10_000)).toBe(true);
+    // [ms since the ad started, position, active line, player status, clock moving, lyrics status]
+    const during: [number, number | null, number | null, string | undefined, boolean | undefined, string][] = [];
+    // The ad lasts 5 s from `adStart`: the window ends 0.5 s before that, so it stays inside the ad.
+    while (Date.now() < adStart + 4_500) {
+      const s = await state();
+      during.push([Date.now() - adStart, s.positionMs, s.activeLine, s.player?.status.status, s.nowPlaying?.playing, s.lyrics.status]);
+      await Bun.sleep(100);
+    }
+    // Still in the ad: the mode is open, and its own transport (the strip under the video) shows
+    // "pause" while the player says playing and its clock holds: the split `transportPlaying` rules
+    // (also covered by `src/lib/state.test.ts`).
+    expect(await surface()).toBe("youtube");
+    expect(await evaluate("document.querySelector('.yt__strip [data-action=playPause]')?.dataset.playing ?? 'none'")).toBe("true");
+    // Two reports a snapshot apart (250 ms) show the stand; from 700 ms on, the clock holds still. The
+    // line check means something only once the lyrics are there: the held samples are those with
+    // the lyrics found (a local fake: found well inside the ad).
+    const split = during.filter(([t, , , , , lyrics]) => t >= 700 && lyrics === "found");
+    const held = split.map(([, p]) => p);
+    console.log(`MEASURE stalled ad ${process.platform}: ${during.length} samples from the ad's start (${split.length} held with lyrics), positions ${JSON.stringify([...new Set(during.map(([, p]) => p))])}, load ${process.platform === "linux" ? readFileSync("/proc/loadavg", "utf8").trim() : "n/a"}`);
+    console.log(`MEASURE stalled ad samples ${process.platform}: ${JSON.stringify(during)}`);
+    expect(during.every(([, , line]) => line === null)).toBe(true);
+    expect(during.every(([, p]) => (p ?? 0) < 1_000)).toBe(true);
+    expect(held.length).toBeGreaterThan(10);
+    expect(new Set(held).size).toBe(1);
+    // The split that rule answers: the player says playing while the clock it gives stands.
+    expect(split.every(([, , , status, moving]) => status === "playing" && moving === false)).toBe(true);
+    // The content: its lines come, and its clock never goes back.
+    expect(await until(async () => (await state()).activeLine !== null, 10_000)).toBe(true);
+    const after: number[] = [];
+    for (let i = 0; i < 20; i += 1) {
+      after.push((await state()).positionMs ?? 0);
+      await Bun.sleep(100);
+    }
+    const back = Math.max(0, ...after.slice(1).map((p, i) => after[i] - p));
+    console.log(`MEASURE stalled ad ${process.platform}: after the ad, largest step back ${back} ms`);
+    expect(back).toBeLessThanOrEqual(150);
+  }, TEST_LIMIT);
+
+  test("a_song_is_marked_as_a_song_and_its_square_art_shown_whole", async () => {
+    await reset();
+    await openMode();
+    const found = await ctl("player", "search", "linea song");
+    expect(found.code).toBe(0);
+    expect((found.output as { results: { videoId: string; kind: string }[] }).results).toMatchObject([{ videoId: "lineasong01", kind: "song" }]);
+    await searchInUi("linea song");
+    expect(await until(async () => (await evaluate("String(document.querySelectorAll('[data-result-index]').length)")) === "1")).toBe(true);
+    // The badge says "Song" (or "Música"), and the card keeps YouTube's 128 × 72.
+    expect(await evaluate("document.querySelector('[data-result-index] [data-kind]')?.dataset.kind ?? ''")).toBe("song");
+    expect(await evaluate("document.querySelector('[data-result-index] [data-kind]')?.textContent ?? ''")).toMatch(/^(Song|Música)$/);
+    // Its square art, in the shape YouTube Music gives a song's (`yt3.googleusercontent.com`'s
+    // `=w544-h544-l90-rj`, served by the fake), comes through the app's `data:` command and is drawn:
+    // whole (`contain`) in the 128 × 72 card, over its own blur.
+    // The blur is the art drawn small on a canvas and back up (`songArt.ts`), never a CSS `filter`
+    // inside the glass card.
+    expect(await until(async () => (await evaluate("String(document.querySelectorAll('[data-result-index] [data-thumb] img').length)")) === "2", 10_000)).toBe(true);
+    expect(await until(async () => (await evaluate(ROW_ART_DRAWN(1))) === "true", 10_000)).toBe(true);
+    const art = JSON.parse(
+      await evaluate(
+        "(() => { const t = document.querySelector('[data-result-index] [data-thumb]'); const sq = t.querySelector('img[data-square]'); const bd = t.querySelector('img[data-song-backdrop]'); const r = t.getBoundingClientRect(); const s = sq.getBoundingClientRect(); const b = bd.getBoundingClientRect(); return JSON.stringify({ src: sq.src.slice(0, 22), natural: [sq.naturalWidth, sq.naturalHeight], fit: getComputedStyle(sq).objectFit, box: [Math.round(r.width), Math.round(r.height)], square: [Math.round(s.width), Math.round(s.height)], backdrop: { natural: [bd.naturalWidth, bd.naturalHeight], box: [Math.round(b.width), Math.round(b.height)], fit: getComputedStyle(bd).objectFit } }); })()",
+      ),
+    );
+    console.log(`MEASURE song art ${process.platform}: ${JSON.stringify(art)}`);
+    expect(art).toEqual({
+      src: "data:image/png;base64,",
+      natural: [544, 544],
+      fit: "contain",
+      box: [128, 72],
+      square: [128, 72],
+      backdrop: { natural: [48, 48], box: [128, 72], fit: "cover" },
+    });
+    expect(JSON.parse(await evaluate(CARD_FILTERS))).toEqual([]);
+    expect(youtube!.pictureHits()).toContain("/yt3/lineasong01=w544-h544-l90-rj");
+    // The narrowest card: beside at 810 × 520 (the panel's 320 px column), where the badge, the
+    // channel and the length share the subtitle's line. The length stays whole.
+    expect(await windowAt({ width: 810, height: 520 })).toBe(true);
+    expect(await laidOutAt({ width: 810, height: 520 })).toBe(true);
+    expect(await until(async () => (JSON.parse(await evaluate(RESULT_LENGTHS)) as { layout: string }).layout === "beside")).toBe(true);
+    await Bun.sleep(300);
+    expect(JSON.parse(await evaluate(RESULT_LENGTHS))).toEqual({ layout: "beside", lengths: [["· 0:20", true]] });
+    // The ＋ stays at the right, on the title's row, in the narrowest card too (the panel's 320 px).
+    const narrow = JSON.parse(await evaluate(ADD_PLACEMENT));
+    console.log(`MEASURE add ${process.platform} 810x520: ${JSON.stringify(narrow)}`);
+    expect(narrow.panel).toBe(320);
+    expectAddPlacement(narrow, "beside", 1);
+    // Chosen, it plays as any video does.
+    expect((await ctl("click", '[data-result-index="0"] [data-action=resultPlay]')).code).toBe(0);
+    expect(await playerIs("playing", "lineasong01")).toBe(true);
+  }, TEST_LIMIT);
+
+  test("the_pill_never_covers_a_line", async () => {
+    await reset();
+    await openMode();
+    // Timed lyrics: with no audio (LINEA_SYNC_OFFLINE=1) their sync ends `unavailable`, and the pill
+    // says the timing is the lyrics source's as a 4 s cue (the regular window's rule too).
+    expect(await windowAt({ width: 1100, height: 600 })).toBe(true);
+    await add("lineaplay01");
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
+    let cue: Pill | null = null;
+    expect(await until(async () => {
+      const now = JSON.parse(await evaluate(PILL_PROBE)) as Pill | null;
+      if (now !== null && now.text !== null) cue = now;
+      return cue !== null;
+    }, 15_000)).toBe(true);
+    console.log(`MEASURE pill cue ${process.platform}: ${JSON.stringify(cue)}`);
+    expect([STRINGS.en.syncUnavailable, STRINGS["pt-BR"].syncUnavailable]).toContain(cue!.text ?? "");
+    expect(clear(cue!)).toBe(true);
+    // The cue goes, and the band with it: the lines have the whole panel again.
+    expect(await until(async () => (JSON.parse(await evaluate(PILL_PROBE)) as Pill).text === null, 15_000)).toBe(true);
+    expect((JSON.parse(await evaluate(PILL_PROBE)) as Pill).scrollerTop).toBe(0);
+    // Lyrics without timing: the pill stays ("no timing"), beside the video and below it, and no
+    // line is ever under it, the current one centred or not.
+    await add("lineasyncpl");
+    expect((await ctl("player", "play", "1")).code).toBe(0);
+    expect(await playerIs("playing", "lineasyncpl")).toBe(true);
+    expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
+    for (const [size, mode] of [[{ width: 1100, height: 600 }, "beside"], [{ width: 520, height: 700 }, "below"]] as const) {
+      expect(await windowAt(size)).toBe(true);
+      expect(await laidOutAt(size)).toBe(true);
+      const seen: { pill: Pill | null } = { pill: null };
+      expect(await until(async () => {
+        const layout = await evaluate("document.querySelector('[data-player-layout]')?.dataset.playerLayout ?? ''");
+        seen.pill = JSON.parse(await evaluate(PILL_PROBE)) as Pill | null;
+        return layout === mode && seen.pill !== null && [STRINGS.en.unsynced, STRINGS["pt-BR"].unsynced].includes(seen.pill.text ?? "");
+      }, 15_000)).toBe(true);
+      await Bun.sleep(300);
+      const pill = JSON.parse(await evaluate(PILL_PROBE)) as Pill;
+      console.log(`MEASURE pill ${process.platform} ${mode}: ${JSON.stringify(pill)}`);
+      expect(clear(pill)).toBe(true);
+    }
+  }, TEST_LIMIT);
+
+  test("a_popup_from_the_frame_opens_no_window", async () => {
+    await reset();
+    await openMode();
+    const url = "https://www.youtube.com/watch?v=lineaplay01";
+    const before = (await state()).control.openedUrls.filter((u) => u === url).length;
+    expect(await evaluate("(() => { const f = document.querySelector('iframe[data-yt-player]'); f.contentWindow.postMessage({ linea: 1, test: 'open' }, new URL(f.src).origin); return 'sent'; })()")).toBe("sent");
+    expect(await until(async () => (await state()).control.openedUrls.filter((u) => u === url).length > before)).toBe(true);
+    // No window follows (a check that nothing happens: see the header).
+    await Bun.sleep(QUIET_MS);
+    expect((await state()).control.windows).toBe(1);
+  }, TEST_LIMIT);
+
+  test("popups_with_no_gesture_open_the_browser_at_most_once_per_gap", async () => {
+    // Two popups from the frame's script, back to back, with no gesture (the control CLI makes no
+    // input event): the first opens the browser, the second is within POPUP_GAP_MS (5 s) and does not.
+    await reset();
+    await openMode();
+    // Past the gap of any popup an earlier test opened.
+    await Bun.sleep(POPUP_GAP_MS);
+    const url = "https://www.youtube.com/watch?v=lineaplay01";
+    const before = (await state()).control.openedUrls.filter((u) => u === url).length;
+    const open = "(() => { const f = document.querySelector('iframe[data-yt-player]'); const to = new URL(f.src).origin; f.contentWindow.postMessage({ linea: 1, test: 'open' }, to); f.contentWindow.postMessage({ linea: 1, test: 'open' }, to); return 'sent'; })()";
+    expect(await evaluate(open)).toBe("sent");
+    expect(await until(async () => (await state()).control.openedUrls.filter((u) => u === url).length > before)).toBe(true);
+    // The second never opens (a check that nothing happens: see the header).
+    await Bun.sleep(QUIET_MS);
+    const after = await state();
+    expect(after.control.openedUrls.filter((u) => u === url).length).toBe(before + 1);
+    expect(after.control.windows).toBe(1);
+  }, TEST_LIMIT);
+
+  test("transport_from_the_lyrics_drives_the_player", async () => {
+    await reset();
+    await add("lineaplay01");
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
+    expect((await ctl("player", "leave")).code).toBe(0);
+    expect(await until(async () => (await state()).player?.status.status === "paused" && ["column", "wide"].includes(await surface()))).toBe(true);
+    // The lyrics' own play button: the mode opens again before the player plays.
+    expect((await ctl("click", "[data-action=playPause]")).code).toBe(0);
+    expect(await surfaceIs("youtube")).toBe(true);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+  }, TEST_LIMIT);
+
+  test("the_strip_transport_drives_the_player", async () => {
+    await reset();
+    await add("lineaplay01");
+    await add("lineaplay02");
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    // The strip under the video: pause, play again, the next item, then back; the button follows the player.
+    const button = ".yt__strip [data-action=playPause]";
+    expect((await ctl("click", button)).code).toBe(0);
+    expect(await playerIs("paused", "lineaplay01")).toBe(true);
+    expect(await until(async () => (await evaluate(`document.querySelector('${button}')?.dataset.playing ?? ''`)) === "false")).toBe(true);
+    expect((await ctl("click", button)).code).toBe(0);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    expect((await ctl("click", ".yt__strip [data-action=next]")).code).toBe(0);
+    expect(await playerIs("playing", "lineaplay02")).toBe(true);
+    expect((await state()).player?.current).toBe(1);
+    // ⏮: the last playable item before the current one (`Queue::previous`), not a rewind of this one.
+    expect((await ctl("click", ".yt__strip [data-action=previous]")).code).toBe(0);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    expect((await state()).player?.current).toBe(0);
+  }, TEST_LIMIT);
+
+  test("bar_to_player_and_back_keeps_the_bar_locked", async () => {
+    await reset();
+    await evaluate(RECORDER);
+    await add("lineaplay01");
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
+    expect((await ctl("player", "leave")).code).toBe(0);
+    expect(await surfaceIs("column")).toBe(true);
+    await quiet();
+    const column = { ...(await windowInfo()), surface: "column" };
+    // The window's own "shrink to the bar".
+    const dockAt = await now();
+    expect((await ctl("click", "[data-action=dock]")).code).toBe(0);
+    expect(await surfaceIs("bar")).toBe(true);
+    expect(await until(async () => existsSync(settingsFile()) && settings().dockLocked)).toBe(true);
+    const bar = { width: column.width, height: 70 };
+    await landsAt(dockAt, bar);
+    const openAt = await now();
+    expect((await ctl("player", "open")).code).toBe(0);
+    expect(await surfaceIs("youtube")).toBe(true);
+    const player = { width: PLAYER_DEFAULT[0], height: PLAYER_DEFAULT[1] };
+    await landsAt(openAt, player);
+    const leaveAt = await now();
+    expect((await ctl("player", "leave")).code).toBe(0);
+    expect(await surfaceIs("bar")).toBe(true);
+    await landsAt(leaveAt, bar);
+    const endAt = await now();
+    const all = await resizes();
+    const [docked, entered, left] = [between(all, dockAt, openAt), between(all, openAt, leaveAt), between(all, leaveAt, endAt)];
+    console.log(`MEASURE resizes ${process.platform} bar: dock at ${dockAt} ${JSON.stringify(docked)} open at ${openAt} ${JSON.stringify(entered)} leave at ${leaveAt} ${JSON.stringify(left)} window ${JSON.stringify(await windowInfo())}`);
+    expect(await surface()).toBe("bar");
+    expect(settings().dockLocked).toBe(true);
+    expect(landedInOneStep(docked, column, bar)).toBe(true);
+    expect(landedInOneStep(entered, { ...bar, surface: "bar" }, player)).toBe(true);
+    expect(landedInOneStep(left, { ...player, surface: "youtube" }, bar)).toBe(true);
+    // Back to a tall window: dragging the bar taller unlocks it.
+    expect((await ctl("window", "--size", "600x600")).code).toBe(0);
+    expect(await until(async () => !settings().dockLocked)).toBe(true);
+  }, TEST_LIMIT);
+
+  test("mini_player_to_player_and_back", async () => {
+    await reset();
+    await evaluate(RECORDER);
+    try {
+      expect((await ctl("fake", "--title", "zzqx linea sem letra", "--artist", "Ninguém", "--duration", "180000", "--position", "0")).code).toBe(0);
+      expect((await ctl("wait", "--state", "not-found", "--timeout", String(HANG))).code).toBe(0);
+      expect(await surfaceIs("nolyrics")).toBe(true);
+      const mini = { width: 320, height: 590 };
+      expect(await until(async () => {
+        const { width, height } = await windowInfo();
+        return width === mini.width && height === mini.height;
+      })).toBe(true);
+      await quiet();
+      const openAt = await now();
+      expect((await ctl("player", "open")).code).toBe(0);
+      expect(await surfaceIs("youtube")).toBe(true);
+      const player = { width: PLAYER_DEFAULT[0], height: PLAYER_DEFAULT[1] };
+      await landsAt(openAt, player);
+      const leaveAt = await now();
+      expect((await ctl("player", "leave")).code).toBe(0);
+      expect(await surfaceIs("nolyrics")).toBe(true);
+      await landsAt(leaveAt, mini);
+      const endAt = await now();
+      const all = await resizes();
+      const [entered, left] = [between(all, openAt, leaveAt), between(all, leaveAt, endAt)];
+      console.log(`MEASURE resizes ${process.platform} mini: open at ${openAt} ${JSON.stringify(entered)} leave at ${leaveAt} ${JSON.stringify(left)} window ${JSON.stringify(await windowInfo())}`);
+      expect(landedInOneStep(entered, { ...mini, surface: "nolyrics" }, player)).toBe(true);
+      expect(landedInOneStep(left, { ...player, surface: "youtube" }, mini)).toBe(true);
+    } finally {
+      await ctl("fake", "--clear");
+    }
+  }, TEST_LIMIT);
+
+  // The system player is MPRIS here: a tone in Chrome, in the runner's own D-Bus session, with no
+  // audio output (tests/media/cdp.ts).
+  test.if(process.platform === "linux")("a_result_chosen_in_the_regular_window_pauses_the_system_player_and_plays", async () => {
+    await reset();
+    const tone = startToneServer({ seconds: 120 });
+    const browser = await launchChrome(tone.url("Linea system song", "Linea E2E"));
+    try {
+      // The tone plays, the app reads it over MPRIS, and the regular window shows its lyrics.
+      expect(await until(async () => {
+        const reading = await browser.media();
+        if (reading?.paused) await browser.evaluate("document.querySelector('audio').play().then(() => 'ok')");
+        return reading !== null && !reading.paused;
+      })).toBe(true);
+      expect(await until(async () => {
+        const now = (await state()).nowPlaying;
+        return now?.source.startsWith("mpris:") === true && now.playing === true;
+      })).toBe(true);
+      expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
+      expect(await surfaceIs("column")).toBe(true);
+      // The bar: ✕, —, the dock and 🔍, and no ♫ ☰ (nor the key's ⚙, which went with the key).
+      const tabs = JSON.parse(await evaluate("JSON.stringify([...document.querySelectorAll('[data-player-tab]')].map((e) => e.dataset.playerTab))"));
+      expect(tabs).toEqual(["search"]);
+      for (const action of ["hideWindow", "minimize", "dock"]) expect(await evaluate(`String(!!document.querySelector('[data-action=${action}]'))`)).toBe("true");
+      expect(await evaluate("String(!!document.querySelector('[data-action=leavePlayer]'))")).toBe("false");
+      // The bar is over the cover column and above the lyrics: their rectangle starts under it.
+      const overlap = await evaluate(
+        "(() => { const bar = document.querySelector('[data-regular-chrome]').getBoundingClientRect(); const body = document.querySelector('.ptc__body').getBoundingClientRect(); return String(body.top < bar.bottom && body.bottom > bar.top && body.left < bar.right && body.right > bar.left); })()",
+      );
+      expect(overlap).toBe("false");
+
+      // 🔍 in the regular window, the search typed as a person does, and "Play" on the first result.
+      await searchInUi("linea player");
+      expect(await until(async () => (await evaluate("String(document.querySelectorAll('[data-result-index]').length)")) === "4")).toBe(true);
+      // No ＋ here: this window shows no queue to add to (review M6).
+      expect(await evaluate("String(document.querySelectorAll('[data-action=resultAdd]').length)")).toBe("0");
+      expect((await ctl("click", '[data-result-index="0"] [data-action=resultPlay]')).code).toBe(0);
+
+      // The YouTube mode, the system player paused, and the result playing.
+      expect(await surfaceIs("youtube")).toBe(true);
+      expect(await until(async () => (await browser.media())?.paused === true)).toBe(true);
+      expect(await playerIs("playing", "lineaplay01")).toBe(true);
+      expect((await state()).nowPlaying?.source).toBe("linea:youtube");
+    } finally {
+      await browser.close();
+      tone.stop();
+    }
+  }, TEST_LIMIT);
+
+  // The same choice through the control CLI (`player choose`), with no click: the command the page
+  // calls, given the result, does the whole of it.
+  test.if(process.platform === "linux")("player_choose_from_the_cli_pauses_the_system_player_and_plays", async () => {
+    await reset();
+    const tone = startToneServer({ seconds: 120 });
+    const browser = await launchChrome(tone.url("Linea system song", "Linea E2E"));
+    try {
+      expect(await until(async () => {
+        const reading = await browser.media();
+        if (reading?.paused) await browser.evaluate("document.querySelector('audio').play().then(() => 'ok')");
+        return reading !== null && !reading.paused;
+      })).toBe(true);
+      expect(await until(async () => {
+        const now = (await state()).nowPlaying;
+        return now?.source.startsWith("mpris:") === true && now.playing === true;
+      })).toBe(true);
+      expect(await surfaceIs("column")).toBe(true);
+      const chosen = await ctl("player", "choose", "--id", "lineaplay02", "--title", "Linea player two", "--channel", "Linea E2E", "--duration", "20000");
+      expect(chosen.code).toBe(0);
+      expect(await surfaceIs("youtube")).toBe(true);
+      expect(await until(async () => (await browser.media())?.paused === true)).toBe(true);
+      expect(await playerIs("playing", "lineaplay02")).toBe(true);
+      const after = await state();
+      expect(after.nowPlaying?.source).toBe("linea:youtube");
+      expect(after.player?.queue.map((item) => item.videoId)).toEqual(["lineaplay02"]);
+    } finally {
+      await browser.close();
+      tone.stop();
+    }
+  }, TEST_LIMIT);
+});

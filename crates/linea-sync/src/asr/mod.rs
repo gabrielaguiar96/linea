@@ -59,6 +59,13 @@ pub trait Transcriber: Send + Sync {
     /// `Err(AsrError::ChunkFailed)`: only that chunk is lost, and the caller can tell it from a
     /// chunk where nothing was sung (`Ok(vec![])`).
     async fn transcribe(&self, wav: Vec<u8>, language: &str) -> Result<Vec<Word>, AsrError>;
+
+    /// Gets ready to transcribe (starts the speech server), so that the first chunk does not wait
+    /// for it. A session calls it when it starts, beside its search and download. Ready already,
+    /// or nothing to start: `Ok`.
+    async fn warm(&self) -> Result<(), AsrError> {
+        Ok(())
+    }
 }
 
 /// The CrispASR build for Linux and Windows. The Mac always runs its Metal build.
@@ -141,9 +148,9 @@ pub async fn start_for_machine(cache: &Path, model: PathBuf) -> Result<CrispServ
     CrispServer::start(ensure_crispasr(cache, backend).await?, model).await
 }
 
-/// The speech server the app keeps for its whole life, started by the first chunk it is asked to
-/// transcribe, never earlier: the model is downloaded first when missing, then [`start_for_machine`]
-/// starts the server. A failed start (`WindowsRuntimeMissing`, ...) is that call's error and leaves
+/// The speech server the app keeps for its whole life, started by the first sync session (`warm`,
+/// when the session starts) or the first chunk it is asked to transcribe, never with the app: the
+/// model is downloaded first when missing, then [`start_for_machine`] starts the server. A failed start (`WindowsRuntimeMissing`, ...) is that call's error and leaves
 /// the server unstarted; a session ends on that error, so each session tries at most one start and
 /// the next session tries again.
 pub struct OnDemandServer(OnDemand<CrispServer, AsrError>);
@@ -154,8 +161,12 @@ impl OnDemandServer {
         Self(OnDemand::new(move || {
             let cache = cache.clone();
             Box::pin(async move {
+                let started = std::time::Instant::now();
+                tracing::info!(at_ms = crate::timeline::at_ms(), "speech server starting");
                 let model = ensure_model(&cache, |_| {}).await?;
-                start_for_machine(&cache, model).await
+                let server = start_for_machine(&cache, model).await?;
+                tracing::info!(at_ms = crate::timeline::at_ms(), ms = started.elapsed().as_millis() as u64, "speech server ready");
+                Ok(server)
             })
         }))
     }
@@ -171,5 +182,10 @@ impl OnDemandServer {
 impl Transcriber for OnDemandServer {
     async fn transcribe(&self, wav: Vec<u8>, language: &str) -> Result<Vec<Word>, AsrError> {
         self.0.get().await?.transcribe(wav, language).await
+    }
+
+    /// Starts the server now (the model download included, when it is missing).
+    async fn warm(&self) -> Result<(), AsrError> {
+        self.0.get().await.map(drop)
     }
 }

@@ -31,13 +31,13 @@ jobs:
     env:
       LINEA_CACHE_DIR: ${{ github.workspace }}/linea-cache
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: linea-cache/models/cohere-transcribe-2-nano-q8_0.gguf
           key: ${{ env.MODEL_CACHE_KEY }}
@@ -74,18 +74,18 @@ jobs:
       LINEA_CACHE_DIR: ${{ github.workspace }}/linea-cache
       LINEA_CRISPASR_BIN: ${{ github.workspace }}/crispasr-build/crispasr
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: linea-cache/models/cohere-transcribe-2-nano-q8_0.gguf
           key: ${{ env.MODEL_CACHE_KEY }}
       - id: crispasr
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: crispasr-build/crispasr
           key: crispasr-macos-328e046a018610c4ac0354b1cc0d6fe2a9694f8e-${{ hashFiles('scripts/macos/build-crispasr.sh') }}

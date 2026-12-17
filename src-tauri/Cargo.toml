@@ -26,12 +26,40 @@ sha2 = "0.10"
 tracing = "0.1"
 directories = "6"
 sys-locale = "0.3"
-tokio = { version = "1", features = ["fs", "macros", "rt", "sync", "time"] }
-tiny_http = { version = "0.12", optional = true }
+tokio = { version = "1", features = ["fs", "macros", "rt", "signal", "sync", "time"] }
+# The player's frame server (player::frame) and the control endpoint.
+tiny_http = "0.12"
+# Links from the player's frame (YouTube's logo, an ad) open in the system browser.
+tauri-plugin-opener = "2"
+# Control builds only: the e2e's app.log (control::log).
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"], optional = true }
+
+# Control builds only: the test's `window.open` from the player's frame, which comes from no gesture,
+# must reach `on_new_window` (WebKitGTK blocks it by default, and wry leaves that setting alone).
+# Every build: a new window from a gesture (a press on the webview) always opens (player::window).
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "3.1", optional = true }
+gtk = "0.19"
+
+# A new window from a gesture always opens (player::window): the presses the app gets (macOS), and
+# WebView2's own IsUserInitiated (Windows), the versions Tauri's webview already uses.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "block2"] }
+block2 = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows-core = "0.62"
 
 [features]
 # Control CLI (spec 7.4): development builds only, never in release.
-control = ["dep:tiny_http"]
+control = ["dep:webkit2gtk", "dep:tracing-subscriber"]
+# The embed gate (plan 5, Task 1): only the `embed_gate` example, never the app.
+embed-gate = []
+
+[[example]]
+name = "embed_gate"
+required-features = ["embed-gate"]
 
 [dev-dependencies]
 tempfile = "3"

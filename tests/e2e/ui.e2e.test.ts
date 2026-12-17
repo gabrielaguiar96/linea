@@ -1,15 +1,23 @@
 // The floating window in the background (Xvfb, no audio), driven by the control CLI only:
 // sizes pick the surfaces, the buttons drive the player, the active line follows the clock.
-// Runs with LINEA_E2E=1 through scripts/headless/run-linux.sh, like base.e2e.test.ts.
-import { describe, expect, test } from "bun:test";
+// Runs with LINEA_E2E=1 through scripts/headless/run-linux.sh, like base.e2e.test.ts (and, like it,
+// with the lyric sources on a local fake).
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { run } from "../../tools/linea-ctl";
+import { STRINGS } from "../../src/lib/i18n";
+import { startLyricsFake } from "./lyrics-fake";
+import { type Pill, PILL_PROBE, clear } from "./pill-probe";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
 const ctl = (...argv: string[]) => run(argv, { port });
-type State = { nowPlaying: { title: string; playing: boolean } | null; lyrics: { status: string } };
+type State = {
+  nowPlaying: { title: string; playing: boolean } | null;
+  lyrics: { status: string; document: { synced: boolean } | null; sync?: { status: string; reason?: string } | null };
+};
 const state = async () => (await ctl("state")).output as State;
 const dom = async () => ((await ctl("dom")).output as { html?: string })?.html ?? "";
+const evaluate = async (expression: string) => ((await ctl("eval", expression)).output as { value?: string } | null)?.value ?? "";
 const windowSize = async () => (await ctl("window")).output as { width: number; height: number };
 
 /** Every wait below is for a state or an event; this limit only stops a hang, it is not a budget. */
@@ -59,12 +67,74 @@ function pageProcess(): number | null {
 }
 
 describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floating window, in the background", () => {
+  let lyrics: { stop: () => void } | null = null;
+  beforeAll(() => {
+    lyrics = startLyricsFake();
+  });
+  afterAll(() => lyrics?.stop());
+
   test("each_size_shows_its_surface", async () => {
     await play("the cure", 60_000);
     for (const [size, surface] of [["420x640", "column"], ["820x480", "wide"], ["600x90", "bar"], ["600x600", "column"]] as const) {
       expect((await ctl("window", "--size", size)).code).toBe(0);
       expect(await surfaceIs(surface)).toBe(true);
     }
+  }, TEST_LIMIT);
+
+  test("the_bar_sits_over_the_cover_column_and_never_over_the_lyrics", async () => {
+    await play("the cure", 60_000);
+    const rects = async () =>
+      JSON.parse(
+        await evaluate(
+          "JSON.stringify((() => { const r = (s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; }; return { bar: r('[data-regular-chrome]'), body: r('.ptc__body'), input: r('[data-search-input]') }; })())",
+        ),
+      ) as { bar: number[] | null; body: number[] | null; input: number[] | null };
+    const overlaps = (a: number[], b: number[]) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+    for (const [size, surface] of [["420x640", "column"], ["820x480", "wide"]] as const) {
+      expect((await ctl("window", "--size", size)).code).toBe(0);
+      expect(await surfaceIs(surface)).toBe(true);
+      expect(await until(async () => {
+        const { bar, body } = await rects();
+        return bar !== null && body !== null && !overlaps(bar, body);
+      })).toBe(true);
+      // 🔍 opens the search in the lyrics' rectangle, under the bar (beside it in two columns).
+      expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+      expect(await until(async () => {
+        const { bar, body, input } = await rects();
+        return bar !== null && body !== null && input !== null && !overlaps(bar, input) && input[0] >= body[0] - 1 && input[2] <= body[2] + 1;
+      })).toBe(true);
+      // Again: back to the lyrics.
+      expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+      expect(await until(async () => (await rects()).input === null)).toBe(true);
+    }
+    // 🔍 is the bar's one pill: the key's ⚙ went with the key.
+    expect(await evaluate("JSON.stringify([...document.querySelectorAll('[data-player-tab]')].map((e) => e.dataset.playerTab))")).toBe(JSON.stringify(["search"]));
+    // The dock bar has no top bar.
+    expect((await ctl("window", "--size", "600x90")).code).toBe(0);
+    expect(await surfaceIs("bar")).toBe(true);
+    expect((await rects()).bar).toBeNull();
+    expect((await ctl("window", "--size", "600x600")).code).toBe(0);
+    expect(await surfaceIs("column")).toBe(true);
+  }, TEST_LIMIT);
+
+  test("the search over the idle screen takes the idle text's place", async () => {
+    expect((await ctl("fake", "--clear")).code).toBe(0);
+    expect(await surfaceIs("idle")).toBe(true);
+    const shown = async () => {
+      const html = await dom();
+      return { idle: html.includes('data-action="openPlayer"'), search: html.includes("data-search-input") };
+    };
+    expect(await shown()).toEqual({ idle: true, search: false });
+    expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+    expect(await until(async () => {
+      const now = await shown();
+      return now.search && !now.idle;
+    })).toBe(true);
+    expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+    expect(await until(async () => {
+      const now = await shown();
+      return now.idle && !now.search;
+    })).toBe(true);
   }, TEST_LIMIT);
 
   test("no lyrics turns the window into the fixed mini-player, and back", async () => {
@@ -117,5 +187,81 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
       const now = await activeLine();
       return now !== null && now !== first;
     })).toBe(true);
+  }, TEST_LIMIT);
+
+  test("plain lyrics whose sync found no audio say plainly they have no timing", async () => {
+    // LINEA_SYNC_OFFLINE=1 and no audio given: the sync ends `unavailable`, deterministically.
+    await ctl("window", "--size", "380x600");
+    await play("plain song", 15_000);
+    expect(await until(async () => (await state()).lyrics.sync?.status === "unavailable")).toBe(true);
+    const shown = await state();
+    expect(shown.lyrics.document?.synced).toBe(false);
+    const pill = async () => /data-sync-status[^>]*>([^<]*)</.exec(await dom())?.[1] ?? null;
+    expect(await until(async () => {
+      const text = await pill();
+      return text === STRINGS.en.unsynced || text === STRINGS["pt-BR"].unsynced;
+    })).toBe(true);
+    // The pill takes a band at the top of the lyrics: their scroller, which clips the lines, starts
+    // below it, so no line is ever under it, in one column and in two.
+    for (const size of ["380x600", "820x560"]) {
+      expect((await ctl("window", "--size", size)).code).toBe(0);
+      const [w, h] = size.split("x").map(Number);
+      expect(await until(async () => {
+        const now = await windowSize();
+        return now.width === w && now.height === h;
+      })).toBe(true);
+      await Bun.sleep(300);
+      const shown = JSON.parse(await evaluate(PILL_PROBE)) as Pill;
+      console.log(`MEASURE pill ${process.platform} ${size}: ${JSON.stringify(shown)}`);
+      expect(clear(shown)).toBe(true);
+    }
+  }, TEST_LIMIT);
+
+  test("plain lyrics of a player that never reports a duration say they have no timing", async () => {
+    // A duration of 0 is a player that has not read it: no sync session can start (no upload is
+    // the equivalent without one), and after the hub's wait (`DURATION_WAIT_MS`, 5 s) the sync is
+    // unavailable, so the grey lines say why.
+    await ctl("window", "--size", "380x600");
+    await ctl("fake", "--title", "plain song no duration", "--artist", "Olivia Rodrigo", "--duration", "0", "--position", "15000");
+    expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
+    expect((await state()).lyrics.document?.synced).toBe(false);
+    let sync: unknown = null;
+    const said = await until(async () => {
+      sync = (await state()).lyrics.sync;
+      const s = sync as { status?: string; reason?: string } | null;
+      return s?.status === "unavailable" && s.reason === "no-duration";
+    }, 15_000);
+    console.log(`MEASURE no-duration ${process.platform}: ${JSON.stringify(sync)}`);
+    expect(said).toBe(true);
+    const pill = async () => /data-sync-status[^>]*>([^<]*)</.exec(await dom())?.[1] ?? null;
+    expect(await until(async () => {
+      const text = await pill();
+      return text === STRINGS.en.unsynced || text === STRINGS["pt-BR"].unsynced;
+    })).toBe(true);
+  }, TEST_LIMIT);
+
+  test("timed lyrics whose sync ended show its word as a cue, then the lyrics alone", async () => {
+    // The same rule as the YouTube mode (`syncPill`, App's `cuedSyncPill`): with no audio
+    // (LINEA_SYNC_OFFLINE=1) the sync of timed lyrics ends `unavailable`, and the pill says the
+    // timing is the lyrics source's for 4 s, as the old "approximate timing" pill did; then it goes,
+    // and its band with it.
+    await ctl("window", "--size", "820x560");
+    await play("the cure", 15_000);
+    const source = [STRINGS.en.syncUnavailable, STRINGS["pt-BR"].syncUnavailable];
+    let seen: Pill | null = null;
+    expect(await until(async () => {
+      const now = JSON.parse(await evaluate(PILL_PROBE)) as Pill | null;
+      if (now !== null && now.text !== null) seen = now;
+      return seen !== null;
+    }, 15_000)).toBe(true);
+    console.log(`MEASURE cue ${process.platform}: ${JSON.stringify(seen)}`);
+    expect(source).toContain(seen!.text ?? "");
+    expect(clear(seen!)).toBe(true);
+    const shownAt = Date.now();
+    expect(await until(async () => (JSON.parse(await evaluate(PILL_PROBE)) as Pill).text === null, 15_000)).toBe(true);
+    const gone = JSON.parse(await evaluate(PILL_PROBE)) as Pill;
+    console.log(`MEASURE cue ${process.platform}: gone after ${Date.now() - shownAt} ms, ${JSON.stringify(gone)}`);
+    expect(Date.now() - shownAt).toBeGreaterThanOrEqual(2_500);
+    expect(gone.scrollerTop).toBe(0);
   }, TEST_LIMIT);
 });

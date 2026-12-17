@@ -61,8 +61,14 @@ pub(crate) fn words_file(cache: &Path, video_id: &str) -> Option<PathBuf> {
     safe.then(|| cache.join("sync").join("words").join(format!("{video_id}.json")))
 }
 
+/// Every path [`load`] read, in order (tests: how often a session reads its kept words).
+#[cfg(test)]
+pub(crate) static LOADED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
 /// What was kept for this upload; `None` when there is nothing readable.
 pub(crate) fn load(path: &Path) -> Option<Heard> {
+    #[cfg(test)]
+    LOADED.lock().unwrap_or_else(|e| e.into_inner()).push(path.to_path_buf());
     let stored: Stored = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     Some(Heard {
         duration_ms: stored.duration_ms,
@@ -109,7 +115,7 @@ fn sweep(dir: &Path, now: SystemTime, ours: impl Fn(&str) -> bool) {
             _ => std::fs::remove_file(entry.path()),
         };
         if let Err(error) = removed {
-            tracing::warn!(%error, path = %entry.path().display(), "cannot remove an old sync leftover");
+            tracing::warn!(at_ms = crate::timeline::at_ms(), %error, path = %entry.path().display(), "cannot remove an old sync leftover");
         }
     }
 }

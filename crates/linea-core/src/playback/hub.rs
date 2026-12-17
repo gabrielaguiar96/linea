@@ -1,6 +1,6 @@
 use serde::Serialize;
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
 
@@ -9,6 +9,7 @@ use super::now_playing::{now_ms, NowPlaying, NowPlayingSource};
 use super::sync::{with_times, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
 use crate::artwork::ArtworkProvider;
 use crate::lyrics::{ResolutionOrigin, Resolver};
+use crate::player::{PlayerState, YouTubePlayer};
 use crate::types::{LyricDocument, LyricLine};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -83,13 +84,37 @@ pub struct AppState {
     pub lyrics: LyricsState,
     pub active_line: Option<usize>,
     pub artwork: ArtworkState,
+    /// Linea's own YouTube player; `None` when the app has none.
+    pub player: Option<PlayerState>,
 }
+
+/// What a hub does besides lyrics: each part is optional.
+#[derive(Default)]
+pub struct HubOptions {
+    /// Finds the album cover of each track (`artwork` stays idle without it).
+    pub artwork: Option<Arc<dyn ArtworkProvider>>,
+    /// Syncs the found lyrics to the track's audio: one session per track, started when its lyrics
+    /// are found, never awaited by them.
+    pub sync: Option<Arc<dyn SyncProvider>>,
+    /// Linea's own YouTube player, whose state goes in `AppState.player`.
+    pub player: Option<Arc<YouTubePlayer>>,
+}
+
+/// How long found lyrics wait for the source to report the track's duration before the hub says
+/// their sync is unavailable (`Unavailable { reason: "no-duration" }`): without a duration no
+/// upload can be the track's equivalent (±2 s), and without a status, lyrics without timing would
+/// stay grey with nothing saying why. A player reports the length with the title or within a tick
+/// or two after it; 5 s is several times that, measured on the tick's clock. A duration that comes
+/// later still starts the session, whose statuses replace this one.
+pub const DURATION_WAIT_MS: u64 = 5_000;
 
 /// The track being followed and its lyrics. `epoch` is bumped on every track change, under
 /// the same lock as `key`, and a resolution only lands if its epoch is still current.
 struct Current {
     key: Option<String>,
     epoch: u64,
+    /// When this track was detected: every step of its pipeline is logged in ms since then.
+    detected_at: Instant,
     lyrics: LyricsState,
     artwork: ArtworkState,
     /// The lyrics as found, before any sync times: every `Times` is applied to these.
@@ -101,8 +126,9 @@ struct Current {
 enum TrackSync {
     /// No session: no lyrics found yet, or no sync provider.
     None,
-    /// The found lyrics' lines wait for the track's duration to start their session.
-    Pending(Vec<LyricLine>),
+    /// The found lyrics' lines wait for the track's duration to start their session; `waiting_since`
+    /// is the tick's clock when a tick first saw them wait (see [`DURATION_WAIT_MS`]).
+    Pending { lines: Vec<LyricLine>, waiting_since: Option<u64> },
     /// Held for its `Drop`, which stops the session.
     Running { _task: SyncTask },
 }
@@ -122,6 +148,7 @@ struct Shared {
     resolver: Arc<Resolver>,
     artwork: Option<Arc<dyn ArtworkProvider>>,
     sync: Option<Arc<dyn SyncProvider>>,
+    player: Option<Arc<YouTubePlayer>>,
     current: Mutex<Current>,
 }
 
@@ -141,33 +168,28 @@ pub struct PlaybackHub {
 impl PlaybackHub {
     /// A hub without covers (`artwork` stays idle).
     pub fn new(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>) -> Self {
-        Self::build(source, resolver, None, None)
+        Self::with_options(source, resolver, HubOptions::default())
     }
 
     /// A hub that also finds the album cover of each track.
     pub fn with_artwork(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>, artwork: Arc<dyn ArtworkProvider>) -> Self {
-        Self::build(source, resolver, Some(artwork), None)
+        Self::with_options(source, resolver, HubOptions { artwork: Some(artwork), ..HubOptions::default() })
     }
 
-    /// A hub that also syncs the found lyrics to the track's audio: one session per track, started
-    /// when its lyrics are found, never awaited by them.
+    /// A hub that also syncs the found lyrics to the track's audio.
     pub fn with_sync(
         source: Arc<dyn NowPlayingSource>,
         resolver: Arc<Resolver>,
         artwork: Option<Arc<dyn ArtworkProvider>>,
         sync: Arc<dyn SyncProvider>,
     ) -> Self {
-        Self::build(source, resolver, artwork, Some(sync))
+        Self::with_options(source, resolver, HubOptions { artwork, sync: Some(sync), player: None })
     }
 
-    fn build(
-        source: Arc<dyn NowPlayingSource>,
-        resolver: Arc<Resolver>,
-        artwork: Option<Arc<dyn ArtworkProvider>>,
-        sync: Option<Arc<dyn SyncProvider>>,
-    ) -> Self {
-        let current = Current { key: None, epoch: 0, lyrics: LyricsState::idle(), artwork: ArtworkState::idle(), original: None, sync: TrackSync::None };
-        Self { shared: Arc::new(Shared { source, resolver, artwork, sync, current: Mutex::new(current) }) }
+    pub fn with_options(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>, options: HubOptions) -> Self {
+        let HubOptions { artwork, sync, player } = options;
+        let current = Current { key: None, epoch: 0, detected_at: Instant::now(), lyrics: LyricsState::idle(), artwork: ArtworkState::idle(), original: None, sync: TrackSync::None };
+        Self { shared: Arc::new(Shared { source, resolver, artwork, sync, player, current: Mutex::new(current) }) }
     }
 
     /// The artwork state for a track that has no resolution yet.
@@ -179,18 +201,33 @@ impl PlaybackHub {
         }
     }
 
-    /// Detect a track change and start resolving its lyrics, then report the state.
+    /// Detect a track change and start resolving its lyrics, then report the state. `now_ms` is
+    /// the clock [`DURATION_WAIT_MS`] is measured on. The track is the source's: a player that goes
+    /// briefly blank is the reader's to hold (`linea-media`: `Latest`'s grace, and a listed MPRIS
+    /// player that misses an answer kept at its last one), so nothing read is a change at once.
     pub async fn tick(&self, now_ms: u64) -> AppState {
         let np = self.shared.source.current();
         let key = np.as_ref().map(NowPlaying::track_key);
         let changed_epoch = {
             let mut current = self.shared.current();
             if current.key == key {
-                start_pending_sync(&self.shared, &mut current, np.as_ref());
+                start_pending_sync(&self.shared, &mut current, np.as_ref(), Some(now_ms));
                 None
             } else {
                 current.key = key.clone();
                 current.epoch += 1;
+                current.detected_at = Instant::now();
+                if let Some(np) = &np {
+                    tracing::info!(
+                        epoch = current.epoch,
+                        source = %np.source,
+                        title = %np.title,
+                        artist = %np.artist,
+                        duration_ms = ?np.duration_ms,
+                        video_id = ?np.video_id,
+                        "track detected"
+                    );
+                }
                 current.lyrics = if key.is_some() { LyricsState::loading() } else { LyricsState::idle() };
                 current.artwork = self.pending_artwork(key.is_some());
                 current.original = None;
@@ -225,8 +262,15 @@ impl PlaybackHub {
             (Some(doc), Some(position)) => active_line_index(doc, position),
             _ => None,
         };
-        AppState { now_playing, position_ms, lyrics, active_line, artwork }
+        // Read outside the hub's lock: the two locks never nest.
+        let player = self.shared.player.as_ref().map(|player| player.state());
+        AppState { now_playing, position_ms, lyrics, active_line, artwork, player }
     }
+}
+
+/// Milliseconds since `instant`: the pipeline's one clock, read from the track's detection.
+pub(crate) fn since(instant: Instant) -> u64 {
+    instant.elapsed().as_millis() as u64
 }
 
 /// Resolve the lyrics of the track at `epoch`; on a source failure, try again with backoff
@@ -253,10 +297,19 @@ async fn resolve_with_retry(shared: Weak<Shared>, epoch: u64, request: crate::ty
             if let Some(document) = &resolution.document {
                 current.original = Some(document.clone());
                 if strong.sync.is_some() {
-                    current.sync = TrackSync::Pending(document.lines.clone());
+                    current.sync = TrackSync::Pending { lines: document.lines.clone(), waiting_since: None };
                 }
-                start_pending_sync(&strong, &mut current, live.as_ref());
+                start_pending_sync(&strong, &mut current, live.as_ref(), None);
             }
+            tracing::info!(
+                epoch,
+                at_ms = since(current.detected_at),
+                status = ?status,
+                origin = ?resolution.origin,
+                synced = ?resolution.document.as_ref().map(|d| d.synced),
+                lines = resolution.document.as_ref().map_or(0, |d| d.lines.len()),
+                "lyrics resolved"
+            );
             current.lyrics = LyricsState { status, origin: Some(resolution.origin), document: resolution.document, sync: None };
         }
         drop(strong);
@@ -288,6 +341,10 @@ async fn resolve_artwork(shared: Weak<Shared>, provider: Arc<dyn ArtworkProvider
                 Ok(Some(url)) => ArtworkState { status: ArtworkStatus::Found, url: Some(url.clone()) },
                 Ok(None) | Err(_) => ArtworkState { status: ArtworkStatus::None, url: None },
             };
+            match &found {
+                Ok(cover) => tracing::info!(epoch, at_ms = since(current.detected_at), found = cover.is_some(), "artwork resolved"),
+                Err(error) => tracing::warn!(epoch, at_ms = since(current.detected_at), %error, "artwork lookup failed; trying again"),
+            }
             found.is_err()
         };
         drop(strong);
@@ -306,22 +363,38 @@ async fn resolve_artwork(shared: Weak<Shared>, provider: Arc<dyn ArtworkProvider
 /// Starts the pending sync of the current track's found lyrics once its duration is known (the
 /// equivalent upload is the one within ±2 s of it), under the lock that holds the current epoch.
 /// `np` is the source's live track: it counts only while it is still the current track. Called
-/// when the lyrics land and on every tick after that, until the session starts or the track goes.
-fn start_pending_sync(shared: &Arc<Shared>, current: &mut Current, np: Option<&NowPlaying>) {
-    let TrackSync::Pending(lines) = &current.sync else { return };
+/// when the lyrics land (`now_ms` `None`: no tick's clock there) and on every tick after that
+/// (`now_ms`, the tick's clock), until the session starts or the track goes. A tick that finds the
+/// duration still unknown [`DURATION_WAIT_MS`] after the first tick that saw the lyrics wait says
+/// the sync is unavailable, once; the lyrics keep waiting for a duration.
+fn start_pending_sync(shared: &Arc<Shared>, current: &mut Current, np: Option<&NowPlaying>, now_ms: Option<u64>) {
+    let TrackSync::Pending { lines, waiting_since } = &mut current.sync else { return };
     let (Some(provider), Some(np)) = (shared.sync.as_ref(), np) else { return };
-    // A player that reports 0 has not read the duration yet.
-    let Some(duration_ms) = np.duration_ms.filter(|&d| d > 0) else { return };
     if current.key.as_deref() != Some(np.track_key().as_str()) {
         return;
     }
+    // A player that reports 0 has not read the duration yet.
+    let Some(duration_ms) = np.duration_ms.filter(|&d| d > 0) else {
+        let Some(now_ms) = now_ms else { return };
+        let waiting = *waiting_since.get_or_insert(now_ms);
+        if now_ms.saturating_sub(waiting) >= DURATION_WAIT_MS && current.lyrics.sync.is_none() {
+            tracing::info!(epoch = current.epoch, at_ms = since(current.detected_at), waited_ms = now_ms - waiting, "sync unavailable: no duration");
+            current.lyrics.sync = Some(SyncStatus::Unavailable { reason: "no-duration".into() });
+        }
+        return;
+    };
     let request = SyncRequestCore {
         source: np.source.clone(),
         title: np.title.clone(),
         artist: np.artist.clone(),
         duration_ms,
         lines: lines.clone(),
+        video_id: np.video_id.clone(),
+        detected_at: current.detected_at,
     };
+    tracing::info!(epoch = current.epoch, at_ms = since(current.detected_at), duration_ms, video_id = ?np.video_id, "sync session started");
+    // The session's statuses replace a "no-duration" said while it waited.
+    current.lyrics.sync = None;
     let updates = provider.start(request, playhead(Arc::downgrade(shared)));
     let task = SyncTask(tokio::spawn(follow_sync(Arc::downgrade(shared), current.epoch, updates)).abort_handle());
     current.sync = TrackSync::Running { _task: task };

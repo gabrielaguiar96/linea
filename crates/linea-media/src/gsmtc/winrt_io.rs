@@ -9,8 +9,9 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
 };
 
-use super::{now_playing_from_fields, pick_session, GsmtcFields, GsmtcStatus};
+use super::{now_playing_from_fields, pick_session, poll, GsmtcFields, GsmtcStatus};
 use crate::latest::{now_ms, spawn_poller, Latest, PollerHandle};
+use crate::presence::Presence;
 
 const POLL: Duration = Duration::from_millis(250);
 
@@ -48,11 +49,16 @@ fn fields(session: &Session) -> windows::core::Result<GsmtcFields> {
     })
 }
 
-fn read_all(manager: &Manager) -> Result<Vec<NowPlaying>, String> {
-    let sessions = sessions(manager).map_err(|e| e.to_string())?;
-    // A session that fails to answer (its app is closing) is skipped, not fatal. Each one is
-    // stamped right after its own read: a slow session before it must not age its clock.
-    Ok(sessions.iter().filter_map(|s| fields(s).ok()).filter_map(|f| now_playing_from_fields(&f, now_ms())).collect())
+impl super::SessionRead for Session {
+    type Error = windows::core::Error;
+
+    fn app_id(&self) -> windows::core::Result<String> {
+        Ok(self.SourceAppUserModelId()?.to_string_lossy())
+    }
+
+    fn read(&self) -> windows::core::Result<Option<NowPlaying>> {
+        fields(self).map(|f| now_playing_from_fields(&f, now_ms()))
+    }
 }
 
 fn perform(current: &NowPlaying, action: PlaybackAction) -> windows::core::Result<bool> {
@@ -84,16 +90,8 @@ impl GsmtcSource {
     pub fn start() -> Arc<Self> {
         let latest = Latest::default();
         let mut cached: Option<Manager> = None;
-        let poller = spawn_poller("gsmtc", POLL, latest.clone(), move || {
-            if cached.is_none() {
-                cached = Some(manager().map_err(|e| e.to_string())?);
-            }
-            let result = read_all(cached.as_ref().expect("set above"));
-            if result.is_err() {
-                cached = None; // ask for a fresh manager on the next read
-            }
-            result
-        });
+        let mut presence = Presence::new("gsmtc session");
+        let poller = spawn_poller("gsmtc", POLL, latest.clone(), move || poll(&mut cached, manager, sessions, &mut presence, now_ms));
         Arc::new(Self { latest, _poller: poller })
     }
 }

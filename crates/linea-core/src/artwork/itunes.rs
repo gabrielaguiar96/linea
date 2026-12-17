@@ -12,7 +12,7 @@ use serde::Deserialize;
 use super::ArtworkProvider;
 use crate::lyrics::ProviderError;
 
-const ITUNES_SEARCH_URL: &str = "https://itunes.apple.com/search";
+pub const ITUNES_SEARCH_URL: &str = "https://itunes.apple.com/search";
 const ITUNES_TIMEOUT: Duration = Duration::from_secs(8);
 /// The old resolver used `limit=5`; changing it changes which results the pick sees.
 const ITUNES_RESULT_LIMIT: &str = "5";
@@ -345,6 +345,9 @@ impl Default for ItunesArtwork {
 #[async_trait]
 impl ArtworkProvider for ItunesArtwork {
     async fn cover(&self, title: &str, artist: &str) -> Result<Option<String>, ProviderError> {
+        // The song a source reports, read out of a video's title and channel when it is one.
+        let (title, artist) = super::cover_identity(title, artist);
+        let (title, artist) = (title.as_str(), artist.as_str());
         let Some(key) = identity_key(title, artist) else { return Ok(None) };
         let known = self.known.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
         if let Some(known) = known {

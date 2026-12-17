@@ -1,4 +1,4 @@
-<!-- Origem: lyric-overlay-plus 346c2e17:src/lib/PlayingTwoCol.svelte (só letra: sem fila, busca, volume, aleatório e repetir) -->
+<!-- Origem: lyric-overlay-plus 346c2e17:src/lib/PlayingTwoCol.svelte (sem fila, volume, aleatório e repetir; a busca da barra entra como `panel`; o selo é o `SyncPill` no retângulo da letra, com o escurecimento da capa do `searchColumn` de 88cc64d6) -->
 <script lang="ts">
   import {
     COVER_SCRIMS,
@@ -16,12 +16,14 @@
     lyricsScrollInset,
     scrimSideWidths,
   } from "./design";
-  import { columnSplit, lyricsRect, twoColumnProgress } from "./twoColumn";
+  import { columnSplit, lyricsRect, searchOwnsColumn, twoColumnProgress } from "./twoColumn";
   import { APPROXIMATE_CUE_MS, shouldAutoFollow } from "./playhead";
-  import { tick, untrack } from "svelte";
+  import { type Snippet, tick, untrack } from "svelte";
   import Icon from "./Icon.svelte";
   import { t } from "./i18n";
   import InstrumentalDots from "./InstrumentalDots.svelte";
+  import SyncPill from "./SyncPill.svelte";
+  import { SYNC_PILL_CLEARANCE } from "./syncPill";
   import LyricsStates from "./LyricsStates.svelte";
   import {
     type HSB,
@@ -103,6 +105,15 @@
     lines = [] as Line[],
     lyricsSynced = true,
     approximateTiming = false,
+    /** O selo da sincronia pelo áudio (`cuedSyncPill`, do App: a mesma regra e o mesmo texto do
+     *  modo YouTube), no lugar do selo de tempo aproximado. */
+    syncText = null as string | null,
+    /**
+     * A busca da barra (`RegularWindow.svelte`), no lugar da letra: no MESMO retângulo
+     * (`lyricsRect`), embaixo da barra em uma coluna e na coluna de vidro em duas, com a capa 28%
+     * mais escura enquanto ela é dona da coluna (`searchOwnsColumn`), como na tela antiga.
+     */
+    panel = undefined as Snippet | undefined,
     /** `LayoutTunePreference.lyricsHorizontalInset` — o dono ajusta por slider. */
     horizontalInset = LYRICS_HORIZONTAL_INSET,
     textScale = DEFAULT_LYRIC_TEXT_SCALE,
@@ -139,6 +150,8 @@
     lines?: Line[];
     lyricsSynced?: boolean;
     approximateTiming?: boolean;
+    syncText?: string | null;
+    panel?: Snippet;
     horizontalInset?: number;
     textScale?: number;
     currentLineId?: string | null;
@@ -186,9 +199,19 @@
   });
   let hovering = $state(false);
 
+  /** O selo que aparece agora (nenhum sobre a busca), e a faixa que ele ocupa no topo do retângulo
+   *  da letra: o scroller (que recorta as linhas) começa abaixo dela, e nenhuma linha passa por
+   *  baixo do selo, parada ou rolada (`SYNC_PILL_CLEARANCE`). */
+  const pillText = $derived(
+    panel || lines.length === 0 ? null : approximateTiming && mostraSeloAproximado ? t("approximateTiming") : syncText,
+  );
+  const pillBand = $derived(pillText === null ? 0 : SYNC_PILL_CLEARANCE);
+
   const progress = $derived(twoColumnProgress(frameWidth));
   const split = $derived(columnSplit(frameWidth, frameHeight, progress));
   const lyrics = $derived(lyricsRect(frameWidth, frameHeight, progress));
+  /** O painel da barra é dono da coluna de vidro (opaca, e a capa escurece). */
+  const panelInColumn = $derived(panel !== undefined && searchOwnsColumn(split.panel));
 
   // A letra recebe 8pt A MENOS que o painel como largura de viewport, e é essa
   // largura que entra em `lyricsFontSize`. A ALTURA do painel é o teto do
@@ -443,6 +466,8 @@
     // Leitura explícita: é o que assina o efeito para o re-layout.
     void fontSize;
     void scrollInset;
+    // A faixa do selo muda a altura do scroller: a linha atual volta ao centro quando ela vem ou vai.
+    void pillBand;
     if (id === null || scroller === null) return;
     // A rolagem MANUAL manda enquanto a janela dura. `untrack` porque isto é
     // uma leitura de guarda: assinar o efeito ao carimbo o faria re-disparar
@@ -493,6 +518,11 @@
       <div class="ptc__art" style:background-image={cover} data-tauri-drag-region></div>
     {:else if cover}
       <img class="ptc__art" src={cover} alt="" onload={readCoverTint} data-tauri-drag-region />
+    {/if}
+    {#if panelInColumn}
+      <!-- `Color.black.opacity(0.28)`: a capa CONTINUA à vista enquanto o painel é dono da coluna
+           de vidro. Depois da arte (por cima dela) e antes dos scrims e do cantinho; não pega clique. -->
+      <div class="ptc__cover-dim" aria-hidden="true"></div>
     {/if}
 
     <!-- Scrims sempre ligados sobre a capa INTEIRA (owner 2026-07-18), não só
@@ -641,7 +671,7 @@
     <div
       class="ptc__glass"
       style:width="{split.panel}px"
-      style:opacity={Math.max(0, Math.min(1, progress))}
+      style:opacity={panelInColumn ? 1 : Math.max(0, Math.min(1, progress))}
       style:--glass-top={glass.top}
       style:--glass-bottom={glass.bottom}
       style:--glass-opacity={PANEL_COVER_OPACITY}
@@ -669,14 +699,19 @@
     style:top="{lyrics.y}px"
     style:width="{lyrics.width}px"
     style:height="{lyrics.height}px"
-    data-tauri-drag-region
+    data-tauri-drag-region={panel ? undefined : ""}
   >
-      {#if displayLines.length > 0}
+      {#if panel}
+        <div class="ptc__panel">{@render panel()}</div>
+      {:else if displayLines.length > 0}
         <div
           class="ptc__scroller"
+          data-lyrics-scroller
           bind:this={scroller}
           onwheel={() => (ultimaRolagemManual = Date.now())}
           ontouchmove={() => (ultimaRolagemManual = Date.now())}
+          style:margin-top="{pillBand}px"
+          style:height="calc(100% - {pillBand}px)"
           style:padding="{scrollInset}px {horizontalInset}px"
           style:gap="{LYRICS_LINE_GAP}px"
           style:font-size="{fontSize}px"
@@ -778,10 +813,14 @@
         />
       {/if}
 
-      <!-- Os tempos foram fabricados: dizer isso é obrigação, não enfeite. Fora
-           do fluxo de altura, como no nativo (não reflui a letra). -->
-      {#if approximateTiming && mostraSeloAproximado && lines.length > 0}
-        <span class="ptc__approx">{t("approximateTiming")}</span>
+      <!-- O selo (`pillText`): o tempo aproximado, que é obrigação dizer, ou o
+           estado da sincronia. Ele mesmo fica fora do fluxo (absoluto, no topo),
+           mas enquanto aparece a rolagem da letra começa abaixo dele
+           (`pillBand`, `SYNC_PILL_CLEARANCE` = 44 px): a letra desce 44 px quando
+           o selo chega e sobe quando ele sai, e a linha atual é recentrada.
+           Sem selo sobre a busca. -->
+      {#if pillText !== null}
+        <SyncPill text={pillText} sync={pillText === syncText} />
       {/if}
   </div>
 </div>
@@ -926,6 +965,24 @@
     overflow: hidden;
   }
 
+  .ptc__panel {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .ptc__panel > :global(*) {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .ptc__cover-dim {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.28);
+    pointer-events: none;
+  }
+
   /* Fade simétrico: o meio óptico coincide com o meio geométrico.
      A mistura ADITIVA (`.blendMode(.plusLighter)` no painel inteiro, depois do
      `compositingGroup`) é o que faz as linhas vizinhas continuarem legíveis
@@ -969,20 +1026,6 @@
   }
 
 
-  .ptc__approx {
-    position: absolute;
-    top: 10px;
-    left: 50%;
-    transform: translateX(-50%);
-    padding: 5px 10px;
-    border-radius: 999px;
-    background: rgba(0, 0, 0, 0.28);
-    color: rgba(255, 255, 255, 0.55);
-    font-size: 11px;
-    font-weight: 500;
-    white-space: nowrap;
-    pointer-events: none;
-  }
 
   .ptc__chrome {
     position: absolute;

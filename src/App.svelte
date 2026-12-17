@@ -4,29 +4,45 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { LogicalSize, getCurrentWindow } from "@tauri-apps/api/window";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import DockBar from "./lib/DockBar.svelte";
   import FloatingPanel from "./lib/FloatingPanel.svelte";
+  import IdleScreen from "./lib/IdleScreen.svelte";
   import PlayingTwoCol from "./lib/PlayingTwoCol.svelte";
-  import WindowControls from "./lib/WindowControls.svelte";
   import { activeLineId } from "./lib/activeLine";
   import { artworkDataUrl } from "./lib/artwork";
-  import { COMPACT_DEBOUNCE_MS, COMPACT_SIZE, restoreStillValid, wantsCompact } from "./lib/autoCompact";
-  import { DOCK_DEFAULT_HEIGHT, dockLockAfterResize } from "./lib/dock";
+  import { COMPACT_DEBOUNCE_MS, COMPACT_SIZE, restoreStillValid } from "./lib/autoCompact";
+  import { DOCK_DEFAULT_HEIGHT } from "./lib/dock";
   import { PFB_FIXTURES } from "./lib/fixtures";
   import { type Hold, armHold, consumeHold, seekArrived } from "./lib/hold";
-  import { t } from "./lib/i18n";
   import { instrumentalDisplayLines, instrumentalEndsAtMs, type LyricLine } from "./lib/instrumental";
   import { interpolatedPositionMs } from "./lib/playhead";
   import { type Stamp, stamped } from "./lib/stamp";
-  import { applyState, clockInput, initialView, trackKey, type WireState } from "./lib/state";
+  import { applyState, clockInput, initialView, type QueueOp, type SearchResult, trackKey, transportPlaying, type WirePlayer, type WireState } from "./lib/state";
   import { createTicker } from "./lib/ticker";
-  import { lyricsPhaseFor, surfaceFor } from "./lib/surface";
+  import {
+    type WindowSettings,
+    compactFor,
+    dockedSettings,
+    enterPlayerWindow,
+    type LeaveGuard,
+    leaveGuardAfterRequest,
+    lyricsPhaseFor,
+    playerEntry,
+    playerExit,
+    playerSizeToKeep,
+    resizeEvent,
+    surfaceFor,
+  } from "./lib/surface";
   import { type SurfaceAction, toControl } from "./lib/surfaceAction";
+  import { cuedSyncPill } from "./lib/syncPillCue.svelte";
+  import { columnSplit, twoColumnProgress } from "./lib/twoColumn";
   import { currentWordIndex } from "./lib/wordHighlight";
+  import RegularWindow from "./player/RegularWindow.svelte";
+  import YouTubeSurface from "./player/YouTubeSurface.svelte";
 
   type Size = { width: number; height: number };
-  type Settings = { dockLocked: boolean; lastTallSize: [number, number] | null };
+  type Settings = WindowSettings;
 
   /** `?fixture=<name>` renders a fixed surface (the snapshot rig); it changes nothing else. */
   const fixture = PFB_FIXTURES[new URLSearchParams(location.search).get("fixture") ?? ""] ?? null;
@@ -36,8 +52,7 @@
   let coverLoad = $state<Stamp<string>>(null);
   let now = $state(Date.now());
   let size = $state<Size>({ width: window.innerWidth, height: window.innerHeight });
-  let settings = $state<Settings>({ dockLocked: false, lastTallSize: null });
-  let hovering = $state(false);
+  let settings = $state<Settings>({ dockLocked: false, lastTallSize: null, lastPlayerSize: null });
   /** After a seek, show the target until the player reports it (or a few reports pass). */
   let seekHold = $state<Hold<number> | null>(null);
   /** After play/pause, show the asked state until the player reports it: the state arrives at 4 Hz,
@@ -50,30 +65,49 @@
   // Strings, so they only notify when they change: `lyrics` is a new object at every state tick
   // (4 Hz), and an effect keyed on it would restart before its debounce ever fired.
   const lyricsPhase = $derived(lyrics.phase);
+  /** Linea's YouTube player: the fixture's queue in the rig, the state's otherwise. */
+  const player = $derived<WirePlayer | null>(
+    fixture?.youtube
+      ? { queue: fixture.youtube.queue, current: fixture.youtube.current, status: fixture.youtube.status, shown: true, visible: true, frameReady: true, session: 0 }
+      : view.player,
+  );
+  const playerShown = $derived(player?.shown ?? false);
   const surface = $derived(
-    fixture?.surface === "dock"
+    fixture?.surface === "idle"
+      ? "idle"
+      : fixture?.surface === "dock"
       ? "bar"
       : fixture?.surface === "twoColumn"
         ? "wide"
-        : surfaceFor({ width: size.width, height: size.height, hasTrack, phase: lyricsPhase, dockLocked: settings.dockLocked }),
+        : surfaceFor({ width: size.width, height: size.height, hasTrack, phase: lyricsPhase, dockLocked: settings.dockLocked, playerShown }),
   );
+  /** The bar's width: the cover column's (`columnSplit`), all of a one-column window; the idle
+   *  screen has no columns. */
+  const chromeWidth = $derived(surface === "idle" ? size.width : columnSplit(size.width, size.height, twoColumnProgress(size.width)).cover);
 
-  const playing = $derived(fixture ? false : (playHold?.target ?? view.clock?.playing ?? false));
+  /** The play/pause button: what it shows and what a press asks (`transportPlaying` owns the rule). */
+  const playing = $derived(fixture ? false : (playHold?.target ?? transportPlaying(view)));
+  /** Whether the clock moves: the playhead and the seek display follow it, never the button, so a
+   *  clock the player holds (a stalled ad) keeps holding the lyrics. */
+  const clockMoves = $derived(fixture ? false : (playHold?.target ?? view.clock?.playing ?? false));
   const positionMs = $derived.by(() => {
     if (fixture) return fixture.positionMs;
     if (seekShownAt) {
-      const shownAt = seekShownAt.positionMs + (playing ? now - seekShownAt.atMs : 0);
+      const shownAt = seekShownAt.positionMs + (clockMoves ? (now - seekShownAt.atMs) * (view.clock?.rate ?? 1) : 0);
       return Math.max(0, durationMs > 0 ? Math.min(durationMs, shownAt) : shownAt);
     }
     return view.clock ? interpolatedPositionMs(clockInput(view.clock), now) : 0;
   });
   const durationMs = $derived(fixture ? fixture.durationMs : (view.clock?.durationMs ?? 0));
-  const synced = $derived(fixture ? true : view.synced);
+  const synced = $derived(fixture ? (fixture.synced ?? true) : view.synced);
+  const sync = $derived(fixture ? (fixture.sync ?? null) : view.sync);
   const offsetMs = $derived(fixture ? 0 : view.calibrationOffsetMs);
   const lines = $derived<LyricLine[]>(fixture ? fixture.lines : view.lines);
   // The surfaces add instrumental rows; the active line is resolved over that same list.
   const displayLines = $derived(instrumentalDisplayLines(lines, { synced, approximateTiming: false, durationMs }));
-  const currentLineId = $derived(fixture ? fixture.currentLineId : activeLineId(displayLines, positionMs, offsetMs, synced));
+  const currentLineId = $derived(fixture ? (synced ? fixture.currentLineId : null) : activeLineId(displayLines, positionMs, offsetMs, synced));
+  // The pill over the lyrics: one rule (`syncPill`, its cue) and one owner, for both surfaces.
+  const pill = cuedSyncPill(() => ({ lines, synced, sync }));
   const currentIndex = $derived(displayLines.findIndex((line) => line.id === currentLineId));
   const currentLine = $derived(currentIndex >= 0 ? displayLines[currentIndex] : null);
 
@@ -150,7 +184,7 @@
       }
       // Shrink first, then lock: a resize event on the way would otherwise read a tall locked bar.
       await resize({ width: tall.width, height: DOCK_DEFAULT_HEIGHT });
-      saveSettings({ dockLocked: true, lastTallSize: [Math.round(tall.width), Math.round(tall.height)] });
+      saveSettings(dockedSettings(settings, tall));
     });
   }
 
@@ -167,7 +201,9 @@
   let sizeBeforeCompact: Size | null = null;
   $effect(() => {
     if (fixture) return;
-    const compact = wantsCompact(lyricsPhase, false, surface === "bar");
+    // The YouTube mode has its own size and minimum: the mini-player rule stays out of it.
+    const compact = compactFor(surface, lyricsPhase);
+    if (compact === null) return;
     const timer = setTimeout(() => {
       inWindow(async () => {
         const appWindow = getCurrentWindow();
@@ -191,6 +227,80 @@
     return () => clearTimeout(timer);
   });
 
+  // The YouTube mode: entering remembers the size to come back to and opens at the player's size,
+  // with the player's minimum (the video is never below 480 × 270); leaving keeps the player's size
+  // for next time and goes back. It follows the state's `player.shown`, so the tray, the CLI and the
+  // queue open it the same way as the button. A plain flag, so the 4 Hz state never re-triggers it.
+  let inPlayer = false;
+  let sizeBeforePlayer: Size | null = null;
+  /** Leaving the mode, no resize event of that leave may unlock the bar (`LeaveGuard`). */
+  let leaveGuard: LeaveGuard = "off";
+  $effect(() => {
+    if (fixture) return;
+    const youtube = surface === "youtube";
+    if (youtube === inPlayer) return;
+    inPlayer = youtube;
+    untrack(() => (youtube ? enterPlayerSize() : leavePlayerSize()));
+  });
+
+  function enterPlayerSize() {
+    leaveGuard = "off";
+    inWindow(async () => {
+      const appWindow = getCurrentWindow();
+      const { back, target } = playerEntry({ size, compact: compactApplied, sizeBeforeCompact, lastPlayerSize: settings.lastPlayerSize });
+      sizeBeforePlayer = back;
+      // Release the mini-player's fixed size, if any, before its rule could run again.
+      compactApplied = null;
+      // The size, then the mode's minimum (in one step, and the minimum even if the resize fails).
+      await enterPlayerWindow(
+        {
+          setMaxSize: (max) => appWindow.setMaxSize(max === null ? null : new LogicalSize(max.width, max.height)),
+          setSize: (next) => resize(next),
+          setMinSize: (min) => appWindow.setMinSize(new LogicalSize(min.width, min.height)),
+        },
+        target,
+      );
+    });
+  }
+
+  function leavePlayerSize() {
+    leaveGuard = "leaving";
+    inWindow(async () => {
+      const appWindow = getCurrentWindow();
+      saveSettings({ ...settings, lastPlayerSize: playerSizeToKeep(size) });
+      // Where to: still no lyrics, straight to the mini-player (one landing); else back where it came from.
+      const exit = playerExit(sizeBeforePlayer, size, compactFor(surface, lyricsPhase) === true);
+      sizeBeforePlayer = null;
+      await appWindow.setMinSize(new LogicalSize(MIN_SIZE.width, MIN_SIZE.height));
+      // Set before asking: the event that answers the request may come before `setSize` resolves.
+      leaveGuard = leaveGuardAfterRequest(size, exit.target);
+      // Back to the bar, when it came from one: the lock was never released.
+      if (exit.target) await resize(exit.target);
+      if (exit.compactFrom !== null) {
+        // The mini-player, as its own rule sets it (equal min and max), with the size it gives back.
+        sizeBeforeCompact = exit.compactFrom;
+        compactApplied = { ...COMPACT_SIZE };
+        const fixed = new LogicalSize(COMPACT_SIZE.width, COMPACT_SIZE.height);
+        await appWindow.setMinSize(fixed);
+        await appWindow.setMaxSize(fixed);
+      }
+    });
+  }
+
+  function queueOp(op: QueueOp) {
+    if (!fixture) void invoke<WirePlayer>("player_queue", { op }).catch(() => {});
+  }
+
+  /** A search result into the queue: "Play" puts it next and plays it, "Add" appends it. One call
+   *  each: Rust adds and plays in one step, and builds the queue item from the result. */
+  function addResult(result: SearchResult, play: boolean) {
+    if (!fixture) void invoke<WirePlayer>("player_add", { result, next: play, play }).catch(() => {});
+  }
+
+  function playerMode(open: boolean) {
+    if (!fixture) void invoke("player_mode", { open });
+  }
+
   // The cover follows the track: a load lands stamped with its URL, so a late answer for a
   // previous track never shows (the `cover` above checks the stamp).
   $effect(() => {
@@ -206,10 +316,10 @@
     view = applyState(view, next);
     // A pending play/pause or seek belongs to the track it was asked on.
     if (trackKey(view) !== before) clearHolds();
-    if (playHold !== null) playHold = consumeHold(playHold, view.clock?.playing ?? false).hold;
+    if (playHold !== null) playHold = consumeHold(playHold, transportPlaying(view)).hold;
     if (seekHold !== null) {
       const polled = view.clock ? interpolatedPositionMs(clockInput(view.clock), Date.now()) : 0;
-      const target = seekShownAt ? seekShownAt.positionMs + (playing ? Date.now() - seekShownAt.atMs : 0) : seekHold.target;
+      const target = seekShownAt ? seekShownAt.positionMs + (clockMoves ? (Date.now() - seekShownAt.atMs) * (view.clock?.rate ?? 1) : 0) : seekHold.target;
       const { hold, apply } = consumeHold({ ...seekHold, target }, polled, seekArrived);
       seekHold = hold;
       if (apply) seekShownAt = null;
@@ -224,7 +334,7 @@
     cancel: (handle) => cancelAnimationFrame(handle as number),
     onFrame: () => (now = Date.now()),
   });
-  $effect(() => ticker.setActive(fixture === null && !hidden && playing));
+  $effect(() => ticker.setActive(fixture === null && !hidden && clockMoves));
 
   onMount(() => {
     if (!fixture) {
@@ -238,8 +348,11 @@
     const stop = fixture ? Promise.resolve(() => {}) : listen<WireState>("linea://state", (event) => onState(event.payload));
     const onResize = () => {
       size = { width: window.innerWidth, height: window.innerHeight };
-      // Dragging the bar taller than a bar is leaving the bar.
-      if (settings.dockLocked && !dockLockAfterResize(true, size.height)) saveSettings({ ...settings, dockLocked: false });
+      // Dragging the bar taller than a bar is leaving the bar; growing into the YouTube mode, and the
+      // window still at the player's size while leaving it, are not.
+      const after = resizeEvent({ surface, locked: settings.dockLocked, height: size.height, guard: leaveGuard });
+      leaveGuard = after.guard;
+      if (settings.dockLocked && !after.locked) saveSettings({ ...settings, dockLocked: false });
     };
     const onVisibility = () => (hidden = document.hidden);
     window.addEventListener("resize", onResize);
@@ -257,10 +370,40 @@
   id="linea"
   data-surface={surface}
   data-lyrics-state={fixture ? "found" : view.status}
-  onpointerenter={() => (hovering = true)}
-  onpointerleave={() => (hovering = false)}
 >
-  {#if surface === "bar"}
+  {#if surface === "youtube"}
+    <YouTubeSurface
+      {player}
+      fallbackTitle={shown.title}
+      fallbackDetail={shown.artist}
+      lyrics={{
+        lines: displayLines,
+        synced,
+        currentLineId,
+        positionMs,
+        calibrationOffsetMs: offsetMs,
+        phase: lyrics.phase,
+        cause: lyrics.cause,
+        syncText: pill.text,
+      }}
+      isPlaying={fixture?.youtube ? fixture.youtube.status.status === "playing" : playing}
+      fixture={fixture?.youtube ? { tab: fixture.youtube.tab, query: fixture.youtube.query, results: fixture.youtube.results } : null}
+      onQueue={queueOp}
+      onPlayResult={(result) => addResult(result, true)}
+      onAddResult={(result) => addResult(result, false)}
+      onPlayPause={() => act({ kind: "playPause" })}
+      onPrevious={() => act({ kind: "previous" })}
+      onNext={() => act({ kind: "next" })}
+      onLeave={() => playerMode(false)}
+      onHide={() => {
+        if (!fixture) void invoke("hide_main");
+      }}
+      onMinimize={() => {
+        // Minimizing pauses the player (the window's own rule, `player::window`).
+        if (!fixture) void getCurrentWindow().minimize();
+      }}
+    />
+  {:else if surface === "bar"}
     <DockBar
       title={shown.title}
       cover={shown.cover}
@@ -281,35 +424,49 @@
     />
   {:else}
     <FloatingPanel>
-      {#if surface === "idle"}
-        <div class="idle" data-tauri-drag-region>
-          <p class="idle__title" data-tauri-drag-region>{t("nothingPlaying")}</p>
-          <p class="idle__detail" data-tauri-drag-region>{t("playSomething")}</p>
-        </div>
-      {:else}
-        <PlayingTwoCol
-          title={shown.title}
-          artist={shown.artist}
-          isPlaying={playing}
-          {positionMs}
-          {durationMs}
-          calibrationOffsetMs={offsetMs}
-          cover={shown.cover}
-          coverIsCss={shown.coverIsCss}
-          {lines}
-          lyricsSynced={synced}
-          {currentLineId}
-          lyricsPhase={lyrics.phase}
-          noLyricsCause={lyrics.cause}
-          onPlayPause={() => act({ kind: "playPause" })}
-          onPrevious={() => act({ kind: "previous" })}
-          onNext={() => act({ kind: "next" })}
-          onSeek={fixture ? undefined : seekToFraction}
-        />
-      {/if}
-      {#if !fixture}
-        <WindowControls visible={hovering} onClose={() => void getCurrentWindow().hide()} onDock={surface === "nolyrics" ? undefined : dock} />
-      {/if}
+      <!-- The bar and its search (`RegularWindow`); the surface under it, given the search to show in
+           the lyrics' place. -->
+      <RegularWindow
+        initial={fixture?.regular ?? null}
+        offline={fixture !== null}
+        width={chromeWidth}
+        idle={surface === "idle"}
+        onHide={() => {
+          if (!fixture) void invoke("hide_main");
+        }}
+        onMinimize={() => {
+          if (!fixture) void getCurrentWindow().minimize();
+        }}
+        onDock={surface === "nolyrics" ? undefined : fixture ? () => {} : dock}
+      >
+        {#snippet content(panel)}
+          {#if surface === "idle"}
+            <IdleScreen onOpenPlayer={() => playerMode(true)} />
+          {:else}
+            <PlayingTwoCol
+              title={shown.title}
+              artist={shown.artist}
+              isPlaying={playing}
+              {positionMs}
+              {durationMs}
+              calibrationOffsetMs={offsetMs}
+              cover={shown.cover}
+              coverIsCss={shown.coverIsCss}
+              {lines}
+              lyricsSynced={synced}
+              syncText={pill.text}
+              {currentLineId}
+              lyricsPhase={lyrics.phase}
+              noLyricsCause={lyrics.cause}
+              onPlayPause={() => act({ kind: "playPause" })}
+              onPrevious={() => act({ kind: "previous" })}
+              onNext={() => act({ kind: "next" })}
+              onSeek={fixture ? undefined : seekToFraction}
+              {panel}
+            />
+          {/if}
+        {/snippet}
+      </RegularWindow>
     </FloatingPanel>
   {/if}
 </main>
@@ -318,23 +475,5 @@
   #linea {
     position: fixed;
     inset: 0;
-  }
-  .idle {
-    display: grid;
-    place-content: center;
-    gap: 6px;
-    height: 100%;
-    padding: 24px;
-    text-align: center;
-  }
-  .idle__title {
-    margin: 0;
-    font: var(--font-heading);
-    color: var(--text-primary);
-  }
-  .idle__detail {
-    margin: 0;
-    font: var(--font-caption);
-    color: var(--text-secondary);
   }
 </style>

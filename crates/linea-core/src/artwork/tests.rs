@@ -12,16 +12,67 @@ fn data_url_sniffs_png_jpeg_and_webp() {
 
 #[test]
 fn data_url_refuses_other_hosts() {
-    assert!(allowed("https://is1-ssl.mzstatic.com/image/thumb/a/1200x1200bb.jpg"));
-    assert!(!allowed("http://is1-ssl.mzstatic.com/a.jpg"), "https only");
-    assert!(!allowed("https://evil.example/a.jpg"));
-    assert!(!allowed("https://mzstatic.com.evil.example/a.jpg"));
-    assert!(!allowed("file:///etc/passwd"));
+    assert_eq!(kind_of("https://is1-ssl.mzstatic.com/image/thumb/a/1200x1200bb.jpg"), Some(ImageKind::Cover));
+    assert_eq!(kind_of("http://is1-ssl.mzstatic.com/a.jpg"), None, "https only");
+    assert_eq!(kind_of("https://evil.example/a.jpg"), None);
+    assert_eq!(kind_of("https://mzstatic.com.evil.example/a.jpg"), None);
+    assert_eq!(kind_of("file:///etc/passwd"), None);
     // The URL parser turns "\\" into "/": this host is evil.example, whatever the text says.
-    assert!(!allowed("https://evil.example\\.mzstatic.com/a.jpg"));
-    assert!(!allowed("https://user@a.mzstatic.com/a.jpg"), "no userinfo");
-    assert!(!allowed("https://a.mzstatic.com:8443/a.jpg"), "no other port");
-    assert!(allowed("https://mzstatic.com/a.jpg"));
+    assert_eq!(kind_of("https://evil.example\\.mzstatic.com/a.jpg"), None);
+    assert_eq!(kind_of("https://user@a.mzstatic.com/a.jpg"), None, "no userinfo");
+    assert_eq!(kind_of("https://a.mzstatic.com:8443/a.jpg"), None, "no other port");
+    assert_eq!(kind_of("https://mzstatic.com/a.jpg"), Some(ImageKind::Cover));
+}
+
+#[test]
+fn ytimg_thumbnails_are_allowed_and_lookalikes_are_not() {
+    assert_eq!(kind_of("https://i.ytimg.com/vi/x/hqdefault.jpg"), Some(ImageKind::Thumbnail));
+    assert_eq!(kind_of("https://i.ytimg.com/vi/x/hq720.jpg?sqp=-oaymwEX&rs=AOn4CL"), Some(ImageKind::Thumbnail));
+    assert_eq!(kind_of("http://i.ytimg.com/vi/x/hqdefault.jpg"), None, "https only");
+    assert_eq!(kind_of("https://i.ytimg.com.evil.example/vi/x/hqdefault.jpg"), None);
+    assert_eq!(kind_of("https://i.ytimg.com:8443/vi/x/hqdefault.jpg"), None, "no other port");
+    assert_eq!(kind_of("https://user@i.ytimg.com/vi/x/hqdefault.jpg"), None, "no userinfo");
+    assert_eq!(kind_of("https://evil.i.ytimg.com/vi/x/hqdefault.jpg"), None, "that host only");
+    assert_eq!(kind_of("https://ytimg.com/vi/x/hqdefault.jpg"), None, "that host only");
+    assert!(ArtworkFetchError::NotAllowed.to_string().contains("mzstatic.com"));
+    assert!(ArtworkFetchError::NotAllowed.to_string().contains("i.ytimg.com"));
+}
+
+/// A song's square art, as YouTube Music's `music/get_queue` gives it (the fixture's own URL), is a
+/// thumbnail: allowed, never kept on disk; lookalikes of its host are not.
+#[test]
+fn song_art_on_yt3_is_a_thumbnail_and_lookalikes_are_not() {
+    let queue: serde_json::Value = serde_json::from_str(include_str!("../youtube/fixtures/ytm-queue-exhibitionism.json")).unwrap();
+    let song = queue["queueDatas"][0]["content"]["playlistPanelVideoRenderer"]["thumbnail"]["thumbnails"][5]["url"].as_str().unwrap();
+    assert!(song.starts_with("https://yt3.googleusercontent.com/") && song.ends_with("=w544-h544-l90-rj"), "{song}");
+    assert_eq!(kind_of(song), Some(ImageKind::Thumbnail));
+    assert_eq!(kind_of("http://yt3.googleusercontent.com/a=w544-h544-l90-rj"), None, "https only");
+    assert_eq!(kind_of("https://yt3.googleusercontent.com:8443/a=w544-h544"), None, "no other port");
+    assert_eq!(kind_of("https://user@yt3.googleusercontent.com/a=w544-h544"), None, "no userinfo");
+    assert_eq!(kind_of("https://yt3.googleusercontent.com.evil.example/a"), None);
+    assert_eq!(kind_of("https://evil.yt3.googleusercontent.com/a"), None, "that host only");
+    assert_eq!(kind_of("https://googleusercontent.com/a"), None, "that host only");
+    assert_eq!(kind_of("https://lh3.googleusercontent.com/a"), None, "not measured in YouTube Music's answers");
+    assert!(ArtworkFetchError::NotAllowed.to_string().contains("yt3.googleusercontent.com"));
+}
+
+#[tokio::test]
+async fn ytimg_thumbnails_are_not_kept_on_disk() {
+    // The host decides: a cover is kept, a video thumbnail is not (`ImageKind`: nothing of YouTube's on disk).
+    assert_eq!(kind_of("https://i.ytimg.com/vi/x/hqdefault.jpg"), Some(ImageKind::Thumbnail));
+    assert_eq!(kind_of("https://is1-ssl.mzstatic.com/image/thumb/a/1200x1200bb.jpg"), Some(ImageKind::Cover));
+    let dir = tempfile::tempdir().unwrap();
+    let thumbnail = format!("{}/vi/x/hqdefault.jpg", serve(&[0xFF, 0xD8, 0xFF, 1]).await);
+    let cover = format!("{}/cover.png", serve(&[0x89, b'P', b'N', b'G', 1]).await);
+    // The seam: the local server's host counts as i.ytimg.com, then as the iTunes CDN.
+    LOCAL_HOST_AS.set(Some(ImageKind::Thumbnail));
+    let fetched = artwork_data_url(&thumbnail, dir.path()).await.unwrap();
+    assert!(fetched.starts_with("data:image/jpeg;base64,"));
+    assert_eq!(std::fs::read_dir(dir.path()).map(|d| d.count()).unwrap_or(0), 0, "a thumbnail stays in memory");
+    LOCAL_HOST_AS.set(Some(ImageKind::Cover));
+    artwork_data_url(&cover, dir.path()).await.unwrap();
+    LOCAL_HOST_AS.set(None);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "a cover is kept on disk");
 }
 
 #[tokio::test]
@@ -53,21 +104,21 @@ async fn data_url_does_not_follow_redirects() {
     // The redirect points at a real cover: followed, the download would succeed.
     let elsewhere = format!("{}/cover.png", serve(&[0x89, b'P', b'N', b'G', 1]).await);
     let url = serve_raw(format!("HTTP/1.1 302 Found\r\nLocation: {elsewhere}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"), vec![]).await;
-    assert!(matches!(fetch_data_url(&url, dir.path()).await, Err(ArtworkFetchError::Http(_))));
+    assert!(matches!(fetch_data_url(&url, dir.path(), ImageKind::Cover).await, Err(ArtworkFetchError::Http(_))));
 }
 
 #[tokio::test]
 async fn data_url_refuses_a_declared_body_over_the_cap() {
     let dir = tempfile::tempdir().unwrap();
     let url = serve_raw("HTTP/1.1 200 OK\r\nContent-Length: 3000000\r\nConnection: close\r\n\r\n".into(), vec![0u8; 16]).await;
-    assert!(matches!(fetch_data_url(&url, dir.path()).await, Err(ArtworkFetchError::Size(_))));
+    assert!(matches!(fetch_data_url(&url, dir.path(), ImageKind::Cover).await, Err(ArtworkFetchError::Size(_))));
 }
 
 #[tokio::test]
 async fn data_url_stops_an_undeclared_body_past_the_cap() {
     let dir = tempfile::tempdir().unwrap();
     let url = serve_raw("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".into(), vec![0u8; 3 * 1024 * 1024]).await;
-    assert!(matches!(fetch_data_url(&url, dir.path()).await, Err(ArtworkFetchError::Size(_))));
+    assert!(matches!(fetch_data_url(&url, dir.path(), ImageKind::Cover).await, Err(ArtworkFetchError::Size(_))));
 }
 
 /// A local server answering every request with `body` (HTTP 200).
@@ -91,11 +142,11 @@ async fn serve(body: &'static [u8]) -> String {
 async fn data_url_downloads_once_then_reads_the_cache() {
     let dir = tempfile::tempdir().unwrap();
     let url = format!("{}/cover.png", serve(&[0x89, b'P', b'N', b'G', 1, 2, 3]).await);
-    let first = fetch_data_url(&url, dir.path()).await.unwrap();
+    let first = fetch_data_url(&url, dir.path(), ImageKind::Cover).await.unwrap();
     assert!(first.starts_with("data:image/png;base64,"));
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "cached on disk");
     // The same URL again comes from the disk.
-    let again = fetch_data_url(&url, dir.path()).await.unwrap();
+    let again = fetch_data_url(&url, dir.path(), ImageKind::Cover).await.unwrap();
     assert_eq!(first, again);
 }
 
@@ -116,4 +167,113 @@ async fn itunes_provider_failure_is_an_error_not_a_miss() {
     drop(listener);
     let provider = ItunesArtwork::with_base_url(url);
     assert!(provider.cover("the cure", "Olivia Rodrigo").await.is_err());
+}
+
+/// The owner's track (2026-12-15): Chrome playing a YouTube video reports the video's title and
+/// its channel. Searched as reported, iTunes finds nothing ("HarryStylesVEVO Harry Styles - …"
+/// gives 0 results), and the channel would discard the right result anyway.
+#[test]
+fn cover_identity_reads_the_song_out_of_a_youtube_title_and_channel() {
+    assert_eq!(
+        cover_identity("Harry Styles - Coming Up Roses (Official Video)", "HarryStylesVEVO"),
+        ("Coming Up Roses".to_string(), "Harry Styles".to_string())
+    );
+    // A channel without the artist in the title: only the channel suffix goes.
+    assert_eq!(cover_identity("Coming Up Roses (Official Video)", "HarryStylesVEVO"), ("Coming Up Roses (Official Video)".to_string(), "Harry Styles".to_string()));
+    assert_eq!(cover_identity("drivers license", "Olivia Rodrigo - Topic"), ("drivers license".to_string(), "Olivia Rodrigo".to_string()));
+}
+
+/// What a music app reports is kept as it is: a dash in its title is part of the song unless the
+/// part before it is the artist, and an artist that is not a channel name is never re-spaced.
+#[test]
+fn cover_identity_keeps_what_a_music_app_reports() {
+    assert_eq!(cover_identity("Coming Up Roses", "Harry Styles"), ("Coming Up Roses".to_string(), "Harry Styles".to_string()));
+    assert_eq!(cover_identity("Here Comes the Sun - Remastered 2009", "The Beatles"), ("Here Comes the Sun - Remastered 2009".to_string(), "The Beatles".to_string()));
+    assert_eq!(cover_identity("Counting Stars", "OneRepublic"), ("Counting Stars".to_string(), "OneRepublic".to_string()));
+    // The artist's name before the dash, the same artist reported: the song is what follows.
+    assert_eq!(cover_identity("Olivia Rodrigo - drivers license", "Olivia Rodrigo"), ("drivers license".to_string(), "Olivia Rodrigo".to_string()));
+    // A channel that is not the artist (a TV show): the title is left alone.
+    assert_eq!(
+        cover_identity("Olivia Rodrigo - drivers license (Live)", "Jimmy Kimmel Live"),
+        ("Olivia Rodrigo - drivers license (Live)".to_string(), "Jimmy Kimmel Live".to_string())
+    );
+}
+
+/// A local iTunes that keeps the `term` of every search and answers `body`.
+async fn serve_recording(body: &'static [u8]) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let terms = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = terms.clone();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut buf = [0u8; 4096];
+            let n = socket.read(&mut buf).await.unwrap_or(0);
+            let head = String::from_utf8_lossy(&buf[..n]).to_string();
+            let target = head.split_whitespace().nth(1).unwrap_or("").to_string();
+            let term = reqwest::Url::parse(&format!("http://x{target}")).ok().and_then(|u| u.query_pairs().find(|(k, _)| k == "term").map(|(_, v)| v.into_owned()));
+            seen.lock().unwrap().push(term.unwrap_or_default());
+            let reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = socket.write_all(reply.as_bytes()).await;
+            let _ = socket.write_all(body).await;
+        }
+    });
+    (url, terms)
+}
+
+#[tokio::test]
+async fn itunes_provider_finds_the_cover_of_a_youtube_video() {
+    let body = br#"{"resultCount":3,"results":[
+        {"artworkUrl100":"https://is1-ssl.mzstatic.com/image/thumb/H/source/100x100bb.jpg","trackName":"Coming Up Roses","artistName":"Harry Styles"},
+        {"artworkUrl100":"https://is1-ssl.mzstatic.com/image/thumb/P/source/100x100bb.jpg","trackName":"Coming Up Roses (Instrumental)","artistName":"Piano Dreamers"},
+        {"artworkUrl100":"https://is1-ssl.mzstatic.com/image/thumb/K/source/100x100bb.jpg","trackName":"Coming Up Roses","artistName":"Keira Knightley"}]}"#;
+    let (url, terms) = serve_recording(body).await;
+    let provider = ItunesArtwork::with_base_url(url);
+    let cover = provider.cover("Harry Styles - Coming Up Roses (Official Video)", "HarryStylesVEVO").await.unwrap();
+    assert_eq!(cover.as_deref(), Some("https://is1-ssl.mzstatic.com/image/thumb/H/source/1200x1200bb.jpg"));
+    assert_eq!(*terms.lock().unwrap(), vec!["Harry Styles Coming Up Roses".to_string()]);
+}
+
+/// The e2e's local servers (control builds: `LINEA_ITUNES_URL`, `LINEA_INNERTUBE_URL`): their images
+/// are allowed from their own origin only, exactly (scheme, host and port), and every other host keeps
+/// the usual rule.
+#[test]
+fn a_local_covers_origin_is_matched_exactly() {
+    assert!(same_origin("http://127.0.0.1:47912/cover/a/1200x1200bb.png", "http://127.0.0.1:47912"));
+    assert!(same_origin("http://127.0.0.1:47912/x", "http://127.0.0.1:47912/search"));
+    assert!(!same_origin("http://127.0.0.1:47913/x", "http://127.0.0.1:47912"));
+    assert!(!same_origin("https://127.0.0.1:47912/x", "http://127.0.0.1:47912"));
+    assert!(!same_origin("http://user@127.0.0.1:47912/x", "http://127.0.0.1:47912"));
+    assert!(!same_origin("http://127.0.0.1.evil.example:47912/x", "http://127.0.0.1:47912"));
+}
+
+#[tokio::test]
+async fn a_local_covers_origin_serves_covers_and_nothing_else_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = serve(&[0x89, b'P', b'N', b'G', 9]).await;
+    let url = format!("{base}/cover/1200x1200bb.png");
+    let local = LocalImages { covers: Some(&base), thumbnails: None };
+    assert!(matches!(artwork_data_url(&url, dir.path()).await, Err(ArtworkFetchError::NotAllowed)), "without the origin, refused");
+    let data = artwork_data_url_also(&url, dir.path(), local).await.unwrap();
+    assert!(data.starts_with("data:image/png;base64,"));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "a cover is kept on disk");
+    assert!(matches!(artwork_data_url_also("https://evil.example/a.jpg", dir.path(), local).await, Err(ArtworkFetchError::NotAllowed)));
+}
+
+/// The local YouTube Music's thumbnails (the song art of the e2e's 🔍) pass on its origin, as
+/// thumbnails: fetched, never written to disk; another local port is still refused.
+#[tokio::test]
+async fn a_local_thumbnails_origin_serves_thumbnails_kept_off_the_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = serve(&[0x89, b'P', b'N', b'G', 7]).await;
+    let other = serve(&[0x89, b'P', b'N', b'G', 8]).await;
+    let url = format!("{base}/yt3/lineasong01=w544-h544-l90-rj");
+    let local = LocalImages { covers: Some(&other), thumbnails: Some(&base) };
+    assert!(matches!(artwork_data_url(&url, dir.path()).await, Err(ArtworkFetchError::NotAllowed)), "without the origin, refused");
+    let data = artwork_data_url_also(&url, dir.path(), local).await.unwrap();
+    assert!(data.starts_with("data:image/png;base64,"));
+    assert_eq!(std::fs::read_dir(dir.path()).map(|d| d.count()).unwrap_or(0), 0, "a thumbnail stays in memory");
+    let elsewhere = LocalImages { covers: None, thumbnails: Some(&other) };
+    assert!(matches!(artwork_data_url_also(&url, dir.path(), elsewhere).await, Err(ArtworkFetchError::NotAllowed)));
 }

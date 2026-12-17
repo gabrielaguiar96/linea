@@ -6,13 +6,39 @@
 #   sh scripts/macos/capture-modes.sh <outDir>
 # Needs: target/debug/linea built with `--features control,tauri/custom-protocol`.
 set -eu
+# It opens the app's window over the desktop and captures the screen: a CI machine (CI=true) runs it,
+# a person only knowingly, with LINEA_ALLOW_WINDOWS=1 (AGENTS.md, rule 4).
+if [ "${CI:-}" != "true" ] && [ "${LINEA_ALLOW_WINDOWS:-}" != "1" ]; then
+  echo "capture-modes.sh opens the app's window and captures the screen: it runs in CI (CI=true) or with LINEA_ALLOW_WINDOWS=1" >&2
+  exit 2
+fi
 OUT="${1:-shots}"
 mkdir -p "$OUT"
 # LINEA_SYNC_OFFLINE=1: the audio sync of the fake tracks never reaches YouTube (see AGENTS.md).
-export LINEA_CACHE_DIR="$(mktemp -d)" LINEA_CONFIG_DIR="$(mktemp -d)" LINEA_SYNC_OFFLINE=1
+# LINEA_YT_FAKE=1: the YouTube surface frames the fake player, so its captures need no network.
+# The search goes to a local YouTube Music (tests/media/youtube-fake.ts), so its captures need no
+# network either; its pictures, in YouTube Music's shapes (a song's square art, a video's 16:9 frame),
+# come from the fake too, through the app's own `data:` command.
+# The lyrics come from a local LRCLIB and NetEase (tests/e2e/lyrics-fake.ts, `CAPTURE_TRACKS`) for the
+# app's whole life, so the waits below measure the app, never the network (AGENTS.md).
+export LINEA_CACHE_DIR="$(mktemp -d)" LINEA_CONFIG_DIR="$(mktemp -d)" LINEA_SYNC_OFFLINE=1 LINEA_YT_FAKE=1
+export LINEA_INNERTUBE_URL=http://127.0.0.1:47914
+export LINEA_LRCLIB_URL=http://127.0.0.1:47915 LINEA_NETEASE_URL=http://127.0.0.1:47915 LINEA_ITUNES_URL=http://127.0.0.1:47915
 APP=
-# The app goes first, then its fresh cache and config.
-trap '[ -z "$APP" ] || { kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; } || true; rm -rf "$LINEA_CACHE_DIR" "$LINEA_CONFIG_DIR" || true' EXIT
+SEARCH=
+LYRICS=
+# The app goes first, then the fakes, then the app's fresh cache and config.
+trap '[ -z "$APP" ] || { kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; } || true; [ -z "$SEARCH" ] || kill "$SEARCH" 2>/dev/null || true; [ -z "$LYRICS" ] || kill "$LYRICS" 2>/dev/null || true; rm -rf "$LINEA_CACHE_DIR" "$LINEA_CONFIG_DIR" || true' EXIT
+bun -e 'const { startYouTubeFake } = await import("./tests/media/youtube-fake.ts"); startYouTubeFake(47914); setInterval(() => {}, 1 << 30);' &
+SEARCH=$!
+bun -e 'const { startLrclibFake } = await import("./tests/media/lrclib-fake.ts"); const { CAPTURE_TRACKS } = await import("./tests/e2e/lyrics-fake.ts"); startLrclibFake(47915, CAPTURE_TRACKS); setInterval(() => {}, 1 << 30);' &
+LYRICS=$!
+# The lyrics fake answers before the app starts.
+tries=0
+until curl -sf -o /dev/null "http://127.0.0.1:47915/api/get?track_name=the%20cure&artist_name=Olivia%20Rodrigo"; do
+  tries=$((tries + 1)); [ $tries -gt 60 ] && { echo "the lyrics fake did not start"; exit 3; }
+  sleep 0.5
+done
 ./target/debug/linea > "$OUT/app.log" 2>&1 &
 APP=$!
 ctl() { bun tools/linea-ctl.ts "$@"; }
@@ -23,8 +49,34 @@ until ctl state >/dev/null 2>&1; do
 done
 
 shoot() { sleep "${2:-2.5}"; screencapture -x "$OUT/$1.png"; echo "captured $1"; }
+# The control server answers before the page has mounted (on a loaded CI Mac, seconds before): wait
+# for the element the capture needs, so a click never lands on a page that is not there yet.
+waitFor() {
+  tries=0
+  until ctl eval "String(!!document.querySelector('$1'))" 2>/dev/null | grep -q '"value": "true"'; do
+    tries=$((tries + 1)); [ $tries -gt 120 ] && { echo "the page never showed $1"; tail -30 "$OUT/app.log"; exit 3; }
+    sleep 0.5
+  done
+}
 
+waitFor "[data-player-tab=search]"
+tries=0
+until ctl window 2>/dev/null | grep -q '"visible": true'; do
+  tries=$((tries + 1)); [ $tries -gt 120 ] && { echo "the window never showed"; tail -30 "$OUT/app.log"; exit 3; }
+  sleep 0.5
+done
 shoot idle 1
+# The search over the idle screen: it takes the idle text's place (never drawn under it).
+typeSearch() {
+  ctl eval "(() => { const input = document.querySelector('[data-search-input]'); input.value = 'linea'; input.dispatchEvent(new Event('input', { bubbles: true })); return 'typed'; })()" >/dev/null
+  ctl click "[data-action=search]" >/dev/null
+  # The pictures come through the app's `data:` command: shoot once the first card has its picture.
+  waitFor "[data-result-index] [data-thumb] img"
+}
+ctl click "[data-player-tab=search]" >/dev/null
+typeSearch
+shoot idle-search
+ctl click "[data-player-tab=search]" >/dev/null
 # A dark cover, then a light one: the lyrics must stay legible on both.
 for track in "the cure|Olivia Rodrigo|dark" "Shake It Off|Taylor Swift|light"; do
   title="${track%%|*}"; rest="${track#*|}"; artist="${rest%%|*}"; tone="${rest#*|}"
@@ -35,6 +87,65 @@ for track in "the cure|Olivia Rodrigo|dark" "Shake It Off|Taylor Swift|light"; d
   ctl window --size 420x70 >/dev/null; shoot "bar-$tone"
   ctl window --size 600x600 >/dev/null
 done
+# The regular window's bar (✕, —, the dock; 🔍): its search, as a person types it, in the lyrics'
+# place, in one column and in two (where it owns the glass column and the cover darkens).
+ctl fake --title "the cure" --artist "Olivia Rodrigo" --duration 214000 --position 60000 >/dev/null
+ctl wait --state found --timeout 10000 >/dev/null
+ctl window --size 380x600 >/dev/null
+ctl click "[data-player-tab=search]" >/dev/null
+typeSearch
+shoot column-search
+ctl window --size 810x520 >/dev/null; shoot wide-search
+ctl click "[data-player-tab=search]" >/dev/null
+# Lyrics without timing while the audio sync runs (the fixture's audio, given to the offline sync):
+# the pill says "Syncing to the audio…" and the step. The model is not on this machine, so the step
+# is most likely "preparing the model"; whatever the pill says when it first shows the sync is shot.
+# No pill is a failure of the capture, never a capture without it.
+ctl fake --title "Linea sync fixture" --artist "Linea E2E" --duration 44000 --position 0 --paused --audio tests/media/fixtures/sync-fixture.m4a >/dev/null
+ctl wait --state found --timeout 10000 >/dev/null
+ctl window --size 380x600 >/dev/null
+tries=0
+until ctl eval "document.querySelector('[data-sync-status]')?.textContent ?? ''" | grep -q -e "Sincronizando" -e "Syncing"; do
+  tries=$((tries + 1)); [ $tries -gt 80 ] && { echo "no syncing pill"; tail -30 "$OUT/app.log"; exit 4; }
+  sleep 0.25
+done
+shoot column-syncing 0.5
+ctl window --size 810x520 >/dev/null; shoot wide-syncing 1
+ctl window --size 600x600 >/dev/null
 ctl fake --title "zzqx linea sem letra" --artist "Ninguém" --duration 180000 --position 0 >/dev/null
 ctl wait --state not-found --timeout 10000 >/dev/null
 shoot nolyrics 3
+
+# The YouTube surface, with a queue built by the CLI, and its six captures: beside and below, each with
+# the lyrics, the search and the queue. The runner's screen is 1024 × 768 with the window's left edge
+# at 212 and its top at 46, under the Dock from about 712: every shot is at most 812 wide (the mode's
+# own 960 × 600 would put the right of the panel off the screen) and at most 660 tall. `youtube` at
+# 800 × 600, the narrowest beside (at least 800 wide and 1.3 times wider than tall), where the video is
+# at its 480 × 270 minimum; beside at 810 × 520; below (the panel under the video) at 520 × 660.
+# The two items carry the fake's thumbnails (its `i.ytimg.com`-shaped frames), so the surface wears
+# its tint and the video's area its blurred thumbnail here too; the fake player's video is black.
+ctl fake --clear >/dev/null
+ctl player add --id lineaplay01 --title "Linea player one" --channel "Linea E2E" --duration 20000 --thumbnail "$LINEA_INNERTUBE_URL/vi/lineaplay01/hq720.jpg" >/dev/null
+ctl player add --id lineaplay02 --title "Linea player two" --channel "Linea E2E" --duration 20000 --thumbnail "$LINEA_INNERTUBE_URL/vi/lineaplay02/hq720.jpg" >/dev/null
+# The fake tracks last 20 s, so each group of shots starts the first item again: every shot shows it
+# playing, with "UP NEXT · 1", never the end of the track or the second one loading.
+playFirst() {
+  ctl player play 0 >/dev/null
+  ctl wait --player playing --timeout 30000 >/dev/null
+  ctl wait --state found --timeout 10000 >/dev/null
+}
+playFirst
+ctl window --size 800x600 >/dev/null; shoot youtube 3
+ctl window --size 810x520 >/dev/null; shoot youtube-beside-lyrics
+ctl window --size 520x660 >/dev/null; shoot youtube-below-lyrics
+ctl click "[data-player-tab=queue]" >/dev/null; shoot youtube-below-queue
+# The search, as a person types it (the input's own `input` event, then the button), in both layouts;
+# then the queue beside.
+playFirst
+ctl click "[data-player-tab=search]" >/dev/null
+typeSearch
+shoot youtube-below-search
+ctl window --size 810x520 >/dev/null; shoot youtube-beside-search
+playFirst
+ctl click "[data-player-tab=queue]" >/dev/null; shoot youtube-beside-queue
+ctl player clear >/dev/null

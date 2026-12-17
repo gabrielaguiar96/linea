@@ -86,3 +86,36 @@ fn stopped_before_the_spawn_lands_kills_the_new_adapter() {
     run_stream(control.clone(), spawn, |_| {}, || {});
     assert!(wait_until(|| !alive(marker), Duration::from_secs(2)), "no orphan from the race");
 }
+
+/// The Mac reader's wiring, with a fake adapter that reports a track and exits: each line reaches
+/// the cache through `Feed::report`, and the exit through `Feed::stopped`, so the track is held
+/// (still playing) while the adapter restarts, as `adapter_io` does.
+#[test]
+fn an_exiting_adapter_leaves_its_track_held_while_it_restarts() {
+    use super::{now_playing_from_payload, payload_from_stream_line, Feed};
+    use crate::latest::{now_ms, Latest};
+    use crate::own::{Os, OwnIdentity};
+    let line = r#"{"type":"data","payload":{"processIdentifier":7,"bundleIdentifier":"com.apple.Music","title":"Song","playing":true}}"#;
+    let own = OwnIdentity::for_os(Os::Mac, std::path::Path::new("/x/linea"), linea_core::player::OwnCell::default());
+    let feed = Arc::new(Feed::new(Latest::event_driven(own), Box::new(|_| true)));
+    let control = Arc::new(StreamControl::default());
+    let exits = Arc::new(AtomicUsize::new(0));
+    let (c, f, g, e) = (control.clone(), feed.clone(), feed.clone(), exits.clone());
+    let script = format!("printf '%s\\n' '{line}'");
+    let spawn = move || spawn_adapter("/bin/sh", &["-c".into(), script.clone()]);
+    let on_line = move |line: &str| {
+        let Some(payload) = payload_from_stream_line(line) else { return };
+        let read_at = now_ms();
+        f.report(&payload, now_playing_from_payload(&payload, read_at), read_at);
+    };
+    let on_exit = move || {
+        g.stopped(now_ms());
+        e.fetch_add(1, Ordering::SeqCst);
+    };
+    let thread = std::thread::spawn(move || run_stream(c, spawn, on_line, on_exit));
+    assert!(wait_until(|| exits.load(Ordering::SeqCst) >= 1, Duration::from_secs(5)));
+    let held = feed.latest.current();
+    control.stop();
+    assert!(wait_until(|| thread.is_finished(), Duration::from_secs(2)));
+    assert!(held.is_some_and(|np| np.title == "Song" && np.playing), "held, still playing, after the exit");
+}

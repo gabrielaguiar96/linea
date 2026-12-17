@@ -1,7 +1,11 @@
-// A local LRCLIB that knows one track: `/api/get` answers it in LRCLIB's wire format (camelCase),
-// anything else is a 404, and `/api/search` finds nothing. It also stands in for NetEase, whose
+// A local LRCLIB that knows a few tracks: `/api/get` answers each in LRCLIB's wire format
+// (camelCase), anything else is a 404, and `/api/search` finds nothing. It also stands in for NetEase, whose
 // search (`/api/search/get`) finds no song. A control build started with LINEA_LRCLIB_URL and
-// LINEA_NETEASE_URL pointing here asks no one else for lyrics (tests/e2e/sync.e2e.test.ts).
+// LINEA_NETEASE_URL pointing here asks no one else for lyrics (tests/e2e/*.e2e.test.ts).
+// It is the iTunes of the covers too (LINEA_ITUNES_URL, the same URL: the e2e runners set it):
+// `/search?term=` finds each known track whose artist and title are both in the term, in iTunes'
+// wire format, with a cover served from `/cover/<n>/<size>bb.png` (`cover-png.ts`).
+import { colourPair, coverPng, type Rgb } from "./cover-png";
 
 export interface FakeLyrics {
   title: string;
@@ -9,9 +13,19 @@ export interface FakeLyrics {
   durationMs: number;
   // The synced lyrics, as LRC text.
   lrc: string;
+  // Lyrics without timing: LRCLIB answers only `plainLyrics` (the sync then times them).
+  plain?: boolean;
+  // The cover's colours (top, bottom); a track without them gets a colour from its title.
+  cover?: [Rgb, Rgb];
 }
 
-export function startLrclibFake(port: number, track: FakeLyrics): { hits: () => number; neteaseHits: () => number; stop: () => void } {
+/** The track's cover colours, or a pair from its title. */
+function coverOf(track: FakeLyrics): [Rgb, Rgb] {
+  return track.cover ?? colourPair(track.title);
+}
+
+export function startLrclibFake(port: number, known: FakeLyrics | FakeLyrics[]): { hits: () => number; neteaseHits: () => number; stop: () => void } {
+  const tracks = Array.isArray(known) ? known : [known];
   let hits = 0;
   let neteaseHits = 0;
   const same = (a: string | null, b: string) => a?.trim().toLowerCase() === b.toLowerCase();
@@ -25,7 +39,21 @@ export function startLrclibFake(port: number, track: FakeLyrics): { hits: () => 
         return Response.json({ code: 200, result: { songs: [], songCount: 0 } });
       }
       if (url.pathname === "/api/search") return Response.json([]);
-      if (url.pathname === "/api/get" && same(url.searchParams.get("track_name"), track.title) && same(url.searchParams.get("artist_name"), track.artist)) {
+      if (url.pathname === "/search") {
+        const term = (url.searchParams.get("term") ?? "").toLowerCase();
+        const results = tracks
+          .map((t, n) => ({ t, n }))
+          .filter(({ t }) => term.includes(t.title.toLowerCase()) && term.includes(t.artist.toLowerCase()))
+          .map(({ t, n }) => ({ trackName: t.title, artistName: t.artist, artworkUrl100: `${url.origin}/cover/${n}/100x100bb.png` }));
+        return Response.json({ resultCount: results.length, results });
+      }
+      const cover = /^\/cover\/(\d+)\/\d+x\d+bb\.png$/.exec(url.pathname);
+      if (cover && tracks[Number(cover[1])]) {
+        const [top, bottom] = coverOf(tracks[Number(cover[1])]);
+        return new Response(coverPng(top, bottom), { headers: { "Content-Type": "image/png" } });
+      }
+      const track = tracks.find((t) => same(url.searchParams.get("track_name"), t.title) && same(url.searchParams.get("artist_name"), t.artist));
+      if (url.pathname === "/api/get" && track) {
         hits += 1;
         return Response.json({
           id: 1,
@@ -34,8 +62,8 @@ export function startLrclibFake(port: number, track: FakeLyrics): { hits: () => 
           albumName: null,
           duration: track.durationMs / 1000,
           instrumental: false,
-          plainLyrics: track.lrc.replace(/\[\d+:\d+(?:\.\d+)?\]/g, ""),
-          syncedLyrics: track.lrc,
+          plainLyrics: track.lrc.replace(/\[\d+:\d+(?:\.\d+)?\]\s*/g, ""),
+          syncedLyrics: track.plain ? null : track.lrc,
         });
       }
       return Response.json({ code: 404, name: "TrackNotFound", message: "Failed to find specified track" }, { status: 404 });

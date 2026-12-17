@@ -1,30 +1,106 @@
 mod app_state;
 mod media_commands;
+mod player;
 mod settings;
 mod window;
 #[cfg(feature = "control")]
 mod control;
 
+/// The frame server, for the embed gate example only (plan 5, Task 1).
+#[cfg(feature = "embed-gate")]
+pub use player::frame;
+
 use app_state::{get_state, start_ticker, AppContext};
 use media_commands::{artwork_data_url, control_media};
+use player::commands::{hide_main, player_add, player_choose, player_config, player_frame_ready, player_mode, player_queue, player_report, player_search};
 use settings::{get_settings, set_settings};
+use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default().manage(AppContext::new());
     #[cfg(feature = "control")]
-    let builder = builder.invoke_handler(tauri::generate_handler![get_state, control_media, artwork_data_url, get_settings, set_settings, control::server::control_dom_reply]);
+    control::log::init();
+    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    #[cfg(feature = "control")]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        get_state,
+        control_media,
+        artwork_data_url,
+        get_settings,
+        set_settings,
+        player_mode,
+        hide_main,
+        player_frame_ready,
+        player_search,
+        player_queue,
+        player_add,
+        player_choose,
+        player_report,
+        player_config,
+        control::server::control_dom_reply
+    ]);
     #[cfg(not(feature = "control"))]
-    let builder = builder.invoke_handler(tauri::generate_handler![get_state, control_media, artwork_data_url, get_settings, set_settings]);
-    builder
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        get_state,
+        control_media,
+        artwork_data_url,
+        get_settings,
+        set_settings,
+        player_mode,
+        hide_main,
+        player_frame_ready,
+        player_search,
+        player_queue,
+        player_add,
+        player_choose,
+        player_report,
+        player_config
+    ]);
+    let app = builder
         .on_window_event(window::hide_on_close)
         .setup(|app| {
+            // The player's sink needs the handle, and everything after counts on the context and
+            // on `main` (created here, not from the config, to have its `on_new_window`).
+            let context = AppContext::new(app.handle()).inspect_err(|error| startup_failed(&mut std::io::stderr(), error))?;
+            app.manage(context);
+            player::window::build_main(app.handle())?;
             window::install_tray(app.handle());
             start_ticker(app.handle());
+            #[cfg(unix)]
+            player::window::save_on_sigterm(app.handle());
             #[cfg(feature = "control")]
             control::server::start(app.handle().clone());
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+    // Every way out saves the player's position first (`player::window::before_exit`). That save is
+    // the player's last: `YouTubePlayer::quit` closes its outbox for good, so nothing is saved after
+    // it. Nothing here may call `api.prevent_exit()` on `ExitRequested`: the app would go on running
+    // with every later save silently dropped.
+    app.run(|app, event| {
+        if matches!(event, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
+            player::window::before_exit(app);
+        }
+        #[cfg(feature = "control")]
+        if matches!(event, tauri::RunEvent::Exit) {
+            control::log::exit_reached();
+        }
+    });
+}
+
+/// Why the app could not start, on stderr in every build: release builds have no log subscriber yet
+/// (plan 8 adds one), so a `tracing` event would go nowhere. Tauri's own panic message follows it.
+fn startup_failed(out: &mut impl std::io::Write, error: &std::io::Error) {
+    let _ = writeln!(out, "Linea cannot start: {error}");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_startup_failure_reaches_stderr() {
+        let mut out = Vec::new();
+        super::startup_failed(&mut out, &std::io::Error::other("the YouTube player's frame server could not listen on 127.0.0.1: denied"));
+        assert_eq!(String::from_utf8(out).unwrap(), "Linea cannot start: the YouTube player's frame server could not listen on 127.0.0.1: denied\n");
+    }
 }

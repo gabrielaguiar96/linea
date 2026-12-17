@@ -6,8 +6,10 @@ mod diag;
 pub mod identity;
 pub mod lyrics;
 pub mod playback;
+pub mod player;
 pub mod track_normalization;
 pub mod types;
+pub mod youtube;
 
 /// Where Linea keeps what it downloads: `$LINEA_CACHE_DIR`, else the OS cache dir for
 /// `app.linea.Linea`, else `<temp>/linea`. Lyrics go in `lyrics/`, covers in `artwork/`, the speech

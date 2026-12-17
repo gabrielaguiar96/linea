@@ -40,6 +40,43 @@ describe("webview security", () => {
     expect(dev).toContain("ws://localhost:5173");
     expect(dev).not.toContain("unsafe-eval");
   });
+
+  // The player's frame (plan 5) is the only addition: no remote script, image or connection.
+  test("the_global_csp_only_adds_the_player_frame", () => {
+    const before = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost";
+    const frame = "; frame-src http://localhost:*";
+    expect(conf.app.security.csp).toBe(before + frame);
+    expect(conf.app.security.devCsp).toBe(before + " ws://localhost:5173 http://localhost:5173" + frame);
+  });
+});
+
+describe("player mode", () => {
+  const conf = JSON.parse(readFileSync(join(TAURI, "tauri.conf.json"), "utf8"));
+
+  // The app creates `main` itself (for its `on_new_window`), from this same entry.
+  test("the_main_window_is_created_by_the_app", () => {
+    expect(conf.app.windows).toHaveLength(1);
+    expect(conf.app.windows[0]).toEqual({
+      label: "main",
+      create: false,
+      title: "Linea",
+      width: 600,
+      height: 600,
+      minWidth: 320,
+      minHeight: 54,
+      transparent: true,
+      decorations: false,
+      alwaysOnTop: true,
+      visibleOnAllWorkspaces: true,
+      resizable: true,
+      shadow: false,
+    });
+  });
+
+  // Without them WebKitGTK plays no audio and the YouTube player stays at -1.
+  test("deb_declares_the_gstreamer_codecs", () => {
+    expect(conf.bundle.linux.deb.depends).toEqual(expect.arrayContaining(["gstreamer1.0-plugins-bad", "gstreamer1.0-libav"]));
+  });
 });
 
 describe("macOS bundle config", () => {

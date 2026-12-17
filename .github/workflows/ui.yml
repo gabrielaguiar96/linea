@@ -8,6 +8,9 @@ on:
       - src-tauri/**
       - crates/**
       - scripts/macos/**
+      # The captures' fakes: lyrics (tests/e2e/lyrics-fake.ts) and YouTube search (tests/media/).
+      - tests/e2e/lyrics-fake.ts
+      - tests/media/**
       - .github/workflows/ui.yml
   workflow_dispatch:
 
@@ -15,7 +18,7 @@ jobs:
   ui-macos:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
@@ -23,11 +26,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile && bun run build
+      # Both builds: the release one (no `control`) has code of its own on this OS.
+      - run: cargo clippy -p linea --all-targets -- -D warnings
       - run: cargo clippy -p linea --all-targets --features control -- -D warnings
       - run: cargo build -p linea --features control,tauri/custom-protocol
       - name: Capture each mode of the real window
         run: sh scripts/macos/capture-modes.sh shots
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: ui-macos-shots
@@ -36,7 +41,7 @@ jobs:
   app-windows:
     runs-on: windows-2025
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
@@ -45,5 +50,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bun run build
+      # Both builds: the release one (no `control`) has code of its own on this OS.
+      - run: cargo clippy -p linea --all-targets -- -D warnings
       - run: cargo clippy -p linea --all-targets --features control -- -D warnings
       - run: cargo build -p linea
