@@ -109,7 +109,8 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
 /**
  * What still differs from the approved drawings, and why, at the top of the page (spec 6: the owner's
  * approval of the page is the gate). Nothing here is a question: every departure the drawings did not need
- * was fixed, and each one left has a reason grounded in a rule (the owner's, `AGENTS.md`'s or YouTube's).
+ * was fixed, and each one left says its reason. Only what `AGENTS.md` or YouTube ask is called a rule; the
+ * owner's decisions are named as the owner's, and today's behaviour, which this work does not change, as such.
  * Then what changed by the owner's decision of 2026-12-17, and what no frame draws. Each note shows its
  * capture next to its frame of the sheets (`frame` when the shot's own one is not the point).
  * `gallery-page.test.ts` checks every shot named is shot and that no note asks anything.
@@ -129,7 +130,7 @@ export const DRIFT_NOTES: DriftNotes = {
       shot: { name: "youtube-beside-search", tone: "dark" },
     },
     {
-      text: "Nas linhas estreitas da busca (a coluna e as janelas de 320 px), o \"+\" fica na altura do título e o detalhe pode terminar em reticências, porque com a miniatura mínima do YouTube não cabem na linha o \"+\" centrado e o detalhe inteiro.",
+      text: "Nas linhas estreitas da busca (a coluna e as janelas de 320 px), o \"+\" fica na altura do título e não no meio da linha, porque ao lado da miniatura mínima do YouTube não cabem o \"+\" centrado e a linha de detalhe inteira. Na coluna o detalhe das capturas aparece inteiro; nas janelas de 320 px nem ele cabe, e o nome do canal é cortado com reticências no meio da linha (\"Música · Josh... · 0:20\"), com o tipo e a duração inteiros.",
       shot: { name: "idle-search", tone: "dark" },
     },
     {
@@ -137,11 +138,11 @@ export const DRIFT_NOTES: DriftNotes = {
       shot: { name: "youtube-beside-search-800", tone: "dark" },
     },
     {
-      text: "A fila mostra \"Já tocadas\" porque as músicas tocadas continuam nela, numa seção própria e mais apagada que só aparece quando há alguma; o desenho mostrava uma fila que ainda não tinha tocado nada.",
+      text: "A fila mostra \"Já tocadas\" porque hoje as músicas tocadas continuam nela, e este trabalho não muda isso: ficam numa seção própria e mais apagada, que só aparece quando há alguma; o desenho mostrava uma fila que ainda não tinha tocado nada.",
       shot: { name: "youtube-below-queue", tone: "dark" },
     },
     {
-      text: "Com o vídeo ao lado numa janela de 1100 × 600, sobra fundo sob a linha de informação, porque a janela tem o tamanho que você escolhe e o vídeo fica sempre em 16:9.",
+      text: "Com o vídeo ao lado numa janela de 1100 × 600, sobra fundo sob a linha de informação, porque a janela tem o tamanho que você escolhe, como hoje (este trabalho não muda isso), e o vídeo fica sempre em 16:9.",
       shot: { name: "youtube-beside-lyrics", tone: "dark" },
     },
     {
@@ -149,7 +150,7 @@ export const DRIFT_NOTES: DriftNotes = {
       shot: { name: "youtube-loading", tone: "dark" },
     },
     {
-      text: "Um vídeo bloqueado não mostra \"Pulando para a próxima da fila…\", porque a fila avança na hora e o recado só fica na tela quando não há próxima.",
+      text: "Um vídeo bloqueado não mostra \"Pulando para a próxima da fila…\", porque hoje a fila avança na hora, e este trabalho não muda isso: o recado só fica na tela quando não há próxima.",
       shot: { name: "youtube-blocked", tone: "dark" },
     },
     {
@@ -190,7 +191,7 @@ export const DRIFT_NOTES: DriftNotes = {
       frame: { none: "nenhum quadro desenha a linha auxiliar" },
     },
     {
-      text: "Uma linha atual muito longa fica inteira, e as vizinhas que não cabem somem no esmaecimento da borda, nunca cortadas.",
+      text: "Uma linha atual muito longa fica inteira, e as vizinhas que não cabem inteiras somem, nunca cortadas.",
       shot: { name: "playing-long", tone: "light" },
       frame: { none: "nenhum quadro desenha uma linha de seis fileiras" },
     },
@@ -249,7 +250,7 @@ ${items.map(item).join("\n")}
   </ol>`;
   return `<div class="owner">
   <h2>O que ainda difere do desenho, e por quê</h2>
-  <p>Cada diferença que ficou tem um motivo: uma regra sua, do AGENTS.md ou do YouTube. A captura está ao lado do quadro do desenho.</p>
+  <p>Cada diferença que ficou diz o seu motivo. Regra é só o que o AGENTS.md ou o YouTube pedem; o que você decidiu vem como decisão sua, e o que o app já faz hoje vem como o comportamento de hoje, que este trabalho não muda. A captura está ao lado do quadro do desenho.</p>
 ${list(notes.kept)}
   <h3>Mudou por decisão sua em 2026-12-17</h3>
 ${list(notes.decided)}
