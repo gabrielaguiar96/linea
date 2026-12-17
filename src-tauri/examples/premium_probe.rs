@@ -134,7 +134,9 @@ fn prepare(window: &WebviewWindow, out: PathBuf, leg: Leg, done: mpsc::Sender<()
         COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BASIC, COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_NONE,
     };
     use windows_core::{w, Interface};
+    let records = out.clone();
     let sent = window.with_webview(move |webview| {
+        let out = records;
         // SAFETY: the WebView2 calls run on the webview's thread, where `with_webview` runs this.
         let level = unsafe {
             (|| -> windows_core::Result<i32> {
