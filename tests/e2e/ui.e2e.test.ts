@@ -151,7 +151,7 @@ function pageProcess(): number | null {
 }
 
 describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floating window, in the background", () => {
-  let lyrics: { stop: () => void } | null = null;
+  let lyrics: { release: (title: string) => void; stop: () => void } | null = null;
   beforeAll(() => {
     lyrics = startLyricsFake();
   });
@@ -294,28 +294,33 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
   }, TEST_LIMIT);
 
   test("retry_now_finds_the_lyrics_that_failed", async () => {
-    // LRCLIB answers the flaky song's first lookup with a 503: the lyrics did not load, the core retries
-    // in the background (the first retry 2 s after the failure, `retry_delay`), and the screen offers
-    // "Try again", which asks the core now.
+    // LRCLIB is down for the flaky song until the test lets it up: the lyrics did not load and wait for a
+    // retry (the core's own come with backoff, `retry_delay`, and fail too while it is down), and the
+    // screen offers "Try again", which asks the core now. While LRCLIB is down the lyrics can only be
+    // waiting, so the press reaches `retry_lyrics` while they are, however late a loaded machine runs it.
     await play("the cure", 60_000);
     expect(await windowAt(COLUMN)).toBe(true);
     const RETRIED = "lyrics retried now";
     const retriedBefore = appLogCount(RETRIED);
-    const t0 = Date.now();
     expect((await ctl("fake", "--title", "flaky song", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "15000")).code).toBe(0);
-    const pill = async () => (await evaluate("String(!!document.querySelector('[data-action=retryLyrics]'))")) === "true";
-    const deadline = Date.now() + HANG;
-    while (!(await pill()) && Date.now() < deadline) await Bun.sleep(20);
+    const pillEnabled = async () => (await evaluate("String(document.querySelector('[data-action=retryLyrics]')?.disabled === false)")) === "true";
+    expect(await until(pillEnabled)).toBe(true);
     expect((await ctl("click", "[data-action=retryLyrics]")).code).toBe(0);
-    expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
-    console.log(`MEASURE retry now ${process.platform}: found ${Date.now() - t0} ms after the track`);
-    // The button asked the core while the lyrics waited for a retry: `retry_lyrics` logs this line only
-    // then (hub.rs), and it lands its answer, so "found" after it is the button's. Read from the log,
-    // never from the clock: on a loaded machine the core's own retry (2 s after the failure) may win too.
-    const asked = await until(async () => appLogCount(RETRIED) === retriedBefore + 1, QUIET_MS);
+    // The press asked the core while the lyrics waited: `retry_lyrics` writes this line only then (hub.rs).
+    // Read from the log, never from the clock.
+    const asked = await until(async () => appLogCount(RETRIED) === retriedBefore + 1);
     // A red says why: the hub's lines from this track on (its detection, each resolution, the retry).
     if (!asked) console.log(`app.log from the flaky song:\n${appLogFrom("title=flaky song")}`);
     expect(asked).toBe(true);
+    // Its lookup failed too (LRCLIB is still down): the answer comes back and the pill is enabled again.
+    expect(await until(pillEnabled)).toBe(true);
+    // LRCLIB comes back: the next press finds the lyrics (unless the core's own retry got there first,
+    // which is why the click's answer is not checked).
+    lyrics!.release("flaky song");
+    const released = Date.now();
+    await ctl("click", "[data-action=retryLyrics]");
+    expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
+    console.log(`MEASURE retry now ${process.platform}: found ${Date.now() - released} ms after LRCLIB came back`);
     // Lyrics: the mini-player gives the window back.
     expect(await windowIs(COLUMN)).toBe(true);
     expect(await surfaceIs("column")).toBe(true);
