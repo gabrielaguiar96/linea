@@ -1,4 +1,4 @@
-<!-- Origem: lyric-overlay-plus 346c2e17:src/lib/PlayingTwoCol.svelte (sem fila, volume, aleatório e repetir; a busca da barra entra como `panel`; o selo é o `SyncPill` no retângulo da letra; o redesenho de 2026-12-16 troca a capa, o vidro e o fio por um fundo só, a letra grande à esquerda e o bloco de baixo) -->
+<!-- Origem: lyric-overlay-plus 346c2e17:src/lib/PlayingTwoCol.svelte (sem fila, volume, aleatório e repetir; a busca da barra entra como `panel`; o selo é o `SyncPill` no retângulo da letra; o redesenho de 2026-12-16 troca a capa, o vidro e o fio por um fundo só, a letra grande à esquerda e o bloco de baixo; em 2026-12-17 o fundo da coluna passa a ser a capa quase nítida) -->
 <script lang="ts">
   import { type Snippet } from "svelte";
   import Backdrop from "./Backdrop.svelte";
@@ -6,7 +6,7 @@
   import { t } from "./i18n";
   import { type LyricLine, instrumentalDisplayLines } from "./instrumental";
   import { fade } from "svelte/transition";
-  import { BOTTOM_BLOCK, LYRICS, SWITCH_MS, WIDE_COVER, lyricFontPx } from "./look";
+  import { BOTTOM_BLOCK, LYRICS, SWITCH_MS, WIDE_COVER, lyricFontPx, playingBackdrop } from "./look";
   import LyricLines from "./LyricLines.svelte";
   import LyricsStates from "./LyricsStates.svelte";
   import type { LyricsPhase } from "./lyricsPhase";
@@ -19,16 +19,18 @@
   import { lyricSeekFraction } from "./transport";
 
   /**
-   * "Tocando" na janela comum, no redesenho (spec 5.1, 5.2 itens 1 e 7): um fundo só (a capa borrada,
-   * `Backdrop`), a letra grande alinhada ao início entre a barra do topo e o bloco de baixo
-   * (`columnLayout`), e o bloco de baixo sempre à vista (`NowPlayingBlock`). Nesta ordem, de baixo para
-   * cima: fundo, corpo (a letra, os estados dela ou a busca da barra) e bloco.
+   * "Tocando" na janela comum, no redesenho (spec 5.1, 5.2 itens 1 e 7): um fundo só (`Backdrop`), a
+   * letra grande alinhada ao início entre a barra do topo e o bloco de baixo (`columnLayout`), e o bloco
+   * de baixo sempre à vista (`NowPlayingBlock`). Nesta ordem, de baixo para cima: fundo, corpo (a letra,
+   * os estados dela ou a busca da barra) e bloco. Na coluna, o fundo é a própria capa, quase nítida, sob
+   * um degradê que escurece até o bloco, e a letra tem uma sombra suave (decisão do dono, 2026-12-17).
    *
    * `layout="wide"` desenha o lado a lado (`wideLayout`): a capa nítida à esquerda, com título, artista,
-   * progresso e transporte embaixo, e a letra grande à direita, sobre o MESMO fundo. Uma janela larga e
-   * baixa demais para a capa (`wideLayout` dá `null`) desenha a coluna, que tem o bloco de baixo. A troca
-   * entre as duas disposições é um fade curto de entrada (`SWITCH_MS`), sem saída: a antiga some na hora,
-   * então nunca há dois transportes montados.
+   * progresso e transporte embaixo, e a letra grande à direita, sobre o fundo borrado (`playingBackdrop`
+   * escolhe o fundo pela disposição desenhada). Uma janela larga e baixa demais para a capa (`wideLayout`
+   * dá `null`) desenha a coluna, que tem o bloco de baixo e o fundo da coluna. A troca entre as duas
+   * disposições é um fade curto de entrada (`SWITCH_MS`), sem saída: a antiga some na hora, então nunca há
+   * dois transportes montados.
    *
    * `lines` chega CRU: as janelas instrumentais são fabricadas aqui (`instrumentalDisplayLines`), e a
    * linha atual é resolvida sobre a lista AUMENTADA. `words` chega sempre, como `[]` sem tempo por
@@ -142,6 +144,8 @@
   const fontPx = $derived(lyricFontPx(mode, frameWidth, textScale));
   const padX = $derived(wide ? 0 : PAD_X);
   const indent = $derived(wide ? 0 : LYRICS.columnIndent);
+  /** O fundo pela disposição desenhada; antes de medir, pela pedida (`playingBackdrop`). */
+  const backdrop = $derived(playingBackdrop(layout, frameWidth > 0 ? mode : null));
 
   /**
    * A duração do fade de entrada da camada. A primeira camada (a da abertura, quando a janela ainda não foi
@@ -179,7 +183,7 @@
 <!-- A janela INTEIRA arrasta, como no painel nativo; os botões, o progresso e as linhas que buscam não
      levam o atributo, e por isso continuam clicando em vez de arrastar. -->
 <div class="ptc" bind:clientWidth={frameWidth} bind:clientHeight={frameHeight} data-layout={layout} data-tauri-drag-region>
-  <Backdrop src={cover} aspect="square" />
+  <Backdrop src={cover} aspect="square" look={backdrop} />
 
   <!-- Tudo menos o fundo muda de disposição na troca: a chave remonta a camada, que entra em fade. -->
   <!-- A janela ainda não medida (0) não desenha camada: a primeira disposição já nasce a certa. -->
@@ -208,6 +212,7 @@
               {fontPx}
               {padX}
               {indent}
+              shadow={wide ? null : LYRICS.columnShadow}
               anchor={wide ? wide.anchor : 0.5}
               pill={pillShown}
               {reserveBand}
@@ -255,7 +260,6 @@
           <NowPlayingBlock
             {title}
             {artist}
-            {cover}
             {positionMs}
             {durationMs}
             {isPlaying}

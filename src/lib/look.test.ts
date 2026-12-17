@@ -1,6 +1,23 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_LYRIC_TEXT_SCALE, lyricTextScale } from "./design";
-import { INACTIVE_FLOOR, auxLook, bottomBlockHeight, cutLines, fadeAlpha, fadeMask, lineLook, lineMark, lyricFade, lyricFontPx, wordMark } from "./look";
+import {
+  BACKDROP,
+  INACTIVE_FLOOR,
+  SHARP_BACKDROP,
+  auxLook,
+  backdropFilter,
+  bottomBlockHeight,
+  cutLines,
+  fadeAlpha,
+  fadeMask,
+  lineLook,
+  lineMark,
+  lyricFade,
+  lyricFontPx,
+  playingBackdrop,
+  veilGradient,
+  wordMark,
+} from "./look";
 
 describe("look", () => {
   test("lyric_sizes_at_their_reference_widths", () => {
@@ -62,6 +79,33 @@ describe("look", () => {
     // The dots are drawn shapes, not text: the row carries no mark, so the gallery never looks for a
     // text box that is not there.
     expect(lineMark("current", "instrumental")).toBeNull();
+  });
+});
+
+describe("the backdrop by surface", () => {
+  test("the_column_wears_the_sharp_cover_and_side_by_side_the_blurred_one", () => {
+    // Owner, 2026-12-17: the column's background is the cover nearly sharp; side by side keeps the
+    // blurred one behind its own sharp cover. By the layout drawn, not the one asked for: a wide window
+    // too short for the cover draws the column, with the column's background.
+    expect(playingBackdrop("column", "column")).toBe("sharp");
+    expect(playingBackdrop("wide", "wide")).toBe("blurred");
+    expect(playingBackdrop("wide", "column")).toBe("sharp");
+    // Not measured yet: the layout asked for, so a wide window never shows the sharp cover for a frame.
+    expect(playingBackdrop("wide", null)).toBe("blurred");
+    expect(playingBackdrop("column", null)).toBe("sharp");
+  });
+
+  test("the_column_draws_the_approved_mockup", () => {
+    // coluna-capa-nitida-mockup: blur(2.5px) brightness(0.58), no saturation, the 640 px cover of a
+    // 600 px window, and the five-stop gradient down to the bottom block.
+    expect(backdropFilter(SHARP_BACKDROP)).toBe("blur(2.5px) saturate(1) brightness(0.58)");
+    expect(600 * SHARP_BACKDROP.scale).toBeCloseTo(640, 9);
+    expect(veilGradient(SHARP_BACKDROP)).toBe(
+      "linear-gradient(to bottom, rgba(0,0,0,0.25) 0%, rgba(0,0,0,0.2) 20%, rgba(0,0,0,0.35) 55%, rgba(0,0,0,0.75) 76%, rgba(0,0,0,0.88) 100%)",
+    );
+    // Every other surface: as before.
+    expect(backdropFilter(BACKDROP)).toBe("blur(60px) saturate(1.6) brightness(0.58)");
+    expect(veilGradient(BACKDROP)).toBe("linear-gradient(to bottom, rgba(0,0,0,0.1) 0%, rgba(0,0,0,0.3) 100%)");
   });
 });
 

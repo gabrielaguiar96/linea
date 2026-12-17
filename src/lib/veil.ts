@@ -1,10 +1,11 @@
 // The veil: the black the cover's backdrop needs on top of its own darkening so that white text keeps
-// its floors (`VEIL_FLOORS`) on the lightest part of the cover, and the single reader of a cover's cells.
+// its floors (`VEIL_FLOORS`) on the lightest part of the cover, for either look (`BACKDROP`, blurred, and
+// the column's `SHARP_BACKDROP`), and the single reader of a cover's cells.
 
 import { artworkDataUrl } from "./artwork";
 import { type RGB, contrastRatio, over, relativeLuminance } from "./contrast";
 import { waitUntilReadable } from "./coverTint";
-import { BACKDROP, NO_LYRICS, TOP_BAR, TOP_SCRIM, VEIL_FLOORS } from "./look";
+import { BACKDROP, type BackdropLook, NO_LYRICS, TOP_BAR, TOP_SCRIM, VEIL_FLOORS, lightestVeil } from "./look";
 import { type Stamp, stamped } from "./stamp";
 
 const WHITE: RGB = { r: 1, g: 1, b: 1 };
@@ -44,15 +45,15 @@ function readGrid(image: HTMLImageElement, source: { x: number; y: number; width
 }
 
 /**
- * A cover's cells, 0..1: a 16×16 grid ("square") or a 16×9 grid of the 16:9 crop ("16:9"). `null` when
- * any canvas step fails. The image must be readable (`waitUntilReadable`).
+ * A cover's cells, 0..1: a `cols` × `cols` grid ("square") or a `cols` × 9/16 of it grid of the 16:9 crop
+ * ("16:9"). `null` when any canvas step fails. The image must be readable (`waitUntilReadable`).
  */
-export function readCells(image: HTMLImageElement, aspect: "square" | "16:9"): RGB[] | null {
+export function readCells(image: HTMLImageElement, aspect: "square" | "16:9", cols: number = BACKDROP.cols): RGB[] | null {
   const width = image.naturalWidth;
   const height = image.naturalHeight;
   if (width < 1 || height < 1) return null;
   const source = aspect === "square" ? { x: 0, y: 0, width, height } : crop16x9(width, height);
-  return readGrid(image, source, 16, aspect === "square" ? 16 : 9);
+  return readGrid(image, source, cols, aspect === "square" ? cols : Math.round((cols * 9) / 16));
 }
 
 /**
@@ -75,30 +76,34 @@ export function readTopBand(image: HTMLImageElement, cols: number): RGB[] | null
   return readGrid(image, topBandRect(image.naturalWidth, image.naturalHeight), cols, rows);
 }
 
-/** Whether every floor holds over `cell` once the backdrop's brightness, its top veil and `extra` black are on it. */
-function floorsHold(cell: RGB, extra: number): boolean {
-  const lit: RGB = { r: cell.r * BACKDROP.brightness, g: cell.g * BACKDROP.brightness, b: cell.b * BACKDROP.brightness };
-  const bg = over(BLACK, extra, over(BLACK, BACKDROP.veilTop, lit));
+/**
+ * Whether every floor holds over `cell` once the look's brightness, the lightest black of its gradient
+ * (`lightestVeil`: text may sit anywhere) and `extra` black are on it.
+ */
+function floorsHold(cell: RGB, extra: number, look: BackdropLook): boolean {
+  const lit: RGB = { r: cell.r * look.brightness, g: cell.g * look.brightness, b: cell.b * look.brightness };
+  const bg = over(BLACK, extra, over(BLACK, lightestVeil(look), lit));
   const bgLuminance = relativeLuminance(bg);
   return VEIL_FLOORS.every(({ alpha, min }) => contrastRatio(relativeLuminance(over(WHITE, alpha, bg)), bgLuminance) >= min);
 }
 
 /**
- * How many cells of the cover's grid the backdrop's `blur()` spans (its standard deviation), in a
- * `width` × `height` window: the picture is shown to cover the window (`object-fit: cover`) and scaled by
- * `BACKDROP.scale`, so a cell is that width over the grid's 16 columns. A 16:9 grid is the full width of a
- * thumbnail, taken as 4:3 (YouTube's narrowest, with bars): the smallest picture, so the least blur, the
- * safe side. No size yet: 0, the raw grid.
+ * How many cells of the cover's grid the look's `blur()` spans (its standard deviation), in a `width` ×
+ * `height` window: the picture is shown to cover the window (`object-fit: cover`) and scaled by the look's
+ * `scale`, so a cell is that width over the grid's `cols`. A 16:9 grid is the full width of a thumbnail,
+ * taken as 4:3 (YouTube's narrowest, with bars): the smallest picture, so the least blur, the safe side.
+ * No size yet: 0, the raw grid. The blurred look's 60 px is 1.28 of its 16 cells in a 380 × 600 window;
+ * the sharp look's 2.5 px is half of one of its 128.
  */
-export function blurInCells(width: number, height: number, aspect: "square" | "16:9"): number {
+export function blurInCells(width: number, height: number, aspect: "square" | "16:9", look: BackdropLook = BACKDROP): number {
   if (width <= 0 || height <= 0) return 0;
-  const shown = Math.max(width, height * (aspect === "square" ? 1 : 4 / 3)) * BACKDROP.scale;
-  return BACKDROP.blurPx / (shown / 16);
+  const shown = Math.max(width, height * (aspect === "square" ? 1 : 4 / 3)) * look.scale;
+  return look.blurPx / (shown / look.cols);
 }
 
 /**
  * The cells as the backdrop draws them: blurred by a Gaussian of `sigma` cells, the edges held (the
- * picture runs past the window, `BACKDROP.scale`). A bright spot smaller than the blur never reaches the
+ * picture runs past the window, the look's `scale`). A bright spot smaller than the blur never reaches the
  * screen at its own brightness, so the veil is measured on these, not on the raw grid. `cols` across.
  */
 export function blurCells(cells: RGB[], cols: number, sigma: number): RGB[] {
@@ -134,20 +139,20 @@ export function blurCells(cells: RGB[], cols: number, sigma: number): RGB[] {
 /**
  * The extra black, from 0 to `BACKDROP.maxExtra` in steps of 0.01: the least that makes every floor
  * hold over the brightest cell (the lightest is the one that decides), once the cells are blurred as
- * the backdrop draws them (`blurCells`, `sigma` cells over a grid `cols` across; 0, the raw grid). The
- * model ignores `saturate`; if a capture fails a light cover that the model passes, one margin is added
- * to every floor, never a fix per cover.
+ * the look draws them (`blurCells`, `sigma` cells over the look's grid, `cols` across; 0, the raw grid),
+ * under the lightest black of the look's gradient. The model ignores `saturate`; if a capture fails a
+ * light cover that the model passes, one margin is added to every floor, never a fix per cover.
  */
-export function veilFor(cells: RGB[], sigma = 0, cols = 16): number {
-  const brightest = brightestOf(blurCells(cells, cols, sigma));
+export function veilFor(cells: RGB[], sigma = 0, look: BackdropLook = BACKDROP): number {
+  const brightest = brightestOf(blurCells(cells, look.cols, sigma));
   if (brightest === null) return BACKDROP.maxExtra;
-  if (!floorsHold(brightest, STEPS / 100)) return BACKDROP.maxExtra;
+  if (!floorsHold(brightest, STEPS / 100, look)) return BACKDROP.maxExtra;
   // The ratio only grows with the black, so the least passing step is found by bisection.
   let lo = -1;
   let hi = STEPS;
   while (hi - lo > 1) {
     const mid = Math.floor((lo + hi) / 2);
-    if (floorsHold(brightest, mid / 100)) hi = mid;
+    if (floorsHold(brightest, mid / 100, look)) hi = mid;
     else lo = mid;
   }
   return hi / 100;
@@ -192,14 +197,14 @@ async function loadReadable(src: string): Promise<HTMLImageElement | null> {
 }
 
 /**
- * The only reader of a cover's cells: loads it as the covers are loaded, reads it once readable and
- * stamps the cells with `src`. `null` when it cannot be read. A cover is read once, whoever asks: no
- * component opens a canvas of its own.
+ * The only reader of a cover's cells: loads it as the covers are loaded, reads it once readable on a grid
+ * `cols` across (`readCells`; the look's) and stamps the cells with `src`. `null` when it cannot be read.
+ * A cover is read once per grid, whoever asks: no component opens a canvas of its own.
  */
-export function coverCells(src: string, aspect: "square" | "16:9"): Promise<Stamp<RGB[]> | null> {
-  return remembered(`${aspect}|${src}`, async () => {
+export function coverCells(src: string, aspect: "square" | "16:9", cols: number = BACKDROP.cols): Promise<Stamp<RGB[]> | null> {
+  return remembered(`${aspect}${cols}|${src}`, async () => {
     const image = await loadReadable(src);
-    const cells = image && readCells(image, aspect);
+    const cells = image && readCells(image, aspect, cols);
     return cells ? { key: src, value: cells } : null;
   });
 }

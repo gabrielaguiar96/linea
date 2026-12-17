@@ -14,10 +14,11 @@
 
   /**
    * The lyrics, as every surface shows them: big, left-aligned (each line at its own start, `dir="auto"`),
-   * the current line white and the others receding by distance (`lineLook`), with no shadow, blend or
-   * scale. The current line rests at `anchor` of the scroller's height; blank space before the first line
-   * and after the last lets either reach it. Lyrics without timing start at the top, all at one look and
-   * at 85% of the size (`LYRICS.unsyncedScale`).
+   * the current line white and the others receding by distance (`lineLook`), with no blend or scale, and
+   * no shadow but the column's (`shadow`: over its nearly sharp cover, every line carries the soft one of
+   * `LYRICS.columnShadow`, faded with the line's opacity). The current line rests at `anchor` of the
+   * scroller's height; blank space before the first line and after the last lets either reach it. Lyrics
+   * without timing start at the top, all at one look and at 85% of the size (`LYRICS.unsyncedScale`).
    *
    * The sync pill and the scroller are siblings in this one parent: while `reserveBand`, the scroller starts
    * `SYNC_PILL_BAND` below the top whether or not the pill shows, so no line is ever under the pill and the
@@ -36,6 +37,7 @@
     fontPx,
     padX,
     indent = 0,
+    shadow = null,
     anchor = 0.5,
     pill,
     reserveBand,
@@ -54,6 +56,8 @@
     padX: number;
     /** More inset at each line's start (its own, by `dir="auto"`) and the pill's; the column's. */
     indent?: number;
+    /** The lines' `text-shadow` (the column's, `LYRICS.columnShadow`); `null`, none. */
+    shadow?: string | null;
     /** Where the current line rests, as a fraction of the scroller's height. */
     anchor?: number;
     /** `sync: false` for a pill that is not the audio sync's (the e2e reads only the sync's). */
@@ -249,6 +253,7 @@
     style:letter-spacing={LYRICS.tracking}
     style:line-height={LYRICS.lineHeight}
     style:gap="{LYRICS.gapEm}em"
+    style:text-shadow={shadow ?? undefined}
     style:mask-image={fadeMask(fadeTop, fadeBottom, fades)}
     style:-webkit-mask-image={fadeMask(fadeTop, fadeBottom, fades)}
     data-fade-top={fadeTop}
