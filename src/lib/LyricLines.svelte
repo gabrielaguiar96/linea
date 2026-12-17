@@ -312,6 +312,7 @@
             positionMs={lyricTimeMs}
             size={INSTRUMENTAL_LYRIC_DOTS.size}
             gap={INSTRUMENTAL_LYRIC_DOTS.gap}
+            track={INSTRUMENTAL_LYRIC_DOTS.track}
           />
         {:else if words.length > 0}
           <!-- Karaoke: marked by colour only (anything that changes the advance width reflows the line), its
