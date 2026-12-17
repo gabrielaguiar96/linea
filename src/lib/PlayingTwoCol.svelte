@@ -87,7 +87,7 @@
     lines?: LyricLine[];
     lyricsSynced?: boolean;
     approximateTiming?: boolean;
-    pill?: { text: string; kind: "working" | "done" | "plain"; step?: string | null } | null;
+    pill?: { text: string; kind: "working" | "done" | "plain"; label?: string | null; percent?: number | null } | null;
     reserveBand?: boolean;
     aux?: Record<string, string[]> | null;
     panel?: Snippet;

@@ -64,7 +64,7 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "youtube-below-lyrics-799": YT_BELOW,
   "youtube-lyrics-unsynced": YT_BESIDE,
   "youtube-lyrics-syncing": YT_BESIDE,
-  "youtube-lyrics-syncing-long": YT_BESIDE,
+  "youtube-lyrics-syncing-percent": YT_BESIDE,
   "youtube-sync-done": YT_BESIDE,
   "youtube-loading": YT_LOADING,
   "youtube-failed": YT_BLOCKED,

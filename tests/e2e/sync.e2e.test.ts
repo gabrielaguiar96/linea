@@ -260,7 +260,7 @@ describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background",
       expect((await ctl("action", "pause")).code).toBe(0);
       expect((await state()).lyrics.document?.synced).toBe(false);
 
-      // While the sync runs over lyrics without timing, the pill says so and names the step.
+      // While the sync runs over lyrics without timing, the pill says so (its step is in its label).
       let last = await state();
       const deadline = Date.now() + 150_000;
       while (Date.now() < deadline) {

@@ -62,8 +62,8 @@ export const SHOTS: Shot[] = [
   { fixture: "youtube-below-lyrics", width: 799, height: 536, group: "youtube", tones: BOTH, check: true, name: "youtube-below-lyrics-799", optics: BAR },
   { fixture: "youtube-lyrics-unsynced", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-lyrics-syncing", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
-  // The longest step: the whole pill is wider than the lyrics' 314 px at 960, so it shows its ring and the step alone.
-  { fixture: "youtube-lyrics-syncing-long", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
+  // A sync that knows its percent (preparing the model, 42%): the pill's ring is filled to it.
+  { fixture: "youtube-lyrics-syncing-percent", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-sync-done", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-loading", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-failed", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },

@@ -806,7 +806,7 @@
     - o `PlayerChrome` na largura inteira, com ✕ – à esquerda e sair, letra, fila e busca à direita;
     - as bandas continuam elementos vazios com `data-player-band` e `data-tauri-drag-region`.
   - **`PlayerFrame.svelte`:** só no rig, o bloco vazio mostra a miniatura do item atual, para a comparação com o desenho.
-  - **Sincronia concluída:** "✓ Sincronizada pelo áudio" é o `SyncPill` `done` na faixa reservada, por `SYNC_CUE_MS` (4 s), a regra de hoje.
+  - **Sincronia concluída:** "✓ Sincronizada" é o `SyncPill` `done` na faixa reservada, por `SYNC_CUE_MS` (4 s), a regra de hoje; "Sincronizada pelo áudio" fica no `aria-label` e no `title` (decisão do dono, 2026-12-17).
   - **`capture-modes.sh`:** as duas capturas do YouTube em 810×520 (`youtube-beside-lyrics` e `youtube-beside-search`) passam a 810×536. As duas da janela comum em 810×520 (`wide-search` e `wide-syncing`) ficam como estão.
   - **`player-youtube.e2e.test.ts`:** o `GRID` deixa de exigir o `.yt__backdrop` e de comparar o `rule.backdrop`. Ele passa a conferir que o `Backdrop` cobre a janela inteira (`{ 0, 0, innerWidth, innerHeight }`). Esse e2e só roda por `workflow_dispatch`; aqui ele passa pelo typecheck.
   - **Fixtures**, grupo `youtube`, `check: true`:

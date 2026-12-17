@@ -1,6 +1,6 @@
 // The small glass pill over the lyrics that tells what the audio sync is doing.
 
-import { type Locale, type StringKey, locale, t } from "./i18n";
+import { type Locale, locale, t } from "./i18n";
 import { APPROXIMATE_CUE_MS } from "./playhead";
 import type { SyncStatus } from "./state";
 
@@ -16,49 +16,49 @@ export const SYNC_CUE_MS = APPROXIMATE_CUE_MS;
 
 /**
  * The pill's text, or `null` for no pill. One rule for every surface that shows lyrics
- * (`PlayerLyrics` in the YouTube mode, `PlayingTwoCol` in the regular window):
+ * (`PlayerLyrics` in the YouTube mode, `PlayingTwoCol` in the regular window), in the owner's words
+ * (decision of 2026-12-17): a running sync says only "Syncing" ("Sincronizando"), a done one only
+ * "Synced" ("Sincronizada"); the step and the source are in the pill's label (`syncPillLabel`) and the
+ * percent in its ring (`syncPillPercent`), never in the text.
  * - no lines: no pill;
- * - lyrics without timing (`synced: false`) while a sync runs: "Syncing to the audio" and its step
- *   (finding the video, downloading, preparing the model with its percent, listening), the drawing's
- *   "Sincronizando pelo áudio · ouvindo" (lote 2, frame 5); where it does not fit, the pill shows the step
- *   alone (`syncPillStep`, `SyncPill`);
+ * - a sync running (finding the video, downloading, preparing the model, listening), over lyrics with or
+ *   without timing: "Syncing";
  * - lyrics without timing whose sync has not started yet (`sync: null`): no pill, since every
  *   found lyrics get a sync (`start_pending_sync`, once the duration is known; without one for
  *   `DURATION_WAIT_MS`, the hub says `unavailable("no-duration")`) and "no timing" would flash
- *   before "Syncing…";
+ *   before "Syncing";
  * - lyrics without timing whose sync ended and left them so (`unavailable`, or a `corrected` whose
  *   times could not be applied): they have no timing, said plainly. Only an ended sync says it;
- * - timed lyrics: the sync's status, if there is one; an ended one is a cue (`syncPillIsCue`).
+ * - timed lyrics whose sync ended: "Synced", or where their timing came from; a cue (`syncPillIsCue`).
  * App.svelte computes it once (`cuedSyncPill`) and hands the same text to both surfaces.
  */
 export function syncPill(hasLines: boolean, synced: boolean, sync: SyncStatus | null, loc: Locale = locale()): string | null {
-  if (!hasLines) return null;
-  if (!synced) {
-    if (sync === null) return null;
-    const step = syncStep(sync, loc);
-    return step === null ? t("unsynced", loc) : `${t("syncing", loc)} · ${step}`;
-  }
-  if (sync === null) return null;
-  const keys: Record<SyncStatus["status"], StringKey> = {
-    "finding-audio": "syncFindingAudio",
-    "downloading-audio": "syncDownloadingAudio",
-    preparing: "syncPreparing",
-    transcribing: "syncTranscribing",
-    corrected: "syncCorrected",
-    unavailable: "syncUnavailable",
-  };
-  return sync.status === "preparing" ? `${t(keys.preparing, loc)} ${Math.round(sync.percent)}%` : t(keys[sync.status], loc);
+  if (!hasLines || sync === null) return null;
+  if (syncStep(sync, loc) !== null) return t("syncing", loc);
+  if (!synced) return t("unsynced", loc);
+  return t(sync.status === "corrected" ? "syncCorrected" : "syncUnavailable", loc);
 }
 
 /**
- * The step alone of a pill that says "Syncing to the audio · <step>" (`syncPill`'s text ends with it), or
- * `null` for any other pill: what the pill shows where its whole text does not fit (`SyncPill`).
+ * The whole sentence the pill's short text stands for, as its `aria-label` and `title`, or `null` where
+ * the text already says it all: a running sync's step ("Syncing to the audio · preparing the model 42%"),
+ * and what a done sync did ("Synced to the audio"). Read with the same inputs as `syncPill`'s text.
  */
-export function syncPillStep(synced: boolean, sync: SyncStatus | null, loc: Locale = locale()): string | null {
-  return synced ? null : syncStep(sync, loc);
+export function syncPillLabel(synced: boolean, sync: SyncStatus | null, loc: Locale = locale()): string | null {
+  const step = syncStep(sync, loc);
+  if (step !== null) return `${t("syncingFull", loc)} · ${step}`;
+  return synced && sync?.status === "corrected" ? t("syncCorrectedFull", loc) : null;
 }
 
-/** The step of a running sync, or `null` once it has ended (corrected or unavailable). */
+/**
+ * The percent a running sync knows (preparing the model), which the pill's ring shows filled to it, or
+ * `null`, where the ring spins: one rule by the data.
+ */
+export function syncPillPercent(sync: SyncStatus | null): number | null {
+  return sync?.status === "preparing" ? Math.min(100, Math.max(0, sync.percent)) : null;
+}
+
+/** The step of a running sync, or `null` once it has ended (corrected or unavailable) or before it starts. */
 function syncStep(sync: SyncStatus | null, loc: Locale): string | null {
   switch (sync?.status) {
     case "finding-audio":
@@ -76,9 +76,9 @@ function syncStep(sync: SyncStatus | null, loc: Locale): string | null {
 
 /**
  * Whether the pill is a cue, shown for `SYNC_CUE_MS` and then gone, as the old "approximate timing"
- * pill was: the word of an ended sync over timed lyrics ("Synced to the audio", "Timing from the
- * lyrics source"), which tells something once and then leaves the lyrics alone. A running sync's
- * step stays while it runs, and lyrics without timing keep saying so (the reason their lines are grey).
+ * pill was: the word of an ended sync over timed lyrics ("Synced", "Timing from the lyrics source"),
+ * which tells something once and then leaves the lyrics alone. A running sync's pill stays while it
+ * runs, and lyrics without timing keep saying so (the reason their lines are grey).
  */
 export function syncPillIsCue(synced: boolean, sync: SyncStatus | null): boolean {
   return synced && (sync?.status === "corrected" || sync?.status === "unavailable");
