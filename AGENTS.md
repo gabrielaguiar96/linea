@@ -41,11 +41,13 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   `capture-modes.sh` takes that pair, on Linux only, as the leave to open its window; a `DISPLAY` of a real
   desk is never enough, and a Mac still needs `CI=true` or `LINEA_ALLOW_WINDOWS=1`:
   ```sh
+  bun run build
   cargo build -p linea --features control,tauri/custom-protocol
   LINEA_HEADLESS_ONLY=1 sh scripts/headless/run-linux.sh "sh scripts/macos/capture-modes.sh shots/linux"
   ```
   The Xvfb has no compositor, so those captures prove the sizes, not the transparency, shadow or corners (the
-  Mac's do).
+  Mac's do). The shots are cropped to the window by its place on the display (`scripts/headless/window-geometry.sh`,
+  needs `xdotool` and `xwininfo`) and the run is in pt-BR.
 - The gallery, for the eyes of whoever reviews the look: `bun run build && bun scripts/snapshots.ts [outDir]`
   (default `shots/gallery`) writes a PNG per screen and tone, `report.json` and an `index.html` that shows each
   capture next to its frame of the mockup sheets (`scripts/gallery-page.ts`).

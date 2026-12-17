@@ -6,6 +6,7 @@
 // It is the iTunes of the covers too (LINEA_ITUNES_URL, the same URL: the e2e runners set it):
 // `/search?term=` finds each known track whose artist and title are both in the term, in iTunes'
 // wire format, with a cover served from `/cover/<n>/<size>bb.png` (`cover-png.ts`).
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { colourPair, coverPng, type Rgb } from "./cover-png";
 
@@ -31,6 +32,9 @@ export interface FakeLyrics {
   absent?: boolean;
 }
 
+/** A `coverFile`, from the repo's root. */
+const coverPath = (file: string) => join(import.meta.dir, "../..", file);
+
 /** The track's cover colours, or a pair from its title. */
 function coverOf(track: FakeLyrics): [Rgb, Rgb] {
   return track.cover ?? colourPair(track.title);
@@ -38,6 +42,8 @@ function coverOf(track: FakeLyrics): [Rgb, Rgb] {
 
 export function startLrclibFake(port: number, known: FakeLyrics | FakeLyrics[]): { hits: () => number; neteaseHits: () => number; stop: () => void } {
   const tracks = Array.isArray(known) ? known : [known];
+  // A cover file that is not there fails now, with its name, not later as a broken image in a capture.
+  for (const t of tracks) if (t.coverFile && !existsSync(coverPath(t.coverFile))) throw new Error(`lrclib fake: coverFile not found: ${t.coverFile}`);
   let hits = 0;
   let neteaseHits = 0;
   /** Each track's lookups so far, for `failures`. */
@@ -63,7 +69,7 @@ export function startLrclibFake(port: number, known: FakeLyrics | FakeLyrics[]):
       }
       const cover = /^\/cover\/(\d+)\/\d+x\d+bb\.png$/.exec(url.pathname);
       if (cover && tracks[Number(cover[1])]?.coverFile) {
-        return new Response(Bun.file(join(import.meta.dir, "../..", tracks[Number(cover[1])].coverFile as string)), { headers: { "Content-Type": "image/jpeg" } });
+        return new Response(Bun.file(coverPath(tracks[Number(cover[1])].coverFile as string)), { headers: { "Content-Type": "image/jpeg" } });
       }
       if (cover && tracks[Number(cover[1])]) {
         const [top, bottom] = coverOf(tracks[Number(cover[1])]);

@@ -20,4 +20,8 @@ describe("lrclib fake covers", () => {
     const bytes = new Uint8Array(await res.arrayBuffer());
     expect([bytes[0], bytes[1]]).toEqual([0xff, 0xd8]);
   });
+
+  test("a_missing_coverFile_fails_at_setup_with_its_name", () => {
+    expect(() => startLrclibFake(PORT + 1, { title: "X", artist: "Y", durationMs: 1, lrc: "", coverFile: "tests/fixtures/covers/nope.jpg" })).toThrow("nope.jpg");
+  });
 });

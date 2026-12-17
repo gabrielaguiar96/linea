@@ -3,7 +3,7 @@
 // it starts is a stand-in on the PATH, so no display and no app exist whatever the script does. Linux only:
 // xvfb.sh reads /proc.
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -29,9 +29,13 @@ describe("run-linux.sh", () => {
       env: { PATH: `${stubs}:/usr/bin:/bin`, HOME: dir, LINEA_HEADLESS_ONLY: "1", LINEA_APP_BIN: join(stubs, "app") },
       timeout: 20_000,
     });
-    expect(run.stderr.toString()).toBe("");
-    expect(run.stdout.toString().trim()).toBe("ran:1::97::97");
-    expect(run.exitCode).toBe(0);
-    expect(existsSync(mark)).toBe(false);
+    try {
+      expect(run.stderr.toString()).toBe("");
+      expect(run.stdout.toString().trim()).toBe("ran:1::97::97");
+      expect(run.exitCode).toBe(0);
+      expect(existsSync(mark)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
