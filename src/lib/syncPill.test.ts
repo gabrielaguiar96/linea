@@ -1,31 +1,42 @@
 import { describe, expect, test } from "bun:test";
 import { PILL } from "./look";
-import { SYNC_CUE_MS, SYNC_PILL_BAND, shownSyncPill, syncPill, syncPillIsCue, syncPillKind, syncPillStep } from "./syncPill";
+import { SYNC_CUE_MS, SYNC_PILL_BAND, shownSyncPill, syncPill, syncPillIsCue, syncPillKind, syncPillLabel, syncPillPercent } from "./syncPill";
 
 describe("syncPill", () => {
-  test("plain lyrics while a sync runs say it is syncing and the step", () => {
-    // The drawing's copy (lote 2, frame 5): "Sincronizando pelo áudio · ouvindo".
-    expect(syncPill(true, false, { status: "finding-audio" }, "pt-BR")).toBe("Sincronizando pelo áudio · procurando o vídeo");
-    expect(syncPill(true, false, { status: "downloading-audio" }, "pt-BR")).toBe("Sincronizando pelo áudio · baixando");
-    expect(syncPill(true, false, { status: "preparing", percent: 41.6 }, "pt-BR")).toBe("Sincronizando pelo áudio · preparando o modelo 42%");
-    expect(syncPill(true, false, { status: "transcribing" }, "pt-BR")).toBe("Sincronizando pelo áudio · ouvindo");
-    expect(syncPill(true, false, { status: "transcribing" }, "en")).toBe("Syncing to the audio · listening");
-  });
+  const RUNNING = [{ status: "finding-audio" }, { status: "downloading-audio" }, { status: "preparing", percent: 41.6 }, { status: "transcribing" }] as const;
 
-  test("the step alone is the end of that text, and only that text has one", () => {
-    const syncs = [{ status: "finding-audio" }, { status: "downloading-audio" }, { status: "preparing", percent: 41.6 }, { status: "transcribing" }] as const;
-    for (const loc of ["pt-BR", "en"] as const) {
-      for (const sync of syncs) {
-        const step = syncPillStep(false, sync, loc);
-        expect(step).not.toBeNull();
-        expect(syncPill(true, false, sync, loc)?.endsWith(` · ${step}`)).toBe(true);
+  test("a running sync says only that it is syncing, over lyrics with or without timing", () => {
+    // The owner's decision (2026-12-17): "Sincronizando", the step out of the text.
+    for (const sync of RUNNING) {
+      for (const synced of [false, true]) {
+        expect(syncPill(true, synced, sync, "pt-BR")).toBe("Sincronizando");
+        expect(syncPill(true, synced, sync, "en")).toBe("Syncing");
       }
     }
-    expect(syncPillStep(false, { status: "preparing", percent: 41.6 }, "pt-BR")).toBe("preparando o modelo 42%");
-    // No step: no sync yet, an ended one, or timed lyrics (their pill is one phrase).
-    expect(syncPillStep(false, null, "en")).toBeNull();
-    expect(syncPillStep(false, { status: "unavailable", reason: "no-equivalent" }, "en")).toBeNull();
-    expect(syncPillStep(true, { status: "transcribing" }, "en")).toBeNull();
+  });
+
+  test("the step is in the label, the whole sentence the text stands for", () => {
+    expect(syncPillLabel(false, { status: "finding-audio" }, "pt-BR")).toBe("Sincronizando pelo áudio · procurando o vídeo");
+    expect(syncPillLabel(false, { status: "downloading-audio" }, "pt-BR")).toBe("Sincronizando pelo áudio · baixando");
+    expect(syncPillLabel(true, { status: "preparing", percent: 41.6 }, "pt-BR")).toBe("Sincronizando pelo áudio · preparando o modelo 42%");
+    expect(syncPillLabel(false, { status: "transcribing" }, "pt-BR")).toBe("Sincronizando pelo áudio · ouvindo");
+    expect(syncPillLabel(true, { status: "transcribing" }, "en")).toBe("Syncing to the audio · listening");
+    // A done sync's label says what it did; a pill whose text says it all has none.
+    expect(syncPillLabel(true, { status: "corrected" }, "pt-BR")).toBe("Sincronizada pelo áudio");
+    expect(syncPillLabel(true, { status: "unavailable", reason: "no-equivalent" }, "en")).toBeNull();
+    expect(syncPillLabel(false, { status: "corrected" }, "en")).toBeNull();
+    expect(syncPillLabel(false, { status: "unavailable", reason: "no-equivalent" }, "en")).toBeNull();
+    expect(syncPillLabel(false, null, "en")).toBeNull();
+  });
+
+  test("the ring fills to the percent the sync knows, and spins without one", () => {
+    expect(syncPillPercent({ status: "preparing", percent: 41.6 })).toBe(41.6);
+    expect(syncPillPercent({ status: "preparing", percent: 130 })).toBe(100);
+    expect(syncPillPercent({ status: "preparing", percent: -3 })).toBe(0);
+    for (const sync of [{ status: "finding-audio" }, { status: "downloading-audio" }, { status: "transcribing" }, { status: "corrected" }] as const) {
+      expect(syncPillPercent(sync)).toBeNull();
+    }
+    expect(syncPillPercent(null)).toBeNull();
   });
 
   test("plain lyrics whose sync ended without timing them say plainly they have no timing", () => {
@@ -37,14 +48,14 @@ describe("syncPill", () => {
     expect(syncPill(true, false, null, "en")).toBeNull();
     // The order the app sees: the lyrics land, then the sync's first status.
     const seen = [null, { status: "finding-audio" } as const].map((sync) => syncPill(true, false, sync, "en"));
-    expect(seen).toEqual([null, "Syncing to the audio · finding the video"]);
+    expect(seen).toEqual([null, "Syncing"]);
   });
 
-  test("timed lyrics show the sync's status, and nothing without one", () => {
+  test("timed lyrics show the sync's word, and nothing without one", () => {
     expect(syncPill(true, true, null, "en")).toBeNull();
-    expect(syncPill(true, true, { status: "downloading-audio" }, "en")).toBe("Downloading the audio to sync…");
-    expect(syncPill(true, true, { status: "preparing", percent: 7 }, "en")).toBe("Preparing the sync 7%");
-    expect(syncPill(true, true, { status: "corrected" }, "pt-BR")).toBe("Sincronizada pelo áudio");
+    expect(syncPill(true, true, { status: "corrected" }, "pt-BR")).toBe("Sincronizada");
+    expect(syncPill(true, true, { status: "corrected" }, "en")).toBe("Synced");
+    expect(syncPill(true, true, { status: "unavailable", reason: "no-equivalent" }, "pt-BR")).toBe("Tempo da fonte da letra");
   });
 
   test("no lines, no pill", () => {
@@ -64,7 +75,7 @@ describe("the pill's cue", () => {
     expect(shownSyncPill(text, true, SYNC_CUE_MS)).toBeNull();
   });
 
-  test("a running sync's step and plain lyrics' 'no timing' stay while they hold", () => {
+  test("a running sync's pill and plain lyrics' 'no timing' stay while they hold", () => {
     for (const sync of [{ status: "finding-audio" }, { status: "downloading-audio" }, { status: "preparing", percent: 3 }, { status: "transcribing" }] as const) {
       expect(syncPillIsCue(true, sync)).toBe(false);
       expect(syncPillIsCue(false, sync)).toBe(false);

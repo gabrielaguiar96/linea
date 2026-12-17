@@ -109,7 +109,8 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
   - os títulos de seção vêm em maiúsculas, 11 px, peso 700, espaçamento 0,06 em e branco 50%.
 - **Selos** (sincronia, letra sem tempo):
   - pílula de 26 px de altura, fundo branco 14%, texto 12 px com peso 550;
-  - um indicador girando enquanto trabalha e ✓ ao terminar;
+  - um indicador girando enquanto trabalha e ✓ ao terminar; quando a sincronia sabe a porcentagem (preparando o modelo), o anel se enche até ela em vez de girar;
+  - o texto da sincronia é curto: "Sincronizando" enquanto ela trabalha e "Sincronizada" ao terminar, sem "pelo áudio" nem o passo à vista; a frase inteira ("Sincronizando pelo áudio · preparando o modelo 42%", "Sincronizada pelo áudio") fica no `aria-label` e no `title` do selo [decisão do dono, 2026-12-17];
   - o selo ocupa uma faixa **reservada** acima da letra, então a letra não pula 44 px quando ele aparece ou some [autor: resolve a pergunta dos 44 px, que o dono não chegou a responder].
 - **Janela:** cantos de 18 px (`--panel-radius`, que já existe) e a sombra atual.
 
@@ -170,7 +171,7 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
     - Estados da busca, no mesmo estilo dos da letra, com o texto de hoje: "buscando", "nada encontrado", "sem rede" e "a busca mudou".
 11. **Estados do player do YouTube** (lote 2, quadro 9):
     - **carregando, falhou e vídeo bloqueado** aparecem na linha de informação sob o vídeo, no lugar do artista, como hoje (o título continua), com o estilo novo e o texto de hoje [autor: o desenho os punha dentro do retângulo do vídeo, mas o `iframe` precisa continuar montado e visível, e nada pode ficar por cima dele; o retângulo continua sendo do YouTube];
-    - **sincronia concluída:** "✓ Sincronizada pelo áudio" por 4 s, na faixa reservada do selo.
+    - **sincronia concluída:** "✓ Sincronizada" por 4 s, na faixa reservada do selo; "Sincronizada pelo áudio" fica no `aria-label` e no `title` [decisão do dono, 2026-12-17].
 
 ### 5.3 Textos
 
