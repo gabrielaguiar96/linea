@@ -19,6 +19,14 @@ export function columnLayout(width: number, height: number): { lyrics: Rect; blo
 }
 
 /**
+ * Where the column rests the current line's middle, as a share of its scroller (the lyrics under the sync
+ * pill's band): at 380 x 600, 48 + 42 + 0.435 x 375 = 253 px from the window's top, where
+ * `coluna-capa-nitida.png` draws it (its ink's middle at 255, and the ink sits 2 px under the line box's
+ * middle, as ours does). The scroller's middle (0.5) put it 24.5 px lower than the drawing.
+ */
+export const COLUMN_ANCHOR = 0.435;
+
+/**
  * The scroll that rests the current line's middle at `anchor` of the scroller's height (`row` measured
  * from the scroller: its `offsetTop` and `offsetHeight`), but never with its top under the top fade
  * (`clearTop` px): a line taller than the room above the anchor (a long one, wrapped on many rows) starts
