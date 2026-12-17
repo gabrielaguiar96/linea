@@ -37,15 +37,21 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 # Control builds only: the test's `window.open` from the player's frame, which comes from no gesture,
 # must reach `on_new_window` (WebKitGTK blocks it by default, and wry leaves that setting alone).
 # Every build: a new window from a gesture (a press on the webview) always opens (player::window).
+# Every build: the YouTube frame's cookie policy and signing out of YouTube (player::premium).
 [target.'cfg(target_os = "linux")'.dependencies]
-webkit2gtk = { version = "3.1", optional = true }
+webkit2gtk = "3.1"
 gtk = "0.19"
 
 # A new window from a gesture always opens (player::window): the presses the app gets (macOS), and
 # WebView2's own IsUserInitiated (Windows), the versions Tauri's webview already uses.
+# The YouTube frame's cookies (player::premium): the default data store's tracking prevention, and its
+# records for signing out; the versions wry already uses.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "block2"] }
 block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSSet", "NSString"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "WKWebsiteDataStore", "WKWebsiteDataRecord"] }
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
@@ -53,7 +59,7 @@ windows-core = "0.62"
 
 [features]
 # Control CLI (spec 7.4): development builds only, never in release.
-control = ["dep:webkit2gtk", "dep:tracing-subscriber"]
+control = ["dep:tracing-subscriber"]
 # The embed gate (plan 5, Task 1): only the `embed_gate` example, never the app.
 embed-gate = []
 
