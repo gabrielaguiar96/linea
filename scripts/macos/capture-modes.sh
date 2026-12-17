@@ -2,13 +2,22 @@
 # Capture the real floating window in each mode, on a Mac with a desktop (the CI machine): the app
 # runs with the control endpoint, a fake track plays, the window is resized through the CLI, and
 # the whole screen is captured, so the transparency and the shadow over the wallpaper show.
+# On Linux it runs under the Xvfb that scripts/headless/run-linux.sh started (LINEA_HEADLESS_ONLY=1), and
+# the screen is grabbed from that display: no compositor there, so no transparency, shadow or corners.
 #
 #   sh scripts/macos/capture-modes.sh <outDir>
+#   LINEA_HEADLESS_ONLY=1 sh scripts/headless/run-linux.sh "sh scripts/macos/capture-modes.sh <outDir>"
 # Needs: target/debug/linea built with `--features control,tauri/custom-protocol`.
 set -eu
 # It opens the app's window over the desktop and captures the screen: a CI machine (CI=true) runs it,
-# a person only knowingly, with LINEA_ALLOW_WINDOWS=1 (AGENTS.md, rule 4).
-if [ "${CI:-}" != "true" ] && [ "${LINEA_ALLOW_WINDOWS:-}" != "1" ]; then
+# a person only knowingly, with LINEA_ALLOW_WINDOWS=1 (AGENTS.md, rule 4). The third way in is the Linux
+# runner's own Xvfb: LINEA_HEADLESS=1 with XVFB_DISPLAY equal to DISPLAY, a pair only run-linux.sh sets,
+# once it started that server. A DISPLAY of a real desk is never enough, and a Mac never qualifies.
+headless=
+if [ "${LINEA_HEADLESS:-}" = "1" ] && [ "$(uname -s)" = "Linux" ] && [ -n "${XVFB_DISPLAY:-}" ] && [ "${XVFB_DISPLAY:-}" = "${DISPLAY:-}" ]; then
+  headless=1
+fi
+if [ "${CI:-}" != "true" ] && [ "${LINEA_ALLOW_WINDOWS:-}" != "1" ] && [ -z "$headless" ]; then
   echo "capture-modes.sh opens the app's window and captures the screen: it runs in CI (CI=true) or with LINEA_ALLOW_WINDOWS=1" >&2
   exit 2
 fi
@@ -48,7 +57,21 @@ until ctl state >/dev/null 2>&1; do
   sleep 0.5
 done
 
-shoot() { sleep "${2:-2.5}"; screencapture -x "$OUT/$1.png"; echo "captured $1"; }
+# macOS grabs the whole screen (the shadow and the desktop show). Linux grabs the Xvfb's display (1280 × 800,
+# from run-linux.sh) and keeps the window's own rectangle: with no window manager the window sits at the
+# display's origin, and its size is the one the app reports (`ctl window`), so a capture's size is the mode's.
+shoot() {
+  sleep "${2:-2.5}"
+  if [ "$(uname -s)" = "Linux" ]; then
+    win=$(ctl window 2>/dev/null | tr -d ' \n')
+    w=$(echo "$win" | sed -n 's/.*"width":\([0-9]*\).*/\1/p'); h=$(echo "$win" | sed -n 's/.*"height":\([0-9]*\).*/\1/p')
+    crop=; [ -z "$w" ] || [ -z "$h" ] || crop="crop=$w:$h:0:0"
+    ffmpeg -y -loglevel error -draw_mouse 0 -f x11grab -video_size 1280x800 -i "$DISPLAY" -frames:v 1 ${crop:+-vf "$crop"} "$OUT/$1.png"
+  else
+    screencapture -x "$OUT/$1.png"
+  fi
+  echo "captured $1"
+}
 # The control server answers before the page has mounted (on a loaded CI Mac, seconds before): wait
 # for the element the capture needs, so a click never lands on a page that is not there yet.
 waitFor() {

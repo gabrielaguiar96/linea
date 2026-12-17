@@ -6,6 +6,7 @@
 // It is the iTunes of the covers too (LINEA_ITUNES_URL, the same URL: the e2e runners set it):
 // `/search?term=` finds each known track whose artist and title are both in the term, in iTunes'
 // wire format, with a cover served from `/cover/<n>/<size>bb.png` (`cover-png.ts`).
+import { join } from "node:path";
 import { colourPair, coverPng, type Rgb } from "./cover-png";
 
 export interface FakeLyrics {
@@ -18,6 +19,9 @@ export interface FakeLyrics {
   plain?: boolean;
   // The cover's colours (top, bottom); a track without them gets a colour from its title.
   cover?: [Rgb, Rgb];
+  // A file (a path from the repo's root) that is this track's cover, served as `image/jpeg` in place of the
+  // generated PNG (the CC BY covers of the captures, tests/fixtures/covers). The app tells the type by the bytes.
+  coverFile?: string;
   // LRCLIB is down for this track's first `failures` lookups (`/api/get` answers 503), then finds it:
   // a source failure, which the app retries, never a miss.
   failures?: number;
@@ -58,6 +62,9 @@ export function startLrclibFake(port: number, known: FakeLyrics | FakeLyrics[]):
         return Response.json({ resultCount: results.length, results });
       }
       const cover = /^\/cover\/(\d+)\/\d+x\d+bb\.png$/.exec(url.pathname);
+      if (cover && tracks[Number(cover[1])]?.coverFile) {
+        return new Response(Bun.file(join(import.meta.dir, "../..", tracks[Number(cover[1])].coverFile as string)), { headers: { "Content-Type": "image/jpeg" } });
+      }
       if (cover && tracks[Number(cover[1])]) {
         const [top, bottom] = coverOf(tracks[Number(cover[1])]);
         return new Response(coverPng(top, bottom), { headers: { "Content-Type": "image/png" } });

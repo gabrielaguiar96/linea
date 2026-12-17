@@ -34,6 +34,21 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   is the covers' iTunes: the runners set `LINEA_ITUNES_URL` (control builds only) to `LINEA_LRCLIB_URL`.
   The app runs under Xvfb with its own D-Bus session and no sound server; drive it with
   `bun tools/linea-ctl.ts` (`state`, `fake`, `action`, `dom`, `wait`).
+- The real window, per mode, on Linux (the same `scripts/macos/capture-modes.sh` the Mac CI runs): `LINEA_HEADLESS_ONLY=1`
+  makes `run-linux.sh` prepare the Xvfb, its D-Bus session and the environment and run the command
+  without starting the app (the script starts its own, after its fakes). `run-linux.sh` also exports
+  `LINEA_HEADLESS=1` and `XVFB_DISPLAY` (equal to `DISPLAY`) once it has started its own Xvfb, and
+  `capture-modes.sh` takes that pair, on Linux only, as the leave to open its window; a `DISPLAY` of a real
+  desk is never enough, and a Mac still needs `CI=true` or `LINEA_ALLOW_WINDOWS=1`:
+  ```sh
+  cargo build -p linea --features control,tauri/custom-protocol
+  LINEA_HEADLESS_ONLY=1 sh scripts/headless/run-linux.sh "sh scripts/macos/capture-modes.sh shots/linux"
+  ```
+  The Xvfb has no compositor, so those captures prove the sizes, not the transparency, shadow or corners (the
+  Mac's do).
+- The gallery, for the eyes of whoever reviews the look: `bun run build && bun scripts/snapshots.ts [outDir]`
+  (default `shots/gallery`) writes a PNG per screen and tone, `report.json` and an `index.html` that shows each
+  capture next to its frame of the mockup sheets (`scripts/gallery-page.ts`).
 - The system player over MPRIS, end to end (Linux; its own app instance, with the lyric sources on a
   local fake, so its 3 s limit measures the app and not the network; `LINEA_E2E_MEDIA=1` selects it):
   ```sh

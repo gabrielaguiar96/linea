@@ -6,9 +6,10 @@
 // shadow) is captured on the Mac CI machine.
 //
 //   bun run build && bun scripts/snapshots.ts [outDir] [--only group,...]
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { MOCKUP_FRAMES, galleryPage } from "./gallery-page";
 import { type Box, type Clip, boxVerdict, englishLeaks, hardCuts, marginFailures, measuredPart, opticFailures } from "./snapshots/check";
 import { HIDE_MARKED, MARKED_BOXES, OPTIC_GROUPS, SHOW_MARKED, VISIBLE_TEXTS, WORST_PIXELS } from "./snapshots/measure";
 import { SHOTS } from "./snapshots/shots";
@@ -18,6 +19,7 @@ const onlyAt = args.indexOf("--only");
 const only = onlyAt >= 0 ? (args[onlyAt + 1] ?? "").split(",").filter(Boolean) : null;
 const OUT = args.find((a, i) => !a.startsWith("--") && (onlyAt < 0 || i !== onlyAt + 1)) ?? "shots/gallery";
 const DIST = join(import.meta.dir, "../dist");
+const SHEETS_DIR = join(import.meta.dir, "../docs/specs/assets/2026-12-16-redesenho");
 const COVERS_DIR = join(import.meta.dir, "../tests/fixtures/covers");
 const DESKTOP = { r: 58, g: 61, b: 69, a: 1 };
 const DPR = 2;
@@ -102,6 +104,7 @@ await page.send("Emulation.setDefaultBackgroundColorOverride", { color: DESKTOP 
 
 const report: Record<string, unknown>[] = [];
 const failures: string[] = [];
+const written: { name: string; tone: string; file: string }[] = [];
 const shots = only ? SHOTS.filter((shot) => only.includes(shot.group)) : SHOTS;
 for (const shot of shots) {
   await page.send("Emulation.setDeviceMetricsOverride", { width: shot.width, height: shot.height, deviceScaleFactor: DPR, mobile: false });
@@ -114,6 +117,7 @@ for (const shot of shots) {
 
     const shotPng = (await page.send("Page.captureScreenshot", { format: "png" })) as { data: string };
     writeFileSync(join(OUT, `${name}.png`), Buffer.from(shotPng.data, "base64"));
+    written.push({ name: shot.name ?? shot.fixture, tone, file: `${name}.png` });
 
     const size = { width: shot.width, height: shot.height };
     // Only what is drawn is measured: a box cut by its scroller counts by its visible part, and one a
@@ -153,6 +157,10 @@ for (const shot of shots) {
     if (shot.check) for (const problem of problems) failures.push(`${name}: ${problem}`);
   }
 }
+// The page for the owner: each screen's captures beside its frame of the mockup sheets (copied here, so
+// the folder is self-contained).
+writeFileSync(join(OUT, "index.html"), galleryPage(written, MOCKUP_FRAMES));
+for (const sheet of ["lote1", "lote2"]) copyFileSync(join(SHEETS_DIR, `${sheet}.png`), join(OUT, `${sheet}.png`));
 writeFileSync(join(OUT, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
 page.close();
 decoder.close();

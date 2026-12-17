@@ -20,6 +20,10 @@
 #      and so do LINEA_INNERTUBE_URL (the YouTube Music search) and LINEA_YT_FAKE=1
 #      (the frame loads the fake player). LINEA_ITUNES_URL (the covers) defaults to LINEA_LRCLIB_URL:
 #      the lyrics fake answers the cover searches too (tests/media/lrclib-fake.ts).
+#      LINEA_HEADLESS_ONLY=1 prepares the Xvfb, the D-Bus session and the environment and runs the command
+#      without starting the app (scripts/macos/capture-modes.sh starts its own, after its fakes).
+# The command gets LINEA_HEADLESS=1 and XVFB_DISPLAY (the same display as DISPLAY): only this script, once
+# it has started its own Xvfb, sets the pair, and capture-modes.sh takes it as the proof of a virtual screen.
 # The app runs with LINEA_SYNC_OFFLINE=1: the audio sync never reaches YouTube (see AGENTS.md). Only
 # the real-YouTube e2e (tests/e2e/player-youtube.e2e.test.ts) passes LINEA_SYNC_OFFLINE=0, so the sync
 # downloads the video's own audio with yt-dlp; any other value is refused.
@@ -90,33 +94,38 @@ fi
 
 xvfb_start "$XVFB_DIR" "${DISPLAY_NUM:-}" || exit 3
 
-export DISPLAY="$XVFB_DISPLAY" PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
+export DISPLAY="$XVFB_DISPLAY" LINEA_HEADLESS=1 XVFB_DISPLAY PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
 export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
 # No accessibility bridge: GTK never looks for the accessibility bus, which this session does not have.
 export NO_AT_BRIDGE=1
 export GST_PLUGIN_FEATURE_RANK=pulsesink:NONE,pipewiresink:NONE,alsasink:NONE,osssink:NONE,oss4sink:NONE,openalsink:NONE,jackaudiosink:NONE
-export APP CMD="$1" LINEA_SHOT="${LINEA_SHOT:-}"
+export APP CMD="$1" LINEA_SHOT="${LINEA_SHOT:-}" LINEA_HEADLESS_ONLY="${LINEA_HEADLESS_ONLY:-}"
 
 dbus-run-session --config-file="$ROOT/scripts/headless/session-bus.conf" -- sh -c '
-  "$APP" > "$LINEA_CACHE_DIR/app.log" 2>&1 &
-  PID=$!
-  export LINEA_APP_PID=$PID # tests that need the app process (its page process is a descendant)
-  tries=0
-  until curl -sf "http://127.0.0.1:$LINEA_CONTROL_PORT/__linea_control/state" >/dev/null; do
-    tries=$((tries + 1))
-    if ! kill -0 $PID 2>/dev/null || [ $tries -gt 60 ]; then
-      echo "app did not start (its log follows)" >&2
-      kill $PID 2>/dev/null; wait $PID 2>/dev/null; exit 3
-    fi
-    sleep 0.5
-  done
+  PID=
+  if [ "$LINEA_HEADLESS_ONLY" != "1" ]; then
+    "$APP" > "$LINEA_CACHE_DIR/app.log" 2>&1 &
+    PID=$!
+    export LINEA_APP_PID=$PID # tests that need the app process (its page process is a descendant)
+    tries=0
+    until curl -sf "http://127.0.0.1:$LINEA_CONTROL_PORT/__linea_control/state" >/dev/null; do
+      tries=$((tries + 1))
+      if ! kill -0 $PID 2>/dev/null || [ $tries -gt 60 ]; then
+        echo "app did not start (its log follows)" >&2
+        kill $PID 2>/dev/null; wait $PID 2>/dev/null; exit 3
+      fi
+      sleep 0.5
+    done
+  fi
   set +e
   sh -c "$CMD"
   STATUS=$?
   if [ -n "$LINEA_SHOT" ]; then
     ffmpeg -y -loglevel error -f x11grab -video_size 1280x800 -i "$DISPLAY" -frames:v 1 "$LINEA_SHOT"
   fi
-  kill $PID 2>/dev/null
-  wait $PID 2>/dev/null # gone before its cache is deleted
+  if [ -n "$PID" ]; then
+    kill $PID 2>/dev/null
+    wait $PID 2>/dev/null # gone before its cache is deleted
+  fi
   exit $STATUS
 '
