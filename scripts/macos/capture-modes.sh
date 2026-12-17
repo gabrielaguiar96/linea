@@ -84,6 +84,9 @@ shoot() {
     ffmpeg -y -loglevel error -draw_mouse 0 -f x11grab -video_size 1280x800 -i "$DISPLAY" -frames:v 1 -vf "crop=$w:$h:${at% *}:${at#* }" "$OUT/$1.png"
   else
     screencapture -x "$OUT/$1.png"
+    # The window's size beside the page's at each shot (sizes.txt, in the artifact): a corner that looks
+    # wrong is then told apart from a page laid out at another size than its window.
+    { printf '%s window=' "$1"; ctl window 2>/dev/null | tr -d ' \n'; printf ' page='; ctl eval "innerWidth + 'x' + innerHeight + '@' + devicePixelRatio" 2>/dev/null | tr -d ' \n'; echo; } >> "$OUT/sizes.txt" || true
   fi
   echo "captured $1"
 }
