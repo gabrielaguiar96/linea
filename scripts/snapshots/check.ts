@@ -3,7 +3,7 @@
 // Imports only `src/lib/contrast.ts` (never the lens), so the lens can go without touching this.
 import { type RGB, contrastRatio, over, relativeLuminance } from "../../src/lib/contrast";
 import { STRINGS } from "../../src/lib/i18n";
-import { AUX, type AuxRole, BACKDROP_LOOKS, type BackdropLookName, type ContrastRole, type Floor, LIST, type LitRole, fadeAlpha } from "../../src/lib/look";
+import { AUX, type AuxRole, BACKDROP_LOOKS, type BackdropLookName, type ContrastRole, type Floor, LIST, type LitRole, NEXT_SLACK, fadeAlpha } from "../../src/lib/look";
 
 export type Role = ContrastRole | AuxRole | LitRole;
 
@@ -146,6 +146,54 @@ export function hardCuts(boxes: { label: string; fade?: Box["fade"]; rows?: Rect
         }
       }
     }
+  }
+  return out;
+}
+
+/**
+ * What the column's next line must show (`Shot.next`, spec 5.2(1)): `{ aux }`, its text and its first `aux`
+ * aux lines whole above the bottom fade (its other aux lines not drawn); `"gone"`, nothing of it (a current
+ * line so tall that the next one cannot end above the scroller).
+ */
+export type NextLine = { aux: number } | "gone";
+
+/**
+ * Where the column's next line breaks `want`, one line each. `boxes` are the marked boxes in the page's
+ * order (`MARKED_BOXES`: the hidden ones left out), each line's text box (its rows, whole, the visible aux
+ * text included) followed by its aux lines' boxes; the next line is the first line after the current one.
+ * A row ends above the fade when it ends no lower than where the bottom fade starts, give or take
+ * `NEXT_SLACK` and the text rect's pixel (`CUT_TOLERANCE`). And whatever `want` says, every line after
+ * the next one that shows anything inside the scroller shows whole above the fade: never in part.
+ */
+export function nextLineFailures(boxes: { label: string; role: string; fade?: Box["fade"]; rows?: Rect[] }[], want: NextLine): string[] {
+  const lyric = boxes.filter((box) => box.fade && box.rows && ["current", "inactive", "aux-current", "aux-inactive"].includes(box.role));
+  const at = lyric.findIndex((box) => box.role === "current");
+  if (at < 0) return ["next line: no current line in a scroller"];
+  const fade = lyric[at].fade!;
+  const shown = (row: Rect) => row.y < fade.y + fade.height && row.y + row.height > fade.y;
+  const whole = (row: Rect) => row.y + row.height <= fade.y + fade.height - fade.bottom + NEXT_SLACK + CUT_TOLERANCE;
+  // The lines after the current one: each a text box and its aux boxes, only the ones drawn in the scroller.
+  const after: { text: (typeof lyric)[number]; aux: typeof lyric }[] = [];
+  for (const box of lyric.slice(at + 1)) {
+    if (box.role === "inactive") after.push({ text: box, aux: [] });
+    else if (box.role === "aux-inactive" && after.length > 0) after[after.length - 1].aux.push(box);
+  }
+  const drawn = after.filter((line) => line.text.rows!.some(shown));
+  const out: string[] = [];
+  if (want === "gone") {
+    for (const line of drawn) out.push(`next line: ${line.text.label} shows, but the next line and those after it must be gone`);
+    return out;
+  }
+  const [next, ...rest] = drawn;
+  if (!next) return ["next line: not drawn"];
+  for (const box of [next.text, ...next.aux]) {
+    for (const row of box.rows!) {
+      if (!whole(row)) out.push(`next line: ${box.label} has a row ending ${round(row.y + row.height - (fade.y + fade.height - fade.bottom))} px into the bottom fade`);
+    }
+  }
+  if (next.aux.length !== want.aux) out.push(`next line: ${next.aux.length} aux lines shown (want ${want.aux})`);
+  for (const line of rest) {
+    if (!line.text.rows!.every(whole)) out.push(`next line: ${line.text.label}, after the next line, shows in part`);
   }
   return out;
 }

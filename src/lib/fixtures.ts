@@ -116,6 +116,9 @@ const LONG_WORD = "Everythingfallsintoplace".repeat(5);
 
 const LONG_LINES: FixtureLine[] = [PFB_LINES[0], PFB_LINES[1], { ...PFB_LINES[2], text: LONG_WORD }, PFB_LINES[3], PFB_LINES[4]];
 
+/** A linha atual de 60 caracteres, que quebra em três fileiras a 30 px na coluna de 380. */
+const THREE_ROW_LINES: FixtureLine[] = [PFB_LINES[0], PFB_LINES[1], { ...PFB_LINES[2], text: "Everything falls into place when the whole choir sings along" }, PFB_LINES[3], PFB_LINES[4]];
+
 /** A barra com a linha atual e a próxima de mais de 100 caracteres, com espaços: nenhuma cabe em 420 px e as duas reticenciam. */
 const DOCK_LONG_LINES: FixtureLine[] = [
   PFB_LINES[0],
@@ -327,6 +330,8 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     artist: "Josh Woodward and the Very Long Name of a Band That Never Ends",
     lines: LONG_LINES,
   },
+  /** A linha atual em três fileiras: a seguinte inteira, e o fade começa embaixo dela. */
+  "playing-three-rows": { ...BASE, name: "playing-three-rows", cover: COVERS.dark, lines: THREE_ROW_LINES },
   /** Letra da direita para a esquerda: cada linha alinha ao início dela (`dir="auto"`). */
   "playing-rtl": { ...BASE, name: "playing-rtl", cover: COVERS.dark, lines: RTL_LINES },
   /** Tocando, lado a lado (tela 2, 820×560): a capa nítida à esquerda e a letra grande à direita. */
