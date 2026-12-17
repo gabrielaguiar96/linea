@@ -194,7 +194,8 @@ export const BESIDE_TOP_EM = 2.75;
 
 /**
  * The pill's top beside the video, in its band (under the bar): 15, as drawn (lote 2, frame 5: the pill's
- * box at 63 to 89 from the window's top, the video's top at 48). It still ends inside the reserved band
+ * box at 63 to 89 from the window's top, the video's top at 48; measured again on the frame's pixels, 15.8
+ * to 42.1 under the bar, its caps' line above 34 px under it). It still ends inside the reserved band
  * (15 + 26 = 41 of `SYNC_PILL_BAND`'s 42), so no line is ever under it. Elsewhere it is `PILL.top`.
  */
 export const BESIDE_PILL_TOP = 15;
