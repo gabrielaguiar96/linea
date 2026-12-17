@@ -1,7 +1,8 @@
 // Origem: lyric-overlay-plus 88cc64d6:src/lib/queue.test.ts (adaptado à conta do "a seguir")
 import { describe, expect, test } from "bun:test";
 import type { QueueItem } from "../lib/state";
-import { queueSections, upNextCount } from "./queue";
+import { BELOW_PANEL_MIN, playerLayout } from "./layout";
+import { QUEUE_HEADING, QUEUE_LEAD_BELOW, QUEUE_ROW, queueLead, queueSections, upNextCount } from "./queue";
 
 const item = (videoId: string): QueueItem => ({ videoId, title: videoId, from: "innertube" });
 const queue = [item("aaaaaaaaaaa"), item("bbbbbbbbbbb"), item("ccccccccccc")];
@@ -37,5 +38,34 @@ describe("queueSections", () => {
     expect(queueSections(five, null)).toEqual(all);
     expect(queueSections(five, 7)).toEqual(all);
     expect(queueSections(five, -1)).toEqual(all);
+  });
+});
+
+describe("the room above the queue", () => {
+  test("below_the_video_it_is_the_drawn_33_where_the_panel_has_room", () => {
+    const { mode, panel } = playerLayout(520, 700);
+    expect(mode).toBe("below");
+    expect(queueLead(mode, panel.height)).toBe(QUEUE_LEAD_BELOW);
+    expect(QUEUE_LEAD_BELOW).toBe(33);
+  });
+
+  test("at_the_minimum_it_leaves_the_first_heading_and_one_whole_row", () => {
+    const { mode, panel } = playerLayout(480, 536);
+    expect(panel.height).toBe(BELOW_PANEL_MIN);
+    const lead = queueLead(mode, panel.height);
+    expect(lead).toBe(BELOW_PANEL_MIN - QUEUE_HEADING - QUEUE_ROW);
+    expect(lead + QUEUE_HEADING + QUEUE_ROW).toBeLessThanOrEqual(panel.height);
+    expect([QUEUE_HEADING, QUEUE_ROW]).toEqual([31, 88]);
+  });
+
+  test("it_never_goes_negative_nor_past_the_drawn_value", () => {
+    expect(queueLead("below", 60)).toBe(0);
+    expect(queueLead("below", 2000)).toBe(QUEUE_LEAD_BELOW);
+  });
+
+  test("beside_the_video_the_panel_starts_under_the_bar_with_none", () => {
+    const { mode, panel } = playerLayout(1100, 600);
+    expect(mode).toBe("beside");
+    expect(queueLead(mode, panel.height)).toBe(0);
   });
 });

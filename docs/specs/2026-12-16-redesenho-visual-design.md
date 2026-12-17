@@ -107,6 +107,7 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
 - **Listas** (busca e fila):
   - as linhas ficam soltas sobre o fundo, sem borda nem cartão;
   - as miniaturas mantêm os tamanhos de hoje (`src/player/thumb.ts`: 128×72, pela regra do YouTube de no mínimo 120×70 para uma miniatura que começa a tocar). As miniaturas menores dos desenhos são só ilustração;
+  - o resto da linha segue o desenho (lote 2, quadros 6 e 7): cantos de 4 px na miniatura; 8 px acima e abaixo dela, com as linhas encostadas, o que dá os 16 px desenhados entre uma miniatura e a próxima; o título em 14 px numa linha só, cortado com reticências (o nome inteiro fica no nome acessível e na dica); a linha de detalhe com a linha de base 16 px abaixo da do título, em 13 px na fila e 12 px na busca;
   - a linha destacada tem fundo branco de 10% e cantos de 10 px;
   - os títulos de seção vêm em maiúsculas, 11 px, peso 700, espaçamento 0,06 em e branco 50%.
 - **Selos** (sincronia, letra sem tempo):
@@ -160,15 +161,18 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
    - vídeo, linha de informação, progresso e o painel ocupando o resto;
    - **fila:**
      - as já tocadas continuam na lista, como hoje (`queue.ts`), numa seção "Já tocadas" acima, com 60% de opacidade e as mesmas ações de hoje [autor];
-     - seção "Tocando agora", com a música atual destacada e um ícone de equalizador; ela mantém as ações que tem hoje;
+     - seção "Tocando agora", com a música atual destacada e só o ícone de equalizador, no lugar do ✕, como no desenho: sem ↑ ↓ ✕ [desenho, lote 2, quadro 6; antes, "ela mantém as ações que tem hoje"];
      - seção "A seguir · N", em que N é o `upNextCount` de hoje, que já conta só as próximas;
-     - cada linha tem a miniatura de hoje (128×72), o título, "Artista · 3:53" e, à direita, ↑ ↓ ✕ em branco 55%;
+     - cada linha de "A seguir" e de "Já tocadas" tem a miniatura de hoje (128×72), o título, "Artista · 3:53" e, à direita, ↑ ↓ ✕ em branco 55%;
+     - abaixo do vídeo, a fila começa ~60 px abaixo dos tempos, como no desenho, com o que a altura do painel deixa: no mínimo do modo (painel de 146 px) a folga encolhe para caber o título da seção e uma linha inteira;
      - um botão que não se aplica, como ↑ na primeira, fica em 30%.
 10. **Busca** (na coluna e no YouTube; lote 2, quadro 7):
     - campo de 36 px com cantos de 10 px e fundo branco 12%;
     - sem títulos de seção: os resultados ficam **na ordem do YouTube Music**, como manda o `AGENTS.md`. O desenho separava "Músicas" de "Vídeos", e isso mudaria a ordem [autor];
     - a linha de detalhe diz "Música · Artista · 3:47" ou "Vídeo · Canal · 12:40". O formato da miniatura, quadrada ou 16:9 como hoje, também distingue os dois;
-    - o botão "+" é um círculo de 28 px com fundo branco 14%;
+    - o botão "+" é um círculo de 28 px com fundo branco 14%, em toda linha, nas duas janelas: na janela normal ele põe o resultado no fim da fila do Linea, sem abrir o modo YouTube e sem tocar nada (a pessoa o acha em "A seguir" ao abrir o modo); nas duas, ele vira ✓ por um momento quando a fila o recebeu [desenho, lote 2, quadro 7; substitui a decisão da revisão M6, de 2026-12-15, que tirava o "+" da janela normal];
+    - numa linha de 374 px ou mais (o painel embaixo do vídeo; o painel ao lado dele a partir de 398 px) o "+" fica centrado na altura da linha, à direita, como no desenho; numa mais estreita (as linhas de 356 px da coluna, o painel ao lado do vídeo, as janelas de 320 px) ele fica na altura do título, e a linha de detalhe usa a largura toda embaixo: com a miniatura de 128 px (regra do YouTube) não cabem os dois, e o detalhe desenhado ("Música · Josh Woodward · 3:47", 178 px) fica inteiro;
+    - o campo começa 4 px abaixo da barra do topo, como no desenho (52 px do alto da janela); sob a faixa do vídeo, 12 px;
     - o bloco de baixo continua visível.
     - Estados da busca, no mesmo estilo dos da letra, com o texto de hoje: "buscando", "nada encontrado", "sem rede" e "a busca mudou".
 11. **Estados do player do YouTube** (lote 2, quadro 9):

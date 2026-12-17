@@ -8,33 +8,37 @@
   import type { SearchResult } from "../lib/state";
   import { listFade } from "./listFade";
   import type { SearchSession, SearchView } from "./search";
-  import { searchFieldRow } from "./searchFit";
+  import { type SearchUnder, searchFieldRow } from "./searchFit";
   import SearchResultRow from "./SearchResultRow.svelte";
 
   /**
    * The YouTube search, in the panel: the old in-player search column. It runs on Enter or the
    * magnifier, never on every key. It searches YouTube Music, always (`music.rs`), and its error is
    * the code the command gives (`network | changed`), shown as it is. The results are loose rows in the
-   * order YouTube Music gives them, with no sections. Where no queue is shown (the regular window),
-   * `onAdd` is absent and the rows have no ＋.
+   * order YouTube Music gives them, with no sections, each with its ＋ (`onAdd`) in both windows: the
+   * regular window's adds to the queue the YouTube mode shows (spec 5.2, item 10).
    */
   let {
     session,
     onPlay,
     onAdd,
+    under = "bar",
   }: {
     /** The surface's search: it outlives this panel, so switching panels keeps the query and the results. */
     session: SearchSession;
     onPlay: (result: SearchResult) => void;
-    onAdd?: (result: SearchResult) => void;
+    /** Adds the result to the queue; resolves once the queue has it (the ＋ then shows ✓). */
+    onAdd?: (result: SearchResult) => Promise<unknown>;
+    /** What the panel starts under: the top bar (the regular window, beside the video) or the strip (below it). */
+    under?: SearchUnder;
   } = $props();
 
   let view = $state<SearchView>(untrack(() => session.get()));
   $effect(() => session.subscribe((next) => (view = next)));
   const results = $derived(view.results);
   let panelHeight = $state(0);
-  /** The old spacing, or the compact one where it would clip the first card (`searchFit.ts`). */
-  const row = $derived(searchFieldRow(panelHeight));
+  /** The field row for what the panel is under, or the compact one where it would clip the first card (`searchFit.ts`). */
+  const row = $derived(searchFieldRow(panelHeight, under));
 
   const ERRORS: Record<string, StringKey> = {
     network: "searchNetwork",
@@ -103,8 +107,8 @@
     min-height: 0;
   }
 
-  /* 12 at the sides; 12 above and 10 below the field (the pill bar or the strip is the neighbour above).
-     The vertical numbers come from `searchFieldRow` (compact in the short panels below the video). */
+  /* 12 at the sides; above and below the field, `searchFieldRow`'s numbers (4 under the top bar, 12 under
+     the strip; compact in the short panels). */
   .field-row {
     flex: none;
     margin: 0;
@@ -159,10 +163,10 @@
     padding: 0 12px 14px;
   }
 
+  /* The rows abut: their own 8 px above and below make the drawn 16 between thumbnails. */
   .list {
     display: flex;
     flex-direction: column;
-    gap: 4px;
     min-height: 0;
     margin: 0;
     padding: 0;

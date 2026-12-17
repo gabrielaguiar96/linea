@@ -1,4 +1,4 @@
-<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/QueueRow.svelte (miniatura de 48 → 128 × 72, a do YouTube; a linha toca o item; ↑ ↓ ✕ ficam em todos, também no atual, que só ganha o realce e o equalizador; o motivo de um item que não toca numa terceira linha; sem cartão, vidro nem pílula: a linha é solta sobre o fundo) -->
+<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/QueueRow.svelte (miniatura de 48 → 128 × 72, a do YouTube; a linha toca o item; ↑ ↓ ✕ ficam nas outras linhas, e a atual só tem o realce e o equalizador, como no desenho; o título numa linha só; o motivo de um item que não toca numa terceira linha; sem cartão, vidro nem pílula: a linha é solta sobre o fundo) -->
 <script lang="ts">
   import Icon from "../lib/Icon.svelte";
   import { artworkDataUrl } from "../lib/artwork";
@@ -13,10 +13,14 @@
    * is at least 120 × 70, YouTube's rule). Play stays on for an item marked unplayable: playing it on
    * purpose clears the mark and tries again.
    *
-   * The current row is lit (`LIST.highlight`) and carries the equalizer before its controls; a row of
-   * "Played" is dimmed whole. ↑ ↓ ✕ are always there, white at `LIST.controlAlpha`, and `LIST.disabledAlpha`
-   * where they do not apply (↑ on the first, ↓ on the last); each keeps its role for the gallery's
-   * measurement (`control`; `inactive` where disabled, and in every dimmed row).
+   * The title is one line, cut with "…" by graphemes (`fitText`, which keeps the whole title as the node's
+   * name and `title`); the row's play button is named with it too.
+   *
+   * The current row is lit (`LIST.highlight`) and carries only the equalizer, in the ✕'s place, as drawn
+   * (lote 2, frame 6). Every other row has ↑ ↓ ✕ ("Played" ones too, dimmed whole with their row), white at
+   * `LIST.controlAlpha`, and `LIST.disabledAlpha` where they do not apply (↑ on the first, ↓ on the last);
+   * each keeps its role for the gallery's measurement (`control`; `inactive` where disabled, and in every
+   * dimmed row).
    */
   let {
     title,
@@ -52,7 +56,7 @@
   } = $props();
 
   /** The row's own numbers (the list's numbers are `LIST`'s). */
-  const ROW = { gap: 12, paddingX: 10, paddingY: LIST.queuePadY, thumbRadius: 8, controlSize: LIST.controlBox, controlIcon: 12, nowIcon: 16 } as const;
+  const ROW = { gap: 12, paddingX: 10, paddingY: LIST.rowPadY, controlSize: LIST.controlBox, controlIcon: 12, nowIcon: 16 } as const;
 
   let hovering = $state(false);
   let thumb = $state<string | null>(null);
@@ -95,41 +99,43 @@
   onmouseleave={() => (hovering = false)}
 >
   <button class="row__main" type="button" style:gap="{ROW.gap}px" aria-label="{t('play')}: {title}" data-action="queuePlay" onclick={onPlay}>
-    <span class="row__thumb" style:width="{THUMB.width}px" style:height="{THUMB.height}px" style:border-radius="{ROW.thumbRadius}px" data-thumb>
+    <span class="row__thumb" style:width="{THUMB.width}px" style:height="{THUMB.height}px" style:border-radius="{LIST.thumbRadius}px" data-thumb>
       {#if thumb}<img src={thumb} alt="" />{/if}
     </span>
     <span class="row__text">
-      <span class="row__title" style:font-size="{LIST.titlePx}px" data-contrast="meta" data-content>{title}</span>
+      <span class="row__title" style:font-size="{LIST.titlePx}px" style:line-height="{LIST.titleLine}px" data-contrast="meta" data-content use:fitText={title}></span>
       <span
         class="row__detail"
         style:font-size="{LIST.detailPx}px"
+        style:line-height="{LIST.detailLine}px"
         style:color="rgba(255,255,255,{LIST.detailAlpha})"
         data-contrast={isPlayed ? "inactive" : "meta"}
       >
         {#if detail}<span class="row__channel" data-content use:fitText={detail}></span>{/if}{#if length}<span class="row__length" data-content>{detail ? "\u00a0· " : ""}{length}</span>{/if}
       </span>
       {#if reason}
-        <span class="row__reason" style:font-size="{LIST.detailPx}px" data-contrast="meta">{reason}</span>
+        <span class="row__reason" style:font-size="{LIST.detailPx}px" style:line-height="{LIST.detailLine}px" data-contrast="meta">{reason}</span>
       {/if}
     </span>
   </button>
 
   <div class="row__controls" style:--control="{ROW.controlSize}px">
-    <!-- The equalizer of the current row sits on the controls' line, before ↑ ↓ ✕, so the title never gives up width for it. -->
+    <!-- The current row: the equalizer alone, in a control's box, so it sits where the other rows' ✕ does. -->
     {#if isCurrent}
       <span class="row__now" role="img" aria-label={t("nowPlayingItem")} title={t("nowPlayingItem")}>
         <Icon name="equalizer" size={ROW.nowIcon} contrast="meta" />
       </span>
+    {:else}
+      <button type="button" onclick={() => onMove(true)} disabled={!canMoveUp} style:color="rgba(255,255,255,{canMoveUp ? controlInk : disabledInk})" aria-label={t("moveUp")} data-action="queueUp">
+        <Icon name="moveUp" size={ROW.controlIcon} contrast={canMoveUp && !isPlayed ? "control" : "inactive"} />
+      </button>
+      <button type="button" onclick={() => onMove(false)} disabled={!canMoveDown} style:color="rgba(255,255,255,{canMoveDown ? controlInk : disabledInk})" aria-label={t("moveDown")} data-action="queueDown">
+        <Icon name="moveDown" size={ROW.controlIcon} contrast={canMoveDown && !isPlayed ? "control" : "inactive"} />
+      </button>
+      <button type="button" onclick={onRemove} style:color="rgba(255,255,255,{controlInk})" aria-label={t("remove")} data-action="queueRemove">
+        <Icon name="removeRow" size={ROW.controlIcon} contrast={isPlayed ? "inactive" : "control"} />
+      </button>
     {/if}
-    <button type="button" onclick={() => onMove(true)} disabled={!canMoveUp} style:color="rgba(255,255,255,{canMoveUp ? controlInk : disabledInk})" aria-label={t("moveUp")} data-action="queueUp">
-      <Icon name="moveUp" size={ROW.controlIcon} contrast={canMoveUp && !isPlayed ? "control" : "inactive"} />
-    </button>
-    <button type="button" onclick={() => onMove(false)} disabled={!canMoveDown} style:color="rgba(255,255,255,{canMoveDown ? controlInk : disabledInk})" aria-label={t("moveDown")} data-action="queueDown">
-      <Icon name="moveDown" size={ROW.controlIcon} contrast={canMoveDown && !isPlayed ? "control" : "inactive"} />
-    </button>
-    <button type="button" onclick={onRemove} style:color="rgba(255,255,255,{controlInk})" aria-label={t("remove")} data-action="queueRemove">
-      <Icon name="removeRow" size={ROW.controlIcon} contrast={isPlayed ? "inactive" : "control"} />
-    </button>
   </div>
 </div>
 
@@ -179,7 +185,6 @@
   .row__text {
     display: flex;
     flex-direction: column;
-    gap: 2px;
     min-width: 0;
   }
   .row__reason {
@@ -201,24 +206,23 @@
   .row__length {
     flex: none;
   }
-  /* Two lines at most: a 320 px panel beside a 128 px thumbnail and the controls. */
+  /* One line: `fitText` cuts it to its room by graphemes, "…" and all. */
   .row__title {
-    display: -webkit-box;
     overflow: hidden;
+    white-space: nowrap;
     font-weight: 600;
     color: #fff;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
   }
   .row__reason {
     color: #f0a35b;
   }
 
   .row__now {
-    display: inline-flex;
+    display: grid;
     flex: none;
-    margin-right: 4px;
+    place-items: center;
+    width: var(--control);
+    height: var(--control);
     color: #fff;
   }
 
@@ -241,8 +245,9 @@
   .row__controls button:disabled {
     cursor: default;
   }
-  /* A narrow panel (320 px beside the video): the controls go under the text, so the title keeps the
-     whole column next to the thumbnail instead of giving it up to them. */
+  /* A narrow panel (288 to 330 px beside the video): ↑ ↓ ✕, or the current row's equalizer, go under the
+     text, so the title and the detail keep the whole column next to the thumbnail instead of giving it up
+     to them. */
   @container (max-width: 330px) {
     .row__text {
       padding-bottom: 30px;

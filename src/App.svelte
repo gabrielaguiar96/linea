@@ -335,10 +335,12 @@
     if (!fixture) void invoke<WirePlayer>("player_queue", { op }).catch(() => {});
   }
 
-  /** A search result into the queue: "Play" puts it next and plays it, "Add" appends it. One call
-   *  each: Rust adds and plays in one step, and builds the queue item from the result. */
-  function addResult(result: SearchResult, play: boolean) {
-    if (!fixture) void invoke<WirePlayer>("player_add", { result, next: play, play }).catch(() => {});
+  /** A search result into the queue: "Play" puts it next and plays it, "Add" (the ＋ of both windows)
+   *  appends it and plays nothing, with the mode open or closed. One call each: Rust adds and plays in
+   *  one step, and builds the queue item from the result. Resolves once the queue has it. */
+  function addResult(result: SearchResult, play: boolean): Promise<unknown> {
+    if (fixture) return Promise.resolve();
+    return invoke<WirePlayer>("player_add", { result, next: play, play });
   }
 
   function playerMode(open: boolean) {
@@ -440,7 +442,7 @@
       {retrying}
       fixture={fixture?.youtube ? { tab: fixture.youtube.tab, query: fixture.youtube.query, results: fixture.youtube.results, searching: fixture.youtube.searching, error: fixture.youtube.error } : null}
       onQueue={queueOp}
-      onPlayResult={(result) => addResult(result, true)}
+      onPlayResult={(result) => void addResult(result, true).catch(() => {})}
       onAddResult={(result) => addResult(result, false)}
       onPlayPause={() => act({ kind: "playPause" })}
       onPrevious={() => act({ kind: "previous" })}
@@ -490,6 +492,7 @@
           if (!fixture) void getCurrentWindow().minimize();
         }}
         onDock={surface === "nolyrics" || surface === "idle" ? undefined : fixture ? noop : dock}
+        onAddResult={(result) => addResult(result, false)}
       >
         {#snippet content(panel)}
           {#if surface === "idle"}

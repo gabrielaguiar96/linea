@@ -81,6 +81,8 @@ export const SHOTS: Shot[] = [
   // column and side by side: loose rows, measured, the gate of Task 8. The lists scroll and fade at their
   // ends: what the scroll hides, or the fade leaves clear, is not measured (`measuredPart`).
   { fixture: "youtube-beside-search", width: 810, height: 536, group: "lists", tones: BOTH, check: true, optics: BAR },
+  // The narrowest panel beside the video (288 px at 800 wide): its 264 px rows, the ＋ on the title's row.
+  { fixture: "youtube-beside-search", width: 800, height: 536, group: "lists", tones: BOTH, check: true, name: "youtube-beside-search-800", optics: BAR },
   { fixture: "youtube-beside-queue", width: 810, height: 536, group: "lists", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-below-search", width: 520, height: 700, group: "lists", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-below-queue", width: 520, height: 700, group: "lists", tones: BOTH, check: true, optics: BAR },

@@ -1,6 +1,8 @@
 // Origem: lyric-overlay-plus 88cc64d6:src/lib/queue.ts (de `upcomingItems` fica só a conta do "a seguir"; a lista mostra a fila inteira)
 import type { StringKey } from "../lib/i18n";
+import { LIST } from "../lib/look";
 import type { QueueItem, Unplayable } from "../lib/state";
+import { THUMB } from "./thumb";
 
 /** Why an item cannot play, as said under it in the queue and, for the current item, in the strip under the video. */
 export const UNPLAYABLE_REASONS: Record<Unplayable, StringKey> = {
@@ -30,4 +32,23 @@ export function queueSections(queue: readonly QueueItem[], current: number | nul
   const at = currentInQueue(queue, current);
   if (at === null) return { played: [], now: null, next: indexes };
   return { played: indexes.slice(0, at), now: at, next: indexes.slice(at + 1) };
+}
+
+/** A queue section's heading (`QueuePanel`): its line and the padding above and below it, 31 px. */
+export const QUEUE_HEADING = LIST.sectionPadTop + LIST.sectionLine + LIST.sectionPadBottom;
+/** A queue row (`QueueRow`): the 72 px thumbnail and the padding above and below it, 88 px. */
+export const QUEUE_ROW = THUMB.height + 2 * LIST.rowPadY;
+
+/**
+ * Below the video, the room above the queue's first heading, as drawn: lote 2, frame 6 puts the heading's
+ * caps 52 px under the times' baseline, 33 more than the panel's top gives. Only what the panel's height
+ * leaves over that heading and one whole row, so the list stays usable: 27 at the mode's 146 px minimum
+ * (`BELOW_PANEL_MIN`). Beside the video the panel starts under the top bar, with none.
+ */
+export const QUEUE_LEAD_BELOW = 33;
+
+/** The room above the queue's first heading in a panel `panelHeight` tall, by the layout. */
+export function queueLead(mode: "beside" | "below", panelHeight: number): number {
+  if (mode !== "below") return 0;
+  return Math.max(0, Math.min(QUEUE_LEAD_BELOW, Math.floor(panelHeight - QUEUE_HEADING - QUEUE_ROW)));
 }
