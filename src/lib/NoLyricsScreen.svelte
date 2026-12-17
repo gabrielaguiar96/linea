@@ -18,13 +18,15 @@
    *
    * The state line says why there are no lyrics: the track has none (`track`), or they did not load
    * (`stalled`, the core retrying in the background), with the white "Try again" pill under it. While the
-   * pill's retry runs (`retrying`, the App's), the line spins and says so, and the pill is locked.
+   * pill's retry runs (`retrying`, the App's), the line spins and says so on its one row ("The lyrics did not
+   * load · Trying again…", the whole sentence in its `title`), and the pill is locked: the block keeps the
+   * stalled line's layout, so the pill keeps its height.
    *
    * The text hangs under the cover, and the progress and the transport follow it, `NO_LYRICS.progressGap`
    * under the state line, as drawn (lote 1, frame 4); the window's spare height goes under the transport,
    * where the drawing leaves it, inside the block's 20/20/18 (`data-optic="bottom-block"`). With the retry
    * pill the room above the progress gives way first, down to `progressGapMin`, so the pill's case fits
-   * 320 × 528; while the retry runs, its two-line state line still squeezes the block's rows a little.
+   * 320 × 528, retrying or not.
    * With `panel` (the bar's search), the search takes the cover's place and the spare height, from under
    * the bar down to the title: the text, the progress and the transport keep their order and their 20/20/18,
    * on the bottom margin, always shown.
@@ -88,7 +90,9 @@
   const scrim = $derived(stamped(read, cover) ?? topScrimFor([]));
 
   const showRetry = $derived(cause === "stalled" && onRetry !== undefined);
-  const status = $derived(retrying ? t("retrying") : cause === "stalled" ? `${t("stalledTitle")} · ${t("stalledDetail")}` : t("noLyrics"));
+  const status = $derived(
+    retrying ? `${t("stalledTitle")} · ${t("tryingAgain")}` : cause === "stalled" ? `${t("stalledTitle")} · ${t("stalledDetail")}` : t("noLyrics"),
+  );
 </script>
 
 <div class="nls" data-tauri-drag-region>
@@ -173,6 +177,7 @@
     style:line-height="{n.statusRow}px"
     style:color="rgba(255,255,255,{n.statusAlpha})"
     data-no-lyrics={retrying ? "retrying" : cause}
+    title={retrying ? t("retrying") : undefined}
     data-tauri-drag-region
   >
     {#if retrying}
@@ -313,8 +318,7 @@
     outline-offset: 2px;
   }
   /* The room above the progress gives way first, down to its least (its shrink outweighs every other
-     item's); only a block taller still (the two-line "Trying again" over the pill) squeezes the rest, as it
-     did before. The spare height is under the transport. */
+     item's); only a block taller still would squeeze the rest. The spare height is under the transport. */
   .nls__gap {
     flex-grow: 0;
     flex-shrink: 1000;
