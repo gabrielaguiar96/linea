@@ -587,6 +587,90 @@ mod tests {
         assert_eq!(saved.current, Some(0));
     }
 
+    /// A system player for the take-over test: playing until it is paused, and the actions it got.
+    #[derive(Default)]
+    struct SystemPlayer {
+        playing: std::sync::Mutex<bool>,
+        acted: std::sync::Mutex<Vec<linea_core::playback::PlaybackAction>>,
+    }
+
+    impl NowPlayingSource for SystemPlayer {
+        fn name(&self) -> &'static str {
+            "mpris:test"
+        }
+        fn current(&self) -> Option<linea_core::playback::NowPlaying> {
+            Some(linea_core::playback::NowPlaying {
+                source: "mpris:test".into(),
+                title: "drivers license".into(),
+                artist: "Olivia Rodrigo".into(),
+                album: None,
+                duration_ms: Some(242_000),
+                position_ms: 0,
+                position_at_ms: 0,
+                playing: *self.playing.lock().unwrap(),
+                video_id: None,
+                rate_permille: None,
+            })
+        }
+        fn act(&self, action: linea_core::playback::PlaybackAction, _now_ms: u64) -> bool {
+            self.acted.lock().unwrap().push(action);
+            if action == linea_core::playback::PlaybackAction::Pause {
+                *self.playing.lock().unwrap() = false;
+            }
+            true
+        }
+    }
+
+    /// Every path that asks Linea's player to play an item pauses a playing system player first, once,
+    /// through one rule (`take_over`): a queue item's play (the regular window's ≡ panel, the YouTube
+    /// mode's queue, the control CLI), a search result's play and a result chosen in the regular window.
+    /// Adding without playing, and moving or removing an item, leave the system player alone.
+    #[test]
+    fn every_play_of_linea_s_player_pauses_the_system_player_first() {
+        use crate::player::commands::{add_result, choose, queue};
+        use linea_core::playback::PlaybackAction;
+        use linea_core::player::QueueOp;
+        use linea_core::youtube::SearchResult;
+        let result = |id: &str| -> SearchResult {
+            serde_json::from_value(serde_json::json!({
+                "videoId": id, "title": "the cure", "channel": "Olivia Rodrigo",
+                "durationMs": 214_000, "thumbnailUrl": null, "kind": "song"
+            }))
+            .expect("a result")
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let system = Arc::new(SystemPlayer::default());
+        let source: Arc<dyn NowPlayingSource> = system.clone();
+        let context = AppContext::assemble(Arc::new(|_| {}), dir.path().join("queue.json"), dir.path().join("youtube-api-key"), Some(source), PlayerEnds::youtube())
+            .expect("the context");
+        let play_system = || *system.playing.lock().unwrap() = true;
+        let pauses = || system.acted.lock().unwrap().iter().filter(|action| **action == PlaybackAction::Pause).count();
+
+        // Added without playing, then moved: the system player keeps playing.
+        play_system();
+        add_result(&context, result("OA2YUsJyQI0"), false, false);
+        add_result(&context, result("gBRi6aZJGj4"), false, false);
+        queue(&context, QueueOp::Move { from: 1, to: 0 });
+        assert_eq!(pauses(), 0, "adding and moving play nothing");
+
+        // A queue item's play (the regular window's ≡ panel): paused first.
+        let state = queue(&context, QueueOp::Play { index: 1 });
+        assert_eq!(pauses(), 1);
+        assert!(state.shown, "the queue's play opens the mode");
+
+        // A search result's play, and a result chosen in the regular window: paused first, once each.
+        play_system();
+        add_result(&context, result("Ab1Cd2Ef3Gh"), true, true);
+        assert_eq!(pauses(), 2);
+        play_system();
+        choose(&context, result("Zy9Xw8Vu7Ts"));
+        assert_eq!(pauses(), 3, "chosen: one pause, not two");
+
+        // A system player already paused is not asked again.
+        queue(&context, QueueOp::Play { index: 0 });
+        assert_eq!(pauses(), 3);
+    }
+
     /// The tray's and the close button's paths (`show_main`, `hide_main`, `toggle_main`, and the
     /// tray's "YouTube" through the player's `Show`) write the ticker's reading and tell the player.
     #[test]

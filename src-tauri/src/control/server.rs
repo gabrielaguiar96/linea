@@ -14,7 +14,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::app_state::{now_ms, AppContext};
 use crate::control::local_audio::GivenAudio;
-use crate::player::commands::{add_result, choose, search, set_mode};
+use crate::player::commands::{add_result, choose, queue, search, set_mode};
 
 pub const PREFIX: &str = "/__linea_control/";
 pub const DEFAULT_PORT: u16 = 47900;
@@ -61,7 +61,7 @@ pub enum ControlRequest {
     WindowMinimize,
     /// The YouTube Music search (`player_search`).
     PlayerSearch(String),
-    /// A change to the queue (`player_queue`).
+    /// A change to the queue, through `player_queue`'s own path (a play pauses the system player first).
     PlayerQueue(QueueOp),
     /// A search result into the queue, through `player_add`'s own path (only it makes queue items).
     PlayerAdd { result: SearchResult, next: bool, play: bool },
@@ -264,7 +264,7 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             Ok(results) => (200, serde_json::json!({ "results": results }).to_string()),
             Err(code) => (502, serde_json::json!({ "error": code }).to_string()),
         },
-        Ok(ControlRequest::PlayerQueue(op)) => (200, serde_json::to_string(&context.player.queue(op)).unwrap_or_default()),
+        Ok(ControlRequest::PlayerQueue(op)) => (200, serde_json::to_string(&queue(&context, op)).unwrap_or_default()),
         Ok(ControlRequest::PlayerAdd { result, next, play }) => (200, serde_json::to_string(&add_result(&context, result, next, play)).unwrap_or_default()),
         Ok(ControlRequest::PlayerChoose(result)) => (200, serde_json::to_string(&choose(&context, result)).unwrap_or_default()),
         Ok(ControlRequest::PlayerMode(open)) => {
