@@ -74,7 +74,11 @@ export const ICONS = {
   // Filled glyphs of the redesign's transport and "now playing" marker, drawn by hand in the 256 box
   // (the generator stayed in lyric-overlay-plus): `backward` and `forward` are two triangles, tip to
   // base, with rounded corners (the ◀◀ ▶▶ of the mockups, lote 1 frame 1; at the sizes of `TRANSPORT`),
-  // `equalizer` is three rounded bars.
+  // `equalizer` is three rounded bars. `pauseBars` is the drawings' pause (lote 1 frames 1 and 3, lote 2
+  // frame 5): two bars, each as wide as the gap between them and a quarter of their height, measured
+  // by summed coverage in all three frames.
+  pauseBars:
+    "M61,28H95a8,8,0,0,1,8,8V220a8,8,0,0,1-8,8H61a8,8,0,0,1-8-8V36A8,8,0,0,1,61,28ZM161,28H195a8,8,0,0,1,8,8V220a8,8,0,0,1-8,8H161a8,8,0,0,1-8-8V36A8,8,0,0,1,161,28Z",
   backward:
     "M27.8,135.6Q16,128,27.8,120.4L116.2,63.6Q128,56,128,70L128,186Q128,200,116.2,192.4ZM139.8,135.6Q128,128,139.8,120.4L228.2,63.6Q240,56,240,70L240,186Q240,200,228.2,192.4Z",
   forward:

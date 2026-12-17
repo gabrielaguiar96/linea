@@ -55,7 +55,7 @@
     data-action="playPause"
     data-playing={String(isPlaying)}
   >
-    <Icon name={isPlaying ? "pause" : "play"} size={metrics.play} contrast="control" />
+    <Icon name={isPlaying ? "pauseBars" : "play"} size={metrics.play} contrast="control" />
   </button>
   <button
     class="transport__button"
