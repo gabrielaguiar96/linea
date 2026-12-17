@@ -39,6 +39,8 @@ describe("i18n", () => {
     ]);
     expect([t("nowPlayingSection", "pt-BR"), t("nowPlayingSection", "en")]).toEqual(["Tocando agora", "Now playing"]);
     expect([t("playedSection", "pt-BR"), t("playedSection", "en")]).toEqual(["Já tocadas", "Played"]);
+    // The no-lyrics screen's retry, on the stalled line's one row: "A letra não carregou · Tentando de novo…".
+    expect([t("tryingAgain", "pt-BR"), t("tryingAgain", "en")]).toEqual(["Tentando de novo…", "Trying again…"]);
   });
 
   test("t reads the requested language", () => {
