@@ -10,12 +10,12 @@
  *
  * Duas regras que não são óbvias e por isso são testadas:
  * 1. A FILA aberta cancela o compacto — ela precisa da altura, mesmo sem letra.
- * 2. O DOCK não compacta: ele já é o formato menor, e encolher para 320×590 o
+ * 2. O DOCK não compacta: ele já é o formato menor, e encolher para 320×528 o
  *    faria CRESCER.
  */
 
 /** O mini-player canônico: a janela É o player (capa full-bleed 320 + controles). */
-export const COMPACT_SIZE = { width: 320, height: 590 } as const;
+export const COMPACT_SIZE = { width: 320, height: 528 } as const;
 
 /**
  * O intervalo em que o estado chega à UI: espelha o `TICK` de `src-tauri/src/app_state.rs` (250 ms).

@@ -115,8 +115,8 @@ until ctl window 2>/dev/null | grep -q '"visible": true'; do
   tries=$((tries + 1)); [ $tries -gt 120 ] && { echo "the window never showed"; tail -30 "$OUT/app.log"; exit 3; }
   sleep 0.5
 done
-# Nothing playing is the mini-player (320 × 590).
-waitSize 320 590
+# Nothing playing is the mini-player (320 × 528).
+waitSize 320 528
 shoot idle 1
 # The search over the idle screen: it takes the idle text's place (never drawn under it).
 typeSearch() {

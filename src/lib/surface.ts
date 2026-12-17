@@ -114,7 +114,7 @@ export function resizeEvent(input: { surface: Surface; locked: boolean; height: 
  * Leaving the mode's window: where it goes, decided once, at the leave. While the track has no lyrics
  * (`wantsCompact`), straight to the mini-player, keeping the size it came back from (`compactFrom`, the
  * size the mini-player gives back when lyrics come); going to that size first and letting the
- * mini-player's rule shrink it after was two landings (measured: 960 × 600 → 600 × 600 → 320 × 590).
+ * mini-player's rule shrink it after was two landings (measured: 960 × 600 → 600 × 600 → the mini-player).
  * Otherwise back to where the mode was entered from (`back`), if anywhere.
  */
 export function playerExit(back: Size | null, size: Size, wantsCompact: boolean): { target: Size | null; compactFrom: Size | null } {
@@ -155,7 +155,7 @@ export function playerSizeToKeep(size: Size): [number, number] {
  * - in the YouTube mode, where the rule does nothing at all (releasing it would put back the 320 × 54
  *   minimum under the player);
  * - before the saved settings arrive (`settingsLoaded`): until then a locked bar reads as unlocked, and
- *   a decision could pin the bar inside the mini-player's 320 × 590;
+ *   a decision could pin the bar inside the mini-player's 320 × 528;
  * - while the lyrics resolve: the window changes once, when the outcome is known (found: the size from
  *   before the mini-player; none: the mini-player), never there and back while a slow lookup runs.
  * Nothing playing is the mini-player too (spec 5.2, item 5), by the same rule and its debounce; the

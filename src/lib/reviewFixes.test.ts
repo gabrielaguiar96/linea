@@ -55,8 +55,8 @@ describe("review fixes", () => {
   });
 
   test("F5: the compact size survives fractional-DPI rounding", () => {
-    expect(restoreStillValid({ width: 321, height: 589 }, { width: 320, height: 590 })).toBe(true);
-    expect(restoreStillValid({ width: 330, height: 590 }, { width: 320, height: 590 })).toBe(false);
+    expect(restoreStillValid({ width: 321, height: 527 }, { width: 320, height: 528 })).toBe(true);
+    expect(restoreStillValid({ width: 330, height: 528 }, { width: 320, height: 528 })).toBe(false);
   });
 
   test("F7: the frame loop runs only while active, and catches up at once when it resumes", () => {

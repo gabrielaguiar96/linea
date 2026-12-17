@@ -18,7 +18,7 @@
 // event follows a landing) has no event to wait for, so it watches for a fixed time; an event after
 // that window would be missed, which is why those windows are generous (`QUIET_MS`).
 // Every test starts from the same state (`reset`): no track, an empty queue, the mode closed, the bar
-// released, the window shown as the mini-player that nothing playing is (320 × 590), and the mode's
+// released, the window shown as the mini-player that nothing playing is (320 × 528), and the mode's
 // remembered size at its default, so each one also passes alone (`bun test … -t <name>`). The size
 // before the mini-player comes back when a track plays, so a test that waits for a surface sizes the
 // window itself once its track plays.

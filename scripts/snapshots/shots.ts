@@ -89,13 +89,13 @@ export const SHOTS: Shot[] = [
   { fixture: "youtube-search-changed", width: 810, height: 536, group: "lists", tones: BOTH, check: true, optics: BAR },
   { fixture: "playing-search", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-wide-search", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
-  // Nothing playing (screen 5) and no lyrics (screen 6), both the 320 × 590 mini-player: measured, the gate
+  // Nothing playing (screen 5) and no lyrics (screen 6), both the 320 × 528 mini-player: measured, the gate
   // of Task 6. The search over both is measured too (Task 8).
-  { fixture: "idle", width: 320, height: 590, group: "idle", tones: BOTH, check: true, optics: BAR },
-  { fixture: "idle-search", width: 320, height: 590, group: "idle", tones: BOTH, check: true, optics: BAR },
-  { fixture: "nolyrics", width: 320, height: 590, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
-  { fixture: "nolyrics-stalled", width: 320, height: 590, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
-  { fixture: "nolyrics-retrying", width: 320, height: 590, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
-  { fixture: "nolyrics-nocover", width: 320, height: 590, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
-  { fixture: "nolyrics-search", width: 320, height: 590, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
+  { fixture: "idle", width: 320, height: 528, group: "idle", tones: BOTH, check: true, optics: BAR },
+  { fixture: "idle-search", width: 320, height: 528, group: "idle", tones: BOTH, check: true, optics: BAR },
+  { fixture: "nolyrics", width: 320, height: 528, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
+  { fixture: "nolyrics-stalled", width: 320, height: 528, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
+  { fixture: "nolyrics-retrying", width: 320, height: 528, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
+  { fixture: "nolyrics-nocover", width: 320, height: 528, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
+  { fixture: "nolyrics-search", width: 320, height: 528, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
 ];
