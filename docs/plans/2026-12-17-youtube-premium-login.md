@@ -139,7 +139,12 @@ fica para o teste ao vivo com o dono.
     `Lax`, então no Windows vão com `SameSite=None; Secure` (o `Secure` vale em `127.0.0.1`). No Windows o
     eco não discrimina a alavanca (o `Balanced` restringe por lista de domínios, e `127.0.0.1` não está
     nela): lá a prova da alavanca é a medição da Task 1, e o e2e prova a leitura de volta, a janela e o
-    sair;
+    sair. No Mac, medido no CI (macOS 15.8): a política de aceitação de cookies do app é
+    `OnlyFromMainDocumentDomain` (lida: `2`), à parte do ITP. Com o ITP desligado, o frame de terceiro lê os
+    cookies do seu site e grava os seus desde que o site já tenha cookie: antes do login a gravação é
+    recusada (também 500 ms depois, então não é corrida), depois do login passa. Para o Premium é o que
+    importa (o login grava os cookies do `youtube.com` em primeira parte), e a alavanca continua uma só; por
+    isso, no Mac, a gravação de terceiro é cobrada só depois do login;
   - **sair**: com os sites do falso apagados, o eco não recebe mais cookie, e a marca some.
   - Controle negativo: com as alavancas do Mac e do Linux desligadas (mas lidas como aplicadas), o e2e
     precisa falhar nos dois sistemas; religadas, passar.
