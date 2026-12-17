@@ -1,6 +1,6 @@
 <!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/PlayingTwoCol.svelte (o "cantinho": título, artista e anterior · tocar · próxima; aqui numa faixa própria sob o vídeo, nunca sobre ele, o artista vira o canal ou o recado do player, e no redesenho a linha de informação leva o transporte compacto e, embaixo, o progresso que só mostra) -->
 <script lang="ts">
-  import { BOTTOM_BLOCK } from "../lib/look";
+  import { BOTTOM_BLOCK, STRIP_ALERT } from "../lib/look";
   import ProgressBar from "../lib/ProgressBar.svelte";
   import Transport from "../lib/Transport.svelte";
 
@@ -9,9 +9,9 @@
    * playing screen, moved under the video because nothing may sit over it.
    *
    * - The info line: the title (14/650) and, under it, the channel at 13 px white 62%, or the player's
-   *   note in its place (loading, failed, the current item's reason it cannot play) with the emphasis the
-   *   drawings give it (lote 2, frame 9: white, in the title's weight), at the channel's 13 px so the title
-   *   still leads; the compact transport on the right. The title starts at the strip's left edge and the
+   *   note in its place: loading in the channel's own look, as drawn (lote 2, frame 9, left: grey and
+   *   regular); failed or the current item's reason it cannot play as an alert (`STRIP_ALERT`, frame 9,
+   *   right: white, bold, the title's size or a little over it); the compact transport on the right. The title starts at the strip's left edge and the
    *   transport ends at its right edge; a long title, channel or note ends in an ellipsis before the
    *   transport.
    * - Under it, the progress, display only (no `onSeek`): a seek here would be a behaviour the spec
@@ -35,8 +35,8 @@
     title: string;
     /** The channel. */
     detail: string | null;
-    /** The player's state when it says something: it takes the channel's line. */
-    note?: { text: string; spinner: boolean } | null;
+    /** The player's state when it says something: it takes the channel's line; `alert`, in white and bold. */
+    note?: { text: string; spinner: boolean; alert: boolean } | null;
     isPlaying: boolean;
     positionMs: number;
     durationMs: number;
@@ -62,10 +62,12 @@
       {#if note}
         <span
           class="strip__detail strip__detail--note"
-          style:font-size="{b.artistPx}px"
-          style:font-weight={b.titleWeight}
+          style:font-size="{note.alert ? STRIP_ALERT.px : b.artistPx}px"
+          style:font-weight={note.alert ? STRIP_ALERT.weight : undefined}
+          style:color={note.alert ? "#fff" : `rgba(255,255,255,${b.artistAlpha})`}
           data-tauri-drag-region
           data-player-note
+          data-note-alert={note.alert ? "" : undefined}
         >
           <!-- Decorative: the text beside it says the player is loading. -->
           {#if note.spinner}<span class="strip__spinner" aria-hidden="true"></span>{/if}
@@ -131,7 +133,6 @@
     align-items: center;
     gap: 6px;
     min-width: 0;
-    color: #fff;
   }
   .strip__spinner {
     flex: none;

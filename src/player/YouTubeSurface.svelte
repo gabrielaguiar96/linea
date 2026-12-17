@@ -8,7 +8,7 @@
   import type { LyricsPhase, NoLyricsCause } from "../lib/lyricsPhase";
   import { type Stamp, stamped } from "../lib/stamp";
   import type { QueueOp, SearchResult, WirePlayer } from "../lib/state";
-  import { type Rect, lyricsAnchor, lyricsText, playerLayout } from "./layout";
+  import { type Rect, lyricsAnchor, lyricsAnchorEdge, lyricsText, pillTopOf, playerLayout } from "./layout";
   import PlayerChrome, { type PlayerPanel } from "./PlayerChrome.svelte";
   import PlayerFrame from "./PlayerFrame.svelte";
   import PlayerLyrics from "./PlayerLyrics.svelte";
@@ -109,11 +109,14 @@
   const title = $derived(currentItem ? (currentItem.title ?? t("youtubeVideo")) : fallbackTitle);
   const detail = $derived(currentItem ? (currentItem.channel ?? null) : fallbackDetail || null);
   const status = $derived(player?.status ?? { status: "idle" as const });
-  /** What the player says in the channel's place: loading, failed, or why the current item cannot play. */
-  const note = $derived.by(() => {
-    if (status.status === "loading") return { text: t("playerLoading"), spinner: true };
-    if (status.status === "failed") return { text: t("playerFailed"), spinner: false };
-    if (currentItem?.unplayable) return { text: t(UNPLAYABLE_REASONS[currentItem.unplayable]), spinner: false };
+  /**
+   * What the player says in the channel's place: loading (quietly, as the channel), failed, or why the
+   * current item cannot play (both an alert).
+   */
+  const note = $derived.by((): { text: string; spinner: boolean; alert: boolean } | null => {
+    if (status.status === "loading") return { text: t("playerLoading"), spinner: true, alert: false };
+    if (status.status === "failed") return { text: t("playerFailed"), spinner: false, alert: true };
+    if (currentItem?.unplayable) return { text: t(UNPLAYABLE_REASONS[currentItem.unplayable]), spinner: false, alert: true };
     return null;
   });
 
@@ -186,7 +189,7 @@
 
   <section class="yt__panel" class:is-beside={layout.mode === "beside"} style={place(layout.panel)} role="tabpanel">
     {#if panel === "lyrics"}
-      <PlayerLyrics {...lyrics} fontPx={text.fontPx} padX={text.padX} anchor={lyricsAnchor(layout)} {retrying} {onRetry} />
+      <PlayerLyrics {...lyrics} fontPx={text.fontPx} padX={text.padX} anchor={lyricsAnchor(layout)} anchorEdge={lyricsAnchorEdge(layout)} pillTop={pillTopOf(layout)} {retrying} {onRetry} />
     {:else if panel === "queue"}
       <QueuePanel {queue} {current} lead={queueLead(layout.mode, layout.panel.height)} onOp={onQueue} />
     {:else}

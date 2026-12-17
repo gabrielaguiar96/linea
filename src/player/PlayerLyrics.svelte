@@ -2,6 +2,8 @@
   import { t } from "../lib/i18n";
   import type { LyricLine } from "../lib/instrumental";
   import LyricLines from "../lib/LyricLines.svelte";
+  import { PILL } from "../lib/look";
+  import type { AnchorEdge } from "../lib/playingLayout";
   import type { LyricsPhase, NoLyricsCause } from "../lib/lyricsPhase";
   import StateMessage from "../lib/StateMessage.svelte";
 
@@ -28,6 +30,8 @@
     fontPx,
     padX,
     anchor,
+    anchorEdge = "middle",
+    pillTop = PILL.top,
     retrying = false,
     onRetry,
   }: {
@@ -43,8 +47,11 @@
     pill: { text: string; kind: "working" | "done" | "plain"; label?: string | null; percent?: number | null } | null;
     fontPx: number;
     padX: number;
-    /** Where the current line rests (`lyricsAnchor`). */
+    /** Where the current line rests (`lyricsAnchor`), and which part of it (`lyricsAnchorEdge`). */
     anchor: number;
+    anchorEdge?: AnchorEdge;
+    /** The pill's top in its band (`pillTopOf`). */
+    pillTop?: number;
     /** "Try again" is running. */
     retrying?: boolean;
     onRetry: () => void;
@@ -53,7 +60,7 @@
 
 <div class="pl">
   {#if lines.length > 0}
-    <LyricLines {lines} {currentLineId} {synced} {positionMs} {calibrationOffsetMs} {fontPx} {padX} {anchor} {pill} reserveBand drag={false} />
+    <LyricLines {lines} {currentLineId} {synced} {positionMs} {calibrationOffsetMs} {fontPx} {padX} {anchor} {anchorEdge} {pill} {pillTop} reserveBand drag={false} />
   {:else if phase === "resolving"}
     <StateMessage spinner title={t("loadingLyrics")} size="panel" />
   {:else if phase === "none" && cause === "stalled"}

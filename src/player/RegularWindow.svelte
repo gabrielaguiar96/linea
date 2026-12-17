@@ -2,15 +2,17 @@
   import { invoke } from "@tauri-apps/api/core";
   import { type Snippet, untrack } from "svelte";
   import { TOP_BAR } from "../lib/look";
-  import type { SearchResult, WirePlayer } from "../lib/state";
+  import type { QueueItem, QueueOp, SearchResult, WirePlayer } from "../lib/state";
   import PlayerChrome, { type PlayerPanel, REGULAR_GROUPS } from "./PlayerChrome.svelte";
+  import QueuePanel from "./QueuePanel.svelte";
   import { type SearchView, createSearchSession } from "./search";
   import SearchPanel from "./SearchPanel.svelte";
+  import { SEARCH_FIELD } from "./searchFit";
 
   /**
-   * The regular window's bar and its one panel: the 48 px top bar (`PlayerChrome`: ✕, –, "dock" and
-   * 🔍) across the window, and the YouTube Music search in the lyrics' place while 🔍 is lit. Its search
-   * outlives closing the panel, like the YouTube mode's.
+   * The regular window's bar and its panels: the 48 px top bar (`PlayerChrome`: ✕, –, ≡, "dock" and 🔍)
+   * across the window, and in the lyrics' place Linea's queue while ≡ is lit, or the YouTube Music search
+   * while 🔍 is. Its search outlives closing the panel, like the YouTube mode's.
    *
    * Where the panel goes is one rule: over the lyrics, in their own rectangle (`content` gets it and
    * hands it to `PlayingTwoCol`); on the idle screen, under the bar, in place of the idle text, which
@@ -21,6 +23,12 @@
    * and nothing else: the mode stays closed and nothing plays; the person finds it under "Up next" when
    * the YouTube mode opens. The ＋ shows ✓ once the queue has it, as in the YouTube mode (spec 5.2, item 10
    * and lote 2, frame 7 draw it in both; this replaces review M6's "no ＋ here", 2026-12-15).
+   *
+   * The queue is the YouTube mode's (`QueuePanel`, the same rows and operations, `onQueue`, App's one
+   * `player_queue`), behind the ≡ the regular window's top bar draws (lote 1, frames 1, 2 and 4 right). Playing an item
+   * goes through the queue's own rule: Rust shows the window and opens the YouTube mode, and plays it.
+   * Moving and removing an item change the queue and nothing else. Its list ends where the search's does,
+   * 14 px above the panel's bottom (`SEARCH_FIELD.bar.bottom`), so the two panels share one frame.
    */
   let {
     initial,
@@ -31,6 +39,10 @@
     onHide,
     onMinimize,
     onAddResult,
+    queue,
+    current,
+    onQueue,
+    opening = undefined,
     content,
   }: {
     /** The snapshot rig's search, open and with its results; `null` opens on the lyrics. */
@@ -45,11 +57,18 @@
     onMinimize: () => void;
     /** The ＋: adds the result to the queue without opening the YouTube mode; resolves once the queue has it. */
     onAddResult: (result: SearchResult) => Promise<unknown>;
+    /** Linea's queue and its current item, as the YouTube mode shows them. */
+    queue: QueueItem[];
+    current: number | null;
+    /** A queue row's play, move or remove (App's one `player_queue`). */
+    onQueue: (op: QueueOp) => void;
+    /** The snapshot rig's open panel; absent, the search when `initial` is given, else the lyrics. */
+    opening?: PlayerPanel;
     /** The window's surface, given the panel to show in the lyrics' place (`undefined`: the lyrics). */
     content: Snippet<[Snippet | undefined]>;
   } = $props();
 
-  let panel = $state<PlayerPanel>(untrack(() => (initial ? "search" : "lyrics")));
+  let panel = $state<PlayerPanel>(untrack(() => opening ?? (initial ? "search" : "lyrics")));
   const search = untrack(() =>
     offline
       ? createSearchSession(null, initial)
@@ -73,7 +92,13 @@
 </div>
 
 {#snippet body()}
-  <SearchPanel session={search} onPlay={choose} onAdd={onAddResult} />
+  {#if panel === "queue"}
+    <div class="queue-room" style:padding-bottom="{SEARCH_FIELD.bar.bottom}px">
+      <QueuePanel {queue} {current} onOp={onQueue} />
+    </div>
+  {:else}
+    <SearchPanel session={search} onPlay={choose} onAdd={onAddResult} />
+  {/if}
 {/snippet}
 
 <style>
@@ -92,6 +117,17 @@
     flex-direction: column;
   }
   .panel > :global(*) {
+    flex: 1;
+    min-height: 0;
+  }
+  .queue-room {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    height: 100%;
+    min-height: 0;
+  }
+  .queue-room > :global(*) {
     flex: 1;
     min-height: 0;
   }

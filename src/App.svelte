@@ -494,6 +494,10 @@
         }}
         onDock={surface === "nolyrics" || surface === "idle" ? undefined : fixture ? noop : dock}
         onAddResult={(result) => addResult(result, false)}
+        queue={fixture?.regular?.queue?.items ?? player?.queue ?? []}
+        current={fixture?.regular?.queue ? fixture.regular.queue.current : (player?.current ?? null)}
+        onQueue={queueOp}
+        opening={fixture?.regular?.panel}
       >
         {#snippet content(panel)}
           {#if surface === "idle"}

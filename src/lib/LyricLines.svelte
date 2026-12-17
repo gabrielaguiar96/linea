@@ -5,9 +5,9 @@
   import { t } from "./i18n";
   import InstrumentalDots from "./InstrumentalDots.svelte";
   import { INSTRUMENTAL_LYRIC_DOTS, type LyricLine, instrumentalEndsAtMs } from "./instrumental";
-  import { type BackdropLookName, LYRICS, auxLook, cutLines, fadeMask, lineLook, lineMark, lyricFade, wordMark } from "./look";
+  import { type BackdropLookName, LYRICS, PILL, auxLook, cutLines, fadeMask, lineLook, lineMark, lyricFade, wordMark } from "./look";
   import { shouldAutoFollow } from "./playhead";
-  import { anchorScrollTop } from "./playingLayout";
+  import { type AnchorEdge, anchorScrollTop, middleAnchor } from "./playingLayout";
   import SyncPill from "./SyncPill.svelte";
   import { SYNC_PILL_BAND } from "./syncPill";
   import { WORD_TONE_ALPHAS, currentWordIndex, wordPieces } from "./wordHighlight";
@@ -22,7 +22,7 @@
    * line): `--dim` is the line's alpha, its words' and its aux lines' colours are white at it times their
    * own (`--tone`, `--aux`), and it moves over 0.25 s as the opacity did (`@property --dim`, tokens.css), so
    * a karaoke line fades in and out with its words as before. The instrumental row, dots with no text, keeps
-   * `opacity`. The current line rests at `anchor` of the
+   * `opacity`. The current line's middle (or its top, `anchorEdge`) rests at `anchor` of the
    * scroller's height; blank space before the first line and after the last lets either reach it. Lyrics
    * without timing start near the top (`LYRICS.unsyncedLead` under the band), all at one look and at 85% of
    * the size (`LYRICS.unsyncedScale`).
@@ -47,7 +47,9 @@
     shadow = null,
     backdrop = "blurred",
     anchor = 0.5,
+    anchorEdge = "middle",
     pill,
+    pillTop = PILL.top,
     reserveBand,
     aux = null,
     onSeekLine = undefined,
@@ -70,9 +72,13 @@
     backdrop?: BackdropLookName;
     /** Where the current line rests, as a fraction of the scroller's height. */
     anchor?: number;
+    /** The part of the current line at the anchor: its middle, or its top (`AnchorEdge`). */
+    anchorEdge?: AnchorEdge;
     /** `sync: false` for a pill that is not the audio sync's (the e2e reads only the sync's). */
     /** `label`: the whole sentence `text` stands for (`syncPillLabel`); `percent`: the ring's (`syncPillPercent`). */
     pill: { text: string; kind: "working" | "done" | "plain"; sync?: boolean; label?: string | null; percent?: number | null } | null;
+    /** The pill's top in the band (`PILL.top`; the YouTube mode beside has its own, `pillTopOf`). */
+    pillTop?: number;
     reserveBand: boolean;
     aux?: Record<string, string[]> | null;
     /** A tap on a timed line seeks to it; absent, the lines are only shown (and drag the window). */
@@ -112,7 +118,7 @@
    * sliver. An end with nothing cut does not fade: the line there is whole. The lengths are
    * on the scroller (`data-fade-*`) for the gallery, which measures a line through the mask.
    */
-  const fades = $derived(lyricFade(linePx, viewHeight, anchor));
+  const fades = $derived(lyricFade(linePx, viewHeight, middleAnchor(anchor, anchorEdge, linePx, viewHeight)));
   let more = $state({ above: false, below: false });
   const fadeTop = $derived(more.above ? fades.top : 0);
   const fadeBottom = $derived(more.below ? fades.bottom : 0);
@@ -205,6 +211,7 @@
     void viewWidth;
     void band;
     void lead;
+    void anchorEdge;
     void synced;
     void lines;
     const element = scroller;
@@ -215,7 +222,7 @@
     void tick().then(() => {
       if (cancelled) return;
       const row = id === null ? null : element.querySelector<HTMLElement>(`[data-line="${CSS.escape(id)}"]`);
-      element.scrollTop = anchorScrollTop(row, anchor, element.clientHeight, fades.top);
+      element.scrollTop = anchorScrollTop(row, anchor, element.clientHeight, fades.top, anchorEdge);
       readEdges();
     });
     return () => {
@@ -244,7 +251,7 @@
 
 <div class="ll">
   {#if pill}
-    <SyncPill text={pill.text} label={pill.label ?? null} percent={pill.percent ?? null} kind={pill.kind} left={padX + indent} right={padX} sync={pill.sync ?? true} />
+    <SyncPill text={pill.text} label={pill.label ?? null} percent={pill.percent ?? null} kind={pill.kind} top={pillTop} left={padX + indent} right={padX} sync={pill.sync ?? true} />
   {/if}
   <!-- svelte-ignore a11y_no_static_element_interactions: the wheel and the touch only note a hand scroll, which quiets the follow -->
   <div

@@ -8,15 +8,19 @@ export const STROKE_VIEWBOX = "0 0 16 16";
 export const STROKE_ICONS: Record<"close" | "minimize" | "dock" | "search" | "lyrics" | "queue" | "leave" | "expand" | "note", string> = {
   close: "M3.5 3.5L12.5 12.5M12.5 3.5L3.5 12.5",
   minimize: "M3.5 8H12.5",
-  // A window shrunk to a bar: the frame and the bar along its bottom edge.
-  dock: "M2.5 4.5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1ZM2.5 9.5H13.5",
+  // Shrink to the bar: a window of two panes, as drawn where the regular window can shrink (lote 1,
+  // frames 1 and 2: a rounded square split down the middle).
+  dock: "M4 2.5h8a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 12V4A1.5 1.5 0 0 1 4 2.5ZM8 2.5V13.5",
   search: "M7 2.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9ZM10.3 10.3L13.5 13.5",
-  // Lyrics: three horizontal lines, the last one shorter.
-  lyrics: "M3 4H13M3 8H13M3 12H9",
-  queue: "M3 4H13M3 8H13M3 12H8.5M11 10.5v3M9.5 12h3",
-  // Leave the YouTube mode: arrows pointing in.
-  leave: "M9.5 2.5v4h4M6.5 13.5v-4h-4M9.5 6.5L13.5 2.5M6.5 9.5L2.5 13.5",
+  // Lyrics: beamed eighth notes (♫), as drawn (lote 2, frames 5 and 6), centred in the box.
+  lyrics: "M6.75 11.5V3.5L12.75 2.5V10.5M6.75 11.5a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0ZM12.75 10.5a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0Z",
+  // The queue: three lines from the left edge, each shorter (≡; lote 1, frame 1; lote 2, frames 5 and 6:
+  // about 100%, 87% and 55%).
+  queue: "M2.5 4H13.5M2.5 8H12M2.5 12H8.5",
+  // Leave the YouTube mode: one diagonal with an arrowhead at each end, pointing out (↗↙), as drawn
+  // (lote 2, frames 5 and 6).
+  leave: "M3.5 12.5L12.5 3.5M8 3.5H12.5V8M3.5 8V12.5H8",
   expand: "M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5L9.5 6.5M2.5 13.5L6.5 9.5",
-  // A single eighth note.
+  // Beamed eighth notes (♫), the empty cover's.
   note: "M6 11.5V3.5L12 2.5V10.5M6 11.5a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0ZM12 10.5a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0Z",
 };

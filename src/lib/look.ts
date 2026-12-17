@@ -12,9 +12,11 @@ export const TOP_BAR = {
   icon: 16,
   stroke: 1.6,
   padX: 10,
-  gap: 4,
-  /** The YouTube mode's panel tabs (♫ ☰ 🔍): 30 px apart centre to centre, as drawn (lote 2, frames 5 and 6). */
-  tabGap: 0,
+  /**
+   * Between two buttons of a group: none, so they sit 30 px apart centre to centre, as drawn in every top
+   * bar (lote 1, frames 1 and 2: ✕ – 28.8, ≡ ▭ ⌕ 29.7 to 30.8; lote 2, frames 5 and 6: ♫ ≡ ⌕ 30).
+   */
+  gap: 0,
   /** "Leave the YouTube mode" stands apart from the tabs: 52 px centre to centre to the first, as drawn (50 to 53). */
   leaveGap: 22,
   alpha: TOP_BAR_ALPHA,
@@ -150,11 +152,14 @@ export const LYRICS = {
    * frame 5: 33.5).
    */
   youtubePadX: 16,
-  /** The size at a width: `px` when the measure is `width`. */
+  /**
+   * The size at a width: `px` when the measure is `width`. `youtubeBeside` is the drawing's 28 px at its
+   * ~900 px window (lote 2, frame 5: 1.315 px per drawing px), whose panel is 324 wide.
+   */
   refs: {
     column: { width: 380, px: 30 },
     wide: { width: 820, px: 32 },
-    youtubeBeside: { width: 396, px: 28 },
+    youtubeBeside: { width: 324, px: 28 },
     youtubeBelow: { width: 520, px: 24 },
   },
 } as const;

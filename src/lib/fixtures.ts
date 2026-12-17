@@ -154,7 +154,16 @@ export type PfbFixture = {
   /** A superfície `youtube`: a fila, a aba aberta e a busca, sem rede (o quadro vira um bloco vazio). */
   youtube?: YouTubeFixture;
   /** A barra da janela comum com a busca aberta (e os resultados dados, sem rede); pode começar buscando ou com erro. */
-  regular?: { query?: string; results?: SearchResult[]; searching?: boolean; error?: "network" | "changed" };
+  regular?: {
+    query?: string;
+    results?: SearchResult[];
+    searching?: boolean;
+    error?: "network" | "changed";
+    /** The panel the regular window opens on (the search when `query` is given). */
+    panel?: "search" | "queue";
+    /** Linea's queue, for the regular window's ≡ (its player is closed, so not `youtube`). */
+    queue?: { items: QueueItem[]; current: number | null };
+  };
   /** A capa é uma IMAGEM (`data:`), não um `background-image` de CSS. */
   coverIsImage?: boolean;
   /** As linhas auxiliares (romanização e tradução, plano 6) por id de linha. */
@@ -497,6 +506,43 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     cover: COVERS.dark,
     surface: "idle",
     regular: { query: "josh woodward", results: YT_RESULTS },
+  },
+  /** A fila do Linea na janela comum, na coluna (o ≡ da barra): no retângulo da letra, como a busca, com o bloco de baixo à vista. */
+  "playing-queue": {
+    ...BASE,
+    name: "playing-queue",
+    cover: COVERS.dark,
+    coverIsImage: true,
+    regular: { panel: "queue", queue: { items: YT_QUEUE_LIST.queue, current: YT_QUEUE_LIST.current } },
+  },
+  /** A mesma fila no lado a lado: dona da coluna da direita. */
+  "playing-wide-queue": {
+    ...BASE,
+    name: "playing-wide-queue",
+    cover: COVERS.dark,
+    coverIsImage: true,
+    surface: "twoColumn",
+    regular: { panel: "queue", queue: { items: YT_QUEUE_LIST.queue, current: YT_QUEUE_LIST.current } },
+  },
+  /** A fila sobre a tela sem letra: de 48 px até o título, no lugar da capa, como a busca. */
+  "nolyrics-queue": {
+    ...BASE,
+    name: "nolyrics-queue",
+    cover: COVERS.dark,
+    title: "Let It In",
+    positionMs: 48_000,
+    durationMs: 230_000,
+    lines: [],
+    lyricsPhase: "none",
+    regular: { panel: "queue", queue: { items: YT_QUEUE_LIST.queue, current: YT_QUEUE_LIST.current } },
+  },
+  /** A fila sobre a tela sem nada tocando: no lugar do texto dela, como a busca. */
+  "idle-queue": {
+    ...BASE,
+    name: "idle-queue",
+    cover: COVERS.dark,
+    surface: "idle",
+    regular: { panel: "queue", queue: { items: YT_QUEUE_LIST.queue, current: YT_QUEUE_LIST.current } },
   },
   /** A mesma busca em duas colunas, no lado a lado: dona da coluna da direita. */
   "playing-wide-search": {
