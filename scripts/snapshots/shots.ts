@@ -9,7 +9,7 @@ export type Shot = {
   width: number;
   height: number;
   group: string;
-  tones: ("dark" | "light" | "white")[];
+  tones: ("dark" | "light" | "white" | "thumbnail")[];
   /** The measurement is the gate of this shot. */
   check: boolean;
   /** The PNG's name when one fixture is shot at a second size. */
@@ -32,6 +32,13 @@ const BOTH: Shot["tones"] = ["dark", "light"];
  * and its queue's orange reason, the lists over the column, the no-lyrics screen).
  */
 const ALL: Shot["tones"] = ["dark", "light", "white"];
+/**
+ * The YouTube mode's, plus the generated 16:9 thumbnail with white areas behind the panel's top and the
+ * info strip (`COVERS.thumbnail`): its floors measured on a thumbnail's own shape, where a square cover
+ * would hide a blur model that takes the picture for another.
+ */
+const VIDEO: Shot["tones"] = ["dark", "light", "thumbnail"];
+const ALL_VIDEO: Shot["tones"] = [...ALL, "thumbnail"];
 const BAR_AND_BLOCK: OpticGroup[] = ["top-bar", "bottom-block"];
 const BAR: OpticGroup[] = ["top-bar"];
 const NONE: OpticGroup[] = [];
@@ -85,12 +92,12 @@ export const SHOTS: Shot[] = [
   { fixture: "dock-idle", width: 420, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
   // The YouTube mode (screens 8, 9 and 11): one background, the video under the bar, the info strip and
   // the player's states in it. Measured, the gate of Task 7.
-  { fixture: "youtube-beside-lyrics", width: 1100, height: 600, group: "youtube", tones: ALL, check: true, optics: BAR },
-  { fixture: "youtube-below-lyrics", width: 520, height: 700, group: "youtube", tones: BOTH, check: true, optics: BAR },
+  { fixture: "youtube-beside-lyrics", width: 1100, height: 600, group: "youtube", tones: ALL_VIDEO, check: true, optics: BAR },
+  { fixture: "youtube-below-lyrics", width: 520, height: 700, group: "youtube", tones: VIDEO, check: true, optics: BAR },
   // Below the video in a window wider than 520: the lyrics in the strip's column (x 159), the type from the window (R16).
   { fixture: "youtube-below-lyrics", width: 799, height: 536, group: "youtube", tones: BOTH, check: true, name: "youtube-below-lyrics-799", optics: BAR },
   { fixture: "youtube-lyrics-unsynced", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
-  { fixture: "youtube-lyrics-syncing", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
+  { fixture: "youtube-lyrics-syncing", width: 960, height: 600, group: "youtube", tones: VIDEO, check: true, optics: BAR },
   // A sync that knows its percent (preparing the model, 42%): the pill's ring is filled to it.
   { fixture: "youtube-lyrics-syncing-percent", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR, dom: PILL_PERCENT },
   { fixture: "youtube-sync-done", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
@@ -112,9 +119,12 @@ export const SHOTS: Shot[] = [
   { fixture: "youtube-beside-search", width: 810, height: 536, group: "lists", tones: BOTH, check: true, optics: BAR },
   // The narrowest panel beside the video (288 px at 800 wide): its 264 px rows, the ＋ on the title's row.
   { fixture: "youtube-beside-search", width: 800, height: 536, group: "lists", tones: BOTH, check: true, name: "youtube-beside-search-800", optics: BAR },
-  { fixture: "youtube-beside-queue", width: 810, height: 536, group: "lists", tones: ALL, check: true, optics: BAR },
+  { fixture: "youtube-beside-queue", width: 810, height: 536, group: "lists", tones: ALL_VIDEO, check: true, optics: BAR },
+  // The default window (960 x 600) with the queue beside the video: its section titles and ↑ ↓ ✕ at the
+  // panel's top, over the thumbnail's white area.
+  { fixture: "youtube-beside-queue", width: 960, height: 600, group: "lists", tones: VIDEO, check: true, name: "youtube-beside-queue-960", optics: BAR },
   { fixture: "youtube-below-search", width: 520, height: 700, group: "lists", tones: BOTH, check: true, optics: BAR },
-  { fixture: "youtube-below-queue", width: 520, height: 700, group: "lists", tones: BOTH, check: true, optics: BAR, dom: CURRENT_ROW },
+  { fixture: "youtube-below-queue", width: 520, height: 700, group: "lists", tones: VIDEO, check: true, optics: BAR, dom: CURRENT_ROW },
   { fixture: "youtube-below-search", width: 480, height: 536, group: "lists", tones: BOTH, check: true, name: "youtube-below-search-min", optics: BAR },
   { fixture: "youtube-queue-empty", width: 810, height: 536, group: "lists", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-search-searching", width: 810, height: 536, group: "lists", tones: BOTH, check: true, optics: BAR },
