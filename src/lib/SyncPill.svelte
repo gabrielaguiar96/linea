@@ -15,12 +15,15 @@
     text,
     kind = "plain",
     left,
+    right = left,
     sync = false,
   }: {
     text: string;
     kind?: "working" | "done" | "plain";
     /** Where the lyrics start, so the pill lines up with them. */
     left: number;
+    /** Where the lyrics end: the pill is never wider than the room between. */
+    right?: number;
     /** A sync status (the e2e reads it by `data-sync-status`). */
     sync?: boolean;
   } = $props();
@@ -30,7 +33,7 @@
   class="pill"
   style:top="{PILL.top}px"
   style:inset-inline-start="{left}px"
-  style:max-width="calc(100% - {2 * left}px)"
+  style:max-width="calc(100% - {left + right}px)"
   style:height="{PILL.height}px"
   style:background={PILL.fill}
   style:color={PILL.text}

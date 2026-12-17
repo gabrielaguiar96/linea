@@ -93,6 +93,14 @@ export const LYRICS = {
   gapEm: 0.55,
   minPx: 24,
   maxPx: 40,
+  /**
+   * The column's lines and pill start this much inside the bottom block's edge (lote 1, frame 1: the
+   * lyrics' ink at ~30 px, the thumbnail's at 20). At each line's own start, so a right-to-left line is
+   * indented from the right.
+   */
+  columnIndent: 10,
+  /** Lyrics without timing, at this share of the size (lote 2, frame 8: "Everything falls into place" on one row). */
+  unsyncedScale: 0.85,
   /** The lyrics' inset from the sides of the YouTube mode's panel (the pill lines up with it). */
   youtubePadX: 24,
   /** The size at a width: `px` when the measure is `width`. */

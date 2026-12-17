@@ -6,7 +6,7 @@
   import { t } from "./i18n";
   import { type LyricLine, instrumentalDisplayLines } from "./instrumental";
   import { fade } from "svelte/transition";
-  import { BOTTOM_BLOCK, SWITCH_MS, WIDE_COVER, lyricFontPx } from "./look";
+  import { BOTTOM_BLOCK, LYRICS, SWITCH_MS, WIDE_COVER, lyricFontPx } from "./look";
   import LyricLines from "./LyricLines.svelte";
   import LyricsStates from "./LyricsStates.svelte";
   import type { LyricsPhase } from "./lyricsPhase";
@@ -141,6 +141,7 @@
   /** O tamanho pela largura da JANELA (R16), nunca pela do retângulo da letra (368 daria o piso de 24). */
   const fontPx = $derived(lyricFontPx(mode, frameWidth, textScale));
   const padX = $derived(wide ? 0 : PAD_X);
+  const indent = $derived(wide ? 0 : LYRICS.columnIndent);
 
   /**
    * A duração do fade de entrada da camada. A primeira camada (a da abertura, quando a janela ainda não foi
@@ -206,6 +207,7 @@
               {calibrationOffsetMs}
               {fontPx}
               {padX}
+              {indent}
               anchor={wide ? wide.anchor : 0.5}
               pill={pillShown}
               {reserveBand}
