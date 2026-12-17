@@ -148,10 +148,10 @@
   /** O fundo pela disposição desenhada; antes de medir, pela pedida (`playingBackdrop`). */
   const backdrop = $derived(playingBackdrop(layout, frameWidth > 0 ? mode : null));
   /**
-   * In the column the lyrics end above the bottom block with the sheet's air (`columnLyricsEnd`), and the
-   * lines after the next one fade out before the title even when the last one only reaches into the fade
-   * (`fadeLastLine`). Side by side, at the rectangle's end, its last line whole as drawn. A column too low
-   * to keep the air (`lyricsEnd` 0) keeps the side by side's rule.
+   * In the column the lyrics end above the bottom block with the sheet's air (`columnLyricsEnd`), the next
+   * line stays whole out of the fade and the lines after it show whole or not at all (`keepNext`,
+   * `columnBottom`). Side by side, at the rectangle's end, its last line whole as drawn. A column too low to
+   * keep the air (`lyricsEnd` 0) keeps the side by side's rule.
    */
   const lyricsEnd = $derived(wide ? 0 : columnLyricsEnd(rect.height - (reserveBand ? SYNC_PILL_BAND : 0)));
 
@@ -227,7 +227,7 @@
               pill={pillShown}
               {reserveBand}
               end={lyricsEnd}
-              fadeLastLine={lyricsEnd > 0}
+              keepNext={lyricsEnd > 0}
               {aux}
               onSeekLine={podeBuscarNaLinha ? buscarLinha : undefined}
             />

@@ -724,6 +724,54 @@ export function cutLines(
   return out;
 }
 
+/**
+ * How far into the bottom fade's ramp the column's next line may end: the foot of its last row's line box,
+ * under its ink (the reference's two-row next line ends 1.8 px into the ramp, its ink 7 px above that).
+ */
+export const NEXT_SLACK = 2;
+
+/**
+ * The column's bottom (spec 5.1 and 5.2(1)): the lines before, the current one and the next one, then air
+ * down to the bottom block, as `coluna-capa-nitida.png` draws it. Everything below the current line shows
+ * whole or not at all. `lines[i]` are a line's rows (its own, and its aux rows, `aux: true`, in order), in
+ * the scroller's coordinates, as `view`; `fade` is the default bottom fade (`lyricFade`); `next` is the
+ * next line's index.
+ * - The next line is never in the fade: the fade is shortened so its ramp starts where the next line's text
+ *   ends (within `NEXT_SLACK`) and, in order, each of its aux rows that ends above the scroller's end; the
+ *   aux rows past it are hidden (`aux`: how many it keeps), never melted. So a tall current line (one that
+ *   wraps, or carries aux rows) takes the air above the block first.
+ * - A line after the next one that reaches into the fade is hidden whole (`hidden`): the reference's line
+ *   after the next starts in the fade, so the column shows four lines.
+ * - A next line whose text cannot end above the scroller's end (a current line so tall that the next one
+ *   crosses it) is hidden whole, with every line after it, under the default fade.
+ * `null` when there is no next line or its top is above the view (a hand scroll): the default rules hold.
+ */
+export function columnBottom(
+  lines: { top: number; height: number; aux?: boolean }[][],
+  view: { top: number; height: number },
+  fade: number,
+  next: number,
+): { bottom: number; aux: number; hidden: number[] } | null {
+  const rows = lines[next];
+  const own = rows?.filter((row) => !row.aux) ?? [];
+  if (own.length === 0 || Math.min(...own.map((row) => row.top)) < view.top - 0.5) return null;
+  const end = view.top + view.height;
+  const bottomOf = (row: { top: number; height: number }) => row.top + row.height;
+  const after = (from: number, start: number) =>
+    lines.flatMap((line, index) => (index >= from && line.some((row) => row.top < end && bottomOf(row) > start + 0.5) ? [index] : []));
+  const textEnd = Math.max(...own.map(bottomOf));
+  if (textEnd - NEXT_SLACK > end) return { bottom: fade, aux: 0, hidden: after(next, -Infinity) };
+  let kept = textEnd;
+  let aux = 0;
+  for (const row of rows.filter((one) => one.aux)) {
+    if (bottomOf(row) - NEXT_SLACK > end) break;
+    kept = Math.max(kept, bottomOf(row));
+    aux += 1;
+  }
+  const bottom = Math.max(0, Math.min(fade, Math.round(end - kept + NEXT_SLACK)));
+  return { bottom, aux, hidden: after(next + 1, end - bottom) };
+}
+
 /** The mask's stops along a fade: the share of its length and the alpha there (the gradient is linear between them). */
 export function fadeStops({ clear, power }: FadeShape): [number, number][] {
   const out: [number, number][] = [

@@ -11,7 +11,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { MOCKUP_FRAMES, SHEETS, galleryPage } from "./gallery-page";
-import { type Box, type Clip, type DomFound, boxVerdict, domFailures, englishLeaks, groupFailures, hardCuts, marginFailures, measuredPart, opticFailures } from "./snapshots/check";
+import { type Box, type Clip, type DomFound, boxVerdict, domFailures, englishLeaks, groupFailures, hardCuts, marginFailures, measuredPart, nextLineFailures, opticFailures } from "./snapshots/check";
 import { DOM_FACTS, HIDE_MARKED, MARKED_BOXES, OPTIC_GROUPS, SHOW_MARKED, VISIBLE_TEXTS, WORST_PIXELS } from "./snapshots/measure";
 import { SHOTS } from "./snapshots/shots";
 
@@ -131,7 +131,10 @@ for (const shot of shots) {
     const texts = await evaluate<string[]>(page.send, VISIBLE_TEXTS);
     const groups = await evaluate<Group[]>(page.send, OPTIC_GROUPS);
     // The facts no pixel says (`Shot.dom`): read before the marked boxes are hidden.
-    const dom = shot.dom ? domFailures(shot.dom, await evaluate<DomFound[]>(page.send, DOM_FACTS(shot.dom))) : [];
+    const dom = [
+      ...(shot.dom ? domFailures(shot.dom, await evaluate<DomFound[]>(page.send, DOM_FACTS(shot.dom))) : []),
+      ...(shot.next ? nextLineFailures(found, shot.next) : []),
+    ];
     await evaluate(page.send, HIDE_MARKED);
     await Bun.sleep(300);
     const bare = (await page.send("Page.captureScreenshot", { format: "png" })) as { data: string };

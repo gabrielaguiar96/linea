@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Box, auxMin, boxVerdict, contrastOf, domFailures, englishLeaks, groupFailures, hardCuts, litMin, marginFailures, maskAlpha, measuredPart, opticFailures, roleMin, visiblePart } from "./check";
+import { type Box, auxMin, boxVerdict, contrastOf, domFailures, englishLeaks, groupFailures, hardCuts, litMin, marginFailures, maskAlpha, measuredPart, nextLineFailures, opticFailures, roleMin, visiblePart } from "./check";
 
 const SIZE = { width: 380, height: 600 };
 const box = (over: Partial<Box> = {}): Box => ({
@@ -372,5 +372,49 @@ describe("o que o DOM diz", () => {
       'dom .pill #0: role=null (want "status")',
       'dom .pill #0: text "Sincronizando" (want "Sincronizada")',
     ]);
+  });
+});
+
+describe("a linha seguinte da coluna", () => {
+  // The column at 380 x 600: the scroller from 90 to 445, its bottom fade 71 long (it starts at 374).
+  const fade = { y: 90, height: 355, top: 0, bottom: 71, clear: 0.6, power: 3 };
+  const rows = (y: number, n: number, h = 35.4) => Array.from({ length: n }, (_, i) => ({ x: 30, y: y + i * h, width: 300, height: h }));
+  const box = (label: string, role: string, y: number, n: number, h?: number) => ({ label, role, fade, rows: rows(y, n, h) });
+  const current = box("current", "current", 217.3, 2);
+
+  test("a_whole_next_line_and_the_line_after_it_gone_pass", () => {
+    // The reference: the next line ends 1.8 px into the ramp, the line after it is hidden (not listed).
+    expect(nextLineFailures([box("before", "inactive", 165.4, 1), current, box("next", "inactive", 304.6, 2)], { aux: 0 })).toEqual([]);
+  });
+
+  test("a_next_line_in_the_fade_fails", () => {
+    // E2's aux capture: "Grace" from 371 to 407, in the ramp; its translations, under the end.
+    const next = [box("next", "inactive", 335.8, 2), box("aux 1", "aux-inactive", 411.8, 1, 26), box("aux 2", "aux-inactive", 443.1, 1, 26)];
+    expect(nextLineFailures([current, ...next], { aux: 2 })).toEqual([
+      "next line: next has a row ending 32.6 px into the bottom fade",
+      "next line: aux 1 has a row ending 63.8 px into the bottom fade",
+      "next line: aux 2 has a row ending 95.1 px into the bottom fade",
+    ]);
+  });
+
+  test("the_aux_lines_shown_are_counted", () => {
+    const short = { ...fade, bottom: 9 };
+    const at = (b: ReturnType<typeof box>) => ({ ...b, fade: short });
+    const next = [at(box("next", "inactive", 335.8, 2)), at(box("aux 1", "aux-inactive", 411.8, 1, 26))];
+    expect(nextLineFailures([at(current), ...next], { aux: 1 })).toEqual([]);
+    expect(nextLineFailures([at(current), ...next], { aux: 2 })).toEqual(["next line: 1 aux lines shown (want 2)"]);
+  });
+
+  test("a_line_after_the_next_that_shows_in_part_fails", () => {
+    // The RTL capture of E2: the line after the next, its first row whole, its second in the ramp.
+    const lines = [current, box("next", "inactive", 286.6, 1), box("after", "inactive", 338.5, 2)];
+    expect(nextLineFailures(lines, { aux: 0 })).toEqual(["next line: after, after the next line, shows in part"]);
+  });
+
+  test("a_next_line_that_must_be_gone_fails_when_drawn", () => {
+    // `playing-long`: a current line on six rows; a next line drawn in the scroller fails, one scrolled past its end does not count.
+    const tall = box("current", "current", 160.3, 6);
+    expect(nextLineFailures([tall, box("next", "inactive", 389.1, 2)], "gone")).toEqual(["next line: next shows, but the next line and those after it must be gone"]);
+    expect(nextLineFailures([tall, box("after", "inactive", 460, 2)], "gone")).toEqual([]);
   });
 });

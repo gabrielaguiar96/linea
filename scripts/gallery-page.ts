@@ -58,6 +58,7 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   // The regular window's queue: no frame draws it open there; its rows are lote 2's queue (frame 6).
   "playing-queue": YT_BELOW,
   "playing-wide-queue": YT_BELOW,
+  "playing-three-rows": COLUMN,
   "playing-auto-650": COLUMN,
   "playing-auto-700": COLUMN,
   "playing-auto-760": WIDE,

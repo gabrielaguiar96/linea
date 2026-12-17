@@ -60,7 +60,8 @@ export const MARKED_BOXES = `(() => {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     const rects = [];
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-      if (!n.textContent.trim()) continue;
+      // Text that is not drawn (an aux line the column hides, \`data-cut\`) is no part of the box.
+      if (!n.textContent.trim() || getComputedStyle(n.parentElement).visibility !== "visible") continue;
       const range = document.createRange();
       range.selectNodeContents(n);
       // A row's line box: the text rect is the font's content area, which overhangs a tight line-height
