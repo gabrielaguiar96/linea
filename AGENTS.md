@@ -54,6 +54,14 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   app's window and so refuses to run without `LINEA_ALLOW_WINDOWS=1`. The CI machines
   (`.github/workflows/player.yml`) set it; a person sets it only to run the real-YouTube e2e on their
   own machine, knowingly (`scripts/youtube-real.ts`, below), never as a default.
+- YouTube Premium in the player, end to end (its own app instance; `LINEA_E2E_PREMIUM=1` selects it): the
+  lever read back, the tray's sign-in window and sign-out, and the frame's cookies, on a local fake of
+  the account pages and a cookie echo the frame page frames beside the player (`premium echo`). It signs
+  the app's web store out of YouTube, so it runs only on CI machines (`CI=true`, `player.yml`):
+  ```sh
+  LINEA_E2E=1 LINEA_E2E_PREMIUM=1 LINEA_YT_FAKE=1 \
+    sh scripts/headless/run-linux.sh "bun test tests/e2e/premium.e2e.test.ts"
+  ```
 - `LINEA_SYNC_OFFLINE=1` (control builds only, read once at startup): the audio sync takes its audio
   only from the file the control server was given (`fake --audio FILE`, or `player audio ID FILE` for
   that player video), never from yt-dlp or YouTube; with no file, a session ends in
@@ -86,6 +94,21 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   IFrame Player API. The page from the app's own scheme frames it: that scheme sends no Referer, and
   YouTube answers error 153 without one. The frame and the page talk only by `postMessage`, each
   checking the other's origin (`yt-frame.js`, `src/player/frameBridge.ts`).
+- **A Premium account sees no ads in the player** (docs/plans/2026-12-17-youtube-premium-login.md).
+  Linea never blocks ads; it lets YouTube's frame, a third party under the app's page, keep its
+  cookies, with one lever per system, always on, applied as `main` is built and read back
+  (`src-tauri/src/player/premium.rs`; a lever that does not hold is a `warn`): macOS turns WebKit's
+  tracking prevention off on the default data store (`_setResourceLoadStatisticsEnabled:NO`, a private
+  API, owner's decision of 2026-12-17), Linux sets the cookie policy to `ACCEPT_ALWAYS`, Windows sets
+  WebView2's tracking prevention to `BASIC` (at its default, `BALANCED`, the frame neither sees nor sets
+  its cookies: measured). The person signs in from the tray ("Sign in to YouTube…"): a normal window
+  on the same store, at Google's sign-in for YouTube, with no script of the app (only Tauri's own
+  bootstrap, which no capability lets call anything); the app only watches its top-level URL, and
+  YouTube's home after the account pages ends it (`player::account::SignInWatch`): the window goes, the
+  mark (`youtube-signed-in` in the config dir, only the fact) is written and an open player frames
+  again (`YouTubePlayer::reframe`). "Sign out of YouTube" removes only Google's and YouTube's data from
+  the store (on Windows, their cookies) and the mark. The app never reads a field, a page, a password
+  or a cookie's value, and never copies or injects a cookie.
 - **Two searches, two decisions, one searcher each** (no key, no fallback):
   - **the 🔍 of both windows is YouTube Music's** (`crates/linea-core/src/youtube/music.rs`, the
     WEB_REMIX client): the song a person wants. It keeps songs (art tracks) and videos, in YouTube
@@ -111,7 +134,9 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   and the system player's reports at info, the rest at warn, so a warning is a real problem), which
   every runner keeps as the app's `app.log`. The control CLI drives the
   player: `player search | add | choose | play | remove | move | clear | open | leave | audio`,
-  `window --size | --hide | --minimize` and `wait --player`.
+  `window --size | --hide | --minimize` and `wait --player`; and the account:
+  `premium state | signin --start URL --home URL | signout [--extra HOSTS] | echo URL` (the tray's
+  sign-in and sign-out on a test's fakes, and the cookie echo of the Premium e2e).
 - **Its e2e with the fake player:** above, in "How to test".
 - **The e2e with the real YouTube** (`tests/e2e/player-youtube.e2e.test.ts`, `LINEA_E2E_YOUTUBE=1`):
   the real search, player, LRCLIB, NetEase and audio sync. YouTube shows its anti-bot screen to
