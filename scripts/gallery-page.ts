@@ -86,10 +86,115 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "youtube-search-changed": SEARCH,
 };
 
+/**
+ * What the owner decides on this page, before the merge (spec 6: his approval of the page is the gate). At
+ * the top, the departures from the approved drawings that the work left to his look, each with the capture
+ * that shows it next to its frame of the sheets (`frame` when the shot's own one is not the point); then
+ * the author's choices of spec 8 and the plan's decisions (`docs/plans/2026-12-16-redesenho-visual.md`,
+ * "Decisões deste plano"), one line each. Data: `gallery-page.test.ts` checks every shot named is shot.
+ */
+export type OwnerLook = { text: string; shot: { name: string; tone: "dark" | "light" }; frame?: MockupFrame };
+
+export const OWNER_DECISIONS: { look: OwnerLook[]; author: string[]; plan: string[] } = {
+  look: [
+    {
+      text: "O fundo ficou mais escuro que nos desenhos: o véu é medido pela parte mais clara da capa, para a letra nunca perder contraste numa capa clara. Manter assim ou clarear (o que pede refazer o véu)?",
+      shot: { name: "playing-column", tone: "light" },
+    },
+    {
+      text: "Uma linha atual longa, de seis fileiras, empurra as vizinhas para o esmaecimento da borda, onde aparecem pela metade dentro do degradê suave. Este esmaecimento serve, ou prefere outro?",
+      shot: { name: "playing-long", tone: "light" },
+    },
+    {
+      text: "Lado a lado, a letra mostra só uma linha anterior acima da atual; o quadro 2 mostra duas. A segunda apareceria como um fiapo cortado no topo. Mostrar mais linhas acima pede mudar a altura da linha atual.",
+      shot: { name: "playing-wide", tone: "dark" },
+    },
+    {
+      text: "Sem letra, a sobra de altura fica entre a linha de estado e o progresso: cerca de 110 px, contra cerca de 50 px no desenho (texto sob a capa e controles na margem de baixo, como o mini-player do Apple Music).",
+      shot: { name: "nolyrics", tone: "light" },
+    },
+    {
+      text: "A linha auxiliar (tradução e romanização, plano 6) nunca foi desenhada nos lotes: 0,72× a fonte da linha, a opacidade dela × 0,75, peso 500, sem karaokê, nunca na barra (spec 5.1).",
+      shot: { name: "playing-aux", tone: "light" },
+      frame: { none: "nunca desenhada nos lotes (spec 5.1)" },
+    },
+  ],
+  author: [
+    "A letra fica alinhada à esquerda (o dono não reclamou no lote 1, mas também não confirmou com todas as letras).",
+    "O selo da sincronia ocupa uma faixa reservada acima da letra, e a letra não pula quando ele aparece ou some.",
+    "\"Nada tocando\" usa o formato do mini-player (320 × 590).",
+    "Na passagem de 1 para 2 colunas há uma troca com animação curta, não um morph contínuo.",
+    "Os textos novos: \"Tocar pelo YouTube\" e \"…e a letra aparece aqui\".",
+    "O redesenho vem antes do plano 6, e o plano 6 é reapontado para o código novo.",
+    "O contraste mínimo das linhas inativas é 1,6:1.",
+    "A barra mostra anterior, pausa/tocar, próxima e expandir o tempo todo; o desenho tinha só a pausa.",
+    "Na busca não há seções: fica a ordem do YouTube Music, e o tipo aparece na linha de detalhe.",
+    "Os estados do player (carregando, falhou, bloqueado) ficam sob o vídeo, no lugar do artista, não dentro dele.",
+    "As miniaturas da busca e da fila ficam em 128 × 72, pela regra do YouTube, maiores que nos desenhos.",
+    "A fila mostra as já tocadas numa seção própria, mais apagada.",
+    "No YouTube, a janela continua redimensionável e a sobra embaixo é o próprio fundo, sem travar a altura.",
+  ],
+  plan: [
+    "Estados do player: o recado fica no lugar do artista, como hoje; \"vídeo bloqueado\" é a marca do item, e o recado só aparece quando o item atual ficou marcado.",
+    "O véu é medido numa grade da capa (16 × 16, ou 16 × 9 no YouTube), e a célula mais clara decide.",
+    "\"Tentando de novo\" é a espera do retry_lyrics: um estado só no núcleo (Retrying), e o laço automático continua igual.",
+    "\"24 nas janelas pequenas\" virou um piso de 24 para toda letra, com o YouTube embaixo em 24 na janela de 520 como referência.",
+    "O progresso do modo YouTube só mostra: buscar posição seria uma quinta mudança de comportamento.",
+    "O mínimo do modo YouTube sobe de 480 × 520 para 480 × 536, pela barra de 48 e pelo progresso sob o vídeo.",
+    "A fixture playing1col-tall-erro sai: nenhum componente desenha o commandError.",
+    "Na fila, um item que não toca escurece só a miniatura; o texto fica inteiro, e o motivo, em laranja, diz por que ele não toca.",
+  ],
+};
+
 const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-/** The HTML: a row per screen, in the order the shots come, with the dark and the light capture and the frame. */
-export function galleryPage(shots: { name: string; tone: string; file: string; width?: number }[], frames: Record<string, MockupFrame>): string {
+/** A frame of the sheets (a crop by `background-position`), or why there is none. */
+function frameHtml(frame: MockupFrame | undefined): string {
+  if (!frame) return `<p class="none">sem quadro registrado</p>`;
+  if ("none" in frame) return `<p class="none">${escapeHtml(frame.none)}</p>`;
+  return `<div class="frame" style="width:${frame.width}px;height:${frame.height}px;background-image:url(${frame.sheet}.png);background-position:-${frame.x}px -${frame.y}px"></div>`;
+}
+
+type PageShot = { name: string; tone: string; file: string; width?: number };
+
+/** "Para o dono decidir": each look item with its capture and frame, then the two lists of choices. */
+function ownerBlock(shots: PageShot[], frames: Record<string, MockupFrame>, owner: typeof OWNER_DECISIONS): string {
+  const looks = owner.look.map((item) => {
+    const shot = shots.find((s) => s.name === item.shot.name && s.tone === item.shot.tone);
+    const capture = shot
+      ? `<figure><img src="${escapeHtml(shot.file)}"${shot.width ? ` width="${shot.width}"` : ""} alt="${escapeHtml(`${item.shot.name} (${item.shot.tone})`)}"><figcaption>${escapeHtml(`${item.shot.name}-${item.shot.tone}`)}</figcaption></figure>`
+      : `<p class="none">${escapeHtml(`${item.shot.name}-${item.shot.tone}`)}: fora desta rodada</p>`;
+    return `    <li>
+      <p>${escapeHtml(item.text)}</p>
+      <div class="row">
+        ${capture}
+        <figure>${frameHtml(item.frame ?? frames[item.shot.name])}<figcaption>desenho</figcaption></figure>
+      </div>
+    </li>`;
+  });
+  const list = (lines: string[]) => lines.map((line) => `    <li>${escapeHtml(line)}</li>`).join("\n");
+  return `<div class="owner">
+  <h2>Para o dono decidir</h2>
+  <p>O que o trabalho deixou para o seu olhar, cada item com a captura ao lado do desenho:</p>
+  <ol class="looks">
+${looks.join("\n")}
+  </ol>
+  <h3>Escolhas do autor (spec, seção 8)</h3>
+  <ol>
+${list(owner.author)}
+  </ol>
+  <h3>Decisões do plano</h3>
+  <ol>
+${list(owner.plan)}
+  </ol>
+</div>`;
+}
+
+/**
+ * The HTML: the owner's block ("Para o dono decidir"), then a row per screen, in the order the shots come,
+ * with the dark and the light capture and the frame.
+ */
+export function galleryPage(shots: PageShot[], frames: Record<string, MockupFrame>, owner: typeof OWNER_DECISIONS = OWNER_DECISIONS): string {
   const names = [...new Set(shots.map((shot) => shot.name))];
   const rows = names.map((name) => {
     const captures = shots
@@ -99,12 +204,7 @@ export function galleryPage(shots: { name: string; tone: string; file: string; w
           `<figure><img src="${escapeHtml(shot.file)}"${shot.width ? ` width="${shot.width}"` : ""} alt="${escapeHtml(name)} (${escapeHtml(shot.tone)})"><figcaption>${escapeHtml(shot.tone === "dark" ? "escuro" : "claro")}</figcaption></figure>`,
       )
       .join("\n      ");
-    const frame = frames[name];
-    const mockup = !frame
-      ? `<p class="none">sem quadro registrado</p>`
-      : "none" in frame
-        ? `<p class="none">${escapeHtml(frame.none)}</p>`
-        : `<div class="frame" style="width:${frame.width}px;height:${frame.height}px;background-image:url(${frame.sheet}.png);background-position:-${frame.x}px -${frame.y}px"></div>`;
+    const mockup = frameHtml(frames[name]);
     return `  <section>
     <h2>${escapeHtml(name)}</h2>
     <div class="row">
@@ -128,10 +228,16 @@ export function galleryPage(shots: { name: string; tone: string; file: string; w
   img { display: block; max-width: none; }
   .frame { background-repeat: no-repeat; }
   .none { max-width: 260px; margin: 0; color: #aaa; font-style: italic; }
+  .owner { max-width: 1100px; padding: 16px 20px; border: 1px solid #333; border-radius: 8px; background: #181818; }
+  .owner h2 { margin-top: 0; }
+  .owner h3 { font-size: 14px; margin: 24px 0 8px; }
+  .owner li { margin: 6px 0; }
+  .owner .looks > li { margin: 16px 0 24px; }
 </style>
 </head>
 <body>
 <h1>Galeria do redesenho: a captura ao lado do desenho</h1>
+${ownerBlock(shots, frames, owner)}
 ${rows.join("\n")}
 </body>
 </html>
