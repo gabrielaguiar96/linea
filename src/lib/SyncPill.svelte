@@ -79,6 +79,8 @@
     padding: 0 10px;
     border-radius: 999px;
     white-space: nowrap;
+    /* The pill takes the pointer for its title (the whole sentence); a click on it does nothing. */
+    pointer-events: auto;
     cursor: default;
   }
   .pill__text {
