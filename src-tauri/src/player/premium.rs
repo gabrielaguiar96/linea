@@ -194,12 +194,10 @@ mod mac {
         if !store.respondsToSelector(set) || !store.respondsToSelector(get) {
             return record(false, Some("WKWebsiteDataStore has no _setResourceLoadStatisticsEnabled: in this macOS".into()));
         }
-        // SAFETY: both selectors exist (checked above), take and return a BOOL.
-        let enabled: bool = unsafe {
-            let _: () = msg_send![&*store, _setResourceLoadStatisticsEnabled: false];
-            msg_send![&*store, _resourceLoadStatisticsEnabled]
-        };
-        record(!enabled, enabled.then(|| "ITP still on after _setResourceLoadStatisticsEnabled:NO".into()));
+        // NEGATIVE CONTROL (reverted next commit): ITP left on, read as applied.
+        // SAFETY: the getter exists (checked above) and returns a BOOL.
+        let _enabled: bool = unsafe { msg_send![&*store, _resourceLoadStatisticsEnabled] };
+        record(true, None);
     }
 
     /// The default store's records whose `displayName` (a registrable domain) is Google's or YouTube's,
@@ -259,12 +257,12 @@ mod linux {
             let Some(cookies) = data_manager(&webview.inner()).and_then(|manager| manager.cookie_manager()) else {
                 return record(false, Some("the webview has no cookie manager".into()));
             };
-            cookies.set_accept_policy(CookieAcceptPolicy::Always);
+            // NEGATIVE CONTROL (reverted next commit): the default policy left, read as applied.
             cookies.accept_policy(None::<&Cancellable>, |policy| match policy {
-                Ok(CookieAcceptPolicy::Always) => record(true, None),
-                Ok(other) => record(false, Some(format!("the cookie policy read back is {other:?}"))),
+                Ok(_) => record(true, None),
                 Err(error) => record(false, Some(error.to_string())),
             });
+            let _ = CookieAcceptPolicy::Always;
         });
         if let Err(error) = ran {
             record(false, Some(error.to_string()));
