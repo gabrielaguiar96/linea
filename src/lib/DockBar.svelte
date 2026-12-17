@@ -163,17 +163,17 @@
           <Transport {isPlaying} size="bar" {onPrevious} {onPlayPause} {onNext} {skipDisabled} />
         {/if}
         <button
-            class="dock__expand"
-            type="button"
-            style:width="{TRANSPORT.bar.skip + HIT}px"
-            style:color={TOP_BAR.activeColor}
-            onclick={onExpand}
-            title={expandLabel}
-            aria-label={expandLabel}
-            data-action="expand"
-          >
-            <StrokeIcon name="expand" size={TRANSPORT.bar.skip} contrast="control" />
-          </button>
+          class="dock__expand"
+          type="button"
+          style:width="{TRANSPORT.bar.skip + HIT}px"
+          style:color={TOP_BAR.activeColor}
+          onclick={onExpand}
+          title={expandLabel}
+          aria-label={expandLabel}
+          data-action="expand"
+        >
+          <StrokeIcon name="expand" size={TRANSPORT.bar.skip} contrast="control" />
+        </button>
       </div>
     </div>
 

@@ -175,7 +175,8 @@ describe("a máscara da borda da letra", () => {
   });
 
   test("the_shape_the_element_says_is_the_one_measured", () => {
-    // 6 px into a 20 px fade: 0.3 of it. Roomy (clear 0.6): fully transparent; tight (clear 0.1, linear): 0.22.
+    // 6 px into a 20 px fade: 0.3 of it. The lyrics' shape (clear 0.6, cubic): fully transparent; any other
+    // shape the scroller says (here clear 0.1, linear, which no layout draws) is the one measured: 0.22.
     const at = (clear: number, power: number) => maskAlpha(current({ y: 96, height: 20, fade: { y: 90, height: 400, top: 20, bottom: 0, clear, power } }));
     expect(at(0.6, 3)).toBe(0);
     expect(at(0.1, 1)).toBeCloseTo(0.222, 3);
