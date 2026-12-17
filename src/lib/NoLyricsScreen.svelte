@@ -22,7 +22,9 @@
    *
    * The text hangs under the cover and the progress and the transport sit at the bottom, 20/20/18 like
    * the bottom block (`data-optic="bottom-block"`); the window's spare height goes between the two.
-   * With `panel` (the bar's search), the search takes the cover's place, from under the bar to the title.
+   * With `panel` (the bar's search), the search takes the cover's place and the spare height, from under
+   * the bar down to the title: the text, the progress and the transport keep their order and their 20/20/18,
+   * on the bottom margin, always shown.
    */
   let {
     title,
@@ -90,7 +92,20 @@
   <Backdrop src={cover} aspect="square" />
 
   {#if panel}
-    <div class="nls__panel" style:top="{TOP_BAR.height}px" style:height="{n.cover + n.coverGap - TOP_BAR.height}px">{@render panel()}</div>
+    <!-- The search takes the room the spare height had: from under the bar down to the title, with the
+         text, the progress and the transport on the bottom margin, so a third result fits where the window
+         is tall enough. -->
+    <div class="nls__stack" style:top="{TOP_BAR.height}px">
+      <div class="nls__panel">{@render panel()}</div>
+      <div
+        class="nls__block"
+        style:margin="{n.coverGap}px {BOTTOM_BLOCK.marginX}px {BOTTOM_BLOCK.marginBottom}px"
+        data-optic="bottom-block"
+        data-tauri-drag-region
+      >
+        {@render block()}
+      </div>
+    </div>
   {:else}
     <div class="nls__cover" style:height="{n.cover}px" data-tauri-drag-region>
       {#if cover}
@@ -111,74 +126,78 @@
         </div>
       {/if}
     </div>
-  {/if}
-
-  <div
-    class="nls__block"
-    style:top="{n.cover + n.coverGap}px"
-    style:right="{BOTTOM_BLOCK.marginX}px"
-    style:bottom="{BOTTOM_BLOCK.marginBottom}px"
-    style:left="{BOTTOM_BLOCK.marginX}px"
-    data-optic="bottom-block"
-    data-tauri-drag-region
-  >
-    <span
-      class="nls__line"
-      style:font-size="{n.titlePx}px"
-      style:line-height="{n.titleRow}px"
-      style:font-weight={BOTTOM_BLOCK.titleWeight}
-      data-contrast="meta"
-      data-content
-      data-tauri-drag-region>{title}</span
-    >
-    {#if artist}
-      <span
-        class="nls__line"
-        style:margin-top="{n.artistGap}px"
-        style:font-size="{n.artistPx}px"
-        style:line-height="{n.artistRow}px"
-        style:color="rgba(255,255,255,{BOTTOM_BLOCK.artistAlpha})"
-        data-contrast="meta"
-        data-content
-        data-tauri-drag-region>{artist}</span
-      >
-    {/if}
-    <p
-      class="nls__status"
-      style:margin-top="{n.statusGap}px"
-      style:font-size="{n.statusPx}px"
-      style:line-height="{n.statusRow}px"
-      style:color="rgba(255,255,255,{n.statusAlpha})"
-      data-no-lyrics={retrying ? "retrying" : cause}
+    <div
+      class="nls__block nls__block--placed"
+      style:top="{n.cover + n.coverGap}px"
+      style:right="{BOTTOM_BLOCK.marginX}px"
+      style:bottom="{BOTTOM_BLOCK.marginBottom}px"
+      style:left="{BOTTOM_BLOCK.marginX}px"
+      data-optic="bottom-block"
       data-tauri-drag-region
     >
-      {#if retrying}
-        <span class="nls__spinner" style:width="{n.statusPx}px" style:height="{n.statusPx}px" aria-hidden="true"></span>
-      {/if}
-      <span data-contrast="meta" data-tauri-drag-region>{status}</span>
-    </p>
-    {#if showRetry}
-      <!-- No drag region on the pill: the drag would swallow the click. -->
-      <button
-        type="button"
-        class="nls__retry"
-        style:margin-top="{n.retryGap}px"
-        style:height="{n.retry}px"
-        style:opacity={retrying ? n.retryBusyAlpha : 1}
-        disabled={retrying}
-        data-action="retryLyrics"
-        onclick={onRetry}
-      >
-        <span data-contrast={retrying ? "inactive" : "control"}>{t("retry")}</span>
-      </button>
-    {/if}
-    <div class="nls__spare" style:flex-basis="{n.progressGap}px" data-tauri-drag-region></div>
-    <ProgressBar {positionMs} {durationMs} {onSeek} />
-    <div class="nls__transport" style:margin-top="{BOTTOM_BLOCK.transportGap}px" style:height="{BOTTOM_BLOCK.transportRow}px" data-tauri-drag-region>
-      <Transport {isPlaying} size="regular" {onPrevious} {onPlayPause} {onNext} {skipDisabled} />
+      {@render block()}
     </div>
-  </div>
+  {/if}
 </div>
+
+<!-- The text, the state line, the pill, the progress and the transport: one block, placed by the branch above. -->
+{#snippet block()}
+  <span
+    class="nls__line"
+    style:font-size="{n.titlePx}px"
+    style:line-height="{n.titleRow}px"
+    style:font-weight={BOTTOM_BLOCK.titleWeight}
+    data-contrast="meta"
+    data-content
+    data-tauri-drag-region>{title}</span
+  >
+  {#if artist}
+    <span
+      class="nls__line"
+      style:margin-top="{n.artistGap}px"
+      style:font-size="{n.artistPx}px"
+      style:line-height="{n.artistRow}px"
+      style:color="rgba(255,255,255,{BOTTOM_BLOCK.artistAlpha})"
+      data-contrast="meta"
+      data-content
+      data-tauri-drag-region>{artist}</span
+    >
+  {/if}
+  <p
+    class="nls__status"
+    style:margin-top="{n.statusGap}px"
+    style:font-size="{n.statusPx}px"
+    style:line-height="{n.statusRow}px"
+    style:color="rgba(255,255,255,{n.statusAlpha})"
+    data-no-lyrics={retrying ? "retrying" : cause}
+    data-tauri-drag-region
+  >
+    {#if retrying}
+      <span class="nls__spinner" style:width="{n.statusPx}px" style:height="{n.statusPx}px" aria-hidden="true"></span>
+    {/if}
+    <span data-contrast="meta" data-tauri-drag-region>{status}</span>
+  </p>
+  {#if showRetry}
+    <!-- No drag region on the pill: the drag would swallow the click. -->
+    <button
+      type="button"
+      class="nls__retry"
+      style:margin-top="{n.retryGap}px"
+      style:height="{n.retry}px"
+      style:opacity={retrying ? n.retryBusyAlpha : 1}
+      disabled={retrying}
+      data-action="retryLyrics"
+      onclick={onRetry}
+    >
+      <span data-contrast={retrying ? "inactive" : "control"}>{t("retry")}</span>
+    </button>
+  {/if}
+  <div class="nls__spare" style:flex-basis="{n.progressGap}px" data-tauri-drag-region></div>
+  <ProgressBar {positionMs} {durationMs} {onSeek} />
+  <div class="nls__transport" style:margin-top="{BOTTOM_BLOCK.transportGap}px" style:height="{BOTTOM_BLOCK.transportRow}px" data-tauri-drag-region>
+    <Transport {isPlaying} size="regular" {onPrevious} {onPlayPause} {onNext} {skipDisabled} />
+  </div>
+{/snippet}
 
 <style>
   .nls {
@@ -188,10 +207,21 @@
     overflow: hidden;
   }
   .nls__cover,
-  .nls__panel {
+  .nls__stack {
     position: absolute;
     right: 0;
     left: 0;
+  }
+  .nls__block--placed {
+    position: absolute;
+  }
+  .nls__stack {
+    bottom: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .nls__stack > .nls__block {
+    flex: none;
   }
   .nls__cover {
     top: 0;
@@ -217,14 +247,15 @@
   }
   .nls__panel {
     display: flex;
+    flex: 1;
     flex-direction: column;
+    min-height: 0;
   }
   .nls__panel > :global(*) {
     flex: 1;
     min-height: 0;
   }
   .nls__block {
-    position: absolute;
     display: flex;
     flex-direction: column;
     align-items: stretch;
