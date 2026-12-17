@@ -40,7 +40,7 @@
     phase: LyricsPhase;
     cause: NoLyricsCause;
     /** The pill over the lyrics, or `null`. */
-    pill: { text: string; kind: "working" | "done" | "plain" } | null;
+    pill: { text: string; kind: "working" | "done" | "plain"; step?: string | null } | null;
     fontPx: number;
     padX: number;
     /** Where the current line rests (`lyricsAnchor`). */

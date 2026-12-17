@@ -136,7 +136,7 @@ export type PfbFixture = {
   surface?: "oneColumn" | "twoColumn" | "dock" | "youtube" | "idle";
   /** A letra tem tempo (padrão `true`); sem tempo, nenhuma linha fica destacada. */
   synced?: boolean;
-  /** A sincronia pelo áudio em curso (o selo "Sincronizando com o áudio…"); sem ela, nenhuma. */
+  /** A sincronia pelo áudio em curso (o selo "Sincronizando pelo áudio · <passo>"); sem ela, nenhuma. */
   sync?: SyncStatus;
   /** A superfície `youtube`: a fila, a aba aberta e a busca, sem rede (o quadro vira um bloco vazio). */
   youtube?: YouTubeFixture;
@@ -414,10 +414,20 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     sync: { status: "unavailable", reason: "no-equivalent" },
     youtube: YT_PLAYING,
   },
-  /** Letra sem tempo enquanto a sincronia pelo áudio prepara o modelo: o selo de vidro diz o passo. */
+  /** Letra sem tempo enquanto a sincronia pelo áudio ouve a música: "Sincronizando pelo áudio · ouvindo", como no desenho (lote 2, quadro 5). */
   "youtube-lyrics-syncing": {
     ...BASE,
     name: "youtube-lyrics-syncing",
+    cover: COVERS.dark,
+    surface: "youtube",
+    synced: false,
+    sync: { status: "transcribing" },
+    youtube: YT_PLAYING,
+  },
+  /** O passo mais longo (preparando o modelo, com a porcentagem): o selo inteiro não cabe, e mostra o anel e o passo só. */
+  "youtube-lyrics-syncing-long": {
+    ...BASE,
+    name: "youtube-lyrics-syncing-long",
     cover: COVERS.dark,
     surface: "youtube",
     synced: false,

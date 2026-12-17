@@ -57,7 +57,8 @@
     /** Where the current line rests, as a fraction of the scroller's height. */
     anchor?: number;
     /** `sync: false` for a pill that is not the audio sync's (the e2e reads only the sync's). */
-    pill: { text: string; kind: "working" | "done" | "plain"; sync?: boolean } | null;
+    /** `step`: the end of `text` the pill keeps alone where the whole does not fit (`syncPillStep`). */
+    pill: { text: string; kind: "working" | "done" | "plain"; sync?: boolean; step?: string | null } | null;
     reserveBand: boolean;
     aux?: Record<string, string[]> | null;
     /** A tap on a timed line seeks to it; absent, the lines are only shown (and drag the window). */
@@ -229,7 +230,7 @@
 
 <div class="ll">
   {#if pill}
-    <SyncPill text={pill.text} kind={pill.kind} left={padX + indent} right={padX} sync={pill.sync ?? true} />
+    <SyncPill text={pill.text} step={pill.step ?? null} kind={pill.kind} left={padX + indent} right={padX} sync={pill.sync ?? true} />
   {/if}
   <!-- svelte-ignore a11y_no_static_element_interactions: the wheel and the touch only note a hand scroll, which quiets the follow -->
   <div

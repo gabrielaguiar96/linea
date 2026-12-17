@@ -38,7 +38,7 @@
     surfaceFor,
   } from "./lib/surface";
   import { type SurfaceAction, toControl } from "./lib/surfaceAction";
-  import { syncPillKind } from "./lib/syncPill";
+  import { syncPillKind, syncPillStep } from "./lib/syncPill";
   import { cuedSyncPill } from "./lib/syncPillCue.svelte";
   import { currentWordIndex } from "./lib/wordHighlight";
   import RegularWindow from "./player/RegularWindow.svelte";
@@ -117,7 +117,7 @@
   // The pill over the lyrics: one rule (`syncPill`, its cue) and one owner, for both surfaces. The
   // gallery holds an ended sync's cue, so its shot never depends on the clock.
   const pill = cuedSyncPill(() => ({ lines, synced, sync }), { hold: fixture !== null });
-  const pillShown = $derived(pill.text === null ? null : { text: pill.text, kind: syncPillKind(synced, sync) });
+  const pillShown = $derived(pill.text === null ? null : { text: pill.text, kind: syncPillKind(synced, sync), step: syncPillStep(synced, sync) });
   const currentIndex = $derived(displayLines.findIndex((line) => line.id === currentLineId));
   const currentLine = $derived(currentIndex >= 0 ? displayLines[currentIndex] : null);
 
