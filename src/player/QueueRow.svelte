@@ -3,7 +3,7 @@
   import Icon from "../lib/Icon.svelte";
   import { artworkDataUrl } from "../lib/artwork";
   import { t } from "../lib/i18n";
-  import { LIST, REASON_COLOR, REASON_LIT_COLOR, disabledInk as disabledInkIn } from "../lib/look";
+  import { LIST, type LitRole, REASON_COLOR, disabledInk as disabledInkIn } from "../lib/look";
   import { fitText } from "./ellipsize";
   import { THUMB } from "./thumb";
 
@@ -64,11 +64,13 @@
   /** A played row is dimmed whole; the inks below are what is left once it has multiplied them. */
   const rowAlpha = $derived(isPlayed ? LIST.playedAlpha : 1);
   const lit = $derived(isCurrent || hovering);
-  /** Over a lit row's highlight its inks rise (`LIST.litAlpha`): the backdrop there is lighter. */
-  const controlInk = $derived(lit ? LIST.litAlpha : LIST.controlAlpha);
-  const detailInk = $derived(lit ? LIST.litAlpha : LIST.detailAlpha);
+  /**
+   * A lit row keeps the drawn inks over its highlight, and its text is measured as lit (`LitRole`), by a
+   * floor derived from its role's over the highlight.
+   */
+  const role = (base: "meta" | "control" | "inactive"): typeof base | LitRole => (lit ? `lit-${base}` : base);
   /** A disabled control is `LIST.disabledAlpha`, and never under the floor once the row is dimmed. */
-  const disabledInk = $derived(disabledInkIn(rowAlpha, lit));
+  const disabledInk = $derived(disabledInkIn(rowAlpha));
 
   // Thumbnails as `data:`, in the page's memory only (the command keeps i.ytimg.com off the disk).
   $effect(() => {
@@ -105,24 +107,24 @@
       {#if thumb}<img src={thumb} alt="" />{/if}
     </span>
     <span class="row__text">
-      <span class="row__title" style:font-size="{LIST.titlePx}px" style:line-height="{LIST.titleLine}px" data-contrast="meta" data-content use:fitText={title}></span>
+      <span class="row__title" style:font-size="{LIST.titlePx}px" style:line-height="{LIST.titleLine}px" data-contrast={role("meta")} data-content use:fitText={title}></span>
       <span
         class="row__detail"
         style:font-size="{LIST.detailPx}px"
         style:line-height="{LIST.detailLine}px"
-        style:color="rgba(255,255,255,{detailInk})"
-        data-contrast={isPlayed ? "inactive" : "meta"}
+        style:color="rgba(255,255,255,{LIST.detailAlpha})"
+        data-contrast={role(isPlayed ? "inactive" : "meta")}
       >
         {#if detail}<span class="row__channel" data-content use:fitText={detail}></span>{/if}{#if length}<span class="row__length" data-content>{detail ? "\u00a0· " : ""}{length}</span>{/if}
       </span>
       {#if reason}
-        <!-- In its own orange (`REASON_COLOR`, held by the veil at the meta floor; lighter in a lit row); dimmed with a played row, it recedes as the detail does. -->
+        <!-- In its own orange (`REASON_COLOR`, held by the veil at the meta floor, and over a lit row's highlight); dimmed with a played row, it recedes as the detail does. -->
         <span
           class="row__reason"
           style:font-size="{LIST.detailPx}px"
           style:line-height="{LIST.detailLine}px"
-          style:color={lit ? REASON_LIT_COLOR : REASON_COLOR}
-          data-contrast={isPlayed ? "inactive" : "meta"}>{reason}</span
+          style:color={REASON_COLOR}
+          data-contrast={role(isPlayed ? "inactive" : "meta")}>{reason}</span
         >
       {/if}
     </span>
@@ -132,17 +134,17 @@
     <!-- The current row: the equalizer alone, in a control's box, so it sits where the other rows' ✕ does. -->
     {#if isCurrent}
       <span class="row__now" role="img" aria-label={t("nowPlayingItem")} title={t("nowPlayingItem")}>
-        <Icon name="equalizer" size={ROW.nowIcon} contrast="meta" />
+        <Icon name="equalizer" size={ROW.nowIcon} contrast={role("meta")} />
       </span>
     {:else}
-      <button type="button" onclick={() => onMove(true)} disabled={!canMoveUp} style:color="rgba(255,255,255,{canMoveUp ? controlInk : disabledInk})" aria-label={t("moveUp")} data-action="queueUp">
-        <Icon name="moveUp" size={ROW.controlIcon} contrast={canMoveUp && !isPlayed ? "control" : "inactive"} />
+      <button type="button" onclick={() => onMove(true)} disabled={!canMoveUp} style:color="rgba(255,255,255,{canMoveUp ? LIST.controlAlpha : disabledInk})" aria-label={t("moveUp")} data-action="queueUp">
+        <Icon name="moveUp" size={ROW.controlIcon} contrast={role(canMoveUp && !isPlayed ? "control" : "inactive")} />
       </button>
-      <button type="button" onclick={() => onMove(false)} disabled={!canMoveDown} style:color="rgba(255,255,255,{canMoveDown ? controlInk : disabledInk})" aria-label={t("moveDown")} data-action="queueDown">
-        <Icon name="moveDown" size={ROW.controlIcon} contrast={canMoveDown && !isPlayed ? "control" : "inactive"} />
+      <button type="button" onclick={() => onMove(false)} disabled={!canMoveDown} style:color="rgba(255,255,255,{canMoveDown ? LIST.controlAlpha : disabledInk})" aria-label={t("moveDown")} data-action="queueDown">
+        <Icon name="moveDown" size={ROW.controlIcon} contrast={role(canMoveDown && !isPlayed ? "control" : "inactive")} />
       </button>
-      <button type="button" onclick={onRemove} style:color="rgba(255,255,255,{controlInk})" aria-label={t("remove")} data-action="queueRemove">
-        <Icon name="removeRow" size={ROW.controlIcon} contrast={isPlayed ? "inactive" : "control"} />
+      <button type="button" onclick={onRemove} style:color="rgba(255,255,255,{LIST.controlAlpha})" aria-label={t("remove")} data-action="queueRemove">
+        <Icon name="removeRow" size={ROW.controlIcon} contrast={role(isPlayed ? "inactive" : "control")} />
       </button>
     {/if}
   </div>

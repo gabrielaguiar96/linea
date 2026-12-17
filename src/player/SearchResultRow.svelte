@@ -112,7 +112,7 @@
           class="row__title"
           style:font-size="{LIST.titlePx}px"
           style:line-height="{LIST.titleLine}px"
-          data-contrast="meta"
+          data-contrast={hovering ? "lit-meta" : "meta"}
           data-content
           data-title
           use:fitText={result.title}
@@ -128,7 +128,7 @@
             data-added={added ? "" : undefined}
             onclick={add}
           >
-            <Icon name={added ? "check" : "plus"} size={ROW.addIcon} contrast="control" />
+            <Icon name={added ? "check" : "plus"} size={ROW.addIcon} contrast={hovering ? "lit-control" : "control"} />
           </button>
         {/if}
       </span>
@@ -138,8 +138,8 @@
         class="row__detail"
         style:font-size="{SEARCH.detailPx}px"
         style:line-height="{SEARCH.detailLine}px"
-        style:color="rgba(255,255,255,{hovering ? LIST.litAlpha : LIST.detailAlpha})"
-        data-contrast="meta"
+        style:color="rgba(255,255,255,{LIST.detailAlpha})"
+        data-contrast={hovering ? "lit-meta" : "meta"}
       >
         <span class="row__kind" data-kind={result.kind}>{t(result.kind === "song" ? "songBadge" : "videoBadge")}</span>&nbsp;·&nbsp;<span class="row__meta"><span class="row__channel" data-channel data-content use:fitText={result.channel}></span><span class="row__duration" data-duration>&nbsp;· {formatTime(result.durationMs)}</span></span>
       </span>

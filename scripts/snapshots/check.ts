@@ -3,11 +3,26 @@
 // Imports only `src/lib/contrast.ts` (never the lens), so the lens can go without touching this.
 import { type RGB, contrastRatio, over, relativeLuminance } from "../../src/lib/contrast";
 import { STRINGS } from "../../src/lib/i18n";
-import { AUX, type AuxRole, BACKDROP_LOOKS, type BackdropLookName, type ContrastRole, type Floor, fadeAlpha } from "../../src/lib/look";
+import { AUX, type AuxRole, BACKDROP_LOOKS, type BackdropLookName, type ContrastRole, type Floor, LIST, type LitRole, fadeAlpha } from "../../src/lib/look";
 
-export type Role = ContrastRole | AuxRole;
+export type Role = ContrastRole | AuxRole | LitRole;
 
 const WHITE: RGB = { r: 1, g: 1, b: 1 };
+const grey = (v: number): RGB => ({ r: v, g: v, b: v });
+const ratioOver = (alpha: number, bg: RGB) => contrastRatio(relativeLuminance(over(WHITE, alpha, bg)), relativeLuminance(bg));
+const hundredths = (ratio: number) => Math.floor(ratio * 100) / 100;
+
+/** The brightest grey on which a floor holds exactly: white at the floor's alpha keeps its minimum there. */
+function heldGrey(floor: Floor): RGB {
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2;
+    if (ratioOver(floor.alpha, grey(mid)) >= floor.min) lo = mid;
+    else hi = mid;
+  }
+  return grey(lo);
+}
 
 /**
  * An auxiliary line's floor, from its line's: white at three quarters of the floor's alpha (`AUX`), over the
@@ -15,30 +30,27 @@ const WHITE: RGB = { r: 1, g: 1, b: 1 };
  * line's floor does, so it asks the veil for nothing.
  */
 export function auxMin(floor: Floor): number {
-  const holds = (grey: number, alpha: number, min: number) => {
-    const bg: RGB = { r: grey, g: grey, b: grey };
-    return contrastRatio(relativeLuminance(over(WHITE, alpha, bg)), relativeLuminance(bg)) >= min;
-  };
-  let lo = 0;
-  let hi = 1;
-  for (let i = 0; i < 40; i++) {
-    const mid = (lo + hi) / 2;
-    if (holds(mid, floor.alpha, floor.min)) lo = mid;
-    else hi = mid;
-  }
-  const bg: RGB = { r: lo, g: lo, b: lo };
-  const ratio = contrastRatio(relativeLuminance(over(WHITE, floor.alpha * AUX.opacityRatio, bg)), relativeLuminance(bg));
-  return Math.floor(ratio * 100) / 100;
+  return hundredths(ratioOver(floor.alpha * AUX.opacityRatio, heldGrey(floor)));
+}
+
+/**
+ * A lit row's floor (`LitRole`), from its role's: white at the floor's alpha over the row's highlight
+ * (`LIST.highlightAlpha`) laid on the brightest grey on which the role's floor holds exactly, rounded down
+ * to a hundredth. It holds wherever the role's floor does, so a lit row asks the veil for nothing.
+ */
+export function litMin(floor: Floor): number {
+  return hundredths(ratioOver(floor.alpha, over(WHITE, LIST.highlightAlpha, heldGrey(floor))));
 }
 
 /**
  * The least contrast a role of text or icon may have against its worst background pixel, over the backdrop
  * it is drawn on (`data-floors`: the look's `floors`; the blurred look's where nothing says). An auxiliary
- * line's is derived from its line's (`auxMin`).
+ * line's is derived from its line's (`auxMin`), a lit row's from its role's (`litMin`).
  */
 export function roleMin(role: Role, floors: BackdropLookName = "blurred"): number {
   const look = BACKDROP_LOOKS[floors].floors;
   if (role === "aux-current" || role === "aux-meta" || role === "aux-inactive") return auxMin(look[role.slice(4) as ContrastRole]);
+  if (role === "lit-meta" || role === "lit-control" || role === "lit-inactive") return litMin(look[role.slice(4) as ContrastRole]);
   return look[role].min;
 }
 
@@ -74,7 +86,7 @@ export function contrastOf(color: Box["color"], background: Pixel[]): number {
 export type Verdict = { label: string; role: Role; ratio: number | null; min: number; pass: boolean; measured: boolean };
 
 /** The roles the scroller's fade is measured on. A lyric line that recedes (`inactive`) is meant to melt away. */
-const MASKED_ROLES: ReadonlySet<Role> = new Set(["current", "meta", "control"]);
+const MASKED_ROLES: ReadonlySet<Role> = new Set(["current", "meta", "control", "lit-meta", "lit-control"]);
 
 /**
  * The mask's alpha over a box (already cut to its visible part): the least over the part drawn, which is at
@@ -152,7 +164,7 @@ export function visiblePart<B extends Rect>(box: B, clips: Rect[], size: Size): 
 export type Clip = Rect & { scrollsX: boolean; scrollsY: boolean };
 
 /** The roles that are what a screen is for: never hidden by a scroll, so a hidden one is a defect. */
-const NEVER_SCROLLED: ReadonlySet<Role> = new Set(["current", "control"]);
+const NEVER_SCROLLED: ReadonlySet<Role> = new Set(["current", "control", "lit-control"]);
 
 /**
  * Whether `rect` reaches into the fade of either end (its whole length: the clear zone, where nothing is drawn,

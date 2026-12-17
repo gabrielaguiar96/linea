@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Box, auxMin, boxVerdict, contrastOf, englishLeaks, groupFailures, hardCuts, marginFailures, maskAlpha, measuredPart, opticFailures, roleMin, visiblePart } from "./check";
+import { type Box, auxMin, boxVerdict, contrastOf, englishLeaks, groupFailures, hardCuts, litMin, marginFailures, maskAlpha, measuredPart, opticFailures, roleMin, visiblePart } from "./check";
 
 const SIZE = { width: 380, height: 600 };
 const box = (over: Partial<Box> = {}): Box => ({
@@ -41,6 +41,27 @@ describe("contraste", () => {
     expect(roleMin("aux-inactive", "sharp")).toBe(1.46);
     // Always under its line's: the aux never asks for more than its line.
     expect(auxMin({ alpha: 0.28, min: 1.6 })).toBeLessThan(1.6);
+  });
+
+  test("a_lit_row_is_measured_by_its_roles_floor_over_the_highlight", () => {
+    // White 0.6 and 0.28 over the row's highlight (white 0.1) on the brightest grey that holds them at their floors.
+    expect(roleMin("lit-meta")).toBe(2.58);
+    expect(roleMin("lit-control")).toBe(2.58);
+    expect(roleMin("lit-inactive")).toBe(1.49);
+    expect(roleMin("lit-meta", "sharp")).toBe(2.36);
+    expect(roleMin("lit-control", "sharp")).toBe(2.36);
+    expect(roleMin("lit-inactive", "sharp")).toBe(1.53);
+    // Always under its role's: the highlight never asks the veil for more than the row would without it.
+    for (const floor of [{ alpha: 0.6, min: 3 }, { alpha: 0.6, min: 2.7 }, { alpha: 0.28, min: 1.6 }]) {
+      expect(litMin(floor)).toBeLessThan(floor.min);
+    }
+  });
+
+  test("a_lit_row_keeps_the_mask_and_the_never_scrolled_rule_of_its_role", () => {
+    const fade = { y: 90, height: 75, top: 94, bottom: 94, clear: 0.6, power: 3 };
+    expect(maskAlpha({ role: "lit-meta", y: 103, height: 49, fade })).toBe(maskAlpha({ role: "meta", y: 103, height: 49, fade }));
+    expect(maskAlpha({ role: "lit-control", y: 103, height: 49, fade })).toBe(maskAlpha({ role: "control", y: 103, height: 49, fade }));
+    expect(maskAlpha({ role: "lit-inactive", y: 103, height: 49, fade })).toBe(1);
   });
 });
 
