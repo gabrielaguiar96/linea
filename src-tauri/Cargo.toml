@@ -61,5 +61,11 @@ embed-gate = []
 name = "embed_gate"
 required-features = ["embed-gate"]
 
+# The Premium probe (docs/plans/2026-12-17-youtube-premium-login.md, Task 1): the embed gate's chain,
+# measuring whether YouTube's frame sees and keeps its cookies.
+[[example]]
+name = "premium_probe"
+required-features = ["embed-gate"]
+
 [dev-dependencies]
 tempfile = "3"
