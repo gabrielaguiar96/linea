@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { type RGB, contrastRatio, over, relativeLuminance } from "./contrast";
-import { BACKDROP, BACKDROP_LOOKS, type BackdropLook, SHARP_BACKDROP, VEIL_FLOORS, lightestVeil } from "./look";
-import { blurCells, blurInCells, lookCells, lookVeil, topBandRect, topScrimFor, veilFor } from "./veil";
+import { BACKDROP, BACKDROP_LOOKS, type BackdropLook, BLURRED_FLOORS, REASON_INK, SHARP_BACKDROP, lightestVeil } from "./look";
+import { blurCells, blurInCells, lookCells, lookVeil, topBandRect, topScrimFor, veilFloors, veilFor } from "./veil";
 
 const cells = (n: number, c: RGB): RGB[] => Array.from({ length: n }, () => c);
 const WHITE: RGB = { r: 1, g: 1, b: 1 };
@@ -11,7 +11,7 @@ const BLACK: RGB = { r: 0, g: 0, b: 0 };
 function passes(cell: RGB, extra: number, look: BackdropLook = BACKDROP): boolean {
   const lit: RGB = { r: cell.r * look.brightness, g: cell.g * look.brightness, b: cell.b * look.brightness };
   const bg = over(BLACK, extra, over(BLACK, lightestVeil(look), lit));
-  return VEIL_FLOORS.every(({ alpha, min }) => contrastRatio(relativeLuminance(over(WHITE, alpha, bg)), relativeLuminance(bg)) >= min);
+  return veilFloors(look).every(({ ink, alpha, min }) => contrastRatio(relativeLuminance(over(ink, alpha, bg)), relativeLuminance(bg)) >= min);
 }
 
 describe("veil", () => {
@@ -55,18 +55,52 @@ describe("veil", () => {
     expect(blurInCells(0, 0, "square")).toBe(0);
   });
 
-  test("the_column_holds_the_floors_over_its_gradients_lightest_black", () => {
+  test("the_column_needs_no_extra_veil_on_any_cover", () => {
     // The sharp cover's gradient is never lighter than 20% black (at a fifth of the way down), the
-    // blurred one's than 10% (the top): a white cover needs less extra black in the column.
+    // blurred one's than 10% (the top).
     expect(lightestVeil(SHARP_BACKDROP)).toBe(0.2);
     expect(lightestVeil(BACKDROP)).toBe(0.1);
+    // The column's floors are what the approved sheet keeps over its brightest backdrop, the moon of its
+    // dark half (a white cell): no cover is brighter, so none needs black past the gradient.
     const white = cells(128 * 128, WHITE);
-    const v = veilFor(white, blurInCells(380, 600, "square", SHARP_BACKDROP), SHARP_BACKDROP);
-    expect(v).toBe(0.09);
-    expect(passes(WHITE, v, SHARP_BACKDROP)).toBe(true);
-    expect(passes(WHITE, v - 0.01, SHARP_BACKDROP)).toBe(false);
-    // A dark cover gets none in either look.
+    expect(veilFor(white, blurInCells(380, 600, "square", SHARP_BACKDROP), SHARP_BACKDROP)).toBe(0);
+    expect(passes(WHITE, 0, SHARP_BACKDROP)).toBe(true);
+    expect(veilFor(cells(128 * 128, { r: 0.96, g: 0.957, b: 0.94 }), 0.5, SHARP_BACKDROP)).toBe(0);
     expect(veilFor(cells(128 * 128, { r: 0.15, g: 0.05, b: 0.05 }), 0.5, SHARP_BACKDROP)).toBe(0);
+  });
+
+  test("the_column_floors_are_what_the_sheet_keeps_over_its_moon", () => {
+    // The moon: white at the look's brightness under the gradient's lightest black, grey 0.464.
+    const grey = SHARP_BACKDROP.brightness * (1 - lightestVeil(SHARP_BACKDROP));
+    const bg: RGB = { r: grey, g: grey, b: grey };
+    const ratio = (ink: RGB, alpha: number) => contrastRatio(relativeLuminance(over(ink, alpha, bg)), relativeLuminance(bg));
+    // The sheet's inactive lines (white 0.45) keep 2.18:1 there; the floors are each alpha's ratio, rounded down.
+    expect(ratio(WHITE, 0.45)).toBeCloseTo(2.18, 2);
+    for (const { alpha, min } of Object.values(SHARP_BACKDROP.floors)) {
+      expect(ratio(WHITE, alpha)).toBeGreaterThanOrEqual(min);
+      expect(ratio(WHITE, alpha)).toBeLessThan(min + 0.03);
+    }
+    // The queue's orange keeps the meta floor there too.
+    const reason: RGB = { r: REASON_INK.r / 255, g: REASON_INK.g / 255, b: REASON_INK.b / 255 };
+    expect(ratio(reason, 1)).toBeGreaterThanOrEqual(SHARP_BACKDROP.floors.meta.min);
+  });
+
+  test("the_queues_orange_reason_holds_its_floor_wherever_the_white_ones_do", () => {
+    // Coloured meta text: over every grey where white keeps its floors, the orange keeps the meta floor,
+    // and, dimmed with a played row (`LIST.playedAlpha`), the inactive one. So it never darkens a grey cover.
+    const reason: RGB = { r: REASON_INK.r / 255, g: REASON_INK.g / 255, b: REASON_INK.b / 255 };
+    for (const look of [BACKDROP, SHARP_BACKDROP]) {
+      for (let step = 0; step <= 100; step++) {
+        const bg: RGB = { r: step / 100, g: step / 100, b: step / 100 };
+        const ratio = (ink: RGB, alpha: number) => contrastRatio(relativeLuminance(over(ink, alpha, bg)), relativeLuminance(bg));
+        const whiteHolds = Object.values(look.floors).every(({ alpha, min }) => ratio(WHITE, alpha) >= min);
+        if (!whiteHolds) continue;
+        expect(ratio(reason, 1)).toBeGreaterThanOrEqual(look.floors.meta.min);
+        expect(ratio(reason, 0.6)).toBeGreaterThanOrEqual(look.floors.inactive.min);
+      }
+    }
+    // And the blurred look's white cover keeps its veil: the orange asks for no more black than white does.
+    expect(veilFor(cells(256, WHITE))).toBe(0.19);
   });
 
   test("the_column_blur_is_half_a_cell_of_its_fine_grid", () => {
@@ -87,8 +121,12 @@ describe("veil", () => {
     for (let row = 56; row < 72; row++) for (let col = 56; col < 72; col++) fine[row * 128 + col] = WHITE;
     const coarse = cells(256, dark);
     for (const at of [7 * 16 + 7, 7 * 16 + 8, 8 * 16 + 7, 8 * 16 + 8]) coarse[at] = WHITE;
-    const sharp = veilFor(fine, blurInCells(380, 600, "square", SHARP_BACKDROP), SHARP_BACKDROP);
-    expect(sharp).toBe(veilFor(cells(128 * 128, WHITE), 0, SHARP_BACKDROP));
+    // Measured by the blurred look's floors, which a white cell does not hold without extra black (the
+    // column's own floors hold on any cover, so its veil never shows the spot).
+    const strict: BackdropLook = { ...SHARP_BACKDROP, floors: BLURRED_FLOORS };
+    const sharp = veilFor(fine, blurInCells(380, 600, "square", strict), strict);
+    expect(sharp).toBeGreaterThan(0);
+    expect(sharp).toBe(veilFor(cells(128 * 128, WHITE), 0, strict));
     expect(veilFor(coarse, blurInCells(380, 600, "square"))).toBeLessThan(veilFor(cells(256, WHITE)));
   });
 

@@ -175,22 +175,62 @@ export const PILL = {
 } as const;
 
 /**
- * The least alpha the veil guarantees to a role that recedes (`inactive`): 1.6:1 over the brightest cover.
- * 0.28, the distant line's: the drawings' lightest backdrop (#696969) holds it at 1.79:1, where 0.21 would
- * fall to 1.56:1 and darken every light cover past the drawings for one auxiliary row.
+ * The least alpha of a role that recedes (`inactive`), on every backdrop: the distant line's 0.28 (side by
+ * side and the YouTube mode, `LINE_LADDERS.blurred`), and what a played queue row's disabled control
+ * keeps once the row is dimmed (`QueueRow`). The auxiliary line is no longer held at it: it has its own
+ * floor, derived from its line's (`auxLook`).
  */
 export const INACTIVE_FLOOR = 0.28;
 
+/** The roles text and icons are measured in (`data-contrast`): each has a floor per backdrop (`BackdropLook.floors`). */
+export type ContrastRole = "current" | "meta" | "control" | "inactive";
+
+/** White at `alpha` keeps `min`:1 over the backdrop. The ratio grows with the alpha, so the least alpha of a role guarantees its greater ones. */
+export type Floor = { readonly alpha: number; readonly min: number };
+export type RoleFloors = { readonly [role in ContrastRole]: Floor };
+
 /**
- * What the veil guarantees, one floor per role: white at `alpha` over the backdrop keeps `min`:1.
- * The ratio grows with the alpha, so guaranteeing the least alpha of a role guarantees all its greater
- * ones. Text that recedes is never under `INACTIVE_FLOOR` (the auxiliary line is held at it, `auxLook`).
+ * The floors on the blurred backdrop (`BACKDROP`: side by side, the YouTube mode, the bar, the no-lyrics
+ * screen): WCAG's 4.5:1 for the current line, 3:1 for what informs and what is pressed, and 1.6:1 for what
+ * recedes, held at its least alpha (`INACTIVE_FLOOR`): the drawings' lightest backdrop (#696969) keeps it at 1.79:1.
  */
-export const VEIL_FLOORS = [
-  { alpha: 1, min: 4.5 },
-  { alpha: 0.6, min: 3 },
-  { alpha: INACTIVE_FLOOR, min: 1.6 },
-] as const;
+export const BLURRED_FLOORS = {
+  current: { alpha: 1, min: 4.5 },
+  meta: { alpha: 0.6, min: 3 },
+  control: { alpha: 0.6, min: 3 },
+  inactive: { alpha: INACTIVE_FLOOR, min: 1.6 },
+} as const satisfies RoleFloors;
+
+/**
+ * The floors on the column's nearly sharp cover (`SHARP_BACKDROP`), taken from the approved column
+ * (`coluna-capa-nitida.png`) and not from the blurred look's: what each floor's alpha keeps over the sheet's
+ * brightest backdrop, rounded down. That backdrop is the moon of its dark half, a white cell at the look's
+ * brightness (0.58) under the gradient's lightest black (0.2): grey 0.464 (117 of 255 on the sheet, by the
+ * top lines). There white keeps 4.52:1, white 0.6 keeps 2.71:1 and white 0.28 1.66:1; the sheet's own
+ * inactive lines (white 0.45) keep 2.18:1. No cover is brighter than white, so no cover needs more black
+ * in the column than the sheet's two covers: none (`veilFor`).
+ */
+export const SHEET_FLOORS = {
+  current: { alpha: 1, min: 4.5 },
+  meta: { alpha: 0.6, min: 2.7 },
+  control: { alpha: 0.6, min: 2.7 },
+  inactive: { alpha: INACTIVE_FLOOR, min: 1.65 },
+} as const satisfies RoleFloors;
+
+/**
+ * Meta text in a colour of its own: the queue's reason an item does not play (`QueueRow`). The orange of
+ * before (#f0a35b, hue 29°) lightened to 76% lightness, so it keeps the meta floor wherever white at the
+ * floor's alpha does: #f0a35b fell to 2.17:1 over the column's brightest backdrop, this one keeps 2.76:1.
+ * The veil holds it as it holds the white floors (`veil.ts`).
+ */
+export const REASON_INK = { r: 245, g: 192, b: 143 } as const;
+export const REASON_COLOR = `rgb(${REASON_INK.r}, ${REASON_INK.g}, ${REASON_INK.b})`;
+/**
+ * The reason in a lit row (the current item, a row under the pointer), as the lit row's white inks rise
+ * (`LIST.litAlpha`): the same hue at 85% lightness keeps the meta floor over the row's highlight.
+ */
+export const REASON_LIT_INK = { r: 249, g: 216, b: 185 } as const;
+export const REASON_LIT_COLOR = `rgb(${REASON_LIT_INK.r}, ${REASON_LIT_INK.g}, ${REASON_LIT_INK.b})`;
 
 export const LIST = {
   highlight: "rgba(255,255,255,0.10)",
@@ -206,6 +246,15 @@ export const LIST = {
   controlAlpha: 0.6,
   disabledAlpha: 0.3,
   playedAlpha: 0.6,
+  /**
+   * A lit row's inks (the current queue item, a row under the pointer). Over the row's highlight (white
+   * 10%) the backdrop is lighter, so its detail and its controls rise to what keeps the meta floor there
+   * wherever the backdrop keeps it bare: 0.72 (the drawn 0.62 falls to 2.65:1 over a near-white cover's lit
+   * row; holding it through the veil instead would darken the drawings' own covers, Dirty Wings by 0.10
+   * and The Beautiful Machine by 0.09). A disabled control there keeps the inactive floor at 0.33.
+   */
+  litAlpha: 0.72,
+  litDisabledAlpha: 0.33,
   titlePx: 14,
   /**
    * A row's title, on one line cut with "…" (`fitText`), in a 17 px line box; the detail's line box puts its
@@ -229,6 +278,15 @@ export const LIST = {
   /** The side of a queue row's ↑ ↓ ✕ button. */
   controlBox: 24,
 } as const;
+
+/**
+ * A disabled control's white in a row dimmed whole to `rowAlpha` (a played queue row): `LIST.disabledAlpha`,
+ * raised so that once the row has multiplied it, it is never under the inactive floor (`INACTIVE_FLOOR`),
+ * or, in a lit row, under the lit row's (`LIST.litDisabledAlpha`).
+ */
+export function disabledInk(rowAlpha: number, lit = false): number {
+  return Math.max(LIST.disabledAlpha, (lit ? LIST.litDisabledAlpha : INACTIVE_FLOOR) / rowAlpha);
+}
 
 export const SEARCH = {
   field: 36,
@@ -277,6 +335,8 @@ export type BackdropLook = {
   readonly scale: number;
   readonly cols: number;
   readonly veil: readonly (readonly [number, number])[];
+  /** What the veil guarantees over this backdrop, and what the gallery measures it by (`data-floors`). */
+  readonly floors: RoleFloors;
 };
 
 /**
@@ -294,6 +354,7 @@ export const BACKDROP = {
     [0, 0.1],
     [1, 0.3],
   ],
+  floors: BLURRED_FLOORS,
   /** The most extra black any cover gets (`veilFor`), and the one a cover not read yet shows. */
   maxExtra: 0.6,
   fallback: "#14141a",
@@ -319,6 +380,7 @@ export const SHARP_BACKDROP = {
     [0.76, 0.75],
     [1, 0.88],
   ],
+  floors: SHEET_FLOORS,
 } as const satisfies BackdropLook;
 
 /** The backdrops by name: `Backdrop`'s `look`. */
@@ -462,20 +524,36 @@ export function lyricFontPx(kind: LyricKind, width: number, scale = 1): number {
   return Math.min(Math.max(px, LYRICS.minPx), LYRICS.maxPx) * scale;
 }
 
-export type LineLook = { opacity: number; role: "current" | "inactive" | "meta" };
+export type LineLook = { opacity: number; role: "current" | "inactive" | "meta"; blurPx: number };
 
 /**
- * A line's look by its distance from the current one: the current at 1, the previous at 0.3, the next
- * at 0.4 and the distant at 0.28, sharp as in the drawings. Without timing there is no current line: 0.85, `meta`.
- * Before the first line the current is −1, so the first line is the "next".
+ * The lines' alphas by their distance from the current one, per backdrop: `above` and `below`, nearest
+ * first, the last one repeating; `blurBelowPx`, the blur of every line from the second below on.
+ * - `blurred` (side by side and the YouTube mode), as drawn (lote 1, frame 2; lote 2, frames 5 and 8): the
+ *   previous at 0.3, the next at 0.4, the distant at 0.28; the lines two or more below blurred by 1.2 px,
+ *   the lines above sharp.
+ * - `sharp` (the column), as the approved column (`coluna-capa-nitida.png`): the two lines before the
+ *   current and the one after at 0.45, all sharp; the farther ones fade from there by the blurred ladder's
+ *   ratios (0.45 × 0.28 / 0.3 = 0.42 above, 0.45 × 0.28 / 0.4 = 0.315 below).
  */
-export function lineLook(index: number, currentIndex: number | null, synced: boolean): LineLook {
-  if (!synced) return { opacity: 0.85, role: "meta" };
+export const LINE_LADDERS = {
+  blurred: { above: [0.3, 0.28], below: [0.4, 0.28], blurBelowPx: 1.2 },
+  sharp: { above: [0.45, 0.45, 0.42], below: [0.45, 0.315], blurBelowPx: 0 },
+} as const satisfies Record<BackdropLookName, { above: readonly number[]; below: readonly number[]; blurBelowPx: number }>;
+
+/**
+ * A line's look by its distance from the current one, on the backdrop it is drawn over (`LINE_LADDERS`).
+ * Without timing there is no current line: 0.85, `meta`, sharp. Before the first line the current is −1,
+ * so the first line is the "next".
+ */
+export function lineLook(index: number, currentIndex: number | null, synced: boolean, backdrop: BackdropLookName = "blurred"): LineLook {
+  if (!synced) return { opacity: 0.85, role: "meta", blurPx: 0 };
   const distance = index - (currentIndex ?? -1);
-  if (distance === 0) return { opacity: 1, role: "current" };
-  if (distance === -1) return { opacity: 0.3, role: "inactive" };
-  if (distance === 1) return { opacity: 0.4, role: "inactive" };
-  return { opacity: 0.28, role: "inactive" };
+  if (distance === 0) return { opacity: 1, role: "current", blurPx: 0 };
+  const ladder = LINE_LADDERS[backdrop];
+  const steps = distance < 0 ? ladder.above : ladder.below;
+  const opacity = steps[Math.min(Math.abs(distance), steps.length) - 1];
+  return { opacity, role: "inactive", blurPx: distance >= 2 ? ladder.blurBelowPx : 0 };
 }
 
 /**
@@ -496,12 +574,17 @@ export function wordMark(role: LineLook["role"], tone: "active" | "upcoming"): L
   return tone === "upcoming" ? "meta" : role;
 }
 
+/** The role an auxiliary line is measured in: its line's, at three quarters (`auxLook`). */
+export type AuxRole = `aux-${LineLook["role"]}`;
+
 /**
- * The auxiliary line of a line: smaller, lighter and at three quarters of its line's opacity, never under
- * `INACTIVE_FLOOR` (under the previous and the distant lines it is held there).
+ * The auxiliary line of a line: smaller, lighter and at three quarters of its line's opacity, whatever
+ * that is. It is measured in its own role (`aux-<its line's role>`), whose floor is its line's at three
+ * quarters of the alpha (the gallery's `roleMin`): it holds wherever its line's floor holds, so it never
+ * asks the veil for more black.
  */
-export function auxLook(line: LineLook): { opacity: number; sizeRatio: number; weight: number } {
-  return { opacity: Math.max(INACTIVE_FLOOR, line.opacity * AUX.opacityRatio), sizeRatio: AUX.sizeRatio, weight: AUX.weight };
+export function auxLook(line: LineLook): { opacity: number; sizeRatio: number; weight: number; role: AuxRole } {
+  return { opacity: line.opacity * AUX.opacityRatio, sizeRatio: AUX.sizeRatio, weight: AUX.weight, role: `aux-${line.role}` };
 }
 
 /**

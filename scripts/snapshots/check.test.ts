@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Box, ROLE_MIN, boxVerdict, contrastOf, englishLeaks, groupFailures, hardCuts, marginFailures, maskAlpha, measuredPart, opticFailures, visiblePart } from "./check";
+import { type Box, auxMin, boxVerdict, contrastOf, englishLeaks, groupFailures, hardCuts, marginFailures, maskAlpha, measuredPart, opticFailures, roleMin, visiblePart } from "./check";
 
 const SIZE = { width: 380, height: 600 };
 const box = (over: Partial<Box> = {}): Box => ({
@@ -24,7 +24,24 @@ describe("contraste", () => {
     expect(ratio).toBeLessThan(1.6);
   });
 
-  test("each_role_has_its_floor", () => expect(ROLE_MIN).toEqual({ current: 4.5, meta: 3, control: 3, inactive: 1.6 }));
+  test("each_role_has_its_floor_on_each_backdrop", () => {
+    const roles = ["current", "meta", "control", "inactive"] as const;
+    // Absolute numbers: the blurred look's WCAG floors, and the column's taken from the approved sheet.
+    expect(roles.map((role) => roleMin(role))).toEqual([4.5, 3, 3, 1.6]);
+    expect(roles.map((role) => roleMin(role, "blurred"))).toEqual([4.5, 3, 3, 1.6]);
+    expect(roles.map((role) => roleMin(role, "sharp"))).toEqual([4.5, 2.7, 2.7, 1.65]);
+  });
+
+  test("an_aux_line_is_measured_by_its_lines_floor_at_three_quarters", () => {
+    // White 0.75, 0.45 and 0.21 over the brightest grey that holds white 1, 0.6 and 0.28 at their floors.
+    expect(roleMin("aux-current")).toBe(3.31);
+    expect(roleMin("aux-meta")).toBe(2.36);
+    expect(roleMin("aux-inactive")).toBe(1.43);
+    expect(roleMin("aux-meta", "sharp")).toBe(2.16);
+    expect(roleMin("aux-inactive", "sharp")).toBe(1.46);
+    // Always under its line's: the aux never asks for more than its line.
+    expect(auxMin({ alpha: 0.28, min: 1.6 })).toBeLessThan(1.6);
+  });
 });
 
 describe("óptica", () => {

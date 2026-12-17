@@ -9,7 +9,7 @@ export type Shot = {
   width: number;
   height: number;
   group: string;
-  tones: ("dark" | "light")[];
+  tones: ("dark" | "light" | "white")[];
   /** The measurement is the gate of this shot. */
   check: boolean;
   /** The PNG's name when one fixture is shot at a second size. */
@@ -24,25 +24,31 @@ export type Shot = {
 };
 
 const BOTH: Shot["tones"] = ["dark", "light"];
+/**
+ * Both, and the generated near-white cover (`COVERS.white`): the veil's hardest case, on the screens whose
+ * texts recede (the column's lines and aux, side by side, the bar's next line, the YouTube mode's lyrics
+ * and its queue's orange reason, the lists over the column, the no-lyrics screen).
+ */
+const ALL: Shot["tones"] = ["dark", "light", "white"];
 const BAR_AND_BLOCK: OpticGroup[] = ["top-bar", "bottom-block"];
 const BAR: OpticGroup[] = ["top-bar"];
 const NONE: OpticGroup[] = [];
 
 export const SHOTS: Shot[] = [
   // The column (screen 1) and the lyrics' states in it (screen 7): measured, the gate of Task 3.
-  { fixture: "playing-column", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
+  { fixture: "playing-column", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-resolving", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-unsynced", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-instrumental", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-words", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-syncing", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-sync-done", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
-  { fixture: "playing-aux", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
+  { fixture: "playing-aux", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-nocover", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-long", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-rtl", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   // Side by side (screen 2) and the switch between it and the column (screen 3): measured, the gate of Task 4.
-  { fixture: "playing-wide", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
+  { fixture: "playing-wide", width: 820, height: 560, group: "wide", tones: ALL, check: true, optics: BAR },
   { fixture: "playing-wide-syncing", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
   { fixture: "playing-wide-long", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
   { fixture: "playing-wide-short", width: 820, height: 300, group: "wide", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
@@ -50,13 +56,13 @@ export const SHOTS: Shot[] = [
   { fixture: "playing-auto", width: 700, height: 560, group: "switch", tones: BOTH, check: true, name: "playing-auto-700", optics: BAR_AND_BLOCK },
   { fixture: "playing-auto", width: 760, height: 560, group: "switch", tones: BOTH, check: true, name: "playing-auto-760", optics: BAR },
   // The bar (screen 4) and the locked bar with nothing playing: measured, the gate of Task 5.
-  { fixture: "dock", width: 420, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
+  { fixture: "dock", width: 420, height: 70, group: "dock", tones: ALL, check: true, optics: NONE },
   { fixture: "dock-long", width: 420, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
   { fixture: "dock-wide", width: 820, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
   { fixture: "dock-idle", width: 420, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
   // The YouTube mode (screens 8, 9 and 11): one background, the video under the bar, the info strip and
   // the player's states in it. Measured, the gate of Task 7.
-  { fixture: "youtube-beside-lyrics", width: 1100, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
+  { fixture: "youtube-beside-lyrics", width: 1100, height: 600, group: "youtube", tones: ALL, check: true, optics: BAR },
   { fixture: "youtube-below-lyrics", width: 520, height: 700, group: "youtube", tones: BOTH, check: true, optics: BAR },
   // Below the video in a window wider than 520: the lyrics in the strip's column (x 159), the type from the window (R16).
   { fixture: "youtube-below-lyrics", width: 799, height: 536, group: "youtube", tones: BOTH, check: true, name: "youtube-below-lyrics-799", optics: BAR },
@@ -83,7 +89,7 @@ export const SHOTS: Shot[] = [
   { fixture: "youtube-beside-search", width: 810, height: 536, group: "lists", tones: BOTH, check: true, optics: BAR },
   // The narrowest panel beside the video (288 px at 800 wide): its 264 px rows, the ＋ on the title's row.
   { fixture: "youtube-beside-search", width: 800, height: 536, group: "lists", tones: BOTH, check: true, name: "youtube-beside-search-800", optics: BAR },
-  { fixture: "youtube-beside-queue", width: 810, height: 536, group: "lists", tones: BOTH, check: true, optics: BAR },
+  { fixture: "youtube-beside-queue", width: 810, height: 536, group: "lists", tones: ALL, check: true, optics: BAR },
   { fixture: "youtube-below-search", width: 520, height: 700, group: "lists", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-below-queue", width: 520, height: 700, group: "lists", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-below-search", width: 480, height: 536, group: "lists", tones: BOTH, check: true, name: "youtube-below-search-min", optics: BAR },

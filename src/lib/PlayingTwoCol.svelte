@@ -182,7 +182,7 @@
 
 <!-- A janela INTEIRA arrasta, como no painel nativo; os botões, o progresso e as linhas que buscam não
      levam o atributo, e por isso continuam clicando em vez de arrastar. -->
-<div class="ptc" bind:clientWidth={frameWidth} bind:clientHeight={frameHeight} data-layout={layout} data-tauri-drag-region>
+<div class="ptc" bind:clientWidth={frameWidth} bind:clientHeight={frameHeight} data-layout={layout} data-floors={backdrop} data-tauri-drag-region>
   <Backdrop src={cover} aspect="square" look={backdrop} />
 
   <!-- Tudo menos o fundo muda de disposição na troca: a chave remonta a camada, que entra em fade. -->
@@ -213,6 +213,7 @@
               {padX}
               {indent}
               shadow={wide ? null : LYRICS.columnShadow}
+              {backdrop}
               anchor={wide ? wide.anchor : COLUMN_ANCHOR}
               pill={pillShown}
               {reserveBand}

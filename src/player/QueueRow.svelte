@@ -3,7 +3,7 @@
   import Icon from "../lib/Icon.svelte";
   import { artworkDataUrl } from "../lib/artwork";
   import { t } from "../lib/i18n";
-  import { INACTIVE_FLOOR, LIST } from "../lib/look";
+  import { LIST, REASON_COLOR, REASON_LIT_COLOR, disabledInk as disabledInkIn } from "../lib/look";
   import { fitText } from "./ellipsize";
   import { THUMB } from "./thumb";
 
@@ -63,10 +63,12 @@
 
   /** A played row is dimmed whole; the inks below are what is left once it has multiplied them. */
   const rowAlpha = $derived(isPlayed ? LIST.playedAlpha : 1);
-  const controlInk = LIST.controlAlpha;
-  /** A disabled control is `LIST.disabledAlpha`, and never under the floor once the row is dimmed. */
-  const disabledInk = $derived(Math.max(LIST.disabledAlpha, INACTIVE_FLOOR / rowAlpha));
   const lit = $derived(isCurrent || hovering);
+  /** Over a lit row's highlight its inks rise (`LIST.litAlpha`): the backdrop there is lighter. */
+  const controlInk = $derived(lit ? LIST.litAlpha : LIST.controlAlpha);
+  const detailInk = $derived(lit ? LIST.litAlpha : LIST.detailAlpha);
+  /** A disabled control is `LIST.disabledAlpha`, and never under the floor once the row is dimmed. */
+  const disabledInk = $derived(disabledInkIn(rowAlpha, lit));
 
   // Thumbnails as `data:`, in the page's memory only (the command keeps i.ytimg.com off the disk).
   $effect(() => {
@@ -108,13 +110,20 @@
         class="row__detail"
         style:font-size="{LIST.detailPx}px"
         style:line-height="{LIST.detailLine}px"
-        style:color="rgba(255,255,255,{LIST.detailAlpha})"
+        style:color="rgba(255,255,255,{detailInk})"
         data-contrast={isPlayed ? "inactive" : "meta"}
       >
         {#if detail}<span class="row__channel" data-content use:fitText={detail}></span>{/if}{#if length}<span class="row__length" data-content>{detail ? "\u00a0· " : ""}{length}</span>{/if}
       </span>
       {#if reason}
-        <span class="row__reason" style:font-size="{LIST.detailPx}px" style:line-height="{LIST.detailLine}px" data-contrast="meta">{reason}</span>
+        <!-- In its own orange (`REASON_COLOR`, held by the veil at the meta floor; lighter in a lit row); dimmed with a played row, it recedes as the detail does. -->
+        <span
+          class="row__reason"
+          style:font-size="{LIST.detailPx}px"
+          style:line-height="{LIST.detailLine}px"
+          style:color={lit ? REASON_LIT_COLOR : REASON_COLOR}
+          data-contrast={isPlayed ? "inactive" : "meta"}>{reason}</span
+        >
       {/if}
     </span>
   </button>
@@ -212,9 +221,6 @@
     white-space: nowrap;
     font-weight: 600;
     color: #fff;
-  }
-  .row__reason {
-    color: #f0a35b;
   }
 
   .row__now {
