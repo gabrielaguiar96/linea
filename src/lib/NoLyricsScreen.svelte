@@ -95,7 +95,7 @@
     <!-- The search takes the room the spare height had: from under the bar down to the title, with the
          text, the progress and the transport on the bottom margin, so a third result fits where the window
          is tall enough. -->
-    <div class="nls__stack" style:top="{TOP_BAR.height}px">
+    <div class="nls__stack" data-tauri-drag-region style:top="{TOP_BAR.height}px">
       <div class="nls__panel">{@render panel()}</div>
       <div
         class="nls__block"
