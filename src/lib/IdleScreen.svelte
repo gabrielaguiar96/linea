@@ -26,7 +26,8 @@
       style:border-radius="{IDLE.coverRadius}px"
       style:margin-bottom="{IDLE.coverGap}px"
       style:color={EMPTY_COVER.note}
-      style:background={EMPTY_COVER.fill}
+      style:background={IDLE.coverFill}
+      style:box-shadow={IDLE.coverRim}
       data-tauri-drag-region
     >
       <!-- Decorative: the empty cover's note says nothing the text below does not, so it carries no mark. -->
