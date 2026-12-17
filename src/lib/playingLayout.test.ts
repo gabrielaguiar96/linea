@@ -1,9 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { WIDE_MIN_COVER, anchorScrollTop, columnLayout, wideLayout } from "./playingLayout";
+import { SYNC_PILL_BAND } from "./syncPill";
+import { COLUMN_ANCHOR, WIDE_MIN_COVER, anchorScrollTop, columnLayout, wideLayout } from "./playingLayout";
 
 describe("playingLayout", () => {
   test("column_layout_at_380x600", () => {
     expect(columnLayout(380, 600)).toEqual({ lyrics: { x: 0, y: 48, width: 380, height: 417 }, block: { x: 20, width: 340, bottom: 18 } });
+  });
+
+  test("the_column_rests_the_current_line_where_the_drawing_does", () => {
+    // 380 x 600: the scroller starts under the pill's band and is 375 px high. The line box's middle at
+    // 253 px from the window's top, 2 px over the drawing's ink middle (255, coluna-capa-nitida.png).
+    const { lyrics } = columnLayout(380, 600);
+    const scroller = lyrics.height - SYNC_PILL_BAND;
+    expect(scroller).toBe(375);
+    expect(Math.round(lyrics.y + SYNC_PILL_BAND + COLUMN_ANCHOR * scroller)).toBe(253);
   });
 
   test("a_short_window_gives_no_negative_box", () => {
@@ -24,13 +34,13 @@ describe("playingLayout", () => {
   });
 
   test("a_normal_column_line_rests_where_the_old_formula_put_it", () => {
-    // The column: 30 px type (35.4 px a row, 0.55 em gaps), the scroller 375 px, the anchor 0.5, the fade 71.
+    // The column: 30 px type (35.4 px a row, 0.55 em gaps), the scroller 375 px, its anchor, the fade 71.
     const old = (row: { offsetTop: number; offsetHeight: number }, anchor: number, clientHeight: number) =>
       Math.max(0, row.offsetTop + row.offsetHeight / 2 - anchor * clientHeight);
     for (const offsetHeight of [35, 71]) {
       for (const offsetTop of [0, 40, 187, 300, 612, 900]) {
         const row = { offsetTop: offsetTop + 187, offsetHeight };
-        expect(anchorScrollTop(row, 0.5, 375, 71)).toBe(old(row, 0.5, 375));
+        expect(anchorScrollTop(row, COLUMN_ANCHOR, 375, 71)).toBe(old(row, COLUMN_ANCHOR, 375));
       }
     }
   });

@@ -12,7 +12,7 @@
   import type { LyricsPhase } from "./lyricsPhase";
   import NowPlayingBlock from "./NowPlayingBlock.svelte";
   import { APPROXIMATE_CUE_MS } from "./playhead";
-  import { columnLayout, wideLayout } from "./playingLayout";
+  import { COLUMN_ANCHOR, columnLayout, wideLayout } from "./playingLayout";
   import ProgressBar from "./ProgressBar.svelte";
   import StrokeIcon from "./StrokeIcon.svelte";
   import Transport from "./Transport.svelte";
@@ -213,7 +213,7 @@
               {padX}
               {indent}
               shadow={wide ? null : LYRICS.columnShadow}
-              anchor={wide ? wide.anchor : 0.5}
+              anchor={wide ? wide.anchor : COLUMN_ANCHOR}
               pill={pillShown}
               {reserveBand}
               {aux}

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
 import { COMPACT_SIZE } from "../../src/lib/autoCompact";
 import { STRINGS } from "../../src/lib/i18n";
-import { anchorScrollTop } from "../../src/lib/playingLayout";
+import { COLUMN_ANCHOR, anchorScrollTop } from "../../src/lib/playingLayout";
 import { hardCuts } from "../../scripts/snapshots/check";
 import { startLyricsFake } from "./lyrics-fake";
 import { SYNC_PILL_BAND } from "../../src/lib/syncPill";
@@ -125,8 +125,8 @@ type Scroller = {
   lines: Parameters<typeof hardCuts>[0];
 };
 const scroller = async () => JSON.parse((await evaluate(SCROLLER)) || "null") as Scroller | null;
-/** How far the scroll is from the one that rests the current line at the column's anchor (0.5). */
-const offAnchor = (s: Scroller) => Math.abs(s.scrollTop - anchorScrollTop({ offsetTop: s.offsetTop, offsetHeight: s.offsetHeight }, 0.5, s.height, s.fadeTop));
+/** How far the scroll is from the one that rests the current line at the column's anchor (`COLUMN_ANCHOR`). */
+const offAnchor = (s: Scroller) => Math.abs(s.scrollTop - anchorScrollTop({ offsetTop: s.offsetTop, offsetHeight: s.offsetHeight }, COLUMN_ANCHOR, s.height, s.fadeTop));
 
 /** The app's page process (WebKitGTK's web process): a descendant of `LINEA_APP_PID` (run-linux.sh). */
 function pageProcess(): number | null {

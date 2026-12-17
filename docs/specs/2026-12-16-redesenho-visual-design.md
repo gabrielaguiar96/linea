@@ -119,7 +119,7 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
 
 ### 5.2 Tela por tela (referência: os desenhos)
 
-1. **Tocando, coluna** (380×600; `coluna-capa-nitida.png`, que substitui o quadro da direita do lote 1 [dono, 2026-12-17]): a capa quase nítida e escurecida de fundo, com o degradê até o bloco de baixo (5.1), a letra com sombra suave a partir de ~150 px do topo e o bloco de baixo sem a miniatura da capa, com o título e o artista na margem.
+1. **Tocando, coluna** (380×600; `coluna-capa-nitida.png`, que substitui o quadro da direita do lote 1 [dono, 2026-12-17]): a capa quase nítida e escurecida de fundo, com o degradê até o bloco de baixo (5.1), a letra com sombra suave a partir de ~150 px do topo e o bloco de baixo sem a miniatura da capa, com o título e o artista na margem. A linha atual repousa com o meio a ~253 px do topo (43,5% da altura da letra abaixo da faixa do selo), onde o desenho a põe (o meio da tinta a ~255 px); o meio da área da letra a deixava ~24 px mais baixa.
 2. **Tocando, lado a lado** (820×560; lote 1, quadro 2):
    - capa nítida de 300×300 à esquerda (48 px da borda, 64 px do topo), com cantos de 10 px e sombra;
    - sob a capa: título (17 px), artista (15 px), barra de progresso e transporte;
