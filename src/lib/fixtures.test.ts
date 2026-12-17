@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { COVERS, PFB_FIXTURES, fixtureFor } from "./fixtures";
+import { COVERS, INSTRUMENTAL_DURATION_MS, INSTRUMENTAL_LINES, INSTRUMENTAL_POSITION_MS, PFB_FIXTURES, fixtureFor } from "./fixtures";
+import { instrumentalDisplayLines, instrumentalEndsAtMs, instrumentalFillProgress } from "./instrumental";
 import { SHOTS } from "../../scripts/snapshots/shots";
 
 describe("fixtures", () => {
@@ -20,5 +21,15 @@ describe("fixtures", () => {
   test("every_fixture_is_shot", () => {
     const shot = new Set(SHOTS.map((s) => s.fixture));
     for (const name of Object.keys(PFB_FIXTURES)) expect(shot.has(name), `${name} has no shot`).toBe(true);
+  });
+
+  test("the_instrumental_fixture_has_one_gap_as_drawn", () => {
+    // Lote 2, the instrumental frame: one row of dots between two lines, two dots filled and the third not.
+    const shown = instrumentalDisplayLines(INSTRUMENTAL_LINES, { synced: true, approximateTiming: false, durationMs: INSTRUMENTAL_DURATION_MS });
+    const rows = shown.flatMap((line, index) => (line.isInstrumental ? [index] : []));
+    expect(rows).toEqual([1]);
+    expect(PFB_FIXTURES["playing-instrumental"].currentLineId).toBe(shown[1].id);
+    const progress = instrumentalFillProgress(INSTRUMENTAL_POSITION_MS, shown[1].timestampMs ?? 0, instrumentalEndsAtMs(shown, 1));
+    expect(progress).toBeCloseTo(0.7, 2);
   });
 });

@@ -44,22 +44,33 @@ export const COVERS = {
 } as const;
 
 /** `SnapshotRigTests.testPlayingOneColumn_queue` — os mesmos cinco itens. */
-const INSTRUMENTAL_LINES: FixtureLine[] = [
-  { id: "a", text: "primeira linha", timestampMs: 0 },
-  { id: "b", text: "segunda linha", timestampMs: 12_000 },
+/**
+ * O instrumental como o desenho (lote 2, quadro "instrumental"): "Everything falls into place", as bolinhas
+ * e "Witness the fall of Grace", e nada depois. Um vão só: a duração acaba antes de a última linha deixar
+ * sobra para um outro (`instrumentalDisplayLines`), que desenharia uma segunda fileira que o desenho não
+ * tem. O outro continua testado em `instrumental.test.ts`.
+ */
+export const INSTRUMENTAL_LINES: FixtureLine[] = [
+  { id: "a", text: "Everything falls into place", timestampMs: 0 },
+  { id: "b", text: "Witness the fall of Grace", timestampMs: 20_000 },
 ];
+export const INSTRUMENTAL_DURATION_MS = 30_000;
 
 /**
- * O id da linha instrumental é GERADO (`instr-break-<i>-<startMs>`), então tem
- * de sair da mesma função — escrevê-lo à mão é o tipo de constante que envelhece
- * calada e deixa o fixture destacando a linha errada.
+ * A fileira do vão, como `instrumentalDisplayLines` a fabrica. O id é GERADO (`__instr__break-<i>-<startMs>`),
+ * então tem de sair da mesma função — escrevê-lo à mão é o tipo de constante que envelhece calada e deixa o
+ * fixture destacando a linha errada.
  */
-const INSTRUMENTAL_CURRENT_ID =
-  instrumentalDisplayLines(INSTRUMENTAL_LINES, {
-    synced: true,
-    approximateTiming: false,
-    durationMs: 30_000,
-  }).find((line) => line.isInstrumental)?.id ?? "a";
+const INSTRUMENTAL_ROW = instrumentalDisplayLines(INSTRUMENTAL_LINES, {
+  synced: true,
+  approximateTiming: false,
+  durationMs: INSTRUMENTAL_DURATION_MS,
+}).find((line) => line.isInstrumental);
+const INSTRUMENTAL_CURRENT_ID = INSTRUMENTAL_ROW?.id ?? "a";
+/** O relógio a 70% do vão: duas bolinhas cheias e a terceira ainda vazia, como desenhadas. */
+export const INSTRUMENTAL_POSITION_MS = Math.round(
+  (INSTRUMENTAL_ROW?.timestampMs ?? 0) + 0.7 * (INSTRUMENTAL_LINES[1].timestampMs - (INSTRUMENTAL_ROW?.timestampMs ?? 0)),
+);
 
 /**
  * Karaokê por palavra. NÃO tem gêmeo no rig do Swift — nenhum snapshot nativo
@@ -277,8 +288,8 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     cover: COVERS.dark,
     lines: INSTRUMENTAL_LINES,
     currentLineId: INSTRUMENTAL_CURRENT_ID,
-    positionMs: 6_000,
-    durationMs: 30_000,
+    positionMs: INSTRUMENTAL_POSITION_MS,
+    durationMs: INSTRUMENTAL_DURATION_MS,
   },
   /** Karaokê por palavra: a linha com palavras ocupa a mesma caixa da linha só-texto. */
   "playing-words": { ...BASE, name: "playing-words", cover: COVERS.dark, lines: WORD_LINES, positionMs: 7_500 },

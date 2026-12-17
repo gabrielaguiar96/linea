@@ -148,10 +148,10 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
    - os ícones do topo por cima dela, com um gradiente escuro no alto;
    - embaixo, título (16 px), artista (14 px), a linha "Sem letra para esta música" (12 px, branco 45%), a barra de progresso e o transporte.
 7. **Estados da letra dentro da coluna** (lote 2, quadro 8). Todos mantêm o bloco de baixo:
-   - **procurando:** indicador de 22 px girando e "Procurando a letra…" em 19 px;
+   - **procurando:** indicador de 31 px girando e "Procurando a letra…" em 22 px, com o meio do grupo a 41% da altura da área da letra, acima do meio, como no desenho (medido na escala do quadro);
    - **não carregou / tentando de novo** (um estado só no núcleo, que hoje cai na superfície sem letra): "A letra não carregou", "Verifique sua conexão" e o botão branco em pílula "Tentar de novo", que pede a letra de novo (`retry_lyrics`). Aparece no formato do mini-player, como a tela sem letra, e não na coluna do desenho;
-   - **letra sem tempo:** o selo "Esta letra não tem tempo" e todas as linhas em branco 85%, sem linha atual;
-   - **instrumental:** a linha anterior, as bolinhas com a animação atual e a próxima linha, tudo no fluxo da letra.
+   - **letra sem tempo:** o selo "Esta letra não tem tempo" e todas as linhas em branco 85%, sem linha atual; a primeira linha começa 18 px abaixo da faixa reservada do selo (as maiúsculas ~40 px abaixo da linha de base do selo, como no desenho), com ou sem selo, e a faixa fica onde está na letra com tempo;
+   - **instrumental:** a linha anterior, as bolinhas com a animação atual e a próxima linha, tudo no fluxo da letra. Na letra, as bolinhas têm 13 px e 27 px de centro a centro, como no desenho; na barra ficam com as de hoje (10 px, 15 de centro a centro).
 8. **YouTube, letra ao lado** (lote 2, quadro 5):
    - o vídeo encosta embaixo da barra do topo e cresce com a largura da coluna dele, sempre 16:9 e no mínimo 480×270;
    - sob o vídeo, numa linha só, o título e o artista à esquerda e o transporte à direita; embaixo, a barra de progresso;

@@ -6,7 +6,8 @@
 
   /**
    * Os estados da letra que NÃO são letra, dentro da coluna: hoje, só "procurando", o `StateMessage` do
-   * redesenho (o anel de 22 px girando e "Procurando a letra…" em 19 px).
+   * redesenho (o anel de 31 px girando e "Procurando a letra…" em 22 px, acima do meio, como no desenho:
+   * `STATE_MESSAGE.lyric`).
    *
    * O "sem letra", com as duas causas (a faixa não tem letra; a letra não carregou, com o "Tentar de
    * novo"), é da tela sem letra (`NoLyricsScreen`, spec 5.2 item 6): o `retrying` do núcleo vira a

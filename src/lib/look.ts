@@ -111,6 +111,12 @@ export const LYRICS = {
   /** Lyrics without timing, at this share of the size (lote 2, frame 8: "Everything falls into place" on one row). */
   unsyncedScale: 0.85,
   /**
+   * Lyrics without timing start this much under the pill's band (`SYNC_PILL_BAND`), pill or none: lote 2,
+   * frame 8 puts the first line's caps 40 px under the pill's baseline, 18 more than the band leaves. The
+   * band itself stays where timed lyrics have it, so the lines never move when the pill comes or goes.
+   */
+  unsyncedLead: 18,
+  /**
    * The lyrics' inset from the sides of the YouTube mode's panel (the pill lines up with it): with the
    * video's 16 px band, the lyrics' box starts 32 px from the video and their ink 33, as drawn (lote 2,
    * frame 5: 33.5).
@@ -323,6 +329,21 @@ export const TOP_SCRIM = { solid: TOP_BAR.height, height: 96, floor: 0.3, min: 3
  * `inactive`). Every state message's button and the no-lyrics screen's pill share it.
  */
 export const BUSY_ACTION_ALPHA = 0.5;
+
+/**
+ * A state in place of the lyrics or of a panel's list (`StateMessage`): its ring, the room under the ring
+ * (with the column's 8 px between items), its title and where the group's middle sits, as a share of the
+ * height it is shown in.
+ * - `lyric`, in the lyrics' place, as drawn (lote 2, "procurando", measured at the frame's 2.12 scale): a 31 px
+ *   ring, "Procurando a letra…" at 22 px with its caps 25 px under the ring, and the group above the
+ *   rectangle's middle, at 41% of it.
+ * - `panel`, in a list's place (the YouTube mode's lyrics, the search, the queue): 22 px ring, 15 px title,
+ *   centred.
+ */
+export const STATE_MESSAGE = {
+  lyric: { spinner: 31, spinnerBelow: 11, titlePx: 22, titleWeight: 650, middle: 0.41 },
+  panel: { spinner: 22, spinnerBelow: 6, titlePx: 15, titleWeight: 600, middle: 0.5 },
+} as const;
 
 /** The no-lyrics screen (spec 5.2, item 6): the sharp cover on top, then the track and its state. */
 export const NO_LYRICS = {

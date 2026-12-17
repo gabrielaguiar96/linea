@@ -4,9 +4,9 @@
   import {
     INSTRUMENTAL_DOT_GAP,
     INSTRUMENTAL_DOT_SIZE,
-    INSTRUMENTAL_ROW_WIDTH,
     INSTRUMENTAL_SMOOTHING_MS,
     instrumentalFillProgress,
+    instrumentalRowWidth,
   } from "./instrumental";
 
   /**
@@ -30,6 +30,10 @@
    *
    * `endsAtMs == null` (o outro, ou uma fileira que ainda não é a atual) mostra
    * bolinhas estáticas. `prefers-reduced-motion` idem.
+   *
+   * `size` e `gap`: os da barra por omissão (os do Swift); a letra passa os
+   * seus (`INSTRUMENTAL_LYRIC_DOTS`, como no desenho). A máscara anda sobre a
+   * fileira inteira em qualquer tamanho.
    */
 
   let {
@@ -46,12 +50,21 @@
      * no rig do Swift. `null` = obedecer ao sistema.
      */
     reduceMotion = null,
+    /** O diâmetro de uma bolinha (px). */
+    size = INSTRUMENTAL_DOT_SIZE,
+    /** O vão entre duas bolinhas (px). */
+    gap = INSTRUMENTAL_DOT_GAP,
   }: {
     startMs: number;
     endsAtMs?: number | null;
     positionMs?: number;
     reduceMotion?: boolean | null;
+    size?: number;
+    gap?: number;
   } = $props();
+
+  /** A fileira inteira: derivada, para a máscara nunca desencontrar das bolinhas. */
+  const rowWidth = $derived(instrumentalRowWidth(size, gap));
 
   const REDUCE_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
@@ -93,11 +106,11 @@
   role="img"
   aria-label={t("instrumental")}
   data-tauri-drag-region
-  style:width="{INSTRUMENTAL_ROW_WIDTH}px"
-  style:height="{INSTRUMENTAL_DOT_SIZE}px"
-  style:--dot="{INSTRUMENTAL_DOT_SIZE}px"
-  style:--gap="{INSTRUMENTAL_DOT_GAP}px"
-  style:--row="{INSTRUMENTAL_ROW_WIDTH}px"
+  style:width="{rowWidth}px"
+  style:height="{size}px"
+  style:--dot="{size}px"
+  style:--gap="{gap}px"
+  style:--row="{rowWidth}px"
 >
   {#if still}
     <div class="instr__row instr__row--still" aria-hidden="true">
@@ -111,7 +124,7 @@
         class="instr__dot"
       ></span>
     </div>
-    <!-- A máscara cobre a FILEIRA INTEIRA (40pt), não uma bolinha por vez: em
+    <!-- A máscara cobre a FILEIRA INTEIRA (40pt na barra), não uma bolinha por vez: em
          50% ela para no meio da segunda bolinha, e é isso que faz a varredura
          ler como um fluxo só.
          A transição linear de 0.5s é a ponte entre os tiques do relógio (o
@@ -120,7 +133,7 @@
     <div
       class="instr__sweep"
       aria-hidden="true"
-      style:width="{INSTRUMENTAL_ROW_WIDTH * progress}px"
+      style:width="{rowWidth * progress}px"
       style:transition="width {INSTRUMENTAL_SMOOTHING_MS}ms linear"
     >
       <div class="instr__row instr__row--solid">
