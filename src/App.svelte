@@ -47,11 +47,11 @@
   type Size = { width: number; height: number };
   type Settings = WindowSettings;
 
-  /** `?fixture=<name>&tone=<dark|light|white>` renders a fixed surface (the snapshot rig); it changes nothing else. */
+  /** `?fixture=<name>&tone=<dark|light|white|thumbnail>` renders a fixed surface (the snapshot rig); it changes nothing else. */
   const fixture = (() => {
     const query = new URLSearchParams(location.search);
     const tone = query.get("tone");
-    return fixtureFor(query.get("fixture") ?? "", tone === "light" || tone === "white" ? tone : "dark");
+    return fixtureFor(query.get("fixture") ?? "", tone === "light" || tone === "white" || tone === "thumbnail" ? tone : "dark");
   })();
 
   let view = $state(initialView);

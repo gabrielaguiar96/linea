@@ -43,6 +43,13 @@ export const COVERS = {
   standardDeviations: "/fixture-covers/standard-deviations.jpg",
   /** A generated near-white square (245, 244, 240): the veil's hardest cover, with no credit to give. */
   white: "/fixture-covers/near-white.jpg",
+  /**
+   * A generated 16:9 video thumbnail (854 x 480, hq720's shape, no bars): dark, with two white areas a fifth
+   * of its width wide, behind the panel's top beside the video and behind the info strip, the panel's
+   * section titles below it. A bright spot the blur does not melt: the YouTube backdrop's floors measured on
+   * a thumbnail's own shape (`blurInCells`).
+   */
+  thumbnail: "/fixture-covers/thumbnail-16x9.jpg",
 } as const;
 
 /**
@@ -554,8 +561,8 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   },
 };
 
-/** The cover a fixture wears: the dark and the light of the drawings, or the generated near-white one. */
-export type Tone = "dark" | "light" | "white";
+/** The cover a fixture wears: the dark and the light of the drawings, the generated near-white one, or the generated 16:9 thumbnail. */
+export type Tone = "dark" | "light" | "white" | "thumbnail";
 
 /** A fixture `name` vestida com a capa do `tone` (a do item atual do YouTube também); `null` se não existe. */
 export function fixtureFor(name: string, tone: Tone): PfbFixture | null {

@@ -94,6 +94,7 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "youtube-beside-search": SEARCH,
   "youtube-beside-search-800": SEARCH,
   "youtube-beside-queue": YT_BELOW,
+  "youtube-beside-queue-960": YT_BELOW,
   "youtube-below-search": SEARCH,
   "youtube-below-queue": YT_BELOW,
   "youtube-below-search-min": SEARCH,
@@ -225,7 +226,7 @@ function frameFigures(frame: MockupFrame | undefined, tone?: string): string {
 type PageShot = { name: string; tone: string; file: string; width?: number };
 
 /** A capture's caption by its cover: the drawings' dark and light, and the generated near-white one. */
-const TONE_CAPTIONS: Record<string, string> = { dark: "escuro", light: "claro", white: "capa quase branca" };
+const TONE_CAPTIONS: Record<string, string> = { dark: "escuro", light: "claro", white: "capa quase branca", thumbnail: "miniatura 16:9 com áreas brancas" };
 
 /** "O que ainda difere do desenho": each note with its capture and frame, kept, decided and undrawn. */
 function driftBlock(shots: PageShot[], frames: Record<string, MockupFrame>, notes: DriftNotes): string {
