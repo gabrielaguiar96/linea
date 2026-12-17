@@ -1,5 +1,5 @@
-// Where the YouTube surface puts its pieces: the 48 px top bar across the window, the video right under
-// it, the info strip (title, transport, progress) right under the video, and the panel (lyrics, queue,
+// Where the YouTube surface puts its pieces: the 48 px top bar across the window, the video under it,
+// the info strip (title, transport, progress) right under the video, and the panel (lyrics, queue,
 // search). One rule. Nothing ever overlaps the video (YouTube's Required Minimum Functionality), and the
 // video is never below 480 × 270 inside the mode's 480 × 536 minimum window. The window's one background
 // (the thumbnail, blurred, `Backdrop`) is behind all of it; there is no area of its own for it here.
@@ -22,22 +22,28 @@ export type PlayerLayout = {
    */
   text: { left: number; right: number };
   panel: Rect;
-  /** The video's column minus the video and the strip: the empty space the 16:9 video leaves around
-   *  them, top, bottom, left and right, only the non-empty ones. They drag the window, as the bar and
-   *  the strip do. None of them holds any of the video, so the video never drags. */
+  /** The empty space the 16:9 video leaves under the bar: below, its column minus the video and the
+   *  strip; beside, the window under the bar minus the video, the strip and the panel (above and below
+   *  the three of them, and on either side of the video and the strip). Top, bottom, left and right,
+   *  only the non-empty ones. They drag the window, as the bar and the strip do. None of them holds any
+   *  of the video, so the video never drags. */
   bands: Rect[];
 };
 
-/** `column` minus the video and the strip under it, top, bottom, left and right, only the non-empty ones. */
-function bandsOf(column: Rect, video: Rect, strip: Rect): Rect[] {
-  const columnBottom = column.y + column.height;
+/**
+ * `area` minus the video and the strip under it, top, bottom, left and right, only the non-empty ones: the
+ * top and bottom bands span the area, the side ones the video's and the strip's height, from the area's
+ * left to the video and from the video to `sideEnd` (the panel's left beside, the area's right below).
+ */
+function bandsOf(area: Rect, video: Rect, strip: Rect, sideEnd: number): Rect[] {
+  const areaBottom = area.y + area.height;
   const stripBottom = strip.y + strip.height;
   const right = video.x + video.width;
   return [
-    { x: column.x, y: column.y, width: column.width, height: video.y - column.y },
-    { x: column.x, y: stripBottom, width: column.width, height: columnBottom - stripBottom },
-    { x: column.x, y: video.y, width: video.x - column.x, height: stripBottom - video.y },
-    { x: right, y: video.y, width: column.x + column.width - right, height: stripBottom - video.y },
+    { x: area.x, y: area.y, width: area.width, height: video.y - area.y },
+    { x: area.x, y: stripBottom, width: area.width, height: areaBottom - stripBottom },
+    { x: area.x, y: video.y, width: video.x - area.x, height: stripBottom - video.y },
+    { x: right, y: video.y, width: sideEnd - right, height: stripBottom - video.y },
   ].filter((r) => r.width > 0 && r.height > 0);
 }
 
@@ -133,11 +139,18 @@ function stripTextOf(video: Rect, windowWidth: number): { left: number; right: n
  * - the video is the largest 16:9 in the area less `inset` on each side (16 where the area is at least
  *   480 + 2 × 16, else 0: never between, `stripTextOf`) by the height under the bar less the strip and
  *   its gap (and less the panel's 146, below), centred across the area with the inset of 16, at x 0 with
- *   the inset of 0 (never 1 to 15 px in), right under the bar (`y = 48`);
+ *   the inset of 0 (never 1 to 15 px in), right under the bar (`y = 48`) below;
  * - the strip has the video's x and width, right under it, `STRIP_HEIGHT` plus its gap (`STRIP_GAP`, only
  *   what is left over the video's 270 and, below, the panel's 146) tall; its text starts and ends where
  *   `stripTextOf` says;
- * - whatever the video's column has left over (`bands`) is the window's one background.
+ * - beside, the drawn composition centres in the height under the bar (the owner's, 2026-12-17: the video
+ *   and its strip hugging the bar left all the extra height as an empty band under them, while the lyrics
+ *   ran down to the window's bottom). With `content` the video, the strip and its gap, what the height
+ *   leaves over goes half above them (`floor`) and the rest below, and the panel takes the same band
+ *   (`panel.y = video.y`, `panel.height = content`): the sync pill 15 px under the video's top, as lote 2,
+ *   frame 5 draws it, and the lyrics' bottom fade ending at the strip's bottom. A window no taller than the
+ *   content is laid out as before: the video right under the bar, the panel down to the window's bottom;
+ * - whatever is left over (`bands`) is the window's one background.
  */
 export function playerLayout(width: number, height: number): PlayerLayout {
   const w = Math.max(0, Math.floor(width));
@@ -159,15 +172,19 @@ export function playerLayout(width: number, height: number): PlayerLayout {
   const text = stripTextOf(videoRect, w);
 
   if (beside) {
+    const content = video.height + strip + gap;
+    const down = Math.max(0, Math.floor((free - content) / 2));
+    const centred = { ...videoRect, y: top + down };
+    const below = { ...stripRect, y: centred.y + video.height };
     return {
       mode: "beside",
       header,
-      video: videoRect,
-      strip: stripRect,
+      video: centred,
+      strip: below,
       stripGap: gap,
       text,
-      panel: { x: area, y: top, width: panelWidth, height: free },
-      bands: bandsOf({ x: 0, y: top, width: area, height: free }, videoRect, stripRect),
+      panel: { x: area, y: centred.y, width: panelWidth, height: content },
+      bands: bandsOf({ x: 0, y: top, width: w, height: free }, centred, below, area),
     };
   }
   return {
@@ -178,7 +195,7 @@ export function playerLayout(width: number, height: number): PlayerLayout {
     stripGap: gap,
     text,
     panel: { x: 0, y: stripBottom, width: w, height: Math.max(0, h - stripBottom) },
-    bands: bandsOf({ x: 0, y: top, width: w, height: stripBottom - top }, videoRect, stripRect),
+    bands: bandsOf({ x: 0, y: top, width: w, height: stripBottom - top }, videoRect, stripRect, w),
   };
 }
 
@@ -193,9 +210,9 @@ export function playerLayout(width: number, height: number): PlayerLayout {
 export const BESIDE_TOP_EM = 2.75;
 
 /**
- * The pill's top beside the video, in its band (under the bar): 15, as drawn (lote 2, frame 5: the pill's
- * box at 63 to 89 from the window's top, the video's top at 48; measured again on the frame's pixels, 15.8
- * to 42.1 under the bar, its caps' line above 34 px under it). It still ends inside the reserved band
+ * The pill's top beside the video, in its band (from the panel's top, which is the video's): 15, as drawn
+ * (lote 2, frame 5: the pill's box at 63 to 89 from the window's top, the video's top at 48; measured again
+ * on the frame's pixels, 15.8 to 42.1 under the video's top, its caps' line above 34 px under it). It still ends inside the reserved band
  * (15 + 26 = 41 of `SYNC_PILL_BAND`'s 42), so no line is ever under it. Elsewhere it is `PILL.top`.
  */
 export const BESIDE_PILL_TOP = 15;

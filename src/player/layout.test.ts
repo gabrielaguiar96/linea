@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { LYRICS, PILL, cutLines, fadeAlpha, lyricFade } from "../lib/look";
+import { LYRICS, NEXT_SLACK, PILL, cutLines, fadeAlpha, lineAbove, lyricFade } from "../lib/look";
 import { anchorScrollTop, middleAnchor } from "../lib/playingLayout";
 import { SYNC_PILL_BAND } from "../lib/syncPill";
 import {
@@ -46,10 +46,10 @@ const inside = (r: Rect, width: number, height: number) => r.x >= 0 && r.y >= 0 
 const contains = (outer: Rect, r: Rect) =>
   r.x >= outer.x && r.y >= outer.y && r.x + r.width <= outer.x + outer.width && r.y + r.height <= outer.y + outer.height;
 
-/** The video's column: the bar's foot down, the panel's side (beside) or the strip's foot (below). */
+/** What the bands share with the video and the strip: the window under the bar (beside, the panel too), or the video's column down to the strip's foot (below). */
 function column(width: number, height: number): Rect {
-  const { mode, panel, strip } = playerLayout(width, height);
-  return mode === "beside" ? { x: 0, y: 48, width: panel.x, height: height - 48 } : { x: 0, y: 48, width, height: strip.y + strip.height - 48 };
+  const { mode, strip } = playerLayout(width, height);
+  return mode === "beside" ? { x: 0, y: 48, width, height: height - 48 } : { x: 0, y: 48, width, height: strip.y + strip.height - 48 };
 }
 
 describe("player layout", () => {
@@ -64,17 +64,65 @@ describe("player layout", () => {
     const layout = playerLayout(1100, 600);
     expect(layout.mode).toBe("beside");
     expect(layout.header).toEqual({ x: 0, y: 0, width: 1100, height: 48 });
-    expect(layout.panel).toEqual({ x: 704, y: 48, width: 396, height: 552 });
-    expect(layout.video).toEqual({ x: 16, y: 48, width: 672, height: 378 });
+    // The video, its strip and the panel beside them: 378 + 85 = 463 of the 552 under the bar, the 89 left
+    // over 44 above and 45 below.
+    expect(layout.video).toEqual({ x: 16, y: 92, width: 672, height: 378 });
     // The strip's 72 px under its 13 px gap (`STRIP_GAP`): the title 20.8 px under the video, as drawn.
-    expect(layout.strip).toEqual({ x: 16, y: 426, width: 672, height: 85 });
+    expect(layout.strip).toEqual({ x: 16, y: 470, width: 672, height: 85 });
     expect(layout.stripGap).toBe(13);
+    expect(layout.panel).toEqual({ x: 704, y: 92, width: 396, height: 463 });
     expect(layout.bands).toEqual([
-      { x: 0, y: 511, width: 704, height: 89 },
-      { x: 0, y: 48, width: 16, height: 463 },
-      { x: 688, y: 48, width: 16, height: 463 },
+      { x: 0, y: 48, width: 1100, height: 44 },
+      { x: 0, y: 555, width: 1100, height: 45 },
+      { x: 0, y: 92, width: 16, height: 463 },
+      { x: 688, y: 92, width: 16, height: 463 },
     ]);
     expect(layout).not.toHaveProperty("backdrop");
+  });
+
+  test("beside_the_composition_centres_in_the_height_under_the_bar", () => {
+    // The owner's window (960 x 600, 2026-12-17): 327 + 85 = 412 of 552, the 140 left over 70 above and
+    // 70 below; the Mac CI's (810 x 536): 270 + 85 = 355 of 488, 66 above and 67 below.
+    expect(playerLayout(960, 600)).toMatchObject({
+      video: { x: 16, y: 118, width: 582, height: 327 },
+      strip: { x: 16, y: 445, width: 582, height: 85 },
+      panel: { x: 614, y: 118, width: 346, height: 412 },
+    });
+    expect(playerLayout(810, 536)).toMatchObject({
+      video: { x: 16, y: 114, width: 480, height: 270 },
+      strip: { x: 16, y: 384, width: 480, height: 85 },
+      panel: { x: 512, y: 114, width: 298, height: 355 },
+    });
+    for (const [width, height] of grid()) {
+      const layout = playerLayout(width, height);
+      if (layout.mode !== "beside") continue;
+      const { video, strip, panel } = layout;
+      const content = video.height + strip.height;
+      const leftover = height - 48 - content;
+      const above = video.y - 48;
+      const below = height - (strip.y + strip.height);
+      const at = { size: [width, height] };
+      // Half the leftover above (rounded down), the rest below; the panel in the same band, so the pill is
+      // 15 px under the video's top and the lyrics end at the strip's foot.
+      expect({ ...at, above, below, strip: strip.y }).toEqual({ ...at, above: Math.floor(leftover / 2), below: leftover - Math.floor(leftover / 2), strip: video.y + video.height });
+      expect({ ...at, panel: [panel.y, panel.height] }).toEqual({ ...at, panel: [video.y, content] });
+      expect({ ...at, pill: panel.y + pillTopOf(layout) - video.y }).toEqual({ ...at, pill: BESIDE_PILL_TOP });
+    }
+  });
+
+  test("beside_a_window_no_taller_than_the_content_is_laid_out_as_before", () => {
+    // 1920 x 600: the height bounds the 16:9 video (467 + 85 = 552, all of it): nothing left over, the video
+    // right under the bar and the panel down to the window's bottom, as before the centring.
+    const layout = playerLayout(1920, 600);
+    expect(layout).toMatchObject({
+      mode: "beside",
+      video: { x: 16 + Math.floor((1480 - 32 - 830) / 2), y: 48, width: 830, height: 467 },
+      strip: { y: 515, height: 85 },
+      panel: { x: 1480, y: 48, width: 440, height: 552 },
+    });
+    expect(layout.bands.every((band) => band.y === 48 && band.height === 552)).toBe(true);
+    // Below, nothing moves: the video under the bar, the panel under the strip.
+    expect(playerLayout(520, 700)).toMatchObject({ video: { y: 48 }, panel: { y: 403, height: 297 } });
   });
 
   test("below_at_520x700", () => {
@@ -122,8 +170,9 @@ describe("player layout", () => {
     expect(playerLayout(810, 536).panel.width).toBe(298);
     expect(playerLayout(832, 536).panel.width).toBe(320);
     expect(playerLayout(1920, 536).panel.width).toBe(440);
-    // At 800 × 536 the 512-wide area keeps the 16 px inset: the video is at its 480 × 270 minimum.
-    expect(playerLayout(800, 536).video).toEqual({ x: 16, y: 48, width: 480, height: 270 });
+    // At 800 × 536 the 512-wide area keeps the 16 px inset: the video is at its 480 × 270 minimum, centred
+    // in the height with its strip (133 px left over, 66 above).
+    expect(playerLayout(800, 536).video).toEqual({ x: 16, y: 114, width: 480, height: 270 });
     // Under 800 wide it is below even when wide; not 1.3 times wider than tall, below too.
     expect(playerLayout(799, 536).mode).toBe("below");
     expect(playerLayout(1000, 800).mode).toBe("below");
@@ -144,10 +193,11 @@ describe("player layout", () => {
     }
   });
 
-  test("the_video_sits_right_under_the_bar", () => {
+  test("the_video_sits_right_under_the_bar_below_and_centred_beside", () => {
     for (const [width, height] of grid()) {
-      const { header, video } = playerLayout(width, height);
-      expect({ size: [width, height], header, y: video.y }).toEqual({ size: [width, height], header: { x: 0, y: 0, width, height: 48 }, y: 48 });
+      const { mode, header, video, strip } = playerLayout(width, height);
+      const y = mode === "below" ? 48 : 48 + Math.floor((height - 48 - (video.height + strip.height)) / 2);
+      expect({ size: [width, height], header, y: video.y }).toEqual({ size: [width, height], header: { x: 0, y: 0, width, height: 48 }, y });
     }
   });
 
@@ -190,17 +240,19 @@ describe("player layout", () => {
   test("the_bands_drag_and_never_hold_the_video_or_a_control", () => {
     const area = (r: Rect) => r.width * r.height;
     for (const [width, height] of grid()) {
-      const { header, video, strip, panel, bands } = playerLayout(width, height);
+      const { mode, header, video, strip, panel, bands } = playerLayout(width, height);
       const col = column(width, height);
       for (const band of bands) {
-        // Clear of the video, the bar, the strip (the controls) and the panel; inside the video's column.
+        // Clear of the video, the bar, the strip (the controls) and the panel; inside the area they share.
         const clear = [video, header, strip, panel].every((r) => disjoint(band, r));
         expect({ size: [width, height], band, clear, inColumn: contains(col, band) }).toEqual({ size: [width, height], band, clear: true, inColumn: true });
       }
-      // Together with the video and the strip they are the whole column: no gap left. The area sum
-      // counts that only if every piece is inside the column and disjoint from every other, so say both.
-      expect({ size: [width, height], inColumn: [video, strip].map((r) => contains(col, r)) }).toEqual({ size: [width, height], inColumn: [true, true] });
-      const pieces = [video, strip, ...bands];
+      // Together with the video and the strip (and the panel, beside) they are the whole area: no gap left.
+      // The area sum counts that only if every piece is inside the area and disjoint from every other, so
+      // say both.
+      const own = mode === "beside" ? [video, strip, panel] : [video, strip];
+      expect({ size: [width, height], inColumn: own.map((r) => contains(col, r)) }).toEqual({ size: [width, height], inColumn: own.map(() => true) });
+      const pieces = [...own, ...bands];
       for (let i = 0; i < pieces.length; i += 1) {
         for (let j = i + 1; j < pieces.length; j += 1) {
           expect({ size: [width, height], a: pieces[i], b: pieces[j], disjoint: disjoint(pieces[i], pieces[j]) }).toEqual({ size: [width, height], a: pieces[i], b: pieces[j], disjoint: true });
@@ -213,15 +265,17 @@ describe("player layout", () => {
 
   test("beside_the_current_line_rests_one_line_under_the_pill", () => {
     // 900 × 600, the drawing's window: the panel is 324 wide, so the type is 28 px, and the current
-    // line's top is 2.75 × 28 = 77 px under the scroller's top (the pill's 42 px band under the bar),
-    // which is 552 − 42 = 510 tall: the line above's caps at 34.9 under it, as drawn.
+    // line's top is 2.75 × 28 = 77 px under the scroller's top (the pill's 42 px band at the panel's top),
+    // which is the panel's 391 (the video's 306 and the strip's 85) − 42 = 349 tall: the line above's caps
+    // at 34.9 under it, as drawn.
     expect(lyricsText(playerLayout(900, 600)).fontPx).toBe(28);
-    expect(lyricsAnchor(playerLayout(900, 600))).toBeCloseTo((BESIDE_TOP_EM * 28) / 510, 6);
+    expect(playerLayout(900, 600).panel.height).toBe(391);
+    expect(lyricsAnchor(playerLayout(900, 600))).toBeCloseTo((BESIDE_TOP_EM * 28) / 349, 6);
     expect(lyricsAnchorEdge(playerLayout(900, 600))).toBe("top");
     // The same em whatever the video's height and the window's width: one line above the current one.
-    for (const [width, height] of [[810, 536], [1100, 600], [1600, 1100]]) {
+    for (const [width, height] of [[810, 536], [960, 600], [1100, 600], [1600, 1100]]) {
       const layout = playerLayout(width, height);
-      expect(lyricsAnchor(layout) * (height - 48 - 42)).toBeCloseTo(BESIDE_TOP_EM * lyricsText(layout).fontPx, 6);
+      expect(lyricsAnchor(layout) * (layout.panel.height - 42)).toBeCloseTo(BESIDE_TOP_EM * lyricsText(layout).fontPx, 6);
     }
     // Below, the panel is under the video: the current line's middle rests mid-panel, as in the column.
     expect(lyricsAnchor(playerLayout(520, 700))).toBe(0.5);
@@ -338,6 +392,56 @@ describe("player layout", () => {
     expect(playerLayout(800, 536)).toMatchObject({ mode: "beside", video: { x: 16, width: 480 }, text: { left: 16, right: 496 } });
     expect(playerLayout(830, 536)).toMatchObject({ mode: "beside", video: { x: 16, width: 480 }, text: { left: 16, right: 496 } });
     expect(playerLayout(832, 536)).toMatchObject({ mode: "beside", video: { x: 16, width: 480 }, text: { left: 16, right: 496 } });
+  });
+
+  test("the_line_above_shows_its_rows_that_fit_and_beside_never_vanishes", () => {
+    // The scroller as the follow leaves it, the current line (one row) at the anchor, the line above on one,
+    // two and three rows, as `LyricLines` reads it: `lineAbove` keeps its rows that start inside the
+    // scroller (the others clipped), the top fade ends where they start, and `cutLines` gets the rows kept.
+    for (const [width, height] of grid()) {
+      const layout = playerLayout(width, height);
+      const { fontPx } = lyricsText(layout);
+      const anchor = lyricsAnchor(layout);
+      const edge = lyricsAnchorEdge(layout);
+      const H = layout.panel.height - SYNC_PILL_BAND;
+      const box = fontPx * 1.18;
+      const gap = fontPx * 0.55;
+      const fade = lyricFade(fontPx, H, middleAnchor(anchor, edge, fontPx, H));
+      for (const rows of [1, 2, 3]) {
+        // Lines 0..20, the current one (10) on one row, the one above it (9) on `rows` rows.
+        const lines: { top: number; height: number }[][] = [];
+        let top = Math.round(anchor * H) + gap;
+        for (let i = 0; i < 21; i++) {
+          const count = i === 9 ? rows : 1;
+          lines.push(Array.from({ length: count }, (_, k) => ({ top: top + k * box, height: box })));
+          top += count * box + gap;
+        }
+        const [current] = lines[10];
+        const scroll = anchorScrollTop({ offsetTop: current.top, offsetHeight: current.height }, anchor, H, fade.top, edge);
+        const view = { top: scroll, height: H };
+        const label = `${width}x${height} ${layout.mode} above on ${rows}`;
+        const kept = lineAbove(lines[9], view, fade.top);
+        if (layout.mode === "beside") {
+          // 2.75 em leaves room for one row and the gap: the line above always shows its last row.
+          expect(kept, label).not.toBe("gone");
+        }
+        if (kept === "gone") {
+          expect(lines[9].every((row) => row.top < scroll - 0.5), label).toBe(true);
+          continue;
+        }
+        const shown = lines[9].filter((row) => kept.cut === null || row.top >= kept.cut - 0.5);
+        expect(shown.length, label).toBeGreaterThan(0);
+        // Every row kept starts inside the scroller and is clear of the top fade (within `NEXT_SLACK`).
+        for (const row of shown) {
+          expect(row.top, label).toBeGreaterThanOrEqual(scroll - 0.5);
+          expect(fadeAlpha(row.top - scroll + NEXT_SLACK, kept.top, fade), label).toBe(1);
+        }
+        // Every row clipped starts above it; and the line is never hidden by `cutLines` for them.
+        for (const row of lines[9].filter((one) => !shown.includes(one))) expect(row.top, label).toBeLessThan(scroll - 0.5);
+        const hidden = cutLines(lines.map((one, i) => (i === 9 ? shown : one)), view, { ...fade, top: kept.top }, 10);
+        expect(hidden.includes(9), label).toBe(false);
+      }
+    }
   });
 
   test("no_neighbour_of_a_one_row_current_line_is_ever_cut_hard", () => {
