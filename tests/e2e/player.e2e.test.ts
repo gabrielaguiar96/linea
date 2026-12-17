@@ -442,11 +442,11 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     const read = seen.read!;
     console.log(`MEASURE bands ${process.platform} 1100x600: ${JSON.stringify(read)}`);
     expect(read.hits).toBe(25);
-    // Under the strip, then left and right of the video and the strip (`playerLayout`).
+    // Under the strip, then left and right of the video and the strip with its 13 px gap (`playerLayout`).
     expect(read.bands).toEqual([
-      { drag: true, top: true, clear: true, height: 102 },
-      { drag: true, top: true, clear: true, height: 450 },
-      { drag: true, top: true, clear: true, height: 450 },
+      { drag: true, top: true, clear: true, height: 89 },
+      { drag: true, top: true, clear: true, height: 463 },
+      { drag: true, top: true, clear: true, height: 463 },
     ]);
   }, TEST_LIMIT);
 
@@ -916,17 +916,18 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     });
     expect(JSON.parse(await evaluate(CARD_FILTERS))).toEqual([]);
     expect(youtube!.pictureHits()).toContain("/yt3/lineasong01=w544-h544-l90-rj");
-    // The narrowest card: beside at 810 × 536 (the panel's 320 px column), where the badge, the
-    // channel and the length share the subtitle's line. The length stays whole.
+    // A narrow card: beside at 810 × 536 (the panel's 298 px column, which gives way so the video keeps
+    // its 16 px inset), where the badge, the channel and the length share the subtitle's line. The length
+    // stays whole.
     expect(await windowAt({ width: 810, height: 536 })).toBe(true);
     expect(await laidOutAt({ width: 810, height: 536 })).toBe(true);
     expect(await until(async () => (JSON.parse(await evaluate(RESULT_LENGTHS)) as { layout: string }).layout === "beside")).toBe(true);
     await Bun.sleep(300);
     expect(JSON.parse(await evaluate(RESULT_LENGTHS))).toEqual({ layout: "beside", lengths: [["· 0:20", true]] });
-    // The ＋ stays at the right, on the title's row, in the narrowest card too (the panel's 320 px).
+    // The ＋ stays at the right, on the title's row, in the narrow card too (the panel's 298 px).
     const narrow = JSON.parse(await evaluate(ADD_PLACEMENT));
     console.log(`MEASURE add ${process.platform} 810x536: ${JSON.stringify(narrow)}`);
-    expect(narrow.panel).toBe(320);
+    expect(narrow.panel).toBe(298);
     expectAddPlacement(narrow, "beside", 1);
     // Chosen, it plays as any video does.
     expect((await ctl("click", '[data-result-index="0"] [data-action=resultPlay]')).code).toBe(0);

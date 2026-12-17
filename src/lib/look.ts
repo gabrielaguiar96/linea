@@ -101,8 +101,12 @@ export const LYRICS = {
   columnIndent: 10,
   /** Lyrics without timing, at this share of the size (lote 2, frame 8: "Everything falls into place" on one row). */
   unsyncedScale: 0.85,
-  /** The lyrics' inset from the sides of the YouTube mode's panel (the pill lines up with it). */
-  youtubePadX: 24,
+  /**
+   * The lyrics' inset from the sides of the YouTube mode's panel (the pill lines up with it): with the
+   * video's 16 px band, the lyrics' box starts 32 px from the video and their ink 33, as drawn (lote 2,
+   * frame 5: 33.5).
+   */
+  youtubePadX: 16,
   /** The size at a width: `px` when the measure is `width`. */
   refs: {
     column: { width: 380, px: 30 },

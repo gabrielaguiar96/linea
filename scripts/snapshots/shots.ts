@@ -67,7 +67,8 @@ export const SHOTS: Shot[] = [
   { fixture: "youtube-failed", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-blocked", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-min", width: 480, height: 536, group: "youtube", tones: BOTH, check: true, optics: BAR },
-  // The shortest beside window `capture-modes.sh` takes: the anchor at 0.21, the top fade at 19 px.
+  // The shortest beside window `capture-modes.sh` takes: the panel at 298 (the video 16 px in), the anchor
+  // at 0.21, the top fade at 18 px.
   { fixture: "youtube-beside-lyrics", width: 810, height: 536, group: "youtube", tones: BOTH, check: true, name: "youtube-beside-lyrics-810", optics: BAR },
   { fixture: "youtube-lyrics-resolving", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-nolyrics", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
