@@ -23,7 +23,8 @@
    * Bare stroke icons (16 px, 1.6 wide, white 75%), no circle, no border, no glass bubble; the open
    * panel's tab is lit with a white 16% fill and 7 px corners. Every button keeps its `aria-label` and
    * its `title`. It takes the height its parent gives (`height: 100%`): 48 px in the regular window.
-   * The two groups sit in one wrapper 10 px in from each side, the bar's optical group (`top-bar`).
+   * The two groups sit in one wrapper 10 px in from each side, the bar's optical group (`top-bar`). The
+   * tabs are 30 px apart centre to centre, and "leave the mode" 52 from the first, as drawn.
    *
    * Dragging the bar moves the window: the bar, the wrapper and its spacer carry `data-tauri-drag-region`;
    * the buttons do not, so they click.
@@ -86,12 +87,21 @@
         </button>
       {/if}
       {#if onLeave}
-        <!-- Arrows pointing in: leaving the mode shrinks the window back to the lyrics. -->
-        <button class="btn" type="button" onclick={onLeave} aria-label={t("leavePlayer")} title={t("leavePlayer")} data-action="leavePlayer">
+        <!-- Arrows pointing in: leaving the mode shrinks the window back to the lyrics. It stands apart
+             from the tabs, which sit closer together, as drawn (`TOP_BAR.leaveGap`, `TOP_BAR.tabGap`). -->
+        <button
+          class="btn"
+          type="button"
+          onclick={onLeave}
+          aria-label={t("leavePlayer")}
+          title={t("leavePlayer")}
+          data-action="leavePlayer"
+          style:margin-inline-end="{TOP_BAR.leaveGap - TOP_BAR.gap}px"
+        >
           <StrokeIcon name="leave" contrast="control" />
         </button>
       {/if}
-      <div class="group" role="tablist">
+      <div class="group" role="tablist" style:gap="{TOP_BAR.tabGap}px">
         {#each tabs as tab (tab.id)}
           <button
             class="btn"
