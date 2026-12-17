@@ -138,13 +138,13 @@ describe("gallery page", () => {
       "idle-search-dark",
       "youtube-beside-search-800-dark",
       "youtube-below-queue-dark",
-      "youtube-beside-lyrics-dark",
       "youtube-loading-dark",
       "youtube-blocked-dark",
       "youtube-blocked-light",
     ]);
     // The owner's decisions of 2026-12-17: the column's sharp cover, the pill's one word, the ≡ of the regular
-    // window (the column and idle), the bar's controls always shown, and the pill's reserved lane.
+    // window (the column and idle), the bar's controls always shown, the pill's reserved lane, the line above
+    // that never vanishes, the first line in its slot and the YouTube mode beside centred in the height.
     expect(DRIFT_NOTES.decided.map((note) => `${note.shot.name}-${note.shot.tone}`)).toEqual([
       "playing-column-dark",
       "youtube-lyrics-syncing-dark",
@@ -152,6 +152,9 @@ describe("gallery page", () => {
       "idle-dark",
       "dock-dark",
       "playing-sync-done-dark",
+      "youtube-above-two-dark",
+      "youtube-beside-first-dark",
+      "youtube-beside-lyrics-960-dark",
     ]);
     // What no frame draws says so in the frame's place.
     for (const note of DRIFT_NOTES.undrawn) expect(note.frame !== undefined && "none" in note.frame, note.shot.name).toBe(true);
@@ -161,6 +164,8 @@ describe("gallery page", () => {
     expect(text).not.toContain("não tem o \"+\"");
     expect(text).not.toContain("mantém as ações");
     expect(text).not.toContain("nunca abaixo de 0,28");
+    // The YouTube mode beside no longer leaves its extra height under the strip.
+    expect(text).not.toContain("sobra fundo sob a linha de informação");
   });
 
   test("the_drift_notes_open_the_page_and_ask_nothing", () => {

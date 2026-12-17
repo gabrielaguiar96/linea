@@ -12,8 +12,29 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { MOCKUP_FRAMES, SHEETS, galleryPage } from "./gallery-page";
 import { SWITCH_MS } from "../src/lib/look";
-import { type Box, type Clip, type DomFound, type LookSample, boxVerdict, domFailures, englishLeaks, groupFailures, hardCuts, marginFailures, measuredPart, nextLineFailures, opticFailures, switchFailures } from "./snapshots/check";
-import { DOM_FACTS, HIDE_MARKED, LOOK_MIX, LOOK_SAMPLER, LOOK_SAMPLES, MARKED_BOXES, OPTIC_GROUPS, SHOW_MARKED, VISIBLE_TEXTS, WORST_PIXELS } from "./snapshots/measure";
+import { BESIDE_PILL_TOP } from "../src/player/layout";
+import {
+  type Box,
+  type Clip,
+  type DomFound,
+  type LookSample,
+  type LyricsRead,
+  type PlayerBoxes,
+  aboveLineFailures,
+  boxVerdict,
+  centredFailures,
+  domFailures,
+  englishLeaks,
+  firstLineFailures,
+  groupFailures,
+  hardCuts,
+  marginFailures,
+  measuredPart,
+  nextLineFailures,
+  opticFailures,
+  switchFailures,
+} from "./snapshots/check";
+import { DOM_FACTS, HIDE_MARKED, LOOK_MIX, LOOK_SAMPLER, LOOK_SAMPLES, LYRICS_READ, MARKED_BOXES, OPTIC_GROUPS, PLAYER_BOXES, SHOW_MARKED, VISIBLE_TEXTS, WORST_PIXELS } from "./snapshots/measure";
 import { SHOTS } from "./snapshots/shots";
 
 const args = process.argv.slice(2);
@@ -131,10 +152,15 @@ for (const shot of shots) {
     const clipped = parts.filter(({ part }) => part === "scrolled").map(({ label }) => label);
     const texts = await evaluate<string[]>(page.send, VISIBLE_TEXTS);
     const groups = await evaluate<Group[]>(page.send, OPTIC_GROUPS);
-    // The facts no pixel says (`Shot.dom`): read before the marked boxes are hidden.
+    // The facts no pixel says (`Shot.dom`): read before the marked boxes are hidden. Every shot: the line
+    // above the current one never vanishes, and the YouTube mode beside the video centres in the height.
+    const lyrics = await evaluate<LyricsRead>(page.send, LYRICS_READ);
     const dom = [
       ...(shot.dom ? domFailures(shot.dom, await evaluate<DomFound[]>(page.send, DOM_FACTS(shot.dom))) : []),
       ...(shot.next ? nextLineFailures(found, shot.next) : []),
+      ...aboveLineFailures(lyrics, shot.above),
+      ...(shot.first ? firstLineFailures(lyrics) : []),
+      ...centredFailures(await evaluate<PlayerBoxes>(page.send, PLAYER_BOXES), BESIDE_PILL_TOP),
     ];
     await evaluate(page.send, HIDE_MARKED);
     await Bun.sleep(300);

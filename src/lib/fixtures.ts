@@ -119,6 +119,32 @@ const LONG_LINES: FixtureLine[] = [PFB_LINES[0], PFB_LINES[1], { ...PFB_LINES[2]
 /** A linha atual de 60 caracteres, que quebra em três fileiras a 30 px na coluna de 380. */
 const THREE_ROW_LINES: FixtureLine[] = [PFB_LINES[0], PFB_LINES[1], { ...PFB_LINES[2], text: "Everything falls into place when the whole choir sings along" }, PFB_LINES[3], PFB_LINES[4]];
 
+/**
+ * A linha de cima da atual em duas e três fileiras no painel ao lado do vídeo (a 960 × 600 e a 810 × 536 da
+ * captura do Mac do CI), como a galeria as mede nos dois tamanhos: "Everyone to a" / "season, every heart" /
+ * "to a home".
+ */
+const ABOVE_TWO: FixtureLine[] = [PFB_LINES[0], { ...PFB_LINES[1], text: "Everyone to a season, every heart" }, PFB_LINES[2], PFB_LINES[3], PFB_LINES[4]];
+const ABOVE_THREE: FixtureLine[] = [
+  PFB_LINES[0],
+  { ...PFB_LINES[1], text: "Everyone to a season, every heart to a home" },
+  PFB_LINES[2],
+  PFB_LINES[3],
+  PFB_LINES[4],
+];
+
+/** O começo da música: a primeira linha é a atual, nada acima dela. */
+const FIRST: Pick<PfbFixture, "currentLineId" | "positionMs"> = { currentLineId: "l1", positionMs: 1_000 };
+/** O começo com a primeira linha em quatro fileiras na coluna: alta demais para o lugar da linha de cima. */
+const FIRST_LONG_LINES: FixtureLine[] = [{ ...PFB_LINES[0], text: "Gravity pulls it to earth, every leaf and every stone and every one of us" }, ...PFB_LINES.slice(1)];
+/** A primeira linha com as duas linhas auxiliares, e a segunda com as dela. */
+const FIRST_AUX: Record<string, string[]> = { l1: ["A gravidade o puxa para a terra", "La gravedad lo atrae a la tierra"], l2: AUX_LINES.l2 };
+/** A introdução instrumental: a primeira linha só aos 10 s, e as bolinhas na vez dela antes disso. */
+const INTRO_LINES: FixtureLine[] = PFB_LINES.map((line) => ({ ...line, timestampMs: (line.timestampMs ?? 0) + 10_000 }));
+const INTRO_DURATION_MS = 28_000;
+const INTRO_ROW_ID =
+  instrumentalDisplayLines(INTRO_LINES, { synced: true, approximateTiming: false, durationMs: INTRO_DURATION_MS }).find((line) => line.isInstrumental)?.id ?? "l1";
+
 /** A barra com a linha atual e a próxima de mais de 100 caracteres, com espaços: nenhuma cabe em 420 px e as duas reticenciam. */
 const DOCK_LONG_LINES: FixtureLine[] = [
   PFB_LINES[0],
@@ -330,6 +356,24 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     artist: "Josh Woodward and the Very Long Name of a Band That Never Ends",
     lines: LONG_LINES,
   },
+  /** A primeira linha atual, na coluna: no lugar da linha de cima, a segunda na âncora. */
+  "playing-first": { ...BASE, ...FIRST, name: "playing-first", cover: COVERS.dark },
+  /** O começo com a primeira linha em quatro fileiras: começa no fim do esmaecimento, a segunda abaixo da âncora. */
+  "playing-first-long": { ...BASE, ...FIRST, name: "playing-first-long", cover: COVERS.dark, lines: FIRST_LONG_LINES },
+  /** O começo com linhas auxiliares na primeira e na segunda linha. */
+  "playing-first-aux": { ...BASE, ...FIRST, name: "playing-first-aux", cover: COVERS.dark, aux: FIRST_AUX },
+  /** O começo de uma letra da direita para a esquerda. */
+  "playing-first-rtl": { ...BASE, ...FIRST, name: "playing-first-rtl", cover: COVERS.dark, lines: RTL_LINES },
+  /** A introdução instrumental: as bolinhas no lugar da linha de cima, a primeira linha na âncora. */
+  "playing-intro": {
+    ...BASE,
+    name: "playing-intro",
+    cover: COVERS.dark,
+    lines: INTRO_LINES,
+    currentLineId: INTRO_ROW_ID,
+    positionMs: 5_000,
+    durationMs: INTRO_DURATION_MS,
+  },
   /** A linha atual em três fileiras: a seguinte inteira, e o fade começa embaixo dela. */
   "playing-three-rows": { ...BASE, name: "playing-three-rows", cover: COVERS.dark, lines: THREE_ROW_LINES },
   /** Letra da direita para a esquerda: cada linha alinha ao início dela (`dir="auto"`). */
@@ -357,6 +401,8 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     artist: "Josh Woodward and the Very Long Name of a Band That Never Ends",
     lines: LONG_LINES,
   },
+  /** A primeira linha atual, no lado a lado. */
+  "playing-wide-first": { ...BASE, ...FIRST, name: "playing-wide-first", cover: COVERS.dark, coverIsImage: true, surface: "twoColumn" },
   /** Janela larga e baixa demais para a capa (820×300): a disposição da coluna, que tem o bloco de baixo. */
   "playing-wide-short": { ...BASE, name: "playing-wide-short", cover: COVERS.dark, coverIsImage: true, surface: "twoColumn" },
   /** Sem `surface` forçada: a superfície sai do tamanho da janela (a troca entre a coluna e o lado a lado). */
@@ -423,6 +469,11 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   },
   /** A superfície `youtube` larga: letra ao lado do vídeo (1100×600). */
   "youtube-beside-lyrics": { ...BASE, name: "youtube-beside-lyrics", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING },
+  /** A letra ao lado do vídeo com a primeira linha atual (960×600, a janela do dono): nada acima dela. */
+  "youtube-beside-first": { ...BASE, ...FIRST, name: "youtube-beside-first", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING },
+  /** A linha de cima da atual em duas e em três fileiras, ao lado do vídeo: as últimas fileiras dela aparecem sob o selo. */
+  "youtube-above-two": { ...BASE, name: "youtube-above-two", cover: COVERS.dark, surface: "youtube", lines: ABOVE_TWO, youtube: YT_PLAYING },
+  "youtube-above-three": { ...BASE, name: "youtube-above-three", cover: COVERS.dark, surface: "youtube", lines: ABOVE_THREE, youtube: YT_PLAYING },
   /** A superfície `youtube` alta: letra embaixo do vídeo (520×700). */
   "youtube-below-lyrics": { ...BASE, name: "youtube-below-lyrics", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING },
   /** A busca com resultados (linhas soltas com miniatura de 128×72), ao lado do vídeo e embaixo dele (a mesma, na janela mínima). */

@@ -49,11 +49,17 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "playing-nocover": COLUMN,
   "playing-long": COLUMN,
   "playing-rtl": COLUMN,
+  "playing-first": COLUMN,
+  "playing-first-long": COLUMN,
+  "playing-first-aux": COLUMN,
+  "playing-first-rtl": COLUMN,
+  "playing-intro": COLUMN,
   "playing-search": SEARCH,
   "playing-wide": WIDE,
   "playing-wide-syncing": WIDE,
   "playing-wide-long": WIDE,
   "playing-wide-short": WIDE,
+  "playing-wide-first": WIDE,
   "playing-wide-search": SEARCH,
   // The regular window's queue: no frame draws it open there; its rows are lote 2's queue (frame 6).
   "playing-queue": YT_BELOW,
@@ -77,6 +83,12 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "nolyrics-queue": YT_BELOW,
   "youtube-beside-lyrics": YT_BESIDE,
   "youtube-beside-lyrics-810": YT_BESIDE,
+  "youtube-beside-lyrics-960": YT_BESIDE,
+  "youtube-beside-first": YT_BESIDE,
+  "youtube-above-two": YT_BESIDE,
+  "youtube-above-three": YT_BESIDE,
+  "youtube-above-two-810": YT_BESIDE,
+  "youtube-above-three-810": YT_BESIDE,
   "youtube-below-lyrics": YT_BELOW,
   "youtube-below-lyrics-799": YT_BELOW,
   "youtube-lyrics-unsynced": YT_BESIDE,
@@ -142,10 +154,6 @@ export const DRIFT_NOTES: DriftNotes = {
       shot: { name: "youtube-below-queue", tone: "dark" },
     },
     {
-      text: "Com o vídeo ao lado numa janela de 1100 × 600, sobra fundo sob a linha de informação, porque a janela tem o tamanho que você escolhe, como hoje (este trabalho não muda isso), e o vídeo fica sempre em 16:9.",
-      shot: { name: "youtube-beside-lyrics", tone: "dark" },
-    },
-    {
       text: "Carregando, falhou e bloqueado aparecem sob o vídeo, no lugar do artista, e não dentro dele, porque nada pode cobrir o player do YouTube (AGENTS.md).",
       shot: { name: "youtube-loading", tone: "dark" },
     },
@@ -182,6 +190,18 @@ export const DRIFT_NOTES: DriftNotes = {
     {
       text: "O selo da sincronia tem uma faixa reservada acima da letra, e a letra não se move quando ele aparece ou some; o desenho da sincronia concluída punha a letra logo abaixo dele.",
       shot: { name: "playing-sync-done", tone: "dark" },
+    },
+    {
+      text: "A linha de cima da atual nunca some: quando ela quebra em duas ou três fileiras, as últimas aparecem no alto da letra, logo acima da atual, e as primeiras somem inteiras, nunca cortadas nem apagadas pelo esmaecimento. Antes, ao lado do vídeo, a linha inteira sumia e a letra parecia caída, como no seu teste de 2026-12-17.",
+      shot: { name: "youtube-above-two", tone: "dark" },
+    },
+    {
+      text: "No começo da música, a primeira linha fica no alto da letra, no lugar da linha de cima, inteira e fora do esmaecimento, e a segunda logo abaixo dela, em todas as telas com letra sincronizada. Quando a primeira cabe numa fileira, a segunda já fica na altura da linha atual e nada rola quando ela vira a atual; aqui a primeira quebra em duas e a segunda sobe um pouco nessa hora. Antes, a primeira linha descia até a altura da atual com um vão vazio em cima.",
+      shot: { name: "youtube-beside-first", tone: "dark" },
+    },
+    {
+      text: "Com o vídeo ao lado, numa janela mais alta que o desenho (a sua, de 960 × 600), o vídeo, a linha de informação e a letra ficam centrados na altura, com a sobra de fundo dividida acima e abaixo; a letra ocupa a mesma faixa do vídeo e da linha de informação. Antes, o vídeo encostava na barra do topo, toda a sobra ficava embaixo dele e a letra descia até o fim da janela.",
+      shot: { name: "youtube-beside-lyrics-960", tone: "dark" },
     },
   ],
   undrawn: [

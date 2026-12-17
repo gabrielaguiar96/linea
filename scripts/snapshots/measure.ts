@@ -60,7 +60,8 @@ export const LOOK_MIX = `(() => {
  * overflow is not `visible`, each with `scrollsX` / `scrollsY` when that axis's overflow is `auto` or
  * `scroll`: what they cut is not drawn (`measuredPart`). `rows` are the element's rows of text, whole (not cut
  * to any scroller): its text rects, each trimmed to its line box, merged where they share a row (`hardCuts`). An element whose computed
- * `visibility` is not `visible` is not drawn, and is left out.
+ * `visibility` is not `visible` is not drawn, and is left out; so are the rows of the line above the current
+ * one that its clip hides (`data-clip-top`, px into its box: `LyricLines`' `clipAbove`).
  */
 export const MARKED_BOXES = `(() => {
   const parse = (css) => {
@@ -98,8 +99,11 @@ export const MARKED_BOXES = `(() => {
       // A row's line box: the text rect is the font's content area, which overhangs a tight line-height
       // by a pixel or so above and below (no ink there); the half-leading is even, so the middles agree.
       const lineHeight = parseFloat(getComputedStyle(n.parentElement).lineHeight);
+      // The line above's rows over its clip are not drawn: a row whose middle is above it is left out.
+      const host = n.parentElement.closest("[data-clip-top]");
+      const clipY = host ? host.getBoundingClientRect().top + Number(host.getAttribute("data-clip-top")) : -Infinity;
       for (const r of range.getClientRects()) {
-        if (r.width === 0 || r.height === 0) continue;
+        if (r.width === 0 || r.height === 0 || (r.top + r.bottom) / 2 < clipY) continue;
         x0 = Math.min(x0, r.left); y0 = Math.min(y0, r.top);
         x1 = Math.max(x1, r.right); y1 = Math.max(y1, r.bottom);
         const trim = lineHeight < r.height ? (r.height - lineHeight) / 2 : 0;
@@ -171,6 +175,101 @@ export const MARKED_BOXES = `(() => {
     });
   });
   return out;
+})()`;
+
+/**
+ * The lyrics' scroller as the follow left it (`LyricsRead`), for `aboveLineFailures` and `firstLineFailures`:
+ * its rect, the fade drawn at its top, the default one (`data-clear-top`), the anchor (`data-anchor-*`); and
+ * each line (`[data-line]`) with its box, whether it is drawn (`visibility`), the current one (`data-active`),
+ * where its clip starts (`data-clip-top`, in the window: `null` without one), its own rows of text and,
+ * apart, its aux rows (`[data-aux]`), whole (not cut to the scroller nor to the clip), each trimmed to its line
+ * box and merged by row, as `MARKED_BOXES` reads them. A line with no text (the instrumental dots) is one row,
+ * its box.
+ * `null` when there is no scroller.
+ */
+export const LYRICS_READ = `(() => {
+  const s = document.querySelector("[data-lyrics-scroller]");
+  if (!s) return null;
+  const r = s.getBoundingClientRect();
+  const rowsOf = (line, aux) => {
+    const rects = [];
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!n.textContent.trim() || (n.parentElement.closest("[data-aux]") !== null) !== aux) continue;
+      const lineHeight = parseFloat(getComputedStyle(n.parentElement).lineHeight);
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      for (const q of range.getClientRects()) {
+        if (q.width === 0 || q.height === 0) continue;
+        const trim = lineHeight < q.height ? (q.height - lineHeight) / 2 : 0;
+        rects.push({ y0: q.top + trim, y1: q.bottom - trim });
+      }
+    }
+    rects.sort((a, b) => a.y0 - b.y0);
+    const rows = [];
+    for (const q of rects) {
+      const last = rows[rows.length - 1];
+      if (last && (q.y0 + q.y1) / 2 < last.y1) last.y1 = Math.max(last.y1, q.y1);
+      else rows.push({ ...q });
+    }
+    if (rows.length === 0 && !aux) {
+      const b = line.getBoundingClientRect();
+      return [{ y: b.top, height: b.height }];
+    }
+    return rows.map((q) => ({ y: q.y0, height: q.y1 - q.y0 }));
+  };
+  const lines = Array.from(s.querySelectorAll("[data-line]"), (line) => {
+    const b = line.getBoundingClientRect();
+    const clip = line.getAttribute("data-clip-top");
+    return {
+      id: line.getAttribute("data-line"),
+      active: line.getAttribute("data-active") === "true",
+      drawn: getComputedStyle(line).visibility === "visible",
+      clip: clip === null ? null : b.top + Number(clip),
+      y: b.top,
+      height: b.height,
+      rows: rowsOf(line, false),
+      auxRows: rowsOf(line, true),
+    };
+  });
+  return {
+    scroller: {
+      y: r.top,
+      height: r.height,
+      fadeTop: Number(s.dataset.fadeTop),
+      clear: Number(s.dataset.fadeClear),
+      power: Number(s.dataset.fadePower),
+      clearTop: Number(s.dataset.clearTop),
+      anchorAt: Number(s.dataset.anchorAt),
+      edge: s.dataset.anchorEdge,
+    },
+    lines,
+  };
+})()`;
+
+/**
+ * The YouTube mode beside the video (`PlayerBoxes`), for `centredFailures`: the window's height and the rects
+ * of the top bar, the video's box, the strip, the panel, the lyrics' scroller and the sync pill in it (`null`
+ * where absent). `null` when the surface is not the YouTube mode beside the video.
+ */
+export const PLAYER_BOXES = `(() => {
+  const surface = document.querySelector("[data-player-layout]");
+  if (!surface || surface.getAttribute("data-player-layout") !== "beside") return null;
+  const rect = (selector) => {
+    const el = document.querySelector(selector);
+    if (!el) return null;
+    const b = el.getBoundingClientRect();
+    return { x: b.x, y: b.y, width: b.width, height: b.height };
+  };
+  return {
+    height: window.innerHeight,
+    header: rect(".yt__top"),
+    video: rect(".yt .frame"),
+    strip: rect(".yt__strip"),
+    panel: rect(".yt__panel"),
+    scroller: rect(".yt__panel [data-lyrics-scroller]"),
+    pill: rect(".yt__panel [data-sync-status]"),
+  };
 })()`;
 
 /**
