@@ -9,7 +9,7 @@
 import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { MOCKUP_FRAMES, galleryPage } from "./gallery-page";
+import { MOCKUP_FRAMES, SHEETS, galleryPage } from "./gallery-page";
 import { type Box, type Clip, boxVerdict, englishLeaks, groupFailures, hardCuts, marginFailures, measuredPart, opticFailures } from "./snapshots/check";
 import { HIDE_MARKED, MARKED_BOXES, OPTIC_GROUPS, SHOW_MARKED, VISIBLE_TEXTS, WORST_PIXELS } from "./snapshots/measure";
 import { SHOTS } from "./snapshots/shots";
@@ -161,7 +161,7 @@ for (const shot of shots) {
 // The page for the owner: each screen's captures beside its frame of the mockup sheets (copied here, so
 // the folder is self-contained).
 writeFileSync(join(OUT, "index.html"), galleryPage(written, MOCKUP_FRAMES));
-for (const sheet of ["lote1", "lote2"]) copyFileSync(join(SHEETS_DIR, `${sheet}.png`), join(OUT, `${sheet}.png`));
+for (const sheet of SHEETS) copyFileSync(join(SHEETS_DIR, `${sheet}.png`), join(OUT, `${sheet}.png`));
 writeFileSync(join(OUT, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
 page.close();
 decoder.close();
