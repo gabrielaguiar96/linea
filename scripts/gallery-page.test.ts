@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SHOTS } from "./snapshots/shots";
-import { type FrameRect, MOCKUP_FRAMES, OWNER_DECISIONS, SHEETS, galleryPage } from "./gallery-page";
+import { DRIFT_NOTES, type FrameRect, MOCKUP_FRAMES, SHEETS, galleryPage } from "./gallery-page";
 
 const ASSETS = join(import.meta.dir, "../docs/specs/assets/2026-12-16-redesenho");
 
@@ -57,7 +57,7 @@ describe("gallery page", () => {
         { name: "playing-column", tone: "light", file: "playing-column-light.png" },
       ],
       { "playing-column": { sheet: "lote1", x: 8, y: 31, width: 323, height: 510 } },
-      { look: [], author: [], plan: [] },
+      { kept: [], decided: [], undrawn: [] },
     );
     expect(html.match(/<img /g)?.length).toBe(2);
     expect(html).toContain('src="playing-column-dark.png"');
@@ -100,7 +100,7 @@ describe("gallery page", () => {
         { name: "playing-column", tone: "light", file: "playing-column-light.png" },
       ],
       MOCKUP_FRAMES,
-      { look: [], author: [], plan: [] },
+      { kept: [], decided: [], undrawn: [] },
     );
     expect(html).toContain("coluna-capa-nitida.png");
     expect(html).toContain("-10px -8px");
@@ -121,44 +121,85 @@ describe("gallery page", () => {
     expect(html).not.toContain("onload");
   });
 
-  test("every_shot_the_owner_list_names_exists", () => {
-    // The look items each point to a capture (a shot and a tone that the gallery takes); the spec's
-    // author choices (section 8, 13 items) and the plan's decisions (8) follow, one line each.
-    for (const item of OWNER_DECISIONS.look) {
-      const shot = SHOTS.find((s) => (s.name ?? s.fixture) === item.shot.name);
-      expect(shot, item.shot.name).toBeDefined();
-      expect(shot?.tones, item.shot.name).toContain(item.shot.tone);
-      expect(item.text.trim().length, item.shot.name).toBeGreaterThan(0);
+  test("every_shot_the_drift_notes_name_exists", () => {
+    // Each note points to a capture (a shot and a tone the gallery takes) and says why in one sentence,
+    // asking nothing.
+    const all = [...DRIFT_NOTES.kept, ...DRIFT_NOTES.decided, ...DRIFT_NOTES.undrawn];
+    for (const note of all) {
+      const shot = SHOTS.find((s) => (s.name ?? s.fixture) === note.shot.name);
+      expect(shot, note.shot.name).toBeDefined();
+      expect(shot?.tones, note.shot.name).toContain(note.shot.tone);
+      expect(note.text.trim().length, note.shot.name).toBeGreaterThan(0);
+      expect(note.text, note.shot.name).not.toContain("?");
     }
-    expect(OWNER_DECISIONS.look.map((item) => `${item.shot.name}-${item.shot.tone}`)).toEqual([
-      "playing-column-light",
-      "playing-long-light",
-      "playing-wide-dark",
-      "nolyrics-light",
-      "playing-aux-light",
+    expect(DRIFT_NOTES.kept.map((note) => `${note.shot.name}-${note.shot.tone}`)).toEqual([
+      "youtube-below-search-dark",
+      "youtube-beside-search-dark",
+      "idle-search-dark",
+      "youtube-beside-search-800-dark",
+      "youtube-below-queue-dark",
+      "youtube-beside-lyrics-dark",
+      "youtube-loading-dark",
+      "youtube-blocked-dark",
+      "youtube-blocked-light",
     ]);
-    expect(OWNER_DECISIONS.author.length).toBe(13);
-    expect(OWNER_DECISIONS.plan.length).toBe(8);
+    // The owner's decisions of 2026-12-17: the column's sharp cover, the pill's one word, the ≡ of the regular
+    // window (the column and idle), the bar's controls always shown, and the pill's reserved lane.
+    expect(DRIFT_NOTES.decided.map((note) => `${note.shot.name}-${note.shot.tone}`)).toEqual([
+      "playing-column-dark",
+      "youtube-lyrics-syncing-dark",
+      "playing-column-light",
+      "idle-dark",
+      "dock-dark",
+      "playing-sync-done-dark",
+    ]);
+    // What no frame draws says so in the frame's place.
+    for (const note of DRIFT_NOTES.undrawn) expect(note.frame !== undefined && "none" in note.frame, note.shot.name).toBe(true);
+    // Notes that are no longer true stay out: the regular window has the "+" and the queue, the current row
+    // has no actions, and the aux line has no floor of its own.
+    const text = all.map((note) => note.text).join("\n");
+    expect(text).not.toContain("não tem o \"+\"");
+    expect(text).not.toContain("mantém as ações");
+    expect(text).not.toContain("nunca abaixo de 0,28");
   });
 
-  test("the_owner_list_opens_the_page", () => {
+  test("the_drift_notes_open_the_page_and_ask_nothing", () => {
     const shots = [
-      { name: "playing-column", tone: "light", file: "playing-column-light.png", width: 380 },
+      { name: "youtube-below-search", tone: "dark", file: "youtube-below-search-dark.png", width: 520 },
+      { name: "dock", tone: "dark", file: "dock-dark.png", width: 420 },
+      { name: "idle", tone: "dark", file: "idle-dark.png", width: 320 },
+      { name: "playing-column", tone: "dark", file: "playing-column-dark.png", width: 380 },
       { name: "playing-aux", tone: "light", file: "playing-aux-light.png", width: 380 },
     ];
     const html = galleryPage(shots, MOCKUP_FRAMES);
-    const owner = html.indexOf("Para o dono decidir");
-    expect(owner).toBeGreaterThan(0);
-    expect(owner).toBeLessThan(html.indexOf("<section>"));
-    // The darkness item: the light capture next to the light half of the column's sheet, alone.
-    const block = html.slice(owner, html.indexOf("<section>"));
-    expect(block).toContain('src="playing-column-light.png"');
-    expect(block).toContain("-410px -8px");
-    expect(block).not.toContain("-10px -8px");
-    // The aux line was never drawn: its capture, and the reason in the frame's place.
-    expect(block).toContain('src="playing-aux-light.png"');
-    expect(block).toContain("nunca desenhada");
-    for (const line of [...OWNER_DECISIONS.author, ...OWNER_DECISIONS.plan]) expect(block).toContain(line.replace(/"/g, "&quot;"));
+    const top = html.indexOf("O que ainda difere do desenho, e por quê");
+    expect(top).toBeGreaterThan(0);
+    expect(top).toBeLessThan(html.indexOf("<section>"));
+    const block = html.slice(top, html.indexOf("<section>"));
+    expect(html).not.toContain("Para o dono decidir");
+    expect(block).not.toContain("?");
+    const decided = block.indexOf("Mudou por decisão sua em 2026-12-17");
+    const undrawn = block.indexOf("O que nenhum quadro desenha");
+    expect(decided).toBeGreaterThan(0);
+    expect(undrawn).toBeGreaterThan(decided);
+    // A kept note: the search's capture next to the search frame of lote 2, before the decisions.
+    expect(block.slice(0, decided)).toContain('src="youtube-below-search-dark.png"');
+    expect(block.slice(0, decided)).toContain("-405px -444px");
+    // A note whose capture is out of this round says so.
+    expect(block.slice(0, decided)).toContain("youtube-loading-dark: fora desta rodada");
+    // The owner's decisions: the column's capture next to the dark half of its sheet, the bar's next to lote
+    // 1's bar, and the idle ≡ next to the idle frame.
+    const decisions = block.slice(decided, undrawn);
+    expect(decisions).toContain('src="playing-column-dark.png"');
+    expect(decisions).toContain("-10px -8px");
+    expect(decisions).toContain('src="dock-dark.png"');
+    expect(decisions).toContain("-8px -1107px");
+    expect(decisions).toContain('src="idle-dark.png"');
+    expect(decisions).toContain("-8px -1213px");
+    // What no frame draws, last: the aux line's capture, and the reason in the frame's place.
+    expect(block.slice(undrawn)).toContain('src="playing-aux-light.png"');
+    expect(block.slice(undrawn)).toContain("nenhum quadro desenha a linha auxiliar");
+    for (const note of [...DRIFT_NOTES.kept, ...DRIFT_NOTES.decided, ...DRIFT_NOTES.undrawn]) expect(block).toContain(note.text.replace(/"/g, "&quot;"));
   });
 
   test("a_shot_with_no_frame_shows_the_reason", () => {
