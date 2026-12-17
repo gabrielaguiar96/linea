@@ -183,6 +183,9 @@ function frameFigures(frame: MockupFrame | undefined, tone?: string): string {
 
 type PageShot = { name: string; tone: string; file: string; width?: number };
 
+/** A capture's caption by its cover: the drawings' dark and light, and the generated near-white one. */
+const TONE_CAPTIONS: Record<string, string> = { dark: "escuro", light: "claro", white: "capa quase branca" };
+
 /** "Para o dono decidir": each look item with its capture and frame, then the two lists of choices. */
 function ownerBlock(shots: PageShot[], frames: Record<string, MockupFrame>, owner: typeof OWNER_DECISIONS): string {
   const looks = owner.look.map((item) => {
@@ -227,7 +230,7 @@ export function galleryPage(shots: PageShot[], frames: Record<string, MockupFram
       .filter((shot) => shot.name === name)
       .map(
         (shot) =>
-          `<figure><img src="${escapeHtml(shot.file)}"${shot.width ? ` width="${shot.width}"` : ""} alt="${escapeHtml(name)} (${escapeHtml(shot.tone)})"><figcaption>${escapeHtml(shot.tone === "dark" ? "escuro" : "claro")}</figcaption></figure>`,
+          `<figure><img src="${escapeHtml(shot.file)}"${shot.width ? ` width="${shot.width}"` : ""} alt="${escapeHtml(name)} (${escapeHtml(shot.tone)})"><figcaption>${escapeHtml(TONE_CAPTIONS[shot.tone] ?? shot.tone)}</figcaption></figure>`,
       )
       .join("\n      ");
     return `  <section>

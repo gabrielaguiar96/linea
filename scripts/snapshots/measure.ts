@@ -6,7 +6,8 @@
  * of the element's text nodes; for an `svg` it is the `getBoundingClientRect()`. The color is the computed
  * `color`; for an `svg` it is the `fill` unless that is `none`, else the `stroke` (`currentColor` is the
  * `color`: stroke icons have `fill="none"`, so they count by the stroke). The alpha is multiplied by the
- * `opacity` of the element and of each ancestor. `inTopBar` marks the descendants of `[data-optic=top-bar]`; `inList`,
+ * `opacity` of the element and of each ancestor. `floors` is the nearest `[data-floors]` ancestor's (the
+ * backdrop whose floors measure it). `inTopBar` marks the descendants of `[data-optic=top-bar]`; `inList`,
  * those of a `[data-list]` scroller (the queue's and the search's). A text field is its content box, in its typed
  * text's color, or its placeholder's while empty.
  * `clips` are the rects of the element and of the ancestors that clip it (up its containing blocks) whose
@@ -114,6 +115,7 @@ export const MARKED_BOXES = `(() => {
       fade: scroller ? { y: sr.y, height: sr.height, top: +scroller.dataset.fadeTop, bottom: +scroller.dataset.fadeBottom, clear: +scroller.dataset.fadeClear, power: +scroller.dataset.fadePower } : undefined,
       label: el.getAttribute("data-contrast") + ":" + text + "#" + i,
       role: el.getAttribute("data-contrast"),
+      floors: el.closest("[data-floors]")?.getAttribute("data-floors") ?? undefined,
       ...rect,
       color,
       inTopBar: !!topBar && topBar.contains(el) && topBar !== el,

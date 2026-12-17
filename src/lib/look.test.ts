@@ -3,7 +3,6 @@ import { DEFAULT_LYRIC_TEXT_SCALE, lyricTextScale } from "./design";
 import { COLUMN_ANCHOR } from "./playingLayout";
 import {
   BACKDROP,
-  INACTIVE_FLOOR,
   SHARP_BACKDROP,
   auxLook,
   backdropFilter,
@@ -39,22 +38,43 @@ describe("look", () => {
     expect(lyricTextScale(undefined)).toBe(1);
   });
 
-  test("line_look_by_distance", () => {
-    expect(lineLook(3, 3, true)).toEqual({ opacity: 1, role: "current" });
-    expect(lineLook(2, 3, true)).toEqual({ opacity: 0.3, role: "inactive" });
-    expect(lineLook(4, 3, true)).toEqual({ opacity: 0.4, role: "inactive" });
-    expect(lineLook(1, 3, true)).toEqual({ opacity: 0.28, role: "inactive" });
-    expect(lineLook(0, null, true)).toEqual({ opacity: 0.4, role: "inactive" }); // before the first line, it is "next"
+  test("line_look_by_distance_side_by_side_and_in_the_youtube_mode", () => {
+    expect(lineLook(3, 3, true)).toEqual({ opacity: 1, role: "current", blurPx: 0 });
+    expect(lineLook(2, 3, true)).toEqual({ opacity: 0.3, role: "inactive", blurPx: 0 });
+    expect(lineLook(4, 3, true)).toEqual({ opacity: 0.4, role: "inactive", blurPx: 0 });
+    expect(lineLook(1, 3, true)).toEqual({ opacity: 0.28, role: "inactive", blurPx: 0 });
+    // Two or more below the current, blurred as drawn (lote 1, frame 2; lote 2, frame 5); above, sharp.
+    expect(lineLook(5, 3, true)).toEqual({ opacity: 0.28, role: "inactive", blurPx: 1.2 });
+    expect(lineLook(9, 3, true, "blurred")).toEqual({ opacity: 0.28, role: "inactive", blurPx: 1.2 });
+    expect(lineLook(0, null, true)).toEqual({ opacity: 0.4, role: "inactive", blurPx: 0 }); // before the first line, it is "next"
     expect(lineLook(2, null, true).opacity).toBe(0.28);
-    expect(lineLook(5, null, false)).toEqual({ opacity: 0.85, role: "meta" });
+    expect(lineLook(5, null, false)).toEqual({ opacity: 0.85, role: "meta", blurPx: 0 });
+  });
+
+  test("line_look_by_distance_in_the_column", () => {
+    // The approved column: the two lines before the current and the one after at white 45%, all sharp.
+    expect(lineLook(3, 3, true, "sharp")).toEqual({ opacity: 1, role: "current", blurPx: 0 });
+    expect(lineLook(2, 3, true, "sharp")).toEqual({ opacity: 0.45, role: "inactive", blurPx: 0 });
+    expect(lineLook(1, 3, true, "sharp")).toEqual({ opacity: 0.45, role: "inactive", blurPx: 0 });
+    expect(lineLook(4, 3, true, "sharp")).toEqual({ opacity: 0.45, role: "inactive", blurPx: 0 });
+    // Farther, by the drawn ratios: 0.45 × 0.28/0.3 above, 0.45 × 0.28/0.4 below.
+    expect(lineLook(0, 3, true, "sharp")).toEqual({ opacity: 0.42, role: "inactive", blurPx: 0 });
+    expect(lineLook(5, 3, true, "sharp")).toEqual({ opacity: 0.315, role: "inactive", blurPx: 0 });
+    expect(lineLook(12, 3, true, "sharp").opacity).toBe(0.315);
+    expect(lineLook(5, null, false, "sharp")).toEqual({ opacity: 0.85, role: "meta", blurPx: 0 });
   });
 
   test("the_aux_line_follows_its_line", () => {
     expect(auxLook(lineLook(4, 3, true)).opacity).toBeCloseTo(0.3, 6); // the next line's 0.4 × 0.75
     expect(auxLook(lineLook(3, 3, true)).opacity).toBeCloseTo(0.75, 6);
-    // Under the previous (0.3) and the distant (0.28) lines it is held at the inactive floor.
-    expect(auxLook(lineLook(2, 3, true)).opacity).toBe(INACTIVE_FLOOR);
-    expect(auxLook(lineLook(0, 3, true)).opacity).toBe(INACTIVE_FLOOR);
+    // No clamp: under the previous (0.3) and the distant (0.28) lines it is three quarters of them.
+    expect(auxLook(lineLook(2, 3, true)).opacity).toBeCloseTo(0.225, 6);
+    expect(auxLook(lineLook(0, 3, true)).opacity).toBeCloseTo(0.21, 6);
+    expect(auxLook(lineLook(2, 3, true, "sharp")).opacity).toBeCloseTo(0.3375, 6);
+    // Measured in its own role, its line's at three quarters (the gallery's `roleMin`).
+    expect(auxLook(lineLook(3, 3, true)).role).toBe("aux-current");
+    expect(auxLook(lineLook(2, 3, true)).role).toBe("aux-inactive");
+    expect(auxLook(lineLook(2, 3, false)).role).toBe("aux-meta");
     const aux = auxLook(lineLook(2, 3, true));
     expect({ sizeRatio: aux.sizeRatio, weight: aux.weight }).toEqual({ sizeRatio: 0.72, weight: 500 });
   });

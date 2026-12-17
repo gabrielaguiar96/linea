@@ -1,7 +1,7 @@
 // Origem: lyric-overlay-plus 346c2e17:src/lib/fixtures.ts (sem as fixtures de fila e busca)
 /**
  * As fixtures da galeria (`scripts/snapshots.ts`): cada tela, com capas e letra de teste, sem rede.
- * `fixtureFor(nome, tom)` veste a fixture com a capa do tom (`dark` ou `light`).
+ * `fixtureFor(nome, tom)` veste a fixture com a capa do tom (`dark`, `light` ou `white`, a quase branca gerada).
  *
  * Só dev: entra por `?fixture=<nome>&tone=<tom>` na URL da janela.
  */
@@ -41,6 +41,8 @@ export const COVERS = {
   perAspera: "/fixture-covers/per-aspera.jpg",
   addressedToTheStars: "/fixture-covers/addressed-to-the-stars.jpg",
   standardDeviations: "/fixture-covers/standard-deviations.jpg",
+  /** A generated near-white square (245, 244, 240): the veil's hardest cover, with no credit to give. */
+  white: "/fixture-covers/near-white.jpg",
 } as const;
 
 /** `SnapshotRigTests.testPlayingOneColumn_queue` — os mesmos cinco itens. */
@@ -507,7 +509,8 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   },
 };
 
-export type Tone = "dark" | "light";
+/** The cover a fixture wears: the dark and the light of the drawings, or the generated near-white one. */
+export type Tone = "dark" | "light" | "white";
 
 /** A fixture `name` vestida com a capa do `tone` (a do item atual do YouTube também); `null` se não existe. */
 export function fixtureFor(name: string, tone: Tone): PfbFixture | null {

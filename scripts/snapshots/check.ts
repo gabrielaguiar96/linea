@@ -3,16 +3,50 @@
 // Imports only `src/lib/contrast.ts` (never the lens), so the lens can go without touching this.
 import { type RGB, contrastRatio, over, relativeLuminance } from "../../src/lib/contrast";
 import { STRINGS } from "../../src/lib/i18n";
-import { fadeAlpha } from "../../src/lib/look";
+import { AUX, type AuxRole, BACKDROP_LOOKS, type BackdropLookName, type ContrastRole, type Floor, fadeAlpha } from "../../src/lib/look";
 
-export type Role = "current" | "meta" | "control" | "inactive";
+export type Role = ContrastRole | AuxRole;
 
-/** The least contrast each role of text or icon may have against its worst background pixel. */
-export const ROLE_MIN: Record<Role, number> = { current: 4.5, meta: 3, control: 3, inactive: 1.6 };
+const WHITE: RGB = { r: 1, g: 1, b: 1 };
+
+/**
+ * An auxiliary line's floor, from its line's: white at three quarters of the floor's alpha (`AUX`), over the
+ * brightest grey on which its line's floor holds exactly, rounded down to a hundredth. It holds wherever its
+ * line's floor does, so it asks the veil for nothing.
+ */
+export function auxMin(floor: Floor): number {
+  const holds = (grey: number, alpha: number, min: number) => {
+    const bg: RGB = { r: grey, g: grey, b: grey };
+    return contrastRatio(relativeLuminance(over(WHITE, alpha, bg)), relativeLuminance(bg)) >= min;
+  };
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2;
+    if (holds(mid, floor.alpha, floor.min)) lo = mid;
+    else hi = mid;
+  }
+  const bg: RGB = { r: lo, g: lo, b: lo };
+  const ratio = contrastRatio(relativeLuminance(over(WHITE, floor.alpha * AUX.opacityRatio, bg)), relativeLuminance(bg));
+  return Math.floor(ratio * 100) / 100;
+}
+
+/**
+ * The least contrast a role of text or icon may have against its worst background pixel, over the backdrop
+ * it is drawn on (`data-floors`: the look's `floors`; the blurred look's where nothing says). An auxiliary
+ * line's is derived from its line's (`auxMin`).
+ */
+export function roleMin(role: Role, floors: BackdropLookName = "blurred"): number {
+  const look = BACKDROP_LOOKS[floors].floors;
+  if (role === "aux-current" || role === "aux-meta" || role === "aux-inactive") return auxMin(look[role.slice(4) as ContrastRole]);
+  return look[role].min;
+}
 
 export type Box = {
   label: string;
   role: Role;
+  /** The backdrop's floors it is measured by (`data-floors` on an ancestor); absent, the blurred look's. */
+  floors?: BackdropLookName;
   x: number;
   y: number;
   width: number;
@@ -56,7 +90,7 @@ export function maskAlpha(box: Pick<Box, "role" | "y" | "height" | "fade">): num
 
 /** A box's verdict from the lightest and darkest pixel behind it; `null` pixels (off the canvas) mean unmeasured, which fails. */
 export function boxVerdict(box: Box, extremes: { light: Pixel; dark: Pixel } | null): Verdict {
-  const min = ROLE_MIN[box.role];
+  const min = roleMin(box.role, box.floors);
   if (!extremes) return { label: box.label, role: box.role, ratio: null, min, pass: false, measured: false };
   const ratio = contrastOf({ ...box.color, a: box.color.a * maskAlpha(box) }, [extremes.light, extremes.dark]);
   return { label: box.label, role: box.role, ratio: Math.round(ratio * 100) / 100, min, pass: ratio >= min, measured: true };

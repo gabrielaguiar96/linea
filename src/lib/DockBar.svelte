@@ -145,11 +145,12 @@
           </div>
         {/if}
         {#if !noTrack && nextLine}
+          <!-- The next lyric line: it recedes as every line off the current one does (`inactive`). -->
           <div
             class="dock__next"
             style:font-size="{DOCK.nextPx}px"
             style:color="rgba(255,255,255,{DOCK.nextAlpha})"
-            data-contrast="meta"
+            data-contrast="inactive"
             data-content
             data-tauri-drag-region
           >

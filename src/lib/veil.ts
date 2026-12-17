@@ -1,5 +1,5 @@
 // The veil: the black the cover's backdrop needs on top of its own darkening so that white text keeps
-// its floors (`VEIL_FLOORS`) on the lightest part of the cover, for either look (`BACKDROP`, blurred, and
+// its floors (the look's `floors`, and the queue's orange reason at the meta floor) on the lightest part of the cover, for either look (`BACKDROP`, blurred, and
 // the column's `SHARP_BACKDROP`), and the single reader of a cover's cells.
 
 import { artworkDataUrl } from "./artwork";
@@ -11,9 +11,9 @@ import {
   type BackdropLook,
   type BackdropLookName,
   NO_LYRICS,
+  REASON_INK,
   TOP_BAR,
   TOP_SCRIM,
-  VEIL_FLOORS,
   lightestVeil,
 } from "./look";
 import { type Stamp, stamped } from "./stamp";
@@ -87,6 +87,15 @@ export function readTopBand(image: HTMLImageElement, cols: number): RGB[] | null
 }
 
 /**
+ * What the veil holds over a look, as inks: white at each role's floor (`look.floors`), and the queue's
+ * orange reason (`REASON_INK`), whole, at the meta floor's ratio.
+ */
+export function veilFloors(look: BackdropLook): { ink: RGB; alpha: number; min: number }[] {
+  const reason: RGB = { r: REASON_INK.r / 255, g: REASON_INK.g / 255, b: REASON_INK.b / 255 };
+  return [...Object.values(look.floors).map(({ alpha, min }) => ({ ink: WHITE, alpha, min })), { ink: reason, alpha: 1, min: look.floors.meta.min }];
+}
+
+/**
  * Whether every floor holds over `cell` once the look's brightness, the lightest black of its gradient
  * (`lightestVeil`: text may sit anywhere) and `extra` black are on it.
  */
@@ -94,7 +103,7 @@ function floorsHold(cell: RGB, extra: number, look: BackdropLook): boolean {
   const lit: RGB = { r: cell.r * look.brightness, g: cell.g * look.brightness, b: cell.b * look.brightness };
   const bg = over(BLACK, extra, over(BLACK, lightestVeil(look), lit));
   const bgLuminance = relativeLuminance(bg);
-  return VEIL_FLOORS.every(({ alpha, min }) => contrastRatio(relativeLuminance(over(WHITE, alpha, bg)), bgLuminance) >= min);
+  return veilFloors(look).every(({ ink, alpha, min }) => contrastRatio(relativeLuminance(over(ink, alpha, bg)), bgLuminance) >= min);
 }
 
 /**

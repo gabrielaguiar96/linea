@@ -5,7 +5,7 @@
   import { t } from "./i18n";
   import InstrumentalDots from "./InstrumentalDots.svelte";
   import { INSTRUMENTAL_LYRIC_DOTS, type LyricLine, instrumentalEndsAtMs } from "./instrumental";
-  import { LYRICS, auxLook, cutLines, fadeMask, lineLook, lineMark, lyricFade, wordMark } from "./look";
+  import { type BackdropLookName, LYRICS, auxLook, cutLines, fadeMask, lineLook, lineMark, lyricFade, wordMark } from "./look";
   import { shouldAutoFollow } from "./playhead";
   import { anchorScrollTop } from "./playingLayout";
   import SyncPill from "./SyncPill.svelte";
@@ -14,8 +14,9 @@
 
   /**
    * The lyrics, as every surface shows them: big, left-aligned (each line at its own start, `dir="auto"`),
-   * the current line white and the others receding by distance (`lineLook`), with no blend or scale, and
-   * no shadow but the column's (`shadow`: over its nearly sharp cover, every line carries the soft one of
+   * the current line white and the others receding by distance (`lineLook`, by the ladder of the backdrop
+   * under them: the column's sharp, the others' with the lines two or more below blurred), with no blend
+   * or scale, and no shadow but the column's (`shadow`: over its nearly sharp cover, every line carries the soft one of
    * `LYRICS.columnShadow`, whole). A line recedes by its text's colour, not by `opacity`, which would fade
    * its shadow with it (the approved column, `coluna-capa-nitida.png`, keeps the shadow at 0.45 on every
    * line): `--dim` is the line's alpha, its words' and its aux lines' colours are white at it times their
@@ -44,6 +45,7 @@
     padX,
     indent = 0,
     shadow = null,
+    backdrop = "blurred",
     anchor = 0.5,
     pill,
     reserveBand,
@@ -64,6 +66,8 @@
     indent?: number;
     /** The lines' `text-shadow` (the column's, `LYRICS.columnShadow`); `null`, none. */
     shadow?: string | null;
+    /** The backdrop under the lines: it picks their ladder (`LINE_LADDERS`). */
+    backdrop?: BackdropLookName;
     /** Where the current line rests, as a fraction of the scroller's height. */
     anchor?: number;
     /** `sync: false` for a pill that is not the audio sync's (the e2e reads only the sync's). */
@@ -271,7 +275,8 @@
     <!-- Only timed lyrics have the blank (a flex gap would still part an empty one from the first line). -->
     {#if synced}<div class="ll__space" style:height="{lead}px" aria-hidden="true" data-tauri-drag-region={dragRegion(false)}></div>{/if}
     {#each lines as line, index (line.id)}
-      {@const look = lineLook(index, currentIndex, synced)}
+      {@const look = lineLook(index, currentIndex, synced, backdrop)}
+      {@const auxShown = auxLook(look)}
       {@const words = line.words ?? []}
       {@const seekable = onSeekLine !== undefined && line.timestampMs != null}
       {@const auxLines = aux?.[line.id] ?? []}
@@ -290,6 +295,7 @@
         data-content
         style:--dim={line.isInstrumental ? 1 : look.opacity}
         style:opacity={line.isInstrumental ? look.opacity : undefined}
+        style:filter={look.blurPx ? `blur(${look.blurPx}px)` : undefined}
         style:padding-inline-start={indent ? `${indent}px` : undefined}
         data-tauri-drag-region={dragRegion(seekable)}
         role={seekable ? "button" : undefined}
@@ -333,11 +339,11 @@
           <span
             class="line__aux"
             data-aux
-            data-contrast="inactive"
+            data-contrast={auxShown.role}
             data-content
-            style:font-size="{auxLook(look).sizeRatio}em"
-            style:font-weight={auxLook(look).weight}
-            style:--aux={auxLook(look).opacity / look.opacity}
+            style:font-size="{auxShown.sizeRatio}em"
+            style:font-weight={auxShown.weight}
+            style:--aux={auxShown.opacity / look.opacity}
             data-tauri-drag-region={dragRegion(seekable)}>{text}</span
           >
         {/each}
