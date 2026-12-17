@@ -61,34 +61,53 @@ pub async fn search(context: &AppContext, query: &str) -> Result<Vec<SearchResul
     context.youtube_music.search(query).await.map_err(|error| error.code().to_string())
 }
 
+/// Linea's player is about to play an item it was asked to play: the system's player is paused
+/// first, only if it is playing (asked once: a refusal is logged and Linea's plays anyway), so the two
+/// never play at once. The one owner of that rule: every path that asks Linea's player to play an item
+/// (a queue item's play, a search result's play, a result chosen in the regular window, in either
+/// window and from the control CLI) goes through it.
+fn take_over(context: &AppContext) {
+    if context.router.pause_system(now_ms()) == Some(false) {
+        tracing::warn!("the system player did not take the pause; Linea's player plays anyway");
+    }
+}
+
 #[tauri::command]
 pub fn player_queue(context: State<'_, AppContext>, op: QueueOp) -> PlayerState {
+    queue(&context, op)
+}
+
+/// A change to the queue; playing an item first pauses the system's player (`take_over`).
+pub fn queue(context: &AppContext, op: QueueOp) -> PlayerState {
+    if matches!(op, QueueOp::Play { .. }) {
+        take_over(context);
+    }
     context.player.queue(op)
 }
 
 /// Adds a search result to the queue (appended, or `next` right after the current item) and, with
-/// `play`, plays it, in one step. Only here does a result become a queue item.
+/// `play`, plays it, in one step (the system's player paused first, `take_over`). Only here does a
+/// result become a queue item.
 #[tauri::command]
 pub fn player_add(context: State<'_, AppContext>, result: SearchResult, next: bool, play: bool) -> PlayerState {
     add_result(&context, result, next, play)
 }
 
 pub fn add_result(context: &AppContext, result: SearchResult, next: bool, play: bool) -> PlayerState {
+    if play {
+        take_over(context);
+    }
     context.player.add(vec![result.into_item()], next, play)
 }
 
-/// A search result chosen in the regular window: Linea's player takes over. The system's player is
-/// paused first, only if it is playing (asked once: a refusal is logged and the result plays
-/// anyway), then the YouTube mode opens and the result plays, next in the queue.
+/// A search result chosen in the regular window: Linea's player takes over. The YouTube mode opens,
+/// and the result plays, next in the queue, the system's player paused first (`add_result`).
 #[tauri::command]
 pub fn player_choose(context: State<'_, AppContext>, result: SearchResult) -> PlayerState {
     choose(&context, result)
 }
 
 pub fn choose(context: &AppContext, result: SearchResult) -> PlayerState {
-    if context.router.pause_system(now_ms()) == Some(false) {
-        tracing::warn!("the system player did not take the pause; Linea's player plays anyway");
-    }
     set_mode(context, true);
     add_result(context, result, true, true)
 }
