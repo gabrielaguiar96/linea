@@ -629,6 +629,32 @@ impl YouTubePlayer {
         });
     }
 
+    /// The webview's YouTube session changed (signing in or out of YouTube in Linea): with the mode
+    /// open, a new stay starts without closing it, so the page frames a new player (it keys the frame
+    /// on the stay) and YouTube's embed loads with the new cookies. A ready frame pauses and the clock
+    /// freezes where it was; the current item waits for the new frame there, playing if it was playing
+    /// in sight. A `Load` still waiting for the old frame waits for the new one as it was. With the
+    /// mode closed nothing changes: the next opening frames a new player anyway.
+    pub fn reframe(&self) {
+        self.step(|inner, fx| {
+            if !inner.shown {
+                return;
+            }
+            if inner.frame_ready {
+                let play = inner.visible() && (matches!(inner.status, PlayerStatus::Playing | PlayerStatus::Buffering) || inner.unstarted_since.is_some());
+                inner.send(PlayerCommand::Pause, fx);
+                inner.freeze(fx.now);
+                inner.frame_ready = false;
+                if let Some(video_id) = inner.current_id() {
+                    let start_ms = inner.queue.position_ms;
+                    inner.send(PlayerCommand::Load { video_id, play, start_ms, load_id: 0 }, fx);
+                }
+            }
+            inner.session += 1;
+            inner.save(fx);
+        });
+    }
+
     /// What the window looks like, on every change: hidden stops, minimized pauses. The `Pause` goes
     /// whatever the status says (only a ready frame gets it): a video may start behind a failure.
     pub fn set_window(&self, visible: bool, minimized: bool) {
