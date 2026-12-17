@@ -93,11 +93,12 @@ function fit16x9(width: number, height: number): { width: number; height: number
  *   in, or more where the height holds it, and the text shares both its edges;
  * - **beside**, 800 to 831 (an area of 480 to 511): the video spans its area from x 0, the text starts 16
  *   px in and ends at the video's right edge, against the panel;
- * - **below**, 480 to 511, and **the minimum**, 480 × 536: where the width holds the video it spans the
- *   window and the text keeps 16 on both sides; where the height does (480 × 270 under a 146 px panel) it
- *   is centred 0 to 15 px in, and the text shares its edges, whatever they are.
- * So the video's edge and the text are never 1 to 15 px apart: they are the same edge, or the video is the
- * window's full width and the text is 16 in.
+ * - **below**, 480 to 511, and **the minimum**, 480 × 536: the video is at x 0, as beside at 800 to 831.
+ *   Where the width holds it, it spans the window and the text keeps 16 on both sides; where the height
+ *   does (482 to 511 by 536 to 552: 480 × 270 to 508 × 286 over the 146 px panel) it starts at x 0, the
+ *   text starts 16 in and ends at the video's right edge, and the right band fills the 1 to 31 px left.
+ * So the video's edge and the text are never 1 to 15 px apart, nor is the video ever 1 to 15 px in: the
+ * text shares the video's edge, or the video is at the window's side and the text is 16 in.
  */
 function stripTextOf(video: Rect, windowWidth: number): { left: number; right: number } {
   const right = video.x + video.width;
@@ -115,7 +116,8 @@ function stripTextOf(video: Rect, windowWidth: number): { left: number; right: n
  *   strip, never less than 146;
  * - the video is the largest 16:9 in the area less `inset` on each side (16 where the area is at least
  *   480 + 2 × 16, else 0: never between, `stripTextOf`) by the height under the bar less the strip (and
- *   less the panel's 146, below), centred across the area, right under the bar (`y = 48`);
+ *   less the panel's 146, below), centred across the area with the inset of 16, at x 0 with the inset of
+ *   0 (never 1 to 15 px in), right under the bar (`y = 48`);
  * - the strip has the video's x and width; its text starts and ends where `stripTextOf` says;
  * - whatever the video's column has left over (`bands`) is the window's one background.
  */
@@ -130,7 +132,7 @@ export function playerLayout(width: number, height: number): PlayerLayout {
   const area = w - panelWidth;
   const inset = area - VIDEO_MIN.width >= 2 * VIDEO_INSET_MAX ? VIDEO_INSET_MAX : 0;
   const video = fit16x9(area - 2 * inset, free - strip - (beside ? 0 : BELOW_PANEL_MIN));
-  const videoRect = { x: Math.floor((area - video.width) / 2), y: top, ...video };
+  const videoRect = { x: inset === 0 ? 0 : Math.floor((area - video.width) / 2), y: top, ...video };
   const stripRect = { x: videoRect.x, y: top + video.height, width: video.width, height: strip };
   const stripBottom = stripRect.y + strip;
   const header = { x: 0, y: 0, width: w, height: top };
