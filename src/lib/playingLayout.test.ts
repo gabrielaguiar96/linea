@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { SYNC_PILL_BAND } from "./syncPill";
 import { LYRICS, fadeAlpha, lyricFade } from "./look";
-import { COLUMN_ANCHOR, COLUMN_END, WIDE_MIN_COVER, anchorScrollTop, columnLayout, columnLyricsEnd, wideLayout } from "./playingLayout";
+import { COLUMN_ANCHOR, COLUMN_END, WIDE_MIN_COVER, anchorScrollTop, columnLayout, columnLyricsEnd, leadBlank, wideLayout } from "./playingLayout";
 
 describe("playingLayout", () => {
   test("column_layout_at_380x600", () => {
@@ -83,6 +83,65 @@ describe("playingLayout", () => {
   test("no_current_line_or_one_near_the_top_scrolls_to_the_top", () => {
     expect(anchorScrollTop(null, 0.5, 300)).toBe(0);
     expect(anchorScrollTop({ offsetTop: 20, offsetHeight: 40 }, 0.5, 300)).toBe(0);
+  });
+
+  test("the_first_line_rests_in_the_slot_above_the_anchor_and_the_second_at_it", () => {
+    // Lines of `heights` stacked under a blank, `gap` apart, as the scroller lays them out: its gap parts
+    // the blank from the first line too.
+    const stack = (blank: number, heights: number[], gap: number) => {
+      let top = blank + gap;
+      return heights.map((offsetHeight) => {
+        const row = { offsetTop: top, offsetHeight };
+        top += offsetHeight + gap;
+        return row;
+      });
+    };
+    // The column (355 px, its anchor, the fade 71) and the YouTube mode beside the video at 960 x 600 (370
+    // px, the current line's top 2.75 em of 29.9 px under the scroller's top, the fade 18).
+    for (const { anchor, height, clear, edge, gap, heights } of [
+      { anchor: COLUMN_ANCHOR, height: 355, clear: 71, edge: "middle" as const, gap: 16.5, heights: [35.4, 35.4, 70.8, 35.4] },
+      { anchor: COLUMN_ANCHOR, height: 355, clear: 71, edge: "middle" as const, gap: 16.5, heights: [35.4, 70.8, 35.4] },
+      { anchor: (2.75 * 29.9) / 370, height: 370, clear: 18, edge: "top" as const, gap: 16.4, heights: [35.3, 70.6, 35.3] },
+      { anchor: (2.75 * 29.9) / 370, height: 370, clear: 18, edge: "top" as const, gap: 16.4, heights: [13, 35.3, 35.3] },
+    ]) {
+      const label = `${edge} ${heights.join("/")}`;
+      const measured = stack(0, heights, gap);
+      const blank = leadBlank(measured[0], measured[1], 0, anchor, height, clear, edge);
+      const [first, second, third] = stack(blank, heights, gap);
+      const at = (row: { offsetTop: number; offsetHeight: number }) => row.offsetTop + (edge === "middle" ? row.offsetHeight / 2 : 0);
+      // The second line at the anchor (within the pixel the blank is rounded down by), the first right
+      // above it, the gap apart, clear of the top fade.
+      expect(anchor * height - at(second), label).toBeGreaterThanOrEqual(0);
+      expect(anchor * height - at(second), label).toBeLessThan(1);
+      expect(second.offsetTop - (first.offsetTop + first.offsetHeight), label).toBeCloseTo(gap, 6);
+      expect(first.offsetTop, label).toBeGreaterThanOrEqual(clear);
+      // Nothing scrolls while the first or the second line is current (or none yet), so the second line
+      // becomes current where it already is; the third scrolls to the anchor, as every line after it.
+      expect(anchorScrollTop(null, anchor, height, clear, edge), label).toBe(0);
+      expect(anchorScrollTop(first, anchor, height, clear, edge), label).toBe(0);
+      expect(anchorScrollTop(second, anchor, height, clear, edge), label).toBe(0);
+      expect(at(third) - anchorScrollTop(third, anchor, height, clear, edge), label).toBeCloseTo(anchor * height, 6);
+    }
+  });
+
+  test("a_first_line_too_tall_for_the_slot_starts_under_the_top_fade", () => {
+    // A first line on four rows in the column, laid out under a blank of 20 px and the 16.5 px gap: the slot
+    // above the anchor would put its top 13 px above the scroller; it starts at the fade's end (71) instead,
+    // and the second line comes to the anchor by the follow's scroll.
+    const rows = [
+      { offsetTop: 36.5, offsetHeight: 141.6 },
+      { offsetTop: 194.6, offsetHeight: 35.4 },
+    ];
+    const blank = leadBlank(rows[0], rows[1], 20, COLUMN_ANCHOR, 355, 71);
+    expect(blank + 16.5).toBe(71);
+    const second = { offsetTop: blank + 16.5 + 158.1, offsetHeight: 35.4 };
+    expect(second.offsetTop + 17.7 - anchorScrollTop(second, COLUMN_ANCHOR, 355, 71)).toBeCloseTo(COLUMN_ANCHOR * 355, 6);
+  });
+
+  test("one_line_rests_at_the_anchor_and_none_keeps_the_anchors_room", () => {
+    expect(leadBlank({ offsetTop: 0, offsetHeight: 35.4 }, null, 0, COLUMN_ANCHOR, 355, 71)).toBe(Math.floor(COLUMN_ANCHOR * 355 - 17.7));
+    expect(leadBlank({ offsetTop: 16.4, offsetHeight: 35.3 }, null, 0, 0.2, 370, 18, "top")).toBeCloseTo(74 - 16.4, 6);
+    expect(leadBlank(null, null, 0, COLUMN_ANCHOR, 355, 71)).toBe(Math.round(COLUMN_ANCHOR * 355));
   });
 
   test("wide_layout_at_820x560", () => {

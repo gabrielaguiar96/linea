@@ -3,6 +3,7 @@ import { DEFAULT_LYRIC_TEXT_SCALE, lyricTextScale } from "./design";
 import { COLUMN_ANCHOR } from "./playingLayout";
 import {
   BACKDROP,
+  FADE,
   SHARP_BACKDROP,
   auxLook,
   backdropFilter,
@@ -12,6 +13,7 @@ import {
   cutLines,
   fadeAlpha,
   fadeMask,
+  lineAbove,
   lineLook,
   lineMark,
   lyricFade,
@@ -183,6 +185,52 @@ describe("the backdrop by surface", () => {
     // No next line, or one above the view (a hand scroll): the default rules.
     expect(columnBottom(column(2, 0, 2, 2), view, 71, 3)).toBeNull();
     expect(columnBottom(column(2, 0, 2, 2), { top: 230, height: 355 }, 71, 1)).toBeNull();
+  });
+
+  test("the_line_above_shows_the_rows_that_fit_and_the_top_fade_never_wipes_it", () => {
+    // Beside the video at 960 x 600 (the owner's window): the lyrics at 29.9 px, 35.3 a row, 16.4 between
+    // lines, the current line's top 2.75 em (82.2 px) under the scroller's top, the default top fade 18.
+    const ROW = 35.3;
+    const GAP = 16.4;
+    const view = { top: 0, height: 370 };
+    /** The line above a current line whose top is at `currentTop`: `rows` rows, then `aux` aux rows (27.2 px, 5 apart). */
+    const above = (currentTop: number, rows: number, aux = 0) => {
+      const bottom = currentTop - GAP;
+      const auxHeight = aux ? 5 + aux * 31.3 - 4.1 : 0;
+      const top = bottom - auxHeight - rows * ROW;
+      return [
+        ...Array.from({ length: rows }, (_, i) => ({ top: top + i * ROW, height: ROW })),
+        ...Array.from({ length: aux }, (_, i) => ({ top: top + rows * ROW + 5 + i * 31.3, height: 27.2, aux: true })),
+      ];
+    };
+    // One row: whole under the fade, nothing hidden.
+    expect(lineAbove(above(82.2, 1), view, 18)).toEqual({ top: 18, cut: null });
+    // Two and three rows (the owner's screenshot, the Mac CI's capture): the rows across the top go whole,
+    // from where the last row starts; the last row shows, clear of the fade.
+    const two = above(82.2, 2);
+    expect(lineAbove(two, view, 18)).toEqual({ top: 18, cut: two[1].top });
+    const three = above(82.2, 3);
+    expect(lineAbove(three, view, 18)).toEqual({ top: 18, cut: three[2].top });
+    expect(three[2].top).toBeGreaterThanOrEqual(18);
+    // A line above that starts inside the default fade (the column's, 71, over a six-row current line held
+    // at it): whole, and the fade ends where it starts (within `NEXT_SLACK`), so it keeps its alpha.
+    const held = above(71, 1);
+    const shortened = lineAbove(held, view, 71);
+    expect(shortened).toEqual({ top: Math.floor(held[0].top + NEXT_SLACK), cut: null });
+    expect(fadeAlpha(held[0].top + NEXT_SLACK, shortened === "gone" ? 0 : shortened.top, FADE.shape)).toBe(1);
+    // Its aux rows stay under the rows kept; with its own text all above the top (the column's
+    // `playing-aux`), its aux rows that fit show, its last rows, the text clipped whole.
+    const withAux = above(253 - 90, 1, 2);
+    expect(lineAbove(withAux, view, 71)).toEqual({ top: Math.min(71, Math.floor(withAux[0].top + NEXT_SLACK)), cut: null });
+    const auxOnly = above(100, 1, 2);
+    expect(auxOnly[0].top).toBeLessThan(0);
+    expect(lineAbove(auxOnly, view, 71)).toEqual({ top: Math.floor(auxOnly[1].top + NEXT_SLACK), cut: auxOnly[1].top });
+    // With no room above the current line, nothing of it starts inside: it goes whole.
+    expect(lineAbove(above(10, 1, 2), view, 71)).toBe("gone");
+    const twoWithAux = above(82.2 + 2 * 31.3, 2, 2);
+    expect(lineAbove(twoWithAux, view, 18)).toEqual({ top: 18, cut: twoWithAux[1].top });
+    // Scrolled: the same rows in the view's coordinates.
+    expect(lineAbove(two.map((row) => ({ ...row, top: row.top + 400 })), { top: 400, height: 370 }, 18)).toEqual({ top: 18, cut: two[1].top + 400 });
   });
 
   test("a_switch_back_mid_fade_reverses_from_the_mix_on_screen", () => {
