@@ -1,7 +1,8 @@
 // Render each surface fixture (`?fixture=&tone=`) in a headless Chrome in Brazilian Portuguese, at the size
 // the window has in that mode, over a neutral desktop-grey, and save a PNG per fixture and tone. Each shot
 // is also measured: the contrast of every marked text and icon against its worst background pixel, the
-// optics (top bar, rounded corners, margins) and the English that leaks into the interface. The shots with
+// optics (top bar, rounded corners, margins), the DOM facts no pixel says (`Shot.dom`) and the English that
+// leaks into the interface. The shots with
 // `check: true` are the gate. For reading the look, not for pixel diffs: the real window (transparency,
 // shadow) is captured on the Mac CI machine.
 //
@@ -10,8 +11,8 @@ import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { MOCKUP_FRAMES, SHEETS, galleryPage } from "./gallery-page";
-import { type Box, type Clip, boxVerdict, englishLeaks, groupFailures, hardCuts, marginFailures, measuredPart, opticFailures } from "./snapshots/check";
-import { HIDE_MARKED, MARKED_BOXES, OPTIC_GROUPS, SHOW_MARKED, VISIBLE_TEXTS, WORST_PIXELS } from "./snapshots/measure";
+import { type Box, type Clip, type DomFound, boxVerdict, domFailures, englishLeaks, groupFailures, hardCuts, marginFailures, measuredPart, opticFailures } from "./snapshots/check";
+import { DOM_FACTS, HIDE_MARKED, MARKED_BOXES, OPTIC_GROUPS, SHOW_MARKED, VISIBLE_TEXTS, WORST_PIXELS } from "./snapshots/measure";
 import { SHOTS } from "./snapshots/shots";
 
 const args = process.argv.slice(2);
@@ -129,6 +130,8 @@ for (const shot of shots) {
     const clipped = parts.filter(({ part }) => part === "scrolled").map(({ label }) => label);
     const texts = await evaluate<string[]>(page.send, VISIBLE_TEXTS);
     const groups = await evaluate<Group[]>(page.send, OPTIC_GROUPS);
+    // The facts no pixel says (`Shot.dom`): read before the marked boxes are hidden.
+    const dom = shot.dom ? domFailures(shot.dom, await evaluate<DomFound[]>(page.send, DOM_FACTS(shot.dom))) : [];
     await evaluate(page.send, HIDE_MARKED);
     await Bun.sleep(300);
     const bare = (await page.send("Page.captureScreenshot", { format: "png" })) as { data: string };
@@ -146,12 +149,13 @@ for (const shot of shots) {
     // The margins of the groups there, and the groups this shot must have (`Shot.optics`).
     const margins = [...groupFailures(groups, shot.optics), ...marginFailures(groups, size)];
     const english = englishLeaks(texts);
-    report.push({ shot: shot.name ?? shot.fixture, tone, check: shot.check, boxes, clipped, optics, margins, english });
+    report.push({ shot: shot.name ?? shot.fixture, tone, check: shot.check, boxes, clipped, optics, margins, english, dom });
 
     const problems = [
       ...boxes.filter((b) => !b.pass).map((b) => (b.measured ? `contrast ${b.label} ${b.ratio} < ${b.min}` : `unmeasured ${b.label}: could not be measured`)),
       ...optics,
       ...margins,
+      ...dom,
       ...english.map((text) => `english "${text}"`),
     ];
     console.log(`${name} ${shot.width}x${shot.height}${problems.length ? ` (${problems.length} to fix)` : ""}`);

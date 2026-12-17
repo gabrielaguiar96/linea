@@ -1,6 +1,21 @@
 // Expressions for the browser's `Runtime.evaluate`: they only read boxes, texts and pixels. The verdicts
 // are `check.ts`, which is tested without a browser.
 
+import type { DomFact } from "./check";
+
+/** What the page holds for each fact (`DomFound`): the matches' count, the attributes the fact names and their text. */
+export function DOM_FACTS(facts: readonly DomFact[]): string {
+  return `${JSON.stringify(facts)}.map((fact) => {
+  const found = Array.from(document.querySelectorAll(fact.selector));
+  const names = Object.keys(fact.attrs ?? {});
+  return {
+    count: found.length,
+    attrs: found.map((el) => Object.fromEntries(names.map((name) => [name, el.getAttribute(name)]))),
+    texts: found.map((el) => (el.textContent ?? "").trim()),
+  };
+})`;
+}
+
 /**
  * The boxes of every `[data-contrast="<role>"]`. The rectangle is the union of the `Range.getClientRects()`
  * of the element's text nodes; for an `svg` it is the `getBoundingClientRect()`. The color is the computed
