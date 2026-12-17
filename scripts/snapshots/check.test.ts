@@ -530,26 +530,32 @@ describe("a linha de cima e a primeira linha", () => {
     expect(aboveLineFailures({ scroller, lines: [line("l2", 150, 1, { drawn: false }), line("l3", 201.7, 1, { active: true })] })).toEqual([]);
   });
 
-  test("the_first_line_rests_in_the_slot_above_the_anchor", () => {
+  test("the_first_line_rests_in_the_slot_above_the_anchor_or_held_at_the_fades_end", () => {
     const first = 160 + 82.2 - GAP - ROW;
     const ok: LyricsRead = { scroller: { ...scroller, fadeTop: 0 }, lines: [line("l1", first, 1, { active: true }), line("l2", first + ROW + GAP, 1)] };
-    expect(firstLineFailures(ok)).toEqual([]);
+    expect(firstLineFailures(ok, "slot")).toEqual([]);
     // The old start: the first line at the anchor, the second under it.
     const old: LyricsRead = { scroller: { ...scroller, fadeTop: 0 }, lines: [line("l1", 160 + 82.2, 1, { active: true }), line("l2", 160 + 82.2 + ROW + GAP, 1)] };
-    expect(firstLineFailures(old)).toEqual(["first line: the second line's top at 133.9 px (want the anchor, 82.2)"]);
+    expect(firstLineFailures(old, "slot")).toEqual(["first line: the second line's top at 133.9 px (want the anchor, 82.2)"]);
     // A first line under the top fade.
     const under: LyricsRead = { scroller: { ...scroller, fadeTop: 0 }, lines: [line("l1", 165, 1, { active: true }), line("l2", 165 + ROW + GAP, 1)] };
-    expect(firstLineFailures(under)).toContain("first line: its top 5 px under the scroller's, inside the top fade (18)");
+    expect(firstLineFailures(under, "slot")).toContain("first line: its top 5 px under the scroller's, inside the top fade (18)");
     // A first line too tall for the slot: at the fade's end, the second under the anchor.
     const tall: LyricsRead = { scroller: { ...scroller, fadeTop: 0 }, lines: [line("l1", 178, 3, { active: true }), line("l2", 178 + 3 * ROW + GAP, 1)] };
-    expect(firstLineFailures(tall)).toEqual([]);
+    expect(firstLineFailures(tall, "held")).toEqual([]);
+    // A shot made for one start never passes as the other.
+    expect(firstLineFailures(tall, "slot")).toEqual(["first line: the second line's top at 140.3 px (want the anchor, 82.2)"]);
+    expect(firstLineFailures(ok, "held")).toEqual([
+      "first line: its top at 30.5 px (want it held at the top fade's end, 18)",
+      "first line: the second line's top at 82.2 px (want it under the anchor, 82.2: the first fits the slot)",
+    ]);
     // The middle as the anchor (the column): the second line's middle there.
     const column: LyricsRead = {
       scroller: { ...scroller, fadeTop: 0, clearTop: 71, anchorAt: 163.1, edge: "middle" },
       lines: [line("l1", 160 + 163.1 - ROW / 2 - GAP - ROW, 1, { active: true }), line("l2", 160 + 163.1 - ROW / 2, 1)],
     };
-    expect(firstLineFailures(column)).toEqual([]);
-    expect(firstLineFailures({ ...column!, lines: [{ ...column!.lines[0], active: false }, column!.lines[1]] })).toEqual(["first line: l1 is not the current line"]);
+    expect(firstLineFailures(column, "slot")).toEqual([]);
+    expect(firstLineFailures({ ...column!, lines: [{ ...column!.lines[0], active: false }, column!.lines[1]] }, "slot")).toEqual(["first line: l1 is not the current line"]);
   });
 });
 

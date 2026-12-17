@@ -159,7 +159,7 @@ for (const shot of shots) {
       ...(shot.dom ? domFailures(shot.dom, await evaluate<DomFound[]>(page.send, DOM_FACTS(shot.dom))) : []),
       ...(shot.next ? nextLineFailures(found, shot.next) : []),
       ...aboveLineFailures(lyrics, shot.above),
-      ...(shot.first ? firstLineFailures(lyrics) : []),
+      ...(shot.first ? firstLineFailures(lyrics, shot.first) : []),
       ...centredFailures(await evaluate<PlayerBoxes>(page.send, PLAYER_BOXES), BESIDE_PILL_TOP),
     ];
     await evaluate(page.send, HIDE_MARKED);

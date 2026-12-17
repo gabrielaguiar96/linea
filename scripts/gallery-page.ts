@@ -85,6 +85,7 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "youtube-beside-lyrics-810": YT_BESIDE,
   "youtube-beside-lyrics-960": YT_BESIDE,
   "youtube-beside-first": YT_BESIDE,
+  "youtube-beside-first-long": YT_BESIDE,
   "youtube-above-two": YT_BESIDE,
   "youtube-above-three": YT_BESIDE,
   "youtube-above-two-810": YT_BESIDE,
@@ -196,7 +197,7 @@ export const DRIFT_NOTES: DriftNotes = {
       shot: { name: "youtube-above-two", tone: "dark" },
     },
     {
-      text: "No começo da música, a primeira linha fica no alto da letra, no lugar da linha de cima, inteira e fora do esmaecimento, e a segunda logo abaixo dela, em todas as telas com letra sincronizada. Quando a primeira cabe numa fileira, a segunda já fica na altura da linha atual e nada rola quando ela vira a atual; aqui a primeira quebra em duas e a segunda sobe um pouco nessa hora. Antes, a primeira linha descia até a altura da atual com um vão vazio em cima.",
+      text: "No começo da música, a primeira linha fica no lugar da linha de cima, inteira e fora do esmaecimento, e a segunda já na altura da linha atual, em todas as telas com letra sincronizada: quando a segunda vira a atual, nada rola. Uma primeira linha alta demais para esse lugar começa logo abaixo do esmaecimento, e a segunda sobe até a altura da atual quando chega a vez dela. Antes, a primeira linha descia até a altura da atual com um vão vazio em cima.",
       shot: { name: "youtube-beside-first", tone: "dark" },
     },
     {

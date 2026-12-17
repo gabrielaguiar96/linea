@@ -137,6 +137,8 @@ const ABOVE_THREE: FixtureLine[] = [
 const FIRST: Pick<PfbFixture, "currentLineId" | "positionMs"> = { currentLineId: "l1", positionMs: 1_000 };
 /** O começo com a primeira linha em quatro fileiras na coluna: alta demais para o lugar da linha de cima. */
 const FIRST_LONG_LINES: FixtureLine[] = [{ ...PFB_LINES[0], text: "Gravity pulls it to earth, every leaf and every stone and every one of us" }, ...PFB_LINES.slice(1)];
+/** O começo ao lado do vídeo a 960 × 600: uma primeira linha que cabe numa fileira no painel de 346 px. */
+const FIRST_SHORT_LINES: FixtureLine[] = [{ ...PFB_LINES[0], text: "Gravity pulls us in" }, ...PFB_LINES.slice(1)];
 /** A primeira linha com as duas linhas auxiliares, e a segunda com as dela. */
 const FIRST_AUX: Record<string, string[]> = { l1: ["A gravidade o puxa para a terra", "La gravedad lo atrae a la tierra"], l2: AUX_LINES.l2 };
 /** A introdução instrumental: a primeira linha só aos 10 s, e as bolinhas na vez dela antes disso. */
@@ -362,8 +364,8 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "playing-first-long": { ...BASE, ...FIRST, name: "playing-first-long", cover: COVERS.dark, lines: FIRST_LONG_LINES },
   /** O começo com linhas auxiliares na primeira e na segunda linha. */
   "playing-first-aux": { ...BASE, ...FIRST, name: "playing-first-aux", cover: COVERS.dark, aux: FIRST_AUX },
-  /** O começo de uma letra da direita para a esquerda. */
-  "playing-first-rtl": { ...BASE, ...FIRST, name: "playing-first-rtl", cover: COVERS.dark, lines: RTL_LINES },
+  /** O começo de uma letra da direita para a esquerda, a primeira linha numa fileira. */
+  "playing-first-rtl": { ...BASE, ...FIRST, name: "playing-first-rtl", cover: COVERS.dark, lines: [{ ...RTL_LINES[0], text: "הכובד מושך אותו" }, ...RTL_LINES.slice(1)] },
   /** A introdução instrumental: as bolinhas no lugar da linha de cima, a primeira linha na âncora. */
   "playing-intro": {
     ...BASE,
@@ -470,7 +472,9 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   /** A superfície `youtube` larga: letra ao lado do vídeo (1100×600). */
   "youtube-beside-lyrics": { ...BASE, name: "youtube-beside-lyrics", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING },
   /** A letra ao lado do vídeo com a primeira linha atual (960×600, a janela do dono): nada acima dela. */
-  "youtube-beside-first": { ...BASE, ...FIRST, name: "youtube-beside-first", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING },
+  "youtube-beside-first": { ...BASE, ...FIRST, name: "youtube-beside-first", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING, lines: FIRST_SHORT_LINES },
+  /** O mesmo começo com a primeira linha de sempre, que quebra em duas fileiras ali: presa no fim do esmaecimento. */
+  "youtube-beside-first-long": { ...BASE, ...FIRST, name: "youtube-beside-first-long", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING },
   /** A linha de cima da atual em duas e em três fileiras, ao lado do vídeo: as últimas fileiras dela aparecem sob o selo. */
   "youtube-above-two": { ...BASE, name: "youtube-above-two", cover: COVERS.dark, surface: "youtube", lines: ABOVE_TWO, youtube: YT_PLAYING },
   "youtube-above-three": { ...BASE, name: "youtube-above-three", cover: COVERS.dark, surface: "youtube", lines: ABOVE_THREE, youtube: YT_PLAYING },

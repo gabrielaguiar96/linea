@@ -247,12 +247,20 @@ export function aboveLineFailures(read: LyricsRead, rows?: number): string[] {
 }
 
 /**
- * The start of timed lyrics (spec 5.1; the owner's, 2026-12-17), on a shot whose first line is current: the
- * first line rests in the slot above the anchor, fully clear of the top fade (the default one, `clearTop`,
- * and the one drawn), and the second line at the anchor (its top or its middle, by `edge`), within a pixel. A
- * first line too tall for the slot starts at the fade's end, and the second rests under the anchor.
+ * How a shot's first line starts (`firstLineFailures`): in the slot above the anchor, the second line at it
+ * (`"slot"`); or, too tall for the slot, held at the top fade's end, the second line under the anchor until
+ * the follow scrolls it there (`"held"`).
  */
-export function firstLineFailures(read: LyricsRead): string[] {
+export type FirstLine = "slot" | "held";
+
+/**
+ * The start of timed lyrics (spec 5.1; the owner's, 2026-12-17), on a shot whose first line is current: the
+ * first line fully clear of the top fade (the default one, `clearTop`, and the one drawn), and the start the
+ * shot is made for (`want`): in the slot, the second line at the anchor (its top or its middle, by `edge`),
+ * within a pixel; held, the first line's top at the fade's end and the second line under the anchor. A shot
+ * made for the slot never passes as held, nor the other way.
+ */
+export function firstLineFailures(read: LyricsRead, want: FirstLine): string[] {
   if (!read) return ["first line: no lyrics scroller"];
   const [first, second] = read.lines;
   if (first === undefined || second === undefined) return ["first line: fewer than two lines"];
@@ -263,9 +271,16 @@ export function firstLineFailures(read: LyricsRead): string[] {
   if (top < scroller.clearTop - CUT_TOLERANCE) out.push(`first line: its top ${round(top)} px under the scroller's, inside the top fade (${scroller.clearTop})`);
   if (top < scroller.fadeTop - CUT_TOLERANCE) out.push(`first line: its top ${round(top)} px under the scroller's, inside the fade drawn (${scroller.fadeTop})`);
   const rests = second.y - scroller.y + (scroller.edge === "middle" ? second.height / 2 : 0);
-  const held = top <= scroller.clearTop + CUT_TOLERANCE;
-  if (held ? rests < scroller.anchorAt - CUT_TOLERANCE : Math.abs(rests - scroller.anchorAt) > CUT_TOLERANCE) {
-    out.push(`first line: the second line's ${scroller.edge} at ${round(rests)} px (want the anchor, ${round(scroller.anchorAt)})`);
+  if (want === "slot") {
+    if (Math.abs(rests - scroller.anchorAt) > CUT_TOLERANCE) {
+      out.push(`first line: the second line's ${scroller.edge} at ${round(rests)} px (want the anchor, ${round(scroller.anchorAt)})`);
+    }
+    return out;
+  }
+  const end = Math.ceil(scroller.clearTop);
+  if (Math.abs(top - end) > CUT_TOLERANCE) out.push(`first line: its top at ${round(top)} px (want it held at the top fade's end, ${end})`);
+  if (rests <= scroller.anchorAt + CUT_TOLERANCE) {
+    out.push(`first line: the second line's ${scroller.edge} at ${round(rests)} px (want it under the anchor, ${round(scroller.anchorAt)}: the first fits the slot)`);
   }
   return out;
 }
