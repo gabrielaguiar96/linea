@@ -54,8 +54,8 @@ jobs:
       - run: bun install --frozen-lockfile && bun run build
       - run: cargo test -p linea --lib player::frame
       # The workspace clippy skips examples with required-features.
-      - run: cargo clippy -p linea --example embed_gate --features "$GATE_FEATURES" -- -D warnings
-      - run: cargo build -p linea --example embed_gate --features "$GATE_FEATURES"
+      - run: cargo clippy -p linea --example embed_gate --example premium_probe --features "$GATE_FEATURES" -- -D warnings
+      - run: cargo build -p linea --example embed_gate --example premium_probe --features "$GATE_FEATURES"
       - run: cargo build -p linea-media --example probe
       - name: Gate (Xvfb, the app and the probe on one private D-Bus, audio to fakesink)
         if: github.event_name == 'workflow_dispatch'
@@ -84,13 +84,13 @@ jobs:
         run: echo "LINEA_MEDIAREMOTE_DIR=$(sh scripts/macos/build-mediaremote-adapter.sh "$RUNNER_TEMP/mra")" >> "$GITHUB_ENV"
       - run: bun install --frozen-lockfile && bun run build
       - run: cargo test -p linea --lib player::frame
-      - run: cargo clippy -p linea --example embed_gate --features "$GATE_FEATURES" -- -D warnings
-      - run: cargo build -p linea --example embed_gate --features "$GATE_FEATURES"
+      - run: cargo clippy -p linea --example embed_gate --example premium_probe --features "$GATE_FEATURES" -- -D warnings
+      - run: cargo build -p linea --example embed_gate --example premium_probe --features "$GATE_FEATURES"
       - run: cargo build -p linea-media --example probe
       - name: Gate binaries for a machine outside CI
         run: |
           mkdir -p gate-bin/mra
-          cp target/debug/examples/embed_gate target/debug/examples/probe gate-bin/
+          cp target/debug/examples/embed_gate target/debug/examples/premium_probe target/debug/examples/probe gate-bin/
           ditto "$LINEA_MEDIAREMOTE_DIR/MediaRemoteAdapter.framework" gate-bin/mra/MediaRemoteAdapter.framework
           cp "$LINEA_MEDIAREMOTE_DIR/mediaremote-adapter.pl" gate-bin/mra/
           # tar keeps the framework's symlinks, which the artifact zip would not.
@@ -121,13 +121,13 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile && bun run build
       - run: cargo test -p linea --lib player::frame
-      - run: cargo clippy -p linea --example embed_gate --features "$GATE_FEATURES" -- -D warnings
-      - run: cargo build -p linea --example embed_gate --features "$GATE_FEATURES"
+      - run: cargo clippy -p linea --example embed_gate --example premium_probe --features "$GATE_FEATURES" -- -D warnings
+      - run: cargo build -p linea --example embed_gate --example premium_probe --features "$GATE_FEATURES"
       - run: cargo build -p linea-media --example probe
       - name: Gate binaries for a machine outside CI
         run: |
           mkdir -p gate-bin
-          cp target/debug/examples/embed_gate.exe target/debug/examples/probe.exe gate-bin/
+          cp target/debug/examples/embed_gate.exe target/debug/examples/premium_probe.exe target/debug/examples/probe.exe gate-bin/
           tar -czf gate-bin-windows.tgz -C gate-bin .
       - uses: actions/upload-artifact@v6
         with:
