@@ -84,13 +84,62 @@ function floorsHold(cell: RGB, extra: number): boolean {
 }
 
 /**
- * The extra black, from 0 to `BACKDROP.maxExtra` in steps of 0.01: the least that makes every floor
- * hold over the brightest cell (the lightest is the one that decides). The model ignores `saturate`;
- * if a capture fails a light cover that the model passes, one margin is added to every floor, never a
- * fix per cover.
+ * How many cells of the cover's grid the backdrop's `blur()` spans (its standard deviation), in a
+ * `width` × `height` window: the picture is shown to cover the window (`object-fit: cover`) and scaled by
+ * `BACKDROP.scale`, so a cell is that width over the grid's 16 columns. A 16:9 grid is the full width of a
+ * thumbnail, taken as 4:3 (YouTube's narrowest, with bars): the smallest picture, so the least blur, the
+ * safe side. No size yet: 0, the raw grid.
  */
-export function veilFor(cells: RGB[]): number {
-  const brightest = brightestOf(cells);
+export function blurInCells(width: number, height: number, aspect: "square" | "16:9"): number {
+  if (width <= 0 || height <= 0) return 0;
+  const shown = Math.max(width, height * (aspect === "square" ? 1 : 4 / 3)) * BACKDROP.scale;
+  return BACKDROP.blurPx / (shown / 16);
+}
+
+/**
+ * The cells as the backdrop draws them: blurred by a Gaussian of `sigma` cells, the edges held (the
+ * picture runs past the window, `BACKDROP.scale`). A bright spot smaller than the blur never reaches the
+ * screen at its own brightness, so the veil is measured on these, not on the raw grid. `cols` across.
+ */
+export function blurCells(cells: RGB[], cols: number, sigma: number): RGB[] {
+  if (sigma <= 0 || cols < 1) return cells;
+  const rows = Math.floor(cells.length / cols);
+  const reach = Math.ceil(3 * sigma);
+  const weights: number[] = [];
+  for (let i = -reach; i <= reach; i++) weights.push(Math.exp(-(i * i) / (2 * sigma * sigma)));
+  const total = weights.reduce((a, b) => a + b, 0);
+  const pass = (source: RGB[], at: (line: number, step: number) => number, lines: number, steps: number): RGB[] => {
+    const out: RGB[] = new Array(source.length);
+    for (let line = 0; line < lines; line++) {
+      for (let step = 0; step < steps; step++) {
+        let r = 0;
+        let g = 0;
+        let b = 0;
+        for (let i = -reach; i <= reach; i++) {
+          const cell = source[at(line, Math.min(steps - 1, Math.max(0, step + i)))];
+          const w = weights[i + reach];
+          r += cell.r * w;
+          g += cell.g * w;
+          b += cell.b * w;
+        }
+        out[at(line, step)] = { r: r / total, g: g / total, b: b / total };
+      }
+    }
+    return out;
+  };
+  const across = pass(cells.slice(0, rows * cols), (row, col) => row * cols + col, rows, cols);
+  return pass(across, (col, row) => row * cols + col, cols, rows);
+}
+
+/**
+ * The extra black, from 0 to `BACKDROP.maxExtra` in steps of 0.01: the least that makes every floor
+ * hold over the brightest cell (the lightest is the one that decides), once the cells are blurred as
+ * the backdrop draws them (`blurCells`, `sigma` cells over a grid `cols` across; 0, the raw grid). The
+ * model ignores `saturate`; if a capture fails a light cover that the model passes, one margin is added
+ * to every floor, never a fix per cover.
+ */
+export function veilFor(cells: RGB[], sigma = 0, cols = 16): number {
+  const brightest = brightestOf(blurCells(cells, cols, sigma));
   if (brightest === null) return BACKDROP.maxExtra;
   if (!floorsHold(brightest, STEPS / 100)) return BACKDROP.maxExtra;
   // The ratio only grows with the black, so the least passing step is found by bisection.

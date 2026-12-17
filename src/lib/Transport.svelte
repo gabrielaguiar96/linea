@@ -8,7 +8,7 @@
   /**
    * Previous · play/pause · next, in white filled glyphs with no circle (`TRANSPORT[size]`). Always
    * drawn: never only under the pointer. `skipDisabled` (`isNavigatingTrack`) locks and dims the skips
-   * without hiding them, the defence against a double skip; dimmed below 0.45 they measure as inactive.
+   * without hiding them, the defence against a double skip; dimmed below 0.6 they measure as inactive.
    */
   let {
     isPlaying,
