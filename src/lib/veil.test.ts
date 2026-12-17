@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { type RGB, contrastRatio, over, relativeLuminance } from "./contrast";
-import { BACKDROP, type BackdropLook, SHARP_BACKDROP, VEIL_FLOORS, lightestVeil } from "./look";
-import { blurCells, blurInCells, topBandRect, topScrimFor, veilFor, veilShown } from "./veil";
+import { BACKDROP, BACKDROP_LOOKS, type BackdropLook, SHARP_BACKDROP, VEIL_FLOORS, lightestVeil } from "./look";
+import { blurCells, blurInCells, lookCells, lookVeil, topBandRect, topScrimFor, veilFor } from "./veil";
 
 const cells = (n: number, c: RGB): RGB[] => Array.from({ length: n }, () => c);
 const WHITE: RGB = { r: 1, g: 1, b: 1 };
@@ -113,10 +113,41 @@ describe("veil", () => {
   });
 
   test("a_veil_read_for_another_cover_is_never_shown", () => {
-    expect(veilShown({ key: "a.jpg", value: 0.1 }, "b.jpg")).toBe(BACKDROP.maxExtra);
-    expect(veilShown({ key: "a.jpg", value: 0.1 }, "a.jpg")).toBe(0.1);
-    expect(veilShown(null, "a.jpg")).toBe(BACKDROP.maxExtra);
-    expect(veilShown(null, null)).toBe(BACKDROP.maxExtra);
+    const grey: RGB = { r: 0.8, g: 0.8, b: 0.8 };
+    const read = { key: "a.jpg", value: { blurred: cells(256, grey), sharp: cells(128 * 128, grey) } };
+    const own = veilFor(cells(256, grey), 0, BACKDROP);
+    expect(own).toBeLessThan(BACKDROP.maxExtra);
+    expect(lookVeil(read, "a.jpg", "blurred", 0)).toBe(own);
+    expect(lookVeil(read, "b.jpg", "blurred", 0)).toBe(BACKDROP.maxExtra);
+    expect(lookVeil(null, "a.jpg", "blurred", 0)).toBe(BACKDROP.maxExtra);
+    expect(lookVeil(null, null, "sharp", 0)).toBe(BACKDROP.maxExtra);
+    // A grid that could not be read: the darkest, which passes on any cover.
+    expect(lookVeil({ key: "a.jpg", value: { blurred: null, sharp: null } }, "a.jpg", "sharp", 0)).toBe(BACKDROP.maxExtra);
+  });
+
+  test("a_change_of_look_shows_the_covers_own_veil_at_once", async () => {
+    // Both grids are read when the cover loads, one call per look's grid: switching look (a resize across
+    // the column's width) reads nothing and never passes through the darkest veil.
+    const asked: number[] = [];
+    const light: RGB = { r: 0.7, g: 0.72, b: 0.75 };
+    const read = await lookCells("a.jpg", "square", async (src, _aspect, cols = BACKDROP.cols) => {
+      asked.push(cols);
+      return { key: src, value: cells(cols * cols, light) };
+    });
+    expect(asked.sort((a, b) => a - b)).toEqual([BACKDROP_LOOKS.blurred.cols, BACKDROP_LOOKS.sharp.cols].sort((a, b) => a - b));
+    expect(read.key).toBe("a.jpg");
+    for (const look of ["blurred", "sharp"] as const) {
+      const shown = lookVeil(read, "a.jpg", look, 0);
+      expect(shown).toBe(veilFor(cells(BACKDROP_LOOKS[look].cols ** 2, light), 0, BACKDROP_LOOKS[look]));
+      expect(shown).toBeLessThan(BACKDROP.maxExtra);
+    }
+    // One grid unreadable: that look gets the darkest, the other its own.
+    const half = await lookCells("b.jpg", "square", async (src, _aspect, cols = BACKDROP.cols) =>
+      cols === BACKDROP_LOOKS.sharp.cols ? null : { key: src, value: cells(cols * cols, light) },
+    );
+    expect(half.value.sharp).toBeNull();
+    expect(lookVeil(half, "b.jpg", "sharp", 0)).toBe(BACKDROP.maxExtra);
+    expect(lookVeil(half, "b.jpg", "blurred", 0)).toBeLessThan(BACKDROP.maxExtra);
   });
 
   test("the_top_scrim_keeps_the_top_icons_readable", () => {

@@ -5,7 +5,17 @@
 import { artworkDataUrl } from "./artwork";
 import { type RGB, contrastRatio, over, relativeLuminance } from "./contrast";
 import { waitUntilReadable } from "./coverTint";
-import { BACKDROP, type BackdropLook, NO_LYRICS, TOP_BAR, TOP_SCRIM, VEIL_FLOORS, lightestVeil } from "./look";
+import {
+  BACKDROP,
+  BACKDROP_LOOKS,
+  type BackdropLook,
+  type BackdropLookName,
+  NO_LYRICS,
+  TOP_BAR,
+  TOP_SCRIM,
+  VEIL_FLOORS,
+  lightestVeil,
+} from "./look";
 import { type Stamp, stamped } from "./stamp";
 
 const WHITE: RGB = { r: 1, g: 1, b: 1 };
@@ -222,12 +232,38 @@ export function coverTopScrim(src: string, cols: number): Promise<Stamp<number> 
   });
 }
 
+/** A cover's cells on each look's grid (`BACKDROP_LOOKS`), 0..1; `null` for a grid that could not be read. */
+export type LookCells = Record<BackdropLookName, RGB[] | null>;
+
 /**
- * The veil the backdrop draws: the one read, only while it was read for this cover. With no cover,
- * a cover still loading or a veil read for another cover, the darkest (`BACKDROP.maxExtra`), which passes on any cover.
+ * A cover's cells on every look's grid, read together when the cover loads (`coverCells`, or `read` in a
+ * test) and stamped with `src`: a window that changes look (a resize across the column's width) finds the
+ * other look's cells already read, so its veil is the cover's own from the first frame, never the darkest
+ * while a grid is read.
  */
-export function veilShown(stamp: Stamp<number> | null, src: string | null): number {
-  return stamped(stamp, src) ?? BACKDROP.maxExtra;
+export async function lookCells(
+  src: string,
+  aspect: "square" | "16:9",
+  read: typeof coverCells = coverCells,
+): Promise<NonNullable<Stamp<LookCells>>> {
+  const names = Object.keys(BACKDROP_LOOKS) as BackdropLookName[];
+  const grids = await Promise.all(names.map((name) => read(src, aspect, BACKDROP_LOOKS[name].cols)));
+  const value = {} as LookCells;
+  names.forEach((name, index) => {
+    value[name] = grids[index]?.value ?? null;
+  });
+  return { key: src, value };
+}
+
+/**
+ * The veil the backdrop draws for `look`: the one its own grid gives (`veilFor`, blurred by `sigma` cells as
+ * the look draws it), only while the cells were read for this cover. With no cover, a cover still loading,
+ * cells read for another cover or a grid that could not be read, the darkest (`BACKDROP.maxExtra`), which
+ * passes on any cover.
+ */
+export function lookVeil(read: Stamp<LookCells>, src: string | null, look: BackdropLookName, sigma: number): number {
+  const cells = stamped(read, src)?.[look] ?? null;
+  return cells === null ? BACKDROP.maxExtra : veilFor(cells, sigma, BACKDROP_LOOKS[look]);
 }
 
 /** The brightest of `cells`, by relative luminance; `null` when there is none. */

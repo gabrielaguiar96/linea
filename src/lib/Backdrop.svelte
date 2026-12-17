@@ -1,8 +1,7 @@
 <script lang="ts">
   import { BACKDROP, BACKDROP_LOOKS, type BackdropLookName, backdropFilter, veilGradient } from "./look";
   import { type Stamp, stamped } from "./stamp";
-  import type { RGB } from "./contrast";
-  import { blurInCells, coverCells, veilFor, veilShown } from "./veil";
+  import { type LookCells, blurInCells, lookCells, lookVeil } from "./veil";
 
   /**
    * The window's one background, edge to edge: the cover (on YouTube, the video's thumbnail) drawn by its
@@ -13,16 +12,16 @@
    * - `sharp` (the column, owner 2026-12-17): the cover nearly sharp and darkened, under a gradient that
    *   strengthens toward the bottom block.
    *
-   * The cells come from the one cover reader (`coverCells`), stamped with the cover they were read for:
-   * the veil shown is always this cover's, read on this look's grid (`veilShown`), never the last track's
-   * nor the other look's. With no cover, or before this one is read, the flat fallback with the gradient
-   * shows instead, never a black slab and never the previous cover. A cover that cannot be read is shown
-   * with the darkest veil, which passes on any cover; so is one whose cells for a new look (a resize
-   * across the column's width) are still being read, for that moment.
+   * The cells come from the one cover reader, on both looks' grids at once when the cover loads
+   * (`lookCells`), stamped with the cover they were read for: the veil shown is always this cover's, on
+   * this look's grid (`lookVeil`), never the last track's nor the other look's, and a resize across the
+   * column's width switches to the other look's veil at once (its grid is already read). With no cover, or
+   * before this one is read, the flat fallback with the gradient shows instead, never a black slab and never
+   * the previous cover. A cover that cannot be read is shown with the darkest veil, which passes on any cover.
    * It takes no pointer, so it is never what a press lands on and carries no drag mark: the containers
    * above it (`data-tauri-drag-region` on the window's empty areas) are what drag the window.
    *
-   * `cellsRead` (bindable, for the YouTube mode's `data-player-backdrop`): this very `src` was read, on either grid; a read that failed is not.
+   * `cellsRead` (bindable, for the YouTube mode's `data-player-backdrop`): this very `src` was read, on a grid at least; a read that failed is not.
    */
   let {
     src,
@@ -31,36 +30,29 @@
     cellsRead = $bindable(false),
   }: { src: string | null; aspect: "square" | "16:9"; look?: BackdropLookName; cellsRead?: boolean } = $props();
 
-  /** The cells read for a cover, with the look whose grid they are on; `null` cells when it could not be read. */
-  let read = $state<Stamp<{ look: BackdropLookName; cells: RGB[] | null }>>(null);
+  /** The cells read for a cover on both looks' grids; a grid's cells `null` when it could not be read. The look is not read here: a change of look reads nothing. */
+  let read = $state<Stamp<LookCells>>(null);
   let width = $state(0);
   let height = $state(0);
   $effect(() => {
     const cover = src;
-    const wanted = look;
     if (cover === null) return;
     let cancelled = false;
-    void coverCells(cover, aspect, BACKDROP_LOOKS[wanted].cols).then((cells) => {
-      if (cancelled) return;
-      read = { key: cover, value: { look: wanted, cells: cells === null ? null : cells.value } };
+    void lookCells(cover, aspect).then((cells) => {
+      if (!cancelled) read = cells;
     });
     return () => {
       cancelled = true;
     };
   });
   $effect(() => {
-    cellsRead = (stamped(read, src)?.cells ?? null) !== null;
+    cellsRead = Object.values(stamped(read, src) ?? {}).some((cells) => cells !== null);
   });
-  /** The cover is shown once it was read for this very `src`, on either grid. */
+  /** The cover is shown once it was read for this very `src`. */
   const ready = $derived(read !== null && read.key === src);
   const drawn = $derived(BACKDROP_LOOKS[look]);
-  /** The veil for these cells at this size, only when they are on this look's grid: a cover that could not be read gets the darkest. */
-  const veilRead = $derived.by((): Stamp<number> => {
-    if (read === null || read.value.look !== look) return null;
-    const cells = read.value.cells;
-    return { key: read.key, value: cells === null ? BACKDROP.maxExtra : veilFor(cells, blurInCells(width, height, aspect, drawn), drawn) };
-  });
-  const veil = $derived(veilShown(veilRead, src));
+  /** This look's veil for these cells at this size; a grid that could not be read gets the darkest. */
+  const veil = $derived(lookVeil(read, src, look, blurInCells(width, height, aspect, drawn)));
 </script>
 
 <div
