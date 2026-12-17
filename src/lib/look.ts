@@ -13,6 +13,10 @@ export const TOP_BAR = {
   stroke: 1.6,
   padX: 10,
   gap: 4,
+  /** The YouTube mode's panel tabs (♫ ☰ 🔍): 30 px apart centre to centre, as drawn (lote 2, frames 5 and 6). */
+  tabGap: 0,
+  /** "Leave the YouTube mode" stands apart from the tabs: 52 px centre to centre to the first, as drawn (50 to 53). */
+  leaveGap: 22,
   alpha: TOP_BAR_ALPHA,
   color: `rgba(255,255,255,${TOP_BAR_ALPHA})`,
   /** A button under the pointer, and the open panel's (on `activeFill`): full white. */
