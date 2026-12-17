@@ -110,20 +110,31 @@ function floorsHold(cell: RGB, extra: number, look: BackdropLook): boolean {
 /** The spread a cell already has, as a variance in cells²: each is the mean of its square of the cover (`drawImage`), a box one cell wide. */
 const CELL_BOX_VARIANCE = 1 / 12;
 
+/** The natural size of the image a grid was read from (`readCells`): what the backdrop draws, bars and all. */
+export type Picture = { width: number; height: number };
+
 /**
  * The Gaussian, in cells of the cover's grid, that takes the read cells to the picture the look draws, in
- * a `width` × `height` window. The picture is shown to cover the window (`object-fit: cover`) and scaled by
- * the look's `scale`, which scales its `blur()` too: on screen the blur is `blurPx × scale`, and a cell is
- * the picture's width over the grid's `cols`. Each cell is already the mean of its square (a box one cell
- * wide, `CELL_BOX_VARIANCE`), so only the rest of the blur is left to add. A 16:9 grid is the full width of
- * a thumbnail, taken as 4:3 (YouTube's narrowest, with bars): the smallest picture, so the least blur, the
- * safe side. No size yet: 0, the raw grid. The blurred look's 60 px (75 on screen) is 1.6 of its 16 cells
- * in a 380 × 600 window, 1.57 once the cells' own box is taken off.
+ * a `width` × `height` window. The backdrop draws the whole image (`picture`, a YouTube thumbnail's bars
+ * included) to cover the window (`object-fit: cover`), scaled by the look's `scale`, which scales its
+ * `blur()` too: on screen the blur is `blurPx × scale`. The grid covers the whole image ("square") or its
+ * 16:9 crop (`crop16x9`), `cols` across, so a cell on screen is that part of the drawn picture over the
+ * grid. A cell that is not square (an image read on a grid of another shape) counts by its longer side,
+ * the least blur in cells: a bright spot the model blurs less never asks for less black than the screen
+ * shows. Each cell is already the mean of its square (a box one cell wide, `CELL_BOX_VARIANCE`), so only
+ * the rest of the blur is left to add. No size or no picture yet: 0, the raw grid. The blurred look's
+ * 60 px (75 on screen) is 1.6 of its 16 cells of a square cover in a 380 × 600 window, 1.57 once the
+ * cells' own box is taken off; 0.9 of a 16:9 thumbnail's at 960 × 600 (shown 1333 px wide), 0.85.
  */
-export function blurInCells(width: number, height: number, aspect: "square" | "16:9", look: BackdropLook = BACKDROP): number {
-  if (width <= 0 || height <= 0) return 0;
-  const shown = Math.max(width, height * (aspect === "square" ? 1 : 4 / 3)) * look.scale;
-  const sigma = (look.blurPx * look.scale) / (shown / look.cols);
+export function blurInCells(width: number, height: number, picture: Picture | null, aspect: "square" | "16:9", look: BackdropLook = BACKDROP): number {
+  if (width <= 0 || height <= 0 || picture === null || picture.width <= 0 || picture.height <= 0) return 0;
+  const ratio = picture.width / picture.height;
+  const shownWidth = Math.max(width, height * ratio) * look.scale;
+  const shownHeight = shownWidth / ratio;
+  const grid = aspect === "square" ? { x: 0, y: 0, width: picture.width, height: picture.height } : crop16x9(picture.width, picture.height);
+  const rows = aspect === "square" ? look.cols : Math.round((look.cols * 9) / 16);
+  const cell = Math.max((shownWidth * grid.width) / picture.width / look.cols, (shownHeight * grid.height) / picture.height / rows);
+  const sigma = (look.blurPx * look.scale) / cell;
   return Math.sqrt(Math.max(0, sigma * sigma - CELL_BOX_VARIANCE));
 }
 
@@ -224,14 +235,15 @@ async function loadReadable(src: string): Promise<HTMLImageElement | null> {
 
 /**
  * The only reader of a cover's cells: loads it as the covers are loaded, reads it once readable on a grid
- * `cols` across (`readCells`; the look's) and stamps the cells with `src`. `null` when it cannot be read.
+ * `cols` across (`readCells`; the look's) and stamps the cells, with the image's natural size (`Picture`,
+ * for the blur model), with `src`. `null` when it cannot be read.
  * A cover is read once per grid, whoever asks: no component opens a canvas of its own.
  */
-export function coverCells(src: string, aspect: "square" | "16:9", cols: number = BACKDROP.cols): Promise<Stamp<RGB[]> | null> {
+export function coverCells(src: string, aspect: "square" | "16:9", cols: number = BACKDROP.cols): Promise<Stamp<{ cells: RGB[]; picture: Picture }> | null> {
   return remembered(`${aspect}${cols}|${src}`, async () => {
     const image = await loadReadable(src);
     const cells = image && readCells(image, aspect, cols);
-    return cells ? { key: src, value: cells } : null;
+    return image && cells ? { key: src, value: { cells, picture: { width: image.naturalWidth, height: image.naturalHeight } } } : null;
   });
 }
 
@@ -249,10 +261,11 @@ export function coverTopScrim(src: string, cols: number): Promise<Stamp<number> 
 }
 
 /**
- * A cover's cells on the grid of each look that reads the cover (`readsCover`), 0..1; `null` for a grid
- * that could not be read, and for a look that never reads the cover.
+ * A cover's cells on the grid of each look that reads the cover (`readsCover`), 0..1 (`grids`; `null` for a
+ * grid that could not be read, and for a look that never reads the cover), and the picture they were read
+ * from (`null` when none was).
  */
-export type LookCells = Record<BackdropLookName, RGB[] | null>;
+export type LookCells = { grids: Record<BackdropLookName, RGB[] | null>; picture: Picture | null };
 
 /**
  * A cover's cells on the grid of every look that reads the cover, read when the cover loads (`coverCells`,
@@ -267,12 +280,13 @@ export async function lookCells(
   read: typeof coverCells = coverCells,
 ): Promise<NonNullable<Stamp<LookCells>>> {
   const names = Object.keys(BACKDROP_LOOKS) as BackdropLookName[];
-  const grids = await Promise.all(names.map((name) => (BACKDROP_LOOKS[name].readsCover ? read(src, aspect, BACKDROP_LOOKS[name].cols) : null)));
-  const value = {} as LookCells;
+  const reads = await Promise.all(names.map((name) => (BACKDROP_LOOKS[name].readsCover ? read(src, aspect, BACKDROP_LOOKS[name].cols) : null)));
+  const grids = {} as LookCells["grids"];
   names.forEach((name, index) => {
-    value[name] = grids[index]?.value ?? null;
+    grids[name] = reads[index]?.value.cells ?? null;
   });
-  return { key: src, value };
+  const picture = reads.find((one) => one)?.value.picture ?? null;
+  return { key: src, value: { grids, picture } };
 }
 
 /** `lookVeil`'s answers per read grid, by look and σ in hundredths: a live resize asks again on every frame. */
@@ -283,18 +297,19 @@ const veils = new WeakMap<RGB[], Map<string, number>>();
  * floors hold on any cover); else the one its own grid gives (`veilFor`, blurred by `sigma` cells as the look
  * draws it, to the hundredth: a resize that moves σ less asks for nothing), only while the cells were read
  * for this cover. With no cover, a cover still loading, cells read for another cover or a grid that could
- * not be read, the darkest (`BACKDROP.maxExtra`), which passes on any cover.
+ * not be read, the darkest (`BACKDROP.maxExtra`), which passes on any cover. `solve` is `veilFor` (a test
+ * counts its calls).
  */
-export function lookVeil(read: Stamp<LookCells>, src: string | null, look: BackdropLookName, sigma: number): number {
+export function lookVeil(read: Stamp<LookCells>, src: string | null, look: BackdropLookName, sigma: number, solve: typeof veilFor = veilFor): number {
   if (!BACKDROP_LOOKS[look].readsCover) return 0;
-  const cells = stamped(read, src)?.[look] ?? null;
+  const cells = stamped(read, src)?.grids[look] ?? null;
   if (cells === null) return BACKDROP.maxExtra;
   const hundredths = Math.round(sigma * 100);
   let known = veils.get(cells);
   if (known === undefined) veils.set(cells, (known = new Map()));
   const key = `${look}|${hundredths}`;
   let veil = known.get(key);
-  if (veil === undefined) known.set(key, (veil = veilFor(cells, hundredths / 100, BACKDROP_LOOKS[look])));
+  if (veil === undefined) known.set(key, (veil = solve(cells, hundredths / 100, BACKDROP_LOOKS[look])));
   return veil;
 }
 
