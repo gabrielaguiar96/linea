@@ -108,7 +108,7 @@ export function hardCuts(boxes: { label: string; fade?: Box["fade"]; rows?: Rect
  * The part of a box that is drawn: the box cut by every clipping ancestor's rect (`clips`, the elements
  * whose overflow is not `visible`) and by the window. `null` when nothing of it is drawn (a lyric line
  * scrolled out of its scroller, a box off the window). Only the drawn part is measured: a line's hidden
- * second row under the bottom block is not text anyone sees over the thumbnail.
+ * second row under the bottom block is not text anyone sees over the block.
  */
 export function visiblePart<B extends Rect>(box: B, clips: Rect[], size: Size): B | null {
   return cutBy(box, [...clips, { x: 0, y: 0, width: size.width, height: size.height }]);

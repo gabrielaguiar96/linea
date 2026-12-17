@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SHOTS } from "./snapshots/shots";
-import { MOCKUP_FRAMES, OWNER_DECISIONS, galleryPage } from "./gallery-page";
+import { type FrameRect, MOCKUP_FRAMES, OWNER_DECISIONS, SHEETS, galleryPage } from "./gallery-page";
 
 const ASSETS = join(import.meta.dir, "../docs/specs/assets/2026-12-16-redesenho");
 
@@ -11,6 +11,17 @@ function pngSize(file: string): { width: number; height: number } {
   const head = readFileSync(file);
   return { width: head.readUInt32BE(16), height: head.readUInt32BE(20) };
 }
+
+const sheetSize = (sheet: string) => pngSize(join(ASSETS, `${sheet}.png`));
+
+/** The crops of a frame: its one rect, or the dark and the light one. */
+function rectsOf(frame: (typeof MOCKUP_FRAMES)[string]): FrameRect[] {
+  if ("none" in frame) return [];
+  return "dark" in frame ? [frame.dark, frame.light] : [frame];
+}
+
+/** The shots whose reference is the column's (spec 5.2(1)): the column at its sizes and contents. */
+const COLUMN_SHOTS = ["playing-column", "playing-words", "playing-syncing", "playing-aux", "playing-nocover", "playing-long", "playing-rtl", "playing-auto-650", "playing-auto-700"];
 
 describe("gallery page", () => {
   test("every_shot_has_a_mockup_or_says_why_not", () => {
@@ -25,16 +36,17 @@ describe("gallery page", () => {
   });
 
   test("each_frame_is_inside_its_sheet", () => {
-    const sheets = { lote1: pngSize(join(ASSETS, "lote1.png")), lote2: pngSize(join(ASSETS, "lote2.png")) };
     for (const [key, frame] of Object.entries(MOCKUP_FRAMES)) {
-      if ("none" in frame) continue;
-      const sheet = sheets[frame.sheet];
-      expect(frame.width, key).toBeGreaterThan(0);
-      expect(frame.height, key).toBeGreaterThan(0);
-      expect(frame.x, key).toBeGreaterThanOrEqual(0);
-      expect(frame.y, key).toBeGreaterThanOrEqual(0);
-      expect(frame.x + frame.width, key).toBeLessThanOrEqual(sheet.width);
-      expect(frame.y + frame.height, key).toBeLessThanOrEqual(sheet.height);
+      for (const rect of rectsOf(frame)) {
+        expect(SHEETS, key).toContain(rect.sheet);
+        const sheet = sheetSize(rect.sheet);
+        expect(rect.width, key).toBeGreaterThan(0);
+        expect(rect.height, key).toBeGreaterThan(0);
+        expect(rect.x, key).toBeGreaterThanOrEqual(0);
+        expect(rect.y, key).toBeGreaterThanOrEqual(0);
+        expect(rect.x + rect.width, key).toBeLessThanOrEqual(sheet.width);
+        expect(rect.y + rect.height, key).toBeLessThanOrEqual(sheet.height);
+      }
     }
   });
 
@@ -54,17 +66,47 @@ describe("gallery page", () => {
     expect(html).toContain("-8px -31px");
   });
 
-  test("the_column_is_the_right_hand_drawing_of_lote1", () => {
-    // Spec 5.2(1): "lote 1, quadro da direita". The left one (x 8) has no top bar, title or transport.
-    const sheet = pngSize(join(ASSETS, "lote1.png"));
+  test("the_column_is_the_sharp_cover_sheet_each_tone_beside_its_half", () => {
+    // Spec 5.2(1), owner 2026-12-17: coluna-capa-nitida.png, the dark cover on the left half and the
+    // light one on the right, each 380 × 600 as the column's shots.
+    const sheet = sheetSize("coluna-capa-nitida");
     const frame = MOCKUP_FRAMES["playing-column"];
-    expect("none" in frame).toBe(false);
-    if ("none" in frame) return;
-    expect(frame.sheet).toBe("lote1");
-    expect(frame.x + frame.width / 2).toBeGreaterThan(sheet.width / 2);
-    for (const name of ["playing-words", "playing-syncing", "playing-aux", "playing-nocover", "playing-long", "playing-rtl", "playing-auto-650", "playing-auto-700"]) {
-      expect(MOCKUP_FRAMES[name], name).toEqual(frame);
+    expect("dark" in frame).toBe(true);
+    if (!("dark" in frame)) return;
+    for (const rect of [frame.dark, frame.light]) {
+      expect(rect.sheet).toBe("coluna-capa-nitida");
+      expect({ width: rect.width, height: rect.height }).toEqual({ width: 380, height: 600 });
     }
+    expect(frame.dark.x + frame.dark.width).toBeLessThanOrEqual(sheet.width / 2);
+    expect(frame.light.x).toBeGreaterThanOrEqual(sheet.width / 2);
+    for (const name of COLUMN_SHOTS) expect(MOCKUP_FRAMES[name], name).toEqual(frame);
+  });
+
+  test("lote1s_left_drawing_is_never_the_reference", () => {
+    // Spec 2's anti-objective: lote 1's left drawing ("sem o mouse", only the lyrics) has no top bar,
+    // title or transport. It is the left one of the sheet's top row, which ends where frame 2 starts (y 586).
+    const half = sheetSize("lote1").width / 2;
+    for (const [key, frame] of Object.entries(MOCKUP_FRAMES)) {
+      for (const rect of rectsOf(frame)) {
+        if (rect.sheet === "lote1" && rect.y < 586) expect(rect.x + rect.width / 2, key).toBeGreaterThan(half);
+      }
+    }
+  });
+
+  test("a_frame_per_tone_shows_each_half_and_the_owner_item_its_tones", () => {
+    const html = galleryPage(
+      [
+        { name: "playing-column", tone: "dark", file: "playing-column-dark.png" },
+        { name: "playing-column", tone: "light", file: "playing-column-light.png" },
+      ],
+      MOCKUP_FRAMES,
+      { look: [], author: [], plan: [] },
+    );
+    expect(html).toContain("coluna-capa-nitida.png");
+    expect(html).toContain("-10px -8px");
+    expect(html).toContain("-410px -8px");
+    expect(html).toContain("desenho, escuro");
+    expect(html).toContain("desenho, claro");
   });
 
   test("every_search_shot_uses_the_search_frame", () => {
@@ -108,10 +150,11 @@ describe("gallery page", () => {
     const owner = html.indexOf("Para o dono decidir");
     expect(owner).toBeGreaterThan(0);
     expect(owner).toBeLessThan(html.indexOf("<section>"));
-    // The darkness item: the capture next to lote 1's right-hand frame.
+    // The darkness item: the light capture next to the light half of the column's sheet, alone.
     const block = html.slice(owner, html.indexOf("<section>"));
     expect(block).toContain('src="playing-column-light.png"');
-    expect(block).toContain("-346px -31px");
+    expect(block).toContain("-410px -8px");
+    expect(block).not.toContain("-10px -8px");
     // The aux line was never drawn: its capture, and the reason in the frame's place.
     expect(block).toContain('src="playing-aux-light.png"');
     expect(block).toContain("nunca desenhada");

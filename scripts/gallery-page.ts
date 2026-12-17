@@ -2,16 +2,27 @@
 // beside them (a crop of the whole sheet by `background-position`), so the comparison is made by looking.
 // Written by scripts/snapshots.ts next to the PNGs; nothing here opens a browser.
 
-export type MockupFrame = { sheet: "lote1" | "lote2"; x: number; y: number; width: number; height: number } | { none: string };
+/** The mockup sheets, in `docs/specs/assets/2026-12-16-redesenho/` (copied next to the page). */
+export const SHEETS = ["lote1", "lote2", "coluna-capa-nitida"] as const;
+export type Sheet = (typeof SHEETS)[number];
+export type FrameRect = { sheet: Sheet; x: number; y: number; width: number; height: number };
+/** One frame for both tones, one per tone (a sheet that draws the screen on a dark and on a light cover), or why there is none. */
+export type MockupFrame = FrameRect | { dark: FrameRect; light: FrameRect } | { none: string };
 
-// Pixels of the sheets' own PNGs (docs/specs/assets/2026-12-16-redesenho/lote1.png, 728 × 1670, and
-// lote2.png, 728 × 2086). Each key is a shot's name (`SHOTS[i].name ?? .fixture`). A shot points to the
-// frame that draws the same surface in the same state (spec 5.2: the search is lote 2 frame 7 wherever it
-// opens, the YouTube panel below the video, queue or lyrics, is frame 6); when only the content changes (a long title, no
-// cover, right-to-left lyrics, the aux line, a short window, the idle bar) it points to the frame of the same surface.
-// Spec 5.2(1): "lote 1, quadro da direita" (the one with the top bar, title and transport). The left drawing,
-// "sem o mouse (só a letra)", is the anti-objective of spec 2 and is never the reference (gallery-page.test.ts pins it).
-const COLUMN = { sheet: "lote1", x: 346, y: 31, width: 323, height: 510 } as const;
+// Pixels of the sheets' own PNGs (docs/specs/assets/2026-12-16-redesenho/lote1.png, 728 × 1670,
+// lote2.png, 728 × 2086, and coluna-capa-nitida.png, 800 × 616). Each key is a shot's name
+// (`SHOTS[i].name ?? .fixture`). A shot points to the frame that draws the same surface in the same state
+// (spec 5.2: the search is lote 2 frame 7 wherever it opens, the YouTube panel below the video, queue or
+// lyrics, is frame 6); when only the content changes (a long title, no cover, right-to-left lyrics, the aux
+// line, a short window, the idle bar) it points to the frame of the same surface.
+// Spec 5.2(1): the column is coluna-capa-nitida.png (owner, 2026-12-17: the cover nearly sharp behind the
+// lyrics, no thumbnail in the bottom block), drawn at 380 × 600 on the dark cover (left) and on the light
+// one (right), so each tone is beside its own half. Lote 1's left drawing, "sem o mouse (só a letra)", is
+// the anti-objective of spec 2 and is never the reference (gallery-page.test.ts pins it).
+const COLUMN = {
+  dark: { sheet: "coluna-capa-nitida", x: 10, y: 8, width: 380, height: 600 },
+  light: { sheet: "coluna-capa-nitida", x: 410, y: 8, width: 380, height: 600 },
+} as const;
 const WIDE = { sheet: "lote1", x: 8, y: 586, width: 697, height: 476 } as const;
 const BAR = { sheet: "lote1", x: 8, y: 1107, width: 374, height: 61 } as const;
 const IDLE = { sheet: "lote1", x: 8, y: 1213, width: 272, height: 449 } as const;
@@ -149,11 +160,24 @@ export const OWNER_DECISIONS: { look: OwnerLook[]; author: string[]; plan: strin
 
 const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-/** A frame of the sheets (a crop by `background-position`), or why there is none. */
-function frameHtml(frame: MockupFrame | undefined): string {
-  if (!frame) return `<p class="none">sem quadro registrado</p>`;
-  if ("none" in frame) return `<p class="none">${escapeHtml(frame.none)}</p>`;
+/** A crop of a sheet, by `background-position`. */
+function cropHtml(frame: FrameRect): string {
   return `<div class="frame" style="width:${frame.width}px;height:${frame.height}px;background-image:url(${frame.sheet}.png);background-position:-${frame.x}px -${frame.y}px"></div>`;
+}
+
+/**
+ * The frame's figures: one crop captioned "desenho", or why there is none; a frame per tone gives the
+ * `tone` one alone when asked, else both, each captioned with its tone.
+ */
+function frameFigures(frame: MockupFrame | undefined, tone?: string): string {
+  if (!frame) return `<figure><p class="none">sem quadro registrado</p><figcaption>desenho</figcaption></figure>`;
+  if ("none" in frame) return `<figure><p class="none">${escapeHtml(frame.none)}</p><figcaption>desenho</figcaption></figure>`;
+  if ("dark" in frame) {
+    if (tone === "dark" || tone === "light") return `<figure>${cropHtml(frame[tone])}<figcaption>desenho</figcaption></figure>`;
+    return `<figure>${cropHtml(frame.dark)}<figcaption>desenho, escuro</figcaption></figure>
+      <figure>${cropHtml(frame.light)}<figcaption>desenho, claro</figcaption></figure>`;
+  }
+  return `<figure>${cropHtml(frame)}<figcaption>desenho</figcaption></figure>`;
 }
 
 type PageShot = { name: string; tone: string; file: string; width?: number };
@@ -169,7 +193,7 @@ function ownerBlock(shots: PageShot[], frames: Record<string, MockupFrame>, owne
       <p>${escapeHtml(item.text)}</p>
       <div class="row">
         ${capture}
-        <figure>${frameHtml(item.frame ?? frames[item.shot.name])}<figcaption>desenho</figcaption></figure>
+        ${frameFigures(item.frame ?? frames[item.shot.name], item.shot.tone)}
       </div>
     </li>`;
   });
@@ -205,12 +229,11 @@ export function galleryPage(shots: PageShot[], frames: Record<string, MockupFram
           `<figure><img src="${escapeHtml(shot.file)}"${shot.width ? ` width="${shot.width}"` : ""} alt="${escapeHtml(name)} (${escapeHtml(shot.tone)})"><figcaption>${escapeHtml(shot.tone === "dark" ? "escuro" : "claro")}</figcaption></figure>`,
       )
       .join("\n      ");
-    const mockup = frameHtml(frames[name]);
     return `  <section>
     <h2>${escapeHtml(name)}</h2>
     <div class="row">
       ${captures}
-      <figure>${mockup}<figcaption>desenho</figcaption></figure>
+      ${frameFigures(frames[name])}
     </div>
   </section>`;
   });
