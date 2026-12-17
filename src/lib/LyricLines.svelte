@@ -4,7 +4,7 @@
   import { lineRole } from "./design";
   import { t } from "./i18n";
   import InstrumentalDots from "./InstrumentalDots.svelte";
-  import { type LyricLine, instrumentalEndsAtMs } from "./instrumental";
+  import { INSTRUMENTAL_LYRIC_DOTS, type LyricLine, instrumentalEndsAtMs } from "./instrumental";
   import { LYRICS, auxLook, cutLines, fadeMask, lineLook, lineMark, lyricFade, wordMark } from "./look";
   import { shouldAutoFollow } from "./playhead";
   import { anchorScrollTop } from "./playingLayout";
@@ -18,7 +18,8 @@
    * no shadow but the column's (`shadow`: over its nearly sharp cover, every line carries the soft one of
    * `LYRICS.columnShadow`, faded with the line's opacity). The current line rests at `anchor` of the
    * scroller's height; blank space before the first line and after the last lets either reach it. Lyrics
-   * without timing start at the top, all at one look and at 85% of the size (`LYRICS.unsyncedScale`).
+   * without timing start near the top (`LYRICS.unsyncedLead` under the band), all at one look and at 85% of
+   * the size (`LYRICS.unsyncedScale`).
    *
    * The sync pill and the scroller are siblings in this one parent: while `reserveBand`, the scroller starts
    * `SYNC_PILL_BAND` below the top whether or not the pill shows, so no line is ever under the pill and the
@@ -247,7 +248,7 @@
     ontouchmove={() => (manualScrollAt = Date.now())}
     onscroll={readEdges}
     style:margin-top="{band}px"
-    style:padding="0 {padX}px"
+    style:padding="{synced ? 0 : LYRICS.unsyncedLead}px {padX}px 0"
     style:font-size="{linePx}px"
     style:font-weight={LYRICS.weight}
     style:letter-spacing={LYRICS.tracking}
@@ -299,7 +300,13 @@
         {#if line.isInstrumental}
           <!-- The dots take the text's place, in the same row of the list: that is how they share the
                look and the scroll with no parallel path. The gap's end comes from the AUGMENTED list. -->
-          <InstrumentalDots startMs={line.timestampMs ?? 0} endsAtMs={instrumentalEndsAtMs(lines, index)} positionMs={lyricTimeMs} />
+          <InstrumentalDots
+            startMs={line.timestampMs ?? 0}
+            endsAtMs={instrumentalEndsAtMs(lines, index)}
+            positionMs={lyricTimeMs}
+            size={INSTRUMENTAL_LYRIC_DOTS.size}
+            gap={INSTRUMENTAL_LYRIC_DOTS.gap}
+          />
         {:else if words.length > 0}
           <!-- Karaoke: marked by colour only (anything that changes the advance width reflows the line).
                The joiner is inside each piece, so the spans stay glued. Each span keeps the drag region:
