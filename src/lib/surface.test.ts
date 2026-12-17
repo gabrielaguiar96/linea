@@ -26,12 +26,19 @@ describe("surface", () => {
     expect(surfaceFor({ ...found, width: 420, height: 640 })).toBe("column");
     expect(surfaceFor({ ...found, width: 820, height: 480 })).toBe("wide");
     expect(surfaceFor({ ...found, width: 600, height: 90 })).toBe("bar");
-    expect(surfaceFor({ ...found, phase: "none", width: 320, height: 590 })).toBe("nolyrics");
+    expect(surfaceFor({ ...found, phase: "none", width: 320, height: 528 })).toBe("nolyrics");
   });
 
   test("the bar wins when locked, even tall; no lyrics in the bar stays a bar", () => {
     expect(surfaceFor({ ...found, dockLocked: true, width: 600, height: 600 })).toBe("bar");
     expect(surfaceFor({ ...found, phase: "none", width: 600, height: 90 })).toBe("bar");
+  });
+
+  test("a_locked_bar_stays_a_bar_with_nothing_playing", () => {
+    const nothing = { ...found, hasTrack: false, phase: "idle" as const, width: 420, height: 70 };
+    expect(surfaceFor({ ...nothing, dockLocked: true })).toBe("bar");
+    expect(surfaceFor({ ...nothing, dockLocked: false })).toBe("idle");
+    expect(surfaceFor({ ...nothing, dockLocked: true, playerShown: true })).toBe("youtube");
   });
 
   test("the morph flips to wide past its midpoint", () => {
@@ -45,7 +52,7 @@ describe("surface", () => {
     expect(surfaceFor({ ...shown, hasTrack: false, width: 600, height: 600 })).toBe("youtube");
     expect(surfaceFor({ ...shown, width: 600, height: 70 })).toBe("youtube");
     expect(surfaceFor({ ...shown, dockLocked: true, width: 600, height: 70 })).toBe("youtube");
-    expect(surfaceFor({ ...shown, phase: "none", width: 320, height: 590 })).toBe("youtube");
+    expect(surfaceFor({ ...shown, phase: "none", width: 320, height: 528 })).toBe("youtube");
   });
 
   test("entering_youtube_keeps_the_dock_lock_and_the_player_minimum", () => {
@@ -56,11 +63,35 @@ describe("surface", () => {
     expect(dockLockOnResize("wide", false, 70)).toBe(false);
     // The mini-player rule does nothing in the player: no compact, and no release (whose `unfix`
     // would put back the 320 × 54 minimum).
-    expect(compactFor("youtube", "none")).toBeNull();
-    expect(compactFor("youtube", "found")).toBeNull();
-    expect(compactFor("column", "none")).toBe(true);
-    expect(compactFor("column", "found")).toBe(false);
-    expect(compactFor("bar", "none")).toBe(false);
+    expect(compactFor("youtube", "none", true)).toBeNull();
+    expect(compactFor("youtube", "found", true)).toBeNull();
+    expect(compactFor("column", "none", true)).toBe(true);
+    expect(compactFor("column", "found", true)).toBe(false);
+    expect(compactFor("bar", "none", true)).toBe(false);
+  });
+
+  test("nothing_playing_is_the_mini_player", () => {
+    // Nothing playing compacts the window as no lyrics does (spec 5.2, item 5); the locked bar stays a bar.
+    expect(compactFor("idle", "idle", true)).toBe(true);
+    expect(compactFor("bar", "idle", true)).toBe(false);
+  });
+
+  test("while_the_lyrics_resolve_the_window_keeps_its_size", () => {
+    // From nothing playing to a song: no decision until the lyrics' outcome is known, so the window
+    // changes once (found: the size before the mini-player; none: the mini-player), never back and forth.
+    expect(compactFor("column", "resolving", true)).toBeNull();
+    expect(compactFor("wide", "resolving", true)).toBeNull();
+    expect(compactFor("column", "found", true)).toBe(false);
+    expect(compactFor("nolyrics", "none", true)).toBe(true);
+  });
+
+  test("no_compact_decision_before_the_saved_settings", () => {
+    // Before the saved settings arrive, a locked bar still reads as unlocked: deciding then could pin a
+    // bar inside the mini-player's 320 × 528.
+    expect(compactFor("idle", "idle", false)).toBeNull();
+    expect(compactFor("nolyrics", "none", false)).toBeNull();
+    expect(compactFor("column", "found", false)).toBeNull();
+    expect(compactFor("idle", "idle", true)).toBe(true);
   });
 
   test("entering the player remembers where to come back to", () => {
@@ -71,7 +102,7 @@ describe("surface", () => {
     });
     // From the mini-player: the size before it, as `dock()` does.
     expect(
-      playerEntry({ size: { width: 320, height: 590 }, compact: { width: 320, height: 590 }, sizeBeforeCompact: { width: 820, height: 560 }, lastPlayerSize: [1100, 640] }),
+      playerEntry({ size: { width: 320, height: 528 }, compact: { width: 320, height: 528 }, sizeBeforeCompact: { width: 820, height: 560 }, lastPlayerSize: [1100, 640] }),
     ).toEqual({ back: { width: 820, height: 560 }, target: { width: 1100, height: 640 } });
   });
 
@@ -124,11 +155,20 @@ describe("surface", () => {
 
   test("the_player_size_kept_is_never_below_its_minimum", () => {
     expect(playerSizeToKeep({ width: 1100.4, height: 639.6 })).toEqual([1100, 640]);
-    expect(playerSizeToKeep({ width: 320, height: 54 })).toEqual([480, 520]);
-    expect(playerSizeToKeep({ width: 900, height: 300 })).toEqual([900, 520]);
+    expect(playerSizeToKeep({ width: 320, height: 54 })).toEqual([480, 536]);
+    expect(playerSizeToKeep({ width: 900, height: 300 })).toEqual([900, 536]);
     expect(playerEntry({ size: { width: 600, height: 70 }, compact: null, sizeBeforeCompact: null, lastPlayerSize: [320, 54] }).target).toEqual({
       width: 480,
-      height: 520,
+      height: 536,
+    });
+    expect(PLAYER_MIN_SIZE).toEqual({ width: 480, height: 536 });
+  });
+
+  test("a_size_saved_under_the_old_minimum_opens_at_the_new_one", () => {
+    // 480 × 520 was the mode's minimum before the 48 px bar and the progress under the video.
+    expect(playerEntry({ size: { width: 600, height: 600 }, compact: null, sizeBeforeCompact: null, lastPlayerSize: [480, 520] }).target).toEqual({
+      width: 480,
+      height: 536,
     });
   });
 
@@ -234,12 +274,12 @@ describe("leaving the player's window", () => {
     // Entered from the mini-player, whose size to come back to is the one before it (600 × 600): while
     // the track still has no lyrics, leaving lands on the mini-player in one step and keeps that size.
     expect(playerExit({ width: 600, height: 600 }, { width: 960, height: 600 }, true)).toEqual({
-      target: { width: 320, height: 590 },
+      target: { width: 320, height: 528 },
       compactFrom: { width: 600, height: 600 },
     });
     // Nothing to go back to: the mini-player all the same, from the size the window has.
     expect(playerExit(null, { width: 960, height: 600 }, true)).toEqual({
-      target: { width: 320, height: 590 },
+      target: { width: 320, height: 528 },
       compactFrom: { width: 960, height: 600 },
     });
   });

@@ -32,6 +32,22 @@ describe("review fixes", () => {
     expect(calls).toBe(2);
   });
 
+  test("F11: the rig's covers are their own image URL", async () => {
+    const calls: string[] = [];
+    mock.module("@tauri-apps/api/core", () => ({
+      invoke: async (_cmd: string, args: { url: string }) => {
+        calls.push(args.url);
+        return "data:image/png;base64,BB";
+      },
+    }));
+    const { artworkDataUrl } = await import("./artwork");
+    expect(await artworkDataUrl("/fixture-covers/ashes.jpg")).toBe("/fixture-covers/ashes.jpg");
+    expect(calls).toEqual([]);
+    // Only the rig's exact prefix: a cover on the disk still goes through the command.
+    expect(await artworkDataUrl("/Users/x/cover.jpg")).toBe("data:image/png;base64,BB");
+    expect(calls).toEqual(["/Users/x/cover.jpg"]);
+  });
+
   test("F5: dragging the bar taller than a bar unlocks it; a bar stays locked", () => {
     expect(dockLockAfterResize(true, 70)).toBe(true);
     expect(dockLockAfterResize(true, 400)).toBe(false);
@@ -39,8 +55,8 @@ describe("review fixes", () => {
   });
 
   test("F5: the compact size survives fractional-DPI rounding", () => {
-    expect(restoreStillValid({ width: 321, height: 589 }, { width: 320, height: 590 })).toBe(true);
-    expect(restoreStillValid({ width: 330, height: 590 }, { width: 320, height: 590 })).toBe(false);
+    expect(restoreStillValid({ width: 321, height: 527 }, { width: 320, height: 528 })).toBe(true);
+    expect(restoreStillValid({ width: 330, height: 528 }, { width: 320, height: 528 })).toBe(false);
   });
 
   test("F7: the frame loop runs only while active, and catches up at once when it resumes", () => {

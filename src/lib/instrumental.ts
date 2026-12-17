@@ -81,6 +81,20 @@ export const INSTRUMENTAL_DOT_GAP = 5;
 export const INSTRUMENTAL_ROW_WIDTH = 3 * INSTRUMENTAL_DOT_SIZE + 2 * INSTRUMENTAL_DOT_GAP;
 
 /**
+ * As bolinhas na LETRA (a fileira entre duas linhas, `LyricLines`): maiores e mais espaçadas que as da
+ * barra, como no desenho aprovado (lote 2, quadro "instrumental": 13 px de diâmetro e 27 de centro a
+ * centro). A barra fica nos números do Swift (`INSTRUMENTAL_DOT_SIZE`, `INSTRUMENTAL_DOT_GAP`). A mesma
+ * varredura nos dois tamanhos. `track`: a bolinha ainda não cheia é, no desenho, um disco de branco 35%
+ * (miolo 115 sobre o fundo 41 do quadro), não o anel vazio da barra.
+ */
+export const INSTRUMENTAL_LYRIC_DOTS = { size: 13, gap: 14, track: 0.35 } as const;
+
+/** A largura de uma fileira de três bolinhas: `3 * size + 2 * gap`. */
+export function instrumentalRowWidth(size: number, gap: number): number {
+  return 3 * size + 2 * gap;
+}
+
+/**
  * `InstrumentalDotsView.smoothing` (0.5s). Ponte LINEAR entre os tiques do
  * relógio: a posição não chega a 60 Hz (o Swift publica a ≤10 Hz; na web o
  * piso é um intervalo de 500ms quando a janela está oculta, porque rAF não

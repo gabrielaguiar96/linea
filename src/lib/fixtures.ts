@@ -1,15 +1,9 @@
 // Origem: lyric-overlay-plus 346c2e17:src/lib/fixtures.ts (sem as fixtures de fila e busca)
 /**
- * Fixture do rig ótico, espelhando `SnapshotRigTests.makePlayingOneColumn`.
+ * As fixtures da galeria (`scripts/snapshots.ts`): cada tela, com capas e letra de teste, sem rede.
+ * `fixtureFor(nome, tom)` veste a fixture com a capa do tom (`dark`, `light` ou `white`, a quase branca gerada).
  *
- * Existe para a comparação óptica da fase 3 ser maçã-com-maçã. O snapshot
- * `playing1col-dark` / `playing1col-bright` do Swift usa uma capa SINTÉTICA e
- * uma linha atual FIXA; a tela ligada ao que está tocando dá um thumbnail real
- * e uma linha que anda. Comparar as duas imagens não prova nada — então a UI
- * web renderiza o mesmo fixture, e a diferença que sobrar é diferença de
- * implementação, que é o que se quer medir.
- *
- * Só dev: entra por `?fixture=` na URL da janela.
+ * Só dev: entra por `?fixture=<nome>&tone=<tom>` na URL da janela.
  */
 
 import { instrumentalDisplayLines } from "./instrumental";
@@ -23,103 +17,68 @@ export type FixtureLine = {
   words?: { text: string; startMs: number; endMs: number }[];
 };
 
-/** `SnapshotRigTests.pfbLyricLines` — texto de teste, não letra de ninguém. */
+/**
+ * As linhas de teste são o texto dos desenhos aprovados (`docs/specs/assets/2026-12-16-redesenho/lote1.png`),
+ * de uma música de Josh Woodward (CC BY 4.0, `tests/fixtures/covers/ATTRIBUTION.md`): texto de teste.
+ */
 export const PFB_LINES: FixtureLine[] = [
-  { id: "l1", text: "I don't wanna talk about it anymore", timestampMs: 0 },
-  { id: "l2", text: "We keep the light on down the hall", timestampMs: 3000 },
-  { id: "l3", text: "And every word you never said", timestampMs: 6000 },
-  { id: "l4", text: "Is louder than it was before", timestampMs: 9000 },
-  { id: "l5", text: "So hold me while the night is young", timestampMs: 12000 },
+  { id: "l1", text: "Gravity pulls it to earth", timestampMs: 0 },
+  { id: "l2", text: "Everyone to a season", timestampMs: 3000 },
+  { id: "l3", text: "Everything falls into place", timestampMs: 6000 },
+  { id: "l4", text: "Witness the fall of Grace", timestampMs: 9000 },
+  { id: "l5", text: "Grace, none of us blamed you", timestampMs: 12000 },
 ];
 
 /**
- * As capas do rig são `NSGradient(...).draw(in:angle: 60)`. Duas conversões,
- * as duas medidas contra o PNG do rig e não estimadas:
- *
- * 1. **Ângulo.** O do AppKit sai do eixo +x no anti-horário; o do CSS sai do
- *    "para cima" no horário — daí `90 - 60 = 30deg`, e não 60.
- * 2. **Espaço de cor.** `NSColor(calibratedRed:…)` é Generic RGB, gamma 1.8 —
- *    NÃO sRGB. Usar os componentes crus dá uma capa visivelmente mais escura
- *    (#281933 onde o rig tem #362342); estes hexes saem de
- *    `srgb_encode(v ** 1.8)` e batem com o pixel do PNG.
+ * As capas do rig são imagens de verdade (JPEG, CC BY 4.0), servidas pela galeria em `/fixture-covers/`
+ * a partir de `tests/fixtures/covers/`: a tinta, a lente e o vidro só acendem com pixel para amostrar.
+ * `dark` e `light` são as capas dos dois tons; as outras quatro vestem as miniaturas das listas.
  */
-// SVG embutido, e NÃO `linear-gradient` de CSS. A diferença não é cosmética:
-// com `background-image` a capa não é uma `<img>`, o `onload` não dispara e
-// `sampleEdgeHSB` nunca roda — a coluna de vidro cai no fallback e fica com a
-// MESMA cor nas duas capas. Medido em 2026-09-08: (42,43,49) tanto no fixture
-// escuro quanto no claro, enquanto o rig nativo dava (103,73,114) e
-// (145,122,144). Ou seja, o rig óptico era CEGO para a cor do vidro e nunca
-// pegaria uma regressão de tinta. O mesmo degradê, como imagem, acende o
-// caminho inteiro.
-const DARK_COVER =
-  "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22600%22%20height%3D%22600%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%220%22%20y1%3D%221%22%20x2%3D%221%22%20y2%3D%220%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23131725%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23362242%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%22600%22%20height%3D%22600%22%20fill%3D%22url%28%23g%29%22%2F%3E%3C%2Fsvg%3E";
-const BRIGHT_COVER =
-  "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22600%22%20height%3D%22600%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%220%22%20y1%3D%221%22%20x2%3D%221%22%20y2%3D%220%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23f3f7fd%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23e2ebc9%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%22600%22%20height%3D%22600%22%20fill%3D%22url%28%23g%29%22%2F%3E%3C%2Fsvg%3E";
+export const COVERS = {
+  dark: "/fixture-covers/dirty-wings.jpg",
+  light: "/fixture-covers/the-beautiful-machine.jpg",
+  ashes: "/fixture-covers/ashes.jpg",
+  perAspera: "/fixture-covers/per-aspera.jpg",
+  addressedToTheStars: "/fixture-covers/addressed-to-the-stars.jpg",
+  standardDeviations: "/fixture-covers/standard-deviations.jpg",
+  /** A generated near-white square (245, 244, 240): the veil's hardest cover, with no credit to give. */
+  white: "/fixture-covers/near-white.jpg",
+  /**
+   * A generated 16:9 video thumbnail (854 x 480, hq720's shape, no bars): dark, with two white areas a fifth
+   * of its width wide, behind the panel's top beside the video and behind the info strip, the panel's
+   * section titles below it. A bright spot the blur does not melt: the YouTube backdrop's floors measured on
+   * a thumbnail's own shape (`blurInCells`).
+   */
+  thumbnail: "/fixture-covers/thumbnail-16x9.jpg",
+} as const;
 
 /**
- * O thumb das linhas da fila no fixture: o MESMO degradê da capa escura, como
- * `SVG` embutido. O rig usa o arquivo de capa sintética para as duas coisas;
- * aqui a capa é um `background-image` de CSS, que uma `<img>` não aceita.
+ * O instrumental como o desenho (lote 2, quadro "instrumental"): "Everything falls into place", as bolinhas
+ * e "Witness the fall of Grace", e nada depois. Um vão só: a duração acaba antes de a última linha deixar
+ * sobra para um outro (`instrumentalDisplayLines`), que desenharia uma segunda fileira que o desenho não
+ * tem. O outro continua testado em `instrumental.test.ts`.
  */
-export const FIXTURE_THUMB =
-  "data:image/svg+xml;utf8," +
-  encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96">' +
-      '<defs><linearGradient id="g" x1="0" y1="1" x2="1" y2="0">' +
-      '<stop offset="0" stop-color="#131725"/><stop offset="1" stop-color="#362242"/>' +
-      '</linearGradient></defs><rect width="96" height="96" fill="url(#g)"/></svg>',
-  );
-
-/**
- * Miniaturas de vídeo do modo YouTube (16:9), em cores de capa diferentes, para a tinta da
- * superfície e os cartões da fila e da busca terem o que mostrar no rig (plano 5, Task 9).
- */
-function videoThumb(from: string, to: string, disc: string): string {
-  return (
-    "data:image/svg+xml;utf8," +
-    encodeURIComponent(
-      '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180">' +
-        `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient></defs>` +
-        `<rect width="320" height="180" fill="url(#g)"/><circle cx="210" cy="88" r="52" fill="${disc}"/></svg>`,
-    )
-  );
-}
-const THUMB_RED = videoThumb("#8f1d1d", "#3a0a0e", "#d9d4cf");
-const THUMB_TEAL = videoThumb("#1d5f63", "#0c2629", "#e8c36a");
-const THUMB_GOLD = videoThumb("#a5772a", "#3d2a0c", "#f1ece2");
-const THUMB_BLUE = videoThumb("#27408f", "#0d1533", "#9fd3ff");
-
-/** A capa quadrada de uma música (o YouTube Music dá as das músicas, ATV, em 544 × 544). */
-function songArt(from: string, to: string, ring: string): string {
-  return (
-    "data:image/svg+xml;utf8," +
-    encodeURIComponent(
-      '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240">' +
-        `<defs><linearGradient id="g" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient></defs>` +
-        `<rect width="240" height="240" fill="url(#g)"/><circle cx="120" cy="120" r="70" fill="none" stroke="${ring}" stroke-width="14"/></svg>`,
-    )
-  );
-}
-const ART_PINK = songArt("#e0507a", "#4a1030", "#ffd6e2");
-const ART_GREEN = songArt("#2f8f5b", "#0e2a1c", "#c9f2d8");
-
-/** `SnapshotRigTests.testPlayingOneColumn_queue` — os mesmos cinco itens. */
-const INSTRUMENTAL_LINES: FixtureLine[] = [
-  { id: "a", text: "primeira linha", timestampMs: 0 },
-  { id: "b", text: "segunda linha", timestampMs: 12_000 },
+export const INSTRUMENTAL_LINES: FixtureLine[] = [
+  { id: "a", text: "Everything falls into place", timestampMs: 0 },
+  { id: "b", text: "Witness the fall of Grace", timestampMs: 20_000 },
 ];
+export const INSTRUMENTAL_DURATION_MS = 30_000;
 
 /**
- * O id da linha instrumental é GERADO (`instr-break-<i>-<startMs>`), então tem
- * de sair da mesma função — escrevê-lo à mão é o tipo de constante que envelhece
- * calada e deixa o fixture destacando a linha errada.
+ * A fileira do vão, como `instrumentalDisplayLines` a fabrica. O id é GERADO (`__instr__break-<i>-<startMs>`),
+ * então tem de sair da mesma função — escrevê-lo à mão é o tipo de constante que envelhece calada e deixa o
+ * fixture destacando a linha errada.
  */
-const INSTRUMENTAL_CURRENT_ID =
-  instrumentalDisplayLines(INSTRUMENTAL_LINES, {
-    synced: true,
-    approximateTiming: false,
-    durationMs: 30_000,
-  }).find((line) => line.isInstrumental)?.id ?? "a";
+const INSTRUMENTAL_ROW = instrumentalDisplayLines(INSTRUMENTAL_LINES, {
+  synced: true,
+  approximateTiming: false,
+  durationMs: INSTRUMENTAL_DURATION_MS,
+}).find((line) => line.isInstrumental);
+const INSTRUMENTAL_CURRENT_ID = INSTRUMENTAL_ROW?.id ?? "a";
+/** O relógio a 70% do vão: duas bolinhas cheias e a terceira ainda vazia, como desenhadas. */
+export const INSTRUMENTAL_POSITION_MS = Math.round(
+  (INSTRUMENTAL_ROW?.timestampMs ?? 0) + 0.7 * (INSTRUMENTAL_LINES[1].timestampMs - (INSTRUMENTAL_ROW?.timestampMs ?? 0)),
+);
 
 /**
  * Karaokê por palavra. NÃO tem gêmeo no rig do Swift — nenhum snapshot nativo
@@ -132,24 +91,84 @@ const WORD_LINES: FixtureLine[] = [
   PFB_LINES[1],
   {
     id: "l3",
-    text: "And every word you never said",
+    text: "Everything falls into place",
     timestampMs: 6_000,
     words: [
-      { text: "And", startMs: 6_000, endMs: 6_300 },
-      { text: "every", startMs: 6_300, endMs: 6_800 },
-      { text: "word", startMs: 6_800, endMs: 7_300 },
-      { text: "you", startMs: 7_300, endMs: 7_700 },
-      { text: "never", startMs: 7_700, endMs: 8_300 },
-      { text: "said", startMs: 8_300, endMs: 9_000 },
+      { text: "Everything", startMs: 6_000, endMs: 6_900 },
+      { text: "falls", startMs: 6_900, endMs: 7_500 },
+      { text: "into", startMs: 7_500, endMs: 8_100 },
+      { text: "place", startMs: 8_100, endMs: 9_000 },
     ],
   },
   PFB_LINES[3],
   PFB_LINES[4],
 ];
 
+/** A linha auxiliar: duas sob cada uma das três linhas do meio (texto de teste, como a letra). */
+const AUX_LINES: Record<string, string[]> = {
+  l2: ["Cada um tem a sua estação", "Cada uno tiene su estación"],
+  l3: ["Tudo se encaixa", "Todo encaja en su lugar"],
+  l4: ["Testemunhe a queda da Graça", "Testigo de la caída de Gracia"],
+};
+
+/** Uma linha de 120 caracteres sem espaço: tem de quebrar (`overflow-wrap: anywhere`), nunca vazar. */
+const LONG_WORD = "Everythingfallsintoplace".repeat(5);
+
+const LONG_LINES: FixtureLine[] = [PFB_LINES[0], PFB_LINES[1], { ...PFB_LINES[2], text: LONG_WORD }, PFB_LINES[3], PFB_LINES[4]];
+
+/** A linha atual de 60 caracteres, que quebra em três fileiras a 30 px na coluna de 380. */
+const THREE_ROW_LINES: FixtureLine[] = [PFB_LINES[0], PFB_LINES[1], { ...PFB_LINES[2], text: "Everything falls into place when the whole choir sings along" }, PFB_LINES[3], PFB_LINES[4]];
+
+/**
+ * A linha de cima da atual em duas e três fileiras no painel ao lado do vídeo (a 960 × 600 e a 810 × 536 da
+ * captura do Mac do CI), como a galeria as mede nos dois tamanhos: "Everyone to a" / "season, every heart" /
+ * "to a home".
+ */
+const ABOVE_TWO: FixtureLine[] = [PFB_LINES[0], { ...PFB_LINES[1], text: "Everyone to a season, every heart" }, PFB_LINES[2], PFB_LINES[3], PFB_LINES[4]];
+const ABOVE_THREE: FixtureLine[] = [
+  PFB_LINES[0],
+  { ...PFB_LINES[1], text: "Everyone to a season, every heart to a home" },
+  PFB_LINES[2],
+  PFB_LINES[3],
+  PFB_LINES[4],
+];
+
+/** O começo da música: a primeira linha é a atual, nada acima dela. */
+const FIRST: Pick<PfbFixture, "currentLineId" | "positionMs"> = { currentLineId: "l1", positionMs: 1_000 };
+/** O começo com a primeira linha em quatro fileiras na coluna: alta demais para o lugar da linha de cima. */
+const FIRST_LONG_LINES: FixtureLine[] = [{ ...PFB_LINES[0], text: "Gravity pulls it to earth, every leaf and every stone and every one of us" }, ...PFB_LINES.slice(1)];
+/** O começo ao lado do vídeo a 960 × 600: uma primeira linha que cabe numa fileira no painel de 346 px. */
+const FIRST_SHORT_LINES: FixtureLine[] = [{ ...PFB_LINES[0], text: "Gravity pulls us in" }, ...PFB_LINES.slice(1)];
+/** A primeira linha com as duas linhas auxiliares, e a segunda com as dela. */
+const FIRST_AUX: Record<string, string[]> = { l1: ["A gravidade o puxa para a terra", "La gravedad lo atrae a la tierra"], l2: AUX_LINES.l2 };
+/** A introdução instrumental: a primeira linha só aos 10 s, e as bolinhas na vez dela antes disso. */
+const INTRO_LINES: FixtureLine[] = PFB_LINES.map((line) => ({ ...line, timestampMs: (line.timestampMs ?? 0) + 10_000 }));
+const INTRO_DURATION_MS = 28_000;
+const INTRO_ROW_ID =
+  instrumentalDisplayLines(INTRO_LINES, { synced: true, approximateTiming: false, durationMs: INTRO_DURATION_MS }).find((line) => line.isInstrumental)?.id ?? "l1";
+
+/** A barra com a linha atual e a próxima de mais de 100 caracteres, com espaços: nenhuma cabe em 420 px e as duas reticenciam. */
+const DOCK_LONG_LINES: FixtureLine[] = [
+  PFB_LINES[0],
+  PFB_LINES[1],
+  { ...PFB_LINES[2], text: "Everything falls into place when the whole choir sings the last verse of the old song at the end of the night" },
+  { ...PFB_LINES[3], text: "Witness the fall of Grace as the lanterns go out one by one along the quiet river and the town falls asleep" },
+  PFB_LINES[4],
+];
+
+/** A letra em hebraico (a tradução das linhas de teste): da direita para a esquerda. */
+const RTL_LINES: FixtureLine[] = [
+  { id: "l1", text: "הכובד מושך אותו אל האדמה", timestampMs: 0 },
+  { id: "l2", text: "לכל אחד יש עונה", timestampMs: 3000 },
+  { id: "l3", text: "הכול נופל למקומו", timestampMs: 6000 },
+  { id: "l4", text: "עדים לנפילת החסד", timestampMs: 9000 },
+  { id: "l5", text: "חסד, אף אחד מאיתנו לא האשים אותך", timestampMs: 12000 },
+];
+
 export type PfbFixture = {
   name: string;
-  cover: string;
+  /** `null`: a faixa sem capa (a `playing-nocover`). */
+  cover: string | null;
   title: string;
   artist: string;
   isPlaying: boolean;
@@ -157,6 +176,8 @@ export type PfbFixture = {
   durationMs: number;
   lines: FixtureLine[];
   currentLineId: string;
+  /** `false`: nothing is playing (the locked bar's "Nada tocando"); the default is a track. */
+  hasTrack?: boolean;
   /**
    * Qual SUPERFÍCIE o fixture desenha. A janela do rig manda o tamanho, mas
    * quem escolhe o componente é o App — e no fixture não há `resize` para
@@ -165,25 +186,30 @@ export type PfbFixture = {
   surface?: "oneColumn" | "twoColumn" | "dock" | "youtube" | "idle";
   /** A letra tem tempo (padrão `true`); sem tempo, nenhuma linha fica destacada. */
   synced?: boolean;
-  /** A sincronia pelo áudio em curso (o selo "Sincronizando com o áudio…"); sem ela, nenhuma. */
+  /** A sincronia pelo áudio em curso (o selo "Sincronizando", com o passo no rótulo); sem ela, nenhuma. */
   sync?: SyncStatus;
   /** A superfície `youtube`: a fila, a aba aberta e a busca, sem rede (o quadro vira um bloco vazio). */
   youtube?: YouTubeFixture;
-  /** A barra da janela comum com a busca aberta (e os resultados dados, sem rede). */
-  regular?: { query?: string; results?: SearchResult[] };
+  /** A barra da janela comum com a busca aberta (e os resultados dados, sem rede); pode começar buscando ou com erro. */
+  regular?: {
+    query?: string;
+    results?: SearchResult[];
+    searching?: boolean;
+    error?: "network" | "changed";
+    /** The panel the regular window opens on (the search when `query` is given). */
+    panel?: "search" | "queue";
+    /** Linea's queue, for the regular window's ≡ (its player is closed, so not `youtube`). */
+    queue?: { items: QueueItem[]; current: number | null };
+  };
   /** A capa é uma IMAGEM (`data:`), não um `background-image` de CSS. */
   coverIsImage?: boolean;
+  /** As linhas auxiliares (romanização e tradução, plano 6) por id de linha. */
+  aux?: Record<string, string[]>;
   /** Estados da letra, para os snapshots `playing1col-resolving` e afins. */
   lyricsPhase?: "idle" | "resolving" | "found" | "none";
   noLyricsCause?: "track" | "stalled";
-  /**
-   * O recado de falha de comando. Sem gêmeo no rig do Swift (o nativo não tem
-   * recado para comando que falha), então este fixture não se compara contra
-   * PNG nenhum: ele existe porque a única outra forma de ver o recado é fazer
-   * um comando falhar de verdade, e a injeção de falha por fora não alcança o
-   * `invoke` (o módulo do Tauri captura a função no import).
-   */
-  commandError?: string;
+  /** "Tentar de novo" em curso (no app, do toque até a resposta do núcleo): a galeria o liga direto. */
+  retrying?: boolean;
 };
 
 export type YouTubeFixture = {
@@ -193,13 +219,16 @@ export type YouTubeFixture = {
   status: PlayerStatus;
   query?: string;
   results?: SearchResult[];
+  /** A busca começa buscando (o indicador), ou com o erro do comando. */
+  searching?: boolean;
+  error?: "network" | "changed";
 };
 
-/** Vídeos de teste (ids de 11 caracteres, canal "Linea E2E"), o mesmo catálogo do e2e. */
+/** Itens de teste: músicas de Josh Woodward (os ids de 11 caracteres são os do catálogo do e2e). */
 const YT_ITEM = (videoId: string, title: string | null, durationMs: number | null, over: Partial<QueueItem> = {}): QueueItem => ({
   videoId,
   title,
-  channel: title === null ? null : "Linea E2E",
+  channel: title === null ? null : "Josh Woodward",
   durationMs,
   thumbnailUrl: null,
   unplayable: null,
@@ -208,40 +237,78 @@ const YT_ITEM = (videoId: string, title: string | null, durationMs: number | nul
 });
 
 const YT_QUEUE: QueueItem[] = [
-  YT_ITEM("lineaplay01", "Red Bottoms", 18_000, { thumbnailUrl: THUMB_RED }),
-  YT_ITEM("lineaplay02", "Linea player two", 20_000, { thumbnailUrl: THUMB_TEAL }),
-  YT_ITEM("lineaadvid1", "Linea player ad", 30_000, { thumbnailUrl: THUMB_GOLD }),
+  YT_ITEM("lineaplay01", "Gravity", 18_000, { thumbnailUrl: COVERS.dark }),
+  YT_ITEM("lineaplay02", "Let It In", 20_000, { thumbnailUrl: COVERS.ashes }),
+  YT_ITEM("lineaadvid1", "Space Camp", 30_000, { thumbnailUrl: COVERS.perAspera }),
 ];
 
-/** A busca do YouTube Music: músicas (capa quadrada) e vídeos (16:9), na ordem dele. */
+/** A busca do YouTube Music: músicas e vídeos, na ordem dele, sem seções. A lista rola: o que a rolagem esconde não é medido. */
 const YT_RESULTS: SearchResult[] = [
-  { videoId: "lineasong01", title: "Linea song one", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: ART_PINK, kind: "song" },
-  { videoId: "lineaplay01", title: "Linea player one", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: THUMB_RED, kind: "video" },
-  { videoId: "lineasong02", title: "Linea song two", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: ART_GREEN, kind: "song" },
-  { videoId: "lineaplay02", title: "Linea player two", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: THUMB_TEAL, kind: "video" },
-  { videoId: "lineablock1", title: "Linea player blocked", channel: "Linea E2E", durationMs: 20_000, thumbnailUrl: THUMB_GOLD, kind: "video" },
-  { videoId: "lineaadvid1", title: "Linea player ad, a title long enough to wrap in a narrow panel", channel: "Linea E2E", durationMs: 30_000, thumbnailUrl: THUMB_BLUE, kind: "video" },
+  { videoId: "lineasong01", title: "Saboteurs", channel: "Josh Woodward", durationMs: 20_000, thumbnailUrl: COVERS.standardDeviations, kind: "song" },
+  { videoId: "lineaplay01", title: "Gravity", channel: "Josh Woodward", durationMs: 20_000, thumbnailUrl: COVERS.dark, kind: "video" },
+  { videoId: "lineasong02", title: "Let It In", channel: "Josh Woodward", durationMs: 20_000, thumbnailUrl: COVERS.ashes, kind: "song" },
+  { videoId: "lineaadvid1", title: "Saboteurs (Live), a title long enough to wrap in a narrow panel", channel: "Josh Woodward", durationMs: 30_000, thumbnailUrl: COVERS.light, kind: "video" },
+  { videoId: "lineaplay02", title: "Space Camp", channel: "Josh Woodward", durationMs: 20_000, thumbnailUrl: COVERS.perAspera, kind: "video" },
+  { videoId: "lineablock1", title: "The Key", channel: "Josh Woodward", durationMs: 20_000, thumbnailUrl: COVERS.addressedToTheStars, kind: "video" },
 ];
 
 const YT_PLAYING: YouTubeFixture = { tab: "lyrics", queue: YT_QUEUE, current: 0, status: { status: "playing" } };
 
-const YT_SEARCH: YouTubeFixture = { ...YT_PLAYING, tab: "search", query: "linea player", results: YT_RESULTS };
+const YT_SEARCH: YouTubeFixture = { ...YT_PLAYING, tab: "search", query: "josh woodward", results: YT_RESULTS };
+/** Os estados da busca no painel: buscando, nada encontrado e os dois erros do comando. */
+const YT_SEARCH_STATES: Record<"searching" | "nothing" | "offline" | "changed", YouTubeFixture> = {
+  searching: { ...YT_PLAYING, tab: "search", query: "josh woodward", searching: true },
+  nothing: { ...YT_PLAYING, tab: "search", query: "xqzvk", results: [] },
+  offline: { ...YT_PLAYING, tab: "search", query: "josh woodward", error: "network" },
+  changed: { ...YT_PLAYING, tab: "search", query: "josh woodward", error: "changed" },
+};
 
-const YT_QUEUE_BLOCKED: YouTubeFixture = {
+/** O player carregando o vídeo atual e o player que falhou: o recado na linha de informação, no lugar do canal. */
+const YT_LOADING: YouTubeFixture = { ...YT_PLAYING, status: { status: "loading" } };
+const YT_FAILED: YouTubeFixture = { ...YT_PLAYING, status: { status: "failed", reason: "anti-bot" } };
+
+/** O item atual que o dono não deixa tocar fora do YouTube: a fila avançou e ele ficou marcado. */
+const YT_BLOCKED: YouTubeFixture = {
+  ...YT_PLAYING,
+  status: { status: "ended" },
+  queue: [YT_ITEM("lineablock1", "The Key", 20_000, { unplayable: "embed-blocked", thumbnailUrl: COVERS.addressedToTheStars }), ...YT_QUEUE.slice(1)],
+};
+
+/** Título e canal longos no item atual: a linha de informação reticencia antes do transporte. */
+const YT_LONG: YouTubeFixture = {
+  ...YT_PLAYING,
+  queue: [
+    YT_ITEM("lineaplay01", "Gravity (Live at the Old Cathedral, Remastered Extended Version with the Full Choir)", 18_000, {
+      channel: "Josh Woodward and the Very Long Name of a Band That Never Ends",
+      thumbnailUrl: COVERS.dark,
+    }),
+    ...YT_QUEUE.slice(1),
+  ],
+};
+
+/**
+ * A fila: uma tocada, a atual e três a seguir, com um item que o dono não deixa tocar fora do YouTube e um sem
+ * título (o que o player ainda não preencheu). A lista rola e as bordas derretem: o que a rolagem esconde não é medido.
+ */
+const YT_QUEUE_LIST: YouTubeFixture = {
   ...YT_PLAYING,
   tab: "queue",
-  current: 2,
+  current: 1,
   queue: [
-    YT_ITEM("lineaplay01", "Linea player one", 20_000, { thumbnailUrl: THUMB_TEAL }),
-    YT_ITEM("lineablock1", "Linea player blocked", 20_000, { unplayable: "embed-blocked", thumbnailUrl: THUMB_GOLD }),
-    YT_ITEM("lineaplay02", "Linea player two", 20_000, { thumbnailUrl: THUMB_RED }),
+    YT_ITEM("lineaplay02", "Saboteurs", 20_000, { thumbnailUrl: COVERS.standardDeviations }),
+    YT_ITEM("lineaplay01", "Gravity", 20_000, { thumbnailUrl: COVERS.dark }),
+    YT_ITEM("lineablock1", "The Key", 20_000, { unplayable: "embed-blocked", thumbnailUrl: COVERS.addressedToTheStars }),
+    YT_ITEM("lineaplay03", "Let It In", 20_000, { thumbnailUrl: COVERS.ashes }),
     YT_ITEM("dQw4w9WgXcQ", null, null, { from: "player" }),
   ],
 };
 
+/** A fila vazia. */
+const YT_QUEUE_EMPTY: YouTubeFixture = { ...YT_PLAYING, tab: "queue", queue: [], current: null };
+
 const BASE: Omit<PfbFixture, "name" | "cover"> = {
-  title: "Red Bottoms",
-  artist: "ADÉLA",
+  title: "Gravity",
+  artist: "Josh Woodward",
   isPlaying: true,
   positionMs: 6200,
   durationMs: 18000,
@@ -250,158 +317,325 @@ const BASE: Omit<PfbFixture, "name" | "cover"> = {
 };
 
 export const PFB_FIXTURES: Record<string, PfbFixture> = {
-  "playing1col-dark": { ...BASE, name: "playing1col-dark", cover: DARK_COVER, coverIsImage: true },
-  "playing1col-bright": {
+  /** Tocando, na coluna (tela 1, 380×600): a letra grande à esquerda e o bloco de baixo. */
+  "playing-column": { ...BASE, name: "playing-column", cover: COVERS.dark },
+  /** Procurando a letra, dentro da coluna (tela 7): o anel e "Procurando a letra…", com o bloco de baixo. */
+  "playing-resolving": { ...BASE, name: "playing-resolving", cover: COVERS.dark, lines: [], lyricsPhase: "resolving" },
+  /** Letra sem tempo (tela 7): o selo "Esta letra não tem tempo" e todas as linhas em 85%, nenhuma atual. */
+  "playing-unsynced": {
     ...BASE,
-    name: "playing1col-bright",
-    cover: BRIGHT_COVER,
-    coverIsImage: true,
+    name: "playing-unsynced",
+    cover: COVERS.dark,
+    synced: false,
+    sync: { status: "unavailable", reason: "no-equivalent" },
   },
-  /** O mesmo fixture no tamanho REAL de uso (preset `oneColumn`, 380×600). */
-  "playing1col-tall-dark": {
+  /** O instrumental (tela 7): a linha anterior, as bolinhas e a próxima, no fluxo da letra. */
+  "playing-instrumental": {
     ...BASE,
-    name: "playing1col-tall-dark",
-    cover: DARK_COVER,
-    coverIsImage: true,
-  },
-  /** 2 colunas, contra `playing2col-dark.png` (820×560). */
-  "playing2col-dark": {
-    ...BASE,
-    name: "playing2col-dark",
-    cover: DARK_COVER,
-    coverIsImage: true,
-    surface: "twoColumn",
-  },
-  "playing2col-bright": {
-    ...BASE,
-    name: "playing2col-bright",
-    cover: BRIGHT_COVER,
-    coverIsImage: true,
-    surface: "twoColumn",
-  },
-  /**
-   * O MESMO 2 colunas, com a capa como IMAGEM em vez de degradê de CSS.
-   *
-   * Existe por uma limitação do rig, não do produto: a extração de cor da capa
-   * amostra um `<img>` por canvas, e uma capa que é `background-image` de CSS
-   * não tem pixel para amostrar — nos outros fixtures o vidro cai no fallback
-   * `#12141c` e a coluna sai preta onde o nativo sai roxa. Aqui ela é uma
-   * imagem de verdade, e o vidro tingido é exercido de ponta a ponta.
-   */
-  "playing2col-tinted": {
-    ...BASE,
-    name: "playing2col-tinted",
-    cover: FIXTURE_THUMB,
-    coverIsImage: true,
-    surface: "twoColumn",
-  },
-  /** O dock, contra `playing-dock.png` (420×56). */
-  "playing-dock": { ...BASE, name: "playing-dock", cover: DARK_COVER, surface: "dock" },
-  /** Procurando a letra, contra `playing1col-resolving.png` (380×600). */
-  "playing1col-tall-resolving": {
-    ...BASE,
-    name: "playing1col-tall-resolving",
-    cover: DARK_COVER,
-    lines: [],
-    lyricsPhase: "resolving",
-  },
-  /** Sem letra por travamento, contra `playing1col-none-stalled.png`. */
-  "playing1col-tall-none-stalled": {
-    ...BASE,
-    name: "playing1col-tall-none-stalled",
-    cover: DARK_COVER,
-    lines: [],
-    lyricsPhase: "none",
-    noLyricsCause: "stalled",
-  },
-  /** As bolinhas do interlúdio, contra `playing1col-instrumental.png`. */
-  "playing1col-tall-instrumental": {
-    ...BASE,
-    name: "playing1col-tall-instrumental",
-    cover: DARK_COVER,
+    name: "playing-instrumental",
+    cover: COVERS.dark,
     lines: INSTRUMENTAL_LINES,
     currentLineId: INSTRUMENTAL_CURRENT_ID,
-    positionMs: 6_000,
-    durationMs: 30_000,
+    positionMs: INSTRUMENTAL_POSITION_MS,
+    durationMs: INSTRUMENTAL_DURATION_MS,
   },
-  /** Karaokê por palavra. Sem gêmeo no rig — ver `WORD_LINES`. */
-  "playing1col-tall-words": {
+  /** Karaokê por palavra: a linha com palavras ocupa a mesma caixa da linha só-texto. */
+  "playing-words": { ...BASE, name: "playing-words", cover: COVERS.dark, lines: WORD_LINES, positionMs: 7_500 },
+  /** A sincronia pelo áudio ouvindo: o selo trabalha na faixa reservada e a letra não pula. */
+  "playing-syncing": { ...BASE, name: "playing-syncing", cover: COVERS.dark, sync: { status: "transcribing" } },
+  /** A sincronia concluída sobre letra com tempo: o selo com ✓ (parado na galeria, sem depender do relógio). */
+  "playing-sync-done": { ...BASE, name: "playing-sync-done", cover: COVERS.dark, sync: { status: "corrected" } },
+  /** A linha auxiliar (plano 6): duas sob cada uma das três linhas do meio. */
+  "playing-aux": { ...BASE, name: "playing-aux", cover: COVERS.dark, aux: AUX_LINES },
+  /** Sem capa: o fundo de reserva, nunca preto chapado nem a capa da faixa anterior. */
+  "playing-nocover": { ...BASE, name: "playing-nocover", cover: null },
+  /** Título, artista e uma linha de 120 caracteres sem espaço: reticências no bloco, a letra quebra. */
+  "playing-long": {
     ...BASE,
-    name: "playing1col-tall-words",
-    cover: DARK_COVER,
-    lines: WORD_LINES,
-    positionMs: 7_500,
+    name: "playing-long",
+    cover: COVERS.dark,
+    title: "Gravity (Live at the Old Cathedral, Remastered Extended Version with the Full Choir)",
+    artist: "Josh Woodward and the Very Long Name of a Band That Never Ends",
+    lines: LONG_LINES,
   },
-  /** O recado de falha de comando. Ver `commandError`. */
-  "playing1col-tall-erro": {
+  /** A primeira linha atual, na coluna: no lugar da linha de cima, a segunda na âncora. */
+  "playing-first": { ...BASE, ...FIRST, name: "playing-first", cover: COVERS.dark },
+  /** O começo com a primeira linha em quatro fileiras: começa no fim do esmaecimento, a segunda abaixo da âncora. */
+  "playing-first-long": { ...BASE, ...FIRST, name: "playing-first-long", cover: COVERS.dark, lines: FIRST_LONG_LINES },
+  /** O começo com linhas auxiliares na primeira e na segunda linha. */
+  "playing-first-aux": { ...BASE, ...FIRST, name: "playing-first-aux", cover: COVERS.dark, aux: FIRST_AUX },
+  /** O começo de uma letra da direita para a esquerda, a primeira linha numa fileira. */
+  "playing-first-rtl": { ...BASE, ...FIRST, name: "playing-first-rtl", cover: COVERS.dark, lines: [{ ...RTL_LINES[0], text: "הכובד מושך אותו" }, ...RTL_LINES.slice(1)] },
+  /** A introdução instrumental: as bolinhas no lugar da linha de cima, a primeira linha na âncora. */
+  "playing-intro": {
     ...BASE,
-    name: "playing1col-tall-erro",
-    cover: DARK_COVER,
-    commandError: "Não deu para fazer isso. Tente de novo.",
+    name: "playing-intro",
+    cover: COVERS.dark,
+    lines: INTRO_LINES,
+    currentLineId: INTRO_ROW_ID,
+    positionMs: 5_000,
+    durationMs: INTRO_DURATION_MS,
   },
-  /** A superfície `youtube` larga: letra ao lado do vídeo (1100×600). */
-  "youtube-beside-lyrics": { ...BASE, name: "youtube-beside-lyrics", cover: DARK_COVER, surface: "youtube", youtube: YT_PLAYING },
-  /** A superfície `youtube` alta: letra embaixo do vídeo (520×700). */
-  "youtube-below-lyrics": { ...BASE, name: "youtube-below-lyrics", cover: DARK_COVER, surface: "youtube", youtube: YT_PLAYING },
-  /** A busca com resultados (cartões com miniatura de 128×72), larga e alta. */
-  "youtube-beside-search": { ...BASE, name: "youtube-beside-search", cover: DARK_COVER, surface: "youtube", youtube: YT_SEARCH },
-  "youtube-below-search": { ...BASE, name: "youtube-below-search", cover: DARK_COVER, surface: "youtube", youtube: YT_SEARCH },
-  /** A fila com um item bloqueado e um item sem título (o que o player ainda não preencheu), larga e alta. */
-  "youtube-beside-queue": { ...BASE, name: "youtube-beside-queue", cover: DARK_COVER, surface: "youtube", youtube: YT_QUEUE_BLOCKED },
-  "youtube-below-queue": { ...BASE, name: "youtube-below-queue", cover: DARK_COVER, surface: "youtube", youtube: YT_QUEUE_BLOCKED },
-  /** Letra sem tempo: todas as linhas, nenhuma destacada. */
-  "youtube-lyrics-unsynced": { ...BASE, name: "youtube-lyrics-unsynced", cover: DARK_COVER, surface: "youtube", synced: false, youtube: YT_PLAYING },
-  /** Letra sem tempo enquanto a sincronia pelo áudio prepara o modelo: o selo de vidro diz o passo. */
-  "youtube-lyrics-syncing": {
+  /** A linha atual em três fileiras: a seguinte inteira, e o fade começa embaixo dela. */
+  "playing-three-rows": { ...BASE, name: "playing-three-rows", cover: COVERS.dark, lines: THREE_ROW_LINES },
+  /** Letra da direita para a esquerda: cada linha alinha ao início dela (`dir="auto"`). */
+  "playing-rtl": { ...BASE, name: "playing-rtl", cover: COVERS.dark, lines: RTL_LINES },
+  /** Tocando, lado a lado (tela 2, 820×560): a capa nítida à esquerda e a letra grande à direita. */
+  "playing-wide": { ...BASE, name: "playing-wide", cover: COVERS.dark, coverIsImage: true, surface: "twoColumn" },
+  /** O lado a lado com a sincronia pelo áudio em curso: o selo na faixa reservada da letra. */
+  "playing-wide-syncing": {
     ...BASE,
-    name: "youtube-lyrics-syncing",
-    cover: DARK_COVER,
-    surface: "youtube",
-    synced: false,
-    sync: { status: "preparing", percent: 42 },
-    youtube: YT_PLAYING,
-  },
-  /** A busca da barra na janela comum: no retângulo da letra, embaixo da barra (uma coluna). */
-  "playing1col-tall-search": {
-    ...BASE,
-    name: "playing1col-tall-search",
-    cover: FIXTURE_THUMB,
-    coverIsImage: true,
-    regular: { query: "linea player", results: YT_RESULTS },
-  },
-  /** A busca sobre a tela sem nada tocando: no lugar do texto dela, que não é desenhado embaixo. */
-  "idle-search": {
-    ...BASE,
-    name: "idle-search",
-    cover: FIXTURE_THUMB,
-    surface: "idle",
-    regular: { query: "linea player", results: YT_RESULTS },
-  },
-  /** A mesma busca em duas colunas: dona da coluna de vidro, a capa 28% mais escura. */
-  "playing2col-search": {
-    ...BASE,
-    name: "playing2col-search",
-    cover: FIXTURE_THUMB,
-    coverIsImage: true,
-    surface: "twoColumn",
-    regular: { query: "linea player", results: YT_RESULTS },
-  },
-  /** O mesmo selo na janela comum (uma coluna e duas), ouvindo a música. */
-  "playing1col-tall-syncing": {
-    ...BASE,
-    name: "playing1col-tall-syncing",
-    cover: FIXTURE_THUMB,
-    coverIsImage: true,
-    synced: false,
-    sync: { status: "transcribing" },
-  },
-  "playing2col-syncing": {
-    ...BASE,
-    name: "playing2col-syncing",
-    cover: FIXTURE_THUMB,
+    name: "playing-wide-syncing",
+    cover: COVERS.dark,
     coverIsImage: true,
     surface: "twoColumn",
     synced: false,
     sync: { status: "downloading-audio" },
   },
+  /** O lado a lado com título e artista longos e uma linha sem espaço: reticências sob a capa, a letra quebra. */
+  "playing-wide-long": {
+    ...BASE,
+    name: "playing-wide-long",
+    cover: COVERS.dark,
+    coverIsImage: true,
+    surface: "twoColumn",
+    title: "Gravity (Live at the Old Cathedral, Remastered Extended Version with the Full Choir)",
+    artist: "Josh Woodward and the Very Long Name of a Band That Never Ends",
+    lines: LONG_LINES,
+  },
+  /** A primeira linha atual, no lado a lado. */
+  "playing-wide-first": { ...BASE, ...FIRST, name: "playing-wide-first", cover: COVERS.dark, coverIsImage: true, surface: "twoColumn" },
+  /** Janela larga e baixa demais para a capa (820×300): a disposição da coluna, que tem o bloco de baixo. */
+  "playing-wide-short": { ...BASE, name: "playing-wide-short", cover: COVERS.dark, coverIsImage: true, surface: "twoColumn" },
+  /** Sem `surface` forçada: a superfície sai do tamanho da janela (a troca entre a coluna e o lado a lado). */
+  "playing-auto": { ...BASE, name: "playing-auto", cover: COVERS.dark, coverIsImage: true },
+  /** A barra (tela 4, 420×70): a linha atual e a próxima, o transporte sempre à vista e o progresso por dentro. */
+  dock: { ...BASE, name: "dock", cover: COVERS.dark, surface: "dock" },
+  /** A barra com uma linha longa demais para o espaço: reticências antes do transporte. */
+  "dock-long": { ...BASE, name: "dock-long", cover: COVERS.dark, surface: "dock", lines: DOCK_LONG_LINES },
+  /** A barra larga (820×70): a linha atual cabe inteira. */
+  "dock-wide": { ...BASE, name: "dock-wide", cover: COVERS.dark, surface: "dock" },
+  /** A barra travada sem música: capa vazia, "Nada tocando" e só o expandir. */
+  "dock-idle": { ...BASE, name: "dock-idle", cover: null, title: "", artist: "", hasTrack: false, surface: "dock" },
+  /** Nada tocando (tela 5, 320×528): a capa vazia, os dois textos e o botão do YouTube. */
+  idle: { ...BASE, name: "idle", cover: null, title: "", artist: "", lines: [], hasTrack: false, surface: "idle" },
+  /** Sem letra (tela 6, 320×528): a capa nítida no topo, os ícones sobre ela, e "Sem letra para esta música". */
+  nolyrics: { ...BASE, name: "nolyrics", cover: COVERS.dark, title: "Let It In", positionMs: 48_000, durationMs: 230_000, lines: [], lyricsPhase: "none" },
+  /** A letra não carregou: "A letra não carregou · Verifique sua conexão" e a pílula "Tentar de novo". */
+  "nolyrics-stalled": {
+    ...BASE,
+    name: "nolyrics-stalled",
+    cover: COVERS.dark,
+    title: "Let It In",
+    positionMs: 48_000,
+    durationMs: 230_000,
+    lines: [],
+    lyricsPhase: "none",
+    noLyricsCause: "stalled",
+  },
+  /** "Tentar de novo" em curso: o indicador e "Tentando de novo…" na linha de estado, a pílula travada. */
+  "nolyrics-retrying": {
+    ...BASE,
+    name: "nolyrics-retrying",
+    cover: COVERS.dark,
+    title: "Let It In",
+    positionMs: 48_000,
+    durationMs: 230_000,
+    lines: [],
+    lyricsPhase: "none",
+    noLyricsCause: "stalled",
+    retrying: true,
+  },
+  /** A busca da barra sobre a tela sem letra: de 48 px até o título, no lugar da capa. */
+  "nolyrics-search": {
+    ...BASE,
+    name: "nolyrics-search",
+    cover: COVERS.dark,
+    title: "Let It In",
+    positionMs: 48_000,
+    durationMs: 230_000,
+    lines: [],
+    lyricsPhase: "none",
+    regular: { query: "josh woodward", results: YT_RESULTS },
+  },
+  /** Sem letra e sem capa: a capa vazia (branco 8% com a nota), nunca preto chapado. */
+  "nolyrics-nocover": {
+    ...BASE,
+    name: "nolyrics-nocover",
+    cover: null,
+    title: "Let It In",
+    positionMs: 48_000,
+    durationMs: 230_000,
+    lines: [],
+    lyricsPhase: "none",
+  },
+  /** A superfície `youtube` larga: letra ao lado do vídeo (1100×600). */
+  "youtube-beside-lyrics": { ...BASE, name: "youtube-beside-lyrics", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING },
+  /** A letra ao lado do vídeo com a primeira linha atual (960×600, a janela do dono): nada acima dela. */
+  "youtube-beside-first": { ...BASE, ...FIRST, name: "youtube-beside-first", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING, lines: FIRST_SHORT_LINES },
+  /** O mesmo começo com a primeira linha de sempre, que quebra em duas fileiras ali: presa no fim do esmaecimento. */
+  "youtube-beside-first-long": { ...BASE, ...FIRST, name: "youtube-beside-first-long", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING },
+  /** A linha de cima da atual em duas e em três fileiras, ao lado do vídeo: as últimas fileiras dela aparecem sob o selo. */
+  "youtube-above-two": { ...BASE, name: "youtube-above-two", cover: COVERS.dark, surface: "youtube", lines: ABOVE_TWO, youtube: YT_PLAYING },
+  "youtube-above-three": { ...BASE, name: "youtube-above-three", cover: COVERS.dark, surface: "youtube", lines: ABOVE_THREE, youtube: YT_PLAYING },
+  /** A superfície `youtube` alta: letra embaixo do vídeo (520×700). */
+  "youtube-below-lyrics": { ...BASE, name: "youtube-below-lyrics", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING },
+  /** A busca com resultados (linhas soltas com miniatura de 128×72), ao lado do vídeo e embaixo dele (a mesma, na janela mínima). */
+  "youtube-beside-search": { ...BASE, name: "youtube-beside-search", cover: COVERS.dark, surface: "youtube", youtube: YT_SEARCH },
+  "youtube-below-search": { ...BASE, name: "youtube-below-search", cover: COVERS.dark, surface: "youtube", youtube: YT_SEARCH },
+  /** Os estados da busca (tela 10): buscando, nada encontrado, sem rede e a busca mudou. */
+  "youtube-search-searching": { ...BASE, name: "youtube-search-searching", cover: COVERS.dark, surface: "youtube", youtube: YT_SEARCH_STATES.searching },
+  "youtube-search-nothing": { ...BASE, name: "youtube-search-nothing", cover: COVERS.dark, surface: "youtube", youtube: YT_SEARCH_STATES.nothing },
+  "youtube-search-offline": { ...BASE, name: "youtube-search-offline", cover: COVERS.dark, surface: "youtube", youtube: YT_SEARCH_STATES.offline },
+  "youtube-search-changed": { ...BASE, name: "youtube-search-changed", cover: COVERS.dark, surface: "youtube", youtube: YT_SEARCH_STATES.changed },
+  /** A fila em seções (tela 9), ao lado do vídeo e embaixo dele, e a fila vazia. */
+  "youtube-beside-queue": { ...BASE, name: "youtube-beside-queue", cover: COVERS.dark, surface: "youtube", youtube: YT_QUEUE_LIST },
+  "youtube-below-queue": { ...BASE, name: "youtube-below-queue", cover: COVERS.dark, surface: "youtube", youtube: YT_QUEUE_LIST },
+  "youtube-queue-empty": { ...BASE, name: "youtube-queue-empty", cover: COVERS.dark, surface: "youtube", youtube: YT_QUEUE_EMPTY },
+  /** Letra sem tempo (como a `playing-unsynced`): o selo "Esta letra não tem tempo" e todas as linhas, nenhuma destacada. */
+  "youtube-lyrics-unsynced": {
+    ...BASE,
+    name: "youtube-lyrics-unsynced",
+    cover: COVERS.dark,
+    surface: "youtube",
+    synced: false,
+    sync: { status: "unavailable", reason: "no-equivalent" },
+    youtube: YT_PLAYING,
+  },
+  /** Letra sem tempo enquanto a sincronia pelo áudio ouve a música (lote 2, quadro 5): o selo "Sincronizando" com o anel girando (decisão do dono, 2026-12-17). */
+  "youtube-lyrics-syncing": {
+    ...BASE,
+    name: "youtube-lyrics-syncing",
+    cover: COVERS.dark,
+    surface: "youtube",
+    synced: false,
+    sync: { status: "transcribing" },
+    youtube: YT_PLAYING,
+  },
+  /** A sincronia preparando o modelo, com a porcentagem: o anel do selo se enche até ela em vez de girar. */
+  "youtube-lyrics-syncing-percent": {
+    ...BASE,
+    name: "youtube-lyrics-syncing-percent",
+    cover: COVERS.dark,
+    surface: "youtube",
+    synced: false,
+    sync: { status: "preparing", percent: 42 },
+    youtube: YT_PLAYING,
+  },
+  /** A sincronia concluída (tela 11): o selo com ✓ na faixa reservada (parado na galeria, sem depender do relógio). */
+  "youtube-sync-done": { ...BASE, name: "youtube-sync-done", cover: COVERS.dark, surface: "youtube", sync: { status: "corrected" }, youtube: YT_PLAYING },
+  /** Os estados do player (tela 11), na linha de informação sob o vídeo, com o retângulo do vídeo intacto. */
+  /** Carregando porque se pediu para tocar: o transporte mostra a intenção (⏸), como no desenho e no YouTube. */
+  "youtube-loading": { ...BASE, name: "youtube-loading", cover: COVERS.dark, surface: "youtube", isPlaying: true, youtube: YT_LOADING },
+  "youtube-failed": { ...BASE, name: "youtube-failed", cover: COVERS.dark, surface: "youtube", isPlaying: false, youtube: YT_FAILED },
+  "youtube-blocked": { ...BASE, name: "youtube-blocked", cover: COVERS.dark, surface: "youtube", isPlaying: false, youtube: YT_BLOCKED },
+  /** Os estados vazios do painel da letra ao lado do vídeo: buscando, sem letra, não carregou e tentando de novo. */
+  "youtube-lyrics-resolving": { ...BASE, name: "youtube-lyrics-resolving", cover: COVERS.dark, surface: "youtube", lines: [], lyricsPhase: "resolving", youtube: YT_PLAYING },
+  "youtube-nolyrics": { ...BASE, name: "youtube-nolyrics", cover: COVERS.dark, surface: "youtube", lines: [], lyricsPhase: "none", youtube: YT_PLAYING },
+  "youtube-lyrics-stalled": {
+    ...BASE,
+    name: "youtube-lyrics-stalled",
+    cover: COVERS.dark,
+    surface: "youtube",
+    lines: [],
+    lyricsPhase: "none",
+    noLyricsCause: "stalled",
+    youtube: YT_PLAYING,
+  },
+  "youtube-lyrics-retrying": {
+    ...BASE,
+    name: "youtube-lyrics-retrying",
+    cover: COVERS.dark,
+    surface: "youtube",
+    lines: [],
+    lyricsPhase: "none",
+    noLyricsCause: "stalled",
+    retrying: true,
+    youtube: YT_PLAYING,
+  },
+  /** A janela mínima do modo (480×536): o vídeo de 480×270, a linha de informação e a letra num painel de 146. */
+  "youtube-min": { ...BASE, name: "youtube-min", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING },
+  /** Título, canal e uma linha de 120 caracteres sem espaço: reticências na linha de informação, a letra quebra no painel. */
+  "youtube-long": { ...BASE, name: "youtube-long", cover: COVERS.dark, surface: "youtube", lines: LONG_LINES, youtube: YT_LONG },
+  /** A busca da barra na janela comum, na coluna (tela 10): no retângulo da letra, embaixo da barra, com o bloco de baixo à vista. */
+  "playing-search": {
+    ...BASE,
+    name: "playing-search",
+    cover: COVERS.dark,
+    coverIsImage: true,
+    regular: { query: "josh woodward", results: YT_RESULTS },
+  },
+  /** A busca sobre a tela sem nada tocando: no lugar do texto dela, que não é desenhado embaixo. */
+  "idle-search": {
+    ...BASE,
+    name: "idle-search",
+    cover: COVERS.dark,
+    surface: "idle",
+    regular: { query: "josh woodward", results: YT_RESULTS },
+  },
+  /** A fila do Linea na janela comum, na coluna (o ≡ da barra): no retângulo da letra, como a busca, com o bloco de baixo à vista. */
+  "playing-queue": {
+    ...BASE,
+    name: "playing-queue",
+    cover: COVERS.dark,
+    coverIsImage: true,
+    regular: { panel: "queue", queue: { items: YT_QUEUE_LIST.queue, current: YT_QUEUE_LIST.current } },
+  },
+  /** A mesma fila no lado a lado: dona da coluna da direita. */
+  "playing-wide-queue": {
+    ...BASE,
+    name: "playing-wide-queue",
+    cover: COVERS.dark,
+    coverIsImage: true,
+    surface: "twoColumn",
+    regular: { panel: "queue", queue: { items: YT_QUEUE_LIST.queue, current: YT_QUEUE_LIST.current } },
+  },
+  /** A fila sobre a tela sem letra: de 48 px até o título, no lugar da capa, como a busca. */
+  "nolyrics-queue": {
+    ...BASE,
+    name: "nolyrics-queue",
+    cover: COVERS.dark,
+    title: "Let It In",
+    positionMs: 48_000,
+    durationMs: 230_000,
+    lines: [],
+    lyricsPhase: "none",
+    regular: { panel: "queue", queue: { items: YT_QUEUE_LIST.queue, current: YT_QUEUE_LIST.current } },
+  },
+  /** A fila sobre a tela sem nada tocando: no lugar do texto dela, como a busca. */
+  "idle-queue": {
+    ...BASE,
+    name: "idle-queue",
+    cover: COVERS.dark,
+    surface: "idle",
+    regular: { panel: "queue", queue: { items: YT_QUEUE_LIST.queue, current: YT_QUEUE_LIST.current } },
+  },
+  /** A mesma busca em duas colunas, no lado a lado: dona da coluna da direita. */
+  "playing-wide-search": {
+    ...BASE,
+    name: "playing-wide-search",
+    cover: COVERS.dark,
+    coverIsImage: true,
+    surface: "twoColumn",
+    regular: { query: "josh woodward", results: YT_RESULTS },
+  },
 };
+
+/** The cover a fixture wears: the dark and the light of the drawings, the generated near-white one, or the generated 16:9 thumbnail. */
+export type Tone = "dark" | "light" | "white" | "thumbnail";
+
+/** A fixture `name` vestida com a capa do `tone` (a do item atual do YouTube também); `null` se não existe. */
+export function fixtureFor(name: string, tone: Tone): PfbFixture | null {
+  const base = PFB_FIXTURES[name];
+  if (!base) return null;
+  if (base.cover === null) return base;
+  const out: PfbFixture = { ...base, cover: COVERS[tone] };
+  if (base.youtube && base.youtube.current !== null) {
+    const current = base.youtube.current;
+    out.youtube = {
+      ...base.youtube,
+      queue: base.youtube.queue.map((item, i) => (i === current ? { ...item, thumbnailUrl: COVERS[tone] } : item)),
+    };
+  }
+  return out;
+}

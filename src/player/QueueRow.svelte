@@ -1,26 +1,35 @@
-<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/QueueRow.svelte (miniatura de 48 → 128 × 72, a do YouTube; o cartão toca o item; a pílula ↑ ↓ | ✕ fica em todos, também no atual, que só ganha o realce e o selo "Tocando"; o motivo de um item que não toca numa terceira linha) -->
+<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/QueueRow.svelte (miniatura de 48 → 128 × 72, a do YouTube; a linha toca o item; ↑ ↓ ✕ ficam nas outras linhas, e a atual só tem o realce e o equalizador, como no desenho; o título numa linha só; o motivo de um item que não toca numa terceira linha; sem cartão, vidro nem pílula: a linha é solta sobre o fundo) -->
 <script lang="ts">
   import Icon from "../lib/Icon.svelte";
   import { artworkDataUrl } from "../lib/artwork";
-  import { QUEUE_ROW, QUEUE_ROW_OPACITY } from "../lib/design";
   import { t } from "../lib/i18n";
+  import { LIST, type LitRole, REASON_COLOR, disabledInk as disabledInkIn } from "../lib/look";
+  import { fitText } from "./ellipsize";
   import { THUMB } from "./thumb";
 
   /**
-   * One row of Linea's local queue: the old glass card (`AlbumGlassSurface.rowGlass`), with the
-   * YouTube thumbnail at 128 × 72. Pressing the card plays the item (a thumbnail that starts
-   * playback is at least 120 × 70, YouTube's rule). Play stays on for an item marked unplayable:
-   * playing it on purpose clears the mark and tries again.
+   * One row of Linea's local queue, loose on the window's background: no card, no glass, no pill. The
+   * YouTube thumbnail is 128 × 72, and pressing the row plays the item (a thumbnail that starts playback
+   * is at least 120 × 70, YouTube's rule). Play stays on for an item marked unplayable: playing it on
+   * purpose clears the mark and tries again.
    *
-   * The ↑ ↓ | ✕ pill is always there (the hover only lights it). The current item is lit and marked
-   * "Playing", and keeps its controls: in a local queue it can still be moved or removed.
+   * The title is one line, cut with "…" by graphemes (`fitText`, which keeps the whole title as the node's
+   * name and `title`); the row's play button is named with it too.
+   *
+   * The current row is lit (`LIST.highlight`) and carries only the equalizer, in the ✕'s place, as drawn
+   * (lote 2, frame 6). Every other row has ↑ ↓ ✕ ("Played" ones too, dimmed whole with their row), white at
+   * `LIST.controlAlpha`, and `LIST.disabledAlpha` where they do not apply (↑ on the first, ↓ on the last);
+   * each keeps its role for the gallery's measurement (`control`; `inactive` where disabled, and in every
+   * dimmed row).
    */
   let {
     title,
     detail,
+    length,
     reason,
     thumbnailUrl,
     isCurrent,
+    isPlayed,
     unplayable,
     canMoveUp,
     canMoveDown,
@@ -29,10 +38,15 @@
     onRemove,
   }: {
     title: string;
+    /** The channel (or, for an item with no title, its id): it gives way to the length in a narrow row. */
     detail: string;
+    /** "3:47", kept whole beside the detail. */
+    length: string | null;
     reason: string | null;
     thumbnailUrl: string | null;
     isCurrent: boolean;
+    /** Before the current item: the "Played" section's rows, dimmed. */
+    isPlayed: boolean;
     unplayable: boolean;
     canMoveUp: boolean;
     canMoveDown: boolean;
@@ -41,13 +55,22 @@
     onRemove: () => void;
   } = $props();
 
+  /** The row's own numbers (the list's numbers are `LIST`'s). */
+  const ROW = { gap: 12, paddingX: 10, paddingY: LIST.rowPadY, controlSize: LIST.controlBox, controlIcon: 12, nowIcon: 16 } as const;
+
   let hovering = $state(false);
   let thumb = $state<string | null>(null);
 
-  const emphasized = $derived(isCurrent || hovering);
-  /** `rowGlass`: `emphasized ? min(1, base + 0.06) : base`. */
-  const fill = $derived(emphasized ? Math.min(1, QUEUE_ROW_OPACITY + 0.06) : QUEUE_ROW_OPACITY);
-  const strokeTop = $derived(emphasized ? 0.32 : 0.18);
+  /** A played row is dimmed whole; the inks below are what is left once it has multiplied them. */
+  const rowAlpha = $derived(isPlayed ? LIST.playedAlpha : 1);
+  const lit = $derived(isCurrent || hovering);
+  /**
+   * A lit row keeps the drawn inks over its highlight, and its text is measured as lit (`LitRole`), by a
+   * floor derived from its role's over the highlight.
+   */
+  const role = (base: "meta" | "control" | "inactive"): typeof base | LitRole => (lit ? `lit-${base}` : base);
+  /** A disabled control is `LIST.disabledAlpha`, and never under the floor once the row is dimmed. */
+  const disabledInk = $derived(disabledInkIn(rowAlpha));
 
   // Thumbnails as `data:`, in the page's memory only (the command keeps i.ytimg.com off the disk).
   $effect(() => {
@@ -67,77 +90,73 @@
 <div
   class="row"
   class:is-current={isCurrent}
+  class:is-played={isPlayed}
   class:is-unplayable={unplayable}
-  style:gap="{QUEUE_ROW.gap}px"
-  style:padding="{QUEUE_ROW.paddingY}px {QUEUE_ROW.paddingX}px"
-  style:border-radius="{QUEUE_ROW.cardRadius}px"
-  style:--row-fill="rgba(255,255,255,{fill})"
-  style:--row-stroke-top="rgba(255,255,255,{strokeTop})"
-  style:--row-pad-y="{QUEUE_ROW.paddingY}px"
-  style:--row-text-x="{QUEUE_ROW.paddingX + THUMB.width + QUEUE_ROW.gap}px"
+  style:gap="{ROW.gap}px"
+  style:padding="{ROW.paddingY}px {ROW.paddingX}px"
+  style:border-radius="{LIST.radius}px"
+  style:background={lit ? LIST.highlight : "none"}
+  style:opacity={rowAlpha}
+  style:--row-pad-y="{ROW.paddingY}px"
+  style:--row-text-x="{ROW.paddingX + THUMB.width + ROW.gap}px"
   onmouseenter={() => (hovering = true)}
   onmouseleave={() => (hovering = false)}
 >
-  <button class="row__main" type="button" style:gap="{QUEUE_ROW.gap}px" aria-label="{t('play')}: {title}" data-action="queuePlay" onclick={onPlay}>
-    <span class="row__thumb" style:width="{THUMB.width}px" style:height="{THUMB.height}px" style:border-radius="{QUEUE_ROW.thumbRadius}px" data-thumb>
+  <button class="row__main" type="button" style:gap="{ROW.gap}px" aria-label="{t('play')}: {title}" data-action="queuePlay" onclick={onPlay}>
+    <span class="row__thumb" style:width="{THUMB.width}px" style:height="{THUMB.height}px" style:border-radius="{LIST.thumbRadius}px" data-thumb>
       {#if thumb}<img src={thumb} alt="" />{/if}
     </span>
     <span class="row__text">
-      <span class="row__title" style:font-size="{QUEUE_ROW.titleSize}px">{title}</span>
-      <span class="row__detail" style:font-size="{QUEUE_ROW.artistSize}px" style:color="rgba(255,255,255,{QUEUE_ROW.artistOpacity})">
-        <!-- The old row's "now playing" glyph (the glyph alone, as there; the lit card says it too):
-             it opens the line under the title, so a narrow panel never gives the title up for it. -->
-        {#if isCurrent}<span class="row__now" role="img" aria-label={t("nowPlayingItem")} title={t("nowPlayingItem")}><Icon name="nowPlaying" size={12} /></span>{/if}
-        {detail}
+      <span class="row__title" style:font-size="{LIST.titlePx}px" style:line-height="{LIST.titleLine}px" data-contrast={role("meta")} data-content use:fitText={title}></span>
+      <span
+        class="row__detail"
+        style:font-size="{LIST.detailPx}px"
+        style:line-height="{LIST.detailLine}px"
+        style:color="rgba(255,255,255,{LIST.detailAlpha})"
+        data-contrast={role(isPlayed ? "inactive" : "meta")}
+      >
+        {#if detail}<span class="row__channel" data-content use:fitText={detail}></span>{/if}{#if length}<span class="row__length" data-content>{detail ? "\u00a0· " : ""}{length}</span>{/if}
       </span>
       {#if reason}
-        <span class="row__reason" style:font-size="{QUEUE_ROW.artistSize}px">{reason}</span>
+        <!-- In its own orange (`REASON_COLOR`, held by the veil at the meta floor, and over a lit row's highlight); dimmed with a played row, it recedes as the detail does. -->
+        <span
+          class="row__reason"
+          style:font-size="{LIST.detailPx}px"
+          style:line-height="{LIST.detailLine}px"
+          style:color={REASON_COLOR}
+          data-contrast={role(isPlayed ? "inactive" : "meta")}>{reason}</span
+        >
       {/if}
     </span>
   </button>
 
-  <div class="row__controls" class:is-hovering={hovering} style:color="rgba(255,255,255,{QUEUE_ROW.controlOpacity})" style:--control="{QUEUE_ROW.controlSize}px">
-    <button type="button" onclick={() => onMove(true)} disabled={!canMoveUp} aria-label={t("moveUp")} data-action="queueUp">
-      <Icon name="moveUp" size={12} />
-    </button>
-    <button type="button" onclick={() => onMove(false)} disabled={!canMoveDown} aria-label={t("moveDown")} data-action="queueDown">
-      <Icon name="moveDown" size={12} />
-    </button>
-    <span class="row__divider"></span>
-    <button type="button" onclick={onRemove} aria-label={t("remove")} data-action="queueRemove">
-      <Icon name="removeRow" size={12} />
-    </button>
+  <div class="row__controls" style:--control="{ROW.controlSize}px">
+    <!-- The current row: the equalizer alone, in a control's box, so it sits where the other rows' ✕ does. -->
+    {#if isCurrent}
+      <span class="row__now" role="img" aria-label={t("nowPlayingItem")} title={t("nowPlayingItem")}>
+        <Icon name="equalizer" size={ROW.nowIcon} contrast={role("meta")} />
+      </span>
+    {:else}
+      <button type="button" onclick={() => onMove(true)} disabled={!canMoveUp} style:color="rgba(255,255,255,{canMoveUp ? LIST.controlAlpha : disabledInk})" aria-label={t("moveUp")} data-action="queueUp">
+        <Icon name="moveUp" size={ROW.controlIcon} contrast={role(canMoveUp && !isPlayed ? "control" : "inactive")} />
+      </button>
+      <button type="button" onclick={() => onMove(false)} disabled={!canMoveDown} style:color="rgba(255,255,255,{canMoveDown ? LIST.controlAlpha : disabledInk})" aria-label={t("moveDown")} data-action="queueDown">
+        <Icon name="moveDown" size={ROW.controlIcon} contrast={role(canMoveDown && !isPlayed ? "control" : "inactive")} />
+      </button>
+      <button type="button" onclick={onRemove} style:color="rgba(255,255,255,{LIST.controlAlpha})" aria-label={t("remove")} data-action="queueRemove">
+        <Icon name="removeRow" size={ROW.controlIcon} contrast={role(isPlayed ? "inactive" : "control")} />
+      </button>
+    {/if}
   </div>
 </div>
 
 <style>
-  /* `AlbumGlassSurface.rowGlass`: glass, the weak white fill and the border that lightens at the top. */
   .row {
     position: relative;
     display: flex;
     flex: none;
     align-items: center;
-    background: var(--row-fill);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
     container-type: inline-size;
-  }
-  .row::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border: 1px solid transparent;
-    border-radius: inherit;
-    background: linear-gradient(to bottom, var(--row-stroke-top), rgba(255, 255, 255, 0.05)) border-box;
-    mask:
-      linear-gradient(#000 0 0) content-box,
-      linear-gradient(#000 0 0);
-    -webkit-mask:
-      linear-gradient(#000 0 0) content-box,
-      linear-gradient(#000 0 0);
-    mask-composite: exclude;
-    -webkit-mask-composite: xor;
-    pointer-events: none;
   }
 
   .row__main {
@@ -168,58 +187,57 @@
     height: 100%;
     object-fit: cover;
   }
-  .row.is-unplayable .row__thumb,
-  .row.is-unplayable .row__title,
-  .row.is-unplayable .row__detail {
+  /* An item that cannot play: its thumbnail dims and its reason is said under it (the text stays whole,
+     so it keeps the role it is measured in). */
+  .row.is-unplayable .row__thumb {
     opacity: 0.5;
   }
 
   .row__text {
     display: flex;
     flex-direction: column;
-    gap: 2px;
     min-width: 0;
   }
-  .row__detail,
   .row__reason {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  /* Two lines, as the search's card: a 320 px panel beside a 128 px thumbnail and the pill. */
-  .row__title {
-    display: -webkit-box;
+  /* The channel's name gives way ("…"), never the length: "· 3:47" stays whole. */
+  .row__detail {
+    display: flex;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  /* `fitText` cuts the name to its room, "…" and all, so the gap to the length is the same in every row. */
+  .row__channel {
+    min-width: 0;
     overflow: hidden;
+  }
+  .row__length {
+    flex: none;
+  }
+  /* One line: `fitText` cuts it to its room by graphemes, "…" and all. */
+  .row__title {
+    overflow: hidden;
+    white-space: nowrap;
     font-weight: 600;
     color: #fff;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-  }
-  .row__now {
-    display: inline-flex;
-    margin-right: 6px;
-    color: rgba(255, 255, 255, 0.85);
-    vertical-align: -1px;
-  }
-  .row__reason {
-    color: #f0a35b;
   }
 
-  /* The capsule grouping ↑ ↓ | ×, always visible (the hover only lights it). */
+  .row__now {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: var(--control);
+    height: var(--control);
+    color: #fff;
+  }
+
   .row__controls {
     display: flex;
     flex: none;
     align-items: center;
-    padding: 2px 3px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.08);
-    opacity: 0.88;
-    transition: opacity 120ms ease-out;
-  }
-  .row__controls.is-hovering {
-    background: rgba(255, 255, 255, 0.14);
-    opacity: 1;
   }
   .row__controls button {
     display: grid;
@@ -233,11 +251,11 @@
     cursor: pointer;
   }
   .row__controls button:disabled {
-    opacity: 0.3;
     cursor: default;
   }
-  /* A narrow panel (320 px beside the video): the pill goes under the text, so the title keeps the
-     whole column next to the thumbnail instead of giving it up to the pill. */
+  /* A narrow panel (288 to 330 px beside the video): ↑ ↓ ✕, or the current row's equalizer, go under the
+     text, so the title and the detail keep the whole column next to the thumbnail instead of giving it up
+     to them. */
   @container (max-width: 330px) {
     .row__text {
       padding-bottom: 30px;
@@ -247,11 +265,5 @@
       bottom: var(--row-pad-y);
       left: var(--row-text-x);
     }
-  }
-  .row__divider {
-    width: 1px;
-    height: 14px;
-    margin: 0 2px;
-    background: rgba(255, 255, 255, 0.14);
   }
 </style>

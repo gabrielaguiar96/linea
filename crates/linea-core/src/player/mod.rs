@@ -150,6 +150,12 @@ pub struct PlayerState {
     /// stay, and only that frame's `ready` counts, even when the page never saw the mode close in
     /// between (a hide and a reopen within one state tick).
     pub session: u64,
+    /// While `Loading`, the load plays once it can: its `Load` asked to play, or a `Play` came since, and
+    /// no `Pause`, `Stop`, hide or minimize after them, whether or not the frame was ready yet (a `Pause`
+    /// before it makes the waiting `Load` a cue, which the frame then cues instead of playing). `false` for
+    /// a cue (the queue restored when the mode opens) and outside `Loading`. The transport shows the
+    /// intent: pause while a play loads.
+    pub loading_plays: bool,
 }
 
 /// The IFrame API player state a report carries.

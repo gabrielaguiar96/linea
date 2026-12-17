@@ -21,14 +21,14 @@ export interface SurfaceInput {
 
 /**
  * - the YouTube mode open: `youtube`, before any other rule (the window grows to fit it);
- * - nothing playing: `idle`;
+ * - nothing playing: the locked bar stays a bar, otherwise `idle`;
  * - short (≤ 220 px) or the bar locked: `bar` (with or without lyrics);
  * - no lyrics: `nolyrics`, the fixed mini-player;
  * - otherwise the 1↔2 column morph: `wide` past its midpoint, `column` before.
  */
 export function surfaceFor(input: SurfaceInput): Surface {
   if (input.playerShown) return "youtube";
-  if (!input.hasTrack) return "idle";
+  if (!input.hasTrack) return input.dockLocked ? "bar" : "idle";
   if (isDockSurface(input.height, input.dockLocked)) return "bar";
   if (input.phase === "none") return "nolyrics";
   return twoColumnProgress(input.width) > 0.5 ? "wide" : "column";
@@ -114,7 +114,7 @@ export function resizeEvent(input: { surface: Surface; locked: boolean; height: 
  * Leaving the mode's window: where it goes, decided once, at the leave. While the track has no lyrics
  * (`wantsCompact`), straight to the mini-player, keeping the size it came back from (`compactFrom`, the
  * size the mini-player gives back when lyrics come); going to that size first and letting the
- * mini-player's rule shrink it after was two landings (measured: 960 × 600 → 600 × 600 → 320 × 590).
+ * mini-player's rule shrink it after was two landings (measured: 960 × 600 → 600 × 600 → the mini-player).
  * Otherwise back to where the mode was entered from (`back`), if anywhere.
  */
 export function playerExit(back: Size | null, size: Size, wantsCompact: boolean): { target: Size | null; compactFrom: Size | null } {
@@ -150,11 +150,21 @@ export function playerSizeToKeep(size: Size): [number, number] {
 }
 
 /**
- * Whether the window should be the fixed mini-player; `null` in the YouTube mode, where the rule
- * does nothing at all (releasing it would put back the 320 × 54 minimum under the player).
+ * Whether the window should be the fixed mini-player; `null` when the rule decides nothing and the
+ * window keeps the size it has:
+ * - in the YouTube mode, where the rule does nothing at all (releasing it would put back the 320 × 54
+ *   minimum under the player);
+ * - before the saved settings arrive (`settingsLoaded`): until then a locked bar reads as unlocked, and
+ *   a decision could pin the bar inside the mini-player's 320 × 528;
+ * - while the lyrics resolve: the window changes once, when the outcome is known (found: the size from
+ *   before the mini-player; none: the mini-player), never there and back while a slow lookup runs.
+ * Nothing playing is the mini-player too (spec 5.2, item 5), by the same rule and its debounce; the
+ * locked bar with nothing playing is the `bar` surface, which stays a bar.
  */
-export function compactFor(surface: Surface, lyricsPhase: string): boolean | null {
-  if (surface === "youtube") return null;
+export function compactFor(surface: Surface, lyricsPhase: string, settingsLoaded: boolean): boolean | null {
+  if (surface === "youtube" || !settingsLoaded) return null;
+  if (surface === "idle") return true;
+  if (lyricsPhase === "resolving") return null;
   return wantsCompact(lyricsPhase, false, surface === "bar");
 }
 

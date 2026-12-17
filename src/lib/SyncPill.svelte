@@ -1,31 +1,130 @@
 <!-- Origem: lyric-overlay-plus 346c2e17:src/lib/PlayingTwoCol.svelte (o selo `.ptc__approx` de "tempo aproximado", saído para um componente: o mesmo selo, no mesmo lugar, para a janela comum e o modo YouTube) -->
 <script lang="ts">
+  import Icon from "./Icon.svelte";
+  import { PILL } from "./look";
+
   /**
-   * The small pill over the lyrics: the old "approximate timing" pill (`.ptc__approx`), which also
-   * tells what the audio sync is doing (`syncPill`). One look and one place for every surface that
-   * shows lyrics: centred at the top of the lyrics' rectangle, in the band (`SYNC_PILL_CLEARANCE`)
-   * the lines' scroller starts below while it shows, so it never covers a line, and never catching
-   * a click. The parent is the rectangle and is positioned.
+   * The small pill over the lyrics: the old "approximate timing" pill (`.ptc__approx`), which also tells
+   * what the audio sync is doing (`syncPill`). One look and one place for every surface that shows lyrics:
+   * a 26 px pill at the start of the lyrics (`left`, their own inset), in the band reserved above them
+   * (`SYNC_PILL_BAND`), so it never covers a line and the lines never jump when it comes or goes. A ring
+   * before the text while a sync works: filled to the percent where the sync knows one (`percent`), spinning
+   * otherwise; a check once it is done. Its short text stands for a whole sentence (`label`, the step of a
+   * running sync), which it keeps as its `aria-label` and `title`: the pill takes the pointer only for that
+   * title, and a click on it does nothing. The parent is the lyrics' rectangle and is positioned.
    */
-  let { text, sync = false }: { text: string; /** A sync status (the e2e reads it by `data-sync-status`). */ sync?: boolean } = $props();
+  let {
+    text,
+    label = null,
+    percent = null,
+    kind = "plain",
+    top = PILL.top,
+    left,
+    right = left,
+    sync = false,
+  }: {
+    text: string;
+    /** The whole sentence the text stands for (`syncPillLabel`), or `null` where the text says it all. */
+    label?: string | null;
+    /** The percent a working sync knows (`syncPillPercent`): the ring fills to it instead of spinning. */
+    percent?: number | null;
+    kind?: "working" | "done" | "plain";
+    /** Its top in the band (`PILL.top`; beside the YouTube video, `pillTopOf`). */
+    top?: number;
+    /** Where the lyrics start, so the pill lines up with them. */
+    left: number;
+    /** Where the lyrics end: the pill is never wider than the room between. */
+    right?: number;
+    /** A sync status (the e2e reads it by `data-sync-status`). */
+    sync?: boolean;
+  } = $props();
+
+  /** The ring's radius in its 12 px box: the middle of its 1.5 px stroke. */
+  const RING_R = 5.25;
 </script>
 
-<span class="pill" data-sync-status={sync ? "" : undefined}>{text}</span>
+<span
+  class="pill"
+  role={label === null ? undefined : "status"}
+  aria-label={label ?? undefined}
+  title={label ?? undefined}
+  style:top="{top}px"
+  style:inset-inline-start="{left}px"
+  style:max-width="calc(100% - {left + right}px)"
+  style:height="{PILL.height}px"
+  style:background={PILL.fill}
+  style:color={PILL.text}
+  style:font-size="{PILL.textPx}px"
+  style:font-weight={PILL.weight}
+  data-sync-status={sync ? "" : undefined}
+>
+  {#if kind === "working" && percent !== null}
+    <svg class="pill__progress" viewBox="0 0 12 12" aria-hidden="true" data-pill-percent={Math.round(percent)}>
+      <circle cx="6" cy="6" r={RING_R} class="pill__track" />
+      <circle cx="6" cy="6" r={RING_R} class="pill__fill" pathLength="100" stroke-dasharray="{percent} 100" transform="rotate(-90 6 6)" />
+    </svg>
+  {:else if kind === "working"}
+    <span class="pill__ring" aria-hidden="true"></span>
+  {:else if kind === "done"}
+    <Icon name="check" size={12} />
+  {/if}
+  <span class="pill__text" data-contrast="meta">{text}</span>
+</span>
 
 <style>
   .pill {
     position: absolute;
-    top: 10px;
-    left: 50%;
     z-index: 2;
-    transform: translateX(-50%);
-    padding: 5px 10px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    box-sizing: border-box;
+    padding: 0 10px;
     border-radius: 999px;
-    background: rgba(0, 0, 0, 0.28);
-    color: rgba(255, 255, 255, 0.55);
-    font-size: 11px;
-    font-weight: 500;
     white-space: nowrap;
-    pointer-events: none;
+    /* The pill takes the pointer for its title (the whole sentence); a click on it does nothing. */
+    pointer-events: auto;
+    cursor: default;
+  }
+  .pill__text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .pill__ring {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    box-sizing: border-box;
+    border: 1.5px solid rgba(255, 255, 255, 0.3);
+    border-top-color: rgba(255, 255, 255, 0.9);
+    border-radius: 50%;
+    animation: pill-spin 0.9s linear infinite;
+  }
+  .pill__progress {
+    flex: none;
+    width: 12px;
+    height: 12px;
+  }
+  .pill__track,
+  .pill__fill {
+    fill: none;
+    stroke-width: 1.5;
+  }
+  .pill__track {
+    stroke: rgba(255, 255, 255, 0.3);
+  }
+  .pill__fill {
+    stroke: rgba(255, 255, 255, 0.9);
+  }
+  @keyframes pill-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pill__ring {
+      animation: none;
+    }
   }
 </style>

@@ -12,8 +12,11 @@ export interface SyncPillInput {
   sync: SyncStatus | null;
 }
 
-/** The pill's text now (`null`: no pill), read in a component's script (it holds a timer). */
-export function cuedSyncPill(read: () => SyncPillInput): { readonly text: string | null } {
+/**
+ * The pill's text now (`null`: no pill), read in a component's script (it holds a timer). With `hold`, a
+ * cue never goes (the gallery's fixtures: a shot of an ended sync must not depend on the clock).
+ */
+export function cuedSyncPill(read: () => SyncPillInput, options: { hold?: boolean } = {}): { readonly text: string | null } {
   const lines = $derived(read().lines);
   const text = $derived(syncPill(lines.length > 0, read().synced, read().sync));
   const cue = $derived(syncPillIsCue(read().synced, read().sync));
@@ -22,7 +25,7 @@ export function cuedSyncPill(read: () => SyncPillInput): { readonly text: string
     void text;
     void lines;
     shownMs = 0;
-    if (!cue || text === null) return;
+    if (!cue || text === null || options.hold) return;
     const timer = setTimeout(() => (shownMs = SYNC_CUE_MS), SYNC_CUE_MS);
     return () => clearTimeout(timer);
   });

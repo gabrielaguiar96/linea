@@ -1,7 +1,7 @@
 // Origem: lyric-overlay-plus 346c2e17:src/lib/wordHighlight.test.ts
 import { describe, expect, test } from "bun:test";
 import type { LyricLine, WordTimestamp } from "./instrumental";
-import { currentWordIndex, WORD_TONE_COLORS, wordJoiner, wordPieces } from "./wordHighlight";
+import { currentWordIndex, WORD_TONE_ALPHAS, WORD_TONE_COLORS, wordJoiner, wordPieces } from "./wordHighlight";
 
 /**
  * Portado de `LyricWordHighlightTests.swift`. Números e strings ABSOLUTOS:
@@ -72,6 +72,12 @@ describe("wordPieces — cores da varredura", () => {
     expect(WORD_TONE_COLORS.active).toBe("rgba(255,255,255,1)");
     expect(WORD_TONE_COLORS.upcoming).toBe("rgba(255,255,255,0.62)");
     expect(WORD_TONE_COLORS.upcoming).not.toBe(WORD_TONE_COLORS.active);
+  });
+
+  test("os alfas do painel são os das cores", () => {
+    for (const tone of ["active", "upcoming"] as const) {
+      expect(WORD_TONE_COLORS[tone]).toBe(`rgba(255,255,255,${WORD_TONE_ALPHAS[tone]})`);
+    }
   });
 
   test("a primeira palavra ativa já pinta ela mesma", () => {

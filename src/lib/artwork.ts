@@ -15,6 +15,9 @@ import { invoke } from "@tauri-apps/api/core";
  * de a lista aparecer — aqui a lista pede, então o freio fica no pedido.
  */
 
+/** O prefixo das capas do rig, `COVERS` em `fixtures.ts`. */
+const RIG_COVERS = "/fixture-covers/";
+
 const cache = new Map<string, Promise<string | null>>();
 
 const MAX_IN_FLIGHT = 6;
@@ -43,6 +46,9 @@ export function artworkDataUrl(imageUrl: string | null | undefined): Promise<str
   if (!imageUrl) return Promise.resolve(null);
   // Já é `data:` (fixture do rig): não há o que baixar.
   if (imageUrl.startsWith("data:")) return Promise.resolve(imageUrl);
+  // As capas do rig (`tests/fixtures/covers`, servidas pela galeria) já são a URL da própria imagem.
+  // Só o prefixo exato conta: qualquer outro caminho de disco continua pelo comando.
+  if (imageUrl.startsWith(RIG_COVERS)) return Promise.resolve(imageUrl);
   const hit = cache.get(imageUrl);
   if (hit) return hit;
   const pending = acquire()

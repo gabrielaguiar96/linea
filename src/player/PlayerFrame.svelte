@@ -3,7 +3,7 @@
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
   import { connectFrame, frameAttributes, type PlayerConfig } from "./frameBridge";
-  import { type Rect, videoFits } from "./layout";
+  import { type Rect, VIDEO_RADIUS, videoFits } from "./layout";
 
   /**
    * The frame that holds the YouTube player, at the video's rectangle and nothing over it. It exists
@@ -12,9 +12,21 @@
    * video's box is at least 480 × 270 (the page not laid out yet, or the window still growing into
    * the mode, never loads a smaller player); from then on it stays.
    *
-   * `placeholder` (the snapshot rig's `?fixture=`): an empty block of the same size, no network.
+   * Its rounded corners and its shadow, as drawn (lote 2, frames 5 and 6), are its ancestors', never
+   * anything over it: the box at the rectangle casts the shadow outside itself, and inside it a clip
+   * (`clip-path`, applied when the layers are composited, so the iframe's own layer is clipped too, as
+   * `.window-shape` clips the window) rounds the player's corners by `VIDEO_RADIUS`. The clip sits inside
+   * the shadow's box: a `clip-path` would cut its own element's shadow.
+   *
+   * `placeholder` (the snapshot rig's `?fixture=`): a block of the same size, no network, showing the
+   * current item's thumbnail (`thumbnail`) where the video would be, for the comparison with the design.
    */
-  let { rect, session, placeholder = false }: { rect: Rect; session: number; placeholder?: boolean } = $props();
+  let {
+    rect,
+    session,
+    placeholder = false,
+    thumbnail = null,
+  }: { rect: Rect; session: number; placeholder?: boolean; thumbnail?: string | null } = $props();
 
   const attributes = frameAttributes();
   let iframe = $state<HTMLIFrameElement | null>(null);
@@ -51,47 +63,65 @@
   });
 </script>
 
-{#if placeholder}
-  <div
-    class="frame"
-    data-yt-player
-    style:left="{rect.x}px"
-    style:top="{rect.y}px"
-    style:width="{rect.width}px"
-    style:height="{rect.height}px"
-  ></div>
-{:else if src !== null}
-  <iframe
-    bind:this={iframe}
-    class="frame"
-    data-yt-player
-    title="YouTube"
-    {src}
-    sandbox={attributes.sandbox}
-    allow={attributes.allow}
-    referrerpolicy={attributes.referrerpolicy}
-    style:left="{rect.x}px"
-    style:top="{rect.y}px"
-    style:width="{rect.width}px"
-    style:height="{rect.height}px"
-  ></iframe>
-{:else}
-  <div
-    class="frame"
-    style:left="{rect.x}px"
-    style:top="{rect.y}px"
-    style:width="{rect.width}px"
-    style:height="{rect.height}px"
-  ></div>
-{/if}
+<!-- The box at the video's rectangle: its shadow, and the clip that rounds what it holds. -->
+<div
+  class="frame"
+  style:left="{rect.x}px"
+  style:top="{rect.y}px"
+  style:width="{rect.width}px"
+  style:height="{rect.height}px"
+  style:--video-radius="{VIDEO_RADIUS}px"
+>
+  <div class="frame__clip">
+    {#if placeholder}
+      <div class="frame__video" data-yt-player>
+        {#if thumbnail}<img class="frame__thumbnail" src={thumbnail} alt="" />{/if}
+      </div>
+    {:else if src !== null}
+      <iframe
+        bind:this={iframe}
+        class="frame__video"
+        data-yt-player
+        title="YouTube"
+        {src}
+        sandbox={attributes.sandbox}
+        allow={attributes.allow}
+        referrerpolicy={attributes.referrerpolicy}
+      ></iframe>
+    {:else}
+      <div class="frame__video"></div>
+    {/if}
+  </div>
+</div>
 
 <style>
+  /* The shadow under the video, measured on the drawings: 25% darker at its bottom edge, gone ~27 px
+     below it, faint on its sides. Outside the box only: nothing of it is over the video. */
   .frame {
     position: absolute;
+    border-radius: var(--video-radius);
+    box-shadow: 0 9px 24px rgba(0, 0, 0, 0.32);
+  }
+  .frame__clip {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    border-radius: var(--video-radius);
+    clip-path: inset(0 round var(--video-radius));
+  }
+  .frame__video {
     display: block;
+    width: 100%;
+    height: 100%;
     margin: 0;
     padding: 0;
     border: 0;
     background: #000;
+  }
+  .frame__thumbnail {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
   }
 </style>

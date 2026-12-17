@@ -11,7 +11,7 @@ mod control;
 pub use player::frame;
 
 use app_state::{get_state, start_ticker, AppContext};
-use media_commands::{artwork_data_url, control_media};
+use media_commands::{artwork_data_url, control_media, retry_lyrics};
 use player::commands::{hide_main, player_add, player_choose, player_config, player_frame_ready, player_mode, player_queue, player_report, player_search};
 use settings::{get_settings, set_settings};
 use tauri::Manager;
@@ -25,6 +25,7 @@ pub fn run() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         get_state,
         control_media,
+        retry_lyrics,
         artwork_data_url,
         get_settings,
         set_settings,
@@ -43,6 +44,7 @@ pub fn run() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         get_state,
         control_media,
+        retry_lyrics,
         artwork_data_url,
         get_settings,
         set_settings,

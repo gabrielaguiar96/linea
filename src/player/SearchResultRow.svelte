@@ -1,50 +1,54 @@
-<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/SearchResultRow.svelte (miniatura de 48 → 128 × 72, a do YouTube, com a capa quadrada da música inteira no centro sobre a própria capa desfocada; o cartão toca e um ＋ ao lado põe na fila, só onde há fila; a etiqueta diz "Música" ou "Vídeo", como no YouTube Music; sem álbum, spinner de navegação nem seleção por teclado) -->
+<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/SearchResultRow.svelte (miniatura de 48 → 128 × 72, a do YouTube, com a capa quadrada da música inteira no centro sobre a própria capa desfocada; o cartão toca e um ＋ ao lado põe na fila, nas duas janelas; o tipo diz "Música" ou "Vídeo" na linha de detalhe, como no YouTube Music, sem pílula; a linha é solta sobre o fundo, sem cartão; sem álbum, spinner de navegação nem seleção por teclado) -->
 <script lang="ts">
   import Icon from "../lib/Icon.svelte";
   import { artworkDataUrl } from "../lib/artwork";
-  import { QUEUE_ROW_OPACITY, formatTime } from "../lib/design";
+  import { formatTime } from "../lib/design";
   import { t } from "../lib/i18n";
+  import { LIST, SEARCH } from "../lib/look";
   import type { SearchResult } from "../lib/state";
-  import { RESULT_CARD_PADDING_Y } from "./searchFit";
+  import { addButton } from "./addButton";
+  import { fitText } from "./ellipsize";
   import { songBackdropOf } from "./songArt";
   import { THUMB } from "./thumb";
 
   /**
-   * One search result: the same glass card as the queue's row (in the old app both lists were the
-   * same row design). Pressing the card plays the video (added next, and played); the ＋ at the
-   * card's right, on the title's row, adds it to the end of the queue, and is left out where no queue
-   * is shown (`onAdd` absent: the regular window). The ＋ stays there at every width the mode allows
-   * (the narrowest card is the 320 px panel beside the video, `PANEL_MIN`): the title gives way
-   * beside it, and the subtitle (badge, channel, length) takes the text's whole width under both.
-   * The play button is an empty button that covers the whole card, laid under the card's content
-   * (the content lets the pointer through to it), because a button cannot hold another button, the
-   * ＋. The thumbnail, which also starts playback, is 128 × 72 (YouTube's rule: at least 120 × 70).
-   * A song's art is square: it is shown whole, centred, over a blurred copy of itself
-   * that fills the plate, so neither the cover is cropped nor the card gets bars. The badge says
-   * which of the two it is, as YouTube Music does ("Song" / "Video").
+   * One search result, a loose row on the window's background (no card, no glass: the hover lights it
+   * with `LIST.highlight`). Pressing the row plays the video (added next, and played); the ＋ adds it to the
+   * end of the queue, in both windows (the regular window's queue is the one the YouTube mode shows under
+   * "Up next"), and shows ✓ for `SEARCH.addedMs` once the queue has it; a press while the add is in flight
+   * or while ✓ shows is ignored (`addButton`). The title is one line, cut with "…"
+   * by graphemes (`fitText`, which keeps the whole title as the node's name and `title`); the row's play
+   * button is named with it too.
+   *
+   * Where the ＋ sits is one rule, by the row's width (`SEARCH.addBesideMin`, 374 px): in a row that wide or
+   * wider (the panel below the video; beside it from 398 px) it is centred on the row at its right, as drawn
+   * (lote 2, frame 7), and both lines give way beside it; in a narrower one (the column's 356 px rows; the
+   * panel beside the video, 288 to 397 px; the 320 px windows; the narrowest row is 264 px) it sits on the
+   * title's row, the title gives way beside it, and the detail line (kind, channel, length) takes the text's
+   * whole width under both, so the drawn detail shows whole. There the ＋ never sets the title row's
+   * height: the row is the title's line (`LIST.titleLine`), so the two baselines are 16 px apart as drawn,
+   * and the ＋ hangs over it, lifted `SEARCH.addLift` so it clears the detail's ink.
+   *
+   * The play button is an empty button that covers the whole row, laid under the row's content (the content
+   * lets the pointer through to it), because a button cannot hold another button, the ＋. The thumbnail,
+   * which also starts playback, is 128 × 72 (YouTube's rule: at least 120 × 70). A song's art is square: it
+   * is shown whole, centred, over a blurred copy of itself that fills the plate, so neither the cover is
+   * cropped nor the row gets bars. The detail says which of the two it is, as YouTube Music does ("Song" /
+   * "Video"), as plain text.
    */
-  let { result, onPlay, onAdd }: { result: SearchResult; onPlay: () => void; onAdd?: () => void } = $props();
+  let { result, onPlay, onAdd }: { result: SearchResult; onPlay: () => void; onAdd?: () => Promise<unknown> } = $props();
 
-  /** `SearchResultsList.swift` in the `fullBleed` branch. */
-  const ROW = {
-    thumbRadius: 8,
-    cardRadius: 12,
-    gap: 12,
-    paddingX: 10,
-    paddingY: RESULT_CARD_PADDING_Y,
-    titleSize: 15,
-    subtitleSize: 12.5,
-    subtitleOpacity: 0.62,
-  } as const;
+  /** The row's own numbers (the lists' are `LIST`'s and `SEARCH`'s): the 10 px sides and the 8 px above and below make its 88. */
+  const ROW = { gap: 12, paddingX: 10, paddingY: LIST.rowPadY, addGap: 8, addIcon: 12 } as const;
 
   let hovering = $state(false);
   let thumb = $state<string | null>(null);
   /** A song's blurred copy, blurred on a canvas (`songArt.ts` says why never by a CSS `filter`). */
   let backdrop = $state<string | null>(null);
-
-  /** `rowGlass`: `emphasized ? min(1, base + 0.06) : base`. */
-  const fill = $derived(hovering ? Math.min(1, QUEUE_ROW_OPACITY + 0.06) : QUEUE_ROW_OPACITY);
-  const strokeTop = $derived(hovering ? 0.32 : 0.18);
+  /** The ＋ shows ✓: the queue took this result a moment ago. */
+  let added = $state(false);
+  /** The ＋'s rule (`addButton`): one add per press, none while one is in flight or ✓ shows. */
+  const adder = addButton((value) => (added = value));
 
   // Thumbnails as `data:`, in the page's memory only (the command keeps i.ytimg.com off the disk).
   $effect(() => {
@@ -64,22 +68,33 @@
       cancelled = true;
     };
   });
+
+  // The row unmounted: ✓ is never shown nor reverted on it again, even by an add still in flight.
+  $effect(() => () => adder.dispose());
+
+  /** Adds the result; ✓ only once the queue has it (a refused add shows nothing). */
+  function add() {
+    if (onAdd) adder.press(onAdd);
+  }
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="row"
+  class:has-add={onAdd !== undefined}
   style:gap="{ROW.gap}px"
   style:padding="{ROW.paddingY}px {ROW.paddingX}px"
-  style:border-radius="{ROW.cardRadius}px"
-  style:--row-fill="rgba(255,255,255,{fill})"
-  style:--row-stroke-top="rgba(255,255,255,{strokeTop})"
+  style:border-radius="{LIST.radius}px"
+  style:background={hovering ? LIST.highlight : "none"}
+  style:--add="{SEARCH.add}px"
+  style:--add-gap="{ROW.addGap}px"
+  style:--add-lift="{SEARCH.addLift}px"
   onmouseenter={() => (hovering = true)}
   onmouseleave={() => (hovering = false)}
 >
   <button class="row__play" type="button" aria-label="{t('play')}: {result.title}" data-action="resultPlay" onclick={onPlay}></button>
   <span class="row__body" style:gap="{ROW.gap}px">
-    <span class="row__thumb" style:width="{THUMB.width}px" style:height="{THUMB.height}px" style:border-radius="{ROW.thumbRadius}px" data-thumb>
+    <span class="row__thumb" style:width="{THUMB.width}px" style:height="{THUMB.height}px" style:border-radius="{LIST.thumbRadius}px" data-thumb>
       {#if thumb && result.kind === "song"}
         {#if backdrop}<img class="row__backdrop" src={backdrop} alt="" data-song-backdrop />{/if}
         <img class="row__square" src={thumb} alt="" data-square />
@@ -88,56 +103,57 @@
       {/if}
     </span>
     <span class="row__text">
-      <span class="row__head">
-        <span class="row__title" style:font-size="{ROW.titleSize}px" data-title>{result.title}</span>
+      <span class="row__head" style:height="{LIST.titleLine}px">
+        <span
+          class="row__title"
+          style:font-size="{LIST.titlePx}px"
+          style:line-height="{LIST.titleLine}px"
+          data-contrast={hovering ? "lit-meta" : "meta"}
+          data-content
+          data-title
+          use:fitText={result.title}
+        ></span>
         {#if onAdd}
-          <button class="row__add" type="button" aria-label={t("addToQueue")} title={t("addToQueue")} data-action="resultAdd" onclick={onAdd}>
-            <Icon name="plus" size={13} />
+          <button
+            class="row__add"
+            type="button"
+            style:background={SEARCH.addFill}
+            aria-label={t(added ? "addedToQueue" : "addToQueue")}
+            title={t(added ? "addedToQueue" : "addToQueue")}
+            data-action="resultAdd"
+            data-added={added ? "" : undefined}
+            onclick={add}
+          >
+            <Icon name={added ? "check" : "plus"} size={ROW.addIcon} contrast={hovering ? "lit-control" : "control"} />
           </button>
         {/if}
       </span>
-      <span class="row__subtitle" style:font-size="{ROW.subtitleSize}px" style:color="rgba(255,255,255,{ROW.subtitleOpacity})">
-        <!-- In the old card the badge sat at the right end; beside a 128 px thumbnail and the ＋, a
-             320 px panel has no room left there, so it opens the subtitle line, under the ＋. -->
-        <span class="row__badge" data-kind={result.kind}>{t(result.kind === "song" ? "songBadge" : "videoBadge")}</span>
-        <!-- The channel gives way, never the length: a narrow card cuts the channel's name to "…" and
-             keeps "· 3:45" whole. -->
-        <span class="row__meta"><span class="row__channel" data-channel>{result.channel}</span><span class="row__duration" data-duration>&nbsp;· {formatTime(result.durationMs)}</span></span>
+      <!-- The kind opens the detail line, as plain text; the channel gives way, never the length: a
+           narrow row cuts the channel's name to "…" and keeps "· 3:45" whole. -->
+      <span
+        class="row__detail"
+        style:font-size="{SEARCH.detailPx}px"
+        style:line-height="{SEARCH.detailLine}px"
+        style:color="rgba(255,255,255,{LIST.detailAlpha})"
+        data-contrast={hovering ? "lit-meta" : "meta"}
+      >
+        <span class="row__kind" data-kind={result.kind}>{t(result.kind === "song" ? "songBadge" : "videoBadge")}</span>&nbsp;·&nbsp;<span class="row__meta"><span class="row__channel" data-channel data-content use:fitText={result.channel}></span><span class="row__duration" data-duration>&nbsp;· {formatTime(result.durationMs)}</span></span>
       </span>
     </span>
   </span>
 </div>
 
 <style>
-  /* `AlbumGlassSurface.rowGlass`, the same as the queue's row. */
+  /* The row's width picks where the ＋ sits (`SEARCH.addBesideMin`). */
   .row {
     position: relative;
     display: flex;
     flex: none;
     align-items: center;
-    background: var(--row-fill);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-  }
-  .row::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border: 1px solid transparent;
-    border-radius: inherit;
-    background: linear-gradient(to bottom, var(--row-stroke-top), rgba(255, 255, 255, 0.05)) border-box;
-    mask:
-      linear-gradient(#000 0 0) content-box,
-      linear-gradient(#000 0 0);
-    -webkit-mask:
-      linear-gradient(#000 0 0) content-box,
-      linear-gradient(#000 0 0);
-    mask-composite: exclude;
-    -webkit-mask-composite: xor;
-    pointer-events: none;
+    container-type: inline-size;
   }
 
-  /* The whole card plays: a button under the content, which lets pointers through to it (only the
+  /* The whole row plays: a button under the content, which lets pointers through to it (only the
      ＋ takes its own). */
   .row__play {
     position: absolute;
@@ -191,75 +207,75 @@
     display: flex;
     flex: 1;
     flex-direction: column;
-    gap: 2px;
     min-width: 0;
   }
-  /* The title and the ＋ share a row; the ＋ is centred on it and the title gives way. */
+  /* The title and, in a narrow row, the ＋ share a row, the title's line tall: the ＋ is centred on it,
+     lifted a little (`--add-lift`), and hangs over its edges; the title gives way beside it. */
   .row__head {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--add-gap);
     min-width: 0;
   }
+  /* One line: `fitText` cuts it to its room by graphemes, "…" and all. */
   .row__title {
     flex: 1;
     min-width: 0;
-    display: -webkit-box;
     overflow: hidden;
+    white-space: nowrap;
     font-weight: 600;
     color: #fff;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
   }
-  .row__subtitle {
+  .row__detail {
     display: flex;
     align-items: center;
-    gap: 6px;
     min-width: 0;
+    white-space: nowrap;
+  }
+  .row__kind {
+    flex: none;
   }
   .row__meta {
     display: flex;
     min-width: 0;
-    white-space: nowrap;
   }
+  /* `fitText` cuts the name to its room, "…" and all, so the gap to the length is the same in every row. */
   .row__channel {
     min-width: 0;
     overflow: hidden;
-    text-overflow: ellipsis;
   }
   .row__duration {
     flex: none;
   }
 
-  /* `.caption2`: ~11 px regular, the old "vídeo" badge. */
-  .row__badge {
-    flex: none;
-    padding: 1px 5px;
-    border-radius: 999px;
-    font-size: 11px;
-    color: rgba(255, 255, 255, 0.65);
-    white-space: nowrap;
-    background: rgba(255, 255, 255, 0.1);
-  }
-
-  /* The old queue row's control capsule, with one button. */
+  /* The ＋: white on the 14% disc, taking its own pointer. */
   .row__add {
     display: grid;
     flex: none;
     place-items: center;
-    width: 30px;
-    height: 30px;
+    width: var(--add);
+    height: var(--add);
     padding: 0;
     border: 0;
     border-radius: 50%;
-    color: rgba(255, 255, 255, 0.75);
-    background: rgba(255, 255, 255, 0.08);
+    color: #fff;
     cursor: pointer;
     pointer-events: auto;
+    position: relative;
+    top: calc(-1 * var(--add-lift));
   }
-  .row__add:hover {
-    color: #fff;
-    background: rgba(255, 255, 255, 0.16);
+
+  /* A row wide enough (`SEARCH.addBesideMin`, 374 px; the query reads the row's content box, the 374 less
+     its 10 px sides): the ＋ centred on the row at its right, as drawn, and both lines giving way beside it. */
+  @container (min-width: 354px) {
+    .has-add .row__text {
+      padding-right: calc(var(--add) + var(--add-gap));
+    }
+    .row__add {
+      position: absolute;
+      top: 50%;
+      right: 0;
+      transform: translateY(-50%);
+    }
   }
 </style>

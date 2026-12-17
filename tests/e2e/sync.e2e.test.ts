@@ -18,6 +18,7 @@ import { join, resolve } from "node:path";
 import { run } from "../../tools/linea-ctl";
 import { STRINGS } from "../../src/lib/i18n";
 import { startLrclibFake } from "../media/lrclib-fake";
+import { PILL_READ, PILL_TEXT, type PillRead } from "./pill-probe";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
 const ctl = (...argv: string[]) => run(argv, { port });
@@ -30,9 +31,11 @@ type State = {
   player: { queue: unknown[]; status: { status: string } } | null;
 };
 const state = async () => (await ctl("state")).output as State;
-const dom = async () => ((await ctl("dom")).output as { html?: string })?.html ?? "";
-/** The glass pill over the lyrics (`syncPill`), as the page shows it. */
-const pill = async () => /data-sync-status[^>]*>([^<]*)</.exec(await dom())?.[1] ?? null;
+const evaluate = async (expression: string) => ((await ctl("eval", expression)).output as { value?: string } | null)?.value ?? "";
+/** The pill over the lyrics (`syncPill`), as the page shows it: its text, read from the element. */
+const pill = async () => JSON.parse((await evaluate(PILL_TEXT)) || "null") as string | null;
+/** The pill's text and label in one read (`PILL_READ`). */
+const pillRead = async () => JSON.parse((await evaluate(PILL_READ)) || "null") as PillRead;
 
 const FIXTURES = resolve(import.meta.dir, "../media/fixtures");
 const AUDIO = join(FIXTURES, "sync-fixture.m4a");
@@ -226,7 +229,7 @@ describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background",
     }
   }, 180_000);
 
-  test("plain_lyrics_show_the_sync_steps_until_the_audio_times_them", async () => {
+  test("plain_lyrics_show_syncing_with_its_steps_in_the_label_until_the_audio_times_them", async () => {
     expect(process.platform).toBe("linux");
     expect(process.env.LINEA_YT_FAKE).toBe("1");
     expect(lrclibUrl).toBeTruthy();
@@ -236,7 +239,17 @@ describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background",
     const PLAIN = { ...TRACK, title: "Linea sync plain" };
     const lrclib = startLrclibFake(Number(new URL(lrclibUrl!).port), { ...PLAIN, lrc: LRC, plain: true });
     const syncing = [STRINGS.en.syncing, STRINGS["pt-BR"].syncing];
+    // The label of a running sync: the whole sentence, then its step (`syncPillLabel`).
+    const isStepLabel = (label: string) =>
+      (["en", "pt-BR"] as const).some((loc) => {
+        const s = STRINGS[loc];
+        const prefix = `${s.syncingFull} · `;
+        if (!label.startsWith(prefix)) return false;
+        const step = label.slice(prefix.length);
+        return [s.syncStepFinding, s.syncStepDownloading, s.syncStepListening].includes(step) || new RegExp(`^${s.syncStepPreparing} \\d+%$`).test(step);
+      });
     const seen = new Set<string>();
+    const labels = new Set<string>();
     try {
       expect((await ctl("fake", "--clear")).code).toBe(0);
       expect((await ctl("player", "audio", VIDEO, AUDIO)).code).toBe(0);
@@ -259,19 +272,26 @@ describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background",
       expect((await ctl("action", "pause")).code).toBe(0);
       expect((await state()).lyrics.document?.synced).toBe(false);
 
-      // While the sync runs over lyrics without timing, the pill says so and names the step.
+      // While the sync runs over lyrics without timing, the pill says "Syncing", and its label (`aria-label`,
+      // also its `title`) says the step.
       let last = await state();
       const deadline = Date.now() + 150_000;
       while (Date.now() < deadline) {
         last = await state();
-        const text = await pill();
-        if (text !== null && syncing.some((s) => text.startsWith(s))) seen.add(text);
+        const read = await pillRead();
+        if (read !== null && syncing.some((s) => read.text.startsWith(s))) {
+          seen.add(read.text);
+          if (read.label !== null) labels.add(read.label);
+        }
         if (last.lyrics.sync?.status === "corrected" || last.lyrics.sync?.status === "unavailable") break;
         await Bun.sleep(100);
       }
-      console.log(`pill texts seen: ${JSON.stringify([...seen])}`);
+      console.log(`pill texts seen: ${JSON.stringify([...seen])}; labels: ${JSON.stringify([...labels])}`);
       if (last.lyrics.sync?.status !== "corrected") console.log(`sync: ${JSON.stringify(last.lyrics.sync)}\napp.log:\n${appLogTail()}`);
-      expect(seen.size).toBeGreaterThan(0);
+      // The text is the one word, never the step; every label seen is the sentence and a step.
+      expect([...seen].every((text) => syncing.includes(text))).toBe(true);
+      expect(labels.size).toBeGreaterThan(0);
+      expect([...labels].filter((label) => !isStepLabel(label))).toEqual([]);
 
       // Timed by the audio: the lyrics are synced now, and the pill says where the timing came from.
       expect(last.lyrics.sync).toEqual({ status: "corrected" });

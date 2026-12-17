@@ -1228,6 +1228,39 @@ fn adding_and_playing_with_the_mode_closed_opens_it() {
 }
 
 #[test]
+fn adding_without_playing_with_the_mode_closed_only_adds() {
+    // The regular window's ＋ (`player_add` with `play: false`): the result joins the queue and is saved,
+    // and nothing else happens: the mode stays closed, nothing loads or plays, the status stays.
+    let rig = Rig::new(Queue::default());
+    let state = rig.player.add(vec![item("x")], false, false);
+    assert_eq!(rig.take(), [], "no Show, no Load");
+    assert!(!state.shown && !state.visible);
+    assert_eq!(state.status, PlayerStatus::Idle);
+    assert_eq!(state.current, None, "nothing becomes current");
+    assert_eq!(state.queue.len(), 1);
+    assert_eq!(rig.saves(), 1, "saved, so the queue the mode opens with has it");
+
+    // A queue restored with a current item, and a mode left after playing: the same.
+    let rig = playing(&["a", "b"], 1);
+    rig.player.leave();
+    rig.take();
+    let before = rig.player.state();
+    let saves = rig.saves();
+    let state = rig.player.add(vec![item("x")], false, false);
+    assert_eq!(rig.take(), [], "no Show, no Load, no Play");
+    assert!(!state.shown);
+    assert_eq!(state.status, before.status, "paused when it left, paused still");
+    assert_eq!(state.current, Some(1), "the current item stays");
+    let ids: Vec<_> = state.queue.iter().map(|i| i.video_id.as_str()).collect();
+    assert_eq!(ids, ["a", "b", "x"], "appended at the end");
+    assert_eq!(rig.saves(), saves + 1);
+    // Opening the mode afterwards cues the current item, as always: the added one waits in "Up next".
+    rig.player.show();
+    rig.player.frame_ready(rig.player.state().session);
+    assert_eq!(rig.take(), [PlayerCommand::Show, load("b", false, 10_000)]);
+}
+
+#[test]
 fn a_playing_report_that_does_not_move_holds_the_clock() {
     // An ad (or a stall) that reports PLAYING with the content's time frozen: two reports a snapshot
     // apart at the same position say the content is not moving, and the clock holds there instead of
@@ -1450,4 +1483,62 @@ fn a_slow_load_or_a_cue_is_never_the_anti_bot_screen() {
     rig.at(at);
     rig.player.report(report("b", ReportedState::Unstarted, 0, at));
     assert_eq!(rig.player.state().status, PlayerStatus::Loading);
+}
+
+#[test]
+fn loading_says_whether_the_load_will_play() {
+    let loading = |rig: &Rig| {
+        let state = rig.player.state();
+        (state.status, state.loading_plays)
+    };
+    // A play: the `Load` waiting for the frame, then sent once it is up, until the video plays.
+    let rig = Rig::new(queue_of(&["a", "b"]));
+    rig.player.queue(QueueOp::Play { index: 0 });
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, true), "the frame is coming up");
+    rig.player.frame_ready(rig.player.state().session);
+    assert_eq!(rig.take(), [PlayerCommand::Show, load("a", true, 0)]);
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, true));
+    rig.player.report(report("a", ReportedState::Playing, 0, T));
+    assert_eq!(loading(&rig), (PlayerStatus::Playing, false), "only while loading");
+
+    // A cue: the queue restored when the mode opens loads without playing; a play asked for meanwhile
+    // makes it a play.
+    let rig = restored_at_42s();
+    rig.player.show();
+    rig.player.frame_ready(rig.player.state().session);
+    assert_eq!(rig.take(), [PlayerCommand::Show, load("b", false, 42_000)]);
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, false));
+    assert!(rig.player.act(PlaybackAction::Play, T));
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, true));
+
+    // A minimize while a play loads pauses it: no play is wanted any more, waiting or sent.
+    let rig = Rig::new(queue_of(&["a", "b"]));
+    rig.player.queue(QueueOp::Play { index: 0 });
+    rig.player.set_window(true, true);
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, false), "the waiting Load became a cue");
+    let rig = Rig::new(queue_of(&["a", "b"]));
+    rig.player.queue(QueueOp::Play { index: 0 });
+    rig.player.frame_ready(rig.player.state().session);
+    rig.player.set_window(true, true);
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, false));
+
+    // A pause pressed while the frame comes up holds: the waiting Load becomes a cue, the transport shows
+    // ▶, and the frame cues the item once it is ready instead of playing it.
+    let rig = Rig::new(queue_of(&["a", "b"]));
+    rig.player.queue(QueueOp::Play { index: 0 });
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, true));
+    assert!(rig.player.act(PlaybackAction::Pause, T));
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, false), "the pause is not dropped");
+    rig.player.frame_ready(rig.player.state().session);
+    assert_eq!(rig.take(), [PlayerCommand::Show, load("a", false, 0)], "cued, not played");
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, false));
+    // A play asked for after it plays again.
+    assert!(rig.player.act(PlaybackAction::Play, T));
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, true));
+
+    // A seek while the frame comes up keeps the play.
+    let rig = Rig::new(queue_of(&["a", "b"]));
+    rig.player.queue(QueueOp::Play { index: 0 });
+    assert!(rig.player.act(PlaybackAction::Seek(5_000), T));
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, true), "a seek is no pause");
 }

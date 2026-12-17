@@ -179,6 +179,11 @@ impl Inner {
             PlayerCommand::Pause | PlayerCommand::Seek { .. } | PlayerCommand::Stop => {
                 if !matches!(command, PlayerCommand::Seek { .. }) {
                     self.unstarted_since = None; // no play wanted: the unstarted count ends
+                    // A `Load` still waiting for the frame becomes a cue, as a minimize makes it: the
+                    // pause (or stop) holds once the frame is up, and the transport shows ▶ meanwhile.
+                    if let Some(PlayerCommand::Load { play, .. }) = &mut self.pending {
+                        *play = false;
+                    }
                 }
                 if self.frame_ready {
                     if matches!(command, PlayerCommand::Seek { .. }) {
@@ -290,6 +295,17 @@ impl Inner {
             visible: self.visible(),
             frame_ready: self.frame_ready,
             session: self.session,
+            loading_plays: self.status == PlayerStatus::Loading && self.play_wanted(),
+        }
+    }
+
+    /// A play is wanted for the load not started yet: the waiting `Load`'s `play` (a `Play` sets it; a
+    /// `Pause`, a `Stop` or a minimize clears it), or, once it reached the frame, a play asked for in sight
+    /// since (`unstarted_since`).
+    fn play_wanted(&self) -> bool {
+        match &self.pending {
+            Some(PlayerCommand::Load { play, .. }) => *play,
+            _ => self.unstarted_since.is_some(),
         }
     }
 }
@@ -640,10 +656,7 @@ impl YouTubePlayer {
             if !minimized {
                 return;
             }
-            inner.unstarted_since = None;
-            if let Some(PlayerCommand::Load { play, .. }) = &mut inner.pending {
-                *play = false;
-            }
+            // The `Pause` also makes a waiting `Load` a cue and ends the unstarted count (`send`).
             inner.send(PlayerCommand::Pause, fx);
         });
     }

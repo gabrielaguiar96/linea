@@ -8,13 +8,16 @@
   import DockBar from "./lib/DockBar.svelte";
   import FloatingPanel from "./lib/FloatingPanel.svelte";
   import IdleScreen from "./lib/IdleScreen.svelte";
+  import NoLyricsScreen from "./lib/NoLyricsScreen.svelte";
   import PlayingTwoCol from "./lib/PlayingTwoCol.svelte";
   import { activeLineId } from "./lib/activeLine";
   import { artworkDataUrl } from "./lib/artwork";
   import { COMPACT_DEBOUNCE_MS, COMPACT_SIZE, restoreStillValid } from "./lib/autoCompact";
-  import { DOCK_DEFAULT_HEIGHT } from "./lib/dock";
-  import { PFB_FIXTURES } from "./lib/fixtures";
+  import { DOCK_DEFAULT_HEIGHT, nextLyricLine } from "./lib/dock";
+  import { fixtureFor } from "./lib/fixtures";
+  import { IDLE } from "./lib/look";
   import { type Hold, armHold, consumeHold, seekArrived } from "./lib/hold";
+  import { retryLyrics, retryShown } from "./lib/retry";
   import { instrumentalDisplayLines, instrumentalEndsAtMs, type LyricLine } from "./lib/instrumental";
   import { interpolatedPositionMs } from "./lib/playhead";
   import { type Stamp, stamped } from "./lib/stamp";
@@ -35,8 +38,8 @@
     surfaceFor,
   } from "./lib/surface";
   import { type SurfaceAction, toControl } from "./lib/surfaceAction";
+  import { syncPillKind, syncPillLabel, syncPillPercent } from "./lib/syncPill";
   import { cuedSyncPill } from "./lib/syncPillCue.svelte";
-  import { columnSplit, twoColumnProgress } from "./lib/twoColumn";
   import { currentWordIndex } from "./lib/wordHighlight";
   import RegularWindow from "./player/RegularWindow.svelte";
   import YouTubeSurface from "./player/YouTubeSurface.svelte";
@@ -44,8 +47,12 @@
   type Size = { width: number; height: number };
   type Settings = WindowSettings;
 
-  /** `?fixture=<name>` renders a fixed surface (the snapshot rig); it changes nothing else. */
-  const fixture = PFB_FIXTURES[new URLSearchParams(location.search).get("fixture") ?? ""] ?? null;
+  /** `?fixture=<name>&tone=<dark|light|white|thumbnail>` renders a fixed surface (the snapshot rig); it changes nothing else. */
+  const fixture = (() => {
+    const query = new URLSearchParams(location.search);
+    const tone = query.get("tone");
+    return fixtureFor(query.get("fixture") ?? "", tone === "light" || tone === "white" || tone === "thumbnail" ? tone : "dark");
+  })();
 
   let view = $state(initialView);
   /** The cover as loaded, stamped with its URL: shown only while that URL is the track's. */
@@ -53,6 +60,9 @@
   let now = $state(Date.now());
   let size = $state<Size>({ width: window.innerWidth, height: window.innerHeight });
   let settings = $state<Settings>({ dockLocked: false, lastTallSize: null, lastPlayerSize: null });
+  /** The saved settings have arrived: before that a locked bar reads as unlocked, so the mini-player's
+   *  rule decides nothing (`compactFor`). */
+  let settingsLoaded = $state(false);
   /** After a seek, show the target until the player reports it (or a few reports pass). */
   let seekHold = $state<Hold<number> | null>(null);
   /** After play/pause, show the asked state until the player reports it: the state arrives at 4 Hz,
@@ -60,7 +70,7 @@
   let playHold = $state<Hold<boolean> | null>(null);
   let seekShownAt = $state<{ positionMs: number; atMs: number } | null>(null);
 
-  const hasTrack = $derived(fixture !== null || view.title !== null);
+  const hasTrack = $derived(fixture ? (fixture.hasTrack ?? true) : view.title !== null);
   const lyrics = $derived(fixture ? { phase: fixture.lyricsPhase ?? "found", cause: fixture.noLyricsCause ?? "track" } : lyricsPhaseFor(view.status));
   // Strings, so they only notify when they change: `lyrics` is a new object at every state tick
   // (4 Hz), and an effect keyed on it would restart before its debounce ever fired.
@@ -68,7 +78,16 @@
   /** Linea's YouTube player: the fixture's queue in the rig, the state's otherwise. */
   const player = $derived<WirePlayer | null>(
     fixture?.youtube
-      ? { queue: fixture.youtube.queue, current: fixture.youtube.current, status: fixture.youtube.status, shown: true, visible: true, frameReady: true, session: 0 }
+      ? {
+          queue: fixture.youtube.queue,
+          current: fixture.youtube.current,
+          status: fixture.youtube.status,
+          shown: true,
+          visible: true,
+          frameReady: true,
+          session: 0,
+          loadingPlays: fixture.youtube.status.status === "loading" && fixture.isPlaying,
+        }
       : view.player,
   );
   const playerShown = $derived(player?.shown ?? false);
@@ -81,12 +100,11 @@
         ? "wide"
         : surfaceFor({ width: size.width, height: size.height, hasTrack, phase: lyricsPhase, dockLocked: settings.dockLocked, playerShown }),
   );
-  /** The bar's width: the cover column's (`columnSplit`), all of a one-column window; the idle
-   *  screen has no columns. */
-  const chromeWidth = $derived(surface === "idle" ? size.width : columnSplit(size.width, size.height, twoColumnProgress(size.width)).cover);
+  /** The top bar's width: the whole window's, on every surface that has it. */
+  const chromeWidth = $derived(size.width);
 
   /** The play/pause button: what it shows and what a press asks (`transportPlaying` owns the rule). */
-  const playing = $derived(fixture ? false : (playHold?.target ?? transportPlaying(view)));
+  const playing = $derived(fixture ? fixture.isPlaying : (playHold?.target ?? transportPlaying(view)));
   /** Whether the clock moves: the playhead and the seek display follow it, never the button, so a
    *  clock the player holds (a stalled ad) keeps holding the lyrics. */
   const clockMoves = $derived(fixture ? false : (playHold?.target ?? view.clock?.playing ?? false));
@@ -106,8 +124,12 @@
   // The surfaces add instrumental rows; the active line is resolved over that same list.
   const displayLines = $derived(instrumentalDisplayLines(lines, { synced, approximateTiming: false, durationMs }));
   const currentLineId = $derived(fixture ? (synced ? fixture.currentLineId : null) : activeLineId(displayLines, positionMs, offsetMs, synced));
-  // The pill over the lyrics: one rule (`syncPill`, its cue) and one owner, for both surfaces.
-  const pill = cuedSyncPill(() => ({ lines, synced, sync }));
+  // The pill over the lyrics: one rule (`syncPill`, its cue) and one owner, for both surfaces. The
+  // gallery holds an ended sync's cue, so its shot never depends on the clock.
+  const pill = cuedSyncPill(() => ({ lines, synced, sync }), { hold: fixture !== null });
+  const pillShown = $derived(
+    pill.text === null ? null : { text: pill.text, kind: syncPillKind(synced, sync), label: syncPillLabel(synced, sync), percent: syncPillPercent(sync) },
+  );
   const currentIndex = $derived(displayLines.findIndex((line) => line.id === currentLineId));
   const currentLine = $derived(currentIndex >= 0 ? displayLines[currentIndex] : null);
 
@@ -118,9 +140,11 @@
     title: fixture?.title ?? view.title ?? "",
     artist: fixture?.artist ?? view.artist ?? "",
     cover: fixture?.cover ?? cover,
-    // Every fixture cover is an image (`data:` SVG): the same path as a real cover, tint included.
+    // Every fixture cover is an image (a JPEG the gallery serves): the same path as a real cover, tint included.
     coverIsCss: false,
   });
+  /** The lines' auxiliary lines (the romanization and the translation, plan 6): only the gallery's for now. */
+  const aux = $derived(fixture?.aux ?? null);
 
   /** Bumped at every action: a refusal only clears the holds of the action it answers. */
   let actionGeneration = 0;
@@ -143,6 +167,24 @@
       // The player refused: stop showing what it would have done.
       if (!applied && generation === actionGeneration) clearHolds();
     });
+  }
+
+  /** "Try again" on lyrics that did not load: the track it was pressed on, from the press until the
+   *  state shows its lyrics or the core answers "not found" (`retryShown`); shown only while that track
+   *  is the one playing (the gallery's fixture sets it, since no one presses there). */
+  let retryingTrack = $state<string | null>(null);
+  const retrying = $derived(fixture ? (fixture.retrying ?? false) : retryShown(retryingTrack, trackKey(view), lyricsPhase));
+  // The lyrics shown, or another track: the press is over.
+  $effect(() => {
+    if (retryingTrack !== null && !retryShown(retryingTrack, trackKey(view), lyricsPhase)) retryingTrack = null;
+  });
+  async function retryNow() {
+    if (retrying) return;
+    const track = trackKey(view);
+    retryingTrack = track;
+    // Found: kept until the state shows the lyrics (the next tick), so the pill never comes back enabled.
+    const found = await retryLyrics();
+    if (!found && retryingTrack === track) retryingTrack = null;
   }
 
   function seekToFraction(fraction: number) {
@@ -188,6 +230,9 @@
     });
   }
 
+  /** The gallery's expand: the bar draws the button, nothing resizes. */
+  const noop = () => {};
+
   function expand() {
     inWindow(async () => {
       const [width, height] = settings.lastTallSize ?? [600, 600];
@@ -202,7 +247,7 @@
   $effect(() => {
     if (fixture) return;
     // The YouTube mode has its own size and minimum: the mini-player rule stays out of it.
-    const compact = compactFor(surface, lyricsPhase);
+    const compact = compactFor(surface, lyricsPhase, settingsLoaded);
     if (compact === null) return;
     const timer = setTimeout(() => {
       inWindow(async () => {
@@ -269,7 +314,7 @@
       const appWindow = getCurrentWindow();
       saveSettings({ ...settings, lastPlayerSize: playerSizeToKeep(size) });
       // Where to: still no lyrics, straight to the mini-player (one landing); else back where it came from.
-      const exit = playerExit(sizeBeforePlayer, size, compactFor(surface, lyricsPhase) === true);
+      const exit = playerExit(sizeBeforePlayer, size, compactFor(surface, lyricsPhase, settingsLoaded) === true);
       sizeBeforePlayer = null;
       await appWindow.setMinSize(new LogicalSize(MIN_SIZE.width, MIN_SIZE.height));
       // Set before asking: the event that answers the request may come before `setSize` resolves.
@@ -291,10 +336,12 @@
     if (!fixture) void invoke<WirePlayer>("player_queue", { op }).catch(() => {});
   }
 
-  /** A search result into the queue: "Play" puts it next and plays it, "Add" appends it. One call
-   *  each: Rust adds and plays in one step, and builds the queue item from the result. */
-  function addResult(result: SearchResult, play: boolean) {
-    if (!fixture) void invoke<WirePlayer>("player_add", { result, next: play, play }).catch(() => {});
+  /** A search result into the queue: "Play" puts it next and plays it, "Add" (the ＋ of both windows)
+   *  appends it and plays nothing, with the mode open or closed. One call each: Rust adds and plays in
+   *  one step, and builds the queue item from the result. Resolves once the queue has it. */
+  function addResult(result: SearchResult, play: boolean): Promise<unknown> {
+    if (fixture) return Promise.resolve();
+    return invoke<WirePlayer>("player_add", { result, next: play, play });
   }
 
   function playerMode(open: boolean) {
@@ -339,11 +386,15 @@
   onMount(() => {
     if (!fixture) {
       void invoke<WireState>("get_state").then(onState);
-      void invoke<Settings>("get_settings").then((saved) => {
-        settings = saved;
-        // Closed as a bar: open as a bar.
-        if (saved.dockLocked) inWindow(() => resize({ width: size.width, height: DOCK_DEFAULT_HEIGHT }));
-      });
+      void invoke<Settings>("get_settings")
+        .then((saved) => {
+          settings = saved;
+          // Closed as a bar: open as a bar.
+          if (saved.dockLocked) inWindow(() => resize({ width: size.width, height: DOCK_DEFAULT_HEIGHT }));
+        })
+        .catch(() => {})
+        // Unreadable settings are the defaults (unlocked): the rule may decide then too.
+        .finally(() => (settingsLoaded = true));
     }
     const stop = fixture ? Promise.resolve(() => {}) : listen<WireState>("linea://state", (event) => onState(event.payload));
     const onResize = () => {
@@ -384,12 +435,15 @@
         calibrationOffsetMs: offsetMs,
         phase: lyrics.phase,
         cause: lyrics.cause,
-        syncText: pill.text,
+        pill: pillShown,
       }}
-      isPlaying={fixture?.youtube ? fixture.youtube.status.status === "playing" : playing}
-      fixture={fixture?.youtube ? { tab: fixture.youtube.tab, query: fixture.youtube.query, results: fixture.youtube.results } : null}
+      {durationMs}
+      isPlaying={fixture?.youtube ? transportPlaying({ videoId: "", player, clock: null }) : playing}
+      onRetry={fixture ? noop : retryNow}
+      {retrying}
+      fixture={fixture?.youtube ? { tab: fixture.youtube.tab, query: fixture.youtube.query, results: fixture.youtube.results, searching: fixture.youtube.searching, error: fixture.youtube.error } : null}
       onQueue={queueOp}
-      onPlayResult={(result) => addResult(result, true)}
+      onPlayResult={(result) => void addResult(result, true).catch(() => {})}
       onAddResult={(result) => addResult(result, false)}
       onPlayPause={() => act({ kind: "playPause" })}
       onPrevious={() => act({ kind: "previous" })}
@@ -406,10 +460,11 @@
   {:else if surface === "bar"}
     <DockBar
       title={shown.title}
+      {hasTrack}
       cover={shown.cover}
-      coverIsCss={shown.coverIsCss}
       currentLine={currentLine?.text ?? null}
       currentLineData={currentLine}
+      nextLine={nextLyricLine(displayLines, currentIndex)}
       currentLineEndsAtMs={currentIndex >= 0 ? instrumentalEndsAtMs(displayLines, currentIndex) : null}
       currentWordIndex={currentWordIndex(displayLines, currentLineId, positionMs - offsetMs)}
       isPlaying={playing}
@@ -420,10 +475,10 @@
       onPrevious={() => act({ kind: "previous" })}
       onNext={() => act({ kind: "next" })}
       expandDestination={settings.lastTallSize && settings.lastTallSize[0] > 760 ? "twoColumn" : "oneColumn"}
-      onExpand={fixture ? undefined : expand}
+      onExpand={fixture ? noop : expand}
     />
   {:else}
-    <FloatingPanel>
+    <FloatingPanel background={surface === "idle" ? IDLE.background : undefined}>
       <!-- The bar and its search (`RegularWindow`); the surface under it, given the search to show in
            the lyrics' place. -->
       <RegularWindow
@@ -437,27 +492,51 @@
         onMinimize={() => {
           if (!fixture) void getCurrentWindow().minimize();
         }}
-        onDock={surface === "nolyrics" ? undefined : fixture ? () => {} : dock}
+        onDock={surface === "nolyrics" || surface === "idle" ? undefined : fixture ? noop : dock}
+        onAddResult={(result) => addResult(result, false)}
+        queue={fixture?.regular?.queue?.items ?? player?.queue ?? []}
+        current={fixture?.regular?.queue ? fixture.regular.queue.current : (player?.current ?? null)}
+        onQueue={queueOp}
+        opening={fixture?.regular?.panel}
       >
         {#snippet content(panel)}
           {#if surface === "idle"}
             <IdleScreen onOpenPlayer={() => playerMode(true)} />
+          {:else if surface === "nolyrics"}
+            <NoLyricsScreen
+              title={shown.title}
+              artist={shown.artist}
+              cover={shown.cover}
+              cause={lyrics.cause}
+              {positionMs}
+              {durationMs}
+              isPlaying={playing}
+              onPlayPause={() => act({ kind: "playPause" })}
+              onPrevious={() => act({ kind: "previous" })}
+              onNext={() => act({ kind: "next" })}
+              onSeek={fixture ? undefined : seekToFraction}
+              onRetry={fixture ? noop : retryNow}
+              {retrying}
+              {panel}
+            />
           {:else}
             <PlayingTwoCol
               title={shown.title}
               artist={shown.artist}
+              {hasTrack}
               isPlaying={playing}
               {positionMs}
               {durationMs}
               calibrationOffsetMs={offsetMs}
               cover={shown.cover}
-              coverIsCss={shown.coverIsCss}
               {lines}
               lyricsSynced={synced}
-              syncText={pill.text}
+              pill={pillShown}
+              reserveBand={lines.length > 0}
+              {aux}
+              layout={surface === "wide" ? "wide" : "column"}
               {currentLineId}
               lyricsPhase={lyrics.phase}
-              noLyricsCause={lyrics.cause}
               onPlayPause={() => act({ kind: "playPause" })}
               onPrevious={() => act({ kind: "previous" })}
               onNext={() => act({ kind: "next" })}

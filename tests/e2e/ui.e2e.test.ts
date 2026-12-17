@@ -3,11 +3,17 @@
 // Runs with LINEA_E2E=1 through scripts/headless/run-linux.sh, like base.e2e.test.ts (and, like it,
 // with the lyric sources on a local fake).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
+import { COMPACT_SIZE } from "../../src/lib/autoCompact";
 import { STRINGS } from "../../src/lib/i18n";
+import { COLUMN_ANCHOR, anchorScrollTop } from "../../src/lib/playingLayout";
+import { hardCuts } from "../../scripts/snapshots/check";
 import { startLyricsFake } from "./lyrics-fake";
-import { type Pill, PILL_PROBE, clear } from "./pill-probe";
+import { SYNC_PILL_BAND } from "../../src/lib/syncPill";
+import { type Pill, PILL_PROBE, PILL_TEXT, clear } from "./pill-probe";
+import { RECORDER, between, resizes, windowIsWith } from "./resize-recorder";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
 const ctl = (...argv: string[]) => run(argv, { port });
@@ -35,6 +41,24 @@ async function until(condition: () => Promise<boolean>, timeoutMs = HANG): Promi
 }
 
 const surfaceIs = (surface: string) => until(async () => (await dom()).includes(`data-surface="${surface}"`));
+const surfaceNow = () => evaluate("document.getElementById('linea')?.dataset.surface ?? ''");
+
+/** The window at `size`, without asking for it (`windowIsWith`). */
+const windowIs = windowIsWith(until, windowSize);
+
+/** The window at `size`, asked again while something else still moves it: the mini-player of a moment
+ *  ago is fixed until its rule lets go (`COMPACT_DEBOUNCE_MS` after the lyrics come), and gives back the
+ *  size it had then. */
+const windowAt = (size: { width: number; height: number }) =>
+  until(async () => {
+    const now = await windowSize();
+    if (now.width === size.width && now.height === size.height) return true;
+    expect((await ctl("window", "--size", `${size.width}x${size.height}`)).code).toBe(0);
+    return false;
+  });
+const COLUMN = { width: 600, height: 600 };
+/** How long a check that nothing happens watches. */
+const QUIET_MS = 1_000;
 const activeLine = async () => /data-line="([^"]+)"[^>]*data-active="true"/.exec(await dom())?.[1] ?? null;
 
 async function play(title: string, positionMs: number, status = "found") {
@@ -43,6 +67,68 @@ async function play(title: string, positionMs: number, status = "found") {
 }
 
 const playing = async () => (await state()).nowPlaying?.playing;
+
+/** How many times app.log (run-linux.sh keeps the app's stderr in `$LINEA_CACHE_DIR/app.log`) has `line`. */
+function appLogCount(line: string): number {
+  const file = join(process.env.LINEA_CACHE_DIR ?? "", "app.log");
+  return existsSync(file) ? readFileSync(file, "utf8").split(line).length - 1 : 0;
+}
+
+/** app.log's hub lines from the last one that has `mark` on. */
+function appLogFrom(mark: string): string {
+  const file = join(process.env.LINEA_CACHE_DIR ?? "", "app.log");
+  if (!existsSync(file)) return "(no app.log)";
+  const lines = readFileSync(file, "utf8").split("\n");
+  let at = 0;
+  lines.forEach((line, i) => {
+    if (line.includes(mark)) at = i;
+  });
+  return lines.slice(at).filter((line) => line.includes("linea_core::playback")).join("\n");
+}
+
+/**
+ * The lyrics' scroller as the follow sees it: its width, height and scroll, the current line's box, the
+ * fade it draws and, for each line drawn (`visibility` visible), its rows of text in the window, each
+ * trimmed to its line box, less those over the line above's clip (`measure.ts`'s reading), for `hardCuts`.
+ */
+const SCROLLER = `JSON.stringify((() => {
+  const s = document.querySelector('[data-lyrics-scroller]');
+  const row = s && s.querySelector('[data-line][data-active="true"]');
+  if (!s || !row) return null;
+  const r = s.getBoundingClientRect();
+  const fade = { y: r.top, height: r.height, top: +s.dataset.fadeTop, bottom: +s.dataset.fadeBottom, clear: +s.dataset.fadeClear, power: +s.dataset.fadePower };
+  const lines = [...s.querySelectorAll('[data-line]')].filter((l) => getComputedStyle(l).visibility === 'visible').map((l) => {
+    const rows = [];
+    const walker = document.createTreeWalker(l, NodeFilter.SHOW_TEXT);
+    // The line above's rows over its clip (\`data-clip-top\`, px into its box) are not drawn.
+    const clipY = l.hasAttribute('data-clip-top') ? l.getBoundingClientRect().top + Number(l.getAttribute('data-clip-top')) : -Infinity;
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!n.textContent.trim()) continue;
+      const lineHeight = parseFloat(getComputedStyle(n.parentElement).lineHeight);
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      for (const q of range.getClientRects()) {
+        if (!q.width || !q.height || (q.top + q.bottom) / 2 < clipY) continue;
+        const trim = lineHeight < q.height ? (q.height - lineHeight) / 2 : 0;
+        rows.push({ x: q.left, y: q.top + trim, width: q.width, height: q.height - 2 * trim });
+      }
+    }
+    return { label: l.dataset.line, fade, rows };
+  });
+  return { width: s.clientWidth, height: s.clientHeight, scrollTop: s.scrollTop, offsetTop: row.offsetTop, offsetHeight: row.offsetHeight, fadeTop: fade.top, lines };
+})())`;
+type Scroller = {
+  width: number;
+  height: number;
+  scrollTop: number;
+  offsetTop: number;
+  offsetHeight: number;
+  fadeTop: number;
+  lines: Parameters<typeof hardCuts>[0];
+};
+const scroller = async () => JSON.parse((await evaluate(SCROLLER)) || "null") as Scroller | null;
+/** How far the scroll is from the one that rests the current line at the column's anchor (`COLUMN_ANCHOR`). */
+const offAnchor = (s: Scroller) => Math.abs(s.scrollTop - anchorScrollTop({ offsetTop: s.offsetTop, offsetHeight: s.offsetHeight }, COLUMN_ANCHOR, s.height, s.fadeTop));
 
 /** The app's page process (WebKitGTK's web process): a descendant of `LINEA_APP_PID` (run-linux.sh). */
 function pageProcess(): number | null {
@@ -67,7 +153,7 @@ function pageProcess(): number | null {
 }
 
 describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floating window, in the background", () => {
-  let lyrics: { stop: () => void } | null = null;
+  let lyrics: { release: (title: string) => void; stop: () => void } | null = null;
   beforeAll(() => {
     lyrics = startLyricsFake();
   });
@@ -76,13 +162,32 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
   test("each_size_shows_its_surface", async () => {
     await play("the cure", 60_000);
     for (const [size, surface] of [["420x640", "column"], ["820x480", "wide"], ["600x90", "bar"], ["600x600", "column"]] as const) {
-      expect((await ctl("window", "--size", size)).code).toBe(0);
+      const [width, height] = size.split("x").map(Number);
+      expect(await windowAt({ width, height })).toBe(true);
       expect(await surfaceIs(surface)).toBe(true);
     }
   }, TEST_LIMIT);
 
+  test("crossing_the_switch_back_and_forth_leaves_one_transport", async () => {
+    // The switch is a short fade of the new layout, with no exit: the old one goes at once, so a quick
+    // run across the line (750) never leaves two transports mounted.
+    await play("the cure", 60_000);
+    // Asked after the track plays: run alone, the app opens on nothing playing, the fixed mini-player.
+    expect(await windowAt({ width: 740, height: 560 })).toBe(true);
+    for (const size of ["740x560", "760x560", "740x560", "760x560"]) expect((await ctl("window", "--size", size)).code).toBe(0);
+    expect(await surfaceIs("wide")).toBe(true);
+    const transports = () => evaluate("String(document.querySelectorAll('[data-action=playPause]').length)");
+    expect(await until(async () => (await transports()) === "1")).toBe(true);
+    await Bun.sleep(500);
+    expect(await transports()).toBe("1");
+    const before = await playing();
+    expect((await ctl("click", "[data-action=playPause]")).code).toBe(0);
+    expect(await until(async () => (await playing()) !== before)).toBe(true);
+  }, TEST_LIMIT);
+
   test("the_bar_sits_over_the_cover_column_and_never_over_the_lyrics", async () => {
     await play("the cure", 60_000);
+    expect(await windowAt({ width: 420, height: 640 })).toBe(true);
     const rects = async () =>
       JSON.parse(
         await evaluate(
@@ -106,9 +211,15 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
       // Again: back to the lyrics.
       expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
       expect(await until(async () => (await rects()).input === null)).toBe(true);
+      // ≡ opens Linea's queue in the same place, lit while it shows; again, back to the lyrics.
+      const queueShown = () => evaluate("String(!!document.querySelector('.ptc__panel') && !!document.querySelector('[data-player-tab=queue][aria-selected=true]'))");
+      expect((await ctl("click", "[data-player-tab=queue]")).code).toBe(0);
+      expect(await until(async () => (await queueShown()) === "true")).toBe(true);
+      expect((await ctl("click", "[data-player-tab=queue]")).code).toBe(0);
+      expect(await until(async () => (await queueShown()) === "false")).toBe(true);
     }
-    // 🔍 is the bar's one pill: the key's ⚙ went with the key.
-    expect(await evaluate("JSON.stringify([...document.querySelectorAll('[data-player-tab]')].map((e) => e.dataset.playerTab))")).toBe(JSON.stringify(["search"]));
+    // ≡ and 🔍 are the bar's tabs: no ♫ (the window is the lyrics), and the key's ⚙ went with the key.
+    expect(await evaluate("JSON.stringify([...document.querySelectorAll('[data-player-tab]')].map((e) => e.dataset.playerTab))")).toBe(JSON.stringify(["queue", "search"]));
     // The dock bar has no top bar.
     expect((await ctl("window", "--size", "600x90")).code).toBe(0);
     expect(await surfaceIs("bar")).toBe(true);
@@ -142,7 +253,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     expect(await surfaceIs("nolyrics")).toBe(true);
     expect(await until(async () => {
       const { width, height } = await windowSize();
-      return width === 320 && height === 590;
+      return width === 320 && height === 528;
     })).toBe(true);
     await play("the cure", 60_000);
     expect(await until(async () => {
@@ -150,6 +261,126 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
       return width === 600 && height === 600;
     })).toBe(true);
     expect(await surfaceIs("column")).toBe(true);
+  }, TEST_LIMIT);
+
+  test("nothing_playing_is_the_mini_player_and_a_song_brings_the_size_back", async () => {
+    await play("the cure", 60_000);
+    expect(await windowAt(COLUMN)).toBe(true);
+    expect((await ctl("fake", "--clear")).code).toBe(0);
+    expect(await windowIs(COMPACT_SIZE)).toBe(true);
+    expect(await surfaceIs("idle")).toBe(true);
+    await play("the cure", 60_000);
+    expect(await windowIs(COLUMN)).toBe(true);
+    expect(await surfaceIs("column")).toBe(true);
+  }, TEST_LIMIT);
+
+  test("a_track_change_through_nothing_never_resizes_the_window", async () => {
+    // A player that lets the track go for a moment between two songs: nothing playing for less than the
+    // mini-player's debounce (`COMPACT_DEBOUNCE_MS`, 600 ms: two 250 ms state ticks plus a margin, since a
+    // gap shorter than a tick can show for two) never moves the window (Review Focus 5).
+    await play("the cure", 60_000);
+    expect(await windowAt(COLUMN)).toBe(true);
+    expect(await surfaceIs("column")).toBe(true);
+    await evaluate(RECORDER);
+    const last = async () => (await resizes(evaluate)).at(-1)?.[0] ?? 0;
+    const pageNow = async () => Number(await evaluate("Math.round(performance.now())"));
+    expect(await until(async () => (await pageNow()) - (await last()) >= QUIET_MS)).toBe(true);
+    const mark = await pageNow();
+    expect((await ctl("fake", "--clear")).code).toBe(0);
+    // The page's surface, read every ~20 ms (the state comes every 250 ms) until nothing plays; the next
+    // song at that same moment, so it comes within the debounce even a tick late.
+    const deadline = Date.now() + HANG;
+    while ((await surfaceNow()) !== "idle" && Date.now() < deadline) await Bun.sleep(20);
+    await ctl("fake", "--title", "plain song", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "15000");
+    expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
+    await Bun.sleep(QUIET_MS);
+    const moved = between(await resizes(evaluate), mark);
+    console.log(`MEASURE through nothing ${process.platform}: ${JSON.stringify(moved)} window ${JSON.stringify(await windowSize())}`);
+    expect(moved).toEqual([]);
+    const size = await windowSize();
+    expect({ width: size.width, height: size.height }).toEqual(COLUMN);
+  }, TEST_LIMIT);
+
+  test("retry_now_finds_the_lyrics_that_failed", async () => {
+    // LRCLIB is down for the flaky song until the test lets it up: the lyrics did not load and wait for a
+    // retry (the core's own come with backoff, `retry_delay`, and fail too while it is down), and the
+    // screen offers "Try again", which asks the core now. While LRCLIB is down the lyrics can only be
+    // waiting, so the press reaches `retry_lyrics` while they are, however late a loaded machine runs it.
+    await play("the cure", 60_000);
+    expect(await windowAt(COLUMN)).toBe(true);
+    const RETRIED = "lyrics retried now";
+    const retriedBefore = appLogCount(RETRIED);
+    expect((await ctl("fake", "--title", "flaky song", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "15000")).code).toBe(0);
+    const pillEnabled = async () => (await evaluate("String(document.querySelector('[data-action=retryLyrics]')?.disabled === false)")) === "true";
+    expect(await until(pillEnabled)).toBe(true);
+    expect((await ctl("click", "[data-action=retryLyrics]")).code).toBe(0);
+    // The press asked the core while the lyrics waited: `retry_lyrics` writes this line only then (hub.rs).
+    // Read from the log, never from the clock.
+    const asked = await until(async () => appLogCount(RETRIED) === retriedBefore + 1);
+    // A red says why: the hub's lines from this track on (its detection, each resolution, the retry).
+    if (!asked) console.log(`app.log from the flaky song:\n${appLogFrom("title=flaky song")}`);
+    expect(asked).toBe(true);
+    // Its lookup failed too (LRCLIB is still down): the answer comes back and the pill is enabled again.
+    expect(await until(pillEnabled)).toBe(true);
+    // LRCLIB comes back: the next press finds the lyrics (unless the core's own retry got there first,
+    // which is why the click's answer is not checked).
+    lyrics!.release("flaky song");
+    const released = Date.now();
+    await ctl("click", "[data-action=retryLyrics]");
+    expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
+    console.log(`MEASURE retry now ${process.platform}: found ${Date.now() - released} ms after LRCLIB came back`);
+    // Lyrics: the mini-player gives the window back.
+    expect(await windowIs(COLUMN)).toBe(true);
+    expect(await surfaceIs("column")).toBe(true);
+  }, TEST_LIMIT);
+
+  test("the_search_over_no_lyrics_leaves_its_margins_dragging", async () => {
+    // With the search open, the panel stacks over the bottom block: the 20 px sides, the 18 px foot and
+    // the gap between the panel and the block hold no control, so they drag the window (Tauri drags only
+    // when the element under the press carries the mark itself).
+    await play("zzqx linea sem letra", 0, "not-found");
+    expect(await surfaceIs("nolyrics")).toBe(true);
+    expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+    expect(await until(async () => (await dom()).includes("data-search-input"))).toBe(true);
+    const probe = `JSON.stringify((() => {
+      const b = document.querySelector('[data-optic="bottom-block"]').getBoundingClientRect();
+      const mid = (b.top + b.bottom) / 2;
+      const points = { left: [b.left / 2, mid], right: [(b.right + innerWidth) / 2, mid], foot: [innerWidth / 2, (b.bottom + innerHeight) / 2], gap: [innerWidth / 2, b.top - 4] };
+      return Object.fromEntries(Object.entries(points).map(([name, [x, y]]) => {
+        const el = document.elementFromPoint(x, y);
+        return [name, !!el && el.hasAttribute('data-tauri-drag-region')];
+      }));
+    })())`;
+    expect(JSON.parse(await evaluate(probe))).toEqual({ left: true, right: true, foot: true, gap: true });
+    expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+    expect(await until(async () => !(await dom()).includes("data-search-input"))).toBe(true);
+  }, TEST_LIMIT);
+
+  test("from_nothing_playing_a_slow_song_without_lyrics_never_moves_the_window", async () => {
+    // The lookup outlasts the mini-player's debounce (1.5 s against 600 ms): while the lyrics resolve the
+    // window keeps its size, and the outcome (no lyrics: the mini-player) is where it already is.
+    await play("the cure", 60_000);
+    expect(await windowAt(COLUMN)).toBe(true);
+    expect((await ctl("fake", "--clear")).code).toBe(0);
+    expect(await windowIs(COMPACT_SIZE)).toBe(true);
+    expect(await surfaceIs("idle")).toBe(true);
+    await evaluate(RECORDER);
+    const last = async () => (await resizes(evaluate)).at(-1)?.[0] ?? 0;
+    const pageNow = async () => Number(await evaluate("Math.round(performance.now())"));
+    expect(await until(async () => (await pageNow()) - (await last()) >= QUIET_MS)).toBe(true);
+    const mark = await pageNow();
+    const asked = Date.now();
+    await play("slow song without lyrics", 0, "not-found");
+    console.log(`MEASURE slow lookup ${process.platform}: not-found ${Date.now() - asked} ms after the track`);
+    expect(await surfaceIs("nolyrics")).toBe(true);
+    await Bun.sleep(QUIET_MS);
+    const moved = between(await resizes(evaluate), mark);
+    console.log(`MEASURE slow no lyrics ${process.platform}: ${JSON.stringify(moved)} window ${JSON.stringify(await windowSize())}`);
+    expect(moved).toEqual([]);
+    expect(await windowIs(COMPACT_SIZE)).toBe(true);
+    // Lyrics again: the size from before the mini-player, once.
+    await play("the cure", 60_000);
+    expect(await windowIs(COLUMN)).toBe(true);
   }, TEST_LIMIT);
 
   test("transport_buttons_drive_the_player", async () => {
@@ -189,14 +420,38 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     })).toBe(true);
   }, TEST_LIMIT);
 
+  test("a_width_only_resize_keeps_the_current_line_at_its_anchor", async () => {
+    // At a fixed height the column's type stays at its 40 px cap from about 507 px wide, so a drag of
+    // the width rewraps the lines while the font, the height and the current line stay: the follow (and
+    // the lines the edges hide) must still run again, or the current line rests where the old wrap put
+    // it. Paused, so no new line re-runs the follow for it.
+    expect((await ctl("fake", "--title", "wrap song", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "60000", "--paused")).code).toBe(0);
+    expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
+    expect(await windowAt({ width: 600, height: 600 })).toBe(true);
+    expect(await surfaceIs("column")).toBe(true);
+    let before: Scroller | null = null;
+    expect(await until(async () => (before = await scroller()) !== null && offAnchor(before) <= 2)).toBe(true);
+    expect(await windowAt({ width: 700, height: 600 })).toBe(true);
+    let after: Scroller | null = null;
+    expect(await until(async () => (after = await scroller()) !== null && after.width > before!.width)).toBe(true);
+    // The follow lands on the next tick: give it the quiet time, then read where the line rests.
+    await until(async () => offAnchor((after = (await scroller())!)) <= 2, QUIET_MS);
+    console.log(`MEASURE width-only resize ${process.platform}: ${JSON.stringify({ before: { ...before!, lines: undefined }, after: { ...after!, lines: undefined } })}`);
+    // The resize moved the current line in its scroller (the lines above it rewrapped): else this proves nothing.
+    expect(Math.abs(after!.offsetTop - before!.offsetTop)).toBeGreaterThan(2);
+    expect(after!.height).toBe(before!.height);
+    expect(offAnchor(after!)).toBeLessThanOrEqual(2);
+    expect(hardCuts(after!.lines)).toEqual([]);
+  }, TEST_LIMIT);
+
   test("plain lyrics whose sync found no audio say plainly they have no timing", async () => {
     // LINEA_SYNC_OFFLINE=1 and no audio given: the sync ends `unavailable`, deterministically.
-    await ctl("window", "--size", "380x600");
     await play("plain song", 15_000);
+    expect(await windowAt({ width: 380, height: 600 })).toBe(true);
     expect(await until(async () => (await state()).lyrics.sync?.status === "unavailable")).toBe(true);
     const shown = await state();
     expect(shown.lyrics.document?.synced).toBe(false);
-    const pill = async () => /data-sync-status[^>]*>([^<]*)</.exec(await dom())?.[1] ?? null;
+    const pill = async () => JSON.parse((await evaluate(PILL_TEXT)) || "null") as string | null;
     expect(await until(async () => {
       const text = await pill();
       return text === STRINGS.en.unsynced || text === STRINGS["pt-BR"].unsynced;
@@ -221,9 +476,9 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     // A duration of 0 is a player that has not read it: no sync session can start (no upload is
     // the equivalent without one), and after the hub's wait (`DURATION_WAIT_MS`, 5 s) the sync is
     // unavailable, so the grey lines say why.
-    await ctl("window", "--size", "380x600");
     await ctl("fake", "--title", "plain song no duration", "--artist", "Olivia Rodrigo", "--duration", "0", "--position", "15000");
     expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
+    expect(await windowAt({ width: 380, height: 600 })).toBe(true);
     expect((await state()).lyrics.document?.synced).toBe(false);
     let sync: unknown = null;
     const said = await until(async () => {
@@ -233,7 +488,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     }, 15_000);
     console.log(`MEASURE no-duration ${process.platform}: ${JSON.stringify(sync)}`);
     expect(said).toBe(true);
-    const pill = async () => /data-sync-status[^>]*>([^<]*)</.exec(await dom())?.[1] ?? null;
+    const pill = async () => JSON.parse((await evaluate(PILL_TEXT)) || "null") as string | null;
     expect(await until(async () => {
       const text = await pill();
       return text === STRINGS.en.unsynced || text === STRINGS["pt-BR"].unsynced;
@@ -244,9 +499,12 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     // The same rule as the YouTube mode (`syncPill`, App's `cuedSyncPill`): with no audio
     // (LINEA_SYNC_OFFLINE=1) the sync of timed lyrics ends `unavailable`, and the pill says the
     // timing is the lyrics source's for 4 s, as the old "approximate timing" pill did; then it goes,
-    // and its band with it.
+    // and its band stays: the lines never jump when the pill comes or goes.
+    // Asked before the track too, so the cue is laid out at this size from its first frame when the
+    // window is free; after it, for a run alone, which opens on the fixed mini-player of nothing playing.
     await ctl("window", "--size", "820x560");
     await play("the cure", 15_000);
+    expect(await windowAt({ width: 820, height: 560 })).toBe(true);
     const source = [STRINGS.en.syncUnavailable, STRINGS["pt-BR"].syncUnavailable];
     let seen: Pill | null = null;
     expect(await until(async () => {
@@ -262,6 +520,29 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     const gone = JSON.parse(await evaluate(PILL_PROBE)) as Pill;
     console.log(`MEASURE cue ${process.platform}: gone after ${Date.now() - shownAt} ms, ${JSON.stringify(gone)}`);
     expect(Date.now() - shownAt).toBeGreaterThanOrEqual(2_500);
-    expect(gone.scrollerTop).toBe(0);
+    expect(gone.scrollerTop).toBe(SYNC_PILL_BAND);
+  }, TEST_LIMIT);
+
+  test("the_bottom_block_and_the_bar_are_always_shown", async () => {
+    // The owner's rule (2026-12-16): the transport, the title and the bar never wait for the pointer.
+    // No mouse event at all here: each is laid out and fully opaque at rest.
+    await play("the cure", 60_000);
+    expect(await windowAt({ width: 380, height: 600 })).toBe(true);
+    expect(await surfaceIs("column")).toBe(true);
+    // Shown means: the opacity multiplied up every ancestor is 1 (a fade on a parent, the old hover
+    // and idle look, would hide it all the same), not `visibility: hidden`, and inside the window.
+    type Shown = { height: number; opacity: number; visibility: string; inside: boolean };
+    const shown = async () =>
+      JSON.parse(
+        await evaluate(
+          "JSON.stringify(['[data-action=playPause]', '[data-optic=bottom-block] [data-contrast=meta]', '[data-action=hideWindow]'].map((s) => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); let opacity = 1; for (let a = e; a; a = a.parentElement) opacity *= +getComputedStyle(a).opacity; return { height: r.height, opacity, visibility: getComputedStyle(e).visibility, inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight }; }))",
+        ),
+      ) as (Shown | null)[];
+    let seen: (Shown | null)[] = [];
+    expect(await until(async () => {
+      seen = await shown();
+      return seen.every((e) => e !== null && e.height > 0 && e.opacity === 1 && e.visibility !== "hidden" && e.inside);
+    })).toBe(true);
+    console.log(`MEASURE always shown ${process.platform}: ${JSON.stringify(seen)}`);
   }, TEST_LIMIT);
 });

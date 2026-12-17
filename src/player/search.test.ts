@@ -67,4 +67,10 @@ describe("search session", () => {
     expect(calls).toBe(0);
     expect(rig.get()).toMatchObject({ query: "the cure", results: [RESULT], searching: false });
   });
+
+  test("the_rig_can_start_searching_or_failed", () => {
+    expect(createSearchSession(null, { query: "x", searching: true }).get().searching).toBe(true);
+    expect(createSearchSession(null, { error: "network" }).get().error).toBe("network");
+    expect(createSearchSession(null, null).get()).toEqual({ query: "", results: null, error: null, searching: false });
+  });
 });

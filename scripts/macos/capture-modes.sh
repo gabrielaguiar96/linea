@@ -2,13 +2,22 @@
 # Capture the real floating window in each mode, on a Mac with a desktop (the CI machine): the app
 # runs with the control endpoint, a fake track plays, the window is resized through the CLI, and
 # the whole screen is captured, so the transparency and the shadow over the wallpaper show.
+# On Linux it runs under the Xvfb that scripts/headless/run-linux.sh started (LINEA_HEADLESS_ONLY=1), and
+# the screen is grabbed from that display: no compositor there, so no transparency, shadow or corners.
 #
 #   sh scripts/macos/capture-modes.sh <outDir>
+#   LINEA_HEADLESS_ONLY=1 sh scripts/headless/run-linux.sh "sh scripts/macos/capture-modes.sh <outDir>"
 # Needs: target/debug/linea built with `--features control,tauri/custom-protocol`.
 set -eu
 # It opens the app's window over the desktop and captures the screen: a CI machine (CI=true) runs it,
-# a person only knowingly, with LINEA_ALLOW_WINDOWS=1 (AGENTS.md, rule 4).
-if [ "${CI:-}" != "true" ] && [ "${LINEA_ALLOW_WINDOWS:-}" != "1" ]; then
+# a person only knowingly, with LINEA_ALLOW_WINDOWS=1 (AGENTS.md, rule 4). The third way in is the Linux
+# runner's own Xvfb: LINEA_HEADLESS=1 with XVFB_DISPLAY equal to DISPLAY, a pair only run-linux.sh sets,
+# once it started that server. A DISPLAY of a real desk is never enough, and a Mac never qualifies.
+headless=
+if [ "${LINEA_HEADLESS:-}" = "1" ] && [ "$(uname -s)" = "Linux" ] && [ -n "${XVFB_DISPLAY:-}" ] && [ "${XVFB_DISPLAY:-}" = "${DISPLAY:-}" ]; then
+  headless=1
+fi
+if [ "${CI:-}" != "true" ] && [ "${LINEA_ALLOW_WINDOWS:-}" != "1" ] && [ -z "$headless" ]; then
   echo "capture-modes.sh opens the app's window and captures the screen: it runs in CI (CI=true) or with LINEA_ALLOW_WINDOWS=1" >&2
   exit 2
 fi
@@ -25,10 +34,23 @@ export LINEA_CACHE_DIR="$(mktemp -d)" LINEA_CONFIG_DIR="$(mktemp -d)" LINEA_SYNC
 export LINEA_INNERTUBE_URL=http://127.0.0.1:47914
 export LINEA_LRCLIB_URL=http://127.0.0.1:47915 LINEA_NETEASE_URL=http://127.0.0.1:47915 LINEA_ITUNES_URL=http://127.0.0.1:47915
 APP=
+LOCALES=
 SEARCH=
 LYRICS=
 # The app goes first, then the fakes, then the app's fresh cache and config.
-trap '[ -z "$APP" ] || { kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; } || true; [ -z "$SEARCH" ] || kill "$SEARCH" 2>/dev/null || true; [ -z "$LYRICS" ] || kill "$LYRICS" 2>/dev/null || true; rm -rf "$LINEA_CACHE_DIR" "$LINEA_CONFIG_DIR" || true' EXIT
+trap '[ -z "$APP" ] || { kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; } || true; [ -z "$SEARCH" ] || kill "$SEARCH" 2>/dev/null || true; [ -z "$LYRICS" ] || kill "$LYRICS" 2>/dev/null || true; rm -rf "$LINEA_CACHE_DIR" "$LINEA_CONFIG_DIR" "$LOCALES" || true' EXIT
+# The Linux run shows the real window in Brazilian Portuguese: the app and its webview read the system language,
+# which a machine without the pt_BR locale (a CI box) would not give. The locale is made for this run only,
+# in a directory of its own (LOCPATH), so nothing is installed.
+if [ -n "$headless" ]; then
+  if ! locale -a 2>/dev/null | grep -qi '^pt_BR\.utf-\?8$'; then
+    LOCALES="$(mktemp -d)"
+    localedef -i pt_BR -f UTF-8 "$LOCALES/pt_BR.UTF-8" >/dev/null 2>&1 || true
+    [ -d "$LOCALES/pt_BR.UTF-8" ] || { echo "could not make the pt_BR.UTF-8 locale (localedef)" >&2; exit 5; }
+    export LOCPATH="$LOCALES"
+  fi
+  export LANG=pt_BR.UTF-8 LC_ALL=pt_BR.UTF-8 LANGUAGE=pt_BR:pt
+fi
 bun -e 'const { startYouTubeFake } = await import("./tests/media/youtube-fake.ts"); startYouTubeFake(47914); setInterval(() => {}, 1 << 30);' &
 SEARCH=$!
 bun -e 'const { startLrclibFake } = await import("./tests/media/lrclib-fake.ts"); const { CAPTURE_TRACKS } = await import("./tests/e2e/lyrics-fake.ts"); startLrclibFake(47915, CAPTURE_TRACKS); setInterval(() => {}, 1 << 30);' &
@@ -39,7 +61,7 @@ until curl -sf -o /dev/null "http://127.0.0.1:47915/api/get?track_name=the%20cur
   tries=$((tries + 1)); [ $tries -gt 60 ] && { echo "the lyrics fake did not start"; exit 3; }
   sleep 0.5
 done
-./target/debug/linea > "$OUT/app.log" 2>&1 &
+"${LINEA_APP_BIN:-./target/debug/linea}" > "$OUT/app.log" 2>&1 &
 APP=$!
 ctl() { bun tools/linea-ctl.ts "$@"; }
 tries=0
@@ -48,7 +70,26 @@ until ctl state >/dev/null 2>&1; do
   sleep 0.5
 done
 
-shoot() { sleep "${2:-2.5}"; screencapture -x "$OUT/$1.png"; echo "captured $1"; }
+# macOS grabs the whole screen (the shadow and the desktop show). Linux grabs the Xvfb's display (1280 × 800,
+# from run-linux.sh) and keeps the window's own rectangle: its size is the one the app reports (`ctl window`),
+# its place is the one the X server reports (window-geometry.sh). No size or no place is a failure, never a
+# whole-screen grab in its stead.
+shoot() {
+  sleep "${2:-2.5}"
+  if [ "$(uname -s)" = "Linux" ]; then
+    win=$(ctl window 2>/dev/null | tr -d ' \n')
+    w=$(echo "$win" | sed -n 's/.*"width":\([0-9]*\).*/\1/p'); h=$(echo "$win" | sed -n 's/.*"height":\([0-9]*\).*/\1/p')
+    [ -n "$w" ] && [ -n "$h" ] || { echo "capture $1: the app did not report its window size" >&2; exit 5; }
+    at=$(sh scripts/headless/window-geometry.sh "$APP" "$w" "$h") || { echo "capture $1: the X server shows no ${w}x${h} window of the app" >&2; exit 5; }
+    ffmpeg -y -loglevel error -draw_mouse 0 -f x11grab -video_size 1280x800 -i "$DISPLAY" -frames:v 1 -vf "crop=$w:$h:${at% *}:${at#* }" "$OUT/$1.png"
+  else
+    screencapture -x "$OUT/$1.png"
+    # The window's size beside the page's at each shot (sizes.txt, in the artifact): a corner that looks
+    # wrong is then told apart from a page laid out at another size than its window.
+    { printf '%s window=' "$1"; ctl window 2>/dev/null | tr -d ' \n'; printf ' page='; ctl eval "innerWidth + 'x' + innerHeight + '@' + devicePixelRatio" 2>/dev/null | tr -d ' \n'; echo; } >> "$OUT/sizes.txt" || true
+  fi
+  echo "captured $1"
+}
 # The control server answers before the page has mounted (on a loaded CI Mac, seconds before): wait
 # for the element the capture needs, so a click never lands on a page that is not there yet.
 waitFor() {
@@ -59,12 +100,23 @@ waitFor() {
   done
 }
 
+# The window at W × H (`ctl window`): the mini-player's size is the app's, never asked.
+waitSize() {
+  tries=0
+  until out=$(ctl window 2>/dev/null) && echo "$out" | grep -Eq "\"width\": $1([^0-9.]|\$)" && echo "$out" | grep -Eq "\"height\": $2([^0-9.]|\$)"; do
+    tries=$((tries + 1)); [ $tries -gt 120 ] && { echo "the window never got to $1x$2"; tail -30 "$OUT/app.log"; exit 3; }
+    sleep 0.5
+  done
+}
+
 waitFor "[data-player-tab=search]"
 tries=0
 until ctl window 2>/dev/null | grep -q '"visible": true'; do
   tries=$((tries + 1)); [ $tries -gt 120 ] && { echo "the window never showed"; tail -30 "$OUT/app.log"; exit 3; }
   sleep 0.5
 done
+# Nothing playing is the mini-player (320 × 528).
+waitSize 320 528
 shoot idle 1
 # The search over the idle screen: it takes the idle text's place (never drawn under it).
 typeSearch() {
@@ -82,6 +134,9 @@ for track in "the cure|Olivia Rodrigo|dark" "Shake It Off|Taylor Swift|light"; d
   title="${track%%|*}"; rest="${track#*|}"; artist="${rest%%|*}"; tone="${rest#*|}"
   ctl fake --title "$title" --artist "$artist" --duration 214000 --position 60000 >/dev/null
   ctl wait --state found --timeout 10000 >/dev/null
+  # From nothing playing (the first track), the mini-player gives the window back (600 × 600) before
+  # it takes any other size: asked while still the mini-player, a size would be lost.
+  waitSize 600 600
   ctl window --size 380x600 >/dev/null; shoot "column-$tone"
   ctl window --size 820x560 >/dev/null; shoot "wide-$tone"
   ctl window --size 420x70 >/dev/null; shoot "bar-$tone"
@@ -98,7 +153,7 @@ shoot column-search
 ctl window --size 810x520 >/dev/null; shoot wide-search
 ctl click "[data-player-tab=search]" >/dev/null
 # Lyrics without timing while the audio sync runs (the fixture's audio, given to the offline sync):
-# the pill says "Syncing to the audio…" and the step. The model is not on this machine, so the step
+# the pill says "Syncing", with the step in its label. The model is not on this machine, so the step
 # is most likely "preparing the model"; whatever the pill says when it first shows the sync is shot.
 # No pill is a failure of the capture, never a capture without it.
 ctl fake --title "Linea sync fixture" --artist "Linea E2E" --duration 44000 --position 0 --paused --audio tests/media/fixtures/sync-fixture.m4a >/dev/null
@@ -121,9 +176,9 @@ shoot nolyrics 3
 # at 212 and its top at 46, under the Dock from about 712: every shot is at most 812 wide (the mode's
 # own 960 × 600 would put the right of the panel off the screen) and at most 660 tall. `youtube` at
 # 800 × 600, the narrowest beside (at least 800 wide and 1.3 times wider than tall), where the video is
-# at its 480 × 270 minimum; beside at 810 × 520; below (the panel under the video) at 520 × 660.
-# The two items carry the fake's thumbnails (its `i.ytimg.com`-shaped frames), so the surface wears
-# its tint and the video's area its blurred thumbnail here too; the fake player's video is black.
+# at its 480 × 270 minimum; beside at 810 × 536 (the mode's minimum height); below (the panel under the
+# video) at 520 × 660. The two items carry the fake's thumbnails (its `i.ytimg.com`-shaped frames), so
+# the window's one background is the blurred thumbnail here too; the fake player's video is black.
 ctl fake --clear >/dev/null
 ctl player add --id lineaplay01 --title "Linea player one" --channel "Linea E2E" --duration 20000 --thumbnail "$LINEA_INNERTUBE_URL/vi/lineaplay01/hq720.jpg" >/dev/null
 ctl player add --id lineaplay02 --title "Linea player two" --channel "Linea E2E" --duration 20000 --thumbnail "$LINEA_INNERTUBE_URL/vi/lineaplay02/hq720.jpg" >/dev/null
@@ -136,7 +191,7 @@ playFirst() {
 }
 playFirst
 ctl window --size 800x600 >/dev/null; shoot youtube 3
-ctl window --size 810x520 >/dev/null; shoot youtube-beside-lyrics
+ctl window --size 810x536 >/dev/null; shoot youtube-beside-lyrics
 ctl window --size 520x660 >/dev/null; shoot youtube-below-lyrics
 ctl click "[data-player-tab=queue]" >/dev/null; shoot youtube-below-queue
 # The search, as a person types it (the input's own `input` event, then the button), in both layouts;
@@ -145,7 +200,7 @@ playFirst
 ctl click "[data-player-tab=search]" >/dev/null
 typeSearch
 shoot youtube-below-search
-ctl window --size 810x520 >/dev/null; shoot youtube-beside-search
+ctl window --size 810x536 >/dev/null; shoot youtube-beside-search
 playFirst
 ctl click "[data-player-tab=queue]" >/dev/null; shoot youtube-beside-queue
 ctl player clear >/dev/null

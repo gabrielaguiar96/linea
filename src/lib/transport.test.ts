@@ -12,6 +12,7 @@ import {
   nextRepeatMode,
   positionFraction,
   progressAccessibilityValue,
+  progressAttributes,
   repeatAccessibilityValue,
   restingOpacity,
   scrubStep,
@@ -79,16 +80,20 @@ describe("fractionAtX", () => {
 
 describe("formatRemaining", () => {
   test("leva o sinal: 3480000ms de faixa aos 21000ms restam -57:39", () => {
-    expect(formatRemaining(21000, 3480000)).toBe("-57:39");
+    expect(formatRemaining(21000, 3480000)).toBe("−57:39");
   });
 
   test("no fim exato é -0:00, e nunca passa disso", () => {
-    expect(formatRemaining(1000, 1000)).toBe("-0:00");
+    expect(formatRemaining(1000, 1000)).toBe("−0:00");
     // Posição interpolada além do fim NÃO pode virar tempo negativo.
-    expect(formatRemaining(5000, 1000)).toBe("-0:00");
+    expect(formatRemaining(5000, 1000)).toBe("−0:00");
   });
 
-  test("sem duração é travessão, não -0:00", () => {
+  test("o sinal é o menos tipográfico (U+2212), com a duração conhecida", () => {
+    expect(formatRemaining(84_000, 227_000)).toBe("\u22122:23");
+  });
+
+  test("sem duração é travessão, não −0:00", () => {
     expect(formatRemaining(1000, 0)).toBe("—");
     expect(formatRemaining(0, 0)).toBe("—");
   });
@@ -291,5 +296,22 @@ describe("lyricSeekFraction", () => {
   test("prende nos extremos", () => {
     expect(lyricSeekFraction(200_000, 100_000)).toBe(1);
     expect(lyricSeekFraction(0, 100_000, -50_000)).toBe(0);
+  });
+});
+
+describe("a barra de progresso", () => {
+  test("a_progress_bar_without_seek_only_shows", () => {
+    // R8: sem busca, ela só mostra — nem foco de teclado nem orientação de controle.
+    const shown = progressAttributes(false, 60_000, 214_000);
+    expect(shown.role).toBe("progressbar");
+    expect(shown["aria-valuenow"]).toBe(28);
+    expect(typeof shown["aria-valuetext"]).toBe("string");
+    expect(shown["aria-valuetext"]).toContain("1:00");
+    expect("tabindex" in shown).toBe(false);
+    expect("aria-orientation" in shown).toBe(false);
+    const seekable = progressAttributes(true, 60_000, 214_000);
+    expect(seekable.role).toBe("slider");
+    expect(seekable.tabindex).toBe(0);
+    expect(seekable["aria-valuenow"]).toBe(28);
   });
 });

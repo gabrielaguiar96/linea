@@ -134,6 +134,7 @@ describe("applyState", () => {
       visible: true,
       frameReady: true,
       session: 1,
+      loadingPlays: false,
     };
     const view = applyState(initialView, wire({ nowPlaying: { title: "the cure", artist: "Olivia Rodrigo", videoId: "OA2YUsJyQI0" }, player }));
     expect(view.videoId).toBe("OA2YUsJyQI0");
@@ -159,12 +160,12 @@ describe("applyState", () => {
 });
 
 describe("transportPlaying", () => {
-  const own = (status: PlayerStatus, clockPlaying: boolean) =>
+  const own = (status: PlayerStatus, clockPlaying: boolean, loadingPlays = false) =>
     applyState(
       initialView,
       wire({
         nowPlaying: { title: "Linea stalled ad", artist: "Linea", videoId: "lineaadply1", positionMs: 0, positionAtMs: 1_000, playing: clockPlaying, durationMs: 30_000 },
-        player: { queue: [], current: 0, status, shown: true, visible: true, frameReady: true, session: 1 },
+        player: { queue: [], current: 0, status, shown: true, visible: true, frameReady: true, session: 1, loadingPlays },
       }),
     );
 
@@ -178,7 +179,11 @@ describe("transportPlaying", () => {
   test("Linea's own player: the button follows the player's status, not the clock", () => {
     expect(transportPlaying(own({ status: "paused" }, true))).toBe(false);
     expect(transportPlaying(own({ status: "buffering" }, false))).toBe(true);
-    expect(transportPlaying(own({ status: "loading" }, false))).toBe(true);
+    // Loading: the play's intent. A play that loads shows pause (and a press pauses it); a cue shows play.
+    expect(transportPlaying(own({ status: "loading" }, false, true))).toBe(true);
+    expect(toControl({ kind: "playPause" }, transportPlaying(own({ status: "loading" }, false, true))).action).toBe("pause");
+    expect(transportPlaying(own({ status: "loading" }, false, false))).toBe(false);
+    expect(toControl({ kind: "playPause" }, transportPlaying(own({ status: "loading" }, false, false))).action).toBe("play");
     for (const status of [{ status: "idle" }, { status: "ended" }, { status: "failed", reason: "x" }] as PlayerStatus[]) {
       expect(transportPlaying(own(status, false))).toBe(false);
     }
@@ -191,7 +196,7 @@ describe("transportPlaying", () => {
         initialView,
         wire({
           nowPlaying: { title: "the cure", artist: "Olivia Rodrigo", positionMs: 15_000, positionAtMs: 1_000, playing, durationMs: 200_000 },
-          player: { queue: [], current: 0, status: { status: "paused" }, shown: false, visible: false, frameReady: false, session: 1 },
+          player: { queue: [], current: 0, status: { status: "paused" }, shown: false, visible: false, frameReady: false, session: 1, loadingPlays: false },
         }),
       );
     expect(transportPlaying(system(true))).toBe(true);

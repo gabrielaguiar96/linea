@@ -31,6 +31,18 @@ describe("i18n", () => {
     }
   });
 
+  test("the_redesign_texts", () => {
+    expect([t("openPlayer", "pt-BR"), t("openPlayer", "en")]).toEqual(["Tocar pelo YouTube", "Play with YouTube"]);
+    expect([t("playSomething", "pt-BR"), t("playSomething", "en")]).toEqual([
+      "Toque uma música em qualquer player e a letra aparece aqui",
+      "Play a song in any player and the lyrics show up here",
+    ]);
+    expect([t("nowPlayingSection", "pt-BR"), t("nowPlayingSection", "en")]).toEqual(["Tocando agora", "Now playing"]);
+    expect([t("playedSection", "pt-BR"), t("playedSection", "en")]).toEqual(["Já tocadas", "Played"]);
+    // The no-lyrics screen's retry, on the stalled line's one row: "A letra não carregou · Tentando de novo…".
+    expect([t("tryingAgain", "pt-BR"), t("tryingAgain", "en")]).toEqual(["Tentando de novo…", "Trying again…"]);
+  });
+
   test("t reads the requested language", () => {
     expect(t("noLyrics", "en")).toBe(STRINGS.en.noLyrics);
     expect(t("noLyrics", "pt-BR")).toBe(STRINGS["pt-BR"].noLyrics);

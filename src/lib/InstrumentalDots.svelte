@@ -4,9 +4,9 @@
   import {
     INSTRUMENTAL_DOT_GAP,
     INSTRUMENTAL_DOT_SIZE,
-    INSTRUMENTAL_ROW_WIDTH,
     INSTRUMENTAL_SMOOTHING_MS,
     instrumentalFillProgress,
+    instrumentalRowWidth,
   } from "./instrumental";
 
   /**
@@ -30,6 +30,14 @@
    *
    * `endsAtMs == null` (o outro, ou uma fileira que ainda não é a atual) mostra
    * bolinhas estáticas. `prefers-reduced-motion` idem.
+   *
+   * `size` e `gap`: os da barra por omissão (os do Swift); a letra passa os
+   * seus (`INSTRUMENTAL_LYRIC_DOTS`, como no desenho). A máscara anda sobre a
+   * fileira inteira em qualquer tamanho.
+   *
+   * `track`: o que fica sob a máscara. `null` (a barra) são os anéis vazios;
+   * um número é um disco de branco com essa opacidade (a letra, como no
+   * desenho do lote 2). A varredura é a mesma nos dois.
    */
 
   let {
@@ -46,12 +54,24 @@
      * no rig do Swift. `null` = obedecer ao sistema.
      */
     reduceMotion = null,
+    /** O diâmetro de uma bolinha (px). */
+    size = INSTRUMENTAL_DOT_SIZE,
+    /** O vão entre duas bolinhas (px). */
+    gap = INSTRUMENTAL_DOT_GAP,
+    /** A bolinha ainda não cheia: `null` = anel vazio; um número = disco de branco com essa opacidade. */
+    track = null,
   }: {
     startMs: number;
     endsAtMs?: number | null;
     positionMs?: number;
     reduceMotion?: boolean | null;
+    size?: number;
+    gap?: number;
+    track?: number | null;
   } = $props();
+
+  /** A fileira inteira: derivada, para a máscara nunca desencontrar das bolinhas. */
+  const rowWidth = $derived(instrumentalRowWidth(size, gap));
 
   const REDUCE_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
@@ -93,11 +113,11 @@
   role="img"
   aria-label={t("instrumental")}
   data-tauri-drag-region
-  style:width="{INSTRUMENTAL_ROW_WIDTH}px"
-  style:height="{INSTRUMENTAL_DOT_SIZE}px"
-  style:--dot="{INSTRUMENTAL_DOT_SIZE}px"
-  style:--gap="{INSTRUMENTAL_DOT_GAP}px"
-  style:--row="{INSTRUMENTAL_ROW_WIDTH}px"
+  style:width="{rowWidth}px"
+  style:height="{size}px"
+  style:--dot="{size}px"
+  style:--gap="{gap}px"
+  style:--row="{rowWidth}px"
 >
   {#if still}
     <div class="instr__row instr__row--still" aria-hidden="true">
@@ -106,12 +126,18 @@
       ></span>
     </div>
   {:else}
-    <div class="instr__row instr__row--ring" aria-hidden="true">
+    <div
+      class="instr__row"
+      class:instr__row--ring={track === null}
+      class:instr__row--disc={track !== null}
+      style:--track={track ?? undefined}
+      aria-hidden="true"
+    >
       <span class="instr__dot"></span><span class="instr__dot"></span><span
         class="instr__dot"
       ></span>
     </div>
-    <!-- A máscara cobre a FILEIRA INTEIRA (40pt), não uma bolinha por vez: em
+    <!-- A máscara cobre a FILEIRA INTEIRA (40pt na barra), não uma bolinha por vez: em
          50% ela para no meio da segunda bolinha, e é isso que faz a varredura
          ler como um fluxo só.
          A transição linear de 0.5s é a ponte entre os tiques do relógio (o
@@ -120,7 +146,7 @@
     <div
       class="instr__sweep"
       aria-hidden="true"
-      style:width="{INSTRUMENTAL_ROW_WIDTH * progress}px"
+      style:width="{rowWidth * progress}px"
       style:transition="width {INSTRUMENTAL_SMOOTHING_MS}ms linear"
     >
       <div class="instr__row instr__row--solid">
@@ -171,9 +197,14 @@
     background: rgba(255, 255, 255, 0.5);
   }
 
-  /* Camada de baixo: o anel vazio. */
+  /* Camada de baixo: o anel vazio (a barra)… */
   .instr__row--ring .instr__dot {
     border: 1.5px solid rgba(255, 255, 255, 0.3);
+  }
+
+  /* …ou o disco esmaecido (a letra, `track`). */
+  .instr__row--disc .instr__dot {
+    background: rgba(255, 255, 255, var(--track));
   }
 
   /* Camada de cima: a fileira sólida, revelada pela máscara. */

@@ -230,14 +230,14 @@ async function probeSources(seconds: number): Promise<string[]> {
   return [...new Set((await probeTimeline(seconds)).map(([, reading]) => reading))];
 }
 
-/** The video's box, the panel's, the pill bar's, the strip's and the backdrop's, and a 5 × 5 hit grid
- *  over the video, against the layout rule. */
+/** The video's box, the panel's, the top bar's, the strip's and the window's background's (`Backdrop`),
+ *  and a 5 × 5 hit grid over the video, against the layout rule. */
 const GRID = `(() => {
   const f = document.querySelector('iframe[data-yt-player]');
   const p = document.querySelector('.yt__panel');
   const h = document.querySelector('.yt__top');
   const s = document.querySelector('.yt__strip');
-  const b = document.querySelector('.yt__backdrop');
+  const b = document.querySelector('.yt [data-backdrop-veil]');
   const layout = document.querySelector('[data-player-layout]')?.dataset.playerLayout ?? '';
   if (!f || !p || !h || !s || !b) return JSON.stringify({ layout, hits: -1 });
   const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height }; };
@@ -488,18 +488,18 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
           await searchInUi(QUERY);
           const grid = await gridAt(size, mode);
           const rule = playerLayout(grid.innerWidth, grid.innerHeight);
-          log(`grid ${os} ${size}: ${JSON.stringify(grid)} rule ${JSON.stringify({ header: rule.header, video: rule.video, strip: rule.strip, panel: rule.panel, backdrop: rule.backdrop })}`);
+          log(`grid ${os} ${size}: ${JSON.stringify(grid)} rule ${JSON.stringify({ header: rule.header, video: rule.video, strip: rule.strip, panel: rule.panel })}`);
           check(`${mode}: 25 of 25 points on the video`, grid.hits === 25, grid.hits);
           check(`${mode}: the video at least 480 × 270`, grid.video.width >= 480 && grid.video.height >= 270, grid.video);
           check(
-            `${mode}: the video, the strip, the pill bar, the panel and the backdrop where the layout rule puts them`,
-            near(grid.video, rule.video) && near(grid.panel, rule.panel) && near(grid.header, rule.header) && near(grid.strip, rule.strip) && near(grid.backdrop, rule.backdrop),
+            `${mode}: the video, the strip, the top bar and the panel where the layout rule puts them`,
+            near(grid.video, rule.video) && near(grid.panel, rule.panel) && near(grid.header, rule.header) && near(grid.strip, rule.strip),
             { grid, rule },
           );
-          check(`${mode}: the surface is tinted by the thumbnail`, grid.tinted === "true", grid.tinted);
-          // The bands around the video are the thumbnail, blurred, behind it (the 25 hits above say
-          // it is behind): the owner's decision of 2026-12-15.
-          check(`${mode}: the video's area is filled with the thumbnail`, grid.filled === "true", grid.filled);
+          // The window's one background covers it whole, behind the video (the 25 hits above say it is behind).
+          const whole = { x: 0, y: 0, width: grid.innerWidth, height: grid.innerHeight };
+          check(`${mode}: the background covers the whole window`, near(grid.backdrop, whole), { backdrop: grid.backdrop, whole });
+          check(`${mode}: the background read the thumbnail`, grid.tinted === "true" && grid.filled === "true", { tinted: grid.tinted, filled: grid.filled });
           shoot(`youtube-${mode}-search`);
           for (const tab of ["queue", "lyrics"] as const) {
             expect((await ctl("click", `[data-player-tab=${tab}]`)).code).toBe(0);

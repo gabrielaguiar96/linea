@@ -6,6 +6,7 @@ import {
   COMPACT_SIZE,
   compactPresetSize,
   restoreStillValid,
+  STATE_TICK_MS,
   wantsCompact,
 } from "./autoCompact";
 
@@ -18,7 +19,7 @@ describe("auto-compactar sem letra", () => {
     expect(wantsCompact("none", true, false)).toBe(false);
   });
 
-  test("o DOCK não compacta: encolher para 320×590 o faria CRESCER", () => {
+  test("o DOCK não compacta: encolher para 320×528 o faria CRESCER", () => {
     expect(wantsCompact("none", false, true)).toBe(false);
   });
 
@@ -29,7 +30,10 @@ describe("auto-compactar sem letra", () => {
   });
 
   test("o debounce existe para o `.none` transitório da troca de faixa", () => {
-    expect(COMPACT_DEBOUNCE_MS).toBe(350);
+    // Dois tiques do estado mais folga: um "nada" mais curto que um tique pode durar dois tiques na UI.
+    expect(STATE_TICK_MS).toBe(250);
+    expect(COMPACT_DEBOUNCE_MS).toBe(600);
+    expect(COMPACT_DEBOUNCE_MS).toBeGreaterThan(2 * STATE_TICK_MS);
   });
 });
 
@@ -55,14 +59,14 @@ describe("preset enquanto sem letra", () => {
 
 describe("restauração", () => {
   test("vale enquanto a janela ainda tem o tamanho que aplicamos", () => {
-    expect(restoreStillValid({ width: 320, height: 590 }, { width: 320, height: 590 })).toBe(true);
+    expect(restoreStillValid({ width: 320, height: 528 }, { width: 320, height: 528 })).toBe(true);
   });
 
   test("o dono redimensionou: o tamanho DELE vence e a restauração cai", () => {
-    expect(restoreStillValid({ width: 500, height: 700 }, { width: 320, height: 590 })).toBe(false);
+    expect(restoreStillValid({ width: 500, height: 700 }, { width: 320, height: 528 })).toBe(false);
   });
 
   test("sem compacto aplicado não há o que restaurar", () => {
-    expect(restoreStillValid({ width: 320, height: 590 }, null)).toBe(false);
+    expect(restoreStillValid({ width: 320, height: 528 }, null)).toBe(false);
   });
 });

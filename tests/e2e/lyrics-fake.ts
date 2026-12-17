@@ -49,6 +49,33 @@ export const PLAIN_SONG: FakeLyrics = {
  *  the hub takes it for a new track and not for "plain song" back within its gone window). */
 export const PLAIN_NO_DURATION: FakeLyrics = { ...PLAIN_SONG, title: "plain song no duration", lrc: PLAIN_SONG.lrc.replaceAll("plain song", "plain song no duration") };
 
+/** "Try again" (ui.e2e): LRCLIB is down for it (a 503 on every lookup) until the test lets it up
+ *  (`release`), so the lyrics did not load and wait for a retry for as long as the test needs, whatever
+ *  the app's own retries do meanwhile. */
+export const FLAKY_SONG: FakeLyrics = {
+  title: "flaky song",
+  artist: "Olivia Rodrigo",
+  durationMs: 214_000,
+  down: true,
+  lrc: THE_CURE.lrc.replaceAll("the cure", "flaky song"),
+};
+
+/** Lines of four lengths, 39 to 102 characters (ui.e2e): at the column's 40 px they wrap on a different
+ *  number of rows at 600 and at 700 px wide, so a width-only resize moves the lines above the current one. */
+export const WRAP_SONG: FakeLyrics = {
+  title: "wrap song",
+  artist: "Olivia Rodrigo",
+  durationMs: 214_000,
+  lrc: Array.from({ length: 52 }, (_, i) => {
+    const s = 5 + 4 * i;
+    const text = `wrap song line ${i + 1} ${"and the words run on ".repeat(1 + (i % 4)).trim()}`;
+    return `[${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}.00] ${text}`;
+  }).join("\n"),
+};
+
+/** A song without lyrics whose lookup is slow (1.5 s, past the mini-player's 600 ms debounce): ui.e2e. */
+export const SLOW_NO_LYRICS: FakeLyrics = { title: "slow song without lyrics", artist: "Olivia Rodrigo", durationMs: 214_000, lrc: "", delayMs: 1_500, absent: true };
+
 /** A test video of the YouTube player's fakes (channel "Linea E2E"): a line every 2 s. */
 export function lineaE2ELyrics(title: string, durationS: number): FakeLyrics {
   const lines = [];
@@ -72,19 +99,21 @@ export const PLAIN_SYNC_FIXTURE: FakeLyrics = {
  * no-lyrics capture.
  */
 export const CAPTURE_TRACKS: FakeLyrics[] = [
-  THE_CURE,
-  SHAKE_IT_OFF,
+  // Only here the covers are the CC BY ones (tests/fixtures/covers/ATTRIBUTION.md); the e2e's own
+  // THE_CURE keeps the generated PNG (base.e2e.test.ts looks for `data:image/png;base64,`).
+  { ...THE_CURE, coverFile: "tests/fixtures/covers/dirty-wings.jpg" },
+  { ...SHAKE_IT_OFF, coverFile: "tests/fixtures/covers/the-beautiful-machine.jpg" },
   lineaE2ELyrics("Linea player one", 20),
   lineaE2ELyrics("Linea player two", 20),
   PLAIN_SYNC_FIXTURE,
 ];
 
 /** Starts the fake where the app reads its lyrics; throws when the app was not pointed at one. */
-export function startLyricsFake(): { hits: () => number; stop: () => void } {
+export function startLyricsFake(): { hits: () => number; release: (title: string) => void; stop: () => void } {
   const lrclib = process.env.LINEA_LRCLIB_URL;
   const netease = process.env.LINEA_NETEASE_URL;
   if (!lrclib || netease !== lrclib) {
     throw new Error("run the app with LINEA_LRCLIB_URL and LINEA_NETEASE_URL at the same local fake (AGENTS.md)");
   }
-  return startLrclibFake(Number(new URL(lrclib).port), [THE_CURE, PLAIN_SONG, PLAIN_NO_DURATION]);
+  return startLrclibFake(Number(new URL(lrclib).port), [THE_CURE, PLAIN_SONG, PLAIN_NO_DURATION, FLAKY_SONG, SLOW_NO_LYRICS, WRAP_SONG]);
 }
