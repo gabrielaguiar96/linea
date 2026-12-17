@@ -21,7 +21,7 @@ O dono olhou o app ao vivo, na tela "Nada tocando", e disse: "tá visualmente ru
 
 **A régua passa a ser o Apple Music** [dono]. O objetivo é que cada tela do Linea pareça algo que a Apple faria, sem copiar a marca nem os ícones dela.
 
-Os desenhos aprovados pelo dono estão em `assets/2026-12-16-redesenho/lote1.png` e `lote2.png`. O rótulo "320×528" do lote 1 está errado: o formato é 320×590, o `COMPACT_SIZE` do código. A arte é de Josh Woodward, CC BY 4.0, recortada e reduzida. São a referência visual deste documento: as medidas da seção 5 saem deles.
+Os desenhos aprovados pelo dono estão em `assets/2026-12-16-redesenho/lote1.png` e `lote2.png`. O mini-player tem o formato do rótulo do lote 1, 320×528, o `COMPACT_SIZE` do código (antes 320×590, que deixava ~110 px vazios no "sem letra"; corrigido em 2026-12-17). A arte é de Josh Woodward, CC BY 4.0, recortada e reduzida. São a referência visual deste documento: as medidas da seção 5 saem deles.
 
 ## 2. Objetivos, não-objetivos, anti-objetivos
 
@@ -76,7 +76,7 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
 - **Um fundo só por janela.** O fundo é a capa da música, borrada (~60 px), com saturação ~1,6 e brilho ~0,58, ampliada para não mostrar borda. Por cima vai um véu escuro em gradiente, de 10% no topo a 30% embaixo.
   - No modo lado a lado e no modo YouTube, o fundo também é um só. A letra não tem painel próprio.
   - No YouTube, a imagem do fundo é a miniatura do vídeo.
-  - Para capas claras, o véu escurece mais, pela luminância da parte mais clara da capa. O `coverTint.ts` só lê a borda, então a medida é nova. A regra exata fica com quem constrói, mas os contrastes da seção 6 precisam passar.
+  - Para capas claras, o véu escurece mais, pela luminância da parte mais clara da capa, medida como o fundo a desenha, já borrada. O `coverTint.ts` só lê a borda, então a medida é nova. A regra exata fica com quem constrói, mas os contrastes da seção 6 precisam passar.
 - **Letra:**
   - alinhada à esquerda [dono, aceitou no lote 1 e não pediu centralizada];
   - Inter com peso ~750, espaçamento −0,01 em, altura de linha 1,18 e intervalo de ~0,55 em entre linhas;
@@ -129,7 +129,7 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
    - à direita, anterior, pausa/tocar e próxima, mais o ícone de expandir, todos sempre visíveis (a regra do dono vale também na barra) [autor: hoje só aparecem com o mouse em cima; o desenho mostrava só a pausa]. Na largura padrão, a letra cabe no espaço que sobra, cortada com reticências;
    - o progresso tem 2 px e fica por dentro: começa depois da capa e termina antes da pausa, sem cruzar os cantos arredondados.
 5. **Nada tocando** (lote 1, quadro 4 da esquerda):
-   - mesmo formato do mini-player sem letra, `COMPACT_SIZE` (320×590), pela mesma máquina do `autoCompact`, com as mesmas regras de hoje [autor: hoje a janela fica do tamanho que tinha, e por isso apareceu o bloco de 600×600]:
+   - mesmo formato do mini-player sem letra, `COMPACT_SIZE` (320×528), pela mesma máquina do `autoCompact`, com as mesmas regras de hoje [autor: hoje a janela fica do tamanho que tinha, e por isso apareceu o bloco de 600×600]:
      - ao ficar sem música, inclusive ao abrir o app ou sair do modo YouTube sem nada tocando, a janela vai para o formato compacto;
      - quando uma música começa, a janela volta ao tamanho que tinha, se o usuário não a redimensionou nesse meio tempo (`restoreStillValid`);
      - com a barra travada (`dockLocked`), a janela continua barra, com "Nada tocando" no lugar da letra;
@@ -139,7 +139,7 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
    - "Toque uma música em qualquer player e a letra aparece aqui", em 14 px e branco 60%;
    - um botão branco em pílula, de 40 px, com o logo do YouTube e "Tocar pelo YouTube";
    - no topo, só ✕, – e a busca.
-6. **Sem letra** (320×590; lote 1, quadro 4 da direita):
+6. **Sem letra** (320×528; lote 1, quadro 4 da direita):
    - a capa nítida, de borda a borda, nos 320×320 de cima;
    - os ícones do topo por cima dela, com um gradiente escuro no alto;
    - embaixo, título (16 px), artista (14 px), a linha "Sem letra para esta música" (12 px, branco 45%), a barra de progresso e o transporte.
@@ -217,7 +217,7 @@ A fila ganha as chaves "Tocando agora" (`nowPlayingSection`) e "Já tocadas" (`p
 
 1. A letra fica alinhada à esquerda. O dono não reclamou dela no lote 1, mas também não confirmou com todas as letras.
 2. O selo da sincronia ocupa uma faixa reservada, e a letra não pula.
-3. "Nada tocando" usa o formato do mini-player (320×590).
+3. "Nada tocando" usa o formato do mini-player (320×528).
 4. Na passagem de 1 para 2 colunas há uma troca com animação, não um morph contínuo.
 5. Os textos novos: "Tocar pelo YouTube" e "…e a letra aparece aqui".
 6. O redesenho vem antes do plano 6, e o plano 6 é reapontado.
