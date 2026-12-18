@@ -104,13 +104,29 @@ describe("frame bridge", () => {
     const r = rig();
     const disconnect = await connectFrame(r.deps);
     const load = { command: "load", videoId: "OA2YUsJyQI0", play: false, startMs: 42_000 };
-    r.handlers.get(PLAYER_COMMAND_EVENT)?.({ payload: load });
+    r.handlers.get(PLAYER_COMMAND_EVENT)?.({ payload: { session: 3, ...load } });
     expect(r.posted).toEqual([[{ linea: 1, command: load }, FRAME_ORIGIN]]);
     disconnect();
     expect(r.unlistened()).toBe(1);
     expect(r.listeners.size).toBe(0);
     r.message(r.frameWindow, FRAME_ORIGIN, { linea: 1, ready: true });
     expect(r.invoked).toEqual([]);
+  });
+
+  test("a_command_of_another_stay_never_reaches_this_frame", async () => {
+    // Signing in or out of YouTube frames a new player: the old frame's `Pause` may arrive once the
+    // page already framed the next stay. Only the stay the command was decided in takes it.
+    const r = rig();
+    await connectFrame(r.deps);
+    const send = (payload: unknown) => r.handlers.get(PLAYER_COMMAND_EVENT)?.({ payload });
+    send({ session: 2, command: "pause" });
+    send({ session: 4, command: "pause" });
+    send({ command: "pause" });
+    send({ session: "3", command: "pause" });
+    send(null);
+    expect(r.posted).toEqual([]);
+    send({ session: 3, command: "pause" });
+    expect(r.posted).toEqual([[{ linea: 1, command: { command: "pause" } }, FRAME_ORIGIN]]);
   });
 
   test("the_frame_is_sandboxed_without_top_navigation", () => {

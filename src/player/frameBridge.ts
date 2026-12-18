@@ -73,7 +73,13 @@ export async function connectFrame(deps: BridgeDeps): Promise<() => void> {
   let unlisten: () => void;
   try {
     unlisten = await deps.listen<unknown>(PLAYER_COMMAND_EVENT, (event) => {
-      deps.target()?.postMessage({ linea: 1, command: event.payload }, deps.frameOrigin);
+      // Each command carries the stay it was decided in (Rust `SessionCommand`): only this stay's
+      // frame takes it, so a command for a frame that is going (a sign-in or sign-out of YouTube
+      // frames a new player) never reaches the next one, however late it arrives.
+      const sent = event.payload as { session?: unknown } | null;
+      if (typeof sent !== "object" || sent === null || sent.session !== deps.session) return;
+      const { session: _stay, ...command } = sent;
+      deps.target()?.postMessage({ linea: 1, command }, deps.frameOrigin);
     });
   } catch (error) {
     deps.window.removeEventListener("message", listener);

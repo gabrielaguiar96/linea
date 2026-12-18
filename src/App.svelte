@@ -68,7 +68,7 @@
   /** Linea's YouTube player: the fixture's queue in the rig, the state's otherwise. */
   const player = $derived<WirePlayer | null>(
     fixture?.youtube
-      ? { queue: fixture.youtube.queue, current: fixture.youtube.current, status: fixture.youtube.status, shown: true, visible: true, frameReady: true, session: 0 }
+      ? { queue: fixture.youtube.queue, current: fixture.youtube.current, status: fixture.youtube.status, shown: true, visible: true, frameReady: true, session: 0, framed: true }
       : view.player,
   );
   const playerShown = $derived(player?.shown ?? false);

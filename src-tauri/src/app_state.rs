@@ -12,7 +12,7 @@ use crate::control::local_audio::{sync_fetcher, AudioSlot};
 #[cfg(feature = "control")]
 use linea_core::playback::FakeSource;
 use linea_core::playback::{AppState, HubOptions, NowPlayingSource, PlaybackHub, SourceRouter, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
-use linea_core::player::{PlayerCommand, Queue, YouTubePlayer};
+use linea_core::player::{PlayerCommand, Queue, SessionCommand, YouTubePlayer};
 use linea_core::youtube::{Searcher, YouTubeMusic, YouTubeVideos, YOUTUBE_BASE_URL, YOUTUBE_MUSIC_BASE_URL};
 use linea_sync::align::LyricLine as SyncLine;
 use linea_sync::asr::{OnDemandServer, Transcriber};
@@ -97,13 +97,13 @@ impl PlayerEnds {
     }
 }
 
-/// The player's commands: `Show` shows the window here, in Rust; the rest go to the page of `main`,
-/// which hands them to the frame.
-fn player_sink(app: AppHandle) -> Arc<dyn Fn(PlayerCommand) + Send + Sync> {
-    Arc::new(move |command| match command {
+/// The player's commands: `Show` shows the window here, in Rust; the rest go to the page of `main`
+/// with their stay, and the page hands each only to the frame framed for that stay.
+fn player_sink(app: AppHandle) -> Arc<dyn Fn(SessionCommand) + Send + Sync> {
+    Arc::new(move |sent| match sent.command {
         PlayerCommand::Show => crate::player::window::show_main(&app),
-        command => {
-            if let Err(error) = app.emit_to("main", PLAYER_COMMAND_EVENT, command) {
+        _ => {
+            if let Err(error) = app.emit_to("main", PLAYER_COMMAND_EVENT, sent) {
                 tracing::warn!(%error, "player command not sent");
             }
         }
@@ -121,7 +121,7 @@ impl AppContext {
     /// is read once (an older build's Data API items without their metadata, written back) before
     /// the player gets it, and the Data API key an older build saved at `legacy_key` is deleted.
     fn assemble(
-        sink: Arc<dyn Fn(PlayerCommand) + Send + Sync>,
+        sink: Arc<dyn Fn(SessionCommand) + Send + Sync>,
         queue_path: PathBuf,
         legacy_key: PathBuf,
         system: Option<Arc<dyn NowPlayingSource>>,
@@ -310,7 +310,8 @@ pub fn start_ticker(app: &AppHandle) {
         loop {
             crate::player::window::watch_main(&app);
             let state = hub.tick(now_ms()).await;
-            let _ = app.emit(STATE_EVENT, &state);
+            // Only `main` shows the state: the YouTube sign-in window (a Google page) never gets it.
+            let _ = app.emit_to("main", STATE_EVENT, &state);
             tokio::time::sleep(TICK).await;
         }
     });
@@ -724,11 +725,36 @@ mod tests {
         .expect("the context");
         next.player.show();
         next.player.frame_ready(next.player.state().session);
-        let load = sent.lock().unwrap().iter().find_map(|command| match command {
+        let load = sent.lock().unwrap().iter().find_map(|sent: &SessionCommand| match &sent.command {
             PlayerCommand::Load { video_id, play, start_ms, .. } => Some((video_id.clone(), *play, *start_ms)),
             _ => None,
         });
         assert_eq!(load, Some(("OA2YUsJyQI0".to_string(), false, saved.position_ms)));
+    }
+
+    /// The premise of the Premium lever on Linux and Windows (`player::premium::allow_youtube_cookies`),
+    /// which comes right after `main` exists: nothing frames YouTube at startup. The player starts with
+    /// the mode closed and no frame, even over a saved queue with a current item, so the YouTube frame
+    /// only comes once the person (or the control build's test) opens the mode, after the lever.
+    #[test]
+    fn the_startup_never_opens_the_youtube_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let saved = r#"{"items":[{"videoId":"OA2YUsJyQI0","title":"the cure","channel":"Olivia Rodrigo","durationMs":214000,"thumbnailUrl":null,"unplayable":null,"from":"innertube"}],"current":0,"positionMs":42000}"#;
+        std::fs::write(dir.path().join("queue.json"), saved).unwrap();
+        let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorder = sent.clone();
+        let context = AppContext::assemble(
+            Arc::new(move |command: SessionCommand| recorder.lock().unwrap().push(command)),
+            dir.path().join("queue.json"),
+            dir.path().join("youtube-api-key"),
+            None,
+            PlayerEnds::youtube(),
+        )
+        .expect("the context");
+        let player = context.player.state();
+        assert_eq!(player.current, Some(0), "the saved queue is there");
+        assert!(!player.shown && !player.frame_ready && player.framed, "the mode closed, no frame");
+        assert!(sent.lock().unwrap().is_empty(), "no command, not even `Show`");
     }
 
     /// The startup reads an older build's queue: a Data API item keeps its place and its id, and
