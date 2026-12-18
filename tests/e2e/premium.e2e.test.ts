@@ -59,9 +59,10 @@ const GIF = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA
 
 /**
  * The account page and the echo, on one server (127.0.0.1, which `localhost` also reaches):
- *   /ServiceLogin  the sign-in window's first page, on `localhost`; after 1 s (time for a second
- *                  `premium signin`) it goes on to 127.0.0.1's /signin, telling it whether the page
- *                  had Tauri's bootstrap
+ *   /ServiceLogin  the sign-in window's first page, on `localhost` (a remote origin to Tauri, as
+ *                  Google's is); after 1 s (time for a second `premium signin`) it goes on to
+ *                  127.0.0.1's /signin, telling it whether the page had Tauri's bootstrap and what an
+ *                  `invoke` of an app command and of a core plugin's command got
  *   /signin        sets LINEA_SESSION first-party and redirects to /, the home that ends the sign-in
  *   /echo          the iframe in the player's frame page: its script sets LINEA_THIRD and loads
  *                  /echo-back. From the script, as the embed writes its cookies: WebKitGTK's
@@ -89,7 +90,13 @@ function startAccountsFake() {
       visits.push({ path: url.pathname, query: url.search, cookies });
       switch (url.pathname) {
         case "/ServiceLogin":
-          return page(`<p>accounts</p><script>setTimeout(() => location.replace("${FAKE}/signin?tauri=" + typeof window.__TAURI_INTERNALS__), 1000)</script>`);
+          return page(`<p>accounts</p><script>
+            const internals = window.__TAURI_INTERNALS__;
+            const settle = (call) => Promise.race([Promise.resolve().then(call).then(() => "resolved", () => "rejected"), new Promise((done) => setTimeout(() => done("timeout"), 3000))]);
+            const ask = (command) => (internals ? settle(() => internals.invoke(command, {})) : Promise.resolve("absent"));
+            Promise.all([ask("get_settings"), ask("plugin:app|version"), new Promise((done) => setTimeout(done, 1000))]).then(([app, plugin]) =>
+              location.replace("${FAKE}/signin?tauri=" + typeof internals + "&app=" + app + "&plugin=" + plugin));
+          </script>`);
         case "/signin":
           return new Response(null, { status: 302, headers: { location: "/", "set-cookie": `LINEA_SESSION=1; ${attributes}`, "cache-control": "no-store" } });
         case "/":
@@ -187,7 +194,11 @@ describe.if(process.env.LINEA_E2E_PREMIUM === "1")("YouTube Premium: the frame's
     expect((await state()).control.windows).toBe(windows);
     const signedInPaths = fake!.visits.slice(signIn).map((visit) => visit.path);
     expect(signedInPaths.filter((path) => path === "/ServiceLogin")).toHaveLength(1);
-    console.log(`MEASURE sign-in page ${process.platform}: ${(await visitFrom(signIn, "/signin")).query}`);
+    // Tauri's bootstrap is in every webview's main frame, the sign-in window's too; no capability names
+    // that window, so a remote page there gets every command refused, the app's and the plugins'.
+    const signInPage = new URLSearchParams((await visitFrom(signIn, "/signin")).query);
+    console.log(`MEASURE sign-in page ${process.platform}: ${signInPage.toString()}`);
+    expect([signInPage.get("app"), signInPage.get("plugin")]).toEqual(["rejected", "rejected"]);
     const home = indexFrom(signIn, "/");
     expect(home).toBeGreaterThanOrEqual(signIn);
     expect(await framedAgainAfter(session)).toBe(true);
