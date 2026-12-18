@@ -398,9 +398,10 @@ pub fn sign_out(app: &AppHandle) {
 /// What became of the player's frame before the data went.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameDown {
-    /// The mode was closed: no frame on the page.
+    /// No player: nothing frames YouTube.
     NoFrame,
-    /// The page said its DOM has no frame of the stay `unframe` gave or a later one, at this instant.
+    /// The page said its DOM has no frame, for the stay `unframe` gave or a later one, at this instant
+    /// (the mode open or closed).
     Gone(std::time::SystemTime),
     /// The page did not answer within [`UNFRAME_LIMIT`].
     NoAnswer,
@@ -418,21 +419,21 @@ pub fn unframed(session: u64) {
 }
 
 /// The player's frame down before the data goes: the player holds it (`unframe`, which gives the stay
-/// in the same step), and the page answers once its DOM has no frame, for that stay or a later one.
+/// in the same step), and the page answers once its DOM has no frame, for that stay or a later one,
+/// whether the mode is open or closed.
 fn take_frame_down(app: &AppHandle) -> FrameDown {
     let Some(context) = app.try_state::<AppContext>() else { return FrameDown::NoFrame };
     let (tx, rx) = mpsc::channel();
     // Listening before the player changes: the page's answer cannot come first.
     *UNFRAMED.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
-    let down = match context.player.unframe() {
-        Some(session) => match page_answered(&rx, session, UNFRAME_LIMIT) {
-            Some(at) => FrameDown::Gone(at),
-            None => {
-                tracing::warn!("the page did not take the player's frame down: YouTube's data goes with the old frame still there");
-                FrameDown::NoAnswer
-            }
-        },
-        None => FrameDown::NoFrame,
+    // With the mode closed too: the page may still hold the frame of the mode it just left (a hide, a
+    // leave) until it renders the closed mode.
+    let down = match page_answered(&rx, context.player.unframe(), UNFRAME_LIMIT) {
+        Some(at) => FrameDown::Gone(at),
+        None => {
+            tracing::warn!("the page did not take the player's frame down: YouTube's data goes with the old frame still there");
+            FrameDown::NoAnswer
+        }
     };
     *UNFRAMED.lock().unwrap_or_else(|e| e.into_inner()) = None;
     down

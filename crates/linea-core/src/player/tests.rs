@@ -1563,7 +1563,7 @@ fn unframe_holds_the_frame_down_until_reframe() {
     let rig = playing(&["a", "b"], 0);
     let old = rig.player.state().session;
     rig.at(T + 2_000);
-    assert_eq!(rig.player.unframe(), Some(old + 1), "the mode is open: the stay whose page has no frame");
+    assert_eq!(rig.player.unframe(), old + 1, "the mode is open: a new stay, whose page has no frame");
     assert_eq!(rig.take_stamped(), [SessionCommand { session: old, command: PlayerCommand::Pause }]);
     let state = rig.player.state();
     assert!(state.shown && !state.framed && !state.frame_ready);
@@ -1575,7 +1575,7 @@ fn unframe_holds_the_frame_down_until_reframe() {
     assert!(!rig.player.state().frame_ready);
     assert!(rig.player.act(PlaybackAction::Seek(1_000), T));
     assert!(rig.take().is_empty(), "nothing reaches a frame that is not there");
-    assert_eq!(rig.player.unframe(), Some(old + 1), "again: nothing more to take down, the same stay");
+    assert_eq!(rig.player.unframe(), old + 1, "again: nothing more to take down, the same stay");
     assert_eq!(rig.player.state().session, old + 1);
     rig.player.reframe();
     let framed = rig.player.state();
@@ -1590,13 +1590,13 @@ fn unframe_holds_the_frame_down_until_reframe() {
 #[test]
 fn unframe_gives_the_stay_a_later_answer_may_follow() {
     let rig = playing(&["a"], 0);
-    let unframed = rig.player.unframe().expect("the mode is open");
+    let unframed = rig.player.unframe();
     rig.player.leave();
     rig.player.show();
     let state = rig.player.state();
     assert!(state.shown && !state.framed);
     assert!(state.session > unframed, "a reopened mode is a later stay");
-    assert_eq!(rig.player.unframe(), Some(state.session), "already unframed: the current stay");
+    assert_eq!(rig.player.unframe(), state.session, "already unframed: the current stay");
 }
 
 #[test]
@@ -1605,7 +1605,7 @@ fn unframe_with_the_mode_closed_only_holds_the_next_frame() {
     rig.player.leave();
     rig.take();
     let session = rig.player.state().session;
-    assert_eq!(rig.player.unframe(), None, "no frame to take down");
+    assert_eq!(rig.player.unframe(), session, "closed: the current stay, whose page renders the closed mode");
     assert!(!rig.player.state().framed);
     assert_eq!(rig.player.state().session, session, "nothing to bump");
     rig.player.show();

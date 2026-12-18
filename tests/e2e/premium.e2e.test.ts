@@ -10,6 +10,8 @@
 //     already in the store, which the fake answers at once with redirects only (the fast case: no
 //     page, nothing waits);
 //   - a sign-out right after a sign-in, before its window is up: no window survives it, nothing marked;
+//   - a sign-out right after the mode closes (a leave, a hide of the window): it waits for the page's DOM
+//     to have no frame, the window hidden too;
 //   - the tray's sign-out: the player's frame down before the data goes (no request from it while the
 //     data is removed), the cookies and the storage (local storage, IndexedDB) gone, the mark gone, the
 //     player framed again.
@@ -384,6 +386,28 @@ describe.if(process.env.LINEA_E2E_PREMIUM === "1")("YouTube Premium: the frame's
     const last = await signOut();
     expect(last.error).toBeNull();
     expect((await premium()).signedIn).toBe(false);
+
+    // Signing out right after the mode closes (a leave, then a hide of the window, which closes it too):
+    // the page may still hold the frame until it renders the closed mode, and the sign-out waits for its
+    // DOM to have none, the window hidden too.
+    expect(await until(async () => (await state()).player?.frameReady === true)).toBe(true);
+    expect((await ctl("player", "leave")).code).toBe(0);
+    const afterLeave = await signOut();
+    console.log(`MEASURE sign-out right after a leave ${process.platform}: ${JSON.stringify(afterLeave)}`);
+    expect(afterLeave.error).toBeNull();
+    expect(afterLeave.frame).toBe("gone");
+    expect((await ctl("player", "open")).code).toBe(0);
+    expect(await until(async () => (await state()).player?.frameReady === true)).toBe(true);
+    expect((await ctl("window", "--hide")).code).toBe(0);
+    const hiddenAt = Date.now();
+    const afterHide = await signOut();
+    console.log(`MEASURE sign-out right after a hide ${process.platform}: ${JSON.stringify(afterHide)}, the page answered ${afterHide.frameGoneAtMs! - hiddenAt} ms after the hide`);
+    expect(afterHide.error).toBeNull();
+    expect(afterHide.frame).toBe("gone");
+    // The page answers within a state tick or two, hidden too; the sign-out's own limit is 5 s.
+    expect(afterHide.frameGoneAtMs! - hiddenAt).toBeLessThan(2_000);
+    expect((await ctl("player", "open")).code).toBe(0);
+    expect(await until(async () => (await state()).player?.shown === true)).toBe(true);
 
     expect((await ctl("player", "leave")).code).toBe(0);
     expect(missed).toEqual([]);
