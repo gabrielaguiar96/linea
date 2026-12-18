@@ -23,6 +23,8 @@ pub const DEFAULT_PORT: u16 = 47900;
 /// it still runs it (a click lands then): giving up earlier reported a failure for a click that
 /// happened.
 const DOM_TIMEOUT: Duration = Duration::from_secs(60);
+/// The main thread runs a tray item's handler within this, or it is blocked (a deadlock).
+const TRAY_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,14 +78,15 @@ pub enum ControlRequest {
     Click(String),
     /// Evaluate a JavaScript expression in the window and return it as a string (debugging).
     Eval(String),
-    /// The Premium state: the mark, the lever read back, whether the sign-in window is open.
+    /// The Premium state: the mark, the lever read back, whether the sign-in window is open, and the
+    /// last sign-out.
     PremiumState,
-    /// Opens the YouTube sign-in window on the test's fakes: `start` (its account page) and `home` (the
-    /// page that ends it), through `premium::open_sign_in`, the tray's path.
-    PremiumSignIn { start: tauri::Url, home: tauri::Url },
-    /// Signs out through `premium::sign_out`, the tray's path, removing also the `extra` hosts' data
-    /// (the test's fakes); answers once the data is gone.
-    PremiumSignOut { extra: Vec<String> },
+    /// The tray's sign-in goes to the test's fakes: `start` (its account page) and `home` (the page
+    /// that ends it); its sign-out also removes the data of `sites`.
+    PremiumFakes { start: tauri::Url, home: tauri::Url, sites: Vec<tauri::Url> },
+    /// Runs the tray's item `id` as the menu does: `window::on_tray_item`, on the main thread. Answers
+    /// once that returned (a handler that blocks the main thread never answers: 504).
+    Tray(String),
     /// The player's frame page frames this URL too, from the next page on (`FrameServer::set_echo`).
     PremiumEcho(tauri::Url),
 }
@@ -150,10 +153,18 @@ struct SignInBody {
 }
 
 #[derive(Deserialize)]
-struct SignOutBody {
+struct FakesBody {
     #[serde(default)]
-    extra: Vec<String>,
+    sites: Vec<tauri::Url>,
 }
+
+#[derive(Deserialize)]
+struct TrayBody {
+    item: String,
+}
+
+/// The tray's items (`window::tray_items`).
+const TRAY_ITEMS: [&str; 5] = ["toggle", "youtube", "sign-in", "sign-out", "quit"];
 
 #[derive(Deserialize)]
 struct EchoBody {
@@ -211,11 +222,19 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
         }
         ("POST", Some("eval")) => serde_json::from_str::<EvalBody>(body).map(|b| ControlRequest::Eval(b.expression)).map_err(bad),
         ("GET", Some("premium/state")) => Ok(ControlRequest::PremiumState),
-        ("POST", Some("premium/signin")) => {
-            let body: SignInBody = serde_json::from_str(body).map_err(bad)?;
-            Ok(ControlRequest::PremiumSignIn { start: web_url(body.start)?, home: web_url(body.home)? })
+        ("POST", Some("premium/fakes")) => {
+            let ends: SignInBody = serde_json::from_str(body).map_err(bad)?;
+            let sites = serde_json::from_str::<FakesBody>(body).map_err(bad)?.sites.into_iter().map(web_url).collect::<Result<Vec<_>, _>>()?;
+            Ok(ControlRequest::PremiumFakes { start: web_url(ends.start)?, home: web_url(ends.home)?, sites })
         }
-        ("POST", Some("premium/signout")) => serde_json::from_str::<SignOutBody>(body).map(|b| ControlRequest::PremiumSignOut { extra: b.extra }).map_err(bad),
+        ("POST", Some("tray")) => {
+            let item = serde_json::from_str::<TrayBody>(body).map_err(bad)?.item;
+            if TRAY_ITEMS.contains(&item.as_str()) {
+                Ok(ControlRequest::Tray(item))
+            } else {
+                Err(RouteError::BadRequest(format!("{item} is not a tray item")))
+            }
+        }
         ("POST", Some("premium/echo")) => Ok(ControlRequest::PremiumEcho(web_url(serde_json::from_str::<EchoBody>(body).map_err(bad)?.url)?)),
         ("POST", Some("click")) => serde_json::from_str::<ClickBody>(body).map(|b| ControlRequest::Click(b.selector)).map_err(bad),
         _ => Err(RouteError::NotFound),
@@ -332,24 +351,26 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
         Ok(ControlRequest::PremiumState) => {
             let state = PremiumState {
                 signed_in: crate::player::account::is_marked(&crate::player::account::mark_path()),
-                lever: crate::player::premium::lever(),
+                lever: crate::player::premium::control::lever(),
                 sign_in_open: app.get_webview_window(crate::player::premium::SIGN_IN_LABEL).is_some(),
+                sign_out: crate::player::premium::control::sign_out(),
             };
             (200, serde_json::to_string(&state).unwrap_or_default())
         }
-        Ok(ControlRequest::PremiumSignIn { start, home }) => {
-            crate::player::premium::open_sign_in(app, crate::player::account::SignInEnds { start, home });
+        Ok(ControlRequest::PremiumFakes { start, home, sites }) => {
+            crate::player::premium::control::set_fakes(crate::player::account::SignInEnds { start, home }, sites);
             (204, String::new())
         }
-        Ok(ControlRequest::PremiumSignOut { extra }) => {
+        Ok(ControlRequest::Tray(item)) => {
             let (tx, rx) = mpsc::channel();
-            crate::player::premium::sign_out(app, extra, move |removed| {
-                let _ = tx.send(removed);
+            let handle = app.clone();
+            let ran = app.run_on_main_thread(move || {
+                crate::window::on_tray_item(&handle, &item);
+                let _ = tx.send(());
             });
-            match rx.recv_timeout(DOM_TIMEOUT) {
-                Ok(Ok(sites)) => (200, serde_json::json!({ "removedSites": sites }).to_string()),
-                Ok(Err(error)) => (500, serde_json::json!({ "error": error }).to_string()),
-                Err(_) => (504, r#"{"error":"the sign-out did not finish"}"#.into()),
+            match ran.map_err(|error| error.to_string()).and_then(|()| rx.recv_timeout(TRAY_TIMEOUT).map_err(|_| "the tray's handler did not return".to_string())) {
+                Ok(()) => (204, String::new()),
+                Err(error) => (504, serde_json::json!({ "error": error }).to_string()),
             }
         }
         Ok(ControlRequest::PremiumEcho(url)) => {
@@ -373,8 +394,10 @@ pub struct PremiumState {
     /// The mark: signed in to YouTube through Linea.
     pub signed_in: bool,
     /// This system's lever, as read back.
-    pub lever: crate::player::premium::LeverReading,
+    pub lever: crate::player::premium::control::LeverReading,
     pub sign_in_open: bool,
+    /// The last sign-out, once one ran.
+    pub sign_out: Option<crate::player::premium::control::SignOutReading>,
 }
 
 /// What only the control build sees, next to the app's state in `GET state`.

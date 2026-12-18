@@ -10,9 +10,11 @@
 //! (never a value) and writes `LINEA_SET`; the player's frame relays that to the records.
 //!
 //! `LINEA_PROBE_TRACKING` picks the leg: `default` (the profile as WebView2 makes it), `basic` or
-//! `none` (WebView2's `PreferredTrackingPreventionLevel`, set before the frame loads; Windows only).
-//! Each run has a fresh data directory, so the tracking prevention's engagement mitigations start from
-//! nothing.
+//! `none` (WebView2's `PreferredTrackingPreventionLevel`, set before the frame loads; Windows only:
+//! elsewhere only `default` runs, and another leg exits with 2). Each run has a fresh data directory,
+//! so the tracking prevention's engagement mitigations start from nothing. On macOS, where wry takes no
+//! data directory, the window's store is a non-persistent one (`incognito`): the probe never writes
+//! to the process's default store.
 //!
 //! Records, one JSON line each in `LINEA_GATE_OUT`, among the gate's own: `probe` (the leg, the data
 //! directory), `tracking` (the level asked for and read back, or the error), `planted`, then the
@@ -75,6 +77,10 @@ fn main() {
         eprintln!("premium_probe: LINEA_PROBE_TRACKING is default, basic or none");
         std::process::exit(2);
     };
+    if !cfg!(windows) && leg != Leg::Default {
+        eprintln!("premium_probe: a tracking prevention level is WebView2's only; here LINEA_PROBE_TRACKING is default");
+        std::process::exit(2);
+    }
     let server = FrameServer::start(FrameApi::Gate).unwrap_or_else(|error| {
         eprintln!("premium_probe: frame server: {error}");
         std::process::exit(2);
@@ -87,8 +93,12 @@ fn main() {
             let config = app.config().app.windows.iter().find(|w| w.label == "gate").cloned().ok_or("the config has no `gate` window")?;
             append(&out, &serde_json::json!({ "kind": "probe", "leg": leg.name(), "dataDir": data_dir.display().to_string(), "pid": std::process::id() }));
             let (loaded_tx, loaded) = mpsc::channel();
-            let window = WebviewWindowBuilder::from_config(app.handle(), &config)?
-                .data_directory(data_dir.clone())
+            let builder = WebviewWindowBuilder::from_config(app.handle(), &config)?.data_directory(data_dir.clone());
+            // macOS: wry has no data directory there; a non-persistent store keeps the probe's cookie out
+            // of the process's default store.
+            #[cfg(target_os = "macos")]
+            let builder = builder.incognito(true);
+            let window = builder
                 .initialization_script_for_all_frames(PROBE_JS)
                 .on_page_load(move |_, payload| {
                     if payload.event() == PageLoadEvent::Finished {
@@ -174,13 +184,11 @@ fn prepare(window: &WebviewWindow, out: PathBuf, leg: Leg, done: mpsc::Sender<()
     }
 }
 
-/// Elsewhere: the cookie only, through Tauri (the leg must be `default`: no level to set).
+/// Elsewhere: the cookie only, through Tauri (the leg is `default`: `main` refused the others).
 #[cfg(not(windows))]
 fn prepare(window: &WebviewWindow, out: PathBuf, leg: Leg, done: mpsc::Sender<()>) {
     use tauri::webview::cookie::{Cookie, SameSite};
-    if leg != Leg::Default {
-        append(&out, &serde_json::json!({ "kind": "tracking", "leg": leg.name(), "error": "a tracking prevention level is WebView2's only" }));
-    }
+    debug_assert_eq!(leg, Leg::Default);
     let cookie = Cookie::build(("LINEA_PROBE", "yt1")).domain(".youtube.com").path("/").secure(true).same_site(SameSite::None).build();
     let planted = window.set_cookie(cookie);
     append(&out, &serde_json::json!({ "kind": "planted", "error": planted.err().map(|e| e.to_string()) }));

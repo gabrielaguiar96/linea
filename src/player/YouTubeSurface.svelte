@@ -95,6 +95,14 @@
   const layout = $derived(playerLayout(width, height));
   /** The stay in the mode (Rust `PlayerState::session`): it keys the frame and is the frame's session. */
   const stay = $derived(player?.session ?? 0);
+  /** Signing out of YouTube holds the frame down (Rust `PlayerState::framed`): the video's box stays
+   *  empty, and once the frame of the last stay is gone from the page Rust hears it, before it removes
+   *  YouTube's data (`player_unframed`). Effects run after the DOM update that took the frame out. */
+  const framed = $derived(player?.framed ?? true);
+  $effect(() => {
+    if (framed || fixture !== null) return;
+    void invoke("player_unframed", { session: stay }).catch(() => {});
+  });
   const queue = $derived(player?.queue ?? []);
   const current = $derived(player?.current ?? null);
   const currentItem = $derived(current === null ? null : (queue[current] ?? null));
@@ -190,7 +198,7 @@
   <!-- One frame per stay in the mode: a stay the page never saw end (hidden and reopened within one
        state tick) still gets a new frame, whose `ready` is the one the player takes. -->
   {#key stay}
-    <PlayerFrame rect={layout.video} session={stay} placeholder={fixture !== null} />
+    <PlayerFrame rect={layout.video} session={stay} placeholder={fixture !== null || !framed} />
   {/key}
 
   <div class="yt__strip" style={place(layout.strip)}>

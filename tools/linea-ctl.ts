@@ -24,10 +24,12 @@
 //   linea-ctl player open | leave
 //   linea-ctl player audio VIDEO_ID FILE   (the sync's audio for that video, with LINEA_SYNC_OFFLINE=1)
 //   linea-ctl premium state
-//   linea-ctl premium signin --start URL --home URL
-//     (the tray's sign-in window on other ends: the account page it opens and the home that ends it)
-//   linea-ctl premium signout [--extra HOST,HOST]   (the tray's sign-out, plus these sites)
+//   linea-ctl premium fakes --start URL --home URL [--sites URL,URL]
+//     (the tray's sign-in on other ends: the account page it opens and the home that ends it; its
+//     sign-out also removes these sites' data)
 //   linea-ctl premium echo URL   (a cookie echo framed in the player's frame page, beside YouTube's)
+//   linea-ctl tray toggle|youtube|sign-in|sign-out|quit
+//     (the tray's item, run as its menu runs it: on the main thread; answers once that returned)
 //
 // Port: $LINEA_CONTROL_PORT (default 47900).
 
@@ -120,22 +122,18 @@ function playerRequest(args: string[]): ControlRequest {
   }
 }
 
-/** The Premium routes (docs/plans/2026-12-17-youtube-premium-login.md): the tray's sign-in and
- *  sign-out on the test's local fakes, and the cookie echo in the player's frame. */
+/** The Premium routes (docs/plans/2026-12-17-youtube-premium-login.md): the test's local fakes for the
+ *  tray's sign-in and sign-out, and the cookie echo in the player's frame. */
 function premiumRequest(args: string[]): ControlRequest {
   const [sub, ...rest] = args;
   const post = (path: string, body: unknown): ControlRequest => ({ method: "POST", path: `${PREFIX}premium/${path}`, body });
   switch (sub) {
     case "state":
       return { method: "GET", path: `${PREFIX}premium/state` };
-    case "signin": {
+    case "fakes": {
       const f = flags(rest);
-      return post("signin", { start: required(f, "start"), home: required(f, "home") });
-    }
-    case "signout": {
-      const f = flags(rest);
-      const extra = typeof f.extra === "string" ? f.extra.split(",").map((host) => host.trim()).filter(Boolean) : [];
-      return post("signout", { extra });
+      const sites = typeof f.sites === "string" ? f.sites.split(",").map((site) => site.trim()).filter(Boolean) : [];
+      return post("fakes", { start: required(f, "start"), home: required(f, "home"), sites });
     }
     case "echo": {
       const [url] = rest;
@@ -158,6 +156,11 @@ export function buildRequest(argv: string[]): ControlRequest {
       return playerRequest(rest);
     case "premium":
       return premiumRequest(rest);
+    case "tray": {
+      const [item] = rest;
+      if (!item) throw new Error("tray needs an item: toggle, youtube, sign-in, sign-out or quit");
+      return { method: "POST", path: `${PREFIX}tray`, body: { item } };
+    }
     case "window": {
       const f = flags(rest);
       if (f.hide === true) return { method: "POST", path: `${PREFIX}window`, body: { hide: true } };

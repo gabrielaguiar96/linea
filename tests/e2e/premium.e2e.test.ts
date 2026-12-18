@@ -1,10 +1,19 @@
-// YouTube Premium in Linea's player, end to end (docs/plans/2026-12-17-youtube-premium-login.md): the
-// lever that lets YouTube's frame keep its cookies, read back; the tray's sign-in window; the mark; the
-// player framing again with the new cookies; the tray's sign-out. Without the real YouTube or Google:
-// a local fake (`startAccountsFake`, 127.0.0.1:47915) is both the account pages the sign-in window
-// opens and the "echo", an iframe the player's frame page puts beside the (fake) player
-// (`premium echo`, control builds only), in the same chain as YouTube's frame: the app's page →
-// http://localhost (the frame page) → the echo, a third party.
+// YouTube Premium in Linea's player, end to end (docs/plans/2026-12-17-youtube-premium-login.md), through
+// the tray's own path: the control route `tray` runs the tray's handler (`window::on_tray_item`) on the
+// main thread, as the menu's event does, so a handler that blocks it (WebView2 deadlocks building a
+// webview from an event handler) never answers. What it covers:
+//   - the lever that lets YouTube's frame keep its cookies, read back;
+//   - the tray's sign-in: one window, a remote page that gets every `invoke` refused by the ACL, closed
+//     by itself at the end, the mark, the player framed again with the new cookies; and once more with
+//     a "Google session" already in the store, which the fake answers with redirects only;
+//   - the tray's sign-out: the player's frame down before the data goes (no request from it while the
+//     data is removed), the cookies and the storage (local storage, IndexedDB) gone, the mark gone, the
+//     player framed again.
+// Without the real YouTube or Google: a local fake (`startAccountsFake`, 127.0.0.1:47915) is both the
+// account pages the sign-in window opens (`premium fakes` points the tray's sign-in at them) and the
+// "echo", an iframe the player's frame page puts beside the (fake) player (`premium echo`, control
+// builds only), in the same chain as YouTube's frame: the app's page → http://localhost (the frame page)
+// → the echo, a third party.
 //   - the echo reads the cookie the sign-in set first-party (what a Premium session is to the embed);
 //   - the cookie the echo's script sets, a third party's, comes back on its image (the embed's own
 //     writes: its session renewals).
@@ -28,7 +37,7 @@ const ctl = (...argv: string[]) => run(argv, { port });
 
 /** Every wait below is for a state or an event; this limit only stops a hang, it is not a budget. */
 const HANG = 60_000;
-const TEST_LIMIT = 4 * HANG;
+const TEST_LIMIT = 6 * HANG;
 const FAKE_PORT = 47915;
 /** The "YouTube" of the fake (the echo's host, where the sign-in sets its cookie) and its "Google"
  *  (the account page): two origins, as accounts.google.com and www.youtube.com are. */
@@ -36,10 +45,13 @@ const FAKE = `http://127.0.0.1:${FAKE_PORT}`;
 const ACCOUNTS = `http://localhost:${FAKE_PORT}`;
 /** `premium::LEVER_NAME` on each system. */
 const LEVERS: Record<string, string> = { darwin: "itp-off", linux: "accept-always", win32: "tracking-basic" };
+/** A request in flight when the page took the frame down may reach the fake a moment after. */
+const IN_FLIGHT_MS = 50;
 
 type Lever = { lever: string; applied: boolean | null; detail: string | null };
-type Premium = { signedIn: boolean; lever: Lever; signInOpen: boolean };
-type State = { player: { shown: boolean; frameReady: boolean; session: number } | null; control: { windows: number } };
+type SignOut = { count: number; removedSites: number | null; error: string | null; frame: string; frameGoneAtMs: number | null; removedAtMs: number };
+type Premium = { signedIn: boolean; lever: Lever; signInOpen: boolean; signOut: SignOut | null };
+type State = { player: { shown: boolean; frameReady: boolean; session: number; framed: boolean } | null; control: { windows: number } };
 const premium = async () => (await ctl("premium", "state")).output as Premium;
 const state = async () => (await ctl("state")).output as State;
 
@@ -52,22 +64,27 @@ async function until(condition: () => Promise<boolean>, timeoutMs = HANG): Promi
   return false;
 }
 
-/** One request to the fake: its path and query, and the names (never the values) of its cookies. */
-type Visit = { path: string; query: string; cookies: string[] };
+/** One request to the fake: when, its path and query, and the names (never the values) of its cookies. */
+type Visit = { at: number; path: string; query: URLSearchParams; cookies: string[] };
 
 const GIF = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
 
 /**
  * The account page and the echo, on one server (127.0.0.1, which `localhost` also reaches):
  *   /ServiceLogin  the sign-in window's first page, on `localhost` (a remote origin to Tauri, as
- *                  Google's is); after 1 s (time for a second `premium signin`) it goes on to
- *                  127.0.0.1's /signin, telling it whether the page had Tauri's bootstrap and what an
- *                  `invoke` of an app command and of a core plugin's command got
+ *                  Google's is). It sets LINEA_GOOGLE there (the "Google session"). With that cookie
+ *                  already sent, it answers with a redirect to 127.0.0.1's /signin at once, as Google
+ *                  does for a session it knows. Without it, a page that waits 1 s (time for a second
+ *                  `tray sign-in`) and goes on to /signin, telling it whether the page had Tauri's
+ *                  bootstrap and what an `invoke` of an app command and of a core plugin's command got
+ *                  (resolved, or rejected with the reason)
  *   /signin        sets LINEA_SESSION first-party and redirects to /, the home that ends the sign-in
- *   /echo          the iframe in the player's frame page: its script sets LINEA_THIRD and loads
- *                  /echo-back. From the script, as the embed writes its cookies: WebKitGTK's
- *                  NO_THIRD_PARTY refuses a third-party frame's `document.cookie` but takes the cookies
- *                  of the frame's own response (measured), so only the script's tells the lever apart
+ *   /echo          the iframe in the player's frame page, numbered (`n`): its script reports what it
+ *                  finds in its storage (`had`: local storage, IndexedDB), writes both, sets
+ *                  LINEA_THIRD and loads /echo-back, then pings /echo-ping every 100 ms while it
+ *                  lives. From the script, as the embed writes its cookies: WebKitGTK's NO_THIRD_PARTY
+ *                  refuses a third-party frame's `document.cookie` but takes the cookies of the frame's
+ *                  own response (measured), so only the script's tells the lever apart
  * The cookies' attributes are each engine's way to a cross-site cookie over http: Chromium (WebView2)
  * takes one with no SameSite as Lax, so it gets `SameSite=None; Secure` (Secure is allowed on
  * 127.0.0.1); WebKitGTK's libsoup refuses `SameSite=None` without Secure, and Secure over http, so
@@ -75,6 +92,7 @@ const GIF = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA
  */
 function startAccountsFake() {
   const visits: Visit[] = [];
+  let echoes = 0;
   const attributes = `Path=/; Max-Age=3600${process.platform === "win32" ? "; SameSite=None; Secure" : ""}`;
   const page = (body: string, headers: Record<string, string> = {}) =>
     new Response(`<!doctype html><meta charset="utf-8"><body>${body}</body>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...headers } });
@@ -87,23 +105,49 @@ function startAccountsFake() {
         .split(";")
         .map((pair) => pair.split("=")[0].trim())
         .filter(Boolean);
-      visits.push({ path: url.pathname, query: url.search, cookies });
+      visits.push({ at: Date.now(), path: url.pathname, query: url.searchParams, cookies });
       switch (url.pathname) {
-        case "/ServiceLogin":
-          return page(`<p>accounts</p><script>
+        case "/ServiceLogin": {
+          const google = { "set-cookie": "LINEA_GOOGLE=1; Path=/; Max-Age=3600", "cache-control": "no-store" };
+          if (cookies.includes("LINEA_GOOGLE")) return new Response(null, { status: 302, headers: { location: `${FAKE}/signin?redirected=1`, ...google } });
+          return page(
+            `<p>accounts</p><script>
             const internals = window.__TAURI_INTERNALS__;
-            const settle = (call) => Promise.race([Promise.resolve().then(call).then(() => "resolved", () => "rejected"), new Promise((done) => setTimeout(() => done("timeout"), 3000))]);
+            const settle = (call) => Promise.race([
+              Promise.resolve().then(call).then(() => "resolved", (error) => "rejected: " + String(error)),
+              new Promise((done) => setTimeout(() => done("timeout"), 3000)),
+            ]);
             const ask = (command) => (internals ? settle(() => internals.invoke(command, {})) : Promise.resolve("absent"));
             Promise.all([ask("get_settings"), ask("plugin:app|version"), new Promise((done) => setTimeout(done, 1000))]).then(([app, plugin]) =>
-              location.replace("${FAKE}/signin?tauri=" + typeof internals + "&app=" + app + "&plugin=" + plugin));
-          </script>`);
+              location.replace("${FAKE}/signin?tauri=" + typeof internals + "&app=" + encodeURIComponent(app) + "&plugin=" + encodeURIComponent(plugin)));
+          </script>`,
+            google,
+          );
+        }
         case "/signin":
           return new Response(null, { status: 302, headers: { location: "/", "set-cookie": `LINEA_SESSION=1; ${attributes}`, "cache-control": "no-store" } });
         case "/":
           return page("<p>home</p>");
-        case "/echo":
-          return page(`<script>document.cookie = "LINEA_THIRD=1; ${attributes}"; const image = new Image(); image.src = "/echo-back?at=" + Date.now(); document.body.append(image);</script>`);
+        case "/echo": {
+          echoes += 1;
+          return page(`<script>
+            const n = ${echoes};
+            const send = (path) => { const image = new Image(); image.src = path + (path.includes("?") ? "&" : "?") + "n=" + n + "&at=" + Date.now(); document.body.append(image); };
+            (async () => {
+              const had = [];
+              try { if (localStorage.getItem("LINEA_LS")) had.push("ls"); localStorage.setItem("LINEA_LS", "1"); } catch (error) { had.push("ls-error"); }
+              try {
+                if ((await indexedDB.databases()).some((db) => db.name === "LINEA_IDB")) had.push("idb");
+                await new Promise((done) => { const open = indexedDB.open("LINEA_IDB", 1); open.onupgradeneeded = () => open.result.createObjectStore("s"); open.onsuccess = () => { open.result.close(); done(); }; open.onerror = done; });
+              } catch (error) { had.push("idb-error"); }
+              document.cookie = "LINEA_THIRD=1; ${attributes}";
+              send("/echo-back?had=" + had.join(","));
+              setInterval(() => send("/echo-ping"), 100);
+            })();
+          </script>`);
+        }
         case "/echo-back":
+        case "/echo-ping":
           return new Response(GIF, { headers: { "content-type": "image/gif", "cache-control": "no-store" } });
         default:
           return new Response("not found", { status: 404 });
@@ -113,7 +157,7 @@ function startAccountsFake() {
   return { visits, stop: () => server.stop(true) };
 }
 
-describe.if(process.env.LINEA_E2E_PREMIUM === "1")("YouTube Premium: the frame's cookies and the account", () => {
+describe.if(process.env.LINEA_E2E_PREMIUM === "1")("YouTube Premium: the frame's cookies, and the tray's sign-in and sign-out", () => {
   let fake: ReturnType<typeof startAccountsFake> | null = null;
   beforeAll(() => {
     if (process.env.CI !== "true") throw new Error("the Premium e2e signs the app's web store out of YouTube: it runs only on a CI machine (CI=true)");
@@ -127,17 +171,37 @@ describe.if(process.env.LINEA_E2E_PREMIUM === "1")("YouTube Premium: the frame's
   async function visitFrom(from: number, path: string): Promise<Visit> {
     let found: Visit | undefined;
     const seen = await until(async () => (found = fake!.visits.slice(from).find((visit) => visit.path === path)) !== undefined);
-    if (!seen) throw new Error(`no ${path} after visit ${from}: ${JSON.stringify(fake!.visits.slice(from))}`);
+    if (!seen) throw new Error(`no ${path} after visit ${from}: ${JSON.stringify(fake!.visits.slice(from).map((visit) => visit.path))}`);
     return found!;
   }
   const indexFrom = (from: number, path: string) => from + fake!.visits.slice(from).findIndex((visit) => visit.path === path);
+  /** The echo's report (`/echo-back`) from the `from`-th visit on: its number, cookies and storage. */
+  async function echoFrom(from: number) {
+    const back = await visitFrom(from, "/echo-back");
+    return { n: back.query.get("n"), cookies: back.cookies, had: (back.query.get("had") ?? "").split(",").filter(Boolean) };
+  }
 
   /** The mode up with a new stay after `session`: the frame came back. */
   const framedAgainAfter = (session: number) =>
     until(async () => {
       const player = (await state()).player;
-      return player !== null && player.shown && player.frameReady && player.session > session;
+      return player !== null && player.shown && player.framed && player.frameReady && player.session > session;
     });
+
+  /** The tray's item, run as its menu runs it: on the main thread, answered once its handler returned. */
+  async function tray(item: string) {
+    const ran = await ctl("tray", item);
+    if (ran.code !== 0) throw new Error(`tray ${item}: ${JSON.stringify(ran.output)}`);
+  }
+
+  /** The tray's sign-out, to its end: the last sign-out's reading. */
+  async function signOut(): Promise<SignOut> {
+    const before = (await premium()).signOut?.count ?? 0;
+    await tray("sign-out");
+    let reading: SignOut | null = null;
+    expect(await until(async () => ((reading = (await premium()).signOut) !== null && reading.count > before))).toBe(true);
+    return reading!;
+  }
 
   test("the_lever_is_on_and_read_back", async () => {
     expect(await until(async () => (await premium()).lever.applied !== null)).toBe(true);
@@ -147,7 +211,7 @@ describe.if(process.env.LINEA_E2E_PREMIUM === "1")("YouTube Premium: the frame's
     expect(lever.applied).toBe(true);
   });
 
-  test("signed_in_through_the_tray_window_the_frame_keeps_its_cookies_and_signed_out_loses_them", async () => {
+  test("the_tray_signs_in_and_out_the_frame_keeps_its_cookies_signed_in_and_loses_its_data_signed_out", async () => {
     const mark = join(process.env.LINEA_CONFIG_DIR!, "youtube-signed-in");
     // The cookie checks are collected, not thrown at once: one run reports every reading.
     const missed: string[] = [];
@@ -156,6 +220,8 @@ describe.if(process.env.LINEA_E2E_PREMIUM === "1")("YouTube Premium: the frame's
     };
     expect((await premium()).signedIn).toBe(false);
     expect(existsSync(mark)).toBe(false);
+    // The tray's sign-in goes to the fake's account page; its sign-out removes the fake "YouTube" too.
+    expect((await ctl("premium", "fakes", "--start", `${ACCOUNTS}/ServiceLogin`, "--home", `${FAKE}/`, "--sites", `${FAKE}/`)).code).toBe(0);
 
     // Signed out: the echo, framed beside the player, has no session; the cookie its script sets as a
     // third party comes back on its image.
@@ -164,23 +230,22 @@ describe.if(process.env.LINEA_E2E_PREMIUM === "1")("YouTube Premium: the frame's
     expect((await ctl("player", "open")).code).toBe(0);
     expect(await until(async () => (await state()).player?.frameReady === true)).toBe(true);
     const signedOutEcho = await visitFrom(opened, "/echo");
-    const signedOutBack = await visitFrom(opened, "/echo-back");
-    console.log(`MEASURE echo signed out ${process.platform}: ${JSON.stringify([signedOutEcho.cookies, signedOutBack.cookies])}`);
+    const signedOutBack = await echoFrom(opened);
+    console.log(`MEASURE echo signed out ${process.platform}: ${JSON.stringify([signedOutEcho.cookies, signedOutBack])}`);
     check(!signedOutEcho.cookies.includes("LINEA_SESSION"), "signed out, the echo has no session");
     // On the Mac, a third party writes only once its site holds a cookie: the app's cookie accept policy
     // is `OnlyFromMainDocumentDomain` (read 2 on the CI's macOS 15), apart from ITP. Signed in, its site
     // does, as youtube.com does once the person signs in: that write is checked below.
     if (process.platform !== "darwin") check(signedOutBack.cookies.includes("LINEA_THIRD"), "signed out, the echo's own cookie comes back");
 
-    // The tray's sign-in, on the fake: one window, at the account page; asked again while open, the same
-    // window comes to the front.
+    // The tray's sign-in: one window, at the account page; chosen again while open, the same window
+    // comes to the front. Each answered: the main thread ran the handler and returned.
     const windows = (await state()).control.windows;
     const session = (await state()).player!.session;
     const signIn = fake!.visits.length;
-    const ends = ["--start", `${ACCOUNTS}/ServiceLogin`, "--home", `${FAKE}/`];
-    expect((await ctl("premium", "signin", ...ends)).code).toBe(0);
-    expect((await premium()).signInOpen).toBe(true);
-    expect((await ctl("premium", "signin", ...ends)).code).toBe(0);
+    await tray("sign-in");
+    expect(await until(async () => (await premium()).signInOpen)).toBe(true);
+    await tray("sign-in");
     expect((await state()).control.windows).toBe(windows + 1);
 
     // Google's home of YouTube ends it: the window goes, the mark is written (empty: only the fact),
@@ -192,36 +257,77 @@ describe.if(process.env.LINEA_E2E_PREMIUM === "1")("YouTube Premium: the frame's
     expect(existsSync(mark)).toBe(true);
     expect(readFileSync(mark).length).toBe(0);
     expect((await state()).control.windows).toBe(windows);
-    const signedInPaths = fake!.visits.slice(signIn).map((visit) => visit.path);
-    expect(signedInPaths.filter((path) => path === "/ServiceLogin")).toHaveLength(1);
+    expect(fake!.visits.slice(signIn).filter((visit) => visit.path === "/ServiceLogin")).toHaveLength(1);
     // Tauri's bootstrap is in every webview's main frame, the sign-in window's too; no capability names
-    // that window, so a remote page there gets every command refused, the app's and the plugins'.
-    const signInPage = new URLSearchParams((await visitFrom(signIn, "/signin")).query);
+    // that window, so a remote page there gets every command refused by the ACL, the app's and the
+    // plugins' (debug: "… not allowed on window …" / "… not allowed. …"; release: "Command … not allowed
+    // by ACL").
+    const signInPage = (await visitFrom(signIn, "/signin")).query;
     console.log(`MEASURE sign-in page ${process.platform}: ${signInPage.toString()}`);
-    expect([signInPage.get("app"), signInPage.get("plugin")]).toEqual(["rejected", "rejected"]);
+    expect(signInPage.get("tauri")).toBe("object");
+    for (const [asked, command] of [["app", "get_settings"], ["plugin", "version"]] as const) {
+      const answer = signInPage.get(asked) ?? "";
+      expect(answer.startsWith("rejected: ")).toBe(true);
+      expect(answer).toContain("not allowed");
+      expect(answer).toContain(command);
+    }
     const home = indexFrom(signIn, "/");
     expect(home).toBeGreaterThanOrEqual(signIn);
     expect(await framedAgainAfter(session)).toBe(true);
     const signedInEcho = await visitFrom(home, "/echo");
-    const signedInBack = await visitFrom(home, "/echo-back");
-    console.log(`MEASURE echo signed in ${process.platform}: ${JSON.stringify([signedInEcho.cookies, signedInBack.cookies])}`);
+    const signedInBack = await echoFrom(home);
+    console.log(`MEASURE echo signed in ${process.platform}: ${JSON.stringify([signedInEcho.cookies, signedInBack])}`);
     check(signedInEcho.cookies.includes("LINEA_SESSION"), "signed in, the echo has the session");
     check(signedInBack.cookies.includes("LINEA_SESSION") && signedInBack.cookies.includes("LINEA_THIRD"), "signed in, the echo's image has both cookies");
+    expect(signedInBack.had).toEqual(["ls", "idb"]);
 
-    // The tray's sign-out (and the fake's own data): the mark goes, the player frames again and the
-    // echo has no cookie left.
+    // The tray's sign-out (and the fake's "YouTube"): the frame goes before the data, nothing of it
+    // reaches the fake while the data is removed, the mark goes, the player frames again and the new
+    // echo finds no cookie and no storage.
     const reframed = (await state()).player!.session;
-    const signOut = fake!.visits.length;
-    const out = await ctl("premium", "signout", "--extra", "127.0.0.1");
-    console.log(`MEASURE sign-out ${process.platform}: ${JSON.stringify(out.output)}`);
-    expect(out.code).toBe(0);
-    expect((out.output as { removedSites: number }).removedSites).toBeGreaterThanOrEqual(1);
+    const signOutAt = fake!.visits.length;
+    const out = await signOut();
+    console.log(`MEASURE sign-out ${process.platform}: ${JSON.stringify(out)}`);
+    expect(out.error).toBeNull();
+    expect(out.removedSites).toBeGreaterThanOrEqual(1);
+    expect(out.frame).toBe("gone");
+    expect(out.frameGoneAtMs!).toBeLessThanOrEqual(out.removedAtMs);
     expect((await premium()).signedIn).toBe(false);
     expect(existsSync(mark)).toBe(false);
     expect(await framedAgainAfter(reframed)).toBe(true);
-    const signedOutAgain = await visitFrom(signOut, "/echo");
-    console.log(`MEASURE echo after sign-out ${process.platform}: ${JSON.stringify(signedOutAgain.cookies)}`);
-    check(signedOutAgain.cookies.length === 0, "signed out again, the echo has no cookie");
+    const during = fake!.visits.slice(signOutAt).filter((visit) => visit.path.startsWith("/echo") && visit.at > out.frameGoneAtMs! + IN_FLIGHT_MS && visit.at <= out.removedAtMs);
+    expect(during.map((visit) => `${visit.path}?${visit.query}`)).toEqual([]);
+    const oldEcho = signedInBack.n;
+    const late = fake!.visits.slice(signOutAt).filter((visit) => visit.query.get("n") === oldEcho && visit.at > out.frameGoneAtMs! + IN_FLIGHT_MS);
+    expect(late).toHaveLength(0);
+    const afterOut = await visitFrom(signOutAt, "/echo");
+    expect(afterOut.at).toBeGreaterThanOrEqual(out.removedAtMs);
+    const afterOutBack = await echoFrom(indexFrom(signOutAt, "/echo"));
+    console.log(`MEASURE echo after sign-out ${process.platform}: ${JSON.stringify([afterOut.cookies, afterOutBack])}`);
+    check(afterOut.cookies.length === 0, "signed out again, the echo has no cookie");
+    check(afterOutBack.had.length === 0, `signed out again, the echo's storage is gone (had ${afterOutBack.had.join(",")})`);
+
+    // Signed in to "Google" already (LINEA_GOOGLE on the account page's site, which this sign-out kept):
+    // the fake answers the account page with a redirect, as Google does, and the window never reports a
+    // load of it; the sign-in still ends at the home.
+    const again = fake!.visits.length;
+    const sessionAgain = (await state()).player!.session;
+    await tray("sign-in");
+    expect(await until(async () => {
+      const now = await premium();
+      return now.signedIn && !now.signInOpen;
+    })).toBe(true);
+    const redirected = fake!.visits.slice(again);
+    console.log(`MEASURE sign-in with a Google session ${process.platform}: ${JSON.stringify(redirected.map((visit) => `${visit.path}?${visit.query}`))}`);
+    expect(redirected.find((visit) => visit.path === "/ServiceLogin")?.cookies).toContain("LINEA_GOOGLE");
+    expect(redirected.find((visit) => visit.path === "/signin")?.query.get("redirected")).toBe("1");
+    expect(await framedAgainAfter(sessionAgain)).toBe(true);
+
+    // Out again, the "Google" too: nothing of the test stays in the store.
+    expect((await ctl("premium", "fakes", "--start", `${ACCOUNTS}/ServiceLogin`, "--home", `${FAKE}/`, "--sites", `${FAKE}/,${ACCOUNTS}/`)).code).toBe(0);
+    const last = await signOut();
+    expect(last.error).toBeNull();
+    expect((await premium()).signedIn).toBe(false);
 
     expect((await ctl("player", "leave")).code).toBe(0);
     expect(missed).toEqual([]);
