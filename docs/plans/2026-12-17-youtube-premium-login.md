@@ -126,8 +126,10 @@ Pelo menu da bandeja (`src-tauri/src/window.rs`, `on_tray_item`), sem tela nova:
     mesmo se o `FINISHED` dela não vier. Medido no WebKitGTK do PC, com o `location.replace` do falso antes
     de a imagem lenta carregar: `started`, `failed … Load request cancelled`, `finished … ok=false`,
     `started`, `finished` da home `ok=true`. A falha nunca é ignorada pelo tipo (cancelada, interrompida por
-    política): o `FINISHED` de uma carga cancelada contaria como carregada, e a URL que o wry dá nele pode
-    ser a da home.
+    política): o `FINISHED` de uma carga cancelada contaria como carregada, e a URL que o webview dá nele
+    pode ser a da home. No Windows do CI (run 50229120401) foi o que aconteceu: o `NavigationCompleted` da
+    página de conta interrompida chegou com a URL da home e `IsSuccess` falso, e o da home com sucesso logo
+    depois; no macOS a carga interrompida não é repassada (`didFailNavigation`).
   - **O login terminou** (`player::account::SignInWatch`, regra pura, testada) quando, depois de uma
     navegação pela origem das páginas de conta (`accounts.google.com`, que a primeira carga da janela já é),
     uma carga de topo de `https://www.youtube.com/` (caminho exatamente `/`) **termina carregada**. Não
