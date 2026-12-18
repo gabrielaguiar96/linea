@@ -191,8 +191,9 @@ fn build_sign_in(app: &AppHandle, ends: SignInEnds) -> tauri::Result<()> {
     let window = builder.build()?;
     #[cfg(target_os = "linux")]
     linux::watch_failures(&window, failed);
+    // macOS reports only the loads that loaded: nothing to watch beside `on_page_load`.
     #[cfg(target_os = "macos")]
-    let _ = failed;
+    let _ = (window, failed);
     #[cfg(windows)]
     windows::watch_loads(&window, watch);
     Ok(())
