@@ -80,7 +80,8 @@ const GIF = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA
  *                  (resolved, or rejected with the reason)
  *   /signin        sets LINEA_SESSION first-party and redirects to /, the home that ends the sign-in
  *   /echo          the iframe in the player's frame page, numbered (`n`): its script reports what it
- *                  finds in its storage (`had`: local storage, IndexedDB), writes both, sets
+ *                  finds in its storage (`had`: local storage, IndexedDB), writes both (`wrote`: the
+ *                  writes its engine took; `refused`: the others, with the error), sets
  *                  LINEA_THIRD and loads /echo-back, then pings /echo-ping every 100 ms while it
  *                  lives. From the script, as the embed writes its cookies: WebKitGTK's NO_THIRD_PARTY
  *                  refuses a third-party frame's `document.cookie` but takes the cookies of the frame's
@@ -135,13 +136,20 @@ function startAccountsFake() {
             const send = (path) => { const image = new Image(); image.src = path + (path.includes("?") ? "&" : "?") + "n=" + n + "&at=" + Date.now(); document.body.append(image); };
             (async () => {
               const had = [];
-              try { if (localStorage.getItem("LINEA_LS")) had.push("ls"); localStorage.setItem("LINEA_LS", "1"); } catch (error) { had.push("ls-error"); }
+              const wrote = [];
+              const refused = [];
+              try { if (localStorage.getItem("LINEA_LS")) had.push("ls"); localStorage.setItem("LINEA_LS", "1"); wrote.push("ls"); } catch (error) { refused.push("ls:" + error.name); }
               try {
                 if ((await indexedDB.databases()).some((db) => db.name === "LINEA_IDB")) had.push("idb");
-                await new Promise((done) => { const open = indexedDB.open("LINEA_IDB", 1); open.onupgradeneeded = () => open.result.createObjectStore("s"); open.onsuccess = () => { open.result.close(); done(); }; open.onerror = done; });
-              } catch (error) { had.push("idb-error"); }
+                await new Promise((done) => {
+                  const open = indexedDB.open("LINEA_IDB", 1);
+                  open.onupgradeneeded = () => open.result.createObjectStore("s");
+                  open.onsuccess = () => { open.result.close(); wrote.push("idb"); done(); };
+                  open.onerror = () => { refused.push("idb:" + (open.error ? open.error.name : "error")); done(); };
+                });
+              } catch (error) { refused.push("idb:" + error.name); }
               document.cookie = "LINEA_THIRD=1; ${attributes}";
-              send("/echo-back?had=" + had.join(","));
+              send("/echo-back?had=" + had.join(",") + "&wrote=" + wrote.join(",") + "&refused=" + encodeURIComponent(refused.join(",")));
               setInterval(() => send("/echo-ping"), 100);
             })();
           </script>`);
@@ -175,10 +183,12 @@ describe.if(process.env.LINEA_E2E_PREMIUM === "1")("YouTube Premium: the frame's
     return found!;
   }
   const indexFrom = (from: number, path: string) => from + fake!.visits.slice(from).findIndex((visit) => visit.path === path);
-  /** The echo's report (`/echo-back`) from the `from`-th visit on: its number, cookies and storage. */
+  /** The echo's report (`/echo-back`) from the `from`-th visit on: its number, its cookies, the storage
+   *  it found (`had`), the storage it then wrote (`wrote`) and the writes its engine refused. */
   async function echoFrom(from: number) {
     const back = await visitFrom(from, "/echo-back");
-    return { n: back.query.get("n"), cookies: back.cookies, had: (back.query.get("had") ?? "").split(",").filter(Boolean) };
+    const list = (name: string) => (back.query.get(name) ?? "").split(",").filter(Boolean);
+    return { n: back.query.get("n"), cookies: back.cookies, had: list("had"), wrote: list("wrote"), refused: list("refused") };
   }
 
   /** The mode up with a new stay after `session`: the frame came back. */
@@ -279,7 +289,10 @@ describe.if(process.env.LINEA_E2E_PREMIUM === "1")("YouTube Premium: the frame's
     console.log(`MEASURE echo signed in ${process.platform}: ${JSON.stringify([signedInEcho.cookies, signedInBack])}`);
     check(signedInEcho.cookies.includes("LINEA_SESSION"), "signed in, the echo has the session");
     check(signedInBack.cookies.includes("LINEA_SESSION") && signedInBack.cookies.includes("LINEA_THIRD"), "signed in, the echo's image has both cookies");
-    expect(signedInBack.had).toEqual(["ls", "idb"]);
+    // The storage the first echo wrote outlives its frame (the sign-in's reframe), so the sign-out below has
+    // something to remove: local storage at least, on every system.
+    expect(signedInBack.had).toEqual(signedOutBack.wrote);
+    expect(signedInBack.had).toContain("ls");
 
     // The tray's sign-out (and the fake's "YouTube"): the frame goes before the data, nothing of it
     // reaches the fake while the data is removed, the mark goes, the player frames again and the new

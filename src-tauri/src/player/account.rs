@@ -120,42 +120,6 @@ pub fn signed_in_data(site: &str, extra: &[String]) -> bool {
     is_google_or_youtube(site) || extra.iter().any(|host| host.eq_ignore_ascii_case(bare))
 }
 
-/// Google's and YouTube's origins whose storage (local storage, IndexedDB, cache storage, service
-/// workers) signing out clears on Windows, where WebView2 clears storage by origin, not by site:
-/// the ones the embed and the sign-in use, each cookie domain signing out removed (`google.com.br` →
-/// `https://google.com.br`, `https://www.google.com.br`), and `extra`'s (a control build's fakes).
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn storage_origins(cookie_domains: &[String], extra: &[Url]) -> Vec<String> {
-    const KNOWN: [&str; 13] = [
-        "https://www.youtube.com",
-        "https://youtube.com",
-        "https://m.youtube.com",
-        "https://music.youtube.com",
-        "https://accounts.youtube.com",
-        "https://consent.youtube.com",
-        "https://www.youtube-nocookie.com",
-        "https://accounts.google.com",
-        "https://www.google.com",
-        "https://google.com",
-        "https://consent.google.com",
-        "https://myaccount.google.com",
-        "https://ogs.google.com",
-    ];
-    let mut origins: std::collections::BTreeSet<String> = KNOWN.iter().map(|origin| origin.to_string()).collect();
-    for domain in cookie_domains {
-        let domain = domain.trim().trim_start_matches('.').to_ascii_lowercase();
-        if !is_google_or_youtube(&domain) {
-            continue;
-        }
-        origins.insert(format!("https://{domain}"));
-        if !domain.starts_with("www.") {
-            origins.insert(format!("https://www.{domain}"));
-        }
-    }
-    origins.extend(extra.iter().map(|url| url.origin().ascii_serialization()));
-    origins.into_iter().collect()
-}
-
 /// The mark: the person signed in to YouTube through Linea. Only the fact, in the config dir.
 pub fn mark_path() -> PathBuf {
     config_dir().join("youtube-signed-in")
@@ -327,17 +291,6 @@ mod tests {
         let extra = ["localhost".to_string(), "127.0.0.1".to_string()];
         assert!(signed_in_data("127.0.0.1", &extra) && signed_in_data(".localhost", &extra) && signed_in_data("google.com.br", &extra));
         assert!(!signed_in_data("127.0.0.1", &[]) && !signed_in_data("example.com", &extra));
-    }
-
-    #[test]
-    fn windows_clears_the_storage_of_googles_and_youtubes_origins_only() {
-        let origins = storage_origins(&[".google.com.br".into(), "youtube.com".into(), "www.google.de".into(), "example.com".into()], &[url("http://127.0.0.1:47915/echo")]);
-        for origin in ["https://www.youtube.com", "https://youtube.com", "https://accounts.google.com", "https://google.com.br", "https://www.google.com.br", "https://www.google.de", "http://127.0.0.1:47915"] {
-            assert!(origins.iter().any(|o| o == origin), "{origin} in {origins:?}");
-        }
-        assert!(!origins.iter().any(|o| o.contains("example.com") || o == "https://www.www.google.de"), "{origins:?}");
-        let known = storage_origins(&[], &[]);
-        assert!(known.iter().all(|o| o.starts_with("https://") && is_google_or_youtube(o.trim_start_matches("https://"))), "{known:?}");
     }
 
     #[test]
