@@ -166,10 +166,17 @@ fn sign_out_closes(opening: &AtomicBool) -> bool {
     !opening.load(Ordering::SeqCst)
 }
 
-/// Whether the sign-in window started going to the sign-in within `limit` (its `on_navigation` told
-/// `started`), or is gone (its handler went with it): `false` only when the limit passed with the
-/// window silent.
-fn went_or_gone(started: &mpsc::Receiver<()>, limit: Duration) -> bool {
+/// Whether the sign-in window started going to the sign-in within `limit`, counted from when its
+/// webview was asked to go (`asked`), or is gone: `false` only when the limit passed with the window
+/// silent. The limit starts at the asking, not before: `with_webview` only queues the asking on the
+/// main thread, and a main thread busy past the limit would run the asking and the closing in the same
+/// turn, closing a window the webview was about to take. A window whose asking never ran (it closed, or
+/// its closure returned early) dropped `asked`: gone. Its `on_navigation` tells `started`, and its
+/// handler went with it when it closed: gone too.
+fn went_or_gone(asked: &mpsc::Receiver<()>, started: &mpsc::Receiver<()>, limit: Duration) -> bool {
+    if asked.recv().is_err() {
+        return true;
+    }
     !matches!(started.recv_timeout(limit), Err(mpsc::RecvTimeoutError::Timeout))
 }
 
@@ -246,8 +253,8 @@ pub fn sign_in_may_open(url: &Url) -> bool {
 /// cached page), and nothing can show, focus or close it while `build()` runs (a second sign-in does
 /// nothing, a sign-out leaves it to its construction: [`sign_out_closes`]). In that same turn, a window
 /// whose generation is no longer current (a sign-out ran while it was built) destroys itself instead.
-/// Then the construction waits up to [`START_LIMIT`] for the window to start going to the sign-in, and
-/// closes it if it never does.
+/// Then the construction waits up to [`START_LIMIT`], from the moment the webview was asked to go, for
+/// the window to start going to the sign-in, and closes it if it never does ([`went_or_gone`]).
 ///
 /// It feeds its [`SignInWatch`] from its navigations (`on_navigation`, which also refuses every URL
 /// [`sign_in_may_open`] refuses) and from the end of each top-level load with whether it loaded, per
@@ -325,6 +332,9 @@ fn build_sign_in(app: &AppHandle, ends: SignInEnds, generation: u64, opening: Lo
     #[cfg(feature = "control")]
     control::hold_built();
     let (this, start) = (window.clone(), ends.start);
+    // Told once the webview was asked to go (or, in the control build's test, would have been): where
+    // [`START_LIMIT`] starts. Dropped unsent when the closure returns early or never runs.
+    let (asked, asked_seen) = mpsc::channel::<()>();
     #[cfg(windows)]
     let (handle, completions) = (app.clone(), watch.clone());
     let sent = window.with_webview(move |webview| {
@@ -373,6 +383,7 @@ fn build_sign_in(app: &AppHandle, ends: SignInEnds, generation: u64, opening: Lo
                 return;
             }
         }
+        let _ = asked.send(());
         let _ = this.show();
         let _ = this.set_focus();
     });
@@ -382,7 +393,7 @@ fn build_sign_in(app: &AppHandle, ends: SignInEnds, generation: u64, opening: Lo
         let _ = window.destroy();
         return Err(error);
     }
-    if went_or_gone(&start_seen, START_LIMIT) {
+    if went_or_gone(&asked_seen, &start_seen, START_LIMIT) {
         return Ok(());
     }
     let handle = app.clone();
@@ -1133,15 +1144,41 @@ mod tests {
     #[test]
     fn a_window_that_never_starts_going_to_the_sign_in_closes() {
         let short = Duration::from_millis(50);
+        let asked_now = || {
+            let (asked, seen) = mpsc::channel();
+            asked.send(()).unwrap();
+            seen
+        };
         let (started, seen) = mpsc::channel();
         started.send(()).unwrap();
-        assert!(went_or_gone(&seen, Duration::from_secs(5)), "it started");
-        assert!(!went_or_gone(&seen, short), "silent: the limit");
+        assert!(went_or_gone(&asked_now(), &seen, Duration::from_secs(5)), "it started");
+        assert!(!went_or_gone(&asked_now(), &seen, short), "silent: the limit");
         drop(started);
-        assert!(went_or_gone(&seen, Duration::from_secs(5)), "gone with its handler");
+        assert!(went_or_gone(&asked_now(), &seen, Duration::from_secs(5)), "gone with its handler");
+        let (asked, never) = mpsc::channel::<()>();
+        drop(asked);
+        let (_started, silent) = mpsc::channel::<()>();
+        assert!(went_or_gone(&never, &silent, short), "its asking never ran: gone, nothing to close");
         assert!(stalled(true, false), "the current window, never started: closed");
         assert!(!stalled(true, true), "it started late, past the wait: left alone");
         assert!(!stalled(false, false), "an old window's limit closes no newer one");
+    }
+
+    /// The main thread hands the asking over past the limit, and the webview starts right after: the
+    /// limit counts from the asking, so the window is not closed.
+    #[test]
+    fn a_main_thread_busy_past_the_limit_does_not_eat_the_limit() {
+        let limit = Duration::from_millis(50);
+        let (asked, asked_seen) = mpsc::channel();
+        let (started, start_seen) = mpsc::channel();
+        let main = std::thread::spawn(move || {
+            std::thread::sleep(limit * 4);
+            asked.send(()).unwrap();
+            std::thread::sleep(limit / 5);
+            started.send(()).unwrap();
+        });
+        assert!(went_or_gone(&asked_seen, &start_seen, limit), "asked late, started within the limit after it");
+        main.join().unwrap();
     }
 
     #[test]

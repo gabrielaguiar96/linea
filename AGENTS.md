@@ -113,7 +113,7 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   it over, and it listens to the end of its loads, only then goes to Google's sign-in for YouTube, and only
   then shows, so no load ends before it listens (a control build reads that order: `premium state`'s
   `signIn.listenedBeforeStart`). Tauri's `navigate` answers `Ok` even when the webview refuses the URL, so
-  a window whose `on_navigation` does not see the sign-in within 10 s closes, with a `warn`. It only navigates to `https` (never on `localhost` or under it) and, in a
+  a window whose `on_navigation` does not see the sign-in within 10 s of the webview being asked to go closes, with a `warn`. It only navigates to `https` (never on `localhost` or under it) and, in a
   control build, `http` on the loopback, with no script of the app (only Tauri's own: its bootstrap,
   `path`'s init, `drag.js`, `print.js` on macOS, `toggle-devtools.js` in debug builds, the opener's click
   handler; the ACL refuses every `invoke` of it, the plan lists them). Each window that opens, and each
