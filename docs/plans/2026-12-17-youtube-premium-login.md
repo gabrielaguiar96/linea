@@ -233,9 +233,10 @@ com o dono.
     `tracking-basic` no Windows;
   - **o caminho da bandeja**: `premium fakes` aponta o login da bandeja para um falso local (o "Google" em
     `localhost`, o "YouTube" em `127.0.0.1`), e a rota `tray` roda o mesmo handler do menu
-    (`window::on_tray_item`) na thread principal, como o evento do menu roda, e responde quando ele volta.
-    Um handler que trave a thread principal (o deadlock do WebView2) não responde em 10 s, e o e2e falha.
-    Nada de clique sintético;
+    (`window::on_tray_item`) na thread principal, como o evento do menu roda, e responde quando ele volta;
+    um handler que não volta em 10 s dá 504, e o e2e falha. Nada de clique sintético. Não houve controle
+    negativo do deadlock (o `build` síncrono de antes, chamado pela rota): a prova do caminho novo é a
+    resposta e a janela aberta, no CI e na VM do Windows;
   - **entrar**: `tray sign-in` abre a janela de login no falso; um segundo `tray sign-in` não abre outra. A
     página de login tenta um comando do app e um de plugin, e as duas recusas são da ACL ("not allowed",
     com o nome do comando). A página de chegada grava um cookie em primeira parte; a janela fecha sozinha, a
@@ -372,3 +373,9 @@ gravar os próprios cookies; o `NONE` tiraria também o bloqueio de rastreadores
 Premium (run 50200523195 do `player`): nos três, o eco achou `ls` e `idb` depois do login e nada depois de
 sair, o frame caiu antes do fim da remoção, e o login com a sessão do "Google" passou só por
 redirecionamentos.
+
+**A página real do Google e o filtro de navegação:** no Windows o `on_navigation` vê só o quadro principal;
+no macOS e no Linux vê também os subquadros, e o e2e usa um falso sem subquadros. No Linux (WebKitGTK, sob
+Xvfb, com um store novo), `tray sign-in` sem os falsos abriu a página real de login do Google ("Sign in to
+continue to YouTube"), e em 20 s o filtro não recusou nenhuma URL (nenhum `warn`). Só a primeira página foi
+vista: os passos seguintes do Google (e o macOS) ficam para o teste ao vivo com o dono.
