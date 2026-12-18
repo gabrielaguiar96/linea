@@ -63,18 +63,26 @@ pub fn refresh_tray(app: &AppHandle) {
     }
 }
 
+/// The tray's item `id` was chosen: what each does, on the main thread (the menu's event). The control
+/// build's `tray` route runs this same function there too. Nothing here blocks the main thread or
+/// builds a webview on it (WebView2 deadlocks building one from an event handler): the sign-in window
+/// and the sign-out run on their own threads (`player::premium`).
+pub fn on_tray_item(app: &AppHandle, id: &str) {
+    match id {
+        "toggle" => toggle_main(app),
+        "youtube" => open_youtube(app),
+        "sign-in" => premium::open_sign_in(app),
+        "sign-out" => premium::sign_out(app),
+        "quit" => quit(app),
+        _ => {}
+    }
+}
+
 /// The tray icon. A desktop without a tray (a bare virtual display) just runs without one.
 pub fn install_tray(app: &AppHandle) {
     let built = (|| -> tauri::Result<()> {
         let menu = tray_menu(app)?;
-        let mut tray = TrayIconBuilder::with_id("linea").menu(&menu).tooltip("Linea").on_menu_event(|app, event| match event.id.as_ref() {
-            "toggle" => toggle_main(app),
-            "youtube" => open_youtube(app),
-            "sign-in" => premium::open_sign_in(app, account::SignInEnds::youtube()),
-            "sign-out" => premium::sign_out(app, Vec::new(), |_| {}),
-            "quit" => quit(app),
-            _ => {}
-        });
+        let mut tray = TrayIconBuilder::with_id("linea").menu(&menu).tooltip("Linea").on_menu_event(|app, event| on_tray_item(app, event.id.as_ref()));
         if let Some(icon) = app.default_window_icon() {
             tray = tray.icon(icon.clone());
         }

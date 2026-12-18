@@ -92,28 +92,31 @@ describe("buildRequest", () => {
     expect(() => buildRequest(["player", "dance"])).toThrow();
   });
 
-  test("premium state, sign-in, sign-out and echo", () => {
+  test("premium state, fakes and echo, and the tray's items", () => {
     expect(buildRequest(["premium", "state"])).toEqual({ method: "GET", path: "/__linea_control/premium/state" });
     const ends = { start: "http://localhost:47915/ServiceLogin", home: "http://127.0.0.1:47915/" };
-    expect(buildRequest(["premium", "signin", "--start", ends.start, "--home", ends.home])).toEqual({
+    expect(buildRequest(["premium", "fakes", "--start", ends.start, "--home", ends.home])).toEqual({
       method: "POST",
-      path: "/__linea_control/premium/signin",
-      body: ends,
+      path: "/__linea_control/premium/fakes",
+      body: { ...ends, sites: [] },
     });
-    expect(() => buildRequest(["premium", "signin", "--start", ends.start])).toThrow();
-    expect(buildRequest(["premium", "signout"])).toEqual({ method: "POST", path: "/__linea_control/premium/signout", body: { extra: [] } });
-    expect(buildRequest(["premium", "signout", "--extra", "127.0.0.1, localhost"])).toEqual({
+    expect(buildRequest(["premium", "fakes", "--start", ends.start, "--home", ends.home, "--sites", "http://127.0.0.1:47915/, http://localhost:47915/"])).toEqual({
       method: "POST",
-      path: "/__linea_control/premium/signout",
-      body: { extra: ["127.0.0.1", "localhost"] },
+      path: "/__linea_control/premium/fakes",
+      body: { ...ends, sites: ["http://127.0.0.1:47915/", "http://localhost:47915/"] },
     });
+    expect(() => buildRequest(["premium", "fakes", "--start", ends.start])).toThrow();
     expect(buildRequest(["premium", "echo", "http://127.0.0.1:47915/echo"])).toEqual({
       method: "POST",
       path: "/__linea_control/premium/echo",
       body: { url: "http://127.0.0.1:47915/echo" },
     });
     expect(() => buildRequest(["premium", "echo"])).toThrow();
+    expect(() => buildRequest(["premium", "signin"])).toThrow();
     expect(() => buildRequest(["premium", "steal"])).toThrow();
+    expect(buildRequest(["tray", "sign-in"])).toEqual({ method: "POST", path: "/__linea_control/tray", body: { item: "sign-in" } });
+    expect(buildRequest(["tray", "sign-out"])).toEqual({ method: "POST", path: "/__linea_control/tray", body: { item: "sign-out" } });
+    expect(() => buildRequest(["tray"])).toThrow();
   });
 
   test("player audio sends the file's absolute path for that video", () => {
