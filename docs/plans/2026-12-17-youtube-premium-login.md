@@ -147,7 +147,12 @@ fica para o teste ao vivo com o dono.
     isso, no Mac, a gravação de terceiro é cobrada só depois do login;
   - **sair**: com os sites do falso apagados, o eco não recebe mais cookie, e a marca some.
   - Controle negativo: com as alavancas do Mac e do Linux desligadas (mas lidas como aplicadas), o e2e
-    precisa falhar nos dois sistemas; religadas, passar.
+    precisa falhar nos dois sistemas; religadas, passar. **Feito no CI (2026-12-17):**
+    - com as alavancas: verde nos três (run 50186866059, `950869a`);
+    - sem elas (`45011ac`, run 50187930556): o Mac falha ao ler a sessão (eco e imagem sem cookie nenhum,
+      antes e depois do login) e o Linux ao gravar como terceiro (`LINEA_THIRD` não volta, antes e depois
+      do login; a sessão é lida); o Windows passa, como esperado (o eco não discrimina lá);
+    - revertido (`a10e678`, run 50188696435): verde nos três.
 - O e2e do player e o da UI continuam passando.
 - **Portões:** `bun test` e typecheck; `cargo test -p linea-core`, `cargo test -p linea`, clippy
   `-D warnings`; o guard de release do `ci.yml` (nenhuma rota nem seam de controle no release).
