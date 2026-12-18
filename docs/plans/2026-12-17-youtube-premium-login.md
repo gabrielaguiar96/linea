@@ -78,26 +78,53 @@ Pelo menu da bandeja (`src-tauri/src/window.rs`, `on_tray_item`), sem tela nova:
     de um handler de evento (o `on_menu_event` roda dentro do laço de mensagens). Por isso o
     `premium::open_sign_in` só confere se a janela já existe e, se não existe, a constrói numa thread
     própria (`WebviewWindowBuilder::build` fora da thread principal, que o Tauri despacha para ela); uma
-    trava (`OPENING`) impede duas janelas, e durante um sair nenhuma abre. As travas (`OPENING`,
-    `SIGNING_OUT`) caem por guarda `Drop`: no fim do trabalho, num pânico, ou quando ele nem roda (a thread
-    que não nasce, o fechamento que o `run_on_main_thread` não conseguiu enviar).
+    trava (`OPENING`) impede duas janelas, e durante um sair nenhuma abre. A trava `OPENING` vale de antes do
+    `build()` até a construção entregar a janela, na thread principal (`premium::hand_over`, abaixo):
+    enquanto isso, um segundo "Entrar…" não faz nada (nem mostra nem foca a janela, que ainda não ouve as
+    cargas). As travas (`OPENING`, `SIGNING_OUT`) caem por guarda `Drop`: no fim do trabalho, num pânico, ou
+    quando ele nem roda (a thread que não nasce, o fechamento que o `run_on_main_thread` ou o
+    `with_webview` não conseguiu enviar).
+  - **A janela em construção é só da construção.** No Tauri 2.13.0 o `build()` registra a janela e o
+    webview (`window/mod.rs:415-428`), e só depois, antes de voltar, lê o webview de volta do registro com
+    `window.webviews().first().unwrap()` (`window/mod.rs:344-346`); o evento `Destroyed` esvazia esse
+    registro (`app.rs:2911-2917`, `manager/mod.rs:679-693`). Uma janela destruída nesse intervalo faz o
+    `build()` entrar em pânico, e o release tem `panic = "abort"`. Por isso a janela nasce invisível
+    (`.visible(false)`: ninguém a fecha nem a vê em branco), e ninguém além da própria construção a destrói
+    enquanto o `build()` não voltou: o sair só sobe a geração e deixa a janela em construção para ela
+    (`premium::sign_out_closes`, que olha o `OPENING`); a construção, já com o `build()` de volta, a entrega
+    na thread principal e, se a geração mudou, a destrói. Os dois rodam na thread principal, então um sempre
+    vê o outro. A janela só aparece (`show`, `set_focus`) depois de a geração conferida e dos ouvintes
+    instalados, na mesma volta.
   - **Uma geração por janela.** Cada janela que abre toma a geração seguinte, e cada sair também
     (`premium::Generation`, um `AtomicU64`). Uma janela só age enquanto a sua geração é a atual: a que estava
-    sendo construída quando um sair começou se destrói antes de ir ao login (o sair sobe a geração antes de
-    procurar a janela, e a conferência da janela roda na thread principal, onde o sair também a fecha: uma
-    das duas sempre vê a outra), e o fim de login de uma janela velha (depois de um sair, ou de a pessoa
-    fechar a janela e abrir outra) não fecha nem marca nada.
+    sendo construída quando um sair começou se destrói ao ser entregue, antes de ir ao login (o sair sobe a
+    geração antes de procurar a janela; a entrega roda na thread principal, onde o sair fecha a janela já
+    entregue e deixa a outra para a construção: uma das duas sempre vê a outra), e o fim de login de uma
+    janela velha (depois de um sair, ou de a pessoa fechar a janela e abrir outra) não fecha nem marca nada.
   - **A janela abre em `about:blank`, ouve as cargas e só então vai ao login.** O wry navega dentro do
     `build()` (`wry-0.58.2/src/webview2/mod.rs:627-642`, `webkitgtk/mod.rs:389-390`), e os ouvintes que o
     app instala depois, por `with_webview`, chegariam atrasados para uma carga rápida (um 302 de quem já tem
     sessão no Google, o cache, o falso em loopback): no Windows o fim se perderia e a janela nunca fecharia.
     Por isso a janela nasce em `about:blank` e, num só `with_webview` (uma volta da thread principal),
-    confere a geração, instala os ouvintes do sistema (Linux: o início de cada carga e o `load-failed`;
-    Windows: o `NavigationCompleted`; macOS: nenhum além do `on_page_load`) e por último navega para o login
-    (`WebviewWindow::navigate`, que na thread principal o Tauri carrega na hora). Se os ouvintes não
-    instalam ou a navegação falha, a janela fecha, com um `warn`. O build de controle registra, na primeira
-    navegação para a origem do login, se a janela já ouvia (`premium state`, `signIn.listenedBeforeStart`),
-    e o e2e exige `true` nos três sistemas.
+    é entregue e confere a geração, instala os ouvintes do sistema (Linux: o início de cada carga e o
+    `load-failed`; Windows: o `NavigationCompleted`; macOS: nenhum além do `on_page_load`), navega para o
+    login (`WebviewWindow::navigate`, que na thread principal o Tauri pede ao webview na hora) e por último
+    aparece. Se os ouvintes não instalam, a janela fecha, com um `warn`. O build de controle registra, na
+    primeira navegação para a origem do login, se a janela já ouvia (`premium state`,
+    `signIn.listenedBeforeStart`), e o e2e exige `true` nos três sistemas.
+  - **Uma janela que nunca vai ao login fecha sozinha.** O `navigate` do Tauri devolve `Ok` mesmo quando o
+    webview recusa a URL: o runtime só faz `log::error!` com o erro do `load_url`
+    (`tauri-runtime-wry-2.13.0/src/lib.rs:3870-3874`); ele só falha quando a mensagem não chega à thread
+    principal. Por sistema, no wry 0.58.2: no Windows, o `Navigate` do WebView2 devolve um `HRESULT`, que o
+    runtime engole; no Linux, o `load_uri` do WebKitGTK não devolve nada; no macOS, o `loadRequest:` não
+    devolve erro (e uma URL que o `NSURL` não lê é um `unwrap` do wry, que a nossa, válida, nunca é). Então
+    a janela não pergunta ao webview, observa: o `on_navigation` dela avisa quando vê a origem do login, o
+    que nos três sistemas vem antes de qualquer rede (a decisão de navegação). Se em 10 s
+    (`premium::START_LIMIT`) nenhum aviso vier, a construção, na thread principal, fecha a janela com um
+    `warn`, se a geração dela ainda é a atual e ela nunca foi ao login (`premium::stalled`); ninguém tenta
+    de novo. O build de controle imita o webview que recusa a URL (`premium sign-in-test --skip-navigate`:
+    a janela fica em `about:blank`), e o e2e exige que ela feche sozinha nos três sistemas (`signIn.closed:
+    "no-start"`).
   - **A janela só vai a páginas da web.** O `on_navigation` dela aceita `https`, `about:blank` e
     `about:srcdoc` (quadros vazios que as páginas criam), e `http` só no build de controle e só em
     `127.0.0.1` ou `localhost` (os falsos do teste). Recusa as páginas do próprio app (`tauri:`,
@@ -143,19 +170,25 @@ Pelo menu da bandeja (`src-tauri/src/window.rs`, `on_tray_item`), sem tela nova:
     fato, sem nenhum dado da conta), refaz o menu e, se o modo YouTube estiver aberto, recarrega o player
     (abaixo). Se a pessoa fechou a janela antes disso, se um sair começou, ou se outra janela já abriu no
     lugar dela, nada acontece.
-  - Um segundo "Entrar…" com a janela aberta só a traz para a frente (mostra, tira do minimizado, foca).
+  - Um segundo "Entrar…" com a janela aberta só a traz para a frente (mostra, tira do minimizado, foca);
+    com a janela ainda em construção, não faz nada (ela aparece sozinha quando é entregue).
 - **"Sair da conta do YouTube"** (en: "Sign out of YouTube"), numa thread própria e um de cada vez:
   1. nenhuma janela de login sobrevive a ele: sobe a geração e, na thread principal, fecha a janela que
-     estiver aberta; a que ainda está sendo construída se destrói antes de ir ao login (acima);
+     estiver aberta e já entregue; a que ainda está em construção é da construção, que a destrói ao
+     entregá-la, antes de ir ao login (acima);
   2. **derruba o frame do player**: `YouTubePlayer::unframe` põe `framed = false` e, com o modo aberto,
-     pausa o frame e congela o relógio numa estada nova; devolve, no mesmo passo, a estada cuja página não
-     terá frame (com o modo fechado, a atual: a página ainda pode ter o frame do modo que acabou de deixar,
-     até renderizar o modo fechado).
-     A página responde `player_unframed` com a estada de cada estado que renderiza sem frame, depois que o
+     pausa o frame e congela o relógio numa estada nova; com o modo fechado, só o `framed` muda (a página
+     ainda pode ter o frame do modo que acabou de deixar, até renderizar o modo fechado). Cada chamada é um
+     pedido próprio: sobe o contador `PlayerState::unframes` e o devolve, lido no mesmo passo. Com a
+     estada não bastava: com o modo fechado, dois sair seguidos (com o `reframe` do primeiro no meio e
+     nenhum estado publicado entre eles) davam à página dois estados iguais (a mesma estada, `framed`
+     falso), o efeito do Svelte não rodava de novo, e o segundo sair esperava 5 s com um `warn` falso.
+     A página responde `player_unframed` com o pedido de cada estado que renderiza sem frame, depois que o
      DOM se atualiza: com o modo aberto, um placeholder no lugar do vídeo; com o modo fechado, nenhuma
      superfície do YouTube. Quem responde é o `App.svelte` (`src/player/unframed.ts`), que sobrevive ao
-     modo, e não a superfície, que desmonta com ele. O sair aceita a resposta dessa estada ou de uma
-     posterior (o modo fechado e reaberto no meio da espera é uma estada nova, ainda sem frame), e só essa
+     modo, e não a superfície, que desmonta com ele; o efeito depende só de primitivos (o pedido e o modo
+     aberto), então roda de novo a cada pedido, e não a cada tick. O sair aceita a resposta desse pedido ou
+     de um posterior (que também segura o frame), e só essa
      resposta ou o limite de 5 s encerram a espera (sem resposta: segue, com um `warn`), para que nenhum
      frame do YouTube esteja vivo enquanto os dados somem. Com o modo já fechado quando o sair começa, ele
      espera do mesmo jeito: logo depois de um `leave` ou de um `hide` a página ainda tem o frame por até um
@@ -168,7 +201,9 @@ Pelo menu da bandeja (`src-tauri/src/window.rs`, `on_tray_item`), sem tela nova:
      - macOS: `fetchDataRecordsOfTypes:` e `removeDataOfTypes:forDataRecords:` com os registros cujo
        `displayName` é desses sites, com todos os tipos de dado;
      - Linux: `WebsiteDataManager::fetch` e `remove` com os itens cujo `name` é desses sites, com todos os
-       tipos;
+       tipos; sem nenhum, não chama o `remove` (o WebKitGTK recusa a lista vazia com uma asserção,
+       `websiteData`, e nunca responde: o sair esperava 30 s e terminava "still signed in", achado pelo e2e
+       da rodada 4);
      - Windows: o WebView2 não remove por site os outros tipos de dado. O sair apaga, pelo cookie manager do
        perfil, os cookies cujo domínio é desses sites (o app lê só o domínio de cada cookie, nunca o valor),
        e depois o storage DOM do perfil inteiro (`ICoreWebView2Profile2::ClearBrowsingData` com
@@ -284,14 +319,20 @@ com o dono.
     antes do início da seguinte, a falha sem fim próprio, e a seguinte começando antes da falha);
   - a geração: a janela age só enquanto a sua geração é a atual (um sair, ou outra janela, a encerra); as
     travas caem por `Drop` num fechamento descartado sem rodar e num pânico;
-  - a espera do sair: aceita a resposta da estada ou de uma posterior, recusa a de uma anterior, e só a
-    resposta ou o limite a encerram; a página responde a estada de todo estado sem frame (`unframed.test.ts`);
+  - a janela em construção: um sair durante a construção não a fecha, e a construção, ao entregá-la, vê a
+    geração do sair e a destrói; entregue antes do sair, o sair a fecha (`hand_over`, `sign_out_closes`);
+  - a janela que nunca vai ao login: o aviso do `on_navigation` dentro do prazo, a janela que some com o
+    seu handler, o prazo que passa em silêncio; só a janela atual que nunca foi ao login fecha
+    (`went_or_gone`, `stalled`, `SignInWatch::started`);
+  - a espera do sair: aceita a resposta do pedido ou de um posterior, recusa a de um anterior (com o modo
+    fechado nos dois, a mesma estada), e só a resposta ou o limite a encerram; a página responde o pedido de
+    todo estado sem frame, e dois pedidos com a mesma estada dão duas respostas (`unframed.test.ts`);
   - `reframe`: nova estada, relógio congelado, o `Load` esperando na posição, tocando se tocava; nada com o
     modo fechado; o `Pause` do quadro velho sai marcado com a estada velha;
-  - `unframe`: devolve a estada cuja página não terá frame (com o modo aberto, uma nova; a mesma se chamado
-    de novo; com o modo fechado, a atual); o frame fica derrubado (sem `Load`, o ready ignorado) até o
-    `reframe`; com o modo fechado, só segura o próximo frame; fechado e reaberto no meio, a estada nova é
-    posterior;
+  - `unframe`: um pedido próprio a cada chamada (`unframes`), também com o modo fechado e com um `reframe`
+    no meio sem estado publicado; com o modo aberto, uma estada nova (a mesma se chamado de novo); o frame
+    fica derrubado (sem `Load`, o ready ignorado) até o `reframe`; com o modo fechado, só segura o próximo
+    frame; fechado e reaberto no meio, o pedido é o mesmo;
   - o fio de um comando marcado (`{"session": 3, "command": "pause"}`), e a página que só repassa ao frame os
     comandos da sua estada (`frameBridge.test.ts`);
   - a partida, com uma fila salva, não abre o modo YouTube (a premissa da alavanca no Linux e no Windows).
@@ -308,8 +349,18 @@ com o dono.
     resposta e a janela aberta, no CI e na VM do Windows;
   - **sair logo depois de entrar**: `tray sign-in` e, em seguida, `tray sign-out`, antes de a janela
     existir: depois do sair e do fim da construção, nenhuma janela de login, a contagem de janelas igual à do
-    começo e nenhuma marca;
-  - **entrar**: `tray sign-in` abre a janela de login no falso; um segundo `tray sign-in` não abre outra. A
+    começo e nenhuma marca; o sair, sem nada do Google no store, termina sem erro;
+  - **sair durante a construção, sem depender de tempo**: `premium sign-in-test --hold-built` segura a
+    construção logo depois de o `build()` voltar (a janela registrada, invisível, não entregue). Um segundo
+    `tray sign-in` não a mostra; o `tray sign-out` termina e a deixa lá, invisível; solta a trava, a
+    construção a destrói sem mostrá-la nem navegar (`signIn.closed: "signed-out-while-built"`). Com o sair
+    de antes (que fechava a janela que achasse), o e2e falha nesse ponto: rodado no PC como controle
+    negativo;
+  - **a janela que nunca vai ao login**: `premium sign-in-test --skip-navigate` a deixa em `about:blank`,
+    como um webview que recusa a URL; ela aparece e fecha sozinha depois de `START_LIMIT`
+    (`signIn.closed: "no-start"`), sem marca;
+  - **entrar**: `tray sign-in` abre a janela de login no falso; um segundo `tray sign-in` não abre outra; a
+    janela aparece (`signInVisible`). A
     janela ouvia as cargas antes de ir à página de conta (`listenedBeforeStart`). A página de login tenta um
     comando do app e um de plugin, e as duas recusas são da ACL ("not allowed", com o nome do comando);
     depois vai adiante por `location.replace` enquanto a sua imagem lenta ainda carrega, e a carga
@@ -482,3 +533,18 @@ no macOS e no Linux vê também os subquadros, e o e2e usa um falso sem subquadr
 Xvfb, com um store novo), `tray sign-in` sem os falsos abriu a página real de login do Google ("Sign in to
 continue to YouTube"), e em 20 s o filtro não recusou nenhuma URL (nenhum `warn`). Só a primeira página foi
 vista: os passos seguintes do Google (e o macOS) ficam para o teste ao vivo com o dono.
+
+### Rodada 4: a re-checagem do Astra
+
+- [x] A janela em construção é só da construção: nasce invisível, o sair não a fecha (`sign_out_closes`),
+  a construção a entrega na thread principal e a destrói se a geração mudou (`hand_over`); um segundo
+  "Entrar…" durante a construção não mostra nem foca nada; a janela aparece só depois dos ouvintes. O e2e
+  segura a construção depois do `build()` e sai no meio, sem depender de tempo (com o sair antigo, falha).
+- [x] A navegação que o webview recusa: o `navigate` do Tauri devolve `Ok`, então a janela observa o início
+  da navegação pelo `on_navigation` e fecha sozinha, com `warn`, se em `START_LIMIT` (10 s) não for ao
+  login; o e2e imita o webview que recusa (`--skip-navigate`).
+- [x] Cada sair é um pedido próprio (`PlayerState::unframes`): dois sair seguidos com o modo fechado, sem
+  estado publicado entre eles, dão duas respostas da página.
+- [x] O `listening` só existe no build de controle; o comentário do `loaded()` diz o que o
+  `run_on_main_thread` e o `destroy()` fazem.
+- [x] Linux: o sair sem nada do Google e do YouTube no store não chama o `remove` (achado pelo e2e).

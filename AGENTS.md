@@ -107,10 +107,13 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   premise that nothing loads YouTube before it: the startup never opens the YouTube mode (a test in
   `app_state.rs`). Only a control build keeps the lever's reading. The person signs in from the tray
   ("Sign in to YouTube…"): a normal window on the same store, built off the tray's event thread (WebView2
-  deadlocks building a webview inside an event handler). It opens on `about:blank` and, in one turn of
-  the main thread, listens to the end of its loads and only then goes to Google's sign-in for YouTube, so
-  no load ends before it listens (a control build reads that order: `premium state`'s
-  `signIn.listenedBeforeStart`). It only navigates to `https` (never on `localhost` or under it) and, in a
+  deadlocks building a webview inside an event handler). It is built hidden, on `about:blank`, and only its
+  construction destroys it until `build()` returned (Tauri's `build()` panics on a window destroyed under
+  it): a sign-out leaves a window being built to it. In one turn of the main thread the construction hands
+  it over, and it listens to the end of its loads, only then goes to Google's sign-in for YouTube, and only
+  then shows, so no load ends before it listens (a control build reads that order: `premium state`'s
+  `signIn.listenedBeforeStart`). Tauri's `navigate` answers `Ok` even when the webview refuses the URL, so
+  a window whose `on_navigation` does not see the sign-in within 10 s closes, with a `warn`. It only navigates to `https` (never on `localhost` or under it) and, in a
   control build, `http` on the loopback, with no script of the app (only Tauri's own: its bootstrap,
   `path`'s init, `drag.js`, `print.js` on macOS, `toggle-devtools.js` in debug builds, the opener's click
   handler; the ACL refuses every `invoke` of it, the plan lists them). Each window that opens, and each
@@ -119,10 +122,10 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   the account pages, ends it, once (`player::account::SignInWatch`; on Linux a failure counts only for the
   load it ends, `LoadOutcome`): the window goes, the mark (`youtube-signed-in` in the config dir, only the
   fact) is written and an open player frames again (`YouTubePlayer::reframe`). "Sign out of YouTube"
-  closes the sign-in window (one still being built destroys itself), takes the player's frame down
-  (`YouTubePlayer::unframe` gives the stay; the app's page, `App.svelte`, answers `player_unframed` once
-  its DOM has no YouTube frame, the mode open or closed, and the sign-out takes that stay or a later
-  one), removes only Google's and YouTube's data from the store (on
+  closes the sign-in window (one still being built destroys itself when handed over), takes the player's
+  frame down (`YouTubePlayer::unframe` gives a request of its own, `PlayerState::unframes`; the app's page,
+  `App.svelte`, answers `player_unframed` with it once its DOM has no YouTube frame, the mode open or
+  closed, and the sign-out takes that request or a later one), removes only Google's and YouTube's data from the store (on
   Windows, where WebView2 removes the other kinds by profile, their cookies and the profile's DOM storage,
   which only the frames use), removes the mark and frames the player again.
   Every player command carries the stay it was decided in, and the page passes a frame only its own
@@ -154,9 +157,10 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   every runner keeps as the app's `app.log`. The control CLI drives the
   player: `player search | add | choose | play | remove | move | clear | open | leave | audio`,
   `window --size | --hide | --minimize` and `wait --player`; and the account:
-  `premium state | fakes --start URL --home URL [--sites URLS] | echo URL` (the lever, the last sign-in
-  window's order and loads and the last sign-out, the tray's sign-in and sign-out pointed at a test's
-  fakes, and the cookie echo of the Premium e2e); and the tray: `tray toggle | youtube | sign-in | sign-out | quit` (the menu's own handler, on the
+  `premium state | fakes --start URL --home URL [--sites URLS] | echo URL | sign-in-test [--hold-built]
+  [--skip-navigate]` (the lever, the last sign-in window's order, loads and what closed it, and the last
+  sign-out, the tray's sign-in and sign-out pointed at a test's fakes, the cookie echo of the Premium e2e,
+  and the sign-in window's construction held after `build()` or left on `about:blank`); and the tray: `tray toggle | youtube | sign-in | sign-out | quit` (the menu's own handler, on the
   main thread, never a click).
 - **Its e2e with the fake player:** above, in "How to test".
 - **The e2e with the real YouTube** (`tests/e2e/player-youtube.e2e.test.ts`, `LINEA_E2E_YOUTUBE=1`):
