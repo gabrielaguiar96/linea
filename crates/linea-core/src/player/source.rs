@@ -682,23 +682,21 @@ impl YouTubePlayer {
     /// Signing out of YouTube: the frame goes before the webview's YouTube data does, so the old embed
     /// cannot write a cookie back while it is removed. As [`YouTubePlayer::reframe`] (a ready frame
     /// pauses, the clock freezes, the current item waits), but the page frames nothing until
-    /// `reframe`: `framed` is `false` and a `ready` counts for nothing. With the mode open, the stay
-    /// whose page has no frame, read in the same step: the page's `player_unframed` for that stay, or a
-    /// later one (the mode closed and opened again meanwhile, still unframed), says the frame is gone.
-    /// Already unframed, the current stay. With the mode closed, `None`: the page had no frame to take
-    /// down.
-    pub fn unframe(&self) -> Option<u64> {
+    /// `reframe`: `framed` is `false` and a `ready` counts for nothing. The stay, read in the same step,
+    /// whose page has no frame once it renders this state: with the mode open, a new stay (the current
+    /// one if already unframed); with the mode closed, the current one, whose page may still hold the
+    /// frame of the mode it just left until it renders the closed mode. The page's `player_unframed`
+    /// for that stay, or a later one (the mode opened or closed and opened again meanwhile, still
+    /// unframed), says its DOM has no frame.
+    pub fn unframe(&self) -> u64 {
         self.step(|inner, fx| {
             let was_framed = std::mem::replace(&mut inner.framed, false);
-            if !inner.shown {
-                return None;
-            }
-            if was_framed {
+            if inner.shown && was_framed {
                 inner.hold_frame(fx);
                 inner.session += 1;
                 inner.save(fx);
             }
-            Some(inner.session)
+            inner.session
         })
     }
 
