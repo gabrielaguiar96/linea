@@ -84,6 +84,36 @@ impl SignInWatch {
     }
 }
 
+/// Whether each top-level load of the sign-in window loaded, from WebKitGTK's signals (Linux): wry
+/// reports `Finished` after a failed load too. A load starts (`load-changed` `STARTED`), may fail
+/// (`load-failed`, which WebKit always emits right before that load's `FINISHED`), and ends
+/// (`Finished`). A failure counts only for the load it ends: the next start clears one whose own end
+/// never came (a load interrupted by another: `location.replace`, a form, a URL the window refuses),
+/// and an end clears it after reading it, so a failure that ends one load never fails the next.
+/// Failures are never ignored by kind: a cancelled load is not one that loaded, even when the page it
+/// was going to is YouTube's home.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug, Default)]
+pub struct LoadOutcome {
+    failed: bool,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl LoadOutcome {
+    pub fn started(&mut self) {
+        self.failed = false;
+    }
+
+    pub fn failed(&mut self) {
+        self.failed = true;
+    }
+
+    /// The load ended: whether it loaded.
+    pub fn finished(&mut self) -> bool {
+        !std::mem::take(&mut self.failed)
+    }
+}
+
 /// A site whose data signing out removes: YouTube's (`youtube.com`, `youtube-nocookie.com`) and
 /// Google's (`google.com` and every `google.<country>`, `google.co.<country>`, `google.com.<country>`,
 /// where Google's sign-in also sets its cookies), with any subdomain. `site` is a registrable domain or
@@ -245,6 +275,43 @@ mod tests {
         assert!(!visit(&mut watch, "http://127.0.0.1:47915/ServiceLogin"));
         assert!(!visit(&mut watch, "http://127.0.0.1:47915/signin"));
         assert!(visit(&mut watch, "http://127.0.0.1:47915/"));
+    }
+
+    #[test]
+    fn a_failed_load_ends_unloaded_and_the_next_one_loads() {
+        let mut loads = LoadOutcome::default();
+        loads.started();
+        loads.failed();
+        assert!(!loads.finished(), "the home failed to load (WebKit: load-failed, then FINISHED)");
+        loads.started();
+        assert!(loads.finished(), "the reload that loads");
+    }
+
+    /// A load interrupted by another (`location.replace` before a slow image, a form, a URL the window
+    /// refuses), in the orders WebKit can emit it.
+    #[test]
+    fn an_interrupted_load_never_fails_the_next() {
+        // The interrupted load fails and ends before the next starts.
+        let mut loads = LoadOutcome::default();
+        loads.started();
+        loads.failed();
+        assert!(!loads.finished());
+        loads.started();
+        assert!(loads.finished());
+        // Its failure, with no end of its own, before the next starts.
+        let mut loads = LoadOutcome::default();
+        loads.started();
+        loads.failed();
+        loads.started();
+        assert!(loads.finished(), "the next load starts clean");
+        // The next starts before the interrupted one fails and ends: that end reads the failure, the
+        // next one's end loads.
+        let mut loads = LoadOutcome::default();
+        loads.started();
+        loads.started();
+        loads.failed();
+        assert!(!loads.finished(), "the interrupted load's own end");
+        assert!(loads.finished(), "the next load's end");
     }
 
     #[test]

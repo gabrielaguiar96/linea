@@ -3,9 +3,13 @@
 // main thread, as the menu's event does, so a handler that blocks it (WebView2 deadlocks building a
 // webview from an event handler) never answers. What it covers:
 //   - the lever that lets YouTube's frame keep its cookies, read back;
-//   - the tray's sign-in: one window, a remote page that gets every `invoke` refused by the ACL, closed
-//     by itself at the end, the mark, the player framed again with the new cookies; and once more with
-//     a "Google session" already in the store, which the fake answers with redirects only;
+//   - the tray's sign-in: one window, which listens to its loads before it goes to the sign-in (it
+//     opens on about:blank), a remote page that gets every `invoke` refused by the ACL and whose load
+//     is interrupted (`location.replace` before its slow image loads), closed by itself at the end, the
+//     mark, the player framed again with the new cookies; and once more with a "Google session"
+//     already in the store, which the fake answers at once with redirects only (the fast case: no
+//     page, nothing waits);
+//   - a sign-out right after a sign-in, before its window is up: no window survives it, nothing marked;
 //   - the tray's sign-out: the player's frame down before the data goes (no request from it while the
 //     data is removed), the cookies and the storage (local storage, IndexedDB) gone, the mark gone, the
 //     player framed again.
@@ -50,7 +54,8 @@ const IN_FLIGHT_MS = 50;
 
 type Lever = { lever: string; applied: boolean | null; detail: string | null };
 type SignOut = { count: number; removedSites: number | null; error: string | null; frame: string; frameGoneAtMs: number | null; removedAtMs: number };
-type Premium = { signedIn: boolean; lever: Lever; signInOpen: boolean; signOut: SignOut | null };
+type SignIn = { listenedBeforeStart: boolean | null; loads: string[] };
+type Premium = { signedIn: boolean; lever: Lever; signInOpen: boolean; signInOpening: boolean; signIn: SignIn | null; signOut: SignOut | null };
 type State = { player: { shown: boolean; frameReady: boolean; session: number; framed: boolean } | null; control: { windows: number } };
 const premium = async () => (await ctl("premium", "state")).output as Premium;
 const state = async () => (await ctl("state")).output as State;
@@ -75,9 +80,10 @@ const GIF = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA
  *                  Google's is). It sets LINEA_GOOGLE there (the "Google session"). With that cookie
  *                  already sent, it answers with a redirect to 127.0.0.1's /signin at once, as Google
  *                  does for a session it knows. Without it, a page that waits 1 s (time for a second
- *                  `tray sign-in`) and goes on to /signin, telling it whether the page had Tauri's
- *                  bootstrap and what an `invoke` of an app command and of a core plugin's command got
- *                  (resolved, or rejected with the reason)
+ *                  `tray sign-in`) and goes on to /signin with `location.replace` while its image
+ *                  (/slow, 3 s) still loads, so its load is interrupted, telling /signin whether the
+ *                  page had Tauri's bootstrap and what an `invoke` of an app command and of a core
+ *                  plugin's command got (resolved, or rejected with the reason)
  *   /signin        sets LINEA_SESSION first-party and redirects to /, the home that ends the sign-in
  *   /echo          the iframe in the player's frame page, numbered (`n`): its script reports what it
  *                  finds in its storage (`had`: local storage, IndexedDB), writes both (`wrote`: the
@@ -112,7 +118,7 @@ function startAccountsFake() {
           const google = { "set-cookie": "LINEA_GOOGLE=1; Path=/; Max-Age=3600", "cache-control": "no-store" };
           if (cookies.includes("LINEA_GOOGLE")) return new Response(null, { status: 302, headers: { location: `${FAKE}/signin?redirected=1`, ...google } });
           return page(
-            `<p>accounts</p><script>
+            `<p>accounts</p><img src="/slow"><script>
             const internals = window.__TAURI_INTERNALS__;
             const settle = (call) => Promise.race([
               Promise.resolve().then(call).then(() => "resolved", (error) => "rejected: " + String(error)),
@@ -125,6 +131,8 @@ function startAccountsFake() {
             google,
           );
         }
+        case "/slow":
+          return new Promise((done) => setTimeout(() => done(new Response(GIF, { headers: { "content-type": "image/gif", "cache-control": "no-store" } })), 3_000));
         case "/signin":
           return new Response(null, { status: 302, headers: { location: "/", "set-cookie": `LINEA_SESSION=1; ${attributes}`, "cache-control": "no-store" } });
         case "/":
@@ -238,6 +246,25 @@ describe.if(process.env.LINEA_E2E_PREMIUM === "1")("YouTube Premium: the frame's
     };
     expect((await premium()).signedIn).toBe(false);
     expect(existsSync(mark)).toBe(false);
+    const windowsAtStart = (await state()).control.windows;
+
+    // The tray's sign-out right after its sign-in, before the window is up: the window being built sees
+    // the sign-out and destroys itself (or the sign-out closes it, once it is up); nothing is marked. Its
+    // sign-out removes the fakes' "Google" too, in case the window got that far.
+    expect((await ctl("premium", "fakes", "--start", `${ACCOUNTS}/ServiceLogin`, "--home", `${FAKE}/`, "--sites", `${FAKE}/,${ACCOUNTS}/`)).code).toBe(0);
+    const racedOut = (await premium()).signOut?.count ?? 0;
+    await tray("sign-in");
+    await tray("sign-out");
+    expect(await until(async () => ((await premium()).signOut?.count ?? 0) > racedOut)).toBe(true);
+    expect(await until(async () => {
+      const now = await premium();
+      return !now.signInOpening && !now.signInOpen;
+    })).toBe(true);
+    console.log(`MEASURE sign-in raced by a sign-out ${process.platform}: ${JSON.stringify((await premium()).signIn)}`);
+    expect((await state()).control.windows).toBe(windowsAtStart);
+    expect((await premium()).signedIn).toBe(false);
+    expect(existsSync(mark)).toBe(false);
+
     // The tray's sign-in goes to the fake's account page; its sign-out removes the fake "YouTube" too.
     expect((await ctl("premium", "fakes", "--start", `${ACCOUNTS}/ServiceLogin`, "--home", `${FAKE}/`, "--sites", `${FAKE}/`)).code).toBe(0);
 
@@ -275,6 +302,11 @@ describe.if(process.env.LINEA_E2E_PREMIUM === "1")("YouTube Premium: the frame's
     expect(existsSync(mark)).toBe(true);
     expect(readFileSync(mark).length).toBe(0);
     expect((await state()).control.windows).toBe(windows);
+    // It listened to its loads before it went to the account page (it opened on about:blank), so no
+    // load's end could come first; the account page's load, interrupted, did not end it.
+    const firstSignIn = (await premium()).signIn;
+    console.log(`MEASURE sign-in loads ${process.platform}: ${JSON.stringify(firstSignIn)}`);
+    expect(firstSignIn?.listenedBeforeStart).toBe(true);
     expect(fake!.visits.slice(signIn).filter((visit) => visit.path === "/ServiceLogin")).toHaveLength(1);
     // Tauri's bootstrap is in every webview's main frame, the sign-in window's too; no capability names
     // that window, so a remote page there gets every command refused by the ACL, the app's and the
@@ -342,6 +374,9 @@ describe.if(process.env.LINEA_E2E_PREMIUM === "1")("YouTube Premium: the frame's
     console.log(`MEASURE sign-in with a Google session ${process.platform}: ${JSON.stringify(redirected.map((visit) => `${visit.path}?${visit.query}`))}`);
     expect(redirected.find((visit) => visit.path === "/ServiceLogin")?.cookies).toContain("LINEA_GOOGLE");
     expect(redirected.find((visit) => visit.path === "/signin")?.query.get("redirected")).toBe("1");
+    const fastSignIn = (await premium()).signIn;
+    console.log(`MEASURE sign-in loads with a Google session ${process.platform}: ${JSON.stringify(fastSignIn)}`);
+    expect(fastSignIn?.listenedBeforeStart).toBe(true);
     expect(await framedAgainAfter(sessionAgain)).toBe(true);
 
     // Out again, the "Google" too: nothing of the test stays in the store.

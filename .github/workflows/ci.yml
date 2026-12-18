@@ -45,7 +45,7 @@ jobs:
         run: |
           cargo build -p linea --release
           # One command, the last: with `bash -e`, a `!` command in the middle never fails the step.
-          ! grep -a -q -e "__linea_control" -e "LINEA_LRCLIB_URL" -e "LINEA_NETEASE_URL" -e "LINEA_ITUNES_URL" -e "LINEA_SYNC_OFFLINE" -e "gate-record" -e "LINEA_INNERTUBE_URL" -e "LINEA_YT_FAKE" -e "yt-fake" -e "openedUrls" -e "linea-identity-probe" -e "yt-identity" -e "LINEA_CONTROL_PORT" -e "linea-echo" -e "premium/echo" -e "premium/fakes" -e "removedSites" -e "frameGoneAtMs" target/release/linea
+          ! grep -a -q -e "__linea_control" -e "LINEA_LRCLIB_URL" -e "LINEA_NETEASE_URL" -e "LINEA_ITUNES_URL" -e "LINEA_SYNC_OFFLINE" -e "gate-record" -e "LINEA_INNERTUBE_URL" -e "LINEA_YT_FAKE" -e "yt-fake" -e "openedUrls" -e "linea-identity-probe" -e "yt-identity" -e "LINEA_CONTROL_PORT" -e "linea-echo" -e "premium/echo" -e "premium/fakes" -e "removedSites" -e "frameGoneAtMs" -e "listenedBeforeStart" -e "signInOpening" target/release/linea
 
   app-linux:
     runs-on: ubuntu-24.04

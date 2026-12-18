@@ -353,6 +353,8 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
                 signed_in: crate::player::account::is_marked(&crate::player::account::mark_path()),
                 lever: crate::player::premium::control::lever(),
                 sign_in_open: app.get_webview_window(crate::player::premium::SIGN_IN_LABEL).is_some(),
+                sign_in_opening: crate::player::premium::control::sign_in_opening(),
+                sign_in: crate::player::premium::control::sign_in(),
                 sign_out: crate::player::premium::control::sign_out(),
             };
             (200, serde_json::to_string(&state).unwrap_or_default())
@@ -396,6 +398,10 @@ pub struct PremiumState {
     /// This system's lever, as read back.
     pub lever: crate::player::premium::control::LeverReading,
     pub sign_in_open: bool,
+    /// A sign-in window is being built.
+    pub sign_in_opening: bool,
+    /// The last sign-in window, once one was built.
+    pub sign_in: Option<crate::player::premium::control::SignInReading>,
     /// The last sign-out, once one ran.
     pub sign_out: Option<crate::player::premium::control::SignOutReading>,
 }
