@@ -55,9 +55,11 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   (`.github/workflows/player.yml`) set it; a person sets it only to run the real-YouTube e2e on their
   own machine, knowingly (`scripts/youtube-real.ts`, below), never as a default.
 - YouTube Premium in the player, end to end (its own app instance; `LINEA_E2E_PREMIUM=1` selects it): the
-  lever read back, the tray's sign-in window and sign-out, and the frame's cookies, on a local fake of
-  the account pages and a cookie echo the frame page frames beside the player (`premium echo`). It signs
-  the app's web store out of YouTube, so it runs only on CI machines (`CI=true`, `player.yml`):
+  lever read back, the tray's sign-in window and sign-out through the tray's own handler (`tray ITEM`
+  runs `window::on_tray_item` on the main thread, as the menu's event does, and answers when it returns),
+  and the frame's cookies and storage, on a local fake of the account pages (`premium fakes`) and a
+  cookie echo the frame page frames beside the player (`premium echo`). It signs the app's web store out
+  of YouTube, so it runs only on CI machines (`CI=true`, `player.yml`):
   ```sh
   LINEA_E2E=1 LINEA_E2E_PREMIUM=1 LINEA_YT_FAKE=1 \
     sh scripts/headless/run-linux.sh "bun test tests/e2e/premium.e2e.test.ts"
@@ -101,14 +103,24 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   tracking prevention off on the default data store (`_setResourceLoadStatisticsEnabled:NO`, a private
   API, owner's decision of 2026-12-17), Linux sets the cookie policy to `ACCEPT_ALWAYS`, Windows sets
   WebView2's tracking prevention to `BASIC` (at its default, `BALANCED`, the frame neither sees nor sets
-  its cookies: measured). The person signs in from the tray ("Sign in to YouTube…"): a normal window
-  on the same store, at Google's sign-in for YouTube, with no script of the app (only Tauri's own
-  bootstrap, which no capability lets call anything); the app only watches its top-level URL, and
-  YouTube's home after the account pages ends it (`player::account::SignInWatch`): the window goes, the
-  mark (`youtube-signed-in` in the config dir, only the fact) is written and an open player frames
-  again (`YouTubePlayer::reframe`). "Sign out of YouTube" removes only Google's and YouTube's data from
-  the store (on Windows, their cookies) and the mark. The app never reads a field, a page, a password
-  or a cookie's value, and never copies or injects a cookie.
+  its cookies: measured). On Linux and Windows the lever comes right after `main` is built, on the
+  premise that nothing loads YouTube before it: the startup never opens the YouTube mode (a test in
+  `app_state.rs`). Only a control build keeps the lever's reading. The person signs in from the tray
+  ("Sign in to YouTube…"): a normal window on the same store, built off the tray's event thread (WebView2
+  deadlocks building a webview inside an event handler), at Google's sign-in for YouTube, that only
+  navigates to `https` (and, in a control build, `http` on the loopback), with no script of the app (only
+  Tauri's own: its bootstrap, `drag.js`, `print.js` on macOS, the opener's click handler; the ACL refuses
+  every `invoke` of it, the plan lists them). The app only watches its top-level URL and its redirects,
+  and a top-level load of YouTube's home that loaded, after the account pages, ends it, once
+  (`player::account::SignInWatch`): the window goes, the mark (`youtube-signed-in` in the config dir,
+  only the fact) is written and an open player frames again (`YouTubePlayer::reframe`). "Sign out of
+  YouTube" closes the sign-in window, takes the player's frame down (`YouTubePlayer::unframe`, which the
+  page acknowledges with `player_unframed`), removes only Google's and YouTube's data from the store (on
+  Windows, where WebView2 removes the other kinds by profile, their cookies and the profile's DOM storage,
+  which only the frames use), removes the mark and frames the player again.
+  Every player command carries the stay it was decided in, and the page passes a frame only its own
+  stay's; the player's state and commands go to `main` only. The app never reads a field, a page, a
+  password or a cookie's value, and never copies or injects a cookie.
 - **Two searches, two decisions, one searcher each** (no key, no fallback):
   - **the 🔍 of both windows is YouTube Music's** (`crates/linea-core/src/youtube/music.rs`, the
     WEB_REMIX client): the song a person wants. It keeps songs (art tracks) and videos, in YouTube
@@ -135,8 +147,10 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   every runner keeps as the app's `app.log`. The control CLI drives the
   player: `player search | add | choose | play | remove | move | clear | open | leave | audio`,
   `window --size | --hide | --minimize` and `wait --player`; and the account:
-  `premium state | signin --start URL --home URL | signout [--extra HOSTS] | echo URL` (the tray's
-  sign-in and sign-out on a test's fakes, and the cookie echo of the Premium e2e).
+  `premium state | fakes --start URL --home URL [--sites URLS] | echo URL` (the lever and the last
+  sign-out, the tray's sign-in and sign-out pointed at a test's fakes, and the cookie echo of the Premium
+  e2e); and the tray: `tray toggle | youtube | sign-in | sign-out | quit` (the menu's own handler, on the
+  main thread, never a click).
 - **Its e2e with the fake player:** above, in "How to test".
 - **The e2e with the real YouTube** (`tests/e2e/player-youtube.e2e.test.ts`, `LINEA_E2E_YOUTUBE=1`):
   the real search, player, LRCLIB, NetEase and audio sync. YouTube shows its anti-bot screen to
