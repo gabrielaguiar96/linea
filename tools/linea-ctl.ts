@@ -28,6 +28,9 @@
 //     (the tray's sign-in on other ends: the account page it opens and the home that ends it; its
 //     sign-out also removes these sites' data)
 //   linea-ctl premium echo URL   (a cookie echo framed in the player's frame page, beside YouTube's)
+//   linea-ctl premium sign-in-test [--hold-built] [--skip-navigate]
+//     (faults for the next sign-in windows: hold the construction right after build() returned; leave
+//     the window on about:blank. A flag left out is off)
 //   linea-ctl tray toggle|youtube|sign-in|sign-out|quit
 //     (the tray's item, run as its menu runs it: on the main thread; answers once that returned)
 //
@@ -139,6 +142,12 @@ function premiumRequest(args: string[]): ControlRequest {
       const [url] = rest;
       if (!url) throw new Error("premium echo needs a URL");
       return post("echo", { url });
+    }
+    case "sign-in-test": {
+      // Each call sets both: a flag left out is off.
+      const f = flags(rest);
+      for (const name of Object.keys(f)) if (name !== "hold-built" && name !== "skip-navigate") throw new Error(`unknown flag --${name}`);
+      return post("sign-in-test", { holdBuilt: f["hold-built"] === true, skipNavigate: f["skip-navigate"] === true });
     }
     default:
       throw new Error(`unknown premium command ${sub ?? "(none)"}`);

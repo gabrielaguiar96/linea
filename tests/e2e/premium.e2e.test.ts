@@ -10,6 +10,12 @@
 //     already in the store, which the fake answers at once with redirects only (the fast case: no
 //     page, nothing waits);
 //   - a sign-out right after a sign-in, before its window is up: no window survives it, nothing marked;
+//     and the same held where it was dangerous, deterministically: the construction held right after
+//     `build()` returned (`premium sign-in-test --hold-built`), the window built, hidden and not handed
+//     over; a sign-out leaves it to its construction (Tauri's `build()` panics on a window destroyed
+//     under it) and a second sign-in neither shows nor focuses it; let go, it destroys itself, unseen;
+//   - a window the webview never takes to the sign-in (`--skip-navigate`: Tauri's `navigate` answers Ok
+//     even when the webview refuses the URL) closes by itself after `START_LIMIT` (10 s), nothing marked;
 //   - a sign-out right after the mode closes (a leave, a hide of the window): it waits for the page's DOM
 //     to have no frame, the window hidden too;
 //   - the tray's sign-out: the player's frame down before the data goes (no request from it while the
@@ -56,8 +62,16 @@ const IN_FLIGHT_MS = 50;
 
 type Lever = { lever: string; applied: boolean | null; detail: string | null };
 type SignOut = { count: number; removedSites: number | null; error: string | null; frame: string; frameGoneAtMs: number | null; removedAtMs: number };
-type SignIn = { listenedBeforeStart: boolean | null; loads: string[] };
-type Premium = { signedIn: boolean; lever: Lever; signInOpen: boolean; signInOpening: boolean; signIn: SignIn | null; signOut: SignOut | null };
+type SignIn = { listenedBeforeStart: boolean | null; loads: string[]; closed: string | null };
+type Premium = {
+  signedIn: boolean;
+  lever: Lever;
+  signInOpen: boolean;
+  signInVisible: boolean | null;
+  signInOpening: boolean;
+  signIn: SignIn | null;
+  signOut: SignOut | null;
+};
 type State = { player: { shown: boolean; frameReady: boolean; session: number; framed: boolean } | null; control: { windows: number } };
 const premium = async () => (await ctl("premium", "state")).output as Premium;
 const state = async () => (await ctl("state")).output as State;
@@ -263,9 +277,63 @@ describe.if(process.env.LINEA_E2E_PREMIUM === "1")("YouTube Premium: the frame's
       return !now.signInOpening && !now.signInOpen;
     })).toBe(true);
     console.log(`MEASURE sign-in raced by a sign-out ${process.platform}: ${JSON.stringify((await premium()).signIn)}`);
+    // Nothing of Google's or YouTube's in the store yet: the sign-out has nothing to remove, and says so.
+    expect((await premium()).signOut?.error).toBeNull();
     expect((await state()).control.windows).toBe(windowsAtStart);
     expect((await premium()).signedIn).toBe(false);
     expect(existsSync(mark)).toBe(false);
+
+    // The same race held where it was dangerous: the construction stops right after `build()` returned,
+    // the window built (registered with Tauri), hidden, not handed over. A second sign-in neither shows
+    // nor focuses it; the sign-out leaves it to its construction; let go, the construction sees the
+    // sign-out's generation and destroys it, never shown and never navigated.
+    expect((await ctl("premium", "sign-in-test", "--hold-built")).code).toBe(0);
+    await tray("sign-in");
+    expect(await until(async () => {
+      const now = await premium();
+      return now.signInOpen && now.signInOpening;
+    })).toBe(true);
+    expect((await premium()).signInVisible).toBe(false);
+    await tray("sign-in");
+    expect((await premium()).signInVisible).toBe(false);
+    expect((await state()).control.windows).toBe(windowsAtStart + 1);
+    const heldOut = await signOut();
+    expect(heldOut.error).toBeNull();
+    const held = await premium();
+    expect([held.signInOpen, held.signInOpening, held.signInVisible]).toEqual([true, true, false]);
+    expect((await ctl("premium", "sign-in-test")).code).toBe(0);
+    expect(await until(async () => {
+      const now = await premium();
+      return !now.signInOpen && !now.signInOpening;
+    })).toBe(true);
+    const released = (await premium()).signIn;
+    console.log(`MEASURE sign-in held while a sign-out ran ${process.platform}: ${JSON.stringify(released)}`);
+    expect(released?.closed).toBe("signed-out-while-built");
+    expect(released?.listenedBeforeStart).toBeNull();
+    expect(released?.loads).toEqual([]);
+    expect((await state()).control.windows).toBe(windowsAtStart);
+    expect((await premium()).signedIn).toBe(false);
+
+    // A webview that never takes the window to the sign-in (Tauri's `navigate` answers Ok even when the
+    // webview refuses the URL: the runtime only logs it), here the window left on about:blank: shown,
+    // it closes by itself once START_LIMIT (10 s) passes with no navigation to the sign-in.
+    expect((await ctl("premium", "sign-in-test", "--skip-navigate")).code).toBe(0);
+    await tray("sign-in");
+    expect(await until(async () => {
+      const now = await premium();
+      return now.signInOpen && !now.signInOpening;
+    })).toBe(true);
+    expect((await premium()).signInVisible).toBe(true);
+    const shownAt = Date.now();
+    expect(await until(async () => !(await premium()).signInOpen)).toBe(true);
+    const neverStarted = (await premium()).signIn;
+    console.log(`MEASURE sign-in that never starts ${process.platform}: ${JSON.stringify(neverStarted)}, closed ${Date.now() - shownAt} ms after it showed`);
+    expect(neverStarted?.closed).toBe("no-start");
+    expect(neverStarted?.listenedBeforeStart).toBeNull();
+    expect(Date.now() - shownAt).toBeGreaterThan(8_000);
+    expect((await state()).control.windows).toBe(windowsAtStart);
+    expect((await premium()).signedIn).toBe(false);
+    expect((await ctl("premium", "sign-in-test")).code).toBe(0);
 
     // The tray's sign-in goes to the fake's account page; its sign-out removes the fake "YouTube" too.
     expect((await ctl("premium", "fakes", "--start", `${ACCOUNTS}/ServiceLogin`, "--home", `${FAKE}/`, "--sites", `${FAKE}/`)).code).toBe(0);
@@ -294,6 +362,8 @@ describe.if(process.env.LINEA_E2E_PREMIUM === "1")("YouTube Premium: the frame's
     expect(await until(async () => (await premium()).signInOpen)).toBe(true);
     await tray("sign-in");
     expect((await state()).control.windows).toBe(windows + 1);
+    // Shown once handed over (the account page holds it for a second at least).
+    expect(await until(async () => (await premium()).signInVisible === true)).toBe(true);
 
     // Google's home of YouTube ends it: the window goes, the mark is written (empty: only the fact),
     // and the player frames again, its echo now with the session.
@@ -309,6 +379,7 @@ describe.if(process.env.LINEA_E2E_PREMIUM === "1")("YouTube Premium: the frame's
     const firstSignIn = (await premium()).signIn;
     console.log(`MEASURE sign-in loads ${process.platform}: ${JSON.stringify(firstSignIn)}`);
     expect(firstSignIn?.listenedBeforeStart).toBe(true);
+    expect(firstSignIn?.closed).toBe("signed-in");
     expect(fake!.visits.slice(signIn).filter((visit) => visit.path === "/ServiceLogin")).toHaveLength(1);
     // Tauri's bootstrap is in every webview's main frame, the sign-in window's too; no capability names
     // that window, so a remote page there gets every command refused by the ACL, the app's and the

@@ -112,6 +112,18 @@ describe("buildRequest", () => {
       body: { url: "http://127.0.0.1:47915/echo" },
     });
     expect(() => buildRequest(["premium", "echo"])).toThrow();
+    expect(buildRequest(["premium", "sign-in-test", "--hold-built"])).toEqual({
+      method: "POST",
+      path: "/__linea_control/premium/sign-in-test",
+      body: { holdBuilt: true, skipNavigate: false },
+    });
+    expect(buildRequest(["premium", "sign-in-test"])).toEqual({
+      method: "POST",
+      path: "/__linea_control/premium/sign-in-test",
+      body: { holdBuilt: false, skipNavigate: false },
+    });
+    expect(buildRequest(["premium", "sign-in-test", "--skip-navigate"]).body).toEqual({ holdBuilt: false, skipNavigate: true });
+    expect(() => buildRequest(["premium", "sign-in-test", "--hold"])).toThrow();
     expect(() => buildRequest(["premium", "signin"])).toThrow();
     expect(() => buildRequest(["premium", "steal"])).toThrow();
     expect(buildRequest(["tray", "sign-in"])).toEqual({ method: "POST", path: "/__linea_control/tray", body: { item: "sign-in" } });

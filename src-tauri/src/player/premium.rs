@@ -31,6 +31,11 @@ pub const SIGN_IN_LABEL: &str = "youtube-signin";
 const UNFRAME_LIMIT: Duration = Duration::from_secs(5);
 /// How long signing out waits for the webview to remove the data.
 const REMOVE_LIMIT: Duration = Duration::from_secs(30);
+/// How long the sign-in window has, once told to go to the sign-in, to start going there: its
+/// `on_navigation` sees the sign-in's origin before any network, on every system. Tauri's `navigate`
+/// answers `Ok` even when the webview refuses the URL (the runtime only logs the error), so a window
+/// that never starts would stay blank: past this it closes, with a `warn`, and nothing tries again.
+const START_LIMIT: Duration = Duration::from_secs(10);
 
 #[cfg(target_os = "macos")]
 const LEVER_NAME: &str = "itp-off";
@@ -102,7 +107,9 @@ fn extra_sites() -> Vec<Url> {
     control::fake_sites()
 }
 
-/// A sign-in window is being built: a second call meanwhile does nothing (the window comes up).
+/// A sign-in window is being built, from before `build()` until its construction hands it over on the
+/// main thread ([`hand_over`]): meanwhile a second call does nothing (it comes up by itself), and a
+/// sign-out leaves it to its construction ([`sign_out_closes`]).
 static OPENING: AtomicBool = AtomicBool::new(false);
 /// A sign-out is running: a second one meanwhile does nothing, and no sign-in window opens.
 static SIGNING_OUT: AtomicBool = AtomicBool::new(false);
@@ -131,7 +138,8 @@ impl Generation {
 }
 
 /// Lowers its flag when dropped: when the work ends, panics, or never runs (a thread that does not
-/// start, a closure `run_on_main_thread` could not send: both drop what they were given).
+/// start, a closure `run_on_main_thread` or `with_webview` could not send: both drop what they were
+/// given).
 struct Lower(&'static AtomicBool);
 
 impl Drop for Lower {
@@ -140,16 +148,53 @@ impl Drop for Lower {
     }
 }
 
+/// The construction hands the sign-in window of `generation` over, on the main thread, once `build()`
+/// returned: `OPENING` goes down (`opening`), so from here a sign-out closes the window itself. Whether
+/// the window goes on to the sign-in; `false`: a sign-out ran while it was built, and it destroys
+/// itself.
+fn hand_over(generations: &Generation, generation: u64, opening: Lower) -> bool {
+    drop(opening);
+    generations.is_current(generation)
+}
+
+/// On the main thread, a sign-out: whether it closes the sign-in window that is there. Never one still
+/// being built (`opening`): Tauri's `build()` still uses it (one destroyed meanwhile makes `build()`
+/// panic: it reads the window's webview back from the registry the `Destroyed` event empties), and its
+/// construction destroys it once `build()` returned, as it sees the sign-out's generation
+/// ([`hand_over`]). Both run on the main thread, so one always sees the other.
+fn sign_out_closes(opening: &AtomicBool) -> bool {
+    !opening.load(Ordering::SeqCst)
+}
+
+/// Whether the sign-in window started going to the sign-in within `limit` (its `on_navigation` told
+/// `started`), or is gone (its handler went with it): `false` only when the limit passed with the
+/// window silent.
+fn went_or_gone(started: &mpsc::Receiver<()>, limit: Duration) -> bool {
+    !matches!(started.recv_timeout(limit), Err(mpsc::RecvTimeoutError::Timeout))
+}
+
+/// On the main thread, past [`START_LIMIT`]: whether the sign-in window closes. Only the current one
+/// (a later window, or a sign-out, made it old: not its to close), and only if it never went to the
+/// sign-in.
+fn stalled(current: bool, started: bool) -> bool {
+    current && !started
+}
+
 /// The tray's "Sign in to YouTube…": a window on `main`'s store, at YouTube's sign-in. A second call
-/// while it is open brings it to the front; during a sign-out, nothing opens. When it ends
-/// ([`SignInWatch`]), the window goes, the mark is written, the tray offers signing out and an open
-/// player frames again with the new cookies.
+/// while it is being built does nothing (nothing shows or focuses it before it listens to its loads:
+/// it comes up by itself then); while it is open, it brings it to the front; during a sign-out, nothing
+/// opens. When it ends ([`SignInWatch`]), the window goes, the mark is written, the tray offers signing
+/// out and an open player frames again with the new cookies.
 ///
 /// Called on the main thread (the tray's menu event, and the control build's `tray` route dispatches
 /// it there the same way). The window is built on a thread of its own: building a webview from an
 /// event handler deadlocks WebView2 (`tauri::WebviewWindowBuilder`: "On Windows, this function
 /// deadlocks when used in a synchronous command and event handlers"). One path on every system.
 pub fn open_sign_in(app: &AppHandle) {
+    // Lowered on this thread too ([`hand_over`]): a window there and not being built was handed over.
+    if OPENING.load(Ordering::SeqCst) {
+        return;
+    }
     if let Some(window) = app.get_webview_window(SIGN_IN_LABEL) {
         let _ = window.show();
         let _ = window.unminimize();
@@ -167,8 +212,7 @@ pub fn open_sign_in(app: &AppHandle) {
     let generation = SIGN_IN.next();
     let (app, ends) = (app.clone(), sign_in_ends());
     let spawned = std::thread::Builder::new().name("youtube-sign-in".into()).spawn(move || {
-        let _opening = opening;
-        if let Err(error) = build_sign_in(&app, ends, generation) {
+        if let Err(error) = build_sign_in(&app, ends, generation, opening) {
             tracing::warn!(%error, "the YouTube sign-in window did not open");
         }
     });
@@ -195,11 +239,15 @@ pub fn sign_in_may_open(url: &Url) -> bool {
     }
 }
 
-/// The sign-in window, off the main thread. It opens on `about:blank`; then, in one turn of the main
-/// thread (`with_webview`), it listens to the end of its loads and only then goes to the sign-in, so
-/// no load of the sign-in ends before the window listens, however fast it is (a session Google answers
-/// with redirects only, a cached page). In that same turn, a window whose generation is no longer
-/// current (a sign-out ran while it was built) destroys itself instead.
+/// The sign-in window, off the main thread. It is built hidden, on `about:blank`; then, in one turn of
+/// the main thread (`with_webview`), its construction hands it over ([`hand_over`]), it listens to the
+/// end of its loads, only then goes to the sign-in, and only then shows. So no load of the sign-in ends
+/// before the window listens, however fast it is (a session Google answers with redirects only, a
+/// cached page), and nothing can show, focus or close it while `build()` runs (a second sign-in does
+/// nothing, a sign-out leaves it to its construction: [`sign_out_closes`]). In that same turn, a window
+/// whose generation is no longer current (a sign-out ran while it was built) destroys itself instead.
+/// Then the construction waits up to [`START_LIMIT`] for the window to start going to the sign-in, and
+/// closes it if it never does.
 ///
 /// It feeds its [`SignInWatch`] from its navigations (`on_navigation`, which also refuses every URL
 /// [`sign_in_may_open`] refuses) and from the end of each top-level load with whether it loaded, per
@@ -210,22 +258,29 @@ pub fn sign_in_may_open(url: &Url) -> bool {
 ///   and `load-failed` ([`account::LoadOutcome`]);
 /// - Windows: `Finished` is `NavigationCompleted` whatever the outcome: the window reads that event's
 ///   `IsSuccess` itself instead.
-fn build_sign_in(app: &AppHandle, ends: SignInEnds, generation: u64) -> tauri::Result<()> {
+fn build_sign_in(app: &AppHandle, ends: SignInEnds, generation: u64, opening: Lower) -> tauri::Result<()> {
     let labels = crate::window::tray_labels(sys_locale::get_locale().as_deref());
     let watch = Arc::new(Mutex::new(SignInWatch::new(ends.clone())));
-    // Set once the window listens to its loads, right before it goes to the sign-in.
+    // Set once the window listens to its loads, right before it goes to the sign-in: what
+    // `premium state` reports at its first navigation to the sign-in's origin.
+    #[cfg(feature = "control")]
     let listening = Arc::new(AtomicBool::new(false));
     #[cfg(feature = "control")]
     control::sign_in_opened();
-    let navigations = watch.clone();
+    // Told by the window's navigations to the sign-in's origin ([`START_LIMIT`]).
+    let (started, start_seen) = mpsc::channel::<()>();
+    let (navigations, start_origin) = (watch.clone(), ends.start.origin());
     #[cfg(feature = "control")]
-    let (start_origin, listened) = (ends.start.origin(), listening.clone());
+    let listened = listening.clone();
     let blank = Url::parse("about:blank").expect("a valid URL");
     let builder = WebviewWindowBuilder::new(app, SIGN_IN_LABEL, WebviewUrl::External(blank))
         .title(labels.sign_in.trim_end_matches('…'))
         .inner_size(480.0, 680.0)
         .center()
         .resizable(true)
+        // Shown once it listens to its loads and goes to the sign-in, never while `build()` runs: a
+        // person cannot close it, nor see it blank, before then.
+        .visible(false)
         // `main` floats over every window: the sign-in would open behind it.
         .always_on_top(true)
         // Google's sign-in needs no other window; a link that asks for one opens nothing.
@@ -235,9 +290,10 @@ fn build_sign_in(app: &AppHandle, ends: SignInEnds, generation: u64) -> tauri::R
                 tracing::warn!(scheme = url.scheme(), "the YouTube sign-in window went to a URL it may not open: refused");
                 return false;
             }
-            #[cfg(feature = "control")]
             if url.origin() == start_origin {
+                #[cfg(feature = "control")]
                 control::sign_in_reached_start(listened.load(Ordering::SeqCst));
+                let _ = started.send(());
             }
             navigations.lock().unwrap_or_else(|e| e.into_inner()).navigation(url);
             true
@@ -262,13 +318,20 @@ fn build_sign_in(app: &AppHandle, ends: SignInEnds, generation: u64) -> tauri::R
             loaded(window.app_handle(), &watch, generation, payload.url(), ok);
         })
     };
+    // A failed `build()` drops `opening`: `OPENING` goes down with no window left.
     let window = builder.build()?;
+    // The control build's test may hold the construction here, the window built and not handed over,
+    // to run a sign-out meanwhile.
+    #[cfg(feature = "control")]
+    control::hold_built();
     let (this, start) = (window.clone(), ends.start);
     #[cfg(windows)]
-    let handle = app.clone();
+    let (handle, completions) = (app.clone(), watch.clone());
     let sent = window.with_webview(move |webview| {
-        if !SIGN_IN.is_current(generation) {
-            // Signed out while it was built: it never goes to the sign-in.
+        if !hand_over(&SIGN_IN, generation, opening) {
+            // Signed out while it was built: it never goes to the sign-in, and nobody saw it.
+            #[cfg(feature = "control")]
+            control::sign_in_closed("signed-out-while-built");
             let _ = this.destroy();
             return;
         }
@@ -278,7 +341,7 @@ fn build_sign_in(app: &AppHandle, ends: SignInEnds, generation: u64) -> tauri::R
             Ok(())
         };
         #[cfg(windows)]
-        let watching = windows::watch_loads(&webview, handle, watch, generation);
+        let watching = windows::watch_loads(&webview, handle, completions, generation);
         // macOS reports only the loads that loaded: nothing to watch beside `on_page_load`.
         #[cfg(target_os = "macos")]
         let watching: Result<(), String> = {
@@ -287,20 +350,52 @@ fn build_sign_in(app: &AppHandle, ends: SignInEnds, generation: u64) -> tauri::R
         };
         if let Err(error) = watching {
             tracing::warn!(%error, "the sign-in window cannot see its loads end: closed");
+            #[cfg(feature = "control")]
+            control::sign_in_closed("no-listeners");
             let _ = this.destroy();
             return;
         }
+        #[cfg(feature = "control")]
         listening.store(true, Ordering::SeqCst);
-        // On the main thread: Tauri loads it at once, after the listeners.
-        if let Err(error) = this.navigate(start) {
-            tracing::warn!(%error, "the sign-in window did not go to the sign-in: closed");
-            let _ = this.destroy();
+        // The control build's test may leave the window where it is, as a webview that refuses the
+        // sign-in's URL does.
+        #[cfg(feature = "control")]
+        let go = !control::skip_navigate();
+        #[cfg(not(feature = "control"))]
+        let go = true;
+        // On the main thread: Tauri asks the webview at once, after the listeners. It answers `Ok` even
+        // when the webview refuses (only a message that cannot be sent fails here): whether the window
+        // went is what its `on_navigation` tells, below.
+        if go {
+            if let Err(error) = this.navigate(start) {
+                tracing::warn!(%error, "the sign-in window did not go to the sign-in: closed");
+                let _ = this.destroy();
+                return;
+            }
         }
+        let _ = this.show();
+        let _ = this.set_focus();
     });
     if let Err(error) = sent {
+        // The event loop is gone: nothing runs on the main thread any more, and `opening` went down with
+        // the closure.
         let _ = window.destroy();
         return Err(error);
     }
+    if went_or_gone(&start_seen, START_LIMIT) {
+        return Ok(());
+    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if !stalled(SIGN_IN.is_current(generation), watch.lock().unwrap_or_else(|e| e.into_inner()).started()) {
+            return;
+        }
+        let Some(window) = handle.get_webview_window(SIGN_IN_LABEL) else { return };
+        tracing::warn!(limit_s = START_LIMIT.as_secs(), "the sign-in window never started going to the sign-in (the webview did not take the URL): closed");
+        #[cfg(feature = "control")]
+        control::sign_in_closed("no-start");
+        let _ = window.destroy();
+    });
     Ok(())
 }
 
@@ -311,13 +406,17 @@ fn loaded(app: &AppHandle, watch: &Mutex<SignInWatch>, generation: u64, url: &Ur
     if !watch.lock().unwrap_or_else(|e| e.into_inner()).loaded(url, ok) {
         return;
     }
-    // Out of the webview's own callback: the window goes on the next turn of the loop.
+    // The webview's callbacks run on the main thread, where `run_on_main_thread` runs this at once,
+    // still inside the callback; `destroy()` is what Tauri always queues, so the window goes on a later
+    // turn of the loop, after the callback returned.
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if !SIGN_IN.is_current(generation) {
             return;
         }
         let Some(window) = handle.get_webview_window(SIGN_IN_LABEL) else { return };
+        #[cfg(feature = "control")]
+        control::sign_in_closed("signed-in");
         let _ = window.destroy();
         signed_in(&handle);
     });
@@ -336,7 +435,8 @@ fn signed_in(app: &AppHandle) {
 }
 
 /// The tray's "Sign out of YouTube", on a thread of its own (it waits on the page and on the
-/// webview): no sign-in window survives it (one open closes, one being built destroys itself); the
+/// webview): no sign-in window survives it (one open closes; one being built is left to its
+/// construction, which destroys it once `build()` returned: [`sign_out_closes`]); the
 /// player's frame goes down ([`linea_core::player::YouTubePlayer::unframe`]) and the page says it is
 /// gone, so the old embed cannot write a cookie back; Google's and YouTube's data leave `main`'s
 /// store; then the mark goes, the tray offers signing in, and the player frames again. A removal that
@@ -346,14 +446,19 @@ pub fn sign_out(app: &AppHandle) {
         return;
     }
     let signing_out = Lower(&SIGNING_OUT);
-    // Before looking for the window: one still being built sees it on the main thread, where it would
-    // go to the sign-in, and destroys itself; one already there is found below.
+    // Before looking for the window: one still being built sees it when its construction hands it over
+    // on the main thread ([`hand_over`]), and destroys itself; one already handed over is closed below.
     SIGN_IN.next();
     let app = app.clone();
     let spawned = std::thread::Builder::new().name("youtube-sign-out".into()).spawn(move || {
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
+            if !sign_out_closes(&OPENING) {
+                return;
+            }
             if let Some(window) = handle.get_webview_window(SIGN_IN_LABEL) {
+                #[cfg(feature = "control")]
+                control::sign_in_closed("sign-out");
                 let _ = window.destroy();
             }
         });
@@ -400,27 +505,27 @@ pub fn sign_out(app: &AppHandle) {
 pub enum FrameDown {
     /// No player: nothing frames YouTube.
     NoFrame,
-    /// The page said its DOM has no frame, for the stay `unframe` gave or a later one, at this instant
-    /// (the mode open or closed).
+    /// The page said its DOM has no frame, for the request `unframe` gave or a later one, at this
+    /// instant (the mode open or closed).
     Gone(std::time::SystemTime),
     /// The page did not answer within [`UNFRAME_LIMIT`].
     NoAnswer,
 }
 
-/// The page's answers to [`take_frame_down`]: the stays whose state it rendered without a frame.
+/// The page's answers to [`take_frame_down`]: the requests whose state it rendered without a frame.
 static UNFRAMED: Mutex<Option<mpsc::Sender<u64>>> = Mutex::new(None);
 
-/// The page rendered a state of stay `session` that holds the frame down, and its DOM has no YouTube
-/// frame (`player_unframed`).
-pub fn unframed(session: u64) {
+/// The page rendered a state of `request` (`PlayerState::unframes`) that holds the frame down, and its
+/// DOM has no YouTube frame (`player_unframed`).
+pub fn unframed(request: u64) {
     if let Some(tx) = UNFRAMED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        let _ = tx.send(session);
+        let _ = tx.send(request);
     }
 }
 
-/// The player's frame down before the data goes: the player holds it (`unframe`, which gives the stay
-/// in the same step), and the page answers once its DOM has no frame, for that stay or a later one,
-/// whether the mode is open or closed.
+/// The player's frame down before the data goes: the player holds it (`unframe`, which gives a request
+/// of its own in the same step, even when nothing else in the state changes), and the page answers once
+/// its DOM has no frame, for that request or a later one, whether the mode is open or closed.
 fn take_frame_down(app: &AppHandle) -> FrameDown {
     let Some(context) = app.try_state::<AppContext>() else { return FrameDown::NoFrame };
     let (tx, rx) = mpsc::channel();
@@ -439,15 +544,14 @@ fn take_frame_down(app: &AppHandle) -> FrameDown {
     down
 }
 
-/// The page's answer for stay `session` or a later one (the mode closed and opened again meanwhile:
-/// a later stay, still unframed, whose page has no frame either), within `limit`; when it came. Only
-/// that answer ends the wait: a mode that closes meanwhile is answered too, once the page's DOM has no
-/// YouTube surface.
-fn page_answered(rx: &mpsc::Receiver<u64>, session: u64, limit: Duration) -> Option<std::time::SystemTime> {
+/// The page's answer for `request` or a later one (a later request also holds the frame down: its page
+/// has no frame either), within `limit`; when it came. Only that answer ends the wait: a mode that
+/// opens or closes meanwhile is answered too, once the page's DOM has no YouTube frame.
+fn page_answered(rx: &mpsc::Receiver<u64>, request: u64, limit: Duration) -> Option<std::time::SystemTime> {
     let deadline = Instant::now() + limit;
     while let Some(left) = deadline.checked_duration_since(Instant::now()) {
         match rx.recv_timeout(left) {
-            Ok(answered) if answered >= session => return Some(std::time::SystemTime::now()),
+            Ok(answered) if answered >= request => return Some(std::time::SystemTime::now()),
             Ok(_) => {}
             Err(_) => return None,
         }
@@ -471,7 +575,9 @@ fn remove_site_data(app: &AppHandle, extra: Vec<Url>, done: impl FnOnce(Result<u
 /// tray's sign-in and sign-out, and the last sign-out's outcome.
 #[cfg(feature = "control")]
 pub mod control {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
+    use std::time::Duration;
 
     use serde::Serialize;
     use tauri::Url;
@@ -516,6 +622,10 @@ pub mod control {
         /// The ends of its loads, and on Linux their starts and failures, as the webview reported them,
         /// in order (origin and path only).
         pub loads: Vec<String>,
+        /// What closed it: `signed-in`, `sign-out` (an open window), `signed-out-while-built` (its
+        /// construction, seeing a sign-out's generation), `no-listeners`, `no-start` (it never started
+        /// going to the sign-in within `START_LIMIT`); `None` while it is there.
+        pub closed: Option<&'static str>,
     }
 
     struct Fakes {
@@ -524,6 +634,10 @@ pub mod control {
     }
 
     static LEVER: Mutex<Option<LeverReading>> = Mutex::new(None);
+    /// The test holds the sign-in window's construction right after `build()` returned.
+    static HOLD_BUILT: AtomicBool = AtomicBool::new(false);
+    /// The test leaves the sign-in window on `about:blank`, as a webview that refuses the URL does.
+    static SKIP_NAVIGATE: AtomicBool = AtomicBool::new(false);
     static FAKES: Mutex<Fakes> = Mutex::new(Fakes { ends: None, sites: Vec::new() });
     static SIGN_OUT: Mutex<Option<SignOutReading>> = Mutex::new(None);
     static SIGN_IN_WINDOW: Mutex<Option<SignInReading>> = Mutex::new(None);
@@ -549,6 +663,32 @@ pub mod control {
         if let Some(reading) = SIGN_IN_WINDOW.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             reading.loads.push(event);
         }
+    }
+
+    /// What closed the sign-in window.
+    pub(super) fn sign_in_closed(by: &'static str) {
+        if let Some(reading) = SIGN_IN_WINDOW.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            reading.closed = Some(by);
+        }
+    }
+
+    /// The test's faults for the next sign-in windows: `hold_built` holds the construction right after
+    /// `build()` returned, until it is set `false` again; `skip_navigate` leaves the window on
+    /// `about:blank`.
+    pub fn set_sign_in_test(hold_built: bool, skip_navigate: bool) {
+        HOLD_BUILT.store(hold_built, Ordering::SeqCst);
+        SKIP_NAVIGATE.store(skip_navigate, Ordering::SeqCst);
+    }
+
+    /// On the construction's thread: waits while the test holds it.
+    pub(super) fn hold_built() {
+        while HOLD_BUILT.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    pub(super) fn skip_navigate() -> bool {
+        SKIP_NAVIGATE.load(Ordering::SeqCst)
     }
 
     /// A sign-in window is being built (`OPENING`).
@@ -743,7 +883,7 @@ mod linux {
     }
 
     /// The items of `main`'s data manager whose name (a domain) is Google's or YouTube's, removed with
-    /// every data type, on GTK's main loop.
+    /// every data type, on GTK's main loop; none, when there are none.
     pub fn remove_site_data(app: &AppHandle, extra: Vec<String>, done: impl FnOnce(Result<usize, String>) + Send + 'static) {
         let Some(main) = app.get_webview_window("main") else { return done(Err("no main window".into())) };
         let done = std::sync::Arc::new(std::sync::Mutex::new(Some(done)));
@@ -765,6 +905,11 @@ mod linux {
                     Err(error) => return finish(Err(error.to_string())),
                 };
                 let chosen: Vec<WebsiteData> = items.into_iter().filter(|item| item.name().is_some_and(|name| account::signed_in_data(&name, &extra))).collect();
+                if chosen.is_empty() {
+                    // Nothing of theirs: WebKitGTK refuses an empty list (`webkit_website_data_manager_remove`
+                    // asserts `websiteData`) and never calls back.
+                    return finish(Ok(0));
+                }
                 let count = chosen.len();
                 let refs: Vec<&WebsiteData> = chosen.iter().collect();
                 removing.remove(WebsiteDataTypes::ALL, &refs, None::<&Cancellable>, move |removed| finish(removed.map(|()| count).map_err(|error| error.to_string())));
@@ -957,6 +1102,48 @@ mod tests {
         assert!(generations.is_current(third));
     }
 
+    /// A sign-out while the window is being built (`build()` not returned, or the construction held
+    /// right after it): the sign-out does not close it; the construction, handing it over, sees the
+    /// sign-out's generation and destroys it. The other order, and a second sign-in, too. The order is
+    /// the main thread's: both decisions run there.
+    #[test]
+    fn a_window_being_built_is_its_constructions_to_destroy() {
+        static OPENING: AtomicBool = AtomicBool::new(false);
+        let generations = Generation::new();
+
+        // Signed out while it was built.
+        OPENING.store(true, Ordering::SeqCst);
+        let built = generations.next();
+        generations.next();
+        assert!(!sign_out_closes(&OPENING), "being built: the sign-out leaves it");
+        assert!(!hand_over(&generations, built, Lower(&OPENING)), "handed over after the sign-out: it destroys itself");
+        assert!(!OPENING.load(Ordering::SeqCst));
+
+        // Signed out once it was handed over.
+        OPENING.store(true, Ordering::SeqCst);
+        let built = generations.next();
+        assert!(hand_over(&generations, built, Lower(&OPENING)), "no sign-out: it goes to the sign-in");
+        generations.next();
+        assert!(sign_out_closes(&OPENING), "handed over: the sign-out closes it");
+        assert!(!generations.is_current(built), "and its sign-in ends nothing");
+    }
+
+    /// Told to go to the sign-in, the window either starts within the limit, is gone, or stays silent;
+    /// only the current window that never went closes.
+    #[test]
+    fn a_window_that_never_starts_going_to_the_sign_in_closes() {
+        let short = Duration::from_millis(50);
+        let (started, seen) = mpsc::channel();
+        started.send(()).unwrap();
+        assert!(went_or_gone(&seen, Duration::from_secs(5)), "it started");
+        assert!(!went_or_gone(&seen, short), "silent: the limit");
+        drop(started);
+        assert!(went_or_gone(&seen, Duration::from_secs(5)), "gone with its handler");
+        assert!(stalled(true, false), "the current window, never started: closed");
+        assert!(!stalled(true, true), "it started late, past the wait: left alone");
+        assert!(!stalled(false, false), "an old window's limit closes no newer one");
+    }
+
     #[test]
     fn the_flags_go_down_however_the_work_ends() {
         static FLAG: AtomicBool = AtomicBool::new(false);
@@ -976,16 +1163,16 @@ mod tests {
     }
 
     #[test]
-    fn signing_out_waits_for_the_page_of_its_stay_or_a_later_one() {
+    fn signing_out_waits_for_the_page_of_its_request_or_a_later_one() {
         let short = Duration::from_millis(50);
         let (tx, rx) = mpsc::channel();
         tx.send(4).unwrap();
         tx.send(6).unwrap();
-        assert!(page_answered(&rx, 5, Duration::from_secs(5)).is_some(), "the mode closed and opened again: a later stay");
+        assert!(page_answered(&rx, 5, Duration::from_secs(5)).is_some(), "a later request");
         tx.send(5).unwrap();
-        assert!(page_answered(&rx, 5, Duration::from_secs(5)).is_some(), "its own stay");
+        assert!(page_answered(&rx, 5, Duration::from_secs(5)).is_some(), "its own request");
         tx.send(4).unwrap();
-        assert!(page_answered(&rx, 5, short).is_none(), "an earlier stay is not the frame going");
+        assert!(page_answered(&rx, 5, short).is_none(), "the answer to an earlier sign-out is not this one's (the mode closed in both: the same stay)");
         assert!(page_answered(&rx, 5, short).is_none(), "no answer: the limit");
         drop(tx);
         assert!(page_answered(&rx, 5, Duration::from_secs(5)).is_none(), "nobody can answer");

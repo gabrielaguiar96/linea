@@ -69,6 +69,12 @@ impl SignInWatch {
         }
     }
 
+    /// Whether the window went to the sign-in: a navigation to its start's origin (once it is told to
+    /// go there, its first).
+    pub fn started(&self) -> bool {
+        self.accounts_seen
+    }
+
     /// A top-level load of `url` ended, `ok` when it loaded: `true` exactly once, when it ends the
     /// sign-in.
     pub fn loaded(&mut self, url: &Url, ok: bool) -> bool {
@@ -198,6 +204,18 @@ mod tests {
         assert!(!watch.loaded(&url("https://www.youtube.com/signin?action_handle_signin=true"), true), "YouTube's step that sets its cookies");
         watch.navigation(&url(YOUTUBE_HOME));
         assert!(watch.loaded(&url("https://www.youtube.com/?app=desktop"), true));
+    }
+
+    /// The window went to the sign-in once a navigation reaches the start's origin: its own
+    /// `about:blank` does not count.
+    #[test]
+    fn it_started_once_it_navigates_to_the_sign_in() {
+        let mut watch = SignInWatch::new(SignInEnds::youtube());
+        assert!(!watch.started());
+        watch.navigation(&url("about:blank"));
+        assert!(!watch.started(), "the page it is built on");
+        watch.navigation(&url(SIGNIN_URL));
+        assert!(watch.started());
     }
 
     /// A Google session already in the store: Google answers `ServiceLogin` with a redirect, YouTube
