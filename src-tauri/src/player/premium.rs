@@ -335,7 +335,7 @@ fn remove_site_data(app: &AppHandle, extra: Vec<Url>, done: impl FnOnce(Result<u
     #[cfg(target_os = "linux")]
     linux::remove_site_data(app, hosts, done);
     #[cfg(windows)]
-    windows::remove_site_data(app, hosts, extra, done);
+    windows::remove_site_data(app, hosts, done);
 }
 
 /// What only a control build has: the lever's reading for `premium state`, the test's fakes for the
@@ -598,11 +598,11 @@ mod windows {
 
     use tauri::{AppHandle, Manager, Url, WebviewWindow};
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2, ICoreWebView2CookieList, ICoreWebView2CookieManager, ICoreWebView2NavigationCompletedEventArgs, ICoreWebView2Profile3, ICoreWebView2_13, ICoreWebView2_2,
-        COREWEBVIEW2_TRACKING_PREVENTION_LEVEL, COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BASIC,
+        ICoreWebView2, ICoreWebView2CookieList, ICoreWebView2CookieManager, ICoreWebView2NavigationCompletedEventArgs, ICoreWebView2Profile2, ICoreWebView2Profile3, ICoreWebView2_13,
+        ICoreWebView2_2, COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_DOM_STORAGE, COREWEBVIEW2_TRACKING_PREVENTION_LEVEL, COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BASIC,
     };
-    use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, GetCookiesCompletedHandler, NavigationCompletedEventHandler};
-    use windows_core::{Interface, BOOL, HSTRING, PCWSTR, PWSTR};
+    use webview2_com::{ClearBrowsingDataCompletedHandler, GetCookiesCompletedHandler, NavigationCompletedEventHandler};
+    use windows_core::{Interface, BOOL, PCWSTR, PWSTR};
 
     use super::{account, record, youtube_loaded_before, SignInWatch};
 
@@ -668,13 +668,20 @@ mod windows {
         }
     }
 
-    /// Google's and YouTube's data in `main`'s profile: the cookies whose domain is theirs (or
-    /// `extra`'s), deleted by the profile's cookie manager (only each cookie's domain is read, never
-    /// its value), then every other kind of their data (local storage, IndexedDB, cache storage,
-    /// service workers, …) by DevTools' `Storage.clearDataForOrigin`, origin by origin:
-    /// [`account::storage_origins`] (their known origins, the origins of the cookie domains removed,
-    /// and `extra_origins`). How many cookie domains were removed.
-    pub fn remove_site_data(app: &AppHandle, extra: Vec<String>, extra_origins: Vec<Url>, done: impl FnOnce(Result<usize, String>) + Send + 'static) {
+    /// Google's and YouTube's data in `main`'s profile. WebView2 removes the other kinds of data by
+    /// profile, not by site, so:
+    /// - the cookies whose domain is theirs (or `extra`'s), deleted by the profile's cookie manager
+    ///   (only each cookie's domain is read, never its value): the session;
+    /// - then the profile's DOM storage, every site's (`ClearBrowsingData` with `ALL_DOM_STORAGE`: local
+    ///   storage, IndexedDB, cache storage, service workers, file systems, Web SQL). By origin
+    ///   (DevTools' `Storage.clearDataForOrigin`) it clears only an origin's first-party storage, and
+    ///   YouTube's frame is a third party under the app's page, its storage partitioned under it
+    ///   (measured in CI: the echo's local storage and IndexedDB stayed). The app keeps nothing in DOM
+    ///   storage (neither its page nor the frame page), so what goes is the frames' own: YouTube's and
+    ///   Google's. Other sites' cookies and the HTTP cache stay.
+    ///
+    /// How many cookie domains were removed.
+    pub fn remove_site_data(app: &AppHandle, extra: Vec<String>, done: impl FnOnce(Result<usize, String>) + Send + 'static) {
         let Some(main) = app.get_webview_window("main") else { return done(Err("no main window".into())) };
         let done = Arc::new(Mutex::new(Some(done)));
         let finish = move |result: Result<usize, String>| {
@@ -690,18 +697,14 @@ mod windows {
             let asked = unsafe {
                 (|| -> windows_core::Result<()> {
                     let core = webview.controller().CoreWebView2()?;
+                    let profile: ICoreWebView2Profile2 = core.cast::<ICoreWebView2_13>()?.Profile()?.cast()?;
                     let manager = core.cast::<ICoreWebView2_2>()?.CookieManager()?;
                     let deleting = manager.clone();
                     let handler = GetCookiesCompletedHandler::create(Box::new(move |result: windows_core::Result<()>, list: Option<ICoreWebView2CookieList>| {
-                        let domains = match result.and_then(|()| delete_signed_in(&deleting, list, &extra)) {
-                            Ok(domains) => domains,
-                            Err(error) => {
-                                answer(Err(error.to_string()));
-                                return Ok(());
-                            }
-                        };
-                        let origins = account::storage_origins(&domains, &extra_origins);
-                        clear_storage(&core, origins, domains.len(), answer);
+                        match result.and_then(|()| delete_signed_in(&deleting, list, &extra)) {
+                            Ok(domains) => clear_storage(&profile, domains.len(), answer),
+                            Err(error) => answer(Err(error.to_string())),
+                        }
                         Ok(())
                     }));
                     manager.GetCookies(PCWSTR::null(), &handler)
@@ -716,24 +719,17 @@ mod windows {
         }
     }
 
-    /// `Storage.clearDataForOrigin` (every storage type) for each origin, one after the other; `answer`
-    /// gets `sites` once the last is done, or the first error.
-    fn clear_storage(core: &ICoreWebView2, mut origins: Vec<String>, sites: usize, answer: impl Fn(Result<usize, String>) + Clone + 'static) {
-        let Some(origin) = origins.pop() else { return answer(Ok(sites)) };
-        let params = serde_json::json!({ "origin": origin, "storageTypes": "all" }).to_string();
-        let next = core.clone();
+    /// The profile's DOM storage, every site's; `answer` gets `sites` once it is gone, or the error.
+    fn clear_storage(profile: &ICoreWebView2Profile2, sites: usize, answer: impl Fn(Result<usize, String>) + Clone + 'static) {
         let failed = answer.clone();
-        let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result: windows_core::Result<()>, _json: String| {
-            match result {
-                Ok(()) => clear_storage(&next, origins, sites, answer),
-                Err(error) => answer(Err(format!("{origin}: {error}"))),
-            }
+        let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |result: windows_core::Result<()>| {
+            answer(result.map(|()| sites).map_err(|error| format!("DOM storage: {error}")));
             Ok(())
         }));
-        // SAFETY: on the webview's thread (the caller's: `with_webview`, or the previous handler).
-        let asked = unsafe { core.CallDevToolsProtocolMethod(windows_core::w!("Storage.clearDataForOrigin"), &HSTRING::from(params), &handler) };
+        // SAFETY: on the webview's thread (the cookie handler's, which runs there).
+        let asked = unsafe { profile.ClearBrowsingData(COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_DOM_STORAGE, &handler) };
         if let Err(error) = asked {
-            failed(Err(error.to_string()));
+            failed(Err(format!("DOM storage: {error}")));
         }
     }
 
