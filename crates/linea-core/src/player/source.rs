@@ -61,6 +61,9 @@ struct Inner {
     session: u64,
     /// The page may frame the player (`PlayerState::framed`): `false` between `unframe` and `reframe`.
     framed: bool,
+    /// How many times signing out took the frame down (`PlayerState::unframes`): each `unframe` is a
+    /// request of its own, which the page answers by this number.
+    unframes: u64,
     /// The `Load` waiting for the frame.
     pending: Option<PlayerCommand>,
     /// When the last `Load` reached the sink: a report read before it is about the previous load,
@@ -318,6 +321,7 @@ impl Inner {
             frame_ready: self.frame_ready,
             session: self.session,
             framed: self.framed,
+            unframes: self.unframes,
         }
     }
 }
@@ -398,6 +402,7 @@ impl YouTubePlayer {
             frame_ready: false,
             session: 0,
             framed: true,
+            unframes: 0,
             pending: None,
             loaded_at_ms: 0,
             loads: 0,
@@ -682,12 +687,14 @@ impl YouTubePlayer {
     /// Signing out of YouTube: the frame goes before the webview's YouTube data does, so the old embed
     /// cannot write a cookie back while it is removed. As [`YouTubePlayer::reframe`] (a ready frame
     /// pauses, the clock freezes, the current item waits), but the page frames nothing until
-    /// `reframe`: `framed` is `false` and a `ready` counts for nothing. The stay, read in the same step,
-    /// whose page has no frame once it renders this state: with the mode open, a new stay (the current
-    /// one if already unframed); with the mode closed, the current one, whose page may still hold the
-    /// frame of the mode it just left until it renders the closed mode. The page's `player_unframed`
-    /// for that stay, or a later one (the mode opened or closed and opened again meanwhile, still
-    /// unframed), says its DOM has no frame.
+    /// `reframe`: `framed` is `false` and a `ready` counts for nothing. With the mode open, a new stay
+    /// starts (unless already unframed); with the mode closed only `framed` changes, and the page may
+    /// still hold the frame of the mode it just left until it renders the closed mode.
+    ///
+    /// Each call is a request of its own (`PlayerState::unframes`, bumped here and returned, read in
+    /// the same step), even when nothing else in the state changes (the mode closed, signing out twice
+    /// with a `reframe` between and no state published in between). The page's `player_unframed` for
+    /// that request, or a later one, says its DOM has no frame.
     pub fn unframe(&self) -> u64 {
         self.step(|inner, fx| {
             let was_framed = std::mem::replace(&mut inner.framed, false);
@@ -696,7 +703,8 @@ impl YouTubePlayer {
                 inner.session += 1;
                 inner.save(fx);
             }
-            inner.session
+            inner.unframes += 1;
+            inner.unframes
         })
     }
 

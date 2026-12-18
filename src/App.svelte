@@ -39,7 +39,7 @@
   import { columnSplit, twoColumnProgress } from "./lib/twoColumn";
   import { currentWordIndex } from "./lib/wordHighlight";
   import RegularWindow from "./player/RegularWindow.svelte";
-  import { unframedStay } from "./player/unframed";
+  import { unframedRequest } from "./player/unframed";
   import YouTubeSurface from "./player/YouTubeSurface.svelte";
 
   type Size = { width: number; height: number };
@@ -69,20 +69,21 @@
   /** Linea's YouTube player: the fixture's queue in the rig, the state's otherwise. */
   const player = $derived<WirePlayer | null>(
     fixture?.youtube
-      ? { queue: fixture.youtube.queue, current: fixture.youtube.current, status: fixture.youtube.status, shown: true, visible: true, frameReady: true, session: 0, framed: true }
+      ? { queue: fixture.youtube.queue, current: fixture.youtube.current, status: fixture.youtube.status, shown: true, visible: true, frameReady: true, session: 0, framed: true, unframes: 0 }
       : view.player,
   );
   const playerShown = $derived(player?.shown ?? false);
   /** Signing out of YouTube holds the player's frame down: once this page's DOM has no YouTube frame,
-   *  Rust hears it before it removes YouTube's data (`unframedStay`). Here, not in the YouTube surface,
+   *  Rust hears it before it removes YouTube's data (`unframedRequest`). Here, not in the YouTube surface,
    *  so a mode that closes meanwhile is answered too, once its surface is gone. Primitives, so the 4 Hz
-   *  state does not re-run it; it answers again when the mode opens or closes. */
-  const unframed = $derived(fixture ? null : unframedStay(player));
+   *  state does not re-run it; it answers again when the mode opens or closes, and for each new request
+   *  (every sign-out is one, even when nothing else in the state changed). */
+  const unframed = $derived(fixture ? null : unframedRequest(player));
   $effect(() => {
-    const stay = unframed;
+    const request = unframed;
     void playerShown;
-    if (stay === null) return;
-    void invoke("player_unframed", { session: stay }).catch(() => {});
+    if (request === null) return;
+    void invoke("player_unframed", { request }).catch(() => {});
   });
   const surface = $derived(
     fixture?.surface === "idle"

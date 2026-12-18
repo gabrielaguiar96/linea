@@ -1563,11 +1563,12 @@ fn unframe_holds_the_frame_down_until_reframe() {
     let rig = playing(&["a", "b"], 0);
     let old = rig.player.state().session;
     rig.at(T + 2_000);
-    assert_eq!(rig.player.unframe(), old + 1, "the mode is open: a new stay, whose page has no frame");
+    let request = rig.player.unframe();
     assert_eq!(rig.take_stamped(), [SessionCommand { session: old, command: PlayerCommand::Pause }]);
     let state = rig.player.state();
     assert!(state.shown && !state.framed && !state.frame_ready);
-    assert_eq!(state.session, old + 1);
+    assert_eq!(state.session, old + 1, "the mode is open: a new stay, whose page has no frame");
+    assert_eq!(state.unframes, request, "the request the page answers");
     assert_eq!(rig.player.current().unwrap().position_now(T + 60_000), 12_000, "the clock froze");
     rig.player.frame_ready(state.session);
     rig.player.frame_ready(old);
@@ -1575,8 +1576,8 @@ fn unframe_holds_the_frame_down_until_reframe() {
     assert!(!rig.player.state().frame_ready);
     assert!(rig.player.act(PlaybackAction::Seek(1_000), T));
     assert!(rig.take().is_empty(), "nothing reaches a frame that is not there");
-    assert_eq!(rig.player.unframe(), old + 1, "again: nothing more to take down, the same stay");
-    assert_eq!(rig.player.state().session, old + 1);
+    assert!(rig.player.unframe() > request, "again: a request of its own");
+    assert_eq!(rig.player.state().session, old + 1, "nothing more to take down: the same stay");
     rig.player.reframe();
     let framed = rig.player.state();
     assert!(framed.framed && framed.session == old + 2);
@@ -1585,18 +1586,41 @@ fn unframe_holds_the_frame_down_until_reframe() {
     assert_eq!(rig.take(), [load("a", true, 12_000)], "playing in sight before: plays from where it was");
 }
 
-/// Signing out waits for the page's answer for the stay `unframe` gave, or a later one: the mode closed
-/// and opened again meanwhile is a later stay, still unframed.
+/// Signing out waits for the page's answer for the request `unframe` gave, or a later one: the mode
+/// closed and opened again meanwhile is still unframed, and its page answers the same request.
 #[test]
-fn unframe_gives_the_stay_a_later_answer_may_follow() {
+fn unframe_gives_a_request_a_later_answer_may_follow() {
     let rig = playing(&["a"], 0);
-    let unframed = rig.player.unframe();
+    let request = rig.player.unframe();
     rig.player.leave();
     rig.player.show();
     let state = rig.player.state();
     assert!(state.shown && !state.framed);
-    assert!(state.session > unframed, "a reopened mode is a later stay");
-    assert_eq!(rig.player.unframe(), state.session, "already unframed: the current stay");
+    assert_eq!(state.unframes, request, "reopened, still the same request");
+    assert!(rig.player.unframe() > request);
+}
+
+/// Two sign-outs with the mode closed, a `reframe` between and no state published in between: each
+/// `unframe` is a request of its own, so the state the page renders for the second differs from the
+/// first's in the number it answers, even though the stay and `framed` read the same.
+#[test]
+fn two_unframes_around_a_reframe_are_two_requests_with_the_mode_closed() {
+    let rig = playing(&["a"], 0);
+    rig.player.leave();
+    let first = rig.player.unframe();
+    let before = rig.player.state();
+    rig.player.reframe();
+    let second = rig.player.unframe();
+    let after = rig.player.state();
+    assert!(second > first);
+    assert_eq!((before.session, before.framed), (after.session, after.framed), "nothing else tells them apart");
+    assert_eq!((before.unframes, after.unframes), (first, second));
+    let rig = playing(&["a"], 0);
+    let first = rig.player.unframe();
+    rig.player.reframe();
+    let second = rig.player.unframe();
+    assert!(second > first, "with the mode open too");
+    assert_eq!(rig.player.state().unframes, second);
 }
 
 #[test]
@@ -1605,9 +1629,10 @@ fn unframe_with_the_mode_closed_only_holds_the_next_frame() {
     rig.player.leave();
     rig.take();
     let session = rig.player.state().session;
-    assert_eq!(rig.player.unframe(), session, "closed: the current stay, whose page renders the closed mode");
+    let request = rig.player.unframe();
     assert!(!rig.player.state().framed);
-    assert_eq!(rig.player.state().session, session, "nothing to bump");
+    assert_eq!(rig.player.state().session, session, "closed: nothing to bump, its page renders the closed mode");
+    assert_eq!(rig.player.state().unframes, request);
     rig.player.show();
     let opened = rig.player.state().session;
     assert_eq!(rig.take(), [PlayerCommand::Show]);
