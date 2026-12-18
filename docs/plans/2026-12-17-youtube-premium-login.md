@@ -120,7 +120,9 @@ Pelo menu da bandeja (`src-tauri/src/window.rs`, `on_tray_item`), sem tela nova:
     devolve erro (e uma URL que o `NSURL` não lê é um `unwrap` do wry, que a nossa, válida, nunca é). Então
     a janela não pergunta ao webview, observa: o `on_navigation` dela avisa quando vê a origem do login, o
     que nos três sistemas vem antes de qualquer rede (a decisão de navegação). Se em 10 s
-    (`premium::START_LIMIT`) nenhum aviso vier, a construção, na thread principal, fecha a janela com um
+    (`premium::START_LIMIT`), contados a partir do momento em que o webview recebeu o pedido de ir (o
+    `with_webview` só enfileira esse pedido na thread principal, e uma thread principal ocupada não pode
+    gastar o prazo), nenhum aviso vier, a construção, na thread principal, fecha a janela com um
     `warn`, se a geração dela ainda é a atual e ela nunca foi ao login (`premium::stalled`); ninguém tenta
     de novo. O build de controle imita o webview que recusa a URL (`premium sign-in-test --skip-navigate`:
     a janela fica em `about:blank`), e o e2e exige que ela feche sozinha nos três sistemas (`signIn.closed:
