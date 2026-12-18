@@ -140,11 +140,19 @@ function startAccountsFake() {
               const refused = [];
               try { if (localStorage.getItem("LINEA_LS")) had.push("ls"); localStorage.setItem("LINEA_LS", "1"); wrote.push("ls"); } catch (error) { refused.push("ls:" + error.name); }
               try {
-                if ((await indexedDB.databases()).some((db) => db.name === "LINEA_IDB")) had.push("idb");
+                // Opened with no version: a database that is not there is made (version 1, an upgrade from
+                // 0, where its store is created); one that is there opens as it is, with its store.
                 await new Promise((done) => {
-                  const open = indexedDB.open("LINEA_IDB", 1);
-                  open.onupgradeneeded = () => open.result.createObjectStore("s");
-                  open.onsuccess = () => { open.result.close(); wrote.push("idb"); done(); };
+                  const open = indexedDB.open("LINEA_IDB");
+                  let made = false;
+                  open.onupgradeneeded = (event) => { made = event.oldVersion === 0; open.result.createObjectStore("s"); };
+                  open.onsuccess = () => {
+                    const db = open.result;
+                    if (!made && db.objectStoreNames.contains("s")) had.push("idb");
+                    db.close();
+                    wrote.push("idb");
+                    done();
+                  };
                   open.onerror = () => { refused.push("idb:" + (open.error ? open.error.name : "error")); done(); };
                 });
               } catch (error) { refused.push("idb:" + error.name); }
