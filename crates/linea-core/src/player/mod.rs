@@ -154,6 +154,10 @@ pub struct PlayerState {
     /// ([`YouTubePlayer::unframe`]): the page frames nothing, so no embed can write YouTube's cookies
     /// while the webview's data is being removed, until [`YouTubePlayer::reframe`].
     pub framed: bool,
+    /// How many times signing out took the frame down ([`YouTubePlayer::unframe`]): the request the
+    /// page answers once its DOM has no frame. Its own number, so two requests differ even when nothing
+    /// else does (the mode closed, signing out twice with no state published in between).
+    pub unframes: u64,
 }
 
 /// The IFrame API player state a report carries.
