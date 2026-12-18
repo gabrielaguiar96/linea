@@ -78,22 +78,56 @@ Pelo menu da bandeja (`src-tauri/src/window.rs`, `on_tray_item`), sem tela nova:
     de um handler de evento (o `on_menu_event` roda dentro do laço de mensagens). Por isso o
     `premium::open_sign_in` só confere se a janela já existe e, se não existe, a constrói numa thread
     própria (`WebviewWindowBuilder::build` fora da thread principal, que o Tauri despacha para ela); uma
-    trava (`OPENING`) impede duas janelas.
+    trava (`OPENING`) impede duas janelas, e durante um sair nenhuma abre. As travas (`OPENING`,
+    `SIGNING_OUT`) caem por guarda `Drop`: no fim do trabalho, num pânico, ou quando ele nem roda (a thread
+    que não nasce, o fechamento que o `run_on_main_thread` não conseguiu enviar).
+  - **Uma geração por janela.** Cada janela que abre toma a geração seguinte, e cada sair também
+    (`premium::Generation`, um `AtomicU64`). Uma janela só age enquanto a sua geração é a atual: a que estava
+    sendo construída quando um sair começou se destrói antes de ir ao login (o sair sobe a geração antes de
+    procurar a janela, e a conferência da janela roda na thread principal, onde o sair também a fecha: uma
+    das duas sempre vê a outra), e o fim de login de uma janela velha (depois de um sair, ou de a pessoa
+    fechar a janela e abrir outra) não fecha nem marca nada.
+  - **A janela abre em `about:blank`, ouve as cargas e só então vai ao login.** O wry navega dentro do
+    `build()` (`wry-0.58.2/src/webview2/mod.rs:627-642`, `webkitgtk/mod.rs:389-390`), e os ouvintes que o
+    app instala depois, por `with_webview`, chegariam atrasados para uma carga rápida (um 302 de quem já tem
+    sessão no Google, o cache, o falso em loopback): no Windows o fim se perderia e a janela nunca fecharia.
+    Por isso a janela nasce em `about:blank` e, num só `with_webview` (uma volta da thread principal),
+    confere a geração, instala os ouvintes do sistema (Linux: o início de cada carga e o `load-failed`;
+    Windows: o `NavigationCompleted`; macOS: nenhum além do `on_page_load`) e por último navega para o login
+    (`WebviewWindow::navigate`, que na thread principal o Tauri carrega na hora). Se os ouvintes não
+    instalam ou a navegação falha, a janela fecha, com um `warn`. O build de controle registra, na primeira
+    navegação para a origem do login, se a janela já ouvia (`premium state`, `signIn.listenedBeforeStart`),
+    e o e2e exige `true` nos três sistemas.
   - **A janela só vai a páginas da web.** O `on_navigation` dela aceita `https`, `about:blank` e
     `about:srcdoc` (quadros vazios que as páginas criam), e `http` só no build de controle e só em
     `127.0.0.1` ou `localhost` (os falsos do teste). Recusa as páginas do próprio app (`tauri:`,
-    `http://tauri.localhost`, `ipc:`, `asset:`), `file:`, `data:`, `blob:` e o resto, com um `warn`
-    (`premium::sign_in_may_open`, testada). Janela nova pedida pela página (`window.open`, `target=_blank`):
-    nenhuma.
+    `http://tauri.localhost`, `ipc:`, `asset:`, e, para quando o `useHttpsScheme` do Tauri for ligado,
+    `https://tauri.localhost`, `https://ipc.localhost`: nenhuma página `https` em `localhost` nem abaixo
+    dele), `file:`, `data:`, `blob:` e o resto, com um `warn` (`premium::sign_in_may_open`, testada). Janela
+    nova pedida pela página (`window.open`, `target=_blank`): nenhuma (`on_new_window` nega).
+    - No macOS e no Linux o `on_navigation` vê também os subquadros (`decidePolicyForNavigationAction`,
+      `decide-policy`); no Windows, só o quadro principal (o wry usa só o `NavigationStarting`). Se um passo
+      do Google usar um iframe `blob:` ou `data:`, no macOS e no Linux o filtro o recusa com `warn` (o
+      quadro fica vazio); no Windows ele carrega. Se usar um popup, nada abre, nos três. O que isso faz ao
+      login real, o teste ao vivo com o dono dirá: o `warn` diz qual esquema foi recusado.
   - **O app só observa a URL de topo**, e de duas fontes, conforme o que o wry 0.58.2 entrega em cada
     sistema (lido no código dele):
 
     | Sistema | `on_navigation` (navegação e cada redirecionamento) | Fim de uma carga de topo, e se carregou |
     |---|---|---|
     | macOS | `decidePolicyForNavigationAction`: todos os quadros, com os redirecionamentos | `on_page_load` `Finished` = `didFinishNavigation`, que só vem quando carregou (a falha é `didFailNavigation`, que o wry não repassa) |
-    | Linux | `decide-policy`: todos os quadros, com os redirecionamentos | `on_page_load` `Finished` vem também depois de `load-failed`: a janela escuta o `load-failed` e marca a carga como falha |
+    | Linux | `decide-policy`: todos os quadros, com os redirecionamentos | `on_page_load` `Finished` vem também depois de `load-failed`: a janela escuta o início de cada carga (`load-changed` `STARTED`; o `Started` do wry é o `COMMITTED`) e o `load-failed`, e a falha vale só para a carga que ela termina (`account::LoadOutcome`, abaixo) |
     | Windows | `NavigationStarting`: só o quadro principal, com os redirecionamentos | `on_page_load` `Finished` = `NavigationCompleted`, sem dizer se carregou: a janela tem o seu próprio handler de `NavigationCompleted` e lê `IsSuccess` |
 
+  - **No Linux, a falha de uma carga vale só para ela** (`account::LoadOutcome`, testada). O WebKit emite o
+    `load-failed` sempre logo antes do `FINISHED` da mesma carga. A janela marca a falha, o `Finished`
+    seguinte a lê e a apaga, e o início de cada carga também a apaga: uma carga interrompida por outra
+    (`location.replace`, um formulário, uma URL que o filtro recusa) nunca faz a seguinte parecer falha,
+    mesmo se o `FINISHED` dela não vier. Medido no WebKitGTK do PC, com o `location.replace` do falso antes
+    de a imagem lenta carregar: `started`, `failed … Load request cancelled`, `finished … ok=false`,
+    `started`, `finished` da home `ok=true`. A falha nunca é ignorada pelo tipo (cancelada, interrompida por
+    política): o `FINISHED` de uma carga cancelada contaria como carregada, e a URL que o wry dá nele pode
+    ser a da home.
   - **O login terminou** (`player::account::SignInWatch`, regra pura, testada) quando, depois de uma
     navegação pela origem das páginas de conta (`accounts.google.com`, que a primeira carga da janela já é),
     uma carga de topo de `https://www.youtube.com/` (caminho exatamente `/`) **termina carregada**. Não
@@ -102,17 +136,26 @@ Pelo menu da bandeja (`src-tauri/src/window.rs`, `on_tray_item`), sem tela nova:
   - **Já logado no Google** (a sessão do Google já está no data store): o `ServiceLogin` responde só com
     redirecionamentos (`ServiceLogin` → `youtube.com/signin` → `/`), sem nenhuma carga de topo terminar em
     `accounts.google.com`. O `on_navigation` vê esses passos nos três sistemas, e a regra termina na home.
-  - Aí o app, na thread principal, procura a janela: se ela ainda existe, fecha a janela, grava a marca
-    (`youtube-signed-in` no diretório de configuração: só o fato, sem nenhum dado da conta), refaz o menu e,
-    se o modo YouTube estiver aberto, recarrega o player (abaixo). Se a pessoa fechou a janela antes disso,
-    nada acontece.
+  - Aí o app, na thread principal, confere a geração da janela e procura a janela: se ela ainda é a atual e
+    ainda existe, fecha a janela, grava a marca (`youtube-signed-in` no diretório de configuração: só o
+    fato, sem nenhum dado da conta), refaz o menu e, se o modo YouTube estiver aberto, recarrega o player
+    (abaixo). Se a pessoa fechou a janela antes disso, se um sair começou, ou se outra janela já abriu no
+    lugar dela, nada acontece.
   - Um segundo "Entrar…" com a janela aberta só a traz para a frente (mostra, tira do minimizado, foca).
 - **"Sair da conta do YouTube"** (en: "Sign out of YouTube"), numa thread própria e um de cada vez:
-  1. fecha a janela de login, se estiver aberta;
+  1. nenhuma janela de login sobrevive a ele: sobe a geração e, na thread principal, fecha a janela que
+     estiver aberta; a que ainda está sendo construída se destrói antes de ir ao login (acima);
   2. **derruba o frame do player**, se o modo estiver aberto: `YouTubePlayer::unframe` pausa o frame,
-     congela o relógio e põe `framed = false`; a página troca o iframe por um placeholder e responde
-     `player_unframed` com a estada. O sair espera essa resposta até 5 s (sem resposta: segue, com um
-     `warn`), para que nenhum frame do YouTube esteja vivo enquanto os dados somem;
+     congela o relógio, põe `framed = false` e devolve, no mesmo passo, a estada cuja página não tem frame.
+     A página responde `player_unframed` com a estada de cada estado que renderiza sem frame, depois que o
+     DOM se atualiza: com o modo aberto, um placeholder no lugar do vídeo; com o modo fechado, nenhuma
+     superfície do YouTube. Quem responde é o `App.svelte` (`src/player/unframed.ts`), que sobrevive ao
+     modo, e não a superfície, que desmonta com ele. O sair aceita a resposta dessa estada ou de uma
+     posterior (o modo fechado e reaberto no meio da espera é uma estada nova, ainda sem frame), e só essa
+     resposta ou o limite de 5 s encerram a espera (sem resposta: segue, com um `warn`), para que nenhum
+     frame do YouTube esteja vivo enquanto os dados somem. Com o modo já fechado quando o sair começa, ele
+     não espera: o `leave` ou o `hide` já pausou ou parou o frame, e a página o tira no estado seguinte (um
+     tick, 250 ms); fechar o modo e escolher "Sair" na bandeja são duas interações, mais longas que isso;
   3. apaga do data store só os dados dos sites do Google e do YouTube (`youtube.com`,
      `youtube-nocookie.com`, `google.<tld>`, com os domínios de país como `google.com.br`, onde o login
      também grava cookie, e com qualquer subdomínio, inclusive `google.accounts.google.com`). O resto do
@@ -167,7 +210,8 @@ fluxos com conta real ficam para o teste ao vivo com o dono.
   com a identidade padrão da conta; a pessoa troca de canal depois, no próprio YouTube. O Premium é da conta
   Google e, pela ajuda do YouTube, vale também nos canais de marca que ela gerencia.
 - **Cancelar ou fechar a janela:** o `SignInWatch` morre com ela; uma carga que termine depois disso não acha
-  a janela e não marca nada. Um novo "Entrar…" abre uma janela nova, com uma regra nova.
+  a janela e não marca nada. Um novo "Entrar…" abre uma janela nova, com uma regra nova e uma geração nova:
+  o fim atrasado da janela velha não fecha a nova.
 - **O Google recusa o navegador** ("This browser or app may not be secure"): a janela fica em
   `accounts.google.com` e o login nunca termina; a pessoa fecha a janela, e nada é marcado. O app não troca o
   user agent (política). No Mac, o teste do dono passou sem essa tela; no Linux e no Windows fica para o teste
@@ -186,17 +230,27 @@ O app **nunca**:
 - toca em anúncio.
 
 **Custo conhecido do Tauri:** a janela continua um `WebviewWindowBuilder`, e todo webview do Tauri 2.13 recebe
-no quadro principal, sem opção de desligar (`manager/webview.rs`, `prepare_pending_webview`, e os
-`js_init_script` dos plugins), estes scripts, e só estes:
+no quadro principal, sem opção de desligar, estes scripts. A lista sai do código, com a configuração do app:
+o `prepare_pending_webview` (`tauri-2.13.0/src/manager/webview.rs:137-230`: o bootstrap, o IPC, os
+metadados, o `init.js` e os `js_init_script` dos plugins registrados), o `prepare_webview` (o atalho de
+zoom) e o `initialization_script` do próprio builder, que o app não usa; o wry acrescenta o `window.ipc`.
+Os plugins registrados são os do núcleo (`app`, `event`, `image`, `menu`, `path`, `resources`, `tray`,
+`webview`, `window`; só `path`, `webview` e `window` têm script) e o `tauri-plugin-opener`.
 
 | Script | Quem põe | O que faz na página de login |
 |---|---|---|
 | `isTauri` e `__TAURI_INTERNALS__` (o `invoke`, o `transformCallback`, o IPC) | o núcleo do Tauri | expõe o `invoke` e a `metadata` com os rótulos da janela e do webview (`youtube-signin`) |
-| `core.js` e o init de eventos | o núcleo do Tauri | `listen`/`emit` do Tauri, que passam pelo `invoke` |
+| `init.js`: `core.js`, o IPC e o init de eventos | o núcleo do Tauri | `listen`/`emit` do Tauri, que passam pelo `invoke` |
+| `window.ipc` | o wry | `postMessage` para o IPC do Tauri, o mesmo caminho do `invoke` |
+| `path/init.js` | o plugin `path` do Tauri (`tauri-2.13.0/src/path/plugin.rs:242`) | põe em `__TAURI_INTERNALS__.plugins.path` o separador e o delimitador do sistema |
 | `drag.js` | o plugin `window` do Tauri | ouve `mousedown`/`mouseup` no `document`, procura `data-tauri-drag-region` no caminho do clique e, se achar, chama `plugin:window\|start_dragging` |
 | `print.js` | o plugin `webview` do Tauri, só no macOS | troca `window.print` por um `invoke` de `plugin:webview\|print` |
-| `toggle-devtools.js` | o núcleo, só em build de debug | ouve `keydown` para o atalho do inspetor |
+| `toggle-devtools.js` | o plugin `webview` do Tauri, com `debug_assertions` ou a feature `devtools` (o app não liga a feature: só em build de debug, como o de controle dos testes) | ouve `keydown` para o atalho do inspetor |
 | `init-iife.js` | o `tauri-plugin-opener` (`open_js_links_on_click`, ligado por padrão) | ouve `click`; num link `_blank` (ou com ctrl/shift) cancela o padrão e chama `plugin:opener\|open_url` |
+
+Desligados no app, e por isso fora da página: o `freeze_prototype.js` (`app.security.freezePrototype`), o
+`zoom-hotkey.js` (`zoomHotkeysEnabled`), os scripts globais dos plugins (`app.withGlobalTauri`) e o
+`isolation.js` (o padrão de isolamento). Ligar um deles põe mais um script nessa lista.
 
 Nenhum deles lê a página, um campo ou um cookie. O que a página consegue fazer com eles: nada. Nenhuma
 capability cobre a janela `youtube-signin` (a `default` vale só para a `main` e não tem `remote`), e uma
@@ -218,11 +272,20 @@ com o dono.
     `www.google.co.jp`, `youtube.com`; não `notgoogle.com`, `google.evil.example`,
     `google.com.evil.google.example`, `accounts.google.evil.example`, `ytimg.com`);
   - as URLs que a janela de login abre (`https`, `about:blank`; `http` só em loopback e só no controle; nunca
-    `tauri:`, `http://tauri.localhost`, `file:`, `data:`, `blob:`, `javascript:`);
+    `tauri:`, `http://tauri.localhost`, `https://tauri.localhost`, `https://ipc.localhost`, `file:`, `data:`,
+    `blob:`, `javascript:`);
+  - `LoadOutcome` (Linux): uma carga que falhou termina não carregada e a seguinte carrega; uma carga
+    interrompida nunca faz a seguinte falhar, nas ordens em que o WebKit pode emiti-la (a falha e o fim dela
+    antes do início da seguinte, a falha sem fim próprio, e a seguinte começando antes da falha);
+  - a geração: a janela age só enquanto a sua geração é a atual (um sair, ou outra janela, a encerra); as
+    travas caem por `Drop` num fechamento descartado sem rodar e num pânico;
+  - a espera do sair: aceita a resposta da estada ou de uma posterior, recusa a de uma anterior, e só a
+    resposta ou o limite a encerram; a página responde a estada de todo estado sem frame (`unframed.test.ts`);
   - `reframe`: nova estada, relógio congelado, o `Load` esperando na posição, tocando se tocava; nada com o
     modo fechado; o `Pause` do quadro velho sai marcado com a estada velha;
-  - `unframe`: o frame fica derrubado (sem `Load`, o ready ignorado) até o `reframe`; com o modo fechado, só
-    segura o próximo frame;
+  - `unframe`: devolve a estada cuja página não tem frame (a mesma se chamado de novo; `None` com o modo
+    fechado); o frame fica derrubado (sem `Load`, o ready ignorado) até o `reframe`; com o modo fechado, só
+    segura o próximo frame; fechado e reaberto no meio, a estada nova é posterior;
   - o fio de um comando marcado (`{"session": 3, "command": "pause"}`), e a página que só repassa ao frame os
     comandos da sua estada (`frameBridge.test.ts`);
   - a partida, com uma fila salva, não abre o modo YouTube (a premissa da alavanca no Linux e no Windows).
@@ -237,13 +300,20 @@ com o dono.
     um handler que não volta em 10 s dá 504, e o e2e falha. Nada de clique sintético. Não houve controle
     negativo do deadlock (o `build` síncrono de antes, chamado pela rota): a prova do caminho novo é a
     resposta e a janela aberta, no CI e na VM do Windows;
+  - **sair logo depois de entrar**: `tray sign-in` e, em seguida, `tray sign-out`, antes de a janela
+    existir: depois do sair e do fim da construção, nenhuma janela de login, a contagem de janelas igual à do
+    começo e nenhuma marca;
   - **entrar**: `tray sign-in` abre a janela de login no falso; um segundo `tray sign-in` não abre outra. A
-    página de login tenta um comando do app e um de plugin, e as duas recusas são da ACL ("not allowed",
-    com o nome do comando). A página de chegada grava um cookie em primeira parte; a janela fecha sozinha, a
-    marca aparece e a estada do player sobe;
-  - **entrar já logado no "Google"**: o falso grava um cookie de sessão no seu `ServiceLogin` e, quando o
-    recebe de volta, responde só com redirecionamentos (`/ServiceLogin` → `/signin?redirected=1` → `/`); o
-    login termina do mesmo jeito;
+    janela ouvia as cargas antes de ir à página de conta (`listenedBeforeStart`). A página de login tenta um
+    comando do app e um de plugin, e as duas recusas são da ACL ("not allowed", com o nome do comando);
+    depois vai adiante por `location.replace` enquanto a sua imagem lenta ainda carrega, e a carga
+    interrompida não termina o login. A página de chegada grava um cookie em primeira parte; a janela fecha
+    sozinha, a marca aparece e a estada do player sobe;
+  - **entrar já logado no "Google"** (o caso rápido): o falso grava um cookie de sessão no seu
+    `ServiceLogin` e, quando o recebe de volta, responde na hora só com redirecionamentos (`/ServiceLogin` →
+    `/signin?redirected=1` → `/`), sem página nem espera; o login termina do mesmo jeito, e a janela ouvia
+    antes de navegar. A prova da corrida é a ordem (`listenedBeforeStart`), não o tempo: o CI da rodada 2
+    passou com a corrida no código;
   - **o eco**: um iframe de `127.0.0.1` dentro da cadeia `app → http://localhost → iframe` recebe o cookie
     gravado em primeira parte (discrimina o ITP do Mac) e, pelo seu script, grava um cookie de terceiro que
     a requisição seguinte traz de volta (discrimina o `NO_THIRD_PARTY` do Linux). Pelo script, como o embed
@@ -373,6 +443,23 @@ gravar os próprios cookies; o `NONE` tiraria também o bloqueio de rastreadores
 Premium (run 50200523195 do `player`): nos três, o eco achou `ls` e `idb` depois do login e nada depois de
 sair, o frame caiu antes do fim da remoção, e o login com a sessão do "Google" passou só por
 redirecionamentos.
+
+### Rodada 3: a re-checagem do PR #17
+
+- [x] A corrida dos ouvintes: a janela abre em `about:blank` e, num só `with_webview`, confere a geração,
+  ouve as cargas e só então vai ao login; o e2e exige a ordem nos três sistemas.
+- [x] Linux: a falha de uma carga vale só para ela (`LoadOutcome`: zerada no início de cada carga e no fim
+  que a lê), com a ordem do WebKitGTK medida e testada; o e2e passa por uma carga interrompida.
+- [x] A geração por janela e por sair: o sair fecha a janela aberta e a que estava sendo construída se
+  destrói; o fim de login de uma janela velha não fecha a nova; as travas caem por `Drop`; nenhuma janela
+  abre durante um sair; o e2e passa pela corrida entrar/sair.
+- [x] A espera do sair: `unframe` devolve a estada exata, o sair aceita a dela ou uma posterior, sem o atalho
+  do `shown`; a página responde pelo `App.svelte` depois que o DOM fica sem frame, com o modo aberto ou
+  fechado.
+- [x] O filtro recusa `https` em `localhost` e abaixo dele; os subquadros, o iframe `blob:`/`data:` e o popup,
+  registrados acima.
+- [x] A tabela dos scripts do Tauri, com o `path/init.js`, o `toggle-devtools.js` do plugin `webview`, o
+  `window.ipc` do wry e os condicionais desligados.
 
 **A página real do Google e o filtro de navegação:** no Windows o `on_navigation` vê só o quadro principal;
 no macOS e no Linux vê também os subquadros, e o e2e usa um falso sem subquadros. No Linux (WebKitGTK, sob
