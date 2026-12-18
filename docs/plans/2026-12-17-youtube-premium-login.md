@@ -147,8 +147,10 @@ Pelo menu da bandeja (`src-tauri/src/window.rs`, `on_tray_item`), sem tela nova:
 - **"Sair da conta do YouTube"** (en: "Sign out of YouTube"), numa thread própria e um de cada vez:
   1. nenhuma janela de login sobrevive a ele: sobe a geração e, na thread principal, fecha a janela que
      estiver aberta; a que ainda está sendo construída se destrói antes de ir ao login (acima);
-  2. **derruba o frame do player**, se o modo estiver aberto: `YouTubePlayer::unframe` pausa o frame,
-     congela o relógio, põe `framed = false` e devolve, no mesmo passo, a estada cuja página não tem frame.
+  2. **derruba o frame do player**: `YouTubePlayer::unframe` põe `framed = false` e, com o modo aberto,
+     pausa o frame e congela o relógio numa estada nova; devolve, no mesmo passo, a estada cuja página não
+     terá frame (com o modo fechado, a atual: a página ainda pode ter o frame do modo que acabou de deixar,
+     até renderizar o modo fechado).
      A página responde `player_unframed` com a estada de cada estado que renderiza sem frame, depois que o
      DOM se atualiza: com o modo aberto, um placeholder no lugar do vídeo; com o modo fechado, nenhuma
      superfície do YouTube. Quem responde é o `App.svelte` (`src/player/unframed.ts`), que sobrevive ao
@@ -156,8 +158,9 @@ Pelo menu da bandeja (`src-tauri/src/window.rs`, `on_tray_item`), sem tela nova:
      posterior (o modo fechado e reaberto no meio da espera é uma estada nova, ainda sem frame), e só essa
      resposta ou o limite de 5 s encerram a espera (sem resposta: segue, com um `warn`), para que nenhum
      frame do YouTube esteja vivo enquanto os dados somem. Com o modo já fechado quando o sair começa, ele
-     não espera: o `leave` ou o `hide` já pausou ou parou o frame, e a página o tira no estado seguinte (um
-     tick, 250 ms); fechar o modo e escolher "Sair" na bandeja são duas interações, mais longas que isso;
+     espera do mesmo jeito: logo depois de um `leave` ou de um `hide` a página ainda tem o frame por até um
+     tick. Medido no e2e: o sair logo depois de um `leave`, e logo depois de esconder a janela (o `hide`
+     fecha o modo), dá `gone`; com a janela escondida a página respondeu em 67 ms no Linux;
   3. apaga do data store só os dados dos sites do Google e do YouTube (`youtube.com`,
      `youtube-nocookie.com`, `google.<tld>`, com os domínios de país como `google.com.br`, onde o login
      também grava cookie, e com qualquer subdomínio, inclusive `google.accounts.google.com`). O resto do
@@ -285,9 +288,10 @@ com o dono.
     resposta ou o limite a encerram; a página responde a estada de todo estado sem frame (`unframed.test.ts`);
   - `reframe`: nova estada, relógio congelado, o `Load` esperando na posição, tocando se tocava; nada com o
     modo fechado; o `Pause` do quadro velho sai marcado com a estada velha;
-  - `unframe`: devolve a estada cuja página não tem frame (a mesma se chamado de novo; `None` com o modo
-    fechado); o frame fica derrubado (sem `Load`, o ready ignorado) até o `reframe`; com o modo fechado, só
-    segura o próximo frame; fechado e reaberto no meio, a estada nova é posterior;
+  - `unframe`: devolve a estada cuja página não terá frame (com o modo aberto, uma nova; a mesma se chamado
+    de novo; com o modo fechado, a atual); o frame fica derrubado (sem `Load`, o ready ignorado) até o
+    `reframe`; com o modo fechado, só segura o próximo frame; fechado e reaberto no meio, a estada nova é
+    posterior;
   - o fio de um comando marcado (`{"session": 3, "command": "pause"}`), e a página que só repassa ao frame os
     comandos da sua estada (`frameBridge.test.ts`);
   - a partida, com uma fila salva, não abre o modo YouTube (a premissa da alavanca no Linux e no Windows).
@@ -338,6 +342,9 @@ com o dono.
     apagar. O IndexedDB é achado abrindo o banco sem versão (só é criado se não existe), não pelo
     `indexedDB.databases()`: no WebKit do Mac, num frame de terceiro, esse não listou o banco que estava lá
     (CI, run 50199073793: `databases()` vazio; run 50200523195: o banco aberto, com o seu store);
+  - **sair logo depois de fechar o modo**: depois de `player leave`, e depois de `window --hide` (que fecha o
+    modo), um `tray sign-out` em seguida espera a página e dá `frame: "gone"`; com a janela escondida, a
+    resposta vem em menos de 2 s (o limite do sair é 5 s);
   - **sair**: `tray sign-out` derruba o frame antes de apagar (o instante do frame derrubado vem antes do fim
     da remoção, e o eco velho não faz nenhuma requisição depois de derrubado), apaga os sites do falso (o
     eco volta sem cookie e com o storage vazio) e a marca some; o eco novo só chega depois da remoção.
@@ -456,12 +463,19 @@ redirecionamentos.
   destrói; o fim de login de uma janela velha não fecha a nova; as travas caem por `Drop`; nenhuma janela
   abre durante um sair; o e2e passa pela corrida entrar/sair.
 - [x] A espera do sair: `unframe` devolve a estada exata, o sair aceita a dela ou uma posterior, sem o atalho
-  do `shown`; a página responde pelo `App.svelte` depois que o DOM fica sem frame, com o modo aberto ou
-  fechado.
+  do `shown`, e espera também com o modo já fechado; a página responde pelo `App.svelte` depois que o DOM
+  fica sem frame, com o modo aberto ou fechado, e com a janela escondida.
 - [x] O filtro recusa `https` em `localhost` e abaixo dele; os subquadros, o iframe `blob:`/`data:` e o popup,
   registrados acima.
 - [x] A tabela dos scripts do Tauri, com o `path/init.js`, o `toggle-devtools.js` do plugin `webview`, o
   `window.ipc` do wry e os condicionais desligados.
+
+**Medido na VM do Windows (2026-12-18, `linea.exe` com `control` do artefato `youtube-bin-windows` do run
+50229120401, commit `0f081c6`, sessão interativa, store do app novo):** o e2e do Premium, 2 passaram e 0
+falharam. No login com a sessão do "Google" (só redirecionamentos, o caso rápido), a janela já ouvia antes de
+navegar (`listenedBeforeStart: true`); a carga interrompida da página de conta veio `ok=false`, com a URL da
+home, antes da home carregada; o sair logo depois de entrar não deixou janela nenhuma. (A espera do sair com o modo
+já fechado veio depois desse binário e foi provada no CI e sob Xvfb no PC.)
 
 **A página real do Google e o filtro de navegação:** no Windows o `on_navigation` vê só o quadro principal;
 no macOS e no Linux vê também os subquadros, e o e2e usa um falso sem subquadros. No Linux (WebKitGTK, sob
