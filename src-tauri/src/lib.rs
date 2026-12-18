@@ -12,7 +12,7 @@ pub use player::frame;
 
 use app_state::{get_state, start_ticker, AppContext};
 use media_commands::{artwork_data_url, control_media};
-use player::commands::{hide_main, player_add, player_choose, player_config, player_frame_ready, player_mode, player_queue, player_report, player_search};
+use player::commands::{hide_main, player_add, player_choose, player_config, player_frame_ready, player_mode, player_queue, player_report, player_search, player_unframed};
 use settings::{get_settings, set_settings};
 use tauri::Manager;
 
@@ -31,6 +31,7 @@ pub fn run() {
         player_mode,
         hide_main,
         player_frame_ready,
+        player_unframed,
         player_search,
         player_queue,
         player_add,
@@ -49,6 +50,7 @@ pub fn run() {
         player_mode,
         hide_main,
         player_frame_ready,
+        player_unframed,
         player_search,
         player_queue,
         player_add,
@@ -63,7 +65,7 @@ pub fn run() {
             // on `main` (created here, not from the config, to have its `on_new_window`).
             let context = AppContext::new(app.handle()).inspect_err(|error| startup_failed(&mut std::io::stderr(), error))?;
             app.manage(context);
-            player::window::build_main(app.handle())?;
+            player::premium::allow_youtube_cookies(app.handle(), || player::window::build_main(app.handle()))?;
             window::install_tray(app.handle());
             start_ticker(app.handle());
             #[cfg(unix)]

@@ -54,6 +54,16 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   app's window and so refuses to run without `LINEA_ALLOW_WINDOWS=1`. The CI machines
   (`.github/workflows/player.yml`) set it; a person sets it only to run the real-YouTube e2e on their
   own machine, knowingly (`scripts/youtube-real.ts`, below), never as a default.
+- YouTube Premium in the player, end to end (its own app instance; `LINEA_E2E_PREMIUM=1` selects it): the
+  lever read back, the tray's sign-in window and sign-out through the tray's own handler (`tray ITEM`
+  runs `window::on_tray_item` on the main thread, as the menu's event does, and answers when it returns),
+  and the frame's cookies and storage, on a local fake of the account pages (`premium fakes`) and a
+  cookie echo the frame page frames beside the player (`premium echo`). It signs the app's web store out
+  of YouTube, so it runs only on CI machines (`CI=true`, `player.yml`):
+  ```sh
+  LINEA_E2E=1 LINEA_E2E_PREMIUM=1 LINEA_YT_FAKE=1 \
+    sh scripts/headless/run-linux.sh "bun test tests/e2e/premium.e2e.test.ts"
+  ```
 - `LINEA_SYNC_OFFLINE=1` (control builds only, read once at startup): the audio sync takes its audio
   only from the file the control server was given (`fake --audio FILE`, or `player audio ID FILE` for
   that player video), never from yt-dlp or YouTube; with no file, a session ends in
@@ -86,6 +96,41 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   IFrame Player API. The page from the app's own scheme frames it: that scheme sends no Referer, and
   YouTube answers error 153 without one. The frame and the page talk only by `postMessage`, each
   checking the other's origin (`yt-frame.js`, `src/player/frameBridge.ts`).
+- **A Premium account sees no ads in the player** (docs/plans/2026-12-17-youtube-premium-login.md).
+  Linea never blocks ads; it lets YouTube's frame, a third party under the app's page, keep its
+  cookies, with one lever per system, always on, applied as `main` is built and read back
+  (`src-tauri/src/player/premium.rs`; a lever that does not hold is a `warn`): macOS turns WebKit's
+  tracking prevention off on the default data store (`_setResourceLoadStatisticsEnabled:NO`, a private
+  API, owner's decision of 2026-12-17), Linux sets the cookie policy to `ACCEPT_ALWAYS`, Windows sets
+  WebView2's tracking prevention to `BASIC` (at its default, `BALANCED`, the frame neither sees nor sets
+  its cookies: measured). On Linux and Windows the lever comes right after `main` is built, on the
+  premise that nothing loads YouTube before it: the startup never opens the YouTube mode (a test in
+  `app_state.rs`). Only a control build keeps the lever's reading. The person signs in from the tray
+  ("Sign in to YouTube…"): a normal window on the same store, built off the tray's event thread (WebView2
+  deadlocks building a webview inside an event handler). It is built hidden, on `about:blank`, and only its
+  construction destroys it until `build()` returned (Tauri's `build()` panics on a window destroyed under
+  it): a sign-out leaves a window being built to it. In one turn of the main thread the construction hands
+  it over, and it listens to the end of its loads, only then goes to Google's sign-in for YouTube, and only
+  then shows, so no load ends before it listens (a control build reads that order: `premium state`'s
+  `signIn.listenedBeforeStart`). Tauri's `navigate` answers `Ok` even when the webview refuses the URL, so
+  a window whose `on_navigation` does not see the sign-in within 10 s of the webview being asked to go closes, with a `warn`. It only navigates to `https` (never on `localhost` or under it) and, in a
+  control build, `http` on the loopback, with no script of the app (only Tauri's own: its bootstrap,
+  `path`'s init, `drag.js`, `print.js` on macOS, `toggle-devtools.js` in debug builds, the opener's click
+  handler; the ACL refuses every `invoke` of it, the plan lists them). Each window that opens, and each
+  sign-out, takes the next generation, and a window acts only while its own is current. The app only
+  watches its top-level URL and its redirects, and a top-level load of YouTube's home that loaded, after
+  the account pages, ends it, once (`player::account::SignInWatch`; on Linux a failure counts only for the
+  load it ends, `LoadOutcome`): the window goes, the mark (`youtube-signed-in` in the config dir, only the
+  fact) is written and an open player frames again (`YouTubePlayer::reframe`). "Sign out of YouTube"
+  closes the sign-in window (one still being built destroys itself when handed over), takes the player's
+  frame down (`YouTubePlayer::unframe` gives a request of its own, `PlayerState::unframes`; the app's page,
+  `App.svelte`, answers `player_unframed` with it once its DOM has no YouTube frame, the mode open or
+  closed, and the sign-out takes that request or a later one), removes only Google's and YouTube's data from the store (on
+  Windows, where WebView2 removes the other kinds by profile, their cookies and the profile's DOM storage,
+  which only the frames use), removes the mark and frames the player again.
+  Every player command carries the stay it was decided in, and the page passes a frame only its own
+  stay's; the player's state and commands go to `main` only. The app never reads a field, a page, a
+  password or a cookie's value, and never copies or injects a cookie.
 - **Two searches, two decisions, one searcher each** (no key, no fallback):
   - **the 🔍 of both windows is YouTube Music's** (`crates/linea-core/src/youtube/music.rs`, the
     WEB_REMIX client): the song a person wants. It keeps songs (art tracks) and videos, in YouTube
@@ -111,7 +156,12 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   and the system player's reports at info, the rest at warn, so a warning is a real problem), which
   every runner keeps as the app's `app.log`. The control CLI drives the
   player: `player search | add | choose | play | remove | move | clear | open | leave | audio`,
-  `window --size | --hide | --minimize` and `wait --player`.
+  `window --size | --hide | --minimize` and `wait --player`; and the account:
+  `premium state | fakes --start URL --home URL [--sites URLS] | echo URL | sign-in-test [--hold-built]
+  [--skip-navigate]` (the lever, the last sign-in window's order, loads and what closed it, and the last
+  sign-out, the tray's sign-in and sign-out pointed at a test's fakes, the cookie echo of the Premium e2e,
+  and the sign-in window's construction held after `build()` or left on `about:blank`); and the tray: `tray toggle | youtube | sign-in | sign-out | quit` (the menu's own handler, on the
+  main thread, never a click).
 - **Its e2e with the fake player:** above, in "How to test".
 - **The e2e with the real YouTube** (`tests/e2e/player-youtube.e2e.test.ts`, `LINEA_E2E_YOUTUBE=1`):
   the real search, player, LRCLIB, NetEase and audio sync. YouTube shows its anti-bot screen to

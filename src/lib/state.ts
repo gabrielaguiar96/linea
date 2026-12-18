@@ -98,6 +98,11 @@ export interface WirePlayer {
   frameReady: boolean;
   /** Which stay in the mode this is: the page frames one player per stay (Rust `PlayerState::session`). */
   session: number;
+  /** The page may frame the player: `false` only while signing out of YouTube (Rust `PlayerState::framed`). */
+  framed: boolean;
+  /** Which request of signing out holds the frame down: the number the page answers once its DOM has no
+   *  frame (Rust `PlayerState::unframes`). */
+  unframes: number;
 }
 
 export interface WireState {

@@ -11,7 +11,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 use serde::{Deserialize, Serialize};
 
 pub use queue::Queue;
-pub use source::{YouTubePlayer, PLAYING_SAVE_MS, UNSTARTED_LIMIT_MS};
+pub use source::{CommandSink, YouTubePlayer, PLAYING_SAVE_MS, UNSTARTED_LIMIT_MS};
 
 /// Where a queue item's metadata came from. A `queue.json` from an older build may still name
 /// `data-api` (the removed Data API search): [`Queue::from_json`] reads those items as `Player`.
@@ -150,6 +150,14 @@ pub struct PlayerState {
     /// stay, and only that frame's `ready` counts, even when the page never saw the mode close in
     /// between (a hide and a reopen within one state tick).
     pub session: u64,
+    /// The page may frame the player. `false` only while signing out of YouTube
+    /// ([`YouTubePlayer::unframe`]): the page frames nothing, so no embed can write YouTube's cookies
+    /// while the webview's data is being removed, until [`YouTubePlayer::reframe`].
+    pub framed: bool,
+    /// How many times signing out took the frame down ([`YouTubePlayer::unframe`]): the request the
+    /// page answers once its DOM has no frame. Its own number, so two requests differ even when nothing
+    /// else does (the mode closed, signing out twice with no state published in between).
+    pub unframes: u64,
 }
 
 /// The IFrame API player state a report carries.
@@ -193,6 +201,17 @@ pub struct PlayerReport {
     pub title: Option<String>,
     #[serde(default)]
     pub author: Option<String>,
+}
+
+/// A command as it leaves the player: stamped with the stay it was decided in
+/// (`PlayerState::session`). The page hands it only to the frame framed for that stay, so a command
+/// decided for a frame that is going (`reframe`, `unframe`) never reaches the next frame, whichever
+/// thread delivers it and whenever the page learns of the new stay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SessionCommand {
+    pub session: u64,
+    #[serde(flatten)]
+    pub command: PlayerCommand,
 }
 
 /// What the app must do to the frame (or, for `Show`, to the window).

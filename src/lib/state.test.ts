@@ -134,6 +134,8 @@ describe("applyState", () => {
       visible: true,
       frameReady: true,
       session: 1,
+      framed: true,
+      unframes: 0,
     };
     const view = applyState(initialView, wire({ nowPlaying: { title: "the cure", artist: "Olivia Rodrigo", videoId: "OA2YUsJyQI0" }, player }));
     expect(view.videoId).toBe("OA2YUsJyQI0");
@@ -164,7 +166,7 @@ describe("transportPlaying", () => {
       initialView,
       wire({
         nowPlaying: { title: "Linea stalled ad", artist: "Linea", videoId: "lineaadply1", positionMs: 0, positionAtMs: 1_000, playing: clockPlaying, durationMs: 30_000 },
-        player: { queue: [], current: 0, status, shown: true, visible: true, frameReady: true, session: 1 },
+        player: { queue: [], current: 0, status, shown: true, visible: true, frameReady: true, session: 1, framed: true, unframes: 0 },
       }),
     );
 
@@ -191,7 +193,7 @@ describe("transportPlaying", () => {
         initialView,
         wire({
           nowPlaying: { title: "the cure", artist: "Olivia Rodrigo", positionMs: 15_000, positionAtMs: 1_000, playing, durationMs: 200_000 },
-          player: { queue: [], current: 0, status: { status: "paused" }, shown: false, visible: false, frameReady: false, session: 1 },
+          player: { queue: [], current: 0, status: { status: "paused" }, shown: false, visible: false, frameReady: false, session: 1, framed: true, unframes: 0 },
         }),
       );
     expect(transportPlaying(system(true))).toBe(true);

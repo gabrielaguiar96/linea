@@ -56,7 +56,7 @@ fn load(id: &str, play: bool, start_ms: u64) -> PlayerCommand {
 /// A player with a sink and a persist that record what they get, on a wall clock at `T` until moved.
 struct Rig {
     player: YouTubePlayer,
-    commands: Arc<Mutex<Vec<PlayerCommand>>>,
+    commands: Arc<Mutex<Vec<SessionCommand>>>,
     saved: Arc<Mutex<Vec<Queue>>>,
     clock: Arc<AtomicU64>,
 }
@@ -84,9 +84,14 @@ impl Rig {
 
     /// The commands sent since the last call, each `Load`'s `load_id` set to 0 ([`load`]).
     fn take(&self) -> Vec<PlayerCommand> {
+        self.take_stamped().into_iter().map(|sent| sent.command).collect()
+    }
+
+    /// The same, with the stay each was decided in.
+    fn take_stamped(&self) -> Vec<SessionCommand> {
         let mut commands = std::mem::take(&mut *self.commands.lock().unwrap());
-        for command in &mut commands {
-            if let PlayerCommand::Load { load_id, .. } = command {
+        for sent in &mut commands {
+            if let PlayerCommand::Load { load_id, .. } = &mut sent.command {
                 *load_id = 0;
             }
         }
@@ -95,7 +100,7 @@ impl Rig {
 
     /// The `load_id` of the last `Load` sent, without taking the commands.
     fn last_load_id(&self) -> u64 {
-        self.commands.lock().unwrap().iter().rev().find_map(|c| match c {
+        self.commands.lock().unwrap().iter().rev().find_map(|c| match &c.command {
             PlayerCommand::Load { load_id, .. } => Some(*load_id),
             _ => None,
         }).expect("a Load was sent")
@@ -106,7 +111,7 @@ impl Rig {
     }
 
     fn loads(&self) -> usize {
-        self.commands.lock().unwrap().iter().filter(|c| matches!(c, PlayerCommand::Load { .. })).count()
+        self.commands.lock().unwrap().iter().filter(|c| matches!(c.command, PlayerCommand::Load { .. })).count()
     }
 }
 
@@ -662,8 +667,8 @@ fn quit_never_waits_for_a_delivery_and_its_save_is_the_last() {
     let release = Mutex::new(release);
     let blocking = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (kept, block) = (saved.clone(), blocking.clone());
-    let sink: Arc<dyn Fn(PlayerCommand) + Send + Sync> = Arc::new(move |command| {
-        if command == PlayerCommand::Show && block.load(Ordering::SeqCst) {
+    let sink: Arc<dyn Fn(SessionCommand) + Send + Sync> = Arc::new(move |sent| {
+        if sent.command == PlayerCommand::Show && block.load(Ordering::SeqCst) {
             entered_tx.send(()).unwrap();
             release.lock().unwrap().recv().unwrap();
         }
@@ -717,8 +722,8 @@ fn a_save_made_while_quit_delivers_its_stop_is_never_overwritten_by_an_older_one
     let (release_tx, release) = mpsc::channel::<()>();
     let release = Mutex::new(release);
     let kept = saved.clone();
-    let sink: Arc<dyn Fn(PlayerCommand) + Send + Sync> = Arc::new(move |command| {
-        if command == PlayerCommand::Stop {
+    let sink: Arc<dyn Fn(SessionCommand) + Send + Sync> = Arc::new(move |sent| {
+        if sent.command == PlayerCommand::Stop {
             entered_tx.send(()).unwrap();
             release.lock().unwrap().recv().unwrap();
         }
@@ -754,8 +759,8 @@ fn quit_saves_where_the_video_was_while_another_thread_delivers() {
     let (release_tx, release) = mpsc::channel::<()>();
     let release = Mutex::new(release);
     let kept = saved.clone();
-    let sink: Arc<dyn Fn(PlayerCommand) + Send + Sync> = Arc::new(move |command| {
-        if matches!(command, PlayerCommand::Seek { .. }) {
+    let sink: Arc<dyn Fn(SessionCommand) + Send + Sync> = Arc::new(move |sent| {
+        if matches!(sent.command, PlayerCommand::Seek { .. }) {
             entered_tx.send(()).unwrap();
             release.lock().unwrap().recv().unwrap();
         }
@@ -1044,9 +1049,9 @@ fn a_sink_that_calls_back_keeps_the_order() {
     let commands = Arc::new(Mutex::new(Vec::new()));
     let me: Arc<OnceLock<Weak<YouTubePlayer>>> = Arc::new(OnceLock::new());
     let (sent, slot) = (commands.clone(), me.clone());
-    let sink = Arc::new(move |command: PlayerCommand| {
-        let shown = command == PlayerCommand::Show;
-        sent.lock().unwrap().push(command);
+    let sink = Arc::new(move |stamped: SessionCommand| {
+        let shown = stamped.command == PlayerCommand::Show;
+        sent.lock().unwrap().push(stamped.command);
         if let Some(player) = slot.get().and_then(Weak::upgrade).filter(|_| shown) {
             player.set_window(true, true);
         }
@@ -1450,4 +1455,192 @@ fn a_slow_load_or_a_cue_is_never_the_anti_bot_screen() {
     rig.at(at);
     rig.player.report(report("b", ReportedState::Unstarted, 0, at));
     assert_eq!(rig.player.state().status, PlayerStatus::Loading);
+}
+
+/// Signing in or out of YouTube frames a new player without leaving the mode: the clock freezes, the
+/// stay changes, and the new frame plays the item from where it was.
+#[test]
+fn reframe_starts_a_new_stay_where_the_video_was() {
+    let rig = playing(&["a", "b"], 0);
+    let before = rig.player.state();
+    rig.at(T + 5_000);
+    rig.player.reframe();
+    assert_eq!(rig.take(), [PlayerCommand::Pause], "only the old frame's pause: the new one is not there yet");
+    let state = rig.player.state();
+    assert!(state.shown && state.visible && !state.frame_ready, "the mode stays open");
+    assert_eq!(state.session, before.session + 1, "a new stay: the page frames a new player");
+    assert_eq!(state.status, PlayerStatus::Loading);
+    let np = rig.player.current().expect("the paused clock stays");
+    assert!(!np.playing);
+    assert_eq!(np.position_now(T + 60_000), 15_000);
+    assert_eq!(rig.saved.lock().unwrap().last().unwrap().position_ms, 15_000, "the position is saved");
+    // The old frame's late ready and reports count no more.
+    rig.player.frame_ready(before.session);
+    rig.player.report(report("a", ReportedState::Playing, 16_000, T + 6_000));
+    assert_eq!(rig.take(), []);
+    assert!(!rig.player.current().unwrap().playing);
+    rig.player.frame_ready(state.session);
+    assert_eq!(rig.take(), [load("a", true, 15_000)]);
+}
+
+#[test]
+fn reframe_keeps_a_paused_video_paused() {
+    let rig = playing(&["a"], 0);
+    rig.player.report(report("a", ReportedState::Paused, 12_000, T + 1_000));
+    rig.at(T + 9_000);
+    rig.player.reframe();
+    rig.take();
+    rig.player.frame_ready(rig.player.state().session);
+    assert_eq!(rig.take(), [load("a", false, 12_000)]);
+}
+
+#[test]
+fn reframe_while_the_frame_comes_up_keeps_the_waiting_load() {
+    let rig = Rig::new(queue_of(&["a", "b"]));
+    rig.player.queue(QueueOp::Play { index: 1 });
+    assert_eq!(rig.take(), [PlayerCommand::Show]);
+    let session = rig.player.state().session;
+    rig.player.reframe();
+    assert_eq!(rig.take(), []);
+    assert_eq!(rig.player.state().session, session + 1);
+    rig.player.frame_ready(session);
+    assert_eq!(rig.take(), [], "the frame of the old stay");
+    rig.player.frame_ready(session + 1);
+    assert_eq!(rig.take(), [load("b", true, 0)]);
+}
+
+#[test]
+fn reframe_with_the_mode_closed_does_nothing() {
+    let rig = playing(&["a"], 0);
+    rig.player.leave();
+    rig.take();
+    let (state, saves) = (rig.player.state(), rig.saves());
+    rig.player.reframe();
+    assert_eq!(rig.take(), []);
+    assert_eq!(rig.player.state(), state);
+    assert_eq!(rig.saves(), saves);
+}
+
+#[test]
+fn reframe_while_minimized_never_plays_out_of_sight() {
+    let rig = playing(&["a"], 0);
+    rig.player.set_window(true, true);
+    assert_eq!(rig.take(), [PlayerCommand::Pause]);
+    rig.player.reframe();
+    assert_eq!(rig.take(), [PlayerCommand::Pause]);
+    rig.player.frame_ready(rig.player.state().session);
+    assert_eq!(rig.take(), [load("a", false, 10_000)], "cued, and the window is not shown");
+}
+
+/// Every command leaves stamped with the stay it was decided in: the `Pause` of `reframe` goes to the
+/// frame that is going, never to the next one, whichever thread delivers it and whenever the page
+/// learns of the new stay.
+#[test]
+fn reframe_stamps_the_old_frames_pause_with_the_old_stay() {
+    let rig = playing(&["a"], 0);
+    let old = rig.player.state().session;
+    rig.player.reframe();
+    let new = rig.player.state().session;
+    assert_eq!(rig.take_stamped(), [SessionCommand { session: old, command: PlayerCommand::Pause }]);
+    rig.player.frame_ready(new);
+    assert_eq!(rig.take_stamped(), [SessionCommand { session: new, command: load("a", true, 10_000) }]);
+    assert!(rig.player.act(PlaybackAction::Pause, T));
+    assert_eq!(rig.take_stamped(), [SessionCommand { session: new, command: PlayerCommand::Pause }]);
+}
+
+#[test]
+fn a_session_command_is_its_command_with_the_stay() {
+    let pause = serde_json::to_value(SessionCommand { session: 3, command: PlayerCommand::Pause }).unwrap();
+    assert_eq!(pause, serde_json::json!({ "session": 3, "command": "pause" }));
+    let load = serde_json::to_value(SessionCommand { session: 4, command: PlayerCommand::Load { video_id: "a".into(), play: true, start_ms: 5, load_id: 2 } }).unwrap();
+    assert_eq!(load, serde_json::json!({ "session": 4, "command": "load", "videoId": "a", "play": true, "startMs": 5, "loadId": 2 }));
+}
+
+/// Signing out takes the frame down before the data goes: the page frames nothing and no `ready`
+/// counts until `reframe`, which frames again where the video was.
+#[test]
+fn unframe_holds_the_frame_down_until_reframe() {
+    let rig = playing(&["a", "b"], 0);
+    let old = rig.player.state().session;
+    rig.at(T + 2_000);
+    let request = rig.player.unframe();
+    assert_eq!(rig.take_stamped(), [SessionCommand { session: old, command: PlayerCommand::Pause }]);
+    let state = rig.player.state();
+    assert!(state.shown && !state.framed && !state.frame_ready);
+    assert_eq!(state.session, old + 1, "the mode is open: a new stay, whose page has no frame");
+    assert_eq!(state.unframes, request, "the request the page answers");
+    assert_eq!(rig.player.current().unwrap().position_now(T + 60_000), 12_000, "the clock froze");
+    rig.player.frame_ready(state.session);
+    rig.player.frame_ready(old);
+    assert_eq!(rig.take(), [], "no frame counts while unframed");
+    assert!(!rig.player.state().frame_ready);
+    assert!(rig.player.act(PlaybackAction::Seek(1_000), T));
+    assert!(rig.take().is_empty(), "nothing reaches a frame that is not there");
+    assert!(rig.player.unframe() > request, "again: a request of its own");
+    assert_eq!(rig.player.state().session, old + 1, "nothing more to take down: the same stay");
+    rig.player.reframe();
+    let framed = rig.player.state();
+    assert!(framed.framed && framed.session == old + 2);
+    assert_eq!(rig.take(), []);
+    rig.player.frame_ready(framed.session);
+    assert_eq!(rig.take(), [load("a", true, 12_000)], "playing in sight before: plays from where it was");
+}
+
+/// Signing out waits for the page's answer for the request `unframe` gave, or a later one: the mode
+/// closed and opened again meanwhile is still unframed, and its page answers the same request.
+#[test]
+fn unframe_gives_a_request_a_later_answer_may_follow() {
+    let rig = playing(&["a"], 0);
+    let request = rig.player.unframe();
+    rig.player.leave();
+    rig.player.show();
+    let state = rig.player.state();
+    assert!(state.shown && !state.framed);
+    assert_eq!(state.unframes, request, "reopened, still the same request");
+    assert!(rig.player.unframe() > request);
+}
+
+/// Two sign-outs with the mode closed, a `reframe` between and no state published in between: each
+/// `unframe` is a request of its own, so the state the page renders for the second differs from the
+/// first's in the number it answers, even though the stay and `framed` read the same.
+#[test]
+fn two_unframes_around_a_reframe_are_two_requests_with_the_mode_closed() {
+    let rig = playing(&["a"], 0);
+    rig.player.leave();
+    let first = rig.player.unframe();
+    let before = rig.player.state();
+    rig.player.reframe();
+    let second = rig.player.unframe();
+    let after = rig.player.state();
+    assert!(second > first);
+    assert_eq!((before.session, before.framed), (after.session, after.framed), "nothing else tells them apart");
+    assert_eq!((before.unframes, after.unframes), (first, second));
+    let rig = playing(&["a"], 0);
+    let first = rig.player.unframe();
+    rig.player.reframe();
+    let second = rig.player.unframe();
+    assert!(second > first, "with the mode open too");
+    assert_eq!(rig.player.state().unframes, second);
+}
+
+#[test]
+fn unframe_with_the_mode_closed_only_holds_the_next_frame() {
+    let rig = playing(&["a"], 0);
+    rig.player.leave();
+    rig.take();
+    let session = rig.player.state().session;
+    let request = rig.player.unframe();
+    assert!(!rig.player.state().framed);
+    assert_eq!(rig.player.state().session, session, "closed: nothing to bump, its page renders the closed mode");
+    assert_eq!(rig.player.state().unframes, request);
+    rig.player.show();
+    let opened = rig.player.state().session;
+    assert_eq!(rig.take(), [PlayerCommand::Show]);
+    rig.player.frame_ready(opened);
+    assert_eq!(rig.take(), [], "opened while unframed: no frame yet");
+    rig.player.reframe();
+    let state = rig.player.state();
+    assert!(state.framed && state.session == opened + 1 && opened == session + 1);
+    rig.player.frame_ready(state.session);
+    assert_eq!(rig.take().len(), 1, "the frame of the new stay gets the item");
 }

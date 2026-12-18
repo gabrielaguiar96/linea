@@ -41,11 +41,11 @@ jobs:
       - run: bun install --frozen-lockfile && bun run build
       # The app as it ships, without the control seams: code only a release build compiles is linted too.
       - run: cargo clippy -p linea --all-targets -- -D warnings
-      - name: Release build has no control endpoint, no test seam nor the embed gate
+      - name: Release build has no control endpoint, no test seam (the Premium cookie echo included) nor the embed gate
         run: |
           cargo build -p linea --release
           # One command, the last: with `bash -e`, a `!` command in the middle never fails the step.
-          ! grep -a -q -e "__linea_control" -e "LINEA_LRCLIB_URL" -e "LINEA_NETEASE_URL" -e "LINEA_ITUNES_URL" -e "LINEA_SYNC_OFFLINE" -e "gate-record" -e "LINEA_INNERTUBE_URL" -e "LINEA_YT_FAKE" -e "yt-fake" -e "openedUrls" -e "linea-identity-probe" -e "yt-identity" -e "LINEA_CONTROL_PORT" target/release/linea
+          ! grep -a -q -e "__linea_control" -e "LINEA_LRCLIB_URL" -e "LINEA_NETEASE_URL" -e "LINEA_ITUNES_URL" -e "LINEA_SYNC_OFFLINE" -e "gate-record" -e "LINEA_INNERTUBE_URL" -e "LINEA_YT_FAKE" -e "yt-fake" -e "openedUrls" -e "linea-identity-probe" -e "yt-identity" -e "LINEA_CONTROL_PORT" -e "linea-echo" -e "premium/echo" -e "premium/fakes" -e "removedSites" -e "frameGoneAtMs" -e "listenedBeforeStart" -e "signInOpening" -e "signInVisible" -e "premium/sign-in-test" -e "signed-out-while-built" target/release/linea
 
   app-linux:
     runs-on: ubuntu-24.04

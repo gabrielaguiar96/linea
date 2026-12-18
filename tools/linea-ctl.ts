@@ -23,6 +23,16 @@
 //   linea-ctl player play N | remove N | move FROM TO | clear
 //   linea-ctl player open | leave
 //   linea-ctl player audio VIDEO_ID FILE   (the sync's audio for that video, with LINEA_SYNC_OFFLINE=1)
+//   linea-ctl premium state
+//   linea-ctl premium fakes --start URL --home URL [--sites URL,URL]
+//     (the tray's sign-in on other ends: the account page it opens and the home that ends it; its
+//     sign-out also removes these sites' data)
+//   linea-ctl premium echo URL   (a cookie echo framed in the player's frame page, beside YouTube's)
+//   linea-ctl premium sign-in-test [--hold-built] [--skip-navigate]
+//     (faults for the next sign-in windows: hold the construction right after build() returned; leave
+//     the window on about:blank. A flag left out is off)
+//   linea-ctl tray toggle|youtube|sign-in|sign-out|quit
+//     (the tray's item, run as its menu runs it: on the main thread; answers once that returned)
 //
 // Port: $LINEA_CONTROL_PORT (default 47900).
 
@@ -115,6 +125,35 @@ function playerRequest(args: string[]): ControlRequest {
   }
 }
 
+/** The Premium routes (docs/plans/2026-12-17-youtube-premium-login.md): the test's local fakes for the
+ *  tray's sign-in and sign-out, and the cookie echo in the player's frame. */
+function premiumRequest(args: string[]): ControlRequest {
+  const [sub, ...rest] = args;
+  const post = (path: string, body: unknown): ControlRequest => ({ method: "POST", path: `${PREFIX}premium/${path}`, body });
+  switch (sub) {
+    case "state":
+      return { method: "GET", path: `${PREFIX}premium/state` };
+    case "fakes": {
+      const f = flags(rest);
+      const sites = typeof f.sites === "string" ? f.sites.split(",").map((site) => site.trim()).filter(Boolean) : [];
+      return post("fakes", { start: required(f, "start"), home: required(f, "home"), sites });
+    }
+    case "echo": {
+      const [url] = rest;
+      if (!url) throw new Error("premium echo needs a URL");
+      return post("echo", { url });
+    }
+    case "sign-in-test": {
+      // Each call sets both: a flag left out is off.
+      const f = flags(rest);
+      for (const name of Object.keys(f)) if (name !== "hold-built" && name !== "skip-navigate") throw new Error(`unknown flag --${name}`);
+      return post("sign-in-test", { holdBuilt: f["hold-built"] === true, skipNavigate: f["skip-navigate"] === true });
+    }
+    default:
+      throw new Error(`unknown premium command ${sub ?? "(none)"}`);
+  }
+}
+
 export function buildRequest(argv: string[]): ControlRequest {
   const [command, ...rest] = argv;
   switch (command) {
@@ -124,6 +163,13 @@ export function buildRequest(argv: string[]): ControlRequest {
       return { method: "GET", path: `${PREFIX}dom` };
     case "player":
       return playerRequest(rest);
+    case "premium":
+      return premiumRequest(rest);
+    case "tray": {
+      const [item] = rest;
+      if (!item) throw new Error("tray needs an item: toggle, youtube, sign-in, sign-out or quit");
+      return { method: "POST", path: `${PREFIX}tray`, body: { item } };
+    }
     case "window": {
       const f = flags(rest);
       if (f.hide === true) return { method: "POST", path: `${PREFIX}window`, body: { hide: true } };

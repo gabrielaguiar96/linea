@@ -47,6 +47,15 @@ pub fn player_frame_ready(context: State<'_, AppContext>, session: u64) {
     context.player.frame_ready(session);
 }
 
+/// Signing out of YouTube: the page rendered a state of `request` (`PlayerState::unframes`) that holds
+/// the frame down (`PlayerState::framed` is `false`) and its DOM has no YouTube frame (the mode open
+/// shows an empty box, the mode closed no YouTube surface), so YouTube's data may go now
+/// (`player::premium::sign_out`).
+#[tauri::command]
+pub fn player_unframed(request: u64) {
+    super::premium::unframed(request);
+}
+
 /// Searches YouTube Music. The error is the code the UI shows: `network | changed`.
 #[tauri::command]
 pub async fn player_search(context: State<'_, AppContext>, query: String) -> Result<Vec<SearchResult>, String> {

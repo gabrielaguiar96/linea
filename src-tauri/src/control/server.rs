@@ -23,6 +23,8 @@ pub const DEFAULT_PORT: u16 = 47900;
 /// it still runs it (a click lands then): giving up earlier reported a failure for a click that
 /// happened.
 const DOM_TIMEOUT: Duration = Duration::from_secs(60);
+/// The main thread runs a tray item's handler within this, or it is blocked (a deadlock).
+const TRAY_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,6 +78,20 @@ pub enum ControlRequest {
     Click(String),
     /// Evaluate a JavaScript expression in the window and return it as a string (debugging).
     Eval(String),
+    /// The Premium state: the mark, the lever read back, whether the sign-in window is open, and the
+    /// last sign-out.
+    PremiumState,
+    /// The tray's sign-in goes to the test's fakes: `start` (its account page) and `home` (the page
+    /// that ends it); its sign-out also removes the data of `sites`.
+    PremiumFakes { start: tauri::Url, home: tauri::Url, sites: Vec<tauri::Url> },
+    /// Runs the tray's item `id` as the menu does: `window::on_tray_item`, on the main thread. Answers
+    /// once that returned (a handler that blocks the main thread never answers: 504).
+    Tray(String),
+    /// The player's frame page frames this URL too, from the next page on (`FrameServer::set_echo`).
+    PremiumEcho(tauri::Url),
+    /// The test's faults for the next sign-in windows (`premium::control::set_sign_in_test`): hold the
+    /// construction right after `build()` returned; leave the window on `about:blank`.
+    PremiumSignInTest { hold_built: bool, skip_navigate: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,6 +150,49 @@ struct EvalBody {
 }
 
 #[derive(Deserialize)]
+struct SignInBody {
+    start: tauri::Url,
+    home: tauri::Url,
+}
+
+#[derive(Deserialize)]
+struct FakesBody {
+    #[serde(default)]
+    sites: Vec<tauri::Url>,
+}
+
+#[derive(Deserialize)]
+struct TrayBody {
+    item: String,
+}
+
+/// The tray's items (`window::tray_items`).
+const TRAY_ITEMS: [&str; 5] = ["toggle", "youtube", "sign-in", "sign-out", "quit"];
+
+#[derive(Deserialize)]
+struct EchoBody {
+    url: tauri::Url,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SignInTestBody {
+    #[serde(default)]
+    hold_built: bool,
+    #[serde(default)]
+    skip_navigate: bool,
+}
+
+/// Only an `http(s)` URL with a host is a page the sign-in window or the echo may open.
+fn web_url(url: tauri::Url) -> Result<tauri::Url, RouteError> {
+    if matches!(url.scheme(), "http" | "https") && url.host_str().is_some() {
+        Ok(url)
+    } else {
+        Err(RouteError::BadRequest(format!("{url} is not an http(s) URL")))
+    }
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ActionBody {
     action: String,
@@ -174,6 +233,24 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
             serde_json::from_str::<AudioBody>(body).map(|b| ControlRequest::PlayerAudio { video_id: b.video_id, file: b.file }).map_err(bad)
         }
         ("POST", Some("eval")) => serde_json::from_str::<EvalBody>(body).map(|b| ControlRequest::Eval(b.expression)).map_err(bad),
+        ("GET", Some("premium/state")) => Ok(ControlRequest::PremiumState),
+        ("POST", Some("premium/fakes")) => {
+            let ends: SignInBody = serde_json::from_str(body).map_err(bad)?;
+            let sites = serde_json::from_str::<FakesBody>(body).map_err(bad)?.sites.into_iter().map(web_url).collect::<Result<Vec<_>, _>>()?;
+            Ok(ControlRequest::PremiumFakes { start: web_url(ends.start)?, home: web_url(ends.home)?, sites })
+        }
+        ("POST", Some("tray")) => {
+            let item = serde_json::from_str::<TrayBody>(body).map_err(bad)?.item;
+            if TRAY_ITEMS.contains(&item.as_str()) {
+                Ok(ControlRequest::Tray(item))
+            } else {
+                Err(RouteError::BadRequest(format!("{item} is not a tray item")))
+            }
+        }
+        ("POST", Some("premium/echo")) => Ok(ControlRequest::PremiumEcho(web_url(serde_json::from_str::<EchoBody>(body).map_err(bad)?.url)?)),
+        ("POST", Some("premium/sign-in-test")) => serde_json::from_str::<SignInTestBody>(body)
+            .map(|b| ControlRequest::PremiumSignInTest { hold_built: b.hold_built, skip_navigate: b.skip_navigate })
+            .map_err(bad),
         ("POST", Some("click")) => serde_json::from_str::<ClickBody>(body).map(|b| ControlRequest::Click(b.selector)).map_err(bad),
         _ => Err(RouteError::NotFound),
     }
@@ -286,6 +363,42 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
                 (500, r#"{"error":"window not resized"}"#.into())
             }
         }
+        Ok(ControlRequest::PremiumState) => {
+            let state = PremiumState {
+                signed_in: crate::player::account::is_marked(&crate::player::account::mark_path()),
+                lever: crate::player::premium::control::lever(),
+                sign_in_open: app.get_webview_window(crate::player::premium::SIGN_IN_LABEL).is_some(),
+                sign_in_visible: app.get_webview_window(crate::player::premium::SIGN_IN_LABEL).map(|window| window.is_visible().unwrap_or(false)),
+                sign_in_opening: crate::player::premium::control::sign_in_opening(),
+                sign_in: crate::player::premium::control::sign_in(),
+                sign_out: crate::player::premium::control::sign_out(),
+            };
+            (200, serde_json::to_string(&state).unwrap_or_default())
+        }
+        Ok(ControlRequest::PremiumFakes { start, home, sites }) => {
+            crate::player::premium::control::set_fakes(crate::player::account::SignInEnds { start, home }, sites);
+            (204, String::new())
+        }
+        Ok(ControlRequest::Tray(item)) => {
+            let (tx, rx) = mpsc::channel();
+            let handle = app.clone();
+            let ran = app.run_on_main_thread(move || {
+                crate::window::on_tray_item(&handle, &item);
+                let _ = tx.send(());
+            });
+            match ran.map_err(|error| error.to_string()).and_then(|()| rx.recv_timeout(TRAY_TIMEOUT).map_err(|_| "the tray's handler did not return".to_string())) {
+                Ok(()) => (204, String::new()),
+                Err(error) => (504, serde_json::json!({ "error": error }).to_string()),
+            }
+        }
+        Ok(ControlRequest::PremiumEcho(url)) => {
+            context.frame.set_echo(Some(url));
+            (204, String::new())
+        }
+        Ok(ControlRequest::PremiumSignInTest { hold_built, skip_navigate }) => {
+            crate::player::premium::control::set_sign_in_test(hold_built, skip_navigate);
+            (204, String::new())
+        }
         Err(RouteError::NotFound) => (404, r#"{"error":"not found"}"#.into()),
         Err(RouteError::BadRequest(message)) => (400, serde_json::json!({ "error": message }).to_string()),
     }
@@ -294,6 +407,26 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
 /// The audio the sync gets for the player's video `video_id`; `None` when that is not a video id.
 pub fn player_audio(video_id: &str, file: PathBuf) -> Option<GivenAudio> {
     GivenAudio::for_video(file, video_id)
+}
+
+/// `GET premium/state`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PremiumState {
+    /// The mark: signed in to YouTube through Linea.
+    pub signed_in: bool,
+    /// This system's lever, as read back.
+    pub lever: crate::player::premium::control::LeverReading,
+    pub sign_in_open: bool,
+    /// Whether the sign-in window shows, when there is one: never before its construction handed it
+    /// over.
+    pub sign_in_visible: Option<bool>,
+    /// A sign-in window is being built.
+    pub sign_in_opening: bool,
+    /// The last sign-in window, once one was built.
+    pub sign_in: Option<crate::player::premium::control::SignInReading>,
+    /// The last sign-out, once one ran.
+    pub sign_out: Option<crate::player::premium::control::SignOutReading>,
 }
 
 /// What only the control build sees, next to the app's state in `GET state`.

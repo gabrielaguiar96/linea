@@ -194,6 +194,52 @@ mod tests {
         assert_eq!(ControlView::of_process(vec![], 1).pid, std::process::id());
     }
 
+    /// The Premium routes: the tray's sign-in and sign-out on the test's fakes, the echo; and the tray's
+    /// items, run as the menu runs them.
+    #[test]
+    fn routes_premium_and_the_tray() {
+        let url = |s: &str| tauri::Url::parse(s).unwrap();
+        assert_eq!(route("GET", "/__linea_control/premium/state", ""), Ok(ControlRequest::PremiumState));
+        assert_eq!(
+            route("POST", "/__linea_control/premium/fakes", r#"{"start":"http://localhost:47915/ServiceLogin","home":"http://127.0.0.1:47915/","sites":["http://127.0.0.1:47915/","http://localhost:47915/"]}"#),
+            Ok(ControlRequest::PremiumFakes {
+                start: url("http://localhost:47915/ServiceLogin"),
+                home: url("http://127.0.0.1:47915/"),
+                sites: vec![url("http://127.0.0.1:47915/"), url("http://localhost:47915/")],
+            })
+        );
+        assert_eq!(
+            route("POST", "/__linea_control/premium/fakes", r#"{"start":"http://localhost:1/","home":"http://127.0.0.1:1/"}"#),
+            Ok(ControlRequest::PremiumFakes { start: url("http://localhost:1/"), home: url("http://127.0.0.1:1/"), sites: vec![] })
+        );
+        assert_eq!(route("POST", "/__linea_control/premium/echo", r#"{"url":"http://127.0.0.1:47915/echo"}"#), Ok(ControlRequest::PremiumEcho(url("http://127.0.0.1:47915/echo"))));
+        assert_eq!(
+            route("POST", "/__linea_control/premium/sign-in-test", r#"{"holdBuilt":true}"#),
+            Ok(ControlRequest::PremiumSignInTest { hold_built: true, skip_navigate: false })
+        );
+        assert_eq!(
+            route("POST", "/__linea_control/premium/sign-in-test", r#"{"skipNavigate":true}"#),
+            Ok(ControlRequest::PremiumSignInTest { hold_built: false, skip_navigate: true })
+        );
+        assert_eq!(route("POST", "/__linea_control/premium/sign-in-test", "{}"), Ok(ControlRequest::PremiumSignInTest { hold_built: false, skip_navigate: false }));
+        for item in ["sign-in", "sign-out", "toggle", "youtube", "quit"] {
+            assert_eq!(route("POST", "/__linea_control/tray", &format!(r#"{{"item":"{item}"}}"#)), Ok(ControlRequest::Tray(item.into())));
+        }
+        for (path, body) in [
+            ("premium/fakes", r#"{"start":"file:///etc/passwd","home":"http://127.0.0.1:1/"}"#),
+            ("premium/fakes", r#"{"start":"http://localhost:1/"}"#),
+            ("premium/fakes", r#"{"start":"http://localhost:1/","home":"http://127.0.0.1:1/","sites":["tauri://localhost"]}"#),
+            ("premium/echo", r#"{"url":"javascript:alert(1)"}"#),
+            ("premium/echo", "{}"),
+            ("premium/sign-in-test", r#"{"hold":true}"#),
+            ("tray", r#"{"item":"nothing"}"#),
+            ("tray", "{}"),
+        ] {
+            assert!(matches!(route("POST", &format!("/__linea_control/{path}"), body), Err(RouteError::BadRequest(_))), "{path} {body}");
+        }
+        assert_eq!(route("POST", "/__linea_control/premium/signin", "{}"), Err(RouteError::NotFound), "the tray's path only");
+    }
+
     #[test]
     fn click_script_quotes_the_selector() {
         let script = super::server::click_expression(r#"a[title="x'y"]"#);
