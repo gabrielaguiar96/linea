@@ -1,11 +1,12 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use super::{error_rule, ErrorRule, OwnCell, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, QueueItem, QueueOp, ReportedState};
+use super::{error_rule, ErrorRule, OwnCell, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, QueueItem, QueueOp, ReportedState, SessionCommand};
 use crate::playback::{advanced_ms, now_ms, NowPlaying, NowPlayingSource, PlaybackAction};
 
-/// Where the player's commands go (the app: `Show` shows the window, the rest go to the frame).
-pub type CommandSink = Arc<dyn Fn(PlayerCommand) + Send + Sync>;
+/// Where the player's commands go (the app: `Show` shows the window, the rest go to the frame of the
+/// command's stay).
+pub type CommandSink = Arc<dyn Fn(SessionCommand) + Send + Sync>;
 /// Where the queue is saved (`queue.json`).
 pub type QueueSink = Arc<dyn Fn(&Queue) + Send + Sync>;
 /// The wall clock (ms since the Unix epoch): the one the frame's reports are stamped with.
@@ -58,6 +59,8 @@ struct Inner {
     frame_ready: bool,
     /// The stay in the mode: bumped by every opening of a closed mode (`PlayerState::session`).
     session: u64,
+    /// The page may frame the player (`PlayerState::framed`): `false` between `unframe` and `reframe`.
+    framed: bool,
     /// The `Load` waiting for the frame.
     pending: Option<PlayerCommand>,
     /// When the last `Load` reached the sink: a report read before it is about the previous load,
@@ -83,11 +86,18 @@ struct Inner {
     own: OwnCell,
 }
 
-/// What a step decided at `now`: the commands in order, then the save.
+/// What a step decided at `now`: the commands in order, each stamped with the stay it was decided
+/// in, then the save.
 struct Effects {
     now: u64,
-    commands: Vec<PlayerCommand>,
+    commands: Vec<SessionCommand>,
     save: Option<Queue>,
+}
+
+impl Effects {
+    fn push(&mut self, session: u64, command: PlayerCommand) {
+        self.commands.push(SessionCommand { session, command });
+    }
 }
 
 impl Inner {
@@ -111,7 +121,7 @@ impl Inner {
         }
         self.shown = true;
         self.window_visible = true;
-        fx.commands.push(PlayerCommand::Show);
+        fx.push(self.session, PlayerCommand::Show);
     }
 
     /// A `Load` reaches the frame now; a new load also ends a failure.
@@ -132,7 +142,7 @@ impl Inner {
         // The webview may publish the new video's session before its first report names the author.
         let item = self.queue.current.and_then(|index| self.queue.items.get(index));
         self.own.loading(item.and_then(|item| item.channel.as_deref()), item.map_or(&[][..], |item| &item.artists));
-        fx.commands.push(load);
+        fx.push(self.session, load);
     }
 
     /// The one way a command leaves: nothing but `Show` reaches the sink before the frame is ready,
@@ -168,7 +178,7 @@ impl Inner {
                     if !self.started {
                         self.unstarted_since = Some(fx.now);
                     }
-                    fx.commands.push(command);
+                    fx.push(self.session, command);
                 } else if let Some(PlayerCommand::Load { play, .. }) = &mut self.pending {
                     *play = true;
                 } else if let Some(video_id) = self.current_id() {
@@ -184,7 +194,7 @@ impl Inner {
                     if matches!(command, PlayerCommand::Seek { .. }) {
                         self.restored_at_ms = None; // after a seek, a 0 is where the video is
                     }
-                    fx.commands.push(command);
+                    fx.push(self.session, command);
                 }
             }
         }
@@ -256,6 +266,23 @@ impl Inner {
         self.queue.position_ms = last.position_ms;
     }
 
+    /// The frame of this stay is going (`reframe`, `unframe`): a ready one pauses, the clock freezes
+    /// where it was, and the current item waits for the next frame there, playing if it was playing in
+    /// sight. A `Load` still waiting for this frame waits for the next one as it was.
+    fn hold_frame(&mut self, fx: &mut Effects) {
+        if !self.frame_ready {
+            return;
+        }
+        let play = self.visible() && (matches!(self.status, PlayerStatus::Playing | PlayerStatus::Buffering) || self.unstarted_since.is_some());
+        self.send(PlayerCommand::Pause, fx);
+        self.freeze(fx.now);
+        self.frame_ready = false;
+        if let Some(video_id) = self.current_id() {
+            let start_ms = self.queue.position_ms;
+            self.send(PlayerCommand::Load { video_id, play, start_ms, load_id: 0 }, fx);
+        }
+    }
+
     /// The current item's mark goes (playing it on purpose, or seeing it play, tries it again): `true`
     /// when there was one.
     fn unmark_current(&mut self) -> bool {
@@ -290,6 +317,7 @@ impl Inner {
             visible: self.visible(),
             frame_ready: self.frame_ready,
             session: self.session,
+            framed: self.framed,
         }
     }
 }
@@ -305,7 +333,7 @@ fn position_at(last: &PlayerReport, stalled: bool, now_ms: u64) -> u64 {
 }
 
 enum Effect {
-    Command(PlayerCommand),
+    Command(SessionCommand),
     Save(Queue),
 }
 
@@ -369,6 +397,7 @@ impl YouTubePlayer {
             window_visible: false,
             frame_ready: false,
             session: 0,
+            framed: true,
             pending: None,
             loaded_at_ms: 0,
             loads: 0,
@@ -634,25 +663,40 @@ impl YouTubePlayer {
     /// on the stay) and YouTube's embed loads with the new cookies. A ready frame pauses and the clock
     /// freezes where it was; the current item waits for the new frame there, playing if it was playing
     /// in sight. A `Load` still waiting for the old frame waits for the new one as it was. With the
-    /// mode closed nothing changes: the next opening frames a new player anyway.
+    /// mode closed nothing changes but `framed`: the next opening frames a new player anyway. After
+    /// [`YouTubePlayer::unframe`] the frame is already down: the page frames again.
     pub fn reframe(&self) {
         self.step(|inner, fx| {
+            let was_framed = std::mem::replace(&mut inner.framed, true);
             if !inner.shown {
                 return;
             }
-            if inner.frame_ready {
-                let play = inner.visible() && (matches!(inner.status, PlayerStatus::Playing | PlayerStatus::Buffering) || inner.unstarted_since.is_some());
-                inner.send(PlayerCommand::Pause, fx);
-                inner.freeze(fx.now);
-                inner.frame_ready = false;
-                if let Some(video_id) = inner.current_id() {
-                    let start_ms = inner.queue.position_ms;
-                    inner.send(PlayerCommand::Load { video_id, play, start_ms, load_id: 0 }, fx);
-                }
+            if was_framed {
+                inner.hold_frame(fx);
             }
             inner.session += 1;
             inner.save(fx);
         });
+    }
+
+    /// Signing out of YouTube: the frame goes before the webview's YouTube data does, so the old embed
+    /// cannot write a cookie back while it is removed. As [`YouTubePlayer::reframe`] (a ready frame
+    /// pauses, the clock freezes, the current item waits), but the page frames nothing until
+    /// `reframe`: `framed` is `false` and a `ready` counts for nothing. `true` when the mode is open,
+    /// so the page had a frame to take down (its `player_unframed` says when it did).
+    pub fn unframe(&self) -> bool {
+        self.step(|inner, fx| {
+            let was_framed = std::mem::replace(&mut inner.framed, false);
+            if !inner.shown {
+                return false;
+            }
+            if was_framed {
+                inner.hold_frame(fx);
+                inner.session += 1;
+                inner.save(fx);
+            }
+            true
+        })
     }
 
     /// What the window looks like, on every change: hidden stops, minimized pauses. The `Pause` goes
@@ -718,7 +762,7 @@ impl YouTubePlayer {
     /// the mode closed and is being torn down, or it is one the page has not replaced yet.
     pub fn frame_ready(&self, session: u64) {
         self.step(|inner, fx| {
-            if !inner.shown || session != inner.session {
+            if !inner.shown || !inner.framed || session != inner.session {
                 return;
             }
             inner.frame_ready = true;
