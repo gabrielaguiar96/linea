@@ -1,7 +1,5 @@
 # Premium sem anúncios: entrar no YouTube dentro do Linea
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** quem tem YouTube Premium e entra com a conta dentro do Linea não vê anúncio no player do modo
 YouTube. O app não bloqueia anúncio: ele só deixa o embed oficial ver o cookie de login do próprio YouTube,
 que é como o YouTube reconhece o Premium num embed.
@@ -47,7 +45,14 @@ Uma alavanca por sistema, com um dono só (regra 1): `src-tauri/src/player/premi
 `allow_youtube_cookies`, escolhida por `cfg` na compilação. Ela é aplicada no data store (ou perfil) da
 `main` antes de o frame do YouTube existir (no Mac, antes de a `main` existir; no Linux e no Windows, logo
 depois de construída, porque o frame só nasce quando o modo YouTube abre), **sempre** (não depende de a pessoa ter entrado, para ser
-determinística) e lida de volta: o valor lido vai para o log e para o `premium state` do build de controle.
+determinística) e lida de volta. Uma alavanca que não vale é um `warn` no log, em qualquer build; só o build
+de controle guarda a leitura, para o `premium state`.
+
+**A premissa do Linux e do Windows:** a alavanca vem depois de a `main` existir, então nada pode carregar o
+YouTube antes dela. A `main` carrega só a página do app, o frame do YouTube só nasce quando o modo YouTube
+abre, e nada abre o modo na partida, nem com uma fila salva: o teste `the_startup_never_opens_the_youtube_mode`
+(`src-tauri/src/app_state.rs`) prova isso. Onde a alavanca é aplicada, o app confere que o modo continua
+fechado (`debug_assert`, e no release a leitura sai como não aplicada, com o motivo no `warn`).
 
 | Sistema | Alavanca | Risco |
 |---|---|---|
@@ -61,7 +66,7 @@ Custo: quem não entrou também guarda os cookies de visitante do YouTube, como 
 
 ## Entrar e sair
 
-Pelo menu da bandeja (`src-tauri/src/window.rs`), sem tela nova:
+Pelo menu da bandeja (`src-tauri/src/window.rs`, `on_tray_item`), sem tela nova:
 
 - **"Entrar no YouTube…"** (en: "Sign in to YouTube…") abre a janela `youtube-signin`: um `WebviewWindow`
   comum (com moldura, 480 × 680, centralizada, sempre por cima como a `main`, para não nascer atrás dela), no
@@ -69,30 +74,106 @@ Pelo menu da bandeja (`src-tauri/src/window.rs`), sem tela nova:
   YouTube:
   `https://accounts.google.com/ServiceLogin?service=youtube&passive=true&continue=https://www.youtube.com/signin?action_handle_signin=true&app=desktop&next=https://www.youtube.com/`
   (a mesma do teste do dono), com o user agent do webview, sem disfarce.
-  - O app só observa a URL de topo, pelos eventos de carregamento da página (`on_page_load`, que o wry dispara
-    só para o frame principal nos três sistemas; o `on_navigation` vale também para subframes).
-  - **O login terminou** quando a janela, depois de um carregamento de topo em `accounts.google.com`, termina
-    de carregar `https://www.youtube.com/` (caminho exatamente `/`). Regra pura, testada
-    (`player::account::SignInWatch`).
-  - Aí o app fecha a janela, grava a marca (`youtube-signed-in` no diretório de configuração: só o fato, sem
-    nenhum dado da conta) e, se o modo YouTube estiver aberto, recarrega o player (abaixo).
-  - Um segundo "Entrar…" com a janela aberta só a traz para a frente.
-- **"Sair da conta do YouTube"** (en: "Sign out of YouTube") apaga do data store só os dados dos sites do
-  Google e do YouTube (`youtube.com`, `youtube-nocookie.com`, `google.<tld>`, com os domínios de país como
-  `google.com.br`, onde o login também grava cookie), apaga a marca e recarrega o player se o modo estiver
-  aberto. O resto do perfil do app fica.
-  - macOS: `fetchDataRecordsOfTypes:` e `removeDataOfTypes:forDataRecords:` com os registros cujo
-    `displayName` é desses sites.
-  - Linux: `WebsiteDataManager::fetch` e `remove` com os itens cujo `name` é desses sites.
-  - Windows: o WebView2 não remove por site os outros tipos de dado; o sair apaga, pelo cookie manager do
-    perfil, os cookies cujo domínio é desses sites (o app lê só o domínio de cada cookie, nunca o valor). A
-    sessão do login são esses cookies.
+  - **A janela nasce fora da thread do evento da bandeja.** O WebView2 trava ao construir um webview dentro
+    de um handler de evento (o `on_menu_event` roda dentro do laço de mensagens). Por isso o
+    `premium::open_sign_in` só confere se a janela já existe e, se não existe, a constrói numa thread
+    própria (`WebviewWindowBuilder::build` fora da thread principal, que o Tauri despacha para ela); uma
+    trava (`OPENING`) impede duas janelas.
+  - **A janela só vai a páginas da web.** O `on_navigation` dela aceita `https`, `about:blank` e
+    `about:srcdoc` (quadros vazios que as páginas criam), e `http` só no build de controle e só em
+    `127.0.0.1` ou `localhost` (os falsos do teste). Recusa as páginas do próprio app (`tauri:`,
+    `http://tauri.localhost`, `ipc:`, `asset:`), `file:`, `data:`, `blob:` e o resto, com um `warn`
+    (`premium::sign_in_may_open`, testada). Janela nova pedida pela página (`window.open`, `target=_blank`):
+    nenhuma.
+  - **O app só observa a URL de topo**, e de duas fontes, conforme o que o wry 0.58.2 entrega em cada
+    sistema (lido no código dele):
+
+    | Sistema | `on_navigation` (navegação e cada redirecionamento) | Fim de uma carga de topo, e se carregou |
+    |---|---|---|
+    | macOS | `decidePolicyForNavigationAction`: todos os quadros, com os redirecionamentos | `on_page_load` `Finished` = `didFinishNavigation`, que só vem quando carregou (a falha é `didFailNavigation`, que o wry não repassa) |
+    | Linux | `decide-policy`: todos os quadros, com os redirecionamentos | `on_page_load` `Finished` vem também depois de `load-failed`: a janela escuta o `load-failed` e marca a carga como falha |
+    | Windows | `NavigationStarting`: só o quadro principal, com os redirecionamentos | `on_page_load` `Finished` = `NavigationCompleted`, sem dizer se carregou: a janela tem o seu próprio handler de `NavigationCompleted` e lê `IsSuccess` |
+
+  - **O login terminou** (`player::account::SignInWatch`, regra pura, testada) quando, depois de uma
+    navegação pela origem das páginas de conta (`accounts.google.com`, que a primeira carga da janela já é),
+    uma carga de topo de `https://www.youtube.com/` (caminho exatamente `/`) **termina carregada**. Não
+    `/signin` (o passo do YouTube que grava os cookies e segue), não outro host, não `http`, não uma carga
+    que falhou. Ela dispara **uma vez só** (trava `done`): depois disso, nada termina o login de novo.
+  - **Já logado no Google** (a sessão do Google já está no data store): o `ServiceLogin` responde só com
+    redirecionamentos (`ServiceLogin` → `youtube.com/signin` → `/`), sem nenhuma carga de topo terminar em
+    `accounts.google.com`. O `on_navigation` vê esses passos nos três sistemas, e a regra termina na home.
+  - Aí o app, na thread principal, procura a janela: se ela ainda existe, fecha a janela, grava a marca
+    (`youtube-signed-in` no diretório de configuração: só o fato, sem nenhum dado da conta), refaz o menu e,
+    se o modo YouTube estiver aberto, recarrega o player (abaixo). Se a pessoa fechou a janela antes disso,
+    nada acontece.
+  - Um segundo "Entrar…" com a janela aberta só a traz para a frente (mostra, tira do minimizado, foca).
+- **"Sair da conta do YouTube"** (en: "Sign out of YouTube"), numa thread própria e um de cada vez:
+  1. fecha a janela de login, se estiver aberta;
+  2. **derruba o frame do player**, se o modo estiver aberto: `YouTubePlayer::unframe` pausa o frame,
+     congela o relógio e põe `framed = false`; a página troca o iframe por um placeholder e responde
+     `player_unframed` com a estada. O sair espera essa resposta até 5 s (sem resposta: segue, com um
+     `warn`), para que nenhum frame do YouTube esteja vivo enquanto os dados somem;
+  3. apaga do data store só os dados dos sites do Google e do YouTube (`youtube.com`,
+     `youtube-nocookie.com`, `google.<tld>`, com os domínios de país como `google.com.br`, onde o login
+     também grava cookie, e com qualquer subdomínio, inclusive `google.accounts.google.com`). O resto do
+     perfil do app fica;
+     - macOS: `fetchDataRecordsOfTypes:` e `removeDataOfTypes:forDataRecords:` com os registros cujo
+       `displayName` é desses sites, com todos os tipos de dado;
+     - Linux: `WebsiteDataManager::fetch` e `remove` com os itens cujo `name` é desses sites, com todos os
+       tipos;
+     - Windows: o WebView2 não remove por site os outros tipos de dado. O sair apaga, pelo cookie manager do
+       perfil, os cookies cujo domínio é desses sites (o app lê só o domínio de cada cookie, nunca o valor),
+       e depois o storage DOM do perfil inteiro (`ICoreWebView2Profile2::ClearBrowsingData` com
+       `ALL_DOM_STORAGE`: localStorage, IndexedDB, cache storage, service workers, file systems, Web SQL).
+       Por origem não serve: o `Storage.clearDataForOrigin` do DevTools Protocol limpa só o storage de
+       primeira parte da origem, e o frame do YouTube é terceiro sob a página do app, com o storage
+       particionado sob ela (medido no CI, run 50197845687: o localStorage e o IndexedDB do eco ficaram).
+       O app não guarda nada no storage DOM (conferido: nem localStorage, nem sessionStorage, nem IndexedDB,
+       nem cache, nem service worker, na página do app e na página do frame), então o que some é o dos
+       frames: o do YouTube e o do Google. Os cookies dos outros sites e o cache HTTP ficam;
+  4. apaga a marca, refaz o menu e recarrega o player (`reframe`), que volta a ter frame.
 - **O item que aparece:** com a marca, "Sair da conta do YouTube"; sem ela, "Entrar no YouTube…". O menu é
   refeito a cada troca.
 - **Recarga do player:** `YouTubePlayer::reframe` (linea-core) começa uma nova estada no modo sem fechá-lo: o
   quadro velho pausa, o relógio congela onde estava, `session` sobe e o `Load` do item atual fica esperando o
   quadro novo, na mesma posição, tocando se tocava. A página remonta o iframe pela troca de `session`
   (`{#key stay}`), e o embed novo já vem com os cookies novos. Nada passa pela janela comum: o modo não fecha.
+- **Cada comando sai marcado com a estada em que foi decidido** (`SessionCommand`, no fio
+  `{"session": 3, "command": "pause"}`), e a página só repassa ao frame os comandos da sua estada. Assim o
+  `Pause` do quadro velho, decidido antes de `session` subir, nunca chega ao quadro novo, mesmo que a página
+  já tenha trocado de estada quando ele chega.
+- **O estado do player e os comandos vão só para a `main`** (`emit_to("main", …)`): a janela de login não
+  recebe nenhum evento do app.
+
+### Os fluxos do Google e do YouTube
+
+A regra não olha página nenhuma: ela espera a home do YouTube carregada depois do Google. Cada fluxo abaixo
+vai por páginas de topo que não são a home, então a janela continua aberta até ele acabar. Isto segue da regra
+e da ordem das páginas; o e2e prova o caminho com login e o caminho só com redirecionamentos num falso, e os
+fluxos com conta real ficam para o teste ao vivo com o dono.
+
+- **2FA** (código, aviso no celular, chave de segurança): páginas de desafio em `accounts.google.com`; depois
+  o mesmo `youtube.com/signin` → `/`.
+- **Escolha de conta** (várias contas Google no data store): o seletor é uma página de
+  `accounts.google.com`; a conta escolhida segue para a home.
+- **"Verify it's you"** e os avisos de segurança depois do login (telefone de recuperação e afins, em
+  `accounts.google.com` ou `gds.google.com`): páginas de topo que não são a home; "Pular" ou "Concluir" segue
+  para a home.
+- **Consentimento de cookies** (UE: `consent.youtube.com` ou `consent.google.com`): uma página de topo antes
+  da home; a home só carrega depois da escolha. Os cookies de consentimento são do domínio do YouTube ou do
+  Google, e o sair os apaga nos três sistemas.
+- **Seletor de canal / Brand Account:** se o YouTube o mostra como página (`/channel_switcher`, `/signin` com
+  escolha), o caminho não é `/` e a regra espera a home. Se o mostra por cima da home, a janela fecha na home
+  com a identidade padrão da conta; a pessoa troca de canal depois, no próprio YouTube. O Premium é da conta
+  Google e, pela ajuda do YouTube, vale também nos canais de marca que ela gerencia.
+- **Cancelar ou fechar a janela:** o `SignInWatch` morre com ela; uma carga que termine depois disso não acha
+  a janela e não marca nada. Um novo "Entrar…" abre uma janela nova, com uma regra nova.
+- **O Google recusa o navegador** ("This browser or app may not be secure"): a janela fica em
+  `accounts.google.com` e o login nunca termina; a pessoa fecha a janela, e nada é marcado. O app não troca o
+  user agent (política). No Mac, o teste do dono passou sem essa tela; no Linux e no Windows fica para o teste
+  ao vivo.
+- **Uma carga que falhou** (rede caiu na home, por exemplo) não termina o login; a pessoa recarrega ou tenta
+  de novo.
 
 ## Política (Developer Policies do YouTube, atualizadas em 2026-11-06)
 
@@ -104,31 +185,64 @@ O app **nunca**:
 - troca o user agent;
 - toca em anúncio.
 
-**Custo conhecido do Tauri:** todo `WebviewWindow` recebe no frame principal os scripts de bootstrap do próprio
-Tauri (`isTauri`, `__TAURI_INTERNALS__`, o `invoke`), sem opção de desligar no Tauri 2.13
-(`manager/webview.rs`, `prepare_pending_webview`). Eles não leem nada da página. Nenhuma capability cobre a
-janela `youtube-signin` (a `default` vale só para a `main` e não tem `remote`), então todo `invoke` dela é
-negado. O portão 1 do dono foi medido num WKWebView cru, sem esses globais: o login real pela janela do app
-fica para o teste ao vivo com o dono.
+**Custo conhecido do Tauri:** a janela continua um `WebviewWindowBuilder`, e todo webview do Tauri 2.13 recebe
+no quadro principal, sem opção de desligar (`manager/webview.rs`, `prepare_pending_webview`, e os
+`js_init_script` dos plugins), estes scripts, e só estes:
+
+| Script | Quem põe | O que faz na página de login |
+|---|---|---|
+| `isTauri` e `__TAURI_INTERNALS__` (o `invoke`, o `transformCallback`, o IPC) | o núcleo do Tauri | expõe o `invoke` e a `metadata` com os rótulos da janela e do webview (`youtube-signin`) |
+| `core.js` e o init de eventos | o núcleo do Tauri | `listen`/`emit` do Tauri, que passam pelo `invoke` |
+| `drag.js` | o plugin `window` do Tauri | ouve `mousedown`/`mouseup` no `document`, procura `data-tauri-drag-region` no caminho do clique e, se achar, chama `plugin:window\|start_dragging` |
+| `print.js` | o plugin `webview` do Tauri, só no macOS | troca `window.print` por um `invoke` de `plugin:webview\|print` |
+| `toggle-devtools.js` | o núcleo, só em build de debug | ouve `keydown` para o atalho do inspetor |
+| `init-iife.js` | o `tauri-plugin-opener` (`open_js_links_on_click`, ligado por padrão) | ouve `click`; num link `_blank` (ou com ctrl/shift) cancela o padrão e chama `plugin:opener\|open_url` |
+
+Nenhum deles lê a página, um campo ou um cookie. O que a página consegue fazer com eles: nada. Nenhuma
+capability cobre a janela `youtube-signin` (a `default` vale só para a `main` e não tem `remote`), e uma
+origem remota passa pela ACL também nos comandos do próprio app, então **a ACL recusa todo `invoke` dela**:
+os comandos do app ("`get_settings` not allowed"), os dos plugins ("`app.version` not allowed on window
+`youtube-signin`"), o `start_dragging`, o `print`, o `open_url` e o `listen` de eventos. O e2e confere as
+duas recusas e o motivo. A página vê que roda no Tauri (`isTauri`, os rótulos), e é só. O portão 1 do dono
+foi medido num WKWebView cru, sem esses globais: o login real pela janela do app fica para o teste ao vivo
+com o dono.
 
 ## Testes
 
 - **Unidade** (`cargo test -p linea`, `cargo test -p linea-core`):
   - os rótulos da bandeja nas duas línguas, e o item de conta conforme a marca;
   - `SignInWatch`: termina só com `accounts.google.com` antes e `www.youtube.com/` carregado depois
-    (não `/signin`, não `m.youtube.com`, não sem passar pelo Google, não `http`);
-  - os sites apagados no sair (`google.com.br`, `accounts.google.com`, `youtube.com`; não
-    `notgoogle.com`, `google.evil.example`, `ytimg.com`);
+    (não `/signin`, não `m.youtube.com`, não sem passar pelo Google, não `http`); termina só com
+    redirecionamentos (já logado no Google); termina uma vez só; não termina numa carga que falhou;
+  - os sites apagados no sair (`google.com.br`, `accounts.google.com`, `google.accounts.google.com`,
+    `www.google.co.jp`, `youtube.com`; não `notgoogle.com`, `google.evil.example`,
+    `google.com.evil.google.example`, `accounts.google.evil.example`, `ytimg.com`);
+  - as URLs que a janela de login abre (`https`, `about:blank`; `http` só em loopback e só no controle; nunca
+    `tauri:`, `http://tauri.localhost`, `file:`, `data:`, `blob:`, `javascript:`);
   - `reframe`: nova estada, relógio congelado, o `Load` esperando na posição, tocando se tocava; nada com o
-    modo fechado.
+    modo fechado; o `Pause` do quadro velho sai marcado com a estada velha;
+  - `unframe`: o frame fica derrubado (sem `Load`, o ready ignorado) até o `reframe`; com o modo fechado, só
+    segura o próximo frame;
+  - o fio de um comando marcado (`{"session": 3, "command": "pause"}`), e a página que só repassa ao frame os
+    comandos da sua estada (`frameBridge.test.ts`);
+  - a partida, com uma fila salva, não abre o modo YouTube (a premissa da alavanca no Linux e no Windows).
 - **e2e** (build de controle; Linux sob Xvfb e o Mac e o Windows do CI, `tests/e2e/premium.e2e.test.ts`,
   com `LINEA_E2E_PREMIUM=1`), sem YouTube real, contra um servidor local do teste. Como o sair apaga os
   dados do Google e do YouTube do data store do app, ele só roda numa máquina de CI (`CI=true`):
   - `premium state` dá a alavanca lida de volta: `itp-off` aplicada no Mac, `accept-always` no Linux,
     `tracking-basic` no Windows;
-  - **entrar**: `premium signin` abre a janela de login num falso local (o "Google" em `localhost`, o
-    "YouTube" em `127.0.0.1`); a página de chegada grava um cookie em primeira parte; a janela fecha
-    sozinha, a marca aparece e a estada do player sobe;
+  - **o caminho da bandeja**: `premium fakes` aponta o login da bandeja para um falso local (o "Google" em
+    `localhost`, o "YouTube" em `127.0.0.1`), e a rota `tray` roda o mesmo handler do menu
+    (`window::on_tray_item`) na thread principal, como o evento do menu roda, e responde quando ele volta.
+    Um handler que trave a thread principal (o deadlock do WebView2) não responde em 10 s, e o e2e falha.
+    Nada de clique sintético;
+  - **entrar**: `tray sign-in` abre a janela de login no falso; um segundo `tray sign-in` não abre outra. A
+    página de login tenta um comando do app e um de plugin, e as duas recusas são da ACL ("not allowed",
+    com o nome do comando). A página de chegada grava um cookie em primeira parte; a janela fecha sozinha, a
+    marca aparece e a estada do player sobe;
+  - **entrar já logado no "Google"**: o falso grava um cookie de sessão no seu `ServiceLogin` e, quando o
+    recebe de volta, responde só com redirecionamentos (`/ServiceLogin` → `/signin?redirected=1` → `/`); o
+    login termina do mesmo jeito;
   - **o eco**: um iframe de `127.0.0.1` dentro da cadeia `app → http://localhost → iframe` recebe o cookie
     gravado em primeira parte (discrimina o ITP do Mac) e, pelo seu script, grava um cookie de terceiro que
     a requisição seguinte traz de volta (discrimina o `NO_THIRD_PARTY` do Linux). Pelo script, como o embed
@@ -145,7 +259,15 @@ fica para o teste ao vivo com o dono.
     recusada (também 500 ms depois, então não é corrida), depois do login passa. Para o Premium é o que
     importa (o login grava os cookies do `youtube.com` em primeira parte), e a alavanca continua uma só; por
     isso, no Mac, a gravação de terceiro é cobrada só depois do login;
-  - **sair**: com os sites do falso apagados, o eco não recebe mais cookie, e a marca some.
+  - **o storage do eco**: o eco conta o que acha no seu storage (`had`), grava localStorage e IndexedDB e
+    conta o que o motor aceitou (`wrote`). Depois do login (que remonta o frame), ele tem de achar
+    exatamente o que gravou antes, e pelo menos o localStorage em todo sistema, para que o sair tenha o que
+    apagar. O IndexedDB é achado abrindo o banco sem versão (só é criado se não existe), não pelo
+    `indexedDB.databases()`: no WebKit do Mac, num frame de terceiro, esse não listou o banco que estava lá
+    (CI, run 50199073793: `databases()` vazio; run 50200523195: o banco aberto, com o seu store);
+  - **sair**: `tray sign-out` derruba o frame antes de apagar (o instante do frame derrubado vem antes do fim
+    da remoção, e o eco velho não faz nenhuma requisição depois de derrubado), apaga os sites do falso (o
+    eco volta sem cookie e com o storage vazio) e a marca some; o eco novo só chega depois da remoção.
   - Controle negativo: com as alavancas do Mac e do Linux desligadas (mas lidas como aplicadas), o e2e
     precisa falhar nos dois sistemas; religadas, passar. **Feito no CI (2026-12-17):**
     - com as alavancas: verde nos três (run 50186866059, `950869a`);
@@ -196,7 +318,8 @@ gravar os próprios cookies; o `NONE` tiraria também o bloqueio de rastreadores
 ### Task 3: Seams de controle e e2e (antes das alavancas)
 
 - [x] Rotas `premium/state`, `premium/signin`, `premium/signout`, `premium/echo` (só com `control`); a página
-  do frame de um build de controle ganha o iframe do eco quando pedido.
+  do frame de um build de controle ganha o iframe do eco quando pedido. (Na rodada 2, `premium/signin` e
+  `premium/signout` deram lugar a `premium/fakes` e `tray`, que passam pelo handler da bandeja.)
 - [x] `tests/e2e/premium.e2e.test.ts` e os passos no `player.yml`; com as alavancas desligadas, o e2e tem de
   falhar no Mac e no Linux.
 
@@ -211,3 +334,41 @@ gravar os próprios cookies; o `NONE` tiraria também o bloqueio de rastreadores
 ### Task 6: Documentação e guard
 
 - [x] `AGENTS.md`; o grep do guard de release com as strings novas.
+
+### Rodada 2: a revisão do PR #17
+
+- [x] A bandeja: a janela de login nasce fora da thread do evento (o WebView2 trava ao construir um webview
+  num handler); a rota de controle `tray` roda o handler da bandeja na thread principal, e o e2e entra e sai
+  por ela. Provado na VM do Windows com o binário do CI (abaixo): o caminho da bandeja abre a janela sem
+  travar.
+- [x] O `SignInWatch`: disparo único; a janela só é fechada e o login só é tomado se ela ainda existe; os
+  redirecionamentos pelo `on_navigation` (já logado no Google); nunca numa carga que falhou (Linux pelo
+  `load-failed`, Windows pelo `IsSuccess`); os fluxos do Google documentados acima.
+- [x] A janela só navega em `https` (e `http` em loopback no build de controle); a lista exata dos scripts
+  do Tauri e a recusa da ACL, com o motivo conferido pelo e2e.
+- [x] O sair fecha a janela de login, derruba o frame (e espera a página) antes de apagar, e depois recarrega;
+  `is_google_or_youtube` pelo último rótulo `google`; no Windows também o storage DOM do perfil
+  (`ClearBrowsingData`; o `Storage.clearDataForOrigin` por origem, tentado antes, deixou o storage
+  particionado do frame no CI), provado na VM.
+- [x] Os comandos marcados com a estada; o estado e os comandos só para a `main`.
+- [x] A leitura da alavanca só no build de controle (no release fica o `warn`).
+- [x] `premium_probe`: fora do Windows, uma perna inválida sai com código 2; no macOS, a sonda usa um data
+  store próprio (`incognito`), nunca o padrão do processo.
+- [x] A premissa da alavanca do Linux e do Windows, com o teste da partida e a conferência onde ela é aplicada.
+
+**Medido na VM do Windows (2026-12-17, Windows 11 26100, `linea.exe` com `control` do artefato
+`youtube-bin-windows` do CI, commit `c8a58b8`, sessão interativa, com um store do app novo):**
+
+- o app sozinho, sem os falsos: `tray sign-in` respondeu 204 em 309 ms, e a janela "Sign in to YouTube" abriu
+  na página de login real do Google ("Sign in to continue to YouTube"); um segundo `tray sign-in` respondeu
+  204 em 270 ms sem abrir outra (2 janelas: a `main` e a de login); `tray sign-out` respondeu 204, fechou a
+  janela (1 janela) e apagou os dados de 2 sites que a página do Google gravou; `tray quit` encerrou o app;
+- o e2e do Premium inteiro (`bun scripts/run-app.ts bun test tests/e2e/premium.e2e.test.ts`): 2 passaram,
+  0 falharam. O eco gravou `ls` e `idb`, achou os dois depois do login e nenhum depois de sair; o frame caiu
+  112 ms antes do fim da remoção; o login com a sessão do "Google" foi `/ServiceLogin` → `/signin?redirected=1`
+  → `/`.
+
+**CI (2026-12-17, `885c047`):** `ci`, `ui`, `embed-gate` e `player` verdes nos três sistemas, com o e2e do
+Premium (run 50200523195 do `player`): nos três, o eco achou `ls` e `idb` depois do login e nada depois de
+sair, o frame caiu antes do fim da remoção, e o login com a sessão do "Google" passou só por
+redirecionamentos.
