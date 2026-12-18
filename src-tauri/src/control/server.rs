@@ -89,6 +89,9 @@ pub enum ControlRequest {
     Tray(String),
     /// The player's frame page frames this URL too, from the next page on (`FrameServer::set_echo`).
     PremiumEcho(tauri::Url),
+    /// The test's faults for the next sign-in windows (`premium::control::set_sign_in_test`): hold the
+    /// construction right after `build()` returned; leave the window on `about:blank`.
+    PremiumSignInTest { hold_built: bool, skip_navigate: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,6 +174,15 @@ struct EchoBody {
     url: tauri::Url,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SignInTestBody {
+    #[serde(default)]
+    hold_built: bool,
+    #[serde(default)]
+    skip_navigate: bool,
+}
+
 /// Only an `http(s)` URL with a host is a page the sign-in window or the echo may open.
 fn web_url(url: tauri::Url) -> Result<tauri::Url, RouteError> {
     if matches!(url.scheme(), "http" | "https") && url.host_str().is_some() {
@@ -236,6 +248,9 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
             }
         }
         ("POST", Some("premium/echo")) => Ok(ControlRequest::PremiumEcho(web_url(serde_json::from_str::<EchoBody>(body).map_err(bad)?.url)?)),
+        ("POST", Some("premium/sign-in-test")) => serde_json::from_str::<SignInTestBody>(body)
+            .map(|b| ControlRequest::PremiumSignInTest { hold_built: b.hold_built, skip_navigate: b.skip_navigate })
+            .map_err(bad),
         ("POST", Some("click")) => serde_json::from_str::<ClickBody>(body).map(|b| ControlRequest::Click(b.selector)).map_err(bad),
         _ => Err(RouteError::NotFound),
     }
@@ -353,6 +368,7 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
                 signed_in: crate::player::account::is_marked(&crate::player::account::mark_path()),
                 lever: crate::player::premium::control::lever(),
                 sign_in_open: app.get_webview_window(crate::player::premium::SIGN_IN_LABEL).is_some(),
+                sign_in_visible: app.get_webview_window(crate::player::premium::SIGN_IN_LABEL).map(|window| window.is_visible().unwrap_or(false)),
                 sign_in_opening: crate::player::premium::control::sign_in_opening(),
                 sign_in: crate::player::premium::control::sign_in(),
                 sign_out: crate::player::premium::control::sign_out(),
@@ -379,6 +395,10 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             context.frame.set_echo(Some(url));
             (204, String::new())
         }
+        Ok(ControlRequest::PremiumSignInTest { hold_built, skip_navigate }) => {
+            crate::player::premium::control::set_sign_in_test(hold_built, skip_navigate);
+            (204, String::new())
+        }
         Err(RouteError::NotFound) => (404, r#"{"error":"not found"}"#.into()),
         Err(RouteError::BadRequest(message)) => (400, serde_json::json!({ "error": message }).to_string()),
     }
@@ -398,6 +418,9 @@ pub struct PremiumState {
     /// This system's lever, as read back.
     pub lever: crate::player::premium::control::LeverReading,
     pub sign_in_open: bool,
+    /// Whether the sign-in window shows, when there is one: never before its construction handed it
+    /// over.
+    pub sign_in_visible: Option<bool>,
     /// A sign-in window is being built.
     pub sign_in_opening: bool,
     /// The last sign-in window, once one was built.

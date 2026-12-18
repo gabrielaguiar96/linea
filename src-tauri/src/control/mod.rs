@@ -213,6 +213,15 @@ mod tests {
             Ok(ControlRequest::PremiumFakes { start: url("http://localhost:1/"), home: url("http://127.0.0.1:1/"), sites: vec![] })
         );
         assert_eq!(route("POST", "/__linea_control/premium/echo", r#"{"url":"http://127.0.0.1:47915/echo"}"#), Ok(ControlRequest::PremiumEcho(url("http://127.0.0.1:47915/echo"))));
+        assert_eq!(
+            route("POST", "/__linea_control/premium/sign-in-test", r#"{"holdBuilt":true}"#),
+            Ok(ControlRequest::PremiumSignInTest { hold_built: true, skip_navigate: false })
+        );
+        assert_eq!(
+            route("POST", "/__linea_control/premium/sign-in-test", r#"{"skipNavigate":true}"#),
+            Ok(ControlRequest::PremiumSignInTest { hold_built: false, skip_navigate: true })
+        );
+        assert_eq!(route("POST", "/__linea_control/premium/sign-in-test", "{}"), Ok(ControlRequest::PremiumSignInTest { hold_built: false, skip_navigate: false }));
         for item in ["sign-in", "sign-out", "toggle", "youtube", "quit"] {
             assert_eq!(route("POST", "/__linea_control/tray", &format!(r#"{{"item":"{item}"}}"#)), Ok(ControlRequest::Tray(item.into())));
         }
@@ -222,6 +231,7 @@ mod tests {
             ("premium/fakes", r#"{"start":"http://localhost:1/","home":"http://127.0.0.1:1/","sites":["tauri://localhost"]}"#),
             ("premium/echo", r#"{"url":"javascript:alert(1)"}"#),
             ("premium/echo", "{}"),
+            ("premium/sign-in-test", r#"{"hold":true}"#),
             ("tray", r#"{"item":"nothing"}"#),
             ("tray", "{}"),
         ] {
