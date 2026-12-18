@@ -96,13 +96,8 @@
   /** The stay in the mode (Rust `PlayerState::session`): it keys the frame and is the frame's session. */
   const stay = $derived(player?.session ?? 0);
   /** Signing out of YouTube holds the frame down (Rust `PlayerState::framed`): the video's box stays
-   *  empty, and once the frame of the last stay is gone from the page Rust hears it, before it removes
-   *  YouTube's data (`player_unframed`). Effects run after the DOM update that took the frame out. */
+   *  empty. App tells Rust once the frame is gone (`unframedStay`), since the mode may close meanwhile. */
   const framed = $derived(player?.framed ?? true);
-  $effect(() => {
-    if (framed || fixture !== null) return;
-    void invoke("player_unframed", { session: stay }).catch(() => {});
-  });
   const queue = $derived(player?.queue ?? []);
   const current = $derived(player?.current ?? null);
   const currentItem = $derived(current === null ? null : (queue[current] ?? null));

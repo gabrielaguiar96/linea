@@ -39,6 +39,7 @@
   import { columnSplit, twoColumnProgress } from "./lib/twoColumn";
   import { currentWordIndex } from "./lib/wordHighlight";
   import RegularWindow from "./player/RegularWindow.svelte";
+  import { unframedStay } from "./player/unframed";
   import YouTubeSurface from "./player/YouTubeSurface.svelte";
 
   type Size = { width: number; height: number };
@@ -72,6 +73,17 @@
       : view.player,
   );
   const playerShown = $derived(player?.shown ?? false);
+  /** Signing out of YouTube holds the player's frame down: once this page's DOM has no YouTube frame,
+   *  Rust hears it before it removes YouTube's data (`unframedStay`). Here, not in the YouTube surface,
+   *  so a mode that closes meanwhile is answered too, once its surface is gone. Primitives, so the 4 Hz
+   *  state does not re-run it; it answers again when the mode opens or closes. */
+  const unframed = $derived(fixture ? null : unframedStay(player));
+  $effect(() => {
+    const stay = unframed;
+    void playerShown;
+    if (stay === null) return;
+    void invoke("player_unframed", { session: stay }).catch(() => {});
+  });
   const surface = $derived(
     fixture?.surface === "idle"
       ? "idle"
