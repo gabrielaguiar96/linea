@@ -781,6 +781,15 @@ fn a_collection_without_a_play_button_is_left_out() {
     assert_eq!(home[0].items.iter().map(|item| item.title.as_str()).collect::<Vec<_>>(), ["Domingo devagar"]);
 }
 
+/// A card that names no video opens nothing: it is one the parser does not know, not a video.
+#[test]
+fn a_card_with_an_empty_video_id_is_not_a_video() {
+    let mut card = account_card("Janela Acesa (Ao Vivo)");
+    let id = card.pointer_mut("/musicTwoRowItemRenderer/navigationEndpoint/watchEndpoint/videoId").unwrap();
+    *id = "".into();
+    assert_eq!(shelves(&home_with(vec![shelf_with("a", vec![card])])), Err(SearchError::Changed));
+}
+
 /// The Home is kept on disk (`home.json`) and read back, and the page reads it.
 #[test]
 fn the_home_keeps_its_wire_names() {
