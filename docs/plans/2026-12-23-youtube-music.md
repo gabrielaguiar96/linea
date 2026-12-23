@@ -1,0 +1,170 @@
+# YouTube Music dentro do Linea: plano
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** abrir o Linea, clicar numa capa e a música tocar, com as recomendações da pessoa, o vídeo limpo e sem parar ao minimizar.
+
+**Architecture:** a página `music.youtube.com` roda num webview filho da janela principal e só recebe ordens do Rust, que lê o estado dela 4 vezes por segundo. O `YouTubePlayer` do `linea-core` continua dono da fila e do relógio; muda quem executa os comandos (a página no lugar do quadro). A tela é toda Svelte.
+
+**Tech Stack:** Tauri 2.13 (`unstable`, para webview filho), Rust 1.100.1, Svelte 5, WKWebView, WebView2, WebKitGTK.
+
+**Spec:** `docs/specs/2026-12-23-youtube-music-design.md` e o protótipo que ela cita.
+
+## Global Constraints
+- Nenhuma página do YouTube Music aparece crua; toda falha tem mensagem nossa com uma ação.
+- Nunca ler, guardar ou registrar cookie, senha, token, nome, e-mail ou foto da conta. O log não leva título de prateleira nem de música do Início.
+- Nunca bloquear, pular ou esconder anúncio.
+- A página remota não alcança nenhum comando do Tauri.
+- Um dono por decisão; sem cadeia "tenta A, se falhar B".
+- Nenhum teste chama o YouTube de verdade, menos o `player-youtube`, que é pedido à mão. Costuras só em build de controle, e a guarda de release do `ci.yml` cobre cada uma.
+- Nenhuma janela nem som no computador de uma pessoa sem ela pedir (`LINEA_ALLOW_WINDOWS=1`).
+- `prefers-reduced-motion` desliga as animações. Todo texto em pt-BR e en.
+- Repo público: sem hostname, IP, conta ou gosto musical de alguém. Fixtures só de buscas que o repo já usa.
+- Testes pesados com `on-pc`; `cargo clippy --workspace --all-targets -- -D warnings` limpo.
+- O dono aprova no app rodando as telas das Tasks 5, 6 e 7 antes do merge.
+
+## Review Focus
+1. **Página de consentimento do Google** (União Europeia) antes do YouTube Music: a pessoa a vê na folha, com o nosso cabeçalho, e continua; nunca uma tela preta. → Task 5.
+2. **Rede cai no meio**, ou a página é recarregada pelo sistema por falta de memória: a música para com a nossa mensagem, e a fila e a posição continuam. → Task 3.
+3. **"Você ainda está aí?"** do YouTube Music pausa a música: o Linea mostra pausado, e o play dele retoma. → Task 3.
+4. **O login expira:** o convite volta e a música continua, agora com anúncio; nenhuma janela abre sozinha. → Task 5.
+5. **Clicar em outra capa durante a animação**, ou três vezes seguidas: vale a última, sem capa presa no ar nem duas músicas. → Task 7.
+
+## Mapa de arquivos
+
+| Arquivo | Papel |
+|---|---|
+| `src-tauri/src/ytmusic/page.js` | dentro da página: estado, comandos, só o vídeo, pedidos próprios |
+| `src-tauri/src/ytmusic/mod.rs` | cria e destrói o webview; executa `PlayerCommand`; lê o estado |
+| `src-tauri/src/ytmusic/place.rs` | onde a página fica na janela, e quando pode ficar à vista |
+| `src-tauri/src/ytmusic/account.rs` | folha de entrar, sair, se há alguém logado |
+| `src-tauri/src/ytmusic/home.rs` | pede o Início, guarda o último |
+| `crates/linea-core/src/youtube/{home,radio}.rs` | leitura das respostas `browse` e `next` |
+| `crates/linea-core/src/player/{queue,source}.rs` | reprodução automática; tocar fora da vista |
+| `src/home/*.svelte`, `src/home/*.ts` | Início, prateleira, convite, folha |
+| `src/player/coverFlight.ts` | a capa que vira vídeo e volta |
+| `tests/media/ytmusic-fake.ts` | YouTube Music falso, local |
+
+---
+
+### Task 1: portão da janela (nada segue sem ele)
+
+Prova, na sonda, o que o protótipo promete e ninguém mediu.
+
+**Files:** Modify `src-tauri/examples/ytm_probe.rs`, `src-tauri/examples/ytm_probe/page.js` (trazidos de `spike/ytmusic-engine`); Create `docs/spikes/ytmusic/results.md`.
+
+- [ ] A janela principal real (transparente, sem bordas, `alwaysOnTop`) com três webviews: a tela do Linea, a página e a folha do Google. Medir em cada sistema, com captura: cantos de 10 px do vídeo e 20 px da folha; nenhum quadro branco ou preto ao aparecer; a barra do topo ainda arrasta; o vídeo acompanha a borda enquanto a janela é redimensionada.
+- [ ] A troca: capa parada no lugar → primeiro quadro do vídeo no mesmo retângulo, sem pulo maior que 1 px nem quadro vazio (30 capturas em volta da troca).
+- [ ] Uma faixa só de áudio (`MUSIC_VIDEO_TYPE_ATV`): como a página diz que não há clipe.
+- [ ] Windows numa máquina com IP residencial: todas as linhas da seção 3 da spec. macOS de novo, com o vídeo na camada do topo.
+- [ ] Memória da página: parada, tocando e minimizada por 10 minutos. Tempo de abrir até o Início e do clique até o som, 5 vezes cada.
+- [ ] Início deslogado: as prateleiras vêm com capa e id que toca.
+- [ ] A folha do Google abre e aceita login no Linux e no Windows (o login em si é do dono, quando ele quiser).
+- [ ] Escrever `results.md`. **Se algum item falhar num sistema, parar e levar ao dono com a alternativa**; não seguir com meia solução. Commit.
+
+### Task 2: a fila que não acaba e as respostas do YouTube Music (`linea-core`)
+
+**Files:** Create `crates/linea-core/src/youtube/{home,radio}.rs`; Modify `youtube/{mod,tests}.rs`, `player/{mod,queue,source,tests}.rs`, `scripts/fixtures/capture-youtube-music.sh`.
+
+**Interfaces — Produces:**
+- `HomeShelf { title: String, items: Vec<HomeItem> }`; `HomeItem { video_id, title, detail, thumbnail_url, kind: ResultKind, duration_ms: Option<u64> }`
+- `youtube::home::shelves(answer: &Value) -> Result<Vec<HomeShelf>, SearchError>`
+- `youtube::radio::songs(answer: &Value, seed: &str) -> Result<Vec<SearchResult>, SearchError>`
+- `Queue` ganha `automatic: usize` (os últimos N itens são automáticos) e `autoplay: bool` (ausente no arquivo: `true`).
+- `PlayerState` ganha `autoplay: bool`, `automatic: usize`, `radio: RadioStatus` (`idle | loading | empty | failed`) e `ad: bool`.
+- `YouTubePlayer::{set_autoplay(on: bool) -> PlayerState, take_radio_request() -> Option<String>, radio(seed: &str, answer: Result<Vec<QueueItem>, ()>)}`
+- `RADIO_LOW = 5`, `RADIO_BATCH = 25`, `RADIO_RETRY_MS = 30_000`, `MARKS_IN_A_ROW = 5`, `HISTORY_MAX = 200`
+
+**Regras da fila** (`b = len - automatic`):
+- `add` sem `next` entra em `b`; com `next`, logo depois da atual; com `play`, as automáticas que esperavam saem.
+- Tocar o item `i`: automáticas são só as depois de `i`. Mover para antes de `b` torna escolhida; para depois, automática. A atual nunca conta. `Clear` mantém `autoplay`.
+- Pede quando: `autoplay`, fila com item, modo aberto e menos de `RADIO_LOW` automáticas. Semente: sempre o último item da fila. Entram até `RADIO_BATCH`, sem ids já na fila.
+- Resposta cuja semente não é mais o último item: descartada, sem mexer no `loading` do pedido novo. Falha: de novo em `RADIO_RETRY_MS`. Nada novo: não repete para a mesma semente.
+- Rádio que chega com o status `ended`: a primeira automática toca.
+- `MARKS_IN_A_ROW` itens marcados sem nenhum PLAYING entre eles: `Failed { reason: "unplayable-run" }`, sem avançar nem pedir. Uma ação da pessoa zera.
+- `HISTORY_MAX` itens antes da atual, cortados só ao carregar `queue.json`.
+- **Fora da vista toca:** minimizar, esconder e sair do modo não pausam mais; só fechar o app e o pause da pessoa. `set_window` deixa de mandar `Pause` e `hide()` deixa de mandar `Stop`.
+- Com `ad`, o relógio fica parado na posição da música.
+
+- [ ] Fixtures: Início deslogado e rádio, pelo script de captura, reduzidos e sem dado de visitante.
+- [ ] Um teste por regra acima, com o relógio falso de `player/tests.rs`; `queue.json` antigo sem os campos novos; `automatic` maior que o possível é cortado. `shelves`: prateleira sem item tocável sai; álbum, artista e playlist saem; formato desconhecido é `Changed`; resposta vazia é `Ok(vec![])`. Ver falhar.
+- [ ] Implementar. `on-pc cargo test -p linea-core`: PASS. Commit.
+
+### Task 3: a página como motor
+
+**Files:** Create `src-tauri/src/ytmusic/{mod,place}.rs`, `page.js`, `page.test.ts`, `tests/media/ytmusic-fake.ts`; Modify `src-tauri/Cargo.toml` (`tauri/unstable`), `player/window.rs` (`build_main` passa a criar a janela com webviews filhos), `app_state.rs` (`player_sink`), `control/server.rs`.
+
+**Interfaces — Consumes:** `PlayerCommand`, `PlayerReport`, `YouTubePlayer`. **Produces:**
+- `ytmusic::Engine::{start(&AppHandle) -> Engine, command(&self, PlayerCommand), ask(&self, &str) -> impl Future<Output = Option<Value>>, place(&self, Option<Rect>)}`; `None` em `place` tira a página da vista sem pausar.
+- `page.js`: `window.__linea.{snapshot, load(id, play, startMs), play, pause, seek(ms), stop, only(on), home, radio(id), answers}`.
+- Costura `LINEA_YTMUSIC_URL` (só build de controle): a origem da página.
+- Estados de falha: `ytmusic-offline`, `ytmusic-changed`, `ytmusic-crashed`.
+
+- [ ] Testes de `page.js` num DOM falso: `only(true)` deixa só o vídeo na camada do topo; com anúncio, a interface dele fica visível; fim da música chama `stopVideo` e nunca avança; `snapshot` não tem nenhum campo de conta além de `signedIn: boolean`.
+- [ ] Testes de `place.rs`: à vista só com o vídeo isolado **e** um quadro novo desde o `load`; sem clipe, fora da vista; o retângulo pedido pela tela vale na escala do monitor.
+- [ ] Implementar: leitura a cada 250 ms vira `PlayerReport`; 40 leituras (10 s) sem resposta, ou o fim do processo da página, viram `ytmusic-crashed`, e tocar recria a página e volta à posição salva. A página sem o player esperado é `ytmusic-changed`.
+- [ ] A página só navega em `music.youtube.com`; outro endereço vai para o navegador da pessoa, menos os da Task 5. Um `invoke` feito por ela é recusado (teste, como o do PR #17).
+- [ ] No macOS o identificador é o do Safari com a versão do sistema; nos outros, o padrão.
+- [ ] e2e com o falso, nos três sistemas: toca; troca; pausa; volta à posição; continua minimizado e escondido (30 s, relógio ± 1 s); anúncio; "ainda está aí?"; rede fora; página morta; a fila acaba e a rádio segue.
+- [ ] A sessão de mídia que a página publica não vira "outro player" nos três leitores do sistema. PASS. Commit.
+
+### Task 4: o Início por trás
+
+**Files:** Create `src-tauri/src/ytmusic/home.rs`; Modify `player/commands.rs`, `control/{mod,server}.rs`, `tools/linea-ctl.ts`, `src/lib/state.ts`.
+
+**Produces:** comando `music_home() -> HomeState { shelves: Vec<HomeShelf>, signed_in: bool, fresh: bool, error: Option<String> }` e evento `music-home`; `linea-ctl home`, `linea-ctl player autoplay on|off`; `home.json` na pasta de cache.
+
+- [ ] Testes: o guardado sai na hora com `fresh: false` e depois o novo; mudar `signed_in` joga o guardado fora; falha mantém o guardado e diz o erro; o log não tem título nenhum. Pede de novo ao abrir o Início se o último tem mais de 30 min.
+- [ ] Os endereços de imagem passam pela regra de `artwork/data_url.rs`: só `i.ytimg.com`, `yt3.googleusercontent.com` e `lh3.googleusercontent.com`, nunca em disco.
+- [ ] Implementar; e2e com o falso. PASS. Commit.
+
+### Task 5: entrar e sair
+
+**Files:** Create `src-tauri/src/ytmusic/account.rs`, `src/home/SignInSheet.svelte`, `src/home/Invite.svelte`; Modify `src-tauri/src/window.rs` (bandeja). Reusar do PR #17 (`player/premium.rs`): o filtro de navegação e a limpeza dos dados por sistema, com os testes.
+
+**Produces:** comandos `music_sign_in()`, `music_sign_in_cancel()`, `music_sign_out()`; estado `SignIn { closed | opening | open | failed }`.
+
+- [ ] A folha: 360 × 418 numa janela de 712 × 470 e na mesma proporção nas maiores, cabeçalho nosso com **Cancelar** e "Entrar no YouTube Music"; enquanto carrega, o esqueleto do protótipo. Esc e o clique fora cancelam.
+- [ ] Vai direto ao login do Google, com volta para `music.youtube.com`. Abre só páginas do Google necessárias ao login e a de consentimento. Fecha sozinha quando a página diz que há alguém logado; aí a página do motor recarrega sem perder a música nem a posição, e o Início novo entra.
+- [ ] Sair (bandeja e menu do Início) apaga os dados do site e o `home.json`; a música em curso para.
+- [ ] Testes: consentimento, cancelar, sem rede, login que expira, entrar com música tocando, sair com música tocando; o log não tem endereço com parâmetros.
+- [ ] Aviso a quem usava o login do PR #17: nenhum, porque ele nunca foi publicado. PASS. Commit. **O dono aprova no app.**
+
+### Task 6: a tela de Início
+
+**Files:** Create `src/home/{Home,Shelf,Card}.svelte`, `src/home/home.ts`, `home.test.ts`; Modify `src/App.svelte`, `src/lib/{surface,i18n,fixtures}.ts`, `scripts/snapshots/*`.
+
+**Produces:** superfície `home` em `surfaceFor`; `greeting(hour: number)`: 5–11 "Bom dia", 12–17 "Boa tarde", o resto "Boa noite".
+
+- [ ] `surfaceFor`: nada tocando → `home`; algo tocando → como hoje; a casinha leva ao `home` e a capa pequena da música atual volta para a letra.
+- [ ] Medidas do protótipo: janela 712 × 470 ao abrir; 4 capas por linha, 3 abaixo de 600 px e 2 abaixo de 440 px; capas de 9 px de raio, espaço de 16 px; título de 25 px/750; a segunda prateleira aparece cortada, dizendo que há mais.
+- [ ] A busca é a do redesenho, no mesmo campo: digitar troca as prateleiras pelos resultados.
+- [ ] Carregando pela primeira vez: esqueleto com o mesmo formato, sem texto. Falha sem nada guardado: "O YouTube Music não abriu" e **Tentar de novo**. Capa que não carrega: a capa vazia do redesenho.
+- [ ] Teclado: setas andam entre as capas, Enter toca, foco visível. Leitor de tela: "Tocar <música>, de <artista>".
+- [ ] Galeria: Início sem login, com login, guardado, carregando, falha; 440, 712, 960 e 1280 de largura; claro e escuro; a medida de faixa vazia do redesenho vale aqui. PASS. Commit. **O dono aprova no app.**
+
+### Task 7: a capa que vira vídeo, e a fila
+
+**Files:** Create `src/player/coverFlight.ts`, `coverFlight.test.ts`; Modify `src/player/{YouTubeSurface,PlayerChrome,QueuePanel}.svelte`, `layout.ts`, `fit.ts`.
+
+**Produces:** `coverFlight(from: DOMRect, to: Rect): { play, back, cancel }`.
+
+- [ ] 620 ms, `cubic-bezier(.22, 1, .36, 1)`, da capa clicada ao lugar do vídeo, junto com a altura da janela. A capa fica no lugar até `place` pôr o vídeo à vista; o vídeo entra por cima dela em 200 ms. Voltar faz o caminho inverso; se a capa já não está na tela, só esmaece.
+- [ ] Testes: o último clique vence; voltar no meio inverte de onde está; `prefers-reduced-motion` troca direto; a janela presa pelo sistema (Wayland) não deixa a capa fora do lugar.
+- [ ] Sem clipe, a capa fica quadrada no centro do lugar do vídeo, com o fundo da cor dela. Com anúncio, "Anúncio" no lugar do artista e a letra esmaecida.
+- [ ] Fila: "A seguir" com as escolhidas e "Reprodução automática" com o botão; seção vazia diz "Procurando músicas parecidas…", "Nada parecido por aqui" ou "Sem conexão, tentando de novo". `unplayable-run`: "Estas músicas não tocam aqui. Escolha outra."
+- [ ] Galeria e e2e com 30 capturas em volta da troca: nenhum quadro vazio. PASS. Commit. **O dono aprova no app.**
+
+### Task 8: sai o player do quadro
+
+**Files:** Delete `src-tauri/src/player/frame.rs`, `player/frame/`, `src/player/{PlayerFrame.svelte,frameBridge*.ts,report*.ts}`, `examples/embed_gate*`, `examples/ytm_probe*`, `scripts/embed-gate/`, `.github/workflows/embed-gate.yml`; Modify `tauri.conf.json` (sai `frame-src`), `ci.yml`, `player.yml`, `scripts/youtube-real.ts`, `AGENTS.md`, `README.md`.
+
+- [ ] Nenhuma referência a `yt-frame`, `YT.Player`, `LINEA_YT_FAKE` ou `embed` fora de `docs/`. A guarda de release ganha as costuras novas e perde as que saíram.
+- [ ] `AGENTS.md`: "YouTube player" vira "YouTube Music", com os donos de cada decisão; sai a regra de 480 × 270 e a de pausar ao minimizar. `README.md`: o que é, que o login é opcional e que o Linea não é afiliado ao YouTube nem ao Google.
+- [ ] `player-youtube.e2e` com a página real, nos três sistemas, em máquinas com IP residencial. Suítes inteiras verdes. Commit.
+
+## Ordem e entrega
+- Base: `feat/redesenho-visual`, depois que o redesenho sem espaço vazio terminar. PR próprio, em rascunho até o dono aprovar as Tasks 5, 6 e 7 no app.
+- 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8. A 2 pode andar junto com a 1.
+- O PR #17 fica aberto até a Task 5 aproveitar o que serve dele, e aí é fechado sem merge.
+- Este plano absorve o da reprodução automática.
