@@ -98,7 +98,7 @@ async fn resize(window: &Window, width: f64, height: f64) -> tauri::Result<Size>
         }
         tokio::time::sleep(LOOK_EVERY).await;
     };
-    if let Some((x, y)) = area.and_then(|area| Some(pulled_back(before, window_frame(window).ok()?, area)?)) {
+    if let Some((x, y)) = area.and_then(|area| pulled_back(before, window_frame(window).ok()?, area)) {
         window.set_position(desktop_position(x, y))?;
     }
     Ok(landed)
