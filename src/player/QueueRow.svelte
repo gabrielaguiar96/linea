@@ -196,8 +196,11 @@
     opacity: 0.5;
   }
 
+  /* The whole room, not the text's own width: a title cut in a narrow row grows back in a wide one (`fitText`
+     watches the title's box). */
   .row__text {
     display: flex;
+    flex: 1;
     flex-direction: column;
     min-width: 0;
   }

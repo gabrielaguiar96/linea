@@ -1346,6 +1346,26 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     }
   }, TEST_LIMIT);
 
+  test("a_queue_title_cut_in_a_narrow_list_shows_whole_in_a_wide_one", async () => {
+    await reset();
+    const whole = "Linea player one, the long one";
+    expect((await ctl("player", "add", "--id", "lineaplay01", "--title", whole, "--channel", "E2E", "--duration", "20000")).code).toBe(0);
+    await openMode();
+    expect((await ctl("click", "[data-player-tab=queue]")).code).toBe(0);
+    const row = () => evaluate("(() => { const t = document.querySelector('[data-queue-index=\"0\"] .row__title'); return t ? JSON.stringify([t.textContent, t.getAttribute('aria-label')]) : ''; })()");
+    // 810 wide: the channel shows whole there too, so nothing but the title's own room changes after.
+    expect(await windowAt({ width: 810, height: 423 })).toBe(true);
+    expect(await laidOutAt({ width: 810, height: 423 })).toBe(true);
+    // Cut: the shown text ends in "…" and the whole one is its name.
+    expect(await until(async () => (await row()).endsWith(`…",${JSON.stringify(whole)}]`))).toBe(true);
+    // Below the video the list has the window's width.
+    expect(await windowAt({ width: 520, height: 700 })).toBe(true);
+    expect(await laidOutAt({ width: 520, height: 700 })).toBe(true);
+    const grown = await until(async () => (await row()) === JSON.stringify([whole, null]), 10_000);
+    console.log(`MEASURE queue title ${process.platform}: ${await row()}`);
+    expect(grown).toBe(true);
+  }, TEST_LIMIT);
+
   // The system player is MPRIS here: a tone in Chrome, in the runner's own D-Bus session, with no
   // audio output (tests/media/cdp.ts).
   test.if(process.platform === "linux")("a_result_chosen_in_the_regular_window_pauses_the_system_player_and_plays", async () => {
