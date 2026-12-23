@@ -171,7 +171,9 @@ impl Gate {
         let (_, _, w, h) = video_rect(WIDTH);
         let page = self.window.add_child(page, LogicalPosition::new(-4000.0, 50.0), LogicalSize::new(w, h))?;
         if cfg!(target_os = "linux") && std::env::var_os("LINEA_PROBE_HOLE").is_none() {
-            native::round(&page, 0.0, false);
+            // WebKitGTK's accelerated path stops drawing a video under a CSS `clip-path` (measured): there
+            // the corners are the widget's own.
+            native::round(&page, 10.0, false);
         }
         *self.place.lock().unwrap() = (Place::Away, Some(page.clone()));
         self.probe = Some(Probe { out: self.out.clone(), window: self.window.clone(), page, failed: false });
@@ -249,6 +251,9 @@ impl Gate {
     fn playing(&mut self, id: &str, at: f64) -> tauri::Result<bool> {
         self.at_home()?;
         self.js("window.__linea.isolate(true)");
+        if cfg!(target_os = "linux") {
+            self.js("document.documentElement.classList.add('linea-square')");
+        }
         let started = Instant::now();
         let mut sounds = None;
         for turn in 0..4 {
@@ -330,7 +335,11 @@ impl Gate {
     fn corners(&mut self) -> tauri::Result<()> {
         let plays = self.playing(&self.ids[0].clone(), 60.0)?;
         self.put(Place::Video);
-        self.still("corners-css");
+        self.still("corners");
+        if cfg!(target_os = "linux") {
+            self.check("corners recorded", plays, self.probe().snapshot());
+            return Ok(());
+        }
         self.js("document.documentElement.style.setProperty('--linea-radius', '0px')");
         native::round(&self.probe().page, 10.0, false);
         self.still("corners-native");
@@ -621,7 +630,8 @@ impl Gate {
                 Some((0, false))
             } else {
                 self.js(&format!("window.__linea.start({}, 0)", json!(id)));
-                self.sounds(id, 60_000)
+                // Logged out, a pod of ads can take over four minutes (measured), and none is skipped.
+                self.sounds(id, 420_000)
             };
             let now = self.probe().snapshot();
             self.record(json!({ "kind": "change", "state": state, "n": n, "atS": started.elapsed().as_secs(), "clickToSoundMs": took.map(|t| t.0), "adFirst": took.map(|t| t.1), "minimized": self.window.is_minimized().ok(), "hidden": now["hidden"], "song": now }));
@@ -686,6 +696,10 @@ impl Gate {
                     "nav" => json!(self.probe().page.navigate(rest.parse().expect("a URL")).is_ok()),
                     "video" => json!(self.put(Place::Video)),
                     "away" => json!(self.put(Place::Away)),
+                    "bounds" => {
+                        let n: Vec<f64> = rest.split(' ').filter_map(|n| n.parse().ok()).collect();
+                        json!(self.probe().page.set_bounds(Rect { position: LogicalPosition::new(n[0], n[1]).into(), size: LogicalSize::new(n[2], n[3]).into() }).is_ok())
+                    }
                     "shot" => json!(self.still(rest)),
                     "sleep" => json!(sleep(rest.parse().unwrap_or(1000))),
                     "memory" => native::memory(Some(&self.probe().page)),

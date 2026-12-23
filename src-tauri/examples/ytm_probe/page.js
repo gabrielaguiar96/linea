@@ -13,6 +13,7 @@
     html.linea-wait .linea-player:not(.ad-showing), html.linea-wait .linea-player:not(.ad-showing) * { opacity: 0.001 !important; }
     html.linea-video body * { visibility: hidden !important; }
     html.linea-video .linea-player { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 2147483647 !important; background: transparent !important; clip-path: inset(0 round var(--linea-radius, 10px)) !important; margin: 0 !important; border: 0 !important; padding: 0 !important; max-width: none !important; max-height: none !important; }
+    html.linea-video.linea-square .linea-player { clip-path: none !important; }
     html.linea-video .linea-player .html5-video-container, html.linea-video .linea-player video { visibility: visible !important; }
     html.linea-video .linea-player .html5-video-container { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; }
     html.linea-video .linea-player video { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; transform: none !important; object-fit: contain !important; }
