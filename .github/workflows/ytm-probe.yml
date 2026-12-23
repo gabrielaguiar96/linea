@@ -1,0 +1,39 @@
+name: ytm-probe
+# The YouTube Music page spike (src-tauri/examples/ytm_probe.rs), on its own branch only: builds the
+# probe for macOS and Windows, for machines with a residential IP, and runs it here too (GitHub's
+# machines may get YouTube's anti-bot screen; the records say it).
+on:
+  push:
+    branches: [spike/ytmusic-engine]
+defaults:
+  run:
+    shell: bash
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile && bun run build
+      - run: cargo build -p linea --example ytm_probe --features ytm-probe,tauri/custom-protocol
+      - run: mkdir bin && cp target/debug/examples/ytm_probe* bin/ && ls bin && tar -czf ytm-probe-${{ runner.os }}.tgz -C bin .
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ytm-probe-${{ runner.os }}
+          path: ytm-probe-${{ runner.os }}.tgz
+      - run: LINEA_PROBE_DATA="$RUNNER_TEMP/ytm" bash scripts/ytm-probe/run.sh out || true
+        timeout-minutes: 12
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: ytm-probe-out-${{ runner.os }}
+          path: out

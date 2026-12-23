@@ -56,10 +56,16 @@ windows-core = "0.62"
 control = ["dep:webkit2gtk", "dep:tracing-subscriber"]
 # The embed gate (plan 5, Task 1): only the `embed_gate` example, never the app.
 embed-gate = []
+# The YouTube Music page spike: only the `ytm_probe` example, never the app.
+ytm-probe = ["tauri/unstable"]
 
 [[example]]
 name = "embed_gate"
 required-features = ["embed-gate"]
+
+[[example]]
+name = "ytm_probe"
+required-features = ["ytm-probe"]
 
 [dev-dependencies]
 tempfile = "3"
