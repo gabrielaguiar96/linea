@@ -34,7 +34,7 @@ A janela da sonda copia a principal: transparente, sem bordas, sempre no topo, *
 | Álbum, playlist e mix pela página | sim | sim | falta medir |
 | Vídeo bloqueado, privado e removido | sim: 524, 417 e 430 ms | sim: 485, 378 e 329 ms | falta medir |
 | 5 trocas com a janela minimizada | sim, 5 de 5 em 599 s | sim, 5 de 5 em 763 s (duas músicas passaram do trecho previsto, provável anúncio no fim) | falta medir |
-| 5 trocas com a janela tapada por outra | sim, 5 de 5 em 789 s (a primeira música só começou depois de mais de 400 s de anúncio) | sim, 5 de 5 em 740 s | falta medir |
+| 5 trocas com a janela tapada por outra | sim, 5 de 5 em 1.045 s (passou dos 10 minutos por causa dos anúncios) | sim, 5 de 5 em 740 s | falta medir |
 | A folha do Google abre | sim, em 2,2 s, sem recusa | sim, em 6,2 s (14,6 s na primeira vez), sem recusa | sim (CI), em 2,1 s |
 | Aceita o login | falta medir (é do dono) | falta medir (é do dono) | já medido antes, com a conta do dono |
 | Cookie e dados da página ficam depois de fechar | sim (cookie de teste) | sim (cookie de teste) | o login ficou, medido antes |
@@ -52,6 +52,7 @@ cantos de baixo); esses foram conferidos a olho, na captura ampliada.
 | Memória sem a página | 195 MB | 55 MB | falta medir |
 | Início aberto, parado | 612 MB (página: 332) | 255 a 299 MB (página: 172 a 196) | falta medir |
 | Tocando | 779 MB (página: 498) | 243 a 349 MB (página: 166 a 203) | falta medir |
+| Tapado, do começo ao fim das 5 trocas | 700 → 899 MB em 17 minutos, com pico de 937: cresceu, com 3 blocos de anúncio no meio; causa não investigada | 212 a 297 MB, sem crescer | falta medir |
 | Minimizado por 10 minutos | 648 a 673 MB, sem crescer | 211 a 308 MB, sem crescer | falta medir |
 
 Linux: PSS de todos os processos da sonda. Windows: memória privada em uso de todos. A sonda é um build de
