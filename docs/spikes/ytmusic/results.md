@@ -52,7 +52,7 @@ cantos de baixo); esses foram conferidos a olho, na captura ampliada.
 | Memória sem a página | 195 MB | 55 MB | falta medir |
 | Início aberto, parado | 612 MB (página: 332) | 255 a 299 MB (página: 172 a 196) | falta medir |
 | Tocando | 779 MB (página: 498) | 243 a 349 MB (página: 166 a 203) | falta medir |
-| Tapado, do começo ao fim das 5 trocas | 700 → 899 MB em 17 minutos, com pico de 937: cresceu, com 3 blocos de anúncio no meio; causa não investigada | 212 a 297 MB, sem crescer | falta medir |
+| Tapado, do começo ao fim das 5 trocas | 700 → 899 MB em 17 minutos, com pico de 937: cresceu, com anúncios entre as músicas; causa não investigada | 212 a 297 MB, sem crescer | falta medir |
 | Minimizado por 10 minutos | 648 a 673 MB, sem crescer | 211 a 308 MB, sem crescer | falta medir |
 
 Linux: PSS de todos os processos da sonda. Windows: memória privada em uso de todos. A sonda é um build de
