@@ -1,7 +1,8 @@
 // The veil: the black the cover's backdrop needs on top of its own darkening so that white text keeps
 // its floors (the look's `floors`, and the queue's orange reason at the meta floor) on the lightest part of
 // the cover, for either look (`BACKDROP`, blurred, and the column's `SHARP_BACKDROP`, which never needs any:
-// `readsCover`), and the single reader of a cover's cells.
+// `readsCover`), the cover's own colour the blurred look is tinted with (`coverTone`), and the single reader
+// of a cover's cells.
 
 import { artworkDataUrl } from "./artwork";
 import { type RGB, contrastRatio, over, relativeLuminance } from "./contrast";
@@ -96,13 +97,68 @@ export function veilFloors(look: BackdropLook): { ink: RGB; alpha: number; min: 
   return [...Object.values(look.floors).map(({ alpha, min }) => ({ ink: WHITE, alpha, min })), { ink: reason, alpha: 1, min: look.floors.meta.min }];
 }
 
+const chroma = ({ r, g, b }: RGB): number => Math.max(r, g, b) - Math.min(r, g, b);
+
+/** Under this mean chroma a cover has no colour of its own: the noise of a black-and-white picture, a speck of a logo. */
+const TONE_MIN_CHROMA = 0.025;
+/** Under this saturation (chroma over the brightest channel) the mean is a grey or a near-white. */
+const TONE_MIN_SATURATION = 0.1;
+
 /**
- * Whether every floor holds over `cell` once the look's brightness, the lightest black of its gradient
+ * The cover's own colour: the mean of its cells, each weighed by its chroma (how far it is from grey), so
+ * the white and grey parts do not wash it out and a nearly black one, whose hue is noise, hardly counts.
+ * `null` for a cover with no colour (black and white, or nearly white): its backdrop stays neutral, never
+ * a made-up colour.
+ */
+export function coverTone(cells: RGB[]): RGB | null {
+  let total = 0;
+  const sum: RGB = { r: 0, g: 0, b: 0 };
+  for (const cell of cells) {
+    const weight = chroma(cell);
+    total += weight;
+    sum.r += cell.r * weight;
+    sum.g += cell.g * weight;
+    sum.b += cell.b * weight;
+  }
+  if (cells.length === 0 || total / cells.length < TONE_MIN_CHROMA) return null;
+  const tone: RGB = { r: sum.r / total, g: sum.g / total, b: sum.b / total };
+  return chroma(tone) / Math.max(tone.r, tone.g, tone.b) < TONE_MIN_SATURATION ? null : tone;
+}
+
+/** The luma of the CSS blend modes (Compositing and Blending Level 1), which is not the WCAG luminance. */
+const luma = ({ r, g, b }: RGB): number => 0.3 * r + 0.59 * g + 0.11 * b;
+
+/**
+ * `cell` under a layer of `tone` at `amount` in the `color` blend mode (`mix-blend-mode: color`), as the
+ * browser draws it: the tone's hue and saturation at the cell's luma, brought back into range (`ClipColor`),
+ * mixed over the cell. No tone: the cell.
+ */
+export function tinted(cell: RGB, tone: RGB | null, amount: number): RGB {
+  if (tone === null || amount <= 0) return cell;
+  const light = luma(cell);
+  const shift = light - luma(tone);
+  const moved: RGB = { r: tone.r + shift, g: tone.g + shift, b: tone.b + shift };
+  const least = Math.min(moved.r, moved.g, moved.b);
+  const most = Math.max(moved.r, moved.g, moved.b);
+  // Toward the luma, by as much as brings the channel furthest out back to 0 or 1.
+  let keep = 1;
+  if (least < 0) keep = Math.min(keep, light / (light - least));
+  if (most > 1) keep = Math.min(keep, (1 - light) / (most - light));
+  const clip = (channel: number) => light + (channel - light) * keep;
+  return over({ r: clip(moved.r), g: clip(moved.g), b: clip(moved.b) }, amount, cell);
+}
+
+/** A cell as the look draws it, before any black: darkened (`brightness`), then with the cover's colour over it (`tone`). */
+function drawnCell(cell: RGB, tone: RGB | null, look: BackdropLook): RGB {
+  return tinted({ r: cell.r * look.brightness, g: cell.g * look.brightness, b: cell.b * look.brightness }, tone, look.tone);
+}
+
+/**
+ * Whether every floor holds over `drawn` (`drawnCell`) once the lightest black of the look's gradient
  * (`lightestVeil`: text may sit anywhere) and `extra` black are on it.
  */
-function floorsHold(cell: RGB, extra: number, look: BackdropLook): boolean {
-  const lit: RGB = { r: cell.r * look.brightness, g: cell.g * look.brightness, b: cell.b * look.brightness };
-  const bg = over(BLACK, extra, over(BLACK, lightestVeil(look), lit));
+function floorsHold(drawn: RGB, extra: number, look: BackdropLook): boolean {
+  const bg = over(BLACK, extra, over(BLACK, lightestVeil(look), drawn));
   const bgLuminance = relativeLuminance(bg);
   return veilFloors(look).every(({ ink, alpha, min }) => contrastRatio(relativeLuminance(over(ink, alpha, bg)), bgLuminance) >= min);
 }
@@ -175,24 +231,23 @@ export function blurCells(cells: RGB[], cols: number, sigma: number): RGB[] {
 
 /**
  * The extra black, from 0 to `BACKDROP.maxExtra` in steps of 0.01: the least that makes every floor
- * hold over the brightest cell (the lightest is the one that decides), once the cells are blurred as
- * the look draws them (`blurCells`, `sigma` cells over the look's grid, `cols` across; 0, the raw grid),
- * under the lightest black of the look's gradient. The model ignores `saturate`; if a capture fails a
+ * hold over every cell, once the cells are blurred as the look draws them (`blurCells`, `sigma` cells over
+ * the look's grid, `cols` across; 0, the raw grid), darkened and tinted with the cover's own colour
+ * (`tone`: the whole cover's, `lookTone`; unless given, `coverTone` of these cells; the tint keeps the luma, not the luminance, so the brightest cell of the
+ * cover is not always the brightest drawn), under the lightest black of the look's gradient. The model
+ * ignores `saturate`; if a capture fails a
  * light cover that the model passes, one margin is added to every floor, never a fix per cover.
  */
-export function veilFor(cells: RGB[], sigma = 0, look: BackdropLook = BACKDROP): number {
-  const brightest = brightestOf(blurCells(cells, look.cols, sigma));
-  if (brightest === null) return BACKDROP.maxExtra;
-  if (!floorsHold(brightest, STEPS / 100, look)) return BACKDROP.maxExtra;
-  // The ratio only grows with the black, so the least passing step is found by bisection.
-  let lo = -1;
-  let hi = STEPS;
-  while (hi - lo > 1) {
-    const mid = Math.floor((lo + hi) / 2);
-    if (floorsHold(brightest, mid / 100, look)) hi = mid;
-    else lo = mid;
+export function veilFor(cells: RGB[], sigma = 0, look: BackdropLook = BACKDROP, tone: RGB | null = look.tone > 0 ? coverTone(cells) : null): number {
+  if (cells.length === 0) return BACKDROP.maxExtra;
+  // The ratio only grows with the black: each cell takes up where the ones before it left it.
+  let step = 0;
+  for (const cell of blurCells(cells, look.cols, sigma)) {
+    const drawn = drawnCell(cell, tone, look);
+    while (step < STEPS && !floorsHold(drawn, step / 100, look)) step++;
+    if (step === STEPS) break;
   }
-  return hi / 100;
+  return step / 100;
 }
 
 /** The cover reads, by what is read and `src`: the backdrop's cells (`coverCells`) and the no-lyrics
@@ -262,17 +317,20 @@ export function coverTopScrim(src: string, cols: number): Promise<Stamp<number> 
 
 /**
  * A cover's cells on the grid of each look that reads the cover (`readsCover`), 0..1 (`grids`; `null` for a
- * grid that could not be read, and for a look that never reads the cover), and the picture they were read
- * from (`null` when none was).
+ * grid that could not be read, and for a look that never reads the cover), the picture they were read
+ * from (`null` when none was), and the cover's own colour (`coverTone`; `null` with none). The colour is the
+ * whole cover's, not that of the 16:9 middle the YouTube mode shows of a square one: a cover has the same
+ * colour on every surface, the drawings' (the gears' paper is brown; their middle alone is red).
  */
-export type LookCells = { grids: Record<BackdropLookName, RGB[] | null>; picture: Picture | null };
+export type LookCells = { grids: Record<BackdropLookName, RGB[] | null>; picture: Picture | null; tone: RGB | null };
 
 /**
  * A cover's cells on the grid of every look that reads the cover, read when the cover loads (`coverCells`,
  * or `read` in a test) and stamped with `src`: a window that changes look (a resize across the column's
  * width) finds them already read, so its veil is the cover's own from the first frame, never the darkest
  * while a grid is read. The column's sharp look never reads the cover (its veil is 0 on any cover), so a
- * cover is read once, on the blurred look's 16 × 16 grid, whatever the window shows.
+ * cover is read once, on the blurred look's 16 × 16 grid, whatever the window shows; for the YouTube mode
+ * (16:9), once more, whole, for its colour (a thumbnail's black bars have none, so they weigh nothing).
  */
 export async function lookCells(
   src: string,
@@ -280,13 +338,17 @@ export async function lookCells(
   read: typeof coverCells = coverCells,
 ): Promise<NonNullable<Stamp<LookCells>>> {
   const names = Object.keys(BACKDROP_LOOKS) as BackdropLookName[];
-  const reads = await Promise.all(names.map((name) => (BACKDROP_LOOKS[name].readsCover ? read(src, aspect, BACKDROP_LOOKS[name].cols) : null)));
+  const [whole, ...reads] = await Promise.all([
+    aspect === "square" ? null : read(src, "square", BACKDROP.cols),
+    ...names.map((name) => (BACKDROP_LOOKS[name].readsCover ? read(src, aspect, BACKDROP_LOOKS[name].cols) : null)),
+  ]);
   const grids = {} as LookCells["grids"];
   names.forEach((name, index) => {
     grids[name] = reads[index]?.value.cells ?? null;
   });
   const picture = reads.find((one) => one)?.value.picture ?? null;
-  return { key: src, value: { grids, picture } };
+  const coloured = aspect === "square" ? grids.blurred : (whole?.value.cells ?? null);
+  return { key: src, value: { grids, picture, tone: coloured && coverTone(coloured) } };
 }
 
 /** `lookVeil`'s answers per read grid, by look and σ in hundredths: a live resize asks again on every frame. */
@@ -302,15 +364,26 @@ const veils = new WeakMap<RGB[], Map<string, number>>();
  */
 export function lookVeil(read: Stamp<LookCells>, src: string | null, look: BackdropLookName, sigma: number, solve: typeof veilFor = veilFor): number {
   if (!BACKDROP_LOOKS[look].readsCover) return 0;
-  const cells = stamped(read, src)?.grids[look] ?? null;
-  if (cells === null) return BACKDROP.maxExtra;
+  const own = stamped(read, src);
+  const cells = own?.grids[look] ?? null;
+  if (own === null || cells === null) return BACKDROP.maxExtra;
   const hundredths = Math.round(sigma * 100);
   let known = veils.get(cells);
   if (known === undefined) veils.set(cells, (known = new Map()));
   const key = `${look}|${hundredths}`;
   let veil = known.get(key);
-  if (veil === undefined) known.set(key, (veil = solve(cells, hundredths / 100, BACKDROP_LOOKS[look])));
+  if (veil === undefined) known.set(key, (veil = solve(cells, hundredths / 100, BACKDROP_LOOKS[look], own.tone)));
   return veil;
+}
+
+/**
+ * The colour the backdrop mixes over the cover for `look` (the cover's own, `LookCells.tone`), only while
+ * the cells were read for this cover: `null` for a look with no colour (the column), a cover with none, one
+ * still loading or one that could not be read.
+ */
+export function lookTone(read: Stamp<LookCells>, src: string | null, look: BackdropLookName): RGB | null {
+  if (BACKDROP_LOOKS[look].tone <= 0) return null;
+  return stamped(read, src)?.tone ?? null;
 }
 
 /** The brightest of `cells`, by relative luminance; `null` when there is none. */

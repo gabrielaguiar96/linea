@@ -2,14 +2,16 @@
   import { untrack } from "svelte";
   import { BACKDROP, BACKDROP_LOOKS, type BackdropLookName, type LookFade, type LookSwitch, backdropFilter, switchLook, veilGradient } from "./look";
   import { type Stamp, stamped } from "./stamp";
-  import { type LookCells, blurInCells, lookCells, lookVeil } from "./veil";
+  import { type LookCells, blurInCells, lookCells, lookTone, lookVeil } from "./veil";
 
   /**
    * The window's one background, edge to edge: the cover (on YouTube, the video's thumbnail) drawn by its
    * `look` (`BACKDROP_LOOKS`), enlarged past its edges, under the look's black gradient, plus the extra
    * black the cover's brightest cell needs (`veilFor`, on the look's grid blurred as this window's size
    * draws the picture read, at its own shape, `blurInCells`) so white text keeps its floors anywhere on it.
-   * - `blurred` (every surface but the column): blurred, saturated and darkened, under 10% to 30% of black.
+   * - `blurred` (every surface but the column): blurred, saturated and darkened, with the cover's own colour
+   *   mixed over it (`lookTone`, a layer in the `color` blend mode, so its white and grey parts take that
+   *   colour; none on a cover with no colour), under 10% to 30% of black.
    * - `sharp` (the column, owner 2026-12-17): the cover nearly sharp and darkened, under a gradient that
    *   strengthens toward the bottom block. It never needs extra black (`readsCover`).
    *
@@ -65,6 +67,9 @@
   /** A look's veil for these cells at this size; a grid that could not be read gets the darkest. */
   const veilOf = (name: BackdropLookName) => lookVeil(read, src, name, blurInCells(width, height, stamped(read, src)?.picture ?? null, aspect, BACKDROP_LOOKS[name]));
   const veil = $derived(veilOf(look));
+  /** The cover's own colour, as CSS: the blurred look's, the only one with a colour (`tone`). */
+  const tone = $derived(lookTone(read, src, "blurred"));
+  const toneCss = $derived(tone && `rgb(${[tone.r, tone.g, tone.b].map((channel) => Math.round(channel * 255)).join(" ")})`);
 
   /** The look asked for and the fade running, if any (`switchLook`). Raw: it only changes whole. */
   let looks = $state.raw<LookSwitch>({ shown: untrack(() => look), fade: null, armed: false });
@@ -128,6 +133,9 @@
     <div class="backdrop__look" data-look={name} bind:this={layerOf[name]} style:opacity={fadeOf(name)?.from} use:fading={fadeOf(name)}>
       {#if ready && src}
         <img class="backdrop__art" {src} alt="" style:filter={backdropFilter(drawn)} style:transform="scale({drawn.scale})" />
+        {#if toneCss && drawn.tone > 0}
+          <div class="backdrop__layer backdrop__tone" data-backdrop-tone style:background={toneCss} style:opacity={drawn.tone}></div>
+        {/if}
         <div class="backdrop__layer" style:background="rgba(0,0,0,{veilOf(name)})"></div>
       {/if}
       <div class="backdrop__layer" style:background={veilGradient(drawn)}></div>
@@ -150,8 +158,13 @@
     width: 100%;
     height: 100%;
   }
+  /* Its own blending context: the colour is mixed with this look's cover only, not with a look under it. */
   .backdrop__look {
     overflow: hidden;
+    isolation: isolate;
+  }
+  .backdrop__tone {
+    mix-blend-mode: color;
   }
   .backdrop__art {
     object-fit: cover;
