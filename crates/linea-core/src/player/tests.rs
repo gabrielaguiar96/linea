@@ -28,6 +28,8 @@ fn queue_of(ids: &[&str]) -> Queue {
     Queue { items: ids.iter().map(|id| item(id)).collect(), ..Queue::default() }
 }
 
+/// A report as the frame sends it, of its load's first end when it is an ENDED. Its load is the last one sent
+/// ([`Framed::report`]), unless the test names another.
 fn report(id: &str, state: ReportedState, position_ms: u64, at_ms: u64) -> PlayerReport {
     PlayerReport {
         video_id: id.into(),
@@ -38,11 +40,17 @@ fn report(id: &str, state: ReportedState, position_ms: u64, at_ms: u64) -> Playe
         error: None,
         error_code: None,
         rate_permille: None,
-        load_id: None,
+        load_id: 0,
+        ends: u64::from(state == ReportedState::Ended),
         title: None,
         author: None,
         ad: false,
     }
+}
+
+/// The second end of its load.
+fn ended_again(id: &str, at_ms: u64) -> PlayerReport {
+    PlayerReport { ends: 2, ..report(id, ReportedState::Ended, 200_000, at_ms) }
 }
 
 fn failed(id: &str, code: u16) -> PlayerReport {
@@ -54,9 +62,31 @@ fn load(id: &str, play: bool, start_ms: u64) -> PlayerCommand {
     PlayerCommand::Load { video_id: id.into(), play, start_ms, load_id: 0 }
 }
 
+/// The player with its frame: a report that names no load is of the last one sent.
+struct Framed {
+    player: YouTubePlayer,
+    last_load: Arc<AtomicU64>,
+}
+
+impl std::ops::Deref for Framed {
+    type Target = YouTubePlayer;
+    fn deref(&self) -> &YouTubePlayer {
+        &self.player
+    }
+}
+
+impl Framed {
+    fn report(&self, mut report: PlayerReport) {
+        if report.load_id == 0 {
+            report.load_id = self.last_load.load(Ordering::SeqCst);
+        }
+        self.player.report(report);
+    }
+}
+
 /// A player with a sink and a persist that record what they get, on a wall clock at `T` until moved.
 struct Rig {
-    player: YouTubePlayer,
+    player: Framed,
     commands: Arc<Mutex<Vec<PlayerCommand>>>,
     saved: Arc<Mutex<Vec<Queue>>>,
     clock: Arc<AtomicU64>,
@@ -67,15 +97,21 @@ impl Rig {
         let commands = Arc::new(Mutex::new(Vec::new()));
         let saved = Arc::new(Mutex::new(Vec::new()));
         let clock = Arc::new(AtomicU64::new(T));
-        let (sent, kept, now) = (commands.clone(), saved.clone(), clock.clone());
+        let last_load = Arc::new(AtomicU64::new(0));
+        let (sent, kept, now, loaded) = (commands.clone(), saved.clone(), clock.clone(), last_load.clone());
         let player = YouTubePlayer::with_own_cell(
             queue,
-            Arc::new(move |command| sent.lock().unwrap().push(command)),
+            Arc::new(move |command| {
+                if let PlayerCommand::Load { load_id, .. } = &command {
+                    loaded.store(*load_id, Ordering::SeqCst);
+                }
+                sent.lock().unwrap().push(command);
+            }),
             Arc::new(move |queue: &Queue| kept.lock().unwrap().push(queue.clone())),
             OwnCell::default(),
         )
         .with_clock(Arc::new(move || now.load(Ordering::SeqCst)));
-        Self { player, commands, saved, clock }
+        Self { player: Framed { player, last_load }, commands, saved, clock }
     }
 
     /// Moves the wall clock to `ms`.
@@ -607,12 +643,12 @@ fn the_player_writes_its_author_in_the_own_cell() {
     player.show();
     player.frame_ready(player.state().session);
     player.queue(QueueOp::Play { index: 0 });
-    player.report(PlayerReport { author: Some("  Ed Sheeran ".into()), ..report("a", ReportedState::Playing, 0, T) });
+    player.report(PlayerReport { load_id: 1, author: Some("  Ed Sheeran ".into()), ..report("a", ReportedState::Playing, 0, T) });
     assert_eq!(cell.names().0.as_deref(), Some("Ed Sheeran"));
     player.leave();
     player.hide();
     assert_eq!(cell.names().0.as_deref(), Some("Ed Sheeran"), "leaving and hiding keep it");
-    player.report(PlayerReport { author: Some("Someone else".into()), ..report("b", ReportedState::Playing, 0, T) });
+    player.report(PlayerReport { load_id: 1, author: Some("Someone else".into()), ..report("b", ReportedState::Playing, 0, T) });
     assert_eq!(cell.names().0.as_deref(), Some("Ed Sheeran"), "an ignored report changes nothing");
 }
 
@@ -755,7 +791,7 @@ fn quit_never_waits_for_a_delivery_and_its_save_is_the_last() {
     player.show();
     player.frame_ready(player.state().session);
     player.queue(QueueOp::Play { index: 0 });
-    player.report(report("a", ReportedState::Playing, 60_000, T));
+    player.report(PlayerReport { load_id: 1, ..report("a", ReportedState::Playing, 60_000, T) });
     // Leaving the mode saves 60 s; playing `b` from the closed mode shows the window (blocked) and
     // queues the save of the queue at `b`.
     player.leave();
@@ -808,7 +844,7 @@ fn a_save_made_while_quit_delivers_its_stop_is_never_overwritten_by_an_older_one
     player.show();
     player.frame_ready(player.state().session);
     player.queue(QueueOp::Play { index: 0 });
-    player.report(report("a", ReportedState::Playing, 60_000, T + 1_000));
+    player.report(PlayerReport { load_id: 1, ..report("a", ReportedState::Playing, 60_000, T + 1_000) });
     let quitting = { let player = player.clone(); std::thread::spawn(move || player.quit()) };
     entered.recv().unwrap();
     player.queue(QueueOp::Move { from: 0, to: 1 });
@@ -845,7 +881,7 @@ fn quit_saves_where_the_video_was_while_another_thread_delivers() {
     player.show();
     player.frame_ready(player.state().session);
     player.queue(QueueOp::Play { index: 0 });
-    player.report(report("a", ReportedState::Playing, 60_000, T + 1_000));
+    player.report(PlayerReport { load_id: 1, ..report("a", ReportedState::Playing, 60_000, T + 1_000) });
     // Another thread is delivering a Seek, and its sink has not returned.
     let seeking = { let player = player.clone(); std::thread::spawn(move || player.act(PlaybackAction::Seek(70_000), T)) };
     entered.recv().unwrap();
@@ -913,7 +949,7 @@ fn the_own_cell_takes_the_loading_items_channel() {
     player.frame_ready(player.state().session);
     player.queue(QueueOp::Play { index: 0 });
     assert!(cell.matches("Linea Records"), "the Load is out: the item's channel, before any report");
-    player.report(PlayerReport { author: Some("EdSheeranVEVO".into()), ..report("a", ReportedState::Playing, 0, T) });
+    player.report(PlayerReport { load_id: 1, author: Some("EdSheeranVEVO".into()), ..report("a", ReportedState::Playing, 0, T) });
     assert!(cell.matches("EdSheeranVEVO"));
     assert!(cell.matches("Ed Sheeran"), "the reported author, read as a channel name");
     assert!(!cell.matches("Linea Records"), "once a report names the author, the search's names go");
@@ -941,7 +977,7 @@ fn the_own_cell_takes_every_artist_a_byline_names_until_the_first_report() {
     assert!(cell.matches("ArtistBVEVO") && cell.matches("Artist A & Artist B"));
     assert!(!cell.matches("Artist") && !cell.matches("Artist C - Topic"));
     // The report names the author: that is the session's name now, and the byline's go.
-    player.report(PlayerReport { author: Some("Artist A - Topic".into()), ..report("a", ReportedState::Playing, 0, T) });
+    player.report(PlayerReport { load_id: 1, author: Some("Artist A - Topic".into()), ..report("a", ReportedState::Playing, 0, T) });
     assert!(cell.matches("Artist A - Topic") && cell.matches("Artist A"));
     assert!(!cell.matches("Artist B") && !cell.matches("Artist A & Artist B"));
 }
@@ -1035,7 +1071,7 @@ fn a_stale_report_never_skips_a_repeated_video() {
     rig.at(T + 1_000);
     rig.player.report(report("x", ReportedState::Ended, 200_000, T + 1_000));
     assert_eq!(rig.take(), [load("x", true, 0)]);
-    rig.player.report(report("x", ReportedState::Ended, 200_000, T + 900));
+    rig.player.report(PlayerReport { load_id: 1, ..report("x", ReportedState::Ended, 200_000, T + 900) });
     assert_eq!(rig.take(), [], "read before the second copy's Load: about the first copy");
     assert_eq!(rig.player.state().current, Some(1));
     rig.player.report(report("x", ReportedState::Playing, 0, T + 1_200));
@@ -1389,12 +1425,12 @@ fn a_late_error_of_the_previous_load_never_marks_the_new_item() {
     rig.take();
     // `a`'s error arrives after `b`'s Load: the frame tags it with `a`'s load. Here it names `b` (the
     // id is checked apart): the tag alone drops it.
-    rig.player.report(PlayerReport { load_id: Some(first), position_at_ms: T + 100, ..failed("b", 150) });
+    rig.player.report(PlayerReport { load_id: first, position_at_ms: T + 100, ..failed("b", 150) });
     assert_eq!(rig.take(), [], "no advance");
     let state = rig.player.state();
     assert_eq!((state.current, state.status.clone(), state.queue[1].unplayable), (Some(1), PlayerStatus::Loading, None));
     // `b`'s own error marks it and the queue goes on.
-    rig.player.report(PlayerReport { load_id: Some(second), position_at_ms: T + 200, ..failed("b", 150) });
+    rig.player.report(PlayerReport { load_id: second, position_at_ms: T + 200, ..failed("b", 150) });
     assert_eq!(rig.player.state().queue[1].unplayable, Some(Unplayable::EmbedBlocked));
     assert_eq!(rig.take(), [load("c", true, 0)]);
 }
@@ -1408,7 +1444,7 @@ fn a_late_error_never_marks_the_same_video_played_again() {
     rig.at(T + 1_000);
     rig.player.report(report("x", ReportedState::Ended, 200_000, T + 1_000));
     assert_eq!(rig.take(), [load("x", true, 0)]);
-    rig.player.report(PlayerReport { load_id: Some(1), position_at_ms: T + 1_100, ..failed("x", 101) });
+    rig.player.report(PlayerReport { load_id: 1, position_at_ms: T + 1_100, ..failed("x", 101) });
     assert_eq!(rig.take(), []);
     assert_eq!(rig.player.state().queue[1].unplayable, None);
 }
@@ -2513,7 +2549,7 @@ fn a_late_error_of_an_earlier_load_changes_nothing() {
         rig.player.report(now);
         let before = (rig.player.state(), rig.player.current());
         rig.take();
-        rig.player.report(PlayerReport { ad: about_an_ad, position_at_ms: T + 300, load_id: Some(1), ..failed("a", 150) });
+        rig.player.report(PlayerReport { ad: about_an_ad, position_at_ms: T + 300, load_id: 1, ..failed("a", 150) });
         assert_eq!((rig.player.state(), rig.player.current()), before);
         assert_eq!(rig.player.act(PlaybackAction::Seek(5_000), T + 300), !now_an_ad);
     }
@@ -2681,7 +2717,7 @@ fn the_end_before_a_replay_does_not_end_the_replay() {
     assert_eq!(rig.take(), [], "the radio waits for its end");
     // It plays, and its own end counts, however soon.
     rig.player.report(report("a", ReportedState::Playing, 0, T + 195_200));
-    rig.player.report(report("a", ReportedState::Ended, 200_000, T + 195_400));
+    rig.player.report(ended_again("a", T + 195_400));
     assert_eq!(rig.take(), [load("r1", true, 0)]);
     // With another song waiting: it is not skipped to.
     let (rig, _) = played_again(&["b"]);
@@ -2712,7 +2748,7 @@ fn the_end_before_a_seek_into_an_ended_song_does_not_end_it_again() {
         };
         let rig = back();
         rig.player.report(report("a", ReportedState::Playing, 50_000, T + 195_200));
-        rig.player.report(report("a", ReportedState::Ended, 200_000, T + 195_900));
+        rig.player.report(ended_again("a", T + 195_900));
         assert_eq!(rig.take(), [load("r1", true, 0)], "{action:?}: its own end");
         let rig = back();
         rig.player.report(report("a", ReportedState::Ended, 200_000, T + 196_000));
@@ -2727,7 +2763,7 @@ fn the_end_before_the_same_video_is_loaded_again_does_not_end_it() {
     rig.at(T + 1_000);
     rig.player.report(report("x", ReportedState::Ended, 200_000, T + 1_000));
     assert_eq!(rig.take(), [load("x", true, 0)]);
-    rig.player.report(report("x", ReportedState::Ended, 200_000, T + 1_050));
+    rig.player.report(PlayerReport { load_id: 1, ..report("x", ReportedState::Ended, 200_000, T + 1_050) });
     assert_eq!((rig.take(), rig.player.state().current), (vec![], Some(1)));
     rig.player.report(report("x", ReportedState::Buffering, 0, T + 1_100));
     rig.player.report(report("x", ReportedState::Ended, 200_000, T + 1_200));
@@ -2763,6 +2799,183 @@ fn removing_a_song_that_ended_or_failed_only_cues_the_next() {
     assert_eq!(rig.take(), [load("b", false, 0)]);
 }
 
+/// Going back into a song that ended paused, and it plays: it is a song that plays, at once.
+#[test]
+fn a_song_that_plays_after_a_seek_from_its_end_goes_on() {
+    for action in [PlaybackAction::Seek(199_700), PlaybackAction::Previous] {
+        let back = || {
+            let rig = playing(&["a"], 0);
+            assert!(rig.player.act(PlaybackAction::Pause, T));
+            rig.player.report(report("a", ReportedState::Paused, 100_000, T + 200));
+            rig.player.report(report("a", ReportedState::Ended, 200_000, T + 5_000));
+            rig.player.add(items(&["b"]), false, false);
+            rig.at(T + 10_000);
+            assert!(rig.player.act(action, T + 10_000));
+            rig.player.report(report("a", ReportedState::Playing, 199_700, T + 10_200));
+            rig
+        };
+        each_way_out(&format!("{action:?}"), back, T + 10_500, true, false);
+        let rig = back();
+        rig.take();
+        rig.player.report(ended_again("a", T + 10_500));
+        assert_eq!(rig.take(), [load("b", true, 0)], "{action:?}: its own end, however soon");
+    }
+}
+
+/// A song that ended and then stays paused is a paused song, whoever took it off its end.
+#[test]
+fn a_song_that_stays_paused_after_its_end_never_starts_the_next_one() {
+    for state in [ReportedState::Paused, ReportedState::Cued] {
+        for action in [None, Some(PlaybackAction::Seek(30_000)), Some(PlaybackAction::Previous), Some(PlaybackAction::Play)] {
+            let paused = || {
+                let rig = playing(&["a"], 0);
+                rig.player.report(report("a", ReportedState::Ended, 200_000, T));
+                rig.player.add(items(&["b"]), false, false);
+                rig.at(T + 5_000);
+                if let Some(action) = action {
+                    assert!(rig.player.act(action, T + 5_000));
+                }
+                for k in 1..=12 {
+                    rig.player.report(report("a", state, 30_000, T + 5_000 + k * 250));
+                }
+                rig
+            };
+            each_way_out(&format!("{state:?} after {action:?}"), paused, T + 60_000, false, false);
+        }
+    }
+}
+
+/// A load that waited for the frame is one load: its end is its own, however short the song.
+#[test]
+fn a_short_song_that_waited_for_the_frame_ends_as_any_other() {
+    let short = |rig: &Rig| {
+        rig.at(T + 100);
+        rig.player.frame_ready(rig.player.state().session);
+        rig.take();
+        rig.player.report(report("a", ReportedState::Cued, 0, T + 300));
+        rig.player.report(report("a", ReportedState::Ended, 400, T + 500));
+        rig.take()
+    };
+    let rig = Rig::new(queue_of(&["a", "b"]));
+    rig.player.queue(QueueOp::Play { index: 0 });
+    assert_eq!(short(&rig), [load("b", true, 0)], "the first load of the app");
+    for close in [YouTubePlayer::leave as fn(&YouTubePlayer), YouTubePlayer::hide] {
+        let rig = playing(&["a", "b"], 0);
+        close(&rig.player);
+        assert!(rig.player.act(PlaybackAction::Play, T));
+        assert_eq!(short(&rig), [load("b", true, 0)], "the same song, in the next frame");
+    }
+}
+
+/// The last song cannot play: the queue is at its end, whatever is asked of that song or read of its error
+/// screen, and the radio goes on from there. Only the song playing after all says otherwise.
+#[test]
+fn a_last_song_that_cannot_play_leaves_the_queue_at_its_end() {
+    for started in [true, false] {
+        for action in [None, Some(PlaybackAction::Seek(0)), Some(PlaybackAction::Previous), Some(PlaybackAction::Play)] {
+            let marked = || {
+                let rig = playing(&["x", "a"], 0);
+                rig.player.queue(QueueOp::Play { index: 1 });
+                rig.player.queue(QueueOp::Remove { index: 0 });
+                let request = rig.player.take_radio_request().unwrap().id;
+                if started {
+                    rig.player.report(report("a", ReportedState::Playing, 0, T + 200));
+                }
+                rig.player.report(PlayerReport { position_at_ms: T + 300, ..failed("a", 5) });
+                if let Some(action) = action {
+                    assert!(rig.player.act(action, T + 400));
+                }
+                for at in [T + 500, T + 750, T + 1_000 + UNSTARTED_LIMIT_MS] {
+                    rig.at(at);
+                    rig.player.report(report("a", ReportedState::Unstarted, 0, at));
+                    assert_eq!(rig.player.state().status, PlayerStatus::Ended, "started: {started}, {action:?}");
+                }
+                rig.take();
+                (rig, request)
+            };
+            let (rig, request) = marked();
+            rig.player.radio(request, Ok(items(&["r1"])));
+            assert_eq!(rig.take(), [load("r1", true, 0)], "started: {started}, {action:?}");
+            let (rig, _) = marked();
+            rig.player.report(report("a", ReportedState::Playing, 0, T + 20_000));
+            assert_eq!((rig.player.state().status, rig.player.state().queue[0].unplayable), (PlayerStatus::Playing, None));
+        }
+    }
+}
+
+/// The frame says ENDED every 250 ms: a song added after the end waits for a play.
+#[test]
+fn an_end_counts_once() {
+    let rig = playing(&["a"], 0);
+    rig.player.report(report("a", ReportedState::Ended, 200_000, T));
+    rig.player.add(items(&["b"]), false, false);
+    for k in 1..=8 {
+        rig.at(T + k * 250);
+        rig.player.report(report("a", ReportedState::Ended, 200_000, T + k * 250));
+    }
+    assert_eq!((rig.take(), rig.player.state().status), (vec![], PlayerStatus::Ended));
+    // An ENDED that is no end of this load: none was counted.
+    let rig = playing(&["a", "b"], 0);
+    rig.player.report(PlayerReport { ends: 0, ..report("a", ReportedState::Ended, 200_000, T + 250) });
+    assert_eq!((rig.take(), rig.player.state().status), (vec![], PlayerStatus::Playing));
+}
+
+/// The next song may be the same video: removing the current one still goes on to it.
+#[test]
+fn removing_the_first_of_two_copies_goes_on_to_the_second() {
+    for play in [true, false] {
+        let rig = playing(&["x", "x"], 0);
+        if !play {
+            assert!(rig.player.act(PlaybackAction::Pause, T));
+        }
+        rig.take();
+        rig.player.queue(QueueOp::Remove { index: 0 });
+        assert_eq!(rig.take(), [load("x", play, 0)]);
+    }
+    // Another one leaves: the current one goes on where it is.
+    let rig = playing(&["x", "x"], 1);
+    rig.player.queue(QueueOp::Remove { index: 0 });
+    assert_eq!((rig.take(), rig.player.state().status), (vec![], PlayerStatus::Playing));
+}
+
+/// An ad before the song played again takes none of the time it has to leave its end.
+#[test]
+fn an_ad_before_a_replay_does_not_make_the_old_end_a_new_one() {
+    let rig = playing(&["a"], 0);
+    rig.player.report(report("a", ReportedState::Ended, 200_000, T));
+    rig.player.add(items(&["b"]), false, false);
+    assert!(rig.player.act(PlaybackAction::Play, T));
+    rig.take();
+    rig.player.report(ad(ReportedState::Playing, 0, T + 100));
+    rig.player.report(ad(ReportedState::Playing, 14_900, T + 15_000));
+    rig.player.report(report("a", ReportedState::Ended, 200_000, T + 15_250));
+    assert_eq!(rig.take(), []);
+    rig.player.report(report("a", ReportedState::Ended, 200_000, T + 16_000));
+    assert_eq!(rig.take(), [load("b", true, 0)], "it never left its end");
+}
+
+/// What the player still says of the load before is dropped, whatever it says, also of the same video.
+#[test]
+fn a_report_of_an_earlier_load_changes_nothing() {
+    use ReportedState::*;
+    for play in [true, false] {
+        for states in [vec![Playing, Ended], vec![Paused, Ended], vec![Buffering], vec![Cued], vec![Unstarted]] {
+            let rig = playing(&["x", "x", "y"], 0);
+            if !play {
+                assert!(rig.player.act(PlaybackAction::Pause, T));
+            }
+            rig.player.queue(if play { QueueOp::Play { index: 1 } } else { QueueOp::Remove { index: 0 } });
+            rig.take();
+            let before = (rig.player.state(), rig.player.current());
+            for (k, &state) in states.iter().enumerate() {
+                rig.player.report(PlayerReport { load_id: 1, ..report("x", state, 200_000, T + 10 + k as u64) });
+            }
+            assert_eq!((rig.player.state(), rig.player.current()), before, "{states:?}, play: {play}");
+            assert_eq!(rig.take(), []);
+        }
+    }
+}
+
 #[test]
 fn the_new_fields_use_the_wire_names() {
     let rig = playing_with(&["a", "x"], 1, 0);
@@ -2770,6 +2983,9 @@ fn the_new_fields_use_the_wire_names() {
     assert_eq!((&state["autoplay"], &state["automatic"], &state["radio"], &state["ad"]), (&true.into(), &1.into(), &"idle".into(), &false.into()));
     let report: PlayerReport = serde_json::from_value(serde_json::json!({"videoId": "a", "state": "playing", "positionMs": 1, "positionAtMs": 2})).unwrap();
     assert!(!report.ad, "a report that does not say is of no ad");
+    assert_eq!((report.load_id, report.ends), (0, 0), "nor of any load, nor of an end");
+    let report: PlayerReport = serde_json::from_value(serde_json::json!({"videoId": "a", "state": "ended", "positionMs": 1, "positionAtMs": 2, "loadId": 7, "ends": 2})).unwrap();
+    assert_eq!((report.load_id, report.ends), (7, 2));
     for (status, name) in [(RadioStatus::Idle, "idle"), (RadioStatus::Loading, "loading"), (RadioStatus::Empty, "empty"), (RadioStatus::Failed, "failed")] {
         assert_eq!(serde_json::to_value(status).unwrap(), name);
     }
