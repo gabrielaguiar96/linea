@@ -2657,6 +2657,72 @@ fn a_song_asked_to_play_again_after_its_end_goes_on() {
     assert_eq!(drawn(&rig.player.state()), "[a] | r1");
 }
 
+/// The frame says ENDED every 250 ms until the play gets to the video: that is the end of the run before.
+#[test]
+fn the_end_before_a_replay_does_not_end_the_replay() {
+    let played_again = |others: &[&str]| {
+        let rig = playing(&["a"], 0);
+        let request = rig.player.take_radio_request().unwrap().id;
+        rig.player.report(report("a", ReportedState::Ended, 200_000, T + 190_000));
+        if !others.is_empty() {
+            rig.player.add(items(others), false, false);
+        }
+        rig.at(T + 195_000);
+        assert!(rig.player.act(PlaybackAction::Play, T + 195_000));
+        rig.take();
+        // On its way when the play was pressed, and the timer's before the video changes.
+        rig.player.report(report("a", ReportedState::Ended, 200_000, T + 194_950));
+        rig.player.report(report("a", ReportedState::Ended, 200_000, T + 195_050));
+        (rig, request)
+    };
+    let (rig, request) = played_again(&[]);
+    assert_eq!((rig.player.state().status, rig.player.state().loading_plays), (PlayerStatus::Loading, true));
+    rig.player.radio(request, Ok(items(&["r1"])));
+    assert_eq!(rig.take(), [], "the radio waits for its end");
+    // It plays, and its own end counts, however soon.
+    rig.player.report(report("a", ReportedState::Playing, 0, T + 195_200));
+    rig.player.report(report("a", ReportedState::Ended, 200_000, T + 195_400));
+    assert_eq!(rig.take(), [load("r1", true, 0)]);
+    // With another song waiting: it is not skipped to.
+    let (rig, _) = played_again(&["b"]);
+    assert_eq!(rig.take(), []);
+    rig.player.queue(QueueOp::Remove { index: 0 });
+    assert_eq!(rig.take(), [load("b", true, 0)]);
+    // The player that never leaves its end: once the play had its time, it is the end.
+    let (rig, _) = played_again(&["b"]);
+    rig.player.report(report("a", ReportedState::Ended, 200_000, T + 195_000 + 1_000));
+    assert_eq!(rig.take(), [load("b", true, 0)]);
+}
+
+/// The same video loaded again: the end of its run before, read after the `Load`, is not the new one's.
+#[test]
+fn the_end_before_the_same_video_is_loaded_again_does_not_end_it() {
+    let rig = playing(&["x", "x", "y"], 0);
+    rig.at(T + 1_000);
+    rig.player.report(report("x", ReportedState::Ended, 200_000, T + 1_000));
+    assert_eq!(rig.take(), [load("x", true, 0)]);
+    rig.player.report(report("x", ReportedState::Ended, 200_000, T + 1_050));
+    assert_eq!((rig.take(), rig.player.state().current), (vec![], Some(1)));
+    rig.player.report(report("x", ReportedState::Buffering, 0, T + 1_100));
+    rig.player.report(report("x", ReportedState::Ended, 200_000, T + 1_200));
+    assert_eq!(rig.take(), [load("y", true, 0)], "the second copy's own end");
+}
+
+/// A play over the next song, chosen with the mode closed: its cue waits for the frame, and plays.
+#[test]
+fn a_play_over_a_cue_that_waits_for_the_frame_plays_it() {
+    let rig = playing(&["a", "b", "c"], 0);
+    rig.player.leave();
+    assert!(rig.player.act(PlaybackAction::Next, T));
+    assert_eq!((rig.player.state().status, rig.player.state().current), (PlayerStatus::Paused, Some(1)));
+    assert!(rig.player.act(PlaybackAction::Play, T));
+    assert_eq!((rig.player.state().status, rig.player.state().loading_plays), (PlayerStatus::Loading, true));
+    rig.player.queue(QueueOp::Remove { index: 1 });
+    rig.take();
+    rig.player.frame_ready(rig.player.state().session);
+    assert_eq!(rig.take(), [load("c", true, 0)]);
+}
+
 /// An end, or a failure, is where the queue stopped: removing that song only cues the next one.
 #[test]
 fn removing_a_song_that_ended_or_failed_only_cues_the_next() {
