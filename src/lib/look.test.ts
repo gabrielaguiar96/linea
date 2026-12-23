@@ -279,7 +279,7 @@ describe("the backdrop by surface", () => {
       "linear-gradient(to bottom, rgba(0,0,0,0.25) 0%, rgba(0,0,0,0.2) 20%, rgba(0,0,0,0.35) 55%, rgba(0,0,0,0.75) 76%, rgba(0,0,0,0.88) 100%)",
     );
     // Every other surface: as before.
-    expect(backdropFilter(BACKDROP)).toBe("blur(60px) saturate(1.6) brightness(0.58)");
+    expect(backdropFilter(BACKDROP)).toBe("blur(60px) saturate(1.6) brightness(0.4)");
     expect(veilGradient(BACKDROP)).toBe("linear-gradient(to bottom, rgba(0,0,0,0.1) 0%, rgba(0,0,0,0.3) 100%)");
   });
 });

@@ -92,6 +92,8 @@ export const WIDE_COVER = {
   /** The artist's white, as the bottom block's. */
   artistAlpha: BOTTOM_BLOCK.artistAlpha,
   artistGap: 2,
+  /** The title's and the artist's line box. */
+  lineHeight: 1.25,
   progressGap: BOTTOM_BLOCK.rowGap,
 } as const;
 
@@ -338,6 +340,12 @@ export type BackdropLook = {
   readonly scale: number;
   readonly cols: number;
   readonly veil: readonly (readonly [number, number])[];
+  /**
+   * How much of the cover's own colour (`coverTone`) is mixed over the darkened cover, as a layer in the
+   * `color` blend mode (which keeps the luma): the cover's grey and white parts take it instead of staying
+   * grey. 0: none.
+   */
+  readonly tone: number;
   /** What the veil guarantees over this backdrop, and what the gallery measures it by (`data-floors`). */
   readonly floors: RoleFloors;
   /**
@@ -350,13 +358,15 @@ export type BackdropLook = {
 
 /**
  * The cover's backdrop on every surface but the column (side by side, the YouTube mode, the bar, the
- * no-lyrics screen): blurred, saturated and darkened, under a veil from 10% at the top to 30% at the
- * bottom. Under 60 px of blur a 16 × 16 grid is enough.
+ * no-lyrics screen): blurred, saturated and darkened, with half of the cover's own colour over it (owner's
+ * drawings, 2026-12-23: a white or grey part of the cover showed as a grey fog), under a veil from 10% at
+ * the top to 30% at the bottom. Under 60 px of blur a 16 × 16 grid is enough.
  */
 export const BACKDROP = {
   blurPx: 60,
   saturate: 1.6,
-  brightness: 0.58,
+  brightness: 0.4,
+  tone: 0.5,
   scale: 1.25,
   cols: 16,
   veil: [
