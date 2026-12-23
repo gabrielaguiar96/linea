@@ -121,6 +121,7 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "youtube-failed-960x600": YT_FIXED,
   "youtube-blocked": YT_BLOCKED,
   "youtube-min": YT_BELOW,
+  "youtube-min-tall": YT_BELOW,
   "youtube-lyrics-resolving": YT_BESIDE,
   "youtube-nolyrics": YT_NO_LYRICS,
   "youtube-nolyrics-below": YT_NO_LYRICS,

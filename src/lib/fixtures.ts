@@ -135,6 +135,15 @@ const LONG_LINES: FixtureLine[] = [PFB_LINES[0], PFB_LINES[1], { ...PFB_LINES[2]
 /** A linha atual de 60 caracteres, que quebra em três fileiras a 30 px na coluna de 380. */
 const THREE_ROW_LINES: FixtureLine[] = [PFB_LINES[0], PFB_LINES[1], { ...PFB_LINES[2], text: "Everything falls into place when the whole choir sings along" }, PFB_LINES[3], PFB_LINES[4]];
 
+/** A linha atual que quebra em quatro fileiras a 22 px na janela mínima do modo YouTube (480 px): 104 px, a área toda da letra. */
+const FOUR_ROW_LINES: FixtureLine[] = [
+  PFB_LINES[0],
+  PFB_LINES[1],
+  { ...PFB_LINES[2], text: "Everything falls into place when the whole choir sings along and nobody in the room remembers the winter before it all began" },
+  PFB_LINES[3],
+  PFB_LINES[4],
+];
+
 /**
  * A linha de cima da atual em duas e três fileiras no painel ao lado do vídeo (a 960 × 600 e a 810 × 536 da
  * captura do Mac do CI), como a galeria as mede nos dois tamanhos: "Everyone to a" / "season, every heart" /
@@ -611,6 +620,8 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   },
   /** A janela mínima do modo (480×536): o vídeo de 480×270, a linha de informação e a letra num painel de 146. */
   "youtube-min": { ...BASE, name: "youtube-min", cover: COVERS.dark, surface: "youtube", lines: SONG_LINES, youtube: YT_PLAYING },
+  /** Na janela mínima, uma linha atual de quatro fileiras, que toma a área toda: inteira até o pé, sem derreter. */
+  "youtube-min-tall": { ...BASE, name: "youtube-min-tall", cover: COVERS.dark, surface: "youtube", lines: FOUR_ROW_LINES, youtube: YT_PLAYING },
   /** Título, canal e uma linha de 120 caracteres sem espaço: reticências na linha de informação, a letra quebra no painel. */
   "youtube-long": { ...BASE, name: "youtube-long", cover: COVERS.dark, surface: "youtube", lines: LONG_LINES, youtube: YT_LONG },
   /** A busca da barra na janela comum, na coluna (tela 10): no retângulo da letra, embaixo da barra, com o bloco de baixo à vista. */

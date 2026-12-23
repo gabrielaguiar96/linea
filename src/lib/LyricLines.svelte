@@ -238,14 +238,18 @@
     const nearest = up >= 0 ? rows.slice(0, up + 1).reverse().filter((row, distance) => distance === 0 || (fillAbove && inView(row))) : [];
     const top = nearest.length > 0 ? linesAbove(nearest.map((row) => rowsOf(row, element)), view, fades.top) : null;
     const column = leads ? columnBottom(rows.map((row, index) => (index >= next && row.offsetTop < end ? unitsOf(row) : boxOf(row))), view, fades.bottom, next) : null;
-    /** How much of a row across the scroller's end shows inside it; 0 with none there. */
+    /** The current line, while the lyrics follow it: it never melts at an end, however long (`openBottom`). */
+    const held = following && current >= 0 ? rows[current] : null;
+    /** How much of a row across the scroller's end shows inside it, the held line's aside; 0 with none there. */
     const crossing = Math.max(
       0,
-      ...rows.flatMap((row) => (row.offsetTop < end && row.offsetTop + row.offsetHeight > end ? rowsOf(row, element) : [])).map((one) => (one.top < end - 0.5 && one.top + one.height > end + 0.5 ? end - one.top : 0)),
+      ...rows.flatMap((row) => (row !== held && row.offsetTop < end && row.offsetTop + row.offsetHeight > end ? rowsOf(row, element) : [])).map((one) => (one.top < end - 0.5 && one.top + one.height > end + 0.5 ? end - one.top : 0)),
     );
-    const open = keepNext ? { bottom: column?.bottom ?? fades.bottom, end: FADE.shape } : openBottom(crossing, fades.bottom, linePx * LYRICS.lineHeight);
+    const open = keepNext ? { bottom: column?.bottom ?? fades.bottom, end: FADE.shape } : openBottom(crossing, fades.bottom, linePx * LYRICS.lineHeight, held === null ? Infinity : end - held.offsetTop - held.offsetHeight);
     const length = open.bottom;
-    const lengthTop = top !== null && top !== "gone" ? top.top : fades.top;
+    const fadeTop = top !== null && top !== "gone" ? top.top : fades.top;
+    // Nor at the top, where a line that fills the area starts at its very edge.
+    const lengthTop = held === null ? fadeTop : Math.min(fadeTop, Math.max(0, held.offsetTop - view.top));
     const pastTop = first !== undefined && first.offsetTop < view.top - 0.5;
     const reach = keepNext && synced ? length : 0;
     const below = last !== undefined && last.offsetTop + last.offsetHeight > end - reach + 0.5;

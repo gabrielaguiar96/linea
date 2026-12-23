@@ -82,6 +82,12 @@ describe("playingLayout", () => {
 
   test("no_current_line_or_one_near_the_top_scrolls_to_the_top", () => {
     expect(anchorScrollTop(null, 0.5, 300)).toBe(0);
+    // Four rows in the 104 px of the YouTube mode's smallest window: whole, not 10 px down and cut at the end.
+    expect(anchorScrollTop({ offsetTop: 400, offsetHeight: 104 }, 0.5, 104, 10)).toBe(400);
+    // Beside the video, its top at the anchor: up by what it would pass the end.
+    expect(anchorScrollTop({ offsetTop: 400, offsetHeight: 260 }, 0.4, 333, 40, "top")).toBe(327);
+    // Taller than the area: from its first row.
+    expect(anchorScrollTop({ offsetTop: 400, offsetHeight: 160 }, 0.5, 104, 10)).toBe(400);
     expect(anchorScrollTop({ offsetTop: 20, offsetHeight: 40 }, 0.5, 300)).toBe(0);
   });
 
