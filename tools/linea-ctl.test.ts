@@ -44,6 +44,12 @@ describe("buildRequest", () => {
     expect(buildRequest(["eval", "window.innerWidth"]).body).toEqual({ expression: "window.innerWidth" });
   });
 
+  test("window --drag resizes with the button held", () => {
+    expect(buildRequest(["window", "--drag", "1100x480"])).toEqual({ method: "POST", path: "/__linea_control/window", body: { drag: { width: 1100, height: 480 } } });
+    expect(() => buildRequest(["window", "--drag", "wide"])).toThrow();
+    expect(() => buildRequest(["window", "--drag"])).toThrow();
+  });
+
   test("window --hide goes through the close button's path", () => {
     expect(buildRequest(["window", "--hide"])).toEqual({ method: "POST", path: "/__linea_control/window", body: { hide: true } });
   });

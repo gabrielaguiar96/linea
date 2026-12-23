@@ -54,6 +54,9 @@ pub enum ControlRequest {
     /// The window's logical size, and whether it is visible and minimized.
     WindowGet,
     WindowSet { width: u32, height: u32 },
+    /// Resizes as the person dragging the border does: the button counts as held (`pointer::held`) until
+    /// the page has seen the new size, then as released.
+    WindowDrag { width: u32, height: u32 },
     /// Hides the window through `hide_main`, the close button's path.
     WindowHide,
     /// Minimizes the window as the person's minimize does: nothing tells the player, which learns it
@@ -84,14 +87,21 @@ pub enum RouteError {
     BadRequest(String),
 }
 
-/// `{width, height}` resizes; `{hide: true}` hides; `{minimize: true}` minimizes. Anything else,
+/// `{width, height}` resizes; `{drag: {width, height}}` resizes with the mouse button held; `{hide: true}` hides; `{minimize: true}` minimizes. Anything else,
 /// `{"width":420}`, `{"hide":false}` and `{"minimize":false}` included, is a bad request.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum WindowBody {
     Resize { width: u32, height: u32 },
+    Drag { drag: DragBody },
     Hide { hide: bool },
     Minimize { minimize: bool },
+}
+
+#[derive(Deserialize)]
+struct DragBody {
+    width: u32,
+    height: u32,
 }
 
 #[derive(Deserialize)]
@@ -158,6 +168,7 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
         ("GET", Some("window")) => Ok(ControlRequest::WindowGet),
         ("POST", Some("window")) => match serde_json::from_str(body).map_err(bad)? {
             WindowBody::Resize { width, height } => Ok(ControlRequest::WindowSet { width, height }),
+            WindowBody::Drag { drag } => Ok(ControlRequest::WindowDrag { width: drag.width, height: drag.height }),
             WindowBody::Hide { hide: true } => Ok(ControlRequest::WindowHide),
             WindowBody::Hide { hide: false } => Err(RouteError::BadRequest("only {\"hide\": true} hides the window".into())),
             WindowBody::Minimize { minimize: true } => Ok(ControlRequest::WindowMinimize),
@@ -278,9 +289,15 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             }
             None => (400, serde_json::json!({ "error": format!("{video_id} is not a YouTube video id") }).to_string()),
         },
+        Ok(ControlRequest::WindowDrag { width, height }) => {
+            if crate::pointer::held::during(|| set_window_size(app, width, height)) {
+                (204, String::new())
+            } else {
+                (500, r#"{"error":"the page did not follow the drag (is the YouTube mode open, at another size?)"}"#.into())
+            }
+        }
         Ok(ControlRequest::WindowSet { width, height }) => {
-            let resized = app.get_webview_window("main").is_some_and(|w| w.set_size(tauri::LogicalSize::new(width, height)).is_ok());
-            if resized {
+            if set_window_size(app, width, height) {
                 (204, String::new())
             } else {
                 (500, r#"{"error":"window not resized"}"#.into())
@@ -289,6 +306,10 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
         Err(RouteError::NotFound) => (404, r#"{"error":"not found"}"#.into()),
         Err(RouteError::BadRequest(message)) => (400, serde_json::json!({ "error": message }).to_string()),
     }
+}
+
+fn set_window_size(app: &AppHandle, width: u32, height: u32) -> bool {
+    app.get_webview_window("main").is_some_and(|w| w.set_size(tauri::LogicalSize::new(width, height)).is_ok())
 }
 
 /// The audio the sync gets for the player's video `video_id`; `None` when that is not a video id.

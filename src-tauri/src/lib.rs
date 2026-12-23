@@ -1,6 +1,7 @@
 mod app_state;
 mod media_commands;
 mod player;
+mod pointer;
 mod settings;
 mod window;
 #[cfg(feature = "control")]
@@ -13,6 +14,7 @@ pub use player::frame;
 use app_state::{get_state, start_ticker, AppContext};
 use media_commands::{artwork_data_url, control_media, retry_lyrics};
 use player::commands::{hide_main, player_add, player_choose, player_config, player_frame_ready, player_mode, player_queue, player_report, player_search};
+use pointer::pointer_pressed;
 use settings::{get_settings, set_settings};
 use tauri::Manager;
 
@@ -31,6 +33,7 @@ pub fn run() {
         set_settings,
         player_mode,
         hide_main,
+        pointer_pressed,
         player_frame_ready,
         player_search,
         player_queue,
@@ -50,6 +53,7 @@ pub fn run() {
         set_settings,
         player_mode,
         hide_main,
+        pointer_pressed,
         player_frame_ready,
         player_search,
         player_queue,
@@ -59,7 +63,10 @@ pub fn run() {
         player_config
     ]);
     let app = builder
-        .on_window_event(window::hide_on_close)
+        .on_window_event(|window, event| {
+            pointer::note_resize(window, event);
+            window::hide_on_close(window, event);
+        })
         .setup(|app| {
             // The player's sink needs the handle, and everything after counts on the context and
             // on `main` (created here, not from the config, to have its `on_new_window`).

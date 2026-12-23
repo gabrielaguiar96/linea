@@ -5,6 +5,7 @@ import { dockLockAfterResize, isDockSurface } from "./dock";
 import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
 import type { LyricsStatus } from "./state";
 import { twoColumnProgress } from "./twoColumn";
+import { fitPlayer } from "../player/fit";
 import { PLAYER_DEFAULT_SIZE, PLAYER_MIN_SIZE } from "../player/layout";
 
 export type Surface = "idle" | "column" | "wide" | "bar" | "nolyrics" | "youtube";
@@ -144,7 +145,7 @@ export async function enterPlayerWindow(ops: PlayerWindowOps, target: Size): Pro
   }
 }
 
-/** The YouTube mode's size to remember: whole pixels, never below the mode's minimum. */
+/** The YouTube mode's size to remember: whole pixels, never below the mode's minimum, the height as it is. */
 export function playerSizeToKeep(size: Size): [number, number] {
   return [Math.max(PLAYER_MIN_SIZE.width, Math.round(size.width)), Math.max(PLAYER_MIN_SIZE.height, Math.round(size.height))];
 }
@@ -175,8 +176,9 @@ export function dockedSettings<S extends WindowSettings>(settings: S, tall: Size
 
 /**
  * Entering the YouTube mode: where to come back to (from the mini-player, the size before it, as
- * `dock()` does; otherwise the current size) and the size to open at, never below the mode's
- * minimum (a saved size from an older build, or a hand-edited settings file).
+ * `dock()` does; otherwise the current size) and the size to open at: the saved one, never below the
+ * mode's minimum (an older build's, or a hand-edited settings file) and hugging the content
+ * (`fitPlayer`, the width leading: 960 × 600 opens at 960 × 480).
  */
 export function playerEntry(input: {
   size: Size;
@@ -188,5 +190,5 @@ export function playerEntry(input: {
   const [width, height] = playerSizeToKeep(
     input.lastPlayerSize ? { width: input.lastPlayerSize[0], height: input.lastPlayerSize[1] } : PLAYER_DEFAULT_SIZE,
   );
-  return { back, target: { width, height } };
+  return { back, target: fitPlayer({ width, height }, { width, height }) };
 }

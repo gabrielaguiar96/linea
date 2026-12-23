@@ -93,6 +93,12 @@ mod tests {
             Ok(ControlRequest::Click("[data-action=playPause]".into()))
         );
         assert!(matches!(route("POST", "/__linea_control/window", r#"{"width":420}"#), Err(RouteError::BadRequest(_))));
+        // `window --drag`: a resize with the button held; a drag with no size is refused, never a plain resize.
+        assert_eq!(
+            route("POST", "/__linea_control/window", r#"{"drag":{"width":1100,"height":480}}"#),
+            Ok(ControlRequest::WindowDrag { width: 1100, height: 480 })
+        );
+        assert!(matches!(route("POST", "/__linea_control/window", r#"{"drag":{"width":1100}}"#), Err(RouteError::BadRequest(_))));
         // `window --hide`: the close button's path; only `true` hides.
         assert_eq!(route("POST", "/__linea_control/window", r#"{"hide":true}"#), Ok(ControlRequest::WindowHide));
         assert!(matches!(route("POST", "/__linea_control/window", r#"{"hide":false}"#), Err(RouteError::BadRequest(_))));

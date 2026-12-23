@@ -32,6 +32,7 @@ import { startLrclibFake } from "../media/lrclib-fake";
 import { startToneServer } from "../media/tone-server";
 import { COMPACT_SIZE } from "../../src/lib/autoCompact";
 import { STRINGS } from "../../src/lib/i18n";
+import { PLAYER_DEFAULT_SIZE, besideHeight } from "../../src/player/layout";
 import { RESULT_CARD_HEIGHT } from "../../src/player/searchFit";
 import { lineaE2ELyrics } from "./lyrics-fake";
 import { SYNC_PILL_BAND } from "../../src/lib/syncPill";
@@ -119,7 +120,7 @@ async function openMode() {
 }
 
 /** The mode's first size (`PLAYER_DEFAULT_SIZE`). */
-const PLAYER_DEFAULT: [number, number] = [960, 600];
+const PLAYER_DEFAULT: [number, number] = [PLAYER_DEFAULT_SIZE.width, PLAYER_DEFAULT_SIZE.height];
 /** The window a test sizes itself to for the regular window's surfaces (one column). */
 const COLUMN = { width: 600, height: 600 };
 const settingsFile = () => join(process.env.LINEA_CONFIG_DIR ?? "", "settings.json");
@@ -349,7 +350,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect(await evaluate("String(document.querySelectorAll('[data-result-index] [data-action=resultAdd]').length)")).toBe("4");
     // Its ＋ at the card's right, on the title's row, and no card taller for it.
     const placed = JSON.parse(await evaluate(ADD_PLACEMENT));
-    console.log(`MEASURE add ${process.platform} 960x600: ${JSON.stringify(placed)}`);
+    console.log(`MEASURE add ${process.platform} 960x480: ${JSON.stringify(placed)}`);
     expectAddPlacement(placed, "beside", 4);
     // "Play" on the first result: added next and played, in one step; the lyrics' 3 s run from the click.
     const sent = Date.now();
@@ -445,13 +446,14 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     const read = seen.read!;
     console.log(`MEASURE bands ${process.platform} 1100x600: ${JSON.stringify(read)}`);
     expect(read.hits).toBe(25);
-    // Over the video and under the strip (the 89 px the height leaves over, 44 and 45: the composition
-    // centred), then left and right of the video and the strip with its 13 px gap (`playerLayout`).
+    // A size the program gave, so nothing fits it: the panel gives way to 320 and the video grows (748 × 421),
+    // and of the 46 px left a third is over the video and the rest under the strip; then the 16 px left and
+    // right of the video and the strip with its 13 px gap (`playerLayout`).
     expect(read.bands).toEqual([
-      { drag: true, top: true, clear: true, height: 44 },
-      { drag: true, top: true, clear: true, height: 45 },
-      { drag: true, top: true, clear: true, height: 463 },
-      { drag: true, top: true, clear: true, height: 463 },
+      { drag: true, top: true, clear: true, height: 15 },
+      { drag: true, top: true, clear: true, height: 31 },
+      { drag: true, top: true, clear: true, height: 506 },
+      { drag: true, top: true, clear: true, height: 506 },
     ]);
   }, TEST_LIMIT);
 
@@ -921,17 +923,17 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     });
     expect(JSON.parse(await evaluate(CARD_FILTERS))).toEqual([]);
     expect(youtube!.pictureHits()).toContain("/yt3/lineasong01=w544-h544-l90-rj");
-    // A narrow card: beside at 810 × 536 (the panel's 298 px column, which gives way so the video keeps
+    // A narrow card: beside at 810 × 423 (the panel's 298 px column, which gives way so the video keeps
     // its 16 px inset), where the badge, the channel and the length share the subtitle's line. The length
     // stays whole.
-    expect(await windowAt({ width: 810, height: 536 })).toBe(true);
-    expect(await laidOutAt({ width: 810, height: 536 })).toBe(true);
+    expect(await windowAt({ width: 810, height: 423 })).toBe(true);
+    expect(await laidOutAt({ width: 810, height: 423 })).toBe(true);
     expect(await until(async () => (JSON.parse(await evaluate(RESULT_LENGTHS)) as { layout: string }).layout === "beside")).toBe(true);
     await Bun.sleep(300);
     expect(JSON.parse(await evaluate(RESULT_LENGTHS))).toEqual({ layout: "beside", lengths: [["· 0:20", true]] });
     // The ＋ stays at the right, on the title's row, in the narrow card too (the panel's 298 px).
     const narrow = JSON.parse(await evaluate(ADD_PLACEMENT));
-    console.log(`MEASURE add ${process.platform} 810x536: ${JSON.stringify(narrow)}`);
+    console.log(`MEASURE add ${process.platform} 810x423: ${JSON.stringify(narrow)}`);
     expect(narrow.panel).toBe(298);
     expectAddPlacement(narrow, "beside", 1);
     // Chosen, it plays as any video does.
@@ -1050,6 +1052,43 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect((await ctl("click", ".yt__strip [data-action=previous]")).code).toBe(0);
     expect(await playerIs("playing", "lineaplay01")).toBe(true);
     expect((await state()).player?.current).toBe(0);
+  }, TEST_LIMIT);
+
+  test("the_window_hugs_the_content_once_the_border_is_released", async () => {
+    await reset();
+    // From the mini-player of nothing playing, where leaving goes back to.
+    await openMode();
+    const opened = { width: PLAYER_DEFAULT[0], height: PLAYER_DEFAULT[1] };
+    expect(await windowIs(opened)).toBe(true);
+    // Dragged wider: the height follows.
+    const wider = { width: 1100, height: besideHeight(1100) };
+    expect((await ctl("window", "--drag", "1100x480")).code).toBe(0);
+    expect(await windowIs(wider)).toBe(true);
+    // Dragged taller only: the width follows.
+    expect((await ctl("window", "--drag", "1100x560")).code).toBe(0);
+    expect(await until(async () => {
+      const { width, height } = await windowInfo();
+      return height === 560 && besideHeight(width) === 560;
+    })).toBe(true);
+    // A size the program gave is not fitted: the controls stack under the progress instead.
+    expect((await ctl("window", "--size", "960x600")).code).toBe(0);
+    expect(await laidOutAt({ width: 960, height: 600 })).toBe(true);
+    await Bun.sleep(QUIET_MS);
+    expect(await windowIs({ width: 960, height: 600 })).toBe(true);
+    expect(await evaluate("document.querySelector('[data-strip-shape]')?.dataset.stripShape ?? ''")).toBe("stack");
+    // That size, remembered, opens hugging the content.
+    expect((await ctl("player", "leave")).code).toBe(0);
+    expect(await until(async () => (await surface()) !== "youtube" && JSON.stringify(settings().lastPlayerSize) === "[960,600]")).toBe(true);
+    await openMode();
+    expect(await windowIs(opened)).toBe(true);
+    // Left right after the release, before the fit: the window goes back, and nothing resizes it after.
+    expect((await ctl("window", "--drag", "1200x500")).code).toBe(0);
+    expect((await ctl("player", "leave")).code).toBe(0);
+    expect(await until(async () => (await surface()) !== "youtube")).toBe(true);
+    const back = COMPACT_SIZE;
+    expect(await windowIs(back)).toBe(true);
+    await Bun.sleep(QUIET_MS);
+    expect(await windowIs(back)).toBe(true);
   }, TEST_LIMIT);
 
   test("bar_to_player_and_back_keeps_the_bar_locked", async () => {

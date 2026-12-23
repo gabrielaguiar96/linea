@@ -3,7 +3,7 @@
   // ported ones; this file only derives their props and turns their gestures into `control_media`.
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
-  import { LogicalSize, getCurrentWindow } from "@tauri-apps/api/window";
+  import { LogicalPosition, LogicalSize, currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount, untrack } from "svelte";
   import DockBar from "./lib/DockBar.svelte";
   import FloatingPanel from "./lib/FloatingPanel.svelte";
@@ -12,6 +12,7 @@
   import PlayingTwoCol from "./lib/PlayingTwoCol.svelte";
   import { activeLineId } from "./lib/activeLine";
   import { artworkDataUrl } from "./lib/artwork";
+  import { createFitSession, keepOnScreen } from "./player/fit";
   import { COMPACT_DEBOUNCE_MS, COMPACT_SIZE, restoreStillValid } from "./lib/autoCompact";
   import { DOCK_DEFAULT_HEIGHT, nextLyricLine } from "./lib/dock";
   import { fixtureFor } from "./lib/fixtures";
@@ -288,8 +289,44 @@
     untrack(() => (youtube ? enterPlayerSize() : leavePlayerSize()));
   });
 
+  /** This stay's fit of the window to its content (spec 10.1): after the person lets go of the border. */
+  let fit: ReturnType<typeof createFitSession> | null = null;
+
+  function startFit() {
+    const appWindow = getCurrentWindow();
+    /** The screen's work area, in the page's own sizes. */
+    const workArea = async () => {
+      const monitor = await currentMonitor();
+      if (monitor === null) return null;
+      const at = monitor.workArea.position.toLogical(monitor.scaleFactor);
+      const room = monitor.workArea.size.toLogical(monitor.scaleFactor);
+      return { x: at.x, y: at.y, width: room.width, height: room.height };
+    };
+    const session = createFitSession({
+      pressed: () => invoke<boolean>("pointer_pressed"),
+      bounds: async () => (await workArea()) ?? { width: Infinity, height: Infinity },
+      locked: async () => (await appWindow.isFullscreen()) || (await appWindow.isMaximized()),
+      wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      resize: async (next) =>
+        inWindow(async () => {
+          // The mode may have been left while this waited its turn.
+          if (fit !== session) return;
+          const before = { ...size };
+          await resize(next);
+          if (next.width <= before.width && next.height <= before.height) return;
+          const area = await workArea();
+          if (area === null || fit !== session) return;
+          const at = (await appWindow.outerPosition()).toLogical(await appWindow.scaleFactor());
+          const to = keepOnScreen(at, before, next, area);
+          if (to.x !== at.x || to.y !== at.y) await appWindow.setPosition(new LogicalPosition(to.x, to.y));
+        }),
+    });
+    fit = session;
+  }
+
   function enterPlayerSize() {
     leaveGuard = "off";
+    startFit();
     inWindow(async () => {
       const appWindow = getCurrentWindow();
       const { back, target } = playerEntry({ size, compact: compactApplied, sizeBeforeCompact, lastPlayerSize: settings.lastPlayerSize });
@@ -305,10 +342,15 @@
         },
         target,
       );
+      // Where the first drag starts from, even when opening changed nothing.
+      fit?.resized({ ...size });
     });
   }
 
   function leavePlayerSize() {
+    // First: a fit still waiting for the release never touches the window this goes back to.
+    fit?.stop();
+    fit = null;
     leaveGuard = "leaving";
     inWindow(async () => {
       const appWindow = getCurrentWindow();
@@ -399,6 +441,7 @@
     const stop = fixture ? Promise.resolve(() => {}) : listen<WireState>("linea://state", (event) => onState(event.payload));
     const onResize = () => {
       size = { width: window.innerWidth, height: window.innerHeight };
+      fit?.resized({ ...size });
       // Dragging the bar taller than a bar is leaving the bar; growing into the YouTube mode, and the
       // window still at the player's size while leaving it, are not.
       const after = resizeEvent({ surface, locked: settings.dockLocked, height: size.height, guard: leaveGuard });
