@@ -23,9 +23,9 @@ A referência é `assets/2026-12-23-youtube-music/prototipo.html` (clicável; ca
 5. **Minimizar** só minimiza, e a música continua. O mini-player de vídeo saiu.
 6. **Reprodução automática** ligada, com botão na fila que o Linea lembra. O que entra com + toca antes das automáticas; escolher uma música na busca ou no início troca as automáticas; desligar tira as que esperam; limpar a fila não muda o botão; 5 músicas seguidas que não tocam param a fila com um aviso. [dono]
 
-**Qual tela abre** [autor, a confirmar pelo dono]: ao abrir o app sem nada tocando, o Início. Com algo tocando em qualquer player, a letra, como hoje, e a casinha leva ao Início. Quando outro player para, fica a tela compacta "Nada tocando", com o botão que leva ao Início: a janela, que está sempre na frente, não cresce sozinha.
+**Qual tela abre** [dono, 2026-12-23]: ao abrir o app sem nada tocando, o Início. Com algo tocando em qualquer player, a letra, como hoje, e a casinha leva ao Início. Quando outro player para, fica a tela compacta "Nada tocando", com o botão que leva ao Início: a janela, que está sempre na frente, não cresce sozinha.
 
-**Fechar (X)** [autor, a confirmar pelo dono]: continua parando a música, como decidido em 2026-12-08. Só minimizar mudou.
+**Fechar (X)** [dono, 2026-12-23]: continua parando a música, como decidido em 2026-12-08. Só minimizar mudou.
 
 **Cartões de álbum, playlist e mix** [autor]: são a maior parte do Início de quem entrou (medido: 29 de 53) e tocam como os de música. O clique toca a primeira faixa, e as outras entram na fila como escolhidas.
 
