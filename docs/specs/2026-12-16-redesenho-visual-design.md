@@ -289,7 +289,7 @@ O dono testou o modo YouTube a 960 × 600 e disse: "tem muito espaço vazio aind
 
 ### 10.3 Como se verifica
 
-- Um portão de faixa vazia substitui o de sobras iguais: em toda captura do modo YouTube e do lado a lado, nenhuma faixa vazia acima ou abaixo do conteúdo passa de 10% da altura da janela, e nenhuma faixa ao lado do vídeo passa de 16 px na disposição embaixo. O mesmo limite vale numa varredura da função de layout, de 480 a 1920 de largura.
+- Um portão de faixa vazia substitui o de sobras iguais: em toda captura do modo YouTube e do lado a lado, nenhuma faixa vazia acima ou abaixo do conteúdo passa de 10% da altura da janela, e nenhuma faixa ao lado do vídeo passa de 16 px (ao lado, até o painel). Embaixo, o vídeo começa no pé da barra e o painel termina no pé da janela. O mesmo limite vale numa varredura da função de layout, de 480 a 1920 de largura.
 - A galeria ganha 1280 × 800 e 1440 × 900, no modo YouTube e no lado a lado.
 - O dono vê a galeria e testa ao vivo antes do merge.
 

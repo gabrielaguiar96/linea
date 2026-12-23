@@ -335,8 +335,9 @@ export const EMPTY_SIDE = 16;
 /**
  * No big empty band (spec 10.3; the owner's, 2026-12-23: "tem muito espaço vazio ainda", with the leftover
  * split evenly, which the gate before this one asked for): between the top bar and the video (or the side by
- * side's cover), and under what ends its block, at most 10% of the window's height; below the video, at most
- * 16 px at each of its sides. In the YouTube mode beside the video the lyrics take the whole height at its
+ * side's cover), and under what ends its block, at most 10% of the window's height; at each side of the video, at
+ * most 16 px (beside it, up to the panel). Below, the video starts at the bar's foot and the panel ends at the
+ * window's. In the YouTube mode beside the video the lyrics take the whole height at its
  * right, from the bar to the window's foot, and the sync pill, when shown, sits `pillTop` under the bar.
  * Nothing to say on another surface.
  */
@@ -351,18 +352,24 @@ export function emptyBandFailures(boxes: PlayerBoxes, pillTop: number): string[]
     if (px > limit + EDGE_TOLERANCE) out.push(`empty band: ${round(px)} px ${where} (at most ${round(limit)})`);
   };
   band("over the content", top.y - bar, most);
+  /** Its foot at the window's. */
+  const toTheFoot = (name: string, box: Rect | null) => {
+    if (box && Math.abs(box.y + box.height - boxes.height) > EDGE_TOLERANCE) out.push(`empty band: ${name} at ${round(box.y + box.height)} (want the window's foot, ${boxes.height})`);
+  };
+  if (layout !== "wide") band("at the video's left", top.x, EMPTY_SIDE);
   if (layout === "below") {
-    band("at the video's left", top.x, EMPTY_SIDE);
+    if (Math.abs(top.y - bar) > EDGE_TOLERANCE) out.push(`empty band: the video starts at ${round(top.y)} (want the bar's foot, ${round(bar)})`);
     band("at the video's right", boxes.width - top.x - top.width, EMPTY_SIDE);
     band("under the strip", panel.y - foot.y - foot.height, most);
+    toTheFoot("the panel ends", panel);
     return out;
   }
+  if (layout === "beside") band("between the video and the panel", panel.x - top.x - top.width, EMPTY_SIDE);
   band("under the content", boxes.height - foot.y - foot.height, most);
   if (layout === "wide") return out;
   if (Math.abs(panel.y - bar) > EDGE_TOLERANCE) out.push(`empty band: the panel starts at ${round(panel.y)} (want the bar's foot, ${round(bar)})`);
-  for (const [name, box] of [["the panel ends", panel], ["the lyrics end", scroller]] as const) {
-    if (box && Math.abs(box.y + box.height - boxes.height) > EDGE_TOLERANCE) out.push(`empty band: ${name} at ${round(box.y + box.height)} (want the window's foot, ${boxes.height})`);
-  }
+  toTheFoot("the panel ends", panel);
+  toTheFoot("the lyrics end", scroller);
   if (pill && Math.abs(pill.y - bar - pillTop) > EDGE_TOLERANCE) out.push(`empty band: the pill ${round(pill.y - bar)} px under the bar (want ${pillTop})`);
   return out;
 }
