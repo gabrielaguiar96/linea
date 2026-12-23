@@ -23,8 +23,9 @@ pub fn round(webview: &Webview, radius: f64, bottom: bool) {
     });
 }
 
-/// Only this webview draws without acceleration: accelerated, WebKitGTK 2.52 loses a video under a CSS
-/// `clip-path` (measured).
+/// Only this webview draws without acceleration: accelerated, WebKitGTK 2.52 shows a frame of the song
+/// before when the page comes into the window, and draws the video up to 27 px low while the window
+/// changes size (both measured).
 #[cfg(target_os = "linux")]
 pub fn soft(webview: &Webview) {
     use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
