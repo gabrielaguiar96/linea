@@ -1135,19 +1135,21 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     await openMode();
     const opened = { width: PLAYER_DEFAULT[0], height: PLAYER_DEFAULT[1] };
     expect(await windowIs(opened)).toBe(true);
+    // Every size here fits a 1024 × 768 screen, the CI's on macOS and Windows: a window wider than its screen
+    // is not fitted (spec 10.1; `fit.test.ts` covers the refusal).
     // Dragged wider: the height follows.
-    const wider = { width: 1100, height: besideHeight(1100) };
+    const wider = { width: 1000, height: besideHeight(1000) };
     await evaluate(RECORDER);
     const from = await now();
-    expect((await ctl("window", "--drag", "1100x480")).code).toBe(0);
+    expect((await ctl("window", "--drag", "1000x480")).code).toBe(0);
     const fitted = await windowIs(wider);
     console.log(`MEASURE fit ${process.platform}: ${await fitReport(from)}`);
     expect(fitted).toBe(true);
-    // Dragged taller only: the width follows.
-    expect((await ctl("window", "--drag", "1100x560")).code).toBe(0);
+    // Dragged shorter only: the width follows.
+    expect((await ctl("window", "--drag", "1000x440")).code).toBe(0);
     expect(await until(async () => {
       const { width, height } = await windowInfo();
-      return height === 560 && besideHeight(width) === 560;
+      return height === 440 && besideHeight(width) === 440;
     })).toBe(true);
     // A size the program gave is not fitted: the controls stack under the progress instead.
     expect((await ctl("window", "--size", "960x600")).code).toBe(0);
@@ -1161,7 +1163,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     await openMode();
     expect(await windowIs(opened)).toBe(true);
     // Left right after the release, before the fit: the window goes back, and nothing resizes it after.
-    expect((await ctl("window", "--drag", "1200x500")).code).toBe(0);
+    expect((await ctl("window", "--drag", "1000x500")).code).toBe(0);
     expect((await ctl("player", "leave")).code).toBe(0);
     expect(await until(async () => (await surface()) !== "youtube")).toBe(true);
     const back = COMPACT_SIZES.idle;
