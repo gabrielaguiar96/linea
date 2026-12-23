@@ -59,6 +59,10 @@ Prova, na sonda, o que o protótipo promete e ninguém mediu.
 - [ ] Windows numa máquina com IP residencial: todas as linhas da seção 3 da spec. macOS de novo, com o vídeo na camada do topo.
 - [ ] Memória da página: parada, tocando e minimizada por 10 minutos. Tempo de abrir até o Início e do clique até o som, 5 vezes cada.
 - [ ] Início deslogado: as prateleiras vêm com capa e id que toca.
+- [ ] **A próxima música com a janela minimizada, e com ela tapada por outra**, nos três sistemas: a música acaba, o Linea manda outra e ela toca sem ninguém mexer, 5 trocas em 10 minutos cada. (No macOS, com a janela escondida, a primeira só começou depois de um `playVideo`.)
+- [ ] Um vídeo bloqueado, um removido e um privado: o que a página diz (`errorCode`, estado, mensagem) e em quanto tempo. É o que alimenta as marcas da fila.
+- [ ] O Início da conta pelo que a própria página recebe (a resposta do `fetch` dela e os dados das prateleiras), sem recarregar a página nem parar a música: como pedir de novo e como vem a continuação.
+- [ ] Abrir um álbum, uma playlist e um mix pela página e ler as faixas da resposta que ela recebe.
 - [ ] A folha do Google abre e aceita login no Linux e no Windows (o login em si é do dono, quando ele quiser).
 - [ ] Escrever `results.md`. **Se algum item falhar num sistema, parar e levar ao dono com a alternativa**; não seguir com meia solução. Commit.
 
@@ -67,52 +71,59 @@ Prova, na sonda, o que o protótipo promete e ninguém mediu.
 **Files:** Create `crates/linea-core/src/youtube/{home,radio}.rs`; Modify `youtube/{mod,tests}.rs`, `player/{mod,queue,source,tests}.rs`, `scripts/fixtures/capture-youtube-music.sh`.
 
 **Interfaces — Produces:**
-- `HomeShelf { title: String, items: Vec<HomeItem> }`; `HomeItem { video_id, title, detail, thumbnail_url, kind: ResultKind, duration_ms: Option<u64> }`
+- `HomeShelf { title: String, items: Vec<HomeItem> }`; `HomeItem { opens: Opens, title, detail, thumbnail_url }`; `Opens { Video { video_id, kind: ResultKind } | Collection { id: String } }` (álbum, playlist e mix)
 - `youtube::home::shelves(answer: &Value) -> Result<Vec<HomeShelf>, SearchError>`
-- `youtube::radio::songs(answer: &Value, seed: &str) -> Result<Vec<SearchResult>, SearchError>`
+- `youtube::radio::songs(answer: &Value, seed: Option<&str>) -> Result<Vec<SearchResult>, SearchError>`: a rádio (sem a semente) e as faixas de um álbum, playlist ou mix (`None`)
 - `Queue` ganha `automatic: usize` (os últimos N itens são automáticos) e `autoplay: bool` (ausente no arquivo: `true`).
 - `PlayerState` ganha `autoplay: bool`, `automatic: usize`, `radio: RadioStatus` (`idle | loading | empty | failed`) e `ad: bool`.
-- `YouTubePlayer::{set_autoplay(on: bool) -> PlayerState, take_radio_request() -> Option<String>, radio(seed: &str, answer: Result<Vec<QueueItem>, ()>)}`
+- `YouTubePlayer::{play_all(items: Vec<QueueItem>) -> PlayerState, set_autoplay(on: bool) -> PlayerState, take_radio_request() -> Option<String>, radio(seed: &str, answer: Result<Vec<QueueItem>, ()>)}`
 - `RADIO_LOW = 5`, `RADIO_BATCH = 25`, `RADIO_RETRY_MS = 30_000`, `MARKS_IN_A_ROW = 5`, `HISTORY_MAX = 200`
 
 **Regras da fila** (`b = len - automatic`):
 - `add` sem `next` entra em `b`; com `next`, logo depois da atual; com `play`, as automáticas que esperavam saem.
+- `play_all`: a primeira toca, as outras entram logo depois dela como escolhidas, na ordem; as automáticas que esperavam saem. Lista vazia não muda nada.
 - Tocar o item `i`: automáticas são só as depois de `i`. Mover para antes de `b` torna escolhida; para depois, automática. A atual nunca conta. `Clear` mantém `autoplay`.
 - Pede quando: `autoplay`, fila com item, modo aberto e menos de `RADIO_LOW` automáticas. Semente: sempre o último item da fila. Entram até `RADIO_BATCH`, sem ids já na fila.
 - Resposta cuja semente não é mais o último item: descartada, sem mexer no `loading` do pedido novo. Falha: de novo em `RADIO_RETRY_MS`. Nada novo: não repete para a mesma semente.
 - Rádio que chega com o status `ended`: a primeira automática toca.
 - `MARKS_IN_A_ROW` itens marcados sem nenhum PLAYING entre eles: `Failed { reason: "unplayable-run" }`, sem avançar nem pedir. Uma ação da pessoa zera.
 - `HISTORY_MAX` itens antes da atual, cortados só ao carregar `queue.json`.
-- **Fora da vista toca:** minimizar, esconder e sair do modo não pausam mais; só fechar o app e o pause da pessoa. `set_window` deixa de mandar `Pause` e `hide()` deixa de mandar `Stop`.
+- **Minimizada toca.** Em `source.rs`, um teste para cada ponto que hoje depende de `visible()`: `set_window` minimizada não manda `Pause` nem tira o `play` do `Load` que espera; `advance()`, `Next` e `Previous` carregam tocando; `send(Load { play: true })` e `send(Play)` não chamam `open()` (a janela não pula na frente); `report()` não manda `Pause` num PLAYING minimizado; `unstarted_since` conta também minimizada.
+- **Ir ao Início** com música tocando não pausa.
+- **Fechar (X) para,** como hoje: `hide()` manda `Stop` e guarda a posição.
 - Com `ad`, o relógio fica parado na posição da música.
 
-- [ ] Fixtures: Início deslogado e rádio, pelo script de captura, reduzidos e sem dado de visitante.
-- [ ] Um teste por regra acima, com o relógio falso de `player/tests.rs`; `queue.json` antigo sem os campos novos; `automatic` maior que o possível é cortado. `shelves`: prateleira sem item tocável sai; álbum, artista e playlist saem; formato desconhecido é `Changed`; resposta vazia é `Ok(vec![])`. Ver falhar.
+- [ ] Fixtures: Início deslogado, rádio e um álbum, pelo script de captura, reduzidos e sem dado de visitante. O formato do Início da conta é escrito à mão com títulos inventados, nunca capturado.
+- [ ] Um teste por regra acima, com o relógio falso de `player/tests.rs`; `queue.json` antigo sem os campos novos; `automatic` maior que o possível é cortado. `shelves`: artista e podcast saem; a prateleira que ficou vazia sai; formato desconhecido é `Changed`; resposta vazia é `Ok(vec![])`. Ver falhar.
 - [ ] Implementar. `on-pc cargo test -p linea-core`: PASS. Commit.
 
 ### Task 3: a página como motor
 
-**Files:** Create `src-tauri/src/ytmusic/{mod,place}.rs`, `page.js`, `page.test.ts`, `tests/media/ytmusic-fake.ts`; Modify `src-tauri/Cargo.toml` (`tauri/unstable`), `player/window.rs` (`build_main` passa a criar a janela com webviews filhos), `app_state.rs` (`player_sink`), `control/server.rs`.
+**Files:** Create `src-tauri/src/ytmusic/{mod,place}.rs`, `page.js`, `page.test.ts`, `tests/media/ytmusic-fake.ts`; Modify `src-tauri/Cargo.toml` (`tauri/unstable`), `player/window.rs` (`build_main` passa a criar a janela com webviews filhos), `app_state.rs` (`player_sink`), `control/server.rs`, `src-tauri/capabilities/*`.
 
 **Interfaces — Consumes:** `PlayerCommand`, `PlayerReport`, `YouTubePlayer`. **Produces:**
 - `ytmusic::Engine::{start(&AppHandle) -> Engine, command(&self, PlayerCommand), ask(&self, &str) -> impl Future<Output = Option<Value>>, place(&self, Option<Rect>)}`; `None` em `place` tira a página da vista sem pausar.
-- `page.js`: `window.__linea.{snapshot, load(id, play, startMs), play, pause, seek(ms), stop, only(on), home, radio(id), answers}`.
+- `page.js`: `window.__linea.{snapshot, load(id, play, startMs), play, pause, seek(ms), stop, only(on), home, radio(id), open(collectionId), answers}`.
 - Costura `LINEA_YTMUSIC_URL` (só build de controle): a origem da página.
 - Estados de falha: `ytmusic-offline`, `ytmusic-changed`, `ytmusic-crashed`.
 
 - [ ] Testes de `page.js` num DOM falso: `only(true)` deixa só o vídeo na camada do topo; com anúncio, a interface dele fica visível; fim da música chama `stopVideo` e nunca avança; `snapshot` não tem nenhum campo de conta além de `signedIn: boolean`.
-- [ ] Testes de `place.rs`: à vista só com o vídeo isolado **e** um quadro novo desde o `load`; sem clipe, fora da vista; o retângulo pedido pela tela vale na escala do monitor.
+- [ ] **Nada toca antes de um `load` do Linea.** A página logada chega com a última fila; um PLAYING de outro id é pausado e não vira `PlayerReport`. Teste com o falso retomando sozinho.
+- [ ] Testes de `place.rs`: à vista só na tela de tocar, com o vídeo isolado **e** um quadro novo desde o `load`; sem clipe, fora da vista; **com anúncio, sempre à vista na tela de tocar, com ou sem clipe**; no Início e com a folha aberta, fora da vista; o retângulo pedido pela tela vale na escala do monitor.
 - [ ] Implementar: leitura a cada 250 ms vira `PlayerReport`; 40 leituras (10 s) sem resposta, ou o fim do processo da página, viram `ytmusic-crashed`, e tocar recria a página e volta à posição salva. A página sem o player esperado é `ytmusic-changed`.
+- [ ] A janela `main` passa a ter vários webviews: conferir cada `get_webview_window("main")` do app, e as capabilities passam de `windows` para `webviews`, para a página remota não herdar as da tela.
 - [ ] A página só navega em `music.youtube.com`; outro endereço vai para o navegador da pessoa, menos os da Task 5. Um `invoke` feito por ela é recusado (teste, como o do PR #17).
 - [ ] No macOS o identificador é o do Safari com a versão do sistema; nos outros, o padrão.
-- [ ] e2e com o falso, nos três sistemas: toca; troca; pausa; volta à posição; continua minimizado e escondido (30 s, relógio ± 1 s); anúncio; "ainda está aí?"; rede fora; página morta; a fila acaba e a rádio segue.
+- [ ] e2e com o falso, nos três sistemas: toca; troca; pausa; volta à posição; continua minimizado (30 s, relógio ± 1 s) e troca de música minimizado; o X para; anúncio; "ainda está aí?"; rede fora; página morta; a fila acaba e a rádio segue.
 - [ ] A sessão de mídia que a página publica não vira "outro player" nos três leitores do sistema. PASS. Commit.
 
 ### Task 4: o Início por trás
 
 **Files:** Create `src-tauri/src/ytmusic/home.rs`; Modify `player/commands.rs`, `control/{mod,server}.rs`, `tools/linea-ctl.ts`, `src/lib/state.ts`.
 
-**Produces:** comando `music_home() -> HomeState { shelves: Vec<HomeShelf>, signed_in: bool, fresh: bool, error: Option<String> }` e evento `music-home`; `linea-ctl home`, `linea-ctl player autoplay on|off`; `home.json` na pasta de cache.
+**Regra:** com a pessoa logada, o Início só vale com `logged_in: 1` na resposta. Uma resposta deslogada nesse caso é falha, nunca mostrada como se fosse dela.
+
+**Produces:** comando `music_open(collection_id: String) -> Result<PlayerState, String>` (lê as faixas e chama `play_all`); comando `music_home() -> HomeState { shelves: Vec<HomeShelf>, signed_in: bool, fresh: bool, error: Option<String> }` e evento `music-home`; `linea-ctl home`, `linea-ctl player autoplay on|off`; `home.json` na pasta de cache.
 
 - [ ] Testes: o guardado sai na hora com `fresh: false` e depois o novo; mudar `signed_in` joga o guardado fora; falha mantém o guardado e diz o erro; o log não tem título nenhum. Pede de novo ao abrir o Início se o último tem mais de 30 min.
 - [ ] Os endereços de imagem passam pela regra de `artwork/data_url.rs`: só `i.ytimg.com`, `yt3.googleusercontent.com` e `lh3.googleusercontent.com`, nunca em disco.
@@ -136,7 +147,9 @@ Prova, na sonda, o que o protótipo promete e ninguém mediu.
 
 **Produces:** superfície `home` em `surfaceFor`; `greeting(hour: number)`: 5–11 "Bom dia", 12–17 "Boa tarde", o resto "Boa noite".
 
-- [ ] `surfaceFor`: nada tocando → `home`; algo tocando → como hoje; a casinha leva ao `home` e a capa pequena da música atual volta para a letra.
+- [ ] `surfaceFor`: ao abrir o app sem nada tocando → `home`; algo tocando → como hoje; outro player parou → a tela compacta de hoje, com "Ouvir no Linea", que leva ao `home`; a casinha leva ao `home`, e a capa pequena da música atual volta para a letra.
+- [ ] No Início, com música tocando, a barra de baixo mostra capa, título, artista, progresso e controles.
+- [ ] Clicar num álbum, playlist ou mix toca a lista; enquanto as faixas não chegam, a capa mostra que está abrindo. Lista que não abre: "Não deu para abrir esta lista" e **Tentar de novo**.
 - [ ] Medidas do protótipo: janela 712 × 470 ao abrir; 4 capas por linha, 3 abaixo de 600 px e 2 abaixo de 440 px; capas de 9 px de raio, espaço de 16 px; título de 25 px/750; a segunda prateleira aparece cortada, dizendo que há mais.
 - [ ] A busca é a do redesenho, no mesmo campo: digitar troca as prateleiras pelos resultados.
 - [ ] Carregando pela primeira vez: esqueleto com o mesmo formato, sem texto. Falha sem nada guardado: "O YouTube Music não abriu" e **Tentar de novo**. Capa que não carrega: a capa vazia do redesenho.

@@ -27,7 +27,7 @@ A referência é `assets/2026-12-23-youtube-music/prototipo.html` (clicável; ca
 
 **Fechar (X)** [autor, a confirmar pelo dono]: continua parando a música, como decidido em 2026-12-08. Só minimizar mudou.
 
-**Cartões de álbum, playlist e mix** [autor]: são a maior parte do Início de quem entrou (medido: 44 de 53) e tocam como os de música. O clique toca a primeira faixa, e as outras entram na fila como escolhidas.
+**Cartões de álbum, playlist e mix** [autor]: são a maior parte do Início de quem entrou (medido: 29 de 53) e tocam como os de música. O clique toca a primeira faixa, e as outras entram na fila como escolhidas.
 
 **Clipe ou capa** [autor]: com clipe, o vídeo; faixa só de áudio mostra a nossa capa no mesmo lugar, nunca um vídeo parado.
 
