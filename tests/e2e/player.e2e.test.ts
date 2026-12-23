@@ -817,6 +817,11 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
       console.log("KNOWN GAP minimize linux: Xvfb has no window manager, no window ever reads minimized");
       return;
     }
+    // The background run on a Mac (scripts/run-app.ts): a minimized window goes to the person's own Dock.
+    if (process.env.LINEA_BACKGROUND === "1") {
+      console.log("KNOWN GAP minimize background: the window would show in the Dock of the Mac's owner; CI checks it");
+      return;
+    }
     await reset();
     await add("lineaplay01");
     expect(

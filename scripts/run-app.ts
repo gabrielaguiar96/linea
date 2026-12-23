@@ -10,6 +10,13 @@
 // without LINEA_ALLOW_WINDOWS=1 (AGENTS.md, rule 4): the CI machines set it, and a person sets it
 // only to run the real-YouTube e2e on their own machine, knowingly (scripts/youtube-real.ts). On
 // Linux, use run-linux.sh (Xvfb, no audio).
+//
+//   LINEA_BACKGROUND=1 bun scripts/run-app.ts bun test tests/e2e/player.e2e.test.ts
+//
+// On a Mac someone is using, LINEA_BACKGROUND=1 needs no such permission: the control build runs out of sight
+// (src-tauri/src/control/background.rs: transparent, never the active app, never the person's mouse), with
+// the fake player (LINEA_YT_FAKE=1, no sound) and no system player, and scripts/macos/watch-app.m watches the
+// whole run. Seen or in front even once, the app is killed at once and the run fails with exit 4.
 // Env: LINEA_CONTROL_PORT (default 47900); LINEA_LRCLIB_URL, LINEA_NETEASE_URL, LINEA_INNERTUBE_URL
 // and LINEA_YT_FAKE reach the app as given; LINEA_ITUNES_URL (the covers) too, and
 // it defaults to LINEA_LRCLIB_URL, whose fake answers the cover searches as well. The command gets LINEA_APP_PID,
@@ -24,10 +31,20 @@
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { startWatch } from "./macos/watch";
 
 const command = process.argv.slice(2);
-if (process.env.LINEA_ALLOW_WINDOWS !== "1") {
-  console.error("run-app.ts opens the app's window: it runs only with LINEA_ALLOW_WINDOWS=1 (the CI machines, or a person running the real-YouTube e2e knowingly)");
+const background = process.env.LINEA_BACKGROUND !== undefined;
+if (background && (process.env.LINEA_BACKGROUND !== "1" || process.platform !== "darwin")) {
+  console.error("LINEA_BACKGROUND must be 1 or unset, and runs only on macOS");
+  process.exit(2);
+}
+if (background && process.env.LINEA_SYNC_OFFLINE === "0") {
+  console.error("LINEA_BACKGROUND=1 never reaches YouTube nor plays a sound: LINEA_SYNC_OFFLINE=0 is refused");
+  process.exit(2);
+}
+if (!background && process.env.LINEA_ALLOW_WINDOWS !== "1") {
+  console.error("run-app.ts opens the app's window: it runs only with LINEA_ALLOW_WINDOWS=1 (the CI machines, or a person running the real-YouTube e2e knowingly), or on macOS out of sight with LINEA_BACKGROUND=1");
   process.exit(2);
 }
 if (process.platform === "linux") {
@@ -105,6 +122,16 @@ function provision(dir: string): void {
   console.error(`run-app.ts: sync runtime ready in ${Date.now() - started} ms (${backend})`);
 }
 
+/** The command under test, once it runs. */
+let run: ReturnType<typeof Bun.spawn> | null = null;
+/** A background run's watch, looking before the app starts and until it is gone. It kills the app itself; the
+ *  command has nothing left to test then. */
+const watch = background ? await startWatch(app, () => run?.kill()) : null;
+if (background && watch === null) {
+  console.error("run-app.ts: the watch did not start, so the app is not opened");
+  process.exit(2);
+}
+
 const port = process.env.LINEA_CONTROL_PORT ?? "47900";
 const cache = mkdtempSync(join(tmpdir(), "linea-cache-"));
 const config = mkdtempSync(join(tmpdir(), "linea-config-"));
@@ -115,7 +142,13 @@ for (const link of links) symlinkSync(join(runtime!, link.slice(cache.length + 1
 const log = join(cache, "app.log");
 /** The covers: the lyrics fake is the iTunes too (tests/media/lrclib-fake.ts), unless told otherwise. */
 const itunes = process.env.LINEA_ITUNES_URL ?? process.env.LINEA_LRCLIB_URL;
-const env = { ...process.env, LINEA_CONTROL_PORT: port, LINEA_CACHE_DIR: cache, LINEA_CONFIG_DIR: config, LINEA_SYNC_OFFLINE: offline, ...(itunes ? { LINEA_ITUNES_URL: itunes } : {}) };
+const env: Record<string, string | undefined> = { ...process.env, LINEA_CONTROL_PORT: port, LINEA_CACHE_DIR: cache, LINEA_CONFIG_DIR: config, LINEA_SYNC_OFFLINE: offline, ...(itunes ? { LINEA_ITUNES_URL: itunes } : {}) };
+if (background) {
+  env.LINEA_YT_FAKE = "1";
+  // The system source would steer what the person is listening to.
+  delete env.LINEA_MEDIAREMOTE_DIR;
+}
+
 
 const logFd = openSync(log, "a");
 const child = Bun.spawn([app], { cwd: root, env, stdin: "ignore", stdout: logFd, stderr: logFd });
@@ -160,6 +193,7 @@ let cleaning: Promise<void> | null = null;
 function cleanup(): Promise<void> {
   cleaning ??= (async () => {
     await stop();
+    await watch?.end();
     // The app is gone before its cache and config are; the runtime links go first, as links.
     let linked = false;
     for (const link of links) {
@@ -205,11 +239,16 @@ try {
     console.error(`app did not start; app.log, last 40 lines:\n${tail()}`);
   } else {
     console.error(`run-app.ts: the app answering on port ${port} is this run's own (pid ${child.pid})`);
-    const run = Bun.spawn(command, { cwd: root, env: { ...env, LINEA_APP_PID: String(child.pid) }, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+    run = Bun.spawn(command, { cwd: root, env: { ...env, LINEA_APP_PID: String(child.pid) }, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
     status = await run.exited;
     if (status !== 0) console.error(`run-app.ts: exit ${status}; app.log, last 40 lines:\n${tail()}`);
   }
 } finally {
   await cleanup();
+}
+const seen = watch?.seen() ?? null;
+if (seen !== null) {
+  console.error(`run-app.ts: the background run did not stay out of sight: ${seen}`);
+  status = 4;
 }
 process.exit(status);

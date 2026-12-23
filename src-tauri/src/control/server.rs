@@ -277,6 +277,8 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             crate::player::window::hide_main(app);
             (204, String::new())
         }
+        // The window would go to the person's Dock, where its tile is not transparent.
+        Ok(ControlRequest::WindowMinimize) if crate::window::out_of_sight() => (409, r#"{"error":"a background run never minimizes"}"#.into()),
         Ok(ControlRequest::WindowMinimize) => match app.get_webview_window("main").map(|w| w.minimize()) {
             Some(Ok(())) => (204, String::new()),
             _ => (500, r#"{"error":"window not minimized"}"#.into()),

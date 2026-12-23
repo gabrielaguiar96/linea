@@ -8,6 +8,15 @@ use tauri::{AppHandle, Manager, WindowEvent};
 use crate::app_state::AppContext;
 use crate::player::window::{hide_main, quit, toggle_main};
 
+/// A test run nobody sees, on a Mac someone is using (`control::background`): the window takes no focus, the
+/// menu bar gets no icon and the mouse is not read. Never in a release.
+pub fn out_of_sight() -> bool {
+    #[cfg(all(feature = "control", target_os = "macos"))]
+    return crate::control::background::on();
+    #[cfg(not(all(feature = "control", target_os = "macos")))]
+    false
+}
+
 /// The tray's labels for a system locale: Portuguese of any region reads pt-BR, else English.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TrayLabels {
@@ -34,6 +43,9 @@ fn open_youtube(app: &AppHandle) {
 
 /// The tray icon. A desktop without a tray (a bare virtual display) just runs without one.
 pub fn install_tray(app: &AppHandle) {
+    if out_of_sight() {
+        return;
+    }
     let labels = tray_labels(sys_locale::get_locale().as_deref());
     let built = (|| -> tauri::Result<()> {
         let toggle_item = MenuItem::with_id(app, "toggle", labels.toggle, true, None::<&str>)?;
