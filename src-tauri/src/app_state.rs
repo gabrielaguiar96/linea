@@ -797,6 +797,7 @@ mod tests {
             load_id: None,
             title: None,
             author: None,
+            ad: false,
         };
         context.player.report(report(59_750));
         context.player.report(report(60_000));

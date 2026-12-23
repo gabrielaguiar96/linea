@@ -135,6 +135,10 @@ describe("applyState", () => {
       frameReady: true,
       session: 1,
       loadingPlays: false,
+      autoplay: true,
+      automatic: 1,
+      radio: "loading",
+      ad: false,
     };
     const view = applyState(initialView, wire({ nowPlaying: { title: "the cure", artist: "Olivia Rodrigo", videoId: "OA2YUsJyQI0" }, player }));
     expect(view.videoId).toBe("OA2YUsJyQI0");
@@ -165,7 +169,7 @@ describe("transportPlaying", () => {
       initialView,
       wire({
         nowPlaying: { title: "Linea stalled ad", artist: "Linea", videoId: "lineaadply1", positionMs: 0, positionAtMs: 1_000, playing: clockPlaying, durationMs: 30_000 },
-        player: { queue: [], current: 0, status, shown: true, visible: true, frameReady: true, session: 1, loadingPlays },
+        player: { queue: [], current: 0, status, shown: true, visible: true, frameReady: true, session: 1, loadingPlays, autoplay: true, automatic: 0, radio: "idle", ad: false },
       }),
     );
 
@@ -196,7 +200,7 @@ describe("transportPlaying", () => {
         initialView,
         wire({
           nowPlaying: { title: "the cure", artist: "Olivia Rodrigo", positionMs: 15_000, positionAtMs: 1_000, playing, durationMs: 200_000 },
-          player: { queue: [], current: 0, status: { status: "paused" }, shown: false, visible: false, frameReady: false, session: 1, loadingPlays: false },
+          player: { queue: [], current: 0, status: { status: "paused" }, shown: false, visible: false, frameReady: false, session: 1, loadingPlays: false, autoplay: true, automatic: 0, radio: "idle", ad: false },
         }),
       );
     expect(transportPlaying(system(true))).toBe(true);

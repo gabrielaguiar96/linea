@@ -670,8 +670,8 @@ fn shelf_with(title: &str, cards: Vec<serde_json::Value>) -> serde_json::Value {
 fn account_card(title: &str) -> serde_json::Value {
     let home = json(HOME_ACCOUNT);
     let sections = home.pointer("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents").unwrap();
-    let cards = sections.as_array().unwrap().iter().flat_map(|section| section["musicCarouselShelfRenderer"]["contents"].as_array().unwrap());
-    cards.filter(|card| card["musicTwoRowItemRenderer"]["title"]["runs"][0]["text"] == title).cloned().next().unwrap_or_else(|| panic!("no card {title}"))
+    let mut cards = sections.as_array().unwrap().iter().flat_map(|section| section["musicCarouselShelfRenderer"]["contents"].as_array().unwrap());
+    cards.find(|card| card["musicTwoRowItemRenderer"]["title"]["runs"][0]["text"] == title).unwrap_or_else(|| panic!("no card {title}")).clone()
 }
 
 /// A `next` answer with these queue entries.

@@ -87,6 +87,9 @@ export type PlayerStatus =
   | { status: "ended" }
   | { status: "failed"; reason: string };
 
+/** Rust `RadioStatus`: the search for songs similar to the one the queue ends with. */
+export type RadioStatus = "idle" | "loading" | "empty" | "failed";
+
 /** Rust `PlayerState`: Linea's YouTube player. */
 export interface WirePlayer {
   queue: QueueItem[];
@@ -100,6 +103,13 @@ export interface WirePlayer {
   session: number;
   /** While `loading`, the load plays once it can (a play asked for, not a cue). `false` outside `loading`. */
   loadingPlays: boolean;
+  /** The queue goes on with similar songs when it is about to end. */
+  autoplay: boolean;
+  /** How many of the last items of `queue` are automatic (similar songs, not chosen by the person). */
+  automatic: number;
+  radio: RadioStatus;
+  /** An ad plays in the place of the current song, whose clock waits. */
+  ad: boolean;
 }
 
 export interface WireState {

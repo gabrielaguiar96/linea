@@ -1141,7 +1141,7 @@ fn player_state_is_in_the_state_json() {
         from: ItemSource::Innertube,
         artists: Vec::new(),
     };
-    let queue = Queue { items: vec![item], current: Some(0), position_ms: 0 };
+    let queue = Queue { items: vec![item], current: Some(0), ..Queue::default() };
     let player = Arc::new(YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), OwnCell::default()));
     let fake = Arc::new(FakeSource::default());
     let with_player = PlaybackHub::with_options(fake.clone(), resolver.clone(), HubOptions { player: Some(player.clone()), ..HubOptions::default() });

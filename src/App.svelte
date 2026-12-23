@@ -88,6 +88,10 @@
           frameReady: true,
           session: 0,
           loadingPlays: fixture.youtube.status.status === "loading" && fixture.isPlaying,
+          autoplay: true,
+          automatic: 0,
+          radio: "idle",
+          ad: false,
         }
       : view.player,
   );
@@ -496,7 +500,7 @@
         if (!fixture) void invoke("hide_main");
       }}
       onMinimize={() => {
-        // Minimizing pauses the player (the window's own rule, `player::window`).
+        // The music goes on minimized (only closing stops it).
         if (!fixture) void getCurrentWindow().minimize();
       }}
     />
