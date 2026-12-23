@@ -149,6 +149,15 @@ pub enum RadioStatus {
     Failed,
 }
 
+/// A radio the player asks for ([`YouTubePlayer::take_radio_request`]): the songs similar to `seed`. The answer
+/// carries its `id`, so a late one is never taken for the answer to a later request of the same song.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RadioRequest {
+    pub id: u64,
+    /// The `videoId` whose radio is needed.
+    pub seed: String,
+}
+
 /// The player as the UI and the control CLI see it (`AppState.player`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -177,6 +186,7 @@ pub struct PlayerState {
     pub automatic: usize,
     pub radio: RadioStatus,
     /// An ad plays in the place of the current song, whose clock waits.
+    /// Until it ends, a seek and a return to the start of the song do nothing.
     pub ad: bool,
 }
 

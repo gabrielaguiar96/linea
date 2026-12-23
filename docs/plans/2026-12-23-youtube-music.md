@@ -76,7 +76,7 @@ Prova, na sonda, o que o protótipo promete e ninguém mediu.
 - `youtube::radio::songs(answer: &Value, seed: Option<&str>) -> Result<Vec<SearchResult>, SearchError>`: a rádio (sem a semente) e as faixas de um álbum, playlist ou mix (`None`)
 - `Queue` ganha `automatic: usize` (os últimos N itens são automáticos) e `autoplay: bool` (ausente no arquivo: `true`).
 - `PlayerState` ganha `autoplay: bool`, `automatic: usize`, `radio: RadioStatus` (`idle | loading | empty | failed`) e `ad: bool`.
-- `YouTubePlayer::{play_all(items: Vec<QueueItem>) -> PlayerState, set_autoplay(on: bool) -> PlayerState, take_radio_request() -> Option<String>, radio(seed: &str, answer: Result<Vec<QueueItem>, ()>)}`
+- `YouTubePlayer::{play_all(items: Vec<QueueItem>) -> PlayerState, set_autoplay(on: bool) -> PlayerState, take_radio_request() -> Option<RadioRequest { id: u64, seed: String }>, radio(id: u64, answer: Result<Vec<QueueItem>, ()>)}`
 - `RADIO_LOW = 5`, `RADIO_BATCH = 25`, `RADIO_RETRY_MS = 30_000`, `MARKS_IN_A_ROW = 5`, `HISTORY_MAX = 200`
 
 **Regras da fila** (`b = len - automatic`):
