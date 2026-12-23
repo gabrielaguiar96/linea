@@ -5,7 +5,12 @@
 //! - the audio sync's equivalent upload ("which exact video is playing"): YouTube's own video search
 //!   ([`YouTubeVideos`], the WEB client with the "Type: Video" filter), which finds the playing
 //!   upload where YouTube Music leaves it out (measured 2026-12-15: `crates/linea-sync/src/fetch/searched.rs`).
+//!
+//! And two readers of answers YouTube Music's own page gets, which ask for nothing themselves: what is on
+//! its Home ([`home::shelves`]) and which songs a radio, an album, a playlist or a mix has ([`radio::songs`]).
+pub mod home;
 mod music;
+pub mod radio;
 mod videos;
 #[cfg(test)]
 mod tests;
@@ -182,7 +187,6 @@ pub(crate) fn length_ms(text: &str) -> Option<u64> {
     .checked_mul(1000)
 }
 
-/// The text of a `{"runs": [{"text": …}]}` or `{"simpleText": …}` field.
 /// The names a byline's runs list one by one: YouTube Music writes each artist as its own run, with a
 /// separator run between two (`" & "`, `", "`, and in the request's language, such as `" e "`), so
 /// the names are the even runs. Empty for a byline of one run (one name: the byline itself).
@@ -196,6 +200,7 @@ pub(crate) fn byline_names(field: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The text of a `{"runs": [{"text": …}]}` or `{"simpleText": …}` field.
 pub(crate) fn text_of(field: &Value) -> Option<String> {
     if let Some(text) = field["simpleText"].as_str() {
         return Some(text.to_string());

@@ -1,0 +1,45 @@
+//! The songs a radio, an album, a playlist or a mix has, read from YouTube Music's `next` answer: the one
+//! shape it gives all four in, asked by a playlist id ([`super::home::Opens::Collection`]) or, for the
+//! radio, by the seed's.
+use serde_json::Value;
+
+use super::music::{kind_of, panel, panel_in, video_type};
+use super::{SearchError, SearchResult};
+
+/// The entries of a queue that are no song, which the parser knows it may skip: the radio YouTube Music
+/// offers after the last track of a list.
+const SKIPPED_ENTRIES: [&str; 1] = ["automixPreviewVideoRenderer"];
+
+/// The songs and videos of a `next` answer, in its order. With `seed` (a radio), without that video, which
+/// the radio starts from; with `None`, every track of an album, a playlist or a mix. Live streams (no
+/// length) and podcast episodes are left out.
+/// - No `musicQueueRenderer`, or one whose content is no `playlistPanelRenderer`: `Changed`. One with no
+///   content is what YouTube Music answers for a list it does not have: no songs.
+/// - No song, and an entry the parser does not know: `Changed`, as in a search.
+pub fn songs(answer: &Value, seed: Option<&str>) -> Result<Vec<SearchResult>, SearchError> {
+    let queue = answer
+        .pointer("/contents/singleColumnMusicWatchNextResultsRenderer/tabbedRenderer/watchNextTabbedResultsRenderer/tabs/0/tabRenderer/content/musicQueueRenderer")
+        .ok_or(SearchError::Changed)?;
+    let Some(content) = queue.get("content") else { return Ok(Vec::new()) };
+    let entries = content["playlistPanelRenderer"]["contents"].as_array().ok_or(SearchError::Changed)?;
+    let mut songs = Vec::new();
+    let mut unknown = false;
+    for entry in entries {
+        let Some(renderer) = panel_in(entry) else {
+            unknown |= !SKIPPED_ENTRIES.iter().any(|known| entry.get(*known).is_some());
+            continue;
+        };
+        let Some(video_type) = video_type(&renderer["navigationEndpoint"]["watchEndpoint"]) else {
+            unknown = true;
+            continue;
+        };
+        if let (Some(kind), Some((id, details))) = (kind_of(video_type), panel(renderer)) {
+            songs.push(details.result(id, kind));
+        }
+    }
+    if songs.is_empty() && unknown {
+        return Err(SearchError::Changed);
+    }
+    songs.retain(|song| Some(song.video_id.as_str()) != seed);
+    Ok(songs)
+}
