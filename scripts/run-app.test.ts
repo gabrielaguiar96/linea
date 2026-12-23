@@ -1,5 +1,7 @@
 // When run-app.ts refuses to open the app: every case ends before anything starts.
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 function refused(env: Record<string, string>): { code: number; said: string } {
@@ -27,4 +29,17 @@ test.if(process.platform === "darwin")("a background run never reaches YouTube",
   const { code, said } = refused({ LINEA_BACKGROUND: "1", LINEA_SYNC_OFFLINE: "0" });
   expect(code).toBe(2);
   expect(said).toContain("LINEA_SYNC_OFFLINE=0 is refused");
+});
+
+test.if(process.platform === "darwin")("a build that would not stay out of sight is never opened", () => {
+  const dir = mkdtempSync(join(tmpdir(), "linea-run-app-"));
+  try {
+    const old = join(dir, "linea");
+    writeFileSync(old, "a build without the seam");
+    const { code, said } = refused({ LINEA_BACKGROUND: "1", LINEA_APP_BIN: old });
+    expect(code).toBe(2);
+    expect(said).toContain("does not know LINEA_BACKGROUND");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
