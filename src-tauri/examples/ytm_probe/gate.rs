@@ -432,7 +432,7 @@ impl Gate {
         native::round(&sheet, 20.0, true);
         let google = Probe { out: self.out.clone(), window: self.window.clone(), page: sheet.clone(), failed: false };
         // Only whether the form is there; nothing is typed and nothing else is read.
-        let form = "({ host: location.host, ready: document.readyState, form: Boolean(document.querySelector('#identifierId, input[name=identifier], input[type=email]')), types: [...document.querySelectorAll('input')].map((i) => i.type).slice(0, 6), refused: /may not be secure|pode não ser seguro/i.test((document.body || {}).innerText || ""), fits: [document.documentElement.scrollWidth, innerWidth, innerHeight] })";
+        let form = "({ host: location.host, ready: document.readyState, form: Boolean(document.querySelector('#identifierId, input[name=identifier], input[type=email]')), types: [...document.querySelectorAll('input')].map((i) => i.type).slice(0, 6), refused: /may not be secure|pode não ser seguro/i.test((document.body || {}).innerText || ''), fits: [document.documentElement.scrollWidth, innerWidth, innerHeight] })";
         let mut last = Value::Null;
         while started.elapsed() < Duration::from_secs(12) {
             last = google.ask(form);
