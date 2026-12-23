@@ -62,7 +62,7 @@ control = ["dep:webkit2gtk", "dep:tracing-subscriber"]
 # The embed gate (plan 5, Task 1): only the `embed_gate` example, never the app.
 embed-gate = []
 # The YouTube Music page spike: only the `ytm_probe` example, never the app.
-ytm-probe = ["tauri/unstable", "dep:webkit2gtk"]
+ytm-probe = ["tauri/unstable", "dep:webkit2gtk", "objc2-app-kit/NSApplication", "objc2-app-kit/NSResponder", "objc2-app-kit/NSWindow", "objc2-foundation/NSNotification", "objc2-foundation/NSOperation", "objc2-foundation/block2"]
 
 [[example]]
 name = "embed_gate"

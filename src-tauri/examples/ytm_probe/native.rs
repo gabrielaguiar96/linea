@@ -3,6 +3,106 @@
 use serde_json::{json, Value};
 use tauri::{Webview, Window};
 
+/// Out of sight on a Mac someone is using (`LINEA_BACKGROUND=1`), after `src-tauri/src/control/background.rs`
+/// of the redesign: the probe can never be the active app, takes no click, and its window is one of
+/// - `Clear`: fully transparent (`LINEA_PROBE_STAGE=clear`, the default);
+/// - `Under`: opaque, at a level below the wallpaper's own (`LINEA_PROBE_STAGE=under`): the screen never
+///   shows it, whatever the person moves, and a recording of the window alone still sees it.
+#[cfg(target_os = "macos")]
+pub mod stage {
+    use std::ptr::NonNull;
+
+    use objc2::{msg_send, runtime::AnyObject, sel};
+    use objc2_app_kit::{NSApplication, NSApplicationDidUpdateNotification, NSWindow, NSWindowOcclusionState};
+    use objc2_foundation::{MainThreadMarker, NSNotification, NSNotificationCenter};
+    use serde_json::{json, Value};
+    use tauri::{App, Webview, Window};
+
+    /// Under everything the system draws behind the windows: the lowest of those was at -2147483626.
+    const UNDER: isize = -2_147_483_630;
+
+    #[derive(Clone, Copy, PartialEq)]
+    pub enum Stage {
+        Clear,
+        Under,
+    }
+
+    pub fn on() -> Option<Stage> {
+        if std::env::var("LINEA_BACKGROUND").as_deref() != Ok("1") {
+            return None;
+        }
+        match std::env::var("LINEA_PROBE_STAGE").as_deref() {
+            Ok("under") => Some(Stage::Under),
+            Err(_) | Ok("clear") => Some(Stage::Clear),
+            Ok(other) => {
+                eprintln!("LINEA_PROBE_STAGE is clear or under (got {other})");
+                std::process::exit(2);
+            }
+        }
+    }
+
+    fn settle(window: &NSWindow, stage: Stage) {
+        if !window.ignoresMouseEvents() {
+            window.setIgnoresMouseEvents(true);
+        }
+        match stage {
+            Stage::Clear if window.alphaValue() != 0.0 => window.setAlphaValue(0.0),
+            Stage::Under if window.level() != UNDER => window.setLevel(UNDER),
+            _ => {}
+        }
+    }
+
+    /// Before AppKit finishes launching the app. Any window AppKit opens by itself is settled too.
+    pub fn prepare(app: &mut App) {
+        let Some(stage) = on() else { return };
+        app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
+        let block = block2::RcBlock::new(move |_: NonNull<NSNotification>| {
+            let Some(main_thread) = MainThreadMarker::new() else { return };
+            for window in NSApplication::sharedApplication(main_thread).windows() {
+                settle(&window, stage);
+            }
+        });
+        // SAFETY: AppKit's own name, and the block takes the notification it is given; it lives as long as the app.
+        let observer = unsafe { NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(Some(NSApplicationDidUpdateNotification), None, None, &block) };
+        std::mem::forget(observer);
+    }
+
+    /// The window settled first, and only then on screen. On the main thread.
+    pub fn show(window: &Window) -> tauri::Result<()> {
+        let Some(stage) = on() else { return Ok(()) };
+        // SAFETY: `window`'s own NSWindow, alive as long as it; `setup` runs on the main thread.
+        settle(unsafe { &*window.ns_window()?.cast::<NSWindow>() }, stage);
+        window.show()
+    }
+
+    /// WebKit stops drawing a covered window. Only for the recordings: it draws as in one that is seen.
+    pub fn draw_covered(webview: &Webview) {
+        let _ = webview.with_webview(|webview| {
+            let view = webview.inner().cast::<AnyObject>();
+            // SAFETY: this webview's WKWebView, on the main thread; the private setter is called only if it has it.
+            unsafe {
+                let has: bool = msg_send![view, respondsToSelector: sel!(_setWindowOcclusionDetectionEnabled:)];
+                if has {
+                    let _: () = msg_send![view, _setWindowOcclusionDetectionEnabled: false];
+                }
+            }
+        });
+    }
+
+    /// What the system says of the window.
+    pub fn state(window: &Window) -> Value {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let own = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            let Ok(pointer) = own.ns_window() else { return };
+            // SAFETY: the window's own NSWindow, alive, on the main thread.
+            let window = unsafe { &*pointer.cast::<NSWindow>() };
+            let _ = tx.send(json!({ "onScreen": window.isVisible(), "seen": window.occlusionState().contains(NSWindowOcclusionState::Visible), "alpha": window.alphaValue(), "level": window.level(), "key": window.isKeyWindow() }));
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap_or(Value::Null)
+    }
+}
+
 /// Rounds a webview by `radius` px, all corners or only the two at the bottom; 0 undoes it.
 #[cfg(target_os = "macos")]
 pub fn round(webview: &Webview, radius: f64, bottom: bool) {

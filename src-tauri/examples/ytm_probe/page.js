@@ -30,6 +30,20 @@
       return `error: ${e}`;
     }
   };
+  // On a Mac someone is using (`__LINEA_QUIET`): next to silent, never muted (a muted page is throttled
+  // in another way), from before the first sound. The clamp holds whoever sets the volume, an ad too.
+  const QUIET = Boolean(window.__LINEA_QUIET);
+  const LOUDEST = 0.01;
+  let loudest = 0;
+  if (QUIET) {
+    const media = HTMLMediaElement.prototype;
+    const own = Object.getOwnPropertyDescriptor(media, "volume");
+    const { play } = media;
+    Object.defineProperty(media, "volume", { ...own, set(value) { own.set.call(this, Math.min(value, LOUDEST)); } });
+    media.play = function (...args) { own.set.call(this, Math.min(own.get.call(this), LOUDEST)); return play.apply(this, args); };
+    setInterval(() => { for (const el of document.querySelectorAll("video, audio")) if (!el.paused && !el.muted) loudest = Math.max(loudest, own.get.call(el)); }, 200);
+  }
+  const quiet = () => (QUIET ? ask("setVolume", 1) : null);
   const cfg = (key) => {
     try {
       return window.ytcfg && window.ytcfg.get ? window.ytcfg.get(key) : null;
@@ -167,23 +181,29 @@
     title: Boolean(key === "playlistPanelVideoRenderer" ? text(row.title) : first(row, "text")),
     length: key === "playlistPanelVideoRenderer" ? text(row.lengthText) : text((first(row, "musicResponsiveListItemFixedColumnRenderer") || {}).text),
   }));
+  // Only the probe's own ids are ever recorded: signed in, the page opens with the person's last song.
+  const known = (id) => (!id ? null : (window.__LINEA_IDS || []).includes(id) ? id : "other");
   const events = [];
   const note = (kind, detail) => { events.push({ at: Date.now(), kind, ...detail }); if (events.length > 400) events.shift(); };
   /** Listens to the player once it is there (it comes after the document). */
   let heard = null;
+  let ended = false;
   const listen = () => {
     const p = player();
     if (!p || p === heard || typeof p.addEventListener !== "function" || typeof p.getPlayerState !== "function") return;
     heard = p;
     p.addEventListener("onStateChange", (state) => {
-      const id = (ask("getVideoData") || {}).video_id || null;
+      const id = known((ask("getVideoData") || {}).video_id);
       note("state", { state, id });
-      // The song ended: nothing else starts until Linea says so.
-      if (state === 0 && window.__linea.hold) { ask("stopVideo"); note("held", { id }); }
+      // The song ended: nothing else starts until Linea says so. Signed in, the page loads the next song of
+      // its own queue some 0.6 s later and plays it 0.6 s after that (measured): stopped while it loads.
+      if (state === 0 && window.__linea.hold) { ended = true; ask("stopVideo"); note("held", { id }); }
+      else if (ended && (state === 3 || state === 1)) { ask("stopVideo"); note("held-again", { id, state, t: video() ? video().currentTime : null }); }
     });
     p.addEventListener("onError", (code) => note("error", { code }));
   };
   let arming = 0;
+  let asking = null;
   /** The first new frame of `id` after now: `fresh.at`. The player shows only then (`linea-wait`). */
   const arm = (id) => {
     const turn = ++arming;
@@ -241,12 +261,38 @@
     start(id, at) {
       listen();
       note("start", { id });
-      arm(id);
       const had = Boolean(player() && typeof player().loadVideoById === "function");
-      ask("loadVideoById", at ? { videoId: id, startSeconds: at } : id);
-      ask("unMute");
-      ask("playVideo");
+      ended = false;
+      const load = () => {
+        quiet();
+        ask("loadVideoById", at ? { videoId: id, startSeconds: at } : id);
+        ask("unMute");
+        quiet();
+        ask("playVideo");
+      };
+      load();
+      arm(id);
+      asking = { id, load, at: Date.now(), still: 0, times: 0 };
       return { had, at: Date.now() };
+    },
+    /** Signed in, the page puts the person's last song back, paused, 2 to 4 s after it opens, over a song
+     *  asked for before that (another id, or the same one stopped at -1): the song is asked for again. Called
+     *  from outside, never from a timer of the page: WebKit lets `play` through only with a gesture, which a
+     *  script sent by the app counts as (measured: `NotAllowedError` from a timer). */
+    keep() {
+      const a = asking;
+      if (!a || a.times >= 6) return null;
+      const has = (ask("getVideoData") || {}).video_id;
+      const v = video();
+      const ad = player() && player().classList.contains("ad-showing");
+      const why = ad || !has ? null : has !== a.id ? "replaced" : ask("getPlayerState") === -1 && v && v.paused && !(ask("getVideoData") || {}).errorCode ? "stopped" : null;
+      if (!why) return void (a.still = 0);
+      a.still = a.still || Date.now();
+      if (Date.now() - a.at < 600 || Date.now() - a.still < 200) return null;
+      Object.assign(a, { at: Date.now(), still: 0, times: a.times + 1 });
+      note("again", { why });
+      a.load();
+      return why;
     },
     loadOnly: (id) => (listen(), note("loadOnly", { id }), ask("loadVideoById", id), { at: Date.now() }),
     /** To `left` seconds before the end; null while the length is not known. */
@@ -257,8 +303,8 @@
       const s = r.playabilityStatus || {};
       const d = r.videoDetails || {};
       const data = ask("getVideoData") || {};
-      const seen = [...document.querySelectorAll(".ytp-error-content-wrap-reason, .ytp-error-content-wrap-subreason, ytmusic-you-there-renderer, tp-yt-paper-toast, yt-notification-action-renderer")].map((el) => (el.innerText || "").trim().slice(0, 140)).filter(Boolean);
-      return { state: ask("getPlayerState"), errorCode: data.errorCode || null, isPlayable: data.isPlayable, dataId: data.video_id || null, id: d.videoId || null, status: s.status || null, reason: s.reason || null, sub: text((first(s.errorScreen, "subreason"))) || null, messages: s.messages || null, type: d.musicVideoType || null, counterpart: r.captions ? undefined : null, thumbnails: ((d.thumbnail || {}).thumbnails || []).slice(-1).map((t) => [t.width, t.height, new URL(t.url).host])[0] || null, seen, native: video() ? [video().videoWidth, video().videoHeight] : null, playerClass: player() ? player().className.split(/\s+/).filter((c) => /error|unstarted|audio|ended|playing|paused|buffering/.test(c)) : null, appMode: { videoMode: Boolean((document.querySelector("ytmusic-player") || { hasAttribute() {} }).hasAttribute("video-mode")), playbackMode: (document.querySelector("ytmusic-player") || { getAttribute() {} }).getAttribute("playback-mode"), hasAv: Boolean(document.querySelector("ytmusic-av-toggle")), av: (document.querySelector("ytmusic-av-toggle") || { getAttribute() {} }).getAttribute("playback-mode") } };
+      const seen = [...document.querySelectorAll(".ytp-error-content-wrap-reason, .ytp-error-content-wrap-subreason" + (cfg("LOGGED_IN") ? "" : ", ytmusic-you-there-renderer, tp-yt-paper-toast, yt-notification-action-renderer"))].map((el) => (el.innerText || "").trim().slice(0, 140)).filter(Boolean);
+      return { state: ask("getPlayerState"), errorCode: data.errorCode || null, isPlayable: data.isPlayable, dataId: known(data.video_id), id: known(d.videoId), status: s.status || null, reason: s.reason || null, sub: text((first(s.errorScreen, "subreason"))) || null, messages: s.messages || null, type: d.musicVideoType || null, counterpart: r.captions ? undefined : null, thumbnails: ((d.thumbnail || {}).thumbnails || []).slice(-1).map((t) => [t.width, t.height, new URL(t.url).host])[0] || null, seen, native: video() ? [video().videoWidth, video().videoHeight] : null, playerClass: player() ? player().className.split(/\s+/).filter((c) => /error|unstarted|audio|ended|playing|paused|buffering/.test(c)) : null, appMode: { videoMode: Boolean((document.querySelector("ytmusic-player") || { hasAttribute() {} }).hasAttribute("video-mode")), playbackMode: (document.querySelector("ytmusic-player") || { getAttribute() {} }).getAttribute("playback-mode"), hasAv: Boolean(document.querySelector("ytmusic-av-toggle")), av: (document.querySelector("ytmusic-av-toggle") || { getAttribute() {} }).getAttribute("playback-mode") } };
     },
     /** The page goes somewhere by its own navigation, as a click on its own link does. */
     visit(endpoint) {
@@ -317,12 +363,13 @@
         signedIn: cfg("LOGGED_IN"),
         player: Boolean(p),
         state: ask("getPlayerState"),
-        videoId: data && typeof data === "object" ? data.video_id : null,
+        videoId: data && typeof data === "object" ? known(data.video_id) : null,
         errorCode: data && typeof data === "object" ? data.errorCode || null : null,
         t: v ? v.currentTime : null,
         paused: v ? v.paused : null,
         muted: v ? v.muted : null,
         volume: v ? v.volume : null,
+        loudest: QUIET ? loudest : undefined,
         readyState: v ? v.readyState : null,
         native: v ? [v.videoWidth, v.videoHeight] : null,
         frames: v && v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality().totalVideoFrames : null,
@@ -374,7 +421,7 @@
       tiles: document.querySelectorAll("ytlr-tile-renderer").length,
     }),
     load: (id) => TV ? { hash: (location.hash = `#/watch?v=${id}`) } : ({ load: ask("loadVideoById", id) }),
-    play: () => ({ play: ask("playVideo"), unmute: ask("unMute") }),
+    play: () => ({ play: ask("playVideo"), unmute: ask("unMute"), quiet: quiet() }),
     pause: () => ({ pause: ask("pauseVideo") }),
     next: () => ({ next: ask("nextVideo") }),
     /** Asks for the home (the recommendations) and a song's radio; `asked` reads the answers. */

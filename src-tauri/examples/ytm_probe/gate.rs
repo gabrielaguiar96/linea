@@ -15,6 +15,7 @@ use tauri::{LogicalPosition, LogicalSize, Manager, PhysicalPosition, Rect, Windo
 
 use super::*;
 
+const BAD: &str = "blocked=sJL6WA-aGkQ,private=yZIXLfi8CZQ,removed=MzMaC3-uOcQ";
 pub const WIDTH: f64 = 712.0;
 pub const HEIGHT: f64 = 396.0;
 const HOME_HEIGHT: f64 = 470.0;
@@ -77,9 +78,24 @@ fn agent() -> Option<String> {
     Some(format!("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{version} Safari/605.1.15"))
 }
 
+/// The probe is out of sight on a Mac someone is using, and its window is drawn (`under`) or not.
+fn unseen() -> bool {
+    #[cfg(target_os = "macos")]
+    return native::stage::on().is_some();
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+/// The recordings of an unseen window need WebKit to draw it all the same (`LINEA_PROBE_DRAW=1`).
+fn draws() -> bool {
+    !unseen() || std::env::var_os("LINEA_PROBE_DRAW").is_some()
+}
+
 pub fn setup(app: &mut tauri::App, out: PathBuf, ids: Vec<String>, data: Option<PathBuf>) -> tauri::Result<()> {
+    #[cfg(target_os = "macos")]
+    native::stage::prepare(app);
     // The `main` entry of tauri.conf.json, but for the size.
-    let window = WindowBuilder::new(app, "main")
+    let mut window = WindowBuilder::new(app, "main")
         .title("Linea")
         .inner_size(WIDTH, HEIGHT)
         .min_inner_size(320.0, 54.0)
@@ -89,9 +105,20 @@ pub fn setup(app: &mut tauri::App, out: PathBuf, ids: Vec<String>, data: Option<
         .always_on_top(true)
         .visible_on_all_workspaces(true)
         .resizable(true)
-        .shadow(false)
-        .build()?;
+        .shadow(false);
+    if unseen() {
+        // Lower on the screen: here a window grows up from its bottom edge, and all of it must stay under the wallpaper.
+        window = window.visible(false).focused(false).focusable(false).position(60.0, 250.0);
+    }
+    let window = window.build()?;
     let shell = window.add_child(WebviewBuilder::new("linea", WebviewUrl::App("index.html".into())).transparent(true).auto_resize(), LogicalPosition::new(0.0, 0.0), LogicalSize::new(WIDTH, HEIGHT))?;
+    #[cfg(target_os = "macos")]
+    {
+        if unseen() && draws() {
+            native::stage::draw_covered(&shell);
+        }
+        native::stage::show(&window)?;
+    }
     let place = Arc::new(Mutex::new((Place::Away, None::<Webview>)));
     let (placed, seen) = (place.clone(), out.clone());
     let scale = window.clone();
@@ -161,7 +188,11 @@ impl Gate {
     /// Makes the page (out of the window), and gives when it was asked for.
     fn open(&mut self) -> tauri::Result<Instant> {
         let started = Instant::now();
-        let mut page = WebviewBuilder::new(format!("ytm{}", now_ms()), WebviewUrl::External(HOME.parse().expect("a URL"))).initialization_script(PAGE_JS).transparent(true);
+        let known = self.known();
+        let mut page = WebviewBuilder::new(format!("ytm{}", now_ms()), WebviewUrl::External(HOME.parse().expect("a URL")))
+            .initialization_script(format!("window.__LINEA_IDS = {}; window.__LINEA_QUIET = {};", json!(known), unseen()))
+            .initialization_script(PAGE_JS)
+            .transparent(true);
         if let Some(dir) = &self.data {
             page = page.data_directory(dir.clone());
         }
@@ -169,7 +200,15 @@ impl Gate {
             page = page.user_agent(&agent);
         }
         let (_, _, w, h) = video_rect(WIDTH);
+        // Without the account: a store of its own, empty, never on disk.
+        if std::env::var_os("LINEA_PROBE_FRESH").is_some() {
+            page = page.incognito(true);
+        }
         let page = self.window.add_child(page, LogicalPosition::new(-4000.0, 50.0), LogicalSize::new(w, h))?;
+        #[cfg(target_os = "macos")]
+        if unseen() && draws() {
+            native::stage::draw_covered(&page);
+        }
         if cfg!(target_os = "linux") && std::env::var_os("LINEA_PROBE_HOLE").is_none() {
             // WebKitGTK's accelerated path stops drawing a video under a CSS `clip-path` (measured): there
             // the corners are the widget's own.
@@ -225,10 +264,32 @@ impl Gate {
             self.open()?;
         }
         let ready = self.until(40_000, 100, |g| g.js("window.__linea ? window.__linea.shelves().filter((s) => s.cards).length : 0").as_u64().unwrap_or(0) > 0) && self.until(20_000, 50, |g| g.js("window.__linea.ready()") == json!(true));
+        let now = self.probe().snapshot();
         if !ready {
-            self.check("home drawn", false, self.probe().snapshot());
+            self.check("home drawn", false, now.clone());
+        }
+        // The account is there, or is not, as this run was told: anything else ends it, with nothing tried.
+        if let Some(wanted) = std::env::var_os("LINEA_PROBE_ACCOUNT") {
+            if now["signedIn"] != json!(wanted == "1") {
+                self.record(json!({ "kind": "account", "wanted": wanted == "1", "signedIn": now["signedIn"] }));
+                self.record(json!({ "kind": "done", "failed": true }));
+                std::process::exit(3);
+            }
         }
         Ok(())
+    }
+
+    /// Every id the probe itself asks for: no other is ever recorded.
+    fn known(&self) -> Vec<String> {
+        let bad = env("LINEA_PROBE_BAD", BAD);
+        self.ids.iter().cloned().chain([env("LINEA_PROBE_ATV", "yjo_aXygRDI")]).chain(bad.split(',').filter_map(|p| p.split_once('=')).map(|p| p.1.to_string())).collect()
+    }
+
+    fn system(&self) -> Value {
+        #[cfg(target_os = "macos")]
+        return native::stage::state(&self.window);
+        #[cfg(not(target_os = "macos"))]
+        Value::Null
     }
 
     fn put(&self, place: Place) {
@@ -246,11 +307,16 @@ impl Gate {
         let (mut last, mut ad) = (f64::MAX, false);
         while started.elapsed() < Duration::from_millis(limit_ms) {
             let now = self.probe().snapshot();
+            if unseen() && now["loudest"].as_f64().unwrap_or(0.0) > 0.02 {
+                self.record(json!({ "kind": "loud", "of": now["loudest"] }));
+                std::process::exit(4);
+            }
             ad |= now["ad"] == json!(true);
             let t = now["t"].as_f64().unwrap_or(0.0);
             if now["videoId"] == json!(id) && now["paused"] == json!(false) && now["ad"] == json!(false) && now["state"] == json!(1) && t > last {
                 return Some((started.elapsed().as_millis() as u64, ad));
             }
+            self.js("window.__linea.keep()");
             last = if now["ad"] == json!(true) || now["videoId"] != json!(id) { f64::MAX } else { t };
             sleep(60);
         }
@@ -337,6 +403,9 @@ impl Gate {
     }
 
     fn still(&self, name: &str) {
+        if !draws() {
+            return;
+        }
         sleep(400);
         let rec = self.recording(name, 1.0);
         self.recorded(rec);
@@ -457,9 +526,13 @@ impl Gate {
         }
         let sheet = self.window.add_child(sheet, LogicalPosition::new(-4000.0, 72.0), LogicalSize::new(360.0, 372.0))?;
         native::round(&sheet, 20.0, true);
+        #[cfg(target_os = "macos")]
+        if unseen() && draws() {
+            native::stage::draw_covered(&sheet);
+        }
         let google = Probe { out: self.out.clone(), window: self.window.clone(), page: sheet.clone(), failed: false };
         // Only whether the form is there; nothing is typed and nothing else is read.
-        let form = "({ host: location.host, ready: document.readyState, form: Boolean(document.querySelector('#identifierId, input[name=identifier], input[type=email]')), types: [...document.querySelectorAll('input')].map((i) => i.type).slice(0, 6), refused: /may not be secure|pode não ser seguro/i.test((document.body || {}).innerText || ''), fits: [document.documentElement.scrollWidth, innerWidth, innerHeight] })";
+        let form = "({ host: location.host, ready: document.readyState, form: Boolean(document.querySelector('#identifierId, input[name=identifier], input[type=email]')), types: [...document.querySelectorAll('input')].map((i) => i.type).slice(0, 6), refused: /may not be secure|pode não ser seguro/i.test((document.body || {}).innerText || ''), fits: [document.documentElement.scrollWidth, innerWidth, innerHeight], next: ((b) => b && Math.round(b.getBoundingClientRect().bottom))(document.querySelector('#identifierNext')), tall: document.documentElement.scrollHeight })";
         let mut last = Value::Null;
         while started.elapsed() < Duration::from_secs(12) {
             last = google.ask(form);
@@ -501,7 +574,7 @@ impl Gate {
             self.js("window.__linea.isolate(true)");
             let click = self.js(&format!("window.__linea.start({}, 0)", json!(id)));
             let sound = self.sounds(&id, 420_000);
-            let one = json!({ "homeMs": home, "clickToSoundMs": sound.map(|s| s.0), "adFirst": sound.map(|s| s.1), "playerWasThere": click["had"], "fresh": self.js("window.__linea.fresh"), "clicked": click["at"], "silent": if sound.is_none() { self.probe().snapshot() } else { Value::Null } });
+            let one = json!({ "homeMs": home, "clickToSoundMs": sound.map(|s| s.0), "adFirst": sound.map(|s| s.1), "playerWasThere": click["had"], "fresh": self.js("window.__linea.fresh"), "clicked": click["at"], "again": self.js("window.__linea.events(0).filter((e) => e.kind === 'again')"), "silent": if sound.is_none() { self.probe().snapshot() } else { Value::Null } });
             self.record(json!({ "kind": "time", "n": n, "of": one }));
             all.push(sound.is_some());
             if n < 4 {
@@ -545,7 +618,12 @@ impl Gate {
         self.playing(&self.ids[1].clone(), 30.0)?;
         self.put(Place::Video);
         let home = "window.__linea.visit({ browseEndpoint: { browseId: 'FEmusic_home' } })";
-        self.asks("home asked again, playing", home, 10_000);
+        // Signed in, one asked too soon after the page opened may go unanswered (measured once): asked for
+        // again after 3 s, and how many it took is recorded.
+        let was = self.failed;
+        let turns = (1..=4).find(|_| self.asks("home asked again, playing", home, 3_000).as_array().is_some_and(|a| !a.is_empty()));
+        self.failed = was;
+        self.check("home answers when asked again", turns.is_some(), json!({ "turns": turns }));
         self.asks("home continuation", "window.__linea.down()", 10_000);
         self.asks("home continuation, the second", "window.__linea.down()", 10_000);
         self.asks("home asked a third time", home, 10_000);
@@ -589,7 +667,7 @@ impl Gate {
     /// Each bad video after a good song, and the good song again after it.
     fn bad(&mut self) -> tauri::Result<()> {
         let good = self.ids[1].clone();
-        for (name, id) in env("LINEA_PROBE_BAD", "blocked=sJL6WA-aGkQ,private=yZIXLfi8CZQ,removed=MzMaC3-uOcQ").split(',').filter_map(|p| p.split_once('=')) {
+        for (name, id) in env("LINEA_PROBE_BAD", BAD).split(',').filter_map(|p| p.split_once('=')) {
             let before = self.playing(&good, 30.0)?;
             let from = now_ms() as u64;
             let started = Instant::now();
@@ -622,7 +700,13 @@ impl Gate {
         self.put(Place::Video);
         self.record(json!({ "kind": "memory", "when": "playing, in sight", "of": native::memory(Some(&self.probe().page)) }));
         let mut cover = None;
-        if state == "minimized" {
+        if unseen() {
+            // Minimizing would put a picture of the window in the person's Dock: ordered out, the page is as
+            // `hidden` as minimized (measured on this Mac). And `covered` runs `under`: the wallpaper covers it.
+            if state == "minimized" {
+                self.window.hide()?;
+            }
+        } else if state == "minimized" {
             self.window.minimize()?;
         } else {
             let at = self.window.outer_position()?;
@@ -638,7 +722,7 @@ impl Gate {
         }
         sleep(1500);
         self.still(state);
-        self.record(json!({ "kind": "out-of-sight", "state": state, "minimized": self.window.is_minimized().ok(), "visible": self.window.is_visible().ok(), "page": self.probe().snapshot() }));
+        self.record(json!({ "kind": "out-of-sight", "state": state, "minimized": self.window.is_minimized().ok(), "visible": self.window.is_visible().ok(), "system": self.system(), "page": self.probe().snapshot() }));
         let started = Instant::now();
         let mut changed = 0;
         for n in 0..=5 {
@@ -652,7 +736,7 @@ impl Gate {
                 self.sounds(id, 420_000)
             };
             let now = self.probe().snapshot();
-            self.record(json!({ "kind": "change", "state": state, "n": n, "atS": started.elapsed().as_secs(), "clickToSoundMs": took.map(|t| t.0), "adFirst": took.map(|t| t.1), "minimized": self.window.is_minimized().ok(), "hidden": now["hidden"], "song": now }));
+            self.record(json!({ "kind": "change", "state": state, "n": n, "atS": started.elapsed().as_secs(), "clickToSoundMs": took.map(|t| t.0), "adFirst": took.map(|t| t.1), "minimized": self.window.is_minimized().ok(), "system": self.system(), "hidden": now["hidden"], "song": now }));
             if took.is_none() {
                 break;
             }
@@ -688,7 +772,12 @@ impl Gate {
         if let Some(cover) = cover {
             cover.close()?;
         } else {
-            self.window.unminimize()?;
+            if unseen() {
+                #[cfg(target_os = "macos")]
+                native::stage::show(&self.window)?;
+            } else {
+                self.window.unminimize()?;
+            }
             sleep(1500);
             self.still("restored");
         }

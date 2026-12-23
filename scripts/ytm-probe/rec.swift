@@ -37,9 +37,16 @@ if arguments.count == 2, arguments[1] == "check" {
 guard arguments.count == 4, let pid = Int32(arguments[1]), let seconds = Double(arguments[3]) else { exit(2) }
 let dir = URL(fileURLWithPath: arguments[2])
 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
 // The probe has one window, or two while another covers it: then the region of the screen is what counts.
-let own = content.windows.filter { $0.owningApplication?.processID == pid && $0.frame.width > 100 }
+var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+func ofProbe() -> [SCWindow] { content.windows.filter { $0.owningApplication?.processID == Int32(CommandLine.arguments[1]) && $0.frame.width > 100 } }
+var own = ofProbe()
+// The system takes a moment to tell of a window that has just come or changed.
+for _ in 0..<30 where own.isEmpty {
+  try await Task.sleep(nanoseconds: 100_000_000)
+  content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+  own = ofProbe()
+}
 guard let main = own.first(where: { $0.title == "Linea" }) ?? own.first, let display = content.displays.first(where: { $0.frame.intersects(main.frame) }) else {
   FileHandle.standardError.write(Data("no window of \(pid)\n".utf8))
   exit(3)

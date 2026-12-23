@@ -262,8 +262,10 @@ impl Probe {
 }
 
 fn main() {
-    if !cfg!(target_os = "linux") && std::env::var("CI").as_deref() != Ok("true") && std::env::var("LINEA_ALLOW_WINDOWS").as_deref() != Ok("1") {
-        eprintln!("ytm_probe: it opens a window and plays YouTube Music; it runs in CI (CI=true) or with LINEA_ALLOW_WINDOWS=1");
+    // Out of sight, on a Mac someone is using (native::stage): only the gate's window knows how.
+    let unseen = cfg!(target_os = "macos") && std::env::var("LINEA_BACKGROUND").as_deref() == Ok("1") && std::env::var_os("LINEA_PROBE_RUN").is_some();
+    if !unseen && !cfg!(target_os = "linux") && std::env::var("CI").as_deref() != Ok("true") && std::env::var("LINEA_ALLOW_WINDOWS").as_deref() != Ok("1") {
+        eprintln!("ytm_probe: it opens a window and plays YouTube Music; it runs in CI (CI=true), with LINEA_ALLOW_WINDOWS=1, or out of sight on macOS (LINEA_BACKGROUND=1, scripts/ytm-probe/mac.sh)");
         std::process::exit(2);
     }
     let Some(out) = std::env::var_os("LINEA_PROBE_OUT").map(PathBuf::from) else {
