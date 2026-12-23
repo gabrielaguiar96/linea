@@ -8,8 +8,9 @@
   const CSS = `
     html.linea-video, html.linea-video body { background: transparent !important; overflow: hidden !important; }
     html.linea-video .linea-player::backdrop { background: transparent !important; }
-    /* Until the song's first new frame nothing is drawn: Linea's cover, under the page, is what shows. */
-    html.linea-wait .linea-player:not(.ad-showing), html.linea-wait .linea-player:not(.ad-showing) * { opacity: 0 !important; }
+    /* Until the song's first new frame nothing is seen (not 0: WebKit then stops drawing, and no frame is
+       ever reported): Linea's cover, under the page, is what shows. */
+    html.linea-wait .linea-player:not(.ad-showing), html.linea-wait .linea-player:not(.ad-showing) * { opacity: 0.001 !important; }
     html.linea-video body * { visibility: hidden !important; }
     html.linea-video .linea-player { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 2147483647 !important; background: transparent !important; clip-path: inset(0 round var(--linea-radius, 10px)) !important; margin: 0 !important; border: 0 !important; padding: 0 !important; max-width: none !important; max-height: none !important; }
     html.linea-video .linea-player .html5-video-container, html.linea-video .linea-player video { visibility: visible !important; }
@@ -187,19 +188,22 @@
     const turn = ++arming;
     window.__linea.fresh = null;
     document.documentElement.classList.add("linea-wait");
+    // `requestVideoFrameCallback` never fires on WebKitGTK (measured), so the signal is the same on every
+    // system: the player is on this id and playing, no ad, and the video has drawn frames since.
+    let drawn = null;
     const wait = () => {
       if (turn !== arming) return;
       const v = video();
-      const now = (ask("getVideoData") || {}).video_id;
-      if (!v || !v.requestVideoFrameCallback) return void setTimeout(wait, 30);
-      v.requestVideoFrameCallback((_, frame) => {
-        if (turn !== arming) return;
-        // A frame of the song before, still arriving, does not count.
-        if ((ask("getVideoData") || {}).video_id !== id || now !== id || v.paused) return void wait();
+      const ad = player() && player().classList.contains("ad-showing");
+      const on = v && !ad && ask("getPlayerState") === 1 && (ask("getVideoData") || {}).video_id === id && v.readyState >= 2;
+      const frames = on ? v.getVideoPlaybackQuality().totalVideoFrames : null;
+      if (!on || drawn === null || frames < drawn) drawn = frames;
+      else if (frames > drawn) {
         document.documentElement.classList.remove("linea-wait");
-        window.__linea.fresh = { at: Date.now(), id, t: frame.mediaTime, size: [frame.width, frame.height] };
-        note("fresh", { id });
-      });
+        window.__linea.fresh = { at: Date.now(), id, t: v.currentTime, size: [v.videoWidth, v.videoHeight] };
+        return void note("fresh", { id });
+      }
+      setTimeout(wait, 16);
     };
     wait();
   };
@@ -221,8 +225,15 @@
     fresh: null,
     /** The player takes a `load`: it comes about half a second after the home's shelves. */
     ready: () => Boolean(player() && typeof player().loadVideoById === "function" && ask("getPlayerState") !== null),
-    /** The end of the page, wherever it scrolls: isolated, the body is what scrolls. */
-    down: () => (window.scrollTo(0, 1e6), (document.body.scrollTop = 1e6), { y: [window.scrollY, document.body.scrollTop] }),
+    /** The page asks for the home's next part when its own marker comes into sight (it may be out of the
+     *  window's, and under the video): away from it first, so that coming back is a change. */
+    down: () => {
+      const marker = document.querySelector("ytmusic-browse-response yt-next-continuation");
+      if (!marker) return { marker: false };
+      document.body.scrollTop = 0;
+      window.scrollTo(0, 0);
+      return requestAnimationFrame(() => setTimeout(() => marker.scrollIntoView({ block: "center" }), 60)), { marker: true };
+    },
     now: () => Date.now(),
     events: (since) => events.filter((e) => e.at >= since),
     /** One recipe to play: arm the first frame, load, play, and seek once the length is known. */
