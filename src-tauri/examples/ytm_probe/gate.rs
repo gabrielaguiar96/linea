@@ -207,7 +207,7 @@ impl Gate {
         if self.probe.is_none() {
             self.open()?;
         }
-        let ready = self.until(40_000, 100, |g| g.js("window.__linea ? window.__linea.shelves().filter((s) => s.cards).length : 0").as_u64().unwrap_or(0) > 0);
+        let ready = self.until(40_000, 100, |g| g.js("window.__linea ? window.__linea.shelves().filter((s) => s.cards).length : 0").as_u64().unwrap_or(0) > 0) && self.until(20_000, 50, |g| g.js("window.__linea.ready()") == json!(true));
         if !ready {
             self.check("home drawn", false, self.probe().snapshot());
         }
@@ -406,7 +406,7 @@ impl Gate {
         native::round(&sheet, 20.0, true);
         let google = Probe { out: self.out.clone(), window: self.window.clone(), page: sheet.clone(), failed: false };
         // Only whether the form is there; nothing is typed and nothing else is read.
-        let form = "({ host: location.host, ready: document.readyState, form: Boolean(document.querySelector('input[type=email]')), fits: [document.documentElement.scrollWidth, innerWidth, innerHeight] })";
+        let form = "({ host: location.host, ready: document.readyState, form: Boolean(document.querySelector('#identifierId, input[name=identifier], input[type=email]')), types: [...document.querySelectorAll('input')].map((i) => i.type).slice(0, 6), refused: /may not be secure|pode não ser seguro/i.test(document.body.innerText), fits: [document.documentElement.scrollWidth, innerWidth, innerHeight] })";
         let mut last = Value::Null;
         while started.elapsed() < Duration::from_secs(12) {
             last = google.ask(form);
@@ -491,9 +491,10 @@ impl Gate {
         self.record(json!({ "kind": "home-first", "signedIn": self.probe().snapshot()["signedIn"], "answers": self.js("window.__linea.got(0)"), "shelves": self.js("window.__linea.shelves()") }));
         self.playing(&self.ids[1].clone(), 30.0)?;
         self.put(Place::Video);
-        let home = "window.__linea.go({ browseEndpoint: { browseId: 'FEmusic_home' } })";
+        let home = "window.__linea.visit({ browseEndpoint: { browseId: 'FEmusic_home' } })";
         self.asks("home asked again, playing", home, 10_000);
-        self.asks("home continuation", "(window.scrollTo(0, document.documentElement.scrollHeight), document.querySelector('ytmusic-app').scrollTo(0, 1e6), { y: scrollY })", 10_000);
+        self.asks("home continuation", "window.__linea.down()", 10_000);
+        self.asks("home continuation, the second", "window.__linea.down()", 10_000);
         self.asks("home asked a third time", home, 10_000);
         self.record(json!({ "kind": "samples", "of": self.js("window.__linea.samples()") }));
         Ok(())
@@ -502,16 +503,27 @@ impl Gate {
     fn lists(&mut self) -> tauri::Result<()> {
         self.playing(&self.ids[1].clone(), 30.0)?;
         self.put(Place::Video);
-        for (name, id) in [("album", env("LINEA_PROBE_ALBUM", "")), ("playlist", env("LINEA_PROBE_PLAYLIST", "")), ("mix", env("LINEA_PROBE_MIX", ""))] {
+        for (name, id) in [("album", env("LINEA_PROBE_ALBUM", "MPREb_5HsqbBKw813")), ("playlist", env("LINEA_PROBE_PLAYLIST", "VLRDCLAK5uy_kNueKS0Wo4zrtTFdYSa571cAP4a6z8GcA")), ("mix as a list", env("LINEA_PROBE_MIX", ""))] {
             if !id.is_empty() {
-                self.asks(name, &format!("window.__linea.go({{ browseEndpoint: {{ browseId: {} }} }})", json!(id)), 10_000);
+                self.asks(name, &format!("window.__linea.visit({{ browseEndpoint: {{ browseId: {} }} }})", json!(id)), 10_000);
             }
+        }
+        // What a mix card with only `watchPlaylistEndpoint` does (the page starts its first song), and
+        // the page's own request for the radio of the song that plays.
+        for (name, endpoint) in [("mix as the page plays it", "{ watchPlaylistEndpoint: { playlistId: 'RDAMVMYQHsXMglC9A' } }".to_string()), ("radio of another song, as the page plays it", format!("{{ watchEndpoint: {{ videoId: {0}, playlistId: 'RDAMVM' + {0} }} }}", json!(self.ids[2])))] {
+            let was = self.failed;
+            self.asks(name, &format!("window.__linea.visit({endpoint})"), 10_000);
+            // These change the song by nature: recorded, not judged.
+            self.failed = was;
+            self.until(15_000, 200, |g| g.probe().snapshot()["state"] == json!(1));
+            let now = self.probe().snapshot();
+            self.record(json!({ "kind": "after", "name": name, "videoId": now["videoId"], "state": now["state"], "t": now["t"] }));
         }
         Ok(())
     }
 
     fn atv(&mut self) -> tauri::Result<()> {
-        for id in [env("LINEA_PROBE_ATV", ""), self.ids[1].clone()] {
+        for id in [env("LINEA_PROBE_ATV", "yjo_aXygRDI"), self.ids[1].clone()] {
             let plays = self.playing(&id, 0.0)?;
             self.put(Place::Video);
             sleep(1500);

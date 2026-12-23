@@ -219,6 +219,10 @@
   window.__linea = {
     hold: true,
     fresh: null,
+    /** The player takes a `load`: it comes about half a second after the home's shelves. */
+    ready: () => Boolean(player() && typeof player().loadVideoById === "function" && ask("getPlayerState") !== null),
+    /** The end of the page, wherever it scrolls: isolated, the body is what scrolls. */
+    down: () => (window.scrollTo(0, 1e6), (document.body.scrollTop = 1e6), { y: [window.scrollY, document.body.scrollTop] }),
     now: () => Date.now(),
     events: (since) => events.filter((e) => e.at >= since),
     /** One recipe to play: arm the first frame, load, play, and seek once the length is known. */
@@ -245,7 +249,7 @@
       return { state: ask("getPlayerState"), errorCode: data.errorCode || null, isPlayable: data.isPlayable, dataId: data.video_id || null, id: d.videoId || null, status: s.status || null, reason: s.reason || null, sub: text((first(s.errorScreen, "subreason"))) || null, messages: s.messages || null, type: d.musicVideoType || null, counterpart: r.captions ? undefined : null, thumbnails: ((d.thumbnail || {}).thumbnails || []).slice(-1).map((t) => [t.width, t.height, new URL(t.url).host])[0] || null, seen, native: video() ? [video().videoWidth, video().videoHeight] : null, playerClass: player() ? player().className.split(/\s+/).filter((c) => /error|unstarted|audio|ended|playing|paused|buffering/.test(c)) : null, appMode: { videoMode: Boolean((document.querySelector("ytmusic-player") || { hasAttribute() {} }).hasAttribute("video-mode")), playbackMode: (document.querySelector("ytmusic-player") || { getAttribute() {} }).getAttribute("playback-mode"), hasAv: Boolean(document.querySelector("ytmusic-av-toggle")), av: (document.querySelector("ytmusic-av-toggle") || { getAttribute() {} }).getAttribute("playback-mode") } };
     },
     /** The page goes somewhere by its own navigation, as a click on its own link does. */
-    go(endpoint) {
+    visit(endpoint) {
       const app = document.querySelector("ytmusic-app");
       note("go", {});
       app.dispatchEvent(new CustomEvent("yt-navigate", { bubbles: true, composed: true, detail: { endpoint } }));

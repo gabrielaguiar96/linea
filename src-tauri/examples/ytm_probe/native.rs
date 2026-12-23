@@ -23,9 +23,11 @@ pub fn round(webview: &Webview, radius: f64, bottom: bool) {
     });
 }
 
-/// GTK draws every child through the same cairo context: a clip set before WebKit's own `draw` rounds it.
+/// GTK restores the cairo context after every `draw` handler, so a clip set in one never reaches WebKit's
+/// own: this handler clips, calls the widget class's `draw` itself, and stops there.
 #[cfg(target_os = "linux")]
 pub fn round(webview: &Webview, radius: f64, bottom: bool) {
+    use gtk::glib::translate::ToGlibPtr;
     use gtk::prelude::*;
     const KEY: &str = "linea-round";
     let _ = webview.with_webview(move |webview| {
@@ -36,19 +38,30 @@ pub fn round(webview: &Webview, radius: f64, bottom: bool) {
         if !known {
             view.connect_draw(|view, cr| {
                 let Some((r, bottom)) = (unsafe { view.data::<(f64, bool)>(KEY).map(|p| *p.as_ref()) }) else { return gtk::glib::Propagation::Proceed };
-                if r > 0.0 {
-                    let (w, h) = (f64::from(view.allocated_width()), f64::from(view.allocated_height()));
-                    let quarter = std::f64::consts::FRAC_PI_2;
-                    let top = if bottom { 0.0 } else { r };
-                    cr.new_path();
-                    cr.arc(w - top, top, top, -quarter, 0.0);
-                    cr.arc(w - r, h - r, r, 0.0, quarter);
-                    cr.arc(r, h - r, r, quarter, 2.0 * quarter);
-                    cr.arc(top, top, top, 2.0 * quarter, 3.0 * quarter);
-                    cr.close_path();
-                    cr.clip();
+                if r <= 0.0 {
+                    return gtk::glib::Propagation::Proceed;
                 }
-                gtk::glib::Propagation::Proceed
+                let (w, h) = (f64::from(view.allocated_width()), f64::from(view.allocated_height()));
+                let quarter = std::f64::consts::FRAC_PI_2;
+                let top = if bottom { 0.0 } else { r };
+                cr.new_path();
+                cr.arc(w - top, top, top, -quarter, 0.0);
+                cr.arc(w - r, h - r, r, 0.0, quarter);
+                cr.arc(r, h - r, r, quarter, 2.0 * quarter);
+                cr.arc(top, top, top, 2.0 * quarter, 3.0 * quarter);
+                cr.close_path();
+                cr.clip();
+                let widget: &gtk::Widget = view.upcast_ref();
+                let raw: *mut gtk::ffi::GtkWidget = widget.to_glib_none().0;
+                // SAFETY: a live GtkWidget's class pointer is a GtkWidgetClass; its `draw` is what GTK
+                // itself calls after the handlers, with this same context.
+                unsafe {
+                    let class = (*raw.cast::<gtk::glib::gobject_ffi::GTypeInstance>()).g_class.cast::<gtk::ffi::GtkWidgetClass>();
+                    if let Some(draw) = (*class).draw {
+                        draw(raw, cr.to_raw_none());
+                    }
+                }
+                gtk::glib::Propagation::Stop
             });
         }
         view.queue_draw();
