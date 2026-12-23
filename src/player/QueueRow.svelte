@@ -58,7 +58,7 @@
   /** The row's own numbers (the list's numbers are `LIST`'s). */
   const ROW = { gap: 12, paddingX: 10, paddingY: LIST.rowPadY, controlSize: LIST.controlBox, controlIcon: 12, nowIcon: 16 } as const;
 
-  /** The row's whole text, cut or not: the narrowest row shows no channel. */
+  /** The row's whole text: a narrow row shows its title and its channel cut. */
   const whole = $derived([title, detail].filter(Boolean).join(" · "));
   let hovering = $state(false);
   let thumb = $state<string | null>(null);
@@ -112,13 +112,12 @@
       <span class="row__title" style:font-size="{LIST.titlePx}px" style:line-height="{LIST.titleLine}px" data-contrast={role("meta")} data-content use:fitText={title}></span>
       <span
         class="row__detail"
-        class:has-length={length !== null}
         style:font-size="{LIST.detailPx}px"
         style:line-height="{LIST.detailLine}px"
         style:color="rgba(255,255,255,{LIST.detailAlpha})"
         data-contrast={role(isPlayed ? "inactive" : "meta")}
       >
-        {#if detail}<span class="row__channel" data-content use:fitText={detail}></span>{/if}{#if length}<span class="row__length" data-content>{#if detail}<span class="row__before">&nbsp;·{" "}</span>{/if}{length}</span>{/if}
+        {#if detail}<span class="row__channel" data-channel data-content use:fitText={detail}></span>{/if}{#if length}<span class="row__length" data-content>{#if detail}<span class="row__before">&nbsp;·{" "}</span>{/if}{length}</span>{/if}
       </span>
       {#if reason}
         <!-- In its own orange (`REASON_COLOR`, held by the veil at the meta floor, and over a lit row's highlight); dimmed with a played row, it recedes as the detail does. -->
@@ -275,15 +274,11 @@
     }
   }
   /* A row under 240 px (220 in its 10 px sides: the 248 px panel beside the video): the gap and the right side
-     give 12 px to the text, and the detail is the length alone, as the channel would keep a letter; it is in the row's `title` and name. */
+     give 12 px to the text, so the channel keeps three or four letters before the length. */
   @container (max-width: 219px) {
     .row__main {
       gap: 8px;
       margin-right: -8px;
-    }
-    .has-length .row__channel,
-    .has-length .row__before {
-      display: none;
     }
     .row__controls {
       left: calc(var(--row-text-x) - 4px);
