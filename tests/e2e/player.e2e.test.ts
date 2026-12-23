@@ -712,9 +712,9 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     }
   }, TEST_LIMIT);
 
-  test("minimizing_pauses_the_frame_itself", async () => {
-    // The player's own status says paused from the core's side; this checks the frame's own report,
-    // so the video in the page stopped, not only the app's idea of it. Xvfb has no window manager:
+  test("minimizing_keeps_the_frame_itself_playing", async () => {
+    // The player's own status says playing from the core's side; this checks the frame's own report too,
+    // so the video in the page goes on, not only the app's idea of it. Xvfb has no window manager:
     // nothing minimizes a window there, so on Linux this is a declared known gap.
     if (process.platform === "linux") {
       console.log("KNOWN GAP minimize linux: Xvfb has no window manager, no window ever reads minimized");
@@ -742,13 +742,19 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     try {
       expect((await ctl("window", "--minimize")).code).toBe(0);
       expect(await until(async () => (await windowInfo()).minimized, 10_000)).toBe(true);
-      expect(await playerIs("paused", "lineaplay01")).toBe(true);
-      // YT.PlayerState.PAUSED, in the frame's own snapshot.
-      expect(await until(async () => (await evaluate("String(window.__lineaFrameState)")) === "2")).toBe(true);
-      console.log(`MEASURE minimize ${process.platform}: the frame reports paused`);
+      const from = (await state()).positionMs ?? 0;
+      expect(await until(async () => ((await state()).positionMs ?? 0) >= from + 3_000, 10_000)).toBe(true);
+      expect((await state()).player?.status.status).toBe("playing");
+      // YT.PlayerState.PLAYING, in the frame's own snapshot.
+      expect(await evaluate("String(window.__lineaFrameState)")).toBe("1");
+      // A play asked for there plays there: the window stays minimized.
+      expect((await ctl("action", "play")).code).toBe(0);
+      await Bun.sleep(QUIET_MS);
+      expect((await windowInfo()).minimized).toBe(true);
+      console.log(`MEASURE minimize ${process.platform}: the frame goes on playing`);
     } finally {
-      // The lyrics' play shows the window first; `reset` only reopens a window that is not visible.
-      await ctl("action", "play");
+      // Opening the mode shows the window; `reset` only reopens a window that is not visible.
+      await ctl("player", "open");
       await until(async () => {
         const w = await windowInfo();
         return w.visible && !w.minimized;

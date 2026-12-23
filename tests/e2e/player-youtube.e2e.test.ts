@@ -514,8 +514,8 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
         expect((await ctl("window", "--size", "960x600")).code).toBe(0);
       });
 
-      // Minimizing pauses; playing again brings the window back, and the player keeps playing while the
-      // OS un-minimizes it (plan 5, Task 5: a reading of "minimized" after the reopen would pause it).
+      // Minimized, the video goes on; opening the mode brings the window back, and the player keeps
+      // playing all along.
       await attempt("deminiaturize", async () => {
         if (gaps.deminiaturize) {
           log(`deminiaturize ${os}: not measured (known gap: ${gaps.deminiaturize})`);
@@ -525,29 +525,25 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
         const minimized = await until(async () => (await windowInfo()).minimized, 5_000);
         check("the window minimizes", minimized, await windowInfo());
         if (!minimized) return;
-        const paused = await until(async () => (await state()).player?.status.status === "paused", 10_000);
-        check("minimizing pauses", paused, (await state()).player?.status);
-        // The lyrics' play (the router's `Play`): from where it paused, and it shows the window first.
+        const from = (await state()).positionMs ?? 0;
+        const moved = await until(async () => ((await state()).positionMs ?? 0) >= from + 5_000, 15_000);
+        check("it goes on playing minimized", moved, (await state()).player?.status);
         const sent = Date.now();
-        expect((await ctl("action", "play")).code).toBe(0);
+        expect((await ctl("player", "open")).code).toBe(0);
         const samples: [number, boolean, boolean, string][] = [];
         let back: number | null = null;
-        let playingAt: number | null = null;
         while (Date.now() - sent < 20_000) {
           const [w, s] = await Promise.all([windowInfo(), state()]);
           const t = Date.now() - sent;
           const status = s.player?.status.status ?? "";
           samples.push([t, w.visible, w.minimized, status]);
           if (back === null && w.visible && !w.minimized) back = t;
-          if (playingAt === null && status === "playing") playingAt = t;
-          if (back !== null && playingAt !== null && t > Math.max(back, playingAt) + 3_000) break;
+          if (back !== null && t > back + 3_000) break;
         }
         const changes = samples.filter((s, i) => i === 0 || s.slice(1).join() !== samples[i - 1].slice(1).join());
-        log(`deminiaturize ${os}: visible and not minimized ${back} ms after \`action play\`, playing at ${playingAt} ms; changes ${JSON.stringify(changes)}`);
+        log(`deminiaturize ${os}: visible and not minimized ${back} ms after \`player open\`; changes ${JSON.stringify(changes)}`);
         check("the window comes back from minimized", back !== null);
-        check("the player plays again", playingAt !== null);
-        const afterPlaying = samples.filter(([t]) => playingAt !== null && t >= playingAt);
-        check("never paused once playing again", afterPlaying.every(([, , , status]) => status === "playing" || status === "buffering"), changes);
+        check("never paused on the way back", samples.every(([, , , status]) => status === "playing" || status === "buffering"), changes);
       });
 
       // The audio sync, from the video's own audio: `corrected`, timed from `found` (the watch saw both).
