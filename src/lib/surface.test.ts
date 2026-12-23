@@ -98,7 +98,7 @@ describe("surface", () => {
     const size = { width: 600, height: 70 };
     expect(playerEntry({ size, compact: null, sizeBeforeCompact: null, lastPlayerSize: null })).toEqual({
       back: size,
-      target: { width: 960, height: 600 },
+      target: { width: 960, height: 480 },
     });
     // From the mini-player: the size before it, as `dock()` does.
     expect(
@@ -155,21 +155,13 @@ describe("surface", () => {
 
   test("the_player_size_kept_is_never_below_its_minimum", () => {
     expect(playerSizeToKeep({ width: 1100.4, height: 639.6 })).toEqual([1100, 640]);
-    expect(playerSizeToKeep({ width: 320, height: 54 })).toEqual([480, 536]);
-    expect(playerSizeToKeep({ width: 900, height: 300 })).toEqual([900, 536]);
+    expect(playerSizeToKeep({ width: 320, height: 54 })).toEqual([480, 423]);
+    expect(playerSizeToKeep({ width: 900, height: 300 })).toEqual([900, 423]);
     expect(playerEntry({ size: { width: 600, height: 70 }, compact: null, sizeBeforeCompact: null, lastPlayerSize: [320, 54] }).target).toEqual({
       width: 480,
-      height: 536,
+      height: 423,
     });
-    expect(PLAYER_MIN_SIZE).toEqual({ width: 480, height: 536 });
-  });
-
-  test("a_size_saved_under_the_old_minimum_opens_at_the_new_one", () => {
-    // 480 × 520 was the mode's minimum before the 48 px bar and the progress under the video.
-    expect(playerEntry({ size: { width: 600, height: 600 }, compact: null, sizeBeforeCompact: null, lastPlayerSize: [480, 520] }).target).toEqual({
-      width: 480,
-      height: 536,
-    });
+    expect(PLAYER_MIN_SIZE).toEqual({ width: 480, height: 423 });
   });
 
   test("dock_keeps_the_other_settings", () => {

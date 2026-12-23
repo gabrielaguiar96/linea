@@ -14,6 +14,7 @@ import {
   fadeAlpha,
   fadeMask,
   lineAbove,
+  linesAbove,
   lineLook,
   lineMark,
   lyricFade,
@@ -26,7 +27,7 @@ import {
 
 describe("look", () => {
   test("lyric_sizes_at_their_reference_widths", () => {
-    expect([lyricFontPx("column", 380), lyricFontPx("wide", 820), lyricFontPx("youtubeBeside", 324), lyricFontPx("youtubeBelow", 520)]).toEqual([30, 32, 28, 24]);
+    expect([lyricFontPx("column", 380), lyricFontPx("wide", 820), lyricFontPx("youtubeBeside", 346), lyricFontPx("youtubeStack", 324), lyricFontPx("youtubeBelow", 520)]).toEqual([30, 32, 28, 28, 24]);
   });
 
   test("it_grows_with_the_width_up_to_40_and_never_below_24", () => {
@@ -231,6 +232,24 @@ describe("the backdrop by surface", () => {
     expect(lineAbove(twoWithAux, view, 18)).toEqual({ top: 18, cut: twoWithAux[1].top });
     // Scrolled: the same rows in the view's coordinates.
     expect(lineAbove(two.map((row) => ({ ...row, top: row.top + 400 })), { top: 400, height: 370 }, 18)).toEqual({ top: 18, cut: two[1].top + 400 });
+  });
+
+  test("two_lines_above_show_whole_where_they_fit", () => {
+    // The YouTube mode beside (28 px type: 33 px rows, 15.4 px gaps): the line above and the one before it.
+    const view = { top: 0, height: 390 };
+    const row = (top: number) => ({ top, height: 33 });
+    // Both fit: the fade goes up to where the farther one starts, so neither melts.
+    expect(linesAbove([[row(49.6)], [row(1.2)]], view, 60)).toEqual({ top: Math.floor(1.2 + NEXT_SLACK), cut: null, whole: 2 });
+    const alone = (rows: { top: number; height: number }[]) => ({ ...(lineAbove(rows, view, 60) as { top: number; cut: number | null }), whole: 1 });
+    // The farther one crosses the top: the nearest line's rule alone, as `lineAbove`.
+    expect(linesAbove([[row(40)], [row(-8.4)]], view, 60)).toEqual(alone([row(40)]));
+    // Wrapped, with only its last row inside: it does not count, and the caller hides it.
+    expect(linesAbove([[row(60)], [row(-21), row(12)]], view, 60)).toEqual(alone([row(60)]));
+    // The nearest one clipped or gone: nothing farther is read.
+    expect(linesAbove([[row(-20), row(13)], [row(-80)]], view, 60)).toEqual(alone([row(-20), row(13)]));
+    expect(linesAbove([[row(-20)], [row(-80)]], view, 60)).toBe("gone");
+    // One line asked, or no farther line: `lineAbove`.
+    expect(linesAbove([[row(49.6)]], view, 60)).toEqual(alone([row(49.6)]));
   });
 
   test("a_switch_back_mid_fade_reverses_from_the_mix_on_screen", () => {

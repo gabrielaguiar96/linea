@@ -31,6 +31,7 @@
     padX,
     anchor,
     anchorEdge = "middle",
+    above = 1,
     pillTop = PILL.top,
     retrying = false,
     onRetry,
@@ -50,6 +51,8 @@
     /** Where the current line rests (`lyricsAnchor`), and which part of it (`lyricsAnchorEdge`). */
     anchor: number;
     anchorEdge?: AnchorEdge;
+    /** The lines before the current one that show whole, where they fit. */
+    above?: number;
     /** The pill's top in its band (`pillTopOf`). */
     pillTop?: number;
     /** "Try again" is running. */
@@ -60,7 +63,7 @@
 
 <div class="pl">
   {#if lines.length > 0}
-    <LyricLines {lines} {currentLineId} {synced} {positionMs} {calibrationOffsetMs} {fontPx} {padX} {anchor} {anchorEdge} {pill} {pillTop} reserveBand drag={false} />
+    <LyricLines {lines} {currentLineId} {synced} {positionMs} {calibrationOffsetMs} {fontPx} {padX} {anchor} {anchorEdge} {above} {pill} {pillTop} reserveBand drag={false} />
   {:else if phase === "resolving"}
     <StateMessage spinner title={t("loadingLyrics")} size="panel" />
   {:else if phase === "none" && cause === "stalled"}

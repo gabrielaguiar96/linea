@@ -17,6 +17,7 @@
     onPlayPause,
     onNext,
     skipDisabled = false,
+    scale = 1,
   }: {
     isPlaying: boolean;
     size: "regular" | "compact" | "bar";
@@ -24,11 +25,13 @@
     onPlayPause: () => void;
     onNext: () => void;
     skipDisabled?: boolean;
+    /** The glyphs' and the gap's growth (the YouTube stack's, `playerLayout().scale`). */
+    scale?: number;
   } = $props();
 
   /** Each button is its glyph plus this much hit area; the row's gap takes it back, so glyph to glyph is `gap`. */
   const HIT = 12;
-  const metrics = $derived(TRANSPORT[size]);
+  const metrics = $derived({ play: TRANSPORT[size].play * scale, skip: TRANSPORT[size].skip * scale, gap: TRANSPORT[size].gap * scale });
   const skipContrast = $derived(skipDisabled ? "inactive" : "control");
 </script>
 
