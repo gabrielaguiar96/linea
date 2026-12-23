@@ -188,6 +188,8 @@ export const SHOTS: Shot[] = [
   { fixture: "youtube-failed", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-blocked", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-min", width: 480, height: 536, group: "youtube", tones: BOTH, check: true, optics: BAR, above: 1, far: 1 },
+  // A current line on four rows fills the area: whole to its foot, never melting there.
+  { fixture: "youtube-min-tall", width: 480, height: 536, group: "youtube", tones: ["dark"], check: true, optics: BAR, dom: [{ selector: ".yt__panel [data-lyrics-scroller]", count: 1, attrs: { "data-fade-bottom": "0" } }] },
   { fixture: "youtube-lyrics-resolving", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
   // No lyrics: the sentence and what comes next, beside the video and below it, and the sentence alone.
   { fixture: "youtube-nolyrics", width: 960, height: 480, group: "youtube", tones: VIDEO, check: true, optics: BAR, dom: UP_NEXT_IN_PLACE },

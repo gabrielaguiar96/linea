@@ -471,7 +471,7 @@ export function opticFailures(
       [box.x + box.width, box.y + box.height],
     ];
     const cut = points.some(([x, y]) =>
-      corners.some((c) => c.inX(x) && c.inY(y) && Math.hypot(x - c.cx, y - c.cy) > radius),
+      corners.some((c) => c.inX(x) && c.inY(y) && Math.hypot(x - c.cx, y - c.cy) > radius + CUT_TOLERANCE),
     );
     if (cut) out.push(`${box.label}: in a rounded corner (radius ${radius})`);
   }

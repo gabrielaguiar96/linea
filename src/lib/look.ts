@@ -692,8 +692,13 @@ const OPEN_RAMP_LINES = 1.75;
  * crosses is undrawn: `crossing` px of a row inside the scroller (0: none), then an even ramp of
  * `OPEN_RAMP_LINES`, never longer than the default `fade`, which stops short of the next line. A row that
  * shows more than that fade keeps the default (`cutLines` then hides its line).
+ *
+ * `under` is what the current line leaves between its foot and the scroller's end while the lyrics follow it
+ * (`Infinity`: no line to keep whole). The fade never reaches over it: a current line so long that it fills the
+ * area shows whole to the end, and nothing melts.
  */
-export function openBottom(crossing: number, fade: number, lineBox: number): { bottom: number; end: FadeShape } {
+export function openBottom(crossing: number, open: number, lineBox: number, under = Infinity): { bottom: number; end: FadeShape } {
+  const fade = Math.min(open, Math.max(0, Math.floor(under)));
   const clear = crossing > 0 ? crossing + CUT_MARGIN + 0.5 : 0;
   if (clear >= fade) return { bottom: fade, end: FADE.shape };
   const bottom = Math.round(Math.min(fade, clear + OPEN_RAMP_LINES * lineBox));

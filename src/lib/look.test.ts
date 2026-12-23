@@ -353,6 +353,17 @@ describe("the open bottom of the lyrics", () => {
     expect(openBottom(24.6, 10, LINE)).toEqual({ bottom: 10, end: { clear: 0.6, power: 3 } });
   });
 
+  test("the_current_line_never_melts", () => {
+    // It ends 20 px over the end, and the next one shows 6 px there: only what is under it fades.
+    const { bottom, end } = openBottom(6, 66, LINE, 20);
+    expect(bottom).toBe(20);
+    expect(fadeAlpha(20, bottom, end)).toBe(1);
+    expect(fadeAlpha(6, bottom, end)).toBe(0);
+    // It fills the area, or runs past it: nothing fades.
+    expect(openBottom(0, 66, LINE, 0).bottom).toBe(0);
+    expect(openBottom(0, 10, LINE, 0).bottom).toBe(0);
+  });
+
   test("the_mask_takes_the_bottoms_own_shape", () => {
     const roomy = { clear: 0.6, power: 3 };
     expect(fadeMask(0, 40, roomy, { clear: 0, power: 1 })).toContain("rgba(0, 0, 0, 0.5) calc(100% - 20px)");
