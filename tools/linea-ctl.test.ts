@@ -50,6 +50,12 @@ describe("buildRequest", () => {
     expect(() => buildRequest(["window", "--drag"])).toThrow();
   });
 
+  test("window --at moves the window", () => {
+    expect(buildRequest(["window", "--at", "700,300"])).toEqual({ method: "POST", path: "/__linea_control/window", body: { at: { x: 700, y: 300 } } });
+    expect(buildRequest(["window", "--at", "-40,0"]).body).toEqual({ at: { x: -40, y: 0 } });
+    expect(() => buildRequest(["window", "--at", "right"])).toThrow();
+  });
+
   test("window --hide goes through the close button's path", () => {
     expect(buildRequest(["window", "--hide"])).toEqual({ method: "POST", path: "/__linea_control/window", body: { hide: true } });
   });

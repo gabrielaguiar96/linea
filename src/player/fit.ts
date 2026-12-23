@@ -1,7 +1,7 @@
 // The YouTube mode's window hugs its content (spec 10.1): once the person lets go of the border, the other
 // measure follows the one they changed. `fitPlayer` says the size, `createFitSession` when to ask for it: never
 // with the button down, never for a size the program or the window manager gave, and once per drag.
-import { PLAYER_MIN_SIZE, belowMinHeight, besideHeight, isBeside } from "./layout";
+import { BESIDE_MIN_WIDTH, PLAYER_MIN_SIZE, belowMinHeight, besideHeight, isBeside } from "./layout";
 
 export type Size = { width: number; height: number };
 
@@ -16,20 +16,43 @@ function besideWidth(height: number, near: number): number {
   return high;
 }
 
+const within = (size: Size, room: Size) => size.width <= room.width && size.height <= room.height;
+
 /**
- * The size the window takes after a drag from `from` to `to`:
+ * The biggest window up to `width` wide that hugs its content on a screen with this much `room`: beside the
+ * video where the screen is 760 wide, below it on a narrower one.
+ */
+function biggest(width: number, room: Size): Size {
+  const most = Math.floor(room.width);
+  const [least, heightOf] = most >= BESIDE_MIN_WIDTH ? [BESIDE_MIN_WIDTH, besideHeight] : [PLAYER_MIN_SIZE.width, belowMinHeight];
+  let wide = Math.max(least, Math.min(width, most));
+  while (wide > least && heightOf(wide) > room.height) wide -= 1;
+  return { width: wide, height: heightOf(wide) };
+}
+
+/**
+ * The size the window takes after a drag from `from` to `to`, on a screen with this much `room`:
  * - beside the video before and after, and only the height changed: the width follows it;
  * - beside, any other change: the height follows the width (`besideHeight`);
- * - below: the height is kept, never under the one that gives the video the whole width (`belowMinHeight`).
- * A fixed point: fitting the result again changes nothing.
+ * - below: the height is kept, never under the one that gives the video the whole width and the panel its 146
+ *   px (`belowMinHeight`), nor over the screen's;
+ * - where that does not fit the screen: the biggest one that hugs its content there (`biggest`). A window is
+ *   never left with an empty band, or a panel of 33 px, for being too big for its screen.
+ * A fixed point: fitting the result again changes nothing. Only a screen smaller than the mode's own minimum
+ * does not hold the result.
  */
-export function fitPlayer(from: Size, to: Size): Size {
+export function fitPlayer(from: Size, to: Size, room: Size): Size {
   const width = Math.max(PLAYER_MIN_SIZE.width, Math.round(to.width));
   const height = Math.max(PLAYER_MIN_SIZE.height, Math.round(to.height));
-  if (!isBeside(width, height)) return { width, height: Math.max(height, belowMinHeight(width)) };
-  const onlyHeight = Math.abs(to.width - from.width) <= 1 && Math.abs(to.height - from.height) > 1;
-  if (onlyHeight && isBeside(from.width, from.height)) return { width: besideWidth(height, width), height };
-  return { width, height: besideHeight(width) };
+  let fitted: Size;
+  if (!isBeside(width, height)) {
+    const least = belowMinHeight(width);
+    fitted = { width, height: Math.max(least, Math.min(height, Math.floor(room.height))) };
+  } else {
+    const onlyHeight = Math.abs(to.width - from.width) <= 1 && Math.abs(to.height - from.height) > 1;
+    fitted = onlyHeight && isBeside(from.width, from.height) ? { width: besideWidth(height, width), height } : { width, height: besideHeight(width) };
+  }
+  return within(fitted, room) ? fitted : biggest(fitted.width, room);
 }
 
 /** How long with no resize event, the button up, before a drag is over. */
@@ -40,7 +63,7 @@ export interface FitOps {
   /** The mouse button is down (`pointer_pressed`): the person is dragging the border. */
   pressed(): Promise<boolean>;
   /** The biggest window the screen holds. */
-  bounds(): Promise<Size>;
+  room(): Promise<Size>;
   /** Full screen or maximized: the window cannot change. */
   locked(): Promise<boolean>;
   resize(size: Size): Promise<void>;
@@ -50,12 +73,15 @@ export interface FitOps {
 const near = (a: Size, b: Size, by: number) => Math.abs(a.width - b.width) <= by && Math.abs(a.height - b.height) <= by;
 
 /**
- * One stay in the YouTube mode. `resized` takes every size the page sees, `stop` ends the stay: a fit still
- * waiting never touches the window after it.
+ * One stay in the YouTube mode. `seed` starts it, with the size the window really has once the mode opened it:
+ * where the first drag starts from. Before it nothing is followed and nothing is asked: an event then is the
+ * regular window's, or the mode's own opening. `resized` takes every size the page sees after that, and `stop`
+ * ends the stay: a fit still waiting never touches the window after it.
  */
-export function createFitSession(ops: FitOps): { resized(size: Size): void; stop(): void } {
+export function createFitSession(ops: FitOps): { seed(size: Size): void; resized(size: Size): void; stop(): void } {
   let stopped = false;
-  /** The last size seen, how many were, and the last one outside a drag: where the next drag starts from. */
+  /** The last size seen, how many were, and the last one outside a drag: where the next drag starts from
+   *  (`null` before `seed`). */
   let last: Size | null = null;
   let seen = 0;
   let settled: Size | null = null;
@@ -71,8 +97,9 @@ export function createFitSession(ops: FitOps): { resized(size: Size): void; stop
       if ((await ops.pressed()) || seen !== at) continue;
       if (last === null) return;
       to = last;
-      const target = fitPlayer(from, to);
-      const fits = !near(target, to, 1) && !(await ops.locked()) && within(target, await ops.bounds());
+      const room = await ops.room();
+      const target = fitPlayer(from, to, room);
+      const fits = !near(target, to, 1) && !(await ops.locked()) && within(target, room);
       if (stopped) return;
       // The window moved on while asking: it is not over.
       if (seen !== at) continue;
@@ -85,8 +112,13 @@ export function createFitSession(ops: FitOps): { resized(size: Size): void; stop
   }
 
   return {
-    resized(size) {
+    seed(size) {
       if (stopped) return;
+      last = size;
+      settled = size;
+    },
+    resized(size) {
+      if (stopped || settled === null) return;
       last = size;
       seen += 1;
       if (dragging) return;
@@ -101,7 +133,6 @@ export function createFitSession(ops: FitOps): { resized(size: Size): void; stop
             return;
           }
           dragging = true;
-          // No size from before the drag: its own first one (the width leads).
           return follow(settled ?? size).catch(() => {
             dragging = false;
           });
@@ -110,26 +141,5 @@ export function createFitSession(ops: FitOps): { resized(size: Size): void; stop
     stop() {
       stopped = true;
     },
-  };
-}
-
-function within(size: Size, bounds: Size): boolean {
-  return size.width <= bounds.width && size.height <= bounds.height;
-}
-
-/**
- * Where the window goes so that a fit that made it bigger keeps it on the screen: back by what the growth
- * put past the screen's right or bottom edge, never by more than the growth (a window the person left partly
- * out stays as far out).
- */
-export function keepOnScreen(at: { x: number; y: number }, before: Size, after: Size, area: { x: number; y: number } & Size): { x: number; y: number } {
-  const axis = (start: number, was: number, is: number, from: number, room: number) => {
-    const past = start + is - (from + room);
-    const back = Math.min(past, is - was);
-    return back > 0 ? Math.max(Math.min(start, from), start - back) : start;
-  };
-  return {
-    x: axis(at.x, before.width, after.width, area.x, area.width),
-    y: axis(at.y, before.height, after.height, area.y, area.height),
   };
 }

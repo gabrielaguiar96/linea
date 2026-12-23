@@ -3,7 +3,7 @@
   // ported ones; this file only derives their props and turns their gestures into `control_media`.
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
-  import { LogicalPosition, LogicalSize, currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
+  import { LogicalSize, getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount, untrack } from "svelte";
   import DockBar from "./lib/DockBar.svelte";
   import FloatingPanel from "./lib/FloatingPanel.svelte";
@@ -12,7 +12,7 @@
   import PlayingTwoCol from "./lib/PlayingTwoCol.svelte";
   import { activeLineId } from "./lib/activeLine";
   import { artworkDataUrl } from "./lib/artwork";
-  import { createFitSession, keepOnScreen } from "./player/fit";
+  import { createFitSession } from "./player/fit";
   import { COMPACT_DEBOUNCE_MS, compactSize, restoreStillValid } from "./lib/autoCompact";
   import { WIDTH_TWO_COLUMN_MIN } from "./lib/design";
   import { DOCK_DEFAULT_HEIGHT, nextLyricLine } from "./lib/dock";
@@ -45,6 +45,7 @@
   import { syncPillKind, syncPillLabel, syncPillPercent } from "./lib/syncPill";
   import { cuedSyncPill } from "./lib/syncPillCue.svelte";
   import { currentWordIndex } from "./lib/wordHighlight";
+  import { PLAYER_MIN_SIZE, playerMinSize } from "./player/layout";
   import RegularWindow from "./player/RegularWindow.svelte";
   import YouTubeSurface from "./player/YouTubeSurface.svelte";
 
@@ -195,8 +196,14 @@
     if (durationMs > 0) act({ kind: "seek", positionMs: fraction * durationMs });
   }
 
-  async function resize(next: Size) {
-    await getCurrentWindow().setSize(new LogicalSize(next.width, next.height));
+  /** Every size the program gives the window (`window_size.rs`): what it grew never puts it past its screen, and
+   *  a drag from before it is forgotten. Resolves with the size the window really took. */
+  const resize = (next: Size) => invoke<Size>("resize_window", { width: next.width, height: next.height });
+
+  /** The biggest window the screen holds, and whether the window can follow its content after a drag. */
+  async function windowRoom(): Promise<{ room: Size; follows: boolean }> {
+    const { size: room, follows } = await invoke<{ size: Size | null; follows: boolean }>("window_room");
+    return { room: room ?? { width: Infinity, height: Infinity }, follows };
   }
 
   /** Window geometry changes run one at a time, in order: two chains never interleave. */
@@ -318,59 +325,49 @@
 
   /** This stay's fit of the window to its content (spec 10.1): after the person lets go of the border. */
   let fit: ReturnType<typeof createFitSession> | null = null;
+  /** The mode's minimum on this system (`playerMinSize`), known when it opens. */
+  let playerMin: Size = PLAYER_MIN_SIZE;
 
   function startFit() {
     const appWindow = getCurrentWindow();
-    /** The screen's work area, in the page's own sizes. */
-    const workArea = async () => {
-      const monitor = await currentMonitor();
-      if (monitor === null) return null;
-      const at = monitor.workArea.position.toLogical(monitor.scaleFactor);
-      const room = monitor.workArea.size.toLogical(monitor.scaleFactor);
-      return { x: at.x, y: at.y, width: room.width, height: room.height };
-    };
     const session = createFitSession({
       pressed: () => invoke<boolean>("pointer_pressed"),
-      bounds: async () => (await workArea()) ?? { width: Infinity, height: Infinity },
+      room: async () => (await windowRoom()).room,
       locked: async () => (await appWindow.isFullscreen()) || (await appWindow.isMaximized()),
       wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       resize: async (next) =>
         inWindow(async () => {
           // The mode may have been left while this waited its turn.
-          if (fit !== session) return;
-          const before = { ...size };
-          await resize(next);
-          if (next.width <= before.width && next.height <= before.height) return;
-          const area = await workArea();
-          if (area === null || fit !== session) return;
-          const at = (await appWindow.outerPosition()).toLogical(await appWindow.scaleFactor());
-          const to = keepOnScreen(at, before, next, area);
-          if (to.x !== at.x || to.y !== at.y) await appWindow.setPosition(new LogicalPosition(to.x, to.y));
+          if (fit === session) await resize(next);
         }),
     });
     fit = session;
+    return session;
   }
 
   function enterPlayerSize() {
     leaveGuard = "off";
-    startFit();
+    const session = startFit();
     inWindow(async () => {
       const appWindow = getCurrentWindow();
-      const { back, target } = playerEntry({ size, compact: compactApplied, sizeBeforeCompact, lastPlayerSize: settings.lastPlayerSize });
+      const { room, follows } = await windowRoom();
+      playerMin = playerMinSize(follows);
+      const { back, target } = playerEntry({ size, compact: compactApplied, sizeBeforeCompact, lastPlayerSize: settings.lastPlayerSize, min: playerMin, room });
       sizeBeforePlayer = back;
       // Release the mini-player's fixed size, if any, before its rule could run again.
       compactApplied = null;
       // The size, then the mode's minimum (in one step, and the minimum even if the resize fails).
-      await enterPlayerWindow(
+      const real = await enterPlayerWindow(
         {
           setMaxSize: (max) => appWindow.setMaxSize(max === null ? null : new LogicalSize(max.width, max.height)),
           setSize: (next) => resize(next),
           setMinSize: (min) => appWindow.setMinSize(new LogicalSize(min.width, min.height)),
         },
         target,
+        playerMin,
       );
-      // Where the first drag starts from, even when opening changed nothing.
-      fit?.resized({ ...size });
+      // Where the first drag starts from: only now is an event of the window this mode's.
+      session.seed(real);
     });
   }
 
@@ -381,12 +378,12 @@
     leaveGuard = "leaving";
     inWindow(async () => {
       const appWindow = getCurrentWindow();
-      saveSettings({ ...settings, lastPlayerSize: playerSizeToKeep(size) });
+      saveSettings({ ...settings, lastPlayerSize: playerSizeToKeep(size, playerMin) });
       // Where to: still no lyrics, straight to the mini-player (one landing); else back where it came from.
       const exit = playerExit(sizeBeforePlayer, size, compactFor(surface, lyricsPhase, settingsLoaded) === true ? compactTarget() : null);
       sizeBeforePlayer = null;
       await appWindow.setMinSize(new LogicalSize(WINDOW_MIN_SIZE.width, WINDOW_MIN_SIZE.height));
-      // Set before asking: the event that answers the request may come before `setSize` resolves.
+      // Set before asking: the event that answers the request may come before `resize` resolves.
       leaveGuard = leaveGuardAfterRequest(size, exit.target);
       // Back to the bar, when it came from one: the lock was never released.
       if (exit.target && exit.compactFrom === null) await resize(exit.target);

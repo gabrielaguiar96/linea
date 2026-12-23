@@ -57,6 +57,8 @@ pub enum ControlRequest {
     /// Resizes as the person dragging the border does: the button counts as held (`pointer::held`) until
     /// the page has seen the new size, then as released.
     WindowDrag { width: u32, height: u32 },
+    /// Puts the window's top left corner there, in logical pixels, as the person moving it does.
+    WindowMove { x: i32, y: i32 },
     /// Hides the window through `hide_main`, the close button's path.
     WindowHide,
     /// Minimizes the window as the person's minimize does: nothing tells the player, which learns it
@@ -87,13 +89,14 @@ pub enum RouteError {
     BadRequest(String),
 }
 
-/// `{width, height}` resizes; `{drag: {width, height}}` resizes with the mouse button held; `{hide: true}` hides; `{minimize: true}` minimizes. Anything else,
+/// `{width, height}` resizes; `{drag: {width, height}}` resizes with the mouse button held; `{at: {x, y}}` moves; `{hide: true}` hides; `{minimize: true}` minimizes. Anything else,
 /// `{"width":420}`, `{"hide":false}` and `{"minimize":false}` included, is a bad request.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum WindowBody {
     Resize { width: u32, height: u32 },
     Drag { drag: DragBody },
+    Move { at: MoveBody },
     Hide { hide: bool },
     Minimize { minimize: bool },
 }
@@ -102,6 +105,12 @@ enum WindowBody {
 struct DragBody {
     width: u32,
     height: u32,
+}
+
+#[derive(Deserialize)]
+struct MoveBody {
+    x: i32,
+    y: i32,
 }
 
 #[derive(Deserialize)]
@@ -169,6 +178,7 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
         ("POST", Some("window")) => match serde_json::from_str(body).map_err(bad)? {
             WindowBody::Resize { width, height } => Ok(ControlRequest::WindowSet { width, height }),
             WindowBody::Drag { drag } => Ok(ControlRequest::WindowDrag { width: drag.width, height: drag.height }),
+            WindowBody::Move { at } => Ok(ControlRequest::WindowMove { x: at.x, y: at.y }),
             WindowBody::Hide { hide: true } => Ok(ControlRequest::WindowHide),
             WindowBody::Hide { hide: false } => Err(RouteError::BadRequest("only {\"hide\": true} hides the window".into())),
             WindowBody::Minimize { minimize: true } => Ok(ControlRequest::WindowMinimize),
@@ -296,7 +306,16 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
                 (500, r#"{"error":"the page did not follow the drag (is the YouTube mode open, at another size?)"}"#.into())
             }
         }
+        Ok(ControlRequest::WindowMove { x, y }) => {
+            if app.get_webview_window("main").is_some_and(|w| w.set_position(tauri::LogicalPosition::new(x, y)).is_ok()) {
+                (204, String::new())
+            } else {
+                (500, r#"{"error":"window not moved"}"#.into())
+            }
+        }
         Ok(ControlRequest::WindowSet { width, height }) => {
+            // As a size the program gives: no drag from before it counts.
+            crate::pointer::forget_drag();
             if set_window_size(app, width, height) {
                 (204, String::new())
             } else {

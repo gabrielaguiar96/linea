@@ -158,14 +158,40 @@ async function laidOutAt(size: { width: number; height: number }): Promise<boole
 /** The window at `size`, without asking for it (`windowIsWith`). */
 const windowIs = windowIsWith(until, windowInfo);
 
-/** What the fit of a released window asks the app about it (`createFitSession`), in the page's own sizes. */
-const FIT_ASKS = `(() => { window.__lineaFitAsks = ''; const ask = (command) => window.__TAURI_INTERNALS__.invoke('plugin:window|' + command, { label: 'main' }); Promise.all([ask('current_monitor'), ask('is_maximized'), ask('is_fullscreen'), window.__TAURI_INTERNALS__.invoke('pointer_pressed')]).then(([monitor, maximized, fullscreen, pressed]) => { window.__lineaFitAsks = JSON.stringify({ monitor, maximized, fullscreen, pressed }); }, (error) => { window.__lineaFitAsks = 'error: ' + error; }); return 'asked'; })()`;
+/** What the app answers a command of its own, through the page (`invoke`). */
+async function invoked<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
+  await evaluate(`(() => { window.__lineaAnswer = ''; window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}).then((value) => { window.__lineaAnswer = JSON.stringify({ value }); }, (error) => { window.__lineaAnswer = JSON.stringify({ error: String(error) }); }); return 'asked'; })()`);
+  let answer: { value?: T; error?: string } = {};
+  expect(await until(async () => {
+    const said = await evaluate("window.__lineaAnswer");
+    if (said === "") return false;
+    answer = JSON.parse(said);
+    return true;
+  })).toBe(true);
+  if (answer.error !== undefined) throw new Error(`${command}: ${answer.error}`);
+  return answer.value as T;
+}
+
+/** The biggest window the screen holds, in whole pixels of the page. */
+async function screenRoom(): Promise<{ width: number; height: number }> {
+  const { size } = await invoked<{ size: { width: number; height: number } }>("window_room");
+  return { width: Math.floor(size.width), height: Math.floor(size.height) };
+}
 
 /** The window's sizes since `from` and what the app answers about it: said by a fit that did not come. */
 async function fitReport(from: number): Promise<string> {
-  await evaluate(FIT_ASKS);
-  await Bun.sleep(500);
-  return JSON.stringify({ window: await windowInfo(), events: between(await resizes(evaluate), from), asks: await evaluate("window.__lineaFitAsks") });
+  const window = { label: "main" };
+  const asks = { room: await invoked("window_room"), maximized: await invoked("plugin:window|is_maximized", window), fullscreen: await invoked("plugin:window|is_fullscreen", window), pressed: await invoked("pointer_pressed") };
+  return JSON.stringify({ window: await windowInfo(), events: between(await resizes(evaluate), from), asks });
+}
+
+/** Where the window is on its screen, and the screen's work area, in the desktop's own pixels. */
+async function onScreen(): Promise<{ left: number; top: number; right: number; bottom: number }> {
+  const window = { label: "main" };
+  const at = await invoked<{ x: number; y: number }>("plugin:window|outer_position", window);
+  const size = await invoked<{ width: number; height: number }>("plugin:window|outer_size", window);
+  const { workArea: area } = await invoked<{ workArea: { position: { x: number; y: number }; size: { width: number; height: number } } }>("plugin:window|current_monitor", window);
+  return { left: at.x - area.position.x, top: at.y - area.position.y, right: area.position.x + area.size.width - at.x - size.width, bottom: area.position.y + area.size.height - at.y - size.height };
 }
 
 /** Every test starts here: no fake track, an empty queue, the mode closed and its remembered size back
@@ -1135,18 +1161,19 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     await openMode();
     const opened = { width: PLAYER_DEFAULT[0], height: PLAYER_DEFAULT[1] };
     expect(await windowIs(opened)).toBe(true);
-    // Every size here fits a 1024 × 768 screen, the CI's on macOS and Windows: a window wider than its screen
-    // is not fitted (spec 10.1; `fit.test.ts` covers the refusal).
+    // The sizes come from the screen's own work area (the CI's Mac and Windows have 1024 × 768 screens).
+    const room = await screenRoom();
+    const wide = Math.min(1100, room.width - 24);
     // Dragged wider: the height follows.
-    const wider = { width: 1000, height: besideHeight(1000) };
+    const wider = { width: wide, height: besideHeight(wide) };
     await evaluate(RECORDER);
     const from = await now();
-    expect((await ctl("window", "--drag", "1000x480")).code).toBe(0);
+    expect((await ctl("window", "--drag", `${wide}x480`)).code).toBe(0);
     const fitted = await windowIs(wider);
     console.log(`MEASURE fit ${process.platform}: ${await fitReport(from)}`);
     expect(fitted).toBe(true);
     // Dragged shorter only: the width follows.
-    expect((await ctl("window", "--drag", "1000x440")).code).toBe(0);
+    expect((await ctl("window", "--drag", `${wide}x440`)).code).toBe(0);
     expect(await until(async () => {
       const { width, height } = await windowInfo();
       return height === 440 && besideHeight(width) === 440;
@@ -1163,13 +1190,55 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     await openMode();
     expect(await windowIs(opened)).toBe(true);
     // Left right after the release, before the fit: the window goes back, and nothing resizes it after.
-    expect((await ctl("window", "--drag", "1000x500")).code).toBe(0);
+    expect((await ctl("window", "--drag", `${wide}x500`)).code).toBe(0);
     expect((await ctl("player", "leave")).code).toBe(0);
     expect(await until(async () => (await surface()) !== "youtube")).toBe(true);
     const back = COMPACT_SIZES.idle;
     expect(await windowIs(back)).toBe(true);
     await Bun.sleep(QUIET_MS);
     expect(await windowIs(back)).toBe(true);
+  }, TEST_LIMIT);
+
+  test("a_window_dragged_past_its_screen_hugs_the_content_at_the_biggest_size_there", async () => {
+    await reset();
+    await openMode();
+    const room = await screenRoom();
+    await evaluate(RECORDER);
+    const from = await now();
+    expect((await ctl("window", "--drag", `${room.width + 60}x480`)).code).toBe(0);
+    const fitted = await windowIs({ width: room.width, height: besideHeight(room.width) });
+    console.log(`MEASURE fit past the screen ${process.platform}: ${await fitReport(from)}`);
+    expect(fitted).toBe(true);
+  }, TEST_LIMIT);
+
+  test("a_window_that_grows_at_the_screens_corner_stays_on_the_screen", async () => {
+    await reset();
+    // Nothing playing, in the bottom right corner, as the person leaves it.
+    const room = await screenRoom();
+    const idle = COMPACT_SIZES.idle;
+    const corner = async () => {
+      expect((await ctl("window", "--at", `${room.width - idle.width},${room.height - idle.height}`)).code).toBe(0);
+      // Moved: the window's foot by the screen's (the work area may start under a menu bar).
+      expect(await until(async () => (await onScreen()).right <= 1)).toBe(true);
+    };
+    const whole = async () => {
+      const at = await onScreen();
+      return Math.min(at.left, at.top, at.right, at.bottom) >= -1;
+    };
+    await corner();
+    // Its search: the mini-player grows.
+    expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+    expect(await windowIs(COMPACT_SIZES.open)).toBe(true);
+    expect(await until(whole)).toBe(true);
+    expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+    expect(await windowIs(idle)).toBe(true);
+    await corner();
+    // The YouTube mode opens.
+    await openMode();
+    expect(await windowIs({ width: PLAYER_DEFAULT[0], height: PLAYER_DEFAULT[1] })).toBe(true);
+    const landed = await until(whole);
+    console.log(`MEASURE corner ${process.platform}: ${JSON.stringify(await onScreen())}`);
+    expect(landed).toBe(true);
   }, TEST_LIMIT);
 
   test("bar_to_player_and_back_keeps_the_bar_locked", async () => {
