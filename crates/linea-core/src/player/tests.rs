@@ -2954,6 +2954,28 @@ fn an_ad_before_a_replay_does_not_make_the_old_end_a_new_one() {
     assert_eq!(rig.take(), [load("b", true, 0)], "it never left its end");
 }
 
+/// An ad after the last song's end: the queue is still at its end, during the ad and after it.
+#[test]
+fn an_ad_after_the_end_leaves_the_queue_at_its_end() {
+    for during in [true, false] {
+        let rig = playing(&["a"], 0);
+        let request = rig.player.take_radio_request().unwrap().id;
+        let said = |report: PlayerReport| {
+            rig.player.report(report);
+            assert_eq!(rig.player.state().status, PlayerStatus::Ended, "radio during the ad: {during}");
+        };
+        said(report("a", ReportedState::Ended, 200_000, T));
+        said(ad(ReportedState::Playing, 0, T + 250));
+        said(ad(ReportedState::Playing, 5_000, T + 5_250));
+        assert!(rig.player.state().ad);
+        if !during {
+            said(report("a", ReportedState::Ended, 200_000, T + 15_250));
+        }
+        rig.player.radio(request, Ok(items(&["r1"])));
+        assert_eq!(rig.take(), [load("r1", true, 0)]);
+    }
+}
+
 /// What the player still says of the load before is dropped, whatever it says, also of the same video.
 #[test]
 fn a_report_of_an_earlier_load_changes_nothing() {

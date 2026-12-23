@@ -731,8 +731,8 @@ impl YouTubePlayer {
     }
 
     /// One report of the frame. Ignored unless the frame is ready and it is of the current item's last `Load`,
-    /// and so is an end the queue has already gone by; while failed, or at the end of the queue with a last
-    /// song that cannot play, only another error or a PLAYING counts: the video plays (a load that started
+    /// and so is an end the queue has already gone by; an ad does not take the queue off its end; while failed,
+    /// or at the end of the queue with a last song that cannot play, only another error or a PLAYING counts: the video plays (a load that started
     /// after the unstarted limit, or YouTube's own play pressed after an error), so the failure was wrong or
     /// is over, and the clock is the player's again. The one owner of where a restored video is: after a `Load` from a saved position, a 0 read
     /// unstarted, cued or buffering reads as that position, so it never overwrites the saved one.
@@ -762,7 +762,11 @@ impl YouTubePlayer {
                     report.state = ReportedState::Buffering; // the ad ended: the song is about to go on
                 }
             }
-            let stopped = matches!(inner.status, PlayerStatus::Failed { .. }) || (inner.status == PlayerStatus::Ended && inner.current_unplayable());
+            let stopped = match inner.status {
+                PlayerStatus::Failed { .. } => true,
+                PlayerStatus::Ended => report.ad || inner.current_unplayable(), // an ad after the end, or an error screen
+                _ => false,
+            };
             if stopped && report.error.is_none() && (report.ad || report.state != ReportedState::Playing) {
                 return; // it lasts until the next `Load`, or until the song plays
             }
