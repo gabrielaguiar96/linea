@@ -2078,17 +2078,17 @@ fn an_ad_holds_the_clock_where_the_song_is() {
         rig.at(T + k * 250);
         rig.player.report(ad(ReportedState::Playing, k * 250, T + k * 250));
         let np = rig.player.current().unwrap();
-        assert_eq!((np.playing, np.position_now(T + 60_000), np.duration_ms), (false, 10_000, Some(200_000)));
+        assert_eq!((np.playing, np.position_now(T + 60_000), np.duration_ms), (false, 10_250, Some(200_000)));
     }
     let state = rig.player.state();
     assert!(state.ad);
     assert_eq!(state.status, PlayerStatus::Playing, "the player plays: the transport shows pause");
     assert_eq!(rig.take(), []);
     // The song goes on: its first report moves the clock at once, even at the very place it was held.
-    rig.player.report(report("a", ReportedState::Playing, 10_000, T + 2_250));
+    rig.player.report(report("a", ReportedState::Playing, 10_250, T + 2_250));
     assert!(!rig.player.state().ad);
     let np = rig.player.current().unwrap();
-    assert_eq!((np.playing, np.position_now(T + 3_250)), (true, 11_000));
+    assert_eq!((np.playing, np.position_now(T + 3_250)), (true, 11_250));
 }
 
 #[test]
@@ -2371,6 +2371,189 @@ fn the_pause_before_the_end_does_not_stop_the_queue() {
     rig.player.report(report("a", ReportedState::Ended, 200_000, T + 190_004));
     rig.player.radio(request, Ok(items(&["r1"])));
     assert_eq!(rig.take(), [load("r1", true, 0)]);
+}
+
+/// How a song stops being the current one: the next one plays (`play`) or is only cued.
+fn each_way_out(name: &str, rig: impl Fn() -> Rig, at_ms: u64, play: bool, ended_too: bool) {
+    let error = rig();
+    error.take();
+    error.player.report(PlayerReport { position_at_ms: at_ms, ..failed("a", 150) });
+    assert_eq!(error.take(), [load("b", play, 0)], "{name}: an error");
+    let removed = rig();
+    removed.take();
+    removed.player.report(report("a", ReportedState::Buffering, 90_000, at_ms));
+    removed.player.queue(QueueOp::Remove { index: 0 });
+    assert_eq!(removed.take(), [load("b", play, 0)], "{name}: seeked and removed");
+    if ended_too {
+        let ended = rig();
+        ended.take();
+        ended.player.report(report("a", ReportedState::Ended, 200_000, at_ms));
+        assert_eq!(ended.take(), [load("b", play, 0)], "{name}: its end");
+    }
+}
+
+/// The player confirmed the pause: a PLAYING after it is the person's, however soon.
+#[test]
+fn played_again_in_the_player_right_after_a_pause_goes_on() {
+    let resumed = || {
+        let rig = playing(&["a", "b"], 0);
+        assert!(rig.player.act(PlaybackAction::Pause, T));
+        rig.player.report(report("a", ReportedState::Paused, 199_500, T + 200));
+        rig.player.report(report("a", ReportedState::Playing, 199_500, T + 500));
+        rig
+    };
+    each_way_out("resumed", resumed, T + 800, true, true);
+    let with_an_ad = || {
+        let rig = resumed();
+        rig.player.report(ad(ReportedState::Playing, 0, T + 600));
+        rig.player.report(ad(ReportedState::Ended, 15_000, T + 15_600));
+        rig
+    };
+    each_way_out("with an ad after it", with_an_ad, T + 15_700, true, true);
+}
+
+/// The mode closed and opened again at once: the pause (or stop) of the closing says nothing of the new load.
+#[test]
+fn played_in_the_player_right_after_a_reopening_goes_on() {
+    for close in [YouTubePlayer::leave as fn(&YouTubePlayer), YouTubePlayer::hide] {
+        let reopened = || {
+            let rig = playing(&["a", "b"], 0);
+            close(&rig.player);
+            rig.at(T + 200);
+            rig.player.show();
+            rig.player.frame_ready(rig.player.state().session);
+            rig.player.report(report("a", ReportedState::Cued, 0, T + 300));
+            rig.player.report(report("a", ReportedState::Playing, 10_000, T + 500));
+            rig
+        };
+        each_way_out("reopened", reopened, T + 800, true, true);
+    }
+}
+
+/// A pause is a pause with an ad around it too, whichever comes first.
+#[test]
+fn a_pause_in_the_player_holds_around_an_ad() {
+    let after = |ended: bool| {
+        move || {
+            let rig = playing(&["a", "b"], 0);
+            rig.player.report(ad(ReportedState::Playing, 5_000, T + 30_000));
+            if ended {
+                rig.player.report(ad(ReportedState::Ended, 15_000, T + 45_000));
+            }
+            rig.player.report(report("a", ReportedState::Paused, 30_000, T + 45_250));
+            rig.player.report(report("a", ReportedState::Paused, 30_000, T + 45_500));
+            rig
+        }
+    };
+    each_way_out("after an ad", after(false), T + 46_000, false, false);
+    each_way_out("after an ad that said it ended", after(true), T + 46_000, false, false);
+    let before = |paused_again: bool| {
+        move || {
+            let rig = playing(&["a", "b"], 0);
+            rig.player.report(report("a", ReportedState::Paused, 30_000, T + 20_000));
+            rig.player.report(ad(ReportedState::Playing, 0, T + 20_250));
+            if paused_again {
+                rig.player.report(report("a", ReportedState::Paused, 30_000, T + 20_500));
+            }
+            rig
+        }
+    };
+    each_way_out("before an ad", before(false), T + 21_000, false, false);
+    each_way_out("before and after an ad", before(true), T + 21_000, false, false);
+}
+
+/// Pause then Play from Linea: the PAUSED of the first, read late, does not undo the second.
+#[test]
+fn a_pause_read_late_does_not_undo_a_play() {
+    let rig = || {
+        let rig = playing(&["a", "b"], 0);
+        assert!(rig.player.act(PlaybackAction::Pause, T));
+        rig.at(T + 100);
+        assert!(rig.player.act(PlaybackAction::Play, T + 100));
+        rig.player.report(report("a", ReportedState::Paused, 10_100, T + 150));
+        rig
+    };
+    each_way_out("late", rig, T + 200, true, true);
+}
+
+/// The end of a song nobody listens to any more: it was paused in the player, and later seeked to its end there.
+#[test]
+fn the_end_of_a_song_paused_a_while_ago_never_starts_the_next_one() {
+    let rig = playing(&["a", "b"], 0);
+    for k in 0..=8 {
+        rig.player.report(report("a", ReportedState::Paused, 30_000, T + 20_000 + k * 250));
+    }
+    rig.player.report(report("a", ReportedState::Ended, 200_000, T + 22_250));
+    assert_eq!(rig.take(), [load("b", false, 0)]);
+    // An ad after the last second of the song, between the browser's pause and the end, changes nothing.
+    let rig = playing(&["a", "b"], 0);
+    rig.player.report(report("a", ReportedState::Paused, 200_000, T + 190_000));
+    rig.player.report(ad(ReportedState::Playing, 0, T + 190_100));
+    rig.player.report(ad(ReportedState::Playing, 14_000, T + 204_100));
+    rig.player.report(report("a", ReportedState::Ended, 200_000, T + 205_000));
+    assert_eq!(rig.take(), [load("b", true, 0)]);
+}
+
+/// A late error of an earlier load is not about what plays now, not even about its ad.
+#[test]
+fn a_late_error_of_an_earlier_load_changes_nothing() {
+    for (about_an_ad, now_an_ad) in [(false, true), (true, false)] {
+        let rig = playing(&["a", "b"], 0);
+        rig.player.queue(QueueOp::Play { index: 0 });
+        let now = match now_an_ad {
+            true => ad(ReportedState::Playing, 0, T + 200),
+            false => report("a", ReportedState::Playing, 1_000, T + 200),
+        };
+        rig.player.report(now);
+        let before = (rig.player.state(), rig.player.current());
+        rig.take();
+        rig.player.report(PlayerReport { ad: about_an_ad, position_at_ms: T + 300, load_id: Some(1), ..failed("a", 150) });
+        assert_eq!((rig.player.state(), rig.player.current()), before);
+        assert_eq!(rig.player.act(PlaybackAction::Seek(5_000), T + 300), !now_an_ad);
+    }
+}
+
+/// The clock stops where the song is when the ad comes in, not where it was last read.
+#[test]
+fn an_ad_never_moves_the_clock_back() {
+    let rig = playing(&["a", "b"], 0);
+    let shown = rig.player.current().unwrap().position_now(T + 5_000);
+    for k in 0..4 {
+        rig.player.report(ad(ReportedState::Playing, k * 250, T + 5_000 + k * 250));
+        assert_eq!((rig.player.current().unwrap().position_now(T + 60_000), shown), (15_000, 15_000));
+    }
+    // A song that was not moving has nowhere to go on to.
+    let rig = playing(&["a", "b"], 0);
+    rig.player.report(report("a", ReportedState::Buffering, 12_000, T + 1_000));
+    rig.player.report(ad(ReportedState::Playing, 0, T + 5_000));
+    assert_eq!(rig.player.current().unwrap().position_ms, 12_000);
+}
+
+/// What a radio had to offer was only what the queue lacked: a song that leaves may be offered again.
+#[test]
+fn a_song_that_leaves_the_queue_forgets_an_empty_radio() {
+    let empty = |queue: Queue, current: usize, answer: &[&str]| {
+        let rig = playing_queue(queue, current);
+        let request = rig.player.take_radio_request().unwrap().id;
+        rig.player.radio(request, Ok(items(answer)));
+        assert_eq!(rig.player.state().radio, RadioStatus::Empty);
+        rig
+    };
+    let rig = empty(queue_of(&["r1", "r2", "a"]), 2, &["r1", "r2"]);
+    rig.player.queue(QueueOp::Move { from: 0, to: 1 });
+    assert_eq!(rig.player.state().radio, RadioStatus::Empty, "none left");
+    assert_eq!(rig.player.queue(QueueOp::Remove { index: 0 }).radio, RadioStatus::Idle);
+    assert_eq!(seed_asked(&rig).as_deref(), Some("a"));
+    // The automatic ones that wait leave when another song is played.
+    let rig = empty(queue_with(&["a", "y", "x"], 2, Some(0)), 0, &["y"]);
+    let state = rig.player.add(items(&["x"]), false, true);
+    assert_eq!((drawn(&state).as_str(), state.radio), ("a [x]", RadioStatus::Idle));
+    assert_eq!(seed_asked(&rig).as_deref(), Some("x"));
+    // A failure still waits for its time.
+    let rig = playing(&["b", "a"], 1);
+    let request = rig.player.take_radio_request().unwrap().id;
+    rig.player.radio(request, Err(()));
+    assert_eq!(rig.player.queue(QueueOp::Remove { index: 0 }).radio, RadioStatus::Failed);
 }
 
 #[test]
