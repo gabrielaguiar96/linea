@@ -31,7 +31,7 @@ pub struct YouTubeMusic {
 
 impl YouTubeMusic {
     /// `locale` is the system language (`pt-BR`, `pt_BR.UTF-8`, `en`): it gives `hl` and, when it
-    /// has a region, `gl` ([`language_and_region`]).
+    /// has a region, `gl` (`language_and_region`).
     pub fn new(base_url: String, locale: Option<String>) -> Self {
         let (hl, gl) = locale.as_deref().map(language_and_region).unwrap_or_default();
         YouTubeMusic { base_url, hl, gl, client: reqwest::Client::new(), deadline: SEARCH_DEADLINE }
