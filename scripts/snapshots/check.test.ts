@@ -650,7 +650,16 @@ describe("nenhuma faixa vazia grande", () => {
       pill: null,
     };
     expect(emptyBandFailures(below, 15)).toEqual(["empty band: 159.5 px at the video's left (at most 16)", "empty band: 159.5 px at the video's right (at most 16)"]);
-    expect(emptyBandFailures({ ...below, top: { x: 16, y: 48, width: 767, height: 431 }, foot: { x: 16, y: 479, width: 767, height: 72 }, panel: { ...below.panel, y: 551 }, height: 697 }, 15)).toEqual([]);
+    const whole = { ...below, top: { x: 16, y: 48, width: 767, height: 431 }, foot: { x: 16, y: 479, width: 767, height: 72 }, panel: { ...below.panel, y: 551 }, height: 697 };
+    expect(emptyBandFailures(whole, 15)).toEqual([]);
+    // A video off the bar, and a panel that ends before the window does.
+    expect(emptyBandFailures({ ...whole, top: { ...whole.top, y: 60, height: 419 } }, 15)).toEqual(["empty band: the video starts at 60 (want the bar's foot, 48)"]);
+    expect(emptyBandFailures({ ...whole, panel: { ...whole.panel, height: 100 } }, 15)).toEqual(["empty band: the panel ends at 651 (want the window's foot, 697)"]);
+  });
+
+  test("beside_the_video_its_sides_are_the_drawn_margin_too", () => {
+    expect(emptyBandFailures({ ...hugging, top: { ...hugging.top, x: 40, width: 558 } }, 15)).toEqual(["empty band: 40 px at the video's left (at most 16)"]);
+    expect(emptyBandFailures({ ...hugging, top: { ...hugging.top, width: 540 } }, 15)).toEqual(["empty band: 58 px between the video and the panel (at most 16)"]);
   });
 
   test("side_by_side_has_the_same_limit", () => {
