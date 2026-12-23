@@ -158,6 +158,16 @@ async function laidOutAt(size: { width: number; height: number }): Promise<boole
 /** The window at `size`, without asking for it (`windowIsWith`). */
 const windowIs = windowIsWith(until, windowInfo);
 
+/** What the fit of a released window asks the app about it (`createFitSession`), in the page's own sizes. */
+const FIT_ASKS = `(() => { window.__lineaFitAsks = ''; const ask = (command) => window.__TAURI_INTERNALS__.invoke('plugin:window|' + command, { label: 'main' }); Promise.all([ask('current_monitor'), ask('is_maximized'), ask('is_fullscreen'), window.__TAURI_INTERNALS__.invoke('pointer_pressed')]).then(([monitor, maximized, fullscreen, pressed]) => { window.__lineaFitAsks = JSON.stringify({ monitor, maximized, fullscreen, pressed }); }, (error) => { window.__lineaFitAsks = 'error: ' + error; }); return 'asked'; })()`;
+
+/** The window's sizes since `from` and what the app answers about it: said by a fit that did not come. */
+async function fitReport(from: number): Promise<string> {
+  await evaluate(FIT_ASKS);
+  await Bun.sleep(500);
+  return JSON.stringify({ window: await windowInfo(), events: between(await resizes(evaluate), from), asks: await evaluate("window.__lineaFitAsks") });
+}
+
 /** Every test starts here: no fake track, an empty queue, the mode closed and its remembered size back
  *  at its default, the bar released, and the window shown as the mini-player of nothing playing. */
 async function reset() {
@@ -1127,8 +1137,12 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect(await windowIs(opened)).toBe(true);
     // Dragged wider: the height follows.
     const wider = { width: 1100, height: besideHeight(1100) };
+    await evaluate(RECORDER);
+    const from = await now();
     expect((await ctl("window", "--drag", "1100x480")).code).toBe(0);
-    expect(await windowIs(wider)).toBe(true);
+    const fitted = await windowIs(wider);
+    console.log(`MEASURE fit ${process.platform}: ${await fitReport(from)}`);
+    expect(fitted).toBe(true);
     // Dragged taller only: the width follows.
     expect((await ctl("window", "--drag", "1100x560")).code).toBe(0);
     expect(await until(async () => {
