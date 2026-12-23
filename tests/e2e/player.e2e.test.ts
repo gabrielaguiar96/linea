@@ -1371,6 +1371,25 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect(landedInOneStep(events, { ...open, surface: "idle" }, player)).toBe(true);
   }, TEST_LIMIT);
 
+  test("a_window_reopened_right_after_it_hides_stays_open_and_plays", async () => {
+    // The hide comes from another thread than the show: the show must never pass in front of it, nor the hide's own
+    // end be read as a minimize, which pauses.
+    await reset();
+    await add("lineaplay01");
+    for (let round = 0; round < 6; round += 1) {
+      expect((await ctl("player", "play", "0")).code).toBe(0);
+      expect((await ctl("wait", "--player", "playing", "--timeout", String(STEP_MS))).code).toBe(0);
+      expect((await ctl("window", "--hide")).code).toBe(0);
+      expect((await ctl("player", "play", "0")).code).toBe(0);
+      expect((await ctl("wait", "--player", "playing", "--timeout", String(STEP_MS))).code).toBe(0);
+      // Two readings of the window later (4 Hz), it is still there.
+      await Bun.sleep(600);
+      const { player } = await state();
+      expect([player?.shown, player?.visible, player?.status.status]).toEqual([true, true, "playing"]);
+      expect(await evaluate("document.visibilityState")).toBe("visible");
+    }
+  }, TEST_LIMIT);
+
   test("a_queue_title_cut_in_a_narrow_list_shows_whole_in_a_wide_one", async () => {
     await reset();
     const whole = "Linea player one, the long one";
