@@ -1,0 +1,73 @@
+# YouTube Music dentro do Linea (design)
+
+Data: 2026-12-23. **[dono]** foi decidido pelo dono; **[autor]** é escolha minha, que ele pode corrigir; **[medido]** vem do teste da seção 3.
+
+Substitui o player do quadro (`docs/plans/2026-12-08-fase1-player-youtube.md`) e o login do PR #17. Desfaz, só para o YouTube Music, a decisão de 2026-12-05 de não ter login nem motor próprio. Spotify, Apple Music e o resto continuam só acompanhados.
+
+## 1. Intenção e porquê
+
+O dono usou o player do quadro e pediu quatro coisas: suas recomendações, tocar com a janela minimizada, o vídeo sem a interface do YouTube por cima e música que não acaba no fim da fila. O player incorporado não dá as duas primeiras, e a terceira só em parte.
+
+A régua dele: "uma experiência extremamente simples para o usuário com o feel premium; se parecer feito de qualquer jeito não vai funcionar".
+
+**A pessoa abre o Linea, clica numa capa e a música toca.**
+
+## 2. A experiência [dono: protótipo aprovado]
+
+A referência é `assets/2026-12-23-youtube-music/prototipo.html` (clicável; capas de Josh Woodward, CC BY 4.0).
+
+1. **Início.** Sem boas-vindas nem configuração: busca no alto e prateleiras de capas, já na primeira abertura e sem login. O fundo tem a cor da capa sob o cursor.
+2. **Entrar.** Sem login, uma pílula de vidro embaixo: "Veja aqui as suas músicas do YouTube Music" e **Entrar**. Some para quem entrou. Abre uma folha dentro da janela do Linea, com cabeçalho nosso e a página de login do Google. Fecha sozinha quando a pessoa entra.
+3. **Início de quem entrou.** Saudação pela hora e as prateleiras da pessoa, com os títulos que o YouTube Music dá.
+4. **Tocar.** A capa clicada cresce até o lugar do vídeo, a janela se ajusta ao conteúdo e a letra entra ao lado. A casinha volta ao início: a capa volta para a prateleira e a música continua.
+5. **Minimizar** só minimiza, e a música continua. O mini-player de vídeo saiu.
+6. **Reprodução automática** ligada, com botão na fila que o Linea lembra. O que entra com + toca antes das automáticas; escolher uma música na busca ou no início troca as automáticas; desligar tira as que esperam; limpar a fila não muda o botão; 5 músicas seguidas que não tocam param a fila com um aviso. [dono]
+
+**Qual tela abre** [autor]: com algo tocando em qualquer player, a letra, como hoje. Sem nada tocando, o Início, no lugar de "Nada tocando". O modo Acompanhar não muda.
+
+**Clipe ou capa** [autor]: com clipe, o vídeo; faixa só de áudio mostra a nossa capa no mesmo lugar, nunca um vídeo parado.
+
+**Anúncios** (sem Premium): o Linea não bloqueia, não pula e não esconde. O anúncio fica no lugar do vídeo com os controles do YouTube, a letra espera e o Linea diz "Anúncio".
+
+### Regras de acabamento [dono]
+1. **Nenhuma página do YouTube Music aparece crua.** A página só fica à vista quando mostra apenas o vídeo. Qualquer falha tem mensagem nossa, com uma ação. A única página de terceiros à vista é a do Google, na folha de entrar.
+2. **Nada vazio, piscando ou pulando.** O espaço nasce no formato final. O último Início fica guardado e aparece na hora.
+3. **O dono aprova cada tela no app rodando** antes de ela ser dada como pronta.
+4. Título, controles e progresso sempre visíveis; nenhuma sobra de espaço (regras que já valem).
+
+## 3. O que foi medido
+
+Sonda `src-tauri/examples/ytm_probe.rs`, branch `spike/ytmusic-engine`:
+
+| | Linux (sem login) | macOS (com a conta do dono) | Windows |
+|---|---|---|---|
+| Toca dentro da janela | sim | sim | falta: a máquina do CI recebe a tela anti-robô |
+| Só o vídeo, tocando e pausado | sim | sim | falta |
+| Acompanha o tamanho e a troca de música | sim | sim | falta |
+| Minimizado, escondido e fora da janela | sim, no tempo do relógio | sim, 25 s cada | falta |
+| Anúncio | aparece, com o botão de pular | nenhum, em 2 músicas | falta |
+| Login continua depois de fechar | não medido | sim | falta |
+| Início e músicas parecidas (50) | sim | sim | sim |
+
+- No macOS o identificador padrão do WKWebView recebe "não está otimizado para seu navegador"; com o do Safari a página abre.
+- O vídeo só enche o lugar com segurança na camada do topo da página (`popover`): um ancestral com `transform` desloca o `position: fixed`. O conserto passou no Linux; falta repetir no macOS.
+- O login por código do YouTube de TV funcionou, mas a página para de tocar minimizada. Fora.
+
+## 4. Abordagens
+1. **A página do YouTube Music como motor, com a tela do Linea** (escolhida) [dono].
+2. O player incorporado: sem recomendações, e as políticas dele proíbem tocar minimizado.
+3. Extrair o áudio e o vídeo: os termos proíbem baixar, e quebra com frequência.
+
+## 5. Como funciona
+- **A página** é um webview filho da janela principal, com `music.youtube.com`. Não tem acesso a nenhum comando do Linea: o Rust pergunta, ela responde.
+- **Um dono por decisão.** A fila é do `YouTubePlayer` (`linea-core`), que já existe; a página só toca o que ele manda e nunca avança sozinha. A busca continua a do Rust. Início e músicas parecidas vêm da página, porque dependem da conta.
+- **Depois do login, todo pedido é da própria página.** O Linea não lê, guarda nem registra cookie, senha, token, nome, e-mail ou foto. Sabe só se há alguém logado.
+- **O Início guardado** (títulos, artistas, ids e endereços de imagem) fica no computador e é apagado ao sair. Nunca vai para o log.
+- **A página só existe quando precisa:** nasce ao abrir o Início ou tocar. Quem só acompanha outro player não paga por ela.
+
+## 6. Riscos aceitos [dono: informado em 2026-12-23]
+- Os termos do YouTube proíbem acesso automatizado e contornar partes do serviço; controlar a página e esconder partes dela pode ser enquadrado aí. O YouTube pode pedir a retirada.
+- Uma mudança no site pode quebrar o player até uma versão nova. O modo Acompanhar não depende dele.
+
+## 7. Fora
+Biblioteca, playlists, curtir, várias contas, letra do YouTube Music, baixar, login de TV, e tocar Spotify ou Apple Music dentro do Linea.
