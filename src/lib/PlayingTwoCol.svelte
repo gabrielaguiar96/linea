@@ -264,6 +264,14 @@
                 style:margin-top="{WIDE_COVER.artistGap * wide.meta.scale}px"
                 style:color="rgba(255,255,255,{WIDE_COVER.artistAlpha})"
                 data-contrast="meta" data-content data-tauri-drag-region>{artist}</span>
+            {:else}
+              <!-- No artist: its line stays (`WIDE_META` counts it), so the band under the controls does not grow. -->
+              <span
+                class="ptc__artist"
+                style:font-size="{WIDE_COVER.artistPx * wide.meta.scale}px"
+                style:line-height={WIDE_COVER.lineHeight}
+                style:margin-top="{WIDE_COVER.artistGap * wide.meta.scale}px"
+                aria-hidden="true" data-tauri-drag-region>&nbsp;</span>
             {/if}
             <div style:margin-top="{WIDE_COVER.progressGap * wide.meta.scale}px"><ProgressBar {positionMs} {durationMs} {onSeek} height={PROGRESS.height * wide.meta.scale} scale={wide.meta.scale} /></div>
             <div class="ptc__transport" style:margin-top="{BOTTOM_BLOCK.transportGap * wide.meta.scale}px" style:height="{BOTTOM_BLOCK.transportRow * wide.meta.scale}px" data-tauri-drag-region>

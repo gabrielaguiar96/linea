@@ -66,6 +66,7 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "playing-wide": WIDE,
   "playing-wide-syncing": WIDE,
   "playing-wide-long": WIDE,
+  "playing-wide-no-artist": WIDE,
   "playing-wide-short": WIDE,
   "playing-wide-first": WIDE,
   "playing-wide-deep": WIDE,

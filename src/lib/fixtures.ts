@@ -452,6 +452,8 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     artist: "Josh Woodward and the Very Long Name of a Band That Never Ends",
     lines: LONG_LINES,
   },
+  /** O lado a lado sem o nome do artista: a linha dele fica, e a faixa sob os controles não cresce. */
+  "playing-wide-no-artist": { ...BASE, name: "playing-wide-no-artist", cover: COVERS.dark, coverIsImage: true, surface: "twoColumn", artist: "", lines: SONG_LINES },
   /** A primeira linha atual, no lado a lado. */
   "playing-wide-first": { ...BASE, ...FIRST, name: "playing-wide-first", cover: COVERS.dark, coverIsImage: true, surface: "twoColumn", lines: SONG_LINES },
   /** O lado a lado no meio da música: todas as linhas que cabem acima da atual. */
