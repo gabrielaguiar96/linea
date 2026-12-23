@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Linea</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #2a1016; color: #fff; font: 600 22px/30px system-ui, sans-serif; }
+      #lyrics { position: absolute; right: 24px; top: 80px; width: 280px; }
+      #lyrics p { margin: 0 0 14px; opacity: 0.45; }
+      #lyrics p.now { opacity: 1; }
+      #bar { position: absolute; left: 20px; bottom: 16px; font-size: 14px; }
+    </style>
+  </head>
+  <body>
+    <!-- Stands for Linea's own page: the video's webview is placed over the empty area at the left. -->
+    <div id="lyrics"><p>Linha anterior da letra</p><p class="now">Linha atual da letra</p><p>Linha seguinte da letra</p></div>
+    <div id="bar">controles do Linea</div>
+  </body>
+</html>

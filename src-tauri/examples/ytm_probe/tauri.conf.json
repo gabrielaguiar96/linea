@@ -3,7 +3,7 @@
   "productName": "Linea YouTube Music probe",
   "version": "0.1.0",
   "identifier": "app.linea.desktop.ytmprobe",
-  "build": { "frontendDist": "dist" },
+  "build": { "frontendDist": "shell" },
   "app": {
     "windows": [],
     "security": { "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'" },
