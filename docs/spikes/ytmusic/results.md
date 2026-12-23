@@ -4,7 +4,8 @@ Medido em 2026-12-23 com a sonda `src-tauri/examples/ytm_probe` (só nesta branc
 tem número aqui; o resto está escrito "falta medir".
 
 - **Linux:** WebKitGTK 2.52.6 sob Xvfb, com gerenciador de janelas (openbox) e compositor (picom), sem placa
-  de vídeo nem de som. Sem conta.
+  de vídeo nem de som. Sem conta. Cantos, troca, redimensionamento, tempos e as 5 trocas rodaram no modo
+  acelerado do WebKitGTK, o padrão de quem usa o app; as outras linhas, sem ele (como o e2e roda hoje).
 - **Windows:** Windows 11 numa máquina virtual com IP residencial, WebView2 159, sem placa de vídeo nem de
   som (não impediu o vídeo de tocar). Sem conta.
 - **macOS:** só o que não precisa tocar, numa máquina de CI (ela recebe a tela anti-robô). O resto depende de
@@ -18,13 +19,13 @@ A janela da sonda copia a principal: transparente, sem bordas, sempre no topo, *
 | Item | Linux | Windows | macOS |
 |---|---|---|---|
 | Três webviews na mesma janela | sim | sim | sim (CI) |
-| Cantos de 10 px do vídeo | sim, 9,8 a 10,7, lisos (recorte nativo) | sim, 10,5 a 11, lisos (CSS) | falta medir |
+| Cantos de 10 px do vídeo | sim, 9,8 a 10,7, lisos (recorte nativo) ¹ | sim, 10,5 a 11, lisos (CSS) ¹ | falta medir |
 | Cantos de 20 px da folha | sim, 19,2 a 20,1 | sim, 19,9 a 21,7 (região nativa, sem suavização) ou 20,0 com rodapé nosso | visto na captura do CI, sem medida |
 | Nada branco ou preto ao aparecer | sim, com a receita abaixo | sim | falta medir |
 | A barra do topo recebe o arraste | sim: 3 pontos do topo são da tela do Linea, 1 no vídeo é da página | sim, igual | sim (CI), igual |
 | Arrastar com a mão | falta medir | falta medir | falta medir (faz parte do comando) |
-| O vídeo acompanha a borda | sim, com atraso: a capa aparece na borda, 14 px em média e 56 no máximo; 0 ao parar | sim, com atraso: 15 px em média, 55 no máximo; 0 ao parar. Enquanto encolhe, os cantos da direita do vídeo ficam retos | falta medir |
-| Troca capa → vídeo | 4 de 4: 0 px de capa sobrando, 0 de mudança em volta, nenhum quadro vazio, 60 quadros/s | 4 de 4: igual, gravado a 30–37 quadros/s | falta medir |
+| O vídeo acompanha a borda | sim, com atraso: a capa aparece na borda, 14 px em média e 56 no máximo; 0 no último meio segundo | sim, com atraso: 15 px em média, 55 no máximo; 0 no último meio segundo. Enquanto encolhe, os cantos da direita do vídeo ficam retos | falta medir |
+| Troca capa → vídeo | 4 de 4: 0 px de capa sobrando, 0 de mudança em volta, nenhum quadro vazio, 60 quadros/s. Numa delas entrou um anúncio no lugar da música. Sem aceleração, outras 4 de 4 | 4 de 4: igual, gravado a 30–37 quadros/s | falta medir |
 | Faixa só de áudio | sim: `musicVideoType` | sim: igual | falta medir |
 | Linhas da seção 3 da spec | sim; "minimizado" foi refeito (ver abaixo) | sim, todas menos o login | falta repetir com o vídeo na camada do topo |
 | Início sem conta | sim: 2 prateleiras, 30 cartões, todos com título, capa e id | sim, igual | sim (CI) |
@@ -32,23 +33,26 @@ A janela da sonda copia a principal: transparente, sem bordas, sempre no topo, *
 | O mesmo com a conta | não se aplica | não se aplica | falta medir (faz parte do comando) |
 | Álbum, playlist e mix pela página | sim | sim | falta medir |
 | Vídeo bloqueado, privado e removido | sim: 524, 417 e 430 ms | sim: 485, 378 e 329 ms | falta medir |
-| 5 trocas com a janela minimizada | sim, 5 de 5 em 592 s | sim, 5 de 5 em 763 s (duas músicas passaram do trecho previsto, provável anúncio no fim) | falta medir |
-| 5 trocas com a janela tapada por outra | sim, 5 de 5 em 789 s (a primeira música só começou depois de mais de 400 s de anúncio) | corrida em andamento | falta medir |
+| 5 trocas com a janela minimizada | sim, 5 de 5 em 599 s | sim, 5 de 5 em 763 s (duas músicas passaram do trecho previsto, provável anúncio no fim) | falta medir |
+| 5 trocas com a janela tapada por outra | sim, 5 de 5 em 789 s (a primeira música só começou depois de mais de 400 s de anúncio) | sim, 5 de 5 em 740 s | falta medir |
 | A folha do Google abre | sim, em 2,2 s, sem recusa | sim, em 6,2 s (14,6 s na primeira vez), sem recusa | sim (CI), em 2,1 s |
 | Aceita o login | falta medir (é do dono) | falta medir (é do dono) | já medido antes, com a conta do dono |
-| Cookie e dados da página ficam depois de fechar | sim (cookie de teste) | corrida em andamento | o login ficou, medido antes |
+| Cookie e dados da página ficam depois de fechar | sim (cookie de teste) | sim (cookie de teste) | o login ficou, medido antes |
+
+¹ Medido pela área que falta no canto. Quando a imagem é escura ali, a conta erra para mais (17 a 21 em alguns
+cantos de baixo); esses foram conferidos a olho, na captura ampliada.
 
 ## Tempos e memória
 
 | | Linux | Windows | macOS |
 |---|---|---|---|
-| Criar a página → Início com prateleiras, 5 vezes | 2,1 · 2,0 · 2,0 · 1,9 · 1,9 s | 1,9 · 7,3 · 2,3 · 3,4 · 1,6 s | falta medir |
-| Clique → som, página recém-aberta, 5 vezes | 1,06 · 1,14 · 1,18 · 1,11 s; a quinta teve 155 s de anúncio | 1,89 · 1,20 · 0,42 s; outra teve 185 s de anúncio, e a primeira não tocou em 420 s (a sonda não registrou se era anúncio ou recusa) | falta medir |
-| Clique → som, música seguinte, 5 vezes | 0,65 · 0,78 · 0,72 · 0,66 · 0,71 s | 0,52 · 0,96 · 1,31 · 1,03 · 0,90 s | falta medir |
-| Memória sem a página | 195 MB | 56 MB | falta medir |
-| Início aberto, parado | 612 MB (página: 332) | 255 MB (página: 172) | falta medir |
-| Tocando | 779 MB (página: 498) | 243 MB (página: 166); em outra corrida, 349 | falta medir |
-| Minimizado por 10 minutos | 560 a 659 MB, sem crescer | 211 a 308 MB, sem crescer | falta medir |
+| Criar a página → Início com prateleiras, 5 vezes | 2,1 · 2,0 · 2,0 · 1,9 · 1,9 s | 1,9 · 7,3 · 2,3 · 3,4 · 1,6 s; em outra corrida, 25,8 · 2,9 · 3,0 · 7,3 · 9,3 s | falta medir |
+| Clique → som, página recém-aberta, 5 vezes | 1,06 · 1,14 · 1,18 · 1,11 s; a quinta teve 155 s de anúncio | 0,63 · 1,31 · 1,67 · 0,69 s; a primeira teve 47 s de anúncio. Na corrida anterior: 1,89 · 1,20 · 0,42 s, uma com 185 s de anúncio e a primeira muda por 420 s (causa não registrada) | falta medir |
+| Clique → som, música seguinte, 5 vezes | 0,65 · 0,78 · 0,72 · 0,66 · 0,71 s | 0,50 · 0,37 · 0,35 · 0,36 · 0,42 s; na corrida anterior, 0,52 a 1,31 s | falta medir |
+| Memória sem a página | 195 MB | 55 MB | falta medir |
+| Início aberto, parado | 612 MB (página: 332) | 255 a 299 MB (página: 172 a 196) | falta medir |
+| Tocando | 779 MB (página: 498) | 243 a 349 MB (página: 166 a 203) | falta medir |
+| Minimizado por 10 minutos | 648 a 673 MB, sem crescer | 211 a 308 MB, sem crescer | falta medir |
 
 Linux: PSS de todos os processos da sonda. Windows: memória privada em uso de todos. A sonda é um build de
 desenvolvimento, com uma tela do Linea quase vazia. O perfil já tinha cache nas 5 aberturas.
@@ -57,7 +61,8 @@ desenvolvimento, com uma tela do Linea quase vazia. O perfil já tinha cache nas
 
 1. **Sem conta, os anúncios são longos.** A primeira música de uma sessão quase sempre vem depois de um ou
    dois anúncios, medidos de 15 s a mais de 6 minutos quando ninguém pula, com o botão de pular à vista. A
-   sonda não pula nem bloqueia. Também há anúncio **depois** da música (30 s + 15 s). A tela precisa mostrar
+   sonda não pula nem bloqueia. Também há anúncio **depois** da música (30 s + 15 s) e, às
+   vezes, antes da seguinte (36 e 102 s medidos). A tela precisa mostrar
    que é anúncio e deixar o botão da página clicável.
 2. **No anúncio do fim, o estado continua 1.** O `ended` (0) só chega depois dele. Quem lê o relógio tem de
    olhar a classe `ad-showing` do player: durante o anúncio, `video.currentTime` é o tempo do anúncio.
@@ -89,8 +94,9 @@ desenvolvimento, com uma tela do Linea quase vazia. O perfil já tinha cache nas
 - **Cantos do vídeo:** CSS `clip-path` no Windows (e no macOS, a confirmar). No Linux, recorte nativo.
 - **Linux, só ele:** a webview transparente fura a janela, e a tela do Linea, acelerada, se redesenha 50 px
   fora do lugar atrás do vídeo (faixa preta). As duas webviews precisam desenhar numa superfície própria
-  (sinal `draw`, `native.rs`), e a página do YouTube fica com `HardwareAccelerationPolicy::Never`. Falta
-  medir numa máquina com placa de vídeo.
+  (sinal `draw`, `native.rs`), e só a página do YouTube fica com `HardwareAccelerationPolicy::Never`. Com ela
+  acelerada, um quadro da música anterior pisca numa das trocas e a imagem desce 27 px durante o
+  redimensionamento. Falta medir numa máquina com placa de vídeo.
 
 ## Vídeos que não tocam
 
