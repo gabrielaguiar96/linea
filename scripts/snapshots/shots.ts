@@ -1,6 +1,6 @@
 // The gallery: every screen the redesign draws, at the size its window has in that mode.
 import type { DomFact, FirstLine, NextLine, OpticGroup } from "./check";
-import { NO_LYRICS, SEARCH } from "../../src/lib/look";
+import { LIST, NO_LYRICS, SEARCH } from "../../src/lib/look";
 
 // `check` turns the measurement (contrast, optics, margins, English) into the gate of that shot;
 // each visual task turns on its own and deletes the fixtures and shots it replaces.
@@ -92,8 +92,9 @@ const UP_NEXT_IN_PLACE: DomFact[] = [
   { selector: "[data-queue-section]", count: 1, attrs: { "data-queue-section": "next" } },
   { selector: "[data-queue-index]", count: 3 },
 ];
-/** The channel shows in every result of a row 240 px or wider (its line's box; hidden, it has none). */
-const CHANNELS: DomFact = { selector: "[data-channel]", height: SEARCH.detailLine };
+/** The channel shows in every row of the list: every queue row, and a result's from 240 px (its line's box; hidden, it has none). */
+const RESULT_CHANNELS: DomFact = { selector: "[data-channel]", height: SEARCH.detailLine };
+const QUEUE_CHANNELS: DomFact = { selector: "[data-channel]", height: LIST.detailLine };
 /** How many of the search's six titles are cut: the one made to be too long, and at 760 wide "Space Camp" too. */
 const cutTitles = (count: number): DomFact[] => [{ selector: "[data-title][role=img]", count }];
 /** No video asked for: the empty cover, and no player under it. */
@@ -205,11 +206,11 @@ export const SHOTS: Shot[] = [
   // The queue and the search (screens 9 and 10), in the YouTube mode at the mode's sizes and over the
   // column and side by side: loose rows, measured, the gate of Task 8. The lists scroll and fade at their
   // ends: what the scroll hides, or the fade leaves clear, is not measured (`measuredPart`).
-  { fixture: "youtube-beside-search", width: 810, height: 423, group: "lists", tones: BOTH, check: true, optics: BAR, dom: [...cutTitles(1), CHANNELS] },
+  { fixture: "youtube-beside-search", width: 810, height: 423, group: "lists", tones: BOTH, check: true, optics: BAR, dom: [...cutTitles(1), RESULT_CHANNELS] },
   // The narrowest panel beside the video (248 px at 760 wide): its 224 px rows, the ＋ under the text.
   { fixture: "youtube-beside-search", width: 760, height: 423, group: "lists", tones: BOTH, check: true, name: "youtube-beside-search-760", optics: BAR, dom: cutTitles(2) },
   // In the queue only the item with no title is cut: it shows its video's id.
-  { fixture: "youtube-beside-queue", width: 760, height: 423, group: "lists", tones: BOTH, check: true, name: "youtube-beside-queue-760", optics: BAR, dom: [{ selector: ".row__title[role=img]", count: 1 }] },
+  { fixture: "youtube-beside-queue", width: 760, height: 423, group: "lists", tones: BOTH, check: true, name: "youtube-beside-queue-760", optics: BAR, dom: [{ selector: ".row__title[role=img]", count: 1 }, QUEUE_CHANNELS] },
   { fixture: "youtube-beside-queue", width: 810, height: 423, group: "lists", tones: ALL_VIDEO, check: true, optics: BAR },
   // The default window (960 x 480) with the queue beside the video: its section titles and ↑ ↓ ✕ at the
   // panel's top, over the thumbnail's white area.
@@ -225,7 +226,7 @@ export const SHOTS: Shot[] = [
   { fixture: "playing-search", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-wide-search", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
   // The narrowest side by side: the lists in the lyrics' 262 px.
-  { fixture: "playing-wide-search", width: 640, height: 560, group: "wide", tones: BOTH, check: true, name: "playing-wide-search-640", optics: BAR, dom: [...cutTitles(1), CHANNELS] },
+  { fixture: "playing-wide-search", width: 640, height: 560, group: "wide", tones: BOTH, check: true, name: "playing-wide-search-640", optics: BAR, dom: [...cutTitles(1), RESULT_CHANNELS] },
   { fixture: "playing-wide-queue", width: 640, height: 560, group: "wide", tones: BOTH, check: true, name: "playing-wide-queue-640", optics: BAR },
   // Linea's queue in the regular window (its ≡), over the column, side by side, no lyrics and nothing playing.
   { fixture: "playing-queue", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK, dom: CURRENT_ROW },
