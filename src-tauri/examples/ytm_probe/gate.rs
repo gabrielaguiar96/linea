@@ -175,6 +175,18 @@ impl Gate {
             // the corners are the widget's own.
             native::round(&page, 10.0, false);
         }
+        #[cfg(target_os = "linux")]
+        if std::env::var_os("LINEA_PROBE_HARD").is_none() {
+            native::soft(&page);
+        }
+        // Accelerated, Linea's own screen redraws the part behind the video 50 px off (a black strip and
+        // black corners, measured): it draws on a surface of its own too.
+        #[cfg(target_os = "linux")]
+        match env("LINEA_PROBE_SHELL", "own").as_str() {
+            "own" => native::round(&self.shell, 0.0, false),
+            "soft" => native::soft(&self.shell),
+            _ => {}
+        }
         *self.place.lock().unwrap() = (Place::Away, Some(page.clone()));
         self.probe = Some(Probe { out: self.out.clone(), window: self.window.clone(), page, failed: false });
         Ok(started)

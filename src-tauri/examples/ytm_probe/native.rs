@@ -23,6 +23,18 @@ pub fn round(webview: &Webview, radius: f64, bottom: bool) {
     });
 }
 
+/// Only this webview draws without acceleration: accelerated, WebKitGTK 2.52 loses a video under a CSS
+/// `clip-path` (measured).
+#[cfg(target_os = "linux")]
+pub fn soft(webview: &Webview) {
+    use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
+    let _ = webview.with_webview(|webview| {
+        if let Some(settings) = WebViewExt::settings(&webview.inner()) {
+            settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+        }
+    });
+}
+
 /// WebKitGTK clears a transparent webview's place before it draws (an alpha of 0 in the window: the
 /// desktop shows, not the webview under it), so it draws on a surface of its own, painted over what is
 /// there (a cairo group is not enough: WebKit's accelerated path draws it 50 px off); the round corners
