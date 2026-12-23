@@ -3,14 +3,15 @@
 // Written by scripts/snapshots.ts next to the PNGs; nothing here opens a browser.
 
 /** The mockup sheets, in `docs/specs/assets/2026-12-16-redesenho/` (copied next to the page). */
-export const SHEETS = ["lote1", "lote2", "coluna-capa-nitida"] as const;
+export const SHEETS = ["lote1", "lote2", "coluna-capa-nitida", "lote3-youtube", "lote3-outras-telas"] as const;
 export type Sheet = (typeof SHEETS)[number];
 export type FrameRect = { sheet: Sheet; x: number; y: number; width: number; height: number };
 /** One frame for both tones, one per tone (a sheet that draws the screen on a dark and on a light cover), or why there is none. */
 export type MockupFrame = FrameRect | { dark: FrameRect; light: FrameRect } | { none: string };
 
 // Pixels of the sheets' own PNGs (docs/specs/assets/2026-12-16-redesenho/lote1.png, 728 × 1670,
-// lote2.png, 728 × 2086, and coluna-capa-nitida.png, 800 × 616). Each key is a shot's name
+// lote2.png, 728 × 2086, coluna-capa-nitida.png, 800 × 616, lote3-youtube.png, 728 × 1483, and
+// lote3-outras-telas.png, 728 × 1357; lote 3, of 2026-12-23, is the reference of the spec's section 10). Each key is a shot's name
 // (`SHOTS[i].name ?? .fixture`). A shot points to the frame that draws the same surface in the same state
 // (spec 5.2: the search is lote 2 frame 7 wherever it opens, the YouTube panel below the video, queue or
 // lyrics, is frame 6); when only the content changes (a long title, no cover, right-to-left lyrics, the aux
@@ -25,9 +26,16 @@ const COLUMN = {
 } as const;
 const WIDE = { sheet: "lote1", x: 8, y: 586, width: 697, height: 476 } as const;
 const BAR = { sheet: "lote1", x: 8, y: 1107, width: 374, height: 61 } as const;
-const IDLE = { sheet: "lote1", x: 8, y: 1213, width: 272, height: 449 } as const;
-const NO_LYRICS = { sheet: "lote1", x: 295, y: 1213, width: 272, height: 449 } as const;
-const YT_BESIDE = { sheet: "lote2", x: 8, y: 48, width: 684, height: 334 } as const;
+const WIDE_700 = { sheet: "lote3-outras-telas", x: 372, y: 507, width: 347, height: 277 } as const;
+const IDLE = { sheet: "lote3-outras-telas", x: 8, y: 860, width: 304, height: 285 } as const;
+const NO_LYRICS = { sheet: "lote3-outras-telas", x: 372, y: 860, width: 304, height: 463 } as const;
+/** The state line of its own and the 528 px window: lote 1's. */
+const NO_LYRICS_LINE = { sheet: "lote1", x: 295, y: 1213, width: 272, height: 449 } as const;
+const YT_BESIDE = { sheet: "lote3-youtube", x: 8, y: 58, width: 710, height: 355 } as const;
+const YT_FIXED = { sheet: "lote3-youtube", x: 8, y: 489, width: 710, height: 444 } as const;
+const YT_LARGE = { sheet: "lote3-youtube", x: 8, y: 1008, width: 706, height: 441 } as const;
+const YT_MEDIUM = { sheet: "lote3-outras-telas", x: 8, y: 507, width: 348, height: 184 } as const;
+const YT_NO_LYRICS = { sheet: "lote3-outras-telas", x: 8, y: 58, width: 710, height: 355 } as const;
 const YT_BELOW = { sheet: "lote2", x: 8, y: 444, width: 385, height: 518 } as const;
 const SEARCH = { sheet: "lote2", x: 405, y: 444, width: 281, height: 518 } as const;
 const RESOLVING = { sheet: "lote2", x: 8, y: 1024, width: 179, height: 246 } as const;
@@ -60,13 +68,19 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "playing-wide-long": WIDE,
   "playing-wide-short": WIDE,
   "playing-wide-first": WIDE,
+  "playing-wide-deep": WIDE,
   "playing-wide-search": SEARCH,
   // The regular window's queue: no frame draws it open there; its rows are lote 2's queue (frame 6).
   "playing-queue": YT_BELOW,
   "playing-wide-queue": YT_BELOW,
   "playing-three-rows": COLUMN,
-  "playing-auto-650": COLUMN,
-  "playing-auto-700": COLUMN,
+  "playing-wide-1280x800": WIDE,
+  "playing-wide-1440x900": WIDE,
+  "playing-wide-search-640": SEARCH,
+  "playing-wide-queue-640": YT_BELOW,
+  "playing-auto-600": COLUMN,
+  "playing-auto-640": WIDE_700,
+  "playing-auto-700": WIDE_700,
   "playing-auto-760": WIDE,
   dock: BAR,
   "dock-long": BAR,
@@ -76,38 +90,49 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "idle-search": SEARCH,
   "idle-queue": YT_BELOW,
   nolyrics: NO_LYRICS,
-  "nolyrics-stalled": NO_LYRICS,
-  "nolyrics-retrying": NO_LYRICS,
+  "nolyrics-stalled": NO_LYRICS_LINE,
+  "nolyrics-retrying": NO_LYRICS_LINE,
   "nolyrics-nocover": NO_LYRICS,
   "nolyrics-search": SEARCH,
   "nolyrics-queue": YT_BELOW,
   "youtube-beside-lyrics": YT_BESIDE,
-  "youtube-beside-lyrics-810": YT_BESIDE,
-  "youtube-beside-lyrics-960": YT_BESIDE,
+  "youtube-beside-lyrics-1100": YT_BESIDE,
+  "youtube-beside-lyrics-799": YT_MEDIUM,
+  "youtube-beside-lyrics-760": YT_MEDIUM,
+  "youtube-beside-lyrics-960x600": YT_FIXED,
+  "youtube-beside-lyrics-1280x720": YT_LARGE,
+  "youtube-beside-lyrics-1280x800": YT_LARGE,
+  "youtube-beside-lyrics-1440x900": YT_LARGE,
   "youtube-beside-first": YT_BESIDE,
+  "youtube-beside-deep": YT_LARGE,
   "youtube-beside-first-long": YT_BESIDE,
   "youtube-above-two": YT_BESIDE,
   "youtube-above-three": YT_BESIDE,
-  "youtube-above-two-810": YT_BESIDE,
-  "youtube-above-three-810": YT_BESIDE,
+  "youtube-above-two-810": YT_MEDIUM,
+  "youtube-above-three-810": YT_MEDIUM,
   "youtube-below-lyrics": YT_BELOW,
-  "youtube-below-lyrics-799": YT_BELOW,
+  "youtube-below-lyrics-759": YT_BELOW,
   "youtube-lyrics-unsynced": YT_BESIDE,
   "youtube-lyrics-syncing": YT_BESIDE,
   "youtube-lyrics-syncing-percent": YT_BESIDE,
   "youtube-sync-done": YT_BESIDE,
   "youtube-loading": YT_LOADING,
   "youtube-failed": YT_BLOCKED,
+  "youtube-failed-960x600": YT_FIXED,
   "youtube-blocked": YT_BLOCKED,
   "youtube-min": YT_BELOW,
   "youtube-lyrics-resolving": YT_BESIDE,
-  "youtube-nolyrics": YT_BESIDE,
+  "youtube-nolyrics": YT_NO_LYRICS,
+  "youtube-nolyrics-below": YT_NO_LYRICS,
+  "youtube-nolyrics-alone": YT_NO_LYRICS,
+  "youtube-empty": { none: "nenhum quadro desenha o modo aberto com a fila vazia" },
   "youtube-lyrics-stalled": YT_BESIDE,
   "youtube-lyrics-retrying": YT_BESIDE,
   "youtube-long": YT_BESIDE,
   "youtube-beside-search": SEARCH,
-  "youtube-beside-search-800": SEARCH,
+  "youtube-beside-search-760": SEARCH,
   "youtube-beside-queue": YT_BELOW,
+  "youtube-beside-queue-760": YT_BELOW,
   "youtube-beside-queue-960": YT_BELOW,
   "youtube-below-search": SEARCH,
   "youtube-below-queue": YT_BELOW,
@@ -147,8 +172,8 @@ export const DRIFT_NOTES: DriftNotes = {
       shot: { name: "idle-search", tone: "dark" },
     },
     {
-      text: "Com o vídeo ao lado numa janela de 800 px, os títulos da busca são cortados mais cedo, porque o vídeo mínimo de 480 × 270 (AGENTS.md) com a margem de 16 px do desenho deixa só 288 px para a lista.",
-      shot: { name: "youtube-beside-search-800", tone: "dark" },
+      text: "Com o vídeo ao lado numa janela estreita, e na lista ao lado da capa a 640 px, o + de cada resultado vai para baixo do texto e o nome do canal some, para o título caber. A 760 px os títulos longos são cortados mais cedo, porque o vídeo mínimo de 480 × 270 (AGENTS.md) com a margem de 16 px do desenho deixa só 248 px para a lista.",
+      shot: { name: "youtube-beside-search-760", tone: "dark" },
     },
     {
       text: "A fila mostra \"Já tocadas\" porque hoje as músicas tocadas continuam nela, e este trabalho não muda isso: ficam numa seção própria e mais apagada, que só aparece quando há alguma; o desenho mostrava uma fila que ainda não tinha tocado nada.",
@@ -165,6 +190,10 @@ export const DRIFT_NOTES: DriftNotes = {
     {
       text: "Bloqueado, o transporte mostra ▶ e não ⏸, porque nada está tocando nem carregando.",
       shot: { name: "youtube-blocked", tone: "light" },
+    },
+    {
+      text: "No lado a lado a 700 px, a capa tem 288 px (256 no desenho) e fica um pouco mais baixa, porque o quadro deixava 22% da altura vazia embaixo e nenhuma faixa pode passar de 10% (seção 10.3).",
+      shot: { name: "playing-auto-700", tone: "dark" },
     },
   ],
   decided: [
@@ -201,8 +230,12 @@ export const DRIFT_NOTES: DriftNotes = {
       shot: { name: "youtube-beside-first", tone: "dark" },
     },
     {
-      text: "Com o vídeo ao lado, numa janela mais alta que o desenho (a sua, de 960 × 600), o vídeo, a linha de informação e a letra ficam centrados na altura, com a sobra de fundo dividida acima e abaixo; a letra ocupa a mesma faixa do vídeo e da linha de informação. Antes, o vídeo encostava na barra do topo, toda a sobra ficava embaixo dele e a letra descia até o fim da janela.",
-      shot: { name: "youtube-beside-lyrics-960", tone: "dark" },
+      text: "A janela do modo YouTube abraça o conteúdo: 960 × 480 no tamanho inicial, sem sobra em cima nem embaixo, e a letra usa a altura toda; quando você solta a borda, a outra medida acompanha.",
+      shot: { name: "youtube-beside-lyrics", tone: "dark" },
+    },
+    {
+      text: "Quando a janela não pode mudar (tela cheia, maximizada ou de 960 × 600 pedida pelo sistema), os controles descem para baixo do progresso, o vídeo e os textos crescem, e nenhuma faixa vazia passa de 10% da altura.",
+      shot: { name: "youtube-beside-lyrics-960x600", tone: "dark" },
     },
   ],
   undrawn: [
@@ -273,7 +306,7 @@ ${items.map(item).join("\n")}
   <h2>O que ainda difere do desenho, e por quê</h2>
   <p>Cada diferença que ficou diz o seu motivo. Regra é só o que o AGENTS.md ou o YouTube pedem; o que você decidiu vem como decisão sua, e o que o app já faz hoje vem como o comportamento de hoje, que este trabalho não muda. A captura está ao lado do quadro do desenho.</p>
 ${list(notes.kept)}
-  <h3>Mudou por decisão sua em 2026-12-17</h3>
+  <h3>Mudou por decisão sua em 2026-12-17 e 2026-12-23</h3>
 ${list(notes.decided)}
   <h3>O que nenhum quadro desenha</h3>
 ${list(notes.undrawn)}

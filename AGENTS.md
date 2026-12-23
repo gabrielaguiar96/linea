@@ -97,12 +97,16 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
 
 - **The YouTube player is the YouTube mode of the floating window**, not a window of its own. In that
   mode the window is never the bar nor the mini-player: the video needs 480 × 270, and nothing (glass,
-  drag area, lyrics, search, queue, the top strip) is ever over it (`src/player/layout.ts`).
+  drag area, lyrics, search, queue, the top strip) is ever over it (`src/player/layout.ts`). The window's
+  minimum there is 480 × 423, and it hugs its content: once the border a person drags is released, it takes
+  the height its width gives, or the width its height gives (`src/player/fit.ts`). A size asked for by the
+  control CLI, the window manager or a full screen is never fitted: there the content fills the window.
 - **The video comes from a frame served from `http://localhost`**: `src-tauri/src/player/frame.rs`
   binds `127.0.0.1:0` at startup and serves `yt-frame.html` and `yt-frame.js`, which loads the official
   IFrame Player API. The page from the app's own scheme frames it: that scheme sends no Referer, and
   YouTube answers error 153 without one. The frame and the page talk only by `postMessage`, each
-  checking the other's origin (`yt-frame.js`, `src/player/frameBridge.ts`).
+  checking the other's origin (`yt-frame.js`, `src/player/frameBridge.ts`). The frame is mounted when the
+  first video is asked for; until then the empty cover is in its place (`src/player/PlayerFrame.svelte`).
 - **Two searches, two decisions, one searcher each** (no key, no fallback):
   - **the 🔍 of both windows is YouTube Music's** (`crates/linea-core/src/youtube/music.rs`, the
     WEB_REMIX client): the song a person wants. It keeps songs (art tracks) and videos, in YouTube
@@ -128,7 +132,9 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   and the system player's reports at info, the rest at warn, so a warning is a real problem), which
   every runner keeps as the app's `app.log`. The control CLI drives the
   player: `player search | add | choose | play | remove | move | clear | open | leave | audio`,
-  `window --size | --hide | --minimize` and `wait --player`.
+  `window --size | --drag | --hide | --minimize` and `wait --player`. `--size` is a size asked for by the
+  program; `--drag` is the same resize as a person's border drag (the pointer held, then released), which
+  the YouTube mode fits. Neither simulates input.
 - **Its e2e with the fake player:** above, in "How to test".
 - **The e2e with the real YouTube** (`tests/e2e/player-youtube.e2e.test.ts`, `LINEA_E2E_YOUTUBE=1`):
   the real search, player, LRCLIB, NetEase and audio sync. YouTube shows its anti-bot screen to
