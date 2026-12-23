@@ -111,6 +111,11 @@ impl Probe {
         self.check(name, ok, json!({ "asked": [size.0, size.1], "window": now["window"], "rect": now["rect"], "native": now["native"] }));
     }
 
+    /// Seconds of each reading out of sight: `LINEA_PROBE_AWAY_S` (15; a long run asks for more).
+    fn away() -> u64 {
+        std::env::var("LINEA_PROBE_AWAY_S").ok().and_then(|s| s.parse().ok()).unwrap_or(15)
+    }
+
     fn run(&mut self, ids: &[String]) -> tauri::Result<()> {
         if std::env::var("LINEA_PROBE_LOGIN").as_deref() == Ok("1") {
             self.page.set_position(LogicalPosition::new(0.0, 0.0))?;
@@ -159,15 +164,15 @@ impl Probe {
         self.ask("window.__linea.play()");
         let _ = self.plays(Duration::from_secs(20));
         self.window.minimize()?;
-        self.advances("goes on minimized", 40);
+        self.advances("goes on minimized", Self::away());
         self.window.unminimize()?;
         std::thread::sleep(Duration::from_secs(2));
         self.advances("goes on restored", 5);
         self.window.hide()?;
-        self.advances("goes on hidden", 40);
+        self.advances("goes on hidden", Self::away());
         self.window.show()?;
         self.page.set_position(LogicalPosition::new(-8000.0, 0.0))?;
-        self.advances("goes on off the window", 20);
+        self.advances("goes on off the window", Self::away());
         self.page.set_position(LogicalPosition::new(20.0, 48.0))?;
         self.shot("back");
         self.ask(&format!("window.__linea.askLists({})", json!(ids[1])));

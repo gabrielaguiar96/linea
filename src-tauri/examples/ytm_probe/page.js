@@ -10,6 +10,8 @@
     html.linea-video #movie_player { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 2147483647 !important; background: #000 !important; }
     html.linea-video #movie_player .html5-video-container, html.linea-video #movie_player video { visibility: visible !important; }
     html.linea-video #movie_player video { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; object-fit: contain !important; }
+    /* A transform, a filter or a containment on an ancestor would make it the place of "fixed". */
+    html.linea-video .linea-around { transform: none !important; filter: none !important; perspective: none !important; contain: none !important; will-change: auto !important; backdrop-filter: none !important; container-type: normal !important; clip-path: none !important; opacity: 1 !important; }
     /* An ad keeps everything YouTube shows with it: the skip button, the advertiser, the countdown. */
     html.linea-video #movie_player.ad-showing, html.linea-video #movie_player.ad-showing * { visibility: visible !important; }
   `;
@@ -113,6 +115,8 @@
         style.textContent = CSS;
         document.documentElement.append(style);
       }
+      for (const el of document.querySelectorAll(".linea-around")) el.classList.remove("linea-around");
+      for (let el = video(); el && el !== document.documentElement; el = el.parentElement) if (el !== video() && el !== player()) el.classList.add("linea-around");
       document.documentElement.classList.toggle("linea-video", on);
       return { on, over: over() };
     },
