@@ -1,6 +1,7 @@
 //! The `main` window as the player sees it: it is created here (for its `on_new_window`), shown
 //! and hidden through one path each, and watched at 4 Hz for what the OS does to it.
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -389,11 +390,69 @@ pub fn save_on_sigterm(app: &AppHandle) {
     });
 }
 
+/// What `main` was last asked to be: shown (`tauri.conf.json` starts it so) or hidden.
+static SHOWN: AtomicBool = AtomicBool::new(true);
+
+/// How long a thread that is not the main one waits for the window to be shown or hidden.
+const TAKES_WITHIN: Duration = Duration::from_millis(400);
+
+/// The one way `main` is shown or hidden. Asked from another thread, it only waits its turn on the main one, and a
+/// `show` already there passed in front of a `hide`: the window ended hidden with the player told it was open. So
+/// each turn applies the last thing asked ([`SHOWN`]), whatever the order they run in. On Linux GTK is asked
+/// directly, as tao queues it once more; and a caller on another thread waits (within a limit, and only for this)
+/// for the X server's word that the window is gone, or a `show` right after would read that word as a minimize.
+fn set_shown(window: &WebviewWindow, shown: bool) {
+    SHOWN.store(shown, Ordering::SeqCst);
+    let (done, taken) = std::sync::mpsc::channel();
+    let main = window.clone();
+    let caller = std::thread::current().id();
+    let inline = Arc::new(AtomicBool::new(false));
+    let ran_inline = inline.clone();
+    let asked = window.run_on_main_thread(move || {
+        ran_inline.store(std::thread::current().id() == caller, Ordering::SeqCst);
+        let shown = SHOWN.load(Ordering::SeqCst);
+        #[cfg(target_os = "linux")]
+        apply_shown(&main, shown, done);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = if shown { main.show() } else { main.hide() };
+            let _ = done.send(());
+        }
+    });
+    if asked.is_ok() && !inline.load(Ordering::SeqCst) {
+        let _ = taken.recv_timeout(TAKES_WITHIN);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn apply_shown(main: &WebviewWindow, shown: bool, done: std::sync::mpsc::Sender<()>) {
+    use gtk::prelude::{ObjectExt, ToValue, WidgetExt};
+    let Ok(window) = main.gtk_window() else { return };
+    if shown {
+        window.show_all();
+        let _ = done.send(());
+    } else if window.is_visible() {
+        let gone = std::rc::Rc::new(std::cell::Cell::new(None));
+        let (once, watched) = (gone.clone(), window.clone());
+        gone.set(Some(window.connect_local("unmap-event", false, move |_| {
+            let _ = done.send(());
+            if let Some(id) = once.take() {
+                watched.disconnect(id);
+            }
+            // Not handled here: GTK goes on with it.
+            Some(false.to_value())
+        })));
+        window.hide();
+    } else {
+        let _ = done.send(());
+    }
+}
+
 /// Shows, unminimizes and focuses `main`, and tells the ticker and the player the window is back
 /// before returning (a reopen from the tray never leaves the player thinking it is hidden).
 pub fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
+        set_shown(&window, true);
         let _ = window.unminimize();
         // Focusing the window also makes the app the active one.
         if !crate::window::out_of_sight() {
@@ -409,7 +468,7 @@ pub fn show_main(app: &AppHandle) {
 pub fn hide_main(app: &AppHandle) {
     let hide_window = || {
         if let Some(window) = app.get_webview_window("main") {
-            let _ = window.hide();
+            set_shown(&window, false);
         }
     };
     match app.try_state::<AppContext>() {

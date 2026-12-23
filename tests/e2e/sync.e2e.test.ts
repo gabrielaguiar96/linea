@@ -37,6 +37,9 @@ const pill = async () => JSON.parse((await evaluate(PILL_TEXT)) || "null") as st
 /** The pill's text and label in one read (`PILL_READ`). */
 const pillRead = async () => JSON.parse((await evaluate(PILL_READ)) || "null") as PillRead;
 
+/** The player's frame as the page has it, for a failure's message. */
+const FRAME_READ = "JSON.stringify([...document.querySelectorAll('iframe')].map((f) => ({ src: f.src, box: [f.clientWidth, f.clientHeight] })).concat([{ surface: document.querySelector('[data-surface]')?.dataset.surface, visibility: document.visibilityState, size: [innerWidth, innerHeight] }]))";
+
 const FIXTURES = resolve(import.meta.dir, "../media/fixtures");
 const AUDIO = join(FIXTURES, "sync-fixture.m4a");
 const LRC = readFileSync(join(FIXTURES, "sync-fixture.lrc"), "utf8");
@@ -267,7 +270,9 @@ describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background",
       }
       expect(open).toBe(true);
       expect((await ctl("player", "play", String(queued - 1))).code).toBe(0);
-      expect((await ctl("wait", "--player", "playing", "--timeout", "15000")).code).toBe(0);
+      const playing = await ctl("wait", "--player", "playing", "--timeout", "15000");
+      if (playing.code !== 0) console.log(`not playing: ${JSON.stringify((await state()).player)}\npage: ${await evaluate(FRAME_READ)}`);
+      expect(playing.code).toBe(0);
       expect((await ctl("wait", "--state", "found", "--timeout", "15000")).code).toBe(0);
       expect((await ctl("action", "pause")).code).toBe(0);
       expect((await state()).lyrics.document?.synced).toBe(false);
