@@ -49,9 +49,9 @@
   - `isBeside(760, 423)` e `!isBeside(759, 423)`; a 760, vídeo 480 × 270 e painel 248.
   - `playerLayout(960, 600)`: `stripShape === "stack"`, painel 320, vídeo 608 × 342, sobra de cima = `floor(sobra / 3)`.
   - `playerLayout(1440, 900)`: painel 432 e vídeo de 976 de largura.
-  - Varredura: para `w` de 480 a 1920 (passo 8), no tamanho ajustado (`besideHeight` ou `belowMinHeight`), nenhuma faixa acima do vídeo, no máximo 20 px embaixo (ao lado) e no máximo 16 px de cada lado (embaixo). Em 960 × 600, 1280 × 800, 1440 × 900 e 1920 × 1080, nenhuma faixa passa de 10% da altura.
+  - Varredura: para `w` de 480 a 1920 (passo 8), no tamanho ajustado (`besideHeight` ou `belowMinHeight`), nenhuma faixa acima do vídeo, no máximo 20 px embaixo (ao lado) e no máximo 16 px de cada lado (embaixo). Em 960 × 600, 1280 × 800, 1440 × 900 e 1920 × 1080, nenhuma faixa passa de 10% da altura. (Ampliada na implementação: todo tamanho ao lado, da altura ajustada até a razão 1,3.)
 - [ ] **Step 2:** `on-pc bun test src/player/layout.test.ts`: falha.
-- [ ] **Step 3: implementar.** `stack` só quando a sobra da `row` comporta a pilha inteira (medidas do lado a lado em `look.ts`). Na `stack`, o painel é `clamp(round(w × 0,30), 320, 440)`, sem nunca deixar o vídeo abaixo de 480. A âncora da letra ao lado passa a ser o topo da linha atual a `max(3,5 em, 30% da área da letra)`, e a regra do começo da letra continua. As constantes e os textos do antigo centrado saem.
+- [ ] **Step 3: implementar.** `stack` só quando a sobra da `row` comporta a pilha inteira (medidas do lado a lado em `look.ts`). Na `stack`, o painel é `clamp(round(w × 0,30), 320, 440)`, sem nunca deixar o vídeo abaixo de 480. A âncora da letra ao lado passa a ser o topo da linha atual a `max(3,5 em, 45% da área da letra − 3 em)` (corrigido: os 30% do plano punham a linha a 207 px do topo a 960 × 480, e o desenho a põe a 182; esta regra dá 188, 230 a 960 × 600 e 342 a 1440 × 900, contra 182, 231 e 369 dos desenhos), e a regra do começo da letra continua. As constantes e os textos do antigo centrado saem. Acrescentado, porque a varredura mostrou faixas acima de 10% em janelas quase 4:3: a sobra que passa do limite faz o painel ceder até 320, depois a escala ir a 1,25, depois o painel ceder até 248; e uma janela onde a disposição embaixo cabe inteira (`belowMinHeight`, só acima de 1250 de largura) fica embaixo.
 - [ ] **Step 4:** os testes de `src/player` e `src/lib` passam, e o typecheck também.
 - [ ] **Step 5:** commit `feat(player): ao lado, a letra usa a altura toda e o layout não deixa sobra`.
 
@@ -68,7 +68,7 @@
 - [ ] **Step 1: testes que falham** em `fit.test.ts`:
   - `fitPlayer({960,480},{1100,480})` dá altura `besideHeight(1100)`; `{960,480}→{1100,700}` também.
   - `{960,480}→{960,560}` dá altura 560 e a largura cuja `besideHeight` é 560 (±1).
-  - `{960,480}→{960,800}` fica embaixo, com a altura no mínimo `belowMinHeight(960)`; `{520,700}→{520,560}` volta a `belowMinHeight(520)`.
+  - `{960,480}→{960,800}` fica embaixo, com a altura no mínimo `belowMinHeight(960)`; `{520,700}→{520,540}` volta a `belowMinHeight(520)`, que é 549 (corrigido: 560 já é maior que ele e fica).
   - o resultado é ponto fixo: ajustar de novo não muda nada.
   - sessão: sem botão apertado durante o `resized`, nunca chama `resize`; com o botão apertado, espera soltar (mesmo parado por 2 s) e chama uma vez só; se a janela não chega ao pedido, não pede de novo; `stop()` com ajuste pendente não chama `resize`; `locked()` (tela cheia ou maximizada) e resultado maior que `bounds()` não ajustam.
 - [ ] **Step 2:** `on-pc bun test src/player/fit.test.ts`: falha.

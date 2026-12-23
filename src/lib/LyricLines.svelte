@@ -5,7 +5,7 @@
   import { t } from "./i18n";
   import InstrumentalDots from "./InstrumentalDots.svelte";
   import { INSTRUMENTAL_LYRIC_DOTS, type LyricLine, instrumentalEndsAtMs } from "./instrumental";
-  import { type BackdropLookName, LYRICS, PILL, auxLook, columnBottom, cutLines, fadeMask, lineAbove, lineLook, lineMark, lyricFade, wordMark } from "./look";
+  import { type BackdropLookName, LYRICS, PILL, auxLook, columnBottom, cutLines, fadeMask, lineLook, lineMark, linesAbove, lyricFade, wordMark } from "./look";
   import { shouldAutoFollow } from "./playhead";
   import { type AnchorEdge, anchorScrollTop, leadBlank, middleAnchor } from "./playingLayout";
   import SyncPill from "./SyncPill.svelte";
@@ -55,6 +55,7 @@
     reserveBand,
     end = 0,
     keepNext = false,
+    above = 1,
     aux = null,
     onSeekLine = undefined,
     drag = true,
@@ -92,6 +93,8 @@
      * bottom fades only with a line past the edge.
      */
     keepNext?: boolean;
+    /** How many lines before the current one show whole, where they fit (`linesAbove`): the YouTube mode beside, 2. */
+    above?: number;
     aux?: Record<string, string[]> | null;
     /** A tap on a timed line seeks to it; absent, the lines are only shown (and drag the window). */
     onSeekLine?: (line: LyricLine) => void;
@@ -139,7 +142,7 @@
    * reaches into it. Untimed lyrics have no blank to scroll a line up into, so theirs keep the old rule. On
    * every surface, while the follow leads, the line above the current one never vanishes nor melts: its
    * rows that start above the scroller's top are clipped whole, the rest show, and the top fade ends where
-   * they start (`lineAbove`). The lengths are on the scroller (`data-fade-*`, and the default top one,
+   * they start (`linesAbove`, which keeps the `above` lines nearest it whole where they fit). The lengths are on the scroller (`data-fade-*`, and the default top one,
    * `data-clear-top`, with the anchor, `data-anchor-*`) for the gallery, which measures a line through the
    * mask.
    */
@@ -218,23 +221,24 @@
       return [...rowsOf(row, element).filter((one) => !one.aux), ...spans];
     };
     // While the follow leads (a hand scroll keeps the default rules): the line above the current one, on
-    // every surface, read by its rows (`lineAbove`); and the column's bottom, the next line (the first,
+    // every surface, read by its rows (`linesAbove`); and the column's bottom, the next line (the first,
     // before any) and the lines in view after it, read by their rows (`columnBottom`).
     const next = current < 0 ? 0 : current + 1;
     const following = synced && untrack(() => shouldAutoFollow(manualScrollAt, Date.now()));
     const leads = keepNext && following;
     const up = following && current > 0 ? current - 1 : -1;
-    const top = up >= 0 ? lineAbove(rowsOf(rows[up], element), view, fades.top) : null;
+    const nearest = up >= 0 ? rows.slice(Math.max(0, up - above + 1), up + 1).reverse() : [];
+    const top = nearest.length > 0 ? linesAbove(nearest.map((row) => rowsOf(row, element)), view, fades.top) : null;
     const column = leads ? columnBottom(rows.map((row, index) => (index >= next && row.offsetTop < end ? unitsOf(row) : boxOf(row))), view, fades.bottom, next) : null;
     const length = column?.bottom ?? fades.bottom;
     const lengthTop = top !== null && top !== "gone" ? top.top : fades.top;
-    const above = first !== undefined && first.offsetTop < view.top - 0.5;
+    const pastTop = first !== undefined && first.offsetTop < view.top - 0.5;
     const reach = keepNext && synced ? length : 0;
     const below = last !== undefined && last.offsetTop + last.offsetHeight > end - reach + 0.5;
-    if (above !== more.above || below !== more.below) more = { above, below };
+    if (pastTop !== more.above || below !== more.below) more = { above: pastTop, below };
     if (length !== bottomLength) bottomLength = length;
     if (lengthTop !== topLength) topLength = lengthTop;
-    const fade = { top: above ? lengthTop : 0, bottom: below ? length : 0, clear: fades.clear, power: fades.power };
+    const fade = { top: pastTop ? lengthTop : 0, bottom: below ? length : 0, clear: fades.clear, power: fades.power };
     // Only a line across an edge can be cut, and only a line with aux rows reaching into a fade (or past
     // an edge) can be faded out under them: their rows are read; any other is its box, whole inside or out.
     // The column's next line counts by the rows it keeps.
@@ -253,7 +257,9 @@
       if (index === up && cutAt !== null) return rowsOf(row, element).filter((one) => one.top >= cutAt - 0.5);
       return across(row) || nearAnEdge(row) ? rowsOf(row, element) : boxOf(row);
     };
-    const hidden = new Set([...cutLines(rows.map(rowsFor), view, fade, current < 0 ? null : current), ...(column?.hidden ?? []), ...(top === "gone" ? [up] : [])]);
+    // With more than one line asked above, the ones before those that show whole are gone, never melting.
+    const before = above > 1 && top !== null && top !== "gone" ? rows.flatMap((_, index) => (index <= up - top.whole ? [index] : [])) : [];
+    const hidden = new Set([...cutLines(rows.map(rowsFor), view, fade, current < 0 ? null : current), ...(column?.hidden ?? []), ...(top === "gone" ? [up] : []), ...before]);
     const ids = [...hidden].map((index) => rows[index].dataset.line ?? "");
     if (ids.length !== cut.size || ids.some((id) => !cut.has(id))) cut = new Set(ids);
     const nextId = rows[next]?.dataset.line ?? null;
@@ -287,6 +293,7 @@
     void band;
     void lead;
     void anchorEdge;
+    void above;
     void synced;
     void lines;
     const element = scroller;

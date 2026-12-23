@@ -1,6 +1,6 @@
 <!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/PlayingTwoCol.svelte (o "cantinho": título, artista e anterior · tocar · próxima; aqui numa faixa própria sob o vídeo, nunca sobre ele, o artista vira o canal ou o recado do player, e no redesenho a linha de informação leva o transporte compacto e, embaixo, o progresso que só mostra) -->
 <script lang="ts">
-  import { BOTTOM_BLOCK, STRIP_ALERT } from "../lib/look";
+  import { BOTTOM_BLOCK, PROGRESS, STRIP_ALERT, WIDE_COVER } from "../lib/look";
   import ProgressBar from "../lib/ProgressBar.svelte";
   import Transport from "../lib/Transport.svelte";
 
@@ -14,6 +14,9 @@
    *   right: white, bold, the title's size or a little over it); the compact transport on the right. The title starts at the strip's left edge and the
    *   transport ends at its right edge; a long title, channel or note ends in an ellipsis before the
    *   transport.
+   * - `stack`, in a window taller than its content that cannot change (spec 10.1): side by side's meta
+   *   (title 17, artist 15), the progress and, centred under it, the regular transport, all times `scale`.
+   *   The note takes the artist's line there too, no smaller than it.
    * - Under it, the progress, display only (no `onSeek`): a seek here would be a behaviour the spec
    *   does not have.
    *
@@ -28,6 +31,8 @@
     isPlaying,
     positionMs,
     durationMs,
+    shape = "row",
+    scale = 1,
     onPlayPause,
     onPrevious,
     onNext,
@@ -40,20 +45,26 @@
     isPlaying: boolean;
     positionMs: number;
     durationMs: number;
+    /** `playerLayout().stripShape` and `.scale`. */
+    shape?: "row" | "stack";
+    scale?: number;
     onPlayPause: () => void;
     onPrevious: () => void;
     onNext: () => void;
   } = $props();
 
   const b = BOTTOM_BLOCK;
+  const stack = $derived(shape === "stack");
+  const titlePx = $derived(stack ? WIDE_COVER.titlePx * scale : b.titlePx);
+  const detailPx = $derived(stack ? WIDE_COVER.artistPx * scale : b.artistPx);
+  const alertPx = $derived(stack ? detailPx : STRIP_ALERT.px);
 </script>
 
-<div class="strip" data-tauri-drag-region>
-  <div class="strip__line" data-tauri-drag-region>
-    <div class="strip__meta" data-tauri-drag-region>
+{#snippet meta()}
+    <div class="strip__meta" style:gap="{stack ? WIDE_COVER.artistGap * scale : 2}px" data-tauri-drag-region>
       <span
         class="strip__title"
-        style:font-size="{b.titlePx}px"
+        style:font-size="{titlePx}px"
         style:font-weight={b.titleWeight}
         data-contrast="meta"
         data-content
@@ -62,7 +73,7 @@
       {#if note}
         <span
           class="strip__detail strip__detail--note"
-          style:font-size="{note.alert ? STRIP_ALERT.px : b.artistPx}px"
+          style:font-size="{note.alert ? alertPx : detailPx}px"
           style:font-weight={note.alert ? STRIP_ALERT.weight : undefined}
           style:color={note.alert ? "#fff" : `rgba(255,255,255,${b.artistAlpha})`}
           data-tauri-drag-region
@@ -76,23 +87,43 @@
       {:else if detail}
         <span
           class="strip__detail"
-          style:font-size="{b.artistPx}px"
+          style:font-size="{detailPx}px"
           style:color="rgba(255,255,255,{b.artistAlpha})"
           data-contrast="meta"
           data-content
           data-tauri-drag-region>{detail}</span
         >
+      {:else if stack}
+        <!-- No channel: its line stays, so the progress does not move. -->
+        <span class="strip__detail" style:font-size="{detailPx}px" aria-hidden="true" data-tauri-drag-region>&nbsp;</span>
       {/if}
     </div>
-    <Transport {isPlaying} size="compact" {onPrevious} {onPlayPause} {onNext} />
+{/snippet}
+
+{#if stack}
+  <div class="strip" data-strip-shape="stack" data-tauri-drag-region>
+    {@render meta()}
+    <div style:margin-top="{WIDE_COVER.progressGap * scale}px" data-tauri-drag-region>
+      <ProgressBar {positionMs} {durationMs} {scale} height={PROGRESS.height * scale} />
+    </div>
+    <div class="strip__transport" style:margin-top="{b.transportGap * scale}px" style:height="{b.transportRow * scale}px" data-tauri-drag-region>
+      <Transport {isPlaying} size="regular" {scale} {onPrevious} {onPlayPause} {onNext} />
+    </div>
   </div>
-  <div class="strip__progress" data-tauri-drag-region>
-    <ProgressBar {positionMs} {durationMs} />
+{:else}
+  <div class="strip" data-strip-shape="row" data-tauri-drag-region>
+    <div class="strip__line" data-tauri-drag-region>
+      {@render meta()}
+      <Transport {isPlaying} size="compact" {onPrevious} {onPlayPause} {onNext} />
+    </div>
+    <div class="strip__progress" data-tauri-drag-region>
+      <ProgressBar {positionMs} {durationMs} />
+    </div>
   </div>
-</div>
+{/if}
 
 <style>
-  /* 72 px: the 44 px info line and the 28 px progress with its times under it. */
+  /* A row, 72 px: the 44 px info line and the 28 px progress with its times under it. */
   .strip {
     display: flex;
     flex-direction: column;
@@ -107,11 +138,21 @@
     gap: 12px;
     height: 44px;
   }
+  .strip__line > .strip__meta {
+    flex: 1;
+  }
+  .strip__transport {
+    display: flex;
+    flex: none;
+    justify-content: center;
+  }
+  .strip__transport > :global(.transport) {
+    height: 100%;
+  }
   .strip__meta {
     display: flex;
-    flex: 1;
+    flex: none;
     flex-direction: column;
-    gap: 2px;
     min-width: 0;
   }
   .strip__title,

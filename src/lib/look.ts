@@ -153,13 +153,15 @@ export const LYRICS = {
    */
   youtubePadX: 16,
   /**
-   * The size at a width: `px` when the measure is `width`. `youtubeBeside` is the drawing's 28 px at its
-   * ~900 px window (lote 2, frame 5: 1.315 px per drawing px), whose panel is 324 wide.
+   * The size at a width: `px` when the measure is `width`. `youtubeBeside` is the drawing's 28 px at 960 × 480
+   * (lote 3, A), whose panel is 346 wide; `youtubeStack`, in a window with the controls stacked, its 28 px in
+   * the 320 px panel of 960 × 600 and 37 in the 432 of 1440 × 900 (lote 3, B).
    */
   refs: {
     column: { width: 380, px: 30 },
     wide: { width: 820, px: 32 },
-    youtubeBeside: { width: 324, px: 28 },
+    youtubeBeside: { width: 346, px: 28 },
+    youtubeStack: { width: 324, px: 28 },
     youtubeBelow: { width: 520, px: 24 },
   },
 } as const;
@@ -800,6 +802,33 @@ export function lineAbove(
   if (first < 0) return "gone";
   const kept = rows[first].top;
   return { top: Math.max(0, Math.min(fade, Math.floor(kept - view.top + NEXT_SLACK))), cut: first > 0 ? kept : null };
+}
+
+/**
+ * `lineAbove` for more than one line above the current one (the YouTube mode beside, spec 10.1: two lines
+ * before the current one where they fit). `lines[0]` is the line right above, `lines[1]` the one before it…
+ * The nearest line's rule is `lineAbove`'s; each farther one that fits whole (every row of it starts inside
+ * the scroller, and none of a nearer one is clipped) pushes the fade up to where it starts, so it shows
+ * at its ladder's alpha instead of melting. `whole` is how many show: the caller hides the ones before them,
+ * so no wrapped line leaves half a word melting under the pill.
+ */
+export function linesAbove(
+  lines: { top: number; height: number; aux?: boolean }[][],
+  view: { top: number; height: number },
+  fade: number,
+): { top: number; cut: number | null; whole: number } | "gone" {
+  const nearest = lineAbove(lines[0], view, fade);
+  if (nearest === "gone") return nearest;
+  if (nearest.cut !== null) return { ...nearest, whole: 1 };
+  let top = nearest.top;
+  let whole = 1;
+  for (const rows of lines.slice(1)) {
+    const kept = lineAbove(rows, view, top);
+    if (kept === "gone" || kept.cut !== null) break;
+    top = kept.top;
+    whole += 1;
+  }
+  return { top, cut: null, whole };
 }
 
 /** The mask's stops along a fade: the share of its length and the alpha there (the gradient is linear between them). */

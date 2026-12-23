@@ -1,9 +1,11 @@
 // Where the YouTube surface puts its pieces: the 48 px top bar across the window, the video under it,
 // the info strip (title, transport, progress) right under the video, and the panel (lyrics, queue,
-// search). One rule. Nothing ever overlaps the video (YouTube's Required Minimum Functionality), and the
-// video is never below 480 × 270 inside the mode's 480 × 536 minimum window. The window's one background
-// (the thumbnail, blurred, `Backdrop`) is behind all of it; there is no area of its own for it here.
-import { LYRICS, PILL, TOP_BAR, lyricFontPx } from "../lib/look";
+// search). One rule, with no empty space left over (spec 10.1): the window hugs its content
+// (`besideHeight`, `belowMinHeight`, applied by `fit.ts`), and a window that cannot change is filled.
+// Nothing ever overlaps the video (YouTube's Required Minimum Functionality), and the video is never below
+// 480 × 270 inside the mode's 480 × 423 minimum window. The window's one background (the thumbnail,
+// blurred, `Backdrop`) is behind all of it; there is no area of its own for it here.
+import { BOTTOM_BLOCK, LYRICS, PILL, PROGRESS, TOP_BAR, WIDE_COVER, lyricFontPx } from "../lib/look";
 import type { AnchorEdge } from "../lib/playingLayout";
 import { SYNC_PILL_BAND } from "../lib/syncPill";
 
@@ -14,6 +16,13 @@ export type PlayerLayout = {
   header: Rect;
   video: Rect;
   strip: Rect;
+  /**
+   * The strip's shape: `row`, the title and the transport on one line over the progress; `stack`, as side by
+   * side, the title, the artist, the progress and the transport centred under it.
+   */
+  stripShape: "row" | "stack";
+  /** How much the stack's type and controls grow with the video, 1 to `STACK_SCALE_MAX`; 1 in a row. */
+  scale: number;
   /** The strip's own top before its title: the drawn gap between the video and the title (`STRIP_GAP`). */
   stripGap: number;
   /**
@@ -22,28 +31,26 @@ export type PlayerLayout = {
    */
   text: { left: number; right: number };
   panel: Rect;
-  /** The empty space the 16:9 video leaves under the bar: below, its column minus the video and the
-   *  strip; beside, the window under the bar minus the video, the strip and the panel (above and below
-   *  the three of them, and on either side of the video and the strip). Top, bottom, left and right,
-   *  only the non-empty ones. They drag the window, as the bar and the strip do. None of them holds any
-   *  of the video, so the video never drags. */
+  /** What the 16:9 video leaves of its column under the bar, around the video and the strip: top, bottom,
+   *  left and right, only the non-empty ones. They drag the window, as the bar and the strip do. None of
+   *  them holds any of the video, so the video never drags. */
   bands: Rect[];
 };
 
 /**
  * `area` minus the video and the strip under it, top, bottom, left and right, only the non-empty ones: the
- * top and bottom bands span the area, the side ones the video's and the strip's height, from the area's
- * left to the video and from the video to `sideEnd` (the panel's left beside, the area's right below).
+ * top and bottom bands span the area, the side ones the video's and the strip's height.
  */
-function bandsOf(area: Rect, video: Rect, strip: Rect, sideEnd: number): Rect[] {
+function bandsOf(area: Rect, video: Rect, strip: Rect): Rect[] {
   const areaBottom = area.y + area.height;
+  const areaRight = area.x + area.width;
   const stripBottom = strip.y + strip.height;
   const right = video.x + video.width;
   return [
     { x: area.x, y: area.y, width: area.width, height: video.y - area.y },
     { x: area.x, y: stripBottom, width: area.width, height: areaBottom - stripBottom },
     { x: area.x, y: video.y, width: video.x - area.x, height: stripBottom - video.y },
-    { x: right, y: video.y, width: sideEnd - right, height: stripBottom - video.y },
+    { x: right, y: video.y, width: areaRight - right, height: stripBottom - video.y },
   ].filter((r) => r.width > 0 && r.height > 0);
 }
 
@@ -52,17 +59,43 @@ function bandsOf(area: Rect, video: Rect, strip: Rect, sideEnd: number): Rect[] 
 export const STRIP_HEIGHT = 72;
 
 /**
- * The strip's top, above its 44 px line: the gap from the video to the title as drawn (lote 2, frames 5 and
- * 6: the title's ink 20.8 px under the video beside it, 14.8 under it, where the line alone puts it about 7
- * under). Beside, the video's column always has room for it. Below, the panel's 146 px floor and the
- * video's 270 come first: the gap takes only what the height leaves over them, none at 536 tall.
+ * The strip's top, above its title: the gap from the video as drawn. In a row, lote 2, frames 5 and 6: the
+ * title's ink 20.8 px under the video beside it, 14.8 under it, where the line alone puts it about 7 under.
+ * In the stack, lote 3, B: 20 px to the title's caps, 16 to its line box. Below, the panel's 146 px floor
+ * and the video's 270 come first: the gap takes only what the height leaves over them, none at 536 tall.
  */
-export const STRIP_GAP = { beside: 13, below: 8 } as const;
+export const STRIP_GAP = { beside: 13, below: 8, stack: 16 } as const;
 
-/** The mode's smallest window: the 48 px bar, the 480 × 270 video, the strip and a 146 px panel below. */
-export const PLAYER_MIN_SIZE = { width: 480, height: 536 } as const;
-/** The mode's first size, until the owner resizes it (`lastPlayerSize`). */
-export const PLAYER_DEFAULT_SIZE = { width: 960, height: 600 } as const;
+/**
+ * The stack under its gap, at scale 1: side by side's meta (`WIDE_COVER`), the progress with its times and the
+ * transport's row. 119 px and, with the gap, 135.
+ */
+export const STACK_HEIGHT =
+  (WIDE_COVER.titlePx + WIDE_COVER.artistPx) * 1.25 +
+  WIDE_COVER.artistGap +
+  WIDE_COVER.progressGap +
+  PROGRESS.height +
+  BOTTOM_BLOCK.timeGap +
+  BOTTOM_BLOCK.timeRow +
+  BOTTOM_BLOCK.transportGap +
+  BOTTOM_BLOCK.transportRow;
+/** The stack at scale 1 goes under a video this wide (960 × 600's) and grows with it, up to `STACK_SCALE_MAX`. */
+export const STACK_VIDEO_REF = 608;
+export const STACK_SCALE_MAX = 1.25;
+
+/** Beside from this width, and this many times wider than tall (`isBeside`). */
+export const BESIDE_MIN_WIDTH = 760;
+export const BESIDE_RATIO = 1.3;
+/** What stays under the strip beside the video, at the window's bottom. */
+export const BESIDE_BOTTOM = 20;
+/** The most of the window's height an empty band above or below the content takes (spec 10.3). */
+export const EMPTY_BAND_MAX = 0.1;
+
+/** The mode's smallest window: 480 wide, and the shortest one beside the video (`besideHeight(760)`). Below
+ *  the video the height goes back to `belowMinHeight` when the border is released (`fit.ts`). */
+export const PLAYER_MIN_SIZE = { width: 480, height: 423 } as const;
+/** The mode's first size, until the owner resizes it (`lastPlayerSize`): it hugs its content. */
+export const PLAYER_DEFAULT_SIZE = { width: 960, height: 480 } as const;
 
 /** The smallest video the mode shows (YouTube's minimum embed size). */
 export const VIDEO_MIN = { width: 480, height: 270 } as const;
@@ -86,13 +119,19 @@ export function videoFits(video: Rect): boolean {
   return video.width >= VIDEO_MIN.width && video.height >= VIDEO_MIN.height;
 }
 
-/** The panel's height below the strip never goes under this: 536 − 48 − 270 − 72 = 146 at the mode's
- *  minimum. It holds the search field (compact, `searchFit.ts`) and one whole result card, or the
- *  queue's header and one row. */
+/** The panel's height below the strip: 536 − 48 − 270 − 72 = 146 at the shortest fitted window. It holds the
+ *  search field (compact, `searchFit.ts`) and one whole result card, or the queue's header and one row. A
+ *  window shorter than `belowMinHeight` (dragged, before the border is released) gives less, so the video
+ *  keeps its 480 × 270. */
 export const BELOW_PANEL_MIN = 146;
-const PANEL_SHARE = 0.36;
+/**
+ * The panel beside the video: 36% of the window over a row, 30% over a stack (the video grows), 320 to 440.
+ * It gives way to 320 for the height to be filled, and to 248 where 320 would still leave an empty band.
+ */
+const PANEL_SHARE = { row: 0.36, stack: 0.3 } as const;
 const PANEL_MIN = 320;
 const PANEL_MAX = 440;
+const PANEL_FLOOR = 248;
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
@@ -111,7 +150,7 @@ function fit16x9(width: number, height: number): { width: number; height: number
  * 16 px from the window's side instead. With the inset of `playerLayout` (16 or 0), that is, per layout:
  * - **beside**, always (its area is at least 512), and **below**, 512 and up: the video is 16 px in, or
  *   more where the height holds it, and the text shares both its edges;
- * - **below**, 480 to 511, and **the minimum**, 480 × 536: the video is at x 0. Where the width holds it,
+ * - **below**, 480 to 511, 480 × 536 included: the video is at x 0. Where the width holds it,
  *   it spans the window and the text keeps 16 on both sides; where the height does (481 to 511 by 536 to
  *   560: 480 × 270 to 508 × 286 over the strip's gap and the 146 px panel) it starts at x 0, the text starts
  *   16 in and ends at the video's right edge, and the right band fills the 1 to 31 px left.
@@ -128,107 +167,202 @@ function stripTextOf(video: Rect, windowWidth: number): { left: number; right: n
   };
 }
 
+const video16x9 = (width: number) => Math.round((width * 9) / 16);
+
+/** The panel's most, beside: the video keeps its 480 and 16 px on each side. */
+const panelRoom = (width: number) => width - VIDEO_MIN.width - 2 * VIDEO_INSET_MAX;
+
+const panelShare = (width: number, shape: "row" | "stack") =>
+  Math.min(clamp(Math.round(width * PANEL_SHARE[shape]), PANEL_MIN, PANEL_MAX), panelRoom(width));
+
+/** Below the video, 16 px on each side of it where the window has room for them and the 480. */
+const insetBelow = (width: number) => (width - VIDEO_MIN.width >= 2 * VIDEO_INSET_MAX ? VIDEO_INSET_MAX : 0);
+
+/** The height that hugs the content beside the video: bar, video, gap, strip and 20 px. 480 at 960 wide. */
+export function besideHeight(width: number): number {
+  const video = video16x9(width - panelShare(width, "row") - 2 * VIDEO_INSET_MAX);
+  return TOP_BAR.height + video + STRIP_GAP.beside + STRIP_HEIGHT + BESIDE_BOTTOM;
+}
+
+/**
+ * The least height below the video that gives it the window's whole width (less the 16 px insets), its strip
+ * and the panel's 146. The strip's gap counts, except at the 270 px video, whose shortest window (536) has none.
+ */
+export function belowMinHeight(width: number): number {
+  const video = Math.max(VIDEO_MIN.height, video16x9(width - 2 * insetBelow(width)));
+  const gap = video > VIDEO_MIN.height ? STRIP_GAP.below : 0;
+  return TOP_BAR.height + video + gap + STRIP_HEIGHT + BELOW_PANEL_MIN;
+}
+
+/**
+ * The panel goes beside the video from 760 wide, 1.3 times wider than tall, unless the whole layout below
+ * fits at the window's full width (`belowMinHeight`): only windows over 1250 wide at almost 4:3, where the
+ * panel beside would leave more than `EMPTY_BAND_MAX` empty however much it gave way.
+ */
+export function isBeside(width: number, height: number): boolean {
+  return width >= BESIDE_MIN_WIDTH && width / Math.max(1, height) >= BESIDE_RATIO && height < belowMinHeight(width);
+}
+
+/** The stack at `scale`: its gap and its block, in whole pixels. */
+function stackAt(scale: number): { gap: number; height: number } {
+  const gap = Math.round(STRIP_GAP.stack * scale);
+  return { gap, height: gap + Math.ceil(STACK_HEIGHT * scale) };
+}
+
+type Beside = { panel: number; video: { width: number; height: number }; shape: "row" | "stack"; scale: number; gap: number; strip: number };
+
+/**
+ * Beside the video, for `free` px under the bar of a window `height` tall. One order:
+ * - `row`, at the window's fitted height: the panel at 36%. In a taller window the panel gives way, to 320,
+ *   and the video grows into it; in a shorter one the height bounds the video and the panel takes the
+ *   width it leaves;
+ * - `stack`, as soon as the whole stack fits under the video with the panel at 30%: the scale goes with the
+ *   video (`STACK_VIDEO_REF`), no more than fits;
+ * - where a stack still leaves more than a third above and two thirds below within `EMPTY_BAND_MAX`, and only
+ *   as far as that asks: the panel gives way to 320, then the scale goes to 1.25, then the panel to 248,
+ *   and the last few px (at most 12, at about 1250 × 955) go to the gap between the video and the title.
+ */
+function besideParts(width: number, height: number, free: number): Beside {
+  const widthOf = (panel: number) => width - panel - 2 * VIDEO_INSET_MAX;
+  const at = (panel: number) => ({ width: widthOf(panel), height: video16x9(widthOf(panel)) });
+  /** The panel that leaves a video at least `videoHeight` tall, no narrower than `floor`. */
+  const yieldTo = (panel: number, floor: number, videoHeight: number) =>
+    Math.max(Math.min(floor, panel), Math.min(panel, width - 2 * VIDEO_INSET_MAX - Math.ceil((videoHeight * 16) / 9)));
+
+  let panel = panelShare(width, "stack");
+  if (free >= at(panel).height + stackAt(1).height + BESIDE_BOTTOM) {
+    const fits = (free - BESIDE_BOTTOM - at(panel).height) / (STRIP_GAP.stack + STACK_HEIGHT);
+    let scale = Math.max(1, Math.min(clamp(at(panel).width / STACK_VIDEO_REF, 1, STACK_SCALE_MAX), Math.floor(fits * 100) / 100));
+    // The content's least height for the leftover, a third above and two thirds below, to stay in the limit.
+    const least = Math.ceil(free - 1.5 * EMPTY_BAND_MAX * height);
+    panel = yieldTo(panel, PANEL_MIN, least - stackAt(scale).height);
+    if (at(panel).height + stackAt(scale).height < least) {
+      scale = clamp((least - at(panel).height) / (STRIP_GAP.stack + STACK_HEIGHT), scale, STACK_SCALE_MAX);
+      panel = yieldTo(panel, PANEL_FLOOR, least - stackAt(scale).height);
+    }
+    const stack = stackAt(scale);
+    const rest = Math.max(0, free - 2 * Math.floor(EMPTY_BAND_MAX * height) - at(panel).height - stack.height);
+    return { panel, video: at(panel), shape: "stack", scale, gap: stack.gap + rest, strip: stack.height + rest };
+  }
+
+  const strip = Math.min(STRIP_HEIGHT, free);
+  const gap = clamp(free - strip - VIDEO_MIN.height, 0, STRIP_GAP.beside);
+  const bottom = clamp(free - strip - gap - VIDEO_MIN.height, 0, BESIDE_BOTTOM);
+  const room = Math.max(0, free - strip - gap - bottom);
+  const row = { shape: "row" as const, scale: 1, gap, strip: strip + gap };
+  panel = panelShare(width, "row");
+  if (at(panel).height > room) {
+    const video = fit16x9(widthOf(panel), room);
+    return { ...row, panel: width - 2 * VIDEO_INSET_MAX - video.width, video };
+  }
+  if (at(panel).height < room) {
+    panel = Math.max(Math.min(PANEL_MIN, panel), Math.min(panel, width - 2 * VIDEO_INSET_MAX - Math.floor((room * 16) / 9)));
+  }
+  return { ...row, panel, video: at(panel) };
+}
+
+/**
+ * How far under the bar the content starts, with `leftover` px under the bar outside it: a third of it,
+ * keeping `BESIDE_BOTTOM` below first (0 in a fitted window), and more only where two thirds below would
+ * be over `EMPTY_BAND_MAX` of the window.
+ */
+function besideTop(leftover: number, height: number): number {
+  const third = Math.min(Math.floor(leftover / 3), leftover - BESIDE_BOTTOM);
+  return Math.max(0, third, leftover - Math.floor(EMPTY_BAND_MAX * height));
+}
+
 /**
  * - the bar is `{ 0, 0, w, 48 }` in both modes;
- * - `beside` when the window is at least 800 wide and 1.3 times wider than tall: the panel on the right,
- *   under the bar, `clamp(round(w × 0.36), 320, 440)` wide, and never so wide that the video's area is
- *   under 480 + 2 × 16 (288 at 800, 298 at 810, 320 from 832): the video is 16 px in beside at every
- *   width, as drawn (lote 2, frame 5), and the lyrics take the difference; the video's area is the rest;
- * - `below` otherwise: the video's area is the whole width, and the panel takes what is left under the
- *   strip, never less than 146;
- * - the video is the largest 16:9 in the area less `inset` on each side (16 where the area is at least
- *   480 + 2 × 16, else 0: never between, `stripTextOf`) by the height under the bar less the strip and
- *   its gap (and less the panel's 146, below), centred across the area with the inset of 16, at x 0 with
- *   the inset of 0 (never 1 to 15 px in), right under the bar (`y = 48`) below;
- * - the strip has the video's x and width, right under it, `STRIP_HEIGHT` plus its gap (`STRIP_GAP`, only
- *   what is left over the video's 270 and, below, the panel's 146) tall; its text starts and ends where
- *   `stripTextOf` says;
- * - beside, the drawn composition centres in the height under the bar (the owner's, 2026-12-17: the video
- *   and its strip hugging the bar left all the extra height as an empty band under them, while the lyrics
- *   ran down to the window's bottom). With `content` the video, the strip and its gap, what the height
- *   leaves over goes half above them (`floor`) and the rest below, and the panel takes the same band
- *   (`panel.y = video.y`, `panel.height = content`): the sync pill 15 px under the video's top, as lote 2,
- *   frame 5 draws it, and the lyrics' bottom fade ending at the strip's bottom. A window no taller than the
- *   content is laid out as before: the video right under the bar, the panel down to the window's bottom;
- * - whatever is left over (`bands`) is the window's one background.
+ * - **beside** (`isBeside`): the panel on the right, from the bar to the window's bottom; the video 16 px in,
+ *   with 16 px between it and the panel, the strip right under it, in the shape and at the sizes of
+ *   `besideParts`; what a window that cannot change leaves over goes a third above, two thirds below
+ *   (`besideTop`). At `besideHeight(w)` nothing is left but the 20 px at the bottom;
+ * - **below** otherwise: the video right under the bar, the largest 16:9 of the width less `insetBelow` by the
+ *   height less the strip, its gap and the panel's 146, never under 480 × 270 (a shorter panel first), centred
+ *   with the inset of 16, at x 0 with none (never 1 to 15 px in, `stripTextOf`); the strip right under it, and
+ *   the panel takes the rest. From `belowMinHeight(w)` up the video has the whole width;
+ * - the strip has the video's x and width; its text starts and ends where `stripTextOf` says;
+ * - what is left over in the video's column (`bands`) is the window's one background.
  */
 export function playerLayout(width: number, height: number): PlayerLayout {
   const w = Math.max(0, Math.floor(width));
   const h = Math.max(0, Math.floor(height));
   const top = Math.min(TOP_BAR.height, h);
   const free = h - top;
-  const strip = Math.min(STRIP_HEIGHT, free);
-  const beside = w >= 800 && w / Math.max(1, h) >= 1.3;
-  const panelWidth = beside ? Math.min(clamp(Math.round(w * PANEL_SHARE), PANEL_MIN, PANEL_MAX), w - VIDEO_MIN.width - 2 * VIDEO_INSET_MAX) : 0;
-  const area = w - panelWidth;
-  const inset = area - VIDEO_MIN.width >= 2 * VIDEO_INSET_MAX ? VIDEO_INSET_MAX : 0;
-  const panelFloor = beside ? 0 : BELOW_PANEL_MIN;
-  const gap = clamp(free - strip - panelFloor - VIDEO_MIN.height, 0, beside ? STRIP_GAP.beside : STRIP_GAP.below);
-  const video = fit16x9(area - 2 * inset, free - strip - gap - panelFloor);
-  const videoRect = { x: inset === 0 ? 0 : Math.floor((area - video.width) / 2), y: top, ...video };
-  const stripRect = { x: videoRect.x, y: top + video.height, width: video.width, height: strip + gap };
-  const stripBottom = stripRect.y + stripRect.height;
   const header = { x: 0, y: 0, width: w, height: top };
-  const text = stripTextOf(videoRect, w);
 
-  if (beside) {
-    const content = video.height + strip + gap;
-    const down = Math.max(0, Math.floor((free - content) / 2));
-    const centred = { ...videoRect, y: top + down };
-    const below = { ...stripRect, y: centred.y + video.height };
+  if (isBeside(w, h)) {
+    const parts = besideParts(w, h, free);
+    const leftover = Math.max(0, free - parts.video.height - parts.strip);
+    const video = { x: VIDEO_INSET_MAX, y: top + besideTop(leftover, h), ...parts.video };
+    const strip = { x: video.x, y: video.y + video.height, width: video.width, height: parts.strip };
+    const area = w - parts.panel;
     return {
       mode: "beside",
       header,
-      video: centred,
-      strip: below,
-      stripGap: gap,
-      text,
-      panel: { x: area, y: centred.y, width: panelWidth, height: content },
-      bands: bandsOf({ x: 0, y: top, width: w, height: free }, centred, below, area),
+      video,
+      strip,
+      stripShape: parts.shape,
+      scale: parts.scale,
+      stripGap: parts.gap,
+      text: stripTextOf(video, w),
+      panel: { x: area, y: top, width: parts.panel, height: free },
+      bands: bandsOf({ x: 0, y: top, width: area, height: free }, video, strip),
     };
   }
+
+  const line = Math.min(STRIP_HEIGHT, free);
+  const inset = insetBelow(w);
+  const gap = clamp(free - line - BELOW_PANEL_MIN - VIDEO_MIN.height, 0, STRIP_GAP.below);
+  const room = Math.max(free - line - gap - BELOW_PANEL_MIN, Math.min(VIDEO_MIN.height, free - line));
+  const size = fit16x9(w - 2 * inset, room);
+  const video = { x: inset === 0 ? 0 : Math.floor((w - size.width) / 2), y: top, ...size };
+  const strip = { x: video.x, y: top + video.height, width: video.width, height: line + gap };
+  const stripBottom = strip.y + strip.height;
   return {
     mode: "below",
     header,
-    video: videoRect,
-    strip: stripRect,
+    video,
+    strip,
+    stripShape: "row",
+    scale: 1,
     stripGap: gap,
-    text,
+    text: stripTextOf(video, w),
     panel: { x: 0, y: stripBottom, width: w, height: Math.max(0, h - stripBottom) },
-    bands: bandsOf({ x: 0, y: top, width: w, height: stripBottom - top }, videoRect, stripRect, w),
+    bands: bandsOf({ x: 0, y: top, width: w, height: stripBottom - top }, video, strip),
   };
 }
 
 /**
- * Beside the video, the current line's **top** rests this many of its type's em under the pill's band, so
- * the one line above it starts right under the pill however many rows the current line wraps to: the
- * drawing's (lote 2, frame 5, at its 28 px type), whose line above has its caps 125 px from the window's
- * top, 35 under the pill, with the band ending at 90: 2.75 em puts the line above's box 28.6 px under the
- * band and its caps (0.226 em into the box) at 34.9. The middle of the current line, the anchor before, put
- * the line above a one-row current line half a line box (0.59 em) lower than above a wrapped one.
+ * Beside the video, the current line's **top** rests under the pill's band by the larger of two (lote 3):
+ * - 3.5 em, two one-row lines and their gaps (2 × 1.73): what 960 × 480 draws, the current line at 186 px
+ *   from the window's top (182 in the drawing), however many rows it wraps to;
+ * - 45% of the lyrics' area less 3 em: in a taller window the lines above wrap and there is room for both, as
+ *   960 × 600 and 1440 × 900 draw (231 and 369 px; here 234 and 341).
  */
-export const BESIDE_TOP_EM = 2.75;
+export const BESIDE_TOP = { minEm: 3.5, share: 0.45, lessEm: 3 } as const;
+/** The lines before the current one that show whole beside the video, where they fit (`LyricLines`' `above`). */
+export const BESIDE_LINES_ABOVE = 2;
 
 /**
- * The pill's top beside the video, in its band (from the panel's top, which is the video's): 15, as drawn
- * (lote 2, frame 5: the pill's box at 63 to 89 from the window's top, the video's top at 48; measured again
- * on the frame's pixels, 15.8 to 42.1 under the video's top, its caps' line above 34 px under it). It still ends inside the reserved band
+ * The pill's top beside the video, in its band (from the panel's top, the bar's foot): 15, as drawn (lote 2,
+ * frame 5: the pill's box at 63 to 89 from the window's top). It still ends inside the reserved band
  * (15 + 26 = 41 of `SYNC_PILL_BAND`'s 42), so no line is ever under it. Elsewhere it is `PILL.top`.
  */
 export const BESIDE_PILL_TOP = 15;
 
 /**
  * Where the lyrics' current line rests in the panel's scroller (`LyricLines`' `anchor`): beside, its top
- * at `BESIDE_TOP_EM` of the lyrics' type under the scroller's top (`lyricsAnchorEdge`), so one line shows
- * above it, under the pill, as drawn, however tall the video and however the current line wraps; below,
- * its middle mid-panel, as in the column. The scroller starts under the pill's reserved band.
+ * at `BESIDE_TOP` (`lyricsAnchorEdge`); below, its middle mid-panel, as in the column. The scroller starts
+ * under the pill's reserved band.
  */
 export function lyricsAnchor(layout: PlayerLayout): number {
   if (layout.mode === "below") return 0.5;
   const scroller = layout.panel.height - SYNC_PILL_BAND;
   if (scroller <= 0) return 0.5;
-  const raw = (BESIDE_TOP_EM * lyricsText(layout).fontPx) / scroller;
-  return Math.min(1, Math.max(0, raw));
+  const { fontPx } = lyricsText(layout);
+  const top = Math.max(BESIDE_TOP.minEm * fontPx, BESIDE_TOP.share * scroller - BESIDE_TOP.lessEm * fontPx);
+  return clamp(top / scroller, 0, 1);
 }
 
 /** The part of the current line at `lyricsAnchor`: its top beside the video, its middle below. */
@@ -249,6 +383,6 @@ export function pillTopOf(layout: PlayerLayout): number {
  * from the window's width (R16: `youtubeBelow` is set at a 520 px window), never from the column's.
  */
 export function lyricsText(layout: PlayerLayout): { padX: number; fontPx: number } {
-  if (layout.mode === "beside") return { padX: LYRICS.youtubePadX, fontPx: lyricFontPx("youtubeBeside", layout.panel.width) };
+  if (layout.mode === "beside") return { padX: LYRICS.youtubePadX, fontPx: lyricFontPx(layout.stripShape === "stack" ? "youtubeStack" : "youtubeBeside", layout.panel.width) };
   return { padX: layout.text.left, fontPx: lyricFontPx("youtubeBelow", layout.panel.width) };
 }

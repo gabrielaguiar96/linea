@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { LIST, SEARCH } from "../lib/look";
-import { PLAYER_MIN_SIZE, playerLayout } from "./layout";
+import { PLAYER_MIN_SIZE, belowMinHeight, isBeside, playerLayout } from "./layout";
 import { RESULT_CARD_HEIGHT, SEARCH_FIELD, type SearchUnder, resultSpace, searchFieldRow } from "./searchFit";
 import { THUMB } from "./thumb";
 
@@ -13,13 +13,14 @@ describe("the search panel's fit", () => {
   test("one_whole_result_card_fits_in_every_panel_of_the_mode", () => {
     for (let width = PLAYER_MIN_SIZE.width; width <= 1920; width += 20) {
       for (let height = PLAYER_MIN_SIZE.height; height <= 1200; height += 20) {
-        const { panel, mode } = playerLayout(width, height);
+        // Below, the window goes back to `belowMinHeight` when its border is released (`fit.ts`).
+        const { panel, mode } = playerLayout(width, isBeside(width, height) ? height : Math.max(height, belowMinHeight(width)));
         const space = resultSpace(panel.height, searchFieldRow(panel.height, underOf(mode)));
         expect({ size: [width, height], fits: space >= RESULT_CARD_HEIGHT }).toEqual({ size: [width, height], fits: true });
       }
     }
-    // The edges: the mode's minimum and the narrowest below at 536 tall.
-    for (const [width, height] of [[480, 536], [799, 536], [520, 700]] as const) {
+    // The edges: the shortest and the widest below, and the shortest beside.
+    for (const [width, height] of [[480, 536], [759, belowMinHeight(759)], [760, 423], [520, 700]] as const) {
       const { panel, mode } = playerLayout(width, height);
       expect(resultSpace(panel.height, searchFieldRow(panel.height, underOf(mode)))).toBeGreaterThanOrEqual(RESULT_CARD_HEIGHT);
     }

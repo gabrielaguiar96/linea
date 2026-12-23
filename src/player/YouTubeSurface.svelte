@@ -8,7 +8,7 @@
   import type { LyricsPhase, NoLyricsCause } from "../lib/lyricsPhase";
   import { type Stamp, stamped } from "../lib/stamp";
   import type { QueueOp, SearchResult, WirePlayer } from "../lib/state";
-  import { type Rect, lyricsAnchor, lyricsAnchorEdge, lyricsText, pillTopOf, playerLayout } from "./layout";
+  import { type Rect, BESIDE_LINES_ABOVE, lyricsAnchor, lyricsAnchorEdge, lyricsText, pillTopOf, playerLayout } from "./layout";
   import PlayerChrome, { type PlayerPanel } from "./PlayerChrome.svelte";
   import PlayerFrame from "./PlayerFrame.svelte";
   import PlayerLyrics from "./PlayerLyrics.svelte";
@@ -22,12 +22,12 @@
    * The YouTube mode (spec 5.2, screens 8, 9 and 11): one background for the whole window, the playing
    * video's thumbnail blurred (`Backdrop`, as the other screens wear the cover), with no tinted band and
    * no glass; on it, the 48 px top bar across the window, the video right under it, the info strip right
-   * under the video (title, channel or the player's state, compact transport, display-only progress) and
+   * under the video (title, channel or the player's state, transport, display-only progress) and
    * the panel (lyrics, queue, search), each in its own rectangle (`playerLayout`).
    *
    * Nothing sits over the video: no glass, scrim, drag area or control. The rectangles never overlap it,
    * and no element whose box holds it drags the window or filters what is behind it: the bar, the strip
-   * and the empty space the 16:9 video leaves in its column (`layout.bands`) drag. The player's states
+   * and what the video leaves in its column (`layout.bands`) drag. The player's states
    * (loading, failed, the current item marked unplayable) are said in the strip, in the channel's place;
    * the frame stays mounted and visible.
    */
@@ -184,12 +184,12 @@
   {/key}
 
   <div class="yt__strip" style={place(layout.strip)} style:padding="{layout.stripGap}px {stripPad.right}px 0 {stripPad.left}px">
-    <PlayerStrip {title} {detail} {note} {isPlaying} positionMs={lyrics.positionMs} {durationMs} {onPlayPause} {onPrevious} {onNext} />
+    <PlayerStrip {title} {detail} {note} {isPlaying} positionMs={lyrics.positionMs} {durationMs} shape={layout.stripShape} scale={layout.scale} {onPlayPause} {onPrevious} {onNext} />
   </div>
 
   <section class="yt__panel" class:is-beside={layout.mode === "beside"} style={place(layout.panel)} role="tabpanel">
     {#if panel === "lyrics"}
-      <PlayerLyrics {...lyrics} fontPx={text.fontPx} padX={text.padX} anchor={lyricsAnchor(layout)} anchorEdge={lyricsAnchorEdge(layout)} pillTop={pillTopOf(layout)} {retrying} {onRetry} />
+      <PlayerLyrics {...lyrics} fontPx={text.fontPx} padX={text.padX} anchor={lyricsAnchor(layout)} anchorEdge={lyricsAnchorEdge(layout)} above={layout.mode === "beside" ? BESIDE_LINES_ABOVE : 1} pillTop={pillTopOf(layout)} {retrying} {onRetry} />
     {:else if panel === "queue"}
       <QueuePanel {queue} {current} lead={queueLead(layout.mode, layout.panel.height)} onOp={onQueue} />
     {:else}

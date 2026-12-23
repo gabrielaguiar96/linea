@@ -25,6 +25,7 @@
     showTimes = true,
     height = PROGRESS.height,
     look = PROGRESS,
+    scale = 1,
   }: {
     positionMs: number;
     durationMs: number;
@@ -33,6 +34,8 @@
     height?: number;
     /** The track's, the played part's and the times' look: `PROGRESS`, or the column's (`COLUMN_BLOCK.progress`). */
     look?: ProgressLook;
+    /** The times' growth and their gap's (the YouTube stack's); the track's is `height`. */
+    scale?: number;
   } = $props();
 
   let track: HTMLDivElement | null = $state(null);
@@ -132,9 +135,9 @@
   {#if showTimes}
     <div
       class="progress__times"
-      style:margin-top="{BOTTOM_BLOCK.timeGap}px"
-      style:line-height="{BOTTOM_BLOCK.timeRow}px"
-      style:font-size="{look.timePx}px"
+      style:margin-top="{BOTTOM_BLOCK.timeGap * scale}px"
+      style:line-height="{BOTTOM_BLOCK.timeRow * scale}px"
+      style:font-size="{look.timePx * scale}px"
       style:color="rgba(255,255,255,{look.timeAlpha})"
       data-tauri-drag-region
     >
