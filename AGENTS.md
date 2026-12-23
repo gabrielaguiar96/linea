@@ -71,6 +71,24 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   app's window and so refuses to run without `LINEA_ALLOW_WINDOWS=1`. The CI machines
   (`.github/workflows/player.yml`) set it; a person sets it only to run the real-YouTube e2e on their
   own machine, knowingly (`scripts/youtube-real.ts`, below), never as a default.
+- **On a Mac someone is using, out of sight:** the same suite with `LINEA_BACKGROUND=1` (macOS and
+  control builds only), which needs no `LINEA_ALLOW_WINDOWS=1`:
+  ```sh
+  bun run build
+  cargo build -p linea --features control,tauri/custom-protocol
+  LINEA_BACKGROUND=1 LINEA_E2E=1 LINEA_E2E_PLAYER=1 LINEA_YT_FAKE=1 \
+    LINEA_LRCLIB_URL=http://127.0.0.1:17913 LINEA_NETEASE_URL=http://127.0.0.1:17913 \
+    LINEA_INNERTUBE_URL=http://127.0.0.1:17914 \
+    bun scripts/run-app.ts bun test tests/e2e/player.e2e.test.ts
+  ```
+  The app never becomes the active one, its windows are at alpha 0 and let every click through, there is
+  no menu bar icon, and the mouse button is never read: only `window --drag` drags
+  (`src-tauri/src/control/background.rs`). WebKit draws a window at alpha 0 as any other; one hidden,
+  minimized or off the screen it would freeze. `scripts/macos/watch-app.m` looks every 25 ms, from before
+  the app starts until it is gone, and once is enough: the app in front, or a window of its own with any
+  alpha, and it is killed and the run fails (exit 4). `LINEA_BACKGROUND_FORBID_ANY=1` checks the watch
+  itself: that run must fail. Known gap: nothing minimizes there (the Dock would show it), so
+  `minimizing_pauses_the_frame_itself` checks nothing; CI covers it.
 - `LINEA_SYNC_OFFLINE=1` (control builds only, read once at startup): the audio sync takes its audio
   only from the file the control server was given (`fake --audio FILE`, or `player audio ID FILE` for
   that player video), never from yt-dlp or YouTube; with no file, a session ends in
@@ -127,9 +145,10 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   `LINEA_ITUNES_URL` (the covers' iTunes, whose covers pass the image host check),
   `LINEA_INNERTUBE_URL` (the base of both searches, YouTube Music's and the sync's, whose thumbnails
   pass the image host check as thumbnails), `LINEA_YT_FAKE=1` (the frame loads the fake player,
-  `yt-fake.js`, instead of YouTube's), `LINEA_SYNC_OFFLINE` (above) and `LINEA_CONTROL_PORT` (the
-  control server's own port, 17900; the app ends at once when it cannot listen on it). Every fixed port here is
-  under 32768, where no system takes the source port of an outgoing connection (`scripts/ports.test.ts`). Outside the seams, images come only from `*.mzstatic.com` (covers, kept
+  `yt-fake.js`, instead of YouTube's), `LINEA_SYNC_OFFLINE` and `LINEA_BACKGROUND` (above) and
+  `LINEA_CONTROL_PORT` (the control server's own port, 17900; the app ends at once when it cannot listen on
+  it). Every fixed port here is under 32768, where no system takes the source port of an outgoing connection
+  (`scripts/ports.test.ts`). Outside the seams, images come only from `*.mzstatic.com` (covers, kept
   on disk) and `i.ytimg.com` and `yt3.googleusercontent.com` (a video's thumbnail, a song's square
   art: never on disk), `crates/linea-core/src/artwork/data_url.rs`. The frame
   page of a control build also loads `yt-identity.js`, which tells the page what YouTube's frame was
@@ -177,7 +196,8 @@ One model and one runtime, everywhere (decided 2026-12-07):
 2. **Lyrics never come from speech recognition.** Audio is used only to sync lyrics that already exist.
 3. **No synthetic clicks.** Drive the app through the control CLI, never by simulating input.
 4. Tests never play audio or open windows on a developer's desktop: app tests run under Xvfb with no
-   audio device. The one exception is the owner's: the real-YouTube e2e on macOS and Windows
+   audio device, or, on a Mac, with `LINEA_BACKGROUND=1`: never seen, never in front, silent, and watched
+   the whole run (see "How to test"). The one exception is the owner's: the real-YouTube e2e on macOS and Windows
    (`scripts/youtube-real.ts`) opens the app's window and plays sound, and runs on a person's machine
    only when that person chooses to, with `LINEA_ALLOW_WINDOWS=1` set by hand (see "YouTube player").
 5. The control CLI exists only with the `control` cargo feature; release builds must not contain it.
