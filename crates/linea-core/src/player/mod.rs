@@ -10,8 +10,8 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 use serde::{Deserialize, Serialize};
 
-pub use queue::Queue;
-pub use source::{YouTubePlayer, PLAYING_SAVE_MS, UNSTARTED_LIMIT_MS};
+pub use queue::{Queue, HISTORY_MAX};
+pub use source::{YouTubePlayer, MARKS_IN_A_ROW, PLAYING_SAVE_MS, RADIO_BATCH, RADIO_LOW, RADIO_RETRY_MS, UNSTARTED_LIMIT_MS};
 
 /// Where a queue item's metadata came from. A `queue.json` from an older build may still name
 /// `data-api` (the removed Data API search): [`Queue::from_json`] reads those items as `Player`.
@@ -134,6 +134,21 @@ pub enum PlayerStatus {
     Failed { reason: String },
 }
 
+/// Where the search for similar songs is, for the song the queue ends with (the automatic part of the
+/// queue: [`Queue::automatic`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RadioStatus {
+    /// None was needed yet, or the last one brought songs.
+    #[default]
+    Idle,
+    Loading,
+    /// Nothing similar that is not in the queue already.
+    Empty,
+    /// No answer; asked again after [`RADIO_RETRY_MS`].
+    Failed,
+}
+
 /// The player as the UI and the control CLI see it (`AppState.player`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -151,11 +166,18 @@ pub struct PlayerState {
     /// between (a hide and a reopen within one state tick).
     pub session: u64,
     /// While `Loading`, the load plays once it can: its `Load` asked to play, or a `Play` came since, and
-    /// no `Pause`, `Stop`, hide or minimize after them, whether or not the frame was ready yet (a `Pause`
+    /// no `Pause`, `Stop` or hide after them, whether or not the frame was ready yet (a `Pause`
     /// before it makes the waiting `Load` a cue, which the frame then cues instead of playing). `false` for
     /// a cue (the queue restored when the mode opens) and outside `Loading`. The transport shows the
     /// intent: pause while a play loads.
     pub loading_plays: bool,
+    /// The queue goes on with similar songs when it is about to end ([`Queue::autoplay`]).
+    pub autoplay: bool,
+    /// How many of the last items of `queue` are automatic ([`Queue::automatic`]).
+    pub automatic: usize,
+    pub radio: RadioStatus,
+    /// An ad plays in the place of the current song, whose clock waits.
+    pub ad: bool,
 }
 
 /// The IFrame API player state a report carries.
@@ -199,6 +221,10 @@ pub struct PlayerReport {
     pub title: Option<String>,
     #[serde(default)]
     pub author: Option<String>,
+    /// An ad is playing over the song. `video_id` is still the song's; the rest may be the ad's, so only
+    /// `state` counts, and an ended ad is not an ended song.
+    #[serde(default)]
+    pub ad: bool,
 }
 
 /// What the app must do to the frame (or, for `Show`, to the window).

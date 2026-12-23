@@ -21,20 +21,16 @@ pub fn legacy_key_path() -> PathBuf {
 /// The saved queue. No file, or one that cannot be read, is an empty queue. A file that is there
 /// but does not parse is replaced by the empty queue at once. A file from an older build with Data
 /// API items is read with those items' metadata dropped ([`Queue::from_json`]) and written back at
-/// once, so that metadata leaves the disk. A current index past the end is no current item.
+/// once, so that metadata leaves the disk.
 pub fn load_queue(path: &Path) -> Queue {
     let Ok(bytes) = std::fs::read(path) else { return Queue::default() };
-    let Ok((mut queue, legacy)) = Queue::from_json(&bytes) else {
+    let Ok((queue, legacy)) = Queue::from_json(&bytes) else {
         let empty = Queue::default();
         if let Err(error) = save_queue(path, &empty) {
             tracing::warn!(%error, "corrupt queue not replaced");
         }
         return empty;
     };
-    if queue.current.is_some_and(|current| current >= queue.items.len()) {
-        queue.current = None;
-        queue.position_ms = 0;
-    }
     if legacy {
         if let Err(error) = save_queue(path, &queue) {
             tracing::warn!(%error, "an older queue's Data API items not written back");
@@ -82,7 +78,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join("queue.json");
         assert_eq!(load_queue(&path), Queue::default(), "no file yet: an empty queue");
-        let queue = Queue { items: vec![item("OA2YUsJyQI0", ItemSource::Innertube), item("dQw4w9WgXcQ", ItemSource::Player)], current: Some(1), position_ms: 61_250 };
+        let queue = Queue { items: vec![item("OA2YUsJyQI0", ItemSource::Innertube), item("dQw4w9WgXcQ", ItemSource::Player)], current: Some(1), position_ms: 61_250, ..Queue::default() };
         save_queue(&path, &queue).unwrap();
         assert_eq!(load_queue(&path), queue, "the same items, the same current one, the same position");
 

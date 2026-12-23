@@ -128,7 +128,7 @@ fn same_url(url: &str) -> String {
 
 /// A reading of the window, `(visible, minimized)`, as the player is told it. A minimized window
 /// reads as visible and minimized whatever `is_visible` says: the Mac reports a minimized window
-/// as not visible, and minimizing pauses where hiding stops.
+/// as not visible, and minimized the music goes on where hiding stops it.
 fn normalized((visible, minimized): (bool, bool)) -> (bool, bool) {
     (visible || minimized, minimized)
 }
@@ -142,9 +142,7 @@ pub fn window_transition(prev: (bool, bool), now: (bool, bool)) -> Option<(bool,
 /// The ticker's last reading of the window, which the paths that hide or show the window also
 /// write at the moment they do it. Each write bumps a generation, and a reading taken before a
 /// write is dropped: a reading of "hidden" from just before a reopen never stops the player. A
-/// reading taken after the write always counts, so a real minimize right after a reopen pauses at
-/// once (the player never plays out of sight; how slow the Mac is to deminiaturize gets measured
-/// in plan 5, Task 8, before any grace is considered).
+/// reading taken after the write always counts, a real minimize right after a reopen included.
 pub struct WindowWatch(Mutex<Watched>);
 
 struct Watched {
@@ -465,7 +463,7 @@ mod tests {
     }
 
     #[test]
-    fn a_minimize_right_after_a_reopen_pauses_at_once() {
+    fn a_minimize_right_after_a_reopen_counts_at_once() {
         let watch = WindowWatch::default();
         assert_eq!(watch.observe(watch.generation(), MINIMIZED), Some(MINIMIZED));
         watch.set(VISIBLE); // show_main

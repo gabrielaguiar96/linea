@@ -204,7 +204,7 @@ mod own_session {
             from: ItemSource::Innertube,
             artists: Vec::new(),
         };
-        let queue = Queue { items: vec![item], current: None, position_ms: 0 };
+        let queue = Queue { items: vec![item], current: None, position_ms: 0, ..Queue::default() };
         let player = YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone());
         player.show();
         player.frame_ready(player.state().session);
@@ -221,6 +221,7 @@ mod own_session {
             load_id: None,
             title: Some("Shape of You".into()),
             author: Some(author.into()),
+            ad: false,
         });
         player
     }
@@ -315,7 +316,7 @@ mod own_session {
             from: ItemSource::Innertube,
             artists: Vec::new(),
         };
-        let player = YouTubePlayer::with_own_cell(Queue { items: vec![item], current: None, position_ms: 0 }, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone());
+        let player = YouTubePlayer::with_own_cell(Queue { items: vec![item], current: None, position_ms: 0, ..Queue::default() }, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone());
         player.show();
         player.frame_ready(player.state().session);
         player.queue(QueueOp::Play { index: 0 });
@@ -341,7 +342,7 @@ mod own_session {
             from: ItemSource::Innertube,
             artists: vec!["Artist A".into(), "Artist B".into()],
         };
-        let player = YouTubePlayer::with_own_cell(Queue { items: vec![item], current: None, position_ms: 0 }, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone());
+        let player = YouTubePlayer::with_own_cell(Queue { items: vec![item], current: None, position_ms: 0, ..Queue::default() }, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone());
         player.show();
         player.frame_ready(player.state().session);
         player.queue(QueueOp::Play { index: 0 });
@@ -380,7 +381,7 @@ mod own_session {
             from: ItemSource::Innertube,
             artists: Vec::new(),
         };
-        let queue = Queue { items: vec![item("a", "Ed Sheeran"), item("b", "Olivia Rodrigo")], current: None, position_ms: 0 };
+        let queue = Queue { items: vec![item("a", "Ed Sheeran"), item("b", "Olivia Rodrigo")], current: None, position_ms: 0, ..Queue::default() };
         let player = YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone());
         player.show();
         player.frame_ready(player.state().session);
@@ -397,6 +398,7 @@ mod own_session {
             load_id: None,
             title: None,
             author: Some("Ed Sheeran".into()),
+            ad: false,
         });
         player.queue(QueueOp::Play { index: 1 });
         for (os, source) in [(Os::Mac, MAC_WEBVIEW), (Os::Windows, WINDOWS_WEBVIEW)] {

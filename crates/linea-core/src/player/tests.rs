@@ -25,7 +25,7 @@ fn stale(id: &str) -> QueueItem {
 }
 
 fn queue_of(ids: &[&str]) -> Queue {
-    Queue { items: ids.iter().map(|id| item(id)).collect(), current: None, position_ms: 0 }
+    Queue { items: ids.iter().map(|id| item(id)).collect(), ..Queue::default() }
 }
 
 fn report(id: &str, state: ReportedState, position_ms: u64, at_ms: u64) -> PlayerReport {
@@ -41,6 +41,7 @@ fn report(id: &str, state: ReportedState, position_ms: u64, at_ms: u64) -> Playe
         load_id: None,
         title: None,
         author: None,
+        ad: false,
     }
 }
 
@@ -216,26 +217,97 @@ fn hiding_the_window_stops_and_frees_the_clock() {
 }
 
 #[test]
-fn minimizing_pauses() {
+fn minimizing_keeps_playing() {
     let rig = playing(&["a", "b"], 0);
     rig.player.set_window(true, true);
-    assert_eq!(rig.take(), [PlayerCommand::Pause]);
-    assert!(rig.player.state().shown);
-    assert!(!rig.player.state().visible);
+    assert_eq!(rig.take(), [], "nothing reaches the frame");
+    let state = rig.player.state();
+    assert!(state.shown && !state.visible);
+    assert_eq!(state.status, PlayerStatus::Playing);
+    assert_eq!(rig.player.current().unwrap().position_now(T + 30_000), 40_000, "the clock runs on");
+}
+
+/// Pressing play, or choosing a song, while minimized (the media keys, the tray) plays there: the window
+/// never jumps in front of what the person is doing.
+#[test]
+fn playing_while_minimized_never_shows_the_window() {
+    let rig = playing(&["a", "b"], 0);
+    rig.player.set_window(true, true);
+    assert!(rig.player.act(PlaybackAction::Pause, T));
+    assert!(rig.player.act(PlaybackAction::Play, T));
+    assert_eq!(rig.take(), [PlayerCommand::Pause, PlayerCommand::Play]);
+    rig.player.queue(QueueOp::Play { index: 1 });
+    assert_eq!(rig.take(), [load("b", true, 0)]);
+    assert!(!rig.player.state().visible, "still minimized");
 }
 
 #[test]
-fn play_after_minimize_does_not_wait_for_the_frame() {
+fn next_and_previous_play_while_minimized() {
     let rig = playing(&["a", "b"], 0);
     rig.player.set_window(true, true);
-    rig.take();
-    assert!(rig.player.act(PlaybackAction::Play, T));
-    assert_eq!(rig.take(), [PlayerCommand::Show, PlayerCommand::Play]);
-    assert!(rig.player.state().visible);
+    assert!(rig.player.act(PlaybackAction::Next, T));
+    assert_eq!(rig.take(), [load("b", true, 0)]);
+    assert!(rig.player.act(PlaybackAction::Previous, T));
+    assert_eq!(rig.take(), [load("a", true, 0)]);
+}
+
+#[test]
+fn removing_the_song_that_plays_while_minimized_plays_the_next() {
+    let rig = playing(&["a", "b"], 0);
     rig.player.set_window(true, true);
-    rig.take();
+    rig.player.queue(QueueOp::Remove { index: 0 });
+    assert_eq!(rig.take(), [load("b", true, 0)]);
+}
+
+#[test]
+fn removing_a_song_that_is_about_to_play_plays_the_next() {
+    let rig = playing(&["a", "b", "c", "d"], 0);
     rig.player.queue(QueueOp::Play { index: 1 });
-    assert_eq!(rig.take(), [PlayerCommand::Show, load("b", true, 0)]);
+    rig.player.queue(QueueOp::Remove { index: 1 });
+    assert_eq!(rig.take(), [load("b", true, 0), load("c", true, 0)]);
+    assert!(rig.player.act(PlaybackAction::Pause, T));
+    rig.player.queue(QueueOp::Remove { index: 1 });
+    assert_eq!(rig.take(), [PlayerCommand::Pause, load("d", false, 0)], "paused while it loaded: nothing is about to play");
+}
+
+/// The window minimized while the page comes up: the play asked for still plays.
+#[test]
+fn a_load_that_waits_for_the_frame_keeps_its_play_when_minimized() {
+    let rig = Rig::new(queue_of(&["a", "b"]));
+    rig.player.queue(QueueOp::Play { index: 0 });
+    rig.player.set_window(true, true);
+    assert!(rig.player.state().loading_plays);
+    rig.player.frame_ready(rig.player.state().session);
+    assert_eq!(rig.take(), [PlayerCommand::Show, load("a", true, 0)]);
+}
+
+/// Going Home is a change of screen inside the window: the mode stays open, so nothing pauses, the queue
+/// goes on and the radio is still asked for; coming back only shows the window.
+#[test]
+fn going_home_and_back_never_pauses() {
+    let rig = playing(&["a", "b"], 0);
+    let session = rig.player.state().session;
+    rig.player.set_window(true, false);
+    rig.at(T + 5_000);
+    rig.player.report(report("a", ReportedState::Playing, 15_000, T + 5_000));
+    assert_eq!(rig.player.take_radio_request().as_deref(), Some("b"));
+    rig.player.show();
+    assert_eq!(rig.take(), [PlayerCommand::Show]);
+    let state = rig.player.state();
+    assert_eq!((state.status, state.session), (PlayerStatus::Playing, session));
+    assert!(rig.player.current().unwrap().playing);
+}
+
+#[test]
+fn closing_a_minimized_window_stops_and_keeps_the_position() {
+    let rig = playing(&["a", "b"], 0);
+    rig.player.set_window(true, true);
+    rig.at(T + 5_000);
+    rig.player.set_window(false, false);
+    assert_eq!(rig.take(), [PlayerCommand::Stop]);
+    assert!(rig.player.current().is_none());
+    let saved = rig.saved.lock().unwrap().last().unwrap().clone();
+    assert_eq!((saved.current, saved.position_ms), (Some(0), 15_000));
 }
 
 #[test]
@@ -300,12 +372,13 @@ fn ended_advances_to_the_next_playable_video() {
 }
 
 #[test]
-fn ended_while_hidden_never_plays() {
-    let rig = playing(&["a", "b"], 0);
+fn the_next_song_plays_while_minimized() {
+    let rig = playing(&["a", "b", "c"], 0);
     rig.player.set_window(true, true);
-    rig.take();
     rig.player.report(report("a", ReportedState::Ended, 200_000, T));
-    assert_eq!(rig.take(), [load("b", false, 0)]);
+    assert_eq!(rig.take(), [load("b", true, 0)]);
+    rig.player.report(failed("b", 150));
+    assert_eq!(rig.take(), [load("c", true, 0)], "a marked one is passed over as in sight");
 }
 
 #[test]
@@ -359,7 +432,7 @@ fn a_report_for_the_previous_video_is_ignored() {
 
 #[test]
 fn the_players_title_fills_a_stale_item() {
-    let queue = Queue { items: vec![stale("a")], current: None, position_ms: 0 };
+    let queue = Queue { items: vec![stale("a")], ..Queue::default() };
     let rig = Rig::new(queue);
     rig.player.show();
     rig.player.frame_ready(rig.player.state().session);
@@ -937,31 +1010,18 @@ fn a_load_that_plays_after_the_anti_bot_limit_is_playing() {
 }
 
 #[test]
-fn minimizing_while_failed_pauses() {
-    // A failed video may still start (a late start, or YouTube's own play): minimizing pauses it
-    // whatever the status says.
+fn a_failure_ends_while_minimized_as_in_sight() {
+    // A failed video may still start (a late start): it plays minimized, and the failure is over.
     let rig = loading_b();
     let at = T + 1_000 + UNSTARTED_LIMIT_MS;
     rig.at(at);
     rig.player.report(report("b", ReportedState::Unstarted, 0, at));
     assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "anti-bot".into() });
     rig.player.set_window(true, true);
-    assert_eq!(rig.take(), [PlayerCommand::Pause]);
-    // It starts anyway while minimized: the guard pauses it again.
     rig.at(at + 2_000);
     rig.player.report(report("b", ReportedState::Playing, 0, at + 2_000));
-    assert_eq!(rig.take(), [PlayerCommand::Pause], "never plays minimized");
-    // After a player error too.
-    let rig = playing(&["a"], 0);
-    rig.player.report(failed("a", 153));
-    rig.player.set_window(true, true);
-    assert_eq!(rig.take(), [PlayerCommand::Pause]);
-    // And with nothing playing (paused): one Pause, harmless.
-    let rig = playing(&["a"], 0);
-    rig.player.report(report("a", ReportedState::Paused, 10_000, T + 100));
-    rig.take();
-    rig.player.set_window(true, true);
-    assert_eq!(rig.take(), [PlayerCommand::Pause]);
+    assert_eq!(rig.take(), [], "nothing pauses it");
+    assert_eq!(rig.player.state().status, PlayerStatus::Playing);
 }
 
 #[test]
@@ -978,15 +1038,14 @@ fn a_stale_report_never_skips_a_repeated_video() {
 }
 
 #[test]
-fn playing_while_minimized_is_paused() {
+fn a_playing_report_while_minimized_is_never_paused() {
     let rig = playing(&["a"], 0);
     rig.player.set_window(true, true);
-    assert_eq!(rig.take(), [PlayerCommand::Pause]);
     rig.player.report(report("a", ReportedState::Playing, 11_000, T + 1_000));
-    assert_eq!(rig.take(), [PlayerCommand::Pause], "a Load that crossed the minimize started it");
     rig.player.set_window(true, false);
     rig.player.report(report("a", ReportedState::Playing, 12_000, T + 2_000));
-    assert_eq!(rig.take(), [], "visible again: it may play");
+    assert_eq!(rig.take(), []);
+    assert_eq!(rig.player.current().unwrap().position_now(T + 3_000), 13_000);
 }
 
 #[test]
@@ -1040,27 +1099,26 @@ fn previous_on_the_first_item_while_closed_rewinds_the_saved_position() {
 
 #[test]
 fn a_sink_that_calls_back_keeps_the_order() {
-    // The window minimizes while it is being shown: its event reaches the player from inside the sink.
-    let commands = Arc::new(Mutex::new(Vec::new()));
+    // A pause that reaches the player from inside the sink, while it delivers a `Load`: what the pause
+    // decided goes after everything the `Load`'s own step decided (here, its save).
+    let effects = Arc::new(Mutex::new(Vec::new()));
     let me: Arc<OnceLock<Weak<YouTubePlayer>>> = Arc::new(OnceLock::new());
-    let (sent, slot) = (commands.clone(), me.clone());
+    let (sent, kept, slot) = (effects.clone(), effects.clone(), me.clone());
     let sink = Arc::new(move |command: PlayerCommand| {
-        let shown = command == PlayerCommand::Show;
-        sent.lock().unwrap().push(command);
-        if let Some(player) = slot.get().and_then(Weak::upgrade).filter(|_| shown) {
-            player.set_window(true, true);
+        let loads = matches!(command, PlayerCommand::Load { .. });
+        sent.lock().unwrap().push(format!("{command:?}").split([' ', '{']).next().unwrap().to_string());
+        if let Some(player) = slot.get().and_then(Weak::upgrade).filter(|_| loads) {
+            player.act(PlaybackAction::Pause, T);
         }
     });
-    let player = Arc::new(
-        YouTubePlayer::with_own_cell(queue_of(&["a"]), sink, Arc::new(|_: &Queue| {}), OwnCell::default()).with_clock(Arc::new(|| T)),
-    );
-    me.set(Arc::downgrade(&player)).ok();
+    let persist = Arc::new(move |_: &Queue| kept.lock().unwrap().push("save".to_string()));
+    let player = Arc::new(YouTubePlayer::with_own_cell(queue_of(&["a"]), sink, persist, OwnCell::default()).with_clock(Arc::new(|| T)));
     player.show();
     player.frame_ready(player.state().session);
-    commands.lock().unwrap().clear();
+    me.set(Arc::downgrade(&player)).ok();
+    effects.lock().unwrap().clear();
     player.queue(QueueOp::Play { index: 0 });
-    let first = PlayerCommand::Load { video_id: "a".into(), play: true, start_ms: 0, load_id: 1 };
-    assert_eq!(*commands.lock().unwrap(), [PlayerCommand::Show, first, PlayerCommand::Pause], "the Pause decided during Show goes after the Load");
+    assert_eq!(*effects.lock().unwrap(), ["Load", "save", "Pause"]);
 }
 
 #[test]
@@ -1182,8 +1240,7 @@ fn a_zero_read_before_a_resumed_play_keeps_the_position() {
 fn a_zero_read_after_a_flipped_pending_cue_keeps_the_position() {
     let rig = restored_at_42s();
     assert!(rig.player.act(PlaybackAction::Play, T));
-    rig.player.set_window(true, true); // minimized: the waiting Load becomes a cue
-    rig.player.set_window(true, false);
+    assert!(rig.player.act(PlaybackAction::Pause, T)); // the waiting Load becomes a cue
     assert!(rig.player.act(PlaybackAction::Play, T), "play flips the waiting cue back to play");
     rig.player.frame_ready(rig.player.state().session);
     assert_eq!(rig.take(), [PlayerCommand::Show, load("b", true, 42_000)]);
@@ -1385,33 +1442,39 @@ fn a_load_that_stays_unstarted_is_the_anti_bot_screen() {
 }
 
 #[test]
-fn a_minimize_during_a_load_ends_the_unstarted_count() {
-    // The count runs only while a play is wanted in sight: minimizing pauses the load, and a paused
-    // load that stays at −1 is not the anti-bot screen.
+fn a_pause_during_a_load_ends_the_unstarted_count_and_a_minimize_does_not() {
+    let stuck_from = |rig: &Rig, from: u64, until: u64| {
+        let mut at = from;
+        while at <= until {
+            rig.at(at);
+            rig.player.report(report("b", ReportedState::Unstarted, 0, at));
+            at += 250;
+        }
+    };
+    // Minimized, the load still has to play: one that stays at −1 is the anti-bot screen there too.
     let rig = loading_b();
-    rig.at(T + 1_250);
-    rig.player.report(report("b", ReportedState::Unstarted, 0, T + 1_250));
-    rig.at(T + 2_000);
     rig.player.set_window(true, true);
-    assert_eq!(rig.take(), [PlayerCommand::Pause]);
-    let mut at = T + 2_250;
-    while at <= T + 1_000 + 3 * UNSTARTED_LIMIT_MS {
-        rig.at(at);
-        rig.player.report(report("b", ReportedState::Unstarted, 0, at));
-        assert!(!matches!(rig.player.state().status, PlayerStatus::Failed { .. }), "{} ms after the Load, minimized", at - T - 1_000);
-        at += 250;
-    }
-    // Back in sight, the person plays: the count starts again from that play.
-    rig.player.set_window(true, false);
-    let played_at = at;
+    stuck_from(&rig, T + 1_250, T + 750 + UNSTARTED_LIMIT_MS);
+    assert_eq!(rig.player.state().status, PlayerStatus::Loading);
+    stuck_from(&rig, T + 1_000 + UNSTARTED_LIMIT_MS, T + 1_000 + UNSTARTED_LIMIT_MS);
+    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "anti-bot".into() });
+    // A load that starts while minimized counts from its own `Load`.
+    let rig = playing(&["a", "b"], 0);
+    rig.player.set_window(true, true);
+    rig.player.report(report("a", ReportedState::Ended, 200_000, T));
+    stuck_from(&rig, T + UNSTARTED_LIMIT_MS, T + UNSTARTED_LIMIT_MS);
+    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "anti-bot".into() });
+    // Paused, no play is wanted: staying at −1 is not the screen, until the person plays again.
+    let rig = loading_b();
+    assert!(rig.player.act(PlaybackAction::Pause, T + 2_000));
+    let played_at = T + 1_000 + 3 * UNSTARTED_LIMIT_MS;
+    stuck_from(&rig, T + 2_250, played_at);
+    assert_eq!(rig.player.state().status, PlayerStatus::Loading);
     rig.at(played_at);
     assert!(rig.player.act(PlaybackAction::Play, played_at));
-    assert_eq!(rig.take(), [PlayerCommand::Play]);
-    rig.at(played_at + UNSTARTED_LIMIT_MS - 1);
-    rig.player.report(report("b", ReportedState::Unstarted, 0, played_at + UNSTARTED_LIMIT_MS - 1));
+    stuck_from(&rig, played_at + UNSTARTED_LIMIT_MS - 1, played_at + UNSTARTED_LIMIT_MS - 1);
     assert_eq!(rig.player.state().status, PlayerStatus::Loading);
-    rig.at(played_at + UNSTARTED_LIMIT_MS);
-    rig.player.report(report("b", ReportedState::Unstarted, 0, played_at + UNSTARTED_LIMIT_MS));
+    stuck_from(&rig, played_at + UNSTARTED_LIMIT_MS, played_at + UNSTARTED_LIMIT_MS);
     assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "anti-bot".into() });
 }
 
@@ -1511,16 +1574,13 @@ fn loading_says_whether_the_load_will_play() {
     assert!(rig.player.act(PlaybackAction::Play, T));
     assert_eq!(loading(&rig), (PlayerStatus::Loading, true));
 
-    // A minimize while a play loads pauses it: no play is wanted any more, waiting or sent.
+    // A minimize while a play loads changes nothing, waiting or sent.
     let rig = Rig::new(queue_of(&["a", "b"]));
     rig.player.queue(QueueOp::Play { index: 0 });
     rig.player.set_window(true, true);
-    assert_eq!(loading(&rig), (PlayerStatus::Loading, false), "the waiting Load became a cue");
-    let rig = Rig::new(queue_of(&["a", "b"]));
-    rig.player.queue(QueueOp::Play { index: 0 });
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, true));
     rig.player.frame_ready(rig.player.state().session);
-    rig.player.set_window(true, true);
-    assert_eq!(loading(&rig), (PlayerStatus::Loading, false));
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, true));
 
     // A pause pressed while the frame comes up holds: the waiting Load becomes a cue, the transport shows
     // ▶, and the frame cues the item once it is ready instead of playing it.
@@ -1541,4 +1601,505 @@ fn loading_says_whether_the_load_will_play() {
     rig.player.queue(QueueOp::Play { index: 0 });
     assert!(rig.player.act(PlaybackAction::Seek(5_000), T));
     assert_eq!(loading(&rig), (PlayerStatus::Loading, true), "a seek is no pause");
+}
+
+// The automatic part of the queue, the radio that fills it, the run of songs that do not play, and ads.
+
+/// A queue of `ids` whose last `automatic` are automatic, `current` playing or left there.
+fn queue_with(ids: &[&str], automatic: usize, current: Option<usize>) -> Queue {
+    Queue { automatic, current, ..queue_of(ids) }
+}
+
+/// That queue open, with its item `index` playing at 10 s; commands drained.
+fn playing_with(ids: &[&str], automatic: usize, index: usize) -> Rig {
+    playing_queue(queue_with(ids, automatic, None), index)
+}
+
+fn items(ids: &[&str]) -> Vec<QueueItem> {
+    ids.iter().map(|id| item(id)).collect()
+}
+
+fn order(queue: &[QueueItem]) -> String {
+    queue.iter().map(|item| item.video_id.as_str()).collect::<Vec<_>>().join(" ")
+}
+
+/// The queue as `chosen | automatic`, the current one in brackets.
+fn drawn(state: &PlayerState) -> String {
+    let start = state.queue.len() - state.automatic;
+    let mut text = String::new();
+    for (index, item) in state.queue.iter().enumerate() {
+        if index == start {
+            text.push_str("| ");
+        }
+        text.push_str(&if state.current == Some(index) { format!("[{}] ", item.video_id) } else { format!("{} ", item.video_id) });
+    }
+    text.trim_end().to_string()
+}
+
+#[test]
+fn an_added_song_waits_before_the_automatic_ones() {
+    let rig = playing_with(&["a", "b", "x", "y"], 2, 0);
+    assert_eq!(drawn(&rig.player.add(items(&["c"]), false, false)), "[a] b c | x y");
+    assert_eq!(drawn(&rig.player.add(items(&["d", "e"]), true, false)), "[a] d e b c | x y", "next goes right after the current one");
+    // With nothing current, the same places.
+    let rig = Rig::new(queue_with(&["a", "x"], 1, None));
+    assert_eq!(drawn(&rig.player.add(items(&["b"]), false, false)), "a b | x");
+    assert_eq!(drawn(&rig.player.add(items(&["c"]), true, false)), "c a b | x");
+}
+
+#[test]
+fn choosing_a_song_replaces_the_automatic_ones_that_wait() {
+    let rig = playing_with(&["a", "b", "x", "y"], 2, 0);
+    assert_eq!(drawn(&rig.player.add(items(&["c"]), true, true)), "a [c] b");
+    assert_eq!(rig.take(), [load("c", true, 0)]);
+    let rig = playing_with(&["a", "b", "x", "y"], 2, 0);
+    assert_eq!(drawn(&rig.player.add(items(&["c"]), false, true)), "a b [c]");
+    assert_eq!(rig.take(), [load("c", true, 0)]);
+    // An automatic song that already plays is not waiting: it stays.
+    let rig = playing_with(&["a", "x", "y", "z"], 3, 1);
+    assert_eq!(drawn(&rig.player.add(items(&["c"]), true, true)), "a x [c]");
+}
+
+#[test]
+fn a_list_plays_from_its_first_song_with_the_others_next() {
+    let rig = playing_with(&["a", "b", "x", "y"], 2, 0);
+    let saves = rig.saves();
+    assert_eq!(drawn(&rig.player.play_all(items(&["1", "2", "3"]))), "a [1] 2 3 b");
+    assert_eq!(rig.take(), [load("1", true, 0)]);
+    assert_eq!(rig.saves(), saves + 1);
+    // An empty list changes nothing, the automatic ones included.
+    let rig = playing_with(&["a", "b", "x", "y"], 2, 0);
+    let saves = rig.saves();
+    assert_eq!(drawn(&rig.player.play_all(Vec::new())), "[a] b | x y");
+    assert_eq!((rig.take(), rig.saves()), (vec![], saves));
+    // With the mode closed it opens it, as any play.
+    let rig = Rig::new(Queue::default());
+    assert_eq!(drawn(&rig.player.play_all(items(&["1", "2"]))), "[1] 2");
+    rig.player.frame_ready(rig.player.state().session);
+    assert_eq!(rig.take(), [PlayerCommand::Show, load("1", true, 0)]);
+}
+
+#[test]
+fn only_what_comes_after_the_song_that_plays_is_automatic() {
+    let rig = playing_with(&["a", "x", "y", "z"], 3, 0);
+    assert_eq!(drawn(&rig.player.queue(QueueOp::Play { index: 2 })), "a x [y] | z");
+    assert_eq!(drawn(&rig.player.queue(QueueOp::Play { index: 0 })), "[a] x y | z", "going back does not make them automatic again");
+    // The queue reaching one by itself, and Next, are the same.
+    let rig = playing_with(&["a", "x", "y"], 2, 0);
+    rig.player.report(report("a", ReportedState::Ended, 200_000, T));
+    assert_eq!(drawn(&rig.player.state()), "a [x] | y");
+    assert!(rig.player.act(PlaybackAction::Next, T));
+    assert_eq!(drawn(&rig.player.state()), "a x [y]");
+    // So is the one that takes the place of a removed current song.
+    let rig = playing_with(&["a", "x", "y"], 2, 0);
+    assert_eq!(drawn(&rig.player.queue(QueueOp::Remove { index: 0 })), "[x] | y");
+}
+
+#[test]
+fn moving_across_the_boundary_changes_what_a_song_is() {
+    let moved = |from: usize, to: usize| {
+        let rig = playing_with(&["a", "b", "c", "x", "y"], 2, 0);
+        drawn(&rig.player.queue(QueueOp::Move { from, to }))
+    };
+    assert_eq!(moved(3, 1), "[a] x b c | y", "up among the chosen ones: chosen");
+    assert_eq!(moved(4, 2), "[a] b y c | x");
+    assert_eq!(moved(4, 3), "[a] b c | y x", "within the automatic ones");
+    assert_eq!(moved(1, 2), "[a] c b | x y", "within the chosen ones");
+    assert_eq!(moved(1, 3), "[a] c | x b y", "down among the automatic ones: automatic");
+    assert_eq!(moved(1, 9), "[a] c | x y b", "past the end is the end");
+    // The current song never counts, wherever it goes: only what comes after it is automatic.
+    assert_eq!(moved(0, 3), "b c x [a] | y");
+    assert_eq!(moved(0, 4), "b c x y [a]");
+}
+
+#[test]
+fn removing_an_automatic_song_leaves_one_less() {
+    let rig = playing_with(&["a", "b", "x", "y"], 2, 0);
+    assert_eq!(drawn(&rig.player.queue(QueueOp::Remove { index: 2 })), "[a] b | y");
+    assert_eq!(drawn(&rig.player.queue(QueueOp::Remove { index: 1 })), "[a] | y");
+}
+
+#[test]
+fn clearing_the_queue_keeps_the_autoplay_choice() {
+    for on in [true, false] {
+        let rig = playing_with(&["a", "x"], 1, 0);
+        rig.player.set_autoplay(on);
+        let state = rig.player.queue(QueueOp::Clear);
+        assert_eq!((state.queue.len(), state.automatic, state.autoplay), (0, 0, on));
+    }
+}
+
+#[test]
+fn turning_autoplay_off_takes_the_waiting_automatic_songs_out() {
+    let rig = playing_with(&["a", "b", "x", "y"], 2, 0);
+    let state = rig.player.set_autoplay(false);
+    assert_eq!((drawn(&state).as_str(), state.autoplay), ("[a] b", false));
+    assert_eq!(rig.take(), [], "the song goes on");
+    let saved = rig.saved.lock().unwrap().last().unwrap().clone();
+    assert_eq!((order(&saved.items).as_str(), saved.autoplay), ("a b", false), "remembered");
+    assert_eq!(rig.player.take_radio_request(), None);
+    let saves = rig.saves();
+    rig.player.set_autoplay(false);
+    assert_eq!(rig.saves(), saves, "nothing changed");
+    assert!(rig.player.set_autoplay(true).autoplay);
+    assert_eq!(rig.player.take_radio_request().as_deref(), Some("b"));
+}
+
+#[test]
+fn an_older_queue_file_has_autoplay_on_and_nothing_automatic() {
+    let old = serde_json::json!({"items": [legacy("a", "innertube"), legacy("b", "innertube")], "current": 0, "positionMs": 5000});
+    let (queue, _) = Queue::from_json(old.to_string().as_bytes()).unwrap();
+    assert_eq!((queue.autoplay, queue.automatic), (true, 0));
+    assert!(Queue::default().autoplay, "and so has a first run, with no file");
+    let written = Queue { autoplay: false, ..queue_with(&["a", "b", "x"], 1, Some(0)) };
+    assert_eq!(Queue::from_json(&serde_json::to_vec(&written).unwrap()).unwrap(), (written, false));
+}
+
+#[test]
+fn a_queue_file_that_counts_too_many_automatic_songs_is_cut() {
+    let read = |automatic: usize, current: Option<usize>| {
+        let file = serde_json::to_vec(&queue_with(&["a", "b", "c"], automatic, current)).unwrap();
+        let queue = Queue::from_json(&file).unwrap().0;
+        (queue.automatic, queue.current)
+    };
+    assert_eq!(read(9, None), (3, None));
+    assert_eq!(read(9, Some(1)), (1, Some(1)), "never the current one");
+    assert_eq!(read(2, Some(0)), (2, Some(0)));
+    assert_eq!(read(9, Some(7)), (3, None), "a current index past the end is no current item");
+}
+
+#[test]
+fn the_history_is_cut_only_when_the_file_is_read() {
+    let ids: Vec<String> = (0..HISTORY_MAX + 60).map(|n| format!("v{n}")).collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let current = HISTORY_MAX + 50;
+    let rig = playing_with(&ids, 3, current);
+    assert_eq!(rig.player.state().queue.len(), ids.len(), "never while the app runs");
+    let file = serde_json::to_vec(rig.saved.lock().unwrap().last().unwrap()).unwrap();
+    let (queue, _) = Queue::from_json(&file).unwrap();
+    assert_eq!((queue.current, queue.items.len(), queue.automatic), (Some(HISTORY_MAX), ids.len() - 50, 3));
+    assert_eq!(queue.items[HISTORY_MAX].video_id, format!("v{current}"), "the same song is the current one");
+    assert_eq!(queue.items[0].video_id, "v50", "the oldest went");
+}
+
+#[test]
+fn the_radio_is_asked_for_when_few_automatic_songs_are_left() {
+    // Four left is few; the seed is the queue's last song, even an automatic one.
+    let rig = playing_with(&["a", "1", "2", "3", "4"], RADIO_LOW - 1, 0);
+    assert_eq!(rig.player.state().radio, RadioStatus::Idle);
+    assert_eq!(rig.player.take_radio_request().as_deref(), Some("4"));
+    assert_eq!(rig.player.state().radio, RadioStatus::Loading);
+    assert_eq!(rig.player.take_radio_request(), None, "one request at a time for a seed");
+    // Five is enough, until the queue moves on.
+    let rig = playing_with(&["a", "1", "2", "3", "4", "5"], RADIO_LOW, 0);
+    assert_eq!(rig.player.take_radio_request(), None);
+    assert!(rig.player.act(PlaybackAction::Next, T));
+    assert_eq!(rig.player.take_radio_request().as_deref(), Some("5"));
+    // Chosen songs waiting are no reason not to.
+    let rig = playing(&["a", "b", "c", "d", "e", "f", "g"], 0);
+    assert_eq!(rig.player.take_radio_request().as_deref(), Some("g"));
+}
+
+#[test]
+fn the_radio_is_not_asked_for_with_the_mode_closed_or_nothing_in_the_queue() {
+    let rig = Rig::new(queue_with(&["a"], 0, Some(0)));
+    assert_eq!(rig.player.take_radio_request(), None, "closed");
+    rig.player.show();
+    assert_eq!(rig.player.take_radio_request().as_deref(), Some("a"));
+    let rig = Rig::new(Queue::default());
+    rig.player.show();
+    assert_eq!(rig.player.take_radio_request(), None, "no seed");
+}
+
+#[test]
+fn the_radio_brings_a_batch_of_songs_the_queue_does_not_have() {
+    let rig = playing(&["a", "b"], 0);
+    let seed = rig.player.take_radio_request().unwrap();
+    let saves = rig.saves();
+    let ids: Vec<String> = (0..40).map(|n| format!("r{n}")).collect();
+    let mut answer = items(&["a", "r0", "b"]);
+    answer.extend(ids.iter().map(|id| item(id)));
+    rig.player.radio(&seed, Ok(answer));
+    let state = rig.player.state();
+    assert_eq!((state.queue.len(), state.automatic, state.radio), (2 + RADIO_BATCH, RADIO_BATCH, RadioStatus::Idle));
+    let expected: Vec<&str> = ["a", "b"].into_iter().chain(ids.iter().take(RADIO_BATCH).map(String::as_str)).collect();
+    assert_eq!(order(&state.queue), expected.join(" "), "the repeats, of the queue and within the answer, do not count");
+    assert_eq!(rig.saves(), saves + 1);
+    assert_eq!(rig.take(), [], "the song goes on");
+    assert_eq!(rig.player.take_radio_request(), None, "enough now");
+}
+
+#[test]
+fn an_answer_for_a_song_that_is_no_longer_the_last_is_dropped() {
+    let rig = playing(&["a", "b"], 0);
+    assert_eq!(rig.player.take_radio_request().as_deref(), Some("b"));
+    rig.player.add(items(&["c"]), false, false);
+    assert_eq!(rig.player.state().radio, RadioStatus::Idle, "nothing asked for c yet");
+    assert_eq!(rig.player.take_radio_request().as_deref(), Some("c"));
+    rig.player.radio("b", Ok(items(&["r1"])));
+    assert_eq!((drawn(&rig.player.state()).as_str(), rig.player.state().radio), ("[a] b c", RadioStatus::Loading), "c's request is still on its way");
+    rig.player.radio("b", Err(()));
+    assert_eq!(rig.player.state().radio, RadioStatus::Loading);
+    rig.player.radio("c", Ok(items(&["r2"])));
+    assert_eq!(drawn(&rig.player.state()), "[a] b c | r2");
+    // Dropped before the new request was made, and the song is the last again: it is asked for again.
+    let rig = playing(&["a", "b"], 0);
+    assert_eq!(rig.player.take_radio_request().as_deref(), Some("b"));
+    rig.player.add(items(&["c"]), false, false);
+    rig.player.radio("b", Ok(items(&["r1"])));
+    rig.player.queue(QueueOp::Remove { index: 2 });
+    assert_eq!(rig.player.take_radio_request().as_deref(), Some("b"));
+}
+
+#[test]
+fn a_radio_that_fails_is_asked_again_after_a_while() {
+    let rig = playing(&["a"], 0);
+    let seed = rig.player.take_radio_request().unwrap();
+    rig.at(T + 1_000);
+    rig.player.radio(&seed, Err(()));
+    assert_eq!(rig.player.state().radio, RadioStatus::Failed);
+    rig.at(T + 1_000 + RADIO_RETRY_MS - 1);
+    assert_eq!(rig.player.take_radio_request(), None);
+    rig.at(T + 1_000 + RADIO_RETRY_MS);
+    assert_eq!(rig.player.take_radio_request().as_deref(), Some("a"));
+    assert_eq!(rig.player.state().radio, RadioStatus::Loading);
+}
+
+#[test]
+fn a_radio_with_nothing_new_is_not_asked_again_for_the_same_song() {
+    let rig = playing(&["a", "b"], 0);
+    let seed = rig.player.take_radio_request().unwrap();
+    rig.player.radio(&seed, Ok(items(&["a", "b"])));
+    assert_eq!((rig.player.state().radio, rig.player.state().automatic), (RadioStatus::Empty, 0));
+    rig.at(T + 10 * RADIO_RETRY_MS);
+    assert_eq!(rig.player.take_radio_request(), None);
+    rig.player.add(items(&["c"]), false, false);
+    assert_eq!(rig.player.take_radio_request().as_deref(), Some("c"), "another song, another radio");
+}
+
+#[test]
+fn a_radio_that_comes_after_the_queue_ended_plays() {
+    let ended = |minimized: bool| {
+        let rig = playing(&["a"], 0);
+        let seed = rig.player.take_radio_request().unwrap();
+        rig.player.set_window(true, minimized);
+        rig.player.report(report("a", ReportedState::Ended, 200_000, T));
+        assert_eq!(rig.player.state().status, PlayerStatus::Ended);
+        (rig, seed)
+    };
+    for minimized in [false, true] {
+        let (rig, seed) = ended(minimized);
+        rig.player.radio(&seed, Ok(items(&["r1", "r2"])));
+        assert_eq!(rig.take(), [load("r1", true, 0)]);
+        assert_eq!(drawn(&rig.player.state()), "a [r1] | r2");
+    }
+    // The person left meanwhile: nothing plays, and no window shows up.
+    let (rig, seed) = ended(false);
+    rig.player.leave();
+    rig.take();
+    rig.player.radio(&seed, Ok(items(&["r1"])));
+    assert_eq!(rig.take(), []);
+}
+
+#[test]
+fn a_radio_on_its_way_when_autoplay_goes_off_adds_nothing() {
+    let rig = playing(&["a"], 0);
+    let seed = rig.player.take_radio_request().unwrap();
+    assert_eq!(rig.player.set_autoplay(false).radio, RadioStatus::Idle);
+    rig.player.radio(&seed, Ok(items(&["r1"])));
+    assert_eq!(drawn(&rig.player.state()), "[a]");
+}
+
+/// The page that owed the answer goes with the mode: the song is asked for again when it reopens.
+#[test]
+fn closing_the_mode_forgets_the_radio_on_its_way() {
+    for close in [YouTubePlayer::leave as fn(&YouTubePlayer), YouTubePlayer::hide] {
+        let rig = playing(&["a"], 0);
+        assert_eq!(rig.player.take_radio_request().as_deref(), Some("a"));
+        close(&rig.player);
+        assert_eq!(rig.player.state().radio, RadioStatus::Idle);
+        rig.player.show();
+        assert_eq!(rig.player.take_radio_request().as_deref(), Some("a"));
+    }
+}
+
+/// These songs turn out not to play, one after the other as the queue reaches them.
+fn fail_all(rig: &Rig, ids: &[&str]) {
+    for id in ids {
+        rig.player.report(failed(id, 150));
+    }
+}
+
+const UNPLAYABLE_RUN: &str = "unplayable-run";
+
+#[test]
+fn five_songs_in_a_row_that_do_not_play_stop_the_queue() {
+    let rig = playing(&["a", "1", "2", "3", "4", "5", "6"], 0);
+    rig.player.queue(QueueOp::Play { index: 1 });
+    rig.take();
+    fail_all(&rig, &["1", "2", "3", "4", "5"]);
+    let state = rig.player.state();
+    assert_eq!(state.status, PlayerStatus::Failed { reason: UNPLAYABLE_RUN.into() });
+    assert_eq!(state.current, Some(5), "stopped at the fifth, marked like the others");
+    assert_eq!(state.queue.iter().filter(|item| item.unplayable.is_some()).count(), MARKS_IN_A_ROW);
+    assert_eq!(rig.take(), [load("2", true, 0), load("3", true, 0), load("4", true, 0), load("5", true, 0)], "and 6 is never tried");
+    assert_eq!(rig.player.take_radio_request(), None, "nor is a radio asked for");
+    // Whatever the person does next counts again from zero.
+    rig.player.queue(QueueOp::Play { index: 6 });
+    assert_eq!(rig.take(), [load("6", true, 0)]);
+    assert_eq!(rig.player.take_radio_request().as_deref(), Some("6"));
+}
+
+#[test]
+fn a_song_that_plays_ends_the_run() {
+    let rig = playing(&["1", "2", "3", "4", "5", "6", "7"], 0);
+    rig.player.queue(QueueOp::Play { index: 0 });
+    fail_all(&rig, &["1", "2", "3", "4"]);
+    rig.player.report(report("5", ReportedState::Playing, 0, T));
+    fail_all(&rig, &["5", "6"]);
+    assert_eq!(rig.player.state().current, Some(6), "two in a row since 5 played");
+    assert_eq!(rig.player.state().status, PlayerStatus::Loading);
+}
+
+/// A radio of songs that do not play is a run too: the count goes on through the end of the queue.
+#[test]
+fn a_run_goes_on_through_the_radio() {
+    let rig = playing(&["1", "2", "3"], 0);
+    rig.player.queue(QueueOp::Play { index: 0 });
+    fail_all(&rig, &["1", "2", "3"]);
+    assert_eq!(rig.player.state().status, PlayerStatus::Ended);
+    let seed = rig.player.take_radio_request().unwrap();
+    rig.player.radio(&seed, Ok(items(&["4", "5", "6"])));
+    fail_all(&rig, &["4", "5"]);
+    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: UNPLAYABLE_RUN.into() });
+}
+
+#[test]
+fn anything_the_person_does_zeroes_the_run() {
+    type Act = fn(&YouTubePlayer);
+    let actions: [(&str, Act); 6] = [
+        ("add", |player| drop(player.add(items(&["n"]), false, false))),
+        ("play_all", |player| drop(player.play_all(items(&["n", "m"])))),
+        ("queue", |player| drop(player.queue(QueueOp::Move { from: 6, to: 5 }))),
+        ("autoplay", |player| drop(player.set_autoplay(true))),
+        ("next", |player| assert!(player.act(PlaybackAction::Next, T))),
+        ("show", |player| player.show()),
+    ];
+    for (name, act) in actions {
+        let rig = playing(&["1", "2", "3", "4", "5", "6", "7", "8"], 0);
+        rig.player.queue(QueueOp::Play { index: 0 });
+        fail_all(&rig, &["1", "2", "3", "4"]);
+        act(&rig.player);
+        let current = rig.player.state();
+        rig.player.report(failed(&current.queue[current.current.unwrap()].video_id, 150));
+        assert_eq!(rig.player.state().status, PlayerStatus::Loading, "{name}: the fifth is the first again");
+    }
+}
+
+/// Nothing plays without a play: a song only cued (the queue restored when the mode opens) that turns out
+/// not to play is marked, and the next one is cued in its place.
+#[test]
+fn a_cued_song_that_does_not_play_never_starts_the_next_one() {
+    let rig = Rig::new(queue_with(&["a", "b"], 0, Some(0)));
+    rig.player.show();
+    rig.player.frame_ready(rig.player.state().session);
+    rig.player.report(failed("a", 150));
+    assert_eq!(rig.take(), [PlayerCommand::Show, load("a", false, 0), load("b", false, 0)]);
+    // Once the person plays, the next ones play.
+    assert!(rig.player.act(PlaybackAction::Play, T));
+    let mut rest = rig.take();
+    rig.player.add(items(&["c"]), false, false);
+    rig.player.report(failed("b", 150));
+    rest.extend(rig.take());
+    assert_eq!(rest, [PlayerCommand::Play, load("c", true, 0)]);
+}
+
+fn ad(state: ReportedState, position_ms: u64, at_ms: u64) -> PlayerReport {
+    // What the ad says of itself: its length, its advertiser, its place.
+    PlayerReport { ad: true, duration_ms: Some(15_000), title: Some("Buy".into()), author: Some("Advertiser".into()), ..report("a", state, position_ms, at_ms) }
+}
+
+#[test]
+fn an_ad_holds_the_clock_where_the_song_is() {
+    let rig = playing(&["a", "b"], 0);
+    for k in 1..=8u64 {
+        rig.at(T + k * 250);
+        rig.player.report(ad(ReportedState::Playing, k * 250, T + k * 250));
+        let np = rig.player.current().unwrap();
+        assert_eq!((np.playing, np.position_now(T + 60_000), np.duration_ms), (false, 10_000, Some(200_000)));
+    }
+    let state = rig.player.state();
+    assert!(state.ad);
+    assert_eq!(state.status, PlayerStatus::Playing, "the player plays: the transport shows pause");
+    assert_eq!(rig.take(), []);
+    // The song goes on: its first report moves the clock at once, even at the very place it was held.
+    rig.player.report(report("a", ReportedState::Playing, 10_000, T + 2_250));
+    assert!(!rig.player.state().ad);
+    let np = rig.player.current().unwrap();
+    assert_eq!((np.playing, np.position_now(T + 3_250)), (true, 11_000));
+}
+
+#[test]
+fn an_ads_end_is_not_the_songs() {
+    let rig = playing(&["a", "b"], 0);
+    rig.player.report(ad(ReportedState::Ended, 15_000, T + 250));
+    assert_eq!(rig.take(), [], "b does not play");
+    assert_eq!((rig.player.state().current, rig.player.state().status), (Some(0), PlayerStatus::Buffering));
+}
+
+/// An ad before a restored song: the song is still where it was left, and nothing of the ad stays on it.
+#[test]
+fn an_ad_before_the_song_keeps_its_place_and_its_data() {
+    let mut queue = Queue { current: Some(0), position_ms: 42_000, ..queue_of(&["a"]) };
+    queue.items[0] = stale("a");
+    let rig = Rig::new(queue);
+    assert!(rig.player.act(PlaybackAction::Play, T));
+    rig.player.frame_ready(rig.player.state().session);
+    rig.player.report(ad(ReportedState::Playing, 1_000, T + 250));
+    assert_eq!(rig.player.current().unwrap().position_now(T + 9_000), 42_000);
+    rig.player.report(report("a", ReportedState::Buffering, 0, T + 500));
+    assert_eq!(rig.player.current().unwrap().position_ms, 42_000, "the 0 before the song starts is still not its place");
+    let item = &rig.player.state().queue[0];
+    assert_eq!((item.title.as_deref(), item.channel.as_deref()), (None, None));
+    // The mode left in the middle of an ad: the song's place, and no ad any more.
+    rig.player.report(ad(ReportedState::Playing, 9_000, T + 750));
+    rig.at(T + 5_000);
+    rig.player.leave();
+    assert_eq!(rig.saved.lock().unwrap().last().unwrap().position_ms, 42_000);
+    assert!(!rig.player.state().ad);
+}
+
+/// An ad says nothing about the song: it neither clears a mark nor ends a run, and one that holds −1 is not
+/// the anti-bot screen, whose count starts again after it.
+#[test]
+fn an_ad_is_no_proof_that_the_song_plays_nor_that_it_does_not() {
+    let rig = playing(&["a", "1", "2", "3", "4"], 1);
+    rig.player.queue(QueueOp::Move { from: 0, to: 4 });
+    rig.player.queue(QueueOp::Play { index: 0 });
+    fail_all(&rig, &["1", "2", "3", "4"]);
+    rig.player.report(ad(ReportedState::Playing, 0, T));
+    fail_all(&rig, &["a"]);
+    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: UNPLAYABLE_RUN.into() });
+
+    let rig = playing(&["b", "a"], 0);
+    rig.player.queue(QueueOp::Play { index: 1 });
+    let after = T + 2 * UNSTARTED_LIMIT_MS;
+    rig.at(after);
+    rig.player.report(ad(ReportedState::Unstarted, 0, after));
+    assert_eq!((rig.player.state().status, rig.player.state().loading_plays), (PlayerStatus::Loading, true));
+    rig.at(after + UNSTARTED_LIMIT_MS);
+    rig.player.report(report("a", ReportedState::Unstarted, 0, after + UNSTARTED_LIMIT_MS));
+    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "anti-bot".into() });
+}
+
+#[test]
+fn the_new_fields_use_the_wire_names() {
+    let rig = playing_with(&["a", "x"], 1, 0);
+    let state = serde_json::to_value(rig.player.state()).unwrap();
+    assert_eq!((&state["autoplay"], &state["automatic"], &state["radio"], &state["ad"]), (&true.into(), &1.into(), &"idle".into(), &false.into()));
+    let report: PlayerReport = serde_json::from_value(serde_json::json!({"videoId": "a", "state": "playing", "positionMs": 1, "positionAtMs": 2})).unwrap();
+    assert!(!report.ad, "a report that does not say is of no ad");
+    for (status, name) in [(RadioStatus::Idle, "idle"), (RadioStatus::Loading, "loading"), (RadioStatus::Empty, "empty"), (RadioStatus::Failed, "failed")] {
+        assert_eq!(serde_json::to_value(status).unwrap(), name);
+    }
 }
