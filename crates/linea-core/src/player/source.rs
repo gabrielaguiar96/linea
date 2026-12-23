@@ -181,7 +181,9 @@ impl Inner {
     /// and a play with the mode closed opens it first. Minimized, the mode is open: it plays there, and the
     /// window never jumps in front.
     fn send(&mut self, command: PlayerCommand, fx: &mut Effects) {
-        self.intent.command(&command, fx.now);
+        if !(self.frame_ready && matches!(command, PlayerCommand::Load { .. })) {
+            self.intent.command(&command, fx.now); // a `Load` that leaves now says it in `push_load`
+        }
         match command {
             PlayerCommand::Show => self.open(fx),
             PlayerCommand::Load { play, .. } => {
@@ -745,6 +747,9 @@ impl YouTubePlayer {
                 }
                 return;
             }
+            if !inner.intent.report(&report) {
+                return; // the end of the run before the last play or load, still read: not this one's
+            }
             // The anti-bot screen's second form: still unstarted, with nothing but unstarted and
             // buffering since the `Load`, `UNSTARTED_LIMIT_MS` after it. It stops like the first form.
             // The count runs only while a play is wanted (`unstarted_since`), and not over an ad.
@@ -772,7 +777,6 @@ impl YouTubePlayer {
             if fill_item(inner, &report, author) {
                 inner.save(fx);
             }
-            inner.intent.report(&report);
             let (was_paused, saved_position) = (inner.status == PlayerStatus::Paused, inner.queue.position_ms);
             inner.queue.position_ms = report.position_ms;
             match report.state {
