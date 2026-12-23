@@ -24,6 +24,11 @@ use window_size::{resize_window, window_room};
 pub fn run() {
     #[cfg(feature = "control")]
     control::log::init();
+    #[cfg(feature = "control")]
+    let server = control::server::listen().unwrap_or_else(|error| {
+        startup_failed(&mut std::io::stderr(), &error);
+        std::process::exit(1)
+    });
     let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
     #[cfg(feature = "control")]
     let builder = builder.invoke_handler(tauri::generate_handler![
@@ -84,7 +89,7 @@ pub fn run() {
             #[cfg(unix)]
             player::window::save_on_sigterm(app.handle());
             #[cfg(feature = "control")]
-            control::server::start(app.handle().clone());
+            control::server::start(app.handle().clone(), server);
             Ok(())
         })
         .build(tauri::generate_context!())

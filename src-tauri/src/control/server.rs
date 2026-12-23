@@ -17,7 +17,9 @@ use crate::control::local_audio::GivenAudio;
 use crate::player::commands::{add_result, choose, queue, search, set_mode};
 
 pub const PREFIX: &str = "/__linea_control/";
-pub const DEFAULT_PORT: u16 = 47900;
+/// Under the ports a system hands out to outgoing connections (Linux from 32768, macOS and Windows from 49152): one
+/// of those, alive or in TIME_WAIT, holds its port and the app could not listen on it (`scripts/ports.test.ts`).
+pub const DEFAULT_PORT: u16 = 17900;
 /// How long `dom`, `click` and `eval` wait for the page to answer: only a guard against a page that
 /// never will. A page starved of CPU on a loaded machine can take seconds to run the script, and
 /// it still runs it (a click lands then): giving up earlier reported a failure for a click that
@@ -200,17 +202,19 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
     }
 }
 
-/// Start the endpoint on `127.0.0.1:$LINEA_CONTROL_PORT` (default 47900) in its own thread.
-pub fn start(app: AppHandle) {
-    let port = std::env::var("LINEA_CONTROL_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT);
+/// Takes `127.0.0.1:$LINEA_CONTROL_PORT` (default 17900), before the app exists: a control build nobody can control
+/// ends there (`run`), instead of living until its runner gives up on it.
+pub fn listen() -> std::io::Result<tiny_http::Server> {
+    listen_on(std::env::var("LINEA_CONTROL_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT))
+}
+
+pub(super) fn listen_on(port: u16) -> std::io::Result<tiny_http::Server> {
+    tiny_http::Server::http(("127.0.0.1", port)).map_err(|error| std::io::Error::other(format!("the control server cannot listen on 127.0.0.1:{port}: {error}")))
+}
+
+/// Answers `server`'s requests in its own thread.
+pub fn start(app: AppHandle, server: tiny_http::Server) {
     std::thread::spawn(move || {
-        let server = match tiny_http::Server::http(("127.0.0.1", port)) {
-            Ok(server) => server,
-            Err(error) => {
-                eprintln!("linea control: cannot listen on {port}: {error}");
-                return;
-            }
-        };
         for mut request in server.incoming_requests() {
             let mut body = String::new();
             let _ = request.as_reader().read_to_string(&mut body);

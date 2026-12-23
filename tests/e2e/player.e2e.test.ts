@@ -6,8 +6,8 @@
 // Its own app instance (the lyric sources and the searches are the fakes for the app's whole life).
 // LINEA_E2E_PLAYER=1 selects it, and then a missing piece of the setup fails it:
 //   LINEA_E2E=1 LINEA_E2E_PLAYER=1 LINEA_YT_FAKE=1 \
-//     LINEA_LRCLIB_URL=http://127.0.0.1:47913 LINEA_NETEASE_URL=http://127.0.0.1:47913 \
-//     LINEA_INNERTUBE_URL=http://127.0.0.1:47914 \
+//     LINEA_LRCLIB_URL=http://127.0.0.1:17913 LINEA_NETEASE_URL=http://127.0.0.1:17913 \
+//     LINEA_INNERTUBE_URL=http://127.0.0.1:17914 \
 //     sh scripts/headless/run-linux.sh "bun test tests/e2e/player.e2e.test.ts"
 // On macOS and Windows, `bun scripts/run-app.ts bun test tests/e2e/player.e2e.test.ts` in place of
 // run-linux.sh (CI only: it opens the app's window).
@@ -40,7 +40,7 @@ import { type Pill, PILL_PROBE, clear } from "./pill-probe";
 import { RECORDER, type Resize, between, resizes, windowIsWith } from "./resize-recorder";
 import { CATALOG, startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
 
-const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
+const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
 const ctl = (...argv: string[]) => run(argv, { port });
 
 type Player = {
@@ -744,6 +744,34 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     console.log(`MEASURE hide ${process.platform}: player idle, clock free and frame gone ${Date.now() - hidAt} ms after the hide command`);
     expect(hidden).toBe(true);
     expect((await windowInfo()).visible).toBe(false);
+  }, TEST_LIMIT);
+
+  // A control build that cannot take its control port ends at once and says why: alive, no one could drive it, and its
+  // runner would wait for it until its own limit.
+  test("an_app_whose_control_port_is_taken_ends_at_once", async () => {
+    const bin = process.env.APP ?? process.env.LINEA_APP_BIN ?? join(import.meta.dir, `../../target/debug/linea${process.platform === "win32" ? ".exe" : ""}`);
+    const config = mkdtempSync(join(tmpdir(), "linea-taken-config-"));
+    const cache = mkdtempSync(join(tmpdir(), "linea-taken-cache-"));
+    // This suite's own port, which its app holds.
+    const second = Bun.spawn([bin], {
+      env: { ...process.env, LINEA_CONTROL_PORT: String(port), LINEA_CONFIG_DIR: config, LINEA_CACHE_DIR: cache, LINEA_SYNC_OFFLINE: "1" },
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+    const stderr = new Response(second.stderr).text();
+    try {
+      const code = await Promise.race([second.exited, Bun.sleep(STEP_MS).then(() => "still running")]);
+      expect(code).toBe(1);
+      expect(await stderr).toContain(`Linea cannot start: the control server cannot listen on 127.0.0.1:${port}`);
+      // The first one still answers, and it is the same.
+      expect((await state()).control.windows).toBe(1);
+    } finally {
+      if (second.exitCode === null && second.signalCode === null) second.kill("SIGKILL");
+      await second.exited;
+      rmSync(config, { recursive: true, force: true });
+      rmSync(cache, { recursive: true, force: true });
+    }
   }, TEST_LIMIT);
 
   // SIGTERM (the session's end on Linux, a `kill`) ends the app through its normal exit (`app.exit`),

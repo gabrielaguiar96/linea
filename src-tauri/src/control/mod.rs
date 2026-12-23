@@ -210,6 +210,14 @@ mod tests {
     }
 
     #[test]
+    fn a_taken_port_is_an_error_that_names_it() {
+        let taken = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = taken.local_addr().unwrap().port();
+        let Err(error) = super::server::listen_on(port) else { panic!("listened on a taken port") };
+        assert!(error.to_string().starts_with(&format!("the control server cannot listen on 127.0.0.1:{port}: ")), "{error}");
+    }
+
+    #[test]
     fn unknown_route_is_not_found() {
         assert_eq!(route("GET", "/__linea_control/nope", ""), Err(RouteError::NotFound));
         assert_eq!(route("DELETE", "/__linea_control/state", ""), Err(RouteError::NotFound));

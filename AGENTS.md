@@ -26,8 +26,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   ```sh
   bun run build
   cargo build -p linea --features control,tauri/custom-protocol
-  LINEA_E2E=1 LINEA_SHOT=shot.png LINEA_LRCLIB_URL=http://127.0.0.1:47912 \
-    LINEA_NETEASE_URL=http://127.0.0.1:47912 sh scripts/headless/run-linux.sh "bun test tests/e2e"
+  LINEA_E2E=1 LINEA_SHOT=shot.png LINEA_LRCLIB_URL=http://127.0.0.1:17912 \
+    LINEA_NETEASE_URL=http://127.0.0.1:17912 sh scripts/headless/run-linux.sh "bun test tests/e2e"
   ```
   The lyric sources are a local fake (`tests/e2e/lyrics-fake.ts`) for the app's whole life, so the
   time limits measure the app and not the network; without the two URLs those tests fail. The same fake
@@ -54,8 +54,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
 - The system player over MPRIS, end to end (Linux; its own app instance, with the lyric sources on a
   local fake, so its 3 s limit measures the app and not the network; `LINEA_E2E_MEDIA=1` selects it):
   ```sh
-  LINEA_E2E=1 LINEA_E2E_MEDIA=1 LINEA_LRCLIB_URL=http://127.0.0.1:47911 \
-    LINEA_NETEASE_URL=http://127.0.0.1:47911 sh scripts/headless/run-linux.sh "bun test tests/e2e/media.e2e.test.ts"
+  LINEA_E2E=1 LINEA_E2E_MEDIA=1 LINEA_LRCLIB_URL=http://127.0.0.1:17911 \
+    LINEA_NETEASE_URL=http://127.0.0.1:17911 sh scripts/headless/run-linux.sh "bun test tests/e2e/media.e2e.test.ts"
   ```
 - Linea's own YouTube player, end to end (its own app instance: the frame runs the fake `YT.Player`
   with `LINEA_YT_FAKE=1`, and the suite starts a local LRCLIB and a local YouTube Music for
@@ -63,8 +63,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   `LINEA_E2E_PLAYER=1` selects it):
   ```sh
   LINEA_E2E=1 LINEA_E2E_PLAYER=1 LINEA_YT_FAKE=1 \
-    LINEA_LRCLIB_URL=http://127.0.0.1:47913 LINEA_NETEASE_URL=http://127.0.0.1:47913 \
-    LINEA_INNERTUBE_URL=http://127.0.0.1:47914 \
+    LINEA_LRCLIB_URL=http://127.0.0.1:17913 LINEA_NETEASE_URL=http://127.0.0.1:17913 \
+    LINEA_INNERTUBE_URL=http://127.0.0.1:17914 \
     sh scripts/headless/run-linux.sh "bun test tests/e2e/player.e2e.test.ts"
   ```
   On macOS and Windows the same suite runs through `bun scripts/run-app.ts <command>`, which opens the
@@ -84,8 +84,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   fake for the app's whole life):
   ```sh
   cargo build -p linea-sync --example anchors --example transcribe
-  LINEA_E2E=1 LINEA_E2E_SYNC=1 LINEA_YT_FAKE=1 LINEA_LRCLIB_URL=http://127.0.0.1:47910 \
-    LINEA_NETEASE_URL=http://127.0.0.1:47910 LINEA_E2E_RUNTIME_DIR=<dir> \
+  LINEA_E2E=1 LINEA_E2E_SYNC=1 LINEA_YT_FAKE=1 LINEA_LRCLIB_URL=http://127.0.0.1:17910 \
+    LINEA_NETEASE_URL=http://127.0.0.1:17910 LINEA_E2E_RUNTIME_DIR=<dir> \
     sh scripts/headless/run-linux.sh "bun test tests/e2e/sync.e2e.test.ts"
   ```
   `LINEA_E2E_SYNC=1` selects it (without it, it is skipped; with it, missing setup fails it). It is
@@ -123,7 +123,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   `LINEA_INNERTUBE_URL` (the base of both searches, YouTube Music's and the sync's, whose thumbnails
   pass the image host check as thumbnails), `LINEA_YT_FAKE=1` (the frame loads the fake player,
   `yt-fake.js`, instead of YouTube's), `LINEA_SYNC_OFFLINE` (above) and `LINEA_CONTROL_PORT` (the
-  control server's own port). Outside the seams, images come only from `*.mzstatic.com` (covers, kept
+  control server's own port, 17900; the app ends at once when it cannot listen on it). Every fixed port here is
+  under 32768, where no system takes the source port of an outgoing connection (`scripts/ports.test.ts`). Outside the seams, images come only from `*.mzstatic.com` (covers, kept
   on disk) and `i.ytimg.com` and `yt3.googleusercontent.com` (a video's thumbnail, a song's square
   art: never on disk), `crates/linea-core/src/artwork/data_url.rs`. The frame
   page of a control build also loads `yt-identity.js`, which tells the page what YouTube's frame was

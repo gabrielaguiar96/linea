@@ -28,7 +28,7 @@ import { join, resolve } from "node:path";
 import { run } from "../../tools/linea-ctl";
 import { playerLayout, type Rect } from "../../src/player/layout";
 
-const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
+const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
 const ctl = (...argv: string[]) => run(argv, { port });
 
 /** The 🔍's top official video for the query: "Olivia Rodrigo - the cure (Official Music Video)" on

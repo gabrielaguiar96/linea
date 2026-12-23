@@ -6,7 +6,7 @@
 // LINEA_NETEASE_URL for its whole life (the other e2e suites use the real ones). LINEA_E2E_SYNC=1
 // selects it, and then it fails, rather than skips, when the rest of its setup is missing:
 //   cargo build -p linea-sync --example anchors --example transcribe
-//   LINEA_E2E=1 LINEA_E2E_SYNC=1 LINEA_YT_FAKE=1 LINEA_LRCLIB_URL=http://127.0.0.1:47910 LINEA_NETEASE_URL=http://127.0.0.1:47910 \
+//   LINEA_E2E=1 LINEA_E2E_SYNC=1 LINEA_YT_FAKE=1 LINEA_LRCLIB_URL=http://127.0.0.1:17910 LINEA_NETEASE_URL=http://127.0.0.1:17910 \
 //     LINEA_E2E_RUNTIME_DIR=<dir> sh scripts/headless/run-linux.sh "bun test tests/e2e/sync.e2e.test.ts"
 // The model and CrispASR are downloaded into LINEA_E2E_RUNTIME_DIR before the app starts, and timed
 // apart (scripts/headless/provision-sync-runtime.sh): the 60 s below cover only found -> corrected.
@@ -20,7 +20,7 @@ import { STRINGS } from "../../src/lib/i18n";
 import { startLrclibFake } from "../media/lrclib-fake";
 import { PILL_READ, PILL_TEXT, type PillRead } from "./pill-probe";
 
-const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
+const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
 const ctl = (...argv: string[]) => run(argv, { port });
 type Sync = { status: string; reason?: string; percent?: number } | null;
 type State = {

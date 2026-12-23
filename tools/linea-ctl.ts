@@ -27,7 +27,7 @@
 //   linea-ctl player open | leave
 //   linea-ctl player audio VIDEO_ID FILE   (the sync's audio for that video, with LINEA_SYNC_OFFLINE=1)
 //
-// Port: $LINEA_CONTROL_PORT (default 47900).
+// Port: $LINEA_CONTROL_PORT (default 17900).
 
 import { resolve } from "node:path";
 
@@ -226,7 +226,7 @@ export async function run(argv: string[], opts: { port: number }): Promise<{ cod
 }
 
 if (import.meta.main) {
-  const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
+  const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
   try {
     const { code, output } = await run(process.argv.slice(2), { port });
     if (output !== null) console.log(JSON.stringify(output, null, 2));

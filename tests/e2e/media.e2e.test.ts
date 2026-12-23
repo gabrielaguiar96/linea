@@ -5,7 +5,7 @@
 // (MPRIS read to found), not the network. The app reads LRCLIB and NetEase from LINEA_LRCLIB_URL and
 // LINEA_NETEASE_URL for its whole life, so this runs in its own app instance (the base suites use the
 // real ones). LINEA_E2E_MEDIA=1 selects it, and then a missing piece of the setup fails it:
-//   LINEA_E2E=1 LINEA_E2E_MEDIA=1 LINEA_LRCLIB_URL=http://127.0.0.1:47911 LINEA_NETEASE_URL=http://127.0.0.1:47911 \
+//   LINEA_E2E=1 LINEA_E2E_MEDIA=1 LINEA_LRCLIB_URL=http://127.0.0.1:17911 LINEA_NETEASE_URL=http://127.0.0.1:17911 \
 //     sh scripts/headless/run-linux.sh "bun test tests/e2e/media.e2e.test.ts"
 import { describe, expect, test } from "bun:test";
 import { run } from "../../tools/linea-ctl";
@@ -13,7 +13,7 @@ import { launchChrome } from "../media/cdp";
 import { startLrclibFake } from "../media/lrclib-fake";
 import { startToneServer } from "../media/tone-server";
 
-const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
+const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
 const ctl = (...argv: string[]) => run(argv, { port });
 type State = { activeLine: number | null; nowPlaying: { source: string; title: string } | null; lyrics: { status: string } };
 const state = async () => (await ctl("state")).output as State;

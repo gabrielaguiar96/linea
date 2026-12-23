@@ -31,8 +31,8 @@ mkdir -p "$OUT"
 # The lyrics come from a local LRCLIB and NetEase (tests/e2e/lyrics-fake.ts, `CAPTURE_TRACKS`) for the
 # app's whole life, so the waits below measure the app, never the network (AGENTS.md).
 export LINEA_CACHE_DIR="$(mktemp -d)" LINEA_CONFIG_DIR="$(mktemp -d)" LINEA_SYNC_OFFLINE=1 LINEA_YT_FAKE=1
-export LINEA_INNERTUBE_URL=http://127.0.0.1:47914
-export LINEA_LRCLIB_URL=http://127.0.0.1:47915 LINEA_NETEASE_URL=http://127.0.0.1:47915 LINEA_ITUNES_URL=http://127.0.0.1:47915
+export LINEA_INNERTUBE_URL=http://127.0.0.1:17914
+export LINEA_LRCLIB_URL=http://127.0.0.1:17915 LINEA_NETEASE_URL=http://127.0.0.1:17915 LINEA_ITUNES_URL=http://127.0.0.1:17915
 APP=
 LOCALES=
 SEARCH=
@@ -51,13 +51,13 @@ if [ -n "$headless" ]; then
   fi
   export LANG=pt_BR.UTF-8 LC_ALL=pt_BR.UTF-8 LANGUAGE=pt_BR:pt
 fi
-bun -e 'const { startYouTubeFake } = await import("./tests/media/youtube-fake.ts"); startYouTubeFake(47914); setInterval(() => {}, 1 << 30);' &
+bun -e 'const { startYouTubeFake } = await import("./tests/media/youtube-fake.ts"); startYouTubeFake(17914); setInterval(() => {}, 1 << 30);' &
 SEARCH=$!
-bun -e 'const { startLrclibFake } = await import("./tests/media/lrclib-fake.ts"); const { CAPTURE_TRACKS } = await import("./tests/e2e/lyrics-fake.ts"); startLrclibFake(47915, CAPTURE_TRACKS); setInterval(() => {}, 1 << 30);' &
+bun -e 'const { startLrclibFake } = await import("./tests/media/lrclib-fake.ts"); const { CAPTURE_TRACKS } = await import("./tests/e2e/lyrics-fake.ts"); startLrclibFake(17915, CAPTURE_TRACKS); setInterval(() => {}, 1 << 30);' &
 LYRICS=$!
 # The lyrics fake answers before the app starts.
 tries=0
-until curl -sf -o /dev/null "http://127.0.0.1:47915/api/get?track_name=the%20cure&artist_name=Olivia%20Rodrigo"; do
+until curl -sf -o /dev/null "http://127.0.0.1:17915/api/get?track_name=the%20cure&artist_name=Olivia%20Rodrigo"; do
   tries=$((tries + 1)); [ $tries -gt 60 ] && { echo "the lyrics fake did not start"; exit 3; }
   sleep 0.5
 done
