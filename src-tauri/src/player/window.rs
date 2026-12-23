@@ -216,7 +216,7 @@ pub fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let gate = PopupGate::default();
     let gestures = Arc::new(Gestures::default());
     let seen = gestures.clone();
-    let main = WebviewWindowBuilder::from_config(app, &config)?
+    let builder = WebviewWindowBuilder::from_config(app, &config)?
         .on_new_window(move |url, _features| {
             if outside_action(url.as_str()) == Outside::OpenInBrowser {
                 let now = Instant::now();
@@ -228,8 +228,12 @@ pub fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                 }
             }
             NewWindowResponse::Deny
-        })
-        .build()?;
+        });
+    #[cfg(all(feature = "control", target_os = "macos"))]
+    let builder = crate::control::background::unseen(builder);
+    let main = builder.build()?;
+    #[cfg(all(feature = "control", target_os = "macos"))]
+    crate::control::background::show(&main)?;
     watch_gestures(&main, gestures);
     #[cfg(all(feature = "control", target_os = "linux"))]
     allow_popups_without_gesture(&main);
@@ -391,7 +395,10 @@ pub fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
-        let _ = window.set_focus();
+        // Focusing the window also makes the app the active one.
+        if !crate::window::out_of_sight() {
+            let _ = window.set_focus();
+        }
     }
     if let Some(context) = app.try_state::<AppContext>() {
         note_reopened(&context);

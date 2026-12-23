@@ -24,12 +24,16 @@ use window_size::{resize_window, window_room};
 pub fn run() {
     #[cfg(feature = "control")]
     control::log::init();
+    #[cfg(all(feature = "control", target_os = "macos"))]
+    control::background::init();
     #[cfg(feature = "control")]
     let server = control::server::listen().unwrap_or_else(|error| {
         startup_failed(&mut std::io::stderr(), &error);
         std::process::exit(1)
     });
     let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    #[cfg(all(feature = "control", target_os = "macos"))]
+    let builder = builder.activate_ignoring_other_apps(!window::out_of_sight());
     #[cfg(feature = "control")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         get_state,
@@ -94,6 +98,12 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
+    #[cfg(all(feature = "control", target_os = "macos"))]
+    let app = {
+        let mut app = app;
+        control::background::prepare(&mut app);
+        app
+    };
     // Every way out saves the player's position first (`player::window::before_exit`). That save is
     // the player's last: `YouTubePlayer::quit` closes its outbox for good, so nothing is saved after
     // it. Nothing here may call `api.prevent_exit()` on `ExitRequested`: the app would go on running

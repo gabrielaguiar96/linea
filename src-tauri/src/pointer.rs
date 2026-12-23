@@ -49,7 +49,8 @@ fn pressed_now(window: &Window) -> bool {
     if held::down() {
         return true;
     }
-    button_down(window)
+    // The person's own clicks, somewhere else on their Mac, are no drag of a test's window.
+    !crate::window::out_of_sight() && button_down(window)
 }
 
 /// The system tells when the person lets go of the border: everywhere but on Wayland, where the window cannot
