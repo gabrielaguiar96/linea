@@ -3,7 +3,7 @@
 //! never becomes the active app, its windows are fully transparent and let every click through, it puts
 //! nothing in the menu bar or the Dock, and the person's mouse button is never read (`crate::pointer`).
 //! WebKit draws a window at alpha 0 as any other: the page stays `visible`, with its animation frames and
-//! timers at the usual pace. A window hidden, minimized or off every screen would stop them.
+//! timers at the pace they have at any other alpha. A window hidden, minimized or off every screen would stop them.
 use std::ptr::NonNull;
 use std::sync::OnceLock;
 

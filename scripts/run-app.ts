@@ -63,6 +63,11 @@ if (!(await Bun.file(app).exists())) {
   console.error(`missing ${app} (cargo build -p linea --features control,tauri/custom-protocol)`);
   process.exit(2);
 }
+// Built without `control`, or before the background run existed, it would open a window for all to see.
+if (background && !readFileSync(app).includes("LINEA_BACKGROUND")) {
+  console.error(`${app} does not know LINEA_BACKGROUND: build it again (cargo build -p linea --features control,tauri/custom-protocol)`);
+  process.exit(2);
+}
 const offline = process.env.LINEA_SYNC_OFFLINE ?? "1";
 if (offline !== "0" && offline !== "1") {
   console.error(`LINEA_SYNC_OFFLINE must be 0 or 1 (got ${offline})`);
