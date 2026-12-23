@@ -206,6 +206,11 @@ pub enum ReportedState {
 /// One snapshot of the frame's player: `getCurrentTime()` read at `position_at_ms` (wall clock,
 /// ms since the Unix epoch), `getPlaybackRate()` in thousandths, and `getVideoData()`'s title,
 /// author and `errorCode`.
+///
+/// The contract of whoever reports: every report, not only an error, names in `load_id` the load the reading is
+/// of, which is the one before until the player takes the last `Load`. `ends` is how many times the song of that
+/// load came to its end, one more at each change to ended: the same number again is the same end, and the end of
+/// an ad is none. The player drops a report of any load but the current one, and an ENDED it already counted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerReport {
@@ -223,11 +228,12 @@ pub struct PlayerReport {
     /// `getPlaybackRate() × 1000`, the speed the clock runs at between reports; `None` is 1×.
     #[serde(default)]
     pub rate_permille: Option<u32>,
-    /// On an error, the `load_id` of the `Load` it belongs to: the frame gives it the load whose video
-    /// the player's data names (`yt-frame.js`). An error of an earlier load is dropped, so a late error
-    /// of the previous video never marks the new one. `None` (no tag) counts as the current load.
+    /// The `load_id` of the `Load` it belongs to. Without one it is 0, of no load.
     #[serde(default)]
-    pub load_id: Option<u64>,
+    pub load_id: u64,
+    /// How many times the song of that load came to its end.
+    #[serde(default)]
+    pub ends: u64,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]
@@ -244,7 +250,7 @@ pub struct PlayerReport {
 pub enum PlayerCommand {
     /// Show the main window in the YouTube mode. Only the `YouTubePlayer` writes `shown`.
     Show,
-    /// `load_id` numbers the loads that reach the frame (1, 2, …): the frame tags the errors with it.
+    /// `load_id` numbers the loads that reach the frame (1, 2, …): every report names its own.
     Load { video_id: String, play: bool, start_ms: u64, load_id: u64 },
     Play,
     Pause,

@@ -1,7 +1,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use super::intent::Intent;
+use super::intent::{Intent, Wait};
 use super::{error_rule, ErrorRule, OwnCell, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, QueueItem, QueueOp, RadioRequest, RadioStatus, ReportedState};
 use crate::playback::{advanced_ms, now_ms, NowPlaying, NowPlayingSource, PlaybackAction};
 
@@ -92,11 +92,15 @@ struct Inner {
     session: u64,
     /// The `Load` waiting for the frame.
     pending: Option<PlayerCommand>,
-    /// When the last `Load` reached the sink: a report read before it is about the previous load,
-    /// even when it names the same video (the same video twice in a row in the queue).
-    loaded_at_ms: u64,
-    /// The `load_id` of the last `Load` that reached the sink (0 before any).
+    /// The `load_id` of the last `Load` that reached the sink (0 before any): a report of another one is not
+    /// about what plays now, even when it names the same video (the same video twice in a row in the queue).
     loads: u64,
+    /// How many ends of that load the queue has gone by (`PlayerReport::ends`).
+    ends: u64,
+    /// A play or a seek asked the song to leave its end, and the player has not said that it did. The end it
+    /// still says is the one before, for as long as a command takes to show; then it is the end again, and a
+    /// player that never leaves it does not hold the queue.
+    leaving_end: Option<Wait>,
     /// Since the last `Load`, a report other than unstarted or buffering was accepted: the load
     /// started ([`UNSTARTED_LIMIT_MS`]).
     started: bool,
@@ -159,8 +163,9 @@ impl Inner {
         self.intent.command(&load, fx.now);
         self.status = PlayerStatus::Loading;
         self.ad = false;
-        self.loaded_at_ms = fx.now;
         self.loads += 1;
+        self.ends = 0;
+        self.leaving_end = None;
         self.started = false;
         let play = matches!(load, PlayerCommand::Load { play: true, .. });
         self.unstarted_since = play.then_some(fx.now);
@@ -181,8 +186,11 @@ impl Inner {
     /// and a play with the mode closed opens it first. Minimized, the mode is open: it plays there, and the
     /// window never jumps in front.
     fn send(&mut self, command: PlayerCommand, fx: &mut Effects) {
-        if !(self.frame_ready && matches!(command, PlayerCommand::Load { .. })) {
-            self.intent.command(&command, fx.now); // a `Load` that leaves now says it in `push_load`
+        match &command {
+            // Until it is sent (`push_load`), a `Load` only says what the person wants.
+            PlayerCommand::Load { play: true, .. } => self.intent.command(&PlayerCommand::Play, fx.now),
+            PlayerCommand::Load { play: false, .. } => self.intent.command(&PlayerCommand::Pause, fx.now),
+            command => self.intent.command(command, fx.now),
         }
         match command {
             PlayerCommand::Show => self.open(fx),
@@ -214,7 +222,7 @@ impl Inner {
                     if !self.started {
                         self.unstarted_since = Some(fx.now);
                     }
-                    self.leave_the_end();
+                    self.leave_the_end(fx.now);
                     fx.commands.push(command);
                 } else if let Some(PlayerCommand::Load { play, .. }) = &mut self.pending {
                     *play = true;
@@ -240,7 +248,7 @@ impl Inner {
                 if self.frame_ready {
                     if matches!(command, PlayerCommand::Seek { .. }) {
                         self.restored_at_ms = None; // after a seek, a 0 is where the video is
-                        self.leave_the_end();
+                        self.leave_the_end(fx.now);
                     }
                     fx.commands.push(command);
                 }
@@ -249,10 +257,37 @@ impl Inner {
     }
 
     /// A play of the song that ended, or a seek into it, reaches the frame: the queue is not at its end any more.
-    fn leave_the_end(&mut self) {
-        if self.status == PlayerStatus::Ended {
+    /// It still is when that song cannot play: only the song playing says otherwise.
+    fn leave_the_end(&mut self, now_ms: u64) {
+        if self.status == PlayerStatus::Ended && !self.current_unplayable() {
             self.status = PlayerStatus::Loading;
+            self.leaving_end = Some(Wait::from(now_ms));
         }
+    }
+
+    fn current_unplayable(&self) -> bool {
+        self.queue.current.and_then(|index| self.queue.items.get(index)).is_some_and(|item| item.unplayable.is_some())
+    }
+
+    /// Whether the song came to an end the queue has not gone by: the frame says ENDED over and over, and one
+    /// end is told by its number. Of any other state: yes, there is nothing to tell apart.
+    fn counts(&mut self, report: &PlayerReport) -> bool {
+        if report.ad {
+            // It is no end, and the song leaves its own only after it.
+            self.leaving_end = self.leaving_end.map(|_| Wait::from(report.position_at_ms));
+            return true;
+        }
+        if report.state != ReportedState::Ended {
+            self.leaving_end = None;
+            return true;
+        }
+        let never_left = self.leaving_end.take_if(|wait| !wait.run_to(report.position_at_ms)).is_some();
+        if report.ends <= self.ends && !never_left {
+            return false;
+        }
+        self.ends = report.ends;
+        self.leaving_end = None;
+        true
     }
 
     /// Makes `index` the current item, from its start, and loads it. With the mode closed the
@@ -275,7 +310,8 @@ impl Inner {
                 error: None,
                 error_code: None,
                 rate_permille: None,
-                load_id: None,
+                load_id: self.loads,
+                ends: self.ends,
                 title: None,
                 author: None,
                 ad: false,
@@ -466,8 +502,9 @@ impl YouTubePlayer {
             frame_ready: false,
             session: 0,
             pending: None,
-            loaded_at_ms: 0,
             loads: 0,
+            ends: 0,
+            leaving_end: None,
             started: false,
             unstarted_since: None,
             intent: Intent::default(),
@@ -546,6 +583,7 @@ impl YouTubePlayer {
             inner.marks = 0;
             let before = inner.queue.clone();
             let was_current = inner.current_id();
+            let current_leaves = matches!(op, QueueOp::Remove { index } if inner.queue.current == Some(index));
             let held = inner.last.is_some();
             // A song that ended, or a failure, is where the queue stopped: only a play goes on from there.
             let goes_on = inner.intent.goes_on() && !matches!(inner.status, PlayerStatus::Ended | PlayerStatus::Failed { .. });
@@ -560,7 +598,7 @@ impl YouTubePlayer {
                         inner.songs_left();
                     }
                     let now_current = inner.current_id();
-                    if now_current != was_current {
+                    if current_leaves || now_current != was_current {
                         match (now_current, inner.queue.current) {
                             (Some(_), Some(index)) if inner.shown || held => {
                                 inner.load(index, goes_on, fx);
@@ -692,11 +730,11 @@ impl YouTubePlayer {
         });
     }
 
-    /// One report of the frame. Ignored unless the frame is ready, it is about the current item and
-    /// it was read after the current item's `Load`; while failed, only another error or a PLAYING
-    /// counts: the video plays (a load that started after the unstarted limit, or YouTube's own play
-    /// pressed after an error), so the failure was wrong or is over, and the clock is the player's
-    /// again. The one owner of where a restored video is: after a `Load` from a saved position, a 0 read
+    /// One report of the frame. Ignored unless the frame is ready and it is of the current item's last `Load`,
+    /// and so is an end the queue has already gone by; while failed, or at the end of the queue with a last
+    /// song that cannot play, only another error or a PLAYING counts: the video plays (a load that started
+    /// after the unstarted limit, or YouTube's own play pressed after an error), so the failure was wrong or
+    /// is over, and the clock is the player's again. The one owner of where a restored video is: after a `Load` from a saved position, a 0 read
     /// unstarted, cued or buffering reads as that position, so it never overwrites the saved one.
     /// An error follows [`error_rule`]; the [`MARKS_IN_A_ROW`]th song marked in a row stops the queue. A
     /// PLAYING report clears the item's mark, and saves the queue when the last save is
@@ -706,14 +744,11 @@ impl YouTubePlayer {
         self.step(|inner, fx| {
             if !inner.frame_ready
                 || inner.current_id().as_deref() != Some(report.video_id.as_str())
-                || report.position_at_ms < inner.loaded_at_ms
+                || report.load_id != inner.loads
             {
-                return;
-            }
-            if report.error.is_some() && report.load_id.is_some_and(|load| load != inner.loads) {
-                // A late error of an earlier load (the frame named it by the player's data): never
-                // the current item's.
-                tracing::info!(load = ?report.load_id, current = inner.loads, error = ?report.error, "an error of an earlier load: dropped");
+                if report.error.is_some() {
+                    tracing::info!(load = report.load_id, current = inner.loads, error = ?report.error, "an error of an earlier load: dropped");
+                }
                 return;
             }
             inner.ad = report.ad;
@@ -727,8 +762,9 @@ impl YouTubePlayer {
                     report.state = ReportedState::Buffering; // the ad ended: the song is about to go on
                 }
             }
-            if matches!(inner.status, PlayerStatus::Failed { .. }) && report.error.is_none() && (report.ad || report.state != ReportedState::Playing) {
-                return; // a failure lasts until the next `Load`, or until the song plays
+            let stopped = matches!(inner.status, PlayerStatus::Failed { .. }) || (inner.status == PlayerStatus::Ended && inner.current_unplayable());
+            if stopped && report.error.is_none() && (report.ad || report.state != ReportedState::Playing) {
+                return; // it lasts until the next `Load`, or until the song plays
             }
             let author = report.author.as_deref().map(str::trim).filter(|a| !a.is_empty());
             if let Some(author) = author {
@@ -753,9 +789,10 @@ impl YouTubePlayer {
                 }
                 return;
             }
-            if !inner.intent.report(&report) {
-                return; // the end of the run before the last play or load, still read: not this one's
+            if !inner.counts(&report) {
+                return; // the end already gone by, read once more
             }
+            inner.intent.report(&report);
             // The anti-bot screen's second form: still unstarted, with nothing but unstarted and
             // buffering since the `Load`, `UNSTARTED_LIMIT_MS` after it. It stops like the first form.
             // The count runs only while a play is wanted (`unstarted_since`), and not over an ad.
