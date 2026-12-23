@@ -1,6 +1,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use super::intent::Intent;
 use super::{error_rule, ErrorRule, OwnCell, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, QueueItem, QueueOp, RadioRequest, RadioStatus, ReportedState};
 use crate::playback::{advanced_ms, now_ms, NowPlaying, NowPlayingSource, PlaybackAction};
 
@@ -38,10 +39,6 @@ pub const PLAYING_SAVE_MS: u64 = 10_000;
 /// gate run; the fake models ads as buffering). Either may start later: a PLAYING report ends the
 /// failure ([`YouTubePlayer::report`]). An ad the page tells of (`PlayerReport::ad`) starts the count again.
 pub const UNSTARTED_LIMIT_MS: u64 = 10_000;
-
-/// A PLAYING read this soon after a `Pause` was sent may have been read before the player got it, so it does not
-/// say that the person played the video again. The frame reports every 250 ms.
-const PAUSE_SETTLE_MS: u64 = 1_000;
 
 /// With fewer automatic songs than this waiting, similar ones are asked for.
 pub const RADIO_LOW: usize = 5;
@@ -107,16 +104,8 @@ struct Inner {
     /// was asked for (its `Load` with `play`, or a `Play`). `None` while no play is wanted:
     /// a cue, a `Pause`, a `Stop`, a hide; and once the load started.
     unstarted_since: Option<u64>,
-    /// The person wants it playing: the last command that says so is a `Play` or a `Load` with `play`, not a
-    /// cue, a `Pause` nor a `Stop`, or the song (never an ad) was seen playing since ([`PAUSE_SETTLE_MS`] after a pause at
-    /// the least: played in the player itself).
-    play_wanted: bool,
-    /// The song was playing (or buffering, once started) and the player says it paused, with no command for it: its own button, or the
-    /// system's keys. A `Play`, a `Load` or a PLAYING ends it, and so does the end of the video (a browser
-    /// pauses it there first) or an ad (which stops the song to come in).
-    paused_there: bool,
-    /// When the last `Pause` or `Stop` was sent.
-    pause_sent_at_ms: u64,
+    /// Whether the person wants it playing, and so whether the queue goes on by itself.
+    intent: Intent,
     /// The songs marked unplayable since one last played or the person last did something
     /// ([`MARKS_IN_A_ROW`]).
     marks: usize,
@@ -146,18 +135,6 @@ impl Inner {
         self.shown && self.window_visible
     }
 
-    /// The queue may go on by itself: the person wants the current song playing. A song only cued, or paused,
-    /// that turns out not to play or is removed never starts the next one: it is only cued.
-    fn goes_on(&self) -> bool {
-        self.play_wanted && !self.paused_there
-    }
-
-    /// A command says whether the person wants it playing.
-    fn want(&mut self, play: bool) {
-        self.play_wanted = play;
-        self.paused_there = false;
-    }
-
     fn current_id(&self) -> Option<String> {
         self.queue.current.and_then(|index| self.queue.items.get(index)).map(|item| item.video_id.clone())
     }
@@ -179,6 +156,7 @@ impl Inner {
 
     /// A `Load` reaches the frame now; a new load also ends a failure.
     fn push_load(&mut self, mut load: PlayerCommand, fx: &mut Effects) {
+        self.intent.command(&load, fx.now);
         self.status = PlayerStatus::Loading;
         self.ad = false;
         self.loaded_at_ms = fx.now;
@@ -203,10 +181,10 @@ impl Inner {
     /// and a play with the mode closed opens it first. Minimized, the mode is open: it plays there, and the
     /// window never jumps in front.
     fn send(&mut self, command: PlayerCommand, fx: &mut Effects) {
+        self.intent.command(&command, fx.now);
         match command {
             PlayerCommand::Show => self.open(fx),
             PlayerCommand::Load { play, .. } => {
-                self.want(play);
                 if play && !self.shown {
                     self.open(fx);
                 }
@@ -220,7 +198,6 @@ impl Inner {
                 }
             }
             PlayerCommand::Play => {
-                self.want(true);
                 if !self.shown {
                     self.open(fx);
                 }
@@ -245,8 +222,6 @@ impl Inner {
             }
             PlayerCommand::Pause | PlayerCommand::Seek { .. } | PlayerCommand::Stop => {
                 if !matches!(command, PlayerCommand::Seek { .. }) {
-                    self.want(false);
-                    self.pause_sent_at_ms = fx.now;
                     self.unstarted_since = None; // the unstarted count ends
                     // A `Load` still waiting for the frame becomes a cue: the pause (or stop) holds once
                     // the frame is up, and the transport shows ▶ meanwhile.
@@ -298,10 +273,10 @@ impl Inner {
     }
 
     /// The current video ended or cannot play: the next playable one, or the end of the queue. It plays,
-    /// minimized or in sight, unless nothing was wanted playing ([`goes_on`](Self::goes_on)).
+    /// minimized or in sight, unless nothing was wanted playing ([`Intent::goes_on`]).
     fn advance(&mut self, fx: &mut Effects) {
         match self.queue.next_playable() {
-            Some(next) => self.load(next, self.goes_on(), fx),
+            Some(next) => self.load(next, self.intent.goes_on(), fx),
             None => self.status = PlayerStatus::Ended,
         }
     }
@@ -363,6 +338,14 @@ impl Inner {
         self.save(fx);
     }
 
+    /// Songs left the queue. A radio had nothing to offer only because they were there: it may now. Of an
+    /// emptied queue, nothing is waited for either.
+    fn songs_left(&mut self) {
+        if self.queue.items.is_empty() || matches!(self.radio, Some(Radio { outcome: RadioOutcome::Empty, .. })) {
+            self.radio = None;
+        }
+    }
+
     /// Where the radio of the queue's last song is.
     fn radio_outcome(&self) -> Option<&RadioOutcome> {
         let radio = self.radio.as_ref()?;
@@ -378,7 +361,7 @@ impl Inner {
             visible: self.visible(),
             frame_ready: self.frame_ready,
             session: self.session,
-            loading_plays: self.status == PlayerStatus::Loading && self.goes_on(),
+            loading_plays: self.status == PlayerStatus::Loading && self.intent.goes_on(),
             autoplay: self.queue.autoplay,
             automatic: self.queue.automatic,
             radio: match self.radio_outcome() {
@@ -474,9 +457,7 @@ impl YouTubePlayer {
             loads: 0,
             started: false,
             unstarted_since: None,
-            play_wanted: false,
-            paused_there: false,
-            pause_sent_at_ms: 0,
+            intent: Intent::default(),
             marks: 0,
             radio: None,
             radio_requests: 0,
@@ -553,7 +534,7 @@ impl YouTubePlayer {
             let before = inner.queue.clone();
             let was_current = inner.current_id();
             let held = inner.last.is_some();
-            let playing = matches!(inner.status, PlayerStatus::Playing | PlayerStatus::Buffering | PlayerStatus::Loading) && inner.goes_on();
+            let playing = matches!(inner.status, PlayerStatus::Playing | PlayerStatus::Buffering | PlayerStatus::Loading) && inner.intent.goes_on();
             match op {
                 QueueOp::Play { index } if index < inner.queue.items.len() => {
                     inner.queue.items[index].unplayable = None;
@@ -561,8 +542,8 @@ impl YouTubePlayer {
                 }
                 op => {
                     inner.queue.apply(&op);
-                    if inner.queue.items.is_empty() {
-                        inner.radio = None; // what it had to offer was about the songs that were there
+                    if inner.queue.items.len() < before.items.len() {
+                        inner.songs_left();
                     }
                     let now_current = inner.current_id();
                     if now_current != was_current {
@@ -602,8 +583,9 @@ impl YouTubePlayer {
                 return inner.state();
             }
             inner.marks = 0;
-            if play {
+            if play && inner.queue.automatic > 0 {
                 inner.queue.drop_automatic();
+                inner.songs_left();
             }
             let at = inner.queue.add(items, next);
             inner.save(fx);
@@ -641,7 +623,8 @@ impl YouTubePlayer {
     /// [`RADIO_LOW`] automatic songs waiting, the last song of the queue. The app asks this at every tick,
     /// fetches that radio and answers with [`radio`] and the request's `id`, an `Err` included: until then the
     /// same song is not asked for again. After no answer it is, [`RADIO_RETRY_MS`] later; after a radio with
-    /// nothing new it is not. Nothing is asked for while a run of unplayable songs stopped the queue.
+    /// nothing new it is not, until a song leaves the queue. Nothing is asked for while a run of unplayable
+    /// songs stopped the queue.
     ///
     /// [`radio`]: Self::radio
     pub fn take_radio_request(&self) -> Option<RadioRequest> {
@@ -703,8 +686,8 @@ impl YouTubePlayer {
     /// unstarted, cued or buffering reads as that position, so it never overwrites the saved one.
     /// An error follows [`error_rule`]; the [`MARKS_IN_A_ROW`]th song marked in a row stops the queue. A
     /// PLAYING report clears the item's mark, and saves the queue when the last save is
-    /// [`PLAYING_SAVE_MS`] old. A report of an ad holds the clock where the song is, and says nothing about
-    /// the song.
+    /// [`PLAYING_SAVE_MS`] old. A report of an ad holds the clock where the song is by then, and says
+    /// nothing about the song.
     pub fn report(&self, mut report: PlayerReport) {
         self.step(|inner, fx| {
             if !inner.frame_ready
@@ -713,22 +696,22 @@ impl YouTubePlayer {
             {
                 return;
             }
+            if report.error.is_some() && report.load_id.is_some_and(|load| load != inner.loads) {
+                // A late error of an earlier load (the frame named it by the player's data): never
+                // the current item's.
+                tracing::info!(load = ?report.load_id, current = inner.loads, error = ?report.error, "an error of an earlier load: dropped");
+                return;
+            }
             inner.ad = report.ad;
             if report.ad {
-                // The rest may be the ad's: the song is where it was, and keeps what is known of it.
-                report.position_ms = inner.queue.position_ms;
+                // The rest may be the ad's: the song is where it got to by now, and keeps what is known of it.
+                report.position_ms = inner.last.as_ref().map_or(inner.queue.position_ms, |last| position_at(last, inner.stalled, report.position_at_ms));
                 report.duration_ms = inner.queue.current.and_then(|index| inner.queue.items[index].duration_ms);
                 report.rate_permille = inner.last.as_ref().and_then(|last| last.rate_permille);
                 (report.title, report.author, report.error, report.error_code) = (None, None, None, None);
                 if report.state == ReportedState::Ended {
                     report.state = ReportedState::Buffering; // the ad ended: the song is about to go on
                 }
-            }
-            if report.error.is_some() && report.load_id.is_some_and(|load| load != inner.loads) {
-                // A late error of an earlier load (the frame named it by the player's data): never
-                // the current item's.
-                tracing::info!(load = ?report.load_id, current = inner.loads, error = ?report.error, "an error of an earlier load: dropped");
-                return;
             }
             if matches!(inner.status, PlayerStatus::Failed { .. }) && report.error.is_none() && (report.ad || report.state != ReportedState::Playing) {
                 return; // a failure lasts until the next `Load`, or until the song plays
@@ -759,7 +742,6 @@ impl YouTubePlayer {
             // The anti-bot screen's second form: still unstarted, with nothing but unstarted and
             // buffering since the `Load`, `UNSTARTED_LIMIT_MS` after it. It stops like the first form.
             // The count runs only while a play is wanted (`unstarted_since`), and not over an ad.
-            let had_started = inner.started;
             match report.state {
                 _ if report.ad => inner.unstarted_since = inner.unstarted_since.map(|_| fx.now),
                 ReportedState::Unstarted | ReportedState::Buffering => {}
@@ -784,12 +766,7 @@ impl YouTubePlayer {
             if fill_item(inner, &report, author) {
                 inner.save(fx);
             }
-            inner.paused_there = match report.state {
-                _ if report.ad => false,
-                ReportedState::Playing | ReportedState::Ended => false,
-                ReportedState::Paused if had_started && inner.last.as_ref().is_some_and(|last| matches!(last.state, ReportedState::Playing | ReportedState::Buffering) && !last.ad) => true,
-                _ => inner.paused_there,
-            };
+            inner.intent.report(&report);
             let (was_paused, saved_position) = (inner.status == PlayerStatus::Paused, inner.queue.position_ms);
             inner.queue.position_ms = report.position_ms;
             match report.state {
@@ -802,7 +779,6 @@ impl YouTubePlayer {
                 ReportedState::Playing => {
                     inner.status = PlayerStatus::Playing;
                     if !report.ad {
-                        inner.play_wanted |= report.position_at_ms >= inner.pause_sent_at_ms + PAUSE_SETTLE_MS;
                         inner.marks = 0;
                     }
                     // It plays, so it is playable (a mark from a passing condition goes); and a kill
@@ -916,7 +892,6 @@ impl YouTubePlayer {
             inner.frame_ready = true;
             let load = inner.pending.take().or_else(|| {
                 let video_id = inner.current_id()?;
-                inner.want(false);
                 Some(PlayerCommand::Load { video_id, play: false, start_ms: inner.queue.position_ms, load_id: 0 })
             });
             if let Some(load) = load {

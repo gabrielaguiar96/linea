@@ -1,6 +1,7 @@
 //! Linea's own YouTube player (plan 5): the local queue, and the player as a now-playing source
 //! fed by the frame's reports. Pure logic: the app turns `PlayerCommand`s into the frame's calls.
 
+mod intent;
 mod queue;
 mod source;
 #[cfg(test)]
