@@ -2635,6 +2635,28 @@ fn removing_a_song_asked_to_play_before_the_frame_is_up_plays_the_next() {
     }
 }
 
+/// A play over a song that ended plays it again: until it does, the queue is not at its end any more.
+#[test]
+fn a_song_asked_to_play_again_after_its_end_goes_on() {
+    let ended = || {
+        let rig = playing(&["a"], 0);
+        let request = rig.player.take_radio_request().unwrap().id;
+        rig.player.report(report("a", ReportedState::Ended, 200_000, T));
+        assert_eq!(rig.player.state().status, PlayerStatus::Ended);
+        (rig, request)
+    };
+    let (rig, _) = ended();
+    rig.player.add(items(&["b"]), false, false);
+    assert!(rig.player.act(PlaybackAction::Play, T));
+    rig.player.queue(QueueOp::Remove { index: 0 });
+    assert_eq!(rig.take(), [PlayerCommand::Play, load("b", true, 0)]);
+    let (rig, request) = ended();
+    assert!(rig.player.act(PlaybackAction::Play, T));
+    rig.player.radio(request, Ok(items(&["r1"])));
+    assert_eq!(rig.take(), [PlayerCommand::Play], "the radio does not take the place of the song played again");
+    assert_eq!(drawn(&rig.player.state()), "[a] | r1");
+}
+
 /// An end, or a failure, is where the queue stopped: removing that song only cues the next one.
 #[test]
 fn removing_a_song_that_ended_or_failed_only_cues_the_next() {

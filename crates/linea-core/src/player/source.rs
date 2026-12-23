@@ -212,6 +212,9 @@ impl Inner {
                     if !self.started {
                         self.unstarted_since = Some(fx.now);
                     }
+                    if self.status == PlayerStatus::Ended {
+                        self.status = PlayerStatus::Loading; // it plays again: the queue is not at its end
+                    }
                     fx.commands.push(command);
                 } else if let Some(PlayerCommand::Load { play, .. }) = &mut self.pending {
                     *play = true;
