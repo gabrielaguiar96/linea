@@ -29,7 +29,8 @@
    * height: the row is the title's line (`LIST.titleLine`), so the two baselines are 16 px apart as drawn,
    * and the ＋ hangs over it, lifted `SEARCH.addLift` so it clears the detail's ink. In a row under 296 px (the
    * panel beside the video under 320, the lists side by side at 640) the title would keep under 100 px beside
-   * it and a one-word title was cut: the ＋ goes under the text, as the queue's ↑ ↓ ✕ do.
+   * it and a one-word title was cut: the ＋ goes under the text, as the queue's ↑ ↓ ✕ do. The channel still shows
+   * there; only a row under 240 px has no room for it, and says it in its `title` and its name.
    *
    * The play button is an empty button that covers the whole row, laid under the row's content (the content
    * lets the pointer through to it), because a button cannot hold another button, the ＋. The thumbnail,
@@ -43,6 +44,8 @@
   /** The row's own numbers (the lists' are `LIST`'s and `SEARCH`'s): the 10 px sides and the 8 px above and below make its 88. */
   const ROW = { gap: 12, paddingX: 10, paddingY: LIST.rowPadY, addGap: 8, addIcon: 12 } as const;
 
+  /** The row's whole text, cut or not: a narrow row shows a cut title, and the narrowest no channel. */
+  const whole = $derived([result.title, result.channel].filter(Boolean).join(" · "));
   let hovering = $state(false);
   let thumb = $state<string | null>(null);
   /** A song's blurred copy, blurred on a canvas (`songArt.ts` says why never by a CSS `filter`). */
@@ -95,7 +98,7 @@
   onmouseenter={() => (hovering = true)}
   onmouseleave={() => (hovering = false)}
 >
-  <button class="row__play" type="button" aria-label="{t('play')}: {result.title}" data-action="resultPlay" onclick={onPlay}></button>
+  <button class="row__play" type="button" aria-label="{t('play')}: {whole}" title={whole} data-action="resultPlay" onclick={onPlay}></button>
   <span class="row__body">
     <span class="row__thumb" style:width="{THUMB.width}px" style:height="{THUMB.height}px" style:border-radius="{LIST.thumbRadius}px" data-thumb>
       {#if thumb && result.kind === "song"}
@@ -283,13 +286,26 @@
     }
   }
   /* A row under 296 px (276 in its 10 px sides): the ＋ under the text, whose lines take the whole width, and
-     the row's sides give 6 and 8 px to it. The detail is the kind and the length: the channel would keep a
-     letter or none. The length is always whole; the kind gives way to one of an hour or more. */
+     the row's sides give 6 and 8 px to it. */
   @container (max-width: 275px) {
     .row__body {
       gap: 8px;
       margin: 0 -8px 0 -6px;
     }
+    .has-add .row__text {
+      padding-bottom: calc(var(--add) + 4px);
+    }
+    .row__add {
+      position: absolute;
+      top: auto;
+      bottom: 0;
+      left: calc(var(--thumb) + 8px);
+    }
+  }
+  /* A row under 240 px (220 in its 10 px sides), as the queue's: the detail is the kind and the length, since the
+     channel would keep a letter or none; it is in the row's `title` and name. The length is always whole; the kind
+     gives way to one of an hour or more. */
+  @container (max-width: 219px) {
     .row__kind {
       flex: 0 1 auto;
       min-width: 0;
@@ -302,15 +318,6 @@
     .row__channel,
     .row__before {
       display: none;
-    }
-    .has-add .row__text {
-      padding-bottom: calc(var(--add) + 4px);
-    }
-    .row__add {
-      position: absolute;
-      top: auto;
-      bottom: 0;
-      left: calc(var(--thumb) + 8px);
     }
   }
 </style>

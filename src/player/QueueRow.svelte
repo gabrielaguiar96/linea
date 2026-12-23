@@ -58,6 +58,8 @@
   /** The row's own numbers (the list's numbers are `LIST`'s). */
   const ROW = { gap: 12, paddingX: 10, paddingY: LIST.rowPadY, controlSize: LIST.controlBox, controlIcon: 12, nowIcon: 16 } as const;
 
+  /** The row's whole text, cut or not: the narrowest row shows no channel. */
+  const whole = $derived([title, detail].filter(Boolean).join(" · "));
   let hovering = $state(false);
   let thumb = $state<string | null>(null);
 
@@ -102,7 +104,7 @@
   onmouseenter={() => (hovering = true)}
   onmouseleave={() => (hovering = false)}
 >
-  <button class="row__main" type="button" style:--gap="{ROW.gap}px" aria-label="{t('play')}: {title}" data-action="queuePlay" onclick={onPlay}>
+  <button class="row__main" type="button" style:--gap="{ROW.gap}px" aria-label="{t('play')}: {whole}" title={whole} data-action="queuePlay" onclick={onPlay}>
     <span class="row__thumb" style:width="{THUMB.width}px" style:height="{THUMB.height}px" style:border-radius="{LIST.thumbRadius}px" data-thumb>
       {#if thumb}<img src={thumb} alt="" />{/if}
     </span>
@@ -273,7 +275,7 @@
     }
   }
   /* A row under 240 px (220 in its 10 px sides: the 248 px panel beside the video): the gap and the right side
-     give 12 px to the text, and the detail is the length alone, as the channel would keep a letter. */
+     give 12 px to the text, and the detail is the length alone, as the channel would keep a letter; it is in the row's `title` and name. */
   @container (max-width: 219px) {
     .row__main {
       gap: 8px;
