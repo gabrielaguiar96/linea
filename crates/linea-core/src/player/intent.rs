@@ -17,10 +17,17 @@ pub(super) struct Intent {
     settling_since: Option<u64>,
     /// The song played since its `Load`: only then is a PAUSED a pause. A load that never plays may read so too.
     played: bool,
-    /// When the player said it paused (moved on by an ad since: its time is not the pause's), until a later
-    /// report of the song shows that it stays so. A browser pauses a video that reaches its end right before it
-    /// says so: that pause is nobody's.
-    just_paused: Option<u64>,
+    just_paused: Option<JustPaused>,
+}
+
+/// The player said it paused less than [`SETTLE_MS`] ago, not counting the time of an ad since. A browser pauses
+/// a video that reaches its end right before it says so: when the end comes this soon, that pause is nobody's.
+#[derive(Debug, Clone, Copy)]
+struct JustPaused {
+    /// When it said so, or the last report of an ad since.
+    since_ms: u64,
+    /// The last report was of an ad.
+    in_ad: bool,
 }
 
 impl Intent {
@@ -44,15 +51,20 @@ impl Intent {
     /// A report of the current load. One of an ad says nothing about the song, one way or the other.
     pub(super) fn report(&mut self, report: &PlayerReport) {
         let at_ms = report.position_at_ms;
+        self.just_paused = self.just_paused.filter(|paused| (paused.in_ad && report.ad) || at_ms < paused.since_ms + SETTLE_MS);
+        if let Some(paused) = &mut self.just_paused {
+            paused.in_ad = report.ad;
+            if report.ad {
+                paused.since_ms = at_ms;
+            }
+        }
         if report.ad {
-            self.just_paused = self.just_paused.map(|_| at_ms);
             return;
         }
         if report.state == ReportedState::Ended {
             self.plays |= self.just_paused.take().is_some();
             return;
         }
-        self.just_paused = self.just_paused.filter(|&since| at_ms < since + SETTLE_MS);
         let plays = match report.state {
             ReportedState::Playing => true,
             ReportedState::Paused | ReportedState::Cued => false,
@@ -65,7 +77,7 @@ impl Intent {
         if plays {
             (self.plays, self.played, self.just_paused) = (true, true, None);
         } else if self.plays && self.played {
-            (self.plays, self.just_paused) = (false, Some(at_ms));
+            (self.plays, self.just_paused) = (false, Some(JustPaused { since_ms: at_ms, in_ad: false }));
         }
     }
 }
@@ -182,6 +194,11 @@ mod tests {
             intent.goes_on()
         };
         assert!(ended(paused(None), T + 5_004));
+        assert!(ended(paused(None), T + 5_000 + SETTLE_MS - 1));
+        assert!(!ended(paused(None), T + 5_000 + SETTLE_MS), "a pause that lasted, though nothing was read in between");
+        let mut long_before_an_ad = paused(None);
+        long_before_an_ad.report(&report(ReportedState::Playing, T + 5_000 + SETTLE_MS, true));
+        assert!(!ended(long_before_an_ad, T + 5_000 + SETTLE_MS + 4), "nor does an ad after it bring it back");
         let mut read_twice = paused(None);
         read_twice.report(&report(ReportedState::Paused, T + 5_002, false));
         assert!(ended(read_twice, T + 5_004), "the timer's reading between the two");
