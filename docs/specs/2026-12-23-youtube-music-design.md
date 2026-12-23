@@ -23,7 +23,11 @@ A referência é `assets/2026-12-23-youtube-music/prototipo.html` (clicável; ca
 5. **Minimizar** só minimiza, e a música continua. O mini-player de vídeo saiu.
 6. **Reprodução automática** ligada, com botão na fila que o Linea lembra. O que entra com + toca antes das automáticas; escolher uma música na busca ou no início troca as automáticas; desligar tira as que esperam; limpar a fila não muda o botão; 5 músicas seguidas que não tocam param a fila com um aviso. [dono]
 
-**Qual tela abre** [autor]: com algo tocando em qualquer player, a letra, como hoje. Sem nada tocando, o Início, no lugar de "Nada tocando". O modo Acompanhar não muda.
+**Qual tela abre** [autor, a confirmar pelo dono]: ao abrir o app sem nada tocando, o Início. Com algo tocando em qualquer player, a letra, como hoje, e a casinha leva ao Início. Quando outro player para, fica a tela compacta "Nada tocando", com o botão que leva ao Início: a janela, que está sempre na frente, não cresce sozinha.
+
+**Fechar (X)** [autor, a confirmar pelo dono]: continua parando a música, como decidido em 2026-12-08. Só minimizar mudou.
+
+**Cartões de álbum, playlist e mix** [autor]: são a maior parte do Início de quem entrou (medido: 44 de 53) e tocam como os de música. O clique toca a primeira faixa, e as outras entram na fila como escolhidas.
 
 **Clipe ou capa** [autor]: com clipe, o vídeo; faixa só de áudio mostra a nossa capa no mesmo lugar, nunca um vídeo parado.
 
@@ -47,10 +51,13 @@ Sonda `src-tauri/examples/ytm_probe.rs`, branch `spike/ytmusic-engine`:
 | Minimizado, escondido e fora da janela | sim, no tempo do relógio | sim, 25 s cada | falta |
 | Anúncio | aparece, com o botão de pular | nenhum, em 2 músicas | falta |
 | Login continua depois de fechar | não medido | sim | falta |
-| Início e músicas parecidas (50) | sim | sim | sim |
+| Início e músicas parecidas (50), sem conta | sim | sim | sim |
+| Início **da conta** | não se aplica | sim, mas só pelos pedidos da própria página | falta |
 
 - No macOS o identificador padrão do WKWebView recebe "não está otimizado para seu navegador"; com o do Safari a página abre.
 - O vídeo só enche o lugar com segurança na camada do topo da página (`popover`): um ancestral com `transform` desloca o `position: fixed`. O conserto passou no Linux; falta repetir no macOS.
+- Um pedido feito pelo nosso script com a sessão da página volta 200, mas **deslogado** (`logged_in: 0`), com o Início genérico. O da conta vem no pedido que a própria página faz (`logged_in: 1`) e nos dados das prateleiras que ela monta (5 prateleiras: 20 músicas, 22 álbuns, 7 playlists e 4 vídeos).
+- Ao abrir logada, a página já chega com a última música carregada, pausada. O Linea nunca a toca sem um clique.
 - O login por código do YouTube de TV funcionou, mas a página para de tocar minimizada. Fora.
 
 ## 4. Abordagens
@@ -61,13 +68,14 @@ Sonda `src-tauri/examples/ytm_probe.rs`, branch `spike/ytmusic-engine`:
 ## 5. Como funciona
 - **A página** é um webview filho da janela principal, com `music.youtube.com`. Não tem acesso a nenhum comando do Linea: o Rust pergunta, ela responde.
 - **Um dono por decisão.** A fila é do `YouTubePlayer` (`linea-core`), que já existe; a página só toca o que ele manda e nunca avança sozinha. A busca continua a do Rust. Início e músicas parecidas vêm da página, porque dependem da conta.
-- **Depois do login, todo pedido é da própria página.** O Linea não lê, guarda nem registra cookie, senha, token, nome, e-mail ou foto. Sabe só se há alguém logado.
+- **O que depende da conta sai do que a própria página pede e recebe.** O Linea lê a resposta dentro da página e não monta pedido com a sessão da pessoa, porque isso exigiria ler um cookie. Ele não lê, guarda nem registra cookie, senha, token, nome, e-mail ou foto. Sabe só se há alguém logado.
 - **O Início guardado** (títulos, artistas, ids e endereços de imagem) fica no computador e é apagado ao sair. Nunca vai para o log.
 - **A página só existe quando precisa:** nasce ao abrir o Início ou tocar. Quem só acompanha outro player não paga por ela.
+- **A página fica por cima de tudo na janela** (é um webview filho). Por isso sai da vista no Início, com a folha de entrar aberta e em qualquer tela que não seja a de tocar.
 
 ## 6. Riscos aceitos [dono: informado em 2026-12-23]
 - Os termos do YouTube proíbem acesso automatizado e contornar partes do serviço; controlar a página e esconder partes dela pode ser enquadrado aí. O YouTube pode pedir a retirada.
 - Uma mudança no site pode quebrar o player até uma versão nova. O modo Acompanhar não depende dele.
 
 ## 7. Fora
-Biblioteca, playlists, curtir, várias contas, letra do YouTube Music, baixar, login de TV, e tocar Spotify ou Apple Music dentro do Linea.
+Biblioteca, abrir a página de um álbum ou playlist, editar playlists, curtir, várias contas, letra do YouTube Music, baixar, login de TV, e tocar Spotify ou Apple Music dentro do Linea.
