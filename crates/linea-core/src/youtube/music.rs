@@ -97,12 +97,17 @@ pub(crate) fn kind_of(video_type: &str) -> Option<ResultKind> {
     }
 }
 
+/// The type YouTube Music gives the video a `watchEndpoint` plays ([`kind_of`]).
+pub(crate) fn video_type(watch: &Value) -> Option<&str> {
+    watch.pointer("/watchEndpointMusicSupportedConfigs/watchEndpointMusicConfig/musicVideoType")?.as_str()
+}
+
 /// The song or video a `{"runs": [...]}` title links to: the first run's watch endpoint, as
 /// (id, kind). `None` when it links nowhere to watch, or to a type [`kind_of`] leaves out.
 fn watched(title: &Value) -> Option<(String, ResultKind)> {
     let watch = title["runs"].as_array()?.iter().find_map(|run| run["navigationEndpoint"].get("watchEndpoint"))?;
     let id = watch["videoId"].as_str().filter(|id| !id.is_empty())?;
-    let kind = kind_of(watch.pointer("/watchEndpointMusicSupportedConfigs/watchEndpointMusicConfig/musicVideoType")?.as_str()?)?;
+    let kind = kind_of(video_type(watch)?)?;
     Some((id.to_string(), kind))
 }
 
@@ -158,7 +163,7 @@ pub(crate) struct Details {
 }
 
 impl Details {
-    fn result(&self, video_id: String, kind: ResultKind) -> SearchResult {
+    pub(crate) fn result(&self, video_id: String, kind: ResultKind) -> SearchResult {
         SearchResult {
             video_id,
             title: self.title.clone(),
@@ -186,17 +191,18 @@ pub(crate) fn panel(renderer: &Value) -> Option<(String, Details)> {
     Some((id, details))
 }
 
-/// The videos a `music/get_queue` answer describes, by id. Each one comes either alone
-/// (`playlistPanelVideoRenderer`) or as the primary of a song and its video
-/// (`playlistPanelVideoWrapperRenderer`). No `queueDatas`: `Changed`.
+/// The `playlistPanelVideoRenderer` of one queue entry, which comes either alone or as the primary of a
+/// song and its video (`playlistPanelVideoWrapperRenderer`). `None` for any other entry.
+pub(crate) fn panel_in(entry: &Value) -> Option<&Value> {
+    entry.get("playlistPanelVideoRenderer").or_else(|| entry.pointer("/playlistPanelVideoWrapperRenderer/primaryRenderer/playlistPanelVideoRenderer"))
+}
+
+/// The videos a `music/get_queue` answer describes, by id ([`panel_in`]). No `queueDatas`: `Changed`.
 pub(crate) fn details_in(answer: &Value) -> Result<HashMap<String, Details>, SearchError> {
     let queue = answer["queueDatas"].as_array().ok_or(SearchError::Changed)?;
     Ok(queue
         .iter()
-        .filter_map(|data| {
-            let content = &data["content"];
-            content.get("playlistPanelVideoRenderer").or_else(|| content.pointer("/playlistPanelVideoWrapperRenderer/primaryRenderer/playlistPanelVideoRenderer"))
-        })
+        .filter_map(|data| panel_in(&data["content"]))
         .filter_map(panel)
         .collect())
 }

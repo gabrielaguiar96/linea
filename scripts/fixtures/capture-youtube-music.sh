@@ -1,14 +1,19 @@
 #!/bin/sh
-# Records real YouTube Music search answers, trimmed, as the linea-core youtube fixtures. Public
-# metadata only (ids, titles, artists, lengths, thumbnails), no lyrics. Run it from a residential IP:
-# YouTube answers datacenter IPs with an anti-bot page. Needs curl and jq.
+# Records real YouTube Music answers, trimmed, as the linea-core youtube fixtures. Signed out, with no
+# cookie: public metadata only (ids, titles, artists, lengths, thumbnails), no lyrics and nothing of the
+# visitor (each trim lists what it keeps). Run it from a residential IP: YouTube answers datacenter IPs
+# with an anti-bot page. Needs curl and jq.
 #   ytm-search-exhibitionism.json  "exhibitionism": an album card, songs, videos, artists, playlists,
 #                                  albums, podcast episodes and profiles, in YouTube Music's order
 #   ytm-queue-exhibitionism.json   `music/get_queue` for its songs and videos, plus a live stream
 #                                  (its length is not a duration)
 #   ytm-search-rebecca.json        "Rebecca Black Exhibitionism": a video card first
 #   ytm-queue-rebecca.json         `music/get_queue` for its songs and videos
-# Names given as arguments (exhibitionism, rebecca) capture only those; none, all of them.
+#   ytm-home-signed-out.json       `browse` of the Home nobody is signed in to: at most 6 cards per shelf
+#   ytm-next-radio.json            `next` for the radio of the song "exhibitionism" finds: its first 8 songs
+#   ytm-next-album.json            `next` for the album card "exhibitionism" finds, by its playlist id
+# The Home of an account is never captured: `ytm-home-account.json` is written by hand.
+# Names given as arguments (exhibitionism, rebecca, home, radio, album) capture only those; none, all of them.
 # The client version is the one the code sends (YOUTUBE_MUSIC_CLIENT_VERSION in music.rs).
 set -eu
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -53,6 +58,43 @@ def panel: {videoId, title: {runs: [.title.runs[]? | {text}]}, shortBylineText: 
   if .playlistPanelVideoRenderer then {playlistPanelVideoRenderer: (.playlistPanelVideoRenderer | panel)}
   else {playlistPanelVideoWrapperRenderer: {primaryRenderer: {playlistPanelVideoRenderer: (.playlistPanelVideoWrapperRenderer.primaryRenderer.playlistPanelVideoRenderer | panel)}}} end)}]}'
 
+# The Home: per shelf its title and first cards; per card its texts, picture, and what a click and the play
+# button open. A shelf or a card of another kind stays as an empty object.
+trim_home='
+def endpoint: (.watchEndpoint // empty | {watchEndpoint: {videoId, watchEndpointMusicSupportedConfigs: {watchEndpointMusicConfig: {musicVideoType: .watchEndpointMusicSupportedConfigs.watchEndpointMusicConfig.musicVideoType}}}}),
+  (.watchPlaylistEndpoint // empty | {watchPlaylistEndpoint: {playlistId}}),
+  (.browseEndpoint // empty | {browseEndpoint: {browseId, browseEndpointContextSupportedConfigs: {browseEndpointContextMusicConfig: {pageType: .browseEndpointContextSupportedConfigs.browseEndpointContextMusicConfig.pageType}}}});
+def runs: {runs: [.runs[]? | {text} + (if .navigationEndpoint then {navigationEndpoint: (.navigationEndpoint | endpoint)} else {} end)]};
+def picture: {musicThumbnailRenderer: {thumbnail: {thumbnails: [.musicThumbnailRenderer.thumbnail.thumbnails[]? | {url, width, height}]}}};
+def overlay: {musicItemThumbnailOverlayRenderer: {content: {musicPlayButtonRenderer: {playNavigationEndpoint:
+  (.musicItemThumbnailOverlayRenderer.content.musicPlayButtonRenderer.playNavigationEndpoint | endpoint)}}}};
+def card:
+  if .musicTwoRowItemRenderer then {musicTwoRowItemRenderer: (.musicTwoRowItemRenderer | {title: (.title | runs), subtitle: (.subtitle | runs),
+    navigationEndpoint: (.navigationEndpoint | endpoint), thumbnailRenderer: (.thumbnailRenderer | picture)}
+    + (if .thumbnailOverlay then {thumbnailOverlay: (.thumbnailOverlay | overlay)} else {} end))}
+  elif .musicResponsiveListItemRenderer then {musicResponsiveListItemRenderer: (.musicResponsiveListItemRenderer | {thumbnail: (.thumbnail | picture),
+    flexColumns: [.flexColumns[] | {musicResponsiveListItemFlexColumnRenderer: {text: (.musicResponsiveListItemFlexColumnRenderer.text | runs)}}]}
+    + (if .overlay then {overlay: (.overlay | overlay)} else {} end))}
+  else {(keys[0]): {}} end;
+{contents: {singleColumnBrowseResultsRenderer: {tabs: [{tabRenderer: {content: {sectionListRenderer: {contents:
+  [.contents.singleColumnBrowseResultsRenderer.tabs[0].tabRenderer.content.sectionListRenderer.contents[] |
+    if .musicCarouselShelfRenderer then {musicCarouselShelfRenderer: {
+      header: {musicCarouselShelfBasicHeaderRenderer: {title: {runs: [.musicCarouselShelfRenderer.header.musicCarouselShelfBasicHeaderRenderer.title.runs[] | {text}]}}},
+      contents: [.musicCarouselShelfRenderer.contents[:6][] | card]}}
+    else {(keys[0]): {}} end]}}}}]}}}'
+# A `next` answer: the queue it opens, its first $max entries.
+trim_next='
+def panel: {videoId, title: {runs: [.title.runs[]? | {text}]}, shortBylineText: {runs: [.shortBylineText.runs[]? | {text}]},
+  thumbnail: {thumbnails: [.thumbnail.thumbnails[]? | {url, width, height}]},
+  navigationEndpoint: {watchEndpoint: {videoId: .navigationEndpoint.watchEndpoint.videoId, watchEndpointMusicSupportedConfigs: {watchEndpointMusicConfig:
+    {musicVideoType: .navigationEndpoint.watchEndpoint.watchEndpointMusicSupportedConfigs.watchEndpointMusicConfig.musicVideoType}}}}}
+  + (if .lengthText then {lengthText: {runs: [.lengthText.runs[]? | {text}]}} else {} end);
+{contents: {singleColumnMusicWatchNextResultsRenderer: {tabbedRenderer: {watchNextTabbedResultsRenderer: {tabs: [{tabRenderer: {content: {musicQueueRenderer: {content: {playlistPanelRenderer: {contents:
+  [.contents.singleColumnMusicWatchNextResultsRenderer.tabbedRenderer.watchNextTabbedResultsRenderer.tabs[0].tabRenderer.content.musicQueueRenderer.content.playlistPanelRenderer.contents[:$max][] |
+    if .playlistPanelVideoRenderer then {playlistPanelVideoRenderer: (.playlistPanelVideoRenderer | panel)}
+    elif .playlistPanelVideoWrapperRenderer then {playlistPanelVideoWrapperRenderer: {primaryRenderer: {playlistPanelVideoRenderer: (.playlistPanelVideoWrapperRenderer.primaryRenderer.playlistPanelVideoRenderer | panel)}}}
+    else {(keys[0]): {}} end]}}}}}}]}}}}}'
+
 fail() { echo "capture-youtube-music: $*" >&2; exit 1; }
 # Everything is written in a temporary folder and moved over the fixtures only when all of it
 # worked: a failed capture leaves the committed fixtures as they were.
@@ -67,15 +109,33 @@ capture() { # capture <name> <query> [extra id]
   call music/get_queue "$(jq -c '{videoIds: .}' "$tmp/$1-ids.json")" > "$tmp/$1-queue-raw.json" || fail "the queue of \"$2\" failed"
   jq -c "$trim_queue" "$tmp/$1-queue-raw.json" > "$tmp/ytm-queue-$1.json" || fail "the queue of \"$2\" is not in the known shape"
 }
-names="${*:-exhibitionism rebecca}"
+home() {
+  call browse '{"browseId": "FEmusic_home"}' > "$tmp/home-raw.json" || fail "the Home failed"
+  jq -c "$trim_home" "$tmp/home-raw.json" > "$tmp/ytm-home-signed-out.json" || fail "the Home is not in the known shape"
+}
+next() { # next <name> <body fields as JSON> <entries kept>
+  call next "$2" > "$tmp/$1-raw.json" || fail "the $1 failed"
+  jq -c --argjson max "$3" "$trim_next" "$tmp/$1-raw.json" > "$tmp/ytm-next-$1.json" || fail "the $1 is not in the known shape"
+}
+radio() { # the radio of "Exhibitionism", as YouTube Music's own page asks for it
+  next radio '{"videoId": "FbuYgl5iMrA", "playlistId": "RDAMVMFbuYgl5iMrA", "isAudioOnly": true, "enablePersistentPlaylistPanel": true}' 8
+}
+album() { # the album card of the search "exhibitionism", by the playlist its play button plays
+  call search '{"query": "exhibitionism"}' > "$tmp/album-search.json" || fail "the search \"exhibitionism\" failed"
+  id="$(jq -r '[.. | .musicCardShelfRenderer? | select(. != null) | .buttons[].buttonRenderer.command.watchPlaylistEndpoint.playlistId | select(. != null)][0] // empty' "$tmp/album-search.json")"
+  [ -n "$id" ] || fail "the search \"exhibitionism\" has no album card"
+  next album "$(jq -n --arg id "$id" '{playlistId: $id}')" 100
+}
+names="${*:-exhibitionism rebecca home radio album}"
 for name in $names; do
   case "$name" in
     exhibitionism) capture exhibitionism "exhibitionism" "$live" ;;
     rebecca) capture rebecca "Rebecca Black Exhibitionism" ;;
+    home | radio | album) "$name" ;;
     *) fail "unknown capture $name" ;;
   esac
 done
-for name in $names; do
-  for kind in search queue; do mv "$tmp/ytm-$kind-$name.json" "$dir/ytm-$kind-$name.json"; done
-  echo "wrote $dir/ytm-{search,queue}-$name.json (client $version)"
+for file in "$tmp"/ytm-*.json; do
+  mv "$file" "$dir/"
+  echo "wrote $dir/$(basename "$file") (client $version)"
 done

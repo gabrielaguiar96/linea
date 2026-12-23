@@ -1,7 +1,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use super::home::{shelves, HomeItem, HomeShelf, Opens};
 use super::music::*;
+use super::radio::songs;
 use super::videos::*;
 use super::*;
 
@@ -638,4 +640,206 @@ async fn live_video_search_finds_the_owners_official_video() {
     let results = searcher.search("HarryStylesVEVO Harry Styles - Coming Up Roses (Official Video)").await.unwrap();
     eprintln!("youtube video live search: {} results in {} ms: {:?}", results.len(), started.elapsed().as_millis(), ids(&results));
     assert_eq!(results.first().map(|r| r.video_id.as_str()), Some("M4qX5wzx-wY"), "{results:#?}");
+}
+
+// YouTube Music's Home and its queues: answers its own page gets, read without asking for anything.
+
+/// Real answers, signed out, trimmed by `scripts/fixtures/capture-youtube-music.sh`: the Home, the radio of
+/// "Exhibitionism" (its first 8 songs, the seed first) and the album "exhibitionism" finds, by playlist id.
+const HOME_SIGNED_OUT: &str = include_str!("fixtures/ytm-home-signed-out.json");
+const NEXT_RADIO: &str = include_str!("fixtures/ytm-next-radio.json");
+const NEXT_ALBUM: &str = include_str!("fixtures/ytm-next-album.json");
+/// An account's Home, written by hand with invented titles, never captured: songs, an album, mixes, a
+/// playlist, a video, and what Linea does not play (an episode, an artist, a podcast).
+const HOME_ACCOUNT: &str = include_str!("fixtures/ytm-home-account.json");
+
+fn json(text: &str) -> serde_json::Value {
+    serde_json::from_str(text).unwrap()
+}
+
+/// A Home answer with these sections.
+fn home_with(sections: Vec<serde_json::Value>) -> serde_json::Value {
+    serde_json::json!({"contents": {"singleColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": sections}}}}]}}})
+}
+
+fn shelf_with(title: &str, cards: Vec<serde_json::Value>) -> serde_json::Value {
+    serde_json::json!({"musicCarouselShelfRenderer": {"header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": title}]}}}, "contents": cards}})
+}
+
+/// The one card of the hand-written Home with this title.
+fn account_card(title: &str) -> serde_json::Value {
+    let home = json(HOME_ACCOUNT);
+    let sections = home.pointer("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents").unwrap();
+    let cards = sections.as_array().unwrap().iter().flat_map(|section| section["musicCarouselShelfRenderer"]["contents"].as_array().unwrap());
+    cards.filter(|card| card["musicTwoRowItemRenderer"]["title"]["runs"][0]["text"] == title).cloned().next().unwrap_or_else(|| panic!("no card {title}"))
+}
+
+/// A `next` answer with these queue entries.
+fn next_with(entries: Vec<serde_json::Value>) -> serde_json::Value {
+    next_queue(serde_json::json!({"content": {"playlistPanelRenderer": {"contents": entries}}}))
+}
+
+fn next_queue(queue: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({"contents": {"singleColumnMusicWatchNextResultsRenderer": {"tabbedRenderer": {"watchNextTabbedResultsRenderer": {"tabs": [{"tabRenderer": {"content": {"musicQueueRenderer": queue}}}]}}}}})
+}
+
+/// The entries of the real radio answer.
+fn radio_entries() -> Vec<serde_json::Value> {
+    let radio = json(NEXT_RADIO);
+    let queue = radio.pointer("/contents/singleColumnMusicWatchNextResultsRenderer/tabbedRenderer/watchNextTabbedResultsRenderer/tabs/0/tabRenderer/content/musicQueueRenderer");
+    queue.unwrap()["content"]["playlistPanelRenderer"]["contents"].as_array().unwrap().clone()
+}
+
+#[test]
+fn the_signed_out_home_has_songs_and_playlists() {
+    let home = shelves(&json(HOME_SIGNED_OUT)).unwrap();
+    assert!(home.len() >= 2, "{home:#?}");
+    assert!(home.iter().all(|shelf| !shelf.title.is_empty() && !shelf.items.is_empty()));
+    let items: Vec<&HomeItem> = home.iter().flat_map(|shelf| &shelf.items).collect();
+    assert!(items.iter().all(|item| !item.title.is_empty() && !item.detail.is_empty()), "{items:#?}");
+    assert!(items.iter().all(|item| item.thumbnail_url.as_deref().is_some_and(|url| url.starts_with("https://yt3.googleusercontent.com/"))));
+    let song = items.iter().find(|item| item.title == "Até Quando").expect("a song of the fixture");
+    assert_eq!(song.opens, Opens::Video { video_id: "W40W7L1fhUM".into(), kind: ResultKind::Song });
+    assert_eq!(song.detail, "Natanzinho Lima, Ronaldinho Gaúcho e Tu Musica", "the artists, without the play count");
+    assert!(song.thumbnail_url.as_deref().unwrap().contains("=w120-h120"), "the largest");
+    let list = items.iter().find(|item| item.title == "Sertanejo de boa").expect("a playlist of the fixture");
+    assert_eq!(list.opens, Opens::Collection { id: "RDCLAK5uy_kNueKS0Wo4zrtTFdYSa571cAP4a6z8GcA".into() }, "the playlist its play button plays, not its page (VLRD…)");
+    assert_eq!(list.detail, "Ana Castela, Lauana Prado, Matheus & Kauan, Jorge & Mateus");
+}
+
+#[test]
+fn an_accounts_home_keeps_what_plays_and_drops_the_rest() {
+    let home = shelves(&json(HOME_ACCOUNT)).unwrap();
+    let titles: Vec<&str> = home.iter().map(|shelf| shelf.title.as_str()).collect();
+    assert_eq!(titles, ["Ouça de novo", "Mixes para você", "Suas playlists", "Vídeos para você"], "the shelves of artists and podcasts end empty and go");
+    let song = |id: &str| Opens::Video { video_id: id.into(), kind: ResultKind::Song };
+    let collection = |id: &str| Opens::Collection { id: id.into() };
+    let cards = |shelf: &HomeShelf| shelf.items.iter().map(|item| (item.opens.clone(), item.title.clone(), item.detail.clone())).collect::<Vec<_>>();
+    let card = |opens: Opens, title: &str, detail: &str| (opens, title.to_string(), detail.to_string());
+    assert_eq!(
+        cards(&home[0]),
+        [
+            card(song("inventsong1"), "Janela Acesa", "Marés de Vidro"),
+            card(song("inventsong2"), "Trem das Nuvens", "Lia Quintal e Os Faróis"),
+            card(collection("OLAK5uy_invented001"), "Estação Clara", "Álbum • Lia Quintal"),
+        ]
+    );
+    assert_eq!(
+        cards(&home[1]),
+        [
+            card(collection("RDTMAK5uy_invented001"), "Mix de foco", "Marés de Vidro, Lia Quintal e outros"),
+            card(collection("RDAMVMinventsong1"), "Mix de Janela Acesa", "Mix • YouTube Music"),
+        ],
+        "a mix with a page of its own, and one that only plays"
+    );
+    assert_eq!(cards(&home[2]), [card(collection("PLinvented001"), "Domingo devagar", "Playlist • 12 músicas")]);
+    let clip = Opens::Video { video_id: "inventclip1".into(), kind: ResultKind::Video };
+    assert_eq!(cards(&home[3]), [card(clip, "Janela Acesa (Ao Vivo)", "Marés de Vidro")], "the episode beside it is left out");
+    assert_eq!(home[3].items[0].thumbnail_url.as_deref(), Some("https://i.ytimg.com/vi/inventclip1/hqdefault.jpg"));
+}
+
+#[test]
+fn a_home_of_only_artists_and_podcasts_is_empty_not_changed() {
+    let answer = home_with(vec![shelf_with("a", vec![account_card("Lia Quintal")]), shelf_with("b", vec![account_card("Rádio Farol"), account_card("Conversa sobre faróis")])]);
+    assert_eq!(shelves(&answer), Ok(vec![]));
+}
+
+#[test]
+fn an_empty_home_is_an_empty_list() {
+    assert_eq!(shelves(&home_with(vec![])), Ok(vec![]));
+    assert_eq!(shelves(&home_with(vec![shelf_with("a", vec![])])), Ok(vec![]));
+    assert_eq!(shelves(&home_with(vec![serde_json::json!({"musicTastebuilderShelfRenderer": {}})])), Ok(vec![]), "the signed-out page's taste picker");
+}
+
+#[test]
+fn an_unknown_home_is_changed_not_empty() {
+    for answer in ["{}", r#"{"contents":{"twoColumnBrowseResultsRenderer":{}}}"#, r#"{"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{}}}]}}}"#] {
+        assert_eq!(shelves(&json(answer)), Err(SearchError::Changed), "{answer}");
+    }
+    // The real Home with its shelves, its cards, or where a card leads, under names the parser does not know.
+    for (known, renamed) in [
+        (vec!["\"musicCarouselShelfRenderer\""], "\"musicNewShelfRenderer\""),
+        (vec!["\"musicTwoRowItemRenderer\"", "\"musicResponsiveListItemRenderer\""], "\"musicNewCardRenderer\""),
+        (vec!["\"navigationEndpoint\""], "\"onTap\""),
+        (vec!["\"musicCarouselShelfBasicHeaderRenderer\""], "\"musicNewHeaderRenderer\""),
+    ] {
+        let answer = known.iter().fold(HOME_SIGNED_OUT.to_string(), |text, known| text.replace(known, renamed));
+        assert_eq!(shelves(&json(&answer)), Err(SearchError::Changed), "{renamed}");
+    }
+    // One shelf it can read is a Home, whatever comes with it.
+    let answer = home_with(vec![serde_json::json!({"musicNewShelfRenderer": {}}), shelf_with("a", vec![account_card("Domingo devagar"), serde_json::json!({"musicNewCardRenderer": {}})])]);
+    let home = shelves(&answer).unwrap();
+    assert_eq!((home.len(), home[0].items.len()), (1, 1));
+}
+
+/// An album card whose play button plays nothing (not released yet, say) opens nothing in Linea.
+#[test]
+fn a_collection_without_a_play_button_is_left_out() {
+    let mut card = account_card("Estação Clara");
+    card["musicTwoRowItemRenderer"].as_object_mut().unwrap().remove("thumbnailOverlay");
+    let home = shelves(&home_with(vec![shelf_with("a", vec![card, account_card("Domingo devagar")])])).unwrap();
+    assert_eq!(home[0].items.iter().map(|item| item.title.as_str()).collect::<Vec<_>>(), ["Domingo devagar"]);
+}
+
+/// The Home is kept on disk (`home.json`) and read back, and the page reads it.
+#[test]
+fn the_home_keeps_its_wire_names() {
+    let home = shelves(&json(HOME_ACCOUNT)).unwrap();
+    let wire = serde_json::to_value(&home).unwrap();
+    assert_eq!(wire[0]["items"][0]["opens"], serde_json::json!({"type": "video", "videoId": "inventsong1", "kind": "song"}));
+    assert_eq!(wire[0]["items"][2]["opens"], serde_json::json!({"type": "collection", "id": "OLAK5uy_invented001"}));
+    assert!(wire[0]["items"][0]["thumbnailUrl"].is_string());
+    assert_eq!(serde_json::from_value::<Vec<HomeShelf>>(wire).unwrap(), home);
+}
+
+#[test]
+fn a_radio_is_its_songs_without_the_seed() {
+    let radio = songs(&json(NEXT_RADIO), Some("FbuYgl5iMrA")).unwrap();
+    assert_eq!(ids(&radio), ["JIymmK5-2Is", "FXk4oLgkKL0", "0YBrPK7Ro_w", "nyNm-dVBMoo", "jT2GwoGj8i8", "nt9eiOrDdL0", "9KcnxA36s04"]);
+    let first = &radio[0];
+    assert_eq!((first.title.as_str(), first.channel.as_str(), first.kind), ("Pistol", "Rebecca Black", ResultKind::Song));
+    assert_eq!(first.duration_ms, 195_000);
+    assert!(first.thumbnail_url.as_deref().is_some_and(|url| url.contains("=w544-h544")));
+    // The seed goes wherever it is, and a radio of nothing else is empty.
+    let mut entries = radio_entries();
+    entries.push(entries[0].clone());
+    assert!(!ids(&songs(&next_with(entries.clone()), Some("FbuYgl5iMrA")).unwrap()).contains(&"FbuYgl5iMrA"));
+    assert_eq!(songs(&next_with(vec![entries[0].clone()]), Some("FbuYgl5iMrA")), Ok(vec![]));
+}
+
+#[test]
+fn a_collection_is_all_its_tracks_in_order() {
+    let album = songs(&json(NEXT_ALBUM), None).unwrap();
+    assert_eq!(album.len(), 12, "the automix entry after the last track is no song");
+    assert_eq!((album[0].video_id.as_str(), album[0].title.as_str(), album[0].kind), ("pu21o4LGtKs", "Anaheim Star", ResultKind::Video));
+    assert_eq!((album[11].video_id.as_str(), album[11].duration_ms), ("WcHW89jq1kk", 230_000));
+    // Without a seed nothing is taken out, and a playlist that has a song twice plays it twice.
+    let mut entries = radio_entries();
+    entries.push(entries[0].clone());
+    assert_eq!(songs(&next_with(entries), None).unwrap().len(), 9);
+}
+
+#[test]
+fn songs_come_from_the_wrapper_too_and_streams_and_episodes_are_left_out() {
+    let entries = radio_entries();
+    let wrapped = serde_json::json!({"playlistPanelVideoWrapperRenderer": {"primaryRenderer": entries[1], "counterpart": [{"counterpartRenderer": entries[2]}]}});
+    let mut stream = entries[3].clone();
+    stream["playlistPanelVideoRenderer"].as_object_mut().unwrap().remove("lengthText");
+    let mut episode = entries[4].clone();
+    *episode.pointer_mut("/playlistPanelVideoRenderer/navigationEndpoint/watchEndpoint/watchEndpointMusicSupportedConfigs/watchEndpointMusicConfig/musicVideoType").unwrap() = "MUSIC_VIDEO_TYPE_PODCAST_EPISODE".into();
+    assert_eq!(ids(&songs(&next_with(vec![wrapped, stream.clone(), episode.clone()]), None).unwrap()), ["JIymmK5-2Is"], "the song, not its video");
+    assert_eq!(songs(&next_with(vec![stream, episode]), None), Ok(vec![]), "known, and nothing Linea plays");
+}
+
+#[test]
+fn an_unknown_queue_is_changed_not_empty() {
+    assert_eq!(songs(&json("{}"), None), Err(SearchError::Changed));
+    assert_eq!(songs(&next_queue(serde_json::json!({"content": {"newPanelRenderer": {}}})), None), Err(SearchError::Changed));
+    for (known, renamed) in [("\"playlistPanelVideoRenderer\"", "\"newVideoRenderer\""), ("\"musicVideoType\"", "\"newVideoType\"")] {
+        assert_eq!(songs(&json(&NEXT_RADIO.replace(known, renamed)), None), Err(SearchError::Changed), "{renamed}");
+    }
+    // What YouTube Music answers for a playlist it does not have (measured): the queue, with no content.
+    assert_eq!(songs(&next_queue(serde_json::json!({"header": {}})), None), Ok(vec![]));
+    assert_eq!(songs(&next_with(vec![]), None), Ok(vec![]));
+    assert_eq!(songs(&next_with(vec![serde_json::json!({"automixPreviewVideoRenderer": {}})]), None), Ok(vec![]));
 }
