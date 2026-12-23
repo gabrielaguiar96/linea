@@ -353,8 +353,9 @@ impl Gate {
     /// The cover still in its place, then the song's first frame, twice each way: the page already over
     /// the cover, transparent until that frame ("place"), or brought in from out of the window ("move").
     fn swap(&mut self) -> tauri::Result<()> {
-        self.at_home()?;
-        self.js("window.__linea.isolate(true)");
+        // A session's first song may come after minutes of ads: that one is not a measure of the swap.
+        let last = self.ids[self.ids.len() - 1].clone();
+        self.playing(&last, 60.0)?;
         self.class("cover", true);
         let ids = self.ids.clone();
         for (n, way) in ["place", "move", "place", "move"].iter().enumerate() {
@@ -482,7 +483,7 @@ impl Gate {
             let id = self.ids[n % self.ids.len()].clone();
             self.js("window.__linea.isolate(true)");
             let click = self.js(&format!("window.__linea.start({}, 0)", json!(id)));
-            let sound = self.sounds(&id, 60_000);
+            let sound = self.sounds(&id, 420_000);
             let one = json!({ "homeMs": home, "clickToSoundMs": sound.map(|s| s.0), "adFirst": sound.map(|s| s.1), "playerWasThere": click["had"], "fresh": self.js("window.__linea.fresh"), "clicked": click["at"] });
             self.record(json!({ "kind": "time", "n": n, "of": one }));
             all.push(sound.is_some());
@@ -494,7 +495,7 @@ impl Gate {
         for n in 0..5 {
             let id = self.ids[(n + 1) % self.ids.len()].clone();
             self.js(&format!("window.__linea.start({}, 0)", json!(id)));
-            let sound = self.sounds(&id, 60_000);
+            let sound = self.sounds(&id, 420_000);
             self.record(json!({ "kind": "time-warm", "n": n, "clickToSoundMs": sound.map(|s| s.0), "adFirst": sound.map(|s| s.1) }));
             all.push(sound.is_some());
         }
@@ -648,7 +649,9 @@ impl Gate {
             let mut sampled = Instant::now();
             let mut out = self.out.clone();
             out.set_file_name("probe.jsonl");
-            let ended = self.until((tail as u64 + 40) * 1000, 250, |g| {
+            // Logged out, a song may end with ads (30 s and 15 s, measured): the state is still 1 in them, and
+            // the 0 comes only after them.
+            let ended = self.until((tail as u64 + 420) * 1000, 250, |g| {
                 if sampled.elapsed() > Duration::from_secs(60) {
                     sampled = Instant::now();
                     g.record(json!({ "kind": "memory", "when": format!("{state}, {} s", started.elapsed().as_secs()), "of": native::memory(Some(&g.probe().page)) }));
@@ -658,7 +661,7 @@ impl Gate {
             // Two seconds still: does the page start something on its own?
             sleep(2000);
             let still = self.probe().snapshot();
-            self.record(json!({ "kind": "end", "n": n, "ended": ended, "after2s": { "videoId": still["videoId"], "state": still["state"], "t": still["t"], "paused": still["paused"] }, "events": self.js(&format!("window.__linea.events({from})")) }));
+            self.record(json!({ "kind": "end", "n": n, "ended": ended, "after2s": { "videoId": still["videoId"], "state": still["state"], "t": still["t"], "paused": still["paused"], "ad": still["ad"] }, "events": self.js(&format!("window.__linea.events({from})")) }));
             if !ended {
                 break;
             }
