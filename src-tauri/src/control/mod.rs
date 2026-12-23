@@ -99,6 +99,9 @@ mod tests {
             Ok(ControlRequest::WindowDrag { width: 1100, height: 480 })
         );
         assert!(matches!(route("POST", "/__linea_control/window", r#"{"drag":{"width":1100}}"#), Err(RouteError::BadRequest(_))));
+        // `window --at`: moves it, and never resizes; a negative corner is a screen at the left of the main one.
+        assert_eq!(route("POST", "/__linea_control/window", r#"{"at":{"x":-40,"y":500}}"#), Ok(ControlRequest::WindowMove { x: -40, y: 500 }));
+        assert!(matches!(route("POST", "/__linea_control/window", r#"{"at":{"x":1}}"#), Err(RouteError::BadRequest(_))));
         // `window --hide`: the close button's path; only `true` hides.
         assert_eq!(route("POST", "/__linea_control/window", r#"{"hide":true}"#), Ok(ControlRequest::WindowHide));
         assert!(matches!(route("POST", "/__linea_control/window", r#"{"hide":false}"#), Err(RouteError::BadRequest(_))));

@@ -91,8 +91,9 @@ export const BESIDE_BOTTOM = 20;
 /** The most of the window's height an empty band above or below the content takes (spec 10.3). */
 export const EMPTY_BAND_MAX = 0.1;
 
-/** The mode's smallest window: 480 wide, and the shortest one beside the video (`besideHeight(760)`). Below
- *  the video the height goes back to `belowMinHeight` when the border is released (`fit.ts`). */
+/** The mode's smallest window where it follows its content after a drag: 480 wide, and the shortest one beside
+ *  the video (`besideHeight(760)`). Below the video the height goes back to `belowMinHeight` when the border is
+ *  released (`fit.ts`). */
 export const PLAYER_MIN_SIZE = { width: 480, height: 423 } as const;
 /** The mode's first size, until the owner resizes it (`lastPlayerSize`): it hugs its content. */
 export const PLAYER_DEFAULT_SIZE = { width: 960, height: 480 } as const;
@@ -192,6 +193,15 @@ export function belowMinHeight(width: number): number {
   const video = Math.max(VIDEO_MIN.height, video16x9(width - 2 * insetBelow(width)));
   const gap = video > VIDEO_MIN.height ? STRIP_GAP.below : 0;
   return TOP_BAR.height + video + gap + STRIP_HEIGHT + BELOW_PANEL_MIN;
+}
+
+/**
+ * The mode's smallest window. Where nothing says when a drag ended (Wayland, `window_room`'s `follows`), the
+ * window keeps whatever size it was dragged to, so its minimum is already the shortest one with a whole panel
+ * below the video (`belowMinHeight(480)`, 536): at 423 the panel would have 33 px, for good.
+ */
+export function playerMinSize(follows: boolean): { width: number; height: number } {
+  return follows ? { ...PLAYER_MIN_SIZE } : { width: PLAYER_MIN_SIZE.width, height: belowMinHeight(PLAYER_MIN_SIZE.width) };
 }
 
 /**

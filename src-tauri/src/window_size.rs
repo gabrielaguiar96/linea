@@ -1,0 +1,195 @@
+//! Every size the program gives the `main` window goes through [`resize_window`]: the YouTube mode's fit and its
+//! opening, the mini-player's growth, the bar's expansion and every way back. It is one rule: the window takes
+//! the size, and what it really grew never puts it past its screen's work area.
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use tauri::{LogicalPosition, LogicalSize, Monitor, PhysicalPosition, Position, Window};
+
+/// A size in the page's own pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Size {
+    pub width: f64,
+    pub height: f64,
+}
+
+/// A rectangle of the desktop: the window's outer one, or a screen's work area.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Frame {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+/// What divides a value tao calls "physical", of something at `scale`, into the desktop's one space. Windows
+/// lays its screens out in real pixels, so nothing. macOS and GTK lay them out in points, and tao multiplies
+/// each value by the scale of what it was read from (a window's by the window's, a screen's by the screen's):
+/// only back in points can the two be compared.
+fn desktop_unit(scale: f64) -> f64 {
+    if cfg!(windows) {
+        1.0
+    } else {
+        scale
+    }
+}
+
+fn frame_in(unit: f64, position: PhysicalPosition<i32>, size: tauri::PhysicalSize<u32>) -> Frame {
+    Frame { x: f64::from(position.x) / unit, y: f64::from(position.y) / unit, width: f64::from(size.width) / unit, height: f64::from(size.height) / unit }
+}
+
+fn window_frame(window: &Window) -> tauri::Result<Frame> {
+    Ok(frame_in(desktop_unit(window.scale_factor()?), window.outer_position()?, window.outer_size()?))
+}
+
+fn work_area(monitor: &Monitor) -> Frame {
+    let area = monitor.work_area();
+    frame_in(desktop_unit(monitor.scale_factor()), area.position, area.size)
+}
+
+/// Where a window that went from `before` to `after` goes to stay in `area`; `None` where it is. It goes back
+/// by what the growth put past an edge and no more: a window the person left partly out stays as far out, and
+/// one that did not grow (the window manager refused) never moves.
+fn pulled_back(before: Frame, after: Frame, area: Frame) -> Option<(f64, f64)> {
+    /// One axis: where it starts and how long it is, before and after, and the area's.
+    fn axis(before: (f64, f64), after: (f64, f64), area: (f64, f64)) -> f64 {
+        if after.1 <= before.1 {
+            return after.0;
+        }
+        let area_end = area.0 + area.1;
+        let furthest_end = area_end.max(before.0 + before.1);
+        let nearest_start = area.0.min(before.0);
+        (after.0 - (after.0 + after.1 - furthest_end).max(0.0)).max(nearest_start)
+    }
+    let x = axis((before.x, before.width), (after.x, after.width), (area.x, area.width));
+    let y = axis((before.y, before.height), (after.y, after.height), (area.y, area.height));
+    ((x - after.x).abs() >= 0.5 || (y - after.y).abs() >= 0.5).then_some((x, y))
+}
+
+fn inner(window: &Window) -> tauri::Result<Size> {
+    let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
+    Ok(Size { width: size.width, height: size.height })
+}
+
+/// How long the window has to take the size, before its own is read as its answer: GTK and Windows resize after
+/// the call returns, and a window manager may refuse with no event at all.
+const LANDS_WITHIN: Duration = Duration::from_millis(400);
+const LOOK_EVERY: Duration = Duration::from_millis(8);
+
+/// Resizes the window to `width` × `height` and answers with the size it really has, once it has landed. Async,
+/// so the main thread is free to resize it meanwhile. The work area is the screen's the window was on before.
+#[tauri::command]
+pub async fn resize_window(window: Window, width: f64, height: f64) -> Result<Size, String> {
+    // A size the program gives is never the person's drag, and no drag from before it counts any more.
+    crate::pointer::forget_drag();
+    resize(&window, width, height).await.map_err(|error| error.to_string())
+}
+
+async fn resize(window: &Window, width: f64, height: f64) -> tauri::Result<Size> {
+    let before = window_frame(window)?;
+    let area = window.current_monitor()?.as_ref().map(work_area);
+    window.set_size(LogicalSize::new(width, height))?;
+    let asked = Instant::now();
+    let landed = loop {
+        let now = inner(window)?;
+        // A fractional scale rounds by a pixel.
+        if (now.width - width).abs() <= 1.0 && (now.height - height).abs() <= 1.0 || asked.elapsed() >= LANDS_WITHIN {
+            break now;
+        }
+        tokio::time::sleep(LOOK_EVERY).await;
+    };
+    if let Some((x, y)) = area.and_then(|area| Some(pulled_back(before, window_frame(window).ok()?, area)?)) {
+        window.set_position(desktop_position(x, y))?;
+    }
+    Ok(landed)
+}
+
+/// A point of the desktop's one space ([`desktop_unit`]), as tao takes it.
+fn desktop_position(x: f64, y: f64) -> Position {
+    if cfg!(windows) {
+        PhysicalPosition::new(x.round() as i32, y.round() as i32).into()
+    } else {
+        LogicalPosition::new(x, y).into()
+    }
+}
+
+/// What the YouTube mode's window has to work with (`src/player/fit.ts`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Room {
+    /// The biggest window its screen holds; `None` when the system does not say which screen it is on.
+    size: Option<Size>,
+    /// The window can follow the content after a drag: the system tells when the person lets go of the border.
+    follows: bool,
+}
+
+/// A plain (not async) command: it runs on the main thread, which GTK asks for (`pointer::told`).
+#[tauri::command]
+pub fn window_room(window: Window) -> Room {
+    // The work area in the page's pixels. On Windows those are real pixels over the window's own scale.
+    let size = window.current_monitor().ok().flatten().map(|monitor| {
+        let area = work_area(&monitor);
+        let page = if cfg!(windows) { window.scale_factor().unwrap_or(1.0) } else { 1.0 };
+        Size { width: area.width / page, height: area.height / page }
+    });
+    Room { size, follows: crate::pointer::told(&window) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(x: f64, y: f64, width: f64, height: f64) -> Frame {
+        Frame { x, y, width, height }
+    }
+
+    const SCREEN: Frame = Frame { x: 0.0, y: 25.0, width: 1512.0, height: 900.0 };
+
+    #[test]
+    fn a_window_that_grew_past_the_edge_comes_back_by_that_much() {
+        // Room to grow: it stays.
+        assert_eq!(pulled_back(frame(100.0, 100.0, 960.0, 560.0), frame(100.0, 100.0, 1172.0, 560.0), SCREEN), None);
+        // 160 past the right edge.
+        assert_eq!(pulled_back(frame(500.0, 100.0, 960.0, 560.0), frame(500.0, 100.0, 1172.0, 560.0), SCREEN), Some((340.0, 100.0)));
+        // Nothing playing, in the bottom right corner: the YouTube mode opens whole on the screen.
+        assert_eq!(pulled_back(frame(1192.0, 625.0, 320.0, 300.0), frame(1192.0, 625.0, 960.0, 480.0), SCREEN), Some((552.0, 445.0)));
+        // Already partly out: back by the growth only.
+        assert_eq!(pulled_back(frame(700.0, 100.0, 960.0, 560.0), frame(700.0, 100.0, 1172.0, 560.0), SCREEN), Some((488.0, 100.0)));
+        // Never past the screen's own start.
+        assert_eq!(pulled_back(frame(10.0, 30.0, 1400.0, 560.0), frame(10.0, 30.0, 1600.0, 560.0), SCREEN), Some((0.0, 30.0)));
+        // A window that grew upwards (its foot held) comes down.
+        assert_eq!(pulled_back(frame(100.0, 100.0, 960.0, 300.0), frame(100.0, -80.0, 960.0, 480.0), SCREEN), Some((100.0, 25.0)));
+    }
+
+    #[test]
+    fn a_refused_or_smaller_size_never_moves_the_window() {
+        let out = frame(1000.0, 700.0, 960.0, 560.0);
+        assert_eq!(pulled_back(out, out, SCREEN), None);
+        assert_eq!(pulled_back(out, frame(1000.0, 700.0, 320.0, 300.0), SCREEN), None);
+        // Refused in part: only what it really grew counts.
+        assert_eq!(pulled_back(frame(500.0, 100.0, 960.0, 560.0), frame(500.0, 100.0, 1012.0, 560.0), SCREEN), None);
+    }
+
+    #[test]
+    fn a_screen_left_of_the_main_one_or_at_another_scale_is_its_own_place() {
+        // Windows, in real pixels: a 200% screen that starts 1920 px in, after a 100% one.
+        let second = frame(1920.0, 0.0, 3840.0, 2080.0);
+        assert_eq!(pulled_back(frame(3800.0, 100.0, 1920.0, 960.0), frame(3800.0, 100.0, 2344.0, 1120.0), second), Some((3416.0, 100.0)));
+        assert_eq!(pulled_back(frame(1960.0, 100.0, 1920.0, 960.0), frame(1960.0, 100.0, 2344.0, 1120.0), second), None);
+        // A screen at the left of the main one starts under 0.
+        let left = frame(-1440.0, 0.0, 1440.0, 900.0);
+        assert_eq!(pulled_back(frame(-500.0, 10.0, 320.0, 300.0), frame(-500.0, 10.0, 960.0, 480.0), left), Some((-960.0, 10.0)));
+    }
+
+    #[test]
+    fn the_window_and_its_screen_are_read_in_one_space() {
+        // The same place, read from a window at 200% and from a screen at 100%, as tao gives them.
+        let window = frame_in(desktop_unit(2.0), PhysicalPosition::new(3000, 200), tauri::PhysicalSize::new(1920, 960));
+        let screen = frame_in(desktop_unit(1.0), PhysicalPosition::new(1512, 0), tauri::PhysicalSize::new(1920, 1080));
+        if cfg!(windows) {
+            assert_eq!((window.x, screen.x), (3000.0, 1512.0));
+        } else {
+            assert_eq!(window, frame(1500.0, 100.0, 960.0, 480.0));
+            assert_eq!(screen, frame(1512.0, 0.0, 1920.0, 1080.0));
+        }
+    }
+}

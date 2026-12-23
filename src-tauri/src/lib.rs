@@ -4,6 +4,7 @@ mod player;
 mod pointer;
 mod settings;
 mod window;
+mod window_size;
 #[cfg(feature = "control")]
 mod control;
 
@@ -17,6 +18,7 @@ use player::commands::{hide_main, player_add, player_choose, player_config, play
 use pointer::pointer_pressed;
 use settings::{get_settings, set_settings};
 use tauri::Manager;
+use window_size::{resize_window, window_room};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -34,6 +36,8 @@ pub fn run() {
         player_mode,
         hide_main,
         pointer_pressed,
+        resize_window,
+        window_room,
         player_frame_ready,
         player_search,
         player_queue,
@@ -54,6 +58,8 @@ pub fn run() {
         player_mode,
         hide_main,
         pointer_pressed,
+        resize_window,
+        window_room,
         player_frame_ready,
         player_search,
         player_queue,

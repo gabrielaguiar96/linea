@@ -6,7 +6,7 @@ import { dockLockAfterResize, isDockSurface } from "./dock";
 import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
 import type { LyricsStatus } from "./state";
 import { fitPlayer } from "../player/fit";
-import { PLAYER_DEFAULT_SIZE, PLAYER_MIN_SIZE } from "../player/layout";
+import { PLAYER_DEFAULT_SIZE } from "../player/layout";
 
 export type Surface = "idle" | "column" | "wide" | "bar" | "nolyrics" | "youtube";
 
@@ -130,7 +130,8 @@ export const WINDOW_MIN_SIZE: Size = { width: 320, height: 54 };
 /** The window calls the page makes, in its own sizes. */
 export interface PlayerWindowOps {
   setMaxSize(size: Size | null): Promise<void>;
-  setSize(size: Size): Promise<void>;
+  /** Answers with the size the window really took (`resize_window`). */
+  setSize(size: Size): Promise<Size>;
   setMinSize(size: Size): Promise<void>;
 }
 
@@ -139,21 +140,22 @@ export interface PlayerWindowOps {
  * held the 960 × 480 window at 488 tall, one time in twelve on GTK), the target, then the mode's minimum.
  * The size first: the target is never below the minimum (`playerSizeToKeep`), so the window lands in
  * one step, where a minimum raised first grows it on its own on macOS (measured: 600 × 70 → 600 × 520
- * → 600 × 600). The minimum is applied even when the resize fails, so the player never goes without it.
+ * → 600 × 600). The minimum (`playerMinSize`) is applied even when the resize fails, so the player never goes
+ * without it. Resolves with the size the window really took.
  */
-export async function enterPlayerWindow(ops: PlayerWindowOps, target: Size): Promise<void> {
+export async function enterPlayerWindow(ops: PlayerWindowOps, target: Size, min: Size): Promise<Size> {
   try {
     await ops.setMaxSize(null);
     await ops.setMinSize(WINDOW_MIN_SIZE);
-    await ops.setSize(target);
+    return await ops.setSize(target);
   } finally {
-    await ops.setMinSize({ width: PLAYER_MIN_SIZE.width, height: PLAYER_MIN_SIZE.height });
+    await ops.setMinSize(min);
   }
 }
 
-/** The YouTube mode's size to remember: whole pixels, never below the mode's minimum, the height as it is. */
-export function playerSizeToKeep(size: Size): [number, number] {
-  return [Math.max(PLAYER_MIN_SIZE.width, Math.round(size.width)), Math.max(PLAYER_MIN_SIZE.height, Math.round(size.height))];
+/** The YouTube mode's size to remember: whole pixels, never below the mode's minimum (`playerMinSize`), the height as it is. */
+export function playerSizeToKeep(size: Size, min: Size): [number, number] {
+  return [Math.max(min.width, Math.round(size.width)), Math.max(min.height, Math.round(size.height))];
 }
 
 /**
@@ -179,7 +181,7 @@ export function compactFor(surface: Surface, lyricsPhase: string, settingsLoaded
 export interface FixedWindowOps {
   setMinSize(size: Size): Promise<void>;
   setMaxSize(size: Size): Promise<void>;
-  setSize(size: Size): Promise<void>;
+  setSize(size: Size): Promise<unknown>;
 }
 
 /**
@@ -206,18 +208,21 @@ export function dockedSettings<S extends WindowSettings>(settings: S, tall: Size
 /**
  * Entering the YouTube mode: where to come back to (from the mini-player, the size before it, as
  * `dock()` does; otherwise the current size) and the size to open at: the saved one, never below the
- * mode's minimum (an older build's, or a hand-edited settings file) and hugging the content
- * (`fitPlayer`, the width leading: 960 × 600 opens at 960 × 480).
+ * mode's minimum (an older build's, or a hand-edited settings file), hugging the content with the width
+ * leading (960 × 600 opens at 960 × 480) and whole on the screen it opens on (`fitPlayer`).
  */
 export function playerEntry(input: {
   size: Size;
   compact: Size | null;
   sizeBeforeCompact: Size | null;
   lastPlayerSize: [number, number] | null;
+  /** The mode's minimum here (`playerMinSize`) and the biggest window the screen holds. */
+  min: Size;
+  room: Size;
 }): { back: Size; target: Size } {
   const back = input.compact !== null && input.sizeBeforeCompact !== null ? { ...input.sizeBeforeCompact } : { ...input.size };
-  const [width, height] = playerSizeToKeep(
-    input.lastPlayerSize ? { width: input.lastPlayerSize[0], height: input.lastPlayerSize[1] } : PLAYER_DEFAULT_SIZE,
-  );
-  return { back, target: fitPlayer({ width, height }, { width, height }) };
+  const kept = input.lastPlayerSize ? { width: input.lastPlayerSize[0], height: input.lastPlayerSize[1] } : PLAYER_DEFAULT_SIZE;
+  const [width, height] = playerSizeToKeep(kept, input.min);
+  const open = fitPlayer({ width, height }, { width, height }, input.room);
+  return { back, target: { width: Math.max(input.min.width, open.width), height: Math.max(input.min.height, open.height) } };
 }

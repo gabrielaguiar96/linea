@@ -5,20 +5,33 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::{Window, WindowEvent};
 
-/// The last resize came with the button down. Read on the resize itself, so a drag that is over before the page
-/// asks (its events come late, or all at once when the border is released) is still a drag: the first question
-/// after it says so, and the next one says the button is up.
-static RESIZED_PRESSED: AtomicBool = AtomicBool::new(false);
+/// The one owner of "the person dragged the border since the last question". Read on the resize itself, so a drag
+/// that is over before the page asks (its events come late, or all at once when the border is released) is still
+/// a drag: the first question after it says so, and the next one says the button is up. A resize with the
+/// button up never erases it (the last one of a drag may come after the release); a size the program gives does
+/// ([`forget_drag`]), and entering the YouTube mode is one.
+static DRAGGED: AtomicBool = AtomicBool::new(false);
 
-/// The button now, or at the last resize when nobody asked since.
-fn answer(now: bool, resized: &AtomicBool) -> bool {
-    resized.swap(false, Ordering::SeqCst) || now
+/// The button now, or at any resize since the last question.
+fn answer(now: bool, dragged: &AtomicBool) -> bool {
+    dragged.swap(false, Ordering::SeqCst) || now
+}
+
+/// A resize came, the button `pressed` or not.
+fn note(pressed: bool, dragged: &AtomicBool) {
+    dragged.fetch_or(pressed, Ordering::SeqCst);
+}
+
+/// The program is about to give the window a size (`window_size::resize_window`): a drag from before it, in the
+/// regular window too, is not one to answer any more.
+pub fn forget_drag() {
+    DRAGGED.store(false, Ordering::SeqCst);
 }
 
 /// `on_window_event`: every resize of `main` notes whether the button was down.
 pub fn note_resize(window: &Window, event: &WindowEvent) {
     if window.label() == "main" && matches!(event, WindowEvent::Resized(_)) {
-        RESIZED_PRESSED.store(pressed_now(window), Ordering::SeqCst);
+        note(pressed_now(window), &DRAGGED);
     }
 }
 
@@ -28,7 +41,7 @@ pub fn note_resize(window: &Window, event: &WindowEvent) {
 pub fn pointer_pressed(window: Window) -> bool {
     #[cfg(feature = "control")]
     held::asked();
-    answer(pressed_now(&window), &RESIZED_PRESSED)
+    answer(pressed_now(&window), &DRAGGED)
 }
 
 fn pressed_now(window: &Window) -> bool {
@@ -37,6 +50,19 @@ fn pressed_now(window: &Window) -> bool {
         return true;
     }
     button_down(window)
+}
+
+/// The system tells when the person lets go of the border: everywhere but on Wayland, where the window cannot
+/// follow its content and the YouTube mode has a taller minimum (`playerMinSize`, `src/player/layout.ts`).
+#[cfg(not(target_os = "linux"))]
+pub fn told(_window: &Window) -> bool {
+    true
+}
+
+#[cfg(target_os = "linux")]
+pub fn told(window: &Window) -> bool {
+    use gtk::prelude::{ObjectExt, WidgetExt};
+    window.gtk_window().ok().and_then(|gtk_window| gtk_window.window()).is_none_or(|surface| surface.display().type_().name() != "GdkWaylandDisplay")
 }
 
 /// macOS: AppKit's own answer, for every button of the mouse; bit 0 is the left one.
@@ -61,14 +87,13 @@ fn button_down(_window: &Window) -> bool {
 #[cfg(target_os = "linux")]
 fn button_down(window: &Window) -> bool {
     use gtk::gdk;
-    use gtk::prelude::{ObjectExt, SeatExt, WidgetExt};
-    let Ok(gtk_window) = window.gtk_window() else { return false };
-    let Some(surface) = gtk_window.window() else { return false };
-    let display = surface.display();
-    if display.type_().name() == "GdkWaylandDisplay" {
+    use gtk::prelude::{SeatExt, WidgetExt};
+    if !told(window) {
         return false;
     }
-    let Some(pointer) = display.default_seat().and_then(|seat| seat.pointer()) else { return false };
+    let Ok(gtk_window) = window.gtk_window() else { return false };
+    let Some(surface) = gtk_window.window() else { return false };
+    let Some(pointer) = surface.display().default_seat().and_then(|seat| seat.pointer()) else { return false };
     let (_, _, _, state) = surface.device_position(&pointer);
     state.contains(gdk::ModifierType::BUTTON1_MASK)
 }
@@ -126,6 +151,23 @@ mod tests {
         assert!(answer(true, &resized));
         assert!(answer(true, &resized));
         assert!(!answer(false, &resized));
+    }
+
+    #[test]
+    fn a_late_resize_with_the_button_up_never_erases_the_drag() {
+        let dragged = AtomicBool::new(false);
+        note(true, &dragged);
+        // The border was released; the drag's last size arrives after it, before the page asks.
+        note(false, &dragged);
+        assert!(answer(false, &dragged));
+        assert!(!answer(false, &dragged));
+    }
+
+    #[test]
+    fn a_drag_from_before_a_size_the_program_gives_is_forgotten() {
+        note(true, &DRAGGED);
+        forget_drag();
+        assert!(!answer(false, &DRAGGED));
     }
 
     #[cfg(feature = "control")]

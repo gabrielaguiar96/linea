@@ -7,9 +7,10 @@
 //   linea-ctl fake --clear
 //   linea-ctl action play|pause|next|previous|seek MS
 //   linea-ctl dom
-//   linea-ctl window [--size WxH | --drag WxH | --hide | --minimize]
+//   linea-ctl window [--size WxH | --drag WxH | --at X,Y | --hide | --minimize]
 //     (--drag: resized as by the person dragging the border, the button held until the page has seen the
 //     size and then released, so the YouTube mode fits the window; --size: a size the program gave)
+//     (--at: the window's top left corner there, as the person moving it does)
 //     (--hide: the close button's path; --minimize: as the person's minimize, which the app only sees
 //     by watching the window)
 //   linea-ctl click SELECTOR
@@ -137,6 +138,11 @@ export function buildRequest(argv: string[]): ControlRequest {
       if (f.hide === true) return { method: "POST", path: `${PREFIX}window`, body: { hide: true } };
       if (f.minimize === true) return { method: "POST", path: `${PREFIX}window`, body: { minimize: true } };
       if (f.drag !== undefined) return { method: "POST", path: `${PREFIX}window`, body: { drag: windowSize(f, "drag") } };
+      if (f.at !== undefined) {
+        const at = /^(-?\d+),(-?\d+)$/.exec(required(f, "at"));
+        if (!at) throw new Error("--at takes X,Y, like 700,300");
+        return { method: "POST", path: `${PREFIX}window`, body: { at: { x: Number(at[1]), y: Number(at[2]) } } };
+      }
       if (f.size === undefined) return { method: "GET", path: `${PREFIX}window` };
       return { method: "POST", path: `${PREFIX}window`, body: windowSize(f, "size") };
     }
