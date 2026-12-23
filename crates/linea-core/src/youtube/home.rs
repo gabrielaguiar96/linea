@@ -121,7 +121,7 @@ fn item(card: &Value) -> Card<HomeItem> {
 /// its own), or the page of an album or a playlist, which plays what its play button (`overlay`) does.
 fn opens(endpoint: &Value, overlay: &Value) -> Card<Opens> {
     if let Some(watch) = endpoint.get("watchEndpoint") {
-        return match (watch["videoId"].as_str(), video_type(watch)) {
+        return match (watch["videoId"].as_str().filter(|id| !id.is_empty()), video_type(watch)) {
             (Some(id), Some(video_type)) => kind_of(video_type).map_or(Card::LeftOut, |kind| Card::Plays(Opens::Video { video_id: id.to_string(), kind })),
             _ => Card::Unknown,
         };
