@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
-import { COMPACT_SIZE } from "../../src/lib/autoCompact";
+import { COMPACT_SIZES } from "../../src/lib/autoCompact";
 import { STRINGS } from "../../src/lib/i18n";
 import { COLUMN_ANCHOR, anchorScrollTop } from "../../src/lib/playingLayout";
 import { hardCuts } from "../../scripts/snapshots/check";
@@ -96,7 +96,7 @@ const SCROLLER = `JSON.stringify((() => {
   const row = s && s.querySelector('[data-line][data-active="true"]');
   if (!s || !row) return null;
   const r = s.getBoundingClientRect();
-  const fade = { y: r.top, height: r.height, top: +s.dataset.fadeTop, bottom: +s.dataset.fadeBottom, clear: +s.dataset.fadeClear, power: +s.dataset.fadePower };
+  const fade = { y: r.top, height: r.height, top: +s.dataset.fadeTop, bottom: +s.dataset.fadeBottom, clear: +s.dataset.fadeClear, power: +s.dataset.fadePower, end: { clear: +s.dataset.fadeEndClear, power: +s.dataset.fadeEndPower } };
   const lines = [...s.querySelectorAll('[data-line]')].filter((l) => getComputedStyle(l).visibility === 'visible').map((l) => {
     const rows = [];
     const walker = document.createTreeWalker(l, NodeFilter.SHOW_TEXT);
@@ -253,7 +253,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     expect(await surfaceIs("nolyrics")).toBe(true);
     expect(await until(async () => {
       const { width, height } = await windowSize();
-      return width === 320 && height === 528;
+      return width === 320 && height === 488;
     })).toBe(true);
     await play("the cure", 60_000);
     expect(await until(async () => {
@@ -267,11 +267,40 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     await play("the cure", 60_000);
     expect(await windowAt(COLUMN)).toBe(true);
     expect((await ctl("fake", "--clear")).code).toBe(0);
-    expect(await windowIs(COMPACT_SIZE)).toBe(true);
+    expect(await windowIs(COMPACT_SIZES.idle)).toBe(true);
     expect(await surfaceIs("idle")).toBe(true);
     await play("the cure", 60_000);
     expect(await windowIs(COLUMN)).toBe(true);
     expect(await surfaceIs("column")).toBe(true);
+  }, TEST_LIMIT);
+
+  test("a_panel_over_the_mini_player_has_room_and_a_song_still_brings_the_size_back", async () => {
+    await play("the cure", 60_000);
+    expect(await windowAt(COLUMN)).toBe(true);
+    expect((await ctl("fake", "--clear")).code).toBe(0);
+    expect(await windowIs(COMPACT_SIZES.idle)).toBe(true);
+    // The search and the queue need the height; closing them gives it back.
+    for (const tab of ["search", "queue"]) {
+      expect((await ctl("click", `[data-player-tab=${tab}]`)).code).toBe(0);
+      expect(await windowIs(COMPACT_SIZES.open)).toBe(true);
+      expect((await ctl("click", `[data-player-tab=${tab}]`)).code).toBe(0);
+      expect(await windowIs(COMPACT_SIZES.idle)).toBe(true);
+    }
+    // A song that starts with the search open: the size from before the mini-player, not one of its own.
+    expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+    expect(await windowIs(COMPACT_SIZES.open)).toBe(true);
+    await play("the cure", 60_000);
+    expect(await windowIs(COLUMN)).toBe(true);
+    expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+    // Lyrics that are not there: the same, from its own height.
+    await play("zzqx linea sem letra", 0, "not-found");
+    expect(await windowIs(COMPACT_SIZES.nolyrics)).toBe(true);
+    expect((await ctl("click", "[data-player-tab=queue]")).code).toBe(0);
+    expect(await windowIs(COMPACT_SIZES.open)).toBe(true);
+    expect((await ctl("click", "[data-player-tab=queue]")).code).toBe(0);
+    expect(await windowIs(COMPACT_SIZES.nolyrics)).toBe(true);
+    await play("the cure", 60_000);
+    expect(await windowIs(COLUMN)).toBe(true);
   }, TEST_LIMIT);
 
   test("a_track_change_through_nothing_never_resizes_the_window", async () => {
@@ -358,11 +387,11 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
 
   test("from_nothing_playing_a_slow_song_without_lyrics_never_moves_the_window", async () => {
     // The lookup outlasts the mini-player's debounce (1.5 s against 600 ms): while the lyrics resolve the
-    // window keeps its size, and the outcome (no lyrics: the mini-player) is where it already is.
+    // window keeps its size, and the outcome (no lyrics) takes it once to that screen's own size.
     await play("the cure", 60_000);
     expect(await windowAt(COLUMN)).toBe(true);
     expect((await ctl("fake", "--clear")).code).toBe(0);
-    expect(await windowIs(COMPACT_SIZE)).toBe(true);
+    expect(await windowIs(COMPACT_SIZES.idle)).toBe(true);
     expect(await surfaceIs("idle")).toBe(true);
     await evaluate(RECORDER);
     const last = async () => (await resizes(evaluate)).at(-1)?.[0] ?? 0;
@@ -376,8 +405,8 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     await Bun.sleep(QUIET_MS);
     const moved = between(await resizes(evaluate), mark);
     console.log(`MEASURE slow no lyrics ${process.platform}: ${JSON.stringify(moved)} window ${JSON.stringify(await windowSize())}`);
-    expect(moved).toEqual([]);
-    expect(await windowIs(COMPACT_SIZE)).toBe(true);
+    expect(moved.every(([, width, height]) => width === COMPACT_SIZES.nolyrics.width && height === COMPACT_SIZES.nolyrics.height)).toBe(true);
+    expect(await windowIs(COMPACT_SIZES.nolyrics)).toBe(true);
     // Lyrics again: the size from before the mini-player, once.
     await play("the cure", 60_000);
     expect(await windowIs(COLUMN)).toBe(true);
@@ -421,17 +450,17 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
   }, TEST_LIMIT);
 
   test("a_width_only_resize_keeps_the_current_line_at_its_anchor", async () => {
-    // At a fixed height the column's type stays at its 40 px cap from about 507 px wide, so a drag of
-    // the width rewraps the lines while the font, the height and the current line stay: the follow (and
+    // At a fixed height the column's type stays at its 40 px cap from about 507 px wide up to its last
+    // width (639), so a drag of the width rewraps the lines while the font, the height and the current line stay: the follow (and
     // the lines the edges hide) must still run again, or the current line rests where the old wrap put
     // it. Paused, so no new line re-runs the follow for it.
     expect((await ctl("fake", "--title", "wrap song", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "60000", "--paused")).code).toBe(0);
     expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
-    expect(await windowAt({ width: 600, height: 600 })).toBe(true);
+    expect(await windowAt({ width: 512, height: 600 })).toBe(true);
     expect(await surfaceIs("column")).toBe(true);
     let before: Scroller | null = null;
     expect(await until(async () => (before = await scroller()) !== null && offAnchor(before) <= 2)).toBe(true);
-    expect(await windowAt({ width: 700, height: 600 })).toBe(true);
+    expect(await windowAt({ width: 636, height: 600 })).toBe(true);
     let after: Scroller | null = null;
     expect(await until(async () => (after = await scroller()) !== null && after.width > before!.width)).toBe(true);
     // The follow lands on the next tick: give it the quiet time, then read where the line rests.

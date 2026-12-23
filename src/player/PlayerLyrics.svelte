@@ -5,7 +5,10 @@
   import { PILL } from "../lib/look";
   import type { AnchorEdge } from "../lib/playingLayout";
   import type { LyricsPhase, NoLyricsCause } from "../lib/lyricsPhase";
+  import type { QueueItem, QueueOp } from "../lib/state";
   import StateMessage from "../lib/StateMessage.svelte";
+  import { upNextCount } from "./queue";
+  import QueuePanel from "./QueuePanel.svelte";
 
   /**
    * The lyrics in the YouTube surface's panel, never over the video: the same list as the regular window
@@ -15,7 +18,8 @@
    * the mode, `lyricsAnchor`).
    *
    * With no lines, the state in the panel's place (`StateMessage`): looking for the lyrics; none for this
-   * track; or did not load, with "Try again" (the App's `onRetry`, the one the no-lyrics screen has), which
+   * track, or nothing playing, said at the panel's top with what comes next in the queue under it (its rows and
+   * their actions, `QueuePanel`'s), or alone when nothing does; or did not load, with "Try again" (the App's `onRetry`, the one the no-lyrics screen has), which
    * spins and locks while its retry runs (`retrying`).
    */
   let {
@@ -31,9 +35,12 @@
     padX,
     anchor,
     anchorEdge = "middle",
-    above = 1,
     pillTop = PILL.top,
     retrying = false,
+    queue,
+    current,
+    lead = 0,
+    onQueue,
     onRetry,
   }: {
     /** With the instrumental rows (`instrumentalDisplayLines`), as the active line is resolved on. */
@@ -51,19 +58,26 @@
     /** Where the current line rests (`lyricsAnchor`), and which part of it (`lyricsAnchorEdge`). */
     anchor: number;
     anchorEdge?: AnchorEdge;
-    /** The lines before the current one that show whole, where they fit. */
-    above?: number;
     /** The pill's top in its band (`pillTopOf`). */
     pillTop?: number;
     /** "Try again" is running. */
     retrying?: boolean;
+    /** Linea's queue, for what comes next when there are no lyrics. */
+    queue: QueueItem[];
+    current: number | null;
+    /** The room above that list (`queueLead`). */
+    lead?: number;
+    onQueue: (op: QueueOp) => void;
     onRetry: () => void;
   } = $props();
+
+  /** Why the panel has no lyrics to show, when the track is what has none. */
+  const nothing = $derived(phase === "none" ? t("noLyrics") : phase === "idle" ? t("nothingPlaying") : null);
 </script>
 
 <div class="pl">
   {#if lines.length > 0}
-    <LyricLines {lines} {currentLineId} {synced} {positionMs} {calibrationOffsetMs} {fontPx} {padX} {anchor} {anchorEdge} {above} {pill} {pillTop} reserveBand drag={false} />
+    <LyricLines {lines} {currentLineId} {synced} {positionMs} {calibrationOffsetMs} {fontPx} {padX} {anchor} {anchorEdge} fillAbove {pill} {pillTop} reserveBand drag={false} />
   {:else if phase === "resolving"}
     <StateMessage spinner title={t("loadingLyrics")} size="panel" />
   {:else if phase === "none" && cause === "stalled"}
@@ -82,8 +96,12 @@
         size="panel"
       />
     {/if}
-  {:else if phase === "none"}
-    <StateMessage title={t("noLyricsTitle")} size="panel" />
+  {:else if nothing !== null}
+    {#if upNextCount(queue, current) > 0}
+      <QueuePanel {queue} {current} {lead} intro={nothing} onOp={onQueue} />
+    {:else}
+      <StateMessage title={nothing} size="panel" />
+    {/if}
   {/if}
 </div>
 

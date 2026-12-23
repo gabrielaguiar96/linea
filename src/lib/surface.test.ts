@@ -5,6 +5,7 @@ import {
   dockLockOnResize,
   dockedSettings,
   enterPlayerWindow,
+  fixWindowAt,
   leaveGuardAfterRequest,
   leaveLanded,
   lyricsPhaseFor,
@@ -14,6 +15,7 @@ import {
   resizeEvent,
   resizeUnderLeaveGuard,
   surfaceFor,
+  WINDOW_MIN_SIZE,
 } from "./surface";
 import { PLAYER_MIN_SIZE } from "../player/layout";
 import { toControl } from "./surfaceAction";
@@ -41,9 +43,9 @@ describe("surface", () => {
     expect(surfaceFor({ ...nothing, dockLocked: true, playerShown: true })).toBe("youtube");
   });
 
-  test("the morph flips to wide past its midpoint", () => {
-    expect(surfaceFor({ ...found, width: 700, height: 600 })).toBe("column");
-    expect(surfaceFor({ ...found, width: 760, height: 600 })).toBe("wide");
+  test("side_by_side_starts_at_640", () => {
+    expect(surfaceFor({ ...found, width: 639, height: 600 })).toBe("column");
+    expect(surfaceFor({ ...found, width: 640, height: 600 })).toBe("wide");
   });
 
   test("the_youtube_surface_comes_first", () => {
@@ -229,13 +231,22 @@ describe("entering the player's window", () => {
     // A minimum raised first grows the window on its own on macOS (600 × 70 → 600 × 520 → 600 × 600).
     const rig = windowRig();
     await enterPlayerWindow(rig.ops, { width: 960, height: 600 });
-    expect(rig.calls).toEqual(["max none", "size 960x600", `min ${PLAYER_MIN_SIZE.width}x${PLAYER_MIN_SIZE.height}`]);
+    expect(rig.calls).toEqual(["max none", "min 320x54", "size 960x600", `min ${PLAYER_MIN_SIZE.width}x${PLAYER_MIN_SIZE.height}`]);
+  });
+
+  test("the_mini_players_least_height_is_gone_before_the_size", async () => {
+    // From 320 × 488 (no lyrics) the 480 px tall window asked for would be held at 488.
+    const rig = windowRig();
+    await enterPlayerWindow(rig.ops, { width: 960, height: 480 });
+    const size = rig.calls.indexOf("size 960x480");
+    expect(rig.calls.slice(0, size)).toContain(`min ${WINDOW_MIN_SIZE.width}x${WINDOW_MIN_SIZE.height}`);
+    expect(WINDOW_MIN_SIZE.height).toBeLessThan(PLAYER_MIN_SIZE.height);
   });
 
   test("a_refused_resize_still_gets_the_minimum", async () => {
     const rig = windowRig(true);
     await expect(enterPlayerWindow(rig.ops, { width: 960, height: 600 })).rejects.toThrow("refused");
-    expect(rig.calls).toEqual(["max none", "size 960x600", `min ${PLAYER_MIN_SIZE.width}x${PLAYER_MIN_SIZE.height}`]);
+    expect(rig.calls).toEqual(["max none", "min 320x54", "size 960x600", `min ${PLAYER_MIN_SIZE.width}x${PLAYER_MIN_SIZE.height}`]);
   });
 });
 
@@ -273,23 +284,48 @@ describe("one resize event and the bar lock", () => {
   });
 });
 
+describe("the mini-player's fixed window", () => {
+  const recorder = () => {
+    const calls: string[] = [];
+    const call = (name: string) => async (size: { width: number; height: number }) => void calls.push(`${name} ${size.width}x${size.height}`);
+    return { calls, ops: { setMinSize: call("min"), setMaxSize: call("max"), setSize: call("size") } };
+  };
+
+  test("a_free_window_takes_the_size_then_the_limits", async () => {
+    const { calls, ops } = recorder();
+    await fixWindowAt(ops, null, { width: 320, height: 300 });
+    expect(calls).toEqual(["size 320x300", "min 320x300", "max 320x300"]);
+  });
+
+  test("from_one_fixed_size_to_another_the_limits_open_first", async () => {
+    // Fixed at 300 high the window could not grow to 528, nor shrink back: the limits hold both on the way.
+    const { calls, ops } = recorder();
+    await fixWindowAt(ops, { width: 320, height: 300 }, { width: 320, height: 528 });
+    await fixWindowAt(ops, { width: 320, height: 528 }, { width: 320, height: 300 });
+    expect(calls).toEqual([
+      "min 320x300", "max 320x528", "size 320x528", "min 320x528", "max 320x528",
+      "min 320x300", "max 320x528", "size 320x300", "min 320x300", "max 320x300",
+    ]);
+  });
+});
+
 describe("leaving the player's window", () => {
   test("still_without_lyrics_it_goes_straight_to_the_mini_player", () => {
     // Entered from the mini-player, whose size to come back to is the one before it (600 × 600): while
     // the track still has no lyrics, leaving lands on the mini-player in one step and keeps that size.
-    expect(playerExit({ width: 600, height: 600 }, { width: 960, height: 600 }, true)).toEqual({
-      target: { width: 320, height: 528 },
+    expect(playerExit({ width: 600, height: 600 }, { width: 960, height: 600 }, { width: 320, height: 488 })).toEqual({
+      target: { width: 320, height: 488 },
       compactFrom: { width: 600, height: 600 },
     });
     // Nothing to go back to: the mini-player all the same, from the size the window has.
-    expect(playerExit(null, { width: 960, height: 600 }, true)).toEqual({
-      target: { width: 320, height: 528 },
+    expect(playerExit(null, { width: 960, height: 600 }, { width: 320, height: 300 })).toEqual({
+      target: { width: 320, height: 300 },
       compactFrom: { width: 960, height: 600 },
     });
   });
 
   test("with_lyrics_it_goes_back_to_the_size_it_came_from", () => {
-    expect(playerExit({ width: 600, height: 600 }, { width: 960, height: 600 }, false)).toEqual({ target: { width: 600, height: 600 }, compactFrom: null });
-    expect(playerExit(null, { width: 960, height: 600 }, false)).toEqual({ target: null, compactFrom: null });
+    expect(playerExit({ width: 600, height: 600 }, { width: 960, height: 600 }, null)).toEqual({ target: { width: 600, height: 600 }, compactFrom: null });
+    expect(playerExit(null, { width: 960, height: 600 }, null)).toEqual({ target: null, compactFrom: null });
   });
 });

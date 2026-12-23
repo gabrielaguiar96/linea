@@ -13,7 +13,8 @@
   import { activeLineId } from "./lib/activeLine";
   import { artworkDataUrl } from "./lib/artwork";
   import { createFitSession, keepOnScreen } from "./player/fit";
-  import { COMPACT_DEBOUNCE_MS, COMPACT_SIZE, restoreStillValid } from "./lib/autoCompact";
+  import { COMPACT_DEBOUNCE_MS, compactSize, restoreStillValid } from "./lib/autoCompact";
+  import { WIDTH_TWO_COLUMN_MIN } from "./lib/design";
   import { DOCK_DEFAULT_HEIGHT, nextLyricLine } from "./lib/dock";
   import { fixtureFor } from "./lib/fixtures";
   import { IDLE } from "./lib/look";
@@ -29,6 +30,7 @@
     compactFor,
     dockedSettings,
     enterPlayerWindow,
+    fixWindowAt,
     type LeaveGuard,
     leaveGuardAfterRequest,
     lyricsPhaseFor,
@@ -37,6 +39,7 @@
     playerSizeToKeep,
     resizeEvent,
     surfaceFor,
+    WINDOW_MIN_SIZE,
   } from "./lib/surface";
   import { type SurfaceAction, toControl } from "./lib/surfaceAction";
   import { syncPillKind, syncPillLabel, syncPillPercent } from "./lib/syncPill";
@@ -196,9 +199,6 @@
     await getCurrentWindow().setSize(new LogicalSize(next.width, next.height));
   }
 
-  /** The smallest window (the bar and the mini-player must fit). */
-  const MIN_SIZE: Size = { width: 320, height: 54 };
-
   /** Window geometry changes run one at a time, in order: two chains never interleave. */
   let geometry: Promise<unknown> = Promise.resolve();
   function inWindow(operation: () => Promise<unknown>): void {
@@ -209,7 +209,7 @@
   async function unfix() {
     const appWindow = getCurrentWindow();
     await appWindow.setMaxSize(null);
-    await appWindow.setMinSize(new LogicalSize(MIN_SIZE.width, MIN_SIZE.height));
+    await appWindow.setMinSize(new LogicalSize(WINDOW_MIN_SIZE.width, WINDOW_MIN_SIZE.height));
   }
 
   function saveSettings(next: Settings) {
@@ -242,26 +242,53 @@
     });
   }
 
-  // No lyrics: the window becomes the fixed mini-player; lyrics back: the size the owner had.
+  // No lyrics or nothing playing: the window becomes the fixed mini-player, at the size of what it shows
+  // (`compactSize`); lyrics back: the size the owner had.
   let compactApplied: Size | null = null;
   let sizeBeforeCompact: Size | null = null;
+  /** The regular window's search or queue is open. */
+  let panelOpen = $state(false);
+  /** The mini-player's size for what the window shows now. */
+  const compactTarget = () => compactSize({ surface: surface === "idle" ? "idle" : "nolyrics", panelOpen, stalled: lyrics.cause === "stalled" });
+  /** Its height: a number, so the 4 Hz state never restarts the debounce. */
+  const compactHeight = $derived(compactTarget().height);
+  /** The screen the mini-player was last sized for: another size on the same one (a panel opened, the pill came) is not a track change, so it does not wait. */
+  let compactScreen: string | null = null;
+
+  /** The window fixed at the mini-player's `to`, from the one it was fixed at (`from`), if any. */
+  async function fixCompact(from: Size | null, to: Size) {
+    const appWindow = getCurrentWindow();
+    await fixWindowAt(
+      {
+        setMinSize: (min) => appWindow.setMinSize(new LogicalSize(min.width, min.height)),
+        setMaxSize: (max) => appWindow.setMaxSize(new LogicalSize(max.width, max.height)),
+        setSize: (next) => resize(next),
+      },
+      from,
+      to,
+    );
+  }
+
   $effect(() => {
     if (fixture) return;
     // The YouTube mode has its own size and minimum: the mini-player rule stays out of it.
     const compact = compactFor(surface, lyricsPhase, settingsLoaded);
     if (compact === null) return;
+    const height = compactHeight;
+    const screen = surface;
     const timer = setTimeout(() => {
       inWindow(async () => {
-        const appWindow = getCurrentWindow();
-        if (compact && compactApplied === null) {
-          sizeBeforeCompact = { ...size };
-          compactApplied = { ...COMPACT_SIZE };
-          // Fixed by equal min and max sizes, not setResizable(false): on GTK that pins the window
-          // to whatever size it has at that instant, swallowing the resize still in flight (measured).
-          const fixed = new LogicalSize(COMPACT_SIZE.width, COMPACT_SIZE.height);
-          await resize(COMPACT_SIZE);
-          await appWindow.setMinSize(fixed);
-          await appWindow.setMaxSize(fixed);
+        if (compact) {
+          // The mode was entered while this waited its turn: its window is not the mini-player's.
+          if (inPlayer) return;
+          const from = compactApplied;
+          const to = { ...compactTarget(), height };
+          compactScreen = screen;
+          if (from !== null && from.width === to.width && from.height === to.height) return;
+          // The size to give back is the one before the mini-player, never one of its own.
+          if (from === null) sizeBeforeCompact = { ...size };
+          compactApplied = to;
+          await fixCompact(from, to);
         } else if (!compact && compactApplied !== null) {
           const restore = restoreStillValid(size, compactApplied) && !settings.dockLocked ? sizeBeforeCompact : null;
           compactApplied = null;
@@ -269,7 +296,7 @@
           if (restore) await resize(restore);
         }
       });
-    }, COMPACT_DEBOUNCE_MS);
+    }, compact && compactApplied !== null && compactScreen === screen ? 0 : COMPACT_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   });
 
@@ -356,20 +383,19 @@
       const appWindow = getCurrentWindow();
       saveSettings({ ...settings, lastPlayerSize: playerSizeToKeep(size) });
       // Where to: still no lyrics, straight to the mini-player (one landing); else back where it came from.
-      const exit = playerExit(sizeBeforePlayer, size, compactFor(surface, lyricsPhase, settingsLoaded) === true);
+      const exit = playerExit(sizeBeforePlayer, size, compactFor(surface, lyricsPhase, settingsLoaded) === true ? compactTarget() : null);
       sizeBeforePlayer = null;
-      await appWindow.setMinSize(new LogicalSize(MIN_SIZE.width, MIN_SIZE.height));
+      await appWindow.setMinSize(new LogicalSize(WINDOW_MIN_SIZE.width, WINDOW_MIN_SIZE.height));
       // Set before asking: the event that answers the request may come before `setSize` resolves.
       leaveGuard = leaveGuardAfterRequest(size, exit.target);
       // Back to the bar, when it came from one: the lock was never released.
-      if (exit.target) await resize(exit.target);
+      if (exit.target && exit.compactFrom === null) await resize(exit.target);
       if (exit.compactFrom !== null) {
         // The mini-player, as its own rule sets it (equal min and max), with the size it gives back.
         sizeBeforeCompact = exit.compactFrom;
-        compactApplied = { ...COMPACT_SIZE };
-        const fixed = new LogicalSize(COMPACT_SIZE.width, COMPACT_SIZE.height);
-        await appWindow.setMinSize(fixed);
-        await appWindow.setMaxSize(fixed);
+        compactApplied = exit.target;
+        compactScreen = surface;
+        if (exit.target) await fixCompact(null, exit.target);
       }
     });
   }
@@ -517,7 +543,7 @@
       onPlayPause={() => act({ kind: "playPause" })}
       onPrevious={() => act({ kind: "previous" })}
       onNext={() => act({ kind: "next" })}
-      expandDestination={settings.lastTallSize && settings.lastTallSize[0] > 760 ? "twoColumn" : "oneColumn"}
+      expandDestination={settings.lastTallSize && settings.lastTallSize[0] >= WIDTH_TWO_COLUMN_MIN ? "twoColumn" : "oneColumn"}
       onExpand={fixture ? noop : expand}
     />
   {:else}
@@ -541,6 +567,7 @@
         current={fixture?.regular?.queue ? fixture.regular.queue.current : (player?.current ?? null)}
         onQueue={queueOp}
         opening={fixture?.regular?.panel}
+        onPanelOpen={(open) => (panelOpen = open)}
       >
         {#snippet content(panel)}
           {#if surface === "idle"}

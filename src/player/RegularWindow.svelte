@@ -43,6 +43,7 @@
     current,
     onQueue,
     opening = undefined,
+    onPanelOpen = undefined,
     content,
   }: {
     /** The snapshot rig's search, open and with its results; `null` opens on the lyrics. */
@@ -64,6 +65,8 @@
     onQueue: (op: QueueOp) => void;
     /** The snapshot rig's open panel; absent, the search when `initial` is given, else the lyrics. */
     opening?: PlayerPanel;
+    /** A panel is open over the surface, or not any more (the mini-player's height follows it, `compactSize`). */
+    onPanelOpen?: (open: boolean) => void;
     /** The window's surface, given the panel to show in the lyrics' place (`undefined`: the lyrics). */
     content: Snippet<[Snippet | undefined]>;
   } = $props();
@@ -74,6 +77,13 @@
       ? createSearchSession(null, initial)
       : createSearchSession((query) => invoke<SearchResult[]>("player_search", { query })),
   );
+
+  const open = $derived(panel !== "lyrics");
+  $effect(() => {
+    onPanelOpen?.(open);
+    // Gone with this window (the bar, the YouTube mode): no panel is open.
+    return () => onPanelOpen?.(false);
+  });
 
   function choose(result: SearchResult) {
     panel = "lyrics";

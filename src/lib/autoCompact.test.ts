@@ -3,8 +3,7 @@ import { describe, expect, test } from "bun:test";
 
 import {
   COMPACT_DEBOUNCE_MS,
-  COMPACT_SIZE,
-  compactPresetSize,
+  compactSize,
   restoreStillValid,
   STATE_TICK_MS,
   wantsCompact,
@@ -19,7 +18,7 @@ describe("auto-compactar sem letra", () => {
     expect(wantsCompact("none", true, false)).toBe(false);
   });
 
-  test("o DOCK não compacta: encolher para 320×528 o faria CRESCER", () => {
+  test("o DOCK não compacta: encolher para o mini-player o faria CRESCER", () => {
     expect(wantsCompact("none", false, true)).toBe(false);
   });
 
@@ -37,29 +36,28 @@ describe("auto-compactar sem letra", () => {
   });
 });
 
-describe("preset enquanto sem letra", () => {
-  const umaColuna = { width: 380, height: 600 };
-  const dock = { width: 420, height: 56 };
-
-  test("uma e duas colunas viram o canônico", () => {
-    expect(compactPresetSize("oneColumn", umaColuna, true)).toEqual({ ...COMPACT_SIZE });
-    expect(compactPresetSize("twoColumn", { width: 820, height: 560 }, true)).toEqual({
-      ...COMPACT_SIZE,
-    });
+describe("compactSize", () => {
+  test("each_screen_has_its_contents_size", () => {
+    expect(compactSize({ surface: "idle", panelOpen: false, stalled: false })).toEqual({ width: 320, height: 300 });
+    expect(compactSize({ surface: "nolyrics", panelOpen: false, stalled: false })).toEqual({ width: 320, height: 488 });
   });
 
-  test("o dock continua dock", () => {
-    expect(compactPresetSize("dock", dock, true)).toEqual(dock);
-  });
-
-  test("com letra, o preset é o preset", () => {
-    expect(compactPresetSize("oneColumn", umaColuna, false)).toEqual(umaColuna);
+  test("a_panel_or_the_retry_pill_takes_the_tall_one", () => {
+    for (const surface of ["idle", "nolyrics"] as const) {
+      expect(compactSize({ surface, panelOpen: true, stalled: false })).toEqual({ width: 320, height: 528 });
+    }
+    expect(compactSize({ surface: "nolyrics", panelOpen: false, stalled: true })).toEqual({ width: 320, height: 528 });
+    // Nothing playing has no lyrics to retry.
+    expect(compactSize({ surface: "idle", panelOpen: false, stalled: true })).toEqual({ width: 320, height: 300 });
   });
 });
 
 describe("restauração", () => {
   test("vale enquanto a janela ainda tem o tamanho que aplicamos", () => {
     expect(restoreStillValid({ width: 320, height: 528 }, { width: 320, height: 528 })).toBe(true);
+    // Whichever of the mini-player's sizes was applied, never one constant.
+    expect(restoreStillValid({ width: 320, height: 300 }, { width: 320, height: 300 })).toBe(true);
+    expect(restoreStillValid({ width: 320, height: 300 }, { width: 320, height: 528 })).toBe(false);
   });
 
   test("o dono redimensionou: o tamanho DELE vence e a restauração cai", () => {

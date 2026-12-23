@@ -6,13 +6,13 @@
   import { t } from "./i18n";
   import { type LyricLine, instrumentalDisplayLines } from "./instrumental";
   import { fade } from "svelte/transition";
-  import { BOTTOM_BLOCK, LYRICS, SWITCH_MS, WIDE_COVER, lyricFontPx, playingBackdrop } from "./look";
+  import { BOTTOM_BLOCK, LYRICS, PROGRESS, SWITCH_MS, WIDE_COVER, lyricFontPx, playingBackdrop } from "./look";
   import LyricLines from "./LyricLines.svelte";
   import LyricsStates from "./LyricsStates.svelte";
   import type { LyricsPhase } from "./lyricsPhase";
   import NowPlayingBlock from "./NowPlayingBlock.svelte";
   import { APPROXIMATE_CUE_MS } from "./playhead";
-  import { COLUMN_ANCHOR, columnLayout, columnLyricsEnd, wideLayout } from "./playingLayout";
+  import { COLUMN_ANCHOR, columnLayout, columnLyricsEnd, wideLayout, wideList } from "./playingLayout";
   import ProgressBar from "./ProgressBar.svelte";
   import StrokeIcon from "./StrokeIcon.svelte";
   import { SYNC_PILL_BAND } from "./syncPill";
@@ -28,8 +28,8 @@
    *
    * `layout="wide"` desenha o lado a lado (`wideLayout`): a capa nítida à esquerda, com título, artista,
    * progresso e transporte embaixo, e a letra grande à direita, sobre o fundo borrado (`playingBackdrop`
-   * escolhe o fundo pela disposição desenhada). Uma janela larga e baixa demais para a capa (`wideLayout`
-   * dá `null`) desenha a coluna, que tem o bloco de baixo e o fundo da coluna. A troca entre as duas
+   * escolhe o fundo pela disposição desenhada). Uma janela larga e baixa demais para a capa, ou alta demais
+   * para a largura (`wideLayout` dá `null`), desenha a coluna, que tem o bloco de baixo e o fundo da coluna. A troca entre as duas
    * disposições é um fade curto de entrada (`SWITCH_MS`), sem saída: a antiga some na hora, então nunca há
    * dois transportes montados.
    *
@@ -140,7 +140,7 @@
   /** `null` na coluna, e na janela larga e baixa demais para a capa. */
   const wide = $derived(layout === "wide" ? wideLayout(frameWidth, frameHeight) : null);
   const mode = $derived(wide ? "wide" : "column");
-  const rect = $derived(wide ? wide.lyrics : columnLayout(frameWidth, frameHeight).lyrics);
+  const rect = $derived(wide ? (panel ? wideList(wide.cover, wide.lyrics, frameWidth) : wide.lyrics) : columnLayout(frameWidth, frameHeight).lyrics);
   /** O tamanho pela largura da JANELA (R16), nunca pela do retângulo da letra (368 daria o piso de 24). */
   const fontPx = $derived(lyricFontPx(mode, frameWidth, textScale));
   const padX = $derived(wide ? 0 : PAD_X);
@@ -228,6 +228,7 @@
               {reserveBand}
               end={lyricsEnd}
               keepNext={lyricsEnd > 0}
+              fillAbove={wide !== null}
               {aux}
               onSeekLine={podeBuscarNaLinha ? buscarLinha : undefined}
             />
@@ -254,18 +255,19 @@
             {/if}
           </div>
           <div class="ptc__meta" style:left="{wide.meta.x}px" style:top="{wide.meta.y}px" style:width="{wide.meta.width}px" data-tauri-drag-region>
-            <span class="ptc__title" style:font-size="{WIDE_COVER.titlePx}px" style:font-weight={BOTTOM_BLOCK.titleWeight} data-contrast="meta" data-content data-tauri-drag-region>{title}</span>
+            <span class="ptc__title" style:font-size="{WIDE_COVER.titlePx * wide.meta.scale}px" style:line-height={WIDE_COVER.lineHeight} style:font-weight={BOTTOM_BLOCK.titleWeight} data-contrast="meta" data-content data-tauri-drag-region>{title}</span>
             {#if artist}
               <span
                 class="ptc__artist"
-                style:font-size="{WIDE_COVER.artistPx}px"
-                style:margin-top="{WIDE_COVER.artistGap}px"
+                style:font-size="{WIDE_COVER.artistPx * wide.meta.scale}px"
+                style:line-height={WIDE_COVER.lineHeight}
+                style:margin-top="{WIDE_COVER.artistGap * wide.meta.scale}px"
                 style:color="rgba(255,255,255,{WIDE_COVER.artistAlpha})"
                 data-contrast="meta" data-content data-tauri-drag-region>{artist}</span>
             {/if}
-            <div style:margin-top="{WIDE_COVER.progressGap}px"><ProgressBar {positionMs} {durationMs} {onSeek} /></div>
-            <div class="ptc__transport" style:margin-top="{BOTTOM_BLOCK.transportGap}px" style:height="{BOTTOM_BLOCK.transportRow}px" data-tauri-drag-region>
-              <Transport {isPlaying} size="regular" {onPrevious} {onPlayPause} {onNext} {skipDisabled} />
+            <div style:margin-top="{WIDE_COVER.progressGap * wide.meta.scale}px"><ProgressBar {positionMs} {durationMs} {onSeek} height={PROGRESS.height * wide.meta.scale} scale={wide.meta.scale} /></div>
+            <div class="ptc__transport" style:margin-top="{BOTTOM_BLOCK.transportGap * wide.meta.scale}px" style:height="{BOTTOM_BLOCK.transportRow * wide.meta.scale}px" data-tauri-drag-region>
+              <Transport {isPlaying} size="regular" scale={wide.meta.scale} {onPrevious} {onPlayPause} {onNext} {skipDisabled} />
             </div>
           </div>
         {:else}
@@ -329,7 +331,6 @@
   .ptc__artist {
     overflow: hidden;
     color: #fff;
-    line-height: 1.25;
     text-overflow: ellipsis;
     white-space: nowrap;
   }

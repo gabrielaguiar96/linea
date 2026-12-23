@@ -393,6 +393,7 @@ export const SHARP_BACKDROP = {
   blurPx: 2.5,
   saturate: 1,
   brightness: 0.58,
+  tone: 0,
   scale: 640 / 600,
   cols: 128,
   veil: [
@@ -519,6 +520,8 @@ export const NO_LYRICS = {
    * the bottom at 320 × 528).
    */
   progressGap: 17.5,
+  /** The same with the artist and "No lyrics" on one line (`lote3-outras-telas.png`, 320 × 488). */
+  lineProgressGap: 12,
   /** The least that room gives way to: the retry pill's case fills 320 × 528 with it. */
   progressGapMin: 7,
   /** The pill's ink while its retry runs (`BUSY_ACTION_ALPHA`). */
@@ -530,35 +533,32 @@ export const NO_LYRICS = {
 export const EMPTY_COVER = { fill: "rgba(255,255,255,0.08)", note: "rgba(255,255,255,0.5)", strokePx: 3 } as const;
 
 /** The idle window's body: the drawing's (lote 1, frame 4), sampled at (28, 28, 34) everywhere the glow does not reach. */
-const IDLE_BASE = "#1c1c22";
+const IDLE_BASE = "#1b1c26";
 
 /**
- * Nothing playing (spec 5.2, item 5): the empty cover, the two lines and the YouTube pill. The background
- * is a glow of the brand's accent in the top-left corner only, as the drawing: brightest at 29% of the
- * width on the top edge (the accent at 45%, the drawing's (55, 69, 132)), falling off evenly to the body
- * by 250 px, so the top-right corner is already the body. The empty cover is lit the same way: white 14%
- * at its top-left to 5.5% at its bottom-right, inside a 1 px rim of white 10%; the note is 74 px (the
- * drawing's 49 × 52).
+ * Nothing playing (spec 10.2, `lote3-outras-telas.png`): the note, the two lines and the YouTube pill, in
+ * 320 × 300. The background is the drawing's glow (measured on it): the brand's blue, deepened, brightest
+ * 64 px from the left on the top edge, falling off evenly to the body by 275 px across and 232 px down. In
+ * pixels, so an open panel's taller window keeps it where it is.
  */
 export const IDLE = {
-  background: `radial-gradient(circle 250px at 29% 2%, color-mix(in srgb, var(--brand-accent) 45%, ${IDLE_BASE}), ${IDLE_BASE}) ${IDLE_BASE}`,
-  coverFill: "linear-gradient(135deg, rgba(255,255,255,0.14), rgba(255,255,255,0.055))",
-  coverRim: "inset 0 0 0 1px rgba(255,255,255,0.1)",
-  /** Below the top bar, before the empty cover. */
-  top: 28,
-  sideX: 24,
-  /** The pill's bottom edge 44.5 px above the window's, as drawn at 320 × 528 (443.5 to 483.5). */
-  bottom: 44.5,
-  cover: 200,
-  coverRadius: 12,
-  /** The cover to the title's line: the title's ink centred at 318 and the text's first line at 350, as drawn. */
-  coverGap: 29,
-  note: 74,
+  background: `radial-gradient(275px 232px at 64px 0, #334598, ${IDLE_BASE}) ${IDLE_BASE}`,
+  /** Below the top bar, before the note. */
+  top: 14,
+  /** The Portuguese sentence breaks before "e a letra", as drawn: "… player e" is 267 px. */
+  sideX: 28,
+  /** The note, an outline with no box round it, and the white of its strokes. */
+  note: 44,
+  noteStroke: 3,
+  noteAlpha: 0.5,
+  noteGap: 13,
   titlePx: 20,
   titleWeight: 700,
   detailGap: 10,
   detailPx: 14,
   detailAlpha: 0.6,
+  /** The pill under the text; 48 px stay under it at 320 × 300, as drawn. */
+  buttonGap: 20,
   button: 40,
 } as const;
 
@@ -678,6 +678,28 @@ export function lyricFade(fontPx: number, height: number, anchor: number): { top
   return { top: edge(anchor * height - whole), bottom: edge((1 - anchor) * height - whole), ...FADE.shape };
 }
 
+/** A fade's two lengths and its shape; `end` is the bottom's own shape where it has one (`openBottom`). */
+export type EdgeFade = { top: number; bottom: number; end?: FadeShape } & FadeShape;
+
+/** `openBottom`'s ramp, in line boxes. */
+const OPEN_RAMP_LINES = 1.75;
+
+/**
+ * The bottom fade where the lyrics run on to the end of their area (side by side and the YouTube mode, spec
+ * 10.1: "a letra usa a altura toda"; the column has its own bottom, `columnBottom`). `FADE.shape` alone keeps
+ * a whole line box undrawn in case a row crosses the edge, so a row that fits right above the edge vanished
+ * and left its room empty (60 px at 960 × 480, `lote3-youtube.png` draws it melting there). Here only what
+ * crosses is undrawn: `crossing` px of a row inside the scroller (0: none), then an even ramp of
+ * `OPEN_RAMP_LINES`, never longer than the default `fade`, which stops short of the next line. A row that
+ * shows more than that fade keeps the default (`cutLines` then hides its line).
+ */
+export function openBottom(crossing: number, fade: number, lineBox: number): { bottom: number; end: FadeShape } {
+  const clear = crossing > 0 ? crossing + CUT_MARGIN + 0.5 : 0;
+  if (clear >= fade) return { bottom: fade, end: FADE.shape };
+  const bottom = Math.round(Math.min(fade, clear + OPEN_RAMP_LINES * lineBox));
+  return { bottom, end: { clear: Math.min(1, clear / bottom), power: 1 } };
+}
+
 /**
  * How much of a line across an edge must stay inside the fade's fully clear zone, in px: the gallery
  * (`hardCuts`) reads text rects, which overhang the layout by up to a pixel, with half a pixel to spare.
@@ -709,18 +731,19 @@ export const FADED_OUT = 0.1;
 export function cutLines(
   lines: { top: number; height: number; aux?: boolean }[][],
   view: { top: number; height: number },
-  fade: { top: number; bottom: number } & FadeShape,
+  fade: EdgeFade,
   current: number | null,
 ): number[] {
   const top = view.top;
   const bottom = view.top + view.height;
+  const foot = fade.end ?? fade;
   const out: number[] = [];
   lines.forEach((rows, index) => {
     if (index === current) return;
     const cut = rows.some((row) => {
       const end = row.top + row.height;
       const acrossTop = row.top < top - 0.5 && end > top + 0.5 && end - top > fade.top * fade.clear - CUT_MARGIN;
-      const acrossBottom = row.top < bottom - 0.5 && end > bottom + 0.5 && bottom - row.top > fade.bottom * fade.clear - CUT_MARGIN;
+      const acrossBottom = row.top < bottom - 0.5 && end > bottom + 0.5 && bottom - row.top > fade.bottom * foot.clear - CUT_MARGIN;
       return acrossTop || acrossBottom;
     });
     const own = rows.filter((row) => !row.aux);
@@ -728,7 +751,7 @@ export function cutLines(
     const shown = (row: { top: number; height: number }) => {
       const end = row.top + row.height;
       if (end <= top || row.top >= bottom) return 0;
-      return Math.min(fadeAlpha(Math.min(end, bottom) - top, fade.top, fade), fadeAlpha(bottom - Math.max(row.top, top), fade.bottom, fade));
+      return Math.min(fadeAlpha(Math.min(end, bottom) - top, fade.top, fade), fadeAlpha(bottom - Math.max(row.top, top), fade.bottom, foot));
     };
     const ownFaded = own.length > 0 && rows.some((row) => row.aux) && own.every((row) => shown(row) < FADED_OUT);
     if (cut || ownFaded) out.push(index);
@@ -815,8 +838,9 @@ export function lineAbove(
 }
 
 /**
- * `lineAbove` for more than one line above the current one (the YouTube mode beside, spec 10.1: two lines
- * before the current one where they fit). `lines[0]` is the line right above, `lines[1]` the one before it…
+ * `lineAbove` for more than one line above the current one (side by side and the YouTube mode; spec 10.1:
+ * at least two lines before the current one where they fit). `lines[0]` is the line right above, `lines[1]`
+ * the one before it…
  * The nearest line's rule is `lineAbove`'s; each farther one that fits whole (every row of it starts inside
  * the scroller, and none of a nearer one is clipped) pushes the fade up to where it starts, so it shows
  * at its ladder's alpha instead of melting. `whole` is how many show: the caller hides the ones before them,
@@ -864,15 +888,14 @@ export function fadeAlpha(distance: number, fade: number, shape: FadeShape): num
   return 1;
 }
 
-/** The scroller's `mask-image`: the two fades along the edges, opaque between them. */
-export function fadeMask(top: number, bottom: number, shape: FadeShape): string {
-  const stops = fadeStops(shape);
+/** The scroller's `mask-image`: the two fades along the edges, opaque between them; `end` is the bottom's shape, the top's unless given. */
+export function fadeMask(top: number, bottom: number, shape: FadeShape, end: FadeShape = shape): string {
   const stop = ([share, alpha]: readonly [number, number], length: number, from: "top" | "bottom") => {
     const at = `${Math.round(share * length * 100) / 100}px`;
     return `rgba(0, 0, 0, ${Math.round(alpha * 1000) / 1000}) ${from === "top" ? at : `calc(100% - ${at})`}`;
   };
   if (top <= 0 && bottom <= 0) return "linear-gradient(to bottom, #000, #000)";
-  const up = top > 0 ? stops.map((s) => stop(s, top, "top")) : [];
-  const down = bottom > 0 ? [...stops].reverse().map((s) => stop(s, bottom, "bottom")) : [];
+  const up = top > 0 ? fadeStops(shape).map((s) => stop(s, top, "top")) : [];
+  const down = bottom > 0 ? fadeStops(end).reverse().map((s) => stop(s, bottom, "bottom")) : [];
   return `linear-gradient(to bottom, ${[...up, ...down].join(", ")})`;
 }
