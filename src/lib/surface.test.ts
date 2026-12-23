@@ -103,7 +103,17 @@ describe("surface", () => {
     // From the mini-player: the size before it, as `dock()` does.
     expect(
       playerEntry({ size: { width: 320, height: 528 }, compact: { width: 320, height: 528 }, sizeBeforeCompact: { width: 820, height: 560 }, lastPlayerSize: [1100, 640] }),
-    ).toEqual({ back: { width: 820, height: 560 }, target: { width: 1100, height: 640 } });
+    ).toEqual({ back: { width: 820, height: 560 }, target: { width: 1100, height: 531 } });
+  });
+
+  test("a_saved_size_opens_hugging_the_content", () => {
+    const opensAt = (lastPlayerSize: [number, number]) => playerEntry({ size: { width: 600, height: 600 }, compact: null, sizeBeforeCompact: null, lastPlayerSize }).target;
+    // The owner's window before spec 10.1.
+    expect(opensAt([960, 600])).toEqual({ width: 960, height: 480 });
+    expect(opensAt([960, 480])).toEqual({ width: 960, height: 480 });
+    // Below the video a taller window keeps its height; a shorter one (480 × 520, an older minimum) grows.
+    expect(opensAt([520, 700])).toEqual({ width: 520, height: 700 });
+    expect(opensAt([480, 520])).toEqual({ width: 480, height: 536 });
   });
 
   test("leaving_the_player_keeps_the_bar_lock_until_the_window_is_back", () => {
@@ -157,9 +167,11 @@ describe("surface", () => {
     expect(playerSizeToKeep({ width: 1100.4, height: 639.6 })).toEqual([1100, 640]);
     expect(playerSizeToKeep({ width: 320, height: 54 })).toEqual([480, 423]);
     expect(playerSizeToKeep({ width: 900, height: 300 })).toEqual([900, 423]);
+    // Beside the video the height that hugs the content is kept, never raised.
+    expect(playerSizeToKeep({ width: 960, height: 480 })).toEqual([960, 480]);
     expect(playerEntry({ size: { width: 600, height: 70 }, compact: null, sizeBeforeCompact: null, lastPlayerSize: [320, 54] }).target).toEqual({
       width: 480,
-      height: 423,
+      height: 536,
     });
     expect(PLAYER_MIN_SIZE).toEqual({ width: 480, height: 423 });
   });

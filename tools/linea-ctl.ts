@@ -7,7 +7,9 @@
 //   linea-ctl fake --clear
 //   linea-ctl action play|pause|next|previous|seek MS
 //   linea-ctl dom
-//   linea-ctl window [--size WxH | --hide | --minimize]
+//   linea-ctl window [--size WxH | --drag WxH | --hide | --minimize]
+//     (--drag: resized as by the person dragging the border, the button held until the page has seen the
+//     size and then released, so the YouTube mode fits the window; --size: a size the program gave)
 //     (--hide: the close button's path; --minimize: as the person's minimize, which the app only sees
 //     by watching the window)
 //   linea-ctl click SELECTOR
@@ -115,6 +117,12 @@ function playerRequest(args: string[]): ControlRequest {
   }
 }
 
+function windowSize(f: Record<string, string | true>, name: "size" | "drag"): { width: number; height: number } {
+  const match = /^(\d+)x(\d+)$/.exec(required(f, name));
+  if (!match) throw new Error(`--${name} takes WxH, like 420x640`);
+  return { width: Number(match[1]), height: Number(match[2]) };
+}
+
 export function buildRequest(argv: string[]): ControlRequest {
   const [command, ...rest] = argv;
   switch (command) {
@@ -128,10 +136,9 @@ export function buildRequest(argv: string[]): ControlRequest {
       const f = flags(rest);
       if (f.hide === true) return { method: "POST", path: `${PREFIX}window`, body: { hide: true } };
       if (f.minimize === true) return { method: "POST", path: `${PREFIX}window`, body: { minimize: true } };
+      if (f.drag !== undefined) return { method: "POST", path: `${PREFIX}window`, body: { drag: windowSize(f, "drag") } };
       if (f.size === undefined) return { method: "GET", path: `${PREFIX}window` };
-      const match = /^(\d+)x(\d+)$/.exec(required(f, "size"));
-      if (!match) throw new Error("--size takes WxH, like 420x640");
-      return { method: "POST", path: `${PREFIX}window`, body: { width: Number(match[1]), height: Number(match[2]) } };
+      return { method: "POST", path: `${PREFIX}window`, body: windowSize(f, "size") };
     }
     case "eval": {
       const expression = rest.join(" ");
