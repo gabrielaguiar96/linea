@@ -1346,6 +1346,26 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     }
   }, TEST_LIMIT);
 
+  test("a_result_chosen_in_the_mini_player_opens_the_mode_in_one_step", async () => {
+    // Nothing playing (320 × 300), the search open (320 × 528): the window goes straight to the YouTube mode,
+    // never back to 320 × 300 on the way.
+    await reset();
+    await evaluate(RECORDER);
+    await searchInUi("linea player");
+    const open = { ...COMPACT_SIZES.open };
+    expect(await windowIs(open)).toBe(true);
+    expect(await until(async () => (await evaluate("String(document.querySelectorAll('[data-result-index]').length)")) !== "0")).toBe(true);
+    await quiet();
+    const chosenAt = await now();
+    expect((await ctl("click", '[data-result-index="0"] [data-action=resultPlay]')).code).toBe(0);
+    expect(await surfaceIs("youtube")).toBe(true);
+    const player = { width: PLAYER_DEFAULT[0], height: PLAYER_DEFAULT[1] };
+    await landsAt(chosenAt, player);
+    const events = between(await resizes(evaluate), chosenAt, await now());
+    console.log(`MEASURE resizes ${process.platform} chosen: ${JSON.stringify(events)}`);
+    expect(landedInOneStep(events, { ...open, surface: "idle" }, player)).toBe(true);
+  }, TEST_LIMIT);
+
   test("a_queue_title_cut_in_a_narrow_list_shows_whole_in_a_wide_one", async () => {
     await reset();
     const whole = "Linea player one, the long one";
