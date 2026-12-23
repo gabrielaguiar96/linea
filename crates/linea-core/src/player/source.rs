@@ -83,6 +83,9 @@ struct Inner {
     /// it moving while an ad plays over it (`PlayerReport::ad`).
     stalled: bool,
     status: PlayerStatus,
+    /// An ad plays over the current song, as last reported, a failure or not. A `Load`, a `Stop` and leaving
+    /// end it.
+    ad: bool,
     /// The YouTube mode is open. Only the player writes it.
     shown: bool,
     /// The window is visible and not minimized, as last seen.
@@ -105,10 +108,10 @@ struct Inner {
     /// a cue, a `Pause`, a `Stop`, a hide; and once the load started.
     unstarted_since: Option<u64>,
     /// The person wants it playing: the last command that says so is a `Play` or a `Load` with `play`, not a
-    /// cue, a `Pause` nor a `Stop`, or the video was seen playing since ([`PAUSE_SETTLE_MS`] after a pause at
+    /// cue, a `Pause` nor a `Stop`, or the song (never an ad) was seen playing since ([`PAUSE_SETTLE_MS`] after a pause at
     /// the least: played in the player itself).
     play_wanted: bool,
-    /// The song was playing and the player says it paused, with no command for it: its own button, or the
+    /// The song was playing (or buffering, once started) and the player says it paused, with no command for it: its own button, or the
     /// system's keys. A `Play`, a `Load` or a PLAYING ends it, and so does the end of the video (a browser
     /// pauses it there first) or an ad (which stops the song to come in).
     paused_there: bool,
@@ -155,11 +158,6 @@ impl Inner {
         self.paused_there = false;
     }
 
-    /// An ad plays over the current song.
-    fn in_ad(&self) -> bool {
-        self.last.as_ref().is_some_and(|last| last.ad)
-    }
-
     fn current_id(&self) -> Option<String> {
         self.queue.current.and_then(|index| self.queue.items.get(index)).map(|item| item.video_id.clone())
     }
@@ -182,6 +180,7 @@ impl Inner {
     /// A `Load` reaches the frame now; a new load also ends a failure.
     fn push_load(&mut self, mut load: PlayerCommand, fx: &mut Effects) {
         self.status = PlayerStatus::Loading;
+        self.ad = false;
         self.loaded_at_ms = fx.now;
         self.loads += 1;
         self.started = false;
@@ -255,6 +254,9 @@ impl Inner {
                         *play = false;
                     }
                 }
+                if matches!(command, PlayerCommand::Stop) {
+                    self.ad = false;
+                }
                 if self.frame_ready {
                     if matches!(command, PlayerCommand::Seek { .. }) {
                         self.restored_at_ms = None; // after a seek, a 0 is where the video is
@@ -323,6 +325,7 @@ impl Inner {
 
     /// The last report, frozen at `now_ms`: a paused clock at where it was.
     fn freeze(&mut self, now_ms: u64) {
+        self.ad = false;
         let stalled = std::mem::take(&mut self.stalled);
         let Some(last) = self.last.as_mut() else { return };
         last.position_ms = position_at(last, stalled, now_ms);
@@ -384,7 +387,7 @@ impl Inner {
                 Some(RadioOutcome::Empty) => RadioStatus::Empty,
                 Some(RadioOutcome::Failed { .. }) => RadioStatus::Failed,
             },
-            ad: self.in_ad(),
+            ad: self.ad,
         }
     }
 }
@@ -461,6 +464,7 @@ impl YouTubePlayer {
             last: None,
             stalled: false,
             status: PlayerStatus::Idle,
+            ad: false,
             shown: false,
             window_visible: false,
             frame_ready: false,
@@ -709,6 +713,7 @@ impl YouTubePlayer {
             {
                 return;
             }
+            inner.ad = report.ad;
             if report.ad {
                 // The rest may be the ad's: the song is where it was, and keeps what is known of it.
                 report.position_ms = inner.queue.position_ms;
@@ -754,6 +759,7 @@ impl YouTubePlayer {
             // The anti-bot screen's second form: still unstarted, with nothing but unstarted and
             // buffering since the `Load`, `UNSTARTED_LIMIT_MS` after it. It stops like the first form.
             // The count runs only while a play is wanted (`unstarted_since`), and not over an ad.
+            let had_started = inner.started;
             match report.state {
                 _ if report.ad => inner.unstarted_since = inner.unstarted_since.map(|_| fx.now),
                 ReportedState::Unstarted | ReportedState::Buffering => {}
@@ -781,7 +787,7 @@ impl YouTubePlayer {
             inner.paused_there = match report.state {
                 _ if report.ad => false,
                 ReportedState::Playing | ReportedState::Ended => false,
-                ReportedState::Paused if inner.last.as_ref().is_some_and(|last| last.state == ReportedState::Playing && !last.ad) => true,
+                ReportedState::Paused if had_started && inner.last.as_ref().is_some_and(|last| matches!(last.state, ReportedState::Playing | ReportedState::Buffering) && !last.ad) => true,
                 _ => inner.paused_there,
             };
             let (was_paused, saved_position) = (inner.status == PlayerStatus::Paused, inner.queue.position_ms);
@@ -795,8 +801,8 @@ impl YouTubePlayer {
                 }
                 ReportedState::Playing => {
                     inner.status = PlayerStatus::Playing;
-                    inner.play_wanted |= report.position_at_ms >= inner.pause_sent_at_ms + PAUSE_SETTLE_MS;
                     if !report.ad {
+                        inner.play_wanted |= report.position_at_ms >= inner.pause_sent_at_ms + PAUSE_SETTLE_MS;
                         inner.marks = 0;
                     }
                     // It plays, so it is playable (a mark from a passing condition goes); and a kill
@@ -982,7 +988,7 @@ impl NowPlayingSource for YouTubePlayer {
                 PlaybackAction::Play => inner.send(PlayerCommand::Play, fx),
                 PlaybackAction::Pause => inner.send(PlayerCommand::Pause, fx),
                 // An ad is never skipped nor started again: a seek would move the ad, not the song.
-                PlaybackAction::Seek(_) if inner.in_ad() => return false,
+                PlaybackAction::Seek(_) if inner.ad => return false,
                 PlaybackAction::Seek(position_ms) => inner.send(PlayerCommand::Seek { position_ms }, fx),
                 PlaybackAction::Next => match inner.queue.next_playable() {
                     Some(next) => inner.load(next, inner.shown, fx),
@@ -990,7 +996,7 @@ impl NowPlayingSource for YouTubePlayer {
                 },
                 PlaybackAction::Previous => match inner.queue.previous() {
                     Some(previous) => inner.load(previous, inner.shown, fx),
-                    None if inner.in_ad() => return false,
+                    None if inner.ad => return false,
                     None => inner.rewind(fx),
                 },
             }
