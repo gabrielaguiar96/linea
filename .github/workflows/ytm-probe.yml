@@ -5,6 +5,10 @@ name: ytm-probe
 on:
   push:
     branches: [spike/ytmusic-engine]
+concurrency:
+  group: ytm-probe-${{ github.ref }}
+  cancel-in-progress: true
+
 defaults:
   run:
     shell: bash
