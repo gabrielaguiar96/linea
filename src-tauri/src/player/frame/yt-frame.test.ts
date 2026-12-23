@@ -140,7 +140,7 @@ describe("yt-frame.js", () => {
 
     Object.assign(frame.video, { state: 1, timeS: 12.5, durationS: 214, data: { video_id: "OA2YUsJyQI0", title: "the cure", author: "Olivia Rodrigo" } });
     frame.intervals[0].run();
-    const snapshot = { videoId: "OA2YUsJyQI0", state: 1, currentTimeS: 12.5, durationS: 214, nowMs: frame.clock.ms, error: null, errorCode: null, rate: 1, loadId: null, title: "the cure", author: "Olivia Rodrigo" };
+    const snapshot = { videoId: "OA2YUsJyQI0", state: 1, currentTimeS: 12.5, durationS: 214, nowMs: frame.clock.ms, error: null, errorCode: null, rate: 1, loadId: 0, ends: 0, title: "the cure", author: "Olivia Rodrigo" };
     expect(frame.toParent).toEqual([[{ linea: 1, snapshot }, PARENTS[0]]]);
     frame.toParent.length = 0;
 
@@ -158,7 +158,7 @@ describe("yt-frame.js", () => {
     // A 150 with no error code waits for it (a_150_waits_for_its_error_code); none comes here.
     frame.advance(1_000);
     expect(frame.toParent[0]).toEqual([
-      { linea: 1, snapshot: { videoId: "lineablock1", state: -1, currentTimeS: 0, durationS: 0, nowMs: erredAt, error: 150, errorCode: null, rate: 1, loadId: 4, title: null, author: null } },
+      { linea: 1, snapshot: { videoId: "lineablock1", state: -1, currentTimeS: 0, durationS: 0, nowMs: erredAt, error: 150, errorCode: null, rate: 1, loadId: 4, ends: 0, title: null, author: null } },
       PARENTS[0],
     ]);
 
@@ -260,7 +260,92 @@ describe("yt-frame.js", () => {
     Object.assign(frame.video, { state: -1, timeS: 0, durationS: 0, data: { video_id: "", title: "", author: "" } });
     frame.toParent.length = 0;
     frame.intervals[0].run();
-    expect((frame.toParent[0] as [{ snapshot: Record<string, unknown> }, string])[0].snapshot).toMatchObject({ videoId: "lineastuck1", state: -1, error: null, loadId: null, title: null });
+    expect((frame.toParent[0] as [{ snapshot: Record<string, unknown> }, string])[0].snapshot).toMatchObject({ videoId: "lineastuck1", state: -1, error: null, loadId: 1, ends: 0, title: null });
+  });
+
+  /** A ready frame: what it says of `state` when the player changes to it, and when the timer reads it. */
+  const running = () => {
+    const frame = boot();
+    frame.events().onReady({});
+    const said = () => {
+      const { state, loadId, ends } = (frame.toParent.at(-1) as [{ snapshot: Record<string, unknown> }, string])[0].snapshot;
+      return { state, loadId, ends };
+    };
+    const load = (videoId: string, loadId: number) => frame.fromParent({ linea: 1, command: { command: "load", videoId, play: true, startMs: 0, loadId } });
+    const reads = (state: number, videoId?: string) => {
+      frame.video.state = state;
+      if (videoId !== undefined) frame.video.data = { video_id: videoId, title: "", author: "" };
+      frame.intervals[0].run();
+      return said();
+    };
+    const changes = (state: number, videoId?: string) => {
+      frame.video.state = state;
+      if (videoId !== undefined) frame.video.data = { video_id: videoId, title: "", author: "" };
+      frame.events().onStateChange({ data: state });
+      return said();
+    };
+    return { load, reads, changes };
+  };
+
+  test("every_reading_is_tagged_with_its_load", () => {
+    const { load, reads, changes } = running();
+    load("OA2YUsJyQI0", 1);
+    expect(changes(3, "OA2YUsJyQI0")).toEqual({ state: 3, loadId: 1, ends: 0 });
+    expect(changes(1)).toEqual({ state: 1, loadId: 1, ends: 0 });
+    expect(reads(1)).toEqual({ state: 1, loadId: 1, ends: 0 });
+    // The next video is asked for, and the player still tells of the one before.
+    load("gqfCRqKDXrA", 2);
+    expect(reads(1)).toEqual({ state: 1, loadId: 1, ends: 0 });
+    expect(changes(3, "gqfCRqKDXrA")).toEqual({ state: 3, loadId: 2, ends: 0 });
+    // The same video again: what is read before the player takes the load is of the run before, and so is
+    // a pause or an end told then.
+    load("gqfCRqKDXrA", 3);
+    expect(reads(1)).toEqual({ state: 1, loadId: 2, ends: 0 });
+    expect(changes(2)).toEqual({ state: 2, loadId: 2, ends: 0 });
+    expect(changes(0)).toEqual({ state: 0, loadId: 2, ends: 1 });
+    expect(changes(3)).toEqual({ state: 3, loadId: 3, ends: 0 });
+    expect(reads(1)).toEqual({ state: 1, loadId: 3, ends: 0 });
+  });
+
+  test("a_load_that_stays_unstarted_is_told_as_the_new_one", () => {
+    // The anti-bot screen's second form, and the same video asked for again: the player stays at −1, so no
+    // change of state ever says that it took the load.
+    const { load, reads } = running();
+    load("lineastuck1", 1);
+    expect(reads(-1, "")).toEqual({ state: -1, loadId: 1, ends: 0 });
+    load("lineastuck1", 2);
+    expect(reads(-1)).toEqual({ state: -1, loadId: 2, ends: 0 });
+  });
+
+  test("the_ends_go_up_only_when_the_video_comes_to_its_end", () => {
+    const { load, reads, changes } = running();
+    load("OA2YUsJyQI0", 1);
+    changes(1, "OA2YUsJyQI0");
+    expect(changes(0)).toEqual({ state: 0, loadId: 1, ends: 1 });
+    // Said again, by the player or by the timer: the same end.
+    expect(changes(0).ends).toBe(1);
+    expect([reads(0), reads(0)].map(({ ends }) => ends)).toEqual([1, 1]);
+    // Played again (or seeked back), it ends once more.
+    expect(changes(3).ends).toBe(1);
+    expect(changes(1).ends).toBe(1);
+    expect(changes(0)).toEqual({ state: 0, loadId: 1, ends: 2 });
+    // The timer may read the end before the player tells of it: one end.
+    changes(1);
+    expect(reads(0).ends).toBe(3);
+    expect(changes(0).ends).toBe(3);
+    // The next load starts from none, and the end still read is not its own, even once the data names it.
+    load("gqfCRqKDXrA", 2);
+    expect(reads(0)).toEqual({ state: 0, loadId: 1, ends: 3 });
+    expect(reads(0, "gqfCRqKDXrA")).toEqual({ state: 0, loadId: 2, ends: 0 });
+    changes(-1);
+    changes(1);
+    expect(changes(0)).toEqual({ state: 0, loadId: 2, ends: 1 });
+    // The same video loaded again at its end.
+    load("gqfCRqKDXrA", 3);
+    expect(reads(0)).toEqual({ state: 0, loadId: 2, ends: 1 });
+    changes(-1);
+    changes(1);
+    expect(changes(0)).toEqual({ state: 0, loadId: 3, ends: 1 });
   });
 
   test("the_playback_rate_reaches_the_parent", () => {

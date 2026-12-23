@@ -24,7 +24,8 @@ describe("toReport", () => {
       error: null,
       errorCode: null,
       ratePermille: null,
-      loadId: null,
+      loadId: 0,
+      ends: 0,
       title: "the cure",
       author: "Olivia Rodrigo",
     });
@@ -65,10 +66,11 @@ describe("toReport", () => {
     for (const rate of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, null, undefined]) expect(toReport(snap({ rate })).ratePermille).toBeNull();
   });
 
-  test("an_errors_load_tag_passes_as_a_whole_number", () => {
-    expect(toReport(snap({ error: 150, loadId: 7, state: -1 })).loadId).toBe(7);
-    expect(toReport(snap({ error: 150, loadId: 0, state: -1 })).loadId).toBe(0);
-    for (const loadId of [-1, 1.5, Number.NaN, null, undefined]) expect(toReport(snap({ loadId })).loadId).toBeNull();
+  test("the_load_tag_and_the_ends_pass_as_whole_numbers", () => {
+    expect(toReport(snap({ error: 150, loadId: 7, state: -1 }))).toMatchObject({ loadId: 7, ends: 0 });
+    expect(toReport(snap({ state: 0, loadId: 7, ends: 2 }))).toMatchObject({ state: "ended", loadId: 7, ends: 2 });
+    // Without one, it is of no load: the Rust player drops it.
+    for (const bad of [-1, 1.5, Number.NaN, null, undefined]) expect(toReport(snap({ loadId: bad, ends: bad }))).toMatchObject({ loadId: 0, ends: 0 });
   });
 
   test("no duration is null, and the position is never negative", () => {

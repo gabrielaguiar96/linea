@@ -35,12 +35,18 @@
   const frame = { player: null, parentOrigins, parentOrigin };
   window.lineaFrame = frame;
   const announce = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }));
-  /** The last `load` (its `loadId` and video) and the one before it: an error is tagged with the load
-   *  it belongs to. */
-  let loaded = { loadId: 0, videoId: "" };
-  let previous = { loadId: 0, videoId: "" };
-  /** The player said something (a state change) since the last `load`: it took that load. */
+  const UNSTARTED = -1;
+  const ENDED = 0;
+  const PAUSED = 2;
+  /** The last `load` (its `loadId`, its video and how many times it came to its end) and the one before it:
+   *  every reading is tagged with the load it belongs to. */
+  let loaded = { loadId: 0, videoId: "", ends: 0 };
+  let previous = loaded;
+  /** The player said something since the last `load`: it took that load. A pause or an end does not say so:
+   *  the run before may still be telling of its own. */
   let heardSinceLoad = false;
+  /** The state last read, whatever the load: `ends` goes up only when the video comes to its end. */
+  let lastState = UNSTARTED;
 
   const toParent = (message) => {
     if (parentOrigin !== null) window.parent.postMessage(Object.assign({ linea: 1 }, message), parentOrigin);
@@ -51,32 +57,39 @@
   // previous video's. With no id at all (no data yet, or a load that never got any: the anti-bot
   // screen's second form stays at −1), the reading names the last load's video, so the parent still
   // hears a load that never starts.
-  // An error is tagged with the load it belongs to (`loadId`): the last one, unless it is a late error
-  // of the previous load, fired before the player took the last one (it never marks the new video):
+  // Every reading is tagged with the load it belongs to (`loadId`), and says how many times that load came to
+  // its end (`ends`: an ENDED read again and again is one). It is the last load, unless the player has not
+  // taken it yet, and tells of the one before:
   // - the player's data still names another video than the last load's;
-  // - or the last load is the same video again and the player has said nothing since it (no state
-  //   change): its data cannot tell the two loads apart. Every error measured came after a state
-  //   change of its own load (state 3 at 12–194 ms, the error after it: embed gate, run 49715929081).
+  // - or the last load is the same video again and the player has said nothing since it: its data cannot tell
+  //   the two loads apart. Every error measured came after a state change of its own load (state 3 at
+  //   12–194 ms, the error after it: embed gate, run 49715929081). An unstarted reading is the last load's
+  //   all the same: a load that never starts changes no state, and the parent must hear of it.
   // The title and author go only when the player's data is that video's.
   const snapshot = (error) => {
     const player = frame.player;
     const data = player.getVideoData() || {};
-    const replayed = previous.loadId > 0 && previous.videoId === loaded.videoId;
-    const late = error !== null && ((!!data.video_id && data.video_id !== loaded.videoId) || (replayed && !heardSinceLoad));
-    const videoId = error === null || late ? data.video_id || loaded.videoId : loaded.videoId || data.video_id || "";
+    const videoId = data.video_id || loaded.videoId;
     if (!videoId) return null;
+    const state = player.getPlayerState();
+    const replayed = previous.loadId > 0 && previous.videoId === loaded.videoId;
+    const late = videoId !== loaded.videoId || (replayed && !heardSinceLoad && (error !== null || state !== UNSTARTED));
+    const load = late ? previous : loaded;
+    if (state === ENDED && lastState !== ENDED) load.ends += 1;
+    lastState = state;
     const own = data.video_id === videoId;
     const rate = typeof player.getPlaybackRate === "function" ? player.getPlaybackRate() : 1;
     return {
       videoId,
-      state: player.getPlayerState(),
+      state,
       currentTimeS: player.getCurrentTime(),
       durationS: player.getDuration(),
       nowMs: Date.now(),
       error,
       errorCode: typeof data.errorCode === "string" ? data.errorCode : null,
       rate: typeof rate === "number" ? rate : 1,
-      loadId: error === null ? null : late ? previous.loadId : loaded.loadId,
+      loadId: load.loadId,
+      ends: load.ends,
       title: (own && data.title) || null,
       author: (own && data.author) || null,
     };
@@ -114,7 +127,7 @@
     switch (command.command) {
       case "load": {
         previous = loaded;
-        loaded = { loadId: typeof command.loadId === "number" ? command.loadId : 0, videoId: command.videoId };
+        loaded = { loadId: typeof command.loadId === "number" ? command.loadId : 0, videoId: command.videoId, ends: 0 };
         heardSinceLoad = false;
         const args = { videoId: command.videoId, startSeconds: command.startMs / 1000 };
         if (command.play) player.loadVideoById(args);
@@ -162,7 +175,7 @@
           window.setInterval(() => report(null), SNAPSHOT_MS);
         },
         onStateChange: (event) => {
-          heardSinceLoad = true;
+          if (event.data !== ENDED && event.data !== PAUSED) heardSinceLoad = true;
           announce("linea-frame:state", event.data);
           report(null);
         },
