@@ -2562,6 +2562,93 @@ fn a_song_that_leaves_the_queue_forgets_an_empty_radio() {
     assert_eq!(rig.player.queue(QueueOp::Remove { index: 0 }).radio, RadioStatus::Failed);
 }
 
+/// Removing the current song asks what the person wants, not what the player last read.
+#[test]
+fn removing_a_song_asked_to_play_plays_the_next_whatever_was_read() {
+    let removed = |rig: &Rig| {
+        rig.take();
+        rig.player.queue(QueueOp::Remove { index: 0 });
+        rig.take()
+    };
+    let paused = || {
+        let rig = playing(&["a", "b"], 0);
+        assert!(rig.player.act(PlaybackAction::Pause, T));
+        rig
+    };
+    // Pause, Play, and the PAUSED of the first read late.
+    let rig = paused();
+    rig.at(T + 100);
+    assert!(rig.player.act(PlaybackAction::Play, T + 100));
+    rig.player.report(report("a", ReportedState::Paused, 10_100, T + 150));
+    assert_eq!(removed(&rig), [load("b", true, 0)], "a late PAUSED");
+    // A play over the paused song, before it plays.
+    let rig = paused();
+    rig.player.report(report("a", ReportedState::Paused, 10_100, T + 150));
+    rig.at(T + 5_000);
+    assert!(rig.player.act(PlaybackAction::Play, T + 5_000));
+    assert_eq!(removed(&rig), [load("b", true, 0)], "over a paused song");
+    // A load that reads PAUSED before it plays.
+    let rig = playing(&["x", "a", "b"], 0);
+    rig.player.queue(QueueOp::Remove { index: 0 });
+    rig.player.queue(QueueOp::Play { index: 0 });
+    rig.player.report(report("a", ReportedState::Paused, 0, T + 300));
+    assert_eq!(removed(&rig), [load("b", true, 0)], "a load read paused");
+    // Paused, and nothing since: only cued.
+    let rig = paused();
+    rig.player.report(report("a", ReportedState::Paused, 10_100, T + 150));
+    assert_eq!(removed(&rig), [load("b", false, 0)], "paused");
+}
+
+/// The same with the play still waiting for the frame, however the song was left.
+#[test]
+fn removing_a_song_asked_to_play_before_the_frame_is_up_plays_the_next() {
+    type Leave = fn(&YouTubePlayer);
+    let left: [(&str, Leave); 4] = [
+        ("hidden", |player| player.hide()),
+        ("left", |player| player.leave()),
+        ("failed and left", |player| {
+            player.report(failed("a", 153));
+            player.leave();
+        }),
+        ("ended and left", |player| {
+            player.queue(QueueOp::Remove { index: 1 });
+            player.report(report("a", ReportedState::Ended, 200_000, T));
+            player.leave();
+            player.add(items(&["b"]), false, false);
+        }),
+    ];
+    for (name, leave) in left {
+        for play in [true, false] {
+            let rig = playing(&["a", "b"], 0);
+            leave(&rig.player);
+            if play {
+                assert!(rig.player.act(PlaybackAction::Play, T));
+                assert_eq!((rig.player.state().status, rig.player.state().loading_plays), (PlayerStatus::Loading, true), "{name}");
+            } else {
+                rig.player.show();
+            }
+            rig.player.queue(QueueOp::Remove { index: 0 });
+            rig.take();
+            rig.player.frame_ready(rig.player.state().session);
+            assert_eq!(rig.take(), [load("b", play, 0)], "{name}, play: {play}");
+        }
+    }
+}
+
+/// An end, or a failure, is where the queue stopped: removing that song only cues the next one.
+#[test]
+fn removing_a_song_that_ended_or_failed_only_cues_the_next() {
+    let rig = playing(&["a", "b"], 0);
+    rig.player.report(failed("a", 153));
+    rig.player.queue(QueueOp::Remove { index: 0 });
+    assert_eq!(rig.take(), [load("b", false, 0)]);
+    let rig = playing(&["a"], 0);
+    rig.player.report(report("a", ReportedState::Ended, 200_000, T));
+    rig.player.add(items(&["b"]), false, false);
+    rig.player.queue(QueueOp::Remove { index: 0 });
+    assert_eq!(rig.take(), [load("b", false, 0)]);
+}
+
 #[test]
 fn the_new_fields_use_the_wire_names() {
     let rig = playing_with(&["a", "x"], 1, 0);

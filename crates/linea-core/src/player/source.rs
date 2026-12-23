@@ -215,8 +215,10 @@ impl Inner {
                     fx.commands.push(command);
                 } else if let Some(PlayerCommand::Load { play, .. }) = &mut self.pending {
                     *play = true;
+                    self.status = PlayerStatus::Loading; // the frame is coming up
                 } else if let Some(video_id) = self.current_id() {
                     // Back to playing after leaving the mode: from the same point.
+                    self.status = PlayerStatus::Loading;
                     self.pending = Some(PlayerCommand::Load { video_id, play: true, start_ms: self.queue.position_ms, load_id: 0 });
                 }
             }
@@ -534,7 +536,8 @@ impl YouTubePlayer {
             let before = inner.queue.clone();
             let was_current = inner.current_id();
             let held = inner.last.is_some();
-            let playing = matches!(inner.status, PlayerStatus::Playing | PlayerStatus::Buffering | PlayerStatus::Loading) && inner.intent.goes_on();
+            // A song that ended, or a failure, is where the queue stopped: only a play goes on from there.
+            let goes_on = inner.intent.goes_on() && !matches!(inner.status, PlayerStatus::Ended | PlayerStatus::Failed { .. });
             match op {
                 QueueOp::Play { index } if index < inner.queue.items.len() => {
                     inner.queue.items[index].unplayable = None;
@@ -549,7 +552,7 @@ impl YouTubePlayer {
                     if now_current != was_current {
                         match (now_current, inner.queue.current) {
                             (Some(_), Some(index)) if inner.shown || held => {
-                                inner.load(index, playing, fx);
+                                inner.load(index, goes_on, fx);
                             }
                             // Closed and not holding the clock: the frame cues the new item when it comes up.
                             (Some(_), _) => {
