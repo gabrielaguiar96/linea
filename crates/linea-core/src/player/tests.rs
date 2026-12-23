@@ -2694,6 +2694,32 @@ fn the_end_before_a_replay_does_not_end_the_replay() {
     assert_eq!(rig.take(), [load("b", true, 0)]);
 }
 
+/// Going back into a song that ended plays it again too: its end before that is not a new one.
+#[test]
+fn the_end_before_a_seek_into_an_ended_song_does_not_end_it_again() {
+    for action in [PlaybackAction::Seek(50_000), PlaybackAction::Previous] {
+        let back = || {
+            let rig = playing(&["a"], 0);
+            let request = rig.player.take_radio_request().unwrap().id;
+            rig.player.report(report("a", ReportedState::Ended, 200_000, T + 190_000));
+            rig.at(T + 195_000);
+            assert!(rig.player.act(action, T + 195_000));
+            assert!(matches!(rig.take()[..], [PlayerCommand::Seek { .. }]));
+            rig.player.report(report("a", ReportedState::Ended, 200_000, T + 195_050));
+            rig.player.radio(request, Ok(items(&["r1"])));
+            assert_eq!(rig.take(), [], "{action:?}: the radio waits for its end");
+            rig
+        };
+        let rig = back();
+        rig.player.report(report("a", ReportedState::Playing, 50_000, T + 195_200));
+        rig.player.report(report("a", ReportedState::Ended, 200_000, T + 195_900));
+        assert_eq!(rig.take(), [load("r1", true, 0)], "{action:?}: its own end");
+        let rig = back();
+        rig.player.report(report("a", ReportedState::Ended, 200_000, T + 196_000));
+        assert_eq!(rig.take(), [load("r1", true, 0)], "{action:?}: it never left its end");
+    }
+}
+
 /// The same video loaded again: the end of its run before, read after the `Load`, is not the new one's.
 #[test]
 fn the_end_before_the_same_video_is_loaded_again_does_not_end_it() {

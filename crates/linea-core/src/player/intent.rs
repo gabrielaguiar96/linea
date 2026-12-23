@@ -101,8 +101,8 @@ impl Intent {
         self.plays
     }
 
-    /// A command, at `now_ms`. `Seek` and `Show` say nothing. A `Load` starts a new run: what was known was of the
-    /// one before.
+    /// A command, at `now_ms`. A `Load` starts a new run: what was known was of the one before. A `Seek` says
+    /// nothing of what the person wants, but over an ended song it leaves the end; otherwise nothing, as `Show`.
     pub(super) fn command(&mut self, command: &PlayerCommand, now_ms: u64) {
         self.plays = match command {
             PlayerCommand::Play => true,
@@ -112,6 +112,7 @@ impl Intent {
                 self.video_id.clone_from(video_id);
                 *play
             }
+            PlayerCommand::Seek { .. } if self.run == Run::Ended => self.plays,
             PlayerCommand::Seek { .. } | PlayerCommand::Show => return,
         };
         self.settling = Some(Settling { sent_ms: now_ms, left: Countdown::from(now_ms) });
@@ -338,7 +339,7 @@ mod tests {
                 (load_of("b", false), "-n*".into()),
                 (load_of("a", true), "+e*".into()),
                 (load_of("a", false), "-e*".into()),
-                (PlayerCommand::Seek { position_ms: 0 }, from.to_string()),
+                (PlayerCommand::Seek { position_ms: 0 }, if run == "e" { format!("{}e*", &from[..1]) } else { from.to_string() }),
                 (PlayerCommand::Show, from.to_string()),
             ] {
                 let mut intent = state(from);

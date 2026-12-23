@@ -214,9 +214,7 @@ impl Inner {
                     if !self.started {
                         self.unstarted_since = Some(fx.now);
                     }
-                    if self.status == PlayerStatus::Ended {
-                        self.status = PlayerStatus::Loading; // it plays again: the queue is not at its end
-                    }
+                    self.leave_the_end();
                     fx.commands.push(command);
                 } else if let Some(PlayerCommand::Load { play, .. }) = &mut self.pending {
                     *play = true;
@@ -242,10 +240,18 @@ impl Inner {
                 if self.frame_ready {
                     if matches!(command, PlayerCommand::Seek { .. }) {
                         self.restored_at_ms = None; // after a seek, a 0 is where the video is
+                        self.leave_the_end();
                     }
                     fx.commands.push(command);
                 }
             }
+        }
+    }
+
+    /// A play of the song that ended, or a seek into it, reaches the frame: the queue is not at its end any more.
+    fn leave_the_end(&mut self) {
+        if self.status == PlayerStatus::Ended {
+            self.status = PlayerStatus::Loading;
         }
     }
 
