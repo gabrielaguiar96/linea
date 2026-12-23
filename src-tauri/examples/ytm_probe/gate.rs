@@ -283,7 +283,7 @@ impl Gate {
                 }
             }
             if turn > 0 || !refused.is_null() || started.elapsed() > Duration::from_secs(5) {
-                self.record(json!({ "kind": "slow-start", "id": id, "turn": turn, "refused": refused, "afterS": started.elapsed().as_secs() }));
+                self.record(json!({ "kind": "slow-start", "id": id, "turn": turn, "refused": refused, "afterS": started.elapsed().as_secs(), "silent": if sounds.is_none() { self.probe().snapshot() } else { Value::Null } }));
             }
             if refused.is_null() {
                 break;
@@ -447,6 +447,11 @@ impl Gate {
         if let Some(dir) = &self.data {
             sheet = sheet.data_directory(dir.clone());
         }
+        // On a person's Mac the store may be signed in, and Google would show who they are to a recording:
+        // the sheet opens in a store of its own there, empty, never on disk.
+        if cfg!(target_os = "macos") {
+            sheet = sheet.incognito(true);
+        }
         if let Some(agent) = agent() {
             sheet = sheet.user_agent(&agent);
         }
@@ -496,7 +501,7 @@ impl Gate {
             self.js("window.__linea.isolate(true)");
             let click = self.js(&format!("window.__linea.start({}, 0)", json!(id)));
             let sound = self.sounds(&id, 420_000);
-            let one = json!({ "homeMs": home, "clickToSoundMs": sound.map(|s| s.0), "adFirst": sound.map(|s| s.1), "playerWasThere": click["had"], "fresh": self.js("window.__linea.fresh"), "clicked": click["at"] });
+            let one = json!({ "homeMs": home, "clickToSoundMs": sound.map(|s| s.0), "adFirst": sound.map(|s| s.1), "playerWasThere": click["had"], "fresh": self.js("window.__linea.fresh"), "clicked": click["at"], "silent": if sound.is_none() { self.probe().snapshot() } else { Value::Null } });
             self.record(json!({ "kind": "time", "n": n, "of": one }));
             all.push(sound.is_some());
             if n < 4 {
