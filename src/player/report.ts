@@ -17,8 +17,10 @@ export interface FrameSnapshot {
   errorCode?: string | null;
   /** `getPlaybackRate()`. */
   rate?: number | null;
-  /** On an error, the `loadId` of the load it belongs to (yt-frame.js); `null` otherwise. */
+  /** The `loadId` of the load the reading belongs to (yt-frame.js). */
   loadId?: number | null;
+  /** How many times that load came to its end. */
+  ends?: number | null;
   title: string | null;
   author: string | null;
 }
@@ -37,8 +39,10 @@ export interface PlayerReport {
   errorCode: string | null;
   /** The playback rate in thousandths; `null` is 1×. */
   ratePermille: number | null;
-  /** On an error, the load it belongs to; the Rust player drops an error of an earlier load. */
-  loadId: number | null;
+  /** The load it belongs to; the Rust player drops a report of any other than the current one. */
+  loadId: number;
+  /** How many times that load came to its end: the same number again is the same end. */
+  ends: number;
   title: string | null;
   author: string | null;
 }
@@ -55,6 +59,8 @@ const STATES: Record<number, ReportedState> = {
 /** Whole, non-negative milliseconds: the Rust side reads `u64`, and a NaN would drop the report. */
 const ms = (seconds: number) => (Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : 0);
 
+const count = (value: number | null | undefined) => (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0);
+
 /**
  * - the state by the IFrame API's numbers (an undocumented one reads `unstarted`, never playing);
  * - the position is `round(currentTimeS × 1000)`, at `nowMs`;
@@ -62,7 +68,7 @@ const ms = (seconds: number) => (Number.isFinite(seconds) && seconds > 0 ? Math.
  * - `errorCode` passes as a short string (the Rust anti-bot rule reads it), anything else is `null`;
  * - `ratePermille` is `round(rate × 1000)` for a finite rate above 0 (YouTube offers 0.25× to 2×), else
  *   `null` (1×);
- * - `loadId` passes as a whole number ≥ 0 (the Rust `u64`), anything else is `null` (untagged);
+ * - `loadId` and `ends` pass as whole numbers ≥ 0 (the Rust `u64`), anything else is 0 (of no load, no end);
  * - no ad rule: none was measured (embed.md, "Anúncio"), so the content's own reading passes.
  */
 export function toReport(snap: FrameSnapshot): PlayerReport {
@@ -76,7 +82,8 @@ export function toReport(snap: FrameSnapshot): PlayerReport {
     error,
     errorCode: typeof snap.errorCode === "string" && snap.errorCode.length > 0 && snap.errorCode.length <= 64 ? snap.errorCode : null,
     ratePermille: typeof snap.rate === "number" && Number.isFinite(snap.rate) && snap.rate > 0 ? Math.round(snap.rate * 1000) : null,
-    loadId: Number.isSafeInteger(snap.loadId) && (snap.loadId as number) >= 0 ? (snap.loadId as number) : null,
+    loadId: count(snap.loadId),
+    ends: count(snap.ends),
     title: snap.title || null,
     author: snap.author || null,
   };
