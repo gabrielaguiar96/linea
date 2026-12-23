@@ -15,7 +15,7 @@ import { SYNC_PILL_BAND } from "../../src/lib/syncPill";
 import { type Pill, PILL_PROBE, PILL_TEXT, clear } from "./pill-probe";
 import { RECORDER, between, resizes, windowIsWith } from "./resize-recorder";
 
-const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
+const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
 const ctl = (...argv: string[]) => run(argv, { port });
 type State = {
   nowPlaying: { title: string; playing: boolean } | null;

@@ -41,7 +41,7 @@ function boot() {
     parent,
     lineaFakeCatalog: CATALOG,
     lineaFrame: { parentOrigins: [PARENT], parentOrigin: PARENT },
-    location: { origin: "http://localhost:41234", ancestorOrigins: [PARENT] },
+    location: { origin: "http://localhost:21234", ancestorOrigins: [PARENT] },
     addEventListener: (type: string, listener: Listener) => type === "message" && listeners.push(listener),
     open: (url: string) => opened.push(url),
   };
@@ -292,7 +292,7 @@ describe("yt-fake.js", () => {
     expect(fake.opened).toEqual(["https://www.youtube.com/watch?v=lineaplay01"]);
     fake.fromParent({ linea: 1, test: "probe" }, "null");
     expect(fake.toParent).toEqual([
-      [{ linea: 1, test: "probe", seen: "null", origin: "http://localhost:41234", ancestor: PARENT, referrer: "", parentOrigin: PARENT }, "*"],
+      [{ linea: 1, test: "probe", seen: "null", origin: "http://localhost:21234", ancestor: PARENT, referrer: "", parentOrigin: PARENT }, "*"],
     ]);
   });
 });

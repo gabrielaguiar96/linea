@@ -240,12 +240,12 @@ async fn itunes_provider_finds_the_cover_of_a_youtube_video() {
 /// the usual rule.
 #[test]
 fn a_local_covers_origin_is_matched_exactly() {
-    assert!(same_origin("http://127.0.0.1:47912/cover/a/1200x1200bb.png", "http://127.0.0.1:47912"));
-    assert!(same_origin("http://127.0.0.1:47912/x", "http://127.0.0.1:47912/search"));
-    assert!(!same_origin("http://127.0.0.1:47913/x", "http://127.0.0.1:47912"));
-    assert!(!same_origin("https://127.0.0.1:47912/x", "http://127.0.0.1:47912"));
-    assert!(!same_origin("http://user@127.0.0.1:47912/x", "http://127.0.0.1:47912"));
-    assert!(!same_origin("http://127.0.0.1.evil.example:47912/x", "http://127.0.0.1:47912"));
+    assert!(same_origin("http://127.0.0.1:17912/cover/a/1200x1200bb.png", "http://127.0.0.1:17912"));
+    assert!(same_origin("http://127.0.0.1:17912/x", "http://127.0.0.1:17912/search"));
+    assert!(!same_origin("http://127.0.0.1:17913/x", "http://127.0.0.1:17912"));
+    assert!(!same_origin("https://127.0.0.1:17912/x", "http://127.0.0.1:17912"));
+    assert!(!same_origin("http://user@127.0.0.1:17912/x", "http://127.0.0.1:17912"));
+    assert!(!same_origin("http://127.0.0.1.evil.example:17912/x", "http://127.0.0.1:17912"));
 }
 
 #[tokio::test]

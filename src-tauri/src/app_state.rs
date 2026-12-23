@@ -494,8 +494,8 @@ mod tests {
         for other in ["", "0", "true", " 1"] {
             assert_eq!(PlayerEnds::from_env(Some(other), None).frame, FrameApi::YouTube, "{other:?}");
         }
-        let ends = PlayerEnds::from_env(Some("1"), Some("http://127.0.0.1:47914/"));
-        assert_eq!((ends.frame, ends.search.as_str(), ends.sync_search.as_str()), (FrameApi::Fake, "http://127.0.0.1:47914", "http://127.0.0.1:47914"));
+        let ends = PlayerEnds::from_env(Some("1"), Some("http://127.0.0.1:17914/"));
+        assert_eq!((ends.frame, ends.search.as_str(), ends.sync_search.as_str()), (FrameApi::Fake, "http://127.0.0.1:17914", "http://127.0.0.1:17914"));
     }
 
     /// The fake player's ends make a fake frame, and `player_config` says so.
@@ -517,8 +517,8 @@ mod tests {
         for default in [LRCLIB_BASE_URL, NETEASE_BASE_URL] {
             assert_eq!(provider_base_url(None, default), default);
             assert_eq!(provider_base_url(Some(""), default), default);
-            assert_eq!(provider_base_url(Some("http://127.0.0.1:47910"), default), "http://127.0.0.1:47910");
-            assert_eq!(provider_base_url(Some("http://127.0.0.1:47910/"), default), "http://127.0.0.1:47910");
+            assert_eq!(provider_base_url(Some("http://127.0.0.1:17910"), default), "http://127.0.0.1:17910");
+            assert_eq!(provider_base_url(Some("http://127.0.0.1:17910/"), default), "http://127.0.0.1:17910");
         }
     }
 

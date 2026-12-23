@@ -543,7 +543,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
     - `.AppImage` → `linux-x86_64` e `linux-x86_64-appimage`;
     - `-setup.exe` (NSIS) → `windows-x86_64` e `windows-x86_64-nsis`;
     - as chaves simples (`{os}-{arch}`) estão **sempre** presentes: é por elas que um `.deb` acha a versão (Task 5);
-    - o `url` de cada um é `{baseUrl}/{arquivo}`. O padrão de `baseUrl` é `https://github.com/gabrielaguiar96/linea/releases/download/v{version}`; o `release.yml` nunca passa `--base-url`, e só o fixture da Task 7 passa `http://127.0.0.1:47920`;
+    - o `url` de cada um é `{baseUrl}/{arquivo}`. O padrão de `baseUrl` é `https://github.com/gabrielaguiar96/linea/releases/download/v{version}`; o `release.yml` nunca passa `--base-url`, e só o fixture da Task 7 passa `http://127.0.0.1:17920`;
     - o `signature` é o conteúdo do `.sig`;
     - erro se faltar o `.sig` de algum, ou se vier um `.deb`.
   - O `package-linux` descarta o `*.deb.sig` que o bundler gera junto (com `createUpdaterArtifacts`, ele assina também o `.deb`) e só passa ao `publish` o `.deb`, o `.AppImage` e o `.AppImage.sig`.
@@ -594,7 +594,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - `tests/release/update-server.ts`: um servidor HTTP local que serve um `latest.json` e um pacote a partir de uma pasta (`good/` ou `bad/`), conta os pedidos de pacote e troca de pasta por `POST /__serve?dir=good|bad`;
   - `tests/release/app-under-test.ts`: o ciclo de vida do app **por teste**, porque estes testes sobrescrevem a 0.0.1, saem e reabrem o app no meio, e cada um precisa de um ambiente próprio (`self` ou `notify`, servidor vivo ou porta fechada):
     - `install()`: uma 0.0.1 nova a cada teste, numa pasta temporária própria (Linux: cópia gravável do `.AppImage`; Mac: `ditto` do `.app`; Windows: o instalador NSIS da 0.0.1 com `/S /D=<pasta>`), mais `LINEA_CONFIG_DIR` e `LINEA_CACHE_DIR` novos;
-    - `launch(env)`: parte o app com o ambiente do teste, sempre com `LINEA_SYNC_OFFLINE=1` (AGENTS.md: todo script que roda o app para teste o define; no Linux o `run-linux.sh` já o exporta, linha 28, e no Mac e no Windows quem o define é o `launch`), e espera a CLI responder; sempre na porta padrão do controle, 47900 (`control/server.rs:17`), porque o processo reaberto pelo `request_restart` no Mac e pelo `/R` do NSIS no Windows não herda `LINEA_CONTROL_PORT` (Global Constraints);
+    - `launch(env)`: parte o app com o ambiente do teste, sempre com `LINEA_SYNC_OFFLINE=1` (AGENTS.md: todo script que roda o app para teste o define; no Linux o `run-linux.sh` já o exporta, linha 28, e no Mac e no Windows quem o define é o `launch`), e espera a CLI responder; sempre na porta padrão do controle, 17900 (`control/server.rs:17`), porque o processo reaberto pelo `request_restart` no Mac e pelo `/R` do NSIS no Windows não herda `LINEA_CONTROL_PORT` (Global Constraints);
     - `teardown()`: `POST quit` se a CLI responder e, depois de 10 s, mata qualquer processo cujo executável esteja na pasta do teste (inclusive o reaberto, que não é filho do teste); no Windows, desinstala em silêncio; apaga a pasta;
     - recusa rodar fora de um ambiente sem tela: no Linux, sem `LINEA_HEADLESS=1` (que só o `run-linux.sh` define); no Mac e no Windows, sem `LINEA_ALLOW_WINDOWS=1`, a mesma guarda do `run-app.ts` do plano 5; neste plano, só os jobs do GitHub a definem. Assim nenhum desses testes abre janela na máquina de quem desenvolve (AGENTS.md, regra 4);
   - `tests/e2e/update.e2e.test.ts` (`LINEA_E2E_UPDATE=1`; sem ele, pula): cada teste chama `install`, `launch` e `teardown` ele mesmo;
@@ -602,7 +602,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
     - monta duas vezes o mesmo commit, com a feature `control`;
     - `--config` com `{"version":"0.0.1"}` e depois `{"version":"0.0.2"}`, junto com `{"plugins":{"updater":{"pubkey":"<pública descartável>","dangerousInsecureTransportProtocol":true}}}`. O `tauri build` compila sem `debug_assertions`, e aí o plugin recusa um endpoint `http://` com `InsecureTransportProtocol` (`config.rs:198-221`, chamado por `UpdaterBuilder::endpoints`, `updater.rs:277-285`); a chave só existe na configuração JSON do plugin, sem método no Rust. Ela entra **só** nesses dois builds de teste: `the_release_config_allows_no_insecure_transport` (Task 5) prova que nenhum arquivo do repo a tem;
     - a mesma chave descartável nos dois;
-    - gera o `latest.json` da 0.0.2 por `latest-json.ts --base-url http://127.0.0.1:47920` e uma cópia com a assinatura trocada (`bad/`).
+    - gera o `latest.json` da 0.0.2 por `latest-json.ts --base-url http://127.0.0.1:17920` e uma cópia com a assinatura trocada (`bad/`).
 - **Modify:**
   - `scripts/headless/run-linux.sh`: com `LINEA_NO_APP=1`, monta o mesmo ambiente (Xvfb, sessão D-Bus própria, sem servidor de som, renderização por software), exporta `LINEA_HEADLESS=1` e roda o comando **sem** subir o app: pula a exigência de `target/debug/linea` (linhas 23–24, que saem com 2 se ele não existe, e o `update-e2e-linux` só monta AppImages) e o bloco que sobe o app antes do comando (linhas 58–80); quem sobe o app é o próprio teste, dentro desse ambiente. Sem `LINEA_NO_APP`, nada muda;
   - `.github/workflows/package.yml`:
@@ -612,13 +612,13 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
     - o de Mac: em PR com o mesmo filtro e por `workflow_dispatch`; não roda em tag, para não pôr um segundo job na fila de Macs;
   - `.github/workflows/release.yml`: o `publish` passa a precisar de `update-e2e-linux` e `update-e2e-windows`.
 
-- [ ] **Step 1: Testes que falham** (cada teste com a sua 0.0.1 nova, por `app-under-test.ts`; a 0.0.2 servida em `http://127.0.0.1:47920`; `LINEA_UPDATER_POLICY=self` e `LINEA_UPDATER_URL` apontando para o servidor, salvo onde o teste diz outra coisa; "o app saiu" quer dizer que a CLI parou de responder e nenhum processo da pasta do teste existe mais):
+- [ ] **Step 1: Testes que falham** (cada teste com a sua 0.0.1 nova, por `app-under-test.ts`; a 0.0.2 servida em `http://127.0.0.1:17920`; `LINEA_UPDATER_POLICY=self` e `LINEA_UPDATER_URL` apontando para o servidor, salvo onde o teste diz outra coisa; "o app saiu" quer dizer que a CLI parou de responder e nenhum processo da pasta do teste existe mais):
   - `an_update_downloads_without_interrupting`:
     - com uma reprodução falsa tocando (`fake`, plano 5), `update check` responde `202` e o estado chega a `ready { version: "0.0.2" }` sem nenhum outro comando;
     - durante e depois do download: o pid é o mesmo, `current == "0.0.1"`, `state.control.windows == 1` e a posição da reprodução falsa continua andando, sem voltar nem parar;
     - o servidor contou um pedido de pacote, e há um arquivo em `<LINEA_CACHE_DIR>/updates/`.
   - `quitting_applies_the_update`: a partir de `ready`, `quit` responde `202`, o app sai e **não reabre** (nenhum processo do app 15 s depois; no Windows, contados depois que o instalador termina). Partindo o app de novo, `GET update` dá `current == "0.0.2"`.
-  - `restart_now_relaunches_on_the_new_version`: a partir de `ready`, `update restart` responde `202`, o app sai e volta (o pid muda; o teste espera a CLI responder na porta 47900) com `current == "0.0.2"`. No Mac e no Windows, o processo reaberto não tem o ambiente do teste (nem `LINEA_UPDATER_URL`, nem `LINEA_CONFIG_DIR`): o teste só lê `current` dele, e o `teardown` o encerra pela pasta.
+  - `restart_now_relaunches_on_the_new_version`: a partir de `ready`, `update restart` responde `202`, o app sai e volta (o pid muda; o teste espera a CLI responder na porta 17900) com `current == "0.0.2"`. No Mac e no Windows, o processo reaberto não tem o ambiente do teste (nem `LINEA_UPDATER_URL`, nem `LINEA_CONFIG_DIR`): o teste só lê `current` dele, e o `teardown` o encerra pela pasta.
   - `a_bad_signature_installs_nothing_and_retries`:
     - com `bad/`, o estado chega a `failed { reason: "signature" }`, sem `Pending`;
     - `quit`: o app sai e o pacote instalado não mudou (sha256 do `.AppImage`, do `Contents/MacOS/linea` ou do `linea.exe` igual ao de antes);

@@ -10,7 +10,7 @@
 // without LINEA_ALLOW_WINDOWS=1 (AGENTS.md, rule 4): the CI machines set it, and a person sets it
 // only to run the real-YouTube e2e on their own machine, knowingly (scripts/youtube-real.ts). On
 // Linux, use run-linux.sh (Xvfb, no audio).
-// Env: LINEA_CONTROL_PORT (default 47900); LINEA_LRCLIB_URL, LINEA_NETEASE_URL, LINEA_INNERTUBE_URL
+// Env: LINEA_CONTROL_PORT (default 17900); LINEA_LRCLIB_URL, LINEA_NETEASE_URL, LINEA_INNERTUBE_URL
 // and LINEA_YT_FAKE reach the app as given; LINEA_ITUNES_URL (the covers) too, and
 // it defaults to LINEA_LRCLIB_URL, whose fake answers the cover searches as well. The command gets LINEA_APP_PID,
 // LINEA_CACHE_DIR and LINEA_CONFIG_DIR.
@@ -105,7 +105,7 @@ function provision(dir: string): void {
   console.error(`run-app.ts: sync runtime ready in ${Date.now() - started} ms (${backend})`);
 }
 
-const port = process.env.LINEA_CONTROL_PORT ?? "47900";
+const port = process.env.LINEA_CONTROL_PORT ?? "17900";
 const cache = mkdtempSync(join(tmpdir(), "linea-cache-"));
 const config = mkdtempSync(join(tmpdir(), "linea-config-"));
 /** The runtime dir's models/ and bin/ in the fresh cache: links (junctions on Windows, which need no

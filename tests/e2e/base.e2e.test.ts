@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { run } from "../../tools/linea-ctl";
 import { startLyricsFake } from "./lyrics-fake";
 
-const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
+const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
 const ctl = (...argv: string[]) => run(argv, { port });
 
 type State = { activeLine: number | null; lyrics: { status: string }; artwork?: { status: string; url: string | null } };
