@@ -19,7 +19,7 @@
    * is not drawn while the panel is open (`idle`).
    *
    * A result chosen here plays at once (`player_choose`: Rust pauses the system player, opens the
-   * YouTube mode and plays it). Its ＋ (`onAddResult`, App's one `player_add`) appends it to Linea's queue
+   * YouTube mode and plays it), and the search stays open until that mode takes the window. Its ＋ (`onAddResult`, App's one `player_add`) appends it to Linea's queue
    * and nothing else: the mode stays closed and nothing plays; the person finds it under "Up next" when
    * the YouTube mode opens. The ＋ shows ✓ once the queue has it, as in the YouTube mode (spec 5.2, item 10
    * and lote 2, frame 7 draw it in both; this replaces review M6's "no ＋ here", 2026-12-15).
@@ -85,9 +85,19 @@
     return () => onPanelOpen?.(false);
   });
 
+  /** A result was chosen and the YouTube mode is opening: another press waits for its answer. */
+  let choosing = false;
   function choose(result: SearchResult) {
-    panel = "lyrics";
-    if (!offline) void invoke<WirePlayer>("player_choose", { result }).catch(() => {});
+    if (offline || choosing) return;
+    choosing = true;
+    // The search stays until the mode takes the window (this component goes then): closing it here gave the
+    // mini-player its small size back for an instant, on the way to the mode's.
+    void invoke<WirePlayer>("player_choose", { result })
+      .then((player) => player.shown, () => false)
+      .then((opens) => {
+        choosing = false;
+        if (!opens) panel = "lyrics";
+      });
   }
 </script>
 
