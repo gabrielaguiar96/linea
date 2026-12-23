@@ -2202,6 +2202,45 @@ fn an_ad_is_never_seeked() {
     assert_eq!(rig.take(), [load("a", true, 0)], "the song before is another song, not a seek");
 }
 
+/// A failure drops what an ad says of the song, never that there is an ad: it is not seeked then either.
+#[test]
+fn an_ad_during_a_failure_is_not_seeked() {
+    let played = playing(&["a", "b"], 0);
+    let never_played = Rig::new(queue_of(&["a", "b"]));
+    never_played.player.queue(QueueOp::Play { index: 0 });
+    never_played.player.frame_ready(never_played.player.state().session);
+    for rig in [played, never_played] {
+        rig.player.report(failed("a", 153));
+        rig.take();
+        rig.player.report(ad(ReportedState::Playing, 1_000, T + 250));
+        assert!(rig.player.state().ad);
+        assert!(!rig.player.act(PlaybackAction::Seek(120_000), T + 300));
+        assert!(!rig.player.act(PlaybackAction::Previous, T + 300));
+        assert_eq!(rig.take(), []);
+        // Playing the song again loads it: that ad is gone.
+        assert!(rig.player.act(PlaybackAction::Play, T + 400));
+        assert!(!rig.player.state().ad);
+    }
+}
+
+/// An ad that plays is not the person playing the song.
+#[test]
+fn an_ad_that_plays_never_makes_the_next_song_play() {
+    let rig = Rig::new(queue_with(&["a", "b"], 0, Some(0)));
+    rig.player.show();
+    rig.player.frame_ready(rig.player.state().session);
+    rig.take();
+    rig.player.report(ad(ReportedState::Playing, 0, T + 250));
+    rig.player.report(PlayerReport { position_at_ms: T + 500, ..failed("a", 150) });
+    assert_eq!(rig.take(), [load("b", false, 0)], "only cued");
+    let rig = playing(&["a", "b"], 0);
+    assert!(rig.player.act(PlaybackAction::Pause, T));
+    rig.take();
+    rig.player.report(ad(ReportedState::Playing, 0, T + 2_000));
+    rig.player.report(PlayerReport { position_at_ms: T + 2_250, ..failed("a", 150) });
+    assert_eq!(rig.take(), [load("b", false, 0)], "paused");
+}
+
 /// An ad that runs at another speed says nothing about the song's.
 #[test]
 fn an_ads_speed_is_not_the_songs() {
@@ -2294,6 +2333,28 @@ fn a_song_paused_in_the_player_never_starts_the_next_one() {
     assert!(rig.player.act(PlaybackAction::Play, T + 6_000));
     rig.player.report(error(T + 7_000));
     assert_eq!(rig.take(), [PlayerCommand::Play, load("b", true, 0)]);
+}
+
+#[test]
+fn a_song_paused_in_the_player_while_it_buffers_is_paused_too() {
+    let rig = playing(&["a", "b"], 0);
+    rig.player.report(report("a", ReportedState::Buffering, 15_000, T + 5_000));
+    rig.player.report(report("a", ReportedState::Paused, 15_000, T + 5_250));
+    rig.player.report(PlayerReport { position_at_ms: T + 6_000, ..failed("a", 150) });
+    assert_eq!(rig.take(), [load("b", false, 0)]);
+}
+
+/// A load that never started is not a song the person paused: its play is still wanted.
+#[test]
+fn a_load_that_reads_paused_before_it_starts_keeps_its_play() {
+    let rig = playing(&["b", "a", "c"], 0);
+    rig.player.queue(QueueOp::Play { index: 1 });
+    rig.take();
+    for (state, at_ms) in [(ReportedState::Unstarted, 100), (ReportedState::Buffering, 200), (ReportedState::Paused, 300)] {
+        rig.player.report(report("a", state, 0, T + at_ms));
+    }
+    rig.player.report(PlayerReport { position_at_ms: T + 400, ..failed("a", 150) });
+    assert_eq!(rig.take(), [load("c", true, 0)]);
 }
 
 /// A browser pauses a video that reaches its end before it says it ended: nobody asked for that pause.
