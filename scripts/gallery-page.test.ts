@@ -21,7 +21,7 @@ function rectsOf(frame: (typeof MOCKUP_FRAMES)[string]): FrameRect[] {
 }
 
 /** The shots whose reference is the column's (spec 5.2(1)): the column at its sizes and contents. */
-const COLUMN_SHOTS = ["playing-column", "playing-words", "playing-syncing", "playing-aux", "playing-nocover", "playing-long", "playing-rtl", "playing-auto-650", "playing-auto-700"];
+const COLUMN_SHOTS = ["playing-column", "playing-words", "playing-syncing", "playing-aux", "playing-nocover", "playing-long", "playing-rtl", "playing-auto-600"];
 
 describe("gallery page", () => {
   test("every_shot_has_a_mockup_or_says_why_not", () => {
@@ -136,15 +136,17 @@ describe("gallery page", () => {
       "youtube-below-search-dark",
       "youtube-beside-search-dark",
       "idle-search-dark",
-      "youtube-beside-search-800-dark",
+      "youtube-beside-search-760-dark",
       "youtube-below-queue-dark",
       "youtube-loading-dark",
       "youtube-blocked-dark",
       "youtube-blocked-light",
+      "playing-auto-700-dark",
     ]);
     // The owner's decisions of 2026-12-17: the column's sharp cover, the pill's one word, the ≡ of the regular
     // window (the column and idle), the bar's controls always shown, the pill's reserved lane, the line above
-    // that never vanishes, the first line in its slot and the YouTube mode beside centred in the height.
+    // that never vanishes and the first line in its slot; and of 2026-12-23: the YouTube window that hugs its
+    // content, and the one that cannot.
     expect(DRIFT_NOTES.decided.map((note) => `${note.shot.name}-${note.shot.tone}`)).toEqual([
       "playing-column-dark",
       "youtube-lyrics-syncing-dark",
@@ -154,7 +156,8 @@ describe("gallery page", () => {
       "playing-sync-done-dark",
       "youtube-above-two-dark",
       "youtube-beside-first-dark",
-      "youtube-beside-lyrics-960-dark",
+      "youtube-beside-lyrics-dark",
+      "youtube-beside-lyrics-960x600-dark",
     ]);
     // What no frame draws says so in the frame's place.
     for (const note of DRIFT_NOTES.undrawn) expect(note.frame !== undefined && "none" in note.frame, note.shot.name).toBe(true);
@@ -200,7 +203,7 @@ describe("gallery page", () => {
     expect(decisions).toContain('src="dock-dark.png"');
     expect(decisions).toContain("-8px -1107px");
     expect(decisions).toContain('src="idle-dark.png"');
-    expect(decisions).toContain("-8px -1213px");
+    expect(decisions).toContain("-8px -860px");
     // What no frame draws, last: the aux line's capture, and the reason in the frame's place.
     expect(block.slice(undrawn)).toContain('src="playing-aux-light.png"');
     expect(block.slice(undrawn)).toContain("nenhum quadro desenha a linha auxiliar");

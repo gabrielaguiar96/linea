@@ -15,7 +15,7 @@ describe("floating window", () => {
     // No title bar: the window is the player; CSS draws its rounded shape over a transparent window.
     expect(main).toMatchObject({ transparent: true, decorations: false, alwaysOnTop: true, visibleOnAllWorkspaces: true });
     expect([main.width, main.height]).toEqual([600, 600]);
-    // 320 wide: the no-lyrics mini-player (autoCompact.COMPACT_SIZE) must fit.
+    // 320 wide: the no-lyrics mini-player (autoCompact.COMPACT_SIZES) must fit.
     expect([main.minWidth, main.minHeight]).toEqual([320, 54]);
     // Transparency on the Mac needs the private API flag (and the matching Cargo feature).
     expect(conf.app.macOSPrivateApi).toBe(true);

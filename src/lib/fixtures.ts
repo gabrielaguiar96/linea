@@ -30,6 +30,22 @@ export const PFB_LINES: FixtureLine[] = [
 ];
 
 /**
+ * A letra que continua depois de `PFB_LINES`, como nos desenhos do lado a lado e do modo YouTube
+ * (`lote3-youtube.png`, `lote3-outras-telas.png`): a música segue, e a letra vai até o fim do painel.
+ */
+export const SONG_LINES: FixtureLine[] = [
+  ...PFB_LINES,
+  { id: "l6", text: "Gravity pulls it to earth", timestampMs: 13_500 },
+  { id: "l7", text: "Everyone to a season", timestampMs: 14_500 },
+  { id: "l8", text: "Everything falls into place", timestampMs: 15_500 },
+  { id: "l9", text: "Witness the fall of Grace", timestampMs: 16_500 },
+];
+
+/** No meio da música: a atual é a décima linha, com nove antes dela e oito depois. */
+const DEEP_LINES: FixtureLine[] = [0, 1].flatMap((verse) => SONG_LINES.map((line, i) => ({ ...line, id: `d${verse * SONG_LINES.length + i + 1}`, timestampMs: (verse * SONG_LINES.length + i) * 1000 })));
+const DEEP = { lines: DEEP_LINES, currentLineId: "d10", positionMs: 9_200, durationMs: 18_000 };
+
+/**
  * As capas do rig são imagens de verdade (JPEG, CC BY 4.0), servidas pela galeria em `/fixture-covers/`
  * a partir de `tests/fixtures/covers/`: a tinta, a lente e o vidro só acendem com pixel para amostrar.
  * `dark` e `light` são as capas dos dois tons; as outras quatro vestem as miniaturas das listas.
@@ -124,21 +140,19 @@ const THREE_ROW_LINES: FixtureLine[] = [PFB_LINES[0], PFB_LINES[1], { ...PFB_LIN
  * captura do Mac do CI), como a galeria as mede nos dois tamanhos: "Everyone to a" / "season, every heart" /
  * "to a home".
  */
-const ABOVE_TWO: FixtureLine[] = [PFB_LINES[0], { ...PFB_LINES[1], text: "Everyone to a season, every heart" }, PFB_LINES[2], PFB_LINES[3], PFB_LINES[4]];
+const ABOVE_TWO: FixtureLine[] = [PFB_LINES[0], { ...PFB_LINES[1], text: "Everyone to a season, every heart" }, ...SONG_LINES.slice(2)];
 const ABOVE_THREE: FixtureLine[] = [
   PFB_LINES[0],
-  { ...PFB_LINES[1], text: "Everyone to a season, every heart to a home" },
-  PFB_LINES[2],
-  PFB_LINES[3],
-  PFB_LINES[4],
+  { ...PFB_LINES[1], text: "Everyone to a season, every heart to a home and back again" },
+  ...SONG_LINES.slice(2),
 ];
 
 /** O começo da música: a primeira linha é a atual, nada acima dela. */
 const FIRST: Pick<PfbFixture, "currentLineId" | "positionMs"> = { currentLineId: "l1", positionMs: 1_000 };
 /** O começo com a primeira linha em quatro fileiras na coluna: alta demais para o lugar da linha de cima. */
-const FIRST_LONG_LINES: FixtureLine[] = [{ ...PFB_LINES[0], text: "Gravity pulls it to earth, every leaf and every stone and every one of us" }, ...PFB_LINES.slice(1)];
+const FIRST_LONG_LINES: FixtureLine[] = [{ ...PFB_LINES[0], text: "Gravity pulls it to earth, every leaf and every stone and every one of us" }, ...SONG_LINES.slice(1)];
 /** O começo ao lado do vídeo a 960 × 600: uma primeira linha que cabe numa fileira no painel de 346 px. */
-const FIRST_SHORT_LINES: FixtureLine[] = [{ ...PFB_LINES[0], text: "Gravity pulls us in" }, ...PFB_LINES.slice(1)];
+const FIRST_SHORT_LINES: FixtureLine[] = [{ ...PFB_LINES[0], text: "Gravity pulls us in" }, ...SONG_LINES.slice(1)];
 /** A primeira linha com as duas linhas auxiliares, e a segunda com as dela. */
 const FIRST_AUX: Record<string, string[]> = { l1: ["A gravidade o puxa para a terra", "La gravedad lo atrae a la tierra"], l2: AUX_LINES.l2 };
 /** A introdução instrumental: a primeira linha só aos 10 s, e as bolinhas na vez dela antes disso. */
@@ -303,8 +317,20 @@ const YT_QUEUE_LIST: YouTubeFixture = {
   ],
 };
 
-/** A fila vazia. */
-const YT_QUEUE_EMPTY: YouTubeFixture = { ...YT_PLAYING, tab: "queue", queue: [], current: null };
+/** Nothing in the queue and no video asked for: the mode as it opens (the search), and its queue tab. */
+const YT_EMPTY: YouTubeFixture = { ...YT_PLAYING, tab: "search", query: "", queue: [], current: null, status: { status: "idle" } };
+const YT_QUEUE_EMPTY: YouTubeFixture = { ...YT_EMPTY, tab: "queue" };
+
+/** Sem letra no modo YouTube (lote3-outras-telas.png): a atual e as três a seguir. */
+const YT_NO_LYRICS: YouTubeFixture = {
+  ...YT_PLAYING,
+  queue: [
+    YT_ITEM("lineasong01", "Saboteurs", 214_000, { thumbnailUrl: COVERS.dark }),
+    YT_ITEM("lineaadvid1", "Space Camp", 252_000, { thumbnailUrl: COVERS.perAspera }),
+    YT_ITEM("lineaplay02", "Let It In", 230_000, { thumbnailUrl: COVERS.ashes }),
+    YT_ITEM("lineablock1", "The Key", 245_000, { thumbnailUrl: COVERS.addressedToTheStars }),
+  ],
+};
 
 const BASE: Omit<PfbFixture, "name" | "cover"> = {
   title: "Gravity",
@@ -314,6 +340,20 @@ const BASE: Omit<PfbFixture, "name" | "cover"> = {
   durationMs: 18000,
   lines: PFB_LINES,
   currentLineId: "l3",
+};
+
+/** Nothing playing: no track, no cover and no lyrics. */
+const NOTHING: Pick<PfbFixture, "title" | "artist" | "cover" | "lines" | "hasTrack" | "lyricsPhase" | "isPlaying" | "positionMs" | "durationMs" | "currentLineId"> = {
+  title: "",
+  artist: "",
+  cover: null,
+  lines: [],
+  hasTrack: false,
+  lyricsPhase: "idle",
+  isPlaying: false,
+  positionMs: 0,
+  durationMs: 0,
+  currentLineId: "",
 };
 
 export const PFB_FIXTURES: Record<string, PfbFixture> = {
@@ -381,7 +421,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   /** Letra da direita para a esquerda: cada linha alinha ao início dela (`dir="auto"`). */
   "playing-rtl": { ...BASE, name: "playing-rtl", cover: COVERS.dark, lines: RTL_LINES },
   /** Tocando, lado a lado (tela 2, 820×560): a capa nítida à esquerda e a letra grande à direita. */
-  "playing-wide": { ...BASE, name: "playing-wide", cover: COVERS.dark, coverIsImage: true, surface: "twoColumn" },
+  "playing-wide": { ...BASE, name: "playing-wide", cover: COVERS.dark, coverIsImage: true, surface: "twoColumn", lines: SONG_LINES },
   /** O lado a lado com a sincronia pelo áudio em curso: o selo na faixa reservada da letra. */
   "playing-wide-syncing": {
     ...BASE,
@@ -404,11 +444,13 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     lines: LONG_LINES,
   },
   /** A primeira linha atual, no lado a lado. */
-  "playing-wide-first": { ...BASE, ...FIRST, name: "playing-wide-first", cover: COVERS.dark, coverIsImage: true, surface: "twoColumn" },
+  "playing-wide-first": { ...BASE, ...FIRST, name: "playing-wide-first", cover: COVERS.dark, coverIsImage: true, surface: "twoColumn", lines: SONG_LINES },
+  /** O lado a lado no meio da música: todas as linhas que cabem acima da atual. */
+  "playing-wide-deep": { ...BASE, ...DEEP, name: "playing-wide-deep", cover: COVERS.dark, coverIsImage: true, surface: "twoColumn" },
   /** Janela larga e baixa demais para a capa (820×300): a disposição da coluna, que tem o bloco de baixo. */
   "playing-wide-short": { ...BASE, name: "playing-wide-short", cover: COVERS.dark, coverIsImage: true, surface: "twoColumn" },
   /** Sem `surface` forçada: a superfície sai do tamanho da janela (a troca entre a coluna e o lado a lado). */
-  "playing-auto": { ...BASE, name: "playing-auto", cover: COVERS.dark, coverIsImage: true },
+  "playing-auto": { ...BASE, name: "playing-auto", cover: COVERS.dark, coverIsImage: true, lines: SONG_LINES },
   /** A barra (tela 4, 420×70): a linha atual e a próxima, o transporte sempre à vista e o progresso por dentro. */
   dock: { ...BASE, name: "dock", cover: COVERS.dark, surface: "dock" },
   /** A barra com uma linha longa demais para o espaço: reticências antes do transporte. */
@@ -470,16 +512,18 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     lyricsPhase: "none",
   },
   /** A superfície `youtube` larga: letra ao lado do vídeo (1100×600). */
-  "youtube-beside-lyrics": { ...BASE, name: "youtube-beside-lyrics", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING },
+  "youtube-beside-lyrics": { ...BASE, name: "youtube-beside-lyrics", cover: COVERS.dark, surface: "youtube", lines: SONG_LINES, youtube: YT_PLAYING },
   /** A letra ao lado do vídeo com a primeira linha atual (960×600, a janela do dono): nada acima dela. */
   "youtube-beside-first": { ...BASE, ...FIRST, name: "youtube-beside-first", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING, lines: FIRST_SHORT_LINES },
   /** O mesmo começo com a primeira linha de sempre, que quebra em duas fileiras ali: presa no fim do esmaecimento. */
-  "youtube-beside-first-long": { ...BASE, ...FIRST, name: "youtube-beside-first-long", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING },
+  "youtube-beside-first-long": { ...BASE, ...FIRST, name: "youtube-beside-first-long", cover: COVERS.dark, surface: "youtube", lines: FIRST_LONG_LINES, youtube: YT_PLAYING },
   /** A linha de cima da atual em duas e em três fileiras, ao lado do vídeo: as últimas fileiras dela aparecem sob o selo. */
   "youtube-above-two": { ...BASE, name: "youtube-above-two", cover: COVERS.dark, surface: "youtube", lines: ABOVE_TWO, youtube: YT_PLAYING },
   "youtube-above-three": { ...BASE, name: "youtube-above-three", cover: COVERS.dark, surface: "youtube", lines: ABOVE_THREE, youtube: YT_PLAYING },
+  /** A letra ao lado do vídeo no meio da música: todas as linhas que cabem acima da atual. */
+  "youtube-beside-deep": { ...BASE, ...DEEP, name: "youtube-beside-deep", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING },
   /** A superfície `youtube` alta: letra embaixo do vídeo (520×700). */
-  "youtube-below-lyrics": { ...BASE, name: "youtube-below-lyrics", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING },
+  "youtube-below-lyrics": { ...BASE, name: "youtube-below-lyrics", cover: COVERS.dark, surface: "youtube", lines: SONG_LINES, youtube: YT_PLAYING },
   /** A busca com resultados (linhas soltas com miniatura de 128×72), ao lado do vídeo e embaixo dele (a mesma, na janela mínima). */
   "youtube-beside-search": { ...BASE, name: "youtube-beside-search", cover: COVERS.dark, surface: "youtube", youtube: YT_SEARCH },
   "youtube-below-search": { ...BASE, name: "youtube-below-search", cover: COVERS.dark, surface: "youtube", youtube: YT_SEARCH },
@@ -491,7 +535,9 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   /** A fila em seções (tela 9), ao lado do vídeo e embaixo dele, e a fila vazia. */
   "youtube-beside-queue": { ...BASE, name: "youtube-beside-queue", cover: COVERS.dark, surface: "youtube", youtube: YT_QUEUE_LIST },
   "youtube-below-queue": { ...BASE, name: "youtube-below-queue", cover: COVERS.dark, surface: "youtube", youtube: YT_QUEUE_LIST },
-  "youtube-queue-empty": { ...BASE, name: "youtube-queue-empty", cover: COVERS.dark, surface: "youtube", youtube: YT_QUEUE_EMPTY },
+  "youtube-queue-empty": { ...BASE, ...NOTHING, name: "youtube-queue-empty", surface: "youtube", youtube: YT_QUEUE_EMPTY },
+  /** O modo aberto sem fila (spec 10.2): a busca no painel e a capa vazia no lugar do vídeo. */
+  "youtube-empty": { ...BASE, ...NOTHING, name: "youtube-empty", surface: "youtube", youtube: YT_EMPTY },
   /** Letra sem tempo (como a `playing-unsynced`): o selo "Esta letra não tem tempo" e todas as linhas, nenhuma destacada. */
   "youtube-lyrics-unsynced": {
     ...BASE,
@@ -531,7 +577,17 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "youtube-blocked": { ...BASE, name: "youtube-blocked", cover: COVERS.dark, surface: "youtube", isPlaying: false, youtube: YT_BLOCKED },
   /** Os estados vazios do painel da letra ao lado do vídeo: buscando, sem letra, não carregou e tentando de novo. */
   "youtube-lyrics-resolving": { ...BASE, name: "youtube-lyrics-resolving", cover: COVERS.dark, surface: "youtube", lines: [], lyricsPhase: "resolving", youtube: YT_PLAYING },
-  "youtube-nolyrics": { ...BASE, name: "youtube-nolyrics", cover: COVERS.dark, surface: "youtube", lines: [], lyricsPhase: "none", youtube: YT_PLAYING },
+  "youtube-nolyrics": { ...BASE, name: "youtube-nolyrics", cover: COVERS.dark, surface: "youtube", lines: [], lyricsPhase: "none", positionMs: 81_000, durationMs: 214_000, youtube: YT_NO_LYRICS },
+  /** Sem letra e sem próximas na fila: só a frase. */
+  "youtube-nolyrics-alone": {
+    ...BASE,
+    name: "youtube-nolyrics-alone",
+    cover: COVERS.dark,
+    surface: "youtube",
+    lines: [],
+    lyricsPhase: "none",
+    youtube: { ...YT_NO_LYRICS, queue: YT_NO_LYRICS.queue.slice(0, 1) },
+  },
   "youtube-lyrics-stalled": {
     ...BASE,
     name: "youtube-lyrics-stalled",
@@ -554,7 +610,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     youtube: YT_PLAYING,
   },
   /** A janela mínima do modo (480×536): o vídeo de 480×270, a linha de informação e a letra num painel de 146. */
-  "youtube-min": { ...BASE, name: "youtube-min", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING },
+  "youtube-min": { ...BASE, name: "youtube-min", cover: COVERS.dark, surface: "youtube", lines: SONG_LINES, youtube: YT_PLAYING },
   /** Título, canal e uma linha de 120 caracteres sem espaço: reticências na linha de informação, a letra quebra no painel. */
   "youtube-long": { ...BASE, name: "youtube-long", cover: COVERS.dark, surface: "youtube", lines: LONG_LINES, youtube: YT_LONG },
   /** A busca da barra na janela comum, na coluna (tela 10): no retângulo da letra, embaixo da barra, com o bloco de baixo à vista. */

@@ -77,7 +77,7 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
 
 ### 5.1 Linguagem comum a todas as telas
 
-- **Um fundo só por janela.** O fundo é a capa da música, borrada (~60 px), com saturação ~1,6 e brilho ~0,58, ampliada para não mostrar borda. Por cima vai um véu escuro em gradiente, de 10% no topo a 30% embaixo.
+- **Um fundo só por janela.** O fundo é a capa da música, borrada (~60 px), com saturação ~1,6 e brilho ~0,58, ampliada para não mostrar borda. Por cima vai um véu escuro em gradiente, de 10% no topo a 30% embaixo [revisto em 2026-12-23: seção 10.2 (brilho 0,40 e a cor da capa)].
   - No modo lado a lado e no modo YouTube, o fundo também é um só. A letra não tem painel próprio.
   - No YouTube, a imagem do fundo é a miniatura do vídeo.
   - **A coluna é a exceção** [dono, 2026-12-17; `coluna-capa-nitida.png`]: o fundo é a própria capa, quase nítida (blur de 2,5 px), com brilho 0,58 e sem saturação, cobrindo a janela e ampliada um pouco além das bordas (640 px para a janela de 600), para o blur nunca mostrar borda mole. Por cima vai um degradê preto que escurece até o bloco de baixo: 25% no topo, 20% a 20% da altura, 35% a 55%, 75% a 76% e 88% embaixo. O bloco de baixo fica na ponta escura, sem gradiente próprio. O lado a lado (que já mostra a capa nítida de 300×300), o modo YouTube, a barra, "nada tocando" e "sem letra" continuam com o fundo borrado. A troca é pela disposição desenhada: o lado a lado que fica baixo demais para a capa vira coluna e usa o fundo da coluna.
@@ -135,7 +135,7 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
    - sob a capa: título (17 px), artista (15 px), barra de progresso e transporte;
    - a letra começa em x≈412, com 32 px;
    - não há divisória entre os dois lados.
-3. **A passagem de 1 para 2 colunas**: não pode haver largura com layout quebrado. Como as duas disposições são diferentes (a capa só aparece no lado a lado), a regra é uma troca com animação curta, não um morph contínuo [autor]. A troca acontece no mesmo ponto em que o `surfaceFor` troca hoje (750 px): a camada da nova disposição entra em fade de 180 ms (`SWITCH_MS`), e o fundo troca de aparência (a capa quase nítida da coluna, a borrada do lado a lado) em fade cruzado no mesmo tempo, com a aparência antiga inteira por baixo até o fim. Uma volta no meio da troca (a janela que cruza os 750 px de novo antes do fim) desfaz o fade a partir da mistura que está na tela, sem pular para nenhuma das duas aparências. Nada disso anima com `prefers-reduced-motion`, nem na primeira medida da janela. Quem constrói tira capturas em 650, 700 e 760 de largura.
+3. **A passagem de 1 para 2 colunas**: não pode haver largura com layout quebrado. Como as duas disposições são diferentes (a capa só aparece no lado a lado), a regra é uma troca com animação curta, não um morph contínuo [autor]. A troca acontece no mesmo ponto em que o `surfaceFor` troca hoje (750 px): a camada da nova disposição entra em fade de 180 ms (`SWITCH_MS`), e o fundo troca de aparência (a capa quase nítida da coluna, a borrada do lado a lado) em fade cruzado no mesmo tempo, com a aparência antiga inteira por baixo até o fim. Uma volta no meio da troca (a janela que cruza os 750 px de novo antes do fim) desfaz o fade a partir da mistura que está na tela, sem pular para nenhuma das duas aparências. Nada disso anima com `prefers-reduced-motion`, nem na primeira medida da janela. Quem constrói tira capturas em 650, 700 e 760 de largura [revisto em 2026-12-23: seção 10.2 (a troca é a 640 px)].
 4. **Barra** (o tamanho atual de `WINDOW_PRESETS.dock`/`DOCK_DEFAULT_HEIGHT`):
    - à esquerda, a capa de 46×46 com cantos de 8 px, a 11 px da borda, e o texto começando em 69 px, como no desenho (lote 1, quadro 3);
    - a linha atual com 17 px e peso 750, numa linha só, cortada com reticências;
@@ -143,7 +143,7 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
    - à direita, anterior, pausa/tocar e próxima, mais o ícone de expandir, todos sempre visíveis (a regra do dono vale também na barra) [dono, 2026-12-17; antes só apareciam com o mouse em cima, e o desenho mostrava só a pausa]. Na largura padrão, a letra cabe no espaço que sobra, cortada com reticências;
    - o progresso tem 2 px e fica por dentro: começa depois da capa e termina antes da pausa, sem cruzar os cantos arredondados.
 5. **Nada tocando** (lote 1, quadro 4 da esquerda):
-   - mesmo formato do mini-player sem letra, `COMPACT_SIZE` (320×528), pela mesma máquina do `autoCompact`, com as mesmas regras de hoje [autor: hoje a janela fica do tamanho que tinha, e por isso apareceu o bloco de 600×600]:
+   - mesmo formato do mini-player sem letra, `COMPACT_SIZE` (320×528), pela mesma máquina do `autoCompact`, com as mesmas regras de hoje [autor: hoje a janela fica do tamanho que tinha, e por isso apareceu o bloco de 600×600] [revisto em 2026-12-23: seção 10.2 (320 × 300)]:
      - ao ficar sem música, inclusive ao abrir o app ou sair do modo YouTube sem nada tocando, a janela vai para o formato compacto;
      - quando uma música começa, a janela volta ao tamanho que tinha, se o usuário não a redimensionou nesse meio tempo (`restoreStillValid`);
      - com a barra travada (`dockLocked`), a janela continua barra, com "Nada tocando" no lugar da letra;
@@ -153,7 +153,7 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
    - "Toque uma música em qualquer player e a letra aparece aqui", em 14 px e branco 60%;
    - um botão branco em pílula, de 40 px, com o logo do YouTube e "Tocar pelo YouTube";
    - no topo, ✕, –, a fila e a busca (o desenho tem só a busca; a fila entra pelo motivo da 5.1, "Barra do topo").
-6. **Sem letra** (320×528; lote 1, quadro 4 da direita):
+6. **Sem letra** (320×528; lote 1, quadro 4 da direita) [revisto em 2026-12-23: seção 10.2 (320 × 488)]:
    - a capa nítida, de borda a borda, nos 320×320 de cima;
    - os ícones do topo por cima dela, com um gradiente escuro no alto;
    - embaixo, título (16 px), artista (14 px), a linha "Sem letra para esta música" (12 px, branco 60%), a barra de progresso e o transporte. O progresso fica ~17,5 px sob a linha de estado e a sobra de altura da janela fica sob o transporte, como no desenho (o transporte a ~51 px da borda de baixo em 320×528); com o botão "Tentar de novo", a folga acima do progresso cede até 7 px para caber;
@@ -164,10 +164,10 @@ A implementação parte dos componentes atuais e muda o visual deles, não a ló
    - **letra sem tempo:** o selo "Esta letra não tem tempo" e todas as linhas em branco 85%, sem linha atual; a primeira linha começa 18 px abaixo da faixa reservada do selo (as maiúsculas ~40 px abaixo da linha de base do selo, como no desenho), com ou sem selo, e a faixa fica onde está na letra com tempo;
    - **instrumental:** a linha anterior, as bolinhas com a animação atual e a próxima linha, tudo no fluxo da letra. Na letra, as bolinhas têm 13 px e 27 px de centro a centro, e a que ainda não encheu é um disco de branco 35%, como no desenho; na barra ficam com as de hoje (10 px, 15 de centro a centro, anel vazio). A varredura da esquerda para a direita é a mesma nas duas.
 8. **YouTube, letra ao lado** (lote 2, quadro 5):
-   - o vídeo fica sob a barra do topo (encostado nela quando a janela tem só a altura do desenho; centrado com a linha de informação quando sobra altura, abaixo) e cresce com a largura da coluna dele, sempre 16:9 e no mínimo 480×270;
+   - o vídeo fica sob a barra do topo (encostado nela quando a janela tem só a altura do desenho; centrado com a linha de informação quando sobra altura, abaixo) e cresce com a largura da coluna dele, sempre 16:9 e no mínimo 480×270 [revisto em 2026-12-23: seção 10.1 (a janela abraça o conteúdo)];
    - sob o vídeo, numa linha só, o título e o artista à esquerda e o transporte à direita; embaixo, a barra de progresso;
    - à direita, o selo da sincronia e a letra, sobre o mesmo fundo. O selo fica 15 px abaixo do topo do painel, que é o do vídeo (no desenho, a caixa dele de 63 a 89 px do alto da janela, com o vídeo a 48; medida de novo nos pixels do quadro 5, de 15,8 a 42,1 px sob o topo do vídeo), ainda dentro da faixa reservada de 42 px, que a letra nunca ocupa. A linha atual repousa pelo **topo**, a 2,75 em do tipo da letra abaixo da faixa, e não pelo meio: assim a linha de cima fica logo sob o selo (as maiúsculas a ~35 px da caixa dele, como no desenho) quer a atual quebre em duas linhas, quer não. Pelo meio, a linha de cima de uma atual de uma linha só ficava meia linha mais baixa (~15 px a 1100);
-   - se a janela for mais alta que o desenho, ele fica centrado na altura [dono, 2026-12-17]: o vídeo e a linha de informação descem metade da sobra (arredondada para baixo; o resto fica embaixo), e o painel (a faixa do selo e a letra) ocupa a mesma faixa do vídeo e da linha de informação, do topo do vídeo ao pé da linha de informação. O selo continua 15 px abaixo do topo do vídeo, como no quadro 5, a âncora da letra não muda, e o esmaecimento de baixo termina no pé da linha de informação. O resto da janela, acima e abaixo, é o mesmo fundo dela (as faixas que arrastam a janela). Numa janela com só a altura do desenho, a disposição é a de antes. Antes, o vídeo encostava na barra do topo, toda a sobra (~140 px a 960 × 600) ficava embaixo dele e a letra descia até o fim da janela. As "faixas" de antes do redesenho eram áreas com tinta diferente do resto. O redimensionamento livre, o tamanho lembrado (`lastPlayerSize`), o modo embaixo e os mínimos do `layout.ts` continuam, e a altura não trava, o que deixaria o modo embaixo fora do alcance do arrasto [autor]. Os mínimos são recalculados com a barra de 48 px.
+   - se a janela for mais alta que o desenho, ele fica centrado na altura [dono, 2026-12-17]: o vídeo e a linha de informação descem metade da sobra (arredondada para baixo; o resto fica embaixo), e o painel (a faixa do selo e a letra) ocupa a mesma faixa do vídeo e da linha de informação, do topo do vídeo ao pé da linha de informação. O selo continua 15 px abaixo do topo do vídeo, como no quadro 5, a âncora da letra não muda, e o esmaecimento de baixo termina no pé da linha de informação. O resto da janela, acima e abaixo, é o mesmo fundo dela (as faixas que arrastam a janela). Numa janela com só a altura do desenho, a disposição é a de antes. Antes, o vídeo encostava na barra do topo, toda a sobra (~140 px a 960 × 600) ficava embaixo dele e a letra descia até o fim da janela. As "faixas" de antes do redesenho eram áreas com tinta diferente do resto. O redimensionamento livre, o tamanho lembrado (`lastPlayerSize`), o modo embaixo e os mínimos do `layout.ts` continuam, e a altura não trava, o que deixaria o modo embaixo fora do alcance do arrasto [autor]. Os mínimos são recalculados com a barra de 48 px [revisto em 2026-12-23: seção 10.1 (a janela abraça o conteúdo; o que sobra fica um terço em cima)].
 9. **YouTube, painel embaixo** (fila, busca ou letra; lote 2, quadro 6):
    - vídeo, linha de informação, progresso e o painel ocupando o resto;
    - **fila:**
@@ -233,7 +233,7 @@ A fila ganha as chaves "Tocando agora" (`nowPlayingSection`) e "Já tocadas" (`p
 - 2026-12-17: a barra mostra anterior, pausa/tocar, próxima e expandir o tempo todo; o desenho tinha só a pausa (5.2(4)).
 - 2026-12-17: o selo da sincronia mantém a faixa reservada: a letra não se move quando ele aparece ou some; o desenho da sincronia concluída punha a letra logo abaixo dele (5.1, "Selos").
 - 2026-12-17, no teste ao vivo do modo YouTube ("tá torto"): a letra não começa baixa demais. A linha de cima da atual nunca some (o que dela cabe sob a faixa do selo aparece, as últimas fileiras quando ela quebra), e a primeira linha da música fica no lugar da linha de cima, com a segunda já na âncora (5.1, "Letra").
-- 2026-12-17, no mesmo teste: no YouTube ao lado, o vídeo, a linha de informação e a letra ficam centrados na altura da janela, com a sobra dividida acima e abaixo, e a letra ocupa a mesma faixa do vídeo e da linha de informação (5.2(8)).
+- 2026-12-17, no mesmo teste: no YouTube ao lado, o vídeo, a linha de informação e a letra ficam centrados na altura da janela, com a sobra dividida acima e abaixo, e a letra ocupa a mesma faixa do vídeo e da linha de informação (5.2(8)) [revisto em 2026-12-23: seção 10.1].
 
 - 2026-12-23, no segundo teste ao vivo do modo YouTube ("tem muito espaço vazio ainda"): a janela abraça o conteúdo, e as telas da seção 10 mudam junto. Substitui a decisão de 2026-12-17 de centrar o vídeo, a linha de informação e a letra na mesma faixa.
 
@@ -241,7 +241,7 @@ A fila ganha as chaves "Tocando agora" (`nowPlayingSection`) e "Já tocadas" (`p
 
 1. A letra fica alinhada à esquerda. O dono não reclamou dela no lote 1, mas também não confirmou com todas as letras.
 2. Decidido pelo dono em 2026-12-17 (seção 7): o selo da sincronia ocupa uma faixa reservada, e a letra não se move.
-3. "Nada tocando" usa o formato do mini-player (320×528).
+3. "Nada tocando" usa o formato do mini-player (320×528) [revisto em 2026-12-23: seção 10.2 (320 × 300)].
 4. Na passagem de 1 para 2 colunas há uma troca com animação, não um morph contínuo.
 5. Os textos novos: "Tocar pelo YouTube" e "…e a letra aparece aqui".
 6. O redesenho vem antes do plano 6, e o plano 6 é reapontado.
@@ -251,7 +251,7 @@ A fila ganha as chaves "Tocando agora" (`nowPlayingSection`) e "Já tocadas" (`p
 10. Os estados do player (carregando, falhou, bloqueado) ficam sob o vídeo, não dentro dele, no lugar do artista, como o código faz hoje (`PlayerStrip.svelte`). O texto desta spec dizia "no lugar do título"; a Decisão 1 do plano de implementação (`docs/plans/2026-12-16-redesenho-visual.md`) manteve o comportamento de hoje, e a 5.2(11) foi corrigida.
 11. Decidido pelo dono em 2026-12-15 (seção 7): a fila tem miniaturas de 128×72, as mesmas da busca, maiores que nos desenhos; o YouTube pede pelo menos 120×70 para uma miniatura que começa a tocar.
 12. A fila mostra as já tocadas numa seção própria, mais apagada.
-13. No YouTube, a janela continua redimensionável, sem travar a altura, e a sobra é o próprio fundo: ao lado do vídeo, dividida acima e abaixo do desenho centrado (decidido pelo dono em 2026-12-17, seção 7); embaixo dele, o painel ocupa o resto.
+13. No YouTube, a janela continua redimensionável, sem travar a altura, e a sobra é o próprio fundo: ao lado do vídeo, dividida acima e abaixo do desenho centrado (decidido pelo dono em 2026-12-17, seção 7); embaixo dele, o painel ocupa o resto [revisto em 2026-12-23: seção 10.1 (a altura acompanha a largura ao soltar a borda)].
 
 ## 9. Fica para quem construir
 
@@ -278,7 +278,7 @@ O dono testou o modo YouTube a 960 × 600 e disse: "tem muito espaço vazio aind
 
 ### 10.2 As outras telas
 
-- **Fundo borrado:** as partes cinza ou brancas da capa ganham a cor dominante dela, a 50%, e o brilho desce de 0,58 para 0,40. Uma capa inteira sem cor (preto e branco) continua neutra. Os pisos de contraste da seção 6 continuam valendo sobre o fundo já colorido.
+- **Fundo borrado:** as partes cinza ou brancas da capa ganham a cor dominante dela (medida na capa inteira, também no YouTube, que só mostra o meio dela), a 50%, e o brilho desce de 0,58 para 0,40. Uma capa inteira sem cor (preto e branco) continua neutra. Os pisos de contraste da seção 6 continuam valendo sobre o fundo já colorido.
 - **YouTube sem letra:** no lugar da frase no meio do painel, "Sem letra para esta música" no alto e, embaixo, "A seguir · N" com os itens da fila e as ações de hoje. Sem próximos na fila, fica a frase. "A letra não carregou" não muda.
 - **YouTube com a fila vazia:** o modo abre na busca, e o retângulo do vídeo mostra a capa vazia (a nota), não um bloco preto.
 - **Janela normal:** o lado a lado entra a partir de 640 px (antes 750).
@@ -292,3 +292,17 @@ O dono testou o modo YouTube a 960 × 600 e disse: "tem muito espaço vazio aind
 - Um portão de faixa vazia substitui o de sobras iguais: em toda captura do modo YouTube e do lado a lado, nenhuma faixa vazia acima ou abaixo do conteúdo passa de 10% da altura da janela, e nenhuma faixa ao lado do vídeo passa de 16 px na disposição embaixo. O mesmo limite vale numa varredura da função de layout, de 480 a 1920 de largura.
 - A galeria ganha 1280 × 800 e 1440 × 900, no modo YouTube e no lado a lado.
 - O dono vê a galeria e testa ao vivo antes do merge.
+
+### 10.4 Medidas acertadas na implementação
+
+- **Lado a lado a 700 px:** o desenho deixa 22% da altura vazia embaixo, acima do limite de 10% da 10.3. Vale o limite: a capa cresce (288 px, no lugar de 256) e fica mais baixa. Janela com 640 px ou mais, mas quase quadrada ou alta demais para isso, fica na coluna.
+- **Janela muito grande e quase 4:3** (mais de 1250 px de largura, mais alta que a disposição embaixo com o vídeo na largura toda): a letra vai para embaixo. Ao lado, por mais que o painel cedesse, sobrariam mais de 10%.
+- **O painel ao lado** só cede até 248 px quando o vídeo precisa disso para manter os 480 ou a faixa vazia passaria de 10%.
+- **Busca e fila nas larguras novas:** a miniatura não pode ficar menor que 120 × 70 (regra do YouTube). No lado a lado, a lista tem no mínimo 288 px, mesmo a 640, e avança sobre as margens da letra. Num resultado com menos de 296 px (o painel do YouTube abaixo de 320 px e a lista a 640), o + vai para baixo do texto e o canal some, para o título caber. Na fila, o canal só some no painel de 248 px.
+- **O pé da letra** (lado a lado e modo YouTube): o esmaecimento de baixo só esconde a fileira que a borda cortaria, e o resto derrete por igual até o fim da área. Antes ele escondia sempre uma fileira inteira, e sobravam 60 px vazios a 960 × 480. A coluna não muda.
+- **O alto da letra** (lado a lado e modo YouTube): toda linha antes da atual que couber inteira aparece inteira, e a primeira que não couber some, para nenhuma aparecer cortada ao meio. Na coluna, as linhas antes da atual derretem como no desenho dela.
+- **Altura da linha atual ao lado do vídeo:** num painel com menos de 320 px as linhas quebram, e a atual desce o bastante para as duas anteriores caberem inteiras (de 3,5 a 6,2 vezes a letra), como no desenho da janela média.
+- **Letra embaixo do vídeo, na altura mínima:** a letra diminui até 22 px, para a linha anterior e a seguinte aparecerem com a atual. No tamanho cheio só a atual cabia, no meio de um painel vazio. Com mais altura, volta ao tamanho dela.
+- **Sem letra:** o progresso fica 12 px sob o artista, para os 488 px fecharem sem sobra.
+- **O player do YouTube** só é montado quando se pede o primeiro vídeo; até lá, a capa vazia está no lugar dele, e nada fica por cima do player.
+- **Wayland** não diz onde está o ponteiro nem deixa a janela se mover: ali a janela não se ajusta, e o conteúdo preenche o tamanho que ela tiver.

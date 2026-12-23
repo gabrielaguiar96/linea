@@ -6,7 +6,7 @@
 // `check: true` are the gate. For reading the look, not for pixel diffs: the real window (transparency,
 // shadow) is captured on the Mac CI machine.
 //
-//   bun run build && bun scripts/snapshots.ts [outDir] [--only group,...]
+//   bun run build && bun scripts/snapshots.ts [outDir] [--only group|shot,...]
 import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -20,11 +20,13 @@ import {
   type LookSample,
   type LyricsRead,
   type PlayerBoxes,
+  type RowText,
   aboveLineFailures,
   boxVerdict,
-  centredFailures,
   domFailures,
+  emptyBandFailures,
   englishLeaks,
+  farAboveFailures,
   firstLineFailures,
   groupFailures,
   hardCuts,
@@ -32,9 +34,10 @@ import {
   measuredPart,
   nextLineFailures,
   opticFailures,
+  rowTextFailures,
   switchFailures,
 } from "./snapshots/check";
-import { DOM_FACTS, HIDE_MARKED, LOOK_MIX, LOOK_SAMPLER, LOOK_SAMPLES, LYRICS_READ, MARKED_BOXES, OPTIC_GROUPS, PLAYER_BOXES, SHOW_MARKED, VISIBLE_TEXTS, WORST_PIXELS } from "./snapshots/measure";
+import { DOM_FACTS, HIDE_MARKED, LOOK_MIX, LOOK_SAMPLER, LOOK_SAMPLES, LYRICS_READ, MARKED_BOXES, OPTIC_GROUPS, PLAYER_BOXES, ROW_TEXTS, SHOW_MARKED, VISIBLE_TEXTS, WORST_PIXELS } from "./snapshots/measure";
 import { SHOTS } from "./snapshots/shots";
 
 const args = process.argv.slice(2);
@@ -128,7 +131,7 @@ await page.send("Emulation.setDefaultBackgroundColorOverride", { color: DESKTOP 
 const report: Record<string, unknown>[] = [];
 const failures: string[] = [];
 const written: { name: string; tone: string; file: string; width: number }[] = [];
-const shots = only ? SHOTS.filter((shot) => only.includes(shot.group)) : SHOTS;
+const shots = only ? SHOTS.filter((shot) => only.includes(shot.group) || only.includes(shot.name ?? shot.fixture)) : SHOTS;
 for (const shot of shots) {
   await page.send("Emulation.setDeviceMetricsOverride", { width: shot.width, height: shot.height, deviceScaleFactor: DPR, mobile: false });
   for (const tone of shot.tones) {
@@ -153,14 +156,16 @@ for (const shot of shots) {
     const texts = await evaluate<string[]>(page.send, VISIBLE_TEXTS);
     const groups = await evaluate<Group[]>(page.send, OPTIC_GROUPS);
     // The facts no pixel says (`Shot.dom`): read before the marked boxes are hidden. Every shot: the line
-    // above the current one never vanishes, and the YouTube mode beside the video centres in the height.
+    // above the current one never vanishes, and no big band of the YouTube mode or of the side by side is empty.
     const lyrics = await evaluate<LyricsRead>(page.send, LYRICS_READ);
     const dom = [
       ...(shot.dom ? domFailures(shot.dom, await evaluate<DomFound[]>(page.send, DOM_FACTS(shot.dom))) : []),
       ...(shot.next ? nextLineFailures(found, shot.next) : []),
       ...aboveLineFailures(lyrics, shot.above),
+      ...(shot.far ? farAboveFailures(lyrics, shot.far) : []),
+      ...rowTextFailures(await evaluate<RowText[]>(page.send, ROW_TEXTS)),
       ...(shot.first ? firstLineFailures(lyrics, shot.first) : []),
-      ...centredFailures(await evaluate<PlayerBoxes>(page.send, PLAYER_BOXES), BESIDE_PILL_TOP),
+      ...emptyBandFailures(await evaluate<PlayerBoxes>(page.send, PLAYER_BOXES), BESIDE_PILL_TOP),
     ];
     await evaluate(page.send, HIDE_MARKED);
     await Bun.sleep(300);
@@ -193,12 +198,12 @@ for (const shot of shots) {
   }
 }
 // The backdrop's cross-fade, read while it runs (spec 5.2(3)), on the window whose surface follows its
-// width (`playing-auto`): from the side by side (blurred) to the column (sharp) across 750 px, then to the
+// width (`playing-auto`): from the side by side (blurred) to the column (sharp) across 640 px, then to the
 // side by side and back to the column once the blurred layer shows in part (a change back mid-fade). No
 // still shot sees the layers, the fade's wiring or a snap; the verdicts are `switchFailures`.
 if (!only || only.includes("switch")) {
   const metrics = (width: number) => page.send("Emulation.setDeviceMetricsOverride", { width, height: 560, deviceScaleFactor: DPR, mobile: false });
-  const [COLUMN, SIDE] = [650, 820];
+  const [COLUMN, SIDE] = [600, 820];
   // The decoder's tab hides this one: hidden, a page gets no resize, no frame and timers at 1 Hz.
   await page.send("Page.bringToFront");
   await metrics(SIDE);

@@ -32,6 +32,8 @@ export type Shot = {
    * on these rows, and show.
    */
   above?: number;
+  /** Deep in the song: at least this many lines show whole over the current one, and none cut (`farAboveFailures`). */
+  far?: number;
   /**
    * The first line is current, clear of the top fade (`firstLineFailures`): in the slot above the anchor with
    * the second line at it, or, too tall for the slot, held at the fade's end with the second under the anchor.
@@ -61,7 +63,7 @@ const NONE: OpticGroup[] = [];
 const wears = (look: "sharp" | "blurred"): DomFact[] => [{ selector: "[data-backdrop-look]", count: 1, attrs: { "data-backdrop-look": look } }];
 /**
  * The lyrics' bottom fade, in px: the column's 71, under its next line, which its fifth line reaches into
- * and is gone (`columnBottom`); side by side keeps its last line whole, as lote 1 frame 2 draws it.
+ * and is gone (`columnBottom`).
  */
 const bottomFade = (px: number): DomFact[] => [{ selector: "[data-lyrics-scroller]", count: 1, attrs: { "data-fade-bottom": String(px) } }];
 /** The queue's current row: the equalizer alone, no ↑ ↓ ✕ (lote 2, frame 9). */
@@ -82,6 +84,20 @@ const PILL_PERCENT: DomFact[] = [
   { selector: "[data-sync-status]", count: 1, attrs: { role: "status", "aria-label": PILL_AT_42, title: PILL_AT_42 } },
   { selector: "[data-sync-status] .pill__text", count: 1, text: "Sincronizando" },
   { selector: "[data-sync-status] [data-pill-percent]", count: 1, attrs: { "data-pill-percent": "42" } },
+];
+
+/** No lyrics in the YouTube mode, with three items to come: the sentence, one section's heading and its rows. */
+const UP_NEXT_IN_PLACE: DomFact[] = [
+  { selector: "[data-queue-intro]", count: 1, text: "Sem letra para esta música" },
+  { selector: "[data-queue-section]", count: 1, attrs: { "data-queue-section": "next" } },
+  { selector: "[data-queue-index]", count: 3 },
+];
+/** How many of the search's six titles are cut: the one made to be too long, and at 760 wide "Space Camp" too. */
+const cutTitles = (count: number): DomFact[] => [{ selector: "[data-title][role=img]", count }];
+/** No video asked for: the empty cover, and no player under it. */
+const EMPTY_VIDEO: DomFact[] = [
+  { selector: "[data-yt-empty]", count: 1 },
+  { selector: "[data-yt-player]", count: 0 },
 ];
 
 export const SHOTS: Shot[] = [
@@ -111,13 +127,20 @@ export const SHOTS: Shot[] = [
   { fixture: "playing-first-rtl", width: 380, height: 600, group: "column", tones: ["dark"], check: true, optics: BAR_AND_BLOCK, first: "slot" },
   { fixture: "playing-intro", width: 380, height: 600, group: "column", tones: ["dark"], check: true, optics: BAR_AND_BLOCK, first: "slot" },
   // Side by side (screen 2) and the switch between it and the column (screen 3): measured, the gate of Task 4.
-  { fixture: "playing-wide", width: 820, height: 560, group: "wide", tones: ALL, check: true, optics: BAR, dom: [...wears("blurred"), ...bottomFade(0)] },
+  { fixture: "playing-wide", width: 820, height: 560, group: "wide", tones: ALL, check: true, optics: BAR, dom: wears("blurred") },
   { fixture: "playing-wide-syncing", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
   { fixture: "playing-wide-long", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
   { fixture: "playing-wide-short", width: 820, height: 300, group: "wide", tones: BOTH, check: true, optics: BAR_AND_BLOCK, dom: wears("sharp") },
   { fixture: "playing-wide-first", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR, first: "slot" },
-  { fixture: "playing-auto", width: 650, height: 560, group: "switch", tones: BOTH, check: true, name: "playing-auto-650", optics: BAR_AND_BLOCK },
-  { fixture: "playing-auto", width: 700, height: 560, group: "switch", tones: BOTH, check: true, name: "playing-auto-700", optics: BAR_AND_BLOCK },
+  // Bigger windows (spec 10.3): the cover grows with them, and no band is left empty.
+  { fixture: "playing-wide", width: 1280, height: 800, group: "wide", tones: BOTH, check: true, name: "playing-wide-1280x800", optics: BAR },
+  { fixture: "playing-wide", width: 1440, height: 900, group: "wide", tones: ALL, check: true, name: "playing-wide-1440x900", optics: BAR },
+  // Deep in the song: every line that fits over the current one, and none cut at the top.
+  { fixture: "playing-wide-deep", width: 1440, height: 900, group: "wide", tones: ["dark"], check: true, optics: BAR, far: 3 },
+  // The surface by the width: the column up to 639 px, side by side from 640.
+  { fixture: "playing-auto", width: 600, height: 560, group: "switch", tones: BOTH, check: true, name: "playing-auto-600", optics: BAR_AND_BLOCK },
+  { fixture: "playing-auto", width: 640, height: 560, group: "switch", tones: BOTH, check: true, name: "playing-auto-640", optics: BAR },
+  { fixture: "playing-auto", width: 700, height: 560, group: "switch", tones: ALL, check: true, name: "playing-auto-700", optics: BAR },
   { fixture: "playing-auto", width: 760, height: 560, group: "switch", tones: BOTH, check: true, name: "playing-auto-760", optics: BAR },
   // The bar (screen 4) and the locked bar with nothing playing: measured, the gate of Task 5.
   { fixture: "dock", width: 420, height: 70, group: "dock", tones: ALL, check: true, optics: NONE },
@@ -126,71 +149,91 @@ export const SHOTS: Shot[] = [
   { fixture: "dock-idle", width: 420, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
   // The YouTube mode (screens 8, 9 and 11): one background, the video under the bar, the info strip and
   // the player's states in it. Measured, the gate of Task 7.
-  { fixture: "youtube-beside-lyrics", width: 1100, height: 600, group: "youtube", tones: ALL_VIDEO, check: true, optics: BAR, above: 1 },
-  // The owner's window (960 x 600): mid-song and at the first line; the composition centred in the height.
-  { fixture: "youtube-beside-lyrics", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, name: "youtube-beside-lyrics-960", optics: BAR, above: 1 },
-  { fixture: "youtube-beside-first", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR, first: "slot" },
+  // Beside the video at the heights that hug the content (`besideHeight`, spec 10.1): the default window, a
+  // wider one and the narrowest ones.
+  { fixture: "youtube-beside-lyrics", width: 960, height: 480, group: "youtube", tones: ALL_VIDEO, check: true, optics: BAR, above: 1, far: 2 },
+  { fixture: "youtube-beside-lyrics", width: 1100, height: 531, group: "youtube", tones: BOTH, check: true, name: "youtube-beside-lyrics-1100", optics: BAR, above: 1 },
+  { fixture: "youtube-beside-lyrics", width: 799, height: 423, group: "youtube", tones: BOTH, check: true, name: "youtube-beside-lyrics-799", optics: BAR, above: 1, far: 2 },
+  { fixture: "youtube-beside-lyrics", width: 760, height: 423, group: "youtube", tones: BOTH, check: true, name: "youtube-beside-lyrics-760", optics: BAR, above: 2, far: 2 },
+  // Windows that cannot change (full screen, maximized, a window manager that refuses the size): the
+  // controls stacked under the progress, the owner's 960 x 600 first.
+  { fixture: "youtube-beside-lyrics", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, name: "youtube-beside-lyrics-960x600", optics: BAR, above: 1, far: 2 },
+  { fixture: "youtube-beside-lyrics", width: 1280, height: 720, group: "youtube", tones: BOTH, check: true, name: "youtube-beside-lyrics-1280x720", optics: BAR, above: 1 },
+  { fixture: "youtube-beside-lyrics", width: 1280, height: 800, group: "youtube", tones: BOTH, check: true, name: "youtube-beside-lyrics-1280x800", optics: BAR, above: 1 },
+  { fixture: "youtube-beside-lyrics", width: 1440, height: 900, group: "youtube", tones: ALL_VIDEO, check: true, name: "youtube-beside-lyrics-1440x900", optics: BAR, above: 1 },
+  { fixture: "youtube-beside-deep", width: 1440, height: 900, group: "youtube", tones: ["dark"], check: true, optics: BAR, far: 2 },
+  { fixture: "youtube-failed", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, name: "youtube-failed-960x600", optics: BAR },
+  { fixture: "youtube-beside-first", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR, first: "slot" },
   // A first line that wraps there (the default one): held at the fade's end, the second under the anchor.
-  { fixture: "youtube-beside-first-long", width: 960, height: 600, group: "youtube", tones: ["dark"], check: true, optics: BAR, first: "held" },
+  { fixture: "youtube-beside-first-long", width: 960, height: 480, group: "youtube", tones: ["dark"], check: true, optics: BAR, first: "held" },
   // The line above the current one on two and three rows (the owner's screenshot, the Mac CI's capture): its
-  // last rows show at the top of the lyrics, its first ones are hidden whole, at 960 x 600 and at the Mac
-  // CI's 810 x 536.
-  { fixture: "youtube-above-two", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR, above: 2 },
-  { fixture: "youtube-above-three", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR, above: 3 },
-  { fixture: "youtube-above-two", width: 810, height: 536, group: "youtube", tones: BOTH, check: true, name: "youtube-above-two-810", optics: BAR, above: 2 },
-  { fixture: "youtube-above-three", width: 810, height: 536, group: "youtube", tones: BOTH, check: true, name: "youtube-above-three-810", optics: BAR, above: 3 },
+  // last rows show at the top of the lyrics, its first ones are hidden whole, at 960 x 480 and at the
+  // Mac CI's 810 x 423.
+  { fixture: "youtube-above-two", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR, above: 2 },
+  { fixture: "youtube-above-three", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR, above: 3 },
+  { fixture: "youtube-above-two", width: 810, height: 423, group: "youtube", tones: BOTH, check: true, name: "youtube-above-two-810", optics: BAR, above: 2 },
+  { fixture: "youtube-above-three", width: 810, height: 423, group: "youtube", tones: BOTH, check: true, name: "youtube-above-three-810", optics: BAR, above: 3 },
   { fixture: "youtube-below-lyrics", width: 520, height: 700, group: "youtube", tones: VIDEO, check: true, optics: BAR },
-  // Below the video in a window wider than 520: the lyrics in the strip's column (x 159), the type from the window (R16).
-  { fixture: "youtube-below-lyrics", width: 799, height: 536, group: "youtube", tones: BOTH, check: true, name: "youtube-below-lyrics-799", optics: BAR },
-  { fixture: "youtube-lyrics-unsynced", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
-  { fixture: "youtube-lyrics-syncing", width: 960, height: 600, group: "youtube", tones: VIDEO, check: true, optics: BAR },
+  // The widest window below the video, at its least height: the video 16 px from each side, the type
+  // from the panel's height (`BELOW_TYPE`): the line before and the next show with the current one.
+  { fixture: "youtube-below-lyrics", width: 759, height: 683, group: "youtube", tones: BOTH, check: true, name: "youtube-below-lyrics-759", optics: BAR, above: 1, far: 1 },
+  { fixture: "youtube-lyrics-unsynced", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
+  { fixture: "youtube-lyrics-syncing", width: 960, height: 480, group: "youtube", tones: VIDEO, check: true, optics: BAR },
   // A sync that knows its percent (preparing the model, 42%): the pill's ring is filled to it.
-  { fixture: "youtube-lyrics-syncing-percent", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR, dom: PILL_PERCENT },
-  { fixture: "youtube-sync-done", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
-  { fixture: "youtube-loading", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
-  { fixture: "youtube-failed", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
-  { fixture: "youtube-blocked", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
-  { fixture: "youtube-min", width: 480, height: 536, group: "youtube", tones: BOTH, check: true, optics: BAR },
-  // The shortest beside window `capture-modes.sh` takes: the panel at 298 (the video 16 px in), the anchor
-  // at 0.21, the top fade at 18 px.
-  { fixture: "youtube-beside-lyrics", width: 810, height: 536, group: "youtube", tones: BOTH, check: true, name: "youtube-beside-lyrics-810", optics: BAR, above: 1 },
-  { fixture: "youtube-lyrics-resolving", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
-  { fixture: "youtube-nolyrics", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
-  { fixture: "youtube-lyrics-stalled", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
-  { fixture: "youtube-lyrics-retrying", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
-  { fixture: "youtube-long", width: 960, height: 600, group: "youtube", tones: BOTH, check: true, optics: BAR },
+  { fixture: "youtube-lyrics-syncing-percent", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR, dom: PILL_PERCENT },
+  { fixture: "youtube-sync-done", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
+  { fixture: "youtube-loading", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
+  { fixture: "youtube-failed", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
+  { fixture: "youtube-blocked", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
+  { fixture: "youtube-min", width: 480, height: 536, group: "youtube", tones: BOTH, check: true, optics: BAR, above: 1, far: 1 },
+  { fixture: "youtube-lyrics-resolving", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
+  // No lyrics: the sentence and what comes next, beside the video and below it, and the sentence alone.
+  { fixture: "youtube-nolyrics", width: 960, height: 480, group: "youtube", tones: VIDEO, check: true, optics: BAR, dom: UP_NEXT_IN_PLACE },
+  { fixture: "youtube-nolyrics", width: 520, height: 700, group: "youtube", tones: BOTH, check: true, name: "youtube-nolyrics-below", optics: BAR, dom: UP_NEXT_IN_PLACE },
+  { fixture: "youtube-nolyrics-alone", width: 960, height: 480, group: "youtube", tones: ["dark"], check: true, optics: BAR, dom: [{ selector: "[data-queue-index]", count: 0 }] },
+  // Nothing in the queue: the search, and the empty cover where the video goes.
+  { fixture: "youtube-empty", width: 960, height: 480, group: "youtube", tones: ["dark"], check: true, optics: BAR, dom: EMPTY_VIDEO },
+  { fixture: "youtube-lyrics-stalled", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
+  { fixture: "youtube-lyrics-retrying", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
+  { fixture: "youtube-long", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
   // The queue and the search (screens 9 and 10), in the YouTube mode at the mode's sizes and over the
   // column and side by side: loose rows, measured, the gate of Task 8. The lists scroll and fade at their
   // ends: what the scroll hides, or the fade leaves clear, is not measured (`measuredPart`).
-  { fixture: "youtube-beside-search", width: 810, height: 536, group: "lists", tones: BOTH, check: true, optics: BAR },
-  // The narrowest panel beside the video (288 px at 800 wide): its 264 px rows, the ＋ on the title's row.
-  { fixture: "youtube-beside-search", width: 800, height: 536, group: "lists", tones: BOTH, check: true, name: "youtube-beside-search-800", optics: BAR },
-  { fixture: "youtube-beside-queue", width: 810, height: 536, group: "lists", tones: ALL_VIDEO, check: true, optics: BAR },
-  // The default window (960 x 600) with the queue beside the video: its section titles and ↑ ↓ ✕ at the
+  { fixture: "youtube-beside-search", width: 810, height: 423, group: "lists", tones: BOTH, check: true, optics: BAR, dom: cutTitles(1) },
+  // The narrowest panel beside the video (248 px at 760 wide): its 224 px rows, the ＋ under the text.
+  { fixture: "youtube-beside-search", width: 760, height: 423, group: "lists", tones: BOTH, check: true, name: "youtube-beside-search-760", optics: BAR, dom: cutTitles(2) },
+  // In the queue only the item with no title is cut: it shows its video's id.
+  { fixture: "youtube-beside-queue", width: 760, height: 423, group: "lists", tones: BOTH, check: true, name: "youtube-beside-queue-760", optics: BAR, dom: [{ selector: ".row__title[role=img]", count: 1 }] },
+  { fixture: "youtube-beside-queue", width: 810, height: 423, group: "lists", tones: ALL_VIDEO, check: true, optics: BAR },
+  // The default window (960 x 480) with the queue beside the video: its section titles and ↑ ↓ ✕ at the
   // panel's top, over the thumbnail's white area.
-  { fixture: "youtube-beside-queue", width: 960, height: 600, group: "lists", tones: VIDEO, check: true, name: "youtube-beside-queue-960", optics: BAR },
+  { fixture: "youtube-beside-queue", width: 960, height: 480, group: "lists", tones: VIDEO, check: true, name: "youtube-beside-queue-960", optics: BAR },
   { fixture: "youtube-below-search", width: 520, height: 700, group: "lists", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-below-queue", width: 520, height: 700, group: "lists", tones: VIDEO, check: true, optics: BAR, dom: CURRENT_ROW },
   { fixture: "youtube-below-search", width: 480, height: 536, group: "lists", tones: BOTH, check: true, name: "youtube-below-search-min", optics: BAR },
-  { fixture: "youtube-queue-empty", width: 810, height: 536, group: "lists", tones: BOTH, check: true, optics: BAR },
-  { fixture: "youtube-search-searching", width: 810, height: 536, group: "lists", tones: BOTH, check: true, optics: BAR },
-  { fixture: "youtube-search-nothing", width: 810, height: 536, group: "lists", tones: BOTH, check: true, optics: BAR },
-  { fixture: "youtube-search-offline", width: 810, height: 536, group: "lists", tones: BOTH, check: true, optics: BAR },
-  { fixture: "youtube-search-changed", width: 810, height: 536, group: "lists", tones: BOTH, check: true, optics: BAR },
+  { fixture: "youtube-queue-empty", width: 810, height: 423, group: "lists", tones: ["dark"], check: true, optics: BAR, dom: EMPTY_VIDEO },
+  { fixture: "youtube-search-searching", width: 810, height: 423, group: "lists", tones: BOTH, check: true, optics: BAR },
+  { fixture: "youtube-search-nothing", width: 810, height: 423, group: "lists", tones: BOTH, check: true, optics: BAR },
+  { fixture: "youtube-search-offline", width: 810, height: 423, group: "lists", tones: BOTH, check: true, optics: BAR },
+  { fixture: "youtube-search-changed", width: 810, height: 423, group: "lists", tones: BOTH, check: true, optics: BAR },
   { fixture: "playing-search", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-wide-search", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
+  // The narrowest side by side: the lists in the lyrics' 262 px.
+  { fixture: "playing-wide-search", width: 640, height: 560, group: "wide", tones: BOTH, check: true, name: "playing-wide-search-640", optics: BAR, dom: cutTitles(1) },
+  { fixture: "playing-wide-queue", width: 640, height: 560, group: "wide", tones: BOTH, check: true, name: "playing-wide-queue-640", optics: BAR },
   // Linea's queue in the regular window (its ≡), over the column, side by side, no lyrics and nothing playing.
   { fixture: "playing-queue", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK, dom: CURRENT_ROW },
   { fixture: "playing-wide-queue", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
-  // Nothing playing (screen 5) and no lyrics (screen 6), both the 320 × 528 mini-player: measured, the gate
-  // of Task 6. The search over both is measured too (Task 8).
-  { fixture: "idle", width: 320, height: 528, group: "idle", tones: BOTH, check: true, optics: BAR },
+  // Nothing playing (screen 5) and no lyrics (screen 6), the mini-player at its content's height
+  // (`COMPACT_SIZES`: 300, 488, and 528 with a panel open or with "Try again"): measured, the gate of Task 6.
+  // The search over both is measured too (Task 8).
+  { fixture: "idle", width: 320, height: 300, group: "idle", tones: BOTH, check: true, optics: BAR },
   { fixture: "idle-search", width: 320, height: 528, group: "idle", tones: BOTH, check: true, optics: BAR },
   { fixture: "idle-queue", width: 320, height: 528, group: "idle", tones: BOTH, check: true, optics: BAR },
-  { fixture: "nolyrics", width: 320, height: 528, group: "nolyrics", tones: ALL, check: true, optics: BAR_AND_BLOCK },
+  { fixture: "nolyrics", width: 320, height: 488, group: "nolyrics", tones: ALL, check: true, optics: BAR_AND_BLOCK },
   { fixture: "nolyrics-stalled", width: 320, height: 528, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "nolyrics-retrying", width: 320, height: 528, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK, dom: RETRYING_ROW },
-  { fixture: "nolyrics-nocover", width: 320, height: 528, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
+  { fixture: "nolyrics-nocover", width: 320, height: 488, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "nolyrics-search", width: 320, height: 528, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "nolyrics-queue", width: 320, height: 528, group: "nolyrics", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
 ];
