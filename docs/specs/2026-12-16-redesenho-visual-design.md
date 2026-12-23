@@ -235,6 +235,8 @@ A fila ganha as chaves "Tocando agora" (`nowPlayingSection`) e "Já tocadas" (`p
 - 2026-12-17, no teste ao vivo do modo YouTube ("tá torto"): a letra não começa baixa demais. A linha de cima da atual nunca some (o que dela cabe sob a faixa do selo aparece, as últimas fileiras quando ela quebra), e a primeira linha da música fica no lugar da linha de cima, com a segunda já na âncora (5.1, "Letra").
 - 2026-12-17, no mesmo teste: no YouTube ao lado, o vídeo, a linha de informação e a letra ficam centrados na altura da janela, com a sobra dividida acima e abaixo, e a letra ocupa a mesma faixa do vídeo e da linha de informação (5.2(8)).
 
+- 2026-12-23, no segundo teste ao vivo do modo YouTube ("tem muito espaço vazio ainda"): a janela abraça o conteúdo, e as telas da seção 10 mudam junto. Substitui a decisão de 2026-12-17 de centrar o vídeo, a linha de informação e a letra na mesma faixa.
+
 ## 8. Escolhas do autor para o dono conferir
 
 1. A letra fica alinhada à esquerda. O dono não reclamou dela no lote 1, mas também não confirmou com todas as letras.
@@ -256,3 +258,37 @@ A fila ganha as chaves "Tocando agora" (`nowPlayingSection`) e "Já tocadas" (`p
 - Os valores finos: a curva do véu por luminância, as durações das animações e o espaçamento exato dentro das listas. A régua são os desenhos e a seção 6.
 - Os glifos exatos dos ícones, no estilo de traço da 5.1.
 - Como reorganizar `PlayingTwoCol.svelte`, `PlayerChrome.svelte`, `DockBar.svelte` e os do `src/player/`: dividir ou não os componentes, desde que o comportamento e os testes continuem.
+
+## 10. Revisão de 2026-12-23: sem espaço vazio
+
+O dono testou o modo YouTube a 960 × 600 e disse: "tem muito espaço vazio ainda". Pediu a revisão de todas as telas e escolheu, sobre os desenhos, a opção A (a janela abraça o conteúdo). Os desenhos são `assets/2026-12-16-redesenho/lote3-youtube.png` e `lote3-outras-telas.png` (arte de Josh Woodward, CC BY 4.0). **Onde esta seção contradiz as anteriores, vale esta.**
+
+**Por que sobrava:** o vídeo é 16:9, então a largura da janela limita a altura dele. A 960 × 600 o conteúdo tem 412 px e a área livre 552. Dividir os 140 px de sobra em cima e embaixo não a elimina. O portão da galeria só exigia que as duas sobras fossem iguais e nunca limitou o tamanho delas.
+
+**Abordagens:** A, a janela acompanha o conteúdo (sem sobra; a altura muda sozinha ao soltar a borda) [dono]; B, o conteúdo preenche a janela no tamanho que ela tiver (não mexe na janela, mas ainda sobra). A B vale onde a janela não pode mudar: tela cheia, maximizada ou sistema que recusa o pedido.
+
+### 10.1 Modo YouTube, letra ao lado
+
+- **Altura da janela** = barra do topo (48) + vídeo + vão (13) + linha de informação (72) + 20 embaixo. A 960 de largura: 48 + 327 + 13 + 72 + 20 = 480. O vídeo encosta na barra do topo. O tamanho inicial passa a ser 960 × 480, e um tamanho salvo é ajustado ao abrir o modo (960 × 600 vira 960 × 480).
+- **Quando ajusta:** só depois que a pessoa solta a borda, nunca com o botão do mouse apertado. Mudou a largura (ou as duas medidas): a altura acompanha. Mudou só a altura: a largura acompanha, e tudo cresce ou encolhe junto. Um tamanho pedido pelo programa ou pelo sistema (CLI de controle, gerenciador de janelas) não é ajustado, nem um que não caiba na tela.
+- **Ao lado a partir de 760 px** de largura (antes 800), com largura/altura ≥ 1,3; o painel cede até 248 px para o vídeo manter os 480.
+- **Embaixo** (as outras janelas): a altura nunca fica abaixo da que dá ao vídeo a largura inteira, para não haver faixas dos lados. Os mínimos do YouTube (480 × 270) e os do painel continuam.
+- **A letra usa a altura toda** à direita, da barra do topo até o fim da janela, com duas linhas antes da atual quando couberem. A faixa reservada do selo continua, no alto do painel.
+- **Janela que não pode mudar** (`lote3-youtube.png`, B e tela cheia): quando há altura, os controles descem para baixo da barra de progresso, como no lado a lado (título 17 px, artista 15 px, transporte centrado); o painel cede até 320 px para o vídeo crescer; os textos e os controles crescem até 1,25× com o vídeo. O que ainda sobrar fica um terço em cima e dois terços embaixo.
+
+### 10.2 As outras telas
+
+- **Fundo borrado:** as partes cinza ou brancas da capa ganham a cor dominante dela, a 50%, e o brilho desce de 0,58 para 0,40. Uma capa inteira sem cor (preto e branco) continua neutra. Os pisos de contraste da seção 6 continuam valendo sobre o fundo já colorido.
+- **YouTube sem letra:** no lugar da frase no meio do painel, "Sem letra para esta música" no alto e, embaixo, "A seguir · N" com os itens da fila e as ações de hoje. Sem próximos na fila, fica a frase. "A letra não carregou" não muda.
+- **YouTube com a fila vazia:** o modo abre na busca, e o retângulo do vídeo mostra a capa vazia (a nota), não um bloco preto.
+- **Janela normal:** o lado a lado entra a partir de 640 px (antes 750).
+- **Nada tocando:** 320 × 300, sem a capa vazia de 200 px: a nota de 44 px, o título, a frase e o botão. Com a busca ou a fila aberta, 320 × 528; ao fechar, volta.
+- **Sem letra:** 320 × 488, com "Artista · Sem letra" numa linha (o artista é que corta). Com a busca ou a fila aberta, ou com "Tentar de novo", 320 × 528.
+
+**Não mudam:** a coluna com a capa nítida, a barra, as linhas da busca e da fila.
+
+### 10.3 Como se verifica
+
+- Um portão de faixa vazia substitui o de sobras iguais: em toda captura do modo YouTube e do lado a lado, nenhuma faixa vazia acima ou abaixo do conteúdo passa de 10% da altura da janela, e nenhuma faixa ao lado do vídeo passa de 16 px na disposição embaixo. O mesmo limite vale numa varredura da função de layout, de 480 a 1920 de largura.
+- A galeria ganha 1280 × 800 e 1440 × 900, no modo YouTube e no lado a lado.
+- O dono vê a galeria e testa ao vivo antes do merge.
