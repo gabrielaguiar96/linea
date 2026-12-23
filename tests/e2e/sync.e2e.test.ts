@@ -256,13 +256,13 @@ describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background",
       const add = ["player", "add", "--id", VIDEO, "--title", PLAIN.title, "--channel", PLAIN.artist, "--duration", String(PLAIN.durationMs)];
       expect((await ctl(...add)).code).toBe(0);
       const queued = (await state()).player?.queue.length ?? 0;
-      // The previous test hid the window: open the mode and wait for it to be shown with its frame
-      // up, so the play is not taken for one in a hidden window (which the player pauses).
+      // The previous test hid the window: open the mode and wait for it to be shown (its frame comes with
+      // the first video asked for), so the play is not taken for one in a hidden window (which the player pauses).
       expect((await ctl("player", "open")).code).toBe(0);
       let open = false;
       for (let i = 0; i < 300 && !open; i += 1) {
-        const player = (await ctl("state")).output as { player: { shown: boolean; visible: boolean; frameReady: boolean } | null };
-        open = player.player?.shown === true && player.player.visible && player.player.frameReady;
+        const player = (await ctl("state")).output as { player: { shown: boolean; visible: boolean } | null };
+        open = player.player?.shown === true && player.player.visible;
         if (!open) await Bun.sleep(100);
       }
       expect(open).toBe(true);

@@ -102,7 +102,7 @@
   onmouseenter={() => (hovering = true)}
   onmouseleave={() => (hovering = false)}
 >
-  <button class="row__main" type="button" style:gap="{ROW.gap}px" aria-label="{t('play')}: {title}" data-action="queuePlay" onclick={onPlay}>
+  <button class="row__main" type="button" style:--gap="{ROW.gap}px" aria-label="{t('play')}: {title}" data-action="queuePlay" onclick={onPlay}>
     <span class="row__thumb" style:width="{THUMB.width}px" style:height="{THUMB.height}px" style:border-radius="{LIST.thumbRadius}px" data-thumb>
       {#if thumb}<img src={thumb} alt="" />{/if}
     </span>
@@ -110,17 +110,19 @@
       <span class="row__title" style:font-size="{LIST.titlePx}px" style:line-height="{LIST.titleLine}px" data-contrast={role("meta")} data-content use:fitText={title}></span>
       <span
         class="row__detail"
+        class:has-length={length !== null}
         style:font-size="{LIST.detailPx}px"
         style:line-height="{LIST.detailLine}px"
         style:color="rgba(255,255,255,{LIST.detailAlpha})"
         data-contrast={role(isPlayed ? "inactive" : "meta")}
       >
-        {#if detail}<span class="row__channel" data-content use:fitText={detail}></span>{/if}{#if length}<span class="row__length" data-content>{detail ? "\u00a0· " : ""}{length}</span>{/if}
+        {#if detail}<span class="row__channel" data-content use:fitText={detail}></span>{/if}{#if length}<span class="row__length" data-content>{#if detail}<span class="row__before">&nbsp;·{" "}</span>{/if}{length}</span>{/if}
       </span>
       {#if reason}
         <!-- In its own orange (`REASON_COLOR`, held by the veil at the meta floor, and over a lit row's highlight); dimmed with a played row, it recedes as the detail does. -->
         <span
           class="row__reason"
+          title={reason}
           style:font-size="{LIST.detailPx}px"
           style:line-height="{LIST.detailLine}px"
           style:color={REASON_COLOR}
@@ -161,6 +163,7 @@
 
   .row__main {
     display: flex;
+    gap: var(--gap);
     flex: 1;
     align-items: center;
     min-width: 0;
@@ -264,6 +267,21 @@
       position: absolute;
       bottom: var(--row-pad-y);
       left: var(--row-text-x);
+    }
+  }
+  /* A row under 240 px (220 in its 10 px sides: the 248 px panel beside the video): the gap and the right side
+     give 12 px to the text, and the detail is the length alone, as the channel would keep a letter. */
+  @container (max-width: 219px) {
+    .row__main {
+      gap: 8px;
+      margin-right: -8px;
+    }
+    .has-length .row__channel,
+    .has-length .row__before {
+      display: none;
+    }
+    .row__controls {
+      left: calc(var(--row-text-x) - 4px);
     }
   }
 </style>

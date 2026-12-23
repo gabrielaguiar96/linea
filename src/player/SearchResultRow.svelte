@@ -23,11 +23,13 @@
    * Where the ＋ sits is one rule, by the row's width (`SEARCH.addBesideMin`, 374 px): in a row that wide or
    * wider (the panel below the video; beside it from 398 px) it is centred on the row at its right, as drawn
    * (lote 2, frame 7), and both lines give way beside it; in a narrower one (the column's 356 px rows; the
-   * panel beside the video, 288 to 397 px; the 320 px windows; the narrowest row is 264 px) it sits on the
+   * panel beside the video, 320 to 397 px; the 320 px windows, whose rows are 296) it sits on the
    * title's row, the title gives way beside it, and the detail line (kind, channel, length) takes the text's
    * whole width under both, so the drawn detail shows whole. There the ＋ never sets the title row's
    * height: the row is the title's line (`LIST.titleLine`), so the two baselines are 16 px apart as drawn,
-   * and the ＋ hangs over it, lifted `SEARCH.addLift` so it clears the detail's ink.
+   * and the ＋ hangs over it, lifted `SEARCH.addLift` so it clears the detail's ink. In a row under 296 px (the
+   * panel beside the video under 320, the lists side by side at 640) the title would keep under 100 px beside
+   * it and a one-word title was cut: the ＋ goes under the text, as the queue's ↑ ↓ ✕ do.
    *
    * The play button is an empty button that covers the whole row, laid under the row's content (the content
    * lets the pointer through to it), because a button cannot hold another button, the ＋. The thumbnail,
@@ -82,10 +84,11 @@
 <div
   class="row"
   class:has-add={onAdd !== undefined}
-  style:gap="{ROW.gap}px"
   style:padding="{ROW.paddingY}px {ROW.paddingX}px"
   style:border-radius="{LIST.radius}px"
   style:background={hovering ? LIST.highlight : "none"}
+  style:--gap="{ROW.gap}px"
+  style:--thumb="{THUMB.width}px"
   style:--add="{SEARCH.add}px"
   style:--add-gap="{ROW.addGap}px"
   style:--add-lift="{SEARCH.addLift}px"
@@ -93,7 +96,7 @@
   onmouseleave={() => (hovering = false)}
 >
   <button class="row__play" type="button" aria-label="{t('play')}: {result.title}" data-action="resultPlay" onclick={onPlay}></button>
-  <span class="row__body" style:gap="{ROW.gap}px">
+  <span class="row__body">
     <span class="row__thumb" style:width="{THUMB.width}px" style:height="{THUMB.height}px" style:border-radius="{LIST.thumbRadius}px" data-thumb>
       {#if thumb && result.kind === "song"}
         {#if backdrop}<img class="row__backdrop" src={backdrop} alt="" data-song-backdrop />{/if}
@@ -137,7 +140,7 @@
         style:color="rgba(255,255,255,{LIST.detailAlpha})"
         data-contrast={hovering ? "lit-meta" : "meta"}
       >
-        <span class="row__kind" data-kind={result.kind}>{t(result.kind === "song" ? "songBadge" : "videoBadge")}</span>&nbsp;·&nbsp;<span class="row__meta"><span class="row__channel" data-channel data-content use:fitText={result.channel}></span><span class="row__duration" data-duration>&nbsp;· {formatTime(result.durationMs)}</span></span>
+        <span class="row__kind" data-kind={result.kind}>{t(result.kind === "song" ? "songBadge" : "videoBadge")}</span>&nbsp;·&nbsp;<span class="row__meta"><span class="row__channel" data-channel data-content use:fitText={result.channel}></span><span class="row__duration" data-duration><span class="row__before">&nbsp;·{" "}</span>{formatTime(result.durationMs)}</span></span>
       </span>
     </span>
   </span>
@@ -172,6 +175,7 @@
     position: relative;
     display: flex;
     flex: 1;
+    gap: var(--gap);
     align-items: center;
     min-width: 0;
     pointer-events: none;
@@ -276,6 +280,37 @@
       top: 50%;
       right: 0;
       transform: translateY(-50%);
+    }
+  }
+  /* A row under 296 px (276 in its 10 px sides): the ＋ under the text, whose lines take the whole width, and
+     the row's sides give 6 and 8 px to it. The detail is the kind and the length: the channel would keep a
+     letter or none. The length is always whole; the kind gives way to one of an hour or more. */
+  @container (max-width: 275px) {
+    .row__body {
+      gap: 8px;
+      margin: 0 -8px 0 -6px;
+    }
+    .row__kind {
+      flex: 0 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .row__meta {
+      flex: none;
+    }
+    .row__channel,
+    .row__before {
+      display: none;
+    }
+    .has-add .row__text {
+      padding-bottom: calc(var(--add) + 4px);
+    }
+    .row__add {
+      position: absolute;
+      top: auto;
+      bottom: 0;
+      left: calc(var(--thumb) + 8px);
     }
   }
 </style>

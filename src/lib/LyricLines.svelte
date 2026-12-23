@@ -5,7 +5,7 @@
   import { t } from "./i18n";
   import InstrumentalDots from "./InstrumentalDots.svelte";
   import { INSTRUMENTAL_LYRIC_DOTS, type LyricLine, instrumentalEndsAtMs } from "./instrumental";
-  import { type BackdropLookName, LYRICS, PILL, auxLook, columnBottom, cutLines, fadeMask, lineLook, lineMark, linesAbove, lyricFade, wordMark } from "./look";
+  import { type BackdropLookName, FADE, type FadeShape, LYRICS, PILL, auxLook, columnBottom, cutLines, fadeMask, lineLook, lineMark, linesAbove, lyricFade, openBottom, wordMark } from "./look";
   import { shouldAutoFollow } from "./playhead";
   import { type AnchorEdge, anchorScrollTop, leadBlank, middleAnchor } from "./playingLayout";
   import SyncPill from "./SyncPill.svelte";
@@ -55,7 +55,7 @@
     reserveBand,
     end = 0,
     keepNext = false,
-    above = 1,
+    fillAbove = false,
     aux = null,
     onSeekLine = undefined,
     drag = true,
@@ -93,8 +93,12 @@
      * bottom fades only with a line past the edge.
      */
     keepNext?: boolean;
-    /** How many lines before the current one show whole, where they fit (`linesAbove`): the YouTube mode beside, 2. */
-    above?: number;
+    /**
+     * Every line above the current one that fits whole shows whole, and the first that does not is gone
+     * (`linesAbove`), so no line melts half cut at the top: side by side and the YouTube mode. Without it (the
+     * column) only the nearest one is kept whole and the ones before it melt, as its sheet draws them.
+     */
+    fillAbove?: boolean;
     aux?: Record<string, string[]> | null;
     /** A tap on a timed line seeks to it; absent, the lines are only shown (and drag the window). */
     onSeekLine?: (line: LyricLine) => void;
@@ -134,7 +138,8 @@
   /**
    * An end of the scroller with a line cut past it fades (`lyricFade`: as long as the room allows, `look.ts`).
    * The fade is clear for its first 0.6 and then rises along a cubic ease-in, so no row cut by the edge shows a
-   * sliver. An end with nothing cut does not fade: the line there is whole, as side by side and the YouTube
+   * sliver; at the bottom, but in the column, only what crosses the edge is undrawn and the rest melts evenly, so
+   * the lyrics run down to the end of their area (`openBottom`). An end with nothing cut does not fade: the line there is whole, as side by side and the YouTube
    * mode draw their last line (lote 1, frame 2). With `keepNext` (the column, which leaves air above its
    * bottom block, `coluna-capa-nitida.png`), while the follow leads, timed lyrics keep their next line out
    * of the fade and show the lines after it whole or not at all (`columnBottom`: the fade shortens under a
@@ -142,16 +147,18 @@
    * reaches into it. Untimed lyrics have no blank to scroll a line up into, so theirs keep the old rule. On
    * every surface, while the follow leads, the line above the current one never vanishes nor melts: its
    * rows that start above the scroller's top are clipped whole, the rest show, and the top fade ends where
-   * they start (`linesAbove`, which keeps the `above` lines nearest it whole where they fit). The lengths are on the scroller (`data-fade-*`, and the default top one,
+   * they start (`linesAbove`, which with `fillAbove` keeps every line that fits whole). The lengths are on the scroller (`data-fade-*`, and the default top one,
    * `data-clear-top`, with the anchor, `data-anchor-*`) for the gallery, which measures a line through the
    * mask.
    */
   const fades = $derived(lyricFade(linePx, viewHeight, middleAnchor(anchor, anchorEdge, linePx, viewHeight)));
   let more = $state({ above: false, below: false });
-  /** The bottom fade's length as read with the edges: `fades.bottom`, or the column's shorter one (`columnBottom`). */
+  /** The bottom fade's length as read with the edges: the column's (`columnBottom`), or the open one (`openBottom`). */
   let bottomLength = $state(0);
   /** The top fade's length as read with the edges: `fades.top`, or the shorter one over the line above (`lineAbove`). */
   let topLength = $state(0);
+  /** The bottom fade's own shape, as read with the edges: what crosses the end is undrawn and the rest melts evenly (`openBottom`); the column keeps the default. */
+  let bottomShape = $state.raw<FadeShape>(FADE.shape);
   const fadeTop = $derived(more.above ? topLength : 0);
   const fadeBottom = $derived(more.below ? bottomLength : 0);
   /**
@@ -227,18 +234,26 @@
     const following = synced && untrack(() => shouldAutoFollow(manualScrollAt, Date.now()));
     const leads = keepNext && following;
     const up = following && current > 0 ? current - 1 : -1;
-    const nearest = up >= 0 ? rows.slice(Math.max(0, up - above + 1), up + 1).reverse() : [];
+    const inView = (row: HTMLElement) => row.offsetTop + row.offsetHeight > view.top;
+    const nearest = up >= 0 ? rows.slice(0, up + 1).reverse().filter((row, distance) => distance === 0 || (fillAbove && inView(row))) : [];
     const top = nearest.length > 0 ? linesAbove(nearest.map((row) => rowsOf(row, element)), view, fades.top) : null;
     const column = leads ? columnBottom(rows.map((row, index) => (index >= next && row.offsetTop < end ? unitsOf(row) : boxOf(row))), view, fades.bottom, next) : null;
-    const length = column?.bottom ?? fades.bottom;
+    /** How much of a row across the scroller's end shows inside it; 0 with none there. */
+    const crossing = Math.max(
+      0,
+      ...rows.flatMap((row) => (row.offsetTop < end && row.offsetTop + row.offsetHeight > end ? rowsOf(row, element) : [])).map((one) => (one.top < end - 0.5 && one.top + one.height > end + 0.5 ? end - one.top : 0)),
+    );
+    const open = keepNext ? { bottom: column?.bottom ?? fades.bottom, end: FADE.shape } : openBottom(crossing, fades.bottom, linePx * LYRICS.lineHeight);
+    const length = open.bottom;
     const lengthTop = top !== null && top !== "gone" ? top.top : fades.top;
     const pastTop = first !== undefined && first.offsetTop < view.top - 0.5;
     const reach = keepNext && synced ? length : 0;
     const below = last !== undefined && last.offsetTop + last.offsetHeight > end - reach + 0.5;
     if (pastTop !== more.above || below !== more.below) more = { above: pastTop, below };
     if (length !== bottomLength) bottomLength = length;
+    if (open.end.clear !== bottomShape.clear || open.end.power !== bottomShape.power) bottomShape = open.end;
     if (lengthTop !== topLength) topLength = lengthTop;
-    const fade = { top: pastTop ? lengthTop : 0, bottom: below ? length : 0, clear: fades.clear, power: fades.power };
+    const fade = { top: pastTop ? lengthTop : 0, bottom: below ? length : 0, clear: fades.clear, power: fades.power, end: open.end };
     // Only a line across an edge can be cut, and only a line with aux rows reaching into a fade (or past
     // an edge) can be faded out under them: their rows are read; any other is its box, whole inside or out.
     // The column's next line counts by the rows it keeps.
@@ -257,8 +272,8 @@
       if (index === up && cutAt !== null) return rowsOf(row, element).filter((one) => one.top >= cutAt - 0.5);
       return across(row) || nearAnEdge(row) ? rowsOf(row, element) : boxOf(row);
     };
-    // With more than one line asked above, the ones before those that show whole are gone, never melting.
-    const before = above > 1 && top !== null && top !== "gone" ? rows.flatMap((_, index) => (index <= up - top.whole ? [index] : [])) : [];
+    // The lines before those that show whole are gone, never melting.
+    const before = fillAbove && top !== null && top !== "gone" ? rows.flatMap((_, index) => (index <= up - top.whole ? [index] : [])) : [];
     const hidden = new Set([...cutLines(rows.map(rowsFor), view, fade, current < 0 ? null : current), ...(column?.hidden ?? []), ...(top === "gone" ? [up] : []), ...before]);
     const ids = [...hidden].map((index) => rows[index].dataset.line ?? "");
     if (ids.length !== cut.size || ids.some((id) => !cut.has(id))) cut = new Set(ids);
@@ -293,7 +308,7 @@
     void band;
     void lead;
     void anchorEdge;
-    void above;
+    void fillAbove;
     void synced;
     void lines;
     const element = scroller;
@@ -364,12 +379,14 @@
     style:line-height={LYRICS.lineHeight}
     style:gap="{LYRICS.gapEm}em"
     style:text-shadow={shadow ?? undefined}
-    style:mask-image={fadeMask(fadeTop, fadeBottom, fades)}
-    style:-webkit-mask-image={fadeMask(fadeTop, fadeBottom, fades)}
+    style:mask-image={fadeMask(fadeTop, fadeBottom, fades, bottomShape)}
+    style:-webkit-mask-image={fadeMask(fadeTop, fadeBottom, fades, bottomShape)}
     data-fade-top={fadeTop}
     data-fade-bottom={fadeBottom}
     data-fade-clear={fades.clear}
     data-fade-power={fades.power}
+    data-fade-end-clear={bottomShape.clear}
+    data-fade-end-power={bottomShape.power}
     data-clear-top={fades.top}
     data-anchor-at={Math.round(anchor * viewHeight * 100) / 100}
     data-anchor-edge={anchorEdge}

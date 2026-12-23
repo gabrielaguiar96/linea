@@ -339,10 +339,17 @@ export function playerLayout(width: number, height: number): PlayerLayout {
  *   from the window's top (182 in the drawing), however many rows it wraps to;
  * - 45% of the lyrics' area less 3 em: in a taller window the lines above wrap and there is room for both, as
  *   960 × 600 and 1440 × 900 draw (231 and 369 px; here 234 and 341).
+ *
+ * In a panel under 320 px the lines wrap: the 3.5 em grow evenly to 6.2 at 248 px, two lines on two rows each. At
+ * 799 × 423 that is a one-row line and a wrapped one (4.64 em, with a little air), as drawn ("janela média").
  */
-export const BESIDE_TOP = { minEm: 3.5, share: 0.45, lessEm: 3 } as const;
-/** The lines before the current one that show whole beside the video, where they fit (`LyricLines`' `above`). */
-export const BESIDE_LINES_ABOVE = 2;
+export const BESIDE_TOP = { minEm: 3.5, narrowEm: 6.2, share: 0.45, lessEm: 3 } as const;
+
+/** `BESIDE_TOP`'s least room above the current line, in em, for a panel this wide. */
+export function besideTopEm(panelWidth: number): number {
+  const narrow = clamp((PANEL_MIN - panelWidth) / (PANEL_MIN - PANEL_FLOOR), 0, 1);
+  return BESIDE_TOP.minEm + narrow * (BESIDE_TOP.narrowEm - BESIDE_TOP.minEm);
+}
 
 /**
  * The pill's top beside the video, in its band (from the panel's top, the bar's foot): 15, as drawn (lote 2,
@@ -361,7 +368,7 @@ export function lyricsAnchor(layout: PlayerLayout): number {
   const scroller = layout.panel.height - SYNC_PILL_BAND;
   if (scroller <= 0) return 0.5;
   const { fontPx } = lyricsText(layout);
-  const top = Math.max(BESIDE_TOP.minEm * fontPx, BESIDE_TOP.share * scroller - BESIDE_TOP.lessEm * fontPx);
+  const top = Math.max(besideTopEm(layout.panel.width) * fontPx, BESIDE_TOP.share * scroller - BESIDE_TOP.lessEm * fontPx);
   return clamp(top / scroller, 0, 1);
 }
 
@@ -376,13 +383,23 @@ export function pillTopOf(layout: PlayerLayout): number {
 }
 
 /**
+ * The type below the video, in a window at the height it fits (`belowMinHeight`: the panel's 146 px, 104 of them
+ * for the lyrics): three one-row lines and the gaps between them, with a little air (4.64 em, 4.7 here), or
+ * the current line alone was left in the middle of an empty panel. Never under 22 px, which is what
+ * those 104 px hold.
+ */
+export const BELOW_TYPE = { linesEm: 4.7, minPx: 22 } as const;
+
+/**
  * The lyrics' side padding and type. Beside, `LYRICS.youtubePadX` into the panel (with the video's 16 px
  * band, their ink 33 from the video, as drawn), the type from the panel's width.
  * Below, the lyrics start where the strip's text does (`text.left`) and end as far from the right, so the
  * title and the lyrics share one left edge, the video's where they share it (`stripTextOf`); the type comes
- * from the window's width (R16: `youtubeBelow` is set at a 520 px window), never from the column's.
+ * from the window's width (R16: `youtubeBelow` is set at a 520 px window), never from the column's, and gives
+ * way to a short panel, so the line before the current one and the next show with it (`BELOW_TYPE`).
  */
 export function lyricsText(layout: PlayerLayout): { padX: number; fontPx: number } {
   if (layout.mode === "beside") return { padX: LYRICS.youtubePadX, fontPx: lyricFontPx(layout.stripShape === "stack" ? "youtubeStack" : "youtubeBeside", layout.panel.width) };
-  return { padX: layout.text.left, fontPx: lyricFontPx("youtubeBelow", layout.panel.width) };
+  const held = Math.max(BELOW_TYPE.minPx, (layout.panel.height - SYNC_PILL_BAND) / BELOW_TYPE.linesEm);
+  return { padX: layout.text.left, fontPx: Math.min(lyricFontPx("youtubeBelow", layout.panel.width), held) };
 }

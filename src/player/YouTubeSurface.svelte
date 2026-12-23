@@ -8,13 +8,13 @@
   import type { LyricsPhase, NoLyricsCause } from "../lib/lyricsPhase";
   import { type Stamp, stamped } from "../lib/stamp";
   import type { QueueOp, SearchResult, WirePlayer } from "../lib/state";
-  import { type Rect, BESIDE_LINES_ABOVE, lyricsAnchor, lyricsAnchorEdge, lyricsText, pillTopOf, playerLayout } from "./layout";
+  import { type Rect, lyricsAnchor, lyricsAnchorEdge, lyricsText, pillTopOf, playerLayout } from "./layout";
   import PlayerChrome, { type PlayerPanel } from "./PlayerChrome.svelte";
   import PlayerFrame from "./PlayerFrame.svelte";
   import PlayerLyrics from "./PlayerLyrics.svelte";
   import PlayerStrip from "./PlayerStrip.svelte";
   import QueuePanel from "./QueuePanel.svelte";
-  import { UNPLAYABLE_REASONS, queueLead } from "./queue";
+  import { UNPLAYABLE_REASONS, openingPanel, queueLead, videoAsked } from "./queue";
   import { createSearchSession } from "./search";
   import SearchPanel from "./SearchPanel.svelte";
 
@@ -30,6 +30,9 @@
    * and what the video leaves in its column (`layout.bands`) drag. The player's states
    * (loading, failed, the current item marked unplayable) are said in the strip, in the channel's place;
    * the frame stays mounted and visible.
+   *
+   * Before any video was asked for there is no player to show: its rectangle has the empty cover (`videoAsked`),
+   * and with an empty queue the mode opens on the search (`openingPanel`).
    */
   let {
     player,
@@ -52,7 +55,7 @@
     onMinimize,
   }: {
     player: WirePlayer | null;
-    /** The track's title and artist when the queue has none (the state's `nowPlaying`). */
+    /** The track's title and artist when the queue has none (the state's `nowPlaying`); empty, nothing plays. */
     fallbackTitle: string;
     fallbackDetail: string;
     lyrics: {
@@ -91,7 +94,7 @@
   let width = $state(0);
   let height = $state(0);
   // svelte-ignore state_referenced_locally
-  let panel = $state<PlayerPanel>(fixture?.tab ?? "lyrics");
+  let panel = $state<PlayerPanel>(fixture?.tab ?? openingPanel(player));
   /** The search of this stay in the mode: here, not in the panel, so a panel switch keeps it. The
    *  rig's search is fixed for the page's life. */
   const search = untrack(() =>
@@ -106,7 +109,7 @@
   const queue = $derived(player?.queue ?? []);
   const current = $derived(player?.current ?? null);
   const currentItem = $derived(current === null ? null : (queue[current] ?? null));
-  const title = $derived(currentItem ? (currentItem.title ?? t("youtubeVideo")) : fallbackTitle);
+  const title = $derived(currentItem ? (currentItem.title ?? t("youtubeVideo")) : fallbackTitle || t("nothingPlaying"));
   const detail = $derived(currentItem ? (currentItem.channel ?? null) : fallbackDetail || null);
   const status = $derived(player?.status ?? { status: "idle" as const });
   /**
@@ -180,7 +183,7 @@
   <!-- One frame per stay in the mode: a stay the page never saw end (hidden and reopened within one
        state tick) still gets a new frame, whose `ready` is the one the player takes. -->
   {#key stay}
-    <PlayerFrame rect={layout.video} session={stay} placeholder={fixture !== null} {thumbnail} />
+    <PlayerFrame rect={layout.video} session={stay} empty={!videoAsked(player)} placeholder={fixture !== null} {thumbnail} />
   {/key}
 
   <div class="yt__strip" style={place(layout.strip)} style:padding="{layout.stripGap}px {stripPad.right}px 0 {stripPad.left}px">
@@ -189,7 +192,7 @@
 
   <section class="yt__panel" class:is-beside={layout.mode === "beside"} style={place(layout.panel)} role="tabpanel">
     {#if panel === "lyrics"}
-      <PlayerLyrics {...lyrics} fontPx={text.fontPx} padX={text.padX} anchor={lyricsAnchor(layout)} anchorEdge={lyricsAnchorEdge(layout)} above={layout.mode === "beside" ? BESIDE_LINES_ABOVE : 1} pillTop={pillTopOf(layout)} {retrying} {onRetry} />
+      <PlayerLyrics {...lyrics} fontPx={text.fontPx} padX={text.padX} anchor={lyricsAnchor(layout)} anchorEdge={lyricsAnchorEdge(layout)} pillTop={pillTopOf(layout)} {retrying} {queue} {current} lead={queueLead(layout.mode, layout.panel.height)} {onQueue} {onRetry} />
     {:else if panel === "queue"}
       <QueuePanel {queue} {current} lead={queueLead(layout.mode, layout.panel.height)} onOp={onQueue} />
     {:else}

@@ -1,10 +1,10 @@
 // Which surface the window shows, from its size and the lyrics: one rule, in one place (the old UI
 // spread it over three files, and that is what made it "totally different").
-import { COMPACT_SIZE, restoreStillValid, wantsCompact } from "./autoCompact";
+import { restoreStillValid, wantsCompact } from "./autoCompact";
+import { WIDTH_TWO_COLUMN_MIN } from "./design";
 import { dockLockAfterResize, isDockSurface } from "./dock";
 import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
 import type { LyricsStatus } from "./state";
-import { twoColumnProgress } from "./twoColumn";
 import { fitPlayer } from "../player/fit";
 import { PLAYER_DEFAULT_SIZE, PLAYER_MIN_SIZE } from "../player/layout";
 
@@ -25,14 +25,14 @@ export interface SurfaceInput {
  * - nothing playing: the locked bar stays a bar, otherwise `idle`;
  * - short (≤ 220 px) or the bar locked: `bar` (with or without lyrics);
  * - no lyrics: `nolyrics`, the fixed mini-player;
- * - otherwise the 1↔2 column morph: `wide` past its midpoint, `column` before.
+ * - otherwise by the width: `wide` from 640 px (`WIDTH_TWO_COLUMN_MIN`), `column` before.
  */
 export function surfaceFor(input: SurfaceInput): Surface {
   if (input.playerShown) return "youtube";
   if (!input.hasTrack) return input.dockLocked ? "bar" : "idle";
   if (isDockSurface(input.height, input.dockLocked)) return "bar";
   if (input.phase === "none") return "nolyrics";
-  return twoColumnProgress(input.width) > 0.5 ? "wide" : "column";
+  return input.width >= WIDTH_TWO_COLUMN_MIN ? "wide" : "column";
 }
 
 /** The core's lyrics status in the ported phases: a source failure reads "stalled" (retry offered). */
@@ -112,16 +112,20 @@ export function resizeEvent(input: { surface: Surface; locked: boolean; height: 
 }
 
 /**
- * Leaving the mode's window: where it goes, decided once, at the leave. While the track has no lyrics
- * (`wantsCompact`), straight to the mini-player, keeping the size it came back from (`compactFrom`, the
+ * Leaving the mode's window: where it goes, decided once, at the leave. With nothing playing or a track
+ * with no lyrics, straight to the mini-player that screen has (`compact`, `compactSize`'s; `null` when the
+ * window is not one), keeping the size it came back from (`compactFrom`, the
  * size the mini-player gives back when lyrics come); going to that size first and letting the
  * mini-player's rule shrink it after was two landings (measured: 960 × 600 → 600 × 600 → the mini-player).
  * Otherwise back to where the mode was entered from (`back`), if anywhere.
  */
-export function playerExit(back: Size | null, size: Size, wantsCompact: boolean): { target: Size | null; compactFrom: Size | null } {
-  if (wantsCompact) return { target: { ...COMPACT_SIZE }, compactFrom: back ?? { ...size } };
+export function playerExit(back: Size | null, size: Size, compact: Size | null): { target: Size | null; compactFrom: Size | null } {
+  if (compact) return { target: { ...compact }, compactFrom: back ?? { ...size } };
   return { target: back, compactFrom: null };
 }
+
+/** The smallest window outside the YouTube mode and the mini-player (the bar and the mini-player must fit). */
+export const WINDOW_MIN_SIZE: Size = { width: 320, height: 54 };
 
 /** The window calls the page makes, in its own sizes. */
 export interface PlayerWindowOps {
@@ -131,7 +135,8 @@ export interface PlayerWindowOps {
 }
 
 /**
- * Entering the mode's window: no fixed size (the mini-player's), the target, then the mode's minimum.
+ * Entering the mode's window: no fixed size (the mini-player's, its least one too: 320 × 488 with no lyrics
+ * held the 960 × 480 window at 488 tall, one time in twelve on GTK), the target, then the mode's minimum.
  * The size first: the target is never below the minimum (`playerSizeToKeep`), so the window lands in
  * one step, where a minimum raised first grows it on its own on macOS (measured: 600 × 70 → 600 × 520
  * → 600 × 600). The minimum is applied even when the resize fails, so the player never goes without it.
@@ -139,6 +144,7 @@ export interface PlayerWindowOps {
 export async function enterPlayerWindow(ops: PlayerWindowOps, target: Size): Promise<void> {
   try {
     await ops.setMaxSize(null);
+    await ops.setMinSize(WINDOW_MIN_SIZE);
     await ops.setSize(target);
   } finally {
     await ops.setMinSize({ width: PLAYER_MIN_SIZE.width, height: PLAYER_MIN_SIZE.height });
@@ -156,7 +162,7 @@ export function playerSizeToKeep(size: Size): [number, number] {
  * - in the YouTube mode, where the rule does nothing at all (releasing it would put back the 320 × 54
  *   minimum under the player);
  * - before the saved settings arrive (`settingsLoaded`): until then a locked bar reads as unlocked, and
- *   a decision could pin the bar inside the mini-player's 320 × 528;
+ *   a decision could pin the bar inside the mini-player's size;
  * - while the lyrics resolve: the window changes once, when the outcome is known (found: the size from
  *   before the mini-player; none: the mini-player), never there and back while a slow lookup runs.
  * Nothing playing is the mini-player too (spec 5.2, item 5), by the same rule and its debounce; the
@@ -167,6 +173,29 @@ export function compactFor(surface: Surface, lyricsPhase: string, settingsLoaded
   if (surface === "idle") return true;
   if (lyricsPhase === "resolving") return null;
   return wantsCompact(lyricsPhase, false, surface === "bar");
+}
+
+/** The window calls that move the mini-player from one of its sizes to another. */
+export interface FixedWindowOps {
+  setMinSize(size: Size): Promise<void>;
+  setMaxSize(size: Size): Promise<void>;
+  setSize(size: Size): Promise<void>;
+}
+
+/**
+ * The window fixed at `to`, by equal least and most sizes (not `setResizable(false)`: on GTK that pins the
+ * window to whatever size it has at that instant, swallowing the resize still in flight, measured). From the
+ * mini-player at another size (`from`), the limits first open to hold both, since the window is still held at
+ * the old one; a free window (`null`) takes the size, then the limits.
+ */
+export async function fixWindowAt(ops: FixedWindowOps, from: Size | null, to: Size): Promise<void> {
+  if (from !== null) {
+    await ops.setMinSize({ width: Math.min(from.width, to.width), height: Math.min(from.height, to.height) });
+    await ops.setMaxSize({ width: Math.max(from.width, to.width), height: Math.max(from.height, to.height) });
+  }
+  await ops.setSize(to);
+  await ops.setMinSize(to);
+  await ops.setMaxSize(to);
 }
 
 /** `dock()`'s settings: the bar locked and the tall size to come back to; the rest is kept. */

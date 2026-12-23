@@ -47,8 +47,8 @@ describe("currentPreset", () => {
 
   test("acima do dock, a largura escolhe entre uma e duas colunas", () => {
     expect(currentPreset(380, 600)).toBe("oneColumn");
-    expect(currentPreset(699, 600)).toBe("oneColumn");
-    expect(currentPreset(700, 600)).toBe("twoColumn");
+    expect(currentPreset(639, 600)).toBe("oneColumn");
+    expect(currentPreset(640, 600)).toBe("twoColumn");
     expect(currentPreset(820, 560)).toBe("twoColumn");
   });
 

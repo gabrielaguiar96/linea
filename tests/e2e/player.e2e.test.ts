@@ -30,7 +30,7 @@ import { run } from "../../tools/linea-ctl";
 import { launchChrome } from "../media/cdp";
 import { startLrclibFake } from "../media/lrclib-fake";
 import { startToneServer } from "../media/tone-server";
-import { COMPACT_SIZE } from "../../src/lib/autoCompact";
+import { COMPACT_SIZES } from "../../src/lib/autoCompact";
 import { STRINGS } from "../../src/lib/i18n";
 import { PLAYER_DEFAULT_SIZE, besideHeight } from "../../src/player/layout";
 import { RESULT_CARD_HEIGHT } from "../../src/player/searchFit";
@@ -112,11 +112,18 @@ async function add(id: string) {
   expect((await ctl("player", "add", "--id", v.videoId, "--title", v.title, "--channel", v.channel, "--duration", String(v.durationS * 1000))).code).toBe(0);
 }
 
-/** The mode open with the frame up. */
+/** The mode open, with nothing asked of the player yet: no frame is mounted (`the_empty_mode…`). */
 async function openMode() {
   expect((await ctl("player", "open")).code).toBe(0);
   expect(await surfaceIs("youtube")).toBe(true);
-  expect(await until(async () => (await state()).player?.frameReady === true)).toBe(true);
+}
+
+/** The mode open with a video playing, so with its frame up. */
+async function openPlaying(id = "lineaplay01") {
+  await add(id);
+  expect((await ctl("player", "play", "0")).code).toBe(0);
+  expect(await surfaceIs("youtube")).toBe(true);
+  expect(await playerIs("playing", id)).toBe(true);
 }
 
 /** The mode's first size (`PLAYER_DEFAULT_SIZE`). */
@@ -176,7 +183,7 @@ async function reset() {
   }
   // Nothing playing is the mini-player.
   expect(await surfaceIs("idle")).toBe(true);
-  expect(await windowIs(COMPACT_SIZE)).toBe(true);
+  expect(await windowIs(COMPACT_SIZES.idle)).toBe(true);
 }
 
 /** The search tab with `query` typed and searched, as a person does it (no synthetic input events
@@ -196,17 +203,18 @@ const ROW_ART_DRAWN = (n: number) =>
   `String((() => { const rows = [...document.querySelectorAll('[data-result-index]')].slice(0, ${n}); return rows.length === ${n} && rows.every((r) => { const imgs = [...r.querySelectorAll('[data-thumb] img')]; return imgs.length > 0 && imgs.every((i) => i.complete && i.naturalWidth > 0); }); })())`;
 
 /** Where each search card's ＋ sits in a card narrower than `SEARCH.addBesideMin` (the panel beside the
- *  video at these sizes): inside its card, at its right (within the card's 10 px padding), centred on the
+ *  video at 960 wide): inside its card, at its right (within the card's 10 px padding), centred on the
  *  title's row (its centre between the title's top and bottom), with the subtitle under it; and each card
- *  keeps its one height (`RESULT_CARD_HEIGHT`), never taller for a ＋ wrapped below the text. With the
- *  layout and the panel's width. */
-const ADD_PLACEMENT = `JSON.stringify({ layout: document.querySelector('[data-player-layout]')?.dataset.playerLayout ?? '', panel: Math.round(document.querySelector('[data-result-index]')?.closest('.yt__panel')?.getBoundingClientRect().width ?? -1), cards: [...document.querySelectorAll('[data-result-index]')].map((li) => { const card = li.firstElementChild.getBoundingClientRect(); const add = li.querySelector('[data-action=resultAdd]').getBoundingClientRect(); const title = li.querySelector('[data-title]').getBoundingClientRect(); const detail = li.querySelector('[data-kind]').parentElement; const sub = detail.getBoundingClientRect(); const mid = (add.top + add.bottom) / 2; const st = getComputedStyle(detail); const ctx = document.createElement('canvas').getContext('2d'); ctx.font = st.font; const m = ctx.measureText(detail.textContent); const inkTop = sub.top + (parseFloat(st.lineHeight) - m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2 + m.fontBoundingBoxAscent - m.actualBoundingBoxAscent; return { height: Math.round(card.height), inside: add.left >= card.left && add.right <= card.right && add.top >= card.top && add.bottom <= card.bottom, right: Math.round(card.right - add.right), titleRow: mid >= title.top && mid <= title.bottom && add.left >= title.right, underAdd: sub.top >= title.bottom - 0.5 && inkTop >= add.bottom - 0.5 }; }) })`;
+ *  keeps its one height (`RESULT_CARD_HEIGHT`), never taller for a ＋ wrapped below the text. In a card
+ *  under 296 px (the panel at 810 wide), the ＋ is under the text, on its left edge (`underText`), and the title has the
+ *  whole width. With the layout and the panel's width. */
+const ADD_PLACEMENT = `JSON.stringify({ layout: document.querySelector('[data-player-layout]')?.dataset.playerLayout ?? '', panel: Math.round(document.querySelector('[data-result-index]')?.closest('.yt__panel')?.getBoundingClientRect().width ?? -1), cards: [...document.querySelectorAll('[data-result-index]')].map((li) => { const card = li.firstElementChild.getBoundingClientRect(); const add = li.querySelector('[data-action=resultAdd]').getBoundingClientRect(); const title = li.querySelector('[data-title]').getBoundingClientRect(); const detail = li.querySelector('[data-kind]').parentElement; const sub = detail.getBoundingClientRect(); const mid = (add.top + add.bottom) / 2; const st = getComputedStyle(detail); const ctx = document.createElement('canvas').getContext('2d'); ctx.font = st.font; const m = ctx.measureText(detail.textContent); const inkTop = sub.top + (parseFloat(st.lineHeight) - m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2 + m.fontBoundingBoxAscent - m.actualBoundingBoxAscent; return { height: Math.round(card.height), inside: add.left >= card.left && add.right <= card.right && add.top >= card.top && add.bottom <= card.bottom, right: Math.round(card.right - add.right), titleRow: mid >= title.top && mid <= title.bottom && add.left >= title.right, underAdd: sub.top >= title.bottom - 0.5 && inkTop >= add.bottom - 0.5, underText: add.top >= sub.bottom - 0.5 && Math.abs(add.left - title.left) <= 0.5 }; }) })`;
 
 /** Every card's ＋ where `ADD_PLACEMENT` wants it: inside its card, 10 px from its right, on the title's row,
  *  and the detail right under the title with its ink clear of the ＋ (`underAdd`). */
-function expectAddPlacement(seen: { layout: string; cards: { height: number; inside: boolean; right: number; titleRow: boolean; underAdd: boolean }[] }, layout: string, count: number) {
+function expectAddPlacement(seen: { layout: string; cards: { height: number; inside: boolean; right: number; titleRow: boolean; underAdd: boolean; underText: boolean }[] }, layout: string, count: number) {
   expect(seen.layout).toBe(layout);
-  expect(seen.cards).toEqual(Array(count).fill({ height: RESULT_CARD_HEIGHT, inside: true, right: 10, titleRow: true, underAdd: true }));
+  expect(seen.cards).toEqual(Array(count).fill({ height: RESULT_CARD_HEIGHT, inside: true, right: 10, titleRow: true, underAdd: true, underText: false }));
 }
 
 /** Elements inside a glass card (a search result's or a queue item's, `backdrop-filter`) that carry a
@@ -295,7 +303,9 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     await evaluate(
       `(() => { if (!window.__lineaFrameOrigins) { window.__lineaFrameOrigins = {}; window.addEventListener('message', (e) => { const f = document.querySelector('iframe[data-yt-player]'); if (!f || e.source !== f.contentWindow) return; window.__lineaFrameOrigins[e.origin] = (window.__lineaFrameOrigins[e.origin] ?? 0) + 1; if (e.data && e.data.test === 'probe') window.__lineaProbe = e.data; }); } window.__lineaProbe = null; return 'listening'; })()`,
     );
-    expect((await ctl("player", "open")).code).toBe(0);
+    // The frame is mounted by the first video asked for.
+    await add("lineaplay01");
+    expect((await ctl("player", "play", "0")).code).toBe(0);
     expect(await surfaceIs("youtube")).toBe(true);
     const frameSrc = () => evaluate("document.querySelector('iframe[data-yt-player]')?.getAttribute('src') ?? ''");
     expect(await until(async () => /^http:\/\/localhost:\d+\/yt-frame\.html$/.test(await frameSrc()))).toBe(true);
@@ -303,8 +313,6 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     // frame -> page: the frame's `ready` reached `player_frame_ready` through the page's origin check.
     expect(await until(async () => (await state()).player?.frameReady === true)).toBe(true);
     // page -> frame: a `Load` passes the frame's origin check, and its reports come back.
-    await add("lineaplay01");
-    expect((await ctl("player", "play", "0")).code).toBe(0);
     expect(await playerIs("playing", "lineaplay01")).toBe(true);
     // The origins each side sees, for the record (the probe is answered to "*").
     await evaluate("(() => { document.querySelector('iframe[data-yt-player]').contentWindow.postMessage({ linea: 1, test: 'probe' }, '*'); return 'sent'; })()");
@@ -386,9 +394,60 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect((await state()).nowPlaying?.playing).toBe(true);
   }, TEST_LIMIT);
 
-  test("the_video_is_never_covered", async () => {
+  test("the_empty_mode_opens_on_the_search_with_the_empty_cover", async () => {
+    // Nothing in the queue: the search in the panel, and the empty cover where the video goes, with no
+    // player mounted under it (nothing is ever drawn over one). The first video asked for mounts it.
     await reset();
     await openMode();
+    const probe = "JSON.stringify({ search: !!document.querySelector('[data-search-input]'), empty: !!document.querySelector('[data-yt-empty]'), frame: !!document.querySelector('iframe[data-yt-player]') })";
+    const seen = async () => JSON.parse(await evaluate(probe)) as { search: boolean; empty: boolean; frame: boolean };
+    expect(await until(async () => (await seen()).search)).toBe(true);
+    expect(await seen()).toEqual({ search: true, empty: true, frame: false });
+    expect((await state()).player?.frameReady).toBe(false);
+    await add("lineaplay01");
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    expect(await seen()).toEqual({ search: true, empty: false, frame: true });
+    // The queue emptied: the player stays, and the empty cover never comes back over it.
+    expect((await ctl("player", "clear")).code).toBe(0);
+    expect(await until(async () => (await state()).player?.queue.length === 0)).toBe(true);
+    await Bun.sleep(QUIET_MS);
+    expect(await seen()).toEqual({ search: true, empty: false, frame: true });
+  }, TEST_LIMIT);
+
+  test("without_lyrics_the_panel_shows_what_comes_next", async () => {
+    await reset();
+    for (const [id, title] of [["lineaplay01", "zzqx linea sem letra"], ["lineaplay02", ""], ["lineaadvid1", ""]] as const) {
+      if (title === "") await add(id);
+      else expect((await ctl("player", "add", "--id", id, "--title", title, "--channel", "Ninguém", "--duration", "20000")).code).toBe(0);
+    }
+    expect((await ctl("player", "play", "0")).code).toBe(0);
+    expect((await ctl("wait", "--state", "not-found", "--timeout", String(HANG))).code).toBe(0);
+    const probe = "JSON.stringify({ says: document.querySelector('[data-queue-intro]')?.textContent.trim() ?? null, header: document.querySelector('[data-queue-header]')?.textContent.trim() ?? null, rows: [...document.querySelectorAll('[data-queue-index]')].map((e) => Number(e.dataset.queueIndex)) })";
+    type Panel = { says: string | null; header: string | null; rows: number[] };
+    const seen: { panel: Panel | null } = { panel: null };
+    expect(await until(async () => {
+      seen.panel = JSON.parse(await evaluate(probe)) as Panel;
+      return seen.panel.says !== null;
+    })).toBe(true);
+    expect([STRINGS.en.noLyrics, STRINGS["pt-BR"].noLyrics] as string[]).toContain(seen.panel!.says!);
+    expect(seen.panel!.header).toMatch(/· 2$/);
+    expect(seen.panel!.rows).toEqual([1, 2]);
+    // The rows' own actions: removing one, then the other, leaves the sentence alone.
+    expect((await ctl("click", '[data-queue-index="1"] [data-action=queueRemove]')).code).toBe(0);
+    expect(await until(async () => (JSON.parse(await evaluate(probe)) as Panel).rows.length === 1)).toBe(true);
+    expect((await ctl("click", '[data-queue-index="1"] [data-action=queueRemove]')).code).toBe(0);
+    expect(await until(async () => {
+      const now = JSON.parse(await evaluate(probe)) as Panel;
+      return now.rows.length === 0 && now.says === null;
+    })).toBe(true);
+    const alone = await evaluate("document.querySelector('.yt__panel')?.textContent.trim() ?? ''");
+    expect([STRINGS.en.noLyrics, STRINGS["pt-BR"].noLyrics] as string[]).toContain(alone);
+  }, TEST_LIMIT);
+
+  test("the_video_is_never_covered", async () => {
+    await reset();
+    await openPlaying();
     for (const [size, mode] of [["1100x600", "beside"], ["520x700", "below"]] as const) {
       expect((await ctl("window", "--size", size)).code).toBe(0);
       const probe = `(() => { const f = document.querySelector('iframe[data-yt-player]'); const s = document.querySelector('[data-player-layout]'); const layout = s?.dataset.playerLayout ?? ''; const laidOut = s?.dataset.playerSize ?? ''; if (!f) return JSON.stringify({ layout, laidOut, hits: -1 }); const r = f.getBoundingClientRect(); let hits = 0; for (let i = 0; i < 5; i += 1) for (let j = 0; j < 5; j += 1) { if (document.elementFromPoint(r.left + (r.width * (i + 0.5)) / 5, r.top + (r.height * (j + 0.5)) / 5) === f) hits += 1; } const b = document.querySelector('.yt [data-backdrop-veil]'); const backdropFirst = !!b && (b.compareDocumentPosition(f) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0; const backdropZ = b ? getComputedStyle(b).zIndex : null; return JSON.stringify({ layout, laidOut, hits, backdropFirst, backdropZ, x: r.left, y: r.top, width: r.width, height: r.height, innerWidth, innerHeight }); })()`;
@@ -598,8 +657,10 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     // It is that load's error: the next item is neither marked nor skipped.
     await reset();
     for (const id of ["lineaslower", "lineaplay01"]) await add(id);
-    // The frame up first, so each play's load reaches it at once; the frame's error reports counted.
-    await openMode();
+    // The frame up first (the good video, playing), so each play's load reaches it at once; the frame's
+    // error reports counted.
+    expect((await ctl("player", "play", "1")).code).toBe(0);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
     expect(
       await evaluate(`(() => {
         window.__lineaLateErrors = [];
@@ -931,11 +992,12 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect(await until(async () => (JSON.parse(await evaluate(RESULT_LENGTHS)) as { layout: string }).layout === "beside")).toBe(true);
     await Bun.sleep(300);
     expect(JSON.parse(await evaluate(RESULT_LENGTHS))).toEqual({ layout: "beside", lengths: [["· 0:20", true]] });
-    // The ＋ stays at the right, on the title's row, in the narrow card too (the panel's 298 px).
+    // The ＋ goes under the text in the narrow card (the panel's 298 px), which keeps its height.
     const narrow = JSON.parse(await evaluate(ADD_PLACEMENT));
     console.log(`MEASURE add ${process.platform} 810x423: ${JSON.stringify(narrow)}`);
     expect(narrow.panel).toBe(298);
-    expectAddPlacement(narrow, "beside", 1);
+    expect(narrow.layout).toBe("beside");
+    expect(narrow.cards).toMatchObject([{ height: RESULT_CARD_HEIGHT, inside: true, titleRow: false, underText: true }]);
     // Chosen, it plays as any video does.
     expect((await ctl("click", '[data-result-index="0"] [data-action=resultPlay]')).code).toBe(0);
     expect(await playerIs("playing", "lineasong01")).toBe(true);
@@ -947,10 +1009,12 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     // Timed lyrics: with no audio (LINEA_SYNC_OFFLINE=1) their sync ends `unavailable`, and the pill
     // says the timing is the lyrics source's as a 4 s cue (the regular window's rule too).
     expect(await windowAt({ width: 1100, height: 600 })).toBe(true);
+    // The empty mode opens on the search: the pill is over the lyrics, on their own tab.
+    expect((await ctl("click", "[data-player-tab=lyrics]")).code).toBe(0);
     await add("lineaplay01");
     expect((await ctl("player", "play", "0")).code).toBe(0);
-    expect(await playerIs("playing", "lineaplay01")).toBe(true);
-    expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
+    // Watched for from the play on: the player's page is only mounted now (the mode was empty), and the
+    // cue may be over by the time the video plays.
     let cue: Pill | null = null;
     expect(await until(async () => {
       const now = JSON.parse(await evaluate(PILL_PROBE)) as Pill | null;
@@ -960,6 +1024,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     console.log(`MEASURE pill cue ${process.platform}: ${JSON.stringify(cue)}`);
     expect([STRINGS.en.syncUnavailable, STRINGS["pt-BR"].syncUnavailable]).toContain(cue!.text ?? "");
     expect(clear(cue!)).toBe(true);
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
     // The cue goes, and its band stays (reserved whenever there are lines): the lines never jump.
     expect(await until(async () => (JSON.parse(await evaluate(PILL_PROBE)) as Pill).text === null, 15_000)).toBe(true);
     expect((JSON.parse(await evaluate(PILL_PROBE)) as Pill).scrollerTop).toBe(SYNC_PILL_BAND);
@@ -987,7 +1052,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
 
   test("a_popup_from_the_frame_opens_no_window", async () => {
     await reset();
-    await openMode();
+    await openPlaying();
     const url = "https://www.youtube.com/watch?v=lineaplay01";
     const before = (await state()).control.openedUrls.filter((u) => u === url).length;
     expect(await evaluate("(() => { const f = document.querySelector('iframe[data-yt-player]'); f.contentWindow.postMessage({ linea: 1, test: 'open' }, new URL(f.src).origin); return 'sent'; })()")).toBe("sent");
@@ -1001,7 +1066,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     // Two popups from the frame's script, back to back, with no gesture (the control CLI makes no
     // input event): the first opens the browser, the second is within POPUP_GAP_MS (5 s) and does not.
     await reset();
-    await openMode();
+    await openPlaying();
     // Past the gap of any popup an earlier test opened.
     await Bun.sleep(POPUP_GAP_MS);
     const url = "https://www.youtube.com/watch?v=lineaplay01";
@@ -1085,7 +1150,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect((await ctl("window", "--drag", "1200x500")).code).toBe(0);
     expect((await ctl("player", "leave")).code).toBe(0);
     expect(await until(async () => (await surface()) !== "youtube")).toBe(true);
-    const back = COMPACT_SIZE;
+    const back = COMPACT_SIZES.idle;
     expect(await windowIs(back)).toBe(true);
     await Bun.sleep(QUIET_MS);
     expect(await windowIs(back)).toBe(true);
@@ -1142,7 +1207,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
       expect((await ctl("fake", "--title", "zzqx linea sem letra", "--artist", "Ninguém", "--duration", "180000", "--position", "0")).code).toBe(0);
       expect((await ctl("wait", "--state", "not-found", "--timeout", String(HANG))).code).toBe(0);
       expect(await surfaceIs("nolyrics")).toBe(true);
-      const mini = { ...COMPACT_SIZE };
+      const mini = { ...COMPACT_SIZES.nolyrics };
       expect(await until(async () => {
         const { width, height } = await windowInfo();
         return width === mini.width && height === mini.height;

@@ -10,12 +10,28 @@
  *
  * Duas regras que não são óbvias e por isso são testadas:
  * 1. A FILA aberta cancela o compacto — ela precisa da altura, mesmo sem letra.
- * 2. O DOCK não compacta: ele já é o formato menor, e encolher para 320×528 o
+ * 2. O DOCK não compacta: ele já é o formato menor, e encolher para o mini-player o
  *    faria CRESCER.
  */
 
-/** O mini-player canônico: a janela É o player (capa full-bleed 320 + controles). */
-export const COMPACT_SIZE = { width: 320, height: 528 } as const;
+type Size = { width: number; height: number };
+
+/**
+ * The mini-player's fixed sizes, each its content's (owner, 2026-12-23: 320 × 528 on every screen left the
+ * bottom empty): nothing playing, no lyrics, and `open`, the one with room for a panel (the search or the
+ * queue) or for the "Try again" pill.
+ */
+export const COMPACT_SIZES = {
+  idle: { width: 320, height: 300 },
+  nolyrics: { width: 320, height: 488 },
+  open: { width: 320, height: 528 },
+} as const;
+
+/** The mini-player's size for what it shows: `open` with a panel open, or with lyrics that did not load (`stalled`) on the no-lyrics screen. */
+export function compactSize(input: { surface: "idle" | "nolyrics"; panelOpen: boolean; stalled: boolean }): Size {
+  if (input.panelOpen || (input.surface === "nolyrics" && input.stalled)) return { ...COMPACT_SIZES.open };
+  return { ...COMPACT_SIZES[input.surface] };
+}
 
 /**
  * O intervalo em que o estado chega à UI: espelha o `TICK` de `src-tauri/src/app_state.rs` (250 ms).
@@ -35,22 +51,6 @@ export const COMPACT_DEBOUNCE_MS = 2 * STATE_TICK_MS + 100;
 export function wantsCompact(lyricsPhase: string, queueOpen: boolean, isDock: boolean): boolean {
   if (isDock) return false;
   return lyricsPhase === "none" && !queueOpen;
-}
-
-/**
- * O tamanho a aplicar para um preset enquanto está sem letra.
- *
- * `compactPresetSize`: uma e duas colunas viram o canônico, o dock continua
- * dock. Clicar num preset sem letra na tela abria o mar de vidro justamente
- * porque a UI web aplicava o preset cheio.
- */
-export function compactPresetSize(
-  preset: string,
-  presetSize: { width: number; height: number },
-  semLetra: boolean,
-): { width: number; height: number } {
-  if (!semLetra || preset === "dock") return presetSize;
-  return { ...COMPACT_SIZE };
 }
 
 /**

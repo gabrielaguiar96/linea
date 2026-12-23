@@ -52,7 +52,7 @@ export function lineRole(index: number, currentIndex: number | null, synced: boo
 /**
  * Os três presets de janela dos botões de modo
  * (`LineaDesign.WindowPreset.size`). Um preset NÃO é um palpite de tamanho
- * bonito: 700 é a fronteira do 2 colunas e 80 a do dock, então estes valores
+ * bonito: 640 é a fronteira do 2 colunas e 80 a do dock, então estes valores
  * caem de propósito longe das bordas.
  */
 export const WINDOW_PRESETS = {
@@ -75,8 +75,12 @@ export function currentPreset(width: number, height: number): WindowPreset {
 
 /** `LineaDesign.Layout.heightDock`. */
 export const HEIGHT_DOCK = 80;
-/** `LineaDesign.Layout.widthTwoColumnMin` — o mesmo 700 do `playing_morph.rs`. */
-export const WIDTH_TWO_COLUMN_MIN = 700;
+/**
+ * From this width on the regular window is side by side (owner, 2026-12-23; 750 before, the middle of the
+ * old morph from 700 to 800): the one threshold, for the surface (`surfaceFor`), the lit preset
+ * (`currentPreset`) and the bar's "Expand" label.
+ */
+export const WIDTH_TWO_COLUMN_MIN = 640;
 
 /**
  * O alternador letra/fila aparece? Portado de
