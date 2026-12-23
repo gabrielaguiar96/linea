@@ -17,8 +17,9 @@ pub(super) struct Intent {
     settling_since: Option<u64>,
     /// The song played since its `Load`: only then is a PAUSED a pause. A load that never plays may read so too.
     played: bool,
-    /// When the player said it paused, until a later report of the song shows that it stays so. A browser pauses
-    /// a video that reaches its end right before it says so: that pause is nobody's.
+    /// When the player said it paused (moved on by an ad since: its time is not the pause's), until a later
+    /// report of the song shows that it stays so. A browser pauses a video that reaches its end right before it
+    /// says so: that pause is nobody's.
     just_paused: Option<u64>,
 }
 
@@ -42,10 +43,11 @@ impl Intent {
 
     /// A report of the current load. One of an ad says nothing about the song, one way or the other.
     pub(super) fn report(&mut self, report: &PlayerReport) {
+        let at_ms = report.position_at_ms;
         if report.ad {
+            self.just_paused = self.just_paused.map(|_| at_ms);
             return;
         }
-        let at_ms = report.position_at_ms;
         if report.state == ReportedState::Ended {
             self.plays |= self.just_paused.take().is_some();
             return;
@@ -187,6 +189,18 @@ mod tests {
         before_an_ad.report(&report(ReportedState::Playing, T + 5_100, true));
         before_an_ad.report(&report(ReportedState::Playing, T + 20_000, true));
         assert!(ended(before_an_ad, T + 20_100), "an ad between them does not count");
+        // The song read paused once more after the ad, before its end; and one that stays so.
+        for (last_ms, nobodys) in [(T + 20_250, true), (T + 20_000 + SETTLE_MS, false)] {
+            let mut around_an_ad = paused(None);
+            around_an_ad.report(&report(ReportedState::Playing, T + 5_100, true));
+            around_an_ad.report(&report(ReportedState::Playing, T + 20_000, true));
+            around_an_ad.report(&report(ReportedState::Paused, last_ms, false));
+            assert_eq!(ended(around_an_ad, last_ms + 4), nobodys, "paused again at {}", last_ms - T);
+        }
+        let mut paused_before = paused(None);
+        paused_before.report(&report(ReportedState::Paused, T + 5_000 + SETTLE_MS, false));
+        paused_before.report(&report(ReportedState::Playing, T + 7_000, true));
+        assert!(!ended(paused_before, T + 7_100), "paused well before the ad");
         for state in [ReportedState::Paused, ReportedState::Cued, ReportedState::Buffering, ReportedState::Unstarted] {
             let mut stays = paused(None);
             stays.report(&report(state, T + 5_000 + SETTLE_MS, false));

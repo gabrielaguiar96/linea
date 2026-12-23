@@ -2485,13 +2485,19 @@ fn the_end_of_a_song_paused_a_while_ago_never_starts_the_next_one() {
     }
     rig.player.report(report("a", ReportedState::Ended, 200_000, T + 22_250));
     assert_eq!(rig.take(), [load("b", false, 0)]);
-    // An ad after the last second of the song, between the browser's pause and the end, changes nothing.
-    let rig = playing(&["a", "b"], 0);
-    rig.player.report(report("a", ReportedState::Paused, 200_000, T + 190_000));
-    rig.player.report(ad(ReportedState::Playing, 0, T + 190_100));
-    rig.player.report(ad(ReportedState::Playing, 14_000, T + 204_100));
-    rig.player.report(report("a", ReportedState::Ended, 200_000, T + 205_000));
-    assert_eq!(rig.take(), [load("b", true, 0)]);
+    // An ad after the last second of the song, between the browser's pause and the end, changes nothing, even
+    // with the song read paused once more after it.
+    for paused_again in [false, true] {
+        let rig = playing(&["a", "b"], 0);
+        rig.player.report(report("a", ReportedState::Paused, 200_000, T + 190_000));
+        rig.player.report(ad(ReportedState::Playing, 0, T + 190_100));
+        rig.player.report(ad(ReportedState::Playing, 14_000, T + 204_100));
+        if paused_again {
+            rig.player.report(report("a", ReportedState::Paused, 200_000, T + 204_350));
+        }
+        rig.player.report(report("a", ReportedState::Ended, 200_000, T + 204_500));
+        assert_eq!(rig.take(), [load("b", true, 0)], "paused again: {paused_again}");
+    }
 }
 
 /// A late error of an earlier load is not about what plays now, not even about its ad.
