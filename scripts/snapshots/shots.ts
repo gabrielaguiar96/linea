@@ -132,6 +132,8 @@ export const SHOTS: Shot[] = [
   { fixture: "playing-wide", width: 820, height: 560, group: "wide", tones: ALL, check: true, optics: BAR, dom: wears("blurred") },
   { fixture: "playing-wide-syncing", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
   { fixture: "playing-wide-long", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
+  // No artist: its line stays, so the band under the controls stays at 10% of the height.
+  { fixture: "playing-wide-no-artist", width: 820, height: 560, group: "wide", tones: ["dark"], check: true, optics: BAR },
   { fixture: "playing-wide-short", width: 820, height: 300, group: "wide", tones: BOTH, check: true, optics: BAR_AND_BLOCK, dom: wears("sharp") },
   { fixture: "playing-wide-first", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR, first: "slot" },
   // Bigger windows (spec 10.3): the cover grows with them, and no band is left empty.

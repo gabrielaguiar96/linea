@@ -306,3 +306,4 @@ O dono testou o modo YouTube a 960 × 600 e disse: "tem muito espaço vazio aind
 - **Sem letra:** o progresso fica 12 px sob o artista, para os 488 px fecharem sem sobra.
 - **O player do YouTube** só é montado quando se pede o primeiro vídeo; até lá, a capa vazia está no lugar dele, e nada fica por cima do player.
 - **Wayland** não diz onde está o ponteiro nem deixa a janela se mover: ali a janela não se ajusta, e o conteúdo preenche o tamanho que ela tiver.
+- **Lado a lado sem artista:** a linha dele fica reservada, para a faixa embaixo não passar de 10%.
