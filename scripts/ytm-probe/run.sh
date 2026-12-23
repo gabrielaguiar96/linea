@@ -16,6 +16,7 @@ stop() { for pid in "$SHOTS" "$XVFB"; do [ -z "$pid" ] || kill "$pid" 2>/dev/nul
 trap stop EXIT
 trap 'exit 130' INT TERM HUP
 RUN=()
+[ "$(uname -s)" != Darwin ] || swiftc -o "$OUT/.window-id" "$ROOT/scripts/ytm-probe/window-id.swift"
 if [ "$(uname -s)" = Linux ]; then
   . "$ROOT/scripts/headless/xvfb.sh"
   xvfb_start "$OUT" "${DISPLAY_NUM:-}" || exit 2
@@ -27,7 +28,10 @@ fi
 shot() {
   case "$(uname -s)" in
     Linux) ffmpeg -nostdin -y -loglevel error -f x11grab -i "$DISPLAY" -frames:v 1 "$1" ;;
-    Darwin) screencapture -x "$1" ;;
+    # Only the probe's own window: a person's Mac has other things on its screen.
+    Darwin)
+      [ -n "${WINDOW:-}" ] || WINDOW="$("$OUT/.window-id" "$(pgrep -nx ytm_probe)")"
+      [ -z "$WINDOW" ] || screencapture -x -o -l "$WINDOW" "$1" ;;
     *) SHOT_PATH="$(cygpath -w "$1")" powershell -NoProfile -Command 'Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $m = New-Object System.Drawing.Bitmap $b.Width, $b.Height; [System.Drawing.Graphics]::FromImage($m).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $m.Save($env:SHOT_PATH)' ;;
   esac
 }

@@ -3,20 +3,20 @@
 // password and no account detail (only whether someone is signed in).
 (() => {
   "use strict";
-  if (window.top !== window || window.location.host !== "music.youtube.com") return;
+  const TV = window.location.host === "www.youtube.com" && window.location.pathname.startsWith("/tv");
+  if (window.top !== window || !(TV || window.location.host === "music.youtube.com")) return;
   const CSS = `
     html.linea-video, html.linea-video body { background: #000 !important; overflow: hidden !important; }
     html.linea-video body * { visibility: hidden !important; }
-    html.linea-video #movie_player { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 2147483647 !important; background: #000 !important; }
-    html.linea-video #movie_player .html5-video-container, html.linea-video #movie_player video { visibility: visible !important; }
-    html.linea-video #movie_player video { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; object-fit: contain !important; }
-    /* A transform, a filter or a containment on an ancestor would make it the place of "fixed". */
-    html.linea-video .linea-around { transform: none !important; filter: none !important; perspective: none !important; contain: none !important; will-change: auto !important; backdrop-filter: none !important; container-type: normal !important; clip-path: none !important; opacity: 1 !important; }
+    html.linea-video .linea-player { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 2147483647 !important; background: #000 !important; margin: 0 !important; border: 0 !important; padding: 0 !important; max-width: none !important; max-height: none !important; }
+    html.linea-video .linea-player .html5-video-container, html.linea-video .linea-player video { visibility: visible !important; }
+    html.linea-video .linea-player .html5-video-container { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; }
+    html.linea-video .linea-player video { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; transform: none !important; object-fit: contain !important; }
     /* An ad keeps everything YouTube shows with it: the skip button, the advertiser, the countdown. */
-    html.linea-video #movie_player.ad-showing, html.linea-video #movie_player.ad-showing * { visibility: visible !important; }
+    html.linea-video .linea-player.ad-showing, html.linea-video .linea-player.ad-showing * { visibility: visible !important; }
   `;
-  const player = () => document.getElementById("movie_player");
-  const video = () => document.querySelector("#movie_player video") || document.querySelector("video");
+  const player = () => (TV ? document.querySelector(".html5-video-player") : document.getElementById("movie_player"));
+  const video = () => (player() && player().querySelector("video")) || document.querySelector("video");
   const ask = (name, ...args) => {
     try {
       const p = player();
@@ -78,7 +78,74 @@
   };
   const state = { home: null, radio: null, errors: [] };
   window.addEventListener("error", (e) => state.errors.length < 5 && state.errors.push(String(e.message).slice(0, 120)));
+  if (TV) {
+    // Why the code does not come: failed requests (host, path and status only) and console errors.
+    const note = (text) => state.errors.length < 14 && state.errors.push(String(text).slice(0, 220));
+    const place = (url) => { try { const u = new URL(url, location.href); return u.host + u.pathname; } catch (e) { return "?"; } };
+    window.addEventListener("unhandledrejection", (e) => note(`rejected ${e.reason}`));
+    const { error } = console;
+    console.error = (...args) => (note(`console ${args.map(String).join(" ")}`), error.apply(console, args));
+    const { open, send } = XMLHttpRequest.prototype;
+    XMLHttpRequest.prototype.open = function (method, url, ...rest) { this.__at = place(url); return open.call(this, method, url, ...rest); };
+    XMLHttpRequest.prototype.send = function (...args) {
+      this.addEventListener("loadend", () => (this.status < 200 || this.status >= 400 || /oauth|device|token/.test(this.__at)) && note(`xhr ${this.__at} ${this.status}`));
+      return send.apply(this, args);
+    };
+    const { fetch } = window;
+    window.fetch = (...args) => {
+      const at = place(args[0] && args[0].url ? args[0].url : args[0]);
+      return fetch.apply(window, args).then((a) => ((!a.ok || /oauth|device|token/.test(at)) && note(`fetch ${at} ${a.status}`), a), (e) => (note(`fetch ${at} ${e}`), Promise.reject(e)));
+    };
+  }
+  /** What a home answer is, in counts: whose it is (`logged_in`), and what its cards open. No title. */
+  const describeHome = (answer) => {
+    const params = ((answer.responseContext || {}).serviceTrackingParams || []).flatMap((s) => s.params || []);
+    const kinds = {};
+    const add = (kind) => (kinds[kind] = (kinds[kind] || 0) + 1);
+    const walk = (node) => {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) return node.forEach(walk);
+      for (const key of ["musicTwoRowItemRenderer", "musicResponsiveListItemRenderer"]) {
+        const card = node[key];
+        if (!card) continue;
+        const text = JSON.stringify(card.navigationEndpoint || card.title || card);
+        const page = /MUSIC_PAGE_TYPE_(\w+)/.exec(text);
+        if (/"watchEndpoint"/.test(text) || (key === "musicResponsiveListItemRenderer" && card.playlistItemData)) add("video");
+        else if (/"watchPlaylistEndpoint"/.test(text)) add("mix");
+        else add(page ? page[1].toLowerCase() : "other");
+        return;
+      }
+      Object.values(node).forEach(walk);
+    };
+    walk(answer);
+    const shelves = count(answer, "musicCarouselShelfRenderer") + count(answer, "musicImmersiveCarouselShelfRenderer");
+    return { keys: Object.keys(answer).slice(0, 6), loggedIn: (params.find((p) => p.key === "logged_in") || {}).value || null, shelves, kinds, more: count(answer, "nextContinuationData") + count(answer, "continuationItemRenderer") };
+  };
+  const pageHomes = [];
+  if (!TV) {
+    const { fetch } = window;
+    window.fetch = (...args) => {
+      const url = String(args[0] && args[0].url ? args[0].url : args[0]);
+      const answer = fetch.apply(window, args);
+      if (/\/youtubei\/v1\/browse/.test(url)) answer.then((a) => a.clone().json()).then((body) => pageHomes.push(describeHome(body))).catch(() => {});
+      return answer;
+    };
+  }
   window.__linea = {
+    askHome() {
+      state.home = "asking";
+      innertube("browse", { browseId: "FEmusic_home" }).then(({ status, body }) => (state.home = { status, ...describeHome(body) })).catch((e) => (state.home = { error: String(e) }));
+      window.scrollTo(0, 1e6);
+      return { asked: true };
+    },
+    homes() {
+      // The data the page gave its own shelves on screen.
+      const initial = [...document.querySelectorAll("ytmusic-carousel-shelf-renderer, ytmusic-immersive-carousel-shelf-renderer")].map((el) => {
+        const data = el.data || (el.polymerController && el.polymerController.data) || (el.inst && el.inst.data);
+        return data ? describeHome(data).kinds : "no data";
+      });
+      return { own: state.home, initial, page: pageHomes, cards: document.querySelectorAll("ytmusic-two-row-item-renderer, ytmusic-responsive-list-item-renderer").length };
+    },
     snapshot() {
       const v = video();
       const r = v ? v.getBoundingClientRect() : null;
@@ -115,13 +182,29 @@
         style.textContent = CSS;
         document.documentElement.append(style);
       }
-      for (const el of document.querySelectorAll(".linea-around")) el.classList.remove("linea-around");
-      for (let el = video(); el && el !== document.documentElement; el = el.parentElement) if (el !== video() && el !== player()) el.classList.add("linea-around");
+      for (const el of document.querySelectorAll(".linea-player")) el.classList.remove("linea-player");
+      const p = player();
+      if (p) {
+        p.classList.add("linea-player");
+        // The top layer: there "fixed" is the window's, whatever an ancestor's transform or containment.
+        p.popover = "manual";
+        if (on !== p.matches(":popover-open")) on ? p.showPopover() : p.hidePopover();
+      }
       document.documentElement.classList.toggle("linea-video", on);
       return { on, over: over() };
     },
     over: () => ({ over: over() }),
-    load: (id) => ({ load: ask("loadVideoById", id) }),
+    /** The TV page: goes to a hash route, and what it drew (counts only). */
+    go: (hash) => ((location.hash = hash), { hash: location.hash }),
+    drawn: () => ({
+      hash: location.hash.slice(0, 60),
+      // Only whether a code is there, never the code.
+      code: /[A-Z]{3}-[A-Z]{3}-[A-Z]{3,4}/.test(document.body.innerText || document.body.textContent),
+      signIn: document.querySelectorAll("ytlr-url-sign-in-renderer").length,
+      shelves: document.querySelectorAll("ytlr-shelf-renderer").length,
+      tiles: document.querySelectorAll("ytlr-tile-renderer").length,
+    }),
+    load: (id) => TV ? { hash: (location.hash = `#/watch?v=${id}`) } : ({ load: ask("loadVideoById", id) }),
     play: () => ({ play: ask("playVideo"), unmute: ask("unMute") }),
     pause: () => ({ pause: ask("pauseVideo") }),
     next: () => ({ next: ask("nextVideo") }),

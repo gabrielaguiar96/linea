@@ -24,6 +24,13 @@ use tauri::{LogicalPosition, LogicalSize, Webview, WebviewUrl, Window};
 
 const PAGE_JS: &str = include_str!("ytm_probe/page.js");
 const HOME: &str = "https://music.youtube.com/";
+const TV: &str = "https://www.youtube.com/tv";
+
+/// `LINEA_PROBE_SURFACE=tv`: YouTube's page for TVs, whose sign-in is a code confirmed in the person's
+/// own browser, instead of YouTube Music's page.
+fn tv() -> bool {
+    std::env::var("LINEA_PROBE_SURFACE").as_deref() == Ok("tv")
+}
 
 struct Probe {
     out: PathBuf,
@@ -116,7 +123,52 @@ impl Probe {
         std::env::var("LINEA_PROBE_AWAY_S").ok().and_then(|s| s.parse().ok()).unwrap_or(15)
     }
 
+    /// The TV page's own sign-in: it shows a code (a `shot`), the person confirms it in their browser,
+    /// and the page goes on by itself. Up to 10 minutes.
+    fn sign_in_by_code(&mut self) -> tauri::Result<()> {
+        self.page.set_position(LogicalPosition::new(0.0, 0.0))?;
+        self.page.set_size(LogicalSize::new(1100.0, 619.0))?;
+        let started = Instant::now();
+        while self.ask("window.__linea.drawn()")["code"] != json!(true) && self.snapshot()["signedIn"] != json!(true) && started.elapsed() < Duration::from_secs(40) {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        std::thread::sleep(Duration::from_secs(3));
+        self.shot("tv-code");
+        while self.snapshot()["signedIn"] != json!(true) && self.ask("window.__linea.drawn()")["signIn"] != json!(0) && started.elapsed() < Duration::from_secs(600) {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        self.window.set_always_on_top(false)?;
+        std::thread::sleep(Duration::from_secs(8));
+        self.shot("tv-after");
+        let after = self.snapshot();
+        self.check("sign-in", started.elapsed() < Duration::from_secs(600), json!({ "afterS": started.elapsed().as_secs(), "signedIn": after["signedIn"], "drawn": self.ask("window.__linea.drawn()") }));
+        Ok(())
+    }
+
     fn run(&mut self, ids: &[String]) -> tauri::Result<()> {
+        // The TV page asks for its code only in sight: a window behind others is `document.hidden`.
+        self.window.set_always_on_top(tv())?;
+        if std::env::var("LINEA_PROBE_CHECK").as_deref() == Ok("signed-in") {
+            // Nothing plays: only whether the sign-in of an earlier run is still there.
+            let now = self.snapshot();
+            self.check("still signed in", now["signedIn"] == json!(true), json!({ "signedIn": now["signedIn"] }));
+            return Ok(());
+        }
+        if std::env::var("LINEA_PROBE_CHECK").as_deref() == Ok("home") {
+            // Whose home it is, and what its cards open. Nothing is asked to play: does the page, on its own?
+            self.ask("window.__linea.askHome()");
+            std::thread::sleep(Duration::from_secs(8));
+            let now = self.snapshot();
+            self.record(json!({ "kind": "home", "signedIn": now["signedIn"], "homes": self.ask("window.__linea.homes()"), "alone": { "videoId": now["videoId"].is_string(), "state": now["state"], "paused": now["paused"], "frames": now["frames"] } }));
+            return Ok(());
+        }
+        if std::env::var("LINEA_PROBE_CHECK").as_deref() == Ok("tv-code") {
+            std::thread::sleep(Duration::from_secs(14));
+            let drawn = self.ask("window.__linea.drawn()");
+            self.check("the TV page gives a code", drawn["code"] == json!(true), json!({ "drawn": drawn, "errors": self.snapshot()["errors"] }));
+            self.shot("tv-code");
+            return Ok(());
+        }
         if std::env::var("LINEA_PROBE_LOGIN").as_deref() == Ok("1") {
             self.page.set_position(LogicalPosition::new(0.0, 0.0))?;
             self.page.set_size(LogicalSize::new(1100.0, 760.0))?;
@@ -127,7 +179,19 @@ impl Probe {
             let signed_in = self.snapshot()["signedIn"] == json!(true);
             self.check("sign-in", signed_in, json!({ "afterS": started.elapsed().as_secs() }));
         }
-        self.page.navigate(format!("{HOME}watch?v={}", ids[0]).parse().expect("a watch URL"))?;
+        if tv() {
+            self.sign_in_by_code()?;
+            for (name, route) in [("tv-music", "#/browse?c=FEtopics_music"), ("tv-home", "#/")] {
+                self.ask(&format!("window.__linea.go({})", json!(route)));
+                std::thread::sleep(Duration::from_secs(6));
+                let drawn = self.ask("window.__linea.drawn()");
+                self.check(name, drawn["tiles"].as_u64().unwrap_or(0) > 0, drawn);
+                self.shot(name);
+            }
+            self.ask(&format!("window.__linea.load({})", json!(ids[0])));
+        } else {
+            self.page.navigate(format!("{HOME}watch?v={}", ids[0]).parse().expect("a watch URL"))?;
+        }
         std::thread::sleep(Duration::from_secs(5));
         let (mut played, mut at) = self.plays(Duration::from_secs(45));
         let without_help = played;
@@ -175,6 +239,14 @@ impl Probe {
         self.advances("goes on off the window", Self::away());
         self.page.set_position(LogicalPosition::new(20.0, 48.0))?;
         self.shot("back");
+        if tv() {
+            // Does the TV's sign-in hold on YouTube Music's page too?
+            self.page.navigate(HOME.parse().expect("a URL"))?;
+            std::thread::sleep(Duration::from_secs(8));
+            let music = self.snapshot();
+            self.check("signed in on YouTube Music too", music["signedIn"] == json!(true), json!({ "signedIn": music["signedIn"], "path": music["path"] }));
+            return Ok(());
+        }
         self.ask(&format!("window.__linea.askLists({})", json!(ids[1])));
         std::thread::sleep(Duration::from_secs(8));
         let lists = self.ask("window.__linea.asked()");
@@ -200,7 +272,11 @@ fn main() {
         .setup(move |app| {
             let window = WindowBuilder::new(app, "main").title("Linea YouTube Music probe").inner_size(1100.0, 760.0).resizable(true).build()?;
             window.add_child(WebviewBuilder::new("linea", WebviewUrl::App("index.html".into())).auto_resize(), LogicalPosition::new(0.0, 0.0), LogicalSize::new(1100.0, 760.0))?;
-            let mut page = WebviewBuilder::new("ytm", WebviewUrl::External(HOME.parse().expect("a URL"))).initialization_script(PAGE_JS);
+            let mut page = WebviewBuilder::new("ytm", WebviewUrl::External(if tv() { TV } else { HOME }.parse().expect("a URL"))).initialization_script(PAGE_JS);
+            // The TV's sign-in from nothing: not the one an earlier run left in the default store.
+            if tv() {
+                page = page.incognito(true);
+            }
             if let Some(dir) = data_dir {
                 page = page.data_directory(dir);
             }
