@@ -4,16 +4,34 @@
     <meta charset="utf-8" />
     <title>Linea</title>
     <style>
-      html, body { margin: 0; height: 100%; overflow: hidden; background: #2a1016; color: #fff; font: 600 22px/30px system-ui, sans-serif; }
-      #lyrics { position: absolute; right: 24px; top: 80px; width: 280px; }
+      /* Stands for Linea's own screen, at the measures of the approved prototype: window radius 18, video at
+         20,50 with radius 10, sheet 360x418 at 176,26 with radius 20 and a 46 px header. Flat colours, so a
+         capture can be measured: window #2a1016, cover #ff00ff, sheet white. */
+      html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; color: #fff; font: 600 20px/26px system-ui, sans-serif; user-select: none; }
+      #w { position: absolute; inset: 0; border-radius: 18px; background: #2a1016; overflow: hidden; }
+      #top { position: absolute; inset: 0 0 auto 0; height: 44px; font-size: 13px; line-height: 44px; text-align: center; }
+      #cover { position: absolute; left: 20px; top: 50px; width: calc(100vw - 280px); aspect-ratio: 16 / 9; border-radius: 10px; background: #ff00ff; visibility: hidden; }
+      #lyrics { position: absolute; right: 20px; top: 60px; width: 212px; }
       #lyrics p { margin: 0 0 14px; opacity: 0.45; }
       #lyrics p.now { opacity: 1; }
       #bar { position: absolute; left: 20px; bottom: 16px; font-size: 14px; }
+      #dim { position: absolute; inset: 0; background: rgba(6, 5, 9, 0.5); }
+      #sheet { position: absolute; left: 176px; top: 26px; width: 360px; height: 418px; border-radius: 20px; background: #fff; color: #1c1c1f; overflow: hidden; }
+      #sheet header { height: 46px; font-size: 13.5px; line-height: 46px; text-align: center; border-bottom: 1px solid #0000001a; box-sizing: border-box; }
+      body.cover #cover { visibility: visible; }
+      body:not(.sheet) #dim, body:not(.sheet) #sheet { display: none; }
+      body.blind #w { border-radius: 0; background: #00c040; }
+      body.blind #w > * { display: none; }
     </style>
   </head>
   <body>
-    <!-- Stands for Linea's own page: the video's webview is placed over the empty area at the left. -->
-    <div id="lyrics"><p>Linha anterior da letra</p><p class="now">Linha atual da letra</p><p>Linha seguinte da letra</p></div>
-    <div id="bar">controles do Linea</div>
+    <div id="w">
+      <div id="cover"></div>
+      <div id="lyrics"><p>Linha anterior da letra</p><p class="now">Linha atual da letra</p><p>Linha seguinte da letra</p></div>
+      <div id="bar">controles do Linea</div>
+      <div id="top" data-tauri-drag-region>Linea</div>
+      <div id="dim"></div>
+      <div id="sheet"><header>Entrar no YouTube Music</header></div>
+    </div>
   </body>
 </html>

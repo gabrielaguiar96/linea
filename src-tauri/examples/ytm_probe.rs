@@ -22,6 +22,11 @@ use tauri::webview::WebviewBuilder;
 use tauri::window::WindowBuilder;
 use tauri::{LogicalPosition, LogicalSize, Webview, WebviewUrl, Window};
 
+#[path = "ytm_probe/gate.rs"]
+mod gate;
+#[path = "ytm_probe/native.rs"]
+mod native;
+
 const PAGE_JS: &str = include_str!("ytm_probe/page.js");
 const HOME: &str = "https://music.youtube.com/";
 const TV: &str = "https://www.youtube.com/tv";
@@ -265,11 +270,14 @@ fn main() {
         eprintln!("ytm_probe: set LINEA_PROBE_OUT to the file that receives the records");
         std::process::exit(2);
     };
-    let ids: Vec<String> = std::env::var("LINEA_PROBE_IDS").unwrap_or_else(|_| "kJQP7kiw5Fk,YQHsXMglC9A".into()).split(',').map(str::to_string).collect();
+    let ids: Vec<String> = std::env::var("LINEA_PROBE_IDS").unwrap_or_else(|_| "kJQP7kiw5Fk,YQHsXMglC9A,JGwWNGJdvx8,RgKAFK5djSk,OPf0YbXqDm0,CevxZvSJLk8".into()).split(',').map(str::to_string).collect();
     assert!(ids.len() >= 2, "LINEA_PROBE_IDS names two videos");
     let data_dir = std::env::var_os("LINEA_PROBE_DATA").map(PathBuf::from);
     let app = tauri::Builder::default()
         .setup(move |app| {
+            if std::env::var_os("LINEA_PROBE_RUN").is_some() {
+                return gate::setup(app, out, ids, data_dir).map_err(Into::into);
+            }
             let window = WindowBuilder::new(app, "main").title("Linea YouTube Music probe").inner_size(1100.0, 760.0).resizable(true).build()?;
             window.add_child(WebviewBuilder::new("linea", WebviewUrl::App("index.html".into())).auto_resize(), LogicalPosition::new(0.0, 0.0), LogicalSize::new(1100.0, 760.0))?;
             let mut page = WebviewBuilder::new("ytm", WebviewUrl::External(if tv() { TV } else { HOME }.parse().expect("a URL"))).initialization_script(PAGE_JS);

@@ -6,9 +6,12 @@
   const TV = window.location.host === "www.youtube.com" && window.location.pathname.startsWith("/tv");
   if (window.top !== window || !(TV || window.location.host === "music.youtube.com")) return;
   const CSS = `
-    html.linea-video, html.linea-video body { background: #000 !important; overflow: hidden !important; }
+    html.linea-video, html.linea-video body { background: transparent !important; overflow: hidden !important; }
+    html.linea-video .linea-player::backdrop { background: transparent !important; }
+    /* Until the song's first new frame nothing is drawn: Linea's cover, under the page, is what shows. */
+    html.linea-wait .linea-player:not(.ad-showing), html.linea-wait .linea-player:not(.ad-showing) * { opacity: 0 !important; }
     html.linea-video body * { visibility: hidden !important; }
-    html.linea-video .linea-player { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 2147483647 !important; background: #000 !important; margin: 0 !important; border: 0 !important; padding: 0 !important; max-width: none !important; max-height: none !important; }
+    html.linea-video .linea-player { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 2147483647 !important; background: transparent !important; clip-path: inset(0 round var(--linea-radius, 10px)) !important; margin: 0 !important; border: 0 !important; padding: 0 !important; max-width: none !important; max-height: none !important; }
     html.linea-video .linea-player .html5-video-container, html.linea-video .linea-player video { visibility: visible !important; }
     html.linea-video .linea-player .html5-video-container { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; }
     html.linea-video .linea-player video { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; transform: none !important; object-fit: contain !important; }
@@ -121,17 +124,157 @@
     const shelves = count(answer, "musicCarouselShelfRenderer") + count(answer, "musicImmersiveCarouselShelfRenderer");
     return { keys: Object.keys(answer).slice(0, 6), loggedIn: (params.find((p) => p.key === "logged_in") || {}).value || null, shelves, kinds, more: count(answer, "nextContinuationData") + count(answer, "continuationItemRenderer") };
   };
+  // What the page itself asks and gets (its own fetch, its own session), kept in the page's memory: the
+  // probe asks only for counts and shapes. `answers` keeps the last few per endpoint.
+  const answers = [];
+  const shape = (node, depth) => {
+    if (node === null || typeof node !== "object") return typeof node;
+    if (Array.isArray(node)) return node.length ? [shape(node[0], depth), `x${node.length}`] : [];
+    if (depth === 0) return "{}";
+    return Object.fromEntries(Object.entries(node).filter(([k]) => !/tracking|Params$|params$|clickTracking|accessibility|icon/i.test(k)).slice(0, 14).map(([k, v]) => [k, shape(v, depth - 1)]));
+  };
+  const collect = (node, keys, found = []) => {
+    if (!node || typeof node !== "object") return found;
+    if (Array.isArray(node)) { for (const child of node) collect(child, keys, found); return found; }
+    for (const [k, child] of Object.entries(node)) { if (keys.includes(k)) found.push([k, child]); else collect(child, keys, found); }
+    return found;
+  };
+  const text = (runs) => (runs && runs.runs ? runs.runs.map((r) => r.text).join("") : null);
+  const first = (node, key) => (collect(node, [key])[0] || [])[1] || null;
+  /** The cards of a home answer, or of a shelf's data: what opens, whether it has a title and a cover. */
+  const cards = (node) => collect(node, ["musicTwoRowItemRenderer", "musicResponsiveListItemRenderer"]).map(([key, card]) => {
+    const go = card.navigationEndpoint || {};
+    const row = key === "musicResponsiveListItemRenderer";
+    const watch = go.watchEndpoint || (row && first(card, "watchEndpoint")) || null;
+    const mix = go.watchPlaylistEndpoint || null;
+    const browse = go.browseEndpoint || null;
+    const thumbs = first(card, "thumbnails");
+    return {
+      kind: watch ? "video" : mix ? "mix" : browse ? ((/MUSIC_PAGE_TYPE_(\w+)/.exec(JSON.stringify(browse)) || [])[1] || "browse").toLowerCase() : "other",
+      id: watch ? watch.videoId : mix ? mix.playlistId : browse ? browse.browseId : null,
+      title: Boolean(row ? first(card, "text") : text(card.title)),
+      cover: Boolean(thumbs && thumbs.length && /^https:/.test(thumbs[thumbs.length - 1].url)),
+      host: thumbs && thumbs.length ? new URL(thumbs[thumbs.length - 1].url).host : null,
+    };
+  });
+  /** The songs of a list, as the answer to `browse` (album, playlist) or `next` (mix, radio) gives them. */
+  const songs = (node) => collect(node, ["musicResponsiveListItemRenderer", "playlistPanelVideoRenderer"]).map(([key, row]) => ({
+    key,
+    id: key === "playlistPanelVideoRenderer" ? row.videoId : (row.playlistItemData || {}).videoId || (first(row, "watchEndpoint") || {}).videoId || null,
+    type: (first(row, "watchEndpointMusicConfig") || {}).musicVideoType || null,
+    title: Boolean(key === "playlistPanelVideoRenderer" ? text(row.title) : first(row, "text")),
+    length: key === "playlistPanelVideoRenderer" ? text(row.lengthText) : text((first(row, "musicResponsiveListItemFixedColumnRenderer") || {}).text),
+  }));
+  const events = [];
+  const note = (kind, detail) => { events.push({ at: Date.now(), kind, ...detail }); if (events.length > 400) events.shift(); };
+  /** Listens to the player once it is there (it comes after the document). */
+  let heard = null;
+  const listen = () => {
+    const p = player();
+    if (!p || p === heard || typeof p.addEventListener !== "function" || typeof p.getPlayerState !== "function") return;
+    heard = p;
+    p.addEventListener("onStateChange", (state) => {
+      const id = (ask("getVideoData") || {}).video_id || null;
+      note("state", { state, id });
+      // The song ended: nothing else starts until Linea says so.
+      if (state === 0 && window.__linea.hold) { ask("stopVideo"); note("held", { id }); }
+    });
+    p.addEventListener("onError", (code) => note("error", { code }));
+  };
+  let arming = 0;
+  /** The first new frame of `id` after now: `fresh.at`. The player shows only then (`linea-wait`). */
+  const arm = (id) => {
+    const turn = ++arming;
+    window.__linea.fresh = null;
+    document.documentElement.classList.add("linea-wait");
+    const wait = () => {
+      if (turn !== arming) return;
+      const v = video();
+      const now = (ask("getVideoData") || {}).video_id;
+      if (!v || !v.requestVideoFrameCallback) return void setTimeout(wait, 30);
+      v.requestVideoFrameCallback((_, frame) => {
+        if (turn !== arming) return;
+        // A frame of the song before, still arriving, does not count.
+        if ((ask("getVideoData") || {}).video_id !== id || now !== id || v.paused) return void wait();
+        document.documentElement.classList.remove("linea-wait");
+        window.__linea.fresh = { at: Date.now(), id, t: frame.mediaTime, size: [frame.width, frame.height] };
+        note("fresh", { id });
+      });
+    };
+    wait();
+  };
   const pageHomes = [];
   if (!TV) {
+    setInterval(listen, 250);
     const { fetch } = window;
     window.fetch = (...args) => {
       const url = String(args[0] && args[0].url ? args[0].url : args[0]);
       const answer = fetch.apply(window, args);
+      const kind = (/\/youtubei\/v1\/(browse|next|player)\b/.exec(url) || [])[1];
+      if (kind) answer.then((a) => a.clone().json()).then((body) => { answers.push({ at: Date.now(), kind, body }); if (answers.length > 12) answers.shift(); }).catch(() => {});
       if (/\/youtubei\/v1\/browse/.test(url)) answer.then((a) => a.clone().json()).then((body) => pageHomes.push(describeHome(body))).catch(() => {});
       return answer;
     };
   }
   window.__linea = {
+    hold: true,
+    fresh: null,
+    now: () => Date.now(),
+    events: (since) => events.filter((e) => e.at >= since),
+    /** One recipe to play: arm the first frame, load, play, and seek once the length is known. */
+    start(id, at) {
+      listen();
+      note("start", { id });
+      arm(id);
+      const had = Boolean(player() && typeof player().loadVideoById === "function");
+      ask("loadVideoById", at ? { videoId: id, startSeconds: at } : id);
+      ask("unMute");
+      ask("playVideo");
+      return { had, at: Date.now() };
+    },
+    loadOnly: (id) => (listen(), note("loadOnly", { id }), ask("loadVideoById", id), { at: Date.now() }),
+    /** To `left` seconds before the end; null while the length is not known. */
+    tail(left) { const d = ask("getDuration"); if (!(d > left)) return null; ask("seekTo", d - left, true); return { duration: d }; },
+    /** What the page says about the video it has: what a mark in Linea's queue needs. */
+    verdict() {
+      const r = ask("getPlayerResponse") || {};
+      const s = r.playabilityStatus || {};
+      const d = r.videoDetails || {};
+      const data = ask("getVideoData") || {};
+      const seen = [...document.querySelectorAll(".ytp-error-content-wrap-reason, .ytp-error-content-wrap-subreason, ytmusic-you-there-renderer, tp-yt-paper-toast, yt-notification-action-renderer")].map((el) => (el.innerText || "").trim().slice(0, 140)).filter(Boolean);
+      return { state: ask("getPlayerState"), errorCode: data.errorCode || null, isPlayable: data.isPlayable, dataId: data.video_id || null, id: d.videoId || null, status: s.status || null, reason: s.reason || null, sub: text((first(s.errorScreen, "subreason"))) || null, messages: s.messages || null, type: d.musicVideoType || null, counterpart: r.captions ? undefined : null, thumbnails: ((d.thumbnail || {}).thumbnails || []).slice(-1).map((t) => [t.width, t.height, new URL(t.url).host])[0] || null, seen, native: video() ? [video().videoWidth, video().videoHeight] : null, playerClass: player() ? player().className.split(/\s+/).filter((c) => /error|unstarted|audio|ended|playing|paused|buffering/.test(c)) : null, appMode: { videoMode: Boolean((document.querySelector("ytmusic-player") || { hasAttribute() {} }).hasAttribute("video-mode")), playbackMode: (document.querySelector("ytmusic-player") || { getAttribute() {} }).getAttribute("playback-mode"), hasAv: Boolean(document.querySelector("ytmusic-av-toggle")), av: (document.querySelector("ytmusic-av-toggle") || { getAttribute() {} }).getAttribute("playback-mode") } };
+    },
+    /** The page goes somewhere by its own navigation, as a click on its own link does. */
+    go(endpoint) {
+      const app = document.querySelector("ytmusic-app");
+      note("go", {});
+      app.dispatchEvent(new CustomEvent("yt-navigate", { bubbles: true, composed: true, detail: { endpoint } }));
+      return { path: location.pathname, at: Date.now() };
+    },
+    /** The page's own answers since `at`, in counts and shapes. */
+    got: (at, depth = 0) => answers.filter((a) => a.at >= at).map((a) => {
+      const cs = a.kind === "browse" ? cards(a.body) : [];
+      const list = songs(a.body);
+      const params = ((a.body.responseContext || {}).serviceTrackingParams || []).flatMap((s) => s.params || []);
+      return { at: a.at, kind: a.kind, loggedIn: (params.find((p) => p.key === "logged_in") || {}).value || null, shelves: count(a.body, "musicCarouselShelfRenderer") + count(a.body, "musicImmersiveCarouselShelfRenderer"), cards: cs.length, whole: cs.filter((c) => c.title && c.cover && c.id).length, kinds: cs.reduce((n, c) => ((n[c.kind] = (n[c.kind] || 0) + 1), n), {}), hosts: [...new Set(cs.map((c) => c.host))], songs: list.length, playable: list.filter((x) => x.id).length, titled: list.filter((x) => x.title).length, timed: list.filter((x) => x.length).length, keys: [...new Set(list.map((x) => x.key))], types: list.reduce((n, x) => ((n[x.type] = (n[x.type] || 0) + 1), n), {}), more: collect(a.body, ["nextContinuationData", "continuationItemRenderer", "nextRadioContinuationData"]).map(([k]) => k), shape: depth ? shape(a.body.continuationContents || a.body.contents || a.body.onResponseReceivedActions || a.body, depth) : undefined };
+    }),
+    /** The shelves on screen, by the data the page gave them. */
+    shelves() {
+      return [...document.querySelectorAll("ytmusic-carousel-shelf-renderer, ytmusic-immersive-carousel-shelf-renderer")].map((el) => {
+        const data = el.data || (el.polymerController && el.polymerController.data) || (el.inst && el.inst.data);
+        const cs = data ? cards(data) : [];
+        return { title: Boolean(data && text(first(data, "title"))), cards: cs.length, whole: cs.filter((c) => c.title && c.cover && c.id).length, kinds: cs.reduce((n, c) => ((n[c.kind] = (n[c.kind] || 0) + 1), n), {}) };
+      });
+    },
+    /** One id of each kind from the home: what the probe opens next. Public ids, logged out only. */
+    samples() {
+      if (cfg("LOGGED_IN")) return { signedIn: true };
+      const out = {};
+      const all = [...answers.filter((a) => a.kind === "browse").flatMap((a) => cards(a.body)), ...[...document.querySelectorAll("ytmusic-carousel-shelf-renderer")].flatMap((el) => cards(el.data || (el.polymerController && el.polymerController.data) || (el.inst && el.inst.data)))];
+      for (const c of all) if (c.id && !out[c.kind]) out[c.kind] = c.id;
+      return out;
+    },
+    drawFrame() { const v = video(); const c = document.createElement("canvas"); c.width = 32; c.height = 18; const g = c.getContext("2d"); g.drawImage(v, 0, 0, 32, 18); const d = g.getImageData(0, 0, 32, 18).data; let s = [0, 0, 0]; for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k += 1) s[k] += d[i + k]; return s.map((n) => Math.round(n / 576)); },
     askHome() {
       state.home = "asking";
       innertube("browse", { browseId: "FEmusic_home" }).then(({ status, body }) => (state.home = { status, ...describeHome(body) })).catch((e) => (state.home = { error: String(e) }));

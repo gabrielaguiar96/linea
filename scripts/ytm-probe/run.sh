@@ -16,7 +16,10 @@ stop() { for pid in "$SHOTS" "$XVFB"; do [ -z "$pid" ] || kill "$pid" 2>/dev/nul
 trap stop EXIT
 trap 'exit 130' INT TERM HUP
 RUN=()
-[ "$(uname -s)" != Darwin ] || swiftc -o "$OUT/.window-id" "$ROOT/scripts/ytm-probe/window-id.swift"
+if [ "$(uname -s)" = Darwin ]; then
+  swiftc -o "$OUT/.window-id" "$ROOT/scripts/ytm-probe/window-id.swift"
+  swiftc -O -o "$OUT/.rec" "$ROOT/scripts/ytm-probe/rec.swift" && export LINEA_PROBE_REC="$OUT/.rec"
+fi
 if [ "$(uname -s)" = Linux ]; then
   . "$ROOT/scripts/headless/xvfb.sh"
   xvfb_start "$OUT" "${DISPLAY_NUM:-}" || exit 2

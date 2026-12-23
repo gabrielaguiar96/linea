@@ -2029,7 +2029,9 @@ dependencies = [
  "linea-core",
  "linea-media",
  "linea-sync",
+ "objc2",
  "objc2-app-kit",
+ "objc2-foundation",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2044,6 +2046,7 @@ dependencies = [
  "tracing-subscriber",
  "webkit2gtk",
  "webview2-com",
+ "windows",
  "windows-core",
 ]
 

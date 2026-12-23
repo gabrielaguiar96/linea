@@ -34,8 +34,9 @@ jobs:
         with:
           name: ytm-probe-${{ runner.os }}
           path: ytm-probe-${{ runner.os }}.tgz
-      - run: LINEA_PROBE_DATA="$RUNNER_TEMP/ytm" bash scripts/ytm-probe/run.sh out || true
-        timeout-minutes: 12
+      # GitHub's machines get YouTube's anti-bot screen, so no song plays here: only the parts without one.
+      - run: LINEA_PROBE_RUN=home,drag,sheet LINEA_PROBE_DATA="$RUNNER_TEMP/ytm" bash scripts/ytm-probe/run.sh out || true
+        timeout-minutes: 8
       - uses: actions/upload-artifact@v6
         if: always()
         with:
