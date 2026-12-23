@@ -333,6 +333,16 @@
       };
     },
     isolate(on) {
+      window.__linea.only = on;
+      if (!window.__linea.watching) {
+        // The page moves its player in the document (at some widths, and between its screens), and a moved
+        // popover closes: it is opened again in the same turn, before anything is drawn.
+        window.__linea.watching = new MutationObserver(() => {
+          const p = player();
+          if (window.__linea.only && p && !(p.classList.contains("linea-player") && p.matches(":popover-open"))) { note("moved", {}); window.__linea.isolate(true); }
+        });
+        window.__linea.watching.observe(document.documentElement, { childList: true, subtree: true });
+      }
       let style = document.getElementById("linea-style");
       if (!style) {
         style = document.createElement("style");

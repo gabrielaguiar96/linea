@@ -170,6 +170,9 @@ impl Gate {
         }
         let (_, _, w, h) = video_rect(WIDTH);
         let page = self.window.add_child(page, LogicalPosition::new(-4000.0, 50.0), LogicalSize::new(w, h))?;
+        if cfg!(target_os = "linux") && std::env::var_os("LINEA_PROBE_HOLE").is_none() {
+            native::round(&page, 0.0, false);
+        }
         *self.place.lock().unwrap() = (Place::Away, Some(page.clone()));
         self.probe = Some(Probe { out: self.out.clone(), window: self.window.clone(), page, failed: false });
         Ok(started)
@@ -240,12 +243,35 @@ impl Gate {
         None
     }
 
-    /// A song playing with only its video, in its place.
+    /// A song playing with only its video, in its place. Without an account a session's first song comes
+    /// after ads that may take minutes (nothing here skips them), and its own stream may then be refused
+    /// (`errorCode`): both are recorded, and a refused one is asked for again.
     fn playing(&mut self, id: &str, at: f64) -> tauri::Result<bool> {
         self.at_home()?;
         self.js("window.__linea.isolate(true)");
-        self.js(&format!("window.__linea.start({}, {at})", json!(id)));
-        let sounds = self.sounds(id, 90_000);
+        let started = Instant::now();
+        let mut sounds = None;
+        for turn in 0..4 {
+            self.js(&format!("window.__linea.start({}, {at})", json!(id)));
+            let mut refused = Value::Null;
+            while started.elapsed() < Duration::from_secs(400) {
+                sounds = self.sounds(id, 3_000);
+                if sounds.is_some() {
+                    break;
+                }
+                let now = self.probe().snapshot();
+                if !now["errorCode"].is_null() && now["ad"] == json!(false) && now["t"] == json!(0) {
+                    refused = now["errorCode"].clone();
+                    break;
+                }
+            }
+            if turn > 0 || !refused.is_null() || started.elapsed() > Duration::from_secs(5) {
+                self.record(json!({ "kind": "slow-start", "id": id, "turn": turn, "refused": refused, "afterS": started.elapsed().as_secs() }));
+            }
+            if refused.is_null() {
+                break;
+            }
+        }
         self.js("window.__linea.isolate(true)");
         Ok(sounds.is_some())
     }
@@ -406,7 +432,7 @@ impl Gate {
         native::round(&sheet, 20.0, true);
         let google = Probe { out: self.out.clone(), window: self.window.clone(), page: sheet.clone(), failed: false };
         // Only whether the form is there; nothing is typed and nothing else is read.
-        let form = "({ host: location.host, ready: document.readyState, form: Boolean(document.querySelector('#identifierId, input[name=identifier], input[type=email]')), types: [...document.querySelectorAll('input')].map((i) => i.type).slice(0, 6), refused: /may not be secure|pode não ser seguro/i.test(document.body.innerText), fits: [document.documentElement.scrollWidth, innerWidth, innerHeight] })";
+        let form = "({ host: location.host, ready: document.readyState, form: Boolean(document.querySelector('#identifierId, input[name=identifier], input[type=email]')), types: [...document.querySelectorAll('input')].map((i) => i.type).slice(0, 6), refused: /may not be secure|pode não ser seguro/i.test((document.body || {}).innerText || ""), fits: [document.documentElement.scrollWidth, innerWidth, innerHeight] })";
         let mut last = Value::Null;
         while started.elapsed() < Duration::from_secs(12) {
             last = google.ask(form);

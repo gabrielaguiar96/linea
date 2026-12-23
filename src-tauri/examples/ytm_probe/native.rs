@@ -23,7 +23,10 @@ pub fn round(webview: &Webview, radius: f64, bottom: bool) {
     });
 }
 
-/// GTK restores the cairo context after every `draw` handler, so a clip set in one never reaches WebKit's
+/// WebKitGTK clears a transparent webview's place before it draws (an alpha of 0 in the window: the
+/// desktop shows, not the webview under it), so it draws on a surface of its own, painted over what is
+/// there (a cairo group is not enough: WebKit's accelerated path draws it 50 px off); the round corners
+/// are a clip on the window's context. GTK restores the cairo context after every `draw` handler, so a clip set in one never reaches WebKit's
 /// own: this handler clips, calls the widget class's `draw` itself, and stops there.
 #[cfg(target_os = "linux")]
 pub fn round(webview: &Webview, radius: f64, bottom: bool) {
@@ -38,28 +41,36 @@ pub fn round(webview: &Webview, radius: f64, bottom: bool) {
         if !known {
             view.connect_draw(|view, cr| {
                 let Some((r, bottom)) = (unsafe { view.data::<(f64, bool)>(KEY).map(|p| *p.as_ref()) }) else { return gtk::glib::Propagation::Proceed };
-                if r <= 0.0 {
-                    return gtk::glib::Propagation::Proceed;
-                }
                 let (w, h) = (f64::from(view.allocated_width()), f64::from(view.allocated_height()));
                 let quarter = std::f64::consts::FRAC_PI_2;
                 let top = if bottom { 0.0 } else { r };
-                cr.new_path();
-                cr.arc(w - top, top, top, -quarter, 0.0);
-                cr.arc(w - r, h - r, r, 0.0, quarter);
-                cr.arc(r, h - r, r, quarter, 2.0 * quarter);
-                cr.arc(top, top, top, 2.0 * quarter, 3.0 * quarter);
-                cr.close_path();
-                cr.clip();
+                if r > 0.0 {
+                    cr.new_path();
+                    cr.arc(w - top, top, top, -quarter, 0.0);
+                    cr.arc(w - r, h - r, r, 0.0, quarter);
+                    cr.arc(r, h - r, r, quarter, 2.0 * quarter);
+                    cr.arc(top, top, top, 2.0 * quarter, 3.0 * quarter);
+                    cr.close_path();
+                    cr.clip();
+                }
+                let scale = view.scale_factor();
+                let Ok(own) = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, view.allocated_width() * scale, view.allocated_height() * scale) else { return gtk::glib::Propagation::Proceed };
+                own.set_device_scale(f64::from(scale), f64::from(scale));
+                let Ok(inner) = gtk::cairo::Context::new(&own) else { return gtk::glib::Propagation::Proceed };
                 let widget: &gtk::Widget = view.upcast_ref();
                 let raw: *mut gtk::ffi::GtkWidget = widget.to_glib_none().0;
                 // SAFETY: a live GtkWidget's class pointer is a GtkWidgetClass; its `draw` is what GTK
-                // itself calls after the handlers, with this same context.
+                // itself calls after the handlers.
                 unsafe {
                     let class = (*raw.cast::<gtk::glib::gobject_ffi::GTypeInstance>()).g_class.cast::<gtk::ffi::GtkWidgetClass>();
                     if let Some(draw) = (*class).draw {
-                        draw(raw, cr.to_raw_none());
+                        draw(raw, inner.to_raw_none());
                     }
+                }
+                drop(inner);
+                own.flush();
+                if cr.set_source_surface(&own, 0.0, 0.0).is_ok() {
+                    let _ = cr.paint();
                 }
                 gtk::glib::Propagation::Stop
             });
