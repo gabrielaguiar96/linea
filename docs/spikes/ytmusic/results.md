@@ -20,7 +20,7 @@ A janela da sonda copia a principal: transparente, sem bordas, sempre no topo, *
 |---|---|---|---|
 | Três webviews na mesma janela | sim | sim | sim (CI) |
 | Cantos de 10 px do vídeo | sim, 9,8 a 10,7, lisos (recorte nativo) ¹ | sim, 10,5 a 11, lisos (CSS) ¹ | falta medir |
-| Cantos de 20 px da folha | sim, 19,2 a 20,1 | sim, 19,9 a 21,7 (região nativa, sem suavização) ou 20,0 com rodapé nosso | visto na captura do CI, sem medida |
+| Cantos de 20 px da folha | sim, 20,0 nos quatro, com um rodapé nosso (receita) | sim, 20,0 com o rodapé nosso | visto na captura do CI, sem medida |
 | Nada branco ou preto ao aparecer | sim, com a receita abaixo | sim | falta medir |
 | A barra do topo recebe o arraste | sim: 3 pontos do topo são da tela do Linea, 1 no vídeo é da página | sim, igual | sim (CI), igual |
 | Arrastar com a mão | falta medir | falta medir | falta medir (faz parte do comando) |
@@ -92,6 +92,9 @@ desenvolvimento, com uma tela do Linea quase vazia. O perfil já tinha cache nas
   quadro. Com `0`, o WebKit para de desenhar. Trazer a página de fora da janela nesse quadro também funciona.
 - **Fim da música:** no estado 0, `stopVideo()` na hora; a página não começa outra. Nada tocou sozinho nos 2 s seguintes.
 - **Cantos do vídeo:** CSS `clip-path` no Windows (e no macOS, a confirmar). No Linux, recorte nativo.
+- **Cantos da folha:** a página do Google para 20 px antes do fim, sobre um rodapé branco da tela do Linea, que é
+  quem arredonda. Vale nos três sistemas, sem código nativo. O recorte nativo é pior: no Linux deixou preto
+  fora dos cantos de baixo, e no Windows a borda sai serrilhada.
 - **Linux, só ele:** a webview transparente fura a janela, e a tela do Linea, acelerada, se redesenha 50 px
   fora do lugar atrás do vídeo (faixa preta). As duas webviews precisam desenhar numa superfície própria
   (sinal `draw`, `native.rs`), e só a página do YouTube fica com `HardwareAccelerationPolicy::Never`. Com ela
