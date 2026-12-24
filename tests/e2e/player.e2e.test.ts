@@ -34,6 +34,7 @@ import { COMPACT_DEBOUNCE_MS, COMPACT_SIZES } from "../../src/lib/autoCompact";
 import { STRINGS } from "../../src/lib/i18n";
 import { PLAYER_DEFAULT_SIZE, besideHeight } from "../../src/player/layout";
 import { RESULT_CARD_HEIGHT } from "../../src/player/searchFit";
+import { lineOn, nextStep, saidStep, twoMovements } from "./line-step";
 import { THE_CURE, lineaE2ELyrics } from "./lyrics-fake";
 import { SYNC_PILL_BAND } from "../../src/lib/syncPill";
 import { type Pill, PILL_PROBE, clear } from "./pill-probe";
@@ -1020,6 +1021,24 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect(await until(async () => (await windowInfo()).visible)).toBe(true);
     expect(await surfaceIs("youtube")).toBe(true);
     expect(await playerIs("playing", "lineaplay01")).toBe(true);
+  }, TEST_LIMIT);
+
+  test("the_next_line_comes_and_lights_in_one_movement_in_both_places", async () => {
+    await reset();
+    await systemColumn();
+    /** From the third line on the list moves (`leadBlank`). */
+    const further = (text: string) => until(async () => ((await state()).activeLine ?? -1) >= 1 && (await evaluate(lineOn(text))) === "true");
+    expect(await further("the cure line")).toBe(true);
+    const column = await nextStep(evaluate);
+    console.log(`MEASURE line step ${process.platform} column: ${saidStep(column)}`);
+    expect(twoMovements(column)).toEqual([]);
+    // The fake system player does not stop when asked to: it goes, or it would still be what plays.
+    await reset();
+    await openPlaying();
+    expect(await further("linea player one line")).toBe(true);
+    const beside = await nextStep(evaluate);
+    console.log(`MEASURE line step ${process.platform} YouTube mode: ${saidStep(beside)}`);
+    expect(twoMovements(beside)).toEqual([]);
   }, TEST_LIMIT);
 
   test("an_ad_never_moves_the_active_line", async () => {

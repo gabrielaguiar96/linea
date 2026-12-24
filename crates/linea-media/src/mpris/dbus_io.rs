@@ -195,6 +195,10 @@ impl NowPlayingSource for MprisSource {
         self.latest.current()
     }
 
+    fn answered(&self) -> bool {
+        self.latest.answered()
+    }
+
     fn act(&self, action: PlaybackAction, _now_ms: u64) -> bool {
         let Some(bus_name) = self.current().and_then(|np| bus_name_for_source(&np.source)) else { return false };
         perform(&bus_name, action).map_err(|error| tracing::warn!(%error, ?action, "mpris action failed")).is_ok()

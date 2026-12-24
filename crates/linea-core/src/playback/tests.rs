@@ -385,11 +385,47 @@ async fn retries_stop_when_the_hub_is_dropped() {
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1, "nobody left to show the lyrics to");
 }
 
+/// NetEase over its budget: the resolution waits for it, whatever LRCLIB found.
+struct NeverAnswers;
+#[async_trait]
+impl LyricsProvider for NeverAnswers {
+    fn name(&self) -> &'static str {
+        "netease"
+    }
+    async fn fetch(&self, _: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
+        std::future::pending().await
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn lyrics_are_foreseen_before_they_come_and_only_for_their_track() {
+    let dir = tempfile::tempdir().unwrap();
+    let lrclib = ScriptedProvider { delays_ms: vec![("the cure", 100)] };
+    let resolver = Resolver::new(Arc::new(lrclib), Arc::new(NeverAnswers), LyricsCache::open(dir.path().to_path_buf()));
+    let fake = Arc::new(FakeSource::default());
+    let hub = PlaybackHub::new(fake.clone(), Arc::new(resolver));
+    hub.tick(0).await;
+    assert!(hub.lyrics_foreseen(), "nothing playing has no lyrics to wait for");
+    fake.set(Some(now_playing("the cure", 0, 0, true)));
+    hub.tick(0).await;
+    assert!(!hub.lyrics_foreseen());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(hub.tick(0).await.lyrics.status, LyricsStatus::Loading);
+    assert!(hub.lyrics_foreseen(), "LRCLIB has them");
+    fake.set(Some(now_playing("a song nobody wrote down", 0, 0, true)));
+    hub.tick(0).await;
+    assert!(!hub.lyrics_foreseen(), "the previous track's say nothing of this one");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(hub.lyrics_foreseen(), "known to have none");
+}
+
 /// A system source for the router tests: a fixed track, and the actions it received.
 #[derive(Default)]
 struct RecordingSource {
     track: std::sync::Mutex<Option<NowPlaying>>,
     acted: std::sync::Mutex<Vec<PlaybackAction>>,
+    /// It has not read its players yet.
+    silent: bool,
 }
 
 impl NowPlayingSource for RecordingSource {
@@ -398,6 +434,9 @@ impl NowPlayingSource for RecordingSource {
     }
     fn current(&self) -> Option<NowPlaying> {
         self.track.lock().unwrap().clone()
+    }
+    fn answered(&self) -> bool {
+        !self.silent
     }
     fn act(&self, action: PlaybackAction, _now_ms: u64) -> bool {
         self.acted.lock().unwrap().push(action);
@@ -423,6 +462,18 @@ fn router_prefers_the_fake_while_it_has_a_track() {
     assert_eq!(router.current().unwrap().title, "the cure");
     fake.set(None);
     assert_eq!(router.current().unwrap().source, "mpris:test");
+}
+
+#[test]
+fn the_router_has_answered_once_the_system_did() {
+    let fake = Arc::new(FakeSource::default());
+    let silent = Arc::new(RecordingSource { silent: true, ..Default::default() });
+    let router = SourceRouter::new(Some(fake.clone()), None, Some(silent));
+    assert!(!router.answered(), "no track, but nobody asked the system yet");
+    fake.set(Some(now_playing("the cure", 0, 0, true)));
+    assert!(router.answered(), "the fake owns the clock whatever the system says");
+    assert!(SourceRouter::new(None, None, Some(Arc::new(RecordingSource::default()))).answered());
+    assert!(SourceRouter::new(None, None, None).answered(), "no system source to wait for");
 }
 
 #[test]
