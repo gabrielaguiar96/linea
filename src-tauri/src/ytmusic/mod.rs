@@ -29,7 +29,7 @@ use crate::player::window::Links;
 use audio::{Audio, Heard, Say};
 use driver::{Driver, Effect, Event, Now, READ_MS};
 use place::Bounds;
-pub use place::Rect;
+pub use place::{Kept, Rect};
 pub use storage::Storage;
 
 /// What runs at the start of every document of the page, after `window.__LINEA_ORIGIN` is set: the song's rules, the
@@ -110,9 +110,9 @@ impl Engine {
         self.event(Event::Command(command));
     }
 
-    /// Where Linea's screen keeps the video now; `None` puts the page out of sight, playing.
-    pub fn place(&self, rect: Option<Rect>) {
-        self.event(Event::Place(rect));
+    /// Where Linea's screen keeps the page now; `None` puts it out of sight, playing.
+    pub fn place(&self, kept: Option<Kept>) {
+        self.event(Event::Place(kept));
     }
 
     /// A song is about to be asked for: the page opens now, if it is not there.

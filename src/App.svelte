@@ -289,7 +289,7 @@
     if (from === null || !opened || hidden || calm()) return straight(to, mutate);
     const mine = ++turn;
     // No page over the clip's place from the first step on.
-    if (still && surface === "youtube") await invoke("player_place", { rect: null }).catch(() => {});
+    if (still && (surface === "youtube" || player?.ad)) await invoke("player_place", { kept: null }).catch(() => {});
     still = false;
     const way = await invoke<{ from: [number, number]; by: [number, number] }>("stretch_window", { content: from.content(), to });
     if (screen !== from) {
@@ -672,6 +672,16 @@
     }
   }
 
+  let keepLater: ReturnType<typeof setTimeout> | undefined;
+  const KEEP_AFTER_MS = 400;
+  /** The size the person dragged a column, or the cover's two, to: the form is back at it, and Linea opens at it. (The
+   *  clip's is `look`'s, which fits it first.) */
+  async function keep() {
+    if (!still || atHome || compactForm !== null || settings.dockLocked || !hasTrack || surface === "youtube") return;
+    const next = kept(settings, placeOf(await windowNow()), twoShown);
+    if (JSON.stringify(next) !== JSON.stringify(settings)) saveSettings(next);
+  }
+
   function queueOp(op: QueueOp) {
     if (op.op === "play") goOn(player?.queue[op.index]?.videoId ?? null);
     if (!fixture) void invoke<WirePlayer>("player_queue", { op }).catch(() => {});
@@ -692,9 +702,10 @@
     if ((player?.queue.length ?? 0) === 0) panels.panel = "search";
   }
 
-  /** What Linea's player has to say of its song, where the artist goes: it failed, or this one cannot play. */
+  /** What Linea's player has to say of its song, where the artist goes: an ad plays, it failed, or this one cannot play. */
   const playerNote = $derived.by(() => {
     if (playerItem === null) return null;
+    if (player?.shown && player.ad) return t("playerAd");
     if (player?.status.status === "failed") return t(PAGE_FAILURES[player.status.reason] ?? "playerFailed");
     return playerItem.unplayable ? t(UNPLAYABLE_REASONS[playerItem.unplayable]) : null;
   });
@@ -757,7 +768,9 @@
     const onResize = () => {
       if (!still) return; // the window's, on the way: not a size of anyone's
       size = { width: window.innerWidth, height: window.innerHeight };
-      // Nothing to learn in the free regular window; during a drag it is looked at again already.
+      clearTimeout(keepLater);
+      if (!fixture) keepLater = setTimeout(() => inWindow(keep), KEEP_AFTER_MS);
+      // During a drag it is looked at again already.
       if (!fixture && lookAgain === undefined && !atHome && (surface === "youtube" || settings.dockLocked)) inWindow(look);
     };
     const onVisibility = () => {
@@ -862,7 +875,7 @@
             <Home
               width={size.width}
               given={fixture?.home ?? null}
-              song={hasTrack ? { title: shown.title, artist: shown.artist, cover: shown.cover, isPlaying: playing, positionMs, durationMs } : null}
+              song={hasTrack ? { title: shown.title, artist: playerNote ?? shown.artist, cover: shown.cover, isPlaying: playing, positionMs, durationMs } : null}
               onPlayed={goOn}
               onSong={() => goOn(null)}
               onSignIn={() => void (fixture || invoke("music_sign_in"))}
@@ -886,6 +899,8 @@
               onSeek={fixture ? undefined : seekToFraction}
               onRetry={fixture ? noop : retryNow}
               {retrying}
+              ad={player?.shown === true && player.ad}
+              offline={fixture !== null}
               {panel}
             />
           {/if}

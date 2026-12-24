@@ -39,6 +39,8 @@ export interface Placed {
   lyrics: LyricsLay | null;
   /** Where the search and the queue go. */
   room: Rect;
+  /** Where an ad goes: the clip's place, or the cover's or the lyrics'. `null` in the bar, which only says there is one. */
+  ad: Rect | null;
   /** The clip's layout. */
   player: PlayerLayout | null;
 }
@@ -59,6 +61,8 @@ export interface Asked {
   next: boolean;
   /** The search or the queue is open. */
   panel: boolean;
+  /** An ad plays. */
+  ad: boolean;
 }
 
 /** The title's and the artist's line box, in every form. */
@@ -114,6 +118,21 @@ function stacked(x: number, y: number, width: number, scale: number): Measures {
   };
 }
 
+/** The ad's place on the way (to and from the bar's cover too), and how much of the lyrics shows. */
+const adAt = ({ x, y, width, height }: Rect, radius: number, lyrics: number): Measures => ({ adX: x, adY: y, adW: width, adH: height, adR: radius, lyrics });
+
+/** The column's ad, in the lyrics' place: 16:9, in the middle; over the search or the queue, which keep the rest. */
+export const AD_OVER_PANEL = { share: 0.45, gap: 8 } as const;
+export function columnAd(room: Rect, marginX: number, panel: boolean): { ad: Rect; room: Rect } {
+  const most = panel ? room.height * AD_OVER_PANEL.share : room.height;
+  const width = Math.max(0, Math.min(room.width - 2 * marginX, (most * 16) / 9));
+  const height = (width * 9) / 16;
+  const ad = { x: room.x + (room.width - width) / 2, y: room.y + (panel ? 0 : (room.height - height) / 2), width, height };
+  if (!panel) return { ad, room };
+  const top = height + AD_OVER_PANEL.gap;
+  return { ad, room: { ...room, y: room.y + top, height: Math.max(0, room.height - top) } };
+}
+
 /** Whole measures a tall form shares: the bar's line is nowhere, and everything of the window is there. */
 const TALL: Measures = { bar: 0, title: 1, progress: 1, times: 1, transport: 1 };
 
@@ -152,6 +171,7 @@ function columnPlaces(asked: Asked): Placed {
   const first = top + (b.row - (asked.hasDetail ? 2 : 1) * line) / 2 + inset;
   const progressY = top + b.row + b.rowGap;
   const band = asked.band ? SYNC_PILL_BAND : 0;
+  const ad = columnAd(room, b.marginX, asked.ad && asked.panel);
   const lyrics = lay(room, lyricFontPx("column", width), b.marginX, b.marginX, {
     indent: LYRICS.columnIndent,
     anchor: COLUMN_ANCHOR,
@@ -186,9 +206,11 @@ function columnPlaces(asked: Asked): Placed {
       timesPx: c.progress.timePx,
       ...transport(width / 2, progressY + PROGRESS.height + b.timeGap + b.timeRow + b.transportGap + b.transportRow / 2, b.transportRow, TRANSPORT.regular),
       ...lyricsAt(room, lyrics, PILL.top),
+      ...adAt(ad.ad, VIDEO_RADIUS, asked.ad && !asked.panel ? 0 : 1),
     },
     lyrics,
-    room,
+    room: ad.room,
+    ad: ad.ad,
     player: null,
   };
 }
@@ -196,6 +218,7 @@ function columnPlaces(asked: Asked): Placed {
 function widePlaces(asked: Asked): Placed | null {
   const wide = wideLayout(asked.width, asked.height);
   if (wide === null) return null;
+  const square = { x: wide.cover.x, y: wide.cover.y, width: wide.cover.size, height: wide.cover.size };
   const lyrics = lay(wide.lyrics, besideFontPx(wide.lyrics.width), 0, 0, { anchor: wide.anchor, anchorEdge: "middle", fillAbove: true });
   return {
     shown: "wide",
@@ -208,8 +231,11 @@ function widePlaces(asked: Asked): Placed | null {
       clip: 0,
       ...stacked(wide.meta.x, wide.meta.y, wide.meta.width, wide.meta.scale),
       ...lyricsAt(wide.lyrics, lyrics, PILL.top),
+      // The cover's own place, so that nothing else moves for it.
+      ...adAt(square, WIDE_COVER.radius, 1),
     },
     lyrics,
+    ad: square,
     room: asked.panel ? wideList(wide.cover, wide.lyrics, asked.width) : wide.lyrics,
     player: null,
   };
@@ -262,8 +288,10 @@ function clipPlaces(asked: Asked): Placed {
       ...under,
       artist: asked.alert ? 1 : (under.artist ?? 1),
       ...lyricsAt(panel, lyrics, pillTopOf(player)),
+      ...adAt(video, VIDEO_RADIUS, 1),
     },
     lyrics,
+    ad: video,
     room: panel,
     player,
   };
@@ -324,8 +352,10 @@ function barPlaces(asked: Asked): Placed {
       lineY,
       pillX: x,
       pillY: 0,
+      ...adAt({ x: DOCK.padX, y: top + (strip - DOCK.cover) / 2, width: DOCK.cover, height: DOCK.cover }, DOCK.coverRadius, asked.ad ? 0 : 1),
     },
     lyrics: null,
+    ad: null,
     room: { x, y: 0, width: text, height },
     player: null,
   };

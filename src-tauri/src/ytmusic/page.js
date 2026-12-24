@@ -7,7 +7,8 @@
 //   load(id, play, startMs, loadId)  a song, playing or waiting at `startMs`
 //   again(loadId)                    the same load once more; see below
 //   play() pause() seek(ms) stop()   of that song; after `stop` there is none
-//   only(on, radius)                 nothing but the video, with corners of `radius` px (0: square)
+//   only(on, radius, clip)           nothing but the video, with corners of `radius` px (0: square); without `clip`,
+//                                    only an ad is drawn
 //   home(again) more()               the Home (the one the page came with, or a new one), and its next shelves
 //   radio(id) open(id)               a song's radio; the songs of an album, playlist or mix
 //   answers(n)                       what came of one of these four, by the number it returned: `{ state: "waiting" |
@@ -160,8 +161,9 @@ const CSS = `
   html.linea-video .linea-player video { transform: none !important; object-fit: contain !important; }
   /* An ad keeps all that YouTube shows with it: the skip button, the advertiser, the countdown. */
   html.linea-video .linea-player.ad-showing, html.linea-video .linea-player.ad-showing * { visibility: visible !important; }
-  /* Until the song's first frame Linea's cover, under the page, is what shows. Never 0: WebKit stops drawing. */
-  html.linea-video.linea-wait .linea-player:not(.ad-showing) { opacity: 0.001 !important; }
+  /* Linea's cover, under the page, is what shows until the song's first frame and wherever its clip does not go
+     (linea-cover). Never 0: WebKit stops drawing. */
+  html.linea-video:is(.linea-wait, .linea-cover) .linea-player:not(.ad-showing) { opacity: 0.001 !important; }
 `;
 let isolates = false;
 const isolated = () => {
@@ -426,10 +428,11 @@ window.__linea = {
   seek: (ms) => tick({ seek: { atS: ms / 1000 } }),
   stop: () => tick({ stop: {} }),
 
-  only(on, radius) {
+  only(on, radius, clip) {
     isolates = on;
     keepOnly();
     root().classList.toggle("linea-video", on);
+    root().classList.toggle("linea-cover", on && !clip);
     root().classList.toggle("linea-round", on && radius > 0);
     root().style.setProperty("--linea-radius", `${radius}px`);
     const p = player();

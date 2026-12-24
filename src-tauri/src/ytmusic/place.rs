@@ -13,6 +13,14 @@ pub struct Rect {
     pub height: f64,
 }
 
+/// What Linea's screen keeps for the page.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct Kept {
+    pub rect: Rect,
+    /// The song's clip goes there. `false`: only an ad does, where the screen has the cover or the lyrics.
+    pub clip: bool,
+}
+
 /// The same in the monitor's pixels, from the window's top left corner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bounds {
@@ -33,19 +41,20 @@ pub struct Screen {
 
 /// Where the page goes now; `None` is out of the window, where it plays on: moved, never hidden, or it would not bring
 /// the Home's next shelves (`more()`). `load_id` is the last `load` sent.
-pub fn place(rect: Option<Rect>, scale: f64, screen: Screen, load_id: u64, page: &Snapshot) -> Option<Bounds> {
-    if seen(screen, load_id, page) {
-        bounds(rect?, scale)
+pub fn place(kept: Option<Kept>, scale: f64, screen: Screen, load_id: u64, page: &Snapshot) -> Option<Bounds> {
+    let Kept { rect, clip } = kept?;
+    if seen(screen, clip, load_id, page) {
+        bounds(rect, scale)
     } else {
         None
     }
 }
 
 /// Only on the song's own screen, and only when nothing but the video shows. An ad, always: nothing of Linea ever
-/// hides one. The song, when it has a clip and the clip drew a frame of this very load.
-fn seen(screen: Screen, load_id: u64, page: &Snapshot) -> bool {
+/// hides one. The song, where its clip goes, when it has one and the clip drew a frame of this very load.
+fn seen(screen: Screen, clip: bool, load_id: u64, page: &Snapshot) -> bool {
     let Some(song) = page.song.as_ref().filter(|song| song.load_id == load_id) else { return false };
-    screen.playing && !screen.sheet && page.only && (song.ad || (song.frame && song.clip != Some(false)))
+    screen.playing && !screen.sheet && page.only && (song.ad || (clip && song.frame && song.clip != Some(false)))
 }
 
 /// `rect` on a monitor of this scale. Its edges are rounded, not its size, so that it ends where what Linea's
@@ -68,6 +77,8 @@ mod tests {
 
     const PLAYING: Screen = Screen { playing: true, sheet: false };
     const RECT: Rect = Rect { x: 20.0, y: 50.0, width: 432.0, height: 243.0 };
+    const CLIP: Kept = Kept { rect: RECT, clip: true };
+    const COVER: Kept = Kept { rect: RECT, clip: false };
 
     /// The page with load 7 drawn, its video isolated, and `change` made to it.
     fn page(change: impl FnOnce(&mut Snapshot, &mut Song)) -> Snapshot {
@@ -79,15 +90,15 @@ mod tests {
     }
 
     fn is_seen(screen: Screen, page: &Snapshot) -> bool {
-        place(Some(RECT), 1.0, screen, 7, page).is_some()
+        place(Some(CLIP), 1.0, screen, 7, page).is_some()
     }
 
     #[test]
     fn a_clip_isolated_and_with_a_frame_of_this_load_is_seen() {
-        assert_eq!(place(Some(RECT), 1.0, PLAYING, 7, &snapshot()), Some(Bounds { x: 20, y: 50, width: 432, height: 243 }));
+        assert_eq!(place(Some(CLIP), 1.0, PLAYING, 7, &snapshot()), Some(Bounds { x: 20, y: 50, width: 432, height: 243 }));
         assert!(!is_seen(PLAYING, &page(|page, _| page.only = false)), "YouTube Music as it draws itself");
         assert!(!is_seen(PLAYING, &page(|_, song| song.frame = false)), "no frame yet: the cover shows");
-        assert_eq!(place(Some(RECT), 1.0, PLAYING, 8, &snapshot()), None, "the frame is of the load before");
+        assert_eq!(place(Some(CLIP), 1.0, PLAYING, 8, &snapshot()), None, "the frame is of the load before");
         assert!(is_seen(PLAYING, &page(|_, song| song.state = 2)), "paused it stays");
         assert!(is_seen(PLAYING, &page(|_, song| song.clip = None)), "it draws, so it has a clip");
     }
@@ -105,6 +116,9 @@ mod tests {
                 assert!(is_seen(PLAYING, &page(|_, song| (song.ad, song.clip, song.frame) = (true, clip, frame))), "clip: {clip:?}, frame: {frame}");
             }
         }
+        let ad = page(|_, song| song.ad = true);
+        assert_eq!(place(Some(COVER), 1.0, PLAYING, 7, &ad), place(Some(CLIP), 1.0, PLAYING, 7, &ad), "over the cover and the lyrics too");
+        assert_eq!(place(Some(COVER), 1.0, PLAYING, 7, &snapshot()), None, "where the song's own clip never is");
         assert!(!is_seen(PLAYING, &page(|page, song| (song.ad, page.only) = (true, false))), "but never the page around it");
     }
 
@@ -121,7 +135,7 @@ mod tests {
         assert!(!is_seen(PLAYING, &Snapshot { song: None, ..snapshot() }));
         assert_eq!(place(None, 1.0, PLAYING, 7, &snapshot()), None);
         for (width, height) in [(0.0, 243.0), (432.0, 0.0), (-5.0, 243.0), (f64::NAN, 243.0)] {
-            assert_eq!(place(Some(Rect { width, height, ..RECT }), 1.0, PLAYING, 7, &snapshot()), None, "{width} × {height}");
+            assert_eq!(place(Some(Kept { rect: Rect { width, height, ..RECT }, ..CLIP }), 1.0, PLAYING, 7, &snapshot()), None, "{width} × {height}");
         }
     }
 

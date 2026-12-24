@@ -10,7 +10,7 @@ use tauri::{AppHandle, State};
 use super::window;
 use crate::app_state::AppContext;
 use crate::ytmusic::home::songs_of;
-use crate::ytmusic::Rect;
+use crate::ytmusic::Kept;
 
 /// Where the page frames the player, and which player it is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -175,10 +175,10 @@ pub fn player_video_seen(context: State<'_, AppContext>) -> bool {
     context.engine.as_ref().is_some_and(crate::ytmusic::Engine::video_seen)
 }
 
-/// Where the page of `main` keeps the video now, in its own pixels; `null`: nowhere.
+/// Where the page of `main` keeps the video now, in its own pixels, or only an ad; `null`: nowhere.
 #[tauri::command]
-pub fn player_place(context: State<'_, AppContext>, rect: Option<Rect>) {
+pub fn player_place(context: State<'_, AppContext>, kept: Option<Kept>) {
     if let Some(engine) = &context.engine {
-        engine.place(rect);
+        engine.place(kept);
     }
 }

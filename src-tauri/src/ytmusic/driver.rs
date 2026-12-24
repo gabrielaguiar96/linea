@@ -3,7 +3,7 @@
 use linea_core::player::{PlayerCommand, PlayerReport, ReportedState, Wants};
 use tauri::Url;
 
-use super::place::{place, Bounds, Rect, Screen};
+use super::place::{place, Bounds, Kept, Screen};
 use super::reading::{Failure, Reader, Snapshot};
 
 /// The page is read this often.
@@ -33,7 +33,7 @@ pub enum Event {
     /// An order for the page: any but `Show`, which is the window's.
     Command(PlayerCommand),
     /// Where Linea's screen keeps the video now; `None`: nowhere.
-    Place(Option<Rect>),
+    Place(Option<Kept>),
     /// The scale of the window's monitor changed.
     Rescaled,
     /// The page's window has another document, at this address.
@@ -243,7 +243,10 @@ pub struct Driver {
     may_sleep: bool,
     ticked_ms: Option<u64>,
     last: Option<Snapshot>,
-    rect: Option<Rect>,
+    kept: Option<Kept>,
+    /// The song's picture is wanted: the last place kept was its clip's. Over a cover the page draws nothing but an ad,
+    /// so the clip does not show there for the moment an ad's end takes to be read.
+    clip: bool,
     at: Option<Bounds>,
     /// The documents it has gone through since a song last played for good, or was last asked for.
     documents: u32,
@@ -279,7 +282,8 @@ impl Driver {
             may_sleep: true,
             ticked_ms: None,
             last: None,
-            rect: None,
+            kept: None,
+            clip: true,
             at: None,
             documents: 0,
             retried: false,
@@ -307,10 +311,15 @@ impl Driver {
         }
         match event {
             Event::Command(command) => self.command(command, now, &mut fx),
-            Event::Place(rect) => {
-                self.rect = rect;
-                if rect.is_some() {
-                    self.looked_at(now, &mut fx);
+            Event::Place(kept) => {
+                self.kept = kept;
+                if let Some(Kept { clip, .. }) = kept {
+                    if clip != std::mem::replace(&mut self.clip, clip) && matches!(self.page, Page::Ready | Page::Asleep | Page::Called) {
+                        fx.push(self.only());
+                    }
+                    if clip {
+                        self.looked_at(now, &mut fx);
+                    }
                 }
             }
             Event::Rescaled => {}
@@ -340,7 +349,7 @@ impl Driver {
             Event::Answer { .. } => {}
         }
         let at = match (&self.last, self.load) {
-            (Some(page), Some(load)) => place(self.rect, now.scale, Screen { playing: true, sheet: false }, load, page),
+            (Some(page), Some(load)) => place(self.kept, now.scale, Screen { playing: true, sheet: false }, load, page),
             _ => None,
         };
         if at != self.at {
@@ -519,6 +528,10 @@ impl Driver {
         }
     }
 
+    fn only(&self) -> Effect {
+        Effect::Tell(format!("only(true, {}, {})", self.radius, self.clip))
+    }
+
     fn answer(&mut self, page: Option<Snapshot>, now: Now, fx: &mut Vec<Effect>) {
         let Some(asked) = self.asked.take() else { return };
         let Some(page) = page else {
@@ -533,7 +546,7 @@ impl Driver {
         if page.ready {
             self.happens(Happens::Spoke, None, now, fx);
             if !page.only {
-                fx.push(Effect::Tell(format!("only(true, {})", self.radius)));
+                fx.push(self.only());
             }
             if let Some(session) = now.wants.awaits {
                 fx.push(Effect::Ready(session));
@@ -602,12 +615,15 @@ impl Driver {
 
 #[cfg(test)]
 mod tests {
+    use super::super::place::Rect;
     use super::super::reading::tests::snapshot;
     use super::super::reading::{Again, Song};
     use super::*;
 
     const ORIGIN: &str = "https://music.youtube.com";
     const RECT: Rect = Rect { x: 20.0, y: 50.0, width: 480.0, height: 270.0 };
+    const CLIP: Kept = Kept { rect: RECT, clip: true };
+    const COVER: Kept = Kept { rect: RECT, clip: false };
 
     struct Rig {
         driver: Driver,
@@ -631,7 +647,7 @@ mod tests {
         /// Load 7 (`snapshot()`) playing in its place.
         fn playing() -> Self {
             let mut rig = Rig::ready();
-            rig.on(Event::Place(Some(RECT)));
+            rig.on(Event::Place(Some(CLIP)));
             rig.now.wants.plays = true;
             rig.command(load(7));
             let fx = rig.reads(Some(snapshot()));
@@ -732,7 +748,7 @@ mod tests {
         // Loading: nothing of it is ready, or its script is not there yet.
         assert_eq!(rig.reads(Some(Snapshot { ready: false, only: false, ..idle() })), []);
         assert_eq!(rig.reads(None), []);
-        assert_eq!(rig.reads(Some(Snapshot { only: false, ..idle() })), [tell("only(true, 10)"), Effect::Ready(3)]);
+        assert_eq!(rig.reads(Some(Snapshot { only: false, ..idle() })), [tell("only(true, 10, true)"), Effect::Ready(3)]);
     }
 
     #[test]
@@ -759,21 +775,34 @@ mod tests {
     #[test]
     fn the_video_is_seen_in_its_place_until_another_song_is_asked_for() {
         let mut rig = Rig::ready();
-        rig.on(Event::Place(Some(RECT)));
+        rig.on(Event::Place(Some(CLIP)));
         rig.command(load(7));
         let before = with(|_, song| song.frame = false);
         assert!(!rig.reads(before).iter().any(|e| matches!(e, Effect::Move(_))), "no frame yet: the cover shows");
         let there = Bounds { x: 20, y: 50, width: 480, height: 270 };
         assert_eq!(rig.reads(Some(snapshot()))[0], Effect::Move(Some(there)));
         // The screen moves it at once, with no reading.
-        let moved = Rect { width: 640.0, height: 360.0, ..RECT };
+        let moved = Kept { rect: Rect { width: 640.0, height: 360.0, ..RECT }, ..CLIP };
         assert_eq!(rig.on(Event::Place(Some(moved))), [Effect::Move(Some(Bounds { width: 640, height: 360, ..there }))]);
         assert_eq!(rig.on(Event::Place(None)), [Effect::Move(None)]);
-        rig.on(Event::Place(Some(RECT)));
+        rig.on(Event::Place(Some(CLIP)));
         // Out of sight before the page hears of the next one.
         assert_eq!(rig.command(load(8)), [Effect::Move(None), tell(r#"load("lineaplay01", true, 1500, 8)"#)]);
         let mut rig = Rig::playing();
         assert_eq!(rig.command(PlayerCommand::Stop)[0], Effect::Move(None));
+    }
+
+    #[test]
+    fn over_the_cover_only_an_ad_is_seen_and_the_page_draws_nothing_else() {
+        let mut rig = Rig::playing();
+        rig.on(Event::Place(Some(CLIP)));
+        assert_eq!(rig.on(Event::Place(Some(COVER))), [Effect::Move(None), tell("only(true, 10, false)")], "the song has a clip, and it is not wanted");
+        assert_eq!(rig.on(Event::Place(None)), []);
+        assert_eq!(rig.on(Event::Place(Some(COVER))), []);
+        let there = Bounds { x: 20, y: 50, width: 480, height: 270 };
+        assert!(rig.reads(with(|_, song| song.ad = true)).contains(&Effect::Move(Some(there))));
+        assert!(rig.reads(Some(snapshot())).contains(&Effect::Move(None)));
+        assert_eq!(rig.on(Event::Place(Some(CLIP))), [Effect::Move(Some(there)), tell("only(true, 10, true)")]);
     }
 
     #[test]
@@ -1012,7 +1041,7 @@ mod tests {
         for (wants, says) in [
             (play, vec![tell("play()")]),
             (|rig| rig.command(PlayerCommand::Seek { position_ms: 9_000 }), vec![tell("seek(9000)")]),
-            (|rig| rig.on(Event::Place(Some(RECT))), vec![]),
+            (|rig| rig.on(Event::Place(Some(CLIP))), vec![]),
             (|rig| rig.on(Event::Seen), vec![]),
         ] as [(Wants, Vec<Effect>); 4] {
             let mut rig = Rig::asleep();
@@ -1241,7 +1270,7 @@ mod tests {
         assert!(!rig.driver.listens());
         assert_eq!(rig.on(Event::Seen), []);
         assert_eq!(rig.on(Event::Ended), [Effect::Close]);
-        for looked_at in [Event::Seen, Event::Place(Some(RECT)), Event::Rescaled, Event::Awaited] {
+        for looked_at in [Event::Seen, Event::Place(Some(CLIP)), Event::Rescaled, Event::Awaited] {
             assert_eq!(rig.on(looked_at.clone()), [], "{looked_at:?}");
         }
         assert!(!rig.driver.listens());
@@ -1354,7 +1383,7 @@ mod tests {
             Event::Command(PlayerCommand::Seek { position_ms: 9_000 }),
             Event::Command(PlayerCommand::Pause),
             Event::Command(PlayerCommand::Stop),
-            Event::Place(Some(RECT)),
+            Event::Place(Some(CLIP)),
             Event::Place(None),
             Event::Rescaled,
             Event::Document(url("https://music.youtube.com/")),
@@ -1432,7 +1461,7 @@ mod tests {
         let mut fx = Vec::new();
         for _ in 0..UNANSWERED {
             fx.extend(rig.on(Event::Seen));
-            fx.extend(rig.on(Event::Place(Some(RECT))));
+            fx.extend(rig.on(Event::Place(Some(CLIP))));
             fx.extend(rig.tick());
         }
         assert_eq!(fx, [Effect::Move(None), Effect::Reload(7), Effect::Open]);
