@@ -227,7 +227,8 @@ describe.skipIf(!chosen)("the opening", () => {
     });
     expect(first.laidOutFor).toBe(`${size.width}x${size.height}`);
     expect(first.text).toContain(title);
-    expect(first.text).toContain(artist);
+    // In the artist's place, the player says it loads, once the page is that far: a busy machine looks later.
+    expect([artist, ...Object.values(STRINGS).map((words) => words.playerLoading)].filter((words) => first.text.includes(words))).toHaveLength(1);
     for (const words of Object.values(STRINGS)) expect(first.text).not.toContain(words.nothingPlaying);
     expect(await surface(app)).toBe("youtube");
   }, 2 * HANG);

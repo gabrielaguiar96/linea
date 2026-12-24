@@ -52,7 +52,6 @@ export interface Answer {
 /** A piece of the song's audio, and what it comes in (`Heard` in audio.rs). */
 export interface Piece {
   stream: number;
-  id: string;
   mime: string;
   at: number;
   offsetMs: number;
@@ -63,8 +62,8 @@ export interface Piece {
   bytes: string;
 }
 export interface Heard {
-  document: number;
   shut: string | null;
+  last: { stream: number; over: boolean } | null;
   parts: Piece[];
 }
 
@@ -96,8 +95,7 @@ export interface Linea {
   pause: () => void;
   seek: (ms: number) => void;
   stop: () => void;
-  audio: (most: number, pieces: number) => Heard;
-  deaf: () => void;
+  audio: (load: number, n: number, at: number | null, most: number, pieces: number) => Heard | null;
   only: (on: boolean, radius: number) => void;
   home: (again: boolean) => number;
   more: () => number;
@@ -259,8 +257,9 @@ export async function openPage(options: Partial<PageOptions> = {}, script = true
       return new SourceBuffer();
     }
   }
+  class ManagedMediaSource extends MediaSource {} // as in WebKit
   class MediaSourceHandle {}
-  const globals = { ...dom.globals(), MediaSource, SourceBuffer, MediaSourceHandle, navigator, MouseEvent: FakeEvent, MediaMetadata: PageMetadata, Request: PageRequest, Response: PageResponse, ...browser };
+  const globals = { ...dom.globals(), MediaSource, ManagedMediaSource, SourceBuffer, MediaSourceHandle, navigator, MouseEvent: FakeEvent, MediaMetadata: PageMetadata, Request: PageRequest, Response: PageResponse, ...browser };
   const window: Record<string, any> = {
     ...globals,
     location: { origin },

@@ -91,6 +91,13 @@ jobs:
         with:
           name: linux-shot
           path: shot.png
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: app-linux-app-logs
+          path: target/e2e-logs
+          if-no-files-found: ignore
+          retention-days: 14
 
   # The audio sync end to end, with the real speech server and model: LRCLIB (a local fake) gives lyrics
   # 3 s late, and the app corrects them from the fixture's audio. Its own app instance, since the lyric
@@ -165,3 +172,10 @@ jobs:
         with:
           name: sync-linux-shot
           path: sync-shot.png
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: sync-linux-app-logs
+          path: target/e2e-logs
+          if-no-files-found: ignore
+          retention-days: 14
