@@ -230,6 +230,9 @@ pub(crate) enum CacheServeDecision {
     Evict { content_mismatch: bool },
 }
 
+/// Fewer lines than this are no song's lyrics by themselves: the title has to be in them.
+const LYRICS_MIN_LINES: usize = 4;
+
 pub(crate) fn cache_serve_decision(
     track: &LyricsTrackRequest,
     cache_key: &str,
@@ -242,7 +245,12 @@ pub(crate) fn cache_serve_decision(
         // Sem a trava, um doc degenerado persistido sob a chave certa era
         // servido primeiro a cada sessão e trancava a tela contra o doc bom
         // — o registro "probe" de 1 linha do LRCLIB, medido 2026-09-23.
+        // Só vale para um texto curto demais para ser a letra: o que não canta o
+        // próprio título ("Exhibitionism") entrou aqui por um acerto exato do
+        // LRCLIB (`lrclib_doc_fails_content_recall`), e era buscado de novo a
+        // cada vez que a música voltava (medido 2026-12-24).
         if !cached.lines.is_empty()
+            && cached.lines.len() < LYRICS_MIN_LINES
             && crate::types::song_title_recall(&track.title, cached) < 0.5
         {
             return CacheServeDecision::Evict {

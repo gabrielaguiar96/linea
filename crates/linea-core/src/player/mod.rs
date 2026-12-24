@@ -3,6 +3,7 @@
 
 mod intent;
 mod queue;
+mod same_line;
 mod source;
 #[cfg(test)]
 mod tests;
@@ -12,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::youtube::{Pair, ResultKind};
 
 pub use queue::{Queue, HISTORY_MAX};
+pub(crate) use same_line::HeardLines;
 pub(crate) use source::SOURCE;
 pub use source::{YouTubePlayer, END_ROOM_MS, MARKS_IN_A_ROW, PLAYING_SAVE_MS, RADIO_BATCH, RADIO_LOW, RADIO_RETRY_MS};
 
