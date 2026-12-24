@@ -38,7 +38,7 @@ import { along, cutAtTop, lineOn, nextStep, nextTop, preferMotion, saidStep, sai
 import { THE_CURE, lineaE2ELyrics } from "./lyrics-fake";
 import { SYNC_PILL_BAND } from "../../src/lib/syncPill";
 import { type Pill, PILL_PROBE, clear } from "./pill-probe";
-import { RECORDER, type Resize, between, resizes, windowIsWith } from "./resize-recorder";
+import { RECORDER, type Resize, between, quietWith, resizes, windowIsWith } from "./resize-recorder";
 import { CATALOG, startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
 import { okWith } from "./ctl-ok";
 import { cornerAt, insets, invoked as invokedIn, placedOnScreen } from "./screen-place";
@@ -160,13 +160,15 @@ async function playTheCure() {
   await ctlOk("wait", "--state", "found", "--timeout", String(HANG));
 }
 
-/** The regular window at `COLUMN`, on a system track's lyrics: they stay when the player stops. */
+/** The regular window at `COLUMN`, on a system track's lyrics: they stay when the player stops. The page is there too,
+ *  so a step marked from here on has none of the way here. */
 async function systemColumn() {
   await playTheCure();
   // The mini-player lets go first, to the size from before it: a mode opened sooner goes back to that one.
   expect(await until(async () => (await windowInfo()).height !== COMPACT_SIZES.idle.height)).toBe(true);
   expect(await windowAt(COLUMN)).toBe(true);
   expect(await surfaceIs("column")).toBe(true);
+  await quiet();
 }
 
 /** The mode open with a video playing, so with its frame up. */
@@ -250,6 +252,8 @@ async function rememberedAfter(width: number, height: number): Promise<{ width: 
 /** Every test starts here: no fake track, an empty queue, the mode closed and its remembered size back
  *  at its default, the bar released, and the window shown as the mini-player of nothing playing. */
 async function reset() {
+  // From before the window first moves: `quiet` then knows which size the page last heard of.
+  await evaluate(RECORDER);
   // A test that ran out of time let go of nothing.
   await ctlOk("hold", "--end");
   await ctlOk("fake", "--clear");
@@ -331,11 +335,9 @@ type Landing = { width: number; height: number };
 const now = async () => Number(await evaluate("Math.round(performance.now())"));
 const at = ([, w, h]: Resize, size: Landing) => w === size.width && h === size.height;
 
-/** No resize for `QUIET_MS`: whatever the last step caused is in, before the next step's mark, so a
- *  late event of one step is never counted in the next. */
-async function quiet(): Promise<void> {
-  expect(await until(async () => (await now()) - ((await resizes(evaluate)).at(-1)?.[0] ?? 0) >= QUIET_MS)).toBe(true);
-}
+/** Whatever the last step caused is in, before the next step's mark: a late event of one step is never counted in the
+ *  next. */
+const quiet = quietWith(until, evaluate, windowInfo, QUIET_MS);
 
 /** A step's own events until the window is at `end` (an event there), then quiet. */
 async function landsAt(from: number, end: Landing): Promise<void> {
@@ -1527,7 +1529,6 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
   test("a_mode_left_and_opened_again_at_once_moves_the_window_once_and_goes_back", async () => {
     await reset();
     await systemColumn();
-    await evaluate(RECORDER);
     const from = await now();
     await holding("before", async () => {
       await openMode();
@@ -1571,8 +1572,6 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     const opened = { width: PLAYER_DEFAULT[0], height: PLAYER_DEFAULT[1] };
     await openMode();
     expect(await laidOutAt(opened)).toBe(true);
-    // For `quiet`, below.
-    await evaluate(RECORDER);
     // The window goes back and the page has not heard of it yet: its resize events come late.
     await seeingLate(async () => {
       await ctlOk("player", "leave");
@@ -1622,7 +1621,6 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
 
   test("bar_to_player_and_back_keeps_the_bar_locked", async () => {
     await reset();
-    await evaluate(RECORDER);
     await add("lineaplay01");
     await ctlOk("player", "play", "0");
     expect(await playerIs("playing", "lineaplay01")).toBe(true);
@@ -1670,7 +1668,6 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
 
   test("mini_player_to_player_and_back", async () => {
     await reset();
-    await evaluate(RECORDER);
     try {
       await ctlOk("fake", "--title", "zzqx linea sem letra", "--artist", "Ninguém", "--duration", "180000", "--position", "0");
       await ctlOk("wait", "--state", "not-found", "--timeout", String(HANG));
@@ -1724,7 +1721,6 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     // Nothing playing (320 × 300), the search open (320 × 528): the window goes straight to the YouTube mode,
     // never back to 320 × 300 on the way.
     await reset();
-    await evaluate(RECORDER);
     await searchInUi("linea player");
     const open = { ...COMPACT_SIZES.open };
     expect(await windowIs(open)).toBe(true);
