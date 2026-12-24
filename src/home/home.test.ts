@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { arrowTo, coversIn, type HomeState, homeShows, homeTitle, SHEET, sheetBox } from "./home";
+import { arrowTo, begins, coversIn, type HomeState, homeShows, homeTitle, SHEET, sheetBox } from "./home";
 
 test("the_title_is_a_greeting_only_to_who_is_signed_in", () => {
   const at = (hour: number) => homeTitle(true, hour);
@@ -7,12 +7,23 @@ test("the_title_is_a_greeting_only_to_who_is_signed_in", () => {
   expect(homeTitle(false, 9)).toBe("homeTitle");
 });
 
+test("what_was_left_paused_is_nothing_playing_until_it_plays", () => {
+  const clock = (playing: boolean) => ({ positionMs: 0, durationMs: 1000, playing, rate: 1, capturedAtMs: 0 }) as never;
+  const tab = { title: "A video", videoId: null, player: null, clock: clock(false) };
+  expect(begins(false, { ...tab, title: null, clock: null })).toBe(false);
+  expect(begins(false, tab)).toBe(false);
+  expect(begins(false, { ...tab, clock: clock(true) })).toBe(true);
+  expect(begins(true, tab)).toBe(true); // paused after it played
+  expect(begins(true, { ...tab, title: null, clock: null })).toBe(false); // and gone: the next one begins anew
+  expect(begins(false, { ...tab, videoId: "lineaplay01" })).toBe(true); // Linea's own, loading or paused
+});
+
 test("how_many_covers_a_row_has", () => {
   expect([360, 439, 440, 599, 600, 712, 1280].map(coversIn)).toEqual([2, 2, 3, 3, 4, 4, 4]);
 });
 
 test("what_there_was_stays_whatever_failed", () => {
-  const home: HomeState = { shelves: [], signedIn: false, fresh: false, more: false, error: null };
+  const home: HomeState = { shelves: [], signedIn: false, fresh: false, more: false, error: null, stillIn: false };
   const shelves = [{ title: "One", items: [] }];
   expect([null, home, { ...home, error: "network" as const }, { ...home, shelves, error: "network" as const }, { ...home, shelves }].map(homeShows)).toEqual([
     "loading",

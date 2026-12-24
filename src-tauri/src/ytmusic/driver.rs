@@ -42,6 +42,8 @@ pub enum Event {
     Ended,
     /// What the page keeps changed under it, the account: it opens anew, with the song it had, or goes until it is wanted.
     Renewed,
+    /// What the page keeps is about to go: it goes first, whoever wants it, and comes back when it is needed.
+    Leaves,
     /// Somebody is about to ask for a song: the page opens now, with nobody waiting for it yet.
     Prepare,
     /// Who asked for the page, with no song, waits for it no more: it goes, unless it came up or somebody else wants it.
@@ -335,6 +337,8 @@ impl Driver {
             }
             Event::Ended => self.happens(Happens::Ended, None, now, &mut fx),
             Event::Renewed => self.happens(Happens::Renewed, None, now, &mut fx),
+            Event::Leaves if self.page == Page::None => {}
+            Event::Leaves => self.closes(&mut fx),
             Event::Prepare => self.happens(Happens::Needed, None, now, &mut fx),
             // Coming up includes the system's own "no network" page, which has the address asked for (WebKitGTK).
             Event::GivenUp => match self.page {
@@ -1020,6 +1024,16 @@ mod tests {
         rig.reads(Some(idle()));
         rig.now.wants.plays = false;
         assert_eq!(rig.on(Event::Renewed).last(), Some(&Effect::Close));
+    }
+
+    #[test]
+    fn a_page_that_leaves_is_gone_whoever_wants_it_and_the_next_need_opens_another() {
+        let mut rig = Rig::playing();
+        assert_eq!(rig.on(Event::Leaves), [Effect::Move(None), Effect::Close]);
+        assert_eq!(rig.on(Event::Leaves), []);
+        rig.now.wants.plays = false;
+        assert_eq!(rig.on(Event::Prepare), [Effect::Open]);
+        assert_eq!(rig.on(Event::Leaves), [Effect::Close], "one that is only coming too");
     }
 
     #[test]

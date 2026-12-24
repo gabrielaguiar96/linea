@@ -162,6 +162,38 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await plays(before.nowPlaying!.videoId!);
     await until("from there on", async () => ((await state()).positionMs ?? 0) > (before.positionMs ?? 0));
     expect(await surface()).toBe("home");
-    for (const secret of ["fake-account", "Pessoa Inventada", "Ouça de novo", "signin?", "ServiceLogin"]) expect(log()).not.toContain(secret);
+    signedInLog();
   }, 120_000);
+
+  test.if(shares)("signed_out_the_music_stops_and_the_home_is_nobodys", async () => {
+    const kept = () => readFileSync(join(process.env.LINEA_CACHE_DIR!, "home.json"), "utf8");
+    await until("the person's Home on the disk", async () => kept().includes("Ouça de novo"));
+    await ctlOk("click", "[data-action=account]");
+    await ctlOk("click", "[data-action=signOut]");
+    await until("silence", async () => ytmusic.sounds().every((sound) => sound.toMs !== null) && (await state()).player?.status.status === "paused");
+    const ms = await until("the invitation", async () => (await evaluate("String(document.querySelector('[data-home-invite]') !== null)")) === "true");
+    console.log(`MEASURE signed out, a Home of nobody's ${ms} ms later`);
+    expect(await titles()).toContain("Músicas para começar");
+    expect(await titles()).not.toContain("Ouça de novo");
+    expect(ytmusic.calls().at(-1)?.signedIn ?? false).toBe(false);
+    expect(kept()).not.toContain("Ouça de novo");
+    expect(log()).toContain("signed out of YouTube Music");
+    // The song waits where it was, and plays with no account.
+    const sounds = ytmusic.sounds().length;
+    await ctlOk("action", "play");
+    await until("it plays again", async () => ytmusic.sounds().length > sounds);
+    signedInLog();
+  }, 120_000);
+
+  // Where nothing is shared there is no account to leave, but the system's own calls are the same.
+  test.if(!shares)("signing_out_with_nothing_kept_answers", async () => {
+    await evaluate("(window.__TAURI_INTERNALS__.invoke('music_sign_out'), '')");
+    await until("signed out", async () => log().includes("signed out of YouTube Music"));
+    await until("a Home of nobody's", async () => (await titles()).length >= 2);
+  }, 120_000);
+
+  /** Nothing said of it has the account, its shelves or an address. */
+  function signedInLog() {
+    for (const secret of ["fake-account", "Pessoa Inventada", "Ouça de novo", "signin?", "ServiceLogin"]) expect(log()).not.toContain(secret);
+  }
 });

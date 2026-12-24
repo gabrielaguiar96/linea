@@ -1,6 +1,6 @@
 // The Home's rules: what Rust sends (`ytmusic/home.rs`), how many covers fit, and where the arrows go.
 import type { StringKey } from "../lib/i18n";
-import type { ResultKind } from "../lib/state";
+import { type ResultKind, transportPlaying, type ViewState } from "../lib/state";
 
 /** Rust `Opens`: a song or a video, or an album, a playlist or a mix. */
 export type Opens = { type: "video"; videoId: string; kind: ResultKind } | { type: "collection"; id: string };
@@ -22,6 +22,8 @@ export interface HomeState {
   fresh: boolean;
   more: boolean;
   error: "network" | "changed" | null;
+  /** The person signed out, and the account did not go. */
+  stillIn: boolean;
 }
 
 /** The window as it opens, and the least it may be there. */
@@ -57,6 +59,14 @@ export function sheetBox(of: { width: number; height: number }) {
   const [x, y] = [Math.round((of.width - width) / 2), Math.round((of.height - height) / 2)];
   return { x, y, width, height, page: { x, y: y + SHEET.head, width, height: height - SHEET.head - SHEET.foot } };
 }
+
+/**
+ * Whether there is music in the window: a track that played since it came (`began`), or Linea's own. One that was there
+ * paused as the app opened, as a video left in a browser's tab, is nothing playing: Linea opens at Home, says nothing of
+ * it there, and leaves Home once it plays. The same as Rust's `at_home` (`opening.rs`).
+ */
+export const begins = (began: boolean, view: Pick<ViewState, "title" | "videoId" | "player" | "clock">): boolean =>
+  view.title !== null && (began || view.videoId !== null || transportPlaying(view));
 
 /** What the screen shows under its title. */
 export function homeShows(home: HomeState | null): "shelves" | "failed" | "loading" {

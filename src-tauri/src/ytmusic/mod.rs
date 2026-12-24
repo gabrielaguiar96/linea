@@ -4,6 +4,7 @@
 pub mod account;
 mod audio;
 mod driver;
+mod forget;
 pub mod home;
 #[cfg(target_os = "linux")]
 pub mod native;
@@ -80,6 +81,8 @@ enum Order {
     /// Something happened to the sheet of this number (`None`: to the one there is), and where its place is now.
     Sheet(Option<u64>, account::Happens),
     SheetPlace(Rect),
+    /// The account's things go, with the page closed and nothing else done meanwhile (`account::music_sign_out`).
+    SignOut,
     Event(Event),
     /// Of the page's webview `n`: of one that is gone it says nothing.
     Of(u64, Event),
@@ -274,6 +277,7 @@ impl Worker {
             let event = tokio::select! {
                 order = inbox.recv() => match order {
                     Some(Order::Event(event)) => event,
+                    Some(Order::SignOut) => Event::Leaves,
                     Some(Order::Of(page, event)) if page == self.pages => event,
                     Some(Order::Of(..)) => continue,
                     Some(Order::Sheet(of, happens)) => {
@@ -317,10 +321,13 @@ impl Worker {
                 Event::Document(_) => self.audio.another_page(),
                 _ => {}
             }
-            let ticked = event == Event::Tick;
+            let (ticked, leaves) = (event == Event::Tick, event == Event::Leaves);
             for effect in self.driver.on(event, now) {
                 self.times.effect(&effect);
                 self.act(effect, &context);
+            }
+            if leaves {
+                self.signs_out().await;
             }
             if ticked && self.driver.hears() {
                 let words = self.audio.tick();

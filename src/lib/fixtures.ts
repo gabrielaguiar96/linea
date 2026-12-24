@@ -382,6 +382,7 @@ const HOME_SHELVES: HomeState = {
   fresh: true,
   more: false,
   error: null,
+  stillIn: false,
   shelves: [
     {
       title: "Escolhas rápidas",
@@ -516,6 +517,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   home: { ...HOME_BASE, name: "home" },
   "home-song": { ...HOME_BASE, name: "home-song", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true },
   "home-signed-in": { ...HOME_BASE, name: "home-signed-in", home: { ...HOME_SHELVES, signedIn: true } },
+  "home-still-in": { ...HOME_BASE, name: "home-still-in", home: { ...HOME_SHELVES, signedIn: true, stillIn: true } },
   "home-failed": { ...HOME_BASE, name: "home-failed", home: { ...HOME_SHELVES, shelves: [], error: "network" } },
   "home-sheet": { ...HOME_BASE, name: "home-sheet", signIn: "opening" },
   "home-sheet-failed": { ...HOME_BASE, name: "home-sheet-failed", signIn: "failed" },

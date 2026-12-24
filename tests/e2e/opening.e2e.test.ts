@@ -38,7 +38,7 @@ const HANG = 60_000;
 type Size = { width: number; height: number };
 type Window = Size & { visible: boolean; seenSizes?: [number, number, number][] };
 
-const track = ({ title, artist, durationMs }: FakeLyrics) => JSON.stringify({ title, artist, durationMs, positionMs: 15_000, playing: true });
+const track = ({ title, artist, durationMs }: FakeLyrics, playing: boolean) => JSON.stringify({ title, artist, durationMs, positionMs: 15_000, playing });
 const near = (a: Size, b: Size) => Math.abs(a.width - b.width) <= 1 && Math.abs(a.height - b.height) <= 1;
 /** The sizes one after another, each once in a row. */
 const steps = (sizes: Size[]) => sizes.filter((size, i) => i === 0 || !near(size, sizes[i - 1])).map(({ width, height }) => ({ width, height }));
@@ -46,8 +46,8 @@ const steps = (sizes: Size[]) => sizes.filter((size, i) => i === 0 || !near(size
 let ports = FIRST_PORT;
 const apps: { stop: () => Promise<void> }[] = [];
 
-/** Starts an app that opens with `playing`, over the saved `settings` and YouTube `queue`. */
-function start(options: { playing?: FakeLyrics; settings?: object; queue?: object } = {}) {
+/** Starts an app that opens with `playing` (or, `paused`, left there with nobody at it), over the saved `settings` and YouTube `queue`. */
+function start(options: { playing?: FakeLyrics; paused?: boolean; settings?: object; queue?: object } = {}) {
   const port = ports++;
   const bin = process.env.APP ?? process.env.LINEA_APP_BIN ?? join(import.meta.dir, `../../target/debug/linea${process.platform === "win32" ? ".exe" : ""}`);
   const config = mkdtempSync(join(tmpdir(), "linea-opening-config-"));
@@ -69,7 +69,7 @@ function start(options: { playing?: FakeLyrics; settings?: object; queue?: objec
     LINEA_ITUNES_URL: lyrics,
     LINEA_INNERTUBE_URL: lyrics,
   };
-  if (options.playing) env.LINEA_FAKE_TRACK = track(options.playing);
+  if (options.playing) env.LINEA_FAKE_TRACK = track(options.playing, !options.paused);
   const from = Date.now();
   const app = Bun.spawn([bin], { env, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
   const ctl = (...argv: string[]) => run(argv, { port }).catch(() => ({ code: -1, output: null }));
@@ -172,6 +172,35 @@ describe.skipIf(!chosen)("the opening", () => {
     expect(await sizeIs(app, TALL)).toBe(true);
   }, 2 * HANG);
 
+  test("what_was_left_paused_opens_at_home_which_says_nothing_of_it_until_it_plays", async () => {
+    const app = start({ playing: THE_CURE, paused: true });
+    await opensAt(app, "a paused tab", HOME_SIZE);
+    expect(await surface(app)).toBe("home");
+    const bar = async () => ((await app.ctl("eval", "String(!!document.querySelector('[data-home-song]'))")).output as { value: string }).value;
+    expect(await bar()).toBe("false");
+    await plays(app, THE_CURE);
+    expect(await sizeIs(app, TALL)).toBe(true);
+    // By the house the person stays, whatever another player does, until they choose.
+    expect((await app.ctl("click", "[data-action=home]")).code).toBe(0);
+    expect(await until(async () => (await surface(app)) === "home")).toBe(true);
+    expect(await bar()).toBe("true");
+    expect((await app.ctl("fake", "--clear")).code).toBe(0);
+    expect(await until(async () => (await bar()) === "false")).toBe(true);
+    await plays(app, THE_CURE);
+    expect(await until(async () => (await bar()) === "true")).toBe(true);
+    await Bun.sleep(700);
+    expect(await surface(app)).toBe("home");
+  }, 2 * HANG);
+
+  test("closed_as_a_bar_nothing_playing_opens_at_home_and_a_song_leads_to_the_bar", async () => {
+    const app = start({ settings: { dockLocked: true } });
+    await opensAt(app, "bar, nothing playing", HOME_SIZE);
+    expect(await surface(app)).toBe("home");
+    await plays(app, THE_CURE);
+    expect(await sizeIs(app, { width: TALL.width, height: DOCK_DEFAULT_HEIGHT })).toBe(true);
+    expect(await surface(app)).toBe("bar");
+  }, 2 * HANG);
+
   test("a_track_with_lyrics_opens_at_the_tall_size", async () => {
     const app = start({ playing: THE_CURE });
     await opensAt(app, "with lyrics", TALL);
@@ -198,7 +227,7 @@ describe.skipIf(!chosen)("the opening", () => {
   test("a_locked_bar_opens_as_a_bar", async () => {
     const settings = { dockLocked: true, twoColumns: true, lastWideSize: [700, 640] };
     const bar = { width: TALL.width, height: DOCK_DEFAULT_HEIGHT };
-    await opensAt(start({ settings }), "bar, nothing playing", bar);
+    await opensAt(start({ settings, playing: THE_CURE }), "bar, with lyrics", bar);
     // The bar has one size, with or without lyrics: it waits for no lookup.
     await opensAt(start({ settings, playing: SLOW_NO_LYRICS }), "bar, slow lookup", bar);
   }, 2 * HANG);
