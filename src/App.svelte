@@ -12,7 +12,7 @@
   import PlayingTwoCol from "./lib/PlayingTwoCol.svelte";
   import { activeLineId } from "./lib/activeLine";
   import { artworkDataUrl } from "./lib/artwork";
-  import { createFitSession } from "./player/fit";
+  import { createFitSession, near } from "./player/fit";
   import { COMPACT_DEBOUNCE_MS, compactSize, restoreStillValid } from "./lib/autoCompact";
   import { WIDTH_TWO_COLUMN_MIN } from "./lib/design";
   import { DOCK_DEFAULT_HEIGHT, nextLyricLine } from "./lib/dock";
@@ -198,7 +198,15 @@
 
   /** Every size the program gives the window (`window_size.rs`): what it grew never puts it past its screen, and
    *  a drag from before it is forgotten. Resolves with the size the window really took. */
-  const resize = (next: Size) => invoke<Size>("resize_window", { width: next.width, height: next.height });
+  function resize(next: Size): Promise<Size> {
+    askedSize = { ...next };
+    return invoke<Size>("resize_window", { width: next.width, height: next.height });
+  }
+  /** The size last asked for, until the page sees a resize. Hidden, the window takes it only once it is shown (GTK),
+   *  and `size` is still the one from before. */
+  let askedSize: Size | null = null;
+  /** The size the window has, or will have as soon as it is seen: what a later size goes back to. */
+  const windowSize = (): Size => ({ ...(askedSize ?? size) });
 
   /** The biggest window the screen holds, and whether the window can follow its content after a drag. */
   async function windowRoom(): Promise<{ room: Size; follows: boolean }> {
@@ -227,7 +235,7 @@
   function dock() {
     inWindow(async () => {
       // From the mini-player, the size to come back to is the one before it.
-      const tall: Size = compactApplied !== null && sizeBeforeCompact !== null ? sizeBeforeCompact : { ...size };
+      const tall: Size = compactApplied !== null && sizeBeforeCompact !== null ? sizeBeforeCompact : windowSize();
       if (compactApplied !== null) {
         compactApplied = null;
         await unfix();
@@ -293,11 +301,11 @@
           compactScreen = screen;
           if (from !== null && from.width === to.width && from.height === to.height) return;
           // The size to give back is the one before the mini-player, never one of its own.
-          if (from === null) sizeBeforeCompact = { ...size };
+          if (from === null) sizeBeforeCompact = windowSize();
           compactApplied = to;
           await fixCompact(from, to);
         } else if (!compact && compactApplied !== null) {
-          const restore = restoreStillValid(size, compactApplied) && !settings.dockLocked ? sizeBeforeCompact : null;
+          const restore = restoreStillValid(windowSize(), compactApplied) && !settings.dockLocked ? sizeBeforeCompact : null;
           compactApplied = null;
           await unfix();
           if (restore) await resize(restore);
@@ -327,6 +335,12 @@
   let fit: ReturnType<typeof createFitSession> | null = null;
   /** The mode's minimum on this system (`playerMinSize`), known when it opens. */
   let playerMin: Size = PLAYER_MIN_SIZE;
+  /** The window is the mode's: from the moment it is asked for its size until the leave starts giving it back. The
+   *  person may open, close and open again faster than the window follows, so an opening or a leave that is no
+   *  longer wanted when its turn comes (`inWindow`) does nothing, and the last one finds the window as it is. */
+  let playerWindow = false;
+  /** The size the window had in this stay, to remember: `null` until it took one (one hidden as it opened never does). */
+  let playerSize: Size | null = null;
 
   function startFit() {
     const appWindow = getCurrentWindow();
@@ -351,11 +365,20 @@
     inWindow(async () => {
       const appWindow = getCurrentWindow();
       const { room, follows } = await windowRoom();
+      // Left meanwhile: the window never was the mode's.
+      if (!inPlayer) return;
+      if (playerWindow) {
+        // Left and opened again before the leave had its turn: the window still is the mode's.
+        session.seed(playerSize ?? size, playerSize ?? size);
+        return;
+      }
       playerMin = playerMinSize(follows);
-      const { back, target } = playerEntry({ size, compact: compactApplied, sizeBeforeCompact, lastPlayerSize: settings.lastPlayerSize, min: playerMin, room });
+      const { back, target } = playerEntry({ size: windowSize(), compact: compactApplied, sizeBeforeCompact, lastPlayerSize: settings.lastPlayerSize, min: playerMin, room });
       sizeBeforePlayer = back;
       // Release the mini-player's fixed size, if any, before its rule could run again.
       compactApplied = null;
+      playerWindow = true;
+      playerSize = null;
       // The size, then the mode's minimum (in one step, and the minimum even if the resize fails).
       const real = await enterPlayerWindow(
         {
@@ -366,8 +389,9 @@
         target,
         playerMin,
       );
-      // Where the first drag starts from: only now is an event of the window this mode's.
-      session.seed(real);
+      // Only now is an event of the window this mode's; a drag that came meanwhile is followed from here.
+      if (near(target, real, 1)) playerSize ??= real;
+      session.seed(target, real);
     });
   }
 
@@ -377,8 +401,15 @@
     fit = null;
     leaveGuard = "leaving";
     inWindow(async () => {
+      // Opened again meanwhile: the window stays the mode's.
+      if (inPlayer) return;
+      if (!playerWindow) {
+        leaveGuard = "off";
+        return;
+      }
+      playerWindow = false;
       const appWindow = getCurrentWindow();
-      saveSettings({ ...settings, lastPlayerSize: playerSizeToKeep(size, playerMin) });
+      if (playerSize !== null) saveSettings({ ...settings, lastPlayerSize: playerSizeToKeep(playerSize, playerMin) });
       // Where to: still no lyrics, straight to the mini-player (one landing); else back where it came from.
       const exit = playerExit(sizeBeforePlayer, size, compactFor(surface, lyricsPhase, settingsLoaded) === true ? compactTarget() : null);
       sizeBeforePlayer = null;
@@ -465,6 +496,8 @@
     const onResize = () => {
       size = { width: window.innerWidth, height: window.innerHeight };
       fit?.resized({ ...size });
+      if (playerWindow) playerSize = { ...size };
+      askedSize = null;
       // Dragging the bar taller than a bar is leaving the bar; growing into the YouTube mode, and the
       // window still at the player's size while leaving it, are not.
       const after = resizeEvent({ surface, locked: settings.dockLocked, height: size.height, guard: leaveGuard });

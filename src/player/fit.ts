@@ -70,18 +70,21 @@ export interface FitOps {
   wait(ms: number): Promise<void>;
 }
 
-const near = (a: Size, b: Size, by: number) => Math.abs(a.width - b.width) <= by && Math.abs(a.height - b.height) <= by;
+/** The two are one size, give or take `by` pixels a side (a fractional scale rounds). */
+export const near = (a: Size, b: Size, by: number) => Math.abs(a.width - b.width) <= by && Math.abs(a.height - b.height) <= by;
 
 /**
- * One stay in the YouTube mode. `seed` starts it, with the size the window really has once the mode opened it:
- * where the first drag starts from. Before it nothing is followed and nothing is asked: an event then is the
- * regular window's, or the mode's own opening. `resized` takes every size the page sees after that, and `stop`
- * ends the stay: a fit still waiting never touches the window after it.
+ * One stay in the YouTube mode. `seed` starts it once the mode opened the window: with the size it `asked` for,
+ * where a drag starts from, and the `real` one the window had then. Before it nothing is asked and nothing is
+ * fitted: an event then may be the regular window's, or the opening's own size. The person may already be at the
+ * border, though, so `seed` asks too: a drag since the size the mode asked for (`pointer_pressed` remembers it,
+ * even released) is fitted as any other. `resized` takes every size the page sees, and `stop` ends the stay: a
+ * fit still waiting never touches the window after it.
  */
-export function createFitSession(ops: FitOps): { seed(size: Size): void; resized(size: Size): void; stop(): void } {
+export function createFitSession(ops: FitOps): { seed(asked: Size, real: Size): void; resized(size: Size): void; stop(): void } {
   let stopped = false;
   /** The last size seen, how many were, and the last one outside a drag: where the next drag starts from
-   *  (`null` before `seed`). */
+   *  (`null` before `seed`: the mode is opening). */
   let last: Size | null = null;
   let seen = 0;
   let settled: Size | null = null;
@@ -111,32 +114,38 @@ export function createFitSession(ops: FitOps): { seed(size: Size): void; resized
     }
   }
 
+  /** The window is at `size`: is it a drag? Then it is followed; else the next one starts there. */
+  function ask(size: Size): void {
+    const at = seen;
+    void ops
+      .pressed()
+      .catch(() => false)
+      .then((pressed) => {
+        if (stopped || dragging) return;
+        if (!pressed) {
+          if (at === seen) settled = size;
+          return;
+        }
+        dragging = true;
+        return follow(settled ?? size).catch(() => {
+          dragging = false;
+        });
+      });
+  }
+
   return {
-    seed(size) {
+    seed(asked, real) {
       if (stopped) return;
-      last = size;
-      settled = size;
+      settled = asked;
+      // The page may have seen a later size than the one the program read.
+      last ??= real;
+      ask(real);
     },
     resized(size) {
-      if (stopped || settled === null) return;
+      if (stopped) return;
       last = size;
       seen += 1;
-      if (dragging) return;
-      const at = seen;
-      void ops
-        .pressed()
-        .catch(() => false)
-        .then((pressed) => {
-          if (stopped || dragging) return;
-          if (!pressed) {
-            if (at === seen) settled = size;
-            return;
-          }
-          dragging = true;
-          return follow(settled ?? size).catch(() => {
-            dragging = false;
-          });
-        });
+      if (settled !== null && !dragging) ask(size);
     },
     stop() {
       stopped = true;
