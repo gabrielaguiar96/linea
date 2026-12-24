@@ -19,6 +19,7 @@ use linea_sync::asr::{OnDemandServer, Transcriber};
 use linea_sync::fetch::AudioFetcher;
 #[cfg(not(feature = "control"))]
 use linea_sync::fetch::{OnDemandYtDlp, SearchedAudio};
+use linea_sync::page::NoPage;
 use linea_sync::session::{self, SyncRequest, SyncUpdate};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc;
@@ -313,7 +314,7 @@ impl SyncProvider for AudioSync {
             video_id: request.video_id,
             detected_at: request.detected_at,
         };
-        let mut updates = session::run(request, playhead, self.fetcher.clone(), self.asr.clone(), self.cache.clone());
+        let mut updates = session::run(request, playhead, self.fetcher.clone(), Arc::new(NoPage), self.asr.clone(), self.cache.clone());
         let (tx, rx) = mpsc::channel(16);
         tokio::spawn(async move {
             loop {

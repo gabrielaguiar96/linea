@@ -55,7 +55,7 @@ describe("syncPill", () => {
     expect(syncPill(true, true, null, "en")).toBeNull();
     expect(syncPill(true, true, { status: "corrected" }, "pt-BR")).toBe("Sincronizada");
     expect(syncPill(true, true, { status: "corrected" }, "en")).toBe("Synced");
-    expect(syncPill(true, true, { status: "unavailable", reason: "no-equivalent" }, "pt-BR")).toBe("Tempo da fonte da letra");
+    expect(syncPill(true, true, { status: "unavailable", reason: "no-equivalent" }, "pt-BR")).toBe("Letra sem ajuste de tempo");
   });
 
   test("no lines, no pill", () => {

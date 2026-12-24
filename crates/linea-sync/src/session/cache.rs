@@ -1,8 +1,9 @@
-//! What sessions heard, kept per upload in `<cache>/sync/words/<video id>.json`: the words and
-//! the time ranges they cover, written after every chunk. A later session for the same video
-//! starts from there and only transcribes what is left. Also the sweep of what a session could
-//! not remove: temporary directories (Windows keeps a file open by the decoder from being deleted)
-//! and words files left half-written by a crash.
+//! What sessions heard, kept per upload in `<cache>/sync/words/<video id>.json`: the words and the
+//! time ranges they cover, written after every chunk heard in audio that is known to be the song's
+//! ([`Supply::sure`](super::supply::Supply::sure)), and never what was heard in any other. A later
+//! session for the same video starts from there and only transcribes what is left. Also the sweep of
+//! what a session could not remove: temporary directories (Windows keeps a file open by the decoder from
+//! being deleted) and words files left half-written by a crash.
 //!
 //! Blocking file I/O: callers run it on the blocking pool.
 
@@ -14,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use super::coverage::Coverage;
 use crate::align::Word;
+use crate::audio::{quiet_spans, Levels, FRAME_MS};
 
 /// The prefix of a session's temporary directory in `<cache>/sync/tmp`.
 pub(crate) const TMP_PREFIX: &str = "session-";
@@ -28,20 +30,41 @@ const STALE_AFTER: Duration = Duration::from_secs(60 * 60);
 /// server is not in `covered`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Heard {
-    /// The decoded audio's length; 0 until the audio was decoded once.
+    /// The audio's length; 0 until its end was heard or downloaded once. Never a guess: [`Heard::complete`]
+    /// goes by it.
     pub duration_ms: u64,
     pub covered: Coverage,
     pub words: Vec<Word>,
     /// Where the audio is quiet ([`crate::audio::quiet_spans`]), of all of it, whatever `covered`
-    /// says; `None` in what was kept before it was measured. The audio is not downloaded again only
-    /// for it: a session that still has something to hear measures it, any other goes on without.
+    /// says; `None` in what was kept before it was measured, or before all of it was there. The audio is
+    /// not downloaded again only for it: a session that still has something to hear measures it, any
+    /// other goes on without.
     pub quiet: Option<Vec<(u64, u64)>>,
+    /// Until all of the audio was there: how loud what there was of it is. Never written: only what was
+    /// heard in audio known to be the song's is, and that is all of it.
+    pub levels: Levels,
 }
 
 impl Heard {
     /// Every part of the audio was heard: no download is needed.
     pub(crate) fn complete(&self) -> bool {
         self.duration_ms > 0 && self.covered.complete(self.duration_ms)
+    }
+
+    /// Once there are levels for all of the audio, they give `quiet`, the same as measured on the whole
+    /// file.
+    pub(crate) fn measured(&mut self, levels: Levels) {
+        self.levels = levels;
+        let frames = (self.duration_ms / FRAME_MS as u64) as usize;
+        if let Some(all) = self.levels.get(..frames).filter(|all| self.duration_ms > 0 && all.iter().all(Option::is_some)) {
+            self.quiet = Some(quiet_spans(all));
+            self.levels = Levels::new();
+        }
+    }
+
+    /// Where the audio is known to be quiet.
+    pub(crate) fn quiet(&self) -> Vec<(u64, u64)> {
+        self.quiet.clone().unwrap_or_else(|| quiet_spans(&self.levels))
     }
 }
 
@@ -71,6 +94,10 @@ pub(crate) fn words_file(cache: &Path, video_id: &str) -> Option<PathBuf> {
 #[cfg(test)]
 pub(crate) static LOADED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
+/// Every path [`store`] wrote, in order (tests: how often a session writes what it heard).
+#[cfg(test)]
+pub(crate) static STORED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
 /// What was kept for this upload; `None` when there is nothing readable.
 pub(crate) fn load(path: &Path) -> Option<Heard> {
     #[cfg(test)]
@@ -81,6 +108,7 @@ pub(crate) fn load(path: &Path) -> Option<Heard> {
         covered: Coverage::from_spans(&stored.covered),
         words: stored.words.into_iter().map(|w| Word { text: w.text, start_ms: w.start_ms, end_ms: w.end_ms }).collect(),
         quiet: stored.quiet,
+        levels: Levels::new(),
     })
 }
 
@@ -88,6 +116,8 @@ pub(crate) fn load(path: &Path) -> Option<Heard> {
 /// never sees half a file, and two sessions writing at once never share a temporary file (the
 /// last rename wins).
 pub(crate) fn store(path: &Path, heard: &Heard) -> std::io::Result<()> {
+    #[cfg(test)]
+    STORED.lock().unwrap_or_else(|e| e.into_inner()).push(path.to_path_buf());
     let stored = Stored {
         duration_ms: heard.duration_ms,
         covered: heard.covered.spans().to_vec(),
