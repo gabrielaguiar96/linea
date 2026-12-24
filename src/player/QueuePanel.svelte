@@ -7,6 +7,7 @@
   import type { QueueItem, QueueOp } from "../lib/state";
   import { listFade } from "./listFade";
   import { UNPLAYABLE_REASONS, queueSections, upNextCount } from "./queue";
+  import { queueFollow } from "./queueFollow";
   import QueueRow from "./QueueRow.svelte";
 
   /**
@@ -18,7 +19,8 @@
    * when the queue was read) shows "YouTube video", its id and no thumbnail.
    *
    * "Played" and "Now playing" show only when they hold an item; "Up next · N" shows with any queue,
-   * even at N = 0. Every row keeps its index in the whole queue, the one the queue commands take.
+   * even at N = 0. It opens at "Now playing", the played ones above, and goes with the music until the
+   * person scrolls it (`queueFollow`). Every row keeps its index in the whole queue, the one the queue commands take.
    *
    * `intro` makes it the list in the lyrics' place when there are none (spec 10.2): "Up next · N" alone,
    * under that text, with the same rows and actions.
@@ -93,7 +95,7 @@
 {#if queue.length === 0}
   <StateMessage size="panel" title={t("queueEmpty")} />
 {:else}
-  <div class="queue" style:margin-top="{lead}px" use:listFade>
+  <div class="queue" style:margin-top="{lead}px" use:queueFollow use:listFade>
     {#if intro !== null}
       <p
         class="queue__intro"
@@ -127,6 +129,7 @@
 <style>
   /* One scroller for the three sections, whose ends melt where rows go on past them (`listFade`). */
   .queue {
+    position: relative; /* its sections' offset parent, for `queueFollow` */
     box-sizing: border-box;
     height: 100%;
     min-height: 0;
