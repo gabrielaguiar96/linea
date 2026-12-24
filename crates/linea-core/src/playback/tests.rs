@@ -1028,6 +1028,40 @@ async fn sync_never_rewrites_another_tracks_lyrics() {
     assert_eq!(state.lyrics.sync, None);
 }
 
+/// A song and its clip have one title and one artist, and each its own times.
+#[tokio::test(start_paused = true)]
+async fn the_correction_of_a_song_is_not_its_clips_nor_the_other_way_round() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    let recording = |id: &str| {
+        let mut np = now_playing("the cure", 63_000, 0, false);
+        np.video_id = Some(id.into());
+        fake.set(Some(np));
+    };
+    let shown = |state: AppState| times_of(&state.lyrics.document.unwrap());
+    let heard = |first: u64| vec![Some(first), Some(first + 6_000), Some(first + 12_000)];
+    recording("gqfCRqKDXrA");
+    found(&hub).await;
+    let song = sync.sessions()[0].clone();
+    deliver(&song, SyncEvent::Times(heard(57_000))).await;
+    deliver(&song, SyncEvent::Status(SyncStatus::Corrected)).await;
+    assert_eq!(shown(hub.state(0)), heard(57_000));
+
+    recording("OA2YUsJyQI0");
+    let state = found(&hub).await;
+    assert_eq!((state.lyrics.sync.clone(), shown(state)), (None, LRC.map(Some).to_vec()), "the clip's lyrics as they were found");
+    assert!(song.tx.send(SyncEvent::Times(heard(1_000))).await.is_err(), "the song's session went with it");
+    let clip = sync.sessions()[1].clone();
+    assert_eq!(clip.request.video_id.as_deref(), Some("OA2YUsJyQI0"));
+    assert_eq!(times_of(&LyricDocument { lines: clip.request.lines.clone(), ..synced_doc(&LRC) }), LRC.map(Some).to_vec(), "timed from what was found");
+    deliver(&clip, SyncEvent::Times(heard(69_000))).await;
+    assert_eq!(shown(hub.state(0)), heard(69_000));
+
+    recording("gqfCRqKDXrA");
+    let state = found(&hub).await;
+    assert_eq!((state.lyrics.sync.clone(), shown(state)), (None, LRC.map(Some).to_vec()));
+    assert_eq!(sync.sessions()[2].request.video_id.as_deref(), Some("gqfCRqKDXrA"));
+}
+
 #[tokio::test(start_paused = true)]
 async fn every_sync_update_needs_its_tracks_epoch() {
     let (hub, fake, _sync, _dir) = sync_hub(&LRC, true);

@@ -129,6 +129,9 @@ impl QueueItem {
             ResultKind::Song => ResultKind::Video,
             ResultKind::Video => ResultKind::Song,
         };
+        for segment in &mut pair.segments {
+            std::mem::swap(&mut segment.own_ms, &mut segment.pair_ms);
+        }
         self.unplayable = None;
         true
     }

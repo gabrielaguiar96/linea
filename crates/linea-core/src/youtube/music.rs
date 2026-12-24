@@ -10,7 +10,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use super::{byline_names, language_and_region, largest, length_ms, network, text_of, within, Pair, ResultKind, SearchError, SearchResult, Searcher, MAX_RESULTS, SEARCH_DEADLINE};
+use super::{byline_names, language_and_region, largest, length_ms, network, text_of, within, Pair, ResultKind, SearchError, SearchResult, Searcher, Segment, MAX_RESULTS, SEARCH_DEADLINE};
 
 pub const YOUTUBE_MUSIC_BASE_URL: &str = "https://music.youtube.com";
 /// The WEB_REMIX client version, fixed (the one music.youtube.com sent on 2026-12-15). The capture
@@ -187,10 +187,27 @@ pub(crate) fn described(entry: &Value) -> Option<(String, Details)> {
 
 /// The other recording of a song and its video (`playlistPanelVideoWrapperRenderer`); `None` when it is not one Linea plays.
 fn pair_in(entry: &Value) -> Option<Pair> {
-    let renderer = entry.pointer("/playlistPanelVideoWrapperRenderer/counterpart/0/counterpartRenderer/playlistPanelVideoRenderer")?;
+    let counterpart = entry.pointer("/playlistPanelVideoWrapperRenderer/counterpart/0")?;
+    let renderer = &counterpart["counterpartRenderer"]["playlistPanelVideoRenderer"];
     let kind = kind_of(video_type(&renderer["navigationEndpoint"]["watchEndpoint"])?)?;
     let (video_id, details) = panel(renderer)?;
-    Some(Pair { video_id, kind, duration_ms: Some(details.duration_ms), thumbnail_url: details.thumbnail_url })
+    let segments = segments_in(&counterpart["segmentMap"]);
+    Some(Pair { video_id, kind, duration_ms: Some(details.duration_ms), thumbnail_url: details.thumbnail_url, segments })
+}
+
+/// The stretches of a `segmentMap`, whose times are texts in milliseconds; some maps have no list.
+fn segments_in(map: &Value) -> Vec<Segment> {
+    let ms = |value: &Value| value.as_str()?.parse().ok();
+    let segments = map["segment"].as_array().into_iter().flatten();
+    segments
+        .filter_map(|one| {
+            Some(Segment {
+                own_ms: ms(&one["primaryVideoStartTimeMilliseconds"])?,
+                pair_ms: ms(&one["counterpartVideoStartTimeMilliseconds"])?,
+                length_ms: ms(&one["durationMilliseconds"])?,
+            })
+        })
+        .collect()
 }
 
 /// One `playlistPanelVideoRenderer` as (id, details); `None` without an id or without a length

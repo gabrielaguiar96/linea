@@ -10,7 +10,7 @@ import { HOME_SIZE } from "../../src/home/home";
 import { run } from "../../tools/linea-ctl";
 import { startLrclibFake } from "../media/lrclib-fake";
 import { startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
-import { CLIPS, GRID_TITLE, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
+import { CLIP_OPENING_MS, CLIPS, GRID_TITLE, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
 import { lineaE2ELyrics } from "./lyrics-fake";
 import { okWith } from "./ctl-ok";
 
@@ -258,20 +258,20 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await ctlOk("player", "play", String((await state()).player!.queue.findIndex((item) => item.videoId === "lineasong02")));
     await plays("lineasong02");
     await until("a while of it", async () => ((await state()).positionMs ?? 0) > 3_000);
-    const turns = async (view: string, id: string) => {
+    const turns = async (view: string, id: string, openingMs: number) => {
       const [from, at] = [(await state()).positionMs!, Date.now()];
       await until(`the choice of ${view}`, async () => (await evaluate(`String(document.querySelector('[data-view=${view}]') !== null)`)) === "true");
       await ctlOk("click", `[data-view=${view}]`);
       await plays(id);
-      const now = (await state()).positionMs!;
+      const now = (await state()).positionMs! - openingMs;
       expect(now).toBeGreaterThanOrEqual(from);
       expect(now - from).toBeLessThanOrEqual(Date.now() - at + 500);
       return (await state()).player!.queue.length;
     };
     const songs = (await state()).player!.queue.length;
-    expect(await turns("video", CLIPS.lineasong02)).toBe(songs);
+    expect(await turns("video", CLIPS.lineasong02, CLIP_OPENING_MS)).toBe(songs);
     expect((await state()).nowPlaying!.title).toBe("Linea song two");
-    expect(await turns("music", "lineasong02")).toBe(songs);
+    expect(await turns("music", "lineasong02", -CLIP_OPENING_MS)).toBe(songs);
     await ctlOk("click", "[data-action=home]");
     await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
   }, 120_000);

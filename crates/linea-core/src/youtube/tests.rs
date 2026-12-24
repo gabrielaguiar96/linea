@@ -275,20 +275,27 @@ fn a_song_with_its_video_is_read_from_the_wrapper() {
     // get_queue gives a song that has a video as the primary of a wrapper.
     let queue: serde_json::Value = serde_json::from_str(QUEUE_EXHIBITIONISM).unwrap();
     let song = queue["queueDatas"][0]["content"]["playlistPanelVideoRenderer"].clone();
-    let wrapped = |video_type: &str| serde_json::json!({"queueDatas": [{"content": {"playlistPanelVideoWrapperRenderer": {
+    let mapped = |video_type: &str, map: serde_json::Value| serde_json::json!({"queueDatas": [{"content": {"playlistPanelVideoWrapperRenderer": {
         "primaryRenderer": {"playlistPanelVideoRenderer": song},
         "counterpart": [{"counterpartRenderer": {"playlistPanelVideoRenderer": {"videoId": "other", "lengthText": {"runs": [{"text": "3:38"}]},
-            "navigationEndpoint": {"watchEndpoint": {"watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": video_type}}}}}}}]}}}]});
-    let of = |video_type: &str, kind| {
-        let details = details_in(&wrapped(video_type)).unwrap();
+            "navigationEndpoint": {"watchEndpoint": {"watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": video_type}}}}}}, "segmentMap": map}]}}}]});
+    let pair = |video_type: &str, map, kind| {
+        let details = details_in(&mapped(video_type, map)).unwrap();
         assert_eq!(details.keys().collect::<Vec<_>>(), ["FbuYgl5iMrA"], "the primary only, matched by id");
         details["FbuYgl5iMrA"].result("FbuYgl5iMrA".into(), kind).pair
     };
-    let clip = Pair { video_id: "other".into(), kind: ResultKind::Video, duration_ms: Some(218_000), thumbnail_url: None };
+    let of = |video_type: &str, kind| pair(video_type, serde_json::Value::Null, kind);
+    let clip = Pair { video_id: "other".into(), kind: ResultKind::Video, duration_ms: Some(218_000), thumbnail_url: None, segments: vec![] };
     assert_eq!(of("MUSIC_VIDEO_TYPE_OMV", ResultKind::Song), Some(clip));
     assert_eq!(of("MUSIC_VIDEO_TYPE_ATV", ResultKind::Song), None, "another song is no clip of it");
     assert_eq!(of("MUSIC_VIDEO_TYPE_PODCAST_EPISODE", ResultKind::Song), None, "nothing Linea plays");
     assert_eq!(details_in(&serde_json::json!({"nothing": []})), Err(SearchError::Changed));
+    // Its map: the times are texts, and one that is no time takes only its stretch with it. Some maps have no list.
+    let one = |own: &str, pair: &str, length: &str| serde_json::json!({"primaryVideoStartTimeMilliseconds": own, "counterpartVideoStartTimeMilliseconds": pair, "durationMilliseconds": length});
+    let segments = |map| pair("MUSIC_VIDEO_TYPE_OMV", map, ResultKind::Song).unwrap().segments;
+    let (first, third) = (Segment { own_ms: 0, pair_ms: 12_000, length_ms: 60_000 }, Segment { own_ms: 60_000, pair_ms: 92_000, length_ms: 50_000 });
+    assert_eq!(segments(serde_json::json!({"segment": [one("0", "12000", "60000"), one("1", "-5", "60000"), one("60000", "92000", "50000")]})), [first, third]);
+    assert_eq!(segments(serde_json::json!({})), []);
 }
 
 #[tokio::test]

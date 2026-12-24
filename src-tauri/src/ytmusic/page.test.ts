@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ACCOUNT_NAME, CLIPS, homeSections, moreShelves } from "../../../tests/media/ytmusic-fake";
+import { ACCOUNT_NAME, CLIP_OPENING_MS, CLIPS, homeSections, moreShelves } from "../../../tests/media/ytmusic-fake";
 import { openPage, ORIGIN, POLL_MS, type Page, type Snapshot } from "../../../tests/media/ytmusic-page";
 
 const [ONE, TWO, SONG] = ["lineaplay01", "lineaplay02", "lineasong01"];
@@ -1304,7 +1304,8 @@ describe("what the page gives", () => {
     const entries = got.contents.singleColumnMusicWatchNextResultsRenderer.tabbedRenderer.watchNextTabbedResultsRenderer.tabs[0].tabRenderer.content.musicQueueRenderer.content.playlistPanelRenderer.contents;
     const { playlistPanelVideoWrapperRenderer: both } = entries.find((entry: object) => "playlistPanelVideoWrapperRenderer" in entry);
     expect([both.primaryRenderer.playlistPanelVideoRenderer.videoId, ...both.counterpart.map((one: any) => one.counterpartRenderer.playlistPanelVideoRenderer.videoId)]).toEqual(["lineasong02", CLIPS.lineasong02]);
-    expect(Object.keys(both.counterpart[0])).toEqual(["counterpartRenderer"]);
+    expect(Object.keys(both.counterpart[0])).toEqual(["counterpartRenderer", "segmentMap"]);
+    expect(both.counterpart[0].segmentMap.segment).toEqual([{ primaryVideoStartTimeMilliseconds: "0", counterpartVideoStartTimeMilliseconds: String(CLIP_OPENING_MS), durationMilliseconds: "20000" }]);
     expect(JSON.stringify(got)).not.toContain("tracking");
   });
 
