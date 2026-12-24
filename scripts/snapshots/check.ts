@@ -152,10 +152,10 @@ export function hardCuts(boxes: { label: string; fade?: Box["fade"]; rows?: Rect
 
 /**
  * What the column's next line must show (`Shot.next`, spec 5.2(1)): `{ aux }`, its text and its first `aux`
- * aux lines whole above the bottom fade (its other aux lines not drawn); `"gone"`, nothing of it (a current
- * line so tall that the next one cannot end above the scroller).
+ * aux lines whole above the bottom fade (its other aux lines not drawn); `"melts"`, a next line
+ * that cannot end above the scroller: its rows that fit show, and the one at the end melts there, never a hole.
  */
-export type NextLine = { aux: number } | "gone";
+export type NextLine = { aux: number } | "melts";
 
 /**
  * Where the column's next line breaks `want`, one line each. `boxes` are the marked boxes in the page's
@@ -180,12 +180,14 @@ export function nextLineFailures(boxes: { label: string; role: string; fade?: Bo
   }
   const drawn = after.filter((line) => line.text.rows!.some(shown));
   const out: string[] = [];
-  if (want === "gone") {
-    for (const line of drawn) out.push(`next line: ${line.text.label} shows, but the next line and those after it must be gone`);
-    return out;
-  }
   const [next, ...rest] = drawn;
   if (!next) return ["next line: not drawn"];
+  if (want === "melts") {
+    const end = fade.y + fade.height;
+    if (next.text.rows!.every(whole)) out.push(`next line: ${next.text.label} fits whole, but the shot is made for one that does not`);
+    if (!next.text.rows!.some((row) => row.y + row.height <= end + CUT_TOLERANCE)) out.push(`next line: no row of ${next.text.label} shows whole`);
+    return out;
+  }
   for (const box of [next.text, ...next.aux]) {
     for (const row of box.rows!) {
       if (!whole(row)) out.push(`next line: ${box.label} has a row ending ${round(row.y + row.height - (fade.y + fade.height - fade.bottom))} px into the bottom fade`);

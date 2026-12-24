@@ -478,11 +478,14 @@ describe("a linha seguinte da coluna", () => {
     expect(nextLineFailures(lines, { aux: 0 })).toEqual(["next line: after, after the next line, shows in part"]);
   });
 
-  test("a_next_line_that_must_be_gone_fails_when_drawn", () => {
-    // `playing-long`: a current line on six rows; a next line drawn in the scroller fails, one scrolled past its end does not count.
-    const tall = box("current", "current", 160.3, 6);
-    expect(nextLineFailures([tall, box("next", "inactive", 389.1, 2)], "gone")).toEqual(["next line: next shows, but the next line and those after it must be gone"]);
-    expect(nextLineFailures([tall, box("after", "inactive", 460, 2)], "gone")).toEqual([]);
+  test("a_next_line_with_no_room_for_all_of_it_shows_the_rows_that_fit", () => {
+    // `playing-square`: a current line on three rows; the next one's third row crosses the scroller's end.
+    const tall = box("current", "current", 199.6, 3);
+    const next = (y: number, n: number) => box("next", "inactive", y, n);
+    expect(nextLineFailures([tall, next(360, 3)], "melts")).toEqual([]);
+    expect(nextLineFailures([tall], "melts")).toEqual(["next line: not drawn"]);
+    expect(nextLineFailures([tall, next(425, 2)], "melts")).toEqual(["next line: no row of next shows whole"]);
+    expect(nextLineFailures([tall, next(322, 1)], "melts")).toEqual(["next line: next fits whole, but the shot is made for one that does not"]);
   });
 });
 

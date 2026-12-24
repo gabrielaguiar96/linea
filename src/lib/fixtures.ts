@@ -137,6 +137,15 @@ const LONG_LINES: FixtureLine[] = [PFB_LINES[0], PFB_LINES[1], { ...PFB_LINES[2]
 /** A linha atual de 60 caracteres, que quebra em três fileiras a 30 px na coluna de 380. */
 const THREE_ROW_LINES: FixtureLine[] = [PFB_LINES[0], PFB_LINES[1], { ...PFB_LINES[2], text: "Everything falls into place when the whole choir sings along" }, PFB_LINES[3], PFB_LINES[4]];
 
+/** Todas as linhas em duas ou três fileiras a 40 px, o maior corpo: numa janela quadrada a seguinte não cabe inteira. */
+const SQUARE_LINES: FixtureLine[] = [
+  PFB_LINES[0],
+  { ...PFB_LINES[1], text: "Everyone is coming home before the winter" },
+  { ...PFB_LINES[2], text: "Everything falls into place when the whole choir sings" },
+  { ...PFB_LINES[3], text: "Nobody in the room remembers how the season began before" },
+  PFB_LINES[4],
+];
+
 /** A linha atual que quebra em quatro fileiras a 22 px na janela mínima do modo YouTube (480 px): 104 px, a área toda da letra. */
 const FOUR_ROW_LINES: FixtureLine[] = [
   PFB_LINES[0],
@@ -459,6 +468,8 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   },
   /** A linha atual em três fileiras: a seguinte inteira, e o fade começa embaixo dela. */
   "playing-three-rows": { ...BASE, name: "playing-three-rows", cover: COVERS.dark, lines: THREE_ROW_LINES },
+  /** Uma coluna numa janela quadrada: as linhas vão da barra de cima ao bloco de baixo e somem aos poucos nas duas pontas. */
+  "playing-square": { ...BASE, name: "playing-square", cover: COVERS.dark, lines: SQUARE_LINES },
   /** Letra da direita para a esquerda: cada linha alinha ao início dela (`dir="auto"`). */
   "playing-rtl": { ...BASE, name: "playing-rtl", cover: COVERS.dark, lines: RTL_LINES },
   /** Tocando, lado a lado (tela 2, 820×560): a capa nítida à esquerda e a letra grande à direita. */

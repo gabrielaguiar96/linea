@@ -160,13 +160,8 @@ describe("the backdrop by surface", () => {
     const withAux = columnBottom(aux, view, 71, 1)!;
     expect(withAux).toEqual({ bottom: 9, aux: 1, hidden: [] });
     expect(end(aux[1].slice(0, 3)) - NEXT_SLACK).toBeLessThanOrEqual(355 - withAux.bottom);
-    // A current line on six rows (`playing-long`, its top held under the top fade at 71): the next line
-    // would cross the scroller's end, so it is gone whole, and the fade stops short of the current line.
-    const long = [line(71, 6), line(71 + 6 * ROW + GAP, 2), line(71 + 8 * ROW + 2 * GAP, 2)];
-    const alone = columnBottom(long, view, 71, 1)!;
-    expect(alone).toEqual({ bottom: Math.floor(355 - end(long[0])), aux: 0, hidden: [1] });
-    // One on nine rows leaves less than the default fade: the fade shortens, and the line is whole down to its end.
-    expect(columnBottom([line(0, 9), line(9 * ROW + GAP, 2)], view, 71, 1)).toEqual({ bottom: Math.floor(355 - 9 * ROW), aux: 0, hidden: [1] });
+    // A current line so tall that the next one crosses the scroller's end: that one melts there, as in the other forms.
+    expect(columnBottom([line(71, 6), line(71 + 6 * ROW + GAP, 2), line(71 + 8 * ROW + 2 * GAP, 2)], view, 71, 1)).toBeNull();
     // A taller window: a line after the next one that ends above the fade stays, whole.
     expect(columnBottom(column(2, 0, 2, 2), { top: 0, height: 555 }, 71, 1)).toEqual({ bottom: 71, aux: 0, hidden: [] });
     // No next line, or one above the view (a hand scroll): the default rules.

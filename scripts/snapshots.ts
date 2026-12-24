@@ -171,7 +171,7 @@ for (const shot of shots) {
       ...(shot.dom ? domFailures(shot.dom, await evaluate<DomFound[]>(page.send, DOM_FACTS(shot.dom))) : []),
       ...(shot.next ? nextLineFailures(found, shot.next) : []),
       ...aboveLineFailures(lyrics, shot.above),
-      ...(player ? topGapFailures(lyrics) : []),
+      ...(player || shot.group === "column" ? topGapFailures(lyrics) : []),
       ...rowTextFailures(await evaluate<RowText[]>(page.send, ROW_TEXTS)),
       ...(shot.first ? firstLineFailures(lyrics, shot.first) : []),
       ...emptyBandFailures(player, BESIDE_PILL_TOP),
