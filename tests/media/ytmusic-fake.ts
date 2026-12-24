@@ -373,7 +373,7 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
       if (from in COOKIES) return Response.redirect(`${page}/back?from=${from}`, 303);
       const body = await innertubeBody(req).catch(() => null);
       if (url.pathname === "/fake/sound") {
-        said.push(body);
+        if (body !== null) said.push(body); // cut short: its page is going, and the next one says so (above)
         return new Response(null, { status: 204 });
       }
       const answer = innertubeAnswer(url.pathname, body ?? {}, signedIn, pictures ?? url.origin, url.searchParams.get("continuation"));
