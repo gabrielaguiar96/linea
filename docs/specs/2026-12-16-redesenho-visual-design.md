@@ -295,7 +295,7 @@ O dono testou o modo YouTube a 960 × 600 e disse: "tem muito espaço vazio aind
 
 ### 10.4 Medidas acertadas na implementação
 
-- **Arrasto durante a abertura:** quem puxa a borda enquanto o modo ainda abre tem o mesmo ajuste ao soltar, a partir do tamanho em que o modo abriu. Antes, a janela ficava no tamanho do arrasto, com a faixa vazia.
+- **Arrasto durante a abertura:** quem puxa a borda enquanto o modo ainda abre tem o mesmo ajuste ao soltar, a partir do tamanho em que o modo abriu. Antes, a janela ficava no tamanho do arrasto, com a faixa vazia. Um clique sem arrasto nunca ajusta nada.
 - **Abrir, fechar e reabrir em seguida:** a janela só se move para o último pedido. O tamanho lembrado do modo é o que a janela teve nele, nunca o da janela normal, e sair dele volta ao tamanho de antes, mesmo que a janela tenha sido escondida no modo.
 - **Lado a lado a 700 px:** o desenho deixa 22% da altura vazia embaixo, acima do limite de 10% da 10.3. Vale o limite: a capa cresce (288 px, no lugar de 256) e fica mais baixa. Janela com 640 px ou mais, mas quase quadrada ou alta demais para isso, fica na coluna.
 - **Janela muito grande e quase 4:3** (mais de 1250 px de largura, mais alta que a disposição embaixo com o vídeo na largura toda): a letra vai para embaixo. Ao lado, por mais que o painel cedesse, sobrariam mais de 10%.

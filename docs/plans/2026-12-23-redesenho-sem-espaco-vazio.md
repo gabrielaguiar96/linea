@@ -61,9 +61,9 @@
 
 **Interfaces — Consumes:** Task 1. **Produces:**
 - `fitPlayer(from: Size, to: Size): Size`: o tamanho ajustado depois de um arrasto de `from` a `to`.
-- `createFitSession(ops: { pressed(): Promise<boolean>; bounds(): Promise<Size>; locked(): Promise<boolean>; resize(s: Size): Promise<void>; wait(ms: number): Promise<void> }): { resized(size: Size): void; stop(): void }`
-- comando Tauri `pointer_pressed() -> bool`: macOS `NSEvent::pressedMouseButtons`, Windows `GetAsyncKeyState(VK_LBUTTON)`, Linux o estado do ponteiro no GDK (`false` onde o compositor não diz).
-- controle: `linea-ctl window --drag WxH`, que redimensiona com `pointer_pressed` forçado a verdadeiro e depois o solta. Só com a feature `control`.
+- ~~`createFitSession`~~ (saiu em 2026-12-23): o estado da janela do modo é um módulo puro, `src/player/modeWindow.ts`, com um passo para cada coisa que pode acontecer.
+- comando Tauri `window_now()` (no lugar de `pointer_pressed`): o tamanho real, a área útil, se a pessoa arrastou a borda desde a última leitura e se o botão está apertado agora. O botão vem do macOS por `NSEvent::pressedMouseButtons`, do Windows por `GetAsyncKeyState(VK_LBUTTON)` e do Linux pelo ponteiro no GDK (`false` onde o compositor não diz).
+- controle: `linea-ctl window --drag WxH`, que redimensiona com o botão dado como apertado e depois o solta. Só com a feature `control`.
 
 - [ ] **Step 1: testes que falham** em `fit.test.ts`:
   - `fitPlayer({960,480},{1100,480})` dá altura `besideHeight(1100)`; `{960,480}→{1100,700}` também.

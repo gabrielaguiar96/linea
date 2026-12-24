@@ -1,8 +1,8 @@
 // Which surface the window shows, from its size and the lyrics: one rule, in one place (the old UI
 // spread it over three files, and that is what made it "totally different").
-import { restoreStillValid, wantsCompact } from "./autoCompact";
+import { wantsCompact } from "./autoCompact";
 import { WIDTH_TWO_COLUMN_MIN } from "./design";
-import { dockLockAfterResize, isDockSurface } from "./dock";
+import { isDockSurface } from "./dock";
 import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
 import type { LyricsStatus } from "./state";
 import { fitPlayer } from "../player/fit";
@@ -61,77 +61,13 @@ export interface WindowSettings {
   lastPlayerSize: [number, number] | null;
 }
 
-/**
- * The bar lock after a resize: dragging the bar taller than a bar leaves it, but never in the
- * YouTube mode (growing from the bar to the player's size must not forget the bar it came from),
- * nor while `leaving` it: the surface is the bar again before the window is, and a resize event
- * still at the player's size (whenever it comes) is not the owner dragging the bar taller.
- */
-export function dockLockOnResize(surface: Surface, locked: boolean, height: number, leaving = false): boolean {
-  if (surface === "youtube" || leaving) return locked;
-  return dockLockAfterResize(locked, height);
-}
-
-/**
- * Whether leaving the YouTube mode is over at `size`: there was no size to go back to, or the
- * window already is at the one it goes back to.
- */
-export function leaveLanded(size: Size, back: Size | null): boolean {
-  return back === null || restoreStillValid(size, back);
-}
-
-/**
- * The bar lock's guard while leaving the YouTube mode (the surface is the bar again before the
- * window is): `leaving` from the leave until the resize back is asked, then `requested` through
- * the first resize event after that request, whatever its size. That event is the window landing
- * back or, when the window manager refuses the resize, its answer or the owner's first drag: it
- * never unlocks, and it ends the guard. The guard never waits for the window to reach a size.
- */
-export type LeaveGuard = "off" | "leaving" | "requested";
-
-/** The guard once the resize back is asked at `size`: none when no resize happens (nowhere to go
- *  back to, or already there), since no event would end it. */
-export function leaveGuardAfterRequest(size: Size, back: Size | null): LeaveGuard {
-  return leaveLanded(size, back) ? "off" : "requested";
-}
-
-/** One resize event under the guard: whether it is `guarded` (it cannot unlock the bar), and the guard after it. */
-export function resizeUnderLeaveGuard(guard: LeaveGuard): { guarded: boolean; next: LeaveGuard } {
-  if (guard === "off") return { guarded: false, next: "off" };
-  return { guarded: true, next: guard === "requested" ? "off" : "leaving" };
-}
-
-/**
- * One DOM `resize` as the page takes it: the leave guard moves on, and the bar lock holds or is left
- * (`dockLockOnResize`). An event at the size the window already had (an echo, seen once on Windows)
- * is one of these like any other: at a bar's height it never unlocks.
- */
-export function resizeEvent(input: { surface: Surface; locked: boolean; height: number; guard: LeaveGuard }): { locked: boolean; guard: LeaveGuard } {
-  const { guarded, next } = resizeUnderLeaveGuard(input.guard);
-  return { locked: input.locked && dockLockOnResize(input.surface, true, input.height, guarded), guard: next };
-}
-
-/**
- * Leaving the mode's window: where it goes, decided once, at the leave. With nothing playing or a track
- * with no lyrics, straight to the mini-player that screen has (`compact`, `compactSize`'s; `null` when the
- * window is not one), keeping the size it came back from (`compactFrom`, the
- * size the mini-player gives back when lyrics come); going to that size first and letting the
- * mini-player's rule shrink it after was two landings (measured: 960 × 600 → 600 × 600 → the mini-player).
- * Otherwise back to where the mode was entered from (`back`), if anywhere.
- */
-export function playerExit(back: Size | null, size: Size, compact: Size | null): { target: Size | null; compactFrom: Size | null } {
-  if (compact) return { target: { ...compact }, compactFrom: back ?? { ...size } };
-  return { target: back, compactFrom: null };
-}
-
 /** The smallest window outside the YouTube mode and the mini-player (the bar and the mini-player must fit). */
 export const WINDOW_MIN_SIZE: Size = { width: 320, height: 54 };
 
 /** The window calls the page makes, in its own sizes. */
 export interface PlayerWindowOps {
   setMaxSize(size: Size | null): Promise<void>;
-  /** Answers with the size the window really took (`resize_window`). */
-  setSize(size: Size): Promise<Size>;
+  setSize(size: Size): Promise<void>;
   setMinSize(size: Size): Promise<void>;
 }
 
@@ -141,13 +77,13 @@ export interface PlayerWindowOps {
  * The size first: the target is never below the minimum (`playerSizeToKeep`), so the window lands in
  * one step, where a minimum raised first grows it on its own on macOS (measured: 600 × 70 → 600 × 520
  * → 600 × 600). The minimum (`playerMinSize`) is applied even when the resize fails, so the player never goes
- * without it. Resolves with the size the window really took.
+ * without it.
  */
-export async function enterPlayerWindow(ops: PlayerWindowOps, target: Size, min: Size): Promise<Size> {
+export async function enterPlayerWindow(ops: PlayerWindowOps, target: Size, min: Size): Promise<void> {
   try {
     await ops.setMaxSize(null);
     await ops.setMinSize(WINDOW_MIN_SIZE);
-    return await ops.setSize(target);
+    await ops.setSize(target);
   } finally {
     await ops.setMinSize(min);
   }

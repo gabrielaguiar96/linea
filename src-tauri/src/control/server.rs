@@ -66,6 +66,9 @@ pub enum ControlRequest {
     /// Minimizes the window as the person's minimize does: nothing tells the player, which learns it
     /// from the ticker's watch of the window, as for any change the OS makes.
     WindowMinimize,
+    /// Whether `resize_window` is held, and the hold itself (`hold.rs`); `None` lets go.
+    HoldGet,
+    HoldSet(Option<super::hold::At>),
     /// The YouTube Music search (`player_search`).
     PlayerSearch(String),
     /// A change to the queue, through `player_queue`'s own path (a play pauses the system player first).
@@ -186,6 +189,8 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
             WindowBody::Minimize { minimize: true } => Ok(ControlRequest::WindowMinimize),
             WindowBody::Minimize { minimize: false } => Err(RouteError::BadRequest("only {\"minimize\": true} minimizes the window".into())),
         },
+        ("GET", Some("hold")) => Ok(ControlRequest::HoldGet),
+        ("POST", Some("hold")) => serde_json::from_str(body).map(ControlRequest::HoldSet).map_err(bad),
         ("POST", Some("player/search")) => serde_json::from_str::<SearchBody>(body).map(|b| ControlRequest::PlayerSearch(b.query)).map_err(bad),
         ("POST", Some("player/queue")) => serde_json::from_str::<QueueOp>(body).map(ControlRequest::PlayerQueue).map_err(bad),
         ("POST", Some("player/add")) => {
@@ -287,6 +292,11 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             Some(Ok(())) => (204, String::new()),
             _ => (500, r#"{"error":"window not minimized"}"#.into()),
         },
+        Ok(ControlRequest::HoldGet) => (200, serde_json::json!({ "resizeHeld": super::hold::held() }).to_string()),
+        Ok(ControlRequest::HoldSet(at)) => {
+            super::hold::set(at);
+            (204, String::new())
+        }
         Ok(ControlRequest::PlayerSearch(query)) => match tauri::async_runtime::block_on(search(&context, &query)) {
             Ok(results) => (200, serde_json::json!({ "results": results }).to_string()),
             Err(code) => (502, serde_json::json!({ "error": code }).to_string()),
@@ -320,9 +330,7 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             }
         }
         Ok(ControlRequest::WindowSet { width, height }) => {
-            // As a size the program gives: no drag from before it counts.
-            crate::pointer::forget_drag();
-            if set_window_size(app, width, height) {
+            if app.get_webview_window("main").is_some_and(|w| crate::window_size::give(&w.as_ref().window(), width.into(), height.into()).is_ok()) {
                 (204, String::new())
             } else {
                 (500, r#"{"error":"window not resized"}"#.into())

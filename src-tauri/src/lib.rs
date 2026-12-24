@@ -15,10 +15,9 @@ pub use player::frame;
 use app_state::{get_state, start_ticker, AppContext};
 use media_commands::{artwork_data_url, control_media, retry_lyrics};
 use player::commands::{hide_main, player_add, player_choose, player_config, player_frame_ready, player_mode, player_queue, player_report, player_search};
-use pointer::pointer_pressed;
 use settings::{get_settings, set_settings};
 use tauri::Manager;
-use window_size::{resize_window, window_room};
+use window_size::{resize_window, window_now};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -44,9 +43,8 @@ pub fn run() {
         set_settings,
         player_mode,
         hide_main,
-        pointer_pressed,
         resize_window,
-        window_room,
+        window_now,
         player_frame_ready,
         player_search,
         player_queue,
@@ -66,9 +64,8 @@ pub fn run() {
         set_settings,
         player_mode,
         hide_main,
-        pointer_pressed,
         resize_window,
-        window_room,
+        window_now,
         player_frame_ready,
         player_search,
         player_queue,

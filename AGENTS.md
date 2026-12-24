@@ -160,7 +160,13 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   player: `player search | add | choose | play | remove | move | clear | open | leave | audio`,
   `window --size | --drag | --at | --hide | --minimize` and `wait --player`. `--size` is a size asked for by the
   program; `--at` puts the window's corner at a point; `--drag` is the same resize as a person's border drag (the pointer held, then released), which
-  the YouTube mode fits. None simulates input.
+  the YouTube mode fits. None simulates input. `hold --before | --after | --end` makes the app's next
+  resize of its window wait, as on a slow machine (`src-tauri/src/control/hold.rs`), for a test to act meanwhile: the
+  page reaches the app by `fetch` or by `postMessage`, so patching one of them holds nothing on the other.
+- **On Windows the page reaches the app by `postMessage` only** (`tauri.windows.conf.json`: `connect-src 'none'`).
+  Tauri's other channel, a `fetch` to `http://ipc.localhost`, breaks in WebView2 when a window is asked for (a click on
+  YouTube's logo, an ad): a request under way around that moment may go on to port 80 of the machine after the app
+  ran it, its answer is lost and Tauri asks again, so the command runs twice.
 - **Its e2e with the fake player:** above, in "How to test".
 - **The e2e with the real YouTube** (`tests/e2e/player-youtube.e2e.test.ts`, `LINEA_E2E_YOUTUBE=1`):
   the real search, player, LRCLIB, NetEase and audio sync. YouTube shows its anti-bot screen to
