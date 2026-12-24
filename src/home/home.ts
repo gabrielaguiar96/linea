@@ -19,6 +19,8 @@ export interface HomeShelf {
 /** Rust `HomeState`. */
 export interface HomeState {
   shelves: HomeShelf[];
+  /** How many of them came at each time (`rowsOf`). */
+  parts: number[];
   signedIn: boolean;
   fresh: boolean;
   more: boolean;
@@ -104,6 +106,47 @@ export function homeShows(home: HomeState | null): "shelves" | "failed" | "loadi
 /** Covers in a row: 4, 3 under 600 px and 2 under 440. */
 export function coversIn(width: number): number {
   return width < 440 ? 2 : width < 600 ? 3 : 4;
+}
+
+/** Which of `short` fill `room` columns best, in their order. */
+function fill(room: number, short: readonly number[], size: (shelf: number) => number): number[] {
+  const width = (of: number[]) => of.reduce((sum, shelf) => sum + size(shelf), 0);
+  let best: number[] = [];
+  short.forEach((shelf, at) => {
+    if (size(shelf) > room) return;
+    const taken = [shelf, ...fill(room - size(shelf), short.slice(at + 1), size)];
+    if (width(taken) > width(best)) best = taken;
+  });
+  return best;
+}
+
+/**
+ * The rows the shelves are in, each as the shelves it has, for `covers` in a row: the ones that fill the width first, in
+ * YouTube Music's order, and after them the short ones, side by side where they fit and the fullest row first. Each part
+ * goes after the one before it, or in the room left beside a short shelf: what is on the screen never moves.
+ */
+export function rowsOf(sizes: readonly number[], parts: readonly number[], covers: number): number[][] {
+  const size = (shelf: number) => sizes[shelf];
+  const width = (row: number[]) => row.reduce((sum, shelf) => sum + size(shelf), 0);
+  const rows: number[][] = [];
+  let from = 0;
+  for (const count of [...parts, sizes.length]) {
+    const part = sizes.slice(from, from + count).map((_, at) => from + at);
+    from += part.length;
+    let short = part.filter((shelf) => size(shelf) < covers);
+    const share = (row: number[]) => {
+      const beside = fill(covers - width(row), short, size);
+      short = short.filter((shelf) => !beside.includes(shelf));
+      row.push(...beside);
+      return row;
+    };
+    for (const row of rows) if (width(row) < covers) share(row);
+    rows.push(...part.filter((shelf) => size(shelf) >= covers).map((shelf) => [shelf]));
+    const shared: number[][] = [];
+    while (short.length > 0) shared.push(share([short.shift()!]));
+    rows.push(...shared.sort((a, b) => width(b) - width(a)));
+  }
+  return rows;
 }
 
 export function homeTitle(signedIn: boolean, hour: number): StringKey {

@@ -11,10 +11,11 @@ use sha2::{Digest, Sha256};
 /// A real cover is far below this; the cap keeps a hostile URL from filling memory.
 const MAX_ARTWORK_BYTES: usize = 2 * 1024 * 1024;
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ArtworkFetchError {
-    #[error("only https://*.mzstatic.com covers and https://i.ytimg.com, https://yt3.googleusercontent.com, https://lh3.googleusercontent.com, https://yt3.ggpht.com and https://music.youtube.com thumbnails are fetched")]
-    NotAllowed,
+    /// The host alone, never the address: the next one YouTube Music gives a picture on is learnt from the log.
+    #[error("no picture is taken from {0}")]
+    NotAllowed(String),
     #[error("download failed: {0}")]
     Http(String),
     #[error("bad size: {0} bytes")]
@@ -48,7 +49,7 @@ thread_local! {
 /// `i.ytimg.com` and a song (an art track) by its square art on `yt3.googleusercontent.com`: the only
 /// two hosts in `music/get_queue`'s answers (measured 2026-12-15 over 4 searches). The Home's albums, playlists and mixes have
 /// theirs on `lh3.googleusercontent.com` too, and in a real person's Home (2026-12-24) a card's was on `yt3.ggpht.com` and
-/// another's on `music.youtube.com` itself, which is why what comes must be an image ([`sniff_mime`]). All are a video's picture or a list's, so all are an
+/// another's on `music.youtube.com` itself, and the recaps' on `www.gstatic.com`, which is why what comes must be an image ([`sniff_mime`]). All are a video's picture or a list's, so all are an
 /// [`ImageKind::Thumbnail`], never written to disk. The URL is read by the same parser the download uses (a hand split would let "a\\.mzstatic.com" through).
 pub(crate) fn kind_of(url: &str) -> Option<ImageKind> {
     let parsed = reqwest::Url::parse(url).ok()?;
@@ -62,10 +63,20 @@ pub(crate) fn kind_of(url: &str) -> Option<ImageKind> {
         return None;
     }
     match parsed.host_str()? {
-        "i.ytimg.com" | "yt3.googleusercontent.com" | "lh3.googleusercontent.com" | "yt3.ggpht.com" | "music.youtube.com" => Some(ImageKind::Thumbnail),
+        "i.ytimg.com" | "yt3.googleusercontent.com" | "lh3.googleusercontent.com" | "yt3.ggpht.com" | "music.youtube.com" | "www.gstatic.com" => Some(ImageKind::Thumbnail),
         host if host == "mzstatic.com" || host.ends_with(".mzstatic.com") => Some(ImageKind::Cover),
         _ => None,
     }
+}
+
+/// Whether a picture is taken from `url`.
+pub(crate) fn is_allowed(url: &str) -> bool {
+    kind_of(url).is_some()
+}
+
+/// The host of `url`, for who reads the log.
+pub(crate) fn host_of(url: &str) -> String {
+    reqwest::Url::parse(url).ok().and_then(|url| url.host_str().map(str::to_string)).unwrap_or_else(|| "no host".into())
 }
 
 fn cache_path(dir: &Path, url: &str) -> PathBuf {
@@ -126,7 +137,7 @@ impl LocalImages<'_> {
 /// [`artwork_data_url`], where images may also come from the e2e's `local` servers.
 pub async fn artwork_data_url_also(url: &str, dir: &Path, local: LocalImages<'_>) -> Result<String, ArtworkFetchError> {
     let Some(kind) = local.kind_of(url).or_else(|| kind_of(url)) else {
-        return Err(ArtworkFetchError::NotAllowed);
+        return Err(ArtworkFetchError::NotAllowed(host_of(url)));
     };
     fetch_data_url(url, dir, kind).await
 }

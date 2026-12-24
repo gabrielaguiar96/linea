@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::home::{shelves, HomeItem, HomeShelf, Opens};
+use super::home::{sections, shelves, HomeItem, HomeShelf, Opens, Section};
 use super::music::*;
 use super::radio::songs;
 use super::videos::*;
@@ -799,6 +799,30 @@ fn the_home_keeps_its_wire_names() {
     assert_eq!(wire[0]["items"][2]["opens"], serde_json::json!({"type": "collection", "id": "OLAK5uy_invented001"}));
     assert!(wire[0]["items"][0]["thumbnailUrl"].is_string());
     assert_eq!(serde_json::from_value::<Vec<HomeShelf>>(wire).unwrap(), home);
+}
+
+#[test]
+fn what_a_home_is_made_of_is_said_in_types_and_counts_alone() {
+    let answer = json(HOME_ACCOUNT);
+    let made = sections(&answer);
+    let kept: usize = shelves(&answer).unwrap().iter().map(|shelf| shelf.items.len()).sum();
+    let plays = |section: &Section| section.cards.iter().filter(|(card, _)| card.ends_with(" plays")).map(|(_, n)| n).sum::<usize>();
+    assert_eq!(made.iter().map(plays).sum::<usize>(), kept);
+    assert!(made[0].cards.keys().all(|card| card.split(' ').count() == 3), "{:?}", made[0]);
+    // Of a card with a name where a type goes, and of a picture's address, nothing more is said.
+    let item = |id: &str, url: &str| serde_json::json!({"musicTwoRowItemRenderer": {"title": {"runs": [{"text": "Somebody"}]},
+        "navigationEndpoint": {"watchEndpoint": {"videoId": id, "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_ATV"}}}},
+        "thumbnailRenderer": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [{"url": url, "width": 9, "height": 9}]}}}}});
+    let mut answer = json(HOME_ACCOUNT);
+    *answer.pointer_mut("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents").unwrap() = serde_json::json!([
+        {"musicCarouselShelfRenderer": {"contents": [item("x1", "https://www.gstatic.com/a"), item("x2", "https://new.example/somebody"), {"Some Body": {}}]}},
+        {"musicImmersiveCarouselShelfRenderer": {}},
+    ]);
+    let made = serde_json::to_value(sections(&answer)).unwrap();
+    assert_eq!(made, serde_json::json!([
+        {"section": "musicCarouselShelfRenderer", "cards": {"musicTwoRowItemRenderer MUSIC_VIDEO_TYPE_ATV plays": 2, "other nowhere unknown": 1}, "pictures": {"www.gstatic.com": 1, "new.example refused": 1}},
+        {"section": "musicImmersiveCarouselShelfRenderer", "cards": {}, "pictures": {}},
+    ]));
 }
 
 #[test]

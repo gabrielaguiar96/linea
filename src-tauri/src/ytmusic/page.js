@@ -312,13 +312,17 @@ const homePart = (sections, account) => ({ signedIn: account, answer: kept({ sin
 const nextOf = (list) => list.continuations?.[0]?.nextContinuationData?.continuation ?? null;
 /** The one the page came with, from the data its shelves were given; none while they are not drawn. Its mark is drawn
  *  after them, and there is none when there are no more. */
+const SHELF = "ytmusic-carousel-shelf-renderer";
 const drawnHome = () => {
-  const shelves = [...document.querySelectorAll("ytmusic-carousel-shelf-renderer")].map((shelf) => shelf.data).filter(Boolean);
-  if (shelves.length === 0) return null;
+  const drawn = [...document.querySelectorAll(SHELF)].filter((shelf) => shelf.data);
+  if (drawn.length === 0) return null;
+  // A section of another kind beside them is only named (`home::sections`).
+  const beside = [...drawn[0].parentElement.children].filter((one) => one.data);
+  const sections = [...beside, ...drawn.filter((shelf) => !beside.includes(shelf))].map((one) => (one.localName === SHELF ? { musicCarouselShelfRenderer: one.data } : { [one.localName]: {} }));
   const next = document.querySelector(MARK)?.data?.continuation ?? null;
   drawnAt ??= Date.now();
   if (next === null && Date.now() - drawnAt < SETTLE_MS) return null;
-  return { order: 0, parts: [homePart(shelves.map((data) => ({ musicCarouselShelfRenderer: data })), signedIn())], given: 0, next };
+  return { order: 0, parts: [homePart(sections, signedIn())], given: 0, next };
 };
 const give = (one, at) => {
   const part = home.parts[at];

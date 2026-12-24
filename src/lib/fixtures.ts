@@ -384,6 +384,7 @@ const HOME_SHELVES: HomeState = {
   more: false,
   error: null,
   stillIn: false,
+  parts: [],
   shelves: [
     {
       title: "Escolhas rápidas",
@@ -520,6 +521,19 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "home-signed-in": { ...HOME_BASE, name: "home-signed-in", home: { ...HOME_SHELVES, signedIn: true } },
   "home-found": { ...HOME_BASE, name: "home-found", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true, home: { ...HOME_SHELVES, search: { query: "josh woodward", results: YT_RESULTS } } },
   "home-found-nothing": { ...HOME_BASE, name: "home-found-nothing", home: { ...HOME_SHELVES, search: { query: "xqzvk", results: [] } } },
+  "home-short": {
+    ...HOME_BASE,
+    name: "home-short",
+    home: {
+      ...HOME_SHELVES,
+      signedIn: true,
+      shelves: [
+        { title: "Do seu gosto", items: [HOME_ITEM("RDlinea", "Meu mix", COVERS.addressedToTheStars, "Mix")] },
+        { title: "Retrospectivas do ano que passou", items: [HOME_ITEM("PLa", "2026", COVERS.light, ""), HOME_ITEM("PLb", "2025", null, ""), HOME_ITEM("PLc", "2024", COVERS.perAspera, "")] },
+        ...HOME_SHELVES.shelves,
+      ],
+    },
+  },
   "home-still-in": { ...HOME_BASE, name: "home-still-in", home: { ...HOME_SHELVES, signedIn: true, stillIn: true } },
   "home-failed": { ...HOME_BASE, name: "home-failed", home: { ...HOME_SHELVES, shelves: [], error: "network" } },
   "home-sheet": { ...HOME_BASE, name: "home-sheet", signIn: "opening" },

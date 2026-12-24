@@ -251,6 +251,8 @@ export const SHOTS: Shot[] = [
   { fixture: "home-signed-in", width: 960, height: 600, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-found", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-found-nothing", width: 440, height: 560, group: "home", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "home-short", width: 712, height: 860, group: "home", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "home-short", width: 440, height: 1100, group: "home", tones: ["dark"], check: true, name: "home-short-440", optics: BAR },
   { fixture: "home-still-in", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-failed", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-sheet", width: 712, height: 538, group: "home", tones: ["dark"], check: true, optics: BAR },

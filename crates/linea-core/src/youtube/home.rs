@@ -1,4 +1,6 @@
 //! What is on YouTube Music's Home, read from a `browse` answer (`FEmusic_home`).
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -57,6 +59,7 @@ pub enum Opens {
     Collection { id: String },
 }
 
+const SECTIONS: &str = "/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents";
 /// The sections a Home may hold besides shelves, which the parser knows it may skip: the taste picker of
 /// the signed-out page.
 const SKIPPED_SECTIONS: [&str; 1] = ["musicTastebuilderShelfRenderer"];
@@ -70,7 +73,7 @@ const COLLECTION_PAGES: [&str; 2] = ["MUSIC_PAGE_TYPE_ALBUM", "MUSIC_PAGE_TYPE_P
 ///   it does not read must not look like an empty one. Otherwise no shelves.
 pub fn shelves(answer: &Value) -> Result<Vec<HomeShelf>, SearchError> {
     let sections = answer
-        .pointer("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")
+        .pointer(SECTIONS)
         .and_then(Value::as_array)
         .ok_or(SearchError::Changed)?;
     let mut shelves = Vec::new();
@@ -103,6 +106,61 @@ pub fn shelves(answer: &Value) -> Result<Vec<HomeShelf>, SearchError> {
     Ok(shelves)
 }
 
+/// One section of a Home answer, as the types YouTube Music names and how many there are of each: what a Home is made of,
+/// and what of it is left out, with no title, no name and no id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Section {
+    /// Its renderer.
+    pub section: String,
+    /// `"<renderer> <where it leads> <plays | left-out | unknown>"`.
+    pub cards: BTreeMap<String, usize>,
+    /// The hosts of the pictures of the cards that play, `refused` where none is taken from.
+    pub pictures: BTreeMap<String, usize>,
+}
+
+/// The sections of a Home answer, in order.
+pub fn sections(answer: &Value) -> Vec<Section> {
+    let sections = answer.pointer(SECTIONS).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let count = |of: &mut BTreeMap<String, usize>, what: String| *of.entry(what).or_default() += 1;
+    let counted = |section: &Value| {
+        let (mut cards, mut pictures) = (BTreeMap::new(), BTreeMap::new());
+        let (name, shelf) = first_of(section);
+        for card in shelf["contents"].as_array().map(Vec::as_slice).unwrap_or_default() {
+            let fate = match item(card) {
+                Card::Plays(item) => {
+                    if let Some(url) = &item.thumbnail_url {
+                        let refused = if crate::artwork::is_allowed(url) { "" } else { " refused" };
+                        count(&mut pictures, crate::artwork::host_of(url) + refused);
+                    }
+                    "plays"
+                }
+                Card::LeftOut => "left-out",
+                Card::Unknown => "unknown",
+            };
+            count(&mut cards, format!("{} {} {fate}", first_of(card).0, lines(card).and_then(|lines| lines.endpoint).map_or("nowhere".into(), leads)));
+        }
+        Section { section: name, cards, pictures }
+    };
+    sections.iter().map(counted).collect()
+}
+
+/// The first thing in `node`, and what it is called.
+fn first_of(node: &Value) -> (String, &Value) {
+    node.as_object().and_then(|node| node.iter().next()).map_or(("nothing".into(), &Value::Null), |(name, value)| (type_name(name), value))
+}
+
+/// A name YouTube Music gives a type; what does not look like one is not said.
+fn type_name(name: &str) -> String {
+    let is_one = name.len() <= 64 && name.bytes().all(|byte| byte.is_ascii_alphabetic() || b"_-".contains(&byte));
+    if is_one { name } else { "other" }.into()
+}
+
+/// Where a card leads, as a type: a video's, a page's, or the endpoint's own.
+fn leads(endpoint: &Value) -> String {
+    let named = endpoint.get("watchEndpoint").and_then(video_type).or_else(|| page_type(endpoint));
+    named.map_or_else(|| first_of(endpoint).0, type_name)
+}
+
 /// What the parser makes of one card, or of where it leads.
 enum Card<T> {
     Plays(T),
@@ -112,18 +170,31 @@ enum Card<T> {
     Unknown,
 }
 
+/// What there is of a card, whichever its shape.
+struct Lines<'a> {
+    title: &'a Value,
+    detail: &'a Value,
+    endpoint: Option<&'a Value>,
+    overlay: &'a Value,
+    picture: &'a Value,
+}
+
 /// One card: a picture with two lines (`musicTwoRowItemRenderer`), or a song's row
 /// (`musicResponsiveListItemRenderer`), whose lines are its first two columns.
-fn item(card: &Value) -> Card<HomeItem> {
-    let (title, detail, endpoint, overlay, picture) = if let Some(card) = card.get("musicTwoRowItemRenderer") {
-        (&card["title"], &card["subtitle"], card.get("navigationEndpoint"), &card["thumbnailOverlay"], &card["thumbnailRenderer"])
+fn lines(card: &Value) -> Option<Lines<'_>> {
+    if let Some(card) = card.get("musicTwoRowItemRenderer") {
+        Some(Lines { title: &card["title"], detail: &card["subtitle"], endpoint: card.get("navigationEndpoint"), overlay: &card["thumbnailOverlay"], picture: &card["thumbnailRenderer"] })
     } else if let Some(row) = card.get("musicResponsiveListItemRenderer") {
         let column = |at: usize| &row["flexColumns"][at]["musicResponsiveListItemFlexColumnRenderer"]["text"];
         let endpoint = column(0)["runs"].as_array().and_then(|runs| runs.iter().find_map(|run| run.get("navigationEndpoint")));
-        (column(0), column(1), endpoint, &row["overlay"], &row["thumbnail"])
+        Some(Lines { title: column(0), detail: column(1), endpoint, overlay: &row["overlay"], picture: &row["thumbnail"] })
     } else {
-        return Card::Unknown;
-    };
+        None
+    }
+}
+
+fn item(card: &Value) -> Card<HomeItem> {
+    let Some(Lines { title, detail, endpoint, overlay, picture }) = lines(card) else { return Card::Unknown };
     let (Some(title), Some(endpoint)) = (text_of(title), endpoint) else { return Card::Unknown };
     let opens = match opens(endpoint, overlay) {
         Card::Plays(opens) => opens,
@@ -150,7 +221,7 @@ fn opens(endpoint: &Value, overlay: &Value) -> Card<Opens> {
     let list = if endpoint.get("watchPlaylistEndpoint").is_some() {
         endpoint
     } else {
-        match endpoint.pointer("/browseEndpoint/browseEndpointContextSupportedConfigs/browseEndpointContextMusicConfig/pageType").and_then(Value::as_str) {
+        match page_type(endpoint) {
             Some(page) if COLLECTION_PAGES.contains(&page) => &overlay["musicItemThumbnailOverlayRenderer"]["content"]["musicPlayButtonRenderer"]["playNavigationEndpoint"],
             Some(_) => return Card::LeftOut,
             None => return Card::Unknown,
@@ -160,6 +231,11 @@ fn opens(endpoint: &Value, overlay: &Value) -> Card<Opens> {
         Some(id) => Card::Plays(Opens::Collection { id: id.to_string() }),
         None => Card::Unknown,
     }
+}
+
+/// The type of the page an endpoint leads to.
+fn page_type(endpoint: &Value) -> Option<&str> {
+    endpoint.pointer("/browseEndpoint/browseEndpointContextSupportedConfigs/browseEndpointContextMusicConfig/pageType")?.as_str()
 }
 
 /// The artists of a song's or a video's second line: its text before the first dot, after which YouTube

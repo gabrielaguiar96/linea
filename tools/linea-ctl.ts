@@ -20,6 +20,8 @@
 //   linea-ctl eval EXPRESSION        (debugging: the value as a string)
 //   linea-ctl wait --state found|not-found|retrying|loading|idle [--timeout MS]
 //   linea-ctl wait --player playing|paused|ended|idle|failed [--timeout MS]
+//   linea-ctl home                    (what the Home is made of, in YouTube Music's type names and counts: no title,
+//     name nor id)
 //   linea-ctl player search QUERY
 //   linea-ctl player add --id ID --title T --channel C --duration MS [--thumbnail URL] [--song] [--next]
 //     (a search result, as the page sends it: the app makes the queue item)
@@ -151,6 +153,8 @@ export function buildRequest(argv: string[]): ControlRequest {
       return { method: "GET", path: `${PREFIX}state` };
     case "dom":
       return { method: "GET", path: `${PREFIX}dom` };
+    case "home":
+      return { method: "GET", path: `${PREFIX}home` };
     case "player":
       return playerRequest(rest);
     case "window": {
