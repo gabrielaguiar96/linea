@@ -9,6 +9,7 @@ use std::time::Duration;
 use tauri::webview::{Webview, WebviewBuilder};
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager, PhysicalPosition, PhysicalSize, Position, Size, Url, WebviewUrl};
 
+use super::forget::{forget, Theirs};
 use super::place::{bounds, Rect};
 use super::{home, Order, Worker, AWAY_X, FIRST_SIZE};
 use crate::app_state::AppContext;
@@ -18,6 +19,8 @@ use crate::player::window::Links;
 const SIGN_IN_URL: &str = "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F";
 /// `"closed" | "opening" | "open" | "failed"`, only to `main`, at every change.
 pub const SIGN_IN_EVENT: &str = "linea://music-sign-in";
+/// The label of the webview that signs out, which shows nothing.
+const LEAVING: &str = "music-sign-out";
 /// The label of the sheet's webview, with its number: a prefix no capability names.
 const LABEL: &str = "music-sign-in-";
 /// Google's page takes 2.4 to 14.6 s to come (measured).
@@ -150,6 +153,27 @@ pub fn music_sign_in(app: AppHandle) {
 #[tauri::command]
 pub fn music_sign_in_cancel(app: AppHandle) {
     told(&app, Happens::Cancelled);
+}
+
+/// The music stops where it is, and what Google's and YouTube's sites left on the computer goes, with the Home that was
+/// the person's. A Home of nobody's comes after it.
+#[tauri::command]
+pub fn music_sign_out(app: AppHandle) {
+    let context = app.state::<AppContext>();
+    let Some(engine) = &context.engine else { return };
+    context.player.leave();
+    home::forget(&app);
+    let _ = engine.orders.send(Order::SignOut);
+}
+
+/// Whose data goes with the account, by its site: the fake's too, where the page is the fake's.
+fn theirs(origin: &str) -> Theirs {
+    #[cfg(feature = "control")]
+    if origin.starts_with("http:") {
+        return |site| matches!(site, "127.0.0.1" | "localhost");
+    }
+    let _ = origin;
+    is_google_or_youtube
 }
 
 /// Where the sheet has its room for Google's page, in the pixels of `main`'s page.
@@ -311,6 +335,28 @@ impl Worker {
         });
     }
 
+    /// The page is closed: nothing writes anew what goes here.
+    pub(super) async fn signs_out(&mut self) {
+        self.sheet_happens(None, Happens::Cancelled);
+        let went = async {
+            let window = self.app.get_window("main").ok_or("no window")?;
+            let nothing = Url::parse("about:blank").map_err(|error| error.to_string())?;
+            let builder = self.site.storage.give(WebviewBuilder::new(LEAVING, WebviewUrl::External(nothing)).focused(false));
+            let webview = window.add_child(builder, LogicalPosition::new(AWAY_X, 0.0), FIRST_SIZE).map_err(|error| error.to_string())?;
+            let went = forget(&webview, theirs(&self.site.origin)).await;
+            let _ = webview.close();
+            went
+        };
+        match went.await {
+            Ok(sites) => tracing::info!(sites, "signed out of YouTube Music"),
+            Err(error) => {
+                tracing::warn!(error, "what YouTube Music keeps did not go");
+                home::stays(&self.app);
+            }
+        }
+        home::asks(&self.app);
+    }
+
     fn window_scale(&self) -> f64 {
         self.app.get_window("main").and_then(|window| window.scale_factor().ok()).unwrap_or(self.scale)
     }
@@ -436,7 +482,16 @@ mod tests {
     }
 
     #[test]
+    fn signing_out_takes_only_googles_and_youtubes() {
+        let real = theirs("https://music.youtube.com");
+        assert!(real("youtube.com") && real("google.com.br") && !real("127.0.0.1") && !real("example.com"));
+        assert_eq!(theirs("http://127.0.0.1:17915")("127.0.0.1"), cfg!(feature = "control"));
+    }
+
+    #[test]
     fn no_capability_names_the_sheet() {
-        assert!(!include_str!("../../capabilities/default.json").contains(LABEL.trim_end_matches('-')));
+        for label in [LABEL.trim_end_matches('-'), LEAVING] {
+            assert!(!include_str!("../../capabilities/default.json").contains(label));
+        }
     }
 }

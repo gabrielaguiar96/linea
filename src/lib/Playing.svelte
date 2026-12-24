@@ -386,6 +386,14 @@
   const sheet = $derived(Math.min(1, Math.max(0, at.sheet)));
   const coverFilter = $derived(sheet > 0.001 ? `blur(${SHARP_BACKDROP.blurPx * sheet}px) brightness(${1 - (1 - SHARP_BACKDROP.brightness) * sheet})` : undefined);
   const listOpacity = $derived(at.bar > 0 || at.lyrics < 1 ? listAlpha(at.bar ?? 0) * Math.max(0, at.lyrics) : undefined);
+  /** Between the bar and one column the cover is on its way to be the whole window: its far edges melt, or they would cross
+   *  the window as two hard lines. */
+  const coverMask = $derived.by(() => {
+    const bar = at.bar ?? 0;
+    if (flight === null || sheet < 0.001 || bar < 0.01 || bar > 0.99) return undefined;
+    const melts = 45 * Math.min(1, 4 * bar * (1 - bar));
+    return `linear-gradient(to right, #000 ${100 - melts}%, transparent), linear-gradient(to bottom, #000 ${100 - melts}%, transparent)`;
+  });
   const pillShown = $derived(pill !== null && lines.length > 0 && !panelOpen && listShown);
   const expandLabel = $derived(expandTo === "twoColumn" ? t("expandWide") : t("expandColumn"));
   const progressLook = $derived(shown === "column" ? COLUMN_BLOCK.progress : PROGRESS);
@@ -424,6 +432,8 @@
     style:border-radius={px(Math.max(0, at.coverR))}
     style:box-shadow={at.shadow > 0.001 ? `0 ${at.shadowY}px ${Math.max(0, at.shadowBlur)}px rgba(0,0,0,${at.shadow})` : undefined}
     style:visibility={clip && flight === null ? "hidden" : undefined}
+    style:mask-image={coverMask}
+    style:-webkit-mask-image={coverMask}
     style:background={cover === null ? `rgba(255,255,255,${0.12 * (1 - sheet)})` : undefined}
     data-tauri-drag-region={drag}
   >
@@ -657,6 +667,8 @@
     display: grid;
     place-items: center;
     overflow: hidden;
+    -webkit-mask-composite: source-in;
+    mask-composite: intersect;
     color: rgba(255, 255, 255, 0.6);
   }
   .cover img,

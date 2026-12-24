@@ -21,7 +21,7 @@ use player::commands::{hide_main, music_open, player_add, player_choose, player_
 use settings::{get_settings, set_settings};
 use tauri::Manager;
 use window_size::{place_window, resize_window, stretch_window, window_now};
-use ytmusic::account::{music_sign_in, music_sign_in_cancel, music_sign_in_place};
+use ytmusic::account::{music_sign_in, music_sign_in_cancel, music_sign_in_place, music_sign_out};
 use ytmusic::home::{music_home, music_home_more};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -76,6 +76,7 @@ pub fn run() {
         music_sign_in,
         music_sign_in_cancel,
         music_sign_in_place,
+        music_sign_out,
         player_video_seen,
         player_config,
         control::server::control_dom_reply
@@ -109,6 +110,7 @@ pub fn run() {
         music_sign_in,
         music_sign_in_cancel,
         music_sign_in_place,
+        music_sign_out,
         player_video_seen,
         player_config
     ]);

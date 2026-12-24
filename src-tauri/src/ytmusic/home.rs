@@ -29,6 +29,7 @@ const ONE_ANSWER: Duration = Duration::from_secs(3);
 const ASKS: u32 = 5;
 /// The next shelves are the page's own next ask, which it makes once.
 const MORE_ANSWER: Duration = Duration::from_secs(10);
+const MORE_AGAIN: Duration = Duration::from_secs(3);
 
 /// What the screen shows.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -42,6 +43,8 @@ pub struct HomeState {
     pub more: bool,
     /// The last ask failed: `"network" | "changed"`. What was there stays.
     pub error: Option<&'static str>,
+    /// The person signed out, and what the sites keep did not go: the account is still there.
+    pub still_in: bool,
 }
 
 /// Some shelves, as the page answered.
@@ -121,6 +124,17 @@ impl Home {
         (inner.came_ms, inner.asking) = (None, false);
     }
 
+    /// Nobody's: what there was goes, from the disk too, and nothing on its way counts.
+    fn forget(&self) {
+        self.renew();
+        self.unkept();
+        self.inner().state = HomeState::default();
+    }
+
+    fn stays(&self) {
+        self.inner().state.still_in = true;
+    }
+
     fn wants_more(&self) -> Option<u64> {
         let mut inner = self.inner();
         let wants = !inner.asking && inner.state.fresh && inner.state.more;
@@ -134,7 +148,7 @@ impl Home {
         let another = inner.turn == turn && inner.state.signed_in != signed_in;
         if another {
             self.unkept();
-            inner.state = HomeState { signed_in, ..HomeState::default() };
+            inner.state = HomeState { signed_in, still_in: inner.state.still_in, ..HomeState::default() };
         }
         another
     }
@@ -160,7 +174,7 @@ impl Home {
                 if let Err(error) = serde_json::to_vec(&kept).map_err(std::io::Error::other).and_then(|bytes| write_atomic(&self.file, &bytes)) {
                     tracing::warn!(kind = ?error.kind(), "the Home was not kept");
                 }
-                inner.state = HomeState { shelves: kept.shelves, signed_in, fresh: true, more, error: None };
+                inner.state = HomeState { shelves: kept.shelves, signed_in, fresh: true, more, error: None, still_in: inner.state.still_in };
                 inner.came_ms = Some(now_ms);
             }
             Err(error) => {
@@ -201,8 +215,20 @@ pub fn renew(app: &AppHandle) {
     asks(app);
 }
 
+/// The person signs out: their Home goes at once.
+pub fn forget(app: &AppHandle) {
+    app.state::<AppContext>().home.forget();
+    told(app);
+}
+
+/// The person signed out, and the account did not go.
+pub(super) fn stays(app: &AppHandle) {
+    app.state::<AppContext>().home.stays();
+    told(app);
+}
+
 /// Asks for new shelves, when they are due.
-fn asks(app: &AppHandle) {
+pub(super) fn asks(app: &AppHandle) {
     let context = app.state::<AppContext>();
     let Some(engine) = context.engine.clone() else { return };
     let Some(turn) = context.home.opens(linea_core::playback::now_ms()) else { return };
@@ -228,13 +254,20 @@ pub fn music_home_more(app: AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let came = engine.home_part("more()", MORE_ANSWER).await;
+        let failed = came.is_err();
         app.state::<AppContext>().home.more_came(turn, came);
+        // The screen asks again as soon as it is told, for as long as the end is near.
+        if failed {
+            tokio::time::sleep(MORE_AGAIN).await;
+        }
         told(&app);
     });
 }
 
 fn told(app: &AppHandle) {
-    let _ = app.emit_to("main", HOME_EVENT, app.state::<AppContext>().home.state());
+    let state = app.state::<AppContext>().home.state();
+    crate::window::tray_account(app, state.signed_in);
+    let _ = app.emit_to("main", HOME_EVENT, state);
 }
 
 /// The songs of an album, a playlist or a mix, by [`linea_core::youtube::home::Opens::Collection`]'s id.
@@ -306,6 +339,28 @@ mod tests {
     }
     fn titles(home: &Home) -> Vec<String> {
         home.state().shelves.into_iter().map(|shelf| shelf.title).collect()
+    }
+
+    #[test]
+    fn signed_out_nothing_of_the_persons_is_left_nor_comes_late() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("home.json");
+        let home = Home::new(file.clone());
+        let turn = home.opens(0).unwrap();
+        home.came(turn, came(&["theirs"], true, true), 0);
+        let more = home.wants_more().unwrap();
+        home.forget();
+        assert_eq!((home.state(), file.exists()), (HomeState::default(), false));
+        home.more_came(more, came(&["theirs too"], true, false));
+        home.came(turn, came(&["theirs"], true, true), 1);
+        assert_eq!((home.state(), file.exists()), (HomeState::default(), false));
+        assert!(home.opens(1).is_some(), "a Home of nobody's is due at once");
+        // It did not go: that is said until the person signs out again, whatever Home comes.
+        home.stays();
+        home.came(1, came(&["theirs"], true, true), 2);
+        assert_eq!((home.state().still_in, home.state().signed_in), (true, true));
+        home.forget();
+        assert!(!home.state().still_in);
     }
 
     #[test]

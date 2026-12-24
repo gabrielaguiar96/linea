@@ -44,7 +44,7 @@
   import { LOOK_AGAIN_MS, type WindowNow, looked, placeOf } from "./player/modeWindow";
   import { Panels } from "./player/panels.svelte";
   import Home from "./home/Home.svelte";
-  import { HOME_MIN, HOME_SIZE, SHEET, type SignIn } from "./home/home";
+  import { begins, HOME_MIN, HOME_SIZE, SHEET, type SignIn } from "./home/home";
   import SignInSheet from "./home/SignInSheet.svelte";
   import RegularWindow from "./player/RegularWindow.svelte";
   import { createSearchSession } from "./player/search";
@@ -383,6 +383,10 @@
   }
 
   // --- Linea's Home: a screen of its own over the form the window is in, which it goes back to ---
+  /** There is music in the window (`begins`): not what was left paused as Linea opened. */
+  let began = $state(false);
+  /** The person came by the house: they leave by what they choose, not by what another player does. */
+  let wentHome = false;
   /** That form, and the bar's width. */
   let homeFrom = $state<{ form: Form; width: number } | null>(null);
   /** The person goes on to a song: the one asked for (`null`, the one there is), and the one before it. */
@@ -398,6 +402,7 @@
       const from = formAt(at);
       const next = compactForm !== null ? settings : kept(settings, at, twoShown);
       await release();
+      wentHome = true;
       await enterHome(from, at, now.room, next);
     });
   }
@@ -432,7 +437,7 @@
     await take(form, two, { ...settings, dockLocked: false, twoColumns: form === "two" }, now.room);
   }
   function leftHome() {
-    [atHome, homeFrom, going] = [false, null, null];
+    [atHome, homeFrom, going, wentHome] = [false, null, null, false];
   }
 
   /** The window is given another size than the way's: that way is over. */
@@ -618,15 +623,13 @@
       size = tall;
       held = first;
       hasHome = config === null;
-      const home = hasHome && !saved.dockLocked && first !== null && first.nowPlaying === null && !first.player?.shown;
+      const home = hasHome && first !== null && !first.player?.shown && !begins(false, applyState(initialView, first));
       settingsLoaded = true;
-      // Closed as a bar: open as a bar. In a tall form: at its size.
-      if (settings.dockLocked) await resize({ width: tall.width, height: DOCK_DEFAULT_HEIGHT });
-      else {
-        const last = sizeOf(settings.twoColumns ? "two" : "one", twoShown, settings, now.room);
-        if (home) await enterHome(settings.twoColumns ? "two" : "one", last, now.room, settings);
-        else if (!near(last, tall, 1)) await resize(last);
-      }
+      // As it was closed: the bar, or a tall form at its size. With nothing playing, at Home, which leads there.
+      const form: Form = settings.dockLocked ? "bar" : settings.twoColumns ? "two" : "one";
+      const last = form === "bar" ? { width: tall.width, height: DOCK_DEFAULT_HEIGHT } : sizeOf(form, twoShown, settings, now.room);
+      if (home) await enterHome(form, last, now.room, settings);
+      else if (!near(last, tall, 1)) await resize(last);
       for (let sized = ""; ; ) {
         takeHeld();
         const compact = compactFor(surface, lyricsPhase, settingsLoaded) === true;
@@ -729,10 +732,11 @@
 
   function onState(next: WireState) {
     const before = trackKey(view);
-    const [silent, away] = [view.title === null, !view.player?.shown];
+    const [silent, away] = [!began, !view.player?.shown];
     view = applyState(view, next);
+    began = begins(began, view);
     // Another player began, and its lyrics are what the window is for; or Linea's was asked for elsewhere (the tray).
-    if (view.player?.shown ? away : silent && view.title !== null) goOn(null);
+    if (view.player?.shown ? away : silent && began && !wentHome) goOn(null);
     // A pending play/pause or seek belongs to the track it was asked on.
     if (trackKey(view) !== before) clearHolds();
     if (playHold !== null) playHold = consumeHold(playHold, transportPlaying(view)).hold;
@@ -875,7 +879,7 @@
             <Home
               width={size.width}
               given={fixture?.home ?? null}
-              song={hasTrack ? { title: shown.title, artist: playerNote ?? shown.artist, cover: shown.cover, isPlaying: playing, positionMs, durationMs } : null}
+              song={hasTrack && (began || fixture !== null) ? { title: shown.title, artist: playerNote ?? shown.artist, cover: shown.cover, isPlaying: playing, positionMs, durationMs } : null}
               onPlayed={goOn}
               onSong={() => goOn(null)}
               onSignIn={() => void (fixture || invoke("music_sign_in"))}
