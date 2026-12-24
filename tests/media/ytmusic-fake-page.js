@@ -12,8 +12,9 @@
 // - at the end of a song (0) it loads the next one of its own queue 0.6 s later (-1, 3) and plays it 0.6 s after
 //   that. Signed out, `stopVideo` calls that off; signed in it does not, and only a second one, once the song is
 //   loading, does;
-// - an ad has the class `ad-showing` and the state 1, before the song and after it, with 0 only once the ad after
-//   it is over; `getCurrentTime()` stays the song's, `video.currentTime` is the ad's; a seek does not skip it;
+// - an ad has the class `ad-showing`, and the state says nothing of it: -1 all through one before the song, playing
+//   or paused, and 1 through one after it, with 0 only once that is over. `getCurrentTime()` stays the song's; the
+//   media element's `currentTime` and `paused` are the ad's; a seek does not skip it;
 // - a video that cannot play: `onError` 150 and `errorCode` "auth", all alike, told apart by the `status`;
 // - `refusals`: that many loads end in `ump.spsrejectfailure`, with the status OK;
 // - until something has played, it plays only in a load or a play asked with the person's gesture (WebKit);
@@ -82,7 +83,7 @@
   let since = null;
   let frames = 0;
   let rate = 1;
-  let ad = null; // { leftMs, since, then }
+  let ad = null; // { leftMs, since, paused, then }
   let adAfterDone = false;
   let stalled = false;
   let asked = false; // you there?
@@ -111,7 +112,7 @@
   /** What is heard, from when to when: the tests ask for silence. */
   let heard = null;
   const hear = () => {
-    const now = state === S.PLAYING ? { videoId: current.videoId, ad: ad !== null } : null;
+    const now = (ad ? !ad.paused : state === S.PLAYING) ? { videoId: current.videoId, ad: ad !== null } : null;
     if (heard && now && heard.videoId === now.videoId && heard.ad === now.ad) return;
     if (heard) heard.toMs = Date.now();
     heard = now && { ...now, fromMs: Date.now(), toMs: null };
@@ -122,7 +123,7 @@
     if (state === next) return;
     if (next !== S.PLAYING) hold();
     state = next;
-    if (next === S.PLAYING && ad === null) since = Date.now();
+    if (next === S.PLAYING) since = Date.now();
     hear();
     fire("onStateChange", next);
   };
@@ -134,21 +135,17 @@
   };
   const startAd = (seconds, then) => {
     hold();
-    ad = { leftMs: seconds * 1000, since: Date.now(), then };
+    ad = { leftMs: seconds * 1000, since: Date.now(), paused: false, then };
     root.classList.add("ad-showing");
     playsOnce = true;
-    if (state === S.PLAYING) hear();
-    else set(S.PLAYING);
+    if (state !== S.PLAYING) set(S.UNSTARTED);
+    hear();
   };
   skip.addEventListener("click", () => ad && endAd());
 
   const plays = () => {
     playsOnce = true;
-    if (pausedWhileLoading) return set(S.PAUSED);
-    if (state === S.PLAYING) {
-      since = Date.now(); // the state was 1 all through the ad
-      hear();
-    } else set(S.PLAYING);
+    set(pausedWhileLoading ? S.PAUSED : S.PLAYING);
   };
   /** The video is in the player, and nothing is wrong with it: it starts. */
   const begin = (allowed) => {
@@ -240,7 +237,7 @@
     if (state === S.ENDED || fake.signedIn) pageGoesOn();
   };
   setInterval(() => {
-    if (ad && state === S.PLAYING && Date.now() - ad.since >= ad.leftMs) return endAd();
+    if (ad && !ad.paused && Date.now() - ad.since >= ad.leftMs) return endAd();
     if (!isPlaying()) return;
     if (current.youThereAtS && !asked && position() >= current.youThereAtS) {
       asked = true;
@@ -276,7 +273,7 @@
     playVideo() {
       fake.calls.push({ name: "playVideo", gesture: fake.gesture() });
       if (!fake.gesture() && !playsOnce) return;
-      if (ad) return void (state === S.PAUSED && ((ad.since = Date.now()), set(S.PLAYING)));
+      if (ad) return void (ad.paused && (Object.assign(ad, { paused: false, since: Date.now() }), hear()));
       if (current.bad || fake.antiBot || current.stuck || !current.videoId || state === S.PLAYING) return;
       if (state === S.BUFFERING || !answered) return void (pausedWhileLoading = false);
       if (state === S.ENDED) base = 0;
@@ -286,7 +283,7 @@
     },
     pauseVideo() {
       fake.calls.push({ name: "pauseVideo", gesture: fake.gesture() });
-      if (ad) return void (state === S.PLAYING && ((ad.leftMs -= Date.now() - ad.since), set(S.PAUSED)));
+      if (ad) return void (!ad.paused && (Object.assign(ad, { paused: true, leftMs: ad.leftMs - (Date.now() - ad.since) }), hear()));
       if (state === S.BUFFERING || !answered) pausedWhileLoading = true;
       else if (state === S.PLAYING) set(S.PAUSED);
     },
@@ -327,8 +324,8 @@
   // The media element, as far as it is read: an ad's own time, and frames only of a song with a clip.
   const clip = () => current.kind !== "song";
   for (const [name, get] of Object.entries({
-    currentTime: () => (ad ? (Date.now() - ad.since) / 1000 : position()),
-    paused: () => state !== S.PLAYING,
+    currentTime: () => (ad ? (ad.paused ? 0 : Date.now() - ad.since) / 1000 : position()),
+    paused: () => (ad ? ad.paused : state !== S.PLAYING),
     readyState: () => (state === S.PLAYING ? 4 : 0),
     videoWidth: () => (clip() ? 1280 : 0),
     videoHeight: () => (clip() ? 720 : 0),

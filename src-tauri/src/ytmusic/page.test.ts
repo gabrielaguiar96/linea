@@ -132,6 +132,15 @@ describe("nothing plays but what Linea asked for", () => {
     expect(page.read.every((s) => s.song === null && s.again === null)).toBe(true);
   });
 
+  test("an_ad_of_a_song_of_the_pages_own_is_silenced_with_it", async () => {
+    // The state is -1 all through it.
+    const page = await openPage();
+    page.player.classList.add("ad-showing");
+    Object.defineProperty(page.player.querySelector("video")!, "paused", { value: false });
+    page.eval((l) => l.snapshot());
+    expect(page.calls.map((call) => call.name)).toEqual(["stopVideo"]);
+  });
+
   test.each([false, true])("a_song_the_page_puts_the_accounts_last_one_over_is_asked_for_again (it plays: %p)", async (restorePlays) => {
     const page = await openPage({ signedIn: true, restorePlays });
     await page.run(1_000);
@@ -409,14 +418,18 @@ describe("ads", () => {
     expect(heard(page)).toEqual(["lineaadaft1", "ad over lineaadaft1"]);
   });
 
-  test("an_ad_that_starts_unstarted_is_left_alone", async () => {
-    // Measured: the state stays -1 for a moment with the ad already there.
+  test("it_plays_and_pauses_by_its_own_media_and_is_never_asked_for_again", async () => {
     const page = await openPage();
     page.eval((l) => l.load("lineaadbef1", true, 0, 1));
     await page.until("the ad", (s) => s.song?.ad === true);
-    page.player.getPlayerState = () => UNSTARTED;
-    await page.run(3_000);
-    expect(page.last()).toMatchObject({ again: null, song: { ad: true, state: UNSTARTED } });
+    await page.run(2_000);
+    expect(page.player.getPlayerState()).toBe(UNSTARTED); // the player's own word, all through it
+    expect(page.last().song!.state).toBe(PLAYING);
+    page.eval((l) => l.pause());
+    await page.run(10_000);
+    expect(page.last()).toMatchObject({ again: null, song: { ad: true, state: PAUSED } });
+    page.eval((l) => l.play());
+    await page.until("the song", playing);
     expect(loads(page)).toHaveLength(1);
   });
 
