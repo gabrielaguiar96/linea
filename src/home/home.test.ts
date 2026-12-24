@@ -1,10 +1,21 @@
 import { describe, expect, test } from "bun:test";
-import { arrowTo, coversIn, type HomeState, homeShows, homeTitle, SHEET, sheetBox } from "./home";
+import { arrowTo, begins, coversIn, type HomeState, homeShows, homeTitle, SHEET, sheetBox } from "./home";
 
 test("the_title_is_a_greeting_only_to_who_is_signed_in", () => {
   const at = (hour: number) => homeTitle(true, hour);
   expect([0, 4, 5, 11, 12, 17, 18, 23].map(at)).toEqual(["goodEvening", "goodEvening", "goodMorning", "goodMorning", "goodAfternoon", "goodAfternoon", "goodEvening", "goodEvening"]);
   expect(homeTitle(false, 9)).toBe("homeTitle");
+});
+
+test("what_was_left_paused_is_nothing_playing_until_it_plays", () => {
+  const clock = (playing: boolean) => ({ positionMs: 0, durationMs: 1000, playing, rate: 1, capturedAtMs: 0 }) as never;
+  const tab = { title: "A video", videoId: null, player: null, clock: clock(false) };
+  expect(begins(false, { ...tab, title: null, clock: null })).toBe(false);
+  expect(begins(false, tab)).toBe(false);
+  expect(begins(false, { ...tab, clock: clock(true) })).toBe(true);
+  expect(begins(true, tab)).toBe(true); // paused after it played
+  expect(begins(true, { ...tab, title: null, clock: null })).toBe(false); // and gone: the next one begins anew
+  expect(begins(false, { ...tab, videoId: "lineaplay01" })).toBe(true); // Linea's own, loading or paused
 });
 
 test("how_many_covers_a_row_has", () => {

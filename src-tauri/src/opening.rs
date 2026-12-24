@@ -38,6 +38,12 @@ struct Known {
     lyrics: bool,
 }
 
+/// Linea opens at its Home, which shows no lyrics: nothing plays, or what there is was left paused, as a video in a
+/// browser's tab. The page says the same of the state it gets (`begins`, `src/home/home.ts`).
+fn at_home(has_home: bool, playing: Option<bool>) -> bool {
+    has_home && playing != Some(true)
+}
+
 fn decided(known: Known, elapsed: Duration) -> bool {
     known.youtube || ((known.source || elapsed >= SOURCE_WITHIN) && (known.bar || known.lyrics || elapsed >= LYRICS_WITHIN))
 }
@@ -52,7 +58,8 @@ pub async fn first_state(app: AppHandle) -> AppState {
         // Read before the state: an answer that comes between the two is only seen at the next look.
         let source = context.answered();
         let state = context.hub.tick(now_ms()).await;
-        let known = Known { youtube: state.player.as_ref().is_some_and(|player| player.shown), source, bar, lyrics: state.lyrics.foreseen() };
+        let home = at_home(context.engine.is_some(), state.now_playing.as_ref().map(|now| now.playing));
+        let known = Known { youtube: state.player.as_ref().is_some_and(|player| player.shown), source, bar, lyrics: home || state.lyrics.foreseen() };
         let elapsed = STARTED.elapsed();
         if decided(known, elapsed) {
             tracing::info!(at_ms = elapsed.as_millis() as u64, ?known, "first screen decided");
@@ -107,6 +114,13 @@ mod tests {
         let late = LYRICS_WITHIN + Duration::from_millis(100);
         assert!(!decided(Known { lyrics: false, ..NOTHING }, late), "the source has its own limit");
         assert!(decided(Known { source: true, lyrics: false, ..NOTHING }, late));
+    }
+
+    #[test]
+    fn what_was_left_paused_is_nothing_playing_where_there_is_a_home() {
+        assert!(at_home(true, None) && at_home(true, Some(false)));
+        assert!(!at_home(true, Some(true)), "it plays: its lyrics are the screen");
+        assert!(!at_home(false, None) && !at_home(false, Some(false)));
     }
 
     #[test]
