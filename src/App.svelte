@@ -14,7 +14,7 @@
   import { COMPACT_DEBOUNCE_MS, compactSize, restoreStillValid } from "./lib/autoCompact";
   import { DOCK_DEFAULT_HEIGHT, nextLyricLine } from "./lib/dock";
   import { fixtureFor } from "./lib/fixtures";
-  import { FIRST_SETTINGS, type Form, type FormButton, type FormButtons, type TallForm, type TwoColumns, type WindowSettings, formOf, hasClip, kept, press, sizeOf, twoColumnsOf } from "./lib/forms";
+  import { FIRST_SETTINGS, type Form, type FormButton, type FormButtons, type TallForm, type TwoColumns, type WindowSettings, formOf, kept, press, sizeOf, twoColumnsOf, viewLit } from "./lib/forms";
   import { IDLE } from "./lib/look";
   import { t } from "./lib/i18n";
   import { type Hold, armHold, consumeHold, seekArrived } from "./lib/hold";
@@ -337,7 +337,8 @@
   /** The form of the window at `size`: the one the person had, under a mini-player or Home. */
   const formAt = (size: Size): Form => homeFrom?.form ?? compactForm ?? formOf(size, settings.dockLocked);
 
-  /** A form's button, or the choice between the cover and the clip (`press`'s table). None of them touches the player. */
+  /** A form's button, or the choice between the cover and the clip (`press`'s table). A form never touches the player;
+   *  the choice, saved, is also the recording it plays of a song that has both. */
   function pressed(button: FormButton) {
     if (fixture) return;
     if (button === "music" || button === "video") {
@@ -718,7 +719,7 @@
     if (surface === "idle" || surface === "bar") return null;
     const at = (surface === "home" && homeFrom?.form) || (surface === "youtube" || surface === "wide" ? "two" : "one");
     // At Home there is no cover to change for the clip.
-    return { at, shown: surface === "nolyrics" ? ["bar"] : ["one", "two", "bar"], view: hasClip(playerItem) && surface !== "home" ? (surface === "youtube" ? "video" : "music") : null, onPress: pressed };
+    return { at, shown: surface === "nolyrics" ? ["bar"] : ["one", "two", "bar"], view: surface === "home" ? null : viewLit(playerItem, settings.playerView, surface === "youtube"), onPress: pressed };
   });
 
   // The cover follows the track: a load lands stamped with its URL, so a late answer for a

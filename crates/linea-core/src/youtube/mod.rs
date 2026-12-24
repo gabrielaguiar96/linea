@@ -55,6 +55,33 @@ pub struct SearchResult {
     pub thumbnail_url: Option<String>,
     #[serde(default)]
     pub kind: ResultKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pair: Option<Pair>,
+}
+
+/// The other recording of the same song, when YouTube Music gives one with it: a song's clip, or a clip's song.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Pair {
+    pub video_id: String,
+    /// What this one is; the item that has it is the other.
+    pub kind: ResultKind,
+    pub duration_ms: Option<u64>,
+    pub thumbnail_url: Option<String>,
+    /// The stretches both have, in YouTube Music's order; a clip's own scenes are in none. Empty when it gives no map.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub segments: Vec<Segment>,
+}
+
+/// A stretch that both recordings of a song have: where it starts in each, and how long it is.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Segment {
+    /// In the item that has the pair.
+    pub own_ms: u64,
+    /// In the pair.
+    pub pair_ms: u64,
+    pub length_ms: u64,
 }
 
 impl SearchResult {
@@ -68,6 +95,7 @@ impl SearchResult {
             thumbnail_url: self.thumbnail_url,
             unplayable: None,
             from: ItemSource::Innertube,
+            pair: self.pair,
         }
     }
 }

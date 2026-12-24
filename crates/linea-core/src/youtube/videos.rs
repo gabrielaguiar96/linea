@@ -79,6 +79,7 @@ pub(crate) fn video(renderer: &Value) -> Option<SearchResult> {
         duration_ms,
         thumbnail_url: renderer["thumbnail"]["thumbnails"].as_array().and_then(largest),
         kind: ResultKind::Video,
+        pair: None,
     })
 }
 

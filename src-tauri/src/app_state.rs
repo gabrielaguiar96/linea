@@ -723,6 +723,7 @@ mod tests {
             duration_ms: None,
             thumbnail_url: None,
             unplayable: None,
+            pair: None,
             from: ItemSource::Player,
         };
         context.player.add(vec![item], false, false);
@@ -800,6 +801,7 @@ mod tests {
             duration_ms: Some(214_000),
             thumbnail_url: None,
             unplayable: None,
+            pair: None,
             from: ItemSource::Innertube,
         };
         context.player.add(vec![item], false, false);

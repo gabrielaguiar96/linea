@@ -3,7 +3,11 @@
 use std::path::{Path, PathBuf};
 
 use directories::ProjectDirs;
+use linea_core::player::YouTubePlayer;
+use linea_core::youtube::ResultKind;
 use serde::{Deserialize, Serialize};
+
+use crate::app_state::AppContext;
 
 /// What two columns show of Linea's player: the song's cover or its clip.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,8 +70,25 @@ pub fn get_settings() -> Settings {
     load(&settings_path())
 }
 
+impl PlayerView {
+    /// The recording of a song that plays, when it has both.
+    fn recording(self) -> ResultKind {
+        match self {
+            PlayerView::Music => ResultKind::Song,
+            PlayerView::Video => ResultKind::Video,
+        }
+    }
+}
+
+/// The player has the recording of the last run's choice from the start.
+pub fn told_to_player(player: &YouTubePlayer) {
+    player.set_recording(get_settings().player_view.recording());
+}
+
+/// Said at each change of any of them; the player hears the same choice again as nothing.
 #[tauri::command]
-pub fn set_settings(settings: Settings) -> bool {
+pub fn set_settings(app: tauri::State<'_, AppContext>, settings: Settings) -> bool {
+    app.player.set_recording(settings.player_view.recording());
     save(&settings_path(), &settings).map_err(|error| tracing::warn!(%error, "settings not saved")).is_ok()
 }
 
