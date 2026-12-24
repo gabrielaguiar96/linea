@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use linea_sync::fetch::{youtube_video_id, AudioFetcher, FetchError, OnDemandYtDlp, SearchedAudio, SourceKind};
+use linea_core::youtube::is_video_id;
+use linea_sync::fetch::{AudioFetcher, FetchError, OnDemandYtDlp, SearchedAudio, SourceKind};
 use sha2::{Digest, Sha256};
 
 /// The audio the control server was given for the sync: a file, and the player's video it is the
@@ -24,7 +25,7 @@ impl GivenAudio {
 
     /// The audio of the player's video `video_id`; `None` when that is not a YouTube video id.
     pub fn for_video(file: PathBuf, video_id: &str) -> Option<Self> {
-        youtube_video_id(video_id).then(|| Self { file, video_id: Some(video_id.to_string()) })
+        is_video_id(video_id).then(|| Self { file, video_id: Some(video_id.to_string()) })
     }
 }
 

@@ -1,0 +1,364 @@
+use std::sync::Arc;
+
+use super::*;
+use crate::playback::{FakeSource, NowPlaying, NowPlayingSource, PlaybackAction, SourceRouter};
+
+const NOW: u64 = 1_800_000_000_000;
+const ONE: &str = "lineaext001";
+const TWO: &str = "lineaext002";
+
+/// What the system shows of the tab: "the cure", at 60 s.
+fn system() -> NowPlaying {
+    NowPlaying {
+        source: "mpris:chromium".into(),
+        title: "the cure".into(),
+        artist: "OliviaRodrigoVEVO".into(),
+        album: None,
+        duration_ms: Some(214_000),
+        position_ms: 60_000,
+        position_at_ms: NOW,
+        playing: true,
+        video_id: None,
+        rate_permille: None,
+    }
+}
+
+fn report(tab_id: u32) -> BrowserReport {
+    BrowserReport {
+        v: 1,
+        tab_id,
+        provider: Provider::Youtube,
+        video_id: ONE.into(),
+        session_title: Some("the cure".into()),
+        session_artist: Some("OliviaRodrigoVEVO".into()),
+        video_title: Some("the cure".into()),
+        video_artist: Some("OliviaRodrigoVEVO".into()),
+        duration_ms: Some(214_340),
+        position_ms: 60_300,
+        position_at_ms: NOW,
+        rate_permille: None,
+        playing: true,
+        ad: false,
+        page_visible: true,
+        window_focused: true,
+        hide_captions_pref: true,
+        geometry: None,
+    }
+}
+
+/// `system()` as the reports leave it, in the order they came.
+fn told(reports: Vec<BrowserReport>, now_ms: u64) -> Enriched {
+    told_of(system(), reports, now_ms)
+}
+fn told_of(np: NowPlaying, reports: Vec<BrowserReport>, now_ms: u64) -> Enriched {
+    let cell = BrowserCell::default();
+    reports.into_iter().for_each(|report| cell.accept(report));
+    enrich(Some(np), &cell.fresh(now_ms), now_ms)
+}
+fn untouched(enriched: Enriched) {
+    assert_eq!(enriched, Enriched { now_playing: Some(system()), matched: None });
+}
+
+#[test]
+fn a_report_that_matches_gives_the_id_and_the_position() {
+    let Enriched { now_playing, matched } = told(vec![report(7)], NOW);
+    let expected = NowPlaying { video_id: Some(ONE.into()), position_ms: 60_300, duration_ms: Some(214_340), ..system() };
+    assert_eq!(now_playing, Some(expected));
+    assert_eq!(matched, Some(report(7)));
+}
+
+#[test]
+fn a_report_that_knows_no_length_leaves_the_systems() {
+    let np = told(vec![BrowserReport { duration_ms: None, ..report(7) }], NOW).now_playing.unwrap();
+    assert_eq!(np.duration_ms, Some(214_000));
+}
+
+#[test]
+fn the_playback_rate_moves_the_position() {
+    let np = told(vec![BrowserReport { rate_permille: Some(1_500), ..report(7) }], NOW).now_playing.unwrap();
+    assert_eq!(np.rate_permille, Some(1_500));
+    assert_eq!(np.position_now(NOW + 400), 60_900);
+}
+
+#[test]
+fn a_report_for_another_song_does_nothing() {
+    untouched(told(vec![BrowserReport { session_title: Some("drivers license".into()), ..report(7) }], NOW));
+}
+
+#[test]
+fn no_system_track_no_effect() {
+    let cell = BrowserCell::default();
+    cell.accept(report(7));
+    assert_eq!(enrich(None, &cell.fresh(NOW), NOW), Enriched { now_playing: None, matched: None });
+}
+
+#[test]
+fn the_player_is_never_enriched() {
+    let own = NowPlaying { source: "linea:youtube".into(), video_id: Some(TWO.into()), ..system() };
+    assert_eq!(told_of(own.clone(), vec![report(7)], NOW), Enriched { now_playing: Some(own), matched: None });
+}
+
+#[test]
+fn the_raw_session_metadata_must_match() {
+    untouched(told(vec![BrowserReport { session_artist: Some("Olivia Rodrigo".into()), ..report(7) }], NOW));
+    untouched(told(vec![BrowserReport { session_title: None, ..report(7) }], NOW));
+    untouched(told(vec![BrowserReport { session_artist: None, ..report(7) }], NOW));
+    let spaced = BrowserReport { session_title: Some(" the cure ".into()), ..report(7) };
+    assert!(told(vec![spaced], NOW).matched.is_some());
+}
+
+#[test]
+fn a_stale_session_title_after_navigation_never_pairs_with_the_new_id() {
+    let gone_on = |after_ms: u64, title: &str| BrowserReport { video_id: TWO.into(), session_title: Some(title.into()), position_at_ms: NOW + after_ms, ..report(7) };
+    let (first, second) = (gone_on(500, "the cure"), gone_on(1_000, "the cure"));
+    untouched(told(vec![report(7), first.clone()], NOW + 500));
+    untouched(told(vec![report(7), first.clone(), second.clone()], NOW + 1_000));
+
+    let next = NowPlaying { title: "drivers license".into(), ..system() };
+    let np = told_of(next, vec![report(7), first, second, gone_on(1_500, "drivers license")], NOW + 1_500).now_playing.unwrap();
+    assert_eq!(np.video_id.as_deref(), Some(TWO));
+}
+
+#[test]
+fn a_stale_report_does_nothing() {
+    assert!(told(vec![report(7)], NOW + BROWSER_FRESH_MS).matched.is_some());
+    untouched(told(vec![report(7)], NOW + BROWSER_FRESH_MS + 1));
+}
+
+#[test]
+fn a_far_position_does_nothing() {
+    let at = |position_ms| BrowserReport { position_ms, ..report(7) };
+    assert!(told(vec![at(65_000)], NOW).matched.is_some());
+    untouched(told(vec![at(65_001)], NOW));
+    // Each at the time it was read: the report 1 s older, and 1 s behind, is at the same place.
+    assert!(told(vec![BrowserReport { position_at_ms: NOW - 1_000, ..at(64_000) }], NOW).matched.is_some());
+}
+
+#[test]
+fn a_tab_that_does_not_play_as_the_system_says_does_nothing() {
+    untouched(told(vec![BrowserReport { playing: false, ..report(7) }], NOW));
+}
+
+#[test]
+fn only_the_matching_tab_enriches() {
+    let other = BrowserReport { video_id: TWO.into(), session_title: Some("drivers license".into()), position_at_ms: NOW + 1, ..report(3) };
+    assert_eq!(told(vec![report(7), other], NOW + 1).matched.map(|r| r.tab_id), Some(7));
+}
+
+#[test]
+fn two_matching_tabs_pick_the_freshest() {
+    let newer = BrowserReport { position_at_ms: NOW + 10, ..report(9) };
+    assert_eq!(told(vec![report(7), newer.clone()], NOW + 10).matched.map(|r| r.tab_id), Some(9));
+    assert_eq!(told(vec![report(9), report(7)], NOW).matched.map(|r| r.tab_id), Some(7), "as new as each other: the lower tab");
+}
+
+#[test]
+fn an_older_report_from_the_same_tab_is_ignored() {
+    let newer = BrowserReport { position_ms: 61_000, position_at_ms: NOW + 700, ..report(7) };
+    assert_eq!(told(vec![newer.clone(), report(7)], NOW + 700).matched, Some(newer));
+}
+
+#[test]
+fn an_ad_freezes_the_position() {
+    let ad = BrowserReport { ad: true, position_ms: 3_000, duration_ms: None, position_at_ms: NOW + 500, ..report(7) };
+    let np = told(vec![report(7), ad.clone()], NOW + 500).now_playing.unwrap();
+    assert!(!np.playing);
+    assert_eq!((np.position_ms, np.position_now(NOW + 1_000)), (60_300, 60_300));
+    assert_eq!(np.duration_ms, None, "the system's may be the ad's");
+    // Before any content there is none to freeze.
+    assert_eq!(told(vec![ad], NOW + 500).now_playing.unwrap().position_ms, 0);
+}
+
+#[test]
+fn a_mid_roll_ad_still_matches() {
+    let at_90 = BrowserReport { position_ms: 90_000, ..report(7) };
+    let ad = BrowserReport { ad: true, position_ms: 3_000, position_at_ms: NOW + 500, ..report(7) };
+    let paused = NowPlaying { playing: false, position_ms: 200, ..system() };
+    let np = told_of(paused, vec![at_90, ad], NOW + 500).now_playing.unwrap();
+    assert_eq!((np.playing, np.position_ms, np.video_id.as_deref()), (false, 90_000, Some(ONE)));
+}
+
+#[test]
+fn an_ads_place_is_of_its_own_video() {
+    let next = BrowserReport { video_id: TWO.into(), video_title: Some("drivers license".into()), ..ad_report(500) };
+    let np = told_of(system_in_ad(), vec![report(7), next], NOW + 500).now_playing.unwrap();
+    assert_eq!((np.position_ms, np.title.as_str()), (0, "drivers license"));
+}
+
+/// What the system shows of an ad: its names, its length, its clock, and that it plays (measured, docs/spikes/extension-gate.md).
+fn system_in_ad() -> NowPlaying {
+    NowPlaying { title: "Buy this".into(), artist: "A shop".into(), duration_ms: Some(15_000), position_ms: 1_000, ..system() }
+}
+fn ad_report(after_ms: u64) -> BrowserReport {
+    BrowserReport { ad: true, session_title: Some("Buy this".into()), session_artist: Some("A shop".into()), position_ms: 3_000, position_at_ms: NOW + after_ms, ..report(7) }
+}
+
+/// The track as an ad leaves it, whatever the system calls it.
+fn waits_at(np: &NowPlaying, position_ms: u64) {
+    assert_eq!((np.title.as_str(), np.artist.as_str(), np.video_id.as_deref()), ("the cure", "OliviaRodrigoVEVO", Some(ONE)));
+    assert_eq!((np.playing, np.position_now(NOW + 9_000), np.duration_ms), (false, position_ms, Some(214_340)));
+}
+
+#[test]
+fn an_ad_before_the_video_shows_the_video_waiting_at_its_start() {
+    waits_at(&told_of(system_in_ad(), vec![ad_report(0)], NOW).now_playing.unwrap(), 0);
+}
+
+#[test]
+fn an_ad_amid_the_video_keeps_the_names_its_session_had() {
+    // The page's player has the original title where the session has the translated one.
+    let original = |report| BrowserReport { video_title: Some("la cura".into()), ..report };
+    waits_at(&told_of(system_in_ad(), vec![original(report(7)), original(ad_report(500))], NOW + 500).now_playing.unwrap(), 60_300);
+}
+
+#[test]
+fn the_system_a_step_behind_an_ad_still_shows_the_video() {
+    // As it starts, the system still has the video's names; as it ends, still the ad's.
+    waits_at(&told_of(system(), vec![report(7), ad_report(500)], NOW + 500).now_playing.unwrap(), 60_300);
+    let back = BrowserReport { position_ms: 60_400, position_at_ms: NOW + 1_000, ..report(7) };
+    let np = told_of(system_in_ad(), vec![report(7), ad_report(500), back], NOW + 1_000).now_playing.unwrap();
+    assert_eq!((np.title.as_str(), np.playing, np.position_ms, np.duration_ms), ("the cure", true, 60_400, Some(214_340)));
+}
+
+#[test]
+fn an_ad_whose_video_has_no_name_yet_does_nothing() {
+    let unnamed = BrowserReport { video_title: None, ..ad_report(0) };
+    assert_eq!(told_of(system_in_ad(), vec![unnamed], NOW), Enriched { now_playing: Some(system_in_ad()), matched: None });
+}
+
+#[test]
+fn an_ad_of_another_video_does_nothing() {
+    let next = BrowserReport { video_id: TWO.into(), session_title: Some("drivers license".into()), video_title: Some("drivers license".into()), position_at_ms: NOW + 1_000, ..report(7) };
+    assert_eq!(told_of(system_in_ad(), vec![ad_report(500), next], NOW + 1_000).matched, None);
+}
+
+fn source(np: Option<NowPlaying>) -> (EnrichedSource, Arc<FakeSource>, BrowserCell) {
+    let (fake, cell) = (Arc::new(FakeSource::default()), BrowserCell::default());
+    fake.set(np);
+    let router = SourceRouter::new(Some(fake.clone()), None, None);
+    (EnrichedSource::new(Arc::new(router), cell.clone()), fake, cell)
+}
+
+#[test]
+fn the_fake_source_is_enriched_like_the_system() {
+    let at = crate::playback::now_ms();
+    let (enriched, fake, cell) = source(Some(NowPlaying { source: "fake".into(), position_at_ms: at, ..system() }));
+    cell.accept(BrowserReport { position_at_ms: at, ..report(7) });
+    assert_eq!(enriched.current().unwrap().video_id.as_deref(), Some(ONE));
+    assert_eq!(cell.matched().map(|r| r.tab_id), Some(7));
+    // The player it acts on is the owner's.
+    assert!(enriched.act(PlaybackAction::Pause, at));
+    assert!(!fake.current().unwrap().playing);
+    fake.set(None);
+    assert_eq!(enriched.current(), None);
+    assert_eq!(cell.matched(), None);
+}
+
+#[test]
+fn only_the_tab_of_the_track_has_the_lyrics_on_it() {
+    let at = crate::playback::now_ms();
+    let (enriched, _fake, cell) = source(Some(NowPlaying { position_at_ms: at, ..system() }));
+    cell.accept(BrowserReport { position_at_ms: at, ..report(7) });
+    cell.set_attach(true, None);
+    assert!(!cell.attached_to(7), "no track read yet");
+    enriched.current();
+    assert_eq!((cell.attached_to(7), cell.attached_to(8)), (true, false));
+    cell.set_attach(false, Some(AttachBlocked::Hidden));
+    assert!(!cell.attached_to(7));
+}
+
+#[test]
+fn the_enriched_source_answers_when_the_system_does() {
+    struct Unread;
+    impl NowPlayingSource for Unread {
+        fn name(&self) -> &'static str {
+            "unread"
+        }
+        fn current(&self) -> Option<NowPlaying> {
+            None
+        }
+        fn answered(&self) -> bool {
+            false
+        }
+    }
+    assert!(!EnrichedSource::new(Arc::new(Unread), BrowserCell::default()).answered());
+    assert!(source(None).0.answered());
+}
+
+fn geometry() -> Geometry {
+    Geometry {
+        screen_x: -1_200.0,
+        screen_y: 40.0,
+        outer_width: 1_400.0,
+        outer_height: 900.0,
+        inner_width: 1_400.0,
+        inner_height: 780.0,
+        device_pixel_ratio: 2.0,
+        video: VideoRect { x: 24.0, y: -300.5, width: 640.0, height: 360.0 },
+        controls_visible: false,
+        fullscreen: false,
+    }
+}
+
+#[test]
+fn validation_refuses_bad_reports() {
+    assert_eq!(validate(&BrowserReport { geometry: Some(geometry()), ..report(7) }), Ok(()), "a second screen, and a page scrolled");
+    assert_eq!(validate(&BrowserReport { v: 2, ..report(7) }), Err(ReportError::Version));
+    for id in ["abc", "../x", "OA2YUsJyQI0x", ""] {
+        assert_eq!(validate(&BrowserReport { video_id: id.into(), ..report(7) }), Err(ReportError::VideoId), "{id}");
+    }
+    assert_eq!(validate(&BrowserReport { position_at_ms: 0, ..report(7) }), Err(ReportError::Numbers));
+    assert_eq!(validate(&BrowserReport { rate_permille: Some(0), ..report(7) }), Err(ReportError::Numbers));
+    let spoiled: [fn(&mut Geometry); 5] = [
+        |g| g.device_pixel_ratio = 0.0,
+        |g| g.device_pixel_ratio = f64::NAN,
+        |g| g.screen_x = f64::INFINITY,
+        |g| g.video.y = f64::NAN,
+        |g| g.outer_width = -1.0,
+    ];
+    for (i, spoil) in spoiled.iter().enumerate() {
+        let mut geometry = geometry();
+        spoil(&mut geometry);
+        assert_eq!(validate(&BrowserReport { geometry: Some(geometry), ..report(7) }), Err(ReportError::Numbers), "case {i}");
+    }
+}
+
+#[test]
+fn unknown_fields_are_refused() {
+    let whole = serde_json::to_value(BrowserReport { geometry: Some(geometry()), ..report(7) }).unwrap();
+    assert!(serde_json::from_value::<BrowserReport>(whole.clone()).is_ok());
+    let mut more = whole.clone();
+    more["url"] = "https://www.youtube.com/watch?v=lineaext001".into();
+    assert!(serde_json::from_value::<BrowserReport>(more).is_err());
+    let mut deeper = whole;
+    deeper["geometry"]["dpi"] = 2.into();
+    assert!(serde_json::from_value::<BrowserReport>(deeper).is_err());
+}
+
+/// The gate's probe (tests/extension/probe-ext/manifest.json) and the id Chrome gave it there.
+#[test]
+fn extension_id_from_key_matches_a_known_pair() {
+    let manifest: serde_json::Value = serde_json::from_str(include_str!("../../../../tests/extension/probe-ext/manifest.json")).unwrap();
+    assert_eq!(extension_id_from_key(manifest["key"].as_str().unwrap()).as_deref(), Some("kghgacieacagaapdppjmfemmdpmigfij"));
+    assert_eq!(extension_id_from_key("not a key!"), None);
+}
+
+#[test]
+fn attach_blocked_serializes_in_kebab_case() {
+    use AttachBlocked::*;
+    let all = [Off, Platform, Fullscreen, Unfocused, Hidden, Small, NoLyrics, Player, WindowHidden, Home];
+    let names = ["off", "platform", "fullscreen", "unfocused", "hidden", "small", "no-lyrics", "player", "window-hidden", "home"];
+    assert_eq!(serde_json::to_value(all).unwrap(), serde_json::json!(names));
+}
+
+#[test]
+fn the_browsers_state_counts_the_tabs_that_report_now() {
+    let cell = BrowserCell::default();
+    cell.accept(report(3));
+    cell.accept(BrowserReport { position_at_ms: NOW + 1_000, ..report(7) });
+    cell.set_bridge(BridgeStatus::PortBusy);
+    cell.set_attach(false, Some(AttachBlocked::NoLyrics));
+    assert_eq!(cell.state(NOW + 1_000).tabs, 2);
+    let state = serde_json::to_value(cell.state(NOW + 2_000)).unwrap();
+    assert_eq!(state, serde_json::json!({ "bridge": "port-busy", "tabs": 1, "matchedTab": null, "attached": false, "attachBlocked": "no-lyrics" }));
+}

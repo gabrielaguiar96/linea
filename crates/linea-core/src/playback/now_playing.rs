@@ -23,8 +23,8 @@ pub struct NowPlaying {
     pub position_ms: u64,
     pub position_at_ms: u64,
     pub playing: bool,
-    /// The YouTube video playing, when the source knows it (Linea's own player); `None` for the
-    /// system sources, which only report title and artist.
+    /// The YouTube video playing, when it is known: Linea's own player says it, and the browser's extension for the
+    /// system sources (`crate::browser`), which only report title and artist.
     #[serde(default)]
     pub video_id: Option<String>,
     /// The speed the position moves at while playing, in thousandths (`1000` is 1×): Linea's own
@@ -53,10 +53,20 @@ impl NowPlaying {
         self.duration_ms.map_or(position, |duration| position.min(duration))
     }
 
+    /// The song, whatever channel noise its title or artist carries, and whichever of its videos plays.
+    pub fn identity(&self) -> String {
+        crate::identity::document_identity(&self.title, &self.artist)
+    }
+
+    /// Linea's own player reports it, whose track nobody else says anything of.
+    pub fn is_lineas(&self) -> bool {
+        self.source.starts_with("linea:")
+    }
+
     /// Same song, same key, whatever channel noise the title or artist carries; with a video id,
     /// one key per video (`{identity}#{id}`), so two uploads of the same song are two tracks.
     pub fn track_key(&self) -> String {
-        let identity = crate::identity::document_identity(&self.title, &self.artist);
+        let identity = self.identity();
         match &self.video_id {
             Some(id) => format!("{identity}#{id}"),
             None => identity,

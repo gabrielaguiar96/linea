@@ -48,11 +48,6 @@ pub enum FetchError {
     LocalAudio(String),
 }
 
-/// Whether `id` is a YouTube video id: exactly 11 characters of `[A-Za-z0-9_-]`.
-pub fn youtube_video_id(id: &str) -> bool {
-    id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-}
-
 /// Finds and downloads the audio equivalent to a playing track.
 #[async_trait::async_trait]
 pub trait AudioFetcher: Send + Sync {

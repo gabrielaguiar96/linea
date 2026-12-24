@@ -268,7 +268,7 @@ async fn stale_resolution_is_dropped_after_track_change() {
 
 #[test]
 fn app_state_serializes_in_camel_case() {
-    let state = AppState { now_playing: None, position_ms: Some(1), lyrics: LyricsState::idle(), active_line: Some(0), artwork: ArtworkState::idle(), player: None };
+    let state = AppState { now_playing: None, position_ms: Some(1), lyrics: LyricsState::idle(), active_line: Some(0), artwork: ArtworkState::idle(), player: None, browser: None };
     let wire = serde_json::to_value(&state).unwrap();
     assert_eq!(wire["positionMs"], 1);
     assert_eq!(wire["activeLine"], 0);
@@ -1461,7 +1461,7 @@ impl Duet {
         let dir = tempfile::tempdir().unwrap();
         let (sync, asked) = (Arc::new(FakeSync::default()), Arc::new(Asked::default()));
         let resolver = Resolver::new(asked.clone(), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
-        let options = HubOptions { sync: Some(sync.clone()), player: Some(player.clone()), artwork: Some(Arc::new(FakeArtwork { failures: 0, calls: Default::default() })) };
+        let options = HubOptions { sync: Some(sync.clone()), player: Some(player.clone()), artwork: Some(Arc::new(FakeArtwork { failures: 0, calls: Default::default() })), ..HubOptions::default() };
         let duet = Self { hub: PlaybackHub::with_options(player.clone(), Arc::new(resolver), options), player, sync, asked, _dir: dir };
         duet.at(63_000);
         duet
@@ -1658,4 +1658,239 @@ async fn a_clip_that_sings_something_else_keeps_the_songs_text_with_what_times_t
     deliver(&session, SyncEvent::Status(no_match.clone())).await;
     let state = duet.hub.state(now_ms());
     assert_eq!((shown_times(&state), state.lyrics.sync), (moved(FOUND, 18_000), Some(no_match)));
+}
+
+// The browser's extension tells the video's id of a track that is already followed (`crate::browser`).
+
+fn in_browser(id: Option<&str>) -> NowPlaying {
+    NowPlaying { source: "mpris:chromium".into(), video_id: id.map(String::from), ..now_playing("the cure", 63_000, 0, false) }
+}
+const CLIP: &str = "OA2YUsJyQI0";
+fn shown_id(state: &AppState) -> Option<&str> {
+    state.now_playing.as_ref()?.video_id.as_deref()
+}
+
+#[tokio::test(start_paused = true)]
+async fn enrichment_is_not_a_track_change() {
+    let (hub, fake, _dir) = hub_with_art(0);
+    fake.set(Some(in_browser(None)));
+    hub.tick(0).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let before = hub.tick(0).await;
+    assert_ne!(before.artwork.status, ArtworkStatus::Loading);
+    fake.set(Some(in_browser(Some(CLIP))));
+    let after = hub.tick(0).await;
+    assert_eq!(shown_id(&after), Some(CLIP));
+    assert_eq!((after.lyrics, after.artwork), (before.lyrics, before.artwork));
+}
+
+#[tokio::test(start_paused = true)]
+async fn state_never_flashes_loading_on_enrichment() {
+    let (hub, fake, _sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(in_browser(None)));
+    let lyrics = found(&hub).await.lyrics;
+    // Read between two ticks, as the UI may.
+    fake.set(Some(in_browser(Some(CLIP))));
+    let state = hub.state(0);
+    assert_eq!((shown_id(&state), &state.lyrics), (Some(CLIP), &lyrics));
+    hub.tick(0).await;
+    fake.set(Some(in_browser(None)));
+    let state = hub.state(0);
+    assert_eq!((shown_id(&state), state.lyrics.status), (Some(CLIP), LyricsStatus::Found), "the report grew old: the id stays");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_same_video_under_another_title_is_the_same_track() {
+    let (hub, fake, _sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(in_browser(Some(CLIP))));
+    let lyrics = found(&hub).await.lyrics;
+    let renamed = |id| NowPlaying { title: "la cura".into(), ..in_browser(id) };
+    for np in [renamed(Some(CLIP)), renamed(None)] {
+        fake.set(Some(np));
+        let state = hub.tick(0).await;
+        assert_eq!((shown_id(&state), &state.lyrics), (Some(CLIP), &lyrics));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn losing_the_id_keeps_the_lyrics() {
+    let (hub, fake, _sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(in_browser(Some(CLIP))));
+    let lyrics = found(&hub).await.lyrics;
+    fake.set(Some(in_browser(None)));
+    let state = hub.tick(0).await;
+    assert_eq!((shown_id(&state), &state.lyrics), (Some(CLIP), &lyrics));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pending_sync_starts_after_the_id_arrives() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(in_browser(None)));
+    hub.tick(0).await;
+    // The id comes before the lyrics land, and no tick has seen it.
+    fake.set(Some(in_browser(Some(CLIP))));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let asked: Vec<_> = sync.sessions().into_iter().map(|s| s.request.video_id).collect();
+    assert_eq!(asked, [Some(CLIP.to_string())]);
+    hub.tick(0).await;
+    assert_eq!(sync.sessions().len(), 1, "the session has the id already");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_same_song_in_another_player_is_another_track() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(NowPlaying { source: "linea:youtube".into(), ..in_browser(Some(CLIP)) }));
+    found(&hub).await;
+    fake.set(Some(NowPlaying { source: "mpris:spotify".into(), ..in_browser(None) }));
+    let state = hub.tick(0).await;
+    assert_eq!((shown_id(&state), state.lyrics.status), (None, LyricsStatus::Loading));
+    found(&hub).await;
+    assert_eq!(sync.sessions().last().unwrap().request.video_id, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_id_restarts_a_sync_that_has_not_corrected() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(in_browser(None)));
+    found(&hub).await;
+    let first = sync.sessions().remove(0);
+    deliver(&first, SyncEvent::Status(SyncStatus::Transcribing)).await;
+    fake.set(Some(in_browser(Some(CLIP))));
+    let state = hub.tick(0).await;
+    assert_eq!((state.lyrics.status, state.lyrics.sync), (LyricsStatus::Found, None));
+    let asked: Vec<_> = sync.sessions().into_iter().map(|s| s.request.video_id).collect();
+    assert_eq!(asked, [None, Some(CLIP.to_string())]);
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert!(first.tx.is_closed(), "the session without the id is over");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_id_leaves_a_corrected_sync_alone() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(in_browser(None)));
+    found(&hub).await;
+    let session = sync.sessions().remove(0);
+    deliver(&session, SyncEvent::Times(vec![Some(61_000), Some(67_000), Some(73_000)])).await;
+    deliver(&session, SyncEvent::Status(SyncStatus::Corrected)).await;
+    let before = hub.state(0).lyrics;
+    fake.set(Some(in_browser(Some(CLIP))));
+    assert_eq!(hub.tick(0).await.lyrics, before);
+    assert_eq!(sync.sessions().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_update_of_the_session_before_the_id_is_dropped() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(in_browser(None)));
+    let shown = found(&hub).await.lyrics.document;
+    let first = sync.sessions().remove(0);
+    // Sent, and not applied yet, when the id comes.
+    first.tx.send(SyncEvent::Times(vec![Some(1), Some(2), Some(3)])).await.unwrap();
+    fake.set(Some(in_browser(Some(CLIP))));
+    hub.tick(0).await;
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert_eq!(hub.state(0).lyrics.document, shown);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_flapping_id_restarts_the_sync_at_most_once() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(in_browser(None)));
+    found(&hub).await;
+    for id in [Some(CLIP), None, Some(CLIP), None, Some(CLIP)] {
+        fake.set(Some(in_browser(id)));
+        assert_eq!(shown_id(&hub.tick(0).await), Some(CLIP));
+    }
+    assert_eq!(sync.sessions().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_ids_are_two_tracks() {
+    let (hub, fake, _sync, _dir) = sync_hub(&LRC, true);
+    fake.set(Some(in_browser(Some(CLIP))));
+    found(&hub).await;
+    fake.set(Some(in_browser(Some("gqfCRqKDXrA"))));
+    let state = hub.tick(0).await;
+    assert_eq!((shown_id(&state), state.lyrics.status), (Some("gqfCRqKDXrA"), LyricsStatus::Loading));
+}
+
+/// Has the lyrics only for who asks with the video's id, at once; without it, a miss after `miss_ms`.
+struct ByVideo {
+    miss_ms: u64,
+}
+
+#[async_trait]
+impl LyricsProvider for ByVideo {
+    fn name(&self) -> &'static str {
+        "lrclib"
+    }
+    async fn fetch(&self, track: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
+        if track.video_id.is_none() {
+            tokio::time::sleep(Duration::from_millis(self.miss_ms)).await;
+            return Ok(None);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let document = LyricDocument { source: "lrclib".into(), track_title: track.title.clone(), artist: track.artist.clone(), ..synced_doc(&LRC) };
+        Ok(Some(ProviderHit { document, exact: true }))
+    }
+}
+
+fn by_video(miss_ms: u64) -> (PlaybackHub, Arc<FakeSource>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let resolver = Resolver::new(Arc::new(ByVideo { miss_ms }), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
+    let fake = Arc::new(FakeSource::default());
+    (PlaybackHub::new(fake.clone(), Arc::new(resolver)), fake, dir)
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_id_restarts_a_loading_resolution() {
+    let (hub, fake, _dir) = by_video(1_000);
+    fake.set(Some(in_browser(None)));
+    hub.tick(0).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    fake.set(Some(in_browser(Some(CLIP))));
+    assert_eq!(hub.tick(0).await.lyrics.status, LyricsStatus::Loading);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(hub.state(0).lyrics.status, LyricsStatus::Found);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_miss_without_the_id_does_not_answer_for_the_one_with_it() {
+    let (hub, fake, _dir) = by_video(50);
+    fake.set(Some(in_browser(None)));
+    hub.tick(0).await;
+    fake.set(Some(in_browser(Some(CLIP))));
+    hub.tick(0).await;
+    tokio::time::sleep(Duration::from_millis(70)).await;
+    assert_eq!(hub.state(0).lyrics.status, LyricsStatus::Loading);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(hub.state(0).lyrics.status, LyricsStatus::Found);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_not_found_track_retries_with_the_id() {
+    let (hub, fake, _dir) = by_video(10);
+    fake.set(Some(in_browser(None)));
+    hub.tick(0).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(hub.state(0).lyrics.status, LyricsStatus::NotFound);
+    fake.set(Some(in_browser(Some(CLIP))));
+    assert_eq!(hub.tick(0).await.lyrics.status, LyricsStatus::NotFound, "nothing flashes while it is asked again");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(hub.state(0).lyrics.status, LyricsStatus::Found);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_state_carries_the_browser_cell() {
+    use crate::browser::{AttachBlocked, BridgeStatus, BrowserCell};
+    let dir = tempfile::tempdir().unwrap();
+    let resolver = || Arc::new(Resolver::new(Arc::new(Empty), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf())));
+    let cell = BrowserCell::default();
+    let options = HubOptions { browser: Some(cell.clone()), ..HubOptions::default() };
+    let hub = PlaybackHub::with_options(Arc::new(FakeSource::default()), resolver(), options);
+    cell.set_bridge(BridgeStatus::On);
+    cell.set_attach(false, Some(AttachBlocked::Unfocused));
+    assert_eq!(hub.tick(0).await.browser, Some(cell.state(0)));
+    assert_eq!(cell.state(0).attach_blocked, Some(AttachBlocked::Unfocused));
+    assert_eq!(PlaybackHub::new(Arc::new(FakeSource::default()), resolver()).state(0).browser, None, "no extension in this app");
 }

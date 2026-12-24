@@ -925,3 +925,13 @@ fn an_unknown_queue_is_changed_not_empty() {
     assert_eq!(songs(&next_with(vec![]), None), Ok(vec![]));
     assert_eq!(songs(&next_with(vec![serde_json::json!({"automixPreviewVideoRenderer": {}})]), None), Ok(vec![]));
 }
+
+#[test]
+fn only_eleven_id_characters_are_a_video_id() {
+    for id in ["OA2YUsJyQI0", "JleoAppaxi0", "a-_9ZbcdEF0"] {
+        assert!(is_video_id(id), "{id}");
+    }
+    for not in ["", "abc", "OA2YUsJyQI", "OA2YUsJyQI0x", "../xxxxxxxx", "OA2YUsJyQ 0", "OA2YUsJyQé"] {
+        assert!(!is_video_id(not), "{not}");
+    }
+}
