@@ -33,7 +33,8 @@
     for (const type of ["resize", "focus", "blur"]) on(window, type, burst);
     for (const type of ["fullscreenchange", "visibilitychange"]) on(document, type, burst);
     every(report.REPORT_INTERVAL_MS, schedule);
-    every(videoGeometry.GEOMETRY_PROBE_INTERVAL_MS, report.makeGeometryChangeDetector(burst));
+    every(videoGeometry.GEOMETRY_PROBE_INTERVAL_MS, report.makeChangeDetector(report.readPlace, burst));
+    every(videoGeometry.GEOMETRY_PROBE_INTERVAL_MS, report.makeChangeDetector(report.readTrack, schedule));
     schedule();
   }
 

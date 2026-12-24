@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use super::enrich::{Ahead, AHEAD_MS};
 use super::*;
 use crate::playback::{FakeSource, NowPlaying, NowPlayingSource, PlaybackAction, SourceRouter};
 
@@ -252,6 +253,63 @@ fn the_fake_source_is_enriched_like_the_system() {
     fake.set(None);
     assert_eq!(enriched.current(), None);
     assert_eq!(cell.matched(), None);
+}
+
+/// The system told of an ad (a signal) before the tab did (its next report): `ahead` as `EnrichedSource` holds it, from the
+/// moment `NOW` when the two agreed.
+fn agreed() -> (Ahead, Vec<Seen>) {
+    let (mut ahead, cell) = (Ahead::default(), BrowserCell::default());
+    cell.accept(report(7));
+    let seen = cell.fresh(NOW);
+    let now = ahead.settle(Some(system()), &seen, NOW);
+    assert_eq!(now.now_playing.unwrap().video_id.as_deref(), Some(ONE));
+    (ahead, seen)
+}
+
+#[test]
+fn the_system_a_step_ahead_of_the_tab_waits_for_its_word() {
+    let (mut ahead, seen) = agreed();
+    let now = ahead.settle(Some(system_in_ad()), &seen, NOW + 100);
+    let np = now.now_playing.unwrap();
+    assert_eq!((np.title.as_str(), np.video_id.as_deref(), np.position_now(NOW + 100)), ("the cure", Some(ONE), 60_400));
+    assert_eq!(now.matched.map(|report| report.tab_id), Some(7), "the lyrics stay on its video");
+    // The word: an ad.
+    let cell = BrowserCell::default();
+    [report(7), ad_report(300)].into_iter().for_each(|report| cell.accept(report));
+    waits_at(&ahead.settle(Some(system_in_ad()), &cell.fresh(NOW + 300), NOW + 300).now_playing.unwrap(), 60_300);
+}
+
+#[test]
+fn a_tab_that_knows_nothing_of_the_new_track_lets_it_go() {
+    let other = NowPlaying { title: "drivers license".into(), ..system() };
+    let (mut ahead, seen) = agreed();
+    assert_eq!(ahead.settle(Some(other.clone()), &seen, NOW + 100).now_playing.unwrap().title, "the cure");
+    // It spoke after the change, and still of the old one: the new track is of something else in the same browser.
+    let cell = BrowserCell::default();
+    cell.accept(BrowserReport { position_ms: 60_600, position_at_ms: NOW + 300, ..report(7) });
+    assert_eq!(ahead.settle(Some(other.clone()), &cell.fresh(NOW + 300), NOW + 300), Enriched { now_playing: Some(other), matched: None });
+}
+
+#[test]
+fn a_tab_with_no_more_word_holds_the_new_track_for_a_moment_at_most() {
+    let other = NowPlaying { title: "drivers license".into(), ..system() };
+    let (mut ahead, seen) = agreed();
+    assert_eq!(ahead.settle(Some(other.clone()), &seen, NOW + 100).now_playing.unwrap().title, "the cure");
+    assert_eq!(ahead.settle(Some(other.clone()), &seen, NOW + 100 + AHEAD_MS).now_playing.unwrap().title, "drivers license");
+}
+
+#[test]
+fn only_another_name_from_the_same_player_waits() {
+    let at = |np: Option<NowPlaying>| {
+        let (mut ahead, seen) = agreed();
+        ahead.settle(np, &seen, NOW + 100).now_playing
+    };
+    assert_eq!(at(None), None, "it closed");
+    let spotify = NowPlaying { source: "mpris:spotify".into(), title: "drivers license".into(), ..system() };
+    assert_eq!(at(Some(spotify.clone())), Some(spotify));
+    // Paused by the person: shown at once, by the system's word.
+    let paused = NowPlaying { playing: false, ..system() };
+    assert_eq!(at(Some(paused.clone())), Some(paused));
 }
 
 #[test]

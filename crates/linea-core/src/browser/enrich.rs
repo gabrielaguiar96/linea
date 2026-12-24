@@ -1,7 +1,7 @@
 //! The one rule by which a browser's report says more of the track the system already shows: its video's id and its exact
 //! position. A report never brings a track of its own, and never says anything of Linea's own player (plan 7, Global
 //! Constraints).
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use super::cell::{BrowserCell, Seen};
 use super::report::{BrowserReport, Names};
@@ -67,15 +67,50 @@ fn told(np: NowPlaying, seen: &Seen) -> NowPlaying {
     }
 }
 
+/// How long a new name waits for the word of the tab that had the track: it speaks within 100 ms of a change, and twice a
+/// second anyway.
+pub(super) const AHEAD_MS: u64 = 700;
+
+/// The system may tell of a tab's change before the tab does: for that moment an ad, or the next video, would be a track of
+/// nobody's, and the lyrics would go and come back. The track stays as it was until the tab's next word.
+#[derive(Default)]
+pub(super) struct Ahead {
+    /// The last track a tab said more of, and the system's own names for it.
+    agreed: Option<(Names, Enriched)>,
+    /// When the system was first seen with other names.
+    since: Option<u64>,
+}
+
+impl Ahead {
+    pub(super) fn settle(&mut self, source: Option<NowPlaying>, seen: &[Seen], now_ms: u64) -> Enriched {
+        let now = enrich(source.clone(), seen, now_ms);
+        if let (Some(np), Some(_)) = (&source, &now.matched) {
+            *self = Self { agreed: Some((Names::new(&np.title, &np.artist), now.clone())), since: None };
+            return now;
+        }
+        if let (Some(np), Some((names, before))) = (&source, &self.agreed) {
+            let since = *self.since.get_or_insert(now_ms);
+            let same_player = before.now_playing.as_ref().is_some_and(|agreed| agreed.source == np.source);
+            let silent = before.matched.as_ref().is_some_and(|last| !seen.iter().any(|tab| tab.report.tab_id == last.tab_id && tab.report.position_at_ms > since));
+            if same_player && silent && Names::new(&np.title, &np.artist) != *names && now_ms.saturating_sub(since) < AHEAD_MS {
+                return before.clone();
+            }
+        }
+        *self = Self::default();
+        now
+    }
+}
+
 /// The clock's owner with what the browser says of its track: the same owner, the same player to act on.
 pub struct EnrichedSource {
     inner: Arc<dyn NowPlayingSource>,
     cell: BrowserCell,
+    ahead: Mutex<Ahead>,
 }
 
 impl EnrichedSource {
     pub fn new(inner: Arc<dyn NowPlayingSource>, cell: BrowserCell) -> Self {
-        Self { inner, cell }
+        Self { inner, cell, ahead: Mutex::default() }
     }
 }
 
@@ -86,7 +121,8 @@ impl NowPlayingSource for EnrichedSource {
 
     fn current(&self) -> Option<NowPlaying> {
         let now_ms = now_ms();
-        let Enriched { now_playing, matched } = enrich(self.inner.current(), &self.cell.fresh(now_ms), now_ms);
+        let mut ahead = self.ahead.lock().unwrap_or_else(|e| e.into_inner());
+        let Enriched { now_playing, matched } = ahead.settle(self.inner.current(), &self.cell.fresh(now_ms), now_ms);
         self.cell.set_matched(matched);
         now_playing
     }
