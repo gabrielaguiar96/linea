@@ -36,6 +36,8 @@
     width,
     idle,
     onDock,
+    onHome,
+    onChosen,
     onHide,
     onMinimize,
     onAddResult,
@@ -54,6 +56,9 @@
     width: number;
     idle: boolean;
     onDock?: () => void;
+    onHome?: () => void;
+    /** A result plays, in the YouTube mode. */
+    onChosen?: () => void;
     onHide: () => void;
     onMinimize: () => void;
     /** The ＋: adds the result to the queue without opening the YouTube mode; resolves once the queue has it. */
@@ -101,7 +106,8 @@
       .then((player) => player.shown, () => false)
       .then((opens) => {
         choosing = false;
-        if (!opens) panel = "lyrics";
+        if (opens) onChosen?.();
+        else panel = "lyrics";
       });
   }
 </script>
@@ -113,7 +119,7 @@
 {/if}
 <!-- Across the window, above the lyrics, whose rectangle starts under it (`columnLayout`). -->
 <div class="chrome" style:width="{width}px" style:height="{TOP_BAR.height}px" data-regular-chrome>
-  <PlayerChrome {panel} groups={REGULAR_GROUPS} onPanel={(next) => (panel = panel === next ? "lyrics" : next)} {onHide} {onMinimize} {onDock} />
+  <PlayerChrome {panel} groups={REGULAR_GROUPS} onPanel={(next) => (panel = panel === next ? "lyrics" : next)} {onHide} {onMinimize} {onHome} {onDock} />
 </div>
 
 {#snippet body()}

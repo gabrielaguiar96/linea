@@ -143,6 +143,12 @@ for (const shot of shots) {
     const name = `${shot.name ?? shot.fixture}-${tone}`;
     await page.send("Page.navigate", { url: `http://127.0.0.1:${server.port}/?fixture=${shot.fixture}&tone=${tone}` });
     await Bun.sleep(1_500); // fonts, the cover image and its tint
+    if (shot.group === "home") {
+      // A screen of many covers may still have some to decode, which a capture draws as nothing; behind the decoder's
+      // tab, a page may never finish.
+      await page.send("Page.bringToFront");
+      await evaluate(page.send, "Promise.all([...document.images].map((image) => image.decode().catch(() => {}))).then(() => true)");
+    }
     const language = await evaluate<string>(page.send, "navigator.languages[0] ?? ''");
     if (!language.startsWith("pt")) throw new Error(`${name}: the gallery must run in Brazilian Portuguese, got "${language}"`);
 

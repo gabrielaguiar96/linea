@@ -13,7 +13,7 @@ const MAX_ARTWORK_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ArtworkFetchError {
-    #[error("only https://*.mzstatic.com covers and https://i.ytimg.com and https://yt3.googleusercontent.com thumbnails are fetched")]
+    #[error("only https://*.mzstatic.com covers and https://i.ytimg.com, https://yt3.googleusercontent.com and https://lh3.googleusercontent.com thumbnails are fetched")]
     NotAllowed,
     #[error("download failed: {0}")]
     Http(String),
@@ -41,12 +41,12 @@ thread_local! {
     pub(crate) static LOCAL_HOST_AS: std::cell::Cell<Option<ImageKind>> = const { std::cell::Cell::new(None) };
 }
 
-/// Covers come only from the iTunes CDN and thumbnails only from YouTube's two image hosts, over https
+/// Covers come only from the iTunes CDN and thumbnails only from YouTube's three image hosts, over https
 /// on the default port, without userinfo; `None` for any other URL. YouTube Music describes a video by
 /// `i.ytimg.com` and a song (an art track) by its square art on `yt3.googleusercontent.com`: the only
-/// two hosts in `music/get_queue`'s answers (measured 2026-12-15 over 4 searches). Both are a
-/// video's picture, so both are a [`ImageKind::Thumbnail`], never written to disk. The URL is read by the same parser the
-/// download uses (a hand split would let "a\\.mzstatic.com" through).
+/// two hosts in `music/get_queue`'s answers (measured 2026-12-15 over 4 searches). The Home's albums, playlists and mixes have
+/// theirs on `lh3.googleusercontent.com` too. All are a video's picture or a list's, so all are an
+/// [`ImageKind::Thumbnail`], never written to disk. The URL is read by the same parser the download uses (a hand split would let "a\\.mzstatic.com" through).
 pub(crate) fn kind_of(url: &str) -> Option<ImageKind> {
     let parsed = reqwest::Url::parse(url).ok()?;
     #[cfg(test)]
@@ -59,7 +59,7 @@ pub(crate) fn kind_of(url: &str) -> Option<ImageKind> {
         return None;
     }
     match parsed.host_str()? {
-        "i.ytimg.com" | "yt3.googleusercontent.com" => Some(ImageKind::Thumbnail),
+        "i.ytimg.com" | "yt3.googleusercontent.com" | "lh3.googleusercontent.com" => Some(ImageKind::Thumbnail),
         host if host == "mzstatic.com" || host.ends_with(".mzstatic.com") => Some(ImageKind::Cover),
         _ => None,
     }

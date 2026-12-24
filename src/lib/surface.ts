@@ -8,7 +8,7 @@ import type { LyricsStatus } from "./state";
 import { fitPlayer } from "../player/fit";
 import { PLAYER_DEFAULT_SIZE } from "../player/layout";
 
-export type Surface = "idle" | "column" | "wide" | "bar" | "nolyrics" | "youtube";
+export type Surface = "idle" | "home" | "column" | "wide" | "bar" | "nolyrics" | "youtube";
 
 export interface SurfaceInput {
   width: number;
@@ -18,9 +18,12 @@ export interface SurfaceInput {
   dockLocked: boolean;
   /** Linea's YouTube player has its mode open (`state.player.shown`). */
   playerShown: boolean;
+  /** The person is at Linea's Home. */
+  home: boolean;
 }
 
 /**
+ * - at Linea's Home: `home`, whatever plays;
  * - the YouTube mode open: `youtube`, before any other rule (the window grows to fit it);
  * - nothing playing: the locked bar stays a bar, otherwise `idle`;
  * - short (≤ 220 px) or the bar locked: `bar` (with or without lyrics);
@@ -28,6 +31,7 @@ export interface SurfaceInput {
  * - otherwise by the width: `wide` from 640 px (`WIDTH_TWO_COLUMN_MIN`), `column` before.
  */
 export function surfaceFor(input: SurfaceInput): Surface {
+  if (input.home) return "home";
   if (input.playerShown) return "youtube";
   if (!input.hasTrack) return input.dockLocked ? "bar" : "idle";
   if (isDockSurface(input.height, input.dockLocked)) return "bar";
@@ -99,6 +103,7 @@ export function playerSizeToKeep(size: Size, min: Size): [number, number] {
  * window keeps the size it has:
  * - in the YouTube mode, where the rule does nothing at all (releasing it would put back the 320 × 54
  *   minimum under the player);
+ * - at Home it never is;
  * - before the saved settings arrive (`settingsLoaded`): until then a locked bar reads as unlocked, and
  *   a decision could pin the bar inside the mini-player's size;
  * - while the lyrics resolve: the window changes once, when the outcome is known (found: the size from
@@ -108,6 +113,7 @@ export function playerSizeToKeep(size: Size, min: Size): [number, number] {
  */
 export function compactFor(surface: Surface, lyricsPhase: string, settingsLoaded: boolean): boolean | null {
   if (surface === "youtube" || !settingsLoaded) return null;
+  if (surface === "home") return false;
   if (surface === "idle") return true;
   if (lyricsPhase === "resolving") return null;
   return wantsCompact(lyricsPhase, false, surface === "bar");

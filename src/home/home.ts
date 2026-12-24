@@ -1,0 +1,73 @@
+// The Home's rules: what Rust sends (`ytmusic/home.rs`), how many covers fit, and where the arrows go.
+import type { StringKey } from "../lib/i18n";
+import type { ResultKind } from "../lib/state";
+
+/** Rust `Opens`: a song or a video, or an album, a playlist or a mix. */
+export type Opens = { type: "video"; videoId: string; kind: ResultKind } | { type: "collection"; id: string };
+/** Rust `HomeItem`, sent back as it came to `music_open`. */
+export interface HomeItem {
+  opens: Opens;
+  title: string;
+  detail: string;
+  thumbnailUrl: string | null;
+}
+export interface HomeShelf {
+  title: string;
+  items: HomeItem[];
+}
+/** Rust `HomeState`. */
+export interface HomeState {
+  shelves: HomeShelf[];
+  signedIn: boolean;
+  fresh: boolean;
+  more: boolean;
+  error: "network" | "changed" | null;
+}
+
+/** The window as it opens, and the least it may be there. */
+export const HOME_SIZE = { width: 712, height: 470 } as const;
+export const HOME_MIN = { width: 360, height: 320 } as const;
+
+export const HOME = {
+  sideX: 24,
+  top: 14,
+  gap: 16,
+  coverRadius: 9,
+  titlePx: 25,
+  shelfPx: 15,
+  /** The song's bar at the bottom, while there is one. */
+  bar: 64,
+  /** Within this much of the end, the next shelves are asked for. */
+  near: 600,
+  /** After no answer, asked again this often. */
+  retryMs: 5_000,
+} as const;
+
+/** What the screen shows under its title. */
+export function homeShows(home: HomeState | null): "shelves" | "failed" | "loading" {
+  if (home !== null && home.shelves.length > 0) return "shelves";
+  return home?.error ? "failed" : "loading";
+}
+
+/** Covers in a row: 4, 3 under 600 px and 2 under 440. */
+export function coversIn(width: number): number {
+  return width < 440 ? 2 : width < 600 ? 3 : 4;
+}
+
+export function homeTitle(signedIn: boolean, hour: number): StringKey {
+  if (!signedIn) return "homeTitle";
+  return hour >= 5 && hour < 12 ? "goodMorning" : hour >= 12 && hour < 18 ? "goodAfternoon" : "goodEvening";
+}
+
+export const keyOf = (item: HomeItem): string => (item.opens.type === "video" ? item.opens.videoId : item.opens.id);
+
+export type At = { shelf: number; item: number };
+/** Where an arrow goes from a cover, with these many in each shelf; `null`: nowhere, and the key is the page's. */
+export function arrowTo(at: At, key: string, counts: readonly number[]): At | null {
+  const [down, right] = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[key] ?? [0, 0];
+  const shelf = at.shelf + down;
+  const count = counts[shelf];
+  if ((down === 0 && right === 0) || count === undefined || count === 0) return null;
+  const item = down === 0 ? at.item + right : Math.min(at.item, count - 1);
+  return item >= 0 && item < count ? { shelf, item } : null;
+}

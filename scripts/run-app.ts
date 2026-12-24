@@ -184,8 +184,10 @@ const log = join(cache, "app.log");
 /** The covers: the lyrics fake is the iTunes too (tests/media/lrclib-fake.ts), unless told otherwise. */
 const itunes = process.env.LINEA_ITUNES_URL ?? process.env.LINEA_LRCLIB_URL;
 const env: Record<string, string | undefined> = { ...process.env, LINEA_CONTROL_PORT: port, LINEA_CACHE_DIR: cache, LINEA_CONFIG_DIR: config, LINEA_SYNC_OFFLINE: offline, ...(itunes ? { LINEA_ITUNES_URL: itunes } : {}) };
+// Linea opens on its Home, and the page that fills it is the real YouTube Music unless one of its fakes is named. Only the
+// real-YouTube e2e goes there.
+if (offline === "1" && ytmusic === null) env.LINEA_YT_FAKE = "1";
 if (background) {
-  if (ytmusic === null) env.LINEA_YT_FAKE = "1";
   // The system source would steer what the person is listening to.
   delete env.LINEA_MEDIAREMOTE_DIR;
 }

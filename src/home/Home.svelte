@@ -1,0 +1,400 @@
+<script lang="ts">
+  import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
+  import { onMount, untrack } from "svelte";
+  import Backdrop from "../lib/Backdrop.svelte";
+  import { t } from "../lib/i18n";
+  import { TOP_BAR } from "../lib/look";
+  import ProgressBar from "../lib/ProgressBar.svelte";
+  import StateMessage from "../lib/StateMessage.svelte";
+  import StrokeIcon from "../lib/StrokeIcon.svelte";
+  import Transport from "../lib/Transport.svelte";
+  import Card from "./Card.svelte";
+  import { arrowTo, coversIn, HOME, type HomeItem, type HomeState, homeShows, homeTitle, keyOf } from "./home";
+
+  /**
+   * Linea's Home: shelves of covers, as YouTube Music gives them (`ytmusic/home.rs`), under the window's bar. Pressing one
+   * plays it (`onPlayed`, once it does). The last run's are there at once, and the new ones take their place as they come;
+   * the next ones are asked for near the end. With a song on (`song`), it stays at hand in a bar at the bottom.
+   */
+  let {
+    width,
+    given = null,
+    song,
+    onPlayed,
+    onSong,
+    onPlayPause,
+    onPrevious,
+    onNext,
+    onSeek,
+  }: {
+    width: number;
+    /** The gallery's, which asks for nothing. */
+    given?: HomeState | null;
+    /** What plays, or waits, in any player. */
+    song: { title: string; artist: string; cover: string | null; isPlaying: boolean; positionMs: number; durationMs: number } | null;
+    onPlayed: () => void;
+    /** Back to the song's own screen. */
+    onSong: () => void;
+    onPlayPause: () => void;
+    onPrevious: () => void;
+    onNext: () => void;
+    onSeek?: (fraction: number) => void;
+  } = $props();
+
+  const offline = untrack(() => given !== null);
+  let home = $state<HomeState | null>(untrack(() => given));
+  const shows = $derived.by(() => (homeShows(home) === "failed" && again ? "loading" : homeShows(home)));
+  const covers = $derived(coversIn(width));
+  /** The background is the cover's under the pointer, from the first one on. */
+  let lit = $state<string | null>(null);
+  /** The list whose songs are on their way, and the one that did not open. */
+  let opening = $state<string | null>(null);
+  let failed = $state<HomeItem | null>(null);
+  const hour = new Date().getHours();
+
+  /** The person asked again: it is being looked for, until there is an answer. */
+  let again = $state(false);
+  async function ask() {
+    if (!offline) home = await invoke<HomeState>("music_home").catch(() => home);
+  }
+  // It goes on trying by itself, as a network that comes back is not said here.
+  $effect(() => {
+    if (offline || !home?.error) return;
+    const timer = setInterval(ask, HOME.retryMs);
+    return () => clearInterval(timer);
+  });
+  onMount(() => {
+    if (offline) return;
+    // Listening first: what comes meanwhile is not lost.
+    const heard = listen<HomeState>("linea://music-home", ({ payload }) => {
+      home = payload;
+      again = false;
+    });
+    void heard.then(ask);
+    return () => void heard.then((unlisten) => unlisten());
+  });
+
+  let scroller = $state<HTMLElement | null>(null);
+  function nearEnd() {
+    if (!offline && home?.more && scroller && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < HOME.near) void invoke("music_home_more");
+  }
+  // Shelves that do not fill the window leave nothing to scroll.
+  $effect(() => {
+    void home;
+    nearEnd();
+  });
+
+  async function play(item: HomeItem) {
+    if (offline) return;
+    const key = keyOf(item);
+    failed = null;
+    opening = key;
+    const went = await invoke("music_open", { item }).then(
+      () => true,
+      () => false,
+    );
+    if (opening !== key) return; // another one was pressed since
+    opening = null;
+    if (went) onPlayed();
+    else failed = item;
+  }
+
+  function onKey(event: KeyboardEvent) {
+    const at = (event.target as HTMLElement).closest<HTMLElement>("[data-at]")?.dataset.at?.split(",").map(Number);
+    const to = at && home && arrowTo({ shelf: at[0], item: at[1] }, event.key, home.shelves.map((shelf) => shelf.items.length));
+    if (!to) return;
+    event.preventDefault();
+    scroller?.querySelector<HTMLElement>(`[data-at="${to.shelf},${to.item}"] button`)?.focus();
+  }
+
+  const turn = (event: MouseEvent, by: number) => {
+    const row = (event.currentTarget as HTMLElement).closest("section")?.querySelector(".shelf");
+    row?.scrollBy({ left: by * (row.clientWidth + HOME.gap), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  };
+</script>
+
+<Backdrop src={lit ?? song?.cover ?? null} aspect="square" />
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div
+  class="home"
+  style:top="{TOP_BAR.height}px"
+  style:bottom="{song ? HOME.bar : 0}px"
+  style:padding="{HOME.top}px 0 {HOME.sideX}px"
+  style:--side="{HOME.sideX}px"
+  style:--gap="{HOME.gap}px"
+  style:--covers={covers}
+  bind:this={scroller}
+  onscroll={nearEnd}
+  onkeydown={onKey}
+  data-home={shows}
+  data-tauri-drag-region
+>
+  {#if shows === "failed"}
+    <div class="failed"><StateMessage title={t("homeFailed")} action={{ label: t("retry"), onClick: () => ((again = true), void ask()), name: "retryHome" }} size="lyric" /></div>
+  {:else}
+    <h1 style:font-size="{HOME.titlePx}px" data-contrast="meta">{t(homeTitle(home?.signedIn ?? false, hour))}</h1>
+    {#if shows === "loading"}
+      <div class="wait" role="status" aria-label={t("homeLoading")}>
+        {#each [0, 1] as shelf (shelf)}
+          <section>
+            <header><b class="ghost" style:width="140px"></b></header>
+            <div class="shelf">
+              {#each Array(covers) as _, at (at)}<div><i class="ghost ghost--cover"></i><b class="ghost" style:width="80%"></b><b class="ghost" style:width="55%"></b></div>{/each}
+            </div>
+          </section>
+        {/each}
+      </div>
+    {:else if home}
+      {#each home.shelves as shelf, shelfAt (shelfAt)}
+        <section>
+          <header>
+            <h2 style:font-size="{HOME.shelfPx}px" data-contrast="meta">{shelf.title}</h2>
+            {#if shelf.items.length > covers}
+              <!-- The arrow keys go everywhere: these are the mouse's. -->
+              <button class="turn" type="button" tabindex="-1" aria-label={t("showPrevious")} title={t("showPrevious")} onclick={(event) => turn(event, -1)}><StrokeIcon name="previousPage" contrast="control" /></button>
+              <button class="turn" type="button" tabindex="-1" aria-label={t("showNext")} title={t("showNext")} onclick={(event) => turn(event, 1)}><StrokeIcon name="nextPage" contrast="control" /></button>
+            {/if}
+          </header>
+          <div class="shelf">
+            {#each shelf.items as item, at (at)}
+              <div data-at="{shelfAt},{at}">
+                <Card {item} opening={opening === keyOf(item)} onPlay={() => void play(item)} onLit={(cover) => cover && (lit = cover)} />
+              </div>
+            {/each}
+          </div>
+        </section>
+      {/each}
+    {/if}
+  {/if}
+</div>
+
+{#if failed}
+  <div class="notice" role="alert" style:bottom="{(song ? HOME.bar : 0) + 16}px">
+    <span>{t("listFailed")}</span>
+    <button type="button" data-action="retryList" onclick={() => failed && void play(failed)}>{t("retry")}</button>
+  </div>
+{/if}
+
+{#if song}
+  <div class="song" style:height="{HOME.bar}px" data-home-song>
+    <div class="song__progress"><ProgressBar positionMs={song.positionMs} durationMs={song.durationMs} {onSeek} showTimes={false} /></div>
+    <button class="song__back" type="button" aria-label="{t('backToSong')}: {song.title}" title={t("backToSong")} data-action="backToSong" onclick={onSong}>
+      <span class="song__cover">{#if song.cover}<img src={song.cover} alt="" />{:else}<StrokeIcon name="note" size={20} />{/if}</span>
+      <span class="song__text"><b data-contrast="meta">{song.title}</b><span data-contrast="meta">{song.artist}</span></span>
+    </button>
+    <Transport isPlaying={song.isPlaying} size="compact" {onPrevious} {onPlayPause} {onNext} />
+  </div>
+{/if}
+
+<style>
+  .home {
+    position: absolute;
+    right: 0;
+    left: 0;
+    overflow: hidden auto;
+    box-sizing: border-box;
+    color: #fff;
+    scrollbar-width: none;
+    -webkit-mask: linear-gradient(transparent, #000 14px, #000 calc(100% - 40px), transparent);
+    mask: linear-gradient(transparent, #000 14px, #000 calc(100% - 40px), transparent);
+  }
+  .home::-webkit-scrollbar,
+  .shelf::-webkit-scrollbar {
+    display: none;
+  }
+  h1,
+  h2 {
+    margin: 0;
+  }
+  h1 {
+    padding: 0 var(--side);
+    font-weight: 750;
+    letter-spacing: -0.018em;
+    line-height: 30px;
+  }
+  section {
+    margin-top: 12px;
+  }
+  section + section {
+    margin-top: 20px;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    height: 24px;
+    padding: 0 var(--side);
+  }
+  h2 {
+    flex: 1;
+    overflow: hidden;
+    font-weight: 650;
+    line-height: 20px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .turn {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 28px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    color: rgba(255, 255, 255, 0.75);
+    background: none;
+    cursor: pointer;
+  }
+  .turn:hover {
+    color: #fff;
+    background: rgba(255, 255, 255, 0.16);
+  }
+  /* The room above is the cover's under the pointer, which grows; below, its shadow's. */
+  .shelf {
+    display: grid;
+    grid-auto-columns: calc((100% - 2 * var(--side) - (var(--covers) - 1) * var(--gap)) / var(--covers));
+    grid-auto-flow: column;
+    gap: var(--gap);
+    overflow: auto hidden;
+    box-sizing: border-box;
+    padding: 8px var(--side) 4px;
+    scroll-padding: 0 var(--side);
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+  }
+  .shelf > div {
+    min-width: 0;
+    scroll-snap-align: start;
+  }
+  .ghost {
+    display: block;
+    height: 11px;
+    margin-top: 9px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.1);
+    animation: breathe 1.6s ease-in-out infinite alternate;
+  }
+  .ghost--cover {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1;
+    margin-top: 0;
+    border-radius: 9px;
+  }
+  header .ghost {
+    margin-top: 0;
+  }
+  @keyframes breathe {
+    to {
+      opacity: 0.5;
+    }
+  }
+  .failed {
+    display: grid;
+    place-items: center;
+    height: 100%;
+  }
+  .notice {
+    position: absolute;
+    left: 50%;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    height: 48px;
+    padding: 0 8px 0 18px;
+    border-radius: 24px;
+    color: #fff;
+    background: #3a3540;
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.4);
+    font-size: 13.5px;
+    font-weight: 550;
+    white-space: nowrap;
+    transform: translateX(-50%);
+  }
+  .notice button {
+    height: 32px;
+    padding: 0 15px;
+    border: 0;
+    border-radius: 16px;
+    color: #111;
+    background: #fff;
+    font: inherit;
+    font-weight: 650;
+    cursor: pointer;
+  }
+  .song {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    box-sizing: border-box;
+    padding: 4px 20px 0 12px;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.28);
+  }
+  .song__progress {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+  }
+  .song__back {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 11px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    color: inherit;
+    background: none;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+  }
+  .song__cover {
+    display: grid;
+    flex: none;
+    place-items: center;
+    overflow: hidden;
+    width: 44px;
+    height: 44px;
+    border-radius: 7px;
+    background: rgba(255, 255, 255, 0.1);
+  }
+  .song__cover img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .song__text {
+    display: grid;
+    min-width: 0;
+  }
+  .song__text > * {
+    overflow: hidden;
+    font-size: 13.5px;
+    font-weight: 600;
+    line-height: 18px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .song__text > span {
+    color: rgba(255, 255, 255, 0.68);
+    font-size: 12.5px;
+    font-weight: 400;
+  }
+  button:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ghost {
+      animation: none;
+    }
+  }
+</style>

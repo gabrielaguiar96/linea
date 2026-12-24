@@ -242,6 +242,14 @@ export const SHOTS: Shot[] = [
   // Nothing playing (screen 5) and no lyrics (screen 6), the mini-player at its content's height
   // (`COMPACT_SIZES`: 300, 488, and 528 with a panel open or with "Try again"): measured, the gate of Task 6.
   // The search over both is measured too (Task 8).
+  // Linea's Home, at the size it opens and at each number of covers in a row.
+  { fixture: "home", width: 712, height: 470, group: "home", tones: BOTH, check: true, optics: BAR },
+  { fixture: "home", width: 440, height: 560, group: "home", tones: ["dark"], check: true, name: "home-440", optics: BAR },
+  { fixture: "home", width: 1280, height: 800, group: "home", tones: ["dark"], check: true, name: "home-1280", optics: BAR },
+  { fixture: "home-song", width: 712, height: 470, group: "home", tones: BOTH, check: true, optics: BAR },
+  { fixture: "home-signed-in", width: 960, height: 600, group: "home", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "home-failed", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "home-loading", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "idle", width: 320, height: 300, group: "idle", tones: BOTH, check: true, optics: BAR },
   { fixture: "idle-search", width: 320, height: 528, group: "idle", tones: BOTH, check: true, optics: BAR },
   { fixture: "idle-queue", width: 320, height: 528, group: "idle", tones: BOTH, check: true, optics: BAR },

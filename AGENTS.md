@@ -66,6 +66,15 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   LINEA_E2E=1 LINEA_E2E_MEDIA=1 LINEA_LRCLIB_URL=http://127.0.0.1:17911 \
     LINEA_NETEASE_URL=http://127.0.0.1:17911 sh scripts/headless/run-linux.sh "bun test tests/e2e/media.e2e.test.ts"
   ```
+- Linea's Home (`src/home/`, `src-tauri/src/ytmusic/home.rs`), which the app opens on with nothing playing: its shelves are
+  YouTube Music's, asked for by the page. Its own app instance; the runners give a run that names no page the fake player
+  (`LINEA_YT_FAKE=1`), so that no test fills it from the real one. `LINEA_E2E_HOME=1` selects its suite:
+  ```sh
+  LINEA_E2E=1 LINEA_E2E_HOME=1 LINEA_YTMUSIC_URL=http://127.0.0.1:17915 \
+    LINEA_LRCLIB_URL=http://127.0.0.1:17913 LINEA_NETEASE_URL=http://127.0.0.1:17913 \
+    LINEA_INNERTUBE_URL=http://127.0.0.1:17914 \
+    sh scripts/headless/run-linux.sh "bun test tests/e2e/home.e2e.test.ts"
+  ```
 - The YouTube Music page as the player, end to end (its own app instance: the page is a local fake,
   `tests/media/ytmusic-fake.ts`, at `LINEA_YTMUSIC_URL`; `LINEA_E2E_YTMUSIC=1` selects it):
   ```sh
@@ -206,8 +215,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   `LINEA_CONTROL_PORT` (the control server's own port, 17900; the app ends at once when it cannot listen on
   it). Every fixed port here is under 32768, where no system takes the source port of an outgoing connection
   (`scripts/ports.test.ts`). Outside the seams, images come only from `*.mzstatic.com` (covers, kept
-  on disk) and `i.ytimg.com` and `yt3.googleusercontent.com` (a video's thumbnail, a song's square
-  art: never on disk), `crates/linea-core/src/artwork/data_url.rs`. The frame
+  on disk) and `i.ytimg.com`, `yt3.googleusercontent.com` and `lh3.googleusercontent.com` (a video's
+  thumbnail, a song's square art, an album's or a playlist's: never on disk), `crates/linea-core/src/artwork/data_url.rs`. The frame
   page of a control build also loads `yt-identity.js`, which tells the page what YouTube's frame was
   given (its `origin`, `widget_referrer`). The page sends the frame no Referer (`referrerpolicy="no-referrer"`, owner's
   decision 7). A control build logs to stderr (`src-tauri/src/control/log.rs`: the track's pipeline

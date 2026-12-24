@@ -43,6 +43,8 @@
   import { currentWordIndex } from "./lib/wordHighlight";
   import { playerMinSize } from "./player/layout";
   import { LOOK_AGAIN_MS, type WindowNow, looked, placeOf } from "./player/modeWindow";
+  import Home from "./home/Home.svelte";
+  import { HOME_MIN, HOME_SIZE } from "./home/home";
   import RegularWindow from "./player/RegularWindow.svelte";
   import YouTubeSurface from "./player/YouTubeSurface.svelte";
 
@@ -103,6 +105,10 @@
       : view.player,
   );
   const playerShown = $derived(player?.shown ?? false);
+  /** Linea has a Home: its player is the YouTube Music page (`player_config`), which fills it. */
+  let hasHome = $state(fixture?.surface === "home");
+  /** The person is there: as the app opens with nothing playing, and by the house of the top bar. */
+  let atHome = $state(fixture?.surface === "home");
   const surface = $derived(
     fixture?.surface === "idle"
       ? "idle"
@@ -110,7 +116,7 @@
       ? "bar"
       : fixture?.surface === "twoColumn"
         ? "wide"
-        : surfaceFor({ width: size.width, height: size.height, hasTrack, phase: lyricsPhase, dockLocked: settings.dockLocked, playerShown }),
+        : surfaceFor({ width: size.width, height: size.height, hasTrack, phase: lyricsPhase, dockLocked: settings.dockLocked, playerShown, home: atHome }),
   );
   /** The top bar's width: the whole window's, on every surface that has it. */
   const chromeWidth = $derived(size.width);
@@ -336,7 +342,34 @@
     if (!fixture) inWindow(settleMode);
   });
 
+  /** Home has its size too, and gives back the one before it unless the person changed it. The YouTube mode goes back there. */
+  let beforeHome: Size | null = null;
+  /** What the YouTube mode, straight after Home, goes back to. */
+  async function settleHome(): Promise<Size | null> {
+    const home = surface === "home";
+    if (home === (beforeHome !== null)) return null;
+    const now = await windowNow();
+    if (home !== (surface === "home")) return null;
+    const appWindow = getCurrentWindow();
+    if (home) {
+      const size = placeOf(now);
+      beforeHome = back ?? (compactApplied !== null && sizeBeforeCompact !== null ? sizeBeforeCompact : size);
+      (back = null), (compactApplied = null);
+      await unfix();
+      const fits = (side: "width" | "height") => Math.min(now.room[side], HOME_SIZE[side]);
+      if (size.width < HOME_SIZE.width || size.height < HOME_SIZE.height) await resize({ width: fits("width"), height: fits("height") });
+      await appWindow.setMinSize(new LogicalSize(HOME_MIN.width, HOME_MIN.height));
+      return null;
+    }
+    const before = beforeHome;
+    beforeHome = null;
+    await unfix();
+    if (surface !== "youtube" && before !== null && restoreStillValid(placeOf(now), HOME_SIZE)) await resize(before);
+    return before;
+  }
+
   async function settleMode() {
+    const before = await settleHome();
     const youtube = surface === "youtube";
     if (youtube === (back !== null)) return;
     const now = await windowNow();
@@ -347,7 +380,7 @@
     if (youtube) {
       const min = playerMinSize(now.follows);
       const entry = playerEntry({ size: placeOf(now), room: now.room, compact: compactApplied, sizeBeforeCompact, lastPlayerSize: settings.lastPlayerSize, min });
-      back = entry.back;
+      back = before ?? entry.back;
       // Release the mini-player's fixed size, if any, before its rule could run again.
       compactApplied = null;
       const setMaxSize = (max: Size | null) => appWindow.setMaxSize(max === null ? null : new LogicalSize(max.width, max.height));
@@ -355,11 +388,11 @@
     }
     // Still no lyrics: straight to the mini-player (one landing), which gives back the size from before the mode.
     const compact = compactFor(surface, lyricsPhase, settingsLoaded) === true ? compactTarget() : null;
-    const before = back ?? placeOf(now);
+    const was = back ?? placeOf(now);
     back = null;
     await setMinSize(WINDOW_MIN_SIZE);
-    if (compact === null) return resize(before);
-    sizeBeforeCompact = before;
+    if (compact === null) return resize(was);
+    sizeBeforeCompact = was;
     compactApplied = compact;
     compactScreen = surface;
     await fixCompact(null, compact);
@@ -373,23 +406,26 @@
    *  is shown. */
   async function openFirst() {
     try {
-      const [saved, first] = await Promise.all([
+      const [saved, first, config] = await Promise.all([
         // Unreadable, they are the defaults (unlocked).
         invoke<Settings>("get_settings").catch(() => settings),
         invoke<WireState>("first_state").catch(() => null),
+        invoke("player_config").catch(() => undefined),
       ]);
       // The size as the window has it: a page never shown may have none.
       const tall = placeOf(await windowNow());
       settings = saved;
       size = tall;
       held = first;
+      hasHome = config === null;
+      atHome = hasHome && !saved.dockLocked && first !== null && first.nowPlaying === null && !first.player?.shown;
       settingsLoaded = true;
       // Closed as a bar: open as a bar, the YouTube mode's way back too.
       if (settings.dockLocked) await resize({ width: tall.width, height: DOCK_DEFAULT_HEIGHT });
       for (let sized = ""; ; ) {
         takeHeld();
         const compact = compactFor(surface, lyricsPhase, settingsLoaded) === true;
-        const asked = [surface === "youtube", compact, compact && compactHeight].join();
+        const asked = [surface === "youtube", surface === "home", compact, compact && compactHeight].join();
         if (asked === sized) break;
         sized = asked;
         await settleMode();
@@ -430,6 +466,7 @@
   }
 
   function queueOp(op: QueueOp) {
+    if (op.op === "play") atHome = false;
     if (!fixture) void invoke<WirePlayer>("player_queue", { op }).catch(() => {});
   }
 
@@ -457,7 +494,10 @@
 
   function onState(next: WireState) {
     const before = trackKey(view);
+    const [silent, away] = [view.title === null, !view.player?.shown];
     view = applyState(view, next);
+    // Another player began, and its lyrics are what the window is for; or the YouTube mode was asked for.
+    if (view.player?.shown ? away : silent && view.title !== null) atHome = false;
     // A pending play/pause or seek belongs to the track it was asked on.
     if (trackKey(view) !== before) clearHolds();
     if (playHold !== null) playHold = consumeHold(playHold, transportPlaying(view)).hold;
@@ -550,6 +590,7 @@
       onPlay={() => act({ kind: "play" })}
       onPrevious={() => act({ kind: "previous" })}
       onNext={() => act({ kind: "next" })}
+      onHome={hasHome ? () => (atHome = true) : undefined}
       onLeave={() => playerMode(false)}
       onHide={() => {
         if (!fixture) void invoke("hide_main");
@@ -580,21 +621,23 @@
       onExpand={fixture ? noop : expand}
     />
   {:else}
-    <FloatingPanel background={surface === "idle" ? IDLE.background : undefined}>
+    <FloatingPanel background={surface === "idle" || surface === "home" ? IDLE.background : undefined}>
       <!-- The bar and its search (`RegularWindow`); the surface under it, given the search to show in
            the lyrics' place. -->
       <RegularWindow
         initial={fixture?.regular ?? null}
         offline={fixture !== null}
         width={chromeWidth}
-        idle={surface === "idle"}
+        idle={surface === "idle" || surface === "home"}
+        onHome={hasHome && surface !== "home" ? () => (atHome = true) : undefined}
+        onChosen={() => (atHome = false)}
         onHide={() => {
           if (!fixture) void invoke("hide_main");
         }}
         onMinimize={() => {
           if (!fixture) void getCurrentWindow().minimize();
         }}
-        onDock={surface === "nolyrics" || surface === "idle" ? undefined : fixture ? noop : dock}
+        onDock={surface === "nolyrics" || surface === "idle" || surface === "home" ? undefined : fixture ? noop : dock}
         onAddResult={(result) => addResult(result, false)}
         queue={fixture?.regular?.queue?.items ?? player?.queue ?? []}
         current={fixture?.regular?.queue ? fixture.regular.queue.current : (player?.current ?? null)}
@@ -604,7 +647,19 @@
       >
         {#snippet content(panel)}
           {#if surface === "idle"}
-            <IdleScreen onOpenPlayer={() => playerMode(true)} />
+            <IdleScreen home={hasHome} onOpenPlayer={() => (hasHome ? (atHome = true) : playerMode(true))} />
+          {:else if surface === "home"}
+            <Home
+              width={size.width}
+              given={fixture?.home ?? null}
+              song={hasTrack ? { title: shown.title, artist: shown.artist, cover: shown.cover, isPlaying: playing, positionMs, durationMs } : null}
+              onPlayed={() => (atHome = false)}
+              onSong={() => (atHome = false)}
+              onPlayPause={() => act({ kind: "playPause" })}
+              onPrevious={() => act({ kind: "previous" })}
+              onNext={() => act({ kind: "next" })}
+              onSeek={fixture ? undefined : seekToFraction}
+            />
           {:else if surface === "nolyrics"}
             <NoLyricsScreen
               title={shown.title}

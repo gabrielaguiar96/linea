@@ -41,6 +41,13 @@ describe.skipIf(process.platform !== "linux")("run-linux.sh", () => {
     expect(runs('echo "ran:$LINEA_HEADLESS:$XVFB_DISPLAY:$DISPLAY"')).toEqual({ code: 0, out: "ran:1::97::97", err: "", started: false });
   });
 
+  test("the_page_that_fills_the_home_is_never_the_real_one_in_a_test", () => {
+    const fake = (more: Record<string, string>) => runs('echo "$LINEA_YT_FAKE"', more).out;
+    expect(fake({})).toBe("1");
+    expect(fake({ LINEA_YTMUSIC_URL: "http://127.0.0.1:17915" })).toBe("");
+    expect(fake({ LINEA_SYNC_OFFLINE: "0" })).toBe("");
+  });
+
   test("the_apps_whole_log_is_kept_when_the_run_fails_or_is_asked_to", () => {
     const says = (status: number) => `seq 100 > "$LINEA_CACHE_DIR/app.log"; exit ${status}`;
     expect(runs(says(0))).toMatchObject({ code: 0, err: "" });
