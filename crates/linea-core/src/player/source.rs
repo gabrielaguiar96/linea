@@ -13,7 +13,7 @@ pub type QueueSink = Arc<dyn Fn(&Queue) + Send + Sync>;
 type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 
 /// The source that names the player's tracks.
-const SOURCE: &str = "linea:youtube";
+pub(crate) const SOURCE: &str = "linea:youtube";
 
 /// Two PLAYING reports at least this far apart at the same position say the content is not moving
 /// (an ad that reports itself as playback, or a stall): the frame reports every 250 ms, and a state
@@ -1120,6 +1120,11 @@ impl YouTubePlayer {
 
     pub fn state(&self) -> PlayerState {
         self.step(|inner, _| inner.state())
+    }
+
+    /// The picture YouTube Music gives the queue's `video_id`.
+    pub(crate) fn picture(&self, video_id: &str) -> Option<String> {
+        self.step(|inner, _| inner.queue.items.iter().find(|item| item.video_id == video_id)?.thumbnail_url.clone())
     }
 }
 
