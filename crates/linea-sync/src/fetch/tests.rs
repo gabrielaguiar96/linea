@@ -135,16 +135,6 @@ fn a_robot_refusal_pauses_the_downloads_for_half_an_hour() {
 }
 
 #[test]
-fn a_youtube_video_id_is_11_url_safe_characters() {
-    for id in ["OA2YUsJyQI0", "JleoAppaxi0", "a-_9ZbcdEF0"] {
-        assert!(youtube_video_id(id), "{id}");
-    }
-    for not in ["", "abc", "OA2YUsJyQI", "OA2YUsJyQI0x", "../xxxxxxxx", "OA2YUsJyQ 0", "OA2YUsJyQé"] {
-        assert!(!youtube_video_id(not), "{not}");
-    }
-}
-
-#[test]
 fn a_video_id_cannot_leave_the_directory() {
     for bad in ["", "../x", "a/b", "a b", "a?b"] {
         assert!(matches!(check_video_id(bad), Err(FetchError::BadVideoId(_))), "{bad}");

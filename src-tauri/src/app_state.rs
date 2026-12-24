@@ -196,7 +196,7 @@ impl AppContext {
         let artwork: Arc<dyn ArtworkProvider> = Arc::new(ItunesArtwork::with_base_url(local_itunes().map_or(ITUNES_SEARCH_URL.to_string(), |url| format!("{url}/search"))));
         #[cfg(not(feature = "control"))]
         let artwork: Arc<dyn ArtworkProvider> = Arc::new(ItunesArtwork::default());
-        let options = HubOptions { artwork: Some(artwork), sync: Some(sync), player: Some(player.clone()) };
+        let options = HubOptions { artwork: Some(artwork), sync: Some(sync), player: Some(player.clone()), browser: None };
         Self {
             hub: PlaybackHub::with_options(router.clone(), Arc::new(resolver), options),
             router,

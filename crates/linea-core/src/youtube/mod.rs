@@ -27,6 +27,11 @@ use crate::player::{ItemSource, QueueItem};
 pub use music::{YouTubeMusic, YOUTUBE_MUSIC_BASE_URL, YOUTUBE_MUSIC_CLIENT_VERSION};
 pub use videos::{YouTubeVideos, YOUTUBE_BASE_URL, YOUTUBE_WEB_CLIENT_VERSION};
 
+/// Whether `id` is a YouTube video id: exactly 11 characters of `[A-Za-z0-9_-]`. The one rule of every crate.
+pub fn is_video_id(id: &str) -> bool {
+    id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 /// The whole search stops here, both of its calls included.
 const SEARCH_DEADLINE: Duration = Duration::from_secs(10);
 /// A search returns at most this many results.

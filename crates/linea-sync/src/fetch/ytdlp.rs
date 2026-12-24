@@ -9,7 +9,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use linea_proc::{spawn_guarded, Guarded};
 
-use super::{youtube_video_id, AudioDownload, FetchError};
+use linea_core::youtube::is_video_id;
+
+use super::{AudioDownload, FetchError};
 use crate::asr::provision::{download_verified, lock_target};
 use crate::on_demand::OnDemand;
 
@@ -129,7 +131,7 @@ pub(crate) fn check_video_id(id: &str) -> Result<(), FetchError> {
 /// What YouTube serves for a video the player names: that video, if `id` is a YouTube id. Nothing
 /// runs: the download checks the rest.
 fn known_youtube_video(id: &str) -> Result<Option<String>, FetchError> {
-    youtube_video_id(id).then(|| Some(id.to_string())).ok_or_else(|| FetchError::BadVideoId(id.to_string()))
+    is_video_id(id).then(|| Some(id.to_string())).ok_or_else(|| FetchError::BadVideoId(id.to_string()))
 }
 
 /// Whether the last update ran 24 h ago or more (or never, or the clock moved back).
