@@ -24,36 +24,6 @@ export const ROW_TEXTS = `Array.from(document.querySelectorAll(".row__title, .ro
 }))`;
 
 /**
- * Starts reading the backdrop's layers every 4 ms into the page (`LookSample`), dropping any earlier reads;
- * `LOOK_SAMPLES` stops and takes them. Read in the page, so the reads keep the fade's own clock.
- */
-export const LOOK_SAMPLER = `(() => {
-  clearInterval(window.__lineaLookTimer);
-  const start = performance.now();
-  const samples = [];
-  window.__lineaLookSamples = samples;
-  const read = () =>
-    samples.push({
-      t: performance.now() - start,
-      layers: Array.from(document.querySelectorAll("[data-look]")).map((el) => ({ look: el.getAttribute("data-look"), opacity: Number(getComputedStyle(el).opacity) })),
-    });
-  read();
-  window.__lineaLookTimer = setInterval(read, 4);
-})()`;
-
-/** Stops the reads `LOOK_SAMPLER` started and returns them. */
-export const LOOK_SAMPLES = `(() => {
-  clearInterval(window.__lineaLookTimer);
-  return window.__lineaLookSamples ?? [];
-})()`;
-
-/** The top layer's opacity while two are drawn (a look fading in), else -1. */
-export const LOOK_MIX = `(() => {
-  const layers = document.querySelectorAll("[data-look]");
-  return layers.length === 2 ? Number(getComputedStyle(layers[1]).opacity) : -1;
-})()`;
-
-/**
  * The boxes of every `[data-contrast="<role>"]`. The rectangle is the union of the `Range.getClientRects()`
  * of the element's text nodes; for an `svg` it is the `getBoundingClientRect()`. The color is the computed
  * `color`; for an `svg` it is the `fill` unless that is `none`, else the `stroke` (`currentColor` is the
@@ -241,7 +211,7 @@ export const LYRICS_READ = `(() => {
     };
   });
   const edge = Number(s.dataset.edge ?? 0);
-  const pill = s.parentElement.querySelector(".pill");
+  const pill = document.querySelector("[data-sync-status]");
   return {
     top: pill ? pill.getBoundingClientRect().bottom : s.parentElement.getBoundingClientRect().top,
     scroller: {

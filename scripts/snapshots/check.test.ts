@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import {
   emptyBandFailures,
   type Box,
-  type LookSample,
   type LyricsRead,
   aboveLineFailures,
   auxMin,
@@ -14,7 +13,6 @@ import {
   groupFailures,
   hardCuts,
   litMin,
-  lookShare,
   marginFailures,
   maskAlpha,
   measuredPart,
@@ -22,7 +20,6 @@ import {
   opticFailures,
   roleMin,
   rowTextFailures,
-  switchFailures,
   topGapFailures,
   visiblePart,
 } from "./check";
@@ -202,6 +199,9 @@ describe("só a rolagem esconde uma caixa", () => {
     const line = (y: number, role: "inactive" | "current" = "inactive") => box({ role, y, height: 36, fade });
     expect(measuredPart(line(445), [scroller, window], SIZE)).toBe("scrolled");
     expect(measuredPart(line(441), [scroller, window], SIZE)).toEqual({ ...line(441), height: 24 });
+    // The lyrics' own top is under the pill's band: what a line would show in the band is not measured, the pill is there.
+    const banded = box({ role: "inactive", y: 100, height: 62, fade: { ...fade, y: 132, height: 333, top: 53, clear: 0.15, power: 1 } });
+    expect(measuredPart(banded, [scroller, window], SIZE)).toEqual({ ...banded, y: 132, height: 30 });
     // The current line is never let go: hidden by the fade it stays, and fails its contrast.
     expect(measuredPart(line(445, "current"), [scroller, window], SIZE)).not.toBe("scrolled");
   });
@@ -675,82 +675,5 @@ describe("nenhuma faixa vazia grande", () => {
     expect(emptyBandFailures(wide, 15)).toEqual(["empty band: 169 px under the content (at most 90)"]);
     expect(emptyBandFailures({ ...wide, top: { ...wide.top, y: 93 }, foot: { ...wide.foot, y: 692 } }, 15)).toEqual([]);
     expect(emptyBandFailures({ ...wide, foot: null }, 15)).toEqual(["empty band: the bar, the video or cover, the block under it or the panel is missing"]);
-  });
-});
-
-describe("a troca de fundo lida no meio", () => {
-  // Reads every 10 ms of a 180 ms switch; `ease-out` as the browser draws it, near enough.
-  const MS = 180;
-  const ease = (x: number) => 1 - (1 - Math.min(1, Math.max(0, x))) ** 2;
-  const whole = (look: string) => [{ look, opacity: 1 }];
-  const over = (bottom: string, top: string, opacity: number) => [{ look: bottom, opacity: 1 }, { look: top, opacity }];
-  const reads = (layersAt: (t: number) => LookSample["layers"], until = 400) =>
-    Array.from({ length: until / 10 + 1 }, (_, i) => ({ t: i * 10, layers: layersAt(i * 10) }));
-  /** Blurred until 40 ms, then the sharp layer fades in over it and the blurred one goes at its end. */
-  const across = (t: number) => (t < 40 ? whole("blurred") : t < 40 + MS ? over("blurred", "sharp", ease((t - 40) / MS)) : whole("sharp"));
-
-  test("the_share_of_a_look_is_the_top_layer_s_opacity_over_a_whole_one", () => {
-    expect(lookShare({ t: 0, layers: whole("sharp") }, "sharp")).toBe(1);
-    expect(lookShare({ t: 0, layers: whole("sharp") }, "blurred")).toBe(0);
-    expect(lookShare({ t: 0, layers: over("blurred", "sharp", 0.3) }, "sharp")).toBeCloseTo(0.3);
-    expect(lookShare({ t: 0, layers: over("blurred", "sharp", 0.3) }, "blurred")).toBeCloseTo(0.7);
-    // No layer, a lone layer half drawn, an under layer not whole: no state the switch draws.
-    expect(lookShare({ t: 0, layers: [] }, "sharp")).toBeNull();
-    expect(lookShare({ t: 0, layers: [{ look: "sharp", opacity: 0.5 }] }, "sharp")).toBeNull();
-    expect(lookShare({ t: 0, layers: [{ look: "blurred", opacity: 0.5 }, { look: "sharp", opacity: 0.5 }] }, "sharp")).toBeNull();
-  });
-
-  test("a_cross_fade_and_a_change_back_from_the_mix_pass", () => {
-    expect(switchFailures(reads(across), { from: "blurred", to: "sharp", ms: MS, back: false })).toEqual([]);
-    // Back 54 ms in (51% blurred): the blurred layer fades out from there, over the sharp one kept whole.
-    const at = ease(0.3);
-    const back = (t: number) =>
-      t < 40 ? whole("sharp") : t < 94 ? over("sharp", "blurred", ease((t - 40) / MS)) : t < 94 + MS * at ? over("sharp", "blurred", at * (1 - ease((t - 94) / (MS * at)))) : whole("sharp");
-    expect(switchFailures(reads(back), { from: "sharp", to: "blurred", ms: MS, back: true })).toEqual([]);
-    // Read every 4 ms, as the gallery does: the page draws a value a frame (60 Hz), so the share holds
-    // within a frame and steps at its end, by up to a frame's worth of the fade.
-    const frames = Array.from({ length: 101 }, (_, i) => ({ t: i * 4, layers: across(Math.floor((i * 4) / (1000 / 60)) * (1000 / 60)) }));
-    expect(switchFailures(frames, { from: "blurred", to: "sharp", ms: MS, back: false })).toEqual([]);
-  });
-
-  test("a_change_back_that_snaps_to_the_old_look_fails", () => {
-    // E2's switch: back 54 ms in, the blurred layer drops its fade (whole at once) and the sharp one starts
-    // again from 0 over it.
-    const snap = (t: number) =>
-      t < 40 ? whole("sharp") : t < 94 ? over("sharp", "blurred", ease((t - 40) / MS)) : t < 94 + MS ? over("blurred", "sharp", ease((t - 94) / MS)) : whole("sharp");
-    // The snap is a jump, and it shows the blurred look nearly whole, as a late change back would.
-    expect(switchFailures(reads(snap), { from: "sharp", to: "blurred", ms: MS, back: true })).toEqual([
-      "switch at 100 ms: blurred jumps from 47.8% to 93.4% (want at most 27.2%)",
-      "switch back: blurred reached 93.4% before the change back (want it changed back mid-fade)",
-    ]);
-  });
-
-  test("a_change_back_that_drops_the_mix_at_once_fails", () => {
-    // Back 54 ms in, the blurred layer is taken away whole instead of fading out.
-    const dropped = (t: number) => (t < 40 ? whole("sharp") : t < 94 ? over("sharp", "blurred", ease((t - 40) / MS)) : whole("sharp"));
-    expect(switchFailures(reads(dropped), { from: "sharp", to: "blurred", ms: MS, back: true })).toEqual([
-      "switch at 100 ms: blurred jumps from 47.8% to 0% (want at most 27.2%)",
-      "switch back: no fade from 47.8% of blurred back to sharp (want the change back to reverse from the mix)",
-    ]);
-  });
-
-  test("a_switch_with_no_fade_or_an_under_layer_left_fails", () => {
-    // Swapped at once: no mix, and a jump.
-    expect(switchFailures(reads((t) => (t < 40 ? whole("blurred") : whole("sharp"))), { from: "blurred", to: "sharp", ms: MS, back: false })).toEqual([
-      "switch: no mix of blurred and sharp drawn (want a cross-fade)",
-      "switch at 40 ms: sharp jumps from 0% to 100% (want at most 60.6%)",
-    ]);
-    // The fade runs, but the under layer is never taken away.
-    const kept = (t: number) => (t < 40 ? whole("blurred") : over("blurred", "sharp", ease((t - 40) / MS)));
-    expect(switchFailures(reads(kept, 600), { from: "blurred", to: "sharp", ms: MS, back: false })).toEqual([
-      "switch: ends on blurred@1 under sharp@1 (want sharp whole)",
-      "switch: two layers for 560 ms (want the under one gone within 360)",
-    ]);
-  });
-
-  test("a_change_back_after_the_fade_ended_proves_nothing", () => {
-    const late = (t: number) =>
-      t < 40 ? whole("sharp") : t < 200 ? over("sharp", "blurred", ease((t - 40) / MS)) : t < 380 ? over("sharp", "blurred", ease(160 / MS) * (1 - ease((t - 200) / MS))) : whole("sharp");
-    expect(switchFailures(reads(late, 500), { from: "sharp", to: "blurred", ms: MS, back: true })).toEqual(["switch back: blurred reached 98.8% before the change back (want it changed back mid-fade)"]);
   });
 });
