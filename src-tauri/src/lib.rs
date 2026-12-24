@@ -4,6 +4,7 @@ mod player;
 mod pointer;
 mod settings;
 mod window;
+mod ytmusic;
 #[cfg(feature = "control")]
 mod control;
 

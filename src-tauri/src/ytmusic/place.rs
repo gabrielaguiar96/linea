@@ -1,0 +1,135 @@
+//! When the page may be seen, and where. It is a webview over all of Linea's screen, so it is out of sight
+//! wherever it has nothing to show, and never seen as YouTube Music draws it.
+use serde::Deserialize;
+
+use super::reading::Snapshot;
+
+/// The place Linea's screen keeps for the video, in its own (CSS) pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// The same in the monitor's pixels, from the window's top left corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Bounds {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// What Linea's window shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Screen {
+    /// The screen of the song that plays, not the Home nor any other.
+    pub playing: bool,
+    /// Google's sheet is open over it.
+    pub sheet: bool,
+}
+
+/// Where the page goes now; `None` is out of sight, where it plays on. `load_id` is the last `load` sent.
+pub fn place(rect: Option<Rect>, scale: f64, screen: Screen, load_id: u64, page: &Snapshot) -> Option<Bounds> {
+    if seen(screen, load_id, page) {
+        bounds(rect?, scale)
+    } else {
+        None
+    }
+}
+
+/// Only on the song's own screen, and only when nothing but the video shows. An ad, always: nothing of Linea ever
+/// hides one. The song, when it has a clip and the clip drew a frame of this very load.
+fn seen(screen: Screen, load_id: u64, page: &Snapshot) -> bool {
+    let Some(song) = page.song.as_ref().filter(|song| song.load_id == load_id) else { return false };
+    screen.playing && !screen.sheet && page.only && (song.ad || (song.frame && song.clip != Some(false)))
+}
+
+/// `rect` on a monitor of this scale. Its edges are rounded, not its size, so that it ends where what Linea's
+/// screen draws at the same place does.
+fn bounds(rect: Rect, scale: f64) -> Option<Bounds> {
+    let edge = |at: f64| (at * scale).round() as i32;
+    let (x, y) = (edge(rect.x), edge(rect.y));
+    let (width, height) = (edge(rect.x + rect.width) - x, edge(rect.y + rect.height) - y);
+    (width > 0 && height > 0).then_some(Bounds { x, y, width: width as u32, height: height as u32 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::reading::tests::snapshot;
+    use super::super::reading::Song;
+    use super::*;
+
+    const PLAYING: Screen = Screen { playing: true, sheet: false };
+    const RECT: Rect = Rect { x: 20.0, y: 50.0, width: 432.0, height: 243.0 };
+
+    /// The page with load 7 drawn, its video isolated, and `change` made to it.
+    fn page(change: impl FnOnce(&mut Snapshot, &mut Song)) -> Snapshot {
+        let mut page = snapshot();
+        let mut song = page.song.take().unwrap();
+        change(&mut page, &mut song);
+        page.song = Some(song);
+        page
+    }
+
+    fn is_seen(screen: Screen, page: &Snapshot) -> bool {
+        place(Some(RECT), 1.0, screen, 7, page).is_some()
+    }
+
+    #[test]
+    fn a_clip_isolated_and_with_a_frame_of_this_load_is_seen() {
+        assert_eq!(place(Some(RECT), 1.0, PLAYING, 7, &snapshot()), Some(Bounds { x: 20, y: 50, width: 432, height: 243 }));
+        assert!(!is_seen(PLAYING, &page(|page, _| page.only = false)), "YouTube Music as it draws itself");
+        assert!(!is_seen(PLAYING, &page(|_, song| song.frame = false)), "no frame yet: the cover shows");
+        assert_eq!(place(Some(RECT), 1.0, PLAYING, 8, &snapshot()), None, "the frame is of the load before");
+        assert!(is_seen(PLAYING, &page(|_, song| song.state = 2)), "paused it stays");
+        assert!(is_seen(PLAYING, &page(|_, song| song.clip = None)), "it draws, so it has a clip");
+    }
+
+    #[test]
+    fn a_song_with_no_clip_is_not_seen() {
+        assert!(!is_seen(PLAYING, &page(|_, song| song.clip = Some(false))));
+        assert!(!is_seen(PLAYING, &page(|_, song| (song.clip, song.frame) = (Some(false), false))));
+    }
+
+    #[test]
+    fn an_ad_is_always_seen_where_the_song_would_be() {
+        for clip in [Some(true), Some(false), None] {
+            for frame in [true, false] {
+                assert!(is_seen(PLAYING, &page(|_, song| (song.ad, song.clip, song.frame) = (true, clip, frame))), "clip: {clip:?}, frame: {frame}");
+            }
+        }
+        assert!(!is_seen(PLAYING, &page(|page, song| (song.ad, page.only) = (true, false))), "but never the page around it");
+    }
+
+    #[test]
+    fn at_home_and_under_the_sheet_nothing_is_seen() {
+        for screen in [Screen { playing: false, sheet: false }, Screen { playing: true, sheet: true }, Screen { playing: false, sheet: true }] {
+            assert!(!is_seen(screen, &snapshot()), "{screen:?}");
+            assert!(!is_seen(screen, &page(|_, song| song.ad = true)), "{screen:?}, an ad");
+        }
+    }
+
+    #[test]
+    fn with_no_song_or_no_place_for_it_nothing_is_seen() {
+        assert!(!is_seen(PLAYING, &Snapshot { song: None, ..snapshot() }));
+        assert_eq!(place(None, 1.0, PLAYING, 7, &snapshot()), None);
+        for (width, height) in [(0.0, 243.0), (432.0, 0.0), (-5.0, 243.0), (f64::NAN, 243.0)] {
+            assert_eq!(place(Some(Rect { width, height, ..RECT }), 1.0, PLAYING, 7, &snapshot()), None, "{width} × {height}");
+        }
+    }
+
+    #[test]
+    fn the_rect_is_on_the_monitors_scale_and_leaves_no_gap() {
+        assert_eq!(bounds(RECT, 2.0), Some(Bounds { x: 40, y: 100, width: 864, height: 486 }));
+        assert_eq!(bounds(RECT, 1.25), Some(Bounds { x: 25, y: 63, width: 540, height: 303 }));
+        // Two rects that share an edge still do, at any scale.
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0, 2.25] {
+            let left = bounds(Rect { x: 10.4, y: 0.0, width: 101.3, height: 10.0 }, scale).unwrap();
+            let right = bounds(Rect { x: 111.7, y: 0.0, width: 50.0, height: 10.0 }, scale).unwrap();
+            assert_eq!(left.x + left.width as i32, right.x, "{scale}");
+        }
+    }
+}
