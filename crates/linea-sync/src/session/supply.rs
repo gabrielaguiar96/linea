@@ -35,9 +35,10 @@ use crate::audio::{AudioError, Pcm16k, Placed, PlacedAudio};
 use crate::page::PagePart;
 use crate::timeline::at_ms;
 
-/// The page's audio ends this near the length asked for, or it is not known to be the song: a player says
-/// its length in whole seconds.
-const LENGTH_MS: u64 = 1_000;
+/// The page's audio ends this near the length asked for, or it is not known to be the song: YouTube Music's
+/// list, where that length comes from, rounds it up (by as much as 1 s), and the audio ends some ms before
+/// what the player says (8 ms, measured).
+const LENGTH_MS: u64 = 1_500;
 
 /// A step that ended without audio: its name (the reason the app is given) and its error, for the log.
 #[derive(Debug)]
@@ -180,8 +181,11 @@ impl Supply {
             }
         };
         tokio::select! {
-            part = part => self.came(part),
+            // The download first: it only runs when it is asked, and a page with pieces waiting, which is
+            // always ready, would keep it from starting.
+            biased;
             downloaded = downloaded => self.downloaded(downloaded),
+            part = part => self.came(part),
         }
     }
 

@@ -33,6 +33,8 @@ export interface PageVideo {
   refusals?: number;
   /** It has audio, the page's own: `fixtures/sync-fixture.webm`. */
   sings?: boolean;
+  /** Its `SourceBuffer`'s, when not "segments": the times are not the song's any more. */
+  mode?: "sequence";
   /** It stays unstarted for good. */
   stuck?: boolean;
 }

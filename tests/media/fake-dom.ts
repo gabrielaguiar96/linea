@@ -25,6 +25,7 @@ export class FakeElement {
   private open = false;
   private classes = new Set<string>();
   private listeners = new Map<string, Listener[]>();
+  private captures = new Map<string, Listener[]>();
   readonly classList = {
     add: (...names: string[]) => names.forEach((name) => this.classes.add(name)),
     remove: (...names: string[]) => names.forEach((name) => this.classes.delete(name)),
@@ -115,12 +116,17 @@ export class FakeElement {
     this.dispatchEvent(new FakeEvent("fake-in-sight"));
   }
 
-  addEventListener(type: string, listener: Listener) {
-    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+  addEventListener(type: string, listener: Listener, capture: unknown = false) {
+    const listeners = capture === true ? this.captures : this.listeners;
+    listeners.set(type, [...(listeners.get(type) ?? []), listener]);
   }
-  dispatchEvent(event: FakeEvent) {
+  /** Those above that capture it hear of it first, whether it bubbles or not. */
+  dispatchEvent(event: FakeEvent, bubbled = false) {
+    const above: FakeElement[] = [];
+    for (let one = this.parent; one && !bubbled; one = one.parent) above.unshift(one);
+    for (const one of above) for (const listener of one.captures.get(event.type) ?? []) listener(event);
     for (const listener of this.listeners.get(event.type) ?? []) listener(event);
-    if (event.bubbles) this.parent?.dispatchEvent(event);
+    if (event.bubbles) this.parent?.dispatchEvent(event, true);
   }
   click() {
     this.dispatchEvent(new FakeEvent("click", { bubbles: true }));
@@ -170,7 +176,7 @@ export class FakeDom {
           return dom.hidden;
         },
         // Caught on its way down: the test sends it to the root itself.
-        addEventListener: (type: string, listener: Listener) => this.root.addEventListener(type, listener),
+        addEventListener: (type: string, listener: Listener, capture?: unknown) => this.root.addEventListener(type, listener, capture),
         createElement: (tag: string) => new FakeElement(this, tag),
         getElementById: (id: string) => this.root.querySelector(`#${id}`),
         querySelector: (selector: string) => this.root.querySelector(selector),

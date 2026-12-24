@@ -23,13 +23,14 @@
 // it defaults to LINEA_LRCLIB_URL, whose fake answers the cover searches as well. The command gets LINEA_APP_PID,
 // LINEA_CACHE_DIR, LINEA_CONFIG_DIR and LINEA_APP_BIN (the whole path, whatever was given); all it started ends with it.
 // LINEA_APP_BIN runs that binary instead of target/debug/linea (a CI artifact on a machine outside CI).
+// The app's whole log goes to target/e2e-logs/ when the run fails, or is stopped, and with LINEA_KEEP_LOG=1 always.
 // LINEA_SYNC_OFFLINE: 1 (the default) or 0, which only the real-YouTube e2e passes (the sync downloads
 // the video's own audio with yt-dlp); any other value is refused.
 // LINEA_E2E_RUNTIME_DIR=<dir> keeps the speech model, CrispASR and yt-dlp there, as run-linux.sh does:
 // before the app starts, the `transcribe` example (LINEA_TRANSCRIBE_BIN, default
 // target/debug/examples/transcribe) provisions the model and the server there, timed apart, and the
 // dir's models/ and bin/ are linked into the fresh cache. On the Mac, CrispASR is LINEA_CRISPASR_BIN.
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { killAll, startWatch } from "./macos/watch";
@@ -202,6 +203,17 @@ function tail(): string {
   }
 }
 
+function keepLog() {
+  const kept = join(root, "target", "e2e-logs", `app-${port}-${process.pid}.log`);
+  try {
+    mkdirSync(join(root, "target", "e2e-logs"), { recursive: true });
+    copyFileSync(log, kept);
+    console.error(`run-app.ts: the app's log is kept in ${kept}`);
+  } catch (error) {
+    console.error(`run-app.ts: the app's log is not kept: ${error}`);
+  }
+}
+
 /** Gone: Bun sets `exitCode` on a normal exit and `signalCode` (with `exitCode` null) on a signal's. */
 const gone = () => started.exitCode !== null || started.signalCode !== null;
 
@@ -239,6 +251,7 @@ async function opened(): Promise<boolean> {
   }
 }
 
+let status = 3;
 /** Stop the app, then delete its cache and config: once, from the end of the run or from a signal. */
 let cleaning: Promise<void> | null = null;
 function cleanup(): Promise<void> {
@@ -254,6 +267,7 @@ function cleanup(): Promise<void> {
     await stop();
     if (background) killAll(app);
     await watch?.end();
+    if (status !== 0 || process.env.LINEA_KEEP_LOG === "1" || (watch?.seen() ?? null) !== null) keepLog();
     // The app is gone before its cache and config are; the runtime links go first, as links.
     let linked = false;
     for (const link of links) {
@@ -284,7 +298,6 @@ for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]
   });
 }
 
-let status = 3;
 try {
   // The control CLI answers once the app is up, and it must be this run's app: an older instance
   // still on the port would otherwise be the one tested.

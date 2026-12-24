@@ -2,13 +2,14 @@
 // an ancestor with a `transform`, and Linea's script in it. A DOM made by hand cannot tell (fake-dom.ts); the
 // three webviews are the app's own e2e. Linux only, where Chrome is (the CI's machines have it): nothing is
 // started on a person's Mac.
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { launchChrome, type Browser } from "./cdp";
 import { startYtmusicFake, type YtmusicFake } from "./ytmusic-fake";
 import { PAGE_JS, type Answer, type Snapshot } from "./ytmusic-page";
 
 const HAS_CHROME = process.platform === "linux" && Bun.which(process.env.CHROME ?? "google-chrome") !== null;
 const WIDTH = 640;
+setDefaultTimeout(30_000); // the browser's own limits say what went wrong (`until`, cdp.ts)
 
 /** What is on top at a grid of points over the whole window, each once. */
 const ON_TOP = `(() => {
