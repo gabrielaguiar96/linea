@@ -36,6 +36,7 @@
     anchor,
     anchorEdge = "middle",
     pillTop = PILL.top,
+    seeks = 0,
     retrying = false,
     queue,
     current,
@@ -60,6 +61,8 @@
     anchorEdge?: AnchorEdge;
     /** The pill's top in its band (`pillTopOf`). */
     pillTop?: number;
+    /** `LyricLines`' `seeks`. */
+    seeks?: number;
     /** "Try again" is running. */
     retrying?: boolean;
     /** Linea's queue, for what comes next when there are no lyrics. */
@@ -77,7 +80,7 @@
 
 <div class="pl">
   {#if lines.length > 0}
-    <LyricLines {lines} {currentLineId} {synced} {positionMs} {calibrationOffsetMs} {fontPx} {padX} {anchor} {anchorEdge} fillAbove {pill} {pillTop} reserveBand drag={false} />
+    <LyricLines {lines} {currentLineId} {synced} {positionMs} {calibrationOffsetMs} {fontPx} {padX} {anchor} {anchorEdge} fillAbove {pill} {pillTop} {seeks} reserveBand drag={false} />
   {:else if phase === "resolving"}
     <StateMessage spinner title={t("loadingLyrics")} size="panel" />
   {:else if phase === "none" && cause === "stalled"}

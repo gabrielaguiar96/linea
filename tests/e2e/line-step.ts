@@ -5,7 +5,18 @@ import { LINE_STEP } from "../../src/lib/lineStep";
 /** One frame: when, how far down the window the new line is, and the alpha of the new line and of the one before it. */
 export type Frame = [at: number, y: number, lit: number, before: number];
 /** The change, from the last frame before it on. */
-export type Step = { frames: Frame[]; from: string; to: string };
+export type Step = { frames: Frame[]; from: string; to: string; /** How the page went (`data-step`): `slid`, or why not. */ went: string };
+
+/** Fixes the motion the page is asked for, whatever the machine's own preference (GitHub's Macs ask for less); answers
+ *  with the machine's. `null` gives it back. */
+export const preferMotion = (evaluate: (expression: string) => Promise<string>, motion: "full" | "reduced" | null) =>
+  evaluate(`(() => {
+    const own = window.__lineaMatch ??= window.matchMedia.bind(window);
+    window.matchMedia = ${motion === null} ? own : (query) => query.includes('prefers-reduced-motion')
+      ? { matches: ${motion === "reduced"} === query.includes('reduce)'), media: query, addEventListener() {}, removeEventListener() {} }
+      : own(query);
+    return own('(prefers-reduced-motion: reduce)').matches ? 'reduced' : 'full';
+  })()`);
 
 /** Notes every frame of the next change of line, for `ms` after it: `takeStep` reads them. */
 const NOTE_STEP = (ms: number) => `(() => {
@@ -22,7 +33,7 @@ const NOTE_STEP = (ms: number) => `(() => {
     seen.push([now, read()]);
     if (to === null && active() !== from) { to = active(); until = now + ${ms}; seen.splice(0, seen.length - 2); }
     if (now < until) return requestAnimationFrame(frame);
-    window.__lineaStep = { from, to, frames: seen.map(([at, rows]) => [at - seen[0][0], rows[to][0], rows[to][1], rows[from]?.[1] ?? 0]) };
+    window.__lineaStep = { from, to, went: document.querySelector('[data-lyrics-scroller]').dataset.step, frames: seen.map(([at, rows]) => [at - seen[0][0], rows[to][0], rows[to][1], rows[from]?.[1] ?? 0]) };
   };
   requestAnimationFrame(frame);
   return from;
@@ -47,7 +58,7 @@ export async function nextStep(evaluate: (expression: string) => Promise<string>
 }
 
 /** For the log: each frame's time and how far the list and the light are. */
-export const saidStep = (step: Step) => JSON.stringify(along(step).map(({ at, slid, lit }) => [Math.round(at), Number(slid.toFixed(2)), Number(lit.toFixed(2))]));
+export const saidStep = (step: Step) => `${step.went} ` + JSON.stringify(along(step).map(({ at, slid, lit }) => [Math.round(at), Number(slid.toFixed(2)), Number(lit.toFixed(2))]));
 
 /** How far along each frame is, from 0 to 1: the list's slide, the new line's light and the one before's going. */
 export function along({ frames }: Step): { at: number; slid: number; lit: number; gone: number }[] {
@@ -59,7 +70,7 @@ export function along({ frames }: Step): { at: number; slid: number; lit: number
 /** What is wrong with a step that must be one movement, in words; empty when it is one. */
 export function twoMovements(step: Step): string[] {
   const frames = along(step);
-  const wrong: string[] = [];
+  const wrong: string[] = step.went === "slid" ? [] : [`it went straight there: ${step.went}`];
   const near = (a: number, b: number) => Math.abs(a - b) <= 0.05;
   const said = ({ at, slid, lit, gone }: (typeof frames)[number]) => `at ${Math.round(at)} ms the list was ${slid.toFixed(2)} of the way, the new line's light ${lit.toFixed(2)}, the old one's ${gone.toFixed(2)}`;
   if (Math.abs(step.frames[0][1] - step.frames[step.frames.length - 1][1]) < 10) wrong.push("the list did not move");
@@ -72,3 +83,86 @@ export function twoMovements(step: Step): string[] {
   });
   return wrong;
 }
+
+/** How the text at the top of the lyrics is drawn in one frame: the most its alpha changes from one pixel to the next,
+ *  how strong it is right where the top (or a clip) cuts it, and the most any row cut there shows. */
+export type Top = { at: number; jump: number; edge: number; crumb: number };
+
+/** Notes `Top` at every frame, from now until `ms` after the next change of line, off what the page really draws: the
+ *  mask, each line's alpha and visibility, and any clip on it. A row's ink is its line box less the air of its type. */
+const NOTE_TOP = (ms: number) => `(() => {
+  const scroller = document.querySelector('[data-lyrics-scroller]');
+  const active = () => scroller.querySelector('[data-active="true"]')?.dataset.line;
+  const from = active();
+  const start = performance.now();
+  const seen = [];
+  let until = Infinity;
+  window.__lineaTop = null;
+  const mask = () => {
+    const css = getComputedStyle(scroller);
+    const stops = [...(css.maskImage && css.maskImage !== 'none' ? css.maskImage : css.webkitMaskImage).matchAll(/rgba?\\(([^)]*)\\)\\s+([\\d.]+)px/g)].map((m) => [Number(m[2]), Number(m[1].split(',')[3] ?? 1)]);
+    return (y) => {
+      if (stops.length === 0) return 1;
+      if (y <= stops[0][0]) return stops[0][1];
+      for (let i = 1; i < stops.length; i++) if (y <= stops[i][0]) {
+        const [[a, x], [b, z]] = [stops[i - 1], stops[i]];
+        return b === a ? z : x + (z - x) * (y - a) / (b - a);
+      }
+      return 1;
+    };
+  };
+  const frame = () => {
+    const box = scroller.getBoundingClientRect();
+    const alpha = mask();
+    let [jump, edge, crumb] = [0, 0, 0];
+    for (const line of scroller.querySelectorAll('[data-line]')) {
+      const css = getComputedStyle(line);
+      const own = line.getBoundingClientRect();
+      if (css.visibility !== 'visible' || own.bottom < box.top || own.top > box.top + box.height / 2) continue;
+      const shown = Number(css.getPropertyValue('--dim')) * Number(css.opacity);
+      const clip = /^inset\\((-?[\\d.]+)px/.exec(css.clipPath);
+      const cut = Math.max(0, clip ? own.top + Number(clip[1]) - box.top : 0);
+      const range = document.createRange();
+      range.selectNodeContents(line);
+      const height = parseFloat(css.lineHeight);
+      for (const row of range.getClientRects()) {
+        const middle = (row.top + row.bottom) / 2 - box.top;
+        const [top, bottom] = [middle - 0.33 * height, middle + 0.33 * height];
+        if (bottom <= cut || top >= box.height / 2) continue;
+        const at = (y) => alpha(y) * shown;
+        const first = Math.max(top, cut);
+        if (top < cut) { edge = Math.max(edge, at(cut)); crumb = Math.max(crumb, at(bottom)); }
+        for (let y = first; y + 1 <= bottom; y++) jump = Math.max(jump, Math.abs(at(y + 1) - at(y)));
+      }
+    }
+    seen.push({ at: performance.now() - start, jump, edge, crumb });
+    if (until === Infinity && active() !== from) until = performance.now() + ${ms};
+    if (performance.now() < until) requestAnimationFrame(frame); else window.__lineaTop = seen;
+  };
+  requestAnimationFrame(frame);
+  return '';
+})()`;
+
+/** The top of the lyrics at every frame from now to the end of the next change of line. */
+export async function nextTop(evaluate: (expression: string) => Promise<string>): Promise<Top[]> {
+  await evaluate(NOTE_TOP(LINE_STEP.durationS * 1_000 + 200));
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
+    const top = JSON.parse((await evaluate("JSON.stringify(window.__lineaTop ?? null)")) || "null") as Top[] | null;
+    if (top !== null) return top;
+    await Bun.sleep(100);
+  }
+  throw new Error("the current line never changed");
+}
+
+/** What cuts the text at the top, in words; empty when it melts there at every frame, still and moving. */
+export function cutAtTop(frames: Top[]): string[] {
+  const said = ({ at, jump, edge, crumb }: Top) => `at ${Math.round(at)} ms: ${jump.toFixed(2)} from one pixel to the next, ${edge.toFixed(2)} at the edge, ${crumb.toFixed(2)} left of a row`;
+  const wrong = frames.filter(({ jump, edge }) => jump > 0.08 || edge > 0.08).map(said);
+  // Still: nothing is left of a row the edge cuts.
+  for (const rest of [frames[0], frames[frames.length - 1]]) if (rest.crumb > 0.02) wrong.push(`still, ${said(rest)}`);
+  return wrong;
+}
+
+/** For the log: the worst frame. */
+export const saidTop = (frames: Top[]) => `${frames.length} frames, at most ${Math.max(...frames.map((f) => f.jump)).toFixed(3)} from one pixel to the next and ${Math.max(...frames.map((f) => f.edge)).toFixed(3)} at the edge; still ${frames[frames.length - 1].crumb.toFixed(3)}`;

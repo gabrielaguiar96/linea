@@ -66,8 +66,7 @@ export const LOOK_MIX = `(() => {
  * overflow is not `visible`, each with `scrollsX` / `scrollsY` when that axis's overflow is `auto` or
  * `scroll`: what they cut is not drawn (`measuredPart`). `rows` are the element's rows of text, whole (not cut
  * to any scroller): its text rects, each trimmed to its line box, merged where they share a row (`hardCuts`). An element whose computed
- * `visibility` is not `visible` is not drawn, and is left out; so are the rows of the line above the current
- * one that its clip hides (`data-clip-top`, px into its box: `LyricLines`' `clipAbove`).
+ * `visibility` is not `visible` is not drawn, and is left out.
  */
 export const MARKED_BOXES = `(() => {
   const parse = (css) => {
@@ -105,11 +104,8 @@ export const MARKED_BOXES = `(() => {
       // A row's line box: the text rect is the font's content area, which overhangs a tight line-height
       // by a pixel or so above and below (no ink there); the half-leading is even, so the middles agree.
       const lineHeight = parseFloat(getComputedStyle(n.parentElement).lineHeight);
-      // The line above's rows over its clip are not drawn: a row whose middle is above it is left out.
-      const host = n.parentElement.closest("[data-clip-top]");
-      const clipY = host ? host.getBoundingClientRect().top + Number(host.getAttribute("data-clip-top")) : -Infinity;
       for (const r of range.getClientRects()) {
-        if (r.width === 0 || r.height === 0 || (r.top + r.bottom) / 2 < clipY) continue;
+        if (r.width === 0 || r.height === 0) continue;
         x0 = Math.min(x0, r.left); y0 = Math.min(y0, r.top);
         x1 = Math.max(x1, r.right); y1 = Math.max(y1, r.bottom);
         const trim = lineHeight < r.height ? (r.height - lineHeight) / 2 : 0;
@@ -188,8 +184,7 @@ export const MARKED_BOXES = `(() => {
  * its rect, from where it draws (`data-edge`), the top of the lyrics' own area (the panel's, or the pill's foot),
  * the fade drawn at its top, the default one (`data-clear-top`), the anchor (`data-anchor-*`); and
  * each line (`[data-line]`) with its box, whether it is drawn (`visibility`), the current one (`data-active`),
- * where its clip starts (`data-clip-top`, in the window: `null` without one), its own rows of text and,
- * apart, its aux rows (`[data-aux]`), whole (not cut to the scroller nor to the clip), each trimmed to its line
+ * its own rows of text and, apart, its aux rows (`[data-aux]`), whole (not cut to the scroller), each trimmed to its line
  * box and merged by row, as `MARKED_BOXES` reads them. A line with no text (the instrumental dots) is one row,
  * its box.
  * `null` when there is no scroller.
@@ -227,12 +222,10 @@ export const LYRICS_READ = `(() => {
   };
   const lines = Array.from(s.querySelectorAll("[data-line]"), (line) => {
     const b = line.getBoundingClientRect();
-    const clip = line.getAttribute("data-clip-top");
     return {
       id: line.getAttribute("data-line"),
       active: line.getAttribute("data-active") === "true",
       drawn: getComputedStyle(line).visibility === "visible",
-      clip: clip === null ? null : b.top + Number(clip),
       y: b.top,
       height: b.height,
       rows: rowsOf(line, false),
