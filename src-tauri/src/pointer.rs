@@ -1,77 +1,140 @@
-//! The person dragging the window's border, told apart from everything else that resizes it or presses the button:
-//! the YouTube mode's window hugs its content only after they let go of the border (`src/player/modeWindow.ts`,
-//! spec 10.1).
+//! The person's drag of the window's border, the only thing that chooses a size: the YouTube mode's window hugs its
+//! content and remembers its size, and the locked bar is left, once a drag is over (`src/player/modeWindow.ts`, spec
+//! 10.1). Each system says itself that its border is being dragged ([`border`]). A size the program gives, another
+//! screen or scale, a window maximized or tiled, and one dragged back out of that by its top bar are no drag.
 use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
+use serde::Serialize;
 use tauri::{Window, WindowEvent};
 
-/// `main`'s resizes, in the pixels tao gives: whether one of them was the person's since the last reading.
-#[derive(Debug, Default)]
-struct Resizes {
-    /// The last size that came.
-    last: Option<(u32, u32)>,
-    /// The last size the program asked for (`window_size::resize_window`).
-    program: Option<(u32, u32)>,
-    dragged: bool,
+use crate::window_size::Size;
+
+/// A drag of the border, in the page's own pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Drag {
+    /// The window's size just before it.
+    from: Size,
+    /// The border was let go, and the last size has come.
+    over: bool,
 }
 
-/// Noted on the resize itself, so a drag that is over before the page reads (its events come late, or all at once
-/// when the border is released) is still a drag.
-static RESIZES: Mutex<Resizes> = Mutex::new(Resizes { last: None, program: None, dragged: false });
+/// How long with no other size, the border let go, before a drag is over: its last size may come after the release.
+const SETTLED: Duration = Duration::from_millis(150);
 
-impl Resizes {
-    /// A resize to `size` came, the button `pressed` or not. The button down makes it a drag only if the window
-    /// really took another size, and not the one the program asked for: a click while the YouTube mode opens is
-    /// just a click. One with the button up never erases a drag (its last size may come after the release).
-    fn came(&mut self, size: (u32, u32), pressed: bool) {
-        let near = |other: (u32, u32)| size.0.abs_diff(other.0) <= 2 && size.1.abs_diff(other.1) <= 2;
-        let moved = self.last != Some(size) && !self.program.is_some_and(near);
+/// `main`'s sizes, in the page's own pixels, where another scale is no other size.
+#[derive(Debug)]
+struct Sizes {
+    last: Option<Size>,
+    /// When the last one came.
+    at: Option<Instant>,
+    /// The size the program asked for, until the window has one: hidden, GTK takes it only when it is shown.
+    coming: Option<Size>,
+    /// Kept once over, so any reading may tell it, until the window has a size that is not this drag's.
+    drag: Option<Drag>,
+    /// The window is minimized on Windows, where it has no size at all.
+    minimized: bool,
+}
+
+/// Noted on the resize itself: a whole drag may come before the page reads.
+static SIZES: Mutex<Sizes> = Mutex::new(Sizes { last: None, at: None, coming: None, drag: None, minimized: false });
+
+impl Sizes {
+    /// The window has `size`, its border `held` or not. The size to give it again, when it was asked for while the
+    /// window was minimized.
+    fn came(&mut self, size: Size, held: bool, now: Instant) -> Option<Size> {
+        if size.is_none() {
+            self.minimized = true;
+            return None;
+        }
+        let restored = std::mem::take(&mut self.minimized);
+        if let Some(coming) = self.coming.filter(|coming| restored && !coming.near(size)) {
+            self.last = Some(size);
+            return Some(coming);
+        }
+        if self.last == Some(size) {
+            return None;
+        }
+        let programs = self.coming.take().is_some_and(|coming| coming.near(size));
+        if held && !programs {
+            if self.drag.is_none_or(|drag| drag.over) {
+                self.drag = Some(Drag { from: self.last.unwrap_or(size), over: false });
+            }
+        } else if self.drag.is_some_and(|drag| drag.over) {
+            self.drag = None;
+        }
         self.last = Some(size);
-        self.dragged |= pressed && moved;
+        self.at = Some(now);
+        None
     }
 
-    /// The program gives the window `size`: a drag from before it, in the regular window too, counts no more.
-    fn asked(&mut self, size: (u32, u32)) {
-        self.program = Some(size);
-        self.dragged = false;
+    /// The program gives the window, now at `from`, the size `to`: a drag from before it counts no more.
+    fn asked(&mut self, from: Size, to: Size) {
+        self.last = Some(from);
+        self.drag = None;
+        self.coming = (!from.near(to)).then_some(to);
+    }
+
+    /// The drag as it is now, its border still `held` or not.
+    fn drag(&mut self, held: bool, now: Instant) -> Option<Drag> {
+        let settled = self.at.is_none_or(|at| now.saturating_duration_since(at) >= SETTLED);
+        let drag = self.drag.as_mut()?;
+        drag.over |= settled && !held;
+        Some(*drag)
     }
 }
 
-fn resizes() -> MutexGuard<'static, Resizes> {
-    RESIZES.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+fn sizes() -> MutexGuard<'static, Sizes> {
+    SIZES.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// The program is about to give `main` this size, in tao's pixels.
-pub fn program_asks(size: tauri::PhysicalSize<u32>) {
-    resizes().asked((size.width, size.height));
+/// The program is about to give `main`, now at `from`, the size `to`.
+pub fn program_asks(from: Size, to: Size) {
+    sizes().asked(from, to);
 }
 
-/// `on_window_event`: every resize of `main`.
+/// The size the program asked for that `main` does not have yet.
+pub fn coming() -> Option<Size> {
+    sizes().coming
+}
+
+/// The last size `main` had: a minimized window has none on Windows.
+pub fn last_size() -> Option<Size> {
+    sizes().last
+}
+
+/// The drag of `main`'s border: going on, or the last one until another size comes. On the main thread, for GTK.
+pub fn drag(window: &Window) -> Option<Drag> {
+    // Wayland does not tell of the release: there a pause is the end, and what follows it another drag.
+    let held = tells_release(window) && held(window);
+    sizes().drag(held, Instant::now())
+}
+
+/// `on_window_event`: every size of `main`.
 pub fn note_resize(window: &Window, event: &WindowEvent) {
-    if let (WindowEvent::Resized(size), "main") = (event, window.label()) {
-        let pressed = pressed_now(window);
-        resizes().came((size.width, size.height), pressed);
+    let (WindowEvent::Resized(size), "main") = (event, window.label()) else { return };
+    let Ok(scale) = window.scale_factor() else { return };
+    let held = held(window);
+    // Not in the `if`: the lock is let go before the window is asked, which may tell of its size at once.
+    let again = sizes().came(size.to_logical::<f64>(scale).into(), held, Instant::now());
+    if let Some(size) = again {
+        let _ = window.set_size(tauri::LogicalSize::from(size));
     }
 }
 
-/// Whether the person dragged the border since the last time this was asked. Only `window_now` asks.
-pub fn take_drag() -> bool {
-    let dragged = std::mem::take(&mut resizes().dragged);
-    #[cfg(feature = "control")]
-    if dragged {
-        held::told();
-    }
-    dragged
-}
-
-/// The mouse button is down now. On the main thread, which GTK asks for.
-pub fn pressed_now(window: &Window) -> bool {
+fn held(window: &Window) -> bool {
     #[cfg(feature = "control")]
     if held::down() {
         return true;
     }
-    // The person's own clicks, somewhere else on their Mac, are no drag of a test's window.
-    !crate::window::out_of_sight() && button_down(window)
+    border::held(window)
+}
+
+/// `main` was just built.
+pub fn watch(main: &tauri::WebviewWindow) {
+    if let Err(error) = border::watch(main) {
+        tracing::warn!(%error, "the border is not watched: no drag of it counts");
+    }
 }
 
 /// The system tells when the person lets go of the border: everywhere but on Wayland, where the window cannot
@@ -87,77 +150,130 @@ pub fn tells_release(window: &Window) -> bool {
     window.gtk_window().ok().and_then(|gtk_window| gtk_window.window()).is_none_or(|surface| surface.display().type_().name() != "GdkWaylandDisplay")
 }
 
-/// macOS: AppKit's own answer, for every button of the mouse; bit 0 is the left one.
+/// macOS: AppKit's live resize, with the left button down. A zoom and any animated resize are live resizes to it too
+/// (measured), with the button up.
 #[cfg(target_os = "macos")]
-fn button_down(_window: &Window) -> bool {
-    objc2_app_kit::NSEvent::pressedMouseButtons() & 1 != 0
-}
+mod border {
+    use objc2_app_kit::{NSEvent, NSWindow};
 
-/// Windows: the physical buttons. `VK_LBUTTON` is the left one even when the person swapped them, and the
-/// border is dragged with the primary one, so either counts.
-#[cfg(windows)]
-fn button_down(_window: &Window) -> bool {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
-    // The sign bit: down now.
-    // SAFETY: it only reads the keyboard and mouse state.
-    [VK_LBUTTON, VK_RBUTTON].iter().any(|key| unsafe { GetAsyncKeyState(i32::from(*key)) } < 0)
-}
-
-/// Linux: the pointer's state from X11, right even while the window manager holds the pointer for the
-/// resize. Wayland tells a window nothing about the pointer during it, and what GDK last knew may stay
-/// "down" for good: there it is `false`, and the window keeps the size the person gave it.
-#[cfg(target_os = "linux")]
-fn button_down(window: &Window) -> bool {
-    use gtk::gdk;
-    use gtk::prelude::{SeatExt, WidgetExt};
-    if !tells_release(window) {
-        return false;
+    pub fn watch(_main: &tauri::WebviewWindow) -> tauri::Result<()> {
+        Ok(())
     }
-    let Ok(gtk_window) = window.gtk_window() else { return false };
-    let Some(surface) = gtk_window.window() else { return false };
-    let Some(pointer) = surface.display().default_seat().and_then(|seat| seat.pointer()) else { return false };
-    let (_, _, _, state) = surface.device_position(&pointer);
-    state.contains(gdk::ModifierType::BUTTON1_MASK)
+
+    pub fn held(window: &tauri::Window) -> bool {
+        let Ok(ns_window) = window.ns_window() else { return false };
+        // SAFETY: the window's own NSWindow, alive as long as it; events and plain commands are on the main thread.
+        let live = unsafe { &*ns_window.cast::<NSWindow>() }.inLiveResize();
+        live && NSEvent::pressedMouseButtons() & 1 != 0
+    }
 }
 
-/// The control CLI's `window --drag`: the button counts as down, with no input made up.
+/// Windows: `WM_SIZING` comes only while the person drags the border (moving the window sends `WM_MOVING`), before each
+/// size, and `WM_EXITSIZEMOVE` when they let go.
+#[cfg(windows)]
+mod border {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{WM_EXITSIZEMOVE, WM_SIZING};
+
+    static SIZING: AtomicBool = AtomicBool::new(false);
+
+    pub fn watch(main: &tauri::WebviewWindow) -> tauri::Result<()> {
+        // SAFETY: `main`'s own handle, on the thread that made it; the procedure lives as long as the app.
+        if unsafe { SetWindowSubclass(main.hwnd()?.0, Some(procedure), 1, 0) } == 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        Ok(())
+    }
+
+    pub fn held(_window: &tauri::Window) -> bool {
+        SIZING.load(Ordering::SeqCst)
+    }
+
+    unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LPARAM, _id: usize, _data: usize) -> LRESULT {
+        match message {
+            WM_SIZING => SIZING.store(true, Ordering::SeqCst),
+            WM_EXITSIZEMOVE => SIZING.store(false, Ordering::SeqCst),
+            _ => {}
+        }
+        // SAFETY: the message as it came, to the next procedure.
+        unsafe { DefSubclassProc(window, message, w, l) }
+    }
+}
+
+/// Linux: Tauri starts the border's drag on a press there and stops that event, so of the presses of the left button
+/// the ones that go on are the page's. Until the button is up (X11, asked of the server, right even while the window
+/// manager holds the pointer) or the pointer is back in the window (all that Wayland tells).
+#[cfg(target_os = "linux")]
+mod border {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use gtk::gdk::{EventType, ModifierType};
+    use gtk::glib::Propagation;
+    use gtk::prelude::{SeatExt, WidgetExt};
+
+    static PRESSED: AtomicBool = AtomicBool::new(false);
+
+    pub fn watch(main: &tauri::WebviewWindow) -> tauri::Result<()> {
+        main.with_webview(|webview| {
+            let view = webview.inner();
+            // GTK emits `event` first, whatever becomes of the press after it.
+            view.connect_event(|_, event| {
+                match event.event_type() {
+                    EventType::ButtonPress if event.button() == Some(1) => PRESSED.store(true, Ordering::SeqCst),
+                    EventType::EnterNotify => PRESSED.store(false, Ordering::SeqCst),
+                    _ => {}
+                }
+                Propagation::Proceed
+            });
+            view.connect_button_press_event(|_, _| {
+                PRESSED.store(false, Ordering::SeqCst);
+                Propagation::Proceed
+            });
+        })
+    }
+
+    pub fn held(window: &tauri::Window) -> bool {
+        PRESSED.load(Ordering::SeqCst) && (!super::tells_release(window) || button_down(window))
+    }
+
+    fn button_down(window: &tauri::Window) -> bool {
+        let Ok(gtk_window) = window.gtk_window() else { return false };
+        let Some(surface) = gtk_window.window() else { return false };
+        let Some(pointer) = surface.display().default_seat().and_then(|seat| seat.pointer()) else { return false };
+        let (_, _, _, state) = surface.device_position(&pointer);
+        state.contains(ModifierType::BUTTON1_MASK)
+    }
+}
+
+/// The control CLI's `window --drag`: the border counts as held, with no input made up.
 #[cfg(feature = "control")]
 pub mod held {
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
     static DOWN: AtomicBool = AtomicBool::new(false);
-    static TOLD: AtomicU32 = AtomicU32::new(0);
-    /// The page reads on the resize it sees; it never does when the size did not change or outside the mode.
-    const SEEN_WITHIN: Duration = Duration::from_secs(3);
+    /// No size comes when the window already has it.
+    const COMES_WITHIN: Duration = Duration::from_secs(3);
 
     pub(super) fn down() -> bool {
         DOWN.load(Ordering::SeqCst)
     }
 
-    pub(super) fn told() {
-        TOLD.fetch_add(1, Ordering::SeqCst);
-    }
-
-    /// The drag was noted, and the page cannot read it yet: a test holds the resize it waits for (`control::hold`).
-    fn noted() -> bool {
-        crate::control::hold::held() && super::resizes().dragged
-    }
-
-    /// Holds the button while `resize` runs and until the page was told of the drag, or cannot be yet, then lets go.
-    /// Whether there was one.
+    /// Holds the border while `resize` runs and until the window has another size, then lets go. Whether it had one.
     pub fn during(resize: impl FnOnce() -> bool) -> bool {
-        let before = TOLD.load(Ordering::SeqCst);
+        let before = super::sizes().at;
         DOWN.store(true, Ordering::SeqCst);
-        let resized = resize();
         let start = Instant::now();
-        let seen = || TOLD.load(Ordering::SeqCst) != before || noted();
-        while resized && !seen() && start.elapsed() < SEEN_WITHIN {
+        let resized = resize();
+        let came = || super::sizes().at != before;
+        while resized && !came() && start.elapsed() < COMES_WITHIN {
             std::thread::sleep(Duration::from_millis(10));
         }
-        let seen = seen();
         DOWN.store(false, Ordering::SeqCst);
-        resized && seen
+        resized && came()
     }
 }
 
@@ -165,62 +281,186 @@ pub mod held {
 mod tests {
     use super::*;
 
-    const OPEN: (u32, u32) = (960, 480);
+    const fn size(width: f64, height: f64) -> Size {
+        Size { width, height }
+    }
+    const COLUMN: Size = size(600.0, 600.0);
+    const OPEN: Size = size(960.0, 480.0);
 
-    /// The window at `OPEN`, a size the program gave.
-    fn opened() -> Resizes {
-        let mut window = Resizes::default();
-        window.came((600, 600), false);
-        window.asked(OPEN);
-        window.came(OPEN, false);
-        window
+    /// `Sizes` over a clock the test moves: 10 ms go by before each thing that happens.
+    struct Rig(Sizes, Instant);
+
+    impl Rig {
+        /// The window at `OPEN`, a size the program gave.
+        fn opened() -> Self {
+            let mut rig = Rig(Sizes { last: None, at: None, coming: None, drag: None, minimized: false }, Instant::now());
+            rig.0.asked(COLUMN, OPEN);
+            rig.comes(OPEN);
+            rig
+        }
+        fn came(&mut self, size: Size, held: bool) -> Option<Size> {
+            self.1 += Duration::from_millis(10);
+            self.0.came(size, held, self.1)
+        }
+        /// A size with nobody at the border.
+        fn comes(&mut self, size: Size) {
+            assert_eq!(self.came(size, false), None);
+        }
+        fn dragged(&mut self, size: Size) {
+            assert_eq!(self.came(size, true), None);
+        }
+        /// The drag read at once, or `after` a while.
+        fn drag(&mut self, held: bool, after: Duration) -> Option<Drag> {
+            self.1 += after;
+            self.0.drag(held, self.1)
+        }
+        fn settled(&mut self) -> Option<Drag> {
+            self.drag(false, SETTLED)
+        }
+    }
+
+    const fn over(from: Size) -> Option<Drag> {
+        Some(Drag { from, over: true })
     }
 
     #[test]
-    fn a_resize_with_the_button_down_is_a_drag_even_when_it_ends_with_the_button_up() {
-        let mut window = opened();
-        window.came((1000, 480), true);
-        // The border was released; the drag's last size arrives after it, before the page reads.
-        window.came((1040, 480), false);
-        assert!(window.dragged);
+    fn a_drag_starts_at_the_size_before_it_and_is_over_after_the_release_and_its_last_size() {
+        let mut window = Rig::opened();
+        assert_eq!(window.settled(), None);
+        window.dragged(size(1000.0, 480.0));
+        window.dragged(size(1040.0, 480.0));
+        // Held still, however long.
+        assert_eq!(window.drag(true, SETTLED * 4), Some(Drag { from: OPEN, over: false }));
+        // Released, and its last size comes after that.
+        window.comes(size(1044.0, 480.0));
+        assert_eq!(window.drag(false, Duration::ZERO), Some(Drag { from: OPEN, over: false }));
+        assert_eq!(window.settled(), over(OPEN));
+        // Any reading may tell it, and none takes it.
+        assert_eq!(window.settled(), over(OPEN));
     }
 
     #[test]
-    fn a_click_while_the_program_resizes_the_window_is_no_drag() {
-        let mut window = Resizes::default();
-        window.came((600, 600), false);
-        window.asked(OPEN);
-        // The button is down while the program's own size lands, rounded by a fractional scale, and repeated.
-        window.came((961, 480), true);
-        window.came((961, 480), true);
-        assert!(!window.dragged);
-        // The same click held, and the border pulled: that is one.
-        window.came((1000, 480), true);
-        assert!(window.dragged);
+    fn the_next_drag_starts_where_the_window_is() {
+        let mut window = Rig::opened();
+        window.dragged(size(960.0, 560.0));
+        assert_eq!(window.settled(), over(OPEN));
+        // I3: the fit landed, and nobody read the window since.
+        window.0.asked(size(960.0, 560.0), size(1168.0, 560.0));
+        window.comes(size(1168.0, 560.0));
+        window.dragged(size(1168.0, 600.0));
+        assert_eq!(window.settled(), over(size(1168.0, 560.0)));
+        // With nothing to fit between the two.
+        window.dragged(size(1168.0, 640.0));
+        assert_eq!(window.settled(), over(size(1168.0, 600.0)));
     }
 
     #[test]
-    fn a_resize_that_changes_nothing_is_no_drag() {
-        let mut window = opened();
-        window.came((1100, 600), false);
-        window.came((1100, 600), true);
-        assert!(!window.dragged);
+    fn a_mode_that_takes_its_size_late_is_dragged_from_it() {
+        // I3: asked while hidden, taken when shown, then dragged.
+        let mut window = Rig::opened();
+        window.0.asked(OPEN, COLUMN);
+        window.comes(COLUMN);
+        window.0.asked(COLUMN, OPEN);
+        assert_eq!(window.0.coming, Some(OPEN));
+        window.comes(OPEN);
+        window.dragged(size(960.0, 560.0));
+        assert_eq!(window.settled(), over(OPEN));
+    }
+
+    #[test]
+    fn a_size_with_nobody_at_the_border_is_no_drag() {
+        // Tiled, maximized, or back from it as the person pulls the top bar: the button is down, the border is not held.
+        let mut window = Rig::opened();
+        window.comes(size(1920.0, 1080.0));
+        window.comes(OPEN);
+        assert_eq!(window.settled(), None);
+        // After a drag that is over, it is not that drag's end either.
+        window.dragged(size(1040.0, 511.0));
+        assert_eq!(window.settled(), over(OPEN));
+        window.comes(size(1920.0, 1080.0));
+        assert_eq!(window.settled(), None);
+    }
+
+    #[test]
+    fn another_scale_is_no_other_size() {
+        // Moved to a screen at 200%: twice the pixels, the same size in the page.
+        let mut window = Rig::opened();
+        let on = |scale: f64, width: u32, height: u32| Size::from(tauri::PhysicalSize::new(width, height).to_logical::<f64>(scale));
+        window.dragged(on(2.0, 1920, 960));
+        assert_eq!(window.settled(), None);
+        assert_eq!(window.0.last, Some(OPEN));
+    }
+
+    #[test]
+    fn a_size_the_program_asked_for_is_no_drag_until_it_lands() {
+        let mut window = Rig::opened();
+        window.0.asked(OPEN, size(1100.0, 531.0));
+        assert_eq!(window.0.coming, Some(size(1100.0, 531.0)));
+        // The border is held as it lands, rounded by a fractional scale.
+        window.dragged(size(1100.8, 531.2));
+        assert_eq!((window.0.coming, window.settled()), (None, None));
+        // Given another one by the window manager, and dragged back there in one step: that is a drag.
+        window.comes(OPEN);
+        window.dragged(size(1100.0, 531.0));
+        assert_eq!(window.settled(), over(OPEN));
+    }
+
+    #[test]
+    fn a_size_asked_for_is_coming_until_the_window_has_another() {
+        let mut window = Rig::opened();
+        // Hidden or refused: an echo of the size it has changes nothing.
+        window.0.asked(OPEN, COLUMN);
+        window.comes(OPEN);
+        assert_eq!(window.0.coming, Some(COLUMN));
+        // A third size, from the window manager: it has that one.
+        window.comes(size(640.0, 480.0));
+        assert_eq!(window.0.coming, None);
+        // The size it already has is not coming: nothing would tell of it.
+        window.0.asked(OPEN, OPEN);
+        assert_eq!(window.0.coming, None);
     }
 
     #[test]
     fn a_drag_from_before_a_size_the_program_gives_is_forgotten() {
-        let mut window = opened();
-        window.came((1000, 480), true);
-        window.asked(OPEN);
-        assert!(!window.dragged);
+        let mut window = Rig::opened();
+        window.dragged(size(1000.0, 480.0));
+        window.0.asked(size(1000.0, 480.0), size(1000.0, 480.0));
+        assert_eq!(window.settled(), None);
+    }
+
+    #[test]
+    fn a_minimized_window_has_no_size_and_keeps_its_own() {
+        // I2: Windows says 0 × 0.
+        let mut window = Rig::opened();
+        window.comes(size(0.0, 0.0));
+        assert_eq!((window.0.last, window.settled()), (Some(OPEN), None));
+        window.comes(OPEN);
+        // Asked for while it was minimized: given again when it is back, until it has it.
+        window.comes(size(0.0, 0.0));
+        window.0.asked(OPEN, COLUMN);
+        assert_eq!(window.came(OPEN, false), Some(COLUMN));
+        assert_eq!(window.0.coming, Some(COLUMN));
+        window.comes(COLUMN);
+        assert_eq!((window.0.coming, window.0.last), (None, Some(COLUMN)));
+    }
+
+    #[test]
+    fn where_nothing_tells_of_the_release_a_pause_is_the_end() {
+        // Wayland: `drag` reads the border as let go, the sizes still come with it held.
+        let mut window = Rig::opened();
+        window.dragged(size(1000.0, 480.0));
+        assert_eq!(window.drag(false, Duration::ZERO), Some(Drag { from: OPEN, over: false }));
+        assert_eq!(window.settled(), over(OPEN));
+        window.dragged(size(1040.0, 480.0));
+        assert_eq!(window.settled(), over(size(1000.0, 480.0)));
     }
 
     #[cfg(feature = "control")]
     #[test]
-    fn a_held_drag_lets_go_when_the_page_was_told_or_the_resize_failed() {
+    fn a_held_border_lets_go_once_the_window_has_another_size_or_the_resize_failed() {
         assert!(held::during(|| {
             assert!(held::down());
-            held::told();
+            sizes().came(OPEN, held::down(), Instant::now());
             true
         }));
         assert!(!held::down());

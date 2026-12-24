@@ -1,7 +1,7 @@
 //! `LINEA_BACKGROUND=1`: the app out of sight, for the tests on a Mac someone is using (AGENTS.md, rule 4).
 //! The control CLI drives the app over HTTP, so it needs no focus, no mouse and no window anyone sees: it
 //! never becomes the active app, its windows are fully transparent and let every click through, it puts
-//! nothing in the menu bar or the Dock, and the person's mouse button is never read (`crate::pointer`).
+//! nothing in the menu bar or the Dock, and nobody drags its border but `window --drag` (`crate::pointer`).
 //! WebKit draws a window at alpha 0 as any other: the page stays `visible`, with its animation frames and
 //! timers at the pace they have at any other alpha. A window hidden, minimized or off every screen would stop them.
 use std::ptr::NonNull;

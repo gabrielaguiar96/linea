@@ -54,8 +54,5 @@ export function fitPlayer(from: Size, to: Size, room: Size): Size {
   return within(fitted, room) ? fitted : biggest(fitted.width, room);
 }
 
-/** How long with no resize event, the button up, before a drag is over. */
-export const FIT_SETTLE_MS = 150;
-
 /** The two are one size, give or take `by` pixels a side (a fractional scale rounds). */
 export const near = (a: Size, b: Size, by: number) => Math.abs(a.width - b.width) <= by && Math.abs(a.height - b.height) <= by;

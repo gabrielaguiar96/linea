@@ -251,6 +251,7 @@ pub fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     #[cfg(all(feature = "control", target_os = "macos"))]
     crate::control::background::show(&main)?;
     watch_gestures(&main, gestures);
+    crate::pointer::watch(&main);
     #[cfg(all(feature = "control", target_os = "linux"))]
     allow_popups_without_gesture(&main);
     Ok(main)

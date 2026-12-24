@@ -42,10 +42,10 @@ webkit2gtk = { version = "3.1", optional = true }
 gtk = "0.19"
 
 # A new window from a gesture always opens (player::window): the presses the app gets (macOS), and
-# WebView2's own IsUserInitiated (Windows), the versions Tauri's webview already uses. The mouse button's
-# state (pointer): NSEvent (macOS) and user32 (Windows).
+# WebView2's own IsUserInitiated (Windows), the versions Tauri's webview already uses. The drag
+# of the window's border (pointer): NSWindow and NSEvent (macOS), the window's own messages (Windows).
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "block2"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "NSResponder", "NSWindow", "block2"] }
 # Control builds only: the app out of sight (control::background).
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSNotification", "NSOperation", "block2"], optional = true }
 block2 = "0.6"
@@ -53,11 +53,11 @@ block2 = "0.6"
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows-core = "0.62"
-windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [features]
 # Control CLI (spec 7.4): development builds only, never in release.
-control = ["dep:webkit2gtk", "dep:tracing-subscriber", "dep:objc2-foundation", "objc2-app-kit/NSApplication", "objc2-app-kit/NSResponder", "objc2-app-kit/NSWindow"]
+control = ["dep:webkit2gtk", "dep:tracing-subscriber", "dep:objc2-foundation", "objc2-app-kit/NSApplication"]
 # The embed gate (plan 5, Task 1): only the `embed_gate` example, never the app.
 embed-gate = []
 

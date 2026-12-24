@@ -6,11 +6,37 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tauri::{LogicalPosition, LogicalSize, Monitor, PhysicalPosition, Position, Window};
 
+use crate::pointer::{Drag, coming, drag, tells_release};
+
 /// A size in the page's own pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Size {
     pub width: f64,
     pub height: f64,
+}
+
+impl Size {
+    /// One size: a fractional scale rounds by a pixel.
+    pub fn near(self, other: Size) -> bool {
+        (self.width - other.width).abs() <= 1.0 && (self.height - other.height).abs() <= 1.0
+    }
+
+    /// No size at all: what Windows says of a minimized window.
+    pub fn is_none(self) -> bool {
+        self.width <= 0.0 || self.height <= 0.0
+    }
+}
+
+impl From<LogicalSize<f64>> for Size {
+    fn from(size: LogicalSize<f64>) -> Self {
+        Size { width: size.width, height: size.height }
+    }
+}
+
+impl From<Size> for LogicalSize<f64> {
+    fn from(size: Size) -> Self {
+        LogicalSize::new(size.width, size.height)
+    }
 }
 
 /// A rectangle of the desktop: the window's outer one, or a screen's work area.
@@ -84,10 +110,10 @@ fn pulled_back(before: Frame, after: Frame, area: Frame) -> Option<(f64, f64)> {
     ((x - after.x).abs() >= 0.5 || (y - after.y).abs() >= 0.5).then_some((x, y))
 }
 
-/// The window's own size, in the page's pixels.
+/// The window's own size, in the page's pixels; minimized, the one it had.
 fn inner(window: &Window) -> tauri::Result<Size> {
-    let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
-    Ok(Size { width: size.width, height: size.height })
+    let size = Size::from(window.inner_size()?.to_logical::<f64>(window.scale_factor()?));
+    Ok(if size.is_none() { crate::pointer::last_size().unwrap_or(size) } else { size })
 }
 
 /// How long the window has to take the size, before its own is read as its answer: GTK and Windows resize after
@@ -95,44 +121,33 @@ fn inner(window: &Window) -> tauri::Result<Size> {
 const LANDS_WITHIN: Duration = Duration::from_millis(400);
 const LOOK_EVERY: Duration = Duration::from_millis(8);
 
-/// The window's size before it was asked for another one, and once that landed: the same when it did not take it
-/// (hidden, GTK only does when it is shown; a window manager may refuse).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub struct Landed {
-    before: Size,
-    after: Size,
-}
-
-/// Resizes the window to `width` × `height` and answers with the sizes it really had ([`Landed`]). Async,
-/// so the main thread is free to resize it meanwhile. The work area is the screen's the window was on before
+/// Resizes the window to `width` × `height` and answers with the size it really has then: hidden, GTK takes it only
+/// when it is shown, and a window manager may refuse. Async, so the main thread is free to resize it meanwhile. The work area is the screen's the window was on before
 /// ([`held_to`]).
 #[tauri::command]
-pub async fn resize_window(window: Window, width: f64, height: f64) -> Result<Landed, String> {
+pub async fn resize_window(window: Window, width: f64, height: f64) -> Result<Size, String> {
     #[cfg(feature = "control")]
     crate::control::hold::pause(crate::control::hold::At::Before).await;
-    let landed = resize(&window, width, height).await.map_err(|error| error.to_string());
+    let landed = resize(&window, Size { width, height }).await.map_err(|error| error.to_string());
     #[cfg(feature = "control")]
     crate::control::hold::pause(crate::control::hold::At::After).await;
     landed
 }
 
 /// A size the program gives `window`, in the page's pixels: never the person's drag, nor any drag from before it.
-pub fn give(window: &Window, width: f64, height: f64) -> tauri::Result<()> {
-    let size = LogicalSize::new(width, height);
-    crate::pointer::program_asks(size.to_physical(window.scale_factor()?));
-    window.set_size(size)
+pub fn give(window: &Window, size: Size) -> tauri::Result<()> {
+    crate::pointer::program_asks(inner(window)?, size);
+    window.set_size(LogicalSize::from(size))
 }
 
-async fn resize(window: &Window, width: f64, height: f64) -> tauri::Result<Landed> {
-    let size_before = inner(window)?;
+async fn resize(window: &Window, size: Size) -> tauri::Result<Size> {
     let before = window_frame(window)?;
     let on = window.current_monitor()?.as_ref().and_then(work_area);
-    give(window, width, height)?;
+    give(window, size)?;
     let asked = Instant::now();
     let landed = loop {
         let now = inner(window)?;
-        // A fractional scale rounds by a pixel.
-        if (now.width - width).abs() <= 1.0 && (now.height - height).abs() <= 1.0 || asked.elapsed() >= LANDS_WITHIN {
+        if now.near(size) || asked.elapsed() >= LANDS_WITHIN {
             break now;
         }
         tokio::time::sleep(LOOK_EVERY).await;
@@ -143,7 +158,7 @@ async fn resize(window: &Window, width: f64, height: f64) -> tauri::Result<Lande
     if let Some((x, y)) = held_to(before, on, &screens, now).and_then(|(before, area)| pulled_back(before, window_frame(window).ok()?, area)) {
         window.set_position(desktop_position(x, y))?;
     }
-    Ok(Landed { before: size_before, after: landed })
+    Ok(landed)
 }
 
 /// A point of the desktop's one space ([`desktop_unit`]), as tao takes it.
@@ -160,14 +175,14 @@ fn desktop_position(x: f64, y: f64) -> Position {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct WindowNow {
     size: Size,
+    /// The size the program asked for that the window does not have yet.
+    coming: Option<Size>,
     /// The biggest window its screen holds; `None` when the system does not say which screen it is on.
     room: Option<Size>,
     /// The window can follow the content after a drag: the system tells when the person lets go of the border.
     follows: bool,
-    /// The person dragged the border since the last reading, still holding it or not.
-    dragged: bool,
-    /// The mouse button is down now: a drag is not over. Alone it is only a click.
-    down: bool,
+    /// The person's drag of the border, the only size they choose.
+    drag: Option<Drag>,
 }
 
 /// A plain (not async) command: it runs on the main thread, which GTK asks for (`pointer::tells_release`).
@@ -178,10 +193,8 @@ pub fn window_now(window: Window) -> Result<WindowNow, String> {
         let page = if cfg!(windows) { window.scale_factor().unwrap_or(1.0) } else { 1.0 };
         Size { width: area.width / page, height: area.height / page }
     });
-    // The drag before the size: one that comes between the two is told at the next reading, never lost.
-    let (down, dragged) = (crate::pointer::pressed_now(&window), crate::pointer::take_drag());
     let size = inner(&window).map_err(|error| error.to_string())?;
-    Ok(WindowNow { size, room, follows: crate::pointer::tells_release(&window), dragged, down })
+    Ok(WindowNow { size, coming: coming(), room, follows: tells_release(&window), drag: drag(&window) })
 }
 
 #[cfg(test)]
