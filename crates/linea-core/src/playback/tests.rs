@@ -1435,7 +1435,7 @@ fn moved(times: [u64; 3], by: i64) -> Vec<Option<u64>> {
 
 impl Duet {
     fn new(title: &str, map: bool, clip_ms: u64) -> Self {
-        use crate::player::{ItemSource, OwnCell, Queue, QueueItem, QueueOp, YouTubePlayer};
+        use crate::player::{ItemSource, Queue, QueueItem, QueueOp, YouTubePlayer};
         use crate::youtube::{Pair, ResultKind, Segment};
         let segments = if map { vec![Segment { own_ms: 0, pair_ms: OPENING, length_ms: 167_000 }] } else { vec![] };
         let pair = Pair { video_id: "clip".into(), kind: ResultKind::Video, duration_ms: Some(clip_ms), thumbnail_url: Some(VIDEO_PICTURE.into()), segments };
@@ -1447,10 +1447,9 @@ impl Duet {
             thumbnail_url: Some(SONG_PICTURE.into()),
             unplayable: None,
             from: ItemSource::Innertube,
-            artists: Vec::new(),
             pair: Some(pair),
         };
-        let player = Arc::new(YouTubePlayer::with_own_cell(Queue { items: vec![song], ..Queue::default() }, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), OwnCell::default()));
+        let player = Arc::new(YouTubePlayer::new(Queue { items: vec![song], ..Queue::default() }, Arc::new(|_| {}), Arc::new(|_: &Queue| {})));
         player.set_recording(ResultKind::Song);
         player.queue(QueueOp::Play { index: 0 });
         player.frame_ready(player.state().session);

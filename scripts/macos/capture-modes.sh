@@ -209,9 +209,10 @@ shoot nolyrics 3
 # video is at its 480 × 270 minimum. The items carry the fake's pictures (its `i.ytimg.com`-shaped frames).
 ctl fake --clear >/dev/null
 waitSize 320 300
-ctl player add --id lineaplong1 --title "Linea player long" --channel "Linea E2E" --duration 120000 --thumbnail "$LINEA_INNERTUBE_URL/vi/lineaplay01/hq720.jpg" >/dev/null
+ctl player add --id lineaplong1 --title "Linea player long" --channel "Linea E2E" --duration 120000 --thumbnail "$LINEA_INNERTUBE_URL/vi/lineaplay01/hq720.jpg" --pair lineasong01 --pair-duration 20000 --pair-thumbnail "$LINEA_INNERTUBE_URL/yt3/lineasong01=w544-h544-l90-rj" >/dev/null
 ctl player add --id lineaplay02 --title "Linea player two" --channel "Linea E2E" --duration 20000 --thumbnail "$LINEA_INNERTUBE_URL/vi/lineaplay02/hq720.jpg" >/dev/null
-# The first item lasts 2 min, so each group of shots starts it again: every shot shows it playing, never its end.
+# The first item is a song with its clip, which starts with the song (the first choice) and goes on in the clip once asked
+# for. The clip lasts 2 min, so each group of shots starts it again: every shot shows it playing, never its end.
 playFirst() {
   ctl player play 0 >/dev/null
   ctl wait --player playing --timeout 30000 >/dev/null

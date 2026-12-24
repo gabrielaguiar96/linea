@@ -270,7 +270,7 @@ const songArt = (cover: string) => `${cover}#=w544-h544-l90-rj`;
 
 /** A clip and two songs, so a list shows both shapes of picture. */
 const YT_QUEUE: QueueItem[] = [
-  YT_ITEM("lineaplay01", "Gravity", 18_000, { thumbnailUrl: COVERS.dark }),
+  YT_ITEM("lineaplay01", "Gravity", 18_000, { thumbnailUrl: COVERS.dark, pair: { videoId: "lineasong01", kind: "song" } }),
   YT_ITEM("lineaplay02", "Let It In", 20_000, { thumbnailUrl: songArt(COVERS.ashes) }),
   YT_ITEM("lineaadvid1", "Space Camp", 30_000, { thumbnailUrl: songArt(COVERS.perAspera) }),
 ];
