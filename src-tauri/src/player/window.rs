@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder, Window};
+use tauri::webview::{NewWindowFeatures, NewWindowResponse};
+use tauri::{AppHandle, Manager, Webview, WebviewWindow, WebviewWindowBuilder, Window};
 #[cfg(not(feature = "control"))]
 use tauri_plugin_opener::OpenerExt;
 
@@ -218,6 +218,43 @@ pub fn note_hidden(context: &AppContext, hide_window: impl FnOnce()) {
     context.window_watch.set_since(generation, (false, false));
 }
 
+/// The links of both webviews of `main` (Linea's page, with the player's frame in it, and YouTube Music's): one gate and
+/// one record of the person's presses for the two.
+#[derive(Default)]
+pub struct Links {
+    gate: PopupGate,
+    gestures: Arc<Gestures>,
+}
+
+impl Links {
+    /// Who the webview asks for a new window: it never gets one ([`Links::open`]).
+    pub fn hook(app: &AppHandle) -> impl Fn(tauri::Url, NewWindowFeatures) -> NewWindowResponse<tauri::Wry> + Send + 'static {
+        let app = app.clone();
+        move |url, _| {
+            app.state::<Links>().open(&app, &url);
+            NewWindowResponse::Deny
+        }
+    }
+
+    /// An `http(s)` link opens in the system browser by [`PopupGate`].
+    pub fn open(&self, app: &AppHandle, url: &tauri::Url) {
+        if outside_action(url.as_str()) != Outside::OpenInBrowser {
+            return;
+        }
+        let now = Instant::now();
+        if self.gate.allow(now, self.gestures.of(url.as_str(), now)) {
+            open_in_browser(app, url.as_str());
+        } else {
+            tracing::warn!("a new window with no gesture within {POPUP_GAP_MS} ms of the last one: not opened");
+        }
+    }
+
+    /// The person's presses on `webview` count. (On macOS one webview's are the whole app's.)
+    pub fn watch(&self, webview: &Webview) {
+        watch_gestures(webview, self.gestures.clone());
+    }
+}
+
 /// Creates `main` from its own `tauri.conf.json` entry (`"create": false`), so it keeps all the
 /// configuration gave it, plus the `on_new_window` hook: a new window is always denied in the app,
 /// and an `http(s)` link opens in the system browser by [`PopupGate`] (a gesture always; without one,
@@ -226,23 +263,8 @@ pub fn note_hidden(context: &AppContext, hide_window: impl FnOnce()) {
 /// for frame navigations too.
 pub fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let config = app.config().app.windows.iter().find(|window| window.label == "main").cloned().ok_or(tauri::Error::WindowNotFound)?;
-    let opener = app.clone();
-    let gate = PopupGate::default();
-    let gestures = Arc::new(Gestures::default());
-    let seen = gestures.clone();
-    let builder = WebviewWindowBuilder::from_config(app, &config)?
-        .on_new_window(move |url, _features| {
-            if outside_action(url.as_str()) == Outside::OpenInBrowser {
-                let now = Instant::now();
-                let gesture = seen.of(url.as_str(), now);
-                if gate.allow(now, gesture) {
-                    open_in_browser(&opener, url.as_str());
-                } else {
-                    tracing::warn!("a new window with no gesture within {POPUP_GAP_MS} ms of the last one: not opened");
-                }
-            }
-            NewWindowResponse::Deny
-        });
+    app.manage(Links::default());
+    let builder = WebviewWindowBuilder::from_config(app, &config)?.on_new_window(Links::hook(app));
     #[cfg(all(feature = "control", target_os = "macos"))]
     let builder = crate::control::background::unseen(builder);
     let main = builder.build()?;
@@ -250,7 +272,7 @@ pub fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     crate::control::background::show(&main)?;
     // Before the gestures: a press on the border is the border's, and goes no further.
     crate::pointer::watch(&main);
-    watch_gestures(&main, gestures);
+    app.state::<Links>().watch(main.as_ref());
     #[cfg(all(feature = "control", target_os = "linux"))]
     allow_popups_without_gesture(&main);
     Ok(main)
@@ -258,7 +280,7 @@ pub fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 
 /// Linux: GTK's button and key presses on the webview (the page's frames included) are the person's.
 #[cfg(target_os = "linux")]
-fn watch_gestures(main: &WebviewWindow, gestures: Arc<Gestures>) {
+fn watch_gestures(main: &Webview, gestures: Arc<Gestures>) {
     let watched = main.with_webview(move |webview| {
         use gtk::prelude::WidgetExt;
         let view = webview.inner();
@@ -279,7 +301,7 @@ fn watch_gestures(main: &WebviewWindow, gestures: Arc<Gestures>) {
 
 /// macOS: an AppKit local monitor sees every mouse-down and key-down the app gets, before its views.
 #[cfg(target_os = "macos")]
-fn watch_gestures(_main: &WebviewWindow, gestures: Arc<Gestures>) {
+fn watch_gestures(_main: &Webview, gestures: Arc<Gestures>) {
     use objc2_app_kit::{NSEvent, NSEventMask};
     use std::ptr::NonNull;
     let block = block2::RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
@@ -298,7 +320,7 @@ fn watch_gestures(_main: &WebviewWindow, gestures: Arc<Gestures>) {
 /// Windows: a second `NewWindowRequested` handler on the webview reads `IsUserInitiated`. It is added
 /// after wry's, and wry's posts the hook to the message loop, so this one runs first for each request.
 #[cfg(windows)]
-fn watch_gestures(main: &WebviewWindow, gestures: Arc<Gestures>) {
+fn watch_gestures(main: &Webview, gestures: Arc<Gestures>) {
     use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2NewWindowRequestedEventArgs;
     let watched = main.with_webview(move |webview| {
         // SAFETY: the WebView2 calls run on the webview's thread, where `with_webview` runs this.

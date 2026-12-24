@@ -15,13 +15,15 @@ pub use player::frame;
 
 use app_state::{get_state, start_ticker, AppContext};
 use media_commands::{artwork_data_url, control_media, retry_lyrics};
-use player::commands::{hide_main, player_add, player_choose, player_config, player_frame_ready, player_mode, player_queue, player_report, player_search};
+use player::commands::{hide_main, player_add, player_choose, player_config, player_frame_ready, player_mode, player_place, player_queue, player_report, player_search};
 use settings::{get_settings, set_settings};
 use tauri::Manager;
 use window_size::{resize_window, window_now};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    ytmusic::native::ask_the_kernel_for_the_network();
     #[cfg(feature = "control")]
     control::log::init();
     #[cfg(all(feature = "control", target_os = "macos"))]
@@ -52,6 +54,7 @@ pub fn run() {
         player_add,
         player_choose,
         player_report,
+        player_place,
         player_config,
         control::server::control_dom_reply
     ]);
@@ -73,6 +76,7 @@ pub fn run() {
         player_add,
         player_choose,
         player_report,
+        player_place,
         player_config
     ]);
     let app = builder

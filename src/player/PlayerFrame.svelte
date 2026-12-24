@@ -3,11 +3,17 @@
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
   import { EMPTY_COVER } from "../lib/look";
+  import StateMessage from "../lib/StateMessage.svelte";
   import StrokeIcon from "../lib/StrokeIcon.svelte";
   import { connectFrame, frameAttributes, type PlayerConfig } from "./frameBridge";
   import { type Rect, VIDEO_RADIUS, videoFits } from "./layout";
 
   /**
+   * The video's place. What plays in it is the YouTube Music page, a webview that Rust puts over this rectangle while
+   * it has a frame to show (`player_place`, `linea://video-seen`), and under it is what shows while it has none: the
+   * song's cover, or `failure` with its "Try again". With no page (`player_config` gives a frame: the tests of the
+   * player before it), it is as follows.
+   *
    * The frame that holds the YouTube player, at the video's rectangle and nothing over it. It exists
    * only while the YouTube mode is open: leaving the mode unmounts it, and an unmounted player never
    * plays. The iframe's `src` is set only once the page listens to the player's commands and the
@@ -32,11 +38,23 @@
     empty = false,
     placeholder = false,
     thumbnail = null,
-  }: { rect: Rect; session: number; empty?: boolean; placeholder?: boolean; thumbnail?: string | null } = $props();
+    failure = null,
+  }: {
+    rect: Rect;
+    session: number;
+    empty?: boolean;
+    placeholder?: boolean;
+    thumbnail?: string | null;
+    failure?: { text: string; retry: string; onRetry: () => void } | null;
+  } = $props();
 
   const attributes = frameAttributes();
   let iframe = $state<HTMLIFrameElement | null>(null);
   let frameUrl = $state<string | null>(null);
+  /** The page plays, not a frame. */
+  let paged = $state(false);
+  /** The page is over this rectangle now. */
+  let seen = $state(false);
   /** Latched: the box reached 480 × 270 once. */
   let fitted = $state(false);
   $effect(() => {
@@ -54,7 +72,14 @@
     let disconnect: (() => void) | null = null;
     let unmounted = false;
     void (async () => {
-      const config = await invoke<PlayerConfig>("player_config");
+      const config = await invoke<PlayerConfig | null>("player_config");
+      if (config === null) {
+        const off = await listen<boolean>("linea://video-seen", ({ payload }) => (seen = payload));
+        if (unmounted) return off();
+        disconnect = off;
+        paged = true;
+        return;
+      }
       const off = await connectFrame({
         frameOrigin: config.frameOrigin,
         session,
@@ -92,6 +117,15 @@
     {:else if placeholder}
       <div class="frame__video" data-yt-player>
         {#if thumbnail}<img class="frame__thumbnail" src={thumbnail} alt="" />{/if}
+      </div>
+    {:else if paged}
+      <!-- Black only where the video is: a cover of any shape is whole, on the window's own background. -->
+      <div class="frame__video" class:frame__cover={!seen} data-yt-place data-tauri-drag-region>
+        {#if failure}
+          <StateMessage title={failure.text} action={{ label: failure.retry, onClick: failure.onRetry, name: "retryPlayer" }} size="panel" />
+        {:else if !seen && thumbnail}
+          <img class="frame__thumbnail" src={thumbnail} alt="" data-tauri-drag-region />
+        {/if}
       </div>
     {:else if src !== null}
       <iframe
@@ -137,6 +171,12 @@
   .frame__empty {
     display: grid;
     place-items: center;
+  }
+  .frame__cover {
+    background: rgba(0, 0, 0, 0.22);
+  }
+  .frame__cover .frame__thumbnail {
+    object-fit: contain;
   }
   .frame__thumbnail {
     display: block;

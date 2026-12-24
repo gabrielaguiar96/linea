@@ -12,6 +12,15 @@ export const UNPLAYABLE_REASONS: Record<Unplayable, StringKey> = {
   "embed-blocked": "unplayableEmbedBlocked",
 };
 
+/** What each failure of the YouTube Music page says (`Failure::reason` and `ytmusic-crashed`, Rust), in the video's
+ *  place and with "Try again"; any other failure is the frame's, said in the strip. */
+export const PAGE_FAILURES: Partial<Record<string, StringKey>> = {
+  "ytmusic-offline": "ytmusicOffline",
+  "ytmusic-changed": "ytmusicChanged",
+  "ytmusic-refused": "ytmusicRefused",
+  "ytmusic-crashed": "ytmusicCrashed",
+};
+
 /** How many items come after the one playing: the N of "Up next · N" (`queueSections`' `next`). */
 export function upNextCount(queue: readonly QueueItem[], current: number | null): number {
   return queueSections(queue, current).next.length;

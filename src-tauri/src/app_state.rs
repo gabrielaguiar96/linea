@@ -26,6 +26,7 @@ use tokio::sync::mpsc;
 use crate::player::frame::{FrameApi, FrameServer};
 use crate::player::store;
 use crate::player::window::WindowWatch;
+use crate::ytmusic::{Engine, Site};
 
 pub const STATE_EVENT: &str = "linea://state";
 /// The player's commands to the frame, emitted only to `main`.
@@ -43,8 +44,10 @@ pub struct AppContext {
     pub router: Arc<SourceRouter>,
     /// Linea's own YouTube player, over the saved queue.
     pub player: Arc<YouTubePlayer>,
-    /// The player's frame, on its own port for the app's whole life.
-    pub frame: FrameServer,
+    /// The player's engine: the YouTube Music page, or with `LINEA_YT_FAKE=1` the frame.
+    pub engine: Option<Engine>,
+    /// The player's frame, on its own port for the app's whole life; `None` when the player is the page.
+    pub frame: Option<FrameServer>,
     /// YouTube Music's search, in the system's language: the 🔍's (the sync has its own, `linea_sync::fetch::SearchedAudio`).
     pub youtube_music: YouTubeMusic,
     /// The ticker's last reading of the window, shared with the paths that hide and show it.
@@ -57,10 +60,19 @@ pub struct AppContext {
     pub sync_audio: AudioSlot,
 }
 
-/// Where the player's frame and the searches go: YouTube's own, and in the control build the fakes
-/// its tests name.
+/// What plays the videos: one of them for the app's whole life.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Plays {
+    /// The YouTube Music page (`crate::ytmusic`).
+    Page(Site),
+    /// The frame of the player before it. Only its own fake still runs in it, for the tests of what is not the page.
+    #[cfg_attr(not(any(test, feature = "control")), expect(dead_code, reason = "it leaves with the frame"))]
+    Frame(FrameApi),
+}
+
+/// Where the player and the searches go: YouTube's own, and in the control build the fakes its tests name.
 pub struct PlayerEnds {
-    pub frame: FrameApi,
+    pub plays: Plays,
     /// The 🔍's base: YouTube Music's (an InnerTube endpoint, hence the variable's name).
     pub search: String,
     /// The audio sync's video search base: YouTube's (an InnerTube endpoint too).
@@ -70,41 +82,48 @@ pub struct PlayerEnds {
 impl PlayerEnds {
     /// Release builds: YouTube's.
     #[cfg(not(feature = "control"))]
-    fn of_process() -> Self {
-        Self::youtube()
+    fn of_process() -> std::io::Result<Self> {
+        Ok(Self::youtube())
     }
 
-    /// Control builds: `LINEA_YT_FAKE` and `LINEA_INNERTUBE_URL`, read once.
+    /// Control builds: `LINEA_YT_FAKE`, `LINEA_YTMUSIC_URL` and `LINEA_INNERTUBE_URL`, read once.
     #[cfg(feature = "control")]
-    fn of_process() -> Self {
+    fn of_process() -> std::io::Result<Self> {
         let env = |name: &str| std::env::var(name).ok();
-        Self::from_env(env("LINEA_YT_FAKE").as_deref(), env("LINEA_INNERTUBE_URL").as_deref())
+        Self::from_env(env("LINEA_YT_FAKE").as_deref(), env("LINEA_YTMUSIC_URL").as_deref(), env("LINEA_INNERTUBE_URL").as_deref()).map_err(std::io::Error::other)
     }
 
     #[cfg(any(test, not(feature = "control")))]
     fn youtube() -> Self {
-        Self { frame: FrameApi::YouTube, search: YOUTUBE_MUSIC_BASE_URL.to_string(), sync_search: YOUTUBE_BASE_URL.to_string() }
+        Self { plays: Plays::Page(Site { origin: YOUTUBE_MUSIC_BASE_URL.to_string(), forgets: false }), search: YOUTUBE_MUSIC_BASE_URL.to_string(), sync_search: YOUTUBE_BASE_URL.to_string() }
     }
 
-    /// `fake` exactly `1` runs the fake player; a non-empty URL replaces both searches' base (the
+    /// `fake` exactly `1` runs the frame with its fake player, and a non-empty `page` the page from there, which then
+    /// keeps nothing; both at once would be two players. A non-empty `search` replaces both searches' base (the
     /// tests' fakes answer the 🔍; the sync searches only with `LINEA_SYNC_OFFLINE=0`, which no
     /// fake-based run sets).
     #[cfg(feature = "control")]
-    pub fn from_env(fake: Option<&str>, search: Option<&str>) -> Self {
-        Self {
-            frame: if fake == Some("1") { FrameApi::Fake } else { FrameApi::YouTube },
+    pub fn from_env(fake: Option<&str>, page: Option<&str>, search: Option<&str>) -> Result<Self, &'static str> {
+        let origin = provider_base_url(page, YOUTUBE_MUSIC_BASE_URL);
+        let forgets = origin != YOUTUBE_MUSIC_BASE_URL;
+        if fake == Some("1") && forgets {
+            return Err("LINEA_YT_FAKE and LINEA_YTMUSIC_URL are two players: only one of them");
+        }
+        Ok(Self {
+            plays: if fake == Some("1") { Plays::Frame(FrameApi::Fake) } else { Plays::Page(Site { origin, forgets }) },
             search: provider_base_url(search, YOUTUBE_MUSIC_BASE_URL),
             sync_search: provider_base_url(search, YOUTUBE_BASE_URL),
-        }
+        })
     }
 }
 
-/// The player's commands: `Show` shows the window here, in Rust; the rest go to the page of `main`,
+/// The player's commands: `Show` shows the window; the rest go to the `engine`, or with none to the page of `main`,
 /// which hands them to the frame.
-fn player_sink(app: AppHandle) -> Arc<dyn Fn(PlayerCommand) + Send + Sync> {
-    Arc::new(move |command| match command {
-        PlayerCommand::Show => crate::player::window::show_main(&app),
-        command => {
+fn player_sink(app: AppHandle, engine: Option<Engine>) -> Arc<dyn Fn(PlayerCommand) + Send + Sync> {
+    Arc::new(move |command| match (command, &engine) {
+        (PlayerCommand::Show, _) => crate::player::window::show_main(&app),
+        (command, Some(engine)) => engine.command(command),
+        (command, None) => {
             if let Err(error) = app.emit_to("main", PLAYER_COMMAND_EVENT, command) {
                 tracing::warn!(%error, "player command not sent");
             }
@@ -116,7 +135,13 @@ impl AppContext {
     /// The app's context, at the start of `setup`: the player's commands go through `app`, the
     /// queue lives in the config dir, and the frame server binds its port now.
     pub fn new(app: &AppHandle) -> std::io::Result<Self> {
-        Self::assemble(player_sink(app.clone()), store::queue_path(), store::legacy_key_path(), linea_media::system_source(), PlayerEnds::of_process())
+        let ends = PlayerEnds::of_process()?;
+        let engine = match &ends.plays {
+            Plays::Page(site) => Some(Engine::start(app, site.clone())),
+            Plays::Frame(_) => None,
+        };
+        let context = Self::assemble(player_sink(app.clone(), engine.clone()), store::queue_path(), store::legacy_key_path(), linea_media::system_source(), ends)?;
+        Ok(Self { engine, ..context })
     }
 
     /// The context over `sink`, the queue file and the platform's `system` source. The saved queue
@@ -137,8 +162,13 @@ impl AppContext {
             }
         });
         let player = Arc::new(YouTubePlayer::new(queue, sink, persist));
-        let frame = FrameServer::start(ends.frame)
-            .map_err(|error| std::io::Error::new(error.kind(), format!("the YouTube player's frame server could not listen on 127.0.0.1: {error}")))?;
+        let frame = match ends.plays {
+            Plays::Page(_) => None,
+            Plays::Frame(api) => Some(
+                FrameServer::start(api)
+                    .map_err(|error| std::io::Error::new(error.kind(), format!("the YouTube player's frame server could not listen on 127.0.0.1: {error}")))?,
+            ),
+        };
         let locale = sys_locale::get_locale();
         let youtube_music = YouTubeMusic::new(ends.search, locale.clone());
         #[cfg(feature = "control")]
@@ -183,6 +213,7 @@ impl AppContext {
             hub: PlaybackHub::with_options(router.clone(), Arc::new(resolver), options),
             router,
             player,
+            engine: None,
             frame,
             youtube_music,
             window_watch: WindowWatch::default(),
@@ -312,7 +343,7 @@ pub fn start_ticker(app: &AppHandle) {
         loop {
             crate::player::window::watch_main(&app);
             let state = hub.tick(now_ms()).await;
-            let _ = app.emit(STATE_EVENT, &state);
+            let _ = app.emit_to("main", STATE_EVENT, &state);
             tokio::time::sleep(TICK).await;
         }
     });
@@ -484,30 +515,33 @@ mod tests {
         assert!(!mark.exists(), "yt-dlp never ran");
     }
 
-    /// `LINEA_YT_FAKE` and `LINEA_INNERTUBE_URL` (control builds): exactly `1` runs the fake
-    /// player; a URL replaces both searches' base.
+    /// `LINEA_YT_FAKE`, `LINEA_YTMUSIC_URL` and `LINEA_INNERTUBE_URL` (control builds): exactly `1` runs the fake
+    /// player in the frame; a URL is where the page is, or replaces both searches' base.
     #[cfg(feature = "control")]
     #[test]
     fn the_player_ends_come_from_the_control_variables() {
-        let ends = PlayerEnds::from_env(None, None);
-        assert_eq!((ends.frame, ends.search.as_str(), ends.sync_search.as_str()), (FrameApi::YouTube, YOUTUBE_MUSIC_BASE_URL, YOUTUBE_BASE_URL));
+        let page = |origin: &str, forgets: bool| Plays::Page(Site { origin: origin.into(), forgets });
+        let ends = PlayerEnds::from_env(None, None, None).unwrap();
+        assert_eq!((ends.plays, ends.search.as_str(), ends.sync_search.as_str()), (page("https://music.youtube.com", false), YOUTUBE_MUSIC_BASE_URL, YOUTUBE_BASE_URL));
         for other in ["", "0", "true", " 1"] {
-            assert_eq!(PlayerEnds::from_env(Some(other), None).frame, FrameApi::YouTube, "{other:?}");
+            assert_eq!(PlayerEnds::from_env(Some(other), Some(""), None).unwrap().plays, page("https://music.youtube.com", false), "{other:?}");
         }
-        let ends = PlayerEnds::from_env(Some("1"), Some("http://127.0.0.1:17914/"));
-        assert_eq!((ends.frame, ends.search.as_str(), ends.sync_search.as_str()), (FrameApi::Fake, "http://127.0.0.1:17914", "http://127.0.0.1:17914"));
+        assert_eq!(PlayerEnds::from_env(None, Some("http://127.0.0.1:17915/"), None).unwrap().plays, page("http://127.0.0.1:17915", true));
+        let ends = PlayerEnds::from_env(Some("1"), None, Some("http://127.0.0.1:17914/")).unwrap();
+        assert_eq!((ends.plays, ends.search.as_str(), ends.sync_search.as_str()), (Plays::Frame(FrameApi::Fake), "http://127.0.0.1:17914", "http://127.0.0.1:17914"));
+        assert!(PlayerEnds::from_env(Some("1"), Some("http://127.0.0.1:17915"), None).is_err(), "never two players");
     }
 
-    /// The fake player's ends make a fake frame, and `player_config` says so.
+    /// The fake player's ends make a fake frame, and `player_config` says so; the page's make none.
     #[cfg(feature = "control")]
     #[test]
     fn the_fake_ends_serve_the_fake_frame() {
         use crate::player::commands::config_of;
         let dir = tempfile::tempdir().unwrap();
-        let ends = PlayerEnds::from_env(Some("1"), None);
+        let ends = PlayerEnds::from_env(Some("1"), None, None).unwrap();
         let context = AppContext::assemble(Arc::new(|_| {}), dir.path().join("queue.json"), dir.path().join("youtube-api-key"), None, ends).expect("the context");
-        assert!(context.frame.is_fake());
-        assert!(config_of(&context).fake);
+        assert!(config_of(&context).expect("a frame").fake);
+        assert_eq!(config_of(&context_in(dir.path())), None);
     }
 
     #[cfg(feature = "control")]
@@ -763,8 +797,10 @@ mod tests {
     fn the_frame_refuses_other_parents() {
         use std::io::{Read, Write};
         let dir = tempfile::tempdir().unwrap();
-        let context = context_in(dir.path());
-        let port = context.frame.port();
+        let ends = PlayerEnds { plays: Plays::Frame(FrameApi::YouTube), ..PlayerEnds::youtube() };
+        let context = AppContext::assemble(Arc::new(|_| {}), dir.path().join("queue.json"), dir.path().join("youtube-api-key"), None, ends).expect("the context");
+        let frame = context.frame.as_ref().expect("a frame");
+        let port = frame.port();
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connect");
         write!(stream, "GET /yt-frame.html HTTP/1.1\r\nHost: localhost:{port}\r\nConnection: close\r\n\r\n").unwrap();
         let mut reply = String::new();
@@ -774,7 +810,7 @@ mod tests {
         let csp = head.lines().find_map(|line| line.strip_prefix("Content-Security-Policy:")).expect("a CSP").trim();
         let ancestors = csp.split(';').map(str::trim).find_map(|directive| directive.strip_prefix("frame-ancestors ")).expect("frame-ancestors");
         assert_eq!(ancestors, crate::player::frame::parent_origins(cfg!(windows), tauri::is_dev()).join(" "));
-        assert!(!context.frame.is_fake(), "the app's frame runs the real player");
+        assert!(!frame.is_fake());
     }
 
     /// Quitting while a video plays (owner's decision 5): the exit path saves where it was, and the

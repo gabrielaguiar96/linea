@@ -123,6 +123,11 @@ describe("buildRequest", () => {
     expect(() => buildRequest(["player", "audio", "lineasyncfx"])).toThrow();
   });
 
+  test("player page sends the whole expression", () => {
+    expect(buildRequest(["player", "page", "1", "+", "1"])).toEqual({ method: "POST", path: "/__linea_control/player/page", body: { expression: "1 + 1" } });
+    expect(() => buildRequest(["player", "page"])).toThrow();
+  });
+
   test("dom", () => {
     expect(buildRequest(["dom"])).toEqual({ method: "GET", path: "/__linea_control/dom" });
   });

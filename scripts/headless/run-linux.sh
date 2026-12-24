@@ -18,7 +18,8 @@
 #      else, the words heard included, starts empty on every run.
 #      LINEA_LRCLIB_URL, LINEA_NETEASE_URL reach the app (control builds read the lyric sources there),
 #      and so do LINEA_INNERTUBE_URL (the YouTube Music search) and LINEA_YT_FAKE=1
-#      (the frame loads the fake player). LINEA_ITUNES_URL (the covers) defaults to LINEA_LRCLIB_URL:
+#      (the frame loads the fake player), or in its place LINEA_YTMUSIC_URL (where the YouTube Music page is:
+#      a local fake, tests/media/ytmusic-fake.ts). LINEA_ITUNES_URL (the covers) defaults to LINEA_LRCLIB_URL:
 #      the lyrics fake answers the cover searches too (tests/media/lrclib-fake.ts).
 #      LINEA_HEADLESS_ONLY=1 prepares the Xvfb, the D-Bus session and the environment and runs the command
 #      without starting the app (scripts/macos/capture-modes.sh starts its own, after its fakes).

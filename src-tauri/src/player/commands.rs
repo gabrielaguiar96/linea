@@ -8,6 +8,7 @@ use tauri::{AppHandle, State};
 
 use super::window;
 use crate::app_state::AppContext;
+use crate::ytmusic::Rect;
 
 /// Where the page frames the player, and which player it is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -121,11 +122,22 @@ pub fn player_report(context: State<'_, AppContext>, report: PlayerReport) {
     context.player.report(report);
 }
 
+/// `null` when the player is the YouTube Music page: Linea's page has no frame to frame then, only a place for the
+/// video (`player_place`).
 #[tauri::command]
-pub fn player_config(context: State<'_, AppContext>) -> PlayerConfig {
+pub fn player_config(context: State<'_, AppContext>) -> Option<PlayerConfig> {
     config_of(&context)
 }
 
-pub fn config_of(context: &AppContext) -> PlayerConfig {
-    PlayerConfig { frame_url: context.frame.url(), frame_origin: format!("http://localhost:{}", context.frame.port()), fake: context.frame.is_fake() }
+pub fn config_of(context: &AppContext) -> Option<PlayerConfig> {
+    let frame = context.frame.as_ref()?;
+    Some(PlayerConfig { frame_url: frame.url(), frame_origin: format!("http://localhost:{}", frame.port()), fake: frame.is_fake() })
+}
+
+/// Where the page of `main` keeps the video now, in its own pixels; `null`: nowhere.
+#[tauri::command]
+pub fn player_place(context: State<'_, AppContext>, rect: Option<Rect>) {
+    if let Some(engine) = &context.engine {
+        engine.place(rect);
+    }
 }

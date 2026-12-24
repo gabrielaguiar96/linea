@@ -6,6 +6,7 @@
 // - `youtubei/v1/browse` (the Home) and `next` (an album, a playlist, a mix, a song's radio), in the wire format
 //   linea-core reads, with the noise the real ones carry: tracking, and what they say of the account;
 // - signed in, a Home asked for in the page's first seconds gets no answer at all;
+// - in the page, a frame of another origin, as the real one has (Google's): it is not the page going anywhere;
 // - `/consent` and `/signin`, stand-ins for Google's pages, on another origin (`localhost`, not `127.0.0.1`) as
 //   the real ones are; both come back to the page through `/back`. A cookie of this fake is the account.
 // What the page made heard is kept, so a test can ask for silence.
@@ -312,7 +313,12 @@ export interface YtmusicFake {
 export function startYtmusicFake(port: number, given: Partial<YtmusicFake["options"]> = {}): YtmusicFake {
   const { signedIn: _, ...defaults } = PAGE_DEFAULTS;
   const options = { ...defaults, needsConsent: false, ...given };
-  const sounds: Sound[] = [];
+  /** What the page said it made heard, and when: by its own clock, since the browser may hold a request for seconds. */
+  const said: { now: { videoId: string; ad: boolean } | null; atMs: number }[] = [];
+  const sounds = (): Sound[] => {
+    const inOrder = said.toSorted((a, b) => a.atMs - b.atMs);
+    return inOrder.flatMap(({ now, atMs }, i) => (now ? [{ ...now, fromMs: atMs, toMs: inOrder[i + 1]?.atMs ?? null }] : []));
+  };
   const calls: ReturnType<YtmusicFake["calls"]> = [];
   let openedAt = 0;
   let homeMs: number[] = []; // of the page open now
@@ -328,6 +334,7 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
       const signedIn = !expired && cookies.includes(COOKIES.signin);
       if (req.method === "GET") {
         if (url.pathname === "/fake/stream") return new Response(null, { status: 204 });
+        if (url.pathname === "/frame") return html("<p>A frame</p>");
         if (url.pathname === "/consent") return html(`<h1>Antes de continuar</h1><form method="post" action="/consent"><button>Aceitar tudo</button></form>`);
         if (url.pathname === "/signin") return html(`<h1>Fazer login</h1><form method="post" action="/signin"><input name="who"><button>Avançar</button></form>`);
         if (url.pathname === "/back") {
@@ -340,7 +347,7 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
           openedAt = Date.now();
           homeMs = [...options.homeMs];
           const data = inScript(pageData({ ...options, signedIn }, url.origin, true));
-          return html(`<style>${STYLE}</style><script>window.ytcfg = { get: (key) => (${inScript(pageConfig(signedIn))})[key] }; window.ytmusicFake = ${data};</script><script>${SCRIPT}</script>`);
+          return html(`<style>${STYLE}</style><script>window.ytcfg = { get: (key) => (${inScript(pageConfig(signedIn))})[key] }; window.ytmusicFake = ${data};</script><script>${SCRIPT}</script><iframe src="${google}/frame" width="1" height="1"></iframe>`);
         }
         const picture = pictureAt(url.pathname);
         if (!picture || !byId(picture.id)) return new Response("not found", { status: 404 });
@@ -351,9 +358,7 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
       if (from in COOKIES) return Response.redirect(`${page}/back?from=${from}`, 303);
       const body = await innertubeBody(req).catch(() => null);
       if (url.pathname === "/fake/sound") {
-        const last = sounds.at(-1);
-        if (last && last.toMs === null) last.toMs = Date.now();
-        if (body) sounds.push({ ...body, fromMs: Date.now(), toMs: null });
+        said.push(body);
         return new Response(null, { status: 204 });
       }
       const answer = innertubeAnswer(url.pathname, body ?? {}, signedIn, url.origin, url.searchParams.get("continuation"));
@@ -365,5 +370,5 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
       return Response.json(answer);
     },
   });
-  return { url: `http://127.0.0.1:${server.port}`, options, sounds: () => sounds.map((s) => ({ ...s })), calls: () => [...calls], expire: () => void (expired = true), stop: () => server.stop(true) };
+  return { url: `http://127.0.0.1:${server.port}`, options, sounds, calls: () => [...calls], expire: () => void (expired = true), stop: () => server.stop(true) };
 }

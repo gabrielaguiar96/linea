@@ -57,7 +57,16 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   LINEA_E2E=1 LINEA_E2E_MEDIA=1 LINEA_LRCLIB_URL=http://127.0.0.1:17911 \
     LINEA_NETEASE_URL=http://127.0.0.1:17911 sh scripts/headless/run-linux.sh "bun test tests/e2e/media.e2e.test.ts"
   ```
-- Linea's own YouTube player, end to end (its own app instance: the frame runs the fake `YT.Player`
+- The YouTube Music page as the player, end to end (its own app instance: the page is a local fake,
+  `tests/media/ytmusic-fake.ts`, at `LINEA_YTMUSIC_URL`; `LINEA_E2E_YTMUSIC=1` selects it):
+  ```sh
+  LINEA_E2E=1 LINEA_E2E_YTMUSIC=1 LINEA_YTMUSIC_URL=http://127.0.0.1:17915 \
+    LINEA_LRCLIB_URL=http://127.0.0.1:17913 LINEA_NETEASE_URL=http://127.0.0.1:17913 \
+    LINEA_INNERTUBE_URL=http://127.0.0.1:17914 \
+    sh scripts/headless/run-linux.sh "bun test tests/e2e/ytmusic.e2e.test.ts"
+  ```
+  On macOS and Windows, `bun scripts/run-app.ts` as below.
+- The mode around the player before it, end to end (its own app instance: the frame runs the fake `YT.Player`
   with `LINEA_YT_FAKE=1`, and the suite starts a local LRCLIB and a local YouTube Music for
   `LINEA_LRCLIB_URL`, `LINEA_NETEASE_URL` and `LINEA_INNERTUBE_URL`, control builds only;
   `LINEA_E2E_PLAYER=1` selects it):
@@ -130,7 +139,14 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
 - **Every size the page gives the window goes through `resize_window`** (`src-tauri/src/window_size.rs`), which also
   pulls back a window that grew past its screen's work area; the page has no leave to size or move the window
   by itself (`capabilities/default.json`: only its least and most sizes).
-- **The video comes from a frame served from `http://localhost`**: `src-tauri/src/player/frame.rs`
+- **What plays is the YouTube Music page** (`src-tauri/src/ytmusic/`), a second webview of the `main` window: `page.js`
+  runs in it and takes orders from Rust alone, `driver.rs` decides, `place.rs` says when it may be seen. The page of the
+  app only says where the video goes (`player_place`) and shows the cover, or the page's failure with "Try again", while
+  it is out of sight: out of the window with the size it had, never hidden. No capability names it (`capabilities/` go
+  by webview), so no command of the app answers it. `main` has two webviews: `get_window("main")` and
+  `get_webview("main")`, never `get_webview_window`.
+- **The player before it is a frame served from `http://localhost`**, only with `LINEA_YT_FAKE=1` (one engine for the
+  app's whole life, `Plays` in `app_state.rs`), and it leaves with its tests: `src-tauri/src/player/frame.rs`
   binds `127.0.0.1:0` at startup and serves `yt-frame.html` and `yt-frame.js`, which loads the official
   IFrame Player API. The page from the app's own scheme frames it: that scheme sends no Referer, and
   YouTube answers error 153 without one. The frame and the page talk only by `postMessage`, each
@@ -151,7 +167,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   `LINEA_ITUNES_URL` (the covers' iTunes, whose covers pass the image host check),
   `LINEA_INNERTUBE_URL` (the base of both searches, YouTube Music's and the sync's, whose thumbnails
   pass the image host check as thumbnails), `LINEA_YT_FAKE=1` (the frame loads the fake player,
-  `yt-fake.js`, instead of YouTube's), `LINEA_SYNC_OFFLINE` and `LINEA_BACKGROUND` (above) and
+  `yt-fake.js`, instead of YouTube's), `LINEA_YTMUSIC_URL` (where the YouTube Music page is, which then keeps
+  nothing; never with `LINEA_YT_FAKE=1`), `LINEA_SYNC_OFFLINE` and `LINEA_BACKGROUND` (above) and
   `LINEA_CONTROL_PORT` (the control server's own port, 17900; the app ends at once when it cannot listen on
   it). Every fixed port here is under 32768, where no system takes the source port of an outgoing connection
   (`scripts/ports.test.ts`). Outside the seams, images come only from `*.mzstatic.com` (covers, kept
@@ -162,7 +179,7 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   decision 7). A control build logs to stderr (`src-tauri/src/control/log.rs`: the track's pipeline
   and the system player's reports at info, the rest at warn, so a warning is a real problem), which
   every runner keeps as the app's `app.log`. The control CLI drives the
-  player: `player search | add | choose | play | remove | move | clear | open | leave | audio`,
+  player: `player search | add | choose | play | remove | move | clear | open | leave | page | audio`,
   `window --size | --drag | --at | --hide | --show | --minimize` and `wait --player`. `--size` is a size asked for by the
   program; `--at` puts the window's corner at a point; `--drag` is the same resize as a person's border drag (the border held, then released), which
   the YouTube mode fits. None simulates input. `hold --before | --after | --end` makes the app's next

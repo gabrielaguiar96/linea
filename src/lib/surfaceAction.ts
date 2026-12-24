@@ -3,6 +3,7 @@
 
 export type SurfaceAction =
   | { kind: "playPause" }
+  | { kind: "play" }
   | { kind: "next" }
   | { kind: "previous" }
   | { kind: "seek"; positionMs: number };
@@ -17,6 +18,8 @@ export function toControl(action: SurfaceAction, playing: boolean): ControlReque
   switch (action.kind) {
     case "playPause":
       return { action: playing ? "pause" : "play" };
+    case "play":
+      return { action: "play" };
     case "next":
       return { action: "next" };
     case "previous":
