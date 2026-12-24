@@ -30,8 +30,8 @@ function onScreen(g: Geometry, formula: string): Rect {
 /** How far apart the left, top, and bottom edges are, at most. */
 const apart = (a: Rect, b: Rect) => Math.round(Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.y + a.height - b.y - b.height)) * 10) / 10;
 
-// Only on Linux is a browser's scale a flag's to choose; elsewhere it is the system's.
-const SCALES = process.platform === "linux" ? [1, 1.5, 2] : [null];
+// `null` is the system's own scale. A browser takes another by a flag, on Linux and Windows.
+const SCALES = { linux: [1, 1.5, 2], win32: [null, 1.5] }[process.platform as string] ?? [null];
 const PLACES = [[0, 40], [120, 90], [331, 57]] as const;
 const SIZES = [[640, 360], [1280, 720]] as const;
 // Of the browser's window beyond its video: its own bars at the tallest (tabs, address, bookmarks, Chrome for Testing's

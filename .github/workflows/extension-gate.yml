@@ -1,7 +1,8 @@
 name: extension-gate
 # Plan 7, Task 1 (docs/plans/2026-12-14-fase1-extensao.md): what the browser extension's road depends on, measured on each
-# system with a probe extension in a Chrome for Testing, on a local YouTube: the worker's fetch to the local port, where
-# the video is on the screen, and a window of Linea's kind over it. The measures (JSON lines) are each job's artifact.
+# system with a probe extension on a local YouTube, in a Chrome for Testing and in the browsers people have: the worker's
+# fetch to the local port, where the video is on the screen, and a window of Linea's kind over it. The measures (JSON
+# lines) are each job's artifact.
 on:
   pull_request:
     paths:
@@ -60,8 +61,32 @@ jobs:
           LINEA_HEADLESS_WM: "1"
           LINEA_XVFB_SCREEN: 3840x2160
         run: sh scripts/headless/run-media-linux.sh "bun test tests/extension"
+      # Its 1024 x 768 has no room for a video at 1.5.
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - name: Gate
         if: runner.os != 'Linux'
+        run: bun test tests/extension
+      # The browsers people have, which the machines come with.
+      - name: Gate in the Chrome of the brand (Linux)
+        if: runner.os == 'Linux' && !cancelled()
+        env:
+          CHROME: google-chrome
+          LINEA_CHROME_BRANDED: "1"
+          LINEA_HEADLESS_WM: "1"
+          LINEA_XVFB_SCREEN: 3840x2160
+        run: sh scripts/headless/run-media-linux.sh "bun test tests/extension"
+      - name: Gate in the Chrome of the brand (macOS)
+        if: runner.os == 'macOS' && !cancelled()
+        env:
+          CHROME: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+          LINEA_CHROME_BRANDED: "1"
+        run: bun test tests/extension
+      - name: Gate in Edge (Windows)
+        if: runner.os == 'Windows' && !cancelled()
+        env:
+          CHROME: C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
         run: bun test tests/extension
       - uses: actions/upload-artifact@v6
         if: always()
