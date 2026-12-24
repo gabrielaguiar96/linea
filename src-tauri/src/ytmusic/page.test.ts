@@ -976,9 +976,10 @@ describe("only the video", () => {
     const page = await openPage();
     page.eval((l) => (l.only(true, 10, true), l.load(ONE, true, 0, 1)));
     await page.until("playing", playing);
-    const { parent } = page.player;
+    const host = page.dom.root.querySelector("ytmusic-player")!;
+    const { parent } = host;
     page.eval((l) => l.home(true));
-    expect(page.player.parent).not.toBe(parent);
+    expect(host.parent).not.toBe(parent);
     await page.dom.advance(0);
     expect(isOnly(page)).toBe(true);
   });
