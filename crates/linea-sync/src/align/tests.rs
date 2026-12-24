@@ -342,6 +342,17 @@ fn a_scene_ends_where_the_voice_returns() {
     assert_near(&offsets, 20..27, 63_400);
 }
 
+/// Measured on the real clip, against the studio recording: a chant the recogniser did not hear is
+/// sung after the last word heard, and the scene only starts after it.
+#[test]
+fn a_line_sung_unheard_before_a_scene_stays_before_it() {
+    let (mut lines, words) = clip_with_two_scenes();
+    lines.insert(20, line(&made_up(21).join(" "), Some(121_700)));
+    let offsets = offsets(&lines, &times_of(&lines, &words, WHOLE).unwrap());
+    assert_near(&offsets, 9..21, 51_000);
+    assert_near(&offsets, 21..28, 63_400);
+}
+
 #[test]
 fn two_anchors_make_no_scene_where_the_silence_was_not_transcribed() {
     let (lines, words) = clip_with_two_scenes();
@@ -446,5 +457,14 @@ fn chunks_settle_on_the_same_sections_from_any_start() {
             .map(|i| answers.windows(2).filter(|a| a[0][i].unwrap().abs_diff(a[1][i].unwrap()) > 1_000).count())
             .collect();
         assert!(moves.iter().all(|&n| n <= 2), "from {from}: {moves:?}");
+    }
+}
+
+#[test]
+fn lines_sung_right_do_not_move_while_what_is_before_them_arrives() {
+    let (lines, words) = clip_with_two_scenes();
+    for (k, times) in answers(&lines, &words, 230_000, 115_000).iter().enumerate() {
+        let offsets = offsets(&lines, times);
+        assert!((9..20).all(|i| (offsets[i] - 51_000).abs() <= 500), "answer {k}: {offsets:?}");
     }
 }

@@ -110,8 +110,15 @@ pub(super) fn split(lines: &[LyricLine], anchors: &[&Anchor], occurrences: &[usi
             lyrics.anchor_of[start.line..end].iter().flatten().copied().filter(|a| agrees(a, start.offset)).collect();
         let heard: Vec<f64> = own.iter().map(|a| offset_of(a) as f64).collect();
         let mut first = start.line;
-        if let (Some(before), Some(next), false) = (sections.last_mut(), own.first(), start.explained) {
-            first = lyrics.nearest_boundary(before, next);
+        if let (Some(before), Some(next)) = (sections.last_mut(), own.first()) {
+            let last = lyrics.last_agreeing(before);
+            if last.is_some_and(|a| !voice.heard(a.audio_ms as i64, next.audio_ms as i64)) {
+                // It changed somewhere in what was not transcribed yet. The session came to it from
+                // the later section, whose offset those lines have had so far: they keep it.
+                first = last.map_or(first, |a| a.line + 1);
+            } else if !start.explained {
+                first = lyrics.nearest_boundary(before, last, next);
+            }
             before.lines.end = first;
         }
         let offset_ms = median(&heard).map_or(start.offset, |m| js_round(m) as i64);
@@ -191,12 +198,15 @@ impl Lyrics<'_> {
         CHANGE + if heard { 0 } else { UNHEARD } + LEFT_OUT * (late + early) as Cost
     }
 
+    fn last_agreeing(&self, section: &Section) -> Option<&Anchor> {
+        self.anchor_of[section.lines.clone()].iter().rev().flatten().copied().find(|a| agrees(a, section.offset_ms))
+    }
+
     /// The first line of the section of `next`, its first anchor, when no pause says where it
-    /// starts: each line goes with the nearest anchor, but none stays behind that would start after
+    /// starts, given the `last` anchor of the section before: each line goes with the nearest anchor, but none stays behind that would start after
     /// the new section is already being sung.
-    fn nearest_boundary(&self, before: &Section, next: &Anchor) -> usize {
-        let last = before.lines.clone().rev().find(|&i| self.anchor_of[i].is_some_and(|a| agrees(a, before.offset_ms)));
-        let last = last.unwrap_or(before.lines.start);
+    fn nearest_boundary(&self, before: &Section, last: Option<&Anchor>, next: &Anchor) -> usize {
+        let last = last.map_or(before.lines.start, |a| a.line);
         let too_late = |i: usize| self.stamps[i].is_some_and(|t| t + before.offset_ms >= next.audio_ms as i64);
         (last + 1..next.line).find(|&i| next.line - i < i - last || too_late(i)).unwrap_or(next.line)
     }
