@@ -11,6 +11,7 @@ import {
   NEXT_SLACK,
   columnBottom,
   cutLines,
+  CUT_MARGIN,
   fadeAlpha,
   fadeMask,
   openEnd,
@@ -177,9 +178,12 @@ describe("the backdrop by surface", () => {
     expect(withAux).toEqual({ bottom: 9, aux: 1, hidden: [] });
     expect(end(aux[1].slice(0, 3)) - NEXT_SLACK).toBeLessThanOrEqual(355 - withAux.bottom);
     // A current line on six rows (`playing-long`, its top held under the top fade at 71): the next line
-    // would cross the scroller's end, so it is gone whole, under the default fade.
+    // would cross the scroller's end, so it is gone whole, and the fade stops short of the current line.
     const long = [line(71, 6), line(71 + 6 * ROW + GAP, 2), line(71 + 8 * ROW + 2 * GAP, 2)];
-    expect(columnBottom(long, view, 71, 1)).toEqual({ bottom: 71, aux: 0, hidden: [1] });
+    const alone = columnBottom(long, view, 71, 1)!;
+    expect(alone).toEqual({ bottom: Math.floor(355 - end(long[0])), aux: 0, hidden: [1] });
+    // One on nine rows leaves less than the default fade: the fade shortens, and the line is whole down to its end.
+    expect(columnBottom([line(0, 9), line(9 * ROW + GAP, 2)], view, 71, 1)).toEqual({ bottom: Math.floor(355 - 9 * ROW), aux: 0, hidden: [1] });
     // A taller window: a line after the next one that ends above the fade stays, whole.
     expect(columnBottom(column(2, 0, 2, 2), { top: 0, height: 555 }, 71, 1)).toEqual({ bottom: 71, aux: 0, hidden: [] });
     // No next line, or one above the view (a hand scroll): the default rules.
@@ -307,8 +311,8 @@ describe("the open ends of the lyrics", () => {
     expect(fadeAlpha(20 + LINE / 2, length, shape)).toBeCloseTo(0.44, 1);
     expect(length).toBeGreaterThanOrEqual(Math.floor(20 + LINE));
     expect(steepest({ length, shape })).toBeLessThan(0.05);
-    // The current line right under it never melts.
-    expect(openHead({ crossing: 20, melts: LINE, above: 20, current: 40 }, LINE, 400).length).toBe(40);
+    // The current line right under it never melts, nor its letters, which start a little over its box.
+    expect(openHead({ crossing: 20, melts: LINE, above: 20, current: 40 }, LINE, 400).length).toBe(Math.floor(40 - CUT_MARGIN));
     expect(openHead({ crossing: 0, melts: 0, above: Infinity, current: 0 }, LINE, 400)).toEqual({ length: 0, shape: { clear: 0, power: 1 } });
   });
 
