@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use regex::Regex;
-use super::sections::{split, Section, Voice};
+use super::sections::{agrees, split, Section, Voice};
 use super::tokenize::fold;
 use super::{js_round, Anchor, Gate, HeardAudio, LyricLine};
 
@@ -127,7 +127,8 @@ fn stay_as_shown(
     sections: &[Section],
     voice: &Voice,
 ) {
-    let mut points = points.to_vec();
+    // One that disagrees with its line's own offset tells nothing.
+    let mut points: Vec<&Anchor> = points.iter().copied().filter(|a| agrees(a, offsets[a.line])).collect();
     points.sort_unstable_by_key(|a| a.line);
     for pair in points.windows(2) {
         let (last, next) = (pair[0], pair[1]);

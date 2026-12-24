@@ -130,7 +130,7 @@ fn offset_of(anchor: &Anchor) -> i64 {
     anchor.audio_ms as i64 - anchor.lyric_ms as i64
 }
 
-fn agrees(anchor: &Anchor, offset: i64) -> bool {
+pub(super) fn agrees(anchor: &Anchor, offset: i64) -> bool {
     (offset_of(anchor) - offset).abs() < AGREE_MS
 }
 
