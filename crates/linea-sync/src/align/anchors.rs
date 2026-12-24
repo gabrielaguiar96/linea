@@ -68,6 +68,27 @@ struct Heard {
     time_ms: f64,
 }
 
+/// How many words of a line of `count` must be heard for it to be an anchor.
+fn needed(count: usize) -> usize {
+    MIN_LINE_WORDS.max((MIN_LINE_FRACTION * count as f64).ceil() as usize)
+}
+
+/// Whether the line of words `other`, sung, may be heard as the line of words `line`: it has as many of
+/// them, in the same order, as an anchor needs.
+pub(super) fn may_be(line: &[usize], other: &[usize]) -> bool {
+    // The longest common subsequence, one row of it at a time.
+    let mut common = vec![0; other.len() + 1];
+    for word in line {
+        let mut diagonal = 0;
+        for (k, same) in other.iter().map(|w| w == word).enumerate() {
+            let above = common[k + 1];
+            common[k + 1] = if same { diagonal + 1 } else { above.max(common[k]) };
+            diagonal = above;
+        }
+    }
+    common[other.len()] >= needed(line.len())
+}
+
 /// The matched words of a line: their position in it, when they were heard.
 type Run = [(usize, f64)];
 
@@ -176,10 +197,7 @@ fn match_lines(texts: &[&str], stamps: &[Option<f64>], words: &[Word], tie_penal
 
     let stamp_of = |line: usize| stamps[line].expect("only stamped lines are matched");
     let runs: Vec<(usize, Vec<&Run>)> = matched_by_line.iter().map(|(line, matched)| (*line, together(matched, paces[*line]))).collect();
-    let is_anchor = |line: usize, run: &Run| {
-        let needed = MIN_LINE_WORDS.max((MIN_LINE_FRACTION * token_counts[line] as f64).ceil() as usize);
-        run.len() >= needed && run[0].0 <= 1
-    };
+    let is_anchor = |line: usize, run: &Run| run.len() >= needed(token_counts[line]) && run[0].0 <= 1;
     // The offsets of the lines whose words were heard at one place only.
     let sure: Vec<Option<f64>> = runs
         .iter()
