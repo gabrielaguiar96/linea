@@ -118,7 +118,7 @@ fn anchors_of_lines_the_lyrics_do_not_have_are_ignored() {
     let mut stray = good.clone();
     stray.push(anchor(7, 14_000, 1_000));
     assert_eq!(early_offset_gate(&stray, &lines), early_offset_gate(&good, &lines));
-    assert_eq!(line_times(&lines, &stray), line_times(&lines, &good));
+    assert_eq!(line_times(&lines, &stray, &[], &[]), line_times(&lines, &good, &[], &[]));
 }
 
 #[test]
@@ -143,7 +143,7 @@ fn line_times_carry_the_nearest_trusted_section() {
         anchor(6, 104_000, 32_000),
         anchor(7, 108_000, 32_000),
     ];
-    let times = line_times(&lines, &anchors).expect("sections trust");
+    let times = line_times(&lines, &anchors, &[], &[]).expect("sections trust");
     assert_eq!(
         times,
         vec![
@@ -157,7 +157,7 @@ fn line_times_carry_the_nearest_trusted_section() {
             Some(140_000),
         ]
     );
-    assert_eq!(line_times(&lines, &[]), None);
+    assert_eq!(line_times(&lines, &[], &[], &[]), None);
 }
 
 #[test]
@@ -211,7 +211,7 @@ fn line_times_never_decrease() {
         line("line d", Some(12_000)), // out of order in the LRC
     ];
     let anchors = vec![anchor(0, 10_000, 1_000), anchor(1, 14_000, 1_000), anchor(2, 18_000, 1_000)];
-    let times = line_times(&lines, &anchors).expect("trusted");
+    let times = line_times(&lines, &anchors, &[], &[]).expect("trusted");
     assert_eq!(times, vec![Some(11_000), Some(15_000), Some(19_000), Some(19_000)]);
 }
 
@@ -225,14 +225,14 @@ fn line_times_fall_back_to_the_whole_song_gate_when_no_section_trusts() {
         line("line d", Some(130_000)),
     ];
     let anchors = vec![anchor(0, 10_000, 500), anchor(1, 50_000, 500), anchor(2, 90_000, 500)];
-    let times = line_times(&lines, &anchors).expect("whole-song gate trusts");
+    let times = line_times(&lines, &anchors, &[], &[]).expect("whole-song gate trusts");
     assert_eq!(times, vec![Some(10_500), Some(50_500), Some(90_500), Some(130_500)]);
 }
 
 #[test]
 fn line_times_are_none_when_nothing_trusts() {
     let lines = vec![line("line a", Some(10_000)), line("line b", Some(14_000))];
-    assert_eq!(line_times(&lines, &[anchor(0, 10_000, 500)]), None);
+    assert_eq!(line_times(&lines, &[anchor(0, 10_000, 500)], &[], &[]), None);
 }
 
 #[test]
@@ -240,4 +240,211 @@ fn unsynced_lines_before_the_first_anchor_stay_none() {
     let lines = vec![line("mmm nnn", None), line("alpha bravo", None), line("echo foxtrot", None)];
     let words = vec![word("alpha", 10_000), word("bravo", 10_500), word("echo", 18_000), word("foxtrot", 18_500)];
     assert_eq!(align_unsynced(&lines, &words), vec![None, Some(10_000), Some(18_000)]);
+}
+
+// Clips: the recording with scenes inserted or parts cut. The words are made up, so that no two
+// texts are near each other; the times are those of a real clip.
+
+/// The words of the made-up text number `text`.
+fn made_up(text: usize) -> Vec<String> {
+    (0..5usize)
+        .map(|k| {
+            let mut seed = (text * 5 + k + 1) as u64;
+            (0..7)
+                .map(|_| {
+                    seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                    char::from(b'a' + ((seed >> 33) % 26) as u8)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Lines from `(LRC time, text number)`.
+fn lyrics(of: &[(u64, usize)]) -> Vec<LyricLine> {
+    of.iter().map(|&(stamp, text)| line(&made_up(text).join(" "), Some(stamp))).collect()
+}
+
+/// Text number `text` sung at `at`, one word each 400 ms.
+fn sung(text: usize, at: u64) -> Vec<Word> {
+    made_up(text).iter().zip(0..).map(|(w, k)| word(w, at + 400 * k)).collect()
+}
+
+/// Something sung at `at` that the recogniser heard as other words.
+fn misheard(at: u64) -> Vec<Word> {
+    sung(1_000 + at as usize, at)
+}
+
+fn heard_in(words: &[Word], covered: &[(u64, u64)]) -> Vec<Word> {
+    words.iter().filter(|w| covered.iter().any(|&(s, e)| s <= w.start_ms && w.start_ms < e)).cloned().collect()
+}
+
+fn times_of(lines: &[LyricLine], words: &[Word], covered: &[(u64, u64)]) -> Option<Vec<Option<u64>>> {
+    let words = heard_in(words, covered);
+    line_times(lines, &word_anchors(lines, &words), &words, covered)
+}
+
+/// Each line's offset, in ms.
+fn offsets(lines: &[LyricLine], times: &[Option<u64>]) -> Vec<i64> {
+    lines.iter().zip(times).map(|(l, t)| t.unwrap() as i64 - l.timestamp_ms.unwrap() as i64).collect()
+}
+
+fn assert_near(offsets: &[i64], range: std::ops::Range<usize>, expected: i64) {
+    for i in range {
+        assert!((offsets[i] - expected).abs() <= 500, "line {i}: {} ms, not {expected} ({offsets:?})", offsets[i]);
+    }
+}
+
+const WHOLE: &[(u64, u64)] = &[(0, 230_000)];
+
+/// A clip 230 s long: +48.5 s at first; the voice stops from 105 to 111.3 s and comes back at
+/// +51 s, with three lines misheard; it stops again from 168 to 188 s and comes back at +63.4 s,
+/// with only two lines heard, and a third taken for a later repetition of the chorus.
+fn clip_with_two_scenes() -> (Vec<LyricLine>, Vec<Word>) {
+    let chorus = 500;
+    #[rustfmt::skip]
+    let lines = lyrics(&[
+        (2_100, 0), (5_900, 1), (10_100, 2), (13_900, 3), (28_200, 4), (32_400, 5), (45_100, 6), (49_000, 7), (52_900, 8),
+        (60_300, 0), (64_100, 1), (68_100, 2), (71_900, 9), (78_300, 10), (82_500, 11), (91_300, 12), (95_200, 13),
+        (98_900, 14), (106_300, 15), (114_200, 16),
+        (124_700, chorus), (128_700, 17), (132_600, 18), (136_300, chorus), (139_700, 19), (143_600, 20), (152_000, chorus),
+    ]);
+    let mut words = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let stamp = line.timestamp_ms.unwrap();
+        let text: usize = [0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 9, 10, 11, 12, 13, 14, 15, 16, chorus, 17, 18, chorus, 19, 20, chorus][i];
+        words.extend(match i {
+            0 | 3 => misheard(stamp + 48_500),
+            1..=8 => sung(text, stamp + 48_500),
+            9..=11 => misheard(stamp + 51_000),
+            12..=19 => sung(text, stamp + 51_000),
+            20 | 22 => sung(text, stamp + 63_400),
+            21 | 23 | 24 => misheard(stamp + 63_400),
+            // The last chorus is not in the clip; its words are heard where another line is sung.
+            25 => sung(chorus, 205_050),
+            _ => Vec::new(),
+        });
+    }
+    (lines, words)
+}
+
+#[test]
+fn a_scene_ends_where_the_voice_returns() {
+    let (lines, words) = clip_with_two_scenes();
+    let anchored: Vec<usize> = word_anchors(&lines, &words).iter().map(|a| a.line).collect();
+    assert!((9..12).all(|i| !anchored.contains(&i)), "nothing anchors the lines after the first scene: {anchored:?}");
+    let last: Vec<usize> = anchored.into_iter().filter(|&i| i >= 20).collect();
+    assert_eq!(last, vec![20, 22, 26], "two good anchors after the second scene, and a false one");
+
+    let offsets = offsets(&lines, &times_of(&lines, &words, WHOLE).unwrap());
+    assert_near(&offsets, 0..9, 48_500);
+    assert_near(&offsets, 9..20, 51_000);
+    assert_near(&offsets, 20..27, 63_400);
+}
+
+#[test]
+fn two_anchors_make_no_scene_where_the_silence_was_not_transcribed() {
+    let (lines, words) = clip_with_two_scenes();
+    let covered = &[(0, 175_000), (185_000, 230_000)];
+    let offsets = offsets(&lines, &times_of(&lines, &words, covered).unwrap());
+    assert_near(&offsets, 9..27, 51_000);
+}
+
+#[test]
+fn a_scene_with_speech_is_found_by_its_anchors() {
+    // A scene of 20 s, talked through: no pause explains it, the lines after it do.
+    let lines = lyrics(&(0..16).map(|i| (4_000 * i as u64 + 4_000, i)).collect::<Vec<_>>());
+    let mut words: Vec<Word> = (0..8).flat_map(|i| sung(i, 4_000 * i as u64 + 5_000)).collect();
+    words.extend((0..10).flat_map(|k| misheard(36_500 + 2_000 * k)));
+    words.extend((8..16).flat_map(|i| sung(i, 4_000 * i as u64 + 25_000)));
+    let offsets = offsets(&lines, &times_of(&lines, &words, WHOLE).unwrap());
+    assert_near(&offsets, 0..8, 1_000);
+    assert_near(&offsets, 8..16, 21_000);
+}
+
+#[test]
+fn a_cut_brings_the_next_lines_forward() {
+    // Lines 8 to 11 were cut out, 16 s with them: they have no time of their own, and must not hold
+    // the lines after them.
+    let lines = lyrics(&(0..20).map(|i| (4_000 * i as u64 + 4_000, i)).collect::<Vec<_>>());
+    let mut words: Vec<Word> = (0..8).flat_map(|i| sung(i, 4_000 * i as u64 + 5_000)).collect();
+    words.extend((12..20).flat_map(|i| sung(i, 4_000 * i as u64 - 11_000)));
+    let times = times_of(&lines, &words, WHOLE).unwrap();
+    let offsets = offsets(&lines, &times);
+    assert_near(&offsets, 0..8, 1_000);
+    assert_near(&offsets, 12..20, -15_000);
+    assert!(times[8..12].iter().all(|t| *t >= times[7] && *t <= times[12]), "{times:?}");
+}
+
+/// A song with a verse, 30 s without voice, and another verse.
+fn song_with_an_interlude() -> (Vec<LyricLine>, Vec<Word>) {
+    let stamp = |i: u64| 4_000 * i + if i < 8 { 4_000 } else { 34_000 };
+    let lines = lyrics(&(0..16).map(|i| (stamp(i as u64), i)).collect::<Vec<_>>());
+    let words = (0..16).flat_map(|i| sung(i, stamp(i as u64) + 700 + 40 * (i as u64 % 3))).collect();
+    (lines, words)
+}
+
+#[test]
+fn an_interlude_the_lyrics_have_is_no_scene() {
+    let (lines, words) = song_with_an_interlude();
+    let anchors = word_anchors(&lines, &words);
+    let times = times_of(&lines, &words, WHOLE).unwrap();
+    assert_near(&offsets(&lines, &times), 0..16, 740);
+    // One section: what was heard changes nothing.
+    assert_eq!(Some(times), line_times(&lines, &anchors, &[], &[]));
+}
+
+#[test]
+fn stray_anchors_make_no_section() {
+    let (lines, words) = song_with_an_interlude();
+    let good = word_anchors(&lines, &words);
+    // Alone, in a pair that disagrees, and in a pair that agrees with no pause to explain it.
+    for strays in [vec![(3, 9_000)], vec![(3, 9_000), (4, -6_000)], vec![(11, -2_500), (12, -2_700)], vec![(14, 5_000), (15, 5_100)]] {
+        let mut anchors = good.clone();
+        for &(i, offset) in &strays {
+            anchors[i].audio_ms = (anchors[i].lyric_ms as i64 + offset) as u64;
+        }
+        let times = line_times(&lines, &anchors, &words, WHOLE);
+        assert_near(&offsets(&lines, &times.unwrap()), 0..16, 740);
+    }
+}
+
+/// The answers of a session that starts at `from` and transcribes ahead, then what is before.
+fn answers(lines: &[LyricLine], words: &[Word], duration: u64, from: u64) -> Vec<Vec<Option<u64>>> {
+    let mut plan = chunk_plan(duration, from);
+    plan.extend(chunk_plan(from + 2_000, 0).into_iter().filter(|_| from > 0));
+    let mut covered: Vec<(u64, u64)> = Vec::new();
+    let mut answers: Vec<Vec<Option<u64>>> = Vec::new();
+    for (start, end) in plan {
+        covered.push((start, end));
+        covered.sort_unstable();
+        covered = covered.iter().fold(Vec::new(), |mut spans: Vec<(u64, u64)>, &(s, e)| {
+            match spans.last_mut() {
+                Some(last) if s <= last.1 => last.1 = last.1.max(e),
+                _ => spans.push((s, e)),
+            }
+            spans
+        });
+        if let Some(times) = times_of(lines, words, &covered) {
+            if answers.last() != Some(&times) {
+                answers.push(times);
+            }
+        }
+    }
+    answers
+}
+
+#[test]
+fn chunks_settle_on_the_same_sections_from_any_start() {
+    let (lines, words) = clip_with_two_scenes();
+    let whole = times_of(&lines, &words, WHOLE).unwrap();
+    for from in [0, 45_000, 90_000, 115_000, 150_000, 190_000] {
+        let answers = answers(&lines, &words, 230_000, from);
+        assert_eq!(answers.last(), Some(&whole), "from {from}");
+        // How many times each line moved by over a second.
+        let moves: Vec<usize> = (0..lines.len())
+            .map(|i| answers.windows(2).filter(|a| a[0][i].unwrap().abs_diff(a[1][i].unwrap()) > 1_000).count())
+            .collect();
+        assert!(moves.iter().all(|&n| n <= 2), "from {from}: {moves:?}");
+    }
 }

@@ -1,5 +1,7 @@
 //! Parity check against the JS spike: reads `{lines, words, expected}` (path argument), recomputes
-//! everything in Rust and exits non-zero on any mismatch. The JSON holds lyrics: it never enters git.
+//! everything in Rust and exits non-zero on any mismatch. `lineTimes` differs, on purpose, when the
+//! clip has inserted scenes or cuts (`align/sections.rs`): the spike had no such rule. The JSON holds
+//! lyrics: it never enters git.
 
 use linea_sync::align::{align_unsynced, early_offset_gate, line_times, word_anchors, LyricLine, Word};
 use serde::Deserialize;
@@ -107,7 +109,7 @@ fn main() {
     );
 
     let times: Option<Vec<Option<i64>>> =
-        line_times(&lines, &anchors).map(|t| t.into_iter().map(|v| v.map(|x| x as i64)).collect());
+        line_times(&lines, &anchors, &words, &[(0, u64::MAX)]).map(|t| t.into_iter().map(|v| v.map(|x| x as i64)).collect());
     report("lineTimes", times == expected.line_times, first_diff(&times, &expected.line_times));
 
     let unsynced: Vec<Option<i64>> = align_unsynced(&lines, &words).into_iter().map(|v| v.map(|x| x as i64)).collect();

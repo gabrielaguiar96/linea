@@ -935,6 +935,22 @@ async fn silent_chunks_skip_the_model() {
     assert!(kept(rig.cache.path()).complete(), "the silent part is covered too");
 }
 
+/// A clip that stops the song for 20 s, with only two lines heard after it: they are enough once the
+/// silence before them was heard whole, and its last part is a silent chunk.
+#[tokio::test(start_paused = true)]
+async fn a_silent_chunk_completes_the_pause_that_explains_a_scene() {
+    let mut sung = sung_at(|i| if i < 30 { sung_ms(i) } else { lrc_ms(i) + 17_000 });
+    sung.truncate(32);
+    let mut rig = Rig::with_audio(FakeFetcher::with_id("vid-a"), sung);
+    rig.silent = Some((121_000, 140_500));
+    *rig.playhead.lock().unwrap() = Some(140_000);
+    let all = collect(rig.start(synced_lines())).await;
+    assert!(rig.chunks().iter().all(|&(start, _)| start != 130_000), "[130 s, 140 s) is silent: {:?}", rig.chunks());
+    let last = times(&all).pop().expect("times");
+    assert_shift(&last, 0..30, -3_000);
+    assert_shift(&last, 30..45, 17_000);
+}
+
 /// The one rule for the step shown (review M4): the audio's steps until the audio is decoded, then
 /// the model's percent while it still downloads, then listening. The percents the model reports
 /// while the audio downloads are never shown: they would hide the download.
