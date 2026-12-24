@@ -86,7 +86,7 @@ async function add(id: string, as?: "song", clip?: string) {
     return video;
   };
   const video = inCatalog(id);
-  const picture = (as ?? video.kind) === "song" ? ["--song", "--thumbnail", `${innertubeUrl}/yt3/${id}=w544-h544-l90-rj`] : [];
+  const picture = (as ?? video.kind) === "song" ? ["--song", "--thumbnail", `${innertubeUrl}/yt3/lineasong01=w544-h544-l90-rj`] : [];
   const pair = clip ? ["--pair", clip, "--pair-duration", String(inCatalog(clip).durationS * 1000)] : [];
   await ctlOk("player", "add", "--id", id, "--title", video.title, "--channel", video.channel, "--duration", String(video.durationS * 1000), ...picture, ...pair);
 }
@@ -1282,7 +1282,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     const ids = Array.from({ length: 24 }, (_, index) => (index % 2 === 0 ? "lineasong01" : "lineasong02"));
     for (const id of ids) {
       const { title, channel, durationS } = PAGE_CATALOG.videos.find((v) => v.videoId === id)!;
-      await ctlOk("player", "add", "--id", id, "--title", title, "--channel", channel, "--duration", String(durationS * 1000));
+      await ctlOk("player", "add", "--id", id, "--title", title, "--channel", channel, "--duration", String(durationS * 1000), "--thumbnail", `${innertubeUrl}/yt3/lineasong01=w544-h544-l90-rj`);
     }
     await ctlOk("player", "play", "6");
     expect(await playerIs("playing", "lineasong01")).toBe(true);
@@ -1299,6 +1299,10 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     const nowIs = (index: number) => until(async () => { const seen = await now(); return seen?.index === index && seen.under === NOW_UNDER; });
     await ctlOk("click", "[data-player-tab=queue]");
     expect(await nowIs(6)).toBe(true);
+    // Its picture and its neighbours' are asked for, at the row's size; the far end's, once someone goes there.
+    const painted = async (index: number) => (await evaluate(`String(document.querySelector('[data-queue-index="${index}"] img')?.naturalWidth ?? 0)`));
+    expect(await until(async () => (await painted(6)) === "120" && (await painted(9)) === "120")).toBe(true);
+    expect(await painted(23)).toBe("0");
     await shot("queue-at-now");
     // The next song takes that place.
     await ctlOk("player", "play", "7");

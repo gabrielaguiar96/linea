@@ -21,9 +21,9 @@ const RIG_COVERS = "/fixture-covers/";
 /** Per URL, the least lately asked for first; `chars` is 0 until it has come. */
 const cache = new Map<string, { pending: Promise<string | null>; chars: number }>();
 
-/** How much of them is kept, in characters: a dozen covers or so, or a queue of hundreds of thumbnails. Whoever shows one
- *  holds it by itself, and one let go is asked for again (a cover, from the disk). */
-export const KEPT_CHARS = 4_000_000;
+/** How much of them is kept, in characters: a Home of a hundred and more covers, with a queue's thumbnails, so going back
+ *  to it asks for none again. Whoever shows one holds it by itself, and one let go is asked for again (a cover, from the disk). */
+export const KEPT_CHARS = 12_000_000;
 let kept = 0;
 
 export function keptArtwork(): number {

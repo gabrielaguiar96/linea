@@ -26,16 +26,28 @@ export type Followed = {
 /** `place` after anything that moves the rows or the room; `scrolled` on every scroll, the person's and its own. */
 export function follower(list: Followed): { place(): void; scrolled(): void } {
   let following = true;
+  /** Where this one left the list; `null` before the first time. */
+  let left: number | null = null;
   const target = () => (list.nowTop === null ? null : nowScrollTop(list.nowTop, list.clientHeight, list.scrollHeight));
   return {
     place() {
       const top = target();
-      if (following && top !== null) list.scrollTop = top;
+      if (top === null) return;
+      // Rows or pictures may come between the person's scroll and its event: the list is theirs already. One that got
+      // shorter only stands at its new end.
+      const end = list.scrollHeight - list.clientHeight;
+      const moved = left !== null && Math.abs(list.scrollTop - Math.min(left, end)) > 1;
+      if (moved) following = Math.abs(list.scrollTop - top) <= 1;
+      if (!following) return;
+      list.scrollTop = top;
+      left = list.scrollTop;
     },
     scrolled() {
       const top = target();
       // A pixel of slack: a scroll position is kept to the device's pixels.
-      if (top !== null) following = Math.abs(list.scrollTop - top) <= 1;
+      if (top === null) return;
+      following = Math.abs(list.scrollTop - top) <= 1;
+      left = following ? list.scrollTop : null;
     },
   };
 }
@@ -59,6 +71,8 @@ export function queueFollow(node: HTMLElement): { destroy(): void } {
       return node.querySelector<HTMLElement>("[data-queue-section=now]")?.offsetTop ?? null;
     },
   });
+  // Only this one moves the list for rows that come and go above the song, not the webview too.
+  node.style.setProperty("overflow-anchor", "none");
   const resize = new ResizeObserver(place);
   resize.observe(node);
   // The rows changed: before the next paint, so no frame shows the list on its way.
