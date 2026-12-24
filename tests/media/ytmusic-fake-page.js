@@ -24,8 +24,9 @@
 //   last two may come after the first was not measured: `errorLagMs`;
 // - `refusals`: that many loads end in `ump.spsrejectfailure`, with the status OK;
 // - with nobody at the page for long (41 min), it asks "are you still there?" in a box, and pauses. A play goes on with
-//   that song and leaves the box where it is: every song after it pauses again, `THERE_MS` in. The box's own button
-//   ends that, and plays;
+//   that song and leaves the box where it is. The box's own button closes it, and plays. Only a press of the mouse
+//   (`mousedown`, which a script's `click()` has none of) is somebody there: without one, every song after it pauses
+//   again, `THERE_MS` in, whatever became of the box;
 // - until something has played, it plays only in a load or a play asked with the person's gesture (WebKit);
 // - out of sight (`document.hidden`) it draws no frame;
 // - it moves its player in the document at every navigation;
@@ -119,6 +120,8 @@
   let adAfterDone = false;
   let stalled = false;
   let asked = false; // you there? In this song
+  let nobody = false; // for long: until a press of the mouse
+  app.addEventListener("mousedown", () => (nobody = false));
   const there = make("tp-yt-paper-dialog");
   let playsOnce = false;
   let pausedWhileLoading = false;
@@ -310,8 +313,9 @@
   setInterval(() => {
     if (ad && !ad.paused && !ad.stalled && Date.now() - ad.since >= ad.leftMs) return endAd();
     if (!isPlaying()) return;
-    if (!asked && (there.opened ? Date.now() - since >= THERE_MS : current.youThereAtS && position() >= current.youThereAtS)) {
+    if (!asked && (nobody ? Date.now() - since >= THERE_MS : current.youThereAtS && position() >= current.youThereAtS)) {
       asked = true;
+      nobody = true;
       there.opened = true;
       app.append(there);
       set(S.PAUSED);
