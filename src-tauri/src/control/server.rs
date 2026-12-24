@@ -245,20 +245,7 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             (200, control_state(context.hub.state(now), view).to_string())
         }
         Ok(ControlRequest::SetFake(track)) => {
-            // The audio first: the track's sync session may start as soon as the track is set.
-            *context.sync_audio.lock().unwrap_or_else(|e| e.into_inner()) = sync_audio_of(track.as_ref());
-            context.fake.set(track.map(|t| NowPlaying {
-                source: "fake".into(),
-                title: t.title,
-                artist: t.artist,
-                album: t.album,
-                duration_ms: Some(t.duration_ms),
-                position_ms: t.position_ms,
-                position_at_ms: now,
-                playing: t.playing,
-                video_id: None,
-                rate_permille: None,
-            }));
+            set_fake(&context, track);
             (204, String::new())
         }
         Ok(ControlRequest::Action(action)) => action_response(context.router.act(action, now)),
@@ -276,10 +263,10 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             None => (504, r#"{"error":"webview did not answer"}"#.into()),
         },
         Ok(ControlRequest::WindowGet) => {
-            match app.get_webview_window("main").and_then(|w| Some((w.inner_size().ok()?, w.scale_factor().ok()?, w.is_visible().ok()?, w.is_minimized().ok()?))) {
-                Some((size, scale, visible, minimized)) => {
-                    let logical = size.to_logical::<f64>(scale);
-                    let body = serde_json::json!({ "width": logical.width.round(), "height": logical.height.round(), "visible": visible, "minimized": minimized });
+            // Whether it is visible first: a window shown between the two readings is never told at a size it had hidden.
+            match app.get_webview_window("main").and_then(|w| Some((w.is_visible().ok()?, w.is_minimized().ok()?, window_size(&w)?))) {
+                Some((visible, minimized, size)) => {
+                    let body = serde_json::json!({ "width": size.width.round(), "height": size.height.round(), "visible": visible, "minimized": minimized, "seenSizes": super::seen::list() });
                     (200, body.to_string())
                 }
                 None => (500, r#"{"error":"no window"}"#.into()),
@@ -346,6 +333,47 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
         Err(RouteError::NotFound) => (404, r#"{"error":"not found"}"#.into()),
         Err(RouteError::BadRequest(message)) => (400, serde_json::json!({ "error": message }).to_string()),
     }
+}
+
+fn set_fake(context: &AppContext, track: Option<FakeTrack>) {
+    // The audio first: the track's sync session may start as soon as the track is set.
+    *context.sync_audio.lock().unwrap_or_else(|e| e.into_inner()) = sync_audio_of(track.as_ref());
+    context.fake.set(track.map(|t| NowPlaying {
+        source: "fake".into(),
+        title: t.title,
+        artist: t.artist,
+        album: t.album,
+        duration_ms: Some(t.duration_ms),
+        position_ms: t.position_ms,
+        position_at_ms: now_ms(),
+        playing: t.playing,
+        video_id: None,
+        rate_permille: None,
+    }));
+}
+
+/// `LINEA_FAKE_TRACK`: the fake track already playing as the app opens, as `POST fake-source` takes it. A track this
+/// cannot read ends the app: its test would go on with nothing playing.
+pub fn start_playing(context: &AppContext) {
+    let Ok(track) = std::env::var("LINEA_FAKE_TRACK") else { return };
+    match serde_json::from_str(&track) {
+        Ok(track) => set_fake(context, Some(track)),
+        Err(error) => {
+            eprintln!("LINEA_FAKE_TRACK is not a fake track: {error}");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// `main`'s size, read on the main thread (`seen::size`).
+fn window_size(window: &tauri::WebviewWindow) -> Option<Size> {
+    let (tx, rx) = mpsc::channel();
+    let main = window.as_ref().window();
+    let read = move || {
+        let _ = tx.send(super::seen::size(&main));
+    };
+    window.run_on_main_thread(read).ok()?;
+    rx.recv().ok()?
 }
 
 fn set_window_size(app: &AppHandle, width: u32, height: u32) -> bool {

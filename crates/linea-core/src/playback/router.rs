@@ -62,6 +62,11 @@ impl NowPlayingSource for SourceRouter {
         self.owner().1
     }
 
+    /// The system's word, the only one that comes late; the fake with a track owns the clock whatever the system says.
+    fn answered(&self) -> bool {
+        self.fake.as_ref().is_some_and(|fake| fake.current().is_some()) || self.system.as_ref().is_none_or(|system| system.answered())
+    }
+
     fn act(&self, action: PlaybackAction, now_ms: u64) -> bool {
         self.owner().0.is_some_and(|source| source.act(action, now_ms))
     }

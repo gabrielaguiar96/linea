@@ -146,6 +146,10 @@ async fn resize(window: &Window, size: Size) -> tauri::Result<Size> {
     let before = window_frame(window)?;
     let on = window.current_monitor()?.as_ref().and_then(work_area);
     give(window, size)?;
+    // Hidden, GTK takes it only when it is shown: nothing to wait for.
+    if cfg!(target_os = "linux") && !window.is_visible()? {
+        return inner(window);
+    }
     let asked = Instant::now();
     let landed = loop {
         let now = inner(window)?;

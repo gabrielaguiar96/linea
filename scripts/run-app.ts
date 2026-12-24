@@ -220,6 +220,16 @@ async function answering(): Promise<"own" | "other" | "none"> {
   }
 }
 
+/** The window is on screen, with its first screen decided (`src-tauri/src/opening.rs`). */
+async function opened(): Promise<boolean> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/__linea_control/window`);
+    return response.ok && ((await response.json()) as { visible?: boolean }).visible === true;
+  } catch {
+    return false;
+  }
+}
+
 /** Stop the app, then delete its cache and config: once, from the end of the run or from a signal. */
 let cleaning: Promise<void> | null = null;
 function cleanup(): Promise<void> {
@@ -274,12 +284,20 @@ try {
     who = await answering();
     if (who === "none") await Bun.sleep(500);
   }
+  // The command meets an open window.
+  let open = false;
+  for (let tries = 0; tries < 300 && who === "own" && !open && !gone() && unseen(); tries += 1) {
+    open = await opened();
+    if (!open) await Bun.sleep(100);
+  }
   if (!unseen() || cleaning !== null) {
     // Said below, or by the signal: no command runs.
   } else if (who === "other") {
     console.error(`run-app.ts: another app answers on port ${port}, not this run's (pid ${started.pid})`);
   } else if (who !== "own") {
     console.error(`app did not start; app.log, last 40 lines:\n${tail()}`);
+  } else if (!open) {
+    console.error(`the app never showed its window; app.log, last 40 lines:\n${tail()}`);
   } else {
     console.error(`run-app.ts: the app answering on port ${port} is this run's own (pid ${started.pid})`);
     run = Bun.spawn(command, { cwd: root, env: { ...env, LINEA_APP_PID: String(started.pid), LINEA_APP_BIN: app }, detached: process.platform !== "win32", stdin: "inherit", stdout: "inherit", stderr: "inherit" });

@@ -1,5 +1,5 @@
 // The app of watch.test.ts, in place of Linea: no window, no sound. It answers the control port as Linea's
-// `state` does, with its own pid, unless FAKE_SILENT is set (an app still starting). The seam's name,
+// `state` and `window` do, with its own pid and on screen, unless FAKE_SILENT is set (an app still starting). The seam's name,
 // LINEA_BACKGROUND, is in the binary, which run-app.ts looks for.
 #include <arpa/inet.h>
 #include <stdio.h>
@@ -21,7 +21,7 @@ int main(void) {
         if (client < 0) continue;
         char request[4096], body[64], answer[256];
         (void)read(client, request, sizeof request);
-        snprintf(body, sizeof body, "{\"control\":{\"pid\":%d}}", getpid());
+        snprintf(body, sizeof body, "{\"control\":{\"pid\":%d},\"visible\":true}", getpid());
         snprintf(answer, sizeof answer, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s", strlen(body), body);
         (void)write(client, answer, strlen(answer));
         close(client);

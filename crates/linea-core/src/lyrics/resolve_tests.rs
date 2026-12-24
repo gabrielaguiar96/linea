@@ -828,6 +828,29 @@ mod resolver_tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn lyrics_are_foreseen_as_soon_as_lrclib_has_them() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let foreseen_at = |r: Resolver| async move {
+            let (start, at) = (tokio::time::Instant::now(), AtomicU64::new(u64::MAX));
+            let out = r.resolve_foreseen(&request(), || at.store(start.elapsed().as_millis() as u64, Ordering::SeqCst)).await;
+            (at.load(Ordering::SeqCst), out)
+        };
+        // NetEase never answers: the result waits for its budget, the word that there are lyrics does not.
+        let (r, _dir) = resolver(StaticProvider("lrclib", hit("lrclib")), HangingProvider);
+        let (at, out) = foreseen_at(r).await;
+        assert_eq!((at, out.origin), (0, ResolutionOrigin::Lrclib));
+        assert!(out.elapsed_ms > 2_000);
+        // Another artist's lyrics are not the track's, and NetEase's alone are only known with the result.
+        let mut other = hit("lrclib");
+        other.as_mut().unwrap().document.artist = "The Prodigy".into();
+        for lrclib in [None, other] {
+            let (r, _dir) = resolver(StaticProvider("lrclib", lrclib), StaticProvider("netease", hit("netease")));
+            let (at, out) = foreseen_at(r).await;
+            assert_eq!((at, out.origin), (u64::MAX, ResolutionOrigin::NetEase));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn budget_is_configurable_for_tests() {
         let (r, _dir) = resolver(HangingProvider, StaticProvider("netease", hit("netease")));
         let r = r.with_budget(Duration::from_millis(100));

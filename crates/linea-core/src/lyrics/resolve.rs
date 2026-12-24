@@ -47,6 +47,12 @@ impl Resolver {
     }
 
     pub async fn resolve(&self, track: &LyricsTrackRequest) -> Resolution {
+        self.resolve_foreseen(track, || {}).await
+    }
+
+    /// [`Self::resolve`], which calls `foreseen` as soon as LRCLIB has lyrics that stand: they, or NetEase's in their
+    /// place, are the result, so that there are lyrics is known before both answers are.
+    pub async fn resolve_foreseen(&self, track: &LyricsTrackRequest, foreseen: impl Fn() + Send + Sync) -> Resolution {
         let start = Instant::now();
         let done = |document: Option<LyricDocument>, origin| Resolution {
             document,
@@ -86,14 +92,19 @@ impl Resolver {
                 }
             }
         };
-        let ((lrclib_hit, lrclib_failed), (netease_hit, netease_failed)) = tokio::join!(fetch(&self.lrclib), fetch(&self.netease));
-        let lrclib_was_exact = lrclib_hit.as_ref().is_some_and(|hit| hit.exact);
-        let keep = |hit: Option<ProviderHit>| {
-            hit.map(|h| h.document).filter(|doc| {
-                doc_relevance_score(&track.title, &track.artist, doc) >= MIN_DOC_RELEVANCE
-                    && !document_has_clear_artist_mismatch(track, doc)
-            })
+        let is_kept = |doc: &LyricDocument| {
+            doc_relevance_score(&track.title, &track.artist, doc) >= MIN_DOC_RELEVANCE && !document_has_clear_artist_mismatch(track, doc)
         };
+        let lrclib = async {
+            let (hit, failed) = fetch(&self.lrclib).await;
+            if hit.as_ref().is_some_and(|hit| is_kept(&hit.document) && !lrclib_doc_fails_content_recall(track, &hit.document, hit.exact)) {
+                foreseen();
+            }
+            (hit, failed)
+        };
+        let ((lrclib_hit, lrclib_failed), (netease_hit, netease_failed)) = tokio::join!(lrclib, fetch(&self.netease));
+        let lrclib_was_exact = lrclib_hit.as_ref().is_some_and(|hit| hit.exact);
+        let keep = |hit: Option<ProviderHit>| hit.map(|h| h.document).filter(is_kept);
         let lrclib_doc = keep(lrclib_hit);
         let netease_doc = keep(netease_hit);
 

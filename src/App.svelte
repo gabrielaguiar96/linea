@@ -4,7 +4,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { LogicalSize, getCurrentWindow } from "@tauri-apps/api/window";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import DockBar from "./lib/DockBar.svelte";
   import FloatingPanel from "./lib/FloatingPanel.svelte";
   import IdleScreen from "./lib/IdleScreen.svelte";
@@ -61,8 +61,8 @@
   let now = $state(Date.now());
   let size = $state<Size>({ width: window.innerWidth, height: window.innerHeight });
   let settings = $state<Settings>({ dockLocked: false, lastTallSize: null, lastPlayerSize: null });
-  /** The saved settings have arrived: before that a locked bar reads as unlocked, so the mini-player's
-   *  rule decides nothing (`compactFor`). */
+  /** The saved settings and the first state have arrived (`openFirst`): before that a locked bar reads as unlocked
+   *  and a track as none, so nothing is drawn and the mini-player's rule decides nothing (`compactFor`). */
   let settingsLoaded = $state(false);
   /** After a seek, show the target until the player reports it (or a few reports pass). */
   let seekHold = $state<Hold<number> | null>(null);
@@ -338,10 +338,44 @@
     back = null;
     await setMinSize(WINDOW_MIN_SIZE);
     if (compact === null) return resize(before);
+    await enterCompact(before, compact);
+  }
+
+  /** The mini-player at `to`, from a free window that comes back at `before`. */
+  async function enterCompact(before: Size, to: Size) {
     sizeBeforeCompact = before;
-    compactApplied = compact;
+    compactApplied = to;
     compactScreen = surface;
-    await fixCompact(null, compact);
+    await fixCompact(null, to);
+  }
+
+  /** The window's first turn, while it is still hidden (Rust `opening.rs`): the first screen is whatever `surface`
+   *  says of the first state worth deciding from, the window takes that screen's size at once (no track before it,
+   *  so no debounce), and only then is it shown. Nothing here waits for a frame or a timer, which a hidden page may
+   *  not have. Whatever fails, the window is shown. */
+  async function openFirst() {
+    try {
+      const [saved, first] = await Promise.all([
+        // Unreadable, they are the defaults (unlocked).
+        invoke<Settings>("get_settings").catch(() => settings),
+        invoke<WireState>("first_state").catch(() => null),
+      ]);
+      // The size as the window has it: a page never shown may have none.
+      const tall = placeOf(await windowNow());
+      settings = saved;
+      size = tall;
+      if (first !== null) onState(first);
+      settingsLoaded = true;
+      // Closed as a bar: open as a bar, the YouTube mode's way back too.
+      if (settings.dockLocked) await resize({ width: tall.width, height: DOCK_DEFAULT_HEIGHT });
+      if (surface === "youtube") await settleMode();
+      else if (compactFor(surface, lyricsPhase, settingsLoaded) === true) await enterCompact(tall, compactTarget());
+      size = placeOf(await windowNow());
+      await tick();
+    } finally {
+      settingsLoaded = true;
+      await invoke("window_ready");
+    }
   }
 
   let lookAgain: ReturnType<typeof setTimeout> | undefined;
@@ -414,17 +448,13 @@
 
   onMount(() => {
     if (!fixture) {
-      void invoke<WireState>("get_state").then(onState);
-      // The window's first turn: nothing sizes it, nor saves over the settings, before they are read. Unreadable,
-      // they are the defaults (unlocked).
-      inWindow(async () => {
-        settings = await invoke<Settings>("get_settings").catch(() => settings);
-        settingsLoaded = true;
-        // Closed as a bar: open as a bar.
-        if (settings.dockLocked) await resize({ width: placeOf(await windowNow()).width, height: DOCK_DEFAULT_HEIGHT });
-      });
+      // Nothing sizes the window, nor saves over the settings, before this.
+      inWindow(openFirst);
     }
-    const stop = fixture ? Promise.resolve(() => {}) : listen<WireState>("linea://state", (event) => onState(event.payload));
+    const stop = fixture ? Promise.resolve(() => {}) : listen<WireState>("linea://state", (event) => {
+          // Before the first one worth deciding from, "no track" may only mean that it is not known yet.
+          if (settingsLoaded) onState(event.payload);
+        });
     const onResize = () => {
       size = { width: window.innerWidth, height: window.innerHeight };
       // Nothing to learn in the free regular window; during a drag it is looked at again already.
@@ -447,7 +477,9 @@
   data-surface={surface}
   data-lyrics-state={fixture ? "found" : view.status}
 >
-  {#if surface === "youtube"}
+  {#if !fixture && !settingsLoaded}
+    <!-- Nothing yet: the window is hidden. -->
+  {:else if surface === "youtube"}
     <YouTubeSurface
       {player}
       fallbackTitle={shown.title}
