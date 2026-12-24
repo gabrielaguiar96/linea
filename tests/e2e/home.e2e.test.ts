@@ -15,7 +15,7 @@ import { lineaE2ELyrics } from "./lyrics-fake";
 import { okWith } from "./ctl-ok";
 
 const ctlOk = okWith((...argv: string[]) => run(argv, { port: Number(process.env.LINEA_CONTROL_PORT ?? 17900) }));
-type State = { positionMs: number | null; nowPlaying: { videoId?: string | null; title: string; artist: string } | null; artwork: { url: string | null }; lyrics: { status: string }; player: { queue: { videoId: string; pair?: { videoId: string } }[]; shown: boolean; ad: boolean; status: { status: string } } | null };
+type State = { positionMs: number | null; nowPlaying: { videoId?: string | null; title: string; artist: string } | null; artwork: { url: string | null }; lyrics: { status: string }; player: { queue: { videoId: string; pair?: { videoId: string } }[]; current: number | null; shown: boolean; ad: boolean; status: { status: string } } | null };
 const state = async () => (await ctlOk("state")) as State;
 const evaluate = async (expression: string) => ((await ctlOk("eval", expression)) as { value: string }).value;
 const surface = () => evaluate("document.getElementById('linea').dataset.surface");
@@ -343,6 +343,25 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
   }, 120_000);
 
+  test.if(shares)("a_song_that_came_with_no_clip_is_given_it_and_plays_on_until_the_button_is_pressed", async () => {
+    const described = () => ytmusic.calls().filter((call) => call.endpoint === "get_queue");
+    const before = described().length;
+    const sounds = ytmusic.sounds().length;
+    await ctlOk("player", "add", "--id", "lineasong02", "--title", "Linea song two", "--channel", "Linea E2E", "--duration", "20000", "--song", "--next");
+    const at = (await state()).player!.current! + 1;
+    const ms = await until("its clip", async () => (await state()).player!.queue[at]?.pair?.videoId === CLIPS.lineasong02);
+    console.log(`MEASURE the clip of a song added known ${ms} ms later`);
+    // One request, with the account: nothing was heard of it, and what played plays on.
+    expect(described().slice(before).map((call) => [call.id.split(",").includes("lineasong02"), call.signedIn])).toEqual([[true, true]]);
+    expect(ytmusic.sounds()).toHaveLength(sounds);
+    await ctlOk("player", "play", String(at));
+    await plays("lineasong02");
+    await evaluate("(window.__TAURI_INTERNALS__.invoke('player_recording', { view: 'video' }), '')");
+    await plays(CLIPS.lineasong02);
+    await evaluate("(window.__TAURI_INTERNALS__.invoke('player_recording', { view: 'music' }), '')");
+    await plays("lineasong02");
+  }, 120_000);
+
   test.if(shares)("signed_out_the_music_stops_and_the_home_is_nobodys", async () => {
     const kept = () => readFileSync(join(process.env.LINEA_CACHE_DIR!, "home.json"), "utf8");
     await until("the person's Home on the disk", async () => kept().includes("Ouça de novo"));
@@ -363,7 +382,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     // Shelves are asked for near the end, and with no account.
     await evaluate("(() => { const home = document.querySelector('[data-home]'); home?.scrollTo(0, home.scrollHeight); return ''; })()");
     await until("asked for something", async () => ytmusic.calls().length > calls);
-    expect(ytmusic.calls().slice(calls).filter((call) => call.signedIn)).toEqual([]);
+    expect(ytmusic.calls().slice(calls).filter((call) => call.signedIn || call.endpoint === "get_queue")).toEqual([]);
     signedInLog();
   }, 120_000);
 

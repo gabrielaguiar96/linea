@@ -3565,6 +3565,129 @@ fn a_radio_on_its_way_is_still_of_the_song_that_turned_and_never_repeats_it() {
     assert_eq!(drawn(&rig.player.state()), "[a-clip] | b c");
 }
 
+// The other recordings of the songs that came with none.
+
+fn pairs_asked(rig: &Rig) -> Option<Vec<String>> {
+    rig.player.take_pairs_request().map(|request| request.video_ids)
+}
+
+#[test]
+fn the_pairs_of_the_song_that_plays_and_of_the_ones_after_it_are_asked_for_once() {
+    let mut queue = paired(&["a", "b", "c"]);
+    queue.items.extend(["d", "e", "d"].map(item));
+    queue.items[0].pair = None;
+    queue.items[1].pair = None;
+    let rig = playing_queue(queue, 1);
+    let request = rig.player.take_pairs_request().unwrap();
+    assert_eq!(request.video_ids, ["b", "d", "e"], "not the one gone by, nor the one that has it, and each once");
+    assert_eq!(pairs_asked(&rig), None, "one request at a time");
+    rig.player.pairs(request.id, Ok(vec![with_clip("d"), item("b")]));
+    let state = rig.player.state();
+    assert_eq!([&state.queue[3], &state.queue[5]], [&with_clip("d"); 2]);
+    assert_eq!([&state.queue[1], &state.queue[4]].map(|item| item.pair.is_some()), [false; 2]);
+    assert_eq!(rig.saved.lock().unwrap().last().unwrap().items, state.queue);
+    assert_eq!(pairs_asked(&rig), None, "the others have none");
+    rig.player.add(vec![item("f")], false, false);
+    assert_eq!(pairs_asked(&rig), Some(vec!["f".into()]));
+}
+
+#[test]
+fn no_pair_is_asked_for_before_the_player_is_there_nor_too_many_at_once() {
+    let ids: Vec<String> = (0..PAIRS_BATCH + 3).map(|n| format!("s{n}")).collect();
+    let rig = Rig::new(Queue { items: ids.iter().map(|id| item(id)).collect(), current: Some(0), ..Queue::default() });
+    assert_eq!(pairs_asked(&rig), None, "closed");
+    rig.player.show();
+    assert_eq!(pairs_asked(&rig), None, "nobody can answer yet");
+    rig.player.frame_ready(rig.player.state().session);
+    let first = rig.player.take_pairs_request().unwrap();
+    assert_eq!(first.video_ids, ids[..PAIRS_BATCH]);
+    rig.player.pairs(first.id, Ok(vec![]));
+    assert_eq!(pairs_asked(&rig).unwrap(), ids[PAIRS_BATCH..]);
+}
+
+#[test]
+fn pairs_that_did_not_come_are_asked_for_again_later_and_a_late_answer_is_dropped() {
+    let rig = playing(&["a"], 0);
+    let first = rig.player.take_pairs_request().unwrap();
+    rig.player.pairs(first.id, Err(()));
+    rig.at(T + RADIO_RETRY_MS - 1);
+    assert_eq!(pairs_asked(&rig), None);
+    rig.at(T + RADIO_RETRY_MS);
+    let second = rig.player.take_pairs_request().unwrap();
+    rig.player.pairs(first.id, Ok(vec![with_clip("a")]));
+    assert_eq!(rig.player.state().queue[0].pair, None);
+    rig.player.pairs(second.id, Ok(vec![with_clip("a")]));
+    assert_eq!(rig.player.state().queue[0], with_clip("a"));
+}
+
+/// A clip in the queue is given as the other recording of its song.
+#[test]
+fn a_clips_pair_is_its_song() {
+    let rig = playing(&["a-clip"], 0);
+    let request = rig.player.take_pairs_request().unwrap();
+    rig.player.pairs(request.id, Ok(vec![with_mapped_clip()]));
+    let pair = rig.player.state().queue[0].pair.clone().unwrap();
+    assert_eq!((pair.video_id.as_str(), pair.kind, pair.segments[0]), ("a", ResultKind::Song, segment(12_000, 0, 60_000)));
+    assert_eq!(rig.take(), []);
+}
+
+/// The choice is of the songs to come: what plays goes on, until its button is pressed.
+#[test]
+fn a_pair_that_comes_late_never_changes_what_plays_and_a_press_does() {
+    let rig = playing(&["a", "b"], 0);
+    rig.player.set_recording(ResultKind::Video);
+    let request = rig.player.take_pairs_request().unwrap();
+    rig.player.pairs(request.id, Ok(vec![with_clip("a"), with_clip("b")]));
+    rig.player.report(report("a", ReportedState::Playing, 10_250, T + 250));
+    rig.at(T + 250);
+    // What else is saved with the choice says it again.
+    rig.player.set_recording(ResultKind::Video);
+    rig.player.report(report("a", ReportedState::Playing, 10_500, T + 500));
+    assert_eq!(rig.take(), []);
+    rig.at(T + 500);
+    rig.player.press_recording(ResultKind::Video);
+    assert_eq!(rig.take(), [load("a-clip", true, 10_500)]);
+    rig.player.press_recording(ResultKind::Video);
+    assert_eq!(rig.take(), [], "it is that one already");
+    rig.player.act(PlaybackAction::Next, T);
+    assert_eq!(rig.take(), [load("b-clip", true, 0)]);
+}
+
+#[test]
+fn a_press_over_an_ad_waits_for_its_end_and_a_choice_alone_does_not_turn_a_late_pair() {
+    let pressed = |presses: bool| {
+        let rig = playing(&["a"], 0);
+        rig.player.report(ad(ReportedState::Playing, 1_000, T + 250));
+        rig.player.set_recording(ResultKind::Video);
+        let request = rig.player.take_pairs_request().unwrap();
+        rig.player.pairs(request.id, Ok(vec![with_clip("a")]));
+        if presses {
+            rig.player.press_recording(ResultKind::Video);
+        }
+        rig.player.report(ad(ReportedState::Playing, 1_250, T + 500));
+        assert_eq!(rig.take(), []);
+        rig.player.report(report("a", ReportedState::Playing, 10_250, T + 750));
+        rig.take().len()
+    };
+    assert_eq!([true, false].map(pressed), [1, 0]);
+}
+
+/// Another song came over the ad: it was not the one the button was pressed for.
+#[test]
+fn a_press_held_by_an_ad_is_not_of_the_next_song() {
+    let mut queue = paired(&["a"]);
+    queue.items.push(item("b"));
+    let rig = playing_queue(queue, 0);
+    rig.player.report(ad(ReportedState::Playing, 1_000, T + 250));
+    rig.player.press_recording(ResultKind::Video);
+    rig.player.act(PlaybackAction::Next, T);
+    assert_eq!(rig.take(), [load("b", true, 0)]);
+    let request = rig.player.take_pairs_request().unwrap();
+    rig.player.pairs(request.id, Ok(vec![with_clip("b")]));
+    rig.player.report(report("b", ReportedState::Playing, 250, T + 500));
+    assert_eq!(rig.take(), []);
+}
+
 #[test]
 fn a_queue_of_before_there_were_pairs_is_read_and_written_the_same() {
     let old = r#"{"videoId":"a","title":"t","channel":"c","durationMs":1,"thumbnailUrl":null,"unplayable":null,"from":"innertube"}"#;
