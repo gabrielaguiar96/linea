@@ -100,7 +100,9 @@ describe.if(process.env.LINEA_EXTENSION_GATE === "1")("the attached window's gat
               }
               await browser.page.evaluate(`(fake.resize(${width}, ${height}), true)`);
               await bounds(browser, { left, top, ...window });
-              const { geometry: g } = await settled(`the video is ${width} wide`, (g) => g.video?.width === width && g.outerWidth === window.width);
+              // At a broken scale (1.5) the window asked for comes rounded, by a pixel or two.
+              const taken = (g: Geometry) => Math.abs(g.outerWidth - window.width) <= 2;
+              const { geometry: g } = await settled(`the video is ${width} wide in its window`, (g) => g.video?.width === width && taken(g));
               const placed = await strip.place(stripOver(onScreen(g, EXACT), g.devicePixelRatio));
               const seen = capture();
               const [video, over] = [boxOf(seen, magenta, height * g.devicePixelRatio * 0.4), boxOf(seen, green, 40)];
