@@ -30,8 +30,8 @@ const askFor = (song, has, at) => [
 ];
 
 /** Whether what is in the player is the song. An ad may go by an id of its own: it is of the song it came over, and
- *  so is the next one with nothing in between; but while the page opens a list, it is of that list. */
-const isOwn = (song, see, has) => see.id === song.id || (see.ad !== null && !see.opening && (song.ad !== null || has === song.id));
+ *  so is the next one with nothing in between; but a new one while the page opens a list is of that list. */
+const isOwn = (song, see, has) => see.id === song.id || (see.ad !== null && (see.opening ? song.ad?.id === see.id : song.ad !== null || has === song.id));
 
 /** Whether the player got to the last ask. The same song once more shows only by its first event, which is never -1:
  *  the run before says that too, as it goes. */

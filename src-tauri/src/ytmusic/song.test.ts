@@ -582,8 +582,12 @@ describe("one after the other", () => {
     const { asks, last } = run(...start, [{}, { ...ad({}, id), opening: true }, 1_000]);
     expect([asks, last.song.ad, last.again]).toEqual([["load", "stop"], false, null]);
   });
-  test("the_songs_own_ad_is_left_alone_while_a_list_opens", () => {
-    expect(run(...start, [{}, { ...ad({}), opening: true }, 1_000]).asks).toEqual(["load"]);
+  test.each(["A", "ad-1"])("the_songs_own_ad_is_left_alone_while_a_list_opens (the player says %s)", (id) => {
+    const { asks, last } = run(...start, [{}, ad({}, id), 1_000], [{}, { ...ad({ timeS: 1.2 }, id), opening: true }, 250], [{}, { ...ad({ playing: false, timeS: 1.3 }, id), opening: true }, 250]);
+    expect([asks, last.song.ad, last.song.state]).toEqual([["load"], true, PAUSED]);
+  });
+  test("the_ad_of_a_list_stops_after_one_of_the_songs_own_too", () => {
+    expect(run(...start, [{}, ad({}, "ad-1"), 1_000], [{}, { ...ad({}, "ad-2"), opening: true }, 1_000]).asks).toEqual(["load", "stop"]);
   });
 
   test("an_ad_is_cut_by_no_state_and_no_error_of_the_players", () => {
