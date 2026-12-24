@@ -29,7 +29,8 @@ export function fitToWidth(text: string, fits: (candidate: string) => boolean): 
 
 /**
  * A Svelte action: shows `text` in the node, cut by `fitToWidth` to the room its flex box has (the node
- * shrinks to its room; a text that fits is `scrollWidth <= clientWidth`), and again when the row resizes
+ * shrinks to its room; a text that fits is `scrollWidth <= clientWidth`, and in a node of more than one line, held by
+ * its `max-height`, no taller than it), and again when the row resizes
  * and when the fonts finish loading (a webfont swap changes the widths while the box keeps its size). A
  * name that is cut keeps its full text in `title` (hover) and, for assistive tech, as the name of the node
  * itself (`role="img"` with `aria-label`, the cut text inside `aria-hidden`): `aria-label` alone on an
@@ -40,9 +41,11 @@ export function fitText(node: HTMLElement, text: string): { update(next: string)
   let destroyed = false;
   const run = () => {
     if (destroyed) return;
+    const line = parseFloat(getComputedStyle(node).lineHeight);
     const shown = fitToWidth(full, (candidate) => {
       node.textContent = candidate;
-      return node.scrollWidth <= node.clientWidth + 0.5;
+      // One line too many stands a whole line past the node; a tall script's glyphs only go some way past their own.
+      return node.scrollWidth <= node.clientWidth + 0.5 && node.scrollHeight - node.clientHeight < line * 0.75;
     });
     node.textContent = shown;
     if (shown === full) {

@@ -93,7 +93,7 @@ const UP_NEXT_IN_PLACE: DomFact[] = [
 /** The channel shows in every row of the list: every queue row, and a result's from 240 px (its line's box; hidden, it has none). */
 const RESULT_CHANNELS: DomFact = { selector: "[data-channel]", height: SEARCH.detailLine };
 const QUEUE_CHANNELS: DomFact = { selector: "[data-channel]", height: LIST.detailLine };
-/** How many of the search's six titles are cut: the one made to be too long, and at 760 wide "Space Camp" too. */
+/** How many of the search's six titles are cut: only the one made to be too long, at every width. */
 const cutTitles = (count: number): DomFact[] => [{ selector: "[data-title][role=img]", count }];
 export const SHOTS: Shot[] = [
   // The column (screen 1) and the lyrics' states in it (screen 7): measured, the gate of Task 3.
@@ -149,6 +149,7 @@ export const SHOTS: Shot[] = [
   { fixture: "dock", width: 420, height: 70, group: "dock", tones: ALL, check: true, optics: NONE },
   { fixture: "dock-long", width: 420, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
   { fixture: "dock-wide", width: 820, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
+  { fixture: "dock-instrumental", width: 420, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
   { fixture: "dock-idle", width: 420, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
   // The YouTube mode (screens 8, 9 and 11): one background, the video under the bar, the info strip and
   // the player's states in it. Measured, the gate of Task 7.
@@ -210,10 +211,10 @@ export const SHOTS: Shot[] = [
   // column and side by side: loose rows, measured, the gate of Task 8. The lists scroll and fade at their
   // ends: what the scroll hides, or the fade leaves clear, is not measured (`measuredPart`).
   { fixture: "youtube-beside-search", width: 810, height: 423, group: "lists", tones: BOTH, check: true, optics: BAR, dom: [...cutTitles(1), RESULT_CHANNELS] },
-  // The narrowest panel beside the video (248 px at 760 wide): its 224 px rows, the ＋ under the text.
-  { fixture: "youtube-beside-search", width: 760, height: 423, group: "lists", tones: BOTH, check: true, name: "youtube-beside-search-760", optics: BAR, dom: cutTitles(2) },
-  // In the queue only the item with no title is cut: it shows its video's id.
-  { fixture: "youtube-beside-queue", width: 760, height: 423, group: "lists", tones: BOTH, check: true, name: "youtube-beside-queue-760", optics: BAR, dom: [{ selector: ".row__title[role=img]", count: 1 }, QUEUE_CHANNELS] },
+  // The narrowest panel beside the video (248 px at 760 wide): its 224 px rows, the ＋ beside a title of one line or two.
+  { fixture: "youtube-beside-search", width: 760, height: 423, group: "lists", tones: BOTH, check: true, name: "youtube-beside-search-760", optics: BAR, dom: cutTitles(1) },
+  // In the queue no title is cut there, nor the one of an item with none, over its video's id.
+  { fixture: "youtube-beside-queue", width: 760, height: 423, group: "lists", tones: BOTH, check: true, name: "youtube-beside-queue-760", optics: BAR, dom: [{ selector: ".row__title[role=img]", count: 0 }, QUEUE_CHANNELS] },
   { fixture: "youtube-beside-queue", width: 810, height: 423, group: "lists", tones: ALL_VIDEO, check: true, optics: BAR },
   // The default window (960 x 480) with the queue beside the video: its section titles and ↑ ↓ ✕ at the
   // panel's top, over the thumbnail's white area.

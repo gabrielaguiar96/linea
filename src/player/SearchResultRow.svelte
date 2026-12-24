@@ -16,7 +16,7 @@
    * with `LIST.highlight`). Pressing the row plays the video (added next, and played); the ＋ adds it to the
    * end of the queue, in both windows (the regular window's queue is the one the YouTube mode shows under
    * "Up next"), and shows ✓ for `SEARCH.addedMs` once the queue has it; a press while the add is in flight
-   * or while ✓ shows is ignored (`addButton`). The title is one line, cut with "…"
+   * or while ✓ shows is ignored (`addButton`). The title is one line, or two in a narrow row, cut with "…"
    * by graphemes (`fitText`, which keeps the whole title as the node's name and `title`); the row's play
    * button is named with it too.
    *
@@ -24,10 +24,11 @@
    * wider (the column's 356 px; the panel below the video; beside it from 326 px) it is centred on the row at
    * its right, as drawn (lote 2, frame 7), and both lines give way beside it; in a narrower one (the panel
    * beside the video, 248 to 325 px; the 320 px windows, whose rows are 296) it sits on the title's row, the
-   * title gives way beside it, and the detail line (kind, channel, length) takes the text's whole width under
-   * both. There the ＋ never sets the title row's height: the row is the title's line (`LIST.titleLine`), so the
-   * two baselines are 16 px apart as drawn, and the ＋ hangs over it, lifted `SEARCH.addLift` so it clears the
-   * detail's ink.
+   * title gives way beside it and goes on in a second line when it needs one (the narrowest row has 100 px
+   * for it), and the detail line (kind, channel, length) takes the text's whole width under
+   * both. The three lines fit in the picture's height, so every row is as tall. There the ＋ never sets the title
+   * row's height, so the baselines are 16 px apart as drawn: over a title of one line (`LIST.titleLine`) it hangs,
+   * lifted `SEARCH.addLift` so it clears the detail's ink; beside one of two it is centred.
    *
    * The play button is an empty button that covers the whole row, laid under the row's content (the content
    * lets the pointer through to it), because a button cannot hold another button, the ＋. A song's picture is
@@ -47,6 +48,8 @@
   let near = $state(false);
   /** The ＋ shows ✓: the queue took this result a moment ago. */
   let added = $state(false);
+  /** How tall the title is: one line or two. */
+  let titleHeight = $state(0);
   /** The ＋'s rule (`addButton`): one add per press, none while one is in flight or ✓ shows. */
   const adder = addButton((value) => (added = value));
 
@@ -84,7 +87,8 @@
   style:--gap="{ROW.gap}px"
   style:--add="{SEARCH.add}px"
   style:--add-gap="{ROW.addGap}px"
-  style:--add-lift="{SEARCH.addLift}px"
+  style:--add-lift="{titleHeight > LIST.titleLine ? 0 : SEARCH.addLift}px"
+  style:--title-line="{LIST.titleLine}px"
   onmouseenter={() => (hovering = true)}
   onmouseleave={() => (hovering = false)}
 >
@@ -94,7 +98,7 @@
       {#if thumb}<img src={thumb} alt="" />{/if}
     </span>
     <span class="row__text">
-      <span class="row__head" style:height="{LIST.titleLine}px">
+      <span class="row__head">
         <span
           class="row__title"
           style:font-size="{LIST.titlePx}px"
@@ -102,6 +106,7 @@
           data-contrast={hovering ? "lit-meta" : "meta"}
           data-content
           data-title
+          bind:clientHeight={titleHeight}
           use:fitText={result.title}
         ></span>
         {#if onAdd}
@@ -187,20 +192,22 @@
     flex-direction: column;
     min-width: 0;
   }
-  /* The title and, in a narrow row, the ＋ share a row, the title's line tall: the ＋ is centred on it,
-     lifted a little (`--add-lift`), and hangs over its edges; the title gives way beside it. */
+  /* The title and, in a narrow row, the ＋ share a row, as tall as the title: the ＋ is centred on it,
+     lifted a little over a title of one line (`--add-lift`), and hangs over its edges; the title gives way beside it. */
   .row__head {
     display: flex;
+    max-height: calc(2 * var(--title-line));
     align-items: center;
     gap: var(--add-gap);
     min-width: 0;
   }
-  /* One line: `fitText` cuts it to its room by graphemes, "…" and all. */
+  /* Up to two lines: `fitText` cuts it to its room by graphemes, "…" and all. */
   .row__title {
     flex: 1;
     min-width: 0;
+    max-height: calc(2 * var(--title-line));
     overflow: hidden;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
     font-weight: 600;
     color: #fff;
   }
@@ -241,11 +248,16 @@
     pointer-events: auto;
     position: relative;
     top: calc(-1 * var(--add-lift));
+    /* No taller than one line for the row it is in. */
+    margin-block: calc((var(--title-line) - var(--add)) / 2);
   }
 
   /* A row wide enough (`SEARCH.addBesideMin`, 302 px; the query reads the row's content box, the 302 less
-     its 10 px sides): the ＋ centred on the row at its right, as drawn, and both lines giving way beside it. */
+     its 10 px sides): the ＋ centred on the row at its right, as drawn, and both lines, one each, giving way beside it. */
   @container (min-width: 282px) {
+    .row__title {
+      white-space: nowrap;
+    }
     .has-add .row__text {
       padding-right: calc(var(--add) + var(--add-gap));
     }
@@ -253,6 +265,7 @@
       position: absolute;
       top: 50%;
       right: 0;
+      margin-block: 0;
       transform: translateY(-50%);
     }
   }
