@@ -551,17 +551,20 @@ fn position_at(last: &PlayerReport, stalled: bool, now_ms: u64) -> u64 {
     last.duration_ms.map_or(position, |duration| position.min(duration))
 }
 
-/// Where `pair`, a song's other recording, is at the same point: by the stretch of the map it is in, and at the same time
-/// in none. With no map, by the lines heard in both, and at the same time while they are not. A song not started yet starts there too, with the clip's opening. Never so near the end that only that is heard.
+/// Where `pair`, a song's other recording, is at the same point: by the stretch of the map it is in; in none, what only
+/// this one has is over, and the next stretch begins; after the last one, as far from its end. With no map, by the lines heard in both, and at the same time while they are not. A song not started yet starts there too, with the clip's opening. Never so near the end that only that is heard.
 pub(super) fn same_point(position_ms: u64, pair: &Pair, lines: Option<InBoth>) -> u64 {
-    let mapped = |one: &Segment| {
-        let into = position_ms.checked_sub(one.own_ms).filter(|into| *into < one.length_ms)?;
-        Some(one.pair_ms.saturating_add(into))
+    let mapped = || {
+        let into = |one: &Segment| Some(one.pair_ms.saturating_add(position_ms.checked_sub(one.own_ms)?));
+        let inside = pair.segments.iter().find(|one| position_ms.checked_sub(one.own_ms).is_some_and(|into| into < one.length_ms));
+        let next = || pair.segments.iter().filter(|one| one.own_ms > position_ms).min_by_key(|one| one.own_ms).map(|one| one.pair_ms);
+        let last = || pair.segments.iter().max_by_key(|one| one.own_ms).and_then(into);
+        inside.and_then(into).or_else(next).or_else(last)
     };
     let point = match position_ms {
         0 => 0,
         _ if pair.segments.is_empty() => lines.and_then(|(own, other)| same_line(position_ms, own, other)).unwrap_or(position_ms),
-        _ => pair.segments.iter().find_map(mapped).unwrap_or(position_ms),
+        _ => mapped().unwrap_or(position_ms),
     };
     pair.duration_ms.map_or(point, |duration| point.min(duration.saturating_sub(END_ROOM_MS)))
 }
