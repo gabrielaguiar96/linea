@@ -1,7 +1,7 @@
 //! Wires the core (now-playing source, resolver, playback hub, audio sync) into the Tauri app.
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use linea_core::artwork::{ArtworkProvider, ItunesArtwork};
 #[cfg(feature = "control")]
@@ -11,7 +11,7 @@ use linea_core::lyrics::{LrclibProvider, LyricsCache, NetEaseProvider, Resolver}
 use crate::control::local_audio::{sync_fetcher, AudioSlot};
 #[cfg(feature = "control")]
 use linea_core::playback::FakeSource;
-use linea_core::playback::{AppState, HubOptions, NowPlayingSource, PlaybackHub, SourceRouter, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
+use linea_core::playback::{HubOptions, NowPlayingSource, PlaybackHub, SourceRouter, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
 use linea_core::player::{PlayerCommand, Queue, YouTubePlayer};
 use linea_core::youtube::{Searcher, YouTubeMusic, YouTubeVideos, YOUTUBE_BASE_URL, YOUTUBE_MUSIC_BASE_URL};
 use linea_sync::align::LyricLine as SyncLine;
@@ -49,6 +49,8 @@ pub struct AppContext {
     pub youtube_music: YouTubeMusic,
     /// The ticker's last reading of the window, shared with the paths that hide and show it.
     pub window_watch: WindowWatch,
+    /// When the app started: the limits of its opening count from here (`opening.rs`).
+    pub started: Instant,
     /// Driven only by the control CLI.
     #[cfg(feature = "control")]
     pub fake: Arc<FakeSource>,
@@ -186,11 +188,17 @@ impl AppContext {
             frame,
             youtube_music,
             window_watch: WindowWatch::default(),
+            started: Instant::now(),
             #[cfg(feature = "control")]
             fake,
             #[cfg(feature = "control")]
             sync_audio,
         })
+    }
+
+    /// The system's players were read at least once: before that, no track only means it is not known yet.
+    pub fn answered(&self) -> bool {
+        self.router.answered()
     }
 }
 
@@ -297,11 +305,6 @@ fn sync_event(update: SyncUpdate) -> SyncEvent {
 
 /// The wall clock the hub's positions are read with (`linea_core::playback::now_ms`).
 pub use linea_core::playback::now_ms;
-
-#[tauri::command]
-pub fn get_state(context: tauri::State<'_, AppContext>) -> AppState {
-    context.hub.state(now_ms())
-}
 
 /// 4 Hz: tell the player what the OS did to the window, detect track changes, resolve lyrics, and
 /// push the state to the UI.

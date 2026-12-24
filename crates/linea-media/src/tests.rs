@@ -52,6 +52,19 @@ fn equal_sessions_break_ties_by_name() {
 }
 
 #[test]
+fn an_answer_is_a_read_with_or_without_a_track_and_never_a_failure() {
+    let latest = Latest::default();
+    assert!(!latest.answered());
+    latest.update(Err("no bus".into()), 0);
+    assert!(!latest.answered(), "nobody was read");
+    latest.update(Ok(vec![]), 10);
+    assert!(latest.answered(), "nothing is playing");
+    let quit = Latest::default();
+    quit.gone();
+    assert!(quit.answered(), "the Mac's first report with no track");
+}
+
+#[test]
 fn brief_empty_metadata_keeps_the_last_track() {
     let latest = Latest::default();
     latest.update(Ok(vec![np("mpris:spotify", "the cure", true, 0)]), 0);

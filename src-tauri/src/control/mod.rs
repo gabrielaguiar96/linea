@@ -4,6 +4,7 @@ pub mod background;
 pub mod hold;
 pub mod local_audio;
 pub mod log;
+pub mod seen;
 pub mod server;
 
 #[cfg(test)]

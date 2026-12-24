@@ -1,5 +1,6 @@
 mod app_state;
 mod media_commands;
+mod opening;
 mod player;
 mod pointer;
 mod settings;
@@ -12,8 +13,9 @@ mod control;
 #[cfg(feature = "embed-gate")]
 pub use player::frame;
 
-use app_state::{get_state, start_ticker, AppContext};
+use app_state::{start_ticker, AppContext};
 use media_commands::{artwork_data_url, control_media, retry_lyrics};
+use opening::{first_state, window_ready};
 use player::commands::{hide_main, player_add, player_choose, player_config, player_frame_ready, player_mode, player_queue, player_report, player_search};
 use settings::{get_settings, set_settings};
 use tauri::Manager;
@@ -35,7 +37,8 @@ pub fn run() {
     let builder = builder.activate_ignoring_other_apps(!window::out_of_sight());
     #[cfg(feature = "control")]
     let builder = builder.invoke_handler(tauri::generate_handler![
-        get_state,
+        first_state,
+        window_ready,
         control_media,
         retry_lyrics,
         artwork_data_url,
@@ -56,7 +59,8 @@ pub fn run() {
     ]);
     #[cfg(not(feature = "control"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
-        get_state,
+        first_state,
+        window_ready,
         control_media,
         retry_lyrics,
         artwork_data_url,
@@ -77,6 +81,10 @@ pub fn run() {
     let app = builder
         .on_window_event(|window, event| {
             pointer::note_resize(window, event);
+            #[cfg(feature = "control")]
+            if matches!(event, tauri::WindowEvent::Resized(_)) {
+                control::seen::note(window);
+            }
             window::hide_on_close(window, event);
         })
         .setup(|app| {
@@ -84,7 +92,10 @@ pub fn run() {
             // on `main` (created here, not from the config, to have its `on_new_window`).
             let context = AppContext::new(app.handle()).inspect_err(|error| startup_failed(&mut std::io::stderr(), error))?;
             app.manage(context);
+            #[cfg(feature = "control")]
+            control::server::start_playing(&app.state::<AppContext>());
             player::window::build_main(app.handle())?;
+            opening::show_anyway(app.handle());
             window::install_tray(app.handle());
             start_ticker(app.handle());
             #[cfg(unix)]

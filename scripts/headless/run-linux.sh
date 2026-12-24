@@ -116,6 +116,16 @@ dbus-run-session --config-file="$ROOT/scripts/headless/session-bus.conf" -- sh -
       fi
       sleep 0.5
     done
+    # On screen, with its first screen decided (src-tauri/src/opening.rs): the command meets an open window.
+    tries=0
+    until curl -sf "http://127.0.0.1:$LINEA_CONTROL_PORT/__linea_control/window" | grep -q "\"visible\":true"; do
+      tries=$((tries + 1))
+      if ! kill -0 $PID 2>/dev/null || [ $tries -gt 300 ]; then
+        echo "the app never showed its window (its log follows)" >&2
+        kill $PID 2>/dev/null; wait $PID 2>/dev/null; exit 3
+      fi
+      sleep 0.1
+    done
   fi
   set +e
   sh -c "$CMD"

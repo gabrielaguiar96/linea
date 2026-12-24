@@ -1,7 +1,7 @@
 //! The `main` window as the player sees it: it is created here (for its `on_new_window`), shown
 //! and hidden through one path each, and watched at 4 Hz for what the OS does to it.
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -161,7 +161,7 @@ impl Watched {
 }
 
 impl Default for WindowWatch {
-    /// The window starts visible (`tauri.conf.json`).
+    /// The window opens visible ([`open_main`]); before that nobody watches it.
     fn default() -> Self {
         WindowWatch(Mutex::new(Watched { generation: 0, last: (true, false) }))
     }
@@ -249,7 +249,7 @@ pub fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let builder = crate::control::background::unseen(builder);
     let main = builder.build()?;
     #[cfg(all(feature = "control", target_os = "macos"))]
-    crate::control::background::show(&main)?;
+    crate::control::background::clear_main(&main)?;
     watch_gestures(&main, gestures);
     crate::pointer::watch(&main);
     #[cfg(all(feature = "control", target_os = "linux"))]
@@ -406,8 +406,14 @@ pub fn save_on_sigterm(app: &AppHandle) {
     });
 }
 
-/// What `main` was last asked to be: shown (`tauri.conf.json` starts it so) or hidden.
+/// What `main` was last asked to be: shown (as it opens) or hidden.
 static SHOWN: AtomicBool = AtomicBool::new(true);
+
+/// `main` before it opens, while it does, and from then on.
+const UNOPENED: u8 = 0;
+const OPENING: u8 = 1;
+const OPEN: u8 = 2;
+static STAGE: AtomicU8 = AtomicU8::new(UNOPENED);
 
 /// How long a thread that is not the main one waits for the window to be shown or hidden.
 const TAKES_WITHIN: Duration = Duration::from_millis(400);
@@ -417,8 +423,16 @@ const TAKES_WITHIN: Duration = Duration::from_millis(400);
 /// each turn applies the last thing asked ([`SHOWN`]), whatever the order they run in. On Linux GTK is asked
 /// directly, as tao queues it once more; and a caller on another thread waits (within a limit, and only for this)
 /// for the X server's word that the window is gone, or a `show` right after would read that word as a minimize.
+///
+/// Before `main` opens it only says what it opens as: [`open_main`] applies it, once its first screen is decided.
 fn set_shown(window: &WebviewWindow, shown: bool) {
     SHOWN.store(shown, Ordering::SeqCst);
+    if STAGE.load(Ordering::SeqCst) != UNOPENED {
+        apply_last_asked(window);
+    }
+}
+
+fn apply_last_asked(window: &WebviewWindow) {
     let (done, taken) = std::sync::mpsc::channel();
     let main = window.clone();
     let caller = std::thread::current().id();
@@ -434,6 +448,8 @@ fn set_shown(window: &WebviewWindow, shown: bool) {
             let _ = if shown { main.show() } else { main.hide() };
             let _ = done.send(());
         }
+        #[cfg(feature = "control")]
+        crate::control::seen::note(&main.as_ref().window());
     });
     if asked.is_ok() && !inline.load(Ordering::SeqCst) {
         let _ = taken.recv_timeout(TAKES_WITHIN);
@@ -464,15 +480,37 @@ fn apply_shown(main: &WebviewWindow, shown: bool, done: std::sync::mpsc::Sender<
     }
 }
 
+/// `main` opens, once in the app's life: with its first screen decided (`opening.rs`), or at that wait's limit. It is
+/// shown unless it was asked to hide meanwhile. `false` when it had opened already: a late word never brings back a
+/// window the person hid.
+pub fn open_main(app: &AppHandle) -> bool {
+    let Some(window) = app.get_webview_window("main") else { return false };
+    if STAGE.compare_exchange(UNOPENED, OPENING, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        return false;
+    }
+    apply_last_asked(&window);
+    if SHOWN.load(Ordering::SeqCst) {
+        focus(&window);
+    }
+    STAGE.store(OPEN, Ordering::SeqCst);
+    true
+}
+
+/// Focusing the window also makes the app the active one.
+fn focus(window: &WebviewWindow) {
+    if !crate::window::out_of_sight() {
+        let _ = window.set_focus();
+    }
+}
+
 /// Shows, unminimizes and focuses `main`, and tells the ticker and the player the window is back
 /// before returning (a reopen from the tray never leaves the player thinking it is hidden).
 pub fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         set_shown(&window, true);
-        let _ = window.unminimize();
-        // Focusing the window also makes the app the active one.
-        if !crate::window::out_of_sight() {
-            let _ = window.set_focus();
+        if STAGE.load(Ordering::SeqCst) != UNOPENED {
+            let _ = window.unminimize();
+            focus(&window);
         }
     }
     if let Some(context) = app.try_state::<AppContext>() {
@@ -504,9 +542,13 @@ pub fn toggle_main(app: &AppHandle) {
 }
 
 /// One tick of the watch: reads `main` and tells the player when the reading changed, covering
-/// what the OS does by itself (minimizing, a window manager hiding it).
+/// what the OS does by itself (minimizing, a window manager hiding it). A window that has not opened yet is not one
+/// the OS hid.
 pub fn watch_main(app: &AppHandle) {
     let (Some(context), Some(window)) = (app.try_state::<AppContext>(), app.get_webview_window("main")) else { return };
+    if STAGE.load(Ordering::SeqCst) != OPEN {
+        return;
+    }
     let generation = context.window_watch.generation();
     let (Ok(visible), Ok(minimized)) = (window.is_visible(), window.is_minimized()) else { return };
     if let Some((visible, minimized)) = context.window_watch.observe(generation, (visible, minimized)) {
