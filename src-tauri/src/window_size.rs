@@ -20,11 +20,6 @@ impl Size {
     pub fn near(self, other: Size) -> bool {
         (self.width - other.width).abs() <= 1.0 && (self.height - other.height).abs() <= 1.0
     }
-
-    /// No size at all: what Windows says of a minimized window.
-    pub fn is_none(self) -> bool {
-        self.width <= 0.0 || self.height <= 0.0
-    }
 }
 
 impl From<LogicalSize<f64>> for Size {
@@ -113,7 +108,13 @@ fn pulled_back(before: Frame, after: Frame, area: Frame) -> Option<(f64, f64)> {
 /// The window's own size, in the page's pixels; minimized, the one it had.
 fn inner(window: &Window) -> tauri::Result<Size> {
     let size = Size::from(window.inner_size()?.to_logical::<f64>(window.scale_factor()?));
-    Ok(if size.is_none() { crate::pointer::last_size().unwrap_or(size) } else { size })
+    Ok(if sizeless(window) { crate::pointer::last_size().unwrap_or(size) } else { size })
+}
+
+/// The window is minimized on Windows, where it has no size: 0 × 0, or a stub's once anything resizes it, as tao's own
+/// `set_min_size` does.
+pub fn sizeless(window: &Window) -> bool {
+    cfg!(windows) && window.is_minimized().unwrap_or(false)
 }
 
 /// How long the window has to take the size, before its own is read as its answer: GTK and Windows resize after
@@ -134,10 +135,11 @@ pub async fn resize_window(window: Window, width: f64, height: f64) -> Result<Si
     landed
 }
 
-/// A size the program gives `window`, in the page's pixels: never the person's drag, nor any drag from before it.
+/// A size the program gives `window`, in the page's pixels: never the person's drag, nor any drag from before it. One
+/// with no size gets it when it is back (`pointer::note_resize`).
 pub fn give(window: &Window, size: Size) -> tauri::Result<()> {
     crate::pointer::program_asks(inner(window)?, size);
-    window.set_size(LogicalSize::from(size))
+    if sizeless(window) { Ok(()) } else { window.set_size(LogicalSize::from(size)) }
 }
 
 async fn resize(window: &Window, size: Size) -> tauri::Result<Size> {

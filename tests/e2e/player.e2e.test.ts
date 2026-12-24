@@ -157,6 +157,8 @@ async function seeingLate(body: () => Promise<void>) {
 async function systemColumn() {
   await ctlOk("fake", "--title", THE_CURE.title, "--artist", THE_CURE.artist, "--duration", String(THE_CURE.durationMs), "--position", "15000");
   await ctlOk("wait", "--state", "found", "--timeout", String(HANG));
+  // The mini-player lets go first, to the size from before it: a mode opened sooner goes back to that one.
+  expect(await until(async () => (await windowInfo()).height !== COMPACT_SIZES.idle.height)).toBe(true);
   expect(await windowAt(COLUMN)).toBe(true);
   expect(await surfaceIs("column")).toBe(true);
 }
