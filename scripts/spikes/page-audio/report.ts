@@ -28,6 +28,11 @@ for (const file of process.argv.slice(2)) {
     const later = looks.find((l: any) => l.on === e.source && (l.onS ?? 0) > 0);
     console.log(`buffer ${e.buffer} source ${e.source}: said ${e.id} ad=${e.ad} on=${e.on}; was ${later?.id} ad=${later?.ad}`);
   }
+  // While a source stays attached, does the ad flag change under it?
+  for (const stream of streams) {
+    const own = looks.filter((e: any) => e.on === stream.source);
+    own.forEach((e: any, i: number) => i > 0 && (e.ad !== own[i - 1].ad || e.id !== own[i - 1].id) && console.log(`flips on source ${stream.source} at ${(e.t / 1000).toFixed(2)}s: id ${own[i - 1].id}→${e.id} ad ${own[i - 1].ad}→${e.ad} state ${e.state} @${e.onS}`));
+  }
   // How much of each song is loaded, by how long it has sounded; and the clock of the player against the packets'.
   for (const stream of streams) {
     const start = looks.find((e: any) => e.on === stream.source && (e.onS ?? 0) > 0);

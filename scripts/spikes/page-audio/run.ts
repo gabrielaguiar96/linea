@@ -190,7 +190,7 @@ for (const buffer of events.filter((e) => e.kind === "buffer" && e.mime!.startsW
   const header = Buffer.from(JSON.stringify({ appends, reference: ref?.bytes.length ?? 0 }));
   const size = Buffer.alloc(4);
   size.writeUInt32LE(header.length);
-  const child = Bun.spawn([join(root, `target/release/examples/page_audio${process.platform === "win32" ? ".exe" : ""}`)], { stdin: Buffer.concat([size, header, ...blobs, ref?.bytes ?? new Uint8Array()]), stderr: "inherit" });
+  const child = Bun.spawn([process.env.LINEA_SPIKE_DECODER || join(root, `target/release/examples/page_audio${process.platform === "win32" ? ".exe" : ""}`)], { stdin: Buffer.concat([size, header, ...blobs, ref?.bytes ?? new Uint8Array()]), stderr: "inherit" });
   const text = await new Response(child.stdout).text();
   const { spans, ...found } = text ? JSON.parse(text) : { spans: [] };
   streams.push({ buffer: buffer.buffer, source: buffer.source, mime: buffer.mime, of, appends: appends.map((a, i) => ({ t: a.t, bytes: a.bytes, offsetS: a.offset_s, span: spans[i] })), ...found });

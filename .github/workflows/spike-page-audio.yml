@@ -30,3 +30,13 @@ jobs:
       - run: bun scripts/spikes/page-audio/rehearse-ci.ts rehearsals
         env:
           LINEA_ALLOW_WINDOWS: "1"
+      # For the measure with the real YouTube Music, on a machine outside CI (real-here.ts).
+      - if: always()
+        shell: bash
+        run: mkdir -p page-audio-bin && cp target/debug/linea target/release/examples/page_audio page-audio-bin/ 2>/dev/null || cp target/debug/linea.exe target/release/examples/page_audio.exe page-audio-bin/
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: page-audio-${{ runner.os }}
+          path: page-audio-bin
+          retention-days: 30
