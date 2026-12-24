@@ -90,6 +90,20 @@ fn silence_threshold_sits_at_minus_50_dbfs() {
 }
 
 #[test]
+fn quiet_spans_are_where_the_sound_almost_vanishes_against_the_track_itself() {
+    // (seconds, dBFS): the same track at two volumes.
+    for volume in [0.0, -25.0] {
+        let track = [(10.0, -10.0), (3.0, -33.0), (5.0, -9.0), (1.5, -60.0), (6.0, -25.0), (2.0, -80.0), (4.0, -10.0), (3.0, -80.0)];
+        let pcm = Pcm16k(track.iter().flat_map(|&(s, db)| vec![10f32.powf((db + volume) / 20.0); (s * 16_000.0) as usize]).collect());
+        // 1.5 s is too short, 16 dB below is a soft verse, and the sound does not return from the
+        // last one.
+        assert_eq!(quiet_spans(&pcm), vec![(10_000, 13_000), (25_500, 27_500)]);
+    }
+    assert_eq!(quiet_spans(&Pcm16k(vec![0.0; 160_000])), vec![]);
+    assert_eq!(quiet_spans(&Pcm16k(Vec::new())), vec![]);
+}
+
+#[test]
 fn wav_slice_has_the_requested_length() {
     let pcm = tone();
     let bytes = wav_bytes(&pcm, 500, 1500);
