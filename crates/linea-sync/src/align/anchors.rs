@@ -89,12 +89,16 @@ fn start_of(run: &Run) -> f64 {
     first_time - first_pos as f64 * steps.get(steps.len() / 2).copied().unwrap_or(0.0)
 }
 
-/// The one of `runs`, as long as each other, that puts its line, stamped `stamp`, where one of the lines
-/// `around` it is: the offsets of the nearest ones before and after it that leave no doubt. The LRC's own
-/// time tells nothing, a scene of a clip may have moved them all. `None` when no run is near.
+/// Of `runs` as long as each other, the one that tells where their line, stamped `stamp`, starts: only the
+/// first can, the others begin past its second word. It does when it puts the line where one of the lines
+/// `around` it is, by the offsets of the nearest ones before and after it that leave no doubt, and no other
+/// run puts it somewhere else one of them is. The LRC's own time tells nothing: a scene of a clip may have
+/// moved them all.
 fn untied<'a>(runs: &[&'a Run], stamp: f64, around: [Option<f64>; 2]) -> Option<&'a Run> {
-    let away = |run: &Run| around.iter().flatten().map(|offset| (start_of(run) - stamp - offset).abs()).fold(f64::INFINITY, f64::min);
-    runs.iter().copied().min_by(|a, b| away(a).total_cmp(&away(b))).filter(|run| away(run) <= SLACK_MS)
+    let fits = |run: &Run| around.iter().flatten().any(|offset| (start_of(run) - stamp - offset).abs() <= SLACK_MS);
+    let (first, others) = runs.split_first()?;
+    let elsewhere = |run: &Run| (start_of(run) - start_of(first)).abs() > SLACK_MS;
+    (fits(first) && !others.iter().any(|run| elsewhere(run) && fits(run))).then_some(first)
 }
 
 /// `stamps[i]` is the time of line `i`; lines without one take no part in the matching. `timed`: they
