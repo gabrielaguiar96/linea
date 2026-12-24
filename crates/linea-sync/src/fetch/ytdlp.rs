@@ -1,9 +1,9 @@
 //! yt-dlp: the pinned binary (downloaded and verified on first use), the fixed command lines, and a
 //! runner whose processes die with Linea and with a dropped call.
-use std::io::Read;
+use std::fs::{File, TryLockError};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use linea_proc::{spawn_guarded, Guarded};
@@ -31,10 +31,22 @@ const REFUSAL: &str = "HTTP Error 403";
 const ROBOT: [&str; 2] = ["confirm you", "not a bot"];
 /// After YouTube asked for that, nothing is downloaded for this long: asking again keeps it asking.
 const ROBOT_PAUSE_SECS: u64 = 30 * 60;
-/// Written next to the binary: when `-U` last ran (Unix seconds).
+/// Next to the binary, two locks that hold between processes, since nothing stops a second Linea from
+/// running with the same cache; the system frees them when their process ends, however it ends.
+/// `IN_USE` is shared by the downloads and exclusive while the binary is replaced; `UPDATING` is held
+/// by an update from its start to its end.
+const IN_USE: &str = "yt-dlp.in-use.lock";
+const UPDATING: &str = "yt-dlp.updating.lock";
+/// How long a lock that should be free is waited for. A download in progress takes longer.
+const LOCK_WAIT: Duration = Duration::from_millis(500);
+/// Next to the binary: the directory of the copy an update works on, and that copy, updated and
+/// checked, waiting for no download to be using the binary it replaces.
+const UPDATE_DIR: &str = "yt-dlp.update";
+const READY: &str = "yt-dlp.ready";
+/// Written next to the binary: when `-U` last ended (Unix seconds).
 const UPDATE_STAMP: &str = "yt-dlp.last-update";
 /// Written next to the binary: when YouTube last took us for a robot (Unix seconds). A download that
-/// works removes it.
+/// began after it and works removes it.
 const ROBOT_STAMP: &str = "yt-dlp.robot";
 
 /// The release asset and its sha256 for an OS and architecture (`std::env::consts`). The pin
@@ -125,7 +137,8 @@ pub(crate) fn update_due(last: Option<u64>, now: u64) -> bool {
 }
 
 /// Whether downloads are still paused after YouTube took us for a robot at `refused`. A clock moved
-/// back to before it pauses nothing: the mark must not hold for as long as the clock went back.
+/// back to before it pauses nothing: the mark must not hold for as long as the clock went back
+/// ([`downloads_paused`] deletes it, so that it does not come back into force either).
 pub(crate) fn robot_pause(refused: Option<u64>, now: u64) -> bool {
     refused.is_some_and(|refused| refused <= now && now - refused < ROBOT_PAUSE_SECS)
 }
@@ -133,6 +146,50 @@ pub(crate) fn robot_pause(refused: Option<u64>, now: u64) -> bool {
 /// The time written in the mark `name` of the directory `bin`; `None` without a readable one.
 async fn read_stamp(bin: &Path, name: &str) -> Option<u64> {
     tokio::fs::read_to_string(bin.join(name)).await.ok()?.trim().parse().ok()
+}
+
+/// Writes the mark `name` whole or not at all: a half-written one would read as none.
+async fn write_stamp(bin: &Path, name: &str, at: u64) -> std::io::Result<()> {
+    let (dir, path) = (bin.to_path_buf(), bin.join(name));
+    let write = move || {
+        let mut part = tempfile::NamedTempFile::new_in(dir)?;
+        part.write_all(at.to_string().as_bytes())?;
+        part.persist(path).map_err(|e| e.error).map(drop)
+    };
+    tokio::task::spawn_blocking(write).await.map_err(std::io::Error::other)?
+}
+
+/// Whether the downloads of the directory `bin` are paused ([`robot_pause`]). A mark from the future
+/// is deleted when seen.
+async fn downloads_paused(bin: &Path) -> bool {
+    let (refused, now) = (read_stamp(bin, ROBOT_STAMP).await, unix_now());
+    if refused.is_some_and(|refused| refused > now) {
+        forget_robot(bin, |refused| refused > now).await;
+    }
+    robot_pause(refused, now)
+}
+
+/// Deletes the robot mark if its time is `stale`, as read again with nobody in this process writing it.
+async fn forget_robot(bin: &Path, stale: impl Fn(u64) -> bool) {
+    let mark = bin.join(ROBOT_STAMP);
+    let _only_caller = lock_target(&mark).await;
+    if read_stamp(bin, ROBOT_STAMP).await.is_some_and(stale) {
+        let _ = tokio::fs::remove_file(mark).await;
+    }
+}
+
+/// The lock file `path`, held until the `File` is dropped; `None` when it is still taken after `wait`.
+async fn lock(path: PathBuf, shared: bool, wait: Duration) -> std::io::Result<Option<File>> {
+    let file = File::options().create(true).truncate(false).write(true).open(path)?;
+    let until = tokio::time::Instant::now() + wait;
+    loop {
+        match if shared { file.try_lock_shared() } else { file.try_lock() } {
+            Ok(()) => return Ok(Some(file)),
+            Err(TryLockError::Error(error)) => return Err(error),
+            Err(TryLockError::WouldBlock) if tokio::time::Instant::now() >= until => return Ok(None),
+            Err(TryLockError::WouldBlock) => tokio::time::sleep(Duration::from_millis(25)).await,
+        }
+    }
 }
 
 pub(crate) fn unix_now() -> u64 {
@@ -180,21 +237,24 @@ impl Output {
 
 /// A running yt-dlp. Dropping it (the call ended, was cancelled or timed out) stops the process, off
 /// the async thread (a `Guarded` waits for its child to end when dropped), and only then deletes
-/// `partials`: the files the process may still be writing while it dies.
+/// `partials`: the files the process may still be writing while it dies. `in_use` goes last: until then
+/// the binary may still be running.
 struct Job {
     process: Option<Guarded>,
     partials: Vec<PathBuf>,
+    in_use: Option<File>,
 }
 
 impl Job {
     /// The process and `partials` taken out of the job, as a closure that stops one and deletes the others.
     fn stopper(&mut self) -> impl FnOnce() + Send + 'static {
-        let (process, partials) = (self.process.take(), std::mem::take(&mut self.partials));
+        let (process, partials, in_use) = (self.process.take(), std::mem::take(&mut self.partials), self.in_use.take());
         move || {
             drop(process);
             for file in partials {
                 let _ = std::fs::remove_file(file);
             }
+            drop(in_use);
         }
     }
 
@@ -231,8 +291,6 @@ pub struct YtDlp {
     bin: PathBuf,
     /// How long a download may run: `DOWNLOAD_TIMEOUT`.
     limit: Duration,
-    /// `-U` runs one at a time, so that a second failing call finds the stamp already written.
-    update: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl YtDlp {
@@ -243,7 +301,7 @@ impl YtDlp {
 
     /// A yt-dlp that is already in place.
     pub fn with_binary(bin: PathBuf) -> Self {
-        Self { bin, limit: DOWNLOAD_TIMEOUT, update: Arc::default() }
+        Self { bin, limit: DOWNLOAD_TIMEOUT }
     }
 
     /// Tests that drop a call on purpose: the call must not end first at its own time limit,
@@ -263,14 +321,25 @@ impl YtDlp {
         self.bin.parent().unwrap_or(Path::new(""))
     }
 
-    /// One run of yt-dlp with `args`, killed after `limit`, or when the call is dropped.
+    /// One run of the binary with `args`, the one an update left ready if there is one.
     async fn run(&self, args: &[String], limit: Duration, partials: &[PathBuf]) -> Result<Output, FetchError> {
-        let mut command = Command::new(&self.bin);
+        self.settle_update().await;
+        let in_use = lock(self.dir().join(IN_USE), true, limit).await.unwrap_or_else(|error| {
+            // No lock here, so no update either: it needs one to replace the binary.
+            tracing::warn!(at_ms = crate::timeline::at_ms(), %error, "cannot mark yt-dlp as in use");
+            None
+        });
+        Self::run_binary(&self.bin, args, limit, partials, in_use).await
+    }
+
+    /// One run of `bin` with `args`, killed after `limit`, or when the call is dropped.
+    async fn run_binary(bin: &Path, args: &[String], limit: Duration, partials: &[PathBuf], in_use: Option<File>) -> Result<Output, FetchError> {
+        let mut command = Command::new(bin);
         command.args(args);
         let mut process = spawn_guarded(&mut command, Stdio::piped(), Stdio::piped())?;
         let (out_pipe, err_pipe) = (process.take_stdout(), process.take_stderr());
         // The job exists before the readers: if one cannot start, the process is stopped with it.
-        let mut job = Job { process: Some(process), partials: partials.to_vec() };
+        let mut job = Job { process: Some(process), partials: partials.to_vec(), in_use };
         // Nothing reads yt-dlp's stdout (a download says what it did in the file), but it is drained,
         // so a full pipe never stops the process.
         let stdout = read_to_end(out_pipe)?;
@@ -316,7 +385,8 @@ impl YtDlp {
         }
         if output.robot() {
             tracing::warn!(at_ms = crate::timeline::at_ms(), pause_s = ROBOT_PAUSE_SECS, "YouTube takes us for a robot: downloads paused");
-            if let Err(error) = tokio::fs::write(self.dir().join(ROBOT_STAMP), unix_now().to_string()).await {
+            let _only_caller = lock_target(&self.dir().join(ROBOT_STAMP)).await;
+            if let Err(error) = write_stamp(self.dir(), ROBOT_STAMP, unix_now()).await {
                 tracing::warn!(at_ms = crate::timeline::at_ms(), %error, "cannot record the pause of the downloads");
             }
         } else if output.extraction_failed() {
@@ -327,34 +397,80 @@ impl YtDlp {
         Ok(output)
     }
 
-    /// `yt-dlp -U`, at most once per 24 h.
+    /// `yt-dlp -U`, at most once per 24 h, on a copy: the binary itself is only ever replaced whole, by
+    /// one that runs, while no download is using it.
     pub(super) async fn update(&self) {
-        if !self.take_update_slot().await {
-            return;
+        let _updating = match lock(self.dir().join(UPDATING), false, LOCK_WAIT).await {
+            Ok(Some(lock)) => lock,
+            Ok(None) => return tracing::info!(at_ms = crate::timeline::at_ms(), "yt-dlp is already updating"),
+            Err(error) => return tracing::warn!(at_ms = crate::timeline::at_ms(), %error, "cannot lock the yt-dlp update"),
+        };
+        let last = read_stamp(self.dir(), UPDATE_STAMP).await;
+        if !update_due(last, unix_now()) {
+            return tracing::info!(at_ms = crate::timeline::at_ms(), last = ?last, "yt-dlp -U not due: no update");
         }
-        match self.run(&["-U".to_string()], UPDATE_TIMEOUT, &[]).await {
-            Ok(update) if update.failed() => tracing::warn!(at_ms = crate::timeline::at_ms(), error = %update.error_text(), "yt-dlp -U failed"),
-            Ok(_) => tracing::info!(at_ms = crate::timeline::at_ms(), "yt-dlp updated itself"),
-            Err(error) => tracing::warn!(at_ms = crate::timeline::at_ms(), %error, "yt-dlp -U did not finish"),
+        match self.update_copy().await {
+            Ok(()) => tracing::info!(at_ms = crate::timeline::at_ms(), "yt-dlp updated itself"),
+            Err(error) => tracing::warn!(at_ms = crate::timeline::at_ms(), %error, "yt-dlp -U failed"),
         }
+        let _ = tokio::fs::remove_dir_all(self.dir().join(UPDATE_DIR)).await;
+        // After it, whatever came of it: a failing or hanging `-U` is not repeated before tomorrow, and
+        // one that Linea's end cut short is.
+        if let Err(error) = write_stamp(self.dir(), UPDATE_STAMP, unix_now()).await {
+            tracing::warn!(at_ms = crate::timeline::at_ms(), %error, "cannot record the yt-dlp update time");
+        }
+        self.install_ready().await;
     }
 
-    /// Whether this call may run `-U`: the last one was 24 h ago or more. The time is written first,
-    /// so a failing or hanging `-U` is not repeated before tomorrow.
-    async fn take_update_slot(&self) -> bool {
-        let _one_at_a_time = self.update.lock().await;
-        let last = read_stamp(self.dir(), UPDATE_STAMP).await;
-        let now = unix_now();
-        if !update_due(last, now) {
-            tracing::info!(at_ms = crate::timeline::at_ms(), last = ?last, "yt-dlp -U not due: no update");
-            return false;
+    /// `-U` on a copy of the binary, which becomes the [`READY`] one if it then runs.
+    async fn update_copy(&self) -> Result<(), FetchError> {
+        let dir = self.dir().join(UPDATE_DIR);
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+        tokio::fs::create_dir_all(&dir).await?;
+        // The binary's own name: Windows runs only an `.exe`.
+        let copy = dir.join(self.bin.file_name().unwrap_or_default());
+        tokio::fs::copy(&self.bin, &copy).await?;
+        for (arg, limit) in [("-U", UPDATE_TIMEOUT), ("--version", UPDATE_TIMEOUT)] {
+            let output = Self::run_binary(&copy, &[arg.to_string()], limit, &[], None).await?;
+            if output.failed() {
+                return Err(FetchError::Failed(format!("{arg}: {}", output.error_text())));
+            }
         }
-        if let Err(error) = tokio::fs::write(self.dir().join(UPDATE_STAMP), now.to_string()).await {
-            // Without the stamp every extraction error would update again: do not update.
-            tracing::warn!(at_ms = crate::timeline::at_ms(), %error, "cannot record the yt-dlp update time");
-            return false;
+        make_executable(&copy)?;
+        tokio::fs::rename(&copy, self.dir().join(READY)).await?;
+        Ok(())
+    }
+
+    /// What an earlier update left: the copy of one that never ended is deleted, and a ready one takes
+    /// the binary's place.
+    async fn settle_update(&self) {
+        let abandoned = self.dir().join(UPDATE_DIR);
+        if abandoned.exists() {
+            if let Ok(Some(_updating)) = lock(self.dir().join(UPDATING), false, Duration::ZERO).await {
+                let _ = tokio::fs::remove_dir_all(abandoned).await;
+            }
         }
-        true
+        self.install_ready().await;
+    }
+
+    /// The [`READY`] copy, if there is one, takes the binary's place, unless a download is using it: then
+    /// the next download tries.
+    async fn install_ready(&self) {
+        let ready = self.dir().join(READY);
+        if !ready.exists() {
+            return;
+        }
+        let installed = match lock(self.dir().join(IN_USE), false, LOCK_WAIT).await {
+            Ok(Some(_nobody_else)) => std::fs::rename(&ready, &self.bin),
+            Ok(None) => return tracing::info!(at_ms = crate::timeline::at_ms(), "yt-dlp is in use: the update waits for the next download"),
+            Err(error) => Err(error),
+        };
+        match installed {
+            Ok(()) => tracing::info!(at_ms = crate::timeline::at_ms(), "the updated yt-dlp is in place"),
+            // Another call may have put it in place in the meantime.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => tracing::warn!(at_ms = crate::timeline::at_ms(), %error, "cannot put the updated yt-dlp in place"),
+        }
     }
 }
 
@@ -365,7 +481,7 @@ impl AudioDownload for YtDlp {
     }
 
     async fn paused(&self) -> bool {
-        robot_pause(read_stamp(self.dir(), ROBOT_STAMP).await, unix_now())
+        downloads_paused(self.dir()).await
     }
 
     async fn download(&self, video_id: &str, dir: &Path) -> Result<PathBuf, FetchError> {
@@ -373,6 +489,7 @@ impl AudioDownload for YtDlp {
         if self.paused().await {
             return Err(FetchError::Robot);
         }
+        let began = unix_now();
         let files = audio_paths(dir, video_id);
         let partials = partial_files(&files);
         let result = self.run_download(&download_args(video_id, dir), self.limit, &partials, &files).await;
@@ -381,7 +498,8 @@ impl AudioDownload for YtDlp {
             (Ok(output), _) if output.robot() => FetchError::Robot,
             (Ok(output), _) if output.failed() => FetchError::Failed(output.error_text()),
             (Ok(_), Some(file)) => {
-                let _ = tokio::fs::remove_file(self.dir().join(ROBOT_STAMP)).await;
+                // Not the mark of a download refused while this one ran.
+                forget_robot(self.dir(), |refused| refused < began).await;
                 return Ok(file.clone());
             }
             (Ok(_), None) => FetchError::Failed(format!("yt-dlp wrote no {video_id}.webm or .m4a in {}", dir.display())),
@@ -395,8 +513,8 @@ impl AudioDownload for YtDlp {
     }
 }
 
-/// The yt-dlp the app keeps for its whole life, provisioned ([`YtDlp::new`]) by the first `download`,
-/// never earlier (`known` runs nothing). A failed provisioning is that call's error and
+/// The yt-dlp the app keeps for its whole life, provisioned ([`YtDlp::new`]) by the first `download`
+/// that is not paused, never earlier (`known` runs nothing). A failed provisioning is that call's error and
 /// leaves it unprovisioned: a session ends on that error, so each session tries at most once and the
 /// next session tries again.
 pub struct OnDemandYtDlp {
@@ -429,10 +547,13 @@ impl AudioDownload for OnDemandYtDlp {
     }
 
     async fn paused(&self) -> bool {
-        robot_pause(read_stamp(&self.dir, ROBOT_STAMP).await, unix_now())
+        downloads_paused(&self.dir).await
     }
 
     async fn download(&self, video_id: &str, dir: &Path) -> Result<PathBuf, FetchError> {
+        if self.paused().await {
+            return Err(FetchError::Robot);
+        }
         self.ytdlp.get().await?.download(video_id, dir).await
     }
 }

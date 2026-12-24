@@ -62,6 +62,12 @@ impl AudioFetcher for Recording {
         known
     }
 
+    async fn paused(&self) -> bool {
+        let paused = self.inner.paused().await;
+        println!("  paused -> {paused}");
+        paused
+    }
+
     async fn download(&self, video_id: &str, dir: &Path) -> Result<PathBuf, FetchError> {
         let at = Instant::now();
         let file = self.inner.download(video_id, dir).await;

@@ -106,6 +106,9 @@ mod tests {
         fn known(&self, _: &str) -> Result<Option<String>, FetchError> {
             Ok(None)
         }
+        async fn paused(&self) -> bool {
+            false
+        }
         async fn download(&self, _: &str, _: &Path) -> Result<PathBuf, FetchError> {
             unreachable!()
         }
