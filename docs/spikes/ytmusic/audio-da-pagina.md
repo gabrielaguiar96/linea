@@ -3,8 +3,9 @@
 **Sim, com limites.** No Linux, medido com o YouTube Music real e sem conta: a página entrega ao próprio `<video>` o mesmo
 áudio que o yt-dlp baixa, o `linea-sync` o decodifica, e o deslocamento entre os dois é de 0 ms do começo ao fim. Copiar não custa nada que se meça e a música não engasga. Os limites:
 
-1. **O áudio chega aos poucos**, a uns 2× a velocidade da música: a primeira correção de uma letra com tempo sai em
-   cerca de 1 s de música, mas uma letra **sem** tempo (que exige metade das linhas) só em 30 a 45 s.
+1. **O áudio chega aos poucos**, a uns 2× a velocidade da música. O ganho é não depender de um segundo download que o
+   YouTube recusa, **não a velocidade**: a primeira correção de uma letra com tempo sai entre 1 e 15 s de música, conforme
+   ela precise de 1 a 3 pedaços (pelo yt-dlp, 4 a 5 s), e uma letra **sem** tempo, que exige metade das linhas, só em 30 a 45 s.
 2. **O decodificador de hoje não serve como está**: lê o arquivo na ordem e ignora o tempo dos pacotes. Com um pulo no meio,
    ele põe o áudio no lugar errado sem dar erro.
 3. **macOS e Windows com o YouTube real não foram medidos.** O mecanismo passou nos dois, no CI e sem YouTube, mas ali a
@@ -48,18 +49,24 @@ Quanto a página já tem à frente do ponto que toca:
 
 ### Primeira correção
 
-O que é estimativa está dito. A transcrição vem de `docs/spikes/sync-gate/results/embed.md` (Linux, Vulkan, release: 0,57 a
+Os tempos da correção são **estimativa**, montada destas medidas: a sessão não foi ligada ao áudio da página. A regra de
+confiança corrige com 1 a 3 pedaços de 15 s (`docs/spikes/sync-gate/RESULTS.md`), e uma introdução sem voz pede mais. A transcrição vem de `docs/spikes/sync-gate/results/embed.md` (Linux, Vulkan, release: 0,57 a
 0,91 s o primeiro pedaço, já com o servidor pronto); o sinal é idêntico, então ela não muda.
 
 | | Pela página | Pelo yt-dlp |
 |---|---|---|
 | Áudio do primeiro pedaço (15 s) | 0,05 a 0,1 s, mais até 0,25 s da leitura seguinte | 2,7 e 3,8 s medidos hoje (a faixa inteira) |
 | Decodificar | cerca de 0,03 s (15 s de áudio) | 0,44 s (a faixa inteira) |
-| Primeira correção, letra com tempo (**estimativa**) | **cerca de 1 s** depois de a fonte nascer | cerca de 4 s; medido antes, 4,0 a 4,9 s |
-| O mesmo, com anúncio antes | cerca de 1 s de música | **pronta antes de a música começar** |
-| Letra sem tempo (metade das linhas) (**estimativa**) | **30 a 45 s** de música | 5 a 8 s |
+| Correção com 1 pedaço (áudio até 15 s) | **cerca de 1 s** depois de a fonte nascer | cerca de 4 s |
+| Com 2 pedaços (até 28 s) | cerca de 5 s (3 s no clipe) | cerca de 4,2 s |
+| Com 3 pedaços (até 41 s) | 10 a 15 s | cerca de 4,4 s; medidos antes, com a faixa daquele teste, 4,0 a 4,9 s |
+| Com anúncio antes | igual, contado do começo da música | **em geral pronta antes de a música começar** |
+| Letra sem tempo (metade das linhas) | **30 a 45 s** de música | 5 a 8 s |
 
-O ganho só existe se a sessão trabalhar por partes. Hoje ela baixa e decodifica a faixa inteira antes do primeiro pedaço
+A linha do anúncio vem do código, não de medida: a sessão começa com a faixa e a duração conhecidas
+(`start_pending_sync`, em `playback/hub.rs`), sem esperar o anúncio acabar.
+
+Nada disso existe sem a sessão trabalhar por partes. Hoje ela baixa e decodifica a faixa inteira antes do primeiro pedaço
 (`Session::audio`).
 
 ### Casos que quebram
@@ -76,7 +83,8 @@ O ganho só existe se a sessão trabalhar por partes. Hoje ela baixa e decodific
 | Próxima faixa carregada antes | Não apareceu: a fila é do Linea, e a página não sabe qual é a próxima. Com conta, a página tem fila própria: falta medir | Uma fonte que nunca foi da música pedida é descartada |
 
 **De quem é a fonte decide-se uma vez, quando o `SourceBuffer` nasce**, pelo `video_id` e pela classe `ad-showing`: certo
-em 19 de 19. Perguntar depois "o que está ligado agora" **erra**: por um instante o player já diz a música seguinte, ou
+em 19 de 19. A prova não é só o player: a duração de cada fonte bate (anúncios de 6 a 30 s, músicas com a duração delas), e o
+som de duas músicas bate com o do yt-dlp. Perguntar depois "o que está ligado agora" **erra**: por um instante o player já diz a música seguinte, ou
 o anúncio, com a fonte antiga ainda ligada (visto em 5 trocas de 3 sessões).
 
 ### Passagem para o Rust
@@ -109,13 +117,14 @@ próprio: **nunca** passa para o yt-dlp.
 |---|---|
 | Script da página (`ytmusic/audio.js`, ao lado do `page.js`) | Copiar os `appendBuffer` de áudio; carimbar cada fonte com `video_id` e "é anúncio" ao nascer; jogar fora anúncio e fonte de outra música; guardar até um teto e soltar o que foi entregue |
 | `ytmusic/driver.rs` | Quando puxar: só com uma sessão de sincronia querendo, um bloco por leitura. É o único que fala com a página |
-| `linea-sync/audio` | Um decodificador que recebe aos poucos: pacotes pelo tempo do Cluster, com início repetido, buraco e repetição; WebM/Opus e MP4/AAC. Nunca entra em pânico com bytes ruins, porque vêm de uma página |
+| `linea-sync/audio` | Um decodificador que recebe aos poucos: pacotes pelo tempo do Cluster, com início repetido, buraco e repetição. WebM/Opus está provado na sonda; MP4/AAC por tempo (`tfdt`) falta fazer. Nunca entra em pânico com bytes ruins, porque vêm de uma página |
 | `linea-sync/session` | O pedaço seguinte só sai do que já chegou; sem nada novo, espera. Termina quando a música acaba, mesmo sem a faixa inteira, e guarda as palavras do que ouviu |
 | `app_state.rs` | A regra acima, num lugar só |
 
 O yt-dlp continua sendo o único caminho para Spotify, Apple Music, navegador e os demais.
 
-**A decidir pelo dono:** a letra sem tempo passa a sincronizar em 30 a 45 s de música, em vez de 5 a 8 s. Não há como encurtar
+**A decidir pelo dono:** a letra sem tempo passa a sincronizar em 30 a 45 s de música, em vez de 5 a 8 s, e uma letra com tempo
+que precise de 3 pedaços, em 10 a 15 s. Não há como encurtar
 isso sem um segundo download.
 
 ## Riscos
@@ -130,15 +139,15 @@ isso sem um segundo download.
 
 ## Nos três sistemas
 
-**Medido no CI, sem YouTube** (macOS 15 com WKWebView 27.2 e Windows com WebView2 158): o mesmo ensaio do Linux,
+**Medido no CI, sem YouTube** (macOS 15, com o Safari 27.2 instalado, versão do WebKit não lida; Windows com WebView2 158): o mesmo ensaio do Linux,
 `MediaSource` de verdade com áudio inventado. Prova o mecanismo (copiar, puxar, decodificar), não o que o YouTube faz lá.
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
 | YouTube Music real | **sim, medido** | falta | falta |
-| Script de início antes de qualquer script da página | sim | sim | sim |
+| Gancho no lugar antes do primeiro `addSourceBuffer` | sim | sim | sim |
 | WebM/Opus: 0 ms e semelhança 1,0000 | sim | sim | sim |
-| MP4/AAC pelo decodificador de hoje | sim, 21 ms atrasado (o começo que o AAC acrescenta) | igual | igual |
+| MP4/AAC, só contíguo desde o início, pelo decodificador de hoje | sim, 21 ms atrasado (o começo que o AAC acrescenta) | igual | igual |
 | Pulo, repetição, início repetido, fonte adiantada, erro da página que volta igual | sim | sim | sim |
 | `ManagedMediaSource` | existe; copiado igual | existe; copiado igual | não existe |
 | `MediaSource` em Worker | não existe | **existe**: nada é copiado, e a sonda percebe (`srcObject` é `MediaSourceHandle`) | **existe**: igual ao macOS |
@@ -158,10 +167,11 @@ isso sem um segundo download.
   cerca de metade da música menos 30 s.
 
 **Falta medir no Mac e no Windows**, com o YouTube real: se a página usa Worker; se usa `ManagedMediaSource` (Mac); o formato; a
-folga à frente; no Mac, com a conta, se a página cria a fonte da próxima música da fila dela antes da hora; e uma música
-inteira com a janela escondida.
+folga à frente; e o ritmo com a janela minimizada, que também não foi medido no Linux (o Xvfb da sonda não tem gerenciador de
+janelas). A receita cobre isso tudo. **Não cobre** a fila da própria página, que só existe com a conta: se ela cria a fonte da
+próxima música antes da hora só se vê usando o app com a conta.
 
-**A receita** (abre a janela do Linea e **toca som**; no Mac do dono, só quando ele quiser; 2 carregamentos, 2 a 5 minutos):
+**A receita** (abre a janela do Linea e **toca som**; no Mac do dono, só quando ele quiser; 2 carregamentos, 3 a 6 minutos):
 
 ```sh
 gh run download <run do workflow spike-page-audio> -n page-audio-macOS -D <pasta>      # ou page-audio-Windows

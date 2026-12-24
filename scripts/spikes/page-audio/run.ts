@@ -4,7 +4,7 @@
 //
 //   sh scripts/headless/run-linux.sh "bun scripts/spikes/page-audio/run.ts OUT STEP…"      (env.sh has the rest)
 //
-// Steps: choose:ID:DURATION_S  add:ID:DURATION_S (to Linea's queue)  song:ID (what the next steps wait for)  until:S[:LIMIT_S]  seek:S  sleep:S  ended[:LIMIT_S]  copy:0|1  block:BYTES  bulk:MB:BYTES  quality:read|LEVEL  ref:ID (yt-dlp)
+// Steps: choose:ID:DURATION_S  add:ID:DURATION_S (to Linea's queue)  song:ID (what the next steps wait for)  until:S[:LIMIT_S]  seek:S  minimize (needs a window manager)  sleep:S  ended[:LIMIT_S]  copy:0|1  block:BYTES  bulk:MB:BYTES  quality:read|LEVEL  ref:ID (yt-dlp)
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../../tools/linea-ctl";
@@ -121,7 +121,11 @@ for (const step of steps) {
   else if (name === "until") await until(step, Number(args[1] ?? 420), (e) => e.state === 1 && (e.onS ?? 0) >= Number(args[0]) && (e.onS ?? 0) < Number(args[0]) + 30);
   else if (name === "ended") await until(step, Number(args[0] ?? 420), (e) => e.state === 0 || e.state === 5, true);
   else if (name === "seek") await run(["action", "seek", String(Number(args[0]) * 1000)], { port });
-  else if (name === "sleep") await Bun.sleep(Number(args[0]) * 1000);
+  else if (name === "minimize") {
+    await run(["window", "--minimize"], { port });
+    await Bun.sleep(1000);
+    say("the page is hidden:", await page("document.hidden"));
+  } else if (name === "sleep") await Bun.sleep(Number(args[0]) * 1000);
   else if (name === "copy") await page(`(__paudio.state.copy = ${args[0] === "1"})`);
   else if (name === "block") block = Number(args[0]);
   // MB of made-up audio pulled by blocks of the size given, while the page plays; the loop is out of the way.
