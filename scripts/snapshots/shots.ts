@@ -24,7 +24,7 @@ export type Shot = {
   optics: OpticGroup[];
   /** What the shot's DOM must show that no pixel says (`domFailures`): a look, an accessible name, a missing control. */
   dom?: DomFact[];
-  /** The column's next line: whole above the bottom fade with this many aux lines, or gone (`nextLineFailures`). */
+  /** The column's next line: whole above the bottom fade with this many aux lines, or melting at the end (`nextLineFailures`). */
   next?: NextLine;
   /**
    * How many rows the line above the current one wraps to, for a shot made for it (`aboveLineFailures`, which
@@ -107,10 +107,13 @@ export const SHOTS: Shot[] = [
   // The next line's text and its two aux lines, whole.
   { fixture: "playing-aux", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK, next: { aux: 2 } },
   { fixture: "playing-nocover", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
-  // A current line on six rows, and the next one still whole under it (with no room it is gone: `look.test.ts`).
+  // A current line on six rows, and the next one still whole under it (with no room it melts: `playing-square`).
   { fixture: "playing-long", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, next: { aux: 0 } },
   // A current line on three rows: the fade starts under the next line, the air above the block shrinks.
   { fixture: "playing-three-rows", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, next: { aux: 0 } },
+  // The owner's window of 2026-12-24, as wide as tall: every line on two or three rows of the biggest type. The lines go from
+  // the top bar to the bottom block, and melt at both ends.
+  { fixture: "playing-square", width: 600, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, next: "melts" },
   { fixture: "playing-rtl", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, next: { aux: 0 } },
   // The first line current (nothing above it): in the slot above the anchor, the second line at it.
   { fixture: "playing-first", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, first: "slot" },

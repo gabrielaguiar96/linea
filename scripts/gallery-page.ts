@@ -80,6 +80,7 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "playing-queue-empty": YT_BELOW,
   "playing-wide-queue": YT_BELOW,
   "playing-three-rows": COLUMN,
+  "playing-square": COLUMN,
   "playing-wide-1280x800": WIDE,
   "playing-wide-1440x900": WIDE,
   "playing-wide-search-640": SEARCH,

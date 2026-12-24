@@ -758,10 +758,9 @@ export const NEXT_SLACK = 2;
  *   wraps, or carries aux rows) takes the air above the block first.
  * - A line after the next one that reaches into the fade is hidden whole (`hidden`): the reference's line
  *   after the next starts in the fade, so the column shows four lines.
- * - A next line whose text cannot end above the scroller's end (a current line so tall that the next one
- *   crosses it) is hidden whole, with every line after it, under the default fade, which stops short of the
- *   current line.
- * `null` when there is no next line or its top is above the view (a hand scroll): the default rules hold.
+ * `null` when there is no next line, its top is above the view (a hand scroll), or its text cannot end above the
+ * scroller's end: hidden whole, it left a hole as tall as the rows that do fit (the owner's, 2026-12-24: "where is the
+ * next line?"). It melts there instead, by the rule of the other forms (`openEnd`).
  */
 export function columnBottom(
   lines: { top: number; height: number; aux?: boolean }[][],
@@ -777,10 +776,7 @@ export function columnBottom(
   const after = (from: number, start: number) =>
     lines.flatMap((line, index) => (index >= from && line.some((row) => row.top < end && bottomOf(row) > start + 0.5) ? [index] : []));
   const textEnd = Math.max(...own.map(bottomOf));
-  if (textEnd - NEXT_SLACK > end) {
-    const room = next > 0 ? end - Math.max(...lines[next - 1].map(bottomOf)) : fade;
-    return { bottom: Math.max(0, Math.min(fade, Math.floor(room))), aux: 0, hidden: after(next, -Infinity) };
-  }
+  if (textEnd - NEXT_SLACK > end) return null;
   let kept = textEnd;
   let aux = 0;
   for (const row of rows.filter((one) => one.aux)) {

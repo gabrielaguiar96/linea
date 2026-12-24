@@ -184,7 +184,7 @@ function columnPlaces(asked: Asked): Placed {
     centred: true,
     anchor: COLUMN_ANCHOR,
     anchorEdge: "middle",
-    fillAbove: false,
+    fillAbove: true,
     end: columnLyricsEnd(room.height - band),
   });
   return {
