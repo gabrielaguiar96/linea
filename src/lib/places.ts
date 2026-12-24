@@ -12,7 +12,7 @@ import { SYNC_PILL_BAND } from "./syncPill";
 
 /** The surfaces drawn with the same pieces; nothing playing and no lyrics are screens of their own. */
 export type PlayingSurface = Extract<Surface, "column" | "wide" | "youtube" | "bar">;
-export const isPlaying = (surface: Surface): surface is PlayingSurface => surface !== "idle" && surface !== "nolyrics";
+export const isPlaying = (surface: Surface): surface is PlayingSurface => surface === "column" || surface === "wide" || surface === "youtube" || surface === "bar";
 
 /** What is drawn: a wide window with no room for its cover draws the column. */
 export type Shown = "column" | "wide" | "clip" | "bar";

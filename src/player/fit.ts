@@ -4,14 +4,18 @@ import { BESIDE_MIN_WIDTH, PLAYER_MIN_SIZE, belowMinHeight, besideHeight, isBesi
 
 export type Size = { width: number; height: number };
 
-/** The width beside the video whose fitted height is `height`, the nearest to `near`. */
+const hugged = (width: number): Size => ({ width, height: besideHeight(width) });
+
+/** The width beside the video whose fitted height is `height` (or 1 to 3 px over: a step of the controls' scale), the
+ *  nearest to `near`. */
 function besideWidth(height: number, near: number): number {
-  // `besideHeight` never goes down and never skips a height as the width grows, so some width has it, from the
-  // shortest window (423) up; several can (760 to 832 all have 423), and the nearest one moves the least.
+  // `besideHeight` never goes down as the width grows; several widths can have one height, and the nearest one moves
+  // the least.
+  const to = Math.max(height, besideHeight(BESIDE_MIN_WIDTH));
   let low = near;
-  while (low > 760 && besideHeight(low) > height) low -= 1;
+  while (low > BESIDE_MIN_WIDTH && besideHeight(low) > to) low -= 1;
   let high = low;
-  while (besideHeight(high) < height) high += 1;
+  while (besideHeight(high) < to) high += 1;
   return high;
 }
 
@@ -49,7 +53,7 @@ export function fitPlayer(from: Size, to: Size, room: Size): Size {
     fitted = { width, height: Math.max(least, Math.min(height, Math.floor(room.height))) };
   } else {
     const onlyHeight = Math.abs(to.width - from.width) <= 1 && Math.abs(to.height - from.height) > 1;
-    fitted = onlyHeight && isBeside(from.width, from.height) ? { width: besideWidth(height, width), height } : { width, height: besideHeight(width) };
+    fitted = onlyHeight && isBeside(from.width, from.height) ? hugged(besideWidth(height, width)) : { width, height: besideHeight(width) };
   }
   return within(fitted, room) ? fitted : biggest(fitted.width, room);
 }

@@ -6,6 +6,7 @@
  * Só dev: entra por `?fixture=<nome>&tone=<tom>` na URL da janela.
  */
 
+import type { HomeItem, HomeState } from "../home/home";
 import { instrumentalDisplayLines } from "./instrumental";
 import type { PlayerStatus, QueueItem, SearchResult, SyncStatus } from "./state";
 
@@ -206,7 +207,9 @@ export type PfbFixture = {
    * quem escolhe o componente é o App — e no fixture não há `resize` para
    * derivar dele com confiança.
    */
-  surface?: "oneColumn" | "twoColumn" | "dock" | "youtube" | "idle";
+  surface?: "oneColumn" | "twoColumn" | "dock" | "youtube" | "idle" | "home";
+  /** O Início, sem rede. */
+  home?: HomeState;
   /** A letra tem tempo (padrão `true`); sem tempo, nenhuma linha fica destacada. */
   synced?: boolean;
   /** A sincronia pelo áudio em curso (o selo "Sincronizando", com o passo no rótulo); sem ela, nenhuma. */
@@ -365,6 +368,42 @@ const NOTHING: Pick<PfbFixture, "title" | "artist" | "cover" | "lines" | "hasTra
   currentLineId: "",
 };
 
+/** Um cartão do Início; `list`: um álbum ou uma playlist. */
+const HOME_ITEM = (id: string, title: string, cover: string | null, list?: string): HomeItem => ({
+  opens: list === undefined ? { type: "video", videoId: id, kind: "song" } : { type: "collection", id },
+  title,
+  detail: list ?? "Josh Woodward",
+  thumbnailUrl: cover,
+});
+const HOME_SHELVES: HomeState = {
+  signedIn: false,
+  fresh: true,
+  more: false,
+  error: null,
+  shelves: [
+    {
+      title: "Escolhas rápidas",
+      items: [
+        HOME_ITEM("lineaplay01", "Gravity", COVERS.dark),
+        HOME_ITEM("lineasong01", "Saboteurs, um título comprido demais para caber", COVERS.standardDeviations),
+        HOME_ITEM("lineaplay02", "Space Camp", COVERS.perAspera),
+        HOME_ITEM("lineablock1", "The Key", COVERS.addressedToTheStars),
+        HOME_ITEM("lineasong02", "Let It In", COVERS.ashes),
+      ],
+    },
+    {
+      title: "Álbuns para você",
+      items: [
+        HOME_ITEM("OLAK5uy_a", "Ashes", COVERS.ashes, "Álbum • Josh Woodward"),
+        HOME_ITEM("OLAK5uy_b", "The Beautiful Machine", COVERS.light, "Álbum • Josh Woodward"),
+        HOME_ITEM("PLlinea", "Manhã de sol", null, ""),
+        HOME_ITEM("OLAK5uy_c", "Dirty Wings", COVERS.dark, "Álbum • Josh Woodward"),
+      ],
+    },
+  ],
+};
+const HOME_BASE: Omit<PfbFixture, "name"> = { ...BASE, cover: null, title: "", artist: "", lines: [], hasTrack: false, surface: "home", home: HOME_SHELVES };
+
 export const PFB_FIXTURES: Record<string, PfbFixture> = {
   /** Tocando, na coluna (tela 1, 380×600): a letra grande à esquerda e o bloco de baixo. */
   "playing-column": { ...BASE, name: "playing-column", cover: COVERS.dark },
@@ -471,6 +510,12 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   /** A barra travada sem música: capa vazia, "Nada tocando" e só o expandir. */
   "dock-idle": { ...BASE, name: "dock-idle", cover: null, title: "", artist: "", hasTrack: false, surface: "dock" },
   /** Nada tocando (tela 5, 320×528): a capa vazia, os dois textos e o botão do YouTube. */
+  /** O Início: as prateleiras, com uma música tocando, entrando, falhou e ainda sem nada. */
+  home: { ...HOME_BASE, name: "home" },
+  "home-song": { ...HOME_BASE, name: "home-song", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true },
+  "home-signed-in": { ...HOME_BASE, name: "home-signed-in", home: { ...HOME_SHELVES, signedIn: true } },
+  "home-failed": { ...HOME_BASE, name: "home-failed", home: { ...HOME_SHELVES, shelves: [], error: "network" } },
+  "home-loading": { ...HOME_BASE, name: "home-loading", home: { ...HOME_SHELVES, shelves: [] } },
   idle: { ...BASE, name: "idle", cover: null, title: "", artist: "", lines: [], hasTrack: false, surface: "idle" },
   /** Sem letra (tela 6, 320×528): a capa nítida no topo, os ícones sobre ela, e "Sem letra para esta música". */
   nolyrics: { ...BASE, name: "nolyrics", cover: COVERS.dark, title: "Let It In", positionMs: 48_000, durationMs: 230_000, lines: [], lyricsPhase: "none" },

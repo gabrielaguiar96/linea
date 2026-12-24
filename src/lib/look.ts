@@ -158,12 +158,10 @@ export const LYRICS = {
    */
   youtubePadX: 16,
   /**
-   * The size at a width: `px` when the measure is `width`. `youtubeStack`, in a window with the controls stacked, its 28 px in
-   * the 320 px panel of 960 × 600 and 37 in the 432 of 1440 × 900 (lote 3, B).
+   * The size at a width: `px` when the measure is `width`.
    */
   refs: {
     column: { width: 380, px: 30 },
-    youtubeStack: { width: 324, px: 28 },
     youtubeBelow: { width: 520, px: 24 },
   },
 } as const;

@@ -4,7 +4,7 @@
   import type { FormButtons } from "../lib/forms";
   import type { QueueItem, QueueOp, SearchResult } from "../lib/state";
   import type { Panels } from "./panels.svelte";
-  import PlayerChrome, { REGULAR_GROUPS } from "./PlayerChrome.svelte";
+  import PlayerChrome from "./PlayerChrome.svelte";
   import QueuePanel from "./QueuePanel.svelte";
   import SearchPanel from "./SearchPanel.svelte";
   import { SEARCH_FIELD } from "./searchFit";
@@ -23,6 +23,7 @@
     width,
     idle,
     forms,
+    onHome,
     onHide,
     onMinimize,
     onChoose,
@@ -38,6 +39,7 @@
     idle: boolean;
     /** The window's forms and the choice between the cover and the clip (App's). */
     forms: FormButtons | null;
+    onHome?: () => void;
     onHide: () => void;
     onMinimize: () => void;
     /** A result of the search: it plays at once, in the form the window is in. */
@@ -63,7 +65,7 @@
 {/if}
 <!-- Across the window, above the lyrics, whose rectangle starts under it (`columnLayout`). -->
 <div class="chrome" style:width="{width}px" style:height="{TOP_BAR.height}px" data-regular-chrome>
-  <PlayerChrome {panel} groups={REGULAR_GROUPS} onPanel={(next) => panels.press(next)} {onHide} {onMinimize} {forms} />
+  <PlayerChrome {panel} onPanel={(next) => panels.press(next)} {onHide} {onMinimize} {onHome} {forms} />
 </div>
 
 {#snippet body()}

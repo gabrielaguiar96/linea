@@ -27,6 +27,7 @@ use tokio::sync::mpsc;
 use crate::player::frame::{FrameApi, FrameServer};
 use crate::player::store;
 use crate::player::window::WindowWatch;
+use crate::ytmusic::home::Home;
 use crate::ytmusic::{Engine, Site, Storage};
 
 pub const STATE_EVENT: &str = "linea://state";
@@ -47,6 +48,8 @@ pub struct AppContext {
     pub player: Arc<YouTubePlayer>,
     /// The player's engine: the YouTube Music page, or with `LINEA_YT_FAKE=1` the frame.
     pub engine: Option<Engine>,
+    /// Linea's Home, which the page fills.
+    pub home: Home,
     /// The player's frame, on its own port for the app's whole life; `None` when the player is the page.
     pub frame: Option<FrameServer>,
     /// YouTube Music's search, in the system's language: the 🔍's (the sync has its own, `linea_sync::fetch::SearchedAudio`).
@@ -235,6 +238,7 @@ impl AppContext {
             router,
             player,
             engine,
+            home: Home::new(linea_core::cache_root().join("home.json")),
             frame,
             youtube_music,
             window_watch: WindowWatch::default(),

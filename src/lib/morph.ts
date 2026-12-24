@@ -1,5 +1,5 @@
 // The one spring that takes the window from a form to another: every measure of every piece goes with it, so they all
-// move together. In closed form, so a frame that comes late is only drawn later, never somewhere else; interrupted, a
+// move together. In closed form, so where a piece is depends on the time alone, not on how many frames there were; interrupted, a
 // new one starts from where each measure is, at the speed it has.
 
 /** The owner's, from the approved preview (`docs/specs/assets/modos-da-janela.html`). */

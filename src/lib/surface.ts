@@ -6,7 +6,7 @@ import { isDockSurface } from "./dock";
 import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
 import type { LyricsStatus } from "./state";
 
-export type Surface = "idle" | "column" | "wide" | "bar" | "nolyrics" | "youtube";
+export type Surface = "idle" | "home" | "column" | "wide" | "bar" | "nolyrics" | "youtube";
 
 export interface SurfaceInput {
   width: number;
@@ -16,9 +16,12 @@ export interface SurfaceInput {
   dockLocked: boolean;
   /** Two columns show the clip of Linea's player (`twoColumnsOf`). */
   clip: boolean;
+  /** The person is at Linea's Home. */
+  home: boolean;
 }
 
 /**
+ * - at Linea's Home: `home`, whatever plays;
  * - nothing playing: the locked bar stays a bar, otherwise `idle`;
  * - short (≤ 220 px) or the bar locked: `bar` (with or without lyrics);
  * - two columns, from 640 px (`WIDTH_TWO_COLUMN_MIN`), with the clip: `youtube`, with or without lyrics;
@@ -26,6 +29,7 @@ export interface SurfaceInput {
  * - otherwise by the width: `wide` in two columns, `column` before.
  */
 export function surfaceFor(input: SurfaceInput): Surface {
+  if (input.home) return "home";
   if (!input.hasTrack) return input.dockLocked ? "bar" : "idle";
   if (isDockSurface(input.height, input.dockLocked)) return "bar";
   const two = input.width >= WIDTH_TWO_COLUMN_MIN;
@@ -64,6 +68,7 @@ export function playerSizeToKeep(size: Size, min: Size): [number, number] {
  * Whether the window should be the fixed mini-player; `null` when the rule decides nothing and the
  * window keeps the size it has:
  * - with the clip in two columns, which has a screen without lyrics too;
+ * - at Home it never is;
  * - before the saved settings arrive (`settingsLoaded`): until then a locked bar reads as unlocked, and
  *   a decision could pin the bar inside the mini-player's size;
  * - while the lyrics resolve: the window changes once, when the outcome is known (found: the size from
@@ -73,6 +78,7 @@ export function playerSizeToKeep(size: Size, min: Size): [number, number] {
  */
 export function compactFor(surface: Surface, lyricsPhase: string, settingsLoaded: boolean): boolean | null {
   if (surface === "youtube" || !settingsLoaded) return null;
+  if (surface === "home") return false;
   if (surface === "idle") return true;
   if (lyricsPhase === "resolving") return null;
   return wantsCompact(lyricsPhase, false, surface === "bar");

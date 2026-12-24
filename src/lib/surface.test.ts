@@ -9,11 +9,13 @@ import {
 import { PLAYER_MIN_SIZE, playerLayout, playerMinSize } from "../player/layout";
 import { toControl } from "./surfaceAction";
 
-const found = { phase: "found" as const, hasTrack: true, dockLocked: false, clip: false };
+const found = { phase: "found" as const, hasTrack: true, dockLocked: false, clip: false, home: false };
 
 describe("surface", () => {
   test("surface_for covers every surface", () => {
     expect(surfaceFor({ ...found, hasTrack: false, width: 600, height: 600 })).toBe("idle");
+    // Home is where the person went, whatever plays and in whatever size.
+    for (const now of [{}, { hasTrack: false }, { clip: true }]) expect(surfaceFor({ ...found, ...now, home: true, width: 712, height: 200 })).toBe("home");
     expect(surfaceFor({ ...found, width: 420, height: 640 })).toBe("column");
     expect(surfaceFor({ ...found, width: 820, height: 480 })).toBe("wide");
     expect(surfaceFor({ ...found, width: 600, height: 90 })).toBe("bar");

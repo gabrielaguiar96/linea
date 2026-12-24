@@ -17,8 +17,9 @@ export type PlayerLayout = {
   video: Rect;
   strip: Rect;
   /**
-   * The strip's shape: `row`, the title and the transport on one line over the progress; `stack`, as side by
-   * side, the title, the artist, the progress and the transport centred under it.
+   * The strip's shape: `stack`, as with the cover in two columns, the title, the artist, the progress and the transport
+   * centred under it; `row`, where the height has no room for that, the title and the transport on one line over the
+   * progress.
    */
   stripShape: "row" | "stack";
   /** How much the stack's type and controls grow with the video, 1 to `STACK_SCALE_MAX`; 1 in a row. */
@@ -92,11 +93,11 @@ export const BESIDE_BOTTOM = 20;
 export const EMPTY_BAND_MAX = 0.1;
 
 /** The mode's smallest window where it follows its content after a drag: 480 wide, and the shortest one beside
- *  the video (`besideHeight(760)`). Below the video the height goes back to `belowMinHeight` when the border is
+ *  the video at `BESIDE_MIN_WIDTH` with its controls in a row (the window grows to `besideHeight` as the border is let go). Below the video the height goes back to `belowMinHeight` when the border is
  *  released (`fit.ts`). */
 export const PLAYER_MIN_SIZE = { width: 480, height: 423 } as const;
 /** The mode's first size, until the owner resizes it (`lastPlayerSize`): it hugs its content. */
-export const PLAYER_DEFAULT_SIZE = { width: 960, height: 480 } as const;
+export const PLAYER_DEFAULT_SIZE = { width: 960, height: 530 } as const;
 
 /** The smallest video the mode shows (YouTube's minimum embed size). */
 export const VIDEO_MIN = { width: 480, height: 270 } as const;
@@ -126,10 +127,10 @@ export function videoFits(video: Rect): boolean {
  *  keeps its 480 × 270. */
 export const BELOW_PANEL_MIN = 146;
 /**
- * The panel beside the video: 36% of the window over a row, 30% over a stack (the video grows), 320 to 440.
+ * The panel beside the video: 36% of the window, 320 to 440.
  * It gives way to 320 for the height to be filled, and to 248 where 320 would still leave an empty band.
  */
-const PANEL_SHARE = { row: 0.36, stack: 0.3 } as const;
+const PANEL_SHARE = 0.36;
 const PANEL_MIN = 320;
 const PANEL_MAX = 440;
 const PANEL_FLOOR = 248;
@@ -173,16 +174,24 @@ const video16x9 = (width: number) => Math.round((width * 9) / 16);
 /** The panel's most, beside: the video keeps its 480 and 16 px on each side. */
 const panelRoom = (width: number) => width - VIDEO_MIN.width - 2 * VIDEO_INSET_MAX;
 
-const panelShare = (width: number, shape: "row" | "stack") =>
-  Math.min(clamp(Math.round(width * PANEL_SHARE[shape]), PANEL_MIN, PANEL_MAX), panelRoom(width));
+const panelShare = (width: number) =>
+  Math.min(clamp(Math.round(width * PANEL_SHARE), PANEL_MIN, PANEL_MAX), panelRoom(width));
 
 /** Below the video, 16 px on each side of it where the window has room for them and the 480. */
 const insetBelow = (width: number) => (width - VIDEO_MIN.width >= 2 * VIDEO_INSET_MAX ? VIDEO_INSET_MAX : 0);
 
-/** The height that hugs the content beside the video: bar, video, gap, strip and 20 px. 480 at 960 wide. */
+/** The stack at `scale`: its gap and its block, in whole pixels. */
+function stackAt(scale: number): { gap: number; height: number } {
+  const gap = Math.round(STRIP_GAP.stack * scale);
+  return { gap, height: gap + Math.ceil(STACK_HEIGHT * scale) };
+}
+/** The scale of the stack under a video this wide, where the height holds it. */
+const stackScale = (videoWidth: number) => clamp(Math.floor((videoWidth / STACK_VIDEO_REF) * 100) / 100, 1, STACK_SCALE_MAX);
+
+/** The height that hugs the content beside the video: bar, video, the whole stack and 20 px. 530 at 960 wide. */
 export function besideHeight(width: number): number {
-  const video = video16x9(width - panelShare(width, "row") - 2 * VIDEO_INSET_MAX);
-  return TOP_BAR.height + video + STRIP_GAP.beside + STRIP_HEIGHT + BESIDE_BOTTOM;
+  const video = width - panelShare(width) - 2 * VIDEO_INSET_MAX;
+  return TOP_BAR.height + video16x9(video) + stackAt(stackScale(video)).height + BESIDE_BOTTOM;
 }
 
 /**
@@ -213,21 +222,14 @@ export function isBeside(width: number, height: number): boolean {
   return width >= BESIDE_MIN_WIDTH && width / Math.max(1, height) >= BESIDE_RATIO && height < belowMinHeight(width);
 }
 
-/** The stack at `scale`: its gap and its block, in whole pixels. */
-function stackAt(scale: number): { gap: number; height: number } {
-  const gap = Math.round(STRIP_GAP.stack * scale);
-  return { gap, height: gap + Math.ceil(STACK_HEIGHT * scale) };
-}
-
 type Beside = { panel: number; video: { width: number; height: number }; shape: "row" | "stack"; scale: number; gap: number; strip: number };
 
 /**
  * Beside the video, for `free` px under the bar of a window `height` tall. One order:
- * - `row`, at the window's fitted height: the panel at 36%. In a taller window the panel gives way, to 320,
- *   and the video grows into it; in a shorter one the height bounds the video and the panel takes the
- *   width it leaves;
- * - `stack`, as soon as the whole stack fits under the video with the panel at 30%: the scale goes with the
- *   video (`STACK_VIDEO_REF`), no more than fits;
+ * - `stack`, at the window's fitted height and above, the panel at 36%: the scale goes with the video
+ *   (`STACK_VIDEO_REF`), no more than fits;
+ * - `row`, under it, where the stack does not fit: the height bounds the video and the panel takes the width it leaves;
+ *   with some to spare the panel gives way, to 320, and the video grows into it;
  * - where a stack still leaves more than a third above and two thirds below within `EMPTY_BAND_MAX`, and only
  *   as far as that asks: the panel gives way to 320, then the scale goes to 1.25, then the panel to 248,
  *   and the last few px (at most 12, at about 1250 × 955) go to the gap between the video and the title.
@@ -239,10 +241,11 @@ function besideParts(width: number, height: number, free: number): Beside {
   const yieldTo = (panel: number, floor: number, videoHeight: number) =>
     Math.max(Math.min(floor, panel), Math.min(panel, width - 2 * VIDEO_INSET_MAX - Math.ceil((videoHeight * 16) / 9)));
 
-  let panel = panelShare(width, "stack");
+  let panel = panelShare(width);
   if (free >= at(panel).height + stackAt(1).height + BESIDE_BOTTOM) {
-    const fits = (free - BESIDE_BOTTOM - at(panel).height) / (STRIP_GAP.stack + STACK_HEIGHT);
-    let scale = Math.max(1, Math.min(clamp(at(panel).width / STACK_VIDEO_REF, 1, STACK_SCALE_MAX), Math.floor(fits * 100) / 100));
+    const left = free - BESIDE_BOTTOM - at(panel).height;
+    const wanted = stackScale(at(panel).width);
+    let scale = stackAt(wanted).height <= left ? wanted : Math.max(1, Math.floor((left / (STRIP_GAP.stack + STACK_HEIGHT)) * 100) / 100);
     // The content's least height for the leftover, a third above and two thirds below, to stay in the limit.
     const least = Math.ceil(free - 1.5 * EMPTY_BAND_MAX * height);
     panel = yieldTo(panel, PANEL_MIN, least - stackAt(scale).height);
@@ -260,7 +263,6 @@ function besideParts(width: number, height: number, free: number): Beside {
   const bottom = clamp(free - strip - gap - VIDEO_MIN.height, 0, BESIDE_BOTTOM);
   const room = Math.max(0, free - strip - gap - bottom);
   const row = { shape: "row" as const, scale: 1, gap, strip: strip + gap };
-  panel = panelShare(width, "row");
   if (at(panel).height > room) {
     const video = fit16x9(widthOf(panel), room);
     return { ...row, panel: width - 2 * VIDEO_INSET_MAX - video.width, video };
@@ -411,7 +413,7 @@ export const BELOW_TYPE = { linesEm: 4.7, minPx: 22 } as const;
 export function lyricsText(layout: PlayerLayout): { padX: number; fontPx: number } {
   if (layout.mode === "beside") {
     const padX = LYRICS.youtubePadX;
-    return { padX, fontPx: layout.stripShape === "stack" ? lyricFontPx("youtubeStack", layout.panel.width) : besideFontPx(layout.panel.width - 2 * padX) };
+    return { padX, fontPx: besideFontPx(layout.panel.width - 2 * padX) };
   }
   const held = Math.max(BELOW_TYPE.minPx, (layout.panel.height - SYNC_PILL_BAND) / BELOW_TYPE.linesEm);
   return { padX: layout.text.left, fontPx: Math.min(lyricFontPx("youtubeBelow", layout.panel.width), held) };

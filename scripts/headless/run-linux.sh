@@ -49,6 +49,11 @@ case "$LINEA_SYNC_OFFLINE" in
   *) echo "LINEA_SYNC_OFFLINE must be 0 or 1 (got $LINEA_SYNC_OFFLINE)" >&2; exit 2 ;;
 esac
 export LINEA_CONTROL_PORT="${LINEA_CONTROL_PORT:-17900}"
+# Linea opens on its Home, and the page that fills it is the real YouTube Music unless one of its fakes is named. Only the
+# real-YouTube e2e goes there.
+if [ "$LINEA_SYNC_OFFLINE" = 1 ] && [ -z "${LINEA_YTMUSIC_URL:-}" ]; then
+  export LINEA_YT_FAKE=1
+fi
 if [ -n "${LINEA_LRCLIB_URL:-}" ] && [ -z "${LINEA_ITUNES_URL:-}" ]; then
   export LINEA_ITUNES_URL="$LINEA_LRCLIB_URL"
 fi

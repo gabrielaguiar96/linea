@@ -2,6 +2,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::player::{ItemSource, QueueItem};
+
 use super::music::{kind_of, video_type};
 use super::{largest, text_of, ResultKind, SearchError};
 
@@ -23,6 +25,25 @@ pub struct HomeItem {
     /// them is left out); for a collection, YouTube Music's own line ("Album • Artist").
     pub detail: String,
     pub thumbnail_url: Option<String>,
+}
+
+impl HomeItem {
+    /// The song or the video it is, as a queue item (its length is the player's to say); `Err`: it is the list of this id.
+    pub fn song(self) -> Result<QueueItem, String> {
+        match self.opens {
+            Opens::Collection { id } => Err(id),
+            Opens::Video { video_id, .. } => Ok(QueueItem {
+                video_id,
+                title: Some(self.title),
+                channel: Some(self.detail),
+                duration_ms: None,
+                thumbnail_url: self.thumbnail_url,
+                unplayable: None,
+                from: ItemSource::Innertube,
+                artists: Vec::new(),
+            }),
+        }
+    }
 }
 
 /// What a card plays.

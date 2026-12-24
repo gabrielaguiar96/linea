@@ -81,28 +81,28 @@ describe("player layout", () => {
     expect(BESIDE_BOTTOM).toBe(20);
     expect(EMPTY_BAND_MAX).toBe(0.1);
     expect(PLAYER_MIN_SIZE).toEqual({ width: 480, height: 423 });
-    expect(PLAYER_DEFAULT_SIZE).toEqual({ width: 960, height: 480 });
+    expect(PLAYER_DEFAULT_SIZE).toEqual({ width: 960, height: 530 });
   });
 
   test("beside_the_window_hugs_the_content", () => {
-    // Bar 48, video 327, gap 13, strip 72, bottom 20 (spec 10.1; lote 3, A).
-    expect(besideHeight(960)).toBe(480);
-    const layout = playerLayout(960, 480);
+    // Bar 48, video 327, gap 16, stack 119, bottom 20.
+    expect(besideHeight(960)).toBe(530);
+    const layout = playerLayout(960, 530);
     expect(layout).toMatchObject({
       mode: "beside",
       header: { x: 0, y: 0, width: 960, height: 48 },
       video: { x: 16, y: 48, width: 582, height: 327 },
-      strip: { x: 16, y: 375, width: 582, height: 85 },
-      stripShape: "row",
+      strip: { x: 16, y: 375, width: 582, height: 135 },
+      stripShape: "stack",
       scale: 1,
-      stripGap: 13,
+      stripGap: 16,
       // The lyrics use the whole height, from the bar to the window's bottom.
-      panel: { x: 614, y: 48, width: 346, height: 432 },
+      panel: { x: 614, y: 48, width: 346, height: 482 },
     });
     expect(layout.bands).toEqual([
-      { x: 0, y: 460, width: 614, height: 20 },
-      { x: 0, y: 48, width: 16, height: 412 },
-      { x: 598, y: 48, width: 16, height: 412 },
+      { x: 0, y: 510, width: 614, height: 20 },
+      { x: 0, y: 48, width: 16, height: 462 },
+      { x: 598, y: 48, width: 16, height: 462 },
     ]);
     expect(layout).not.toHaveProperty("backdrop");
   });
@@ -140,25 +140,25 @@ describe("player layout", () => {
   });
 
   test("a_window_that_cannot_change_puts_the_controls_under_the_progress", () => {
-    // 960 × 600 (lote 3, B): the panel at 320, the video 608 × 342, the stack 135; 75 left, a third above.
+    // 960 × 600: the panel at 346, the video 582 × 327, the stack 135; 90 left, a third above.
     const layout = playerLayout(960, 600);
     expect(layout).toMatchObject({
       mode: "beside",
-      video: { x: 16, y: 73, width: 608, height: 342 },
-      strip: { x: 16, y: 415, width: 608, height: 135 },
+      video: { x: 16, y: 78, width: 582, height: 327 },
+      strip: { x: 16, y: 405, width: 582, height: 135 },
       stripShape: "stack",
       scale: 1,
       stripGap: 16,
-      panel: { x: 640, y: 48, width: 320, height: 552 },
+      panel: { x: 614, y: 48, width: 346, height: 552 },
     });
-    expect(leftover(960, 600)).toEqual({ above: Math.floor(75 / 3), below: 50 });
-    // 1440 × 900: the panel 432, the video 976 wide, the type and the controls 1.25 times.
-    expect(playerLayout(1440, 900)).toMatchObject({ video: { width: 976, height: 549 }, stripShape: "stack", scale: 1.25, stripGap: 20, panel: { x: 1008, width: 432 } });
-    // Between the fitted height and the stack's, the panel gives way and the video grows, in a row.
+    expect(leftover(960, 600)).toEqual({ above: 30, below: 60 });
+    // 1440 × 900: the panel gives way to the video, the type and the controls 1.25 times.
+    expect(playerLayout(1440, 900)).toMatchObject({ video: { width: 975, height: 548 }, stripShape: "stack", scale: 1.25, stripGap: 20, panel: { x: 1007, width: 433 } });
+    // Too short for the stack with the 20 px under it (dragged, or a small screen), the controls go in a row, and the
+    // video grows into what is left over: the panel gives way.
     expect(playerLayout(960, 495)).toMatchObject({ stripShape: "row", video: { y: 48, width: 608, height: 342 }, panel: { width: 320 } });
-    // A stack only when all of it fits, with the 20 px under it: 342 + 135 + 20 = 497 under the bar.
-    expect(playerLayout(960, 544).stripShape).toBe("row");
-    expect(playerLayout(960, 545).stripShape).toBe("stack");
+    expect(playerLayout(960, 529).stripShape).toBe("row");
+    expect(playerLayout(960, 530).stripShape).toBe("stack");
   });
 
   test("a_window_wider_than_its_height_gives_the_width_to_the_panel", () => {
@@ -251,8 +251,8 @@ describe("player layout", () => {
       expect({ width, panel: playerLayout(width, besideHeight(width)).panel.width }).toEqual({ width, panel });
     }
     // The drawing's "janela média" (lote 3): 760 to 832 wide, one height.
-    expect(besideHeight(760)).toBe(423);
-    expect(besideHeight(832)).toBe(423);
+    expect(besideHeight(760)).toBe(473);
+    expect(besideHeight(832)).toBe(473);
   });
 
   test("video_never_smaller_than_480x270", () => {
@@ -326,15 +326,15 @@ describe("player layout", () => {
   });
 
   test("beside_the_current_line_rests_two_lines_under_the_pill", () => {
-    // Its top from the window's top, against the drawings (lote 3): 182 at 960 × 480, 207 at 799 × 423, 231 at
-    // 960 × 600, 369 at 1440 × 900. Two one-row lines and their gaps are 3.46 em: they always fit above it.
+    // Its top from the window's top, against the drawings (lote 3), in taller windows now: 182 for the one it opens in, 207 at 799
+    // wide, 231 at 960 × 600, 369 at 1440 × 900. Two one-row lines and their gaps are 3.46 em: they always fit above it.
     const fromTop = (width: number, height: number) => {
       const layout = playerLayout(width, height);
       const scroller = layout.panel.height - SYNC_PILL_BAND;
       expect(lyricsAnchorEdge(layout)).toBe("top");
       return layout.panel.y + SYNC_PILL_BAND + lyricsAnchor(layout) * scroller;
     };
-    for (const [width, height, drawn, off] of [[960, 480, 182, 14], [799, 423, 207, 14], [960, 600, 231, 14], [1440, 900, 369, 30]] as const) {
+    for (const [width, height, drawn, off] of [[960, 530, 182, 32], [799, 473, 207, 14], [960, 600, 231, 14], [1440, 900, 369, 30]] as const) {
       expect({ width, near: Math.abs(fromTop(width, height) - drawn) <= off, at: fromTop(width, height) }).toMatchObject({ width, near: true });
     }
     for (const [width, height] of grid()) {
@@ -344,7 +344,7 @@ describe("player layout", () => {
       expect({ size: [width, height], two: above >= besideTopEm(layout.panel.width) * lyricsText(layout).fontPx - 0.01 }).toEqual({ size: [width, height], two: true });
     }
     // The narrow panel's lines wrap: a one-row line and a two-row one with their gaps fit at 799, two on two at 760.
-    expect(besideTopEm(playerLayout(960, 480).panel.width)).toBe(3.5);
+    expect(besideTopEm(playerLayout(960, 530).panel.width)).toBe(3.5);
     expect(besideTopEm(playerLayout(799, 423).panel.width)).toBeGreaterThanOrEqual(3 * LYRICS.lineHeight + 2 * LYRICS.gapEm);
     expect(besideTopEm(playerLayout(760, 423).panel.width)).toBeGreaterThanOrEqual(4 * LYRICS.lineHeight + 2 * LYRICS.gapEm);
     // Below, the panel is under the video: the current line's middle rests mid-panel, as in the column.
@@ -377,7 +377,7 @@ describe("player layout", () => {
     expect(videoFits({ x: 0, y: 0, width: 480, height: 269 })).toBe(false);
     expect(videoFits({ x: 0, y: 0, width: 479, height: 270 })).toBe(false);
     expect(videoFits(playerLayout(PLAYER_MIN_SIZE.width, PLAYER_MIN_SIZE.height).video)).toBe(true);
-    expect(videoFits(playerLayout(960, 480).video)).toBe(true);
+    expect(videoFits(playerLayout(960, 530).video)).toBe(true);
   });
 
   test("below_the_lyrics_start_where_the_strip_text_does", () => {
@@ -395,13 +395,11 @@ describe("player layout", () => {
     expect(lyricsText(short).padX).toBe(103);
     // Tall enough, the type is the window's 750 alone.
     expect(lyricsText(playerLayout(750, 800)).fontPx).toBeCloseTo((24 * 750) / 520, 6);
-    // Beside: 16 px into the panel; the type 28 at the drawing's 960 × 480 (a 346 px panel), and in
-    // proportion to the panel's width on either side of it, never under 24; in the stack, 28 at ~320.
-    expect(lyricsText(playerLayout(960, 480))).toEqual({ padX: LYRICS.youtubePadX, fontPx: 314 / 12 });
+    // Beside: 16 px into the panel; the type a twelfth of the text's width (`LYRICS.em`), never under 24.
+    expect(lyricsText(playerLayout(960, 530))).toEqual({ padX: LYRICS.youtubePadX, fontPx: 314 / 12 });
     expect(lyricsText(playerLayout(1100, besideHeight(1100))).fontPx).toBeCloseTo(364 / 12, 6);
-    expect(lyricsText(playerLayout(760, 423)).fontPx).toBe(24);
-    expect(lyricsText(playerLayout(960, 600)).fontPx).toBeCloseTo((28 * 320) / 324, 6);
-    expect(lyricsText(playerLayout(1440, 900)).fontPx).toBeCloseTo((28 * 432) / 324, 6);
+    expect(lyricsText(playerLayout(760, 473)).fontPx).toBe(24);
+    expect(lyricsText(playerLayout(1440, 900)).fontPx).toBeCloseTo(401 / 12, 6);
   });
 
   test("beside_the_pill_sits_as_drawn_inside_its_band", () => {

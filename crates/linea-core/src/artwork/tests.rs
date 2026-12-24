@@ -52,8 +52,16 @@ fn song_art_on_yt3_is_a_thumbnail_and_lookalikes_are_not() {
     assert_eq!(kind_of("https://yt3.googleusercontent.com.evil.example/a"), None);
     assert_eq!(kind_of("https://evil.yt3.googleusercontent.com/a"), None, "that host only");
     assert_eq!(kind_of("https://googleusercontent.com/a"), None, "that host only");
-    assert_eq!(kind_of("https://lh3.googleusercontent.com/a"), None, "not measured in YouTube Music's answers");
     assert!(ArtworkFetchError::NotAllowed.to_string().contains("yt3.googleusercontent.com"));
+}
+
+/// The art of the Home's lists is on `lh3`: the same rule, and no other of Google's numbered hosts.
+#[test]
+fn a_lists_art_on_lh3_is_a_thumbnail_and_its_neighbours_are_not() {
+    assert_eq!(kind_of("https://lh3.googleusercontent.com/a=w544-h544-l90-rj"), Some(ImageKind::Thumbnail));
+    assert_eq!(kind_of("http://lh3.googleusercontent.com/a"), None, "https only");
+    assert_eq!(kind_of("https://lh4.googleusercontent.com/a"), None, "that host only");
+    assert_eq!(kind_of("https://lh3.googleusercontent.com.evil.example/a"), None);
 }
 
 #[tokio::test]
