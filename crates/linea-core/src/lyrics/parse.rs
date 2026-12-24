@@ -3,11 +3,12 @@
 
 use crate::types::{LyricLine, PlainLyricLine, TimedLyricLine};
 
+/// The timed lines in the order they are sung, whatever the file's: a line sung more than once may
+/// carry all its times (`[00:10.00][01:20.00]…`). Lines of the same time keep the file's order.
 pub fn parse_lrc_lines(input: &str) -> Vec<LyricLine> {
-    input
-        .lines()
-        .flat_map(parse_lrc_line)
-        .collect::<Vec<_>>()
+    let mut lines: Vec<TimedLyricLine> = input.lines().flat_map(parse_lrc_line).collect();
+    lines.sort_by_key(|line| line.timestamp_ms);
+    lines
         .into_iter()
         .enumerate()
         .map(|(index, mut line)| {
@@ -127,6 +128,15 @@ mod tests {
         assert_eq!(result.len(), 2);
         assert_eq!(result[0].text, "Repeated");
         assert_eq!(result[1].text, "Repeated");
+    }
+
+    #[test]
+    fn lines_come_in_the_order_they_are_sung() {
+        let result = parse_lrc_lines("[00:10.00][01:20.00]chorus\n[00:14.00][01:24.00]answer\n[00:14.00]echo\n[00:02.00]intro");
+        let sung: Vec<(u64, &str)> = result.iter().map(|l| (l.timestamp_ms.unwrap(), l.text.as_str())).collect();
+        // Two lines at 14 s: the file's order.
+        assert_eq!(sung, [(2_000, "intro"), (10_000, "chorus"), (14_000, "answer"), (14_000, "echo"), (80_000, "chorus"), (84_000, "answer")]);
+        assert_eq!(result[4].id, "80000-4-chorus", "the id counts the lines as they are sung");
     }
 
     #[test]
