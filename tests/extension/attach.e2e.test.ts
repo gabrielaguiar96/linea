@@ -32,6 +32,11 @@ const apart = (a: Rect, b: Rect) => Math.round(Math.max(Math.abs(a.x - b.x), Mat
 const SCALES = process.platform === "linux" ? [1, 1.5, 2] : [null];
 const PLACES = [[0, 40], [120, 90], [331, 57]] as const;
 const SIZES = [[640, 360], [1280, 720]] as const;
+// Of the browser's window beyond its video: its own bars at the tallest (tabs, address, bookmarks, Chrome for Testing's
+// notice), the page above the video, and some of it below.
+const AROUND = { width: 80, height: 270 };
+// Smaller than any screen here, or the system itself resizes the window after us.
+const OPENS = [900, 640] as const;
 
 describe.if(process.env.LINEA_EXTENSION_GATE === "1")("the attached window's gate", () => {
   let fake: WatchFake;
@@ -61,13 +66,13 @@ describe.if(process.env.LINEA_EXTENSION_GATE === "1")("the attached window's gat
     await browser.page.send("Browser.setWindowBounds", { windowId, bounds: wanted });
   };
   /** The report once the window has stopped: two in a row with the same numbers. */
-  const settled = async (what: string, wanted: (g: Geometry) => boolean) => {
+  const settled = async (what: string, wanted: (g: Geometry, fullscreen: boolean) => boolean) => {
     let before = "";
     return gate.until(what, (r) => {
       const now = JSON.stringify([r.geometry, r.atMs]);
       const same = before !== "" && JSON.stringify(JSON.parse(before)[0]) === JSON.stringify(r.geometry) && before !== now;
       before = now;
-      return same && wanted(r.geometry);
+      return same && wanted(r.geometry, r.fullscreen);
     });
   };
   const stripOver = (video: Rect, scale: number): Rect => {
@@ -78,13 +83,13 @@ describe.if(process.env.LINEA_EXTENSION_GATE === "1")("the attached window's gat
   for (const scale of SCALES) {
     for (const bookmarks of [false, true]) {
       test(`the_window_lies_on_the_video_at_${scale ?? "the_systems"}x${bookmarks ? "_with_the_bookmarks_bar" : ""}`, async () => {
-        const browser = await opened(scale, bookmarks, [1400, 900]);
+        const browser = await opened(scale, bookmarks, [...OPENS]);
         const errors: Record<string, number[]> = { strip: [], ...Object.fromEntries(Object.keys(FORMULAS).map((name) => [name, []])) };
         try {
-          await gate.until("the page is there", (r) => r.geometry.video !== null);
+          await settled("the page is there", (g) => g.video !== null);
           const screen = (await browser.page.evaluate<{ width: number; height: number }>("({ width: screen.availWidth, height: screen.availHeight })"))!;
           for (const [width, height] of SIZES) {
-            const window = { width: width + 80, height: height + 220 };
+            const window = { width: width + AROUND.width, height: height + AROUND.height };
             for (const [left, top] of PLACES) {
               // A video that is not whole on this screen is measured where there is room.
               if (left + window.width > screen.width || top + window.height > screen.height) {
@@ -119,7 +124,7 @@ describe.if(process.env.LINEA_EXTENSION_GATE === "1")("the attached window's gat
   }
 
   test("the_browser_keeps_the_focus_and_full_screen_is_told", async () => {
-    const browser = await opened(null, false, [900, 640]);
+    const browser = await opened(null, false, [...OPENS]);
     try {
       const { geometry } = await gate.until("the page is in front", (r) => r.focused && r.geometry.video !== null);
       const home = stripOver(onScreen(geometry, "sides"), geometry.devicePixelRatio);
@@ -131,13 +136,14 @@ describe.if(process.env.LINEA_EXTENSION_GATE === "1")("the attached window's gat
         if (gate.latest()?.focused !== true) lost.push(Date.now() - since);
       }
       record("focus-kept", { lost });
-      await bounds(browser, { windowState: "fullscreen" });
-      const full = await settled("it is full screen", (g) => g.innerHeight === g.outerHeight);
+      // As YouTube's own button does it: the player's element, by a press.
+      expect(await browser.page.evaluate<boolean>("document.getElementById('movie_player').requestFullscreen().then(() => true)", true)).toBe(true);
+      const full = await settled("it is full screen", (g, fullscreen) => fullscreen && g.innerHeight === g.outerHeight);
       await strip.place(stripOver(onScreen(full.geometry, "sides"), full.geometry.devicePixelRatio));
       // The system's own animation into full screen.
       await Bun.sleep(1_500);
       const seen = capture();
-      record("fullscreen", { video: boxOf(seen, magenta, 200), strip: boxOf(seen, green, 40), focused: gate.latest()?.focused });
+      record("fullscreen", { geometry: full.geometry, video: boxOf(seen, magenta, 200), strip: boxOf(seen, green, 40), focused: gate.latest()?.focused });
       expect(lost).toEqual([]);
     } finally {
       await browser.close();
