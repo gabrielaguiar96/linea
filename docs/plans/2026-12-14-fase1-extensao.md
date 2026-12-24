@@ -82,7 +82,7 @@ Conferido contra `feat/youtube-music` (`4e61ddd`), de onde sai a branch `feat/ex
 1. **A porta (Decisão 4): resolvido em 2026-12-24, é 17931.** A 47731 está na faixa que o Linux dá às conexões de saída (32768 a 60999): qualquer conexão da máquina pode estar com ela quando o Linea abre, e a extensão ficaria muda até o app reabrir. Foi o que derrubou o CI em 47900, e por isso as portas passaram a 179xx (`168b342`); o `scripts/ports.test.ts` reprova qualquer porta fixa de 32768 para cima. O app e a extensão antigos usam a mesma 47731. Nada foi publicado, então a troca não custa nada.
 2. **A letra do YouTube Music (Decisão 8): resolvido em 2026-12-24, vale a Decisão 8.** O "Fora" do design de 23/12 (`docs/specs/2026-12-23-youtube-music-design.md`, seção 7) era o escopo daquele plano. A Task 6 fica inteira.
 3. **A janela virar a faixa sozinha (Decisão 1): decidido pelo dono em 2026-12-24.** Automática: com o vídeo do YouTube no navegador em foco, ela entra sozinha, sem botão na janela. Quem não quer desliga na **bandeja** ou na **página da extensão**. É a única exceção à regra de 24/12 de que tocar não muda a forma.
-   - **Um dono da preferência: o app.** `attachToVideo` (ligada de início) fica nas configurações do app, lembrada. A página da extensão não guarda cópia: lê e muda pela ponte, em `GET /v1/preferences` e `POST /v1/preferences` (`{ "attachToVideo": bool }`), com as mesmas regras de origem, `Host`, JSON e tamanho do relatório. Com o Linea fechado, a página diz que ele está fechado e o interruptor fica desabilitado.
+   - **Um dono da preferência: o app.** `attachToVideo` (ligada de início) é do app, lembrada em `extension.json`, na pasta de configuração (arquivo próprio: a página da janela regrava o `settings.json` inteiro, e apagaria o que a ponte mudou). A página da extensão não guarda cópia: lê e muda pela ponte, em `POST /v1/preferences` (`{}` só pergunta, `{ "attachToVideo": bool }` muda, e as duas respondem o que vale), com as mesmas regras de origem, `Host`, JSON e tamanho do relatório. Com o Linea fechado, a página diz que ele está fechado e o interruptor fica desabilitado.
    - Desligada, a faixa não entra e `attach_blocked` é `off` (`AttachBlocked::Off`). Desligar com a faixa no vídeo descola na hora.
    - **Onde entra:** a preferência e a rota na Task 3, a página na Task 4, a bandeja e o efeito na Task 5. A Task 5 espera só o aviso sobre os arquivos da janela.
 
@@ -164,7 +164,13 @@ A tela lê `view.videoId !== null` como "é o player do Linea" (`App.svelte` em 
     - `playing = false`;
     - a posição é a última de conteúdo daquele vídeo na mesma aba (0 antes do primeiro quadro de conteúdo);
     - nem o estado nem a posição entram no casamento: o `<video>` toca o anúncio (de 0 a 15 s num anúncio no meio de um vídeo em 90 s), e o sistema pode mostrar outra coisa;
-    - a regra de título durante o anúncio (o que o sistema e o `mediaSession` mostram) é a que a Task 1 medir.
+    - **os nomes, medidos na Task 1** (`docs/spikes/extension-gate.md`): no anúncio, o sistema e o `mediaSession` mostram o título, o artista e a duração **do anúncio**, tocando; o `videoDetails` do player já é o do vídeo. Por isso:
+      - o relatório leva também `videoTitle` e `videoArtist`, do `videoDetails`, só quando o id dele é o `videoId` do relatório;
+      - o nome do vídeo é o do `mediaSession` visto fora de anúncio naquela aba e naquele vídeo; num anúncio antes disso (o vídeo ainda não tocou), o do `videoDetails`. Sem nenhum dos dois, o relatório não casa;
+      - o sistema chega até 2 s depois do `mediaSession`. Então a aba casa também quando o sistema mostra o nome do vídeo com o anúncio já no ar, ou um dos dois últimos anúncios daquele vídeo com o vídeo já de volta;
+      - a faixa que sai tem o nome do vídeo, sem o álbum nem a duração do anúncio.
+    - Custo aceito: quem troca de vídeo no meio de um anúncio vê o nome do anúncio por até 2 s, como sem a extensão.
+- **O mesmo vídeo com outro título é a mesma faixa** (hub): o `mediaSession` pode ter o título traduzido e o `videoDetails` o original (1 de 32 clipes, Task 1). Mesma fonte e mesmo `video_id` não recomeçam nada; o nome mostrado é o do momento.
 - **Troca de faixa x enriquecimento** (hub): mesma fonte (que não seja `linea:`) e mesma `identity()`, com o `video_id` passando de `None` para `Some` (ou o contrário), **não** é troca de faixa:
   - a letra e a capa ficam;
   - **o id gruda:** uma vez visto, o hub o guarda até a identidade mudar. Um relatório que envelhece (`Some → None → Some`) não recomeça nada;
@@ -188,15 +194,15 @@ A tela lê `view.videoId !== null` como "é o player do Linea" (`App.svelte` em 
   - **Servidor:** `bridge::server`, `tiny_http`, bind em `127.0.0.1:17931` (`BRIDGE_PORT`, abaixo de 32768; a do repo antigo era 47731, ver a Decisão 4).
     - Porta ocupada (outro app de dev): a ponte fica desligada, com `state.browser.bridge = "port-busy"`. O app segue sem extensão.
     - Sem variável de ambiente nem arquivo de porta: a extensão tem a porta fixa no código.
-  - **Rotas:** `POST /v1/report`, e `GET` e `POST /v1/preferences` (Emenda, ponto 3), com o `OPTIONS` do preflight de cada uma. O resto dá 404. As conferências abaixo valem para as duas; o corpo de `/v1/preferences` é `{ "attachToVideo": bool }`, sem outro campo.
+  - **Rotas:** `POST /v1/report`, e `POST /v1/preferences` (Emenda, ponto 3), com o `OPTIONS` do preflight de cada uma. O resto dá 404. Não há `GET`: a ponte confere o `Origin`, e o navegador não garante mandá-lo num `GET` de extensão com permissão de host. As conferências abaixo valem para as duas; o corpo de `/v1/preferences` é `{}` ou `{ "attachToVideo": bool }`, sem outro campo.
   - **Conferências**, nesta ordem, cada uma com o seu código. As duas primeiras valem para todo método; as outras, só para o `POST`:
     1. `Host` exatamente `127.0.0.1:17931`, senão 403 (barra DNS rebinding);
     2. `Origin` exatamente uma de `EXTENSION_ORIGINS`, senão 403 (sem `Origin` também é 403);
     3. **só no `POST`:** o tipo do `Content-Type` é `application/json`, comparado sem diferença de maiúsculas e ignorando parâmetros (`application/json; charset=utf-8` passa), senão 415. Uma página não manda JSON para outra origem sem preflight, e o preflight só responde às origens da lista;
-    4. **só no `POST`:** corpo ≤ `MAX_REPORT_BYTES = 16_384`, senão 413;
+    4. **só no `POST`:** corpo ≤ `MAX_BODY_BYTES = 16_384`, senão 413;
     5. **só no `POST`:** JSON no formato `BrowserReport`, versão `v == 1` e id de vídeo válido (11 caracteres `[A-Za-z0-9_-]`), senão 422.
   - **Respostas:**
-    - o `OPTIONS` (preflight, que não tem `Content-Type` nem corpo) que passa nas conferências 1 e 2 responde 204 com `Access-Control-Allow-Origin` (a origem da lista, ecoada), `Access-Control-Allow-Methods: GET, POST`, `Access-Control-Allow-Headers: content-type` e `Access-Control-Allow-Private-Network: true`. Este último é o que o preflight de Private/Local Network Access pede para um destino local (o `cors.rs` antigo já o mandava, `video_bounds/http_server/cors.rs:36-43`). Outra origem recebe 403 sem nenhum desses cabeçalhos;
+    - o `OPTIONS` (preflight, que não tem `Content-Type` nem corpo) que passa nas conferências 1 e 2 responde 204 com `Access-Control-Allow-Origin` (a origem da lista, ecoada), `Access-Control-Allow-Methods: POST`, `Access-Control-Allow-Headers: content-type` e `Access-Control-Allow-Private-Network: true`. Este último é o que o preflight de Private/Local Network Access pede para um destino local (o `cors.rs` antigo já o mandava, `video_bounds/http_server/cors.rs:36-43`). Outra origem recebe 403 sem nenhum desses cabeçalhos;
     - a resposta do relatório é exatamente `{ "ok": true, "attached": bool, "hideCaptions": bool }`, com o mesmo `Access-Control-Allow-Origin`. Nunca leva letra, título nem estado do app.
   - **`EXTENSION_ORIGINS`** (Decisão 4), no máximo dois ids:
     - **o id do Chrome:** o da chave pública no campo `key` do `extension/manifest.json`. No começo é uma chave gerada aqui (a privada é descartada: o id só depende da pública). Depois do primeiro envio do dono à Chrome Web Store, ainda em rascunho, a chave pública do painel (aba "Package") substitui essa no `key`, e o id de dev passa a ser o da loja. É o caminho da documentação do Chrome (https://developer.chrome.com/docs/extensions/reference/manifest/key, "Keep a consistent extension ID");
@@ -204,7 +210,7 @@ A tela lê `view.videoId !== null` como "é o player do Linea" (`App.svelte` em 
     - o zip das lojas nunca leva o `key` (`pack.ts` o tira): a Chrome Web Store recusa um `key` que não é o do item ("key field is not allowed in manifest", https://groups.google.com/a/chromium.org/g/chromium-extensions/c/x_NBS6_-NKs), e o Edge dá o próprio id de qualquer forma (não achei texto oficial do Edge sobre o campo; sem o `key` no zip, a pergunta não importa).
   - **Ameaça coberta:** páginas da web e outras extensões. Um processo local do mesmo usuário consegue forjar `Origin`, mas esse processo já lê o cache e a configuração do Linea: fica fora do modelo, e o `AGENTS.md` diz isso.
 - **Relatório** (`BrowserReport`, JSON em camelCase):
-  - `{ v: 1, tabId, provider: "youtube" | "youtube-music", videoId, sessionTitle: string | null, sessionArtist: string | null, durationMs?, positionMs, positionAtMs, ratePermille?, playing, ad, pageVisible, windowFocused, hideCaptionsPref, geometry? }`. O `sessionTitle`/`sessionArtist` é o `navigator.mediaSession.metadata` cru (regra de enriquecimento acima);
+  - `{ v: 1, tabId, provider: "youtube" | "youtube-music", videoId, sessionTitle: string | null, sessionArtist: string | null, durationMs?, videoTitle?, videoArtist?, positionMs, positionAtMs, ratePermille?, playing, ad, pageVisible, windowFocused, hideCaptionsPref, geometry? }`. O `sessionTitle`/`sessionArtist` é o `navigator.mediaSession.metadata` cru (regra de enriquecimento acima);
   - `geometry: { screenX, screenY, outerWidth, outerHeight, innerWidth, innerHeight, devicePixelRatio, video: { x, y, width, height }, controlsVisible, fullscreen }`, em pixels CSS, crus;
   - nada de URL, capa, legenda nem playlist. Dados que saem da página: só esses campos, e só para `127.0.0.1` (a política de privacidade da loja diz isso, Task 8).
 - **Cadência** (do `bridge-reporting.js` e do `video-geometry.js` antigos):
@@ -401,7 +407,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
 ### Task 2: Núcleo: relatório, enriquecimento e a regra do hub
 
 **Files:**
-- **Create:** `crates/linea-core/src/browser/{mod.rs,report.rs,enrich.rs,cell.rs,state.rs,key.rs,tests.rs}`.
+- **Create:** `crates/linea-core/src/browser/{mod.rs,report.rs,enrich.rs,cell.rs,key.rs,tests.rs}`.
 - **Modify:**
   - `crates/linea-core/src/{lib.rs,playback/now_playing.rs,playback/hub.rs,playback/tests.rs}`;
   - `crates/linea-sync/src/fetch/{mod.rs,ytdlp.rs}` e `src-tauri/src/control/local_audio.rs`: usam a regra do id do `linea-core`, e a `youtube_video_id` sai.
@@ -416,33 +422,32 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - `positionAtMs > 0`;
   - `linea_core::youtube::is_video_id(id: &str) -> bool`: 11 caracteres `[A-Za-z0-9_-]`, a única regra do id nos três crates;
   - `BROWSER_FRESH_MS = 1_500`, `BROWSER_MAX_SKEW_MS = 5_000`;
-  - `struct BrowserCell`, `Arc<Mutex<…>>`:
-    - `accept(&self, report: BrowserReport)`: guarda o último relatório por `tab_id`; um relatório mais velho (`position_at_ms` menor) da mesma aba é ignorado;
-    - `reports(&self, now_ms) -> Vec<BrowserReport>`: só os frescos;
-    - guarda também, por aba e por vídeo, a última posição de conteúdo (fora de anúncio), para a regra de anúncio;
-    - e, por aba, o último par (`video_id`, `session_title`) bom, para a guarda do metadado velho: `is_stale_title(&self, report) -> bool` diz se o `video_id` do relatório difere do par guardado e o `session_title` é o do par. O par só é atualizado por um relatório **não** velho e com `session_title` não nulo; um relatório velho nunca o sobrescreve, senão o 2º relatório velho seguido já casaria;
-    - `set_matched(&self, Option<BrowserReport>)` e `matched(&self) -> Option<BrowserReport>`: o relatório que casou no último `enrich`. Quem escreve é só o `EnrichedSource::current()`;
-  - `fn enrich(source: Option<NowPlaying>, reports: &[BrowserReport], cell: &BrowserCell, now_ms: u64) -> Enriched`:
+  - `struct BrowserCell`, `Arc<Mutex<…>>`, **uma célula só**, com os relatórios, o que casou e o estado da ponte e da faixa (o plano previa duas, com o mesmo dono e os mesmos leitores):
+    - `accept(&self, report: BrowserReport)`: guarda o último relatório por `tab_id`; um relatório mais velho (`position_at_ms` menor) da mesma aba é ignorado. Uma aba calada por 10 min é esquecida;
+    - `fresh(&self, now_ms) -> Vec<Seen>`: só os frescos, cada um com o que os anteriores da aba contam dele: `Seen { report, stale_title, content_ms, video, ads }`. `stale_title` é a guarda do metadado velho (o par bom só é trocado por um relatório não velho e com título, senão o 2º relatório velho seguido já casaria); `content_ms` é a última posição fora de anúncio; `video` e `ads`, os nomes da regra de anúncio;
+    - `matched(&self) -> Option<BrowserReport>`: o relatório que casou no último `enrich`. Quem escreve é só o `EnrichedSource::current()`;
+    - `set_bridge(BridgeStatus)`, da ponte (Task 3); `set_attach(attached, blocked)`, da faixa colada (Task 5); `state(now_ms) -> BrowserState`, para o hub;
+  - `fn enrich(source: Option<NowPlaying>, seen: &[Seen], now_ms: u64) -> Enriched`, pura:
     - `Enriched { now_playing: Option<NowPlaying>, matched: Option<BrowserReport> }`;
     - a faixa com `source` começando por `linea:` passa intacta, com `matched: None`;
-    - a regra das Global Constraints, inteira; a regra de título no anúncio é a que a Task 1 mediu;
+    - a regra das Global Constraints, inteira;
   - `struct EnrichedSource { inner: Arc<dyn NowPlayingSource>, cell: BrowserCell }`, com `impl NowPlayingSource`. O `inner` é o `SourceRouter` inteiro (Architecture):
     - `name()` é o do `inner`;
     - `current()` é `enrich(inner.current(), …)`: grava o `matched` no `cell.set_matched` e devolve o `now_playing`;
     - `act()` e `answered()` vão direto ao `inner`;
     - `matched(&self) -> Option<BrowserReport>`: o `cell.matched()`, para a faixa colada (Task 5).
-  - `pub fn extension_id_from_key(key_base64: &str) -> String`: sha256 do DER, os 32 primeiros dígitos hexadecimais trocados de `0-f` para `a-p` (a regra do Chrome para o id). Fica aqui porque o `linea-core` já depende do `base64` (`crates/linea-core/Cargo.toml:19`) e a regra é pura;
+  - `pub fn extension_id_from_key(key_base64: &str) -> Option<String>` (`None` quando não é base64): sha256 do DER, os 32 primeiros dígitos hexadecimais trocados de `0-f` para `a-p` (a regra do Chrome para o id). Fica aqui porque o `linea-core` já depende do `base64` (`crates/linea-core/Cargo.toml:19`) e a regra é pura;
   - **O estado do navegador**, que o hub mostra e o app escreve:
-    - `enum AttachBlocked`, em kebab-case: `Off | Platform | Fullscreen | Unfocused | Hidden | Small | NoLyrics | Player | WindowHidden` (`off | platform | fullscreen | unfocused | hidden | small | no-lyrics | player | window-hidden`);
+    - `enum AttachBlocked`, em kebab-case: `Off | Platform | Fullscreen | Unfocused | Hidden | Small | NoLyrics | Player | WindowHidden | Home` (`off | platform | fullscreen | unfocused | hidden | small | no-lyrics | player | window-hidden | home`);
     - `struct BrowserState { bridge: BridgeStatus, tabs: usize, matched_tab: Option<u32>, attached: bool, attach_blocked: Option<AttachBlocked> }`, em camelCase, com `enum BridgeStatus { Off, On, PortBusy }` (`off | on | port-busy`);
-    - `struct BrowserStatusCell`, `Arc<Mutex<BrowserState>>`, com `set_bridge`, `set_attach(attached, blocked)` e `get()`. A ponte (Task 3) escreve `bridge`; a faixa colada (Task 5) escreve `attached` e `attach_blocked`; `tabs` (o número de abas com relatório fresco) e `matched_tab` (o `tab_id` de `BrowserCell::matched()`) o hub lê do `BrowserCell` no `state()`.
   - `NowPlaying::identity(&self) -> String`: o `document_identity` de hoje. `track_key()` passa a usá-lo.
   - **Hub:**
-    - `HubOptions` (do plano 5) ganha `browser: Option<(BrowserCell, BrowserStatusCell)>`; o `state()` preenche `AppState.browser: Option<BrowserState>` a partir dele (`None` sem extensão configurada);
-    - `Current` guarda o `source`, a `identity`, o `sticky_video_id: Option<String>` e `id_restarted: bool` ao lado da `key`;
-    - `fn is_enrichment(current: &Current, np: &NowPlaying) -> bool`, pura: mesma fonte, que não seja `linea:`, mesma identidade e um dos dois sem id;
-    - `fn same_track(current: &Current, np: &NowPlaying) -> bool`, pura: `current.key == np.track_key()` ou `is_enrichment`. É a única comparação de faixa do hub: o `tick()`, o `state()` e o `start_pending_sync()` a usam (a virada para a outra gravação, `turn()`, continua à parte) no lugar do `current.key == key`;
-    - o `NowPlaying` que o hub segue e mostra no `state()` leva o `sticky_video_id` quando o da fonte vem `None` com a mesma identidade;
+    - `HubOptions` (do plano 5) ganha `browser: Option<BrowserCell>`; o `state()` preenche `AppState.browser: Option<BrowserState>` a partir dela (`None` sem extensão configurada);
+    - `Current` guarda o `source` e a `identity` ao lado da `key`; o id que gruda é o `video_id` que ele já tem;
+    - cada busca da letra tem um número (`Lookup`): a letra achada entra venha de qual busca da faixa vier, e um "não achei" só da mais nova, para a busca sem o id não apagar a que tem;
+    - `fn is_enrichment(current: &Current, np: &NowPlaying) -> bool`, pura: mesma fonte, que não seja `linea:`, e ou a mesma identidade com um dos dois sem id, ou o mesmo id;
+    - `fn same_track(current: &Current, np: Option<&NowPlaying>) -> bool`, pura: `current.key == np.track_key()` ou `is_enrichment`. É a única comparação de faixa do hub: o `tick()`, o `state()` e o `start_pending_sync()` a usam (a virada para a outra gravação, `turn()`, continua à parte) no lugar do `current.key == key`;
+    - o `NowPlaying` que o hub segue e mostra no `state()` leva o id grudado quando o da fonte vem `None` com a mesma identidade;
     - as consequências estão nas Global Constraints.
 
 - [ ] **Step 1: Testes que falham** (`browser/tests.rs` e `playback/tests.rs`):
@@ -459,6 +464,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `two_matching_tabs_pick_the_freshest`, com o desempate por `tab_id`;
   - `an_older_report_from_the_same_tab_is_ignored`;
   - `an_ad_freezes_the_position`: com `ad: true`, `playing == false` e a posição é a última de conteúdo (0 sem nenhuma);
+  - `an_ad_before_the_video_shows_the_video_waiting_at_its_start`, `an_ad_amid_the_video_keeps_the_names_its_session_had`, `the_system_a_step_behind_an_ad_still_shows_the_video`, `an_ad_whose_video_has_no_name_yet_does_nothing`, `an_ad_of_another_video_does_nothing`: os nomes no anúncio;
   - `a_mid_roll_ad_still_matches`: conteúdo em 90 s, `<video>` do anúncio em 3 s e o sistema em outro estado; o relatório com `ad: true` casa e congela em 90 s;
   - `validation_refuses_bad_reports`: versão 2, id `"abc"`, `"../x"` e `"OA2YUsJyQI0x"`, DPR 0, `NaN`;
   - `unknown_fields_are_refused`;
@@ -479,6 +485,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - `a_flapping_id_restarts_the_sync_at_most_once`: o id vai `None → Some → None → Some → None → Some`; o `SyncProvider` recebe exatamente 2 pedidos, e o `NowPlaying` do estado mantém o id grudado;
     - `the_id_restarts_a_loading_resolution`;
     - `a_not_found_track_retries_with_the_id`;
+    - `the_same_video_under_another_title_is_the_same_track`;
     - `two_ids_are_two_tracks`.
 - [ ] **Step 2:** `cargo test -p linea-core` falha.
 - [ ] **Step 3: Implementar.**
@@ -488,9 +495,9 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
 ### Task 3: A ponte no app
 
 **Files:**
-- **Create:** `src-tauri/src/bridge/{mod.rs,server.rs,security.rs,tests.rs}`.
+- **Create:** `src-tauri/src/bridge/{mod.rs,server.rs,security.rs,preference.rs,tests.rs}`.
 - **Modify:**
-  - `src-tauri/src/{lib.rs,app_state.rs}`: o `EnrichedSource` embrulha o `SourceRouter` (Task 2), e o `HubOptions.browser` recebe as duas células;
+  - `src-tauri/src/{lib.rs,app_state.rs}`: o `EnrichedSource` embrulha o `SourceRouter` (Task 2), e o `HubOptions.browser` recebe a célula;
   - `src-tauri/src/control/{server.rs,mod.rs}`: rota `extension/report`, e o `GET window` passa a dar a posição (abaixo);
   - `src-tauri/Cargo.toml`: `tiny_http` deixa de ser só da feature `control`;
   - `src/lib/{state.ts,state.test.ts}`: o `videoId` da tela é só o do player do Linea (Emenda, "UI");
@@ -498,16 +505,17 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `.github/workflows/ci.yml` (`release-guard`).
 
 **Interfaces:**
-- **Consumes:** Task 2 (`BrowserCell`, `BrowserStatusCell`, `BrowserState`, `extension_id_from_key`).
+- **Consumes:** Task 2 (`BrowserCell`, `BrowserState`, `extension_id_from_key`).
 - **Produces:**
   - `bridge::security`:
-    - `BRIDGE_PORT = 17931`, `MAX_REPORT_BYTES = 16_384`, `EXTENSION_ORIGINS: &[&str]`;
-    - `fn check(method: &str, host: Option<&str>, origin: Option<&str>, content_type: Option<&str>, length: usize) -> Result<(), u16>`, pura, na ordem das Global Constraints (`OPTIONS` só confere `Host` e `Origin`; o tipo de mídia do `POST` sem diferença de maiúsculas e sem parâmetros);
-    - `fn preflight_headers(origin: &str) -> [(&'static str, String); 4]`: os quatro cabeçalhos do preflight, com `Access-Control-Allow-Private-Network: true`.
-  - `bridge::server::start(cell: BrowserCell, status: BrowserStatusCell, reply: Arc<dyn Fn(Option<u32>) -> Reply + Send + Sync>) -> Result<BridgeServer, BridgeError>`:
-    - `BridgeError::PortBusy` quando o bind falha, e o `status` fica `PortBusy`; no bind certo, `On`;
-    - uma thread que atende até o `drop`;
-    - `Reply { attached: bool, hide_captions: bool }`, calculado pelo app para a aba que pediu.
+    - `BRIDGE_PORT = 17931`, `MAX_BODY_BYTES = 16_384`, `EXTENSION_ORIGINS: &[&str]`;
+    - `fn check(head: &Head, host: &str) -> Result<&'static str, u16>`, pura, na ordem das Global Constraints; o que devolve é a origem da lista, a que a resposta ecoa. `Head { method, host, origin, content_type }`; um cabeçalho repetido conta como ausente.
+  - `bridge::preference::PreferenceStore::{open(dir), get(), set(Preferences)}`, dono do `extension.json` (`Preferences { attach_to_video }`).
+  - `bridge::server`:
+    - `Served { cell, preferences, reply }`, o que a ponte serve; o controle usa o mesmo (`AppContext.bridge`);
+    - `start(port: u16, served: Arc<Served>) -> Option<BridgeServer>`: `None` com a porta ocupada, e o `bridge` da célula fica `PortBusy`; no bind certo, `On`. Uma thread atende até o `drop`;
+    - `Reply { attached: bool, hide_captions: bool }`, calculado pelo app para a aba que pediu (`BrowserCell::attached_to`);
+    - `take_report(report, &Served) -> Option<Reply>`: o caminho único do relatório, da ponte e do controle.
   - `AppState.browser: Option<BrowserState>`, o da Task 2 (`None` sem extensão configurada); o `attach_blocked` vem da Task 5, uma das variantes de `AttachBlocked`.
   - **Controle:**
     - `POST extension/report <BrowserReport>` chama o mesmo `cell.accept` da ponte e responde o mesmo `Reply`;
@@ -528,11 +536,11 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `the_preflight_only_answers_the_extension`: o mesmo `OPTIONS` de outra origem dá 403 sem nenhum cabeçalho de CORS;
   - `a_big_body_is_refused` (16.385 bytes dá 413);
   - `a_bad_report_is_422` (id inválido, campo desconhecido);
-  - `the_preference_is_the_apps`: `GET /v1/preferences` dá o que está nas configurações; o `POST` muda e grava, e o `GET` seguinte e o app reaberto mostram o novo; um campo desconhecido dá 422;
-  - `a_web_page_cannot_read_nor_change_the_preference`: outra origem dá 403 nos dois métodos;
+  - `the_preference_is_the_apps`: `{}` dá o que vale; `{ attachToVideo }` muda e grava, e a pergunta seguinte e o app reaberto mostram o novo; um campo desconhecido dá 422;
+  - `a_web_page_cannot_read_nor_change_the_preference`: outra origem dá 403;
   - `the_reply_carries_no_state`: as chaves da resposta são exatamente `ok`, `attached` e `hideCaptions`;
   - `unknown_routes_are_404` (`/video-bounds`, `/media-control`, `/v1/report` por GET);
-  - `a_busy_port_leaves_the_app_running`: com a porta ocupada, `BridgeError::PortBusy`, e o `AppState` diz `port-busy`;
+  - `a_busy_port_leaves_the_app_running`: com a porta ocupada, `start` dá `None`, e o `AppState` diz `port-busy`;
   - `the_allowlist_has_the_manifest_key_id`: `extension_id_from_key(<key do manifesto>)` está em `EXTENSION_ORIGINS`. Conferido contra o id que o Chrome mostra na Task 1;
   - `the_control_route_feeds_the_same_cell` (`control/mod.rs`);
   - `window_reports_its_physical_position` (`control/mod.rs`): o `GET window` tem `x`, `y`, `outerWidth`, `outerHeight` e `scaleFactor`, e `width`/`height` não mudam;
@@ -541,9 +549,18 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
 - [ ] **Step 2:** falham.
 - [ ] **Step 3: Implementar.** O `release-guard` ganha `extension/report`.
 - [ ] **Step 4:** os testes passam; o clippy passa com e sem `control`; o e2e base continua verde.
+- **Emenda (24/12):** o `bridge` é montado no `AppContext::assemble`, que recebe a pasta de configuração no lugar dos dois caminhos de arquivo.
 - [ ] **Step 5:** commit `feat(extensão): ponte local com origem, host e formato conferidos`.
 
 ### Task 4: A extensão
+
+> **Como ficou (2026-12-24).** O desenho abaixo é de 14/12; onde os dois diferem, vale isto:
+> - **Os detalhes do vídeo** vêm do `getPlayerResponse()` do próprio player, no mundo da página (`page-state.js`), que é o que o player tem agora. Não se lê `<script>`: o `ytInitialPlayerResponse` do HTML é o do primeiro vídeo da navegação. Saem o `youtube-metadata.js` e os 3 testes de `ytInitialPlayerResponse`. O que depende do DOM (id, anúncio) está em `player.js`.
+> - **Sem guarda de versão:** o script injetado por último toma o lugar do anterior, qualquer que seja a versão (`injected_again_the_newest_takes_the_place`). Um que ficou para trás depois de atualizar a extensão para sozinho.
+> - **`pagehide` para tudo e `pageshow` recomeça**, para a página que o navegador guardou inteira (voltar e avançar).
+> - **A página da extensão pergunta ao app, pelo service worker, a cada 2 s** enquanto está aberta. Não há `{ reachable, atMs }` em `chrome.storage.session`: a resposta é a prova, e nada fica velho. A mesma página é a da engrenagem e a do botão da barra (`action.default_popup`).
+> - **`minimum_chrome_version` 111**, a primeira que aceita `world: "MAIN"` no manifesto.
+> - **Testes** com uma página própria (`extension/tests/page.js`), sem o `bun-timer-compat.mjs`.
 
 **Files:**
 - **Create** (todos JavaScript puro; os transplantados com o cabeçalho `// Origem: lyric-overlay-plus 88cc64d6:browser-extension/<arquivo>`):
@@ -635,7 +652,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `scripts/snapshots.ts`: fixtures `attached-dark` (capa escura), `attached-light` (capa clara), `attached-words` (destaque por palavra) e `attached-loading`. Os controles do YouTube visíveis só sobem a janela no Rust (`strip_frame`), não mudam o desenho, então não têm fixture.
 
 **Interfaces:**
-- **Consumes:** `EnrichedSource::matched`, `AttachBlocked` e `BrowserStatusCell` (Task 2).
+- **Consumes:** `BrowserCell` (`matched`, `set_attach`) e `AttachBlocked` (Task 2).
 - **Produces:**
   - `attached::geometry`:
     - `fn screen_rect(os: Os, g: &Geometry) -> Option<PhysicalRect>`: a fórmula que a Task 1 aprovou para cada SO. `None` para números fora de `−10_000..20_000` (o `is_valid_video_bounds` antigo);
@@ -662,7 +679,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - primeiro `enriched.current()` (uma leitura em memória da fonte), que atualiza o `cell.matched()` com o relatório que acabou de chegar; senão o `matched()` ficaria velho até o próximo tick, a rajada de geometria não serviria e a primeira resposta diria `attached: false`;
     - depois o `decide`, pura, na própria thread; a resposta da ponte sai desse `AttachState`, sem esperar a janela;
     - e o `reconcile` vai para a thread principal por `window.run_on_main_thread` (`tauri-2.13.0/src/webview/webview_window.rs:1688`): o `ns_window()` e a `collectionBehavior` do AppKit só podem ser tocados lá, e o `tiny_http` atende em outra thread.
-  - **Saída:** o `BrowserStatusCell.set_attach(attached, blocked)` (que o hub mostra em `AppState.browser`), e a resposta da ponte (`attached`, `hide_captions`) sai do mesmo `AttachState`.
+  - **Saída:** o `BrowserCell.set_attach(attached, blocked)` (que o hub mostra em `AppState.browser`), e a resposta da ponte (`attached`, `hide_captions`) sai do mesmo `AttachState`.
   - **UI:**
     - `surfaceFor` ganha `attached: boolean`: `youtube` (plano 5) vem primeiro, depois `attached`, depois as regras de hoje;
     - na superfície `attached`, o `App.svelte` não roda o efeito do `wantsCompact`, não grava configurações no `onResize` e não monta o `WindowControls` (a faixa não recebe clique);
