@@ -7,7 +7,8 @@
 //     LINEA_YTMUSIC_URL=http://127.0.0.1:17911 LINEA_E2E_RUNTIME_DIR=<dir> \
 //     sh scripts/headless/run-linux.sh "bun test tests/e2e/page-audio.e2e.test.ts"
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
 import { startLrclibFake } from "../media/lrclib-fake";
@@ -109,8 +110,20 @@ describe.if(process.env.LINEA_E2E_PAGE_AUDIO === "1")("the audio of the page tha
   }, 60_000);
 
   test("the_page_and_the_download_correct_them_together", async () => {
-    await ctlOk("player", "audio", "lineasings1", join(FIXTURES, "sync-fixture.m4a"));
-    const said = await plays("lineasings1", async () => console.log(`MEASURE page audio and download: corrected ${await corrected()} ms after the lyrics`));
-    expect(said).toContain("sync audio decoded"); // the download's: it is the faster one here
+    // A pipe: the download takes as long as the test wants, until the page has given enough to be heard.
+    const dir = mkdtempSync(join(tmpdir(), "linea-download-"));
+    const download = join(dir, "download.m4a");
+    expect(Bun.spawnSync(["mkfifo", download]).exitCode).toBe(0);
+    await ctlOk("player", "audio", "lineasings1", download);
+    const before = log().length;
+    const said = await plays("lineasings1", async () => {
+      await until("the page's audio", () => /sync page audio started[^]*status=Transcribing/.test(log().slice(before)), 30_000);
+      expect(log().slice(before)).not.toContain("sync audio decoded");
+      await Bun.write(download, Bun.file(join(FIXTURES, "sync-fixture.m4a")));
+      console.log(`MEASURE page audio and download: corrected ${await corrected()} ms after the download`);
+    }).finally(() => rmSync(dir, { recursive: true, force: true }));
+    // The two were compared, each with audio of its own.
+    expect(said).toContain("sync audio decoded");
+    expect(said).toContain("sync page audio is where the download has it");
   }, 150_000);
 });
