@@ -7,7 +7,7 @@
 // shadow) is captured on the Mac CI machine.
 //
 //   bun run build && bun scripts/snapshots.ts [outDir] [--only group|shot,...]
-import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { MOCKUP_FRAMES, SHEETS, galleryPage } from "./gallery-page";
@@ -62,13 +62,14 @@ const server = Bun.serve({
   },
 });
 
-const port = 9400 + Math.floor(Math.random() * 400);
+const profile = mkdtempSync(join(tmpdir(), "linea-shots-"));
 const chrome = Bun.spawn(
   [
     process.env.CHROME ?? "google-chrome",
     "--headless=new",
-    `--remote-debugging-port=${port}`,
-    `--user-data-dir=${mkdtempSync(join(tmpdir(), "linea-shots-"))}`,
+    // A free port, which Chrome says in its profile: galleries side by side never meet.
+    "--remote-debugging-port=0",
+    `--user-data-dir=${profile}`,
     "--hide-scrollbars",
     "--password-store=basic",
     "--lang=pt-BR",
@@ -87,6 +88,7 @@ async function openTarget(): Promise<{ send: Send; close: () => void }> {
   let target: { webSocketDebuggerUrl: string } | null = null;
   for (let i = 0; i < 60 && !target; i += 1) {
     try {
+      const [port] = readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n");
       target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" })).json();
     } catch {
       await Bun.sleep(250);
