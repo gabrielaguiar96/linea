@@ -31,6 +31,8 @@ export interface PageVideo {
   bad?: "blocked" | "private" | "removed";
   /** This many loads of it end in `ump.spsrejectfailure`. */
   refusals?: number;
+  /** It has audio, the page's own: `fixtures/sync-fixture.webm`. */
+  sings?: boolean;
   /** It stays unstarted for good. */
   stuck?: boolean;
 }
@@ -288,6 +290,14 @@ export const pageConfig = (signedIn: boolean): Record<string, unknown> => ({
   INNERTUBE_CONTEXT: { client: { clientName: "WEB_REMIX", clientVersion: "1.20261213.16.00", hl: "pt", gl: "BR", visitorData: "visitor" }, user: { onBehalfOfUser: "account-id" } },
 });
 
+/** The song that sings, cut as the page is given it: its start, and then a cluster (10 s) at a time. */
+export const SONG_PIECES: Uint8Array<ArrayBuffer>[] = (() => {
+  const file = readFileSync(join(import.meta.dir, "fixtures/sync-fixture.webm"));
+  const cuts = [0];
+  for (let at = file.indexOf("1f43b675", 0, "hex"); at >= 0; at = file.indexOf("1f43b675", at + 1, "hex")) cuts.push(at);
+  return cuts.map((from, n) => new Uint8Array(file.subarray(from, cuts[n + 1])));
+})();
+
 const SCRIPT = readFileSync(join(import.meta.dir, "ytmusic-fake-page.js"), "utf8");
 const html = (body: string) => new Response(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>YouTube Music</title></head><body>${body}</body></html>`, { headers: { "Content-Type": "text/html; charset=utf-8" } });
 /** JSON inside a script of the page. */
@@ -351,6 +361,8 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
       const signedIn = !expired && cookies.includes(COOKIES.signin);
       if (req.method === "GET") {
         if (url.pathname === "/fake/stream") return new Response(null, { status: down ? 503 : 204 });
+        const piece = /^\/fake\/song\/(\d+)$/.exec(url.pathname);
+        if (piece) return SONG_PIECES[Number(piece[1])] ? new Response(SONG_PIECES[Number(piece[1])]) : new Response(null, { status: 404 });
         if (url.pathname === "/tone.wav") return waveAnswer(req, tone);
         if (url.pathname === "/frame") return html("<p>A frame</p>");
         if (url.pathname === "/consent") return html(`<h1>Antes de continuar</h1><form method="post" action="/consent"><button>Aceitar tudo</button></form>`);

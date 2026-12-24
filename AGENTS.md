@@ -133,6 +133,16 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   app starts and timed apart (`scripts/headless/provision-sync-runtime.sh`); its 60 s limit covers
   only `found` to `corrected`. The fixture comes from `scripts/fixtures/make-sync-fixture.sh`.
 
+- The same, for a song of Linea's own player: its audio comes from the page that plays it, as it loads
+  (`src-tauri/src/ytmusic/audio.js` copies it, `audio.rs` says what it is worth, `crates/linea-sync/src/page.rs` has the
+  contract), beside yt-dlp's. Linux, with GStreamer's plugins (base, good, bad); the page is a local fake with a real
+  media source:
+  ```sh
+  LINEA_E2E=1 LINEA_E2E_PAGE_AUDIO=1 LINEA_LRCLIB_URL=http://127.0.0.1:17910 \
+    LINEA_NETEASE_URL=http://127.0.0.1:17910 LINEA_YTMUSIC_URL=http://127.0.0.1:17911 LINEA_E2E_RUNTIME_DIR=<dir> \
+    sh scripts/headless/run-linux.sh "bun test tests/e2e/page-audio.e2e.test.ts"
+  ```
+
 ## YouTube player
 
 - **The YouTube player is the YouTube mode of the floating window**, not a window of its own. In that

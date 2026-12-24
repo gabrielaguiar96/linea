@@ -1054,6 +1054,11 @@ impl YouTubePlayer {
         });
     }
 
+    /// Whether this is the song the player is on, in its mode, whatever the engine has of it yet.
+    pub fn is_on(&self, video_id: &str) -> bool {
+        self.step(|inner, _| inner.shown && inner.current_id().as_deref() == Some(video_id))
+    }
+
     pub fn wants(&self) -> Wants {
         self.step(|inner, _| Wants { awaits: inner.awaits(), plays: inner.plays(), loading: inner.shown && inner.status == PlayerStatus::Loading, shown: inner.shown, orders: inner.orders })
     }

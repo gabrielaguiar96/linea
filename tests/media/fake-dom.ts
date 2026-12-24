@@ -169,6 +169,8 @@ export class FakeDom {
         get hidden() {
           return dom.hidden;
         },
+        // Caught on its way down: the test sends it to the root itself.
+        addEventListener: (type: string, listener: Listener) => this.root.addEventListener(type, listener),
         createElement: (tag: string) => new FakeElement(this, tag),
         getElementById: (id: string) => this.root.querySelector(`#${id}`),
         querySelector: (selector: string) => this.root.querySelector(selector),

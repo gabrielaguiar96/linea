@@ -1,0 +1,88 @@
+// The audio sync of a song that Linea's own player plays, from what the YouTube Music page loads for itself: the page is
+// a local fake that puts real WebM/Opus in a real media source, the lyrics are 3 s late, and the real speech server and
+// model say where each line is. Its own app instance, on Linux, with the same setup as sync.e2e.test.ts, but with
+// LINEA_YTMUSIC_URL in the place of LINEA_YT_FAKE, and with GStreamer's plugins (base, good, bad), which play the page's
+// audio to nowhere:
+//   LINEA_E2E=1 LINEA_E2E_PAGE_AUDIO=1 LINEA_LRCLIB_URL=http://127.0.0.1:17910 LINEA_NETEASE_URL=http://127.0.0.1:17910 \
+//     LINEA_YTMUSIC_URL=http://127.0.0.1:17911 LINEA_E2E_RUNTIME_DIR=<dir> \
+//     sh scripts/headless/run-linux.sh "bun test tests/e2e/page-audio.e2e.test.ts"
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { run } from "../../tools/linea-ctl";
+import { startLrclibFake } from "../media/lrclib-fake";
+import { PAGE_CATALOG, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
+import { okWith } from "./ctl-ok";
+
+const ctlOk = okWith((...argv: string[]) => run(argv, { port: Number(process.env.LINEA_CONTROL_PORT ?? 17900) }));
+const FIXTURES = join(import.meta.dir, "../media/fixtures");
+const LRC = readFileSync(join(FIXTURES, "sync-fixture.lrc"), "utf8");
+const CORRECTED_WITHIN_MS = 60_000;
+/** At 10 s the audio is on line 1; the lyrics alone say line 0, and an ad's audio (5 s late) too. */
+const [AT_MS, LINE] = [10_000, 1];
+
+type State = { activeLine: number | null; positionMs: number | null; nowPlaying: { videoId?: string | null } | null; lyrics: { status: string; sync: { status: string; reason?: string } | null }; player: { queue: unknown[] } | null };
+const state = async () => (await ctlOk("state")) as State;
+const log = () => {
+  const file = join(process.env.LINEA_CACHE_DIR ?? "", "app.log");
+  return existsSync(file) ? readFileSync(file, "utf8") : "";
+};
+const until = async (what: string, passes: (now: State) => boolean, limitMs: number) => {
+  const from = Date.now();
+  for (;;) {
+    const now = await state();
+    if (passes(now)) return Date.now() - from;
+    if (Date.now() - from > limitMs) throw new Error(`${what}: not in ${limitMs} ms; ${JSON.stringify(now.lyrics.sync)}\n${log().split("\n").slice(-40).join("\n")}`);
+    await Bun.sleep(100);
+  }
+};
+
+describe.if(process.env.LINEA_E2E_PAGE_AUDIO === "1")("the audio of the page that plays, in the background", () => {
+  let page: YtmusicFake;
+  beforeAll(async () => {
+    expect(process.platform).toBe("linux");
+    for (const name of ["LINEA_LRCLIB_URL", "LINEA_YTMUSIC_URL", "LINEA_E2E_RUNTIME_DIR"]) expect(process.env[name]).toBeTruthy();
+    page = startYtmusicFake(Number(new URL(process.env.LINEA_YTMUSIC_URL!).port), { playerAtMs: 1_500 });
+    await ctlOk("player", "autoplay", "off"); // the last of the queue is the one just added
+  });
+  afterAll(() => page?.stop());
+
+  /** Plays `videoId`, waits for its lyrics to be corrected, and says after how long, and what the log says of it. */
+  const corrected = async (videoId: string) => {
+    const video = PAGE_CATALOG.videos.find((one) => one.videoId === videoId)!;
+    const before = log().length;
+    const lrclib = startLrclibFake(Number(new URL(process.env.LINEA_LRCLIB_URL!).port), { title: video.title, artist: video.channel, durationMs: video.durationS * 1000, lrc: LRC });
+    try {
+      await ctlOk("player", "add", "--id", videoId, "--title", video.title, "--channel", video.channel, "--duration", String(video.durationS * 1000));
+      await ctlOk("player", "play", String((await state()).player!.queue.length - 1));
+      await until("the lyrics", (now) => now.nowPlaying?.videoId === videoId && now.lyrics.status === "found", 30_000);
+      const ms = await until("corrected", (now) => {
+        if (now.lyrics.sync?.status === "unavailable") throw new Error(`${now.lyrics.sync.reason}\n${log().slice(before)}`);
+        return now.lyrics.sync?.status === "corrected";
+      }, CORRECTED_WITHIN_MS);
+      await ctlOk("action", "pause");
+      await ctlOk("action", "seek", String(AT_MS));
+      await until("the seek", (now) => Math.abs((now.positionMs ?? 0) - AT_MS) <= 300, 10_000);
+      expect((await state()).activeLine).toBe(LINE);
+      return { ms, said: log().slice(before) };
+    } finally {
+      lrclib.stop();
+    }
+  };
+
+  // The first song: the session begins with it, and the page only opens then.
+  test("with_nothing_to_download_the_page_alone_corrects_the_lyrics_and_never_with_its_ad", async () => {
+    // No audio was given to the sync (LINEA_SYNC_OFFLINE=1): as with a yt-dlp that YouTube refuses.
+    const { ms, said } = await corrected("lineasings2");
+    console.log(`MEASURE page audio alone, after an ad: corrected ${ms} ms after the lyrics`);
+    expect(said).toContain("sync page audio started");
+    expect(said).not.toContain("sync audio download");
+  }, 150_000);
+
+  test("the_page_and_the_download_correct_them_together", async () => {
+    await ctlOk("player", "audio", "lineasings1", join(FIXTURES, "sync-fixture.m4a"));
+    const { ms, said } = await corrected("lineasings1");
+    expect(said).toContain("sync audio decoded"); // the download's: it is the faster one here
+    console.log(`MEASURE page audio and download: corrected ${ms} ms after the lyrics`);
+  }, 150_000);
+});

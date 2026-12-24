@@ -148,6 +148,28 @@
    *  document, as the real page's media is. */
   const tone = fake.real ? Object.assign(document.createElement("audio"), { src: "/tone.wav", loop: true }) : null;
   if (tone) document.body.append(tone);
+  /** With `sings`, the song and its ads come as the real page's audio does: WebM/Opus, in a media source of its own for
+   *  each, the first 20 s at once and the rest as it goes. Nobody hears it. An ad's says its words 5 s late: were it
+   *  taken for the song's, the lyrics would be 5 s off. */
+  const sources = [];
+  const sing = (offsetS) => {
+    const mine = turn;
+    const source = new (window.ManagedMediaSource ?? window.MediaSource)();
+    const media = Object.assign(document.createElement("audio"), { muted: true, disableRemotePlayback: true, src: URL.createObjectURL(source) });
+    sources.push(media); // nothing else holds it
+    source.addEventListener("sourceopen", async () => {
+      const buffer = source.addSourceBuffer('audio/webm; codecs="opus"');
+      buffer.timestampOffset = offsetS;
+      for (let n = 0; mine === turn; n += 1) {
+        const piece = await fetch(`/fake/song/${n}`);
+        if (!piece.ok) return source.endOfStream();
+        buffer.appendBuffer(await piece.arrayBuffer());
+        await new Promise((done) => buffer.addEventListener("updateend", done, { once: true }));
+        if (n >= 2) await new Promise((done) => setTimeout(done, 500));
+      }
+    }, { once: true });
+  };
+  let sings = false; // the song's own source is there
   const position = () => (since === null ? base : Math.min(current.durationS, base + ((Date.now() - since) / 1000) * rate));
   const hold = () => {
     if (since === null) return;
@@ -191,6 +213,7 @@
     ad = { id: `fakead${String(++adNumber).padStart(5, "0")}`, totalMs: seconds * 1000, leftMs: seconds * 1000, since: Date.now(), paused: held, more, then };
     root.classList.add("ad-showing");
     publish("Linea advertiser", "An ad");
+    if (current.sings) sing(5);
     playsOnce ||= !held;
     if (state !== S.PLAYING) set(S.UNSTARTED);
     hear();
@@ -208,6 +231,8 @@
   }
 
   const plays = () => {
+    if (current.sings && !sings) sing(0);
+    sings = true;
     playsOnce = true;
     publish(current.channel, current.title);
     set(pausedWhileLoading ? S.PAUSED : S.PLAYING);
@@ -235,6 +260,7 @@
     errorCode = null;
     answered = false;
     base = startS;
+    sings = false;
     adAfterDone = false;
     stalled = false;
     asked = false;

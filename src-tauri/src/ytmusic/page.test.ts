@@ -1802,7 +1802,7 @@ describe("what leaves the page", () => {
 
   test("the_app_puts_the_script_together_as_the_tests_do", () => {
     const app = readFileSync(join(import.meta.dir, "mod.rs"), "utf8");
-    expect(app).toContain(String.raw`concat!("(() => {\n\"use strict\";\n", include_str!("song.js"), include_str!("page.js"), "})();\n")`);
+    expect(app).toContain(String.raw`concat!("(() => {\n\"use strict\";\n", include_str!("song.js"), include_str!("page.js"), include_str!("audio.js"), "})();\n")`);
   });
 
   test("on_another_origin_or_in_a_frame_there_is_nothing", async () => {

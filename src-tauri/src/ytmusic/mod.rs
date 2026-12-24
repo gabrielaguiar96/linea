@@ -1,6 +1,7 @@
 //! The YouTube Music page as the player's engine (docs/plans/2026-12-23-youtube-music.md, Task 3): a webview of the
 //! `main` window that only takes orders. `page.js` runs in it, and nothing in it reaches Linea: this side reads what it
 //! says (`reading`), decides what to do with it (`driver`) and when it may be seen (`place`).
+mod audio;
 mod driver;
 #[cfg(target_os = "linux")]
 pub mod native;
@@ -11,10 +12,11 @@ mod reading;
 pub mod storage;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use linea_core::player::{PlayerCommand, ReportedState};
+use linea_sync::page::{PagePart, PARTS};
 use serde_json::Value;
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager, PhysicalPosition, PhysicalSize, Position, Size, Webview, WebviewBuilder, WebviewUrl};
@@ -22,14 +24,15 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::app_state::AppContext;
 use crate::player::window::Links;
+use audio::{Audio, Give, Heard};
 use driver::{Driver, Effect, Event, Now, READ_MS};
 use place::Bounds;
 pub use place::Rect;
 pub use storage::Storage;
 
-/// What runs at the start of every document of the page, after `window.__LINEA_ORIGIN` is set: the song's rules and
-/// the page's script, in one function, so that nothing but `window.__linea` is left in the page.
-const SCRIPT: &str = concat!("(() => {\n\"use strict\";\n", include_str!("song.js"), include_str!("page.js"), "})();\n");
+/// What runs at the start of every document of the page, after `window.__LINEA_ORIGIN` is set: the song's rules, the
+/// page's script and its audio's, in one function, so that nothing but `window.__linea` is left in the page.
+const SCRIPT: &str = concat!("(() => {\n\"use strict\";\n", include_str!("song.js"), include_str!("page.js"), include_str!("audio.js"), "})();\n");
 
 /// The page's own webview, which no capability names: this and its number (`Worker::pages`). One that goes may still have
 /// something to say as the next one comes, and is told apart.
@@ -64,28 +67,35 @@ pub struct Site {
 
 /// The page's one owner. It is dropped by nobody: it lives as long as the app.
 #[derive(Clone)]
-pub struct Engine(mpsc::UnboundedSender<Order>, Arc<AtomicBool>);
+pub struct Engine {
+    orders: mpsc::UnboundedSender<Order>,
+    video_seen: Arc<AtomicBool>,
+}
 
 enum Order {
     Event(Event),
     /// Of the page's webview `n`: of one that is gone it says nothing.
     Of(u64, Event),
     Ask(String, oneshot::Sender<String>),
+    /// The sync wants the audio of this video (`Engine::listen`).
+    Listen(String, mpsc::Sender<PagePart>),
+    /// What the page had of it, to this ask; `None` when that was nothing we know.
+    Heard(u64, Option<Heard>),
 }
 
 impl Engine {
     /// Nothing opens yet: the page comes when the player waits for it (`Wants::awaits`).
     pub fn start(app: &AppHandle, site: Site) -> Engine {
         let (orders, inbox) = mpsc::unbounded_channel();
-        let engine = Engine(orders, Arc::default());
-        let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: FIRST_SIZE, scale: 1.0, #[cfg(target_os = "linux")] apart: false, driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }), site };
+        let engine = Engine { orders, video_seen: Arc::default() };
+        let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: FIRST_SIZE, scale: 1.0, #[cfg(target_os = "linux")] apart: false, ear: None, audio: Audio::default(), asks: 0, asked: false, driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }), site };
         tauri::async_runtime::spawn(worker.run(inbox));
         engine
     }
 
     /// Whether the page is over Linea's screen now ([`SEEN_EVENT`] says when it changes).
     pub fn video_seen(&self) -> bool {
-        self.1.load(Ordering::SeqCst)
+        self.video_seen.load(Ordering::SeqCst)
     }
 
     /// The player's orders, but `Show`. Never waits: the player may be asked from any thread.
@@ -122,8 +132,15 @@ impl Engine {
     #[cfg(target_os = "macos")]
     pub fn ended(&self, webview: &Webview) {
         if let Some(number) = number_of(webview.label()) {
-            let _ = self.0.send(Order::Of(number, Event::Ended));
+            let _ = self.orders.send(Order::Of(number, Event::Ended));
         }
+    }
+
+    /// The audio of `video_id`, the song the page has or is about to be asked for (`linea_sync::page`).
+    pub fn listen(&self, video_id: &str) -> mpsc::Receiver<PagePart> {
+        let (tx, rx) = mpsc::channel(PARTS);
+        let _ = self.orders.send(Order::Listen(video_id.into(), tx));
+        rx
     }
 
     /// What came of one of the page's own asks, `call` (`page.js`, "what only the page can ask for"); `None` when it
@@ -147,12 +164,12 @@ impl Engine {
     /// page that hangs never answers: whoever asks counts the time.
     pub async fn ask(&self, expression: &str) -> Option<Value> {
         let (tx, answer) = oneshot::channel();
-        self.0.send(Order::Ask(format!("JSON.stringify({expression})"), tx)).ok()?;
+        self.orders.send(Order::Ask(format!("JSON.stringify({expression})"), tx)).ok()?;
         value_of(&answer.await.ok()?, ANSWER_BYTES)
     }
 
     fn event(&self, event: Event) {
-        let _ = self.0.send(Order::Event(event));
+        let _ = self.orders.send(Order::Event(event));
     }
 }
 
@@ -191,6 +208,12 @@ struct Worker {
     /// The size the page has: it keeps it out of sight.
     size: PhysicalSize<u32>,
     scale: f64,
+    audio: Audio,
+    /// The session that listens to the song's audio.
+    ear: Option<mpsc::Sender<PagePart>>,
+    /// The last ask for it, and whether its answer is still to come: one at a time.
+    asks: u64,
+    asked: bool,
     /// Linea's own page draws on a surface of its own (`native::draw_apart`), which is asked for once.
     #[cfg(target_os = "linux")]
     apart: bool,
@@ -249,6 +272,15 @@ impl Worker {
                         self.eval(script, tx);
                         continue;
                     }
+                    Some(Order::Listen(video_id, ear)) => {
+                        self.audio.listen(&video_id);
+                        self.ear = Some(ear);
+                        continue;
+                    }
+                    Some(Order::Heard(ask, heard)) => {
+                        self.heard(ask, heard);
+                        continue;
+                    }
                     None => return,
                 },
                 _ = ticks.tick(), if self.driver.listens() => Event::Tick,
@@ -263,10 +295,67 @@ impl Worker {
             if event == Event::Tick {
                 radio::keep(&app, &self.engine);
             }
+            let song = match &event {
+                Event::Command(PlayerCommand::Load { video_id, .. }) => Some(Some(video_id.clone())),
+                Event::Command(PlayerCommand::Stop) => Some(None),
+                _ => None,
+            };
+            if song.is_some_and(|song| self.audio.plays(song.as_deref())) {
+                self.ear = None; // what it listened to is over
+            }
+            if matches!(event, Event::Document(_)) {
+                self.asked = false; // what was asked of the one before is not answered any more
+            }
+            let ticked = event == Event::Tick;
             for effect in self.driver.on(event, now) {
                 self.times.effect(&effect);
                 self.act(effect, &context);
             }
+            if ticked && self.driver.hears() {
+                self.hear();
+            }
+        }
+    }
+
+    /// The song's audio, as much of it as the session has room for.
+    fn hear(&mut self) {
+        let Some(ear) = &self.ear else { return };
+        if ear.is_closed() {
+            self.ear = None;
+            return self.tell("deaf()");
+        }
+        let Some(call) = Audio::ask(ear.capacity()).filter(|_| !self.asked) else { return };
+        self.asks += 1;
+        self.asked = true;
+        let (tx, answer) = oneshot::channel();
+        self.eval(format!("JSON.stringify({})", of_the_page(&call)), tx);
+        let (engine, ask) = (self.engine.clone(), self.asks);
+        tauri::async_runtime::spawn(async move {
+            let heard = answer.await.ok().and_then(|answer| value_of(&answer, ANSWER_BYTES)).and_then(|heard| serde_json::from_value(heard).ok());
+            let _ = engine.orders.send(Order::Heard(ask, heard));
+        });
+    }
+
+    fn heard(&mut self, ask: u64, heard: Option<Heard>) {
+        if ask != self.asks {
+            return;
+        }
+        self.asked = false;
+        for give in heard.map(|heard| self.audio.heard(heard)).unwrap_or_default() {
+            match give {
+                // There is room: no more was asked for. A session that left is seen at the next tick.
+                Give::Part(part) => drop(self.ear.as_ref().map(|ear| ear.try_send(part))),
+                Give::Close => {
+                    self.ear = None;
+                    self.tell("deaf()");
+                }
+            }
+        }
+    }
+
+    fn tell(&self, words: &str) {
+        if let Some(Err(error)) = self.page.as_ref().map(|page| page.eval(format!("window.__linea?.{words}"))) {
+            tracing::warn!(%error, "the YouTube Music page was not told");
         }
     }
 
@@ -291,13 +380,9 @@ impl Worker {
                     engine.event(Event::Answer { turn, page: value_of(&answer, SNAPSHOT_BYTES).and_then(|page| serde_json::from_value(page).ok()) });
                 });
             }
-            Effect::Tell(words) => {
-                if let Some(Err(error)) = self.page.as_ref().map(|page| page.eval(format!("window.__linea?.{words}"))) {
-                    tracing::warn!(%error, "the YouTube Music page was not told");
-                }
-            }
+            Effect::Tell(words) => self.tell(&words),
             Effect::Move(bounds) => {
-                self.engine.1.store(bounds.is_some(), Ordering::SeqCst); // before it is told: who asks after is not behind
+                self.engine.video_seen.store(bounds.is_some(), Ordering::SeqCst); // before it is told: who asks after is not behind
                 let _ = self.app.emit_to("main", SEEN_EVENT, bounds.is_some());
                 if let Some(Err(error)) = self.page.as_ref().map(|page| page.set_bounds(self.rect_at(bounds))) {
                     tracing::warn!(%error, "the YouTube Music page did not move");
@@ -314,6 +399,7 @@ impl Worker {
             Effect::GoOn => context.player.go_on(),
             Effect::Fail(load_id, reason) => {
                 tracing::warn!(reason, "the YouTube Music page failed");
+                self.ear = None; // nothing more comes of its song
                 context.player.fail(load_id, reason);
             }
         }
@@ -330,7 +416,7 @@ impl Worker {
     /// A script whose value is a string of JSON. It comes on the main thread, and is read by whoever waits for it, on theirs.
     fn eval(&self, script: String, answer: oneshot::Sender<String>) {
         let Some(page) = &self.page else { return };
-        let answer = std::sync::Mutex::new(Some(answer));
+        let answer = Mutex::new(Some(answer));
         let _ = page.eval_with_callback(script, move |value| {
             if let Some(answer) = answer.lock().unwrap_or_else(|e| e.into_inner()).take() {
                 let _ = answer.send(value);
@@ -340,6 +426,7 @@ impl Worker {
 
     fn close(&mut self) {
         self.pages += 1; // nothing more is heard of it
+        self.asked = false;
         let Some(page) = self.page.take() else { return };
         #[cfg(not(windows))]
         let _ = process::end(&page);
@@ -364,7 +451,7 @@ impl Worker {
             // Only of the page itself, never of a frame in it (`on_navigation` does not tell them apart).
             .on_page_load(move |_, load| {
                 if load.event() == PageLoadEvent::Started {
-                    let _ = engine.0.send(Order::Of(number, Event::Document(load.url().clone())));
+                    let _ = engine.orders.send(Order::Of(number, Event::Document(load.url().clone())));
                 }
             });
         #[cfg(target_os = "macos")]
@@ -376,7 +463,7 @@ impl Worker {
         let away = self.rect_at(None);
         let page = window.add_child(builder, away.position, away.size)?;
         let engine = self.engine.clone();
-        process::watch(&page, move || drop(engine.0.send(Order::Of(number, Event::Ended))))?;
+        process::watch(&page, move || drop(engine.orders.send(Order::Of(number, Event::Ended))))?;
         #[cfg(not(target_os = "macos"))]
         self.app.state::<Links>().watch(&page);
         #[cfg(windows)]

@@ -153,7 +153,6 @@ enum Do {
 
 /// The whole of it: what is done when this happens to a page that is there. An order to a page with no player is only
 /// remembered (`Driver::load`): as it gets one it is given what is wanted by then, from the player (`Effect::Reload`).
-/// What else may be asked of a page, as the audio it carries, is for the ones that hear.
 fn what(page: Page, happens: Happens) -> Do {
     use Happens::*;
     use Page::{Asleep, Away, Called, Opening, Ready, Rising};
@@ -182,6 +181,15 @@ fn what(page: Page, happens: Happens) -> Do {
         (Silent, Ready) => Do::Replace("ytmusic-crashed"),
         (Silent, Asleep) => Do::Nothing,
         (Silent, Called) => Do::OpenIfWanted,
+    }
+}
+
+/// Whether the page is asked for the audio it carries, at each tick. Of one that sleeps, or is only waking up, nothing is
+/// asked twice; one on its way has none.
+fn hears(page: Page) -> bool {
+    match page {
+        Page::Ready => true,
+        Page::None | Page::Opening | Page::Away | Page::Rising | Page::Asleep | Page::Called => false,
     }
 }
 
@@ -265,6 +273,11 @@ impl Driver {
     /// Whether it wants its ticks: of a page nobody waits for, with no song in an open mode, there is nothing to know.
     pub fn listens(&self) -> bool {
         self.listens
+    }
+
+    /// Whether the song's audio is asked for now.
+    pub fn hears(&self) -> bool {
+        hears(self.page)
     }
 
     pub fn on(&mut self, event: Event, now: Now) -> Vec<Effect> {
@@ -657,6 +670,24 @@ mod tests {
 
     fn tell(words: &str) -> Effect {
         Effect::Tell(words.into())
+    }
+
+    #[test]
+    fn only_a_page_that_speaks_is_asked_for_its_audio() {
+        let mut rig = Rig::new();
+        assert!(!rig.driver.hears());
+        rig.awaited(1);
+        assert!(!rig.driver.hears(), "it opens");
+        rig.document("https://music.youtube.com/");
+        assert!(!rig.driver.hears(), "it has no player");
+        assert!(Rig::ready().driver.hears());
+        assert!(Rig::playing().driver.hears());
+        let mut rig = Rig::asleep();
+        assert!(!rig.driver.hears(), "it sleeps");
+        rig.command(PlayerCommand::Play);
+        assert!(!rig.driver.hears(), "it wakes up");
+        rig.reads(Some(snapshot()));
+        assert!(rig.driver.hears());
     }
 
     #[test]
