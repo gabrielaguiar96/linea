@@ -9,8 +9,15 @@ use std::time::Duration;
 
 use tokio::sync::{oneshot, Notify};
 
+use super::coverage::Available;
 use super::*;
 use crate::fetch::{FetchError, SourceKind};
+use crate::page::NoPage;
+
+/// Two suppliers of the same audio, in parts.
+mod parts;
+/// The same on real songs, by hand.
+mod pairs;
 
 const WORDS: &str = "river mountain candle window garden silver morning yellow \
     bottle forest winter summer pencil doctor island planet \
@@ -275,6 +282,10 @@ impl Transcriber for FakeAsr {
 /// A session wired to fakes: 200 s of a quiet tone, silent in `silent`.
 struct Rig {
     fetcher: Arc<FakeFetcher>,
+    /// The page that plays the request's video; `None`: no page.
+    page: Option<Arc<dyn PageAudio>>,
+    /// What the download decodes to, instead of the tone.
+    sound: Option<&'static [f32]>,
     asr: Arc<FakeAsr>,
     chunks: Arc<Mutex<Vec<(u64, u64)>>>,
     playhead: Arc<Mutex<Option<u64>>>,
@@ -314,6 +325,8 @@ impl Rig {
         let chunk = Arc::new(Mutex::new(None));
         Rig {
             fetcher,
+            page: None,
+            sound: None,
             asr: Arc::new(FakeAsr::new(sung, chunk)),
             chunks: Arc::new(Mutex::new(Vec::new())),
             playhead: Arc::new(Mutex::new(Some(60_000))),
@@ -339,6 +352,7 @@ impl Rig {
 
     fn start_in(&self, cache: &Path, lines: Vec<LyricLine>) -> mpsc::Receiver<SyncUpdate> {
         let (silent, fail_decode, fail_model, fail_runtime) = (self.silent, self.fail_decode, self.fail_model, self.fail_runtime);
+        let sound = self.sound;
         let decoded = Arc::new(Notify::new());
         let on_decoded = decoded.clone();
         let decode: Decode = Arc::new(move |path: &Path| {
@@ -346,6 +360,9 @@ impl Rig {
             on_decoded.notify_one();
             if fail_decode {
                 return Err(AudioError::Decode("not audio".into()));
+            }
+            if let Some(sound) = sound {
+                return Ok(Pcm16k(sound.to_vec()));
             }
             let samples = (0..200 * SAMPLE_RATE)
                 .map(|n| {
@@ -404,6 +421,7 @@ impl Rig {
             SyncRequest { duration_ms: self.duration_ms, video_id: self.video_id.clone(), ..request(lines) },
             Arc::new(move || *playhead.lock().unwrap()),
             self.fetcher.clone(),
+            self.page.clone().unwrap_or_else(|| Arc::new(NoPage)),
             self.asr.clone(),
             cache.to_path_buf(),
             Hooks {
@@ -1253,41 +1271,46 @@ fn status_json_matches_the_contract() {
     assert_eq!(json(unavailable("language")), serde_json::json!({"status": "unavailable", "reason": "language"}));
 }
 
+/// All the audio of a track of `end` ms.
+fn all_of(end: u64) -> Available {
+    Available { have: Coverage::from_spans(&[(0, end)]), end: Some(end), more: false }
+}
+
 #[test]
 fn chunks_follow_the_playhead_then_wrap() {
     let mut c = Coverage::default();
-    assert_eq!(c.next_chunk(100_000, Some(30_000), None), Some((28_000, 43_000)));
+    assert_eq!(c.next_chunk(&all_of(100_000), Some(30_000), None), Some((28_000, 43_000)));
     c.add(28_000, 43_000);
     // Inside the covered part: ahead of the last chunk, 2 s of overlap.
-    assert_eq!(c.next_chunk(100_000, Some(31_000), Some(43_000)), Some((41_000, 56_000)));
+    assert_eq!(c.next_chunk(&all_of(100_000), Some(31_000), Some(43_000)), Some((41_000, 56_000)));
     c.add(41_000, 56_000);
     c.add(54_000, 69_000);
     c.add(67_000, 82_000);
     c.add(80_000, 95_000);
     c.add(93_000, 100_000);
     // At the end: from 0, stopping 2 s into what is covered.
-    assert_eq!(c.next_chunk(100_000, Some(99_000), Some(100_000)), Some((0, 15_000)));
+    assert_eq!(c.next_chunk(&all_of(100_000), Some(99_000), Some(100_000)), Some((0, 15_000)));
     c.add(0, 15_000);
-    assert_eq!(c.next_chunk(100_000, Some(99_000), Some(15_000)), Some((13_000, 28_000)));
+    assert_eq!(c.next_chunk(&all_of(100_000), Some(99_000), Some(15_000)), Some((13_000, 28_000)));
     c.add(13_000, 28_000);
-    assert_eq!(c.next_chunk(100_000, Some(99_000), Some(28_000)), None);
+    assert_eq!(c.next_chunk(&all_of(100_000), Some(99_000), Some(28_000)), None);
     // A playhead past the end, or unknown, does not move anything.
     let c = Coverage::default();
-    assert_eq!(c.next_chunk(100_000, Some(120_000), None), Some((0, 15_000)));
-    assert_eq!(c.next_chunk(100_000, None, None), Some((0, 15_000)));
+    assert_eq!(c.next_chunk(&all_of(100_000), Some(120_000), None), Some((0, 15_000)));
+    assert_eq!(c.next_chunk(&all_of(100_000), None, None), Some((0, 15_000)));
 }
 
 #[test]
 fn a_first_chunk_inside_what_is_covered_goes_ahead_of_the_playhead() {
     // A resumed session: the playhead is in what an earlier session heard.
     let c = Coverage::from_spans(&[(10_000, 20_000), (50_000, 80_000)]);
-    assert_eq!(c.next_chunk(200_000, Some(60_000), None), Some((78_000, 93_000)));
+    assert_eq!(c.next_chunk(&all_of(200_000), Some(60_000), None), Some((78_000, 93_000)));
     // Nothing left ahead of it: from the start.
     let c = Coverage::from_spans(&[(10_000, 20_000), (50_000, 200_000)]);
-    assert_eq!(c.next_chunk(200_000, Some(60_000), None), Some((0, 12_000)));
+    assert_eq!(c.next_chunk(&all_of(200_000), Some(60_000), None), Some((0, 12_000)));
     // No playhead: from the start.
     let c = Coverage::from_spans(&[(50_000, 80_000)]);
-    assert_eq!(c.next_chunk(200_000, None, None), Some((0, 15_000)));
+    assert_eq!(c.next_chunk(&all_of(200_000), None, None), Some((0, 15_000)));
 }
 
 #[test]
