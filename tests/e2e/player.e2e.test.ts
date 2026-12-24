@@ -1048,6 +1048,21 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect(await frames()).toBeGreaterThan(unseen);
   }, TEST_LIMIT);
 
+  test("a_window_hidden_while_it_comes_back_stays_hidden", async () => {
+    await reset();
+    await ctlOk("window", "--minimize");
+    expect(await until(async () => (await windowInfo()).minimized)).toBe(true);
+    // The Mac takes a while to bring a window back from the Dock.
+    await Bun.sleep(1_000);
+    await ctlOk("window", "--show");
+    await ctlOk("window", "--hide");
+    await Bun.sleep(2_500);
+    const { visible } = await windowInfo();
+    await ctlOk("window", "--show");
+    expect(visible).toBe(false);
+    expect(await until(async () => (await windowInfo()).visible)).toBe(true);
+  }, TEST_LIMIT);
+
   test("an_ad_never_moves_the_active_line", async () => {
     await reset();
     await add("lineaadvid1");

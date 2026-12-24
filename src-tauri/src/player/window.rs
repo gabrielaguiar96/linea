@@ -420,7 +420,8 @@ const TAKES_WITHIN: Duration = Duration::from_millis(400);
 
 /// The one way `main` is shown or hidden. Asked from another thread, it only waits its turn on the main one, and a
 /// `show` already there passed in front of a `hide`: the window ended hidden with the player told it was open. So
-/// each turn applies the last thing asked ([`SHOWN`]), whatever the order they run in. On Linux GTK is asked
+/// each turn applies the last thing asked ([`SHOWN`]), whatever the order they run in, and all of it: unminimizing and
+/// focusing bring back a hidden window too, so no `hide` gets between them and the `show`. On Linux GTK is asked
 /// directly, as tao queues it once more; and a caller on another thread waits (within a limit, and only for this)
 /// for the X server's word that the window is gone, or a `show` right after would read that word as a minimize.
 ///
@@ -440,14 +441,7 @@ fn apply_last_asked(window: &WebviewWindow) {
     let ran_inline = inline.clone();
     let asked = window.run_on_main_thread(move || {
         ran_inline.store(std::thread::current().id() == caller, Ordering::SeqCst);
-        let shown = SHOWN.load(Ordering::SeqCst);
-        #[cfg(target_os = "linux")]
-        apply_shown(&main, shown, done);
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = if shown { main.show() } else { main.hide() };
-            let _ = done.send(());
-        }
+        apply_shown(&main, SHOWN.load(Ordering::SeqCst), done);
         #[cfg(feature = "control")]
         crate::control::seen::note(&main.as_ref().window());
     });
@@ -456,12 +450,36 @@ fn apply_last_asked(window: &WebviewWindow) {
     }
 }
 
+/// On the main thread, in one go. Focusing the window also makes the app the active one.
+#[cfg(not(target_os = "linux"))]
+fn apply_shown(main: &WebviewWindow, shown: bool, done: std::sync::mpsc::Sender<()>) {
+    // WebView2 only knows what it is told: its page went on as seen, and drawing, with its window hidden (measured).
+    #[cfg(windows)]
+    let page: &tauri::Webview = main.as_ref();
+    if shown {
+        #[cfg(windows)]
+        let _ = page.show();
+        let _ = main.show();
+        let _ = main.unminimize();
+        if !crate::window::out_of_sight() {
+            let _ = main.set_focus();
+        }
+    } else {
+        let _ = main.hide();
+        #[cfg(windows)]
+        let _ = page.hide();
+    }
+    let _ = done.send(());
+}
+
 #[cfg(target_os = "linux")]
 fn apply_shown(main: &WebviewWindow, shown: bool, done: std::sync::mpsc::Sender<()>) {
-    use gtk::prelude::{ObjectExt, ToValue, WidgetExt};
+    use gtk::prelude::{GtkWindowExt, ObjectExt, ToValue, WidgetExt};
     let Ok(window) = main.gtk_window() else { return };
     if shown {
         window.show_all();
+        window.deiconify();
+        window.present();
         let _ = done.send(());
     } else if window.is_visible() {
         let gone = std::rc::Rc::new(std::cell::Cell::new(None));
@@ -489,18 +507,8 @@ pub fn open_main(app: &AppHandle) -> bool {
         return false;
     }
     apply_last_asked(&window);
-    if SHOWN.load(Ordering::SeqCst) {
-        focus(&window);
-    }
     STAGE.store(OPEN, Ordering::SeqCst);
     true
-}
-
-/// Focusing the window also makes the app the active one.
-fn focus(window: &WebviewWindow) {
-    if !crate::window::out_of_sight() {
-        let _ = window.set_focus();
-    }
 }
 
 /// Shows, unminimizes and focuses `main`, and tells the ticker and the player the window is back
@@ -508,10 +516,6 @@ fn focus(window: &WebviewWindow) {
 pub fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         set_shown(&window, true);
-        if STAGE.load(Ordering::SeqCst) != UNOPENED {
-            let _ = window.unminimize();
-            focus(&window);
-        }
     }
     if let Some(context) = app.try_state::<AppContext>() {
         note_reopened(&context);
@@ -543,7 +547,8 @@ pub fn toggle_main(app: &AppHandle) {
 
 /// One tick of the watch: reads `main` and tells the player when the reading changed, covering
 /// what the OS does by itself (minimizing, a window manager hiding it). A window that has not opened yet is not one
-/// the OS hid.
+/// the OS hid. On the Mac, a window hidden while it comes back from the Dock is on screen again once that movement ends
+/// (measured): it is hidden again.
 pub fn watch_main(app: &AppHandle) {
     let (Some(context), Some(window)) = (app.try_state::<AppContext>(), app.get_webview_window("main")) else { return };
     if STAGE.load(Ordering::SeqCst) != OPEN {
@@ -551,6 +556,9 @@ pub fn watch_main(app: &AppHandle) {
     }
     let generation = context.window_watch.generation();
     let (Ok(visible), Ok(minimized)) = (window.is_visible(), window.is_minimized()) else { return };
+    if cfg!(target_os = "macos") && visible && !SHOWN.load(Ordering::SeqCst) {
+        return apply_last_asked(&window);
+    }
     if let Some((visible, minimized)) = context.window_watch.observe(generation, (visible, minimized)) {
         context.player.set_window(visible, minimized);
     }
