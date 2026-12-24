@@ -82,7 +82,7 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
     bun scripts/run-app.ts bun test tests/e2e/player.e2e.test.ts
   ```
   The app never becomes the active one, its windows are at alpha 0 and let every click through, there is
-  no menu bar icon, and the mouse button is never read: only `window --drag` drags
+  no menu bar icon, and no click reaches a border: only `window --drag` drags
   (`src-tauri/src/control/background.rs`). WebKit draws a window at alpha 0 as any other; one hidden,
   minimized or off the screen it would freeze. `scripts/macos/watch-app.m` looks every 25 ms, from before
   the app starts until it is gone, and once is enough: the app in front, or a window of its own with any
@@ -119,9 +119,14 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   drag area, lyrics, search, queue, the top strip) is ever over it (`src/player/layout.ts`). The window's
   minimum there is 480 × 423, and it hugs its content: once the border a person drags is released, it takes
   the height its width gives, or the width its height gives, never more than its screen holds
-  (`src/player/fit.ts`). A size asked for by the control CLI, the window manager or a full screen is never
-  fitted: there the content fills the window. On Wayland, which never says when the border is released, the
-  minimum is 480 × 536 instead.
+  (`src/player/fit.ts`). On Wayland, which never says when the border is released, the window is never fitted and
+  the minimum is 480 × 536 instead.
+- **Only a border drag that the person did and finished chooses a size**: it is what the YouTube mode fits and
+  remembers (`lastPlayerSize`, the size the window ends at), and what leaves the locked bar (a drag taller than a
+  bar). A size from the control CLI, the window manager, another screen or scale, a maximized, tiled, full screen
+  or minimized window is none: the content fills it, and nothing is saved. Each system says itself that its border is
+  being dragged (`src-tauri/src/pointer.rs`), and the page only reads the answer (`src/player/modeWindow.ts`): never
+  work it out from the size the window is at.
 - **Every size the page gives the window goes through `resize_window`** (`src-tauri/src/window_size.rs`), which also
   pulls back a window that grew past its screen's work area; the page has no leave to size or move the window
   by itself (`capabilities/default.json`: only its least and most sizes).
@@ -158,10 +163,11 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   and the system player's reports at info, the rest at warn, so a warning is a real problem), which
   every runner keeps as the app's `app.log`. The control CLI drives the
   player: `player search | add | choose | play | remove | move | clear | open | leave | audio`,
-  `window --size | --drag | --at | --hide | --minimize` and `wait --player`. `--size` is a size asked for by the
-  program; `--at` puts the window's corner at a point; `--drag` is the same resize as a person's border drag (the pointer held, then released), which
+  `window --size | --drag | --at | --hide | --show | --minimize` and `wait --player`. `--size` is a size asked for by the
+  program; `--at` puts the window's corner at a point; `--drag` is the same resize as a person's border drag (the border held, then released), which
   the YouTube mode fits. None simulates input. `hold --before | --after | --end` makes the app's next
-  resize of its window wait, as on a slow machine (`src-tauri/src/control/hold.rs`), for a test to act meanwhile: the
+  resize of its window wait, as on a slow machine (`src-tauri/src/control/hold.rs`), for a test to act meanwhile, 60 s at
+  most: the
   page reaches the app by `fetch` or by `postMessage`, so patching one of them holds nothing on the other.
 - **On Windows the page reaches the app by `postMessage` only** (`tauri.windows.conf.json`: `connect-src 'none'`).
   Tauri's other channel, a `fetch` to `http://ipc.localhost`, breaks in WebView2 when a window is asked for (a click on
