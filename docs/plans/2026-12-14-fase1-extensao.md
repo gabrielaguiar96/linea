@@ -37,7 +37,7 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
   - 4.3 (camadas de letra) e 4.4 (sincronia);
   - 3 e 8, item 8 (conta da Chrome Web Store);
   - 7.3, 7.4.
-- **Depende do plano 5 mergeado** (`docs/plans/2026-12-08-fase1-player-youtube.md`):
+- **Depende do plano 5** (`docs/plans/2026-12-08-fase1-player-youtube.md`), que está em `feat/youtube-music`:
   - `SourceRouter::new(fake, player, system)`;
   - `PlaybackHub::with_options`;
   - `linea_media::own`;
@@ -45,7 +45,7 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
   - `scripts/run-app.ts`;
   - a rota de controle `player/audio`.
 
-  Este plano começa depois do merge. O id do vídeo no `NowPlaying` e na sincronia já existe (plano 5, Task 2, commits `9377f4c` e `40e4348`).
+  O id do vídeo no `NowPlaying` e na sincronia já existe (plano 5, Task 2, commits `9377f4c` e `40e4348`).
 
 **Referências** (`OLD` = repo arquivado `lyric-overlay-plus`, commit `88cc64d6`, o `// Origem:` dos arquivos transplantados):
 - **Extensão:** `browser-extension/` (manifesto MV3, 7 content scripts, `background.js`, `page-media-state.js`, `options.*` e os testes `content-script.test.js`, 153 casos, `background.test.js`, 16, e `video-bounds-payload.test.js`, 4).
@@ -73,6 +73,77 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
 - **Três caminhos para o mesmo controle.** `media-control.js`, a fila `/media-control` e o `applyMediaControlInMainWorld` do `background.js` controlavam o player pela extensão, ao lado da fonte do sistema. Aqui o controle tem um dono só: a fonte do sistema.
 - **Coordenadas em dois lugares.** O JS multiplicava pelo DPR (`makeVideoBoundsPayload`) e o Rust dividia (`video_frame`). Aqui a conta fica só no Rust, e a extensão manda os números crus.
 
+## Emenda de 2026-12-24: o plano contra o código de hoje
+
+Conferido contra `feat/youtube-music` (`4e61ddd`), de onde sai a branch `feat/extensao`. O player em quadro saiu (`daad2ca`), quem toca no Linea é a página do YouTube Music (`src-tauri/src/ytmusic/`), e a janela tem três formas (`docs/plans/2026-12-24-modos-da-janela.md`). **Onde esta seção e o resto do plano discordam, vale esta seção.** As Tasks 1 a 4 e 6 já estão corrigidas no texto; a Task 5 fica como estava, com a lista do que nela não vale mais.
+
+### Três pontos em que uma decisão do dono bate com outra (abertos)
+
+Nenhum bloqueia a Task 1 nem o núcleo (Task 2).
+
+1. **A porta 47731 (Decisão 4).** Ela está na faixa que o Linux dá às conexões de saída (32768 a 60999): qualquer conexão da máquina pode estar com ela quando o Linea abre, e a extensão ficaria muda até o app reabrir. Foi o que derrubou o CI em 47900, e por isso as portas passaram a 179xx (`168b342`); o `scripts/ports.test.ts` reprova qualquer porta fixa de 32768 para cima. O app e a extensão antigos usam a mesma 47731. **Bloqueia:** a constante final das Tasks 3 e 4.
+   - **A (recomendada):** 17931. Nada foi publicado, então trocar agora não custa nada; depois da loja, custa uma versão nova da extensão.
+   - **B:** manter 47731, com uma exceção no teste e a falha acima aceita.
+2. **A letra do YouTube Music (Decisão 8).** Em 14/12 ela entrou como a última camada. O design de 23/12 (`docs/specs/2026-12-23-youtube-music-design.md`, seção 7) a lista em "Fora". **Bloqueia:** só a metade `ytm` da Task 6; a legenda curada segue.
+   - **A (recomendada):** vale a Decisão 8, e o "Fora" de 23/12 era só daquele plano.
+   - **B:** fica fora. A Task 6 vira só a legenda curada, e música sem LRCLIB nem NetEase continua sem letra.
+3. **A janela virar a faixa sozinha (Decisão 1).** Depois dela o dono decidiu que cada forma tem o seu botão e que tocar não muda a forma, para qualquer player (24/12), e que título, controles e progresso ficam sempre visíveis. A faixa entra sozinha, não tem controles e deixa o clique passar: com a extensão instalada e o vídeo em foco, a pessoa não teria como ficar em uma ou duas colunas. **Bloqueia:** a Task 5.
+   - **A (recomendada):** a faixa é uma escolha lembrada, com um botão "No vídeo" ao lado dos três, que só existe quando há vídeo do navegador em que colar. Vem ligada, então a letra vai para o vídeo como na Decisão 1. Ao focar outro app a janela volta à forma dela, com os botões, e ali se desliga.
+   - **B:** automática e sem desligar, como em 14/12.
+   - **C:** automática, com o interruptor só na bandeja e na página da extensão.
+
+### O que mudou, por tema
+
+| O plano dizia | Vale agora |
+| --- | --- |
+| Depende do plano 5 mergeado | Depende de `feat/youtube-music`, que traz o plano 5. O PR tem base nela, não na `main` |
+| O player do plano 5 é o quadro do YouTube | É a página do YouTube Music, com o mesmo `source` (`linea:youtube`); a ordem do `SourceRouter` não mudou |
+| `LINEA_YT_FAKE`, `yt-frame`, `embed_gate`, `embed-gate.yml` | Saíram. O player falso é `LINEA_YTMUSIC_URL` (`tests/media/ytmusic-fake.ts`). A lista dos 32 clipes volta de `daad2ca^` para `scripts/fixtures/`, só ela |
+| Um YouTube falso em `tests/extension/youtube-fake.ts` | `tests/media/youtube-fake.ts` já é a busca falsa: o da extensão chama-se `watch-fake.ts` |
+| Portas 479xx | 179xx; toda porta fixa fica abaixo de 32768 |
+| `LINEA_YTM_URL` | Não nasce: a letra usa o cliente `WEB_REMIX` que já existe (`youtube::YouTubeMusic`, com a versão dele) e a base `LINEA_INNERTUBE_URL`. As rotas falsas entram em `tests/media/youtube-fake.ts` |
+| O `linea-sync` não depende do `linea-core`, e a regra do id fica nos dois | Depende: a regra é uma só, `linea_core::youtube::is_video_id`, e a do `linea-sync` sai |
+| `linea_core::lang` (plano 6) | O plano 6 não foi feito: a língua é a de `linea_sync::session::language_of` |
+| `tiny_http` | É opcional, da feature `control`. A ponte vai no release, então passa a dependência normal |
+| `HubOptions { artwork, sync, player }` | Igual; ganha `browser` e, na Task 6, `captions` |
+
+### Hub: a regra contra o `Current` de hoje
+
+O `Current` hoje segue também as duas gravações da mesma música (`video_id`, `pair`, `heard`, `done`, `recording`, `turn()`), só para o player do Linea.
+
+- **Enriquecer exige a mesma fonte.** `is_enrichment` pede o mesmo `source`, que não seja `linea:`, a mesma identidade e um dos dois sem id. Só pela identidade, ir do player do Linea pausado (com id) para o Spotify na mesma música contaria como enriquecimento, e o id errado grudaria. O `Current` passa a guardar o `source`.
+- **O id que chega** atualiza `key` e `video_id` no lugar, sem mudar o `epoch`. O que já foi mostrado fica.
+- **Recomeçar a sincronia com o id sobe o `recording`**, não o `epoch`: é por ele que uma atualização velha é descartada (`land_sync`).
+- `heard` e `done` são por id de vídeo. Os tempos ouvidos sem id não têm onde ficar e continuam só no documento mostrado, então depois de `corrected` o id não recomeça nada.
+- `request` ganha o id quando a letra ainda está `loading`, `not-found` ou `retrying`: a chave do cache muda com ele (`cache_key_for_track`).
+- `EnrichedSource` repassa `answered()`: o padrão do trait é `true`, e o Linea abriria no Início antes de o sistema responder. O `AppContext` guarda o `SourceRouter` concreto, para `act` e `pause_system`.
+- **A velocidade.** O `NowPlaying` tem `rate_permille`, e o relatório ganha `ratePermille` (o `playbackRate` do `<video>`). Sem ele, um vídeo em 1,5× erraria até 250 ms entre dois relatórios.
+
+### UI: o id não diz mais que a música é do Linea
+
+A tela lê `view.videoId !== null` como "é o player do Linea" (`App.svelte` em `playerItem` e `goesOn`, `transportPlaying`, `begins`), e o `trackKey` leva o id. Com o id da extensão, uma aba mostraria a capa da fila do Linea, o play mandaria no player errado, um vídeo pausado ao abrir contaria como tocando e o id que chega pareceria outra faixa. **Conserto num lugar só, na Task 3:** `applyState` (`src/lib/state.ts`) só leva o `videoId` quando `nowPlaying.source` começa por `linea:`. O `App.svelte` não muda. Teste: `a_browser_video_id_is_not_the_players`.
+
+### Task 6: de quem é a legenda
+
+- A legenda curada é da **gravação** que toca, não da faixa: o clipe e a música do mesmo item têm tempos diferentes. Ela é guardada pelo id do vídeo, como `heard`, e o `turn()` não leva os tempos dela para a outra gravação sem passar pelo mapa.
+- O `subtitles` passa pelo mesmo caminho do download (`YtDlp::run`, a trava do binário, a pausa do robô). Com os downloads pausados, não pergunta nada. Uma resposta de robô marca a mesma pausa de 30 minutos, porque a rede é a mesma. Erro de legenda nunca vira estado na tela.
+
+### Task 5: o que nela não vale mais (reescrever quando for liberada)
+
+- `PlayerState.shown` hoje é "o player do Linea está no comando", e continua verdadeiro com ele pausado. Como bloqueio, seguraria a faixa muito depois de a pessoa ir para o navegador. Quem decide é o dono do relógio (`source`).
+- Falta um bloqueio: no **Início**, quem chegou pela casinha fica até escolher (dono, 23/12). `AttachBlocked` ganha `Home`, e a tela diz ao Rust que está nele.
+- `lastTallSize`, `sizeBeforeCompact` e o `COMPACT_SIZE` fixo saíram. Os tamanhos por forma estão em `WindowSettings`, e só um arraste da borda os muda.
+- Todo tamanho passa por `window_size.rs`; o `reconcile` não chama `set_size` por fora.
+- Voltar sempre a 320 × 54 está errado: o mínimo depende da tela (Início, clipe, mini-player).
+- `main` tem dois webviews: é `Window`, nunca `WebviewWindow`. A página do YouTube Music fica fora da vista com a faixa.
+- Colunas e barra são uma árvore só (`Playing.svelte`, `places.ts`, `morph.ts`). Reavaliar se a faixa é mais um lugar dela em vez de um `AttachedStrip.svelte` à parte.
+
+### Ordem e o que depende do dono
+
+- **Portão:** Steps 1, 2, 6 e 5 (Linux) primeiro. Os Steps 3 e 4, que só valem com a faixa, vão ao CI: a máquina Linux de testes não tem gerenciador de janelas. O `workflow_dispatch` só existe para um arquivo que já está na branch padrão, então o `extension-gate.yml` roda pelo `pull_request` com filtro de caminho.
+- **Pedido ao dono, com tudo pronto antes** (abre o Chrome e toca som no Mac dele): coordenadas em Retina, foco e tela cheia (Steps 3 e 4), e o casamento e o anúncio com a conta dele (Step 5).
+- **Na VM Windows, quando houver acesso:** escala de 150 % (Steps 3 e 4) e o Edge (Step 2).
+
 ## Global Constraints
 
 - **A extensão nunca é dona do relógio** (spec 4.2; plano 2):
@@ -92,17 +163,18 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
   - **O que o relatório troca no `NowPlaying` do sistema:**
     - `video_id`;
     - `position_ms` e `position_at_ms` (o `currentTime` do `<video>`, lido no `Date.now()` do navegador, o mesmo relógio de parede da máquina);
-    - `duration_ms`, quando o relatório tem.
+    - `duration_ms`, quando o relatório tem;
+    - `rate_permille`, quando o relatório tem.
   - **O que não troca:** `source`, `title`, `artist`, `album`.
   - **Anúncio** (`ad: true`; a extensão manda o relatório com `ad: true` em vez de calar, como o antigo fazia em `bridge-reporting.js:580-592`):
     - `playing = false`;
     - a posição é a última de conteúdo daquele vídeo na mesma aba (0 antes do primeiro quadro de conteúdo);
     - nem o estado nem a posição entram no casamento: o `<video>` toca o anúncio (de 0 a 15 s num anúncio no meio de um vídeo em 90 s), e o sistema pode mostrar outra coisa;
     - a regra de título durante o anúncio (o que o sistema e o `mediaSession` mostram) é a que a Task 1 medir.
-- **Troca de faixa x enriquecimento** (hub): mesma `identity()` com o `video_id` passando de `None` para `Some` (ou o contrário) **não** é troca de faixa:
+- **Troca de faixa x enriquecimento** (hub): mesma fonte (que não seja `linea:`) e mesma `identity()`, com o `video_id` passando de `None` para `Some` (ou o contrário), **não** é troca de faixa:
   - a letra e a capa ficam;
   - **o id gruda:** uma vez visto, o hub o guarda até a identidade mudar. Um relatório que envelhece (`Some → None → Some`) não recomeça nada;
-  - a mesma regra (`same_track`: chave igual, ou `is_enrichment`, com o id grudado) vale em todo lugar onde o hub compara a faixa: no `tick()`, no `state()` e no `start_pending_sync()` (hoje os dois comparam `current.key` com o `track_key()` vivo, `hub.rs:210-229` e `hub.rs:310-318`, e um id chegando entre dois ticks daria `loading` ou pularia a sincronia);
+  - a mesma regra (`same_track`: chave igual, ou `is_enrichment`, com o id grudado) vale em todo lugar onde o hub compara a faixa: no `tick()`, no `state()` e no `start_pending_sync()` (hoje os dois comparam `current.key` com o `track_key()` vivo, e um id chegando entre dois ticks daria `loading` ou pularia a sincronia);
   - com a letra ainda `loading`, a resolução recomeça com o id (nada foi mostrado, então nada pisca);
   - com `not-found`, tenta de novo com o id;
   - com a sincronia ainda não `corrected`, a sessão recomeça com o id, uma vez só por identidade;
@@ -138,7 +210,7 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
     - o zip das lojas nunca leva o `key` (`pack.ts` o tira): a Chrome Web Store recusa um `key` que não é o do item ("key field is not allowed in manifest", https://groups.google.com/a/chromium.org/g/chromium-extensions/c/x_NBS6_-NKs), e o Edge dá o próprio id de qualquer forma (não achei texto oficial do Edge sobre o campo; sem o `key` no zip, a pergunta não importa).
   - **Ameaça coberta:** páginas da web e outras extensões. Um processo local do mesmo usuário consegue forjar `Origin`, mas esse processo já lê o cache e a configuração do Linea: fica fora do modelo, e o `AGENTS.md` diz isso.
 - **Relatório** (`BrowserReport`, JSON em camelCase):
-  - `{ v: 1, tabId, provider: "youtube" | "youtube-music", videoId, sessionTitle: string | null, sessionArtist: string | null, durationMs?, positionMs, positionAtMs, playing, ad, pageVisible, windowFocused, hideCaptionsPref, geometry? }`. O `sessionTitle`/`sessionArtist` é o `navigator.mediaSession.metadata` cru (regra de enriquecimento acima);
+  - `{ v: 1, tabId, provider: "youtube" | "youtube-music", videoId, sessionTitle: string | null, sessionArtist: string | null, durationMs?, positionMs, positionAtMs, ratePermille?, playing, ad, pageVisible, windowFocused, hideCaptionsPref, geometry? }`. O `sessionTitle`/`sessionArtist` é o `navigator.mediaSession.metadata` cru (regra de enriquecimento acima);
   - `geometry: { screenX, screenY, outerWidth, outerHeight, innerWidth, innerHeight, devicePixelRatio, video: { x, y, width, height }, controlsVisible, fullscreen }`, em pixels CSS, crus;
   - nada de URL, capa, legenda nem playlist. Dados que saem da página: só esses campos, e só para `127.0.0.1` (a política de privacidade da loja diz isso, Task 8).
 - **Cadência** (do `bridge-reporting.js` e do `video-geometry.js` antigos):
@@ -203,12 +275,11 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
   - **os e2e de hoje e os novos nunca saem para a rede** (o `LINEA_SYNC_OFFLINE=1` que o `run-linux.sh:28` exporta). Com ele:
     - a legenda curada só vem da dada pela rota de controle `captions` (abaixo), presa ao id do vídeo e à língua, como o áudio do `GivenAudio::for_video` (`control/local_audio.rs:27-29`); para outro id, outra língua ou sem legenda dada, o `CaptionUpgrade` dá `None` sem chamar o yt-dlp (testes `the_offline_captions_never_run_ytdlp` e `the_offline_captions_serve_only_their_video`, no molde de `the_offline_sync_never_runs_ytdlp`, `app_state.rs:310`);
     - a sincronia de ponta a ponta com o modelo e o CrispASR de verdade só roda como o `sync.e2e` roda: com `LINEA_E2E_SYNC=1`, no Linux, com o runtime baixado antes e à parte (`scripts/headless/provision-sync-runtime.sh`, no `LINEA_E2E_RUNTIME_DIR` guardado em cache pelo CI, `ci.yml:79-136`). É o único teste que baixa o modelo (`AGENTS.md`). O `extension.e2e` comum, nos três SOs, nunca chega ao modelo (Task 7, `the_sync_takes_the_video_by_its_id`);
-    - o YTM só roda com o `LINEA_YTM_URL` apontado para o falso local: o `tests/media/lrclib-fake.ts` ganha as rotas `/youtubei/v1/next` e `/youtubei/v1/browse`, e o `extension.yml` passa `LINEA_YTM_URL=http://127.0.0.1:17910`, como já faz com o `LINEA_LRCLIB_URL`. Com `LINEA_SYNC_OFFLINE=1` e sem `LINEA_YTM_URL` (os e2e de hoje e o `player.yml` do plano 5), o `Resolver` é montado sem YTM, e nada sai para a rede sem que cada workflow precise lembrar da variável.
+    - o YTM só roda com o `LINEA_INNERTUBE_URL` apontado para o falso local: o `tests/media/youtube-fake.ts` ganha as rotas `/youtubei/v1/next` e `/youtubei/v1/browse`, e o `extension.yml` passa `LINEA_INNERTUBE_URL=http://127.0.0.1:17914`. Com `LINEA_SYNC_OFFLINE=1` e sem `LINEA_INNERTUBE_URL`, o `Resolver` é montado sem YTM, e nada sai para a rede sem que cada workflow precise lembrar da variável.
 - **Seams** (só no build `control`; o `release-guard` confere que nenhum aparece no release):
   - a rota de controle `extension/report`, que injeta um `BrowserReport` no mesmo ponto em que a ponte entrega (spec 7.4), com `tabId` dado;
-  - `LINEA_YTM_URL`, a base da InnerTube do YTM;
   - a rota de controle `captions {videoId, lang, file}`: a legenda curada daquele vídeo e daquela língua, num arquivo json3 local, em vez do yt-dlp. É o `GivenCaptions::for_video(file, video_id, lang) -> Option<Self>` (`None` para um id que não é de vídeo do YouTube), guardado num `CaptionSlot` ao lado do `AudioSlot`, no molde do `GivenAudio::for_video`. Um arquivo só, sem id, faria todo vídeo com letra `found` virar `youtube-captions` na mesma instância do e2e.
-  - O `release-guard` (`ci.yml:46`) ganha `extension/report`, `LINEA_YTM_URL` e `attach-gate-record` (a rota `captions` mora no servidor de controle, que o release não tem).
+  - O `release-guard` (`ci.yml:46`) ganha `extension/report` e `attach-gate-record` (a rota `captions` mora no servidor de controle, que o release não tem).
 - **Arquivos transplantados** começam com `// Origem: lyric-overlay-plus 88cc64d6:<caminho>` (regra 6). Os globais `__lyricOverlayPlus*` viram `__linea*`.
 - **Sem infraestrutura pessoal** (regra 7): sem ids de máquina, hosts ou caminhos pessoais nos scripts e docs.
 - **Textos:**
@@ -254,28 +325,29 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
 **Files:**
 - **Create:**
   - `scripts/extension/chrome-for-testing.sh`: baixa uma versão fixada do Chrome for Testing para `$LINEA_CACHE_DIR/chrome-for-testing/<versão>` (por `bunx @puppeteer/browsers install chrome@<versão>`) e imprime o caminho do binário;
-  - `tests/extension/harness.ts`:
+  - `tests/extension/harness.ts`, sobre o `launchChrome` de `tests/media/cdp.ts` (que ganha as bandeiras a mais e as outras abas), não um segundo lançador:
     - sobe o Chrome for Testing com `--load-extension=<dir>`, perfil temporário, `--host-resolver-rules="MAP www.youtube.com 127.0.0.1:<porta>, MAP music.youtube.com 127.0.0.1:<porta>"` e `--ignore-certificate-errors-spki-list=<spki do certificado do teste>`;
     - no Linux, sem saída de áudio (as mesmas bandeiras do `tests/media/cdp.ts`);
     - fala CDP com a aba e com o service worker da extensão (`Target.getTargets`, tipo `service_worker`);
-  - `tests/extension/youtube-fake.ts`:
+  - `tests/extension/watch-fake.ts`:
     - servidor HTTPS com certificado gerado na partida (`openssl req -x509 …`, num diretório temporário);
     - páginas `/watch?v=<id>` com `#movie_player.html5-video-player` e um `<video>` que toca o tom do `tone-server.ts`, com fundo magenta liso e tamanho dado por query;
     - `navigator.mediaSession.metadata`, `ytInitialPlayerResponse.videoDetails`, modo anúncio por query (`?ad=<ms>`, que põe `ad-showing` no player) e navegação SPA (`history.pushState` + o evento `yt-navigate-finish`, disparados por CDP);
-  - `tests/extension/probe-ext/`: uma extensão mínima, só para o portão, com o mesmo caminho da de produção (content script → `sendMessage` → service worker → `fetch` em `127.0.0.1:47731`), que manda os números crus de geometria e o `mediaSession`;
+  - `tests/extension/probe-ext/`: uma extensão mínima, só para o portão, com o mesmo caminho da de produção (content script → `sendMessage` → service worker → `fetch` em `127.0.0.1:17930`, porta só da sonda: o que se mede não depende do número), que manda os números crus de geometria e o `mediaSession`;
   - `tests/extension/gate.e2e.test.ts` (`LINEA_EXTENSION_GATE=1`);
-  - `src-tauri/examples/attach_gate.rs` (feature `attach-gate`, `required-features`, como o `embed_gate`): recebe os relatórios da sonda em `127.0.0.1:47731` e põe uma janela Tauri transparente, sempre por cima, nas coordenadas calculadas, com `set_ignore_cursor_events(true)`; grava cada medição em JSONL.
-    - Abre janela, então só roda com `CI=true` ou `LINEA_ALLOW_WINDOWS=1`, a mesma guarda de `embed_gate.rs:40-44` (regra 4);
-  - `.github/workflows/extension-gate.yml`: `workflow_dispatch` e PR com filtro de caminho; `ubuntu-24.04` (Xvfb), `macos-15` e `windows-2025`; publica os JSONL e as capturas.
+  - `src-tauri/examples/attach_gate.rs` (feature `attach-gate`, `required-features`, como o `embed_gate`): recebe os relatórios da sonda em `127.0.0.1:17930` e põe uma janela Tauri transparente, sempre por cima, nas coordenadas calculadas, com `set_ignore_cursor_events(true)`; grava cada medição em JSONL.
+    - Abre janela, então só roda com `CI=true`, com `LINEA_ALLOW_WINDOWS=1` ou, no Linux, com o par `LINEA_HEADLESS=1` e `XVFB_DISPLAY` igual ao `DISPLAY`, a guarda do `capture-modes.sh` (regra 4);
+  - `.github/workflows/extension-gate.yml`: PR com filtro de caminho (e `workflow_dispatch`, que só passa a existir com o arquivo na `main`); `ubuntu-24.04` (Xvfb), `macos-15` e `windows-2025`; publica os JSONL e as capturas.
     - No Linux, o Xvfb roda sempre com um gerenciador de janelas mínimo (`openbox`, do apt do `ubuntu-24.04`): sem ele não há `alwaysOnTop` (EWMH), tela cheia nem troca de foco entre janelas.
 - **Modify:**
   - `src-tauri/Cargo.toml` (feature `attach-gate`);
   - `.github/workflows/ci.yml` (`release-guard` ganha `attach-gate-record`);
-  - `scripts/headless/run-linux.sh`: com `LINEA_E2E_EXTENSION=1` ou `LINEA_EXTENSION_GATE=1`, sobe o `openbox` no display do Xvfb antes do app e o derruba no `on_exit`;
+  - `scripts/headless/xvfb.sh`: `xvfb_wm_start`, que o `run-linux.sh` e o `run-media-linux.sh` chamam com `LINEA_HEADLESS_WM=1`: sobe o `openbox` no display do Xvfb antes do app, e o `on_exit` o derruba;
+  - `scripts/fixtures/embed-gate-videos.json`, de volta de `daad2ca^`;
   - `docs/spikes/` ganha `extension-gate.md` com os números.
 
 **Interfaces:**
-- **Produces:** `tests/extension/harness.ts` (`launchWithExtension(extDir, fakePort): Promise<ExtBrowser>`, com `page.evaluate`, `worker.evaluate`, `screenshot()` e `close()`) e `tests/extension/youtube-fake.ts` (`startYouTubeFake(): { port, spki, url(id, opts), stop }`), que as Tasks 4, 7 e 8 usam.
+- **Produces:** `tests/extension/harness.ts` (`launchWithExtension(extDir, fakePort): Promise<ExtBrowser>`, com `page.evaluate`, `worker.evaluate`, `screenshot()` e `close()`) e `tests/extension/watch-fake.ts` (`startYouTubeFake(): { port, spki, url(id, opts), stop }`), que as Tasks 4, 7 e 8 usam.
 
 - [ ] **Step 1: O arnês funciona.** `harness_loads_the_extension_on_the_fake_youtube`:
   - o Chrome for Testing abre `https://www.youtube.com/watch?v=lineaext001` servido pelo falso;
@@ -287,9 +359,10 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - O `www.youtube.com` está na lista HSTS embutida do Chrome e pode ter pinos de chave. O arnês usa só o `--ignore-certificate-errors-spki-list` (com o `--user-data-dir` temporário, que a bandeira exige), nos três SOs. Um repositório NSS do perfil só existiria no Linux (Mac e Windows usam o repositório do sistema), então não é alternativa. Se a bandeira não bastar em algum SO, o portão para e volta ao dono com o erro.
   - **Foco sob o Xvfb com o `openbox`:** `document.hasFocus()` e o `windowFocused` do relatório ficam verdadeiros com a janela do Chrome ativa, e falsos depois que o CDP ativa outra janela.
 - [ ] **Step 2: Rede local.**
-  - O `fetch` do service worker para `http://127.0.0.1:47731` chega sem pedido de permissão. Registrar a versão do Chrome e qualquer aviso de Local Network Access.
+  - O `fetch` do service worker para `http://127.0.0.1:17930` chega sem pedido de permissão. Registrar a versão do Chrome e qualquer aviso de Local Network Access.
     - O pedido de permissão de rede local entrou no Chrome 142, e um service worker só faz o pedido se a permissão já foi dada antes (https://developer.chrome.com/blog/local-network-access). O Edge diz que extensões com permissão de host podem falar com a rede local (https://learn.microsoft.com/en-us/deployedge/ms-edge-local-network-access). Para o Chrome não achei texto que isente a extensão com permissão de host: é isso que este passo mede, no Chrome for Testing fixado e no Edge.
     - Registrar se chega o preflight com `Access-Control-Request-Private-Network: true`, e que a ponte responde a ele.
+  - O Chrome de marca e o Edge não aceitam `--load-extension`: registrar que o resultado é do Chrome for Testing da mesma versão, e medir o Edge na VM Windows.
   - Uma página comum (`https://www.youtube.com` falso) tentando o mesmo `fetch` com JSON recebe erro de CORS, conferido pelo console da página.
 - [ ] **Step 3: Coordenadas.**
   - Para vídeos de 640 × 360 e 1280 × 720, com a janela em 3 posições e, onde o runner deixar, com escala de 100 %, 150 % e 200 %:
@@ -316,7 +389,8 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - o tempo de cada chamada (o upgrade precisa chegar antes da correção do ASR com o id, que levou 3,8–4,8 s, `docs/heranca.md`);
     - quantas legendas curadas estão numa língua diferente da letra do LRCLIB (a regra da língua da Task 6);
     - os nomes dos arquivos gravados, quando a chamada grava mais de um (`en`, `en-orig`, `en-US`), para conferir a regra de escolha da Task 6;
-    - qualquer erro de PO token.
+    - qualquer erro de PO token;
+  - as chamadas vão espaçadas, e a medição para na primeira resposta de robô: a rede é a mesma dos outros testes.
 - [ ] **Step 7: Decidir.**
   - Passa se todas estas valem:
     - Step 2 sem pedido de permissão;
@@ -336,7 +410,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
 - **Create:** `crates/linea-core/src/browser/{mod.rs,report.rs,enrich.rs,cell.rs,state.rs,key.rs,tests.rs}`.
 - **Modify:**
   - `crates/linea-core/src/{lib.rs,playback/now_playing.rs,playback/hub.rs,playback/tests.rs}`;
-  - `crates/linea-sync/src/fetch/tests.rs`: o `linea-sync` não depende do `linea-core` (`crates/linea-sync/Cargo.toml`), então a regra do id fica nos dois crates. Os dois testes usam a mesma tabela de casos.
+  - `crates/linea-sync/src/fetch/{mod.rs,ytdlp.rs}` e `src-tauri/src/control/local_audio.rs`: usam a regra do id do `linea-core`, e a `youtube_video_id` sai.
 
 **Interfaces:**
 - **Produces** (`linea_core::browser`):
@@ -346,7 +420,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - `devicePixelRatio > 0`;
     - tamanhos ≥ 0;
     - `positionAtMs > 0`;
-  - `pub fn is_video_id(id: &str) -> bool`: 11 caracteres `[A-Za-z0-9_-]`, a mesma regra de `linea_sync::fetch::youtube_video_id`;
+  - `linea_core::youtube::is_video_id(id: &str) -> bool`: 11 caracteres `[A-Za-z0-9_-]`, a única regra do id nos três crates;
   - `BROWSER_FRESH_MS = 1_500`, `BROWSER_MAX_SKEW_MS = 5_000`;
   - `struct BrowserCell`, `Arc<Mutex<…>>`:
     - `accept(&self, report: BrowserReport)`: guarda o último relatório por `tab_id`; um relatório mais velho (`position_at_ms` menor) da mesma aba é ignorado;
@@ -361,9 +435,9 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `struct EnrichedSource { inner: Arc<dyn NowPlayingSource>, cell: BrowserCell }`, com `impl NowPlayingSource`. O `inner` é o `SourceRouter` inteiro (Architecture):
     - `name()` é o do `inner`;
     - `current()` é `enrich(inner.current(), …)`: grava o `matched` no `cell.set_matched` e devolve o `now_playing`;
-    - `act()` vai direto ao `inner`;
+    - `act()` e `answered()` vão direto ao `inner`;
     - `matched(&self) -> Option<BrowserReport>`: o `cell.matched()`, para a faixa colada (Task 5).
-  - `pub fn extension_id_from_key(key_base64: &str) -> String`: sha256 do DER, os 32 primeiros dígitos hexadecimais trocados de `0-f` para `a-p` (a regra do Chrome para o id). Fica aqui porque o `linea-core` já depende do `base64` (`crates/linea-core/Cargo.toml:19`) e o `src-tauri` não;
+  - `pub fn extension_id_from_key(key_base64: &str) -> String`: sha256 do DER, os 32 primeiros dígitos hexadecimais trocados de `0-f` para `a-p` (a regra do Chrome para o id). Fica aqui porque o `linea-core` já depende do `base64` (`crates/linea-core/Cargo.toml:19`) e a regra é pura;
   - **O estado do navegador**, que o hub mostra e o app escreve:
     - `enum AttachBlocked`, em kebab-case: `Platform | Fullscreen | Unfocused | Hidden | Small | NoLyrics | Player | WindowHidden` (`platform | fullscreen | unfocused | hidden | small | no-lyrics | player | window-hidden`);
     - `struct BrowserState { bridge: BridgeStatus, tabs: usize, matched_tab: Option<u32>, attached: bool, attach_blocked: Option<AttachBlocked> }`, em camelCase, com `enum BridgeStatus { Off, On, PortBusy }` (`off | on | port-busy`);
@@ -371,9 +445,9 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `NowPlaying::identity(&self) -> String`: o `document_identity` de hoje. `track_key()` passa a usá-lo.
   - **Hub:**
     - `HubOptions` (do plano 5) ganha `browser: Option<(BrowserCell, BrowserStatusCell)>`; o `state()` preenche `AppState.browser: Option<BrowserState>` a partir dele (`None` sem extensão configurada);
-    - `Current` guarda a `identity`, o `sticky_video_id: Option<String>` e `id_restarted: bool` ao lado da `key`;
-    - `fn is_enrichment(current_identity: &str, current_key: &str, np: &NowPlaying) -> bool`, pura: mesma identidade e um dos dois sem id;
-    - `fn same_track(current: &Current, np: &NowPlaying) -> bool`, pura: `current.key == np.track_key()` ou `is_enrichment`. É a única comparação de faixa do hub: o `tick()`, o `state()` (hoje `hub.rs:210-229`) e o `start_pending_sync()` (hoje `hub.rs:310-318`) a usam no lugar do `current.key == key`;
+    - `Current` guarda o `source`, a `identity`, o `sticky_video_id: Option<String>` e `id_restarted: bool` ao lado da `key`;
+    - `fn is_enrichment(current: &Current, np: &NowPlaying) -> bool`, pura: mesma fonte, que não seja `linea:`, mesma identidade e um dos dois sem id;
+    - `fn same_track(current: &Current, np: &NowPlaying) -> bool`, pura: `current.key == np.track_key()` ou `is_enrichment`. É a única comparação de faixa do hub: o `tick()`, o `state()` e o `start_pending_sync()` a usam (a virada para a outra gravação, `turn()`, continua à parte) no lugar do `current.key == key`;
     - o `NowPlaying` que o hub segue e mostra no `state()` leva o `sticky_video_id` quando o da fonte vem `None` com a mesma identidade;
     - as consequências estão nas Global Constraints.
 
@@ -394,7 +468,9 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `a_mid_roll_ad_still_matches`: conteúdo em 90 s, `<video>` do anúncio em 3 s e o sistema em outro estado; o relatório com `ad: true` casa e congela em 90 s;
   - `validation_refuses_bad_reports`: versão 2, id `"abc"`, `"../x"` e `"OA2YUsJyQI0x"`, DPR 0, `NaN`;
   - `unknown_fields_are_refused`;
-  - `video_id_rule_matches_linea_sync`: a mesma tabela de casos que o teste de `youtube_video_id`;
+  - `only_eleven_id_characters_are_a_video_id`: a tabela de casos do teste de `youtube_video_id`, que sai do `linea-sync`;
+  - `the_playback_rate_moves_the_position`: um relatório a 1.500 ‰ leva a taxa ao `NowPlaying`;
+  - `the_enriched_source_answers_when_the_system_does`: `answered()` é o do `inner`;
   - `extension_id_from_key_matches_a_known_pair`: um par chave/id do Chrome (o da Task 1, Step 1);
   - `attach_blocked_serializes_in_kebab_case`: as 8 variantes;
   - **Hub:**
@@ -403,6 +479,8 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - `a_pending_sync_starts_after_the_id_arrives`: com a sincronia pendente, o `start_pending_sync()` chamado com o id já chegado (antes do próximo `tick()`) começa a sessão;
     - `the_state_carries_the_browser_cells`: o `AppState.browser` mostra o `bridge`, o `attached` e o `attach_blocked` escritos nas células;
     - `losing_the_id_keeps_the_lyrics`;
+    - `the_same_song_in_another_player_is_another_track`: do `linea:youtube` com id para o `mpris:` sem id, com o mesmo título e artista, é troca de faixa, e o id não gruda;
+    - `a_late_update_of_the_session_before_the_id_is_dropped`: depois do recomeço, os tempos da sessão velha não entram;
     - `the_id_restarts_a_sync_that_has_not_corrected`: o `SyncProvider` que grava recebe um 2º pedido, com `video_id`; depois de `Corrected`, não;
     - `a_flapping_id_restarts_the_sync_at_most_once`: o id vai `None → Some → None → Some → None → Some`; o `SyncProvider` recebe exatamente 2 pedidos, e o `NowPlaying` do estado mantém o id grudado;
     - `the_id_restarts_a_loading_resolution`;
@@ -420,6 +498,8 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
 - **Modify:**
   - `src-tauri/src/{lib.rs,app_state.rs}`: o `EnrichedSource` embrulha o `SourceRouter` (Task 2), e o `HubOptions.browser` recebe as duas células;
   - `src-tauri/src/control/{server.rs,mod.rs}`: rota `extension/report`, e o `GET window` passa a dar a posição (abaixo);
+  - `src-tauri/Cargo.toml`: `tiny_http` deixa de ser só da feature `control`;
+  - `src/lib/{state.ts,state.test.ts}`: o `videoId` da tela é só o do player do Linea (Emenda, "UI");
   - `tools/linea-ctl.ts`, `tools/linea-ctl.test.ts`;
   - `.github/workflows/ci.yml` (`release-guard`).
 
@@ -437,7 +517,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `AppState.browser: Option<BrowserState>`, o da Task 2 (`None` sem extensão configurada); o `attach_blocked` vem da Task 5, uma das 8 variantes de `AttachBlocked`.
   - **Controle:**
     - `POST extension/report <BrowserReport>` chama o mesmo `cell.accept` da ponte e responde o mesmo `Reply`;
-    - `GET window` passa de `{ width, height }` (hoje `control/server.rs:174-180`, do `inner_size`) para `{ width, height, x, y, outerWidth, outerHeight, scaleFactor }`: `x`/`y` do `outer_position` e `outerWidth`/`outerHeight` do `outer_size`, em pixels físicos; `width`/`height` continuam os mesmos, para os testes de hoje;
+    - `GET window` ganha `x`, `y`, `outerWidth`, `outerHeight` e `scaleFactor`: `x`/`y` do `outer_position` e `outerWidth`/`outerHeight` do `outer_size`, em pixels físicos; os campos de hoje (`width`, `height`, `visible`, `minimized`, `seenSizes`) não mudam;
     - `linea-ctl extension report FILE|-`;
     - `linea-ctl wait --attached true|false`.
 
@@ -460,9 +540,10 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `the_allowlist_has_the_manifest_key_id`: `extension_id_from_key(<key do manifesto>)` está em `EXTENSION_ORIGINS`. Conferido contra o id que o Chrome mostra na Task 1;
   - `the_control_route_feeds_the_same_cell` (`control/mod.rs`);
   - `window_reports_its_physical_position` (`control/mod.rs`): o `GET window` tem `x`, `y`, `outerWidth`, `outerHeight` e `scaleFactor`, e `width`/`height` não mudam;
+  - `a_browser_video_id_is_not_the_players` (`state.test.ts`): com `source` do navegador, `view.videoId` é `null`, o `trackKey` não muda quando o id chega e o `transportPlaying` segue o relógio; com `linea:youtube`, tudo como hoje;
   - `linea-ctl.test.ts`: os pedidos dos dois subcomandos novos.
 - [ ] **Step 2:** falham.
-- [ ] **Step 3: Implementar.** O `release-guard` ganha `extension/report` e `LINEA_YTM_URL`.
+- [ ] **Step 3: Implementar.** O `release-guard` ganha `extension/report`.
 - [ ] **Step 4:** os testes passam; o clippy passa com e sem `control`; o e2e base continua verde.
 - [ ] **Step 5:** commit `feat(extensão): ponte local com origem, host e formato conferidos`.
 
@@ -543,6 +624,8 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
 - [ ] **Step 5:** commit `feat(extensão): extensão MV3 que reporta id, posição e geometria do vídeo à ponte local`.
 
 ### Task 5: A faixa colada no vídeo
+
+> **Não começar.** Espera o aviso de quem coordena e o ponto 3 da Emenda. O texto abaixo é o de 14/12; o que nele não vale mais está na Emenda.
 
 **Files:**
 - **Create:**
@@ -646,8 +729,9 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `crates/linea-sync/src/fetch/ytdlp.rs`: o `subtitles` no `YtDlp` e no `OnDemandYtDlp` (o que o `app_state.rs` guarda, `ytdlp.rs:366`);
   - `src-tauri/src/app_state.rs`: o `CaptionUpgrade` e o YTM no `Resolver`, com a regra do modo sem rede (Global Constraints, Testes);
   - `src-tauri/src/control/{server.rs,mod.rs,local_audio.rs}`: a rota `captions`, o `GivenCaptions` e o `CaptionSlot` (Global Constraints, Seams);
-  - `AGENTS.md`: o item do `LINEA_SYNC_OFFLINE` passa a dizer que, com ele, também a legenda curada só vem da rota de controle `captions` (presa ao id do vídeo e à língua) e o YTM só roda com `LINEA_YTM_URL`; e o `LINEA_YTM_URL` entra ao lado do `LINEA_LRCLIB_URL`;
-  - `tests/media/lrclib-fake.ts`: as rotas da InnerTube do YTM (`/youtubei/v1/next` e `/youtubei/v1/browse`), servidas dos fixtures `ytm-*.json`; por padrão, sem aba de letra.
+  - `AGENTS.md`: o item do `LINEA_SYNC_OFFLINE` passa a dizer que, com ele, também a legenda curada só vem da rota de controle `captions` (presa ao id do vídeo e à língua) e o YTM só roda com `LINEA_INNERTUBE_URL`;
+  - `crates/linea-core/src/youtube/music.rs`: o `call` do cliente `WEB_REMIX` fica ao alcance de `lyrics::ytm`;
+  - `tests/media/youtube-fake.ts`: as rotas da InnerTube do YTM (`/youtubei/v1/next` e `/youtubei/v1/browse`), servidas dos fixtures `ytm-*.json`; por padrão, sem aba de letra.
 
 **Interfaces:**
 - **Produces:**
@@ -656,12 +740,12 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - `fn captions_look_merged(doc: &LyricDocument) -> bool`, transplantado de `captions.rs` com os 3 testes dele que só olham o documento (`merged_verse_captions_are_detected`, `one_verse_per_line_captions_are_not_merged`, `a_proper_noun_here_and_there_does_not_flag_the_document`, `captions.rs:300-339` do antigo). O 4º, `merged_captions_rank_below_synced_lrclib`, usa o `tier_for_document` e os `TIER_*`, que não existem aqui, e não vem: a ordem das camadas é testada pelos testes do hub abaixo;
     - `fn document_from_cues(cues: &[CaptionCue], track: &LyricsTrackRequest) -> LyricDocument`: `source = "youtube-captions"`, `synced = true`, `timing_quality = LyricTimingQuality::Calibrated` (o tempo já é o do próprio vídeo; o documento nunca vai ao cache, então não disputa com a calibração guardada).
   - `linea_sync::fetch::subs`:
-    - `fn subs_args(video_id: &str, lang: &str, dir: &Path) -> Vec<String>`: `--skip-download --write-subs --no-write-auto-subs --sub-format json3 --sub-langs <lang>,<lang>-.* --no-js-runtimes --no-warnings -o <dir>/<id>`, as mesmas bandeiras de rede do `download_args` de hoje (`ytdlp.rs:92`). A língua é obrigatória: sem ela não se pede legenda;
+    - `fn subs_args(video_id: &str, lang: &str, dir: &Path) -> Vec<String>`: `--skip-download --write-subs --no-write-auto-subs --sub-format json3 --sub-langs <lang>,<lang>-.* --no-js-runtimes --no-warnings -o <dir>/<id>`, as mesmas bandeiras de rede do `download_args` de hoje . A língua é obrigatória: sem ela não se pede legenda;
     - `fn pick_subtitle_file(video_id: &str, lang: &str, files: &[String]) -> Option<String>`, pura (regra 1): `<id>.<lang>.json3`; senão `<id>.<lang>-orig.json3`; senão o primeiro, em ordem lexicográfica, dos `<id>.<lang>-*.json3`; senão `None`;
     - `YtDlp::subtitles(&self, video_id: &str, lang: &str) -> Result<Option<String>, FetchError>` e o mesmo método no `OnDemandYtDlp`, que provisiona o yt-dlp como o `download` (`ytdlp.rs:388`): o corpo json3 do arquivo escolhido, ou `None` sem legenda curada naquela língua;
-    - o teto é o `CAPTION_BUDGET` (15 s), e a chamada é morta no `drop`, como o download de hoje (`kill_on_drop`).
+    - o teto é o `CAPTION_BUDGET` (15 s). A chamada passa por `YtDlp::run` (a trava do binário, o processo que morre no `drop`) e pela pausa do robô: pausada, nada é pedido; uma resposta de robô marca a pausa.
   - `linea_core::lyrics::ytm`:
-    - `YtmLyrics::new(base_url: String)`, com `YTM_BASE_URL = "https://music.youtube.com"` e `YTM_CLIENT_VERSION` fixada;
+    - `YtmLyrics::new(YouTubeMusic)`: o cliente, a base e a versão são os da busca;
     - `impl LyricsProvider for YtmLyrics` (`name() == "ytm"`). O `fetch(&self, track)` usa o `track.video_id` (o `LyricsTrackRequest` já o tem, `types.rs:19`); sem id, `Ok(None)`. Faz duas chamadas: `POST {base}/youtubei/v1/next` (cliente `WEB_REMIX`) acha o `browseId` da aba de letra, e `POST {base}/youtubei/v1/browse` lê o texto (formato não verificado aqui; os fixtures da captura o fixam). O resultado é um `ProviderHit { exact: true }` com `source = "ytm"`, `synced = false`, linhas sem tempo;
     - sem aba de letra: `Ok(None)`;
     - formato desconhecido: `Err(ProviderError::Changed(String))`, a variante nova de `ProviderError` (hoje só `Http`, `Timeout` e `Parse`, `provider.rs:15-22`).
@@ -691,8 +775,10 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `the_offline_captions_serve_only_their_video` (`app_state.rs`): com a legenda dada para `lineaextcc1` em `en`, o `CaptionUpgrade` a dá para `lineaextcc1` com letra em inglês, e `None` para `lineaext001` e para `lineaextcc1` com letra em coreano;
   - `given_captions_refuse_a_bad_video_id` (`control/mod.rs`): `GivenCaptions::for_video` com `"../x"` dá `None`, e a rota responde 400;
   - `an_id_after_found_still_asks_for_captions`: a letra fica `found` sem id; o id chega pelo enriquecimento; o `CaptionUpgrade` é chamado uma vez, com o id, e a legenda troca o documento;
+  - `a_caption_stays_with_its_recording`: a legenda do clipe não dá tempo à música quando o player vira para ela sem mapa, e volta com o clipe;
+  - `paused_downloads_ask_for_no_caption` e `a_robot_answer_to_a_caption_pauses_the_downloads` (yt-dlp falso);
   - `captions_are_asked_once_per_epoch`: o id que vai e volta (`Some → None → Some`) não pede a legenda de novo;
-  - `the_offline_ytm_never_leaves_the_machine` (`app_state.rs`): com `LINEA_SYNC_OFFLINE=1` e sem `LINEA_YTM_URL`, o `Resolver` é montado sem YTM;
+  - `the_offline_ytm_never_leaves_the_machine` (`app_state.rs`): com `LINEA_SYNC_OFFLINE=1` e sem `LINEA_INNERTUBE_URL`, o `Resolver` é montado sem YTM;
   - `a_ytm_failure_never_retries`: com o LRCLIB e o NetEase dando nada sem erro e o YTM dando `Changed`, `provider_failed == false`;
   - `ytm_skips_the_title_recall`: um documento do YTM cujo texto não cita o título passa;
   - `a_caption_after_corrected_is_dropped`;
@@ -719,13 +805,13 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `tests/e2e/extension.e2e.test.ts` (`LINEA_E2E_EXTENSION=1`);
   - `tests/media/fixtures/sync-fixture.words.json`: as palavras da fixture da sincronia, gravadas pelo `make-sync-fixture.sh` e versionadas ao lado do `sync-fixture.m4a` e do `sync-fixture.lrc`;
   - `.github/workflows/extension.yml`: `extension-linux` (`run-linux.sh`), `extension-macos` (`macos-15`) e `extension-windows` (`windows-2025`), com o Chrome for Testing do cache e a extensão de `extension/`. Em todos:
-    - `LINEA_E2E_EXTENSION=1`, `LINEA_YT_FAKE=1` (o player falso do plano 5, para `the_player_owns_the_clock_and_the_extension_is_ignored`), `LINEA_LRCLIB_URL`, `LINEA_NETEASE_URL` e `LINEA_YTM_URL` em `http://127.0.0.1:17910`;
+    - `LINEA_E2E_EXTENSION=1`, `LINEA_YTMUSIC_URL=http://127.0.0.1:17915` (a página falsa, para `the_player_owns_the_clock_and_the_extension_is_ignored`), `LINEA_LRCLIB_URL` e `LINEA_NETEASE_URL` em `http://127.0.0.1:17910` e `LINEA_INNERTUBE_URL=http://127.0.0.1:17914`;
     - cada job cria o `dist/` antes de compilar (`bun install --frozen-lockfile && bun run build`, como o `ci.yml`);
     - `extension-macos` compila o `mediaremote-adapter` por `scripts/macos/build-mediaremote-adapter.sh` e exporta `LINEA_MEDIAREMOTE_DIR`, como o `media.yml` e o `embed-gate.yml` do plano 5 (sem isso não há fonte `mediaremote:`).
 - **Modify:**
   - `scripts/headless/run-linux.sh`: o Chrome do teste roda no mesmo `dbus-run-session` do app (o MPRIS do Chrome precisa estar no barramento que o app lê), com a sessão X11 do Xvfb e o `openbox` da Task 1;
   - `scripts/run-app.ts` (do plano 5): também sobe o Chrome for Testing com a extensão, quando o teste pede;
-  - `tests/extension/youtube-fake.ts`: o modo anúncio com o comportamento que a Task 1 mediu;
+  - `tests/extension/watch-fake.ts`: o modo anúncio com o comportamento que a Task 1 mediu;
   - `scripts/fixtures/make-sync-fixture.sh`: grava também `sync-fixture.words.json` (as palavras de cada frase nos tempos em que o script as põe, no formato `Stored` de `session/cache.rs`, com `covered = [[0, 44000]]`);
   - `tools/linea-ctl.ts`, `tools/linea-ctl.test.ts`: `linea-ctl captions VIDEO_ID LANG FILE`;
   - `tests/media/lrclib-fake.ts`: as letras de "Linea extension one" (`lineaext001`, o `sync-fixture.lrc` que o `scripts/fixtures/make-sync-fixture.sh` gera), da faixa de `lineaextad1` e da de `lineaextcc1` (que precisa de letra `found` antes de o `CaptionUpgrade` rodar);
@@ -761,7 +847,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `an_ad_freezes_the_lyrics`: durante os 5 s de `lineaextad1`, a linha ativa é nula e a posição não anda.
   - `curated_captions_upgrade_the_lyrics_and_stop_the_sync`: em `lineaextcc1`, com `ctl captions lineaextcc1 en <json3>` dado antes, a letra do LRCLIB falso aparece primeiro e depois vira `lyrics.origin == "youtube-captions"`, com `lyrics.sync == null`. A sessão de `lineaextcc1` não tem áudio dado e termina cedo; a parada de uma sessão viva é provada no hub (`a_caption_before_corrected_replaces_and_stops_the_sync`, Task 6).
   - `captions_are_hidden_only_while_attached`: o `<style>` de esconder existe na página só com `state.browser.attached`.
-  - `the_player_owns_the_clock_and_the_extension_is_ignored`: com o player do plano 5 tocando (YT falso), o relatório do navegador não muda o `nowPlaying` e nada cola.
+  - `the_player_owns_the_clock_and_the_extension_is_ignored`: com o player do Linea tocando (a página falsa), o relatório do navegador não muda o `nowPlaying` e nada cola.
   - `without_the_app_the_extension_stays_quiet`: com o app fechado, a página não tem erro no console além do `fetch` recusado, e as legendas não são escondidas.
   - `a_page_cannot_reach_the_bridge`: um `fetch` com JSON feito pela página falsa dá erro de CORS, e o `cell` não muda.
 - [ ] **Step 2:** falham.
