@@ -173,7 +173,8 @@ export const MARKED_BOXES = `(() => {
       floors: el.closest("[data-floors]")?.getAttribute("data-floors") ?? undefined,
       ...rect,
       color,
-      inTopBar: !!topBar && topBar.contains(el) && topBar !== el,
+      // A modal sheet is over the bar, not under it.
+      inTopBar: (!!topBar && topBar.contains(el) && topBar !== el) || !!el.closest("[aria-modal]"),
       inList: !!el.closest("[data-list]"),
       clips: clipsOf(el),
     });
