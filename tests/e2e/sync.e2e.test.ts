@@ -6,18 +6,20 @@
 // LINEA_NETEASE_URL for its whole life (the other e2e suites use the real ones). LINEA_E2E_SYNC=1
 // selects it, and then it fails, rather than skips, when the rest of its setup is missing:
 //   cargo build -p linea-sync --example anchors --example transcribe
-//   LINEA_E2E=1 LINEA_E2E_SYNC=1 LINEA_YT_FAKE=1 LINEA_LRCLIB_URL=http://127.0.0.1:17910 LINEA_NETEASE_URL=http://127.0.0.1:17910 \
-//     LINEA_E2E_RUNTIME_DIR=<dir> sh scripts/headless/run-linux.sh "bun test tests/e2e/sync.e2e.test.ts"
+//   LINEA_E2E=1 LINEA_E2E_SYNC=1 LINEA_LRCLIB_URL=http://127.0.0.1:17910 LINEA_NETEASE_URL=http://127.0.0.1:17910 \
+//     LINEA_YTMUSIC_URL=http://127.0.0.1:17911 LINEA_E2E_RUNTIME_DIR=<dir> sh scripts/headless/run-linux.sh "bun test tests/e2e/sync.e2e.test.ts"
 // The model and CrispASR are downloaded into LINEA_E2E_RUNTIME_DIR before the app starts, and timed
 // apart (scripts/headless/provision-sync-runtime.sh): the 60 s below cover only found -> corrected.
 // Fixture: scripts/fixtures/make-sync-fixture.sh (sentence i heard at 3 + 5 i s, in the LRC at 6 + 5 i s).
-// The player's test plays the fixture's video on the fake player, so the app runs with LINEA_YT_FAKE=1.
-import { describe, expect, test } from "bun:test";
+// The player's tests play their songs on the fake YouTube Music page, which gives no audio of its own: what is heard is
+// the audio downloaded (page-audio.e2e.test.ts has the page's).
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { run } from "../../tools/linea-ctl";
 import { STRINGS } from "../../src/lib/i18n";
 import { startLrclibFake } from "../media/lrclib-fake";
+import { PAGE_CATALOG, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
 import { PILL_READ, PILL_TEXT, type PillRead } from "./pill-probe";
 import { okWith } from "./ctl-ok";
 
@@ -40,13 +42,15 @@ const pill = async () => JSON.parse((await evaluate(PILL_TEXT)) || "null") as st
 /** The pill's text and label in one read (`PILL_READ`). */
 const pillRead = async () => JSON.parse((await evaluate(PILL_READ)) || "null") as PillRead;
 
-/** The player's frame as the page has it, for a failure's message. */
-const FRAME_READ = "JSON.stringify([...document.querySelectorAll('iframe')].map((f) => ({ src: f.src, box: [f.clientWidth, f.clientHeight] })).concat([{ surface: document.querySelector('[data-surface]')?.dataset.surface, visibility: document.visibilityState, size: [innerWidth, innerHeight] }]))";
-
 const FIXTURES = resolve(import.meta.dir, "../media/fixtures");
 const AUDIO = join(FIXTURES, "sync-fixture.m4a");
 const LRC = readFileSync(join(FIXTURES, "sync-fixture.lrc"), "utf8");
 const TRACK = { title: "Linea sync fixture", artist: "Linea E2E", durationMs: 44_000 };
+/** A song of the page's catalog, as the player and the lyrics know it. */
+const songOf = (videoId: string) => {
+  const { title, channel, durationS } = PAGE_CATALOG.videos.find((video) => video.videoId === videoId)!;
+  return { title, artist: channel, durationMs: durationS * 1_000 };
+};
 const ANCHORS = resolve(import.meta.dir, "../../target/debug/examples/anchors");
 const MIN_ANCHORS = 5;
 // The first correction, from `found` on, with the speech runtime already on disk.
@@ -100,7 +104,16 @@ function appLogTail(): string {
 
 const lrclibUrl = process.env.LINEA_LRCLIB_URL;
 const neteaseUrl = process.env.LINEA_NETEASE_URL;
+const pageUrl = process.env.LINEA_YTMUSIC_URL;
 describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background", () => {
+  let page: YtmusicFake;
+  beforeAll(async () => {
+    expect(pageUrl).toBeTruthy();
+    page = startYtmusicFake(Number(new URL(pageUrl!).port));
+    await ctlOk("player", "autoplay", "off"); // the last of the queue is the one just added
+  });
+  afterAll(() => page?.stop());
+
   test("app_corrects_a_shifted_lrc_from_audio", async () => {
     // Selected: a missing piece of the setup is a failure, not a skip.
     expect(process.platform).toBe("linux");
@@ -165,18 +178,18 @@ describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background",
   test("player_video_is_corrected_from_its_own_audio", async () => {
     // Selected: a missing piece of the setup is a failure, not a skip.
     expect(process.platform).toBe("linux");
-    expect(process.env.LINEA_YT_FAKE).toBe("1");
     expect(lrclibUrl).toBeTruthy();
     expect(neteaseUrl).toBe(lrclibUrl!);
     expect(existsSync(ANCHORS)).toBe(true);
     const VIDEO = "lineasyncfx";
+    const SONG = songOf(VIDEO);
 
-    const lrclib = startLrclibFake(Number(new URL(lrclibUrl!).port), { ...TRACK, lrc: LRC });
+    const lrclib = startLrclibFake(Number(new URL(lrclibUrl!).port), { ...SONG, lrc: LRC });
     try {
       await ctlOk("fake", "--clear");
       // The video's own audio: the sync asks for that video's, and never searches an equivalent.
       await ctlOk("player", "audio", VIDEO, AUDIO);
-      const add = ["player", "add", "--id", VIDEO, "--title", TRACK.title, "--channel", TRACK.artist, "--duration", String(TRACK.durationMs)];
+      const add = ["player", "add", "--id", VIDEO, "--title", SONG.title, "--channel", SONG.artist, "--duration", String(SONG.durationMs)];
       await ctlOk(...add);
       const queued = (await state()).player?.queue.length ?? 0;
       await ctlOk("player", "play", String(queued - 1));
@@ -237,12 +250,11 @@ describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background",
 
   test("plain_lyrics_show_syncing_with_its_steps_in_the_label_until_the_audio_times_them", async () => {
     expect(process.platform).toBe("linux");
-    expect(process.env.LINEA_YT_FAKE).toBe("1");
     expect(lrclibUrl).toBeTruthy();
     // A video (and a title) of its own: neither its words nor its lyrics are in the cache yet, so the
     // lyrics come without timing and the whole sync runs cold.
     const VIDEO = "lineasyncpl";
-    const PLAIN = { ...TRACK, title: "Linea sync plain" };
+    const PLAIN = songOf(VIDEO);
     const lrclib = startLrclibFake(Number(new URL(lrclibUrl!).port), { ...PLAIN, lrc: LRC, plain: true });
     const syncing = [STRINGS.en.syncing, STRINGS["pt-BR"].syncing];
     // The label of a running sync: the whole sentence, then its step (`syncPillLabel`).
@@ -262,8 +274,7 @@ describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background",
       const add = ["player", "add", "--id", VIDEO, "--title", PLAIN.title, "--channel", PLAIN.artist, "--duration", String(PLAIN.durationMs)];
       await ctlOk(...add);
       const queued = (await state()).player?.queue.length ?? 0;
-      // The previous test hid the window: open the mode and wait for it to be shown (its frame comes with
-      // the first video asked for), so the play is not taken for one in a hidden window (which the player pauses).
+      // The previous test hid the window, and the pill is read from the screen.
       await ctlOk("player", "open");
       let open = false;
       for (let i = 0; i < 300 && !open; i += 1) {
@@ -273,27 +284,29 @@ describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background",
       }
       expect(open).toBe(true);
       await ctlOk("player", "play", String(queued - 1));
-      const playing = await ctl("wait", "--player", "playing", "--timeout", "15000");
-      if (playing.code !== 0) console.log(`not playing: ${JSON.stringify((await state()).player)}\npage: ${await evaluate(FRAME_READ)}`);
-      expect(playing.code).toBe(0);
-      await ctlOk("wait", "--state", "found", "--timeout", "15000");
-      await ctlOk("action", "pause");
-      expect((await state()).lyrics.document?.synced).toBe(false);
 
       // While the sync runs over lyrics without timing, the pill says "Syncing", and its label (`aria-label`,
-      // also its `title`) says the step.
+      // also its `title`) says the step. Read from the play on: on a fast machine the sync takes half a second.
       let last = await state();
-      const deadline = Date.now() + 150_000;
+      let plain = false;
+      const deadline = Date.now() + 180_000;
       while (Date.now() < deadline) {
         last = await state();
+        const ours = last.nowPlaying?.videoId === VIDEO;
+        if (ours && !plain && last.lyrics.status === "found" && last.lyrics.document?.synced === false) {
+          plain = true;
+          await ctlOk("action", "pause"); // the song is shorter than a slow machine's sync
+        }
         const read = await pillRead();
-        if (read !== null && syncing.some((s) => read.text.startsWith(s))) {
+        if (ours && read !== null && syncing.some((s) => read.text.startsWith(s))) {
           seen.add(read.text);
           if (read.label !== null) labels.add(read.label);
         }
-        if (last.lyrics.sync?.status === "corrected" || last.lyrics.sync?.status === "unavailable") break;
-        await Bun.sleep(100);
+        if (ours && (last.lyrics.sync?.status === "corrected" || last.lyrics.sync?.status === "unavailable")) break;
+        await Bun.sleep(20);
       }
+      if (!plain) console.log(`no lyrics without timing: ${JSON.stringify(last.player)}`);
+      expect(plain).toBe(true);
       console.log(`pill texts seen: ${JSON.stringify([...seen])}; labels: ${JSON.stringify([...labels])}`);
       if (last.lyrics.sync?.status !== "corrected") console.log(`sync: ${JSON.stringify(last.lyrics.sync)}\napp.log:\n${appLogTail()}`);
       // The text is the one word, never the step; every label seen is the sentence and a step.

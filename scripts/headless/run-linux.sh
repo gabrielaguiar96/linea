@@ -17,10 +17,10 @@
 #      and timed apart (provision-sync-runtime.sh; needs the `transcribe` example built); everything
 #      else, the words heard included, starts empty on every run.
 #      LINEA_LRCLIB_URL, LINEA_NETEASE_URL reach the app (control builds read the lyric sources there),
-#      and so do LINEA_INNERTUBE_URL (the YouTube Music search) and LINEA_YT_FAKE=1
-#      (the frame loads the fake player), or in its place LINEA_YTMUSIC_URL (where the YouTube Music page is:
-#      a local fake, tests/media/ytmusic-fake.ts). LINEA_ITUNES_URL (the covers) defaults to LINEA_LRCLIB_URL:
-#      the lyrics fake answers the cover searches too (tests/media/lrclib-fake.ts).
+#      and so do LINEA_INNERTUBE_URL (the YouTube Music search) and LINEA_YTMUSIC_URL (where the YouTube Music
+#      page is: a local fake, tests/media/ytmusic-fake.ts; not given, a local address where nothing answers).
+#      LINEA_ITUNES_URL (the covers) defaults to LINEA_LRCLIB_URL: the lyrics fake answers the cover searches
+#      too (tests/media/lrclib-fake.ts).
 #      LINEA_HEADLESS_ONLY=1 prepares the Xvfb, the D-Bus session and the environment and runs the command
 #      without starting the app (scripts/macos/capture-modes.sh starts its own, after its fakes).
 # The command gets LINEA_HEADLESS=1 and XVFB_DISPLAY (the same display as DISPLAY): only this script, once
@@ -49,10 +49,10 @@ case "$LINEA_SYNC_OFFLINE" in
   *) echo "LINEA_SYNC_OFFLINE must be 0 or 1 (got $LINEA_SYNC_OFFLINE)" >&2; exit 2 ;;
 esac
 export LINEA_CONTROL_PORT="${LINEA_CONTROL_PORT:-17900}"
-# Linea opens on its Home, and the page that fills it is the real YouTube Music unless one of its fakes is named. Only the
-# real-YouTube e2e goes there.
+# Linea opens on its Home, and the page that fills it is the real YouTube Music unless another is named. Only the
+# real-YouTube e2e goes there: a run that names none gets an address where nothing answers.
 if [ "$LINEA_SYNC_OFFLINE" = 1 ] && [ -z "${LINEA_YTMUSIC_URL:-}" ]; then
-  export LINEA_YT_FAKE=1
+  export LINEA_YTMUSIC_URL=http://127.0.0.1:17999
 fi
 if [ -n "${LINEA_LRCLIB_URL:-}" ] && [ -z "${LINEA_ITUNES_URL:-}" ]; then
   export LINEA_ITUNES_URL="$LINEA_LRCLIB_URL"

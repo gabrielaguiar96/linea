@@ -50,6 +50,7 @@
     skipDisabled = false,
     onRetry = undefined,
     retrying = false,
+    onTryAgain = undefined,
     ad = false,
     offline = false,
     panel = undefined,
@@ -71,6 +72,8 @@
     onRetry?: () => void;
     /** The pill's retry is running. */
     retrying?: boolean;
+    /** Linea's player failed, which the artist's line says: plays the song again. */
+    onTryAgain?: () => void;
     /** Linea's player says an ad plays. */
     ad?: boolean;
     /** The snapshot rig: nothing is invoked. */
@@ -188,8 +191,12 @@
       data-no-lyrics={cause}
       data-tauri-drag-region
     >
-      {#if artist}<span class="nls__line" data-contrast="meta" data-content data-tauri-drag-region>{artist}</span>{/if}
-      <span class="nls__short" data-contrast="meta" data-tauri-drag-region>{artist ? "\u00a0· " : ""}{t("noLyricsShort")}</span>
+      {#if artist}<span class="nls__line" title={onTryAgain ? artist : undefined} data-contrast="meta" data-content data-tauri-drag-region>{artist}</span>{/if}
+      {#if onTryAgain}
+        <button class="nls__again" type="button" data-action="retryPlayer" onclick={onTryAgain}><span data-contrast="control">{t("retry")}</span></button>
+      {:else}
+        <span class="nls__short" data-contrast="meta" data-tauri-drag-region>{artist ? "\u00a0· " : ""}{t("noLyricsShort")}</span>
+      {/if}
     </p>
   {:else if artist}
     <span
@@ -331,6 +338,22 @@
   .nls__artist > .nls__line {
     min-width: 0;
     color: inherit;
+  }
+  .nls__again {
+    flex: none;
+    padding: 0 0 0 6px;
+    border: 0;
+    color: #fff;
+    background: none;
+    font: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+  .nls__again:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: -2px;
   }
   /* "No lyrics" is never what a long artist cuts. */
   .nls__short {
