@@ -435,10 +435,14 @@ echo "ERROR: [youtube] abc: extractor is outdated" >&2; exit 1"#,
         )
     }
 
+    /// Nobody is updating.
+    fn no_update(dir: &Path) -> bool {
+        std::fs::File::open(dir.join("yt-dlp.updating.lock")).is_ok_and(|lock| lock.try_lock().is_ok())
+    }
+
     /// The update running behind a download wrote its time, the last thing of it but the swap.
     async fn update_ended(dir: &Path) {
-        let alone = || std::fs::File::open(dir.join("yt-dlp.updating.lock")).is_ok_and(|lock| lock.try_lock().is_ok());
-        until("the update never ended", || dir.join("yt-dlp.last-update").exists() && alone()).await;
+        until("the update never ended", || dir.join("yt-dlp.last-update").exists() && no_update(dir)).await;
     }
 
     /// A `-U` that writes over its own file, as it goes, the script `new`, and ends as `end` says.
@@ -510,12 +514,54 @@ echo "ERROR: [youtube] abc: extractor is outdated" >&2; exit 1"#,
         until("yt-dlp never updated itself", || calls(dir.path()) == ["-U"]).await;
         cut.abort();
         let _ = cut.await;
+        until("the cut update was still held", || no_update(dir.path())).await;
         assert_eq!(left_in(dir.path()), ["yt-dlp", "yt-dlp.update"], "no time written: tomorrow is not waited for");
         std::fs::write(dir.path().join("go"), "").unwrap();
         assert!(ytdlp.download("abc", out.path()).await.is_err());
         until("the copy was left behind", || calls(dir.path()).iter().filter(|c| *c == "-U").count() == 2).await;
         update_ended(dir.path()).await;
         assert_eq!(left_in(dir.path()), ["yt-dlp", "yt-dlp.last-update"]);
+    }
+
+    #[tokio::test]
+    async fn an_update_that_loses_its_permission_to_run_gets_it_back() {
+        let dir = tempfile::tempdir().unwrap();
+        // The new file replaces the old one, as `yt-dlp -U` does, with no permission to run.
+        let ytdlp = fake_ytdlp(dir.path(), "printf '#!/bin/sh\\n# new\\nexit 0\\n' > \"$0.new\"; chmod 644 \"$0.new\"; mv \"$0.new\" \"$0\"; exit 0");
+        ytdlp.update().await;
+        assert_eq!(std::fs::read_to_string(ytdlp.binary()).unwrap(), "#!/bin/sh\n# new\nexit 0\n", "the update was thrown away");
+    }
+
+    #[tokio::test]
+    async fn an_update_cut_short_is_held_until_its_process_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        // It takes a while to die: it ignores the polite signal.
+        let ytdlp = fake_ytdlp(dir.path(), &format!("trap '' TERM; echo $$ > '{}'; while :; do sleep 0.02; done", pid_file.display()));
+        let cut = tokio::spawn({
+            let ytdlp = ytdlp.clone();
+            async move { ytdlp.update().await }
+        });
+        let written = || std::fs::read_to_string(&pid_file).ok().filter(|p| p.ends_with('\n'));
+        until("yt-dlp never updated itself", || written().is_some()).await;
+        let pid = written().unwrap().trim().to_string();
+        cut.abort();
+        let _ = cut.await;
+        until("the cut update was still held", || no_update(dir.path())).await;
+        assert!(!pid_alive(&pid), "another update could begin over the copy it still writes");
+    }
+
+    #[tokio::test]
+    async fn a_download_that_never_gets_the_binary_runs_out_of_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let ytdlp = fake_ytdlp(dir.path(), &writes_audio()).with_limit(Duration::from_millis(100));
+        // Another Linea is replacing it.
+        let replacing = std::fs::File::create(dir.path().join("yt-dlp.in-use.lock")).unwrap();
+        replacing.lock().unwrap();
+        let error = ytdlp.download("abc", out.path()).await.unwrap_err();
+        assert!(matches!(error, FetchError::Timeout(_)), "{error}");
+        assert!(calls(dir.path()).is_empty(), "it ran the binary being replaced");
     }
 
     /// What yt-dlp prints when YouTube takes the network for a robot, with either apostrophe.
@@ -592,6 +638,26 @@ echo "ERROR: [youtube] abc: extractor is outdated" >&2; exit 1"#,
         std::fs::write(robot_mark(dir.path()), (unix_now() + 60 * 60).to_string()).unwrap();
         assert!(!ytdlp.paused().await);
         assert!(!robot_mark(dir.path()).exists(), "it would pause the downloads when the clock gets there");
+    }
+
+    /// The mark seen is from the future, but by the time it would be deleted a refusal wrote a new one.
+    #[tokio::test]
+    async fn a_mark_written_while_an_old_one_is_discarded_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let ytdlp = fake_ytdlp(dir.path(), "true");
+        let mark = robot_mark(dir.path());
+        std::fs::write(&mark, (unix_now() + 60 * 60).to_string()).unwrap();
+        let writing = crate::asr::provision::lock_target(&mark).await;
+        let paused = tokio::spawn({
+            let ytdlp = ytdlp.clone();
+            async move { ytdlp.paused().await }
+        });
+        // It has read the old one, and the clock is past the second it did.
+        tokio::time::sleep(Duration::from_millis(2_100)).await;
+        std::fs::write(&mark, unix_now().to_string()).unwrap();
+        drop(writing);
+        assert!(paused.await.unwrap(), "the pause was not seen");
+        assert!(mark.exists(), "the new mark was deleted");
     }
 
     /// Whoever reads a mark while it is written finds the old one or the new one, never an empty file.
