@@ -118,7 +118,7 @@ fn anchors_of_lines_the_lyrics_do_not_have_are_ignored() {
     let mut stray = good.clone();
     stray.push(anchor(7, 14_000, 1_000));
     assert_eq!(early_offset_gate(&stray, &lines), early_offset_gate(&good, &lines));
-    assert_eq!(line_times(&lines, &stray, &[], &[]), line_times(&lines, &good, &[], &[]));
+    assert_eq!(line_times(&lines, &stray, &HeardAudio::default(), None), line_times(&lines, &good, &HeardAudio::default(), None));
 }
 
 #[test]
@@ -143,7 +143,7 @@ fn line_times_carry_the_nearest_trusted_section() {
         anchor(6, 104_000, 32_000),
         anchor(7, 108_000, 32_000),
     ];
-    let times = line_times(&lines, &anchors, &[], &[]).expect("sections trust");
+    let times = line_times(&lines, &anchors, &HeardAudio::default(), None).expect("sections trust");
     assert_eq!(
         times,
         vec![
@@ -157,7 +157,7 @@ fn line_times_carry_the_nearest_trusted_section() {
             Some(140_000),
         ]
     );
-    assert_eq!(line_times(&lines, &[], &[], &[]), None);
+    assert_eq!(line_times(&lines, &[], &HeardAudio::default(), None), None);
 }
 
 #[test]
@@ -211,7 +211,7 @@ fn line_times_never_decrease() {
         line("line d", Some(12_000)), // out of order in the LRC
     ];
     let anchors = vec![anchor(0, 10_000, 1_000), anchor(1, 14_000, 1_000), anchor(2, 18_000, 1_000)];
-    let times = line_times(&lines, &anchors, &[], &[]).expect("trusted");
+    let times = line_times(&lines, &anchors, &HeardAudio::default(), None).expect("trusted");
     assert_eq!(times, vec![Some(11_000), Some(15_000), Some(19_000), Some(19_000)]);
 }
 
@@ -225,14 +225,14 @@ fn line_times_fall_back_to_the_whole_song_gate_when_no_section_trusts() {
         line("line d", Some(130_000)),
     ];
     let anchors = vec![anchor(0, 10_000, 500), anchor(1, 50_000, 500), anchor(2, 90_000, 500)];
-    let times = line_times(&lines, &anchors, &[], &[]).expect("whole-song gate trusts");
+    let times = line_times(&lines, &anchors, &HeardAudio::default(), None).expect("whole-song gate trusts");
     assert_eq!(times, vec![Some(10_500), Some(50_500), Some(90_500), Some(130_500)]);
 }
 
 #[test]
 fn line_times_are_none_when_nothing_trusts() {
     let lines = vec![line("line a", Some(10_000)), line("line b", Some(14_000))];
-    assert_eq!(line_times(&lines, &[anchor(0, 10_000, 500)], &[], &[]), None);
+    assert_eq!(line_times(&lines, &[anchor(0, 10_000, 500)], &HeardAudio::default(), None), None);
 }
 
 #[test]
@@ -280,8 +280,13 @@ fn heard_in(words: &[Word], covered: &[(u64, u64)]) -> Vec<Word> {
 }
 
 fn times_of(lines: &[LyricLine], words: &[Word], covered: &[(u64, u64)]) -> Option<Vec<Option<u64>>> {
+    times_after(lines, words, covered, None)
+}
+
+/// The answer that follows `shown`.
+fn times_after(lines: &[LyricLine], words: &[Word], covered: &[(u64, u64)], shown: Option<&[Option<u64>]>) -> Option<Vec<Option<u64>>> {
     let words = heard_in(words, covered);
-    line_times(lines, &word_anchors(lines, &words), &words, covered)
+    line_times(lines, &word_anchors(lines, &words), &HeardAudio { duration_ms: 230_000, covered, words: &words, quiet: &[] }, shown)
 }
 
 /// Each line's offset, in ms.
@@ -402,7 +407,7 @@ fn an_interlude_the_lyrics_have_is_no_scene() {
     let times = times_of(&lines, &words, WHOLE).unwrap();
     assert_near(&offsets(&lines, &times), 0..16, 740);
     // One section: what was heard changes nothing.
-    assert_eq!(Some(times), line_times(&lines, &anchors, &[], &[]));
+    assert_eq!(Some(times), line_times(&lines, &anchors, &HeardAudio::default(), None));
 }
 
 #[test]
@@ -415,7 +420,8 @@ fn stray_anchors_make_no_section() {
         for &(i, offset) in &strays {
             anchors[i].audio_ms = (anchors[i].lyric_ms as i64 + offset) as u64;
         }
-        let times = line_times(&lines, &anchors, &words, WHOLE);
+        let audio = HeardAudio { duration_ms: 230_000, covered: WHOLE, words: &words, quiet: &[] };
+        let times = line_times(&lines, &anchors, &audio, None);
         assert_near(&offsets(&lines, &times.unwrap()), 0..16, 740);
     }
 }
@@ -436,7 +442,7 @@ fn answers(lines: &[LyricLine], words: &[Word], duration: u64, from: u64) -> Vec
             }
             spans
         });
-        if let Some(times) = times_of(lines, words, &covered) {
+        if let Some(times) = times_after(lines, words, &covered, answers.last().map(Vec::as_slice)) {
             if answers.last() != Some(&times) {
                 answers.push(times);
             }
@@ -467,4 +473,223 @@ fn lines_sung_right_do_not_move_while_what_is_before_them_arrives() {
         let offsets = offsets(&lines, times);
         assert!((9..20).all(|i| (offsets[i] - 51_000).abs() <= 500), "answer {k}: {offsets:?}");
     }
+}
+
+/// Lines each 4 s from 4 s on, sung from `offset`; `of` are the ones the clip has.
+fn sung_every_4s(of: std::ops::Range<u64>, offset: i64) -> Vec<Word> {
+    of.flat_map(|i| sung(i as usize, (4_000 * i as i64 + 4_000 + offset) as u64)).collect()
+}
+
+fn lines_every_4s(count: u64) -> Vec<LyricLine> {
+    lyrics(&(0..count).map(|i| (4_000 * i + 4_000, i as usize)).collect::<Vec<_>>())
+}
+
+#[test]
+fn a_lost_chunk_does_not_move_the_change_a_pause_explains() {
+    // Lines 9 to 11 are sung in a chunk the speech server lost; then a scene of 20 s, in silence.
+    let lines = lines_every_4s(20);
+    let mut words = sung_every_4s(0..12, 48_500);
+    words.extend(misheard(98_500));
+    words.extend(sung_every_4s(12..20, 68_500));
+    let covered = &[(0, 86_500), (98_000, 230_000)];
+    for shown in [None, Some(lines.iter().map(|l| l.timestamp_ms.map(|t| t + 68_500)).collect::<Vec<_>>())] {
+        let offsets = offsets(&lines, &times_after(&lines, &words, covered, shown.as_deref()).unwrap());
+        assert_near(&offsets, 0..12, 48_500);
+        assert_near(&offsets, 12..20, 68_500);
+    }
+}
+
+#[test]
+fn over_audio_not_transcribed_the_lines_stay_as_they_were() {
+    // A scene talked through somewhere in lines 9 to 13, which were not heard yet.
+    let lines = lines_every_4s(20);
+    let mut words = sung_every_4s(0..9, 48_500);
+    words.extend(sung_every_4s(14..20, 68_500));
+    let covered = &[(0, 88_000), (126_000, 230_000)];
+    let at = |offset: u64| lines.iter().map(|l| l.timestamp_ms.map(|t| t + offset)).collect::<Vec<_>>();
+    // A seek ahead: they had the first offset. A start past the scene: they had the second one.
+    let after_a_seek = offsets(&lines, &times_after(&lines, &words, covered, Some(&at(48_500))).unwrap());
+    let after_the_scene = offsets(&lines, &times_after(&lines, &words, covered, Some(&at(68_500))).unwrap());
+    assert_near(&after_a_seek, 0..14, 48_500);
+    assert_near(&after_a_seek, 14..20, 68_500);
+    assert_near(&after_the_scene, 0..9, 48_500);
+    assert_near(&after_the_scene, 9..20, 68_500);
+}
+
+#[test]
+fn a_change_at_the_end_of_the_audio_needs_no_audio_past_it() {
+    // An opening scene of 25 s, and 15 s cut before a last chorus of five lines: with the first
+    // offset they would start after the audio ends, which is no audio left to transcribe.
+    let mut of: Vec<(u64, usize)> = (0..20).map(|i| (4_000 * i as u64 + 4_000, i)).collect();
+    of.extend((0..5).map(|i| (176_000 + 3_000 * i as u64, i)));
+    let lines = lyrics(&of);
+    let anchors: Vec<Anchor> =
+        (0..25).map(|i| anchor(i, lines[i].timestamp_ms.unwrap(), if i < 20 { 25_000 } else { 10_000 })).collect();
+    let audio = HeardAudio { duration_ms: 200_000, covered: &[(0, 200_000)], ..Default::default() };
+    let offsets = offsets(&lines, &line_times(&lines, &anchors, &audio, None).unwrap());
+    assert_near(&offsets, 0..20, 25_000);
+    assert_near(&offsets, 20..25, 10_000);
+}
+
+#[test]
+fn a_cut_needs_no_more_lines_after_it_than_a_scene() {
+    // A verse of `cut` lines is gone, and only `left` lines follow, each sung up to 0.1 s off.
+    for (cut, left) in [(4, 3), (8, 5), (10, 5)] {
+        let (from, count) = (10 + cut, 10 + cut + left);
+        let lines = lines_every_4s(count);
+        let mut words = sung_every_4s(0..10, 1_000);
+        for i in from..count {
+            words.extend(sung_every_4s(i..i + 1, 1_000 - 4_000 * cut as i64 + [0, 100, -100][i as usize % 3]));
+        }
+        let offsets = offsets(&lines, &times_of(&lines, &words, WHOLE).unwrap());
+        assert_near(&offsets, 0..10, 1_000);
+        assert_near(&offsets, from as usize..count as usize, 1_000 - 4_000 * cut as i64);
+    }
+}
+
+/// `offset_of(line)` as anchors over `lines`, one each; none where it is `None`.
+fn anchors_at(lines: &[LyricLine], offset_of: impl Fn(usize) -> Option<i64>) -> Vec<Anchor> {
+    (0..lines.len())
+        .filter_map(|i| {
+            let stamp = lines[i].timestamp_ms.unwrap();
+            offset_of(i).map(|o| Anchor { line: i, audio_ms: (stamp as i64 + o) as u64, lyric_ms: stamp, score: 1.0 })
+        })
+        .collect()
+}
+
+fn offsets_from(lines: &[LyricLine], anchors: &[Anchor], pauses: &[(u64, u64)], covered: &[(u64, u64)]) -> Vec<i64> {
+    // A word at each end of each pause.
+    let words: Vec<Word> = pauses
+        .iter()
+        .flat_map(|&(from, to)| [(from - 300, from), (to, to + 300)].map(|(s, e)| Word { text: "zzz".into(), start_ms: s, end_ms: e }))
+        .collect();
+    let audio = HeardAudio { duration_ms: 230_000, covered, words: &words, quiet: &[] };
+    offsets(lines, &line_times(lines, anchors, &audio, None).unwrap())
+}
+
+#[test]
+fn a_tie_keeps_one_section_whichever_way_the_offset_goes() {
+    // Three anchors at the end that cost as much to leave out as a change to them does.
+    let lines = lyrics(&(0..9).map(|i| (20_000 * i as u64 + 4_000, i)).collect::<Vec<_>>());
+    for (first, second, last) in [(20_000, 0, 1_200), (0, 20_000, 18_800)] {
+        let anchors = anchors_at(&lines, |i| Some(if i < 6 { first } else if i < 8 { second } else { last }));
+        assert_near(&offsets_from(&lines, &anchors, &[], WHOLE), 0..9, first);
+    }
+}
+
+#[test]
+fn every_section_has_an_anchor_of_its_own() {
+    // Two pauses, one stray anchor whose offset fits between them, and a second of audio missing.
+    let mut stamps: Vec<(u64, usize)> = (0..5).map(|i| (10_000 + 4_000 * i as u64, i)).collect();
+    stamps.extend([(30_000, 5), (48_000, 6)]);
+    stamps.extend((7..15).map(|i| (52_000 + 4_000 * (i as u64 - 7), i)));
+    let lines = lyrics(&stamps);
+    let anchors = anchors_at(&lines, |i| match i {
+        0..=4 => Some(0),
+        5 | 6 => None,
+        12 => Some(30_000),
+        _ => Some(60_000),
+    });
+    let offsets = offsets_from(&lines, &anchors, &[(28_000, 60_000), (77_000, 108_000)], &[(0, 75_000), (76_000, 230_000)]);
+    assert!(offsets.iter().all(|&o| o == 0 || o == 60_000), "{offsets:?}");
+}
+
+#[test]
+fn a_line_the_voice_returns_with_stays_after_the_pause_when_the_offset_drifts() {
+    // The first line after a scene of 20 s has no anchor, the next is on time, the others 0.6 s late.
+    let lines = lines_every_4s(17);
+    let anchors = anchors_at(&lines, |i| match i {
+        0..=8 => Some(0),
+        9 => None,
+        10 => Some(20_000),
+        _ => Some(20_600),
+    });
+    let offsets = offsets_from(&lines, &anchors, &[(37_500, 60_000)], WHOLE);
+    assert_near(&offsets, 0..9, 0);
+    assert!(offsets[9] >= 20_000, "{offsets:?}");
+}
+
+#[test]
+fn a_pause_starts_where_the_last_word_ends() {
+    // The words come by start: the second one is inside the first. What is left is not a pause long
+    // enough for the scene.
+    let word_of = |s, e| Word { text: "zzz".into(), start_ms: s, end_ms: e };
+    let words = [word_of(10_000, 12_000), word_of(10_500, 10_800), word_of(20_000, 20_500)];
+    let voice = super::sections::Voice::new(&HeardAudio { duration_ms: 30_000, covered: &[(0, 15_000), (15_000, 30_000)], words: &words, quiet: &[] });
+    assert_eq!(voice.pause_before(20_000), 8_000);
+    let past = super::sections::Voice::new(&HeardAudio { duration_ms: 30_000, covered: &[(u64::MAX - 10, u64::MAX)], words: &words, quiet: &[] });
+    assert_eq!(past.pause_before(20_000), 0);
+}
+
+/// The clip with two scenes, whose last line is sung alone after a third, silent one: 201.2 to
+/// 206 s, when it would be at 201.4 s. The recogniser heard nothing after line 24.
+fn clip_that_ends_after_a_silence() -> (Vec<LyricLine>, Vec<Word>) {
+    let (mut lines, mut words) = clip_with_two_scenes();
+    lines.truncate(25);
+    words.retain(|w| w.start_ms < 200_500);
+    lines[24].timestamp_ms = Some(138_000);
+    (lines, words)
+}
+
+const THIRD_SCENE: &[(u64, u64)] = &[(201_200, 206_000)];
+
+fn times_with(lines: &[LyricLine], words: &[Word], covered: &[(u64, u64)], quiet: &[(u64, u64)]) -> Vec<i64> {
+    let words = heard_in(words, covered);
+    let audio = HeardAudio { duration_ms: 230_000, covered, words: &words, quiet };
+    offsets(lines, &line_times(lines, &word_anchors(lines, &words), &audio, None).unwrap())
+}
+
+#[test]
+fn a_last_line_nothing_was_heard_of_waits_for_the_sound() {
+    let (lines, words) = clip_that_ends_after_a_silence();
+    let without = times_with(&lines, &words, WHOLE, &[]);
+    assert_near(&without, 20..25, 63_400);
+    let offsets = times_with(&lines, &words, WHOLE, THIRD_SCENE);
+    assert_eq!(offsets[..24], without[..24]);
+    assert_eq!(138_000 + offsets[24], 206_000);
+    // Until the return of the sound was transcribed too, it says nothing.
+    assert_eq!(times_with(&lines, &words, &[(0, 206_000)], THIRD_SCENE), times_with(&lines, &words, &[(0, 206_000)], &[]));
+    // An empty line may mark where the pause begins.
+    let mut marked = lines.clone();
+    marked[24].text = "♪".into();
+    assert_eq!(times_with(&marked, &words, WHOLE, THIRD_SCENE), times_with(&marked, &words, WHOLE, &[]));
+}
+
+#[test]
+fn a_silence_the_lyrics_have_moves_nothing() {
+    let (lines, words) = song_with_an_interlude();
+    let quiet: &[(u64, u64)] = &[(35_000, 64_500)];
+    assert_eq!(times_with(&lines, &words, WHOLE, quiet), times_with(&lines, &words, WHOLE, &[]));
+    // Nor with a line stamped too early, inside it, when the next ones keep their offset.
+    let mut early = lines.clone();
+    early[8].timestamp_ms = Some(40_000);
+    let words: Vec<Word> = words.into_iter().filter(|w| !(66_000..68_000).contains(&w.start_ms)).collect();
+    assert_eq!(times_with(&early, &words, WHOLE, quiet), times_with(&early, &words, WHOLE, &[]));
+}
+
+#[test]
+fn long_lyrics_are_split_in_no_time() {
+    // 20 minutes, 2,000 lines, and as many offsets as lines. Some 20 ms optimised; the bound is for
+    // a slow machine and an unoptimised build, and what grew with the cube of the lines is far past it.
+    let lines = lyrics(&(0..2_000).map(|i| (500 * i as u64 + 1_000, i)).collect::<Vec<_>>());
+    let anchors = anchors_at(&lines, |i| Some(45 * i as i64));
+    let words: Vec<Word> = anchors.iter().map(|a| word("zzz", a.audio_ms)).collect();
+    let audio = HeardAudio { duration_ms: 1_200_000, covered: &[(0, 1_200_000)], words: &words, quiet: &[] };
+    let started = std::time::Instant::now();
+    assert!(line_times(&lines, &anchors, &audio, None).is_some());
+    assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
+}
+
+#[test]
+fn lines_between_two_anchors_do_not_follow_what_was_heard_before_them() {
+    // Three lines with another offset, too few for a section of their own while what follows them
+    // was not transcribed: the lines nobody heard do not take it on the way.
+    let lines = lines_every_4s(24);
+    let mut words = sung_every_4s(0..3, 14_000);
+    words.extend(sung_every_4s(12..24, 20_300));
+    let covered = &[(0, 32_000), (70_000, 230_000)];
+    let shown: Vec<Option<u64>> = lines.iter().map(|l| l.timestamp_ms.map(|t| t + 20_300)).collect();
+    let offsets = offsets(&lines, &times_after(&lines, &words, covered, Some(&shown)).unwrap());
+    assert_near(&offsets, 0..3, 14_000);
+    assert_near(&offsets, 3..24, 20_300);
 }

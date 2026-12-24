@@ -951,6 +951,47 @@ async fn a_silent_chunk_completes_the_pause_that_explains_a_scene() {
     assert_shift(&last, 30..45, 17_000);
 }
 
+/// What was kept before the quiet spans were measured stays good: nothing is downloaded for them,
+/// and a session that has something left to hear, and so the audio, measures them.
+#[tokio::test(start_paused = true)]
+async fn words_kept_without_the_quiet_spans_are_still_used() {
+    let first = interrupted_session().await;
+    let path = first.cache.path().join("sync/words/vid-a.json");
+    assert!(kept(first.cache.path()).quiet.is_some());
+    let forget = || {
+        let mut stored: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        stored.as_object_mut().unwrap().remove("quiet").expect("the quiet spans are kept");
+        std::fs::write(&path, stored.to_string()).unwrap();
+        assert_eq!(kept(first.cache.path()).quiet, None);
+    };
+    forget();
+    let resumed = Rig::new(FakeFetcher::with_id("vid-a"));
+    collect(resumed.start_in(first.cache.path(), synced_lines())).await;
+    assert_eq!(resumed.fetcher.downloads(), 1);
+    assert!(kept(first.cache.path()).complete() && kept(first.cache.path()).quiet.is_some());
+
+    forget();
+    let again = Rig::new(FakeFetcher::with_id("vid-a"));
+    let all = collect(again.start_in(first.cache.path(), synced_lines())).await;
+    assert_eq!(again.fetcher.downloads(), 0);
+    assert_shift(&times(&all).pop().unwrap(), 0..45, -3_000);
+}
+
+/// The last lines are sung after a silence, and nothing was heard of them.
+#[tokio::test(start_paused = true)]
+async fn lines_nothing_was_heard_of_wait_for_the_sound() {
+    let mut sung = sung_at(sung_ms);
+    sung.truncate(44);
+    let mut rig = Rig::with_audio(FakeFetcher::with_id("vid-a"), sung);
+    let expected = sung_ms(44);
+    rig.silent = Some((expected - 1_000, expected + 4_000));
+    let all = collect(rig.start(synced_lines())).await;
+    let last = times(&all).pop().expect("times");
+    assert_shift(&last, 0..44, -3_000);
+    assert_eq!(last[44], Some(expected + 4_000));
+    assert_eq!(kept(rig.cache.path()).quiet, Some(vec![(expected - 1_000, expected + 4_000)]));
+}
+
 /// The one rule for the step shown (review M4): the audio's steps until the audio is decoded, then
 /// the model's percent while it still downloads, then listening. The percents the model reports
 /// while the audio downloads are never shown: they would hide the download.
