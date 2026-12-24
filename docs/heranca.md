@@ -32,17 +32,17 @@ O Linea foi reescrito a partir do repo privado `lyric-overlay-plus` por transpla
 
 ## Sincronia por áudio: origem de cada módulo
 
-O `crates/linea-sync` traduz para Rust o que o spike `spikes/sync-gate/` do repo antigo validou (resultados em `docs/spikes/sync-gate/RESULTS.md`), sem mudar as regras, menos uma: `align/sections.rs` separa a letra em trechos antes da janela de ±25 s. A origem vem dos cabeçalhos `// Origem:` (regra 6); o que não tem cabeçalho é novo. A paridade com o JS do spike é conferida por `examples/parity.rs`, sobre letras e palavras reais que não entram no git.
+O `crates/linea-sync` traduz para Rust o que o spike `spikes/sync-gate/` do repo antigo validou (resultados em `docs/spikes/sync-gate/RESULTS.md`), sem mudar as regras, menos duas: `align/sections.rs` separa a letra em trechos antes da janela de ±25 s, e a âncora de uma linha só conta as palavras dela cantadas juntas. A origem vem dos cabeçalhos `// Origem:` (regra 6); o que não tem cabeçalho é novo. A paridade com o JS do spike é conferida por `examples/parity.rs`, sobre letras e palavras reais que não entram no git.
 
 | Módulo | Origem (`ref:caminho`) | Testes |
 |---|---|---|
-| `align/tokenize.rs`, `align/anchors.rs` | `10c20deb:spikes/sync-gate/word-align.mjs` (`tokenize`, `closeEnough`, `wordAnchors`, `alignUnsyncedWords`) | `align/tests.rs` |
+| `align/tokenize.rs`, `align/anchors.rs` | `10c20deb:spikes/sync-gate/word-align.mjs` (`tokenize`, `closeEnough`, `wordAnchors`, `alignUnsyncedWords`). Mudança, só em letra com tempo: contam as palavras da linha cantadas juntas (`together`), e um empate entre dois grupos só dá âncora onde as linhas vizinhas estão; o `examples/parity.rs` acusa `wordAnchors` diferente onde o JS juntava palavras distantes | `align/tests.rs` |
 | `align/gate.rs` | `10c20deb:spikes/sync-gate/calibration.mjs` (`earlyOffsetGate`, `localOffsets`, constantes); `parity.mjs` (como `line_times` leva o offset do trecho confiável mais próximo, hoje só dentro do trecho) | `align/tests.rs` |
 | `align/sections.rs` | novo: os trechos de deslocamento constante de um clipe com cenas inseridas ou cortes, e a pausa da voz, ou de todo o som, que explica a mudança. Numa música de um trecho só, `line_times` dá o mesmo que o JS; nas com cenas (Telephone e fufn, no spike), o `examples/parity.rs` acusa `lineTimes` diferente, e só ele | `align/tests.rs` |
 | `align/chunks.rs` | `10c20deb:spikes/sync-gate/chunks.mjs` (`makeChunkPlan`); `word-align.mjs` (`mergeWordStreams`) | `align/tests.rs` |
 | `align/zh.rs` | `10c20deb:spikes/sync-gate/zh.mjs`, com a tabela `TSCharacters.txt` do OpenCC (Apache-2.0) caractere a caractere | `align/tests.rs` |
 | `fetch/equivalent.rs` | `10c20deb:spikes/sync-gate/equivalent.mjs` (`pickEquivalent`, `ALTERNATE_VERSION`); `equivalent-clips.mjs` (`browserPick`) | `fetch/tests.rs` |
-| `examples/common/mod.rs` | `10c20deb:scripts/asr-benchmark.mjs` (`parseLrcLines`) | — |
+| `examples/common/mod.rs` | novo: o leitor de LRC dos exemplos é o do `linea-core` (`parse_lrc_lines`) | — |
 | `fetch/mod.rs`, `fetch/ytdlp.rs` | novos: yt-dlp fixado e conferido, download sob demanda (a busca do yt-dlp saiu em 2026-12-15). O app não impõe instância única, então a atualização (`-U`) roda numa cópia ao lado, com trava de arquivo entre processos (`yt-dlp.updating.lock`), e só troca o binário, por `rename`, com `yt-dlp.in-use.lock` livre de downloads | `fetch/tests.rs` |
 | `fetch/searched.rs` | novo (plano 5): o `SearchedAudio`, a busca de vídeos do YouTube (`linea-core` `youtube/videos.rs`) com `pick_equivalent` e o download do yt-dlp | `fetch::searched` (testes no próprio arquivo) |
 | `audio/` (`mod.rs`, `webm.rs`) | novos: AAC (symphonia) e Opus em WebM (leitor próprio + libopus) para 16 kHz mono | `audio/tests.rs` |
