@@ -3593,27 +3593,27 @@ fn with_mapped_clip() -> QueueItem {
 fn a_point_of_one_stretch_is_that_far_into_the_other_recordings() {
     let mut pair = with_clip("a").pair.unwrap();
     pair.segments = vec![segment(5_000, 17_000, 100_000)];
-    let at = |position_ms| super::source::same_point(position_ms, &pair);
+    let at = |position_ms| super::source::same_point(position_ms, &pair, None);
     assert_eq!([at(5_000), at(40_000), at(104_999)], [17_000, 52_000, 116_999]);
     // Before it and after it, the same time.
     assert_eq!([at(4_999), at(105_000), at(150_000)], [4_999, 105_000, 150_000]);
     // One not started starts at the start, with the clip's opening.
     pair.segments = vec![segment(0, 17_000, 100_000)];
-    assert_eq!([0, 1].map(|position_ms| super::source::same_point(position_ms, &pair)), [0, 17_001]);
+    assert_eq!([0, 1].map(|position_ms| super::source::same_point(position_ms, &pair, None)), [0, 17_001]);
 }
 
 #[test]
 fn a_map_never_goes_past_the_other_recordings_end() {
     let mut pair = with_clip("a").pair.unwrap();
     pair.segments = vec![segment(0, 200_000, 100_000), segment(100_000, u64::MAX, 100_000)];
-    let at = |position_ms| super::source::same_point(position_ms, &pair);
+    let at = |position_ms| super::source::same_point(position_ms, &pair, None);
     assert_eq!([at(10_000), at(60_000), at(150_000)], [210_000, 230_000 - END_ROOM_MS, 230_000 - END_ROOM_MS]);
 }
 
 #[test]
 fn with_no_map_the_other_recording_goes_on_at_the_same_time() {
     let pair = with_clip("a").pair.unwrap();
-    assert_eq!([0, 90_000, 229_000].map(|position_ms| super::source::same_point(position_ms, &pair)), [0, 90_000, 230_000 - END_ROOM_MS]);
+    assert_eq!([0, 90_000, 229_000].map(|position_ms| super::source::same_point(position_ms, &pair, None)), [0, 90_000, 230_000 - END_ROOM_MS]);
 }
 
 #[test]

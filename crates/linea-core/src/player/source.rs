@@ -2,6 +2,7 @@ use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::intent::{Intent, Wait};
+use super::same_line::{same_line, HeardLines, InBoth};
 use super::{error_rule, ErrorRule, OwnCell, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, QueueItem, QueueOp, RadioRequest, RadioStatus, ReportedState, Wants};
 use crate::playback::{advanced_ms, now_ms, NowPlaying, NowPlayingSource, PlaybackAction};
 use crate::youtube::{Pair, ResultKind, Segment};
@@ -141,6 +142,8 @@ struct Inner {
     waited: Option<u64>,
     /// Which recording of a song plays, when it has both ([`YouTubePlayer::set_recording`]).
     recording: Option<ResultKind>,
+    /// The lines of a song heard in both of its recordings ([`YouTubePlayer::heard`]).
+    heard: Option<HeardLines>,
     /// Where the player writes its own authors, for the system readers.
     own: OwnCell,
 }
@@ -370,7 +373,8 @@ impl Inner {
     fn turn_current(&mut self) -> bool {
         let Some(item) = self.queue.current.and_then(|index| self.queue.items.get_mut(index)) else { return false };
         let Some(pair) = item.pair.as_ref().filter(|pair| Some(pair.kind) == self.recording) else { return false };
-        self.queue.position_ms = same_point(self.queue.position_ms, pair);
+        let lines = self.heard.as_ref().and_then(|heard| heard.of(&item.video_id, &pair.video_id));
+        self.queue.position_ms = same_point(self.queue.position_ms, pair, lines);
         item.turn()
     }
 
@@ -549,14 +553,15 @@ fn position_at(last: &PlayerReport, stalled: bool, now_ms: u64) -> u64 {
 }
 
 /// Where `pair`, a song's other recording, is at the same point: by the stretch of the map it is in, and at the same time
-/// in none. A song not started yet starts there too, with the clip's opening. Never so near the end that only that is heard.
-pub(super) fn same_point(position_ms: u64, pair: &Pair) -> u64 {
+/// in none. With no map, by the lines heard in both, and at the same time while they are not. A song not started yet starts there too, with the clip's opening. Never so near the end that only that is heard.
+pub(super) fn same_point(position_ms: u64, pair: &Pair, lines: Option<InBoth>) -> u64 {
     let mapped = |one: &Segment| {
         let into = position_ms.checked_sub(one.own_ms).filter(|into| *into < one.length_ms)?;
         Some(one.pair_ms.saturating_add(into))
     };
     let point = match position_ms {
         0 => 0,
+        _ if pair.segments.is_empty() => lines.and_then(|(own, other)| same_line(position_ms, own, other)).unwrap_or(position_ms),
         _ => pair.segments.iter().find_map(mapped).unwrap_or(position_ms),
     };
     pair.duration_ms.map_or(point, |duration| point.min(duration.saturating_sub(END_ROOM_MS)))
@@ -649,6 +654,7 @@ impl YouTubePlayer {
             restored_at_ms: None,
             saved_at_ms: 0,
             recording: None,
+            heard: None,
             own,
         };
         Self { inner: Mutex::new(inner), outbox: Mutex::default(), writing: Mutex::default(), sink, persist, waits: Arc::new(|| {}), clock: Arc::new(now_ms) }
@@ -1206,6 +1212,24 @@ impl YouTubePlayer {
 
     pub fn state(&self) -> PlayerState {
         self.step(|inner, _| inner.state())
+    }
+
+    /// The other recording of the queue's `video_id`, whichever of the two plays now; its map is from `video_id` to it.
+    pub(crate) fn other_recording(&self, video_id: &str) -> Option<Pair> {
+        self.step(|inner, _| {
+            let current = inner.queue.current.and_then(|index| inner.queue.items.get(index)).filter(|item| item.is(video_id));
+            let mut item = current.or_else(|| inner.queue.items.iter().find(|item| item.is(video_id)))?.clone();
+            if item.video_id != video_id {
+                item.turn();
+            }
+            item.pair
+        })
+    }
+
+    /// The lines of a song were heard in both of its recordings, or heard better: with no map, the next turn from one to
+    /// the other goes by them. Nothing moves now.
+    pub(crate) fn heard(&self, lines: HeardLines) {
+        self.step(|inner, _| inner.heard = Some(lines));
     }
 
     /// The picture YouTube Music gives the queue's `video_id`: of a song's clip, the song's.

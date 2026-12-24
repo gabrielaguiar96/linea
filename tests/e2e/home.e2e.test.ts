@@ -42,9 +42,11 @@ const log = () => {
 describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background", () => {
   const fakes: { stop: () => void }[] = [];
   let ytmusic: YtmusicFake;
+  let lyrics: ReturnType<typeof startLrclibFake>;
   beforeAll(() => {
     const port = (name: string) => Number(new URL(process.env[name]!).port);
-    fakes.push(startLrclibFake(port("LINEA_LRCLIB_URL"), ["Linea player one", "Linea song one", "Linea song two", "Linea ad before"].map((title) => lineaE2ELyrics(title, 20))));
+    lyrics = startLrclibFake(port("LINEA_LRCLIB_URL"), ["Linea player one", "Linea song one", "Linea song two", "Linea ad before"].map((title) => lineaE2ELyrics(title, 20)));
+    fakes.push(lyrics);
     const youtube: YouTubeFake = startYouTubeFake(port("LINEA_INNERTUBE_URL"));
     ytmusic = startYtmusicFake(port("LINEA_YTMUSIC_URL"), {}, process.env.LINEA_INNERTUBE_URL);
     fakes.push(youtube, ytmusic);
@@ -264,8 +266,23 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await plays("lineasong01");
     await ctlOk("player", "play", String(await inAlbum()));
     await plays("lineasong02");
-    await until("a while of it", async () => ((await state()).positionMs ?? 0) > 3_000);
+    await until("a while of it", async () => ((await state()).positionMs ?? 0) > 3_000 && (await state()).lyrics.status === "found");
+    // What the page draws of the lyrics while the recordings change, looked at every 10 ms.
+    const watch = () => evaluate(`(() => {
+      const seen = (window.__lyrics = { states: [], least: Infinity, lines: [] });
+      const add = (list, one) => list.at(-1) === one || list.push(one);
+      seen.timer = setInterval(() => {
+        add(seen.states, document.getElementById("linea").dataset.lyricsState);
+        seen.least = Math.min(seen.least, document.querySelectorAll("[data-lyrics-scroller] [data-line]").length);
+        const now = document.querySelector("[data-lyrics-scroller] [data-active=true]")?.textContent.match(/line (\\d+)/);
+        add(seen.lines, now ? Number(now[1]) : null);
+      }, 10);
+      return "watching";
+    })()`);
+    const seen = async () => JSON.parse(await evaluate("(() => { clearInterval(window.__lyrics.timer); return JSON.stringify(window.__lyrics); })()")) as { states: string[]; least: number; lines: (number | null)[] };
     const turns = async (view: string, id: string, openingMs: number) => {
+      const lookups = lyrics.hits() + lyrics.neteaseHits();
+      await watch();
       const [from, at] = [(await state()).positionMs!, Date.now()];
       await until(`the choice of ${view}`, async () => (await evaluate(`String(document.querySelector('[data-view=${view}]') !== null)`)) === "true");
       await ctlOk("click", `[data-view=${view}]`);
@@ -276,6 +293,13 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
       expect(now - from).toBeLessThanOrEqual(Date.now() - at + 500);
       // Heard, and nothing else with it.
       expect(ytmusic.sounds().filter((sound) => sound.toMs === null).map((sound) => sound.videoId)).toEqual([id]);
+      // One song, one text: nobody is asked for it again, it never goes, and it stays at its line.
+      expect(lyrics.hits() + lyrics.neteaseHits()).toBe(lookups);
+      const drawn = await seen();
+      expect([drawn.states, drawn.least >= 10]).toEqual([["found"], true]);
+      expect(drawn.lines).not.toContain(null);
+      const inOrder = drawn.lines.map((_, i) => drawn.lines[0]! + i);
+      expect(drawn.lines).toEqual(inOrder);
       return (await state()).player!.queue.length;
     };
     // The album left the page in its mode for songs, where it does not draw the video's place.
@@ -306,6 +330,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     const rewind = async () => {
       await ctlOk("action", "seek", String(CLIP_OPENING_MS + 3_000));
       await until("the seek", async () => Math.abs(((await state()).positionMs ?? 0) - CLIP_OPENING_MS - 3_000) < 2_000);
+      await Bun.sleep(600); // the screen has it at the next state, 4 a second
     };
     await rewind();
     expect(await turns("music", "lineasong02", -CLIP_OPENING_MS)).toBe(songs);

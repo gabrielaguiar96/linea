@@ -816,6 +816,11 @@ impl FakeSync {
     fn sessions(&self) -> Vec<FakeSession> {
         self.sessions.lock().unwrap().clone()
     }
+
+    /// The session `index` is over: nobody sends any more.
+    fn end(&self, index: usize) {
+        self.sessions.lock().unwrap()[index].tx = tokio::sync::mpsc::channel(1).0;
+    }
 }
 
 fn sync_hub(times: &[u64], synced: bool) -> (PlaybackHub, Arc<FakeSource>, Arc<FakeSync>, tempfile::TempDir) {
@@ -1093,7 +1098,7 @@ async fn sync_never_rewrites_another_tracks_lyrics() {
     fake.set(Some(now_playing("the cure", 63_000, 0, false)));
     found(&hub).await;
     let first = sync.sessions()[0].clone();
-    let gone = hub.epoch();
+    let gone = hub.recording();
     fake.set(Some(now_playing("vampire", 63_000, 0, false)));
     found(&hub).await;
     // Two layers keep a late answer of the first track's session out:
@@ -1151,7 +1156,7 @@ async fn every_sync_update_needs_its_tracks_epoch() {
     let (hub, fake, _sync, _dir) = sync_hub(&LRC, true);
     fake.set(Some(now_playing("the cure", 63_000, 0, false)));
     found(&hub).await;
-    let gone = hub.epoch();
+    let gone = hub.recording();
     fake.set(Some(now_playing("vampire", 63_000, 0, false)));
     found(&hub).await;
     assert!(!hub.deliver_sync(gone, SyncEvent::Times(vec![Some(1_000), Some(2_000), Some(3_000)])));
@@ -1159,7 +1164,7 @@ async fn every_sync_update_needs_its_tracks_epoch() {
     let state = hub.state(0);
     assert_eq!(times_of(&state.lyrics.document.unwrap()), LRC.map(Some).to_vec());
     assert_eq!(state.lyrics.sync, None);
-    assert!(hub.deliver_sync(hub.epoch(), SyncEvent::Status(SyncStatus::Transcribing)));
+    assert!(hub.deliver_sync(hub.recording(), SyncEvent::Status(SyncStatus::Transcribing)));
     assert_eq!(hub.state(0).lyrics.sync, Some(SyncStatus::Transcribing));
 }
 
@@ -1392,4 +1397,262 @@ async fn another_track_while_one_is_missing_changes_at_once() {
     found(&hub).await;
     let titles: Vec<String> = sync.sessions().iter().map(|s| s.request.title.clone()).collect();
     assert_eq!(titles, ["the cure", "vampire"]);
+}
+
+// --- a song in its two recordings ---
+
+/// Lyrics for any song, which take 10 ms, and what each was asked with.
+#[derive(Default)]
+struct Asked(std::sync::Mutex<Vec<LyricsTrackRequest>>);
+
+#[async_trait]
+impl LyricsProvider for Asked {
+    fn name(&self) -> &'static str {
+        "lrclib"
+    }
+    async fn fetch(&self, track: &LyricsTrackRequest) -> Result<Option<ProviderHit>, ProviderError> {
+        self.0.lock().unwrap().push(track.clone());
+        LyricsAt { times: LRC.to_vec(), synced: true }.fetch(track).await
+    }
+}
+
+/// Linea's player on the song `song` of 167 s, whose clip `clip` is of 185 s, at `LRC`'s 63 s: the hub's source too.
+struct Duet {
+    hub: PlaybackHub,
+    player: Arc<crate::player::YouTubePlayer>,
+    sync: Arc<FakeSync>,
+    asked: Arc<Asked>,
+    _dir: tempfile::TempDir,
+}
+
+/// LRC's times with their offset: when the lines are, as found.
+const FOUND: [u64; 3] = [61_000, 67_000, 73_000];
+/// The clip's own opening.
+const OPENING: u64 = 18_000;
+
+fn moved(times: [u64; 3], by: i64) -> Vec<Option<u64>> {
+    times.map(|ms| Some(ms.saturating_add_signed(by))).to_vec()
+}
+
+impl Duet {
+    fn new(title: &str, map: bool, clip_ms: u64) -> Self {
+        use crate::player::{ItemSource, OwnCell, Queue, QueueItem, QueueOp, YouTubePlayer};
+        use crate::youtube::{Pair, ResultKind, Segment};
+        let segments = if map { vec![Segment { own_ms: 0, pair_ms: OPENING, length_ms: 167_000 }] } else { vec![] };
+        let pair = Pair { video_id: "clip".into(), kind: ResultKind::Video, duration_ms: Some(clip_ms), thumbnail_url: Some(VIDEO_PICTURE.into()), segments };
+        let song = QueueItem {
+            video_id: "song".into(),
+            title: Some(title.into()),
+            channel: Some("Olivia Rodrigo".into()),
+            duration_ms: Some(167_000),
+            thumbnail_url: Some(SONG_PICTURE.into()),
+            unplayable: None,
+            from: ItemSource::Innertube,
+            artists: Vec::new(),
+            pair: Some(pair),
+        };
+        let player = Arc::new(YouTubePlayer::with_own_cell(Queue { items: vec![song], ..Queue::default() }, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), OwnCell::default()));
+        player.set_recording(ResultKind::Song);
+        player.queue(QueueOp::Play { index: 0 });
+        player.frame_ready(player.state().session);
+        let dir = tempfile::tempdir().unwrap();
+        let (sync, asked) = (Arc::new(FakeSync::default()), Arc::new(Asked::default()));
+        let resolver = Resolver::new(asked.clone(), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
+        let options = HubOptions { sync: Some(sync.clone()), player: Some(player.clone()), artwork: Some(Arc::new(FakeArtwork { failures: 0, calls: Default::default() })) };
+        let duet = Self { hub: PlaybackHub::with_options(player.clone(), Arc::new(resolver), options), player, sync, asked, _dir: dir };
+        duet.at(63_000);
+        duet
+    }
+
+    /// Paused there, so that no clock moves it.
+    fn at(&self, position_ms: u64) {
+        self.player.act(PlaybackAction::Pause, 0);
+        self.player.act(PlaybackAction::Seek(position_ms), 0);
+    }
+
+    fn turn(&self, to: crate::youtube::ResultKind) -> AppState {
+        self.player.set_recording(to);
+        self.hub.state(now_ms())
+    }
+
+    fn asked(&self) -> usize {
+        self.asked.0.lock().unwrap().len()
+    }
+
+    /// The video of each session, and whether it is over.
+    fn sessions(&self) -> Vec<(String, bool)> {
+        self.sync.sessions().iter().map(|one| (one.request.video_id.clone().unwrap(), one.tx.is_closed())).collect()
+    }
+
+    /// What plays was heard whole, with its lines at `times`.
+    async fn hears(&self, session: usize, times: Vec<Option<u64>>) {
+        let one = self.sync.sessions()[session].clone();
+        deliver(&one, SyncEvent::Times(times)).await;
+        deliver(&one, SyncEvent::Status(SyncStatus::Corrected)).await;
+        drop(one);
+        self.sync.end(session);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        self.hub.tick(now_ms()).await;
+    }
+}
+
+fn shown_times(state: &AppState) -> Vec<Option<u64>> {
+    times_of(state.lyrics.document.as_ref().expect("the lyrics never go"))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_song_and_its_clip_have_one_text_and_the_times_go_with_the_map() {
+    use crate::youtube::ResultKind::{Song, Video};
+    let duet = Duet::new("the cure", true, 185_000);
+    let song = found(&duet.hub).await;
+    assert_eq!((song.active_line, song.artwork.url.as_deref()), (Some(0), Some(SONG_COVER)));
+    // Before anything is heard, the found times: the clip has them after its opening.
+    let clip = duet.turn(Video);
+    assert_eq!((clip.lyrics.status, shown_times(&clip), clip.active_line), (LyricsStatus::Found, moved(FOUND, 18_000), Some(0)));
+    assert_eq!((clip.artwork, clip.now_playing.map(|np| np.title)), (song.artwork, Some("the cure".into())));
+    let song = duet.turn(Song);
+    assert_eq!((shown_times(&song), song.active_line), (LRC.map(Some).to_vec(), Some(0)), "as found, offset and all");
+    // Heard in the song, 1 s before what was found: the clip has that too.
+    duet.hub.tick(now_ms()).await;
+    let last = duet.sync.sessions().len() - 1;
+    duet.hears(last, moved(FOUND, -1_000)).await;
+    let clip = duet.turn(Video);
+    assert_eq!((shown_times(&clip), clip.lyrics.sync), (moved(FOUND, 17_000), None));
+    // The clip's own session puts it right, and each keeps what was heard in it.
+    duet.hub.tick(now_ms()).await;
+    let last = duet.sync.sessions().len() - 1;
+    assert_eq!(times_of(&LyricDocument { lines: duet.sync.sessions()[last].request.lines.clone(), ..Default::default() }), moved(FOUND, 18_000), "timed from the clip's");
+    duet.hears(last, moved(FOUND, 17_300)).await;
+    let song = duet.turn(Song);
+    assert_eq!((shown_times(&song), song.lyrics.sync), (moved(FOUND, -1_000), Some(SyncStatus::Corrected)));
+    let clip = duet.turn(Video);
+    assert_eq!((shown_times(&clip), clip.lyrics.sync), (moved(FOUND, 17_300), Some(SyncStatus::Corrected)));
+    let sessions = duet.sessions();
+    duet.hub.tick(now_ms()).await;
+    assert_eq!(duet.sessions(), sessions, "both were heard whole: nothing more to hear, and no session of the other for a pair with a map");
+    assert_eq!(duet.asked(), 1, "and the lyrics were looked for once");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_turn_stops_the_session_and_going_back_goes_on_with_what_it_heard() {
+    use crate::youtube::ResultKind::{Song, Video};
+    let duet = Duet::new("the cure", true, 185_000);
+    found(&duet.hub).await;
+    let first = duet.sync.sessions()[0].clone();
+    deliver(&first, SyncEvent::Times(moved(FOUND, -1_000))).await;
+    deliver(&first, SyncEvent::Status(SyncStatus::Corrected)).await;
+    let gone = duet.hub.recording();
+    duet.turn(Video);
+    duet.hub.tick(now_ms()).await;
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert_eq!(duet.sessions(), [("song".to_string(), true), ("clip".to_string(), false)]);
+    assert!(!duet.hub.deliver_sync(gone, SyncEvent::Times(moved(FOUND, 0))), "a late word of the song's is not the clip's");
+    duet.turn(Song);
+    duet.hub.tick(now_ms()).await;
+    let again = duet.sync.sessions()[2].clone();
+    deliver(&again, SyncEvent::Status(SyncStatus::FindingAudio)).await;
+    let state = duet.hub.state(now_ms());
+    assert_eq!((shown_times(&state), state.lyrics.sync), (moved(FOUND, -1_000), Some(SyncStatus::Corrected)), "corrected lyrics stay so");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_turn_while_the_lyrics_are_on_their_way_loses_nothing() {
+    use crate::youtube::ResultKind::Video;
+    let duet = Duet::new("the cure", true, 185_000);
+    assert_eq!(duet.hub.tick(now_ms()).await.lyrics.status, LyricsStatus::Loading);
+    assert_eq!(duet.turn(Video).lyrics.status, LyricsStatus::Loading);
+    let state = found(&duet.hub).await;
+    assert_eq!((shown_times(&state), duet.asked()), (moved(FOUND, 18_000), 1));
+    assert_eq!(duet.sessions(), [("clip".to_string(), false)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_clip_that_plays_first_has_its_songs_lyrics() {
+    use crate::youtube::ResultKind::{Song, Video};
+    let duet = Duet::new("the cure", true, 185_000);
+    duet.player.set_recording(Video);
+    let clip = found(&duet.hub).await;
+    assert_eq!(shown_times(&clip), moved(FOUND, 18_000));
+    let asked = duet.asked.0.lock().unwrap()[0].clone();
+    assert_eq!((asked.video_id.as_deref(), asked.duration_ms), (Some("song"), Some(167_000)));
+    assert_eq!((shown_times(&duet.turn(Song)), duet.asked()), (LRC.map(Some).to_vec(), 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_song_with_no_lyrics_has_none_in_its_clip_either_and_nobody_is_asked_again() {
+    use crate::youtube::ResultKind::Video;
+    let duet = Duet::new(NOT_IN_THE_CATALOG, true, 185_000);
+    duet.hub.tick(now_ms()).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(duet.hub.tick(now_ms()).await.lyrics.status, LyricsStatus::NotFound);
+    duet.turn(Video);
+    assert_eq!(duet.hub.tick(now_ms()).await.lyrics.status, LyricsStatus::NotFound);
+    assert_eq!(duet.asked(), 1);
+}
+
+/// "Anaheim Star" (the owner, 2026-12-24): 167 s and 185 s, and YouTube Music says nothing of how they go together.
+#[tokio::test(start_paused = true)]
+async fn with_no_map_the_first_turn_goes_by_the_lines_heard_in_both() {
+    use crate::youtube::ResultKind::{Song, Video};
+    let duet = Duet::new("the cure", false, 185_000);
+    found(&duet.hub).await;
+    duet.hub.tick(now_ms()).await;
+    let first = duet.sync.sessions()[0].clone();
+    deliver(&first, SyncEvent::Times(moved(FOUND, 0))).await;
+    duet.hub.tick(now_ms()).await;
+    assert_eq!(duet.sessions(), [("song".to_string(), false)], "not beside the one that plays");
+    drop(first);
+    duet.hears(0, moved(FOUND, 0)).await;
+    assert_eq!(duet.sessions()[1..], [("clip".to_string(), false)]);
+    let other = duet.sync.sessions()[1].clone();
+    assert_eq!((other.request.duration_ms, (other.playhead)()), (185_000, None));
+    drop(other);
+    duet.hears(1, moved(FOUND, 12_000)).await;
+    assert_eq!(shown_times(&duet.hub.state(now_ms())), moved(FOUND, 0), "nothing of it shows");
+    let clip = duet.turn(Video);
+    assert_eq!((clip.position_ms, shown_times(&clip), clip.active_line), (Some(75_000), moved(FOUND, 12_000), Some(0)));
+    let song = duet.turn(Song);
+    assert_eq!((song.position_ms, song.active_line), (Some(63_000), Some(0)));
+    duet.hub.tick(now_ms()).await;
+    assert_eq!(duet.sessions().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_no_map_a_turn_before_the_other_was_heard_is_at_the_same_time_and_stays_there() {
+    use crate::youtube::ResultKind::Video;
+    let duet = Duet::new("the cure", false, 185_000);
+    found(&duet.hub).await;
+    duet.hub.tick(now_ms()).await;
+    duet.hears(0, moved(FOUND, 0)).await;
+    let clip = duet.turn(Video);
+    assert_eq!((clip.position_ms, shown_times(&clip)), (Some(63_000), LRC.map(Some).to_vec()), "and the times as found");
+    duet.hub.tick(now_ms()).await;
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert_eq!(duet.sessions()[1..], [("clip".to_string(), true), ("clip".to_string(), false)], "what plays has its own session");
+    duet.hears(2, moved(FOUND, 12_000)).await;
+    assert_eq!(duet.hub.state(now_ms()).position_ms, Some(63_000), "no jump after");
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_recordings_as_long_need_nothing_heard_beforehand() {
+    let duet = Duet::new("the cure", false, 167_400);
+    found(&duet.hub).await;
+    duet.hub.tick(now_ms()).await;
+    duet.hears(0, moved(FOUND, 0)).await;
+    assert_eq!(duet.sessions().len(), 1);
+}
+
+/// The other recording has another text (a live one, a remix): its session ends without times, as it does for any song.
+#[tokio::test(start_paused = true)]
+async fn a_clip_that_sings_something_else_keeps_the_songs_text_with_what_times_there_are() {
+    use crate::youtube::ResultKind::Video;
+    let duet = Duet::new("the cure", true, 185_000);
+    found(&duet.hub).await;
+    duet.turn(Video);
+    duet.hub.tick(now_ms()).await;
+    let session = duet.sync.sessions()[1].clone();
+    let no_match = SyncStatus::Unavailable { reason: "no-match".into() };
+    deliver(&session, SyncEvent::Status(no_match.clone())).await;
+    let state = duet.hub.state(now_ms());
+    assert_eq!((shown_times(&state), state.lyrics.sync), (moved(FOUND, 18_000), Some(no_match)));
 }
