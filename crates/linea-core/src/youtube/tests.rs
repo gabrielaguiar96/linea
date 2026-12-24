@@ -768,6 +768,16 @@ fn a_home_of_only_artists_and_podcasts_is_empty_not_changed() {
     assert_eq!(shelves(&answer), Ok(vec![]));
 }
 
+/// The episodes of an account's Home come in rows of their own shape: known, and nothing Linea plays.
+#[test]
+fn a_podcasts_episode_is_left_out_whatever_its_row() {
+    let watch = serde_json::json!({"watchEndpoint": {"videoId": "inventepis1", "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"}}}});
+    let row = serde_json::json!({"musicMultiRowListItemRenderer": {"title": {"runs": [{"text": "Conversa sobre marés"}]}, "onTap": watch}});
+    let answer = home_with(vec![shelf_with("a", vec![row])]);
+    assert_eq!(shelves(&answer), Ok(vec![]), "not a Home that changed");
+    assert_eq!(sections(&answer)[0].cards, [("musicMultiRowListItemRenderer MUSIC_VIDEO_TYPE_PODCAST_EPISODE left-out".to_string(), 1)].into());
+}
+
 #[test]
 fn an_empty_home_is_an_empty_list() {
     assert_eq!(shelves(&home_with(vec![])), Ok(vec![]));

@@ -187,7 +187,8 @@ struct Lines<'a> {
 }
 
 /// One card: a picture with two lines (`musicTwoRowItemRenderer`), a song's row (`musicResponsiveListItemRenderer`), whose
-/// lines are its first two columns, or a picture with its title alone (`lockupViewModel`, the grid's).
+/// lines are its first two columns, a picture with its title alone (`lockupViewModel`, the grid's), or a row of several
+/// lines (`musicMultiRowListItemRenderer`, a podcast's episode).
 fn lines(card: &Value) -> Option<Lines<'_>> {
     if let Some(card) = card.get("musicTwoRowItemRenderer") {
         Some(Lines { title: text_of(&card["title"]), detail: &card["subtitle"], endpoint: card.get("navigationEndpoint"), plays: button_of(&card["thumbnailOverlay"]), pictures: pictures_of(&card["thumbnailRenderer"]) })
@@ -195,6 +196,8 @@ fn lines(card: &Value) -> Option<Lines<'_>> {
         let column = |at: usize| &row["flexColumns"][at]["musicResponsiveListItemFlexColumnRenderer"]["text"];
         let endpoint = column(0)["runs"].as_array().and_then(|runs| runs.iter().find_map(|run| run.get("navigationEndpoint")));
         Some(Lines { title: text_of(column(0)), detail: column(1), endpoint, plays: button_of(&row["overlay"]), pictures: pictures_of(&row["thumbnail"]) })
+    } else if let Some(row) = card.get("musicMultiRowListItemRenderer") {
+        Some(Lines { title: text_of(&row["title"]), detail: &Value::Null, endpoint: row.get("onTap"), plays: button_of(&row["overlay"]), pictures: pictures_of(&row["thumbnail"]) })
     } else if let Some(card) = card.get("lockupViewModel") {
         let picture = &card["contentImage"]["thumbnailViewModel"];
         let over = picture["overlays"].as_array().and_then(|over| over.iter().find_map(|over| over.get("thumbnailHoverOverlayViewModel")));

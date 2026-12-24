@@ -1655,6 +1655,15 @@ describe("what the page gives", () => {
     expect((await answer(page, page.eval((l) => l.home(false)))).state).toBe("done");
   });
 
+  test("of_a_podcasts_row_its_title_and_where_it_leads_leave_the_page", async () => {
+    const page = await openPage({ drawsAtMs: 100_000 });
+    const [title, onTap] = [{ runs: [{ text: "An episode" }] }, { watchEndpoint: { videoId: ONE } }];
+    drawn(page, [{ musicCarouselShelfRenderer: { contents: [{ musicMultiRowListItemRenderer: { title, onTap, description: { runs: [{ text: ACCOUNT_NAME }] }, playbackProgress: {} } }] } }]);
+    const { answer: got } = await answer(page, page.eval((l) => l.home(false)));
+    const [section] = got.contents.singleColumnBrowseResultsRenderer.tabs[0].tabRenderer.content.sectionListRenderer.contents;
+    expect(section.musicCarouselShelfRenderer.contents).toEqual([{ musicMultiRowListItemRenderer: { title, onTap } }]);
+  });
+
   test("a_drawn_section_that_is_no_shelf_is_named_and_nothing_else", async () => {
     const page = await openPage({ drawsAtMs: 100_000 });
     drawn(page, [{ musicImmersiveCarouselShelfRenderer: { header: ACCOUNT_NAME } }, { musicCarouselShelfRenderer: { contents: [] } }]);

@@ -3575,3 +3575,11 @@ fn a_queue_of_before_there_were_pairs_is_read_and_written_the_same() {
     assert!(wire.contains(r#""pair":{"videoId":"a-clip","kind":"video""#), "{wire}");
     assert_eq!(serde_json::from_str::<QueueItem>(&wire).unwrap(), paired);
 }
+
+#[test]
+fn the_song_that_plays_chosen_again_starts_again() {
+    let rig = playing(&["a"], 0);
+    rig.player.report(report("a", ReportedState::Playing, 60_000, T + 250));
+    rig.player.queue(QueueOp::Play { index: 0 });
+    assert_eq!(rig.take(), [load("a", true, 0)]);
+}
