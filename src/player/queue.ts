@@ -61,14 +61,13 @@ export function queueSections(queue: readonly QueueItem[], current: number | nul
 
 /** A queue section's heading (`QueuePanel`): its line and the padding above and below it, 31 px. */
 export const QUEUE_HEADING = LIST.sectionPadTop + LIST.sectionLine + LIST.sectionPadBottom;
-/** A queue row (`QueueRow`): the 72 px thumbnail and the padding above and below it, 88 px. */
-export const QUEUE_ROW = THUMB.height + 2 * LIST.rowPadY;
+/** A queue row (`QueueRow`): the 56 px picture and the padding above and below it, 68 px. */
+export const QUEUE_ROW = THUMB.song.height + 2 * LIST.rowPadY;
 
 /**
  * Below the video, the room above the queue's first heading, as drawn: lote 2, frame 6 puts the heading's
  * caps 52 px under the times' baseline, 33 more than the panel's top gives. Only what the panel's height
- * leaves over that heading and one whole row, so the list stays usable: 27 at the mode's 146 px minimum
- * (`BELOW_PANEL_MIN`). Beside the video the panel starts under the top bar, with none.
+ * leaves over that heading and one whole row, so the list stays usable. Beside the video the panel starts under the top bar, with none.
  */
 export const QUEUE_LEAD_BELOW = 33;
 

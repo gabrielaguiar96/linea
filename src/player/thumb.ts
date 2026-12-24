@@ -1,5 +1,24 @@
+// The picture of a row in the search's and the queue's lists. A song's is its album's square art, a video's
+// is a 16:9 still, and each is shown whole in its own shape. Both are as wide as the square, so the titles
+// start in one column and a list of songs has no empty band beside its covers. Every row is as tall as the
+// square, so a mixed list keeps one rhythm.
+//
+// The shape comes from what the item is, known before its picture loads: a row never changes size.
+//
+// YouTube asks at least 120 × 70 of a thumbnail that starts its embedded player. Linea plays in YouTube
+// Music's own page, whose own queue shows small pictures, so that rule is not this list's.
+import type { ResultKind } from "../lib/state";
+
+/** The square, and the still in the same width. */
+export const THUMB = { song: { width: 56, height: 56 }, video: { width: 56, height: 32 } } as const satisfies Record<ResultKind, { width: number; height: number }>;
+
+/** The column the pictures share. */
+export const THUMB_COLUMN = THUMB.song.width;
+
 /**
- * The size of a YouTube thumbnail that starts playback (the search's and the queue's cards).
- * YouTube's rule is at least 120 × 70; Linea uses 128 × 72, 16:9.
+ * Whether a queue item's picture is a song's or a video's: `QueueItem` has no kind of its own, and YouTube
+ * Music names a song's art by its square size (`…=w544-h544-l90-rj`). An item with no picture is a video's plate.
  */
-export const THUMB = { width: 128, height: 72 } as const;
+export function pictureKind(url: string | null | undefined): ResultKind {
+  return /=w(\d+)-h\1(?!\d)/.test(url ?? "") ? "song" : "video";
+}

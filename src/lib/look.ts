@@ -272,11 +272,10 @@ export const LIST = {
   /** The soft edge of a list at an end with rows past it (`listFade`): a row never ends in a hard cut. */
   fadePx: 24,
   /**
-   * A row's padding above and below its 72 px thumbnail, in both lists, the rows abutting: 88 px a row and
-   * 16 between thumbnails, as drawn (lote 2, frames 6 and 7: 12 drawing px); the lit row's highlight is
-   * 8 px around its thumbnail, as the drawn "Now playing" row's.
+   * A row's padding above and below its 56 px picture, in both lists, the rows abutting: 68 px a row and 12
+   * between pictures (lote 2, frames 6 and 7).
    */
-  rowPadY: 8,
+  rowPadY: 6,
   /** A thumbnail's corners, in both lists (lote 2, frames 6 and 7: 3 drawing px). */
   thumbRadius: 4,
   /** The side of a queue row's ↑ ↓ ✕ button. */
@@ -307,13 +306,12 @@ export const SEARCH = {
   addFill: "rgba(255,255,255,0.14)",
   /**
    * The ＋ sits as drawn, centred on the row at its right, in a row at least this wide: there the text beside
-   * it (the row less its 10 px sides, the 128 px thumbnail, the 12 px gap, the ＋ and its 8 px) is 178 px or
+   * it (the row less its 10 px sides, the 56 px picture, the 12 px gap, the ＋ and its 8 px) is 178 px or
    * more, the drawn detail's width ("Música · Josh Woodward · 3:47", frame 7), so the detail shows whole
-   * beside it. In a narrower row (the column's 356 px; the panel beside the video, under 398 px; the 320 px
-   * windows) the ＋ moves onto the title's row and the detail takes the text's whole width under it: with
-   * the 128 px thumbnail (YouTube's rule) there is no room for both, and the detail keeps the channel's name.
+   * beside it. In a narrower row (the panel beside the video, under 326 px; the 320 px windows) the ＋ moves
+   * onto the title's row and the detail takes the text's whole width under it.
    */
-  addBesideMin: 374,
+  addBesideMin: 302,
   /**
    * In a narrower row the ＋ sits on the title's line, which keeps its 17 px (the baselines 16 apart, as
    * drawn): the 28 px ＋ would hang 5.5 px below it, behind the top of the detail's text box (its 12 px

@@ -27,8 +27,8 @@ describe("the search panel's fit", () => {
   });
 
   test("a_card_is_the_thumbnail_and_the_drawn_padding", () => {
-    expect(RESULT_CARD_HEIGHT).toBe(THUMB.height + 2 * LIST.rowPadY);
-    expect(RESULT_CARD_HEIGHT).toBe(88);
+    expect(RESULT_CARD_HEIGHT).toBe(THUMB.song.height + 2 * LIST.rowPadY);
+    expect(RESULT_CARD_HEIGHT).toBe(68);
   });
 
   test("under_the_bar_the_field_starts_4_px_under_it_as_drawn", () => {
@@ -40,7 +40,8 @@ describe("the search panel's fit", () => {
 
   test("under_the_strip_the_old_spacing_stays_wherever_it_fits", () => {
     expect(searchFieldRow(playerLayout(520, 700).panel.height, "strip")).toBe(SEARCH_FIELD.regular);
-    expect(searchFieldRow(playerLayout(480, 536).panel.height, "strip")).toBe(SEARCH_FIELD.compact);
+    expect(searchFieldRow(playerLayout(480, 536).panel.height, "strip")).toBe(SEARCH_FIELD.regular);
+    expect(searchFieldRow(resultSpace(0, SEARCH_FIELD.regular) * -1 + RESULT_CARD_HEIGHT - 1, "strip")).toBe(SEARCH_FIELD.compact);
     // A compact row is never looser above the field than the one it replaces.
     expect(SEARCH_FIELD.compact.top).toBeLessThanOrEqual(SEARCH_FIELD.regular.top);
     expect(SEARCH_FIELD.barCompact.top).toBeLessThanOrEqual(SEARCH_FIELD.bar.top);
