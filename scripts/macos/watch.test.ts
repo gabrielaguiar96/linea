@@ -3,7 +3,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { killAll } from "./watch";
 
 /** The run must be over well before the app would have been waited for (60 s) or the command would end by itself. */
 const SOON_MS = 10_000;
@@ -79,6 +80,37 @@ describe.if(process.platform === "darwin")("a background run and its watch", () 
     expect(await ends()).toBe(4);
     expect(left()).toBe("");
     expect(existsSync(`${ran}-end`)).toBe(false);
+  }, LIMIT);
+
+  test("an_app_given_by_a_relative_path_and_everything_the_command_started_end_with_the_watch", async () => {
+    const ran = join(dir, "ran-5");
+    // The command's own app, by the variable from another folder, and by a name of its own; and a child that is no app.
+    const { watchPid, ends } = start(`cd '${dir}'; "$LINEA_APP_BIN" & ./linea & sh -c 'sleep 60; touch "${ran}-late"' & touch '${ran}'; wait`, { LINEA_APP_BIN: relative(process.cwd(), app) });
+    const watch = await watchPid();
+    expect(await until(() => existsSync(ran))).toBe(true);
+    process.kill(watch, "SIGKILL");
+    expect(await ends()).toBe(4);
+    expect(left()).toBe("");
+  }, LIMIT);
+
+  test("what_a_command_left_running_ends_with_the_run", async () => {
+    // The command itself is over at once.
+    const { ends } = start(`"$LINEA_APP_BIN" & sh -c 'sleep 60; touch "${dir}/late"' & exit 0`);
+    expect(await ends()).toBe(0);
+    expect(left()).toBe("");
+  }, LIMIT);
+
+  test("an_app_is_known_by_the_file_it_runs_however_it_was_started", async () => {
+    const env = { ...process.env, LINEA_BACKGROUND: "1", LINEA_CONTROL_PORT: "17992", FAKE_SILENT: "1" };
+    const other = Bun.spawn(["./linea"], { cwd: dir, env });
+    try {
+      expect(await until(() => killAll(app) === 1)).toBe(true);
+      expect(await Promise.race([other.exited.then(() => other.signalCode), Bun.sleep(SOON_MS)])).toBe("SIGKILL");
+      // A binary that is gone (built again meanwhile) is no error.
+      expect(killAll(join(dir, "gone"))).toBe(0);
+    } finally {
+      other.kill(9);
+    }
   }, LIMIT);
 
   test("a_run_told_to_stop_ends_the_command_before_the_app_and_its_watch", async () => {

@@ -1,4 +1,5 @@
 // scripts/run-app.ts's side of watch-app.m: builds it, starts it before the app and reads what it says.
+import { dlopen } from "bun:ffi";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,21 +11,29 @@ export interface Watch {
   end(): Promise<void>;
 }
 
-/** SIGKILL to every process running `app`, by its path (a test may have started a second one); how many. */
+/** SIGKILL to every process running `app` (a test may have started a second one); how many. By the path of the file
+ *  it runs, as the system tells it (`proc_pidpath`): the one `ps` says is whatever it was started with, `./linea` too. */
 export function killAll(app: string): number {
-  const listed = Bun.spawnSync(["ps", "-axwwo", "pid=,comm="], { stdout: "pipe" }).stdout.toString();
-  const real = realpathSync(app);
+  let real = app;
+  try {
+    real = realpathSync(app);
+  } catch {
+    // The file is gone; what runs it is not.
+  }
+  const { symbols, close } = dlopen("/usr/lib/libproc.dylib", { proc_pidpath: { args: ["i32", "ptr", "u32"], returns: "i32" } });
+  const path = Buffer.alloc(4096);
   let found = 0;
-  for (const line of listed.split("\n")) {
-    const [, pid, path] = /^\s*(\d+)\s+(.*)$/.exec(line) ?? [];
-    if (pid === undefined || (path !== app && path !== real)) continue;
+  for (const pid of Bun.spawnSync(["ps", "-axo", "pid="], { stdout: "pipe" }).stdout.toString().split("\n").map(Number)) {
+    const length = pid > 0 ? symbols.proc_pidpath(pid, path, path.length) : 0;
+    if (length <= 0 || ![app, real].includes(path.toString("utf8", 0, length))) continue;
     try {
-      process.kill(Number(pid), "SIGKILL");
+      process.kill(pid, "SIGKILL");
       found += 1;
     } catch {
       // Gone since it was listed.
     }
   }
+  close();
   return found;
 }
 

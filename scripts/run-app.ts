@@ -21,7 +21,7 @@
 // Env: LINEA_CONTROL_PORT (default 17900); LINEA_LRCLIB_URL, LINEA_NETEASE_URL, LINEA_INNERTUBE_URL
 // and LINEA_YT_FAKE reach the app as given; LINEA_ITUNES_URL (the covers) too, and
 // it defaults to LINEA_LRCLIB_URL, whose fake answers the cover searches as well. The command gets LINEA_APP_PID,
-// LINEA_CACHE_DIR and LINEA_CONFIG_DIR.
+// LINEA_CACHE_DIR, LINEA_CONFIG_DIR and LINEA_APP_BIN (the whole path, whatever was given); all it started ends with it.
 // LINEA_APP_BIN runs that binary instead of target/debug/linea (a CI artifact on a machine outside CI).
 // LINEA_SYNC_OFFLINE: 1 (the default) or 0, which only the real-YouTube e2e passes (the sync downloads
 // the video's own audio with yt-dlp); any other value is refused.
@@ -131,10 +131,21 @@ function provision(dir: string): void {
 /** The app, once it is started, and the command under test, once it runs. */
 let child: ReturnType<typeof Bun.spawn> | null = null;
 let run: ReturnType<typeof Bun.spawn> | null = null;
+/** `signal` to the command and everything it started: they are one process group of their own, there even after the
+ *  command itself ended (`sh -c 'app &'`). Windows has no groups: the command alone. */
+function signalRun(signal: "SIGTERM" | "SIGKILL"): void {
+  if (run === null) return;
+  if (process.platform === "win32") return run.kill(signal);
+  try {
+    process.kill(-run.pid, signal);
+  } catch {
+    // Nothing left of it.
+  }
+}
 /** A background run nobody watches any more, or that was seen: everything of it ends now. The command first, so
  *  that it starts no app after this one. */
 function endNow(): void {
-  run?.kill(9);
+  signalRun("SIGKILL");
   child?.kill(9);
   killAll(app);
 }
@@ -214,10 +225,12 @@ let cleaning: Promise<void> | null = null;
 function cleanup(): Promise<void> {
   cleaning ??= (async () => {
     // The command first: with the app and its watch gone it could still start an app of its own.
-    if (run !== null && run.exitCode === null && run.signalCode === null) {
-      run.kill();
-      await Promise.race([run.exited, Bun.sleep(5_000)]);
-      if (run.exitCode === null && run.signalCode === null) run.kill(9);
+    if (run !== null) {
+      if (run.exitCode === null && run.signalCode === null) {
+        signalRun("SIGTERM");
+        await Promise.race([run.exited, Bun.sleep(5_000)]);
+      }
+      signalRun("SIGKILL");
     }
     await stop();
     if (background) killAll(app);
@@ -269,7 +282,7 @@ try {
     console.error(`app did not start; app.log, last 40 lines:\n${tail()}`);
   } else {
     console.error(`run-app.ts: the app answering on port ${port} is this run's own (pid ${started.pid})`);
-    run = Bun.spawn(command, { cwd: root, env: { ...env, LINEA_APP_PID: String(started.pid) }, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+    run = Bun.spawn(command, { cwd: root, env: { ...env, LINEA_APP_PID: String(started.pid), LINEA_APP_BIN: app }, detached: process.platform !== "win32", stdin: "inherit", stdout: "inherit", stderr: "inherit" });
     status = await run.exited;
     if (status !== 0) console.error(`run-app.ts: exit ${status}; app.log, last 40 lines:\n${tail()}`);
   }
