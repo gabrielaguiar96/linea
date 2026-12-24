@@ -49,6 +49,10 @@ if (background && ytmusic !== null && !/^http:\/\/127\.0\.0\.1:\d+\/?$/.test(ytm
   console.error(`LINEA_BACKGROUND=1 never reaches YouTube: LINEA_YTMUSIC_URL must be a local fake (got ${ytmusic})`);
   process.exit(2);
 }
+if (background && process.env.LINEA_YTMUSIC_STORED) {
+  console.error("LINEA_BACKGROUND=1 leaves nothing on the Mac: LINEA_YTMUSIC_STORED is refused");
+  process.exit(2);
+}
 if (!background && process.env.LINEA_ALLOW_WINDOWS !== "1") {
   console.error("run-app.ts opens the app's window: it runs only with LINEA_ALLOW_WINDOWS=1 (the CI machines, or a person running the real-YouTube e2e knowingly), or on macOS out of sight with LINEA_BACKGROUND=1");
   process.exit(2);

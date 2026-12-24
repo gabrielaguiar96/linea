@@ -2,7 +2,7 @@ use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::intent::{Intent, Wait};
-use super::{error_rule, ErrorRule, OwnCell, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, QueueItem, QueueOp, RadioRequest, RadioStatus, ReportedState};
+use super::{error_rule, ErrorRule, OwnCell, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, QueueItem, QueueOp, RadioRequest, RadioStatus, ReportedState, Wants};
 use crate::playback::{advanced_ms, now_ms, NowPlaying, NowPlayingSource, PlaybackAction};
 
 /// Where the player's commands go (the app: `Show` shows the window, the rest go to the frame).
@@ -128,6 +128,13 @@ struct Inner {
     restored_at_ms: Option<u64>,
     /// When the queue was last saved (the player's clock): the coarse save while playing counts from it.
     saved_at_ms: u64,
+    /// Where a seek asked the song to be, and when: nothing the player said since is of after it. A player that goes
+    /// before it says so did not take it anywhere: the song goes on from here.
+    sought: Option<(u64, u64)>,
+    /// [`Wants::orders`].
+    orders: u64,
+    /// [`Wants::awaits`] as the last step left it ([`YouTubePlayer::whose_wait_is_told_to`]).
+    waited: Option<u64>,
     /// Where the player writes its own authors, for the system readers.
     own: OwnCell,
 }
@@ -197,6 +204,7 @@ impl Inner {
         self.loads += 1;
         self.ends = 0;
         self.leaving_end = None;
+        self.sought = None;
         self.started = false;
         let play = matches!(load, PlayerCommand::Load { play: true, .. });
         self.unstarted_since = play.then_some(fx.now);
@@ -222,6 +230,9 @@ impl Inner {
             PlayerCommand::Load { play: true, .. } => self.intent.command(&PlayerCommand::Play, fx.now),
             PlayerCommand::Load { play: false, .. } => self.intent.command(&PlayerCommand::Pause, fx.now),
             command => self.intent.command(command, fx.now),
+        }
+        if matches!(command, PlayerCommand::Load { .. } | PlayerCommand::Play) {
+            self.orders += 1;
         }
         match command {
             PlayerCommand::Show => self.open(fx),
@@ -279,11 +290,18 @@ impl Inner {
                 if matches!(command, PlayerCommand::Stop) {
                     self.ad = false;
                 }
-                if self.frame_ready {
-                    if matches!(command, PlayerCommand::Seek { .. }) {
-                        self.restored_at_ms = None; // after a seek, a 0 is where the video is
-                        self.leave_the_end(fx.now);
+                if let PlayerCommand::Seek { position_ms } = command {
+                    if !self.frame_ready {
+                        return self.wait_at(position_ms, fx);
                     }
+                    self.sought = Some((position_ms, fx.now));
+                    self.restored_at_ms = None; // after a seek, a 0 is where the video is
+                    self.leave_the_end(fx.now);
+                    if self.last.as_ref().is_some_and(|last| last.state == ReportedState::Paused) {
+                        self.stay_at(position_ms, fx); // it may be long until the player says it
+                    }
+                }
+                if self.frame_ready {
                     fx.commands.push(command);
                 }
             }
@@ -294,6 +312,7 @@ impl Inner {
     /// It still is when that song cannot play: only the song playing says otherwise.
     fn leave_the_end(&mut self, now_ms: u64) {
         if self.status == PlayerStatus::Ended && !self.current_unplayable() {
+            self.sought.get_or_insert((0, now_ms)); // a play of what ended starts it again
             self.status = PlayerStatus::Loading;
             self.leaving_end = Some(Wait::from(now_ms));
         }
@@ -351,19 +370,21 @@ impl Inner {
         }
     }
 
-    /// Back to the start of the current item: a seek when the frame is there, otherwise the saved
-    /// position (and the paused clock, and the waiting `Load`) go to 0.
-    fn rewind(&mut self, fx: &mut Effects) {
-        if self.frame_ready {
-            return self.send(PlayerCommand::Seek { position_ms: 0 }, fx);
-        }
-        self.queue.position_ms = 0;
-        if let Some(last) = self.last.as_mut() {
-            last.position_ms = 0;
-            last.position_at_ms = fx.now;
-        }
+    /// The current item is at `position_ms` when the frame comes: in the queue, in its paused clock and in the waiting
+    /// `Load`.
+    fn wait_at(&mut self, position_ms: u64, fx: &mut Effects) {
         if let Some(PlayerCommand::Load { start_ms, .. }) = &mut self.pending {
-            *start_ms = 0;
+            *start_ms = position_ms;
+        }
+        self.stay_at(position_ms, fx);
+    }
+
+    /// The clock that stands still, and the queue, are at `position_ms`.
+    fn stay_at(&mut self, position_ms: u64, fx: &mut Effects) {
+        self.queue.position_ms = position_ms;
+        if let Some(last) = self.last.as_mut() {
+            last.position_ms = position_ms;
+            last.position_at_ms = fx.now;
         }
         self.save(fx);
     }
@@ -373,7 +394,10 @@ impl Inner {
         self.ad = false;
         let stalled = std::mem::take(&mut self.stalled);
         let Some(last) = self.last.as_mut() else { return };
-        last.position_ms = position_at(last, stalled, now_ms);
+        last.position_ms = match self.sought.take() {
+            Some((position_ms, _)) => position_ms,
+            None => position_at(last, stalled, now_ms),
+        };
         if last.state == ReportedState::Playing {
             last.state = ReportedState::Paused;
         }
@@ -476,6 +500,7 @@ fn position_at(last: &PlayerReport, stalled: bool, now_ms: u64) -> u64 {
 enum Effect {
     Command(PlayerCommand),
     Save(Queue),
+    Waits,
 }
 
 /// The effects of every step, in the order the steps took the lock. One thread at a time drains it;
@@ -519,6 +544,7 @@ pub struct YouTubePlayer {
     writing: Mutex<()>,
     sink: CommandSink,
     persist: QueueSink,
+    waits: Arc<dyn Fn() + Send + Sync>,
     clock: Clock,
 }
 
@@ -541,6 +567,9 @@ impl YouTubePlayer {
             frame_ready: false,
             engine_failed: false,
             gives_up: false,
+            sought: None,
+            orders: 0,
+            waited: None,
             session: 0,
             pending: None,
             loads: 0,
@@ -556,7 +585,7 @@ impl YouTubePlayer {
             saved_at_ms: 0,
             own,
         };
-        Self { inner: Mutex::new(inner), outbox: Mutex::default(), writing: Mutex::default(), sink, persist, clock: Arc::new(now_ms) }
+        Self { inner: Mutex::new(inner), outbox: Mutex::default(), writing: Mutex::default(), sink, persist, waits: Arc::new(|| {}), clock: Arc::new(now_ms) }
     }
 
     /// The same player over an engine that asks for a song again while it does not start, and says when it gives up
@@ -566,6 +595,13 @@ impl YouTubePlayer {
         let inner = self.inner.get_mut().unwrap_or_else(|e| e.into_inner());
         inner.gives_up = true;
         inner.own = OwnCell::default();
+        self
+    }
+
+    /// The same player, which calls `waits` each time it starts to wait for its engine ([`Wants::awaits`]): the mode
+    /// opens, or a song is asked for after the engine failed. No command says so, and nobody has to keep looking.
+    pub fn whose_wait_is_told_to(mut self, waits: Arc<dyn Fn() + Send + Sync>) -> Self {
+        self.waits = waits;
         self
     }
 
@@ -583,12 +619,16 @@ impl YouTubePlayer {
         let (result, drain) = {
             let mut inner = lock(&self.inner);
             let result = f(&mut inner, &mut fx);
-            if fx.commands.is_empty() && fx.save.is_none() {
+            let awaits = inner.awaits();
+            let waits = awaits.is_some() && awaits != inner.waited;
+            inner.waited = awaits;
+            if fx.commands.is_empty() && fx.save.is_none() && !waits {
                 return result;
             }
             let mut outbox = lock(&self.outbox);
             outbox.effects.extend(fx.commands.into_iter().map(Effect::Command));
             outbox.effects.extend(fx.save.map(Effect::Save));
+            outbox.effects.extend(waits.then_some(Effect::Waits));
             (result, !std::mem::replace(&mut outbox.draining, true))
         };
         if drain {
@@ -613,6 +653,7 @@ impl YouTubePlayer {
             match effect {
                 Effect::Command(command) => (self.sink)(command),
                 Effect::Save(queue) => self.write(&queue),
+                Effect::Waits => (self.waits)(),
             }
         }
     }
@@ -722,7 +763,7 @@ impl YouTubePlayer {
         })
     }
 
-    /// The song whose radio is needed now, once per request: with autoplay on, the mode open and fewer than
+    /// The song whose radio is needed now, once per request: with autoplay on, the mode open, its player ready and fewer than
     /// [`RADIO_LOW`] automatic songs waiting, the last song of the queue. The app asks this at every tick,
     /// fetches that radio and answers with [`radio`] and the request's `id`, an `Err` included: until then the
     /// same song is not asked for again. After no answer it is, [`RADIO_RETRY_MS`] later; after a radio with
@@ -732,7 +773,7 @@ impl YouTubePlayer {
     /// [`radio`]: Self::radio
     pub fn take_radio_request(&self) -> Option<RadioRequest> {
         self.step(|inner, fx| {
-            if !inner.queue.autoplay || !inner.shown || inner.queue.automatic >= RADIO_LOW || inner.marks >= MARKS_IN_A_ROW {
+            if !inner.queue.autoplay || !inner.shown || !inner.frame_ready || inner.queue.automatic >= RADIO_LOW || inner.marks >= MARKS_IN_A_ROW {
                 return None;
             }
             match inner.radio_outcome() {
@@ -802,6 +843,7 @@ impl YouTubePlayer {
                 }
                 return;
             }
+            inner.sought.take_if(|(_, at_ms)| report.position_at_ms > *at_ms);
             inner.ad = report.ad;
             if report.ad {
                 // The rest may be the ad's: the song is where it got to by now, and keeps what is known of it.
@@ -1008,15 +1050,8 @@ impl YouTubePlayer {
         });
     }
 
-    /// The stay in the mode that waits for its player to be ready ([`frame_ready`](Self::frame_ready)): the mode is
-    /// open and nothing can play yet. `None` too after the engine failed, until something is asked to play again.
-    pub fn awaits(&self) -> Option<u64> {
-        self.step(|inner, _| inner.awaits())
-    }
-
-    /// The current song is wanted playing, whether it already sounds or not; one that ended or failed is not.
-    pub fn plays(&self) -> bool {
-        self.step(|inner, _| inner.plays())
+    pub fn wants(&self) -> Wants {
+        self.step(|inner, _| Wants { awaits: inner.awaits(), plays: inner.plays(), shown: inner.shown, orders: inner.orders })
     }
 
     /// The engine itself failed, by no fault of the song: the queue stops where it is with `Failed { reason }`, and
@@ -1134,7 +1169,7 @@ impl NowPlayingSource for YouTubePlayer {
                 PlaybackAction::Previous => match inner.queue.previous() {
                     Some(previous) => inner.load(previous, inner.shown, fx),
                     None if inner.ad => return false,
-                    None => inner.rewind(fx),
+                    None => inner.send(PlayerCommand::Seek { position_ms: 0 }, fx),
                 },
             }
             true

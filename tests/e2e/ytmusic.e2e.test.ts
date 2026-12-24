@@ -41,6 +41,8 @@ const OWN_MARK = "\u2063\u2064\u2063";
 /** Every wait is for a state; this only stops a hang. */
 const HANG = 40_000;
 const TEST_LIMIT = 4 * HANG;
+/** Past the 4.5 s in which a load that does not hold was given up. */
+const SLOW_MS = 6_000;
 const state = async () => (await ctl("state")).output as State;
 const evaluate = async (expression: string) => ((await ctl("eval", expression)).output as { value?: string } | null)?.value ?? "";
 /** The value of an expression in the YouTube Music page, and where the page is in the window. */
@@ -119,7 +121,7 @@ const goesOnFrom = (fromMs: number) =>
   });
 /** The page's webview is gone, and none comes until something asks for it. */
 async function noPage() {
-  await ctlOk("player", "crash");
+  if ((await ctl("player", "page", "1")).code === 0) await ctlOk("player", "crash");
   expect(await until(async () => (await ctl("player", "page", "1")).code !== 0)).toBe(true);
 }
 /** Songs and ads, by turns: one is over when the next starts. */
@@ -213,6 +215,20 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect((await state()).positionMs!).toBeLessThan(16_000);
   }, TEST_LIMIT);
 
+  test("a_screen_that_comes_after_the_video_knows_it_is_there", async () => {
+    await reset();
+    await play("lineaplay01");
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    expect(await until(inPlace)).toBe(true);
+    const covered = () => evaluate("String(document.querySelector('[data-yt-place]')?.classList.contains('frame__cover') ?? 'no place')");
+    expect(await covered()).toBe("false");
+    await evaluate("(window.__old = true, setTimeout(() => location.reload(), 0), '')");
+    expect(await until(async () => (await evaluate("String(window.__old)")) === "undefined" && (await place()) !== null)).toBe(true);
+    expect(await until(async () => (await covered()) === "false")).toBe(true);
+    expect(await inPlace()).toBe(true);
+    expect(sounds()).toHaveLength(1);
+  }, TEST_LIMIT);
+
   test("the_video_goes_where_the_window_keeps_it_bigger_and_smaller", async () => {
     await reset();
     await play("lineaplay01");
@@ -249,7 +265,10 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await reset();
     await play("lineaplay01", "lineaplay02");
     expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    const minimized = async () => ((await ctl("window")).output as { minimized: boolean }).minimized;
     await ctlOk("window", "--minimize");
+    // KNOWN GAP: Xvfb has no window manager to minimize it. There, only that it plays on.
+    if (process.platform !== "linux") expect(await until(minimized, 5_000)).toBe(true);
     const [from, at] = [(await state()).positionMs!, Date.now()];
     await Bun.sleep(8_000);
     expect(Math.abs((await state()).positionMs! - from - (Date.now() - at))).toBeLessThan(1_000);
@@ -466,18 +485,99 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(ytmusic!.openings()).toBe(before);
   }, TEST_LIMIT);
 
-  test("a_page_the_system_opens_again_goes_on_with_the_song_by_itself", async () => {
+  // The real page takes up to 26 s to have a player: nothing is asked of it before, and that it has none is no failure.
+  for (const slow of [false, true]) {
+    test(`a_page_the_system_opens_again_${slow ? "and_is_slow_to_have_a_player_" : ""}goes_on_with_the_song_by_itself`, async () => {
+      await reset();
+      await play("lineaplay01");
+      expect(await until(async () => ((await state()).positionMs ?? 0) > 5_000)).toBe(true);
+      const { positionMs } = await state();
+      const before = ytmusic!.openings();
+      ytmusic!.options.playerAtMs = slow ? SLOW_MS : 0;
+      try {
+        await page("(setTimeout(() => location.reload(), 0), 1)");
+        const seen = new Set<string>();
+        expect(await until(async () => {
+          seen.add((await state()).player!.status.status);
+          return sounds().length === 2;
+        })).toBe(true);
+        expect([...seen].filter((status) => !["playing", "loading", "buffering"].includes(status))).toEqual([]);
+        expect(await goesOnFrom(positionMs!)).toBe(true);
+        expect(await until(inPlace)).toBe(true);
+        expect(ytmusic!.openings()).toBe(before + 1);
+        expect(sounds().map((sound) => sound.videoId)).toEqual(["lineaplay01", "lineaplay01"]);
+      } finally {
+        ytmusic!.options.playerAtMs = 0;
+      }
+    }, TEST_LIMIT);
+  }
+
+  test("a_song_asked_for_as_the_page_comes_up_waits_for_its_player", async () => {
+    await reset();
+    await play("lineaplay01", "lineaplay02");
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    const before = ytmusic!.openings();
+    ytmusic!.options.playerAtMs = SLOW_MS;
+    try {
+      await page("(setTimeout(() => location.reload(), 0), 1)");
+      // Its script is there, and hears, and there is nothing to load a song in.
+      expect(await until(async () => ytmusic!.openings() === before + 1 && (await page<boolean | null>("window.__linea?.snapshot().ready ?? null").catch(() => null))?.value === false)).toBe(true);
+      await ctlOk("action", "next");
+      const seen = new Set<string>();
+      expect(await until(async () => {
+        seen.add((await state()).player!.status.status);
+        return sounds().length === 2;
+      })).toBe(true);
+      expect(seen).not.toContain("failed");
+      expect(await playerIs("playing", "lineaplay02")).toBe(true);
+      expect(ytmusic!.openings()).toBe(before + 1);
+      expect(sounds().map((sound) => sound.videoId)).toEqual(["lineaplay01", "lineaplay02"]);
+    } finally {
+      ytmusic!.options.playerAtMs = 0;
+    }
+  }, TEST_LIMIT);
+
+  test("a_song_asked_for_after_the_idle_page_went_opens_another_however_slow", async () => {
+    await reset();
+    await ctlOk("player", "open");
+    expect(await until(async () => (await state()).player?.frameReady === true)).toBe(true);
+    await noPage();
+    ytmusic!.options.playerAtMs = SLOW_MS;
+    try {
+      await play("lineaplay01");
+      // Paused, moved and played again before there is a player: it plays from there.
+      await ctlOk("action", "pause");
+      await ctlOk("action", "seek", "9000");
+      await ctlOk("action", "play");
+      expect(await playerIs("playing", "lineaplay01")).toBe(true);
+      expect(await goesOnFrom(9_000)).toBe(true);
+      expect(sounds()).toHaveLength(1);
+    } finally {
+      ytmusic!.options.playerAtMs = 0;
+    }
+  }, TEST_LIMIT);
+
+  test("a_page_that_reloads_again_and_again_is_given_up_until_the_person_tries_again", async () => {
     await reset();
     await play("lineaplay01");
-    expect(await until(async () => ((await state()).positionMs ?? 0) > 5_000)).toBe(true);
-    const { positionMs } = await state();
+    expect(await until(async () => ((await state()).positionMs ?? 0) > 3_000)).toBe(true);
     const before = ytmusic!.openings();
-    await page("(setTimeout(() => location.reload(), 0), 1)");
-    expect(await until(async () => ytmusic!.openings() === before + 1)).toBe(true);
-    expect(await until(async () => sounds().length === 2)).toBe(true);
+    ytmusic!.options.reloadsAtMs = 1_500;
+    try {
+      await page("(setTimeout(() => location.reload(), 0), 1)");
+      expect(await failedWith("ytmusic-crashed")).toBe(true);
+      expect(await says("ytmusicCrashed")).toBe(true);
+      const documents = ytmusic!.openings() - before;
+      expect(documents).toBeLessThanOrEqual(5); // four, and the one too many
+      await Bun.sleep(3_000);
+      expect(ytmusic!.openings() - before).toBe(documents);
+    } finally {
+      ytmusic!.options.reloadsAtMs = null;
+    }
+    const { positionMs } = await state();
+    await ctlOk("click", "[data-action=retryPlayer]");
     expect(await goesOnFrom(positionMs!)).toBe(true);
-    expect(await until(inPlace)).toBe(true);
-    expect(sounds().map((sound) => sound.videoId)).toEqual(["lineaplay01", "lineaplay01"]);
+    expect(oneAtATime()).toBe(true);
   }, TEST_LIMIT);
 
   for (const early of [false, true]) {
@@ -601,7 +701,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await reset();
     ytmusic!.options.real = true;
     await noPage();
-    const probe = Bun.spawn([process.env.LINEA_PROBE_BIN ?? join("target", "debug", "examples", process.platform === "win32" ? "probe.exe" : "probe"), "watch", "60"], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+    const probe = Bun.spawn([process.env.LINEA_PROBE_BIN ?? join("target", "debug", "examples", process.platform === "win32" ? "probe.exe" : "probe"), "watch", "60"], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     try {
       await play("lineaadbef1", "lineaplay01", "lineaadaft1");
       const seen = { sources: new Set<string>(), statuses: new Set<string>() };
@@ -621,8 +721,19 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       await ctlOk("action", "next");
       expect(await watch("lineaplay01")).toBe(true);
       await Bun.sleep(1_500);
+      // The system can only show what really sounds.
+      const tone = async () => (await page<{ paused: boolean; atS: number; error: string | null }>("(({ paused, currentTime, error }) => ({ paused, atS: currentTime, error: error?.message ?? null, session: navigator.mediaSession.playbackState }))(document.querySelector('audio'))")).value;
+      const [before, after] = [await tone(), (await Bun.sleep(1_000), await tone())];
+      console.log("MEASURE tone", process.platform, JSON.stringify([before, after]));
+      expect(after).toMatchObject({ paused: false, error: null });
+      expect(after.atS).not.toBe(before.atS);
       probe.stdin.end();
-      const shown = (await new Response(probe.stdout).text()).split("\n").filter(Boolean).map((line) => JSON.parse(line).nowPlaying).filter(Boolean) as { artist: string; album: string | null; source: string }[];
+      const [said, complaint, exit] = await Promise.all([new Response(probe.stdout).text(), new Response(probe.stderr).text(), probe.exited]);
+      const lines = said.split("\n").filter(Boolean).map((line) => JSON.parse(line)) as { answered: boolean; nowPlaying: { artist: string; album: string | null; source: string } | null }[];
+      const shown = lines.flatMap(({ nowPlaying }) => nowPlaying ?? []);
+      // Whether it was read at all, and what of: an empty answer is of the system or of the page, never of a dead probe.
+      console.log("MEASURE probe", process.platform, JSON.stringify({ exit, complaint, lines: lines.length, answered: lines.filter((one) => one.answered).length, shown: shown.length }));
+      expect({ exit, complaint, answered: lines.some((one) => one.answered) }).toEqual({ exit: 0, complaint: "", answered: true });
       const names = new Set(shown.map((one) => one.artist));
       console.log("MEASURE system session", process.platform, JSON.stringify([...new Set(shown.map((one) => JSON.stringify(one, ["source", "artist", "title", "album"])))]));
       expect([...seen.sources]).toEqual(["linea:youtube"]);

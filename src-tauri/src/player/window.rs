@@ -208,10 +208,18 @@ pub fn note_reopened(context: &AppContext) {
     in_view(context);
 }
 
-/// The person comes back to `main`, which was perhaps all this time on screen, under others or in another space.
+/// The person comes back to `main`, which was perhaps all this time on screen, under others or in another space; or it is
+/// on another monitor.
 pub fn note_focus(window: &Window, event: &tauri::WindowEvent) {
-    if let (tauri::WindowEvent::Focused(true), "main", Some(context)) = (event, window.label(), window.try_state::<AppContext>()) {
-        in_view(&context);
+    let ("main", Some(context)) = (window.label(), window.try_state::<AppContext>()) else { return };
+    match event {
+        tauri::WindowEvent::Focused(true) => in_view(&context),
+        tauri::WindowEvent::ScaleFactorChanged { .. } => {
+            if let Some(engine) = &context.engine {
+                engine.rescaled();
+            }
+        }
+        _ => {}
     }
 }
 

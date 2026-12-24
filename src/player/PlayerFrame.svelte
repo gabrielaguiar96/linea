@@ -74,9 +74,16 @@
     void (async () => {
       const config = await invoke<PlayerConfig | null>("player_config");
       if (config === null) {
-        const off = await listen<boolean>("linea://video-seen", ({ payload }) => (seen = payload));
+        // It may be there before this screen is: what was last said is asked for, once nothing more can be missed.
+        let told = false;
+        const off = await listen<boolean>("linea://video-seen", ({ payload }) => {
+          told = true;
+          seen = payload;
+        });
         if (unmounted) return off();
         disconnect = off;
+        const now = await invoke<boolean>("player_video_seen");
+        if (!told) seen = now;
         paged = true;
         return;
       }

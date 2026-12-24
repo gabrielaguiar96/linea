@@ -324,11 +324,11 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
         Ok(ControlRequest::PlayerPage(expression)) => {
             let asked = async { tokio::time::timeout(DOM_TIMEOUT, context.engine.as_ref()?.ask(&expression)).await.ok()? };
             match tauri::async_runtime::block_on(asked) {
-                Some(value) => (200, serde_json::json!({ "value": value, "at": page_bounds(app), "kept": app.get_webview(crate::ytmusic::LABEL).and_then(|page| crate::ytmusic::storage::kept(&page)) }).to_string()),
+                Some(value) => (200, serde_json::json!({ "value": value, "at": page_bounds(app), "kept": crate::ytmusic::page(app).and_then(|page| crate::ytmusic::storage::kept(&page)) }).to_string()),
                 None => (504, r#"{"error":"the page did not answer"}"#.into()),
             }
         }
-        Ok(ControlRequest::PlayerCrash) => match app.get_webview(crate::ytmusic::LABEL).map(|page| crate::ytmusic::process::crash(&page)) {
+        Ok(ControlRequest::PlayerCrash) => match crate::ytmusic::page(app).map(|page| crate::ytmusic::process::crash(&page)) {
             Some(Ok(())) => (204, String::new()),
             _ => (409, r#"{"error":"no page to crash"}"#.into()),
         },
@@ -414,7 +414,7 @@ fn set_window_size(app: &AppHandle, width: u32, height: u32) -> bool {
 /// Where the YouTube Music page is in the window, in Linea's page's pixels.
 fn page_bounds(app: &AppHandle) -> Option<serde_json::Value> {
     let scale = app.get_window("main")?.scale_factor().ok()?;
-    let at = app.get_webview(crate::ytmusic::LABEL)?.bounds().ok()?;
+    let at = crate::ytmusic::page(app)?.bounds().ok()?;
     let (position, size) = (at.position.to_logical::<f64>(scale), at.size.to_logical::<f64>(scale));
     Some(serde_json::json!({ "x": position.x, "y": position.y, "width": size.width, "height": size.height }))
 }

@@ -12,6 +12,10 @@ pub enum Storage {
     Person,
     /// This folder, which goes with the config. (On macOS a page can be given no folder: it keeps nothing.)
     Apart(PathBuf),
+    /// A store of the system's, by its id, which stays on the computer (`LINEA_YTMUSIC_STORED`). WebKit tells the
+    /// system nothing of what a page that keeps nothing plays: the test of what it shows needs one that keeps.
+    #[cfg(all(feature = "control", target_os = "macos"))]
+    Stored([u8; 16]),
 }
 
 impl Storage {
@@ -20,16 +24,29 @@ impl Storage {
         config.map_or(Storage::Person, |dir| Storage::Apart(dir.join("youtube-music-page")))
     }
 
+    /// The same place, kept by the system: another one for each config, and never the person's.
+    #[cfg(all(feature = "control", target_os = "macos"))]
+    pub fn stored(self) -> Self {
+        use sha2::Digest;
+        use std::os::unix::ffi::OsStrExt;
+        match self {
+            Storage::Apart(folder) => Storage::Stored(std::array::from_fn(|i| sha2::Sha256::digest(folder.as_os_str().as_bytes())[i])),
+            other => other,
+        }
+    }
+
     pub fn give(&self, builder: WebviewBuilder<Wry>) -> WebviewBuilder<Wry> {
         match self {
             Storage::Person => builder,
             // Never `incognito` on Windows: a WebView2 like that tells the system nothing of what it plays.
             Storage::Apart(folder) => builder.incognito(cfg!(target_os = "macos")).data_directory(folder.clone()),
+            #[cfg(all(feature = "control", target_os = "macos"))]
+            Storage::Stored(id) => builder.profile_identifier(*id),
         }
     }
 }
 
-/// Where the live page says it keeps its things: its folder, or that it keeps nothing. For the tests (`player page`).
+/// Where the live page says it keeps its things: its folder, its store, or that it keeps nothing. For the tests (`player page`).
 #[cfg(feature = "control")]
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,18 +55,25 @@ pub enum Kept {
     Nowhere,
     /// `None`: the system's place, the person's.
     In(Option<PathBuf>),
+    /// A store of the system's with an id: none of the person's has one.
+    #[cfg(target_os = "macos")]
+    Store,
 }
 
 #[cfg(all(feature = "control", target_os = "macos"))]
 fn kept_by(page: &tauri::webview::PlatformWebview) -> Option<Kept> {
     // SAFETY: a live WKWebView, on the main thread; both words are WebKit's public ones.
-    let persists: bool = unsafe {
+    let (persists, id): (bool, Option<objc2::rc::Retained<objc2::runtime::AnyObject>>) = unsafe {
         let page: *mut objc2::runtime::AnyObject = page.inner().cast();
         let configuration: *mut objc2::runtime::AnyObject = objc2::msg_send![page, configuration];
         let store: *mut objc2::runtime::AnyObject = objc2::msg_send![configuration, websiteDataStore];
-        objc2::msg_send![store, isPersistent]
+        (objc2::msg_send![store, isPersistent], objc2::msg_send![store, identifier])
     };
-    Some(if persists { Kept::In(None) } else { Kept::Nowhere })
+    Some(match id {
+        Some(_) => Kept::Store,
+        None if persists => Kept::In(None),
+        None => Kept::Nowhere,
+    })
 }
 
 #[cfg(all(feature = "control", target_os = "linux"))]
@@ -82,6 +106,16 @@ pub fn kept(page: &tauri::Webview) -> Option<Kept> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(feature = "control", target_os = "macos"))]
+    #[test]
+    fn a_store_is_the_configs_own_and_the_person_has_none() {
+        let of = |config: &str| Storage::of(Some(Path::new(config))).stored();
+        assert!(matches!(of("/tmp/a-run"), Storage::Stored(_)));
+        assert_eq!(of("/tmp/a-run"), of("/tmp/a-run"));
+        assert_ne!(of("/tmp/a-run"), of("/tmp/another"));
+        assert_eq!(Storage::of(None).stored(), Storage::Person);
+    }
 
     #[test]
     fn an_app_with_a_config_of_its_own_never_reaches_the_persons_page() {

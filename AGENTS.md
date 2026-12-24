@@ -74,7 +74,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   ```
   On macOS and Windows, `bun scripts/run-app.ts` as below. There `LINEA_E2E_SYSTEM=1` adds what the system itself shows of
   the page (needs `cargo build -p linea-media --example probe`, and `LINEA_MEDIAREMOTE_DIR` on macOS): the fake page then
-  really plays a tone, so it is for the CI machines only.
+  really plays a tone, so it is for the CI machines only. On macOS it also needs `LINEA_YTMUSIC_STORED=1`: WebKit tells
+  the system nothing of what a page that keeps nothing plays, and that is what the page of a run is there without it.
 - The mode around the player before it, end to end (its own app instance: the frame runs the fake `YT.Player`
   with `LINEA_YT_FAKE=1`, and the suite starts a local LRCLIB and a local YouTube Music for
   `LINEA_LRCLIB_URL`, `LINEA_NETEASE_URL` and `LINEA_INNERTUBE_URL`, control builds only;
@@ -187,7 +188,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   `LINEA_INNERTUBE_URL` (the base of both searches, YouTube Music's and the sync's, whose thumbnails
   pass the image host check as thumbnails), `LINEA_YT_FAKE=1` (the frame loads the fake player,
   `yt-fake.js`, instead of YouTube's), `LINEA_YTMUSIC_URL` (where the YouTube Music page is; it needs a
-  `LINEA_CONFIG_DIR`, and never goes with `LINEA_YT_FAKE=1`), `LINEA_SYNC_OFFLINE` and `LINEA_BACKGROUND` (above),
+  `LINEA_CONFIG_DIR`, and never goes with `LINEA_YT_FAKE=1`), `LINEA_YTMUSIC_STORED=1` (macOS: that page keeps its things in a store of
+  its own, which stays in `~/Library/WebKit`), `LINEA_SYNC_OFFLINE` and `LINEA_BACKGROUND` (above),
   `LINEA_FAKE_TRACK` (the fake player's track, already playing when the app starts) and
   `LINEA_CONTROL_PORT` (the control server's own port, 17900; the app ends at once when it cannot listen on
   it). Every fixed port here is under 32768, where no system takes the source port of an outgoing connection

@@ -159,6 +159,21 @@ pub struct RadioRequest {
     pub seed: String,
 }
 
+/// What the player wants of its engine now ([`YouTubePlayer::wants`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Wants {
+    /// The stay in the mode that waits for the engine to be ready ([`YouTubePlayer::frame_ready`]): the mode is open and
+    /// nothing can play yet. `None` too after the engine failed, until something is asked to play again.
+    pub awaits: Option<u64>,
+    /// The current song is wanted playing, whether it already sounds or not; one that ended or failed is not.
+    pub plays: bool,
+    /// The mode is open.
+    pub shown: bool,
+    /// How many times a song was asked for, by the person or by the queue going on: never by a
+    /// [`reload`](YouTubePlayer::reload), which gives back the one there was.
+    pub orders: u64,
+}
+
 /// The player as the UI and the control CLI see it (`AppState.player`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

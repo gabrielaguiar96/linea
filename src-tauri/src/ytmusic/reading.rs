@@ -102,6 +102,14 @@ const STALLED_OFFLINE_MS: u64 = 2_000;
 /// How long a page may take to have a player: 26 s was the slowest opening measured, on Windows, the first time.
 const NO_PLAYER_MS: u64 = 40_000;
 
+/// No YouTube id is longer (they have 11), and no name is worth more.
+const ID_BYTES: usize = 64;
+const NAME_CHARS: usize = 300;
+
+fn short(name: &str) -> String {
+    name.chars().take(NAME_CHARS).collect()
+}
+
 /// Reads one page, from its opening. Another page, another reader.
 #[derive(Debug, Default)]
 pub struct Reader {
@@ -137,6 +145,9 @@ impl Reader {
     /// The song as the player hears it. A song that cannot play is told once, and then no more until it is asked
     /// for again.
     fn report(&mut self, song: &Song, at_ms: f64) -> Option<PlayerReport> {
+        if song.video_id.len() > ID_BYTES {
+            return None;
+        }
         let (error, load_id) = (song.status.as_deref().map(error_for), song.load_id);
         if error.is_some() && std::mem::replace(&mut self.told, (load_id, song.failures)) == (load_id, song.failures) {
             return None;
@@ -153,8 +164,8 @@ impl Reader {
             rate_permille: Some(ms(song.rate).min(u64::from(MAX_RATE_PERMILLE)) as u32),
             load_id,
             ends: song.ends,
-            title: song.title.clone(),
-            author: song.author.clone(),
+            title: song.title.as_deref().map(short),
+            author: song.author.as_deref().map(short),
             ad: song.ad,
         })
     }
@@ -266,6 +277,14 @@ pub(super) mod tests {
             ad: false,
         };
         assert_eq!(read(&mut Reader::default(), &snapshot(), 0), Reading { report: Some(expected), again: None, gone: false, failure: None });
+    }
+
+    #[test]
+    fn a_name_is_cut_and_an_id_that_is_none_says_nothing() {
+        let page = with(|_, song| (song.title, song.author) = (Some("é".repeat(5_000)), Some("a".repeat(300))));
+        assert_eq!((report(&page).title, report(&page).author), (Some("é".repeat(300)), Some("a".repeat(300))));
+        let page = with(|_, song| song.video_id = "v".repeat(65));
+        assert_eq!(read(&mut Reader::default(), &page, 0).report, None);
     }
 
     #[test]

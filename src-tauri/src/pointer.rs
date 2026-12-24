@@ -296,9 +296,10 @@ pub mod border {
             return None;
         }
         let surface = window.window()?;
-        let ((x, y), inset) = (surface.position(), INSET * f64::from(surface.scale_factor()));
+        // GDK's own pixels, all of it: whatever the monitor's scale, it has divided by it already.
+        let (x, y) = surface.position();
         let at = (root.0 - f64::from(x), root.1 - f64::from(y));
-        let edge = edge_at(at, (surface.width().into(), surface.height().into()), inset)?;
+        let edge = edge_at(at, (surface.width().into(), surface.height().into()), INSET)?;
         Some((surface, edge))
     }
 

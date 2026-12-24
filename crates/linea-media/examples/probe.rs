@@ -1,6 +1,7 @@
 //! What the platform source sees, for the real-player tests (tests/media).
 //!
-//!   probe watch <seconds>                          one JSON line every 100 ms: {"wallMs", "nowPlaying"};
+//!   probe watch <seconds>                          one JSON line every 100 ms: {"wallMs", "answered", "nowPlaying"}
+//!                                                  (`answered`: the system has been read once, whatever it said);
 //!                                                  ends early when stdin closes
 //!   probe act <play|pause|next|previous|seek> [ms]   exit 0 when the player took the action
 use std::process::ExitCode;
@@ -45,7 +46,7 @@ fn main() -> ExitCode {
                 flag.store(true, std::sync::atomic::Ordering::SeqCst);
             });
             while Instant::now() < end && !closed.load(std::sync::atomic::Ordering::SeqCst) {
-                let line = serde_json::json!({ "wallMs": now_ms(), "nowPlaying": source.current() });
+                let line = serde_json::json!({ "wallMs": now_ms(), "answered": source.answered(), "nowPlaying": source.current() });
                 println!("{line}");
                 std::thread::sleep(Duration::from_millis(100));
             }
