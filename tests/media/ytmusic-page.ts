@@ -8,7 +8,7 @@ import { innertubeAnswer, innertubeBody, PAGE_DEFAULTS, pageConfig, pageData, ty
 
 const sourceOf = (name: string) => readFileSync(join(import.meta.dir, "../../src-tauri/src/ytmusic", name), "utf8");
 /** Linea's script as the app injects it (`SCRIPT` in src-tauri/src/ytmusic/mod.rs). */
-export const PAGE_JS = `(() => {\n"use strict";\n${sourceOf("song.js")}${sourceOf("page.js")}})();\n`;
+export const PAGE_JS = `(() => {\n"use strict";\n${sourceOf("song.js")}${sourceOf("page.js")}${sourceOf("audio.js")}})();\n`;
 const FAKE_JS = readFileSync(join(import.meta.dir, "ytmusic-fake-page.js"), "utf8");
 export const ORIGIN = "https://music.youtube.com";
 export const POLL_MS = 250;
@@ -49,6 +49,44 @@ export interface Answer {
   more?: boolean;
 }
 
+/** A piece of the song's audio, and what it comes in (`Heard` in audio.rs). */
+export interface Piece {
+  stream: number;
+  id: string;
+  mime: string;
+  at: number;
+  offsetMs: number;
+  mode: string;
+  restart: boolean;
+  nowId: string;
+  nowAd: boolean;
+  bytes: string;
+}
+export interface Heard {
+  document: number;
+  shut: string | null;
+  parts: Piece[];
+}
+
+/** The browser's, as far as the page and the copy go. */
+export class FakeSourceBuffer {
+  timestampOffset = 0;
+  mode = "segments";
+  /** What it was given, and by how many arguments. */
+  given: unknown[][] = [];
+  refuses: Error | null = null;
+  appendBuffer(...args: unknown[]) {
+    if (this.refuses) throw this.refuses;
+    this.given.push(args);
+    return "the browser's";
+  }
+  abort() {}
+  changeType(_mime: string) {}
+  get buffered(): never {
+    throw new DOMException("out of its source", "InvalidStateError");
+  }
+}
+
 /** `window.__linea`. */
 export interface Linea {
   snapshot: () => Snapshot;
@@ -58,6 +96,8 @@ export interface Linea {
   pause: () => void;
   seek: (ms: number) => void;
   stop: () => void;
+  audio: (most: number, pieces: number) => Heard;
+  deaf: () => void;
   only: (on: boolean, radius: number) => void;
   home: (again: boolean) => number;
   more: () => number;
@@ -119,7 +159,7 @@ export function jsonResponse(body: unknown) {
   };
 }
 
-export async function openPage(options: Partial<PageOptions> = {}, script = true, origin = ORIGIN, framed = false): Promise<Page> {
+export async function openPage(options: Partial<PageOptions> = {}, script = true, origin = ORIGIN, framed = false, browser: Record<string, unknown> = {}): Promise<Page> {
   const dom = new FakeDom();
   const given = { ...PAGE_DEFAULTS, ...options };
   const network = { down: false, online: true };
@@ -211,7 +251,16 @@ export async function openPage(options: Partial<PageOptions> = {}, script = true
     };
   };
   const config = pageConfig(given.signedIn);
-  const globals = { ...dom.globals(), navigator, MouseEvent: FakeEvent, MediaMetadata: PageMetadata, Request: PageRequest, Response: PageResponse };
+  // Of its own page: what the script puts on their classes is not the next one's.
+  class SourceBuffer extends FakeSourceBuffer {}
+  for (const name of ["appendBuffer", "abort", "changeType"] as const) Object.defineProperty(SourceBuffer.prototype, name, { value: FakeSourceBuffer.prototype[name], writable: true, configurable: true });
+  class MediaSource {
+    addSourceBuffer(_mime: string) {
+      return new SourceBuffer();
+    }
+  }
+  class MediaSourceHandle {}
+  const globals = { ...dom.globals(), MediaSource, SourceBuffer, MediaSourceHandle, navigator, MouseEvent: FakeEvent, MediaMetadata: PageMetadata, Request: PageRequest, Response: PageResponse, ...browser };
   const window: Record<string, any> = {
     ...globals,
     location: { origin },

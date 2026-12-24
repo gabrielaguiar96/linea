@@ -23,6 +23,8 @@ linea-core = { path = "../crates/linea-core" }
 linea-media = { path = "../crates/linea-media" }
 linea-sync = { path = "../crates/linea-sync" }
 async-trait = "0.1"
+# The page's audio comes as text (ytmusic::audio).
+base64 = "0.23"
 sha2 = "0.10"
 tracing = "0.1"
 directories = "6"

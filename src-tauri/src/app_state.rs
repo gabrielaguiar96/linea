@@ -19,7 +19,7 @@ use linea_sync::asr::{OnDemandServer, Transcriber};
 use linea_sync::fetch::AudioFetcher;
 #[cfg(not(feature = "control"))]
 use linea_sync::fetch::{OnDemandYtDlp, SearchedAudio};
-use linea_sync::page::NoPage;
+use linea_sync::page::{NoPage, PageAudio, PagePart};
 use linea_sync::session::{self, SyncRequest, SyncUpdate};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc;
@@ -155,8 +155,7 @@ impl AppContext {
         };
         let waits = engine.clone();
         let waits = Arc::new(move || waits.iter().for_each(Engine::awaited));
-        let context = Self::assemble(player_sink(app.clone(), engine.clone()), waits, store::queue_path(), store::legacy_key_path(), linea_media::system_source(), ends)?;
-        Ok(Self { engine, ..context })
+        Self::assemble(player_sink(app.clone(), engine.clone()), waits, store::queue_path(), store::legacy_key_path(), linea_media::system_source(), engine, ends)
     }
 
     /// The context over `sink` and `waits` (`YouTubePlayer::whose_wait_is_told_to`), the queue file and the platform's `system` source. The saved queue
@@ -168,6 +167,7 @@ impl AppContext {
         queue_path: PathBuf,
         legacy_key: PathBuf,
         system: Option<Arc<dyn NowPlayingSource>>,
+        engine: Option<Engine>,
         ends: PlayerEnds,
     ) -> std::io::Result<Self> {
         store::drop_legacy_key(&legacy_key);
@@ -220,7 +220,11 @@ impl AppContext {
         let fetcher = sync_fetcher(std::env::var("LINEA_SYNC_OFFLINE").ok().as_deref(), cache.clone(), sync_audio.clone(), searcher);
         #[cfg(not(feature = "control"))]
         let fetcher: Arc<dyn AudioFetcher> = Arc::new(SearchedAudio::new(searcher, Arc::new(OnDemandYtDlp::new(cache.clone()))));
-        let sync: Arc<dyn SyncProvider> = Arc::new(AudioSync::new(fetcher, cache));
+        let page: Arc<dyn PageAudio> = match &engine {
+            Some(engine) => Arc::new(PlayersPage { player: player.clone(), engine: engine.clone() }),
+            None => Arc::new(NoPage),
+        };
+        let sync: Arc<dyn SyncProvider> = Arc::new(AudioSync::new(fetcher, page, cache));
         #[cfg(feature = "control")]
         let artwork: Arc<dyn ArtworkProvider> = Arc::new(ItunesArtwork::with_base_url(local_itunes().map_or(ITUNES_SEARCH_URL.to_string(), |url| format!("{url}/search"))));
         #[cfg(not(feature = "control"))]
@@ -230,7 +234,7 @@ impl AppContext {
             hub: PlaybackHub::with_options(router.clone(), Arc::new(resolver), options),
             router,
             player,
-            engine: None,
+            engine,
             frame,
             youtube_music,
             window_watch: WindowWatch::default(),
@@ -286,10 +290,24 @@ pub fn local_innertube() -> Option<&'static str> {
     .as_deref()
 }
 
+/// The page that plays the songs of Linea's own player. A song is asked for before the page has it: the first one opens it.
+struct PlayersPage {
+    player: Arc<YouTubePlayer>,
+    engine: Engine,
+}
+
+impl PageAudio for PlayersPage {
+    fn listen(&self, video_id: &str) -> Option<mpsc::Receiver<PagePart>> {
+        self.player.is_on(video_id).then(|| self.engine.listen(video_id))
+    }
+}
+
 /// The hub's audio sync: one `linea_sync::session` per track, with one speech server and one
 /// audio fetcher for the app's whole life.
 struct AudioSync {
     fetcher: Arc<dyn AudioFetcher>,
+    /// Linea's own player, for the songs it plays.
+    page: Arc<dyn PageAudio>,
     asr: Arc<dyn Transcriber>,
     cache: PathBuf,
 }
@@ -297,8 +315,8 @@ struct AudioSync {
 impl AudioSync {
     /// Starts nothing: the first session that needs the speech server starts it (the model is a
     /// first-use download, and the server holds GB of RAM), and the same holds for yt-dlp.
-    fn new(fetcher: Arc<dyn AudioFetcher>, cache: PathBuf) -> Self {
-        Self { fetcher, asr: Arc::new(OnDemandServer::new(cache.clone())), cache }
+    fn new(fetcher: Arc<dyn AudioFetcher>, page: Arc<dyn PageAudio>, cache: PathBuf) -> Self {
+        Self { fetcher, page, asr: Arc::new(OnDemandServer::new(cache.clone())), cache }
     }
 }
 
@@ -314,7 +332,7 @@ impl SyncProvider for AudioSync {
             video_id: request.video_id,
             detected_at: request.detected_at,
         };
-        let mut updates = session::run(request, playhead, self.fetcher.clone(), Arc::new(NoPage), self.asr.clone(), self.cache.clone());
+        let mut updates = session::run(request, playhead, self.fetcher.clone(), self.page.clone(), self.asr.clone(), self.cache.clone());
         let (tx, rx) = mpsc::channel(16);
         tokio::spawn(async move {
             loop {
@@ -443,6 +461,7 @@ mod tests {
         let (dropped_tx, dropped) = oneshot::channel();
         let sync = AudioSync {
             fetcher: Arc::new(EndlessSearch { dropped: std::sync::Mutex::new(Some(dropped_tx)) }),
+            page: Arc::new(NoPage),
             asr: Arc::new(NoSpeech),
             cache: cache.path().to_path_buf(),
         };
@@ -478,6 +497,7 @@ mod tests {
         let (dropped_tx, _dropped) = oneshot::channel();
         let sync = AudioSync {
             fetcher: Arc::new(EndlessSearch { dropped: std::sync::Mutex::new(Some(dropped_tx)) }),
+            page: Arc::new(NoPage),
             asr: Arc::new(NoSpeech),
             cache: cache.path().to_path_buf(),
         };
@@ -496,7 +516,7 @@ mod tests {
             let cache = tempfile::tempdir().unwrap();
             let slot = AudioSlot::default();
             *slot.lock().unwrap() = given.clone();
-            let sync = AudioSync { fetcher: Arc::new(LocalAudio::new(slot)), asr: Arc::new(NoSpeech), cache: cache.path().to_path_buf() };
+            let sync = AudioSync { fetcher: Arc::new(LocalAudio::new(slot)), page: Arc::new(NoPage), asr: Arc::new(NoSpeech), cache: cache.path().to_path_buf() };
             let rx = sync.start(SyncRequestCore { video_id: Some("OA2YUsJyQI0".into()), ..request() }, Arc::new(|| Some(0)));
             assert_eq!(all_events(rx).await, no_equivalent(), "{given:?}");
         }
@@ -515,7 +535,7 @@ mod tests {
         let mark = cache.path().join("ran");
         std::fs::write(bin.join("yt-dlp"), format!("#!/bin/sh\ntouch '{}'\n", mark.display())).unwrap();
         std::fs::set_permissions(bin.join("yt-dlp"), std::fs::Permissions::from_mode(0o755)).unwrap();
-        let sync = AudioSync { fetcher: Arc::new(LocalAudio::new(AudioSlot::default())), asr: Arc::new(NoSpeech), cache: cache.path().to_path_buf() };
+        let sync = AudioSync { fetcher: Arc::new(LocalAudio::new(AudioSlot::default())), page: Arc::new(NoPage), asr: Arc::new(NoSpeech), cache: cache.path().to_path_buf() };
         let mut rx = sync.start(request(), Arc::new(|| Some(0)));
         let mut events = Vec::new();
         let ended = tokio::time::timeout(Duration::from_secs(10), async {
@@ -562,7 +582,7 @@ mod tests {
         use crate::player::commands::config_of;
         let dir = tempfile::tempdir().unwrap();
         let ends = PlayerEnds::from_env(Some("1"), None, None, Storage::Person).unwrap();
-        let context = AppContext::assemble(Arc::new(|_| {}), Arc::new(|| {}), dir.path().join("queue.json"), dir.path().join("youtube-api-key"), None, ends).expect("the context");
+        let context = AppContext::assemble(Arc::new(|_| {}), Arc::new(|| {}), dir.path().join("queue.json"), dir.path().join("youtube-api-key"), None, None, ends).expect("the context");
         assert!(config_of(&context).expect("a frame").fake);
         assert_eq!(config_of(&context_in(dir.path())), None);
     }
@@ -582,7 +602,7 @@ mod tests {
     /// The app's context over the files in `dir`, with no system source and a sink that drops every
     /// command.
     fn context_in(dir: &Path) -> AppContext {
-        AppContext::assemble(Arc::new(|_| {}), Arc::new(|| {}), dir.join("queue.json"), dir.join("youtube-api-key"), None, PlayerEnds::youtube(Storage::Person)).expect("the context")
+        AppContext::assemble(Arc::new(|_| {}), Arc::new(|| {}), dir.join("queue.json"), dir.join("youtube-api-key"), None, None, PlayerEnds::youtube(Storage::Person)).expect("the context")
     }
 
     /// An older build's Data API key, saved in the config dir, is deleted at startup, and nothing
@@ -698,7 +718,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let system = Arc::new(SystemPlayer::default());
         let source: Arc<dyn NowPlayingSource> = system.clone();
-        let context = AppContext::assemble(Arc::new(|_| {}), Arc::new(|| {}), dir.path().join("queue.json"), dir.path().join("youtube-api-key"), Some(source), PlayerEnds::youtube(Storage::Person))
+        let context = AppContext::assemble(Arc::new(|_| {}), Arc::new(|| {}), dir.path().join("queue.json"), dir.path().join("youtube-api-key"), Some(source), None, PlayerEnds::youtube(Storage::Person))
             .expect("the context");
         let play_system = || *system.playing.lock().unwrap() = true;
         let pauses = || system.acted.lock().unwrap().iter().filter(|action| **action == PlaybackAction::Pause).count();
@@ -821,7 +841,7 @@ mod tests {
         use std::io::{Read, Write};
         let dir = tempfile::tempdir().unwrap();
         let ends = PlayerEnds { plays: Plays::Frame(FrameApi::YouTube), ..PlayerEnds::youtube(Storage::Person) };
-        let context = AppContext::assemble(Arc::new(|_| {}), Arc::new(|| {}), dir.path().join("queue.json"), dir.path().join("youtube-api-key"), None, ends).expect("the context");
+        let context = AppContext::assemble(Arc::new(|_| {}), Arc::new(|| {}), dir.path().join("queue.json"), dir.path().join("youtube-api-key"), None, None, ends).expect("the context");
         let frame = context.frame.as_ref().expect("a frame");
         let port = frame.port();
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connect");
@@ -886,6 +906,7 @@ mod tests {
             Arc::new(|| {}),
             dir.path().join("queue.json"),
             dir.path().join("youtube-api-key"),
+            None,
             None,
             PlayerEnds::youtube(Storage::Person),
         )

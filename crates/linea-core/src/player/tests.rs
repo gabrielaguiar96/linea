@@ -3102,6 +3102,19 @@ fn the_song_is_wanted_playing_from_the_play_to_the_pause_its_end_or_a_failure() 
     assert!(!rig.player.wants().plays);
 }
 
+/// The audio of its page is worth listening to from then on.
+#[test]
+fn the_player_is_on_its_song_before_the_engine_has_it_and_only_in_its_mode() {
+    let rig = Rig::new(Queue { current: Some(0), ..queue_of(&["a", "b"]) });
+    assert!(!rig.player.is_on("a"));
+    rig.player.show();
+    assert!(rig.player.is_on("a"));
+    assert!(!rig.player.is_on("b"));
+    rig.player.act(PlaybackAction::Next, T);
+    assert!(rig.player.is_on("b"));
+    assert!(!rig.player.is_on("a"));
+}
+
 #[test]
 fn a_song_is_loading_until_the_engine_has_it_even_to_wait() {
     let rig = Rig::new(Queue { current: Some(0), ..queue_of(&["a"]) });
