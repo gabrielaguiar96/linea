@@ -316,7 +316,7 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
   /** What the page said it made heard, and when: by its own clock, since the browser may hold a request for seconds. */
   const said: { now: { videoId: string; ad: boolean } | null; atMs: number }[] = [];
   const sounds = (): Sound[] => {
-    const inOrder = said.toSorted((a, b) => a.atMs - b.atMs);
+    const inOrder = [...said].sort((a, b) => a.atMs - b.atMs);
     return inOrder.flatMap(({ now, atMs }, i) => (now ? [{ ...now, fromMs: atMs, toMs: inOrder[i + 1]?.atMs ?? null }] : []));
   };
   const calls: ReturnType<YtmusicFake["calls"]> = [];
