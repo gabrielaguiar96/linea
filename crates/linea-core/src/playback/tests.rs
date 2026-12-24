@@ -665,6 +665,90 @@ async fn artwork_failure_retries_until_found() {
     assert_eq!(hub.tick(0).await.artwork.status, ArtworkStatus::Found);
 }
 
+const SONG_PICTURE: &str = "https://yt3.googleusercontent.com/song=w544-h544-l90-rj";
+const SONG_COVER: &str = "https://yt3.googleusercontent.com/song=w1200-h1200-l90-rj";
+const VIDEO_PICTURE: &str = "https://i.ytimg.com/vi/video/hq720.jpg?sqp=x";
+
+/// The hub of an app whose player's queue has the song `song`, the clip `clip` of that song, and the videos `video` and
+/// `bare`, one with a picture.
+fn hub_with_player(failures: usize) -> (PlaybackHub, Arc<FakeSource>, Arc<FakeArtwork>, tempfile::TempDir) {
+    use crate::player::{ItemSource, OwnCell, Queue, QueueItem, YouTubePlayer};
+    use crate::youtube::{Pair, ResultKind};
+    let dir = tempfile::tempdir().unwrap();
+    let item = |id: &str, picture: Option<&str>| QueueItem { video_id: id.into(), title: None, channel: None, duration_ms: None, thumbnail_url: picture.map(str::to_string), unplayable: None, from: ItemSource::Innertube, artists: Vec::new(), pair: None };
+    let song = Pair { video_id: "its-song".into(), kind: ResultKind::Song, duration_ms: None, thumbnail_url: Some(SONG_PICTURE.into()), segments: vec![] };
+    let clip = QueueItem { pair: Some(song), ..item("clip", Some(VIDEO_PICTURE)) };
+    let items = vec![item("song", Some(SONG_PICTURE)), clip, item("video", Some(VIDEO_PICTURE)), item("bare", None)];
+    let player = YouTubePlayer::with_own_cell(Queue { items, ..Queue::default() }, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), OwnCell::default());
+    let resolver = Resolver::new(Arc::new(Empty), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
+    let fake = Arc::new(FakeSource::default());
+    let art = Arc::new(FakeArtwork { failures, calls: Default::default() });
+    let options = HubOptions { artwork: Some(art.clone()), player: Some(Arc::new(player)), ..HubOptions::default() };
+    (PlaybackHub::with_options(fake.clone(), Arc::new(resolver), options), fake, art, dir)
+}
+
+fn from_player(id: &str, title: &str) -> Option<NowPlaying> {
+    Some(NowPlaying { source: "linea:youtube".into(), video_id: Some(id.into()), ..now_playing(title, 0, 0, true) })
+}
+
+const NOT_IN_THE_CATALOG: &str = "zzqx linea sem letra";
+
+#[tokio::test(start_paused = true)]
+async fn a_song_of_lineas_player_and_its_clip_have_its_own_cover_at_once_and_the_catalog_is_not_asked() {
+    let (hub, fake, art, _dir) = hub_with_player(0);
+    let own = ArtworkState { status: ArtworkStatus::Found, url: Some(SONG_COVER.into()) };
+    for id in ["song", "clip"] {
+        fake.set(from_player(id, "the cure"));
+        assert_eq!(hub.tick(0).await.artwork, own, "{id}");
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        assert_eq!(hub.tick(0).await.artwork, own, "{id}");
+    }
+    assert_eq!(art.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    // The same video in another player is that player's track.
+    fake.set(Some(NowPlaying { source: "mediaremote:com.google.Chrome".into(), ..from_player("song", "vampire").unwrap() }));
+    hub.tick(0).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(hub.tick(0).await.artwork.url.as_deref(), Some("https://is1-ssl.mzstatic.com/vampire.jpg"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_video_of_lineas_player_has_the_catalogs_cover_or_its_own_picture() {
+    let (hub, fake, _art, _dir) = hub_with_player(0);
+    for (id, title, cover) in [("video", "the cure", Some("https://is1-ssl.mzstatic.com/the cure.jpg")), ("video", NOT_IN_THE_CATALOG, Some(VIDEO_PICTURE)), ("bare", NOT_IN_THE_CATALOG, None)] {
+        fake.set(from_player(id, title));
+        assert_eq!(hub.tick(0).await.artwork.status, ArtworkStatus::Loading, "the catalog is asked first");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(hub.tick(0).await.artwork.url.as_deref(), cover, "{id} {title}");
+    }
+    // A lookup that failed says nothing of the catalog: it is tried again.
+    let (hub, fake, _art, _dir) = hub_with_player(1);
+    fake.set(from_player("video", NOT_IN_THE_CATALOG));
+    hub.tick(0).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(hub.tick(0).await.artwork.status, ArtworkStatus::None);
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!(hub.tick(0).await.artwork.url.as_deref(), Some(VIDEO_PICTURE));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cover_goes_with_its_track_to_and_from_a_song_with_its_own() {
+    let (hub, fake, _art, _dir) = hub_with_player(0);
+    let url = |state: AppState| state.artwork.url;
+    fake.set(from_player("video", "the cure"));
+    hub.tick(0).await;
+    // The song begins while the video's cover is on its way, which lands nowhere.
+    fake.set(from_player("song", "vampire"));
+    assert_eq!(url(hub.state(0)).as_deref(), Some(SONG_COVER), "before the tick too");
+    hub.tick(0).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(url(hub.tick(0).await).as_deref(), Some(SONG_COVER));
+    fake.set(from_player("bare", NOT_IN_THE_CATALOG));
+    assert_eq!(url(hub.state(0)), None);
+    assert_eq!(url(hub.tick(0).await), None);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(url(hub.tick(0).await), None);
+}
+
 #[tokio::test(start_paused = true)]
 async fn hub_without_artwork_provider_stays_idle() {
     let (hub, fake, _dir) = hub(vec![("the cure", 10)]);

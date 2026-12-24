@@ -42,7 +42,22 @@ pub(crate) fn cover_identity(title: &str, artist: &str) -> (String, String) {
     (title.trim().to_string(), artist)
 }
 
-/// Where covers come from: one owner (spec 7.3), the iTunes catalog.
+/// The side a song's own cover is asked at, as iTunes's are: YouTube Music's answers go up to 544, and the same address
+/// gives this one (measured 2026-12-24: 160 to 610 KB).
+const SONG_ART_PX: u32 = 1200;
+
+/// A song's own cover from its picture, its album's square art (`…=w544-h544-l90-rj`), at [`SONG_ART_PX`]. `None` for any
+/// other picture: a video's is a frame of it.
+pub(crate) fn song_art(picture: &str) -> Option<String> {
+    let (image, size) = picture.rsplit_once("=w")?;
+    let (width, rest) = size.split_once("-h")?;
+    let (height, shape) = rest.split_at(rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len()));
+    let square = width == height && !width.is_empty() && width.bytes().all(|digit| digit.is_ascii_digit());
+    square.then(|| format!("{image}=w{SONG_ART_PX}-h{SONG_ART_PX}{shape}"))
+}
+
+/// Where covers come from: the iTunes catalog, for any track but a song of Linea's own player, which has its own
+/// ([`song_art`]).
 #[async_trait]
 pub trait ArtworkProvider: Send + Sync {
     /// The cover URL for this identity; `Ok(None)` when the catalog has none, `Err` when the
