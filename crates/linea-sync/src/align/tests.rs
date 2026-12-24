@@ -930,6 +930,9 @@ fn a_verse_that_explains_two_places_leaves_the_lines_as_shown() {
     let shown = shown_by(&lines, |_| 0);
     let verse = anchors_at(&lines, |i| (i < 8).then_some(48_000));
     assert_near(&offsets_after(&lines, &verse, covered, &shown), 0..24, 0);
+    // A line heard where neither place has it tells nothing.
+    let and_a_stray = anchors_at(&lines, |i| match i { ..=7 => Some(48_000), 9 => Some(30_000), _ => None });
+    assert_near(&offsets_after(&lines, &and_a_stray, covered, &shown), 0..24, 0);
     // The line after it, heard after it, is one more, and only the other place has it.
     let and_a_line = anchors_at(&lines, |i| (i < 9).then_some(48_000));
     assert_near(&offsets_after(&lines, &and_a_line, covered, &shown), 0..24, 48_000);
@@ -955,6 +958,15 @@ fn lines_shown_one_on_top_of_the_other_hold_no_place() {
     let shown: Vec<Option<u64>> = lines.iter().map(|l| l.timestamp_ms.map(|t| if t < 52_000 { t.min(32_000) } else { t - 16_000 })).collect();
     let anchors = anchors_at(&lines, |i| (i < 8 || (12..16).contains(&i)).then_some(0));
     assert_near(&offsets_after(&lines, &anchors, &[(0, 70_000)], &shown), 0..20, 0);
+    // A line without a time between them changes nothing.
+    let with_empty = |i: usize| [Some(i), None];
+    let all: Vec<Option<usize>> = (0..20).flat_map(with_empty).collect();
+    let lines: Vec<LyricLine> = all.iter().map(|i| i.map_or(line("", None), |i| lines[i].clone())).collect();
+    let shown: Vec<Option<u64>> = all.iter().map(|i| shown[(*i)?]).collect();
+    let anchors: Vec<Anchor> = anchors.iter().map(|a| Anchor { line: a.line * 2, ..a.clone() }).collect();
+    let audio = HeardAudio { duration_ms: 230_000, covered: &[(0, 70_000)], ..Default::default() };
+    let times = line_times(&lines, &anchors, &audio, Some(&shown)).unwrap();
+    assert_eq!(times, lines.iter().map(|l| l.timestamp_ms).collect::<Vec<_>>());
 }
 
 #[test]
@@ -966,4 +978,58 @@ fn a_last_line_shown_in_the_silence_waits_for_the_sound() {
     let audio = HeardAudio { duration_ms: 230_000, covered, words: &words, quiet: THIRD_SCENE };
     let times = line_times(&lines, &word_anchors(&lines, &words), &audio, Some(&shown)).unwrap();
     assert_eq!((shown[24].map(|t| t / 1_000), times[24]), (Some(201), Some(206_000)));
+}
+
+/// Lines 9 on were shown 20 s late, where nothing was heard, and the only anchor there agrees with no place.
+#[test]
+fn an_anchor_of_no_place_does_not_hold_the_shown_one() {
+    let lines = lines_every_4s(20);
+    let anchors = anchors_at(&lines, |i| match i { 0..=8 => Some(0), 10 => Some(9_000), _ => None });
+    let shown = shown_by(&lines, |i| if i < 9 { 0 } else { 20_000 });
+    assert_near(&offsets_after(&lines, &anchors, &[(0, 100_000)], &shown), 0..20, 0);
+}
+
+/// Two runs of lines would move: the verse, heard where the second time is shown, stays; the lines after it,
+/// heard where nothing is, go. The audio between line 3 and the end of the verse may not have been heard yet.
+#[test]
+fn each_run_of_lines_stays_or_goes_on_its_own() {
+    let mut lines = lyrics(&(0..28).map(|i| (10_000 + 4_000 * i, if (16..24).contains(&i) { i - 8 } else { i } as usize)).collect::<Vec<_>>());
+    for (i, line) in lines[16..24].iter_mut().enumerate() {
+        line.text += &format!(" {}", made_up(100 + i)[0]);
+    }
+    let anchors = anchors_at(&lines, |i| match i { 0..=3 => Some(0), 8..=15 => Some(57_000), 24.. => Some(80_000), _ => None });
+    let shown = shown_by(&lines, |i| if i < 8 { 0 } else { 25_000 });
+    for covered in [&[(0, 200_000)][..], &[(0, 30_000), (70_000, 200_000)]] {
+        let offsets = offsets_after(&lines, &anchors, covered, &shown);
+        assert_near(&offsets, 0..8, 0);
+        assert_near(&offsets, 8..20, 25_000);
+        assert_near(&offsets, 20..28, 80_000);
+    }
+}
+
+/// The line shown where another was heard has two of its five words.
+#[test]
+fn a_shown_line_explains_only_what_was_heard_of_the_other() {
+    let mut lines = lines_every_4s(24);
+    for (i, line) in lines[12..20].iter_mut().enumerate() {
+        let (own, other) = (made_up(12 + i), made_up(i));
+        line.text = [&other[0], &own[1], &other[2], &own[3], &own[4]].map(String::as_str).join(" ");
+    }
+    let shown = shown_by(&lines, |_| 0);
+    let mut anchors = anchors_at(&lines, |i| (i < 8).then_some(48_000));
+    let covered: &[(u64, u64)] = &[(46_000, 120_000)];
+    assert_near(&offsets_after(&lines, &anchors, covered, &shown), 0..24, 48_000);
+    // Only two words were heard: they may be of either.
+    anchors.iter_mut().for_each(|a| a.score = 0.4);
+    assert_near(&offsets_after(&lines, &anchors, covered, &shown), 0..24, 0);
+}
+
+/// Times that are not of these lines tell nothing.
+#[test]
+fn shown_times_that_lack_a_line_are_of_other_lyrics() {
+    let lines = a_verse_sung_twice();
+    let verse = anchors_at(&lines, |i| (i < 8).then_some(48_000));
+    let mut shown = shown_by(&lines, |_| 0);
+    shown[5] = None;
+    assert_near(&offsets_after(&lines, &verse, &[(56_000, 120_000)], &shown), 0..24, 48_000);
 }
