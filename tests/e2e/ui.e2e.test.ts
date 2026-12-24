@@ -331,10 +331,17 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     await onFifth();
     /** The app is on this line: the page, which draws nothing hidden, may only learn it when it is back. */
     const plays = (line: number) => until(async () => (await state()).activeLine === line - 1);
+    /** The window shown again, and whether the page is on that line the moment it knows it is back, before it draws: the
+     *  page is told of it a while after the window is asked for, on a slow machine. */
+    const backOn = async (line: number) => {
+      await evaluate(`(() => { window.__back = ''; const back = () => { if (document.hidden) return; document.removeEventListener('visibilitychange', back); window.__back = ${lineOn(`the cure line ${line}`)}; }; document.addEventListener('visibilitychange', back); return 'on'; })()`);
+      await ctlOk("window", "--show");
+      expect(await until(async () => (await evaluate("window.__back")) !== "")).toBe(true);
+      return evaluate("window.__back");
+    };
     await ctlOk("window", "--hide");
     expect(await plays(6)).toBe(true);
-    await ctlOk("window", "--show");
-    expect(await evaluate(lineOn("the cure line 6"))).toBe("true");
+    expect(await backOn(6)).toBe("true");
     expect(await evaluate("document.querySelector('[data-lyrics-scroller]').dataset.step")).toBe("hidden");
     expect(await moving()).toBe("0");
     expect(offAnchor((await scroller())!)).toBeLessThan(1);
@@ -343,8 +350,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     await ctlOk("action", "seek", "60000");
     expect(await plays(14)).toBe(true);
     await Bun.sleep(2 * STATE_TICK_MS);
-    await ctlOk("window", "--show");
-    expect(await evaluate(lineOn("the cure line 14"))).toBe("true");
+    expect(await backOn(14)).toBe("true");
     expect(await moving()).toBe("0");
     expect(offAnchor((await scroller())!)).toBeLessThan(1);
     // The next one, seen, slides again.
