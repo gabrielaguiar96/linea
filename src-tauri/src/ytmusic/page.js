@@ -315,12 +315,11 @@ const bodyOf = async (request) => {
   const plain = request.headers.get("content-encoding") === "gzip" ? sent.stream().pipeThrough(new DecompressionStream("gzip")) : sent;
   return new Response(plain).json();
 };
-const jsonOf = async (answer) => (await answer).clone().json();
 
 const hearMore = async (token, answer) => {
   home ??= drawnHome();
   const of = home;
-  const body = await jsonOf(answer).catch(() => null);
+  const body = await answer;
   const list = body?.continuationContents?.sectionListContinuation;
   if (of?.next !== token) return; // of another list, or here already
   if (!list?.contents) return of === home ? settle(asks.more, null) : undefined;
@@ -328,13 +327,13 @@ const hearMore = async (token, answer) => {
   of.next = nextOf(list);
 };
 const hearHome = async (one, answer) => {
-  const body = await jsonOf(answer).catch(() => null);
+  const body = await answer;
   const list = body?.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer;
   if (!list?.contents) return one?.again ? settle(one, null) : undefined;
   home = { parts: [homePart(list.contents, loggedIn(body))], given: 0, next: nextOf(list) };
 };
 const hearList = async (one, answer) => {
-  const body = await jsonOf(answer).catch(() => null);
+  const body = await answer;
   settle(one, listed(body), body !== null && loggedIn(body));
 };
 const hear = async (endpoint, token, request, answer) => {
@@ -350,7 +349,9 @@ window.fetch = function (...args) {
   const [, endpoint] = /\/youtubei\/v1\/(browse|next)$/.exec(path) || [];
   const request = endpoint ? copyOf(args) : null;
   const answer = fetch.apply(this, args);
-  if (request) hear(endpoint, new URLSearchParams(query).get("continuation"), request, answer).catch(() => {});
+  // Its body is copied before the page has the answer: it may read it at once, and then there is no copy to take.
+  const body = request && answer.then((response) => response.clone().json()).catch(() => null);
+  if (request) hear(endpoint, new URLSearchParams(query).get("continuation"), request, body).catch(() => {});
   return answer;
 };
 

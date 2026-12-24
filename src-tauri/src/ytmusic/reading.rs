@@ -149,7 +149,7 @@ impl Reader {
             error,
             // Never the page's own: it says "auth" of every bad song, which is the anti-bot screen's.
             error_code: None,
-            rate_permille: Some((ms(song.rate) as u32).min(MAX_RATE_PERMILLE)),
+            rate_permille: Some(ms(song.rate).min(u64::from(MAX_RATE_PERMILLE)) as u32),
             load_id,
             ends: song.ends,
             title: song.title.clone(),
@@ -299,6 +299,7 @@ pub(super) mod tests {
         assert!(max.checked_mul(u64::from(MAX_RATE_PERMILLE)).is_some_and(|ms| ms.checked_add(max).is_some()));
         let told = report(&with(|page, song| (page.at_ms, song.rate) = (f64::NAN, f64::NAN)));
         assert_eq!((told.position_at_ms, told.rate_permille), (0, Some(0)), "and the player takes no rate of 0");
+        assert_eq!(report(&with(|_, song| song.rate = 4_294_967.296)).rate_permille, Some(MAX_RATE_PERMILLE), "2^32 is not 0");
         assert_eq!(report(&with(|_, song| song.duration_s = Some(f64::MAX))).duration_ms, None, "no number of milliseconds");
     }
 

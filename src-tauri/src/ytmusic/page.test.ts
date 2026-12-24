@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ACCOUNT_NAME, homeShelves, moreShelves } from "../../../tests/media/ytmusic-fake";
-import { openPage, ORIGIN, POLL_MS, type Page, type Snapshot } from "../../../tests/media/ytmusic-page";
+import { jsonResponse, openPage, ORIGIN, POLL_MS, type Page, type Snapshot } from "../../../tests/media/ytmusic-page";
 
 const [ONE, TWO, SONG] = ["lineaplay01", "lineaplay02", "lineasong01"];
 const [UNSTARTED, ENDED, PLAYING, PAUSED, BUFFERING, CUED] = [-1, 0, 1, 2, 3, 5];
@@ -1092,6 +1092,20 @@ describe("what the page gives", () => {
     late.resolve({ ok: true, json: async () => body });
     await page.run(1_000);
     expect(page.eval((l) => l.answers(n))).toEqual({ state: "failed" });
+  });
+
+  test("an_answer_the_page_reads_at_once_is_heard_too", async () => {
+    const page = await openPage();
+    await page.run(1_000);
+    page.window.document.querySelector("ytmusic-app").remove(); // only the requests below
+    page.dom.body.append(page.window.document.createElement("ytmusic-app"));
+    const asks = [page.eval((l) => l.open("RDlineamix")), page.eval((l) => l.home(true))];
+    for (const [path, body] of [["next", { playlistId: "RDlineamix" }], ["browse", { browseId: "FEmusic_home" }]] as const) {
+      const answered = await page.window.fetch(new page.window.Request(`/youtubei/v1/${path}`, { method: "POST", body: JSON.stringify(body) }));
+      await answered.json();
+    }
+    await page.run(500);
+    expect(asks.map((n) => page.eval((l) => l.answers(n)).state)).toEqual(["done", "done"]);
   });
 
   test("a_list_the_page_asks_for_once_more_is_not_given_twice", async () => {

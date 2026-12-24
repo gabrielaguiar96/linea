@@ -96,6 +96,19 @@ export interface Page {
   last: () => Snapshot;
 }
 
+/** A response as a browser has it: read once, and with no copy to take after that. */
+export function jsonResponse(body: unknown) {
+  let used = false;
+  const use = () => {
+    if (used) throw new TypeError("body already used");
+  };
+  return {
+    ok: body !== null,
+    json: async () => (use(), (used = true), structuredClone(body)),
+    clone: () => (use(), jsonResponse(body)),
+  };
+}
+
 export async function openPage(options: Partial<PageOptions> = {}, script = true, origin = ORIGIN, framed = false): Promise<Page> {
   const dom = new FakeDom();
   const given = { ...PAGE_DEFAULTS, ...options };
@@ -146,8 +159,7 @@ export async function openPage(options: Partial<PageOptions> = {}, script = true
     const signedIn = given.signedIn && request.credentials !== "omit";
     if (signedIn && pathname.endsWith("/browse") && dom.now - openedAt < given.silentMs) return () => new Promise(() => {});
     const answer = innertubeAnswer(pathname, asked, signedIn, origin, token);
-    const response = { ok: answer !== null, json: async () => structuredClone(answer), clone: () => response };
-    return () => response;
+    return () => jsonResponse(answer);
   };
   const config = pageConfig(given.signedIn);
   const globals = { ...dom.globals(), navigator, Request: PageRequest, Response: PageResponse };
