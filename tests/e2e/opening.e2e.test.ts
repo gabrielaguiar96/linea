@@ -144,6 +144,9 @@ const surface = async (app: ReturnType<typeof start>) => ((await app.ctl("eval",
 const plays = (app: ReturnType<typeof start>, { title, artist, durationMs }: FakeLyrics) =>
   app.ctl("fake", "--title", title, "--artist", artist, "--duration", String(durationMs), "--position", "15000");
 
+/** The settings of who left Linea in two columns with the clip. */
+const TWO_WITH_THE_CLIP = { twoColumns: true, playerView: "video" };
+
 describe.skipIf(!chosen)("the opening", () => {
   let fake: ReturnType<typeof startLrclibFake>;
   let page: ReturnType<typeof startYtmusicFake>;
@@ -192,31 +195,33 @@ describe.skipIf(!chosen)("the opening", () => {
   }, 2 * HANG);
 
   test("a_locked_bar_opens_as_a_bar", async () => {
-    const settings = { dockLocked: true, lastTallSize: [700, 640], lastPlayerSize: null };
+    const settings = { dockLocked: true, twoColumns: true, lastWideSize: [700, 640] };
     const bar = { width: TALL.width, height: DOCK_DEFAULT_HEIGHT };
     await opensAt(start({ settings }), "bar, nothing playing", bar);
     // The bar has one size, with or without lyrics: it waits for no lookup.
     await opensAt(start({ settings, playing: SLOW_NO_LYRICS }), "bar, slow lookup", bar);
   }, 2 * HANG);
 
-  test("the_youtube_mode_asked_for_first_is_the_first_screen", async () => {
-    const app = start({ playing: SLOW_NO_LYRICS });
-    expect(await app.answers()).toBe(true);
-    expect((await app.ctl("player", "open")).code).toBe(0);
-    await opensAt(app, "YouTube mode", { width: PLAYER_DEFAULT_SIZE.width, height: besideHeight(PLAYER_DEFAULT_SIZE.width) });
-    expect(await surface(app)).toBe("youtube");
+  test("each_form_opens_at_its_last_size", async () => {
+    const sizes = { lastColumnSize: [420, 640], lastWideSize: [900, 600] };
+    const one = start({ playing: THE_CURE, settings: sizes });
+    await opensAt(one, "one column", { width: 420, height: 640 });
+    expect(await surface(one)).toBe("column");
+    const two = start({ playing: THE_CURE, settings: { ...sizes, twoColumns: true, playerView: "video" } });
+    await opensAt(two, "two columns", { width: 900, height: 600 });
+    expect(await surface(two)).toBe("wide");
   }, 2 * HANG);
 
-  test("the_youtube_mode_opens_on_the_song_its_queue_was_left_at", async () => {
+  test("two_columns_with_the_clip_open_on_the_song_the_queue_was_left_at", async () => {
     const { title, artist, durationMs } = THE_CURE;
     const item = { videoId: "lineaplay01", title, channel: artist, durationMs, from: "innertube", artists: [artist] };
-    const app = start({ queue: { items: [item], current: 0, positionMs: 15_000 } });
+    const app = start({ queue: { items: [item], current: 0, positionMs: 15_000 }, settings: TWO_WITH_THE_CLIP });
     expect(await app.answers()).toBe(true);
     expect((await app.ctl("player", "open")).code).toBe(0);
     // On its screen from the first moment, with nothing of the page yet.
     const size = { width: PLAYER_DEFAULT_SIZE.width, height: besideHeight(PLAYER_DEFAULT_SIZE.width) };
     let first = { text: "", laidOutFor: "" };
-    await opensAt(app, "YouTube mode, saved song", size, async () => {
+    await opensAt(app, "the clip, saved song", size, async () => {
       const looked = await app.ctl("eval", "JSON.stringify({ text: document.getElementById('linea').innerText, laidOutFor: document.querySelector('[data-player-size]')?.dataset.playerSize ?? '' })");
       first = JSON.parse((looked.output as { value: string }).value);
     });
@@ -241,8 +246,8 @@ describe.skipIf(!chosen)("the opening", () => {
 
   test("what_comes_while_the_first_size_lands_is_the_first_screen", async () => {
     /** Another first screen, once the window is on its way to nothing playing's size. */
-    const changed = async (change: (app: ReturnType<typeof start>) => Promise<unknown>) => {
-      const app = start();
+    const changed = async (change: (app: ReturnType<typeof start>) => Promise<unknown>, settings?: object) => {
+      const app = start({ settings });
       expect(await app.answers()).toBe(true);
       expect((await app.ctl("hold", "--before")).code).toBe(0);
       expect(await until(async () => ((await app.ctl("hold")).output as { resizeHeld: boolean } | null)?.resizeHeld === true)).toBe(true);
@@ -251,9 +256,11 @@ describe.skipIf(!chosen)("the opening", () => {
       expect((await app.ctl("hold", "--end")).code).toBe(0);
       return app;
     };
-    const youtube = await changed((app) => app.ctl("player", "open"));
-    await opensAt(youtube, "YouTube mode, late", { width: PLAYER_DEFAULT_SIZE.width, height: besideHeight(PLAYER_DEFAULT_SIZE.width) });
-    expect(await surface(youtube)).toBe("youtube");
+    const { title, artist, durationMs } = THE_CURE;
+    const added = ["--id", "lineaplay01", "--title", title, "--channel", artist, "--duration", String(durationMs)];
+    const clip = await changed((app) => app.ctl("player", "choose", ...added), TWO_WITH_THE_CLIP);
+    await opensAt(clip, "the clip, late", { width: PLAYER_DEFAULT_SIZE.width, height: besideHeight(PLAYER_DEFAULT_SIZE.width) });
+    expect(await surface(clip)).toBe("youtube");
     const lyrics = await changed((app) => plays(app, THE_CURE));
     await opensAt(lyrics, "with lyrics, late", TALL);
     expect(await surface(lyrics)).toBe("column");
@@ -300,11 +307,10 @@ describe.skipIf(!chosen)("the opening", () => {
   }, 2 * HANG);
 
   test("a_page_that_never_is_ready_still_gets_its_window", async () => {
-    const app = start({ playing: SLOW_NO_LYRICS });
+    // The page waits for its resize, to nothing playing's size, before it can say it is ready.
+    const app = start();
     expect(await app.answers()).toBe(true);
-    // The page waits for its resize, to the YouTube mode's size, before it can say it is ready.
     expect((await app.ctl("hold", "--before")).code).toBe(0);
-    expect((await app.ctl("player", "open")).code).toBe(0);
     expect(await until(async () => (await app.look())?.visible === true)).toBe(true);
     const shownAfter = Date.now() - app.from;
     console.log(`MEASURE opening ${process.platform} page never ready: on screen after ${shownAfter} ms`);
