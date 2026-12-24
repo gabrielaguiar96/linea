@@ -265,10 +265,14 @@ const YT_ITEM = (videoId: string, title: string | null, durationMs: number | nul
   ...over,
 });
 
+/** A cover as YouTube Music names a song's square art (`pictureKind`). */
+const songArt = (cover: string) => `${cover}#=w544-h544-l90-rj`;
+
+/** A clip and two songs, so a list shows both shapes of picture. */
 const YT_QUEUE: QueueItem[] = [
   YT_ITEM("lineaplay01", "Gravity", 18_000, { thumbnailUrl: COVERS.dark }),
-  YT_ITEM("lineaplay02", "Let It In", 20_000, { thumbnailUrl: COVERS.ashes }),
-  YT_ITEM("lineaadvid1", "Space Camp", 30_000, { thumbnailUrl: COVERS.perAspera }),
+  YT_ITEM("lineaplay02", "Let It In", 20_000, { thumbnailUrl: songArt(COVERS.ashes) }),
+  YT_ITEM("lineaadvid1", "Space Camp", 30_000, { thumbnailUrl: songArt(COVERS.perAspera) }),
 ];
 
 /** A busca do YouTube Music: músicas e vídeos, na ordem dele, sem seções. A lista rola: o que a rolagem esconde não é medido. */
@@ -327,7 +331,7 @@ const YT_QUEUE_LIST: YouTubeFixture = {
     YT_ITEM("lineaplay02", "Saboteurs", 20_000, { thumbnailUrl: COVERS.standardDeviations }),
     YT_ITEM("lineaplay01", "Gravity", 20_000, { thumbnailUrl: COVERS.dark }),
     YT_ITEM("lineablock1", "The Key", 20_000, { unplayable: "embed-blocked", thumbnailUrl: COVERS.addressedToTheStars }),
-    YT_ITEM("lineaplay03", "Let It In", 20_000, { thumbnailUrl: COVERS.ashes }),
+    YT_ITEM("lineaplay03", "Let It In", 20_000, { thumbnailUrl: songArt(COVERS.ashes) }),
     YT_ITEM("dQw4w9WgXcQ", null, null, { from: "player" }),
   ],
 };
@@ -608,7 +612,7 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "youtube-beside-deep-pill": { ...BASE, ...DEEP, name: "youtube-beside-deep-pill", cover: COVERS.dark, surface: "youtube", sync: { status: "downloading-audio" }, youtube: YT_PLAYING },
   /** A superfície `youtube` alta: letra embaixo do vídeo (520×700). */
   "youtube-below-lyrics": { ...BASE, name: "youtube-below-lyrics", cover: COVERS.dark, surface: "youtube", lines: SONG_LINES, youtube: YT_PLAYING },
-  /** A busca com resultados (linhas soltas com miniatura de 128×72), ao lado do vídeo e embaixo dele (a mesma, na janela mínima). */
+  /** A busca com resultados (linhas soltas com a capa quadrada da música ou o quadro 16:9 do vídeo), ao lado do vídeo e embaixo dele (a mesma, na janela mínima). */
   "youtube-beside-search": { ...BASE, name: "youtube-beside-search", cover: COVERS.dark, surface: "youtube", youtube: YT_SEARCH },
   "youtube-below-search": { ...BASE, name: "youtube-below-search", cover: COVERS.dark, surface: "youtube", youtube: YT_SEARCH },
   /** Os estados da busca (tela 10): buscando, nada encontrado, sem rede e a busca mudou. */

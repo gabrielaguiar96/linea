@@ -2,13 +2,13 @@
 // regular window, the panel beside the video) the field starts 4 px under the bar, as drawn (lote 2, frame
 // 7: its top 52 px from the window's); under the video's strip it keeps the old column's 12 above. Then a
 // 36 px field, 10 below and 14 under the list wherever that leaves room for one whole result card, and a
-// compact row (6 below, 4 under the list, and 8 above under the strip) in the short panels (146 px at the
-// mode's 480 × 536 minimum; a short regular window), where the regular one would clip the first card.
+// compact row (6 below, 4 under the list, and 8 above under the strip) in the short panels (a short regular
+// window), where the regular one would clip the first card.
 import { LIST, SEARCH } from "../lib/look";
 import { THUMB } from "./thumb";
 
-/** A result card: the 128 × 72 thumbnail and its padding (`LIST.rowPadY`), 88 px. */
-export const RESULT_CARD_HEIGHT = THUMB.height + 2 * LIST.rowPadY;
+/** A result card: the 56 px picture and its padding (`LIST.rowPadY`), 68 px. */
+export const RESULT_CARD_HEIGHT = THUMB.song.height + 2 * LIST.rowPadY;
 
 export type FieldRow = { top: number; height: number; below: number; bottom: number };
 

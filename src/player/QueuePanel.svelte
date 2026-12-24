@@ -11,8 +11,8 @@
 
   /**
    * Linea's local queue, in loose rows on the window's background, in sections: "Played" (dimmed),
-   * "Now playing" and "Up next · N". Each row has its 128 × 72 thumbnail (the owner's decision of
-   * 2026-12-15; a thumbnail that starts playback is at least 120 × 70). The current item is lit; why an
+   * "Now playing" and "Up next · N". Each row has its picture, square for a song and 16:9 for a
+   * video (`thumb.ts`). The current item is lit; why an
    * item cannot play is said under it. Play, move up, move down and remove on every item. An item with
    * no title (one an older build found with the removed Data API search, whose metadata left the disk
    * when the queue was read) shows "YouTube video", its id and no thumbnail.
