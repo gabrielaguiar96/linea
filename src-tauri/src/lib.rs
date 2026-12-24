@@ -1,11 +1,14 @@
+mod app_exit;
 mod app_state;
 mod helpers;
+mod instance;
 mod log;
 mod media_commands;
 mod opening;
 mod player;
 mod pointer;
 mod settings;
+mod update;
 mod window;
 mod window_size;
 mod ytmusic;
@@ -18,6 +21,7 @@ use opening::{first_state, window_ready};
 use player::commands::{hide_main, music_open, player_add, player_choose, player_mode, player_place, player_prepare, player_queue, player_recording, player_search, player_video_seen};
 use settings::{get_settings, set_settings};
 use tauri::Manager;
+use update::{update_open_release, update_state};
 use window_size::{place_window, resize_window, stretch_window, window_now};
 use ytmusic::account::{music_sign_in, music_sign_in_cancel, music_sign_in_place, music_sign_out};
 use ytmusic::home::{music_home, music_home_more};
@@ -35,7 +39,10 @@ pub fn run() {
         log::startup_failed(&error);
         std::process::exit(1)
     });
-    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    let builder = tauri::Builder::default();
+    #[cfg(any(target_os = "linux", windows))]
+    let builder = instance::alone(builder);
+    let builder = builder.plugin(tauri_plugin_opener::init());
     #[cfg(target_os = "macos")]
     let builder = builder.on_web_content_process_terminate(|webview| {
         if let Some(engine) = &webview.state::<AppContext>().engine {
@@ -74,6 +81,8 @@ pub fn run() {
         music_sign_in_place,
         music_sign_out,
         player_video_seen,
+        update_state,
+        update_open_release,
         control::server::control_dom_reply
     ]);
     #[cfg(not(feature = "control"))]
@@ -105,7 +114,9 @@ pub fn run() {
         music_sign_in_cancel,
         music_sign_in_place,
         music_sign_out,
-        player_video_seen
+        player_video_seen,
+        update_state,
+        update_open_release
     ]);
     let app = builder
         .on_window_event(|window, event| {
@@ -127,6 +138,7 @@ pub fn run() {
             control::server::start_playing(&app.state::<AppContext>());
             player::window::build_main(app.handle())?;
             opening::show_anyway(app.handle());
+            update::start(app.handle())?;
             window::install_tray(app.handle());
             start_ticker(app.handle());
             #[cfg(unix)]
@@ -143,14 +155,12 @@ pub fn run() {
         control::background::prepare(&mut app);
         app
     };
-    // Every way out saves the player's position first (`player::window::before_exit`). That save is
+    // Every way out saves the player's position first (`app_exit`). That save is
     // the player's last: `YouTubePlayer::quit` closes its outbox for good, so nothing is saved after
     // it. Nothing here may call `api.prevent_exit()` on `ExitRequested`: the app would go on running
     // with every later save silently dropped.
     app.run(|app, event| {
-        if matches!(event, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
-            player::window::before_exit(app);
-        }
+        app_exit::on_run_event(app, &event);
         // The Dock's icon, or the app opened again: the window comes back (`window::hide_on_close` only hid it).
         #[cfg(target_os = "macos")]
         if matches!(event, tauri::RunEvent::Reopen { .. }) {

@@ -1,0 +1,12 @@
+{
+  "version": "@VERSION@",
+  "bundle": { "createUpdaterArtifacts": true },
+  "plugins": {
+    "updater": {
+      "pubkey": "@PUBKEY@",
+      "requireSignedVersion": true,
+      "endpoints": ["https://github.com/gabrielaguiar96/linea/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  }
+}

@@ -34,8 +34,16 @@ sys-locale = "0.3"
 tokio = { version = "1", features = ["fs", "macros", "rt", "signal", "sync", "time"] }
 # Links of the YouTube Music page (an ad's, the sign-in's help) open in the system browser.
 tauri-plugin-opener = "2"
+# New versions (update). The version its behaviour was read in: what it installs, how, and what it checks.
+tauri-plugin-updater = "2.14.1"
+# The package that waits for the app to end.
+tempfile = "3"
 # Control builds only: the control endpoint (control::server).
 tiny_http = { version = "0.12", optional = true }
+
+# One Linea at a time (instance.rs); on the Mac the system sees to it.
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+tauri-plugin-single-instance = "2.5.5"
 
 # How the YouTube Music page is drawn over Linea's (ytmusic::native), and in control builds the test's `window.open`
 # from that page, which comes from no gesture and must reach `on_new_window` (WebKitGTK blocks it by default,
@@ -54,14 +62,21 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "WKWebsiteDataStore", "WKWebsiteDataRecord"] }
 block2 = "0.6"
 objc2 = "0.6"
+# Control builds only: Cmd-Q's way out, for a test (app_exit::terminate).
+dispatch2 = { version = "0.3", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows-core = "0.62"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
+# Whether the app can be replaced where it is (update::rules).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+
 [features]
 # Control CLI (spec 7.4): development builds only, never in release.
-control = ["dep:tiny_http", "objc2-app-kit/NSApplication", "objc2-foundation/NSNotification", "objc2-foundation/NSOperation", "objc2-foundation/block2"]
-[dev-dependencies]
-tempfile = "3"
+control = ["dep:tiny_http", "dep:dispatch2", "objc2-app-kit/NSApplication", "objc2-foundation/NSNotification", "objc2-foundation/NSOperation", "objc2-foundation/block2"]

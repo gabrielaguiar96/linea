@@ -154,6 +154,14 @@ describe("buildRequest", () => {
     expect(buildRequest(["dom"])).toEqual({ method: "GET", path: "/__linea_control/dom" });
   });
 
+  test("update and quit", () => {
+    expect(buildRequest(["update"])).toEqual({ method: "GET", path: "/__linea_control/update" });
+    for (const asked of ["check", "restart", "open"]) expect(buildRequest(["update", asked])).toEqual({ method: "POST", path: `/__linea_control/update/${asked}` });
+    expect(buildRequest(["quit"])).toEqual({ method: "POST", path: "/__linea_control/quit" });
+    expect(buildRequest(["quit", "--as-system"])).toEqual({ method: "POST", path: "/__linea_control/quit?as=system" });
+    for (const wrong of [["update", "now"], ["update", "check", "now"], ["quit", "--now"]]) expect(() => buildRequest(wrong)).toThrow();
+  });
+
   test("unknown command throws", () => {
     expect(() => buildRequest(["dance"])).toThrow();
     expect(() => buildRequest(["fake", "--title", "only title"])).toThrow();
@@ -194,6 +202,14 @@ describe("run", () => {
     serve("loading");
     const out = await run(["wait", "--state", "found", "--timeout", "300"], { port: server!.port! });
     expect(out.code).toBe(1);
+  });
+
+  test("wait --update follows what the app says of a new version", async () => {
+    server = Bun.serve({ port: 0, fetch: (req) => (new URL(req.url).pathname === "/__linea_control/update" ? Response.json({ policy: "selfUpdate", status: "ready", version: "0.0.2" }) : new Response(null, { status: 404 })) });
+    const out = await run(["wait", "--update", "ready", "--timeout", "1000"], { port: server.port! });
+    expect(out).toEqual({ code: 0, output: { policy: "selfUpdate", status: "ready", version: "0.0.2" } });
+    expect((await run(["wait", "--update", "idle", "--timeout", "300"], { port: server.port! })).code).toBe(1);
+    await expect(run(["wait", "--update", "soon"], { port: server.port! })).rejects.toThrow();
   });
 
   test("wait --player follows the player's status", async () => {
