@@ -91,6 +91,9 @@ const shown = ({ length, shape }: Fade) => (length <= 0 ? 0 : shape.clear < 0 ? 
  */
 export function fadeAlong(from: Fade, to: Fade, at: number, away: number, linePx: number): Fade {
   if (at >= 1) return to;
+  const ink = linePx * INK_IN_EM;
+  // Too short a way for any ink to cross an end, or none at all.
+  if (away < ink) return fadeBetween(from, to, at);
   const [gone, left] = [away * at, away * (1 - at)];
   const [first, last] = [shown(from), shown(to)];
   const rest = (fade: Fade, share: number): Fade => (share < 1 ? { length: 0, shape: { ...fade.shape, clear: Math.max(0, fade.shape.clear) } } : fade);
@@ -98,7 +101,6 @@ export function fadeAlong(from: Fade, to: Fade, at: number, away: number, linePx
   const clear = base.length * base.shape.clear;
   const air = linePx * LYRICS.gapEm;
   const moved = Math.min(linePx * LYRICS.lineHeight, gone, left);
-  const ink = linePx * INK_IN_EM;
   const share = Math.min(first + gone / ink, last + left / ink);
   if (share < 1) {
     const ramp = Math.max(air, moved, base.length - clear);

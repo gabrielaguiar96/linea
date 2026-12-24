@@ -76,6 +76,19 @@ describe("the step from one line to the next", () => {
       });
     }
 
+    test("a_list_that_has_nowhere_to_go_still_passes_from_one_fade_to_the_other", () => {
+      // From the first line to the second the list stays, or barely moves, while an end's fade may come or go.
+      for (const away of [0, 5]) {
+        for (const [from, to] of [[none, melting], [melting, none]]) {
+          const ends = [0, 0.02, 0.5, 0.98, 1].map((at) => fadeAlong(from, to, at, away, LINE).length);
+          expect(Math.abs(ends[0] - from.length)).toBeLessThan(0.01);
+          expect(Math.abs(ends[1] - ends[0])).toBeLessThan(5);
+          expect(ends[2]).toBeCloseTo(36);
+          expect(Math.abs(ends[4] - ends[3])).toBeLessThan(5);
+        }
+      }
+    });
+
     test("a_step_that_ends_the_one_before_goes_on_from_its_fade", () => {
       for (const at of [0.02, 0.06, 0.3, 0.9, 0.97, 0.99]) {
         for (const [from, to] of [[none, melting], [melting, none]]) {
