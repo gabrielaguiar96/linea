@@ -52,7 +52,7 @@ describe.skipIf(!HAS_CHROME)("only the video, in a real browser", () => {
     before = (await browser.evaluate<string[]>(DRAWN))!;
     expect(before).toContain("chrome");
     await loads("lineaplay01", 1);
-    await linea("only(true, 10)");
+    await linea("only(true, 10, true)");
     await until("a frame", (s) => s.song?.frame === true);
     expect(await browser.evaluate<string[]>(DRAWN)).toEqual(["html5-video-container", "video"]);
     // Down to the corners, whatever the ancestor's transform.

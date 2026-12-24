@@ -57,6 +57,8 @@ const windowIs = windowIsWith(until, windowSize);
  *  size it had then. */
 const windowAt = (size: { width: number; height: number }) =>
   until(async () => {
+    // On its way between two forms it ends at the size of the one it goes to.
+    if ((await evaluate("String(!!document.getElementById('linea').style.width)")) === "true") return false;
     const now = await windowSize();
     if (now.width === size.width && now.height === size.height) return true;
     await ctlOk("window", "--size", `${size.width}x${size.height}`);
@@ -672,12 +674,13 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     expect(await windowAt({ width: 508, height: 600 })).toBe(true);
     expect(await surfaceIs("column")).toBe(true);
     let before: Scroller | null = null;
-    expect(await until(async () => (before = await scroller()) !== null && offAnchor(before) <= 2)).toBe(true);
+    // Laid out for this window, not for the one before it: from 530 px on the text is as wide as it gets.
+    expect(await until(async () => (before = await scroller()) !== null && before.width <= 508 && offAnchor(before) <= 2)).toBe(true);
     expect(await windowAt({ width: 636, height: 600 })).toBe(true);
     let after: Scroller | null = null;
     expect(await until(async () => (after = await scroller()) !== null && after.width > before!.width)).toBe(true);
-    // The follow lands on the next tick: give it the quiet time, then read where the line rests.
-    await until(async () => offAnchor((after = (await scroller())!)) <= 2, QUIET_MS);
+    // The follow lands on the next tick, and the line the edge hides fades: give them the quiet time, then read.
+    await until(async () => offAnchor((after = (await scroller())!)) <= 2 && hardCuts(after!.lines).length === 0, QUIET_MS);
     console.log(`MEASURE width-only resize ${process.platform}: ${JSON.stringify({ before: { ...before!, lines: undefined }, after: { ...after!, lines: undefined } })}`);
     // The resize moved the current line in its scroller (the lines above it rewrapped): else this proves nothing.
     expect(Math.abs(after!.offsetTop - before!.offsetTop)).toBeGreaterThan(2);

@@ -14,6 +14,7 @@ const asked = (surface: PlayingSurface, width: number, height: number, more: Par
   line: true,
   next: true,
   panel: false,
+  ad: false,
   ...more,
 });
 /** Each form at its own size. */
@@ -71,6 +72,27 @@ describe("where the pieces are", () => {
 
   test("a wide window with no room for its cover is a column", () => {
     expect(placesOf(asked("wide", 900, 300)).shown).toBe("column");
+  });
+
+  test("an ad is whole in every tall form, in the clip's place, the cover's or the lyrics', and the bar only says it", () => {
+    for (const panel of [false, true]) {
+      for (const [name, form] of Object.entries(FORMS)) {
+        const { ad, at, room } = placesOf({ ...form, ad: true, panel });
+        if (name === "bar") {
+          expect([ad, at.h]).toEqual([null, DOCK_DEFAULT_HEIGHT]);
+          continue;
+        }
+        expect(ad!.width).toBeGreaterThanOrEqual(name === "column" && panel ? 280 : 300);
+        expect(ad!.x >= 0 && ad!.y >= 0 && ad!.x + ad!.width <= at.w && ad!.y + ad!.height <= at.titleY).toBe(true);
+        // What is searched is never under it.
+        if (panel) expect(ad!.x + ad!.width <= room.x || ad!.y + ad!.height <= room.y).toBe(true);
+      }
+    }
+    const { at } = placesOf({ ...FORMS.column, ad: true });
+    expect(at.adW / at.adH).toBeCloseTo(16 / 9, 9);
+    // The lyrics wait where they are, out of sight; beside it they stay.
+    expect([at.lyrics, placesOf({ ...FORMS.wide, ad: true }).at.lyrics]).toEqual([0, 1]);
+    expect({ ...at, lyrics: 1 } as typeof at).toEqual(placesOf(FORMS.column).at);
   });
 
   test("on the way to the bar there is always a whole current line", () => {

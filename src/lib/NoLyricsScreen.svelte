@@ -1,6 +1,7 @@
 <!-- Origem: lyric-overlay-plus 346c2e17:src/lib/LyricsStates.svelte (o ramo "sem letra": a cópia por causa e o "Tentar de novo" só no travamento; agora a tela do mini-player, com a capa nítida, o progresso e o transporte) -->
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { type Snippet, onDestroy } from "svelte";
+  import { PagePlace } from "../player/pagePlace.svelte";
   import Backdrop from "./Backdrop.svelte";
   import { t } from "./i18n";
   import { BOTTOM_BLOCK, EMPTY_COVER, NO_LYRICS, SWITCH_MS, TOP_BAR, TOP_SCRIM } from "./look";
@@ -29,6 +30,7 @@
    * where the drawing leaves it, inside the block's 20/20/18 (`data-optic="bottom-block"`). With the retry
    * pill the room above the progress gives way first, down to `progressGapMin`, so the pill's case fits
    * 320 × 528, retrying or not.
+   * An ad takes the cover's place under the bar, or the search's top; the artist's line says there is one.
    * With `panel` (the bar's search), the search takes the cover's place and the spare height, from under
    * the bar down to the title: the text, the progress and the transport keep their order and their 20/20/18,
    * on the bottom margin, always shown.
@@ -48,6 +50,8 @@
     skipDisabled = false,
     onRetry = undefined,
     retrying = false,
+    ad = false,
+    offline = false,
     panel = undefined,
   }: {
     title: string;
@@ -67,8 +71,18 @@
     onRetry?: () => void;
     /** The pill's retry is running. */
     retrying?: boolean;
+    /** Linea's player says an ad plays. */
+    ad?: boolean;
+    /** The snapshot rig: nothing is invoked. */
+    offline?: boolean;
     panel?: Snippet;
   } = $props();
+
+  // svelte-ignore state_referenced_locally
+  const page = new PagePlace(() => ad, offline);
+  const adPlace = $derived({ x: 0, y: TOP_BAR.height, width: NO_LYRICS.cover, height: panel ? (NO_LYRICS.cover * 9) / 16 : NO_LYRICS.cover - TOP_BAR.height });
+  $effect(() => page.keep(adPlace, false));
+  onDestroy(() => page.destroy());
 
   const n = NO_LYRICS;
 
@@ -105,7 +119,7 @@
     <!-- The search takes the room the spare height had: from under the bar down to the title, with the
          text, the progress and the transport on the bottom margin, so a third result fits where the window
          is tall enough. -->
-    <div class="nls__stack" data-tauri-drag-region style:top="{TOP_BAR.height}px">
+    <div class="nls__stack" data-tauri-drag-region style:top="{TOP_BAR.height + (page.ad ? adPlace.height : 0)}px">
       <div class="nls__panel">{@render panel()}</div>
       <div
         class="nls__block"
@@ -147,6 +161,9 @@
     >
       {@render block()}
     </div>
+  {/if}
+  {#if page.ad}
+    <div class="nls__ad" style="top:{panel ? adPlace.y : 0}px;width:{adPlace.width}px;height:{panel ? adPlace.height : n.cover}px" data-ad-place data-tauri-drag-region></div>
   {/if}
 </div>
 
@@ -255,6 +272,11 @@
   }
   .nls__stack > .nls__block {
     flex: none;
+  }
+  .nls__ad {
+    position: absolute;
+    left: 0;
+    background: #000;
   }
   .nls__cover {
     top: 0;

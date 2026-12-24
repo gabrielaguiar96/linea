@@ -10,6 +10,7 @@
   import QueuePanel from "../player/QueuePanel.svelte";
   import SearchPanel from "../player/SearchPanel.svelte";
   import { videoFits } from "../player/layout";
+  import { PagePlace } from "../player/pagePlace.svelte";
   import { PAGE_FAILURES, UNPLAYABLE_REASONS, queueLead, videoAsked } from "../player/queue";
   import { SEARCH_FIELD } from "../player/searchFit";
   import { artworkDataUrl } from "./artwork";
@@ -47,6 +48,8 @@
    * - The lyrics are laid out at once as the form they go to draws them, and drawn, by a transform, where they were: what
    *   goes from one place to the other is the current line. Every form's text is as wide in em (`LYRICS.em`), so no line
    *   wraps again. In the bar the list hands its current line to the bar's own, at the same place and size.
+   * - An ad is never hidden: in the clip's place, in the cover's, or, in one column, where the lyrics wait. The bar, which
+   *   has no room for one, says there is one, as the artist's line does everywhere.
    * - Nothing sits over the video: no glass, scrim, drag area or control. The rectangles never overlap it.
    *
    * The App asks for a flight around the change it makes: `depart`, the change, `arrive`.
@@ -178,9 +181,13 @@
   const shownTitle = $derived(clip ? (fixture && item ? (item.title ?? t("youtubeVideo")) : title || item?.title || t("nothingPlaying")) : title);
   const shownDetail = $derived(note?.text ?? (clip && fixture && item ? (item.channel ?? "") : detail));
 
+  const adTold = $derived(player?.shown === true && player.ad);
+  // svelte-ignore state_referenced_locally
+  const page = new PagePlace(() => adTold, fixture);
+
   const currentLine = $derived(currentIndex >= 0 ? (lines[currentIndex] ?? null) : null);
   /** The bar's middle: the current line, the title with none, or that nothing plays. What the player has to say goes there too. */
-  const barNote = $derived(surface === "bar" && item?.unplayable ? t(UNPLAYABLE_REASONS[item.unplayable]) : surface === "bar" && status.status === "failed" && item !== null ? detail : null);
+  const barNote = $derived(surface === "bar" && item !== null && (item.unplayable || status.status === "failed" || adTold) ? detail : null);
   const center = $derived(dockCenter({ hasTrack, title, currentLine: barNote ?? currentLine?.text ?? null }));
   const barLine = $derived(barNote === null && center === "line" ? currentLine : null);
   const barNext = $derived(barNote === null ? nextLine : null);
@@ -199,6 +206,7 @@
       line: center === "line" || currentLine?.isInstrumental === true,
       next: hasTrack && barNext !== null,
       panel: panelOpen,
+      ad: page.ad,
     }),
   );
   const shown = $derived(placed.shown);
@@ -322,16 +330,14 @@
     clearTimeout(resting);
   });
 
-  // --- The clip ---
-  /** Where the YouTube Music page puts the video, while this is on the screen and stays. */
-  const videoPlace = $derived(still && flight === null && placed.player !== null && videoFits(placed.player.video) ? placed.player.video : null);
+  // --- The clip, and the ad wherever it goes ---
   $effect(() => {
-    const rect = videoPlace;
-    if (!fixture) void invoke("player_place", { rect: rect && { ...rect } }).catch(() => {});
+    const rect = still && flight === null && (!clip || (placed.ad !== null && videoFits(placed.ad))) ? placed.ad : null;
+    page.keep(rect, clip);
   });
-  onDestroy(() => {
-    if (!fixture) void invoke("player_place", { rect: null }).catch(() => {});
-  });
+  onDestroy(() => page.destroy());
+  /** The ad's place is drawn, under the page and on the way to the next form. */
+  const adShown = $derived(page.ad && (flight !== null || (!clip && placed.ad !== null)));
   /** The video's place is drawn: with the clip, and on the way from it. */
   const framed = $derived(clip || (flight !== null && at.clip > 0.01));
   /** The stay in the mode (Rust `PlayerState::session`): it keys the frame and is the frame's session. */
@@ -379,6 +385,7 @@
   const looksSharp = $derived(shown === "column" && flight === null);
   const sheet = $derived(Math.min(1, Math.max(0, at.sheet)));
   const coverFilter = $derived(sheet > 0.001 ? `blur(${SHARP_BACKDROP.blurPx * sheet}px) brightness(${1 - (1 - SHARP_BACKDROP.brightness) * sheet})` : undefined);
+  const listOpacity = $derived(at.bar > 0 || at.lyrics < 1 ? listAlpha(at.bar ?? 0) * Math.max(0, at.lyrics) : undefined);
   const pillShown = $derived(pill !== null && lines.length > 0 && !panelOpen && listShown);
   const expandLabel = $derived(expandTo === "twoColumn" ? t("expandWide") : t("expandColumn"));
   const progressLook = $derived(shown === "column" ? COLUMN_BLOCK.progress : PROGRESS);
@@ -445,6 +452,10 @@
     </div>
   {/if}
 
+  {#if adShown}
+    <div class="ad" style={boxOf(at.adX, at.adY, at.adW, at.adH)} style:border-radius={px(Math.max(0, at.adR))} style:opacity={at.bar > 0 ? chromeShown : undefined} data-ad-place data-tauri-drag-region></div>
+  {/if}
+
   <!-- The lyrics, their states, the queue or the search, in the form's own rectangle. -->
   {#if listShown && lay !== null}
     {@const room = panelOpen && flight === null ? placed.room : { x: at.lyricsX, y: at.lyricsY, width: at.lyricsW, height: at.lyricsH }}
@@ -454,7 +465,8 @@
       class:yt__panel={clip}
       class:is-beside={placed.player?.mode === "beside"}
       style={boxOf(room.x, room.y, room.width, room.height)}
-      style:opacity={at.bar > 0 ? listAlpha(at.bar) : undefined}
+      style:opacity={listOpacity}
+      style:visibility={listOpacity === 0 ? "hidden" : undefined}
       style:mask-image={melted}
       style:-webkit-mask-image={melted}
       role={clip ? "tabpanel" : undefined}
@@ -508,7 +520,7 @@
       {/if}
     </div>
     {#if pillShown && pill !== null}
-      <div class="lyrics__pill" style={boxOf(at.lyricsX, at.lyricsY, at.lyricsW, at.lyricsH)} style:opacity={at.bar > 0 ? listAlpha(at.bar) : undefined}>
+      <div class="lyrics__pill" style={boxOf(at.lyricsX, at.lyricsY, at.lyricsW, at.lyricsH)} style:opacity={listOpacity} style:visibility={listOpacity === 0 ? "hidden" : undefined}>
         <SyncPill text={pill.text} label={pill.label ?? null} percent={pill.percent ?? null} kind={pill.kind} top={at.pillY - at.lyricsY} left={at.pillX - at.lyricsX} right={lay.padX} sync />
       </div>
     {/if}
@@ -568,7 +580,7 @@
         data-content
         data-tauri-drag-region
       >
-        {#if barLine === null && currentLine?.isInstrumental}
+        {#if barNote === null && barLine === null && currentLine?.isInstrumental}
           <span class="bar-line__dots" data-tauri-drag-region><InstrumentalDots startMs={currentLine.timestampMs ?? 0} endsAtMs={lineEndsAtMs} positionMs={positionMs - offsetMs} /></span>
         {:else if words.length > 0}
           {#each wordPieces(words, wordIndex, "current") as piece, i (i)}<span style:color={WORD_TONE_COLORS[piece.tone]} data-contrast={wordMark("current", piece.tone)} data-tauri-drag-region>{piece.text}</span>{/each}
@@ -654,6 +666,10 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
+  }
+  .ad {
+    position: absolute;
+    background: #000;
   }
   .clip {
     position: absolute;
