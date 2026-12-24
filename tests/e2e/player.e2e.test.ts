@@ -194,7 +194,7 @@ async function windowAt(size: { width: number; height: number }): Promise<boolea
 }
 
 /** The mode's surface, read in one evaluation: the size its layout was computed from
- *  (`data-player-size`, from `bind:clientWidth/clientHeight`) and the page's inner size. */
+ *  (`data-player-size`) and the page's inner size. */
 const LAID_OUT = `JSON.stringify([document.querySelector('[data-player-size]')?.dataset.playerSize ?? '', innerWidth, innerHeight])`;
 const laidOutIs = (read: string, size: { width: number; height: number }) =>
   read === JSON.stringify([`${size.width}x${size.height}`, size.width, size.height]);

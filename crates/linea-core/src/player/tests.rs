@@ -3075,7 +3075,7 @@ fn failed_for(reason: &str) -> PlayerStatus {
 /// What the engine asks before it takes a silent page for a dead one.
 #[test]
 fn the_song_is_wanted_playing_from_the_play_to_the_pause_its_end_or_a_failure() {
-    let rig = Rig::new(queue_of(&["a"]));
+    let rig = Rig::new(Queue { current: Some(0), ..queue_of(&["a"]) });
     assert!(!rig.player.plays());
     rig.player.show();
     rig.player.frame_ready(rig.player.state().session);

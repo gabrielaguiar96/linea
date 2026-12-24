@@ -98,11 +98,21 @@ function start(options: { playing?: FakeLyrics; settings?: object; queue?: objec
   const stop = async () => {
     if (app.exitCode === null && app.signalCode === null) app.kill("SIGKILL");
     await app.exited;
-    for (const dir of [config, cache]) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    // The page's processes let go of their files in the config a moment after the app (Windows).
+    for (const dir of [config, cache]) expect(await until(async () => removed(dir), 20_000)).toBe(true);
   };
   const opened = { ctl, look, answers, watch, stop, from };
   apps.push(opened);
   return opened;
+}
+
+function removed(dir: string): boolean {
+  try {
+    rmSync(dir, { recursive: true, force: true });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function until(condition: () => Promise<boolean>, timeoutMs = HANG): Promise<boolean> {
