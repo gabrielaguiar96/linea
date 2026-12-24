@@ -10,6 +10,9 @@ use super::{SearchError, SearchResult};
 /// offers after the last track of a list.
 const SKIPPED_ENTRIES: [&str; 1] = ["automixPreviewVideoRenderer"];
 
+/// The most that is read of one answer: a radio has 50, a long list a few hundred.
+const MAX_SONGS: usize = 1_000;
+
 /// The songs and videos of a `next` answer, in its order. With `seed` (a radio), without that video, which
 /// the radio starts from; with `None`, every track of an album, a playlist or a mix. Live streams (no
 /// length) and podcast episodes are left out.
@@ -24,7 +27,7 @@ pub fn songs(answer: &Value, seed: Option<&str>) -> Result<Vec<SearchResult>, Se
     let entries = content["playlistPanelRenderer"]["contents"].as_array().ok_or(SearchError::Changed)?;
     let mut songs = Vec::new();
     let mut unknown = false;
-    for entry in entries {
+    for entry in entries.iter().take(MAX_SONGS) {
         let Some(renderer) = panel_in(entry) else {
             unknown |= !SKIPPED_ENTRIES.iter().any(|known| entry.get(*known).is_some());
             continue;

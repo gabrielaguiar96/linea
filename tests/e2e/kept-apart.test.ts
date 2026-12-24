@@ -11,6 +11,7 @@ test("only_nowhere_or_the_runs_own_config_is_apart_from_the_persons", () => {
     for (const folder of [join(config, "page"), beside]) mkdirSync(folder);
     expect(keptApart("nowhere", undefined)).toBe(true);
     expect(keptApart({ in: join(config, "page") }, config)).toBe(true);
+    expect(keptApart("store", config)).toBe(true);
     expect(keptApart({ in: beside }, config)).toBe(false);
     expect(keptApart({ in: null }, config)).toBe(false); // the system's place
     expect(keptApart(null, config)).toBe(false); // the webview did not say

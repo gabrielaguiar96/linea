@@ -16,7 +16,7 @@ pub struct Settings {
 
 /// `$LINEA_CONFIG_DIR`, else the user config dir: where everything the app keeps lives.
 pub fn config_dir() -> PathBuf {
-    std::env::var("LINEA_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|_| {
+    crate::app_state::own_config().unwrap_or_else(|| {
         ProjectDirs::from("app", "linea", "Linea")
             .map(|dirs| dirs.config_dir().to_path_buf())
             .unwrap_or_else(|| std::env::temp_dir().join("linea"))

@@ -10,6 +10,8 @@ mod radio;
 mod reading;
 pub mod storage;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use linea_core::player::{PlayerCommand, ReportedState};
@@ -29,8 +31,9 @@ pub use storage::Storage;
 /// the page's script, in one function, so that nothing but `window.__linea` is left in the page.
 const SCRIPT: &str = concat!("(() => {\n\"use strict\";\n", include_str!("song.js"), include_str!("page.js"), "})();\n");
 
-/// The page's own webview, which no capability names.
-pub const LABEL: &str = "youtube-music";
+/// The page's own webview, which no capability names: this and its number (`Worker::pages`). One that goes may still have
+/// something to say as the next one comes, and is told apart.
+const LABEL: &str = "youtube-music-";
 /// Whether the page is over Linea's screen, showing the video: a `bool`, only to `main`, at every change.
 pub const SEEN_EVENT: &str = "linea://video-seen";
 /// The video's corners: `VIDEO_RADIUS` of `src/player/layout.ts`.
@@ -41,8 +44,16 @@ const FIRST_SIZE: PhysicalSize<u32> = PhysicalSize::new(480, 270);
 const AWAY_X: f64 = -4000.0;
 /// The page gives up on an ask of its own after 10 s, and says so; one that says nothing at all is given up here.
 const ANSWER: Duration = Duration::from_secs(15);
-/// Each answer comes as a string of JSON, whatever the webview makes of an object. `null`: the page has no script of ours.
-const READ: &str = "JSON.stringify(window.__linea ? window.__linea.snapshot() : null)";
+/// The most that is taken of one snapshot: it is under 1 KB.
+const SNAPSHOT_BYTES: usize = 64 * 1024;
+/// The same of any other answer: the longest one measured, a Home, had 55 KB.
+const ANSWER_BYTES: usize = 2 * 1024 * 1024;
+
+/// `call` of the page's script, as a string of JSON, whatever the webview makes of an object. `null`: the page has no
+/// script of ours, as a document that is only starting.
+fn of_the_page(call: &str) -> String {
+    format!("(window.__linea ? window.__linea.{call} : null)")
+}
 
 /// Where the page is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,24 +64,28 @@ pub struct Site {
 
 /// The page's one owner. It is dropped by nobody: it lives as long as the app.
 #[derive(Clone)]
-pub struct Engine(mpsc::UnboundedSender<Order>);
+pub struct Engine(mpsc::UnboundedSender<Order>, Arc<AtomicBool>);
 
 enum Order {
     Event(Event),
     /// Of the page's webview `n`: of one that is gone it says nothing.
     Of(u64, Event),
-    Ask(String, oneshot::Sender<Option<Value>>),
+    Ask(String, oneshot::Sender<String>),
 }
 
 impl Engine {
-    /// Nothing opens yet: the page comes when the player waits for it (`YouTubePlayer::awaits`).
+    /// Nothing opens yet: the page comes when the player waits for it (`Wants::awaits`).
     pub fn start(app: &AppHandle, site: Site) -> Engine {
         let (orders, inbox) = mpsc::unbounded_channel();
-        let engine = Engine(orders);
-        tauri::async_runtime::spawn(radio::keep(app.clone(), engine.clone()));
+        let engine = Engine(orders, Arc::default());
         let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: FIRST_SIZE, scale: 1.0, #[cfg(target_os = "linux")] apart: false, driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }), site };
         tauri::async_runtime::spawn(worker.run(inbox));
         engine
+    }
+
+    /// Whether the page is over Linea's screen now ([`SEEN_EVENT`] says when it changes).
+    pub fn video_seen(&self) -> bool {
+        self.1.load(Ordering::SeqCst)
     }
 
     /// The player's orders, but `Show`. Never waits: the player may be asked from any thread.
@@ -93,11 +108,21 @@ impl Engine {
         self.event(Event::Seen);
     }
 
+    /// The scale of its window's monitor changed.
+    pub fn rescaled(&self) {
+        self.event(Event::Rescaled);
+    }
+
+    /// The player waits for the page from now on (`Wants::awaits`).
+    pub fn awaited(&self) {
+        self.event(Event::Awaited);
+    }
+
     /// The process of a webview of the app is gone (macOS).
     #[cfg(target_os = "macos")]
     pub fn ended(&self, webview: &Webview) {
-        if webview.label() == LABEL {
-            self.event(Event::Ended);
+        if let Some(number) = number_of(webview.label()) {
+            let _ = self.0.send(Order::Of(number, Event::Ended));
         }
     }
 
@@ -105,9 +130,9 @@ impl Engine {
     /// failed, or the page is gone.
     async fn answer(&self, call: &str) -> Option<Value> {
         let all = async {
-            let n = self.ask(&format!("window.__linea.{call}")).await?.as_u64()?;
+            let n = self.ask(&of_the_page(call)).await?.as_u64()?;
             loop {
-                let mut one = self.ask(&format!("window.__linea.answers({n})")).await?;
+                let mut one = self.ask(&of_the_page(&format!("answers({n})"))).await?;
                 match one["state"].as_str()? {
                     "waiting" => tokio::time::sleep(Duration::from_millis(READ_MS)).await,
                     "done" => return Some(one["answer"].take()),
@@ -123,7 +148,7 @@ impl Engine {
     pub async fn ask(&self, expression: &str) -> Option<Value> {
         let (tx, answer) = oneshot::channel();
         self.0.send(Order::Ask(format!("JSON.stringify({expression})"), tx)).ok()?;
-        answer.await.ok()?
+        value_of(&answer.await.ok()?, ANSWER_BYTES)
     }
 
     fn event(&self, event: Event) {
@@ -131,9 +156,26 @@ impl Engine {
     }
 }
 
-/// The JSON of the string that `JSON.stringify` made in the page, which came as JSON itself.
-fn value_of(answer: &str) -> Option<Value> {
+/// The JSON of the string that `JSON.stringify` made in the page, which came as JSON itself. `None` for one longer than
+/// `most` bytes: it is not read at all.
+fn value_of(answer: &str, most: usize) -> Option<Value> {
+    if answer.len() > most {
+        tracing::warn!(bytes = answer.len(), most, "the YouTube Music page said too much: not read");
+        return None;
+    }
     serde_json::from_str(&serde_json::from_str::<String>(answer).ok()?).ok()
+}
+
+/// The number of the page whose webview has this `label`; `None` for a webview that is no page.
+#[cfg(any(test, feature = "control", target_os = "macos"))]
+fn number_of(label: &str) -> Option<u64> {
+    label.strip_prefix(LABEL)?.parse().ok()
+}
+
+/// The page's webview now. One that closes may be there for a moment more.
+#[cfg(feature = "control")]
+pub fn page(app: &AppHandle) -> Option<Webview> {
+    app.webviews().into_iter().filter_map(|(label, page)| Some((number_of(&label)?, page))).max_by_key(|(number, _)| *number).map(|(_, page)| page)
 }
 
 /// Everything that touches the page, one thing at a time.
@@ -209,15 +251,18 @@ impl Worker {
                     }
                     None => return,
                 },
-                _ = ticks.tick() => Event::Tick,
+                _ = ticks.tick(), if self.driver.listens() => Event::Tick,
             };
             let app = self.app.clone();
             let Some(context) = app.try_state::<AppContext>() else { continue }; // the app is starting
-            if matches!(event, Event::Tick | Event::Place(_)) {
+            if matches!(event, Event::Tick | Event::Place(_) | Event::Rescaled) {
                 self.scale = app.get_window("main").and_then(|window| window.scale_factor().ok()).unwrap_or(self.scale);
             }
-            let now = Now { ms: u64::try_from(born.elapsed().as_millis()).unwrap_or(u64::MAX), wall_ms: linea_core::playback::now_ms(), plays: context.player.plays(), awaits: context.player.awaits(), scale: self.scale };
+            let now = Now { ms: u64::try_from(born.elapsed().as_millis()).unwrap_or(u64::MAX), wall_ms: linea_core::playback::now_ms(), wants: context.player.wants(), scale: self.scale };
             self.times.event(&event);
+            if event == Event::Tick {
+                radio::keep(&app, &self.engine);
+            }
             for effect in self.driver.on(event, now) {
                 self.times.effect(&effect);
                 self.act(effect, &context);
@@ -238,12 +283,12 @@ impl Worker {
             }
             Effect::Read(turn) => {
                 let (tx, answer) = oneshot::channel();
-                self.eval(READ.into(), tx);
+                self.eval(format!("JSON.stringify({})", of_the_page("snapshot()")), tx);
                 let engine = self.engine.clone();
                 tauri::async_runtime::spawn(async move {
                     // No answer at all is not one: the driver counts for how long.
                     let Ok(answer) = answer.await else { return };
-                    engine.event(Event::Answer { turn, page: answer.and_then(|page| serde_json::from_value(page).ok()) });
+                    engine.event(Event::Answer { turn, page: value_of(&answer, SNAPSHOT_BYTES).and_then(|page| serde_json::from_value(page).ok()) });
                 });
             }
             Effect::Tell(words) => {
@@ -252,6 +297,7 @@ impl Worker {
                 }
             }
             Effect::Move(bounds) => {
+                self.engine.1.store(bounds.is_some(), Ordering::SeqCst); // before it is told: who asks after is not behind
                 let _ = self.app.emit_to("main", SEEN_EVENT, bounds.is_some());
                 if let Some(Err(error)) = self.page.as_ref().map(|page| page.set_bounds(self.rect_at(bounds))) {
                     tracing::warn!(%error, "the YouTube Music page did not move");
@@ -280,13 +326,13 @@ impl Worker {
         tauri::Rect { position, size: Size::from(size) }
     }
 
-    /// A script whose value is a string of JSON.
-    fn eval(&self, script: String, answer: oneshot::Sender<Option<Value>>) {
+    /// A script whose value is a string of JSON. It comes on the main thread, and is read by whoever waits for it, on theirs.
+    fn eval(&self, script: String, answer: oneshot::Sender<String>) {
         let Some(page) = &self.page else { return };
         let answer = std::sync::Mutex::new(Some(answer));
         let _ = page.eval_with_callback(script, move |value| {
             if let Some(answer) = answer.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                let _ = answer.send(value_of(&value));
+                let _ = answer.send(value);
             }
         });
     }
@@ -308,7 +354,7 @@ impl Worker {
         let number = self.pages;
         let window = self.app.get_window("main").ok_or(tauri::Error::WindowNotFound)?;
         let engine = self.engine.clone();
-        let builder = WebviewBuilder::new(LABEL, WebviewUrl::External(home))
+        let builder = WebviewBuilder::new(format!("{LABEL}{number}"), WebviewUrl::External(home))
             .initialization_script(format!("window.__LINEA_ORIGIN = {};\n{SCRIPT}", Value::from(self.site.origin.as_str())))
             .transparent(true)
             // The person may be typing in Linea's search.
@@ -364,11 +410,33 @@ mod tests {
 
     #[test]
     fn an_answer_is_the_json_of_a_string_of_json() {
-        assert_eq!(value_of(r#""{\"ready\":true}""#), Some(serde_json::json!({ "ready": true })));
-        assert_eq!(value_of(r#""null""#), Some(Value::Null));
+        assert_eq!(value_of(r#""{\"ready\":true}""#, 64), Some(serde_json::json!({ "ready": true })));
+        assert_eq!(value_of(r#""null""#, 64), Some(Value::Null));
         for odd in ["", "null", "{}", r#""{""#] {
-            assert_eq!(value_of(odd), None, "{odd}");
+            assert_eq!(value_of(odd, 64), None, "{odd}");
         }
+    }
+
+    #[test]
+    fn an_answer_too_long_is_none() {
+        let long = format!("{:?}", format!("{:?}", "a".repeat(100)));
+        assert_eq!(value_of(&long, long.len()), Some(Value::from("a".repeat(100))));
+        assert_eq!(value_of(&long, long.len() - 1), None);
+    }
+
+    #[test]
+    fn each_page_has_a_label_of_its_own_and_no_capability_names_any() {
+        assert_eq!(number_of(&format!("{LABEL}12")), Some(12));
+        for other in ["main", "youtube-music", "youtube-music-", "youtube-music-x"] {
+            assert_eq!(number_of(other), None, "{other}");
+        }
+        let capability: Value = serde_json::from_str(include_str!("../../capabilities/default.json")).unwrap();
+        assert_eq!((&capability["webviews"], &capability["windows"]), (&serde_json::json!(["main"]), &Value::Null));
+    }
+
+    #[test]
+    fn a_page_with_no_script_of_ours_says_null_at_once() {
+        assert_eq!(of_the_page("answers(3)"), "(window.__linea ? window.__linea.answers(3) : null)");
     }
 
     #[test]

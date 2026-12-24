@@ -86,11 +86,15 @@ impl PlayerEnds {
         Ok(Self::youtube(Storage::of(own_config().as_deref())))
     }
 
-    /// Control builds: `LINEA_YT_FAKE`, `LINEA_YTMUSIC_URL` and `LINEA_INNERTUBE_URL`, read once.
+    /// Control builds: `LINEA_YT_FAKE`, `LINEA_YTMUSIC_URL`, `LINEA_INNERTUBE_URL` and, on macOS,
+    /// `LINEA_YTMUSIC_STORED`, read once.
     #[cfg(feature = "control")]
     fn of_process() -> std::io::Result<Self> {
         let env = |name: &str| std::env::var(name).ok();
-        Self::from_env(env("LINEA_YT_FAKE").as_deref(), env("LINEA_YTMUSIC_URL").as_deref(), env("LINEA_INNERTUBE_URL").as_deref(), Storage::of(own_config().as_deref())).map_err(std::io::Error::other)
+        let storage = Storage::of(own_config().as_deref());
+        #[cfg(target_os = "macos")]
+        let storage = if env("LINEA_YTMUSIC_STORED").as_deref() == Some("1") { storage.stored() } else { storage };
+        Self::from_env(env("LINEA_YT_FAKE").as_deref(), env("LINEA_YTMUSIC_URL").as_deref(), env("LINEA_INNERTUBE_URL").as_deref(), storage).map_err(std::io::Error::other)
     }
 
     #[cfg(any(test, not(feature = "control")))]
@@ -121,8 +125,8 @@ impl PlayerEnds {
 }
 
 /// `$LINEA_CONFIG_DIR`, when this app was given a config of its own.
-fn own_config() -> Option<std::path::PathBuf> {
-    std::env::var_os("LINEA_CONFIG_DIR").map(Into::into)
+pub fn own_config() -> Option<PathBuf> {
+    linea_core::given_dir("LINEA_CONFIG_DIR")
 }
 
 /// The player's commands: `Show` shows the window; the rest go to the `engine`, or with none to the page of `main`,
@@ -148,15 +152,18 @@ impl AppContext {
             Plays::Page(site) => Some(Engine::start(app, site.clone())),
             Plays::Frame(_) => None,
         };
-        let context = Self::assemble(player_sink(app.clone(), engine.clone()), store::queue_path(), store::legacy_key_path(), linea_media::system_source(), ends)?;
+        let waits = engine.clone();
+        let waits = Arc::new(move || waits.iter().for_each(Engine::awaited));
+        let context = Self::assemble(player_sink(app.clone(), engine.clone()), waits, store::queue_path(), store::legacy_key_path(), linea_media::system_source(), ends)?;
         Ok(Self { engine, ..context })
     }
 
-    /// The context over `sink`, the queue file and the platform's `system` source. The saved queue
+    /// The context over `sink` and `waits` (`YouTubePlayer::whose_wait_is_told_to`), the queue file and the platform's `system` source. The saved queue
     /// is read once (an older build's Data API items without their metadata, written back) before
     /// the player gets it, and the Data API key an older build saved at `legacy_key` is deleted.
     fn assemble(
         sink: Arc<dyn Fn(PlayerCommand) + Send + Sync>,
+        waits: Arc<dyn Fn() + Send + Sync>,
         queue_path: PathBuf,
         legacy_key: PathBuf,
         system: Option<Arc<dyn NowPlayingSource>>,
@@ -170,7 +177,7 @@ impl AppContext {
             }
         });
         let player = YouTubePlayer::new(queue, sink, persist);
-        let player = Arc::new(if matches!(ends.plays, Plays::Page(_)) { player.that_gives_up() } else { player });
+        let player = Arc::new(if matches!(ends.plays, Plays::Page(_)) { player.that_gives_up().whose_wait_is_told_to(waits) } else { player });
         let frame = match ends.plays {
             Plays::Page(_) => None,
             Plays::Frame(api) => Some(
@@ -551,7 +558,7 @@ mod tests {
         use crate::player::commands::config_of;
         let dir = tempfile::tempdir().unwrap();
         let ends = PlayerEnds::from_env(Some("1"), None, None, Storage::Person).unwrap();
-        let context = AppContext::assemble(Arc::new(|_| {}), dir.path().join("queue.json"), dir.path().join("youtube-api-key"), None, ends).expect("the context");
+        let context = AppContext::assemble(Arc::new(|_| {}), Arc::new(|| {}), dir.path().join("queue.json"), dir.path().join("youtube-api-key"), None, ends).expect("the context");
         assert!(config_of(&context).expect("a frame").fake);
         assert_eq!(config_of(&context_in(dir.path())), None);
     }
@@ -571,7 +578,7 @@ mod tests {
     /// The app's context over the files in `dir`, with no system source and a sink that drops every
     /// command.
     fn context_in(dir: &Path) -> AppContext {
-        AppContext::assemble(Arc::new(|_| {}), dir.join("queue.json"), dir.join("youtube-api-key"), None, PlayerEnds::youtube(Storage::Person)).expect("the context")
+        AppContext::assemble(Arc::new(|_| {}), Arc::new(|| {}), dir.join("queue.json"), dir.join("youtube-api-key"), None, PlayerEnds::youtube(Storage::Person)).expect("the context")
     }
 
     /// An older build's Data API key, saved in the config dir, is deleted at startup, and nothing
@@ -687,7 +694,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let system = Arc::new(SystemPlayer::default());
         let source: Arc<dyn NowPlayingSource> = system.clone();
-        let context = AppContext::assemble(Arc::new(|_| {}), dir.path().join("queue.json"), dir.path().join("youtube-api-key"), Some(source), PlayerEnds::youtube(Storage::Person))
+        let context = AppContext::assemble(Arc::new(|_| {}), Arc::new(|| {}), dir.path().join("queue.json"), dir.path().join("youtube-api-key"), Some(source), PlayerEnds::youtube(Storage::Person))
             .expect("the context");
         let play_system = || *system.playing.lock().unwrap() = true;
         let pauses = || system.acted.lock().unwrap().iter().filter(|action| **action == PlaybackAction::Pause).count();
@@ -810,7 +817,7 @@ mod tests {
         use std::io::{Read, Write};
         let dir = tempfile::tempdir().unwrap();
         let ends = PlayerEnds { plays: Plays::Frame(FrameApi::YouTube), ..PlayerEnds::youtube(Storage::Person) };
-        let context = AppContext::assemble(Arc::new(|_| {}), dir.path().join("queue.json"), dir.path().join("youtube-api-key"), None, ends).expect("the context");
+        let context = AppContext::assemble(Arc::new(|_| {}), Arc::new(|| {}), dir.path().join("queue.json"), dir.path().join("youtube-api-key"), None, ends).expect("the context");
         let frame = context.frame.as_ref().expect("a frame");
         let port = frame.port();
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connect");
@@ -872,6 +879,7 @@ mod tests {
         let recorder = sent.clone();
         let next = AppContext::assemble(
             Arc::new(move |command| recorder.lock().unwrap().push(command)),
+            Arc::new(|| {}),
             dir.path().join("queue.json"),
             dir.path().join("youtube-api-key"),
             None,

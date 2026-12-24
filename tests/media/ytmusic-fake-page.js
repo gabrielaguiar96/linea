@@ -82,7 +82,9 @@
   if (fake.signedIn) nav.append(make("ytmusic-settings-button", "account", fake.accountName));
   app.append(nav, browse, ...holders);
   const root = make("div", "html5-video-player");
-  root.id = "movie_player";
+  if (fake.playerAtMs === 0) root.id = "movie_player";
+  else setTimeout(() => (root.id = "movie_player"), fake.playerAtMs);
+  if (fake.reloadsAtMs !== null) setTimeout(() => location.reload(), fake.reloadsAtMs);
   const box = make("div", "html5-video-container");
   const video = make("video");
   const skip = make("button", "ytp-ad-skip-button", "Pular anúncio");
@@ -142,8 +144,10 @@
   const stream = () => fetch("/fake/stream").then((answer) => {
     if (!answer.ok) throw new Error("no network");
   });
-  /** With `real`, a tone the system hears and shows: it plays from the first load on, as far as a test needs it. */
+  /** With `real`, a tone the system hears and shows: it plays from the first load on, as far as a test needs it. In the
+   *  document, as the real page's media is. */
   const tone = fake.real ? Object.assign(document.createElement("audio"), { src: "/tone.wav", loop: true }) : null;
+  if (tone) document.body.append(tone);
   const position = () => (since === null ? base : Math.min(current.durationS, base + ((Date.now() - since) / 1000) * rate));
   const hold = () => {
     if (since === null) return;

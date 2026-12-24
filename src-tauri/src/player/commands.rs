@@ -142,6 +142,12 @@ pub fn config_of(context: &AppContext) -> Option<PlayerConfig> {
     Some(PlayerConfig { frame_url: frame.url(), frame_origin: format!("http://localhost:{}", frame.port()), fake: frame.is_fake() })
 }
 
+/// Whether the YouTube Music page shows the video now: what `linea://video-seen` said last, for a screen that comes after.
+#[tauri::command]
+pub fn player_video_seen(context: State<'_, AppContext>) -> bool {
+    context.engine.as_ref().is_some_and(crate::ytmusic::Engine::video_seen)
+}
+
 /// Where the page of `main` keeps the video now, in its own pixels; `null`: nowhere.
 #[tauri::command]
 pub fn player_place(context: State<'_, AppContext>, rect: Option<Rect>) {

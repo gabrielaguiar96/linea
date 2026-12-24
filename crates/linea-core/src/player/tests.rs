@@ -917,10 +917,10 @@ fn quit_saves_where_the_video_was_while_another_thread_delivers() {
     let seeking = { let player = player.clone(); std::thread::spawn(move || player.act(PlaybackAction::Seek(70_000), T)) };
     entered.recv().unwrap();
     player.quit();
-    assert_eq!(saved.lock().unwrap().last().unwrap().position_ms, 60_000, "on disk when quit returns");
+    assert_eq!(saved.lock().unwrap().last().unwrap().position_ms, 70_000, "where it was asked to be, on disk when quit returns");
     release_tx.send(()).unwrap();
     seeking.join().unwrap();
-    assert_eq!(saved.lock().unwrap().last().unwrap().position_ms, 60_000, "and still the last save");
+    assert_eq!(saved.lock().unwrap().last().unwrap().position_ms, 70_000, "and still the last save");
 }
 
 #[test]
@@ -1901,9 +1901,12 @@ fn the_radio_is_not_asked_for_with_the_mode_closed_or_nothing_in_the_queue() {
     let rig = Rig::new(queue_with(&["a"], 0, Some(0)));
     assert_eq!(rig.player.take_radio_request(), None, "closed");
     rig.player.show();
+    assert_eq!(rig.player.take_radio_request(), None, "nobody can answer yet");
+    rig.player.frame_ready(rig.player.state().session);
     assert_eq!(seed_asked(&rig).as_deref(), Some("a"));
     let rig = Rig::new(Queue::default());
     rig.player.show();
+    rig.player.frame_ready(rig.player.state().session);
     assert_eq!(rig.player.take_radio_request(), None, "no seed");
 }
 
@@ -2018,6 +2021,7 @@ fn closing_the_mode_forgets_the_radio_on_its_way() {
         close(&rig.player);
         assert_eq!(rig.player.state().radio, RadioStatus::Idle);
         rig.player.show();
+        rig.player.frame_ready(rig.player.state().session);
         assert_eq!(seed_asked(&rig).as_deref(), Some("a"));
     }
 }
@@ -2039,6 +2043,7 @@ fn a_late_answer_is_not_the_one_to_a_new_request_for_the_same_song() {
             forget(&rig.player);
             rig.player.set_autoplay(true);
             rig.player.show();
+            rig.player.frame_ready(rig.player.state().session);
             let second = rig.player.take_radio_request().unwrap();
             assert_eq!((first.seed.as_str(), second.seed.as_str()), ("a", "a"));
             rig.player.radio(first.id, late);
@@ -3076,25 +3081,25 @@ fn failed_for(reason: &str) -> PlayerStatus {
 #[test]
 fn the_song_is_wanted_playing_from_the_play_to_the_pause_its_end_or_a_failure() {
     let rig = Rig::new(Queue { current: Some(0), ..queue_of(&["a"]) });
-    assert!(!rig.player.plays());
+    assert!(!rig.player.wants().plays);
     rig.player.show();
     rig.player.frame_ready(rig.player.state().session);
-    assert!(!rig.player.plays(), "cued where it was left");
+    assert!(!rig.player.wants().plays, "cued where it was left");
     rig.player.act(PlaybackAction::Play, T);
-    assert!(rig.player.plays(), "before it sounds");
+    assert!(rig.player.wants().plays, "before it sounds");
     rig.player.act(PlaybackAction::Pause, T);
-    assert!(!rig.player.plays());
+    assert!(!rig.player.wants().plays);
     let rig = playing(&["a"], 0);
-    assert!(rig.player.plays());
+    assert!(rig.player.wants().plays);
     rig.at(T + 5_000);
     rig.player.report(report("a", ReportedState::Paused, 5_000, T + 5_000));
-    assert!(!rig.player.plays(), "paused by the page itself");
+    assert!(!rig.player.wants().plays, "paused by the page itself");
     let rig = playing(&["a"], 0);
     rig.player.report(report("a", ReportedState::Ended, 200_000, T));
-    assert!(!rig.player.plays());
+    assert!(!rig.player.wants().plays);
     let rig = playing(&["a"], 0);
     rig.player.fail(Some(rig.last_id()), "ytmusic-crashed");
-    assert!(!rig.player.plays());
+    assert!(!rig.player.wants().plays);
 }
 
 #[test]
@@ -3110,40 +3115,40 @@ fn an_engine_that_fails_stops_the_song_where_it_last_was_and_a_play_goes_on_from
     assert_eq!((now.position_ms, now.playing), (10_000, false), "not 10 s ahead: the player died with its last word");
     assert_eq!(rig.saved.lock().unwrap().last().unwrap().position_ms, 10_000);
     // Nobody waits for it, and one that comes up by itself starts nothing.
-    assert_eq!(rig.player.awaits(), None);
+    assert_eq!(rig.player.wants().awaits, None);
     rig.player.frame_ready(session);
     assert_eq!(rig.take(), []);
     // "Try again": it is waited for, and the song goes on.
     assert!(rig.player.act(PlaybackAction::Play, T));
-    assert_eq!((rig.player.awaits(), rig.player.state().status), (Some(session), PlayerStatus::Loading));
+    assert_eq!((rig.player.wants().awaits, rig.player.state().status), (Some(session), PlayerStatus::Loading));
     rig.player.frame_ready(session);
     assert_eq!(rig.take(), [load("a", true, 10_000)]);
-    assert_eq!(rig.player.awaits(), None);
+    assert_eq!(rig.player.wants().awaits, None);
 }
 
 #[test]
 fn an_engine_that_never_came_up_fails_too() {
     let queue = Queue { current: Some(1), position_ms: 42_000, ..queue_of(&["a", "b"]) };
     let rig = Rig::new(queue);
-    assert_eq!(rig.player.awaits(), None, "the mode is closed");
+    assert_eq!(rig.player.wants().awaits, None, "the mode is closed");
     rig.player.show();
     let session = rig.player.state().session;
-    assert_eq!(rig.player.awaits(), Some(session));
+    assert_eq!(rig.player.wants().awaits, Some(session));
     rig.player.queue(QueueOp::Play { index: 0 });
     rig.player.fail(None, "ytmusic-offline");
-    assert_eq!((rig.player.state().status, rig.player.awaits()), (failed_for("ytmusic-offline"), None));
+    assert_eq!((rig.player.state().status, rig.player.wants().awaits), (failed_for("ytmusic-offline"), None));
     rig.player.fail(None, "ytmusic-changed");
     assert_eq!(rig.player.state().status, failed_for("ytmusic-offline"), "one failure is told once");
     // Another song is another try.
     rig.player.queue(QueueOp::Play { index: 1 });
-    assert_eq!(rig.player.awaits(), Some(session));
+    assert_eq!(rig.player.wants().awaits, Some(session));
     rig.player.frame_ready(session);
     assert_eq!(rig.take(), [PlayerCommand::Show, load("b", true, 0)]);
     // And so is another stay.
     rig.player.fail(Some(rig.last_id()), "ytmusic-changed");
     rig.player.leave();
     rig.player.show();
-    assert_eq!(rig.player.awaits(), Some(session + 1));
+    assert_eq!(rig.player.wants().awaits, Some(session + 1));
 }
 
 #[test]
@@ -3151,9 +3156,9 @@ fn an_engine_that_fails_with_nothing_to_play_says_nothing() {
     let rig = Rig::new(Queue::default());
     rig.player.show();
     rig.player.fail(None, "ytmusic-offline");
-    assert_eq!((rig.player.state().status, rig.player.awaits()), (PlayerStatus::Idle, None));
+    assert_eq!((rig.player.state().status, rig.player.wants().awaits), (PlayerStatus::Idle, None));
     rig.player.add(vec![item("a")], false, true);
-    assert!(rig.player.awaits().is_some(), "the song asks for it again");
+    assert!(rig.player.wants().awaits.is_some(), "the song asks for it again");
 }
 
 #[test]
@@ -3197,4 +3202,131 @@ fn a_player_lost_at_the_end_of_the_queue_waits_at_the_songs_start() {
     assert_eq!(rig.player.state().status, PlayerStatus::Ended);
     rig.player.reload(rig.last_id());
     assert_eq!(rig.take(), [load("a", false, 0)]);
+}
+
+#[test]
+fn a_seek_the_player_never_did_holds_through_its_loss() {
+    // Paused: the clock is there at once, and the song comes back there.
+    let paused = || {
+        let rig = playing(&["a", "b"], 0);
+        rig.player.act(PlaybackAction::Pause, T);
+        rig.player.report(report("a", ReportedState::Paused, 12_000, T + 100));
+        rig.at(T + 1_000);
+        assert!(rig.player.act(PlaybackAction::Seek(45_000), T));
+        rig.take();
+        rig
+    };
+    let rig = paused();
+    assert_eq!(rig.player.current().unwrap().position_ms, 45_000);
+    assert_eq!(rig.saved.lock().unwrap().last().unwrap().position_ms, 45_000);
+    rig.player.reload(rig.last_id());
+    assert_eq!(rig.take(), [load("a", false, 45_000)]);
+    // Read before the seek, a report says nothing of it.
+    let rig = paused();
+    rig.player.report(report("a", ReportedState::Paused, 12_000, T + 900));
+    rig.player.reload(rig.last_id());
+    assert_eq!(rig.take(), [load("a", false, 45_000)]);
+    // Lost again before it is there, and once more.
+    rig.player.reload(rig.last_id());
+    assert_eq!(rig.take(), [load("a", false, 45_000)]);
+    // Read after it, the player's word is what counts.
+    let rig = paused();
+    rig.player.report(report("a", ReportedState::Paused, 44_800, T + 1_100));
+    rig.player.reload(rig.last_id());
+    assert_eq!(rig.take(), [load("a", false, 44_800)]);
+    // Playing, with the page on its way back; and a failure keeps the place too.
+    let rig = playing(&["a", "b"], 0);
+    rig.player.reload(rig.last_id());
+    rig.at(T + 1_000);
+    rig.player.act(PlaybackAction::Seek(45_000), T);
+    rig.take();
+    rig.player.reload(rig.last_id());
+    assert_eq!(rig.take(), [load("a", true, 45_000)]);
+    rig.player.act(PlaybackAction::Seek(50_000), T);
+    rig.player.fail(Some(rig.last_id()), "ytmusic-crashed");
+    rig.player.act(PlaybackAction::Play, T);
+    rig.take();
+    rig.player.frame_ready(rig.player.state().session);
+    assert_eq!(rig.take(), [load("a", true, 50_000)]);
+}
+
+#[test]
+fn a_seek_before_the_player_is_there_is_where_it_starts() {
+    let rig = Rig::new(Queue { current: Some(0), position_ms: 12_000, ..queue_of(&["a"]) });
+    rig.player.show();
+    assert!(rig.player.act(PlaybackAction::Seek(45_000), T));
+    assert_eq!(rig.player.current().unwrap().position_ms, 45_000);
+    rig.player.act(PlaybackAction::Play, T);
+    rig.player.act(PlaybackAction::Seek(50_000), T);
+    rig.take();
+    rig.player.frame_ready(rig.player.state().session);
+    assert_eq!(rig.take(), [load("a", true, 50_000)]);
+}
+
+#[test]
+fn a_song_played_again_from_its_end_starts_over_even_if_its_player_goes() {
+    let rig = playing(&["a"], 0);
+    let mut end = report("a", ReportedState::Ended, 200_000, T + 1_000);
+    end.ends = 1;
+    rig.player.report(end);
+    rig.at(T + 5_000);
+    rig.player.act(PlaybackAction::Play, T);
+    rig.take();
+    rig.player.reload(rig.last_id());
+    assert_eq!(rig.take(), [load("a", true, 0)]);
+}
+
+#[test]
+fn each_wait_for_the_engine_is_told_once_as_it_starts() {
+    let mut rig = Rig::new(queue_of(&["a", "b"]));
+    let waits = Arc::new(AtomicU64::new(0));
+    let told = waits.clone();
+    rig.player.player = rig.player.player.whose_wait_is_told_to(Arc::new(move || {
+        told.fetch_add(1, Ordering::SeqCst);
+    }));
+    let waits = || waits.swap(0, Ordering::SeqCst);
+    let ready = |rig: &Rig| rig.player.frame_ready(rig.player.state().session);
+    rig.player.state();
+    assert_eq!(waits(), 0);
+    rig.player.show();
+    rig.player.state();
+    rig.player.queue(QueueOp::Play { index: 0 });
+    assert_eq!(waits(), 1, "the mode opened");
+    ready(&rig);
+    assert_eq!(waits(), 0);
+    // After a failure no order leaves, and it is waited for again: a play, or another song.
+    for again in [|rig: &Rig| assert!(rig.player.act(PlaybackAction::Play, T)), |rig: &Rig| drop(rig.player.queue(QueueOp::Play { index: 1 }))] {
+        rig.player.fail(Some(rig.last_id()), "ytmusic-crashed");
+        assert_eq!(waits(), 0);
+        rig.take();
+        again(&rig);
+        assert_eq!((waits(), rig.take()), (1, vec![]));
+        ready(&rig);
+    }
+    // Closed, a play opens the mode again; so does another stay.
+    rig.player.hide();
+    assert_eq!(waits(), 0);
+    rig.player.queue(QueueOp::Play { index: 0 });
+    assert_eq!(waits(), 1);
+    rig.player.leave();
+    rig.player.show();
+    assert_eq!(waits(), 1);
+}
+
+#[test]
+fn an_order_is_the_persons_or_the_queues_and_never_a_reload() {
+    let rig = playing(&["a", "b"], 0);
+    let mut before = rig.player.wants().orders;
+    let mut ordered = |rig: &Rig| rig.player.wants().orders - std::mem::replace(&mut before, rig.player.wants().orders);
+    rig.player.reload(rig.last_id());
+    rig.player.act(PlaybackAction::Pause, T);
+    rig.player.act(PlaybackAction::Seek(5_000), T);
+    assert_eq!(ordered(&rig), 0);
+    rig.player.act(PlaybackAction::Play, T);
+    assert_eq!(ordered(&rig), 1);
+    rig.player.queue(QueueOp::Play { index: 1 });
+    assert_eq!(ordered(&rig), 1);
+    assert!(rig.player.wants().shown);
+    rig.player.leave();
+    assert!(!rig.player.wants().shown);
 }

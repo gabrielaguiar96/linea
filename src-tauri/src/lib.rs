@@ -17,7 +17,7 @@ pub use player::frame;
 use app_state::{start_ticker, AppContext};
 use media_commands::{artwork_data_url, control_media, retry_lyrics};
 use opening::{first_state, window_ready};
-use player::commands::{hide_main, player_add, player_choose, player_config, player_frame_ready, player_mode, player_place, player_prepare, player_queue, player_report, player_search};
+use player::commands::{hide_main, player_add, player_choose, player_config, player_frame_ready, player_mode, player_place, player_prepare, player_queue, player_report, player_search, player_video_seen};
 use settings::{get_settings, set_settings};
 use tauri::Manager;
 use window_size::{resize_window, window_now};
@@ -66,6 +66,7 @@ pub fn run() {
         player_choose,
         player_report,
         player_place,
+        player_video_seen,
         player_config,
         control::server::control_dom_reply
     ]);
@@ -90,6 +91,7 @@ pub fn run() {
         player_choose,
         player_report,
         player_place,
+        player_video_seen,
         player_config
     ]);
     let app = builder

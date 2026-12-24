@@ -60,6 +60,10 @@ export interface PageOptions {
   restoreAtMs: number | null;
   /** That song plays by itself. */
   restorePlays: boolean;
+  /** When the page has its player: the real one takes up to 26 s. */
+  playerAtMs: number;
+  /** Every document goes for another one, this long after it opens. */
+  reloadsAtMs: number | null;
   /** When the Home is on the page. */
   drawsAtMs: number;
   /** Signed in, for how long after the page opens a Home it asks for gets no answer. */
@@ -86,7 +90,7 @@ export interface PageOptions {
   real: boolean;
 }
 
-export const PAGE_DEFAULTS: PageOptions = { signedIn: false, restoreAtMs: 2000, restorePlays: false, drawsAtMs: 200, silentMs: 8000, antiBot: false, adIds: "song", adsUnnamed: false, adAtOnce: false, errorLagMs: 0, pageQueue: null, streams: false, rushes: null, homeMs: [], real: false };
+export const PAGE_DEFAULTS: PageOptions = { signedIn: false, restoreAtMs: 2000, restorePlays: false, playerAtMs: 0, reloadsAtMs: null, drawsAtMs: 200, silentMs: 8000, antiBot: false, adIds: "song", adsUnnamed: false, adAtOnce: false, errorLagMs: 0, pageQueue: null, streams: false, rushes: null, homeMs: [], real: false };
 
 /** What was heard: a song, or an ad over it, from when to when (`toMs`: `null` while it goes on). */
 export interface Sound {
