@@ -220,8 +220,11 @@
   const retries = $derived(onTryAgain !== undefined && !clip && (shown === "column" || shown === "wide") && flight === null);
   /** The time the flight is drawn at: the clock's, but for frames held up. */
   let clock = $state(0);
-  /** Where the current line's top is in the lyrics as laid out: what is kept in its place on the way. */
+  /** Where the current line's top rests in the lyrics as laid out: what is kept in its place on the way. */
   let lineIn = $state(0);
+  /** How far under its place the list still is on the way, as it slides to a new line: the bar's line goes with it for as
+   *  long as the list is seen, and both end in one place. */
+  let slide = $state(0);
   /** What the form left shows of the lyrics above and below what the next one does (`LyricLines`' `above`, `below`). */
   let beyond = $state.raw({ above: 0, below: 0 });
   /** Where the lyrics melt at their two ends in the form gone to (`LyricLines`' `ends`): they go with it. */
@@ -269,6 +272,7 @@
     // The lines as rows from here on, each on its own way: the next form's own alignment is never drawn on it.
     if (listShown) cutRows();
     lineIn = top;
+    slide = listShown ? (lyricLines?.slid() ?? 0) : 0;
   }
   /** The current line's first row, in em: the bar's line is over it as they turn into each other. */
   let firstRowEm = $state(0);
@@ -321,6 +325,7 @@
       // A frame held up (the window's new size takes some) makes the way longer, never a jump.
       clock += Math.min(LATE_FRAME_MS, now - last);
       last = now;
+      slide = lyricLines?.slid() ?? 0;
       const over = landed(flight, clock);
       if (goes) {
         const share = over ? 1 : 1 - away(flight, clock);
@@ -389,7 +394,9 @@
     onSeek?.(lyricSeekFraction(line.timestampMs, durationMs, offsetMs));
   }
 
-  /** Where the bar's lines start: on the way, where the current line's first row does, in the middle in one column. */
+  /** Where the bar's line is: on the way, over the current one, and it starts where that one's first row does, in the middle
+   *  in one column. */
+  const barLineY = $derived(at.lineY + (flight === null ? 0 : slide * drawn.scale * listAlpha(at.bar)));
   const barTextX = $derived(at.textX + (flight === null ? 0 : (at.centre * (at.textW - firstRowEm * at.textPx)) / 2));
 
   const px = (value: number) => `${value}px`;
@@ -560,7 +567,7 @@
 
   <!-- The title and the artist: in the bar, the title only while there is no line in its place. -->
   {#if shown !== "bar" || flight !== null || center !== "line"}
-    <span class="text" style={text(at.titleX, at.titleY, at.titleW, at.titlePx, placed.at.titlePx)} style:font-weight={at.titleWeight} style:opacity={at.title < 1 ? Math.max(0, at.title) : undefined} data-contrast={shown === "bar" ? "current" : "meta"} data-content data-tauri-drag-region
+    <span class="text" dir="auto" style={text(at.titleX, at.titleY, at.titleW, at.titlePx, placed.at.titlePx)} style:font-weight={at.titleWeight} style:opacity={at.title < 1 ? Math.max(0, at.title) : undefined} data-contrast={shown === "bar" ? "current" : "meta"} data-content data-tauri-drag-region
       >{shown === "bar" && center === "idle" ? t("nothingPlaying") : shownTitle}</span
     >
   {/if}
@@ -577,7 +584,7 @@
       data-tauri-drag-region
     >
       <!-- Decorative: the text beside it says the player is loading. -->
-      {#if note?.spinner}<span class="text__spinner" aria-hidden="true"></span>{/if}<span class="text__in" data-tauri-drag-region>{shownDetail}</span>
+      {#if note?.spinner}<span class="text__spinner" aria-hidden="true"></span>{/if}<span class="text__in" dir="auto" data-tauri-drag-region>{shownDetail}</span>
       {#if retries}<button class="text__retry" type="button" data-action="retryPlayer" onclick={onTryAgain}><span data-contrast="control">{t("retry")}</span></button>{/if}
     </span>
   {/if}
@@ -600,7 +607,8 @@
       {@const scale = at.textPx / DOCK.linePx}
       <div
         class="bar-line"
-        style="left:{barTextX}px;top:{at.lineY}px;width:{Math.max(0, (at.lyricsX + at.lyricsW - barTextX) / scale)}px;font-size:{DOCK.linePx}px;line-height:{BAR_LINE.line};font-weight:{DOCK.lineWeight};{flight === null ? '' : `transform:scale(${scale})`}"
+        dir="auto"
+        style="left:{barTextX}px;top:{barLineY}px;width:{Math.max(0, (at.lyricsX + at.lyricsW - barTextX) / scale)}px;font-size:{DOCK.linePx}px;line-height:{BAR_LINE.line};font-weight:{DOCK.lineWeight};{flight === null ? '' : `transform:scale(${scale})`}"
         style:opacity={flight === null ? undefined : barLineAlpha(at.bar)}
         data-contrast={words.length > 0 ? undefined : "current"}
         data-content
@@ -620,7 +628,8 @@
       <!-- The next lyric line: it recedes as every line off the current one does (`inactive`). -->
       <div
         class="bar-line"
-        style="left:{barTextX}px;top:{at.lineY + (DOCK.linePx * BAR_LINE.line + BAR_LINE.gap) * scale}px;width:{Math.max(0, at.lyricsX + at.lyricsW - barTextX)}px;font-size:{DOCK.nextPx}px;line-height:{BAR_LINE.next};color:rgba(255,255,255,{DOCK.nextAlpha})"
+        dir="auto"
+        style="left:{barTextX}px;top:{barLineY + (DOCK.linePx * BAR_LINE.line + BAR_LINE.gap) * scale}px;width:{Math.max(0, at.lyricsX + at.lyricsW - barTextX)}px;font-size:{DOCK.nextPx}px;line-height:{BAR_LINE.next};color:rgba(255,255,255,{DOCK.nextAlpha})"
         style:opacity={flight === null ? undefined : barOnlyAlpha(at.bar)}
         data-contrast="inactive"
         data-content
@@ -741,6 +750,8 @@
     position: absolute;
     overflow: hidden;
     color: #fff;
+    /* On the left whatever the script, whose own end is the one cut (`dir`). */
+    text-align: left;
     text-overflow: ellipsis;
     white-space: nowrap;
     transform-origin: 0 0;
