@@ -104,6 +104,32 @@ async fn whole_file() -> (Vec<(u64, u64)>, Vec<Option<u64>>, cache::Heard) {
     (rig.chunks(), times(&all).pop().expect("times"), kept(rig.cache.path()))
 }
 
+/// Both start with the session: a page with pieces already waiting does not keep the download from its
+/// turn, at the first step or at any other that takes a piece. Many times over, so that no luck passes it.
+#[tokio::test]
+async fn pieces_that_wait_do_not_hold_the_download() {
+    for round in 0..50 {
+        let (tx, parts) = mpsc::channel(crate::page::PARTS);
+        for step in stream(1, &[(0.0, 0, 10), (0.0, 10, 20), (0.0, 20, 30)]) {
+            tx.try_send(step.part).expect("room for a piece");
+        }
+        let turns = Arc::new(AtomicUsize::new(0));
+        let given = turns.clone();
+        let download = std::future::poll_fn(move |_| {
+            given.fetch_add(1, Ordering::SeqCst);
+            std::task::Poll::Pending
+        });
+        let mut supply = Supply::new("vid-a", 200_000, Some(parts), Some(Box::pin(download)));
+        for piece in 1..=4 {
+            supply.step().await;
+            assert_eq!(turns.load(Ordering::SeqCst), piece, "round {round}");
+            // The piece is decoded.
+            supply.step().await;
+        }
+        assert!(!supply.behind(), "every piece was read");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_page_alone_gives_what_the_whole_file_gives_and_stops_the_download() {
     let page = page(stream(1, &[(0.0, 0, 200)]), true);
