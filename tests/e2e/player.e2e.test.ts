@@ -248,22 +248,21 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
       { videoId: "lineaplay01", kind: "video", durationMs: 20_000 },
       { videoId: "lineaplay02", kind: "video", durationMs: 20_000 },
       { videoId: "lineablock1", kind: "video", durationMs: 20_000 },
-      { videoId: "lineaadvid1", kind: "video", durationMs: 30_000 },
     ]);
     expect(youtube!.searchHits()).toBe(before + 1);
-    await searchInUi("linea player", 4);
+    await searchInUi("linea player", 3);
     // The pictures that start playback are at least 120 × 70, and each is the largest there is, through the app's `data:`.
     const thumbs = JSON.parse(await still("JSON.stringify([...document.querySelectorAll('[data-result-index] [data-thumb]')].map((e) => { const r = e.getBoundingClientRect(); return [r.width, r.height]; }))")) as [number, number][];
-    expect(thumbs).toHaveLength(4);
+    expect(thumbs).toHaveLength(3);
     for (const [w, h] of thumbs) expect(w >= 120 && h >= 70).toBe(true);
-    expect(await until(async () => (await evaluate(ROW_ART_DRAWN(4))) === "true", 10_000)).toBe(true);
-    expect(await evaluate("JSON.stringify([...document.querySelectorAll('[data-result-index] [data-thumb] img')].map((i) => [i.naturalWidth, i.naturalHeight]))")).toBe(JSON.stringify(Array(4).fill([800, 450])));
+    expect(await until(async () => (await evaluate(ROW_ART_DRAWN(3))) === "true", 10_000)).toBe(true);
+    expect(await evaluate("JSON.stringify([...document.querySelectorAll('[data-result-index] [data-thumb] img')].map((i) => [i.naturalWidth, i.naturalHeight]))")).toBe(JSON.stringify(Array(3).fill([800, 450])));
     expect(JSON.parse(await evaluate(CARD_FILTERS))).toEqual([]);
     // The badge, the channel and the length share one line, and the length stays whole; the ＋ is on the title's row.
     expect(JSON.parse(await evaluate(RESULT_LENGTHS))).toEqual({ layout: "beside", lengths: [["· 0:20", true], ["· 0:20", true], ["· 0:20", true], ["· 0:30", true]] });
     const placed = JSON.parse(await evaluate(ADD_PLACEMENT));
     console.log(`MEASURE add ${process.platform} 960x530: ${JSON.stringify(placed)}`);
-    expectAddPlacement(placed, "beside", 4);
+    expectAddPlacement(placed, "beside", 3);
     const sent = Date.now();
     await ctlOk("click", '[data-result-index="0"] [data-action=resultPlay]');
     expect(await until(async () => {
@@ -691,7 +690,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
 
     test("a_result_added_leaves_the_other_player_alone_and_one_played_pauses_it", async () => {
       await overChrome(async (paused) => {
-        await searchInUi("linea player", 4);
+        await searchInUi("linea player", 3);
         // The ＋ adds to Linea's queue and nothing else.
         await ctlOk("click", '[data-result-index="1"] [data-action=resultAdd]');
         expect(await until(async () => JSON.stringify((await state()).player?.queue.map((item) => item.videoId)) === JSON.stringify(["lineaplay02"]))).toBe(true);

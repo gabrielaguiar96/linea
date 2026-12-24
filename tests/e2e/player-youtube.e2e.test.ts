@@ -363,7 +363,7 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
   test("real_youtube_plays_with_lyrics_and_sync", async () => {
     // Selected: a missing piece of the setup is a failure, not a skip.
     expect(process.env.LINEA_E2E).toBe("1");
-    for (const fake of ["LINEA_LRCLIB_URL", "LINEA_NETEASE_URL", "LINEA_INNERTUBE_URL", "LINEA_YTMUSIC_URL", "LINEA_YT_FAKE"]) {
+    for (const fake of ["LINEA_LRCLIB_URL", "LINEA_NETEASE_URL", "LINEA_INNERTUBE_URL", "LINEA_YTMUSIC_URL"]) {
       expect([fake, process.env[fake] ?? null]).toEqual([fake, null]); // the real sources, the real player
     }
     expect(process.env.LINEA_SYNC_OFFLINE).toBe("0"); // the sync downloads the video's own audio

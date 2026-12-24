@@ -130,11 +130,10 @@ mod blanks {
     use super::super::{blank, now_playing_from_payload, Blank, Feed};
     use crate::latest::Latest;
     use crate::own::{Os, OwnIdentity};
-    use linea_core::player::OwnCell;
     use serde_json::json;
 
     fn cache() -> Latest {
-        Latest::event_driven(OwnIdentity::for_os(Os::Mac, std::path::Path::new("/x/linea"), OwnCell::default()))
+        Latest::event_driven(OwnIdentity::for_os(Os::Mac, std::path::Path::new("/x/linea")))
     }
 
     /// One rule, for the blank report and for each re-check: the app behind the blank (its owner, or
@@ -233,7 +232,7 @@ mod blanks {
         const OWN: &str = "mpris:org.webkit.app-9c4e05720764a308b53150d54fed17c15b33f9610b29daefb07f24cd7b8b130c";
         let alive = Arc::new(AtomicBool::new(true));
         let a = alive.clone();
-        let own = OwnIdentity::for_os(Os::Linux, std::path::Path::new("/x/linea"), OwnCell::default());
+        let own = OwnIdentity::for_os(Os::Linux, std::path::Path::new("/x/linea"));
         let feed = Feed::new(Latest::event_driven(own), Box::new(move |pid| pid == 7 && a.load(Ordering::SeqCst)));
         let music = json!({"processIdentifier": 7, "bundleIdentifier": "com.apple.Music", "title": "Song", "playing": true});
         feed.report(&music, now_playing_from_payload(&music, 1_000), 1_000);
@@ -261,7 +260,7 @@ mod blanks {
         let music = json!({"processIdentifier": 7, "bundleIdentifier": "com.apple.Music", "title": "Song", "playing": true});
         let linea = |at| NowPlaying { source: OWN.into(), ..now_playing_from_payload(&music, at).unwrap() };
         let feed_with = |alive: Arc<AtomicBool>, checks: Arc<AtomicUsize>| {
-            let own = OwnIdentity::for_os(Os::Linux, std::path::Path::new("/x/linea"), OwnCell::default());
+            let own = OwnIdentity::for_os(Os::Linux, std::path::Path::new("/x/linea"));
             Feed::new(
                 Latest::event_driven(own),
                 Box::new(move |pid| {

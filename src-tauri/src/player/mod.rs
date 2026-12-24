@@ -1,6 +1,5 @@
-//! The official YouTube player (plan 5): the frame that holds it is served from `http://localhost`,
-//! the queue and the key live on disk, and the `main` window is the player's window.
+//! Linea's own player: the queue lives on disk, its engine is the YouTube Music page (`crate::ytmusic`), and the
+//! `main` window is the player's window.
 pub mod commands;
-pub mod frame;
 pub mod store;
 pub mod window;

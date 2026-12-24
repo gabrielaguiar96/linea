@@ -30,15 +30,14 @@ tracing = "0.1"
 directories = "6"
 sys-locale = "0.3"
 tokio = { version = "1", features = ["fs", "macros", "rt", "signal", "sync", "time"] }
-# The player's frame server (player::frame) and the control endpoint.
-tiny_http = "0.12"
-# Links from the player's frame (YouTube's logo, an ad) open in the system browser.
+# Links of the YouTube Music page (an ad's, the sign-in's help) open in the system browser.
 tauri-plugin-opener = "2"
-# Control builds only: the e2e's app.log (control::log).
+# Control builds only: the control endpoint (control::server), and the e2e's app.log (control::log).
+tiny_http = { version = "0.12", optional = true }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"], optional = true }
 
 # How the YouTube Music page is drawn over Linea's (ytmusic::native), and in control builds the test's `window.open`
-# from the player's frame, which comes from no gesture and must reach `on_new_window` (WebKitGTK blocks it by default,
+# from that page, which comes from no gesture and must reach `on_new_window` (WebKitGTK blocks it by default,
 # and wry leaves that setting alone). A new window from a gesture (a press on the webview) always opens (player::window).
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = "3.1"
@@ -62,13 +61,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shel
 
 [features]
 # Control CLI (spec 7.4): development builds only, never in release.
-control = ["dep:tracing-subscriber", "objc2-app-kit/NSApplication", "objc2-foundation/NSNotification", "objc2-foundation/NSOperation", "objc2-foundation/block2"]
-# The embed gate (plan 5, Task 1): only the `embed_gate` example, never the app.
-embed-gate = []
-
-[[example]]
-name = "embed_gate"
-required-features = ["embed-gate"]
-
+control = ["dep:tiny_http", "dep:tracing-subscriber", "objc2-app-kit/NSApplication", "objc2-foundation/NSNotification", "objc2-foundation/NSOperation", "objc2-foundation/block2"]
 [dev-dependencies]
 tempfile = "3"

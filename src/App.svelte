@@ -106,8 +106,8 @@
   const two = $derived<TwoColumns>(twoColumnsOf(playerItem, settings.playerView));
   /** What they show now: `two`, once its turn comes (`settleTwo`). */
   let twoShown = $state<TwoColumns>("cover");
-  /** Linea has a Home: its player is the YouTube Music page (`player_config`), which fills it. */
-  let hasHome = $state(fixture?.surface === "home");
+  /** The way Home, in the top bar; in the rig, only over the Home itself. */
+  const onHome = !fixture || fixture.surface === "home" ? goHome : undefined;
   /** The person is there: as the app opens with nothing playing, and by the house of the top bar. */
   let atHome = $state(fixture?.surface === "home");
   /** The sheet of Google's sign-in, over Home and over nothing else. */
@@ -623,11 +623,10 @@
    *  is shown. */
   async function openFirst() {
     try {
-      const [saved, first, config] = await Promise.all([
+      const [saved, first] = await Promise.all([
         // Unreadable, they are the defaults (unlocked).
         invoke<Settings>("get_settings").catch(() => settings),
         invoke<WireState>("first_state").catch(() => null),
-        invoke("player_config").catch(() => undefined),
       ]);
       // The size as the window has it: a page never shown may have none.
       const now = await windowNow();
@@ -635,8 +634,7 @@
       settings = { ...FIRST_SETTINGS, ...saved };
       size = tall;
       held = first;
-      hasHome = config === null;
-      const home = hasHome && first !== null && !first.player?.shown && !begins(false, applyState(initialView, first));
+      const home = first !== null && !first.player?.shown && !begins(false, applyState(initialView, first));
       settingsLoaded = true;
       // As it was closed: the bar, or a tall form at its size. With nothing playing, at Home, which leads there.
       const form: Form = settings.dockLocked ? "bar" : settings.twoColumns ? "two" : "one";
@@ -703,13 +701,6 @@
   function addResult(result: SearchResult, play: boolean): Promise<unknown> {
     if (fixture) return Promise.resolve();
     return invoke<WirePlayer>("player_add", { result, next: play, play });
-  }
-
-  /** Linea's player takes over: with the song where it was left or, with none, the search for one. */
-  function openPlayer() {
-    if (fixture) return;
-    void invoke("player_mode", { open: true });
-    if ((player?.queue.length ?? 0) === 0) panels.panel = "search";
   }
 
   /** What Linea's player has to say of its song, where the artist goes: an ad plays, it failed, or this one cannot play. */
@@ -865,7 +856,7 @@
       onExpand={() => pressed("expand")}
       onHide={hideWindow}
       onMinimize={minimizeWindow}
-      onHome={hasHome ? goHome : undefined}
+      {onHome}
     />
   {:else}
     <FloatingPanel background={surface === "idle" || surface === "home" ? IDLE.background : undefined} inert={sheetShown}>
@@ -876,7 +867,7 @@
         width={size.width}
         idle={surface === "idle" || surface === "home"}
         searches={surface !== "home"}
-        onHome={hasHome && surface !== "home" ? goHome : undefined}
+        onHome={surface !== "home" ? onHome : undefined}
         onHide={hideWindow}
         onMinimize={minimizeWindow}
         {forms}
@@ -888,7 +879,7 @@
       >
         {#snippet content(panel)}
           {#if surface === "idle"}
-            <IdleScreen home={hasHome} onOpenPlayer={() => (hasHome ? goHome() : openPlayer())} />
+            <IdleScreen onOpenHome={goHome} />
           {:else if surface === "home"}
             <Home
               width={size.width}

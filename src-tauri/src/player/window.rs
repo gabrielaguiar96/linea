@@ -28,7 +28,7 @@ pub fn outside_action(url: &str) -> Outside {
     }
 }
 
-/// Without a gesture, at most one new window reaches the system browser per this many ms. A frame's
+/// Without a gesture, at most one new window reaches the system browser per this many ms. A
 /// `window.open` with no gesture reaches `on_new_window` on WebView2 and WKWebView (and WebKitGTK in the
 /// control build), as measured (`docs/spikes/sync-gate/results/embed.md`, "Janelas novas sem gesto"):
 /// an ad's script could otherwise open tab after tab.
@@ -241,7 +241,7 @@ pub fn note_hidden(context: &AppContext, hide_window: impl FnOnce()) {
     context.window_watch.set_since(generation, (false, false));
 }
 
-/// The links of both webviews of `main` (Linea's page, with the player's frame in it, and YouTube Music's): one gate and
+/// The links of both webviews of `main` (Linea's page and YouTube Music's): one gate and
 /// one record of the person's presses for the two.
 #[derive(Default)]
 pub struct Links {
@@ -281,9 +281,8 @@ impl Links {
 /// Creates `main` from its own `tauri.conf.json` entry (`"create": false`), so it keeps all the
 /// configuration gave it, plus the `on_new_window` hook: a new window is always denied in the app,
 /// and an `http(s)` link opens in the system browser by [`PopupGate`] (a gesture always; without one,
-/// at most one per [`POPUP_GAP_MS`]). The hook also covers `window.open` from a frame, on the three
-/// webviews. No `on_navigation`: the frame's sandbox keeps the top in place, and wry calls that hook
-/// for frame navigations too.
+/// at most one per [`POPUP_GAP_MS`]). No `on_navigation`: the page is
+/// local and never leaves itself.
 pub fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let config = app.config().app.windows.iter().find(|window| window.label == "main").cloned().ok_or(tauri::Error::WindowNotFound)?;
     app.manage(Links::default());
@@ -299,7 +298,7 @@ pub fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     Ok(main)
 }
 
-/// Linux: GTK's button and key presses on the webview (the page's frames included) are the person's.
+/// Linux: GTK's button and key presses on the webview are the person's.
 #[cfg(target_os = "linux")]
 fn watch_gestures(main: &Webview, gestures: Arc<Gestures>) {
     let watched = main.with_webview(move |webview| {
@@ -709,7 +708,7 @@ mod tests {
 
     #[test]
     fn one_press_lets_one_window_through() {
-        // A click, then the frame's script opens windows in a loop: the click is one gesture, so one
+        // A click, then the page's script opens windows in a loop: the click is one gesture, so one
         // window opens by it and the rest fall under the gap.
         let (gestures, gate, t) = (Gestures::default(), PopupGate::default(), Instant::now());
         gestures.pressed(t);

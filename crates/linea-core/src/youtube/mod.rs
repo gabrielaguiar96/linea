@@ -55,11 +55,6 @@ pub struct SearchResult {
     pub thumbnail_url: Option<String>,
     #[serde(default)]
     pub kind: ResultKind,
-    /// The artists a YouTube Music byline names one by one ("A & B": `["A", "B"]`), when it names
-    /// more than one; empty otherwise. The webview's own media session names the uploader's channel
-    /// ("A - Topic"), which `channel` alone would not match (`OwnCell`).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub artists: Vec<String>,
 }
 
 impl SearchResult {
@@ -73,7 +68,6 @@ impl SearchResult {
             thumbnail_url: self.thumbnail_url,
             unplayable: None,
             from: ItemSource::Innertube,
-            artists: self.artists,
         }
     }
 }
@@ -185,19 +179,6 @@ pub(crate) fn length_ms(text: &str) -> Option<u64> {
         seconds.checked_mul(60)?.checked_add(value)
     })?
     .checked_mul(1000)
-}
-
-/// The names a byline's runs list one by one: YouTube Music writes each artist as its own run, with a
-/// separator run between two (`" & "`, `", "`, and in the request's language, such as `" e "`), so
-/// the names are the even runs. Empty for a byline of one run (one name: the byline itself).
-pub(crate) fn byline_names(field: &Value) -> Vec<String> {
-    let Some(runs) = field["runs"].as_array().filter(|runs| runs.len() >= 3) else { return Vec::new() };
-    runs.iter()
-        .step_by(2)
-        .filter_map(|run| run["text"].as_str().map(str::trim))
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
-        .collect()
 }
 
 /// The text of a `{"runs": [{"text": …}]}` or `{"simpleText": …}` field.

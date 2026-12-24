@@ -10,14 +10,10 @@ mod ytmusic;
 #[cfg(feature = "control")]
 mod control;
 
-/// The frame server, for the embed gate example only (plan 5, Task 1).
-#[cfg(feature = "embed-gate")]
-pub use player::frame;
-
 use app_state::{start_ticker, AppContext};
 use media_commands::{artwork_data_url, control_media, retry_lyrics};
 use opening::{first_state, window_ready};
-use player::commands::{hide_main, music_open, player_add, player_choose, player_config, player_frame_ready, player_mode, player_place, player_prepare, player_queue, player_report, player_search, player_video_seen};
+use player::commands::{hide_main, music_open, player_add, player_choose, player_mode, player_place, player_prepare, player_queue, player_search, player_video_seen};
 use settings::{get_settings, set_settings};
 use tauri::Manager;
 use window_size::{place_window, resize_window, stretch_window, window_now};
@@ -62,13 +58,11 @@ pub fn run() {
         stretch_window,
         place_window,
         window_now,
-        player_frame_ready,
         player_prepare,
         player_search,
         player_queue,
         player_add,
         player_choose,
-        player_report,
         player_place,
         music_home,
         music_home_more,
@@ -78,7 +72,6 @@ pub fn run() {
         music_sign_in_place,
         music_sign_out,
         player_video_seen,
-        player_config,
         control::server::control_dom_reply
     ]);
     #[cfg(not(feature = "control"))]
@@ -96,13 +89,11 @@ pub fn run() {
         stretch_window,
         place_window,
         window_now,
-        player_frame_ready,
         player_prepare,
         player_search,
         player_queue,
         player_add,
         player_choose,
-        player_report,
         player_place,
         music_home,
         music_home_more,
@@ -111,8 +102,7 @@ pub fn run() {
         music_sign_in_cancel,
         music_sign_in_place,
         music_sign_out,
-        player_video_seen,
-        player_config
+        player_video_seen
     ]);
     let app = builder
         .on_window_event(|window, event| {
@@ -175,7 +165,7 @@ mod tests {
     #[test]
     fn a_startup_failure_reaches_stderr() {
         let mut out = Vec::new();
-        super::startup_failed(&mut out, &std::io::Error::other("the YouTube player's frame server could not listen on 127.0.0.1: denied"));
-        assert_eq!(String::from_utf8(out).unwrap(), "Linea cannot start: the YouTube player's frame server could not listen on 127.0.0.1: denied\n");
+        super::startup_failed(&mut out, &std::io::Error::other("the control server could not listen on 127.0.0.1: denied"));
+        assert_eq!(String::from_utf8(out).unwrap(), "Linea cannot start: the control server could not listen on 127.0.0.1: denied\n");
     }
 }

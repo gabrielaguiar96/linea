@@ -185,11 +185,7 @@ mod own_session {
     use crate::own::{is_own_session, Os, OwnIdentity, OWN_MARK};
     use crate::Latest;
     use linea_core::playback::NowPlaying;
-    use linea_core::player::{
-        ItemSource, OwnCell, PlayerReport, Queue, QueueItem, QueueOp, ReportedState, YouTubePlayer,
-    };
     use std::path::Path;
-    use std::sync::Arc;
 
     const EXE: &str = "/opt/linea/linea";
     /// `printf %s /opt/linea/linea | sha256sum`
@@ -199,54 +195,17 @@ mod own_session {
     const MAC_WEBVIEW: &str = "mediaremote:com.apple.WebKit.GPU";
     const WINDOWS_WEBVIEW: &str = "gsmtc:msedgewebview2.exe";
 
+    /// What the page tells the system: the artist, marked.
+    fn marked(source: &str, artist: &str, playing: bool, at_ms: u64) -> NowPlaying {
+        session(source, &format!("{artist}{OWN_MARK}"), playing, at_ms)
+    }
+
     fn session(source: &str, artist: &str, playing: bool, at_ms: u64) -> NowPlaying {
         NowPlaying { artist: artist.into(), ..np(source, "Ed Sheeran - A Sua Forma", playing, at_ms) }
     }
 
-    /// A cell holding `author`, written the way the app writes it: by the player's accepted report.
-    fn cell_with(author: &str) -> (OwnCell, YouTubePlayer) {
-        let cell = OwnCell::default();
-        let player = reporting_into(cell.clone(), author);
-        (cell, player)
-    }
-
-    /// A player whose accepted report writes `author` into `cell`.
-    fn reporting_into(cell: OwnCell, author: &str) -> YouTubePlayer {
-        let item = QueueItem {
-            video_id: "a".into(),
-            title: Some("Shape of You".into()),
-            channel: Some(author.into()),
-            duration_ms: Some(234_000),
-            thumbnail_url: None,
-            unplayable: None,
-            from: ItemSource::Innertube,
-            artists: Vec::new(),
-        };
-        let queue = Queue { items: vec![item], current: None, position_ms: 0, ..Queue::default() };
-        let player = YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone());
-        player.show();
-        player.frame_ready(player.state().session);
-        player.queue(QueueOp::Play { index: 0 });
-        player.report(PlayerReport {
-            video_id: "a".into(),
-            state: ReportedState::Playing,
-            position_ms: 0,
-            position_at_ms: linea_core::playback::now_ms(),
-            duration_ms: Some(234_000),
-            error: None,
-            error_code: None,
-            rate_permille: None,
-            load_id: 1,
-            ends: 0,
-            title: Some("Shape of You".into()),
-            author: Some(author.into()),
-            ad: false,
-        });
-        player
-    }
-
     fn linux() -> OwnIdentity {
-        OwnIdentity::for_os(Os::Linux, Path::new(EXE), OwnCell::default())
+        OwnIdentity::for_os(Os::Linux, Path::new(EXE))
     }
 
     #[test]
@@ -261,12 +220,11 @@ mod own_session {
         fresh.artist = "Olivia Rodrigo".into();
         assert!(latest.refresh_if_newer(fresh), "another app's report still refreshes");
 
-        let (cell, _player) = cell_with("Ed Sheeran");
         for (os, source) in [(Os::Mac, MAC_WEBVIEW), (Os::Windows, WINDOWS_WEBVIEW)] {
-            let latest = Latest::with_own(OwnIdentity::for_os(os, Path::new(EXE), cell.clone()));
-            latest.update(Ok(vec![session(source, " Ed Sheeran ", true, 900)]), 900);
+            let latest = Latest::with_own(OwnIdentity::for_os(os, Path::new(EXE)));
+            latest.update(Ok(vec![marked(source, "Ed Sheeran", true, 900)]), 900);
             assert!(latest.current_at(900).is_none(), "{os:?}");
-            latest.update(Ok(vec![session(source, "Ed Sheeran", true, 1_000), session("gsmtc:Spotify.exe", "Olivia Rodrigo", false, 0)]), 1_000);
+            latest.update(Ok(vec![marked(source, "Ed Sheeran", true, 1_000), session("gsmtc:Spotify.exe", "Olivia Rodrigo", false, 0)]), 1_000);
             assert_eq!(latest.current_at(1_000).unwrap().source, "gsmtc:Spotify.exe", "{os:?}");
         }
     }
@@ -275,16 +233,15 @@ mod own_session {
     /// from the first time the system shows it, with nothing told to anybody before.
     #[test]
     fn what_the_page_marks_is_own_from_the_first_sight() {
-        let marked = |source: &str, artist: &str| session(source, &format!("{artist}{OWN_MARK}"), true, 0);
         for (os, source) in [(Os::Mac, MAC_WEBVIEW), (Os::Windows, WINDOWS_WEBVIEW)] {
-            let own = OwnIdentity::for_os(os, Path::new(EXE), OwnCell::default());
+            let own = OwnIdentity::for_os(os, Path::new(EXE));
             for artist in ["Advertiser", "Olivia Rodrigo", ""] {
-                assert!(is_own_session(&marked(source, artist), &own), "{os:?}: {artist}");
+                assert!(is_own_session(&marked(source, artist, true, 0), &own), "{os:?}: {artist}");
             }
             assert!(!is_own_session(&session(source, "Olivia Rodrigo", true, 0), &own), "{os:?}: another app's webview");
             // A play as the ad comes on pauses no other player: there is none.
             let latest = Latest::with_own(own);
-            latest.update(Ok(vec![marked(source, "Advertiser")]), 0);
+            latest.update(Ok(vec![marked(source, "Advertiser", true, 0)]), 0);
             assert!(latest.current_at(0).is_none(), "{os:?}");
         }
     }
@@ -299,168 +256,19 @@ mod own_session {
         assert!(!is_own(&format!("mpris:org.webkit.app-{}.Sandboxed.instance-3", &EXE_SHA256[..32])), "a prefix of the hash");
         assert!(!is_own(&format!("mpris:org.webkit.app-{EXE_SHA256}0")), "a longer hash");
         assert!(!is_own("mpris:spotify"));
-        let (cell, _player) = cell_with("Ed Sheeran");
-        let mac = OwnIdentity::for_os(Os::Mac, Path::new(EXE), cell);
-        assert!(!is_own_session(&session(&format!("mpris:org.webkit.app-{EXE_SHA256}"), "Ed Sheeran", true, 0), &mac));
+        let mac = OwnIdentity::for_os(Os::Mac, Path::new(EXE));
+        assert!(!is_own_session(&marked(&format!("mpris:org.webkit.app-{EXE_SHA256}"), "Ed Sheeran", true, 0), &mac));
     }
 
     #[test]
     fn a_webview_session_of_another_app_is_kept() {
-        let (cell, _player) = cell_with("Ed Sheeran");
         for (os, source) in [(Os::Mac, MAC_WEBVIEW), (Os::Windows, WINDOWS_WEBVIEW)] {
-            let own = OwnIdentity::for_os(os, Path::new(EXE), cell.clone());
-            assert!(is_own_session(&session(source, "Ed Sheeran", false, 0), &own), "{os:?}");
-            assert!(!is_own_session(&session(source, "Olivia Rodrigo", true, 0), &own), "{os:?}: another app's webview");
-            assert!(!is_own_session(&session("mediaremote:com.spotify.client", "Ed Sheeran", true, 0), &own), "{os:?}: another source");
-            let empty = OwnIdentity::for_os(os, Path::new(EXE), OwnCell::default());
-            assert!(!is_own_session(&session(source, "Ed Sheeran", true, 0), &empty), "{os:?}: no author yet");
-            assert!(!is_own_session(&session(source, "", true, 0), &empty), "{os:?}: an empty artist never matches");
-            let latest = Latest::with_own(empty);
+            let own = OwnIdentity::for_os(os, Path::new(EXE));
+            assert!(!is_own_session(&marked("mediaremote:com.spotify.client", "Ed Sheeran", true, 0), &own), "{os:?}: another source");
+            assert!(!is_own_session(&session(source, "", true, 0), &own), "{os:?}: no artist, no mark");
+            let latest = Latest::with_own(own);
             latest.update(Ok(vec![session(source, "Olivia Rodrigo", true, 0)]), 0);
             assert!(latest.current_at(0).is_some(), "{os:?}");
-        }
-    }
-
-    #[test]
-    fn a_mismatch_is_said_once_even_when_two_sessions_alternate() {
-        // Two other apps' WebView2 sessions, polled in turn: each mismatch is logged once, not on
-        // every poll.
-        let told = crate::own::Told::default();
-        let cell = || (Some("Linea E2E".to_string()), Vec::new());
-        assert!(told.first_time("Artist A", cell()));
-        assert!(told.first_time("Artist B", cell()));
-        for _ in 0..10 {
-            assert!(!told.first_time("Artist A", cell()));
-            assert!(!told.first_time("Artist B", cell()));
-        }
-        // The cell moved on (another item): the same artist against it is a new mismatch.
-        assert!(told.first_time("Artist A", (Some("Other".to_string()), Vec::new())));
-    }
-
-    /// The search names the artist ("Olivia Rodrigo"); the webview's session may name the channel
-    /// ("OliviaRodrigoVEVO", seen on MPRIS). The match reads both as channel names, so the session is
-    /// Linea's own from the `Load`, before the first report (`final-fix-report.md`, concern 3).
-    #[test]
-    fn the_session_of_a_vevo_channel_is_own_before_any_report() {
-        let cell = OwnCell::default();
-        let item = QueueItem {
-            video_id: "OA2YUsJyQI0".into(),
-            title: Some("the cure".into()),
-            channel: Some("Olivia Rodrigo".into()),
-            duration_ms: Some(214_000),
-            thumbnail_url: None,
-            unplayable: None,
-            from: ItemSource::Innertube,
-            artists: Vec::new(),
-        };
-        let player = YouTubePlayer::with_own_cell(Queue { items: vec![item], current: None, position_ms: 0, ..Queue::default() }, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone());
-        player.show();
-        player.frame_ready(player.state().session);
-        player.queue(QueueOp::Play { index: 0 });
-        for (os, source) in [(Os::Mac, MAC_WEBVIEW), (Os::Windows, WINDOWS_WEBVIEW)] {
-            let own = OwnIdentity::for_os(os, Path::new(EXE), cell.clone());
-            assert!(is_own_session(&session(source, "OliviaRodrigoVEVO", true, 0), &own), "{os:?}");
-            assert!(!is_own_session(&session(source, "Olivia Rodrigo Fans", true, 0), &own), "{os:?}: another channel");
-        }
-    }
-
-    /// A YouTube Music song by two artists: the item's channel is the byline "A & B", and the webview's
-    /// session names the uploader's channel, "A - Topic". Own before any report: no phantom track.
-    #[test]
-    fn the_session_of_a_two_artist_song_is_own_before_any_report() {
-        let cell = OwnCell::default();
-        let item = QueueItem {
-            video_id: "OA2YUsJyQI0".into(),
-            title: Some("Song".into()),
-            channel: Some("Artist A & Artist B".into()),
-            duration_ms: Some(214_000),
-            thumbnail_url: None,
-            unplayable: None,
-            from: ItemSource::Innertube,
-            artists: vec!["Artist A".into(), "Artist B".into()],
-        };
-        let player = YouTubePlayer::with_own_cell(Queue { items: vec![item], current: None, position_ms: 0, ..Queue::default() }, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone());
-        player.show();
-        player.frame_ready(player.state().session);
-        player.queue(QueueOp::Play { index: 0 });
-        for (os, source) in [(Os::Mac, MAC_WEBVIEW), (Os::Windows, WINDOWS_WEBVIEW)] {
-            let latest = Latest::with_own(OwnIdentity::for_os(os, Path::new(EXE), cell.clone()));
-            latest.update(Ok(vec![session(source, "Artist A - Topic", true, 0)]), 0);
-            assert!(latest.current_at(0).is_none(), "{os:?}: the webview's own session, never a track");
-        }
-    }
-
-    #[test]
-    fn the_own_session_stays_filtered_after_leave_and_hide() {
-        let (cell, player) = cell_with("Ed Sheeran");
-        player.leave();
-        player.hide();
-        for (os, source) in [(Os::Mac, MAC_WEBVIEW), (Os::Windows, WINDOWS_WEBVIEW)] {
-            let latest = Latest::with_own(OwnIdentity::for_os(os, Path::new(EXE), cell.clone()));
-            latest.update(Ok(vec![session(source, "Ed Sheeran", false, 0)]), 0);
-            assert!(latest.current_at(0).is_none(), "{os:?}: the paused ghost of the frame");
-        }
-    }
-
-    /// Between two videos on different channels (Mac and Windows): from the moment the next `Load` goes
-    /// out, the webview's session of either video is Linea's own, while the new one buffers and before
-    /// its first report names its author.
-    #[test]
-    fn between_videos_both_sessions_are_own() {
-        let cell = OwnCell::default();
-        let item = |id: &str, channel: &str| QueueItem {
-            video_id: id.into(),
-            title: Some(format!("title {id}")),
-            channel: Some(channel.into()),
-            duration_ms: Some(234_000),
-            thumbnail_url: None,
-            unplayable: None,
-            from: ItemSource::Innertube,
-            artists: Vec::new(),
-        };
-        let queue = Queue { items: vec![item("a", "Ed Sheeran"), item("b", "Olivia Rodrigo")], current: None, position_ms: 0, ..Queue::default() };
-        let player = YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone());
-        player.show();
-        player.frame_ready(player.state().session);
-        player.queue(QueueOp::Play { index: 0 });
-        player.report(PlayerReport {
-            video_id: "a".into(),
-            state: ReportedState::Playing,
-            position_ms: 0,
-            position_at_ms: linea_core::playback::now_ms(),
-            duration_ms: Some(234_000),
-            error: None,
-            error_code: None,
-            rate_permille: None,
-            load_id: 1,
-            ends: 0,
-            title: None,
-            author: Some("Ed Sheeran".into()),
-            ad: false,
-        });
-        player.queue(QueueOp::Play { index: 1 });
-        for (os, source) in [(Os::Mac, MAC_WEBVIEW), (Os::Windows, WINDOWS_WEBVIEW)] {
-            let own = OwnIdentity::for_os(os, Path::new(EXE), cell.clone());
-            assert!(is_own_session(&session(source, "Olivia Rodrigo", true, 0), &own), "{os:?}: the new video, buffering");
-            assert!(is_own_session(&session(source, "Ed Sheeran", false, 0), &own), "{os:?}: the previous one, lingering");
-            assert!(!is_own_session(&session(source, "Someone else", true, 0), &own), "{os:?}: another app's webview");
-        }
-    }
-
-    #[test]
-    fn a_ghost_cached_before_the_author_is_known_is_dropped() {
-        for (os, source) in [(Os::Mac, MAC_WEBVIEW), (Os::Windows, WINDOWS_WEBVIEW)] {
-            // The webview publishes its session before the frame's first report brings the author.
-            let cell = OwnCell::default();
-            let read = Latest::with_own(OwnIdentity::for_os(os, Path::new(EXE), cell.clone()));
-            read.update(Ok(vec![session(source, "Ed Sheeran", true, 0)]), 0);
-            let held = Latest::with_own(OwnIdentity::for_os(os, Path::new(EXE), cell.clone()));
-            held.update(Ok(vec![session(source, "Ed Sheeran", true, 0)]), 0);
-            assert!(read.current_at(0).is_some(), "{os:?}: no author yet, nothing to tell it by");
-            let _player = reporting_into(cell.clone(), "Ed Sheeran");
-            assert!(read.current_at(100).is_none(), "{os:?}: the cached ghost goes when read");
-            held.update(Ok(vec![]), 100);
-            assert!(held.current_at(100).is_none(), "{os:?}: and is never held for the grace");
         }
     }
 }
@@ -474,13 +282,12 @@ mod quiet_sources {
     use crate::presence::Presence;
     use crate::{Latest, QUIET_LIMIT_MS};
     use linea_core::playback::NowPlaying;
-    use linea_core::player::OwnCell;
 
     const CHROME: &str = "mpris:chromium.instance1";
     const NO_ANSWER: Result<Option<NowPlaying>, &str> = Err("Did not receive a reply");
 
     fn linux() -> OwnIdentity {
-        OwnIdentity::for_os(Os::Linux, std::path::Path::new("/x/linea"), OwnCell::default())
+        OwnIdentity::for_os(Os::Linux, std::path::Path::new("/x/linea"))
     }
 
     /// Chrome playing "Song" at 10 s, read at 1 s.

@@ -1,7 +1,7 @@
 use super::*;
 use crate::playback::{NowPlayingSource, PlaybackAction};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
 /// The test wall clock's start: the instant the first reports are read at.
@@ -16,7 +16,6 @@ fn item(id: &str) -> QueueItem {
         thumbnail_url: Some(format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg")),
         unplayable: None,
         from: ItemSource::Innertube,
-        artists: Vec::new(),
     }
 }
 
@@ -28,7 +27,7 @@ fn queue_of(ids: &[&str]) -> Queue {
     Queue { items: ids.iter().map(|id| item(id)).collect(), ..Queue::default() }
 }
 
-/// A report as the frame sends it, of its load's first end when it is an ENDED. Its load is the last one sent
+/// A report as the engine sends it, of its load's first end when it is an ENDED. Its load is the last one sent
 /// ([`Framed::report`]), unless the test names another.
 fn report(id: &str, state: ReportedState, position_ms: u64, at_ms: u64) -> PlayerReport {
     PlayerReport {
@@ -38,7 +37,6 @@ fn report(id: &str, state: ReportedState, position_ms: u64, at_ms: u64) -> Playe
         position_at_ms: at_ms,
         duration_ms: Some(200_000),
         error: None,
-        error_code: None,
         rate_permille: None,
         load_id: 0,
         ends: u64::from(state == ReportedState::Ended),
@@ -99,7 +97,7 @@ impl Rig {
         let clock = Arc::new(AtomicU64::new(T));
         let last_load = Arc::new(AtomicU64::new(0));
         let (sent, kept, now, loaded) = (commands.clone(), saved.clone(), clock.clone(), last_load.clone());
-        let player = YouTubePlayer::with_own_cell(
+        let player = YouTubePlayer::new(
             queue,
             Arc::new(move |command| {
                 if let PlayerCommand::Load { load_id, .. } = &command {
@@ -108,7 +106,6 @@ impl Rig {
                 sent.lock().unwrap().push(command);
             }),
             Arc::new(move |queue: &Queue| kept.lock().unwrap().push(queue.clone())),
-            OwnCell::default(),
         )
         .with_clock(Arc::new(move || now.load(Ordering::SeqCst)));
         Self { player: Framed { player, last_load }, commands, saved, clock }
@@ -157,7 +154,7 @@ fn seed_asked(rig: &Rig) -> Option<String> {
     rig.player.take_radio_request().map(|request| request.seed)
 }
 
-/// The mode open, the frame ready, item `index` playing at 10 s reported at `T`; commands drained.
+/// The mode open, the engine ready, item `index` playing at 10 s reported at `T`; commands drained.
 fn playing(ids: &[&str], index: usize) -> Rig {
     playing_queue(queue_of(ids), index)
 }
@@ -221,7 +218,7 @@ fn commands_wait_for_the_frame() {
     assert!(rig.player.act(PlaybackAction::Seek(5_000), T));
     rig.player.queue(QueueOp::Play { index: 0 });
     rig.player.queue(QueueOp::Play { index: 1 });
-    assert_eq!(rig.take(), [], "nothing reaches the frame before it is ready");
+    assert_eq!(rig.take(), [], "nothing reaches the engine before it is ready");
     rig.player.frame_ready(rig.player.state().session);
     assert_eq!(rig.take(), [load("b", true, 0)], "only the last Load");
 }
@@ -291,7 +288,7 @@ fn hiding_the_window_stops_and_frees_the_clock() {
 fn minimizing_keeps_playing() {
     let rig = playing(&["a", "b"], 0);
     rig.player.set_window(true, true);
-    assert_eq!(rig.take(), [], "nothing reaches the frame");
+    assert_eq!(rig.take(), [], "nothing reaches the engine");
     let state = rig.player.state();
     assert!(state.shown && !state.visible);
     assert_eq!(state.status, PlayerStatus::Playing);
@@ -475,16 +472,16 @@ fn a_queue_of_blocked_videos_ends_without_looping() {
 }
 
 #[test]
-fn error_153_stops_instead_of_skipping_every_video() {
+fn an_error_nobody_knows_stops_instead_of_skipping_every_video() {
     let rig = playing(&["a", "b"], 0);
     rig.player.report(failed("a", 153));
     assert_eq!(rig.take(), []);
     let state = rig.player.state();
-    assert_eq!(state.status, PlayerStatus::Failed { reason: "player-config".into() });
+    assert_eq!(state.status, PlayerStatus::Failed { reason: "player-error-153".into() });
     assert_eq!(state.current, Some(0));
-    assert_eq!(state.queue[0].unplayable, None, "Linea's own error never marks the video");
+    assert_eq!(state.queue[0].unplayable, None, "it never marks the song");
     rig.player.leave();
-    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "player-config".into() }, "leaving keeps a failure");
+    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "player-error-153".into() }, "leaving keeps a failure");
 }
 
 #[test]
@@ -667,23 +664,6 @@ fn play_turns_the_stored_load_into_play() {
 }
 
 #[test]
-fn the_player_writes_its_author_in_the_own_cell() {
-    let cell = OwnCell::default();
-    let player = YouTubePlayer::with_own_cell(queue_of(&["a", "b"]), Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone())
-        .with_clock(Arc::new(|| T));
-    player.show();
-    player.frame_ready(player.state().session);
-    player.queue(QueueOp::Play { index: 0 });
-    player.report(PlayerReport { load_id: 1, author: Some("  Ed Sheeran ".into()), ..report("a", ReportedState::Playing, 0, T) });
-    assert_eq!(cell.names().0.as_deref(), Some("Ed Sheeran"));
-    player.leave();
-    player.hide();
-    assert_eq!(cell.names().0.as_deref(), Some("Ed Sheeran"), "leaving and hiding keep it");
-    player.report(PlayerReport { load_id: 1, author: Some("Someone else".into()), ..report("b", ReportedState::Playing, 0, T) });
-    assert_eq!(cell.names().0.as_deref(), Some("Ed Sheeran"), "an ignored report changes nothing");
-}
-
-#[test]
 fn commands_and_ops_use_the_wire_names() {
     let wire = serde_json::to_value(load("a", true, 1_500)).unwrap();
     assert_eq!(wire, serde_json::json!({"command": "load", "videoId": "a", "play": true, "startMs": 1_500, "loadId": 0}));
@@ -693,8 +673,8 @@ fn commands_and_ops_use_the_wire_names() {
     // Adding is no queue op: only `YouTubePlayer::add` takes items, from `SearchResult::into_item`.
     let add = serde_json::json!({"op": "add", "items": [], "next": false});
     assert!(serde_json::from_value::<QueueOp>(add).is_err());
-    let status = serde_json::to_value(PlayerStatus::Failed { reason: "player-config".into() }).unwrap();
-    assert_eq!(status, serde_json::json!({"status": "failed", "reason": "player-config"}));
+    let status = serde_json::to_value(PlayerStatus::Failed { reason: "player-error-153".into() }).unwrap();
+    assert_eq!(status, serde_json::json!({"status": "failed", "reason": "player-error-153"}));
     let report: PlayerReport =
         serde_json::from_value(serde_json::json!({"videoId": "a", "state": "playing", "positionMs": 1, "positionAtMs": 2})).unwrap();
     assert_eq!(report.state, ReportedState::Playing);
@@ -711,38 +691,8 @@ fn unplayable_follows_the_error_table() {
     assert_eq!(unplayable_for(101), Some(Unplayable::EmbedBlocked));
     assert_eq!(unplayable_for(150), Some(Unplayable::EmbedBlocked));
     assert_eq!(unplayable_for(153), None);
-}
-
-#[test]
-fn each_error_has_one_rule() {
-    assert_eq!(error_rule(150, Some("auth")), ErrorRule::Stop("anti-bot".into()), "YouTube's anti-bot screen");
-    assert_eq!(error_rule(150, Some(" auth ")), ErrorRule::Stop("anti-bot".into()));
-    assert_eq!(error_rule(150, None), ErrorRule::Mark(Unplayable::EmbedBlocked), "a 150 whose code never came (yt-frame.js waited for it)");
-    assert_eq!(error_rule(150, Some("other")), ErrorRule::Mark(Unplayable::EmbedBlocked));
-    assert_eq!(error_rule(101, Some("auth")), ErrorRule::Mark(Unplayable::EmbedBlocked), "only 150 is the anti-bot screen");
-    assert_eq!(error_rule(153, None), ErrorRule::Stop("player-config".into()));
-    assert_eq!(error_rule(153, Some("auth")), ErrorRule::Stop("player-config".into()));
-    assert_eq!(error_rule(2, None), ErrorRule::Mark(Unplayable::Invalid));
-    assert_eq!(error_rule(5, None), ErrorRule::Mark(Unplayable::Html5));
-    assert_eq!(error_rule(100, None), ErrorRule::Mark(Unplayable::NotFound));
-    assert_eq!(error_rule(7, None), ErrorRule::Stop("player-error-7".into()));
-}
-
-#[test]
-fn the_anti_bot_screen_stops_without_marking() {
-    let rig = playing(&["a", "b", "c"], 0);
-    let saves = rig.saves();
-    rig.player.report(PlayerReport { error_code: Some("auth".into()), ..failed("a", 150) });
-    assert_eq!(rig.take(), [], "no Load: the next video would get the same screen");
-    let state = rig.player.state();
-    assert_eq!(state.status, PlayerStatus::Failed { reason: "anti-bot".into() });
-    assert_eq!(state.current, Some(0));
-    assert!(state.queue.iter().all(|item| item.unplayable.is_none()), "nothing is marked");
-    assert_eq!(rig.saves(), saves, "nothing to save: the queue did not change");
-    // The condition passes: playing it again tries it again.
-    rig.player.queue(QueueOp::Play { index: 0 });
-    assert_eq!(rig.take(), [load("a", true, 0)]);
-    assert_eq!(rig.player.state().status, PlayerStatus::Loading);
+    assert_eq!(error_rule(150), ErrorRule::Mark(Unplayable::EmbedBlocked));
+    assert_eq!(error_rule(7), ErrorRule::Stop("player-error-7".into()));
 }
 
 #[test]
@@ -816,7 +766,7 @@ fn quit_never_waits_for_a_delivery_and_its_save_is_the_last() {
     let clock = Arc::new(AtomicU64::new(T));
     let now = clock.clone();
     let player = Arc::new(
-        YouTubePlayer::with_own_cell(queue_of(&["a", "b"]), sink, Arc::new(move |queue: &Queue| kept.lock().unwrap().push(queue.clone())), OwnCell::default())
+        YouTubePlayer::new(queue_of(&["a", "b"]), sink, Arc::new(move |queue: &Queue| kept.lock().unwrap().push(queue.clone())))
             .with_clock(Arc::new(move || now.load(Ordering::SeqCst))),
     );
     player.show();
@@ -869,7 +819,7 @@ fn a_save_made_while_quit_delivers_its_stop_is_never_overwritten_by_an_older_one
         }
     });
     let player = Arc::new(
-        YouTubePlayer::with_own_cell(queue_of(&["a", "b"]), sink, Arc::new(move |queue: &Queue| kept.lock().unwrap().push(queue.clone())), OwnCell::default())
+        YouTubePlayer::new(queue_of(&["a", "b"]), sink, Arc::new(move |queue: &Queue| kept.lock().unwrap().push(queue.clone())))
             .with_clock(Arc::new(|| T + 1_000)),
     );
     player.show();
@@ -906,7 +856,7 @@ fn quit_saves_where_the_video_was_while_another_thread_delivers() {
         }
     });
     let player = Arc::new(
-        YouTubePlayer::with_own_cell(queue_of(&["a"]), sink, Arc::new(move |queue: &Queue| kept.lock().unwrap().push(queue.clone())), OwnCell::default())
+        YouTubePlayer::new(queue_of(&["a"]), sink, Arc::new(move |queue: &Queue| kept.lock().unwrap().push(queue.clone())))
             .with_clock(Arc::new(|| T + 1_000)),
     );
     player.show();
@@ -970,77 +920,12 @@ fn the_clock_runs_at_the_playback_rate() {
 }
 
 #[test]
-fn the_own_cell_takes_the_loading_items_channel() {
-    let cell = OwnCell::default();
-    let mut queue = queue_of(&["a", "b"]);
-    queue.items[0].channel = Some("Linea Records".into());
-    queue.items[1].channel = Some("Olivia Rodrigo".into());
-    let player = YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone()).with_clock(Arc::new(|| T));
-    player.show();
-    player.frame_ready(player.state().session);
-    player.queue(QueueOp::Play { index: 0 });
-    assert!(cell.matches("Linea Records"), "the Load is out: the item's channel, before any report");
-    player.report(PlayerReport { load_id: 1, author: Some("EdSheeranVEVO".into()), ..report("a", ReportedState::Playing, 0, T) });
-    assert!(cell.matches("EdSheeranVEVO"));
-    assert!(cell.matches("Ed Sheeran"), "the reported author, read as a channel name");
-    assert!(!cell.matches("Linea Records"), "once a report names the author, the search's names go");
-    // The next video, on another channel: while it buffers, both sessions are the webview's own.
-    player.queue(QueueOp::Play { index: 1 });
-    assert!(cell.matches("EdSheeranVEVO"), "the previous video's session, lingering");
-    assert!(cell.matches("Olivia Rodrigo"), "the new video's session, before its first report");
-    assert!(!cell.matches("Linea Records"), "the previous item's channel goes with its load");
-    assert!(!cell.matches("Someone else") && !cell.matches("  "));
-}
-
-#[test]
-fn the_own_cell_takes_every_artist_a_byline_names_until_the_first_report() {
-    // YouTube Music's byline "A & B" is the item's channel; the webview's session names the uploader's
-    // channel, "A - Topic". Before the first report, each artist the byline names is the webview's.
-    let cell = OwnCell::default();
-    let mut queue = queue_of(&["a"]);
-    queue.items[0].channel = Some("Artist A & Artist B".into());
-    queue.items[0].artists = vec!["Artist A".into(), "Artist B".into()];
-    let player = YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone()).with_clock(Arc::new(|| T));
-    player.show();
-    player.frame_ready(player.state().session);
-    player.queue(QueueOp::Play { index: 0 });
-    assert!(cell.matches("Artist A - Topic"), "the first artist's Topic channel, before any report");
-    assert!(cell.matches("ArtistBVEVO") && cell.matches("Artist A & Artist B"));
-    assert!(!cell.matches("Artist") && !cell.matches("Artist C - Topic"));
-    // The report names the author: that is the session's name now, and the byline's go.
-    player.report(PlayerReport { load_id: 1, author: Some("Artist A - Topic".into()), ..report("a", ReportedState::Playing, 0, T) });
-    assert!(cell.matches("Artist A - Topic") && cell.matches("Artist A"));
-    assert!(!cell.matches("Artist B") && !cell.matches("Artist A & Artist B"));
-}
-
-#[test]
-fn the_own_cell_reads_both_sides_as_channel_names() {
-    // The search names the artist; the webview's session may name the VEVO channel (seen on MPRIS),
-    // and the other way round: one rule for both sides (`channel_key`, from track_normalization).
-    let cell = OwnCell::default();
-    let mut queue = queue_of(&["a"]);
-    queue.items[0].channel = Some("Olivia Rodrigo".into());
-    let player = YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone()).with_clock(Arc::new(|| T));
-    player.show();
-    player.frame_ready(player.state().session);
-    player.queue(QueueOp::Play { index: 0 });
-    assert!(cell.matches("OliviaRodrigoVEVO"), "before any report: the item's channel against the session's VEVO name");
-    assert!(cell.matches("Olivia Rodrigo - Topic") && cell.matches("olivia rodrigo") && cell.matches(" Olivia Rodrigo "));
-    assert!(!cell.matches("Olivia") && !cell.matches("Olivia Rodrigo Fans") && !cell.matches("VEVO"));
-    let reported = OwnCell::default();
-    reported.set("OliviaRodrigoVEVO");
-    assert!(reported.matches("Olivia Rodrigo"), "a VEVO author against the artist's name");
-    assert_eq!(channel_key("OliviaRodrigoVEVO"), channel_key("Olivia Rodrigo"));
-    assert_eq!(channel_key("VEVO"), "vevo", "a name that is only the suffix keeps it");
-}
-
-#[test]
 fn a_failure_stays_until_the_next_load_or_a_playing_report() {
     let rig = playing(&["a", "b"], 0);
     rig.player.report(failed("a", 153));
     rig.player.report(report("a", ReportedState::Unstarted, 0, T + 250));
     rig.player.report(report("a", ReportedState::Cued, 0, T + 500));
-    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "player-config".into() });
+    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "player-error-153".into() });
     let np = rig.player.current().unwrap();
     assert!(!np.playing, "a failed item has no running clock");
     assert_eq!(np.position_now(T + 60_000), 10_000);
@@ -1050,7 +935,7 @@ fn a_failure_stays_until_the_next_load_or_a_playing_report() {
     rig.player.report(report("a", ReportedState::Paused, 0, T + 600));
     assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "player-error-7".into() });
     assert_eq!(rig.player.state().queue[0].unplayable, None, "an unknown code never marks the video");
-    // The person presses YouTube's own play in the frame, and it plays: PLAYING disproves the failure.
+    // The person presses YouTube's own play in the engine, and it plays: PLAYING disproves the failure.
     rig.player.report(report("a", ReportedState::Playing, 0, T + 750));
     assert_eq!(rig.player.state().status, PlayerStatus::Playing);
     rig.player.report(failed("a", 7));
@@ -1058,37 +943,17 @@ fn a_failure_stays_until_the_next_load_or_a_playing_report() {
     rig.player.leave();
     rig.player.show();
     rig.player.frame_ready(rig.player.state().session);
-    assert_eq!(rig.player.state().status, PlayerStatus::Loading, "the frame's Load ends it too");
-}
-
-#[test]
-fn a_load_that_plays_after_the_anti_bot_limit_is_playing() {
-    // A load at −1 past `UNSTARTED_LIMIT_MS` (a freeze, or an ad that holds −1) that then plays: the
-    // failure was wrong, and the clock is the player's again, with nothing marked.
-    let rig = loading_b();
-    let at = T + 1_000 + UNSTARTED_LIMIT_MS;
-    rig.at(at);
-    rig.player.report(report("b", ReportedState::Unstarted, 0, at));
-    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "anti-bot".into() });
-    rig.at(at + 2_000);
-    rig.player.report(report("b", ReportedState::Playing, 500, at + 2_000));
-    let state = rig.player.state();
-    assert_eq!(state.status, PlayerStatus::Playing);
-    assert!(state.queue.iter().all(|item| item.unplayable.is_none()), "nothing is marked");
-    let np = rig.player.current().unwrap();
-    assert!(np.playing, "the clock runs");
-    assert_eq!(np.position_now(at + 3_000), 1_500);
-    assert_eq!(rig.take(), [], "in sight: nothing to pause");
+    assert_eq!(rig.player.state().status, PlayerStatus::Loading, "the engine's Load ends it too");
 }
 
 #[test]
 fn a_failure_ends_while_minimized_as_in_sight() {
     // A failed video may still start (a late start): it plays minimized, and the failure is over.
     let rig = loading_b();
-    let at = T + 1_000 + UNSTARTED_LIMIT_MS;
+    let at = T + 1_250;
     rig.at(at);
-    rig.player.report(report("b", ReportedState::Unstarted, 0, at));
-    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "anti-bot".into() });
+    rig.player.report(failed("b", 7));
+    assert!(matches!(rig.player.state().status, PlayerStatus::Failed { .. }));
     rig.player.set_window(true, true);
     rig.at(at + 2_000);
     rig.player.report(report("b", ReportedState::Playing, 0, at + 2_000));
@@ -1184,7 +1049,7 @@ fn a_sink_that_calls_back_keeps_the_order() {
         }
     });
     let persist = Arc::new(move |_: &Queue| kept.lock().unwrap().push("save".to_string()));
-    let player = Arc::new(YouTubePlayer::with_own_cell(queue_of(&["a"]), sink, persist, OwnCell::default()).with_clock(Arc::new(|| T)));
+    let player = Arc::new(YouTubePlayer::new(queue_of(&["a"]), sink, persist).with_clock(Arc::new(|| T)));
     player.show();
     player.frame_ready(player.state().session);
     me.set(Arc::downgrade(&player)).ok();
@@ -1233,7 +1098,7 @@ fn a_reopen_reading_while_hidden_never_plays() {
     rig.take();
     // A watch tick that read the window before the OS hid it.
     rig.player.set_window(true, false);
-    assert_eq!(rig.take(), [], "nothing reaches the frame");
+    assert_eq!(rig.take(), [], "nothing reaches the engine");
     let state = rig.player.state();
     assert!(!state.shown && !state.visible);
     assert!(rig.player.current().is_none(), "the clock went back to the system");
@@ -1290,7 +1155,7 @@ fn a_zero_read_before_the_cue_keeps_the_restored_position() {
     assert_eq!(rig.saved.lock().unwrap().last().unwrap().position_ms, 0, "once it played, a 0 is real");
 }
 
-/// A restored queue at 42 s on `b`, the mode closed, the frame not up.
+/// A restored queue at 42 s on `b`, the mode closed, the engine not up.
 fn restored_at_42s() -> Rig {
     Rig::new(Queue { current: Some(1), position_ms: 42_000, ..queue_of(&["a", "b"]) })
 }
@@ -1298,7 +1163,7 @@ fn restored_at_42s() -> Rig {
 #[test]
 fn a_zero_read_before_a_resumed_play_keeps_the_position() {
     let rig = restored_at_42s();
-    assert!(rig.player.act(PlaybackAction::Play, T), "play before the frame opens the mode");
+    assert!(rig.player.act(PlaybackAction::Play, T), "play before the engine opens the mode");
     rig.player.frame_ready(rig.player.state().session);
     assert_eq!(rig.take(), [PlayerCommand::Show, load("b", true, 42_000)]);
     rig.player.report(report("b", ReportedState::Unstarted, 0, T));
@@ -1441,7 +1306,7 @@ fn each_load_has_its_own_id() {
     assert_eq!(rig.last_load_id(), 1);
     rig.player.queue(QueueOp::Play { index: 1 });
     assert_eq!(rig.last_load_id(), 2);
-    // A Load that waited for the frame gets its id when it reaches it.
+    // A Load that waited for the engine gets its id when it reaches it.
     rig.player.leave();
     rig.player.queue(QueueOp::Play { index: 0 });
     rig.player.frame_ready(rig.player.state().session);
@@ -1454,7 +1319,7 @@ fn a_late_error_of_the_previous_load_never_marks_the_new_item() {
     rig.player.queue(QueueOp::Play { index: 1 });
     let (first, second) = (rig.last_load_id() - 1, rig.last_load_id());
     rig.take();
-    // `a`'s error arrives after `b`'s Load: the frame tags it with `a`'s load. Here it names `b` (the
+    // `a`'s error arrives after `b`'s Load: the engine tags it with `a`'s load. Here it names `b` (the
     // id is checked apart): the tag alone drops it.
     rig.player.report(PlayerReport { load_id: first, position_at_ms: T + 100, ..failed("b", 150) });
     assert_eq!(rig.take(), [], "no advance");
@@ -1468,9 +1333,8 @@ fn a_late_error_of_the_previous_load_never_marks_the_new_item() {
 
 #[test]
 fn a_late_error_never_marks_the_same_video_played_again() {
-    // The same video twice in a row: only the tag tells the loads apart. The frame gives a late error
-    // the previous load's tag when the player said nothing since the new load (`yt-frame.js`,
-    // `heardSinceLoad`; its test `an_error_is_tagged_with_the_load_whose_video_the_data_names`).
+    // The same video twice in a row: only the tag tells the loads apart. A late error comes with the
+    // tag of the load it is of.
     let rig = playing(&["x", "x", "y"], 0);
     rig.at(T + 1_000);
     rig.player.report(report("x", ReportedState::Ended, 200_000, T + 1_000));
@@ -1478,6 +1342,18 @@ fn a_late_error_never_marks_the_same_video_played_again() {
     rig.player.report(PlayerReport { load_id: 1, position_at_ms: T + 1_100, ..failed("x", 101) });
     assert_eq!(rig.take(), []);
     assert_eq!(rig.player.state().queue[1].unplayable, None);
+}
+
+/// However long a song takes, only the engine says that it does not start (`fail`).
+#[test]
+fn a_song_that_does_not_start_is_loading_until_the_engine_says_otherwise() {
+    let rig = loading_b();
+    let at = T + 60_000;
+    for (at, state, status) in [(at, ReportedState::Buffering, PlayerStatus::Buffering), (at + 250, ReportedState::Unstarted, PlayerStatus::Loading), (at + 500, ReportedState::Playing, PlayerStatus::Playing)] {
+        rig.at(at);
+        rig.player.report(report("b", state, 0, at));
+        assert_eq!(rig.player.state().status, status);
+    }
 }
 
 /// `b` loaded at `T + 1_000`, from a queue where `a` played.
@@ -1490,118 +1366,14 @@ fn loading_b() -> Rig {
 }
 
 #[test]
-fn an_engine_that_gives_up_is_the_only_one_to_say_that_a_song_does_not_start() {
-    // A slow song buffers past the limit, and then the page puts it at −1 for a moment, as it asks for it again.
-    let mut rig = loading_b();
-    rig.player.player = rig.player.player.that_gives_up();
-    let at = T + 1_000 + UNSTARTED_LIMIT_MS;
-    for (at, state, status) in [(at - 500, ReportedState::Buffering, PlayerStatus::Buffering), (at + 250, ReportedState::Unstarted, PlayerStatus::Loading), (at + 500, ReportedState::Playing, PlayerStatus::Playing)] {
-        rig.at(at);
-        rig.player.report(report("b", state, 0, at));
-        assert_eq!(rig.player.state().status, status);
-    }
-}
-
-#[test]
-fn an_engine_whose_session_says_whose_it_is_tells_the_readers_no_names() {
-    let cell = OwnCell::default();
-    let player = YouTubePlayer::with_own_cell(queue_of(&["a"]), Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone()).that_gives_up();
-    player.show();
-    player.frame_ready(player.state().session);
-    player.queue(QueueOp::Play { index: 0 });
-    player.report(PlayerReport { load_id: 1, author: Some("Queen".into()), ..report("a", ReportedState::Playing, 0, T) });
-    assert_eq!(cell.names(), (None, vec![]), "another app may play the same artist");
-}
-
-#[test]
-fn a_load_that_stays_unstarted_is_the_anti_bot_screen() {
-    // Its second form: −1 and no error. Reports every 250 ms, as the frame sends them.
-    let rig = loading_b();
-    let mut at = T + 1_000;
-    while at < T + 1_000 + UNSTARTED_LIMIT_MS {
-        rig.at(at);
-        rig.player.report(report("b", ReportedState::Unstarted, 0, at));
-        assert_eq!(rig.player.state().status, PlayerStatus::Loading, "{} ms after the Load", at - T - 1_000);
-        at += 250;
-    }
-    rig.at(at);
-    rig.player.report(report("b", ReportedState::Unstarted, 0, at));
-    let state = rig.player.state();
-    assert_eq!(state.status, PlayerStatus::Failed { reason: "anti-bot".into() }, "{UNSTARTED_LIMIT_MS} ms after the Load");
-    assert_eq!((state.current, rig.take()), (Some(1), vec![]), "it stops where it is, like the first form");
-    assert!(state.queue.iter().all(|item| item.unplayable.is_none()), "nothing is marked");
-    // Playing it again tries again, with a new limit.
-    rig.player.queue(QueueOp::Play { index: 1 });
-    assert_eq!(rig.take(), [load("b", true, 0)]);
-    rig.player.report(report("b", ReportedState::Unstarted, 0, at + 250));
-    assert_eq!(rig.player.state().status, PlayerStatus::Loading);
-}
-
-#[test]
-fn a_pause_during_a_load_ends_the_unstarted_count_and_a_minimize_does_not() {
-    let stuck_from = |rig: &Rig, from: u64, until: u64| {
-        let mut at = from;
-        while at <= until {
-            rig.at(at);
-            rig.player.report(report("b", ReportedState::Unstarted, 0, at));
-            at += 250;
-        }
-    };
-    // Minimized, the load still has to play: one that stays at −1 is the anti-bot screen there too.
-    let rig = loading_b();
-    rig.player.set_window(true, true);
-    stuck_from(&rig, T + 1_250, T + 750 + UNSTARTED_LIMIT_MS);
-    assert_eq!(rig.player.state().status, PlayerStatus::Loading);
-    stuck_from(&rig, T + 1_000 + UNSTARTED_LIMIT_MS, T + 1_000 + UNSTARTED_LIMIT_MS);
-    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "anti-bot".into() });
-    // A load that starts while minimized counts from its own `Load`.
-    let rig = playing(&["a", "b"], 0);
-    rig.player.set_window(true, true);
-    rig.player.report(report("a", ReportedState::Ended, 200_000, T));
-    stuck_from(&rig, T + UNSTARTED_LIMIT_MS, T + UNSTARTED_LIMIT_MS);
-    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "anti-bot".into() });
-    // Paused, no play is wanted: staying at −1 is not the screen, until the person plays again.
-    let rig = loading_b();
-    assert!(rig.player.act(PlaybackAction::Pause, T + 2_000));
-    let played_at = T + 1_000 + 3 * UNSTARTED_LIMIT_MS;
-    stuck_from(&rig, T + 2_250, played_at);
-    assert_eq!(rig.player.state().status, PlayerStatus::Loading);
-    rig.at(played_at);
-    assert!(rig.player.act(PlaybackAction::Play, played_at));
-    stuck_from(&rig, played_at + UNSTARTED_LIMIT_MS - 1, played_at + UNSTARTED_LIMIT_MS - 1);
-    assert_eq!(rig.player.state().status, PlayerStatus::Loading);
-    stuck_from(&rig, played_at + UNSTARTED_LIMIT_MS, played_at + UNSTARTED_LIMIT_MS);
-    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "anti-bot".into() });
-}
-
-#[test]
-fn a_cue_never_counts_until_it_is_played() {
-    // A cued load (no play wanted) that the screen keeps at −1: the count starts only with a play.
-    let rig = Rig::new(Queue { current: Some(1), position_ms: 0, ..queue_of(&["a", "b"]) });
-    rig.player.show();
-    rig.player.frame_ready(rig.player.state().session);
-    assert_eq!(rig.take(), [PlayerCommand::Show, load("b", false, 0)]);
-    let at = T + 2 * UNSTARTED_LIMIT_MS;
-    rig.at(at);
-    rig.player.report(report("b", ReportedState::Unstarted, 0, at));
-    assert!(!matches!(rig.player.state().status, PlayerStatus::Failed { .. }), "cued: no play wanted");
-    // Played: the count runs from the play.
-    assert!(rig.player.act(PlaybackAction::Play, at));
-    assert_eq!(rig.take(), [PlayerCommand::Play]);
-    rig.at(at + UNSTARTED_LIMIT_MS);
-    rig.player.report(report("b", ReportedState::Unstarted, 0, at + UNSTARTED_LIMIT_MS));
-    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "anti-bot".into() });
-}
-
-#[test]
 fn play_after_a_failure_loads_the_item_again() {
     // A failure ignores every report until the next Load, so a bare Play would leave the clock dead
     // while the video plays: an explicit play after a failure loads the item again.
     let rig = loading_b();
-    let at = T + 1_000 + UNSTARTED_LIMIT_MS;
+    let at = T + 1_250;
     rig.at(at);
-    rig.player.report(report("b", ReportedState::Unstarted, 0, at));
-    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "anti-bot".into() });
+    rig.player.report(failed("b", 7));
+    assert!(matches!(rig.player.state().status, PlayerStatus::Failed { .. }));
     rig.take();
     assert!(rig.player.act(PlaybackAction::Play, at + 500));
     assert_eq!(rig.take(), [load("b", true, 0)]);
@@ -1611,49 +1383,15 @@ fn play_after_a_failure_loads_the_item_again() {
 }
 
 #[test]
-fn buffering_back_to_unstarted_still_counts_as_unstarted() {
-    // The first form's sequence (3, then −1) without its error.
-    let rig = loading_b();
-    rig.at(T + 1_050);
-    rig.player.report(report("b", ReportedState::Buffering, 0, T + 1_050));
-    rig.at(T + 1_200);
-    rig.player.report(report("b", ReportedState::Unstarted, 0, T + 1_200));
-    let at = T + 1_000 + UNSTARTED_LIMIT_MS;
-    rig.at(at);
-    rig.player.report(report("b", ReportedState::Unstarted, 0, at));
-    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "anti-bot".into() });
-}
-
-#[test]
-fn a_slow_load_or_a_cue_is_never_the_anti_bot_screen() {
-    // Buffering for long (the Mac's 7.2 s, and more) is a slow start, not the screen.
-    let rig = loading_b();
-    for k in 0..=(3 * UNSTARTED_LIMIT_MS / 250) {
-        let at = T + 1_000 + k * 250;
-        rig.at(at);
-        rig.player.report(report("b", ReportedState::Buffering, 0, at));
-    }
-    assert_eq!(rig.player.state().status, PlayerStatus::Buffering);
-    // A load that started (here cued) and reads −1 later (a stop) is not either.
-    let rig = loading_b();
-    rig.at(T + 1_100);
-    rig.player.report(report("b", ReportedState::Cued, 0, T + 1_100));
-    let at = T + 1_000 + 2 * UNSTARTED_LIMIT_MS;
-    rig.at(at);
-    rig.player.report(report("b", ReportedState::Unstarted, 0, at));
-    assert_eq!(rig.player.state().status, PlayerStatus::Loading);
-}
-
-#[test]
 fn loading_says_whether_the_load_will_play() {
     let loading = |rig: &Rig| {
         let state = rig.player.state();
         (state.status, state.loading_plays)
     };
-    // A play: the `Load` waiting for the frame, then sent once it is up, until the video plays.
+    // A play: the `Load` waiting for the engine, then sent once it is up, until the video plays.
     let rig = Rig::new(queue_of(&["a", "b"]));
     rig.player.queue(QueueOp::Play { index: 0 });
-    assert_eq!(loading(&rig), (PlayerStatus::Loading, true), "the frame is coming up");
+    assert_eq!(loading(&rig), (PlayerStatus::Loading, true), "the engine is coming up");
     rig.player.frame_ready(rig.player.state().session);
     assert_eq!(rig.take(), [PlayerCommand::Show, load("a", true, 0)]);
     assert_eq!(loading(&rig), (PlayerStatus::Loading, true));
@@ -1678,8 +1416,8 @@ fn loading_says_whether_the_load_will_play() {
     rig.player.frame_ready(rig.player.state().session);
     assert_eq!(loading(&rig), (PlayerStatus::Loading, true));
 
-    // A pause pressed while the frame comes up holds: the waiting Load becomes a cue, the transport shows
-    // ▶, and the frame cues the item once it is ready instead of playing it.
+    // A pause pressed while the engine comes up holds: the waiting Load becomes a cue, the transport shows
+    // ▶, and the engine cues the item once it is ready instead of playing it.
     let rig = Rig::new(queue_of(&["a", "b"]));
     rig.player.queue(QueueOp::Play { index: 0 });
     assert_eq!(loading(&rig), (PlayerStatus::Loading, true));
@@ -1692,7 +1430,7 @@ fn loading_says_whether_the_load_will_play() {
     assert!(rig.player.act(PlaybackAction::Play, T));
     assert_eq!(loading(&rig), (PlayerStatus::Loading, true));
 
-    // A seek while the frame comes up keeps the play.
+    // A seek while the engine comes up keeps the play.
     let rig = Rig::new(queue_of(&["a", "b"]));
     rig.player.queue(QueueOp::Play { index: 0 });
     assert!(rig.player.act(PlaybackAction::Seek(5_000), T));
@@ -2217,10 +1955,9 @@ fn an_ad_before_the_song_keeps_its_place_and_its_data() {
     assert!(!rig.player.state().ad);
 }
 
-/// An ad says nothing about the song: it neither clears a mark nor ends a run, and one that holds −1 is not
-/// the anti-bot screen, whose count starts again after it.
+/// An ad says nothing about the song: it neither clears a mark nor ends a run.
 #[test]
-fn an_ad_is_no_proof_that_the_song_plays_nor_that_it_does_not() {
+fn an_ad_is_no_proof_that_the_song_plays() {
     let rig = playing(&["a", "1", "2", "3", "4"], 1);
     rig.player.queue(QueueOp::Move { from: 0, to: 4 });
     rig.player.queue(QueueOp::Play { index: 0 });
@@ -2228,35 +1965,6 @@ fn an_ad_is_no_proof_that_the_song_plays_nor_that_it_does_not() {
     rig.player.report(ad(ReportedState::Playing, 0, T));
     fail_all(&rig, &["a"]);
     assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: UNPLAYABLE_RUN.into() });
-
-    let rig = playing(&["b", "a"], 0);
-    rig.player.queue(QueueOp::Play { index: 1 });
-    let after = T + 2 * UNSTARTED_LIMIT_MS;
-    rig.at(after);
-    rig.player.report(ad(ReportedState::Unstarted, 0, after));
-    assert_eq!((rig.player.state().status, rig.player.state().loading_plays), (PlayerStatus::Loading, true));
-    rig.at(after + UNSTARTED_LIMIT_MS);
-    rig.player.report(report("a", ReportedState::Unstarted, 0, after + UNSTARTED_LIMIT_MS));
-    assert_eq!(rig.player.state().status, PlayerStatus::Failed { reason: "anti-bot".into() });
-}
-
-/// A pre-roll that plays is not the song starting: the anti-bot screen after it is still seen.
-#[test]
-fn a_pre_roll_that_plays_does_not_end_the_unstarted_count() {
-    let rig = playing(&["b", "a"], 0);
-    rig.player.queue(QueueOp::Play { index: 1 });
-    let send = |report: PlayerReport| {
-        rig.at(report.position_at_ms);
-        rig.player.report(report);
-        rig.player.state().status
-    };
-    send(ad(ReportedState::Playing, 0, T + 500));
-    assert_eq!(send(ad(ReportedState::Playing, 14_000, T + 14_500)), PlayerStatus::Playing);
-    assert_eq!(send(ad(ReportedState::Ended, 15_000, T + 15_000)), PlayerStatus::Buffering);
-    assert_eq!(send(report("a", ReportedState::Unstarted, 0, T + 15_250)), PlayerStatus::Loading);
-    assert_eq!(send(report("a", ReportedState::Unstarted, 0, T + 14_999 + UNSTARTED_LIMIT_MS)), PlayerStatus::Loading, "the count starts again after the ad");
-    let stopped = send(report("a", ReportedState::Unstarted, 0, T + 15_000 + UNSTARTED_LIMIT_MS));
-    assert_eq!(stopped, PlayerStatus::Failed { reason: "anti-bot".into() });
 }
 
 #[test]
@@ -2351,7 +2059,7 @@ fn an_ads_speed_is_not_the_songs() {
 fn an_ads_error_is_not_the_songs() {
     let rig = playing(&["a", "b"], 0);
     rig.player.report(PlayerReport { error: Some(5), ..ad(ReportedState::Playing, 0, T + 750) });
-    rig.player.report(PlayerReport { error: Some(150), error_code: Some("auth".into()), ..ad(ReportedState::Playing, 0, T + 1_000) });
+    rig.player.report(PlayerReport { error: Some(150), ..ad(ReportedState::Playing, 0, T + 1_000) });
     let state = rig.player.state();
     assert_eq!((state.current, state.queue[0].unplayable, state.status), (Some(0), None, PlayerStatus::Playing));
     assert_eq!(rig.take(), []);
@@ -2695,7 +2403,7 @@ fn removing_a_song_asked_to_play_plays_the_next_whatever_was_read() {
     assert_eq!(removed(&rig), [load("b", false, 0)], "paused");
 }
 
-/// The same with the play still waiting for the frame, however the song was left.
+/// The same with the play still waiting for the engine, however the song was left.
 #[test]
 fn removing_a_song_asked_to_play_before_the_frame_is_up_plays_the_next() {
     type Leave = fn(&YouTubePlayer);
@@ -2830,7 +2538,7 @@ fn the_end_before_the_same_video_is_loaded_again_does_not_end_it() {
     assert_eq!(rig.take(), [load("y", true, 0)], "the second copy's own end");
 }
 
-/// A play over the next song, chosen with the mode closed: its cue waits for the frame, and plays.
+/// A play over the next song, chosen with the mode closed: its cue waits for the engine, and plays.
 #[test]
 fn a_play_over_a_cue_that_waits_for_the_frame_plays_it() {
     let rig = playing(&["a", "b", "c"], 0);
@@ -2905,7 +2613,7 @@ fn a_song_that_stays_paused_after_its_end_never_starts_the_next_one() {
     }
 }
 
-/// A load that waited for the frame is one load: its end is its own, however short the song.
+/// A load that waited for the engine is one load: its end is its own, however short the song.
 #[test]
 fn a_short_song_that_waited_for_the_frame_ends_as_any_other() {
     let short = |rig: &Rig| {
@@ -2945,7 +2653,7 @@ fn a_last_song_that_cannot_play_leaves_the_queue_at_its_end() {
                 if let Some(action) = action {
                     assert!(rig.player.act(action, T + 400));
                 }
-                for at in [T + 500, T + 750, T + 1_000 + UNSTARTED_LIMIT_MS] {
+                for at in [T + 500, T + 750, T + 11_000] {
                     rig.at(at);
                     rig.player.report(report("a", ReportedState::Unstarted, 0, at));
                     assert_eq!(rig.player.state().status, PlayerStatus::Ended, "started: {started}, {action:?}");
