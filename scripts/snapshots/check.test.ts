@@ -10,7 +10,6 @@ import {
   contrastOf,
   domFailures,
   englishLeaks,
-  farAboveFailures,
   firstLineFailures,
   groupFailures,
   hardCuts,
@@ -24,6 +23,7 @@ import {
   roleMin,
   rowTextFailures,
   switchFailures,
+  topGapFailures,
   visiblePart,
 } from "./check";
 
@@ -505,7 +505,7 @@ describe("a linha de cima e a primeira linha", () => {
   /** The line above on `rows` rows, its last one ending a gap over the current line at 242.2. */
   const read = (rows: number, over: Partial<NonNullable<LyricsRead>["lines"][number]> = {}): LyricsRead => {
     const current = 160 + 82.2;
-    return { scroller, lines: [line("l2", current - GAP - rows * ROW, rows, over), line("l3", current, 2, { active: true })] };
+    return { top: scroller.y, scroller, lines: [line("l2", current - GAP - rows * ROW, rows, over), line("l3", current, 2, { active: true })] };
   };
 
   test("the_rows_of_the_line_above_that_fit_show_clear_of_the_fade", () => {
@@ -521,7 +521,7 @@ describe("a linha de cima e a primeira linha", () => {
     const auxRows = [0, 1].map((i) => ({ y: 160 + 82.2 - GAP - 58.5 + i * 31.3, height: 27.2 }));
     const withAux = (over: Partial<NonNullable<LyricsRead>["lines"][number]>): LyricsRead => {
       const current = 160 + 82.2;
-      return { scroller: { ...scroller, fadeTop: 9 }, lines: [line("l2", auxRows[0].y - 5 - ROW, 1, { auxRows, ...over }), line("l3", current, 2, { active: true })] };
+      return { top: scroller.y, scroller: { ...scroller, fadeTop: 9 }, lines: [line("l2", auxRows[0].y - 5 - ROW, 1, { auxRows, ...over }), line("l3", current, 2, { active: true })] };
     };
     expect(aboveLineFailures(withAux({ clip: auxRows[0].y }), 1)).toEqual([]);
     expect(aboveLineFailures(withAux({ drawn: false }), 1)).toEqual(["line above: hidden whole, though 2 of its rows fit above the current line"]);
@@ -535,50 +535,49 @@ describe("a linha de cima e a primeira linha", () => {
     // Its last row under its clip.
     expect(aboveLineFailures(read(2, { clip: 242 }))).toEqual(["line above: 1 of its rows that fit are clipped"]);
     // Its row inside the fade drawn (the column's 71 over a line above at 19 px): wiped, not shown.
-    expect(aboveLineFailures({ scroller: { ...scroller, fadeTop: 71 }, lines: read(1)!.lines })).toEqual(["line above: its first row starts 40.5 px inside the top fade (want it clear)"]);
+    expect(aboveLineFailures({ top: scroller.y, scroller: { ...scroller, fadeTop: 71 }, lines: read(1)!.lines })).toEqual(["line above: its first row starts 40.5 px inside the top fade (want it clear)"]);
     // A shot made for it: the line above on the rows it says, and some of it shown.
     expect(aboveLineFailures(read(1), 2)).toEqual(["line above: 1 rows (want 2)"]);
     expect(aboveLineFailures(null, 2)).toEqual(["line above: none to read (want one on 2 rows)"]);
   });
 
-  test("every_line_that_fits_above_shows_and_the_first_that_does_not_is_gone", () => {
+  test("the_lines_above_leave_no_hole_over_them", () => {
     const step = ROW + GAP;
-    const current = 160 + 82.2;
-    // Two lines fit whole over the current one, the third crosses the scroller's top.
-    const lines = (cut: boolean, near = true) => [
-      line("l1", current - 3 * step, 1, { drawn: cut }),
-      line("l2", current - 2 * step, 1, { drawn: near }),
-      line("l3", current - step, 1),
-      line("l4", current, 1, { active: true }),
-    ];
-    const at = (top: number) => ({ ...scroller, y: top, fadeTop: 0 });
-    const top = current - 2 * step - GAP - 5;
-    expect(farAboveFailures({ scroller: at(top), lines: lines(false) }, 2)).toEqual([]);
-    expect(farAboveFailures({ scroller: at(top), lines: lines(true) }, 2)).toEqual(["lines above: l1 shows cut at the top"]);
-    expect(farAboveFailures({ scroller: at(top), lines: lines(false, false) }, 2)).toEqual(["lines above: l2 fits whole and is hidden"]);
-    expect(farAboveFailures({ scroller: at(top), lines: lines(false) }, 3)).toEqual(["lines above: 2 whole (want at least 3)"]);
-    expect(farAboveFailures(null, 3)).toEqual(["lines above: no lyrics scroller"]);
+    // The area starts at the bar's foot, 118; the scroller draws from there, or from under the pill's band (160).
+    const song = (current: number, gone: string[] = []) =>
+      [1, 2, 3, 4, 5].map((n) => line(`l${n}`, current - (5 - n) * step, 1, { active: n === 5, drawn: !gone.includes(`l${n}`) }));
+    const open = { ...scroller, y: 118, height: 412, fadeTop: 60, clear: 0, power: 1 };
+    // l3 starts 20.8 px in; l2 would be over the top.
+    expect(topGapFailures({ top: 118, scroller: open, lines: song(242.2) })).toEqual([]);
+    // The pill's band kept empty with no pill, or the first line that fits hidden: the hole the owner saw.
+    expect(topGapFailures({ top: 118, scroller, lines: song(242.2) })).toEqual(["lines above: 72.5 px empty over the first one that shows (at most 52.8)"]);
+    expect(topGapFailures({ top: 118, scroller: open, lines: song(242.2, ["l3"]) })).toEqual(["lines above: 72.5 px empty over the first one that shows (at most 52.8)"]);
+    // Drawn, but melted away by a fade that keeps too much clear.
+    expect(topGapFailures({ top: 118, scroller: { ...open, fadeTop: 100, clear: 0.6 }, lines: song(242.2) })).toHaveLength(1);
+    // The song's first lines, all of them inside: nothing more to show.
+    expect(topGapFailures({ top: 118, scroller: open, lines: song(118 + 100 + 4 * step) })).toEqual([]);
+    expect(topGapFailures(null)).toEqual([]);
   });
 
   test("nothing_to_say_without_a_line_above_or_one_that_does_not_fit", () => {
     expect(aboveLineFailures(null)).toEqual([]);
-    expect(aboveLineFailures({ scroller, lines: [line("l1", 190, 1, { active: true }), line("l2", 241.7, 1)] })).toEqual([]);
+    expect(aboveLineFailures({ top: scroller.y, scroller, lines: [line("l1", 190, 1, { active: true }), line("l2", 241.7, 1)] })).toEqual([]);
     // Its only row across the scroller's top (the YouTube mode's minimum window): hidden whole is right.
-    expect(aboveLineFailures({ scroller, lines: [line("l2", 150, 1, { drawn: false }), line("l3", 201.7, 1, { active: true })] })).toEqual([]);
+    expect(aboveLineFailures({ top: scroller.y, scroller, lines: [line("l2", 150, 1, { drawn: false }), line("l3", 201.7, 1, { active: true })] })).toEqual([]);
   });
 
   test("the_first_line_rests_in_the_slot_above_the_anchor_or_held_at_the_fades_end", () => {
     const first = 160 + 82.2 - GAP - ROW;
-    const ok: LyricsRead = { scroller: { ...scroller, fadeTop: 0 }, lines: [line("l1", first, 1, { active: true }), line("l2", first + ROW + GAP, 1)] };
+    const ok: LyricsRead = { top: scroller.y, scroller: { ...scroller, fadeTop: 0 }, lines: [line("l1", first, 1, { active: true }), line("l2", first + ROW + GAP, 1)] };
     expect(firstLineFailures(ok, "slot")).toEqual([]);
     // The old start: the first line at the anchor, the second under it.
-    const old: LyricsRead = { scroller: { ...scroller, fadeTop: 0 }, lines: [line("l1", 160 + 82.2, 1, { active: true }), line("l2", 160 + 82.2 + ROW + GAP, 1)] };
+    const old: LyricsRead = { top: scroller.y, scroller: { ...scroller, fadeTop: 0 }, lines: [line("l1", 160 + 82.2, 1, { active: true }), line("l2", 160 + 82.2 + ROW + GAP, 1)] };
     expect(firstLineFailures(old, "slot")).toEqual(["first line: the second line's top at 133.9 px (want the anchor, 82.2)"]);
     // A first line under the top fade.
-    const under: LyricsRead = { scroller: { ...scroller, fadeTop: 0 }, lines: [line("l1", 165, 1, { active: true }), line("l2", 165 + ROW + GAP, 1)] };
+    const under: LyricsRead = { top: scroller.y, scroller: { ...scroller, fadeTop: 0 }, lines: [line("l1", 165, 1, { active: true }), line("l2", 165 + ROW + GAP, 1)] };
     expect(firstLineFailures(under, "slot")).toContain("first line: its top 5 px under the scroller's, inside the top fade (18)");
     // A first line too tall for the slot: at the fade's end, the second under the anchor.
-    const tall: LyricsRead = { scroller: { ...scroller, fadeTop: 0 }, lines: [line("l1", 178, 3, { active: true }), line("l2", 178 + 3 * ROW + GAP, 1)] };
+    const tall: LyricsRead = { top: scroller.y, scroller: { ...scroller, fadeTop: 0 }, lines: [line("l1", 178, 3, { active: true }), line("l2", 178 + 3 * ROW + GAP, 1)] };
     expect(firstLineFailures(tall, "held")).toEqual([]);
     // A shot made for one start never passes as the other.
     expect(firstLineFailures(tall, "slot")).toEqual(["first line: the second line's top at 140.3 px (want the anchor, 82.2)"]);
@@ -588,6 +587,7 @@ describe("a linha de cima e a primeira linha", () => {
     ]);
     // The middle as the anchor (the column): the second line's middle there.
     const column: LyricsRead = {
+      top: scroller.y,
       scroller: { ...scroller, fadeTop: 0, clearTop: 71, anchorAt: 163.1, edge: "middle" },
       lines: [line("l1", 160 + 163.1 - ROW / 2 - GAP - ROW, 1, { active: true }), line("l2", 160 + 163.1 - ROW / 2, 1)],
     };
