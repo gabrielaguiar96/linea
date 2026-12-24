@@ -24,6 +24,7 @@ use window_size::{resize_window, window_now};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    std::sync::LazyLock::force(&opening::STARTED);
     #[cfg(target_os = "linux")]
     ytmusic::native::ask_the_kernel_for_the_network();
     #[cfg(feature = "control")]

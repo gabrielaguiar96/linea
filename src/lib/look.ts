@@ -685,16 +685,16 @@ export type EdgeFade = { top: number; bottom: number; end?: FadeShape } & FadeSh
 const OPEN_RAMP_LINES = 1.75;
 
 /**
- * The fade of an end the lyrics run on to, the top's and the bottom's alike (side by side and the YouTube mode,
- * spec 10.4; the column has its own, `lineAbove` and `columnBottom`). `FADE.shape` alone keeps a whole line box
+ * The fade of an end the lyrics run on to (spec 10.4; while the lyrics
+ * follow, the top has its own rule, `openHead`, and the column's bottom too, `columnBottom`). `FADE.shape` alone keeps a whole line box
  * undrawn in case a row crosses the edge, so a row that fits right by the edge vanished and left its room empty.
  * Here only what crosses is undrawn: `crossing` px of a row inside the scroller (0: none), then an even ramp of
  * `OPEN_RAMP_LINES`, never longer than the default `fade`. A row that shows more than that fade keeps the default
  * (`cutLines` then hides its line).
  *
  * `room` is what there is between the end and what must not melt while the lyrics follow the current line: that
- * line at the bottom, so one so long that it fills the area shows whole to the end; at the top, the line above it
- * too (`Infinity`: no line to keep whole). The fade never reaches over it.
+ * line, so one so long that it fills the area shows whole to the end (`Infinity`: no line to keep whole). The fade
+ * never reaches over it.
  */
 export function openEnd(crossing: number, fade: number, lineBox: number, room = Infinity): { length: number; shape: FadeShape } {
   const most = Math.min(fade, Math.max(0, Math.floor(room)));
@@ -702,6 +702,29 @@ export function openEnd(crossing: number, fade: number, lineBox: number, room = 
   if (clear >= most) return { length: most, shape: FADE.shape };
   const length = Math.round(Math.min(most, clear + OPEN_RAMP_LINES * lineBox));
   return { length, shape: { clear: Math.min(1, clear / length), power: 1 } };
+}
+
+/** The even ramp of every melting end: from nothing at its start to whole at its end. */
+export const EVEN: FadeShape = { clear: 0, power: 1 };
+
+/**
+ * The fade of the top of the lyrics, on every surface (spec 10.4; the owner's, 2026-12-24: "a fade like the one at the
+ * bottom", where the column cut the line above by a straight edge). The mask alone ends the text there, `openEnd`'s
+ * way: the row across the top is undrawn, all of it (`crossing` px show inside; 0: none), and from there the rest
+ * rises evenly over `OPEN_RAMP_LINES`. While the lyrics follow the current line:
+ * - the line above it (`above` px from the top to its first row inside; `Infinity`: none) stays whole when it fits;
+ *   when it is its own row that crosses, the next one melts, over its own height (`melts`; 0: it is not its own);
+ * - the current line (`current` px from the top) never melts.
+ * `null` instead: scrolled by hand, or without timing. Any row may be anywhere, so nothing is undrawn: all of them
+ * rise from the very edge, never more than half of the `height`.
+ */
+export function openHead(rows: { crossing: number; melts: number; above: number; current: number } | null, lineBox: number, height: number): { length: number; shape: FadeShape } {
+  const soft = OPEN_RAMP_LINES * lineBox;
+  if (rows === null) return { length: Math.round(Math.min(soft, height / 2)), shape: EVEN };
+  const clear = rows.crossing > 0 ? rows.crossing + CUT_MARGIN + 0.5 : 0;
+  const whole = rows.crossing > 0 && rows.melts > 0 ? clear + rows.melts : rows.above + NEXT_SLACK;
+  const length = Math.max(0, Math.floor(Math.min(clear + soft, whole, rows.current)));
+  return { length, shape: { clear: length > 0 ? Math.min(1, clear / length) : 0, power: 1 } };
 }
 
 /**
@@ -719,8 +742,9 @@ export const FADED_OUT = 0.1;
 
 /**
  * The lines a fade cannot soften, by index. Each line is its rows of text (`lines[i]`, in the scroller's
- * own coordinates, as `view`): a row across an edge of the scroller that shows past the fade's fully clear
- * zone would be cut hard where the scroller ends, and its line is hidden whole. Only the row across the
+ * own coordinates, as `view`): a row across the scroller's bottom that shows past the fade's fully clear
+ * zone would be cut hard where the scroller ends, and its line is hidden whole. The top always has room for its
+ * fade (`openHead`). Only the row across the
  * edge counts: a wrapped line whose other row sits in the ramp stays when the crossing row shows only
  * inside the clear zone (the gallery's `hardCuts` judges the same row). A short scroller has room for no
  * fade long enough to melt a row (`youtube-min`: 10 px against a line box of 28), so its neighbours go and
@@ -746,9 +770,7 @@ export function cutLines(
     if (index === current) return;
     const cut = rows.some((row) => {
       const end = row.top + row.height;
-      const acrossTop = row.top < top - 0.5 && end > top + 0.5 && end - top > fade.top * fade.clear - CUT_MARGIN;
-      const acrossBottom = row.top < bottom - 0.5 && end > bottom + 0.5 && bottom - row.top > fade.bottom * foot.clear - CUT_MARGIN;
-      return acrossTop || acrossBottom;
+      return row.top < bottom - 0.5 && end > bottom + 0.5 && bottom - row.top > fade.bottom * foot.clear - CUT_MARGIN;
     });
     const own = rows.filter((row) => !row.aux);
     // The most of its ink the mask shows: at its end nearest the middle, since the fade only rises inward.
@@ -809,36 +831,6 @@ export function columnBottom(
   }
   const bottom = Math.max(0, Math.min(fade, Math.round(end - kept + NEXT_SLACK)));
   return { bottom, aux, hidden: after(next + 1, end - bottom) };
-}
-
-/**
- * The line above the current one, at the top (spec 5.1): the mirror of `columnBottom`, on every surface with
- * timed lyrics while the follow leads (the owner's, 2026-12-17: beside the video a wrapped line above
- * vanished whole, its first row across the scroller's top, and the lyrics looked dropped). `rows` are its own
- * rows and its aux rows (`aux: true`, under them), in the scroller's coordinates, as `view`; `fade` is the
- * default top fade (`lyricFade`).
- * - Its rows that start above the scroller's top are hidden whole, never cut by the edge nor melted by the
- *   fade; the rows from the first one that starts inside show. So a line above that wraps shows its last
- *   rows, as many as fit between the top of the lyrics' area and the current line. Its aux rows are its last
- *   rows: with its own text all above the top, the aux rows that fit show alone (the owner's rule has no
- *   exception, so the unit of `cutLines`, which hides aux rows under a text the fade melts, gives way to it
- *   here: the text is not melted but clipped). `cut` is where the rows kept start (a row of wrapped text
- *   cannot be hidden alone: the caller clips the line there); `null` when nothing of it is above the
- *   scroller.
- * - The top fade is shortened, when needed, to end where the first row kept starts (within `NEXT_SLACK`):
- *   it softens only what is above, never the line above, which keeps its ladder's alpha (`lineLook`).
- * - `"gone"` when no row of it starts inside the scroller (no room above the current line): the line goes
- *   whole, under the default fade.
- */
-export function lineAbove(
-  rows: { top: number; height: number; aux?: boolean }[],
-  view: { top: number; height: number },
-  fade: number,
-): { top: number; cut: number | null } | "gone" {
-  const first = rows.findIndex((row) => row.top >= view.top - 0.5);
-  if (first < 0) return "gone";
-  const kept = rows[first].top;
-  return { top: Math.max(0, Math.min(fade, Math.floor(kept - view.top + NEXT_SLACK))), cut: first > 0 ? kept : null };
 }
 
 /** The mask's stops along a fade: the share of its length and the alpha there (the gradient is linear between them). */
