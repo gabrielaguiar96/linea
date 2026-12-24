@@ -67,9 +67,7 @@ pub trait AudioFetcher: Send + Sync {
 
     /// Whether a `download` would end at once, with nothing asked: [`FetchError::Robot`] happened less
     /// than 30 minutes ago, in this run of the app or an earlier one.
-    async fn paused(&self) -> bool {
-        false
-    }
+    async fn paused(&self) -> bool;
 
     /// Download the audio of `video_id` to `dir/<id>.webm` (format 251) or `dir/<id>.m4a` (140).
     /// Deleting the file after decoding is the caller's job: there is no audio cache.
@@ -84,9 +82,7 @@ pub trait AudioDownload: Send + Sync {
     fn known(&self, video_id: &str) -> Result<Option<String>, FetchError>;
 
     /// As [`AudioFetcher::paused`].
-    async fn paused(&self) -> bool {
-        false
-    }
+    async fn paused(&self) -> bool;
 
     /// As [`AudioFetcher::download`].
     async fn download(&self, video_id: &str, dir: &Path) -> Result<PathBuf, FetchError>;
