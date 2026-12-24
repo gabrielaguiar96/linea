@@ -89,7 +89,7 @@ export class AppUnderTest {
       LINEA_ITUNES_URL: NOWHERE,
       ...given,
     };
-    for (const [name, value] of Object.entries(this.env)) session(name, value);
+    session(this.env, true);
     if (platform === "darwin") {
       // By the system, as from the Finder: what the system lets an app do to its own `.app` depends on who started it.
       const log = join(this.folder, "app.log");
@@ -159,7 +159,7 @@ export class AppUnderTest {
         // gone meanwhile
       }
     }
-    for (const name of Object.keys(this.env)) session(name, null);
+    session(this.env, false);
     if (platform === "win32") {
       // `_?=`: it uninstalls from where it is, and is waited for.
       const into = join(this.folder, "app");
@@ -169,10 +169,14 @@ export class AppUnderTest {
   }
 }
 
-/** A variable of the machine's session, for an app that something else opens. `null` takes it out. */
-function session(name: string, value: string | null): void {
-  if (platform === "darwin") execFileSync("launchctl", value === null ? ["unsetenv", name] : ["setenv", name, value]);
-  if (platform === "win32") execFileSync("powershell", ["-NoProfile", "-Command", `[Environment]::SetEnvironmentVariable('${name}', ${value === null ? "$null" : `'${value}'`}, 'User')`]);
+/** The machine's session has these variables, for an app that something else opens; or no longer has them. */
+function session(vars: Record<string, string>, has: boolean): void {
+  if (platform === "darwin") for (const [name, value] of Object.entries(vars)) execFileSync("launchctl", has ? ["setenv", name, value] : ["unsetenv", name]);
+  if (platform === "win32") {
+    // At once: each one alone is a PowerShell more, and a word to every window of the machine.
+    const set = Object.entries(vars).map(([name, value]) => `[Environment]::SetEnvironmentVariable('${name}', ${has ? `'${value}'` : "$null"}, 'User')`);
+    execFileSync("powershell", ["-NoProfile", "-Command", set.join("; ")]);
+  }
 }
 
 export async function until<T>(what: string, read: () => Promise<T | false | undefined | null>, limitMs: number): Promise<T> {
