@@ -34,7 +34,9 @@
 
 | Arquivo | Papel |
 |---|---|
-| `src-tauri/src/ytmusic/page.js` | dentro da página: estado, comandos, só o vídeo, pedidos próprios |
+| `src-tauri/src/ytmusic/song.js` | dentro da página, puro: o estado da música pedida e o que cada evento faz dele |
+| `src-tauri/src/ytmusic/page.js` | dentro da página: lê o player, faz o que `song.js` decide, só o vídeo, pedidos próprios |
+| `src-tauri/src/ytmusic/reading.rs` | a leitura da página vira `PlayerReport`, "pedir de novo", carga sumida ou falha |
 | `src-tauri/src/ytmusic/mod.rs` | cria e destrói o webview; executa `PlayerCommand`; lê o estado |
 | `src-tauri/src/ytmusic/place.rs` | onde a página fica na janela, e quando pode ficar à vista |
 | `src-tauri/src/ytmusic/account.rs` | folha de entrar, sair, se há alguém logado |
@@ -99,13 +101,23 @@ Prova, na sonda, o que o protótipo promete e ninguém mediu.
 
 ### Task 3: a página como motor
 
-**Files:** Create `src-tauri/src/ytmusic/{mod,place}.rs`, `page.js`, `page.test.ts`, `tests/media/ytmusic-fake.ts`; Modify `src-tauri/Cargo.toml` (`tauri/unstable`), `player/window.rs` (`build_main` passa a criar a janela com webviews filhos), `app_state.rs` (`player_sink`), `control/server.rs`, `src-tauri/capabilities/*`.
+**Files:** Create `src-tauri/src/ytmusic/{mod,place,reading}.rs`, `{song,page}.js`, `{song,page}.test.ts`, `tests/media/ytmusic-fake.ts`; Modify `src-tauri/Cargo.toml` (`tauri/unstable`), `player/window.rs` (`build_main` passa a criar a janela com webviews filhos), `app_state.rs` (`player_sink`), `control/server.rs`, `src-tauri/capabilities/*`.
 
 **Interfaces — Consumes:** `PlayerCommand`, `PlayerReport`, `YouTubePlayer`. **Produces:**
 - `ytmusic::Engine::{start(&AppHandle) -> Engine, command(&self, PlayerCommand), ask(&self, &str) -> impl Future<Output = Option<Value>>, place(&self, Option<Rect>)}`; `None` em `place` tira a página da vista sem pausar.
-- `page.js`: `window.__linea.{snapshot, load(id, play, startMs), play, pause, seek(ms), stop, only(on), home, radio(id), open(collectionId), answers}`.
+- `song.js` + `page.js`, injetados juntos (`SCRIPT` em `mod.rs`): `window.__linea.{snapshot, load(id, play, startMs, loadId), again(loadId), play, pause, seek(ms), stop, only(on, radius), home(again), more, radio(id), open(collectionId), answers(n)}`.
+- `reading::Reader::read(&Snapshot, load_id, now_ms) -> Reading { report, again, gone, failure }`.
 - Costura `LINEA_YTMUSIC_URL` (só build de controle): a origem da página.
-- Estados de falha: `ytmusic-offline`, `ytmusic-changed`, `ytmusic-crashed`.
+- Estados de falha, cada um com a mensagem e a ação **Tentar de novo** (pt-BR e en), que volta à mesma música e posição:
+
+| Motivo | Quando | Mensagem |
+|---|---|---|
+| `ytmusic-offline` | sem rede, ou a música não chega (20 s; 2 s sem rede) | "Sem conexão com o YouTube Music" |
+| `ytmusic-changed` | a página não tem o player esperado (40 s), ou a música não começa nem é a pedida depois de 5 pedidos | "O YouTube Music não respondeu como esperado" |
+| `ytmusic-refused` | o YouTube diz que a música está boa e recusa o áudio dela 5 vezes seguidas (`ump.spsrejectfailure`) | "O YouTube recusou a música agora" |
+| `ytmusic-crashed` | a página morreu ou não responde há 10 s | "O YouTube Music parou de responder" |
+
+  Nenhum deles marca a música como ruim nem anda a fila.
 
 **O que o portão (Task 1) mudou aqui.** Medidas e receita: `docs/spikes/ytmusic/results.md`. Valem mais que o texto original onde divergem:
 - **Contrato da fila (Task 2):** todo relatório leva `load_id` e `ends` (u64). `ends` só sobe na mudança para o fim, e o fim de um anúncio não conta. Sem `load_id` o relatório é descartado. O motor precisa de um sinal próprio de que a página pegou a carga nova: o id não basta (mesma música de novo, A→B→A rápido).
@@ -114,15 +126,22 @@ Prova, na sonda, o que o protótipo promete e ninguém mediu.
 - **Todo `load` e todo `play` saem do Rust** (`eval` conta como gesto da pessoa; um timer da página dá `NotAllowedError` no macOS).
 - **Anúncio:** pela classe `ad-showing`; o relógio é `getCurrentTime()`, nunca `video.currentTime`. O estado continua 1 no anúncio depois da música.
 - **Erros:** decidir por `playabilityStatus.status`, nunca pelo texto, que vem na língua da conta. `ump.spsrejectfailure` é carregar de novo, até 5 vezes, sem marcar a música como ruim.
+- **Quem diz que a música não começou é a página** (`gaveUp`, lido por `reading.rs`): vira falha em todo caso, com ou sem anúncio, antes ou depois de já ter tocado. O core não ganha outra regra para isso.
+- **Anúncio de música que a página começou sozinha** (a fila dela, a lista aberta) para junto com a música. O anúncio da música pedida é intocável: nem pausa, nem `seek`, nem troca de estado do Linea o cortam. Parar, ou carregar outra música, troca a música e o anúncio vai com ela.
+- **Documento novo sem a música** (o sistema recarrega a página por falta de memória): `Reading::gone`. O motor injeta o script, reaplica `only` e manda `load` de novo da posição salva, com um `load_id` novo, dado pelo core: o documento novo conta os fins da música do zero, e com o `load_id` antigo o fim seguinte passaria por repetido. O `load_id` passado a `read` é o que valia quando a leitura foi **pedida**: uma leitura em voo durante um `load` não pode parecer carga sumida.
+- **Fora da vista é fora da janela, com o tamanho que tinha, nunca escondida** (`hide`). Medido no YouTube Music real: com `document.hidden` a página não pede as próximas prateleiras do Início, e `more()` falha em 10 s; visível, responde em 0,5 s, com o vídeo por cima também.
+- **Números da página** só entram finitos e com teto, em `reading.rs` e `place.rs`.
 - **À vista:** o primeiro quadro é estado 1, id certo, sem `ad-showing` e `totalVideoFrames` maior que antes; depois dele a capa atrás some. Player em `opacity: 0.001` até lá, nunca 0. Nada depende de `requestAnimationFrame` da página.
 - **Por sistema:** cantos por CSS no macOS e no Windows, recorte nativo no Linux; no Linux, `draw` em superfície própria e só a página do YouTube sem aceleração. No Windows, ignorar o `Resized` de 160 × 28 ao minimizar.
 - **Player do sistema:** o Linea toma o lugar de "tocando agora"; os três leitores ignoram o próprio Linea.
 
+- [ ] Testes de `song.js`: a tabela de cada estado com cada evento, os atrasados da carga anterior inclusive.
 - [ ] Testes de `page.js` num DOM falso: `only(true)` deixa só o vídeo na camada do topo; com anúncio, a interface dele fica visível; fim da música chama `stopVideo` e nunca avança; `snapshot` não tem nenhum campo de conta além de `signedIn: boolean`.
 - [ ] **Nada toca antes de um `load` do Linea.** A página logada chega com a última fila; um PLAYING de outro id é pausado e não vira `PlayerReport`. Teste com o falso retomando sozinho.
 - [ ] Testes de `place.rs`: à vista só na tela de tocar, com o vídeo isolado **e** um quadro novo desde o `load`; sem clipe, fora da vista; **com anúncio, sempre à vista na tela de tocar, com ou sem clipe**; no Início e com a folha aberta, fora da vista; o retângulo pedido pela tela vale na escala do monitor.
 - [ ] Implementar: leitura a cada 250 ms vira `PlayerReport`; 40 leituras (10 s) sem resposta, ou o fim do processo da página, viram `ytmusic-crashed`, e tocar recria a página e volta à posição salva. A página sem o player esperado é `ytmusic-changed`.
 - [ ] A janela `main` passa a ter vários webviews: conferir cada `get_webview_window("main")` do app, e as capabilities passam de `windows` para `webviews`, para a página remota não herdar as da tela.
+- [ ] Fora da vista no Início, com a janela aberta, `document.hidden` é falso nos três sistemas e `more()` responde (e2e).
 - [ ] A página só navega em `music.youtube.com`; outro endereço vai para o navegador da pessoa, menos os da Task 5. Um `invoke` feito por ela é recusado (teste, como o do PR #17).
 - [ ] No macOS o identificador é o do Safari com a versão do sistema; nos outros, o padrão.
 - [ ] e2e com o falso, nos três sistemas: toca; troca; pausa; volta à posição; continua minimizado (30 s, relógio ± 1 s) e troca de música minimizado; o X para; anúncio; "ainda está aí?"; rede fora; página morta; a fila acaba e a rádio segue.
@@ -136,10 +155,12 @@ Prova, na sonda, o que o protótipo promete e ninguém mediu.
 
 **Regra:** com a pessoa logada, o Início só vale com `logged_in: 1` na resposta. Uma resposta deslogada nesse caso é falha, nunca mostrada como se fosse dela.
 
-**Produces:** comando `music_open(collection_id: String) -> Result<PlayerState, String>` (lê as faixas e chama `play_all`); comando `music_home() -> HomeState { shelves: Vec<HomeShelf>, signed_in: bool, fresh: bool, error: Option<String> }` e evento `music-home`; `linea-ctl home`, `linea-ctl player autoplay on|off`; `home.json` na pasta de cache.
+**Produces:** comando `music_open(collection_id: String) -> Result<PlayerState, String>` (lê as faixas e chama `play_all`); comando `music_home() -> HomeState { shelves: Vec<HomeShelf>, signed_in: bool, fresh: bool, more: bool, error: Option<String> }`, comando `music_home_more()` e evento `music-home`; `linea-ctl home`, `linea-ctl player autoplay on|off`; `home.json` na pasta de cache.
 
 - [ ] Testes: o guardado sai na hora com `fresh: false` e depois o novo; mudar `signed_in` joga o guardado fora; falha mantém o guardado e diz o erro; o log não tem título nenhum. Pede de novo ao abrir o Início se o último tem mais de 30 min.
 - [ ] Com a conta, o pedido pode ficar sem resposta nos primeiros segundos da página (medido): limite de 3 s e o mesmo pedido outra vez, até 5; só então é falha. O primeiro Início vem embutido na página, não numa chamada.
+- [ ] **As próximas prateleiras** (`music_home_more`, ao chegar perto do fim do Início): `__linea.more()` traz a parte seguinte sem parar a música, e a resposta diz em `more` se ainda há outra. Mesmos filtros e mesmo limite de 10 s de `home`. Medido: de 2 em 2 ou 3 prateleiras, em cerca de 0,5 s, até 11. Um Início novo começa a contagem de novo; `home.json` guarda só a primeira parte.
+- [ ] Playlist de pessoa chega sem a segunda linha: ali o YouTube Music escreve o dono, que pode ser a conta. O cartão é desenhado só com o título.
 - [ ] Os endereços de imagem passam pela regra de `artwork/data_url.rs`: só `i.ytimg.com`, `yt3.googleusercontent.com` e `lh3.googleusercontent.com`, nunca em disco.
 - [ ] Implementar; e2e com o falso. PASS. Commit.
 
