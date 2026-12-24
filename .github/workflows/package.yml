@@ -63,6 +63,18 @@ jobs:
           path: target/aarch64-apple-darwin/release/bundle/dmg/Linea_*.dmg
           compression-level: 0
           retention-days: 7
+      # Signed again by the bundler, with the hardened runtime: it still loads the model on the GPU and transcribes.
+      - uses: actions/cache@v5
+        with:
+          path: linea-cache/models/cohere-transcribe-2-nano-q8_0.gguf
+          key: cohere-transcribe-2-nano-q8_0-190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037
+      - name: The CrispASR inside the .app transcribes
+        run: |
+          say -o speech.aiff "The quick brown fox jumps over the lazy dog while the band keeps playing."
+          afconvert -f WAVE -d LEI16@16000 -c 1 speech.aiff speech.wav
+          LINEA_CACHE_DIR="$PWD/linea-cache" LINEA_CRISPASR_BIN="$PWD/target/aarch64-apple-darwin/release/bundle/macos/Linea.app/Contents/MacOS/crispasr" \
+            cargo run -p linea-sync --example transcribe -- speech.wav en | tee words.txt
+          test "$(sed -n 's/^words: //p' words.txt)" -ge 5
       # The only place where the release's own tests run on a Mac (ui.yml has the control build's).
       - run: cargo test -p linea
       # A release has no seam to send its Home to a fake page: this machine reaches neither YouTube Music nor Google's sign-in.
