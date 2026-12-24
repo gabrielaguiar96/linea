@@ -1,4 +1,4 @@
-use super::ytdlp::{check_video_id, download_args, update_due, ytdlp_asset};
+use super::ytdlp::{check_video_id, download_args, robot_pause, unix_now, update_due, ytdlp_asset};
 use super::*;
 
 fn cand(id: &str, title: &str, channel: &str, seconds: u64) -> Candidate {
@@ -123,6 +123,15 @@ fn the_update_is_due_after_a_day() {
     assert!(!update_due(Some(1_000_000), 1_000_000 + day - 1));
     assert!(update_due(Some(1_000_000), 1_000_000 + day));
     assert!(update_due(Some(2_000_000), 1_000_000), "a stamp from the future must not block updates");
+}
+
+#[test]
+fn a_robot_refusal_pauses_the_downloads_for_half_an_hour() {
+    assert!(!robot_pause(None, 1_000_000));
+    assert!(robot_pause(Some(1_000_000), 1_000_000));
+    assert!(robot_pause(Some(1_000_000), 1_000_000 + 30 * 60 - 1));
+    assert!(!robot_pause(Some(1_000_000), 1_000_000 + 30 * 60));
+    assert!(!robot_pause(Some(2_000_000), 1_000_000), "a mark from the future must not hold the downloads");
 }
 
 #[test]
@@ -341,8 +350,8 @@ echo "ERROR: [youtube] abc: Unable to download API page: HTTP Error 403: Forbidd
     }
 
     #[tokio::test]
-    async fn a_download_retries_at_most_once_for_each_reason() {
-        // Refused, then an extraction error (`-U` and its retry), then refused again: no 3rd retry.
+    async fn a_refusal_and_an_extraction_error_make_two_runs_and_one_update() {
+        // Refused, then an extraction error: no 3rd run, whatever the order would have been.
         let dir = tempfile::tempdir().unwrap();
         let out = tempfile::tempdir().unwrap();
         let body = format!(
@@ -354,25 +363,10 @@ echo "{REFUSED}" >&2; exit 1"#,
         );
         let ytdlp = fake_ytdlp(dir.path(), &body);
         let error = ytdlp.download("abc", out.path()).await.unwrap_err();
-        assert!(matches!(&error, FetchError::Failed(text) if text.contains("HTTP Error 403")), "{error}");
+        assert!(matches!(&error, FetchError::Failed(text) if text.contains("outdated")), "{error}");
+        until("yt-dlp never updated itself", || calls(dir.path()).len() == 3).await;
         let runs = calls(dir.path());
-        assert_eq!(runs.len(), 4, "{runs:?}");
-        assert_eq!(runs.iter().filter(|c| *c == "-U").count(), 1, "{runs:?}");
-        assert_eq!(runs[2], "-U");
-        // The other order: an extraction error first, then two refusals.
-        let dir = tempfile::tempdir().unwrap();
-        let body = format!(
-            r#"[ "$1" = "-U" ] && exit 0
-{count}
-[ $n = 1 ] && {{ echo "ERROR: [youtube] abc: extractor is outdated" >&2; exit 1; }}
-echo "{REFUSED}" >&2; exit 1"#,
-            count = counted(dir.path())
-        );
-        let ytdlp = fake_ytdlp(dir.path(), &body);
-        assert!(ytdlp.download("abc", out.path()).await.is_err());
-        let runs = calls(dir.path());
-        assert_eq!(runs.len(), 4, "{runs:?}");
-        assert_eq!(runs[1], "-U");
+        assert_eq!((&runs[0], runs[2].as_str()), (&runs[1], "-U"), "{runs:?}");
     }
 
     #[tokio::test]
@@ -406,45 +400,105 @@ echo "{REFUSED}" >&2; exit 1"#,
     }
 
     #[tokio::test]
-    async fn extraction_error_triggers_one_update_per_day() {
+    async fn an_extraction_error_ends_the_download_and_updates_behind_it_once_a_day() {
         let dir = tempfile::tempdir().unwrap();
         let out = tempfile::tempdir().unwrap();
+        // The update never ends on its own: a download that waited for it would hang.
         let ytdlp = fake_ytdlp(
             dir.path(),
-            r#"[ "$1" = "-U" ] && { echo "Updated yt-dlp"; exit 0; }
-echo "ERROR: [youtube] abc: Sign in to confirm you are not a bot" >&2; exit 1"#,
+            r#"[ "$1" = "-U" ] && exec sleep 600
+echo "ERROR: [youtube] abc: extractor is outdated" >&2; exit 1"#,
         );
-        let first = ytdlp.download("abc", out.path()).await.unwrap_err();
+        let first = tokio::time::timeout(HANG, ytdlp.download("abc", out.path())).await.expect("it waited for the update").unwrap_err();
         assert!(matches!(&first, FetchError::Failed(text) if text.contains("[youtube]")), "{first}");
-        // Failed, `-U`, retried once.
-        let after_first = calls(dir.path());
-        assert_eq!(after_first.len(), 3, "{after_first:?}");
-        assert_eq!(after_first[1], "-U");
-        assert_eq!(after_first[0], after_first[2]);
-        assert!(ytdlp.download("abc", out.path()).await.is_err());
+        until("yt-dlp never updated itself", || calls(dir.path()).iter().any(|c| c == "-U")).await;
+        assert_eq!(calls(dir.path()).len(), 2, "one download, one update");
+        // The time is on disk: neither this handle nor a new one (an app restart) updates again.
+        for ytdlp in [ytdlp, YtDlp::with_binary(dir.path().join("yt-dlp"))] {
+            assert!(ytdlp.download("abc", out.path()).await.is_err());
+            ytdlp.update().await;
+        }
         let all = calls(dir.path());
-        assert_eq!(all.len(), 4, "{all:?}");
-        assert_eq!(all.iter().filter(|c| *c == "-U").count(), 1);
-        // The time is on disk: a new handle (an app restart) does not update either.
-        let again = YtDlp::with_binary(dir.path().join("yt-dlp"));
-        assert!(again.download("abc", out.path()).await.is_err());
-        assert_eq!(calls(dir.path()).iter().filter(|c| *c == "-U").count(), 1);
+        assert_eq!((all.len(), all.iter().filter(|c| *c == "-U").count()), (4, 1), "{all:?}");
+    }
+
+    /// What yt-dlp prints when YouTube takes the network for a robot, with either apostrophe.
+    const ROBOT: [&str; 2] = [
+        "ERROR: [youtube] abc: Sign in to confirm you\u{2019}re not a bot. Use --cookies-from-browser or --cookies for the authentication.",
+        "ERROR: [youtube] abc: Sign in to confirm you're not a bot. This helps protect our community.",
+    ];
+
+    fn robot_mark(dir: &Path) -> PathBuf {
+        dir.join("yt-dlp.robot")
     }
 
     #[tokio::test]
-    async fn the_retry_after_an_update_can_succeed() {
+    async fn a_robot_refusal_ends_the_download_with_no_retry_and_no_update() {
+        for refusal in ROBOT {
+            let dir = tempfile::tempdir().unwrap();
+            let out = tempfile::tempdir().unwrap();
+            let ytdlp = fake_ytdlp(dir.path(), &format!("echo \"{refusal}\" >&2; exit 1"));
+            assert!(!ytdlp.paused().await);
+            assert!(matches!(ytdlp.download("abc", out.path()).await, Err(FetchError::Robot)), "{refusal}");
+            assert_eq!(calls(dir.path()).len(), 1);
+            assert!(!dir.path().join("yt-dlp.last-update").exists(), "no update was even asked for");
+            // From then on nothing runs, in this run of the app or, the mark being on disk, the next.
+            let restarted = YtDlp::with_binary(dir.path().join("yt-dlp"));
+            for ytdlp in [&ytdlp, &restarted] {
+                assert!(ytdlp.paused().await);
+                assert!(matches!(ytdlp.download("abc", out.path()).await, Err(FetchError::Robot)));
+            }
+            assert_eq!(calls(dir.path()).len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_on_demand_ytdlp_knows_of_the_pause_without_provisioning() {
+        let cache = tempfile::tempdir().unwrap();
+        let ytdlp = OnDemandYtDlp::new(cache.path().to_path_buf());
+        assert!(!ytdlp.paused().await);
+        let bin = cache.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        std::fs::write(robot_mark(&bin), unix_now().to_string()).unwrap();
+        assert!(ytdlp.paused().await);
+        assert_eq!(std::fs::read_dir(&bin).unwrap().count(), 1, "nothing provisioned");
+    }
+
+    #[tokio::test]
+    async fn a_download_that_works_after_the_pause_removes_its_mark() {
         let dir = tempfile::tempdir().unwrap();
         let out = tempfile::tempdir().unwrap();
+        let ytdlp = fake_ytdlp(dir.path(), &writes_audio());
+        std::fs::write(robot_mark(dir.path()), (unix_now() - 31 * 60).to_string()).unwrap();
+        assert!(ytdlp.download("abc", out.path()).await.is_ok());
+        assert!(!robot_mark(dir.path()).exists());
+    }
+
+    #[tokio::test]
+    async fn an_age_check_is_no_robot_refusal() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let ytdlp = fake_ytdlp(dir.path(), r#"echo "ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate" >&2; exit 1"#);
+        assert!(matches!(ytdlp.download("abc", out.path()).await, Err(FetchError::Failed(_))));
+        assert!(!robot_mark(dir.path()).exists());
+    }
+
+    #[tokio::test]
+    async fn the_next_download_uses_the_updated_ytdlp() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let updated = dir.path().join("updated");
         let body = format!(
             r#"[ "$1" = "-U" ] && {{ touch '{u}'; exit 0; }}
 [ -f '{u}' ] && {{ {audio}; exit 0; }}
 echo "ERROR: [youtube] abc: extractor is outdated" >&2; exit 1"#,
-            u = dir.path().join("updated").display(),
+            u = updated.display(),
             audio = writes_audio()
         );
         let ytdlp = fake_ytdlp(dir.path(), &body);
-        let file = ytdlp.download("abc", out.path()).await.unwrap();
-        assert_eq!(file, out.path().join("abc.webm"));
+        assert!(ytdlp.download("abc", out.path()).await.is_err());
+        until("yt-dlp never updated itself", || updated.exists()).await;
+        assert_eq!(ytdlp.download("abc", out.path()).await.unwrap(), out.path().join("abc.webm"));
     }
 
     #[tokio::test]

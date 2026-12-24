@@ -69,6 +69,10 @@ impl AudioFetcher for SearchedAudio {
         self.audio.known(video_id)
     }
 
+    async fn paused(&self) -> bool {
+        self.audio.paused().await
+    }
+
     async fn download(&self, video_id: &str, dir: &Path) -> Result<PathBuf, FetchError> {
         self.audio.download(video_id, dir).await
     }

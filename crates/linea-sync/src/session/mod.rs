@@ -27,7 +27,7 @@ pub use lang::language_of;
 use crate::align::{align_unsynced, line_times, word_anchors, HeardAudio, LyricLine, Word};
 use crate::asr::{check_windows_runtime, ensure_model, AsrError, Transcriber};
 use crate::audio::{decode, is_silent, quiet_spans, wav_bytes, AudioError, Pcm16k};
-use crate::fetch::{source_kind, AudioFetcher};
+use crate::fetch::{source_kind, AudioFetcher, FetchError};
 use crate::timeline;
 use cache::Heard;
 use coverage::Coverage;
@@ -83,6 +83,8 @@ pub enum SyncStatus {
     ///   request's video;
     /// - `no-match`: the whole track was heard and no section of the lyrics could be trusted, or,
     ///   for lyrics without timing, fewer than half of their lines could be timed;
+    /// - `robot`: YouTube takes this network for a robot and gives no audio ([`FetchError::Robot`]);
+    ///   for 30 minutes the next sessions end with it before any download;
     /// - `windows-runtime`: Windows lacks the runtime DLLs of the speech server;
     /// - the step that failed: `search` (also a request's video id the fetcher refuses), `download`,
     ///   `decode`, `model`, `asr` (`asr` also when no line could be timed and some chunks were lost
@@ -241,6 +243,10 @@ fn asr_failed(step: &'static str, error: &AsrError) -> String {
     }
 }
 
+fn download_failed(error: &FetchError) -> String {
+    failed(if matches!(error, FetchError::Robot) { "robot" } else { "download" }, error)
+}
+
 /// `f` on tokio's blocking pool: file I/O stays off the async threads.
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> std::io::Result<T> + Send + 'static) -> std::io::Result<T> {
     tokio::task::spawn_blocking(f).await.map_err(std::io::Error::other)?
@@ -278,7 +284,9 @@ impl Session {
         // The speech side starts as soon as the session may transcribe (`start_speech`): with the
         // search, when it has to search; once the words kept are known to be incomplete, when the
         // player names its video. It is dropped (stopped) the moment the session knows it will not
-        // transcribe: no equivalent, or every word already kept.
+        // transcribe: no equivalent, or every word already kept. With the downloads paused there is no
+        // audio to transcribe: it never starts, and only the words kept can still time the lyrics.
+        let paused = self.fetcher.paused().await;
         let request = &self.request;
         // The player names its video: its kept words are read once, here, and go on with the session
         // when `known` takes that same id.
@@ -286,17 +294,21 @@ impl Session {
             // The player names its video: that is the audio, with no search.
             Some(id) => {
                 let heard = self.heard(id).await;
-                let speech = (!heard.complete()).then(|| self.start_speech());
+                let speech = (!paused && !heard.complete()).then(|| self.start_speech());
                 let started = std::time::Instant::now();
                 (self.fetcher.known(id), speech, started, Some((id.clone(), heard)))
             }
             // A search: the speech side runs beside it, and a speech failure during the search ends
             // the session at once.
             None => {
-                let mut speech = self.start_speech();
+                let mut speech = (!paused).then(|| self.start_speech());
                 let started = std::time::Instant::now();
                 let find = async { Ok(self.fetcher.find(source_kind(&request.source), &request.title, &request.artist, request.duration_ms).await) };
-                (speech.beside(find).await?, Some(speech), started, None)
+                let found = match &mut speech {
+                    Some(speech) => speech.beside(find).await?,
+                    None => find.await?,
+                };
+                (found, speech, started, None)
             }
         };
         tracing::info!(
@@ -319,6 +331,8 @@ impl Session {
         if heard.complete() {
             // Nothing to hear: the speech side, if it started, stops here.
             drop(speech.take());
+        } else if paused {
+            return Err(download_failed(&FetchError::Robot));
         } else {
             let mut speech = speech.take().unwrap_or_else(|| self.start_speech());
             // The directory is made outside the race: a failure of the speech side drops the
@@ -425,7 +439,7 @@ impl Session {
         if self.sent.is_none() {
             self.status(SyncStatus::DownloadingAudio).await;
         }
-        let file = self.fetcher.download(video_id, dir.path()).await.map_err(|e| failed("download", &e))?;
+        let file = self.fetcher.download(video_id, dir.path()).await.map_err(|e| download_failed(&e))?;
         let bytes = std::fs::metadata(&file).map_or(0, |m| m.len());
         tracing::info!(at_ms = self.at_ms(), video_id, ms = started.elapsed().as_millis() as u64, bytes, "sync audio downloaded");
         let decode = self.hooks.decode.clone();
