@@ -146,7 +146,8 @@ async function reset() {
   await ctlOk("player", "open");
   await ctlOk("player", "leave");
   expect(await until(async () => (await state()).player?.shown === false)).toBe(true);
-  if (await there("[data-search-input]")) await ctlOk("click", "[data-player-tab=search]");
+  // A panel a test left open is closed.
+  if (await there("[data-player-tab][aria-selected=true]")) await ctlOk("click", "[data-player-tab][aria-selected=true]");
   expect(await showing("idle")).toBe(true);
   expect(await windowIs(COMPACT_SIZES.idle)).toBe(true);
 }
