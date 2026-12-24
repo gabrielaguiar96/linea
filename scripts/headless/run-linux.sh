@@ -32,6 +32,7 @@
 # OSS4 too: they reach ALSA on their own), so the WebKitGTK `autoaudiosink` tries none and falls to
 # `fakesink` (a real video plays, at the clock's pace, and nothing sounds).
 # GST_DEBUG=autodetect:5,GST_ELEMENT_FACTORY:4 shows that choice in the app's log.
+# The app's whole log goes to target/e2e-logs/ when the run fails, or is stopped, and with LINEA_KEEP_LOG=1 always.
 # Its cache and its config (LINEA_CACHE_DIR, LINEA_CONFIG_DIR: settings, queue, API key) are fresh
 # on every run and gone on exit, so nothing reaches the person's own.
 # The command gets LINEA_APP_PID, the id of the process started (for an AppImage, its launcher; the
@@ -68,6 +69,10 @@ on_exit() {
   if [ -n "$XVFB" ]; then
     kill "$XVFB" 2>/dev/null || true
     wait "$XVFB" 2>/dev/null || true
+  fi
+  if [ -s "$LINEA_CACHE_DIR/app.log" ] && { [ "$status" -ne 0 ] || [ "${LINEA_KEEP_LOG:-}" = "1" ]; }; then
+    kept="$ROOT/target/e2e-logs/app-$LINEA_CONTROL_PORT-$$.log"
+    mkdir -p "$ROOT/target/e2e-logs" && cp "$LINEA_CACHE_DIR/app.log" "$kept" && echo "run-linux.sh: the app's log is kept in $kept" >&2 || true
   fi
   if [ "$status" -ne 0 ] && [ -s "$LINEA_CACHE_DIR/app.log" ]; then
     echo "run-linux.sh: exit $status; app.log, last 40 lines:" >&2

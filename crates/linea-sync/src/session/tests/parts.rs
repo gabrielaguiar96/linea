@@ -593,6 +593,17 @@ async fn a_page_that_closes_at_the_end_of_the_song_gave_all_of_it() {
     assert_eq!((supply.end_ms(), supply.sure()), (None, false));
 }
 
+/// YouTube Music's list says 200 s of a song that ends up to 1 s before, and its audio some ms before that.
+#[tokio::test(start_paused = true)]
+async fn the_song_ends_where_its_length_was_rounded_up_from() {
+    for (short, its_end) in [(1_008, true), (1_500, true), (1_501, false)] {
+        let mut supply = Supply::new("vid-a", 199_993 + short, page(stream(1, &[(0.0, 0, 200)]), true).listen("vid-a"), None);
+        // The page stays open: only the end of the song closes it.
+        let whole = tokio::time::timeout(Duration::from_secs(60), async { while supply.alive() { supply.step().await } }).await;
+        assert_eq!((whole.is_ok(), supply.end_ms(), supply.sure()), (its_end, its_end.then_some(199_993), its_end), "{short} ms short");
+    }
+}
+
 /// A stream that is not as long as the song is said once, not again with each piece that follows a seek.
 #[tokio::test(start_paused = true)]
 async fn a_stream_of_another_length_is_said_once() {
