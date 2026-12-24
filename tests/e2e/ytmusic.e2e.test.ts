@@ -21,6 +21,7 @@ import { startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
 import { PAGE_CATALOG, type Sound, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
 import { okWith } from "./ctl-ok";
 import { type Kept, keptApart } from "./kept-apart";
+import { preferMotion } from "./line-step";
 import { ROWS_SONG, lineaE2ELyrics } from "./lyrics-fake";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
@@ -106,8 +107,15 @@ const windowIs = (width: number, height: number) =>
   });
 /** The window has a form's own size, with every piece in its place: not on its way there. */
 const settled = async () => (await evaluate("String(!!document.querySelector('[data-form-moving]') || !!document.getElementById('linea').style.width)")) === "false";
+/** All of it at one reading: out of the mini-player the screen is already the form's before the window goes there, and the
+ *  window has the biggest size of the way from its start. */
 const screenIs = async (wanted: string, width: number, height: number) => {
-  if ((await until(async () => (await surface()) === wanted && (await settled()))) && (await windowIs(width, height))) return true;
+  const there = async () => {
+    const { output } = await ctl("window");
+    const now = output as { width: number; height: number };
+    return now.width === width && now.height === height && (await surface()) === wanted && (await settled());
+  };
+  if (await until(there)) return true;
   throw new Error(`not ${wanted} at ${width}x${height}: ${JSON.stringify([await surface(), (await ctl("window")).output])}`);
 };
 /** Two columns, which show the clip that plays: where most of these tests look at the page. The app stays in them. */
@@ -115,7 +123,8 @@ async function showTheClip() {
   if ((await surface()) === "youtube") return;
   expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-action=twoColumns]'))")) === "true")).toBe(true);
   await ctlOk("click", "[data-action=twoColumns]");
-  expect(await until(async () => (await surface()) === "youtube")).toBe(true);
+  if (await until(async () => (await surface()) === "youtube")) return;
+  throw new Error(`no clip in two columns: ${JSON.stringify([await surface(), (await ctl("window")).output, await state()]).slice(0, 3_000)}`);
 }
 /** `LINEA_FORMS_SHOTS=<dir>` keeps a picture of the screen, to look at. */
 async function shot(name: string) {
@@ -175,6 +184,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     lyrics = startLrclibFake(Number(new URL(lrclibUrl).port), songs.map((title) => lineaE2ELyrics(title, title === "Linea player long" ? 120 : 20)).concat(ROWS_SONG));
     youtube = startYouTubeFake(Number(new URL(innertubeUrl).port));
     ytmusic = startYtmusicFake(Number(new URL(ytmusicUrl).port), {}, innertubeUrl);
+    // Every test of the forms goes with the motion whole, whatever the machine asks for; less of it is a test's own.
+    console.log(`MEASURE motion ${process.platform}: the machine asks for ${await preferMotion(evaluate, "full")}`);
     await reset();
     await play("lineaplay01");
     await showTheClip();
@@ -786,7 +797,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("click", "[data-action=twoColumns]");
     expect(await screenIs("wide", 900, 620)).toBe(true);
     expect(await moved()).not.toBe("0");
-    await evaluate("(() => { window.__moved = 0; window.__media = window.matchMedia; window.matchMedia = (query) => (query.includes('prefers-reduced-motion') ? { matches: true, addEventListener() {}, removeEventListener() {} } : window.__media.call(window, query)); return 'less'; })()");
+    await evaluate("String((window.__moved = 0))");
+    await preferMotion(evaluate, "reduced");
     await ctlOk("click", "[data-action=oneColumn]");
     expect(await screenIs("column", 520, 700)).toBe(true);
     await ctlOk("click", "[data-action=dock]");
@@ -794,7 +806,13 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("click", "[data-action=expand]");
     expect(await screenIs("column", 520, 700)).toBe(true);
     expect(await moved()).toBe("0");
-    await evaluate("(window.matchMedia = window.__media, 'back')");
+    await preferMotion(evaluate, "full");
+    // A border taken while the forms change is still the person's: the way does not end over it.
+    await ctlOk("click", "[data-action=twoColumns]");
+    expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-form-moving]'))")) === "true")).toBe(true);
+    await ctlOk("window", "--drag", "940x640");
+    expect(await keeps("lastWideSize", [940, 640])).toBe(true);
+    expect(await screenIs("wide", 940, 640)).toBe(true);
     // As the other tests find them.
     await ctlOk("window", "--drag", "820x560");
     expect(await screenIs("wide", 820, 560)).toBe(true);
