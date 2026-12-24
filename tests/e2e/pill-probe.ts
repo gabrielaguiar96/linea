@@ -16,6 +16,7 @@ export const PILL_PROBE = `(() => {
     pillTop: p ? Math.round(p.top - box.top) : null,
     pillBottom: p ? Math.round(p.bottom - box.top) : null,
     scrollerTop: Math.round(top - box.top),
+    linesTop: Math.round(scroller.querySelector('[data-line]')?.getBoundingClientRect().top - box.top),
     clips: ['auto', 'scroll', 'hidden'].includes(getComputedStyle(scroller).overflowY),
     lines: visible.length,
     covered: p === null ? 0 : visible.filter((r) => Math.max(r.top, top) < p.bottom - 0.5 && r.right > p.left && r.left < p.right).length,
@@ -44,7 +45,10 @@ export interface Pill {
   text: string | null;
   pillTop: number | null;
   pillBottom: number | null;
+  /** Where the lines are drawn from. */
   scrollerTop: number;
+  /** Where the first line is, scrolled out or not: with the clock stopped, every line's place moves with it. */
+  linesTop: number;
   clips: boolean;
   lines: number;
   covered: number;
