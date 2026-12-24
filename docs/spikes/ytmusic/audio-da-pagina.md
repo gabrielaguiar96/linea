@@ -12,7 +12,8 @@
    página *pode* usar `MediaSource` num Worker, e então não haveria o que copiar. Ver "Nos três sistemas".
 
 Medido em 2026-12-24, WebKitGTK 2.52 sob Xvfb, som em `fakesink`, perfil novo, sem conta: 6 carregamentos (5 músicas)
-em 3 sessões, com 10 anúncios, todos tocados até o fim, e 2 downloads do yt-dlp para comparar. O código é de sonda, não de produto:
+em 3 sessões, com 10 anúncios, todos tocados até o fim, e 2 downloads do yt-dlp para comparar. Um 7º carregamento foi interrompido aos 10 s: esconder a janela para o player do Linea, de
+propósito, e não servia para medir a janela minimizada. O código é de sonda, não de produto:
 `scripts/spikes/page-audio/`, `crates/linea-sync/examples/page_audio.rs` e um gancho no `ytmusic/mod.rs` (só no build de
 controle, `LINEA_SPIKE_PAGE_SCRIPT`). Todo o áudio, o da página e o do yt-dlp, ficou só na memória.
 
@@ -174,11 +175,11 @@ próxima música antes da hora só se vê usando o app com a conta.
 **A receita** (abre a janela do Linea e **toca som**; no Mac do dono, só quando ele quiser; 2 carregamentos, 3 a 6 minutos):
 
 ```sh
-gh run download <run do workflow spike-page-audio> -n page-audio-macOS -D <pasta>      # ou page-audio-Windows
+gh run download 51514909425 -n page-audio-macOS -D <pasta>      # ou page-audio-Windows
 LINEA_ALLOW_WINDOWS=1 bun scripts/spikes/page-audio/real-here.ts <pasta> <saida.json>
 ```
 
-Ler na saída: `"type"` em `source` (`MediaSource` ou `ManagedMediaSource`), `mime` em `buffer`, `ahead` por segundo, `encrypted`, e, se não
+O pacote fica 30 dias no GitHub; depois, qualquer push em `scripts/spikes/page-audio/` neste branch o refaz. Ler na saída: `"type"` em `source` (`MediaSource` ou `ManagedMediaSource`), `mime` em `buffer`, `ahead` por segundo, `encrypted`, e, se não
 houver nenhum `buffer`, `"on":"object:MediaSourceHandle"` (Worker): aí a ideia morre naquele sistema.
 
 ## Repetir no Linux
