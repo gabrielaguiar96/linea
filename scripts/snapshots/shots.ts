@@ -113,8 +113,8 @@ export const SHOTS: Shot[] = [
   // The next line's text and its two aux lines, whole.
   { fixture: "playing-aux", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK, next: { aux: 2 } },
   { fixture: "playing-nocover", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
-  // A current line on six rows, the window a little lower: no room for the next one, which is gone whole.
-  { fixture: "playing-long", width: 380, height: 540, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, next: "gone" },
+  // A current line on six rows, and the next one still whole under it (with no room it is gone: `look.test.ts`).
+  { fixture: "playing-long", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, next: { aux: 0 } },
   // A current line on three rows: the fade starts under the next line, the air above the block shrinks.
   { fixture: "playing-three-rows", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, next: { aux: 0 } },
   { fixture: "playing-rtl", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, next: { aux: 0 } },
