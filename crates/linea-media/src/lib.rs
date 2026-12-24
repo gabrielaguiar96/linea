@@ -18,16 +18,26 @@ pub use latest::{spawn_poller, Latest, PollerHandle, EMPTY_GRACE_MS};
 pub use presence::QUIET_LIMIT_MS;
 
 use linea_core::playback::NowPlayingSource;
+use own::OwnIdentity;
 use std::sync::Arc;
 
-/// The reader for this platform, started; `None` where there is none or it cannot start.
+/// The reader for this platform, started, which leaves out Linea's own session; `None` where there is none or it cannot
+/// start.
 pub fn system_source() -> Option<Arc<dyn NowPlayingSource>> {
+    source_but(OwnIdentity::current())
+}
+
+/// The same, leaving out only the sessions of `own`.
+pub fn source_but(own: OwnIdentity) -> Option<Arc<dyn NowPlayingSource>> {
     #[cfg(target_os = "linux")]
-    return Some(mpris::MprisSource::start());
+    return Some(mpris::MprisSource::start(own));
     #[cfg(windows)]
-    return Some(gsmtc::GsmtcSource::start());
+    return Some(gsmtc::GsmtcSource::start(own));
     #[cfg(target_os = "macos")]
-    return mediaremote::MediaRemoteSource::start().map(|source| source as Arc<dyn NowPlayingSource>);
+    return mediaremote::MediaRemoteSource::start(own).map(|source| source as Arc<dyn NowPlayingSource>);
     #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
-    None
+    {
+        let _ = own;
+        None
+    }
 }

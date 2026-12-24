@@ -17,8 +17,6 @@ pub struct Snapshot {
     pub online: bool,
     /// Nothing but the video shows.
     pub only: bool,
-    /// The artist of the page's media session: in an ad, the advertiser.
-    pub session: Option<String>,
     /// Linea's song; `None` before the first `load` and after a `stop`.
     pub song: Option<Song>,
     /// The load did not hold: evaluate `again(loadId)`.

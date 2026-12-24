@@ -1,5 +1,5 @@
-// The real YouTube, end to end (plan 5, Task 8): the official player in the app's frame
-// (player::frame, from http://localhost), the real YouTube Music search, the real LRCLIB and NetEase and
+// The real YouTube, end to end: the YouTube Music page in the app's second webview (src-tauri/src/ytmusic),
+// with nobody signed in, the real YouTube Music search, the real LRCLIB and NetEase and
 // the real audio sync (yt-dlp downloads the video's own audio, the speech server hears it). Driven
 // by the control CLI only.
 //
@@ -61,10 +61,6 @@ const KNOWN_GAPS: Partial<Record<NodeJS.Platform, Record<string, string>>> = {
   // run-linux.sh is the only Linux runner: Xvfb, with no window manager to minimize a window.
   linux: { deminiaturize: "Xvfb has no window manager: no window ever reads minimized" },
 };
-/** The `widget_referrer` the frame asks for (yt-frame.js); the page's Referer must not replace it
- *  (owner's decision 7: the iframe sends none, `referrerpolicy="no-referrer"`). */
-const WIDGET_REFERRER = "https://app.linea.desktop";
-
 type Sync = { status: string; reason?: string; percent?: number } | null;
 type State = {
   nowPlaying: { source: string; title: string; artist: string; videoId?: string | null; playing?: boolean } | null;
@@ -84,8 +80,8 @@ type Window = { width: number; height: number; visible: boolean; minimized: bool
 type Result = { videoId: string; title: string; channel: string; durationMs: number; thumbnailUrl: string | null; kind: "song" | "video" };
 /** `player add`'s thumbnail flag, when the result has one: the surface's tint and the queue's cards use it. */
 const thumbnailFlag = (r: Result) => (r.thumbnailUrl ? ["--thumbnail", r.thumbnailUrl] : []);
-/** One frame snapshot as the page got it: `[nowMs, state, currentTimeS, videoId, durationS, error, title, author]`. */
-type Snap = [number, number, number, string, number, number | null, string | null, string | null];
+/** One reading of the page's player: `[nowMs, state, currentTimeS, videoId, durationS, error, title, author, ad]`. */
+type Snap = [number, number, number, string, number, string | null, string | null, string | null, boolean];
 
 const state = async () => (await ctl("state")).output as State;
 const windowInfo = async () => (await ctl("window")).output as Window;
@@ -107,23 +103,24 @@ async function evaluate(expression: string): Promise<string> {
 const log = (line: string) => console.log(`MEASURE ${line}`);
 const os = process.platform;
 
-/** Every message from the frame's window, as the page gets it: the snapshots (raw, before the page
- *  rounds them) and the frame's answer about what YouTube's frame was given. */
+/** The value of an expression in the YouTube Music page, and where the page is in the window; `null` with no page. */
+const page = async <T>(expression: string) => {
+  const { code, output } = await ctl("player", "page", expression);
+  return code === 0 ? (output as { value: T; at: Rect }) : null;
+};
+/** The page's own player, read in the page every 250 ms: raw, before `page.js` decides anything. */
 const RECORDER = `(() => {
-  if (!window.__lineaSnaps) {
-    window.__lineaSnaps = [];
-    window.__lineaIdentity = null;
-    window.addEventListener('message', (e) => {
-      const f = document.querySelector('iframe[data-yt-player]');
-      if (!f || e.source !== f.contentWindow) return;
-      const d = e.data;
-      if (d && d.linea === 1 && d.snapshot) { const s = d.snapshot; window.__lineaSnaps.push([s.nowMs, s.state, s.currentTimeS, s.videoId, s.durationS, s.error, s.title, s.author]); }
-      if (d && d.linea === 1 && d.identity) window.__lineaIdentity = { frameOrigin: e.origin, ...d.identity };
-    });
-  }
-  return 'recording';
+  if (window.__e2eSnaps) return true;
+  const p = document.getElementById('movie_player');
+  if (!p || typeof p.getVideoData !== 'function') return false;
+  window.__e2eSnaps = [];
+  setInterval(() => {
+    const d = p.getVideoData() || {};
+    window.__e2eSnaps.push([Date.now(), p.getPlayerState(), p.getCurrentTime() || 0, d.video_id || '', p.getDuration() || 0, d.errorCode || null, d.title || null, d.author || null, p.classList.contains('ad-showing')]);
+  }, 250);
+  return true;
 })()`;
-const snaps = async (from = 0) => JSON.parse((await evaluate(`JSON.stringify((window.__lineaSnaps ?? []).slice(${from}))`)) || "[]") as Snap[];
+const snaps = async () => (await page<Snap[]>("window.__e2eSnaps ?? []"))?.value ?? [];
 
 /** The app's state every 200 ms from `t0` on, in the background, so the moments `found` and
  *  `corrected` arrive are seen whatever step runs meanwhile: `[ms since t0, player status, lyrics status,
@@ -233,10 +230,10 @@ async function probeSources(seconds: number): Promise<string[]> {
   return [...new Set((await probeTimeline(seconds)).map(([, reading]) => reading))];
 }
 
-/** The video's box, the panel's, the top bar's, the strip's and the window's background's (`Backdrop`),
- *  and a 5 × 5 hit grid over the video, against the layout rule. */
+/** The box Linea's screen keeps for the video, the panel's, the top bar's, the strip's and the window's
+ *  background's (`Backdrop`), and a 5 × 5 hit grid over the video's, against the layout rule. */
 const GRID = `(() => {
-  const f = document.querySelector('iframe[data-yt-player]');
+  const f = document.querySelector('[data-yt-place]');
   const p = document.querySelector('.yt__panel');
   const h = document.querySelector('.yt__top');
   const s = document.querySelector('.yt__strip');
@@ -246,7 +243,7 @@ const GRID = `(() => {
   const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height }; };
   const r = f.getBoundingClientRect();
   let hits = 0;
-  for (let i = 0; i < 5; i += 1) for (let j = 0; j < 5; j += 1) if (document.elementFromPoint(r.left + (r.width * (i + 0.5)) / 5, r.top + (r.height * (j + 0.5)) / 5) === f) hits += 1;
+  for (let i = 0; i < 5; i += 1) for (let j = 0; j < 5; j += 1) if (document.elementFromPoint(r.left + (r.width * (i + 0.5)) / 5, r.top + (r.height * (j + 0.5)) / 5)?.closest('[data-yt-place]') === f) hits += 1;
   return JSON.stringify({ layout, hits, video: box(f), panel: box(p), header: box(h), strip: box(s), backdrop: box(b), tinted: document.querySelector('[data-player-tinted]')?.dataset.playerTinted ?? '', filled: document.querySelector('[data-player-backdrop]')?.dataset.playerBackdrop ?? '', laidOut: document.querySelector('[data-player-size]')?.dataset.playerSize ?? '', innerWidth, innerHeight });
 })()`;
 type Grid = { layout: string; hits: number; video: Rect; panel: Rect; header: Rect; strip: Rect; backdrop: Rect; tinted: string; filled: string; laidOut: string; innerWidth: number; innerHeight: number };
@@ -319,7 +316,7 @@ function stalls(all: Snap[]) {
   return { pairs, equal, isolated };
 }
 
-/** Each change of the frame's video, duration or state, in order: an ad shows as another id, another
+/** Each change of the page's video, duration or state, in order: an ad shows as another id, another
  *  duration or the content's time standing while PLAYING. */
 function timeline(all: Snap[], t0: number) {
   const out: string[] = [];
@@ -345,7 +342,7 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
   test("real_youtube_plays_with_lyrics_and_sync", async () => {
     // Selected: a missing piece of the setup is a failure, not a skip.
     expect(process.env.LINEA_E2E).toBe("1");
-    for (const fake of ["LINEA_LRCLIB_URL", "LINEA_NETEASE_URL", "LINEA_INNERTUBE_URL", "LINEA_YT_FAKE"]) {
+    for (const fake of ["LINEA_LRCLIB_URL", "LINEA_NETEASE_URL", "LINEA_INNERTUBE_URL", "LINEA_YTMUSIC_URL", "LINEA_YT_FAKE"]) {
       expect([fake, process.env[fake] ?? null]).toEqual([fake, null]); // the real sources, the real player
     }
     expect(process.env.LINEA_SYNC_OFFLINE).toBe("0"); // the sync downloads the video's own audio
@@ -378,7 +375,6 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
     try {
       await ctlOk("fake", "--clear");
       await ctlOk("player", "clear");
-      expect(await evaluate(RECORDER)).toBe("recording");
 
       // The owner's search (YouTube Music, the 🔍's one searcher): Rebecca Black's song comes first.
       await attempt("exhibitionism", async () => {
@@ -409,7 +405,9 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
       let firstPlaying: number | null = null;
       let at10: number | null = null;
       let failed: string | null = null;
+      let recording = false;
       while (Date.now() - played < PLAYED_WITHIN_MS && at10 === null && failed === null) {
+        recording ||= (await page<boolean>(RECORDER))?.value === true;
         const s = await state();
         const status = s.player?.status.status ?? "";
         early.push([Date.now() - played, status, s.positionMs, s.activeLine, s.lyrics.status, s.nowPlaying?.videoId]);
@@ -419,8 +417,8 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
         await Bun.sleep(100);
       }
       const startSnaps = await snaps();
-      const firstState1 = startSnaps.find((s) => s[1] === 1);
-      log(`play ${os}: status playing ${firstPlaying} ms after the play command, frame's first state 1 ${firstState1 ? firstState1[0] - played : null} ms, position ${PLAYED_S} s at ${at10} ms`);
+      const firstState1 = startSnaps.find((s) => s[1] === 1 && s[3] === VIDEO);
+      log(`play ${os}: status playing ${firstPlaying} ms after the play command, the page's first state 1 ${firstState1 ? firstState1[0] - played : null} ms, position ${PLAYED_S} s at ${at10} ms`);
       log(`play timeline ${os}: ${JSON.stringify(timeline(startSnaps, played))}`);
       const errors = startSnaps.filter((s) => s[5] !== null).map((s) => s[5]);
       // Only the search and the playing stop the test here (the `finally` still clears the player):
@@ -456,21 +454,6 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
       log(`lyrics early ${os}: ${JSON.stringify(early.filter((_, i) => i % 5 === 0))}`);
       check("lyrics found", foundMs !== null, shown.lyrics.status);
 
-      // Identity (owner's decision 7): what YouTube's frame was given, as the control build's
-      // yt-identity.js reads it. The IFrame API writes `widget_referrer` and `gporigin` into the embed's
-      // URL; with no Referer from the page it keeps the `widget_referrer` the frame asks for.
-      await attempt("identity", async () => {
-        await evaluate("(() => { const f = document.querySelector('iframe[data-yt-player]'); f.contentWindow.postMessage({ linea: 1, identity: true }, new URL(f.src).origin); return 'asked'; })()");
-        if (!(await until(async () => (await evaluate("String(!!window.__lineaIdentity)")) === "true", 10_000))) throw new Error("the frame never answered");
-        const identity = JSON.parse(await evaluate("JSON.stringify(window.__lineaIdentity)")) as { frameOrigin: string; origin: string; referrer: string; playerSrc: string | null };
-        const src = identity.playerSrc ? new URL(identity.playerSrc) : null;
-        const params = { embedOrigin: src?.searchParams.get("origin"), widgetReferrer: src?.searchParams.get("widget_referrer"), gporigin: src?.searchParams.get("gporigin") };
-        log(`identity ${os}: ${JSON.stringify({ page: await evaluate("location.origin"), ...identity, ...params })}`);
-        check("the embed's origin is the frame's", params.embedOrigin === identity.frameOrigin, params.embedOrigin);
-        check("the frame gets no Referer from the page", identity.referrer === "", identity.referrer);
-        check(`widget_referrer is ${WIDGET_REFERRER}`, params.widgetReferrer === WIDGET_REFERRER, params.widgetReferrer);
-      });
-
       // The webview's own session: the system sees it, and the app's clock is never it.
       let own = "";
       await attempt("own session", async () => {
@@ -492,7 +475,9 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
           const grid = await gridAt(size, mode);
           const rule = playerLayout(grid.innerWidth, grid.innerHeight);
           log(`grid ${os} ${size}: ${JSON.stringify(grid)} rule ${JSON.stringify({ header: rule.header, video: rule.video, strip: rule.strip, panel: rule.panel })}`);
-          check(`${mode}: 25 of 25 points on the video`, grid.hits === 25, grid.hits);
+          check(`${mode}: 25 of 25 points on the video's place`, grid.hits === 25, grid.hits);
+          const over = await until(async () => near((await page("1"))!.at, grid.video), 5_000);
+          check(`${mode}: the page is over it`, over, { page: (await page("1"))?.at, video: grid.video });
           check(`${mode}: the video at least 480 × 270`, grid.video.width >= 480 && grid.video.height >= 270, grid.video);
           check(
             `${mode}: the video, the strip, the top bar and the panel where the layout rule puts them`,
@@ -569,11 +554,47 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
       const steps250 = all.slice(1).map((s, i) => s[0] - all[i][0]).sort((a, b) => a - b);
       log(`snapshot gaps ${os}: median ${steps250[Math.floor(steps250.length / 2)]} ms, max ${steps250.at(-1)} ms`);
 
-      // Ads: another id, another duration, or the time going back while one video plays.
-      log(`ads ${os}: timeline ${JSON.stringify(timeline(all, played))}; time resets ${JSON.stringify(timeResets(all))}; titles ${JSON.stringify([...new Set(all.map((s) => `${s[3]}|${s[6]}|${s[7]}`))])}`);
+      // Ads: what the page itself marks as one, or another id, another duration, the time going back.
+      log(`ads ${os}: timeline ${JSON.stringify(timeline(all, played))}; readings in an ad ${all.filter((s) => s[8]).length}; time resets ${JSON.stringify(timeResets(all))}; titles ${JSON.stringify([...new Set(all.map((s) => `${s[3]}|${s[6]}|${s[7]}`))])}`);
       const laterErrors = [...new Set(all.filter((s) => s[5] !== null).map((s) => s[5]))];
       log(`errors ${os}: ${JSON.stringify(laterErrors)}`);
       check("no player error", laterErrors.length === 0, laterErrors);
+
+      // The page's own moves: the document it is made to open again, a pause, and the end of a song.
+      await attempt("a reload of the page", async () => {
+        const from = (await state()).positionMs ?? 0;
+        const reloaded = Date.now();
+        await page("(setTimeout(() => location.reload(), 0), 1)");
+        const recorded = await until(async () => (await page<boolean>(RECORDER))?.value === true && (await snaps()).some((s) => s[1] === 1 && s[3] === VIDEO && !s[8]));
+        const first = (await snaps()).find((s) => s[1] === 1 && s[3] === VIDEO && !s[8]);
+        log(`reload ${os}: at ${from} ms; playing again ${first ? first[0] - reloaded : null} ms later, at ${first ? Math.round(first[2] * 1000) : null} ms`);
+        check("after a reload the song goes on from where it was", recorded && first !== undefined && first[2] * 1000 > from - 2_000 && first[2] * 1000 < from + 5_000, first ?? null);
+      });
+      await attempt("pause", async () => {
+        const asked = Date.now();
+        await ctlOk("action", "pause");
+        check("it pauses", await until(async () => (await state()).player?.status.status === "paused", 5_000));
+        await Bun.sleep(1_500);
+        const last = (await snaps()).filter((s) => s[1] === 1).at(-1);
+        log(`pause ${os}: the page's last reading playing ${last ? last[0] - asked : null} ms after the command`);
+        check("nothing plays after a pause", last === undefined || last[0] - asked < 1_000, last ?? null);
+        await ctlOk("action", "play");
+        check("it plays again", await until(async () => (await state()).player?.status.status === "playing", 5_000));
+      });
+      await attempt("the end of the queue", async () => {
+        // Linea's queue ends here (no similar songs), and the page has a queue of its own to go on with.
+        await ctlOk("player", "autoplay", "off");
+        const end = Math.max(...(await snaps()).filter((s) => s[3] === VIDEO).map((s) => s[4])) * 1000;
+        await ctlOk("action", "seek", String(Math.round(end - 6_000)));
+        check("the song ends", await until(async () => (await snaps()).some((s) => s[1] === 0 && s[3] === VIDEO), 30_000));
+        const from = (await snaps()).length;
+        await Bun.sleep(8_000);
+        const after = (await snaps()).slice(from);
+        log(`queue end ${os}: ${JSON.stringify(timeline(after, after[0]?.[0] ?? 0))}`);
+        check("the page's own next song never sounds", !after.some((s) => s[1] === 1), after.filter((s) => s[1] === 1).slice(0, 3));
+        await ctlOk("player", "play", "0");
+        check("it plays again from the start", await until(async () => (await state()).player?.status.status === "playing", 15_000));
+      });
 
       // Hiding stops the player and gives the clock back: the webview's lingering session never takes it.
       await attempt("hide", async () => {
@@ -590,16 +611,15 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
         const idleAt = Date.now();
         const watchEnd = Math.max(hidAt + 3_000, idleAt + HIDDEN_WATCH_MS);
         log(`idle after hide ${os}: ${idleAt - hidAt} ms after the hide command (first look that saw it)`);
-        // The frame itself leaves the page: nothing is left there to play the video's sound. Its
-        // removal is the proof; the system's session (below) may lag behind it.
-        let frameGoneMs: number | null = null;
+        // The page stays, and its media stops: that is the proof; the system's session (below) may lag behind it.
+        let silentMs: number | null = null;
         while (Date.now() < watchEnd) {
           hidden.push((await state()).nowPlaying?.source ?? null);
-          if (frameGoneMs === null && (await evaluate("String(document.querySelector('iframe[data-yt-player]') === null)")) === "true") frameGoneMs = Date.now() - hidAt;
+          if (silentMs === null && (await page<boolean>("[...document.querySelectorAll('video, audio')].every((m) => m.paused)"))?.value === true) silentMs = Date.now() - hidAt;
           await Bun.sleep(100);
         }
-        log(`frame after hide ${os}: ${frameGoneMs === null ? "still in the page 3 s after the hide command" : `gone ${frameGoneMs} ms after the hide command (first look that saw it gone)`}`);
-        check("after hide, the frame is gone from the page", frameGoneMs !== null);
+        log(`page after hide ${os}: ${silentMs === null ? "still sounding 3 s after the hide command" : `silent ${silentMs} ms after the hide command (first look that saw it)`}`);
+        check("after hide, the page's media is stopped", silentMs !== null);
         const afterHideTimeline = await probing;
         const afterHide = [...new Set(afterHideTimeline.map(([, reading]) => reading))];
         log(`own session after hide ${os}: the system source sees ${JSON.stringify(afterHide)}; the app's clock ${JSON.stringify([...new Set(hidden)])}`);
@@ -613,9 +633,8 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
         check(`after hide, the app's clock is read at least ${HIDDEN_SAMPLES} times`, hidden.length >= HIDDEN_SAMPLES, hidden.length);
         check("after hide, the app's clock is null", hidden.every((source) => source === null), [...new Set(hidden)]);
         // The system's last reading (the probe watched 3 s from the hide) is not the webview's own
-        // session playing. Until when it still read playing is measured: on Linux the MPRIS session read
-        // playing up to 1.2 s after the hide while the frame was already gone (its properties lag the
-        // frame), so "never seen playing after the hide" would measure that lag, not the sound.
+        // session playing. Until when it still read playing is measured: on Linux the MPRIS session's properties
+        // lag the page, so "never seen playing after the hide" would measure that lag, not the sound.
         const ownPlaying = afterHideTimeline.filter(([, reading]) => own !== "" && reading.startsWith(own) && reading.endsWith("|playing"));
         const last = afterHideTimeline.at(-1)?.[1] ?? "none";
         log(`own session after hide ${os}: last seen playing ${ownPlaying.length === 0 ? "never" : `${ownPlaying.at(-1)![0] - hidAt} ms after the hide command`}; last reading ${JSON.stringify(last)} ${afterHideTimeline.length === 0 ? "" : `${afterHideTimeline.at(-1)![0] - hidAt} ms after it`}`);

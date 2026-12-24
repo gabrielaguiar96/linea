@@ -109,6 +109,28 @@ const tick = (event = {}) => {
   setTimeout(() => ((watching = false), tick()), FRAME_MS);
 };
 
+// ---- what the system shows as playing ----
+
+/** The one of linea-media's own.rs, whose readers of the system know the page's session by it, in an ad too. It ends
+ *  the album, unseen, before the system hears of it. */
+const OWN_MARK = "\u2063\u2064\u2063";
+const sign = ({ mediaSession } = navigator) => {
+  // On its class: WebKit may throw the object away and make another one, with nothing of ours in it.
+  const its = mediaSession && Object.getPrototypeOf(mediaSession);
+  const own = its && Object.getOwnPropertyDescriptor(its, "metadata");
+  if (!own?.set) return;
+  Object.defineProperty(its, "metadata", {
+    ...own,
+    set(metadata) {
+      const signed = metadata ?? new MediaMetadata({});
+      if (!signed.album.endsWith(OWN_MARK)) signed.album += OWN_MARK;
+      own.set.call(this, signed);
+    },
+  });
+  mediaSession.metadata = null; // what plays with nothing said of it is the page's too
+};
+sign();
+
 // ---- only the video ----
 
 // The top layer (`popover`): there `fixed` is the window's, whatever an ancestor's transform.
@@ -370,7 +392,6 @@ window.__linea = {
       signedIn: signedIn(),
       online: navigator.onLine,
       only: isolated(),
-      session: navigator.mediaSession?.metadata?.artist || null,
       ...tell(now.song, Date.now()),
     };
   },

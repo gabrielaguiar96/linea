@@ -143,6 +143,8 @@ mod tests {
             route("POST", "/__linea_control/player/audio", r#"{"videoId":"lineasyncfx","file":"/fixtures/sync-fixture.m4a"}"#),
             Ok(ControlRequest::PlayerAudio { video_id: "lineasyncfx".into(), file: std::path::PathBuf::from("/fixtures/sync-fixture.m4a") })
         );
+        assert_eq!(route("POST", "/__linea_control/player/crash", ""), Ok(ControlRequest::PlayerCrash));
+        assert_eq!(route("POST", "/__linea_control/player/autoplay", r#"{"on":false}"#), Ok(ControlRequest::PlayerAutoplay(false)));
         assert_eq!(route("POST", "/__linea_control/player/page", r#"{"expression":"1 + 1"}"#), Ok(ControlRequest::PlayerPage("1 + 1".into())));
         for bad in [("search", "{}"), ("page", "{}"), ("queue", r#"{"op":"dance"}"#), ("mode", "{}"), ("audio", r#"{"videoId":"x"}"#)] {
             assert!(matches!(route("POST", &format!("/__linea_control/player/{}", bad.0), bad.1), Err(RouteError::BadRequest(_))), "{bad:?}");

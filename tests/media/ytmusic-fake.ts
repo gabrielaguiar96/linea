@@ -13,6 +13,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { colourPair, coverPng } from "./cover-png";
+import { toneWav, waveAnswer } from "./tone-server";
 import { pictureAt, thumbnailsOf } from "./youtube-fake";
 
 export interface PageVideo {
@@ -81,9 +82,11 @@ export interface PageOptions {
   homeMs: number[];
   /** How long after `onError` the player says what the error is. */
   errorLagMs: number;
+  /** A tone really plays from the first load to a stop, so that the system shows the page's session. Only where it may be heard. */
+  real: boolean;
 }
 
-export const PAGE_DEFAULTS: PageOptions = { signedIn: false, restoreAtMs: 2000, restorePlays: false, drawsAtMs: 200, silentMs: 8000, antiBot: false, adIds: "song", adsUnnamed: false, adAtOnce: false, errorLagMs: 0, pageQueue: null, streams: false, rushes: null, homeMs: [] };
+export const PAGE_DEFAULTS: PageOptions = { signedIn: false, restoreAtMs: 2000, restorePlays: false, drawsAtMs: 200, silentMs: 8000, antiBot: false, adIds: "song", adsUnnamed: false, adAtOnce: false, errorLagMs: 0, pageQueue: null, streams: false, rushes: null, homeMs: [], real: false };
 
 /** What was heard: a song, or an ad over it, from when to when (`toMs`: `null` while it goes on). */
 export interface Sound {
@@ -307,10 +310,15 @@ export interface YtmusicFake {
   calls: () => { endpoint: string; id: string; signedIn: boolean }[];
   /** The account's session ends: the next page to open is signed out. */
   expire: () => void;
+  /** The network goes, or comes back: media, and the page itself. What it says it sounded still arrives. */
+  cut: (down: boolean) => void;
+  /** How many times the page was opened. */
+  openings: () => number;
   stop: () => void;
 }
 
-export function startYtmusicFake(port: number, given: Partial<YtmusicFake["options"]> = {}): YtmusicFake {
+/** `pictures`: where the thumbnails come from, when the app only takes them from there; else from this page. */
+export function startYtmusicFake(port: number, given: Partial<YtmusicFake["options"]> = {}, pictures: string | null = null): YtmusicFake {
   const { signedIn: _, ...defaults } = PAGE_DEFAULTS;
   const options = { ...defaults, needsConsent: false, ...given };
   /** What the page said it made heard, and when: by its own clock, since the browser may hold a request for seconds. */
@@ -323,6 +331,9 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
   let openedAt = 0;
   let homeMs: number[] = []; // of the page open now
   let expired = false;
+  let down = false;
+  let openings = 0;
+  const tone = toneWav(60);
   const server = Bun.serve({
     port,
     hostname: "127.0.0.1",
@@ -333,7 +344,8 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
       const cookies = (req.headers.get("cookie") ?? "").split("; ");
       const signedIn = !expired && cookies.includes(COOKIES.signin);
       if (req.method === "GET") {
-        if (url.pathname === "/fake/stream") return new Response(null, { status: 204 });
+        if (url.pathname === "/fake/stream") return new Response(null, { status: down ? 503 : 204 });
+        if (url.pathname === "/tone.wav") return waveAnswer(req, tone);
         if (url.pathname === "/frame") return html("<p>A frame</p>");
         if (url.pathname === "/consent") return html(`<h1>Antes de continuar</h1><form method="post" action="/consent"><button>Aceitar tudo</button></form>`);
         if (url.pathname === "/signin") return html(`<h1>Fazer login</h1><form method="post" action="/signin"><input name="who"><button>Avançar</button></form>`);
@@ -342,11 +354,14 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
           if (from === "signin") expired = false;
           return new Response(null, { status: 303, headers: { Location: "/", "Set-Cookie": `${COOKIES[from]}; Path=/; Max-Age=86400` } });
         }
+        if (url.pathname === "/" && down) return new Promise<Response>(() => {});
         if (url.pathname === "/") {
+          openings += 1;
           if (options.needsConsent && !cookies.includes(COOKIES.consent)) return Response.redirect(`${google}/consent`, 303);
           openedAt = Date.now();
+          said.push({ now: null, atMs: openedAt }); // the page before this one is gone, and said no goodbye
           homeMs = [...options.homeMs];
-          const data = inScript(pageData({ ...options, signedIn }, url.origin, true));
+          const data = inScript(pageData({ ...options, signedIn }, pictures ?? url.origin, true));
           return html(`<style>${STYLE}</style><script>window.ytcfg = { get: (key) => (${inScript(pageConfig(signedIn))})[key] }; window.ytmusicFake = ${data};</script><script>${SCRIPT}</script><iframe src="${google}/frame" width="1" height="1"></iframe>`);
         }
         const picture = pictureAt(url.pathname);
@@ -361,7 +376,7 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
         said.push(body);
         return new Response(null, { status: 204 });
       }
-      const answer = innertubeAnswer(url.pathname, body ?? {}, signedIn, url.origin, url.searchParams.get("continuation"));
+      const answer = innertubeAnswer(url.pathname, body ?? {}, signedIn, pictures ?? url.origin, url.searchParams.get("continuation"));
       if (!answer) return new Response("not found", { status: 404 });
       const endpoint = url.pathname.split("/").at(-1)!;
       calls.push({ endpoint, id: String(url.searchParams.get("continuation") ?? body.browseId ?? body.playlistId), signedIn });
@@ -370,5 +385,5 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
       return Response.json(answer);
     },
   });
-  return { url: `http://127.0.0.1:${server.port}`, options, sounds, calls: () => [...calls], expire: () => void (expired = true), stop: () => server.stop(true) };
+  return { url: `http://127.0.0.1:${server.port}`, options, sounds, calls: () => [...calls], expire: () => void (expired = true), cut: (to) => void (down = to), openings: () => openings, stop: () => server.stop(true) };
 }

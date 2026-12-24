@@ -251,6 +251,31 @@ fn leaving_the_mode_pauses_and_unloads() {
 }
 
 #[test]
+fn the_song_where_it_was_left_is_the_track_from_the_opening_on() {
+    let rig = Rig::new(Queue { current: Some(1), position_ms: 42_000, ..queue_of(&["a", "b"]) });
+    assert!(rig.player.current().is_none(), "closed: the clock is the system's");
+    rig.player.show();
+    let there = |ms: u64| {
+        let np = rig.player.current().expect("the track, with no page yet");
+        assert_eq!((np.video_id.as_deref(), np.position_now(T + 60_000), np.playing), (Some("b"), ms, false));
+    };
+    there(42_000);
+    assert_eq!(rig.player.state().status, PlayerStatus::Idle);
+    rig.player.frame_ready(rig.player.state().session);
+    there(42_000);
+    assert_eq!(rig.player.state().status, PlayerStatus::Loading);
+    // The page says 0 until the song is in it.
+    rig.player.report(report("b", ReportedState::Unstarted, 0, T + 100));
+    there(42_000);
+    // Another one, chosen, is the track at once; hidden, there is none; and an empty queue has none.
+    rig.player.queue(QueueOp::Play { index: 0 });
+    let np = rig.player.current().unwrap();
+    assert_eq!((np.video_id.as_deref(), np.position_ms), (Some("a"), 0));
+    rig.player.queue(QueueOp::Clear);
+    assert!(rig.player.current().is_none());
+}
+
+#[test]
 fn hiding_the_window_stops_and_frees_the_clock() {
     let rig = playing(&["a", "b"], 0);
     rig.player.set_window(false, false);
@@ -469,7 +494,8 @@ fn a_report_for_the_previous_video_is_ignored() {
     rig.take();
     rig.player.report(report("a", ReportedState::Playing, 99_000, T + 100));
     rig.player.report(report("a", ReportedState::Ended, 200_000, T + 200));
-    assert!(rig.player.current().is_none(), "no report of b yet");
+    let np = rig.player.current().unwrap();
+    assert_eq!((np.video_id.as_deref(), np.position_ms, np.playing), (Some("b"), 0, false), "b from the choice on, with no report of it yet");
     assert_eq!(rig.take(), [], "a's end does not advance b");
     assert_eq!(rig.player.state().current, Some(1));
     rig.player.report(report("b", ReportedState::Playing, 1_000, T + 300));
@@ -1477,18 +1503,14 @@ fn an_engine_that_gives_up_is_the_only_one_to_say_that_a_song_does_not_start() {
 }
 
 #[test]
-fn the_session_of_an_ad_is_own_by_the_name_the_page_says() {
+fn an_engine_whose_session_says_whose_it_is_tells_the_readers_no_names() {
     let cell = OwnCell::default();
-    let player = YouTubePlayer::with_own_cell(queue_of(&["a"]), Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone());
-    assert!(!cell.matches("Advertiser"));
-    player.session_is("Advertiser");
-    player.session_is("Advertiser");
-    assert!(cell.matches("Advertiser"));
-    // The song is on, and the system may show the ad a little longer; two names later it is another app's.
-    player.session_is("The Cure");
-    assert!(cell.matches("Advertiser") && cell.matches("The Cure"));
-    player.session_is("Queen");
-    assert!(!cell.matches("Advertiser") && cell.matches("Queen"));
+    let player = YouTubePlayer::with_own_cell(queue_of(&["a"]), Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone()).that_gives_up();
+    player.show();
+    player.frame_ready(player.state().session);
+    player.queue(QueueOp::Play { index: 0 });
+    player.report(PlayerReport { load_id: 1, author: Some("Queen".into()), ..report("a", ReportedState::Playing, 0, T) });
+    assert_eq!(cell.names(), (None, vec![]), "another app may play the same artist");
 }
 
 #[test]

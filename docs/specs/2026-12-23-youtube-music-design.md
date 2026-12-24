@@ -31,6 +31,8 @@ A referência é `assets/2026-12-23-youtube-music/prototipo.html` (clicável; ca
 
 **Clipe ou capa** [autor]: com clipe, o vídeo; faixa só de áudio mostra a nossa capa no mesmo lugar, nunca um vídeo parado.
 
+**Botão Música | Vídeo** [dono, 2026-12-24]: quando a faixa de áudio tem clipe, ou o contrário, um botão troca entre os dois sem perder o ponto da música, e o Linea lembra a última escolha. Só aparece quando o par existe. As durações diferem: a posição se converte pelo que a resposta der (`segmentMap`); sem isso, a mesma posição, limitada à duração. A troca não é música nova, nem na fila nem na reprodução automática.
+
 **Anúncios** (sem Premium): o Linea não bloqueia, não pula e não esconde. O anúncio fica no lugar do vídeo com os controles do YouTube, a letra espera e o Linea diz "Anúncio".
 
 ### Regras de acabamento [dono]

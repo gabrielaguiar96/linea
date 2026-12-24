@@ -68,12 +68,12 @@ pub struct MediaRemoteSource {
 
 impl MediaRemoteSource {
     /// `None` when `$LINEA_MEDIAREMOTE_DIR` does not hold the adapter (bundling it is plan 8).
-    pub fn start() -> Option<Arc<Self>> {
+    pub fn start(own: OwnIdentity) -> Option<Arc<Self>> {
         let Some(dir) = adapter_dir() else {
             tracing::warn!("LINEA_MEDIAREMOTE_DIR does not hold mediaremote-adapter: no system source");
             return None;
         };
-        let shared = Arc::new(Shared { dir, feed: Feed::new(Latest::event_driven(OwnIdentity::current()), Box::new(process_runs)), control: Arc::default(), rechecks: RecheckGate::default() });
+        let shared = Arc::new(Shared { dir, feed: Feed::new(Latest::event_driven(own), Box::new(process_runs)), control: Arc::default(), rechecks: RecheckGate::default() });
         let reader = shared.clone();
         let spawned = std::thread::Builder::new().name("linea-media-mediaremote".into()).spawn(move || {
             let stream_args = script_args(&reader.dir, &["stream", "--no-diff", "--micros", "--no-artwork"]);

@@ -85,6 +85,11 @@
     return () => onPanelOpen?.(false);
   });
 
+  // The page that plays takes seconds to come up: it does while the person types.
+  $effect(() => {
+    if (panel === "search" && !offline) void invoke("player_prepare").catch(() => {});
+  });
+
   /** A result was chosen and the YouTube mode is opening: another press waits for its answer. */
   let choosing = false;
   function choose(result: SearchResult) {

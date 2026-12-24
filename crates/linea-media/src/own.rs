@@ -67,6 +67,11 @@ const LINUX_PREFIX: &str = "mpris:org.webkit.app-";
 const MAC_WEBVIEW: &str = "mediaremote:com.apple.WebKit.GPU";
 const WINDOWS_WEBVIEW: &str = "gsmtc:msedgewebview2.exe";
 
+/// Ends the album of everything the YouTube Music page tells the system it plays, an ad included (`page.js`, which writes
+/// it): with it in the session itself, there is no moment when the system shows one of the page's and Linea does not know
+/// it. Nobody sees it.
+pub const OWN_MARK: &str = "\u{2063}\u{2064}\u{2063}";
+
 /// How this process recognises its own session.
 #[derive(Debug, Clone)]
 pub struct OwnIdentity {
@@ -77,7 +82,8 @@ pub struct OwnIdentity {
 enum Rule {
     /// Linux: the source alone decides; `mpris:org.webkit.app-<hash>`, then the end or a `.`.
     Session(String),
-    /// Mac and Windows: the webview's source, and the artist one of the player's own (`OwnCell::matches`).
+    /// Mac and Windows: the webview's source, and [`OWN_MARK`]; of the frame's player, which marks nothing, the artist one
+    /// of its own (`OwnCell::matches`).
     /// `told`: the mismatches already logged, so each one is logged once.
     Webview { source: &'static str, cell: OwnCell, told: Arc<Told> },
     /// No rule for this OS (or no executable path): nothing is filtered.
@@ -97,6 +103,11 @@ impl OwnIdentity {
             }
             Err(_) => Self::for_os(os, Path::new(""), OwnCell::global()),
         }
+    }
+
+    /// Nothing is left out: whoever asks has no session of its own (the tests' `probe`).
+    pub fn nobody() -> Self {
+        Self { rule: Rule::None }
     }
 
     /// The rule of `os` for an app at `exe_path` (absolute), matching the author in `cell`.
@@ -128,7 +139,7 @@ pub fn is_own_session(np: &NowPlaying, own: &OwnIdentity) -> bool {
             if np.source != *source {
                 return false;
             }
-            let own = cell.matches(&np.artist);
+            let own = np.album.as_deref().is_some_and(|album| album.ends_with(OWN_MARK)) || cell.matches(&np.artist);
             // A webview session the cell does not name: another app's, or Linea's own under a name the
             // channel rule does not reach. Said once per artist and cell, at info.
             if !own && told.first_time(&np.artist, cell.names()) {

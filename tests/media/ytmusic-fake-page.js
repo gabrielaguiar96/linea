@@ -125,6 +125,12 @@
     for (const listener of [...listeners[name]]) listener(data);
   };
   const isPlaying = () => state === S.PLAYING && ad === null;
+  /** The network the media comes by. */
+  const stream = () => fetch("/fake/stream").then((answer) => {
+    if (!answer.ok) throw new Error("no network");
+  });
+  /** With `real`, a tone the system hears and shows: it plays from the first load on, as far as a test needs it. */
+  const tone = fake.real ? Object.assign(document.createElement("audio"), { src: "/tone.wav", loop: true }) : null;
   const position = () => (since === null ? base : Math.min(current.durationS, base + ((Date.now() - since) / 1000) * rate));
   const hold = () => {
     if (since === null) return;
@@ -216,6 +222,7 @@
     const { videoId, startSeconds = 0 } = typeof args === "string" ? { videoId: args } : args;
     const allowed = fake.gesture() || playsOnce;
     fake.calls.push({ name: play ? "loadVideoById" : "cueVideoById", videoId, startSeconds, gesture: fake.gesture() });
+    if (play) void tone?.play();
     turn += 1;
     if (!fake.signedIn) pageTurn += 1;
     answered = false; // whatever is asked until then is about this load
@@ -299,14 +306,14 @@
     const mine = turn;
     if (ad && !ad.paused) {
       const of = ad;
-      fetch("/fake/stream").then(
+      stream().then(
         () => of === ad && of.stalled && Object.assign(of, { stalled: false, since: Date.now() }),
         () => of === ad && !of.stalled && Object.assign(of, { stalled: true, leftMs: of.leftMs - (Date.now() - of.since) }),
       );
       return;
     }
     if (!isPlaying() && !stalled) return;
-    fetch("/fake/stream").then(
+    stream().then(
       () => mine === turn && stalled && ((stalled = false), set(S.PLAYING)),
       () => mine === turn && isPlaying() && ((stalled = true), set(S.BUFFERING)),
     );
@@ -349,6 +356,7 @@
     },
     stopVideo() {
       fake.calls.push({ name: "stopVideo", gesture: fake.gesture() });
+      tone?.pause();
       turn += 1;
       if (!fake.signedIn) pageTurn += 1;
       ad = null;

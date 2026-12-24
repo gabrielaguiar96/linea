@@ -67,13 +67,6 @@ pub struct Latest {
     event_driven: bool,
 }
 
-/// Filters the own session by the rule of the OS this runs on: every reader starts from here.
-impl Default for Latest {
-    fn default() -> Self {
-        Self::with_own(OwnIdentity::current())
-    }
-}
-
 impl Latest {
     /// A cache that filters the own session by `own` (tests use any OS's rule).
     pub fn with_own(own: OwnIdentity) -> Self {

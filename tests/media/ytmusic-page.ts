@@ -66,6 +66,12 @@ export interface Linea {
   answers: (n: number) => Answer;
 }
 
+export interface Shown {
+  title: string;
+  artist: string;
+  album: string;
+}
+
 export interface PlayerCall {
   name: string;
   gesture: boolean;
@@ -82,6 +88,8 @@ export interface Page {
   /** What the script asked of the player, and whether from the app's own `eval`. */
   calls: PlayerCall[];
   sounds: Sound[];
+  /** What the system was given to show as playing, in order. */
+  shown: (Shown | null)[];
   /** Every reading of the last `run`s. */
   read: Snapshot[];
   /** The InnerTube calls: what for, and with the cookies or not. */
@@ -129,7 +137,27 @@ export async function openPage(options: Partial<PageOptions> = {}, script = true
     });
   let gesture = false;
   const fake = { ...pageData(given, origin, false), gesture: () => gesture, calls: [] as PlayerCall[], sounds: [] as Sound[] };
-  const navigator = { get onLine() { return network.online; } };
+  /** The browser's: what is set on it is what the system shows. */
+  class MediaSession {
+    #shown: PageMetadata | null = null;
+    get metadata() {
+      return this.#shown;
+    }
+    set metadata(metadata) {
+      this.#shown = metadata;
+      shown.push(metadata && { ...metadata });
+    }
+  }
+  class PageMetadata {
+    title: string;
+    artist: string;
+    album: string;
+    constructor({ title = "", artist = "", album = "" }: Partial<Shown> = {}) {
+      [this.title, this.artist, this.album] = [title, artist, album];
+    }
+  }
+  const shown: Page["shown"] = [];
+  const navigator = { get onLine() { return network.online; }, mediaSession: new MediaSession() };
   /** The page's own `Request`: an address is of the page. */
   class PageRequest extends Request {
     readonly #credentials: RequestCredentials;
@@ -183,7 +211,7 @@ export async function openPage(options: Partial<PageOptions> = {}, script = true
     };
   };
   const config = pageConfig(given.signedIn);
-  const globals = { ...dom.globals(), navigator, Request: PageRequest, Response: PageResponse };
+  const globals = { ...dom.globals(), navigator, MediaMetadata: PageMetadata, Request: PageRequest, Response: PageResponse };
   const window: Record<string, any> = {
     ...globals,
     location: { origin },
@@ -209,6 +237,7 @@ export async function openPage(options: Partial<PageOptions> = {}, script = true
     player: dom.root.querySelector("#movie_player") as Page["player"],
     calls: fake.calls,
     sounds: fake.sounds,
+    shown,
     read,
     requests,
     sent,

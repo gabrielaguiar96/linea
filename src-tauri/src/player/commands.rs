@@ -48,6 +48,14 @@ pub fn player_frame_ready(context: State<'_, AppContext>, session: u64) {
     context.player.frame_ready(session);
 }
 
+/// The search opened: the song it is about to be asked for finds the page there.
+#[tauri::command]
+pub fn player_prepare(context: State<'_, AppContext>) {
+    if let Some(engine) = &context.engine {
+        engine.prepare();
+    }
+}
+
 /// Searches YouTube Music. The error is the code the UI shows: `network | changed`.
 #[tauri::command]
 pub async fn player_search(context: State<'_, AppContext>, query: String) -> Result<Vec<SearchResult>, String> {

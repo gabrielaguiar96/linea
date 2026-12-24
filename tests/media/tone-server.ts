@@ -6,7 +6,7 @@
 const RATE = 8000;
 const SECONDS = 240;
 
-function toneWav(seconds: number): Uint8Array<ArrayBuffer> {
+export function toneWav(seconds: number): Uint8Array<ArrayBuffer> {
   const samples = Math.round(RATE * seconds);
   const wav = new DataView(new ArrayBuffer(44 + samples * 2));
   const ascii = (offset: number, text: string) => [...text].forEach((c, i) => wav.setUint8(offset + i, c.charCodeAt(0)));
@@ -24,6 +24,18 @@ function toneWav(seconds: number): Uint8Array<ArrayBuffer> {
   wav.setUint32(40, samples * 2, true);
   for (let i = 0; i < samples; i += 1) wav.setInt16(44 + i * 2, Math.round(3000 * Math.sin((2 * Math.PI * 440 * i) / RATE)), true);
   return new Uint8Array(wav.buffer);
+}
+
+/** `wav` as media: whole, or the bytes the browser asks for. */
+export function waveAnswer(req: Request, wav: Uint8Array<ArrayBuffer>): Response {
+  const range = /bytes=(\d+)-(\d*)/.exec(req.headers.get("range") ?? "");
+  if (!range) return new Response(wav, { headers: { "Content-Type": "audio/wav", "Accept-Ranges": "bytes" } });
+  const start = Number(range[1]);
+  const end = range[2] ? Math.min(Number(range[2]), wav.length - 1) : wav.length - 1;
+  return new Response(wav.slice(start, end + 1), {
+    status: 206,
+    headers: { "Content-Type": "audio/wav", "Accept-Ranges": "bytes", "Content-Range": `bytes ${start}-${end}/${wav.length}` },
+  });
 }
 
 const page = (title: string, artist: string, album: string) => `<!doctype html><html><head><meta charset="utf-8"><title>Linea tone</title></head><body>
@@ -45,14 +57,7 @@ export function startToneServer(options: { seconds?: number; album?: string } = 
       if (url.pathname !== "/tone.wav") {
         return new Response(page(url.searchParams.get("title") ?? "", url.searchParams.get("artist") ?? "", album), { headers: { "Content-Type": "text/html" } });
       }
-      const range = /bytes=(\d+)-(\d*)/.exec(req.headers.get("range") ?? "");
-      if (!range) return new Response(wav, { headers: { "Content-Type": "audio/wav", "Accept-Ranges": "bytes" } });
-      const start = Number(range[1]);
-      const end = range[2] ? Math.min(Number(range[2]), wav.length - 1) : wav.length - 1;
-      return new Response(wav.slice(start, end + 1), {
-        status: 206,
-        headers: { "Content-Type": "audio/wav", "Accept-Ranges": "bytes", "Content-Range": `bytes ${start}-${end}/${wav.length}` },
-      });
+      return waveAnswer(req, wav);
     },
   });
   return {
