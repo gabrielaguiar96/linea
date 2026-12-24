@@ -30,6 +30,7 @@
 //   linea-ctl player open | leave
 //   linea-ctl player page EXPRESSION     (the value of an expression in the YouTube Music page, where the
 //     page is, and where it keeps its things)
+//   linea-ctl player sheet EXPRESSION    (the same in the sheet of Google's sign-in)
 //   linea-ctl player crash                 (ends the YouTube Music page's process)
 //   linea-ctl player autoplay on|off       (whether the queue goes on with similar songs)
 //   linea-ctl player audio VIDEO_ID FILE   (the sync's audio for that video, with LINEA_SYNC_OFFLINE=1)
@@ -114,10 +115,11 @@ function playerRequest(args: string[]): ControlRequest {
     case "open":
     case "leave":
       return post("mode", { open: sub === "open" });
-    case "page": {
+    case "page":
+    case "sheet": {
       const expression = rest.join(" ");
-      if (!expression) throw new Error("player page needs a JavaScript expression");
-      return post("page", { expression });
+      if (!expression) throw new Error(`player ${sub} needs a JavaScript expression`);
+      return post(sub, { expression });
     }
     case "crash":
       return post("crash", null);

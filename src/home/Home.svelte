@@ -10,6 +10,7 @@
   import StrokeIcon from "../lib/StrokeIcon.svelte";
   import Transport from "../lib/Transport.svelte";
   import Card from "./Card.svelte";
+  import Invite from "./Invite.svelte";
   import { arrowTo, coversIn, HOME, type HomeItem, type HomeState, homeShows, homeTitle, keyOf } from "./home";
 
   /**
@@ -23,6 +24,7 @@
     song,
     onPlayed,
     onSong,
+    onSignIn,
     onPlayPause,
     onPrevious,
     onNext,
@@ -36,6 +38,7 @@
     onPlayed: () => void;
     /** Back to the song's own screen. */
     onSong: () => void;
+    onSignIn: () => void;
     onPlayPause: () => void;
     onPrevious: () => void;
     onNext: () => void;
@@ -168,6 +171,10 @@
     {/if}
   {/if}
 </div>
+
+{#if home?.fresh && !home.signedIn && !failed}
+  <Invite bottom={(song ? HOME.bar : 0) + 16} {onSignIn} />
+{/if}
 
 {#if failed}
   <div class="notice" role="alert" style:bottom="{(song ? HOME.bar : 0) + 16}px">

@@ -8,7 +8,8 @@
 // - signed in, a Home asked for in the page's first seconds gets no answer at all;
 // - in the page, a frame of another origin, as the real one has (Google's): it is not the page going anywhere;
 // - `/consent` and `/signin`, stand-ins for Google's pages, on another origin (`localhost`, not `127.0.0.1`) as
-//   the real ones are; both come back to the page through `/back`. A cookie of this fake is the account.
+//   the real ones are. The consent comes back to the page through `/back`; the sign-in through a third site, on
+//   another port of this one's host (YouTube's own, which leaves the account's cookie), and only then to the page.
 // What the page made heard is kept, so a test can ask for silence.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -316,12 +317,12 @@ const STYLE = `
   .ad-showing .ytp-ad-skip-button { display: block; }`;
 
 /** The cookie each of Google's pages comes back with. */
-const COOKIES: Record<string, string> = { consent: "fake-consent=1", signin: "fake-account=1" };
+const COOKIES = { consent: "fake-consent=1", signin: "fake-account=1" };
 
 export interface YtmusicFake {
   url: string;
-  /** What the next page to open is like; `signedIn` is the cookie's, not this. */
-  options: Omit<PageOptions, "signedIn"> & { needsConsent: boolean };
+  /** What the next page to open is like; `signedIn` is the cookie's, not this. `signInLost`: the sign-in leaves no cookie. */
+  options: Omit<PageOptions, "signedIn"> & { needsConsent: boolean; signInLost: boolean };
   /** Every sound the page made, in order. */
   sounds: () => Sound[];
   /** The InnerTube calls so far: the endpoint, what it named, and whether it came with the account. */
@@ -338,7 +339,7 @@ export interface YtmusicFake {
 /** `pictures`: where the thumbnails come from, when the app only takes them from there; else from this page. */
 export function startYtmusicFake(port: number, given: Partial<YtmusicFake["options"]> = {}, pictures: string | null = null): YtmusicFake {
   const { signedIn: _, ...defaults } = PAGE_DEFAULTS;
-  const options = { ...defaults, needsConsent: false, ...given };
+  const options = { ...defaults, needsConsent: false, signInLost: false, ...given };
   /** What the page said it made heard, and when: by its own clock, since the browser may hold a request for seconds. */
   const said: { now: { videoId: string; ad: boolean } | null; atMs: number }[] = [];
   const sounds = (): Sound[] => {
@@ -352,7 +353,16 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
   let down = false;
   let openings = 0;
   const tone = toneWav(60);
-  const server = Bun.serve({
+  /** YouTube's own site, between Google's sign-in and the page. A cookie is of a host, whatever the port. */
+  const between: Bun.Server<undefined> = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: () => {
+      if (!options.signInLost) expired = false;
+      return new Response(null, { status: 303, headers: { Location: `http://127.0.0.1:${server.port}/`, ...(options.signInLost ? {} : { "Set-Cookie": `${COOKIES.signin}; Path=/; Max-Age=86400` }) } });
+    },
+  });
+  const server: Bun.Server<undefined> = Bun.serve({
     port,
     hostname: "127.0.0.1",
     idleTimeout: 60,
@@ -370,9 +380,7 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
         if (url.pathname === "/consent") return html(`<h1>Antes de continuar</h1><form method="post" action="/consent"><button>Aceitar tudo</button></form>`);
         if (url.pathname === "/signin") return html(`<h1>Fazer login</h1><form method="post" action="/signin"><input name="who"><button>Avançar</button></form>`);
         if (url.pathname === "/back") {
-          const from = url.searchParams.get("from") ?? "";
-          if (from === "signin") expired = false;
-          return new Response(null, { status: 303, headers: { Location: "/", "Set-Cookie": `${COOKIES[from]}; Path=/; Max-Age=86400` } });
+          return new Response(null, { status: 303, headers: { Location: "/", "Set-Cookie": `${COOKIES.consent}; Path=/; Max-Age=86400` } });
         }
         if (url.pathname === "/" && down) return new Promise<Response>(() => {});
         if (url.pathname === "/") {
@@ -390,7 +398,8 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
         return new Response(coverPng(top, bottom, picture.width, picture.height), { headers: { "Content-Type": "image/png" } });
       }
       const from = url.pathname.slice(1);
-      if (from in COOKIES) return Response.redirect(`${page}/back?from=${from}`, 303);
+      if (from === "consent") return Response.redirect(`${page}/back`, 303);
+      if (from === "signin") return Response.redirect(`http://127.0.0.1:${between.port}/`, 303);
       const body = await innertubeBody(req).catch(() => null);
       if (url.pathname === "/fake/sound") {
         if (body !== null) said.push(body); // cut short: its page is going, and the next one says so (above)
@@ -405,5 +414,5 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
       return Response.json(answer);
     },
   });
-  return { url: `http://127.0.0.1:${server.port}`, options, sounds, calls: () => [...calls], expire: () => void (expired = true), cut: (to) => void (down = to), openings: () => openings, stop: () => server.stop(true) };
+  return { url: `http://127.0.0.1:${server.port}`, options, sounds, calls: () => [...calls], expire: () => void (expired = true), cut: (to) => void (down = to), openings: () => openings, stop: () => (server.stop(true), between.stop(true)) };
 }

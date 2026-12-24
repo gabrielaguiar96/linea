@@ -44,7 +44,8 @@
   import { playerMinSize } from "./player/layout";
   import { LOOK_AGAIN_MS, type WindowNow, looked, placeOf } from "./player/modeWindow";
   import Home from "./home/Home.svelte";
-  import { HOME_MIN, HOME_SIZE } from "./home/home";
+  import { HOME_MIN, HOME_SIZE, SHEET, type SignIn } from "./home/home";
+  import SignInSheet from "./home/SignInSheet.svelte";
   import RegularWindow from "./player/RegularWindow.svelte";
   import YouTubeSurface from "./player/YouTubeSurface.svelte";
 
@@ -109,6 +110,8 @@
   let hasHome = $state(fixture?.surface === "home");
   /** The person is there: as the app opens with nothing playing, and by the house of the top bar. */
   let atHome = $state(fixture?.surface === "home");
+  /** The sheet of Google's sign-in, over Home and over nothing else. */
+  let signIn = $state<SignIn>(fixture?.signIn ?? "closed");
   const surface = $derived(
     fixture?.surface === "idle"
       ? "idle"
@@ -341,6 +344,37 @@
     void surface;
     if (!fixture) inWindow(settleMode);
   });
+  const sheetShown = $derived(signIn !== "closed" && surface === "home");
+  $effect(() => {
+    if (!fixture && signIn !== "closed" && !sheetShown) void invoke("music_sign_in_cancel");
+  });
+  $effect(() => {
+    void sheetShown;
+    if (!fixture) inWindow(settleSheet);
+  });
+
+  /** The window from before the sheet, and as it was made for it; `null` while there is none. */
+  let sheetWindow: { before: Size; asked: Size } | null = null;
+  /** Google's page needs more height than Home: the window has it while the sheet is there. */
+  async function settleSheet() {
+    const shown = sheetShown;
+    if (shown === (sheetWindow !== null)) return;
+    const now = await windowNow();
+    if (shown !== sheetShown) return;
+    const before = placeOf(now);
+    const setMinSize = (min: Size) => getCurrentWindow().setMinSize(new LogicalSize(min.width, min.height));
+    if (shown) {
+      const least = (side: "width" | "height") => Math.max(before[side], Math.min(now.room[side], SHEET.window[side]));
+      const asked = { width: least("width"), height: least("height") };
+      if (asked.width !== before.width || asked.height !== before.height) await resize(asked);
+      sheetWindow = { before, asked };
+      return setMinSize({ width: Math.min(asked.width, SHEET.window.width), height: Math.min(asked.height, SHEET.window.height) });
+    }
+    const { before: old, asked } = sheetWindow!;
+    sheetWindow = null;
+    await setMinSize(HOME_MIN);
+    if (restoreStillValid(before, asked)) await resize(old);
+  }
 
   /** Home has its size too, and gives back the one before it unless the person changed it. The YouTube mode goes back there. */
   let beforeHome: Size | null = null;
@@ -369,6 +403,7 @@
   }
 
   async function settleMode() {
+    await settleSheet();
     const before = await settleHome();
     const youtube = surface === "youtube";
     if (youtube === (back !== null)) return;
@@ -543,6 +578,7 @@
       }
       hidden = document.hidden;
     };
+    const stopSignIn = fixture ? Promise.resolve(() => {}) : listen<SignIn>("linea://music-sign-in", (event) => (signIn = event.payload));
     window.addEventListener("resize", onResize);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
@@ -550,6 +586,7 @@
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("resize", onResize);
       void stop.then((unlisten) => unlisten());
+      void stopSignIn.then((unlisten) => unlisten());
     };
   });
 </script>
@@ -621,7 +658,7 @@
       onExpand={fixture ? noop : expand}
     />
   {:else}
-    <FloatingPanel background={surface === "idle" || surface === "home" ? IDLE.background : undefined}>
+    <FloatingPanel background={surface === "idle" || surface === "home" ? IDLE.background : undefined} inert={sheetShown}>
       <!-- The bar and its search (`RegularWindow`); the surface under it, given the search to show in
            the lyrics' place. -->
       <RegularWindow
@@ -655,6 +692,7 @@
               song={hasTrack ? { title: shown.title, artist: shown.artist, cover: shown.cover, isPlaying: playing, positionMs, durationMs } : null}
               onPlayed={() => (atHome = false)}
               onSong={() => (atHome = false)}
+              onSignIn={() => void (fixture || invoke("music_sign_in"))}
               onPlayPause={() => act({ kind: "playPause" })}
               onPrevious={() => act({ kind: "previous" })}
               onNext={() => act({ kind: "next" })}
@@ -706,12 +744,27 @@
         {/snippet}
       </RegularWindow>
     </FloatingPanel>
+    {#if sheetShown && signIn !== "closed"}
+      <div class="over window-shape">
+        <SignInSheet
+          at={signIn}
+          windowSize={size}
+          offline={fixture !== null}
+          onCancel={() => void (fixture || invoke("music_sign_in_cancel"))}
+          onRetry={() => void (fixture || invoke("music_sign_in"))}
+        />
+      </div>
+    {/if}
   {/if}
 </main>
 
 <style>
   #linea {
     position: fixed;
+    inset: 0;
+  }
+  .over {
+    position: absolute;
     inset: 0;
   }
 </style>

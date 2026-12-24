@@ -43,6 +43,21 @@ export const HOME = {
   retryMs: 5_000,
 } as const;
 
+/** Rust `SIGN_IN_EVENT`: where the sheet of Google's sign-in is. */
+export type SignIn = "closed" | "opening" | "open" | "failed";
+
+/** The sheet: Google's page has at least 420 px of height, for its button to be there without scrolling, and ends before the
+ *  sheet does, whose corners are round. `window`: the least the window may be while the sheet is there. */
+export const SHEET = { head: 46, foot: 20, radius: 20, maxWidth: 400, maxHeight: 620, side: 16, above: 26, window: { width: 360, height: 538 } } as const;
+
+/** Where the sheet is in the window, and where Google's page is. */
+export function sheetBox(of: { width: number; height: number }) {
+  const width = Math.min(SHEET.maxWidth, of.width - 2 * SHEET.side);
+  const height = Math.min(SHEET.maxHeight, of.height - 2 * SHEET.above);
+  const [x, y] = [Math.round((of.width - width) / 2), Math.round((of.height - height) / 2)];
+  return { x, y, width, height, page: { x, y: y + SHEET.head, width, height: height - SHEET.head - SHEET.foot } };
+}
+
 /** What the screen shows under its title. */
 export function homeShows(home: HomeState | null): "shelves" | "failed" | "loading" {
   if (home !== null && home.shelves.length > 0) return "shelves";

@@ -50,7 +50,7 @@ fn seen(screen: Screen, load_id: u64, page: &Snapshot) -> bool {
 
 /// `rect` on a monitor of this scale. Its edges are rounded, not its size, so that it ends where what Linea's
 /// screen draws at the same place does. `None` for what is no place: the numbers are the screen's own words.
-fn bounds(rect: Rect, scale: f64) -> Option<Bounds> {
+pub fn bounds(rect: Rect, scale: f64) -> Option<Bounds> {
     if ![rect.x, rect.y, rect.width, rect.height, scale].iter().all(|number| number.is_finite()) || scale <= 0.0 {
         return None;
     }

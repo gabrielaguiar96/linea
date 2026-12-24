@@ -1,6 +1,7 @@
 //! The YouTube Music page as the player's engine (docs/plans/2026-12-23-youtube-music.md, Task 3): a webview of the
 //! `main` window that only takes orders. `page.js` runs in it, and nothing in it reaches Linea: this side reads what it
 //! says (`reading`), decides what to do with it (`driver`) and when it may be seen (`place`).
+pub mod account;
 mod audio;
 mod driver;
 pub mod home;
@@ -71,11 +72,14 @@ pub struct Site {
 pub struct Engine {
     orders: mpsc::UnboundedSender<Order>,
     video_seen: Arc<AtomicBool>,
-    /// The page was asked for its Home before: the one it came with was given.
+    /// This page was asked for its Home before: the one it came with was given.
     gave_home: Arc<AtomicBool>,
 }
 
 enum Order {
+    /// Something happened to the sheet of this number (`None`: to the one there is), and where its place is now.
+    Sheet(Option<u64>, account::Happens),
+    SheetPlace(Rect),
     Event(Event),
     /// Of the page's webview `n`: of one that is gone it says nothing.
     Of(u64, Event),
@@ -91,7 +95,7 @@ impl Engine {
     pub fn start(app: &AppHandle, site: Site) -> Engine {
         let (orders, inbox) = mpsc::unbounded_channel();
         let engine = Engine { orders, video_seen: Arc::default(), gave_home: Arc::default() };
-        let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: FIRST_SIZE, scale: 1.0, #[cfg(target_os = "linux")] apart: false, audio: Audio::default(), driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }), site };
+        let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: FIRST_SIZE, scale: 1.0, #[cfg(target_os = "linux")] apart: false, audio: Audio::default(), sheet: account::Sheet::default(), driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }), site };
         tauri::async_runtime::spawn(worker.run(inbox));
         engine
     }
@@ -217,6 +221,7 @@ struct Worker {
     size: PhysicalSize<u32>,
     scale: f64,
     audio: Audio,
+    sheet: account::Sheet,
     /// Linea's own page draws on a surface of its own (`native::draw_apart`), which is asked for once.
     #[cfg(target_os = "linux")]
     apart: bool,
@@ -271,6 +276,14 @@ impl Worker {
                     Some(Order::Event(event)) => event,
                     Some(Order::Of(page, event)) if page == self.pages => event,
                     Some(Order::Of(..)) => continue,
+                    Some(Order::Sheet(of, happens)) => {
+                        self.sheet_happens(of, happens);
+                        continue;
+                    }
+                    Some(Order::SheetPlace(rect)) => {
+                        self.sheet_place(rect);
+                        continue;
+                    }
                     Some(Order::Ask(script, tx)) => {
                         self.eval(script, tx);
                         continue;
@@ -341,6 +354,7 @@ impl Worker {
     fn act(&mut self, effect: Effect, context: &AppContext) {
         match effect {
             Effect::Open => {
+                self.engine.gave_home.store(false, Ordering::SeqCst);
                 if let Err(error) = self.open() {
                     tracing::warn!(%error, "the YouTube Music page did not open");
                 }

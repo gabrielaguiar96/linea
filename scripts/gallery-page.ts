@@ -98,6 +98,8 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "home-song": HOME,
   "home-signed-in": HOME,
   "home-failed": HOME,
+  "home-sheet": HOME,
+  "home-sheet-failed": HOME,
   "home-loading": HOME,
   idle: IDLE,
   "idle-search": SEARCH,
