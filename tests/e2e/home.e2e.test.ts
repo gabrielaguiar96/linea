@@ -137,6 +137,22 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     for (const title of [...(await titles()), "Linea album", "Vídeos em alta"]) expect(log()).not.toContain(title);
   }, 120_000);
 
+  test("a_player_closed_opened_and_played_at_once_leaves_home", async () => {
+    await ctlOk("click", "[data-action=home]");
+    await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
+    // Open and empty for a while, which the screen has seen; and all the rest before it looks again.
+    await ctlOk("player", "clear");
+    await ctlOk("player", "open");
+    await Bun.sleep(600);
+    expect((await state()).player).toMatchObject({ shown: true, current: null });
+    expect(await surface()).toBe("home");
+    await ctlOk("player", "leave");
+    await ctlOk("player", "add", "--id", "lineaplay01", "--title", "Linea player one", "--channel", "Linea E2E", "--duration", "20000");
+    await ctlOk("player", "play", "0");
+    await plays("lineaplay01");
+    await until("the clip's screen", async () => (await surface()) === "youtube");
+  }, 120_000);
+
   test("a_search_has_the_shelves_place_until_it_is_cleared_and_a_result_plays", async () => {
     await ctlOk("click", "[data-action=home]");
     await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);

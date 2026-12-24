@@ -747,7 +747,9 @@
 
   function onState(next: WireState) {
     const before = trackKey(view);
-    const [silent, away] = [!began, !view.player?.shown];
+    // Open with nothing in it is away too: the state comes 4 times a second, and a player that closes, opens and plays
+    // between two of them is never seen closed.
+    const [silent, away] = [!began, !view.player?.shown || view.player.current === null];
     view = applyState(view, next);
     began = begins(began, view);
     // Linea's player takes over, from a cover or the tray: on to its own song, which the state may not have yet, never to
