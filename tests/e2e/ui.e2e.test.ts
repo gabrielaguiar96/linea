@@ -189,6 +189,19 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     }
   }, TEST_LIMIT);
 
+  test("a_small_correction_back_over_a_line_is_one_movement_too", async () => {
+    await play("the cure", 24_000);
+    expect(await windowAt(COLUMN)).toBe(true);
+    expect(await until(async () => (await evaluate(lineOn("the cure line 6"))) === "true", 4_000)).toBe(true);
+    // Stopped just past the line's start, at 25 s, the player's report puts the clock a little before it.
+    await ctlOk("action", "pause");
+    const step = await nextStep(evaluate, () => ctlOk("action", "seek", "24950"));
+    console.log(`MEASURE line step back: ${saidStep(step)}`);
+    // Back a line: the lyrics come down.
+    expect(step.frames[step.frames.length - 1][1]).toBeGreaterThan(step.frames[0][1]);
+    expect(twoMovements(step)).toEqual([]);
+  }, TEST_LIMIT);
+
   test("a_line_that_wraps_is_cut_along_with_the_movement", async () => {
     // Line 4 takes four rows and goes to line 5 at 21 s: above it only its last rows fit.
     await play("wrap song", 18_000);
