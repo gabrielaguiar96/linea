@@ -15,7 +15,7 @@ use super::{js_round, Anchor, HeardAudio, LyricLine};
 type Cost = i64;
 /// An anchor this far from its section's offset disagrees with it altogether; nearer, in
 /// proportion. Two sections differ by at least as much: less is drift, not a scene.
-const AGREE_MS: i64 = 1_500;
+pub(super) const AGREE_MS: i64 = 1_500;
 /// A line whose text the lyrics repeat may have been matched to another repetition of it: it counts for
 /// half against the offsets by which another line with its words is being sung there. The others it
 /// denies as a line the lyrics have once does, but only between two of those: a song may repeat its
@@ -121,6 +121,11 @@ impl Voice {
         from >= to || self.covered.iter().any(|&(start, end)| start <= from && to <= end)
     }
 
+    /// The whole track was transcribed.
+    pub fn whole(&self) -> bool {
+        self.heard(0, self.duration_ms)
+    }
+
     /// The length of the longest pause the voice returns from at `at`; 0 when it does not.
     pub fn pause_before(&self, at: i64) -> i64 {
         let first = self.pauses.partition_point(|&(_, end)| end < at - ONSET_MS);
@@ -194,7 +199,7 @@ pub(super) fn split(lines: &[LyricLine], anchors: &[&Anchor], occurrences: &[usi
     let stamps: Vec<Option<i64>> = lines.iter().map(|l| l.timestamp_ms.map(&mut shown)).collect();
     let before = |count: &mut usize, stamp: &Option<i64>| Some(std::mem::replace(count, *count + stamp.is_some() as usize));
     let lyrics = Lyrics {
-        elsewhere: match voice.heard(0, voice.duration_ms) {
+        elsewhere: match voice.whole() {
             true => elsewhere(lines, &stamps, &anchor_of, occurrences),
             false => vec![None; lines.len()],
         },
@@ -231,15 +236,19 @@ pub(super) fn split(lines: &[LyricLine], anchors: &[&Anchor], occurrences: &[usi
     sections
 }
 
-/// [`Lyrics::elsewhere`], with the whole track transcribed.
-fn elsewhere(lines: &[LyricLine], stamps: &[Option<i64>], anchor_of: &[Option<&Anchor>], occurrences: &[usize]) -> Vec<Option<Vec<(i64, i64)>>> {
-    // Each word by its number, which is quicker to compare.
+/// The words of each line, each by its number, which is quicker to compare.
+pub(super) fn word_numbers(lines: &[LyricLine]) -> Vec<Vec<usize>> {
     let mut numbers: HashMap<String, usize> = HashMap::new();
     let mut number = |word: String| {
         let next = numbers.len();
         *numbers.entry(word).or_insert(next)
     };
-    let words: Vec<Vec<usize>> = lines.iter().map(|l| tokenize(&l.text).into_iter().map(&mut number).collect()).collect();
+    lines.iter().map(|l| tokenize(&l.text).into_iter().map(&mut number).collect()).collect()
+}
+
+/// [`Lyrics::elsewhere`], with the whole track transcribed.
+fn elsewhere(lines: &[LyricLine], stamps: &[Option<i64>], anchor_of: &[Option<&Anchor>], occurrences: &[usize]) -> Vec<Option<Vec<(i64, i64)>>> {
+    let words = word_numbers(lines);
     // The anchors of the lines the lyrics have once, by line.
     let once: Vec<&Anchor> = anchor_of.iter().zip(occurrences).filter(|&(_, &n)| n == 1).filter_map(|(a, _)| *a).collect();
     let of = |(line, anchor): (usize, &Option<&Anchor>)| {
