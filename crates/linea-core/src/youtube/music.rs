@@ -10,7 +10,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use super::{byline_names, language_and_region, largest, length_ms, network, text_of, within, ResultKind, SearchError, SearchResult, Searcher, MAX_RESULTS, SEARCH_DEADLINE};
+use super::{byline_names, language_and_region, largest, length_ms, network, text_of, within, Pair, ResultKind, SearchError, SearchResult, Searcher, MAX_RESULTS, SEARCH_DEADLINE};
 
 pub const YOUTUBE_MUSIC_BASE_URL: &str = "https://music.youtube.com";
 /// The WEB_REMIX client version, fixed (the one music.youtube.com sent on 2026-12-15). The capture
@@ -160,6 +160,7 @@ pub(crate) struct Details {
     duration_ms: u64,
     thumbnail_url: Option<String>,
     artists: Vec<String>,
+    pair: Option<Pair>,
 }
 
 impl Details {
@@ -172,13 +173,29 @@ impl Details {
             thumbnail_url: self.thumbnail_url.clone(),
             kind,
             artists: self.artists.clone(),
+            pair: self.pair.clone().filter(|pair| pair.kind != kind),
         }
     }
 }
 
+/// The song or the video of one queue entry ([`panel_in`]), with its [`Pair`].
+pub(crate) fn described(entry: &Value) -> Option<(String, Details)> {
+    let (id, details) = panel(panel_in(entry)?)?;
+    let pair = pair_in(entry).filter(|pair| pair.video_id != id);
+    Some((id, Details { pair, ..details }))
+}
+
+/// The other recording of a song and its video (`playlistPanelVideoWrapperRenderer`); `None` when it is not one Linea plays.
+fn pair_in(entry: &Value) -> Option<Pair> {
+    let renderer = entry.pointer("/playlistPanelVideoWrapperRenderer/counterpart/0/counterpartRenderer/playlistPanelVideoRenderer")?;
+    let kind = kind_of(video_type(&renderer["navigationEndpoint"]["watchEndpoint"])?)?;
+    let (video_id, details) = panel(renderer)?;
+    Some(Pair { video_id, kind, duration_ms: Some(details.duration_ms), thumbnail_url: details.thumbnail_url })
+}
+
 /// One `playlistPanelVideoRenderer` as (id, details); `None` without an id or without a length
 /// that is a duration (live streams).
-pub(crate) fn panel(renderer: &Value) -> Option<(String, Details)> {
+fn panel(renderer: &Value) -> Option<(String, Details)> {
     let id = renderer["videoId"].as_str().filter(|id| !id.is_empty())?.to_string();
     let duration_ms = length_ms(&text_of(&renderer["lengthText"])?)?;
     let details = Details {
@@ -187,6 +204,7 @@ pub(crate) fn panel(renderer: &Value) -> Option<(String, Details)> {
         duration_ms,
         thumbnail_url: renderer["thumbnail"]["thumbnails"].as_array().and_then(largest),
         artists: byline_names(&renderer["shortBylineText"]),
+        pair: None,
     };
     Some((id, details))
 }
@@ -202,8 +220,7 @@ pub(crate) fn details_in(answer: &Value) -> Result<HashMap<String, Details>, Sea
     let queue = answer["queueDatas"].as_array().ok_or(SearchError::Changed)?;
     Ok(queue
         .iter()
-        .filter_map(|data| panel_in(&data["content"]))
-        .filter_map(panel)
+        .filter_map(|data| described(&data["content"]))
         .collect())
 }
 

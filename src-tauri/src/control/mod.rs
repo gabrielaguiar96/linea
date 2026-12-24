@@ -166,6 +166,7 @@ mod tests {
             thumbnail_url: None,
             kind: ResultKind::Song,
             artists: Vec::new(),
+            pair: None,
         };
         assert_eq!(route("POST", "/__linea_control/player/add", body), Ok(ControlRequest::PlayerAdd { result, next: true, play: false }));
         // A queue item (no title, channel nor duration) is not a result.
@@ -190,6 +191,7 @@ mod tests {
             thumbnail_url: None,
             kind: ResultKind::Video,
             artists: Vec::new(),
+            pair: None,
         };
         assert_eq!(route("POST", "/__linea_control/player/choose", body), Ok(ControlRequest::PlayerChoose(result)));
         assert!(matches!(route("POST", "/__linea_control/player/choose", "{}"), Err(RouteError::BadRequest(_))));

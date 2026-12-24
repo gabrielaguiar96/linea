@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use super::intent::{Intent, Wait};
 use super::{error_rule, ErrorRule, OwnCell, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, QueueItem, QueueOp, RadioRequest, RadioStatus, ReportedState, Wants};
 use crate::playback::{advanced_ms, now_ms, NowPlaying, NowPlayingSource, PlaybackAction};
+use crate::youtube::ResultKind;
 
 /// Where the player's commands go (the app: `Show` shows the window, the rest go to the frame).
 pub type CommandSink = Arc<dyn Fn(PlayerCommand) + Send + Sync>;
@@ -52,6 +53,9 @@ pub const RADIO_RETRY_MS: u64 = 30_000;
 pub const MARKS_IN_A_ROW: usize = 5;
 /// The reason of the failure for [`MARKS_IN_A_ROW`].
 const UNPLAYABLE_RUN: &str = "unplayable-run";
+
+/// A song's other recording, when it is shorter than where the song is, starts this far from its end.
+pub const END_ROOM_MS: u64 = 2_000;
 
 /// The reason of the failure for YouTube's anti-bot screen, in both of its forms.
 const ANTI_BOT: &str = "anti-bot";
@@ -135,6 +139,8 @@ struct Inner {
     orders: u64,
     /// [`Wants::awaits`] as the last step left it ([`YouTubePlayer::whose_wait_is_told_to`]).
     waited: Option<u64>,
+    /// Which recording of a song plays, when it has both ([`YouTubePlayer::set_recording`]).
+    recording: Option<ResultKind>,
     /// Where the player writes its own authors, for the system readers.
     own: OwnCell,
 }
@@ -222,7 +228,9 @@ impl Inner {
     }
 
     /// The current song plays from where it was once the frame is ready.
-    fn wait_to_play(&mut self, video_id: String) {
+    fn wait_to_play(&mut self) {
+        self.turn_current();
+        let Some(video_id) = self.current_id() else { return };
         self.engine_failed = false;
         self.status = PlayerStatus::Loading;
         self.pending = Some(PlayerCommand::Load { video_id, play: true, start_ms: self.queue.position_ms, load_id: 0 });
@@ -265,6 +273,7 @@ impl Inner {
                     // A failure ignores every report but an error or a PLAYING until the next
                     // `Load`: an explicit play loads the item again (the rule of `ErrorRule::Stop`),
                     // from where it stopped.
+                    self.turn_current();
                     if let Some(video_id) = self.current_id() {
                         self.push_load(PlayerCommand::Load { video_id, play: true, start_ms: self.queue.position_ms, load_id: 0 }, fx);
                     }
@@ -278,8 +287,8 @@ impl Inner {
                     self.engine_failed = false;
                     *play = true;
                     self.status = PlayerStatus::Loading; // the frame is coming up
-                } else if let Some(video_id) = self.current_id() {
-                    self.wait_to_play(video_id); // back to playing after leaving the mode, or after the engine failed
+                } else {
+                    self.wait_to_play(); // back to playing after leaving the mode, or after the engine failed
                 }
             }
             PlayerCommand::Pause | PlayerCommand::Seek { .. } | PlayerCommand::Stop => {
@@ -353,9 +362,49 @@ impl Inner {
     fn load(&mut self, index: usize, play: bool, fx: &mut Effects) {
         let held = self.last.is_some();
         self.queue.apply(&QueueOp::Play { index });
+        self.queue.items[index].turn_to(self.recording);
+        self.load_current(play, held, fx);
+    }
+
+    /// The current item is of the recording chosen now, at the same point of it. `false`: it was already, or it has no other.
+    fn turn_current(&mut self) -> bool {
+        let Some(item) = self.queue.current.and_then(|index| self.queue.items.get_mut(index)) else { return false };
+        if !item.turn_to(self.recording) {
+            return false;
+        }
+        self.queue.position_ms = same_point(self.queue.position_ms, item.duration_ms);
+        true
+    }
+
+    /// The current song goes on in the recording chosen now, from the same point: the same item of the queue. Never over an
+    /// ad. One that ended waits at the other's start, and after a failure too only a play goes on.
+    fn turn(&mut self, fx: &mut Effects) {
+        let current = self.queue.current.and_then(|index| self.queue.items.get(index));
+        if self.ad || !current.is_some_and(|item| item.has(self.recording)) {
+            return;
+        }
+        let (held, plays) = (self.last.is_some(), self.plays());
+        self.freeze(fx.now);
+        if self.status == PlayerStatus::Ended {
+            self.queue.position_ms = 0;
+        }
+        self.turn_current();
+        if self.frame_ready || self.pending.is_some() {
+            return self.load_current(plays, held, fx);
+        }
+        // Nothing has it yet: whoever plays it next loads this one.
         self.last = None;
-        let video_id = self.queue.items[index].video_id.clone();
-        self.send(PlayerCommand::Load { video_id, play, start_ms: 0, load_id: 0 }, fx);
+        if held {
+            self.hold(fx.now);
+        }
+        self.save(fx);
+    }
+
+    /// Loads the current item from where the queue says it is; `held`: the player had a clock.
+    fn load_current(&mut self, play: bool, held: bool, fx: &mut Effects) {
+        let Some(video_id) = self.current_id() else { return };
+        self.last = None;
+        self.send(PlayerCommand::Load { video_id, play, start_ms: self.queue.position_ms, load_id: 0 }, fx);
         if self.shown || held {
             self.hold(fx.now);
         }
@@ -465,7 +514,7 @@ impl Inner {
     /// Where the radio of the queue's last song is.
     fn radio_outcome(&self) -> Option<&RadioOutcome> {
         let radio = self.radio.as_ref()?;
-        (self.queue.items.last()?.video_id == radio.seed).then_some(&radio.outcome)
+        self.queue.items.last()?.is(&radio.seed).then_some(&radio.outcome)
     }
 
     fn state(&self) -> PlayerState {
@@ -499,6 +548,12 @@ fn position_at(last: &PlayerReport, stalled: bool, now_ms: u64) -> u64 {
         position += advanced_ms(now_ms.saturating_sub(last.position_at_ms), last.rate_permille);
     }
     last.duration_ms.map_or(position, |duration| position.min(duration))
+}
+
+/// Where the other recording of a song is at the same point: at the same time, as nothing says yet how the two times
+/// match, and never so near its end that only the end is heard.
+fn same_point(position_ms: u64, other_duration_ms: Option<u64>) -> u64 {
+    other_duration_ms.map_or(position_ms, |duration| position_ms.min(duration.saturating_sub(END_ROOM_MS)))
 }
 
 enum Effect {
@@ -587,6 +642,7 @@ impl YouTubePlayer {
             radio_requests: 0,
             restored_at_ms: None,
             saved_at_ms: 0,
+            recording: None,
             own,
         };
         Self { inner: Mutex::new(inner), outbox: Mutex::default(), writing: Mutex::default(), sink, persist, waits: Arc::new(|| {}), clock: Arc::new(now_ms) }
@@ -750,6 +806,24 @@ impl YouTubePlayer {
         self.add(items, true, true)
     }
 
+    /// Which recording of a song plays, when YouTube Music gives both (`QueueItem::pair`): the current one goes on in it from
+    /// the same point, and the next ones start in it. No other song and no other radio come of it. Over an ad it waits for
+    /// its end. The same choice again changes nothing.
+    pub fn set_recording(&self, kind: ResultKind) -> PlayerState {
+        self.step(|inner, fx| {
+            if inner.recording.replace(kind) != Some(kind) {
+                inner.marks = 0;
+                // A mark was of the recording there was.
+                let current = inner.queue.current;
+                for (_, item) in inner.queue.items.iter_mut().enumerate().filter(|(at, item)| Some(*at) != current && item.unplayable.is_some()) {
+                    item.turn_to(Some(kind));
+                }
+                inner.turn(fx);
+            }
+            inner.state()
+        })
+    }
+
     /// Whether the queue goes on with similar songs. Off, the ones that wait leave the queue, and a radio on
     /// its way adds nothing.
     pub fn set_autoplay(&self, on: bool) -> PlayerState {
@@ -803,7 +877,7 @@ impl YouTubePlayer {
     pub fn radio(&self, id: u64, answer: Result<Vec<QueueItem>, ()>) {
         self.step(|inner, fx| {
             let Some(Radio { seed, .. }) = inner.radio.take_if(|radio| radio.id == id && matches!(radio.outcome, RadioOutcome::Loading)) else { return };
-            if inner.queue.items.last().is_none_or(|last| last.video_id != seed) {
+            if inner.queue.items.last().is_none_or(|last| !last.is(&seed)) {
                 return;
             }
             let ask = |outcome| Some(Radio { id, seed, outcome });
@@ -811,8 +885,13 @@ impl YouTubePlayer {
                 inner.radio = ask(RadioOutcome::Failed { retry_at_ms: fx.now + RADIO_RETRY_MS });
                 return;
             };
-            let mut known: HashSet<String> = inner.queue.items.iter().map(|item| item.video_id.clone()).collect();
-            items.retain(|item| known.insert(item.video_id.clone()));
+            // A song is there already in either of its recordings.
+            let mut known: HashSet<String> = inner.queue.items.iter().flat_map(QueueItem::ids).map(str::to_string).collect();
+            items.retain(|item| {
+                let new = !item.ids().any(|id| known.contains(id));
+                known.extend(item.ids().map(str::to_string));
+                new
+            });
             items.truncate(RADIO_BATCH);
             if items.is_empty() {
                 inner.radio = ask(RadioOutcome::Empty);
@@ -958,6 +1037,7 @@ impl YouTubePlayer {
                         && report.position_at_ms >= last.position_at_ms + STALL_GAP_MS
                 }));
             inner.last = Some(report);
+            inner.turn(fx); // what an ad held back
         })
     }
 
@@ -1045,6 +1125,7 @@ impl YouTubePlayer {
             }
             inner.frame_ready = true;
             let load = inner.pending.take().or_else(|| {
+                inner.turn_current();
                 let video_id = inner.current_id()?;
                 Some(PlayerCommand::Load { video_id, play: false, start_ms: inner.queue.position_ms, load_id: 0 })
             });
@@ -1097,9 +1178,7 @@ impl YouTubePlayer {
             if !inner.engine_failed || !inner.shown || inner.pending.is_some() || !inner.intent.goes_on() {
                 return;
             }
-            if let Some(video_id) = inner.current_id() {
-                inner.wait_to_play(video_id);
-            }
+            inner.wait_to_play();
         });
     }
 
@@ -1107,12 +1186,13 @@ impl YouTubePlayer {
     /// where it last was, playing if it was wanted playing.
     pub fn reload(&self, load_id: u64) {
         self.step(|inner, fx| {
-            let Some(video_id) = inner.current_id() else { return };
             if !inner.frame_ready || load_id != inner.loads || matches!(inner.status, PlayerStatus::Failed { .. }) {
                 return;
             }
             inner.stop_at_the_last_word(fx.now);
             let ended = inner.status == PlayerStatus::Ended;
+            inner.turn_current();
+            let Some(video_id) = inner.current_id() else { return };
             let (play, start_ms) = (!ended && inner.intent.goes_on(), if ended { 0 } else { inner.queue.position_ms });
             inner.push_load(PlayerCommand::Load { video_id, play, start_ms, load_id: 0 }, fx);
         });

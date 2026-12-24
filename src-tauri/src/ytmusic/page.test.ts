@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ACCOUNT_NAME, homeSections, moreShelves } from "../../../tests/media/ytmusic-fake";
+import { ACCOUNT_NAME, CLIPS, homeSections, moreShelves } from "../../../tests/media/ytmusic-fake";
 import { openPage, ORIGIN, POLL_MS, type Page, type Snapshot } from "../../../tests/media/ytmusic-page";
 
 const [ONE, TWO, SONG] = ["lineaplay01", "lineaplay02", "lineasong01"];
@@ -1296,6 +1296,16 @@ describe("what the page gives", () => {
     }
     await page.run(500);
     expect(asks.map((n) => page.eval((l) => l.answers(n)).state)).toEqual(["done", "done"]);
+  });
+
+  test("a_song_comes_with_its_clip_and_nothing_else_of_the_two", async () => {
+    const page = await settled({ silentMs: 0 });
+    const { answer: got } = await answer(page, page.eval((l) => l.open("RDlineamix")));
+    const entries = got.contents.singleColumnMusicWatchNextResultsRenderer.tabbedRenderer.watchNextTabbedResultsRenderer.tabs[0].tabRenderer.content.musicQueueRenderer.content.playlistPanelRenderer.contents;
+    const { playlistPanelVideoWrapperRenderer: both } = entries.find((entry: object) => "playlistPanelVideoWrapperRenderer" in entry);
+    expect([both.primaryRenderer.playlistPanelVideoRenderer.videoId, ...both.counterpart.map((one: any) => one.counterpartRenderer.playlistPanelVideoRenderer.videoId)]).toEqual(["lineasong02", CLIPS.lineasong02]);
+    expect(Object.keys(both.counterpart[0])).toEqual(["counterpartRenderer"]);
+    expect(JSON.stringify(got)).not.toContain("tracking");
   });
 
   test("a_list_the_page_asks_for_once_more_is_not_given_twice", async () => {

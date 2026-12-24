@@ -44,8 +44,8 @@ export function formOf(size: Size, dockLocked: boolean): Form {
   return size.width >= WIDTH_TWO_COLUMN_MIN ? "two" : "one";
 }
 
-/** Whether the item has a clip to show. A song's picture is its album's square art (`…=w544-h544-l90-rj`); a video's is a still. */
-export const hasClip = (item: QueueItem | null): boolean => item !== null && !/=w\d+-h\d+/.test(item.thumbnailUrl ?? "");
+/** Whether the item has a clip to show, its own or its pair's. A song's picture is its album's square art (`…=w544-h544-l90-rj`); a video's is a still. */
+export const hasClip = (item: QueueItem | null): boolean => item !== null && (item.pair !== undefined || !/=w\d+-h\d+/.test(item.thumbnailUrl ?? ""));
 
 /** What two columns show of the current track: `item` is Linea's player's, `null` when another player's track is on. */
 export const twoColumnsOf = (item: QueueItem | null, view: PlayerView): TwoColumns => (view === "video" && hasClip(item) ? "clip" : "cover");

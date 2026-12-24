@@ -157,6 +157,7 @@ async fn exhibitionism_finds_rebecca_blacks_song_first() {
             thumbnail_url: Some(results[0].thumbnail_url.clone().filter(|url| url.contains("=w544-h544")).expect("the 544 × 544 album art")),
             kind: ResultKind::Song,
             artists: Vec::new(),
+            pair: None,
         }
     );
     // Songs and videos only, in YouTube Music's order: the album card, the artists, the episodes
@@ -224,7 +225,7 @@ async fn live_streams_are_left_out() {
         .find(|data| data["content"]["playlistPanelVideoRenderer"]["videoId"] == "jfKfPfyJRdk")
         .cloned()
         .expect("the live stream is in the fixture");
-    assert_eq!(panel(&live["content"]["playlistPanelVideoRenderer"]), None);
+    assert_eq!(described(&live["content"]), None);
     // An id that get_queue describes without a length (or not at all) is left out of the results.
     let mut answer: serde_json::Value = serde_json::from_str(QUEUE_EXHIBITIONISM).unwrap();
     answer["queueDatas"].as_array_mut().unwrap().retain(|data| data["content"]["playlistPanelVideoRenderer"]["videoId"] != "_h79SsVMcC0");
@@ -274,11 +275,19 @@ fn a_song_with_its_video_is_read_from_the_wrapper() {
     // get_queue gives a song that has a video as the primary of a wrapper.
     let queue: serde_json::Value = serde_json::from_str(QUEUE_EXHIBITIONISM).unwrap();
     let song = queue["queueDatas"][0]["content"]["playlistPanelVideoRenderer"].clone();
-    let wrapped = serde_json::json!({"queueDatas": [{"content": {"playlistPanelVideoWrapperRenderer": {
+    let wrapped = |video_type: &str| serde_json::json!({"queueDatas": [{"content": {"playlistPanelVideoWrapperRenderer": {
         "primaryRenderer": {"playlistPanelVideoRenderer": song},
-        "counterpart": [{"counterpartRenderer": {"playlistPanelVideoRenderer": {"videoId": "other", "lengthText": {"runs": [{"text": "3:38"}]}}}}]}}}]});
-    let details = details_in(&wrapped).unwrap();
-    assert_eq!(details.keys().collect::<Vec<_>>(), ["FbuYgl5iMrA"], "the primary only, matched by id");
+        "counterpart": [{"counterpartRenderer": {"playlistPanelVideoRenderer": {"videoId": "other", "lengthText": {"runs": [{"text": "3:38"}]},
+            "navigationEndpoint": {"watchEndpoint": {"watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": video_type}}}}}}}]}}}]});
+    let of = |video_type: &str, kind| {
+        let details = details_in(&wrapped(video_type)).unwrap();
+        assert_eq!(details.keys().collect::<Vec<_>>(), ["FbuYgl5iMrA"], "the primary only, matched by id");
+        details["FbuYgl5iMrA"].result("FbuYgl5iMrA".into(), kind).pair
+    };
+    let clip = Pair { video_id: "other".into(), kind: ResultKind::Video, duration_ms: Some(218_000), thumbnail_url: None };
+    assert_eq!(of("MUSIC_VIDEO_TYPE_OMV", ResultKind::Song), Some(clip));
+    assert_eq!(of("MUSIC_VIDEO_TYPE_ATV", ResultKind::Song), None, "another song is no clip of it");
+    assert_eq!(of("MUSIC_VIDEO_TYPE_PODCAST_EPISODE", ResultKind::Song), None, "nothing Linea plays");
     assert_eq!(details_in(&serde_json::json!({"nothing": []})), Err(SearchError::Changed));
 }
 
@@ -408,6 +417,7 @@ fn result(kind: ResultKind) -> SearchResult {
         thumbnail_url: Some("https://i.ytimg.com/vi/OA2YUsJyQI0/hqdefault.jpg".into()),
         kind,
         artists: Vec::new(),
+        pair: None,
     }
 }
 
@@ -422,6 +432,7 @@ fn a_search_result_becomes_a_queue_item() {
             duration_ms: Some(214_000),
             thumbnail_url: Some("https://i.ytimg.com/vi/OA2YUsJyQI0/hqdefault.jpg".into()),
             unplayable: None,
+            pair: None,
             from: ItemSource::Innertube,
             artists: Vec::new(),
         }
@@ -531,6 +542,7 @@ async fn video_results_parse_id_title_channel_duration_thumbnail() {
             thumbnail_url: Some("https://i.ytimg.com/vi/9Fnn91hjFQE/hq720.jpg?sqp=-oaymwEXCNAFEJQDSFryq4qpAwkIARUAAIhCGAE=&rs=AOn4CLCgqEtNuCuepZiGg7WpOJBL22ARTA".into()),
             kind: ResultKind::Video,
             artists: Vec::new(),
+            pair: None,
         }
     );
     assert_eq!(ids(&results), ["9Fnn91hjFQE", "B402rKl4bUg", "LJTZXZWxEAY", "9hVuwcKjaKk", "LuxizOvIbog", "UbbrZTfjkdk"]);

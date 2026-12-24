@@ -11,8 +11,10 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 use serde::{Deserialize, Serialize};
 
+use crate::youtube::{Pair, ResultKind};
+
 pub use queue::{Queue, HISTORY_MAX};
-pub use source::{YouTubePlayer, MARKS_IN_A_ROW, PLAYING_SAVE_MS, RADIO_BATCH, RADIO_LOW, RADIO_RETRY_MS, UNSTARTED_LIMIT_MS};
+pub use source::{YouTubePlayer, END_ROOM_MS, MARKS_IN_A_ROW, PLAYING_SAVE_MS, RADIO_BATCH, RADIO_LOW, RADIO_RETRY_MS, UNSTARTED_LIMIT_MS};
 
 /// Where a queue item's metadata came from. A `queue.json` from an older build may still name
 /// `data-api` (the removed Data API search): [`Queue::from_json`] reads those items as `Player`.
@@ -110,6 +112,44 @@ pub struct QueueItem {
     /// player's first report of the item, the webview's session may name any of them as a channel.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub artists: Vec<String>,
+    /// The other recording of the same song: the one that plays is the item's own ([`QueueItem::turn`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pair: Option<Pair>,
+}
+
+impl QueueItem {
+    /// Its other recording plays in its place, and is the pair of the one there was: the same item, with its title and
+    /// its artists. The mark was of the one there was. `false`: it has no other.
+    fn turn(&mut self) -> bool {
+        let Some(pair) = &mut self.pair else { return false };
+        std::mem::swap(&mut self.video_id, &mut pair.video_id);
+        std::mem::swap(&mut self.duration_ms, &mut pair.duration_ms);
+        std::mem::swap(&mut self.thumbnail_url, &mut pair.thumbnail_url);
+        pair.kind = match pair.kind {
+            ResultKind::Song => ResultKind::Video,
+            ResultKind::Video => ResultKind::Song,
+        };
+        self.unplayable = None;
+        true
+    }
+
+    /// Whether its other recording is of `kind`.
+    fn has(&self, kind: Option<ResultKind>) -> bool {
+        self.pair.as_ref().is_some_and(|pair| Some(pair.kind) == kind)
+    }
+
+    fn turn_to(&mut self, kind: Option<ResultKind>) -> bool {
+        self.has(kind) && self.turn()
+    }
+
+    /// The videos it is, one at a time.
+    fn ids(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.video_id.as_str()).chain(self.pair.as_ref().map(|pair| pair.video_id.as_str()))
+    }
+
+    fn is(&self, video_id: &str) -> bool {
+        self.ids().any(|id| id == video_id)
+    }
 }
 
 /// A change to the queue, as the UI and the control CLI send it. Adding is not one: only

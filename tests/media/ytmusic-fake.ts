@@ -271,10 +271,13 @@ function songsOf(playlistId: string): string[] | null {
   return [seed, ...PAGE_CATALOG.videos.filter((v) => !v.bad && !v.stuck && !v.refusals && v.channel === "Linea E2E" && v.videoId !== seed).map((v) => v.videoId)];
 }
 
+/** The songs an account's lists give with their clip. */
+export const CLIPS: Record<string, string> = { lineasong02: "lineaplong1" };
+
 /** `next`'s answer for a list; one it does not have is a queue with nothing in it. */
 function nextAnswer(playlistId: string, signedIn: boolean, origin: string): unknown {
   const lengthText = (seconds: number) => text(`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`);
-  const contents = songsOf(playlistId)?.map((id) => {
+  const panel = (id: string) => {
     const video = byId(id)!;
     const watch = watchOf(video).watchEndpoint;
     return {
@@ -288,6 +291,10 @@ function nextAnswer(playlistId: string, signedIn: boolean, origin: string): unkn
         trackingParams: "tracking",
       },
     };
+  };
+  const contents = songsOf(playlistId)?.map((id) => {
+    const clip = signedIn ? CLIPS[id] : undefined;
+    return clip ? { playlistPanelVideoWrapperRenderer: { primaryRenderer: panel(id), counterpart: [{ counterpartRenderer: panel(clip), segmentMap: { segment: [] } }] } } : panel(id);
   });
   const queue = contents ? { content: { playlistPanelRenderer: { title: ACCOUNT_NAME, playlistId, contents, isInfinite: false } } } : {};
   const tabs = [{ tabRenderer: { title: "A seguir", content: { musicQueueRenderer: queue } } }, { tabRenderer: { title: "Letra" } }];

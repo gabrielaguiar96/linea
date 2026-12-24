@@ -51,6 +51,8 @@ export interface QueueItem {
   from: ItemSource;
   /** The artists the search's byline names one by one, when more than one (absent otherwise). */
   artists?: string[];
+  /** Its other recording: a song's clip, or a clip's song (absent otherwise). */
+  pair?: { videoId: string; kind: ResultKind; durationMs?: number | null; thumbnailUrl?: string | null };
 }
 
 /** Rust `ResultKind`: what YouTube Music says a result is. */

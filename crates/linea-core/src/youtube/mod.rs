@@ -60,6 +60,19 @@ pub struct SearchResult {
     /// ("A - Topic"), which `channel` alone would not match (`OwnCell`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub artists: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pair: Option<Pair>,
+}
+
+/// The other recording of the same song, when YouTube Music gives one with it: a song's clip, or a clip's song.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Pair {
+    pub video_id: String,
+    /// What this one is; the item that has it is the other.
+    pub kind: ResultKind,
+    pub duration_ms: Option<u64>,
+    pub thumbnail_url: Option<String>,
 }
 
 impl SearchResult {
@@ -74,6 +87,7 @@ impl SearchResult {
             unplayable: None,
             from: ItemSource::Innertube,
             artists: self.artists,
+            pair: self.pair,
         }
     }
 }

@@ -42,6 +42,7 @@ describe("the window's forms", () => {
 
   test("the_clip_shows_only_where_there_is_one_and_the_choice_stays", () => {
     expect([hasClip(null), hasClip(song), hasClip(clip), hasClip(item(null))]).toEqual([false, false, true, true]);
+    expect(hasClip({ ...song, pair: { videoId: "clip", kind: "video" } })).toBe(true);
     expect(twoColumnsOf(clip, "video")).toBe("clip");
     expect(twoColumnsOf(clip, "music")).toBe("cover");
     expect(twoColumnsOf(song, "video")).toBe("cover");
