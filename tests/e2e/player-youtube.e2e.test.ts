@@ -17,8 +17,7 @@
 // real sink tried.)
 // On macOS and Windows: `bun scripts/run-app.ts bun test tests/e2e/player-youtube.e2e.test.ts` with the
 // same variables and LINEA_ALLOW_WINDOWS=1 (scripts/youtube-real.ts runs it from the CI's binaries).
-// LINEA_E2E_SHOTS=<dir> (Linux): the `youtube` surface in `beside` and `below`, with the search and the
-// queue, captured from the virtual screen.
+// LINEA_E2E_SHOTS=<dir> (Linux): the clip beside the lyrics and above them, with the search and the queue, captured from the virtual screen.
 // Lines starting with `MEASURE` are the per-OS numbers the plan records (embed.md, heranca.md). The
 // sync's own lines (each step's time, each chunk's, why a session ended) come from the control
 // build's app.log (src-tauri/src/control/log.rs), in `$LINEA_CACHE_DIR/app.log` on every runner.
@@ -285,10 +284,12 @@ async function gridAt(size: string, mode: string): Promise<Grid> {
   return seen.grid!;
 }
 
-/** The search tab, searched as a person does it (the input's own `input` event, then the button). */
+const there = async (selector: string) => (await evaluate(`String(!!document.querySelector(${JSON.stringify(selector)}))`)) === "true";
+
+/** The 🔍, searched as a person does it (the input's own `input` event, then the button). */
 async function searchInUi(query: string) {
-  await ctlOk("click", "[data-player-tab=search]");
-  expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-search-input]'))")) === "true")).toBe(true);
+  if (!(await there("[data-search-input]"))) await ctlOk("click", "[data-player-tab=search]");
+  expect(await until(() => there("[data-search-input]"))).toBe(true);
   await evaluate(
     `(() => { const input = document.querySelector('[data-search-input]'); input.value = ${JSON.stringify(query)}; input.dispatchEvent(new Event('input', { bubbles: true })); return 'typed'; })()`,
   );
@@ -510,7 +511,11 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
       await attempt("layouts", async () => {
         const second = results.find((r) => r.videoId !== VIDEO);
         if (second) await ctlOk("player", "add", "--id", second.videoId, "--title", second.title, "--channel", second.channel, "--duration", String(second.durationMs), ...thumbnailFlag(second));
-        for (const [size, mode] of [["1100x600", "beside"], ["520x700", "below"]] as const) {
+        // Two columns with "Video": the clip in the cover's place.
+        expect(await until(() => there("[data-view=video]"))).toBe(true);
+        await ctlOk("click", "[data-view=video]");
+        expect(await until(async () => (await there("[data-yt-place]")) && !(await there("[data-form-moving]")))).toBe(true);
+        for (const [size, mode] of [["1100x600", "beside"], ["700x700", "below"]] as const) {
           await searchInUi(QUERY);
           const grid = await gridAt(size, mode);
           const rule = playerLayout(grid.innerWidth, grid.innerHeight);
@@ -529,14 +534,15 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
           check(`${mode}: the background covers the whole window`, near(grid.backdrop, whole), { backdrop: grid.backdrop, whole });
           check(`${mode}: the background read the thumbnail`, grid.tinted === "true" && grid.filled === "true", { tinted: grid.tinted, filled: grid.filled });
           shoot(`youtube-${mode}-search`);
-          for (const tab of ["queue", "lyrics"] as const) {
-            await ctlOk("click", `[data-player-tab=${tab}]`);
-            expect(await until(async () => (await evaluate(`String(!!document.querySelector('[data-player-tab=${tab}][aria-selected=true]'))`)) === "true")).toBe(true);
-            // The queue's thumbnails come through the app's `data:` command too: wait for them to be drawn.
-            if (tab === "queue") expect(await until(async () => (await evaluate("String([...document.querySelectorAll('[data-queue-index] [data-thumb]')].every((t) => { const i = t.querySelector('img'); return i !== null && i.complete && i.naturalWidth > 0; }))")) === "true", 10_000)).toBe(true);
-            await Bun.sleep(500);
-            shoot(`youtube-${mode}-${tab}`);
-          }
+          await ctlOk("click", "[data-player-tab=queue]");
+          // The queue's thumbnails come through the app's `data:` command too: wait for them to be drawn.
+          expect(await until(async () => (await evaluate("String((() => { const all = [...document.querySelectorAll('[data-queue-index] [data-thumb]')]; return all.length > 0 && all.every((t) => { const i = t.querySelector('img'); return i !== null && i.complete && i.naturalWidth > 0; }); })())")) === "true", 10_000)).toBe(true);
+          await Bun.sleep(500);
+          shoot(`youtube-${mode}-queue`);
+          await ctlOk("click", "[data-player-tab=queue]"); // the same button closes it
+          expect(await until(async () => !(await there("[data-queue-index]")))).toBe(true);
+          await Bun.sleep(500);
+          shoot(`youtube-${mode}-lyrics`);
         }
         if (second) await ctlOk("player", "remove", "1");
         await ctlOk("window", "--size", "960x600");
