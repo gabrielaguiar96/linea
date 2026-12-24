@@ -30,7 +30,7 @@ import { run } from "../../tools/linea-ctl";
 import { launchChrome } from "../media/cdp";
 import { startLrclibFake } from "../media/lrclib-fake";
 import { startToneServer } from "../media/tone-server";
-import { COMPACT_SIZES } from "../../src/lib/autoCompact";
+import { COMPACT_DEBOUNCE_MS, COMPACT_SIZES } from "../../src/lib/autoCompact";
 import { STRINGS } from "../../src/lib/i18n";
 import { PLAYER_DEFAULT_SIZE, besideHeight } from "../../src/player/layout";
 import { RESULT_CARD_HEIGHT } from "../../src/player/searchFit";
@@ -153,10 +153,15 @@ async function seeingLate(body: () => Promise<void>) {
   }
 }
 
-/** The regular window at `COLUMN`, on a system track's lyrics: they stay when the player stops. */
-async function systemColumn() {
+/** The system's player on a track with lyrics, whatever the window's size. */
+async function playTheCure() {
   await ctlOk("fake", "--title", THE_CURE.title, "--artist", THE_CURE.artist, "--duration", String(THE_CURE.durationMs), "--position", "15000");
   await ctlOk("wait", "--state", "found", "--timeout", String(HANG));
+}
+
+/** The regular window at `COLUMN`, on a system track's lyrics: they stay when the player stops. */
+async function systemColumn() {
+  await playTheCure();
   // The mini-player lets go first, to the size from before it: a mode opened sooner goes back to that one.
   expect(await until(async () => (await windowInfo()).height !== COMPACT_SIZES.idle.height)).toBe(true);
   expect(await windowAt(COLUMN)).toBe(true);
@@ -1640,6 +1645,25 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     } finally {
       await ctl("fake", "--clear");
     }
+  }, TEST_LIMIT);
+
+  test("lyrics_gone_right_after_the_mode_closed_with_the_window_give_back_the_size_before_it", async () => {
+    // GTK gives a hidden window no size until it is shown: when the mini-player asks for the size to give back, the
+    // window still has the mode's, and the column's is only on its way.
+    await reset();
+    await systemColumn();
+    await openMode();
+    expect(await windowIs({ width: PLAYER_DEFAULT[0], height: PLAYER_DEFAULT[1] })).toBe(true);
+    await ctlOk("window", "--hide");
+    expect(await until(async () => (await surface()) !== "youtube")).toBe(true);
+    await ctlOk("fake", "--title", "zzqx linea sem letra", "--artist", "Ninguém", "--duration", "180000", "--position", "0");
+    await ctlOk("wait", "--state", "not-found", "--timeout", String(HANG));
+    await Bun.sleep(COMPACT_DEBOUNCE_MS + QUIET_MS);
+    await ctlOk("window", "--show");
+    expect(await windowIs(COMPACT_SIZES.nolyrics)).toBe(true);
+    await playTheCure();
+    expect(await windowIs(COLUMN)).toBe(true);
+    expect(await surfaceIs("column")).toBe(true);
   }, TEST_LIMIT);
 
   test("a_result_chosen_in_the_mini_player_opens_the_mode_in_one_step", async () => {
