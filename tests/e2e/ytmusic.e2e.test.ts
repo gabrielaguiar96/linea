@@ -907,7 +907,10 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("click", "[data-action=oneColumn]");
     expect(await until(async () => (await surface()) === "nolyrics")).toBe(true);
     const line = Object.values(STRINGS).map((words) => `${words.ytmusicRefused} ${words.retry}`);
-    expect(line).toContain((await evaluate("document.querySelector('[data-no-lyrics]')?.innerText ?? ''")).trim().replace(/\s+/g, " "));
+    // The page draws it after the app knows it: on a busy machine a reading right after `failed` sees the drawing before.
+    const said = async () => (await evaluate("document.querySelector('[data-no-lyrics]')?.innerText ?? ''")).trim().replace(/\s+/g, " ");
+    await until(async () => line.includes(await said()));
+    expect(line).toContain(await said());
     await ctlOk("click", "[data-action=retryPlayer]");
     expect(await playerIs("loading")).toBe(true);
     expect(await playerIs("failed")).toBe(true);
