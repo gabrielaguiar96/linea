@@ -33,9 +33,12 @@ look() {
   "$crispasr" --help >/dev/null 2>&1 || fail "crispasr does not run"
   # What it says is what plays on this machine (null with nothing): never shown.
   /usr/bin/perl "$script" "$framework" get --no-artwork >/dev/null || fail "the mediaremote-adapter does not run"
-  if otool -L "$crispasr" | tail -n +2 | grep -v -E '^[[:space:]]+(/usr/lib/|/System/Library/)' >&2; then
-    fail "crispasr links a library that macOS does not ship (above)"
-  fi
+  # A library of the machine that built it (Homebrew's) would be missing on the person's.
+  for binary in "$linea" "$crispasr"; do
+    if otool -L "$binary" | tail -n +2 | grep -v -E '^[[:space:]]+(/usr/lib/|/System/Library/)' >&2; then
+      fail "$binary links a library that macOS does not ship (above)"
+    fi
+  done
 
   sh "$HERE/guard.sh" "$linea"
 

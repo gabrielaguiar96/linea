@@ -143,9 +143,9 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - **Muda:** o módulo vai para `src-tauri/src/log.rs`, compilado nos dois builds, com o assinante. O `EXIT_LINE` e o `exit_reached`, que o e2e do `SIGTERM` lê, ficam em `control/log.rs`. Nunca há dois `set_global_default`.
   - **A regra de nível é uma função do tipo de build, num lugar só:**
     - `control`: a de hoje, sem mudança (`linea_sync`, `linea_core::playback`, `linea_media` e `linea_lib::ytmusic` em `INFO`, o resto em `WARN`), porque os e2e a leem e o `AGENTS.md` conta com "um aviso é um problema de verdade";
-    - release: `linea_media` e `linea_lib` em `INFO`, o resto em `WARN`. O `linea_core::playback` e o `linea_sync` em `INFO` dizem o título e o artista do que toca, e num desktop Linux o stderr de um app vai para o journal, que fica: o release não grava ali o que a pessoa ouve.
+    - release: `linea_media` e `linea_lib` em `INFO`, `linea_sync` em `ERROR`, o resto em `WARN`. Os avisos do `linea_sync` repetem as palavras do yt-dlp (que citam o id do vídeo) e do servidor de fala; e o erro de rede do `linea_core` perde o endereço (`without_url`), cuja consulta é o título e o artista. O `linea_core::playback` e o `linea_sync` em `INFO` dizem o título e o artista do que toca, e num desktop Linux o stderr de um app vai para o journal, que fica: o release não grava ali o que a pessoa ouve.
     - Isto substitui o "INFO em tudo" da emenda do PR #14.
-  - **O teste** `the_pipeline_logs_at_info_and_the_rest_only_at_warn` vai junto, e ganha o par do release: `a_release_never_logs_what_plays_at_info`.
+  - **O teste** `the_pipeline_logs_at_info_and_the_rest_only_at_warn` vai junto, e ganha o par do release: `a_release_never_logs_what_plays`.
   - **A linha de erro de partida também passa para ele.** O `startup_failed` (`lib.rs`), que hoje escreve direto no stderr porque o release não tem assinante, vira um `tracing::error!` com o mesmo texto; o teste `a_startup_failure_reaches_stderr` continua conferindo o texto, agora pelo assinante.
   - No Windows, o release usa `windows_subsystem = "windows"` e não tem console: o stderr só é lido quando alguém redireciona (os testes redirecionam).
 - **O que o plano 5 mudou (PR #10) e este plano deve saber:**
@@ -322,7 +322,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
     2. `codesign -dv` de `Contents/MacOS/crispasr` e de `Contents/Frameworks/MediaRemoteAdapter.framework` mostra uma assinatura (ad-hoc no caminho A; o bundler os assina antes do `.app`, `app.rs:93-132`);
     3. `Contents/MacOS/crispasr --help` sai com 0;
     4. `/usr/bin/perl Contents/Resources/mediaremote-adapter.pl Contents/Frameworks/MediaRemoteAdapter.framework get` sai com 0 (sem sessão de mídia, ele devolve `null`; conferir no Step 4 e registrar a saída);
-    5. `otool -L` de `crispasr` só cita `/usr/lib/` e `/System/Library/` (o mesmo teste do `build-crispasr.sh`);
+    5. `otool -L` do `linea` e do `crispasr` só cita `/usr/lib/` e `/System/Library/` (o mesmo teste do `build-crispasr.sh`);
     6. `scripts/release/guard.sh "$APP/Contents/MacOS/linea"`;
     7. `LC_BUILD_VERSION` do `linea`, do `crispasr` e do binário do framework: `minos` no máximo `15.0`;
     8. `Contents/Resources` tem o `LICENSE` e o `THIRD_PARTY.md` (o CrispASR e o adapter vão dentro do `.app`, e a licença de cada um pede o aviso junto);
