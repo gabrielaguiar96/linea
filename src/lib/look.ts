@@ -17,8 +17,6 @@ export const TOP_BAR = {
    * bar (lote 1, frames 1 and 2: ✕ – 28.8, ≡ ▭ ⌕ 29.7 to 30.8; lote 2, frames 5 and 6: ♫ ≡ ⌕ 30).
    */
   gap: 0,
-  /** "Leave the YouTube mode" stands apart from the tabs: 52 px centre to centre to the first, as drawn (50 to 53). */
-  leaveGap: 22,
   alpha: TOP_BAR_ALPHA,
   color: `rgba(255,255,255,${TOP_BAR_ALPHA})`,
   /** A button under the pointer, and the open panel's (on `activeFill`): full white. */

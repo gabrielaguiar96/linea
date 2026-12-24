@@ -3,6 +3,7 @@
   import { onDestroy, untrack } from "svelte";
   import { artworkDataUrl } from "../lib/artwork";
   import Backdrop from "../lib/Backdrop.svelte";
+  import type { FormButtons } from "../lib/forms";
   import { t } from "../lib/i18n";
   import type { LyricLine } from "../lib/instrumental";
   import type { Stage } from "../lib/lineStep";
@@ -54,7 +55,7 @@
     onPrevious,
     onNext,
     onRetry,
-    onLeave,
+    forms,
     onHide,
     onMinimize,
   }: {
@@ -97,7 +98,8 @@
     onNext: () => void;
     /** The lyrics' "Try again" (`retry_lyrics`, App's `retryNow`). */
     onRetry: () => void;
-    onLeave: () => void;
+    /** The window's forms and the choice between the cover and the clip (App's). */
+    forms: FormButtons | null;
     onHide: () => void;
     onMinimize: () => void;
   } = $props();
@@ -193,7 +195,7 @@
   {/each}
 
   <header class="yt__top" style={place(layout.header)}>
-    <PlayerChrome {panel} onPanel={(next) => (panel = next)} {onHide} {onMinimize} {onLeave} />
+    <PlayerChrome {panel} onPanel={(next) => (panel = next)} {onHide} {onMinimize} {forms} />
   </header>
 
   <!-- One frame per stay in the mode: a stay the page never saw end (hidden and reopened within one

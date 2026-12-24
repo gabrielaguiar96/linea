@@ -4,31 +4,26 @@
   export type PlayerPanel = "lyrics" | "queue" | "search";
   /** The YouTube mode's tabs: ♫ ≡, then 🔍. */
   export const PLAYER_GROUPS: PlayerPanel[][] = [["lyrics", "queue"], ["search"]];
-  /**
-   * The regular window's: ≡, then 🔍 (its lyrics are the window itself, so no ♫). "Shrink to the bar"
-   * sits between the two where the window can shrink, as drawn (lote 1, frames 1 and 2: ≡ ▭ ⌕).
-   */
+  /** The regular window's: ≡, then 🔍 (its lyrics are the window itself, so no ♫). */
   export const REGULAR_GROUPS: PlayerPanel[][] = [["queue"], ["search"]];
 </script>
 
 <script lang="ts">
+  import type { Form, FormButtons } from "../lib/forms";
   import { t } from "../lib/i18n";
   import { TOP_BAR } from "../lib/look";
   import StrokeIcon from "../lib/StrokeIcon.svelte";
 
   /**
-   * The top bar of the redesign (spec 5.1): ✕ and – on the left; on the right, the actions the window has,
-   * then the panel's tabs. In the YouTube mode it sits in its own rectangle above the video
-   * (`playerLayout().header`), never over it: "leave the mode", then ♫ ≡ 🔍. In the regular window it is
-   * the whole window's width, above the lyrics' rectangle (`RegularWindow.svelte`): ≡, "shrink to the bar"
-   * (`onDock`, where the window can shrink) and 🔍. "Shrink to the bar" follows the first group of tabs.
+   * The top bar of the redesign (spec 5.1), on every screen but the bar: ✕ and – on the left; on the right, "Music |
+   * Video" where the song has a clip, the window's forms (one column, two columns, the bar; the one it is in is lit),
+   * then the panel's tabs. With the clip it sits in its own rectangle above the video (`playerLayout().header`), never
+   * over it; elsewhere it is the whole window's width, above the lyrics' rectangle (`RegularWindow.svelte`).
    *
-   * Bare stroke icons (16 px, 1.6 wide, white 75%), no circle, no border, no glass bubble; the open
-   * panel's tab is lit with a white 16% fill and 7 px corners. Every button keeps its `aria-label` and
-   * its `title`. It takes the height its parent gives (`height: 100%`): 48 px in the regular window.
-   * The two groups sit in one wrapper 10 px in from each side, the bar's optical group (`top-bar`). The
-   * buttons are 30 px apart centre to centre (`TOP_BAR.gap`), and "leave the mode" 52 from the first tab,
-   * as drawn. Each group of tabs is its own tablist.
+   * Bare stroke icons (16 px, 1.6 wide, white 75%), no circle, no border, no glass bubble; what is lit has a white 16%
+   * fill and 7 px corners. Every button keeps its `aria-label` and its `title`. It takes the height its parent gives
+   * (`height: 100%`). The two groups sit in one wrapper 10 px in from each side, the bar's optical group (`top-bar`).
+   * The buttons are 30 px apart centre to centre (`TOP_BAR.gap`). Each group of tabs is its own tablist.
    *
    * Dragging the bar moves the window: the bar, the wrapper and its spacer carry `data-tauri-drag-region`;
    * the buttons do not, so they click.
@@ -38,18 +33,15 @@
     onPanel,
     onHide,
     onMinimize,
-    onLeave,
-    onDock,
+    forms = null,
     groups = PLAYER_GROUPS,
   }: {
     panel: PlayerPanel;
     onPanel: (panel: PlayerPanel) => void;
     onHide: () => void;
     onMinimize: () => void;
-    /** Leaves the YouTube mode. */
-    onLeave?: () => void;
-    /** The regular window's "shrink to the bar"; none where it cannot. */
-    onDock?: () => void;
+    /** The window's forms and what the song shows (`FormButtons`); none with nothing playing. */
+    forms?: FormButtons | null;
     /** The tabs, in order (one group per old bubble). */
     groups?: PlayerPanel[][];
   } = $props();
@@ -59,6 +51,15 @@
     queue: { icon: "queue", label: () => t("tabQueue") },
     search: { icon: "search", label: () => t("tabSearch") },
   };
+  const FORMS: Record<Form, { icon: "oneColumn" | "twoColumns" | "dock"; action: string; label: () => string }> = {
+    one: { icon: "oneColumn", action: "oneColumn", label: () => t("oneColumn") },
+    two: { icon: "twoColumns", action: "twoColumns", label: () => t("twoColumns") },
+    bar: { icon: "dock", action: "dock", label: () => t("dock") },
+  };
+  const VIEWS = [
+    { id: "music", label: () => t("viewMusic") },
+    { id: "video", label: () => t("viewVideo") },
+  ] as const;
 </script>
 
 <div
@@ -84,21 +85,30 @@
     <div class="spacer" data-tauri-drag-region></div>
 
     <div class="group">
-      {#if onLeave}
-        <!-- Arrows pointing out (↗↙), as drawn. It stands apart from the tabs (`TOP_BAR.leaveGap`). -->
+      {#if forms?.view}
+        <div class="views" role="group" aria-label={t("playerView")}>
+          {#each VIEWS as view (view.id)}
+            <button class="view" class:lit={forms.view === view.id} type="button" aria-pressed={forms.view === view.id} data-view={view.id} onclick={() => forms.onPress(view.id)}>
+              <span data-contrast="control">{view.label()}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+      {#each forms?.shown ?? [] as form (form)}
         <button
           class="btn"
+          class:lit={forms?.at === form}
           type="button"
-          onclick={onLeave}
-          aria-label={t("leavePlayer")}
-          title={t("leavePlayer")}
-          data-action="leavePlayer"
-          style:margin-inline-end="{TOP_BAR.leaveGap - TOP_BAR.gap}px"
+          aria-pressed={form === "bar" ? undefined : forms?.at === form}
+          aria-label={FORMS[form].label()}
+          title={FORMS[form].label()}
+          data-action={FORMS[form].action}
+          onclick={() => forms?.onPress(form)}
         >
-          <StrokeIcon name="leave" contrast="control" />
+          <StrokeIcon name={FORMS[form].icon} contrast="control" />
         </button>
-      {/if}
-      {#each groups as group, groupIndex (groupIndex)}
+      {/each}
+      {#each groups as group (group[0])}
         <div class="group" role="tablist">
           {#each group.map((id) => ({ id, icon: TABS[id].icon, label: TABS[id].label() })) as tab (tab.id)}
             <button
@@ -116,11 +126,6 @@
             </button>
           {/each}
         </div>
-        {#if groupIndex === 0 && onDock}
-          <button class="btn" type="button" onclick={onDock} aria-label={t("dock")} title={t("dock")} data-action="dock">
-            <StrokeIcon name="dock" contrast="control" />
-          </button>
-        {/if}
       {/each}
     </div>
   </div>
@@ -180,6 +185,34 @@
     background: var(--btn-lit-fill);
   }
   .btn:focus-visible {
+    outline: 1px solid rgba(255, 255, 255, 0.85);
+    outline-offset: 1px;
+  }
+
+  .views {
+    display: flex;
+    flex: none;
+    margin-inline-end: 6px;
+    padding: 2px;
+    border-radius: 9px;
+    background: rgba(0, 0, 0, 0.24);
+  }
+  .view {
+    height: 24px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--btn-radius);
+    color: var(--btn-color);
+    background: transparent;
+    font: 600 12px/1 inherit;
+    font-family: inherit;
+    cursor: pointer;
+  }
+  .view.lit {
+    color: var(--btn-lit-color);
+    background: var(--btn-lit-fill);
+  }
+  .view:focus-visible {
     outline: 1px solid rgba(255, 255, 255, 0.85);
     outline-offset: 1px;
   }
