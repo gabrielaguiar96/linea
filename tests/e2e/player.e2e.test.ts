@@ -145,6 +145,8 @@ async function reset() {
   await ctlOk("player", "clear");
   await ctlOk("player", "autoplay", "off"); // the queue is what the test puts in it
   await ctlOk("window", "--show");
+  // A test that failed in the bar leaves the next ones a way on.
+  if ((await surface()) === "bar") await ctlOk("click", "[data-action=expand]");
   await ctlOk("player", "open");
   await ctlOk("player", "leave");
   expect(await until(async () => (await state()).player?.shown === false)).toBe(true);
