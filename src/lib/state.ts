@@ -16,6 +16,8 @@ export type SyncStatus =
   | { status: "unavailable"; reason: string };
 
 export interface WireNowPlaying {
+  /** Who tells it: `linea:…` is Linea's own player, anything else another one. */
+  source: string;
   title: string;
   artist: string;
   album?: string | null;
@@ -23,7 +25,7 @@ export interface WireNowPlaying {
   positionMs?: number;
   positionAtMs?: number;
   playing?: boolean;
-  /** The YouTube video, when the source is Linea's own player. */
+  /** The YouTube video: Linea's own player says it, and the browser's extension for a browser's track. */
   videoId?: string | null;
   /** The playback rate in thousandths (Linea's own player); absent is 1×. */
   ratePermille?: number | null;
@@ -152,7 +154,8 @@ export interface ViewState {
   clock: Clock | null;
   artwork: { status: ArtworkStatus; url: string | null };
   sync: SyncStatus | null;
-  /** The YouTube video playing (Linea's own player); `null` for the system sources. */
+  /** The video playing in Linea's own player; `null` for any other source, whose video, when the browser's extension
+   *  tells it, says nothing of the player. */
   videoId: string | null;
   player: WirePlayer | null;
 }
@@ -211,7 +214,7 @@ export function applyState(prev: ViewState, next: WireState): ViewState {
     clock: clockFrom(next.nowPlaying),
     artwork: prev.artwork.status === artwork.status && prev.artwork.url === artwork.url ? prev.artwork : artwork,
     sync: next.lyrics.sync ?? null,
-    videoId: next.nowPlaying?.videoId ?? null,
+    videoId: next.nowPlaying?.source.startsWith("linea:") ? (next.nowPlaying.videoId ?? null) : null,
     // The same player keeps its identity between ticks, so the queue does not re-render at 4 Hz.
     player: samePlayer(prev.player, next.player ?? null) ? prev.player : (next.player ?? null),
   };

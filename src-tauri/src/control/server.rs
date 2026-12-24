@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::Duration;
 
+use linea_core::browser::BrowserReport;
 use linea_core::playback::{NowPlaying, NowPlayingSource, PlaybackAction};
 use linea_core::player::QueueOp;
 use linea_core::youtube::SearchResult;
@@ -48,13 +49,13 @@ pub fn sync_audio_of(track: Option<&FakeTrack>) -> Option<GivenAudio> {
     track.and_then(|t| t.audio.clone()).map(GivenAudio::local)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ControlRequest {
     State,
     Dom,
     SetFake(Option<FakeTrack>),
     Action(PlaybackAction),
-    /// The window's logical size, and whether it is visible and minimized.
+    /// The window's logical size, its place on the desktop, and whether it is visible and minimized.
     WindowGet,
     WindowSet { width: u32, height: u32 },
     /// Resizes as the person dragging the border does: the border counts as held (`pointer::held`) until
@@ -95,6 +96,8 @@ pub enum ControlRequest {
     PlayerAutoplay(bool),
     /// The sync's audio for the player's video `video_id` (with `LINEA_SYNC_OFFLINE=1`).
     PlayerAudio { video_id: String, file: PathBuf },
+    /// A report of a browser's tab, as the bridge takes it from the extension.
+    ExtensionReport(Box<BrowserReport>),
     /// Click the first element matching a CSS selector (spec 7.4: drive the UI without a mouse).
     Click(String),
     /// Evaluate a JavaScript expression in the window and return it as a string (debugging).
@@ -224,6 +227,7 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
         ("POST", Some("player/audio")) => {
             serde_json::from_str::<AudioBody>(body).map(|b| ControlRequest::PlayerAudio { video_id: b.video_id, file: b.file }).map_err(bad)
         }
+        ("POST", Some("extension/report")) => serde_json::from_str(body).map(|report| ControlRequest::ExtensionReport(Box::new(report))).map_err(bad),
         ("POST", Some("eval")) => serde_json::from_str::<EvalBody>(body).map(|b| ControlRequest::Eval(b.expression)).map_err(bad),
         ("POST", Some("click")) => serde_json::from_str::<ClickBody>(body).map(|b| ControlRequest::Click(b.selector)).map_err(bad),
         _ => Err(RouteError::NotFound),
@@ -286,8 +290,10 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             // Whether it is visible first: a window shown between the two readings is never told at a size it had hidden.
             match app.get_window("main").and_then(|w| Some((w.is_visible().ok()?, w.is_minimized().ok()?, window_size(&w)?))) {
                 Some((visible, minimized, size)) => {
-                    #[cfg_attr(not(windows), allow(unused_mut))]
                     let mut body = serde_json::json!({ "width": size.width.round(), "height": size.height.round(), "visible": visible, "minimized": minimized, "seenSizes": super::seen::list() });
+                    if let Some(main) = app.get_window("main") {
+                        place(&main, &mut body);
+                    }
                     #[cfg(windows)]
                     {
                         body["border"] = app.get_window("main").is_some_and(|main| crate::pointer::border::meets(&main)).into();
@@ -344,6 +350,10 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             }
         }
         Ok(ControlRequest::Home) => (200, app.state::<AppContext>().home.made_of().to_string()),
+        Ok(ControlRequest::ExtensionReport(report)) => match crate::bridge::server::take_report(*report, &context.bridge) {
+            Some(reply) => (200, serde_json::to_string(&reply).unwrap_or_default()),
+            None => (422, r#"{"error":"not a report"}"#.into()),
+        },
         Ok(ControlRequest::PlayerCrash) => match crate::ytmusic::page(app).map(|page| crate::ytmusic::process::crash(&page)) {
             Some(Ok(())) => (204, String::new()),
             _ => (409, r#"{"error":"no page to crash"}"#.into()),
@@ -421,6 +431,16 @@ fn window_size(window: &tauri::Window) -> Option<Size> {
     };
     window.run_on_main_thread(read).ok()?;
     rx.recv().ok()?
+}
+
+/// Where the whole window is on the desktop, borders included, in physical pixels.
+fn place(window: &tauri::Window, body: &mut serde_json::Value) {
+    let (Ok(at), Ok(size), Ok(scale)) = (window.outer_position(), window.outer_size(), window.scale_factor()) else { return };
+    body["x"] = at.x.into();
+    body["y"] = at.y.into();
+    body["outerWidth"] = size.width.into();
+    body["outerHeight"] = size.height.into();
+    body["scaleFactor"] = scale.into();
 }
 
 fn set_window_size(app: &AppHandle, width: u32, height: u32) -> bool {

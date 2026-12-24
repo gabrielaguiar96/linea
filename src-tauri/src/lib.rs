@@ -1,4 +1,5 @@
 mod app_state;
+mod bridge;
 mod media_commands;
 mod opening;
 mod player;
@@ -121,6 +122,7 @@ pub fn run() {
             // on `main` (created here, not from the config, to have its `on_new_window`).
             let context = AppContext::new(app.handle()).inspect_err(|error| startup_failed(&mut std::io::stderr(), error))?;
             settings::told_to_player(&context.player);
+            app.manage(bridge::server::start(bridge::security::BRIDGE_PORT, context.bridge.clone()));
             app.manage(context);
             #[cfg(feature = "control")]
             control::server::start_playing(&app.state::<AppContext>());

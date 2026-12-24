@@ -32,9 +32,9 @@ test("the_reading_finds_a_port_however_it_is_written", () => {
 
 test("no_fixed_port_is_one_the_system_gives_to_outgoing_connections", () => {
   // Every file that runs or says how to run: the plans and spikes of the past are records.
-  const folders = [".github", "scripts", "tools", "tests", "src-tauri", "crates", "src"];
+  const folders = [".github", "scripts", "tools", "tests", "src-tauri", "crates", "src", "extension"];
   const files = ["AGENTS.md", ...folders.flatMap((folder) => readdirSync(join(root, folder), { recursive: true, encoding: "utf8" }).map((file) => `${folder}/${file.replaceAll("\\", "/")}`))];
-  const read = files.filter((file) => /\.(ts|svelte|rs|sh|yml|md|toml|json)$/.test(file) && !file.endsWith("ports.test.ts") && !/\/fixtures\/|gen\/schemas|\/(?:target|node_modules)\//.test(file));
+  const read = files.filter((file) => /\.(ts|js|svelte|rs|sh|yml|md|toml|json)$/.test(file) && !file.endsWith("ports.test.ts") && !/\/fixtures\/|gen\/schemas|\/(?:target|node_modules)\//.test(file));
   expect(read).toContain("src-tauri/src/control/server.rs");
   const out = read.flatMap((file) => portsOf(readFileSync(join(root, file), "utf8")).filter((port) => port >= EPHEMERAL_FROM && !SAID.includes(port)).map((port) => `${file}: ${port}`));
   expect(out).toEqual([]);
