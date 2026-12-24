@@ -10,6 +10,9 @@ const DEFAULT_CHROME: Record<string, string> = {
   win32: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
 };
 
+/** A busy machine takes its time; past this the browser is gone, and that is what the test says. */
+const ANSWER_MS = 15_000;
+
 export interface MediaReading {
   wallMs: number;
   positionMs: number;
@@ -87,12 +90,12 @@ export async function launchChrome(url: string, { headless = false, script, size
     pending.delete(msg.id);
   });
   const send = <T>(method: string, params: object) =>
-    new Promise<T | null>((resolve) => {
+    new Promise<T | null>((resolve, reject) => {
       const id = nextId++;
       const timer = setTimeout(() => {
         pending.delete(id);
-        resolve(null);
-      }, 2000);
+        reject(new Error(`the browser did not answer in ${ANSWER_MS} ms: ${method}`));
+      }, ANSWER_MS);
       pending.set(id, (value) => {
         clearTimeout(timer);
         resolve(value as T | null);
