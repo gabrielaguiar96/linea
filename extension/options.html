@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Linea</title>
+    <style>
+      :root { color-scheme: light dark; --ink: #1c1c1e; --soft: #6b6b70; --card: #f3f3f6; --off: #c9c9cf; --blue: #5b7cfa; --page: #fff; }
+      @media (prefers-color-scheme: dark) {
+        :root { --ink: #f4f4f6; --soft: #a0a0a8; --card: #2a2a2e; --off: #55555c; --page: #1c1c1f; }
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; width: 340px; max-width: 100%; padding: 18px; background: var(--page); color: var(--ink); font: 14px/1.4 -apple-system, "Segoe UI", system-ui, sans-serif; }
+      header { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+      header img { width: 28px; height: 28px; }
+      h1 { margin: 0; font-size: 16px; font-weight: 600; }
+      #status { margin: 0; font-size: 12px; color: var(--soft); }
+      label { display: flex; align-items: center; gap: 14px; padding: 12px 14px; background: var(--card); border-radius: 12px; }
+      label + label { margin-top: 8px; }
+      label span { flex: 1; }
+      b { font-weight: 500; }
+      small { display: block; margin-top: 2px; font-size: 12px; color: var(--soft); }
+      input { appearance: none; flex: none; position: relative; width: 38px; height: 22px; margin: 0; border-radius: 11px; background: var(--off); transition: background 0.15s; }
+      input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform 0.15s; }
+      input:checked { background: var(--blue); }
+      input:checked::after { transform: translateX(16px); }
+      input:disabled { opacity: 0.45; }
+      input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+      @media (prefers-reduced-motion: reduce) { input, input::after { transition: none; } }
+    </style>
+  </head>
+  <body>
+    <header>
+      <img src="icons/icon-48.png" alt="" />
+      <div>
+        <h1>Linea</h1>
+        <p id="status" role="status"></p>
+      </div>
+    </header>
+    <label>
+      <span><b data-message="attach"></b><small data-message="attachHint"></small></span>
+      <input id="attach" type="checkbox" role="switch" disabled />
+    </label>
+    <label>
+      <span><b data-message="hideCaptions"></b><small data-message="hideCaptionsHint"></small></span>
+      <input id="hide-captions" type="checkbox" role="switch" />
+    </label>
+    <script src="options.js"></script>
+  </body>
+</html>

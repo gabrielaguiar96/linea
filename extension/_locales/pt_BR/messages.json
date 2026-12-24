@@ -1,0 +1,26 @@
+{
+  "name": {
+    "message": "Linea: letras no YouTube"
+  },
+  "description": {
+    "message": "Diz ao app Linea qual vídeo está tocando e onde ele está, para a letra sincronizada segui-lo com exatidão."
+  },
+  "connected": {
+    "message": "Conectado ao Linea"
+  },
+  "notFound": {
+    "message": "O Linea não está aberto. Abra o app para usá-lo aqui."
+  },
+  "attach": {
+    "message": "Letra no vídeo"
+  },
+  "attachHint": {
+    "message": "Enquanto um vídeo com letra toca na janela da frente."
+  },
+  "hideCaptions": {
+    "message": "Esconder as legendas do YouTube"
+  },
+  "hideCaptionsHint": {
+    "message": "Só enquanto a letra está no vídeo."
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "name": {
+    "message": "Linea: lyrics on YouTube"
+  },
+  "description": {
+    "message": "Tells the Linea app which video is playing and where it is, so that its synced lyrics follow it exactly."
+  },
+  "connected": {
+    "message": "Connected to Linea"
+  },
+  "notFound": {
+    "message": "Linea is not open. Open the app to use it here."
+  },
+  "attach": {
+    "message": "Lyrics on the video"
+  },
+  "attachHint": {
+    "message": "While a video with lyrics plays in the window in front."
+  },
+  "hideCaptions": {
+    "message": "Hide YouTube's captions"
+  },
+  "hideCaptionsHint": {
+    "message": "Only while the lyrics are on the video."
+  }
+}
