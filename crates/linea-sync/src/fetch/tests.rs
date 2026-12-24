@@ -1,4 +1,4 @@
-use super::ytdlp::{check_video_id, download_args, robot_pause, unix_now, update_due, ytdlp_asset};
+use super::ytdlp::{check_video_id, download_args, robot_pause, update_due, ytdlp_asset};
 use super::*;
 
 fn cand(id: &str, title: &str, channel: &str, seconds: u64) -> Candidate {
@@ -153,6 +153,7 @@ fn a_video_id_cannot_leave_the_directory() {
 
 #[cfg(unix)]
 mod fake {
+    use super::super::ytdlp::unix_now;
     use super::*;
     use std::os::unix::fs::PermissionsExt;
     use std::time::{Duration, Instant};
