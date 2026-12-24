@@ -12,6 +12,9 @@ const DEFAULT_CHROME: Record<string, string> = {
 
 /** A busy machine takes its time; past this the browser is gone, and that is what the test says. */
 const ANSWER_MS = 15_000;
+/** It listens 0.1 to 0.4 s after it starts, six at once on a computer at work (measured). */
+const OPENS_MS = 15_000;
+const ENDS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 export interface MediaReading {
   wallMs: number;
@@ -38,10 +41,11 @@ export interface ChromeOptions {
 /** Start Chrome on `url`. On Linux it gets no audio output (spec 7.4: the owner's speakers stay silent).
  *  With a `script` or not, `url` is what the page shows when this returns, or is about to. */
 export async function launchChrome(url: string, { headless = false, script, size = [800, 600] }: ChromeOptions = {}): Promise<Browser> {
-  const port = 9300 + Math.floor(Math.random() * 500);
   const profile = mkdtempSync(join(tmpdir(), "linea-chrome-"));
   const args = [
-    `--remote-debugging-port=${port}`,
+    // The system's own choice: on a port already taken Chrome listens on [::1] alone, and whoever has it on 127.0.0.1,
+    // another Chrome even, would answer in its place (measured).
+    "--remote-debugging-port=0",
     `--user-data-dir=${profile}`,
     "--no-first-run",
     "--no-default-browser-check",
@@ -53,35 +57,55 @@ export async function launchChrome(url: string, { headless = false, script, size
     ...(process.platform === "darwin" ? ["--use-mock-keychain"] : []),
     "about:blank",
   ];
-  const chrome = Bun.spawn([process.env.CHROME ?? DEFAULT_CHROME[process.platform] ?? "google-chrome", ...args], { stdout: "ignore", stderr: "ignore" });
-  let target: { webSocketDebuggerUrl: string } | null = null;
-  for (let attempt = 0; attempt < 60 && !target; attempt += 1) {
-    try {
-      // The target URL goes encoded: a raw `&` would cut its own query string short.
-      target = await (await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(script ? "about:blank" : url)}`, { method: "PUT" })).json();
-    } catch {
-      await Bun.sleep(500);
-    }
-  }
+  const chrome = Bun.spawn([process.env.CHROME ?? DEFAULT_CHROME[process.platform] ?? "google-chrome", ...args], { stdout: "ignore", stderr: "pipe" });
+  // Whatever goes wrong from here on, no Chrome is left behind: nor when the tests end, or are ended, with it open.
+  const kill = () => chrome.kill();
+  const ended = () => process.exit(1);
+  process.on("exit", kill);
+  for (const signal of ENDS) process.on(signal, ended);
   const quit = async () => {
-    chrome.kill();
+    kill();
     await chrome.exited;
-    rmSync(profile, { recursive: true, force: true });
+    process.off("exit", kill);
+    for (const signal of ENDS) process.off(signal, ended);
+    // Its own processes may still be writing there for a moment.
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   };
-  if (!target) {
-    await quit();
-    throw new Error("chrome debugging port never opened");
-  }
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
   try {
-    await new Promise((resolve, reject) => {
-      ws.addEventListener("open", resolve, { once: true });
-      ws.addEventListener("error", () => reject(new Error("chrome debugging socket failed")), { once: true });
-    });
+    return await driven(await listening(chrome), url, script, quit);
   } catch (error) {
     await quit();
     throw error;
   }
+}
+
+/** The address Chrome says it listens on, by its own word; what else it said, when it does not. */
+async function listening(chrome: Bun.Subprocess<"ignore", "ignore", "pipe">): Promise<string> {
+  const said = { text: "" };
+  const told = Promise.withResolvers<string>();
+  void (async () => {
+    const decoder = new TextDecoder();
+    // Read to the end: a full pipe would stop it.
+    for await (const chunk of chrome.stderr) {
+      said.text = (said.text + decoder.decode(chunk, { stream: true })).slice(-4_000);
+      const address = /DevTools listening on ws:\/\/([^/\s]+)\//.exec(said.text)?.[1];
+      if (address) told.resolve(address);
+    }
+    told.reject(new Error(`Chrome ended (${await chrome.exited}) before it listened: ${said.text}`));
+  })().catch(told.reject);
+  const late = setTimeout(() => told.reject(new Error(`Chrome did not listen in ${OPENS_MS} ms: ${said.text}`)), OPENS_MS);
+  return told.promise.finally(() => clearTimeout(late));
+}
+
+async function driven(address: string, url: string, script: string | undefined, quit: () => Promise<void>): Promise<Browser> {
+  // The target URL goes encoded: a raw `&` would cut its own query string short.
+  const asked = await fetch(`http://${address}/json/new?${encodeURIComponent(script ? "about:blank" : url)}`, { method: "PUT", signal: AbortSignal.timeout(ANSWER_MS) });
+  const target = (await asked.json()) as { webSocketDebuggerUrl: string };
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener("open", resolve, { once: true });
+    ws.addEventListener("error", () => reject(new Error("chrome debugging socket failed")), { once: true });
+  });
   let nextId = 1;
   const pending = new Map<number, (value: unknown) => void>();
   ws.addEventListener("message", (event) => {
