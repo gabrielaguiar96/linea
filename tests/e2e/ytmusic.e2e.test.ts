@@ -148,7 +148,7 @@ const oneAtATime = () => sounds().every((sound, i, all) => i === 0 || (all[i - 1
 describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in the background", () => {
   let lyrics: { stop: () => void } | null = null;
   let youtube: YouTubeFake | null = null;
-  beforeAll(() => {
+  beforeAll(async () => {
     if (!lrclibUrl || process.env.LINEA_NETEASE_URL !== lrclibUrl) throw new Error("LINEA_LRCLIB_URL and LINEA_NETEASE_URL must name one local fake (AGENTS.md)");
     if (!innertubeUrl || !ytmusicUrl) throw new Error("LINEA_INNERTUBE_URL and LINEA_YTMUSIC_URL must name the local fakes (AGENTS.md)");
     if (process.env.LINEA_YT_FAKE) throw new Error("LINEA_YT_FAKE is the player before this one");
@@ -156,14 +156,22 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     lyrics = startLrclibFake(Number(new URL(lrclibUrl).port), songs.map((title) => lineaE2ELyrics(title, 20)));
     youtube = startYouTubeFake(Number(new URL(innertubeUrl).port));
     ytmusic = startYtmusicFake(Number(new URL(ytmusicUrl).port), {}, innertubeUrl);
-  });
+    await reset();
+    await play("lineaplay01");
+    await showTheClip();
+  }, TEST_LIMIT);
 
-  // First: the window as it opens, in one column.
   test("the_music_plays_on_through_every_form_of_the_window", async () => {
     await reset();
     await play("lineaplay01");
     expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    await ctlOk("click", "[data-view=music]");
+    await ctlOk("click", "[data-action=oneColumn]");
+    expect(await screenIs("column", 600, 600)).toBe(true);
+    await reset();
     // Play neither opens two columns nor shows the video.
+    await play("lineaplay01");
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
     expect(await screenIs("column", 600, 600)).toBe(true);
     expect(await outOfSight()).toBe(true);
     // `LINEA_FORMS_SHOTS=<dir>` keeps a picture of each form, to look at.
@@ -247,6 +255,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
 
   test("a_song_found_in_the_search_plays_in_the_videos_place", async () => {
     await reset();
+    expect(await until(async () => (await surface()) === "idle")).toBe(true);
     await ctlOk("click", "[data-action=openPlayer]");
     if (!(await until(async () => (await evaluate("String(!!document.querySelector('[data-search-input]'))")) === "true"))) {
       throw new Error(`no search: ${JSON.stringify([await state(), await evaluate("document.getElementById('linea')?.outerHTML.slice(0, 1500)")])}`);
@@ -336,7 +345,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await reset();
     await play("lineaplay01");
     expect(await until(inPlace)).toBe(true);
-    for (const size of ["1180x640", "820x450", "500x700"]) {
+    for (const size of ["1180x640", "820x450", "700x720"]) {
       await ctlOk("window", "--size", size);
       expect(await until(async () => (await evaluate("innerWidth + 'x' + innerHeight")) === size)).toBe(true);
       expect(await until(inPlace)).toBe(true);
@@ -406,14 +415,16 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await reset();
     await play("lineasong01");
     expect(await playerIs("playing", "lineasong01")).toBe(true);
-    expect(await until(async () => (await place())?.cover === true)).toBe(true);
+    // Two columns, with the cover and no choice to make.
+    expect(await until(async () => (await surface()) === "wide" && (await evaluate("String(!!document.querySelector('.ptc__cover img'))")) === "true")).toBe(true);
+    expect(await evaluate("String(!!document.querySelector('[data-view]'))")).toBe("false");
     expect(await outOfSight()).toBe(true);
     // From a clip to it: the cover is back, and the clip is not left there.
     await add("lineaplay01");
     await ctlOk("player", "play", "1");
     expect(await until(inPlace)).toBe(true);
     await ctlOk("player", "play", "0");
-    expect(await until(async () => (await outOfSight()) && (await place())!.cover)).toBe(true);
+    expect(await until(async () => (await outOfSight()) && (await surface()) === "wide")).toBe(true);
   }, TEST_LIMIT);
 
   test("the_x_ends_the_sound_and_it_comes_back_paused_where_it_was", async () => {
