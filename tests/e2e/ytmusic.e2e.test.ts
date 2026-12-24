@@ -480,6 +480,31 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(sounds().map((sound) => sound.videoId)).toEqual(["lineaplay01", "lineaplay01"]);
   }, TEST_LIMIT);
 
+  for (const early of [false, true]) {
+    test(`paused_as_the_page_reloads_it_comes_back_paused_there_and_plays_${early ? "even_asked_before_it_has_a_player" : "when_asked"}`, async () => {
+      await reset();
+      await play("lineaplay01");
+      expect(await until(async () => ((await state()).positionMs ?? 0) > 5_000)).toBe(true);
+      const before = ytmusic!.openings();
+      await page("(setTimeout(() => location.reload(), 0), 1)");
+      await ctlOk("action", "pause");
+      const { positionMs } = await state();
+      expect(await until(async () => ytmusic!.openings() === before + 1)).toBe(true);
+      if (!early) {
+        // The song is in the new document, waiting where it was, and nothing sounds.
+        expect(await until(async () => (await page<string | null>("window.__linea?.snapshot().song?.videoId ?? null").catch(() => null))?.value === "lineaplay01")).toBe(true);
+        await Bun.sleep(1_000);
+        expect(await state()).toMatchObject({ nowPlaying: { videoId: "lineaplay01", playing: false }, player: { status: { status: "paused" } } });
+        expect(Math.abs((await state()).positionMs! - positionMs!)).toBeLessThan(1_000);
+        expect(sounds()).toHaveLength(1);
+      }
+      await ctlOk("action", "play");
+      expect(await until(async () => sounds().length === 2)).toBe(true);
+      expect(await goesOnFrom(positionMs!)).toBe(true);
+      expect(sounds().map((sound) => sound.videoId)).toEqual(["lineaplay01", "lineaplay01"]);
+    }, TEST_LIMIT);
+  }
+
   test("the_queue_goes_on_with_similar_songs", async () => {
     await reset();
     await ctlOk("player", "autoplay", "on");
