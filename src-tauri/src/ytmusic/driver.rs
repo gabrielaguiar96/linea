@@ -588,6 +588,7 @@ impl Driver {
             return; // another song was asked for since: what is wrong was of the one before
         }
         if let Some(load) = reading.again {
+            tracing::info!(why = ?self.last.as_ref().and_then(|page| page.again), "the YouTube Music page is asked for the song again");
             fx.push(Effect::Tell(format!("again({load})")));
         }
         if let (true, Some(load)) = (reading.gone, self.load.take_if(|_| reading.gone)) {

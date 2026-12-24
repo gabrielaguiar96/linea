@@ -3,7 +3,7 @@
 // three webviews are the app's own e2e. Linux only, where Chrome is (the CI's machines have it): nothing is
 // started on a person's Mac.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { launchChrome, type Browser } from "./cdp";
+import { launchChrome, OPENS_MS, type Browser } from "./cdp";
 import { startYtmusicFake, type YtmusicFake } from "./ytmusic-fake";
 import { PAGE_JS, type Answer, type Snapshot } from "./ytmusic-page";
 
@@ -42,7 +42,7 @@ describe.skipIf(!HAS_CHROME)("only the video, in a real browser", () => {
     fake = startYtmusicFake(0);
     browser = await launchChrome(fake.url, { headless: true, size: [WIDTH, 480], script: `window.__LINEA_ORIGIN = ${JSON.stringify(fake.url)};${PAGE_JS}` });
     for (let tries = 0; tries < 50 && !(await linea<Snapshot>("snapshot()"))?.ready; tries += 1) await Bun.sleep(100);
-  }, 40_000);
+  }, OPENS_MS + 30_000);
   afterAll(async () => {
     await browser?.close();
     fake?.stop();
