@@ -1,0 +1,74 @@
+# Extensão do navegador: resultado do portão
+
+Plano 7, Task 1 (`docs/plans/2026-12-14-fase1-extensao.md`). Medido em 2026-12-24 com a sonda `tests/extension/probe-ext`
+e a janela `src-tauri/examples/attach_gate`. Só vale como medido o que tem número aqui; o resto diz "falta medir".
+
+- **CI:** `extension-gate.yml`, em ubuntu-24.04, windows-2025 e macos-15, com o Chrome for Testing 159.0.8154.112, contra um
+  YouTube local (`tests/extension/watch-fake.ts`). O Chrome comum, o das pessoas, no Linux; no macOS e o Edge no Windows,
+  falta medir. A prova é a tela: o vídeo é um retângulo magenta e a faixa é verde.
+- **PC Linux com IP residencial:** o mesmo, sob Xvfb com openbox, e mais o YouTube e o yt-dlp de verdade, sem conta.
+
+## Tabela
+
+| Passo | Linux | Windows | macOS |
+|---|---|---|---|
+| 1 e 2. O `fetch` do service worker chega à porta local sem pedir permissão | sim | sim | sim |
+| 2. O `fetch` de uma página é recusado (só o preflight sai) | sim | sim | sim |
+| 2. A página sabe se a janela dela está na frente | sim | sim | sim |
+| 3. Erro da posição do vídeo a 1× | 0 px | 0 px | falta medir |
+| 3. A 1,5× e a 2× | 1,5 px e 0 px | falta medir | falta medir |
+| 3. Com a barra de favoritos | igual | igual | falta medir |
+| 4. Erro da faixa posta no lugar calculado | 0 px; 1 px a 1,5× | 0 px | falta medir |
+| 4. O clique atravessa a faixa | sim ¹ | sim | falta medir |
+| 4. Em 3 s movendo a faixa, o navegador perde o foco | nunca | nunca | nunca |
+| 4. Em tela cheia | a faixa fica atrás do navegador ² | a faixa fica por cima | falta medir |
+
+¹ No X11 o tao deixa a região de toque da janela com 1 × 1 px, não vazia. O teste aceita as duas.
+
+² Sob o openbox, uma janela em tela cheia fica acima das "sempre no topo". Pela regra do plano (Global Constraints: fora de
+tela cheia, salvo onde o portão medir que a faixa aparece), a faixa vale em tela cheia no Windows e não no Linux. No macOS
+falta a medida.
+
+## Onde a página começa na janela
+
+O navegador diz o tamanho de fora e o de dentro da janela, não onde o de dentro começa. A fórmula exata é a que conta com a
+borda de baixo, tão larga quanto a de um lado:
+
+```
+borda = (outerWidth − innerWidth) / 2
+x = screenX + borda
+y = screenY + outerHeight − innerHeight − borda
+```
+
+A da extensão antiga (sem a borda de baixo) erra 4 px a 1×, 5,5 a 1,5× e 8 a 2× no Linux, e 8 px no Windows.
+
+## Passo 5: os nomes, no YouTube de verdade (Linux)
+
+- **32 de 32 clipes tocaram e casaram:** o título e o artista do `mediaSession` são os que o sistema mostra. O relógio dos dois
+  difere em 90 ms no máximo.
+- O `videoDetails` do player tem os mesmos nomes em 31 dos 32; no outro, o título está em outra língua. Por isso quem casa é o
+  `mediaSession`, cru.
+- **No anúncio**, o `mediaSession` e o sistema mostram o título, o artista e a duração **do anúncio**, tocando, e o sistema se
+  atrasa até 2 s. O `videoDetails` já é o do vídeo desde cerca de 130 ms depois da troca. É de onde vêm os nomes durante o
+  anúncio, e a regra está no plano (Global Constraints).
+- Falta medir: com a conta do dono, no Mac.
+
+## Passo 6: a legenda curada pelo yt-dlp (Linux)
+
+- 32 clipes; o LRCLIB ou o NetEase tinha a letra de 24. **18 têm legenda curada na língua da letra, e as 18 baixaram.** Nenhum erro
+  de PO token, nenhuma tela de robô.
+- Um (em coreano) só tem legendas curadas em outras línguas.
+- Três dão dois arquivos (por exemplo `en` e `en-<id>`): a regra de escolha da Task 6 é necessária.
+- **Mediana de 3,33 s por download** (18 clipes, 3,05 a 4,18 s), com o PC com carga de 14 a 19 em 12 núcleos. Dela, 0,87 s é o
+  yt-dlp a abrir. A primeira leitura deu 4,25 s, ao mesmo tempo que uma compilação e outra medição na mesma máquina.
+
+## Como repetir
+
+```sh
+CHROME="$(sh scripts/extension/chrome-for-testing.sh target/tools/chrome | tail -1)"
+cargo build -p linea --example attach_gate --features attach-gate,tauri/custom-protocol
+LINEA_HEADLESS_WM=1 LINEA_XVFB_SCREEN=3840x2160 sh scripts/headless/run-media-linux.sh \
+  "LINEA_EXTENSION_GATE=1 LINEA_GATE_OUT=gate.jsonl CHROME=$CHROME bun test tests/extension"
+```
+
+Passo 5: `scripts/extension/measure-youtube.ts`. Passo 6: `crates/linea-sync/examples/captions_gate.rs`.

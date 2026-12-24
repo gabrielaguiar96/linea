@@ -13,6 +13,7 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   with the page's driver); each part is whoever's brings it first (`session/supply.rs`).
 - `src-tauri/`: the Tauri 2 app that wires the core to the UI.
 - `src/`: the Svelte 5 UI.
+- `extension/`: the browser's extension (MV3, plain JavaScript, no build). See "The browser's extension".
 - `tools/`: developer CLIs (control CLI).
 - `docs/heranca.md`: where each module came from in the previous codebase.
 - `docs/specs/`, `docs/plans/`, `docs/spikes/`: the spec, the plans and the sync spike results.
@@ -255,6 +256,27 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   - Mac and Windows, from the binaries the `player` workflow uploads (`youtube-bin-macos`,
     `youtube-bin-windows`): `LINEA_ALLOW_WINDOWS=1 bun scripts/youtube-real.ts <run id | .tgz>`. It opens
     the app's window and plays sound, so on a person's Mac it runs only when that person chooses to.
+
+## The browser's extension
+
+- **It only adds to the track the system already shows**: which video a tab plays, its exact position and where the video is on
+  the screen (`crates/linea-core/src/browser/`). The system's source owns the clock and the buttons, and without the extension
+  all goes on as before. A tab is the track's when its page's own `mediaSession` names, raw, are the ones the system shows.
+- **It reaches the app through the bridge** (`src-tauri/src/bridge/`), `http://127.0.0.1:17931`, always on: `POST /v1/report`
+  and `POST /v1/preferences`, no more. Only the extension's own origin is answered (`EXTENSION_ORIGINS`; the manifest's `key`
+  gives the id), the `Host` is checked, the body is JSON of 16 KB at most, and an answer never has lyrics, a title or the app's
+  state. A web page cannot get past that. A program that runs as the person can forge an origin, and is out of the
+  model: it can already read all that Linea keeps, and all it would gain is to say where a video is.
+- **The app owns the "lyrics on the video" preference** (`extension.json` in the config dir); the extension's page asks for it
+  and changes it there, and keeps no copy.
+- The extension never reads a password, a cookie or a token, never blocks, skips or hides an ad, never presses a button of
+  the page, and never patches the page's `fetch`. `extension/tests/manifest.test.js` has its exact permissions.
+- Tests: `bun test extension scripts/extension`. The stores' package: `bun scripts/extension/pack.ts` (without the `key`, which they refuse).
+- With no browser: `bun tools/linea-ctl.ts extension report FILE|-` gives the app a report as the extension would, and
+  `wait --attached true|false` waits for what comes of it.
+- The gate (`tests/extension/`, `.github/workflows/extension-gate.yml`) measures in real browsers what all this depends on; its
+  numbers are in `docs/spikes/extension-gate.md`. `LINEA_CHROME_BRANDED=1` runs it in the Chrome people have, which takes no
+  `--load-extension`.
 
 ## Speech runtime
 
