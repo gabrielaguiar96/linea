@@ -3,7 +3,7 @@
 //! radio, by the seed's.
 use serde_json::Value;
 
-use super::music::{kind_of, panel, panel_in, video_type};
+use super::music::{described, kind_of, panel_in, video_type};
 use super::{SearchError, SearchResult};
 
 /// The entries of a queue that are no song, which the parser knows it may skip: the radio YouTube Music
@@ -36,7 +36,7 @@ pub fn songs(answer: &Value, seed: Option<&str>) -> Result<Vec<SearchResult>, Se
             unknown = true;
             continue;
         };
-        if let (Some(kind), Some((id, details))) = (kind_of(video_type), panel(renderer)) {
+        if let (Some(kind), Some((id, details))) = (kind_of(video_type), described(entry)) {
             songs.push(details.result(id, kind));
         }
     }

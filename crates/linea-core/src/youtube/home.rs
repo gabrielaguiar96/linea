@@ -42,6 +42,7 @@ impl HomeItem {
                 duration_ms: None,
                 thumbnail_url: self.thumbnail_url,
                 unplayable: None,
+                pair: None,
                 from: ItemSource::Innertube,
                 artists: Vec::new(),
             }),

@@ -219,6 +219,7 @@ mod own_session {
             duration_ms: Some(234_000),
             thumbnail_url: None,
             unplayable: None,
+            pair: None,
             from: ItemSource::Innertube,
             artists: Vec::new(),
         };
@@ -350,6 +351,7 @@ mod own_session {
             duration_ms: Some(214_000),
             thumbnail_url: None,
             unplayable: None,
+            pair: None,
             from: ItemSource::Innertube,
             artists: Vec::new(),
         };
@@ -376,6 +378,7 @@ mod own_session {
             duration_ms: Some(214_000),
             thumbnail_url: None,
             unplayable: None,
+            pair: None,
             from: ItemSource::Innertube,
             artists: vec!["Artist A".into(), "Artist B".into()],
         };
@@ -415,6 +418,7 @@ mod own_session {
             duration_ms: Some(234_000),
             thumbnail_url: None,
             unplayable: None,
+            pair: None,
             from: ItemSource::Innertube,
             artists: Vec::new(),
         };

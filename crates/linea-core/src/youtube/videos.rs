@@ -80,6 +80,7 @@ pub(crate) fn video(renderer: &Value) -> Option<SearchResult> {
         thumbnail_url: renderer["thumbnail"]["thumbnails"].as_array().and_then(largest),
         kind: ResultKind::Video,
         artists: Vec::new(),
+        pair: None,
     })
 }
 
