@@ -6,11 +6,12 @@
 //
 // Needs the probe (cargo build -p linea-media --example probe) and a machine YouTube does not take for a robot: it stops at
 // the first such answer. Out of the Linux runner's own display it opens a browser and plays sound, so there it asks for
-// LINEA_ALLOW_WINDOWS=1. No account, no click.
+// LINEA_ALLOW_WINDOWS=1. No account, no click. LINEA_GATE_CLIPS=<n> measures the first n videos only, and LINEA_GATE_MUTED=1
+// keeps the browser silent.
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PROBE_DIR, startGateServer, type ProbeReport } from "../../tests/extension/gate-server";
-import { launchWithExtension, type ExtBrowser } from "../../tests/extension/harness";
+import { launchWithExtension, mayOpen, type ExtBrowser } from "../../tests/extension/harness";
 
 const root = join(import.meta.dir, "../..");
 const PROBE = process.env.LINEA_PROBE ?? join(root, "target/debug/examples", process.platform === "win32" ? "probe.exe" : "probe");
@@ -88,8 +89,7 @@ export function clipFacts(clip: Clip, untilMs: number, reports: ProbeReport[], s
 }
 
 async function main(out: string): Promise<number> {
-  const headless = process.platform === "linux" && process.env.LINEA_HEADLESS === "1" && !!process.env.DISPLAY && process.env.XVFB_DISPLAY === process.env.DISPLAY;
-  if (!headless && process.env.LINEA_ALLOW_WINDOWS !== "1") {
+  if (!mayOpen()) {
     console.error("measure-youtube: it opens a browser and plays YouTube: under run-media-linux.sh, or with LINEA_ALLOW_WINDOWS=1");
     return 2;
   }
@@ -97,7 +97,7 @@ async function main(out: string): Promise<number> {
   const raw = join(out, "raw.jsonl");
   writeFileSync(raw, "");
   const keep = (kind: string, value: object) => appendFileSync(raw, `${JSON.stringify({ kind, ...value })}\n`);
-  const videos = JSON.parse(readFileSync(join(root, "scripts/fixtures/embed-gate-videos.json"), "utf8")) as { id: string; label: string }[];
+  const videos = JSON.parse(readFileSync(join(root, "scripts/fixtures/embed-gate-videos.json"), "utf8")).slice(0, Number(process.env.LINEA_GATE_CLIPS ?? Infinity)) as { id: string; label: string }[];
   const reports: ProbeReport[] = [];
   const system: SystemLine[] = [];
   const clips: Clip[] = [];
@@ -127,7 +127,7 @@ async function main(out: string): Promise<number> {
     for (const [index, { id, label }] of videos.entries()) {
       const how = index % 2 === 1 ? "spa" : "load";
       const clip: Clip = { id, label, how, startedAtMs: Date.now() };
-      if (!browser) browser = await launchWithExtension(PROBE_DIR, watch(id));
+      if (!browser) browser = await launchWithExtension(PROBE_DIR, watch(id), { args: process.env.LINEA_GATE_MUTED === "1" ? ["--mute-audio"] : [] });
       else if (how === "load") await browser.page.send("Page.navigate", { url: watch(id) });
       else {
         // The event YouTube's own links end in: the page stays, and goes to the next video by itself.

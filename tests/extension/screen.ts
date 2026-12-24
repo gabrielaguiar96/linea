@@ -68,12 +68,15 @@ function lastOf(counts: Uint32Array, least: number): number {
   return last;
 }
 
-/** The box of a color: the rows and the columns with at least `least` pixels of it, so that no stray one counts. */
-export function boxOf(screen: Screen, color: Color, least: number): Rect | null {
+/** The box of a color: the rows and the columns with at least `least` pixels of it, so that no stray one counts. Looked for
+ *  `within` a part of the screen: the Mac's Dock has icons of any color. */
+export function boxOf(screen: Screen, color: Color, least: number, within: Rect = { x: 0, y: 0, width: screen.width, height: screen.height }): Rect | null {
+  const [fromX, fromY] = [Math.max(0, Math.floor(within.x)), Math.max(0, Math.floor(within.y))];
+  const [toX, toY] = [Math.min(screen.width, Math.ceil(within.x + within.width)), Math.min(screen.height, Math.ceil(within.y + within.height))];
   const rows = new Uint32Array(screen.height);
   const columns = new Uint32Array(screen.width);
-  for (let y = 0; y < screen.height; y += 1) {
-    for (let x = 0; x < screen.width; x += 1) {
+  for (let y = fromY; y < toY; y += 1) {
+    for (let x = fromX; x < toX; x += 1) {
       if (!color(screen.at(x, y))) continue;
       rows[y] += 1;
       columns[x] += 1;

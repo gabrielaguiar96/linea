@@ -24,6 +24,7 @@ test("a_colors_box_is_found_whatever_the_order_of_the_rows", () => {
     expect(boxOf(screen, magenta, 2)).toEqual({ x: 4, y: 1, width: 1, height: 1 });
     expect(boxOf(screen, magenta, 1)).toEqual({ x: 1, y: 1, width: 6, height: 3 });
     expect(boxOf(screen, green, 1)).toEqual({ x: 1, y: 2, width: 3, height: 1 });
+    expect(boxOf(screen, magenta, 1, { x: 2, y: 1, width: 9, height: 2 })).toEqual({ x: 2, y: 1, width: 3, height: 2 });
   }
   expect(boxOf(readBmp(bmp(["..", ".."])), green, 1)).toBeNull();
 });

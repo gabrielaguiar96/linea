@@ -13,7 +13,7 @@ export interface WatchOptions {
   /** The video's size, in CSS pixels. */
   width?: number;
   height?: number;
-  /** An ad comes first, this long. */
+  /** An ad comes first, this long (15 s at most). */
   adMs?: number;
 }
 
@@ -50,8 +50,10 @@ function player(): void {
   const details = () => ({ videoDetails: { videoId: state.id, title: state.title, author: state.artist, lengthSeconds: "240" } });
   element.getVideoData = () => ({ video_id: state.id, title: state.title, author: state.artist });
   element.getPlayerResponse = details;
+  let onAir = false;
   const say = () => {
-    navigator.mediaSession.metadata = new MediaMetadata({ title: state.title, artist: state.artist });
+    const { title, artist } = onAir ? { title: "An ad", artist: "An advertiser" } : state;
+    navigator.mediaSession.metadata = new MediaMetadata({ title, artist });
   };
   const read = () => {
     const query = new URLSearchParams(location.search);
@@ -63,9 +65,24 @@ function player(): void {
     video.style.width = `${width}px`;
     video.style.height = `${height}px`;
   };
+  const show = (src: string, atS: number) => {
+    video.src = src;
+    video.currentTime = atS;
+    say();
+    void video.play();
+  };
+  // As measured (docs/spikes/extension-gate.md, Step 5): the ad takes the media, its length and the session's names, and the
+  // player's own word is the video's all along.
   const ad = (ms: number) => {
+    const at = onAir ? 0 : video.currentTime;
+    onAir = true;
     element.classList.add("ad-showing");
-    setTimeout(() => element.classList.remove("ad-showing"), ms);
+    show("/ad.wav", 0);
+    setTimeout(() => {
+      onAir = false;
+      element.classList.remove("ad-showing");
+      show("/tone.wav", at);
+    }, ms);
   };
   Object.assign(window, {
     ytInitialPlayerResponse: undefined,
@@ -84,7 +101,7 @@ function player(): void {
   });
   const adMs = read();
   Object.assign(window, { ytInitialPlayerResponse: details() });
-  if (adMs > 0) ad(adMs);
+  if (adMs > 0) return ad(adMs);
   say();
   void video.play();
 }
@@ -98,7 +115,7 @@ video { display: block; background: #f0f; }
 
 export function startWatchFake(): WatchFake {
   const tls = certificate();
-  const wav = toneWav(240);
+  const [wav, adWav] = [toneWav(240), toneWav(15)];
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -106,6 +123,7 @@ export function startWatchFake(): WatchFake {
     fetch(req) {
       const { pathname } = new URL(req.url);
       if (pathname === "/tone.wav") return waveAnswer(req, wav);
+      if (pathname === "/ad.wav") return waveAnswer(req, adWav);
       if (pathname === "/watch") return new Response(PAGE, { headers: { "Content-Type": "text/html" } });
       return new Response(null, { status: 404 });
     },
