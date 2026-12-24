@@ -3,7 +3,7 @@
 //! not in the page: the page reaches the app by `fetch` or by `postMessage` (all of Windows, and anywhere once a
 //! `fetch` failed), and patching one of them holds nothing on the other.
 use std::sync::{Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
@@ -17,36 +17,40 @@ pub enum At {
     After,
 }
 
-/// Where the next `resize_window` waits, and whether it got there.
-static HOLD: Mutex<Option<(At, bool)>> = Mutex::new(None);
+/// A test that died never lets go: from there on the app goes on by itself.
+const AT_MOST: Duration = Duration::from_secs(60);
 
-fn hold() -> MutexGuard<'static, Option<(At, bool)>> {
+/// Where the next `resize_window` waits, and since when, once it is there.
+type Hold = Option<(At, Option<Instant>)>;
+static HOLD: Mutex<Hold> = Mutex::new(None);
+
+fn hold() -> MutexGuard<'static, Hold> {
     HOLD.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Holds the next `resize_window`; `None` lets go.
 pub fn set(at: Option<At>) {
-    *hold() = at.map(|at| (at, false));
+    *hold() = at.map(|at| (at, None));
 }
 
 /// `resize_window` is waiting.
 pub fn held() -> bool {
-    hold().is_some_and(|(_, held)| held)
+    hold().is_some_and(|(_, since)| since.is_some())
 }
 
-/// `resize_window` is `at` this point: does it wait?
-fn waits(at: At) -> bool {
-    match hold().as_mut() {
-        Some((mine, held)) if *mine == at => {
-            *held = true;
-            true
-        }
-        _ => false,
+/// `resize_window` is `at` this point `now`: does it wait?
+fn waits(at: At, now: Instant) -> bool {
+    let mut hold = hold();
+    let Some((_, since)) = hold.as_mut().filter(|(mine, _)| *mine == at) else { return false };
+    let waits = now.duration_since(*since.get_or_insert(now)) < AT_MOST;
+    if !waits {
+        *hold = None;
     }
+    waits
 }
 
 pub async fn pause(at: At) {
-    while waits(at) {
+    while waits(at, Instant::now()) {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
@@ -56,15 +60,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_hold_waits_at_its_own_point_until_it_is_let_go() {
-        assert!(!waits(At::Before));
+    fn a_hold_waits_at_its_own_point_until_it_is_let_go_or_forgotten() {
+        let now = Instant::now();
+        assert!(!waits(At::Before, now));
         set(Some(At::After));
-        assert!(!waits(At::Before));
+        assert!(!waits(At::Before, now));
         assert!(!held());
-        assert!(waits(At::After));
+        assert!(waits(At::After, now));
         assert!(held());
         set(None);
-        assert!(!waits(At::After));
+        assert!(!waits(At::After, now));
         assert!(!held());
+        // Never let go: it ends by itself, for the resizes after it too.
+        set(Some(At::After));
+        assert!(waits(At::After, now));
+        assert!(waits(At::After, now + AT_MOST / 2));
+        assert!(!waits(At::After, now + AT_MOST));
+        assert!(!held());
+        assert!(!waits(At::After, now));
     }
 }
