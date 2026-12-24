@@ -190,6 +190,22 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     expect((await state()).positionMs ?? 0).toBeGreaterThan(from);
   }, 120_000);
 
+  test("an_ad_waits_for_the_sheet_to_be_closed_to_be_seen", async () => {
+    const at = async () => ((await ctlOk("player", "page", "1")) as { at: { x: number; width: number } }).at;
+    await sheetOpens();
+    await ctlOk("player", "add", "--id", "lineaadlong", "--title", "Linea long ad", "--channel", "Linea E2E", "--duration", "20000");
+    await ctlOk("player", "play", String((await state()).player!.queue.findIndex((item) => item.videoId === "lineaadlong")));
+    await until("the ad", async () => (await state()).player?.ad === true);
+    await Bun.sleep(600); // two readings of the page
+    expect((await at()).x).toBeLessThan(-1000);
+    expect(await signIn()).toBe("open");
+    await ctlOk("click", "[data-action=signInCancel]");
+    await until("the ad in the corner", async () => (await at()).x > 0 && (await at()).width === 320);
+    // The song the next test finds.
+    await ctlOk("player", "play", String((await state()).player!.queue.findIndex((item) => item.videoId === "lineaplay01")));
+    await plays("lineaplay01");
+  }, 120_000);
+
   test.if(shares)("a_sign_in_that_leaves_no_account_says_so", async () => {
     ytmusic.options.signInLost = true;
     await sheetOpens();

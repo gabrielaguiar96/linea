@@ -192,6 +192,27 @@ describe.skipIf(!chosen)("the opening", () => {
     expect(await surface(app)).toBe("home");
   }, 2 * HANG);
 
+  test("a_cover_pressed_over_what_was_left_paused_leads_to_its_own_song", async () => {
+    const app = start({ playing: THE_CURE, paused: true });
+    await opensAt(app, "a paused tab, a cover", HOME_SIZE);
+    const value = async (expression: string) => ((await app.ctl("eval", expression)).output as { value: string } | null)?.value ?? "";
+    const card = "[data-home] [aria-label*='Linea player one']";
+    expect(await until(async () => (await value(`String(!!document.querySelector("${card}"))`)) === "true")).toBe(true);
+    // Everything drawn on the way there.
+    await value("(() => { window.__drawn = []; const look = () => { const e = document.getElementById('linea'); if (e.dataset.surface !== 'home') window.__drawn.push(e.innerText); requestAnimationFrame(look); }; look(); return 'on'; })()");
+    expect((await app.ctl("click", card)).code).toBe(0);
+    // Linea's player takes over before the state has its song: the tab's, which the state still has, is never gone on to.
+    // (The fake track owns the state while it is there; a real paused tab gives it up by itself.)
+    const player = async () => ((await app.ctl("state")).output as { player: { shown: boolean; status: { status: string } } | null } | null)?.player ?? null;
+    expect(await until(async () => (await player())?.shown === true && (await player())?.status.status === "playing")).toBe(true);
+    expect(await surface(app)).toBe("home");
+    expect((await app.ctl("fake", "--clear")).code).toBe(0);
+    expect(await until(async () => (await value("String(window.__drawn.length > 30)")) === "true")).toBe(true);
+    const drawn = JSON.parse(await value("JSON.stringify([...new Set(window.__drawn)])")) as string[];
+    expect(drawn.filter((words) => !words.includes("Linea player one"))).toEqual([]);
+    expect(drawn.some((words) => words.includes(THE_CURE.title))).toBe(false);
+  }, 2 * HANG);
+
   test("closed_as_a_bar_nothing_playing_opens_at_home_and_a_song_leads_to_the_bar", async () => {
     const app = start({ settings: { dockLocked: true } });
     await opensAt(app, "bar, nothing playing", HOME_SIZE);
