@@ -68,8 +68,8 @@ export function press(button: FormButton, at: { form: Form; view: PlayerView; tw
 
 /** The top bar's buttons for the forms, and what a press does. */
 export interface FormButtons {
-  /** The form the window is in, lit. */
-  at: TallForm;
+  /** The form the window is in, lit; at Home, the one it goes back to. */
+  at: Form;
   /** The ones there are here. */
   shown: readonly Form[];
   /** The lit half of "Music | Video"; `null` where the song has no clip to choose. */
