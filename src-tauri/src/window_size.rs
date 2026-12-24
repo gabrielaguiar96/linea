@@ -146,14 +146,12 @@ async fn resize(window: &Window, size: Size) -> tauri::Result<Size> {
     let before = window_frame(window)?;
     let on = window.current_monitor()?.as_ref().and_then(work_area);
     give(window, size)?;
-    // Hidden, GTK takes it only when it is shown: nothing to wait for.
-    if cfg!(target_os = "linux") && !window.is_visible()? {
-        return inner(window);
-    }
+    // Hidden, GTK takes it only when it is shown: nothing to wait for, and its place is what the size asked for makes it.
+    let waits = cfg!(target_os = "linux") && !window.is_visible()?;
     let asked = Instant::now();
     let landed = loop {
         let now = inner(window)?;
-        if now.near(size) || asked.elapsed() >= LANDS_WITHIN {
+        if waits || now.near(size) || asked.elapsed() >= LANDS_WITHIN {
             break now;
         }
         tokio::time::sleep(LOOK_EVERY).await;
@@ -161,7 +159,8 @@ async fn resize(window: &Window, size: Size) -> tauri::Result<Size> {
     // Asked again: a screen may have come or gone while the size landed.
     let screens: Vec<Frame> = window.available_monitors().unwrap_or_default().iter().filter_map(work_area).collect();
     let now = window.current_monitor().ok().flatten().as_ref().and_then(work_area);
-    if let Some((x, y)) = held_to(before, on, &screens, now).and_then(|(before, area)| pulled_back(before, window_frame(window).ok()?, area)) {
+    let after = if waits { Frame { width: size.width, height: size.height, ..before } } else { window_frame(window)? };
+    if let Some((x, y)) = held_to(before, on, &screens, now).and_then(|(before, area)| pulled_back(before, after, area)) {
         window.set_position(desktop_position(x, y))?;
     }
     Ok(landed)
