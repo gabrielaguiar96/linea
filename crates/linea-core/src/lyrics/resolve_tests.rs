@@ -814,6 +814,21 @@ mod resolver_tests {
         assert_eq!(out.origin, ResolutionOrigin::Cache);
     }
 
+    /// "Exhibitionism" (2026-12-24): LRCLIB's exact match, whose text never says the title, was thrown out of the cache each
+    /// time its song came back.
+    #[tokio::test(start_paused = true)]
+    async fn lyrics_that_never_sing_their_title_are_served_from_the_cache() {
+        let mut found = hit("lrclib").unwrap();
+        for (i, line) in found.document.lines.iter_mut().enumerate() {
+            line.text = format!("another verse {i}");
+        }
+        let (r, dir) = resolver(StaticProvider("lrclib", Some(found.clone())), StaticProvider("netease", None));
+        assert_eq!(r.resolve(&request()).await.origin, ResolutionOrigin::Lrclib);
+        let r = Resolver::new(Arc::new(PanickingProvider), Arc::new(PanickingProvider), crate::lyrics::cache::LyricsCache::open(dir.path().to_path_buf()));
+        let again = r.resolve(&request()).await;
+        assert_eq!((again.origin, again.document), (ResolutionOrigin::Cache, Some(found.document)));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn only_lrclib_results_are_cached() {
         let (r, dir) = resolver(StaticProvider("lrclib", None), StaticProvider("netease", hit("netease")));
