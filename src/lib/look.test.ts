@@ -9,7 +9,6 @@ import {
   backdropFilter,
   bottomBlockHeight,
   NEXT_SLACK,
-  columnBottom,
   cutLines,
   CUT_MARGIN,
   fadeAlpha,
@@ -119,54 +118,6 @@ describe("the backdrop by surface", () => {
     // Not measured yet: the layout asked for, so a wide window never shows the sharp cover for a frame.
     expect(playingBackdrop("wide", null)).toBe("blurred");
     expect(playingBackdrop("column", null)).toBe("sharp");
-  });
-
-  test("the_column_keeps_the_next_line_whole_and_the_lines_after_it_whole_or_gone", () => {
-    // The column at 380 x 600 (the scroller 355 px from its top), its lines at 30 px: 35.4 a row, 16.5
-    // between lines, the current line's middle at the anchor (163.1), the default bottom fade 71 (its ramp
-    // from 284 down). Rows in the scroller's coordinates, the view at the top.
-    const ROW = 35.4;
-    const GAP = 16.5;
-    const view = { top: 0, height: 355 };
-    const middle = COLUMN_ANCHOR * 355;
-    /** A line of `rows` rows from `top`, then its aux rows (27.2 px, 5 px apart, the aux type). */
-    const line = (top: number, rows: number, aux = 0) => [
-      ...Array.from({ length: rows }, (_, i) => ({ top: top + i * ROW, height: ROW })),
-      ...Array.from({ length: aux }, (_, i) => ({ top: top + rows * ROW + 5 + i * 31.3, height: 27.2, aux: true })),
-    ];
-    const end = (rows: { top: number; height: number }[]) => Math.max(...rows.map((r) => r.top + r.height));
-    /** The lines from a current line of `rows` rows (and `aux` aux rows) at the anchor: it, the next and the one after. */
-    const column = (rows: number, aux: number, nextRows: number, afterRows: number) => {
-      const current = line(middle - (rows * ROW + aux * 31.3 + (aux ? 5 : 0)) / 2, rows, aux);
-      const next = line(end(current) + GAP, nextRows, aux);
-      return [current, next, line(end(next) + GAP, afterRows, aux)];
-    };
-
-    // The reference (two rows each): the next line ends 1.8 px into the ramp, under its ink: the fade
-    // stays 71, and the line after it, which starts in the fade, is gone.
-    expect(columnBottom(column(2, 0, 2, 2), view, 71, 1)).toEqual({ bottom: 71, aux: 0, hidden: [2] });
-    // One-row lines (the RTL fixture): the line after the next reaches into the fade with one row whole
-    // above it: gone, never half-melted.
-    expect(columnBottom(column(1, 0, 1, 2), view, 71, 1)).toEqual({ bottom: 71, aux: 0, hidden: [2] });
-    // A current line on three rows: the fade shortens to start under the next line (53 px), the air
-    // above the block shrinks, and the line after the next one is still gone.
-    const three = column(3, 0, 2, 2);
-    const shortened = columnBottom(three, view, 71, 1)!;
-    expect(shortened).toEqual({ bottom: 53, aux: 0, hidden: [2] });
-    expect(end(three[1]) - NEXT_SLACK).toBeLessThanOrEqual(355 - shortened.bottom);
-    // Aux rows under the current and the next line (the aux fixture): the next line's text and its first
-    // aux row whole, the fade down to 9 px; its second aux row would cross the scroller's end: hidden.
-    const aux = column(2, 2, 2, 2);
-    const withAux = columnBottom(aux, view, 71, 1)!;
-    expect(withAux).toEqual({ bottom: 9, aux: 1, hidden: [] });
-    expect(end(aux[1].slice(0, 3)) - NEXT_SLACK).toBeLessThanOrEqual(355 - withAux.bottom);
-    // A current line so tall that the next one crosses the scroller's end: that one melts there, as in the other forms.
-    expect(columnBottom([line(71, 6), line(71 + 6 * ROW + GAP, 2), line(71 + 8 * ROW + 2 * GAP, 2)], view, 71, 1)).toBeNull();
-    // A taller window: a line after the next one that ends above the fade stays, whole.
-    expect(columnBottom(column(2, 0, 2, 2), { top: 0, height: 555 }, 71, 1)).toEqual({ bottom: 71, aux: 0, hidden: [] });
-    // No next line, or one above the view (a hand scroll): the default rules.
-    expect(columnBottom(column(2, 0, 2, 2), view, 71, 3)).toBeNull();
-    expect(columnBottom(column(2, 0, 2, 2), { top: 230, height: 355 }, 71, 1)).toBeNull();
   });
 
   test("the_column_draws_the_approved_mockup", () => {

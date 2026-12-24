@@ -1,5 +1,5 @@
 // The gallery: every screen the redesign draws, at the size its window has in that mode.
-import type { DomFact, FirstLine, NextLine, OpticGroup } from "./check";
+import type { DomFact, FirstLine, OpticGroup } from "./check";
 import { LIST, NO_LYRICS, SEARCH } from "../../src/lib/look";
 
 // `check` turns the measurement (contrast, optics, margins, English) into the gate of that shot;
@@ -24,8 +24,6 @@ export type Shot = {
   optics: OpticGroup[];
   /** What the shot's DOM must show that no pixel says (`domFailures`): a look, an accessible name, a missing control. */
   dom?: DomFact[];
-  /** The column's next line: whole above the bottom fade with this many aux lines, or melting at the end (`nextLineFailures`). */
-  next?: NextLine;
   /**
    * How many rows the line above the current one wraps to, for a shot made for it (`aboveLineFailures`, which
    * every shot runs: the rows of it that fit always show, clear of the top fade); here it must also be there,
@@ -59,11 +57,6 @@ const NONE: OpticGroup[] = [];
 
 /** The backdrop a playing window wears, by the layout drawn (`playingBackdrop`). */
 const wears = (look: "sharp" | "blurred"): DomFact[] => [{ selector: "[data-backdrop-look]", count: 1, attrs: { "data-backdrop-look": look } }];
-/**
- * The lyrics' bottom fade, in px: the column's 68, under its next line, which its fifth line reaches into
- * and is gone (`columnBottom`).
- */
-const bottomFade = (px: number): DomFact[] => [{ selector: "[data-lyrics-scroller]", count: 1, attrs: { "data-fade-bottom": String(px) } }];
 /** The queue's current row: the equalizer alone, no ↑ ↓ ✕ (lote 2, frame 9). */
 const CURRENT_ROW: DomFact[] = [
   { selector: ".row.is-current", count: 1 },
@@ -97,24 +90,23 @@ const QUEUE_CHANNELS: DomFact = { selector: "[data-channel]", height: LIST.detai
 const cutTitles = (count: number): DomFact[] => [{ selector: "[data-title][role=img]", count }];
 export const SHOTS: Shot[] = [
   // The column (screen 1) and the lyrics' states in it (screen 7): measured, the gate of Task 3.
-  { fixture: "playing-column", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK, dom: [...wears("sharp"), ...bottomFade(68)], next: { aux: 0 } },
+  { fixture: "playing-column", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK, dom: wears("sharp") },
   { fixture: "playing-resolving", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-unsynced", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-instrumental", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-words", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-syncing", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-sync-done", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
-  // The next line's text and its two aux lines, whole.
-  { fixture: "playing-aux", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK, next: { aux: 2 } },
+  { fixture: "playing-aux", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-nocover", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
-  // A current line on six rows, and the next one still whole under it (with no room it melts: `playing-square`).
-  { fixture: "playing-long", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, next: { aux: 0 } },
-  // A current line on three rows: the fade starts under the next line, the air above the block shrinks.
-  { fixture: "playing-three-rows", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, next: { aux: 0 } },
+  // A current line on six rows.
+  { fixture: "playing-long", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
+  // A current line on three rows.
+  { fixture: "playing-three-rows", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   // The owner's window of 2026-12-24, as wide as tall: every line on two or three rows of the biggest type. The lines go from
   // the top bar to the bottom block, and melt at both ends.
-  { fixture: "playing-square", width: 600, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, next: "melts" },
-  { fixture: "playing-rtl", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, next: { aux: 0 } },
+  { fixture: "playing-square", width: 600, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
+  { fixture: "playing-rtl", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   // The first line current (nothing above it): in the slot above the anchor, the second line at it.
   { fixture: "playing-first", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK, first: "slot" },
   // The start's other cases: a first line too tall for the slot (held at the fade's end), one with aux lines

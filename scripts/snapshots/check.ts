@@ -150,61 +150,11 @@ export function hardCuts(boxes: { label: string; fade?: Box["fade"]; rows?: Rect
   return out;
 }
 
-/**
- * What the column's next line must show (`Shot.next`, spec 5.2(1)): `{ aux }`, its text and its first `aux`
- * aux lines whole above the bottom fade (its other aux lines not drawn); `"melts"`, a next line
- * that cannot end above the scroller: its rows that fit show, and the one at the end melts there, never a hole.
- */
-export type NextLine = { aux: number } | "melts";
-
-/**
- * Where the column's next line breaks `want`, one line each. `boxes` are the marked boxes in the page's
- * order (`MARKED_BOXES`: the hidden ones left out), each line's text box (its rows, whole, the visible aux
- * text included) followed by its aux lines' boxes; the next line is the first line after the current one.
- * A row ends above the fade when it ends no lower than where the bottom fade starts, give or take
- * `NEXT_SLACK` and the text rect's pixel (`CUT_TOLERANCE`). And whatever `want` says, every line after
- * the next one that shows anything inside the scroller shows whole above the fade: never in part.
- */
-export function nextLineFailures(boxes: { label: string; role: string; fade?: Box["fade"]; rows?: Rect[] }[], want: NextLine): string[] {
-  const lyric = boxes.filter((box) => box.fade && box.rows && ["current", "inactive", "aux-current", "aux-inactive"].includes(box.role));
-  const at = lyric.findIndex((box) => box.role === "current");
-  if (at < 0) return ["next line: no current line in a scroller"];
-  const fade = lyric[at].fade!;
-  const shown = (row: Rect) => row.y < fade.y + fade.height && row.y + row.height > fade.y;
-  const whole = (row: Rect) => row.y + row.height <= fade.y + fade.height - fade.bottom + NEXT_SLACK + CUT_TOLERANCE;
-  // The lines after the current one: each a text box and its aux boxes, only the ones drawn in the scroller.
-  const after: { text: (typeof lyric)[number]; aux: typeof lyric }[] = [];
-  for (const box of lyric.slice(at + 1)) {
-    if (box.role === "inactive") after.push({ text: box, aux: [] });
-    else if (box.role === "aux-inactive" && after.length > 0) after[after.length - 1].aux.push(box);
-  }
-  const drawn = after.filter((line) => line.text.rows!.some(shown));
-  const out: string[] = [];
-  const [next, ...rest] = drawn;
-  if (!next) return ["next line: not drawn"];
-  if (want === "melts") {
-    const end = fade.y + fade.height;
-    if (next.text.rows!.every(whole)) out.push(`next line: ${next.text.label} fits whole, but the shot is made for one that does not`);
-    if (!next.text.rows!.some((row) => row.y + row.height <= end + CUT_TOLERANCE)) out.push(`next line: no row of ${next.text.label} shows whole`);
-    return out;
-  }
-  for (const box of [next.text, ...next.aux]) {
-    for (const row of box.rows!) {
-      if (!whole(row)) out.push(`next line: ${box.label} has a row ending ${round(row.y + row.height - (fade.y + fade.height - fade.bottom))} px into the bottom fade`);
-    }
-  }
-  if (next.aux.length !== want.aux) out.push(`next line: ${next.aux.length} aux lines shown (want ${want.aux})`);
-  for (const line of rest) {
-    if (!line.text.rows!.every(whole)) out.push(`next line: ${line.text.label}, after the next line, shows in part`);
-  }
-  return out;
-}
-
 /** The lyrics' scroller and its lines, as `LYRICS_READ` reads them (window coordinates). */
 export type LyricsRead = {
   /** The top of the lyrics' area: the panel's, or the pill's foot while it shows. */
   top: number;
-  scroller: { y: number; height: number; fadeTop: number; clear: number; power: number; clearTop: number; anchorAt: number; edge: string };
+  scroller: { y: number; height: number; fadeTop: number; clear: number; power: number; fadeBottom: number; endClear: number; endPower: number; clearTop: number; anchorAt: number; edge: string };
   lines: {
     id: string;
     active: boolean;
@@ -268,6 +218,27 @@ export function topGapFailures(read: LyricsRead): string[] {
   const gap = Math.min(...shown.map((row) => row.y)) - top;
   const most = (first.height * (LYRICS.lineHeight + LYRICS.gapEm)) / LYRICS.lineHeight + CUT_TOLERANCE;
   return gap > most ? [`lines above: ${round(gap)} px empty over the first one that shows (at most ${round(most)})`] : [];
+}
+
+/**
+ * No hole under the lyrics either (the owner's, 2026-12-24: "where is the next line?"), on every surface: with a line past
+ * the end, the last ink ends within a row and a gap of the scroller's.
+ */
+export function endGapFailures(read: LyricsRead): string[] {
+  if (!read) return [];
+  const { scroller, lines } = read;
+  const at = lines.findIndex((line) => line.active);
+  const last = lines[lines.length - 1]?.rows.at(-1);
+  const end = scroller.y + scroller.height;
+  if (at < 0 || last === undefined || last.y + last.height <= end + CUT_TOLERANCE) return [];
+  const shape = { clear: scroller.endClear, power: scroller.endPower };
+  const shown = lines
+    .slice(at)
+    .filter((line) => line.drawn)
+    .flatMap((line) => [...line.rows, ...(line.auxRows ?? [])].filter((row) => row.y + row.height <= end + CUT_TOLERANCE && fadeAlpha(end - row.y, scroller.fadeBottom, shape) >= FADED_OUT));
+  const gap = end - Math.max(...shown.map((row) => row.y + row.height));
+  const most = (last.height * (LYRICS.lineHeight + LYRICS.gapEm)) / LYRICS.lineHeight + CUT_TOLERANCE;
+  return gap > most ? [`lines below: ${round(gap)} px empty under the last one that shows (at most ${round(most)})`] : [];
 }
 
 /**

@@ -8,6 +8,7 @@ import {
   boxVerdict,
   contrastOf,
   domFailures,
+  endGapFailures,
   englishLeaks,
   firstLineFailures,
   groupFailures,
@@ -16,7 +17,6 @@ import {
   marginFailures,
   maskAlpha,
   measuredPart,
-  nextLineFailures,
   opticFailures,
   roleMin,
   rowTextFailures,
@@ -442,59 +442,12 @@ describe("o que o DOM diz", () => {
   });
 });
 
-describe("a linha seguinte da coluna", () => {
-  // The column at 380 x 600: the scroller from 90 to 445, its bottom fade 71 long (it starts at 374).
-  const fade = { y: 90, height: 355, top: 0, bottom: 71, clear: 0.6, power: 3 };
-  const rows = (y: number, n: number, h = 35.4) => Array.from({ length: n }, (_, i) => ({ x: 30, y: y + i * h, width: 300, height: h }));
-  const box = (label: string, role: string, y: number, n: number, h?: number) => ({ label, role, fade, rows: rows(y, n, h) });
-  const current = box("current", "current", 217.3, 2);
-
-  test("a_whole_next_line_and_the_line_after_it_gone_pass", () => {
-    // The reference: the next line ends 1.8 px into the ramp, the line after it is hidden (not listed).
-    expect(nextLineFailures([box("before", "inactive", 165.4, 1), current, box("next", "inactive", 304.6, 2)], { aux: 0 })).toEqual([]);
-  });
-
-  test("a_next_line_in_the_fade_fails", () => {
-    // E2's aux capture: "Grace" from 371 to 407, in the ramp; its translations, under the end.
-    const next = [box("next", "inactive", 335.8, 2), box("aux 1", "aux-inactive", 411.8, 1, 26), box("aux 2", "aux-inactive", 443.1, 1, 26)];
-    expect(nextLineFailures([current, ...next], { aux: 2 })).toEqual([
-      "next line: next has a row ending 32.6 px into the bottom fade",
-      "next line: aux 1 has a row ending 63.8 px into the bottom fade",
-      "next line: aux 2 has a row ending 95.1 px into the bottom fade",
-    ]);
-  });
-
-  test("the_aux_lines_shown_are_counted", () => {
-    const short = { ...fade, bottom: 9 };
-    const at = (b: ReturnType<typeof box>) => ({ ...b, fade: short });
-    const next = [at(box("next", "inactive", 335.8, 2)), at(box("aux 1", "aux-inactive", 411.8, 1, 26))];
-    expect(nextLineFailures([at(current), ...next], { aux: 1 })).toEqual([]);
-    expect(nextLineFailures([at(current), ...next], { aux: 2 })).toEqual(["next line: 1 aux lines shown (want 2)"]);
-  });
-
-  test("a_line_after_the_next_that_shows_in_part_fails", () => {
-    // The RTL capture of E2: the line after the next, its first row whole, its second in the ramp.
-    const lines = [current, box("next", "inactive", 286.6, 1), box("after", "inactive", 338.5, 2)];
-    expect(nextLineFailures(lines, { aux: 0 })).toEqual(["next line: after, after the next line, shows in part"]);
-  });
-
-  test("a_next_line_with_no_room_for_all_of_it_shows_the_rows_that_fit", () => {
-    // `playing-square`: a current line on three rows; the next one's third row crosses the scroller's end.
-    const tall = box("current", "current", 199.6, 3);
-    const next = (y: number, n: number) => box("next", "inactive", y, n);
-    expect(nextLineFailures([tall, next(360, 3)], "melts")).toEqual([]);
-    expect(nextLineFailures([tall], "melts")).toEqual(["next line: not drawn"]);
-    expect(nextLineFailures([tall, next(425, 2)], "melts")).toEqual(["next line: no row of next shows whole"]);
-    expect(nextLineFailures([tall, next(322, 1)], "melts")).toEqual(["next line: next fits whole, but the shot is made for one that does not"]);
-  });
-});
-
 describe("a linha de cima e a primeira linha", () => {
   // Beside the video at 960 x 600: the scroller from 160 (the panel at 118, the pill's band), its rows 35.3
   // tall, 16.4 between lines, the current line's top at 242.2 (2.75 em under the scroller's top), the top fade 18.
   const ROW = 35.3;
   const GAP = 16.4;
-  const scroller = { y: 160, height: 370, fadeTop: 18, clear: 0.6, power: 3, clearTop: 18, anchorAt: 82.2, edge: "top" };
+  const scroller = { y: 160, height: 370, fadeTop: 18, clear: 0.6, power: 3, fadeBottom: 60, endClear: 0, endPower: 1, clearTop: 18, anchorAt: 82.2, edge: "top" };
   const line = (id: string, y: number, rows: number, over: Partial<NonNullable<LyricsRead>["lines"][number]> = {}) => ({
     id,
     active: false,
@@ -558,6 +511,17 @@ describe("a linha de cima e a primeira linha", () => {
     // The song's first lines, all of them inside: nothing more to show.
     expect(topGapFailures({ top: 118, scroller: open, lines: song(118 + 100 + 4 * step) })).toEqual([]);
     expect(topGapFailures(null)).toEqual([]);
+  });
+
+  test("no_hole_under_the_lyrics_where_a_line_does_not_fit_whole", () => {
+    // The scroller ends at 530. The next line's first row fits, its second one crosses the end.
+    const song = (drawn: boolean) => [line("l1", 420, 1, { active: true }), line("l2", 420 + ROW + GAP, 2, { drawn })];
+    expect(endGapFailures({ top: 118, scroller, lines: song(true) })).toEqual([]);
+    // Hidden whole, as it was: the hole the owner saw.
+    expect(endGapFailures({ top: 118, scroller, lines: song(false) })).toEqual(["lines below: 74.7 px empty under the last one that shows (at most 52.8)"]);
+    // The song's last lines, all of them inside: nothing more to show.
+    expect(endGapFailures({ top: 118, scroller, lines: [line("l1", 200, 1, { active: true }), line("l2", 251.7, 1)] })).toEqual([]);
+    expect(endGapFailures(null)).toEqual([]);
   });
 
   test("nothing_to_say_without_a_line_above_or_one_that_does_not_fit", () => {
