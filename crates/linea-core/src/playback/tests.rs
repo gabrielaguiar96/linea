@@ -1,3 +1,4 @@
+use super::hub::ARTIST_WAIT;
 use super::*;
 use crate::lyrics::provider::{LyricsProvider, ProviderError, ProviderHit};
 use crate::lyrics::{LyricsCache, ResolutionOrigin, Resolver};
@@ -223,6 +224,27 @@ async fn unknown_track_ends_not_found() {
     let state = hub.tick(0).await;
     assert_eq!(state.lyrics.status, LyricsStatus::NotFound);
     assert!(state.lyrics.document.is_none());
+}
+
+/// A song of a card that names no artist: the player says who sings it once it is there. Until then nobody says that it
+/// has no lyrics.
+#[tokio::test(start_paused = true)]
+async fn a_track_with_no_artist_yet_waits_for_it() {
+    let (hub, fake, _dir) = hub(vec![("the cure", 200)]);
+    let nameless = NowPlaying { artist: String::new(), ..now_playing("the cure", 0, 0, true) };
+    fake.set(Some(nameless.clone()));
+    hub.tick(0).await;
+    tokio::time::sleep(ARTIST_WAIT - Duration::from_millis(100)).await;
+    assert_eq!(hub.tick(0).await.lyrics.status, LyricsStatus::Loading);
+    fake.set(Some(now_playing("the cure", 0, 0, true)));
+    hub.tick(0).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(hub.tick(0).await.lyrics.status, LyricsStatus::Found);
+    // One that never says it has none.
+    fake.set(Some(nameless));
+    hub.tick(0).await;
+    tokio::time::sleep(ARTIST_WAIT + Duration::from_millis(100)).await;
+    assert_eq!(hub.tick(0).await.lyrics.status, LyricsStatus::NotFound);
 }
 
 #[tokio::test(start_paused = true)]

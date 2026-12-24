@@ -117,6 +117,10 @@ pub struct HubOptions {
 /// later still starts the session, whose statuses replace this one.
 pub const DURATION_WAIT_MS: u64 = 5_000;
 
+/// How long a track with no artist is still loading its lyrics, before there are none to be found. Of a song of
+/// YouTube Music's Home whose card names none, the page says it ~0.7 s after the song is asked for (measured).
+pub const ARTIST_WAIT: Duration = Duration::from_millis(DURATION_WAIT_MS);
+
 /// The track being followed and its lyrics. `epoch` is bumped on every track change, under
 /// the same lock as `key`, and a resolution only lands if its epoch is still current.
 struct Current {
@@ -312,6 +316,10 @@ pub(crate) fn since(instant: Instant) -> u64 {
 /// found by "Try again", `PlaybackHub::retry_lyrics`, end the loop). Holds only a `Weak`, so a dropped
 /// hub stops it. Each result lands through `apply_resolution_to`.
 async fn resolve_with_retry(shared: Weak<Shared>, epoch: u64, request: LyricsTrackRequest) {
+    if request.artist.trim().is_empty() {
+        // Nothing is found without one. A player may say it just after the title, and then it is another track.
+        tokio::time::sleep(ARTIST_WAIT).await;
+    }
     let mut attempt = 0;
     loop {
         let Some(strong) = shared.upgrade() else { return };

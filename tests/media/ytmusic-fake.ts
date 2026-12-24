@@ -112,7 +112,7 @@ export interface PageData extends PageOptions {
   catalog: PageCatalog;
   accountName: string;
   /** The Home's shelves as the page has them at first. */
-  shelves: unknown[];
+  sections: unknown[];
   /** What it asks for the next ones with. */
   nextShelves: string | null;
   /** Every sound is also posted to the server. */
@@ -153,8 +153,39 @@ function songRow(video: PageVideo, origin: string): unknown {
   };
 }
 
+const albumPlays = (list: PageList) => ({ watchEndpoint: { ...watchOf(byId(list.videoIds[0])!).watchEndpoint, playlistId: list.id } });
+
+/** What an account's Home opens with: a grid of cards that have a title alone. `noisy`: as the page gets it. */
+function gridSection(origin: string, noisy: boolean): unknown {
+  const { videos, lists } = PAGE_CATALOG;
+  const onTap = (innertubeCommand: unknown) => ({ commandContext: { onTap: { innertubeCommand }, ...(noisy && { loggingContext: { name: ACCOUNT_NAME } }) } });
+  const page = (browseId: string, pageType: string) => ({ browseEndpoint: { browseId, browseEndpointContextSupportedConfigs: { browseEndpointContextMusicConfig: { pageType } } } });
+  const card = (title: string, video: PageVideo, to: unknown, plays: unknown) => ({
+    lockupViewModel: {
+      metadata: { lockupMetadataViewModel: { title: { content: title }, ...(noisy && { byline: { content: ACCOUNT_NAME } }) } },
+      contentImage: { thumbnailViewModel: { image: { sources: thumbnailsOf(video, origin) }, overlays: [noisy ? { thumbnailBadgeViewModel: { text: ACCOUNT_NAME } } : {}, { thumbnailHoverOverlayViewModel: { rendererContext: onTap(plays) } }] } },
+      rendererContext: onTap(to),
+      ...(noisy && { contentType: "LOCKUP_CONTENT_TYPE_SPEED_DIAL" }),
+    },
+  });
+  const songs = videos.filter((video) => video.kind === "song" && video.channel === "Linea E2E" && !video.bad).slice(0, 5);
+  const album = lists.find((list) => list.kind === "album")!;
+  const contents = [
+    ...songs.map((video) => card(video.title, video, watchOf(video), watchOf(video))),
+    card(album.title, byId(album.videoIds[0])!, page(`page-of-${album.id}`, "MUSIC_PAGE_TYPE_ALBUM"), albumPlays(album)),
+    card("Linea E2E", videos[0], page("UClinea", "MUSIC_PAGE_TYPE_ARTIST"), { watchPlaylistEndpoint: { playlistId: "RDEMlinea" } }),
+  ];
+  return { musicGridCarouselShelfViewModel: { header: { sectionHeaderViewModel: { headline: { content: GRID_TITLE } } }, contents, ...(noisy && { headerTrailingButton: { buttonViewModel: { title: ACCOUNT_NAME } } }) } };
+}
+export const GRID_TITLE = "Seleção rápida";
+const sectionOf = (shelf: unknown) => ({ musicCarouselShelfRenderer: shelf });
+/** The Home's sections, as linea-core reads them. */
+export const homeSections = (signedIn: boolean, origin: string): unknown[] => [...(signedIn ? [gridSection(origin, false)] : []), ...homeShelves(signedIn, origin).map(sectionOf)];
+const noisySections = (signedIn: boolean, origin: string): unknown[] => [...(signedIn ? [gridSection(origin, true)] : []), ...noisyShelves(signedIn, origin).map(sectionOf)];
+
 function listCard(list: PageList, origin: string): unknown {
-  const plays = { watchPlaylistEndpoint: { playlistId: list.id } };
+  // An account's albums play their list from its first song.
+  const plays = list.kind === "album" ? albumPlays(list) : { watchPlaylistEndpoint: { playlistId: list.id } };
   const page = list.kind === "album" ? "MUSIC_PAGE_TYPE_ALBUM" : "MUSIC_PAGE_TYPE_PLAYLIST";
   // A person's playlist has its owner's name under it (`noisyShelves`), which stays in the page.
   const opens = { browseEndpoint: { browseId: `page-of-${list.id}`, browseEndpointContextSupportedConfigs: { browseEndpointContextMusicConfig: { pageType: page } } } };
@@ -213,7 +244,7 @@ const contextOf = (signedIn: boolean) => ({
 });
 
 function homeAnswer(signedIn: boolean, origin: string): unknown {
-  const contents = [{ musicTastebuilderShelfRenderer: { primaryText: text("Quais artistas você ouve?") } }, ...noisyShelves(signedIn, origin).map((shelf) => ({ musicCarouselShelfRenderer: shelf }))];
+  const contents = [{ musicTastebuilderShelfRenderer: { primaryText: text("Quais artistas você ouve?") } }, ...noisySections(signedIn, origin)];
   return {
     responseContext: contextOf(signedIn),
     contents: { singleColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: { title: "Início", tabIdentifier: "FEmusic_home", endpoint: { browseEndpoint: { browseId: "FEmusic_home" } }, content: { sectionListRenderer: { contents, ...nextData(FIRST_NEXT), trackingParams: "tracking" } } } }] } },
@@ -223,7 +254,7 @@ function homeAnswer(signedIn: boolean, origin: string): unknown {
 
 /** The Home's next part. The real one has a `contents` too, with none of the shelves in it. */
 function moreAnswer(token: string, signedIn: boolean, origin: string): unknown {
-  const contents = noisyShelves(signedIn, origin, moreShelves(token, origin)).map((shelf) => ({ musicCarouselShelfRenderer: shelf }));
+  const contents = noisyShelves(signedIn, origin, moreShelves(token, origin)).map(sectionOf);
   return {
     responseContext: contextOf(signedIn),
     contents: { singleColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: {} }] } },
@@ -284,7 +315,7 @@ export function innertubeAnswer(path: string, body: { browseId?: unknown; playli
 
 /** What a page opened with `options` is given. */
 export function pageData(options: PageOptions, origin: string, reports: boolean): PageData {
-  return { ...options, catalog: PAGE_CATALOG, accountName: ACCOUNT_NAME, shelves: noisyShelves(options.signedIn, origin), nextShelves: FIRST_NEXT, reports };
+  return { ...options, catalog: PAGE_CATALOG, accountName: ACCOUNT_NAME, sections: noisySections(options.signedIn, origin), nextShelves: FIRST_NEXT, reports };
 }
 
 /** The page's own settings (`window.ytcfg`), as far as Linea may read them, and one it may not. */
@@ -308,6 +339,7 @@ const inScript = (value: unknown) => JSON.stringify(value).replaceAll("<", "\\u0
 
 const STYLE = `
   body { margin: 0; background: #030303; color: #fff; font: 14px sans-serif; }
+  ytmusic-browse-response, ytmusic-section-list-renderer { display: block; }
   ytmusic-carousel-shelf-renderer { display: block; height: 250px; }
   .player-page { transform: translateY(10px); }
   #movie_player { position: relative; width: 640px; height: 360px; background: #000; }

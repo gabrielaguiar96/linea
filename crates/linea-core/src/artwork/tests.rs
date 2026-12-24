@@ -46,8 +46,6 @@ fn ytimg_thumbnails_are_allowed_and_lookalikes_are_not() {
     assert_eq!(kind_of("https://user@i.ytimg.com/vi/x/hqdefault.jpg"), None, "no userinfo");
     assert_eq!(kind_of("https://evil.i.ytimg.com/vi/x/hqdefault.jpg"), None, "that host only");
     assert_eq!(kind_of("https://ytimg.com/vi/x/hqdefault.jpg"), None, "that host only");
-    assert!(ArtworkFetchError::NotAllowed.to_string().contains("mzstatic.com"));
-    assert!(ArtworkFetchError::NotAllowed.to_string().contains("i.ytimg.com"));
 }
 
 /// A song's square art, as YouTube Music's `music/get_queue` gives it (the fixture's own URL), is a
@@ -64,7 +62,6 @@ fn song_art_on_yt3_is_a_thumbnail_and_lookalikes_are_not() {
     assert_eq!(kind_of("https://yt3.googleusercontent.com.evil.example/a"), None);
     assert_eq!(kind_of("https://evil.yt3.googleusercontent.com/a"), None, "that host only");
     assert_eq!(kind_of("https://googleusercontent.com/a"), None, "that host only");
-    assert!(ArtworkFetchError::NotAllowed.to_string().contains("yt3.googleusercontent.com"));
 }
 
 /// The art of the Home's lists is on `lh3`: the same rule, and no other of Google's numbered hosts.
@@ -76,17 +73,16 @@ fn a_lists_art_on_lh3_is_a_thumbnail_and_its_neighbours_are_not() {
     assert_eq!(kind_of("https://lh3.googleusercontent.com.evil.example/a"), None);
 }
 
-/// Two more a real Home gave its cards' pictures on.
+/// The others a real Home gave its cards' pictures on.
 #[test]
-fn a_cards_picture_on_ggpht_or_on_music_itself_is_a_thumbnail_and_lookalikes_are_not() {
-    for host in ["yt3.ggpht.com", "music.youtube.com"] {
+fn a_cards_picture_on_ggpht_on_gstatic_or_on_music_itself_is_a_thumbnail_and_lookalikes_are_not() {
+    for host in ["yt3.ggpht.com", "music.youtube.com", "www.gstatic.com"] {
         assert_eq!(kind_of(&format!("https://{host}/a=s576")), Some(ImageKind::Thumbnail));
         assert_eq!(kind_of(&format!("http://{host}/a")), None, "https only");
         assert_eq!(kind_of(&format!("https://{host}:8443/a")), None, "no other port");
         assert_eq!(kind_of(&format!("https://user@{host}/a")), None, "no userinfo");
         assert_eq!(kind_of(&format!("https://evil.{host}/a")), None, "that host only");
         assert_eq!(kind_of(&format!("https://{host}.evil.example/a")), None);
-        assert!(ArtworkFetchError::NotAllowed.to_string().contains(host));
     }
     assert_eq!(kind_of("https://yt4.ggpht.com/a"), None);
     assert_eq!(kind_of("https://www.youtube.com/a"), None);
@@ -114,8 +110,9 @@ async fn ytimg_thumbnails_are_not_kept_on_disk() {
 #[tokio::test]
 async fn data_url_refuses_before_any_download() {
     let dir = tempfile::tempdir().unwrap();
-    let refused = artwork_data_url("https://evil.example/a.jpg", dir.path()).await;
-    assert!(matches!(refused, Err(ArtworkFetchError::NotAllowed)));
+    let refused = artwork_data_url("https://evil.example/somebody.jpg?token=1", dir.path()).await.unwrap_err();
+    assert_eq!(refused, ArtworkFetchError::NotAllowed("evil.example".into()));
+    assert_eq!(refused.to_string(), "no picture is taken from evil.example", "the host alone");
 }
 
 /// A local server answering every request with `head` + `body` as given (status line included).
@@ -290,11 +287,11 @@ async fn a_local_covers_origin_serves_covers_and_nothing_else_changes() {
     let base = serve(&[0x89, b'P', b'N', b'G', 9]).await;
     let url = format!("{base}/cover/1200x1200bb.png");
     let local = LocalImages { covers: Some(&base), thumbnails: None };
-    assert!(matches!(artwork_data_url(&url, dir.path()).await, Err(ArtworkFetchError::NotAllowed)), "without the origin, refused");
+    assert!(matches!(artwork_data_url(&url, dir.path()).await, Err(ArtworkFetchError::NotAllowed(_))), "without the origin, refused");
     let data = artwork_data_url_also(&url, dir.path(), local).await.unwrap();
     assert!(data.starts_with("data:image/png;base64,"));
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "a cover is kept on disk");
-    assert!(matches!(artwork_data_url_also("https://evil.example/a.jpg", dir.path(), local).await, Err(ArtworkFetchError::NotAllowed)));
+    assert!(matches!(artwork_data_url_also("https://evil.example/a.jpg", dir.path(), local).await, Err(ArtworkFetchError::NotAllowed(_))));
 }
 
 /// The local YouTube Music's thumbnails (the song art of the e2e's 🔍) pass on its origin, as
@@ -306,10 +303,10 @@ async fn a_local_thumbnails_origin_serves_thumbnails_kept_off_the_disk() {
     let other = serve(&[0x89, b'P', b'N', b'G', 8]).await;
     let url = format!("{base}/yt3/lineasong01=w544-h544-l90-rj");
     let local = LocalImages { covers: Some(&other), thumbnails: Some(&base) };
-    assert!(matches!(artwork_data_url(&url, dir.path()).await, Err(ArtworkFetchError::NotAllowed)), "without the origin, refused");
+    assert!(matches!(artwork_data_url(&url, dir.path()).await, Err(ArtworkFetchError::NotAllowed(_))), "without the origin, refused");
     let data = artwork_data_url_also(&url, dir.path(), local).await.unwrap();
     assert!(data.starts_with("data:image/png;base64,"));
     assert_eq!(std::fs::read_dir(dir.path()).map(|d| d.count()).unwrap_or(0), 0, "a thumbnail stays in memory");
     let elsewhere = LocalImages { covers: None, thumbnails: Some(&other) };
-    assert!(matches!(artwork_data_url_also(&url, dir.path(), elsewhere).await, Err(ArtworkFetchError::NotAllowed)));
+    assert!(matches!(artwork_data_url_also(&url, dir.path(), elsewhere).await, Err(ArtworkFetchError::NotAllowed(_))));
 }

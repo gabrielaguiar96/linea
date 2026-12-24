@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::home::{shelves, HomeItem, HomeShelf, Opens};
+use super::home::{sections, shelves, HomeItem, HomeShelf, Opens, Section};
 use super::music::*;
 use super::radio::songs;
 use super::videos::*;
@@ -670,7 +670,7 @@ fn shelf_with(title: &str, cards: Vec<serde_json::Value>) -> serde_json::Value {
 fn account_card(title: &str) -> serde_json::Value {
     let home = json(HOME_ACCOUNT);
     let sections = home.pointer("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents").unwrap();
-    let mut cards = sections.as_array().unwrap().iter().flat_map(|section| section["musicCarouselShelfRenderer"]["contents"].as_array().unwrap());
+    let mut cards = sections.as_array().unwrap().iter().flat_map(|section| section["musicCarouselShelfRenderer"]["contents"].as_array().into_iter().flatten());
     cards.find(|card| card["musicTwoRowItemRenderer"]["title"]["runs"][0]["text"] == title).unwrap_or_else(|| panic!("no card {title}")).clone()
 }
 
@@ -711,31 +711,43 @@ fn the_signed_out_home_has_songs_and_playlists() {
 fn an_accounts_home_keeps_what_plays_and_drops_the_rest() {
     let home = shelves(&json(HOME_ACCOUNT)).unwrap();
     let titles: Vec<&str> = home.iter().map(|shelf| shelf.title.as_str()).collect();
-    assert_eq!(titles, ["Ouça de novo", "Mixes para você", "Suas playlists", "Vídeos para você"], "the shelves of artists and podcasts end empty and go");
+    assert_eq!(titles, ["Seleção rápida", "Ouça de novo", "Mixes para você", "Suas playlists", "Vídeos para você"], "the shelves of artists and podcasts end empty and go");
     let song = |id: &str| Opens::Video { video_id: id.into(), kind: ResultKind::Song };
     let collection = |id: &str| Opens::Collection { id: id.into() };
     let cards = |shelf: &HomeShelf| shelf.items.iter().map(|item| (item.opens.clone(), item.title.clone(), item.detail.clone())).collect::<Vec<_>>();
     let card = |opens: Opens, title: &str, detail: &str| (opens, title.to_string(), detail.to_string());
+    let clip = |id: &str| Opens::Video { video_id: id.into(), kind: ResultKind::Video };
     assert_eq!(
         cards(&home[0]),
+        [
+            card(song("inventsong3"), "Vento de Areia", ""),
+            card(clip("inventclip2"), "Vento de Areia (Clipe)", ""),
+            card(collection("OLAK5uy_invented002"), "Casa de Sal", ""),
+            card(collection("RDTMAK5uy_invented002"), "Mix da manhã", ""),
+        ],
+        "the grid's cards have a title alone, and its artist is left out"
+    );
+    assert_eq!(home[0].items[0].thumbnail_url.as_deref(), Some("https://yt3.googleusercontent.com/song-inventsong3=w226-h226-l90-rj"));
+    assert_eq!(
+        cards(&home[1]),
         [
             card(song("inventsong1"), "Janela Acesa", "Marés de Vidro"),
             card(song("inventsong2"), "Trem das Nuvens", "Lia Quintal e Os Faróis"),
             card(collection("OLAK5uy_invented001"), "Estação Clara", "Álbum • Lia Quintal"),
+            card(collection("OLAK5uy_invented003"), "Mapa do Farol", "Álbum • Lia Quintal"),
         ]
     );
     assert_eq!(
-        cards(&home[1]),
+        cards(&home[2]),
         [
             card(collection("RDTMAK5uy_invented001"), "Mix de foco", "Marés de Vidro, Lia Quintal e outros"),
             card(collection("RDAMVMinventsong1"), "Mix de Janela Acesa", "Mix • YouTube Music"),
         ],
         "a mix with a page of its own, and one that only plays"
     );
-    assert_eq!(cards(&home[2]), [card(collection("PLinvented001"), "Domingo devagar", "Playlist • 12 músicas")]);
-    let clip = Opens::Video { video_id: "inventclip1".into(), kind: ResultKind::Video };
-    assert_eq!(cards(&home[3]), [card(clip, "Janela Acesa (Ao Vivo)", "Marés de Vidro")], "the episode beside it is left out");
-    assert_eq!(home[3].items[0].thumbnail_url.as_deref(), Some("https://i.ytimg.com/vi/inventclip1/hqdefault.jpg"));
+    assert_eq!(cards(&home[3]), [card(collection("PLinvented001"), "Domingo devagar", "Playlist • 12 músicas")]);
+    assert_eq!(cards(&home[4]), [card(clip("inventclip1"), "Janela Acesa (Ao Vivo)", "Marés de Vidro")], "the episode beside it is left out");
+    assert_eq!(home[4].items[0].thumbnail_url.as_deref(), Some("https://i.ytimg.com/vi/inventclip1/hqdefault.jpg"));
 }
 
 #[test]
@@ -781,6 +793,14 @@ fn a_collection_without_a_play_button_is_left_out() {
     assert_eq!(home[0].items.iter().map(|item| item.title.as_str()).collect::<Vec<_>>(), ["Domingo devagar"]);
 }
 
+/// The song of a card with no second line has no artist, which is not an empty one: the player takes the page's.
+#[test]
+fn a_song_whose_card_names_no_artist_has_none_yet() {
+    let song = |shelf: usize| shelves(&json(HOME_ACCOUNT)).unwrap()[shelf].items[0].clone().song().unwrap();
+    assert_eq!((song(0).title.as_deref(), song(0).channel), (Some("Vento de Areia"), None));
+    assert_eq!(song(1).channel.as_deref(), Some("Marés de Vidro"));
+}
+
 /// A card that names no video opens nothing: it is one the parser does not know, not a video.
 #[test]
 fn a_card_with_an_empty_video_id_is_not_a_video() {
@@ -795,10 +815,34 @@ fn a_card_with_an_empty_video_id_is_not_a_video() {
 fn the_home_keeps_its_wire_names() {
     let home = shelves(&json(HOME_ACCOUNT)).unwrap();
     let wire = serde_json::to_value(&home).unwrap();
-    assert_eq!(wire[0]["items"][0]["opens"], serde_json::json!({"type": "video", "videoId": "inventsong1", "kind": "song"}));
-    assert_eq!(wire[0]["items"][2]["opens"], serde_json::json!({"type": "collection", "id": "OLAK5uy_invented001"}));
-    assert!(wire[0]["items"][0]["thumbnailUrl"].is_string());
+    assert_eq!(wire[1]["items"][0]["opens"], serde_json::json!({"type": "video", "videoId": "inventsong1", "kind": "song"}));
+    assert_eq!(wire[1]["items"][2]["opens"], serde_json::json!({"type": "collection", "id": "OLAK5uy_invented001"}));
+    assert!(wire[1]["items"][0]["thumbnailUrl"].is_string());
     assert_eq!(serde_json::from_value::<Vec<HomeShelf>>(wire).unwrap(), home);
+}
+
+#[test]
+fn what_a_home_is_made_of_is_said_in_types_and_counts_alone() {
+    let answer = json(HOME_ACCOUNT);
+    let made = sections(&answer);
+    let kept: usize = shelves(&answer).unwrap().iter().map(|shelf| shelf.items.len()).sum();
+    let plays = |section: &Section| section.cards.iter().filter(|(card, _)| card.ends_with(" plays")).map(|(_, n)| n).sum::<usize>();
+    assert_eq!(made.iter().map(plays).sum::<usize>(), kept);
+    assert!(made[0].cards.keys().all(|card| card.split(' ').count() == 3), "{:?}", made[0]);
+    // Of a card with a name where a type goes, and of a picture's address, nothing more is said.
+    let item = |id: &str, url: &str| serde_json::json!({"musicTwoRowItemRenderer": {"title": {"runs": [{"text": "Somebody"}]},
+        "navigationEndpoint": {"watchEndpoint": {"videoId": id, "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_ATV"}}}},
+        "thumbnailRenderer": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [{"url": url, "width": 9, "height": 9}]}}}}});
+    let mut answer = json(HOME_ACCOUNT);
+    *answer.pointer_mut("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents").unwrap() = serde_json::json!([
+        {"musicCarouselShelfRenderer": {"contents": [item("x1", "https://www.gstatic.com/a"), item("x2", "https://new.example/somebody"), {"Some Body": {}}]}},
+        {"musicImmersiveCarouselShelfRenderer": {}},
+    ]);
+    let made = serde_json::to_value(sections(&answer)).unwrap();
+    assert_eq!(made, serde_json::json!([
+        {"section": "musicCarouselShelfRenderer", "cards": {"musicTwoRowItemRenderer MUSIC_VIDEO_TYPE_ATV plays": 2, "other nowhere unknown": 1}, "pictures": {"www.gstatic.com": 1, "new.example refused": 1}},
+        {"section": "musicImmersiveCarouselShelfRenderer", "cards": {}, "pictures": {}},
+    ]));
 }
 
 #[test]
