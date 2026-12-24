@@ -4,9 +4,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { run } from "../../tools/linea-ctl";
 import { startLyricsFake } from "./lyrics-fake";
+import { okWith } from "./ctl-ok";
 
-const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
+const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
 const ctl = (...argv: string[]) => run(argv, { port });
+/** `ctl` that must work: a failure says the app's answer. */
+const ctlOk = okWith(ctl);
 
 type State = { activeLine: number | null; lyrics: { status: string }; artwork?: { status: string; url: string | null } };
 const state = async () => (await ctl("state")).output as State;
@@ -87,7 +90,7 @@ describe.if(process.env.LINEA_E2E === "1")("base, in the background", () => {
   }, 20_000);
 
   test("an action with nothing playing is refused", async () => {
-    expect((await ctl("fake", "--clear")).code).toBe(0);
+    await ctlOk("fake", "--clear");
     const refused = await ctl("action", "pause");
     expect(refused.code).toBe(1);
     expect(refused.output).toEqual({ error: "not applied" });

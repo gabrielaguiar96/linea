@@ -66,9 +66,9 @@ jobs:
       LINEA_E2E: "1"
       LINEA_E2E_PLAYER: "1"
       LINEA_YT_FAKE: "1"
-      LINEA_LRCLIB_URL: http://127.0.0.1:47913
-      LINEA_NETEASE_URL: http://127.0.0.1:47913
-      LINEA_INNERTUBE_URL: http://127.0.0.1:47914
+      LINEA_LRCLIB_URL: http://127.0.0.1:17913
+      LINEA_NETEASE_URL: http://127.0.0.1:17913
+      LINEA_INNERTUBE_URL: http://127.0.0.1:17914
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@master
@@ -97,9 +97,9 @@ jobs:
       LINEA_E2E: "1"
       LINEA_E2E_PLAYER: "1"
       LINEA_YT_FAKE: "1"
-      LINEA_LRCLIB_URL: http://127.0.0.1:47913
-      LINEA_NETEASE_URL: http://127.0.0.1:47913
-      LINEA_INNERTUBE_URL: http://127.0.0.1:47914
+      LINEA_LRCLIB_URL: http://127.0.0.1:17913
+      LINEA_NETEASE_URL: http://127.0.0.1:17913
+      LINEA_INNERTUBE_URL: http://127.0.0.1:17914
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@master
@@ -109,6 +109,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile && bun run build
       - run: cargo build -p linea --features control,tauri/custom-protocol
+      - name: A background run never goes on without its watch
+        run: bun test scripts/macos/watch.test.ts
       # A CI machine: the app's window may open here (never on a developer's desktop).
       - name: Player end-to-end (the app's window on the CI machine, fake player and searches)
         timeout-minutes: 20
@@ -122,9 +124,9 @@ jobs:
       LINEA_E2E: "1"
       LINEA_E2E_PLAYER: "1"
       LINEA_YT_FAKE: "1"
-      LINEA_LRCLIB_URL: http://127.0.0.1:47913
-      LINEA_NETEASE_URL: http://127.0.0.1:47913
-      LINEA_INNERTUBE_URL: http://127.0.0.1:47914
+      LINEA_LRCLIB_URL: http://127.0.0.1:17913
+      LINEA_NETEASE_URL: http://127.0.0.1:17913
+      LINEA_INNERTUBE_URL: http://127.0.0.1:17914
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@master

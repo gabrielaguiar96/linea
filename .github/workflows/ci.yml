@@ -45,7 +45,7 @@ jobs:
         run: |
           cargo build -p linea --release
           # One command, the last: with `bash -e`, a `!` command in the middle never fails the step.
-          ! grep -a -q -e "__linea_control" -e "LINEA_LRCLIB_URL" -e "LINEA_NETEASE_URL" -e "LINEA_ITUNES_URL" -e "LINEA_SYNC_OFFLINE" -e "gate-record" -e "LINEA_INNERTUBE_URL" -e "LINEA_YT_FAKE" -e "yt-fake" -e "openedUrls" -e "linea-identity-probe" -e "yt-identity" -e "LINEA_CONTROL_PORT" target/release/linea
+          ! grep -a -q -e "__linea_control" -e "LINEA_LRCLIB_URL" -e "LINEA_NETEASE_URL" -e "LINEA_ITUNES_URL" -e "LINEA_SYNC_OFFLINE" -e "gate-record" -e "LINEA_INNERTUBE_URL" -e "LINEA_YT_FAKE" -e "yt-fake" -e "openedUrls" -e "resizeHeld" -e "linea-identity-probe" -e "yt-identity" -e "LINEA_CONTROL_PORT" -e "LINEA_BACKGROUND" target/release/linea
 
   app-linux:
     runs-on: ubuntu-24.04
@@ -69,8 +69,8 @@ jobs:
         env:
           LINEA_E2E: "1"
           LINEA_SHOT: shot.png
-          LINEA_LRCLIB_URL: http://127.0.0.1:47912
-          LINEA_NETEASE_URL: http://127.0.0.1:47912
+          LINEA_LRCLIB_URL: http://127.0.0.1:17912
+          LINEA_NETEASE_URL: http://127.0.0.1:17912
         run: sh scripts/headless/run-linux.sh "bun test tests/e2e"
       # Its own app instance: the lyric sources are a local fake for the app's whole life, so the
       # MPRIS test's time limit measures the app, not the network.
@@ -78,8 +78,8 @@ jobs:
         env:
           LINEA_E2E: "1"
           LINEA_E2E_MEDIA: "1"
-          LINEA_LRCLIB_URL: http://127.0.0.1:47911
-          LINEA_NETEASE_URL: http://127.0.0.1:47911
+          LINEA_LRCLIB_URL: http://127.0.0.1:17911
+          LINEA_NETEASE_URL: http://127.0.0.1:17911
         run: sh scripts/headless/run-linux.sh "bun test tests/e2e/media.e2e.test.ts"
       - uses: actions/upload-artifact@v6
         if: always()
@@ -132,8 +132,8 @@ jobs:
           LINEA_E2E_SYNC: "1"
           # The player's video test plays `lineasyncfx` on the fake player.
           LINEA_YT_FAKE: "1"
-          LINEA_LRCLIB_URL: http://127.0.0.1:47910
-          LINEA_NETEASE_URL: http://127.0.0.1:47910
+          LINEA_LRCLIB_URL: http://127.0.0.1:17910
+          LINEA_NETEASE_URL: http://127.0.0.1:17910
           LINEA_SHOT: sync-shot.png
         run: sh scripts/headless/run-linux.sh "bun test tests/e2e/sync.e2e.test.ts"
       - uses: actions/cache/save@v5

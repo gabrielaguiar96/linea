@@ -15,9 +15,12 @@ use tauri::{AppHandle, Manager};
 use crate::app_state::{now_ms, AppContext};
 use crate::control::local_audio::GivenAudio;
 use crate::player::commands::{add_result, choose, queue, search, set_mode};
+use crate::window_size::Size;
 
 pub const PREFIX: &str = "/__linea_control/";
-pub const DEFAULT_PORT: u16 = 47900;
+/// Under the ports a system hands out to outgoing connections (Linux from 32768, macOS and Windows from 49152): one
+/// of those, alive or in TIME_WAIT, holds its port and the app could not listen on it (`scripts/ports.test.ts`).
+pub const DEFAULT_PORT: u16 = 17900;
 /// How long `dom`, `click` and `eval` wait for the page to answer: only a guard against a page that
 /// never will. A page starved of CPU on a loaded machine can take seconds to run the script, and
 /// it still runs it (a click lands then): giving up earlier reported a failure for a click that
@@ -54,14 +57,21 @@ pub enum ControlRequest {
     /// The window's logical size, and whether it is visible and minimized.
     WindowGet,
     WindowSet { width: u32, height: u32 },
-    /// Resizes as the person dragging the border does: the button counts as held (`pointer::held`) until
-    /// the page has seen the new size, then as released.
+    /// Resizes as the person dragging the border does: the border counts as held (`pointer::held`) until
+    /// the window has the new size, then as released.
     WindowDrag { width: u32, height: u32 },
+    /// Puts the window's top left corner there, in logical pixels, as the person moving it does.
+    WindowMove { x: i32, y: i32 },
     /// Hides the window through `hide_main`, the close button's path.
     WindowHide,
+    /// Shows it through `show_main`, the tray's path.
+    WindowShow,
     /// Minimizes the window as the person's minimize does: nothing tells the player, which learns it
     /// from the ticker's watch of the window, as for any change the OS makes.
     WindowMinimize,
+    /// Whether `resize_window` is held, and the hold itself (`hold.rs`); `None` lets go.
+    HoldGet,
+    HoldSet(Option<super::hold::At>),
     /// The YouTube Music search (`player_search`).
     PlayerSearch(String),
     /// A change to the queue, through `player_queue`'s own path (a play pauses the system player first).
@@ -87,13 +97,14 @@ pub enum RouteError {
     BadRequest(String),
 }
 
-/// `{width, height}` resizes; `{drag: {width, height}}` resizes with the mouse button held; `{hide: true}` hides; `{minimize: true}` minimizes. Anything else,
-/// `{"width":420}`, `{"hide":false}` and `{"minimize":false}` included, is a bad request.
+/// `{width, height}` resizes; `{drag: {width, height}}` resizes with the border held; `{at: {x, y}}` moves; `{hide: true}` hides and `{hide: false}` shows; `{minimize: true}` minimizes. Anything else,
+/// `{"width":420}` and `{"minimize":false}` included, is a bad request.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum WindowBody {
     Resize { width: u32, height: u32 },
     Drag { drag: DragBody },
+    Move { at: MoveBody },
     Hide { hide: bool },
     Minimize { minimize: bool },
 }
@@ -102,6 +113,12 @@ enum WindowBody {
 struct DragBody {
     width: u32,
     height: u32,
+}
+
+#[derive(Deserialize)]
+struct MoveBody {
+    x: i32,
+    y: i32,
 }
 
 #[derive(Deserialize)]
@@ -169,11 +186,14 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
         ("POST", Some("window")) => match serde_json::from_str(body).map_err(bad)? {
             WindowBody::Resize { width, height } => Ok(ControlRequest::WindowSet { width, height }),
             WindowBody::Drag { drag } => Ok(ControlRequest::WindowDrag { width: drag.width, height: drag.height }),
+            WindowBody::Move { at } => Ok(ControlRequest::WindowMove { x: at.x, y: at.y }),
             WindowBody::Hide { hide: true } => Ok(ControlRequest::WindowHide),
-            WindowBody::Hide { hide: false } => Err(RouteError::BadRequest("only {\"hide\": true} hides the window".into())),
+            WindowBody::Hide { hide: false } => Ok(ControlRequest::WindowShow),
             WindowBody::Minimize { minimize: true } => Ok(ControlRequest::WindowMinimize),
             WindowBody::Minimize { minimize: false } => Err(RouteError::BadRequest("only {\"minimize\": true} minimizes the window".into())),
         },
+        ("GET", Some("hold")) => Ok(ControlRequest::HoldGet),
+        ("POST", Some("hold")) => serde_json::from_str(body).map(ControlRequest::HoldSet).map_err(bad),
         ("POST", Some("player/search")) => serde_json::from_str::<SearchBody>(body).map(|b| ControlRequest::PlayerSearch(b.query)).map_err(bad),
         ("POST", Some("player/queue")) => serde_json::from_str::<QueueOp>(body).map(ControlRequest::PlayerQueue).map_err(bad),
         ("POST", Some("player/add")) => {
@@ -190,17 +210,19 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
     }
 }
 
-/// Start the endpoint on `127.0.0.1:$LINEA_CONTROL_PORT` (default 47900) in its own thread.
-pub fn start(app: AppHandle) {
-    let port = std::env::var("LINEA_CONTROL_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT);
+/// Takes `127.0.0.1:$LINEA_CONTROL_PORT` (default 17900), before the app exists: a control build nobody can control
+/// ends there (`run`), instead of living until its runner gives up on it.
+pub fn listen() -> std::io::Result<tiny_http::Server> {
+    listen_on(std::env::var("LINEA_CONTROL_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT))
+}
+
+pub(super) fn listen_on(port: u16) -> std::io::Result<tiny_http::Server> {
+    tiny_http::Server::http(("127.0.0.1", port)).map_err(|error| std::io::Error::other(format!("the control server cannot listen on 127.0.0.1:{port}: {error}")))
+}
+
+/// Answers `server`'s requests in its own thread.
+pub fn start(app: AppHandle, server: tiny_http::Server) {
     std::thread::spawn(move || {
-        let server = match tiny_http::Server::http(("127.0.0.1", port)) {
-            Ok(server) => server,
-            Err(error) => {
-                eprintln!("linea control: cannot listen on {port}: {error}");
-                return;
-            }
-        };
         for mut request in server.incoming_requests() {
             let mut body = String::new();
             let _ = request.as_reader().read_to_string(&mut body);
@@ -267,10 +289,21 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             crate::player::window::hide_main(app);
             (204, String::new())
         }
+        Ok(ControlRequest::WindowShow) => {
+            crate::player::window::show_main(app);
+            (204, String::new())
+        }
+        // The window would go to the person's Dock, where its tile is not transparent.
+        Ok(ControlRequest::WindowMinimize) if crate::window::out_of_sight() => (409, r#"{"error":"a background run never minimizes"}"#.into()),
         Ok(ControlRequest::WindowMinimize) => match app.get_webview_window("main").map(|w| w.minimize()) {
             Some(Ok(())) => (204, String::new()),
             _ => (500, r#"{"error":"window not minimized"}"#.into()),
         },
+        Ok(ControlRequest::HoldGet) => (200, serde_json::json!({ "resizeHeld": super::hold::held() }).to_string()),
+        Ok(ControlRequest::HoldSet(at)) => {
+            super::hold::set(at);
+            (204, String::new())
+        }
         Ok(ControlRequest::PlayerSearch(query)) => match tauri::async_runtime::block_on(search(&context, &query)) {
             Ok(results) => (200, serde_json::json!({ "results": results }).to_string()),
             Err(code) => (502, serde_json::json!({ "error": code }).to_string()),
@@ -293,11 +326,18 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             if crate::pointer::held::during(|| set_window_size(app, width, height)) {
                 (204, String::new())
             } else {
-                (500, r#"{"error":"the page did not follow the drag (is the YouTube mode open, at another size?)"}"#.into())
+                (500, r#"{"error":"the window took no other size (is it at this one already?)"}"#.into())
+            }
+        }
+        Ok(ControlRequest::WindowMove { x, y }) => {
+            if app.get_webview_window("main").is_some_and(|w| w.set_position(tauri::LogicalPosition::new(x, y)).is_ok()) {
+                (204, String::new())
+            } else {
+                (500, r#"{"error":"window not moved"}"#.into())
             }
         }
         Ok(ControlRequest::WindowSet { width, height }) => {
-            if set_window_size(app, width, height) {
+            if app.get_webview_window("main").is_some_and(|w| crate::window_size::give(&w.as_ref().window(), Size { width: width.into(), height: height.into() }).is_ok()) {
                 (204, String::new())
             } else {
                 (500, r#"{"error":"window not resized"}"#.into())

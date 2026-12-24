@@ -4,9 +4,9 @@ import { anchorScrollTop, middleAnchor } from "../lib/playingLayout";
 import { SYNC_PILL_BAND } from "../lib/syncPill";
 import {
   type Rect,
+  BELOW_TYPE,
   BESIDE_BOTTOM,
   BESIDE_PILL_TOP,
-  BESIDE_TOP,
   EMPTY_BAND_MAX,
   PLAYER_DEFAULT_SIZE,
   PLAYER_MIN_SIZE,
@@ -17,6 +17,7 @@ import {
   WINDOW_RADIUS,
   belowMinHeight,
   besideHeight,
+  besideTopEm,
   isBeside,
   lyricsAnchor,
   lyricsAnchorEdge,
@@ -325,23 +326,27 @@ describe("player layout", () => {
   });
 
   test("beside_the_current_line_rests_two_lines_under_the_pill", () => {
-    // Its top from the window's top, against the drawings (lote 3): 182 at 960 × 480, 231 at 960 × 600, 369
-    // at 1440 × 900. Two one-row lines and their gaps are 3.46 em: they always fit above it.
+    // Its top from the window's top, against the drawings (lote 3): 182 at 960 × 480, 207 at 799 × 423, 231 at
+    // 960 × 600, 369 at 1440 × 900. Two one-row lines and their gaps are 3.46 em: they always fit above it.
     const fromTop = (width: number, height: number) => {
       const layout = playerLayout(width, height);
       const scroller = layout.panel.height - SYNC_PILL_BAND;
       expect(lyricsAnchorEdge(layout)).toBe("top");
       return layout.panel.y + SYNC_PILL_BAND + lyricsAnchor(layout) * scroller;
     };
-    for (const [width, height, drawn, off] of [[960, 480, 182, 14], [960, 600, 231, 14], [1440, 900, 369, 30]] as const) {
+    for (const [width, height, drawn, off] of [[960, 480, 182, 14], [799, 423, 207, 14], [960, 600, 231, 14], [1440, 900, 369, 30]] as const) {
       expect({ width, near: Math.abs(fromTop(width, height) - drawn) <= off, at: fromTop(width, height) }).toMatchObject({ width, near: true });
     }
     for (const [width, height] of grid()) {
       const layout = playerLayout(width, height);
       if (layout.mode !== "beside") continue;
       const above = lyricsAnchor(layout) * (layout.panel.height - SYNC_PILL_BAND);
-      expect({ size: [width, height], two: above >= BESIDE_TOP.minEm * lyricsText(layout).fontPx - 0.01 }).toEqual({ size: [width, height], two: true });
+      expect({ size: [width, height], two: above >= besideTopEm(layout.panel.width) * lyricsText(layout).fontPx - 0.01 }).toEqual({ size: [width, height], two: true });
     }
+    // The narrow panel's lines wrap: a one-row line and a two-row one with their gaps fit at 799, two on two at 760.
+    expect(besideTopEm(playerLayout(960, 480).panel.width)).toBe(3.5);
+    expect(besideTopEm(playerLayout(799, 423).panel.width)).toBeGreaterThanOrEqual(3 * LYRICS.lineHeight + 2 * LYRICS.gapEm);
+    expect(besideTopEm(playerLayout(760, 423).panel.width)).toBeGreaterThanOrEqual(4 * LYRICS.lineHeight + 2 * LYRICS.gapEm);
     // Below, the panel is under the video: the current line's middle rests mid-panel, as in the column.
     expect(lyricsAnchor(playerLayout(520, 700))).toBe(0.5);
     expect(lyricsAnchor(playerLayout(480, 536))).toBe(0.5);
@@ -379,14 +384,17 @@ describe("player layout", () => {
     // 520 x 700: the strip's text at x 16 (the strip's own), and the lyrics too, on both sides; the type
     // from the window's 520, as before.
     expect(lyricsText(playerLayout(520, 700))).toEqual({ padX: 16, fontPx: 24 });
-    // 480 x 536: the strip from x 0 pads its text to 16; the lyrics match it (the strip's `text`).
-    expect(lyricsText(playerLayout(480, 536))).toEqual({ padX: 16, fontPx: 24 });
+    // 480 x 536: the strip from x 0 pads its text to 16; the lyrics match it (the strip's `text`). The type
+    // gives way to the 146 px panel.
+    expect(lyricsText(playerLayout(480, 536))).toEqual({ padX: 16, fontPx: 22.127659574468083 });
     // 750 x 580, shorter than its 689: the video (and the strip) start at x 103; the lyrics take that column,
     // but the type still comes from the window's 750 (R16), as the panel is the window's width below.
     const short = playerLayout(750, 580);
     expect(short.strip.x).toBe(103);
     expect(short.panel.width).toBe(750);
-    expect(lyricsText(short)).toEqual({ padX: 103, fontPx: (24 * 750) / 520 });
+    expect(lyricsText(short).padX).toBe(103);
+    // Tall enough, the type is the window's 750 alone.
+    expect(lyricsText(playerLayout(750, 800)).fontPx).toBeCloseTo((24 * 750) / 520, 6);
     // Beside: 16 px into the panel; the type 28 at the drawing's 960 × 480 (a 346 px panel), and in
     // proportion to the panel's width on either side of it, never under 24; in the stack, 28 at ~320.
     expect(lyricsText(playerLayout(960, 480))).toEqual({ padX: LYRICS.youtubePadX, fontPx: 28 });
@@ -458,6 +466,21 @@ describe("player layout", () => {
     for (const width of [760, 800, 830, 832]) {
       expect(playerLayout(width, 423)).toMatchObject({ mode: "beside", video: { x: 16, width: 480 }, text: { left: 16, right: 496 } });
     }
+  });
+
+  test("below_the_line_before_and_the_next_fit_with_the_current_one", () => {
+    // The current line's middle mid-scroller: over it and under it, half its row, a gap and a whole row.
+    for (let width = 480; width < 760; width += 1) {
+      for (const height of [belowMinHeight(width), belowMinHeight(width) + 40, belowMinHeight(width) + 200]) {
+        const layout = playerLayout(width, height);
+        const { fontPx } = lyricsText(layout);
+        const half = (layout.panel.height - SYNC_PILL_BAND) / 2;
+        expect({ width, height, fits: (LYRICS.lineHeight * 1.5 + LYRICS.gapEm) * fontPx <= half }).toEqual({ width, height, fits: true });
+        expect(fontPx).toBeGreaterThanOrEqual(BELOW_TYPE.minPx);
+      }
+    }
+    // Dragged shorter than it fits, the type stops at its least.
+    expect(lyricsText(playerLayout(480, 423)).fontPx).toBe(BELOW_TYPE.minPx);
   });
 
   test("the_line_above_shows_its_rows_that_fit_and_beside_never_vanishes", () => {

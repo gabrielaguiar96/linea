@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { startLrclibFake } from "./lrclib-fake";
 
-const PORT = 47931;
+const PORT = 17931;
 const fake = startLrclibFake(PORT, [
   { title: "Plain", artist: "A", durationMs: 1000, lrc: "" },
   { title: "Photo", artist: "B", durationMs: 1000, lrc: "", coverFile: "tests/fixtures/covers/dirty-wings.jpg" },

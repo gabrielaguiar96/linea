@@ -17,6 +17,12 @@ export function DOM_FACTS(facts: readonly DomFact[]): string {
 })`;
 }
 
+/** Every search result's title and detail line that is wider than its room (`RowText`): what spills past the row's text. */
+export const ROW_TEXTS = `Array.from(document.querySelectorAll(".row__title, .row__detail")).map((el) => ({
+  text: (el.textContent ?? "").replace(/\\s+/g, " ").trim(),
+  over: el.scrollWidth - el.clientWidth,
+}))`;
+
 /**
  * Starts reading the backdrop's layers every 4 ms into the page (`LookSample`), dropping any earlier reads;
  * `LOOK_SAMPLES` stops and takes them. Read in the page, so the reads keep the fade's own clock.
@@ -163,7 +169,7 @@ export const MARKED_BOXES = `(() => {
     const scroller = el.closest("[data-fade-top]");
     const sr = scroller && scroller.getBoundingClientRect();
     out.push({
-      fade: scroller ? { y: sr.y, height: sr.height, top: +scroller.dataset.fadeTop, bottom: +scroller.dataset.fadeBottom, clear: +scroller.dataset.fadeClear, power: +scroller.dataset.fadePower } : undefined,
+      fade: scroller ? { y: sr.y, height: sr.height, top: +scroller.dataset.fadeTop, bottom: +scroller.dataset.fadeBottom, clear: +scroller.dataset.fadeClear, power: +scroller.dataset.fadePower, end: { clear: +(scroller.dataset.fadeEndClear ?? scroller.dataset.fadeClear), power: +(scroller.dataset.fadeEndPower ?? scroller.dataset.fadePower) } } : undefined,
       label: el.getAttribute("data-contrast") + ":" + text + "#" + i,
       role: el.getAttribute("data-contrast"),
       floors: el.closest("[data-floors]")?.getAttribute("data-floors") ?? undefined,
@@ -248,28 +254,33 @@ export const LYRICS_READ = `(() => {
 })()`;
 
 /**
- * The YouTube mode beside the video (`PlayerBoxes`), for `centredFailures`: the window's height and the rects
- * of the top bar, the video's box, the strip, the panel, the lyrics' scroller and the sync pill in it (`null`
- * where absent). `null` when the surface is not the YouTube mode beside the video.
+ * The YouTube mode, beside the video or below it, and the regular window side by side (`PlayerBoxes`), for
+ * `emptyBandFailures`: the window's size and the rects of the top bar, the video or the cover, the block under
+ * it, the lyrics' panel, their scroller and the sync pill (`null` where absent). `null` on another surface.
  */
 export const PLAYER_BOXES = `(() => {
-  const surface = document.querySelector("[data-player-layout]");
-  if (!surface || surface.getAttribute("data-player-layout") !== "beside") return null;
   const rect = (selector) => {
     const el = document.querySelector(selector);
     if (!el) return null;
     const b = el.getBoundingClientRect();
     return { x: b.x, y: b.y, width: b.width, height: b.height };
   };
-  return {
-    height: window.innerHeight,
-    header: rect(".yt__top"),
-    video: rect(".yt .frame"),
-    strip: rect(".yt__strip"),
-    panel: rect(".yt__panel"),
-    scroller: rect(".yt__panel [data-lyrics-scroller]"),
-    pill: rect(".yt__panel [data-sync-status]"),
-  };
+  const size = { width: window.innerWidth, height: window.innerHeight };
+  const surface = document.querySelector("[data-player-layout]");
+  if (surface) {
+    return {
+      layout: surface.getAttribute("data-player-layout"),
+      ...size,
+      header: rect(".yt__top"),
+      top: rect(".yt .frame"),
+      foot: rect(".yt__strip"),
+      panel: rect(".yt__panel"),
+      scroller: rect(".yt__panel [data-lyrics-scroller]"),
+      pill: rect(".yt__panel [data-sync-status]"),
+    };
+  }
+  if (!document.querySelector(".ptc__cover")) return null;
+  return { layout: "wide", ...size, header: rect("[data-regular-chrome]"), top: rect(".ptc__cover"), foot: rect(".ptc__meta"), panel: rect(".ptc__body"), scroller: null, pill: null };
 })()`;
 
 /**

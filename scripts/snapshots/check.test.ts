@@ -1,15 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import {
+  emptyBandFailures,
   type Box,
   type LookSample,
   type LyricsRead,
   aboveLineFailures,
   auxMin,
   boxVerdict,
-  centredFailures,
   contrastOf,
   domFailures,
   englishLeaks,
+  farAboveFailures,
   firstLineFailures,
   groupFailures,
   hardCuts,
@@ -21,6 +22,7 @@ import {
   nextLineFailures,
   opticFailures,
   roleMin,
+  rowTextFailures,
   switchFailures,
   visiblePart,
 } from "./check";
@@ -191,6 +193,17 @@ describe("só a rolagem esconde uma caixa", () => {
 
   test("a_line_scrolled_out_of_its_scroller_is_not_measured", () => {
     expect(measuredPart(box({ role: "inactive", y: 40, height: 36 }), [scroller, window], SIZE)).toBe("scrolled");
+  });
+
+  test("a_line_the_fade_does_not_draw_at_all_is_not_measured", () => {
+    // Below the video, 520 x 700: the line across the window's end shows 20 px, all in the clear zone: no ink
+    // of it is in the rounded corner. 2 px more past the zone and it is measured.
+    const fade = { y: 90, height: 375, top: 0, bottom: 60, clear: 0.6, power: 3, end: { clear: 22 / 60, power: 1 } };
+    const line = (y: number, role: "inactive" | "current" = "inactive") => box({ role, y, height: 36, fade });
+    expect(measuredPart(line(445), [scroller, window], SIZE)).toBe("scrolled");
+    expect(measuredPart(line(441), [scroller, window], SIZE)).toEqual({ ...line(441), height: 24 });
+    // The current line is never let go: hidden by the fade it stays, and fails its contrast.
+    expect(measuredPart(line(445, "current"), [scroller, window], SIZE)).not.toBe("scrolled");
   });
 
   test("a_box_off_the_window_stays_whole_and_fails_unmeasured", () => {
@@ -398,6 +411,11 @@ describe("o que o DOM diz", () => {
     ]);
   });
 
+  test("a_row_text_past_its_room_fails", () => {
+    // "Música · 0:20" 8 px past the text of the 224 px row (youtube-beside-search-760).
+    expect(rowTextFailures([{ text: "Música · 0:20", over: 8 }, { text: "Sabote…", over: 0 }, { text: "Gravity", over: 1 }])).toEqual(['row text "Música · 0:20": 8 px past its room']);
+  });
+
   test("a_box_height_pins_a_row_that_must_not_wrap", () => {
     // "Tentando de novo" on its one 16 px row, under the 32 px pill (nolyrics-retrying).
     const facts = [
@@ -523,6 +541,25 @@ describe("a linha de cima e a primeira linha", () => {
     expect(aboveLineFailures(null, 2)).toEqual(["line above: none to read (want one on 2 rows)"]);
   });
 
+  test("every_line_that_fits_above_shows_and_the_first_that_does_not_is_gone", () => {
+    const step = ROW + GAP;
+    const current = 160 + 82.2;
+    // Two lines fit whole over the current one, the third crosses the scroller's top.
+    const lines = (cut: boolean, near = true) => [
+      line("l1", current - 3 * step, 1, { drawn: cut }),
+      line("l2", current - 2 * step, 1, { drawn: near }),
+      line("l3", current - step, 1),
+      line("l4", current, 1, { active: true }),
+    ];
+    const at = (top: number) => ({ ...scroller, y: top, fadeTop: 0 });
+    const top = current - 2 * step - GAP - 5;
+    expect(farAboveFailures({ scroller: at(top), lines: lines(false) }, 2)).toEqual([]);
+    expect(farAboveFailures({ scroller: at(top), lines: lines(true) }, 2)).toEqual(["lines above: l1 shows cut at the top"]);
+    expect(farAboveFailures({ scroller: at(top), lines: lines(false, false) }, 2)).toEqual(["lines above: l2 fits whole and is hidden"]);
+    expect(farAboveFailures({ scroller: at(top), lines: lines(false) }, 3)).toEqual(["lines above: 2 whole (want at least 3)"]);
+    expect(farAboveFailures(null, 3)).toEqual(["lines above: no lyrics scroller"]);
+  });
+
   test("nothing_to_say_without_a_line_above_or_one_that_does_not_fit", () => {
     expect(aboveLineFailures(null)).toEqual([]);
     expect(aboveLineFailures({ scroller, lines: [line("l1", 190, 1, { active: true }), line("l2", 241.7, 1)] })).toEqual([]);
@@ -559,35 +596,87 @@ describe("a linha de cima e a primeira linha", () => {
   });
 });
 
-describe("o modo YouTube ao lado centrado", () => {
-  // 960 x 600: the video at 118 (327 tall), the strip to 530, the panel 118 to 530, the pill 15 under the video.
-  const centred = {
-    height: 600,
+describe("nenhuma faixa vazia grande", () => {
+  // 960 x 480 (lote3-youtube.png, A): the video under the bar, the strip to 460, the panel the whole height.
+  const hugging = {
+    layout: "beside" as const,
+    width: 960,
+    height: 480,
     header: { x: 0, y: 0, width: 960, height: 48 },
-    video: { x: 16, y: 118, width: 582, height: 327 },
-    strip: { x: 16, y: 445, width: 582, height: 85 },
-    panel: { x: 614, y: 118, width: 346, height: 412 },
-    scroller: { x: 614, y: 160, width: 346, height: 370 },
-    pill: { x: 630, y: 133, width: 120, height: 26 },
+    top: { x: 16, y: 48, width: 582, height: 327 },
+    foot: { x: 16, y: 375, width: 582, height: 85 },
+    panel: { x: 614, y: 48, width: 346, height: 432 },
+    scroller: { x: 614, y: 90, width: 346, height: 390 },
+    pill: { x: 630, y: 63, width: 120, height: 26 },
   };
 
-  test("the_video_the_strip_and_the_panel_share_one_centred_band", () => {
-    expect(centredFailures(centred, 15)).toEqual([]);
-    // 89 left over at 1100 x 600: 44 above, 45 below.
-    expect(centredFailures({ ...centred, video: { ...centred.video, y: 92 }, strip: { ...centred.strip, y: 470, height: 85 }, panel: { ...centred.panel, y: 92, height: 463 }, scroller: { ...centred.scroller, y: 134, height: 421 }, pill: { ...centred.pill, y: 107 } }, 15)).toEqual([]);
-    expect(centredFailures(null, 15)).toEqual([]);
+  test("the_window_that_hugs_the_content_passes", () => {
+    expect(emptyBandFailures(hugging, 15)).toEqual([]);
+    expect(emptyBandFailures(null, 15)).toEqual([]);
   });
 
-  test("the_old_layout_fails", () => {
-    // Before: the video under the bar, the panel down to the window's bottom.
-    const old = { ...centred, video: { ...centred.video, y: 48 }, strip: { ...centred.strip, y: 375 }, panel: { ...centred.panel, y: 48, height: 552 }, scroller: { ...centred.scroller, y: 90, height: 510 }, pill: { ...centred.pill, y: 63 } };
-    expect(centredFailures(old, 15)).toEqual([
-      "centred: 0 px over the video and 140 under the strip (want them within 1 px)",
-      "centred: the panel ends at 600 (want the strip's foot, 460)",
-      "centred: the lyrics end at 600 (want the strip's foot, 460)",
+  test("the_layout_the_owner_refused_fails", () => {
+    // 960 x 600 with the leftover split evenly: 70 px over the video and 70 under the strip.
+    const centred = {
+      ...hugging,
+      height: 600,
+      top: { ...hugging.top, y: 118 },
+      foot: { ...hugging.foot, y: 445 },
+      panel: { ...hugging.panel, y: 118, height: 412 },
+      scroller: { ...hugging.scroller, y: 160, height: 370 },
+      pill: { ...hugging.pill, y: 133 },
+    };
+    expect(emptyBandFailures(centred, 15)).toEqual([
+      "empty band: 70 px over the content (at most 60)",
+      "empty band: 70 px under the content (at most 60)",
+      "empty band: the panel starts at 118 (want the bar's foot, 48)",
+      "empty band: the panel ends at 530 (want the window's foot, 600)",
+      "empty band: the lyrics end at 530 (want the window's foot, 600)",
+      "empty band: the pill 85 px under the bar (want 15)",
     ]);
-    expect(centredFailures({ ...centred, panel: { ...centred.panel, y: 48, height: 482 } }, 15)).toContain("centred: the video's top (118) is not the panel's (48)");
-    expect(centredFailures({ ...centred, pill: { ...centred.pill, y: 140 } }, 15)).toEqual(["centred: the pill 22 px under the video's top (want 15)"]);
+  });
+
+  test("below_the_video_its_sides_are_the_drawn_margin_at_most", () => {
+    // The old 799 x 536: a 480 px video in the middle.
+    const below = {
+      ...hugging,
+      layout: "below" as const,
+      width: 799,
+      height: 536,
+      top: { x: 159.5, y: 48, width: 480, height: 270 },
+      foot: { x: 159.5, y: 318, width: 480, height: 72 },
+      panel: { x: 0, y: 390, width: 799, height: 146 },
+      scroller: null,
+      pill: null,
+    };
+    expect(emptyBandFailures(below, 15)).toEqual(["empty band: 159.5 px at the video's left (at most 16)", "empty band: 159.5 px at the video's right (at most 16)"]);
+    const whole = { ...below, top: { x: 16, y: 48, width: 767, height: 431 }, foot: { x: 16, y: 479, width: 767, height: 72 }, panel: { ...below.panel, y: 551 }, height: 697 };
+    expect(emptyBandFailures(whole, 15)).toEqual([]);
+    // A video off the bar, and a panel that ends before the window does.
+    expect(emptyBandFailures({ ...whole, top: { ...whole.top, y: 60, height: 419 } }, 15)).toEqual(["empty band: the video starts at 60 (want the bar's foot, 48)"]);
+    expect(emptyBandFailures({ ...whole, panel: { ...whole.panel, height: 100 } }, 15)).toEqual(["empty band: the panel ends at 651 (want the window's foot, 697)"]);
+  });
+
+  test("beside_the_video_its_sides_are_the_drawn_margin_too", () => {
+    expect(emptyBandFailures({ ...hugging, top: { ...hugging.top, x: 40, width: 558 } }, 15)).toEqual(["empty band: 40 px at the video's left (at most 16)"]);
+    expect(emptyBandFailures({ ...hugging, top: { ...hugging.top, width: 540 } }, 15)).toEqual(["empty band: 58 px between the video and the panel (at most 16)"]);
+  });
+
+  test("side_by_side_has_the_same_limit", () => {
+    const wide = {
+      layout: "wide" as const,
+      width: 1440,
+      height: 900,
+      header: { x: 0, y: 0, width: 1440, height: 48 },
+      top: { x: 48, y: 64, width: 527, height: 527 },
+      foot: { x: 48, y: 612, width: 527, height: 119 },
+      panel: { x: 639, y: 48, width: 761, height: 828 },
+      scroller: null,
+      pill: null,
+    };
+    expect(emptyBandFailures(wide, 15)).toEqual(["empty band: 169 px under the content (at most 90)"]);
+    expect(emptyBandFailures({ ...wide, top: { ...wide.top, y: 93 }, foot: { ...wide.foot, y: 692 } }, 15)).toEqual([]);
+    expect(emptyBandFailures({ ...wide, foot: null }, 15)).toEqual(["empty band: the bar, the video or cover, the block under it or the panel is missing"]);
   });
 });
 

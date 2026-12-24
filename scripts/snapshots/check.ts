@@ -65,7 +65,7 @@ export type Box = {
   height: number;
   color: { r: number; g: number; b: number; a: number };
   /** The soft edges of the scroller this box lives in (its rect and the two fade lengths in px), when it has them. */
-  fade?: { y: number; height: number; top: number; bottom: number; clear: number; power: number };
+  fade?: { y: number; height: number; top: number; bottom: number; clear: number; power: number; /** The bottom's own shape, the top's unless given. */ end?: { clear: number; power: number } };
 };
 
 type Pixel = { r: number; g: number; b: number };
@@ -97,7 +97,7 @@ export function maskAlpha(box: Pick<Box, "role" | "y" | "height" | "fade">): num
   if (!fade || !MASKED_ROLES.has(box.role)) return 1;
   const fromTop = box.y - fade.y;
   const fromBottom = fade.y + fade.height - (box.y + box.height);
-  return Math.min(fadeAlpha(fromTop, fade.top, fade), fadeAlpha(fromBottom, fade.bottom, fade));
+  return Math.min(fadeAlpha(fromTop, fade.top, fade), fadeAlpha(fromBottom, fade.bottom, fade.end ?? fade));
 }
 
 /** A box's verdict from the lightest and darkest pixel behind it; `null` pixels (off the canvas) mean unmeasured, which fails. */
@@ -141,8 +141,8 @@ export function hardCuts(boxes: { label: string; fade?: Box["fade"]; rows?: Rect
       }
       if (row.y < bottom - CUT_TOLERANCE && end > bottom + CUT_TOLERANCE) {
         const inside = bottom - row.y;
-        if (fadeAlpha(inside - CUT_TOLERANCE, fade.bottom, fade) > 0) {
-          out.push(`${label}: cut hard at the bottom edge (${round(inside)} px inside, clear for ${round(fade.bottom * fade.clear)})`);
+        if (fadeAlpha(inside - CUT_TOLERANCE, fade.bottom, fade.end ?? fade) > 0) {
+          out.push(`${label}: cut hard at the bottom edge (${round(inside)} px inside, clear for ${round(fade.bottom * (fade.end ?? fade).clear)})`);
         }
       }
     }
@@ -247,6 +247,29 @@ export function aboveLineFailures(read: LyricsRead, rows?: number): string[] {
 }
 
 /**
+ * The lines over the current one, side by side and in the YouTube mode (spec 10.4), on a shot deep in the song:
+ * at least `want` of them fit whole and show, and one across the scroller's top is gone, never cut in half.
+ */
+export function farAboveFailures(read: LyricsRead, want: number): string[] {
+  if (!read) return ["lines above: no lyrics scroller"];
+  const top = read.scroller.y;
+  const at = read.lines.findIndex((line) => line.active);
+  const above = read.lines.slice(0, Math.max(0, at));
+  const out: string[] = [];
+  let whole = 0;
+  for (const line of above) {
+    const first = Math.min(...line.rows.map((row) => row.y));
+    const last = Math.max(...line.rows.map((row) => row.y + row.height));
+    if (first >= top - CUT_TOLERANCE) {
+      whole += 1;
+      if (!line.drawn) out.push(`lines above: ${line.id} fits whole and is hidden`);
+    } else if (last > top + CUT_TOLERANCE && line.drawn) out.push(`lines above: ${line.id} shows cut at the top`);
+  }
+  if (whole < want) out.push(`lines above: ${whole} whole (want at least ${want})`);
+  return out;
+}
+
+/**
  * How a shot's first line starts (`firstLineFailures`): in the slot above the anchor, the second line at it
  * (`"slot"`); or, too tall for the slot, held at the top fade's end, the second line under the anchor until
  * the follow scrolls it there (`"held"`).
@@ -285,12 +308,18 @@ export function firstLineFailures(read: LyricsRead, want: FirstLine): string[] {
   return out;
 }
 
-/** The YouTube mode beside the video, as `PLAYER_BOXES` reads it (window coordinates). */
+/**
+ * The YouTube mode or the regular window side by side, as `PLAYER_BOXES` reads it (window coordinates). `top`
+ * is the video or the cover, `foot` what ends the block under it (the strip; the title, the progress and the
+ * transport), `panel` the lyrics' rectangle.
+ */
 export type PlayerBoxes = {
+  layout: "beside" | "below" | "wide";
+  width: number;
   height: number;
   header: Rect | null;
-  video: Rect | null;
-  strip: Rect | null;
+  top: Rect | null;
+  foot: Rect | null;
   panel: Rect | null;
   scroller: Rect | null;
   pill: Rect | null;
@@ -298,29 +327,50 @@ export type PlayerBoxes = {
 
 /** How far apart two edges the layout puts together may read: subpixel layout. */
 const EDGE_TOLERANCE = 0.5;
+/** The tallest empty band over or under the content, as a share of the window's height (spec 10.3). */
+export const EMPTY_BAND_SHARE = 0.1;
+/** The widest empty band at each side of the video, below it (spec 10.3). */
+export const EMPTY_SIDE = 16;
 
 /**
- * The YouTube mode beside the video centres its composition in the height (spec 5.2(8); the owner's,
- * 2026-12-17): the panel's top is the video's; the leftover above the video (under the top bar) and the one
- * under the strip differ by a pixel at most; the panel, and the lyrics' scroller in it, end at the strip's
- * foot (the bottom fade ends there); the sync pill, when shown, sits 15 px under the video's top. Nothing to
- * say on another surface.
+ * No big empty band (spec 10.3; the owner's, 2026-12-23: "tem muito espaço vazio ainda", with the leftover
+ * split evenly, which the gate before this one asked for): between the top bar and the video (or the side by
+ * side's cover), and under what ends its block, at most 10% of the window's height; at each side of the video, at
+ * most 16 px (beside it, up to the panel). Below, the video starts at the bar's foot and the panel ends at the
+ * window's. In the YouTube mode beside the video the lyrics take the whole height at its
+ * right, from the bar to the window's foot, and the sync pill, when shown, sits `pillTop` under the bar.
+ * Nothing to say on another surface.
  */
-export function centredFailures(boxes: PlayerBoxes, pillTop: number): string[] {
+export function emptyBandFailures(boxes: PlayerBoxes, pillTop: number): string[] {
   if (!boxes) return [];
-  const { header, video, strip, panel, scroller, pill } = boxes;
-  if (!header || !video || !strip || !panel) return ["centred: the bar, the video, the strip or the panel is missing"];
+  const { layout, header, top, foot, panel, scroller, pill } = boxes;
+  if (!header || !top || !foot || !panel) return ["empty band: the bar, the video or cover, the block under it or the panel is missing"];
   const out: string[] = [];
-  const stripFoot = strip.y + strip.height;
-  if (Math.abs(video.y - panel.y) > EDGE_TOLERANCE) out.push(`centred: the video's top (${round(video.y)}) is not the panel's (${round(panel.y)})`);
-  const above = video.y - (header.y + header.height);
-  const below = boxes.height - stripFoot;
-  if (Math.abs(above - below) > 1 + EDGE_TOLERANCE) out.push(`centred: ${round(above)} px over the video and ${round(below)} under the strip (want them within 1 px)`);
-  if (Math.abs(panel.y + panel.height - stripFoot) > EDGE_TOLERANCE) out.push(`centred: the panel ends at ${round(panel.y + panel.height)} (want the strip's foot, ${round(stripFoot)})`);
-  if (scroller && Math.abs(scroller.y + scroller.height - stripFoot) > EDGE_TOLERANCE) {
-    out.push(`centred: the lyrics end at ${round(scroller.y + scroller.height)} (want the strip's foot, ${round(stripFoot)})`);
+  const bar = header.y + header.height;
+  const most = EMPTY_BAND_SHARE * boxes.height;
+  const band = (where: string, px: number, limit: number) => {
+    if (px > limit + EDGE_TOLERANCE) out.push(`empty band: ${round(px)} px ${where} (at most ${round(limit)})`);
+  };
+  band("over the content", top.y - bar, most);
+  /** Its foot at the window's. */
+  const toTheFoot = (name: string, box: Rect | null) => {
+    if (box && Math.abs(box.y + box.height - boxes.height) > EDGE_TOLERANCE) out.push(`empty band: ${name} at ${round(box.y + box.height)} (want the window's foot, ${boxes.height})`);
+  };
+  if (layout !== "wide") band("at the video's left", top.x, EMPTY_SIDE);
+  if (layout === "below") {
+    if (Math.abs(top.y - bar) > EDGE_TOLERANCE) out.push(`empty band: the video starts at ${round(top.y)} (want the bar's foot, ${round(bar)})`);
+    band("at the video's right", boxes.width - top.x - top.width, EMPTY_SIDE);
+    band("under the strip", panel.y - foot.y - foot.height, most);
+    toTheFoot("the panel ends", panel);
+    return out;
   }
-  if (pill && Math.abs(pill.y - video.y - pillTop) > EDGE_TOLERANCE) out.push(`centred: the pill ${round(pill.y - video.y)} px under the video's top (want ${pillTop})`);
+  if (layout === "beside") band("between the video and the panel", panel.x - top.x - top.width, EMPTY_SIDE);
+  band("under the content", boxes.height - foot.y - foot.height, most);
+  if (layout === "wide") return out;
+  if (Math.abs(panel.y - bar) > EDGE_TOLERANCE) out.push(`empty band: the panel starts at ${round(panel.y)} (want the bar's foot, ${round(bar)})`);
+  toTheFoot("the panel ends", panel);
+  toTheFoot("the lyrics end", scroller);
+  if (pill && Math.abs(pill.y - bar - pillTop) > EDGE_TOLERANCE) out.push(`empty band: the pill ${round(pill.y - bar)} px under the bar (want ${pillTop})`);
   return out;
 }
 
@@ -350,10 +400,15 @@ function inFade(rect: Rect, fade: NonNullable<Box["fade"]>): boolean {
   return (fade.top > 0 && rect.y < fade.y + fade.top - slack) || (fade.bottom > 0 && rect.y + rect.height > fade.y + fade.height - fade.bottom + slack);
 }
 
+/** Whether the mask draws nothing of `rect`: what shows of it is all in a fade's fully clear zone (its end nearest the middle, where the mask is at its most). */
+function undrawn(rect: Rect, fade: NonNullable<Box["fade"]>): boolean {
+  return Math.min(fadeAlpha(rect.y + rect.height - fade.y, fade.top, fade), fadeAlpha(fade.y + fade.height - rect.y, fade.bottom, fade.end ?? fade)) <= 0;
+}
+
 /**
  * What a box is measured by. Drawn, even in part: its visible part. Missed whole by a scroller along an
- * axis it scrolls (a lyric line scrolled out above or below): `"scrolled"`, not measured and listed as
- * clipped. Anything else that hides it whole (off the window; past the side of a list that only scrolls
+ * axis it scrolls (a lyric line scrolled out above or below), or a line that recedes (`inactive`) with
+ * nothing of it past the fade's clear zone (`undrawn`): `"scrolled"`, not measured and listed as clipped. Anything else that hides it whole (off the window; past the side of a list that only scrolls
  * up and down; a frame that does not scroll) leaves the whole box, as before, whose pixels are not on the
  * canvas, so it fails as unmeasured. A `current` or `control` box is never scrolled: hidden, it fails.
  *
@@ -367,6 +422,7 @@ function inFade(rect: Rect, fade: NonNullable<Box["fade"]>): boolean {
 export function measuredPart<B extends Rect & { role: Role; inList?: boolean; fade?: Box["fade"] }>(box: B, clips: Clip[], size: Size): B | "scrolled" {
   const listBox = box.inList === true && box.role !== "current";
   const drawn = visiblePart(box, clips, size);
+  if (drawn !== null && box.role === "inactive" && box.fade && undrawn(drawn, box.fade)) return "scrolled";
   if (drawn !== null) return listBox && box.fade && inFade(drawn, box.fade) ? "scrolled" : drawn;
   if (NEVER_SCROLLED.has(box.role) && !listBox) return box;
   const missesY = (clip: Clip) => box.y + box.height <= clip.y || box.y >= clip.y + clip.height;
@@ -422,7 +478,7 @@ export function opticFailures(
       [box.x + box.width, box.y + box.height],
     ];
     const cut = points.some(([x, y]) =>
-      corners.some((c) => c.inX(x) && c.inY(y) && Math.hypot(x - c.cx, y - c.cy) > radius),
+      corners.some((c) => c.inX(x) && c.inY(y) && Math.hypot(x - c.cx, y - c.cy) > radius + CUT_TOLERANCE),
     );
     if (cut) out.push(`${box.label}: in a rounded corner (radius ${radius})`);
   }
@@ -466,6 +522,14 @@ export type DomFact = { selector: string; count?: number; attrs?: Record<string,
 
 /** What the page holds for one fact (`DOM_FACTS`): how many match, and each one's attributes, text and box height. */
 export type DomFound = { count: number; attrs: Record<string, string | null>[]; texts: string[]; heights: number[] };
+
+/** A list row's title or detail as drawn, and by how many px it is wider than its room. */
+export type RowText = { text: string; over: number };
+
+/** The rows' texts that run past their room: a title or a length must be cut with "…" or fit, never spill. */
+export function rowTextFailures(rows: readonly RowText[]): string[] {
+  return rows.filter((row) => row.over > 1).map((row) => `row text ${JSON.stringify(row.text)}: ${row.over} px past its room`);
+}
 
 /** How far a box's height may be from a fact's `height`: subpixel layout, never a row. */
 export const HEIGHT_TOLERANCE = 0.5;

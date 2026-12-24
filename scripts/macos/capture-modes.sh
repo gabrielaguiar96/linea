@@ -31,8 +31,8 @@ mkdir -p "$OUT"
 # The lyrics come from a local LRCLIB and NetEase (tests/e2e/lyrics-fake.ts, `CAPTURE_TRACKS`) for the
 # app's whole life, so the waits below measure the app, never the network (AGENTS.md).
 export LINEA_CACHE_DIR="$(mktemp -d)" LINEA_CONFIG_DIR="$(mktemp -d)" LINEA_SYNC_OFFLINE=1 LINEA_YT_FAKE=1
-export LINEA_INNERTUBE_URL=http://127.0.0.1:47914
-export LINEA_LRCLIB_URL=http://127.0.0.1:47915 LINEA_NETEASE_URL=http://127.0.0.1:47915 LINEA_ITUNES_URL=http://127.0.0.1:47915
+export LINEA_INNERTUBE_URL=http://127.0.0.1:17914
+export LINEA_LRCLIB_URL=http://127.0.0.1:17915 LINEA_NETEASE_URL=http://127.0.0.1:17915 LINEA_ITUNES_URL=http://127.0.0.1:17915
 APP=
 LOCALES=
 SEARCH=
@@ -51,13 +51,13 @@ if [ -n "$headless" ]; then
   fi
   export LANG=pt_BR.UTF-8 LC_ALL=pt_BR.UTF-8 LANGUAGE=pt_BR:pt
 fi
-bun -e 'const { startYouTubeFake } = await import("./tests/media/youtube-fake.ts"); startYouTubeFake(47914); setInterval(() => {}, 1 << 30);' &
+bun -e 'const { startYouTubeFake } = await import("./tests/media/youtube-fake.ts"); startYouTubeFake(17914); setInterval(() => {}, 1 << 30);' &
 SEARCH=$!
-bun -e 'const { startLrclibFake } = await import("./tests/media/lrclib-fake.ts"); const { CAPTURE_TRACKS } = await import("./tests/e2e/lyrics-fake.ts"); startLrclibFake(47915, CAPTURE_TRACKS); setInterval(() => {}, 1 << 30);' &
+bun -e 'const { startLrclibFake } = await import("./tests/media/lrclib-fake.ts"); const { CAPTURE_TRACKS } = await import("./tests/e2e/lyrics-fake.ts"); startLrclibFake(17915, CAPTURE_TRACKS); setInterval(() => {}, 1 << 30);' &
 LYRICS=$!
 # The lyrics fake answers before the app starts.
 tries=0
-until curl -sf -o /dev/null "http://127.0.0.1:47915/api/get?track_name=the%20cure&artist_name=Olivia%20Rodrigo"; do
+until curl -sf -o /dev/null "http://127.0.0.1:17915/api/get?track_name=the%20cure&artist_name=Olivia%20Rodrigo"; do
   tries=$((tries + 1)); [ $tries -gt 60 ] && { echo "the lyrics fake did not start"; exit 3; }
   sleep 0.5
 done
@@ -115,8 +115,8 @@ until ctl window 2>/dev/null | grep -q '"visible": true'; do
   tries=$((tries + 1)); [ $tries -gt 120 ] && { echo "the window never showed"; tail -30 "$OUT/app.log"; exit 3; }
   sleep 0.5
 done
-# Nothing playing is the mini-player (320 × 528).
-waitSize 320 528
+# Nothing playing is the mini-player at its smallest (320 × 300, `COMPACT_SIZES`).
+waitSize 320 300
 shoot idle 1
 # The search over the idle screen: it takes the idle text's place (never drawn under it).
 typeSearch() {
@@ -125,10 +125,13 @@ typeSearch() {
   # The pictures come through the app's `data:` command: shoot once the first card has its picture.
   waitFor "[data-result-index] [data-thumb] img"
 }
+# The panel needs room: the window grows to 320 × 528 while it is open.
 ctl click "[data-player-tab=search]" >/dev/null
+waitSize 320 528
 typeSearch
 shoot idle-search
 ctl click "[data-player-tab=search]" >/dev/null
+waitSize 320 300
 # A dark cover, then a light one: the lyrics must stay legible on both.
 for track in "the cure|Olivia Rodrigo|dark" "Shake It Off|Taylor Swift|light"; do
   title="${track%%|*}"; rest="${track#*|}"; artist="${rest%%|*}"; tone="${rest#*|}"
@@ -169,15 +172,16 @@ ctl window --size 810x520 >/dev/null; shoot wide-syncing 1
 ctl window --size 600x600 >/dev/null
 ctl fake --title "zzqx linea sem letra" --artist "Ninguém" --duration 180000 --position 0 >/dev/null
 ctl wait --state not-found --timeout 10000 >/dev/null
+waitSize 320 488
 shoot nolyrics 3
 
 # The YouTube surface, with a queue built by the CLI, and its six captures: beside and below, each with
 # the lyrics, the search and the queue. The runner's screen is 1024 × 768 with the window's left edge
 # at 212 and its top at 46, under the Dock from about 712: every shot is at most 812 wide (the mode's
-# own 960 × 600 would put the right of the panel off the screen) and at most 660 tall. `youtube` at
-# 800 × 600, the narrowest beside (at least 800 wide and 1.3 times wider than tall), where the video is
-# at its 480 × 270 minimum; beside at 810 × 536 (the mode's minimum height); below (the panel under the
-# video) at 520 × 660. The two items carry the fake's thumbnails (its `i.ytimg.com`-shaped frames), so
+# own 960 × 480 would put the right of the panel off the screen) and at most 660 tall. `youtube` at
+# 760 × 423, the narrowest beside, where the video is at its 480 × 270 minimum; beside at 810 × 423, which
+# hugs the same video (a size the control asks for is never fitted, so each one is asked whole); below
+# (the panel under the video) at 520 × 660. The two items carry the fake's thumbnails (its `i.ytimg.com`-shaped frames), so
 # the window's one background is the blurred thumbnail here too; the fake player's video is black.
 ctl fake --clear >/dev/null
 ctl player add --id lineaplay01 --title "Linea player one" --channel "Linea E2E" --duration 20000 --thumbnail "$LINEA_INNERTUBE_URL/vi/lineaplay01/hq720.jpg" >/dev/null
@@ -190,8 +194,8 @@ playFirst() {
   ctl wait --state found --timeout 10000 >/dev/null
 }
 playFirst
-ctl window --size 800x600 >/dev/null; shoot youtube 3
-ctl window --size 810x536 >/dev/null; shoot youtube-beside-lyrics
+ctl window --size 760x423 >/dev/null; shoot youtube 3
+ctl window --size 810x423 >/dev/null; shoot youtube-beside-lyrics
 ctl window --size 520x660 >/dev/null; shoot youtube-below-lyrics
 ctl click "[data-player-tab=queue]" >/dev/null; shoot youtube-below-queue
 # The search, as a person types it (the input's own `input` event, then the button), in both layouts;
@@ -200,7 +204,7 @@ playFirst
 ctl click "[data-player-tab=search]" >/dev/null
 typeSearch
 shoot youtube-below-search
-ctl window --size 810x536 >/dev/null; shoot youtube-beside-search
+ctl window --size 810x423 >/dev/null; shoot youtube-beside-search
 playFirst
 ctl click "[data-player-tab=queue]" >/dev/null; shoot youtube-beside-queue
 ctl player clear >/dev/null

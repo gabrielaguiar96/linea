@@ -57,6 +57,13 @@ const xvfbOn = (display: number) => {
   return found.length === 1 ? found[0] : null;
 };
 
+/** Ends `run`, whatever the test found: by SIGTERM, whose trap takes its Xvfb and its inner run along. A SIGKILL
+ *  runs no trap: a failed check then left the Xvfb behind, and its display taken failed every later run. */
+async function end(run: Bun.Subprocess): Promise<void> {
+  run.kill("SIGTERM");
+  if (!(await until(() => run.exitCode !== null || run.signalCode !== null, 5_000))) run.kill("SIGKILL");
+}
+
 const envOf = (dir: string) => Object.fromEntries(readFileSync(join(dir, "env.txt"), "utf8").split("\n").filter(Boolean).map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
 
 describe("embed gate run.sh", () => {
@@ -89,7 +96,7 @@ describe("embed gate run.sh", () => {
       // Its Xvfb and the inner run (here the stand-in app) are gone.
       expect(await until(() => !alive(xvfb!) && !alive(app), 5_000)).toBe(true);
     } finally {
-      run.kill("SIGKILL");
+      await end(run);
     }
   }, 30_000);
 
@@ -104,7 +111,18 @@ describe("embed gate run.sh", () => {
       expect(await run.exited).toBe(0);
       expect(await until(() => !alive(xvfb!), 5_000)).toBe(true);
     } finally {
-      run.kill("SIGKILL");
+      await end(run);
     }
+  }, 30_000);
+
+  test.skipIf(!usable)("a test that gives up on a run leaves no Xvfb behind", async () => {
+    const out = mkdtempSync(join(tmpdir(), "gate-out-"));
+    const run = Bun.spawn(["bash", RUN, out], { env: { ...process.env, LINEA_GATE_EXAMPLES: examples(60), DISPLAY_NUM: "189" }, stdout: "ignore", stderr: "pipe" });
+    try {
+      expect(await until(() => xvfbOn(189) !== null, 15_000)).toBe(true);
+    } finally {
+      await end(run);
+    }
+    expect(await until(() => xvfbOn(189) === null, 5_000)).toBe(true);
   }, 30_000);
 });

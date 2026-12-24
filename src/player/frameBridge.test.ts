@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { PLAYER_COMMAND_EVENT, connectFrame, frameAttributes } from "./frameBridge";
 import type { FrameSnapshot } from "./report";
 
-const FRAME_ORIGIN = "http://localhost:41234";
+const FRAME_ORIGIN = "http://localhost:21234";
 
 const snapshot: FrameSnapshot = {
   videoId: "OA2YUsJyQI0",
