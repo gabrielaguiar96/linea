@@ -31,7 +31,8 @@ pub struct Screen {
     pub sheet: bool,
 }
 
-/// Where the page goes now; `None` is out of sight, where it plays on. `load_id` is the last `load` sent.
+/// Where the page goes now; `None` is out of the window, where it plays on: moved, never hidden, or it would not bring
+/// the Home's next shelves (`more()`). `load_id` is the last `load` sent.
 pub fn place(rect: Option<Rect>, scale: f64, screen: Screen, load_id: u64, page: &Snapshot) -> Option<Bounds> {
     if seen(screen, load_id, page) {
         bounds(rect?, scale)
@@ -48,12 +49,15 @@ fn seen(screen: Screen, load_id: u64, page: &Snapshot) -> bool {
 }
 
 /// `rect` on a monitor of this scale. Its edges are rounded, not its size, so that it ends where what Linea's
-/// screen draws at the same place does.
+/// screen draws at the same place does. `None` for what is no place: the numbers are the screen's own words.
 fn bounds(rect: Rect, scale: f64) -> Option<Bounds> {
+    if ![rect.x, rect.y, rect.width, rect.height, scale].iter().all(|number| number.is_finite()) || scale <= 0.0 {
+        return None;
+    }
     let edge = |at: f64| (at * scale).round() as i32;
+    let size = |from: i32, to: i32| u32::try_from(i64::from(to) - i64::from(from)).ok().filter(|&size| size > 0);
     let (x, y) = (edge(rect.x), edge(rect.y));
-    let (width, height) = (edge(rect.x + rect.width) - x, edge(rect.y + rect.height) - y);
-    (width > 0 && height > 0).then_some(Bounds { x, y, width: width as u32, height: height as u32 })
+    Some(Bounds { x, y, width: size(x, edge(rect.x + rect.width))?, height: size(y, edge(rect.y + rect.height))? })
 }
 
 #[cfg(test)]
@@ -119,6 +123,26 @@ mod tests {
         for (width, height) in [(0.0, 243.0), (432.0, 0.0), (-5.0, 243.0), (f64::NAN, 243.0)] {
             assert_eq!(place(Some(Rect { width, height, ..RECT }), 1.0, PLAYING, 7, &snapshot()), None, "{width} × {height}");
         }
+    }
+
+    #[test]
+    fn what_is_no_place_is_none() {
+        let odd = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
+        for number in odd {
+            // Left of the window's edge too: a width that is no number is not one of 10.
+            for rect in [Rect { x: number, ..RECT }, Rect { y: number, ..RECT }, Rect { x: -10.0, width: number, ..RECT }, Rect { y: -10.0, height: number, ..RECT }] {
+                assert_eq!(bounds(rect, 1.0), None, "{rect:?}");
+            }
+        }
+        for scale in odd.into_iter().chain([0.0, -1.0]) {
+            assert_eq!(bounds(RECT, scale), None, "{scale}");
+            assert_eq!(bounds(Rect { width: -432.0, height: -243.0, ..RECT }, scale), None, "{scale}");
+            assert_eq!(bounds(Rect { x: -10.0, y: -10.0, ..RECT }, scale), None, "{scale}");
+        }
+        // As far as a monitor's pixels go, and no overflow.
+        let far = Rect { x: -1e300, y: 0.0, width: f64::MAX, height: 1.0 };
+        assert_eq!(bounds(far, 1.0), Some(Bounds { x: i32::MIN, y: 0, width: u32::MAX, height: 1 }));
+        assert_eq!(bounds(Rect { x: f64::MAX, ..far }, 1.0), None);
     }
 
     #[test]
