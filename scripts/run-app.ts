@@ -16,7 +16,8 @@
 // On a Mac someone is using, LINEA_BACKGROUND=1 needs no such permission: the control build runs out of sight
 // (src-tauri/src/control/background.rs: transparent, never the active app, never the person's mouse), with
 // the fake player (LINEA_YT_FAKE=1, no sound) and no system player, and scripts/macos/watch-app.m watches the
-// whole run. Seen or in front even once, the app is killed at once and the run fails with exit 4.
+// whole run. Seen or in front even once, or with the watch itself dead, the app and the command are killed at once
+// and the run fails with exit 4.
 // Env: LINEA_CONTROL_PORT (default 17900); LINEA_LRCLIB_URL, LINEA_NETEASE_URL, LINEA_INNERTUBE_URL
 // and LINEA_YT_FAKE reach the app as given; LINEA_ITUNES_URL (the covers) too, and
 // it defaults to LINEA_LRCLIB_URL, whose fake answers the cover searches as well. The command gets LINEA_APP_PID,
@@ -31,7 +32,7 @@
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { startWatch } from "./macos/watch";
+import { killAll, startWatch } from "./macos/watch";
 
 const command = process.argv.slice(2);
 const background = process.env.LINEA_BACKGROUND !== undefined;
@@ -127,14 +128,28 @@ function provision(dir: string): void {
   console.error(`run-app.ts: sync runtime ready in ${Date.now() - started} ms (${backend})`);
 }
 
-/** The command under test, once it runs. */
+/** The app, once it is started, and the command under test, once it runs. */
+let child: ReturnType<typeof Bun.spawn> | null = null;
 let run: ReturnType<typeof Bun.spawn> | null = null;
-/** A background run's watch, looking before the app starts and until it is gone. It kills the app itself; the
- *  command has nothing left to test then. */
-const watch = background ? await startWatch(app, () => run?.kill()) : null;
+/** A background run nobody watches any more, or that was seen: everything of it ends now. The command first, so
+ *  that it starts no app after this one. */
+function endNow(): void {
+  run?.kill(9);
+  child?.kill(9);
+  killAll(app);
+}
+/** A background run's watch, looking before the app starts and until it is gone. */
+const watch = background ? await startWatch(app, endNow) : null;
+/** The background run may go on: its watch is alive and has seen nothing. */
+const unseen = () => watch === null || watch.seen() === null;
 if (background && watch === null) {
   console.error("run-app.ts: the watch did not start, so the app is not opened");
   process.exit(2);
+}
+// Nothing awaits from here to the app's start, so a watch that dies after this finds the app to end.
+if (!unseen()) {
+  console.error(`run-app.ts: the app is not opened: ${watch?.seen()}`);
+  process.exit(4);
 }
 
 const port = process.env.LINEA_CONTROL_PORT ?? "17900";
@@ -156,7 +171,8 @@ if (background) {
 
 
 const logFd = openSync(log, "a");
-const child = Bun.spawn([app], { cwd: root, env, stdin: "ignore", stdout: logFd, stderr: logFd });
+const started = Bun.spawn([app], { cwd: root, env, stdin: "ignore", stdout: logFd, stderr: logFd });
+child = started;
 
 function tail(): string {
   try {
@@ -167,17 +183,17 @@ function tail(): string {
 }
 
 /** Gone: Bun sets `exitCode` on a normal exit and `signalCode` (with `exitCode` null) on a signal's. */
-const gone = () => child.exitCode !== null || child.signalCode !== null;
+const gone = () => started.exitCode !== null || started.signalCode !== null;
 
 async function stop(): Promise<void> {
-  child.kill();
-  await Promise.race([child.exited, Bun.sleep(10_000)]);
+  started.kill();
+  await Promise.race([started.exited, Bun.sleep(10_000)]);
   if (!gone()) {
     console.error("run-app.ts: the app did not stop within 10 s of SIGTERM; SIGKILL");
-    child.kill(9);
-    await Promise.race([child.exited, Bun.sleep(5_000)]);
+    started.kill(9);
+    await Promise.race([started.exited, Bun.sleep(5_000)]);
   }
-  console.error(`run-app.ts: app stopped (exitCode ${child.exitCode}, signalCode ${child.signalCode})`);
+  console.error(`run-app.ts: app stopped (exitCode ${started.exitCode}, signalCode ${started.signalCode})`);
   closeSync(logFd);
 }
 
@@ -187,7 +203,7 @@ async function answering(): Promise<"own" | "other" | "none"> {
     const response = await fetch(`http://127.0.0.1:${port}/__linea_control/state`);
     if (!response.ok) return "none";
     const body = (await response.json()) as { control?: { pid?: number } };
-    return body.control?.pid === child.pid ? "own" : "other";
+    return body.control?.pid === started.pid ? "own" : "other";
   } catch {
     return "none";
   }
@@ -197,7 +213,14 @@ async function answering(): Promise<"own" | "other" | "none"> {
 let cleaning: Promise<void> | null = null;
 function cleanup(): Promise<void> {
   cleaning ??= (async () => {
+    // The command first: with the app and its watch gone it could still start an app of its own.
+    if (run !== null && run.exitCode === null && run.signalCode === null) {
+      run.kill();
+      await Promise.race([run.exited, Bun.sleep(5_000)]);
+      if (run.exitCode === null && run.signalCode === null) run.kill(9);
+    }
     await stop();
+    if (background) killAll(app);
     await watch?.end();
     // The app is gone before its cache and config are; the runtime links go first, as links.
     let linked = false;
@@ -222,7 +245,7 @@ function cleanup(): Promise<void> {
   return cleaning;
 }
 // Ctrl-C (or a kill) still stops the app and deletes what this run made.
-for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) {
   process.on(signal, () => {
     console.error(`run-app.ts: ${signal}; stopping the app and deleting its cache and config`);
     void cleanup().then(() => process.exit(code));
@@ -234,17 +257,19 @@ try {
   // The control CLI answers once the app is up, and it must be this run's app: an older instance
   // still on the port would otherwise be the one tested.
   let who: "own" | "other" | "none" = "none";
-  for (let tries = 0; tries < 120 && who === "none" && !gone(); tries += 1) {
+  for (let tries = 0; tries < 120 && who === "none" && !gone() && unseen(); tries += 1) {
     who = await answering();
     if (who === "none") await Bun.sleep(500);
   }
-  if (who === "other") {
-    console.error(`run-app.ts: another app answers on port ${port}, not this run's (pid ${child.pid})`);
+  if (!unseen() || cleaning !== null) {
+    // Said below, or by the signal: no command runs.
+  } else if (who === "other") {
+    console.error(`run-app.ts: another app answers on port ${port}, not this run's (pid ${started.pid})`);
   } else if (who !== "own") {
     console.error(`app did not start; app.log, last 40 lines:\n${tail()}`);
   } else {
-    console.error(`run-app.ts: the app answering on port ${port} is this run's own (pid ${child.pid})`);
-    run = Bun.spawn(command, { cwd: root, env: { ...env, LINEA_APP_PID: String(child.pid) }, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+    console.error(`run-app.ts: the app answering on port ${port} is this run's own (pid ${started.pid})`);
+    run = Bun.spawn(command, { cwd: root, env: { ...env, LINEA_APP_PID: String(started.pid) }, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
     status = await run.exited;
     if (status !== 0) console.error(`run-app.ts: exit ${status}; app.log, last 40 lines:\n${tail()}`);
   }
