@@ -50,6 +50,14 @@ const plays = {
     try { sb.appendBuffer(null); } catch {} // an error is the page's own
   },
   async "rehearsal-5"(source) { const sb = source.addSourceBuffer('audio/mp4; codecs="mp4a.40.2"'); await feed(sb, "aac", 0, 99, true, 50_000); source.endOfStream(); },
+  // The source is closed with an append under way, as the page did on the Mac: its `updateend` comes to a buffer that is gone.
+  async "rehearsal-8"(source) {
+    const sb = source.addSourceBuffer(WEBM);
+    const { bytes } = await file("a");
+    sb.appendBuffer(bytes);
+    const next = await open(video); video.play();
+    await feed(next.addSourceBuffer(WEBM), "a", 0, 99, true); next.endOfStream();
+  },
   // Safari's own kind, and the same stream.
   async "rehearsal-6"(source) { const sb = source.addSourceBuffer(WEBM); await feed(sb, "a", 0, 99, true); source.endOfStream(); },
 };

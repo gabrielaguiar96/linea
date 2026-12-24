@@ -66,7 +66,9 @@
       const buffer = { id: ++bufferCount, source: sourceId(ms), mime: String(mime), appends: 0 };
       buffers.set(sb, buffer);
       note("buffer", { buffer: buffer.id, source: buffer.source, mime: buffer.mime, ...now() });
-      sb.addEventListener("updateend", () => quietly(() => (buffer.ends = ranges(sb.buffered), buffer.durationS = ms.duration)));
+      // A source closed with an append under way takes its buffer out, and the `updateend` still comes: `buffered` of a
+      // buffer that is out throws InvalidStateError.
+      sb.addEventListener("updateend", () => quietly(() => Array.from(ms.sourceBuffers).includes(sb) && (buffer.ends = ranges(sb.buffered), buffer.durationS = ms.duration)));
     });
     watch(type.prototype, "endOfStream", (ms, [why]) => note("endOfStream", { source: sourceId(ms), why }));
   }
