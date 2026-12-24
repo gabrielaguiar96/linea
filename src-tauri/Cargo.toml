@@ -62,5 +62,12 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shel
 [features]
 # Control CLI (spec 7.4): development builds only, never in release.
 control = ["dep:tiny_http", "dep:tracing-subscriber", "objc2-app-kit/NSApplication", "objc2-foundation/NSNotification", "objc2-foundation/NSOperation", "objc2-foundation/block2"]
+# The attach gate (plan 7, Task 1): only the `attach_gate` example, never the app.
+attach-gate = []
+
+[[example]]
+name = "attach_gate"
+required-features = ["attach-gate"]
+
 [dev-dependencies]
 tempfile = "3"

@@ -21,6 +21,7 @@
 #      page is: a local fake, tests/media/ytmusic-fake.ts; not given, a local address where nothing answers).
 #      LINEA_ITUNES_URL (the covers) defaults to LINEA_LRCLIB_URL: the lyrics fake answers the cover searches
 #      too (tests/media/lrclib-fake.ts).
+#      LINEA_HEADLESS_WM=1 adds a window manager to the Xvfb (openbox, xvfb.sh).
 #      LINEA_HEADLESS_ONLY=1 prepares the Xvfb, the D-Bus session and the environment and runs the command
 #      without starting the app (scripts/macos/capture-modes.sh starts its own, after its fakes).
 # The command gets LINEA_HEADLESS=1 and XVFB_DISPLAY (the same display as DISPLAY): only this script, once
@@ -63,6 +64,7 @@ export LINEA_CACHE_DIR LINEA_CONFIG_DIR LINEA_SYNC_OFFLINE
 # The Xvfb's own place (its log and its display number), apart from the app's cache.
 XVFB_DIR="$(mktemp -d)"
 XVFB=
+XVFB_WM=
 XVFB_DISPLAY=
 . "$ROOT/scripts/headless/xvfb.sh"
 # The Xvfb goes, and is waited for: the next run must not meet it on its way out. The fresh cache and
@@ -71,6 +73,10 @@ XVFB_DISPLAY=
 # so LINEA_E2E_RUNTIME_DIR stays.
 on_exit() {
   status=$?
+  if [ -n "$XVFB_WM" ]; then
+    kill "$XVFB_WM" 2>/dev/null || true
+    wait "$XVFB_WM" 2>/dev/null || true
+  fi
   if [ -n "$XVFB" ]; then
     kill "$XVFB" 2>/dev/null || true
     wait "$XVFB" 2>/dev/null || true
@@ -104,6 +110,9 @@ if [ -n "${LINEA_E2E_RUNTIME_DIR:-}" ]; then
 fi
 
 xvfb_start "$XVFB_DIR" "${DISPLAY_NUM:-}" || exit 3
+if [ "${LINEA_HEADLESS_WM:-}" = 1 ]; then
+  xvfb_wm_start "$XVFB_DIR" || exit 3
+fi
 
 export DISPLAY="$XVFB_DISPLAY" LINEA_HEADLESS=1 XVFB_DISPLAY PULSE_SERVER=unix:/nonexistent PIPEWIRE_REMOTE=/nonexistent
 export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
@@ -142,7 +151,7 @@ dbus-run-session --config-file="$ROOT/scripts/headless/session-bus.conf" -- sh -
   sh -c "$CMD"
   STATUS=$?
   if [ -n "$LINEA_SHOT" ]; then
-    ffmpeg -y -loglevel error -f x11grab -video_size 1280x800 -i "$DISPLAY" -frames:v 1 "$LINEA_SHOT"
+    ffmpeg -y -loglevel error -f x11grab -video_size "${LINEA_XVFB_SCREEN:-1280x800}" -i "$DISPLAY" -frames:v 1 "$LINEA_SHOT"
   fi
   if [ -n "$PID" ]; then
     kill $PID 2>/dev/null
