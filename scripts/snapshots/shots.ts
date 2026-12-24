@@ -146,6 +146,7 @@ export const SHOTS: Shot[] = [
   { fixture: "dock", width: 420, height: 70, group: "dock", tones: ALL, check: true, optics: NONE },
   { fixture: "dock-long", width: 420, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
   { fixture: "dock-wide", width: 820, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
+  { fixture: "dock-instrumental", width: 420, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
   { fixture: "dock-idle", width: 420, height: 70, group: "dock", tones: BOTH, check: true, optics: NONE },
   // The YouTube mode (screens 8, 9 and 11): one background, the video under the bar, the info strip and
   // the player's states in it. Measured, the gate of Task 7.
