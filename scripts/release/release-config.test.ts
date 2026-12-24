@@ -60,6 +60,43 @@ describe("bundle config", () => {
   });
 });
 
+describe("updater", () => {
+  const every = readdirSync(join(ROOT, "src-tauri")).filter((file) => /^tauri.*\.json(\.in)?$/.test(file));
+  /** What the test builds are given, until the owner's key is in `tauri.conf.json`. */
+  const given = json("src-tauri/tauri.updater-test.conf.json.in");
+
+  // An app with no key to trust looks for no version (src-tauri/src/update/mod.rs).
+  test("the_updater_trusts_only_the_owner_key", () => {
+    for (const config of CONFIGS) {
+      expect(json(`src-tauri/${config}`).plugins ?? {}).not.toHaveProperty("updater");
+      expect(json(`src-tauri/${config}`).bundle ?? {}).not.toHaveProperty("createUpdaterArtifacts");
+    }
+    expect(given.plugins.updater.pubkey).toBe("@PUBKEY@");
+  });
+
+  test("the_updater_is_told_to_doubt", () => {
+    const { requireSignedVersion, endpoints, windows } = given.plugins.updater;
+    expect([requireSignedVersion, windows.installMode, given.bundle.createUpdaterArtifacts]).toEqual([true, "passive", true]);
+    expect(endpoints).toEqual(["https://github.com/gabrielaguiar96/linea/releases/latest/download/latest.json"]);
+  });
+
+  test("the_release_config_allows_no_insecure_transport", () => {
+    expect(every.length).toBeGreaterThan(3);
+    expect(every.filter((file) => /dangerous/i.test(read(`src-tauri/${file}`)))).toEqual([]);
+  });
+
+  test("the_webview_gets_no_updater_permission", () => {
+    expect(under("src-tauri/capabilities").filter((file) => read(file).includes("updater:"))).toEqual([]);
+  });
+
+  // From inside tao's callback, where `run_on_main_thread` may run what it is given, `terminate` never comes back.
+  test("system_quit_goes_through_the_main_queue", () => {
+    const files = under("src-tauri/src").filter((file) => file.endsWith(".rs") && /\.terminate\(/.test(read(file)));
+    expect(files).toEqual(["src-tauri/src/app_exit.rs"]);
+    expect(read(files[0])).toMatch(/DispatchQueue::main\(\)\.exec_async\(\|\| \{[^}]*\.terminate\(None\)/);
+  });
+});
+
 describe("release guard", () => {
   function guard(...contents: string[]) {
     const dir = mkdtempSync(join(tmpdir(), "linea-guard-"));
@@ -112,6 +149,43 @@ describe("release guard", () => {
     const workflows = under(".github/workflows");
     expect(workflows.filter((file) => read(file).includes("grep -a -q"))).toEqual([]);
     expect(read(".github/workflows/ci.yml")).toContain("sh scripts/release/guard.sh target/release/linea");
+  });
+});
+
+describe("release workflow", () => {
+  type Job = { uses?: string; needs?: string | string[]; permissions?: Record<string, string>; with?: Record<string, unknown>; steps?: { run?: string }[] };
+  const workflow = (name: string) => Bun.YAML.parse(read(`.github/workflows/${name}.yml`)) as { permissions?: Record<string, string>; jobs: Record<string, Job> };
+  const said = (job: Job) => (job.steps ?? []).map((step) => step.run ?? "").join("\n");
+
+  test("release_runs_the_guard_on_every_package", () => {
+    const { packages } = workflow("release").jobs;
+    expect([packages.uses, packages.with]).toEqual(["./.github/workflows/packages.yml", { release: true }]);
+    const { jobs } = workflow("packages");
+    for (const [job, script] of [["package-macos", "verify-macos.sh"], ["package-linux", "verify-linux.sh"], ["package-windows", "verify-windows.ps1"]]) {
+      expect(said(jobs[job])).toContain(`scripts/release/${script}`);
+      expect(read(`scripts/release/${script}`)).toContain("guard.sh");
+    }
+  });
+
+  test("only_the_draft_may_write_and_only_it_is_a_release", () => {
+    for (const file of under(".github/workflows")) {
+      const { permissions, jobs } = workflow(file.replace(/^.*\/(.*)\.yml$/, "$1"));
+      expect([file, permissions?.contents]).toEqual([file, "read"]);
+      for (const [name, job] of Object.entries(jobs)) {
+        const draft = file.endsWith("/release.yml") && name === "publish";
+        expect([file, name, job.permissions?.contents === "write"]).toEqual([file, name, draft]);
+        expect([file, name, said(job).includes("gh release")]).toEqual([file, name, draft]);
+      }
+    }
+    const { publish } = workflow("release").jobs;
+    expect(said(publish)).toContain('gh release create "$TAG" --draft --verify-tag');
+    expect(publish.needs).toEqual(["check", "packages", "update"]);
+  });
+
+  // A pull request signs with a key of its own; the repository's is given to the release alone.
+  test("a_pull_request_never_has_the_owners_key", () => {
+    expect(read(".github/workflows/package.yml")).not.toContain("secrets");
+    expect(read(".github/workflows/update-e2e.yml")).not.toContain("secrets");
   });
 });
 
