@@ -52,7 +52,16 @@ export interface QueueItem {
   /** The artists the search's byline names one by one, when more than one (absent otherwise). */
   artists?: string[];
   /** Its other recording: a song's clip, or a clip's song (absent otherwise). */
-  pair?: { videoId: string; kind: ResultKind; durationMs?: number | null; thumbnailUrl?: string | null };
+  pair?: Pair;
+}
+
+/** Rust `Pair`. `segments`: the stretches both have, where each starts in the two (absent when nothing says it). */
+export interface Pair {
+  videoId: string;
+  kind: ResultKind;
+  durationMs?: number | null;
+  thumbnailUrl?: string | null;
+  segments?: { ownMs: number; pairMs: number; lengthMs: number }[];
 }
 
 /** Rust `ResultKind`: what YouTube Music says a result is. */

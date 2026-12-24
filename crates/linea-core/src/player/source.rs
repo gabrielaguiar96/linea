@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use super::intent::{Intent, Wait};
 use super::{error_rule, ErrorRule, OwnCell, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, QueueItem, QueueOp, RadioRequest, RadioStatus, ReportedState, Wants};
 use crate::playback::{advanced_ms, now_ms, NowPlaying, NowPlayingSource, PlaybackAction};
-use crate::youtube::ResultKind;
+use crate::youtube::{Pair, ResultKind, Segment};
 
 /// Where the player's commands go (the app: `Show` shows the window, the rest go to the frame).
 pub type CommandSink = Arc<dyn Fn(PlayerCommand) + Send + Sync>;
@@ -369,11 +369,9 @@ impl Inner {
     /// The current item is of the recording chosen now, at the same point of it. `false`: it was already, or it has no other.
     fn turn_current(&mut self) -> bool {
         let Some(item) = self.queue.current.and_then(|index| self.queue.items.get_mut(index)) else { return false };
-        if !item.turn_to(self.recording) {
-            return false;
-        }
-        self.queue.position_ms = same_point(self.queue.position_ms, item.duration_ms);
-        true
+        let Some(pair) = item.pair.as_ref().filter(|pair| Some(pair.kind) == self.recording) else { return false };
+        self.queue.position_ms = same_point(self.queue.position_ms, pair);
+        item.turn()
     }
 
     /// The current song goes on in the recording chosen now, from the same point: the same item of the queue. Never over an
@@ -550,10 +548,18 @@ fn position_at(last: &PlayerReport, stalled: bool, now_ms: u64) -> u64 {
     last.duration_ms.map_or(position, |duration| position.min(duration))
 }
 
-/// Where the other recording of a song is at the same point: at the same time, as nothing says yet how the two times
-/// match, and never so near its end that only the end is heard.
-fn same_point(position_ms: u64, other_duration_ms: Option<u64>) -> u64 {
-    other_duration_ms.map_or(position_ms, |duration| position_ms.min(duration.saturating_sub(END_ROOM_MS)))
+/// Where `pair`, a song's other recording, is at the same point: by the stretch of the map it is in, and at the same time
+/// in none. A song not started yet starts there too, with the clip's opening. Never so near the end that only that is heard.
+pub(super) fn same_point(position_ms: u64, pair: &Pair) -> u64 {
+    let mapped = |one: &Segment| {
+        let into = position_ms.checked_sub(one.own_ms).filter(|into| *into < one.length_ms)?;
+        Some(one.pair_ms.saturating_add(into))
+    };
+    let point = match position_ms {
+        0 => 0,
+        _ => pair.segments.iter().find_map(mapped).unwrap_or(position_ms),
+    };
+    pair.duration_ms.map_or(point, |duration| point.min(duration.saturating_sub(END_ROOM_MS)))
 }
 
 enum Effect {

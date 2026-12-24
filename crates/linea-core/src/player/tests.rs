@@ -1,5 +1,6 @@
 use super::*;
 use crate::playback::{NowPlayingSource, PlaybackAction};
+use crate::youtube::Segment;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, Weak};
 
@@ -3394,7 +3395,7 @@ fn an_order_is_the_persons_or_the_queues_and_never_a_reload() {
 /// The song `id`, whose clip is `<id>-clip`, 30 s longer.
 fn with_clip(id: &str) -> QueueItem {
     let clip = item(&format!("{id}-clip"));
-    let pair = Pair { video_id: clip.video_id, kind: ResultKind::Video, duration_ms: Some(230_000), thumbnail_url: clip.thumbnail_url };
+    let pair = Pair { video_id: clip.video_id, kind: ResultKind::Video, duration_ms: Some(230_000), thumbnail_url: clip.thumbnail_url, segments: vec![] };
     QueueItem { pair: Some(pair), ..item(id) }
 }
 
@@ -3570,10 +3571,73 @@ fn a_queue_of_before_there_were_pairs_is_read_and_written_the_same() {
     let item: QueueItem = serde_json::from_str(old).unwrap();
     assert_eq!(item.pair, None);
     assert!(!serde_json::to_string(&item).unwrap().contains("pair"));
-    let paired = with_clip("a");
+    assert!(!serde_json::to_string(&with_clip("a")).unwrap().contains("segments"));
+    let paired = with_mapped_clip();
     let wire = serde_json::to_string(&paired).unwrap();
     assert!(wire.contains(r#""pair":{"videoId":"a-clip","kind":"video""#), "{wire}");
     assert_eq!(serde_json::from_str::<QueueItem>(&wire).unwrap(), paired);
+}
+
+fn segment(own_ms: u64, pair_ms: u64, length_ms: u64) -> Segment {
+    Segment { own_ms, pair_ms, length_ms }
+}
+
+/// `a`, whose clip opens with 12 s of its own, and has a scene of 20 s of its own at 72 s and another at 152 s.
+fn with_mapped_clip() -> QueueItem {
+    let mut item = with_clip("a");
+    item.pair.as_mut().unwrap().segments = vec![segment(0, 12_000, 60_000), segment(60_000, 92_000, 60_000), segment(120_000, 172_000, 50_000)];
+    item
+}
+
+#[test]
+fn a_point_of_one_stretch_is_that_far_into_the_other_recordings() {
+    let mut pair = with_clip("a").pair.unwrap();
+    pair.segments = vec![segment(5_000, 17_000, 100_000)];
+    let at = |position_ms| super::source::same_point(position_ms, &pair);
+    assert_eq!([at(5_000), at(40_000), at(104_999)], [17_000, 52_000, 116_999]);
+    // Before it and after it, the same time.
+    assert_eq!([at(4_999), at(105_000), at(150_000)], [4_999, 105_000, 150_000]);
+    // One not started starts at the start, with the clip's opening.
+    pair.segments = vec![segment(0, 17_000, 100_000)];
+    assert_eq!([0, 1].map(|position_ms| super::source::same_point(position_ms, &pair)), [0, 17_001]);
+}
+
+#[test]
+fn a_map_never_goes_past_the_other_recordings_end() {
+    let mut pair = with_clip("a").pair.unwrap();
+    pair.segments = vec![segment(0, 200_000, 100_000), segment(100_000, u64::MAX, 100_000)];
+    let at = |position_ms| super::source::same_point(position_ms, &pair);
+    assert_eq!([at(10_000), at(60_000), at(150_000)], [210_000, 230_000 - END_ROOM_MS, 230_000 - END_ROOM_MS]);
+}
+
+#[test]
+fn with_no_map_the_other_recording_goes_on_at_the_same_time() {
+    let pair = with_clip("a").pair.unwrap();
+    assert_eq!([0, 90_000, 229_000].map(|position_ms| super::source::same_point(position_ms, &pair)), [0, 90_000, 230_000 - END_ROOM_MS]);
+}
+
+#[test]
+fn past_the_clips_own_scenes_the_song_and_the_clip_are_at_the_same_point_of_it() {
+    let rig = playing_queue(Queue { items: vec![with_mapped_clip()], ..Queue::default() }, 0);
+    let there_and_back = |song_ms, clip_ms| {
+        rig.player.report(report("a", ReportedState::Playing, song_ms, T));
+        rig.take();
+        rig.player.set_recording(ResultKind::Video);
+        assert_eq!(rig.take(), [load("a-clip", true, clip_ms)]);
+        rig.player.report(report("a-clip", ReportedState::Playing, clip_ms, T));
+        let state = rig.player.set_recording(ResultKind::Song);
+        assert_eq!(rig.take(), [load("a", true, song_ms)]);
+        assert_eq!(state.queue[0], with_mapped_clip(), "as it was");
+    };
+    there_and_back(10_000, 22_000);
+    there_and_back(90_000, 122_000);
+    there_and_back(130_000, 182_000);
+    // A scene only the clip has: the song is at the same time.
+    rig.player.set_recording(ResultKind::Video);
+    rig.player.report(report("a-clip", ReportedState::Playing, 80_000, T));
+    rig.take();
+    rig.player.set_recording(ResultKind::Song);
+    assert_eq!(rig.take(), [load("a", true, 80_000)]);
 }
 
 #[test]

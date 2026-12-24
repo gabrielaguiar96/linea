@@ -273,6 +273,8 @@ function songsOf(playlistId: string): string[] | null {
 
 /** The songs an account's lists give with their clip. */
 export const CLIPS: Record<string, string> = { lineasong02: "lineaplong1" };
+/** How long a clip's own opening is, before the song begins in it. */
+export const CLIP_OPENING_MS = 30_000;
 
 /** `next`'s answer for a list; one it does not have is a queue with nothing in it. */
 function nextAnswer(playlistId: string, signedIn: boolean, origin: string): unknown {
@@ -292,9 +294,12 @@ function nextAnswer(playlistId: string, signedIn: boolean, origin: string): unkn
       },
     };
   };
+  const segmentMap = (id: string) => ({
+    segment: [{ primaryVideoStartTimeMilliseconds: "0", counterpartVideoStartTimeMilliseconds: String(CLIP_OPENING_MS), durationMilliseconds: String(byId(id)!.durationS * 1_000) }],
+  });
   const contents = songsOf(playlistId)?.map((id) => {
     const clip = signedIn ? CLIPS[id] : undefined;
-    return clip ? { playlistPanelVideoWrapperRenderer: { primaryRenderer: panel(id), counterpart: [{ counterpartRenderer: panel(clip), segmentMap: { segment: [] } }] } } : panel(id);
+    return clip ? { playlistPanelVideoWrapperRenderer: { primaryRenderer: panel(id), counterpart: [{ counterpartRenderer: panel(clip), segmentMap: segmentMap(id) }] } } : panel(id);
   });
   const queue = contents ? { content: { playlistPanelRenderer: { title: ACCOUNT_NAME, playlistId, contents, isInfinite: false } } } : {};
   const tabs = [{ tabRenderer: { title: "A seguir", content: { musicQueueRenderer: queue } } }, { tabRenderer: { title: "Letra" } }];
