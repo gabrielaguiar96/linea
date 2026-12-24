@@ -693,3 +693,75 @@ fn lines_between_two_anchors_do_not_follow_what_was_heard_before_them() {
     assert_near(&offsets, 0..3, 14_000);
     assert_near(&offsets, 3..24, 20_300);
 }
+
+#[test]
+fn a_line_stamped_out_of_order_hides_no_scene() {
+    // Line 18 is stamped at the start: it takes no line's place away.
+    let mut lines = lines_every_4s(24);
+    let anchors = anchors_at(&lines, |i| (i < 15).then_some(if i < 12 { 0 } else { 20_000 }));
+    let whole = offsets_from(&lines, &anchors, &[], &[(0, 200_000)]);
+    assert_near(&whole, 12..15, 20_000);
+    lines[18].timestamp_ms = Some(0);
+    let offsets = offsets_from(&lines, &anchors, &[], &[(0, 200_000)]);
+    assert_eq!(offsets[..18], whole[..18]);
+}
+
+#[test]
+fn a_quiet_span_is_a_pause_as_long_as_it_is_and_as_was_heard() {
+    let voice = |covered, quiet| super::sections::Voice::new(&HeardAudio { duration_ms: 80_000, covered, words: &[], quiet });
+    let whole = voice(&[(0, 80_000)], &[(40_000, 42_000)]);
+    assert_eq!(whole.pause_before(42_000), 2_000);
+    // A line that would start just before it has no time to be sung: it returns with the sound too.
+    assert!(whole.returns(42_000, 39_600) && !whole.returns(42_000, 39_400));
+    // Only its last 1.2 s were transcribed: less than any scene.
+    let late = voice(&[(40_800, 80_000)], &[(30_000, 42_000)]);
+    assert_eq!(late.pause_before(42_000), 1_200);
+    assert!((30_000..42_000).step_by(100).all(|at| !late.returns(42_000, at)));
+}
+
+/// `line_times` over `anchors` with nothing heard but where it is quiet, all of it transcribed.
+fn offsets_in_quiet(lines: &[LyricLine], anchors: &[Anchor], quiet: &[(u64, u64)]) -> Vec<i64> {
+    let audio = HeardAudio { duration_ms: 230_000, covered: WHOLE, words: &[], quiet };
+    offsets(lines, &line_times(lines, anchors, &audio, None).unwrap())
+}
+
+#[test]
+fn a_line_just_before_the_silence_returns_with_the_sound() {
+    // Line 9 would start 0.3 s before a silence of 4 s; the lines after it are heard 4.3 s late.
+    let lines = lines_every_4s(20);
+    let anchors = anchors_at(&lines, |i| (i != 9).then_some(if i < 9 { 0 } else { 4_300 }));
+    assert_near(&offsets_in_quiet(&lines, &anchors, &[(40_300, 44_300)]), 9..20, 4_300);
+}
+
+#[test]
+fn the_sound_returns_only_for_a_line_that_would_start_in_the_silence() {
+    // A stray anchor (line 3) has line 10 start in the silence; the offset of its section does not.
+    // The return of the sound at 64 s says nothing of the scene the last lines were heard after.
+    let lines = lines_every_4s(24);
+    let anchors = anchors_at(&lines, |i| match i {
+        3 => Some(17_000),
+        0..=8 => Some(0),
+        9..=13 => None,
+        _ => Some(20_000 + if i % 2 == 0 { 100 } else { -100 }),
+    });
+    let quiet: &[(u64, u64)] = &[(60_000, 64_000)];
+    assert_eq!(offsets_in_quiet(&lines, &anchors, quiet), offsets_in_quiet(&lines, &anchors, &[]));
+}
+
+#[test]
+fn an_anchor_that_disagrees_with_its_section_holds_no_line() {
+    // Lines 9 to 13 were not heard, but for a stray anchor at line 10. They were shown with the
+    // second offset, and stay there.
+    let lines = lines_every_4s(20);
+    let anchors = anchors_at(&lines, |i| match i {
+        0..=8 => Some(0),
+        10 => Some(9_000),
+        9..=13 => None,
+        _ => Some(20_000),
+    });
+    let shown: Vec<Option<u64>> = lines.iter().map(|l| l.timestamp_ms.map(|t| t + 20_000)).collect();
+    let audio = HeardAudio { duration_ms: 230_000, covered: &[(0, 37_000), (52_000, 54_000), (79_000, 230_000)], ..Default::default() };
+    let offsets = offsets(&lines, &line_times(&lines, &anchors, &audio, Some(&shown)).unwrap());
+    assert_near(&offsets, 0..9, 0);
+    assert_near(&offsets, 9..20, 20_000);
+}
