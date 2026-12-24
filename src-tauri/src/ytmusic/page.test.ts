@@ -1423,6 +1423,16 @@ describe("what the page gives", () => {
     expect(JSON.stringify(await answer(page, n))).toContain("musicTastebuilderShelfRenderer"); // only a new one has it
   });
 
+  test("a_new_home_is_not_the_new_one_before_it_either", async () => {
+    const page = await openPage({ homeMs: [0, 2_000] });
+    await page.run(1_000);
+    expect((await asked(page, (l) => l.home(true))).state).toBe("done");
+    const n = page.eval((l) => l.home(true));
+    await page.run(1_000);
+    expect(page.eval((l) => l.answers(n))).toEqual({ state: "waiting" });
+    expect((await answer(page, n)).state).toBe("done");
+  });
+
   test("two_homes_asked_for_at_once_are_one_request_and_the_last_ask_has_it", async () => {
     const page = await openPage({ homeMs: [500] });
     await page.run(1_000);
