@@ -1,6 +1,6 @@
 // Drive a real Chrome over the DevTools protocol: open a page, read and steer its <audio>.
 // Origin: lyric-overlay-plus spikes/sync-gate/clock/cdp_reference.mjs.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -28,7 +28,18 @@ export interface Browser {
   evaluate: <T>(expression: string, gesture?: boolean) => Promise<T | null>;
   /** The page's <audio> clock, stamped at the middle of the round trip. */
   media: () => Promise<MediaReading | null>;
+  /** Any other method of the page's: its whole result. */
+  send: <T>(method: string, params?: object) => Promise<T>;
+  /** Where it listens (`host:port`), for whoever needs its other targets (an extension's service worker). */
+  address: string;
   close: () => Promise<void>;
+}
+
+/** One target's own connection. */
+export interface Session {
+  send: <T>(method: string, params?: object, limitMs?: number) => Promise<T>;
+  evaluate: Browser["evaluate"];
+  close: () => void;
 }
 
 export interface ChromeOptions {
@@ -37,12 +48,20 @@ export interface ChromeOptions {
   /** Runs at the start of every document, before the page's own. */
   script?: string;
   size?: [number, number];
+  /** More of Chrome's flags. */
+  args?: readonly string[];
+  /** The profile's own settings, as its `Preferences` file has them. */
+  preferences?: object;
 }
 
 /** Start Chrome on `url`. On Linux it gets no audio output (spec 7.4: the owner's speakers stay silent).
  *  With a `script` or not, `url` is what the page shows when this returns, or is about to. */
-export async function launchChrome(url: string, { headless = false, script, size = [800, 600] }: ChromeOptions = {}): Promise<Browser> {
+export async function launchChrome(url: string, { headless = false, script, size = [800, 600], args: more = [], preferences }: ChromeOptions = {}): Promise<Browser> {
   const profile = mkdtempSync(join(tmpdir(), "linea-chrome-"));
+  if (preferences) {
+    mkdirSync(join(profile, "Default"));
+    writeFileSync(join(profile, "Default", "Preferences"), JSON.stringify(preferences));
+  }
   const args = [
     // The system's own choice: on a port already taken Chrome listens on [::1] alone, and whoever has it on 127.0.0.1,
     // another Chrome even, would answer in its place (measured).
@@ -56,6 +75,7 @@ export async function launchChrome(url: string, { headless = false, script, size
     // No keyring prompts: a private D-Bus session can make Chrome wait for the secret service.
     ...(process.platform === "linux" ? ["--disable-audio-output", "--password-store=basic"] : []),
     ...(process.platform === "darwin" ? ["--use-mock-keychain"] : []),
+    ...more,
     "about:blank",
   ];
   const chrome = Bun.spawn([process.env.CHROME ?? DEFAULT_CHROME[process.platform] ?? "google-chrome", ...args], { stdout: "ignore", stderr: "pipe" });
@@ -98,36 +118,56 @@ async function listening(chrome: Bun.Subprocess<"ignore", "ignore", "pipe">): Pr
   return told.promise.finally(() => clearTimeout(late));
 }
 
-async function driven(address: string, url: string, script: string | undefined, quit: () => Promise<void>): Promise<Browser> {
-  // The target URL goes encoded: a raw `&` would cut its own query string short.
-  const asked = await fetch(`http://${address}/json/new?${encodeURIComponent(script ? "about:blank" : url)}`, { method: "PUT", signal: AbortSignal.timeout(OPENS_MS) });
-  const target = (await asked.json()) as { webSocketDebuggerUrl: string };
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
+/** The browser answered, and it was no. */
+class Refused extends Error {}
+
+/** Connect to a target by the address the browser gives it. An error of the browser's is the call's. */
+export async function connect(webSocketDebuggerUrl: string): Promise<Session> {
+  const ws = new WebSocket(webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
     ws.addEventListener("open", resolve, { once: true });
     ws.addEventListener("error", () => reject(new Error("chrome debugging socket failed")), { once: true });
   });
+  type Answer = { result?: unknown; error?: { message: string } };
   let nextId = 1;
-  const pending = new Map<number, (value: unknown) => void>();
+  const pending = new Map<number, (answer: Answer) => void>();
   ws.addEventListener("message", (event) => {
     const msg = JSON.parse(String(event.data));
-    pending.get(msg.id)?.(msg.result?.result?.value ?? null);
+    pending.get(msg.id)?.(msg);
     pending.delete(msg.id);
   });
-  const send = <T>(method: string, params: object, limitMs = ANSWER_MS) =>
-    new Promise<T | null>((resolve, reject) => {
+  const send = <T>(method: string, params: object = {}, limitMs = ANSWER_MS) =>
+    new Promise<T>((resolve, reject) => {
       const id = nextId++;
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(new Error(`the browser did not answer in ${limitMs} ms: ${method}`));
       }, limitMs);
-      pending.set(id, (value) => {
+      pending.set(id, ({ result, error }) => {
         clearTimeout(timer);
-        resolve(value as T | null);
+        if (error) reject(new Refused(`${method}: ${error.message}`));
+        else resolve(result as T);
       });
       ws.send(JSON.stringify({ id, method, params }));
     });
-  const evaluate = <T>(expression: string, gesture = false) => send<T>("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, userGesture: gesture });
+  // A page that goes away under an expression answers nothing: whoever waits for one asks again.
+  const evaluate = async <T>(expression: string, gesture = false) => {
+    const asked = send<{ result?: { value?: T } }>("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, userGesture: gesture });
+    const answer = await asked.catch((error) => {
+      if (error instanceof Refused) return null;
+      throw error;
+    });
+    return answer?.result?.value ?? null;
+  };
+  return { send, evaluate, close: () => ws.close() };
+}
+
+async function driven(address: string, url: string, script: string | undefined, quit: () => Promise<void>): Promise<Browser> {
+  // The target URL goes encoded: a raw `&` would cut its own query string short.
+  const asked = await fetch(`http://${address}/json/new?${encodeURIComponent(script ? "about:blank" : url)}`, { method: "PUT", signal: AbortSignal.timeout(OPENS_MS) });
+  const target = (await asked.json()) as { webSocketDebuggerUrl: string };
+  const page = await connect(target.webSocketDebuggerUrl);
+  const { send, evaluate } = page;
   if (script) {
     await send("Page.enable", {}, OPENS_MS);
     await send("Page.addScriptToEvaluateOnNewDocument", { source: script }, OPENS_MS);
@@ -142,8 +182,10 @@ async function driven(address: string, url: string, script: string | undefined, 
   return {
     evaluate,
     media,
+    send,
+    address,
     close: async () => {
-      ws.close();
+      page.close();
       await quit();
     },
   };

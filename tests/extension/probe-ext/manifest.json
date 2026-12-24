@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Linea gate probe",
+  "version": "1",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAk0/3n1WyIf60FcJqMLUX/XgMQJjQezA7EuyoLiWb2SNX2spbI+XnP67pur4SlXnC/c4++u5fd9+RoLfjb6yb8VtHdjxGWIVYTpAcHVNAgK/El8SQLNVACSJExb10nw01K74kRLbM0ZeGK2TRVqeYuwMNMJCPPY47PPyA3YTZU8usmoEZnu/OcfFCl1ZjHm8nt3FnMGeq5D3VqVhM1K1Ag4ZZrEJD4VedjHyN3QmeUh2cko0thTDflyOkPPFLIDbRqyh0P5ZDsg0QXJscsz9SwbnKJPQWrO0uelYNaUzX6CXXBWWrQirQBAxK//YfTT0TN/9o03rEtbR4mccMR0PXnwIDAQAB",
+  "host_permissions": ["https://www.youtube.com/*", "https://music.youtube.com/*", "http://127.0.0.1:17930/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    { "matches": ["https://www.youtube.com/*", "https://music.youtube.com/*"], "js": ["page.js"], "run_at": "document_start", "world": "MAIN" },
+    { "matches": ["https://www.youtube.com/*", "https://music.youtube.com/*"], "js": ["content.js"], "run_at": "document_start" }
+  ]
+}

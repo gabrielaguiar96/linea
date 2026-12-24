@@ -1,0 +1,73 @@
+// A Chrome for Testing (scripts/extension/chrome-for-testing.sh, in `CHROME`) with an extension loaded, on a local YouTube
+// (watch-fake.ts) under YouTube's own name, or on the real one. Driven by CDP alone: nothing is clicked.
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { connect, launchChrome, type Browser, type ChromeOptions, type Session } from "../media/cdp";
+import type { WatchFake } from "./watch-fake";
+
+export interface ExtBrowser {
+  page: Browser;
+  /** The extension's service worker. */
+  worker: Session;
+  close: () => Promise<void>;
+}
+
+interface Target {
+  type: string;
+  url: string;
+  webSocketDebuggerUrl: string;
+}
+
+/** A worker is started by the first event it gets, which may come a while after the page opens. */
+const WORKER_MS = 30_000;
+
+/** The id Chrome gives the extension of `dir`, by its manifest's key: the key's sha256, its first 32 hex digits written `a` to `p`. */
+export function idOf(dir: string): string {
+  const { key } = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as { key: string };
+  const digest = createHash("sha256").update(Buffer.from(key, "base64")).digest("hex");
+  return [...digest.slice(0, 32)].map((digit) => String.fromCharCode(97 + Number.parseInt(digit, 16))).join("");
+}
+
+/** YouTube's names go to `fake`, and its certificate alone is taken. Nothing given: the real ones. */
+function toFake(fake: Pick<WatchFake, "port" | "spki"> | undefined): string[] {
+  if (!fake) return [];
+  const rules = ["www", "music"].map((host) => `MAP ${host}.youtube.com 127.0.0.1:${fake.port}`).join(", ");
+  return [`--host-resolver-rules=${rules}`, `--ignore-certificate-errors-spki-list=${fake.spki}`];
+}
+
+export interface ExtOptions extends Pick<ChromeOptions, "size" | "args" | "preferences"> {
+  /** The local YouTube, or the real one when there is none. */
+  fake?: Pick<WatchFake, "port" | "spki">;
+}
+
+export async function launchWithExtension(dir: string, url: string, { fake, size = [1100, 720], args = [], preferences }: ExtOptions = {}): Promise<ExtBrowser> {
+  const page = await launchChrome(url, { size, preferences, args: [`--load-extension=${dir}`, `--disable-extensions-except=${dir}`, ...toFake(fake), ...args] });
+  try {
+    const target = await workerOf(page.address, idOf(dir));
+    const worker = await connect(target.webSocketDebuggerUrl);
+    return {
+      page,
+      worker,
+      close: async () => {
+        worker.close();
+        await page.close();
+      },
+    };
+  } catch (error) {
+    await page.close();
+    throw error;
+  }
+}
+
+async function workerOf(address: string, id: string): Promise<Target> {
+  // By its id: Chrome has extensions of its own, with workers too.
+  const deadline = Date.now() + WORKER_MS;
+  for (;;) {
+    const targets = (await (await fetch(`http://${address}/json/list`)).json()) as Target[];
+    const worker = targets.find((target) => target.type === "service_worker" && new URL(target.url).host === id);
+    if (worker) return worker;
+    if (Date.now() > deadline) throw new Error(`no extension's service worker in ${WORKER_MS} ms: ${targets.map((target) => `${target.type} ${target.url}`).join("; ")}`);
+    await Bun.sleep(100);
+  }
+}
