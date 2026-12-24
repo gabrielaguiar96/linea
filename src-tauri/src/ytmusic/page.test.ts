@@ -614,6 +614,24 @@ describe("ads", () => {
       }
     });
 
+    test("paused_at_any_moment_of_the_same_song_asked_for_twice_it_is_not_cut", async () => {
+      for (const [before, at] of [100, 300, 700, 1_000].flatMap((before) => [100, 200, 300, 400, 550, 700].map((at) => [before, at]))) {
+        const page = await openPage(how);
+        await page.run(500);
+        page.eval((l) => l.load("lineaadbef1", true, 0, 1));
+        await page.dom.advance(before);
+        page.eval((l) => l.load("lineaadbef1", true, 0, 2));
+        await page.dom.advance(at);
+        const shown = page.player.classList.contains("ad-showing");
+        page.eval((l) => l.pause());
+        await page.run(8_000);
+        expect(page.last().song).toMatchObject({ loadId: 2 });
+        expect(page.last().song!.state).not.toBe(PLAYING);
+        expect(page.sounds.some((s) => !s.ad)).toBe(false);
+        if (shown) expect(loads(page), `${before} ms, then ${at} ms`).toHaveLength(2);
+      }
+    });
+
     test("stops_with_the_network_and_goes_on_with_it", async () => {
       const page = await openPage(how);
       page.eval((l) => l.load("lineaadbef1", true, 0, 1));
