@@ -20,6 +20,11 @@ on:
       - .github/workflows/asr.yml
   workflow_dispatch:
 
+# A push cancels the previous push's run. On main each run is a group of its own: none is cancelled, not even one that waits.
+concurrency:
+  group: asr-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 env:
   SENTENCE: "The quick brown fox jumps over the lazy dog while the band keeps playing."
   # The model (504 MB) is cached across runs, keyed on its sha256.
