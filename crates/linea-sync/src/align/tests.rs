@@ -82,6 +82,52 @@ fn a_line_starts_where_its_words_are_sung_together() {
     assert!(word_anchors(&lines, &apart).is_empty());
 }
 
+/// The line before a long solo is not sung slower for it: a word heard 7 s before stays apart.
+#[test]
+fn the_pause_after_a_line_does_not_slow_it() {
+    let lines = vec![line("alpha bravo charlie delta echo", Some(60_000)), line("something else entirely here", Some(90_000))];
+    let words =
+        vec![word("alpha", 53_200), word("bravo", 60_600), word("charlie", 61_100), word("delta", 61_600), word("echo", 62_100)];
+    let anchors = word_anchors(&lines, &words);
+    assert_eq!((anchors.len(), anchors[0].audio_ms), (1, 60_100));
+}
+
+/// A second voice at the same time in the LRC, or right after it, does not make a line sung faster.
+#[test]
+fn a_line_that_shares_its_time_keeps_its_pace() {
+    for second in [60_000, 60_010] {
+        let lines = vec![
+            line("alpha bravo charlie delta echo foxtrot", Some(60_000)),
+            line("something else entirely here", Some(second)),
+            line("another one after them", Some(64_000)),
+        ];
+        // Three words between the first and the next one heard, at 600 ms a word.
+        let words = vec![word("alpha", 60_000), word("echo", 62_400), word("foxtrot", 63_000)];
+        let anchors: Vec<_> = word_anchors(&lines, &words).iter().map(|a| (a.line, a.audio_ms)).collect();
+        assert_eq!(anchors, [(0, 60_000)], "second voice at {second}");
+    }
+}
+
+/// Two pairs of its words heard apart: the first one is the line only where the lines around it are,
+/// whatever scene moved them. Elsewhere, or with none around to tell, there is no anchor.
+#[test]
+fn a_tie_goes_with_the_lines_around() {
+    let lines = vec![line("alpha bravo charlie delta", Some(80_000)), line("golf hotel india juliet", Some(84_000))];
+    let first = |at: u64| [word("alpha", at), word("bravo", at + 500)];
+    let last = |at: u64| [word("charlie", at + 1_000), word("delta", at + 1_500)];
+    let anchors = |words: Vec<Word>| word_anchors(&lines, &words).iter().map(|a| (a.line, a.audio_ms)).collect::<Vec<_>>();
+    for scene in [0, 60_000] {
+        let (here, next) = (80_000 + scene, 84_000 + scene);
+        let around = || [word("golf", next), word("hotel", next + 500), word("india", next + 1_000)];
+        let before: Vec<Word> = first(10_000).into_iter().chain(last(here)).chain(around()).collect();
+        assert_eq!(anchors(before), [(1, next)], "scene of {scene} ms, its first words 70 s before");
+        // Cut in the middle by a word held longer than the pace allows.
+        let held: Vec<Word> = first(here).into_iter().chain(last(here + 2_700)).chain(around().map(|w| Word { start_ms: w.start_ms + 700, ..w })).collect();
+        assert_eq!(anchors(held), [(0, here), (1, next + 700)], "scene of {scene} ms, all of it there");
+    }
+    assert!(anchors(first(10_000).into_iter().chain(last(80_000)).collect()).is_empty(), "nothing tells");
+}
+
 #[test]
 fn repeated_chorus_picks_the_nearest_repetition() {
     let lines = vec![

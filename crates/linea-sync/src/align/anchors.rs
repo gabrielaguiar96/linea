@@ -11,6 +11,9 @@ const MIN_LINE_WORDS: usize = 2;
 /// Two matched words of a line farther apart than the lyrics' own pace, by more than this, were not
 /// sung together: one of them is another word, matched because it is the same.
 const SLACK_MS: f64 = 1_500.0;
+/// The time to the next line tells that pace, in ms a word, between these: a solo after a line does not
+/// slow its words, nor does a second voice right after it hurry them.
+const PACE_MS: (f64, f64) = (400.0, 2_000.0);
 /// Far below one match: it only breaks ties.
 const TIE_PENALTY_PER_MS: f64 = 0.001 / 60_000.0;
 
@@ -65,11 +68,33 @@ struct Heard {
     time_ms: f64,
 }
 
-/// The longest run of `matched` words (their position in the line, when they were heard) sung
-/// together, at up to `pace_ms` a word; the first one of that length.
-fn together(matched: &[(usize, f64)], pace_ms: f64) -> &[(usize, f64)] {
-    let apart = |a: &(usize, f64), b: &(usize, f64)| b.1 - a.1 <= SLACK_MS + (b.0 - a.0) as f64 * pace_ms;
-    matched.chunk_by(apart).rev().max_by_key(|run| run.len()).unwrap_or(matched)
+/// The matched words of a line: their position in it, when they were heard.
+type Run = [(usize, f64)];
+
+/// The runs of `matched` words sung together, at up to `pace_ms` a word: the longest, all those of its
+/// length.
+fn together(matched: &Run, pace_ms: f64) -> Vec<&Run> {
+    let near = |a: &(usize, f64), b: &(usize, f64)| b.1 - a.1 <= SLACK_MS + (b.0 - a.0) as f64 * pace_ms;
+    let longest = matched.chunk_by(near).map(<[_]>::len).max().unwrap_or(0);
+    matched.chunk_by(near).filter(|run| run.len() == longest).collect()
+}
+
+/// When a line whose words were heard as `run` starts: the first of them, taken back by the median step
+/// between two of them for each word before it.
+fn start_of(run: &Run) -> f64 {
+    let mut steps: Vec<f64> =
+        run.windows(2).filter(|w| w[1].0 > w[0].0).map(|w| (w[1].1 - w[0].1) / (w[1].0 as f64 - w[0].0 as f64)).collect();
+    steps.sort_by(|a, b| a.total_cmp(b));
+    let (first_pos, first_time) = run[0];
+    first_time - first_pos as f64 * steps.get(steps.len() / 2).copied().unwrap_or(0.0)
+}
+
+/// The one of `runs`, as long as each other, that puts its line, stamped `stamp`, where one of the lines
+/// `around` it is: the offsets of the nearest ones before and after it that leave no doubt. The LRC's own
+/// time tells nothing, a scene of a clip may have moved them all. `None` when no run is near.
+fn untied<'a>(runs: &[&'a Run], stamp: f64, around: [Option<f64>; 2]) -> Option<&'a Run> {
+    let away = |run: &Run| around.iter().flatten().map(|offset| (start_of(run) - stamp - offset).abs()).fold(f64::INFINITY, f64::min);
+    runs.iter().copied().min_by(|a, b| away(a).total_cmp(&away(b))).filter(|run| away(run) <= SLACK_MS)
 }
 
 /// `stamps[i]` is the time of line `i`; lines without one take no part in the matching. `timed`: they
@@ -84,8 +109,10 @@ fn match_lines(texts: &[&str], stamps: &[Option<f64>], words: &[Word], tie_penal
         let Some(stamp) = stamps[line] else { continue };
         let next_start = stamps.get(line + 1).copied().flatten().unwrap_or(stamp + 4000.0);
         let per_token = f64::max(150.0, (next_start - stamp) / f64::max(1.0, tokens.len() as f64));
-        if timed {
-            paces[line] = per_token;
+        if let (true, Some(next)) = (timed, stamps[line + 1..].iter().flatten().find(|next| **next > stamp)) {
+            paces[line] = ((next - stamp) / f64::max(1.0, tokens.len() as f64)).clamp(PACE_MS.0, PACE_MS.1);
+        } else if timed {
+            paces[line] = PACE_MS.1;
         }
         for (pos, token) in tokens.iter().enumerate() {
             lyric_tokens.push(LyricToken {
@@ -147,32 +174,33 @@ fn match_lines(texts: &[&str], stamps: &[Option<f64>], words: &[Word], tie_penal
         }
     }
 
+    let stamp_of = |line: usize| stamps[line].expect("only stamped lines are matched");
+    let runs: Vec<(usize, Vec<&Run>)> = matched_by_line.iter().map(|(line, matched)| (*line, together(matched, paces[*line]))).collect();
+    let is_anchor = |line: usize, run: &Run| {
+        let needed = MIN_LINE_WORDS.max((MIN_LINE_FRACTION * token_counts[line] as f64).ceil() as usize);
+        run.len() >= needed && run[0].0 <= 1
+    };
+    // The offsets of the lines whose words were heard at one place only.
+    let sure: Vec<Option<f64>> = runs
+        .iter()
+        .map(|(line, runs)| match runs[..] {
+            [run] if is_anchor(*line, run) => Some(start_of(run) - stamp_of(*line)),
+            _ => None,
+        })
+        .collect();
     let mut anchors = Vec::new();
-    for (line, matched) in matched_by_line {
-        let total = token_counts[line];
-        let matched = together(&matched, paces[line]);
-        let needed = MIN_LINE_WORDS.max((MIN_LINE_FRACTION * total as f64).ceil() as usize);
-        if matched.len() < needed {
-            continue;
-        }
-        let (first_pos, first_time) = matched[0];
-        if first_pos > 1 {
-            continue;
-        }
-        let mut gaps = Vec::new();
-        for k in 1..matched.len() {
-            let dp = matched[k].0 as f64 - matched[k - 1].0 as f64;
-            if dp > 0.0 {
-                gaps.push((matched[k].1 - matched[k - 1].1) / dp);
-            }
-        }
-        gaps.sort_by(|a, b| a.total_cmp(b));
-        let per_word = if gaps.is_empty() { 0.0 } else { gaps[gaps.len() / 2] };
+    for (k, (line, runs)) in runs.iter().enumerate() {
+        let line = *line;
+        let run = match runs[..] {
+            [run] => Some(run),
+            _ => untied(runs, stamp_of(line), [sure[..k].iter().rev().flatten().next().copied(), sure[k..].iter().flatten().next().copied()]),
+        };
+        let Some(run) = run.filter(|run| is_anchor(line, run)) else { continue };
         anchors.push(RawAnchor {
             line,
-            audio_ms: js_round(first_time - first_pos as f64 * per_word),
-            lyric_ms: stamps[line].expect("only stamped lines are matched"),
-            score: matched.len() as f64 / total as f64,
+            audio_ms: js_round(start_of(run)),
+            lyric_ms: stamp_of(line),
+            score: run.len() as f64 / token_counts[line] as f64,
         });
     }
     anchors.sort_by(|a, b| a.lyric_ms.total_cmp(&b.lyric_ms));
