@@ -13,6 +13,9 @@ use tokio::sync::mpsc;
 
 /// How many ticks an answer is waited for (5 s) before it is asked for again.
 const PATIENCE: u32 = 20;
+/// How many answers in a row with the song sounding (5 s) say that it has no source here: what sounds came in one, so
+/// the page plays it in a way that is not copied, and none will come.
+const SOURCELESS: u32 = 20;
 
 /// What the page answers to `audio(load, n, at, most, pieces)`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -116,6 +119,8 @@ pub struct Audio {
     source: Option<Source>,
     /// How many there have been: the number the session knows one by.
     streams: u32,
+    /// How many answers had no source of the song while it sounded.
+    sourceless: u32,
 }
 
 impl Audio {
@@ -130,7 +135,7 @@ impl Audio {
 
     /// The page has another document, or is gone: its sources, and what was asked of it.
     pub fn another_page(&mut self) {
-        (self.asked, self.source) = (None, None);
+        (self.asked, self.source, self.sourceless) = (None, None, 0);
     }
 
     /// A session listens to `video_id` from now on. Of a source that was given to another one, nothing more is worth giving.
@@ -173,8 +178,9 @@ impl Audio {
         Some(Say::Ask(self.asks, format!("audio({load}, {stream}, {at}, {PART_BYTES}, {room})")))
     }
 
-    /// What came of the question `ask`; `None`: nothing that can be read, or the page has another load.
-    pub fn heard(&mut self, ask: u64, heard: Option<Heard>) -> Option<Say> {
+    /// What came of the question `ask`; `None`: nothing that can be read, or the page has another load. `sounds`: the song
+    /// is playing, and not an ad.
+    pub fn heard(&mut self, ask: u64, heard: Option<Heard>, sounds: bool) -> Option<Say> {
         if self.asked.is_none_or(|(asked, _)| asked != ask) {
             return None;
         }
@@ -183,10 +189,17 @@ impl Audio {
         for piece in heard.parts {
             self.piece(piece);
         }
-        // Its newest source is over, and there is no other to wait for: whoever listens would, for ever.
+        // Paused, on its way or in an ad, nothing is known.
+        match (&heard.last, sounds) {
+            (Some(_), _) => self.sourceless = 0,
+            (None, true) => self.sourceless += 1,
+            (None, false) => {}
+        }
+        // Its newest source is over, or there is none, and no other to wait for: whoever listens would, for ever.
         let over = heard.last.is_some_and(|last| last.over || self.source.as_ref().is_some_and(|source| source.over && source.stream == last.stream));
-        if over || heard.shut.is_some() {
-            tracing::info!(why = heard.shut.as_deref().unwrap_or("its source is over"), "the YouTube Music page gives no more of the song's audio");
+        let none = self.sourceless >= SOURCELESS;
+        if over || none || heard.shut.is_some() {
+            tracing::info!(why = heard.shut.as_deref().unwrap_or(if none { "it plays with no source" } else { "its source is over" }), "the YouTube Music page gives no more of the song's audio");
             return self.leave();
         }
         None
@@ -278,7 +291,7 @@ mod tests {
         /// Asks, and is answered: what was said to the page after that, if anything.
         fn hears(&mut self, answer: Heard) -> Option<Say> {
             let (ask, _) = asked(self.audio.tick());
-            self.audio.heard(ask, Some(answer))
+            self.audio.heard(ask, Some(answer), true)
         }
         fn given(&mut self) -> Vec<(u32, Vec<u8>)> {
             std::iter::from_fn(|| self.ear.try_recv().ok()).map(|part| (part.stream, part.bytes)).collect()
@@ -325,13 +338,13 @@ mod tests {
     fn what_is_asked_of_the_page() {
         let mut rig = Rig::new();
         assert_eq!(asked(rig.audio.tick()), (1, "audio(1, 0, 0, 262144, 4)".into()));
-        rig.audio.heard(1, Some(heard(vec![piece(3, 0, b"abc"), piece(3, 3, b"d")])));
+        rig.audio.heard(1, Some(heard(vec![piece(3, 0, b"abc"), piece(3, 3, b"d")])), true);
         assert_eq!(asked(rig.audio.tick()), (2, "audio(1, 3, 4, 262144, 2)".into()));
-        rig.audio.heard(2, Some(heard(vec![piece(3, 4, b"e"), piece(3, 5, b"f")])));
+        rig.audio.heard(2, Some(heard(vec![piece(3, 4, b"e"), piece(3, 5, b"f")])), true);
         assert_eq!(rig.audio.tick(), None, "no room");
         rig.given();
         assert_eq!(asked(rig.audio.tick()), (3, "audio(1, 3, 6, 262144, 4)".into()));
-        rig.audio.heard(3, Some(Heard { last: Some(Last { stream: 4, over: false }), ..heard(vec![piece(3, 9, b"a hole")]) }));
+        rig.audio.heard(3, Some(Heard { last: Some(Last { stream: 4, over: false }), ..heard(vec![piece(3, 9, b"a hole")]) }), true);
         assert_eq!(asked(rig.audio.tick()).1, "audio(1, 3, null, 262144, 4)", "the page keeps no more of it, and the next one is waited for");
     }
 
@@ -379,7 +392,7 @@ mod tests {
         rig.hears(heard(vec![piece(1, 0, b"a")]));
         rig.ear = listens(&mut rig.audio, SONG);
         assert_eq!(asked(rig.audio.tick()).1, "audio(1, 1, null, 262144, 4)");
-        assert_eq!(rig.audio.heard(2, Some(nothing(2, false))), None);
+        assert_eq!(rig.audio.heard(2, Some(nothing(2, false)), true), None);
         assert!(!rig.over(), "another one is on its way");
         rig.hears(nothing(1, true));
         assert!(rig.over());
@@ -447,17 +460,43 @@ mod tests {
                 change(&mut rig);
                 // Before the next question, and after it.
                 let (again, words) = if name == "too long a wait" { asked(rig.audio.tick()) } else {
-                    assert_eq!(rig.audio.heard(ask, Some(late.clone())), None, "{name}");
+                    assert_eq!(rig.audio.heard(ask, Some(late.clone()), true), None, "{name}");
                     asked(rig.audio.tick())
                 };
                 assert!(words.ends_with(", 0, 0, 262144, 4)"), "{name}: {words}");
-                assert_eq!(rig.audio.heard(ask, Some(late.clone())), None, "{name}");
+                assert_eq!(rig.audio.heard(ask, Some(late.clone()), true), None, "{name}");
                 assert_eq!((rig.given(), rig.over()), (vec![], false), "{name} {late:?}");
                 let own = Piece { now_id: String::new(), ..piece(1, 0, b"new") };
-                assert_eq!(rig.audio.heard(again, Some(heard(vec![own]))), None, "{name}");
+                assert_eq!(rig.audio.heard(again, Some(heard(vec![own])), true), None, "{name}");
                 assert_eq!(rig.given().len(), 1, "{name}");
             }
         }
+    }
+
+    #[test]
+    fn a_song_that_plays_with_no_source_is_not_waited_for() {
+        let none = || Heard { shut: None, last: None, parts: vec![] };
+        let mut rig = Rig::new();
+        let answers = |rig: &mut Rig, times: u32, sounds: bool| {
+            for _ in 0..times {
+                let (ask, _) = asked(rig.audio.tick());
+                assert_eq!(rig.audio.heard(ask, Some(none()), sounds), None);
+            }
+        };
+        // On its way, paused or in an ad, for as long as it takes.
+        answers(&mut rig, 10 * SOURCELESS, false);
+        answers(&mut rig, SOURCELESS - 1, true);
+        // One that comes at last is heard, and it is not counted against the next song.
+        rig.hears(heard(vec![piece(1, 0, b"a")]));
+        assert_eq!(rig.given().len(), 1);
+        let mut rig = Rig::new();
+        answers(&mut rig, SOURCELESS - 1, true);
+        rig.audio.plays(Some((2, SONG)));
+        answers(&mut rig, SOURCELESS - 1, true);
+        assert!(!rig.over());
+        answers(&mut rig, 1, true);
+        assert!(rig.over());
+        assert_eq!(rig.audio.tick(), None);
     }
 
     #[test]
@@ -479,7 +518,7 @@ mod tests {
     fn an_answer_that_cannot_be_read_is_asked_for_again() {
         let mut rig = Rig::new();
         let (ask, words) = asked(rig.audio.tick());
-        assert_eq!(rig.audio.heard(ask, None), None);
+        assert_eq!(rig.audio.heard(ask, None, true), None);
         assert_eq!(asked(rig.audio.tick()), (ask + 1, words));
     }
 

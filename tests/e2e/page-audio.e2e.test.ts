@@ -108,6 +108,16 @@ describe.if(process.env.LINEA_E2E_PAGE_AUDIO === "1")("the audio of the page tha
     expect(said).toContain("this source ends here");
   }, 60_000);
 
+  // The page plays it with no source of its own, and there is no download: the screen does not say "syncing" to its end.
+  test("a_song_that_plays_with_no_audio_to_copy_is_said_to_have_no_sync", async () => {
+    const said = await plays("lineaplay01", async () => {
+      await until("the song", (now) => now.player?.status.status === "playing" && (now.positionMs ?? 0) > 0, 30_000);
+      console.log(`MEASURE no source: the wait ended ${await until("the end of the wait", (now) => now.lyrics.sync?.status === "unavailable", 10_000)} ms into the song`);
+      expect((await state()).player?.status.status).toBe("playing");
+    });
+    expect(said).toContain("it plays with no source");
+  }, 60_000);
+
   test("the_page_and_the_download_correct_them_together", async () => {
     // A pipe: the download takes as long as the test wants, until the page has given enough to be heard.
     const dir = mkdtempSync(join(tmpdir(), "linea-download-"));
