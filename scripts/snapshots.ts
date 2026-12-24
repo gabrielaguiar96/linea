@@ -26,7 +26,6 @@ import {
   domFailures,
   emptyBandFailures,
   englishLeaks,
-  farAboveFailures,
   firstLineFailures,
   groupFailures,
   hardCuts,
@@ -36,6 +35,7 @@ import {
   opticFailures,
   rowTextFailures,
   switchFailures,
+  topGapFailures,
 } from "./snapshots/check";
 import { DOM_FACTS, HIDE_MARKED, LOOK_MIX, LOOK_SAMPLER, LOOK_SAMPLES, LYRICS_READ, MARKED_BOXES, OPTIC_GROUPS, PLAYER_BOXES, ROW_TEXTS, SHOW_MARKED, VISIBLE_TEXTS, WORST_PIXELS } from "./snapshots/measure";
 import { SHOTS } from "./snapshots/shots";
@@ -158,14 +158,15 @@ for (const shot of shots) {
     // The facts no pixel says (`Shot.dom`): read before the marked boxes are hidden. Every shot: the line
     // above the current one never vanishes, and no big band of the YouTube mode or of the side by side is empty.
     const lyrics = await evaluate<LyricsRead>(page.send, LYRICS_READ);
+    const player = await evaluate<PlayerBoxes>(page.send, PLAYER_BOXES);
     const dom = [
       ...(shot.dom ? domFailures(shot.dom, await evaluate<DomFound[]>(page.send, DOM_FACTS(shot.dom))) : []),
       ...(shot.next ? nextLineFailures(found, shot.next) : []),
       ...aboveLineFailures(lyrics, shot.above),
-      ...(shot.far ? farAboveFailures(lyrics, shot.far) : []),
+      ...(player ? topGapFailures(lyrics) : []),
       ...rowTextFailures(await evaluate<RowText[]>(page.send, ROW_TEXTS)),
       ...(shot.first ? firstLineFailures(lyrics, shot.first) : []),
-      ...emptyBandFailures(await evaluate<PlayerBoxes>(page.send, PLAYER_BOXES), BESIDE_PILL_TOP),
+      ...emptyBandFailures(player, BESIDE_PILL_TOP),
     ];
     await evaluate(page.send, HIDE_MARKED);
     await Bun.sleep(300);

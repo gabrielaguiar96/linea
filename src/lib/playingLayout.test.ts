@@ -88,6 +88,8 @@ describe("playingLayout", () => {
     expect(anchorScrollTop({ offsetTop: 400, offsetHeight: 260 }, 0.4, 333, 40, "top")).toBe(327);
     // Taller than the area: from its first row.
     expect(anchorScrollTop({ offsetTop: 400, offsetHeight: 160 }, 0.5, 104, 10)).toBe(400);
+    // And under the pill's band, where the area starts 42 px into the scroller.
+    expect(anchorScrollTop({ offsetTop: 400, offsetHeight: 160 }, 0.5, 146, 52, "middle", 42)).toBe(358);
     expect(anchorScrollTop({ offsetTop: 20, offsetHeight: 40 }, 0.5, 300)).toBe(0);
   });
 

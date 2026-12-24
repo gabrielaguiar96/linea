@@ -169,7 +169,7 @@ export const MARKED_BOXES = `(() => {
     const scroller = el.closest("[data-fade-top]");
     const sr = scroller && scroller.getBoundingClientRect();
     out.push({
-      fade: scroller ? { y: sr.y, height: sr.height, top: +scroller.dataset.fadeTop, bottom: +scroller.dataset.fadeBottom, clear: +scroller.dataset.fadeClear, power: +scroller.dataset.fadePower, end: { clear: +(scroller.dataset.fadeEndClear ?? scroller.dataset.fadeClear), power: +(scroller.dataset.fadeEndPower ?? scroller.dataset.fadePower) } } : undefined,
+      fade: scroller ? { y: sr.y + +(scroller.dataset.edge ?? 0), height: sr.height - +(scroller.dataset.edge ?? 0), top: +scroller.dataset.fadeTop, bottom: +scroller.dataset.fadeBottom, clear: +scroller.dataset.fadeClear, power: +scroller.dataset.fadePower, end: { clear: +(scroller.dataset.fadeEndClear ?? scroller.dataset.fadeClear), power: +(scroller.dataset.fadeEndPower ?? scroller.dataset.fadePower) } } : undefined,
       label: el.getAttribute("data-contrast") + ":" + text + "#" + i,
       role: el.getAttribute("data-contrast"),
       floors: el.closest("[data-floors]")?.getAttribute("data-floors") ?? undefined,
@@ -185,7 +185,8 @@ export const MARKED_BOXES = `(() => {
 
 /**
  * The lyrics' scroller as the follow left it (`LyricsRead`), for `aboveLineFailures` and `firstLineFailures`:
- * its rect, the fade drawn at its top, the default one (`data-clear-top`), the anchor (`data-anchor-*`); and
+ * its rect, from where it draws (`data-edge`), the top of the lyrics' own area (the panel's, or the pill's foot),
+ * the fade drawn at its top, the default one (`data-clear-top`), the anchor (`data-anchor-*`); and
  * each line (`[data-line]`) with its box, whether it is drawn (`visibility`), the current one (`data-active`),
  * where its clip starts (`data-clip-top`, in the window: `null` without one), its own rows of text and,
  * apart, its aux rows (`[data-aux]`), whole (not cut to the scroller nor to the clip), each trimmed to its line
@@ -238,15 +239,18 @@ export const LYRICS_READ = `(() => {
       auxRows: rowsOf(line, true),
     };
   });
+  const edge = Number(s.dataset.edge ?? 0);
+  const pill = s.parentElement.querySelector(".pill");
   return {
+    top: pill ? pill.getBoundingClientRect().bottom : s.parentElement.getBoundingClientRect().top,
     scroller: {
-      y: r.top,
-      height: r.height,
+      y: r.top + edge,
+      height: r.height - edge,
       fadeTop: Number(s.dataset.fadeTop),
       clear: Number(s.dataset.fadeClear),
       power: Number(s.dataset.fadePower),
-      clearTop: Number(s.dataset.clearTop),
-      anchorAt: Number(s.dataset.anchorAt),
+      clearTop: Number(s.dataset.clearTop) - edge,
+      anchorAt: Number(s.dataset.anchorAt) - edge,
       edge: s.dataset.anchorEdge,
     },
     lines,

@@ -58,8 +58,8 @@ export type AnchorEdge = "middle" | "top";
  * height (`row` measured from the scroller: its `offsetTop` and `offsetHeight`), but never with its top
  * under the top fade (`clearTop` px): a line taller than the room above the anchor (a long one, wrapped on
  * many rows) starts at `clearTop` and runs down instead, or higher where its last row would pass the
- * scroller's end (four rows at 480 × 536): it shows whole whenever it fits the area. No current line, or one too near the top to reach
- * the anchor, scrolls to the top.
+ * scroller's end (four rows at 480 × 536): it shows whole whenever it fits the area, which starts `top` px into the
+ * scroller. No current line, or one too near the top to reach the anchor, scrolls to the top.
  */
 export function anchorScrollTop(
   row: { offsetTop: number; offsetHeight: number } | null,
@@ -67,11 +67,12 @@ export function anchorScrollTop(
   clientHeight: number,
   clearTop = 0,
   edge: AnchorEdge = "middle",
+  top = 0,
 ): number {
   if (row === null) return 0;
   const atAnchor = row.offsetTop + (edge === "middle" ? row.offsetHeight / 2 : 0) - anchor * clientHeight;
   const start = Math.min(atAnchor, row.offsetTop - clearTop);
-  const whole = Math.min(row.offsetTop, row.offsetTop + row.offsetHeight - clientHeight);
+  const whole = Math.min(row.offsetTop - top, row.offsetTop + row.offsetHeight - clientHeight);
   return Math.max(0, start, whole);
 }
 

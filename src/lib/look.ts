@@ -582,18 +582,18 @@ export type LineLook = { opacity: number; role: "current" | "inactive" | "meta";
 
 /**
  * The lines' alphas by their distance from the current one, per backdrop: `above` and `below`, nearest
- * first, the last one repeating; `blurBelowPx`, the blur of every line from the second below on.
+ * first, the last one repeating; `blurFarPx`, the blur of every line from the second one away on.
  * - `blurred` (side by side and the YouTube mode), as drawn (lote 1, frame 2; lote 2, frames 5 and 8): the
- *   previous at 0.3, the next at 0.4, the distant at 0.28; the lines two or more below blurred by 1.2 px,
- *   the lines above sharp.
+ *   previous at 0.3, the next at 0.4, the distant at 0.28; the lines two or more away blurred by 1.2 px: drawn
+ *   so below, and above as well since the lyrics melt at the top as they do at the bottom (spec 10.4).
  * - `sharp` (the column), as the approved column (`coluna-capa-nitida.png`): the two lines before the
  *   current and the one after at 0.45, all sharp; the farther ones fade from there by the blurred ladder's
  *   ratios (0.45 × 0.28 / 0.3 = 0.42 above, 0.45 × 0.28 / 0.4 = 0.315 below).
  */
 export const LINE_LADDERS = {
-  blurred: { above: [0.3, 0.28], below: [0.4, 0.28], blurBelowPx: 1.2 },
-  sharp: { above: [0.45, 0.45, 0.42], below: [0.45, 0.315], blurBelowPx: 0 },
-} as const satisfies Record<BackdropLookName, { above: readonly number[]; below: readonly number[]; blurBelowPx: number }>;
+  blurred: { above: [0.3, 0.28], below: [0.4, 0.28], blurFarPx: 1.2 },
+  sharp: { above: [0.45, 0.45, 0.42], below: [0.45, 0.315], blurFarPx: 0 },
+} as const satisfies Record<BackdropLookName, { above: readonly number[]; below: readonly number[]; blurFarPx: number }>;
 
 /**
  * A line's look by its distance from the current one, on the backdrop it is drawn over (`LINE_LADDERS`).
@@ -607,7 +607,7 @@ export function lineLook(index: number, currentIndex: number | null, synced: boo
   const ladder = LINE_LADDERS[backdrop];
   const steps = distance < 0 ? ladder.above : ladder.below;
   const opacity = steps[Math.min(Math.abs(distance), steps.length) - 1];
-  return { opacity, role: "inactive", blurPx: distance >= 2 ? ladder.blurBelowPx : 0 };
+  return { opacity, role: "inactive", blurPx: Math.abs(distance) >= 2 ? ladder.blurFarPx : 0 };
 }
 
 /**
@@ -678,31 +678,30 @@ export function lyricFade(fontPx: number, height: number, anchor: number): { top
   return { top: edge(anchor * height - whole), bottom: edge((1 - anchor) * height - whole), ...FADE.shape };
 }
 
-/** A fade's two lengths and its shape; `end` is the bottom's own shape where it has one (`openBottom`). */
+/** A fade's two lengths and its shape; `end` is the bottom's own shape where it has one (`openEnd`). */
 export type EdgeFade = { top: number; bottom: number; end?: FadeShape } & FadeShape;
 
-/** `openBottom`'s ramp, in line boxes. */
+/** `openEnd`'s ramp, in line boxes. */
 const OPEN_RAMP_LINES = 1.75;
 
 /**
- * The bottom fade where the lyrics run on to the end of their area (side by side and the YouTube mode, spec
- * 10.1: "a letra usa a altura toda"; the column has its own bottom, `columnBottom`). `FADE.shape` alone keeps
- * a whole line box undrawn in case a row crosses the edge, so a row that fits right above the edge vanished
- * and left its room empty (60 px at 960 × 480, `lote3-youtube.png` draws it melting there). Here only what
- * crosses is undrawn: `crossing` px of a row inside the scroller (0: none), then an even ramp of
- * `OPEN_RAMP_LINES`, never longer than the default `fade`, which stops short of the next line. A row that
- * shows more than that fade keeps the default (`cutLines` then hides its line).
+ * The fade of an end the lyrics run on to, the top's and the bottom's alike (side by side and the YouTube mode,
+ * spec 10.4; the column has its own, `lineAbove` and `columnBottom`). `FADE.shape` alone keeps a whole line box
+ * undrawn in case a row crosses the edge, so a row that fits right by the edge vanished and left its room empty.
+ * Here only what crosses is undrawn: `crossing` px of a row inside the scroller (0: none), then an even ramp of
+ * `OPEN_RAMP_LINES`, never longer than the default `fade`. A row that shows more than that fade keeps the default
+ * (`cutLines` then hides its line).
  *
- * `under` is what the current line leaves between its foot and the scroller's end while the lyrics follow it
- * (`Infinity`: no line to keep whole). The fade never reaches over it: a current line so long that it fills the
- * area shows whole to the end, and nothing melts.
+ * `room` is what there is between the end and what must not melt while the lyrics follow the current line: that
+ * line at the bottom, so one so long that it fills the area shows whole to the end; at the top, the line above it
+ * too (`Infinity`: no line to keep whole). The fade never reaches over it.
  */
-export function openBottom(crossing: number, open: number, lineBox: number, under = Infinity): { bottom: number; end: FadeShape } {
-  const fade = Math.min(open, Math.max(0, Math.floor(under)));
+export function openEnd(crossing: number, fade: number, lineBox: number, room = Infinity): { length: number; shape: FadeShape } {
+  const most = Math.min(fade, Math.max(0, Math.floor(room)));
   const clear = crossing > 0 ? crossing + CUT_MARGIN + 0.5 : 0;
-  if (clear >= fade) return { bottom: fade, end: FADE.shape };
-  const bottom = Math.round(Math.min(fade, clear + OPEN_RAMP_LINES * lineBox));
-  return { bottom, end: { clear: Math.min(1, clear / bottom), power: 1 } };
+  if (clear >= most) return { length: most, shape: FADE.shape };
+  const length = Math.round(Math.min(most, clear + OPEN_RAMP_LINES * lineBox));
+  return { length, shape: { clear: Math.min(1, clear / length), power: 1 } };
 }
 
 /**
@@ -842,34 +841,6 @@ export function lineAbove(
   return { top: Math.max(0, Math.min(fade, Math.floor(kept - view.top + NEXT_SLACK))), cut: first > 0 ? kept : null };
 }
 
-/**
- * `lineAbove` for more than one line above the current one (side by side and the YouTube mode; spec 10.1:
- * at least two lines before the current one where they fit). `lines[0]` is the line right above, `lines[1]`
- * the one before it…
- * The nearest line's rule is `lineAbove`'s; each farther one that fits whole (every row of it starts inside
- * the scroller, and none of a nearer one is clipped) pushes the fade up to where it starts, so it shows
- * at its ladder's alpha instead of melting. `whole` is how many show: the caller hides the ones before them,
- * so no wrapped line leaves half a word melting under the pill.
- */
-export function linesAbove(
-  lines: { top: number; height: number; aux?: boolean }[][],
-  view: { top: number; height: number },
-  fade: number,
-): { top: number; cut: number | null; whole: number } | "gone" {
-  const nearest = lineAbove(lines[0], view, fade);
-  if (nearest === "gone") return nearest;
-  if (nearest.cut !== null) return { ...nearest, whole: 1 };
-  let top = nearest.top;
-  let whole = 1;
-  for (const rows of lines.slice(1)) {
-    const kept = lineAbove(rows, view, top);
-    if (kept === "gone" || kept.cut !== null) break;
-    top = kept.top;
-    whole += 1;
-  }
-  return { top, cut: null, whole };
-}
-
 /** The mask's stops along a fade: the share of its length and the alpha there (the gradient is linear between them). */
 export function fadeStops({ clear, power }: FadeShape): [number, number][] {
   const out: [number, number][] = [
@@ -893,14 +864,17 @@ export function fadeAlpha(distance: number, fade: number, shape: FadeShape): num
   return 1;
 }
 
-/** The scroller's `mask-image`: the two fades along the edges, opaque between them; `end` is the bottom's shape, the top's unless given. */
-export function fadeMask(top: number, bottom: number, shape: FadeShape, end: FadeShape = shape): string {
+/**
+ * The scroller's `mask-image`: the two fades along the edges, opaque between them; `end` is the bottom's shape,
+ * the top's unless given. `edge` px at the scroller's top are not drawn at all, and the top fade starts under them.
+ */
+export function fadeMask(top: number, bottom: number, shape: FadeShape, end: FadeShape = shape, edge = 0): string {
   const stop = ([share, alpha]: readonly [number, number], length: number, from: "top" | "bottom") => {
-    const at = `${Math.round(share * length * 100) / 100}px`;
+    const at = `${Math.round(((from === "top" ? edge : 0) + share * length) * 100) / 100}px`;
     return `rgba(0, 0, 0, ${Math.round(alpha * 1000) / 1000}) ${from === "top" ? at : `calc(100% - ${at})`}`;
   };
-  if (top <= 0 && bottom <= 0) return "linear-gradient(to bottom, #000, #000)";
-  const up = top > 0 ? fadeStops(shape).map((s) => stop(s, top, "top")) : [];
+  if (top <= 0 && bottom <= 0 && edge <= 0) return "linear-gradient(to bottom, #000, #000)";
+  const up = top > 0 || edge > 0 ? fadeStops(shape).map((s) => stop(s, top, "top")) : [];
   const down = bottom > 0 ? fadeStops(end).reverse().map((s) => stop(s, bottom, "bottom")) : [];
   return `linear-gradient(to bottom, ${[...up, ...down].join(", ")})`;
 }

@@ -3,7 +3,7 @@
 // Imports only `src/lib/contrast.ts` (never the lens), so the lens can go without touching this.
 import { type RGB, contrastRatio, over, relativeLuminance } from "../../src/lib/contrast";
 import { STRINGS } from "../../src/lib/i18n";
-import { AUX, type AuxRole, BACKDROP_LOOKS, type BackdropLookName, type ContrastRole, type Floor, LIST, type LitRole, NEXT_SLACK, fadeAlpha } from "../../src/lib/look";
+import { AUX, type AuxRole, BACKDROP_LOOKS, type BackdropLookName, type ContrastRole, type Floor, FADED_OUT, LIST, LYRICS, type LitRole, NEXT_SLACK, fadeAlpha } from "../../src/lib/look";
 
 export type Role = ContrastRole | AuxRole | LitRole;
 
@@ -200,6 +200,8 @@ export function nextLineFailures(boxes: { label: string; role: string; fade?: Bo
 
 /** The lyrics' scroller and its lines, as `LYRICS_READ` reads them (window coordinates). */
 export type LyricsRead = {
+  /** The top of the lyrics' area: the panel's, or the pill's foot while it shows. */
+  top: number;
   scroller: { y: number; height: number; fadeTop: number; clear: number; power: number; clearTop: number; anchorAt: number; edge: string };
   lines: {
     id: string;
@@ -247,26 +249,25 @@ export function aboveLineFailures(read: LyricsRead, rows?: number): string[] {
 }
 
 /**
- * The lines over the current one, side by side and in the YouTube mode (spec 10.4), on a shot deep in the song:
- * at least `want` of them fit whole and show, and one across the scroller's top is gone, never cut in half.
+ * No hole over the lyrics (spec 10.4; the owner's, 2026-12-23), side by side and in the YouTube mode: with a line
+ * before the ones that show, the first ink (a row the mask draws at `FADED_OUT` or more, the current line's
+ * included) starts within a row and a gap of the top of the lyrics' area, which is all a row cut by the edge, and so
+ * not drawn, can leave.
  */
-export function farAboveFailures(read: LyricsRead, want: number): string[] {
-  if (!read) return ["lines above: no lyrics scroller"];
-  const top = read.scroller.y;
-  const at = read.lines.findIndex((line) => line.active);
-  const above = read.lines.slice(0, Math.max(0, at));
-  const out: string[] = [];
-  let whole = 0;
-  for (const line of above) {
-    const first = Math.min(...line.rows.map((row) => row.y));
-    const last = Math.max(...line.rows.map((row) => row.y + row.height));
-    if (first >= top - CUT_TOLERANCE) {
-      whole += 1;
-      if (!line.drawn) out.push(`lines above: ${line.id} fits whole and is hidden`);
-    } else if (last > top + CUT_TOLERANCE && line.drawn) out.push(`lines above: ${line.id} shows cut at the top`);
-  }
-  if (whole < want) out.push(`lines above: ${whole} whole (want at least ${want})`);
-  return out;
+export function topGapFailures(read: LyricsRead): string[] {
+  if (!read) return [];
+  const { scroller, top, lines } = read;
+  const at = lines.findIndex((line) => line.active);
+  const first = lines[0]?.rows[0];
+  if (at <= 0 || first === undefined || first.y >= top - CUT_TOLERANCE) return [];
+  const ink = (row: { y: number; height: number }) => fadeAlpha(row.y + row.height - scroller.y, scroller.fadeTop, scroller) >= FADED_OUT;
+  const shown = lines
+    .slice(0, at + 1)
+    .filter((line) => line.drawn)
+    .flatMap((line) => line.rows.filter((row) => (line.clip === null || row.y >= line.clip - CUT_TOLERANCE) && row.y >= scroller.y - CUT_TOLERANCE && ink(row)));
+  const gap = Math.min(...shown.map((row) => row.y)) - top;
+  const most = (first.height * (LYRICS.lineHeight + LYRICS.gapEm)) / LYRICS.lineHeight + CUT_TOLERANCE;
+  return gap > most ? [`lines above: ${round(gap)} px empty over the first one that shows (at most ${round(most)})`] : [];
 }
 
 /**
