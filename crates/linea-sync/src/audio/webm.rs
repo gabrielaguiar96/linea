@@ -312,26 +312,27 @@ pub(crate) struct Reader {
     unit_ms: f64,
     duration: Option<f64>,
     cluster: u64,
-    /// How many bytes were read, and where in them the cluster being read ends, when it says.
+    /// How many bytes were read, and where in them the cluster being read ends: `u64::MAX` when it does
+    /// not say.
     read: u64,
-    cluster_end: Option<u64>,
+    cluster_end: u64,
 }
 
 impl Reader {
     pub(crate) fn new() -> Self {
-        Self { pending: Vec::new(), skip: 0, started: false, track: None, unit_ms: 1.0, duration: None, cluster: 0, read: 0, cluster_end: None }
+        Self { pending: Vec::new(), skip: 0, started: false, track: None, unit_ms: 1.0, duration: None, cluster: 0, read: 0, cluster_end: 0 }
     }
 
     /// The element being read will not end: the next piece begins a new one.
     pub(crate) fn restart(&mut self) {
         self.pending.clear();
         self.skip = 0;
-        self.cluster_end = None;
+        self.cluster_end = 0;
     }
 
-    /// The rest of a cluster is still to come.
-    pub(crate) fn in_a_cluster(&self) -> bool {
-        self.cluster_end.is_some_and(|end| self.read < end)
+    /// The cluster being read came whole; `None` when it does not say how long it is.
+    pub(crate) fn cluster_ended(&self) -> Option<bool> {
+        (self.cluster_end < u64::MAX).then_some(self.read >= self.cluster_end)
     }
 
     pub(crate) fn push(&mut self, bytes: &[u8]) -> Result<Vec<Item>, &'static str> {
@@ -348,7 +349,7 @@ impl Reader {
             let data = at + header.len;
             if [SEGMENT, CLUSTER, BLOCK_GROUP].contains(&header.id) {
                 if header.id == CLUSTER {
-                    self.cluster_end = header.size.map(|size| self.read.saturating_add(data as u64).saturating_add(size));
+                    self.cluster_end = header.size.map_or(u64::MAX, |size| self.read.saturating_add(data as u64).saturating_add(size));
                 }
                 at = data;
                 continue;
@@ -376,7 +377,10 @@ impl Reader {
             INFO => {
                 for field in children(body, 0, body.len()) {
                     match field.id {
-                        TIMESTAMP_SCALE => self.unit_ms = uint(data(body, &field)) as f64 / 1e6,
+                        TIMESTAMP_SCALE => match uint(data(body, &field)) {
+                            0 => return Err("a unit of time of nothing"),
+                            ns => self.unit_ms = ns as f64 / 1e6,
+                        },
                         DURATION => self.duration = float(data(body, &field)),
                         _ => {}
                     }

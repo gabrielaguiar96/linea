@@ -99,7 +99,8 @@ impl Track {
         for at in self.have.spans().iter().flat_map(|&(s, e)| (s..e.min(end)).step_by(step)).map(|at| at as usize) {
             let Some(heard) = self.pcm.0.get(at..at + second).filter(|_| self.have.holds(at as u64, (at + second) as u64)) else { continue };
             let from = at.saturating_sub(margin);
-            let Some(there) = whole.0.get(from..(at + second + margin).min(whole.0.len())) else { continue };
+            // Not the end of `whole`: the second may be partly past it.
+            let Some(there) = whole.0.get(from..at + second + margin) else { continue };
             match likeness(&fewer(heard), &fewer(there)) {
                 None => {}
                 Some(alike) => {

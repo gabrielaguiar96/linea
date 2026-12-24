@@ -1,8 +1,9 @@
-//! What sessions heard, kept per upload in `<cache>/sync/words/<video id>.json`: the words and
-//! the time ranges they cover, written after every chunk. A later session for the same video
-//! starts from there and only transcribes what is left. Also the sweep of what a session could
-//! not remove: temporary directories (Windows keeps a file open by the decoder from being deleted)
-//! and words files left half-written by a crash.
+//! What sessions heard, kept per upload in `<cache>/sync/words/<video id>.json`: the words and the
+//! time ranges they cover, written after every chunk heard in audio that is known to be the song's
+//! ([`Supply::sure`](super::supply::Supply::sure)), and never what was heard in any other. A later
+//! session for the same video starts from there and only transcribes what is left. Also the sweep of
+//! what a session could not remove: temporary directories (Windows keeps a file open by the decoder from
+//! being deleted) and words files left half-written by a crash.
 //!
 //! Blocking file I/O: callers run it on the blocking pool.
 
@@ -39,8 +40,8 @@ pub(crate) struct Heard {
     /// not downloaded again only for it: a session that still has something to hear measures it, any
     /// other goes on without.
     pub quiet: Option<Vec<(u64, u64)>>,
-    /// Until all of the audio was there, in this session or in others: how loud what there was of it is.
-    /// Empty once `quiet` is known.
+    /// Until all of the audio was there: how loud what there was of it is. Never written: only what was
+    /// heard in audio known to be the song's is, and that is all of it.
     pub levels: Levels,
 }
 
@@ -50,17 +51,10 @@ impl Heard {
         self.duration_ms > 0 && self.covered.complete(self.duration_ms)
     }
 
-    /// Adds the levels of the audio there is now. Once there are levels for all of it, they give `quiet`,
-    /// the same as measured on the whole audio at once.
-    pub(crate) fn measured(&mut self, now: Levels) {
-        if self.quiet.is_some() {
-            return;
-        }
-        let before = std::mem::replace(&mut self.levels, now);
-        self.levels.resize(self.levels.len().max(before.len()), None);
-        for (level, before) in self.levels.iter_mut().zip(before) {
-            *level = level.or(before);
-        }
+    /// Once there are levels for all of the audio, they give `quiet`, the same as measured on the whole
+    /// file.
+    pub(crate) fn measured(&mut self, levels: Levels) {
+        self.levels = levels;
         let frames = (self.duration_ms / FRAME_MS as u64) as usize;
         if let Some(all) = self.levels.get(..frames).filter(|all| self.duration_ms > 0 && all.iter().all(Option::is_some)) {
             self.quiet = Some(quiet_spans(all));
@@ -88,8 +82,6 @@ struct Stored {
     words: Vec<StoredWord>,
     #[serde(default)]
     quiet: Option<Vec<(u64, u64)>>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    levels: Levels,
 }
 
 /// `<cache>/sync/words/<id>.json`, for an id that cannot leave that directory.
@@ -112,7 +104,7 @@ pub(crate) fn load(path: &Path) -> Option<Heard> {
         covered: Coverage::from_spans(&stored.covered),
         words: stored.words.into_iter().map(|w| Word { text: w.text, start_ms: w.start_ms, end_ms: w.end_ms }).collect(),
         quiet: stored.quiet,
-        levels: stored.levels,
+        levels: Levels::new(),
     })
 }
 
@@ -125,7 +117,6 @@ pub(crate) fn store(path: &Path, heard: &Heard) -> std::io::Result<()> {
         covered: heard.covered.spans().to_vec(),
         words: heard.words.iter().map(|w| StoredWord { text: w.text.clone(), start_ms: w.start_ms, end_ms: w.end_ms }).collect(),
         quiet: heard.quiet.clone(),
-        levels: heard.levels.clone(),
     };
     let json = serde_json::to_vec(&stored).map_err(std::io::Error::other)?;
     let dir = path.parent().ok_or_else(|| std::io::Error::other("no parent directory"))?;

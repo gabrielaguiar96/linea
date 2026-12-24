@@ -3,8 +3,12 @@
 //! is the one of whoever brought it first: it is the same audio. The first to have all of it stops the
 //! other. Neither is a second try of the other: one that ends without audio only leaves the other alone.
 //!
-//! Where both have audio, their times must agree ([`Track::times_in`]). When they do not, the download is
-//! right, and what was heard in the page's audio is heard again.
+//! **One rule says when the audio is the song's** ([`Supply::sure`]): the download is; what the page gave
+//! is once the download has the same sound at the same times ([`Track::times_in`]), or once it goes from
+//! 0 to an end where the track asked for ends. Only then may the page stop the download, and only then is
+//! what was heard kept on disk. Until then it is heard and shown all the same. When the download comes
+//! and does not confirm it (other times, or too little in common to tell), the download is right, and
+//! what was heard in the page's audio is heard again.
 //!
 //! **Memory.** Per session, for a track of `m` minutes (20 at most) at 16 kHz in `f32`, 3.84 MB a minute:
 //! - the audio there is: 3.84 m MB (the times of a page are refused past 21 minutes);
@@ -15,7 +19,7 @@
 //!
 //! So 20 minutes are at most 77 MB of audio, 154 MB while the download's takes its place, and some
 //! 50 MB of files and buffers. Measured on 19 minutes (`examples/parts_probe.rs`), over what the process
-//! had: 117 MB with the page alone, 115 MB with the download alone, 198 MB with both.
+//! had: 116 MB with the page alone, 115 MB with the download alone, 203 MB with both.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -30,6 +34,10 @@ use super::SAMPLE_RATE;
 use crate::audio::{AudioError, Pcm16k, Placed, PlacedAudio};
 use crate::page::PagePart;
 use crate::timeline::at_ms;
+
+/// The page's audio ends this near the length asked for, or it is not known to be the song: a player says
+/// its length in whole seconds.
+const LENGTH_MS: u64 = 1_000;
 
 /// A step that ended without audio: its name (the reason the app is given) and its error, for the log.
 #[derive(Debug)]
@@ -57,6 +65,8 @@ enum Done {
 
 pub(super) struct Supply {
     video_id: String,
+    /// How long the track asked for is.
+    asked_ms: u64,
     page: Option<Page>,
     download: Option<Download>,
     /// One at a time: the pieces of a page go in order.
@@ -64,15 +74,28 @@ pub(super) struct Supply {
     track: Arc<Track>,
     /// Where the track ends, once its last sample came.
     end_ms: Option<u64>,
-    /// Counts up when what was heard before was heard in the wrong place.
+    sure: bool,
+    /// Counts up when what was heard in the page's audio is not to be trusted: the download, which is
+    /// here now, did not confirm it.
     pub turn: u32,
     pub failure: Option<Failure>,
 }
 
 impl Supply {
-    pub fn new(video_id: &str, page: Option<mpsc::Receiver<PagePart>>, download: Option<Download>) -> Self {
+    pub fn new(video_id: &str, asked_ms: u64, page: Option<mpsc::Receiver<PagePart>>, download: Option<Download>) -> Self {
         let page = page.map(|parts| Page { parts, stream: None, audio: None, left_out: false });
-        Self { video_id: video_id.into(), page, download, work: None, track: Arc::default(), end_ms: None, turn: 0, failure: None }
+        Self {
+            video_id: video_id.into(),
+            asked_ms,
+            page,
+            download,
+            work: None,
+            track: Arc::default(),
+            end_ms: None,
+            sure: false,
+            turn: 0,
+            failure: None,
+        }
     }
 
     /// More audio may come.
@@ -89,21 +112,23 @@ impl Supply {
         self.end_ms
     }
 
+    /// The audio there is is all of the song, and at its times (the rule at the top): no more comes.
+    pub fn sure(&self) -> bool {
+        self.sure
+    }
+
+    /// The page gave something already that was not read yet.
+    pub fn behind(&self) -> bool {
+        self.work.is_some() || self.page.as_ref().is_some_and(|page| !page.parts.is_empty())
+    }
+
     /// The audio there is to choose a chunk from; `kept` is where an earlier session found the end.
     pub fn available(&self, kept: Option<u64>) -> Available {
         Available { have: self.track.ms(), end: self.end_ms.or(kept), more: self.alive() }
     }
 
-    /// Takes what the page has given already, so that a chunk is chosen from all of it: it gives a song
-    /// that has been playing for a while from its first piece on, faster than one chunk is heard.
-    pub async fn caught_up(&mut self) {
-        while self.work.is_some() || self.page.as_ref().is_some_and(|page| !page.parts.is_empty()) {
-            self.step().await;
-        }
-    }
-
     /// `step`, with the suppliers at work beside it, for something heard in the audio there is; `None`, and
-    /// `step` dropped, as soon as that audio turns out to be in the wrong place.
+    /// `step` dropped, as soon as that audio is not to be trusted.
     pub async fn hearing<T>(&mut self, step: impl Future<Output = T>) -> Option<T> {
         tokio::pin!(step);
         let turn = self.turn;
@@ -186,7 +211,7 @@ impl Supply {
         let audio = page.audio.take();
         self.work = Some(tokio::task::spawn_blocking(move || {
             let mut placed = Vec::new();
-            let decoded = decode_part(audio.filter(|_| !another), &part, &mut placed);
+            let decoded = decode_part(audio, another, &part, &mut placed);
             match decoded {
                 Ok(audio) => Done::Decoded { audio: Some(audio), placed, error: None },
                 Err(error) => Done::Decoded { audio: None, placed, error: Some(error) },
@@ -209,6 +234,7 @@ impl Supply {
                 if ended {
                     self.ended();
                 }
+                self.whole();
             }
             Ok(Done::Compared { pcm, times }) => self.take(pcm, times),
             Err(error) => {
@@ -225,13 +251,21 @@ impl Supply {
         }
     }
 
-    /// The page gave the end of the track; it may have all that comes before it too.
+    /// A stream of the page came to its end: the track's, where it was asked to end.
     fn ended(&mut self) {
-        let Some(&(from, end)) = self.track.ms().spans().last() else { return };
-        self.end_ms = Some(end);
-        if from == 0 {
+        let Some(&(_, end)) = self.track.ms().spans().last() else { return };
+        match end.abs_diff(self.asked_ms) <= LENGTH_MS {
+            true => self.end_ms = Some(end),
+            false => tracing::warn!(at_ms = at_ms(), audio_ms = end, asked_ms = self.asked_ms, "sync page audio is not as long as the track"),
+        }
+    }
+
+    /// Once the page's end of the track is known, and all that comes before it is there, in whatever order
+    /// it came, the page has given the song.
+    fn whole(&mut self) {
+        if let Some(end) = self.end_ms.filter(|&end| self.track.ms().holds(0, end)) {
             tracing::info!(at_ms = at_ms(), audio_ms = end, downloading = self.download.is_some(), "sync page gave all the audio");
-            (self.page, self.download) = (None, None);
+            (self.page, self.download, self.sure) = (None, None, true);
         }
     }
 
@@ -262,12 +296,15 @@ impl Supply {
     /// The whole audio, downloaded, takes the place of what the page gave.
     fn take(&mut self, pcm: Pcm16k, times: Times) {
         match times {
+            Times::Same { seconds } => tracing::info!(at_ms = at_ms(), seconds, "sync page audio is where the download has it"),
             Times::Differ { out, seconds, at_s } => {
                 tracing::warn!(at_ms = at_ms(), out, seconds, at_s, "sync page audio is not where the download has it: the download is used, and heard anew");
                 self.turn += 1;
             }
-            Times::Same { seconds } => tracing::info!(at_ms = at_ms(), seconds, "sync page audio is where the download has it"),
-            Times::Unknown { seconds } => tracing::info!(at_ms = at_ms(), seconds, "sync page audio too short to compare with the download"),
+            Times::Unknown { seconds } => {
+                tracing::info!(at_ms = at_ms(), seconds, "sync page audio too short to compare with the download, which is heard anew");
+                self.turn += 1;
+            }
         }
         self.replace(pcm);
     }
@@ -275,17 +312,21 @@ impl Supply {
     fn replace(&mut self, pcm: Pcm16k) {
         self.end_ms = Some(pcm.0.len() as u64 * 1000 / SAMPLE_RATE);
         self.track = Arc::new(Track::whole(pcm));
+        self.sure = true;
     }
 }
 
-/// `part` decoded by the stream's decoder, or by a new one for a new stream.
-fn decode_part(audio: Option<Box<PlacedAudio>>, part: &PagePart, placed: &mut Vec<Placed>) -> Result<Box<PlacedAudio>, AudioError> {
-    let mut audio = match audio {
-        Some(audio) => audio,
-        None => Box::new(PlacedAudio::new()?),
+/// `part` decoded by the stream's decoder, or by a new one for `another` stream, which ends the one before.
+fn decode_part(audio: Option<Box<PlacedAudio>>, another: bool, part: &PagePart, placed: &mut Vec<Placed>) -> Result<Box<PlacedAudio>, AudioError> {
+    let mut audio = match (audio, another) {
+        (Some(audio), false) => audio,
+        (before, _) => {
+            before.map_or(Ok(()), |mut before| before.finish(placed))?;
+            Box::new(PlacedAudio::new()?)
+        }
     };
     if part.restart {
-        audio.restart();
+        audio.restart(placed)?;
     }
     placed.extend(audio.push(&part.bytes, part.offset_ms)?);
     Ok(audio)

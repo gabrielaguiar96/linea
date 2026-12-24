@@ -54,8 +54,43 @@ fn rig(fetcher: FakeFetcher, page: Option<Arc<FakePage>>) -> Rig {
     let mut rig = Rig::new(Arc::new(FakeFetcher { id: Some("vid-a".into()), no_search: true, ..fetcher }));
     rig.video_id = Some("vid-a".into());
     rig.sound = Some(&FILE);
+    Arc::get_mut(&mut rig.asr).unwrap().song = Some(&FILE);
     rig.page = page.map(|page| page as Arc<dyn PageAudio>);
     rig
+}
+
+/// The first times, once `Corrected` was sent.
+async fn correction(rx: &mut mpsc::Receiver<SyncUpdate>) -> Vec<Option<u64>> {
+    let mut first = Vec::new();
+    loop {
+        match next(rx).await.expect("a correction") {
+            SyncUpdate::Times(times) => first = times,
+            SyncUpdate::Status(SyncStatus::Corrected) => return first,
+            SyncUpdate::Status(_) => {}
+        }
+    }
+}
+
+/// `chunks` cover the song, and none is heard again but for the 2 s it shares with its neighbours.
+fn assert_each_part_once(chunks: &[(u64, u64)]) {
+    let mut heard = Coverage::default();
+    for &(start, end) in chunks {
+        let again = heard.spans().iter().map(|&(s, e)| end.min(e).saturating_sub(start.max(s))).max().unwrap_or(0);
+        assert!(again <= 2_000, "({start}, {end}) heard again in {chunks:?}");
+        heard.add(start, end);
+    }
+    assert!(heard.complete(199_993), "{chunks:?}");
+}
+
+/// The page's audio `ms` late.
+fn late(ms: f64, mut steps: Vec<Step>) -> Vec<Step> {
+    steps.iter_mut().for_each(|step| step.part.offset_ms = ms);
+    steps
+}
+
+/// Where the words kept of `vid-a` would be on the disk.
+fn on_disk(rig: &Rig) -> bool {
+    cache::words_file(rig.cache.path(), "vid-a").unwrap().exists()
 }
 
 fn hanging() -> FakeFetcher {
@@ -95,7 +130,7 @@ async fn the_download_stops_the_page_and_no_part_is_heard_twice() {
     let rig = rig(FakeFetcher { gate: Some(gate.clone()), ..Default::default() }, Some(page.clone()));
     let mut rx = rig.start(synced_lines());
     // Corrected with the page's part of the audio, the download still on its way.
-    while next(&mut rx).await.expect("a correction") != SyncUpdate::Status(SyncStatus::Corrected) {}
+    let first = correction(&mut rx).await;
     assert_eq!(rig.chunks()[0], (58_000, 73_000));
     // All that the page's 90 s allow, and nothing more.
     while rig.chunks().len() < 7 {
@@ -109,17 +144,12 @@ async fn the_download_stops_the_page_and_no_part_is_heard_twice() {
     within(page.left.notified()).await;
     let chunks = rig.chunks();
     assert_eq!(chunks[..before.len()], before);
-    let mut heard = Coverage::default();
-    for &(start, end) in &chunks {
-        let again = heard.spans().iter().map(|&(s, e)| end.min(e).saturating_sub(start.max(s))).max().unwrap_or(0);
-        assert!(again <= 2_000, "({start}, {end}) heard again in {chunks:?}");
-        heard.add(start, end);
-    }
-    assert!(heard.complete(199_993));
+    assert_each_part_once(&chunks);
     assert!(statuses(&all).is_empty(), "{all:?}");
     let (_, last, whole) = whole_file().await;
     let own = kept(rig.cache.path());
     assert_eq!((&own.words, &own.quiet, own.complete()), (&whole.words, &whole.quiet, true));
+    assert_shift(times(&all).last().unwrap_or(&first), 0..45, -3_000);
     assert_shift(&last, 0..45, -3_000);
 }
 
@@ -141,7 +171,7 @@ async fn each_chunk_is_heard_as_soon_as_its_audio_is_there() {
 /// The owner's rule: refused or paused, the session goes on with the page and shows no error.
 #[tokio::test(start_paused = true)]
 async fn without_the_download_the_page_goes_on_and_no_error_shows() {
-    let (chunks, last, _) = whole_file().await;
+    let (_, last, _) = whole_file().await;
     for (name, fetcher, downloads) in [
         ("refused", FakeFetcher { robot: true, ..Default::default() }, 1),
         ("paused", FakeFetcher { paused: true, ..Default::default() }, 0),
@@ -152,11 +182,7 @@ async fn without_the_download_the_page_goes_on_and_no_error_shows() {
         assert_eq!(rig.fetcher.downloads(), downloads, "{name}");
         assert_eq!(statuses(&all), [SyncStatus::FindingAudio, SyncStatus::DownloadingAudio, SyncStatus::Transcribing, SyncStatus::Corrected], "{name}");
         assert_eq!(times(&all).pop().as_ref(), Some(&last), "{name}");
-        let mut own = rig.chunks();
-        own.sort_unstable();
-        let mut whole = chunks.clone();
-        whole.sort_unstable();
-        assert_eq!(own.first().map(|c| c.0), whole.first().map(|c| c.0), "{name}");
+        assert_each_part_once(&rig.chunks());
         assert!(kept(rig.cache.path()).complete(), "{name}");
         assert_eq!(rig.tmp_entries(), 0, "{name}");
     }
@@ -214,7 +240,7 @@ fn ad_then_nothing() -> Vec<Step> {
 
 /// What a supply has once it wants nothing more.
 async fn supplied(page: Option<Arc<FakePage>>, download: Option<Download>) -> Supply {
-    let mut supply = Supply::new("vid-a", page.and_then(|page| page.listen("vid-a")), download);
+    let mut supply = Supply::new("vid-a", 200_000, page.and_then(|page| page.listen("vid-a")), download);
     while supply.alive() {
         within(supply.step()).await;
     }
@@ -247,29 +273,21 @@ async fn nothing_of_an_ad_or_of_another_song_enters_the_track() {
     assert_eq!(supply.end_ms(), None, "its end did not come");
 }
 
-/// The page has the start and what follows a seek: the rest is not there, and nothing is said of it.
+/// The page has the start and what follows a seek: the rest is not there, and is never heard. With no
+/// download and not all of the song, nothing confirms what was heard: it stays off the disk, and the next
+/// session hears the song anew.
 #[tokio::test(start_paused = true)]
-async fn a_hole_is_neither_heard_nor_quiet_and_the_next_session_hears_only_it() {
+async fn a_hole_is_not_heard_and_a_part_of_the_song_alone_is_not_kept() {
     let first = rig(FakeFetcher { robot: true, ..Default::default() }, Some(page(stream(1, &[(0.0, 0, 90), (0.1, 130, 170)]), false)));
     let all = collect(first.start(synced_lines())).await;
-    assert_eq!(statuses(&all).last(), Some(&SyncStatus::Corrected));
-    let heard = kept(first.cache.path());
-    assert_eq!(heard.duration_ms, 0, "the end is not known");
-    assert!(!heard.complete());
-    assert_eq!(heard.covered.spans().len(), 2);
-    assert!(heard.covered.first_gap(89_000, 131_000).is_some_and(|gap| gap < 90_100), "{:?}", heard.covered);
-    assert!(heard.quiet.is_none() && heard.quiet().is_empty(), "{:?}", heard.quiet());
-    assert_eq!(heard.levels[95 * 20..125 * 20], [None; 600], "nothing is known of the hole");
-    // The same song again, downloaded.
+    assert_eq!(statuses(&all).last(), Some(&SyncStatus::Corrected), "it is good for the screen");
+    let chunks = first.chunks();
+    assert!(chunks.iter().all(|&(start, end)| end <= 90_000 || (start >= 129_990 && end <= 170_000)), "{chunks:?}");
+    assert!(!on_disk(&first));
     let again = rig(FakeFetcher::default(), None);
     let all = collect(again.start_in(first.cache.path(), synced_lines())).await;
-    let chunks = again.chunks();
-    assert!(chunks.iter().all(|&(start, end)| start >= 87_000 && (end <= 133_000 || start >= 167_000)), "{chunks:?}");
-    let (_, last, whole) = whole_file().await;
-    let own = kept(first.cache.path());
-    assert_eq!((&own.words, own.duration_ms, own.complete()), (&whole.words, whole.duration_ms, true));
-    assert_eq!(own.quiet, whole.quiet);
-    assert_eq!(times(&all).pop(), Some(last));
+    let (chunks, last, whole) = whole_file().await;
+    assert_eq!((again.chunks(), times(&all).pop(), kept(first.cache.path())), (chunks, Some(last), whole));
 }
 
 #[tokio::test(start_paused = true)]
@@ -279,9 +297,7 @@ async fn a_page_with_other_times_gives_way_to_the_download_and_is_heard_again() 
     // With much in common, and with the 20 s a page has when a download usually ends.
     for (loaded, playhead) in [(90, 60_000), (20, 0)] {
         let gate = Arc::new(Notify::new());
-        let mut steps = stream(1, &[(0.0, 0, loaded)]);
-        steps.iter_mut().for_each(|step| step.part.offset_ms = 1_000.0);
-        let mut rig = rig(FakeFetcher { gate: Some(gate.clone()), ..Default::default() }, Some(page(steps, true)));
+        let mut rig = rig(FakeFetcher { gate: Some(gate.clone()), ..Default::default() }, Some(page(late(1_000.0, stream(1, &[(0.0, 0, loaded)])), true)));
         *rig.playhead.lock().unwrap() = Some(playhead);
         // The page's last chunk is being heard when the download ends: it is given up.
         let last = if loaded == 90 { 6 } else { 1 };
@@ -294,6 +310,10 @@ async fn a_page_with_other_times_gives_way_to_the_download_and_is_heard_again() 
         *rig.playhead.lock().unwrap() = Some(60_000);
         within(given_up).await.expect("what is heard in the wrong place is dropped");
         let all = collect(rx).await;
+        if loaded == 90 {
+            assert_shift(&times(&all)[0], 10..20, -2_000);
+        }
+        assert_shift(&times(&all).pop().unwrap(), 0..45, -3_000);
         assert_eq!(rig.chunks()[last..], chunks, "{loaded} s: all of it again, in the download's audio");
         assert_eq!(kept(rig.cache.path()), whole, "{loaded} s");
         assert_eq!(statuses(&all).last(), Some(&SyncStatus::Corrected));
@@ -303,27 +323,284 @@ async fn a_page_with_other_times_gives_way_to_the_download_and_is_heard_again() 
     assert_eq!(logged.lines("heard anew").len(), 2);
 }
 
-/// The wrong words are gone from the disk before anything is heard again.
+/// What the page's audio gave is only written once it is known to be in its place: before that the song
+/// changes, the download fails or the app closes, and nothing wrong stays.
 #[tokio::test(start_paused = true)]
-async fn words_heard_in_the_wrong_place_are_not_kept() {
+async fn words_from_a_page_are_not_kept_before_they_are_confirmed() {
+    for (name, offset, fetcher) in [
+        ("dropped", 1_000.0, hanging()),
+        ("dropped, in its place", 0.0, hanging()),
+        ("the download fails", 1_000.0, FakeFetcher { fail_download: true, ..Default::default() }),
+        ("the downloads are paused", 1_000.0, FakeFetcher { paused: true, ..Default::default() }),
+    ] {
+        let rig = rig(fetcher, Some(page(late(offset, stream(1, &[(0.0, 0, 90)])), true)));
+        let mut rx = rig.start(synced_lines());
+        correction(&mut rx).await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(rig.chunks().len(), 7, "{name}");
+        drop(rx);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(!on_disk(&rig), "{name}");
+    }
+}
+
+/// Confirmed by the download, what the page gave is kept, with nothing heard after it to say so.
+#[tokio::test(start_paused = true)]
+async fn words_from_a_page_are_kept_once_the_download_confirms_them() {
     let gate = Arc::new(Notify::new());
-    let mut steps = stream(1, &[(0.0, 0, 90)]);
-    steps.iter_mut().for_each(|step| step.part.offset_ms = 1_000.0);
-    let mut rig = rig(FakeFetcher { gate: Some(gate.clone()), ..Default::default() }, Some(page(steps, true)));
-    // The first chunk after the page's seven is held.
+    let mut rig = rig(FakeFetcher { gate: Some(gate.clone()), ..Default::default() }, Some(page(stream(1, &[(0.0, 0, 90)]), true)));
     Arc::get_mut(&mut rig.asr).unwrap().hold_call = Some((8, Hold::default()));
     let hold = &rig.asr.hold_call.as_ref().unwrap().1;
-    let stopped = hold.arm();
     let mut rx = rig.start(synced_lines());
-    while next(&mut rx).await.expect("a correction") != SyncUpdate::Status(SyncStatus::Corrected) {}
+    correction(&mut rx).await;
     tokio::time::sleep(Duration::from_secs(5)).await;
-    assert_eq!(rig.chunks().len(), 7);
-    assert!(!kept(rig.cache.path()).words.is_empty());
+    assert!(!on_disk(&rig));
     gate.notify_one();
     within(hold.started.notified()).await;
-    drop(rx);
-    within(stopped).await.unwrap();
-    assert_eq!(kept(rig.cache.path()), cache::Heard::default());
+    // The next chunk is still being heard.
+    assert_eq!(kept(rig.cache.path()).covered.spans(), [(0, 86_000)]);
+}
+
+/// A stream that is all there, and is not the song: an ad nobody said was one, half a minute long. It does
+/// not stop the download, and nothing of it stays.
+#[tokio::test(start_paused = true)]
+async fn a_whole_stream_of_another_length_does_not_stop_the_download() {
+    let gate = Arc::new(Notify::new());
+    let short = Webm::encode(&notes(11, 30), 10_000);
+    let rig = rig(FakeFetcher { gate: Some(gate.clone()), ..Default::default() }, Some(page(part("vid-a", 1, &short.file(), 0.0), true)));
+    let rx = rig.start(synced_lines());
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(!on_disk(&rig));
+    gate.notify_one();
+    let all = collect(rx).await;
+    let (_, last, whole) = whole_file().await;
+    assert_eq!((times(&all).pop(), kept(rig.cache.path())), (Some(last), whole));
+}
+
+/// The first 12 s have no sound: the 20 s a page has when the download ends are too few to compare.
+static LATE_START: LazyLock<Vec<f32>> = LazyLock::new(|| {
+    let mut sound = FILE.clone();
+    sound[..12 * SECOND].fill(0.0);
+    sound
+});
+
+/// Too little in common to tell: what came from the page is heard again in the download, and the
+/// correction on the screen stays until another one takes its place.
+#[tokio::test(start_paused = true)]
+async fn what_the_download_cannot_confirm_is_heard_again() {
+    let webm = Webm::encode(&LATE_START, 10_000);
+    let mut results = Vec::new();
+    for page_late in [None, Some(0.0), Some(1_000.0)] {
+        let gate = Arc::new(Notify::new());
+        let steps = |ms| late(ms, part("vid-a", 1, &[webm.start.clone(), webm.between(0, 20_000)].concat(), 0.0));
+        let mut rig = rig(FakeFetcher { gate: Some(gate.clone()), ..Default::default() }, page_late.map(|ms| page(steps(ms), true)));
+        rig.sound = Some(&LATE_START);
+        Arc::get_mut(&mut rig.asr).unwrap().song = Some(&LATE_START);
+        *rig.playhead.lock().unwrap() = Some(0);
+        let rx = rig.start(synced_lines());
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(rig.chunks().len(), usize::from(page_late.is_some()));
+        gate.notify_one();
+        let all = collect(rx).await;
+        assert!(times(&all).iter().all(|times| times.iter().any(Option::is_some)));
+        results.push((times(&all).pop(), kept(rig.cache.path())));
+    }
+    assert_eq!(results[1], results[0]);
+    assert_eq!(results[2], results[0]);
+}
+
+/// The page has a little more than the length an earlier session kept: the song ends all the same.
+#[tokio::test(start_paused = true)]
+async fn audio_past_the_end_known_is_not_heard_for_ever() {
+    let rig = rig(FakeFetcher { paused: true, ..Default::default() }, Some(page(stream(1, &[(0.0, 0, 190), (3.0, 190, 200)]), true)));
+    let whole = whole_file().await.2;
+    let words: Vec<Word> = whole.words.iter().filter(|w| w.start_ms < 100_000).cloned().collect();
+    let before = cache::Heard { duration_ms: 189_000, covered: Coverage::from_spans(&[(0, 100_000)]), words, ..Default::default() };
+    cache::store(&cache::words_file(rig.cache.path(), "vid-a").unwrap(), &before).unwrap();
+    let all = collect(rig.start(synced_lines())).await;
+    assert_eq!(statuses(&all), [SyncStatus::FindingAudio, SyncStatus::Corrected]);
+    let own = kept(rig.cache.path());
+    assert_eq!((own.duration_ms, own.complete()), (199_993, true));
+    assert!(rig.chunks().len() <= 9, "{:?}", rig.chunks());
+}
+
+/// A page of pieces that never end.
+struct Endless {
+    first: Vec<Step>,
+    then: PagePart,
+}
+
+impl PageAudio for Endless {
+    fn listen(&self, _: &str) -> Option<mpsc::Receiver<PagePart>> {
+        let (tx, rx) = mpsc::channel(crate::page::PARTS);
+        let (first, then) = (self.first.clone(), self.then.clone());
+        tokio::spawn(async move {
+            for step in first {
+                let _ = tx.send(step.part).await;
+            }
+            while tx.send(then.clone()).await.is_ok() {}
+        });
+        Some(rx)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn pieces_that_never_end_do_not_hold_the_first_chunk() {
+    let mut rig = rig(FakeFetcher { paused: true, ..Default::default() }, None);
+    // The song's first 10 s over and over: work for the decoder, and nothing new.
+    let then = part("vid-a", 1, &WEBM.between(0, 10_000), 0.0).remove(0).part;
+    rig.page = Some(Arc::new(Endless { first: stream(1, &[(0.0, 0, 20)]), then }));
+    let mut rx = rig.start(synced_lines());
+    let heard = async {
+        while rx.recv().await.expect("a chunk") != SyncUpdate::Status(SyncStatus::Corrected) {}
+    };
+    // The clock stands still while the page gives: wall time.
+    let wall = std::time::Instant::now();
+    tokio::pin!(heard);
+    loop {
+        tokio::select! {
+            biased;
+            () = &mut heard => break,
+            () = tokio::task::yield_now() => assert!(wall.elapsed() < Duration::from_secs(10), "no chunk is heard"),
+        }
+    }
+}
+
+/// Nothing new to hear: no step of hearing is shown.
+#[tokio::test(start_paused = true)]
+async fn a_page_with_only_what_was_heard_shows_no_transcribing() {
+    let mut rig = rig(FakeFetcher { robot: true, ..Default::default() }, Some(page(stream(1, &[(0.0, 0, 60)]), false)));
+    rig.progress = vec![0, 100];
+    let before = cache::Heard { duration_ms: 199_993, covered: Coverage::from_spans(&[(0, 90_000)]), ..Default::default() };
+    cache::store(&cache::words_file(rig.cache.path(), "vid-a").unwrap(), &before).unwrap();
+    let all = collect(rig.start(synced_lines())).await;
+    assert_eq!(statuses(&all), [SyncStatus::FindingAudio, SyncStatus::DownloadingAudio, unavailable("robot")]);
+    assert_eq!(kept(rig.cache.path()), before);
+}
+
+/// All of it was heard, but not where it ends: the end is kept when it is known, and the song is not
+/// downloaded again.
+#[tokio::test(start_paused = true)]
+async fn the_end_is_kept_even_with_nothing_left_to_hear() {
+    let rig = rig(FakeFetcher::default(), None);
+    let whole = whole_file().await.2;
+    cache::store(&cache::words_file(rig.cache.path(), "vid-a").unwrap(), &cache::Heard { duration_ms: 0, quiet: None, ..whole.clone() }).unwrap();
+    collect(rig.start(synced_lines())).await;
+    assert_eq!((rig.fetcher.downloads(), rig.chunks()), (1, vec![]));
+    assert_eq!(kept(rig.cache.path()), whole);
+}
+
+/// The words of an earlier session were confirmed: a page in the wrong place takes nothing from them.
+#[tokio::test(start_paused = true)]
+async fn a_page_in_the_wrong_place_leaves_the_words_kept_before() {
+    let whole = whole_file().await.2;
+    let words: Vec<Word> = whole.words.iter().filter(|w| (58_000..86_000).contains(&w.start_ms)).cloned().collect();
+    let before = cache::Heard { duration_ms: 199_993, covered: Coverage::from_spans(&[(58_000, 86_000)]), words, ..Default::default() };
+    for heard_first in [false, true] {
+        let gate = Arc::new(Notify::new());
+        let ready = Arc::new(Notify::new());
+        let mut rig = rig(FakeFetcher { gate: Some(gate.clone()), ..Default::default() }, Some(page(late(1_000.0, stream(1, &[(0.0, 0, 120)])), true)));
+        cache::store(&cache::words_file(rig.cache.path(), "vid-a").unwrap(), &before).unwrap();
+        if !heard_first {
+            // The speech server is ready only after the download.
+            rig.model_gate = Some(ready.clone());
+        }
+        let rx = rig.start(synced_lines());
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let wrong = rig.chunks().len();
+        assert_eq!(wrong > 0, heard_first);
+        gate.notify_one();
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        ready.notify_one();
+        let all = collect(rx).await;
+        let chunks = rig.chunks()[wrong..].to_vec();
+        assert!(chunks.iter().all(|&(start, end)| start >= 84_000 || end <= 60_000), "{chunks:?}");
+        assert_shift(&times(&all).pop().unwrap(), 0..45, -3_000);
+        assert_eq!(kept(rig.cache.path()).words, whole.words);
+    }
+}
+
+/// A chunk of the page's audio was lost to the speech server, and all of the song was then heard in the
+/// download: nothing is lost.
+#[tokio::test(start_paused = true)]
+async fn a_chunk_lost_in_the_wrong_place_is_not_a_lost_chunk() {
+    let gate = Arc::new(Notify::new());
+    let mut rig = rig(FakeFetcher { gate: Some(gate.clone()), ..Default::default() }, Some(page(late(1_000.0, stream(1, &[(0.0, 0, 90)])), true)));
+    let asr = Arc::get_mut(&mut rig.asr).unwrap();
+    asr.fail_call = Some(1);
+    asr.sung.truncate(5);
+    let rx = rig.start(unsynced_lines());
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    gate.notify_one();
+    assert_eq!(statuses(&collect(rx).await).last(), Some(&unavailable("no-match")));
+}
+
+/// The end came first, in another stream: all of it is there once the rest is.
+#[tokio::test(start_paused = true)]
+async fn a_later_stream_can_complete_the_song() {
+    let steps = [stream(1, &[(0.0, 130, 200)]), stream(2, &[(0.0, 0, 130)])].concat();
+    // The page stays open, and the download never ends.
+    let supply = supplied(Some(page(steps, true)), Some(Box::pin(std::future::pending()))).await;
+    assert_eq!((supply.track().ms().spans(), supply.end_ms()), (&[(0, 199_993)][..], Some(199_993)));
+}
+
+/// The last ms of a stream are not lost to the next.
+#[tokio::test(start_paused = true)]
+async fn a_new_stream_ends_the_one_before() {
+    let supply = supplied(Some(page([stream(1, &[(0.0, 0, 50)]), stream(2, &[])].concat(), false)), None).await;
+    assert_eq!(supply.track().ms().spans(), [(0, 49_993)]);
+}
+
+/// `abort` in the middle of a cluster, said by a piece with nothing in it.
+#[tokio::test(start_paused = true)]
+async fn a_restart_counts_with_no_bytes() {
+    let cluster = WEBM.between(0, 10_000);
+    let mut empty = part("vid-a", 1, &[0], 0.0);
+    empty[0].part = PagePart { restart: true, bytes: Vec::new(), ..empty[0].part.clone() };
+    let steps = [stream(1, &[]), part("vid-a", 1, &cluster[..cluster.len() / 2], 0.0), empty, part("vid-a", 1, &WEBM.between(20_000, 40_000), 0.0)].concat();
+    let supply = supplied(Some(page(steps, false)), None).await;
+    assert_eq!(supply.track().ms().spans().last(), Some(&(19_994, 39_993)));
+    assert_own(supply.track());
+}
+
+/// A driver that gives larger pieces than it should.
+#[tokio::test(start_paused = true)]
+async fn a_piece_too_large_is_read_all_the_same() {
+    let mut step = part("vid-a", 1, &[0], 0.0);
+    step[0].part.bytes = WEBM.file();
+    assert!(step[0].part.bytes.len() > 4 * crate::page::PART_BYTES);
+    let supply = supplied(Some(page(step, false)), None).await;
+    assert_eq!(supply.track().pcm.0, *FILE);
+}
+
+/// Without a page, a failure after the correction the words kept gave is in the log, as it always was.
+#[tokio::test(start_paused = true)]
+async fn a_failure_after_the_kept_correction_is_logged() {
+    let logged = Logged::capture();
+    let first = interrupted_session().await;
+    for fetcher in [FakeFetcher { robot: true, ..Default::default() }, FakeFetcher { fail_download: true, ..Default::default() }] {
+        let mut again = Rig::new(Arc::new(FakeFetcher { id: Some("vid-a".into()), ..fetcher }));
+        again.video_id = Some("vid-a".into());
+        let before = logged.lines("sync stopped after its correction").len();
+        let all = collect(again.start_in(first.cache.path(), synced_lines())).await;
+        assert_eq!(statuses(&all).last(), Some(&SyncStatus::Corrected));
+        assert_eq!(logged.lines("sync stopped after its correction").len(), before + 1);
+    }
+}
+
+/// What the version before this one wrote.
+#[tokio::test(start_paused = true)]
+async fn the_words_of_an_earlier_version_are_still_read() {
+    let json = r#"{"duration_ms":199993,"covered":[[0,60000]],"words":[{"text":"river","start_ms":1000,"end_ms":1250},{"text":"and","start_ms":1300,"end_ms":1550}],"quiet":[[120000,124000]]}"#;
+    let rig = rig(FakeFetcher::default(), None);
+    let file = cache::words_file(rig.cache.path(), "vid-a").unwrap();
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, json).unwrap();
+    let heard = kept(rig.cache.path());
+    assert_eq!((heard.duration_ms, heard.covered.spans(), heard.words.len(), heard.quiet.as_deref()), (199_993, &[(0, 60_000)][..], 2, Some(&[(120_000, 124_000)][..])));
+    collect(rig.start(synced_lines())).await;
+    assert!(rig.chunks().iter().all(|&(start, _)| start >= 58_000), "{:?}", rig.chunks());
+    assert!(kept(rig.cache.path()).complete());
 }
 
 /// Their times are only compared with enough audio in common.
@@ -346,6 +623,9 @@ fn times_are_judged_only_with_enough_in_common() {
     let mut scratched = from(0, 40, 0);
     scratched.pcm.0[5 * SECOND..8 * SECOND].copy_from_slice(&SOUND[60 * SECOND..63 * SECOND]);
     assert_eq!(scratched.times_in(&sound), Times::Same { seconds: 40 });
+    // Past the end of the download there is nothing to compare with.
+    let short = Pcm16k(SOUND[..19 * SECOND + SECOND / 2].to_vec());
+    assert_eq!(from(0, 20, 0).times_in(&short), Times::Same { seconds: 19 });
     // Silence says nothing.
     let quiet = Pcm16k(vec![0.0; 200 * SECOND]);
     assert_eq!(Track::whole(quiet).times_in(&sound), Times::Unknown { seconds: 0 });
@@ -407,4 +687,31 @@ fn a_chunk_waits_for_its_audio() {
     let heard = Coverage::from_spans(&[(0, 15_000)]);
     assert_eq!(heard.next_chunk(&there(&[(0, 27_900)], None, true), Some(5_000), Some(15_000)), None);
     assert_eq!(heard.next_chunk(&there(&[(0, 28_000)], None, true), Some(5_000), Some(15_000)), Some((13_000, 28_000)));
+}
+
+/// Whatever there is and was heard, a chunk is of the audio there is, before the end, and has something not
+/// heard yet: so every turn of the session's loop covers more, or is its last.
+#[test]
+fn every_chunk_covers_something_new() {
+    let mut seed = 5u32;
+    let mut next = |below: u64| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        u64::from(seed >> 8) % below
+    };
+    for n in 0..20_000 {
+        let mut spans = |many: u64| Coverage::from_spans(&(0..many).map(|_| (next(60_000), next(20_000))).map(|(s, long)| (s, s + long)).collect::<Vec<_>>());
+        let (have, mut heard) = (spans(3), spans(4));
+        let end = (n % 3 > 0).then(|| 30_000 + next(40_000));
+        let audio = Available { have, end, more: n % 2 == 0 };
+        let (playhead, mut last_end) = ((n % 5 > 0).then(|| next(80_000)), None);
+        let covered = |c: &Coverage| c.spans().iter().map(|(s, e)| e - s).sum::<u64>();
+        while let Some((start, stop)) = heard.next_chunk(&audio, playhead, last_end) {
+            assert!(start < stop && end.is_none_or(|end| stop <= end), "{start}..{stop} of {audio:?}");
+            assert!(audio.have.holds(start, stop), "{start}..{stop} of {audio:?}");
+            let before = covered(&heard);
+            heard.add(start, stop);
+            assert!(covered(&heard) > before, "{start}..{stop} was heard, {audio:?}");
+            last_end = Some(stop);
+        }
+    }
 }
