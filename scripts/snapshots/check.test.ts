@@ -496,7 +496,6 @@ describe("a linha de cima e a primeira linha", () => {
     id,
     active: false,
     drawn: true,
-    clip: null,
     y,
     height: rows * ROW,
     rows: Array.from({ length: rows }, (_, i) => ({ y: y + i * ROW, height: ROW })),
@@ -510,32 +509,31 @@ describe("a linha de cima e a primeira linha", () => {
 
   test("the_rows_of_the_line_above_that_fit_show_clear_of_the_fade", () => {
     expect(aboveLineFailures(read(1), 1)).toEqual([]);
-    // Two and three rows: the first ones across the top, clipped where the last one starts.
-    expect(aboveLineFailures(read(2, { clip: 160 + 82.2 - GAP - ROW }), 2)).toEqual([]);
-    expect(aboveLineFailures(read(3, { clip: 160 + 82.2 - GAP - ROW }), 3)).toEqual([]);
+    // Two and three rows: one across the top, undrawn, and the last one melts under it.
+    const melting = (read: LyricsRead, fadeTop: number): LyricsRead => ({ ...read!, scroller: { ...scroller, fadeTop } });
+    const ends = Math.ceil(82.2 - GAP) + 2;
+    expect(aboveLineFailures(melting(read(2), ends), 2)).toEqual([]);
+    expect(aboveLineFailures(melting(read(3), ends), 3)).toEqual([]);
     // Without `rows`, every shot runs it, and the same holds.
-    expect(aboveLineFailures(read(2, { clip: 160 + 82.2 - GAP - ROW }))).toEqual([]);
+    expect(aboveLineFailures(melting(read(2), ends))).toEqual([]);
+    expect(aboveLineFailures(melting(read(2), 75))).toEqual(["line above: the top fade ends 9.2 px under its first row"]);
     // Its own row across the top and two aux rows (27.2 px, 31.3 apart) that fit, its last rows (the column's
-    // `playing-aux`): they show under the clip, the top fade shortened to end where they start (7.3 px under
-    // the scroller's top); clipped or hidden with the text, it fails.
+    // `playing-aux`): hidden with the text, it fails.
     const auxRows = [0, 1].map((i) => ({ y: 160 + 82.2 - GAP - 58.5 + i * 31.3, height: 27.2 }));
-    const withAux = (over: Partial<NonNullable<LyricsRead>["lines"][number]>): LyricsRead => {
+    const withAux = (drawn: boolean): LyricsRead => {
       const current = 160 + 82.2;
-      return { top: scroller.y, scroller: { ...scroller, fadeTop: 9 }, lines: [line("l2", auxRows[0].y - 5 - ROW, 1, { auxRows, ...over }), line("l3", current, 2, { active: true })] };
+      return { top: scroller.y, scroller: { ...scroller, fadeTop: 9 }, lines: [line("l2", auxRows[0].y - 5 - ROW, 1, { auxRows, drawn }), line("l3", current, 2, { active: true })] };
     };
-    expect(aboveLineFailures(withAux({ clip: auxRows[0].y }), 1)).toEqual([]);
-    expect(aboveLineFailures(withAux({ drawn: false }), 1)).toEqual(["line above: hidden whole, though 2 of its rows fit above the current line"]);
-    expect(aboveLineFailures(withAux({ clip: auxRows[1].y }), 1)).toEqual(["line above: 1 of its rows that fit are clipped"]);
+    expect(aboveLineFailures(withAux(true), 1)).toEqual([]);
+    expect(aboveLineFailures(withAux(false), 1)).toEqual(["line above: hidden whole, though 2 of its rows fit above the current line"]);
   });
 
-  test("the_line_above_hidden_whole_or_clipped_or_melted_fails", () => {
+  test("the_line_above_hidden_whole_or_melted_where_it_fits_fails", () => {
     // E3's defect: the line on two rows hidden whole, though its last row fits.
     expect(aboveLineFailures(read(2, { drawn: false }), 2)).toEqual(["line above: hidden whole, though 1 of its rows fit above the current line"]);
     expect(aboveLineFailures(read(2, { drawn: false }))).toEqual(["line above: hidden whole, though 1 of its rows fit above the current line"]);
-    // Its last row under its clip.
-    expect(aboveLineFailures(read(2, { clip: 242 }))).toEqual(["line above: 1 of its rows that fit are clipped"]);
-    // Its row inside the fade drawn (the column's 71 over a line above at 19 px): wiped, not shown.
-    expect(aboveLineFailures({ top: scroller.y, scroller: { ...scroller, fadeTop: 71 }, lines: read(1)!.lines })).toEqual(["line above: its first row starts 40.5 px inside the top fade (want it clear)"]);
+    // It fits, inside the fade drawn (71 over a line above at 30.5 px): wiped, not shown.
+    expect(aboveLineFailures({ top: scroller.y, scroller: { ...scroller, fadeTop: 71 }, lines: read(1)!.lines })).toEqual(["line above: the top fade ends 40.5 px inside its first row (want it clear)"]);
     // A shot made for it: the line above on the rows it says, and some of it shown.
     expect(aboveLineFailures(read(1), 2)).toEqual(["line above: 1 rows (want 2)"]);
     expect(aboveLineFailures(null, 2)).toEqual(["line above: none to read (want one on 2 rows)"]);

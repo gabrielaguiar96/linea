@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { LINE_STEP, fadeBetween, playedOn } from "./lineStep";
+import { LINE_STEP, atLeast, fadeBetween, straight } from "./lineStep";
 
 describe("the step from one line to the next", () => {
   test("it_is_over_before_a_quick_line_is", () => {
@@ -7,18 +7,22 @@ describe("the step from one line to the next", () => {
     expect(LINE_STEP.durationS).toBeLessThan(0.6);
   });
 
-  test("only_playing_brings_the_next_line_with_a_slide", () => {
-    const at = (positionMs: number, ms: number) => ({ positionMs, at: ms });
-    expect(playedOn(null, at(0, 0))).toBe(false);
-    expect(playedOn(at(9_990, 0), at(10_006, 16))).toBe(true);
-    // At 2x, a state tick apart, and with the player's correction either way.
-    expect(playedOn(at(9_000, 0), at(9_500, 250))).toBe(true);
-    expect(playedOn(at(9_000, 0), at(8_800, 16))).toBe(true);
-    // A seek, forward and back.
-    expect(playedOn(at(9_990, 0), at(14_000, 16))).toBe(false);
-    expect(playedOn(at(9_990, 0), at(5_000, 16))).toBe(false);
-    // Back from a hidden window: the position is where the track is, and the lyrics are there at once.
-    expect(playedOn(at(9_990, 0), at(69_990, 60_000))).toBe(false);
+  test("the_line_beside_comes_with_a_slide_whatever_the_clock_did", () => {
+    const change = { from: 4, to: 5, sought: false, unseen: false, reduced: false };
+    expect(straight(change)).toBeNull();
+    // The clock put right may take it back.
+    expect(straight({ ...change, to: 3 })).toBeNull();
+    // Before the first line, it comes to it as to any other.
+    expect(straight({ ...change, from: -1, to: 0 })).toBeNull();
+  });
+
+  test("a_jump_goes_straight_there_and_says_why", () => {
+    const change = { from: 4, to: 5, sought: false, unseen: false, reduced: false };
+    expect(straight({ ...change, from: null })).toBe("first");
+    expect(straight({ ...change, to: 9 })).toBe("lines");
+    expect(straight({ ...change, sought: true })).toBe("seek");
+    expect(straight({ ...change, unseen: true })).toBe("hidden");
+    expect(straight({ ...change, reduced: true })).toBe("reduced-motion");
   });
 
   test("a_fade_goes_from_one_to_the_other_and_ends_as_the_other", () => {
@@ -29,5 +33,13 @@ describe("the step from one line to the next", () => {
     expect(fadeBetween(from, to, 1)).toBe(to);
     // From none: only its length grows.
     expect(fadeBetween({ length: 0, shape: { clear: 0.6, power: 3 } }, to, 0.5)).toEqual({ length: 30, shape: to.shape });
+  });
+
+  test("a_fade_too_short_for_what_crosses_it_gets_a_ramp", () => {
+    const fade = { length: 20, shape: { clear: 0.5, power: 1 } };
+    expect(atLeast(fade, 10)).toBe(fade);
+    expect(atLeast(fade, 30)).toEqual({ length: 40, shape: { clear: 0.25, power: 1 } });
+    expect(atLeast({ length: 0, shape: { clear: 0, power: 1 } }, 12)).toEqual({ length: 12, shape: { clear: 0, power: 1 } });
+    expect(atLeast({ length: 0, shape: { clear: 0, power: 1 } }, 0).length).toBe(0);
   });
 });

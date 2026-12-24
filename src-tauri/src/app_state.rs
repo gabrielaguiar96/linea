@@ -1,7 +1,7 @@
 //! Wires the core (now-playing source, resolver, playback hub, audio sync) into the Tauri app.
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use linea_core::artwork::{ArtworkProvider, ItunesArtwork};
 #[cfg(feature = "control")]
@@ -52,8 +52,6 @@ pub struct AppContext {
     pub youtube_music: YouTubeMusic,
     /// The ticker's last reading of the window, shared with the paths that hide and show it.
     pub window_watch: WindowWatch,
-    /// When the app started: the limits of its opening count from here (`opening.rs`).
-    pub started: Instant,
     /// Driven only by the control CLI.
     #[cfg(feature = "control")]
     pub fake: Arc<FakeSource>,
@@ -228,7 +226,6 @@ impl AppContext {
             frame,
             youtube_music,
             window_watch: WindowWatch::default(),
-            started: Instant::now(),
             #[cfg(feature = "control")]
             fake,
             #[cfg(feature = "control")]

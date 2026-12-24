@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { LYRICS, NEXT_SLACK, PILL, cutLines, fadeAlpha, lineAbove, lyricFade } from "../lib/look";
+import { LYRICS, NEXT_SLACK, PILL, cutLines, fadeAlpha, lyricFade, openHead } from "../lib/look";
 import { anchorScrollTop, middleAnchor } from "../lib/playingLayout";
 import { SYNC_PILL_BAND } from "../lib/syncPill";
 import {
@@ -483,10 +483,20 @@ describe("player layout", () => {
     expect(lyricsText(playerLayout(480, 423)).fontPx).toBe(BELOW_TYPE.minPx);
   });
 
+  /** The top fade over `lines` (the tenth is the line above, the next one current), as `LyricLines` asks for it. */
+  const headOf = (lines: { top: number; height: number }[][], view: { top: number; height: number }, box: number) => {
+    const across = lines
+      .flatMap((rows, index) => (index === 10 ? [] : rows.map((row) => ({ inside: row.top + row.height - view.top, top: row.top, index }))))
+      .filter(({ top, inside }) => top < view.top - 0.5 && inside > 0.5)
+      .reduce((most, one) => (one.inside > most.inside ? one : most), { inside: 0, top: 0, index: -1 });
+    const above = lines[9].find((row) => row.top >= view.top - 0.5);
+    const { length, shape } = openHead({ crossing: across.inside, melts: across.index === 9 ? box : 0, above: above ? above.top - view.top : Infinity, current: lines[10][0].top - view.top }, box, view.height);
+    return { across, above, alpha: (y: number) => fadeAlpha(y - view.top, length, shape) };
+  };
+
   test("the_line_above_shows_its_rows_that_fit_and_beside_never_vanishes", () => {
     // The scroller as the follow leaves it, the current line (one row) at the anchor, the line above on one,
-    // two and three rows, as `LyricLines` reads it: `lineAbove` keeps its rows that start inside the
-    // scroller (the others clipped), the top fade ends where they start, and `cutLines` gets the rows kept.
+    // two and three rows, as `LyricLines` reads it (`headOf`): only the mask ends it at the top.
     for (const [width, height] of grid()) {
       const layout = playerLayout(width, height);
       // Below, a window dragged under `belowMinHeight` has less than the panel's 146 until it is released.
@@ -511,26 +521,16 @@ describe("player layout", () => {
         const scroll = anchorScrollTop({ offsetTop: current.top, offsetHeight: current.height }, anchor, H, fade.top, edge);
         const view = { top: scroll, height: H };
         const label = `${width}x${height} ${layout.mode} above on ${rows}`;
-        const kept = lineAbove(lines[9], view, fade.top);
-        if (layout.mode === "beside") {
-          // 3.5 em leaves room for two rows and their gaps: the line above always shows its last row.
-          expect(kept, label).not.toBe("gone");
-        }
-        if (kept === "gone") {
-          expect(lines[9].every((row) => row.top < scroll - 0.5), label).toBe(true);
-          continue;
-        }
-        const shown = lines[9].filter((row) => kept.cut === null || row.top >= kept.cut - 0.5);
-        expect(shown.length, label).toBeGreaterThan(0);
-        // Every row kept starts inside the scroller and is clear of the top fade (within `NEXT_SLACK`).
-        for (const row of shown) {
-          expect(row.top, label).toBeGreaterThanOrEqual(scroll - 0.5);
-          expect(fadeAlpha(row.top - scroll + NEXT_SLACK, kept.top, fade), label).toBe(1);
-        }
-        // Every row clipped starts above it; and the line is never hidden by `cutLines` for them.
-        for (const row of lines[9].filter((one) => !shown.includes(one))) expect(row.top, label).toBeLessThan(scroll - 0.5);
-        const hidden = cutLines(lines.map((one, i) => (i === 9 ? shown : one)), view, { ...fade, top: kept.top }, 10);
-        expect(hidden.includes(9), label).toBe(false);
+        const { across, above, alpha } = headOf(lines, view, box);
+        // 3.5 em leaves room for two rows and their gaps: the line above always shows its last row.
+        if (layout.mode === "beside") expect(above, label).toBeDefined();
+        // What crosses the top is not drawn, and the current line never melts.
+        if (across.index >= 0) expect(alpha(view.top + across.inside), label).toBe(0);
+        expect(alpha(current.top), label).toBe(1);
+        if (above === undefined) continue;
+        // It fits: whole. Its own row crosses the top: the next one melts, over no more than its height.
+        if (across.index !== 9) expect(alpha(above.top + NEXT_SLACK), label).toBe(1);
+        else expect(alpha(above.top + above.height), label).toBeGreaterThan(0.9);
       }
     }
   });
@@ -565,7 +565,8 @@ describe("player layout", () => {
         const hidden = new Set(cutLines(lines, view, fade, 10));
         const label = `${width}x${height} ${pattern.join("/")}`;
         expect(hidden.has(10), label).toBe(false);
-        expect(fadeAlpha(current.top - scroll, fade.top, fade), label).toBe(1);
+        const { alpha } = headOf(lines, view, box);
+        expect(alpha(current.top), label).toBe(1);
         expect(fadeAlpha(scroll + H - (current.top + current.height), fade.bottom, fade), label).toBe(1);
         // Each row across an edge by more than half a pixel (less is the line box's empty top or foot, no
         // ink), as the gallery's `hardCuts` judges it: what shows is all inside the clear zone.
@@ -573,7 +574,7 @@ describe("player layout", () => {
           if (hidden.has(index)) return;
           for (const row of rows) {
             const end = row.top + row.height;
-            if (row.top < scroll - 0.5 && end > scroll + 0.5) expect(fadeAlpha(end - scroll, fade.top, fade), `${label} #${index} top`).toBe(0);
+            if (row.top < scroll - 0.5 && end > scroll + 0.5) expect(alpha(end), `${label} #${index} top`).toBe(0);
             if (row.top < scroll + H - 0.5 && end > scroll + H + 0.5) expect(fadeAlpha(scroll + H - row.top, fade.bottom, fade), `${label} #${index} bottom`).toBe(0);
           }
         });

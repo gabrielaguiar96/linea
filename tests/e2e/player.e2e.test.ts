@@ -34,7 +34,7 @@ import { COMPACT_DEBOUNCE_MS, COMPACT_SIZES } from "../../src/lib/autoCompact";
 import { STRINGS } from "../../src/lib/i18n";
 import { PLAYER_DEFAULT_SIZE, besideHeight } from "../../src/player/layout";
 import { RESULT_CARD_HEIGHT } from "../../src/player/searchFit";
-import { lineOn, nextStep, saidStep, twoMovements } from "./line-step";
+import { along, cutAtTop, lineOn, nextStep, nextTop, preferMotion, saidStep, saidTop, twoMovements } from "./line-step";
 import { THE_CURE, lineaE2ELyrics } from "./lyrics-fake";
 import { SYNC_PILL_BAND } from "../../src/lib/syncPill";
 import { type Pill, PILL_PROBE, clear } from "./pill-probe";
@@ -1025,6 +1025,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
 
   test("the_next_line_comes_and_lights_in_one_movement_in_both_places", async () => {
     await reset();
+    console.log(`MEASURE motion ${process.platform}: the machine asks for ${await preferMotion(evaluate, "full")}`);
     await systemColumn();
     /** From the third line on the list moves (`leadBlank`). */
     const further = (text: string) => until(async () => ((await state()).activeLine ?? -1) >= 1 && (await evaluate(lineOn(text))) === "true");
@@ -1039,6 +1040,17 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     const beside = await nextStep(evaluate);
     console.log(`MEASURE line step ${process.platform} YouTube mode: ${saidStep(beside)}`);
     expect(twoMovements(beside)).toEqual([]);
+    // Asked for less motion, the same change goes straight there.
+    await preferMotion(evaluate, "reduced");
+    const still = await nextStep(evaluate);
+    expect(still.went).toBe("reduced-motion");
+    expect(along(still).filter(({ slid, lit }) => slid > 0.01 && slid < 0.99 || lit > 0.01 && lit < 0.99)).toEqual([]);
+    await preferMotion(evaluate, "full");
+    await Bun.sleep(1_000);
+    const top = await nextTop(evaluate);
+    console.log(`MEASURE top ${process.platform} YouTube mode: ${saidTop(top)}`);
+    expect(cutAtTop(top)).toEqual([]);
+    await preferMotion(evaluate, null);
   }, TEST_LIMIT);
 
   test("an_ad_never_moves_the_active_line", async () => {
@@ -1194,15 +1206,18 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     await ctlOk("player", "play", "0");
     // Watched for from the play on: the player's page is only mounted now (the mode was empty), and the
     // cue may be over by the time the video plays.
+    // While the sync is still trying, the pill says so: a slow machine shows that one first.
     let cue: Pill | null = null;
+    const pills: Pill[] = [];
     expect(await until(async () => {
       const now = JSON.parse(await evaluate(PILL_PROBE)) as Pill | null;
-      if (now !== null && now.text !== null) cue = now;
+      if (now === null || now.text === null) return false;
+      pills.push(now);
+      if ([STRINGS.en.syncUnavailable, STRINGS["pt-BR"].syncUnavailable].includes(now.text)) cue = now;
       return cue !== null;
     }, 15_000)).toBe(true);
-    console.log(`MEASURE pill cue ${process.platform}: ${JSON.stringify(cue)}`);
-    expect([STRINGS.en.syncUnavailable, STRINGS["pt-BR"].syncUnavailable]).toContain(cue!.text ?? "");
-    expect(clear(cue!)).toBe(true);
+    console.log(`MEASURE pill cue ${process.platform}: ${JSON.stringify(cue)} after ${pills.length - 1} of the sync`);
+    expect(pills.filter((pill) => !clear(pill))).toEqual([]);
     expect(await playerIs("playing", "lineaplay01")).toBe(true);
     // The cue goes, and the lyrics are drawn up to the top, over the band it left.
     expect(await until(async () => (JSON.parse(await evaluate(PILL_PROBE)) as Pill).text === null, 15_000)).toBe(true);

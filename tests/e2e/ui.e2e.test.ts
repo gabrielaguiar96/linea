@@ -11,7 +11,7 @@ import { STRINGS } from "../../src/lib/i18n";
 import { COLUMN_ANCHOR, anchorScrollTop } from "../../src/lib/playingLayout";
 import { hardCuts } from "../../scripts/snapshots/check";
 import { LINE_STEP } from "../../src/lib/lineStep";
-import { type Step, along, lineOn, nextStep, saidStep, twoMovements } from "./line-step";
+import { type Step, along, cutAtTop, lineOn, nextStep, nextTop, preferMotion, saidStep, saidTop, twoMovements } from "./line-step";
 import { startLyricsFake } from "./lyrics-fake";
 import { SYNC_PILL_BAND } from "../../src/lib/syncPill";
 import { type Pill, PILL_PROBE, PILL_TEXT, clear } from "./pill-probe";
@@ -94,7 +94,7 @@ function appLogFrom(mark: string): string {
 /**
  * The lyrics' scroller as the follow sees it: its width, height and scroll, the current line's box, the
  * fade it draws and, for each line drawn (`visibility` visible), its rows of text in the window, each
- * trimmed to its line box, less those over the line above's clip (`measure.ts`'s reading), for `hardCuts`.
+ * trimmed to its line box (`measure.ts`'s reading), for `hardCuts`.
  */
 const SCROLLER = `JSON.stringify((() => {
   const s = document.querySelector('[data-lyrics-scroller]');
@@ -105,22 +105,20 @@ const SCROLLER = `JSON.stringify((() => {
   const lines = [...s.querySelectorAll('[data-line]')].filter((l) => getComputedStyle(l).visibility === 'visible').map((l) => {
     const rows = [];
     const walker = document.createTreeWalker(l, NodeFilter.SHOW_TEXT);
-    // The line above's rows over its clip (\`data-clip-top\`, px into its box) are not drawn.
-    const clipY = l.hasAttribute('data-clip-top') ? l.getBoundingClientRect().top + Number(l.getAttribute('data-clip-top')) : -Infinity;
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       if (!n.textContent.trim()) continue;
       const lineHeight = parseFloat(getComputedStyle(n.parentElement).lineHeight);
       const range = document.createRange();
       range.selectNodeContents(n);
       for (const q of range.getClientRects()) {
-        if (!q.width || !q.height || (q.top + q.bottom) / 2 < clipY) continue;
+        if (!q.width || !q.height) continue;
         const trim = lineHeight < q.height ? (q.height - lineHeight) / 2 : 0;
         rows.push({ x: q.left, y: q.top + trim, width: q.width, height: q.height - 2 * trim });
       }
     }
     return { label: l.dataset.line, fade, rows };
   });
-  return { width: s.clientWidth, height: s.clientHeight, scrollTop: s.scrollTop, offsetTop: row.offsetTop, offsetHeight: row.offsetHeight, fadeTop: fade.top, lines };
+  return { width: s.clientWidth, height: s.clientHeight, scrollTop: s.scrollTop, offsetTop: row.offsetTop, offsetHeight: row.offsetHeight, fadeTop: fade.top, clearTop: +s.dataset.clearTop, lines };
 })())`;
 type Scroller = {
   width: number;
@@ -129,11 +127,13 @@ type Scroller = {
   offsetTop: number;
   offsetHeight: number;
   fadeTop: number;
+  /** How near the top the current line may rest. */
+  clearTop: number;
   lines: Parameters<typeof hardCuts>[0];
 };
 const scroller = async () => JSON.parse((await evaluate(SCROLLER)) || "null") as Scroller | null;
 /** How far the scroll is from the one that rests the current line at the column's anchor (`COLUMN_ANCHOR`). */
-const offAnchor = (s: Scroller) => Math.abs(s.scrollTop - anchorScrollTop({ offsetTop: s.offsetTop, offsetHeight: s.offsetHeight }, COLUMN_ANCHOR, s.height, s.fadeTop));
+const offAnchor = (s: Scroller) => Math.abs(s.scrollTop - anchorScrollTop({ offsetTop: s.offsetTop, offsetHeight: s.offsetHeight }, COLUMN_ANCHOR, s.height, s.clearTop));
 
 /** The app's page process (WebKitGTK's web process): a descendant of `LINEA_APP_PID` (run-linux.sh). */
 function pageProcess(): number | null {
@@ -174,6 +174,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
   }, TEST_LIMIT);
 
   test("the_next_line_comes_and_lights_in_one_movement", async () => {
+    await preferMotion(evaluate, "full");
     // A line every 4 s: the fifth, at 21 s, goes to the sixth at 25 s.
     for (const size of [COLUMN, { width: 820, height: 480 }]) {
       await play("the cure", 22_000);
@@ -189,51 +190,43 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     }
   }, TEST_LIMIT);
 
-  test("a_small_correction_back_over_a_line_is_one_movement_too", async () => {
-    await play("the cure", 24_000);
+  test("a_clock_put_right_late_and_by_much_still_slides_to_the_line_beside", async () => {
+    await preferMotion(evaluate, "full");
+    await play("the cure", 21_500);
     expect(await windowAt(COLUMN)).toBe(true);
-    expect(await until(async () => (await evaluate(lineOn("the cure line 6"))) === "true", 4_000)).toBe(true);
-    // Stopped just past the line's start, at 25 s, the player's report puts the clock a little before it.
+    // The fifth first: the sixth may still be there from the test before.
+    for (const line of ["the cure line 5", "the cure line 6"]) expect(await until(async () => (await evaluate(lineOn(line))) === "true", 6_000)).toBe(true);
+    // Stopped just past the line's start, at 25 s, and read again only 1.5 s later: the player's report puts the
+    // clock most of a second back, on the line before. Neither the wait nor the size of it is the person's jump.
     await ctlOk("action", "pause");
-    const step = await nextStep(evaluate, () => ctlOk("action", "seek", "24950"));
+    await Bun.sleep(1_500);
+    const step = await nextStep(evaluate, () => ctlOk("action", "seek", "24300"));
     console.log(`MEASURE line step back: ${saidStep(step)}`);
     // Back a line: the lyrics come down.
     expect(step.frames[step.frames.length - 1][1]).toBeGreaterThan(step.frames[0][1]);
     expect(twoMovements(step)).toEqual([]);
   }, TEST_LIMIT);
 
-  test("a_line_that_wraps_is_cut_along_with_the_movement", async () => {
-    // Line 4 takes four rows and goes to line 5 at 21 s: above it only its last rows fit.
-    await play("wrap song", 18_000);
-    expect(await windowAt({ width: 820, height: 480 })).toBe(true);
-    expect(await until(async () => (await evaluate(lineOn("wrap song line 4"))) === "true")).toBe(true);
-    await evaluate(`(() => {
-      window.__lineaClip = null;
-      const line = document.querySelector('[data-line][data-active="true"]');
-      const seen = [];
-      let until = Infinity;
-      const frame = () => {
-        seen.push(getComputedStyle(line).clipPath);
-        if (until === Infinity && line.dataset.active !== 'true') until = performance.now() + 900;
-        if (performance.now() < until) requestAnimationFrame(frame); else window.__lineaClip = { seen, cut: Number(line.dataset.clipTop) };
-      };
-      requestAnimationFrame(frame);
-      return '';
-    })()`);
-    let clip: { seen: string[]; cut: number } | null = null;
-    expect(await until(async () => (clip = JSON.parse((await evaluate("JSON.stringify(window.__lineaClip)")) || "null")) !== null, 8_000)).toBe(true);
-    const { seen, cut } = clip!;
-    expect(cut).toBeGreaterThan(20);
-    const at = seen.map((path) => Number(/^inset\((-?[\d.]+)px/.exec(path)?.[1] ?? NaN));
-    console.log(`MEASURE clip to ${cut}: ${JSON.stringify([...new Set(at.map(Math.round))])}`);
-    expect(at.filter(Number.isNaN)).toEqual([]);
-    // Drawn a pixel under the rows it hides (`UNDER_ROW`).
-    expect(Math.abs(at[at.length - 1] - cut - 1)).toBeLessThan(0.1);
-    expect(new Set(at.filter((px) => px > at[0] + 1 && px < cut - 1)).size).toBeGreaterThan(1);
-    expect(at.filter((px, i) => i > 0 && px < at[i - 1] - 0.5)).toEqual([]);
+  test("the_top_melts_at_every_frame_and_no_edge_cuts_a_letter", async () => {
+    await preferMotion(evaluate, "full");
+    const sizes = [{ width: 380, height: 600 }, COLUMN, { width: 600, height: 900 }, { width: 820, height: 480 }];
+    // Lines on one row, and the fourth line of the other on four rows or more, whose last ones go up past the top.
+    for (const [title, from, first] of [["the cure", 21_500, "the cure line 5"], ["wrap song", 17_500, "wrap song line 4"]] as const) {
+      for (const size of sizes) {
+        await play(title, from);
+        expect(await windowAt(size)).toBe(true);
+        expect(await until(async () => (await evaluate(lineOn(first))) === "true")).toBe(true);
+        // The step into it, if it was one, is over.
+        await Bun.sleep(LINE_STEP.durationS * 1_000 + 100);
+        const top = await nextTop(evaluate);
+        console.log(`MEASURE top ${title} ${size.width}x${size.height}: ${saidTop(top)}`);
+        expect(cutAtTop(top)).toEqual([]);
+      }
+    }
   }, TEST_LIMIT);
 
   test("quick_lines_go_on_from_where_the_list_is", async () => {
+    await preferMotion(evaluate, "full");
     await play("quick song", 10_000);
     expect(await windowAt(COLUMN)).toBe(true);
     expect(await until(async () => (await evaluate(lineOn("quick line"))) === "true")).toBe(true);
@@ -271,13 +264,15 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     const atOnce = (step: Step) => along(step).filter(({ slid, lit }) => (slid > 0.01 || lit > 0.01) && (slid < 0.99 || lit < 0.99));
     // Three lines further: near enough to slide, were it played.
     expect(atOnce(await nextStep(evaluate, () => ctlOk("action", "seek", "38000")))).toEqual([]);
-    await evaluate("(() => { window.__lineaMatch = window.matchMedia; window.matchMedia = (query) => ({ matches: query.includes('reduced-motion') }); return ''; })()");
+    await preferMotion(evaluate, "reduced");
     try {
       await ctlOk("action", "seek", "32000");
       await Bun.sleep(300);
-      expect(atOnce(await nextStep(evaluate))).toEqual([]);
+      const step = await nextStep(evaluate);
+      expect(step.went).toBe("reduced-motion");
+      expect(atOnce(step)).toEqual([]);
     } finally {
-      await evaluate("(() => { window.matchMedia = window.__lineaMatch; return ''; })()");
+      await preferMotion(evaluate, null);
     }
     // Hidden while the line changes: back, the lyrics are at the line that plays.
     await ctlOk("window", "--hide");

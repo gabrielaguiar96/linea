@@ -71,6 +71,7 @@
     lyricsPhase = "idle" as LyricsPhase,
     /** A busca de posição (o progresso e o toque na linha). AUSENTE = o progresso só mostra (R8). */
     onSeek,
+    seeks = 0,
     /** `isNavigatingTrack`: os pulos travam e esmaecem, sem sumir (R7). */
     skipDisabled = false,
   }: {
@@ -102,6 +103,8 @@
     onNext?: () => void;
     lyricsPhase?: LyricsPhase;
     onSeek?: (fraction: number) => void;
+    /** `LyricLines`' `seeks`. */
+    seeks?: number;
     skipDisabled?: boolean;
   } = $props();
 
@@ -230,6 +233,7 @@
               keepNext={lyricsEnd > 0}
               fillAbove={wide !== null}
               {aux}
+              {seeks}
               onSeekLine={podeBuscarNaLinha ? buscarLinha : undefined}
             />
           {:else}
