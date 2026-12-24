@@ -10,9 +10,9 @@
   let hideCaptionsPref = true;
 
   const every = (ms, run) => intervals.add(setInterval(run, ms));
-  const on = (target, type, run) => {
-    target.addEventListener(type, run);
-    listeners.push([target, type, run]);
+  const on = (target, type, run, capture = false) => {
+    target.addEventListener(type, run, capture);
+    listeners.push([target, type, run, capture]);
   };
 
   async function send() {
@@ -32,6 +32,8 @@
     on(window, "message", player.handlePageMessage);
     for (const type of ["resize", "focus", "blur"]) on(window, type, burst);
     for (const type of ["fullscreenchange", "visibilitychange"]) on(document, type, burst);
+    // What a video says of itself does not bubble.
+    on(document, "seeked", schedule, true);
     every(report.REPORT_INTERVAL_MS, schedule);
     every(videoGeometry.GEOMETRY_PROBE_INTERVAL_MS, report.makeChangeDetector(report.readPlace, burst));
     every(videoGeometry.GEOMETRY_PROBE_INTERVAL_MS, report.makeChangeDetector(report.readTrack, schedule));
@@ -41,7 +43,7 @@
   function stop() {
     for (const interval of intervals) clearInterval(interval);
     intervals.clear();
-    for (const [target, type, run] of listeners.splice(0)) target.removeEventListener(type, run);
+    for (const [target, type, run, capture] of listeners.splice(0)) target.removeEventListener(type, run, capture);
     linea.captions.hideCaptions(false);
   }
 

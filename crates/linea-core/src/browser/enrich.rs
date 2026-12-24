@@ -67,38 +67,67 @@ fn told(np: NowPlaying, seen: &Seen) -> NowPlaying {
     }
 }
 
-/// How long a new name waits for the word of the tab that had the track: it speaks within 100 ms of a change, and twice a
-/// second anyway.
+/// How long what the system says first waits for the word of the tab that has the track: it speaks within 100 ms of a
+/// change, and twice a second anyway.
 pub(super) const AHEAD_MS: u64 = 700;
+/// The system's own clock, read again and again, strays less than this: more is a seek.
+const JUMP_MS: u64 = 1_000;
 
-/// The system may tell of a tab's change before the tab does: for that moment an ad, or the next video, would be a track of
-/// nobody's, and the lyrics would go and come back. The track stays as it was until the tab's next word.
+/// The system may tell of a change before the tab does. An ad, or the next video, would then be a track of nobody's, and the
+/// lyrics would go and come back; a seek would be undone by the tab's last word, and done again. So until the tab's next
+/// word, a track with other names stays as it was, and one with the same names goes by the system's clock.
 #[derive(Default)]
 pub(super) struct Ahead {
     /// The last track a tab said more of, and the system's own names for it.
     agreed: Option<(Names, Enriched)>,
-    /// When the system was first seen with other names.
+    /// The system's last word.
+    last: Option<NowPlaying>,
+    /// When it last changed.
     since: Option<u64>,
 }
 
 impl Ahead {
     pub(super) fn settle(&mut self, source: Option<NowPlaying>, seen: &[Seen], now_ms: u64) -> Enriched {
-        let now = enrich(source.clone(), seen, now_ms);
-        if let (Some(np), Some(_)) = (&source, &now.matched) {
-            *self = Self { agreed: Some((Names::new(&np.title, &np.artist), now.clone())), since: None };
-            return now;
+        let (now, last) = (enrich(source.clone(), seen, now_ms), std::mem::replace(&mut self.last, source.clone()));
+        let (Some(np), Some(last)) = (source, last.filter(|last| source_of(&self.last) == Some(&last.source))) else {
+            return self.agree(now);
+        };
+        if changed(&last, &np, now_ms) {
+            self.since = Some(now_ms);
         }
-        if let (Some(np), Some((names, before))) = (&source, &self.agreed) {
-            let since = *self.since.get_or_insert(now_ms);
-            let same_player = before.now_playing.as_ref().is_some_and(|agreed| agreed.source == np.source);
-            let silent = before.matched.as_ref().is_some_and(|last| !seen.iter().any(|tab| tab.report.tab_id == last.tab_id && tab.report.position_at_ms > since));
-            if same_player && silent && Names::new(&np.title, &np.artist) != *names && now_ms.saturating_sub(since) < AHEAD_MS {
-                return before.clone();
-            }
+        let waits = self.since.filter(|since| now_ms.saturating_sub(*since) < AHEAD_MS);
+        let (Some(since), Some((names, before))) = (waits, &self.agreed) else { return self.agree(now) };
+        let Some(tab) = before.matched.as_ref().filter(|tab| !seen.iter().any(|seen| seen.report.tab_id == tab.tab_id && seen.report.position_at_ms > since)) else {
+            return self.agree(now);
+        };
+        if Names::new(&np.title, &np.artist) != *names {
+            // The tab may have said it already: then nothing is ahead of it.
+            return if now.matched.is_some() { self.agree(now) } else { before.clone() };
         }
-        *self = Self::default();
+        if tab.ad {
+            return self.agree(now);
+        }
+        let on_its_clock = before.now_playing.clone().map(|track| NowPlaying { playing: np.playing, position_ms: np.position_ms, position_at_ms: np.position_at_ms, ..track });
+        Enriched { now_playing: on_its_clock, matched: before.matched.clone() }
+    }
+
+    /// Nobody is ahead: `now` is what there is.
+    fn agree(&mut self, now: Enriched) -> Enriched {
+        self.since = None;
+        let names = self.last.as_ref().map(|np| Names::new(&np.title, &np.artist));
+        self.agreed = names.filter(|_| now.matched.is_some()).map(|names| (names, now.clone()));
         now
     }
+}
+
+fn source_of(np: &Option<NowPlaying>) -> Option<&String> {
+    np.as_ref().map(|np| &np.source)
+}
+
+/// Whether the same player now says something its last word did not lead to.
+fn changed(last: &NowPlaying, np: &NowPlaying, now_ms: u64) -> bool {
+    let names = |np: &NowPlaying| Names::new(&np.title, &np.artist);
+    names(last) != names(np) || last.playing != np.playing || last.position_now(now_ms).abs_diff(np.position_now(now_ms)) > JUMP_MS
 }
 
 /// The clock's owner with what the browser says of its track: the same owner, the same player to act on.

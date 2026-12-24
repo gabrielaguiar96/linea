@@ -307,9 +307,44 @@ fn only_another_name_from_the_same_player_waits() {
     assert_eq!(at(None), None, "it closed");
     let spotify = NowPlaying { source: "mpris:spotify".into(), title: "drivers license".into(), ..system() };
     assert_eq!(at(Some(spotify.clone())), Some(spotify));
-    // Paused by the person: shown at once, by the system's word.
-    let paused = NowPlaying { playing: false, ..system() };
-    assert_eq!(at(Some(paused.clone())), Some(paused));
+}
+
+#[test]
+fn a_seek_or_a_pause_the_system_tells_first_is_never_undone_by_the_tab() {
+    // A short seek, a long one, a pause: the system's clock, on the tab's video, until the tab speaks of it.
+    let seeks = [63_100, 200_000].map(|position_ms| NowPlaying { position_ms, position_at_ms: NOW + 100, ..system() });
+    for moved in seeks.into_iter().chain([NowPlaying { position_ms: 60_100, position_at_ms: NOW + 100, playing: false, ..system() }]) {
+        let (mut ahead, seen) = agreed();
+        for after_ms in [100, 300, 90 + AHEAD_MS] {
+            let now = ahead.settle(Some(moved.clone()), &seen, NOW + after_ms);
+            let np = now.now_playing.unwrap();
+            assert_eq!((np.position_now(NOW + 1_000), np.playing), (moved.position_now(NOW + 1_000), moved.playing), "{after_ms}");
+            assert_eq!((np.video_id.as_deref(), now.matched.map(|report| report.tab_id)), (Some(ONE), Some(7)));
+        }
+        let cell = BrowserCell::default();
+        let position_ms = moved.position_now(NOW + 400) + 40;
+        cell.accept(BrowserReport { position_ms, position_at_ms: NOW + 400, playing: moved.playing, ..report(7) });
+        assert_eq!(ahead.settle(Some(moved), &cell.fresh(NOW + 400), NOW + 400).now_playing.unwrap().position_ms, position_ms);
+    }
+}
+
+#[test]
+fn a_seek_the_tab_tells_first_is_the_tabs() {
+    let (mut ahead, _) = agreed();
+    let cell = BrowserCell::default();
+    cell.accept(BrowserReport { position_ms: 63_400, position_at_ms: NOW + 100, ..report(7) });
+    assert_eq!(ahead.settle(Some(system()), &cell.fresh(NOW + 100), NOW + 100).now_playing.unwrap().position_ms, 63_400);
+}
+
+#[test]
+fn an_ad_waits_whatever_the_systems_clock_does() {
+    let mut ahead = Ahead::default();
+    let cell = BrowserCell::default();
+    [report(7), ad_report(300)].into_iter().for_each(|report| cell.accept(report));
+    let seen = cell.fresh(NOW + 300);
+    waits_at(&ahead.settle(Some(system_in_ad()), &seen, NOW + 300).now_playing.unwrap(), 60_300);
+    let again = NowPlaying { position_ms: 0, position_at_ms: NOW + 400, playing: false, ..system_in_ad() };
+    waits_at(&ahead.settle(Some(again), &seen, NOW + 400).now_playing.unwrap(), 60_300);
 }
 
 #[test]
