@@ -288,7 +288,7 @@ const give = (one, at) => {
 };
 const takeHome = (one) => {
   if (!one.again) home ??= drawnHome();
-  if (home && !(one.again && home === one.had)) give(one, 0);
+  if (home && (!one.again || home.order > one.after)) give(one, 0);
 };
 const takeMore = (one) => {
   if (!home || home.given === 0) return settle(one, null); // not of the Home that Linea has
@@ -397,7 +397,7 @@ window.__linea = {
   },
 
   home(again) {
-    const one = begin("home", { again, had: home, take: takeHome });
+    const one = begin("home", { again, after: home?.order ?? 0, take: takeHome });
     if (again && !visit({ browseEndpoint: { browseId: HOME } })) settle(one, null);
     return one.n;
   },

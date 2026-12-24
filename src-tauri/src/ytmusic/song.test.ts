@@ -114,7 +114,7 @@ describe("tables", () => {
           "P 5": "lost -1 replaced?",
           "P ad": "lost -1 replaced? → stop",
           "X 1": "lost -1 replaced? → stop",
-          "X ad": "on 1 ad",
+          "X ad": "lost -1 replaced? → stop",
           "ad's id": "on 1 ad",
           "ad's id held": "on 2 ad",
           "ad's id, of A": "on 1 ad",
@@ -202,7 +202,7 @@ describe("tables", () => {
           "P 5": "ended 0",
           "P ad": "ended 0 → stop",
           "X 1": "ended 0 → stop",
-          "X ad": "ended 0 ad",
+          "X ad": "ended 0 → stop",
           "ad's id": "ended 0 ad",
           "ad's id held": "ended 0 ad",
           "ad's id, of A": "ended 0 ad",
@@ -224,7 +224,7 @@ describe("tables", () => {
           "P 5": "failed -1",
           "P ad": "failed -1 → stop",
           "X 1": "failed -1 → stop",
-          "X ad": "failed -1 ad",
+          "X ad": "failed -1 → stop",
           "ad's id": "failed -1 ad",
           "ad's id held": "failed -1 ad",
           "ad's id, of A": "failed -1 ad",
@@ -246,7 +246,7 @@ describe("tables", () => {
           "P 5": "lost -1 replaced?",
           "P ad": "lost -1 replaced? → stop",
           "X 1": "lost -1 replaced? → stop",
-          "X ad": "on 1 ad",
+          "X ad": "lost -1 replaced? → stop",
           "ad's id": "on 1 ad",
           "ad's id held": "on -1 ad",
           "ad's id, of A": "on 1 ad",
@@ -268,7 +268,7 @@ describe("tables", () => {
           "P 5": "lost -1 replaced?",
           "P ad": "lost -1 replaced? → stop",
           "X 1": "lost -1 replaced? → stop",
-          "X ad": "on 1 ad",
+          "X ad": "lost -1 replaced? → stop",
           "ad's id": "on 1 ad",
           "ad's id held": "on -1 ad",
           "ad's id, of A": "on 1 ad",
@@ -312,7 +312,7 @@ describe("tables", () => {
           "P 5": "lost -1 replaced?",
           "P ad": "lost -1 replaced? → stop",
           "X 1": "lost -1 replaced? → stop",
-          "X ad": "on 1 ad",
+          "X ad": "lost -1 replaced? → stop",
           "ad's id": "on 1 ad",
           "ad's id held": "on 2 ad",
           "ad's id, of A": "on 1 ad",
@@ -334,7 +334,7 @@ describe("tables", () => {
           "P 5": "lost -1 replaced?",
           "P ad": "lost -1 replaced? → stop",
           "X 1": "lost -1 replaced? → stop",
-          "X ad": "on 1 ad",
+          "X ad": "lost -1 replaced? → stop",
           "ad's id": "on 1 ad",
           "ad's id held": "on -1 ad",
           "ad's id, of A": "on 1 ad",
@@ -534,7 +534,7 @@ describe("whatever comes, in any order", () => {
         // An ad that is not known to be the page's is never cut, but by a load or a stop.
         if (was.song && see.ad && !see.opening && [null, "A", "X"].includes(see.about) && (see.about === null || see.about === was.song.id)) {
           const cuts = asks.map(([name]) => name).filter((name) => name !== "pause" && name !== "play");
-          const mayCut = "load" in event || "stop" in event || "again" in event || ("play" in event && ["ended", "failed"].includes(was.song.phase)) || was.song.phase === "asked";
+          const mayCut = "load" in event || "stop" in event || "again" in event || ("play" in event && ["ended", "failed"].includes(was.song.phase)) || (ordered && was.song.phase === "asked");
           if (!mayCut) expect(cuts, `seed ${seed}, turn ${turn}: ${JSON.stringify([event, see, was.song])}`).toEqual([]);
         }
         const { song, again, gaveUp } = tell(now.song, at);
@@ -709,6 +709,27 @@ describe("one after the other", () => {
       const { asks, last } = run(...start, [{}, ad({}, id, "P"), 1_000], [{ pause: {} }, { ...ad({}, id, "P"), ad: { playing: false, ready: true, timeS: 1 } }, 100]);
       expect([asks, last.song.ad, last.song.state]).toEqual([["load", "stop", "load"], false, UNSTARTED]);
     }
+  });
+  test.each(["X", "ad-1"])("an_ad_of_the_song_before_is_the_pages_once_the_song_was_there (the player says %s)", (id) => {
+    const playing = ad({ timeS: 0.1 }, id, "X");
+    // The page's own queue goes back to it after the end, or while the song plays; or a list opens with it.
+    expect(run(...start, [{}, of("A", ENDED), 20_000], [{}, playing, 1_200]).asks).toEqual(["load", "stop", "stop"]);
+    for (const opening of [false, true]) expect(run(...start, [{}, { ...playing, opening }, 5_000]).asks).toEqual(["load", "stop"]);
+    // An ad of the song itself is word enough of it.
+    expect(run(start[0], [{}, ad({}), 300], [{}, playing, 5_000]).asks).toEqual(["load", "stop"]);
+    // Until then it may be what the player had, list or not; so it may after one that says nothing of whose it is.
+    for (const opening of [false, true]) {
+      expect(run(start[0], [{}, { ...playing, opening }, 100], [{}, { ...playing, opening }, 1_000]).asks).toEqual(["load"]);
+      expect(run(start[0], [{}, ad({}, "ad-0"), 300], [{}, { ...playing, opening }, 1_000]).asks).toEqual(["load"]);
+    }
+  });
+  test("a_paused_song_that_a_list_starts_is_not_played_by_the_person", () => {
+    const paused: Step[] = [...start, [{ pause: {} }, of("A", PLAYING), 1_000], [{}, of("A", PAUSED), 250]];
+    const opened = (state: number, opening: boolean, ms: number): Step => [{}, of("A", state, { opening }), ms];
+    const { asks, song } = run(...paused, opened(PAUSED, true, 250), opened(BUFFERING, true, 250), opened(PLAYING, false, 600), opened(PLAYING, false, 250), opened(PAUSED, false, 1_000));
+    expect([asks, song.play]).toEqual([["load", "pause", "pause", "pause"], false]);
+    // One that plays may still be paused by the person meanwhile.
+    expect(run(...start, opened(PAUSED, true, 250), opened(PAUSED, true, 700)).song.play).toBe(false);
   });
   test("an_ad_of_the_song_before_that_stays_is_let_be", () => {
     const { asks, last } = run(...OVER["another's ad"], [load(true, "A", 0), OVER["another's ad"][1][1], 100], [{}, ad({ timeS: 9 }, "ad-0", "X"), 500], [{}, ad({ timeS: 10 }, "ad-0", "X"), 1_000]);
