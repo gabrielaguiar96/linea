@@ -113,7 +113,7 @@ Prova, na sonda, o que o protótipo promete e ninguém mediu.
 | Motivo | Quando | Mensagem |
 |---|---|---|
 | `ytmusic-offline` | sem rede, ou a música não chega (20 s; 2 s sem rede) | "Sem conexão com o YouTube Music" |
-| `ytmusic-changed` | a página não tem o player esperado (40 s), ou a música não começa nem é a pedida depois de 5 pedidos | "O YouTube Music não respondeu como esperado" |
+| `ytmusic-changed` | a página não tem o player esperado (40 s), ou a música não começa (uns 19 s) nem é a pedida depois de 5 pedidos | "O YouTube Music não respondeu como esperado" |
 | `ytmusic-refused` | o YouTube diz que a música está boa e recusa o áudio dela 5 vezes seguidas (`ump.spsrejectfailure`) | "O YouTube recusou a música agora" |
 | `ytmusic-crashed` | com a música querida tocando, a página morreu ou não responde há 10 s, ou recarregou 5 vezes seguidas sem a música tocar por 5 s | "O YouTube Music parou de responder" |
 
@@ -122,7 +122,7 @@ Prova, na sonda, o que o protótipo promete e ninguém mediu.
 **O que o portão (Task 1) mudou aqui.** Medidas e receita: `docs/spikes/ytmusic/results.md`. Valem mais que o texto original onde divergem:
 - **Contrato da fila (Task 2):** todo relatório leva `load_id` e `ends` (u64). `ends` só sobe na mudança para o fim, e o fim de um anúncio não conta. Sem `load_id` o relatório é descartado. O motor precisa de um sinal próprio de que a página pegou a carga nova: o id não basta (mesma música de novo, A→B→A rápido).
 - **A fila é do Linea, com conta também.** A página logada toca a próxima da fila **dela** ao fim da música. Do fim até o próximo `load`, todo estado 1 ou 3 leva `stopVideo()`, não só o primeiro. O falso tem de avançar sozinho, com o atraso medido (0,6 s para carregar, mais 0,6 s para tocar), e o teste exige zero som.
-- **A música pedida é conferida até andar.** A página logada repõe a última da conta 1,6 a 3,7 s depois de abrir. Outro id, ou o mesmo parado em -1 por mais de 0,6 s, é pedir de novo. É o mesmo `load_id`, e não conta como falha da música.
+- **A música pedida é conferida até andar.** A página logada repõe a última da conta 1,6 a 3,7 s depois de abrir. Outro id, ou o mesmo parado em -1 por mais de 0,6 s, é pedir de novo. É o mesmo `load_id`, e não conta como falha da música. Parada em -1 é também o que uma carga lenta parece no caminho, e pedir de novo a recomeça do zero: num computador ocupado, cinco pedidos seguidos a cortaram antes de tocar. Por isso cada pedido por ela ganha o dobro do tempo do anterior (0,6 a 4,8 s; desiste em uns 19 s).
 - **Todo `load` e todo `play` saem do Rust** (`eval` conta como gesto da pessoa; um timer da página dá `NotAllowedError` no macOS).
 - **Anúncio:** pela classe `ad-showing`; o relógio é `getCurrentTime()`, nunca `video.currentTime`. O estado continua 1 no anúncio depois da música.
 - **Erros:** decidir por `playabilityStatus.status`, nunca pelo texto, que vem na língua da conta. `ump.spsrejectfailure` é carregar de novo, até 5 vezes, sem marcar a música como ruim.

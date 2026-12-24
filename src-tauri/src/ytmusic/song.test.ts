@@ -793,7 +793,7 @@ describe("one after the other", () => {
     const bare = of("A", UNSTARTED, { status: null });
     const first: Step[] = [[load(), of("X", PLAYING), 0], [{ error: true }, bare, 200], [{}, bare, 700]];
     expect(run(...first).last.again).toBe("refused");
-    expect(run(...first, [{ again: { loadId: 1 } }, bare, 0], [{ state: BUFFERING }, of("A", BUFFERING), 100], [{}, stuck, 600], [{}, stuck, 250]).last.again).toBe("stopped");
+    expect(run(...first, [{ again: { loadId: 1 } }, bare, 0], [{ state: BUFFERING }, of("A", BUFFERING), 100], [{}, stuck, 1_100], [{}, stuck, 250]).last.again).toBe("stopped");
   });
 
   test("an_error_before_what_it_is", () => {

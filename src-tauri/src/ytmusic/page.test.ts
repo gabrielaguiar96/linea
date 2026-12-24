@@ -893,6 +893,14 @@ describe("a song that does not play", () => {
     expect(loads(page).length).toBeGreaterThan(6);
   });
 
+  test("a_slow_load_is_given_longer_each_time_and_plays", async () => {
+    const page = await openPage({ slowMs: 1_500 });
+    page.eval((l) => l.load(ONE, true, 0, 1));
+    await page.until("playing", playing);
+    expect(page.read.some((s) => s.gaveUp)).toBe(false);
+    expect(loads(page).length).toBeLessThanOrEqual(3);
+  });
+
   test("a_load_that_never_starts_is_asked_for_five_more_times_and_stays_unstarted", async () => {
     const page = await openPage();
     page.eval((l) => l.load("lineastuck1", true, 0, 1));
