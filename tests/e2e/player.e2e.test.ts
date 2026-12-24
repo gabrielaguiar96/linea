@@ -122,34 +122,36 @@ async function openMode() {
   expect(await surfaceIs("youtube")).toBe(true);
 }
 
-/** Holds the app's answer to the page's next `command`, the gap a slow machine has there: `window.__held.is` says
- *  it is held, and `window.__held.end()` lets it go. With `after`, only a `command` asked after that one counts;
- *  with `until`, it goes by itself once the page is that wide (a `--drag` waits for the page, and the control
- *  server answers one request at a time). */
-const hold = (command: string, { after = "", until = 0 }: { after?: string; until?: number } = {}) =>
-  evaluate(`(() => {
-  const real = window.fetch;
-  const held = (window.__held = { is: false, end: () => {} });
-  let counts = ${JSON.stringify(after)} === '';
-  window.fetch = async (...args) => {
-    const command = decodeURIComponent(String(args[0]));
-    if (${JSON.stringify(after)} !== '' && command.endsWith(${JSON.stringify(after)})) counts = true;
-    const mine = counts && !held.is && command.endsWith(${JSON.stringify(command)});
-    const gone = mine ? new Promise((end) => { held.end = end; held.is = true; }) : null;
-    const answer = await real(...args);
-    if (mine) {
-      window.fetch = real;
-      if (${until} > 0) {
-        window.addEventListener('resize', () => { if (innerWidth === ${until}) held.end(); });
-        if (innerWidth === ${until}) held.end();
-      }
-      await gone;
-    }
-    return answer;
-  };
-  return 'holding';
-})()`);
-const isHeld = () => until(async () => (await evaluate("String(window.__held.is)")) === "true");
+/** `body` with the app's next `resize_window` held (`hold.rs`), the gap a slow machine has there: `before` the window is
+ *  asked, or `after` it has its size and before the page knows. It ends with `release`, or with the body whatever
+ *  comes of it. */
+async function holding(at: "before" | "after", body: (release: () => Promise<unknown>) => Promise<void>) {
+  const release = () => ctlOk("hold", "--end");
+  await ctlOk("hold", `--${at}`);
+  try {
+    await body(release);
+  } finally {
+    await release();
+  }
+}
+const isHeld = () => until(async () => ((await ctl("hold")).output as { resizeHeld: boolean }).resizeHeld);
+
+/** `body` with the page at the size it had, as on a slow machine: it sees the window's new size when it is over. Not a
+ *  listener that stops the event: Chromium calls the window's own listeners in the order they were added, so the app's
+ *  would hear it first. */
+async function seeingLate(body: () => Promise<void>) {
+  await evaluate(`(() => {
+    const seen = { innerWidth, innerHeight };
+    window.__seen = Object.keys(seen).map((key) => [key, Object.getOwnPropertyDescriptor(window, key)]);
+    for (const key in seen) Object.defineProperty(window, key, { configurable: true, get: () => seen[key] });
+    return 'late';
+  })()`);
+  try {
+    await body();
+  } finally {
+    await evaluate("(() => { for (const [key, own] of window.__seen) Object.defineProperty(window, key, own); window.dispatchEvent(new Event('resize')); return 'on time'; })()");
+  }
+}
 
 /** The regular window at `COLUMN`, on a system track's lyrics: they stay when the player stops. */
 async function systemColumn() {
@@ -213,16 +215,19 @@ async function invoked<T>(command: string, args: Record<string, unknown> = {}): 
   return answer.value as T;
 }
 
-/** The biggest window the screen holds, in whole pixels of the page. */
+/** The biggest window the screen holds, in whole pixels of the page. Read as the test's own: the app's `window_now`
+ *  tells of a drag only once. */
 async function screenRoom(): Promise<{ width: number; height: number }> {
-  const { size } = await invoked<{ size: { width: number; height: number } }>("window_room");
-  return { width: Math.floor(size.width), height: Math.floor(size.height) };
+  const { window, area } = await placedOnScreen();
+  // Windows lays its screens out in real pixels, over the window's own scale in the page.
+  const scale = process.platform === "win32" ? window.scale : area.scale;
+  return { width: Math.floor(area.width / scale), height: Math.floor(area.height / scale) };
 }
 
 /** The window's sizes since `from` and what the app answers about it: said by a fit that did not come. */
 async function fitReport(from: number): Promise<string> {
   const window = { label: "main" };
-  const asks = { room: await invoked("window_room"), maximized: await invoked("plugin:window|is_maximized", window), fullscreen: await invoked("plugin:window|is_fullscreen", window), pressed: await invoked("pointer_pressed") };
+  const asks = { room: await screenRoom(), maximized: await invoked("plugin:window|is_maximized", window), fullscreen: await invoked("plugin:window|is_fullscreen", window) };
   return JSON.stringify({ window: await windowInfo(), events: between(await resizes(evaluate), from), asks });
 }
 
@@ -1199,6 +1204,20 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect(after.control.windows).toBe(1);
   }, TEST_LIMIT);
 
+  test("a_command_asked_while_a_popup_opens_runs_once", async () => {
+    // WebView2 may let a request under way as a window is asked for go on to the network: the app had already done the
+    // command, its answer was lost and Tauri asked for it again (`tauri.windows.conf.json`).
+    await reset();
+    await openPlaying();
+    const result = { videoId: "lineaplay02", title: "Once", channel: "Linea", durationMs: 20_000, thumbnailUrl: null, kind: "video" };
+    const asked = 200;
+    await evaluate(`(() => { const f = document.querySelector('iframe[data-yt-player]'); const to = new URL(f.src).origin; window.__answered = 0; for (let i = 0; i < ${asked}; i += 1) setTimeout(() => { if (i % 5 === 0) f.contentWindow.postMessage({ linea: 1, test: 'open' }, to); window.__TAURI_INTERNALS__.invoke('player_add', { result: ${JSON.stringify(result)}, next: false, play: false }).then(() => { window.__answered += 1; }); }, Math.floor(i / 5) * 50 + (i % 5)); return 'asked'; })()`);
+    expect(await until(async () => (await evaluate("String(window.__answered)")) === String(asked))).toBe(true);
+    expect((await state()).player?.queue.length).toBe(1 + asked);
+    // The load misses it at times: no command took that way at all.
+    expect(await evaluate("String(performance.getEntriesByType('resource').filter((e) => e.name.startsWith('http://ipc.localhost')).length)")).toBe("0");
+  }, TEST_LIMIT);
+
   test("transport_from_the_lyrics_drives_the_player", async () => {
     await reset();
     await add("lineaplay01");
@@ -1299,13 +1318,15 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     await reset();
     const room = await screenRoom();
     const wide = Math.min(1100, room.width - 24);
-    // The mode has its size and has not finished opening: its last step's answer (the mode's minimum,
-    // `enterPlayerWindow`) comes only after the page saw the whole drag.
-    await hold("set_min_size", { after: "resize_window", until: wide });
-    await openMode();
-    expect(await windowIs({ width: PLAYER_DEFAULT[0], height: PLAYER_DEFAULT[1] })).toBe(true);
-    expect(await isHeld()).toBe(true);
-    await ctlOk("window", "--drag", `${wide}x480`);
+    // The mode has its size and has not finished opening: the border is dragged and released before the page hears
+    // of it, and the page sees that drag's size.
+    await holding("after", async () => {
+      await openMode();
+      expect(await windowIs({ width: PLAYER_DEFAULT[0], height: PLAYER_DEFAULT[1] })).toBe(true);
+      expect(await isHeld()).toBe(true);
+      await ctlOk("window", "--drag", `${wide}x480`);
+      expect(await until(async () => Math.abs(Number(await evaluate("String(innerWidth)")) - wide) <= 1)).toBe(true);
+    });
     expect(await windowIs({ width: wide, height: besideHeight(wide) })).toBe(true);
   }, TEST_LIMIT);
 
@@ -1320,14 +1341,19 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     await ctlOk("player", "leave");
     expect(await until(async () => (await surface()) !== "youtube" && JSON.stringify(settings().lastPlayerSize) === JSON.stringify([kept.width, kept.height]))).toBe(true);
     expect(await windowIs(COMPACT_SIZES.idle)).toBe(true);
-    await hold("window_room");
-    await openMode();
-    expect(await isHeld()).toBe(true);
-    await ctlOk("window", "--hide");
-    expect(await until(async () => (await surface()) !== "youtube")).toBe(true);
-    await evaluate("window.__held.end()");
-    // The opening and the leave have had their time: the hidden window took no size of the mode's.
-    await Bun.sleep(QUIET_MS);
+    await holding("before", async (release) => {
+      await openMode();
+      expect(await isHeld()).toBe(true);
+      // An event of the regular window comes while the mode opens, and the page sees the mode's only once it is closed.
+      await evaluate("(() => { window.dispatchEvent(new Event('resize')); return 'late'; })()");
+      await seeingLate(async () => {
+        await ctlOk("window", "--hide");
+        expect(await until(async () => (await surface()) !== "youtube")).toBe(true);
+        await release();
+        // The opening and the leave have had their time.
+        await Bun.sleep(QUIET_MS);
+      });
+    });
     expect(settings().lastPlayerSize).toEqual([kept.width, kept.height]);
     await openMode();
     expect(await windowIs(kept)).toBe(true);
@@ -1338,13 +1364,13 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     await systemColumn();
     await evaluate(RECORDER);
     const from = await now();
-    await hold("window_room");
-    await openMode();
-    expect(await isHeld()).toBe(true);
-    await ctlOk("player", "leave");
-    expect(await surfaceIs("column")).toBe(true);
-    await openMode();
-    await evaluate("window.__held.end()");
+    await holding("before", async () => {
+      await openMode();
+      expect(await isHeld()).toBe(true);
+      await ctlOk("player", "leave");
+      expect(await surfaceIs("column")).toBe(true);
+      await openMode();
+    });
     const opened = { width: PLAYER_DEFAULT[0], height: PLAYER_DEFAULT[1] };
     expect(await windowIs(opened)).toBe(true);
     await Bun.sleep(QUIET_MS);
@@ -1383,12 +1409,12 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     // For `quiet`, below.
     await evaluate(RECORDER);
     // The window goes back and the page has not heard of it yet: its resize events come late.
-    await evaluate("(() => { window.__late = true; window.addEventListener('resize', (event) => { if (window.__late) event.stopImmediatePropagation(); }, true); return 'late'; })()");
-    await ctlOk("player", "leave");
-    expect(await windowIs(COLUMN)).toBe(true);
-    await openMode();
-    expect(await windowIs(opened)).toBe(true);
-    await evaluate("(() => { window.__late = false; window.dispatchEvent(new Event('resize')); return 'on time'; })()");
+    await seeingLate(async () => {
+      await ctlOk("player", "leave");
+      expect(await windowIs(COLUMN)).toBe(true);
+      await openMode();
+      expect(await windowIs(opened)).toBe(true);
+    });
     await ctlOk("player", "leave");
     expect(await windowIs(COLUMN)).toBe(true);
     await quiet();

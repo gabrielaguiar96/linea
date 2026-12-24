@@ -1,6 +1,7 @@
 //! Control CLI endpoint (spec 7.4). Compiled only with the `control` feature.
 #[cfg(target_os = "macos")]
 pub mod background;
+pub mod hold;
 pub mod local_audio;
 pub mod log;
 pub mod server;
@@ -81,6 +82,16 @@ mod tests {
     fn routes_skips() {
         assert_eq!(route("POST", "/__linea_control/action", r#"{"action":"next"}"#), Ok(ControlRequest::Action(PlaybackAction::Next)));
         assert_eq!(route("POST", "/__linea_control/action", r#"{"action":"previous"}"#), Ok(ControlRequest::Action(PlaybackAction::Previous)));
+    }
+
+    #[test]
+    fn routes_the_hold_on_a_resize() {
+        use super::hold::At;
+        assert_eq!(route("GET", "/__linea_control/hold", ""), Ok(ControlRequest::HoldGet));
+        assert_eq!(route("POST", "/__linea_control/hold", r#""before""#), Ok(ControlRequest::HoldSet(Some(At::Before))));
+        assert_eq!(route("POST", "/__linea_control/hold", r#""after""#), Ok(ControlRequest::HoldSet(Some(At::After))));
+        assert_eq!(route("POST", "/__linea_control/hold", "null"), Ok(ControlRequest::HoldSet(None)));
+        assert!(matches!(route("POST", "/__linea_control/hold", r#""during""#), Err(RouteError::BadRequest(_))));
     }
 
     #[test]

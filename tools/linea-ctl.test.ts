@@ -50,6 +50,15 @@ describe("buildRequest", () => {
     expect(() => buildRequest(["window", "--drag"])).toThrow();
   });
 
+  test("hold makes the next resize wait, and lets it go", () => {
+    const path = "/__linea_control/hold";
+    expect(buildRequest(["hold"])).toEqual({ method: "GET", path });
+    expect(buildRequest(["hold", "--before"])).toEqual({ method: "POST", path, body: "before" });
+    expect(buildRequest(["hold", "--after"])).toEqual({ method: "POST", path, body: "after" });
+    expect(buildRequest(["hold", "--end"])).toEqual({ method: "POST", path, body: null });
+    expect(() => buildRequest(["hold", "--during"])).toThrow();
+  });
+
   test("window --at moves the window", () => {
     expect(buildRequest(["window", "--at", "700,300"])).toEqual({ method: "POST", path: "/__linea_control/window", body: { at: { x: 700, y: 300 } } });
     expect(buildRequest(["window", "--at", "-40,0"]).body).toEqual({ at: { x: -40, y: 0 } });

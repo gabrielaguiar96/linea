@@ -84,6 +84,7 @@ fn pulled_back(before: Frame, after: Frame, area: Frame) -> Option<(f64, f64)> {
     ((x - after.x).abs() >= 0.5 || (y - after.y).abs() >= 0.5).then_some((x, y))
 }
 
+/// The window's own size, in the page's pixels.
 fn inner(window: &Window) -> tauri::Result<Size> {
     let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
     Ok(Size { width: size.width, height: size.height })
@@ -94,20 +95,39 @@ fn inner(window: &Window) -> tauri::Result<Size> {
 const LANDS_WITHIN: Duration = Duration::from_millis(400);
 const LOOK_EVERY: Duration = Duration::from_millis(8);
 
-/// Resizes the window to `width` × `height` and answers with the size it really has, once it has landed. Async,
+/// The window's size before it was asked for another one, and once that landed: the same when it did not take it
+/// (hidden, GTK only does when it is shown; a window manager may refuse).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Landed {
+    before: Size,
+    after: Size,
+}
+
+/// Resizes the window to `width` × `height` and answers with the sizes it really had ([`Landed`]). Async,
 /// so the main thread is free to resize it meanwhile. The work area is the screen's the window was on before
 /// ([`held_to`]).
 #[tauri::command]
-pub async fn resize_window(window: Window, width: f64, height: f64) -> Result<Size, String> {
-    // A size the program gives is never the person's drag, and no drag from before it counts any more.
-    crate::pointer::forget_drag();
-    resize(&window, width, height).await.map_err(|error| error.to_string())
+pub async fn resize_window(window: Window, width: f64, height: f64) -> Result<Landed, String> {
+    #[cfg(feature = "control")]
+    crate::control::hold::pause(crate::control::hold::At::Before).await;
+    let landed = resize(&window, width, height).await.map_err(|error| error.to_string());
+    #[cfg(feature = "control")]
+    crate::control::hold::pause(crate::control::hold::At::After).await;
+    landed
 }
 
-async fn resize(window: &Window, width: f64, height: f64) -> tauri::Result<Size> {
+/// A size the program gives `window`, in the page's pixels: never the person's drag, nor any drag from before it.
+pub fn give(window: &Window, width: f64, height: f64) -> tauri::Result<()> {
+    let size = LogicalSize::new(width, height);
+    crate::pointer::program_asks(size.to_physical(window.scale_factor()?));
+    window.set_size(size)
+}
+
+async fn resize(window: &Window, width: f64, height: f64) -> tauri::Result<Landed> {
+    let size_before = inner(window)?;
     let before = window_frame(window)?;
     let on = window.current_monitor()?.as_ref().and_then(work_area);
-    window.set_size(LogicalSize::new(width, height))?;
+    give(window, width, height)?;
     let asked = Instant::now();
     let landed = loop {
         let now = inner(window)?;
@@ -123,7 +143,7 @@ async fn resize(window: &Window, width: f64, height: f64) -> tauri::Result<Size>
     if let Some((x, y)) = held_to(before, on, &screens, now).and_then(|(before, area)| pulled_back(before, window_frame(window).ok()?, area)) {
         window.set_position(desktop_position(x, y))?;
     }
-    Ok(landed)
+    Ok(Landed { before: size_before, after: landed })
 }
 
 /// A point of the desktop's one space ([`desktop_unit`]), as tao takes it.
@@ -135,24 +155,33 @@ fn desktop_position(x: f64, y: f64) -> Position {
     }
 }
 
-/// What the YouTube mode's window has to work with (`src/player/fit.ts`).
+/// What the page decides the window's size from (`src/player/modeWindow.ts`), all of one moment: its own `resize`
+/// events come late, and only say that something changed.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub struct Room {
+pub struct WindowNow {
+    size: Size,
     /// The biggest window its screen holds; `None` when the system does not say which screen it is on.
-    size: Option<Size>,
+    room: Option<Size>,
     /// The window can follow the content after a drag: the system tells when the person lets go of the border.
     follows: bool,
+    /// The person dragged the border since the last reading, still holding it or not.
+    dragged: bool,
+    /// The mouse button is down now: a drag is not over. Alone it is only a click.
+    down: bool,
 }
 
-/// A plain (not async) command: it runs on the main thread, which GTK asks for (`pointer::told`).
+/// A plain (not async) command: it runs on the main thread, which GTK asks for (`pointer::tells_release`).
 #[tauri::command]
-pub fn window_room(window: Window) -> Room {
+pub fn window_now(window: Window) -> Result<WindowNow, String> {
     // The work area in the page's pixels. On Windows those are real pixels over the window's own scale.
-    let size = window.current_monitor().ok().flatten().as_ref().and_then(work_area).map(|area| {
+    let room = window.current_monitor().ok().flatten().as_ref().and_then(work_area).map(|area| {
         let page = if cfg!(windows) { window.scale_factor().unwrap_or(1.0) } else { 1.0 };
         Size { width: area.width / page, height: area.height / page }
     });
-    Room { size, follows: crate::pointer::told(&window) }
+    // The drag before the size: one that comes between the two is told at the next reading, never lost.
+    let (down, dragged) = (crate::pointer::pressed_now(&window), crate::pointer::take_drag());
+    let size = inner(&window).map_err(|error| error.to_string())?;
+    Ok(WindowNow { size, room, follows: crate::pointer::tells_release(&window), dragged, down })
 }
 
 #[cfg(test)]

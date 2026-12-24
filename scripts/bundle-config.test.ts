@@ -102,7 +102,7 @@ describe("macOS bundle config", () => {
 });
 
 test("on_windows_the_page_reaches_the_app_by_one_channel", () => {
-  // WebView2 lets a request to `http://ipc.localhost` that starts as a window is asked for go on to whatever listens
+  // WebView2 may let a request to `http://ipc.localhost` under way as a window is asked for go on to whatever listens
   // on port 80: the command ran, its answer is lost, and Tauri asks for it again by its other channel. With
   // the first one closed by the policy, every command goes by the other from the start, once.
   const config = (name: string) => JSON.parse(readFileSync(join(import.meta.dir, "../src-tauri", name), "utf8")).app.security as Record<"csp" | "devCsp", string>;

@@ -13,6 +13,9 @@
 //     (--at: the window's top left corner there, as the person moving it does)
 //     (--hide: the close button's path; --minimize: as the person's minimize, which the app only sees
 //     by watching the window)
+//   linea-ctl hold [--before | --after | --end]
+//     (the app's next resize of the window waits, before it touches the window or before it answers the page, until
+//     --end; alone: whether one is waiting)
 //   linea-ctl click SELECTOR
 //   linea-ctl eval EXPRESSION        (debugging: the value as a string)
 //   linea-ctl wait --state found|not-found|retrying|loading|idle [--timeout MS]
@@ -145,6 +148,13 @@ export function buildRequest(argv: string[]): ControlRequest {
       }
       if (f.size === undefined) return { method: "GET", path: `${PREFIX}window` };
       return { method: "POST", path: `${PREFIX}window`, body: windowSize(f, "size") };
+    }
+    case "hold": {
+      if (rest.length === 0) return { method: "GET", path: `${PREFIX}hold` };
+      const f = flags(rest);
+      const at = f.before === true ? "before" : f.after === true ? "after" : null;
+      if (at === null && f.end !== true) throw new Error("hold takes --before, --after or --end");
+      return { method: "POST", path: `${PREFIX}hold`, body: at };
     }
     case "eval": {
       const expression = rest.join(" ");

@@ -2,18 +2,12 @@ import { describe, expect, test } from "bun:test";
 import {
   type WindowSettings,
   compactFor,
-  dockLockOnResize,
   dockedSettings,
   enterPlayerWindow,
   fixWindowAt,
-  leaveGuardAfterRequest,
-  leaveLanded,
   lyricsPhaseFor,
   playerEntry,
-  playerExit,
   playerSizeToKeep,
-  resizeEvent,
-  resizeUnderLeaveGuard,
   surfaceFor,
   WINDOW_MIN_SIZE,
 } from "./surface";
@@ -60,12 +54,7 @@ describe("surface", () => {
     expect(surfaceFor({ ...shown, phase: "none", width: 320, height: 528 })).toBe("youtube");
   });
 
-  test("entering_youtube_keeps_the_dock_lock_and_the_player_minimum", () => {
-    // Growing from the bar to the player's size never unlocks the bar.
-    expect(dockLockOnResize("youtube", true, 600)).toBe(true);
-    expect(dockLockOnResize("bar", true, 600)).toBe(false);
-    expect(dockLockOnResize("bar", true, 70)).toBe(true);
-    expect(dockLockOnResize("wide", false, 70)).toBe(false);
+  test("entering_youtube_keeps_the_player_minimum", () => {
     // The mini-player rule does nothing in the player: no compact, and no release (whose `unfix`
     // would put back the 320 × 54 minimum).
     expect(compactFor("youtube", "none", true)).toBeNull();
@@ -142,53 +131,6 @@ describe("surface", () => {
     expect(opensAt([960, 480])).toEqual({ width: 960, height: 480 });
   });
 
-  test("leaving_the_player_keeps_the_bar_lock_until_the_window_is_back", () => {
-    // Left from a locked bar at 600 × 70: the surface is the bar again at once, the window is not.
-    const back = { width: 600, height: 70 };
-    let leaving = !leaveLanded({ width: 960, height: 600 }, back);
-    expect(leaving).toBe(true);
-    // A resize event still at the player's size, before or after the resize back was asked.
-    expect(dockLockOnResize("bar", true, 600, leaving)).toBe(true);
-    expect(dockLockOnResize("bar", true, 540, leaving)).toBe(true);
-    // The resize back lands (±2 px at a fractional scale): the guard ends.
-    leaving = !leaveLanded({ width: 601, height: 71 }, back);
-    expect(leaving).toBe(false);
-    expect(dockLockOnResize("bar", true, 71, leaving)).toBe(true);
-    // From then on, dragging the bar taller leaves it, as always.
-    expect(dockLockOnResize("bar", true, 600, leaving)).toBe(false);
-    // Nothing to go back to: nothing to wait for.
-    expect(leaveLanded({ width: 960, height: 600 }, null)).toBe(true);
-  });
-
-  test("a_refused_resize_back_still_ends_the_leave_guard", () => {
-    const back = { width: 600, height: 70 };
-    // Leaving: stray events at the player's size, before the resize back is asked, never unlock.
-    let guard = resizeUnderLeaveGuard("leaving");
-    expect(guard).toEqual({ guarded: true, next: "leaving" });
-    expect(dockLockOnResize("bar", true, 600, guard.guarded)).toBe(true);
-    // The resize back is asked.
-    let state = leaveGuardAfterRequest({ width: 960, height: 600 }, back);
-    expect(state).toBe("requested");
-    // The window manager refuses it: its answer is an event still at the player's size. It does
-    // not unlock, and it ends the guard.
-    guard = resizeUnderLeaveGuard(state);
-    expect(guard).toEqual({ guarded: true, next: "off" });
-    expect(dockLockOnResize("bar", true, 600, guard.guarded)).toBe(true);
-    state = guard.next;
-    // The owner drags the bar taller: that unlocks it, as always.
-    guard = resizeUnderLeaveGuard(state);
-    expect(guard).toEqual({ guarded: false, next: "off" });
-    expect(dockLockOnResize("bar", true, 640, guard.guarded)).toBe(false);
-    // Refused without any event: the owner's first drag event is the one after the request, and
-    // the next one unlocks.
-    state = leaveGuardAfterRequest({ width: 960, height: 600 }, back);
-    expect(resizeUnderLeaveGuard(state)).toEqual({ guarded: true, next: "off" });
-    expect(resizeUnderLeaveGuard("off").guarded).toBe(false);
-    // Nothing to go back to, or already there: no resize, no guard.
-    expect(leaveGuardAfterRequest({ width: 960, height: 600 }, null)).toBe("off");
-    expect(leaveGuardAfterRequest({ width: 601, height: 70 }, back)).toBe("off");
-  });
-
   test("the_player_size_kept_is_never_below_its_minimum", () => {
     expect(playerSizeToKeep({ width: 1100.4, height: 639.6 }, PLAYER_MIN_SIZE)).toEqual([1100, 640]);
     expect(playerSizeToKeep({ width: 320, height: 54 }, PLAYER_MIN_SIZE)).toEqual([480, 423]);
@@ -243,7 +185,6 @@ describe("entering the player's window", () => {
         setSize: async (size: { width: number; height: number }) => {
           calls.push(`size ${size.width}x${size.height}`);
           if (failSize) throw new Error("refused");
-          return size;
         },
         setMinSize: async (size: { width: number; height: number }) => {
           calls.push(`min ${size.width}x${size.height}`);
@@ -268,51 +209,10 @@ describe("entering the player's window", () => {
     expect(WINDOW_MIN_SIZE.height).toBeLessThan(PLAYER_MIN_SIZE.height);
   });
 
-  test("the_real_size_comes_back", async () => {
-    // What the fit's session is told (`createFitSession`'s `seed`): the window's own, beside the one asked for.
-    const rig = windowRig();
-    const real = await enterPlayerWindow({ ...rig.ops, setSize: async () => ({ width: 900, height: 480 }) }, { width: 960, height: 480 }, PLAYER_MIN_SIZE);
-    expect(real).toEqual({ width: 900, height: 480 });
-  });
-
   test("a_refused_resize_still_gets_the_minimum", async () => {
     const rig = windowRig(true);
     await expect(enterPlayerWindow(rig.ops, { width: 960, height: 600 }, PLAYER_MIN_SIZE)).rejects.toThrow("refused");
     expect(rig.calls).toEqual(["max none", "min 320x54", "size 960x600", `min ${PLAYER_MIN_SIZE.width}x${PLAYER_MIN_SIZE.height}`]);
-  });
-});
-
-describe("one resize event and the bar lock", () => {
-  test("an_echo_at_the_bars_own_size_never_unlocks", () => {
-    // Windows once sent an event at the size the window already had (an echo): at the bar's height it
-    // keeps the lock, whatever the surface and wherever the leave guard stands.
-    for (const surface of ["bar", "youtube", "column"] as const) {
-      for (const guard of ["off", "leaving", "requested"] as const) {
-        expect(resizeEvent({ surface, locked: true, height: 70, guard }).locked).toBe(true);
-      }
-    }
-  });
-
-  test("bar_to_player_and_back_with_echoes_keeps_the_lock", () => {
-    let at = { locked: true, guard: "off" as "off" | "leaving" | "requested" };
-    const event = (surface: "bar" | "youtube", height: number) => {
-      at = resizeEvent({ surface, height, ...at });
-      return at.locked;
-    };
-    // Entering: an echo at the bar before the page switches, the landing, an echo at the player's size.
-    expect(event("bar", 70)).toBe(true);
-    expect(event("youtube", 600)).toBe(true);
-    expect(event("youtube", 600)).toBe(true);
-    // Leaving: the surface is the bar again before the window is; an echo at the player's size, then the
-    // request, the landing at the bar and an echo there.
-    at = { ...at, guard: "leaving" };
-    expect(event("bar", 600)).toBe(true);
-    at = { ...at, guard: leaveGuardAfterRequest({ width: 600, height: 600 }, { width: 600, height: 70 }) };
-    expect(event("bar", 70)).toBe(true);
-    expect(at.guard).toBe("off");
-    expect(event("bar", 70)).toBe(true);
-    // And the owner dragging the bar taller still leaves it.
-    expect(event("bar", 600)).toBe(false);
   });
 });
 
@@ -338,26 +238,5 @@ describe("the mini-player's fixed window", () => {
       "min 320x300", "max 320x528", "size 320x528", "min 320x528", "max 320x528",
       "min 320x300", "max 320x528", "size 320x300", "min 320x300", "max 320x300",
     ]);
-  });
-});
-
-describe("leaving the player's window", () => {
-  test("still_without_lyrics_it_goes_straight_to_the_mini_player", () => {
-    // Entered from the mini-player, whose size to come back to is the one before it (600 × 600): while
-    // the track still has no lyrics, leaving lands on the mini-player in one step and keeps that size.
-    expect(playerExit({ width: 600, height: 600 }, { width: 960, height: 600 }, { width: 320, height: 488 })).toEqual({
-      target: { width: 320, height: 488 },
-      compactFrom: { width: 600, height: 600 },
-    });
-    // Nothing to go back to: the mini-player all the same, from the size the window has.
-    expect(playerExit(null, { width: 960, height: 600 }, { width: 320, height: 300 })).toEqual({
-      target: { width: 320, height: 300 },
-      compactFrom: { width: 960, height: 600 },
-    });
-  });
-
-  test("with_lyrics_it_goes_back_to_the_size_it_came_from", () => {
-    expect(playerExit({ width: 600, height: 600 }, { width: 960, height: 600 }, null)).toEqual({ target: { width: 600, height: 600 }, compactFrom: null });
-    expect(playerExit(null, { width: 960, height: 600 }, null)).toEqual({ target: null, compactFrom: null });
   });
 });
