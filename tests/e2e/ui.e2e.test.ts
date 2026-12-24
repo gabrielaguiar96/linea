@@ -10,6 +10,8 @@ import { COMPACT_SIZES } from "../../src/lib/autoCompact";
 import { STRINGS } from "../../src/lib/i18n";
 import { COLUMN_ANCHOR, anchorScrollTop } from "../../src/lib/playingLayout";
 import { hardCuts } from "../../scripts/snapshots/check";
+import { LINE_STEP } from "../../src/lib/lineStep";
+import { type Step, along, lineOn, nextStep, saidStep, twoMovements } from "./line-step";
 import { startLyricsFake } from "./lyrics-fake";
 import { SYNC_PILL_BAND } from "../../src/lib/syncPill";
 import { type Pill, PILL_PROBE, PILL_TEXT, clear } from "./pill-probe";
@@ -169,6 +171,111 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
       expect(await windowAt({ width, height })).toBe(true);
       expect(await surfaceIs(surface)).toBe(true);
     }
+  }, TEST_LIMIT);
+
+  test("the_next_line_comes_and_lights_in_one_movement", async () => {
+    // A line every 4 s: the fifth, at 21 s, goes to the sixth at 25 s.
+    for (const size of [COLUMN, { width: 820, height: 480 }]) {
+      await play("the cure", 22_000);
+      expect(await windowAt(size)).toBe(true);
+      expect(await until(async () => (await evaluate(lineOn("the cure line 5"))) === "true")).toBe(true);
+      const step = await nextStep(evaluate);
+      console.log(`MEASURE line step ${size.width}: ${saidStep(step)}`);
+      expect(twoMovements(step)).toEqual([]);
+      const at = along(step).find(({ slid }) => slid > 0.999)?.at ?? Infinity;
+      expect(at).toBeLessThan(LINE_STEP.durationS * 1_000 + 300);
+      // Drawn where it is scrolled to, at the anchor.
+      if (size === COLUMN) expect(offAnchor((await scroller())!)).toBeLessThan(1);
+    }
+  }, TEST_LIMIT);
+
+  test("a_line_that_wraps_is_cut_along_with_the_movement", async () => {
+    // Line 4 takes four rows and goes to line 5 at 21 s: above it only its last rows fit.
+    await play("wrap song", 18_000);
+    expect(await windowAt({ width: 820, height: 480 })).toBe(true);
+    expect(await until(async () => (await evaluate(lineOn("wrap song line 4"))) === "true")).toBe(true);
+    await evaluate(`(() => {
+      window.__lineaClip = null;
+      const line = document.querySelector('[data-line][data-active="true"]');
+      const seen = [];
+      let until = Infinity;
+      const frame = () => {
+        seen.push(getComputedStyle(line).clipPath);
+        if (until === Infinity && line.dataset.active !== 'true') until = performance.now() + 900;
+        if (performance.now() < until) requestAnimationFrame(frame); else window.__lineaClip = { seen, cut: Number(line.dataset.clipTop) };
+      };
+      requestAnimationFrame(frame);
+      return '';
+    })()`);
+    let clip: { seen: string[]; cut: number } | null = null;
+    expect(await until(async () => (clip = JSON.parse((await evaluate("JSON.stringify(window.__lineaClip)")) || "null")) !== null, 8_000)).toBe(true);
+    const { seen, cut } = clip!;
+    expect(cut).toBeGreaterThan(20);
+    const at = seen.map((path) => Number(/^inset\((-?[\d.]+)px/.exec(path)?.[1] ?? NaN));
+    console.log(`MEASURE clip to ${cut}: ${JSON.stringify([...new Set(at.map(Math.round))])}`);
+    expect(at.filter(Number.isNaN)).toEqual([]);
+    // Drawn a pixel under the rows it hides (`UNDER_ROW`).
+    expect(Math.abs(at[at.length - 1] - cut - 1)).toBeLessThan(0.1);
+    expect(new Set(at.filter((px) => px > at[0] + 1 && px < cut - 1)).size).toBeGreaterThan(1);
+    expect(at.filter((px, i) => i > 0 && px < at[i - 1] - 0.5)).toEqual([]);
+  }, TEST_LIMIT);
+
+  test("quick_lines_go_on_from_where_the_list_is", async () => {
+    await play("quick song", 10_000);
+    expect(await windowAt(COLUMN)).toBe(true);
+    expect(await until(async () => (await evaluate(lineOn("quick line"))) === "true")).toBe(true);
+    // Several steps, each begun before the last one ended: one line's way down the window, frame by frame.
+    await evaluate(`(() => {
+      window.__lineaWay = null;
+      const line = () => document.querySelector('[data-line][data-active="true"]');
+      const followed = line().dataset.line;
+      const way = [];
+      const start = performance.now();
+      const frame = () => {
+        const row = document.querySelector('[data-line="' + followed + '"]');
+        way.push([performance.now() - start, row.getBoundingClientRect().top]);
+        if (performance.now() - start < 1500) requestAnimationFrame(frame); else window.__lineaWay = way;
+      };
+      requestAnimationFrame(frame);
+      return followed;
+    })()`);
+    let way: [number, number][] | null = null;
+    expect(await until(async () => (way = JSON.parse((await evaluate("JSON.stringify(window.__lineaWay)")) || "null")) !== null)).toBe(true);
+    const moves = way!.slice(1).map(([at, y], i) => ({ ms: at - way![i][0], up: way![i][1] - y }));
+    const total = moves.reduce((sum, { up }) => sum + up, 0);
+    expect(total).toBeGreaterThan(150);
+    // Never back, never still for long, and never a whole line in one frame.
+    expect(moves.filter(({ up }) => up < -0.5)).toEqual([]);
+    const line = total / (1_500 / 300);
+    expect(moves.filter(({ up, ms }) => ms < 40 && up > 0.6 * line)).toEqual([]);
+  }, TEST_LIMIT);
+
+  test("a_seek_a_hidden_window_and_reduced_motion_go_there_at_once", async () => {
+    await play("the cure", 22_000);
+    expect(await windowAt(COLUMN)).toBe(true);
+    expect(await until(async () => (await evaluate(lineOn("the cure line 5"))) === "true")).toBe(true);
+    /** Nothing in between: the frame the light is on the new line, all of it is, and the list is there. */
+    const atOnce = (step: Step) => along(step).filter(({ slid, lit }) => (slid > 0.01 || lit > 0.01) && (slid < 0.99 || lit < 0.99));
+    // Three lines further: near enough to slide, were it played.
+    expect(atOnce(await nextStep(evaluate, () => ctlOk("action", "seek", "38000")))).toEqual([]);
+    await evaluate("(() => { window.__lineaMatch = window.matchMedia; window.matchMedia = (query) => ({ matches: query.includes('reduced-motion') }); return ''; })()");
+    try {
+      await ctlOk("action", "seek", "32000");
+      await Bun.sleep(300);
+      expect(atOnce(await nextStep(evaluate))).toEqual([]);
+    } finally {
+      await evaluate("(() => { window.matchMedia = window.__lineaMatch; return ''; })()");
+    }
+    // Hidden while the line changes: back, the lyrics are at the line that plays.
+    await ctlOk("window", "--hide");
+    await ctlOk("action", "seek", "60000");
+    await Bun.sleep(1_500);
+    await ctlOk("window", "--show");
+    expect(await until(async () => {
+      const at = await scroller();
+      return at !== null && at.scrollTop > 0 && offAnchor(at) < 1;
+    }, 2_000)).toBe(true);
+    expect(await evaluate("String(document.querySelector('.ll__list')?.getAnimations().length)")).toBe("0");
   }, TEST_LIMIT);
 
   test("crossing_the_switch_back_and_forth_leaves_one_transport", async () => {

@@ -36,6 +36,14 @@ export const SHAKE_IT_OFF: FakeLyrics = {
   }).join("\n"),
 };
 
+/** A line every 0.3 s, quicker than the step from one to the next takes (`src/lib/lineStep.ts`). */
+export const QUICK_SONG: FakeLyrics = {
+  title: "quick song",
+  artist: "Olivia Rodrigo",
+  durationMs: 214_000,
+  lrc: Array.from({ length: 200 }, (_, i) => `[${String(Math.floor((5 + 0.3 * i) / 60)).padStart(2, "0")}:${((5 + 0.3 * i) % 60).toFixed(2).padStart(5, "0")}] quick line ${i + 1}`).join("\n"),
+};
+
 /** Lyrics without timing (LRCLIB gives only `plainLyrics`): the window says the sync's state. */
 export const PLAIN_SONG: FakeLyrics = {
   title: "plain song",
@@ -115,5 +123,5 @@ export function startLyricsFake(): { hits: () => number; release: (title: string
   if (!lrclib || netease !== lrclib) {
     throw new Error("run the app with LINEA_LRCLIB_URL and LINEA_NETEASE_URL at the same local fake (AGENTS.md)");
   }
-  return startLrclibFake(Number(new URL(lrclib).port), [THE_CURE, PLAIN_SONG, PLAIN_NO_DURATION, FLAKY_SONG, SLOW_NO_LYRICS, WRAP_SONG]);
+  return startLrclibFake(Number(new URL(lrclib).port), [THE_CURE, PLAIN_SONG, PLAIN_NO_DURATION, FLAKY_SONG, SLOW_NO_LYRICS, WRAP_SONG, QUICK_SONG]);
 }
