@@ -32,6 +32,7 @@
     onMinimize,
     onHome,
     forms = null,
+    searches = true,
   }: {
     panel: PlayerPanel;
     onPanel: (panel: PlayerPanel) => void;
@@ -41,6 +42,8 @@
     onHome?: () => void;
     /** The window's forms and what the song shows (`FormButtons`); none with nothing playing. */
     forms?: FormButtons | null;
+    /** The 🔍: none at Home, which has the search's field in the bar. */
+    searches?: boolean;
   } = $props();
 
   const TABS: Record<Exclude<PlayerPanel, "lyrics">, { icon: "queue" | "search"; label: () => string }> = {
@@ -110,7 +113,7 @@
           <StrokeIcon name={FORMS[form].icon} contrast="control" />
         </button>
       {/each}
-      {#each GROUPS as group (group[0])}
+      {#each GROUPS.filter(([tab]) => searches || tab !== "search") as group (group[0])}
         <div class="group" role="tablist">
           {#each group.map((id) => ({ id, icon: TABS[id].icon, label: TABS[id].label() })) as tab (tab.id)}
             <button

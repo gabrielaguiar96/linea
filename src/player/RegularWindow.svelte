@@ -22,6 +22,7 @@
     panels,
     width,
     idle,
+    searches,
     forms,
     onHome,
     onHide,
@@ -37,6 +38,8 @@
     /** The bar's width: the window's. */
     width: number;
     idle: boolean;
+    /** The bar has the 🔍 (`PlayerChrome`). */
+    searches: boolean;
     /** The window's forms and the choice between the cover and the clip (App's). */
     forms: FormButtons | null;
     onHome?: () => void;
@@ -65,7 +68,7 @@
 {/if}
 <!-- Across the window, above the lyrics, whose rectangle starts under it (`columnLayout`). -->
 <div class="chrome" style:width="{width}px" style:height="{TOP_BAR.height}px" data-regular-chrome>
-  <PlayerChrome {panel} onPanel={(next) => panels.press(next)} {onHide} {onMinimize} {onHome} {forms} />
+  <PlayerChrome {panel} onPanel={(next) => panels.press(next)} {onHide} {onMinimize} {onHome} {forms} {searches} />
 </div>
 
 {#snippet body()}

@@ -422,6 +422,7 @@
     await straight({ width: side("width"), height: side("height") }, () => {
       homeFrom = { form: from, width: at.width };
       atHome = true;
+      if (panels.panel === "search") panels.panel = "lyrics"; // Home has its own, and no 🔍 to close this one
     });
     await getCurrentWindow().setMinSize(new LogicalSize(HOME_MIN.width, HOME_MIN.height));
   }
@@ -722,8 +723,9 @@
   /** The forms' buttons in the top bar: none with nothing playing, and without lyrics only the screens there are. */
   const forms = $derived.by((): FormButtons | null => {
     if (surface === "idle" || surface === "bar") return null;
-    const at = surface === "youtube" || surface === "wide" ? "two" : "one";
-    return { at, shown: surface === "nolyrics" ? ["bar"] : ["one", "two", "bar"], view: hasClip(playerItem) ? (surface === "youtube" ? "video" : "music") : null, onPress: pressed };
+    const at = (surface === "home" && homeFrom?.form) || (surface === "youtube" || surface === "wide" ? "two" : "one");
+    // At Home there is no cover to change for the clip.
+    return { at, shown: surface === "nolyrics" ? ["bar"] : ["one", "two", "bar"], view: hasClip(playerItem) && surface !== "home" ? (surface === "youtube" ? "video" : "music") : null, onPress: pressed };
   });
 
   // The cover follows the track: a load lands stamped with its URL, so a late answer for a
@@ -870,6 +872,7 @@
         {panels}
         width={size.width}
         idle={surface === "idle" || surface === "home"}
+        searches={surface !== "home"}
         onHome={hasHome && surface !== "home" ? goHome : undefined}
         onHide={hideWindow}
         onMinimize={minimizeWindow}
