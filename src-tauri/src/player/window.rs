@@ -548,8 +548,8 @@ pub fn toggle_main(app: &AppHandle) {
 
 /// One tick of the watch: reads `main` and tells the player when the reading changed, covering
 /// what the OS does by itself (minimizing, a window manager hiding it). A window that has not opened yet is not one
-/// the OS hid. On the Mac, a window hidden while it comes back from the Dock is on screen again once that movement ends
-/// (measured): it is hidden again.
+/// the OS hid. On the Mac, a window hidden as it starts to come back from the Dock is on screen again once that movement
+/// ends (measured on macOS 15): it is hidden again.
 pub fn watch_main(app: &AppHandle) {
     let (Some(context), Some(window)) = (app.try_state::<AppContext>(), app.get_webview_window("main")) else { return };
     if STAGE.load(Ordering::SeqCst) != OPEN {
