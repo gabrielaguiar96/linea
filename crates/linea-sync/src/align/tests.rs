@@ -729,9 +729,16 @@ fn a_silence_the_lyrics_have_moves_nothing() {
 
 #[test]
 fn long_lyrics_are_split_in_no_time() {
-    // 20 minutes, 2,000 lines, and as many offsets as lines. Some 20 ms optimised; the bound is for
-    // a slow machine and an unoptimised build, and what grew with the cube of the lines is far past it.
-    let lines = lyrics(&(0..2_000).map(|i| (500 * i as u64 + 1_000, i)).collect::<Vec<_>>());
+    // 20 minutes, 2,000 lines, and as many offsets as lines; each once, or half of them twice. Some 20 ms
+    // optimised; the bound is for a slow machine and an unoptimised build, and what grew with the cube of
+    // the lines is far past it.
+    for texts in [2_000, 1_500] {
+        long_lyrics_of(texts);
+    }
+}
+
+fn long_lyrics_of(texts: usize) {
+    let lines = lyrics(&(0..2_000).map(|i| (500 * i as u64 + 1_000, i % texts)).collect::<Vec<_>>());
     let anchors = anchors_at(&lines, |i| Some(45 * i as i64));
     let words: Vec<Word> = anchors.iter().map(|a| word("zzz", a.audio_ms)).collect();
     let audio = HeardAudio { duration_ms: 1_200_000, covered: &[(0, 1_200_000)], words: &words, quiet: &[] };
@@ -824,4 +831,47 @@ fn an_anchor_that_disagrees_with_its_section_holds_no_line() {
     let offsets = offsets(&lines, &line_times(&lines, &anchors, &audio, Some(&shown)).unwrap());
     assert_near(&offsets, 0..9, 0);
     assert_near(&offsets, 9..20, 20_000);
+}
+
+/// Three lines of a chorus heard again past the end of the lyrics, and not where they have it: only the
+/// song repeats it, and no line comes after them to tell.
+#[test]
+fn a_chorus_repeated_past_the_lyrics_makes_no_section() {
+    let text = |i: u64| if i >= 15 { i - 12 } else { i } as usize;
+    let lines = lyrics(&(0..18).map(|i| (4_000 * i, text(i))).collect::<Vec<_>>());
+    let anchors = anchors_at(&lines, |i| match i { ..=12 => Some(0), 15.. => Some(26_500), _ => None });
+    assert_near(&offsets_from(&lines, &anchors, &[], WHOLE), 0..18, 0);
+}
+
+/// Three lines of a chorus sung in a scene of their own, between two others: the texts are repeated, but
+/// no other line with them is sung there by the offsets around.
+#[test]
+fn a_chorus_nothing_else_explains_makes_a_section() {
+    let text = |i: u64| if (8..11).contains(&i) { i - 6 } else { i } as usize;
+    let lines = lyrics(&(0..18).map(|i| (4_000 * i, text(i))).collect::<Vec<_>>());
+    let anchors = anchors_at(&lines, |i| Some(match i { 0..8 => 0, 8..11 => 30_000, _ => 60_000 }));
+    let offsets = |covered: &[(u64, u64)]| offsets_from(&lines, &anchors, &[], covered);
+    let all = offsets(WHOLE);
+    assert_near(&all, 0..8, 0);
+    assert_near(&all, 8..11, 30_000);
+    assert_near(&all, 11..18, 60_000);
+    // Until everything was heard, what would explain it may still come.
+    assert!(offsets(&[(0, 200_000)])[8..11].iter().all(|o| *o != 30_000));
+}
+
+/// Eight lines of a chorus heard where others with their words are sung: another repetition of it, line by
+/// line or two lines in one.
+#[test]
+fn a_chorus_another_line_explains_makes_no_section() {
+    let text = |of: &[usize]| of.iter().map(|&t| made_up(t).join(" ")).collect::<Vec<_>>().join(" ");
+    let one_by_one = |from: u64| (0..8).map(|i| line(&text(&[i]), Some(from + 2_000 * i as u64))).collect::<Vec<_>>();
+    let in_pairs = |from: u64| (0..4).map(|i| line(&text(&[2 * i, 2 * i + 1]), Some(from + 4_000 * i as u64))).collect::<Vec<_>>();
+    let verse = |of: usize, at: u64| vec![line(&text(&[of]), Some(at)), line(&text(&[of + 1]), Some(at + 4_000))];
+    for again in [one_by_one(24_000), in_pairs(24_000)] {
+        let lines = [one_by_one(0), verse(10, 16_000), again, one_by_one(40_000), verse(20, 56_000)].concat();
+        let last = lines.len() - 10;
+        // Each line of the last repetition was taken for the one before, 16 s earlier.
+        let anchors = anchors_at(&lines, |i| (!(10..last).contains(&i)).then_some(if (last..last + 8).contains(&i) { -16_000 } else { 0 }));
+        assert_near(&offsets_from(&lines, &anchors, &[], WHOLE), 0..lines.len(), 0);
+    }
 }

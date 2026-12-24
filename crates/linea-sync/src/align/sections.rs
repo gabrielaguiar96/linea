@@ -3,9 +3,12 @@
 //! inserted scene is a pause of the voice, or of all sound, longer than the LRC's.
 
 use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::ops::Range;
 
 use super::gate::median;
+use super::anchors::may_be;
+use super::tokenize::tokenize;
 use super::{js_round, Anchor, HeardAudio, LyricLine};
 
 /// A thousand is one anchor, of a line the lyrics have once, that disagrees with its section.
@@ -13,7 +16,10 @@ type Cost = i64;
 /// An anchor this far from its section's offset disagrees with it altogether; nearer, in
 /// proportion. Two sections differ by at least as much: less is drift, not a scene.
 const AGREE_MS: i64 = 1_500;
-/// A line whose text the lyrics repeat may have been matched to another repetition of it.
+/// A line whose text the lyrics repeat may have been matched to another repetition of it: it counts for
+/// half against the offsets by which another line with its words is being sung there. The others it
+/// denies as a line the lyrics have once does, but only between two of those: a song may repeat its
+/// chorus past the end of the lyrics, and nothing in them would explain it.
 const REPEATED_WEIGHT: Cost = 500;
 const UNIQUE_WEIGHT: Cost = 1_000;
 /// A change nothing explains must win over more than two anchors.
@@ -162,8 +168,13 @@ struct Lyrics<'a> {
     timed: Vec<i64>,
     timed_before: Vec<usize>,
     anchor_of: Vec<Option<&'a Anchor>>,
-    /// What each line's anchor counts for.
+    /// What each line's anchor counts for, at least.
     weights: Vec<Cost>,
+    /// The offsets, `(from, to)`, by which another line with the words of each line is sung where the
+    /// line's anchor was heard. `None` when that does not tell: the lyrics have the line once, or no such
+    /// line was heard before it, or none after it. All are until the whole track was transcribed: what would explain an
+    /// anchor may be in the audio still to come.
+    elsewhere: Vec<Option<Vec<(i64, i64)>>>,
     /// Lines with something to sing: an empty one may mark where a pause begins.
     sung: Vec<bool>,
 }
@@ -183,6 +194,10 @@ pub(super) fn split(lines: &[LyricLine], anchors: &[&Anchor], occurrences: &[usi
     let stamps: Vec<Option<i64>> = lines.iter().map(|l| l.timestamp_ms.map(&mut shown)).collect();
     let before = |count: &mut usize, stamp: &Option<i64>| Some(std::mem::replace(count, *count + stamp.is_some() as usize));
     let lyrics = Lyrics {
+        elsewhere: match voice.heard(0, voice.duration_ms) {
+            true => elsewhere(lines, &stamps, &anchor_of, occurrences),
+            false => vec![None; lines.len()],
+        },
         timed: stamps.iter().flatten().copied().collect(),
         timed_before: stamps.iter().scan(0, before).collect(),
         stamps,
@@ -216,7 +231,45 @@ pub(super) fn split(lines: &[LyricLine], anchors: &[&Anchor], occurrences: &[usi
     sections
 }
 
+/// [`Lyrics::elsewhere`], with the whole track transcribed.
+fn elsewhere(lines: &[LyricLine], stamps: &[Option<i64>], anchor_of: &[Option<&Anchor>], occurrences: &[usize]) -> Vec<Option<Vec<(i64, i64)>>> {
+    // Each word by its number, which is quicker to compare.
+    let mut numbers: HashMap<String, usize> = HashMap::new();
+    let mut number = |word: String| {
+        let next = numbers.len();
+        *numbers.entry(word).or_insert(next)
+    };
+    let words: Vec<Vec<usize>> = lines.iter().map(|l| tokenize(&l.text).into_iter().map(&mut number).collect()).collect();
+    // The anchors of the lines the lyrics have once, by line.
+    let once: Vec<&Anchor> = anchor_of.iter().zip(occurrences).filter(|&(_, &n)| n == 1).filter_map(|(a, _)| *a).collect();
+    let of = |(line, anchor): (usize, &Option<&Anchor>)| {
+        // One the lyrics have once counts whole anyway.
+        let anchor = anchor.filter(|_| occurrences[line] > 1)?;
+        let before = once.iter().any(|a| a.line < line && a.audio_ms < anchor.audio_ms);
+        let after = once.iter().any(|a| a.line > line && a.audio_ms > anchor.audio_ms);
+        if !(before && after) {
+            return None;
+        }
+        let heard = anchor.audio_ms as i64;
+        let others = (0..lines.len()).filter(|&other| other != line && may_be(&words[line], &words[other]));
+        let sung_there = others.filter_map(|other| {
+            let start = stamps[other]?;
+            let end = stamps[other + 1..].iter().flatten().next().copied().unwrap_or(start);
+            Some((heard - end - AGREE_MS, heard - start + AGREE_MS))
+        });
+        Some(sung_there.collect())
+    };
+    anchor_of.iter().enumerate().map(of).collect()
+}
+
 impl Lyrics<'_> {
+    /// What the anchor of `line` costs a section with `offset`.
+    fn denies(&self, line: usize, anchor: &Anchor, offset: i64) -> Cost {
+        let unexplained = |ranges: &Vec<(i64, i64)>| !ranges.iter().any(|&(from, to)| from < offset && offset < to);
+        let weight = if self.elsewhere[line].as_ref().is_some_and(unexplained) { UNIQUE_WEIGHT } else { self.weights[line] };
+        weight * (offset_of(anchor) - offset).abs().min(AGREE_MS) / AGREE_MS
+    }
+
     /// The offsets to try, in order: the anchors' own, and those that take a line out of a quiet span.
     fn states(&self, voice: &Voice) -> Vec<State> {
         let mut offsets: Vec<(i64, Cost)> =
@@ -332,7 +385,7 @@ impl Lyrics<'_> {
             if let Some(anchor) = self.anchor_of[line] {
                 for ((total, proven), state) in next.iter_mut().zip(&mut proven_next).zip(&states) {
                     *proven |= agrees(anchor, state.offset);
-                    total.0 += self.weights[line] * (offset_of(anchor) - state.offset).abs().min(AGREE_MS) / AGREE_MS;
+                    total.0 += self.denies(line, anchor, state.offset);
                 }
             }
             if let Some(stamp) = stamp.filter(|_| self.in_quiet(line)) {
