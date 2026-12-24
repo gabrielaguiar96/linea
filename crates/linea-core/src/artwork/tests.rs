@@ -131,6 +131,33 @@ async fn serve_raw(head: String, body: Vec<u8>) -> String {
     url
 }
 
+/// A list of covers comes from one host: the second picture goes on the first one's connection.
+#[tokio::test]
+async fn pictures_of_one_host_share_a_connection() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let connections = std::sync::Arc::new(AtomicUsize::new(0));
+    let counted = connections.clone();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            counted.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                while socket.read(&mut buf).await.is_ok_and(|read| read > 0) {
+                    let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n\xFF\xD8\xFF\x01").await;
+                }
+            });
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    for n in 0..3 {
+        fetch_data_url(&format!("{url}/{n}.jpg"), dir.path(), ImageKind::Thumbnail).await.unwrap();
+    }
+    assert_eq!(connections.load(Ordering::SeqCst), 1);
+}
+
 #[tokio::test]
 async fn data_url_does_not_follow_redirects() {
     let dir = tempfile::tempdir().unwrap();

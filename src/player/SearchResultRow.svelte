@@ -5,10 +5,11 @@
   import { formatTime } from "../lib/design";
   import { t } from "../lib/i18n";
   import { LIST, SEARCH } from "../lib/look";
+  import { nearView } from "../lib/nearView";
   import type { SearchResult } from "../lib/state";
   import { addButton } from "./addButton";
   import { fitText } from "./ellipsize";
-  import { THUMB } from "./thumb";
+  import { THUMB, rowPicture } from "./thumb";
 
   /**
    * One search result, a loose row on the window's background (no card, no glass: the hover lights it
@@ -42,6 +43,8 @@
   const whole = $derived([result.title, result.channel].filter(Boolean).join(" · "));
   let hovering = $state(false);
   let thumb = $state<string | null>(null);
+  /** The row is on the screen or about to be: its picture is asked for then (`nearView`). */
+  let near = $state(false);
   /** The ＋ shows ✓: the queue took this result a moment ago. */
   let added = $state(false);
   /** The ＋'s rule (`addButton`): one add per press, none while one is in flight or ✓ shows. */
@@ -49,7 +52,8 @@
 
   // Thumbnails as `data:`, in the page's memory only (the command keeps i.ytimg.com off the disk).
   $effect(() => {
-    const url = result.thumbnailUrl;
+    if (!near) return;
+    const url = rowPicture(result.thumbnailUrl);
     let cancelled = false;
     thumb = null;
     void artworkDataUrl(url).then((dataUrl) => {
@@ -72,6 +76,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="row"
+  use:nearView={() => (near = true)}
   class:has-add={onAdd !== undefined}
   style:padding="{ROW.paddingY}px {ROW.paddingX}px"
   style:border-radius="{LIST.radius}px"

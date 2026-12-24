@@ -68,6 +68,21 @@ describe("the queue follows what plays", () => {
     expect(at.top).toBe(node.nowTop! - NOW_UNDER);
   });
 
+  test("a_picture_that_comes_before_the_scrolls_event_does_not_take_the_list_back", () => {
+    const { at, node } = list(8, 15);
+    const follow = follower(node);
+    follow.place();
+    follow.scrolled();
+    node.scrollTop = 0;
+    follow.place(); // a row got its picture
+    expect(at.top).toBe(0);
+    follow.scrolled();
+    at.played = 9;
+    at.next = 14;
+    follow.place();
+    expect(at.top).toBe(0);
+  });
+
   test("at_the_end_of_the_queue_songs_that_arrive_or_a_smaller_window_let_it_go_up_to_the_top", () => {
     const { at, node } = list(10, 0);
     const follow = follower(node);
