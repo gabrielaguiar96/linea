@@ -128,6 +128,31 @@ fn a_tie_goes_with_the_lines_around() {
     assert!(anchors(first(10_000).into_iter().chain(last(80_000)).collect()).is_empty(), "nothing tells");
 }
 
+/// A line held in the middle: its second half says the same place as the first, if a neighbour's offset is
+/// nearer to it.
+#[test]
+fn a_line_held_in_the_middle_starts_with_its_first_words() {
+    let lines = vec![line("alpha bravo charlie delta", Some(80_000)), line("golf hotel india juliet", Some(84_000))];
+    let heard = [("alpha", 80_000), ("bravo", 80_500), ("charlie", 83_100), ("delta", 84_200), ("golf", 84_600), ("hotel", 85_100), ("india", 85_600)];
+    let words: Vec<Word> = heard.iter().map(|&(w, at)| word(w, at)).collect();
+    let anchors: Vec<_> = word_anchors(&lines, &words).iter().map(|a| (a.line, a.audio_ms)).collect();
+    assert_eq!(anchors, [(0, 80_000), (1, 84_600)]);
+}
+
+/// Between two sections, each half of the line where one of its neighbours says: nothing tells which.
+#[test]
+fn a_tie_each_neighbour_settles_its_own_way_is_no_anchor() {
+    let text = ["golf hotel india juliet", "alpha bravo charlie delta", "kilo lima mike november"];
+    let lines: Vec<LyricLine> = text.iter().zip([76_000, 80_000, 84_000]).map(|(t, at)| line(t, Some(at))).collect();
+    let heard = [
+        ("golf", 76_000), ("hotel", 76_500), ("india", 77_000), ("alpha", 80_000), ("bravo", 80_500),
+        ("charlie", 141_000), ("delta", 141_500), ("kilo", 144_000), ("lima", 144_500), ("mike", 145_000),
+    ];
+    let words: Vec<Word> = heard.iter().map(|&(w, at)| word(w, at)).collect();
+    let anchors: Vec<_> = word_anchors(&lines, &words).iter().map(|a| (a.line, a.audio_ms)).collect();
+    assert_eq!(anchors, [(0, 76_000), (2, 144_000)]);
+}
+
 #[test]
 fn repeated_chorus_picks_the_nearest_repetition() {
     let lines = vec![
