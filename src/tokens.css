@@ -83,8 +83,8 @@
   --width-two-column-min: 700px;
 }
 
-/* O alfa de uma linha da letra (`LyricLines`): registrado como número para a transição de 0,25 s
-   mover a cor da linha e das palavras do karaokê, como a opacidade movia; a sombra da coluna fica
+/* O alfa de uma linha da letra (`LyricLines`): registrado como número para a transição da troca
+   de linha mover a cor da linha e das palavras do karaokê, como a opacidade movia; a sombra da coluna fica
    inteira. Herdado, para as palavras e as linhas auxiliares multiplicarem por ele. */
 @property --dim {
   syntax: "<number>";
