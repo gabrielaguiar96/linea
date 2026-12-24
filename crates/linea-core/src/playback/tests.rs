@@ -677,14 +677,14 @@ const VIDEO_PICTURE: &str = "https://i.ytimg.com/vi/video/hq720.jpg?sqp=x";
 /// The hub of an app whose player's queue has the song `song`, the clip `clip` of that song, and the videos `video` and
 /// `bare`, one with a picture.
 fn hub_with_player(failures: usize) -> (PlaybackHub, Arc<FakeSource>, Arc<FakeArtwork>, tempfile::TempDir) {
-    use crate::player::{ItemSource, OwnCell, Queue, QueueItem, YouTubePlayer};
+    use crate::player::{ItemSource, Queue, QueueItem, YouTubePlayer};
     use crate::youtube::{Pair, ResultKind};
     let dir = tempfile::tempdir().unwrap();
-    let item = |id: &str, picture: Option<&str>| QueueItem { video_id: id.into(), title: None, channel: None, duration_ms: None, thumbnail_url: picture.map(str::to_string), unplayable: None, from: ItemSource::Innertube, artists: Vec::new(), pair: None };
+    let item = |id: &str, picture: Option<&str>| QueueItem { video_id: id.into(), title: None, channel: None, duration_ms: None, thumbnail_url: picture.map(str::to_string), unplayable: None, from: ItemSource::Innertube, pair: None };
     let song = Pair { video_id: "its-song".into(), kind: ResultKind::Song, duration_ms: None, thumbnail_url: Some(SONG_PICTURE.into()), segments: vec![] };
     let clip = QueueItem { pair: Some(song), ..item("clip", Some(VIDEO_PICTURE)) };
     let items = vec![item("song", Some(SONG_PICTURE)), clip, item("video", Some(VIDEO_PICTURE)), item("bare", None)];
-    let player = YouTubePlayer::with_own_cell(Queue { items, ..Queue::default() }, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), OwnCell::default());
+    let player = YouTubePlayer::new(Queue { items, ..Queue::default() }, Arc::new(|_| {}), Arc::new(|_: &Queue| {}));
     let resolver = Resolver::new(Arc::new(Empty), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
     let fake = Arc::new(FakeSource::default());
     let art = Arc::new(FakeArtwork { failures, calls: Default::default() });
@@ -1332,7 +1332,7 @@ fn fake_still_owns_the_clock() {
 
 #[test]
 fn player_state_is_in_the_state_json() {
-    use crate::player::{Queue, QueueItem, QueueOp, ItemSource, YouTubePlayer, OwnCell};
+    use crate::player::{Queue, QueueItem, QueueOp, ItemSource, YouTubePlayer};
     let dir = tempfile::tempdir().unwrap();
     let resolver = Arc::new(Resolver::new(Arc::new(Empty), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf())));
     let item = QueueItem {
@@ -1344,10 +1344,9 @@ fn player_state_is_in_the_state_json() {
         unplayable: None,
         pair: None,
         from: ItemSource::Innertube,
-        artists: Vec::new(),
     };
     let queue = Queue { items: vec![item], current: Some(0), ..Queue::default() };
-    let player = Arc::new(YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), OwnCell::default()));
+    let player = Arc::new(YouTubePlayer::new(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {})));
     let fake = Arc::new(FakeSource::default());
     let with_player = PlaybackHub::with_options(fake.clone(), resolver.clone(), HubOptions { player: Some(player.clone()), ..HubOptions::default() });
     let wire = serde_json::to_value(with_player.state(0)).unwrap();
@@ -1441,7 +1440,7 @@ fn moved(times: [u64; 3], by: i64) -> Vec<Option<u64>> {
 
 impl Duet {
     fn new(title: &str, map: bool, clip_ms: u64) -> Self {
-        use crate::player::{ItemSource, OwnCell, Queue, QueueItem, QueueOp, YouTubePlayer};
+        use crate::player::{ItemSource, Queue, QueueItem, QueueOp, YouTubePlayer};
         use crate::youtube::{Pair, ResultKind, Segment};
         let segments = if map { vec![Segment { own_ms: 0, pair_ms: OPENING, length_ms: 167_000 }] } else { vec![] };
         let pair = Pair { video_id: "clip".into(), kind: ResultKind::Video, duration_ms: Some(clip_ms), thumbnail_url: Some(VIDEO_PICTURE.into()), segments };
@@ -1453,10 +1452,9 @@ impl Duet {
             thumbnail_url: Some(SONG_PICTURE.into()),
             unplayable: None,
             from: ItemSource::Innertube,
-            artists: Vec::new(),
             pair: Some(pair),
         };
-        let player = Arc::new(YouTubePlayer::with_own_cell(Queue { items: vec![song], ..Queue::default() }, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), OwnCell::default()));
+        let player = Arc::new(YouTubePlayer::new(Queue { items: vec![song], ..Queue::default() }, Arc::new(|_| {}), Arc::new(|_: &Queue| {})));
         player.set_recording(ResultKind::Song);
         player.queue(QueueOp::Play { index: 0 });
         player.frame_ready(player.state().session);

@@ -156,7 +156,6 @@ async fn exhibitionism_finds_rebecca_blacks_song_first() {
             // get_queue's largest: the album art, square.
             thumbnail_url: Some(results[0].thumbnail_url.clone().filter(|url| url.contains("=w544-h544")).expect("the 544 × 544 album art")),
             kind: ResultKind::Song,
-            artists: Vec::new(),
             pair: None,
         }
     );
@@ -173,21 +172,6 @@ async fn exhibitionism_finds_rebecca_blacks_song_first() {
     assert_eq!((video.title.as_str(), video.channel.as_str(), video.kind), ("Exhibitionism", "Rebecca Black", ResultKind::Video));
     assert!(video.thumbnail_url.as_deref().is_some_and(|url| url.starts_with("https://i.ytimg.com/vi/_h79SsVMcC0/")), "a video's picture is its still");
     assert_eq!(results.iter().filter(|r| r.kind == ResultKind::Song).count(), 8);
-}
-
-/// A byline of several artists is one run per artist with a separator run between two, the separator
-/// in the request's language (" e " in pt): the artists are the even runs, whatever the separator.
-#[tokio::test]
-async fn a_byline_of_several_artists_names_each_one() {
-    let fake = fake(exhibitionism).await;
-    let results = music(&fake.url).search("exhibitionism").await.unwrap();
-    let duet = results.iter().find(|r| r.channel == "Vedat Mutlu e Cafe De Anatolia").expect("the fixture's two-artist byline");
-    assert_eq!(duet.artists, ["Vedat Mutlu", "Cafe De Anatolia"]);
-    assert_eq!(duet.clone().into_item().artists, ["Vedat Mutlu", "Cafe De Anatolia"], "and the queue item keeps them");
-    assert!(results.iter().filter(|r| r.channel != duet.channel).all(|r| r.artists.is_empty()), "one name: the byline itself");
-    let runs = |texts: &[&str]| serde_json::json!({"runs": texts.iter().map(|t| serde_json::json!({"text": t})).collect::<Vec<_>>()});
-    assert_eq!(byline_names(&runs(&["A", ", ", "B", " & ", "C"])), ["A", "B", "C"]);
-    assert_eq!(byline_names(&runs(&["Simon & Garfunkel"])), Vec::<String>::new(), "a name with an & in it is one run");
 }
 
 #[tokio::test]
@@ -423,7 +407,6 @@ fn result(kind: ResultKind) -> SearchResult {
         duration_ms: 214_000,
         thumbnail_url: Some("https://i.ytimg.com/vi/OA2YUsJyQI0/hqdefault.jpg".into()),
         kind,
-        artists: Vec::new(),
         pair: None,
     }
 }
@@ -441,7 +424,6 @@ fn a_search_result_becomes_a_queue_item() {
             unplayable: None,
             pair: None,
             from: ItemSource::Innertube,
-            artists: Vec::new(),
         }
     );
 }
@@ -548,7 +530,6 @@ async fn video_results_parse_id_title_channel_duration_thumbnail() {
             // The largest of the two (360x202, 720x404).
             thumbnail_url: Some("https://i.ytimg.com/vi/9Fnn91hjFQE/hq720.jpg?sqp=-oaymwEXCNAFEJQDSFryq4qpAwkIARUAAIhCGAE=&rs=AOn4CLCgqEtNuCuepZiGg7WpOJBL22ARTA".into()),
             kind: ResultKind::Video,
-            artists: Vec::new(),
             pair: None,
         }
     );

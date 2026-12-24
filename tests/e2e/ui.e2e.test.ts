@@ -456,7 +456,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     expect(await surfaceIs("idle")).toBe(true);
     const shown = async () => {
       const html = await dom();
-      return { idle: html.includes('data-action="openPlayer"'), search: html.includes("data-search-input") };
+      return { idle: html.includes('data-action="openHome"'), search: html.includes("data-search-input") };
     };
     expect(await shown()).toEqual({ idle: true, search: false });
     await ctlOk("click", "[data-player-tab=search]");

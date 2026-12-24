@@ -1,10 +1,9 @@
 //! The YouTube mode's commands, all called by the `main` window's page. None needs a new
 //! permission: the page is local and the app declares no ACL manifest of its own.
 use linea_core::playback::now_ms;
-use linea_core::player::{PlayerReport, PlayerState, QueueOp};
+use linea_core::player::{PlayerState, QueueOp};
 use linea_core::youtube::home::HomeItem;
 use linea_core::youtube::{SearchResult, Searcher};
-use serde::Serialize;
 use tauri::{AppHandle, State};
 
 use super::window;
@@ -12,18 +11,6 @@ use crate::app_state::AppContext;
 use crate::settings::PlayerView;
 use crate::ytmusic::home::songs_of;
 use crate::ytmusic::Kept;
-
-/// Where the page frames the player, and which player it is.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PlayerConfig {
-    /// `http://localhost:<port>/yt-frame.html`.
-    pub frame_url: String,
-    /// `http://localhost:<port>`: the only origin the page takes messages from.
-    pub frame_origin: String,
-    /// The frame runs the fake player (control builds only; always `false` in release).
-    pub fake: bool,
-}
 
 /// Opens (`true`) or leaves (`false`) the YouTube mode.
 #[tauri::command]
@@ -43,12 +30,6 @@ pub fn set_mode(context: &AppContext, open: bool) {
 #[tauri::command]
 pub fn hide_main(app: AppHandle) {
     window::hide_main(&app);
-}
-
-/// The frame the page framed for stay `session` (`PlayerState::session`) is ready.
-#[tauri::command]
-pub fn player_frame_ready(context: State<'_, AppContext>, session: u64) {
-    context.player.frame_ready(session);
 }
 
 /// The search opened: the song it is about to be asked for finds the page there.
@@ -158,23 +139,6 @@ pub async fn open_item(context: &AppContext, item: HomeItem) -> Result<PlayerSta
     set_mode(context, true);
     take_over(context);
     Ok(context.player.play_all(songs))
-}
-
-#[tauri::command]
-pub fn player_report(context: State<'_, AppContext>, report: PlayerReport) {
-    context.player.report(report);
-}
-
-/// `null` when the player is the YouTube Music page: Linea's page has no frame to frame then, only a place for the
-/// video (`player_place`).
-#[tauri::command]
-pub fn player_config(context: State<'_, AppContext>) -> Option<PlayerConfig> {
-    config_of(&context)
-}
-
-pub fn config_of(context: &AppContext) -> Option<PlayerConfig> {
-    let frame = context.frame.as_ref()?;
-    Some(PlayerConfig { frame_url: frame.url(), frame_origin: format!("http://localhost:{}", frame.port()), fake: frame.is_fake() })
 }
 
 /// Whether the YouTube Music page shows the video now: what `linea://video-seen` said last, for a screen that comes after.

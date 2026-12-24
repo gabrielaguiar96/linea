@@ -137,6 +137,22 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     for (const title of [...(await titles()), "Linea album", "Vídeos em alta"]) expect(log()).not.toContain(title);
   }, 120_000);
 
+  test("a_player_closed_opened_and_played_at_once_leaves_home", async () => {
+    await ctlOk("click", "[data-action=home]");
+    await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
+    // Open and empty for a while, which the screen has seen; and all the rest before it looks again.
+    await ctlOk("player", "clear");
+    await ctlOk("player", "open");
+    await Bun.sleep(600);
+    expect((await state()).player).toMatchObject({ shown: true, current: null });
+    expect(await surface()).toBe("home");
+    await ctlOk("player", "leave");
+    await ctlOk("player", "add", "--id", "lineaplay01", "--title", "Linea player one", "--channel", "Linea E2E", "--duration", "20000");
+    await ctlOk("player", "play", "0");
+    await plays("lineaplay01");
+    await until("the clip's screen", async () => (await surface()) === "youtube");
+  }, 120_000);
+
   test("a_search_has_the_shelves_place_until_it_is_cleared_and_a_result_plays", async () => {
     await ctlOk("click", "[data-action=home]");
     await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
@@ -165,7 +181,8 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("the result", async () => (await found()) === "1");
     await ctlOk("click", "[data-home-found] [data-action=resultPlay]");
     await plays("lineaplay01");
-    await until("the form the window had", async () => (await surface()) === "wide");
+    // The two columns the window had, with the clip: the result is one.
+    await until("the form the window had", async () => (await surface()) === "youtube");
     expect(log()).not.toContain("linea player one");
   }, 120_000);
 
@@ -327,6 +344,8 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
       await until(form, async () => (await surface()) === form);
       const [a, b] = await look();
       expect([b.at.x < -1000, b.paused, b.timeS > a.timeS]).toEqual([true, false, true]);
+      // The recording that plays stays lit where its picture has no place (the bar has no such choice).
+      if (form === "column") expect(await evaluate("document.querySelector('[data-view][aria-pressed=true]')?.dataset.view ?? ''")).toBe("video");
       await ctlOk("click", `[data-action=${form === "bar" ? "expand" : "twoColumns"}]`);
       await clipShows(`two columns, from ${form}`);
     }
@@ -360,10 +379,29 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     expect(ytmusic.sounds()).toHaveLength(sounds);
     await ctlOk("player", "play", String(at));
     await plays("lineasong02");
-    await evaluate("(window.__TAURI_INTERNALS__.invoke('player_recording', { view: 'video' }), '')");
+    const lit = () => evaluate("document.querySelector('[data-view][aria-pressed=true]')?.dataset.view ?? 'none'");
+    if ((await surface()) === "home") await ctlOk("click", "[data-action=backToSong]");
+    await until("the choice, with the song lit", async () => (await lit()) === "music");
+    await ctlOk("click", "[data-view=video]");
     await plays(CLIPS.lineasong02);
-    await evaluate("(window.__TAURI_INTERNALS__.invoke('player_recording', { view: 'music' }), '')");
+    await until("the clip", async () => (await surface()) === "youtube" && (await lit()) === "video");
+    // Video is the choice now. A song whose clip comes once it plays goes on as the song, and says so, until it is pressed.
+    await ctlOk("player", "clear");
+    const heard = ytmusic.sounds().length;
+    await ctlOk("player", "choose", "--id", "lineasong02", "--title", "Linea song two", "--channel", "Linea E2E", "--duration", "20000", "--song");
     await plays("lineasong02");
+    await until("its clip, once it plays", async () => (await state()).player!.queue[0]?.pair?.videoId === CLIPS.lineasong02);
+    await until("the cover, with the song lit", async () => (await surface()) === "wide" && (await lit()) === "music");
+    await Bun.sleep(1_000);
+    expect(ytmusic.sounds().slice(heard).map((sound) => sound.videoId)).toEqual(["lineasong02"]);
+    await ctlOk("click", "[data-view=video]");
+    await plays(CLIPS.lineasong02);
+    await until("the clip, pressed", async () => (await surface()) === "youtube" && (await lit()) === "video");
+    await ctlOk("click", "[data-view=music]");
+    await plays("lineasong02");
+    await until("the cover again", async () => (await surface()) === "wide" && (await lit()) === "music");
+    await ctlOk("click", "[data-action=home]");
+    await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
   }, 120_000);
 
   test.if(shares)("signed_out_the_music_stops_and_the_home_is_nobodys", async () => {

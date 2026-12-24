@@ -41,12 +41,11 @@ describe("webview security", () => {
     expect(dev).not.toContain("unsafe-eval");
   });
 
-  // The player's frame (plan 5) is the only addition: no remote script, image or connection.
-  test("the_global_csp_only_adds_the_player_frame", () => {
+  // YouTube Music's page is a webview of its own: this one frames, loads and reaches nothing remote.
+  test("the_global_csp_reaches_nothing_but_the_app", () => {
     const before = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost";
-    const frame = "; frame-src http://localhost:*";
-    expect(conf.app.security.csp).toBe(before + frame);
-    expect(conf.app.security.devCsp).toBe(before + " ws://localhost:5173 http://localhost:5173" + frame);
+    expect(conf.app.security.csp).toBe(before);
+    expect(conf.app.security.devCsp).toBe(before + " ws://localhost:5173 http://localhost:5173");
   });
 });
 
@@ -108,8 +107,8 @@ test("on_windows_the_page_reaches_the_app_by_one_channel", () => {
   // the first one closed by the policy, every command goes by the other from the start, once.
   const config = (name: string) => JSON.parse(readFileSync(join(import.meta.dir, "../src-tauri", name), "utf8")).app.security as Record<"csp" | "devCsp", string>;
   const [every, windows] = [config("tauri.conf.json"), config("tauri.windows.conf.json")];
-  expect(every.csp).toContain("connect-src ipc: http://ipc.localhost;");
+  expect(every.csp).toContain("connect-src ipc: http://ipc.localhost");
   // The rest is the same policy.
-  expect(windows.csp).toBe(every.csp.replace("connect-src ipc: http://ipc.localhost;", "connect-src 'none';"));
+  expect(windows.csp).toBe(every.csp.replace("connect-src ipc: http://ipc.localhost", "connect-src 'none'"));
   expect(windows.devCsp).toBe(every.devCsp.replace("ipc: http://ipc.localhost ", ""));
 });

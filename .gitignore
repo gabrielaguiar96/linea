@@ -6,8 +6,6 @@ src-tauri/gen/
 .DS_Store
 *.log
 
-# The embed gate example's page is source, not a build output.
-!src-tauri/examples/embed_gate/dist/
 
 # The gallery's output.
 shots/

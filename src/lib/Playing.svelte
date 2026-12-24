@@ -11,7 +11,7 @@
   import SearchPanel from "../player/SearchPanel.svelte";
   import { videoFits } from "../player/layout";
   import { PagePlace } from "../player/pagePlace.svelte";
-  import { PAGE_FAILURES, UNPLAYABLE_REASONS, queueLead, videoAsked } from "../player/queue";
+  import { PAGE_FAILURES, UNPLAYABLE_REASONS, queueLead } from "../player/queue";
   import { SEARCH_FIELD } from "../player/searchFit";
   import { artworkDataUrl } from "./artwork";
   import Backdrop from "./Backdrop.svelte";
@@ -358,8 +358,6 @@
   const adShown = $derived(page.ad && (flight !== null || (!clip && placed.ad !== null)));
   /** The video's place is drawn: with the clip, and on the way from it. */
   const framed = $derived(clip || (flight !== null && at.clip > 0.01));
-  /** The stay in the mode (Rust `PlayerState::session`): it keys the frame and is the frame's session. */
-  const stay = $derived(player?.session ?? 0);
 
   // The playing video's thumbnail, as a `data:` URL (the page's images are `'self' data:` only), stamped with the
   // thumbnail it came from so a new video never wears the last one's.
@@ -474,12 +472,8 @@
     {#if placed.player}
       <div class="yt__strip" style={boxOf(placed.player.strip.x, placed.player.strip.y, placed.player.strip.width, placed.player.strip.height)} data-strip-shape={placed.player.stripShape} data-tauri-drag-region></div>
     {/if}
-    <!-- One frame per stay: a stay the page never saw end (hidden and reopened within one state tick) still gets a new
-         frame, whose `ready` is the one the player takes. -->
     <div class="clip" style:opacity={flight === null ? undefined : Math.min(1, Math.max(0, at.clip))}>
-      {#key stay}
-        <PlayerFrame rect={{ x: at.coverX, y: at.coverY, width: at.coverW, height: at.coverH }} session={stay} still={still && flight === null} empty={!videoAsked(player)} placeholder={fixture} {thumbnail} failure={pageFailure && { text: t(pageFailure), retry: t("retry"), onRetry: onPlay }} />
-      {/key}
+      <PlayerFrame rect={{ x: at.coverX, y: at.coverY, width: at.coverW, height: at.coverH }} still={still && flight === null} placeholder={fixture} {thumbnail} failure={pageFailure && { text: t(pageFailure), retry: t("retry"), onRetry: onPlay }} />
     </div>
   {/if}
 

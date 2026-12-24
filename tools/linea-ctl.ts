@@ -23,9 +23,9 @@
 //   linea-ctl home                    (what the Home is made of, in YouTube Music's type names and counts: no title,
 //     name nor id)
 //   linea-ctl player search QUERY
-//   linea-ctl player add --id ID --title T --channel C --duration MS [--thumbnail URL] [--song] [--next]
+//   linea-ctl player add --id ID --title T --channel C --duration MS [--thumbnail URL] [--song] [--pair ID --pair-duration MS [--pair-thumbnail URL]] [--next]
 //     (a search result, as the page sends it: the app makes the queue item)
-//   linea-ctl player choose --id ID --title T --channel C --duration MS [--thumbnail URL] [--song]
+//   linea-ctl player choose --id ID --title T --channel C --duration MS [--thumbnail URL] [--song] [--pair ID --pair-duration MS [--pair-thumbnail URL]]
 //     (a result chosen in the regular window's search: the system player paused if it plays, the
 //     YouTube mode opened, the result played)
 //   linea-ctl player play N | remove N | move FROM TO | clear
@@ -90,6 +90,8 @@ function searchResult(f: Record<string, string | true>) {
     durationMs: count(required(f, "duration"), "--duration"),
     thumbnailUrl: typeof f.thumbnail === "string" ? f.thumbnail : null,
     kind: f.song === true ? "song" : "video",
+    // The song's other recording.
+    ...(f.pair !== undefined && { pair: { videoId: required(f, "pair"), kind: f.song === true ? "video" : "song", durationMs: count(required(f, "pair-duration"), "--pair-duration"), thumbnailUrl: typeof f["pair-thumbnail"] === "string" ? f["pair-thumbnail"] : null } }),
   };
 }
 

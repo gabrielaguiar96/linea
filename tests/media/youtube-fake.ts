@@ -21,17 +21,6 @@ export interface CatalogVideo {
   durationS: number;
   /** A song (YouTube Music's art track) or a video, the default. */
   kind?: "song" | "video";
-  error?: number;
-  /** `getVideoData().errorCode` with the error (`"auth"`: the anti-bot screen). */
-  errorCode?: string;
-  /** How long after the load the error fires (50 ms by default). */
-  errorDelayMs?: number;
-  /** The anti-bot screen's second form: unstarted for good, no data, no error. */
-  stuck?: boolean;
-  adS?: number;
-  /** What the player says during the ad: buffering (the default), or "playing" with the content's
-   *  time frozen at 0 (the adversarial ad of player.e2e). */
-  adState?: "playing";
 }
 
 export const CATALOG: CatalogVideo[] = JSON.parse(readFileSync(join(import.meta.dir, "fixtures/youtube-catalog.json"), "utf8"));

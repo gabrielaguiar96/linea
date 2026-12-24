@@ -1,8 +1,7 @@
 // The audio sync of a song that Linea's own player plays, from what the YouTube Music page loads for itself: the page is
 // a local fake that puts real WebM/Opus in a real media source, the lyrics are 3 s late, and the real speech server and
 // model say where each line is. Its own app instance, on Linux, with the same setup as sync.e2e.test.ts, but with
-// LINEA_YTMUSIC_URL in the place of LINEA_YT_FAKE, and with GStreamer's plugins (base, good, bad), which play the page's
-// audio to nowhere:
+// GStreamer's plugins (base, good, bad), which play the page's audio to nowhere:
 //   LINEA_E2E=1 LINEA_E2E_PAGE_AUDIO=1 LINEA_LRCLIB_URL=http://127.0.0.1:17910 LINEA_NETEASE_URL=http://127.0.0.1:17910 \
 //     LINEA_YTMUSIC_URL=http://127.0.0.1:17911 LINEA_E2E_RUNTIME_DIR=<dir> \
 //     sh scripts/headless/run-linux.sh "bun test tests/e2e/page-audio.e2e.test.ts"

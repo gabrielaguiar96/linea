@@ -37,7 +37,7 @@ export interface WireDocument {
 
 /** Rust `ItemSource`: a search's item, or one only the player filled. */
 export type ItemSource = "innertube" | "player";
-/** Rust `Unplayable`: why a video cannot play in the embed. */
+/** Rust `Unplayable`: why a song cannot play. */
 export type Unplayable = "invalid" | "html5" | "not-found" | "embed-blocked";
 
 /** Rust `QueueItem`: the metadata is optional (an item may know only its id until the player fills it). */
@@ -49,8 +49,6 @@ export interface QueueItem {
   thumbnailUrl?: string | null;
   unplayable?: Unplayable | null;
   from: ItemSource;
-  /** The artists the search's byline names one by one, when more than one (absent otherwise). */
-  artists?: string[];
   /** Its other recording: a song's clip, or a clip's song (absent otherwise). */
   pair?: Pair;
 }
@@ -76,8 +74,6 @@ export interface SearchResult {
   durationMs: number;
   thumbnailUrl: string | null;
   kind: ResultKind;
-  /** The artists a YouTube Music byline names one by one, when more than one (absent otherwise). */
-  artists?: string[];
 }
 
 /** Rust `QueueOp`, the changes the page sends to `player_queue`. Adding goes through `player_add`
@@ -110,7 +106,7 @@ export interface WirePlayer {
   shown: boolean;
   visible: boolean;
   frameReady: boolean;
-  /** Which stay in the mode this is: the page frames one player per stay (Rust `PlayerState::session`). */
+  /** Which stay in the mode this is (Rust `PlayerState::session`). */
   session: number;
   /** While `loading`, the load plays once it can (a play asked for, not a cue). `false` outside `loading`. */
   loadingPlays: boolean;

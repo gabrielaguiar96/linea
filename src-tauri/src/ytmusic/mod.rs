@@ -485,6 +485,8 @@ impl Worker {
         {
             page.with_webview(|page| crate::pointer::border::lets_drag(&page.inner()))?;
             native::soft(&page)?;
+            #[cfg(feature = "control")]
+            crate::player::window::allow_popups_without_gesture(&page);
             native::draw_apart(&page, f64::from(RADIUS))?;
             if let Some(main) = self.app.get_webview("main").filter(|_| !std::mem::replace(&mut self.apart, true)) {
                 native::draw_apart(&main, 0.0)?;

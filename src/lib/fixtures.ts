@@ -217,7 +217,7 @@ export type PfbFixture = {
   synced?: boolean;
   /** A sincronia pelo áudio em curso (o selo "Sincronizando", com o passo no rótulo); sem ela, nenhuma. */
   sync?: SyncStatus;
-  /** A superfície `youtube`: a fila, a aba aberta e a busca, sem rede (o quadro vira um bloco vazio). */
+  /** A superfície `youtube`: a fila, a aba aberta e a busca, sem rede (a imagem do item faz as vezes do vídeo). */
   youtube?: YouTubeFixture;
   /** A barra da janela comum com a busca aberta (e os resultados dados, sem rede); pode começar buscando ou com erro. */
   regular?: {
@@ -270,7 +270,7 @@ const songArt = (cover: string) => `${cover}#=w544-h544-l90-rj`;
 
 /** A clip and two songs, so a list shows both shapes of picture. */
 const YT_QUEUE: QueueItem[] = [
-  YT_ITEM("lineaplay01", "Gravity", 18_000, { thumbnailUrl: COVERS.dark }),
+  YT_ITEM("lineaplay01", "Gravity", 18_000, { thumbnailUrl: COVERS.dark, pair: { videoId: "lineasong01", kind: "song" } }),
   YT_ITEM("lineaplay02", "Let It In", 20_000, { thumbnailUrl: songArt(COVERS.ashes) }),
   YT_ITEM("lineaadvid1", "Space Camp", 30_000, { thumbnailUrl: songArt(COVERS.perAspera) }),
 ];
@@ -298,7 +298,7 @@ const YT_SEARCH_STATES: Record<"searching" | "nothing" | "offline" | "changed", 
 
 /** O player carregando o vídeo atual e o player que falhou: o recado na linha de informação, no lugar do canal. */
 const YT_LOADING: YouTubeFixture = { ...YT_PLAYING, status: { status: "loading" } };
-const YT_FAILED: YouTubeFixture = { ...YT_PLAYING, status: { status: "failed", reason: "anti-bot" } };
+const YT_FAILED: YouTubeFixture = { ...YT_PLAYING, status: { status: "failed", reason: "ytmusic-offline" } };
 
 /** O item atual que o dono não deixa tocar fora do YouTube: a fila avançou e ele ficou marcado. */
 const YT_BLOCKED: YouTubeFixture = {
@@ -336,10 +336,6 @@ const YT_QUEUE_LIST: YouTubeFixture = {
   ],
 };
 
-/** Nothing in the queue and no video asked for: the mode as it opens (the search), and its queue tab. */
-const YT_EMPTY: YouTubeFixture = { ...YT_PLAYING, tab: "search", query: "", queue: [], current: null, status: { status: "idle" } };
-const YT_QUEUE_EMPTY: YouTubeFixture = { ...YT_EMPTY, tab: "queue" };
-
 /** Sem letra no modo YouTube (lote3-outras-telas.png): a atual e as três a seguir. */
 const YT_NO_LYRICS: YouTubeFixture = {
   ...YT_PLAYING,
@@ -359,20 +355,6 @@ const BASE: Omit<PfbFixture, "name" | "cover"> = {
   durationMs: 18000,
   lines: PFB_LINES,
   currentLineId: "l3",
-};
-
-/** Nothing playing: no track, no cover and no lyrics. */
-const NOTHING: Pick<PfbFixture, "title" | "artist" | "cover" | "lines" | "hasTrack" | "lyricsPhase" | "isPlaying" | "positionMs" | "durationMs" | "currentLineId"> = {
-  title: "",
-  artist: "",
-  cover: null,
-  lines: [],
-  hasTrack: false,
-  lyricsPhase: "idle",
-  isPlaying: false,
-  positionMs: 0,
-  durationMs: 0,
-  currentLineId: "",
 };
 
 /** Um cartão do Início; `list`: um álbum ou uma playlist. */
@@ -623,9 +605,6 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   /** A fila em seções (tela 9), ao lado do vídeo e embaixo dele, e a fila vazia. */
   "youtube-beside-queue": { ...BASE, name: "youtube-beside-queue", cover: COVERS.dark, surface: "youtube", youtube: YT_QUEUE_LIST },
   "youtube-below-queue": { ...BASE, name: "youtube-below-queue", cover: COVERS.dark, surface: "youtube", youtube: YT_QUEUE_LIST },
-  "youtube-queue-empty": { ...BASE, ...NOTHING, name: "youtube-queue-empty", surface: "youtube", youtube: YT_QUEUE_EMPTY },
-  /** O modo aberto sem fila (spec 10.2): a busca no painel e a capa vazia no lugar do vídeo. */
-  "youtube-empty": { ...BASE, ...NOTHING, name: "youtube-empty", surface: "youtube", youtube: YT_EMPTY },
   /** Letra sem tempo (como a `playing-unsynced`): o selo "Esta letra não tem tempo" e todas as linhas, nenhuma destacada. */
   "youtube-lyrics-unsynced": {
     ...BASE,
@@ -727,6 +706,8 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
     coverIsImage: true,
     regular: { panel: "queue", queue: { items: YT_QUEUE_LIST.queue, current: YT_QUEUE_LIST.current } },
   },
+  /** A fila sem nada nela. */
+  "playing-queue-empty": { ...BASE, name: "playing-queue-empty", cover: COVERS.dark, coverIsImage: true, regular: { panel: "queue", queue: { items: [], current: null } } },
   /** A mesma fila no lado a lado: dona da coluna da direita. */
   "playing-wide-queue": {
     ...BASE,

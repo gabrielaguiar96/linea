@@ -115,7 +115,7 @@ mod tests {
     }
 
     fn result(id: &str, title: &str, channel: &str, duration_ms: u64) -> SearchResult {
-        SearchResult { video_id: id.into(), title: title.into(), channel: channel.into(), duration_ms, thumbnail_url: None, kind: linea_core::youtube::ResultKind::Video, artists: Vec::new(), pair: None }
+        SearchResult { video_id: id.into(), title: title.into(), channel: channel.into(), duration_ms, thumbnail_url: None, kind: linea_core::youtube::ResultKind::Video, pair: None }
     }
 
     fn searched(results: Result<Vec<SearchResult>, SearchError>) -> (SearchedAudio, Arc<Fixed>) {

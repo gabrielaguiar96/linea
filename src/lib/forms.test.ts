@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { FIRST_SETTINGS, type Form, type FormButton, type PlayerView, type WindowSettings, formOf, hasClip, kept, press, sizeOf, twoColumnsOf } from "./forms";
+import { FIRST_SETTINGS, type Form, type FormButton, type WindowSettings, formOf, kept, press, recordingOf, sizeOf } from "./forms";
 import type { QueueItem } from "./state";
 
 const ROOM = { width: Infinity, height: Infinity };
@@ -32,22 +32,17 @@ describe("the window's forms", () => {
     };
     for (const [button, goes] of Object.entries(table) as [FormButton, [Form, Form, Form]][]) {
       for (const [i, form] of (["one", "two", "bar"] as const).entries()) {
-        for (const view of ["music", "video"] as PlayerView[]) {
-          const chosen = button === "music" || button === "video" ? button : view;
-          expect(press(button, { form, view, twoColumns: form !== "one" }), `${button} from ${form}, ${view}`).toEqual({ form: goes[i], view: chosen });
-        }
+        expect(press(button, { form, twoColumns: form !== "one" }), `${button} from ${form}`).toBe(goes[i]);
       }
     }
   });
 
-  test("the_clip_shows_only_where_there_is_one_and_the_choice_stays", () => {
-    expect([hasClip(null), hasClip(song), hasClip(clip), hasClip(item(null))]).toEqual([false, false, true, true]);
-    expect(hasClip({ ...song, pair: { videoId: "clip", kind: "video" } })).toBe(true);
-    expect(twoColumnsOf(clip, "video")).toBe("clip");
-    expect(twoColumnsOf(clip, "music")).toBe("cover");
-    expect(twoColumnsOf(song, "video")).toBe("cover");
-    // Another player's track.
-    expect(twoColumnsOf(null, "video")).toBe("cover");
+  test("the_recording_that_plays_is_the_other_one_than_its_pair_and_alone_is_as_its_picture", () => {
+    expect([song, clip, item(null)].map(recordingOf)).toEqual(["music", "video", "video"]);
+    expect(recordingOf({ ...song, pair: { videoId: "clip", kind: "video" } })).toBe("music");
+    expect(recordingOf({ ...clip, pair: { videoId: "song", kind: "song" } })).toBe("video");
+    // The pair says it, whatever the picture.
+    expect(recordingOf({ ...item(null), pair: { videoId: "clip", kind: "video" } })).toBe("music");
   });
 
   test("each_form_comes_back_at_its_own_size", () => {
