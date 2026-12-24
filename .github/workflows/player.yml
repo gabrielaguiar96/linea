@@ -156,7 +156,7 @@ jobs:
         env:
           LINEA_ALLOW_WINDOWS: "1"
         run: >-
-          env -u LINEA_YT_FAKE LINEA_E2E_HOME=1 LINEA_YTMUSIC_URL=http://127.0.0.1:17915
+          env -u LINEA_YT_FAKE LINEA_E2E_HOME=1 LINEA_YTMUSIC_STORED=1 LINEA_YTMUSIC_URL=http://127.0.0.1:17915
           bun scripts/run-app.ts bun test tests/e2e/home.e2e.test.ts
       - name: The opening end-to-end (its own apps, on the CI machine)
         timeout-minutes: 5

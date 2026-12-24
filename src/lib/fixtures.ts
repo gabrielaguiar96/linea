@@ -6,7 +6,7 @@
  * Só dev: entra por `?fixture=<nome>&tone=<tom>` na URL da janela.
  */
 
-import type { HomeItem, HomeState } from "../home/home";
+import type { HomeItem, HomeState, SignIn } from "../home/home";
 import { instrumentalDisplayLines } from "./instrumental";
 import type { PlayerStatus, QueueItem, SearchResult, SyncStatus } from "./state";
 
@@ -210,6 +210,8 @@ export type PfbFixture = {
   surface?: "oneColumn" | "twoColumn" | "dock" | "youtube" | "idle" | "home";
   /** O Início, sem rede. */
   home?: HomeState;
+  /** A folha do login sobre o Início. */
+  signIn?: SignIn;
   /** A letra tem tempo (padrão `true`); sem tempo, nenhuma linha fica destacada. */
   synced?: boolean;
   /** A sincronia pelo áudio em curso (o selo "Sincronizando", com o passo no rótulo); sem ela, nenhuma. */
@@ -515,6 +517,8 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "home-song": { ...HOME_BASE, name: "home-song", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true },
   "home-signed-in": { ...HOME_BASE, name: "home-signed-in", home: { ...HOME_SHELVES, signedIn: true } },
   "home-failed": { ...HOME_BASE, name: "home-failed", home: { ...HOME_SHELVES, shelves: [], error: "network" } },
+  "home-sheet": { ...HOME_BASE, name: "home-sheet", signIn: "opening" },
+  "home-sheet-failed": { ...HOME_BASE, name: "home-sheet-failed", signIn: "failed" },
   "home-loading": { ...HOME_BASE, name: "home-loading", home: { ...HOME_SHELVES, shelves: [] } },
   idle: { ...BASE, name: "idle", cover: null, title: "", artist: "", lines: [], hasTrack: false, surface: "idle" },
   /** Sem letra (tela 6, 320×528): a capa nítida no topo, os ícones sobre ela, e "Sem letra para esta música". */

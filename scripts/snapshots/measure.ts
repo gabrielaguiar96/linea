@@ -156,6 +156,8 @@ export const MARKED_BOXES = `(() => {
   const out = [];
   document.querySelectorAll("[data-contrast]").forEach((el, i) => {
     if (getComputedStyle(el).visibility !== "visible") return;
+    // What is under a modal sheet is dimmed on purpose, and partly covered: nobody reads it there.
+    if (el.closest("[inert]")) return;
     const rect = rectOf(el);
     if (!rect) return;
     const color = colorOf(el);
