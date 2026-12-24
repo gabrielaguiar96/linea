@@ -36,6 +36,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   is the covers' iTunes: the runners set `LINEA_ITUNES_URL` (control builds only) to `LINEA_LRCLIB_URL`.
   The app runs under Xvfb with its own D-Bus session and no sound server; drive it with
   `bun tools/linea-ctl.ts` (`state`, `fake`, `action`, `dom`, `wait`).
+  Both runners (`run-linux.sh`, `run-app.ts`) keep the app's whole log in `target/e2e-logs/` when the run fails or is
+  stopped, and with `LINEA_KEEP_LOG=1` always; the CI uploads that folder.
 - The real window, per mode, on Linux (the same `scripts/macos/capture-modes.sh` the Mac CI runs): `LINEA_HEADLESS_ONLY=1`
   makes `run-linux.sh` prepare the Xvfb, its D-Bus session and the environment and run the command
   without starting the app (the script starts its own, after its fakes). `run-linux.sh` also exports
@@ -142,7 +144,9 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
 
 - The same, for a song of Linea's own player: its audio comes from the page that plays it, as it loads
   (`src-tauri/src/ytmusic/audio.js` copies it, `audio.rs` says what it is worth, `crates/linea-sync/src/page.rs` has the
-  contract), beside yt-dlp's. Linux, with GStreamer's plugins (base, good, bad); the page is a local fake with a real
+  contract), beside yt-dlp's. A piece stays in the page until the next ask names what comes after it, so an answer that
+  is lost costs nothing: the same bytes are given again (`audio(load, n, at, ...)`). The page's own end is the track's
+  when the two are within 1.5 s (`LENGTH_MS` in `session/supply.rs`): the list's length is rounded to the second. Linux, with GStreamer's plugins (base, good, bad); the page is a local fake with a real
   media source:
   ```sh
   LINEA_E2E=1 LINEA_E2E_PAGE_AUDIO=1 LINEA_LRCLIB_URL=http://127.0.0.1:17910 \
