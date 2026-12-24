@@ -103,7 +103,7 @@ export const PLAIN_SYNC_FIXTURE: FakeLyrics = {
 
 /**
  * What the Mac captures play (`scripts/macos/capture-modes.sh`): the dark and the light cover's
- * tracks, the two YouTube test videos and the sync fixture without timing (the "Syncing to the
+ * tracks, the two of Linea's own player and the sync fixture without timing (the "Syncing to the
  * audio…" pill). Anything else, such as its "zzqx linea sem letra", is not found, which is the
  * no-lyrics capture.
  */
@@ -112,7 +112,7 @@ export const CAPTURE_TRACKS: FakeLyrics[] = [
   // THE_CURE keeps the generated PNG (base.e2e.test.ts looks for `data:image/png;base64,`).
   { ...THE_CURE, coverFile: "tests/fixtures/covers/dirty-wings.jpg" },
   { ...SHAKE_IT_OFF, coverFile: "tests/fixtures/covers/the-beautiful-machine.jpg" },
-  lineaE2ELyrics("Linea player one", 20),
+  lineaE2ELyrics("Linea player long", 120),
   lineaE2ELyrics("Linea player two", 20),
   PLAIN_SYNC_FIXTURE,
 ];

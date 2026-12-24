@@ -8,7 +8,7 @@
 // On macOS and Windows, `bun scripts/run-app.ts bun test tests/e2e/opening.e2e.test.ts` (CI only: windows).
 // Lines starting with `MEASURE` say how long each took from its start to the screen.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
@@ -47,8 +47,8 @@ let ports = FIRST_PORT;
 const apps: { stop: () => Promise<void> }[] = [];
 
 /** Starts an app that opens with `playing` (or, `paused`, left there with nobody at it), over the saved `settings` and YouTube `queue`. */
-function start(options: { playing?: FakeLyrics; paused?: boolean; settings?: object; queue?: object } = {}) {
-  const port = ports++;
+function start(options: { playing?: FakeLyrics; paused?: boolean; settings?: object; queue?: object; port?: number } = {}) {
+  const port = options.port ?? ports++;
   const bin = process.env.APP ?? process.env.LINEA_APP_BIN ?? join(import.meta.dir, `../../target/debug/linea${process.platform === "win32" ? ".exe" : ""}`);
   const config = mkdtempSync(join(tmpdir(), "linea-opening-config-"));
   const cache = mkdtempSync(join(tmpdir(), "linea-opening-cache-"));
@@ -71,7 +71,8 @@ function start(options: { playing?: FakeLyrics; paused?: boolean; settings?: obj
   };
   if (options.playing) env.LINEA_FAKE_TRACK = track(options.playing, !options.paused);
   const from = Date.now();
-  const app = Bun.spawn([bin], { env, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  const app = Bun.spawn([bin], { env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+  const said = new Response(app.stderr).text();
   const ctl = (...argv: string[]) => run(argv, { port }).catch(() => ({ code: -1, output: null }));
   const look = async () => {
     const out = await ctl("window");
@@ -103,7 +104,7 @@ function start(options: { playing?: FakeLyrics; paused?: boolean; settings?: obj
     // The page's processes let go of their files in the config a moment after the app (Windows).
     for (const dir of [config, cache]) expect(await until(async () => removed(dir), 20_000)).toBe(true);
   };
-  const opened = { ctl, look, answers, watch, stop, from };
+  const opened = { ctl, look, answers, watch, stop, from, port, config, said, process: app };
   apps.push(opened);
   return opened;
 }
@@ -372,5 +373,40 @@ describe.skipIf(!chosen)("the opening", () => {
     expect((await app.ctl("hold", "--end")).code).toBe(0);
     await Bun.sleep(WATCHED_MS);
     expect((await app.look())?.visible).toBe(false);
+  }, 2 * HANG);
+
+  // A control build that cannot take its control port ends at once and says why: alive, no one could drive it, and its
+  // runner would wait for it until its own limit.
+  test("an_app_whose_control_port_is_taken_ends_at_once", async () => {
+    const first = start();
+    expect(await first.answers()).toBe(true);
+    const second = start({ port: first.port });
+    expect(await Promise.race([second.process.exited, Bun.sleep(5_000).then(() => "still running")])).toBe(1);
+    expect(await second.said).toContain(`Linea cannot start: the control server cannot listen on 127.0.0.1:${first.port}`);
+    expect((await first.ctl("state")).code).toBe(0);
+  }, 2 * HANG);
+
+  // SIGTERM (the session's end on Linux, a `kill`) ends the app through its normal exit, which saves where the song was;
+  // the process exits with 143 by itself, not killed by the signal. Windows has none.
+  test.if(process.platform !== "win32")("a_sigterm_saves_the_position_and_exits_143", async () => {
+    const app = start();
+    expect(await app.answers()).toBe(true);
+    const playing = async () => (await app.ctl("state")).output as { positionMs: number | null; player: { status: { status: string } } | null } | null;
+    expect((await app.ctl("player", "add", "--id", "lineaplong1", "--title", "Linea player long", "--channel", "Linea E2E", "--duration", "120000")).code).toBe(0);
+    expect((await app.ctl("player", "play", "0")).code).toBe(0);
+    expect(await until(async () => ((now) => now?.player?.status.status === "playing" && (now.positionMs ?? 0) >= 2_000)(await playing()))).toBe(true);
+    const before = (await playing())!.positionMs!;
+    const readAt = Date.now();
+    app.process.kill("SIGTERM");
+    const code = await app.process.exited;
+    const elapsed = Date.now() - readAt;
+    console.log(`MEASURE sigterm ${process.platform}: exit ${code} (signal ${app.process.signalCode}) ${elapsed} ms after the signal`);
+    expect([code, app.process.signalCode]).toEqual([143, null]);
+    // `control::log::EXIT_LINE`: through the app's own exit, which an exit from the signal's thread never gets to.
+    expect((await app.said).split("\n")).toContain("linea: RunEvent::Exit");
+    const saved = JSON.parse(readFileSync(join(app.config, "queue.json"), "utf8")) as { current: number | null; positionMs: number; items: { videoId: string }[] };
+    expect(saved).toMatchObject({ current: 0, items: [{ videoId: "lineaplong1" }] });
+    expect(saved.positionMs).toBeGreaterThanOrEqual(before - 250);
+    expect(saved.positionMs).toBeLessThanOrEqual(before + elapsed + 1_000);
   }, 2 * HANG);
 });
