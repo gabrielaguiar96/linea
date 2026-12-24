@@ -153,6 +153,13 @@ struct Watched {
     last: (bool, bool),
 }
 
+impl Watched {
+    fn write(&mut self, reading: (bool, bool)) {
+        self.generation += 1;
+        self.last = normalized(reading);
+    }
+}
+
 impl Default for WindowWatch {
     /// The window starts visible (`tauri.conf.json`).
     fn default() -> Self {
@@ -172,9 +179,15 @@ impl WindowWatch {
 
     /// A path that hides or shows the window writes what it made it.
     pub fn set(&self, reading: (bool, bool)) {
+        self.lock().write(reading);
+    }
+
+    /// The same, from a path that took a while: not when another one wrote after `generation`, whose word is newer.
+    pub fn set_since(&self, generation: u64, reading: (bool, bool)) {
         let mut watched = self.lock();
-        watched.generation += 1;
-        watched.last = normalized(reading);
+        if watched.generation == generation {
+            watched.write(reading);
+        }
     }
 
     /// The ticker's `reading`, taken after `generation`: the transition to tell the player, if any.
@@ -198,11 +211,13 @@ pub fn note_reopened(context: &AppContext) {
 
 /// Hides the window through `hide_window`: the player stops first (and gives the clock back), and
 /// the ticker's reading becomes "hidden" only after the window is hidden. A tick in between reads
-/// the window still on screen, with the generation it had before: the write drops it.
+/// the window still on screen, with the generation it had before: the write drops it. A reopen that came while
+/// the window was hiding has the last word (`set_shown`), here too.
 pub fn note_hidden(context: &AppContext, hide_window: impl FnOnce()) {
+    let generation = context.window_watch.generation();
     context.player.hide();
     hide_window();
-    context.window_watch.set((false, false));
+    context.window_watch.set_since(generation, (false, false));
 }
 
 /// Creates `main` from its own `tauri.conf.json` entry (`"create": false`), so it keeps all the
