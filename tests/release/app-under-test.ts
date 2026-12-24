@@ -148,17 +148,21 @@ export class AppUnderTest {
     return existsSync(file) ? readFileSync(file, "utf8") : "";
   }
 
+  /** Ended, never asked to quit: with a new version ready, that would install it as all this goes away. */
   async teardown(): Promise<void> {
-    await ctl("quit").catch(() => undefined);
-    const from = Date.now();
-    while (this.running().length > 0 && Date.now() - from < 10_000) await Bun.sleep(200);
-    for (const pid of this.running()) {
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {
-        // gone meanwhile
+    await until("the app is ended", async () => {
+      const left = this.running();
+      for (const pid of left) {
+        try {
+          // (On Windows the web view's processes outlive the app for a while, with its folders open.)
+          if (platform === "win32") execFileSync("taskkill", ["/T", "/F", "/PID", String(pid)], { stdio: "ignore" });
+          else process.kill(pid, "SIGKILL");
+        } catch {
+          // gone meanwhile
+        }
       }
-    }
+      return left.length === 0;
+    }, 10_000);
     session(this.env, false);
     if (platform === "win32") {
       // `_?=`: it uninstalls from where it is, and is waited for.
