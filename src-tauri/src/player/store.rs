@@ -6,16 +6,16 @@ use std::path::{Path, PathBuf};
 
 use linea_core::player::Queue;
 
-use crate::settings::{config_dir, write_atomic};
+use crate::settings::write_atomic;
 
-/// `queue.json` in the config dir.
-pub fn queue_path() -> PathBuf {
-    config_dir().join("queue.json")
+/// The queue's file in the config dir.
+pub fn queue_path(config: &Path) -> PathBuf {
+    config.join("queue.json")
 }
 
 /// Where an older build saved the Data API key.
-pub fn legacy_key_path() -> PathBuf {
-    config_dir().join("youtube-api-key")
+pub fn legacy_key_path(config: &Path) -> PathBuf {
+    config.join("youtube-api-key")
 }
 
 /// The saved queue. No file, or one that cannot be read, is an empty queue. A file that is there

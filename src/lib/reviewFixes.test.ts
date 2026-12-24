@@ -9,7 +9,7 @@ import { progressAccessibilityValue } from "./transport";
 import { trackKey } from "./state";
 
 const wire = (over: Partial<WireState> = {}): WireState => ({
-  nowPlaying: { title: "the cure", artist: "Olivia Rodrigo" },
+  nowPlaying: { source: "mpris", title: "the cure", artist: "Olivia Rodrigo" },
   positionMs: 0,
   lyrics: { status: "found", origin: "lrclib", document: { synced: true, lines: [{ id: "l0", text: "a", timestampMs: 1000 }] } },
   activeLine: 0,
@@ -84,7 +84,7 @@ describe("review fixes", () => {
   test("F8: the track key changes with the track, not with the clock", () => {
     const a = applyState(initialView, wire());
     const later = applyState(a, wire({ positionMs: 5000 }));
-    const b = applyState(a, wire({ nowPlaying: { title: "vampire", artist: "Olivia Rodrigo" } }));
+    const b = applyState(a, wire({ nowPlaying: { source: "mpris", title: "vampire", artist: "Olivia Rodrigo" } }));
     expect(trackKey(later)).toBe(trackKey(a));
     expect(trackKey(b)).not.toBe(trackKey(a));
   });

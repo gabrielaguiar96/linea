@@ -240,6 +240,17 @@ mod tests {
         assert_eq!(route("DELETE", "/__linea_control/state", ""), Err(RouteError::NotFound));
     }
 
+    /// The CLI's report is the bridge's: the same body, and the same `take_report` with it.
+    #[test]
+    fn routes_a_report_of_the_extension() {
+        let body = r#"{"v":1,"tabId":7,"provider":"youtube","videoId":"lineaext001","sessionTitle":"t","sessionArtist":"a","positionMs":0,"positionAtMs":1,"playing":true,"ad":false,"pageVisible":true,"windowFocused":true,"hideCaptionsPref":true}"#;
+        let Ok(ControlRequest::ExtensionReport(report)) = route("POST", "/__linea_control/extension/report", body) else {
+            panic!("expected a report");
+        };
+        assert_eq!((report.tab_id, report.video_id.as_str()), (7, "lineaext001"));
+        assert!(matches!(route("POST", "/__linea_control/extension/report", "{}"), Err(RouteError::BadRequest(_))));
+    }
+
     #[test]
     fn invalid_body_is_bad_request() {
         assert!(matches!(route("POST", "/__linea_control/action", r#"{"action":"dance"}"#), Err(RouteError::BadRequest(_))));

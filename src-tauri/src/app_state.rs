@@ -1,11 +1,12 @@
 //! Wires the core (now-playing source, resolver, playback hub, audio sync) into the Tauri app.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use linea_core::artwork::{ArtworkProvider, ItunesArtwork};
 #[cfg(feature = "control")]
 use linea_core::artwork::ITUNES_SEARCH_URL;
+use linea_core::browser::{BrowserCell, EnrichedSource};
 use linea_core::lyrics::{LrclibProvider, LyricsCache, NetEaseProvider, Resolver};
 #[cfg(feature = "control")]
 use crate::control::local_audio::{sync_fetcher, AudioSlot};
@@ -24,6 +25,8 @@ use linea_sync::session::{self, SyncRequest, SyncUpdate};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc;
 
+use crate::bridge::preference::PreferenceStore;
+use crate::bridge::server::Served;
 use crate::player::store;
 use crate::player::window::WindowWatch;
 use crate::ytmusic::home::Home;
@@ -49,6 +52,8 @@ pub struct AppContext {
     pub home: Home,
     /// YouTube Music's search, in the system's language: the 🔍's (the sync has its own, `linea_sync::fetch::SearchedAudio`).
     pub youtube_music: YouTubeMusic,
+    /// What the browser's extension says, and what it may ask (`crate::bridge`).
+    pub bridge: Arc<Served>,
     /// The ticker's last reading of the window, shared with the paths that hide and show it.
     pub window_watch: WindowWatch,
     /// Driven only by the control CLI.
@@ -130,22 +135,22 @@ impl AppContext {
         let engine = Engine::start(app, ends.page.clone());
         let waits = engine.clone();
         let waits = Arc::new(move || waits.awaited());
-        Ok(Self::assemble(player_sink(app.clone(), engine.clone()), waits, store::queue_path(), store::legacy_key_path(), linea_media::system_source(), Some(engine), ends))
+        Ok(Self::assemble(player_sink(app.clone(), engine.clone()), waits, &crate::settings::config_dir(), linea_media::system_source(), Some(engine), ends))
     }
 
-    /// The context over `sink` and `waits` (`YouTubePlayer::whose_wait_is_told_to`), the queue file and the platform's `system` source. The saved queue
+    /// The context over `sink` and `waits` (`YouTubePlayer::whose_wait_is_told_to`), the files in `config` and the platform's `system` source. The saved queue
     /// is read once (an older build's Data API items without their metadata, written back) before
-    /// the player gets it, and the Data API key an older build saved at `legacy_key` is deleted.
+    /// the player gets it, and the Data API key an older build saved there is deleted.
     fn assemble(
         sink: Arc<dyn Fn(PlayerCommand) + Send + Sync>,
         waits: Arc<dyn Fn() + Send + Sync>,
-        queue_path: PathBuf,
-        legacy_key: PathBuf,
+        config: &Path,
         system: Option<Arc<dyn NowPlayingSource>>,
         engine: Option<Engine>,
         ends: PlayerEnds,
     ) -> Self {
-        store::drop_legacy_key(&legacy_key);
+        let queue_path = store::queue_path(config);
+        store::drop_legacy_key(&store::legacy_key_path(config));
         let queue = store::load_queue(&queue_path);
         let persist = Arc::new(move |queue: &Queue| {
             if let Err(error) = store::save_queue(&queue_path, queue) {
@@ -196,14 +201,18 @@ impl AppContext {
         let artwork: Arc<dyn ArtworkProvider> = Arc::new(ItunesArtwork::with_base_url(local_itunes().map_or(ITUNES_SEARCH_URL.to_string(), |url| format!("{url}/search"))));
         #[cfg(not(feature = "control"))]
         let artwork: Arc<dyn ArtworkProvider> = Arc::new(ItunesArtwork::default());
-        let options = HubOptions { artwork: Some(artwork), sync: Some(sync), player: Some(player.clone()), browser: None };
+        let browser = BrowserCell::default();
+        let options = HubOptions { artwork: Some(artwork), sync: Some(sync), player: Some(player.clone()), browser: Some(browser.clone()) };
+        // The router owns the clock and the buttons; what the browser says of its track is only for who follows it.
+        let followed = Arc::new(EnrichedSource::new(router.clone(), browser.clone()));
         Self {
-            hub: PlaybackHub::with_options(router.clone(), Arc::new(resolver), options),
+            hub: PlaybackHub::with_options(followed, Arc::new(resolver), options),
             router,
             player,
             engine,
             home: Home::new(linea_core::cache_root().join("home.json")),
             youtube_music,
+            bridge: Arc::new(Served::new(browser, PreferenceStore::open(config))),
             window_watch: WindowWatch::default(),
             #[cfg(feature = "control")]
             fake,
@@ -358,7 +367,6 @@ mod tests {
     use linea_sync::align::Word;
     use linea_sync::asr::AsrError;
     use linea_sync::fetch::{FetchError, SourceKind};
-    use std::path::Path;
     use tokio::sync::oneshot;
 
     /// A search that never ends, and no audio for any known video; `dropped` fires when the session
@@ -553,7 +561,7 @@ mod tests {
     /// The app's context over the files in `dir`, with no system source and a sink that drops every
     /// command.
     fn context_in(dir: &Path) -> AppContext {
-        AppContext::assemble(Arc::new(|_| {}), Arc::new(|| {}), dir.join("queue.json"), dir.join("youtube-api-key"), None, None, PlayerEnds::youtube(Storage::Person))
+        AppContext::assemble(Arc::new(|_| {}), Arc::new(|| {}), dir, None, None, PlayerEnds::youtube(Storage::Person))
     }
 
     /// An older build's Data API key, saved in the config dir, is deleted at startup, and nothing
@@ -669,7 +677,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let system = Arc::new(SystemPlayer::default());
         let source: Arc<dyn NowPlayingSource> = system.clone();
-        let context = AppContext::assemble(Arc::new(|_| {}), Arc::new(|| {}), dir.path().join("queue.json"), dir.path().join("youtube-api-key"), Some(source), None, PlayerEnds::youtube(Storage::Person));
+        let context = AppContext::assemble(Arc::new(|_| {}), Arc::new(|| {}), dir.path(), Some(source), None, PlayerEnds::youtube(Storage::Person));
         let play_system = || *system.playing.lock().unwrap() = true;
         let pauses = || system.acted.lock().unwrap().iter().filter(|action| **action == PlaybackAction::Pause).count();
 
@@ -833,8 +841,7 @@ mod tests {
         let next = AppContext::assemble(
             Arc::new(move |command| recorder.lock().unwrap().push(command)),
             Arc::new(|| {}),
-            dir.path().join("queue.json"),
-            dir.path().join("youtube-api-key"),
+            dir.path(),
             None,
             None,
             PlayerEnds::youtube(Storage::Person),

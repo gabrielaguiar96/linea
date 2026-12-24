@@ -1,0 +1,188 @@
+//! The bridge's server: two routes, each of them for the extension alone (`security`).
+use std::io::Read;
+use std::sync::Arc;
+use std::thread::JoinHandle;
+
+use linea_core::browser::{validate, BridgeStatus, BrowserCell, BrowserReport};
+use serde::{Deserialize, Serialize};
+use tiny_http::{Header, Request, Response, Server};
+
+use super::preference::{PreferenceStore, Preferences};
+use super::security::{check, Head, MAX_BODY_BYTES};
+
+/// What the tab that reported is told: whether the lyrics are on its video, and whether YouTube's own captions go meanwhile.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reply {
+    pub attached: bool,
+    pub hide_captions: bool,
+}
+
+/// What the bridge serves.
+pub struct Served {
+    pub cell: BrowserCell,
+    pub preferences: PreferenceStore,
+    /// The answer to a report, once the cell has it.
+    pub reply: Box<dyn Fn(&BrowserReport) -> Reply + Send + Sync>,
+}
+
+impl Served {
+    pub fn new(cell: BrowserCell, preferences: PreferenceStore) -> Self {
+        let told = cell.clone();
+        let reply = move |report: &BrowserReport| {
+            let attached = told.attached_to(report.tab_id);
+            Reply { attached, hide_captions: attached && report.hide_captions_pref }
+        };
+        Self { cell, preferences, reply: Box::new(reply) }
+    }
+}
+
+/// Serves until it is dropped.
+pub struct BridgeServer {
+    server: Arc<Server>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for BridgeServer {
+    fn drop(&mut self) {
+        self.server.unblock();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+#[cfg(test)]
+impl BridgeServer {
+    /// Its address, as the `Host` of a request names it.
+    pub fn host(&self) -> String {
+        self.server.server_addr().to_string()
+    }
+}
+
+/// Listens on `127.0.0.1:port`. `None`: something else has the port, the cell says so, and the app goes on without the
+/// extension.
+pub fn start(port: u16, served: Arc<Served>) -> Option<BridgeServer> {
+    let server = match Server::http(("127.0.0.1", port)) {
+        Ok(server) => Arc::new(server),
+        Err(error) => {
+            tracing::warn!(%error, port, "the browser's extension has no way in: the port is taken");
+            served.cell.set_bridge(BridgeStatus::PortBusy);
+            return None;
+        }
+    };
+    served.cell.set_bridge(BridgeStatus::On);
+    let (requests, host) = (server.clone(), server.server_addr().to_string());
+    let thread = std::thread::spawn(move || {
+        for request in requests.incoming_requests() {
+            answer(request, &host, &served);
+        }
+    });
+    Some(BridgeServer { server, thread: Some(thread) })
+}
+
+struct Answer {
+    status: u16,
+    body: String,
+    headers: Vec<(&'static str, String)>,
+}
+
+impl Answer {
+    fn refused(status: u16) -> Self {
+        Self { status, body: String::new(), headers: vec![] }
+    }
+}
+
+fn answer(mut request: Request, host: &str, served: &Served) {
+    let answer = respond(&mut request, host, served);
+    let mut response = Response::from_string(answer.body).with_status_code(answer.status);
+    // Tiny_http's own guess is plain text.
+    response = response.with_header(header("Content-Type", "application/json"));
+    for (name, value) in &answer.headers {
+        response = response.with_header(header(name, value));
+    }
+    let _ = request.respond(response);
+}
+
+fn header(name: &str, value: &str) -> Header {
+    Header::from_bytes(name, value).expect("a header of ours is ASCII")
+}
+
+/// The one header of that name; `None` too when there are two, which nobody honest sends.
+fn only<'a>(request: &'a Request, name: &'static str) -> Option<&'a str> {
+    let mut all = request.headers().iter().filter(|header| header.field.equiv(name));
+    all.next().filter(|_| all.next().is_none()).map(|header| header.value.as_str())
+}
+
+fn respond(request: &mut Request, host: &str, served: &Served) -> Answer {
+    let method = request.method().to_string();
+    let head = Head { method: &method, host: only(request, "Host"), origin: only(request, "Origin"), content_type: only(request, "Content-Type") };
+    let origin = match check(&head, host) {
+        Ok(origin) => origin,
+        Err(status) => return Answer::refused(status),
+    };
+    let route: fn(&[u8], &Served) -> Option<String> = match request.url() {
+        "/v1/report" => |body, served| to_json(&Told { ok: true, reply: take_report(serde_json::from_slice(body).ok()?, served)? }),
+        "/v1/preferences" => |body, served| to_json(&preferences(serde_json::from_slice(body).ok()?, &served.preferences)),
+        _ => return Answer::refused(404),
+    };
+    let allowed = ("Access-Control-Allow-Origin", origin.to_string());
+    match method.as_str() {
+        "OPTIONS" => {
+            let headers = vec![
+                allowed,
+                ("Access-Control-Allow-Methods", "POST".into()),
+                ("Access-Control-Allow-Headers", "content-type".into()),
+                // What a browser asks before a page's request goes to this very machine.
+                ("Access-Control-Allow-Private-Network", "true".into()),
+            ];
+            Answer { status: 204, body: String::new(), headers }
+        }
+        "POST" => {
+            let mut body = Vec::new();
+            // Read, and not believed: a body need not say its length.
+            let read = request.as_reader().take(MAX_BODY_BYTES as u64 + 1).read_to_end(&mut body);
+            if read.is_err() || body.len() > MAX_BODY_BYTES {
+                return Answer { headers: vec![allowed], ..Answer::refused(413) };
+            }
+            match route(&body, served) {
+                Some(body) => Answer { status: 200, body, headers: vec![allowed] },
+                None => Answer { headers: vec![allowed], ..Answer::refused(422) },
+            }
+        }
+        _ => Answer::refused(404),
+    }
+}
+
+fn to_json(value: &impl Serialize) -> Option<String> {
+    serde_json::to_string(value).ok()
+}
+
+#[derive(Serialize)]
+struct Told {
+    ok: bool,
+    #[serde(flatten)]
+    reply: Reply,
+}
+
+/// A tab's report, from the bridge or from the control CLI. `None`: not one.
+pub fn take_report(report: BrowserReport, served: &Served) -> Option<Reply> {
+    validate(&report).ok()?;
+    served.cell.accept(report.clone());
+    Some((served.reply)(&report))
+}
+
+/// `{}` only asks.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Asked {
+    #[serde(default)]
+    attach_to_video: Option<bool>,
+}
+
+fn preferences(asked: Asked, store: &PreferenceStore) -> Preferences {
+    if let Some(attach_to_video) = asked.attach_to_video {
+        store.set(Preferences { attach_to_video });
+    }
+    store.get()
+}

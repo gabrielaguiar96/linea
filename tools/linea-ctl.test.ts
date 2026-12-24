@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { isAbsolute, resolve } from "node:path";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
 import { buildRequest, run } from "./linea-ctl";
 
 describe("buildRequest", () => {
@@ -42,6 +44,14 @@ describe("buildRequest", () => {
     expect(buildRequest(["click", "[data-action=playPause]"])).toEqual({ method: "POST", path: "/__linea_control/click", body: { selector: "[data-action=playPause]" } });
     expect(() => buildRequest(["click"])).toThrow();
     expect(buildRequest(["eval", "window.innerWidth"]).body).toEqual({ expression: "window.innerWidth" });
+  });
+
+  test("extension report sends the file as it is", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "linea-ctl-")), "report.json");
+    await Bun.write(file, JSON.stringify({ v: 1, tabId: 7 }));
+    expect(buildRequest(["extension", "report", file])).toEqual({ method: "POST", path: "/__linea_control/extension/report", body: { v: 1, tabId: 7 } });
+    expect(() => buildRequest(["extension", "report"])).toThrow();
+    expect(() => buildRequest(["extension"])).toThrow();
   });
 
   test("window --drag resizes with the button held", () => {
@@ -170,7 +180,7 @@ describe("run", () => {
       port: 0,
       async fetch(req) {
         seen.push({ method: req.method, path: new URL(req.url).pathname, body: await req.text() });
-        if (new URL(req.url).pathname.endsWith("/state")) return Response.json({ lyrics: { status }, player: { status: { status: player } } });
+        if (new URL(req.url).pathname.endsWith("/state")) return Response.json({ lyrics: { status }, player: { status: { status: player } }, browser: { attached: false } });
         return new Response(null, { status: 204 });
       },
     });
@@ -194,6 +204,13 @@ describe("run", () => {
     serve("loading");
     const out = await run(["wait", "--state", "found", "--timeout", "300"], { port: server!.port! });
     expect(out.code).toBe(1);
+  });
+
+  test("wait --attached follows the lyrics' place on the browser's video", async () => {
+    serve("found");
+    const wait = (to: string) => run(["wait", "--attached", to, "--timeout", "300"], { port: server!.port! });
+    expect([(await wait("false")).code, (await wait("true")).code]).toEqual([0, 1]);
+    expect(wait("maybe")).rejects.toThrow("--attached takes true or false");
   });
 
   test("wait --player follows the player's status", async () => {

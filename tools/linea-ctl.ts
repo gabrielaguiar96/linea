@@ -20,6 +20,10 @@
 //   linea-ctl eval EXPRESSION        (debugging: the value as a string)
 //   linea-ctl wait --state found|not-found|retrying|loading|idle [--timeout MS]
 //   linea-ctl wait --player playing|paused|ended|idle|failed [--timeout MS]
+//   linea-ctl wait --attached true|false [--timeout MS]
+//     (whether the lyrics' window is on the browser's video)
+//   linea-ctl extension report FILE|-
+//     (what the browser's extension says of a tab, as JSON, `-` for stdin)
 //   linea-ctl home                    (what the Home is made of, in YouTube Music's type names and counts: no title,
 //     name nor id)
 //   linea-ctl player search QUERY
@@ -41,6 +45,7 @@
 //
 // Port: $LINEA_CONTROL_PORT (default 17900).
 
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const PREFIX = "/__linea_control/";
@@ -159,6 +164,11 @@ export function buildRequest(argv: string[]): ControlRequest {
       return { method: "GET", path: `${PREFIX}dom` };
     case "home":
       return { method: "GET", path: `${PREFIX}home` };
+    case "extension": {
+      const [sub, file] = rest;
+      if (sub !== "report" || !file) throw new Error("extension takes report FILE, or report - for stdin");
+      return { method: "POST", path: `${PREFIX}extension/report`, body: JSON.parse(readFileSync(file === "-" ? 0 : file, "utf8")) };
+    }
     case "player":
       return playerRequest(rest);
     case "window": {
@@ -271,14 +281,18 @@ const LOOK_AGAIN_MS = 1_000;
 export async function run(argv: string[], opts: { port: number }): Promise<{ code: number; output: unknown }> {
   if (argv[0] === "wait") {
     const f = flags(argv.slice(1));
-    // `--player STATUS` waits for the player's status; `--state STATUS` for the lyrics'.
+    // `--player STATUS` waits for the player's status, `--attached` for the window's place, `--state STATUS` for the lyrics'.
     const player = typeof f.player === "string" ? f.player : null;
     if (player !== null && !PLAYER_STATUSES.includes(player)) throw new Error(`--player takes ${PLAYER_STATUSES.join("|")}`);
-    const want = player ?? required(f, "state");
-    const reached = (state: unknown) =>
-      player !== null
-        ? (state as { player?: { status?: { status?: string } } | null })?.player?.status?.status === want
-        : (state as { lyrics?: { status?: string } })?.lyrics?.status === want;
+    const attached = f.attached;
+    if (attached !== undefined && attached !== "true" && attached !== "false") throw new Error("--attached takes true or false");
+    const want = player ?? attached ?? required(f, "state");
+    type Seen = { player?: { status?: { status?: string } }; browser?: { attached?: boolean }; lyrics?: { status?: string } } | null;
+    const reached = (state: unknown) => {
+      const seen = state as Seen;
+      if (player !== null) return seen?.player?.status?.status === want;
+      return attached !== undefined ? String(seen?.browser?.attached) === want : seen?.lyrics?.status === want;
+    };
     const timeout = Number(typeof f.timeout === "string" ? f.timeout : 10_000);
     const deadline = Date.now() + timeout;
     let last: unknown = null;
@@ -291,7 +305,7 @@ export async function run(argv: string[], opts: { port: number }): Promise<{ cod
       }
       await Bun.sleep(100);
     }
-    return { code: 1, output: { error: `timeout waiting for ${want}`, last } };
+    return { code: 1, output: { error: `timeout waiting for ${attached === undefined ? want : `attached ${want}`}`, last } };
   }
   if (argv[0] === "player" && argv[1] === "look") {
     const read = async () => {
