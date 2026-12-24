@@ -997,12 +997,28 @@ async fn the_probe_reads_the_startup_log_and_stops_the_build() {
     assert_eq!(choose_backend(&log), Backend::Vulkan);
 }
 
+// --- the Mac's binary ---
+
+/// The app says where its binary is; an error names that place and no variable of the environment.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_missing_mac_binary_names_its_path() {
+    let cache = tempfile::tempdir().unwrap();
+    let absent = cache.path().join("crispasr");
+    let error = ensure_crispasr(cache.path(), Backend::Cpu, Some(&absent)).await.unwrap_err();
+    assert!(matches!(&error, AsrError::NoMacBinary(Some(path)) if *path == absent), "{error:?}");
+    assert_eq!(error.to_string(), format!("the CrispASR binary is missing: {}", absent.display()));
+    let error = ensure_crispasr(cache.path(), Backend::Cpu, None).await.unwrap_err();
+    assert!(matches!(error, AsrError::NoMacBinary(None)), "{error:?}");
+    assert_eq!(error.to_string(), "no CrispASR binary for this Mac");
+}
+
 // --- on-demand server ---
 
 #[tokio::test]
 async fn the_on_demand_server_starts_nothing_until_asked() {
     let cache = tempfile::tempdir().unwrap();
-    let _server = OnDemandServer::new(cache.path().to_path_buf());
+    let _server = OnDemandServer::new(cache.path().to_path_buf(), None);
     assert_eq!(std::fs::read_dir(cache.path()).unwrap().count(), 0, "no model, no binary, no server");
 }
 
@@ -1011,7 +1027,7 @@ async fn a_failed_server_start_is_the_error_of_that_chunk_and_the_next_one_tries
     let cache = tempfile::tempdir().unwrap();
     // `<cache>/models` is a file: the model cannot be provisioned, without any network.
     std::fs::write(cache.path().join("models"), b"not a directory").unwrap();
-    let server = OnDemandServer::new(cache.path().to_path_buf());
+    let server = OnDemandServer::new(cache.path().to_path_buf(), None);
     assert!(matches!(server.transcribe(vec![], "en").await, Err(AsrError::Io(_))));
     assert!(matches!(server.transcribe(vec![], "en").await, Err(AsrError::Io(_))), "still unstarted, tried again");
 }

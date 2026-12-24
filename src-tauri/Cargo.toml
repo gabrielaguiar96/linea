@@ -27,14 +27,15 @@ async-trait = "0.1"
 base64 = "0.23"
 sha2 = "0.10"
 tracing = "0.1"
+# The app's log, on stderr (log.rs).
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 directories = "6"
 sys-locale = "0.3"
 tokio = { version = "1", features = ["fs", "macros", "rt", "signal", "sync", "time"] }
 # Links of the YouTube Music page (an ad's, the sign-in's help) open in the system browser.
 tauri-plugin-opener = "2"
-# Control builds only: the control endpoint (control::server), and the e2e's app.log (control::log).
+# Control builds only: the control endpoint (control::server).
 tiny_http = { version = "0.12", optional = true }
-tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"], optional = true }
 
 # How the YouTube Music page is drawn over Linea's (ytmusic::native), and in control builds the test's `window.open`
 # from that page, which comes from no gesture and must reach `on_new_window` (WebKitGTK blocks it by default,
@@ -61,6 +62,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shel
 
 [features]
 # Control CLI (spec 7.4): development builds only, never in release.
-control = ["dep:tiny_http", "dep:tracing-subscriber", "objc2-app-kit/NSApplication", "objc2-foundation/NSNotification", "objc2-foundation/NSOperation", "objc2-foundation/block2"]
+control = ["dep:tiny_http", "objc2-app-kit/NSApplication", "objc2-foundation/NSNotification", "objc2-foundation/NSOperation", "objc2-foundation/block2"]
 [dev-dependencies]
 tempfile = "3"

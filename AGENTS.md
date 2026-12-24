@@ -224,7 +224,7 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   (`scripts/ports.test.ts`). Outside the seams, images come only from `*.mzstatic.com` (covers, kept
   on disk) and `i.ytimg.com`, `yt3.googleusercontent.com`, `lh3.googleusercontent.com`, `yt3.ggpht.com`,
   `music.youtube.com` and `www.gstatic.com` (a video's thumbnail, a song's square art, an album's or a playlist's: never on disk, and
-  only what is an image), `crates/linea-core/src/artwork/data_url.rs`. A control build logs to stderr (`src-tauri/src/control/log.rs`: the track's pipeline
+  only what is an image), `crates/linea-core/src/artwork/data_url.rs`. A control build logs to stderr (`src-tauri/src/log.rs`: the track's pipeline
   and the system player's reports at info, the rest at warn, so a warning is a real problem), which
   every runner keeps as the app's `app.log`. The control CLI drives the
   player: `player search | add | choose | play | remove | move | clear | open | leave | autoplay | page | sheet | look | crash | audio`,

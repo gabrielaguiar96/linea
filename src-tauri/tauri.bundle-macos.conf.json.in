@@ -1,0 +1,12 @@
+{
+  "bundle": {
+    "externalBin": ["binaries/crispasr"],
+    "macOS": {
+      "signingIdentity": "@IDENTITY@",
+      "frameworks": ["@ADAPTER@/MediaRemoteAdapter.framework"],
+      "files": {
+        "Resources/mediaremote-adapter.pl": "@ADAPTER@/mediaremote-adapter.pl"
+      }
+    }
+  }
+}

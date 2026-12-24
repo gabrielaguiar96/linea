@@ -20,7 +20,7 @@
 // LINEA_E2E_SHOTS=<dir> (Linux): the clip beside the lyrics and above them, with the search and the queue, captured from the virtual screen.
 // Lines starting with `MEASURE` are the per-OS numbers the plan records (embed.md, heranca.md). The
 // sync's own lines (each step's time, each chunk's, why a session ended) come from the control
-// build's app.log (src-tauri/src/control/log.rs), in `$LINEA_CACHE_DIR/app.log` on every runner.
+// build's app.log (src-tauri/src/log.rs), in `$LINEA_CACHE_DIR/app.log` on every runner.
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readlinkSync } from "node:fs";
 import { join, resolve } from "node:path";

@@ -91,13 +91,22 @@ describe("release guard", () => {
   // What the release reads from the environment: where its folders are, and nothing else.
   test("every_seam_is_forbidden", () => {
     const own = ["LINEA_CONFIG_DIR", "LINEA_CACHE_DIR"];
-    // Until the app takes them from its own bundle (plan 8, task 2).
-    const pending = ["LINEA_MEDIAREMOTE_DIR", "LINEA_CRISPASR_BIN"];
     const sources = ["src-tauri/src", ...readdirSync(join(ROOT, "crates")).map((name) => `crates/${name}/src`)].flatMap(under);
     const code = sources.filter((file) => file.endsWith(".rs") && !/\/tests?(\.rs$|\/)/.test(file));
     const seams = new Set(code.flatMap((file) => [...read(file).matchAll(/"(LINEA_[A-Z0-9_]+)"/g)].map((match) => match[1])));
     expect(seams).toContain("LINEA_YTMUSIC_URL");
-    expect([...seams].filter((name) => !forbidden.includes(name) && !own.includes(name) && !pending.includes(name))).toEqual([]);
+    expect([...seams].filter((name) => !forbidden.includes(name) && !own.includes(name))).toEqual([]);
+  });
+
+  // The app says where its helpers are (src-tauri/src/helpers.rs), by the kind of build.
+  test("libraries_read_no_environment", () => {
+    const files = readdirSync(join(ROOT, "crates")).flatMap((name) => under(`crates/${name}/src`)).filter((file) => file.endsWith(".rs"));
+    expect(files.filter((file) => /LINEA_(MEDIAREMOTE_DIR|CRISPASR_BIN|LLAMA_BIN)/.test(read(file)))).toEqual([]);
+  });
+
+  test("one_subscriber_in_every_build", () => {
+    const files = under("src-tauri/src").filter((file) => file.endsWith(".rs") && read(file).includes("set_global_default"));
+    expect(files).toEqual(["src-tauri/src/log.rs"]);
   });
 
   test("one_list_of_forbidden_strings", () => {

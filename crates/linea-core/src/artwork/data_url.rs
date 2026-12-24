@@ -162,7 +162,7 @@ pub(crate) async fn fetch_data_url(url: &str, dir: &Path, kind: ImageKind) -> Re
             }
         }
     }
-    let http = |e: reqwest::Error| ArtworkFetchError::Http(e.to_string());
+    let http = |e: reqwest::Error| ArtworkFetchError::Http(e.without_url().to_string());
     // No redirects: a hop would land on a host `allowed` never saw.
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(8))

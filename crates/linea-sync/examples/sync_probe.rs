@@ -124,12 +124,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
     );
     let ytdlp = Arc::new(YtDlp::new(&cache).await?);
 
+    let mac_binary = std::env::var_os("LINEA_CRISPASR_BIN").map(PathBuf::from);
     let warm = if first_use {
         None
     } else {
         let model = ensure_model(&cache, |_| {}).await?;
         let at = Instant::now();
-        let server = start_for_machine(&cache, model).await?;
+        let server = start_for_machine(&cache, model, mac_binary.as_deref()).await?;
         let devices: Vec<String> = server.log_tail().await.lines().filter(|l| l.contains("ggml_vulkan: 0") || l.contains(", backend ")).map(String::from).collect();
         println!("  server ready in {} ms before the session, {devices:?}", at.elapsed().as_millis());
         Some(server)
@@ -137,7 +138,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let started = Instant::now();
     // Starts nothing until its first chunk, so it is only ever started in first-use mode.
-    let lazy = Arc::new(OnDemandServer::new(cache.clone()));
+    let lazy = Arc::new(OnDemandServer::new(cache.clone(), mac_binary));
     let asr: Arc<dyn Transcriber> = match warm {
         Some(server) => Arc::new(server),
         None => lazy.clone(),

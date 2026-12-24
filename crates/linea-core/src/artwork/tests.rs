@@ -115,6 +115,14 @@ async fn data_url_refuses_before_any_download() {
     assert_eq!(refused.to_string(), "no picture is taken from evil.example", "the host alone");
 }
 
+/// The error reaches the log (`artwork_data_url` of the app), and a picture's address says what plays.
+#[tokio::test]
+async fn a_failed_download_never_says_the_address() {
+    let dir = tempfile::tempdir().unwrap();
+    let Err(ArtworkFetchError::Http(error)) = fetch_data_url("http://127.0.0.1:1/vi/a-video/hq.jpg", dir.path(), ImageKind::Cover).await else { panic!("nothing answers there") };
+    assert!(!error.contains("a-video") && !error.contains("127.0.0.1"), "{error}");
+}
+
 /// A local server answering every request with `head` + `body` as given (status line included).
 async fn serve_raw(head: String, body: Vec<u8>) -> String {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

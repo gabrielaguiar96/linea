@@ -1,0 +1,109 @@
+# The packages a person downloads, built and looked at from the inside. Nothing here publishes one.
+name: package
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/macos/**
+      - scripts/release/**
+      - src-tauri/tauri*.json*
+      - src-tauri/Entitlements.plist
+      - src-tauri/Cargo.toml
+      - src-tauri/src/helpers.rs
+      - src-tauri/src/log.rs
+      - crates/linea-media/src/mediaremote/**
+      - .github/workflows/package.yml
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  package-macos:
+    runs-on: macos-15
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      # The same key as asr.yml's: one build of the pinned commit serves both.
+      - id: crispasr
+        uses: actions/cache@v5
+        with:
+          path: crispasr-build/crispasr
+          key: crispasr-macos-328e046a018610c4ac0354b1cc0d6fe2a9694f8e-${{ hashFiles('scripts/macos/build-crispasr.sh') }}
+      - name: Build CrispASR (Metal, ~6 min)
+        if: steps.crispasr.outputs.cache-hit != 'true'
+        run: sh scripts/macos/build-crispasr.sh "$GITHUB_WORKSPACE/crispasr-build"
+      - name: The helpers, and the config that puts them in the bundle
+        run: |
+          config="$(sh scripts/macos/stage-bundle.sh "$RUNNER_TEMP/stage" --crispasr "$GITHUB_WORKSPACE/crispasr-build/crispasr")"
+          echo "BUNDLE_CONFIG=$config" >> "$GITHUB_ENV"
+      - name: The app and the .dmg
+        run: bunx tauri build --target aarch64-apple-darwin --bundles app,dmg --config "$BUNDLE_CONFIG"
+      - name: What the package must be
+        run: |
+          bundle=target/aarch64-apple-darwin/release/bundle
+          sh scripts/release/verify-macos.sh "$bundle/macos/Linea.app" "$(ls "$bundle"/dmg/Linea_*.dmg)"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: linea-macos-dmg
+          path: target/aarch64-apple-darwin/release/bundle/dmg/Linea_*.dmg
+          compression-level: 0
+          retention-days: 7
+      # The only place where the release's own tests run on a Mac (ui.yml has the control build's).
+      - run: cargo test -p linea
+      # A release has no seam to send its Home to a fake page: this machine reaches neither YouTube Music nor Google's sign-in.
+      - name: The release finds its helpers inside the .app
+        run: |
+          echo "127.0.0.1 music.youtube.com accounts.google.com" | sudo tee -a /etc/hosts >/dev/null
+          app="$PWD/target/aarch64-apple-darwin/release/bundle/macos/Linea.app"
+          LINEA_CONFIG_DIR="$RUNNER_TEMP/release-config" LINEA_CACHE_DIR="$RUNNER_TEMP/release-cache" \
+            "$app/Contents/MacOS/linea" 2> release.txt &
+          pid=$!
+          sleep 15
+          cat release.txt
+          kill -TERM "$pid"
+          code=0; wait "$pid" || code=$?
+          test "$code" = 143
+          grep -F "mediaremote adapter: $app/Contents/Frameworks/MediaRemoteAdapter.framework" release.txt
+          ! grep -F "no system source" release.txt
+      # What the system calls the page of an app that comes in an .app, which target/debug/linea never was.
+      - name: Linea still knows its own page from inside an .app
+        env:
+          LINEA_ALLOW_WINDOWS: "1"
+          LINEA_E2E: "1"
+          LINEA_E2E_YTMUSIC: "1"
+          LINEA_E2E_SYSTEM: "1"
+          LINEA_YTMUSIC_STORED: "1"
+          LINEA_YTMUSIC_URL: http://127.0.0.1:17915
+          LINEA_LRCLIB_URL: http://127.0.0.1:17913
+          LINEA_NETEASE_URL: http://127.0.0.1:17913
+          LINEA_INNERTUBE_URL: http://127.0.0.1:17914
+        run: |
+          bunx tauri build --debug --features control --target aarch64-apple-darwin --bundles app --config "$BUNDLE_CONFIG"
+          cargo build -p linea-media --example probe
+          LINEA_MEDIAREMOTE_DIR="$RUNNER_TEMP/stage/adapter" \
+            LINEA_APP_BIN="$PWD/target/aarch64-apple-darwin/debug/bundle/macos/Linea.app/Contents/MacOS/linea" \
+            bun scripts/run-app.ts bun test tests/e2e/ytmusic.e2e.test.ts
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: package-macos-app-logs
+          path: |
+            target/e2e-logs
+            release.txt
+          if-no-files-found: ignore
+          retention-days: 14
