@@ -123,10 +123,11 @@ impl Reader {
     pub fn read(&mut self, page: &Snapshot, load_id: Option<u64>, now_ms: u64) -> Reading {
         let gone = page.ready && load_id.is_some() && load_id != page.song.as_ref().map(|song| song.load_id);
         if gone {
-            *self = Reader::default(); // another document counts from nothing
+            *self = Reader::default(); // another document counts from nothing, and says nothing of the load
+            return Reading { gone, ..Reading::default() };
         }
         Reading {
-            gone,
+            gone: false,
             report: page.song.as_ref().and_then(|song| self.report(song, page.at_ms)),
             again: page.again.and(page.song.as_ref()).map(|song| song.load_id),
             failure: self.failure(page, now_ms),
@@ -161,8 +162,8 @@ impl Reader {
     fn failure(&mut self, page: &Snapshot, now_ms: u64) -> Option<Failure> {
         let waiting = match &page.song {
             _ if !page.ready => Some(Waiting::NoPlayer),
-            // The page says "unstarted" of an ad only until its media first plays.
-            Some(song) if state(song.state) == if song.ad { ReportedState::Unstarted } else { ReportedState::Buffering } => Some(Waiting::Buffering { load_id: song.load_id }),
+            // Of an ad, "unstarted" is its media until it first plays; of a song, the page asks for it again (`again`).
+            Some(song) if state(song.state) == ReportedState::Buffering || (song.ad && state(song.state) == ReportedState::Unstarted) => Some(Waiting::Buffering { load_id: song.load_id }),
             _ => None,
         };
         let since = match self.waiting {
@@ -318,8 +319,17 @@ pub(super) mod tests {
         assert!(!gone(&bare(true), None), "nothing was asked of it, or it was stopped");
         assert!(!gone(&snapshot(), None));
         assert!(!gone(&snapshot(), Some(7)));
-        assert!(gone(&snapshot(), Some(8)));
-        assert_eq!(Reader::default().read(&bare(true), Some(7), 0), Reading { gone: true, ..Reading::default() }, "and that is all there is to it");
+        // And that is all there is to it, whatever the page still says of a load before.
+        let just_gone = Reading { gone: true, ..Reading::default() };
+        let mut reader = Reader::default();
+        assert_eq!(reader.read(&bare(true), Some(7), 0), just_gone);
+        for (again, gave_up, state, status) in [(None, None, 1, None), (Some(Again::Stopped), None, -1, None), (None, Some(Again::Refused), 3, None), (None, Some(Again::Replaced), -1, Some("ERROR"))] {
+            let old = with(|page, song| (page.again, page.gave_up, song.state, song.status, song.failures) = (again, gave_up, state, status.map(Into::into), 1));
+            for now_ms in [0, 2 * STALLED_MS] {
+                assert_eq!(reader.read(&old, Some(8), now_ms), just_gone, "{old:?}");
+            }
+            assert_eq!((reader.told, reader.waiting), Default::default(), "nor is any of it remembered");
+        }
     }
 
     #[test]
@@ -409,7 +419,7 @@ pub(super) mod tests {
         let buffers = |online| with(|page, song| (page.online, song.state) = (online, 3));
         assert_eq!(fails(&buffers(true)), Some((STALLED_MS, Failure::Offline)));
         assert_eq!(fails(&buffers(false)), Some((STALLED_OFFLINE_MS, Failure::Offline)));
-        assert_eq!(fails(&with(|page, song| (page.online, song.state, song.ad) = (false, 3, true))), None, "an ad's buffering is the ad's");
+        assert_eq!(fails(&with(|page, song| (page.online, song.state, song.ad) = (false, 3, true))), Some((STALLED_OFFLINE_MS, Failure::Offline)), "an ad that stops coming");
         assert_eq!(fails(&with(|_, song| (song.state, song.ad) = (-1, true))), Some((STALLED_MS, Failure::Offline)), "an ad that never comes");
         for state in [-1, 0, 1, 2, 5] {
             assert_eq!(fails(&with(|page, song| (page.online, song.state) = (false, state))), None, "{state}: what is there plays on");
