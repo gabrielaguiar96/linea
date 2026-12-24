@@ -278,7 +278,7 @@ describe("its server", () => {
     await expect(early).rejects.toThrow();
     await Bun.sleep(400);
     const own = await (await post("/youtubei/v1/browse", { browseId: "FEmusic_home" }, { cookie })).json();
-    expect(homeOf(own)).toHaveLength(4);
+    expect(homeOf(own)).toHaveLength(5);
     expect(JSON.stringify(own.responseContext)).toContain('"logged_in","value":"1"');
     expect(fake.calls().filter((call) => call.endpoint === "browse").map((call) => call.signedIn)).toEqual([false, true, true]);
   });

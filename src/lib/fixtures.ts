@@ -384,6 +384,7 @@ const HOME_SHELVES: HomeState = {
   more: false,
   error: null,
   stillIn: false,
+  parts: [],
   shelves: [
     {
       title: "Escolhas rápidas",
@@ -406,6 +407,8 @@ const HOME_SHELVES: HomeState = {
     },
   ],
 };
+/** What an account's Home opens with: its cards have a title alone. */
+const HOME_GRID = { title: "Seleção rápida", items: HOME_SHELVES.shelves[0].items.map((item) => ({ ...item, detail: "" })) };
 const HOME_BASE: Omit<PfbFixture, "name"> = { ...BASE, cover: null, title: "", artist: "", lines: [], hasTrack: false, surface: "home", home: HOME_SHELVES };
 
 export const PFB_FIXTURES: Record<string, PfbFixture> = {
@@ -518,8 +521,22 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   home: { ...HOME_BASE, name: "home" },
   "home-song": { ...HOME_BASE, name: "home-song", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true },
   "home-signed-in": { ...HOME_BASE, name: "home-signed-in", home: { ...HOME_SHELVES, signedIn: true } },
+  "home-grid": { ...HOME_BASE, name: "home-grid", home: { ...HOME_SHELVES, signedIn: true, shelves: [HOME_GRID, ...HOME_SHELVES.shelves] } },
   "home-found": { ...HOME_BASE, name: "home-found", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true, home: { ...HOME_SHELVES, search: { query: "josh woodward", results: YT_RESULTS } } },
   "home-found-nothing": { ...HOME_BASE, name: "home-found-nothing", home: { ...HOME_SHELVES, search: { query: "xqzvk", results: [] } } },
+  "home-short": {
+    ...HOME_BASE,
+    name: "home-short",
+    home: {
+      ...HOME_SHELVES,
+      signedIn: true,
+      shelves: [
+        { title: "Do seu gosto", items: [HOME_ITEM("RDlinea", "Meu mix", COVERS.addressedToTheStars, "Mix")] },
+        { title: "Retrospectivas do ano que passou", items: [HOME_ITEM("PLa", "2026", COVERS.light, ""), HOME_ITEM("PLb", "2025", null, ""), HOME_ITEM("PLc", "2024", COVERS.perAspera, "")] },
+        ...HOME_SHELVES.shelves,
+      ],
+    },
+  },
   "home-still-in": { ...HOME_BASE, name: "home-still-in", home: { ...HOME_SHELVES, signedIn: true, stillIn: true } },
   "home-failed": { ...HOME_BASE, name: "home-failed", home: { ...HOME_SHELVES, shelves: [], error: "network" } },
   "home-sheet": { ...HOME_BASE, name: "home-sheet", signIn: "opening" },

@@ -18,7 +18,7 @@
   import Card from "./Card.svelte";
   import Invite from "./Invite.svelte";
   import SearchField from "./SearchField.svelte";
-  import { adBox, arrowTo, coversIn, HOME, type HomeItem, type HomeState, homeShows, homeTitle, isSearch, keyOf } from "./home";
+  import { adBox, arrowTo, coversIn, HOME, type HomeItem, type HomeState, homeShows, homeTitle, isSearch, keyOf, rowsOf } from "./home";
 
   /**
    * Linea's Home: shelves of covers, as YouTube Music gives them (`ytmusic/home.rs`), under the window's bar. Pressing one
@@ -73,6 +73,9 @@
   const above = $derived((song ? HOME.bar : 0) + 16 + (page.ad && song ? adAt.height + HOME.ad.margin : 0));
   const shows = $derived.by(() => (homeShows(home) === "failed" && again ? "loading" : homeShows(home)));
   const covers = $derived(coversIn(width));
+  const rows = $derived(home ? rowsOf(home.shelves.map((shelf) => shelf.items.length), home.parts, covers) : []);
+  /** How many cards the first `shelves` of a row have. */
+  const cards = (row: number[], shelves = row.length) => row.slice(0, shelves).reduce((sum, shelf) => sum + home!.shelves[shelf].items.length, 0);
   /** The background is the cover's under the pointer, from the first one on. */
   let lit = $state<string | null>(null);
   /** The list whose songs are on their way, and the one that did not open. */
@@ -143,7 +146,7 @@
 
   function onKey(event: KeyboardEvent) {
     const at = (event.target as HTMLElement).closest<HTMLElement>("[data-at]")?.dataset.at?.split(",").map(Number);
-    const to = at && home && arrowTo({ shelf: at[0], item: at[1] }, event.key, home.shelves.map((shelf) => shelf.items.length));
+    const to = at && home && arrowTo({ shelf: at[0], item: at[1] }, event.key, rows.map((row) => cards(row)));
     if (!to) return;
     event.preventDefault();
     scroller?.querySelector<HTMLElement>(`[data-at="${to.shelf},${to.item}"] button`)?.focus();
@@ -188,7 +191,7 @@
   {:else if shows === "loading"}
     <div class="wait" role="status" aria-label={t("homeLoading")}>
       {#each [0, 1] as shelf (shelf)}
-        <section>
+        <section class="row">
           <header><b class="ghost" style:width="140px"></b></header>
           <div class="shelf">
             {#each Array(covers) as _, at (at)}<div><i class="ghost ghost--cover"></i><b class="ghost" style:width="80%"></b><b class="ghost" style:width="55%"></b></div>{/each}
@@ -197,24 +200,29 @@
       {/each}
     </div>
   {:else if home}
-    {#each home.shelves as shelf, shelfAt (shelfAt)}
-      <section>
-        <header>
-          <h2 style:font-size="{HOME.shelfPx}px" data-contrast="meta">{shelf.title}</h2>
-          {#if shelf.items.length > covers}
-            <!-- The arrow keys go everywhere: these are the mouse's. -->
-            <button class="turn" type="button" tabindex="-1" aria-label={t("showPrevious")} title={t("showPrevious")} onclick={(event) => turn(event, -1)}><StrokeIcon name="previousPage" contrast="control" /></button>
-            <button class="turn" type="button" tabindex="-1" aria-label={t("showNext")} title={t("showNext")} onclick={(event) => turn(event, 1)}><StrokeIcon name="nextPage" contrast="control" /></button>
-          {/if}
-        </header>
-        <div class="shelf">
-          {#each shelf.items as item, at (at)}
-            <div data-at="{shelfAt},{at}">
-              <Card {item} opening={opening === keyOf(item)} onPlay={() => void play(item)} onLit={(cover) => cover && (lit = cover)} />
+    {#each rows as row, rowAt (rowAt)}
+      <div class="row" class:row--whole={cards(row) <= covers}>
+        {#each row as shelfAt, nth (shelfAt)}
+          {@const shelf = home.shelves[shelfAt]}
+          <section style:--cards={shelf.items.length}>
+            <header>
+              <h2 style:font-size="{HOME.shelfPx}px" data-contrast="meta">{shelf.title}</h2>
+              {#if shelf.items.length > covers}
+                <!-- The arrow keys go everywhere: these are the mouse's. -->
+                <button class="turn" type="button" tabindex="-1" aria-label={t("showPrevious")} title={t("showPrevious")} onclick={(event) => turn(event, -1)}><StrokeIcon name="previousPage" contrast="control" /></button>
+                <button class="turn" type="button" tabindex="-1" aria-label={t("showNext")} title={t("showNext")} onclick={(event) => turn(event, 1)}><StrokeIcon name="nextPage" contrast="control" /></button>
+              {/if}
+            </header>
+            <div class="shelf">
+              {#each shelf.items as item, at (at)}
+                <div data-at="{rowAt},{cards(row, nth) + at}">
+                  <Card {item} opening={opening === keyOf(item)} onPlay={() => void play(item)} onLit={(cover) => cover && (lit = cover)} />
+                </div>
+              {/each}
             </div>
-          {/each}
-        </div>
-      </section>
+          </section>
+        {/each}
+      </div>
     {/each}
   {/if}
 </div>
@@ -305,11 +313,31 @@
     letter-spacing: -0.018em;
     line-height: 30px;
   }
-  section {
+  .row {
     margin-top: 12px;
   }
-  section + section {
+  .row + .row {
     margin-top: 20px;
+  }
+  /* What fits the width, one shelf or short ones side by side, goes from margin to margin; a shelf that scrolls shows
+     the edge of its next cover. */
+  .row--whole {
+    display: grid;
+    grid-template-columns: repeat(var(--covers), minmax(0, 1fr));
+    gap: var(--gap);
+    padding: 0 var(--side);
+  }
+  .row--whole section {
+    grid-column: span var(--cards);
+    min-width: 0;
+  }
+  .row--whole header {
+    padding: 0;
+  }
+  .row--whole .shelf {
+    grid-auto-columns: minmax(0, 1fr);
+    overflow: visible;
+    padding: 8px 0 4px;
   }
   header {
     display: flex;

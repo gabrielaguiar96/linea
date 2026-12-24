@@ -75,8 +75,10 @@
   const app = make("ytmusic-app");
   const browse = make("div", "browse");
   const holders = [make("div", "player-page"), make("div", "player-bar")];
-  const shelfBox = make("div", "shelves");
-  browse.append(shelfBox);
+  const home = make("ytmusic-browse-response");
+  const list = make("ytmusic-section-list-renderer");
+  browse.append(home);
+  home.append(list);
   const nav = make("nav", "chrome", "YouTube Music");
   // What the real page shows of the account, for the tests that nothing of it leaves the page.
   if (fake.signedIn) nav.append(make("ytmusic-settings-button", "account", fake.accountName));
@@ -92,19 +94,18 @@
   root.append(box, make("div", "ytp-chrome-bottom", "0:00 / 0:20"), skip);
   holders[0].append(root);
   document.body.append(app);
-  const addShelves = (shelves) => {
-    for (const data of shelves) {
-      const shelf = make("ytmusic-carousel-shelf-renderer", "", "A shelf");
-      shelf.data = data;
-      shelfBox.append(shelf);
-    }
+  // What a section has is in its list's data: an element's own is not always there to read (measured, of the grid).
+  const addSections = (sections) => {
+    list.data = { contents: [...(list.data?.contents ?? []), ...sections] };
+    for (const section of sections) if (section.musicCarouselShelfRenderer) list.append(make("ytmusic-carousel-shelf-renderer", "", "A shelf"));
   };
-  const drawShelves = (shelves) => {
+  const drawSections = (sections) => {
     for (const old of document.querySelectorAll("ytmusic-carousel-shelf-renderer")) old.remove();
-    addShelves(shelves);
+    list.data = undefined;
+    addSections(sections);
   };
   setTimeout(() => {
-    drawShelves(fake.shelves);
+    drawSections(fake.sections);
     setTimeout(() => setMark(fake.nextShelves), MARKED_MS);
   }, fake.drawsAtMs);
 
@@ -456,7 +457,6 @@
 
   // ---- what the page asks for when it goes somewhere ----
   let place = 0;
-  const shelvesOf = (answer) => listOf(answer).contents.flatMap((section) => section.musicCarouselShelfRenderer ?? []);
   const songsOf = (answer) => {
     const [tab] = answer.contents.singleColumnMusicWatchNextResultsRenderer.tabbedRenderer.watchNextTabbedResultsRenderer.tabs;
     const panel = tab.tabRenderer.content.musicQueueRenderer.content?.playlistPanelRenderer;
@@ -481,7 +481,7 @@
     post("browse", { browseId }, "", mine.controller.signal)
       .then((answer) => {
         if (visit !== mine) return;
-        drawShelves(shelvesOf(answer));
+        drawSections(listOf(answer).contents);
         setMark(nextOf(listOf(answer)));
       })
       .catch(() => {})
@@ -503,16 +503,14 @@
     post("browse", {}, `ctoken=${continuation}&continuation=${continuation}&type=next&`)
       .then((answer) => {
         if (mark.data?.continuation !== continuation) return;
-        const list = answer.continuationContents.sectionListContinuation;
-        addShelves(list.contents.map((section) => section.musicCarouselShelfRenderer));
-        setMark(nextOf(list));
+        const more = answer.continuationContents.sectionListContinuation;
+        addSections(more.contents);
+        setMark(nextOf(more));
       })
       .catch(() => {})
       .finally(() => (asking = false));
   };
   const nextOf = (list) => list.continuations?.[0].nextContinuationData.continuation ?? null;
-  const home = document.createElement("ytmusic-browse-response");
-  browse.append(home);
   home.append(marks);
   if (window.IntersectionObserver) new IntersectionObserver((seen) => seen.at(-1).isIntersecting && goOn()).observe(mark);
   else mark.addEventListener("fake-in-sight", () => !document.hidden && goOn());

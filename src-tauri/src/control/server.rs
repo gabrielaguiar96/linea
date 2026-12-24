@@ -87,6 +87,8 @@ pub enum ControlRequest {
     PlayerPage(String),
     /// The same in the sheet of Google's sign-in (`ytmusic::account`), which in a test is the fake's.
     PlayerSheet(String),
+    /// What the Home is made of, in types and counts (`ytmusic::home`).
+    Home,
     /// Ends the page's process, as the system does when memory runs out.
     PlayerCrash,
     /// Whether the queue goes on with similar songs.
@@ -216,6 +218,7 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
         ("POST", Some("player/mode")) => serde_json::from_str::<ModeBody>(body).map(|b| ControlRequest::PlayerMode(b.open)).map_err(bad),
         ("POST", Some("player/page")) => serde_json::from_str::<EvalBody>(body).map(|b| ControlRequest::PlayerPage(b.expression)).map_err(bad),
         ("POST", Some("player/sheet")) => serde_json::from_str::<EvalBody>(body).map(|b| ControlRequest::PlayerSheet(b.expression)).map_err(bad),
+        ("GET", Some("home")) => Ok(ControlRequest::Home),
         ("POST", Some("player/crash")) => Ok(ControlRequest::PlayerCrash),
         ("POST", Some("player/autoplay")) => serde_json::from_str::<AutoplayBody>(body).map(|b| ControlRequest::PlayerAutoplay(b.on)).map_err(bad),
         ("POST", Some("player/audio")) => {
@@ -340,6 +343,7 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
                 None => (504, r#"{"error":"the sheet did not answer"}"#.into()),
             }
         }
+        Ok(ControlRequest::Home) => (200, app.state::<AppContext>().home.made_of().to_string()),
         Ok(ControlRequest::PlayerCrash) => match crate::ytmusic::page(app).map(|page| crate::ytmusic::process::crash(&page)) {
             Some(Ok(())) => (204, String::new()),
             _ => (409, r#"{"error":"no page to crash"}"#.into()),

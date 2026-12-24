@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use linea_core::player::QueueItem;
-use linea_core::youtube::home::{shelves, HomeShelf};
+use linea_core::youtube::home::{sections, shelves, HomeShelf, Section};
 use linea_core::youtube::{radio, SearchResult};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -36,6 +36,8 @@ const MORE_AGAIN: Duration = Duration::from_secs(3);
 #[serde(rename_all = "camelCase")]
 pub struct HomeState {
     pub shelves: Vec<HomeShelf>,
+    /// How many of them came at each time: what is on the screen stays where it is as more come (`rowsOf`).
+    pub parts: Vec<usize>,
     pub signed_in: bool,
     /// They came since the app started; `false`: they are the last run's, or there are none.
     pub fresh: bool,
@@ -51,6 +53,8 @@ pub struct HomeState {
 #[derive(Debug, Clone, PartialEq)]
 struct Came {
     shelves: Vec<HomeShelf>,
+    /// What the answer was made of ([`Section`]).
+    sections: Vec<Section>,
     signed_in: bool,
     more: bool,
 }
@@ -67,6 +71,8 @@ struct Kept {
 struct Inner {
     state: HomeState,
     came_ms: Option<u64>,
+    /// What the Home that is there was made of, as it came.
+    sections: Vec<Section>,
     /// An ask is on its way: one at a time.
     asking: bool,
     /// Whose Home it is: it goes up as the account changes, and what was asked for before then is not taken.
@@ -84,7 +90,7 @@ impl Home {
     /// With what `file` keeps from the last run, if that can be read.
     pub fn new(file: PathBuf) -> Self {
         let kept: Option<Kept> = std::fs::read(&file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
-        let state = kept.map_or_else(HomeState::default, |Kept { signed_in, shelves }| HomeState { shelves, signed_in, ..HomeState::default() });
+        let state = kept.map_or_else(HomeState::default, |Kept { signed_in, shelves }| HomeState { parts: vec![shelves.len()], shelves, signed_in, ..HomeState::default() });
         Self { file, inner: Mutex::new(Inner { state, ..Inner::default() }), lists: AtomicU64::new(0) }
     }
 
@@ -103,6 +109,14 @@ impl Home {
 
     pub fn state(&self) -> HomeState {
         self.inner().state.clone()
+    }
+
+    /// What the Home is made of, in types and counts: `linea-ctl home`.
+    #[cfg(feature = "control")]
+    pub fn made_of(&self) -> Value {
+        let Inner { state, sections, asking, .. } = &*self.inner();
+        let shelves: Vec<usize> = state.shelves.iter().map(|shelf| shelf.items.len()).collect();
+        serde_json::json!({ "signedIn": state.signed_in, "fresh": state.fresh, "more": state.more, "asking": asking, "error": state.error, "shelves": shelves, "parts": state.parts, "sections": sections })
     }
 
     /// The screen opens, or its person asks again: whether new shelves are to be asked for now. What went wrong before is
@@ -168,13 +182,14 @@ impl Home {
         }
         inner.asking = false;
         match came {
-            Ok(Came { shelves, signed_in, more }) => {
+            Ok(Came { shelves, sections, signed_in, more }) => {
                 tracing::info!(shelves = shelves.len(), "a Home came");
+                inner.sections = sections;
                 let kept = Kept { signed_in, shelves };
                 if let Err(error) = serde_json::to_vec(&kept).map_err(std::io::Error::other).and_then(|bytes| write_atomic(&self.file, &bytes)) {
                     tracing::warn!(kind = ?error.kind(), "the Home was not kept");
                 }
-                inner.state = HomeState { shelves: kept.shelves, signed_in, fresh: true, more, error: None, still_in: inner.state.still_in };
+                inner.state = HomeState { parts: vec![kept.shelves.len()], shelves: kept.shelves, signed_in, fresh: true, more, error: None, still_in: inner.state.still_in };
                 inner.came_ms = Some(now_ms);
             }
             Err(error) => {
@@ -192,8 +207,10 @@ impl Home {
         }
         inner.asking = false;
         match came {
-            Ok(Came { shelves, more, .. }) => {
+            Ok(Came { shelves, sections, more, .. }) => {
                 tracing::info!(shelves = shelves.len(), more, "more of the Home came");
+                inner.sections.extend(sections);
+                inner.state.parts.push(shelves.len());
                 inner.state.shelves.extend(shelves);
                 inner.state.more = more;
             }
@@ -320,8 +337,9 @@ impl Engine {
 
     async fn home_part(&self, call: &str, limit: Duration) -> Result<Came, &'static str> {
         let part = self.answered(call, limit).await.ok_or("network")?;
-        let shelves = shelves(&part["answer"]).map_err(|error| error.code())?;
-        Ok(Came { shelves, signed_in: part["signedIn"] == true, more: part["more"] == true })
+        let answer = &part["answer"];
+        let shelves = shelves(answer).map_err(|error| error.code())?;
+        Ok(Came { shelves, sections: sections(answer), signed_in: part["signedIn"] == true, more: part["more"] == true })
     }
 }
 
@@ -335,7 +353,7 @@ mod tests {
         HomeShelf { title: title.into(), items: vec![item] }
     }
     fn came(titles: &[&str], signed_in: bool, more: bool) -> Result<Came, &'static str> {
-        Ok(Came { shelves: titles.iter().map(|title| shelf(title)).collect(), signed_in, more })
+        Ok(Came { shelves: titles.iter().map(|title| shelf(title)).collect(), sections: Vec::new(), signed_in, more })
     }
     fn titles(home: &Home) -> Vec<String> {
         home.state().shelves.into_iter().map(|shelf| shelf.title).collect()
@@ -376,6 +394,7 @@ mod tests {
         assert!(home.wants_more().is_none());
         home.more_came(0, came(&["two"], false, false));
         assert_eq!((titles(&home), home.state().fresh, home.wants_more().is_some()), (vec!["one".into(), "two".into()], true, false));
+        assert_eq!(home.state().parts, [1, 1]);
 
         let home = Home::new(file);
         assert_eq!((titles(&home), home.state().fresh, home.wants_more().is_some()), (vec!["one".into()], false, false), "only the first shelves are kept");

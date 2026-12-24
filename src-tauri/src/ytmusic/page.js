@@ -211,7 +211,7 @@ function opening() {
 // the account's name and picture, in the first shelf's header, and the visitor's ids.
 const TEXTS = ["runs", "text", "navigationEndpoint"];
 const KEPT = {
-  contents: ["singleColumnBrowseResultsRenderer", "singleColumnMusicWatchNextResultsRenderer", "musicCarouselShelfRenderer", "musicTwoRowItemRenderer", "musicResponsiveListItemRenderer", "playlistPanelVideoRenderer", "playlistPanelVideoWrapperRenderer"],
+  contents: ["singleColumnBrowseResultsRenderer", "singleColumnMusicWatchNextResultsRenderer", "musicCarouselShelfRenderer", "musicGridCarouselShelfViewModel", "musicTwoRowItemRenderer", "musicResponsiveListItemRenderer", "lockupViewModel", "playlistPanelVideoRenderer", "playlistPanelVideoWrapperRenderer"],
   singleColumnBrowseResultsRenderer: ["tabs"],
   singleColumnMusicWatchNextResultsRenderer: ["tabbedRenderer"],
   tabbedRenderer: ["watchNextTabbedResultsRenderer"],
@@ -223,8 +223,24 @@ const KEPT = {
   musicQueueRenderer: ["content"],
   playlistPanelRenderer: ["contents"],
   musicCarouselShelfRenderer: ["header", "contents"],
-  header: ["musicCarouselShelfBasicHeaderRenderer"],
+  header: ["musicCarouselShelfBasicHeaderRenderer", "sectionHeaderViewModel"],
   musicCarouselShelfBasicHeaderRenderer: ["title"],
+  musicGridCarouselShelfViewModel: ["header", "contents"],
+  sectionHeaderViewModel: ["headline"],
+  headline: ["content"],
+  lockupViewModel: ["metadata", "contentImage", "rendererContext"],
+  metadata: ["lockupMetadataViewModel"],
+  lockupMetadataViewModel: ["title"],
+  contentImage: ["thumbnailViewModel"],
+  thumbnailViewModel: ["image", "overlays"],
+  image: ["sources"],
+  sources: ["url", "width", "height"],
+  overlays: ["thumbnailHoverOverlayViewModel"],
+  thumbnailHoverOverlayViewModel: ["rendererContext"],
+  rendererContext: ["commandContext"],
+  commandContext: ["onTap"],
+  onTap: ["innertubeCommand"],
+  innertubeCommand: ["watchEndpoint", "watchPlaylistEndpoint", "browseEndpoint"],
   musicTwoRowItemRenderer: ["title", "subtitle", "navigationEndpoint", "thumbnailRenderer", "thumbnailOverlay"],
   musicResponsiveListItemRenderer: ["thumbnail", "flexColumns", "overlay"],
   flexColumns: ["musicResponsiveListItemFlexColumnRenderer"],
@@ -236,7 +252,7 @@ const KEPT = {
   playlistPanelVideoWrapperRenderer: ["primaryRenderer"],
   primaryRenderer: ["playlistPanelVideoRenderer"],
   playlistPanelVideoRenderer: ["videoId", "title", "shortBylineText", "lengthText", "thumbnail", "navigationEndpoint"],
-  title: TEXTS,
+  title: [...TEXTS, "content"],
   subtitle: TEXTS,
   text: TEXTS,
   shortBylineText: TEXTS,
@@ -244,7 +260,7 @@ const KEPT = {
   runs: TEXTS,
   navigationEndpoint: ["watchEndpoint", "watchPlaylistEndpoint", "browseEndpoint"],
   playNavigationEndpoint: ["watchEndpoint", "watchPlaylistEndpoint"],
-  watchEndpoint: ["videoId", "watchEndpointMusicSupportedConfigs"],
+  watchEndpoint: ["videoId", "playlistId", "watchEndpointMusicSupportedConfigs"],
   watchEndpointMusicSupportedConfigs: ["watchEndpointMusicConfig"],
   watchEndpointMusicConfig: ["musicVideoType"],
   watchPlaylistEndpoint: ["playlistId"],
@@ -266,7 +282,7 @@ const lineLeaves = (to, overlay) => {
   const page = to?.browseEndpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType;
   if (page === "MUSIC_PAGE_TYPE_ALBUM") return true;
   const plays = to?.watchPlaylistEndpoint ? to : overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint;
-  return String(plays?.watchPlaylistEndpoint?.playlistId).startsWith("RD");
+  return String((plays?.watchPlaylistEndpoint ?? plays?.watchEndpoint)?.playlistId).startsWith("RD");
 };
 const listOf = (value) => (Array.isArray(value) ? value : []);
 /** Where a row leads: its title, the first column, says it. */
@@ -310,15 +326,16 @@ const MARK = "ytmusic-browse-response yt-next-continuation";
 const DOWN_MS = 60;
 const homePart = (sections, account) => ({ signedIn: account, answer: kept({ singleColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: { content: { sectionListRenderer: { contents: sections } } } }] } }) });
 const nextOf = (list) => list.continuations?.[0]?.nextContinuationData?.continuation ?? null;
-/** The one the page came with, from the data its shelves were given; none while they are not drawn. Its mark is drawn
+/** The one the page came with, from the data its list of sections was given; none while it has none. Its mark is drawn
  *  after them, and there is none when there are no more. */
+const SECTIONS = "ytmusic-browse-response ytmusic-section-list-renderer";
 const drawnHome = () => {
-  const shelves = [...document.querySelectorAll("ytmusic-carousel-shelf-renderer")].map((shelf) => shelf.data).filter(Boolean);
-  if (shelves.length === 0) return null;
+  const sections = document.querySelector(SECTIONS)?.data?.contents;
+  if (!Array.isArray(sections) || sections.length === 0) return null;
   const next = document.querySelector(MARK)?.data?.continuation ?? null;
   drawnAt ??= Date.now();
   if (next === null && Date.now() - drawnAt < SETTLE_MS) return null;
-  return { order: 0, parts: [homePart(shelves.map((data) => ({ musicCarouselShelfRenderer: data })), signedIn())], given: 0, next };
+  return { order: 0, parts: [homePart(sections, signedIn())], given: 0, next };
 };
 const give = (one, at) => {
   const part = home.parts[at];
