@@ -53,5 +53,5 @@ Play, próxima, busca e fila não mudam a forma. Nenhum botão da tabela fala co
 ## Fatia 3: anúncio, tamanhos, arraste
 
 - **Anúncio.** Cada tela guarda um lugar para a página e diz se é o do clipe (`clip`). Onde não é, a página só desenha anúncio (`only(…, clip)`, classe `linea-cover`), para o clipe não piscar sobre a capa no instante em que o anúncio acaba. A tela troca a letra ou a capa pelo lugar do anúncio quando a página entra e sai, não quando o estado chega (até 250 ms depois).
-- **Tamanhos.** O tamanho de uma forma é guardado quando a pessoa solta a borda, além da troca de forma: assim o Linea abre no tamanho em que ficou. Só o arraste conta (`looked`), nunca maximizar nem encaixar a janela.
+- **Tamanhos.** O tamanho de uma forma é guardado quando a pessoa solta a borda: assim o Linea abre no tamanho em que ficou. Só o arraste conta (`looked`), nunca maximizar nem encaixar a janela. O tamanho a que se volta do mini-player e do Início fica só na memória.
 - **Arraste e movimento reduzido.** Passar do limite de largura arrastando troca a forma sem mola; com movimento reduzido, os botões também.

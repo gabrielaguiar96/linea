@@ -330,6 +330,10 @@
     void invoke("set_settings", { settings: next });
   }
 
+  /** The sizes to go back to from a mini-player or from Home, the window's own then among them, whoever gave it. Never
+   *  saved: only a drag of the border chooses a size to remember (`look`). */
+  let away: Settings | null = null;
+
   /** The form of the window at `size`: the one the person had, under a mini-player or Home. */
   const formAt = (size: Size): Form => homeFrom?.form ?? compactForm ?? formOf(size, settings.dockLocked);
 
@@ -341,23 +345,23 @@
       if (button === "music") return; // the window stays in its form (`settleTwo`)
     }
     inWindow(async () => {
+      await look(); // a border let go of just now
       const now = await windowNow();
       const at = placeNow(now);
       const from = formAt(at);
       const { form } = press(button, { form: from, view: settings.playerView, twoColumns: settings.twoColumns });
       if (form === from) return;
       const fixed = compactForm !== null;
-      // Under a mini-player the form's size was kept when it came.
-      const next = fixed ? settings : kept(settings, at, twoShown);
       const shows = from !== "two" && hasTrack ? two : twoShown;
       if (form === "bar") {
-        const { width } = fixed ? sizeOf(from as TallForm, twoShown, settings, now.room) : at;
+        const { width } = fixed ? sizeOf(from as TallForm, twoShown, away ?? settings, now.room) : at;
+        away = null;
         await release();
         // Shown as a bar at once, locked: a resize event on the way never reads a tall locked bar (`still`).
-        return change({ width, height: DOCK_DEFAULT_HEIGHT }, () => saveSettings({ ...next, dockLocked: true }));
+        return change({ width, height: DOCK_DEFAULT_HEIGHT }, () => saveSettings({ ...settings, twoColumns: from === "two", dockLocked: true }));
       }
       await release();
-      await take(form, shows, { ...next, dockLocked: false, twoColumns: form === "two" }, now.room);
+      await take(form, shows, now.room);
     });
   }
 
@@ -366,14 +370,18 @@
 
   /** The window in a tall form that shows `shows`: at the person's size there, or the mini-player's when that is all its
    *  screen has. */
-  async function take(form: TallForm, shows: TwoColumns, next: Settings, room: Size) {
+  async function take(form: TallForm, shows: TwoColumns, room: Size) {
     const taken = () => {
       leftHome();
       twoShown = shows;
-      saveSettings(next);
+      saveSettings({ ...settings, dockLocked: false, twoColumns: form === "two" });
     };
     const fixed = !hasTrack || (lyricsPhase === "none" && !(form === "two" && shows === "clip"));
-    if (!fixed) return change(sizeOf(form, shows, next, room), taken);
+    if (!fixed) {
+      const to = sizeOf(form, shows, away ?? settings, room);
+      away = null;
+      return change(to, taken);
+    }
     taken();
     stop();
     compactForm = form;
@@ -397,23 +405,23 @@
     going = null;
     inWindow(async () => {
       if (atHome) return;
+      await look();
       const now = await windowNow();
       const at = placeNow(now);
       const from = formAt(at);
-      const next = compactForm !== null ? settings : kept(settings, at, twoShown);
+      if (compactForm === null) away = kept(settings, at, twoShown);
       await release();
       wentHome = true;
-      await enterHome(from, at, now.room, next);
+      await enterHome(from, at, now.room);
     });
   }
 
   /** Home in the window at `at`: it grows to `HOME_SIZE` where it is smaller. */
-  async function enterHome(from: Form, at: Size, room: Size, next: Settings) {
+  async function enterHome(from: Form, at: Size, room: Size) {
     const side = (name: "width" | "height") => (at.width < HOME_SIZE.width || at.height < HOME_SIZE.height ? Math.min(room[name], HOME_SIZE[name]) : at[name]);
     await straight({ width: side("width"), height: side("height") }, () => {
       homeFrom = { form: from, width: at.width };
       atHome = true;
-      if (next !== settings) saveSettings(next);
     });
     await getCurrentWindow().setMinSize(new LogicalSize(HOME_MIN.width, HOME_MIN.height));
   }
@@ -434,7 +442,7 @@
     sheetWindow = null; // the window takes the form's size, not Home's again
     await unfix();
     if (form === "bar") return change({ width, height: DOCK_DEFAULT_HEIGHT }, leftHome);
-    await take(form, two, { ...settings, dockLocked: false, twoColumns: form === "two" }, now.room);
+    await take(form, two, now.room);
   }
   function leftHome() {
     [atHome, homeFrom, going, wentHome] = [false, null, null, false];
@@ -459,6 +467,7 @@
    *  the track changed to one without a clip, or to another player's. Between two tracks nothing changes. */
   async function settleTwo() {
     if (!hasTrack || two === twoShown) return;
+    await look();
     const next = two;
     const now = await windowNow();
     const at = placeNow(now);
@@ -466,7 +475,7 @@
       twoShown = next; // out of sight
       return;
     }
-    await take("two", next, kept(settings, at, twoShown), now.room);
+    await take("two", next, now.room);
   }
   $effect(() => {
     void [two, hasTrack];
@@ -544,9 +553,10 @@
       if (from !== null && from.width === to.width && from.height === to.height) return;
       // The size to give back is the one before the mini-player, never one of its own.
       if (from === null) {
+        await look();
         const at = placeNow(await windowNow());
-        saveSettings(kept(settings, at, twoShown));
-        compactForm = settings.twoColumns ? "two" : "one";
+        away = kept(settings, at, twoShown);
+        compactForm = away.twoColumns ? "two" : "one";
       }
       stop();
       compactApplied = to;
@@ -555,7 +565,9 @@
       const now = await windowNow();
       const back = compactForm !== null && restoreStillValid(placeOf(now), compactApplied) && !settings.dockLocked ? compactForm : null;
       await release();
-      if (back) await change(sizeOf(back, twoShown, settings, now.room), () => {});
+      const sizes = away ?? settings;
+      away = null;
+      if (back) await change(sizeOf(back, twoShown, sizes, now.room), () => {});
     }
   }
 
@@ -628,7 +640,7 @@
       // As it was closed: the bar, or a tall form at its size. With nothing playing, at Home, which leads there.
       const form: Form = settings.dockLocked ? "bar" : settings.twoColumns ? "two" : "one";
       const last = form === "bar" ? { width: tall.width, height: DOCK_DEFAULT_HEIGHT } : sizeOf(form, twoShown, settings, now.room);
-      if (home) await enterHome(form, last, now.room, settings);
+      if (home) await enterHome(form, last, now.room);
       else if (!near(last, tall, 1)) await resize(last);
       for (let sized = ""; ; ) {
         takeHeld();
@@ -667,7 +679,10 @@
     const now = await windowNow().catch(() => null);
     const asked = now && looked(surface === "youtube" ? "mode" : settings.dockLocked ? "bar" : "free", now);
     if (now === null || asked === "again") lookAgain = setTimeout(() => inWindow(look), LOOK_AGAIN_MS);
-    else if (asked === "unlock") saveSettings(kept({ ...settings, dockLocked: false }, now.size, twoShown));
+    else if (asked === "unlock") {
+      saveSettings({ ...settings, dockLocked: false });
+      await look(); // the same drag gave the form it came to its size
+    }
     else if (asked !== null && surface !== "youtube") saveSettings(kept(settings, now.size, twoShown));
     else if (asked !== null) {
       // Left meanwhile, the window goes back instead. The size to remember is the one it really has.
@@ -726,8 +741,12 @@
     const [silent, away] = [!began, !view.player?.shown];
     view = applyState(view, next);
     began = begins(began, view);
-    // Another player began, and its lyrics are what the window is for; or Linea's was asked for elsewhere (the tray).
-    if (view.player?.shown ? away : silent && began && !wentHome) goOn(null);
+    // Linea's player takes over, from a cover or the tray: on to its own song, which the state may not have yet, never to
+    // what was left paused elsewhere. Or another player began, and its lyrics are what the window is for.
+    if (view.player?.shown) {
+      const item = away && view.player.current !== null ? view.player.queue[view.player.current] : null;
+      if (item) goOn(item.videoId);
+    } else if (silent && began && !wentHome) goOn(null);
     // A pending play/pause or seek belongs to the track it was asked on.
     if (trackKey(view) !== before) clearHolds();
     if (playHold !== null) playHold = consumeHold(playHold, transportPlaying(view)).hold;

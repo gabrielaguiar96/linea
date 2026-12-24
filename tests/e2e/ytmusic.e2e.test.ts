@@ -575,10 +575,15 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     const file = join(process.env.LINEA_CONFIG_DIR!, "settings.json");
     const keeps = (name: string, size: number[]) => until(async () => JSON.stringify(JSON.parse(readFileSync(file, "utf8"))[name]) === JSON.stringify(size));
     expect(await keeps("lastWideSize", [900, 620])).toBe(true);
+    expect(await moved()).toBe("0");
     await ctlOk("window", "--size", "1000x700");
     expect(await screenIs("wide", 1000, 700)).toBe(true);
-    await Bun.sleep(500);
+    await ctlOk("click", "[data-action=dock]");
+    expect(await screenIs("bar", 1000, 70)).toBe(true);
+    await ctlOk("click", "[data-action=expand]");
+    expect(await screenIs("wide", 900, 620)).toBe(true);
     expect(await keeps("lastWideSize", [900, 620])).toBe(true);
+    await evaluate("String((window.__moved = 0))");
     await ctlOk("window", "--drag", "520x700");
     expect(await screenIs("column", 520, 700)).toBe(true);
     expect(await moved()).toBe("0");
@@ -604,6 +609,28 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("window", "--drag", "600x600");
     expect(await screenIs("column", 600, 600)).toBe(true);
     expect(await keeps("lastColumnSize", [600, 600])).toBe(true);
+  }, TEST_LIMIT);
+
+  test("a_bar_dragged_taller_with_the_clip_chosen_hugs_it", async () => {
+    await reset();
+    await play("lineaplong1");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    await showTheClip();
+    expect(await until(settled)).toBe(true);
+    await ctlOk("click", "[data-action=dock]");
+    expect(await until(async () => (await surface()) === "bar" && (await settled()))).toBe(true);
+    await ctlOk("window", "--drag", "960x700");
+    const hugged = async () => {
+      const now = (await ctl("window")).output as { width: number; height: number };
+      const { dockLocked, lastPlayerSize } = JSON.parse(readFileSync(join(process.env.LINEA_CONFIG_DIR!, "settings.json"), "utf8"));
+      return now.height === besideHeight(now.width) && !dockLocked && lastPlayerSize?.[0] === now.width && lastPlayerSize[1] === now.height;
+    };
+    expect(await until(async () => (await surface()) === "youtube" && (await hugged()))).toBe(true);
+    expect(await until(inPlace)).toBe(true);
+    // As the other tests find it.
+    await ctlOk("window", "--drag", "960x700");
+    await ctlOk("window", "--drag", "960x530");
+    expect(await until(async () => ((await ctl("window")).output as { width: number }).width === 960 && (await hugged()))).toBe(true);
   }, TEST_LIMIT);
 
   test("a_song_with_no_clip_shows_its_cover_whole", async () => {
