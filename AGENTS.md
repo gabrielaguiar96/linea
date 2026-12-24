@@ -186,6 +186,15 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
     its own and never reaches the person's (`ytmusic/storage.rs`; the e2es ask the webview itself).
   - No box of the page's or of the browser's is ever for the person: `beforeunload` goes no further, and a play in Linea
     answers "are you still there?" (`page.js`).
+  - Signing in is Google's own page in a sheet over Home, a third webview over the page's own store (`ytmusic/account.rs`).
+    Linea never reads a field, a cookie or a page of it, only where it goes: once Google sends it on to YouTube Music the
+    sheet closes and the page opens anew, and the page says whether there is an account. Signing out (Home's menu, the
+    tray) stops the music and takes what Google's and YouTube's sites left in that store (`ytmusic/forget.rs`), and the kept
+    Home with it. The log never has the account, a title of Home or an address with its query.
+  - A song and its clip are one item of the queue (`QueueItem::pair`), and YouTube Music gives them together to accounts
+    alone. The player says which songs lack theirs (`take_pairs_request`) and the page asks with its session
+    (`ytmusic/pairs.rs`); with no account nothing is asked. A clip that comes late never changes what plays: only the press
+    of Music | Video does (`player_recording`).
   - Everything it tells the system it plays ends its artist with an unseen mark (`linea_media::own::OWN_MARK`, written by
     `page.js`): by it the system readers of macOS and Windows know the session for Linea's own, an ad's included.
 - **Two searches, two decisions, one searcher each** (no key, no fallback):
@@ -214,7 +223,7 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   only what is an image), `crates/linea-core/src/artwork/data_url.rs`. A control build logs to stderr (`src-tauri/src/control/log.rs`: the track's pipeline
   and the system player's reports at info, the rest at warn, so a warning is a real problem), which
   every runner keeps as the app's `app.log`. The control CLI drives the
-  player: `player search | add | choose | play | remove | move | clear | open | leave | autoplay | page | look | crash | audio`,
+  player: `player search | add | choose | play | remove | move | clear | open | leave | autoplay | page | sheet | look | crash | audio`,
   `window --size | --drag | --at | --hide | --show | --minimize` and `wait --player`. `--size` is a size asked for by the
   program; `--at` puts the window's corner at a point; `--drag` is the same resize as a person's border drag (the border held, then released), which
   the window fits to the clip. None simulates input. `hold --before | --after | --end` makes the app's next

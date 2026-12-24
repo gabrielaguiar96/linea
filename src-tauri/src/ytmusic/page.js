@@ -498,7 +498,7 @@ window.__linea = {
     const network = document.querySelector("ytmusic-app")?.networkManager;
     if (!signedIn() || !network) return settle(one, null), one.n;
     Promise.resolve(network.fetch("/music/get_queue", { videoIds: ids }))
-      .then((answer) => settle(one, Array.isArray(answer?.queueDatas) ? { queueDatas: keep(answer.queueDatas, "queueDatas") } : null, true))
+      .then((answer) => settle(one, Array.isArray(answer?.queueDatas) ? { queueDatas: keep(answer.queueDatas, "queueDatas") } : null, loggedIn(answer)))
       .catch(() => settle(one, null));
     return one.n;
   },

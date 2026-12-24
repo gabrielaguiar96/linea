@@ -25,8 +25,8 @@ const STALE_MS: u64 = 30 * 60 * 1000;
 const BEGINS: Duration = Duration::from_secs(12);
 const COMES_UP: Duration = Duration::from_secs(40);
 /// The page's first asks with an account may be left with no answer (measured): each is waited for this long, this many times.
-const ONE_ANSWER: Duration = Duration::from_secs(3);
-const ASKS: u32 = 5;
+pub(super) const ONE_ANSWER: Duration = Duration::from_secs(3);
+pub(super) const ASKS: u32 = 5;
 /// The next shelves are the page's own next ask, which it makes once.
 const MORE_ANSWER: Duration = Duration::from_secs(10);
 const MORE_AGAIN: Duration = Duration::from_secs(3);
