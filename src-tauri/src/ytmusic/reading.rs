@@ -1,0 +1,366 @@
+//! What the page says (`page.js`, `snapshot()`), turned into what the player hears: pure, but for what it
+//! remembers of the readings before.
+use linea_core::player::{PlayerReport, ReportedState};
+use serde::Deserialize;
+
+/// One answer of `window.__linea.snapshot()`: the page's own words, so its numbers are taken as they come.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, serde(deny_unknown_fields))]
+pub struct Snapshot {
+    /// The wall clock, in ms since the Unix epoch.
+    pub at_ms: f64,
+    /// The player is there and takes a `load`.
+    pub ready: bool,
+    pub signed_in: bool,
+    /// The system says there is a network.
+    pub online: bool,
+    /// Nothing but the video shows.
+    pub only: bool,
+    /// Linea's song; `None` before the first `load` and after a `stop`.
+    pub song: Option<Song>,
+    /// The load did not hold: evaluate `again(loadId)`.
+    pub again: Option<Again>,
+    /// It did not hold, and it was asked for again as many times as it is going to be.
+    pub gave_up: Option<Again>,
+}
+
+/// Why a load has to be made once more, by no fault of the song (`page.js`, "Asking again").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Again {
+    Replaced,
+    Stopped,
+    Refused,
+}
+
+/// Where the last `load` is. Another song that the page put in its player never shows here.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, serde(deny_unknown_fields))]
+pub struct Song {
+    pub load_id: u64,
+    pub video_id: String,
+    /// `getPlayerState()`; unstarted until the player has the song, and ended from its end to the next load.
+    pub state: i64,
+    /// An ad plays over it.
+    pub ad: bool,
+    /// The song's own clock, during an ad too.
+    pub time_s: f64,
+    pub duration_s: Option<f64>,
+    pub rate: f64,
+    pub ends: u64,
+    /// How many times this load found that the song cannot play, for the reason in `status`.
+    pub failures: u64,
+    /// `playabilityStatus.status` of a song that cannot play.
+    pub status: Option<String>,
+    pub title: Option<String>,
+    pub author: Option<String>,
+    /// `false`: a song with only its art. `None`: not known yet.
+    pub clip: Option<bool>,
+    /// The video drew a frame of this load.
+    pub frame: bool,
+}
+
+/// Why the page cannot be the player: not the song's fault, and nothing in the queue is marked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    /// The song cannot come: there is no network, or none of it gets here.
+    Offline,
+    /// The page does not work as Linea knows it.
+    Changed,
+    /// YouTube refuses the streams of songs it says are fine.
+    Refused,
+}
+
+impl Failure {
+    /// The reason of the player's failure (`PlayerStatus::Failed`).
+    pub fn reason(self) -> &'static str {
+        match self {
+            Failure::Offline => "ytmusic-offline",
+            Failure::Changed => "ytmusic-changed",
+            Failure::Refused => "ytmusic-refused",
+        }
+    }
+}
+
+/// What to do with one snapshot, in this order.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Reading {
+    pub report: Option<PlayerReport>,
+    /// Evaluate `window.__linea.again(loadId)`.
+    pub again: Option<u64>,
+    pub failure: Option<Failure>,
+}
+
+/// How long a song may buffer before it is not coming, with a network and with none.
+const STALLED_MS: u64 = 20_000;
+const STALLED_OFFLINE_MS: u64 = 2_000;
+/// How long a page may take to have a player: 26 s was the slowest opening measured, on Windows, the first time.
+const NO_PLAYER_MS: u64 = 40_000;
+
+/// Reads one page, from its opening. Another page, another reader.
+#[derive(Debug, Default)]
+pub struct Reader {
+    /// The `failures` of the last load that were told: the player counts a failure each time it hears of one.
+    told: (u64, u64),
+    waiting: Option<(Waiting, u64)>,
+}
+
+/// What the page has been doing for a while.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Waiting {
+    NoPlayer,
+    Buffering { load_id: u64 },
+}
+
+impl Reader {
+    /// `now_ms` is a clock that never goes back (the snapshot's own may).
+    pub fn read(&mut self, page: &Snapshot, now_ms: u64) -> Reading {
+        Reading {
+            report: page.song.as_ref().and_then(|song| self.report(song, page.at_ms)),
+            again: page.again.and(page.song.as_ref()).map(|song| song.load_id),
+            failure: self.failure(page, now_ms),
+        }
+    }
+
+    /// The song as the player hears it. A song that cannot play is told once, and then no more until it is asked
+    /// for again.
+    fn report(&mut self, song: &Song, at_ms: f64) -> Option<PlayerReport> {
+        let (error, load_id) = (song.status.as_deref().map(error_for), song.load_id);
+        if error.is_some() && std::mem::replace(&mut self.told, (load_id, song.failures)) == (load_id, song.failures) {
+            return None;
+        }
+        Some(PlayerReport {
+            video_id: song.video_id.clone(),
+            state: state(song.state),
+            position_ms: ms(song.time_s),
+            position_at_ms: at_ms as u64,
+            duration_ms: song.duration_s.map(ms).filter(|&duration| duration > 0),
+            error,
+            // Never the page's own: it says "auth" of every bad song, which is the anti-bot screen's.
+            error_code: None,
+            rate_permille: Some((song.rate * 1000.0).round() as u32),
+            load_id,
+            ends: song.ends,
+            title: song.title.clone(),
+            author: song.author.clone(),
+            ad: song.ad,
+        })
+    }
+
+    fn failure(&mut self, page: &Snapshot, now_ms: u64) -> Option<Failure> {
+        let waiting = match &page.song {
+            _ if !page.ready => Some(Waiting::NoPlayer),
+            Some(song) if state(song.state) == ReportedState::Buffering && !song.ad => Some(Waiting::Buffering { load_id: song.load_id }),
+            _ => None,
+        };
+        let since = match self.waiting {
+            Some((was, since)) if Some(was) == waiting => since,
+            _ => now_ms,
+        };
+        self.waiting = waiting.map(|waiting| (waiting, since));
+        let waited = |limit_ms: u64| now_ms.saturating_sub(since) >= limit_ms;
+        match (waiting, page.gave_up) {
+            (Some(Waiting::NoPlayer), _) if waited(NO_PLAYER_MS) => Some(if page.online { Failure::Changed } else { Failure::Offline }),
+            (Some(Waiting::Buffering { .. }), _) if waited(if page.online { STALLED_MS } else { STALLED_OFFLINE_MS }) => Some(Failure::Offline),
+            (_, Some(_)) if !page.online => Some(Failure::Offline),
+            (_, Some(Again::Replaced)) => Some(Failure::Changed),
+            (_, Some(Again::Refused)) => Some(Failure::Refused),
+            // The player has its own rule for a load that never starts (`UNSTARTED_LIMIT_MS`).
+            _ => None,
+        }
+    }
+}
+
+/// The player's error for a song that cannot play, by the page's `status` and never by its words, which come in
+/// the account's language. All of them mark the song. `LOGIN_REQUIRED` is a private song's with nobody signed in,
+/// and may be the anti-bot screen's too: `MARKS_IN_A_ROW` stops the queue there.
+fn error_for(status: &str) -> u16 {
+    match status {
+        "ERROR" => 100,
+        _ => 150,
+    }
+}
+
+/// An undocumented state reads as unstarted, never as playing.
+fn state(state: i64) -> ReportedState {
+    match state {
+        0 => ReportedState::Ended,
+        1 => ReportedState::Playing,
+        2 => ReportedState::Paused,
+        3 => ReportedState::Buffering,
+        5 => ReportedState::Cued,
+        _ => ReportedState::Unstarted,
+    }
+}
+
+/// Whole milliseconds, 0 for anything that is not a time.
+fn ms(seconds: f64) -> u64 {
+    (seconds * 1000.0).round() as u64
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+    use linea_core::player::{error_rule, ErrorRule, Unplayable};
+
+    /// What page.test.ts checks the page's snapshot against, too.
+    pub fn snapshot() -> Snapshot {
+        serde_json::from_str(include_str!("snapshot.json")).unwrap()
+    }
+
+    fn with(change: impl FnOnce(&mut Snapshot, &mut Song)) -> Snapshot {
+        let mut page = snapshot();
+        let mut song = page.song.take().unwrap();
+        change(&mut page, &mut song);
+        page.song = Some(song);
+        page
+    }
+
+    fn report(page: &Snapshot) -> PlayerReport {
+        Reader::default().read(page, 0).report.unwrap()
+    }
+
+    #[test]
+    fn a_song_playing_is_its_report() {
+        let expected = PlayerReport {
+            video_id: "lineaplay01".into(),
+            state: ReportedState::Playing,
+            position_ms: 3_457,
+            position_at_ms: 1_766_000_004_250,
+            duration_ms: Some(20_000),
+            error: None,
+            error_code: None,
+            rate_permille: Some(1_000),
+            load_id: 7,
+            ends: 0,
+            title: Some("Linea player one".into()),
+            author: Some("Linea E2E".into()),
+            ad: false,
+        };
+        assert_eq!(Reader::default().read(&snapshot(), 0), Reading { report: Some(expected), again: None, failure: None });
+    }
+
+    #[test]
+    fn every_state_has_its_name_and_an_unknown_one_is_not_playing() {
+        use ReportedState::*;
+        for (number, name) in [(-1, Unstarted), (0, Ended), (1, Playing), (2, Paused), (3, Buffering), (5, Cued), (4, Unstarted), (9, Unstarted)] {
+            assert_eq!(report(&with(|_, song| song.state = number)).state, name, "{number}");
+        }
+    }
+
+    #[test]
+    fn the_load_the_ends_and_the_ad_go_as_they_are() {
+        let told = report(&with(|_, song| (song.load_id, song.ends, song.ad, song.rate) = (12, 3, true, 1.25)));
+        assert_eq!((told.load_id, told.ends, told.ad, told.rate_permille), (12, 3, true, Some(1_250)));
+    }
+
+    #[test]
+    fn numbers_that_are_no_time_are_zero_and_no_duration() {
+        let told = report(&with(|_, song| (song.time_s, song.duration_s) = (-1.0, Some(0.0))));
+        assert_eq!((told.position_ms, told.duration_ms), (0, None));
+        assert_eq!(report(&with(|_, song| song.duration_s = None)).duration_ms, None);
+        assert_eq!([f64::NAN, f64::NEG_INFINITY].map(ms), [0, 0]);
+    }
+
+    #[test]
+    fn with_no_song_there_is_nothing_to_tell() {
+        let page = Snapshot { song: None, ..snapshot() };
+        assert_eq!(Reader::default().read(&page, 0), Reading::default());
+    }
+
+    fn failed(load_id: u64, failures: u64, status: &str) -> Snapshot {
+        with(|_, song| (song.load_id, song.failures, song.state, song.status) = (load_id, failures, -1, Some(status.into())))
+    }
+
+    #[test]
+    fn a_song_that_cannot_play_is_marked_by_its_status() {
+        for (status, mark) in [("UNPLAYABLE", Unplayable::EmbedBlocked), ("LOGIN_REQUIRED", Unplayable::EmbedBlocked), ("ERROR", Unplayable::NotFound), ("SOMETHING_NEW", Unplayable::EmbedBlocked)] {
+            let told = report(&failed(1, 1, status));
+            assert_eq!(error_rule(told.error.unwrap(), told.error_code.as_deref()), ErrorRule::Mark(mark), "{status}");
+        }
+    }
+
+    #[test]
+    fn a_failure_is_told_once_until_the_song_is_asked_for_again() {
+        let mut reader = Reader::default();
+        let mut tells = |load_id, failures| reader.read(&failed(load_id, failures, "ERROR"), 0).report.map(|report| report.load_id);
+        assert_eq!([tells(1, 1), tells(1, 1), tells(1, 1)], [Some(1), None, None]);
+        assert_eq!([tells(1, 2), tells(1, 2)], [Some(1), None], "played again");
+        assert_eq!([tells(2, 1), tells(2, 1)], [Some(2), None], "the next load");
+    }
+
+    /// `PlayerReport`s of a bad song at the end of the queue, as the engine sends them: read over and over, one mark.
+    #[test]
+    fn a_bad_song_read_over_and_over_is_one_mark() {
+        let mut reader = Reader::default();
+        let marks = (0..40).filter_map(|n| reader.read(&failed(1, 1, "UNPLAYABLE"), n * 250).report).filter(|report| report.error.is_some()).count();
+        assert_eq!(marks, 1);
+    }
+
+    #[test]
+    fn asking_again_names_the_load_and_the_song_goes_on_being_told() {
+        for again in [Again::Replaced, Again::Stopped, Again::Refused] {
+            let reading = Reader::default().read(&with(|page, song| (page.again, song.state) = (Some(again), -1)), 0);
+            assert_eq!((reading.again, reading.failure), (Some(7), None));
+            assert_eq!(reading.report.unwrap().error, None, "{again:?} says nothing against the song");
+        }
+        let words = ["replaced", "stopped", "refused"].map(|word| serde_json::from_value::<Again>(word.into()).unwrap());
+        assert_eq!(words, [Again::Replaced, Again::Stopped, Again::Refused], "the page's own words");
+    }
+
+    #[test]
+    fn given_up_it_is_the_pages_failure_and_never_the_songs() {
+        for (gave_up, online, failure) in [
+            (Again::Replaced, true, Some(Failure::Changed)),
+            (Again::Refused, true, Some(Failure::Refused)),
+            (Again::Stopped, true, None),
+            (Again::Replaced, false, Some(Failure::Offline)),
+            (Again::Refused, false, Some(Failure::Offline)),
+            (Again::Stopped, false, Some(Failure::Offline)),
+        ] {
+            let reading = Reader::default().read(&with(|page, song| (page.gave_up, page.online, song.state) = (Some(gave_up), online, -1)), 0);
+            assert_eq!(reading.failure, failure, "{gave_up:?}, online: {online}");
+            assert_eq!(reading.report.unwrap().error, None);
+        }
+        assert_eq!([Failure::Offline, Failure::Changed, Failure::Refused].map(Failure::reason), ["ytmusic-offline", "ytmusic-changed", "ytmusic-refused"]);
+    }
+
+    /// The first moment a page that keeps saying the same fails, read every 250 ms from 1 s on.
+    fn fails(page: &Snapshot) -> Option<(u64, Failure)> {
+        let mut reader = Reader::default();
+        (4..400).map(|n| n * 250).find_map(|now_ms| Some((now_ms - 1_000, reader.read(page, now_ms).failure?)))
+    }
+
+    #[test]
+    fn a_song_that_buffers_and_buffers_has_no_network() {
+        let buffers = |online| with(|page, song| (page.online, song.state) = (online, 3));
+        assert_eq!(fails(&buffers(true)), Some((STALLED_MS, Failure::Offline)));
+        assert_eq!(fails(&buffers(false)), Some((STALLED_OFFLINE_MS, Failure::Offline)));
+        assert_eq!(fails(&with(|page, song| (page.online, song.state, song.ad) = (false, 3, true))), None, "an ad's buffering is the ad's");
+        for state in [-1, 0, 1, 2, 5] {
+            assert_eq!(fails(&with(|page, song| (page.online, song.state) = (false, state))), None, "{state}: what is there plays on");
+        }
+    }
+
+    #[test]
+    fn each_wait_is_its_own() {
+        let mut reader = Reader::default();
+        let buffers = |load_id| with(|_, song| (song.state, song.load_id) = (3, load_id));
+        assert_eq!(reader.read(&buffers(1), 0).failure, None);
+        assert_eq!(reader.read(&snapshot(), 10_000).failure, None);
+        assert_eq!(reader.read(&buffers(1), 11_000).failure, None);
+        assert_eq!(reader.read(&buffers(1), STALLED_MS + 10_999).failure, None, "it had played in between");
+        assert_eq!(reader.read(&buffers(2), STALLED_MS + 11_000).failure, None, "another load");
+        assert_eq!(reader.read(&buffers(2), 2 * STALLED_MS + 11_000).failure, Some(Failure::Offline));
+        assert_eq!(reader.read(&snapshot(), 2 * STALLED_MS + 11_250).failure, None, "and it is over when it plays");
+    }
+
+    #[test]
+    fn a_page_with_no_player_changed_or_never_came() {
+        let bare = |online| Snapshot { ready: false, online, song: None, ..snapshot() };
+        assert_eq!(fails(&bare(true)), Some((NO_PLAYER_MS, Failure::Changed)));
+        assert_eq!(fails(&bare(false)), Some((NO_PLAYER_MS, Failure::Offline)));
+    }
+}
