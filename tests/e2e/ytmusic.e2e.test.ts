@@ -457,6 +457,37 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await recorded("to-the-bar", "dock");
     await recorded("from-the-bar", "expand");
     expect(await screenIs("column", 600, 600)).toBe(true);
+    // To the bar while the list still goes to its new line: the bar's line is over that one all the way. Read after every
+    // piece has its place of the frame.
+    await ctlOk("fake", "--title", ROWS_SONG.title, "--artist", ROWS_SONG.artist, "--duration", String(ROWS_SONG.durationMs), "--position", "55000", "--playing");
+    await evaluate(`(() => { const seen = window.__rolling = []; let clicked = false; const from = performance.now(); const step = () => {
+      const [list, bar, line, dock] = ['[data-lyrics-scroller]', '.bar-line', '[data-line][data-active=true]', '[data-action=dock]'].map((at) => document.querySelector(at));
+      const rolls = !!document.querySelector('[data-stepping]');
+      if (!clicked && rolls && performance.now() - from > 1000) { clicked = true; dock.click(); }
+      if (clicked && bar && line && list && getComputedStyle(list).visibility !== 'hidden') seen.push({ rolls, line: line.dataset.line, apart: bar.getBoundingClientRect().top - line.getBoundingClientRect().top });
+      if (!clicked || document.querySelector('[data-form-moving]') || performance.now() - from < 9000) next(); else window.__rolled = true; }; const next = () => requestAnimationFrame(() => setTimeout(step)); window.__rolled = false; next(); return 'on'; })()`);
+    expect(await until(async () => (await evaluate("String(window.__rolled)")) === "true")).toBe(true);
+    const rolling = JSON.parse(await evaluate("JSON.stringify(window.__rolling)")) as { rolls: boolean; line: string; apart: number }[];
+    const furthest = Math.max(...rolling.map(({ apart }) => Math.abs(apart)));
+    console.log(`MEASURE bar over a rolling list ${process.platform}: ${rolling.length} frames, ${rolling.filter(({ rolls }) => rolls).length} of them rolling, at most ${furthest.toFixed(1)} px apart; ${JSON.stringify(rolling.map(({ apart }) => Math.round(apart)))}`);
+    expect(rolling.filter(({ rolls }) => rolls).length).toBeGreaterThan(3);
+    expect(furthest).toBeLessThan(6);
+    // A line longer than the bar's place is cut at its own end, on the left for Arabic: its first word is there.
+    const inBar = async () => JSON.parse(await evaluate(`JSON.stringify((() => { const bar = document.querySelector('.bar-line'); const text = [...bar.childNodes].find((node) => node.nodeType === 3 && node.data.trim() !== ''); const from = text.data.search(/\\S/); const range = document.createRange(); range.setStart(text, from); range.setEnd(text, from + 1); const [first, box] = [range.getBoundingClientRect(), bar.getBoundingClientRect()]; return { text: text.data.trim().slice(0, 5), cut: bar.scrollWidth > bar.clientWidth, first: [first.left - box.left, box.right - first.right], box: box.width }; })())`)) as { text: string; cut: boolean; first: [number, number]; box: number };
+    const arabic = ROWS_SONG.lrc.split("\n").findIndex((line) => /[\u0600-\u06ff]/.test(line));
+    const atMs = (([, m, s]) => (Number(m) * 60 + Number(s)) * 1000)(/\[(\d+):([\d.]+)\]/.exec(ROWS_SONG.lrc.split("\n")[arabic])!);
+    await ctlOk("fake", "--title", ROWS_SONG.title, "--artist", ROWS_SONG.artist, "--duration", String(ROWS_SONG.durationMs), "--position", String(atMs + 300), "--paused");
+    await ctlOk("window", "--size", "380x70");
+    expect(await until(async () => /[\u0600-\u06ff]/.test((await inBar()).text))).toBe(true);
+    const long = await inBar();
+    console.log(`MEASURE arabic in the bar ${process.platform}: ${JSON.stringify(long)}`);
+    await shot("bar-arabic");
+    expect(long.cut).toBe(true);
+    expect(long.first[1]).toBeGreaterThanOrEqual(-0.5);
+    expect(long.first[1]).toBeLessThan(2);
+    await ctlOk("window", "--size", "600x70");
+    await ctlOk("click", "[data-action=expand]");
+    expect(await screenIs("column", 600, 600)).toBe(true);
     for (const width of [320, 380, 639]) {
       await ctlOk("window", "--size", `${width}x600`);
       expect(await windowIs(width, 600)).toBe(true);
