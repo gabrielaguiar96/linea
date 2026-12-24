@@ -223,14 +223,16 @@ describe.skipIf(!chosen)("the opening", () => {
       const { window, area } = await placedOnScreen(evaluate);
       return insets(window, area, process.platform);
     };
-    // In the corner of the screen, as big as nothing playing.
-    const { window, area } = await placedOnScreen(evaluate);
-    const { x, y } = cornerAt(window, area, process.platform);
-    expect((await app.ctl("window", "--at", `${x},${y}`)).code).toBe(0);
+    // In the corner of the screen, as big as nothing playing. Placed until it reads there: before its first move, GTK
+    // says a window is 0 × 0.
     expect(await until(async () => {
-      const { right, bottom } = await sides();
-      return Math.abs(right) <= 2 && Math.abs(bottom) <= 2;
-    }, 5_000)).toBe(true);
+      const { window, area } = await placedOnScreen(evaluate);
+      const { right, bottom } = insets(window, area, process.platform);
+      if (window.width > 0 && Math.abs(right) <= 2 && Math.abs(bottom) <= 2) return true;
+      const { x, y } = cornerAt(window, area, process.platform);
+      await app.ctl("window", "--at", `${x},${y}`);
+      return false;
+    }, 10_000)).toBe(true);
     expect((await app.ctl("window", "--hide")).code).toBe(0);
     await plays(app, THE_CURE);
     await Bun.sleep(COMPACT_DEBOUNCE_MS + 4 * STATE_TICK_MS);
