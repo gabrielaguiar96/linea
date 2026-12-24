@@ -102,6 +102,31 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     expect((await during(2_000)).filter((s) => s.lyrics.status !== "found" || s.nowPlaying?.videoId !== ONE.id)).toEqual([]);
   }, 60_000);
 
+  test("a_short_seek_made_in_linea_is_never_undone", async () => {
+    const { page } = await open(watch.url(ONE.id, ONE));
+    await until("it plays", (s) => s.nowPlaying?.videoId === ONE.id && (s.positionMs ?? 0) > 1_500);
+    for (let i = 0; i < 5; i += 1) {
+      // Less than what makes two videos of the two clocks: the tab's last word still matches.
+      const to = Math.round((await state()).positionMs! + 3_000);
+      await ctlOk("action", "seek", String(to));
+      const got = await until("the seek is seen", (s) => s.positionMs! >= to - 50, 2_000);
+      const seen = [got, ...(await during(1_200))];
+      const back = seen.slice(1).map((s, n) => Math.round(seen[n].positionMs! - s.positionMs!));
+      expect(Math.max(...back)).toBeLessThanOrEqual(150);
+      expect(seen.filter((s) => s.nowPlaying?.videoId !== ONE.id || s.browser?.matchedTab === null)).toEqual([]);
+    }
+    expect(await page.evaluate<number>("document.querySelector('video').currentTime")).toBeGreaterThan(15);
+  }, 60_000);
+
+  test("the_window_says_where_it_is_on_the_screen", async () => {
+    await ctlOk("window", "--at", "140,90");
+    await Bun.sleep(500);
+    const at = (await ctlOk("window")) as { x: number; y: number; width: number; height: number; outerWidth: number; outerHeight: number; scaleFactor: number };
+    // Physical pixels, of the whole window, which has no border of the system's.
+    expect([at.x, at.y]).toEqual([140 * at.scaleFactor, 90 * at.scaleFactor]);
+    expect([at.outerWidth, at.outerHeight]).toEqual([at.width * at.scaleFactor, at.height * at.scaleFactor]);
+  }, 30_000);
+
   test("spa_navigation_never_mixes_videos", async () => {
     const { page } = await open(watch.url(ONE.id, ONE));
     await until("the first", (s) => s.nowPlaying?.videoId === ONE.id);
@@ -144,22 +169,24 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
       const { targetId } = await page.send<{ targetId: string }>("Target.createTarget", { url: `chrome-extension://${idOf(EXTENSION)}/options.html` });
       const targets = (await (await fetch(`http://${page.address}/json/list`)).json()) as { id: string; webSocketDebuggerUrl: string }[];
       const session = await connect(targets.find((target) => target.id === targetId)!.webSocketDebuggerUrl);
-      // Asked again until it is so: a page that is still opening answers nothing.
-      const reads = async (wanted: (shown: boolean | null) => boolean) => {
-        const deadline = Date.now() + 5_000;
+      // Asked again until the app's word is there: a page that is still opening answers nothing, and on a busy machine a
+      // browser takes its time (cdp.ts). What it shows instead is what the failure says.
+      const reads = async () => {
+        const deadline = Date.now() + 20_000;
         for (;;) {
-          const shown = await session.evaluate<boolean | null>(`(() => { const it = document.getElementById("attach"); return it && !it.disabled ? it.checked : null; })()`);
-          if (wanted(shown) || Date.now() > deadline) return shown;
+          const [shown, page] = (await session.evaluate<[boolean | null, string]>(`(() => { const it = document.getElementById("attach"); return [it && !it.disabled ? it.checked : null, document.readyState + " " + location.href + " " + document.getElementById("status")?.textContent]; })()`)) ?? [null, "no document"];
+          if (shown !== null) return shown;
+          if (Date.now() > deadline) throw new Error(`the extension's page never showed the app's word: ${page}`);
           await Bun.sleep(50);
         }
       };
       try {
-        const shown = await reads((now) => now !== null);
+        const shown = await reads();
         if (!press) return shown;
         await session.evaluate(`(() => { const it = document.getElementById("attach"); it.checked = ${!shown}; it.dispatchEvent(new Event("change")); return true; })()`);
         // Past the page's next question to the app, which would put back what was not taken.
         await Bun.sleep(2_500);
-        return await reads((now) => now !== null);
+        return await reads();
       } finally {
         session.close();
         await page.send("Target.closeTarget", { targetId });
@@ -169,5 +196,5 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     expect(await optionsPage(true)).toBe(false);
     expect(await optionsPage(false)).toBe(false);
     expect(await optionsPage(true)).toBe(true);
-  }, 60_000);
+  }, 120_000);
 });
