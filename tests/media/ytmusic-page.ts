@@ -86,6 +86,8 @@ export interface Page {
   read: Snapshot[];
   /** The InnerTube calls: what for, and with the cookies or not. */
   requests: { path: string; body: any; token: string | null; credentials: string }[];
+  /** What the page's own `fetch` was called with, as it was, and whether its body was still to be read. */
+  sent: { args: unknown[]; whole: boolean }[];
   network: { down: boolean; online: boolean };
   /** Runs `ask` as the app's `eval` does: with the person's gesture. */
   eval: <T>(ask: (linea: Linea) => T) => T;
@@ -114,7 +116,17 @@ export async function openPage(options: Partial<PageOptions> = {}, script = true
   const given = { ...PAGE_DEFAULTS, ...options };
   const network = { down: false, online: true };
   const requests: Page["requests"] = [];
+  const sent: Page["sent"] = [];
   const openedAt = dom.now;
+  const homeMs = [...given.homeMs];
+  /** A request that is called off is over at once. */
+  const orCalledOff = <T,>(signal: AbortSignal | null | undefined, work: T | Promise<T>) =>
+    new Promise<T>((resolve, reject) => {
+      const off = () => reject(new DOMException("The operation was aborted.", "AbortError"));
+      if (signal?.aborted) off();
+      signal?.addEventListener("abort", off);
+      Promise.resolve(work).then(resolve, reject);
+    });
   let gesture = false;
   const fake = { ...pageData(given, origin, false), gesture: () => gesture, calls: [] as PlayerCall[], sounds: [] as Sound[] };
   const navigator = { get onLine() { return network.online; } };
@@ -145,7 +157,12 @@ export async function openPage(options: Partial<PageOptions> = {}, script = true
       return dom.waitFor(super.arrayBuffer());
     }
   }
-  const fetch = async (input: string | Request, init?: RequestInit) => (await dom.waitFor(answerTo(input, init)))();
+  const fetch = async (...args: [string | Request, RequestInit?]) => {
+    const [input, init] = args;
+    const whole = !(input as Request).bodyUsed && !(init?.body instanceof ReadableStream && init.body.locked);
+    sent.push({ args, whole });
+    return orCalledOff(init?.signal ?? (input as Request).signal, (await dom.waitFor(answerTo(input, init)))());
+  };
   const answerTo = async (input: string | Request, init?: RequestInit) => {
     if (network.down) throw new TypeError("Failed to fetch");
     if (input === "/fake/stream") return () => ({ ok: true });
@@ -159,7 +176,11 @@ export async function openPage(options: Partial<PageOptions> = {}, script = true
     const signedIn = given.signedIn && request.credentials !== "omit";
     if (signedIn && pathname.endsWith("/browse") && dom.now - openedAt < given.silentMs) return () => new Promise(() => {});
     const answer = innertubeAnswer(pathname, asked, signedIn, origin, token);
-    return () => jsonResponse(answer);
+    const ms = pathname.endsWith("/browse") && token === null ? (homeMs.shift() ?? 0) : 0;
+    return async () => {
+      if (ms > 0) await new Promise<void>((resolve) => dom.globals(true).setTimeout(resolve, ms));
+      return jsonResponse(answer);
+    };
   };
   const config = pageConfig(given.signedIn);
   const globals = { ...dom.globals(), navigator, Request: PageRequest, Response: PageResponse };
@@ -190,6 +211,7 @@ export async function openPage(options: Partial<PageOptions> = {}, script = true
     sounds: fake.sounds,
     read,
     requests,
+    sent,
     network,
     eval: (ask) => {
       gesture = true;

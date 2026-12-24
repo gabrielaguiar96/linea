@@ -15,8 +15,10 @@
 // - an ad has the class `ad-showing`, and the state says nothing of it: -1 all through one before the song, playing
 //   or paused, and 1 through one after it, with 0 only once that is over. `getCurrentTime()` stays the song's; the
 //   media element's `currentTime` and `paused` are the ad's; a seek does not skip it;
-// - two ads may come one after the other with `ad-showing` all the while; by which id the player goes in an ad was
-//   seen once, before a song (the song's own): `adIds` has it both ways;
+// - two ads may come one after the other with `ad-showing` all the while; by which id the player goes in an ad, and
+//   what its answer is about, was seen only before a song (the song's own, always): `adIds` and `adsUnnamed` have it
+//   both ways. `adAtOnce`: an ad with no event of its song before it (not seen either);
+// - with no network an ad stops as well, its media still "playing";
 // - a video that cannot play: `onError` 150 and `errorCode` "auth", all alike, told apart by the `status`. Whether the
 //   last two may come after the first was not measured: `errorLagMs`;
 // - `refusals`: that many loads end in `ump.spsrejectfailure`, with the status OK;
@@ -39,6 +41,8 @@
   const FPS = 30;
   /** The mark of the Home's next shelves is drawn after them. */
   const MARKED_MS = 100;
+  /** For how long a place is asked for once. That it is, was measured; for how long, not: 3 s later it is asked again. */
+  const JOINED_MS = 1000;
   const STATUS = {
     blocked: ["UNPLAYABLE", "Este vídeo não está disponível no seu país"],
     private: [fake.signedIn ? "ERROR" : "LOGIN_REQUIRED", "Este vídeo é privado"],
@@ -110,7 +114,7 @@
   let turn = 0; // a load, a stop: the timers of the one before do nothing
   let pageTurn = 0;
   const refused = new Map();
-  const queue = [...fake.catalog.pageQueue];
+  const queue = [...(fake.pageQueue ?? fake.catalog.pageQueue)];
 
   const later = (ms, run) => {
     const mine = turn;
@@ -197,6 +201,7 @@
     if (ad) {
       ad = null;
       root.classList.remove("ad-showing");
+      hear();
     }
   };
   /** `loadVideoById` or `cueVideoById`, from Linea. */
@@ -214,7 +219,12 @@
     });
     later(TAKEN_MS, () => {
       take(videoId, startSeconds);
-      if (play) set(S.BUFFERING);
+      if (!play) return;
+      if (!(fake.adAtOnce && current.adBeforeS && allowed)) return set(S.BUFFERING);
+      turn += 1; // the ad is what comes
+      answered = true;
+      state = S.UNSTARTED;
+      startAds(current.adBeforeS, plays);
     });
     later(ANSWERED_MS, () => {
       if (current.bad || fake.antiBot) {
@@ -264,7 +274,7 @@
     if (state === S.ENDED || fake.signedIn) pageGoesOn();
   };
   setInterval(() => {
-    if (ad && !ad.paused && Date.now() - ad.since >= ad.leftMs) return endAd();
+    if (ad && !ad.paused && !ad.stalled && Date.now() - ad.since >= ad.leftMs) return endAd();
     if (!isPlaying()) return;
     if (current.youThereAtS && !asked && position() >= current.youThereAtS) {
       asked = true;
@@ -279,8 +289,16 @@
   }, TICK_MS);
   // The song comes from the network: with none, it stalls (3), and goes on when it is back.
   setInterval(() => {
-    if (!isPlaying() && !stalled) return;
     const mine = turn;
+    if (ad && !ad.paused) {
+      const of = ad;
+      fetch("/fake/stream").then(
+        () => of === ad && of.stalled && Object.assign(of, { stalled: false, since: Date.now() }),
+        () => of === ad && !of.stalled && Object.assign(of, { stalled: true, leftMs: of.leftMs - (Date.now() - of.since) }),
+      );
+      return;
+    }
+    if (!isPlaying() && !stalled) return;
     fetch("/fake/stream").then(
       () => mine === turn && stalled && ((stalled = false), set(S.PLAYING)),
       () => mine === turn && isPlaying() && ((stalled = true), set(S.BUFFERING)),
@@ -339,7 +357,7 @@
     getPlaybackRate: () => rate,
     getVideoData: () => (ad && fake.adIds === "own" ? { video_id: ad.id, title: "An ad", author: "An advertiser", errorCode, isPlayable: true } : { video_id: current.videoId, title: current.title, author: current.channel, errorCode, isPlayable: true }),
     getPlayerResponse() {
-      if (!answered) return null;
+      if (!answered || (ad && fake.adsUnnamed)) return null;
       const [status, reason] = fake.antiBot ? ["LOGIN_REQUIRED", "Faça login para confirmar que você não é um robô"] : STATUS[current.bad] || ["OK", undefined];
       const known = status === "OK" || status === "UNPLAYABLE";
       return {
@@ -351,9 +369,9 @@
   // The media element, as far as it is read: an ad's own time, and frames only of a song with a clip.
   const clip = () => current.kind !== "song";
   for (const [name, get] of Object.entries({
-    currentTime: () => (ad ? (ad.totalMs - ad.leftMs + (ad.paused ? 0 : Date.now() - ad.since)) / 1000 : position()),
+    currentTime: () => (ad ? (ad.totalMs - ad.leftMs + (ad.paused || ad.stalled ? 0 : Date.now() - ad.since)) / 1000 : position()),
     paused: () => (ad ? ad.paused : state !== S.PLAYING),
-    readyState: () => (ad || state === S.PLAYING ? 4 : 0),
+    readyState: () => (ad?.stalled ? 2 : ad || state === S.PLAYING ? 4 : 0),
     videoWidth: () => (clip() ? 1280 : 0),
     videoHeight: () => (clip() ? 720 : 0),
   })) Object.defineProperty(video, name, { get, configurable: true });
@@ -372,12 +390,30 @@
     const panel = tab.tabRenderer.content.musicQueueRenderer.content?.playlistPanelRenderer;
     return (panel?.contents ?? []).flatMap((entry) => entry.playlistPanelVideoRenderer?.videoId ?? []);
   };
-  const post = async (endpoint, body, query = "") => {
+  const post = async (endpoint, body, query = "", signal = undefined) => {
     const plain = new Response(JSON.stringify({ context: {}, ...body })).body;
     const packed = await new Response(plain.pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
     const headers = { "content-type": "application/json", "content-encoding": "gzip" };
-    const answer = await fetch(new Request(`/youtubei/v1/${endpoint}?${query}prettyPrint=false`, { method: "POST", headers, body: packed }));
+    const [url, init] = [`/youtubei/v1/${endpoint}?${query}prettyPrint=false`, { method: "POST", headers, signal }];
+    // The real one sends a `Request`. A stream can be read only once, by whoever sends it.
+    const answer = await (fake.streams ? fetch(url, { ...init, body: new Response(packed).body, duplex: "half" }) : fetch(new Request(url, { ...init, body: packed })));
     return answer.json();
+  };
+  let visit = null; // the last place asked for, until it comes
+  /** The page goes to a place: twice to the same one in a moment is one request (measured), unless `rushes`, when each
+   *  new one calls off the one before (`"abort"`) or goes along with it (`"both"`). */
+  const goTo = (browseId) => {
+    if (visit?.browseId === browseId && fake.rushes === null && Date.now() - visit.askedAt < JOINED_MS) return;
+    if (fake.rushes === "abort") visit?.controller.abort();
+    const mine = (visit = { browseId, askedAt: Date.now(), controller: new AbortController() });
+    post("browse", { browseId }, "", mine.controller.signal)
+      .then((answer) => {
+        if (visit !== mine) return;
+        drawShelves(shelvesOf(answer));
+        setMark(nextOf(listOf(answer)));
+      })
+      .catch(() => {})
+      .finally(() => visit === mine && (visit = null));
   };
   // The Home's next shelves: asked for whenever the mark comes into sight, one at a time, the last one with no mark.
   const mark = make("yt-next-continuation");
@@ -415,13 +451,7 @@
     const { browseEndpoint, watchEndpoint, watchPlaylistEndpoint } = event.detail.endpoint;
     place = 1 - place;
     holders[place].append(root);
-    if (browseEndpoint) {
-      post("browse", { browseId: browseEndpoint.browseId }).then((answer) => {
-        drawShelves(shelvesOf(answer));
-        setMark(nextOf(listOf(answer)));
-      }).catch(() => {});
-      return;
-    }
+    if (browseEndpoint) return goTo(browseEndpoint.browseId);
     post("next", watchEndpoint || watchPlaylistEndpoint).then((answer) => {
       const songs = songsOf(answer);
       if (songs.length === 0) return;

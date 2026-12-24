@@ -120,6 +120,65 @@ describe("the page by itself", () => {
     }
   });
 
+  test("so_may_the_ad_of_a_load_with_no_word_of_the_song", async () => {
+    for (const adsUnnamed of [false, true]) {
+      const page = await bare({ adIds: "own", adAtOnce: true, adsUnnamed });
+      const seen = record(page);
+      load(page, "lineaadbef1");
+      await page.run(1_000, false);
+      expect(seen.map(([, state]) => state)).not.toContain(3);
+      expect(page.player.getVideoData().video_id).not.toBe("lineaadbef1");
+      expect(page.player.getPlayerResponse()?.videoDetails.videoId ?? null).toBe(adsUnnamed ? null : "lineaadbef1");
+      await page.run(5_000, false);
+      expect([page.player.getPlayerState(), page.player.getVideoData().video_id]).toEqual([1, "lineaadbef1"]);
+    }
+  });
+
+  test("with_no_network_an_ad_stops_with_its_media_still_playing", async () => {
+    const page = await bare();
+    const video = page.player.querySelector("video") as any;
+    load(page, "lineaadbef1");
+    await page.run(2_000, false);
+    page.network.down = true;
+    await page.run(1_000, false);
+    const at = video.currentTime;
+    await page.run(9_000, false);
+    expect([page.player.classList.contains("ad-showing"), video.paused, video.readyState, video.currentTime]).toEqual([true, false, 2, at]);
+    page.network.down = false;
+    await page.run(5_000, false);
+    expect(page.player.getPlayerState()).toBe(1);
+  });
+
+  test("its_own_queue_may_be_another", async () => {
+    const page = await bare({ signedIn: true, pageQueue: ["lineaadbef1"] });
+    await page.run(3_000, false);
+    expect(page.player.getVideoData().video_id).toBe("lineaadbef1");
+  });
+
+  test("two_visits_at_once_are_one_request_or_two_with_the_first_called_off_or_not", async () => {
+    const home = (page: Page) => page.dom.root.querySelector("ytmusic-app")!.dispatchEvent(new page.window.CustomEvent("yt-navigate", { detail: { endpoint: { browseEndpoint: { browseId: "FEmusic_home" } } } }) as never);
+    for (const [rushes, requests, failed] of [[null, 1, 0], ["both", 2, 0], ["abort", 2, 1]] as const) {
+      for (const streams of [false, true]) {
+        const page = await bare({ rushes, streams, homeMs: [1_500, 100] });
+        const { fetch } = page.window;
+        const ends: string[] = [];
+        page.window.fetch = (...args: unknown[]) => {
+          const answer = fetch(...args);
+          answer.then(() => ends.push("came"), (error: Error) => ends.push(error.name));
+          return answer;
+        };
+        home(page);
+        home(page);
+        await page.run(2_000, false);
+        expect([page.requests.length, ends.filter((end) => end === "AbortError").length, ends.length]).toEqual([requests, failed, requests]);
+        expect(page.requests[0].body).toEqual({ browseId: "FEmusic_home" });
+        home(page);
+        await page.run(500, false);
+        expect(page.requests).toHaveLength(requests + 1);
+      }
+    }
+  });
+
   test("what_an_error_is_may_come_after_it", async () => {
     const page = await bare({ errorLagMs: 100 });
     const errors: unknown[] = [];

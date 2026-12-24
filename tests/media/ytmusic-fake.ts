@@ -66,13 +66,23 @@ export interface PageOptions {
   antiBot: boolean;
   /** The id the player goes by in an ad: the song's, as seen before a song, or one of the ad's own. */
   adIds: "song" | "own";
-  /** An ad of a song that the page starts comes with no event before it. */
+  /** In an ad the player has no answer to say what song it comes with. */
+  adsUnnamed: boolean;
+  /** The ad before a song comes with no event of the song before it. */
   adAtOnce: boolean;
+  /** What the page plays by itself, instead of the catalog's. */
+  pageQueue: string[] | null;
+  /** The page sends its requests as an address and a stream. */
+  streams: boolean;
+  /** Gone to twice at once, a place is asked for once (`null`, as measured), or twice, with the first called off or not. */
+  rushes: "abort" | "both" | null;
+  /** How long each Home asked for takes to be answered; after the last, no time. */
+  homeMs: number[];
   /** How long after `onError` the player says what the error is. */
   errorLagMs: number;
 }
 
-export const PAGE_DEFAULTS: PageOptions = { signedIn: false, restoreAtMs: 2000, restorePlays: false, drawsAtMs: 200, silentMs: 8000, antiBot: false, adIds: "song", adAtOnce: false, errorLagMs: 0 };
+export const PAGE_DEFAULTS: PageOptions = { signedIn: false, restoreAtMs: 2000, restorePlays: false, drawsAtMs: 200, silentMs: 8000, antiBot: false, adIds: "song", adsUnnamed: false, adAtOnce: false, errorLagMs: 0, pageQueue: null, streams: false, rushes: null, homeMs: [] };
 
 /** What was heard: a song, or an ad over it, from when to when (`toMs`: `null` while it goes on). */
 export interface Sound {
@@ -191,7 +201,7 @@ function homeAnswer(signedIn: boolean, origin: string): unknown {
   const contents = [{ musicTastebuilderShelfRenderer: { primaryText: text("Quais artistas você ouve?") } }, ...noisyShelves(signedIn, origin).map((shelf) => ({ musicCarouselShelfRenderer: shelf }))];
   return {
     responseContext: contextOf(signedIn),
-    contents: { singleColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: { title: "Início", content: { sectionListRenderer: { contents, ...nextData(FIRST_NEXT), trackingParams: "tracking" } } } }] } },
+    contents: { singleColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: { title: "Início", tabIdentifier: "FEmusic_home", endpoint: { browseEndpoint: { browseId: "FEmusic_home" } }, content: { sectionListRenderer: { contents, ...nextData(FIRST_NEXT), trackingParams: "tracking" } } } }] } },
     header: { accountPhoto: `${origin}/account.png`, name: ACCOUNT_NAME },
   };
 }
@@ -305,6 +315,7 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
   const sounds: Sound[] = [];
   const calls: ReturnType<YtmusicFake["calls"]> = [];
   let openedAt = 0;
+  let homeMs: number[] = []; // of the page open now
   let expired = false;
   const server = Bun.serve({
     port,
@@ -327,6 +338,7 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
         if (url.pathname === "/") {
           if (options.needsConsent && !cookies.includes(COOKIES.consent)) return Response.redirect(`${google}/consent`, 303);
           openedAt = Date.now();
+          homeMs = [...options.homeMs];
           const data = inScript(pageData({ ...options, signedIn }, url.origin, true));
           return html(`<style>${STYLE}</style><script>window.ytcfg = { get: (key) => (${inScript(pageConfig(signedIn))})[key] }; window.ytmusicFake = ${data};</script><script>${SCRIPT}</script>`);
         }
@@ -349,6 +361,7 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
       const endpoint = url.pathname.split("/").at(-1)!;
       calls.push({ endpoint, id: String(url.searchParams.get("continuation") ?? body.browseId ?? body.playlistId), signedIn });
       if (endpoint === "browse" && signedIn && Date.now() - openedAt < options.silentMs) return new Promise<Response>(() => {});
+      if (endpoint === "browse" && !url.searchParams.has("continuation")) await Bun.sleep(homeMs.shift() ?? 0);
       return Response.json(answer);
     },
   });

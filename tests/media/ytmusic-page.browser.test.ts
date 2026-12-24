@@ -116,10 +116,11 @@ describe.skipIf(!HAS_CHROME)("only the video, in a real browser", () => {
     expect(parts.slice(1).map(shelvesIn)).toEqual([3, 1]);
     // The page reads what it is answered as soon as it comes, and so does Linea.
     expect((await answerOf((await linea<number>("home(true)"))!)).state).toBe("done");
-    expect((await answerOf((await linea<number>("open('PLnot-a-list')"))!)).state).toBe("done"); // empty: the music goes on
     const { song, only } = (await linea<Snapshot>("snapshot()"))!;
     expect([song!.loadId, song!.state, only]).toEqual([4, 1, true]);
     expect(await browser.evaluate<string[]>(ON_TOP)).toEqual(["video"]);
+    // The page puts the list's first song over it, silenced.
+    expect((await answerOf((await linea<number>("open('PLlineaplaylist')"))!)).state).toBe("done");
   }, 20_000);
 
   test("off_the_page_is_back_as_it_was", async () => {
