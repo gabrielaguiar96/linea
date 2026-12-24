@@ -95,12 +95,6 @@ const RESULT_CHANNELS: DomFact = { selector: "[data-channel]", height: SEARCH.de
 const QUEUE_CHANNELS: DomFact = { selector: "[data-channel]", height: LIST.detailLine };
 /** How many of the search's six titles are cut: the one made to be too long, and at 760 wide "Space Camp" too. */
 const cutTitles = (count: number): DomFact[] => [{ selector: "[data-title][role=img]", count }];
-/** No video asked for: the empty cover, and no player under it. */
-const EMPTY_VIDEO: DomFact[] = [
-  { selector: "[data-yt-empty]", count: 1 },
-  { selector: "[data-yt-player]", count: 0 },
-];
-
 export const SHOTS: Shot[] = [
   // The column (screen 1) and the lyrics' states in it (screen 7): measured, the gate of Task 3.
   { fixture: "playing-column", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK, dom: [...wears("sharp"), ...bottomFade(71)], next: { aux: 0 } },
@@ -206,8 +200,6 @@ export const SHOTS: Shot[] = [
   { fixture: "youtube-nolyrics", width: 960, height: 480, group: "youtube", tones: VIDEO, check: true, optics: BAR, dom: UP_NEXT_IN_PLACE },
   { fixture: "youtube-nolyrics", width: 520, height: 700, group: "youtube", tones: BOTH, check: true, name: "youtube-nolyrics-below", optics: BAR, dom: UP_NEXT_IN_PLACE },
   { fixture: "youtube-nolyrics-alone", width: 960, height: 480, group: "youtube", tones: ["dark"], check: true, optics: BAR, dom: [{ selector: "[data-queue-index]", count: 0 }] },
-  // Nothing in the queue: the search, and the empty cover where the video goes.
-  { fixture: "youtube-empty", width: 960, height: 480, group: "youtube", tones: ["dark"], check: true, optics: BAR, dom: EMPTY_VIDEO },
   { fixture: "youtube-lyrics-stalled", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-lyrics-retrying", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-long", width: 960, height: 480, group: "youtube", tones: BOTH, check: true, optics: BAR },
@@ -226,7 +218,6 @@ export const SHOTS: Shot[] = [
   { fixture: "youtube-below-search", width: 520, height: 700, group: "lists", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-below-queue", width: 520, height: 700, group: "lists", tones: VIDEO, check: true, optics: BAR, dom: CURRENT_ROW },
   { fixture: "youtube-below-search", width: 480, height: 536, group: "lists", tones: BOTH, check: true, name: "youtube-below-search-min", optics: BAR },
-  { fixture: "youtube-queue-empty", width: 810, height: 423, group: "lists", tones: ["dark"], check: true, optics: BAR, dom: EMPTY_VIDEO },
   { fixture: "youtube-search-searching", width: 810, height: 423, group: "lists", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-search-nothing", width: 810, height: 423, group: "lists", tones: BOTH, check: true, optics: BAR },
   { fixture: "youtube-search-offline", width: 810, height: 423, group: "lists", tones: BOTH, check: true, optics: BAR },
@@ -238,6 +229,7 @@ export const SHOTS: Shot[] = [
   { fixture: "playing-wide-queue", width: 640, height: 560, group: "wide", tones: BOTH, check: true, name: "playing-wide-queue-640", optics: BAR },
   // Linea's queue in the regular window (its ≡), over the column, side by side, no lyrics and nothing playing.
   { fixture: "playing-queue", width: 380, height: 600, group: "column", tones: ALL, check: true, optics: BAR_AND_BLOCK, dom: CURRENT_ROW },
+  { fixture: "playing-queue-empty", width: 380, height: 600, group: "column", tones: BOTH, check: true, optics: BAR_AND_BLOCK },
   { fixture: "playing-wide-queue", width: 820, height: 560, group: "wide", tones: BOTH, check: true, optics: BAR },
   // Nothing playing (screen 5) and no lyrics (screen 6), the mini-player at its content's height
   // (`COMPACT_SIZES`: 300, 488, and 528 with a panel open or with "Try again"): measured, the gate of Task 6.

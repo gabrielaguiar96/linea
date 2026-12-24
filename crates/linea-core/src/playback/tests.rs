@@ -1204,7 +1204,7 @@ fn fake_still_owns_the_clock() {
 
 #[test]
 fn player_state_is_in_the_state_json() {
-    use crate::player::{Queue, QueueItem, QueueOp, ItemSource, YouTubePlayer, OwnCell};
+    use crate::player::{Queue, QueueItem, QueueOp, ItemSource, YouTubePlayer};
     let dir = tempfile::tempdir().unwrap();
     let resolver = Arc::new(Resolver::new(Arc::new(Empty), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf())));
     let item = QueueItem {
@@ -1215,10 +1215,9 @@ fn player_state_is_in_the_state_json() {
         thumbnail_url: None,
         unplayable: None,
         from: ItemSource::Innertube,
-        artists: Vec::new(),
     };
     let queue = Queue { items: vec![item], current: Some(0), ..Queue::default() };
-    let player = Arc::new(YouTubePlayer::with_own_cell(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), OwnCell::default()));
+    let player = Arc::new(YouTubePlayer::new(queue, Arc::new(|_| {}), Arc::new(|_: &Queue| {})));
     let fake = Arc::new(FakeSource::default());
     let with_player = PlaybackHub::with_options(fake.clone(), resolver.clone(), HubOptions { player: Some(player.clone()), ..HubOptions::default() });
     let wire = serde_json::to_value(with_player.state(0)).unwrap();

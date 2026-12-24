@@ -69,7 +69,6 @@ mod tests {
             thumbnail_url: Some(format!("https://i.ytimg.com/vi/{video_id}/mqdefault.jpg")),
             unplayable: None,
             from,
-            artists: Vec::new(),
         }
     }
 

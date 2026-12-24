@@ -99,7 +99,7 @@ export const PLAYER_MIN_SIZE = { width: 480, height: 423 } as const;
 /** The mode's first size, until the owner resizes it (`lastPlayerSize`): it hugs its content. */
 export const PLAYER_DEFAULT_SIZE = { width: 960, height: 530 } as const;
 
-/** The smallest video the mode shows (YouTube's minimum embed size). */
+/** The smallest video the mode shows. */
 export const VIDEO_MIN = { width: 480, height: 270 } as const;
 
 /**
@@ -115,8 +115,7 @@ export const WINDOW_RADIUS = 18;
 /** The video's own rounded corners, a clip on its box (lote 2, frames 5 and 6: 10 px). */
 export const VIDEO_RADIUS = 10;
 
-/** The video box is at least 480 × 270: before that (the page not laid out yet, the window still
- *  on its way to the mode's size), the player is not loaded at all. */
+/** The box is at least 480 × 270: an ad is seen whole or not at all. */
 export function videoFits(video: Rect): boolean {
   return video.width >= VIDEO_MIN.width && video.height >= VIDEO_MIN.height;
 }

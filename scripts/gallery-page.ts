@@ -77,6 +77,7 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "playing-wide-search": SEARCH,
   // The regular window's queue: no frame draws it open there; its rows are lote 2's queue (frame 6).
   "playing-queue": YT_BELOW,
+  "playing-queue-empty": YT_BELOW,
   "playing-wide-queue": YT_BELOW,
   "playing-three-rows": COLUMN,
   "playing-wide-1280x800": WIDE,
@@ -153,7 +154,6 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "youtube-nolyrics": YT_NO_LYRICS,
   "youtube-nolyrics-below": YT_NO_LYRICS,
   "youtube-nolyrics-alone": YT_NO_LYRICS,
-  "youtube-empty": { none: "nenhum quadro desenha o modo aberto com a fila vazia" },
   "youtube-lyrics-stalled": YT_BESIDE,
   "youtube-lyrics-retrying": YT_BESIDE,
   "youtube-long": YT_BESIDE,
@@ -165,7 +165,6 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "youtube-below-search": SEARCH,
   "youtube-below-queue": YT_BELOW,
   "youtube-below-search-min": SEARCH,
-  "youtube-queue-empty": YT_BELOW,
   "youtube-search-searching": SEARCH,
   "youtube-search-nothing": SEARCH,
   "youtube-search-offline": SEARCH,

@@ -1,8 +1,7 @@
 name: player
-# Linea's own YouTube player end to end, in the background, on the three systems (plan 5, Task 7): the
-# real frame (player::frame, from http://localhost) with the fake `YT.Player` (LINEA_YT_FAKE=1), the
-# search on a local YouTube Music and the lyrics on a local LRCLIB, all started by the
-# suite (tests/e2e/player.e2e.test.ts). Linux runs it under Xvfb (run-linux.sh); macOS and Windows
+# Linea's own YouTube player end to end, in the background, on the three systems: the YouTube Music page
+# is a local fake (tests/media/ytmusic-fake.ts, LINEA_YTMUSIC_URL), and so are the search and the
+# lyrics, all started by each suite. Linux runs it under Xvfb (run-linux.sh); macOS and Windows
 # open the app's window on the CI machine (run-app.ts). Nothing reaches YouTube or plays a sound.
 # The `MEASURE` lines of each job's log are the per-OS measurements (origins, resize events).
 # The real YouTube (tests/e2e/player-youtube.e2e.test.ts, Task 8) runs on machines with a residential IP
@@ -22,7 +21,7 @@ on:
       - scripts/headless/**
       # CrispASR and the mediaremote-adapter of the `youtube-bin-macos` job.
       - scripts/macos/**
-      # A Tauri, wry or toolchain bump can change the origins or `on_new_window`.
+      # A Tauri, wry or toolchain bump can change the page's webview or `on_new_window`.
       - Cargo.toml
       - Cargo.lock
       - package.json
@@ -65,7 +64,7 @@ jobs:
     env:
       LINEA_E2E: "1"
       LINEA_E2E_PLAYER: "1"
-      LINEA_YT_FAKE: "1"
+      LINEA_YTMUSIC_URL: http://127.0.0.1:17915
       LINEA_LRCLIB_URL: http://127.0.0.1:17913
       LINEA_NETEASE_URL: http://127.0.0.1:17913
       LINEA_INNERTUBE_URL: http://127.0.0.1:17914
@@ -80,21 +79,21 @@ jobs:
         timeout-minutes: 15
       - run: bun install --frozen-lockfile && bun run build
       - run: cargo build -p linea --features control,tauri/custom-protocol
-      - name: Player end-to-end in the background (Xvfb, no audio, fake player and searches)
+      - name: Player end-to-end in the background (Xvfb, no audio, fake page and searches)
         timeout-minutes: 20
         env:
           LINEA_SHOT: player-linux.png
         run: sh scripts/headless/run-linux.sh "bun test tests/e2e/player.e2e.test.ts"
-      # Its own app instance: the page is a local fake (tests/media/ytmusic-fake.ts) for the app's whole life.
+      # Each suite has its own app instance.
       - name: YouTube Music page end-to-end in the background (Xvfb, no audio, fake page and searches)
         timeout-minutes: 15
         run: >-
-          env -u LINEA_YT_FAKE LINEA_E2E_YTMUSIC=1 LINEA_YTMUSIC_URL=http://127.0.0.1:17915
+          LINEA_E2E_YTMUSIC=1
           sh scripts/headless/run-linux.sh "bun test tests/e2e/ytmusic.e2e.test.ts"
       - name: Linea's Home end-to-end in the background (Xvfb, no audio, fake page and searches)
         timeout-minutes: 5
         run: >-
-          env -u LINEA_YT_FAKE LINEA_E2E_HOME=1 LINEA_YTMUSIC_URL=http://127.0.0.1:17915
+          LINEA_E2E_HOME=1
           sh scripts/headless/run-linux.sh "bun test tests/e2e/home.e2e.test.ts"
       - name: The opening end-to-end (Xvfb; its own apps)
         timeout-minutes: 5
@@ -119,7 +118,7 @@ jobs:
     env:
       LINEA_E2E: "1"
       LINEA_E2E_PLAYER: "1"
-      LINEA_YT_FAKE: "1"
+      LINEA_YTMUSIC_URL: http://127.0.0.1:17915
       LINEA_LRCLIB_URL: http://127.0.0.1:17913
       LINEA_NETEASE_URL: http://127.0.0.1:17913
       LINEA_INNERTUBE_URL: http://127.0.0.1:17914
@@ -139,7 +138,7 @@ jobs:
       - name: A background run never goes on without its watch
         run: bun test scripts/macos/watch.test.ts
       # A CI machine: the app's window may open here (never on a developer's desktop).
-      - name: Player end-to-end (the app's window on the CI machine, fake player and searches)
+      - name: Player end-to-end (the app's window on the CI machine, fake page and searches)
         timeout-minutes: 20
         env:
           LINEA_ALLOW_WINDOWS: "1"
@@ -149,14 +148,14 @@ jobs:
         env:
           LINEA_ALLOW_WINDOWS: "1"
         run: >-
-          env -u LINEA_YT_FAKE LINEA_E2E_YTMUSIC=1 LINEA_E2E_SYSTEM=1 LINEA_YTMUSIC_STORED=1 LINEA_YTMUSIC_URL=http://127.0.0.1:17915
+          LINEA_E2E_YTMUSIC=1 LINEA_E2E_SYSTEM=1 LINEA_YTMUSIC_STORED=1
           bun scripts/run-app.ts bun test tests/e2e/ytmusic.e2e.test.ts
       - name: Linea's Home end-to-end (the app's window on the CI machine, fake page and searches)
         timeout-minutes: 5
         env:
           LINEA_ALLOW_WINDOWS: "1"
         run: >-
-          env -u LINEA_YT_FAKE LINEA_E2E_HOME=1 LINEA_YTMUSIC_STORED=1 LINEA_YTMUSIC_URL=http://127.0.0.1:17915
+          LINEA_E2E_HOME=1 LINEA_YTMUSIC_STORED=1
           bun scripts/run-app.ts bun test tests/e2e/home.e2e.test.ts
       - name: The opening end-to-end (its own apps, on the CI machine)
         timeout-minutes: 5
@@ -177,7 +176,7 @@ jobs:
     env:
       LINEA_E2E: "1"
       LINEA_E2E_PLAYER: "1"
-      LINEA_YT_FAKE: "1"
+      LINEA_YTMUSIC_URL: http://127.0.0.1:17915
       LINEA_LRCLIB_URL: http://127.0.0.1:17913
       LINEA_NETEASE_URL: http://127.0.0.1:17913
       LINEA_INNERTUBE_URL: http://127.0.0.1:17914
@@ -193,7 +192,7 @@ jobs:
       - run: cargo build -p linea --features control,tauri/custom-protocol
       - run: cargo build -p linea-media --example probe
       # A CI machine: the app's window may open here (never on a developer's desktop).
-      - name: Player end-to-end (the app's window on the CI machine, fake player and searches)
+      - name: Player end-to-end (the app's window on the CI machine, fake page and searches)
         timeout-minutes: 20
         env:
           LINEA_ALLOW_WINDOWS: "1"
@@ -203,14 +202,14 @@ jobs:
         env:
           LINEA_ALLOW_WINDOWS: "1"
         run: >-
-          env -u LINEA_YT_FAKE LINEA_E2E_YTMUSIC=1 LINEA_E2E_SYSTEM=1 LINEA_YTMUSIC_URL=http://127.0.0.1:17915
+          LINEA_E2E_YTMUSIC=1 LINEA_E2E_SYSTEM=1
           bun scripts/run-app.ts bun test tests/e2e/ytmusic.e2e.test.ts
       - name: Linea's Home end-to-end (the app's window on the CI machine, fake page and searches)
         timeout-minutes: 5
         env:
           LINEA_ALLOW_WINDOWS: "1"
         run: >-
-          env -u LINEA_YT_FAKE LINEA_E2E_HOME=1 LINEA_YTMUSIC_URL=http://127.0.0.1:17915
+          LINEA_E2E_HOME=1
           bun scripts/run-app.ts bun test tests/e2e/home.e2e.test.ts
       - name: The opening end-to-end (its own apps, on the CI machine)
         timeout-minutes: 5
@@ -302,7 +301,7 @@ jobs:
 
   # The real YouTube, only by hand (workflow_dispatch): on GitHub's machines YouTube shows its anti-bot
   # screen (2026-12-08), so a red run here measures the IP, not the app. The numbers come from the
-  # machines with a residential IP (AGENTS.md, "Player do YouTube").
+  # machines with a residential IP (AGENTS.md, "YouTube Music").
   youtube-linux:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04

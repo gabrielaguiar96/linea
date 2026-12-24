@@ -62,7 +62,6 @@ function start(options: { playing?: FakeLyrics; paused?: boolean; settings?: obj
     LINEA_CACHE_DIR: cache,
     LINEA_SYNC_OFFLINE: "1",
     // The page that plays, a local fake as everything else.
-    LINEA_YT_FAKE: undefined,
     LINEA_YTMUSIC_URL: `http://127.0.0.1:${PAGE_PORT}`,
     LINEA_LRCLIB_URL: lyrics,
     LINEA_NETEASE_URL: lyrics,

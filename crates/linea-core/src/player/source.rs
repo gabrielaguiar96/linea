@@ -2,43 +2,27 @@ use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::intent::{Intent, Wait};
-use super::{error_rule, ErrorRule, OwnCell, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, QueueItem, QueueOp, RadioRequest, RadioStatus, ReportedState, Wants};
+use super::{error_rule, ErrorRule, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, QueueItem, QueueOp, RadioRequest, RadioStatus, ReportedState, Wants};
 use crate::playback::{advanced_ms, now_ms, NowPlaying, NowPlayingSource, PlaybackAction};
 
-/// Where the player's commands go (the app: `Show` shows the window, the rest go to the frame).
+/// Where the player's commands go (the app: `Show` shows the window, the rest go to the engine).
 pub type CommandSink = Arc<dyn Fn(PlayerCommand) + Send + Sync>;
 /// Where the queue is saved (`queue.json`).
 pub type QueueSink = Arc<dyn Fn(&Queue) + Send + Sync>;
-/// The wall clock (ms since the Unix epoch): the one the frame's reports are stamped with.
+/// The wall clock (ms since the Unix epoch): the one the engine's reports are stamped with.
 type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 
 /// The source that names the player's tracks.
 const SOURCE: &str = "linea:youtube";
 
 /// Two PLAYING reports at least this far apart at the same position say the content is not moving
-/// (an ad that reports itself as playback, or a stall): the frame reports every 250 ms, and a state
+/// (an ad that reports itself as playback, or a stall): the engine reports every 250 ms, and a state
 /// change's snapshot and the interval's can land a few ms apart at the same reading.
 const STALL_GAP_MS: u64 = 100;
 
 /// While the video plays, the queue (with the position) is saved at least this often: a kill or a crash
 /// loses at most this much of where the video was. Pausing, leaving, hiding and quitting save at once.
 pub const PLAYING_SAVE_MS: u64 = 10_000;
-
-/// How long a load may stay unstarted while a play of it is wanted (state −1, with nothing but
-/// unstarted and buffering read since the `Load`; the count starts at the `Load` with `play` or at the
-/// last `Play`, and a cue, a `Pause`, a `Stop` or a hide ends it; minimized or in sight) before it is the
-/// anti-bot screen's second form: the player stays at −1 and never fires an error
-/// (`docs/spikes/sync-gate/results/embed.md`, "Tela anti-bot"). A webview that blocked autoplay would
-/// also stay at −1 and read as this form; none is known to: the three webviews played every clip with
-/// sound and no gesture on residential machines (32/32 each, `embed.md`, "Som sem gesto"). A load that plays
-/// leaves −1 within ~0.2 s (state 3 at 20–100 ms on the three webviews, GitHub's machines, run
-/// 48109923068; all 64 loads of run 49715929081, Linux and Windows, within 12–194 ms); a slow one buffers
-/// (state 3, the Mac's 7.2 s in the first run), which never counts. The Windows VM under load froze up to
-/// 8 s between readings (`embed.md`): the limit stays above that. Two look-alikes were never
-/// measured: a webview that blocked autoplay, and a pre-roll ad that holds −1 (no ad was seen in any
-/// gate run; the fake models ads as buffering). Either may start later: a PLAYING report ends the
-/// failure ([`YouTubePlayer::report`]). An ad the page tells of (`PlayerReport::ad`) starts the count again.
-pub const UNSTARTED_LIMIT_MS: u64 = 10_000;
 
 /// With fewer automatic songs than this waiting, similar ones are asked for.
 pub const RADIO_LOW: usize = 5;
@@ -52,9 +36,6 @@ pub const RADIO_RETRY_MS: u64 = 30_000;
 pub const MARKS_IN_A_ROW: usize = 5;
 /// The reason of the failure for [`MARKS_IN_A_ROW`].
 const UNPLAYABLE_RUN: &str = "unplayable-run";
-
-/// The reason of the failure for YouTube's anti-bot screen, in both of its forms.
-const ANTI_BOT: &str = "anti-bot";
 
 /// The last radio asked for: the request's id, and its seed, the song the queue ended with. About another
 /// song, it says nothing any more.
@@ -93,9 +74,7 @@ struct Inner {
     /// The engine failed in this stay ([`YouTubePlayer::fail`]), and nothing was asked of the player since: it is not
     /// waited for.
     engine_failed: bool,
-    /// The engine says by itself that a song does not start ([`YouTubePlayer::that_gives_up`]).
-    gives_up: bool,
-    /// The `Load` waiting for the frame.
+    /// The `Load` waiting for the engine.
     pending: Option<PlayerCommand>,
     /// The `load_id` of the last `Load` that reached the sink (0 before any): a report of another one is not
     /// about what plays now, even when it names the same video (the same video twice in a row in the queue).
@@ -106,13 +85,6 @@ struct Inner {
     /// still says is the one before, for as long as a command takes to show; then it is the end again, and a
     /// player that never leaves it does not hold the queue.
     leaving_end: Option<Wait>,
-    /// Since the last `Load`, a report other than unstarted or buffering was accepted: the load
-    /// started ([`UNSTARTED_LIMIT_MS`]).
-    started: bool,
-    /// When the count of [`UNSTARTED_LIMIT_MS`] started: the last time a play of the unstarted load
-    /// was asked for (its `Load` with `play`, or a `Play`). `None` while no play is wanted:
-    /// a cue, a `Pause`, a `Stop`, a hide; and once the load started.
-    unstarted_since: Option<u64>,
     /// Whether the person wants it playing, and so whether the queue goes on by itself.
     intent: Intent,
     /// The songs marked unplayable since one last played or the person last did something
@@ -123,7 +95,7 @@ struct Inner {
     radio_requests: u64,
     /// Where the last `Load` started the current item from a saved position (cued, or played: a
     /// resumed play and a waiting cue flipped to play too), until a seek or a reading that is not a
-    /// 0 while unstarted, cued or buffering: the IFrame API reads 0 there, and that 0 is not where
+    /// 0 while unstarted, cued or buffering: the player reads 0 there, and that 0 is not where
     /// the video is.
     restored_at_ms: Option<u64>,
     /// When the queue was last saved (the player's clock): the coarse save while playing counts from it.
@@ -135,8 +107,6 @@ struct Inner {
     orders: u64,
     /// [`Wants::awaits`] as the last step left it ([`YouTubePlayer::whose_wait_is_told_to`]).
     waited: Option<u64>,
-    /// Where the player writes its own authors, for the system readers.
-    own: OwnCell,
 }
 
 /// What a step decided at `now`: the commands in order, then the save.
@@ -186,7 +156,6 @@ impl Inner {
             position_at_ms: now_ms,
             duration_ms: item.duration_ms,
             error: None,
-            error_code: None,
             rate_permille: None,
             load_id: self.loads,
             ends: self.ends,
@@ -196,7 +165,7 @@ impl Inner {
         });
     }
 
-    /// A `Load` reaches the frame now; a new load also ends a failure.
+    /// A `Load` reaches the engine now; a new load also ends a failure.
     fn push_load(&mut self, mut load: PlayerCommand, fx: &mut Effects) {
         self.intent.command(&load, fx.now);
         self.status = PlayerStatus::Loading;
@@ -205,9 +174,6 @@ impl Inner {
         self.ends = 0;
         self.leaving_end = None;
         self.sought = None;
-        self.started = false;
-        let play = matches!(load, PlayerCommand::Load { play: true, .. });
-        self.unstarted_since = play.then_some(fx.now);
         if let PlayerCommand::Load { load_id, .. } = &mut load {
             *load_id = self.loads;
         }
@@ -215,20 +181,17 @@ impl Inner {
             PlayerCommand::Load { start_ms, .. } if start_ms > 0 => Some(start_ms),
             _ => None,
         };
-        // The webview may publish the new video's session before its first report names the author.
-        let item = self.queue.current.and_then(|index| self.queue.items.get(index));
-        self.own.loading(item.and_then(|item| item.channel.as_deref()), item.map_or(&[][..], |item| &item.artists));
         fx.commands.push(load);
     }
 
-    /// The current song plays from where it was once the frame is ready.
+    /// The current song plays from where it was once the engine is ready.
     fn wait_to_play(&mut self, video_id: String) {
         self.engine_failed = false;
         self.status = PlayerStatus::Loading;
         self.pending = Some(PlayerCommand::Load { video_id, play: true, start_ms: self.queue.position_ms, load_id: 0 });
     }
 
-    /// The one way a command leaves: nothing but `Show` reaches the sink before the frame is ready,
+    /// The one way a command leaves: nothing but `Show` reaches the sink before the engine is ready,
     /// and a play with the mode closed opens it first. Minimized, the mode is open: it plays there, and the
     /// window never jumps in front.
     fn send(&mut self, command: PlayerCommand, fx: &mut Effects) {
@@ -252,7 +215,7 @@ impl Inner {
                 } else {
                     self.engine_failed = false;
                     if self.shown {
-                        self.status = PlayerStatus::Loading; // the frame is coming up
+                        self.status = PlayerStatus::Loading; // the engine is coming up
                     }
                     self.pending = Some(command);
                 }
@@ -269,24 +232,20 @@ impl Inner {
                         self.push_load(PlayerCommand::Load { video_id, play: true, start_ms: self.queue.position_ms, load_id: 0 }, fx);
                     }
                 } else if self.frame_ready {
-                    if !self.started {
-                        self.unstarted_since = Some(fx.now);
-                    }
                     self.leave_the_end(fx.now);
                     fx.commands.push(command);
                 } else if let Some(PlayerCommand::Load { play, .. }) = &mut self.pending {
                     self.engine_failed = false;
                     *play = true;
-                    self.status = PlayerStatus::Loading; // the frame is coming up
+                    self.status = PlayerStatus::Loading; // the engine is coming up
                 } else if let Some(video_id) = self.current_id() {
                     self.wait_to_play(video_id); // back to playing after leaving the mode, or after the engine failed
                 }
             }
             PlayerCommand::Pause | PlayerCommand::Seek { .. } | PlayerCommand::Stop => {
                 if !matches!(command, PlayerCommand::Seek { .. }) {
-                    self.unstarted_since = None; // the unstarted count ends
-                    // A `Load` still waiting for the frame becomes a cue: the pause (or stop) holds once
-                    // the frame is up, and the transport shows ▶ meanwhile.
+                    // A `Load` still waiting for the engine becomes a cue: the pause (or stop) holds once
+                    // the engine is up, and the transport shows ▶ meanwhile.
                     if let Some(PlayerCommand::Load { play, .. }) = &mut self.pending {
                         *play = false;
                     }
@@ -312,7 +271,7 @@ impl Inner {
         }
     }
 
-    /// A play of the song that ended, or a seek into it, reaches the frame: the queue is not at its end any more.
+    /// A play of the song that ended, or a seek into it, reaches the engine: the queue is not at its end any more.
     /// It still is when that song cannot play: only the song playing says otherwise.
     fn leave_the_end(&mut self, now_ms: u64) {
         if self.status == PlayerStatus::Ended && !self.current_unplayable() {
@@ -326,7 +285,7 @@ impl Inner {
         self.queue.current.and_then(|index| self.queue.items.get(index)).is_some_and(|item| item.unplayable.is_some())
     }
 
-    /// Whether the song came to an end the queue has not gone by: the frame says ENDED over and over, and one
+    /// Whether the song came to an end the queue has not gone by: the engine says ENDED over and over, and one
     /// end is told by its number. Of any other state: yes, there is nothing to tell apart.
     fn counts(&mut self, report: &PlayerReport) -> bool {
         if report.ad {
@@ -374,7 +333,7 @@ impl Inner {
         }
     }
 
-    /// The current item is at `position_ms` when the frame comes: in the queue, in its paused clock and in the waiting
+    /// The current item is at `position_ms` when the engine comes: in the queue, in its paused clock and in the waiting
     /// `Load`.
     fn wait_at(&mut self, position_ms: u64, fx: &mut Effects) {
         if let Some(PlayerCommand::Load { start_ms, .. }) = &mut self.pending {
@@ -438,7 +397,6 @@ impl Inner {
     /// The window is hidden: stop, and give the clock back to the system ([`YouTubePlayer::hide`]).
     fn hide(&mut self, fx: &mut Effects) {
         self.window_visible = false;
-        self.unstarted_since = None;
         let alive = self.shown || self.frame_ready || self.pending.is_some() || self.last.is_some() || self.status != PlayerStatus::Idle;
         if !alive {
             return;
@@ -532,12 +490,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Linea's own YouTube player: the local queue and the frame's last report, as a now-playing
-/// source. It owns `shown`, holds commands until the frame is ready, and plays only with the mode open
+/// Linea's own YouTube player: the local queue and the engine's last report, as a now-playing
+/// source. It owns `shown`, holds commands until the engine is ready, and plays only with the mode open
 /// (a minimized window's mode is open; a closed window's is not).
 ///
 /// The sink and the persist are called outside the state lock, one effect at a time and in the
-/// order the steps decided them, whichever thread made them: the frame never gets a `Pause`
+/// order the steps decided them, whichever thread made them: the engine never gets a `Pause`
 /// decided after a `Load` before that `Load`. They may call back into the player (a window event
 /// while showing the window): that step's effects are queued behind the current ones.
 pub struct YouTubePlayer {
@@ -555,11 +513,6 @@ pub struct YouTubePlayer {
 impl YouTubePlayer {
     /// A player over the saved `queue`, closed: nothing plays until the mode opens.
     pub fn new(queue: Queue, sink: CommandSink, persist: QueueSink) -> Self {
-        Self::with_own_cell(queue, sink, persist, OwnCell::global())
-    }
-
-    /// The same, writing the author of its reports in `own` instead of the process's cell.
-    pub fn with_own_cell(queue: Queue, sink: CommandSink, persist: QueueSink, own: OwnCell) -> Self {
         let inner = Inner {
             queue,
             last: None,
@@ -570,7 +523,6 @@ impl YouTubePlayer {
             window_visible: false,
             frame_ready: false,
             engine_failed: false,
-            gives_up: false,
             sought: None,
             orders: 0,
             waited: None,
@@ -579,27 +531,14 @@ impl YouTubePlayer {
             loads: 0,
             ends: 0,
             leaving_end: None,
-            started: false,
-            unstarted_since: None,
             intent: Intent::default(),
             marks: 0,
             radio: None,
             radio_requests: 0,
             restored_at_ms: None,
             saved_at_ms: 0,
-            own,
         };
         Self { inner: Mutex::new(inner), outbox: Mutex::default(), writing: Mutex::default(), sink, persist, waits: Arc::new(|| {}), clock: Arc::new(now_ms) }
-    }
-
-    /// The same player over an engine that asks for a song again while it does not start, and says when it gives up
-    /// ([`fail`](Self::fail)): [`UNSTARTED_LIMIT_MS`] is not counted here too. Its media session says itself whose it is,
-    /// so the system readers are told no names ([`OwnCell`]): another app's session may have the same artist.
-    pub fn that_gives_up(mut self) -> Self {
-        let inner = self.inner.get_mut().unwrap_or_else(|e| e.into_inner());
-        inner.gives_up = true;
-        inner.own = OwnCell::default();
-        self
     }
 
     /// The same player, which calls `waits` each time it starts to wait for its engine ([`Wants::awaits`]): the mode
@@ -699,7 +638,7 @@ impl YouTubePlayer {
                             (Some(_), Some(index)) if inner.shown || held => {
                                 inner.load(index, goes_on, fx);
                             }
-                            // Closed and not holding the clock: the frame cues the new item when it comes up.
+                            // Closed and not holding the clock: the engine cues the new item when it comes up.
                             (Some(_), _) => {
                                 inner.last = None;
                                 inner.pending = None;
@@ -826,11 +765,10 @@ impl YouTubePlayer {
         });
     }
 
-    /// One report of the frame. Ignored unless the frame is ready and it is of the current item's last `Load`,
+    /// One report of the engine. Ignored unless the engine is ready and it is of the current item's last `Load`,
     /// and so is an end the queue has already gone by; an ad does not take the queue off its end; while failed,
-    /// or at the end of the queue with a last song that cannot play, only another error or a PLAYING counts: the video plays (a load that started
-    /// after the unstarted limit, or YouTube's own play pressed after an error), so the failure was wrong or
-    /// is over, and the clock is the player's again. The one owner of where a restored video is: after a `Load` from a saved position, a 0 read
+    /// or at the end of the queue with a last song that cannot play, only another error or a PLAYING counts: the song plays, so the
+    /// failure is over, and the clock is the player's again. The one owner of where a restored video is: after a `Load` from a saved position, a 0 read
     /// unstarted, cued or buffering reads as that position, so it never overwrites the saved one.
     /// An error follows [`error_rule`]; the [`MARKS_IN_A_ROW`]th song marked in a row stops the queue. A
     /// PLAYING report clears the item's mark, and saves the queue when the last save is
@@ -854,7 +792,7 @@ impl YouTubePlayer {
                 report.position_ms = inner.last.as_ref().map_or(inner.queue.position_ms, |last| position_at(last, inner.stalled, report.position_at_ms));
                 report.duration_ms = inner.queue.current.and_then(|index| inner.queue.items[index].duration_ms);
                 report.rate_permille = inner.last.as_ref().and_then(|last| last.rate_permille);
-                (report.title, report.author, report.error, report.error_code) = (None, None, None, None);
+                (report.title, report.author, report.error) = (None, None, None);
                 if report.state == ReportedState::Ended {
                     report.state = ReportedState::Buffering; // the ad ended: the song is about to go on
                 }
@@ -868,12 +806,9 @@ impl YouTubePlayer {
                 return; // it lasts until the next `Load`, or until the song plays
             }
             let author = report.author.as_deref().map(str::trim).filter(|a| !a.is_empty());
-            if let Some(author) = author {
-                inner.own.set(author);
-            }
             if let Some(code) = report.error {
                 inner.freeze(report.position_at_ms);
-                match error_rule(code, report.error_code.as_deref()) {
+                match error_rule(code) {
                     ErrorRule::Mark(mark) => {
                         if let Some(index) = inner.queue.current {
                             inner.queue.items[index].unplayable = Some(mark);
@@ -894,22 +829,6 @@ impl YouTubePlayer {
                 return; // the end already gone by, read once more
             }
             inner.intent.report(&report);
-            // The anti-bot screen's second form: still unstarted, with nothing but unstarted and
-            // buffering since the `Load`, `UNSTARTED_LIMIT_MS` after it. It stops like the first form.
-            // The count runs only while a play is wanted (`unstarted_since`), and not over an ad.
-            match report.state {
-                _ if report.ad => inner.unstarted_since = inner.unstarted_since.map(|_| fx.now),
-                ReportedState::Unstarted | ReportedState::Buffering => {}
-                _ => {
-                    inner.started = true;
-                    inner.unstarted_since = None;
-                }
-            }
-            if !inner.gives_up && report.state == ReportedState::Unstarted && inner.unstarted_since.is_some_and(|since| fx.now >= since + UNSTARTED_LIMIT_MS) {
-                inner.freeze(report.position_at_ms);
-                inner.status = PlayerStatus::Failed { reason: ANTI_BOT.into() };
-                return;
-            }
             report.rate_permille = report.rate_permille.filter(|&rate| rate > 0);
             match (report.state, report.position_ms, inner.restored_at_ms) {
                 _ if report.ad => {}
@@ -970,7 +889,7 @@ impl YouTubePlayer {
     }
 
     /// Leaves the mode (going Home does not: that is a change of screen with the mode open, and the music
-    /// goes on): the frame is about to go, so the player pauses it and freezes its clock now,
+    /// goes on): the engine is about to go, so the player pauses it and freezes its clock now,
     /// without waiting for a report that may never come.
     pub fn leave(&self) {
         self.step(|inner, fx| {
@@ -1035,9 +954,9 @@ impl YouTubePlayer {
         (self.persist)(&last);
     }
 
-    /// The frame framed for stay `session` (`PlayerState::session`) is ready: the waiting `Load`, or
-    /// the current item cued where it was left. A frame of another stay is ignored: it came up after
-    /// the mode closed and is being torn down, or it is one the page has not replaced yet.
+    /// The engine is ready for stay `session` (`PlayerState::session`): the waiting `Load`, or
+    /// the current item cued where it was left. One of another stay is ignored: it came up after
+    /// the mode closed.
     pub fn frame_ready(&self, session: u64) {
         self.step(|inner, fx| {
             if !inner.shown || session != inner.session || inner.engine_failed {
@@ -1078,7 +997,6 @@ impl YouTubePlayer {
             inner.stop_at_the_last_word(fx.now);
             inner.engine_failed = true;
             inner.frame_ready = false;
-            inner.unstarted_since = None;
             if inner.current_id().is_some() {
                 inner.status = PlayerStatus::Failed { reason: reason.into() };
             }
