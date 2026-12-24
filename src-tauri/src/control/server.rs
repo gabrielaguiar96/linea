@@ -241,7 +241,7 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
     let now = now_ms();
     match request {
         Ok(ControlRequest::State) => {
-            let view = ControlView::of_process(opened_urls(), app.webview_windows().len());
+            let view = ControlView::of_process(opened_urls(), app.windows().len());
             (200, control_state(context.hub.state(now), view).to_string())
         }
         Ok(ControlRequest::SetFake(track)) => {
@@ -276,7 +276,7 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             None => (504, r#"{"error":"webview did not answer"}"#.into()),
         },
         Ok(ControlRequest::WindowGet) => {
-            match app.get_webview_window("main").and_then(|w| Some((w.inner_size().ok()?, w.scale_factor().ok()?, w.is_visible().ok()?, w.is_minimized().ok()?))) {
+            match app.get_window("main").and_then(|w| Some((w.inner_size().ok()?, w.scale_factor().ok()?, w.is_visible().ok()?, w.is_minimized().ok()?))) {
                 Some((size, scale, visible, minimized)) => {
                     let logical = size.to_logical::<f64>(scale);
                     let body = serde_json::json!({ "width": logical.width.round(), "height": logical.height.round(), "visible": visible, "minimized": minimized });
@@ -295,7 +295,7 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
         }
         // The window would go to the person's Dock, where its tile is not transparent.
         Ok(ControlRequest::WindowMinimize) if crate::window::out_of_sight() => (409, r#"{"error":"a background run never minimizes"}"#.into()),
-        Ok(ControlRequest::WindowMinimize) => match app.get_webview_window("main").map(|w| w.minimize()) {
+        Ok(ControlRequest::WindowMinimize) => match app.get_window("main").map(|w| w.minimize()) {
             Some(Ok(())) => (204, String::new()),
             _ => (500, r#"{"error":"window not minimized"}"#.into()),
         },
@@ -330,14 +330,14 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             }
         }
         Ok(ControlRequest::WindowMove { x, y }) => {
-            if app.get_webview_window("main").is_some_and(|w| w.set_position(tauri::LogicalPosition::new(x, y)).is_ok()) {
+            if app.get_window("main").is_some_and(|w| w.set_position(tauri::LogicalPosition::new(x, y)).is_ok()) {
                 (204, String::new())
             } else {
                 (500, r#"{"error":"window not moved"}"#.into())
             }
         }
         Ok(ControlRequest::WindowSet { width, height }) => {
-            if app.get_webview_window("main").is_some_and(|w| crate::window_size::give(&w.as_ref().window(), Size { width: width.into(), height: height.into() }).is_ok()) {
+            if app.get_window("main").is_some_and(|w| crate::window_size::give(&w, Size { width: width.into(), height: height.into() }).is_ok()) {
                 (204, String::new())
             } else {
                 (500, r#"{"error":"window not resized"}"#.into())
@@ -349,7 +349,7 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
 }
 
 fn set_window_size(app: &AppHandle, width: u32, height: u32) -> bool {
-    app.get_webview_window("main").is_some_and(|w| w.set_size(tauri::LogicalSize::new(width, height)).is_ok())
+    app.get_window("main").is_some_and(|w| w.set_size(tauri::LogicalSize::new(width, height)).is_ok())
 }
 
 /// The audio the sync gets for the player's video `video_id`; `None` when that is not a video id.
@@ -363,7 +363,7 @@ pub fn player_audio(video_id: &str, file: PathBuf) -> Option<GivenAudio> {
 pub struct ControlView {
     /// The links a webview asked to open in a new window, recorded and never opened (`on_new_window`).
     pub opened_urls: Vec<String>,
-    /// How many webview windows the app has.
+    /// How many windows the app has.
     pub windows: usize,
     /// This process's id: a runner that started the app checks the one answering is its own child,
     /// not an older instance still on the port (scripts/run-app.ts).
@@ -437,8 +437,8 @@ fn ask_webview(app: &AppHandle, expression: &str) -> Option<String> {
          window.__TAURI_INTERNALS__.invoke('control_dom_reply', {{ id: {id}, html: out }}); }})()"
     );
     let answer = app
-        .get_webview_window("main")
-        .and_then(|window| window.eval(&script).ok())
+        .get_webview("main")
+        .and_then(|page| page.eval(&script).ok())
         .and_then(|_| rx.recv_timeout(DOM_TIMEOUT).ok());
     pending().lock().ok()?.remove(&id);
     answer

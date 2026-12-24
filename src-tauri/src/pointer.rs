@@ -181,6 +181,8 @@ mod border {
     static SIZING: AtomicBool = AtomicBool::new(false);
 
     pub fn watch(main: &tauri::WebviewWindow) -> tauri::Result<()> {
+        // Tauri gives its undecorated border only to a webview that is the whole of its window; asked again, to any.
+        main.set_resizable(true)?;
         // SAFETY: `main`'s own handle, on the thread that made it; the procedure lives as long as the app.
         if unsafe { SetWindowSubclass(main.hwnd()?.0, Some(procedure), 1, 0) } == 0 {
             return Err(std::io::Error::last_os_error().into());
@@ -203,36 +205,99 @@ mod border {
     }
 }
 
-/// Linux: Tauri starts the border's drag on a press there and stops that event, so of the presses of the left button
-/// the ones that go on are the page's. Until the button is up (X11, asked of the server, right even while the window
-/// manager holds the pointer) or the pointer is back in the window (all that Wayland tells).
+/// Linux: the border's drag starts here, on a press by the window's edge that goes no further. Tauri starts it only for
+/// a webview that is the whole of its window, not for one that shares it. The border is held until the button is up
+/// (X11, asked of the server, right even while the window manager holds the pointer) or the pointer is back in the
+/// window (all that Wayland tells).
 #[cfg(target_os = "linux")]
-mod border {
+pub mod border {
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use gtk::gdk::{EventType, ModifierType};
+    use gtk::gdk::{Cursor, CursorType, EventMask, EventType, ModifierType, WindowEdge};
     use gtk::glib::Propagation;
-    use gtk::prelude::{SeatExt, WidgetExt};
+    use gtk::prelude::{Cast, GtkWindowExt, IsA, SeatExt, WidgetExt, WidgetExtManual};
 
     static PRESSED: AtomicBool = AtomicBool::new(false);
 
+    /// How close to the window's edge the border is, in GTK's pixels: as Tauri's own.
+    const INSET: f64 = 5.0;
+
     pub fn watch(main: &tauri::WebviewWindow) -> tauri::Result<()> {
-        main.with_webview(|webview| {
-            let view = webview.inner();
-            // GTK emits `event` first, whatever becomes of the press after it.
-            view.connect_event(|_, event| {
-                match event.event_type() {
-                    EventType::ButtonPress if event.button() == Some(1) => PRESSED.store(true, Ordering::SeqCst),
-                    EventType::EnterNotify => PRESSED.store(false, Ordering::SeqCst),
-                    _ => {}
-                }
-                Propagation::Proceed
-            });
-            view.connect_button_press_event(|_, _| {
-                PRESSED.store(false, Ordering::SeqCst);
-                Propagation::Proceed
-            });
+        main.with_webview(|webview| lets_drag(&webview.inner()))
+    }
+
+    /// The window's border goes on under `view`, which may reach the window's edge.
+    pub fn lets_drag(view: &impl IsA<gtk::Widget>) {
+        view.add_events(EventMask::POINTER_MOTION_MASK | EventMask::BUTTON1_MOTION_MASK | EventMask::BUTTON_PRESS_MASK | EventMask::TOUCH_MASK);
+        view.connect_motion_notify_event(|view, event| {
+            let (Some((_, edge)), Some(surface)) = (edge_under(view, event.root()), view.window()) else { return Propagation::Proceed };
+            surface.set_cursor(Cursor::for_display(&surface.display(), cursor_of(edge)).as_ref());
+            Propagation::Stop
+        });
+        view.connect_button_press_event(|view, event| {
+            PRESSED.store(false, Ordering::SeqCst);
+            let (x, y) = event.root();
+            let Some((window, edge)) = edge_under(view, (x, y)).filter(|_| event.button() == 1) else { return Propagation::Proceed };
+            PRESSED.store(true, Ordering::SeqCst);
+            window.begin_resize_drag(edge, 1, x as i32, y as i32, event.time());
+            Propagation::Stop
+        });
+        view.connect_enter_notify_event(|_, _| {
+            PRESSED.store(false, Ordering::SeqCst);
+            Propagation::Proceed
+        });
+        // Once per touch: asked again of the same one, a compositor may end the session.
+        view.connect_touch_event(|view, event| {
+            let begins = event.event_type() == EventType::TouchBegin;
+            let (true, Some((x, y)), Some(device)) = (begins, event.root_coords(), event.device()) else { return Propagation::Proceed };
+            if let Some((window, edge)) = edge_under(view, (x, y)) {
+                window.begin_resize_drag_for_device(edge, &device, 0, x as i32, y as i32, event.time());
+            }
+            Propagation::Proceed
+        });
+    }
+
+    /// The window of `view` and its edge at `root`, a point of the desktop; `None` off the border, or for a window that
+    /// has none now.
+    fn edge_under(view: &impl IsA<gtk::Widget>, root: (f64, f64)) -> Option<(gtk::gdk::Window, WindowEdge)> {
+        let window = view.toplevel()?.downcast::<gtk::Window>().ok()?;
+        if window.is_decorated() || !window.is_resizable() || window.is_maximized() {
+            return None;
+        }
+        let surface = window.window()?;
+        let ((x, y), inset) = (surface.position(), INSET * f64::from(surface.scale_factor()));
+        let at = (root.0 - f64::from(x), root.1 - f64::from(y));
+        let edge = edge_at(at, (surface.width().into(), surface.height().into()), inset)?;
+        Some((surface, edge))
+    }
+
+    /// The edge of a window of `size` within `inset` of the point `at`.
+    fn edge_at((x, y): (f64, f64), (width, height): (f64, f64), inset: f64) -> Option<WindowEdge> {
+        let side = |at: f64, length: f64| if at < inset { -1 } else { i32::from(at >= length - inset) };
+        Some(match (side(x, width), side(y, height)) {
+            (0, 0) => return None,
+            (-1, -1) => WindowEdge::NorthWest,
+            (0, -1) => WindowEdge::North,
+            (1, -1) => WindowEdge::NorthEast,
+            (-1, 0) => WindowEdge::West,
+            (1, 0) => WindowEdge::East,
+            (-1, _) => WindowEdge::SouthWest,
+            (0, _) => WindowEdge::South,
+            _ => WindowEdge::SouthEast,
         })
+    }
+
+    fn cursor_of(edge: WindowEdge) -> CursorType {
+        match edge {
+            WindowEdge::NorthWest => CursorType::TopLeftCorner,
+            WindowEdge::North => CursorType::TopSide,
+            WindowEdge::NorthEast => CursorType::TopRightCorner,
+            WindowEdge::West => CursorType::LeftSide,
+            WindowEdge::East => CursorType::RightSide,
+            WindowEdge::SouthWest => CursorType::BottomLeftCorner,
+            WindowEdge::South => CursorType::BottomSide,
+            _ => CursorType::BottomRightCorner,
+        }
     }
 
     pub fn held(window: &tauri::Window) -> bool {
@@ -245,6 +310,22 @@ mod border {
         let Some(pointer) = surface.display().default_seat().and_then(|seat| seat.pointer()) else { return false };
         let (_, _, _, state) = surface.device_position(&pointer);
         state.contains(ModifierType::BUTTON1_MASK)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_border_is_the_windows_edge_and_nothing_inside_it() {
+            let at = |x: f64, y: f64| edge_at((x, y), (960.0, 480.0), INSET);
+            assert_eq!(at(480.0, 240.0), None);
+            assert_eq!((at(5.0, 240.0), at(954.0, 240.0)), (None, None));
+            assert_eq!((at(4.0, 240.0), at(955.0, 240.0)), (Some(WindowEdge::West), Some(WindowEdge::East)));
+            assert_eq!((at(480.0, 0.0), at(480.0, 479.0)), (Some(WindowEdge::North), Some(WindowEdge::South)));
+            assert_eq!((at(0.0, 0.0), at(959.0, 0.0)), (Some(WindowEdge::NorthWest), Some(WindowEdge::NorthEast)));
+            assert_eq!((at(0.0, 479.0), at(959.0, 479.0)), (Some(WindowEdge::SouthWest), Some(WindowEdge::SouthEast)));
+        }
     }
 }
 

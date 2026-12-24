@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder, Window};
 #[cfg(not(feature = "control"))]
 use tauri_plugin_opener::OpenerExt;
 
@@ -248,8 +248,9 @@ pub fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let main = builder.build()?;
     #[cfg(all(feature = "control", target_os = "macos"))]
     crate::control::background::show(&main)?;
-    watch_gestures(&main, gestures);
+    // Before the gestures: a press on the border is the border's, and goes no further.
     crate::pointer::watch(&main);
+    watch_gestures(&main, gestures);
     #[cfg(all(feature = "control", target_os = "linux"))]
     allow_popups_without_gesture(&main);
     Ok(main)
@@ -415,7 +416,7 @@ const TAKES_WITHIN: Duration = Duration::from_millis(400);
 /// each turn applies the last thing asked ([`SHOWN`]), whatever the order they run in. On Linux GTK is asked
 /// directly, as tao queues it once more; and a caller on another thread waits (within a limit, and only for this)
 /// for the X server's word that the window is gone, or a `show` right after would read that word as a minimize.
-fn set_shown(window: &WebviewWindow, shown: bool) {
+fn set_shown(window: &Window, shown: bool) {
     SHOWN.store(shown, Ordering::SeqCst);
     let (done, taken) = std::sync::mpsc::channel();
     let main = window.clone();
@@ -439,7 +440,7 @@ fn set_shown(window: &WebviewWindow, shown: bool) {
 }
 
 #[cfg(target_os = "linux")]
-fn apply_shown(main: &WebviewWindow, shown: bool, done: std::sync::mpsc::Sender<()>) {
+fn apply_shown(main: &Window, shown: bool, done: std::sync::mpsc::Sender<()>) {
     use gtk::prelude::{ObjectExt, ToValue, WidgetExt};
     let Ok(window) = main.gtk_window() else { return };
     if shown {
@@ -465,7 +466,7 @@ fn apply_shown(main: &WebviewWindow, shown: bool, done: std::sync::mpsc::Sender<
 /// Shows, unminimizes and focuses `main`, and tells the ticker and the player the window is back
 /// before returning (a reopen from the tray never leaves the player thinking it is hidden).
 pub fn show_main(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_window("main") {
         set_shown(&window, true);
         let _ = window.unminimize();
         // Focusing the window also makes the app the active one.
@@ -481,7 +482,7 @@ pub fn show_main(app: &AppHandle) {
 /// Hides `main` through [`note_hidden`].
 pub fn hide_main(app: &AppHandle) {
     let hide_window = || {
-        if let Some(window) = app.get_webview_window("main") {
+        if let Some(window) = app.get_window("main") {
             set_shown(&window, false);
         }
     };
@@ -493,7 +494,7 @@ pub fn hide_main(app: &AppHandle) {
 
 /// The tray's "Show/Hide": a window on screen hides; a hidden or minimized one comes back.
 pub fn toggle_main(app: &AppHandle) {
-    let on_screen = app.get_webview_window("main").is_some_and(|window| window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false));
+    let on_screen = app.get_window("main").is_some_and(|window| window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false));
     if on_screen {
         hide_main(app);
     } else {
@@ -504,7 +505,7 @@ pub fn toggle_main(app: &AppHandle) {
 /// One tick of the watch: reads `main` and tells the player when the reading changed, covering
 /// what the OS does by itself (minimizing, a window manager hiding it).
 pub fn watch_main(app: &AppHandle) {
-    let (Some(context), Some(window)) = (app.try_state::<AppContext>(), app.get_webview_window("main")) else { return };
+    let (Some(context), Some(window)) = (app.try_state::<AppContext>(), app.get_window("main")) else { return };
     let generation = context.window_watch.generation();
     let (Ok(visible), Ok(minimized)) = (window.is_visible(), window.is_minimized()) else { return };
     if let Some((visible, minimized)) = context.window_watch.observe(generation, (visible, minimized)) {
