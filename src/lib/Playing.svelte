@@ -240,7 +240,7 @@
   const drawn = $derived.by(() => {
     if (lay === null || flight === null) return { scale: 1, x: 0, y: 0 };
     const scale = at.textPx / lay.fontPx;
-    return { scale, x: at.textX - (lay.padX + lay.indent) * scale - at.lyricsX, y: at.lineY - lineIn * scale - at.lyricsY };
+    return { scale, x: at.textX - lay.padX * scale - at.lyricsX, y: at.lineY - lineIn * scale - at.lyricsY };
   });
 
   /** The lyrics' ends on the way, from their rectangle's. */
@@ -266,7 +266,16 @@
     clearTimeout(resting);
     moving = true;
     clock = now;
+    // The lines as rows from here on, each on its own way: the next form's own alignment is never drawn on it.
+    if (listShown) cutRows();
     lineIn = top;
+  }
+  /** The current line's first row, in em: the bar's line is over it as they turn into each other. */
+  let firstRowEm = $state(0);
+  function cutRows() {
+    if (lyricLines === null || lay === null) return;
+    lyricLines.cutRows();
+    firstRowEm = lyricLines.firstRow() / lay.fontPx;
   }
   /** The content's own size now, which is not the window's on the way. */
   export const content = () => ({ width: at.w, height: at.h });
@@ -280,6 +289,7 @@
   export async function arrive(way: { from: [number, number]; by: [number, number] }, onLanded: () => void) {
     flushSync();
     if (flight === null) return onLanded();
+    lyricLines?.wholeRows();
     if (shown !== "bar" && lyricLines !== null && lay !== null) {
       // The lines rest where the new form puts them, before the first frame of the way (`LyricLines`' follow ticks).
       const settle = async () => {
@@ -299,6 +309,8 @@
       flushSync();
       await settle();
     }
+    // Cut anew, as the new form wraps them.
+    cutRows();
     flight = { ...flight, startedAtMs: clock };
     let last = performance.now();
     const goes = way.by[0] !== 0 || way.by[1] !== 0;
@@ -327,6 +339,7 @@
   export function rest() {
     cancelAnimationFrame(frame);
     flight = null;
+    lyricLines?.wholeRows();
     beyond = { above: 0, below: 0 };
     resting = setTimeout(() => (moving = false), 400);
   }
@@ -377,6 +390,9 @@
     if (line.timestampMs === null || line.timestampMs === undefined) return;
     onSeek?.(lyricSeekFraction(line.timestampMs, durationMs, offsetMs));
   }
+
+  /** Where the bar's lines start: on the way, where the current line's first row does, in the middle in one column. */
+  const barTextX = $derived(at.textX + (flight === null ? 0 : (at.centre * (at.textW - firstRowEm * at.textPx)) / 2));
 
   const px = (value: number) => `${value}px`;
   const boxOf = (x: number, y: number, width: number, height: number) => `left:${x}px;top:${y}px;width:${Math.max(0, width)}px;height:${Math.max(0, height)}px`;
@@ -498,7 +514,7 @@
           {/if}
         </div>
       {:else if lines.length > 0}
-        <div class="lyrics__body" style="width:{lay.width}px;height:{lay.height}px;{flight === null ? '' : `transform:translate(${drawn.x}px,${drawn.y}px) scale(${drawn.scale})`}">
+        <div class="lyrics__body" style="width:{lay.width}px;height:{lay.height}px;{flight === null ? '' : `transform:translate(${drawn.x}px,${drawn.y}px) scale(${drawn.scale});--centre:${at.centre};--measure:${at.textW / drawn.scale}px`}">
           <LyricLines
             bind:this={lyricLines}
             {lines}
@@ -508,7 +524,7 @@
             calibrationOffsetMs={offsetMs}
             fontPx={lay.fontPx}
             padX={lay.padX}
-            indent={lay.indent}
+            centred={lay.centred}
             shadow={shown === "column" || moving ? LYRICS.columnShadow : null}
             backdrop={shown === "column" ? "sharp" : "blurred"}
             anchor={lay.anchor}
@@ -536,7 +552,7 @@
     </div>
     {#if pillShown && pill !== null}
       <div class="lyrics__pill" style={boxOf(at.lyricsX, at.lyricsY, at.lyricsW, at.lyricsH)} style:opacity={listOpacity} style:visibility={listOpacity === 0 ? "hidden" : undefined}>
-        <SyncPill text={pill.text} label={pill.label ?? null} percent={pill.percent ?? null} kind={pill.kind} top={at.pillY - at.lyricsY} left={at.pillX - at.lyricsX} right={lay.padX} sync />
+        <SyncPill text={pill.text} label={pill.label ?? null} percent={pill.percent ?? null} kind={pill.kind} top={at.pillY - at.lyricsY} left={at.pillX - at.lyricsX} right={lay.right} centre={at.centre} measure={at.textW} sync />
       </div>
     {/if}
   {/if}
@@ -590,7 +606,7 @@
       {@const scale = at.textPx / DOCK.linePx}
       <div
         class="bar-line"
-        style="left:{at.textX}px;top:{at.lineY}px;width:{Math.max(0, (at.lyricsX + at.lyricsW - at.textX) / scale)}px;font-size:{DOCK.linePx}px;line-height:{BAR_LINE.line};font-weight:{DOCK.lineWeight};{flight === null ? '' : `transform:scale(${scale})`}"
+        style="left:{barTextX}px;top:{at.lineY}px;width:{Math.max(0, (at.lyricsX + at.lyricsW - barTextX) / scale)}px;font-size:{DOCK.linePx}px;line-height:{BAR_LINE.line};font-weight:{DOCK.lineWeight};{flight === null ? '' : `transform:scale(${scale})`}"
         style:opacity={flight === null ? undefined : barLineAlpha(at.bar)}
         data-contrast={words.length > 0 ? undefined : "current"}
         data-content
@@ -610,7 +626,7 @@
       <!-- The next lyric line: it recedes as every line off the current one does (`inactive`). -->
       <div
         class="bar-line"
-        style="left:{at.textX}px;top:{at.lineY + (DOCK.linePx * BAR_LINE.line + BAR_LINE.gap) * scale}px;width:{Math.max(0, at.lyricsX + at.lyricsW - at.textX)}px;font-size:{DOCK.nextPx}px;line-height:{BAR_LINE.next};color:rgba(255,255,255,{DOCK.nextAlpha})"
+        style="left:{barTextX}px;top:{at.lineY + (DOCK.linePx * BAR_LINE.line + BAR_LINE.gap) * scale}px;width:{Math.max(0, at.lyricsX + at.lyricsW - barTextX)}px;font-size:{DOCK.nextPx}px;line-height:{BAR_LINE.next};color:rgba(255,255,255,{DOCK.nextAlpha})"
         style:opacity={flight === null ? undefined : barOnlyAlpha(at.bar)}
         data-contrast="inactive"
         data-content
