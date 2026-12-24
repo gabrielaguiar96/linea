@@ -332,8 +332,14 @@
     if (!gone || fixture) return;
     untrack(() => {
       screen?.rest();
-      const [to, mine] = [{ ...size }, turn];
-      inWindow(() => landOn(to, mine));
+      const mine = turn;
+      // Its size by then: closed while the window made room for a form (`change`), that form is only on after this, and
+      // the size from before it brought the old one back.
+      inWindow(async () => {
+        if (still || mine !== turn) return;
+        screen?.rest();
+        await landOn({ ...size }, mine);
+      });
     });
   });
 

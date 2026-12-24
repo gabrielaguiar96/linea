@@ -89,6 +89,15 @@ export const INSTRUMENTAL_ROW_WIDTH = 3 * INSTRUMENTAL_DOT_SIZE + 2 * INSTRUMENT
  */
 export const INSTRUMENTAL_LYRIC_DOTS = { size: 13, gap: 14, track: 0.35 } as const;
 
+/** The dots on their way from the lyrics' (`bar` 0) to the bar's (1), which has them in the middle of a line of
+ *  `barLinePx`: their size, their gap and how far under the line's top they are, as drawn, whatever the type grows by on
+ *  the way. The lyrics and the bar both draw them by it, so there is one row all the way. */
+export function dotsBetween(bar: number, barLinePx: number): { size: number; gap: number; down: number } {
+  const share = Math.min(1, Math.max(0, bar));
+  const between = (lyrics: number, own: number) => lyrics + (own - lyrics) * share;
+  return { size: between(INSTRUMENTAL_LYRIC_DOTS.size, INSTRUMENTAL_DOT_SIZE), gap: between(INSTRUMENTAL_LYRIC_DOTS.gap, INSTRUMENTAL_DOT_GAP), down: between(0, (barLinePx - INSTRUMENTAL_DOT_SIZE) / 2) };
+}
+
 /** A largura de uma fileira de três bolinhas: `3 * size + 2 * gap`. */
 export function instrumentalRowWidth(size: number, gap: number): number {
   return 3 * size + 2 * gap;

@@ -58,6 +58,7 @@
     above = 0,
     below = 0,
     moving = false,
+    dots = null,
     bare = false,
     end = 0,
     keepNext = false,
@@ -95,6 +96,8 @@
     below?: number;
     /** The lyrics are on their way between two forms: what an edge or the other backdrop changes passes (CSS). */
     moving?: boolean;
+    /** The current line's dots on the way to the bar's, or from them, and how far under the line's top (`dotsBetween`). */
+    dots?: { size: number; gap: number; down: number } | null;
     /** The ends are drawn whole: who shows the lyrics melts them (`ends`). */
     bare?: boolean;
     /** How far above this parent's bottom the scroller ends, in px (the column's, `columnLyricsEnd`); 0, at it. */
@@ -439,6 +442,22 @@
   /** How far under its place the list is drawn. */
   export const slid = () => (step === null || list === null ? 0 : new DOMMatrixReadOnly(getComputedStyle(list).transform).m42);
 
+  /** On the way between two forms the step goes by that way's clock, `ms` more of it: by its own, a frame held up left what
+   *  goes along with the list (the bar's line) behind it, 19 px on a slow Mac. How far under its place it is drawn then. */
+  export function slideOn(ms: number): number {
+    if (step === null) return 0;
+    const { slide } = step;
+    slide.pause();
+    const at = Number(slide.currentTime ?? 0) + ms;
+    if (at < LINE_STEP.durationS * 1_000) slide.currentTime = at;
+    else slide.finish();
+    return slid();
+  }
+  /** That way is over: the step goes on by itself. */
+  export function slideAlone() {
+    if (step?.slide.playState === "paused") step.slide.play();
+  }
+
   function stepFades() {
     if (step === null) return;
     const at = step.slide.effect?.getComputedTiming().progress ?? 0;
@@ -675,6 +694,7 @@
         {@const words = line.words ?? []}
         {@const seekable = onSeekLine !== undefined && line.timestampMs != null}
         {@const auxLines = aux?.[line.id] ?? []}
+        {@const own = line.isInstrumental && look.role === "current" && dots !== null ? dots : { ...INSTRUMENTAL_LYRIC_DOTS, down: 0 }}
         {@const kind = line.isInstrumental ? "instrumental" : words.length > 0 ? "words" : "text"}
         <!-- `data-tauri-drag-region` only when the line does not seek: the bare attribute is "direct click"
              in Tauri, so a seekable line keeping it would drag the window and swallow the tap. -->
@@ -690,6 +710,8 @@
           data-content
           style:--dim={line.isInstrumental ? 1 : look.opacity}
           style:opacity={line.isInstrumental ? look.opacity : undefined}
+          style:--down={line.isInstrumental ? `${own.down}px` : undefined}
+          style:--under={line.isInstrumental ? `${INSTRUMENTAL_LYRIC_DOTS.size - own.size - own.down}px` : undefined}
           style:--side={rows !== null && fromRight.has(line.id) ? -1 : undefined}
           style:filter={look.blurPx ? `blur(${look.blurPx}px)` : undefined}
           data-tauri-drag-region={dragRegion(seekable)}
@@ -711,8 +733,8 @@
               startMs={line.timestampMs ?? 0}
               endsAtMs={instrumentalEndsAtMs(lines, index)}
               positionMs={lyricTimeMs}
-              size={INSTRUMENTAL_LYRIC_DOTS.size}
-              gap={INSTRUMENTAL_LYRIC_DOTS.gap}
+              size={own.size}
+              gap={own.gap}
               track={INSTRUMENTAL_LYRIC_DOTS.track}
             />
           {:else if words.length > 0}
@@ -837,8 +859,9 @@
   .ll__scroller[data-centred] {
     text-align: center;
   }
-  /* The dots are where the line's text would be. */
+  /* The dots are where the line's text would be, and the line is as tall whatever their size on the way to the bar's. */
   .ll .line :global(.instr) {
+    margin-block: var(--down) var(--under);
     margin-inline: 0 auto;
   }
   .ll [data-centred] .line :global(.instr) {

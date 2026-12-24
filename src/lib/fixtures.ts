@@ -511,6 +511,17 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "dock-long": { ...BASE, name: "dock-long", cover: COVERS.dark, surface: "dock", lines: DOCK_LONG_LINES },
   /** A barra larga (820×70): a linha atual cabe inteira. */
   "dock-wide": { ...BASE, name: "dock-wide", cover: COVERS.dark, surface: "dock" },
+  /** A barra no instrumental: as bolinhas no lugar da linha, com a próxima embaixo. */
+  "dock-instrumental": {
+    ...BASE,
+    name: "dock-instrumental",
+    cover: COVERS.dark,
+    surface: "dock",
+    lines: INSTRUMENTAL_LINES,
+    currentLineId: INSTRUMENTAL_CURRENT_ID,
+    positionMs: INSTRUMENTAL_POSITION_MS,
+    durationMs: INSTRUMENTAL_DURATION_MS,
+  },
   /** A barra travada sem música: capa vazia, "Nada tocando" e só o expandir. */
   "dock-idle": { ...BASE, name: "dock-idle", cover: null, title: "", artist: "", hasTrack: false, surface: "dock" },
   /** Nada tocando (tela 5, 320×528): a capa vazia, os dois textos e o botão do YouTube. */

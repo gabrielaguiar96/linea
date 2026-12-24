@@ -28,6 +28,8 @@ export interface Browser {
   evaluate: <T>(expression: string, gesture?: boolean) => Promise<T | null>;
   /** The page's <audio> clock, stamped at the middle of the round trip. */
   media: () => Promise<MediaReading | null>;
+  /** What it shows now, as a PNG. */
+  picture: () => Promise<Buffer>;
   close: () => Promise<void>;
 }
 
@@ -111,7 +113,7 @@ async function driven(address: string, url: string, script: string | undefined, 
   const pending = new Map<number, (value: unknown) => void>();
   ws.addEventListener("message", (event) => {
     const msg = JSON.parse(String(event.data));
-    pending.get(msg.id)?.(msg.result?.result?.value ?? null);
+    pending.get(msg.id)?.(msg.result ?? null);
     pending.delete(msg.id);
   });
   const send = <T>(method: string, params: object, limitMs = ANSWER_MS) =>
@@ -127,7 +129,8 @@ async function driven(address: string, url: string, script: string | undefined, 
       });
       ws.send(JSON.stringify({ id, method, params }));
     });
-  const evaluate = <T>(expression: string, gesture = false) => send<T>("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, userGesture: gesture });
+  const evaluate = async <T>(expression: string, gesture = false) =>
+    (await send<{ result?: { value?: T } }>("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, userGesture: gesture }))?.result?.value ?? null;
   if (script) {
     await send("Page.enable", {}, OPENS_MS);
     await send("Page.addScriptToEvaluateOnNewDocument", { source: script }, OPENS_MS);
@@ -142,6 +145,7 @@ async function driven(address: string, url: string, script: string | undefined, 
   return {
     evaluate,
     media,
+    picture: async () => Buffer.from((await send<{ data: string }>("Page.captureScreenshot", { format: "png" }))!.data, "base64"),
     close: async () => {
       ws.close();
       await quit();
