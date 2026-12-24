@@ -531,11 +531,12 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     // The same rule as the YouTube mode (`syncPill`, App's `cuedSyncPill`): with no audio
     // (LINEA_SYNC_OFFLINE=1) the sync of timed lyrics ends `unavailable`, and the pill says the
     // timing is the lyrics source's for 4 s, as the old "approximate timing" pill did; then it goes,
-    // and its band stays: the lines never jump when the pill comes or goes.
+    // the lines are drawn over its band, and none moves when the pill comes or goes: the clock is stopped here.
     // Asked before the track too, so the cue is laid out at this size from its first frame when the
     // window is free; after it, for a run alone, which opens on the fixed mini-player of nothing playing.
     await ctl("window", "--size", "820x560");
-    await play("the cure", 15_000);
+    await ctlOk("fake", "--title", "the cure", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "60000", "--paused");
+    await ctlOk("wait", "--state", "found", "--timeout", String(HANG));
     expect(await windowAt({ width: 820, height: 560 })).toBe(true);
     const source = [STRINGS.en.syncUnavailable, STRINGS["pt-BR"].syncUnavailable];
     let seen: Pill | null = null;
@@ -548,11 +549,22 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     expect(source).toContain(seen!.text ?? "");
     expect(clear(seen!)).toBe(true);
     const shownAt = Date.now();
-    expect(await until(async () => (JSON.parse(await evaluate(PILL_PROBE)) as Pill).text === null, 15_000)).toBe(true);
-    const gone = JSON.parse(await evaluate(PILL_PROBE)) as Pill;
-    console.log(`MEASURE cue ${process.platform}: gone after ${Date.now() - shownAt} ms, ${JSON.stringify(gone)}`);
-    expect(Date.now() - shownAt).toBeGreaterThanOrEqual(2_500);
-    expect(gone.scrollerTop).toBe(SYNC_PILL_BAND);
+    let gone: Pill | null = null;
+    expect(await until(async () => {
+      const now = JSON.parse(await evaluate(PILL_PROBE)) as Pill;
+      if (now.text === null) gone = now;
+      else seen = now;
+      return gone !== null;
+    }, 15_000)).toBe(true);
+    const shownMs = Date.now() - shownAt;
+    // A move of the lines would have ended by now.
+    await Bun.sleep(1_000);
+    const after = JSON.parse(await evaluate(PILL_PROBE)) as Pill;
+    console.log(`MEASURE cue ${process.platform}: gone after ${shownMs} ms, ${JSON.stringify([seen, gone, after])}`);
+    expect(shownMs).toBeGreaterThanOrEqual(2_500);
+    expect([seen!.scrollerTop, gone!.scrollerTop, after.scrollerTop]).toEqual([SYNC_PILL_BAND, 0, 0]);
+    expect(seen!.linesTop).toBeLessThan(0);
+    expect([gone!.linesTop, after.linesTop]).toEqual([seen!.linesTop, seen!.linesTop]);
   }, TEST_LIMIT);
 
   test("the_bottom_block_and_the_bar_are_always_shown", async () => {
