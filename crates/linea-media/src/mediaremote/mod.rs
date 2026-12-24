@@ -8,6 +8,7 @@
 
 #[cfg(target_os = "macos")]
 mod adapter_io;
+mod paths;
 #[cfg(unix)]
 mod stream;
 #[cfg(all(test, unix))]
@@ -17,6 +18,7 @@ mod tests;
 
 #[cfg(target_os = "macos")]
 pub use adapter_io::MediaRemoteSource;
+pub use paths::AdapterPaths;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;

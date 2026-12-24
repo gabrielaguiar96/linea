@@ -100,7 +100,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     for dir in ["models", "bin"] {
         std::os::unix::fs::symlink(cache.join(dir), own.path().join(dir))?;
     }
-    let server: Arc<dyn Transcriber> = Arc::new(start_for_machine(&cache, ensure_model(&cache, |_| {}).await?).await?);
+    let mac_binary = std::env::var_os("LINEA_CRISPASR_BIN").map(PathBuf::from);
+    let server: Arc<dyn Transcriber> = Arc::new(start_for_machine(&cache, ensure_model(&cache, |_| {}).await?, mac_binary.as_deref()).await?);
 
     // From 10 s before the playhead, as the page loads after a seek.
     let from = ((playhead_s / 10.0).floor() * 10.0).max(0.0);

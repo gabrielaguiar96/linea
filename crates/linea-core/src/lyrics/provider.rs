@@ -21,8 +21,10 @@ pub enum ProviderError {
     Parse(String),
 }
 
+/// Without the address: its query is what the person listens to, and these errors reach the log.
 impl From<reqwest::Error> for ProviderError {
     fn from(error: reqwest::Error) -> Self {
+        let error = error.without_url();
         if error.is_timeout() {
             ProviderError::Timeout
         } else if error.is_decode() {
@@ -155,7 +157,8 @@ mod tests {
     #[tokio::test]
     async fn lrclib_server_error_is_a_failure_not_a_miss() {
         let provider = LrclibProvider::with_base_url(serve(|_| "500").await);
-        assert!(matches!(provider.fetch(&track()).await, Err(ProviderError::Http(_))));
+        let Err(ProviderError::Http(error)) = provider.fetch(&track()).await else { panic!("a 500 is a failure") };
+        assert!(error.contains("500") && !error.contains("127.0.0.1") && !error.contains("cure"), "the log gets no address: {error}");
     }
 
     #[tokio::test]

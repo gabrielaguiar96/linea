@@ -47,11 +47,11 @@ pub async fn ensure_model(cache: &Path, progress: impl Fn(u8) + Send) -> Result<
 }
 
 /// The CrispASR v0.8.57 binary. Linux and Windows: the release build for `backend`, kept with its
-/// folder (the libraries next to it) in `<cache>/bin`. Mac: `$LINEA_CRISPASR_BIN`, always Metal.
-pub async fn ensure_crispasr(cache: &Path, backend: Backend) -> Result<PathBuf, AsrError> {
+/// folder (the libraries next to it) in `<cache>/bin`. Mac: `mac_binary`, always Metal.
+pub async fn ensure_crispasr(cache: &Path, backend: Backend, mac_binary: Option<&Path>) -> Result<PathBuf, AsrError> {
     if cfg!(target_os = "macos") {
-        // There is no macOS release build: scripts/macos/build-crispasr.sh makes one (Metal).
-        return std::env::var_os("LINEA_CRISPASR_BIN").map(PathBuf::from).filter(|bin| bin.is_file()).ok_or(AsrError::NoMacBinary);
+        // There is no macOS release build: scripts/macos/build-crispasr.sh makes one (Metal), and the caller says where it is.
+        return mac_binary.filter(|bin| bin.is_file()).map(Path::to_path_buf).ok_or_else(|| AsrError::NoMacBinary(mac_binary.map(Path::to_path_buf)));
     }
     let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
     let (asset, sha256) = crispasr_asset(os, arch, backend).ok_or_else(|| AsrError::Unsupported(format!("{os} {arch}")))?;
