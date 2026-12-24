@@ -1032,6 +1032,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
         await shot(`rows-search-${kind}-${width}`);
       }
     }
+    await ctlOk("click", "[data-player-tab=search]"); // closed, as it was found
   }, TEST_LIMIT);
 
   test("the_queue_goes_on_with_similar_songs", async () => {
