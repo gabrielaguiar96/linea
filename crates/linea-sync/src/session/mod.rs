@@ -3,16 +3,22 @@
 //! and turns the heard words into line times. The lyrics never wait for it: it only sends updates,
 //! and it stops as soon as its receiver is dropped.
 //!
+//! The audio comes from two suppliers at once (`supply`): the download, and, for a video that plays in
+//! Linea's own player, the page that plays it ([`PageAudio`]). A chunk is transcribed as soon as its
+//! audio is there, whoever brought it.
+//!
 //! One session does at most one search, one download and one model provisioning, and never
 //! retries: whether a new session ever starts is the caller's decision. What a session heard is
-//! kept per upload, chunk by chunk, so the next session for the same video only transcribes what
-//! is left.
+//! kept per upload, chunk by chunk, once its audio is known to be the song's, so the next session for
+//! the same video only transcribes what is left.
 
 mod cache;
 mod coverage;
 mod lang;
+mod supply;
 #[cfg(test)]
 mod tests;
+mod track;
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -26,11 +32,17 @@ pub use lang::language_of;
 
 use crate::align::{align_unsynced, line_times, word_anchors, HeardAudio, LyricLine, Word};
 use crate::asr::{check_windows_runtime, ensure_model, AsrError, Transcriber};
-use crate::audio::{decode, is_silent, quiet_spans, wav_bytes, AudioError, Pcm16k};
+use crate::audio::{add_levels, decode, is_silent, wav_bytes, AudioError, Levels, Pcm16k};
 use crate::fetch::{source_kind, AudioFetcher, FetchError};
+use crate::page::PageAudio;
 use crate::timeline;
 use cache::Heard;
-use coverage::Coverage;
+use coverage::{Available, Coverage};
+use supply::{Download, Failure, Supply};
+
+/// How many steps are taken at most to read what the page gave already before a chunk is chosen: 16 pieces,
+/// a step to take each and one to decode it. That is minutes of audio, in less time than a chunk is heard.
+const READ_FIRST: usize = 32;
 
 /// The track to sync. `source` is the media source id (`mediaremote:com.google.Chrome`, ...), which
 /// decides the rule that picks the equivalent upload.
@@ -51,9 +63,9 @@ pub struct SyncRequest {
 /// In JSON: `{"status": "finding-audio" | "downloading-audio" | "preparing" | "transcribing" | "corrected" | "unavailable", "percent"?, "reason"?}`.
 ///
 /// Order: `FindingAudio`, then `DownloadingAudio`, then `Preparing` (only when the model still
-/// downloads once the audio is decoded: each new percent), then `Transcribing`, then `Corrected`
-/// with the first `Times`. The one rule for the step shown: the audio's steps until the audio is
-/// decoded, then the model's percent while it is not ready, then listening. The model and the
+/// downloads once the first chunk's audio is there: each new percent), then `Transcribing`, then
+/// `Corrected` with the first `Times`. The one rule for the step shown: the audio's steps until there is
+/// audio for a chunk, then the model's percent while it is not ready, then listening. The model and the
 /// speech server start as soon as the session knows it will transcribe (the upload found, its
 /// words not all kept), beside the download and the decode, but only the session sends statuses.
 /// `Corrected` is final: once it was sent the session sends no other status, only more `Times`; a
@@ -69,9 +81,10 @@ pub struct SyncRequest {
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub enum SyncStatus {
     FindingAudio,
-    /// The audio of the upload found is downloading (and then decoding).
+    /// The audio of the upload found is on its way: downloading and decoding, or loading in the page that
+    /// plays it.
     DownloadingAudio,
-    /// The audio is ready and the speech model is still downloading (first use).
+    /// There is audio to hear and the speech model is still downloading (first use).
     Preparing { percent: u8 },
     Transcribing,
     /// The first line times were sent; later ones refine them. No other status follows.
@@ -84,7 +97,7 @@ pub enum SyncStatus {
     /// - `no-match`: the whole track was heard and no section of the lyrics could be trusted, or,
     ///   for lyrics without timing, fewer than half of their lines could be timed;
     /// - `robot`: YouTube takes this network for a robot and gives no audio ([`FetchError::Robot`]);
-    ///   for 30 minutes the next sessions end with it before any download;
+    ///   for 30 minutes the next sessions end with it before any download, unless the page gives audio;
     /// - `windows-runtime`: Windows lacks the runtime DLLs of the speech server;
     /// - the step that failed: `search` (also a request's video id the fetcher refuses), `download`,
     ///   `decode`, `model`, `asr` (`asr` also when no line could be timed and some chunks were lost
@@ -127,11 +140,12 @@ pub(crate) struct Hooks {
 /// Starts the session for `request` on the current tokio runtime. `playhead` is read before each
 /// chunk. What was heard is kept in `<cache>/sync/words/<video id>.json` after every chunk (the key
 /// is the upload, not the track: a clip and the studio version differ). The downloaded audio lives
-/// in `<cache>/sync/tmp/` only until it is decoded.
+/// in `<cache>/sync/tmp/` only until it is decoded; the page's is never on disk.
 pub fn run(
     request: SyncRequest,
     playhead: Arc<dyn Fn() -> Option<u64> + Send + Sync>,
     fetcher: Arc<dyn AudioFetcher>,
+    page: Arc<dyn PageAudio>,
     asr: Arc<dyn Transcriber>,
     cache: PathBuf,
 ) -> mpsc::Receiver<SyncUpdate> {
@@ -145,13 +159,14 @@ pub fn run(
         on_chunk: Arc::new(|_, _| {}),
         runtime: Arc::new(check_windows_runtime),
     };
-    run_with(request, playhead, fetcher, asr, cache, hooks)
+    run_with(request, playhead, fetcher, page, asr, cache, hooks)
 }
 
 pub(crate) fn run_with(
     request: SyncRequest,
     playhead: Arc<dyn Fn() -> Option<u64> + Send + Sync>,
     fetcher: Arc<dyn AudioFetcher>,
+    page: Arc<dyn PageAudio>,
     asr: Arc<dyn Transcriber>,
     cache: PathBuf,
     hooks: Hooks,
@@ -159,10 +174,10 @@ pub(crate) fn run_with(
     let (tx, rx) = mpsc::channel(CHANNEL);
     let unsynced = request.lines.iter().all(|l| l.timestamp_ms.is_none());
     let detected_at = request.detected_at;
-    let session = Session { request, unsynced, playhead, fetcher, asr, cache, hooks, tx: tx.clone(), sent: None, lost: false };
+    let session = Session { request, unsynced, playhead, fetcher, page, asr, cache, hooks, tx: tx.clone(), sent: None, astray: false, lost: false };
     tokio::spawn(timeline::scope(detected_at, async move {
-        // Dropping the session future stops whatever it awaits (yt-dlp, the transcriber, the
-        // speech side) and removes its temporary directory.
+        // Dropping the session future stops whatever it awaits (yt-dlp, the page, the transcriber,
+        // the speech side) and removes its temporary directory.
         tokio::select! {
             () = tx.closed() => {}
             () = session.drive() => {}
@@ -176,12 +191,15 @@ struct Session {
     unsynced: bool,
     playhead: Arc<dyn Fn() -> Option<u64> + Send + Sync>,
     fetcher: Arc<dyn AudioFetcher>,
+    page: Arc<dyn PageAudio>,
     asr: Arc<dyn Transcriber>,
     cache: PathBuf,
     hooks: Hooks,
     tx: mpsc::Sender<SyncUpdate>,
     /// The last times sent.
     sent: Option<Vec<Option<u64>>>,
+    /// The last times sent came from audio in the wrong place: no line stays where they put it.
+    astray: bool,
     /// A chunk was lost to the speech server in this session.
     lost: bool,
 }
@@ -243,8 +261,8 @@ fn asr_failed(step: &'static str, error: &AsrError) -> String {
     }
 }
 
-fn download_failed(error: &FetchError) -> String {
-    failed(if matches!(error, FetchError::Robot) { "robot" } else { "download" }, error)
+fn download_failed(error: &FetchError) -> Failure {
+    Failure { step: if matches!(error, FetchError::Robot) { "robot" } else { "download" }, error: error.to_string() }
 }
 
 /// `f` on tokio's blocking pool: file I/O stays off the async threads.
@@ -284,17 +302,21 @@ impl Session {
         // The speech side starts as soon as the session may transcribe (`start_speech`): with the
         // search, when it has to search; once the words kept are known to be incomplete, when the
         // player names its video. It is dropped (stopped) the moment the session knows it will not
-        // transcribe: no equivalent, or every word already kept. With the downloads paused there is no
-        // audio to transcribe: it never starts, and only the words kept can still time the lyrics.
+        // transcribe: no equivalent, or every word already kept. With the downloads paused and no page
+        // there is no audio to transcribe: it never starts, and only the words kept can still time the
+        // lyrics.
         let paused = self.fetcher.paused().await;
         let request = &self.request;
         // The player names its video: its kept words are read once, here, and go on with the session
         // when `known` takes that same id.
+        let mut page = None;
         let (found, mut speech, started, named) = match &request.video_id {
             // The player names its video: that is the audio, with no search.
             Some(id) => {
                 let heard = self.heard(id).await;
-                let speech = (!paused && !heard.complete()).then(|| self.start_speech());
+                // Listened to from here on, beside the download.
+                page = (!heard.complete()).then(|| self.page.listen(id)).flatten();
+                let speech = ((!paused || page.is_some()) && !heard.complete()).then(|| self.start_speech());
                 let started = std::time::Instant::now();
                 (self.fetcher.known(id), speech, started, Some((id.clone(), heard)))
             }
@@ -318,7 +340,10 @@ impl Session {
             found = ?found.as_ref().ok().cloned().flatten(),
             "sync equivalent found"
         );
-        let video_id = found.map_err(|e| failed("search", &e))?.ok_or("no-equivalent")?;
+        // Nothing to download for the video the page plays: the page is the only supplier.
+        let found = found.map_err(|e| failed("search", &e))?;
+        let downloads = found.is_some();
+        let video_id = found.or_else(|| page.as_ref().and(self.request.video_id.clone())).ok_or("no-equivalent")?;
 
         let file = cache::words_file(&self.cache, &video_id);
         let mut heard = match named {
@@ -331,21 +356,46 @@ impl Session {
         if heard.complete() {
             // Nothing to hear: the speech side, if it started, stops here.
             drop(speech.take());
-        } else if paused {
-            return Err(download_failed(&FetchError::Robot));
+        } else if paused && page.is_none() {
+            let Failure { step, error } = download_failed(&FetchError::Robot);
+            return Err(failed(step, &error));
         } else {
             let mut speech = speech.take().unwrap_or_else(|| self.start_speech());
-            // The directory is made outside the race: a failure of the speech side drops the
-            // download and the decode, and with them the directory, never one half made.
-            let dir = self.download_dir().await?;
-            let (pcm, quiet) = speech.beside(self.audio(dir, &video_id)).await?;
-            heard.quiet = Some(quiet);
-            heard.duration_ms = pcm.0.len() as u64 * 1000 / SAMPLE_RATE;
-            self.speech_ready(&mut speech).await?;
             if self.sent.is_none() {
-                self.status(SyncStatus::Transcribing).await;
+                self.status(SyncStatus::DownloadingAudio).await;
             }
-            self.transcribe(&pcm, language, &mut heard, file).await?;
+            let download = match downloads && !paused {
+                // The directory is made before anything can drop the download, never left half made.
+                true => Some(self.download(&video_id, self.download_dir().await)),
+                false => None,
+            };
+            let mut supply = Supply::new(&video_id, self.request.duration_ms, page, download);
+            if paused {
+                supply.failure = Some(download_failed(&FetchError::Robot));
+            } else if !downloads {
+                supply.failure = Some(Failure { step: "no-equivalent", error: "nothing to download for this video".into() });
+            }
+            // Until there is audio for a chunk.
+            while supply.alive() && self.next_chunk(&supply, &heard, &heard.covered, None).is_none() {
+                let step = async {
+                    supply.step().await;
+                    Ok(())
+                };
+                speech.beside(step).await?;
+            }
+            if self.next_chunk(&supply, &heard, &heard.covered, None).is_some() {
+                supply.beside(self.speech_ready(&mut speech)).await?;
+                if self.sent.is_none() {
+                    self.status(SyncStatus::Transcribing).await;
+                }
+            }
+            self.transcribe(&mut supply, language, &mut heard, file).await?;
+            // The lyrics were not looked for in all of it; or, after the correction the words kept gave, no
+            // audio came at all.
+            let short = !heard.complete() && !self.lost && (self.sent.is_none() || supply.track().is_empty());
+            if let Some(Failure { step, error }) = supply.failure.as_ref().filter(|_| short) {
+                return Err(failed(step, error));
+            }
         }
         match self.sent {
             Some(_) => Ok(()),
@@ -420,77 +470,128 @@ impl Session {
     }
 
     /// A directory of this session's own for the download, under `<cache>/sync/tmp/`.
-    async fn download_dir(&self) -> Result<tempfile::TempDir, String> {
+    async fn download_dir(&self) -> std::io::Result<tempfile::TempDir> {
         let parent = self.cache.join("sync").join("tmp");
         blocking(move || {
             std::fs::create_dir_all(&parent)?;
             tempfile::Builder::new().prefix(cache::TMP_PREFIX).tempdir_in(&parent)
         })
         .await
-        .map_err(|e| failed("download", &e))
     }
 
-    /// The audio of `video_id`, downloaded into `dir` and decoded, and where it is quiet; the file
-    /// and the directory are gone when this returns, or when it is dropped (a directory that could not be removed is
-    /// swept by a later session).
-    async fn audio(&self, dir: tempfile::TempDir, video_id: &str) -> Result<(Pcm16k, Vec<(u64, u64)>), String> {
-        let started = std::time::Instant::now();
-        tracing::info!(at_ms = self.at_ms(), video_id, "sync audio download started");
-        if self.sent.is_none() {
-            self.status(SyncStatus::DownloadingAudio).await;
-        }
-        let file = self.fetcher.download(video_id, dir.path()).await.map_err(|e| download_failed(&e))?;
-        let bytes = std::fs::metadata(&file).map_or(0, |m| m.len());
-        tracing::info!(at_ms = self.at_ms(), video_id, ms = started.elapsed().as_millis() as u64, bytes, "sync audio downloaded");
-        let decode = self.hooks.decode.clone();
-        let started = std::time::Instant::now();
-        let decoded = tokio::task::spawn_blocking(move || {
-            let pcm = decode(&file);
-            // No audio cache: the file goes as soon as it is decoded.
-            let _ = std::fs::remove_file(&file);
-            pcm.map(|pcm| {
-                let quiet = quiet_spans(&pcm);
-                (pcm, quiet)
+    /// The audio of `video_id`, downloaded into `dir` and decoded; the file and the directory are gone
+    /// when this ends, or when it is dropped (a directory that could not be removed is swept by a later
+    /// session).
+    fn download(&self, video_id: &str, dir: std::io::Result<tempfile::TempDir>) -> Download {
+        let (fetcher, decode, video_id) = (self.fetcher.clone(), self.hooks.decode.clone(), video_id.to_string());
+        Box::pin(async move {
+            let started = std::time::Instant::now();
+            tracing::info!(at_ms = timeline::at_ms(), video_id, "sync audio download started");
+            let dir = dir.map_err(|e| Failure { step: "download", error: e.to_string() })?;
+            let file = fetcher.download(&video_id, dir.path()).await.map_err(|e| download_failed(&e))?;
+            let bytes = std::fs::metadata(&file).map_or(0, |m| m.len());
+            tracing::info!(at_ms = timeline::at_ms(), video_id, ms = started.elapsed().as_millis() as u64, bytes, "sync audio downloaded");
+            let started = std::time::Instant::now();
+            let decoded = tokio::task::spawn_blocking(move || {
+                let pcm = decode(&file);
+                // No audio cache: the file goes as soon as it is decoded.
+                let _ = std::fs::remove_file(&file);
+                pcm
             })
+            .await;
+            drop(dir);
+            let unreadable = |error: String| Failure { step: "decode", error };
+            let pcm = decoded.map_err(|e| unreadable(e.to_string()))?.map_err(|e| unreadable(e.to_string()))?;
+            let audio_ms = pcm.0.len() as u64 * 1000 / SAMPLE_RATE;
+            tracing::info!(at_ms = timeline::at_ms(), ms = started.elapsed().as_millis() as u64, audio_ms, "sync audio decoded");
+            Ok(pcm)
         })
-        .await
-        .map_err(|e| failed("decode", &e))?;
-        drop(dir);
-        let (pcm, quiet) = decoded.map_err(|e| failed("decode", &e))?;
-        let audio_ms = pcm.0.len() as u64 * 1000 / SAMPLE_RATE;
-        tracing::info!(at_ms = self.at_ms(), ms = started.elapsed().as_millis() as u64, audio_ms, "sync audio decoded");
-        Ok((pcm, quiet))
     }
 
-    /// Every chunk the coverage rule hands out, until the whole track was visited. A silent chunk
-    /// is covered without the model. After each chunk the times are updated and what was heard is
-    /// kept; a chunk lost to the speech server is visited (no retry here) but not kept as heard.
-    async fn transcribe(&mut self, pcm: &Pcm16k, language: &str, heard: &mut Heard, file: Option<PathBuf>) -> Result<(), String> {
-        let duration = heard.duration_ms;
+    /// The next chunk of the audio there is that is not in `visited`.
+    fn next_chunk(&self, supply: &Supply, heard: &Heard, visited: &Coverage, last_end: Option<u64>) -> Option<(u64, u64)> {
+        let kept = (heard.duration_ms > 0).then_some(heard.duration_ms);
+        visited.next_chunk(&supply.available(kept), (self.playhead)(), last_end)
+    }
+
+    /// Reads what the page has given already for as long as the next chunk could be a better one with it: it
+    /// gives a song that has been playing for a while from its first piece on, faster than one chunk is
+    /// heard. Never more than [`READ_FIRST`] steps.
+    async fn catch_up(&self, supply: &mut Supply, heard: &Heard, visited: &Coverage, last_end: Option<u64>) {
+        for _ in 0..READ_FIRST {
+            let kept = (heard.duration_ms > 0).then_some(heard.duration_ms);
+            let end = supply.end_ms().or(kept).unwrap_or(self.request.duration_ms);
+            let all = Available { have: Coverage::from_spans(&[(0, end)]), end: Some(end), more: false };
+            let next = self.next_chunk(supply, heard, visited, last_end);
+            if !supply.behind() || next.is_some() && next == visited.next_chunk(&all, (self.playhead)(), last_end) {
+                return;
+            }
+            supply.step().await;
+        }
+    }
+
+    /// Every chunk the coverage rule hands out, as its audio comes, until no more audio will come: each one
+    /// covers something new ([`Coverage::next_chunk`]), so it ends. A silent chunk is covered without the
+    /// model. After each chunk the times are updated, and what was heard is kept once the audio is known to
+    /// be the song's ([`Supply::sure`]); a chunk lost to the speech server is visited (no retry here) but
+    /// not kept as heard.
+    async fn transcribe(&mut self, supply: &mut Supply, language: &str, heard: &mut Heard, file: Option<PathBuf>) -> Result<(), String> {
         let mut visited: Coverage = heard.covered.clone();
-        let mut last_end = None;
+        let (mut last_end, mut turn) = (None, 0);
+        // What to go back to when the page's audio is not to be trusted.
+        let before = heard.clone();
+        // Something was heard that is not kept.
+        let mut unkept = false;
         // For the log: chunks sent to the speech server, and silent ones covered without it.
         let (mut sent, mut silent) = (0u32, 0u32);
-        while let Some((start, end)) = visited.next_chunk(duration, (self.playhead)(), last_end) {
+        loop {
+            self.catch_up(supply, heard, &visited, last_end).await;
+            if turn != supply.turn {
+                (turn, last_end, visited) = (supply.turn, None, before.covered.clone());
+                // Lost in audio that is gone.
+                self.lost = false;
+                if unkept {
+                    self.astray = true;
+                    unkept = false;
+                }
+                *heard = before.clone();
+            }
+            let next = self.next_chunk(supply, heard, &visited, last_end);
+            // Heard before the audio was known to be the song's; or its end came with nothing left to hear, or
+            // is not where the words kept have it.
+            let unsaid = supply.end_ms() != Some(heard.duration_ms) || heard.quiet.is_none();
+            if supply.sure() && (unkept || next.is_none() && unsaid) {
+                self.measure(supply, heard).await;
+                if !heard.words.is_empty() {
+                    self.update(heard).await;
+                }
+                self.keep(&file, heard).await;
+                unkept = false;
+            }
+            let Some((start, end)) = next else {
+                if !supply.alive() {
+                    break;
+                }
+                supply.step().await;
+                continue;
+            };
             visited.add(start, end);
             last_end = Some(end);
-            if is_silent(pcm, start, end) {
+            let track = supply.track().clone();
+            let words = if is_silent(&track.pcm, start, end) {
                 silent += 1;
+                None
             } else {
                 (self.hooks.on_chunk)(start, end);
                 sent += 1;
                 let asked = std::time::Instant::now();
-                let answer = self.asr.transcribe(wav_bytes(pcm, start, end), language).await;
+                let wav = wav_bytes(&track.pcm, start, end);
+                drop(track);
+                let Some(answer) = supply.hearing(self.asr.transcribe(wav, language)).await else { continue };
                 // The first chunk's time includes the speech server's start (logged on its own).
                 tracing::info!(at_ms = self.at_ms(), start, end, ms = asked.elapsed().as_millis() as u64, ok = answer.is_ok(), "sync chunk transcribed");
                 match answer {
-                    Ok(words) => {
-                        let words = words
-                            .into_iter()
-                            .map(|w| Word { text: w.text, start_ms: w.start_ms + start, end_ms: w.end_ms + start })
-                            .collect();
-                        heard.words = heard.covered.merge(&heard.words, start, end, words);
-                    }
+                    Ok(words) => Some(words),
                     Err(AsrError::ChunkFailed(why)) => {
                         tracing::warn!(at_ms = self.at_ms(), start, end, %why, "chunk lost; a later session transcribes it again");
                         self.lost = true;
@@ -498,37 +599,66 @@ impl Session {
                     }
                     Err(error) => return Err(asr_failed("asr", &error)),
                 }
+            };
+            if let Some(words) = words {
+                let words = words.into_iter().map(|w| Word { text: w.text, start_ms: w.start_ms + start, end_ms: w.end_ms + start }).collect();
+                heard.words = heard.covered.merge(&heard.words, start, end, words);
             }
             heard.covered.add(start, end);
+            self.measure(supply, heard).await;
             // A silent chunk too: it may complete a pause of the voice.
             if !heard.words.is_empty() {
                 self.update(heard).await;
             }
-            if let Some(path) = file.clone() {
-                let snapshot = heard.clone();
-                if let Err(error) = blocking(move || cache::store(&path, &snapshot)).await {
-                    tracing::warn!(at_ms = self.at_ms(), %error, "cannot keep the transcribed words");
-                }
+            unkept = !supply.sure();
+            if !unkept {
+                self.keep(&file, heard).await;
             }
         }
         tracing::info!(at_ms = self.at_ms(), sent, silent, "sync chunks done");
         Ok(())
     }
 
+    /// Writes what was heard for a later session.
+    async fn keep(&self, file: &Option<PathBuf>, heard: &Heard) {
+        let Some(path) = file.clone() else { return };
+        let snapshot = heard.clone();
+        if let Err(error) = blocking(move || cache::store(&path, &snapshot)).await {
+            tracing::warn!(at_ms = self.at_ms(), %error, "cannot keep the transcribed words");
+        }
+    }
+
+    /// The end of the track, once known, and how loud the audio there is now is.
+    async fn measure(&self, supply: &mut Supply, heard: &mut Heard) {
+        heard.duration_ms = supply.end_ms().unwrap_or(heard.duration_ms);
+        if heard.quiet.is_none() {
+            // Once, in the audio that stays: some of it may have been the page's, and be the download's now.
+            let known = if supply.sure() { Levels::new() } else { std::mem::take(&mut heard.levels) };
+            let track = supply.track().clone();
+            let measured = blocking(move || {
+                let mut levels = known;
+                add_levels(&mut levels, &track.pcm, track.samples());
+                Ok(levels)
+            });
+            heard.measured(measured.await.unwrap_or_default());
+        }
+    }
+
     /// Line times from all that was heard so far, sent when they changed; the first ones also send
     /// `Corrected`. Synced lyrics move by the trusted sections (`line_times`); unsynced lyrics are
     /// aligned word by word (`align_unsynced`) once at least half of their lines have a time.
     async fn update(&mut self, heard: &Heard) {
-        let (lines, unsynced, shown) = (self.request.lines.clone(), self.unsynced, self.sent.clone());
+        let (lines, unsynced, shown) = (self.request.lines.clone(), self.unsynced, self.sent.clone().filter(|_| !self.astray));
         let heard = heard.clone();
+        let duration_ms = if heard.duration_ms > 0 { heard.duration_ms } else { self.request.duration_ms };
         // On the blocking pool: it compares every word of the lyrics with every word heard.
         let aligned = tokio::task::spawn_blocking(move || {
             let words = &heard.words;
             if unsynced {
                 return Some(align_unsynced(&lines, words)).filter(|t| shown_synced(t));
             }
-            let quiet = heard.quiet.as_deref().unwrap_or_default();
-            let audio = HeardAudio { duration_ms: heard.duration_ms, covered: heard.covered.spans(), words, quiet };
+            let quiet = heard.quiet();
+            let audio = HeardAudio { duration_ms, covered: heard.covered.spans(), words, quiet: &quiet };
             line_times(&lines, &word_anchors(&lines, words), &audio, shown.as_deref())
         });
         let times = aligned.await.unwrap_or_else(|error| {
@@ -536,6 +666,7 @@ impl Session {
             None
         });
         let Some(times) = times else { return };
+        self.astray = false;
         if self.sent.as_ref() == Some(&times) {
             return;
         }
