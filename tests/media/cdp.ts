@@ -12,8 +12,9 @@ const DEFAULT_CHROME: Record<string, string> = {
 
 /** A busy machine takes its time; past this the browser is gone, and that is what the test says. */
 const ANSWER_MS = 15_000;
-/** It listens 0.1 to 0.4 s after it starts, six at once on a computer at work (measured). */
-const OPENS_MS = 15_000;
+/** What it reads from the disk to open is what takes time (measured): 0.1 to 0.4 s when the system still has it in memory,
+ *  1 s when it does not, 8 s with the disk busy too. One that ends says so at once, so this is only for one that hangs. */
+export const OPENS_MS = 60_000;
 const ENDS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 export interface MediaReading {
@@ -99,7 +100,7 @@ async function listening(chrome: Bun.Subprocess<"ignore", "ignore", "pipe">): Pr
 
 async function driven(address: string, url: string, script: string | undefined, quit: () => Promise<void>): Promise<Browser> {
   // The target URL goes encoded: a raw `&` would cut its own query string short.
-  const asked = await fetch(`http://${address}/json/new?${encodeURIComponent(script ? "about:blank" : url)}`, { method: "PUT", signal: AbortSignal.timeout(ANSWER_MS) });
+  const asked = await fetch(`http://${address}/json/new?${encodeURIComponent(script ? "about:blank" : url)}`, { method: "PUT", signal: AbortSignal.timeout(OPENS_MS) });
   const target = (await asked.json()) as { webSocketDebuggerUrl: string };
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
@@ -113,13 +114,13 @@ async function driven(address: string, url: string, script: string | undefined, 
     pending.get(msg.id)?.(msg.result?.result?.value ?? null);
     pending.delete(msg.id);
   });
-  const send = <T>(method: string, params: object) =>
+  const send = <T>(method: string, params: object, limitMs = ANSWER_MS) =>
     new Promise<T | null>((resolve, reject) => {
       const id = nextId++;
       const timer = setTimeout(() => {
         pending.delete(id);
-        reject(new Error(`the browser did not answer in ${ANSWER_MS} ms: ${method}`));
-      }, ANSWER_MS);
+        reject(new Error(`the browser did not answer in ${limitMs} ms: ${method}`));
+      }, limitMs);
       pending.set(id, (value) => {
         clearTimeout(timer);
         resolve(value as T | null);
@@ -128,9 +129,9 @@ async function driven(address: string, url: string, script: string | undefined, 
     });
   const evaluate = <T>(expression: string, gesture = false) => send<T>("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, userGesture: gesture });
   if (script) {
-    await send("Page.enable", {});
-    await send("Page.addScriptToEvaluateOnNewDocument", { source: script });
-    await send("Page.navigate", { url });
+    await send("Page.enable", {}, OPENS_MS);
+    await send("Page.addScriptToEvaluateOnNewDocument", { source: script }, OPENS_MS);
+    await send("Page.navigate", { url }, OPENS_MS);
   }
   const media = async () => {
     const t0 = Date.now();
