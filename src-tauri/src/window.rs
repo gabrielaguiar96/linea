@@ -161,6 +161,12 @@ pub fn install_tray(app: &AppHandle) {
             "quit" => quit(app, ExitReason::Quit),
             _ => {}
         });
+        // The menu bar paints a shape in its own color; the other systems' trays show the app's icon.
+        #[cfg(target_os = "macos")]
+        {
+            tray = tray.icon_templated(tauri::include_image!("icons/menu-bar.png"));
+        }
+        #[cfg(not(target_os = "macos"))]
         if let Some(icon) = app.default_window_icon() {
             tray = tray.icon(icon.clone());
         }
