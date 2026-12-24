@@ -3,7 +3,7 @@
 use linea_core::player::{PlayerReport, ReportedState};
 use serde::Deserialize;
 
-/// One answer of `window.__linea.snapshot()`: the page's own words, so its numbers are taken as they come.
+/// One answer of `window.__linea.snapshot()`: the page's own words, so no number of it goes on as it came ([`ms`]).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(test, serde(deny_unknown_fields))]
@@ -90,6 +90,9 @@ pub struct Reading {
     pub report: Option<PlayerReport>,
     /// Evaluate `window.__linea.again(loadId)`.
     pub again: Option<u64>,
+    /// The page has a player and not the load it was given: the system opened a new document (it does when memory runs
+    /// out). It takes a new `load`, from where the song was.
+    pub gone: bool,
     pub failure: Option<Failure>,
 }
 
@@ -115,9 +118,15 @@ enum Waiting {
 }
 
 impl Reader {
-    /// `now_ms` is a clock that never goes back (the snapshot's own may).
-    pub fn read(&mut self, page: &Snapshot, now_ms: u64) -> Reading {
+    /// `load_id` is the last `load` evaluated when this snapshot was asked for, `None` before one and after a `stop`: one
+    /// sent since is not in it. `now_ms` is a clock that never goes back (the snapshot's own may).
+    pub fn read(&mut self, page: &Snapshot, load_id: Option<u64>, now_ms: u64) -> Reading {
+        let gone = page.ready && load_id.is_some() && load_id != page.song.as_ref().map(|song| song.load_id);
+        if gone {
+            *self = Reader::default(); // another document counts from nothing
+        }
         Reading {
+            gone,
             report: page.song.as_ref().and_then(|song| self.report(song, page.at_ms)),
             again: page.again.and(page.song.as_ref()).map(|song| song.load_id),
             failure: self.failure(page, now_ms),
@@ -135,12 +144,12 @@ impl Reader {
             video_id: song.video_id.clone(),
             state: state(song.state),
             position_ms: ms(song.time_s),
-            position_at_ms: at_ms as u64,
+            position_at_ms: whole(at_ms),
             duration_ms: song.duration_s.map(ms).filter(|&duration| duration > 0),
             error,
             // Never the page's own: it says "auth" of every bad song, which is the anti-bot screen's.
             error_code: None,
-            rate_permille: Some((song.rate * 1000.0).round() as u32),
+            rate_permille: Some((ms(song.rate) as u32).min(MAX_RATE_PERMILLE)),
             load_id,
             ends: song.ends,
             title: song.title.clone(),
@@ -166,10 +175,10 @@ impl Reader {
             (Some(Waiting::NoPlayer), _) if waited(NO_PLAYER_MS) => Some(if page.online { Failure::Changed } else { Failure::Offline }),
             (Some(Waiting::Buffering { .. }), _) if waited(if page.online { STALLED_MS } else { STALLED_OFFLINE_MS }) => Some(Failure::Offline),
             (_, Some(_)) if !page.online => Some(Failure::Offline),
-            (_, Some(Again::Replaced)) => Some(Failure::Changed),
+            // The page alone says that a song does not start: the player's own rule (`UNSTARTED_LIMIT_MS`) is slower, and
+            // counts only from a load that never read as anything else.
+            (_, Some(Again::Replaced | Again::Stopped)) => Some(Failure::Changed),
             (_, Some(Again::Refused)) => Some(Failure::Refused),
-            // The player has its own rule for a load that never starts (`UNSTARTED_LIMIT_MS`), but not over an ad.
-            (_, Some(Again::Stopped)) if page.song.as_ref().is_some_and(|song| song.ad) => Some(Failure::Changed),
             _ => None,
         }
     }
@@ -197,9 +206,19 @@ fn state(state: i64) -> ReportedState {
     }
 }
 
-/// Whole milliseconds, 0 for anything that is not a time.
+/// The end of the year 9999: any time the page tells stays at or under it, so that no sum of the player's overflows.
+const MAX_MS: f64 = 253_402_300_799_999.0;
+/// The fastest a browser plays.
+const MAX_RATE_PERMILLE: u32 = 16_000;
+
+/// `seconds` in whole milliseconds.
 fn ms(seconds: f64) -> u64 {
-    (seconds * 1000.0).round() as u64
+    whole(seconds * 1000.0)
+}
+
+/// 0 for anything that is not a time.
+fn whole(ms: f64) -> u64 {
+    if ms.is_finite() { ms.clamp(0.0, MAX_MS).round() as u64 } else { 0 }
 }
 
 #[cfg(test)]
@@ -220,8 +239,13 @@ pub(super) mod tests {
         page
     }
 
+    /// With the load the page has.
+    fn read(reader: &mut Reader, page: &Snapshot, now_ms: u64) -> Reading {
+        reader.read(page, page.song.as_ref().map(|song| song.load_id), now_ms)
+    }
+
     fn report(page: &Snapshot) -> PlayerReport {
-        Reader::default().read(page, 0).report.unwrap()
+        read(&mut Reader::default(), page, 0).report.unwrap()
     }
 
     #[test]
@@ -241,7 +265,7 @@ pub(super) mod tests {
             author: Some("Linea E2E".into()),
             ad: false,
         };
-        assert_eq!(Reader::default().read(&snapshot(), 0), Reading { report: Some(expected), again: None, failure: None });
+        assert_eq!(read(&mut Reader::default(), &snapshot(), 0), Reading { report: Some(expected), again: None, gone: false, failure: None });
     }
 
     #[test]
@@ -263,13 +287,50 @@ pub(super) mod tests {
         let told = report(&with(|_, song| (song.time_s, song.duration_s) = (-1.0, Some(0.0))));
         assert_eq!((told.position_ms, told.duration_ms), (0, None));
         assert_eq!(report(&with(|_, song| song.duration_s = None)).duration_ms, None);
-        assert_eq!([f64::NAN, f64::NEG_INFINITY].map(ms), [0, 0]);
+        assert_eq!([f64::NAN, f64::NEG_INFINITY, f64::INFINITY].map(ms), [0, 0, 0]);
+    }
+
+    /// Numbers no real page tells: the player goes on adding to them, and must not overflow.
+    #[test]
+    fn a_number_too_big_stops_at_a_time_the_player_can_count_from() {
+        let told = report(&with(|page, song| (page.at_ms, song.time_s, song.duration_s, song.rate) = (1e30, 1e300, Some(1e300), 1e30)));
+        let max = MAX_MS as u64;
+        assert_eq!((told.position_at_ms, told.position_ms, told.duration_ms, told.rate_permille), (max, max, Some(max), Some(MAX_RATE_PERMILLE)));
+        assert!(max.checked_mul(u64::from(MAX_RATE_PERMILLE)).is_some_and(|ms| ms.checked_add(max).is_some()));
+        let told = report(&with(|page, song| (page.at_ms, song.rate) = (f64::NAN, f64::NAN)));
+        assert_eq!((told.position_at_ms, told.rate_permille), (0, Some(0)), "and the player takes no rate of 0");
+        assert_eq!(report(&with(|_, song| song.duration_s = Some(f64::MAX))).duration_ms, None, "no number of milliseconds");
     }
 
     #[test]
     fn with_no_song_there_is_nothing_to_tell() {
         let page = Snapshot { song: None, ..snapshot() };
-        assert_eq!(Reader::default().read(&page, 0), Reading::default());
+        assert_eq!(Reader::default().read(&page, None, 0), Reading::default());
+    }
+
+    #[test]
+    fn a_load_the_page_no_longer_has_is_gone() {
+        let bare = |ready| Snapshot { ready, song: None, only: false, ..snapshot() };
+        let gone = |page: &Snapshot, load_id| Reader::default().read(page, load_id, 0).gone;
+        assert!(gone(&bare(true), Some(7)));
+        assert!(!gone(&bare(false), Some(7)), "a page with no player yet takes no load");
+        assert!(!gone(&bare(true), None), "nothing was asked of it, or it was stopped");
+        assert!(!gone(&snapshot(), None));
+        assert!(!gone(&snapshot(), Some(7)));
+        assert!(gone(&snapshot(), Some(8)));
+        assert_eq!(Reader::default().read(&bare(true), Some(7), 0), Reading { gone: true, ..Reading::default() }, "and that is all there is to it");
+    }
+
+    #[test]
+    fn a_new_document_counts_from_nothing() {
+        let mut reader = Reader::default();
+        assert!(read(&mut reader, &failed(7, 1, "ERROR"), 0).report.is_some());
+        assert!(reader.read(&Snapshot { song: None, ..snapshot() }, Some(7), 250).gone);
+        assert!(read(&mut reader, &failed(7, 1, "ERROR"), 500).report.is_some(), "its first failure is a new one");
+        let buffers = with(|_, song| song.state = 3);
+        read(&mut reader, &buffers, 1_000);
+        reader.read(&Snapshot { song: None, ..snapshot() }, Some(7), 2_000);
+        assert_eq!(read(&mut reader, &buffers, STALLED_MS + 1_500).failure, None);
     }
 
     fn failed(load_id: u64, failures: u64, status: &str) -> Snapshot {
@@ -287,7 +348,7 @@ pub(super) mod tests {
     #[test]
     fn a_failure_is_told_once_until_the_song_is_asked_for_again() {
         let mut reader = Reader::default();
-        let mut tells = |load_id, failures| reader.read(&failed(load_id, failures, "ERROR"), 0).report.map(|report| report.load_id);
+        let mut tells = |load_id, failures| read(&mut reader, &failed(load_id, failures, "ERROR"), 0).report.map(|report| report.load_id);
         assert_eq!([tells(1, 1), tells(1, 1), tells(1, 1)], [Some(1), None, None]);
         assert_eq!([tells(1, 2), tells(1, 2)], [Some(1), None], "played again");
         assert_eq!([tells(2, 1), tells(2, 1)], [Some(2), None], "the next load");
@@ -297,14 +358,14 @@ pub(super) mod tests {
     #[test]
     fn a_bad_song_read_over_and_over_is_one_mark() {
         let mut reader = Reader::default();
-        let marks = (0..40).filter_map(|n| reader.read(&failed(1, 1, "UNPLAYABLE"), n * 250).report).filter(|report| report.error.is_some()).count();
+        let marks = (0..40).filter_map(|n| read(&mut reader, &failed(1, 1, "UNPLAYABLE"), n * 250).report).filter(|report| report.error.is_some()).count();
         assert_eq!(marks, 1);
     }
 
     #[test]
     fn asking_again_names_the_load_and_the_song_goes_on_being_told() {
         for again in [Again::Replaced, Again::Stopped, Again::Refused] {
-            let reading = Reader::default().read(&with(|page, song| (page.again, song.state) = (Some(again), -1)), 0);
+            let reading = read(&mut Reader::default(), &with(|page, song| (page.again, song.state) = (Some(again), -1)), 0);
             assert_eq!((reading.again, reading.failure), (Some(7), None));
             assert_eq!(reading.report.unwrap().error, None, "{again:?} says nothing against the song");
         }
@@ -317,25 +378,29 @@ pub(super) mod tests {
         for (gave_up, online, failure) in [
             (Again::Replaced, true, Some(Failure::Changed)),
             (Again::Refused, true, Some(Failure::Refused)),
-            (Again::Stopped, true, None),
+            (Again::Stopped, true, Some(Failure::Changed)),
             (Again::Replaced, false, Some(Failure::Offline)),
             (Again::Refused, false, Some(Failure::Offline)),
             (Again::Stopped, false, Some(Failure::Offline)),
         ] {
-            let reading = Reader::default().read(&with(|page, song| (page.gave_up, page.online, song.state) = (Some(gave_up), online, -1)), 0);
+            let reading = read(&mut Reader::default(), &with(|page, song| (page.gave_up, page.online, song.state) = (Some(gave_up), online, -1)), 0);
             assert_eq!(reading.failure, failure, "{gave_up:?}, online: {online}");
             assert_eq!(reading.report.unwrap().error, None);
         }
-        // The player's rule for a load that never starts does not count over an ad.
-        let ad = with(|page, song| (page.gave_up, song.ad, song.state) = (Some(Again::Stopped), true, -1));
-        assert_eq!(Reader::default().read(&ad, 0).failure, Some(Failure::Changed));
+        // Whatever the song was before that: an ad over it, or waiting, or played.
+        let mut reader = Reader::default();
+        for (state, ad) in [(5, false), (2, false), (1, false), (0, false), (-1, true)] {
+            read(&mut reader, &with(|_, song| (song.state, song.ad) = (state, ad)), 0);
+            let gave_up = with(|page, song| (page.gave_up, song.ad, song.state) = (Some(Again::Stopped), ad, -1));
+            assert_eq!(read(&mut reader, &gave_up, 0).failure, Some(Failure::Changed), "after {state}, an ad: {ad}");
+        }
         assert_eq!([Failure::Offline, Failure::Changed, Failure::Refused].map(Failure::reason), ["ytmusic-offline", "ytmusic-changed", "ytmusic-refused"]);
     }
 
     /// The first moment a page that keeps saying the same fails, read every 250 ms from 1 s on.
     fn fails(page: &Snapshot) -> Option<(u64, Failure)> {
         let mut reader = Reader::default();
-        (4..400).map(|n| n * 250).find_map(|now_ms| Some((now_ms - 1_000, reader.read(page, now_ms).failure?)))
+        (4..400).map(|n| n * 250).find_map(|now_ms| Some((now_ms - 1_000, read(&mut reader, page, now_ms).failure?)))
     }
 
     #[test]
@@ -354,13 +419,13 @@ pub(super) mod tests {
     fn each_wait_is_its_own() {
         let mut reader = Reader::default();
         let buffers = |load_id| with(|_, song| (song.state, song.load_id) = (3, load_id));
-        assert_eq!(reader.read(&buffers(1), 0).failure, None);
-        assert_eq!(reader.read(&snapshot(), 10_000).failure, None);
-        assert_eq!(reader.read(&buffers(1), 11_000).failure, None);
-        assert_eq!(reader.read(&buffers(1), STALLED_MS + 10_999).failure, None, "it had played in between");
-        assert_eq!(reader.read(&buffers(2), STALLED_MS + 11_000).failure, None, "another load");
-        assert_eq!(reader.read(&buffers(2), 2 * STALLED_MS + 11_000).failure, Some(Failure::Offline));
-        assert_eq!(reader.read(&snapshot(), 2 * STALLED_MS + 11_250).failure, None, "and it is over when it plays");
+        assert_eq!(read(&mut reader, &buffers(1), 0).failure, None);
+        assert_eq!(read(&mut reader, &snapshot(), 10_000).failure, None);
+        assert_eq!(read(&mut reader, &buffers(1), 11_000).failure, None);
+        assert_eq!(read(&mut reader, &buffers(1), STALLED_MS + 10_999).failure, None, "it had played in between");
+        assert_eq!(read(&mut reader, &buffers(2), STALLED_MS + 11_000).failure, None, "another load");
+        assert_eq!(read(&mut reader, &buffers(2), 2 * STALLED_MS + 11_000).failure, Some(Failure::Offline));
+        assert_eq!(read(&mut reader, &snapshot(), 2 * STALLED_MS + 11_250).failure, None, "and it is over when it plays");
     }
 
     #[test]
