@@ -20,11 +20,16 @@ export const between = (events: Resize[], from: number, to = Infinity) => events
 export type WindowSize = { width: number; height: number };
 
 /** The window at `size`, without asking for it (the mini-player's is fixed: asking moves nothing), as
- *  `windowIsWith(until, read)(size)`: `until` is the file's wait, `read` its reading of the window. */
+ *  `windowIsWith(until, read)(size)`: `until` is the file's wait, `read` its reading of the window. One that never
+ *  gets there fails with the size it is at. */
 export const windowIsWith =
   (until: (condition: () => Promise<boolean>) => Promise<boolean>, read: () => Promise<WindowSize>) =>
-  (size: WindowSize) =>
-    until(async () => {
-      const now = await read();
+  async (size: WindowSize): Promise<true> => {
+    let now: WindowSize = size;
+    const there = await until(async () => {
+      now = await read();
       return now.width === size.width && now.height === size.height;
     });
+    if (!there) throw new Error(`the window is at ${now.width}x${now.height}, not at ${size.width}x${size.height}`);
+    return true;
+  };

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::{Window, WindowEvent};
 
-use crate::window_size::Size;
+use crate::window_size::{Size, sizeless};
 
 /// A drag of the border, in the page's own pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -40,13 +40,13 @@ struct Sizes {
 static SIZES: Mutex<Sizes> = Mutex::new(Sizes { last: None, at: None, coming: None, drag: None, minimized: false });
 
 impl Sizes {
-    /// The window has `size`, its border `held` or not. The size to give it again, when it was asked for while the
-    /// window was minimized.
-    fn came(&mut self, size: Size, held: bool, now: Instant) -> Option<Size> {
-        if size.is_none() {
+    /// The window has `size` (`None`, it is minimized on Windows), its border `held` or not. The size to give it once
+    /// it is back, when it was asked for meanwhile.
+    fn came(&mut self, size: Option<Size>, held: bool, now: Instant) -> Option<Size> {
+        let Some(size) = size else {
             self.minimized = true;
             return None;
-        }
+        };
         let restored = std::mem::take(&mut self.minimized);
         if let Some(coming) = self.coming.filter(|coming| restored && !coming.near(size)) {
             self.last = Some(size);
@@ -114,9 +114,10 @@ pub fn drag(window: &Window) -> Option<Drag> {
 pub fn note_resize(window: &Window, event: &WindowEvent) {
     let (WindowEvent::Resized(size), "main") = (event, window.label()) else { return };
     let Ok(scale) = window.scale_factor() else { return };
+    let size = (!sizeless(window)).then(|| size.to_logical::<f64>(scale).into());
     let held = held(window);
     // Not in the `if`: the lock is let go before the window is asked, which may tell of its size at once.
-    let again = sizes().came(size.to_logical::<f64>(scale).into(), held, Instant::now());
+    let again = sizes().came(size, held, Instant::now());
     if let Some(size) = again {
         let _ = window.set_size(tauri::LogicalSize::from(size));
     }
@@ -300,7 +301,10 @@ mod tests {
         }
         fn came(&mut self, size: Size, held: bool) -> Option<Size> {
             self.1 += Duration::from_millis(10);
-            self.0.came(size, held, self.1)
+            self.0.came(Some(size), held, self.1)
+        }
+        fn minimized(&mut self) {
+            assert_eq!(self.0.came(None, false, self.1), None);
         }
         /// A size with nobody at the border.
         fn comes(&mut self, size: Size) {
@@ -430,14 +434,15 @@ mod tests {
 
     #[test]
     fn a_minimized_window_has_no_size_and_keeps_its_own() {
-        // I2: Windows says 0 × 0.
+        // I2: Windows says 0 × 0, or a stub's size (`sizeless`).
         let mut window = Rig::opened();
-        window.comes(size(0.0, 0.0));
+        window.minimized();
         assert_eq!((window.0.last, window.settled()), (Some(OPEN), None));
         window.comes(OPEN);
         // Asked for while it was minimized: given again when it is back, until it has it.
-        window.comes(size(0.0, 0.0));
+        window.minimized();
         window.0.asked(OPEN, COLUMN);
+        window.minimized();
         assert_eq!(window.came(OPEN, false), Some(COLUMN));
         assert_eq!(window.0.coming, Some(COLUMN));
         window.comes(COLUMN);
@@ -460,7 +465,7 @@ mod tests {
     fn a_held_border_lets_go_once_the_window_has_another_size_or_the_resize_failed() {
         assert!(held::during(|| {
             assert!(held::down());
-            sizes().came(OPEN, held::down(), Instant::now());
+            sizes().came(Some(OPEN), held::down(), Instant::now());
             true
         }));
         assert!(!held::down());
