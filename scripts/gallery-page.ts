@@ -97,6 +97,7 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "home-1280": HOME,
   "home-song": HOME,
   "home-signed-in": HOME,
+  "home-still-in": HOME,
   "home-failed": HOME,
   "home-sheet": HOME,
   "home-sheet-failed": HOME,
