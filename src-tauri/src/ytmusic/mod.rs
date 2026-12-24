@@ -315,6 +315,8 @@ impl Worker {
             self.times.event(&event);
             if event == Event::Tick {
                 radio::keep(&app, &self.engine);
+                #[cfg(target_os = "macos")]
+                self.asks_whether_anything_comes();
                 if self.driver.has_account() {
                     pairs::keep(&app, &self.engine);
                 }
@@ -426,6 +428,13 @@ impl Worker {
                 let _ = answer.send(value);
             }
         });
+    }
+
+    #[cfg(target_os = "macos")]
+    fn asks_whether_anything_comes(&self) {
+        let Some(page) = self.page.as_ref().filter(|_| self.driver.is_opening()) else { return };
+        let (engine, number) = (self.engine.clone(), self.pages);
+        let _ = process::when_nothing_comes(page, move || drop(engine.orders.send(Order::Of(number, Event::NothingComes))));
     }
 
     fn close(&mut self) {

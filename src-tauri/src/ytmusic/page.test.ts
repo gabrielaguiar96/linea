@@ -1589,7 +1589,7 @@ describe("what the page gives", () => {
   });
 
   test("the_other_recordings_are_asked_with_the_session_and_leave_the_music_alone", async () => {
-    const page = await settled();
+    const page = await settled({ silentMs: 0 });
     page.eval((l) => l.load(ONE, true, 0, 1));
     await page.until("playing", playing);
     const [asked, calls] = [page.requests.length, page.calls.length];
@@ -1614,14 +1614,19 @@ describe("what the page gives", () => {
   test("with_no_account_or_no_client_of_the_pages_the_other_recordings_are_not_asked_for", async () => {
     const nobodys = await openPage();
     await nobodys.run(1_000);
-    const changed = await settled();
+    const changed = await settled({ silentMs: 0 });
     changed.window.document.querySelector("ytmusic-app").networkManager = undefined;
     for (const page of [nobodys, changed]) {
       const asked = page.requests.length;
       expect(page.eval((l) => l.answers(l.pairs([ONE])))).toEqual({ state: "failed" });
       expect(page.requests).toHaveLength(asked);
     }
-    const odd = await settled();
+    // The session is over, and the page does not know it yet: the answer says so.
+    const over = await settled({ silentMs: 0 });
+    const nobody = { queueDatas: [], responseContext: { serviceTrackingParams: [{ service: "GFEEDBACK", params: [{ key: "logged_in", value: "0" }] }] } };
+    over.window.ytmusicFakeAnswer = { ok: true, json: async () => nobody };
+    expect(await answer(over, over.eval((l) => l.pairs([ONE])), 1_000)).toMatchObject({ state: "done", signedIn: false });
+    const odd = await settled({ silentMs: 0 });
     for (const body of [null, {}, { queueDatas: "no" }]) {
       odd.window.ytmusicFakeAnswer = { ok: true, json: async () => body };
       expect(await answer(odd, odd.eval((l) => l.pairs([ONE])), 1_000)).toEqual({ state: "failed" });

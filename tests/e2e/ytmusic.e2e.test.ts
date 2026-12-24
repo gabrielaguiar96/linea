@@ -940,6 +940,25 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(oneAtATime()).toBe(true);
   }, TEST_LIMIT);
 
+  test("with_nothing_at_the_pages_address_a_song_says_so_soon_and_plays_once_there_is", async () => {
+    await reset();
+    await noPage();
+    ytmusic!.stop();
+    try {
+      const askedAt = Date.now();
+      await play("lineaplay01");
+      expect(await failedWith("ytmusic-offline")).toBe(true);
+      console.log(`MEASURE with nothing there, said after ${Date.now() - askedAt} ms`);
+      expect(Date.now() - askedAt).toBeLessThan(12_000); // each of two pages is given 3 s
+    } finally {
+      ytmusic = startYtmusicFake(Number(new URL(ytmusicUrl!).port), {}, innertubeUrl);
+      mark = 0;
+    }
+    await ctlOk("player", "play", "0");
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    expect(sounds()).toHaveLength(1);
+  }, TEST_LIMIT);
+
   for (const [name, end] of [
     ["hangs", () => page("(setTimeout(() => { for (;;); }, 0), 1)")],
     ["dies", () => ctlOk("player", "crash")],

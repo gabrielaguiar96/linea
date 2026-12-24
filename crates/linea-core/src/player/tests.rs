@@ -3328,6 +3328,33 @@ fn pairs_that_did_not_come_are_asked_for_again_later_and_a_late_answer_is_droppe
     assert_eq!(rig.player.state().queue[0], with_clip("a"));
 }
 
+/// A radio asked for with no account may bring a song and its clip apart: once they are known for one, it plays once.
+#[test]
+fn an_automatic_song_that_is_the_other_recording_of_one_before_it_goes() {
+    // `b-clip` waits by hand, and `a-clip`, `c` and `c-clip` came with the radio.
+    let mut queue = queue_of(&["a", "b", "b-clip", "a-clip", "c", "d", "c-clip"]);
+    queue.automatic = 4;
+    let rig = playing_queue(queue.clone(), 0);
+    let answer = |rig: &Rig| {
+        let request = rig.player.take_pairs_request().unwrap();
+        rig.player.pairs(request.id, Ok(["a", "b", "c"].map(with_clip).to_vec()));
+    };
+    answer(&rig);
+    assert_eq!(drawn(&rig.player.state()), "[a] b b-clip | c d");
+    assert_eq!(rig.take(), [], "what plays goes on");
+    assert_eq!(rig.saved.lock().unwrap().last().unwrap().automatic, 2);
+    // The clip came first: it stays, and its song goes.
+    let mut first = queue_of(&["x", "a-clip", "a"]);
+    first.automatic = 2;
+    let rig = playing_queue(first, 0);
+    answer(&rig);
+    assert_eq!(drawn(&rig.player.state()), "[x] | a-clip");
+    // One that plays, or has played, is no automatic one any more.
+    let rig = playing_queue(queue, 3);
+    answer(&rig);
+    assert_eq!(drawn(&rig.player.state()), "a b b-clip [a-clip] | c d");
+}
+
 /// A clip in the queue is given as the other recording of its song.
 #[test]
 fn a_clips_pair_is_its_song() {
@@ -3359,6 +3386,53 @@ fn a_pair_that_comes_late_never_changes_what_plays_and_a_press_does() {
     assert_eq!(rig.take(), [], "it is that one already");
     rig.player.act(PlaybackAction::Next, T);
     assert_eq!(rig.take(), [load("b-clip", true, 0)]);
+}
+
+/// The page went, or came back, with the same song: it is still not the person who turns it.
+#[test]
+fn a_song_whose_pair_came_late_is_loaded_again_as_it_was_until_the_press() {
+    let late = || {
+        let rig = playing(&["a", "b"], 0);
+        rig.player.set_recording(ResultKind::Video);
+        let request = rig.player.take_pairs_request().unwrap();
+        rig.player.pairs(request.id, Ok(vec![with_clip("a"), with_clip("b")]));
+        rig
+    };
+    let loaded = |rig: &Rig| rig.take().into_iter().filter_map(|command| if let PlayerCommand::Load { video_id, .. } = command { Some(video_id) } else { None }).collect::<Vec<_>>();
+    type Goes = fn(&Rig);
+    let again: [(&str, Goes); 4] = [
+        ("reloaded", |rig| rig.player.reload(rig.last_id())),
+        ("the network came back", |rig| {
+            rig.player.fail(Some(rig.last_id()), "network");
+            rig.player.go_on();
+            rig.player.frame_ready(rig.player.state().session);
+        }),
+        ("the mode was left", |rig| {
+            rig.player.leave();
+            rig.player.show();
+            rig.player.frame_ready(rig.player.state().session);
+        }),
+        ("played after a failure", |rig| {
+            rig.player.report(failed("a", 153));
+            rig.player.act(PlaybackAction::Play, T);
+        }),
+    ];
+    for (what, goes) in again {
+        let rig = late();
+        goes(&rig);
+        assert_eq!(loaded(&rig), ["a"], "{what}");
+        rig.player.press_recording(ResultKind::Video);
+        assert_eq!(loaded(&rig), ["a-clip"], "{what}, and pressed");
+    }
+    // The one that takes its place, with the mode closed, is another song.
+    let rig = late();
+    rig.player.leave();
+    rig.player.hide();
+    rig.player.queue(QueueOp::Remove { index: 0 });
+    rig.take();
+    rig.player.show();
+    rig.player.frame_ready(rig.player.state().session);
+    assert_eq!(loaded(&rig), ["b-clip"]);
 }
 
 #[test]

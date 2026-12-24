@@ -6,6 +6,7 @@ use linea_core::youtube::{radio, SearchResult};
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
+use super::home::{ASKS, ONE_ANSWER};
 use super::Engine;
 use crate::app_state::AppContext;
 
@@ -25,7 +26,15 @@ pub fn keep(app: &AppHandle, engine: &Engine) {
 }
 
 async fn songs(engine: &Engine, video_ids: &[String]) -> Result<Vec<QueueItem>, ()> {
-    let answer = engine.answer(&format!("pairs({})", Value::from(video_ids))).await.ok_or(())?;
-    let songs = radio::described_songs(&answer).map_err(|_| ())?;
-    Ok(songs.into_iter().map(SearchResult::into_item).collect())
+    let call = format!("pairs({})", Value::from(video_ids));
+    for _ in 0..ASKS {
+        let Some(one) = engine.answered(&call, ONE_ANSWER).await else { continue };
+        // The session is over: an answer to nobody has no pair, and says nothing of whether there is one.
+        if one["signedIn"] != true {
+            return Err(());
+        }
+        let songs = radio::described_songs(&one["answer"]).map_err(|_| ())?;
+        return Ok(songs.into_iter().map(SearchResult::into_item).collect());
+    }
+    Err(())
 }

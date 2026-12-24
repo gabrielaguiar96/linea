@@ -73,7 +73,7 @@ export interface PageOptions {
   reloadsAtMs: number | null;
   /** When the Home is on the page. */
   drawsAtMs: number;
-  /** Signed in, for how long after the page opens a Home it asks for gets no answer. */
+  /** Signed in, for how long after the page opens a Home, or a description of songs, that it asks for gets no answer. */
   silentMs: number;
   /** Every video gets YouTube's anti-bot screen. */
   antiBot: boolean;
@@ -465,7 +465,7 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
       if (!answer) return new Response("not found", { status: 404 });
       const endpoint = url.pathname.split("/").at(-1)!;
       calls.push({ endpoint, id: String(url.searchParams.get("continuation") ?? body.browseId ?? body.playlistId ?? body.videoIds), signedIn });
-      if (endpoint === "browse" && signedIn && Date.now() - openedAt < options.silentMs) return new Promise<Response>(() => {});
+      if ((endpoint === "browse" || endpoint === "get_queue") && signedIn && Date.now() - openedAt < options.silentMs) return new Promise<Response>(() => {});
       if (endpoint === "browse" && !url.searchParams.has("continuation")) await Bun.sleep(homeMs.shift() ?? 0);
       return Response.json(answer);
     },

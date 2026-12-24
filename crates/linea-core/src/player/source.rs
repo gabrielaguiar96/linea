@@ -126,6 +126,9 @@ struct Inner {
     recording: Option<ResultKind>,
     /// The person chose the other recording over an ad: the song turns to it after the ad.
     turns_after_ad: bool,
+    /// The current song whose other recording came after it began: it goes on as it is, however often it is loaded, until
+    /// the person chooses again.
+    stays: Option<String>,
     pairs: Option<PairsAsk>,
     /// The `id` of the last [`PairsRequest`] (0 before any).
     pairs_requests: u64,
@@ -342,13 +345,18 @@ impl Inner {
     fn load(&mut self, index: usize, play: bool, fx: &mut Effects) {
         let held = self.last.is_some();
         self.queue.apply(&QueueOp::Play { index });
+        self.stays = None;
         self.queue.items[index].turn_to(self.recording);
         self.load_current(play, held, fx);
     }
 
-    /// The current item is of the recording chosen now, at the same point of it. `false`: it was already, or it has no other.
+    /// The current item is of the recording chosen now, at the same point of it. `false`: it was already, it has no other, or
+    /// it [`stays`](Self::stays).
     fn turn_current(&mut self) -> bool {
         let Some(item) = self.queue.current.and_then(|index| self.queue.items.get_mut(index)) else { return false };
+        if self.stays.as_ref() == Some(&item.video_id) {
+            return false;
+        }
         let Some(pair) = item.pair.as_ref().filter(|pair| Some(pair.kind) == self.recording) else { return false };
         let lines = self.heard.as_ref().and_then(|heard| heard.of(&item.video_id, &pair.video_id));
         self.queue.position_ms = same_point(self.queue.position_ms, pair, lines);
@@ -384,6 +392,7 @@ impl Inner {
     /// `kind` is the recording chosen: the current song goes on in it, and the next ones start in it.
     fn choose(&mut self, kind: ResultKind, fx: &mut Effects) {
         self.recording = Some(kind);
+        self.stays = None;
         self.marks = 0;
         // A mark was of the recording there was.
         let current = self.queue.current;
@@ -637,6 +646,7 @@ impl YouTubePlayer {
             saved_at_ms: 0,
             recording: None,
             turns_after_ad: false,
+            stays: None,
             pairs: None,
             pairs_requests: 0,
             alone: HashSet::new(),
@@ -926,7 +936,7 @@ impl YouTubePlayer {
 
     /// The answer to the request `id` of [`take_pairs_request`](Self::take_pairs_request): the same songs, each with its
     /// other recording when it has one. They are only known now: what plays goes on as it is, whatever the choice, and the
-    /// next songs start in the one chosen.
+    /// next songs start in the one chosen. An automatic song that turns out to be the other recording of one before it goes.
     pub fn pairs(&self, id: u64, answer: Result<Vec<QueueItem>, ()>) {
         self.step(|inner, fx| {
             let Some(asked) = inner.pairs.take_if(|asked| asked.id == id && asked.retry_at_ms.is_none()) else { return };
@@ -935,6 +945,7 @@ impl YouTubePlayer {
                 return;
             };
             let mut filled = false;
+            let current = inner.current_id();
             for video_id in asked.video_ids {
                 // YouTube Music may give a clip as the other recording of its song.
                 let pair = came.iter().find(|item| item.pair.is_some() && item.is(&video_id)).cloned().and_then(|mut item| {
@@ -951,8 +962,12 @@ impl YouTubePlayer {
                     item.pair = Some(pair.clone());
                     filled = true;
                 }
+                if current.as_ref() == Some(&video_id) {
+                    inner.stays = current.clone();
+                }
             }
             if filled {
+                inner.queue.drop_repeated_automatic();
                 inner.save(fx);
             }
         });

@@ -130,8 +130,8 @@ pub struct HubOptions {
 /// later still starts the session, whose statuses replace this one.
 pub const DURATION_WAIT_MS: u64 = 5_000;
 
-/// How long a track with no artist is still loading its lyrics, before there are none to be found. Of a song of
-/// YouTube Music's Home whose card names none, the page says it ~0.7 s after the song is asked for (measured).
+/// How long a song of Linea's player with no artist is still loading its lyrics, before there are none to be found: a
+/// card of YouTube Music's Home may name none, and the page says it ~0.7 s after the song is asked for (measured).
 pub const ARTIST_WAIT: Duration = Duration::from_millis(DURATION_WAIT_MS);
 
 /// A song's other recording is synced beforehand when the two are this different in length and nothing says how.
@@ -378,7 +378,7 @@ impl PlaybackHub {
             }
         };
         if let (Some((epoch, request)), Some(np)) = (changed, np) {
-            tokio::spawn(resolve_with_retry(Arc::downgrade(&self.shared), epoch, request));
+            tokio::spawn(resolve_with_retry(Arc::downgrade(&self.shared), epoch, request, artist_wait(&np)));
             if let (Some(provider), Some(CoverOwner::Catalog { or })) = (self.shared.artwork.clone(), owner) {
                 tokio::spawn(resolve_artwork(Arc::downgrade(&self.shared), provider, epoch, np.title.clone(), np.artist.clone(), or));
             }
@@ -450,14 +450,19 @@ pub(crate) fn since(instant: Instant) -> u64 {
     instant.elapsed().as_millis() as u64
 }
 
+/// How long the lyrics of `np` wait for its artist: nothing is found without one, and only Linea's player says it after the
+/// title.
+fn artist_wait(np: &NowPlaying) -> Duration {
+    if np.source == crate::player::SOURCE && np.artist.trim().is_empty() { ARTIST_WAIT } else { Duration::ZERO }
+}
+
 /// Resolve the lyrics of the track at `epoch`; on a source failure, try again with backoff
 /// while that track is still the current one and its lyrics still wait for a retry (`Retrying`: lyrics
 /// found by "Try again", `PlaybackHub::retry_lyrics`, end the loop). Holds only a `Weak`, so a dropped
 /// hub stops it. Each result lands through `apply_resolution_to`.
-async fn resolve_with_retry(shared: Weak<Shared>, epoch: u64, request: LyricsTrackRequest) {
-    if request.artist.trim().is_empty() {
-        // Nothing is found without one. A player may say it just after the title, and then it is another track.
-        tokio::time::sleep(ARTIST_WAIT).await;
+async fn resolve_with_retry(shared: Weak<Shared>, epoch: u64, request: LyricsTrackRequest, wait: Duration) {
+    if !wait.is_zero() {
+        tokio::time::sleep(wait).await; // with its artist, it is another track
     }
     let mut attempt = 0;
     loop {
