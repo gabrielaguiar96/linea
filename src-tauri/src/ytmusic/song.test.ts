@@ -679,6 +679,22 @@ describe("one after the other", () => {
       expect([cuts(after), run(...after).song.play, run(...after).last.again]).toEqual([["pause", "pause"], false, null]);
     });
   });
+  // Asked for twice in a moment, the ad of now may look like the one before going on.
+  test.each([["A", "A"], ["ad-1", "A"], ["A", null], ["ad-1", null]])("no_order_cuts_an_ad_that_may_be_of_the_load_before (the player says %s, of %p)", (id, about) => {
+    const twice: Step[] = [[load(true, "A", 0), of("X", PLAYING), 0], [{}, ad({ timeS: 0.05 }, id, about), 300], [load(true, "A", 0), ad({ timeS: 0.1 }, id, about), 50]];
+    const now = ad({ timeS: 0.3 }, id, about);
+    for (const [order, asks] of [[{ pause: {} }, ["pause"]], [{ play: {} }, ["play"]], [{ seek: { atS: 9 } }, []]] as [object, string[]][]) {
+      const done = run(...twice, [{}, now, 400], [order, now, 10]);
+      expect([done.asks, done.song.play, done.song.atS]).toEqual([["load", "load", ...asks], !("pause" in order), 0]);
+    }
+    // Paused, the song does not start by itself after it.
+    const then = run(...twice, [{ pause: {} }, now, 400], [{}, ad({ playing: false, timeS: 0.3 }, id, about), 5_000], [{ state: BUFFERING }, of("A", BUFFERING, { timeS: 0 }), 100], [{ state: PLAYING }, of("A", PLAYING, { timeS: 0.1 }), 300]);
+    expect([then.asks, then.song.play]).toEqual([["load", "load", "pause", "pause"], false]);
+  });
+  test("an_order_over_an_ad_of_another_song_asks_for_its_own", () => {
+    const over = OVER["another's ad"];
+    expect(run(...over, [load(true, "A", 0), over[1][1], 100], [{ pause: {} }, ad({ timeS: 8.2 }, "ad-0", "X"), 100]).asks).toEqual(["load", "load", "load"]);
+  });
   test("a_pause_the_ad_does_not_heed_holds_for_the_song", () => {
     const { asks, song } = run(start[0], start[1], [{}, ad({}), 500], [{ pause: {} }, ad({ timeS: 1.1 }), 100], [{}, ad({ timeS: 3 }), 2_000], [{}, of("A", PLAYING, { timeS: 0.1 }), 2_000]);
     expect([asks, song.play]).toEqual([["load", "pause", "pause"], false]);

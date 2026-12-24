@@ -41,10 +41,13 @@ const isSameAd = (was, see) => Boolean(was && was.id === see.id && see.ad.timeS 
  * was seen only before a song: the song's own.
  */
 const whose = (song, event, see, { has, at }) => {
-  const late = song.phase === "asked" && at - song.askedAt < SETTLE_MS;
+  const agoMs = at - song.askedAt;
+  const late = song.phase === "asked" && agoMs < SETTLE_MS;
   if (see.ad) {
+    // Of two ads with one id, the one that has played for longer than since the ask was there before it.
+    const wasThere = isSameAd(song.adBefore, see) && see.ad.timeS * 1000 >= agoMs;
     const ofBefore = see.about !== null && see.about !== song.id && see.about === song.before;
-    if (late && (ofBefore || isSameAd(song.adBefore, see))) return "before";
+    if (late && (ofBefore || wasThere)) return "before";
     if (see.about === song.id) return "song";
     if (see.about !== null) return ofBefore ? "doubt" : "page";
     if (see.id === song.id) return "song";
