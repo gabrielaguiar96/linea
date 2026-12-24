@@ -34,7 +34,19 @@ type Reading = keyof typeof READINGS;
 
 const NOTHING = Object.fromEntries(Object.keys(READINGS).map((reading) => [reading, "nothing"])) as Record<Reading, string>;
 const TABLE: Record<"free" | "bar" | "mode", { at: Size; asks: Record<Reading, string> }> = {
-  free: { at: COLUMN, asks: NOTHING },
+  free: {
+    at: COLUMN,
+    asks: {
+      ...NOTHING,
+      "a drag that goes on": "again",
+      "dragged wider and taller": "remember",
+      "dragged within a bar": "remember",
+      "dragged to a size that hugs": "remember",
+      "dragged past the screen": "remember",
+      "dragged on a screen under the minimum": "remember",
+      "dragged on Wayland": "remember",
+    },
+  },
   bar: {
     at: BAR,
     asks: {

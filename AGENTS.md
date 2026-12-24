@@ -154,15 +154,19 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
 
 ## YouTube player
 
-- **The YouTube player is the YouTube mode of the floating window**, not a window of its own. In that
-  mode the window is never the bar nor the mini-player: the video needs 480 × 270, and nothing (glass,
+- **The window has three forms for any player**: one column, two and the bar, each with its button (`src/lib/forms.ts`),
+  and one tree draws them all while something plays (`src/lib/Playing.svelte`, `places.ts`, `morph.ts`). A form's button
+  never plays, pauses nor loads. The YouTube Music page plays out of sight and is only seen where the screen keeps a
+  place for it (`src/player/pagePlace.svelte.ts`): the clip's, in two columns with "Video", or an ad's, in every form but
+  the bar, which says there is one. Plan: `docs/plans/2026-12-24-modos-da-janela.md`.
+- **With the clip**, the video needs 480 × 270, and nothing (glass,
   drag area, lyrics, search, queue, the top strip) is ever over it (`src/player/layout.ts`). The window's
   minimum there is 480 × 423, and it hugs its content: once the border a person drags is released, it takes
   the height its width gives, or the width its height gives, never more than its screen holds
   (`src/player/fit.ts`). On Wayland, which never says when the border is released, the window is never fitted and
   the minimum is 480 × 536 instead.
-- **Only a border drag that the person did and finished chooses a size**: it is what the YouTube mode fits and
-  remembers (`lastPlayerSize`, the size the window ends at), and what leaves the locked bar (a drag taller than a
+- **Only a border drag that the person did and finished chooses a size**: it is what each form
+  remembers (with the clip, the size the window ends at once fitted), and what leaves the locked bar (a drag taller than a
   bar). A size from the control CLI, the window manager, another screen or scale, a maximized, tiled, full screen
   or minimized window is none: the content fills it, and nothing is saved. Each system says itself that its border is
   being dragged (`src-tauri/src/pointer.rs`), and the page only reads the answer (`src/player/modeWindow.ts`): never

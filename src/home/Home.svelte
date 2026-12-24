@@ -1,7 +1,7 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
-  import { onMount, untrack } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import Backdrop from "../lib/Backdrop.svelte";
   import { t } from "../lib/i18n";
   import { TOP_BAR } from "../lib/look";
@@ -10,18 +10,24 @@
   import StrokeIcon from "../lib/StrokeIcon.svelte";
   import Transport from "../lib/Transport.svelte";
   import type { WirePlayer } from "../lib/state";
+  import { VIDEO_RADIUS } from "../player/layout";
+  import { PagePlace } from "../player/pagePlace.svelte";
   import AccountMenu from "./AccountMenu.svelte";
   import Card from "./Card.svelte";
   import Invite from "./Invite.svelte";
-  import { arrowTo, coversIn, HOME, type HomeItem, type HomeState, homeShows, homeTitle, keyOf } from "./home";
+  import { adBox, arrowTo, coversIn, HOME, type HomeItem, type HomeState, homeShows, homeTitle, keyOf } from "./home";
 
   /**
    * Linea's Home: shelves of covers, as YouTube Music gives them (`ytmusic/home.rs`), under the window's bar. Pressing one
    * plays it (`onPlayed`, once it does). The last run's are there at once, and the new ones take their place as they come;
-   * the next ones are asked for near the end. With a song on (`song`), it stays at hand in a bar at the bottom.
+   * the next ones are asked for near the end. With a song on (`song`), it stays at hand in a bar at the bottom,
+   * and an ad before it is over the shelves, in the corner above that bar.
    */
   let {
     width,
+    height,
+    ad = false,
+    covered = false,
     given = null,
     song,
     onPlayed,
@@ -33,6 +39,11 @@
     onSeek,
   }: {
     width: number;
+    height: number;
+    /** Linea's player says an ad plays. */
+    ad?: boolean;
+    /** Google's sheet is over it: the page would be over that. */
+    covered?: boolean;
     /** The gallery's, which asks for nothing. */
     given?: HomeState | null;
     /** What plays, or waits, in any player. */
@@ -50,6 +61,12 @@
 
   const offline = untrack(() => given !== null);
   let home = $state<HomeState | null>(untrack(() => given));
+  const page = new PagePlace(() => ad, offline);
+  const adAt = $derived(adBox({ width, height }));
+  $effect(() => page.keep(covered ? null : adAt, false));
+  onDestroy(() => page.destroy());
+  /** What is said at the bottom is above the song's bar, and above an ad. */
+  const above = $derived((song ? HOME.bar : 0) + 16 + (page.ad && song ? adAt.height + HOME.ad.margin : 0));
   const shows = $derived.by(() => (homeShows(home) === "failed" && again ? "loading" : homeShows(home)));
   const covers = $derived(coversIn(width));
   /** The background is the cover's under the pointer, from the first one on. */
@@ -177,22 +194,26 @@
   {/if}
 </div>
 
-{#if home?.fresh && !home.signedIn && !failed}
-  <Invite bottom={(song ? HOME.bar : 0) + 16} {onSignIn} />
+{#if home?.fresh && !home.signedIn && !failed && !page.ad}
+  <Invite bottom={above} {onSignIn} />
 {/if}
 
 {#if home?.stillIn && !failed}
-  <div class="notice" role="alert" style:bottom="{(song ? HOME.bar : 0) + 16}px">
+  <div class="notice" role="alert" style:bottom="{above}px">
     <span data-contrast="meta">{t("signOutFailed")}</span>
     <button type="button" data-action="retrySignOut" onclick={onSignOut}>{t("retry")}</button>
   </div>
 {/if}
 
 {#if failed}
-  <div class="notice" role="alert" style:bottom="{(song ? HOME.bar : 0) + 16}px">
+  <div class="notice" role="alert" style:bottom="{above}px">
     <span>{t("listFailed")}</span>
     <button type="button" data-action="retryList" onclick={() => failed && void play(failed)}>{t("retry")}</button>
   </div>
+{/if}
+
+{#if page.ad && song && !covered}
+  <div class="ad" style="left:{adAt.x}px;top:{adAt.y}px;width:{adAt.width}px;height:{adAt.height}px;border-radius:{VIDEO_RADIUS}px" data-ad-place></div>
 {/if}
 
 {#if song}
@@ -207,6 +228,11 @@
 {/if}
 
 <style>
+  .ad {
+    position: absolute;
+    background: #000;
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5);
+  }
   .home {
     position: absolute;
     right: 0;

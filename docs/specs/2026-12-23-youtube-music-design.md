@@ -23,7 +23,7 @@ A referência é `assets/2026-12-23-youtube-music/prototipo.html` (clicável; ca
 5. **Minimizar** só minimiza, e a música continua. O mini-player de vídeo saiu.
 6. **Reprodução automática** ligada, com botão na fila que o Linea lembra. O que entra com + toca antes das automáticas; escolher uma música na busca ou no início troca as automáticas; desligar tira as que esperam; limpar a fila não muda o botão; 5 músicas seguidas que não tocam param a fila com um aviso. [dono]
 
-**Qual tela abre** [dono, 2026-12-23]: ao abrir o app sem nada tocando, o Início. Com algo tocando em qualquer player, a letra, como hoje, e a casinha leva ao Início. Quando outro player para, fica a tela compacta "Nada tocando", com o botão que leva ao Início: a janela, que está sempre na frente, não cresce sozinha.
+**Qual tela abre** [dono, 2026-12-23]: ao abrir o app sem nada tocando, o Início. Com algo tocando em qualquer player, a letra, como hoje, e a casinha leva ao Início. O que ficou pausado antes de abrir, como o vídeo de uma aba, não conta como tocando. Fechado como barra e sem nada tocando, também abre no Início, e tocar leva à barra. Quem foi ao Início pela casinha fica nele até escolher. Quando outro player para, fica a tela compacta "Nada tocando", com o botão que leva ao Início: a janela, que está sempre na frente, não cresce sozinha.
 
 **Fechar (X)** [dono, 2026-12-23]: continua parando a música, como decidido em 2026-12-08. Só minimizar mudou.
 
@@ -35,7 +35,7 @@ A referência é `assets/2026-12-23-youtube-music/prototipo.html` (clicável; ca
 
 **Botão Música | Vídeo** [dono, 2026-12-24]: quando a faixa de áudio tem clipe, ou o contrário, um botão troca entre os dois sem perder o ponto da música, e o Linea lembra a última escolha. Só aparece quando o par existe. As durações diferem: a posição se converte pelo que a resposta der (`segmentMap`); sem isso, a mesma posição, limitada à duração. A troca não é música nova, nem na fila nem na reprodução automática.
 
-**Anúncios** (sem Premium): o Linea não bloqueia, não pula e não esconde. O anúncio fica no lugar do vídeo com os controles do YouTube, a letra espera e o Linea diz "Anúncio".
+**Anúncios** (sem Premium): o Linea não bloqueia, não pula e não esconde. O anúncio aparece com os controles do YouTube, a letra espera e o Linea diz "Anúncio" no lugar do artista. Onde ele fica [dono, 2026-12-24]: em duas colunas, no lugar do clipe ou, em Música, no da capa; em uma coluna, no da letra (com a busca ou a fila aberta, acima delas); sem letra, no da capa; no Início, no canto de baixo à direita, acima da barra da música. A barra não cresce: só diz que há um.
 
 ### Regras de acabamento [dono]
 1. **Nenhuma página do YouTube Music aparece crua.** A página só fica à vista quando mostra apenas o vídeo. Qualquer falha tem mensagem nossa, com uma ação. A única página de terceiros à vista é a do Google, na folha de entrar.

@@ -662,27 +662,18 @@
   async function look() {
     clearTimeout(lookAgain);
     lookAgain = undefined;
-    if (!still || atHome) return;
+    if (!still || atHome || compactForm !== null) return;
     // The window keeps its drag until another size: a reading that failed is only asked again.
     const now = await windowNow().catch(() => null);
     const asked = now && looked(surface === "youtube" ? "mode" : settings.dockLocked ? "bar" : "free", now);
     if (now === null || asked === "again") lookAgain = setTimeout(() => inWindow(look), LOOK_AGAIN_MS);
-    else if (asked === "unlock") saveSettings({ ...settings, dockLocked: false });
+    else if (asked === "unlock") saveSettings(kept({ ...settings, dockLocked: false }, now.size, twoShown));
+    else if (asked !== null && surface !== "youtube") saveSettings(kept(settings, now.size, twoShown));
     else if (asked !== null) {
       // Left meanwhile, the window goes back instead. The size to remember is the one it really has.
       const size = asked.fit !== null && surface === "youtube" ? await resize(asked.fit).catch(() => now.size) : now.size;
       saveSettings({ ...settings, twoColumns: true, lastPlayerSize: playerSizeToKeep(size, playerMinSize(now.follows)) });
     }
-  }
-
-  let keepLater: ReturnType<typeof setTimeout> | undefined;
-  const KEEP_AFTER_MS = 400;
-  /** The size the person dragged a column, or the cover's two, to: the form is back at it, and Linea opens at it. (The
-   *  clip's is `look`'s, which fits it first.) */
-  async function keep() {
-    if (!still || atHome || compactForm !== null || settings.dockLocked || !hasTrack || surface === "youtube") return;
-    const next = kept(settings, placeOf(await windowNow()), twoShown);
-    if (JSON.stringify(next) !== JSON.stringify(settings)) saveSettings(next);
   }
 
   function queueOp(op: QueueOp) {
@@ -772,10 +763,8 @@
     const onResize = () => {
       if (!still) return; // the window's, on the way: not a size of anyone's
       size = { width: window.innerWidth, height: window.innerHeight };
-      clearTimeout(keepLater);
-      if (!fixture) keepLater = setTimeout(() => inWindow(keep), KEEP_AFTER_MS);
       // During a drag it is looked at again already.
-      if (!fixture && lookAgain === undefined && !atHome && (surface === "youtube" || settings.dockLocked)) inWindow(look);
+      if (!fixture && lookAgain === undefined && !atHome) inWindow(look);
     };
     const onVisibility = () => {
       // Back: what went by out of sight is caught up with before anyone sees it, still as hidden.
@@ -878,6 +867,9 @@
           {:else if surface === "home"}
             <Home
               width={size.width}
+              height={size.height}
+              ad={player?.shown === true && player.ad}
+              covered={sheetShown}
               given={fixture?.home ?? null}
               song={hasTrack && (began || fixture !== null) ? { title: shown.title, artist: playerNote ?? shown.artist, cover: shown.cover, isPlaying: playing, positionMs, durationMs } : null}
               onPlayed={goOn}

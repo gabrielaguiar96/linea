@@ -39,11 +39,21 @@ export const HOME = {
   shelfPx: 15,
   /** The song's bar at the bottom, while there is one. */
   bar: 64,
+  /** An ad, over the shelves in the corner above that bar: 16:9, this wide, and this far from the edges. */
+  ad: { width: 320, margin: 16 },
   /** Within this much of the end, the next shelves are asked for. */
   near: 600,
   /** After no answer, asked again this often. */
   retryMs: 5_000,
 } as const;
+
+/** Where an ad goes in a Home of this size. */
+export function adBox(of: { width: number; height: number }) {
+  const { width: most, margin } = HOME.ad;
+  const width = Math.max(0, Math.min(most, of.width - 2 * margin));
+  const height = (width * 9) / 16;
+  return { x: of.width - margin - width, y: of.height - HOME.bar - margin - height, width, height };
+}
 
 /** Rust `SIGN_IN_EVENT`: where the sheet of Google's sign-in is. */
 export type SignIn = "closed" | "opening" | "open" | "failed";
