@@ -24,9 +24,9 @@ use tokio::sync::{mpsc, watch};
 
 pub use lang::language_of;
 
-use crate::align::{align_unsynced, line_times, word_anchors, LyricLine, Word};
+use crate::align::{align_unsynced, line_times, word_anchors, HeardAudio, LyricLine, Word};
 use crate::asr::{check_windows_runtime, ensure_model, AsrError, Transcriber};
-use crate::audio::{decode, is_silent, wav_bytes, AudioError, Pcm16k};
+use crate::audio::{decode, is_silent, quiet_spans, wav_bytes, AudioError, Pcm16k};
 use crate::fetch::{source_kind, AudioFetcher};
 use crate::timeline;
 use cache::Heard;
@@ -324,7 +324,8 @@ impl Session {
             // The directory is made outside the race: a failure of the speech side drops the
             // download and the decode, and with them the directory, never one half made.
             let dir = self.download_dir().await?;
-            let pcm = speech.beside(self.audio(dir, &video_id)).await?;
+            let (pcm, quiet) = speech.beside(self.audio(dir, &video_id)).await?;
+            heard.quiet = Some(quiet);
             heard.duration_ms = pcm.0.len() as u64 * 1000 / SAMPLE_RATE;
             self.speech_ready(&mut speech).await?;
             if self.sent.is_none() {
@@ -415,10 +416,10 @@ impl Session {
         .map_err(|e| failed("download", &e))
     }
 
-    /// The audio of `video_id`, downloaded into `dir` and decoded; the file and the directory are
-    /// gone when this returns, or when it is dropped (a directory that could not be removed is
+    /// The audio of `video_id`, downloaded into `dir` and decoded, and where it is quiet; the file
+    /// and the directory are gone when this returns, or when it is dropped (a directory that could not be removed is
     /// swept by a later session).
-    async fn audio(&self, dir: tempfile::TempDir, video_id: &str) -> Result<Pcm16k, String> {
+    async fn audio(&self, dir: tempfile::TempDir, video_id: &str) -> Result<(Pcm16k, Vec<(u64, u64)>), String> {
         let started = std::time::Instant::now();
         tracing::info!(at_ms = self.at_ms(), video_id, "sync audio download started");
         if self.sent.is_none() {
@@ -433,15 +434,18 @@ impl Session {
             let pcm = decode(&file);
             // No audio cache: the file goes as soon as it is decoded.
             let _ = std::fs::remove_file(&file);
-            pcm
+            pcm.map(|pcm| {
+                let quiet = quiet_spans(&pcm);
+                (pcm, quiet)
+            })
         })
         .await
         .map_err(|e| failed("decode", &e))?;
         drop(dir);
-        let pcm = decoded.map_err(|e| failed("decode", &e))?;
+        let (pcm, quiet) = decoded.map_err(|e| failed("decode", &e))?;
         let audio_ms = pcm.0.len() as u64 * 1000 / SAMPLE_RATE;
         tracing::info!(at_ms = self.at_ms(), ms = started.elapsed().as_millis() as u64, audio_ms, "sync audio decoded");
-        Ok(pcm)
+        Ok((pcm, quiet))
     }
 
     /// Every chunk the coverage rule hands out, until the whole track was visited. A silent chunk
@@ -483,7 +487,9 @@ impl Session {
             }
             heard.covered.add(start, end);
             // A silent chunk too: it may complete a pause of the voice.
-            self.update(heard).await;
+            if !heard.words.is_empty() {
+                self.update(heard).await;
+            }
             if let Some(path) = file.clone() {
                 let snapshot = heard.clone();
                 if let Err(error) = blocking(move || cache::store(&path, &snapshot)).await {
@@ -499,13 +505,22 @@ impl Session {
     /// `Corrected`. Synced lyrics move by the trusted sections (`line_times`); unsynced lyrics are
     /// aligned word by word (`align_unsynced`) once at least half of their lines have a time.
     async fn update(&mut self, heard: &Heard) {
-        let words = &heard.words;
-        let lines = &self.request.lines;
-        let times = if self.unsynced {
-            Some(align_unsynced(lines, words)).filter(|t| shown_synced(t))
-        } else {
-            line_times(lines, &word_anchors(lines, words), words, heard.covered.spans())
-        };
+        let (lines, unsynced, shown) = (self.request.lines.clone(), self.unsynced, self.sent.clone());
+        let heard = heard.clone();
+        // On the blocking pool: it compares every word of the lyrics with every word heard.
+        let aligned = tokio::task::spawn_blocking(move || {
+            let words = &heard.words;
+            if unsynced {
+                return Some(align_unsynced(&lines, words)).filter(|t| shown_synced(t));
+            }
+            let quiet = heard.quiet.as_deref().unwrap_or_default();
+            let audio = HeardAudio { duration_ms: heard.duration_ms, covered: heard.covered.spans(), words, quiet };
+            line_times(&lines, &word_anchors(&lines, words), &audio, shown.as_deref())
+        });
+        let times = aligned.await.unwrap_or_else(|error| {
+            tracing::error!(at_ms = self.at_ms(), %error, "cannot align the lyrics");
+            None
+        });
         let Some(times) = times else { return };
         if self.sent.as_ref() == Some(&times) {
             return;

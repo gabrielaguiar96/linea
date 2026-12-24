@@ -2,13 +2,13 @@
 // Origem: lyric-overlay-plus 10c20deb:spikes/sync-gate/parity.mjs (how `line_times` carries offsets)
 //! Offset gate over word anchors, and per-section offsets for each lyric line.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use regex::Regex;
-use super::sections::{split, Voice};
+use super::sections::{split, Section, Voice};
 use super::tokenize::fold;
-use super::{js_round, Anchor, Gate, LyricLine, Word};
+use super::{js_round, Anchor, Gate, HeardAudio, LyricLine};
 
 const EARLY_MIN_INLIERS: usize = 3;
 const EARLY_INLIER_WINDOW_MS: f64 = 500.0;
@@ -39,25 +39,14 @@ fn normalize_text(text: &str) -> String {
     spaces().replace_all(&spaced, " ").trim().to_string()
 }
 
-/// Normalised text per line, and how many lines share each text.
-struct LineKeys {
-    keys: Vec<String>,
-    occurrences: HashMap<String, usize>,
-}
-
-impl LineKeys {
-    fn new(lines: &[LyricLine]) -> Self {
-        let keys: Vec<String> = lines.iter().map(|l| normalize_text(&l.text)).collect();
-        let mut occurrences = HashMap::new();
-        for key in &keys {
-            *occurrences.entry(key.clone()).or_insert(0) += 1;
-        }
-        Self { keys, occurrences }
+/// How many lines share each line's normalised text.
+fn occurrences(lines: &[LyricLine]) -> Vec<usize> {
+    let keys: Vec<String> = lines.iter().map(|l| normalize_text(&l.text)).collect();
+    let mut count: HashMap<&str, usize> = HashMap::new();
+    for key in &keys {
+        *count.entry(key).or_insert(0) += 1;
     }
-
-    fn occurrences_by_line(&self) -> Vec<usize> {
-        self.keys.iter().map(|key| self.occurrences[key]).collect()
-    }
+    keys.iter().map(|key| count[key.as_str()]).collect()
 }
 
 pub(super) fn median(values: &[f64]) -> Option<f64> {
@@ -95,8 +84,8 @@ fn best_per_line(anchors: &[Anchor], line_count: usize) -> Vec<&Anchor> {
     points
 }
 
-fn gate_with_keys(anchors: &[Anchor], keys: &LineKeys) -> Gate {
-    let points = best_per_line(anchors, keys.keys.len());
+/// `points` has at most one anchor per line; `occurrences[i]` is how many lines share line `i`'s text.
+fn gate_of(points: &[&Anchor], occurrences: &[usize]) -> Gate {
     let offsets: Vec<f64> = points.iter().map(|a| offset_of(a)).collect();
     let Some(offset) = median(&offsets) else {
         return Gate { trusted: false, offset_ms: None, inliers: 0, reason: "no-anchors" };
@@ -113,12 +102,7 @@ fn gate_with_keys(anchors: &[Anchor], keys: &LineKeys) -> Gate {
     if (inliers.len() as f64 / points.len() as f64) < EARLY_MIN_INLIER_RATIO {
         return verdict(false, "low-inlier-ratio");
     }
-    let unique: HashSet<&str> = inliers
-        .iter()
-        .map(|a| keys.keys[a.line].as_str())
-        .filter(|key| keys.occurrences.get(*key) == Some(&1))
-        .collect();
-    if unique.len() < MIN_UNIQUE_LINES {
+    if inliers.iter().filter(|a| occurrences[a.line] == 1).count() < MIN_UNIQUE_LINES {
         return verdict(false, "repeated-lines-only");
     }
     verdict(true, "trusted")
@@ -129,7 +113,37 @@ fn gate_with_keys(anchors: &[Anchor], keys: &LineKeys) -> Gate {
 /// that occur once in the lyrics. Any offset that passes is applied, however small. Anchors of
 /// lines `lines` does not have are ignored.
 pub fn early_offset_gate(anchors: &[Anchor], lines: &[LyricLine]) -> Gate {
-    gate_with_keys(anchors, &LineKeys::new(lines))
+    gate_of(&best_per_line(anchors, lines.len()), &occurrences(lines))
+}
+
+/// Two anchors with audio between them that was not all transcribed yet: whatever offset changes
+/// between them changes at a line nobody heard. Of the offsets of the two, each line in between
+/// takes the one nearer to where it was `shown`, unless a pause already tells where the change is.
+fn stay_as_shown(
+    offsets: &mut [i64],
+    shown: &[Option<u64>],
+    lines: &[LyricLine],
+    points: &[&Anchor],
+    sections: &[Section],
+    voice: &Voice,
+) {
+    let mut points = points.to_vec();
+    points.sort_unstable_by_key(|a| a.line);
+    for pair in points.windows(2) {
+        let (last, next) = (pair[0], pair[1]);
+        let told = |s: &Section| s.explained && last.line < s.lines.start && s.lines.start <= next.line;
+        if voice.heard(last.audio_ms as i64, next.audio_ms as i64) || sections.iter().any(told) {
+            continue;
+        }
+        let (old, new) = (offsets[last.line], offsets[next.line]);
+        for i in last.line + 1..next.line {
+            let (Some(stamp), Some(Some(at))) = (lines[i].timestamp_ms, shown.get(i)) else { continue };
+            let (before, after) = (stamp as i64 + old, stamp as i64 + new);
+            // Not with the old one if it would start after the next anchor.
+            let stays = before.abs_diff(*at as i64) < after.abs_diff(*at as i64) && before < next.lyric_ms as i64 + new;
+            offsets[i] = if stays { old } else { new };
+        }
+    }
 }
 
 /// The time of each line in the audio. The lyrics are split in sections of one offset each
@@ -141,24 +155,26 @@ pub fn early_offset_gate(anchors: &[Anchor], lines: &[LyricLine]) -> Gate {
 /// surroundings trust and neither does the whole song. Lines without a timestamp stay `None`; the
 /// times never decrease. Anchors of lines `lines` does not have are ignored.
 ///
-/// `words` are the words heard so far and `covered` the parts of the audio they come from: a silence
-/// is a pause of the voice only where the audio was heard.
-pub fn line_times(lines: &[LyricLine], anchors: &[Anchor], words: &[Word], covered: &[(u64, u64)]) -> Option<Vec<Option<u64>>> {
-    let keys = LineKeys::new(lines);
-    let sections = split(lines, &best_per_line(anchors, lines.len()), &keys.occurrences_by_line(), &Voice::new(words, covered));
-    let global = gate_with_keys(anchors, &keys);
+/// `shown` is the last answer for these lines, if there was one: where the audio that would tell
+/// where a section begins was not transcribed yet, the lines stay as they were.
+pub fn line_times(lines: &[LyricLine], anchors: &[Anchor], audio: &HeardAudio, shown: Option<&[Option<u64>]>) -> Option<Vec<Option<u64>>> {
+    let occurrences = occurrences(lines);
+    let points = best_per_line(anchors, lines.len());
+    let voice = Voice::new(audio);
+    let sections = split(lines, &points, &occurrences, &voice);
+    let global = gate_of(&points, &occurrences);
     let mut any_trusted = global.trusted;
     let mut offsets: Vec<i64> = vec![0; lines.len()];
     for section in &sections {
-        let own: Vec<Anchor> = anchors.iter().filter(|a| section.lines.contains(&a.line)).cloned().collect();
+        let own: Vec<&Anchor> = points.iter().copied().filter(|a| section.lines.contains(&a.line)).collect();
         let local: Vec<(usize, i64)> = section
             .lines
             .clone()
             .filter_map(|i| {
                 let stamp = lines[i].timestamp_ms? as f64;
-                let near: Vec<Anchor> =
-                    own.iter().filter(|a| (a.lyric_ms as f64 - stamp).abs() <= LOCAL_RADIUS_MS).cloned().collect();
-                let gate = gate_with_keys(&near, &keys);
+                let near: Vec<&Anchor> =
+                    own.iter().copied().filter(|a| (a.lyric_ms as f64 - stamp).abs() <= LOCAL_RADIUS_MS).collect();
+                let gate = gate_of(&near, &occurrences);
                 gate.offset_ms.filter(|_| gate.trusted).map(|offset| (i, offset))
             })
             .collect();
@@ -170,6 +186,9 @@ pub fn line_times(lines: &[LyricLine], anchors: &[Anchor], words: &[Word], cover
     }
     if !any_trusted {
         return None;
+    }
+    if let Some(shown) = shown {
+        stay_as_shown(&mut offsets, shown, lines, &points, &sections, &voice);
     }
     let mut previous: i64 = 0;
     let times = lines
