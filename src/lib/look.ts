@@ -700,7 +700,7 @@ export const EVEN: FadeShape = { clear: 0, power: 1 };
  * rises evenly over `OPEN_RAMP_LINES`. While the lyrics follow the current line:
  * - the line above it (`above` px from the top to its first row inside; `Infinity`: none) stays whole when it fits;
  *   when it is its own row that crosses, the next one melts, over its own height (`melts`; 0: it is not its own);
- * - the current line (`current` px from the top) never melts.
+ * - the current line (`current` px from the top) never melts: its text may start up to `CUT_MARGIN` over its box.
  * `null` instead: scrolled by hand, or without timing. Any row may be anywhere, so nothing is undrawn: all of them
  * rise from the very edge, never more than half of the `height`.
  */
@@ -709,7 +709,7 @@ export function openHead(rows: { crossing: number; melts: number; above: number;
   if (rows === null) return { length: Math.round(Math.min(soft, height / 2)), shape: EVEN };
   const clear = rows.crossing > 0 ? rows.crossing + CUT_MARGIN + 0.5 : 0;
   const whole = rows.crossing > 0 && rows.melts > 0 ? clear + rows.melts : rows.above + NEXT_SLACK;
-  const length = Math.max(0, Math.floor(Math.min(clear + soft, whole, rows.current)));
+  const length = Math.max(0, Math.floor(Math.min(clear + soft, whole, rows.current - CUT_MARGIN)));
   return { length, shape: { clear: length > 0 ? Math.min(1, clear / length) : 0, power: 1 } };
 }
 
@@ -790,7 +790,8 @@ export const NEXT_SLACK = 2;
  * - A line after the next one that reaches into the fade is hidden whole (`hidden`): the reference's line
  *   after the next starts in the fade, so the column shows four lines.
  * - A next line whose text cannot end above the scroller's end (a current line so tall that the next one
- *   crosses it) is hidden whole, with every line after it, under the default fade.
+ *   crosses it) is hidden whole, with every line after it, under the default fade, which stops short of the
+ *   current line.
  * `null` when there is no next line or its top is above the view (a hand scroll): the default rules hold.
  */
 export function columnBottom(
@@ -807,7 +808,10 @@ export function columnBottom(
   const after = (from: number, start: number) =>
     lines.flatMap((line, index) => (index >= from && line.some((row) => row.top < end && bottomOf(row) > start + 0.5) ? [index] : []));
   const textEnd = Math.max(...own.map(bottomOf));
-  if (textEnd - NEXT_SLACK > end) return { bottom: fade, aux: 0, hidden: after(next, -Infinity) };
+  if (textEnd - NEXT_SLACK > end) {
+    const room = next > 0 ? end - Math.max(...lines[next - 1].map(bottomOf)) : fade;
+    return { bottom: Math.max(0, Math.min(fade, Math.floor(room))), aux: 0, hidden: after(next, -Infinity) };
+  }
   let kept = textEnd;
   let aux = 0;
   for (const row of rows.filter((one) => one.aux)) {
