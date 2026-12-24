@@ -43,13 +43,6 @@ pub(crate) fn close_enough_units(a: &[u16], b: &[u16]) -> bool {
     edits + (a.len() - i) + (b.len() - j) <= 1
 }
 
-/// The first two units of a word and its last two. Two words that are close enough share one of
-/// them: the one edit, in words of four letters or more, is in one half or in the other.
-fn halves(units: &[u16]) -> (u32, u32) {
-    let pair = |a: Option<&u16>, b: Option<&u16>| u32::from(a.copied().unwrap_or(0)) << 16 | u32::from(b.copied().unwrap_or(0));
-    (pair(units.first(), units.get(1)), pair(units.last(), units.iter().rev().nth(1)))
-}
-
 struct RawAnchor {
     line: usize,
     audio_ms: f64,
@@ -100,15 +93,10 @@ fn match_lines(texts: &[&str], stamps: &[Option<f64>], words: &[Word], tie_penal
         }
     }
 
-    // Almost every pair is told apart by these alone.
-    let lyric_halves: Vec<(u32, u32)> = lyric_tokens.iter().map(|t| halves(&t.units)).collect();
-    let heard_halves: Vec<(u32, u32)> = heard.iter().map(|h| halves(&h.units)).collect();
-
     let (n, m) = (lyric_tokens.len(), heard.len());
     let width = m + 1;
     let gain = |i: usize, j: usize| -> f64 {
-        let (lyric, word) = (lyric_halves[i], heard_halves[j]);
-        if (lyric.0 == word.0 || lyric.1 == word.1) && close_enough_units(&lyric_tokens[i].units, &heard[j].units) {
+        if close_enough_units(&lyric_tokens[i].units, &heard[j].units) {
             1.0 - tie_penalty_per_ms * (heard[j].time_ms - lyric_tokens[i].time_ms).abs()
         } else {
             f64::NEG_INFINITY
