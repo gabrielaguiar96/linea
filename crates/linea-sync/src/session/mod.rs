@@ -314,7 +314,7 @@ impl Session {
             _ => self.heard(&video_id).await,
         };
         if !heard.words.is_empty() {
-            self.update(&heard.words).await;
+            self.update(&heard).await;
         }
         if heard.complete() {
             // Nothing to hear: the speech side, if it started, stops here.
@@ -472,7 +472,6 @@ impl Session {
                             .map(|w| Word { text: w.text, start_ms: w.start_ms + start, end_ms: w.end_ms + start })
                             .collect();
                         heard.words = heard.covered.merge(&heard.words, start, end, words);
-                        self.update(&heard.words).await;
                     }
                     Err(AsrError::ChunkFailed(why)) => {
                         tracing::warn!(at_ms = self.at_ms(), start, end, %why, "chunk lost; a later session transcribes it again");
@@ -483,6 +482,8 @@ impl Session {
                 }
             }
             heard.covered.add(start, end);
+            // A silent chunk too: it may complete a pause of the voice.
+            self.update(heard).await;
             if let Some(path) = file.clone() {
                 let snapshot = heard.clone();
                 if let Err(error) = blocking(move || cache::store(&path, &snapshot)).await {
@@ -494,15 +495,16 @@ impl Session {
         Ok(())
     }
 
-    /// Line times from all the words so far, sent when they changed; the first ones also send
+    /// Line times from all that was heard so far, sent when they changed; the first ones also send
     /// `Corrected`. Synced lyrics move by the trusted sections (`line_times`); unsynced lyrics are
     /// aligned word by word (`align_unsynced`) once at least half of their lines have a time.
-    async fn update(&mut self, words: &[Word]) {
+    async fn update(&mut self, heard: &Heard) {
+        let words = &heard.words;
         let lines = &self.request.lines;
         let times = if self.unsynced {
             Some(align_unsynced(lines, words)).filter(|t| shown_synced(t))
         } else {
-            line_times(lines, &word_anchors(lines, words))
+            line_times(lines, &word_anchors(lines, words), words, heard.covered.spans())
         };
         let Some(times) = times else { return };
         if self.sent.as_ref() == Some(&times) {

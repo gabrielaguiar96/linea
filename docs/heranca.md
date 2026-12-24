@@ -32,12 +32,13 @@ O Linea foi reescrito a partir do repo privado `lyric-overlay-plus` por transpla
 
 ## Sincronia por áudio: origem de cada módulo
 
-O `crates/linea-sync` traduz para Rust o que o spike `spikes/sync-gate/` do repo antigo validou (resultados em `docs/spikes/sync-gate/RESULTS.md`), sem mudar as regras. A origem vem dos cabeçalhos `// Origem:` (regra 6); o que não tem cabeçalho é novo. A paridade com o JS do spike é conferida por `examples/parity.rs`, sobre letras e palavras reais que não entram no git.
+O `crates/linea-sync` traduz para Rust o que o spike `spikes/sync-gate/` do repo antigo validou (resultados em `docs/spikes/sync-gate/RESULTS.md`), sem mudar as regras, menos uma: `align/sections.rs` separa a letra em trechos antes da janela de ±25 s. A origem vem dos cabeçalhos `// Origem:` (regra 6); o que não tem cabeçalho é novo. A paridade com o JS do spike é conferida por `examples/parity.rs`, sobre letras e palavras reais que não entram no git.
 
 | Módulo | Origem (`ref:caminho`) | Testes |
 |---|---|---|
 | `align/tokenize.rs`, `align/anchors.rs` | `10c20deb:spikes/sync-gate/word-align.mjs` (`tokenize`, `closeEnough`, `wordAnchors`, `alignUnsyncedWords`) | `align/tests.rs` |
-| `align/gate.rs` | `10c20deb:spikes/sync-gate/calibration.mjs` (`earlyOffsetGate`, `localOffsets`, constantes); `parity.mjs` (como `line_times` leva o offset do trecho confiável mais próximo) | `align/tests.rs` |
+| `align/gate.rs` | `10c20deb:spikes/sync-gate/calibration.mjs` (`earlyOffsetGate`, `localOffsets`, constantes); `parity.mjs` (como `line_times` leva o offset do trecho confiável mais próximo, hoje só dentro do trecho) | `align/tests.rs` |
+| `align/sections.rs` | novo: os trechos de deslocamento constante de um clipe com cenas inseridas ou cortes, e a pausa da voz que explica a mudança. Numa música de um trecho só, `line_times` dá o mesmo que o JS; nas com cenas (Telephone e fufn, no spike), o `examples/parity.rs` acusa `lineTimes` diferente, e só ele | `align/tests.rs` |
 | `align/chunks.rs` | `10c20deb:spikes/sync-gate/chunks.mjs` (`makeChunkPlan`); `word-align.mjs` (`mergeWordStreams`) | `align/tests.rs` |
 | `align/zh.rs` | `10c20deb:spikes/sync-gate/zh.mjs`, com a tabela `TSCharacters.txt` do OpenCC (Apache-2.0) caractere a caractere | `align/tests.rs` |
 | `fetch/equivalent.rs` | `10c20deb:spikes/sync-gate/equivalent.mjs` (`pickEquivalent`, `ALTERNATE_VERSION`); `equivalent-clips.mjs` (`browserPick`) | `fetch/tests.rs` |

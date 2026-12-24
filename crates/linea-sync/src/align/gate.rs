@@ -6,8 +6,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use regex::Regex;
+use super::sections::{split, Voice};
 use super::tokenize::fold;
-use super::{js_round, Anchor, Gate, LyricLine};
+use super::{js_round, Anchor, Gate, LyricLine, Word};
 
 const EARLY_MIN_INLIERS: usize = 3;
 const EARLY_INLIER_WINDOW_MS: f64 = 500.0;
@@ -53,9 +54,13 @@ impl LineKeys {
         }
         Self { keys, occurrences }
     }
+
+    fn occurrences_by_line(&self) -> Vec<usize> {
+        self.keys.iter().map(|key| self.occurrences[key]).collect()
+    }
 }
 
-fn median(values: &[f64]) -> Option<f64> {
+pub(super) fn median(values: &[f64]) -> Option<f64> {
     if values.is_empty() {
         return None;
     }
@@ -69,12 +74,12 @@ fn offset_of(anchor: &Anchor) -> f64 {
     anchor.audio_ms as f64 - anchor.lyric_ms as f64
 }
 
-/// An anchor of a line the lyrics do not have is ignored.
-fn gate_with_keys(anchors: &[Anchor], keys: &LineKeys) -> Gate {
-    // One anchor per line: the best score wins, order of first appearance is kept.
+/// One anchor per line: the best score wins, order of first appearance is kept. An anchor of a line
+/// the lyrics do not have is ignored.
+fn best_per_line(anchors: &[Anchor], line_count: usize) -> Vec<&Anchor> {
     let mut points: Vec<&Anchor> = Vec::new();
     let mut slot_of_line: HashMap<usize, usize> = HashMap::new();
-    for anchor in anchors.iter().filter(|a| a.line < keys.keys.len()) {
+    for anchor in anchors.iter().filter(|a| a.line < line_count) {
         match slot_of_line.get(&anchor.line) {
             Some(&slot) => {
                 if anchor.score > points[slot].score {
@@ -87,6 +92,11 @@ fn gate_with_keys(anchors: &[Anchor], keys: &LineKeys) -> Gate {
             }
         }
     }
+    points
+}
+
+fn gate_with_keys(anchors: &[Anchor], keys: &LineKeys) -> Gate {
+    let points = best_per_line(anchors, keys.keys.len());
     let offsets: Vec<f64> = points.iter().map(|a| offset_of(a)).collect();
     let Some(offset) = median(&offsets) else {
         return Gate { trusted: false, offset_ms: None, inliers: 0, reason: "no-anchors" };
@@ -122,48 +132,52 @@ pub fn early_offset_gate(anchors: &[Anchor], lines: &[LyricLine]) -> Gate {
     gate_with_keys(anchors, &LineKeys::new(lines))
 }
 
-/// The time of each line in the audio. The sections rule: every line takes the gate offset of the
-/// anchors within 25 s of it; a line whose section is not trusted takes the offset of the nearest
-/// trusted line by index. The gate over the whole song is only the fallback, for when no section
-/// trusts (a clip with inserted scenes never passes it as a whole). `None` when neither trusts.
-/// Lines without a timestamp stay `None`; the times never decrease. Anchors of lines `lines` does
-/// not have are ignored.
-pub fn line_times(lines: &[LyricLine], anchors: &[Anchor]) -> Option<Vec<Option<u64>>> {
+/// The time of each line in the audio. The lyrics are split in sections of one offset each
+/// ([`split`]: a clip with inserted scenes or cuts has more than one), and nothing crosses from one
+/// section to another. Inside a section every line takes the gate offset of the section's anchors
+/// within 25 s of it, which follows the slow drift of an LRC and leaves a song of one section as it
+/// was before there were sections; a line whose surroundings are not trusted takes the offset of the
+/// section's nearest trusted line by index, or the section's own offset when none is. `None` when no
+/// surroundings trust and neither does the whole song. Lines without a timestamp stay `None`; the
+/// times never decrease. Anchors of lines `lines` does not have are ignored.
+///
+/// `words` are the words heard so far and `covered` the parts of the audio they come from: a silence
+/// is a pause of the voice only where the audio was heard.
+pub fn line_times(lines: &[LyricLine], anchors: &[Anchor], words: &[Word], covered: &[(u64, u64)]) -> Option<Vec<Option<u64>>> {
     let keys = LineKeys::new(lines);
+    let sections = split(lines, &best_per_line(anchors, lines.len()), &keys.occurrences_by_line(), &Voice::new(words, covered));
     let global = gate_with_keys(anchors, &keys);
-    let local: Vec<Option<i64>> = lines
-        .iter()
-        .map(|line| {
-            let stamp = line.timestamp_ms? as f64;
-            let near: Vec<Anchor> =
-                anchors.iter().filter(|a| (a.lyric_ms as f64 - stamp).abs() <= LOCAL_RADIUS_MS).cloned().collect();
-            let gate = gate_with_keys(&near, &keys);
-            if gate.trusted { gate.offset_ms } else { None }
-        })
-        .collect();
-    let fallback = if global.trusted { global.offset_ms } else { None };
-    if local.iter().all(Option::is_none) && fallback.is_none() {
+    let mut any_trusted = global.trusted;
+    let mut offsets: Vec<i64> = vec![0; lines.len()];
+    for section in &sections {
+        let own: Vec<Anchor> = anchors.iter().filter(|a| section.lines.contains(&a.line)).cloned().collect();
+        let local: Vec<(usize, i64)> = section
+            .lines
+            .clone()
+            .filter_map(|i| {
+                let stamp = lines[i].timestamp_ms? as f64;
+                let near: Vec<Anchor> =
+                    own.iter().filter(|a| (a.lyric_ms as f64 - stamp).abs() <= LOCAL_RADIUS_MS).cloned().collect();
+                let gate = gate_with_keys(&near, &keys);
+                gate.offset_ms.filter(|_| gate.trusted).map(|offset| (i, offset))
+            })
+            .collect();
+        any_trusted |= !local.is_empty();
+        let fallback = if sections.len() == 1 { global.offset_ms.unwrap_or(section.offset_ms) } else { section.offset_ms };
+        for i in section.lines.clone() {
+            offsets[i] = local.iter().min_by_key(|(k, _)| k.abs_diff(i)).map_or(fallback, |&(_, offset)| offset);
+        }
+    }
+    if !any_trusted {
         return None;
     }
     let mut previous: i64 = 0;
     let times = lines
         .iter()
-        .enumerate()
-        .map(|(i, line)| {
-            let stamp = line.timestamp_ms? as i64;
-            let mut nearest: Option<usize> = None;
-            for (k, offset) in local.iter().enumerate() {
-                if offset.is_some() && nearest.is_none_or(|best| k.abs_diff(i) < best.abs_diff(i)) {
-                    nearest = Some(k);
-                }
-            }
-            let offset = match nearest {
-                Some(k) => local[k]?,
-                None => fallback?,
-            };
-            let time = (stamp + offset).max(previous);
-            previous = time;
-            Some(time as u64)
+        .zip(offsets)
+        .map(|(line, offset)| {
+            previous = previous.max(line.timestamp_ms? as i64 + offset);
+            Some(previous as u64)
         })
         .collect();
     Some(times)
