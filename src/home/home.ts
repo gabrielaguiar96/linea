@@ -22,6 +22,8 @@ export interface HomeState {
   fresh: boolean;
   more: boolean;
   error: "network" | "changed" | null;
+  /** The person signed out, and the account did not go. */
+  stillIn: boolean;
 }
 
 /** The window as it opens, and the least it may be there. */

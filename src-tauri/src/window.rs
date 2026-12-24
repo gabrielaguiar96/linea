@@ -3,7 +3,7 @@
 //! window paths (`player::window`), so the player always knows.
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager, WindowEvent};
+use tauri::{AppHandle, Manager, WindowEvent, Wry};
 
 use crate::app_state::AppContext;
 use crate::player::window::{hide_main, quit, toggle_main};
@@ -22,14 +22,15 @@ pub fn out_of_sight() -> bool {
 pub struct TrayLabels {
     pub toggle: &'static str,
     pub youtube: &'static str,
+    pub sign_out: &'static str,
     pub quit: &'static str,
 }
 
 pub fn tray_labels(locale: Option<&str>) -> TrayLabels {
     if locale.is_some_and(|l| l.to_lowercase().starts_with("pt")) {
-        TrayLabels { toggle: "Mostrar/Esconder letra", youtube: "YouTube", quit: "Sair do Linea" }
+        TrayLabels { toggle: "Mostrar/Esconder letra", youtube: "YouTube", sign_out: "Sair do YouTube Music", quit: "Sair do Linea" }
     } else {
-        TrayLabels { toggle: "Show/Hide lyrics", youtube: "YouTube", quit: "Quit Linea" }
+        TrayLabels { toggle: "Show/Hide lyrics", youtube: "YouTube", sign_out: "Sign out of YouTube Music", quit: "Quit Linea" }
     }
 }
 
@@ -38,6 +39,16 @@ pub fn tray_labels(locale: Option<&str>) -> TrayLabels {
 fn open_youtube(app: &AppHandle) {
     if let Some(context) = app.try_state::<AppContext>() {
         context.player.show();
+    }
+}
+
+/// The tray's way out of the account, there to press while somebody is signed in.
+struct SignOut(MenuItem<Wry>);
+
+/// Whether somebody is signed in to YouTube Music, for the tray.
+pub fn tray_account(app: &AppHandle, signed_in: bool) {
+    if let Some(item) = app.try_state::<SignOut>() {
+        let _ = item.0.set_enabled(signed_in);
     }
 }
 
@@ -50,11 +61,15 @@ pub fn install_tray(app: &AppHandle) {
     let built = (|| -> tauri::Result<()> {
         let toggle_item = MenuItem::with_id(app, "toggle", labels.toggle, true, None::<&str>)?;
         let youtube_item = MenuItem::with_id(app, "youtube", labels.youtube, true, None::<&str>)?;
+        let signed_in = app.try_state::<AppContext>().is_some_and(|context| context.home.state().signed_in);
+        let sign_out_item = MenuItem::with_id(app, "sign-out", labels.sign_out, signed_in, None::<&str>)?;
         let quit_item = MenuItem::with_id(app, "quit", labels.quit, true, None::<&str>)?;
-        let menu = Menu::with_items(app, &[&toggle_item, &youtube_item, &quit_item])?;
+        let menu = Menu::with_items(app, &[&toggle_item, &youtube_item, &sign_out_item, &quit_item])?;
+        app.manage(SignOut(sign_out_item));
         let mut tray = TrayIconBuilder::with_id("linea").menu(&menu).tooltip("Linea").on_menu_event(|app, event| match event.id.as_ref() {
             "toggle" => toggle_main(app),
             "youtube" => open_youtube(app),
+            "sign-out" => crate::ytmusic::account::music_sign_out(app.clone()),
             "quit" => quit(app),
             _ => {}
         });
@@ -94,6 +109,7 @@ mod tests {
         assert_eq!(tray_labels(Some("en-US")).quit, "Quit Linea");
         assert_eq!(tray_labels(Some("en-US")).toggle, "Show/Hide lyrics");
         assert_eq!(tray_labels(None).quit, "Quit Linea");
+        assert_eq!((tray_labels(Some("pt-BR")).sign_out, tray_labels(None).sign_out), ("Sair do YouTube Music", "Sign out of YouTube Music"));
         assert_eq!((tray_labels(Some("pt-BR")).youtube, tray_labels(Some("en-US")).youtube), ("YouTube", "YouTube"));
     }
 }

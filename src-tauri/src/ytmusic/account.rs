@@ -349,8 +349,10 @@ impl Worker {
         };
         match went.await {
             Ok(sites) => tracing::info!(sites, "signed out of YouTube Music"),
-            // The page says the truth of it: it still has the account.
-            Err(error) => tracing::warn!(error, "what YouTube Music keeps did not go"),
+            Err(error) => {
+                tracing::warn!(error, "what YouTube Music keeps did not go");
+                home::stays(&self.app);
+            }
         }
         home::asks(&self.app);
     }

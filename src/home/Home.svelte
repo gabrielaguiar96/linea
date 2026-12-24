@@ -104,6 +104,8 @@
     else failed = item;
   }
 
+  const onSignOut = () => void (offline || invoke("music_sign_out"));
+
   function onKey(event: KeyboardEvent) {
     const at = (event.target as HTMLElement).closest<HTMLElement>("[data-at]")?.dataset.at?.split(",").map(Number);
     const to = at && home && arrowTo({ shelf: at[0], item: at[1] }, event.key, home.shelves.map((shelf) => shelf.items.length));
@@ -134,50 +136,57 @@
   data-home={shows}
   data-tauri-drag-region
 >
-  {#if shows === "failed"}
-    <div class="failed"><StateMessage title={t("homeFailed")} action={{ label: t("retry"), onClick: () => ((again = true), void ask()), name: "retryHome" }} size="lyric" /></div>
-  {:else}
+  {#if shows !== "failed" || home?.signedIn}
     <div class="title">
       <h1 style:font-size="{HOME.titlePx}px" data-contrast="meta">{t(homeTitle(home?.signedIn ?? false, hour))}</h1>
-      {#if home?.signedIn}<AccountMenu onSignOut={() => void (offline || invoke("music_sign_out"))} />{/if}
+      {#if home?.signedIn}<AccountMenu {onSignOut} />{/if}
     </div>
-    {#if shows === "loading"}
-      <div class="wait" role="status" aria-label={t("homeLoading")}>
-        {#each [0, 1] as shelf (shelf)}
-          <section>
-            <header><b class="ghost" style:width="140px"></b></header>
-            <div class="shelf">
-              {#each Array(covers) as _, at (at)}<div><i class="ghost ghost--cover"></i><b class="ghost" style:width="80%"></b><b class="ghost" style:width="55%"></b></div>{/each}
-            </div>
-          </section>
-        {/each}
-      </div>
-    {:else if home}
-      {#each home.shelves as shelf, shelfAt (shelfAt)}
+  {/if}
+  {#if shows === "failed"}
+    <div class="failed"><StateMessage title={t("homeFailed")} action={{ label: t("retry"), onClick: () => ((again = true), void ask()), name: "retryHome" }} size="lyric" /></div>
+  {:else if shows === "loading"}
+    <div class="wait" role="status" aria-label={t("homeLoading")}>
+      {#each [0, 1] as shelf (shelf)}
         <section>
-          <header>
-            <h2 style:font-size="{HOME.shelfPx}px" data-contrast="meta">{shelf.title}</h2>
-            {#if shelf.items.length > covers}
-              <!-- The arrow keys go everywhere: these are the mouse's. -->
-              <button class="turn" type="button" tabindex="-1" aria-label={t("showPrevious")} title={t("showPrevious")} onclick={(event) => turn(event, -1)}><StrokeIcon name="previousPage" contrast="control" /></button>
-              <button class="turn" type="button" tabindex="-1" aria-label={t("showNext")} title={t("showNext")} onclick={(event) => turn(event, 1)}><StrokeIcon name="nextPage" contrast="control" /></button>
-            {/if}
-          </header>
+          <header><b class="ghost" style:width="140px"></b></header>
           <div class="shelf">
-            {#each shelf.items as item, at (at)}
-              <div data-at="{shelfAt},{at}">
-                <Card {item} opening={opening === keyOf(item)} onPlay={() => void play(item)} onLit={(cover) => cover && (lit = cover)} />
-              </div>
-            {/each}
+            {#each Array(covers) as _, at (at)}<div><i class="ghost ghost--cover"></i><b class="ghost" style:width="80%"></b><b class="ghost" style:width="55%"></b></div>{/each}
           </div>
         </section>
       {/each}
-    {/if}
+    </div>
+  {:else if home}
+    {#each home.shelves as shelf, shelfAt (shelfAt)}
+      <section>
+        <header>
+          <h2 style:font-size="{HOME.shelfPx}px" data-contrast="meta">{shelf.title}</h2>
+          {#if shelf.items.length > covers}
+            <!-- The arrow keys go everywhere: these are the mouse's. -->
+            <button class="turn" type="button" tabindex="-1" aria-label={t("showPrevious")} title={t("showPrevious")} onclick={(event) => turn(event, -1)}><StrokeIcon name="previousPage" contrast="control" /></button>
+            <button class="turn" type="button" tabindex="-1" aria-label={t("showNext")} title={t("showNext")} onclick={(event) => turn(event, 1)}><StrokeIcon name="nextPage" contrast="control" /></button>
+          {/if}
+        </header>
+        <div class="shelf">
+          {#each shelf.items as item, at (at)}
+            <div data-at="{shelfAt},{at}">
+              <Card {item} opening={opening === keyOf(item)} onPlay={() => void play(item)} onLit={(cover) => cover && (lit = cover)} />
+            </div>
+          {/each}
+        </div>
+      </section>
+    {/each}
   {/if}
 </div>
 
 {#if home?.fresh && !home.signedIn && !failed}
   <Invite bottom={(song ? HOME.bar : 0) + 16} {onSignIn} />
+{/if}
+
+{#if home?.stillIn && !failed}
+  <div class="notice" role="alert" style:bottom="{(song ? HOME.bar : 0) + 16}px">
+    <span data-contrast="meta">{t("signOutFailed")}</span>
+    <button type="button" data-action="retrySignOut" onclick={onSignOut}>{t("retry")}</button>
+  </div>
 {/if}
 
 {#if failed}
@@ -313,6 +322,9 @@
     display: grid;
     place-items: center;
     height: 100%;
+  }
+  .title + .failed {
+    height: calc(100% - 30px);
   }
   .notice {
     position: absolute;

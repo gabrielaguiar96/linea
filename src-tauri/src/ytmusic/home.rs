@@ -43,6 +43,8 @@ pub struct HomeState {
     pub more: bool,
     /// The last ask failed: `"network" | "changed"`. What was there stays.
     pub error: Option<&'static str>,
+    /// The person signed out, and what the sites keep did not go: the account is still there.
+    pub still_in: bool,
 }
 
 /// Some shelves, as the page answered.
@@ -129,6 +131,10 @@ impl Home {
         self.inner().state = HomeState::default();
     }
 
+    fn stays(&self) {
+        self.inner().state.still_in = true;
+    }
+
     fn wants_more(&self) -> Option<u64> {
         let mut inner = self.inner();
         let wants = !inner.asking && inner.state.fresh && inner.state.more;
@@ -142,7 +148,7 @@ impl Home {
         let another = inner.turn == turn && inner.state.signed_in != signed_in;
         if another {
             self.unkept();
-            inner.state = HomeState { signed_in, ..HomeState::default() };
+            inner.state = HomeState { signed_in, still_in: inner.state.still_in, ..HomeState::default() };
         }
         another
     }
@@ -168,7 +174,7 @@ impl Home {
                 if let Err(error) = serde_json::to_vec(&kept).map_err(std::io::Error::other).and_then(|bytes| write_atomic(&self.file, &bytes)) {
                     tracing::warn!(kind = ?error.kind(), "the Home was not kept");
                 }
-                inner.state = HomeState { shelves: kept.shelves, signed_in, fresh: true, more, error: None };
+                inner.state = HomeState { shelves: kept.shelves, signed_in, fresh: true, more, error: None, still_in: inner.state.still_in };
                 inner.came_ms = Some(now_ms);
             }
             Err(error) => {
@@ -215,6 +221,12 @@ pub fn forget(app: &AppHandle) {
     told(app);
 }
 
+/// The person signed out, and the account did not go.
+pub(super) fn stays(app: &AppHandle) {
+    app.state::<AppContext>().home.stays();
+    told(app);
+}
+
 /// Asks for new shelves, when they are due.
 pub(super) fn asks(app: &AppHandle) {
     let context = app.state::<AppContext>();
@@ -253,7 +265,9 @@ pub fn music_home_more(app: AppHandle) {
 }
 
 fn told(app: &AppHandle) {
-    let _ = app.emit_to("main", HOME_EVENT, app.state::<AppContext>().home.state());
+    let state = app.state::<AppContext>().home.state();
+    crate::window::tray_account(app, state.signed_in);
+    let _ = app.emit_to("main", HOME_EVENT, state);
 }
 
 /// The songs of an album, a playlist or a mix, by [`linea_core::youtube::home::Opens::Collection`]'s id.
@@ -341,6 +355,12 @@ mod tests {
         home.came(turn, came(&["theirs"], true, true), 1);
         assert_eq!((home.state(), file.exists()), (HomeState::default(), false));
         assert!(home.opens(1).is_some(), "a Home of nobody's is due at once");
+        // It did not go: that is said until the person signs out again, whatever Home comes.
+        home.stays();
+        home.came(1, came(&["theirs"], true, true), 2);
+        assert_eq!((home.state().still_in, home.state().signed_in), (true, true));
+        home.forget();
+        assert!(!home.state().still_in);
     }
 
     #[test]
