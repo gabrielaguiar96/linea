@@ -67,9 +67,9 @@ const LINUX_PREFIX: &str = "mpris:org.webkit.app-";
 const MAC_WEBVIEW: &str = "mediaremote:com.apple.WebKit.GPU";
 const WINDOWS_WEBVIEW: &str = "gsmtc:msedgewebview2.exe";
 
-/// Ends the album of everything the YouTube Music page tells the system it plays, an ad included (`page.js`, which writes
+/// Ends the artist of everything the YouTube Music page tells the system it plays, an ad included (`page.js`, which writes
 /// it): with it in the session itself, there is no moment when the system shows one of the page's and Linea does not know
-/// it. Nobody sees it.
+/// it. Nobody sees it. Not the album: before Chromium 150 (May 2026) Windows is not told of one.
 pub const OWN_MARK: &str = "\u{2063}\u{2064}\u{2063}";
 
 /// How this process recognises its own session.
@@ -139,7 +139,7 @@ pub fn is_own_session(np: &NowPlaying, own: &OwnIdentity) -> bool {
             if np.source != *source {
                 return false;
             }
-            let own = np.album.as_deref().is_some_and(|album| album.ends_with(OWN_MARK)) || cell.matches(&np.artist);
+            let own = np.artist.ends_with(OWN_MARK) || cell.matches(&np.artist);
             // A webview session the cell does not name: another app's, or Linea's own under a name the
             // channel rule does not reach. Said once per artist and cell, at info.
             if !own && told.first_time(&np.artist, cell.names()) {

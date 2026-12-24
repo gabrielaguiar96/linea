@@ -258,21 +258,20 @@ mod own_session {
         }
     }
 
-    /// The page ends the album of all it publishes with the mark, whoever's name is on it: an ad's advertiser is known
+    /// The page ends the artist of all it publishes with the mark, whoever's name is on it: an ad's advertiser is known
     /// from the first time the system shows it, with nothing told to anybody before.
     #[test]
     fn what_the_page_marks_is_own_from_the_first_sight() {
-        let marked = |source: &str, artist: &str, album: &str| NowPlaying { album: Some(format!("{album}{OWN_MARK}")), ..session(source, artist, true, 0) };
+        let marked = |source: &str, artist: &str| session(source, &format!("{artist}{OWN_MARK}"), true, 0);
         for (os, source) in [(Os::Mac, MAC_WEBVIEW), (Os::Windows, WINDOWS_WEBVIEW)] {
             let own = OwnIdentity::for_os(os, Path::new(EXE), OwnCell::default());
-            for (artist, album) in [("Advertiser", ""), ("Olivia Rodrigo", "GUTS"), ("", "")] {
-                assert!(is_own_session(&marked(source, artist, album), &own), "{os:?}: {artist}");
+            for artist in ["Advertiser", "Olivia Rodrigo", ""] {
+                assert!(is_own_session(&marked(source, artist), &own), "{os:?}: {artist}");
             }
-            let theirs = NowPlaying { album: Some("GUTS".into()), ..session(source, "Olivia Rodrigo", true, 0) };
-            assert!(!is_own_session(&theirs, &own), "{os:?}: another app's webview");
+            assert!(!is_own_session(&session(source, "Olivia Rodrigo", true, 0), &own), "{os:?}: another app's webview");
             // A play as the ad comes on pauses no other player: there is none.
             let latest = Latest::with_own(own);
-            latest.update(Ok(vec![marked(source, "Advertiser", "")]), 0);
+            latest.update(Ok(vec![marked(source, "Advertiser")]), 0);
             assert!(latest.current_at(0).is_none(), "{os:?}");
         }
     }

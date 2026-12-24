@@ -149,7 +149,7 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   `get_webview("main")`, never `get_webview_window`.
   - It comes when the YouTube mode or the search opens, never for who only follows another player. One that dies, hangs
     or is not as Linea knows it is closed, and "Try again" opens a new webview; one the system reloads goes on by itself.
-  - Everything it tells the system it plays ends its album with an unseen mark (`linea_media::own::OWN_MARK`, written by
+  - Everything it tells the system it plays ends its artist with an unseen mark (`linea_media::own::OWN_MARK`, written by
     `page.js`): by it the system readers of macOS and Windows know the session for Linea's own, an ad's included.
 - **The player before it is a frame served from `http://localhost`**, only with `LINEA_YT_FAKE=1` (one engine for the
   app's whole life, `Plays` in `app_state.rs`), and it leaves with its tests: `src-tauri/src/player/frame.rs`
