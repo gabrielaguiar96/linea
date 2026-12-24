@@ -1,7 +1,7 @@
 // A background run (run-app.ts, LINEA_BACKGROUND=1) never goes on without its watch: these kill the watch, or the
 // run, and look for what is left. macOS only, with a fake app that opens no window (fake-app.c).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { killAll } from "./watch";
@@ -94,8 +94,12 @@ describe.if(process.platform === "darwin")("a background run and its watch", () 
   }, LIMIT);
 
   test("what_a_command_left_running_ends_with_the_run", async () => {
-    // The command itself is over at once.
-    const { ends } = start(`"$LINEA_APP_BIN" & sh -c 'sleep 60; touch "${dir}/late"' & exit 0`);
+    // The command is over once both of its own run: an app beside the run's, and a child that is no app.
+    const go = join(dir, "go");
+    const { ends } = start(`"$LINEA_APP_BIN" & sh -c 'sleep 60; touch "${dir}/late"' & until [ -e '${go}' ]; do sleep 0.05; done; exit 0`);
+    const running = (what: string) => left().split("\n").filter((line) => line.replace(/^\d+ /, "").startsWith(what)).length;
+    expect(await until(() => running(app) === 2 && running("sh -c sleep 60") === 1, 30_000)).toBe(true);
+    writeFileSync(go, "");
     expect(await ends()).toBe(0);
     expect(left()).toBe("");
   }, LIMIT);
@@ -108,6 +112,7 @@ describe.if(process.platform === "darwin")("a background run and its watch", () 
       expect(await Promise.race([other.exited.then(() => other.signalCode), Bun.sleep(SOON_MS)])).toBe("SIGKILL");
       // A binary that is gone (built again meanwhile) is no error.
       expect(killAll(join(dir, "gone"))).toBe(0);
+      expect(killAll(relative(process.cwd(), join(dir, "gone")))).toBe(0);
     } finally {
       other.kill(9);
     }
