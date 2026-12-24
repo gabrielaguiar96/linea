@@ -1,6 +1,6 @@
 // Drive a real Chrome over the DevTools protocol: open a page, read and steer its <audio>.
 // Origin: lyric-overlay-plus spikes/sync-gate/clock/cdp_reference.mjs.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -52,11 +52,14 @@ export interface ChromeOptions {
   args?: readonly string[];
   /** The profile's own settings, as its `Preferences` file has them. */
   preferences?: object;
+  /** An unpacked extension's folder, for a Chrome of the brand, which takes no `--load-extension`: it is loaded through the
+   *  pipe, the one way it leaves (not on Windows, where Bun gives a child no pipe but the usual three). */
+  unpacked?: string;
 }
 
 /** Start Chrome on `url`. On Linux it gets no audio output (spec 7.4: the owner's speakers stay silent).
  *  With a `script` or not, `url` is what the page shows when this returns, or is about to. */
-export async function launchChrome(url: string, { headless = false, script, size = [800, 600], args: more = [], preferences }: ChromeOptions = {}): Promise<Browser> {
+export async function launchChrome(url: string, { headless = false, script, size = [800, 600], args: more = [], preferences, unpacked }: ChromeOptions = {}): Promise<Browser> {
   const profile = mkdtempSync(join(tmpdir(), "linea-chrome-"));
   if (preferences) {
     mkdirSync(join(profile, "Default"));
@@ -75,10 +78,11 @@ export async function launchChrome(url: string, { headless = false, script, size
     // No keyring prompts: a private D-Bus session can make Chrome wait for the secret service.
     ...(process.platform === "linux" ? ["--disable-audio-output", "--password-store=basic"] : []),
     ...(process.platform === "darwin" ? ["--use-mock-keychain"] : []),
+    ...(unpacked ? ["--remote-debugging-pipe", "--enable-unsafe-extension-debugging"] : []),
     ...more,
     "about:blank",
   ];
-  const chrome = Bun.spawn([process.env.CHROME ?? DEFAULT_CHROME[process.platform] ?? "google-chrome", ...args], { stdout: "ignore", stderr: "pipe" });
+  const chrome = Bun.spawn([process.env.CHROME ?? DEFAULT_CHROME[process.platform] ?? "google-chrome", ...args], { stdio: ["ignore", "ignore", "pipe", ...(unpacked ? (["pipe", "pipe"] as const) : [])] });
   // Whatever goes wrong from here on, no Chrome is left behind: nor when the tests end, or are ended, with it open.
   const kill = () => chrome.kill();
   const ended = () => process.exit(1);
@@ -93,7 +97,9 @@ export async function launchChrome(url: string, { headless = false, script, size
     rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   };
   try {
-    return await driven(await listening(chrome), url, script, quit);
+    const address = await listening(chrome);
+    if (unpacked) await load(chrome, unpacked);
+    return await driven(address, url, script, quit);
   } catch (error) {
     await quit();
     throw error;
@@ -116,6 +122,24 @@ async function listening(chrome: Bun.Subprocess<"ignore", "ignore", "pipe">): Pr
   })().catch(told.reject);
   const late = setTimeout(() => told.reject(new Error(`Chrome did not listen in ${OPENS_MS} ms: ${said.text}`)), OPENS_MS);
   return told.promise.finally(() => clearTimeout(late));
+}
+
+/** Loads the extension of `dir` through the browser's pipe: fd 3 takes the orders and fd 4 gives the answers, each ended by a NUL. */
+async function load(chrome: Bun.Subprocess, dir: string): Promise<void> {
+  const [orders, answers] = [chrome.stdio[3] as number, chrome.stdio[4] as number];
+  writeSync(orders, `${JSON.stringify({ id: 1, method: "Extensions.loadUnpacked", params: { path: dir } })}\0`);
+  const answered = (async () => {
+    const decoder = new TextDecoder();
+    let text = "";
+    for await (const chunk of Bun.file(answers).stream()) {
+      text += decoder.decode(chunk, { stream: true });
+      const answer = text.split("\0").slice(0, -1).map((message) => JSON.parse(message) as { id?: number; error?: { message: string } }).find((message) => message.id === 1);
+      if (answer?.error) throw new Error(`Chrome loads no extension from ${dir}: ${answer.error.message}`);
+      if (answer) return;
+    }
+    throw new Error("Chrome closed its pipe");
+  })();
+  await Promise.race([answered, Bun.sleep(ANSWER_MS).then(() => Promise.reject(new Error("Chrome did not say whether it loaded the extension")))]);
 }
 
 /** The browser answered, and it was no. */

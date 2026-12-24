@@ -19,6 +19,8 @@ interface Target {
   webSocketDebuggerUrl: string;
 }
 
+/** `CHROME` is a Chrome of the brand, the one people have (LINEA_CHROME_BRANDED=1; not on Windows). */
+const BRANDED = process.env.LINEA_CHROME_BRANDED === "1";
 /** A worker is started by the first event it gets, which may come a while after the page opens. */
 const WORKER_MS = 30_000;
 
@@ -42,7 +44,7 @@ export interface ExtOptions extends Pick<ChromeOptions, "size" | "args" | "prefe
 }
 
 export async function launchWithExtension(dir: string, url: string, { fake, size = [1100, 720], args = [], preferences }: ExtOptions = {}): Promise<ExtBrowser> {
-  const page = await launchChrome(url, { size, preferences, args: [`--load-extension=${dir}`, `--disable-extensions-except=${dir}`, ...toFake(fake), ...args] });
+  const page = await launchChrome(url, { size, preferences, ...(BRANDED ? { unpacked: dir } : {}), args: [...(BRANDED ? [] : [`--load-extension=${dir}`, `--disable-extensions-except=${dir}`]), ...toFake(fake), ...args] });
   try {
     const target = await workerOf(page.address, idOf(dir));
     const worker = await connect(target.webSocketDebuggerUrl);
