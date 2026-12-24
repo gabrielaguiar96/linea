@@ -221,17 +221,21 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await ctlOk("click", "[data-action=account]");
     await ctlOk("click", "[data-action=signOut]");
     await until("silence", async () => ytmusic.sounds().every((sound) => sound.toMs !== null) && (await state()).player?.status.status === "paused");
+    await until("signed out", async () => log().includes("signed out of YouTube Music"));
+    const calls = ytmusic.calls().length; // the page before may have asked until it closed
     const ms = await until("the invitation", async () => (await evaluate("String(document.querySelector('[data-home-invite]') !== null)")) === "true");
     console.log(`MEASURE signed out, a Home of nobody's ${ms} ms later`);
     expect(await titles()).toContain("Músicas para começar");
     expect(await titles()).not.toContain("Ouça de novo");
-    expect(ytmusic.calls().at(-1)?.signedIn ?? false).toBe(false);
     expect(kept()).not.toContain("Ouça de novo");
-    expect(log()).toContain("signed out of YouTube Music");
     // The song waits where it was, and plays with no account.
     const sounds = ytmusic.sounds().length;
     await ctlOk("action", "play");
     await until("it plays again", async () => ytmusic.sounds().length > sounds);
+    // Shelves are asked for near the end, and with no account.
+    await evaluate("(() => { const home = document.querySelector('[data-home]'); home?.scrollTo(0, home.scrollHeight); return ''; })()");
+    await until("asked for something", async () => ytmusic.calls().length > calls);
+    expect(ytmusic.calls().slice(calls).filter((call) => call.signedIn)).toEqual([]);
     signedInLog();
   }, 120_000);
 
