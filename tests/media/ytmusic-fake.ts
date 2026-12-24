@@ -354,6 +354,8 @@ const STYLE = `
   ytmusic-browse-response, ytmusic-section-list-renderer { display: block; }
   ytmusic-carousel-shelf-renderer { display: block; height: 250px; }
   .player-page { transform: translateY(10px); }
+  ytmusic-player { display: flex; }
+  ytmusic-player[playback-mode="ATV_PREFERRED"] #song-video { display: none; }
   #movie_player { position: relative; width: 640px; height: 360px; background: #000; }
   #movie_player video { width: 100%; height: 100%; background: #2a6; }
   .ytp-chrome-bottom, .ytp-ad-skip-button { position: absolute; bottom: 8px; }

@@ -63,11 +63,27 @@ describe.skipIf(!HAS_CHROME)("only the video, in a real browser", () => {
   });
 
   test("it_stays_so_when_the_page_goes_home_and_moves_its_player", async () => {
-    const parent = `document.getElementById("movie_player").parentElement.className`;
+    const parent = `document.querySelector("ytmusic-player").parentElement.className`;
     const from = await browser.evaluate(parent);
     await linea("home(true)");
     expect(await browser.evaluate(parent)).not.toBe(from);
     expect(await browser.evaluate<string[]>(ON_TOP)).toEqual(["video"]);
+    expect((await linea<Snapshot>("snapshot()"))!.only).toBe(true);
+  });
+
+  test("a_clip_is_whole_in_whatever_mode_the_page_is_and_whatever_hides_its_place", async () => {
+    const box = `(({ width, height }) => [width - innerWidth, height - innerHeight])(document.querySelector("video").getBoundingClientRect())`;
+    for (const [mode, hide] of [["ATV_PREFERRED", ""], ["OMV_PREFERRED", ""], ["ATV_PREFERRED", "ytmusic-app, ytmusic-player { display: none } #song-video { content-visibility: hidden }"]]) {
+      await browser.evaluate(`(document.querySelector("ytmusic-player").setAttribute("playback-mode", "${mode}"), document.head.append(Object.assign(document.createElement("style"), { id: "hides", textContent: ${JSON.stringify(hide)} })))`);
+      expect(await browser.evaluate(box)).toEqual([0, 0]);
+      expect(await browser.evaluate<string[]>(ON_TOP)).toEqual(["video"]);
+      expect((await linea<Snapshot>("snapshot()"))!.only).toBe(true);
+      await browser.evaluate(`document.getElementById("hides").remove()`);
+    }
+    // One that is not drawn is not told as there: Linea's cover shows, never an empty place.
+    await browser.evaluate(`document.getElementById("movie_player").style.setProperty("display", "none", "important")`);
+    expect((await linea<Snapshot>("snapshot()"))!.only).toBe(false);
+    await browser.evaluate(`document.getElementById("movie_player").style.removeProperty("display")`);
     expect((await linea<Snapshot>("snapshot()"))!.only).toBe(true);
   });
 
