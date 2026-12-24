@@ -31,9 +31,11 @@ async function gallery(target: string): Promise<{ run: Bun.Subprocess; pid: numb
   writeFileSync(
     chrome,
     `#!${process.execPath}
-const port = Number(process.argv.find((arg) => arg.startsWith("--remote-debugging-port=")).split("=")[1]);
-Bun.serve({ port, hostname: "127.0.0.1", fetch: () => new Response(${JSON.stringify(target)}) });
-require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+const profile = process.argv.find((arg) => arg.startsWith("--user-data-dir=")).split("=")[1];
+const { port } = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(${JSON.stringify(target)}) });
+const { writeFileSync } = require("node:fs");
+writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+writeFileSync(profile + "/DevToolsActivePort", port + "\\n/devtools/browser/none");
 `,
   );
   chmodSync(chrome, 0o755);
@@ -42,7 +44,10 @@ require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)
     stdout: "ignore",
     stderr: "ignore",
   });
-  expect(await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8") !== "")).toBe(true);
+  if (!(await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8") !== ""))) {
+    run.kill("SIGTERM");
+    throw new Error("the stand-in Chrome never started");
+  }
   return { run, pid: Number(readFileSync(pidFile, "utf8")) };
 }
 
