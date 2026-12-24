@@ -4,7 +4,7 @@
   import { flushSync, onDestroy, tick, untrack } from "svelte";
   import type { QueueOp, SearchResult, WirePlayer } from "./state";
   import type { Panels } from "../player/panels.svelte";
-  import PlayerChrome, { PLAYER_GROUPS, REGULAR_GROUPS } from "../player/PlayerChrome.svelte";
+  import PlayerChrome from "../player/PlayerChrome.svelte";
   import PlayerFrame from "../player/PlayerFrame.svelte";
   import PlayerLyrics from "../player/PlayerLyrics.svelte";
   import QueuePanel from "../player/QueuePanel.svelte";
@@ -94,6 +94,7 @@
     onExpand,
     onHide,
     onMinimize,
+    onHome,
   }: {
     surface: PlayingSurface;
     /** The window's size, or the one it is on its way to: this fills it. */
@@ -153,6 +154,8 @@
     onExpand: () => void;
     onHide: () => void;
     onMinimize: () => void;
+    /** To Linea's Home; none where there is none. */
+    onHome?: () => void;
   } = $props();
 
   const queue = $derived(player?.queue ?? []);
@@ -202,7 +205,7 @@
 
   // --- The way between two forms ---
   let flight = $state.raw<Flight | null>(null);
-  /** The time the flight is drawn at. */
+  /** The time the flight is drawn at: the clock's, but for frames held up. */
   let clock = $state(0);
   /** Where the current line's top is in the lyrics as laid out: what is kept in its place on the way. */
   let lineIn = $state(0);
@@ -214,7 +217,7 @@
   let moving = $state(false);
   let lyricLines = $state<ReturnType<typeof LyricLines> | null>(null);
 
-  const to = $derived(shown === "bar" ? { ...placed.at, ...ends } : { ...placed.at, ...ends, lineY: placed.at.lyricsY + lineIn });
+  const to = $derived<Measures>(shown === "bar" ? { ...placed.at, ...ends } : { ...placed.at, ...ends, lineY: placed.at.lyricsY + lineIn });
   const at = $derived(flight === null ? to : during(flight, to, clock));
   /** The lyrics as laid out: the tall form's, and on the way to the bar still the one before it. */
   let before: LyricsLay | null = null;
@@ -256,6 +259,7 @@
   export const content = () => ({ width: at.w, height: at.h });
 
   let frame = 0;
+  const LATE_FRAME_MS = 50;
   /**
    * The flight to the form the window was just given, all in the turn that gave it: `way` is the window's own on the
    * desktop, from its place and by how much, past a screen's edge; `onLanded`, once every piece is where it goes.
@@ -282,14 +286,16 @@
       flushSync();
       await settle();
     }
-    const startedAtMs = performance.now();
-    flight = { ...flight, startedAtMs };
-    clock = startedAtMs;
+    flight = { ...flight, startedAtMs: clock };
+    let last = performance.now();
     const goes = way.by[0] !== 0 || way.by[1] !== 0;
     cancelAnimationFrame(frame);
     const step = () => {
       if (flight === null) return;
-      clock = performance.now();
+      const now = performance.now();
+      // A frame held up (the window's new size takes some) makes the way longer, never a jump.
+      clock += Math.min(LATE_FRAME_MS, now - last);
+      last = now;
       const over = landed(flight, clock);
       if (goes) {
         const share = over ? 1 : 1 - away(flight, clock);
@@ -355,13 +361,6 @@
   /** The top bar's buttons, which the bar has none of: on the way there, the ones it had. */
   let lastForms: FormButtons | null = null;
   const chromeForms = $derived(surface === "bar" ? untrack(() => lastForms) : (lastForms = forms));
-  /** The panel in the lyrics' place (the search, the queue), as the form drawn lays it out. */
-  const chromeTabs = $derived(clip ? PLAYER_GROUPS : REGULAR_GROUPS);
-  function pressTab(tab: "lyrics" | "queue" | "search") {
-    if (clip) panels.panel = tab;
-    else panels.press(tab);
-  }
-
   const canSeekLine = $derived(onSeek !== undefined && durationMs > 0 && (shown === "column" || shown === "wide"));
   function seekLine(line: LyricLine): void {
     if (line.timestampMs === null || line.timestampMs === undefined) return;
@@ -612,7 +611,7 @@
   {#if shown !== "bar" || chromeShown > 0.001}
     <!-- Across the window, above the lyrics, whose rectangle starts under it, and never over the video. -->
     <div class="chrome" class:yt__top={clip} style="width:{at.w}px;height:{TOP_BAR.height}px" style:opacity={chromeShown < 1 ? chromeShown : undefined} style:pointer-events={shown === "bar" ? "none" : undefined} data-regular-chrome={clip ? undefined : ""}>
-      <PlayerChrome panel={panels.panel} groups={chromeTabs} onPanel={pressTab} {onHide} {onMinimize} forms={chromeForms} />
+      <PlayerChrome panel={panels.panel} onPanel={(tab) => panels.press(tab)} {onHide} {onMinimize} {onHome} forms={chromeForms} />
     </div>
   {/if}
 </div>

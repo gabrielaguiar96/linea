@@ -17,10 +17,11 @@ pub use player::frame;
 use app_state::{start_ticker, AppContext};
 use media_commands::{artwork_data_url, control_media, retry_lyrics};
 use opening::{first_state, window_ready};
-use player::commands::{hide_main, player_add, player_choose, player_config, player_frame_ready, player_mode, player_place, player_prepare, player_queue, player_report, player_search, player_video_seen};
+use player::commands::{hide_main, music_open, player_add, player_choose, player_config, player_frame_ready, player_mode, player_place, player_prepare, player_queue, player_report, player_search, player_video_seen};
 use settings::{get_settings, set_settings};
 use tauri::Manager;
 use window_size::{place_window, resize_window, stretch_window, window_now};
+use ytmusic::home::{music_home, music_home_more};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -68,6 +69,9 @@ pub fn run() {
         player_choose,
         player_report,
         player_place,
+        music_home,
+        music_home_more,
+        music_open,
         player_video_seen,
         player_config,
         control::server::control_dom_reply
@@ -95,6 +99,9 @@ pub fn run() {
         player_choose,
         player_report,
         player_place,
+        music_home,
+        music_home_more,
+        music_open,
         player_video_seen,
         player_config
     ]);

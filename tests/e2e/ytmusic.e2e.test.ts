@@ -206,7 +206,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await shot("3-two-music");
     await goesOn();
     await ctlOk("click", "[data-view=video]");
-    expect(await screenIs("youtube", 960, 480)).toBe(true);
+    expect(await screenIs("youtube", 960, 530)).toBe(true);
     expect(await until(inPlace)).toBe(true);
     await shot("4-two-video");
     await goesOn();
@@ -216,7 +216,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await goesOn();
     // The bar goes back to where it came from, clip and all.
     await ctlOk("click", "[data-action=expand]");
-    expect(await screenIs("youtube", 960, 480)).toBe(true);
+    expect(await screenIs("youtube", 960, 530)).toBe(true);
     expect(await until(inPlace)).toBe(true);
     await goesOn();
     await ctlOk("click", "[data-action=oneColumn]");
@@ -225,13 +225,13 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await goesOn();
     // From one column, straight to the clip; and back to the cover, which stays in two columns.
     await ctlOk("click", "[data-action=twoColumns]");
-    expect(await screenIs("youtube", 960, 480)).toBe(true);
+    expect(await screenIs("youtube", 960, 530)).toBe(true);
     await ctlOk("click", "[data-view=music]");
     expect(await screenIs("wide", 820, 560)).toBe(true);
     await goesOn();
     await ctlOk("click", "[data-action=oneColumn]");
     await ctlOk("click", "[data-view=video]");
-    expect(await screenIs("youtube", 960, 480)).toBe(true);
+    expect(await screenIs("youtube", 960, 530)).toBe(true);
     await goesOn();
   }, TEST_LIMIT);
 
@@ -245,20 +245,21 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-line][data-active=true]'))")) === "true")).toBe(true);
 
     const pieces = { screen: ".playing", cover: ".cover", title: ".text", progress: ".progress-place", transport: ".transport-place", line: "[data-line][data-active=true]" };
-    type Frame = { t: number; moving: boolean; line: string | null; window: [number, number]; at: Record<string, [number, number, number, number] | null> };
+    type Frame = { t: number; moving: boolean; stepping: boolean; line: string | null; window: [number, number]; at: Record<string, [number, number, number, number] | null> };
     /** Where every piece is drawn at each frame, from `clicks` until everything is in its place again. */
     const recorded = async (...clicks: string[]): Promise<Frame[]> => {
       await evaluate(`(() => { const frames = window.__frames = []; window.__recording = true; const pieces = ${JSON.stringify(pieces)};
         const step = () => { if (!window.__recording) return; const at = {};
           for (const name in pieces) { const r = document.querySelector(pieces[name])?.getBoundingClientRect(); at[name] = r ? [r.x, r.y, r.width, r.height] : null; }
-          frames.push({ t: performance.now(), moving: !!document.querySelector("[data-form-moving]"), line: document.querySelector(pieces.line)?.dataset.line ?? null, window: [innerWidth, innerHeight], at });
+          frames.push({ t: performance.now(), moving: !!document.querySelector("[data-form-moving]"), stepping: !!document.querySelector("[data-stepping]"), line: document.querySelector(pieces.line)?.dataset.line ?? null, window: [innerWidth, innerHeight], at });
           requestAnimationFrame(step); };
         requestAnimationFrame(step); return "on"; })()`);
       for (const [i, click] of clicks.entries()) {
         if (i > 0) expect(await until(async () => (await evaluate("String(window.__frames.filter((f) => f.moving).length > 3)")) === "true")).toBe(true);
         await ctlOk("click", `[data-action=${click}]`);
       }
-      expect(await until(async () => (await evaluate("String(window.__frames.some((f) => f.moving) && !window.__frames.at(-1).moving)")) === "true")).toBe(true);
+      expect(await until(async () => (await evaluate("String(window.__frames.some((f) => f.moving) && !window.__frames.at(-1).moving)")) === "true" && (await settled()))).toBe(true);
+      await Bun.sleep(100); // a frame or more with the window's own size
       return JSON.parse(await evaluate("(window.__recording = false, JSON.stringify(window.__frames))")) as Frame[];
     };
     const goesSmoothly = (name: string, frames: Frame[]) => {
@@ -273,8 +274,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
           const way = Math.max(...values) - Math.min(...values);
           let most = 0;
           for (let i = 1; i < frames.length; i++) {
-            // Another line is another place.
-            if (piece === "line" && frames[i].line !== frames[i - 1].line) continue;
+            // Another line is another place, and the list goes there by its own step.
+            if (piece === "line" && (frames[i].line !== frames[i - 1].line || frames[i].stepping || frames[i - 1].stepping)) continue;
             // What the spring goes at its fastest (3.2 ways a second) in that time; this reads a frame before or after it moves.
             const seconds = Math.max(frames[i].t - frames[i - 1].t, i > 1 ? frames[i - 1].t - frames[i - 2].t : 0) / 1000;
             const step = Math.abs(values[i] - values[i - 1]);
@@ -294,7 +295,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     };
 
     goesSmoothly("one to the clip", await recorded("twoColumns"));
-    expect(await screenIs("youtube", 960, 480)).toBe(true);
+    expect(await screenIs("youtube", 960, 530)).toBe(true);
     expect(await until(inPlace)).toBe(true);
     goesSmoothly("the clip to one", await recorded("oneColumn"));
     expect(await screenIs("column", 600, 600)).toBe(true);
@@ -302,7 +303,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     // Both forms keep their own size, not the one that held the two on the way.
     expect(await screenIs("column", 600, 600)).toBe(true);
     await ctlOk("click", "[data-action=twoColumns]");
-    expect(await screenIs("youtube", 960, 480)).toBe(true);
+    expect(await screenIs("youtube", 960, 530)).toBe(true);
     expect((await state()).player?.status.status).toBe("playing");
     expect(sounds()).toHaveLength(1);
     expect(sounds()[0].toMs).toBeNull();
@@ -320,7 +321,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     // The choice stays for the next one that has a clip.
     await ctlOk("action", "previous");
     expect(await until(async () => (await state()).nowPlaying?.videoId === "lineaplay01" || (await ctl("action", "previous")).code !== 0)).toBe(true);
-    expect(await screenIs("youtube", 960, 480)).toBe(true);
+    expect(await screenIs("youtube", 960, 530)).toBe(true);
   }, TEST_LIMIT);
   afterAll(() => {
     lyrics?.stop();

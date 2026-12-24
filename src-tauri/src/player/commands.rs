@@ -2,12 +2,14 @@
 //! permission: the page is local and the app declares no ACL manifest of its own.
 use linea_core::playback::now_ms;
 use linea_core::player::{PlayerReport, PlayerState, QueueOp};
+use linea_core::youtube::home::HomeItem;
 use linea_core::youtube::{SearchResult, Searcher};
 use serde::Serialize;
 use tauri::{AppHandle, State};
 
 use super::window;
 use crate::app_state::AppContext;
+use crate::ytmusic::home::songs_of;
 use crate::ytmusic::Rect;
 
 /// Where the page frames the player, and which player it is.
@@ -123,6 +125,31 @@ pub fn player_choose(context: State<'_, AppContext>, result: SearchResult) -> Pl
 pub fn choose(context: &AppContext, result: SearchResult) -> PlayerState {
     set_mode(context, true);
     add_result(context, result, true, true)
+}
+
+/// A card of the Home is pressed: its song, or every song of its album, playlist or mix, plays in the YouTube mode. The
+/// error is a code: `network | changed | empty`. If something else was asked for while a list was read, that one plays on.
+#[tauri::command]
+pub async fn music_open(context: State<'_, AppContext>, item: HomeItem) -> Result<PlayerState, String> {
+    open_item(&context, item).await.map_err(str::to_string)
+}
+
+pub async fn open_item(context: &AppContext, item: HomeItem) -> Result<PlayerState, &'static str> {
+    let songs = match item.song() {
+        Ok(song) => vec![song],
+        Err(list) => {
+            let engine = context.engine.as_ref().ok_or("network")?;
+            let (opening, asked) = (context.home.opens_list(), context.player.wants().orders);
+            let songs = songs_of(engine, &list).await;
+            if !context.home.is_last(opening) || context.player.wants().orders != asked {
+                return Ok(context.player.state());
+            }
+            songs?
+        }
+    };
+    set_mode(context, true);
+    take_over(context);
+    Ok(context.player.play_all(songs))
 }
 
 #[tauri::command]

@@ -13,6 +13,9 @@ pub const READ_MS: u64 = 250;
 const UNANSWERED: u32 = 80;
 /// The same for one that is still opening: `NO_PLAYER_MS` of `reading.rs`.
 const NOT_OPEN: u32 = 160;
+/// A document at the page's address that answers this many reads in a row (3 s) with nothing of ours in it is not the
+/// page's: the system has its own for "no network" (WebKitGTK, WebView2). WKWebView has none: the page stays `Opening`.
+const NOT_OURS: u32 = 12;
 /// A page this silent (1 s) may be asleep: with nothing playing out of sight, the system stops its process.
 const QUIET: u32 = 4;
 /// How long a silent page has to wake up, once it is needed (5 s): it is opened anew after that.
@@ -39,6 +42,8 @@ pub enum Event {
     Ended,
     /// Somebody is about to ask for a song: the page opens now, with nobody waiting for it yet.
     Prepare,
+    /// Who asked for the page, with no song, waits for it no more: it goes, unless it came up or somebody else wants it.
+    GivenUp,
     /// The player started to wait for the page (`Wants::awaits`).
     Awaited,
     /// Linea's window is in view again.
@@ -119,6 +124,8 @@ enum Happens {
     Spoke,
     /// It has been silent for as long as [`silence`] lets it.
     Silent,
+    /// What is at its address is not the page ([`NOT_OURS`]).
+    Strange,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,7 +165,7 @@ fn what(page: Page, happens: Happens) -> Do {
     use Page::{Asleep, Away, Called, Opening, Ready, Rising};
     match (happens, page) {
         (Wanted | Needed, Page::None) => Do::Open,
-        (Told | Document(_) | Ended | Spoke | Silent, Page::None) => Do::Nothing,
+        (Told | Document(_) | Ended | Spoke | Silent | Strange, Page::None) => Do::Nothing,
 
         (Wanted | Told | Needed, Opening | Away | Rising) => Do::Nothing,
         (Wanted | Told, Ready | Called) | (Told, Asleep) => Do::Tell,
@@ -181,6 +188,10 @@ fn what(page: Page, happens: Happens) -> Do {
         (Silent, Ready) => Do::Replace("ytmusic-crashed"),
         (Silent, Asleep) => Do::Nothing,
         (Silent, Called) => Do::OpenIfWanted,
+
+        // The network may be back already: one more try, and then it is said.
+        (Strange, Rising) => Do::Replace("ytmusic-offline"),
+        (Strange, Opening | Away | Ready | Asleep | Called) => Do::Nothing,
     }
 }
 
@@ -220,6 +231,8 @@ pub struct Driver {
     turn: u64,
     /// Ticks since the page last said anything.
     silent: u32,
+    /// Reads in a row that a page coming up answered with nothing of ours.
+    strange: u32,
     /// Its silence is no news: nothing was due of it ([`due`]) as it last spoke, or nobody has listened to it since.
     may_sleep: bool,
     ticked_ms: Option<u64>,
@@ -256,6 +269,7 @@ impl Driver {
             asked: None,
             turn: 0,
             silent: 0,
+            strange: 0,
             may_sleep: true,
             ticked_ms: None,
             last: None,
@@ -306,6 +320,11 @@ impl Driver {
             }
             Event::Ended => self.happens(Happens::Ended, None, now, &mut fx),
             Event::Prepare => self.happens(Happens::Needed, None, now, &mut fx),
+            // Coming up includes the system's own "no network" page, which has the address asked for (WebKitGTK).
+            Event::GivenUp => match self.page {
+                Page::Opening | Page::Away | Page::Rising if !self.wanted(now) => self.closes(&mut fx),
+                Page::None | Page::Opening | Page::Away | Page::Rising | Page::Ready | Page::Asleep | Page::Called => {}
+            },
             Event::Seen => self.looked_at(now, &mut fx),
             Event::Awaited if now.wants.awaits.is_some() => self.happens(Happens::Needed, None, now, &mut fx),
             Event::Awaited => {}
@@ -447,7 +466,7 @@ impl Driver {
         self.page = page;
         self.turn += 1;
         self.asked = None;
-        self.silent = 0;
+        (self.silent, self.strange) = (0, 0);
         self.playing_since = None;
     }
 
@@ -495,8 +514,14 @@ impl Driver {
 
     fn answer(&mut self, page: Option<Snapshot>, now: Now, fx: &mut Vec<Effect>) {
         let Some(asked) = self.asked.take() else { return };
-        let Some(page) = page else { return };
-        self.silent = 0;
+        let Some(page) = page else {
+            self.strange += 1;
+            if self.strange >= NOT_OURS {
+                self.happens(Happens::Strange, None, now, fx);
+            }
+            return;
+        };
+        (self.silent, self.strange) = (0, 0);
         self.may_sleep = !due(now);
         if page.ready {
             self.happens(Happens::Spoke, None, now, fx);
@@ -895,6 +920,16 @@ mod tests {
         let after: Vec<_> = (0..=NOT_OPEN).flat_map(|_| rig.tick()).collect();
         assert_eq!(after, [Effect::Close]);
         assert_eq!(rig.on(Event::Prepare), [Effect::Open]);
+        // Who asked for it may wait no more before that: it goes, but for one that came up, or that somebody else waits for.
+        assert_eq!(rig.on(Event::GivenUp), [Effect::Close]);
+        assert_eq!(rig.on(Event::Prepare), [Effect::Open]);
+        assert_eq!(rig.awaited(1), []);
+        assert_eq!(rig.on(Event::GivenUp), []);
+        rig.now.wants.awaits = None;
+        // With no network WebKitGTK has a page of its own, at the address that was asked for.
+        rig.document("https://music.youtube.com/");
+        assert_eq!(rig.on(Event::GivenUp), [Effect::Close]);
+        assert_eq!(Rig::ready().on(Event::GivenUp), []);
     }
 
     #[test]
@@ -908,6 +943,27 @@ mod tests {
             let failed = (0..=NOT_OPEN).find_map(|_| rig.tick().into_iter().find(|e| matches!(e, Effect::Fail(..))));
             assert_eq!(failed, Some(Effect::Fail(None, reason)));
         }
+    }
+
+    #[test]
+    fn with_no_network_the_systems_own_page_is_given_up_after_one_more_try() {
+        let mut rig = Rig::new();
+        let comes = |rig: &mut Rig| {
+            rig.document("https://music.youtube.com/");
+            (0..NOT_OURS).flat_map(|_| rig.reads(None)).collect::<Vec<_>>()
+        };
+        rig.awaited(1);
+        assert_eq!(comes(&mut rig), [Effect::Open]);
+        assert_eq!(comes(&mut rig), [Effect::Close, Effect::Fail(None, "ytmusic-offline")]);
+        // The network is back by the second one.
+        rig.awaited(2);
+        assert_eq!(comes(&mut rig), [Effect::Open]);
+        rig.document("https://music.youtube.com/");
+        assert_eq!(rig.reads(Some(idle())), [Effect::Ready(2)]);
+        // One that nobody waits for only goes.
+        let mut rig = Rig::new();
+        rig.on(Event::Prepare);
+        assert_eq!(comes(&mut rig), [Effect::Close]);
     }
 
     #[test]
@@ -1246,6 +1302,7 @@ mod tests {
             (Happens::Ended, [NO, DEAD, DEAD, DEAD, DEAD, DEAD, DEAD]),
             (Happens::Spoke, [NO, Do::Now(Ready), Do::Now(Ready), Do::Now(Ready), Do::Now(Ready), Do::Now(Ready), Do::Now(Ready)]),
             (Happens::Silent, [NO, OFF, ODD, ODD, DEAD, NO, Do::OpenIfWanted]),
+            (Happens::Strange, [NO, NO, NO, Do::Replace("ytmusic-offline"), NO, NO, NO]),
         ];
         for (happens, row) in table {
             for (page, expected) in states.into_iter().zip(row) {
@@ -1277,6 +1334,7 @@ mod tests {
             Event::Document(url("https://ads.example/offer")),
             Event::Ended,
             Event::Prepare,
+            Event::GivenUp,
             Event::Awaited,
             Event::Seen,
             Event::Tick,

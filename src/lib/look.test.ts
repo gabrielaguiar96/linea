@@ -27,7 +27,7 @@ import {
 
 describe("look", () => {
   test("lyric_sizes_at_their_reference_widths", () => {
-    expect([lyricFontPx("column", 380), lyricFontPx("youtubeStack", 324), lyricFontPx("youtubeBelow", 520)]).toEqual([30, 28, 24]);
+    expect([lyricFontPx("column", 380), lyricFontPx("youtubeBelow", 520)]).toEqual([30, 24]);
   });
 
   test("it_grows_with_the_width_up_to_40_and_never_below_24", () => {

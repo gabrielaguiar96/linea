@@ -10,7 +10,7 @@ const said = ({ width, height }: Size) => `${width}x${height}`;
 
 const COLUMN = size(600, 600);
 const BAR = size(600, 70);
-const OPEN = size(960, 480);
+const OPEN = size(960, 530);
 const ROOM = size(3000, 2000);
 
 /** The window read at `at`, with no drag, on a screen that holds any window, unless said. */

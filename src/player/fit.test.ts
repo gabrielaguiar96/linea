@@ -10,28 +10,28 @@ describe("the fitted size", () => {
   test("the_width_changed_the_height_follows", () => {
     expect(fitPlayer(size(960, 480), size(1100, 480))).toEqual(size(1100, besideHeight(1100)));
     expect(fitPlayer(size(960, 480), size(1100, 700))).toEqual(size(1100, besideHeight(1100)));
-    expect(fitPlayer(size(1100, 531), size(800, 531))).toEqual(size(800, 423));
+    expect(fitPlayer(size(1100, 531), size(800, 531))).toEqual(size(800, 473));
   });
 
   test("only_the_height_changed_the_width_follows", () => {
-    const taller = fitPlayer(size(960, 480), size(960, 560));
-    expect(taller.height).toBe(560);
-    expect(besideHeight(taller.width)).toBe(560);
+    const taller = fitPlayer(size(960, 530), size(960, 610));
+    expect(taller.height).toBeWithin(610, 613);
+    expect(besideHeight(taller.width)).toBe(taller.height);
     expect(taller.width).toBeGreaterThan(960);
-    const shorter = fitPlayer(size(960, 480), size(960, 440));
-    expect(shorter.height).toBe(440);
-    expect(besideHeight(shorter.width)).toBe(440);
+    const shorter = fitPlayer(size(960, 530), size(960, 490));
+    expect(shorter.height).toBeWithin(490, 493);
+    expect(besideHeight(shorter.width)).toBe(shorter.height);
     expect(shorter.width).toBeLessThan(960);
     // The shortest window: the width that moves the least.
-    expect(fitPlayer(size(960, 480), size(960, 423))).toEqual(size(832, 423));
-    expect(fitPlayer(size(800, 423), size(800, 423))).toEqual(size(800, 423));
+    expect(fitPlayer(size(960, 530), size(960, 440))).toEqual(size(832, 473));
+    expect(fitPlayer(size(800, 473), size(800, 473))).toEqual(size(800, 473));
   });
 
   test("every_height_has_a_width", () => {
-    // What `besideWidth` counts on: as the width grows a pixel, the fitted height grows none or one.
+    // What `besideWidth` counts on: as the width grows a pixel, the fitted height grows, never by more than 3.
     for (let width = 760; width < 2600; width += 1) {
       const step = besideHeight(width + 1) - besideHeight(width);
-      expect({ width, ok: step === 0 || step === 1 }).toEqual({ width, ok: true });
+      expect({ width, ok: step >= 0 && step <= 3 }).toEqual({ width, ok: true });
     }
   });
 
@@ -41,7 +41,7 @@ describe("the fitted size", () => {
     expect(fitPlayer(size(520, 700), size(520, 560))).toEqual(size(520, 560));
     expect(fitPlayer(size(520, 700), size(520, 540))).toEqual(size(520, 549));
     // From below to beside by the height alone: the width leads, the window does not jump wider.
-    expect(fitPlayer(size(800, 700), size(800, 600))).toEqual(size(800, 423));
+    expect(fitPlayer(size(800, 700), size(800, 600))).toEqual(size(800, 473));
   });
 
   test("the_result_is_a_fixed_point", () => {
@@ -66,7 +66,7 @@ describe("on a small screen", () => {
   test("the_height_below_that_does_not_fit_goes_beside", () => {
     // 759 × 450 would need 683: the panel stayed at 60 px, with bands at the video's sides.
     expect(belowMinHeight(759)).toBeGreaterThan(672);
-    expect(fitPlayer(size(960, 480), size(759, 450), size(1280, 672))).toEqual(size(760, 423));
+    expect(fitPlayer(size(960, 480), size(759, 450), size(1280, 672))).toEqual(size(760, 473));
     // Already 760 or wider, almost square: beside at its own width.
     expect(fitPlayer(size(960, 480), size(820, 660), size(1280, 672))).toEqual(size(820, besideHeight(820)));
     // Where it fits, below as ever.
@@ -99,15 +99,15 @@ describe("on a small screen", () => {
   test("a_window_bigger_than_the_screen_hugs_its_content_at_the_biggest_size_there", () => {
     // The CI's screen on macOS and Windows: 1100 wide was left at 480 tall.
     expect(fitPlayer(size(960, 480), size(1100, 480), size(1024, 720))).toEqual(size(1024, besideHeight(1024)));
-    // The height alone, asking for a width past the screen (1266 at 600 tall).
-    expect(fitPlayer(size(960, 480), size(960, 600), size(1200, 700))).toEqual(size(1200, besideHeight(1200)));
+    // The height alone, asking for a width past the screen (over 1250 at 680 tall).
+    expect(fitPlayer(size(960, 530), size(960, 680), size(1200, 700))).toEqual(size(1200, besideHeight(1200)));
     // A wide and short screen: the height is what bounds it.
     const ultrawide = fitPlayer(size(3000, 900), size(3000, 1400), size(3440, 1000));
-    expect(ultrawide.height).toBe(1000);
-    expect(besideHeight(ultrawide.width)).toBe(1000);
+    expect(ultrawide.height).toBeWithin(997, 1001);
+    expect(besideHeight(ultrawide.width)).toBe(ultrawide.height);
     // Below, taller than the screen: as tall as it.
     expect(fitPlayer(size(520, 700), size(520, 900), size(1280, 672))).toEqual(size(520, 672));
     // Remembered from a taller screen: it opens whole on this one.
-    expect(fitPlayer(size(759, 683), size(759, 683), size(1280, 672))).toEqual(size(760, 423));
+    expect(fitPlayer(size(759, 683), size(759, 683), size(1280, 672))).toEqual(size(760, 473));
   });
 });

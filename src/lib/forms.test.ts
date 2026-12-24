@@ -53,22 +53,22 @@ describe("the window's forms", () => {
     let settings: WindowSettings = { ...FIRST_SETTINGS };
     expect(sizeOf("one", "cover", settings, ROOM)).toEqual({ width: 600, height: 600 });
     expect(sizeOf("two", "cover", settings, ROOM)).toEqual({ width: 820, height: 560 });
-    expect(sizeOf("two", "clip", settings, ROOM)).toEqual({ width: 960, height: 480 });
+    expect(sizeOf("two", "clip", settings, ROOM)).toEqual({ width: 960, height: 530 });
     settings = kept(settings, { width: 420.4, height: 700 }, "clip");
     expect(settings.twoColumns).toBe(false);
     settings = kept(settings, { width: 900, height: 600 }, "cover");
-    settings = kept(settings, { width: 1100, height: 531 }, "clip");
-    expect(settings).toMatchObject({ twoColumns: true, lastColumnSize: [420, 700], lastWideSize: [900, 600], lastPlayerSize: [1100, 531] });
+    settings = kept(settings, { width: 1100, height: 595 }, "clip");
+    expect(settings).toMatchObject({ twoColumns: true, lastColumnSize: [420, 700], lastWideSize: [900, 600], lastPlayerSize: [1100, 595] });
     expect(kept(settings, { width: 420, height: 70 }, "cover")).toEqual(settings);
     expect(sizeOf("one", "clip", settings, ROOM)).toEqual({ width: 420, height: 700 });
     expect(sizeOf("two", "cover", settings, ROOM)).toEqual({ width: 900, height: 600 });
-    expect(sizeOf("two", "clip", settings, ROOM)).toEqual({ width: 1100, height: 531 });
+    expect(sizeOf("two", "clip", settings, ROOM)).toEqual({ width: 1100, height: 595 });
   });
 
   test("the_clips_window_is_two_columns_and_whole_on_the_screen", () => {
     const at = (lastPlayerSize: [number, number], room = ROOM) => sizeOf("two", "clip", { ...FIRST_SETTINGS, lastPlayerSize }, room);
-    expect(at([960, 600])).toEqual({ width: 960, height: 480 });
+    expect(at([960, 600])).toEqual({ width: 960, height: 530 });
     expect(at([320, 54]).width).toBe(640);
-    expect(at([759, 683], { width: 1280, height: 672 })).toEqual({ width: 760, height: 423 });
+    expect(at([759, 683], { width: 1280, height: 672 })).toEqual({ width: 760, height: 473 });
   });
 });

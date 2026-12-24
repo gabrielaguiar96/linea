@@ -20,7 +20,7 @@ const asked = (surface: PlayingSurface, width: number, height: number, more: Par
 const FORMS = {
   column: asked("column", 600, 600),
   wide: asked("wide", 820, 560),
-  youtube: asked("youtube", 960, 480),
+  youtube: asked("youtube", 960, 530),
   bar: asked("bar", 600, DOCK_DEFAULT_HEIGHT),
 };
 
@@ -58,13 +58,15 @@ describe("where the pieces are", () => {
     }
   });
 
-  test("the column's block and the clip's strip are where their drawings put them", () => {
+  test("the column's block and the controls under the clip are where their drawings put them", () => {
     const column = placesOf(FORMS.column).at;
     expect([column.progressX, column.progressY, column.progressW]).toEqual([20, 517, 560]);
     expect([column.transportX, column.transportY]).toEqual([300, 566]);
     const clip = placesOf(FORMS.youtube).at;
     expect([clip.coverX, clip.coverY, clip.coverW, clip.coverH]).toEqual([16, 48, 582, 327]);
-    expect([clip.progressX, clip.progressY]).toEqual([16, 435]);
+    // Under the clip as under the cover: the title, the progress and the transport in the middle.
+    expect([clip.progressX, clip.progressY]).toEqual([16, 445]);
+    expect(clip.transportX).toBe(16 + 582 / 2);
   });
 
   test("a wide window with no room for its cover is a column", () => {

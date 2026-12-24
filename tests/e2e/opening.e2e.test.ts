@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
 import { COMPACT_DEBOUNCE_MS, COMPACT_SIZES, STATE_TICK_MS } from "../../src/lib/autoCompact";
+import { HOME_SIZE } from "../../src/home/home";
 import { DOCK_DEFAULT_HEIGHT } from "../../src/lib/dock";
 import { PLAYER_DEFAULT_SIZE, besideHeight } from "../../src/player/layout";
 import { STRINGS } from "../../src/lib/i18n";
@@ -156,17 +157,17 @@ describe.skipIf(!chosen)("the opening", () => {
   });
   afterEach(async () => {
     for (const app of apps.splice(0)) await app.stop();
-  });
+  }, HANG);
   afterAll(() => {
     fake?.stop();
     page?.stop();
   });
 
-  test("nothing_playing_opens_small_and_grows_when_lyrics_come", async () => {
+  test("nothing_playing_opens_at_home_and_lyrics_take_the_window_back", async () => {
     const app = start();
-    await opensAt(app, "nothing playing", COMPACT_SIZES.idle);
-    expect(await surface(app)).toBe("idle");
-    // The size to go back to is the one before the mini-player, never its own.
+    await opensAt(app, "nothing playing", HOME_SIZE);
+    expect(await surface(app)).toBe("home");
+    // The size to go back to is the one before Home, never its own.
     await plays(app, THE_CURE);
     expect(await sizeIs(app, TALL)).toBe(true);
   }, 2 * HANG);
@@ -242,7 +243,7 @@ describe.skipIf(!chosen)("the opening", () => {
     expect(await until(async () => ((await app.ctl("hold")).output as { resizeHeld: boolean } | null)?.resizeHeld === true)).toBe(true);
     expect((await app.look())?.visible).toBe(false);
     expect((await app.ctl("hold", "--end")).code).toBe(0);
-    await opensAt(app, "asked for early", COMPACT_SIZES.idle);
+    await opensAt(app, "asked for early", HOME_SIZE);
   }, 2 * HANG);
 
   test("what_comes_while_the_first_size_lands_is_the_first_screen", async () => {
@@ -269,7 +270,7 @@ describe.skipIf(!chosen)("the opening", () => {
 
   test("a_window_that_grows_out_of_sight_comes_back_whole_on_its_screen", async () => {
     const app = start();
-    await opensAt(app, "nothing playing, then hidden", COMPACT_SIZES.idle);
+    await opensAt(app, "nothing playing, then hidden", HOME_SIZE);
     const evaluate = async (expression: string) => ((await app.ctl("eval", expression)).output as { value?: string } | null)?.value ?? "";
     const sides = async () => {
       const { window, area } = await placedOnScreen(evaluate);

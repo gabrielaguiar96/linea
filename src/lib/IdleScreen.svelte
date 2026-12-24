@@ -10,7 +10,7 @@
    * (`IDLE.background`), which is the window's (`FloatingPanel`'s), so the bar's search keeps it. The
    * top bar over it has ✕, –, the queue and the search (`App` gives no "dock" here).
    */
-  let { onOpenPlayer }: { onOpenPlayer: () => void } = $props();
+  let { onOpenPlayer, home = false }: { onOpenPlayer: () => void; /** The pill leads to Linea's Home, not to its player. */ home?: boolean } = $props();
 </script>
 
 <div class="idle" style:padding="{TOP_BAR.height + IDLE.top}px {IDLE.sideX}px 0" data-tauri-drag-region>
@@ -26,8 +26,8 @@
   </p>
   <!-- No drag region on the button: the drag would swallow the click. -->
   <button type="button" class="idle__player" style:margin-top="{IDLE.buttonGap}px" style:height="{IDLE.button}px" data-action="openPlayer" onclick={onOpenPlayer}>
-    <YouTubeMark />
-    <span data-contrast="control">{t("openPlayer")}</span>
+    {#if !home}<YouTubeMark />{/if}
+    <span data-contrast="control">{t(home ? "openHome" : "openPlayer")}</span>
   </button>
 </div>
 

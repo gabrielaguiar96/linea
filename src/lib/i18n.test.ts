@@ -17,7 +17,7 @@ describe("i18n", () => {
   test("i18n_has_every_key_in_both_languages", () => {
     const en = Object.keys(STRINGS.en).sort();
     // The YouTube mode's strings (plan 5, Tasks 6 and 9).
-    for (const key of ["openPlayer", "oneColumn", "twoColumns", "viewMusic", "viewVideo", "hideWindow", "tabLyrics", "tabQueue", "tabSearch", "addToQueue", "youtubeVideo", "unplayableEmbedBlocked", "minimize", "upNext", "videoBadge", "songBadge", "clearSearch"]) {
+    for (const key of ["openPlayer", "oneColumn", "twoColumns", "viewMusic", "viewVideo", "hideWindow", "tabQueue", "tabSearch", "addToQueue", "youtubeVideo", "unplayableEmbedBlocked", "minimize", "upNext", "videoBadge", "songBadge", "clearSearch"]) {
       expect(en).toContain(key);
     }
     // The API key's strings went with the key (the 🔍 searches YouTube Music only).

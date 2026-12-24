@@ -1,10 +1,8 @@
 <!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/ChromeBar.svelte (✕ esconde, — minimiza; à direita, o "sair do modo YouTube" ou o "dock" da janela comum, e as abas que trocam o painel entre letra, fila e busca (o ⚙ da chave saiu com a opção da chave), e a janela comum tem a fila e a 🔍; sem recado, marca de serviço, "Tocar no Linea", spinner nem auto-hide do dock; no redesenho, ícones de traço sem bolhas, numa barra de 48 px) -->
 <script lang="ts" module>
   import type { PlayerPanel } from "./panels.svelte";
-  /** The YouTube mode's tabs: ♫ ≡, then 🔍. */
-  export const PLAYER_GROUPS: PlayerPanel[][] = [["lyrics", "queue"], ["search"]];
-  /** The regular window's: ≡, then 🔍 (its lyrics are the window itself, so no ♫). */
-  export const REGULAR_GROUPS: PlayerPanel[][] = [["queue"], ["search"]];
+  /** The panels that take the lyrics' place, each a button that opens it and puts the lyrics back: ≡ and 🔍. */
+  const GROUPS: Exclude<PlayerPanel, "lyrics">[][] = [["queue"], ["search"]];
 </script>
 
 <script lang="ts">
@@ -32,21 +30,20 @@
     onPanel,
     onHide,
     onMinimize,
+    onHome,
     forms = null,
-    groups = PLAYER_GROUPS,
   }: {
     panel: PlayerPanel;
     onPanel: (panel: PlayerPanel) => void;
     onHide: () => void;
     onMinimize: () => void;
+    /** To Linea's Home, with the music going on; none where it is already. */
+    onHome?: () => void;
     /** The window's forms and what the song shows (`FormButtons`); none with nothing playing. */
     forms?: FormButtons | null;
-    /** The tabs, in order (one group per old bubble). */
-    groups?: PlayerPanel[][];
   } = $props();
 
-  const TABS: Record<PlayerPanel, { icon: "lyrics" | "queue" | "search"; label: () => string }> = {
-    lyrics: { icon: "lyrics", label: () => t("tabLyrics") },
+  const TABS: Record<Exclude<PlayerPanel, "lyrics">, { icon: "queue" | "search"; label: () => string }> = {
     queue: { icon: "queue", label: () => t("tabQueue") },
     search: { icon: "search", label: () => t("tabSearch") },
   };
@@ -79,6 +76,12 @@
       <button class="btn" type="button" onclick={onMinimize} aria-label={t("minimize")} title={t("minimize")} data-action="minimize">
         <StrokeIcon name="minimize" contrast="control" />
       </button>
+      {#if onHome}
+        <!-- Apart from the window's own two, as drawn (38 px centre to centre). -->
+        <button class="btn" type="button" onclick={onHome} aria-label={t("home")} title={t("home")} data-action="home" style:margin-inline-start="8px">
+          <StrokeIcon name="home" contrast="control" />
+        </button>
+      {/if}
     </div>
 
     <div class="spacer" data-tauri-drag-region></div>
@@ -107,7 +110,7 @@
           <StrokeIcon name={FORMS[form].icon} contrast="control" />
         </button>
       {/each}
-      {#each groups as group (group[0])}
+      {#each GROUPS as group (group[0])}
         <div class="group" role="tablist">
           {#each group.map((id) => ({ id, icon: TABS[id].icon, label: TABS[id].label() })) as tab (tab.id)}
             <button
@@ -188,6 +191,15 @@
     outline-offset: 1px;
   }
 
+  /* Too narrow for all of it: the two columns' button and the tabs come first. */
+  .bar {
+    container-type: inline-size;
+  }
+  @container (max-width: 400px) {
+    .views {
+      display: none !important;
+    }
+  }
   .views {
     display: flex;
     flex: none;
