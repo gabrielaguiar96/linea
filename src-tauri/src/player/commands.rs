@@ -8,6 +8,7 @@ use tauri::{AppHandle, State};
 
 use super::window;
 use crate::app_state::AppContext;
+use crate::settings::PlayerView;
 use crate::ytmusic::home::songs_of;
 use crate::ytmusic::Kept;
 
@@ -106,6 +107,13 @@ pub fn player_choose(context: State<'_, AppContext>, result: SearchResult) -> Pl
 pub fn choose(context: &AppContext, result: SearchResult) -> PlayerState {
     set_mode(context, true);
     add_result(context, result, true, true)
+}
+
+/// Music | Video is pressed: the current song goes on in that recording, even with the same choice again. Which one the next
+/// run starts with is a setting (`set_settings`).
+#[tauri::command]
+pub fn player_recording(context: State<'_, AppContext>, view: PlayerView) {
+    context.player.press_recording(view.recording());
 }
 
 /// A card of the Home is pressed: its song, or every song of its album, playlist or mix, plays in the YouTube mode. The

@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::intent::{Intent, Wait};
 use super::same_line::{same_line, HeardLines, InBoth};
-use super::{error_rule, ErrorRule, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, QueueItem, QueueOp, RadioRequest, RadioStatus, ReportedState, Wants};
+use super::{error_rule, ErrorRule, PairsRequest, PlayerCommand, PlayerReport, PlayerState, PlayerStatus, Queue, QueueItem, QueueOp, RadioRequest, RadioStatus, ReportedState, Wants};
 use crate::playback::{advanced_ms, now_ms, NowPlaying, NowPlayingSource, PlaybackAction};
 use crate::youtube::{Pair, ResultKind, Segment};
 
@@ -32,6 +32,8 @@ pub const RADIO_LOW: usize = 5;
 pub const RADIO_BATCH: usize = 25;
 /// How long after a radio with no answer the same one is asked for again.
 pub const RADIO_RETRY_MS: u64 = 30_000;
+/// The most songs of one [`PairsRequest`]: a radio and most lists whole. The page was answered 200 at once (measured).
+pub const PAIRS_BATCH: usize = 100;
 
 /// This many songs marked unplayable with none playing in between stop the queue: it is not the songs,
 /// and with autoplay the queue would go on through marked songs for ever.
@@ -54,6 +56,14 @@ enum RadioOutcome {
     Loading,
     Empty,
     Failed { retry_at_ms: u64 },
+}
+
+/// The last other recordings asked for: the request's id and its videos. With `retry_at_ms` nothing came, and they are asked
+/// for again from then on; without, the answer is on its way.
+struct PairsAsk {
+    id: u64,
+    video_ids: Vec<String>,
+    retry_at_ms: Option<u64>,
 }
 
 /// Everything the player knows, behind its one `Mutex`.
@@ -114,6 +124,13 @@ struct Inner {
     waited: Option<u64>,
     /// Which recording of a song plays, when it has both ([`YouTubePlayer::set_recording`]).
     recording: Option<ResultKind>,
+    /// The person chose the other recording over an ad: the song turns to it after the ad.
+    turns_after_ad: bool,
+    pairs: Option<PairsAsk>,
+    /// The `id` of the last [`PairsRequest`] (0 before any).
+    pairs_requests: u64,
+    /// The videos YouTube Music gave no other recording of, in this run.
+    alone: HashSet<String>,
     /// The lines of a song heard in both of its recordings ([`YouTubePlayer::heard`]).
     heard: Option<HeardLines>,
 }
@@ -183,6 +200,7 @@ impl Inner {
         self.ends = 0;
         self.leaving_end = None;
         self.sought = None;
+        self.turns_after_ad = false;
         if let PlayerCommand::Load { load_id, .. } = &mut load {
             *load_id = self.loads;
         }
@@ -341,7 +359,9 @@ impl Inner {
     /// ad. One that ended waits at the other's start, and after a failure too only a play goes on.
     fn turn(&mut self, fx: &mut Effects) {
         let current = self.queue.current.and_then(|index| self.queue.items.get(index));
-        if self.ad || !current.is_some_and(|item| item.has(self.recording)) {
+        let has = current.is_some_and(|item| item.has(self.recording));
+        self.turns_after_ad = self.ad && has;
+        if self.ad || !has {
             return;
         }
         let (held, plays) = (self.last.is_some(), self.plays());
@@ -359,6 +379,18 @@ impl Inner {
             self.hold(fx.now);
         }
         self.save(fx);
+    }
+
+    /// `kind` is the recording chosen: the current song goes on in it, and the next ones start in it.
+    fn choose(&mut self, kind: ResultKind, fx: &mut Effects) {
+        self.recording = Some(kind);
+        self.marks = 0;
+        // A mark was of the recording there was.
+        let current = self.queue.current;
+        for (_, item) in self.queue.items.iter_mut().enumerate().filter(|(at, item)| Some(*at) != current && item.unplayable.is_some()) {
+            item.turn_to(Some(kind));
+        }
+        self.turn(fx);
     }
 
     /// Loads the current item from where the queue says it is; `held`: the player had a clock.
@@ -604,6 +636,10 @@ impl YouTubePlayer {
             restored_at_ms: None,
             saved_at_ms: 0,
             recording: None,
+            turns_after_ad: false,
+            pairs: None,
+            pairs_requests: 0,
+            alone: HashSet::new(),
             heard: None,
         };
         Self { inner: Mutex::new(inner), outbox: Mutex::default(), writing: Mutex::default(), sink, persist, waits: Arc::new(|| {}), clock: Arc::new(now_ms) }
@@ -762,15 +798,18 @@ impl YouTubePlayer {
     /// its end. The same choice again changes nothing.
     pub fn set_recording(&self, kind: ResultKind) -> PlayerState {
         self.step(|inner, fx| {
-            if inner.recording.replace(kind) != Some(kind) {
-                inner.marks = 0;
-                // A mark was of the recording there was.
-                let current = inner.queue.current;
-                for (_, item) in inner.queue.items.iter_mut().enumerate().filter(|(at, item)| Some(*at) != current && item.unplayable.is_some()) {
-                    item.turn_to(Some(kind));
-                }
-                inner.turn(fx);
+            if inner.recording != Some(kind) {
+                inner.choose(kind, fx);
             }
+            inner.state()
+        })
+    }
+
+    /// The person pressed the button of `kind`: as [`set_recording`](Self::set_recording), and the same choice again turns
+    /// a current song that plays in the other one, whose pair came after it began ([`pairs`](Self::pairs)).
+    pub fn press_recording(&self, kind: ResultKind) -> PlayerState {
+        self.step(|inner, fx| {
+            inner.choose(kind, fx);
             inner.state()
         })
     }
@@ -852,6 +891,69 @@ impl YouTubePlayer {
             inner.save(fx);
             if inner.status == PlayerStatus::Ended {
                 inner.advance(fx);
+            }
+        });
+    }
+
+    /// The songs whose other recording ([`QueueItem::pair`]) is not known, asked for once: with the mode open and its player
+    /// ready, the current one and the ones after it, at most [`PAIRS_BATCH`] at a time. The app asks this at every tick it
+    /// has an account in, for YouTube Music gives pairs to accounts alone, and answers with [`pairs`](Self::pairs) and the
+    /// request's `id`, an `Err` included. After no answer they are asked for again, [`RADIO_RETRY_MS`] later.
+    pub fn take_pairs_request(&self) -> Option<PairsRequest> {
+        self.step(|inner, fx| {
+            let waits = inner.pairs.as_ref().is_some_and(|asked| asked.retry_at_ms.is_none_or(|at_ms| fx.now < at_ms));
+            if !inner.shown || !inner.frame_ready || waits {
+                return None;
+            }
+            let mut video_ids: Vec<String> = Vec::new();
+            for item in inner.queue.items.iter().skip(inner.queue.current.unwrap_or(0)) {
+                if item.pair.is_none() && !inner.alone.contains(&item.video_id) && !video_ids.contains(&item.video_id) {
+                    video_ids.push(item.video_id.clone());
+                    if video_ids.len() == PAIRS_BATCH {
+                        break;
+                    }
+                }
+            }
+            if video_ids.is_empty() {
+                return None;
+            }
+            inner.pairs_requests += 1;
+            let id = inner.pairs_requests;
+            inner.pairs = Some(PairsAsk { id, video_ids: video_ids.clone(), retry_at_ms: None });
+            Some(PairsRequest { id, video_ids })
+        })
+    }
+
+    /// The answer to the request `id` of [`take_pairs_request`](Self::take_pairs_request): the same songs, each with its
+    /// other recording when it has one. They are only known now: what plays goes on as it is, whatever the choice, and the
+    /// next songs start in the one chosen.
+    pub fn pairs(&self, id: u64, answer: Result<Vec<QueueItem>, ()>) {
+        self.step(|inner, fx| {
+            let Some(asked) = inner.pairs.take_if(|asked| asked.id == id && asked.retry_at_ms.is_none()) else { return };
+            let Ok(came) = answer else {
+                inner.pairs = Some(PairsAsk { retry_at_ms: Some(fx.now + RADIO_RETRY_MS), ..asked });
+                return;
+            };
+            let mut filled = false;
+            for video_id in asked.video_ids {
+                // YouTube Music may give a clip as the other recording of its song.
+                let pair = came.iter().find(|item| item.pair.is_some() && item.is(&video_id)).cloned().and_then(|mut item| {
+                    if item.video_id != video_id {
+                        item.turn();
+                    }
+                    item.pair
+                });
+                let Some(pair) = pair else {
+                    inner.alone.insert(video_id);
+                    continue;
+                };
+                for item in inner.queue.items.iter_mut().filter(|item| item.pair.is_none() && item.video_id == video_id) {
+                    item.pair = Some(pair.clone());
+                    filled = true;
+                }
+            }
+            if filled {
+                inner.save(fx);
             }
         });
     }
@@ -968,7 +1070,9 @@ impl YouTubePlayer {
                         && report.position_at_ms >= last.position_at_ms + STALL_GAP_MS
                 }));
             inner.last = Some(report);
-            inner.turn(fx); // what an ad held back
+            if inner.turns_after_ad {
+                inner.turn(fx);
+            }
         })
     }
 
