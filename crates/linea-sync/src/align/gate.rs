@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use regex::Regex;
-use super::sections::{agrees, split, Section, Voice};
+use super::anchors::may_be;
+use super::sections::{agrees, split, word_numbers, Section, Voice, AGREE_MS};
 use super::tokenize::fold;
 use super::{js_round, Anchor, Gate, HeardAudio, LyricLine};
 
@@ -147,6 +148,51 @@ fn stay_as_shown(
     }
 }
 
+/// Until the whole track was transcribed, lines leave where they are `shown` only for a place that explains
+/// something heard that the shown one does not: a verse the lyrics repeat explains two places as well, and
+/// the one on the screen stays. Each run of lines of one section that would move is a choice of its own, so
+/// a scene still moves the lines after it, and only them.
+fn keep_unless_better(
+    offsets: &mut [i64],
+    shown: &[Option<u64>],
+    lines: &[LyricLine],
+    points: &[&Anchor],
+    sections: &[Section],
+    voice: &Voice,
+) {
+    if voice.whole() {
+        return;
+    }
+    let at = |i: usize| shown.get(i).copied().flatten().map(|t| t as i64);
+    let old: Vec<Option<i64>> = (0..lines.len()).map(|i| Some(at(i)? - lines[i].timestamp_ms? as i64)).collect();
+    let moves = |i: usize, offsets: &[i64]| old[i].map(|old| (offsets[i] - old).abs() >= AGREE_MS);
+    if !(0..lines.len()).any(|i| moves(i, offsets) == Some(true)) {
+        return;
+    }
+    let words = word_numbers(lines);
+    // Whether a line with the words of the anchor's starts, as shown, where the anchor was heard.
+    let explained = |a: &Anchor| {
+        let there = |i: usize| at(i).is_some_and(|t| (t - a.audio_ms as i64).abs() < AGREE_MS);
+        (0..lines.len()).any(|i| there(i) && may_be(&words[a.line], &words[i]))
+    };
+    // A line on top of the one before it is shown at no place of its own.
+    let piled = |i: usize| i > 0 && at(i).is_some() && at(i) == at(i - 1) && lines[i].timestamp_ms > lines[i - 1].timestamp_ms;
+    for section in sections {
+        let mut next = section.lines.start;
+        while let Some(first) = (next..section.lines.end).find(|&i| moves(i, offsets) == Some(true)) {
+            next = (first..section.lines.end).find(|&i| moves(i, offsets) == Some(false)).unwrap_or(section.lines.end);
+            let own: Vec<&Anchor> = points.iter().copied().filter(|a| (first..next).contains(&a.line)).collect();
+            let only_new = own.iter().any(|a| agrees(a, offsets[a.line]) && !explained(a));
+            // Lines nothing was heard of have no tie to keep: they go with the ones around them.
+            if !own.is_empty() && !only_new && !(first..next).any(piled) {
+                for i in first..next {
+                    offsets[i] = old[i].unwrap_or(offsets[i]);
+                }
+            }
+        }
+    }
+}
+
 /// The time of each line in the audio. The lyrics are split in sections of one offset each
 /// ([`split`]: a clip with inserted scenes or cuts has more than one), and nothing crosses from one
 /// section to another. Inside a section every line takes the gate offset of the section's anchors
@@ -156,8 +202,9 @@ fn stay_as_shown(
 /// surroundings trust and neither does the whole song. Lines without a timestamp stay `None`; the
 /// times never decrease. Anchors of lines `lines` does not have are ignored.
 ///
-/// `shown` is the last answer for these lines, if there was one: where the audio that would tell
-/// where a section begins was not transcribed yet, the lines stay as they were.
+/// `shown` is the last answer for these lines, if there was one. Until the whole track was transcribed, it
+/// stays unless another place explains something heard that it does not ([`keep_unless_better`]), and where
+/// the audio that would tell where a section begins is still to come; then it changes nothing.
 pub fn line_times(lines: &[LyricLine], anchors: &[Anchor], audio: &HeardAudio, shown: Option<&[Option<u64>]>) -> Option<Vec<Option<u64>>> {
     let occurrences = occurrences(lines);
     let points = best_per_line(anchors, lines.len());
@@ -189,6 +236,7 @@ pub fn line_times(lines: &[LyricLine], anchors: &[Anchor], audio: &HeardAudio, s
         return None;
     }
     if let Some(shown) = shown {
+        keep_unless_better(&mut offsets, shown, lines, &points, &sections, &voice);
         stay_as_shown(&mut offsets, shown, lines, &points, &sections, &voice);
     }
     let mut previous: i64 = 0;

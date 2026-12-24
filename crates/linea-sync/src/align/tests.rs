@@ -900,3 +900,70 @@ fn a_chorus_another_line_explains_makes_no_section() {
         assert_near(&offsets_from(&lines, &anchors, &[], WHOLE), 0..lines.len(), 0);
     }
 }
+
+/// A verse of eight lines sung twice, at 10 s and, with one more word in each line, at 58 s, and four other
+/// lines after each.
+fn a_verse_sung_twice() -> Vec<LyricLine> {
+    let mut lines = lyrics(&(0..24).map(|i| (10_000 + 4_000 * i, if (12..20).contains(&i) { i - 12 } else { i } as usize)).collect::<Vec<_>>());
+    for (i, line) in lines[12..20].iter_mut().enumerate() {
+        line.text += &format!(" {}", made_up(100 + i)[0]);
+    }
+    lines
+}
+
+/// Each line `by(line)` ms after its LRC time.
+fn shown_by(lines: &[LyricLine], by: impl Fn(usize) -> u64) -> Vec<Option<u64>> {
+    lines.iter().enumerate().map(|(i, l)| l.timestamp_ms.map(|t| t + by(i))).collect()
+}
+
+fn offsets_after(lines: &[LyricLine], anchors: &[Anchor], covered: &[(u64, u64)], shown: &[Option<u64>]) -> Vec<i64> {
+    let audio = HeardAudio { duration_ms: 230_000, covered, ..Default::default() };
+    offsets(lines, &line_times(lines, anchors, &audio, Some(shown)).unwrap())
+}
+
+/// The second time was taken for the first: both are sung where it was heard, one as shown and one 48 s
+/// later.
+#[test]
+fn a_verse_that_explains_two_places_leaves_the_lines_as_shown() {
+    let lines = a_verse_sung_twice();
+    let covered: &[(u64, u64)] = &[(56_000, 120_000)];
+    let shown = shown_by(&lines, |_| 0);
+    let verse = anchors_at(&lines, |i| (i < 8).then_some(48_000));
+    assert_near(&offsets_after(&lines, &verse, covered, &shown), 0..24, 0);
+    // The line after it, heard after it, is one more, and only the other place has it.
+    let and_a_line = anchors_at(&lines, |i| (i < 9).then_some(48_000));
+    assert_near(&offsets_after(&lines, &and_a_line, covered, &shown), 0..24, 48_000);
+    // With the whole track heard, what was shown tells nothing.
+    assert_eq!(offsets_after(&lines, &verse, WHOLE, &shown), offsets_from(&lines, &verse, &[], WHOLE));
+}
+
+#[test]
+fn a_verse_after_a_scene_moves_only_what_is_after_it() {
+    // 30 s of a scene before the second time, which nothing sung as shown explains.
+    let lines = a_verse_sung_twice();
+    let anchors = anchors_at(&lines, |i| if i < 12 { Some(0) } else { (i < 20).then_some(30_000) });
+    let offsets = offsets_after(&lines, &anchors, &[(0, 124_000)], &shown_by(&lines, |_| 0));
+    assert_near(&offsets, 0..12, 0);
+    assert_near(&offsets, 12..24, 30_000);
+}
+
+/// The first answer had cut lines 8 to 11, all shown where line 7 is, and put a chorus sung twice one time
+/// too early: each line of it was heard where the other time is shown.
+#[test]
+fn lines_shown_one_on_top_of_the_other_hold_no_place() {
+    let lines = lyrics(&(0..20).map(|i| (4_000 + 4_000 * i, if i >= 16 { i - 4 } else { i } as usize)).collect::<Vec<_>>());
+    let shown: Vec<Option<u64>> = lines.iter().map(|l| l.timestamp_ms.map(|t| if t < 52_000 { t.min(32_000) } else { t - 16_000 })).collect();
+    let anchors = anchors_at(&lines, |i| (i < 8 || (12..16).contains(&i)).then_some(0));
+    assert_near(&offsets_after(&lines, &anchors, &[(0, 70_000)], &shown), 0..20, 0);
+}
+
+#[test]
+fn a_last_line_shown_in_the_silence_waits_for_the_sound() {
+    let (lines, words) = clip_that_ends_after_a_silence();
+    let shown = times_of(&lines, &words, &[(100_000, 200_000)]).unwrap();
+    let covered: &[(u64, u64)] = &[(100_000, 230_000)];
+    let words = heard_in(&words, covered);
+    let audio = HeardAudio { duration_ms: 230_000, covered, words: &words, quiet: THIRD_SCENE };
+    let times = line_times(&lines, &word_anchors(&lines, &words), &audio, Some(&shown)).unwrap();
+    assert_eq!((shown[24].map(|t| t / 1_000), times[24]), (Some(201), Some(206_000)));
+}
