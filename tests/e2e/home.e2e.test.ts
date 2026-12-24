@@ -15,7 +15,7 @@ import { lineaE2ELyrics } from "./lyrics-fake";
 import { okWith } from "./ctl-ok";
 
 const ctlOk = okWith((...argv: string[]) => run(argv, { port: Number(process.env.LINEA_CONTROL_PORT ?? 17900) }));
-type State = { positionMs: number | null; nowPlaying: { videoId?: string | null; title: string; artist: string } | null; artwork: { url: string | null }; lyrics: { status: string }; player: { queue: { videoId: string }[]; shown: boolean; ad: boolean; status: { status: string } } | null };
+type State = { positionMs: number | null; nowPlaying: { videoId?: string | null; title: string; artist: string } | null; artwork: { url: string | null }; lyrics: { status: string }; player: { queue: { videoId: string; pair?: { videoId: string } }[]; shown: boolean; ad: boolean; status: { status: string } } | null };
 const state = async () => (await ctlOk("state")) as State;
 const evaluate = async (expression: string) => ((await ctlOk("eval", expression)) as { value: string }).value;
 const surface = () => evaluate("document.getElementById('linea').dataset.surface");
@@ -33,6 +33,7 @@ const plays = (id: string) =>
     const now = await state();
     return now.nowPlaying?.videoId === id && now.player?.status.status === "playing";
   });
+type Box = { x: number; y: number; width: number; height: number };
 const log = () => {
   const file = join(process.env.LINEA_CACHE_DIR ?? "", "app.log");
   return existsSync(file) ? readFileSync(file, "utf8") : "";
@@ -43,7 +44,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
   let ytmusic: YtmusicFake;
   beforeAll(() => {
     const port = (name: string) => Number(new URL(process.env[name]!).port);
-    fakes.push(startLrclibFake(port("LINEA_LRCLIB_URL"), ["Linea player one", "Linea song one", "Linea ad before"].map((title) => lineaE2ELyrics(title, 20))));
+    fakes.push(startLrclibFake(port("LINEA_LRCLIB_URL"), ["Linea player one", "Linea song one", "Linea song two", "Linea ad before"].map((title) => lineaE2ELyrics(title, 20))));
     const youtube: YouTubeFake = startYouTubeFake(port("LINEA_INNERTUBE_URL"));
     ytmusic = startYtmusicFake(port("LINEA_YTMUSIC_URL"), {}, process.env.LINEA_INNERTUBE_URL);
     fakes.push(youtube, ytmusic);
@@ -87,7 +88,6 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await ctlOk("player", "add", "--id", "lineaadbef1", "--title", "Linea ad before", "--channel", "Linea E2E", "--duration", "20000");
     await ctlOk("player", "play", String((await state()).player!.queue.findIndex((item) => item.videoId === "lineaadbef1")));
     const kept = async () => JSON.parse(await evaluate("JSON.stringify((() => { const box = (at) => { const r = document.querySelector(at)?.getBoundingClientRect(); return r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null; }; return { ad: box('[data-ad-place]'), bar: box('[data-home-song]'), says: document.querySelector('[data-home-song]')?.innerText ?? '' }; })())")) as { ad: Box | null; bar: Box | null; says: string };
-    type Box = { x: number; y: number; width: number; height: number };
     const page = async () => ((await ctlOk("player", "page", "1")) as { at: Box }).at;
     await until("the ad in the corner", async () => {
       const [{ ad }, at] = [await kept(), await page()];
@@ -256,9 +256,13 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
   }, 120_000);
 
   test.if(shares)("a_song_goes_on_in_its_clip_and_back_from_the_same_point", async () => {
+    await until("the album", async () => (await evaluate(`String(document.querySelector('[data-home] section [aria-label$="Linea album"]') !== null)`)) === "true");
     await ctlOk("click", `[data-home] section [aria-label$="Linea album"]`);
+    // The test before leaves this same song playing: the album is the queue when its songs come with their clips.
+    const inAlbum = async () => (await state()).player!.queue.findIndex((item) => item.videoId === "lineasong02" && item.pair?.videoId === CLIPS.lineasong02);
+    await until("the album in the queue", async () => (await inAlbum()) >= 0);
     await plays("lineasong01");
-    await ctlOk("player", "play", String((await state()).player!.queue.findIndex((item) => item.videoId === "lineasong02")));
+    await ctlOk("player", "play", String(await inAlbum()));
     await plays("lineasong02");
     await until("a while of it", async () => ((await state()).positionMs ?? 0) > 3_000);
     const turns = async (view: string, id: string, openingMs: number) => {
@@ -270,11 +274,45 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
       expect((await state()).artwork.url).toEndWith("/yt3/lineasong02=w1200-h1200-l90-rj");
       expect(now).toBeGreaterThanOrEqual(from);
       expect(now - from).toBeLessThanOrEqual(Date.now() - at + 500);
+      // Heard, and nothing else with it.
+      expect(ytmusic.sounds().filter((sound) => sound.toMs === null).map((sound) => sound.videoId)).toEqual([id]);
       return (await state()).player!.queue.length;
     };
+    // The album left the page in its mode for songs, where it does not draw the video's place.
+    type Look = { mode: string; box: [number, number]; window: [number, number]; hiddenBy: string | null; opacity: number; frames: number; timeS: number; paused: boolean; at: Box };
+    const look = async () => (await ctlOk("player", "look")) as [Look, Look];
+    /** The clip is all of its place in the window, and moves. */
+    const clipShows = (form: string) =>
+      until(`the clip in ${form}`, async () => {
+        const [a, b] = await look();
+        const place = JSON.parse(await evaluate("JSON.stringify((() => { const r = document.querySelector('[data-yt-place]')?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height].map(Math.round) : null; })())")) as number[] | null;
+        const whole = b.box[0] === b.window[0] && b.box[1] === b.window[1] && place !== null && [b.at.x, b.at.y, b.at.width, b.at.height].every((v, i) => Math.abs(v - place[i]) <= 1);
+        return b.mode === "ATV_PREFERRED" && b.hiddenBy === null && b.opacity === 1 && whole && b.box[0] >= 300 && !b.paused && b.frames > a.frames && b.timeS > a.timeS;
+      });
     const songs = (await state()).player!.queue.length;
     expect(await turns("video", CLIPS.lineasong02, CLIP_OPENING_MS)).toBe(songs);
     expect((await state()).nowPlaying!.title).toBe("Linea song two");
+    await clipShows("two columns");
+    // Where there is no place for it the clip goes on out of sight, and it is there again after.
+    for (const [action, form] of [["oneColumn", "column"], ["dock", "bar"]] as const) {
+      await ctlOk("click", `[data-action=${action}]`);
+      await until(form, async () => (await surface()) === form);
+      const [a, b] = await look();
+      expect([b.at.x < -1000, b.paused, b.timeS > a.timeS]).toEqual([true, false, true]);
+      await ctlOk("click", `[data-action=${form === "bar" ? "expand" : "twoColumns"}]`);
+      await clipShows(`two columns, from ${form}`);
+    }
+    // Back in what the song has too, which is 20 s long.
+    const rewind = async () => {
+      await ctlOk("action", "seek", String(CLIP_OPENING_MS + 3_000));
+      await until("the seek", async () => Math.abs(((await state()).positionMs ?? 0) - CLIP_OPENING_MS - 3_000) < 2_000);
+    };
+    await rewind();
+    expect(await turns("music", "lineasong02", -CLIP_OPENING_MS)).toBe(songs);
+    await until("the cover, with the page out of sight", async () => (await surface()) === "wide" && (await look())[1].at.x < -1000);
+    expect(await turns("video", CLIPS.lineasong02, CLIP_OPENING_MS)).toBe(songs);
+    await clipShows("two columns, again");
+    await rewind();
     expect(await turns("music", "lineasong02", -CLIP_OPENING_MS)).toBe(songs);
     await ctlOk("click", "[data-action=home]");
     await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);

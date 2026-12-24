@@ -330,7 +330,7 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
         Ok(ControlRequest::PlayerPage(expression)) => {
             let asked = async { tokio::time::timeout(DOM_TIMEOUT, context.engine.as_ref()?.ask(&expression)).await.ok()? };
             match tauri::async_runtime::block_on(asked) {
-                Some(value) => (200, serde_json::json!({ "value": value, "at": crate::ytmusic::page(app).and_then(|page| bounds_of(app, &page)), "kept": crate::ytmusic::page(app).and_then(|page| crate::ytmusic::storage::kept(&page)) }).to_string()),
+                Some(value) => (200, serde_json::json!({ "value": value, "at": crate::ytmusic::page(app).and_then(|page| bounds_of(app, &page)), "kept": crate::ytmusic::page(app).and_then(|page| crate::ytmusic::storage::kept(&page)), "audible": crate::ytmusic::page(app).and_then(|page| crate::ytmusic::process::audible(&page)) }).to_string()),
                 None => (504, r#"{"error":"the page did not answer"}"#.into()),
             }
         }

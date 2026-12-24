@@ -123,6 +123,18 @@ describe("buildRequest", () => {
     expect(() => buildRequest(["player", "audio", "lineasyncfx"])).toThrow();
   });
 
+  test("player look asks the page and says so when it has no video", async () => {
+    const asked: string[] = [];
+    let value: object | null = { box: [582, 327], frames: 3 };
+    const server = Bun.serve({ port: 0, fetch: async (req) => (asked.push(`${new URL(req.url).pathname} ${((await req.json()) as { expression: string }).expression.includes("movie_player")}`), Response.json({ value, at: { x: 1 }, kept: "secret", audible: true })) });
+    const seen = { box: [582, 327], frames: 3, at: { x: 1 }, audible: true };
+    expect(await run(["player", "look"], { port: server.port! })).toEqual({ code: 0, output: [seen, seen] });
+    expect(asked).toEqual(Array(2).fill("/__linea_control/player/page true"));
+    value = null;
+    expect((await run(["player", "look"], { port: server.port! })).code).toBe(1);
+    server.stop(true);
+  });
+
   test("player page sends the whole expression", () => {
     expect(buildRequest(["player", "crash"])).toEqual({ method: "POST", path: "/__linea_control/player/crash", body: null });
     expect(buildRequest(["player", "autoplay", "off"])).toEqual({ method: "POST", path: "/__linea_control/player/autoplay", body: { on: false } });

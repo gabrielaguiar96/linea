@@ -185,8 +185,9 @@ const log = join(cache, "app.log");
 const itunes = process.env.LINEA_ITUNES_URL ?? process.env.LINEA_LRCLIB_URL;
 const env: Record<string, string | undefined> = { ...process.env, LINEA_CONTROL_PORT: port, LINEA_CACHE_DIR: cache, LINEA_CONFIG_DIR: config, LINEA_SYNC_OFFLINE: offline, ...(itunes ? { LINEA_ITUNES_URL: itunes } : {}) };
 // Linea opens on its Home, and the page that fills it is the real YouTube Music unless another is named. Only the
-// real-YouTube e2e goes there: a run that names none gets an address where nothing answers.
-if (offline === "1" && ytmusic === null) env.LINEA_YTMUSIC_URL = "http://127.0.0.1:17999";
+// real-YouTube e2e goes there: a run that names none gets an address where nothing answers. The fake player (LINEA_YT_FAKE)
+// has no such page, and the app refuses the two.
+if (offline === "1" && ytmusic === null && !process.env.LINEA_YT_FAKE) env.LINEA_YTMUSIC_URL = "http://127.0.0.1:17999";
 if (background) {
   // The system source would steer what the person is listening to.
   delete env.LINEA_MEDIAREMOTE_DIR;
