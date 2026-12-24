@@ -3500,8 +3500,8 @@ fn a_point_of_one_stretch_is_that_far_into_the_other_recordings() {
     pair.segments = vec![segment(5_000, 17_000, 100_000)];
     let at = |position_ms| super::source::same_point(position_ms, &pair, None);
     assert_eq!([at(5_000), at(40_000), at(104_999)], [17_000, 52_000, 116_999]);
-    // Before it and after it, the same time.
-    assert_eq!([at(4_999), at(105_000), at(150_000)], [4_999, 105_000, 150_000]);
+    // Before it, its start; after it, as far from its end.
+    assert_eq!([at(1), at(4_999), at(105_000), at(150_000)], [17_000, 17_000, 117_000, 162_000]);
     // One not started starts at the start, with the clip's opening.
     pair.segments = vec![segment(0, 17_000, 100_000)];
     assert_eq!([0, 1].map(|position_ms| super::source::same_point(position_ms, &pair, None)), [0, 17_001]);
@@ -3521,9 +3521,20 @@ fn a_real_map_of_three_stretches_goes_there_and_back() {
     for (in_song, in_clip) in [(1, 48_835), (60_419, 109_253), (60_421, 111_493), (122_987, 174_059), (124_500, 187_975), (154_447, 217_922)] {
         assert_eq!((to(&song, in_song), to(&clip, in_clip)), (in_clip, in_song));
     }
-    // Where only one of them has something, the other is at the same time, and never past its end.
-    assert_eq!([20_000, 110_000, 180_000, 225_000].map(|at| to(&clip, at)), [20_000, 110_000, 160_000, 160_000]);
-    assert_eq!([60_420, 123_500, 158_000].map(|at| to(&song, at)), [60_420, 123_500, 158_000]);
+    // Where only one of them has something, the other is at the start of what comes next, and never past its end.
+    assert_eq!([20_000, 110_000, 180_000, 225_000].map(|at| to(&clip, at)), [0, 60_421, 124_500, 160_000]);
+    assert_eq!([60_420, 123_500, 158_000].map(|at| to(&song, at)), [111_493, 187_975, 221_475]);
+
+    // The lyrics follow, with a line every half second, also where only one has it: in order, and never behind after a turn.
+    let reached = |times: &[u64], at| times.iter().rposition(|time| *time <= at);
+    for (from, other, end) in [(&song, &clip, 160_000), (&clip, &song, 223_000)] {
+        let own: Vec<u64> = (0..end).step_by(500).collect();
+        let there: Vec<u64> = own.iter().map(|time| other.pair.as_ref().unwrap().line_in_own(*time).unwrap()).collect();
+        assert!(there.is_sorted());
+        for at in (100..end).step_by(100) {
+            assert!(reached(&there, to(from, at)) >= reached(&own, at), "a turn at {at}");
+        }
+    }
 }
 
 #[test]
@@ -3556,12 +3567,12 @@ fn past_the_clips_own_scenes_the_song_and_the_clip_are_at_the_same_point_of_it()
     there_and_back(10_000, 22_000);
     there_and_back(90_000, 122_000);
     there_and_back(130_000, 182_000);
-    // A scene only the clip has: the song is at the same time.
+    // A scene only the clip has: the song goes on from the end of it.
     rig.player.set_recording(ResultKind::Video);
     rig.player.report(report("a-clip", ReportedState::Playing, 80_000, T));
     rig.take();
     rig.player.set_recording(ResultKind::Song);
-    assert_eq!(rig.take(), [load("a", true, 80_000)]);
+    assert_eq!(rig.take(), [load("a", true, 60_000)]);
 }
 
 #[test]

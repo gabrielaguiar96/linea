@@ -76,6 +76,9 @@ pub struct Pair {
 impl Pair {
     /// When a line the pair has at `pair_ms` comes in the item that has it: by the stretch it starts in, or the one before
     /// it, never past where the next one starts, so that the lines keep their order. `None` without a map.
+    ///
+    /// Not where the player goes from there (`same_point`): that skips what only the pair has, while a line sung as its
+    /// stretch ends stays right after it. It is never later than that, so no turn leaves the lyrics behind.
     pub(crate) fn line_in_own(&self, pair_ms: u64) -> Option<u64> {
         let before = self.segments.iter().filter(|one| one.pair_ms <= pair_ms).max_by_key(|one| one.pair_ms);
         let one = before.or_else(|| self.segments.iter().min_by_key(|one| one.pair_ms))?;
