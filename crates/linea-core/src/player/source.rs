@@ -997,7 +997,7 @@ impl YouTubePlayer {
 
     /// The answer to the request `id` of [`take_pairs_request`](Self::take_pairs_request): the same songs, each with its
     /// other recording when it has one. They are only known now: what plays goes on as it is, whatever the choice, and the
-    /// next songs start in the one chosen.
+    /// next songs start in the one chosen. An automatic song that turns out to be the other recording of one before it goes.
     pub fn pairs(&self, id: u64, answer: Result<Vec<QueueItem>, ()>) {
         self.step(|inner, fx| {
             let Some(asked) = inner.pairs.take_if(|asked| asked.id == id && asked.retry_at_ms.is_none()) else { return };
@@ -1028,6 +1028,7 @@ impl YouTubePlayer {
                 }
             }
             if filled {
+                inner.queue.drop_repeated_automatic();
                 inner.save(fx);
             }
         });

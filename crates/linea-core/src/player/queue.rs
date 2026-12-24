@@ -75,6 +75,18 @@ impl Queue {
         self.automatic = 0;
     }
 
+    /// Takes out the automatic items that wait and are a song an item before them is already, in either of its recordings.
+    pub fn drop_repeated_automatic(&mut self) {
+        let waiting = self.items.split_off(self.automatic_from());
+        self.automatic = 0;
+        for item in waiting {
+            if !self.items.iter().any(|before| item.ids().any(|id| before.is(id))) {
+                self.items.push(item);
+                self.automatic += 1;
+            }
+        }
+    }
+
     /// Applies `op`. Remove and Move keep `current` on the same item; removing the current item
     /// makes the one after it current (none when it was the last). An index out of range changes
     /// nothing. A new current item starts at 0. An item moved to before the first automatic one is the

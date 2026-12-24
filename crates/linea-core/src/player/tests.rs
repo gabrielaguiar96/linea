@@ -3620,6 +3620,33 @@ fn pairs_that_did_not_come_are_asked_for_again_later_and_a_late_answer_is_droppe
     assert_eq!(rig.player.state().queue[0], with_clip("a"));
 }
 
+/// A radio asked for with no account may bring a song and its clip apart: once they are known for one, it plays once.
+#[test]
+fn an_automatic_song_that_is_the_other_recording_of_one_before_it_goes() {
+    // `b-clip` waits by hand, and `a-clip`, `c` and `c-clip` came with the radio.
+    let mut queue = queue_of(&["a", "b", "b-clip", "a-clip", "c", "d", "c-clip"]);
+    queue.automatic = 4;
+    let rig = playing_queue(queue.clone(), 0);
+    let answer = |rig: &Rig| {
+        let request = rig.player.take_pairs_request().unwrap();
+        rig.player.pairs(request.id, Ok(["a", "b", "c"].map(with_clip).to_vec()));
+    };
+    answer(&rig);
+    assert_eq!(drawn(&rig.player.state()), "[a] b b-clip | c d");
+    assert_eq!(rig.take(), [], "what plays goes on");
+    assert_eq!(rig.saved.lock().unwrap().last().unwrap().automatic, 2);
+    // The clip came first: it stays, and its song goes.
+    let mut first = queue_of(&["x", "a-clip", "a"]);
+    first.automatic = 2;
+    let rig = playing_queue(first, 0);
+    answer(&rig);
+    assert_eq!(drawn(&rig.player.state()), "[x] | a-clip");
+    // One that plays, or has played, is no automatic one any more.
+    let rig = playing_queue(queue, 3);
+    answer(&rig);
+    assert_eq!(drawn(&rig.player.state()), "a b b-clip [a-clip] | c d");
+}
+
 /// A clip in the queue is given as the other recording of its song.
 #[test]
 fn a_clips_pair_is_its_song() {
