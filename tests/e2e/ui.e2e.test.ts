@@ -663,13 +663,13 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
   }, TEST_LIMIT);
 
   test("a_width_only_resize_keeps_the_current_line_at_its_anchor", async () => {
-    // At a fixed height the column's type stays at its 40 px cap from about 507 px wide up to its last
-    // width (639), so a drag of the width rewraps the lines while the font, the height and the current line stay: the follow (and
+    // At a fixed height the column's type stays at its 40 px cap from about 507 px wide, and its text
+    // grows up to 12 em (530), so a drag of the width rewraps the lines while the font, the height and the current line stay: the follow (and
     // the lines the edges hide) must still run again, or the current line rests where the old wrap put
     // it. Paused, so no new line re-runs the follow for it.
     await ctlOk("fake", "--title", "wrap song", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "60000", "--paused");
     await ctlOk("wait", "--state", "found", "--timeout", String(HANG));
-    expect(await windowAt({ width: 512, height: 600 })).toBe(true);
+    expect(await windowAt({ width: 508, height: 600 })).toBe(true);
     expect(await surfaceIs("column")).toBe(true);
     let before: Scroller | null = null;
     expect(await until(async () => (before = await scroller()) !== null && offAnchor(before) <= 2)).toBe(true);
@@ -789,7 +789,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     const shown = async () =>
       JSON.parse(
         await evaluate(
-          "JSON.stringify(['[data-action=playPause]', '[data-optic=bottom-block] [data-contrast=meta]', '[data-action=hideWindow]'].map((s) => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); let opacity = 1; for (let a = e; a; a = a.parentElement) opacity *= +getComputedStyle(a).opacity; return { height: r.height, opacity, visibility: getComputedStyle(e).visibility, inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight }; }))",
+          "JSON.stringify(['[data-action=playPause]', '.ptc > [data-contrast=meta]', '[data-action=hideWindow]'].map((s) => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); let opacity = 1; for (let a = e; a; a = a.parentElement) opacity *= +getComputedStyle(a).opacity; return { height: r.height, opacity, visibility: getComputedStyle(e).visibility, inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight }; }))",
         ),
       ) as (Shown | null)[];
     let seen: (Shown | null)[] = [];

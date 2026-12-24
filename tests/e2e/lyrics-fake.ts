@@ -76,7 +76,8 @@ export const WRAP_SONG: FakeLyrics = {
   durationMs: 214_000,
   lrc: Array.from({ length: 52 }, (_, i) => {
     const s = 5 + 4 * i;
-    const text = `wrap song line ${i + 1} ${"and the words run on ".repeat(1 + (i % 4)).trim()}`;
+    // A word of another length in each line, so a few px of width more or less wrap some of them otherwise.
+    const text = `wrap song line ${i + 1} o${"o".repeat(i % 14)}h ${"and the words run on ".repeat(1 + (i % 4)).trim()}`;
     return `[${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}.00] ${text}`;
   }).join("\n"),
 };

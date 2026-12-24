@@ -21,11 +21,11 @@
   import InstrumentalDots from "./InstrumentalDots.svelte";
   import type { LyricLine } from "./instrumental";
   import { NO_STAGE, type Stage } from "./lineStep";
-  import { BOTTOM_BLOCK, COLUMN_BLOCK, LYRICS, PROGRESS, SHARP_BACKDROP, STRIP_ALERT, TOP_BAR, TRANSPORT, bottomBlockHeight, veilGradient, wordMark } from "./look";
+  import { BOTTOM_BLOCK, COLUMN_BLOCK, LYRICS, PROGRESS, SHARP_BACKDROP, STRIP_ALERT, TOP_BAR, TRANSPORT, bottomBlockHeight, fadeMask, veilGradient, wordMark } from "./look";
   import LyricLines from "./LyricLines.svelte";
   import LyricsStates from "./LyricsStates.svelte";
   import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
-  import { type Flight, away, during, landed, speeds } from "./morph";
+  import { type Flight, type Measures, away, during, landed, speeds } from "./morph";
   import { BAR_LINE, type LyricsLay, META_LINE, type PlayingSurface, barLineAlpha, barOnlyAlpha, chromeAlpha, listAlpha, placesOf } from "./places";
   import ProgressBar from "./ProgressBar.svelte";
   import { type Stamp, stamped } from "./stamp";
@@ -208,11 +208,13 @@
   let lineIn = $state(0);
   /** What the form left shows of the lyrics above and below what the next one does (`LyricLines`' `above`, `below`). */
   let beyond = $state.raw({ above: 0, below: 0 });
+  /** Where the lyrics melt at their two ends in the form gone to (`LyricLines`' `ends`): they go with it. */
+  let ends = $state.raw<Measures>({});
   /** A little longer than the flight: what the edges changed still passes (CSS). */
   let moving = $state(false);
   let lyricLines = $state<ReturnType<typeof LyricLines> | null>(null);
 
-  const to = $derived(shown === "bar" ? placed.at : { ...placed.at, lineY: placed.at.lyricsY + lineIn });
+  const to = $derived(shown === "bar" ? { ...placed.at, ...ends } : { ...placed.at, ...ends, lineY: placed.at.lyricsY + lineIn });
   const at = $derived(flight === null ? to : during(flight, to, clock));
   /** The lyrics as laid out: the tall form's, and on the way to the bar still the one before it. */
   let before: LyricsLay | null = null;
@@ -225,13 +227,28 @@
     return { scale, x: at.textX - (lay.padX + lay.indent) * scale - at.lyricsX, y: at.lineY - lineIn * scale - at.lyricsY };
   });
 
+  /** The lyrics' ends on the way, from their rectangle's. */
+  const melted = $derived.by(() => {
+    if (flight === null || panelOpen || at.headTo === undefined) return undefined;
+    const end = (from: number, to: number) => (to > 0.5 ? { length: to, clear: Math.min(1, from / to) } : { length: 0, clear: 0 });
+    const [head, foot] = [end(at.headFrom, at.headTo), end(at.footFrom, at.footTo)];
+    return fadeMask(head.length, foot.length, { clear: head.clear, power: at.headCurve }, { clear: foot.clear, power: at.footCurve });
+  });
+
   /** What is on the screen now, to go from it: before the change that takes the window to another form. */
   export function depart() {
     const now = performance.now();
     const top = listShown ? (lyricLines?.lineTop() ?? 0) : 0;
     const lineY = !listShown ? at.lineY : at.lyricsY + drawn.y + top * drawn.scale;
     const speed = flight === null ? {} : speeds(flight, to, clock);
-    flight = { from: { ...at, lineY }, speed, startedAtMs: now };
+    // From the bar the lyrics come out of nothing, melted as where they go.
+    const melts = !listShown || lyricLines === null ? {} : flight === null ? lyricLines.ends() : ends;
+    const from: Measures = { ...at, ...(flight === null ? melts : {}), lineY };
+    if (!listShown) for (const name in ends) delete from[name];
+    ends = melts;
+    flight = { from, speed, startedAtMs: now };
+    clearTimeout(resting);
+    moving = true;
     clock = now;
     lineIn = top;
   }
@@ -253,10 +270,12 @@
         flushSync();
         for (let i = 0; i < 4; i++) await tick();
       };
+      beyond = { above: 0, below: 0 };
       await settle();
       const from = flight.from;
       const scale = from.textPx / lay.fontPx;
       const top = lyricLines.lineTop();
+      ends = lyricLines.ends();
       const body = from.lineY - top * scale;
       lineIn = top;
       beyond = { above: Math.max(0, (body - from.lyricsY) / scale), below: Math.max(0, (from.lyricsY + from.lyricsH - body) / scale - lay.height) };
@@ -266,8 +285,6 @@
     const startedAtMs = performance.now();
     flight = { ...flight, startedAtMs };
     clock = startedAtMs;
-    moving = true;
-    clearTimeout(resting);
     const goes = way.by[0] !== 0 || way.by[1] !== 0;
     cancelAnimationFrame(frame);
     const step = () => {
@@ -437,9 +454,10 @@
       class:ptc__body={!clip}
       class:yt__panel={clip}
       class:is-beside={placed.player?.mode === "beside"}
-      class:is-moving={flight !== null}
       style={boxOf(room.x, room.y, room.width, room.height)}
       style:opacity={at.bar > 0 ? listAlpha(at.bar) : undefined}
+      style:mask-image={melted}
+      style:-webkit-mask-image={melted}
       role={clip ? "tabpanel" : undefined}
       data-tauri-drag-region={clip || panelOpen ? undefined : ""}
     >
@@ -474,6 +492,7 @@
             above={beyond.above}
             below={beyond.below}
             {moving}
+            bare={flight !== null}
             end={lay.end}
             keepNext={lay.end > 0}
             fillAbove={lay.fillAbove}
@@ -590,7 +609,7 @@
     <div class="bar-edge" style:height="{DOCK_RESIZE_EDGE}px" aria-hidden="true"></div>
   {/if}
 
-  {#if chromeShown > 0.001}
+  {#if shown !== "bar" || chromeShown > 0.001}
     <!-- Across the window, above the lyrics, whose rectangle starts under it, and never over the video. -->
     <div class="chrome" class:yt__top={clip} style="width:{at.w}px;height:{TOP_BAR.height}px" style:opacity={chromeShown < 1 ? chromeShown : undefined} style:pointer-events={shown === "bar" ? "none" : undefined} data-regular-chrome={clip ? undefined : ""}>
       <PlayerChrome panel={panels.panel} groups={chromeTabs} onPanel={pressTab} {onHide} {onMinimize} forms={chromeForms} />
@@ -647,11 +666,6 @@
   }
   .lyrics {
     overflow: hidden;
-  }
-  /* On the way the form's own fades are not at this rectangle's ends. */
-  .lyrics.is-moving {
-    -webkit-mask-image: linear-gradient(transparent, #000 28px, #000 calc(100% - 28px), transparent);
-    mask-image: linear-gradient(transparent, #000 28px, #000 calc(100% - 28px), transparent);
   }
   .lyrics__body {
     position: absolute;
