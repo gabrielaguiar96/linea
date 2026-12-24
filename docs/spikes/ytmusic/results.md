@@ -25,7 +25,7 @@ A janela da sonda copia a principal: transparente, sem bordas, sempre no topo, *
 | Nada branco ou preto ao aparecer | sim, com a receita abaixo | sim | sim no vídeo. A folha fica branca por 2,4 s, até o Google desenhar |
 | A barra do topo recebe o arraste | sim: 3 pontos do topo são da tela do Linea, 1 no vídeo é da página | sim, igual | sim, igual |
 | Arrastar com a mão | falta medir | falta medir | falta medir: o dono arrasta ao testar o app |
-| O vídeo acompanha a borda | sim, com atraso: a capa aparece na borda, 14 px em média e 56 no máximo; 0 no último meio segundo | sim, com atraso: 15 px em média, 55 no máximo; 0 no último meio segundo. Enquanto encolhe, os cantos da direita do vídeo ficam retos | encolhendo, sim: 1 px de capa em média, 2 no máximo, e o vídeo passou até 14 px da borda por instantes. **Crescendo, atrasa mais que nos outros**: 35 px em média, 91 no máximo, durante os 2,3 s do movimento; 0 em 0,14 s depois de parar. Medido com a janela atrás do papel de parede: falta conferir com ela à vista |
+| O vídeo acompanha a borda | sim, com atraso: a capa aparece na borda, 14 px em média e 56 no máximo; 0 no último meio segundo | sim, com atraso: 15 px em média, 55 no máximo; 0 no último meio segundo. Enquanto encolhe, os cantos da direita do vídeo ficam retos | encolhendo, quase: vídeo e capa passam do lugar novo por instantes, 2,5 px em média e 17 no máximo, e os cantos da direita do vídeo ficam retos. **Crescendo, atrasa mais que nos outros**: 35 px em média, 91 no máximo, durante os 2,3 s do movimento; 0 em 0,14 s depois de parar. Medido com a janela atrás do papel de parede: falta conferir com ela à vista |
 | Troca capa → vídeo | 4 de 4: 0 px de capa sobrando, 0 de mudança em volta, nenhum quadro vazio, 60 quadros/s. Numa delas entrou um anúncio no lugar da música. Sem aceleração, outras 4 de 4 | 4 de 4: igual, gravado a 30–37 quadros/s | 4 de 4: 0 px de capa sobrando, 0 de mudança em volta, nenhum quadro vazio, gravado a 60 quadros/s |
 | Faixa só de áudio | sim: `musicVideoType` | sim: igual | sim: igual |
 | Linhas da seção 3 da spec | sim; "minimizado" foi refeito (ver abaixo) | sim, todas menos o login | sim, com o vídeo na camada do topo, tocando e pausado |
@@ -35,7 +35,7 @@ A janela da sonda copia a principal: transparente, sem bordas, sempre no topo, *
 | Álbum, playlist e mix pela página | sim | sim | sim, 0,35 e 0,65 s |
 | Vídeo bloqueado, privado e removido | sim: 524, 417 e 430 ms | sim: 485, 378 e 329 ms | sim: 289, 266 e 215 ms |
 | 5 trocas com a janela minimizada | sim, 5 de 5 em 599 s | sim, 5 de 5 em 763 s (duas músicas passaram do trecho previsto, provável anúncio no fim) | sim, 5 de 5 em 597 s, som em 0,6 a 1,2 s ² |
-| 5 trocas com a janela tapada por outra | sim, 5 de 5 em 1.045 s (passou dos 10 minutos por causa dos anúncios) | sim, 5 de 5 em 740 s | sim, 5 de 5 em 598 s, som em 0,7 a 0,9 s |
+| 5 trocas com a janela tapada por outra | sim, 5 de 5 em 1.045 s (passou dos 10 minutos por causa dos anúncios) | sim, 5 de 5 em 740 s | sim, 5 de 5 em 598 s, som em 0,7 a 1,4 s |
 | A folha do Google abre | sim, em 2,2 s, sem recusa | sim, em 6,2 s (14,6 s na primeira vez), sem recusa | sim, em 2,4 s (7,1 s na primeira vez), sem recusa |
 | Aceita o login | falta medir (é do dono) | falta medir (é do dono) | já medido antes, com a conta do dono |
 | Cookie e dados da página ficam depois de fechar | sim (cookie de teste) | sim (cookie de teste) | o login ficou, medido antes |
@@ -59,8 +59,8 @@ receita atual, outras 5 de 5 escondida, com trechos curtos (63 s ao todo), e as 
 | Memória sem a página | 195 MB | 55 MB | 20 MB |
 | Início aberto, parado | 612 MB (página: 332) | 255 a 299 MB (página: 172 a 196) | 483 MB (página: 436) |
 | Tocando | 779 MB (página: 498) | 243 a 349 MB (página: 166 a 203) | 473 MB (página: 423) |
-| Tapado, do começo ao fim das 5 trocas | 700 → 899 MB em 17 minutos, com pico de 937: cresceu, com anúncios entre as músicas; causa não investigada | 212 a 297 MB, sem crescer | 350 → 513 MB em 10 minutos (página: 297 → 470): cresceu, causa não investigada |
-| Minimizado por 10 minutos | 648 a 673 MB, sem crescer | 211 a 308 MB, sem crescer | 454 → 555 MB (página: 405 → 513): cresceu, causa não investigada |
+| Tapado, do começo ao fim das 5 trocas | 700 → 899 MB em 17 minutos, com pico de 937: cresceu, com anúncios entre as músicas; causa não investigada | 212 a 297 MB, sem crescer | em 10 minutos, 350 MB à vista → 374 (60 s) → 513 MB no fim: cresceu. Numa corrida interrompida, 524 → 673 MB em 5 minutos, o pico. Causa não investigada |
+| Minimizado por 10 minutos | 648 a 673 MB, sem crescer | 211 a 308 MB, sem crescer | 514 MB à vista → 454 (60 s) → 555 MB no fim: cresceu, causa não investigada |
 
 Linux: PSS de todos os processos da sonda. Windows: memória privada em uso de todos. macOS: memória do
 app, da página e do processo de vídeo do WebKit; não se compara com as somas dos outros dois. A sonda é um build de
@@ -88,9 +88,9 @@ desenvolvimento, com uma tela do Linea quase vazia. O perfil já tinha cache nas
 
 8. **Uma linha de menos de 1 px da cor da capa aparece no contorno dos cantos do vídeo**, porque a capa continua
    atrás dele (visto no Windows, ampliado). O Linea deve esconder a capa depois do primeiro quadro.
-9. **macOS: só um pedido vindo do Rust faz tocar.** `eval` conta como gesto da pessoa; o mesmo código chamado por
-   um timer da página termina em `NotAllowedError`, parado no estado -1 (medido 3 vezes, contra o `eval`, que
-   tocou). A troca de música tem de passar pelo Rust, nunca por um timer da página.
+9. **macOS: o primeiro `play` numa página recém-aberta tem de vir do Rust.** O `eval` conta como gesto da pessoa;
+   o mesmo código chamado por um timer da página termina em `NotAllowedError`, parado no estado -1 (3 de 3). Depois
+   que algo já tocou, a página consegue tocar sozinha. Mandar toda troca pelo Rust evita a diferença.
 10. **Com a conta, a página repõe a última música da pessoa**, parada, 1,6 a 3,7 s depois de abrir, por cima de uma
     música pedida antes disso. O Linea tem de conferir e pedir de novo (`keep`, em `page.js`): aconteceu em 4 de
     4 aberturas com clique imediato, e as 4 tocaram depois do segundo pedido.
@@ -98,14 +98,15 @@ desenvolvimento, com uma tela do Linea quase vazia. O perfil já tinha cache nas
     corridas, sem erro nenhum): um limite de 3 s e outro pedido. Depois de uns 14 s da página aberta, 4 de 4 responderam.
 12. **A folha do Google segue o modo escuro do sistema**: a página vem escura, e o cabeçalho e o rodapé da folha
     têm de usar a mesma cor.
-13. **O sistema passa a mostrar o Linea como o "tocando agora"** no macOS. Quem lê o player do sistema tem de
-    ignorar o próprio Linea. O efeito nas teclas de mídia não foi medido.
+13. **O Linea vira o "tocando agora" do macOS**, no lugar de outro app que esteja pausado, e o lugar volta a ele quando o
+    Linea fecha. Quem lê o player do sistema tem de ignorar o próprio Linea. O efeito nas teclas de mídia não foi medido.
 14. **Com a conta, a página avança sozinha na fila dela ao fim da música** (ver a receita). É o risco maior
     para "a fila é do Linea": precisa de teste próprio, com conta. Trocar com a música ainda tocando não passa por isso (0,65 s).
 15. **No macOS, tapada de todo por outra janela, a página fica `document.hidden`** e para de desenhar; a música
     segue. Nada do Linea pode depender de `requestAnimationFrame` da página.
-16. **A memória da página cresce tocando** no macOS (cerca de 10 a 17 MB por minuto, em duas corridas de 10 minutos). Falta uma
-    medida de horas; se continuar, o Linea precisa recriar a página de tempos em tempos.
+16. **A memória da página cresce com a janela fora de vista** no macOS, sem relação clara com o tempo: mais 137 MB em 81 s
+    numa corrida de trechos curtos, mais 163 MB em 10 minutos noutra. À vista, 5 trocas seguidas não cresceram. Falta uma medida de
+    horas; recriar a página de tempos em tempos é só uma hipótese.
 17. **As mensagens de erro vêm na língua da conta**: decidir pelo `status`, nunca pelo texto.
 
 ## Decisões do dono (2026-12-23)
@@ -118,6 +119,9 @@ desenvolvimento, com uma tela do Linea quase vazia. O perfil já tinha cache nas
 4. `shadow: false`, como o app é.
 
 ## Receita que funciona
+
+Pedir de novo a música trocada e o segundo `stopVideo()` só foram medidos no macOS, com a conta. O Linux e o Windows
+rodaram sem eles, e sem conta.
 
 - **Isolar o vídeo:** o `#movie_player` vira `popover` e é aberto na camada do topo. A página às vezes o muda
   de lugar no documento, e aí o popover fecha: um `MutationObserver` o abre de novo na mesma volta.
