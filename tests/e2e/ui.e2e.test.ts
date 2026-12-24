@@ -15,7 +15,7 @@ import { type Step, type Top, along, cutAtTop, lineOn, measured, nextStep, nextT
 import { startLyricsFake } from "./lyrics-fake";
 import { SYNC_PILL_BAND } from "../../src/lib/syncPill";
 import { type Pill, PILL_PROBE, PILL_TEXT, clear } from "./pill-probe";
-import { RECORDER, between, resizes, windowIsWith } from "./resize-recorder";
+import { between, quietWith, resizes, windowIsWith } from "./resize-recorder";
 import { okWith } from "./ctl-ok";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
@@ -65,6 +65,8 @@ const windowAt = (size: { width: number; height: number }) =>
 const COLUMN = { width: 600, height: 600 };
 /** How long a check that nothing happens watches. */
 const QUIET_MS = 1_000;
+/** The window is still and the page knows it (`quietWith`): where a step may be marked from. */
+const quiet = quietWith(until, evaluate, windowSize, QUIET_MS);
 const activeLine = async () => /data-line="([^"]+)"[^>]*data-active="true"/.exec(await dom())?.[1] ?? null;
 
 async function play(title: string, positionMs: number, status = "found") {
@@ -523,11 +525,8 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     await play("the cure", 60_000);
     expect(await windowAt(COLUMN)).toBe(true);
     expect(await surfaceIs("column")).toBe(true);
-    await evaluate(RECORDER);
-    const last = async () => (await resizes(evaluate)).at(-1)?.[0] ?? 0;
-    const pageNow = async () => Number(await evaluate("Math.round(performance.now())"));
-    expect(await until(async () => (await pageNow()) - (await last()) >= QUIET_MS)).toBe(true);
-    const mark = await pageNow();
+    await quiet();
+    const mark = Number(await evaluate("Math.round(performance.now())"));
     await ctlOk("fake", "--clear");
     // The page's surface, read every ~20 ms (the state comes every 250 ms) until nothing plays; the next
     // song at that same moment, so it comes within the debounce even a tick late.
@@ -606,11 +605,8 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     await ctlOk("fake", "--clear");
     expect(await windowIs(COMPACT_SIZES.idle)).toBe(true);
     expect(await surfaceIs("idle")).toBe(true);
-    await evaluate(RECORDER);
-    const last = async () => (await resizes(evaluate)).at(-1)?.[0] ?? 0;
-    const pageNow = async () => Number(await evaluate("Math.round(performance.now())"));
-    expect(await until(async () => (await pageNow()) - (await last()) >= QUIET_MS)).toBe(true);
-    const mark = await pageNow();
+    await quiet();
+    const mark = Number(await evaluate("Math.round(performance.now())"));
     const asked = Date.now();
     await play("slow song without lyrics", 0, "not-found");
     console.log(`MEASURE slow lookup ${process.platform}: not-found ${Date.now() - asked} ms after the track`);
