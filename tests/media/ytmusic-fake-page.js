@@ -480,6 +480,8 @@
     const answer = await (fake.streams ? fetch(url, { ...init, body: new Response(packed).body, duplex: "half" }) : fetch(new Request(url, { ...init, body: packed })));
     return answer.json();
   };
+  /** The page's own client of the network, with its session. */
+  app.networkManager = { fetch: (path, body) => post(path.slice(1), body) };
   let visit = null; // the last place asked for, until it comes
   /** The page goes to a place: twice to the same one in a moment is one request (measured), unless `rushes`, when each
    *  new one calls off the one before (`"abort"`) or goes along with it (`"both"`). */

@@ -25,9 +25,23 @@ pub fn songs(answer: &Value, seed: Option<&str>) -> Result<Vec<SearchResult>, Se
         .ok_or(SearchError::Changed)?;
     let Some(content) = queue.get("content") else { return Ok(Vec::new()) };
     let entries = content["playlistPanelRenderer"]["contents"].as_array().ok_or(SearchError::Changed)?;
+    let mut songs = songs_of(entries)?;
+    songs.retain(|song| Some(song.video_id.as_str()) != seed);
+    Ok(songs)
+}
+
+/// The songs and videos of a `music/get_queue` answer, each with its other recording when it has one: with an account,
+/// YouTube Music gives them together. No `queueDatas`: `Changed`.
+pub fn described_songs(answer: &Value) -> Result<Vec<SearchResult>, SearchError> {
+    let queue = answer["queueDatas"].as_array().ok_or(SearchError::Changed)?;
+    songs_of(queue.iter().map(|data| &data["content"]))
+}
+
+/// No song, and an entry the parser does not know: `Changed`.
+fn songs_of<'a>(entries: impl IntoIterator<Item = &'a Value>) -> Result<Vec<SearchResult>, SearchError> {
     let mut songs = Vec::new();
     let mut unknown = false;
-    for entry in entries.iter().take(MAX_SONGS) {
+    for entry in entries.into_iter().take(MAX_SONGS) {
         let Some(renderer) = panel_in(entry) else {
             unknown |= !SKIPPED_ENTRIES.iter().any(|known| entry.get(*known).is_some());
             continue;
@@ -43,6 +57,5 @@ pub fn songs(answer: &Value, seed: Option<&str>) -> Result<Vec<SearchResult>, Se
     if songs.is_empty() && unknown {
         return Err(SearchError::Changed);
     }
-    songs.retain(|song| Some(song.video_id.as_str()) != seed);
     Ok(songs)
 }

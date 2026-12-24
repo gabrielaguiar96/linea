@@ -549,6 +549,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await play("lineaplay01");
     await showTheClip();
     expect(await playerIs("playing")).toBe(true);
+    expect(await until(inPlace)).toBe(true);
     await ctlOk("action", "pause");
     expect(await playerIs("paused")).toBe(true);
     expect(sounds().at(-1)!.toMs).not.toBeNull();
@@ -1190,7 +1191,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     // The search's rows, by the same rule: the still of a clip, then the square of a song.
     const RESULTS = `JSON.stringify([...document.querySelectorAll('[data-result-index]')].map((li) => { const row = li.firstElementChild.getBoundingClientRect(); const thumb = li.querySelector('[data-thumb]'); const box = thumb.getBoundingClientRect(); const img = thumb.querySelector('img'); return { kind: thumb.dataset.thumb, height: row.height, textX: li.querySelector('[data-title]').getBoundingClientRect().x - row.x, box: [box.width, box.height], natural: [img?.naturalWidth ?? 0, img?.naturalHeight ?? 0] }; }))`;
     await ctlOk("click", "[data-player-tab=search]");
-    for (const [query, kind, count] of [["linea player", "video", 4], ["linea song", "song", 1]] as const) {
+    for (const [query, kind, count] of [["linea player", "video", 3], ["linea song", "song", 1]] as const) {
       await evaluate(`(() => { const input = document.querySelector('[data-search-input]'); input.value = '${query}'; input.dispatchEvent(new Event('input', { bubbles: true })); return 'typed'; })()`);
       await ctlOk("click", "[data-action=search]");
       expect(await until(async () => (JSON.parse(await evaluate(RESULTS)) as Row[]).filter((row) => row.kind === kind && row.natural[0] > 0).length === count)).toBe(true);

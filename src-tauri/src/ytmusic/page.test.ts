@@ -1588,6 +1588,46 @@ describe("what the page gives", () => {
     expect(page.last().song!.loadId).toBe(2);
   });
 
+  test("the_other_recordings_are_asked_with_the_session_and_leave_the_music_alone", async () => {
+    const page = await settled();
+    page.eval((l) => l.load(ONE, true, 0, 1));
+    await page.until("playing", playing);
+    const [asked, calls] = [page.requests.length, page.calls.length];
+    const got = await answer(page, page.eval((l) => l.pairs(["lineasong02", TWO, "gone"])));
+    expect(got).toMatchObject({ state: "done", signedIn: true });
+    const [both, alone] = got.answer.queueDatas.map((data: any) => data.content);
+    const { primaryRenderer, counterpart } = both.playlistPanelVideoWrapperRenderer;
+    expect(primaryRenderer.playlistPanelVideoRenderer.videoId).toBe("lineasong02");
+    expect(counterpart[0].counterpartRenderer.playlistPanelVideoRenderer.videoId).toBe(CLIPS.lineasong02);
+    expect(counterpart[0].segmentMap.segment[0].counterpartVideoStartTimeMilliseconds).toBe(String(CLIP_OPENING_MS));
+    expect(alone.playlistPanelVideoRenderer.videoId).toBe(TWO);
+    // Only what is read of it leaves the page.
+    expect(Object.keys(got.answer)).toEqual(["queueDatas"]);
+    expect(JSON.stringify(got)).not.toMatch(/tracking|logged_in/);
+    expect(page.requests.slice(asked)).toMatchObject([{ path: "/youtubei/v1/music/get_queue", credentials: "same-origin", body: { videoIds: ["lineasong02", TWO, "gone"] } }]);
+    await page.run(3_000);
+    expect(heard(page)).toEqual([ONE]);
+    expect(page.calls).toHaveLength(calls);
+    expect(playing(page.last())).toBe(true);
+  });
+
+  test("with_no_account_or_no_client_of_the_pages_the_other_recordings_are_not_asked_for", async () => {
+    const nobodys = await openPage();
+    await nobodys.run(1_000);
+    const changed = await settled();
+    changed.window.document.querySelector("ytmusic-app").networkManager = undefined;
+    for (const page of [nobodys, changed]) {
+      const asked = page.requests.length;
+      expect(page.eval((l) => l.answers(l.pairs([ONE])))).toEqual({ state: "failed" });
+      expect(page.requests).toHaveLength(asked);
+    }
+    const odd = await settled();
+    for (const body of [null, {}, { queueDatas: "no" }]) {
+      odd.window.ytmusicFakeAnswer = { ok: true, json: async () => body };
+      expect(await answer(odd, odd.eval((l) => l.pairs([ONE])), 1_000)).toEqual({ state: "failed" });
+    }
+  });
+
   test("another_song_chosen_while_a_list_opens_is_looked_after", async () => {
     const page = await openPage({ signedIn: true });
     await page.run(500);

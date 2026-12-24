@@ -72,7 +72,7 @@ pub fn get_settings() -> Settings {
 
 impl PlayerView {
     /// The recording of a song that plays, when it has both.
-    fn recording(self) -> ResultKind {
+    pub fn recording(self) -> ResultKind {
         match self {
             PlayerView::Music => ResultKind::Song,
             PlayerView::Video => ResultKind::Video,

@@ -15,7 +15,7 @@ use crate::youtube::{Pair, ResultKind};
 pub use queue::{Queue, HISTORY_MAX};
 pub(crate) use same_line::HeardLines;
 pub(crate) use source::SOURCE;
-pub use source::{YouTubePlayer, END_ROOM_MS, MARKS_IN_A_ROW, PLAYING_SAVE_MS, RADIO_BATCH, RADIO_LOW, RADIO_RETRY_MS};
+pub use source::{YouTubePlayer, END_ROOM_MS, MARKS_IN_A_ROW, PAIRS_BATCH, PLAYING_SAVE_MS, RADIO_BATCH, RADIO_LOW, RADIO_RETRY_MS};
 
 /// Where a queue item's metadata came from. A `queue.json` from an older build may still name
 /// `data-api` (the removed Data API search): [`Queue::from_json`] reads those items as `Player`.
@@ -173,6 +173,14 @@ pub struct RadioRequest {
     pub id: u64,
     /// The `videoId` whose radio is needed.
     pub seed: String,
+}
+
+/// The other recordings the player asks for ([`YouTubePlayer::take_pairs_request`]), of these `videoId`s. The answer carries
+/// its `id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairsRequest {
+    pub id: u64,
+    pub video_ids: Vec<String>,
 }
 
 /// What the player wants of its engine now ([`YouTubePlayer::wants`]).

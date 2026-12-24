@@ -306,6 +306,11 @@ impl Driver {
         hears(self.page)
     }
 
+    /// Whether somebody is signed in to the page that is there now.
+    pub fn has_account(&self) -> bool {
+        hears(self.page) && self.last.as_ref().is_some_and(|page| page.signed_in)
+    }
+
     pub fn on(&mut self, event: Event, now: Now) -> Vec<Effect> {
         let mut fx = Vec::new();
         if std::mem::replace(&mut self.orders, now.wants.orders) != now.wants.orders {
@@ -740,6 +745,17 @@ mod tests {
         assert!(!rig.driver.hears(), "it wakes up");
         rig.reads(Some(snapshot()));
         assert!(rig.driver.hears());
+    }
+
+    #[test]
+    fn it_has_an_account_only_while_the_page_that_is_there_says_so() {
+        let mut rig = Rig::playing();
+        rig.reads(Some(Snapshot { signed_in: false, ..snapshot() }));
+        assert!(!rig.driver.has_account());
+        rig.reads(Some(snapshot()));
+        assert!(rig.driver.has_account());
+        rig.document("https://music.youtube.com/");
+        assert!(!rig.driver.has_account(), "another one is coming");
     }
 
     #[test]
