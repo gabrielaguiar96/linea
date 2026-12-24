@@ -88,6 +88,24 @@ jobs:
         env:
           CHROME: C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
         run: bun test tests/extension
+      # For the Mac of whoever runs scripts/extension/owner-mac.ts: what only a Retina screen and a home's network measure.
+      - name: The gate's binaries (macOS)
+        if: runner.os == 'macOS' && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo build -p linea-media --example probe
+          MRA="$(sh scripts/macos/build-mediaremote-adapter.sh "$RUNNER_TEMP/mra")"
+          mkdir -p gate-bin/mra
+          cp target/debug/examples/attach_gate target/debug/examples/probe gate-bin/
+          ditto "$MRA/MediaRemoteAdapter.framework" gate-bin/mra/MediaRemoteAdapter.framework
+          cp "$MRA/mediaremote-adapter.pl" gate-bin/mra/
+          tar -czf gate-bin-macos.tgz -C gate-bin .
+      - uses: actions/upload-artifact@v6
+        if: runner.os == 'macOS' && !cancelled()
+        with:
+          name: gate-bin-macos
+          path: gate-bin-macos.tgz
+          retention-days: 14
       - uses: actions/upload-artifact@v6
         if: always()
         with:

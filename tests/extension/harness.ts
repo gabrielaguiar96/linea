@@ -43,7 +43,14 @@ export interface ExtOptions extends Pick<ChromeOptions, "size" | "args" | "prefe
   fake?: Pick<WatchFake, "port" | "spki">;
 }
 
+/** Whether a window may open here: a CI machine, the Linux runners' own display, or a person who said so. */
+export function mayOpen(env: Record<string, string | undefined> = process.env, platform: string = process.platform): boolean {
+  const ownDisplay = platform === "linux" && env.LINEA_HEADLESS === "1" && !!env.DISPLAY && env.XVFB_DISPLAY === env.DISPLAY;
+  return ownDisplay || env.CI === "true" || env.LINEA_ALLOW_WINDOWS === "1";
+}
+
 export async function launchWithExtension(dir: string, url: string, { fake, size = [1100, 720], args = [], preferences }: ExtOptions = {}): Promise<ExtBrowser> {
+  if (!mayOpen()) throw new Error("it opens a browser's window: under scripts/headless's runners, or with LINEA_ALLOW_WINDOWS=1");
   const page = await launchChrome(url, { size, preferences, ...(BRANDED ? { unpacked: dir } : {}), args: [...(BRANDED ? [] : [`--load-extension=${dir}`, `--disable-extensions-except=${dir}`]), ...toFake(fake), ...args] });
   try {
     const target = await workerOf(page.address, idOf(dir));

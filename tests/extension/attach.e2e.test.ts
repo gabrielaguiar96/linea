@@ -27,6 +27,8 @@ function onScreen(g: Geometry, formula: string): Rect {
   const [start, video, scale] = [FORMULAS[formula](g), g.video!, g.devicePixelRatio];
   return { x: (g.screenX + start.x + video.x) * scale, y: (g.screenY + start.y + video.y) * scale, width: video.width * scale, height: video.height * scale };
 }
+/** The browser's whole window. */
+const windowOf = ({ screenX, screenY, outerWidth, outerHeight, devicePixelRatio: scale }: Geometry): Rect => ({ x: screenX * scale, y: screenY * scale, width: outerWidth * scale, height: outerHeight * scale });
 /** How far apart the left, top, and bottom edges are, at most. */
 const apart = (a: Rect, b: Rect) => Math.round(Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.y + a.height - b.y - b.height)) * 10) / 10;
 
@@ -60,7 +62,7 @@ describe.if(process.env.LINEA_EXTENSION_GATE === "1")("the attached window's gat
     launchWithExtension(PROBE_DIR, fake.url("lineaext001"), {
       fake,
       size,
-      args: scale ? [`--force-device-scale-factor=${scale}`] : [],
+      args: ["--mute-audio", ...(scale ? [`--force-device-scale-factor=${scale}`] : [])],
       preferences: { bookmark_bar: { show_on_all_tabs: bookmarks } },
     });
   const bounds = async (browser: ExtBrowser, wanted: object) => {
@@ -84,7 +86,7 @@ describe.if(process.env.LINEA_EXTENSION_GATE === "1")("the attached window's gat
 
   for (const scale of SCALES) {
     for (const bookmarks of [false, true]) {
-      test(`the_window_lies_on_the_video_at_${scale ?? "the_systems"}x${bookmarks ? "_with_the_bookmarks_bar" : ""}`, async () => {
+      test(`the_aroundlies_on_the_video_at_${scale ?? "the_systems"}x${bookmarks ? "_with_the_bookmarks_bar" : ""}`, async () => {
         const browser = await opened(scale, bookmarks, [...OPENS]);
         const errors: Record<string, number[]> = { strip: [], ...Object.fromEntries(Object.keys(FORMULAS).map((name) => [name, []])) };
         try {
@@ -105,7 +107,8 @@ describe.if(process.env.LINEA_EXTENSION_GATE === "1")("the attached window's gat
               const { geometry: g } = await settled(`the video is ${width} wide in its window`, (g) => g.video?.width === width && taken(g));
               const placed = await strip.place(stripOver(onScreen(g, EXACT), g.devicePixelRatio));
               const seen = capture();
-              const [video, over] = [boxOf(seen, magenta, height * g.devicePixelRatio * 0.4), boxOf(seen, green, 40)];
+              const around = windowOf(g);
+              const [video, over] = [boxOf(seen, magenta, height * g.devicePixelRatio * 0.4, around), boxOf(seen, green, 40, around)];
               const found = video !== null && over !== null;
               const off = found ? Object.fromEntries(Object.keys(FORMULAS).map((name) => [name, apart(onScreen(g, name), video)])) : null;
               const stripOff = found ? Math.max(Math.abs(over.x - video.x), Math.abs(over.y + over.height - video.y - video.height)) : null;
@@ -148,7 +151,7 @@ describe.if(process.env.LINEA_EXTENSION_GATE === "1")("the attached window's gat
       // The system's own animation into full screen.
       await Bun.sleep(1_500);
       const seen = capture();
-      record("fullscreen", { geometry: full.geometry, video: boxOf(seen, magenta, 200), strip: boxOf(seen, green, 40), focused: gate.latest()?.focused });
+      record("fullscreen", { geometry: full.geometry, video: boxOf(seen, magenta, 200, windowOf(full.geometry)), strip: boxOf(seen, green, 40, windowOf(full.geometry)), focused: gate.latest()?.focused });
       expect(lost).toEqual([]);
     } finally {
       await browser.close();
