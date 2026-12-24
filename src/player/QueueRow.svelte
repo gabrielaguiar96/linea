@@ -1,16 +1,16 @@
-<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/QueueRow.svelte (miniatura de 48 → 128 × 72, a do YouTube; a linha toca o item; ↑ ↓ ✕ ficam nas outras linhas, e a atual só tem o realce e o equalizador, como no desenho; o título numa linha só; o motivo de um item que não toca numa terceira linha; sem cartão, vidro nem pílula: a linha é solta sobre o fundo) -->
+<!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/QueueRow.svelte (miniatura de 48 → 56, quadrada na música e 16:9 no vídeo; a linha toca o item; ↑ ↓ ✕ ficam nas outras linhas, e a atual só tem o realce e o equalizador, como no desenho; o título numa linha só; o motivo de um item que não toca numa terceira linha; sem cartão, vidro nem pílula: a linha é solta sobre o fundo) -->
 <script lang="ts">
   import Icon from "../lib/Icon.svelte";
   import { artworkDataUrl } from "../lib/artwork";
   import { t } from "../lib/i18n";
   import { LIST, type LitRole, REASON_COLOR, disabledInk as disabledInkIn } from "../lib/look";
   import { fitText } from "./ellipsize";
-  import { THUMB } from "./thumb";
+  import { THUMB, THUMB_COLUMN, pictureKind } from "./thumb";
 
   /**
-   * One row of Linea's local queue, loose on the window's background: no card, no glass, no pill. The
-   * YouTube thumbnail is 128 × 72, and pressing the row plays the item (a thumbnail that starts playback
-   * is at least 120 × 70, YouTube's rule). Play stays on for an item marked unplayable: playing it on
+   * One row of Linea's local queue, loose on the window's background: no card, no glass, no pill. A
+   * song's picture is its square art and a video's a 16:9 still, both whole (`thumb.ts`), and pressing the row
+   * plays the item. Play stays on for an item marked unplayable: playing it on
    * purpose clears the mark and tries again.
    *
    * The title is one line, cut with "…" by graphemes (`fitText`, which keeps the whole title as the node's
@@ -60,6 +60,7 @@
 
   /** The row's whole text: a narrow row shows its title and its channel cut. */
   const whole = $derived([title, detail].filter(Boolean).join(" · "));
+  const kind = $derived(pictureKind(thumbnailUrl));
   let hovering = $state(false);
   let thumb = $state<string | null>(null);
 
@@ -100,12 +101,12 @@
   style:background={lit ? LIST.highlight : "none"}
   style:opacity={rowAlpha}
   style:--row-pad-y="{ROW.paddingY}px"
-  style:--row-text-x="{ROW.paddingX + THUMB.width + ROW.gap}px"
+  style:--row-text-x="{ROW.paddingX + THUMB_COLUMN + ROW.gap}px"
   onmouseenter={() => (hovering = true)}
   onmouseleave={() => (hovering = false)}
 >
-  <button class="row__main" type="button" style:--gap="{ROW.gap}px" aria-label="{t('play')}: {whole}" title={whole} data-action="queuePlay" onclick={onPlay}>
-    <span class="row__thumb" style:width="{THUMB.width}px" style:height="{THUMB.height}px" style:border-radius="{LIST.thumbRadius}px" data-thumb>
+  <button class="row__main" type="button" style:--gap="{ROW.gap}px" style:min-height="{THUMB.song.height}px" aria-label="{t('play')}: {whole}" title={whole} data-action="queuePlay" onclick={onPlay}>
+    <span class="row__thumb" style:width="{THUMB[kind].width}px" style:height="{THUMB[kind].height}px" style:border-radius="{LIST.thumbRadius}px" data-thumb={kind}>
       {#if thumb}<img src={thumb} alt="" />{/if}
     </span>
     <span class="row__text">
@@ -177,12 +178,9 @@
     cursor: pointer;
   }
 
-  /* YouTube's rule for a thumbnail that starts playback: at least 120 × 70. Linea uses 128 × 72. */
   .row__thumb {
     flex: none;
     overflow: hidden;
-    min-width: 120px;
-    min-height: 70px;
     background: rgba(255, 255, 255, 0.08);
   }
   .row__thumb img {
@@ -260,28 +258,17 @@
   .row__controls button:disabled {
     cursor: default;
   }
-  /* A narrow panel (288 to 330 px beside the video): ↑ ↓ ✕, or the current row's equalizer, go under the
-     text, so the title and the detail keep the whole column next to the thumbnail instead of giving it up
-     to them. */
-  @container (max-width: 330px) {
+  /* A narrow panel (beside the video, under 302 px): ↑ ↓ ✕, or the current row's equalizer, go under the text,
+     so the title and the detail keep the whole column next to the picture instead of giving it up to them.
+     The two lines and the controls are together as tall as the square, so the row keeps its height. */
+  @container (max-width: 257px) {
     .row__text {
-      padding-bottom: 30px;
+      padding-bottom: 23px;
     }
     .row__controls {
       position: absolute;
       bottom: var(--row-pad-y);
-      left: var(--row-text-x);
-    }
-  }
-  /* A row under 240 px (220 in its 10 px sides: the 248 px panel beside the video): the gap and the right side
-     give 12 px to the text, so the channel keeps three or four letters before the length. */
-  @container (max-width: 219px) {
-    .row__main {
-      gap: 8px;
-      margin-right: -8px;
-    }
-    .row__controls {
-      left: calc(var(--row-text-x) - 4px);
+      left: calc(var(--row-text-x) - 6px);
     }
   }
 </style>

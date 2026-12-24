@@ -34,6 +34,7 @@ import { COMPACT_DEBOUNCE_MS, COMPACT_SIZES } from "../../src/lib/autoCompact";
 import { STRINGS } from "../../src/lib/i18n";
 import { PLAYER_DEFAULT_SIZE, besideHeight } from "../../src/player/layout";
 import { RESULT_CARD_HEIGHT } from "../../src/player/searchFit";
+import { THUMB } from "../../src/player/thumb";
 import { along, cutAtTop, lineOn, nextStep, nextTop, preferMotion, saidStep, saidTop, twoMovements } from "./line-step";
 import { THE_CURE, lineaE2ELyrics } from "./lyrics-fake";
 import { SYNC_PILL_BAND } from "../../src/lib/syncPill";
@@ -306,11 +307,9 @@ const ROW_ART_DRAWN = (n: number) =>
   `String((() => { const rows = [...document.querySelectorAll('[data-result-index]')].slice(0, ${n}); return rows.length === ${n} && rows.every((r) => { const imgs = [...r.querySelectorAll('[data-thumb] img')]; return imgs.length > 0 && imgs.every((i) => i.complete && i.naturalWidth > 0); }); })())`;
 
 /** Where each search card's ＋ sits in a card narrower than `SEARCH.addBesideMin` (the panel beside the
- *  video at 960 wide): inside its card, at its right (within the card's 10 px padding), centred on the
+ *  video at 810 wide): inside its card, at its right (within the card's 10 px padding), centred on the
  *  title's row (its centre between the title's top and bottom), with the subtitle under it; and each card
- *  keeps its one height (`RESULT_CARD_HEIGHT`), never taller for a ＋ wrapped below the text. In a card
- *  under 296 px (the panel at 810 wide), the ＋ is under the text, on its left edge (`underText`), and the title has the
- *  whole width. With the layout and the panel's width. */
+ *  keeps its one height (`RESULT_CARD_HEIGHT`), never taller for a ＋ wrapped below the text. With the layout and the panel's width. */
 const ADD_PLACEMENT = `JSON.stringify({ layout: document.querySelector('[data-player-layout]')?.dataset.playerLayout ?? '', panel: Math.round(document.querySelector('[data-result-index]')?.closest('.yt__panel')?.getBoundingClientRect().width ?? -1), cards: [...document.querySelectorAll('[data-result-index]')].map((li) => { const card = li.firstElementChild.getBoundingClientRect(); const add = li.querySelector('[data-action=resultAdd]').getBoundingClientRect(); const title = li.querySelector('[data-title]').getBoundingClientRect(); const detail = li.querySelector('[data-kind]').parentElement; const sub = detail.getBoundingClientRect(); const mid = (add.top + add.bottom) / 2; const st = getComputedStyle(detail); const ctx = document.createElement('canvas').getContext('2d'); ctx.font = st.font; const m = ctx.measureText(detail.textContent); const inkTop = sub.top + (parseFloat(st.lineHeight) - m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2 + m.fontBoundingBoxAscent - m.actualBoundingBoxAscent; return { height: Math.round(card.height), inside: add.left >= card.left && add.right <= card.right && add.top >= card.top && add.bottom <= card.bottom, right: Math.round(card.right - add.right), titleRow: mid >= title.top && mid <= title.bottom && add.left >= title.right, underAdd: sub.top >= title.bottom - 0.5 && inkTop >= add.bottom - 0.5, underText: add.top >= sub.bottom - 0.5 && Math.abs(add.left - title.left) <= 0.5 }; }) })`;
 
 /** Every card's ＋ where `ADD_PLACEMENT` wants it: inside its card, 10 px from its right, on the title's row,
@@ -439,7 +438,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     // The length comes from YouTube Music's queue call (`music/get_queue`), not from the search.
     expect(results.map((r) => r.durationMs)).toEqual([20_000, 20_000, 20_000, 30_000]);
     expect(youtube!.searchHits()).toBe(before + 1);
-    // The same search in the UI: the thumbnails that start playback are at least 120 × 70.
+    // The same search in the UI: the videos' stills are 16:9, in the songs' column.
     await searchInUi("linea player");
     expect(await until(async () => (await evaluate("String(document.querySelectorAll('[data-result-index]').length)")) === "4")).toBe(true);
     const thumbs = JSON.parse(
@@ -447,7 +446,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     ) as [number, number][];
     console.log(`MEASURE thumbnails ${process.platform}: ${JSON.stringify(thumbs)}`);
     expect(thumbs).toHaveLength(4);
-    for (const [w, h] of thumbs) expect(w >= 120 && h >= 70).toBe(true);
+    for (const size of thumbs) expect(size).toEqual([THUMB.video.width, THUMB.video.height]);
     // Each video's frame (`i.ytimg.com`'s shape, served by the fake: the largest, 800 × 450) comes
     // through the app's `data:` command and is drawn.
     expect(await until(async () => (await evaluate(ROW_ART_DRAWN(4))) === "true", 10_000)).toBe(true);
@@ -458,10 +457,11 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     // Each card says it is a video, as YouTube Music does, and has its ＋ (the queue is right here).
     expect(await evaluate("JSON.stringify([...document.querySelectorAll('[data-result-index] [data-kind]')].map((e) => e.dataset.kind))")).toBe(JSON.stringify(["video", "video", "video", "video"]));
     expect(await evaluate("String(document.querySelectorAll('[data-result-index] [data-action=resultAdd]').length)")).toBe("4");
-    // Its ＋ at the card's right, on the title's row, and no card taller for it.
+    // Its ＋ at the card's right, and no card taller for it.
     const placed = JSON.parse(await evaluate(ADD_PLACEMENT));
     console.log(`MEASURE add ${process.platform} 960x480: ${JSON.stringify(placed)}`);
-    expectAddPlacement(placed, "beside", 4);
+    expect(placed.layout).toBe("beside");
+    expect(placed.cards).toMatchObject(Array(4).fill({ height: RESULT_CARD_HEIGHT, inside: true, right: 10, underText: false }));
     // "Play" on the first result: added next and played, in one step; the lyrics' 3 s run from the click.
     const sent = Date.now();
     await ctlOk("click", '[data-result-index="0"] [data-action=resultPlay]');
@@ -1171,29 +1171,26 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect((found.output as { results: { videoId: string; kind: string }[] }).results).toMatchObject([{ videoId: "lineasong01", kind: "song" }]);
     await searchInUi("linea song");
     expect(await until(async () => (await evaluate("String(document.querySelectorAll('[data-result-index]').length)")) === "1")).toBe(true);
-    // The badge says "Song" (or "Música"), and the card keeps YouTube's 128 × 72.
+    // The badge says "Song" (or "Música"), and the picture is a square.
     expect(await evaluate("document.querySelector('[data-result-index] [data-kind]')?.dataset.kind ?? ''")).toBe("song");
     expect(await evaluate("document.querySelector('[data-result-index] [data-kind]')?.textContent ?? ''")).toMatch(/^(Song|Música)$/);
     // Its square art, in the shape YouTube Music gives a song's (`yt3.googleusercontent.com`'s
-    // `=w544-h544-l90-rj`, served by the fake), comes through the app's `data:` command and is drawn:
-    // whole (`contain`) in the 128 × 72 card, over its own blur.
-    // The blur is the art drawn small on a canvas and back up (`songArt.ts`), never a CSS `filter`
-    // inside the glass card.
-    expect(await until(async () => (await evaluate("String(document.querySelectorAll('[data-result-index] [data-thumb] img').length)")) === "2", 10_000)).toBe(true);
+    // `=w544-h544-l90-rj`, served by the fake), comes through the app's `data:` command and is drawn
+    // whole, filling its square.
+    expect(await until(async () => (await evaluate("String(document.querySelectorAll('[data-result-index] [data-thumb] img').length)")) === "1", 10_000)).toBe(true);
     expect(await until(async () => (await evaluate(ROW_ART_DRAWN(1))) === "true", 10_000)).toBe(true);
     const art = JSON.parse(
       await evaluate(
-        "(() => { const t = document.querySelector('[data-result-index] [data-thumb]'); const sq = t.querySelector('img[data-square]'); const bd = t.querySelector('img[data-song-backdrop]'); const r = t.getBoundingClientRect(); const s = sq.getBoundingClientRect(); const b = bd.getBoundingClientRect(); return JSON.stringify({ src: sq.src.slice(0, 22), natural: [sq.naturalWidth, sq.naturalHeight], fit: getComputedStyle(sq).objectFit, box: [Math.round(r.width), Math.round(r.height)], square: [Math.round(s.width), Math.round(s.height)], backdrop: { natural: [bd.naturalWidth, bd.naturalHeight], box: [Math.round(b.width), Math.round(b.height)], fit: getComputedStyle(bd).objectFit } }); })()",
+        "(() => { const t = document.querySelector('[data-result-index] [data-thumb]'); const i = t.querySelector('img'); const r = t.getBoundingClientRect(); const s = i.getBoundingClientRect(); return JSON.stringify({ kind: t.dataset.thumb, src: i.src.slice(0, 22), natural: [i.naturalWidth, i.naturalHeight], box: [Math.round(r.width), Math.round(r.height)], drawn: [Math.round(s.width), Math.round(s.height)] }); })()",
       ),
     );
     console.log(`MEASURE song art ${process.platform}: ${JSON.stringify(art)}`);
     expect(art).toEqual({
+      kind: "song",
       src: "data:image/png;base64,",
       natural: [544, 544],
-      fit: "contain",
-      box: [128, 72],
-      square: [128, 72],
-      backdrop: { natural: [48, 48], box: [128, 72], fit: "cover" },
+      box: [56, 56],
+      drawn: [56, 56],
     });
     expect(JSON.parse(await evaluate(CARD_FILTERS))).toEqual([]);
     expect(youtube!.pictureHits()).toContain("/yt3/lineasong01=w544-h544-l90-rj");
@@ -1205,12 +1202,11 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect(await until(async () => (JSON.parse(await evaluate(RESULT_LENGTHS)) as { layout: string }).layout === "beside")).toBe(true);
     await Bun.sleep(300);
     expect(JSON.parse(await evaluate(RESULT_LENGTHS))).toEqual({ layout: "beside", lengths: [["· 0:20", true]] });
-    // The ＋ goes under the text in the narrow card (the panel's 298 px), which keeps its height.
+    // The ＋ is on the title's row in the narrow card (the panel's 298 px), which keeps its height.
     const narrow = JSON.parse(await evaluate(ADD_PLACEMENT));
     console.log(`MEASURE add ${process.platform} 810x423: ${JSON.stringify(narrow)}`);
     expect(narrow.panel).toBe(298);
-    expect(narrow.layout).toBe("beside");
-    expect(narrow.cards).toMatchObject([{ height: RESULT_CARD_HEIGHT, inside: true, titleRow: false, underText: true }]);
+    expectAddPlacement(narrow, "beside", 1);
     // Chosen, it plays as any video does.
     await ctlOk("click", '[data-result-index="0"] [data-action=resultPlay]');
     expect(await playerIs("playing", "lineasong01")).toBe(true);
