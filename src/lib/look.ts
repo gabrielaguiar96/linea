@@ -303,11 +303,12 @@ export const SEARCH = {
    * it (the row less its 10 px sides, the 56 px picture, the 12 px gap, the ＋ and its 8 px) is 178 px or
    * more, the drawn detail's width ("Música · Josh Woodward · 3:47", frame 7), so the detail shows whole
    * beside it. In a narrower row (the panel beside the video, under 326 px; the 320 px windows) the ＋ moves
-   * onto the title's row and the detail takes the text's whole width under it.
+   * onto the title's row, whose title goes on in a second line when it needs one, and the detail takes the text's whole
+   * width under it.
    */
   addBesideMin: 302,
   /**
-   * In a narrower row the ＋ sits on the title's line, which keeps its 17 px (the baselines 16 apart, as
+   * In a narrower row the ＋ sits on the title's line, which, with a title of one line, keeps its 17 px (the baselines 16 apart, as
    * drawn): the 28 px ＋ would hang 5.5 px below it, behind the top of the detail's text box (its 12 px
    * type's content area starts 1.25 px into its 17 px line), where a long detail runs under the ＋. Lifted
    * this much, the circle ends 0.25 px above that box: nothing of it is ever behind the detail's text.
