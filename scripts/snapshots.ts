@@ -77,6 +77,9 @@ const chrome = Bun.spawn(
   ],
   { stdout: "ignore", stderr: "ignore" },
 );
+// However the run ends (done, a throw, a signal), its Chrome goes with it.
+process.on("exit", () => chrome.kill());
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) process.on(signal, () => process.exit(code));
 
 type Send = (method: string, params?: Record<string, unknown>) => Promise<Record<string, unknown>>;
 
@@ -240,9 +243,5 @@ for (const sheet of SHEETS) copyFileSync(join(SHEETS_DIR, `${sheet}.png`), join(
 writeFileSync(join(OUT, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
 page.close();
 decoder.close();
-chrome.kill();
-server.stop(true);
-if (failures.length) {
-  console.error(failures.join("\n"));
-  process.exit(1);
-}
+if (failures.length) console.error(failures.join("\n"));
+process.exit(failures.length ? 1 : 0);
