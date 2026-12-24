@@ -1,16 +1,29 @@
-//! What the owner chose for the window, kept across launches: the bar locked or not, the last
-//! tall size (to come back to it from the bar) and the YouTube mode's size.
+//! What the owner chose for the window, kept across launches: the bar locked or not, the form it expands to, what two
+//! columns show of Linea's player, and each form's size (`src/lib/forms.ts`).
 use std::path::{Path, PathBuf};
 
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
+/// What two columns show of Linea's player: the song's cover or its clip.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PlayerView {
+    #[default]
+    Music,
+    Video,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub dock_locked: bool,
-    pub last_tall_size: Option<[u32; 2]>,
-    /// The YouTube mode's window size, remembered.
+    /// The last tall form was two columns.
+    pub two_columns: bool,
+    pub player_view: PlayerView,
+    pub last_column_size: Option<[u32; 2]>,
+    pub last_wide_size: Option<[u32; 2]>,
+    /// Two columns with the clip.
     pub last_player_size: Option<[u32; 2]>,
 }
 
@@ -67,7 +80,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join("settings.json");
         assert_eq!(load(&path), Settings::default(), "no file yet: defaults");
-        let settings = Settings { dock_locked: true, last_tall_size: Some([820, 560]), last_player_size: Some([960, 600]) };
+        let settings = Settings { dock_locked: true, two_columns: true, player_view: PlayerView::Video, last_column_size: Some([420, 600]), last_wide_size: Some([820, 560]), last_player_size: Some([960, 600]) };
         save(&path, &settings).unwrap();
         assert_eq!(load(&path), settings);
     }
@@ -82,9 +95,9 @@ mod tests {
 
     #[test]
     fn settings_wire_is_camel_case_and_tolerates_missing_fields() {
-        let parsed: Settings = serde_json::from_str(r#"{"dockLocked":true}"#).unwrap();
-        assert_eq!(parsed, Settings { dock_locked: true, last_tall_size: None, last_player_size: None });
+        let parsed: Settings = serde_json::from_str(r#"{"dockLocked":true,"lastTallSize":[820,560]}"#).unwrap();
+        assert_eq!(parsed, Settings { dock_locked: true, ..Settings::default() }, "a file of before the forms");
         let wire = serde_json::to_string(&parsed).unwrap();
-        assert!(wire.contains("lastTallSize") && wire.contains("lastPlayerSize"), "{wire}");
+        assert!(wire.contains("lastColumnSize") && wire.contains(r#""playerView":"music""#), "{wire}");
     }
 }

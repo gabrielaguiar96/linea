@@ -19,7 +19,7 @@ A referência é `assets/2026-12-23-youtube-music/prototipo.html` (clicável; ca
 1. **Início.** Sem boas-vindas nem configuração: busca no alto e prateleiras de capas, já na primeira abertura e sem login. O fundo tem a cor da capa sob o cursor.
 2. **Entrar.** Sem login, uma pílula de vidro embaixo: "Veja aqui as suas músicas do YouTube Music" e **Entrar**. Some para quem entrou. Abre uma folha dentro da janela do Linea, com cabeçalho nosso e a página de login do Google. Fecha sozinha quando a pessoa entra.
 3. **Início de quem entrou.** Saudação pela hora e as prateleiras da pessoa, com os títulos que o YouTube Music dá.
-4. **Tocar.** A capa clicada cresce até o lugar do vídeo, a janela se ajusta ao conteúdo e a letra entra ao lado. A casinha volta ao início: a capa volta para a prateleira e a música continua.
+4. **Tocar.** A música toca na forma em que a janela está (abaixo, **Formas da janela**). Em duas colunas, a capa clicada cresce até o lugar dela, e a letra entra ao lado. A casinha volta ao início: a capa volta para a prateleira e a música continua.
 5. **Minimizar** só minimiza, e a música continua. O mini-player de vídeo saiu.
 6. **Reprodução automática** ligada, com botão na fila que o Linea lembra. O que entra com + toca antes das automáticas; escolher uma música na busca ou no início troca as automáticas; desligar tira as que esperam; limpar a fila não muda o botão; 5 músicas seguidas que não tocam param a fila com um aviso. [dono]
 
@@ -30,6 +30,8 @@ A referência é `assets/2026-12-23-youtube-music/prototipo.html` (clicável; ca
 **Cartões de álbum, playlist e mix** [autor]: são a maior parte do Início de quem entrou (medido: 29 de 53) e tocam como os de música. O clique toca a primeira faixa, e as outras entram na fila como escolhidas.
 
 **Clipe ou capa** [autor]: com clipe, o vídeo; faixa só de áudio mostra a nossa capa no mesmo lugar, nunca um vídeo parado.
+
+**Formas da janela** [dono, 2026-12-24; prévia aprovada em `assets/modos-da-janela.html`]: uma coluna, duas colunas e a barra, para qualquer player, cada uma com o seu botão. Tocar, passar de música e escolher na busca ou na fila não mudam a forma. Trocar de forma nunca pausa, recarrega nem perde o ponto. O Linea lembra a última forma e o tamanho de cada uma. Em duas colunas, **Música** mostra a capa e **Vídeo** mostra o clipe; escolher Vídeo em uma coluna abre as duas. Não há mais um "modo YouTube" de que se sai. Plano: `docs/plans/2026-12-24-modos-da-janela.md`.
 
 **Botão Música | Vídeo** [dono, 2026-12-24]: quando a faixa de áudio tem clipe, ou o contrário, um botão troca entre os dois sem perder o ponto da música, e o Linea lembra a última escolha. Só aparece quando o par existe. As durações diferem: a posição se converte pelo que a resposta der (`segmentMap`); sem isso, a mesma posição, limitada à duração. A troca não é música nova, nem na fila nem na reprodução automática.
 

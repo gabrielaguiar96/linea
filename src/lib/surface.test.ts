@@ -1,23 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import {
-  type WindowSettings,
   compactFor,
-  dockedSettings,
-  enterPlayerWindow,
   fixWindowAt,
   lyricsPhaseFor,
-  playerEntry,
   playerSizeToKeep,
   surfaceFor,
-  WINDOW_MIN_SIZE,
 } from "./surface";
 import { PLAYER_MIN_SIZE, playerLayout, playerMinSize } from "../player/layout";
 import { toControl } from "./surfaceAction";
 
-const found = { phase: "found" as const, hasTrack: true, dockLocked: false, playerShown: false };
-
-/** A screen that holds any window, where the window follows a drag. */
-const SCREEN = { min: PLAYER_MIN_SIZE, room: { width: Infinity, height: Infinity } };
+const found = { phase: "found" as const, hasTrack: true, dockLocked: false, clip: false };
 
 describe("surface", () => {
   test("surface_for covers every surface", () => {
@@ -37,7 +29,7 @@ describe("surface", () => {
     const nothing = { ...found, hasTrack: false, phase: "idle" as const, width: 420, height: 70 };
     expect(surfaceFor({ ...nothing, dockLocked: true })).toBe("bar");
     expect(surfaceFor({ ...nothing, dockLocked: false })).toBe("idle");
-    expect(surfaceFor({ ...nothing, dockLocked: true, playerShown: true })).toBe("youtube");
+    expect(surfaceFor({ ...nothing, dockLocked: true, clip: true })).toBe("bar");
   });
 
   test("side_by_side_starts_at_640", () => {
@@ -45,18 +37,18 @@ describe("surface", () => {
     expect(surfaceFor({ ...found, width: 640, height: 600 })).toBe("wide");
   });
 
-  test("the_youtube_surface_comes_first", () => {
-    const shown = { ...found, playerShown: true };
-    expect(surfaceFor({ ...shown, width: 960, height: 600 })).toBe("youtube");
-    expect(surfaceFor({ ...shown, hasTrack: false, width: 600, height: 600 })).toBe("youtube");
-    expect(surfaceFor({ ...shown, width: 600, height: 70 })).toBe("youtube");
-    expect(surfaceFor({ ...shown, dockLocked: true, width: 600, height: 70 })).toBe("youtube");
-    expect(surfaceFor({ ...shown, phase: "none", width: 320, height: 528 })).toBe("youtube");
+  test("the_clip_shows_in_two_columns_only", () => {
+    const clip = { ...found, clip: true };
+    expect(surfaceFor({ ...clip, width: 960, height: 480 })).toBe("youtube");
+    expect(surfaceFor({ ...clip, phase: "none", width: 960, height: 480 })).toBe("youtube");
+    expect(surfaceFor({ ...clip, width: 600, height: 600 })).toBe("column");
+    expect(surfaceFor({ ...clip, width: 960, height: 70 })).toBe("bar");
+    expect(surfaceFor({ ...clip, dockLocked: true, width: 960, height: 480 })).toBe("bar");
+    expect(surfaceFor({ ...clip, phase: "none", width: 320, height: 528 })).toBe("nolyrics");
+    expect(surfaceFor({ ...clip, hasTrack: false, width: 960, height: 480 })).toBe("idle");
   });
 
-  test("entering_youtube_keeps_the_player_minimum", () => {
-    // The mini-player rule does nothing in the player: no compact, and no release (whose `unfix`
-    // would put back the 320 × 54 minimum).
+  test("the_mini_player_rule_leaves_the_clip_alone", () => {
     expect(compactFor("youtube", "none", true)).toBeNull();
     expect(compactFor("youtube", "found", true)).toBeNull();
     expect(compactFor("column", "none", true)).toBe(true);
@@ -88,47 +80,13 @@ describe("surface", () => {
     expect(compactFor("idle", "idle", true)).toBe(true);
   });
 
-  test("entering the player remembers where to come back to", () => {
-    const size = { width: 600, height: 70 };
-    expect(playerEntry({ ...SCREEN, size, compact: null, sizeBeforeCompact: null, lastPlayerSize: null })).toEqual({
-      back: size,
-      target: { width: 960, height: 480 },
-    });
-    // From the mini-player: the size before it, as `dock()` does.
-    expect(
-      playerEntry({ ...SCREEN, size: { width: 320, height: 528 }, compact: { width: 320, height: 528 }, sizeBeforeCompact: { width: 820, height: 560 }, lastPlayerSize: [1100, 640] }),
-    ).toEqual({ back: { width: 820, height: 560 }, target: { width: 1100, height: 531 } });
-  });
-
-  test("a_saved_size_opens_hugging_the_content", () => {
-    const opensAt = (lastPlayerSize: [number, number]) => playerEntry({ ...SCREEN, size: { width: 600, height: 600 }, compact: null, sizeBeforeCompact: null, lastPlayerSize }).target;
-    // The owner's window before spec 10.1.
-    expect(opensAt([960, 600])).toEqual({ width: 960, height: 480 });
-    expect(opensAt([960, 480])).toEqual({ width: 960, height: 480 });
-    // Below the video a taller window keeps its height; a shorter one (480 × 520, an older minimum) grows.
-    expect(opensAt([520, 700])).toEqual({ width: 520, height: 700 });
-    expect(opensAt([480, 520])).toEqual({ width: 480, height: 536 });
-  });
-
   test("where_the_window_cannot_follow_a_drag_its_minimum_keeps_the_panel_usable", () => {
     // Wayland: nothing brings a window dragged to 480 × 423 back, and its panel would be 33 px tall.
     const min = playerMinSize(false);
     expect(min).toEqual({ width: 480, height: 536 });
     for (let width = min.width; width <= 1920; width += 1) expect(playerLayout(width, min.height).panel.height, String(width)).toBeGreaterThanOrEqual(146);
     expect(playerMinSize(true)).toEqual(PLAYER_MIN_SIZE);
-    // It opens at its minimum at once, never at 480 tall to jump to 536 after.
-    const opensAt = (lastPlayerSize: [number, number] | null) => playerEntry({ ...SCREEN, min, size: { width: 600, height: 600 }, compact: null, sizeBeforeCompact: null, lastPlayerSize }).target;
-    expect(opensAt(null)).toEqual({ width: 960, height: 536 });
-    expect(opensAt([1100, 531])).toEqual({ width: 1100, height: 536 });
-    expect(opensAt([520, 700])).toEqual({ width: 520, height: 700 });
     expect(playerSizeToKeep({ width: 960, height: 480 }, min)).toEqual([960, 536]);
-  });
-
-  test("a_saved_size_opens_whole_on_a_smaller_screen", () => {
-    const opensAt = (lastPlayerSize: [number, number]) =>
-      playerEntry({ ...SCREEN, room: { width: 1280, height: 672 }, size: { width: 600, height: 600 }, compact: null, sizeBeforeCompact: null, lastPlayerSize }).target;
-    expect(opensAt([759, 683])).toEqual({ width: 760, height: 423 });
-    expect(opensAt([960, 480])).toEqual({ width: 960, height: 480 });
   });
 
   test("the_player_size_kept_is_never_below_its_minimum", () => {
@@ -137,20 +95,7 @@ describe("surface", () => {
     expect(playerSizeToKeep({ width: 900, height: 300 }, PLAYER_MIN_SIZE)).toEqual([900, 423]);
     // Beside the video the height that hugs the content is kept, never raised.
     expect(playerSizeToKeep({ width: 960, height: 480 }, PLAYER_MIN_SIZE)).toEqual([960, 480]);
-    expect(playerEntry({ ...SCREEN, size: { width: 600, height: 70 }, compact: null, sizeBeforeCompact: null, lastPlayerSize: [320, 54] }).target).toEqual({
-      width: 480,
-      height: 536,
-    });
     expect(PLAYER_MIN_SIZE).toEqual({ width: 480, height: 423 });
-  });
-
-  test("dock_keeps_the_other_settings", () => {
-    const settings: WindowSettings = { dockLocked: false, lastTallSize: null, lastPlayerSize: [1100, 640] };
-    expect(dockedSettings(settings, { width: 820.4, height: 559.6 })).toEqual({
-      dockLocked: true,
-      lastTallSize: [820, 560],
-      lastPlayerSize: [1100, 640],
-    });
   });
 
   test("lyrics status maps to the ported phases", () => {
@@ -169,50 +114,6 @@ describe("surface action", () => {
     expect(toControl({ kind: "next" }, true)).toEqual({ action: "next" });
     expect(toControl({ kind: "previous" }, true)).toEqual({ action: "previous" });
     expect(toControl({ kind: "seek", positionMs: 61_234.6 }, true)).toEqual({ action: "seek", positionMs: 61_235 });
-  });
-});
-
-describe("entering the player's window", () => {
-  /** A window that records its calls, and fails `setSize` when asked to. */
-  function windowRig(failSize = false) {
-    const calls: string[] = [];
-    return {
-      calls,
-      ops: {
-        setMaxSize: async (size: { width: number; height: number } | null) => {
-          calls.push(`max ${size === null ? "none" : `${size.width}x${size.height}`}`);
-        },
-        setSize: async (size: { width: number; height: number }) => {
-          calls.push(`size ${size.width}x${size.height}`);
-          if (failSize) throw new Error("refused");
-        },
-        setMinSize: async (size: { width: number; height: number }) => {
-          calls.push(`min ${size.width}x${size.height}`);
-        },
-      },
-    };
-  }
-
-  test("the_size_comes_before_the_minimum", async () => {
-    // A minimum raised first grows the window on its own on macOS (600 × 70 → 600 × 520 → 600 × 600).
-    const rig = windowRig();
-    await enterPlayerWindow(rig.ops, { width: 960, height: 600 }, PLAYER_MIN_SIZE);
-    expect(rig.calls).toEqual(["max none", "min 320x54", "size 960x600", `min ${PLAYER_MIN_SIZE.width}x${PLAYER_MIN_SIZE.height}`]);
-  });
-
-  test("the_mini_players_least_height_is_gone_before_the_size", async () => {
-    // From 320 × 488 (no lyrics) the 480 px tall window asked for would be held at 488.
-    const rig = windowRig();
-    await enterPlayerWindow(rig.ops, { width: 960, height: 480 }, PLAYER_MIN_SIZE);
-    const size = rig.calls.indexOf("size 960x480");
-    expect(rig.calls.slice(0, size)).toContain(`min ${WINDOW_MIN_SIZE.width}x${WINDOW_MIN_SIZE.height}`);
-    expect(WINDOW_MIN_SIZE.height).toBeLessThan(PLAYER_MIN_SIZE.height);
-  });
-
-  test("a_refused_resize_still_gets_the_minimum", async () => {
-    const rig = windowRig(true);
-    await expect(enterPlayerWindow(rig.ops, { width: 960, height: 600 }, PLAYER_MIN_SIZE)).rejects.toThrow("refused");
-    expect(rig.calls).toEqual(["max none", "min 320x54", "size 960x600", `min ${PLAYER_MIN_SIZE.width}x${PLAYER_MIN_SIZE.height}`]);
   });
 });
 

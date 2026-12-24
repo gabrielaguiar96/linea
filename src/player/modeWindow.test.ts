@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { playerEntry, playerSizeToKeep } from "../lib/surface";
+import { FIRST_SETTINGS, sizeOf } from "../lib/forms";
+import { playerSizeToKeep } from "../lib/surface";
 import { type Size, fitPlayer, near } from "./fit";
 import { besideHeight, playerMinSize } from "./layout";
 import { type WindowNow, looked, placeOf } from "./modeWindow";
@@ -107,10 +108,8 @@ function linea({ at = COLUMN, locked = false, remembered = null as [number, numb
     },
     releases() { if (drag) drag = { ...drag, over: true }; },
     open() {
-      const min = playerMinSize(follows);
-      const entry = playerEntry({ size: placeOf(now()), room: ROOM, compact: null, sizeBeforeCompact: null, lastPlayerSize: rig.settings.lastPlayerSize, min });
-      back = entry.back;
-      resize(entry.target);
+      back = placeOf(now());
+      resize(sizeOf("two", "clip", { ...FIRST_SETTINGS, lastPlayerSize: rig.settings.lastPlayerSize }, ROOM));
     },
     leave() {
       const to = back ?? placeOf(now());
@@ -260,11 +259,5 @@ describe("one step after another", () => {
     window.takes(null);
     window.leave();
     expect(window.size).toEqual(COLUMN);
-  });
-
-  test("from_the_mini_player_the_size_to_go_back_to_is_the_one_before_it", () => {
-    const mini = size(320, 488);
-    const { back, target } = playerEntry({ size: mini, room: ROOM, compact: mini, sizeBeforeCompact: COLUMN, lastPlayerSize: [1100, 640], min: playerMinSize(true) });
-    expect([back, target]).toEqual([COLUMN, size(1100, 531)]);
   });
 });
