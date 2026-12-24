@@ -21,7 +21,6 @@ import {
   lyricFade,
   lyricFontPx,
   playingBackdrop,
-  switchLook,
   veilGradient,
   wordMark,
 } from "./look";
@@ -122,22 +121,6 @@ describe("the backdrop by surface", () => {
     expect(playingBackdrop("column", null)).toBe("sharp");
   });
 
-  test("the_switch_across_750_px_cross_fades_the_backdrop_but_never_its_first_look", () => {
-    const opening = { shown: "blurred" as const, fade: null, armed: false };
-    // The first measure (the fade still 0) settles a wide window too short for the cover on the column at once.
-    const settled = switchLook(opening, "sharp", 180, false);
-    expect(settled).toEqual({ shown: "sharp", fade: null, armed: true });
-    // A later resize across the switch fades the new look in over the old, whole under it.
-    const widened = switchLook(settled, "blurred", 180, false);
-    expect(widened).toEqual({ shown: "blurred", fade: { bottom: "sharp", top: "blurred", from: 0, to: 1, ms: 180 }, armed: true });
-    // With reduced motion, the same resize is instant.
-    expect(switchLook(settled, "blurred", 180, true)).toEqual({ shown: "blurred", fade: null, armed: true });
-    // The look the window already wears changes nothing, not even a fade running.
-    expect(switchLook(widened, "blurred", 180, false)).toBe(widened);
-    // Before the window is measured (0 ms) no change fades, and none arms the next.
-    expect(switchLook(opening, "sharp", 0, false)).toEqual({ shown: "sharp", fade: null, armed: false });
-  });
-
   test("the_column_keeps_the_next_line_whole_and_the_lines_after_it_whole_or_gone", () => {
     // The column at 380 x 600 (the scroller 355 px from its top), its lines at 30 px: 35.4 a row, 16.5
     // between lines, the current line's middle at the anchor (163.1), the default bottom fade 71 (its ramp
@@ -189,24 +172,6 @@ describe("the backdrop by surface", () => {
     // No next line, or one above the view (a hand scroll): the default rules.
     expect(columnBottom(column(2, 0, 2, 2), view, 71, 3)).toBeNull();
     expect(columnBottom(column(2, 0, 2, 2), { top: 230, height: 355 }, 71, 1)).toBeNull();
-  });
-
-  test("a_switch_back_mid_fade_reverses_from_the_mix_on_screen", () => {
-    const settled = { shown: "sharp" as const, fade: null, armed: true };
-    const widened = switchLook(settled, "blurred", 180, false);
-    expect(widened).toEqual({ shown: "blurred", fade: { bottom: "sharp", top: "blurred", from: 0, to: 1, ms: 180 }, armed: true });
-    // Back across 750 px with the blurred layer at 40%: it fades out from 40% over what is left of it, the
-    // sharp one whole under it, never a snap to either look.
-    const back = switchLook(widened, "sharp", 180, false, 0.4);
-    expect(back).toEqual({ shown: "sharp", fade: { bottom: "sharp", top: "blurred", from: 0.4, to: 0, ms: 72 }, armed: true });
-    // And forth again at 30%: it fades in from there.
-    expect(switchLook(back, "blurred", 180, false, 0.3)).toEqual({
-      shown: "blurred",
-      fade: { bottom: "sharp", top: "blurred", from: 0.3, to: 1, ms: 126 },
-      armed: true,
-    });
-    // Reduced motion mid-fade: the asked look at once.
-    expect(switchLook(widened, "sharp", 180, true, 0.4)).toEqual({ shown: "sharp", fade: null, armed: true });
   });
 
   test("the_column_draws_the_approved_mockup", () => {

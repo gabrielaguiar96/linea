@@ -429,37 +429,6 @@ export function playingBackdrop(layout: "column" | "wide", shown: "column" | "wi
 }
 
 /**
- * A backdrop's looks while it switches: the look asked for (`shown`, drawn whole once no fade runs), the
- * fade running (`fade`: `top` drawn over `bottom`, which is whole under it, its opacity going from `from`
- * to `to` over `ms`; `null` with none) and whether the next change may fade (`armed`).
- */
-export type LookFade = { bottom: BackdropLookName; top: BackdropLookName; from: number; to: number; ms: number };
-export type LookSwitch = { shown: BackdropLookName; fade: LookFade | null; armed: boolean };
-
-/**
- * The backdrop asked for `next` with a fade of `ms` (0 while the window is not measured). A change fades
- * only once a look was shown with the fade on, so the look the window first settles on (its first
- * measure) never fades in, and never with `prefers-reduced-motion` (`reduced`). The new look fades in over
- * the old one, which stays whole under it until the fade ends. A change back while a fade runs (a resize
- * across the switch and back) reverses that fade from the mix on screen (`opacity`, the top layer's now):
- * the top layer goes back toward 1 or 0 over what is left of `ms`, so the window never snaps to either
- * look and fades again.
- */
-export function switchLook(at: LookSwitch, next: BackdropLookName, ms: number, reduced: boolean, opacity = 0): LookSwitch {
-  const armed = ms > 0;
-  if (next === at.shown) return at.armed === armed ? at : { ...at, armed };
-  if (!(at.armed && armed && !reduced)) return { shown: next, fade: null, armed };
-  const running = at.fade;
-  if (running === null || (next !== running.top && next !== running.bottom)) {
-    return { shown: next, fade: { bottom: at.shown, top: next, from: 0, to: 1, ms }, armed };
-  }
-  const from = Math.min(1, Math.max(0, opacity));
-  const to = next === running.top ? 1 : 0;
-  const left = Math.round(ms * Math.abs(to - from));
-  return { shown: next, fade: left > 0 ? { ...running, from, to, ms: left } : null, armed };
-}
-
-/**
  * The black at the top of the no-lyrics screen's sharp cover, under the top bar: solid for the bar's
  * 48 px, then fading to nothing at 96 px. Its alpha is `topScrimFor`'s: the least that keeps the bar's
  * icons (white `TOP_BAR.alpha`) at `min`:1 over the brightest pixel under the bar, read on a fine grid
