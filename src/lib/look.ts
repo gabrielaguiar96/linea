@@ -662,6 +662,7 @@ export const FADE = {
   shape: { clear: 0.6, power: 3 },
 } as const;
 
+/** `clear` below 0: the ramp starts that much past the end, so what shows of it at the end is already part of the way up. */
 export type FadeShape = { clear: number; power: number };
 
 /**
@@ -835,6 +836,7 @@ export function columnBottom(
 
 /** The mask's stops along a fade: the share of its length and the alpha there (the gradient is linear between them). */
 export function fadeStops({ clear, power }: FadeShape): [number, number][] {
+  if (clear < 0) return [0, 0.25, 0.5, 0.75, 1].map((share) => [share, ((share - clear) / (1 - clear)) ** power]);
   const out: [number, number][] = [
     [0, 0],
     [clear, 0],
@@ -866,7 +868,7 @@ export function fadeMask(top: number, bottom: number, shape: FadeShape, end: Fad
     return `rgba(0, 0, 0, ${Math.round(alpha * 1000) / 1000}) ${from === "top" ? at : `calc(100% - ${at})`}`;
   };
   if (top <= 0 && bottom <= 0 && edge <= 0) return "linear-gradient(to bottom, #000, #000)";
-  const up = top > 0 || edge > 0 ? fadeStops(shape).map((s) => stop(s, top, "top")) : [];
+  const up = top > 0 || edge > 0 ? [...(edge > 0 ? [[0, 0] as const] : []), ...fadeStops(shape)].map((s) => stop(s, top, "top")) : [];
   const down = bottom > 0 ? fadeStops(end).reverse().map((s) => stop(s, bottom, "bottom")) : [];
   return `linear-gradient(to bottom, ${[...up, ...down].join(", ")})`;
 }

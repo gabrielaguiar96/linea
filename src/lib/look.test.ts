@@ -323,6 +323,10 @@ describe("the open ends of the lyrics", () => {
     expect(mask).toStartWith("linear-gradient(to bottom, rgba(0, 0, 0, 0) 42px");
     expect(mask).toContain("rgba(0, 0, 0, 0.5) 62px");
     expect(mask).toEndWith("rgba(0, 0, 0, 1) 82px)");
+    // A ramp on its way in from under the band: drawn from the band on, part of the way up already.
+    const coming = fadeMask(20, 0, { clear: -1, power: 1 }, even, 42);
+    expect(coming).toStartWith("linear-gradient(to bottom, rgba(0, 0, 0, 0) 42px, rgba(0, 0, 0, 0.5) 42px");
+    expect(fadeAlpha(10, 20, { clear: -1, power: 1 })).toBeCloseTo(0.75);
     // With nothing to fade, the band is still not drawn.
     expect(fadeMask(0, 0, even, even, 42)).toEndWith("rgba(0, 0, 0, 1) 42px)");
   });
