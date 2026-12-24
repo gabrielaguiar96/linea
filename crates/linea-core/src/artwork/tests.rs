@@ -294,6 +294,16 @@ async fn a_local_covers_origin_serves_covers_and_nothing_else_changes() {
     assert!(matches!(artwork_data_url_also("https://evil.example/a.jpg", dir.path(), local).await, Err(ArtworkFetchError::NotAllowed(_))));
 }
 
+#[test]
+fn a_songs_own_art_is_asked_at_the_size_of_a_cover() {
+    assert_eq!(song_art("https://yt3.googleusercontent.com/a-b_c=w544-h544-l90-rj").as_deref(), Some("https://yt3.googleusercontent.com/a-b_c=w1200-h1200-l90-rj"));
+    assert_eq!(song_art("https://lh3.googleusercontent.com/a=w60-h60").as_deref(), Some("https://lh3.googleusercontent.com/a=w1200-h1200"));
+    // A video's picture, and what is no square art.
+    for picture in ["https://i.ytimg.com/vi/a/hq720.jpg?sqp=-oaymwEWCJADEOEBIAQqCggAEOADGC0guwJIWg==&rs=x", "https://yt3.googleusercontent.com/a=w544-h306-l90-rj", "https://yt3.googleusercontent.com/a=s88-c", "https://x/a=w-h-l90", "https://x/a=wide-hwide", ""] {
+        assert_eq!(song_art(picture), None, "{picture}");
+    }
+}
+
 /// The local YouTube Music's thumbnails (the song art of the e2e's 🔍) pass on its origin, as
 /// thumbnails: fetched, never written to disk; another local port is still refused.
 #[tokio::test]
