@@ -196,7 +196,10 @@ async fn stretch(window: &Window, content: Size, to: Size) -> tauri::Result<Way>
     let end = on.and_then(|area| pulled_back(sized(content), sized(to), area)).unwrap_or((place.x, place.y));
     let now = inner(window)?;
     let both = Size { width: now.width.max(to.width), height: now.height.max(to.height) };
-    if !both.near(now) {
+    if both.near(now) {
+        // No size to give, but a drag from before it counts no more here either: one on the way is the person's (`landOn`).
+        crate::pointer::program_asks(now, both);
+    } else {
         land(window, both).await?;
     }
     Ok(Way { from: (place.x, place.y), by: (end.0 - place.x, end.1 - place.y) })
