@@ -15,7 +15,7 @@ describe("floating window", () => {
     // No title bar: the window is the player; CSS draws its rounded shape over a transparent window.
     expect(main).toMatchObject({ transparent: true, decorations: false, alwaysOnTop: true, visibleOnAllWorkspaces: true });
     expect([main.width, main.height]).toEqual([600, 600]);
-    // 320 wide: the no-lyrics mini-player (autoCompact.COMPACT_SIZE) must fit.
+    // 320 wide: the no-lyrics mini-player (autoCompact.COMPACT_SIZES) must fit.
     expect([main.minWidth, main.minHeight]).toEqual([320, 54]);
     // Transparency on the Mac needs the private API flag (and the matching Cargo feature).
     expect(conf.app.macOSPrivateApi).toBe(true);
@@ -99,4 +99,16 @@ describe("macOS bundle config", () => {
     expect(existsSync(path)).toBe(true);
     expect(plistKeys(path).filter((k) => k.startsWith("com.apple.security."))).toEqual([]);
   });
+});
+
+test("on_windows_the_page_reaches_the_app_by_one_channel", () => {
+  // WebView2 may let a request to `http://ipc.localhost` under way as a window is asked for go on to whatever listens
+  // on port 80: the command ran, its answer is lost, and Tauri asks for it again by its other channel. With
+  // the first one closed by the policy, every command goes by the other from the start, once.
+  const config = (name: string) => JSON.parse(readFileSync(join(import.meta.dir, "../src-tauri", name), "utf8")).app.security as Record<"csp" | "devCsp", string>;
+  const [every, windows] = [config("tauri.conf.json"), config("tauri.windows.conf.json")];
+  expect(every.csp).toContain("connect-src ipc: http://ipc.localhost;");
+  // The rest is the same policy.
+  expect(windows.csp).toBe(every.csp.replace("connect-src ipc: http://ipc.localhost;", "connect-src 'none';"));
+  expect(windows.devCsp).toBe(every.devCsp.replace("ipc: http://ipc.localhost ", ""));
 });

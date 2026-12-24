@@ -1,0 +1,45 @@
+// The window's size as the person chooses it, in one rule: only a drag of the border that they did and let go of
+// gives the YouTube mode a size to remember, or leaves the locked bar. The window itself tells of the drag (Rust
+// `window_now`, `pointer.rs`): nothing here is worked out from the size it is at.
+import { dockLockAfterResize } from "../lib/dock";
+import { type Size, fitPlayer, near, within } from "./fit";
+
+/** The window as it is now (Rust `window_now`), all of one moment. */
+export interface WindowNow {
+  size: Size;
+  /** The size the program asked for that the window does not have yet: hidden, GTK takes it when it is shown. */
+  coming: Size | null;
+  /** The biggest window its screen holds. */
+  room: Size;
+  /** The window can follow its content once the border is let go: not on Wayland, which never tells of that. */
+  follows: boolean;
+  /** The person's drag of the border, from the window's size before it: going on, or `over`, let go and settled. */
+  drag: { from: Size; over: boolean } | null;
+}
+
+/** The size the window has, or takes as soon as it can: where a later size goes back to. */
+export const placeOf = (now: WindowNow): Size => now.coming ?? now.size;
+
+/**
+ * What a reading of the window asks for:
+ * - `again`: a drag goes on; read once more after `LOOK_AGAIN_MS`;
+ * - `unlock`: the locked bar was dragged taller than a bar, so the person left it;
+ * - `fit`: the YouTube mode was dragged to another size, one to remember, once the window took the size that hugs
+ *   its content (`null` when it does already, or cannot).
+ */
+export type Asked = "again" | "unlock" | { fit: Size | null } | null;
+
+/** How long until a drag that goes on is looked at again. */
+export const LOOK_AGAIN_MS = 150;
+
+/** `window`: the YouTube mode's, the locked bar, or any other, where no drag means anything. */
+export function looked(window: "mode" | "bar" | "free", now: WindowNow): Asked {
+  const { size, room, drag } = now;
+  if (window === "free" || drag === null) return null;
+  if (!drag.over) return "again";
+  if (window === "bar") return dockLockAfterResize(true, size.height) ? null : "unlock";
+  // Back where it started: a click on the border.
+  if (near(drag.from, size, 1)) return null;
+  const fit = now.follows ? fitPlayer(drag.from, size, room) : size;
+  return { fit: near(fit, size, 1) || !within(fit, room) ? null : fit };
+}

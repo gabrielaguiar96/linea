@@ -1,4 +1,7 @@
 //! Control CLI endpoint (spec 7.4). Compiled only with the `control` feature.
+#[cfg(target_os = "macos")]
+pub mod background;
+pub mod hold;
 pub mod local_audio;
 pub mod log;
 pub mod server;
@@ -82,6 +85,16 @@ mod tests {
     }
 
     #[test]
+    fn routes_the_hold_on_a_resize() {
+        use super::hold::At;
+        assert_eq!(route("GET", "/__linea_control/hold", ""), Ok(ControlRequest::HoldGet));
+        assert_eq!(route("POST", "/__linea_control/hold", r#""before""#), Ok(ControlRequest::HoldSet(Some(At::Before))));
+        assert_eq!(route("POST", "/__linea_control/hold", r#""after""#), Ok(ControlRequest::HoldSet(Some(At::After))));
+        assert_eq!(route("POST", "/__linea_control/hold", "null"), Ok(ControlRequest::HoldSet(None)));
+        assert!(matches!(route("POST", "/__linea_control/hold", r#""during""#), Err(RouteError::BadRequest(_))));
+    }
+
+    #[test]
     fn routes_window_and_click() {
         assert_eq!(route("GET", "/__linea_control/window", ""), Ok(ControlRequest::WindowGet));
         assert_eq!(
@@ -99,9 +112,12 @@ mod tests {
             Ok(ControlRequest::WindowDrag { width: 1100, height: 480 })
         );
         assert!(matches!(route("POST", "/__linea_control/window", r#"{"drag":{"width":1100}}"#), Err(RouteError::BadRequest(_))));
-        // `window --hide`: the close button's path; only `true` hides.
+        // `window --at`: moves it, and never resizes; a negative corner is a screen at the left of the main one.
+        assert_eq!(route("POST", "/__linea_control/window", r#"{"at":{"x":-40,"y":500}}"#), Ok(ControlRequest::WindowMove { x: -40, y: 500 }));
+        assert!(matches!(route("POST", "/__linea_control/window", r#"{"at":{"x":1}}"#), Err(RouteError::BadRequest(_))));
+        // `window --hide`: the close button's path; `--show`: the tray's.
         assert_eq!(route("POST", "/__linea_control/window", r#"{"hide":true}"#), Ok(ControlRequest::WindowHide));
-        assert!(matches!(route("POST", "/__linea_control/window", r#"{"hide":false}"#), Err(RouteError::BadRequest(_))));
+        assert_eq!(route("POST", "/__linea_control/window", r#"{"hide":false}"#), Ok(ControlRequest::WindowShow));
         // `window --minimize`: what the person's minimize does; the ticker sees it, as any OS change.
         assert_eq!(route("POST", "/__linea_control/window", r#"{"minimize":true}"#), Ok(ControlRequest::WindowMinimize));
         assert!(matches!(route("POST", "/__linea_control/window", r#"{"minimize":false}"#), Err(RouteError::BadRequest(_))));
@@ -204,6 +220,14 @@ mod tests {
     fn click_script_quotes_the_selector() {
         let script = super::server::click_expression(r#"a[title="x'y"]"#);
         assert!(script.contains(r#"document.querySelector("a[title=\"x'y\"]")"#), "{script}");
+    }
+
+    #[test]
+    fn a_taken_port_is_an_error_that_names_it() {
+        let taken = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = taken.local_addr().unwrap().port();
+        let Err(error) = super::server::listen_on(port) else { panic!("listened on a taken port") };
+        assert!(error.to_string().starts_with(&format!("the control server cannot listen on 127.0.0.1:{port}: ")), "{error}");
     }
 
     #[test]

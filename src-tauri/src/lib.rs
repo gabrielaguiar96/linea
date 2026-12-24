@@ -4,6 +4,7 @@ mod player;
 mod pointer;
 mod settings;
 mod window;
+mod window_size;
 mod ytmusic;
 #[cfg(feature = "control")]
 mod control;
@@ -15,15 +16,24 @@ pub use player::frame;
 use app_state::{get_state, start_ticker, AppContext};
 use media_commands::{artwork_data_url, control_media, retry_lyrics};
 use player::commands::{hide_main, player_add, player_choose, player_config, player_frame_ready, player_mode, player_queue, player_report, player_search};
-use pointer::pointer_pressed;
 use settings::{get_settings, set_settings};
 use tauri::Manager;
+use window_size::{resize_window, window_now};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(feature = "control")]
     control::log::init();
+    #[cfg(all(feature = "control", target_os = "macos"))]
+    control::background::init();
+    #[cfg(feature = "control")]
+    let server = control::server::listen().unwrap_or_else(|error| {
+        startup_failed(&mut std::io::stderr(), &error);
+        std::process::exit(1)
+    });
     let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    #[cfg(all(feature = "control", target_os = "macos"))]
+    let builder = builder.activate_ignoring_other_apps(!window::out_of_sight());
     #[cfg(feature = "control")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         get_state,
@@ -34,7 +44,8 @@ pub fn run() {
         set_settings,
         player_mode,
         hide_main,
-        pointer_pressed,
+        resize_window,
+        window_now,
         player_frame_ready,
         player_search,
         player_queue,
@@ -54,7 +65,8 @@ pub fn run() {
         set_settings,
         player_mode,
         hide_main,
-        pointer_pressed,
+        resize_window,
+        window_now,
         player_frame_ready,
         player_search,
         player_queue,
@@ -79,11 +91,17 @@ pub fn run() {
             #[cfg(unix)]
             player::window::save_on_sigterm(app.handle());
             #[cfg(feature = "control")]
-            control::server::start(app.handle().clone());
+            control::server::start(app.handle().clone(), server);
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
+    #[cfg(all(feature = "control", target_os = "macos"))]
+    let app = {
+        let mut app = app;
+        control::background::prepare(&mut app);
+        app
+    };
     // Every way out saves the player's position first (`player::window::before_exit`). That save is
     // the player's last: `YouTubePlayer::quit` closes its outbox for good, so nothing is saved after
     // it. Nothing here may call `api.prevent_exit()` on `ExitRequested`: the app would go on running

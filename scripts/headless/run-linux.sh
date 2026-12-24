@@ -11,7 +11,7 @@
 #   sh scripts/headless/run-linux.sh "bun test tests/e2e"
 #
 # Env: LINEA_SHOT=<file.png> captures the virtual screen before exiting;
-#      DISPLAY_NUM (default: the first free display, see xvfb.sh), LINEA_CONTROL_PORT (default 47900).
+#      DISPLAY_NUM (default: the first free display, see xvfb.sh), LINEA_CONTROL_PORT (default 17900).
 #      LINEA_E2E_RUNTIME_DIR=<dir> keeps the speech model and CrispASR there (its models/ and bin/
 #      are linked into the fresh cache), so the sync e2e downloads them once, before the app starts
 #      and timed apart (provision-sync-runtime.sh; needs the `transcribe` example built); everything
@@ -46,7 +46,7 @@ case "$LINEA_SYNC_OFFLINE" in
   0 | 1) ;;
   *) echo "LINEA_SYNC_OFFLINE must be 0 or 1 (got $LINEA_SYNC_OFFLINE)" >&2; exit 2 ;;
 esac
-export LINEA_CONTROL_PORT="${LINEA_CONTROL_PORT:-47900}"
+export LINEA_CONTROL_PORT="${LINEA_CONTROL_PORT:-17900}"
 if [ -n "${LINEA_LRCLIB_URL:-}" ] && [ -z "${LINEA_ITUNES_URL:-}" ]; then
   export LINEA_ITUNES_URL="$LINEA_LRCLIB_URL"
 fi

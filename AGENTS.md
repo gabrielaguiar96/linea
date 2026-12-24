@@ -26,8 +26,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   ```sh
   bun run build
   cargo build -p linea --features control,tauri/custom-protocol
-  LINEA_E2E=1 LINEA_SHOT=shot.png LINEA_LRCLIB_URL=http://127.0.0.1:47912 \
-    LINEA_NETEASE_URL=http://127.0.0.1:47912 sh scripts/headless/run-linux.sh "bun test tests/e2e"
+  LINEA_E2E=1 LINEA_SHOT=shot.png LINEA_LRCLIB_URL=http://127.0.0.1:17912 \
+    LINEA_NETEASE_URL=http://127.0.0.1:17912 sh scripts/headless/run-linux.sh "bun test tests/e2e"
   ```
   The lyric sources are a local fake (`tests/e2e/lyrics-fake.ts`) for the app's whole life, so the
   time limits measure the app and not the network; without the two URLs those tests fail. The same fake
@@ -54,8 +54,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
 - The system player over MPRIS, end to end (Linux; its own app instance, with the lyric sources on a
   local fake, so its 3 s limit measures the app and not the network; `LINEA_E2E_MEDIA=1` selects it):
   ```sh
-  LINEA_E2E=1 LINEA_E2E_MEDIA=1 LINEA_LRCLIB_URL=http://127.0.0.1:47911 \
-    LINEA_NETEASE_URL=http://127.0.0.1:47911 sh scripts/headless/run-linux.sh "bun test tests/e2e/media.e2e.test.ts"
+  LINEA_E2E=1 LINEA_E2E_MEDIA=1 LINEA_LRCLIB_URL=http://127.0.0.1:17911 \
+    LINEA_NETEASE_URL=http://127.0.0.1:17911 sh scripts/headless/run-linux.sh "bun test tests/e2e/media.e2e.test.ts"
   ```
 - Linea's own YouTube player, end to end (its own app instance: the frame runs the fake `YT.Player`
   with `LINEA_YT_FAKE=1`, and the suite starts a local LRCLIB and a local YouTube Music for
@@ -63,14 +63,33 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   `LINEA_E2E_PLAYER=1` selects it):
   ```sh
   LINEA_E2E=1 LINEA_E2E_PLAYER=1 LINEA_YT_FAKE=1 \
-    LINEA_LRCLIB_URL=http://127.0.0.1:47913 LINEA_NETEASE_URL=http://127.0.0.1:47913 \
-    LINEA_INNERTUBE_URL=http://127.0.0.1:47914 \
+    LINEA_LRCLIB_URL=http://127.0.0.1:17913 LINEA_NETEASE_URL=http://127.0.0.1:17913 \
+    LINEA_INNERTUBE_URL=http://127.0.0.1:17914 \
     sh scripts/headless/run-linux.sh "bun test tests/e2e/player.e2e.test.ts"
   ```
   On macOS and Windows the same suite runs through `bun scripts/run-app.ts <command>`, which opens the
   app's window and so refuses to run without `LINEA_ALLOW_WINDOWS=1`. The CI machines
   (`.github/workflows/player.yml`) set it; a person sets it only to run the real-YouTube e2e on their
   own machine, knowingly (`scripts/youtube-real.ts`, below), never as a default.
+- **On a Mac someone is using, out of sight:** the same suite with `LINEA_BACKGROUND=1` (macOS and
+  control builds only), which needs no `LINEA_ALLOW_WINDOWS=1`:
+  ```sh
+  bun run build
+  cargo build -p linea --features control,tauri/custom-protocol
+  LINEA_BACKGROUND=1 LINEA_E2E=1 LINEA_E2E_PLAYER=1 LINEA_YT_FAKE=1 \
+    LINEA_LRCLIB_URL=http://127.0.0.1:17913 LINEA_NETEASE_URL=http://127.0.0.1:17913 \
+    LINEA_INNERTUBE_URL=http://127.0.0.1:17914 \
+    bun scripts/run-app.ts bun test tests/e2e/player.e2e.test.ts
+  ```
+  The app never becomes the active one, its windows are at alpha 0 and let every click through, there is
+  no menu bar icon, and no click reaches a border: only `window --drag` drags
+  (`src-tauri/src/control/background.rs`). WebKit draws a window at alpha 0 as any other; one hidden,
+  minimized or off the screen it would freeze. `scripts/macos/watch-app.m` looks every 25 ms, from before
+  the app starts until it is gone, and once is enough: the app in front, or a window of its own with any
+  alpha, and it is killed and the run fails (exit 4). If the watch itself dies, the app and the command are
+  killed at once too, with the same exit (`scripts/macos/watch.test.ts`). `LINEA_BACKGROUND_FORBID_ANY=1`
+  checks the watch itself: that run must fail. Known gap: nothing minimizes there (the Dock would show it), so
+  `minimizing_pauses_the_frame_itself` checks nothing; CI covers it.
 - `LINEA_SYNC_OFFLINE=1` (control builds only, read once at startup): the audio sync takes its audio
   only from the file the control server was given (`fake --audio FILE`, or `player audio ID FILE` for
   that player video), never from yt-dlp or YouTube; with no file, a session ends in
@@ -84,8 +103,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   fake for the app's whole life):
   ```sh
   cargo build -p linea-sync --example anchors --example transcribe
-  LINEA_E2E=1 LINEA_E2E_SYNC=1 LINEA_YT_FAKE=1 LINEA_LRCLIB_URL=http://127.0.0.1:47910 \
-    LINEA_NETEASE_URL=http://127.0.0.1:47910 LINEA_E2E_RUNTIME_DIR=<dir> \
+  LINEA_E2E=1 LINEA_E2E_SYNC=1 LINEA_YT_FAKE=1 LINEA_LRCLIB_URL=http://127.0.0.1:17910 \
+    LINEA_NETEASE_URL=http://127.0.0.1:17910 LINEA_E2E_RUNTIME_DIR=<dir> \
     sh scripts/headless/run-linux.sh "bun test tests/e2e/sync.e2e.test.ts"
   ```
   `LINEA_E2E_SYNC=1` selects it (without it, it is skipped; with it, missing setup fails it). It is
@@ -97,12 +116,26 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
 
 - **The YouTube player is the YouTube mode of the floating window**, not a window of its own. In that
   mode the window is never the bar nor the mini-player: the video needs 480 × 270, and nothing (glass,
-  drag area, lyrics, search, queue, the top strip) is ever over it (`src/player/layout.ts`).
+  drag area, lyrics, search, queue, the top strip) is ever over it (`src/player/layout.ts`). The window's
+  minimum there is 480 × 423, and it hugs its content: once the border a person drags is released, it takes
+  the height its width gives, or the width its height gives, never more than its screen holds
+  (`src/player/fit.ts`). On Wayland, which never says when the border is released, the window is never fitted and
+  the minimum is 480 × 536 instead.
+- **Only a border drag that the person did and finished chooses a size**: it is what the YouTube mode fits and
+  remembers (`lastPlayerSize`, the size the window ends at), and what leaves the locked bar (a drag taller than a
+  bar). A size from the control CLI, the window manager, another screen or scale, a maximized, tiled, full screen
+  or minimized window is none: the content fills it, and nothing is saved. Each system says itself that its border is
+  being dragged (`src-tauri/src/pointer.rs`), and the page only reads the answer (`src/player/modeWindow.ts`): never
+  work it out from the size the window is at.
+- **Every size the page gives the window goes through `resize_window`** (`src-tauri/src/window_size.rs`), which also
+  pulls back a window that grew past its screen's work area; the page has no leave to size or move the window
+  by itself (`capabilities/default.json`: only its least and most sizes).
 - **The video comes from a frame served from `http://localhost`**: `src-tauri/src/player/frame.rs`
   binds `127.0.0.1:0` at startup and serves `yt-frame.html` and `yt-frame.js`, which loads the official
   IFrame Player API. The page from the app's own scheme frames it: that scheme sends no Referer, and
   YouTube answers error 153 without one. The frame and the page talk only by `postMessage`, each
-  checking the other's origin (`yt-frame.js`, `src/player/frameBridge.ts`).
+  checking the other's origin (`yt-frame.js`, `src/player/frameBridge.ts`). The frame is mounted when the
+  first video is asked for; until then the empty cover is in its place (`src/player/PlayerFrame.svelte`).
 - **Two searches, two decisions, one searcher each** (no key, no fallback):
   - **the 🔍 of both windows is YouTube Music's** (`crates/linea-core/src/youtube/music.rs`, the
     WEB_REMIX client): the song a person wants. It keeps songs (art tracks) and videos, in YouTube
@@ -118,8 +151,10 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   `LINEA_ITUNES_URL` (the covers' iTunes, whose covers pass the image host check),
   `LINEA_INNERTUBE_URL` (the base of both searches, YouTube Music's and the sync's, whose thumbnails
   pass the image host check as thumbnails), `LINEA_YT_FAKE=1` (the frame loads the fake player,
-  `yt-fake.js`, instead of YouTube's), `LINEA_SYNC_OFFLINE` (above) and `LINEA_CONTROL_PORT` (the
-  control server's own port). Outside the seams, images come only from `*.mzstatic.com` (covers, kept
+  `yt-fake.js`, instead of YouTube's), `LINEA_SYNC_OFFLINE` and `LINEA_BACKGROUND` (above) and
+  `LINEA_CONTROL_PORT` (the control server's own port, 17900; the app ends at once when it cannot listen on
+  it). Every fixed port here is under 32768, where no system takes the source port of an outgoing connection
+  (`scripts/ports.test.ts`). Outside the seams, images come only from `*.mzstatic.com` (covers, kept
   on disk) and `i.ytimg.com` and `yt3.googleusercontent.com` (a video's thumbnail, a song's square
   art: never on disk), `crates/linea-core/src/artwork/data_url.rs`. The frame
   page of a control build also loads `yt-identity.js`, which tells the page what YouTube's frame was
@@ -128,7 +163,16 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   and the system player's reports at info, the rest at warn, so a warning is a real problem), which
   every runner keeps as the app's `app.log`. The control CLI drives the
   player: `player search | add | choose | play | remove | move | clear | open | leave | audio`,
-  `window --size | --hide | --minimize` and `wait --player`.
+  `window --size | --drag | --at | --hide | --show | --minimize` and `wait --player`. `--size` is a size asked for by the
+  program; `--at` puts the window's corner at a point; `--drag` is the same resize as a person's border drag (the border held, then released), which
+  the YouTube mode fits. None simulates input. `hold --before | --after | --end` makes the app's next
+  resize of its window wait, as on a slow machine (`src-tauri/src/control/hold.rs`), for a test to act meanwhile, 60 s at
+  most: the
+  page reaches the app by `fetch` or by `postMessage`, so patching one of them holds nothing on the other.
+- **On Windows the page reaches the app by `postMessage` only** (`tauri.windows.conf.json`: `connect-src 'none'`).
+  Tauri's other channel, a `fetch` to `http://ipc.localhost`, breaks in WebView2 when a window is asked for (a click on
+  YouTube's logo, an ad): a request under way around that moment may go on to port 80 of the machine after the app
+  ran it, its answer is lost and Tauri asks again, so the command runs twice.
 - **Its e2e with the fake player:** above, in "How to test".
 - **The e2e with the real YouTube** (`tests/e2e/player-youtube.e2e.test.ts`, `LINEA_E2E_YOUTUBE=1`):
   the real search, player, LRCLIB, NetEase and audio sync. YouTube shows its anti-bot screen to
@@ -165,7 +209,8 @@ One model and one runtime, everywhere (decided 2026-12-07):
 2. **Lyrics never come from speech recognition.** Audio is used only to sync lyrics that already exist.
 3. **No synthetic clicks.** Drive the app through the control CLI, never by simulating input.
 4. Tests never play audio or open windows on a developer's desktop: app tests run under Xvfb with no
-   audio device. The one exception is the owner's: the real-YouTube e2e on macOS and Windows
+   audio device, or, on a Mac, with `LINEA_BACKGROUND=1`: never seen, never in front, silent, and watched
+   the whole run (see "How to test"). The one exception is the owner's: the real-YouTube e2e on macOS and Windows
    (`scripts/youtube-real.ts`) opens the app's window and plays sound, and runs on a person's machine
    only when that person chooses to, with `LINEA_ALLOW_WINDOWS=1` set by hand (see "YouTube player").
 5. The control CLI exists only with the `control` cargo feature; release builds must not contain it.

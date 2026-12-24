@@ -15,6 +15,7 @@ import {
   fadeMask,
   lineAbove,
   linesAbove,
+  openBottom,
   lineLook,
   lineMark,
   lyricFade,
@@ -248,6 +249,8 @@ describe("the backdrop by surface", () => {
     // The nearest one clipped or gone: nothing farther is read.
     expect(linesAbove([[row(-20), row(13)], [row(-80)]], view, 60)).toEqual(alone([row(-20), row(13)]));
     expect(linesAbove([[row(-20)], [row(-80)]], view, 60)).toBe("gone");
+    // As many as fit whole, and none past the first that does not.
+    expect(linesAbove([[row(120)], [row(80)], [row(40)], [row(-8)], [row(-48)]], view, 60)).toMatchObject({ whole: 3, cut: null });
     // One line asked, or no farther line: `lineAbove`.
     expect(linesAbove([[row(49.6)]], view, 60)).toEqual(alone([row(49.6)]));
   });
@@ -321,6 +324,50 @@ describe("the lyrics' edge fade", () => {
     expect(fadeMask(0, 0, roomy)).toBe("linear-gradient(to bottom, #000, #000)");
     expect(fadeMask(10, 0, roomy)).toContain("rgba(0, 0, 0, 0.422) 9px");
     expect(fadeMask(0, 10, roomy)).toContain("calc(100% - 9px)");
+  });
+});
+
+describe("the open bottom of the lyrics", () => {
+  const LINE = 28 * 1.18;
+  test("a_row_that_fits_above_the_end_melts_there_instead_of_vanishing", () => {
+    // 960 x 480, beside the video: the sixth line ends 15 px above the window's end, nothing crosses it.
+    const { bottom, end } = openBottom(0, 66, LINE);
+    expect(bottom).toBe(58);
+    expect(fadeAlpha(15, bottom, end)).toBeCloseTo(15 / 58, 6);
+    expect(fadeAlpha(15 + LINE, bottom, end)).toBeGreaterThan(0.8);
+    // The default shape drew nothing of its lower half.
+    expect(fadeAlpha(15 + LINE / 2, 66, { clear: 0.6, power: 3 })).toBe(0);
+  });
+
+  test("what_crosses_the_end_is_never_drawn", () => {
+    for (const crossing of [1, 12, 25, LINE]) {
+      const { bottom, end } = openBottom(crossing, 66, LINE);
+      expect(bottom).toBeLessThanOrEqual(66);
+      expect(fadeAlpha(crossing, bottom, end)).toBe(0);
+      const row = { top: 300 - crossing, height: LINE };
+      expect(cutLines([[row]], { top: 0, height: 300 }, { top: 0, bottom, clear: 0.6, power: 3, end }, null)).toEqual([]);
+    }
+  });
+
+  test("a_scroller_too_short_for_it_keeps_the_default", () => {
+    expect(openBottom(24.6, 10, LINE)).toEqual({ bottom: 10, end: { clear: 0.6, power: 3 } });
+  });
+
+  test("the_current_line_never_melts", () => {
+    // It ends 20 px over the end, and the next one shows 6 px there: only what is under it fades.
+    const { bottom, end } = openBottom(6, 66, LINE, 20);
+    expect(bottom).toBe(20);
+    expect(fadeAlpha(20, bottom, end)).toBe(1);
+    expect(fadeAlpha(6, bottom, end)).toBe(0);
+    // It fills the area, or runs past it: nothing fades.
+    expect(openBottom(0, 66, LINE, 0).bottom).toBe(0);
+    expect(openBottom(0, 10, LINE, 0).bottom).toBe(0);
+  });
+
+  test("the_mask_takes_the_bottoms_own_shape", () => {
+    const roomy = { clear: 0.6, power: 3 };
+    expect(fadeMask(0, 40, roomy, { clear: 0, power: 1 })).toContain("rgba(0, 0, 0, 0.5) calc(100% - 20px)");
+    expect(fadeMask(10, 40, roomy, { clear: 0, power: 1 })).toContain("rgba(0, 0, 0, 0.422) 9px");
   });
 });
 

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const SOURCE = readFileSync(join(import.meta.dir, "yt-frame.js"), "utf8");
-const FRAME_ORIGIN = "http://localhost:41234";
+const FRAME_ORIGIN = "http://localhost:21234";
 /** A dev build's parents: the app's scheme and the dev server. */
 const PARENTS = ["tauri://localhost", "http://localhost:5173"];
 

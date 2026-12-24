@@ -7,11 +7,15 @@
 //   linea-ctl fake --clear
 //   linea-ctl action play|pause|next|previous|seek MS
 //   linea-ctl dom
-//   linea-ctl window [--size WxH | --drag WxH | --hide | --minimize]
-//     (--drag: resized as by the person dragging the border, the button held until the page has seen the
-//     size and then released, so the YouTube mode fits the window; --size: a size the program gave)
-//     (--hide: the close button's path; --minimize: as the person's minimize, which the app only sees
+//   linea-ctl window [--size WxH | --drag WxH | --at X,Y | --hide | --show | --minimize]
+//     (--drag: resized as by the person dragging the border, the border held until the window has the
+//     size and then let go: the YouTube mode fits and remembers it; --size: a size the program gave)
+//     (--at: the window's top left corner there, as the person moving it does)
+//     (--hide: the close button's path; --show: the tray's; --minimize: as the person's minimize, which the app only sees
 //     by watching the window)
+//   linea-ctl hold [--before | --after | --end]
+//     (the app's next resize of the window waits, before it touches the window or before it answers the page, until
+//     --end; alone: whether one is waiting)
 //   linea-ctl click SELECTOR
 //   linea-ctl eval EXPRESSION        (debugging: the value as a string)
 //   linea-ctl wait --state found|not-found|retrying|loading|idle [--timeout MS]
@@ -26,7 +30,7 @@
 //   linea-ctl player open | leave
 //   linea-ctl player audio VIDEO_ID FILE   (the sync's audio for that video, with LINEA_SYNC_OFFLINE=1)
 //
-// Port: $LINEA_CONTROL_PORT (default 47900).
+// Port: $LINEA_CONTROL_PORT (default 17900).
 
 import { resolve } from "node:path";
 
@@ -134,11 +138,22 @@ export function buildRequest(argv: string[]): ControlRequest {
       return playerRequest(rest);
     case "window": {
       const f = flags(rest);
-      if (f.hide === true) return { method: "POST", path: `${PREFIX}window`, body: { hide: true } };
+      if (f.hide === true || f.show === true) return { method: "POST", path: `${PREFIX}window`, body: { hide: f.hide === true } };
       if (f.minimize === true) return { method: "POST", path: `${PREFIX}window`, body: { minimize: true } };
       if (f.drag !== undefined) return { method: "POST", path: `${PREFIX}window`, body: { drag: windowSize(f, "drag") } };
+      if (f.at !== undefined) {
+        const at = /^(-?\d+),(-?\d+)$/.exec(required(f, "at"));
+        if (!at) throw new Error("--at takes X,Y, like 700,300");
+        return { method: "POST", path: `${PREFIX}window`, body: { at: { x: Number(at[1]), y: Number(at[2]) } } };
+      }
       if (f.size === undefined) return { method: "GET", path: `${PREFIX}window` };
       return { method: "POST", path: `${PREFIX}window`, body: windowSize(f, "size") };
+    }
+    case "hold": {
+      if (rest.length === 0) return { method: "GET", path: `${PREFIX}hold` };
+      const [at] = rest;
+      if (rest.length !== 1 || !["--before", "--after", "--end"].includes(at)) throw new Error("hold takes one of --before, --after and --end");
+      return { method: "POST", path: `${PREFIX}hold`, body: at === "--end" ? null : at.slice(2) };
     }
     case "eval": {
       const expression = rest.join(" ");
@@ -220,7 +235,7 @@ export async function run(argv: string[], opts: { port: number }): Promise<{ cod
 }
 
 if (import.meta.main) {
-  const port = Number(process.env.LINEA_CONTROL_PORT ?? 47900);
+  const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
   try {
     const { code, output } = await run(process.argv.slice(2), { port });
     if (output !== null) console.log(JSON.stringify(output, null, 2));

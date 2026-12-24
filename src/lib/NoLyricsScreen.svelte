@@ -12,18 +12,20 @@
   import { coverTopScrim, topScrimFor } from "./veil";
 
   /**
-   * No lyrics (spec 5.2, item 6), the mini-player of 320 × 528: the sharp cover edge to edge in the top
+   * No lyrics (spec 5.2, item 6, and 10.2), the mini-player of 320 × 488 (528 with a panel open or with
+   * the "Try again" pill, `compactSize`): the sharp cover edge to edge in the top
    * 320 × 320, the top bar's icons over it on a black that fades out by 96 px (`topScrimFor`), then the
-   * title, the artist, the state line, the progress and the transport, over the cover's backdrop.
+   * title, the artist, the progress and the transport, over the cover's backdrop.
    *
-   * The state line says why there are no lyrics: the track has none (`track`), or they did not load
-   * (`stalled`, the core retrying in the background), with the white "Try again" pill under it. While the
+   * Why there are no lyrics: the track has none (`track`), said on the artist's line ("Artist · No lyrics",
+   * where a long artist is what gives way), or they did not load (`stalled`, the core retrying in the
+   * background), said on a state line of its own with the white "Try again" pill under it. While the
    * pill's retry runs (`retrying`, the App's), the line spins and says so on its one row ("The lyrics did not
    * load · Trying again…", the whole sentence in its `title`), and the pill is locked: the block keeps the
    * stalled line's layout, so the pill keeps its height.
    *
    * The text hangs under the cover, and the progress and the transport follow it, `NO_LYRICS.progressGap`
-   * under the state line, as drawn (lote 1, frame 4); the window's spare height goes under the transport,
+   * under the state line, as drawn (lote 1, frame 4), or `lineProgressGap` under the artist's; the window's spare height goes under the transport,
    * where the drawing leaves it, inside the block's 20/20/18 (`data-optic="bottom-block"`). With the retry
    * pill the room above the progress gives way first, down to `progressGapMin`, so the pill's case fits
    * 320 × 528, retrying or not.
@@ -90,8 +92,9 @@
   const scrim = $derived(stamped(read, cover) ?? topScrimFor([]));
 
   const showRetry = $derived(cause === "stalled" && onRetry !== undefined);
+  /** The state line's text; `null` when the artist's line says it. */
   const status = $derived(
-    retrying ? `${t("stalledTitle")} · ${t("tryingAgain")}` : cause === "stalled" ? `${t("stalledTitle")} · ${t("stalledDetail")}` : t("noLyrics"),
+    retrying ? `${t("stalledTitle")} · ${t("tryingAgain")}` : cause === "stalled" ? `${t("stalledTitle")} · ${t("stalledDetail")}` : null,
   );
 </script>
 
@@ -158,7 +161,20 @@
     data-content
     data-tauri-drag-region>{title}</span
   >
-  {#if artist}
+  {#if status === null}
+    <p
+      class="nls__artist"
+      style:margin-top="{n.artistGap}px"
+      style:font-size="{n.artistPx}px"
+      style:line-height="{n.artistRow}px"
+      style:color="rgba(255,255,255,{BOTTOM_BLOCK.artistAlpha})"
+      data-no-lyrics={cause}
+      data-tauri-drag-region
+    >
+      {#if artist}<span class="nls__line" data-contrast="meta" data-content data-tauri-drag-region>{artist}</span>{/if}
+      <span class="nls__short" data-contrast="meta" data-tauri-drag-region>{artist ? "\u00a0· " : ""}{t("noLyricsShort")}</span>
+    </p>
+  {:else if artist}
     <span
       class="nls__line"
       style:margin-top="{n.artistGap}px"
@@ -170,21 +186,23 @@
       data-tauri-drag-region>{artist}</span
     >
   {/if}
-  <p
-    class="nls__status"
-    style:margin-top="{n.statusGap}px"
-    style:font-size="{n.statusPx}px"
-    style:line-height="{n.statusRow}px"
-    style:color="rgba(255,255,255,{n.statusAlpha})"
-    data-no-lyrics={retrying ? "retrying" : cause}
-    title={retrying ? t("retrying") : undefined}
-    data-tauri-drag-region
-  >
-    {#if retrying}
-      <span class="nls__spinner" style:width="{n.statusPx}px" style:height="{n.statusPx}px" aria-hidden="true"></span>
-    {/if}
-    <span data-contrast="meta" data-tauri-drag-region>{status}</span>
-  </p>
+  {#if status !== null}
+    <p
+      class="nls__status"
+      style:margin-top="{n.statusGap}px"
+      style:font-size="{n.statusPx}px"
+      style:line-height="{n.statusRow}px"
+      style:color="rgba(255,255,255,{n.statusAlpha})"
+      data-no-lyrics={retrying ? "retrying" : cause}
+      title={retrying ? t("retrying") : undefined}
+      data-tauri-drag-region
+    >
+      {#if retrying}
+        <span class="nls__spinner" style:width="{n.statusPx}px" style:height="{n.statusPx}px" aria-hidden="true"></span>
+      {/if}
+      <span data-contrast="meta" data-tauri-drag-region>{status}</span>
+    </p>
+  {/if}
   {#if showRetry}
     <!-- No drag region on the pill: the drag would swallow the click. -->
     <button
@@ -203,7 +221,7 @@
   <!-- Over the search (`panel`) the block keeps its least height, so the list keeps the room. -->
   <div
     class="nls__gap"
-    style:flex-basis="{panel ? n.progressGapMin : n.progressGap}px"
+    style:flex-basis="{panel ? n.progressGapMin : status === null ? n.lineProgressGap : n.progressGap}px"
     style:min-height="{n.progressGapMin}px"
     data-tauri-drag-region
   ></div>
@@ -280,6 +298,21 @@
     overflow: hidden;
     color: #fff;
     text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nls__artist {
+    display: flex;
+    margin-right: 0;
+    margin-bottom: 0;
+    margin-left: 0;
+  }
+  .nls__artist > .nls__line {
+    min-width: 0;
+    color: inherit;
+  }
+  /* "No lyrics" is never what a long artist cuts. */
+  .nls__short {
+    flex: none;
     white-space: nowrap;
   }
   .nls__status {

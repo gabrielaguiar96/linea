@@ -50,8 +50,24 @@ describe("buildRequest", () => {
     expect(() => buildRequest(["window", "--drag"])).toThrow();
   });
 
-  test("window --hide goes through the close button's path", () => {
+  test("hold makes the next resize wait, and lets it go", () => {
+    const path = "/__linea_control/hold";
+    expect(buildRequest(["hold"])).toEqual({ method: "GET", path });
+    expect(buildRequest(["hold", "--before"])).toEqual({ method: "POST", path, body: "before" });
+    expect(buildRequest(["hold", "--after"])).toEqual({ method: "POST", path, body: "after" });
+    expect(buildRequest(["hold", "--end"])).toEqual({ method: "POST", path, body: null });
+    for (const wrong of [["--during"], ["--before", "--after"], ["--before", "--now"], ["--after", "5"]]) expect(() => buildRequest(["hold", ...wrong])).toThrow();
+  });
+
+  test("window --at moves the window", () => {
+    expect(buildRequest(["window", "--at", "700,300"])).toEqual({ method: "POST", path: "/__linea_control/window", body: { at: { x: 700, y: 300 } } });
+    expect(buildRequest(["window", "--at", "-40,0"]).body).toEqual({ at: { x: -40, y: 0 } });
+    expect(() => buildRequest(["window", "--at", "right"])).toThrow();
+  });
+
+  test("window --hide goes through the close button's path, and --show through the tray's", () => {
     expect(buildRequest(["window", "--hide"])).toEqual({ method: "POST", path: "/__linea_control/window", body: { hide: true } });
+    expect(buildRequest(["window", "--show"]).body).toEqual({ hide: false });
   });
 
   test("window --minimize asks the OS to minimize it", () => {

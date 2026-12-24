@@ -1,7 +1,7 @@
 // Origem: lyric-overlay-plus 88cc64d6:src/lib/queue.ts (de `upcomingItems` fica só a conta do "a seguir"; a lista mostra a fila inteira)
 import type { StringKey } from "../lib/i18n";
 import { LIST } from "../lib/look";
-import type { QueueItem, Unplayable } from "../lib/state";
+import type { QueueItem, Unplayable, WirePlayer } from "../lib/state";
 import { THUMB } from "./thumb";
 
 /** Why an item cannot play, as said under it in the queue and, for the current item, in the strip under the video. */
@@ -15,6 +15,20 @@ export const UNPLAYABLE_REASONS: Record<Unplayable, StringKey> = {
 /** How many items come after the one playing: the N of "Up next · N" (`queueSections`' `next`). */
 export function upNextCount(queue: readonly QueueItem[], current: number | null): number {
   return queueSections(queue, current).next.length;
+}
+
+/**
+ * Whether the player was asked for a video: a current item, or a player that is past idle. Before that the
+ * YouTube mode shows the empty cover in the video's place (never over a player: none is mounted), and with
+ * an empty queue it opens on the search.
+ */
+export function videoAsked(player: Pick<WirePlayer, "current" | "status"> | null): boolean {
+  return player !== null && (player.current !== null || player.status.status !== "idle");
+}
+
+/** The tab the YouTube mode opens on: the search when there is nothing in the queue to play, the lyrics otherwise. */
+export function openingPanel(player: Pick<WirePlayer, "queue" | "current" | "status"> | null): "lyrics" | "search" {
+  return (player?.queue.length ?? 0) === 0 && !videoAsked(player) ? "search" : "lyrics";
 }
 
 /** The current index when it points inside the queue, `null` otherwise (nothing playing, or a stale index). */

@@ -2,6 +2,8 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
+  import { EMPTY_COVER } from "../lib/look";
+  import StrokeIcon from "../lib/StrokeIcon.svelte";
   import { connectFrame, frameAttributes, type PlayerConfig } from "./frameBridge";
   import { type Rect, VIDEO_RADIUS, videoFits } from "./layout";
 
@@ -18,15 +20,19 @@
    * `.window-shape` clips the window) rounds the player's corners by `VIDEO_RADIUS`. The clip sits inside
    * the shadow's box: a `clip-path` would cut its own element's shadow.
    *
+   * `empty` (nothing to play yet, `videoAsked`): the empty cover's note in the video's place, and no iframe:
+   * nothing is ever drawn over a player. The first video asked for mounts it, and from then on it stays.
+   *
    * `placeholder` (the snapshot rig's `?fixture=`): a block of the same size, no network, showing the
    * current item's thumbnail (`thumbnail`) where the video would be, for the comparison with the design.
    */
   let {
     rect,
     session,
+    empty = false,
     placeholder = false,
     thumbnail = null,
-  }: { rect: Rect; session: number; placeholder?: boolean; thumbnail?: string | null } = $props();
+  }: { rect: Rect; session: number; empty?: boolean; placeholder?: boolean; thumbnail?: string | null } = $props();
 
   const attributes = frameAttributes();
   let iframe = $state<HTMLIFrameElement | null>(null);
@@ -36,7 +42,12 @@
   $effect(() => {
     if (!fitted && videoFits(rect)) fitted = true;
   });
-  const src = $derived(fitted ? frameUrl : null);
+  /** Latched: a video was asked for once in this stay. */
+  let asked = $state(false);
+  $effect(() => {
+    if (!asked && !empty) asked = true;
+  });
+  const src = $derived(fitted && asked ? frameUrl : null);
 
   onMount(() => {
     if (placeholder) return;
@@ -73,7 +84,12 @@
   style:--video-radius="{VIDEO_RADIUS}px"
 >
   <div class="frame__clip">
-    {#if placeholder}
+    {#if empty && !asked}
+      <div class="frame__video frame__empty" style:color={EMPTY_COVER.note} style:background={EMPTY_COVER.fill} data-yt-empty data-tauri-drag-region>
+        <!-- Decorative: the panel beside it says what to do. -->
+        <StrokeIcon name="note" size={Math.round(rect.height / 4)} strokePx={EMPTY_COVER.strokePx} />
+      </div>
+    {:else if placeholder}
       <div class="frame__video" data-yt-player>
         {#if thumbnail}<img class="frame__thumbnail" src={thumbnail} alt="" />{/if}
       </div>
@@ -117,6 +133,10 @@
     padding: 0;
     border: 0;
     background: #000;
+  }
+  .frame__empty {
+    display: grid;
+    place-items: center;
   }
   .frame__thumbnail {
     display: block;

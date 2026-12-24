@@ -5,9 +5,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const SOURCE = readFileSync(join(import.meta.dir, "yt-identity.js"), "utf8");
-const FRAME_ORIGIN = "http://localhost:41234";
+const FRAME_ORIGIN = "http://localhost:21234";
 const PARENTS = ["tauri://localhost", "http://localhost:5173"];
-const EMBED = "https://www.youtube.com/embed/?enablejsapi=1&origin=http%3A%2F%2Flocalhost%3A41234&widget_referrer=https%3A%2F%2Fapp.linea.desktop";
+const EMBED = "https://www.youtube.com/embed/?enablejsapi=1&origin=http%3A%2F%2Flocalhost%3A21234&widget_referrer=https%3A%2F%2Fapp.linea.desktop";
 
 type Listener = (event: { source: unknown; origin: string; data: unknown }) => void;
 

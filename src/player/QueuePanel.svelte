@@ -2,7 +2,7 @@
 <script lang="ts">
   import { formatTime } from "../lib/design";
   import { t } from "../lib/i18n";
-  import { LIST } from "../lib/look";
+  import { LIST, STATE_MESSAGE } from "../lib/look";
   import StateMessage from "../lib/StateMessage.svelte";
   import type { QueueItem, QueueOp } from "../lib/state";
   import { listFade } from "./listFade";
@@ -20,14 +20,18 @@
    * "Played" and "Now playing" show only when they hold an item; "Up next · N" shows with any queue,
    * even at N = 0. Every row keeps its index in the whole queue, the one the queue commands take.
    *
+   * `intro` makes it the list in the lyrics' place when there are none (spec 10.2): "Up next · N" alone,
+   * under that text, with the same rows and actions.
+   *
    * `lead` is the room above the first heading, outside the scroller (`queueLead`: below the video, as drawn).
    */
   let {
     queue,
     current,
     lead = 0,
+    intro = null,
     onOp,
-  }: { queue: QueueItem[]; current: number | null; lead?: number; onOp: (op: QueueOp) => void } = $props();
+  }: { queue: QueueItem[]; current: number | null; lead?: number; intro?: string | null; onOp: (op: QueueOp) => void } = $props();
 
   const sections = $derived(queueSections(queue, current));
 
@@ -90,13 +94,24 @@
   <StateMessage size="panel" title={t("queueEmpty")} />
 {:else}
   <div class="queue" style:margin-top="{lead}px" use:listFade>
-    {#if sections.played.length > 0}
+    {#if intro !== null}
+      <p
+        class="queue__intro"
+        style:font-size="{STATE_MESSAGE.panel.titlePx}px"
+        style:font-weight={STATE_MESSAGE.panel.titleWeight}
+        data-contrast="meta"
+        data-queue-intro
+      >
+        {intro}
+      </p>
+    {/if}
+    {#if intro === null && sections.played.length > 0}
       <section data-queue-section="played">
         {@render heading(t("playedSection"))}
         {@render rows(sections.played, true)}
       </section>
     {/if}
-    {#if sections.now !== null}
+    {#if intro === null && sections.now !== null}
       <section data-queue-section="now">
         {@render heading(t("nowPlayingSection"))}
         {@render rows([sections.now], false)}
@@ -121,6 +136,13 @@
   }
   .queue::-webkit-scrollbar {
     display: none;
+  }
+  /* On the heading's own edge (its 10 px side padding), the caps where the lyrics' first line would be. */
+  .queue__intro {
+    margin: 0;
+    padding: 8px 10px 6px;
+    color: #fff;
+    line-height: 1.35;
   }
   .queue__title {
     margin: 0;

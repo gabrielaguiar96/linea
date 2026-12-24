@@ -57,10 +57,10 @@
     ```sh
     bun install --frozen-lockfile && bun run build \
       && cargo build -p linea --features control,tauri/custom-protocol \
-      && LINEA_E2E=1 LINEA_LRCLIB_URL=http://127.0.0.1:47912 LINEA_NETEASE_URL=http://127.0.0.1:47912 \
+      && LINEA_E2E=1 LINEA_LRCLIB_URL=http://127.0.0.1:17912 LINEA_NETEASE_URL=http://127.0.0.1:17912 \
          sh scripts/headless/run-linux.sh "bun test tests/e2e"
     ```
-  - **e2e do player (`E2E_PLAYER`):** a mesma preparação, com o comando do player do `AGENTS.md` (`LINEA_E2E_PLAYER=1 LINEA_YT_FAKE=1`, portas 47913 e 47914, `tests/e2e/player.e2e.test.ts`).
+  - **e2e do player (`E2E_PLAYER`):** a mesma preparação, com o comando do player do `AGENTS.md` (`LINEA_E2E_PLAYER=1 LINEA_YT_FAKE=1`, portas 17913 e 17914, `tests/e2e/player.e2e.test.ts`).
 - **Nunca adiar** (regra do dono): todo requisito da spec tem uma task neste plano. Nada fica "para depois".
 - **Comportamento:** os testes de comportamento de hoje continuam passando. As únicas expectativas que mudam são as da seção "Expectativas que mudam de propósito", e cada task que mexe numa delas diz qual.
 - **Valores da spec** (o "~" da spec vira o número exato abaixo):
