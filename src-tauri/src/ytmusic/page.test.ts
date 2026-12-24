@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ACCOUNT_NAME, homeSections, moreShelves } from "../../../tests/media/ytmusic-fake";
+import { ACCOUNT_NAME, CLIP_OPENING_MS, CLIPS, homeSections, moreShelves } from "../../../tests/media/ytmusic-fake";
 import { openPage, ORIGIN, POLL_MS, type Page, type Snapshot } from "../../../tests/media/ytmusic-page";
 
 const [ONE, TWO, SONG] = ["lineaplay01", "lineaplay02", "lineasong01"];
@@ -976,9 +976,10 @@ describe("only the video", () => {
     const page = await openPage();
     page.eval((l) => (l.only(true, 10, true), l.load(ONE, true, 0, 1)));
     await page.until("playing", playing);
-    const { parent } = page.player;
+    const host = page.dom.root.querySelector("ytmusic-player")!;
+    const { parent } = host;
     page.eval((l) => l.home(true));
-    expect(page.player.parent).not.toBe(parent);
+    expect(host.parent).not.toBe(parent);
     await page.dom.advance(0);
     expect(isOnly(page)).toBe(true);
   });
@@ -1296,6 +1297,17 @@ describe("what the page gives", () => {
     }
     await page.run(500);
     expect(asks.map((n) => page.eval((l) => l.answers(n)).state)).toEqual(["done", "done"]);
+  });
+
+  test("a_song_comes_with_its_clip_and_nothing_else_of_the_two", async () => {
+    const page = await settled({ silentMs: 0 });
+    const { answer: got } = await answer(page, page.eval((l) => l.open("RDlineamix")));
+    const entries = got.contents.singleColumnMusicWatchNextResultsRenderer.tabbedRenderer.watchNextTabbedResultsRenderer.tabs[0].tabRenderer.content.musicQueueRenderer.content.playlistPanelRenderer.contents;
+    const { playlistPanelVideoWrapperRenderer: both } = entries.find((entry: object) => "playlistPanelVideoWrapperRenderer" in entry);
+    expect([both.primaryRenderer.playlistPanelVideoRenderer.videoId, ...both.counterpart.map((one: any) => one.counterpartRenderer.playlistPanelVideoRenderer.videoId)]).toEqual(["lineasong02", CLIPS.lineasong02]);
+    expect(Object.keys(both.counterpart[0])).toEqual(["counterpartRenderer", "segmentMap"]);
+    expect(both.counterpart[0].segmentMap.segment).toEqual([{ primaryVideoStartTimeMilliseconds: "0", counterpartVideoStartTimeMilliseconds: String(CLIP_OPENING_MS), durationMilliseconds: "20000" }]);
+    expect(JSON.stringify(got)).not.toContain("tracking");
   });
 
   test("a_list_the_page_asks_for_once_more_is_not_given_twice", async () => {
@@ -1643,6 +1655,15 @@ describe("what the page gives", () => {
     }
     drawn(page, [{ musicCarouselShelfRenderer: { contents: [{ musicResponsiveListItemRenderer: { flexColumns: {} } }, null] } }, null]);
     expect((await answer(page, page.eval((l) => l.home(false)))).state).toBe("done");
+  });
+
+  test("of_a_podcasts_row_its_title_and_where_it_leads_leave_the_page", async () => {
+    const page = await openPage({ drawsAtMs: 100_000 });
+    const [title, onTap] = [{ runs: [{ text: "An episode" }] }, { watchEndpoint: { videoId: ONE } }];
+    drawn(page, [{ musicCarouselShelfRenderer: { contents: [{ musicMultiRowListItemRenderer: { title, onTap, description: { runs: [{ text: ACCOUNT_NAME }] }, playbackProgress: {} } }] } }]);
+    const { answer: got } = await answer(page, page.eval((l) => l.home(false)));
+    const [section] = got.contents.singleColumnBrowseResultsRenderer.tabs[0].tabRenderer.content.sectionListRenderer.contents;
+    expect(section.musicCarouselShelfRenderer.contents).toEqual([{ musicMultiRowListItemRenderer: { title, onTap } }]);
   });
 
   test("a_drawn_section_that_is_no_shelf_is_named_and_nothing_else", async () => {

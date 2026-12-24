@@ -21,7 +21,7 @@ import { startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
 import { PAGE_CATALOG, type Sound, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
 import { okWith } from "./ctl-ok";
 import { type Kept, keptApart } from "./kept-apart";
-import { lineaE2ELyrics } from "./lyrics-fake";
+import { ROWS_SONG, lineaE2ELyrics } from "./lyrics-fake";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
 const ctl = (...argv: string[]) => run(argv, { port });
@@ -162,7 +162,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     if (!lrclibUrl || process.env.LINEA_NETEASE_URL !== lrclibUrl) throw new Error("LINEA_LRCLIB_URL and LINEA_NETEASE_URL must name one local fake (AGENTS.md)");
     if (!innertubeUrl || !ytmusicUrl) throw new Error("LINEA_INNERTUBE_URL and LINEA_YTMUSIC_URL must name the local fakes (AGENTS.md)");
     const songs = ["Linea player one", "Linea player two", "Linea ad before", "Linea song one", "Linea player long", "Linea long ad"];
-    lyrics = startLrclibFake(Number(new URL(lrclibUrl).port), songs.map((title) => lineaE2ELyrics(title, title === "Linea player long" ? 120 : 20)));
+    lyrics = startLrclibFake(Number(new URL(lrclibUrl).port), songs.map((title) => lineaE2ELyrics(title, title === "Linea player long" ? 120 : 20)).concat(ROWS_SONG));
     youtube = startYouTubeFake(Number(new URL(innertubeUrl).port));
     ytmusic = startYtmusicFake(Number(new URL(ytmusicUrl).port), {}, innertubeUrl);
     await reset();
@@ -307,6 +307,106 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect((await state()).player?.status.status).toBe("playing");
     expect(sounds()).toHaveLength(1);
     expect(sounds()[0].toMs).toBeNull();
+  }, TEST_LIMIT);
+
+  test("in_one_column_the_lyrics_are_in_the_middle_and_each_row_goes_there_by_itself", async () => {
+    await reset();
+    await ctlOk("fake", "--title", ROWS_SONG.title, "--artist", ROWS_SONG.artist, "--duration", String(ROWS_SONG.durationMs), "--position", "63000", "--paused");
+    await ctlOk("wait", "--state", "found", "--timeout", "10000");
+    // The window grows from "nothing playing" to the form it had.
+    expect(await until(async () => ((await ctl("window")).output as { width: number }).width > 320 && ["column", "wide"].includes(await surface()) && (await settled()))).toBe(true);
+    if ((await surface()) !== "column") await ctlOk("click", "[data-action=oneColumn]");
+    expect(await screenIs("column", 600, 600)).toBe(true);
+    expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-line][data-active=true]'))")) === "true")).toBe(true);
+
+    type Row = { x: number; y: number; width: number };
+    type Seen = { t: number; moving: boolean; window: number; text: [number, number]; lines: Record<string, Row[]>; bar: [string, number] | null };
+    // Every row of text drawn in the lyrics' box now, by line; and where the text's box starts and ends.
+    const SEEN = `(() => { const scroller = document.querySelector('[data-lyrics-scroller]'); if (!scroller) return { t: performance.now(), moving: !!document.querySelector('[data-form-moving]'), window: innerWidth, text: [0, 0], lines: {}, bar: null }; const box = scroller.getBoundingClientRect(); const scale = box.width / scroller.offsetWidth; const pad = parseFloat(getComputedStyle(scroller).paddingLeft) * scale; const lines = {};
+      for (const line of scroller.querySelectorAll('[data-line]')) { const at = line.getBoundingClientRect(); if (at.bottom < box.top || at.top > box.bottom) continue; const range = document.createRange(); range.selectNodeContents(line); const rows = [];
+        for (const r of range.getClientRects()) { if (r.width < 1) continue; const row = rows.find((o) => Math.abs(o.y - r.top) < r.height / 2); if (!row) rows.push({ x: r.left, y: r.top, width: r.width }); else { const right = Math.max(row.x + row.width, r.right); row.x = Math.min(row.x, r.left); row.width = right - row.x; } }
+        lines[line.dataset.line] = rows; }
+      return { t: performance.now(), moving: !!document.querySelector('[data-form-moving]'), window: innerWidth, text: [box.left + pad, box.right - pad], lines, bar: ((bar, line) => bar && line ? [line.dataset.line, bar.getBoundingClientRect().left] : null)(document.querySelector('.bar-line'), scroller.querySelector('[data-active=true]')) }; })()`;
+    const seen = async () => JSON.parse(await evaluate(`JSON.stringify(${SEEN})`)) as Seen;
+    /** Where every row is at rest: in the middle of the window, or at its own start. */
+    const atRest = (name: string, now: Seen, centred: boolean) => {
+      console.log(`MEASURE rows ${process.platform} ${name}: ${JSON.stringify([now.window, now.text.map(Math.round), Object.values(now.lines).map((rows) => rows.map((r) => [Math.round(r.x), Math.round(r.width)]))])}`);
+      const rows = Object.values(now.lines).flat();
+      expect(rows.length).toBeGreaterThan(3);
+      for (const row of rows) {
+        const [left, right] = [row.x - now.text[0], now.text[1] - row.x - row.width];
+        expect(Math.abs(centred ? row.x + row.width / 2 - now.window / 2 : Math.min(left, right))).toBeLessThanOrEqual(1.5);
+      }
+    };
+    const recorded = async (name: string, ...clicks: string[]) => {
+      const [dir, display] = [process.env.LINEA_FORMS_SHOTS, process.env.DISPLAY];
+      const film = dir && display ? Bun.spawn(["ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-framerate", "12", "-video_size", "1280x800", "-i", display, "-t", "2.5", join(dir, `centre-${name}-%02d.png`)]) : null;
+      await evaluate(`(() => { const seen = window.__seen = []; window.__recording = true; const step = () => { if (!window.__recording) return; seen.push(${SEEN}); requestAnimationFrame(step); }; requestAnimationFrame(step); return "on"; })()`);
+      for (const [i, click] of clicks.entries()) {
+        if (i > 0) expect(await until(async () => (await evaluate("String(window.__seen.filter((f) => f.moving).length > 6)")) === "true")).toBe(true);
+        await ctlOk("click", `[data-action=${click}]`);
+      }
+      expect(await until(async () => (await evaluate("String(window.__seen.some((f) => f.moving) && !window.__seen.at(-1).moving)")) === "true" && (await settled()))).toBe(true);
+      await Bun.sleep(100);
+      const frames = JSON.parse(await evaluate("(() => { window.__recording = false; return JSON.stringify(window.__seen); })()")) as Seen[];
+      await film?.exited;
+      const jumps: string[] = [];
+      let most = 0;
+      for (const id of new Set(frames.flatMap((frame) => Object.keys(frame.lines)))) {
+        for (let i = 1; i < frames.length; i++) {
+          const [before, now] = [frames[i - 1].lines[id], frames[i].lines[id]];
+          if (!before || !now) continue;
+          // The rows of a line are the same all the way.
+          if (before.length !== now.length) jumps.push(`line ${id}: ${before.length} rows, then ${now.length}, frame ${i}`);
+          else
+            for (const [row, at] of now.entries()) {
+              const seconds = Math.max(frames[i].t - frames[i - 1].t, i > 1 ? frames[i - 1].t - frames[i - 2].t : 0) / 1000;
+              const step = Math.abs(at.x + at.width / 2 - before[row].x - before[row].width / 2);
+              most = Math.max(most, step);
+              if (step > 600 * 4 * Math.max(seconds, 0.02) * 0.6 + 6) jumps.push(`line ${id} row ${row}: ${Math.round(before[row].x)} -> ${Math.round(at.x)} in ${Math.round(seconds * 1000)} ms, frame ${i}`);
+            }
+        }
+      }
+      // The bar's line starts where the current one's first row does, all the way.
+      for (const [i, { bar, lines }] of frames.entries()) if (bar && lines[bar[0]]?.length > 0 && Math.abs(bar[1] - lines[bar[0]][0].x) > 2) jumps.push(`the bar's line at ${Math.round(bar[1])}, the row at ${Math.round(lines[bar[0]][0].x)}, frame ${i}`);
+      // The last frame of the way and the first at rest: the rows go back to plain text where they were.
+      const landing = frames.map((frame) => frame.moving).lastIndexOf(true);
+      for (const [id, rows] of Object.entries(frames[landing + 1]?.lines ?? {}))
+        for (const [row, at] of rows.entries()) {
+          const was = frames[landing].lines[id]?.[row];
+          if (was && Math.abs(was.x - at.x) > 2) jumps.push(`line ${id} row ${row} lands ${Math.round(at.x - was.x)} px away`);
+        }
+      console.log(`MEASURE rows ${process.platform} ${name}: ${frames.filter((f) => f.moving).length} frames, biggest step ${Math.round(most)} px`);
+      expect(jumps).toEqual([]);
+    };
+
+    atRest("one", await seen(), true);
+    await shot("centre-one-600");
+    await recorded("to-two", "twoColumns");
+    expect(await until(async () => (await surface()) === "wide")).toBe(true);
+    atRest("two", await seen(), false);
+    await shot("centre-two");
+    await recorded("to-one", "oneColumn");
+    atRest("one again", await seen(), true);
+    await recorded("turned-back", "twoColumns", "oneColumn");
+    atRest("turned back", await seen(), true);
+    // To the bar the current line goes to the bar's, and comes back from it.
+    await ctlOk("fake", "--title", ROWS_SONG.title, "--artist", ROWS_SONG.artist, "--duration", String(ROWS_SONG.durationMs), "--position", "59000", "--paused");
+    expect(await until(async () => (await evaluate("document.querySelector('[data-line][data-active=true]')?.textContent.trim() ?? ''")).startsWith("the words"))).toBe(true);
+    // Once the list has gone to it.
+    expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-lyrics-scroller]:is([data-stepping], [data-moving])'))")) === "false")).toBe(true);
+    await recorded("to-the-bar", "dock");
+    await recorded("from-the-bar", "expand");
+    expect(await screenIs("column", 600, 600)).toBe(true);
+    for (const width of [320, 380, 639]) {
+      await ctlOk("window", "--size", `${width}x600`);
+      expect(await windowIs(width, 600)).toBe(true);
+      await Bun.sleep(300);
+      atRest(`one at ${width}`, await seen(), true);
+      await shot(`centre-one-${width}`);
+    }
+    await ctlOk("window", "--size", "600x600");
+    await ctlOk("fake", "--clear");
   }, TEST_LIMIT);
 
   test("the_window_follows_the_clip_when_the_next_song_has_none", async () => {
@@ -1031,6 +1131,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
         await shot(`rows-search-${kind}-${width}`);
       }
     }
+    await ctlOk("click", "[data-player-tab=search]"); // closed, as it was found
   }, TEST_LIMIT);
 
   test("the_queue_goes_on_with_similar_songs", async () => {

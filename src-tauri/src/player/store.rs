@@ -68,6 +68,7 @@ mod tests {
             duration_ms: Some(214_000),
             thumbnail_url: Some(format!("https://i.ytimg.com/vi/{video_id}/mqdefault.jpg")),
             unplayable: None,
+            pair: None,
             from,
         }
     }

@@ -82,6 +82,18 @@ export const WRAP_SONG: FakeLyrics = {
   }).join("\n"),
 };
 
+/** A line of each kind near 60 s, one every 4 s: one word, a line that wraps, right to left (wrapped too), and dots. */
+export const ROWS_SONG: FakeLyrics = {
+  title: "rows song",
+  artist: "Olivia Rodrigo",
+  durationMs: 214_000,
+  lrc: Array.from({ length: 24 }, (_, i) => {
+    const s = 5 + 4 * i;
+    const text = ["oh", "the words of this line run on past the end of it", "كلمات هذا السطر تمتد إلى ما بعد نهايته ثم تعود", "and a middling line"][i % 4];
+    return `[${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}.00] ${text}`;
+  }).join("\n"),
+};
+
 /** A song without lyrics whose lookup is slow (1.5 s, past the mini-player's 600 ms debounce): ui.e2e. */
 export const SLOW_NO_LYRICS: FakeLyrics = { title: "slow song without lyrics", artist: "Olivia Rodrigo", durationMs: 214_000, lrc: "", delayMs: 1_500, absent: true };
 

@@ -150,11 +150,14 @@ sign();
 
 // ---- only the video ----
 
-// The top layer (`popover`): there `fixed` is the window's, whatever an ancestor's transform.
+// The top layer (`popover`): there `fixed` is the window's, whatever an ancestor's transform. Only one that is not drawn
+// takes the player with it, and the page does that to a clip in its own mode for songs (`playback-mode="ATV_PREFERRED"`,
+// `#song-video`), which stays as its queue left it: Linea's loads do not change it. So none of them may, by any name.
 const CSS = `
   html.linea-video, html.linea-video body { background: transparent !important; overflow: hidden !important; }
   html.linea-video body * { visibility: hidden !important; }
-  html.linea-video .linea-player { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: none !important; margin: 0 !important; border: 0 !important; padding: 0 !important; background: transparent !important; }
+  html.linea-video :has(.linea-player) { display: block !important; content-visibility: visible !important; }
+  html.linea-video .linea-player { display: block !important; position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: none !important; margin: 0 !important; border: 0 !important; padding: 0 !important; background: transparent !important; }
   html.linea-video.linea-round .linea-player { clip-path: inset(0 round var(--linea-radius)) !important; }
   html.linea-video .linea-player::backdrop { background: transparent !important; }
   html.linea-video .linea-player .html5-video-container, html.linea-video .linea-player video { visibility: visible !important; position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; }
@@ -168,7 +171,7 @@ const CSS = `
 let isolates = false;
 const isolated = () => {
   const p = player();
-  return Boolean(p && isolates && p.classList.contains("linea-player") && p.matches(":popover-open"));
+  return Boolean(p && isolates && p.classList.contains("linea-player") && p.matches(":popover-open") && p.getClientRects().length > 0);
 };
 const isolate = () => {
   const p = player();
@@ -211,7 +214,7 @@ function opening() {
 // the account's name and picture, in the first shelf's header, and the visitor's ids.
 const TEXTS = ["runs", "text", "navigationEndpoint"];
 const KEPT = {
-  contents: ["singleColumnBrowseResultsRenderer", "singleColumnMusicWatchNextResultsRenderer", "musicCarouselShelfRenderer", "musicGridCarouselShelfViewModel", "musicTwoRowItemRenderer", "musicResponsiveListItemRenderer", "lockupViewModel", "playlistPanelVideoRenderer", "playlistPanelVideoWrapperRenderer"],
+  contents: ["singleColumnBrowseResultsRenderer", "singleColumnMusicWatchNextResultsRenderer", "musicCarouselShelfRenderer", "musicGridCarouselShelfViewModel", "musicTwoRowItemRenderer", "musicResponsiveListItemRenderer", "musicMultiRowListItemRenderer", "lockupViewModel", "playlistPanelVideoRenderer", "playlistPanelVideoWrapperRenderer"],
   singleColumnBrowseResultsRenderer: ["tabs"],
   singleColumnMusicWatchNextResultsRenderer: ["tabbedRenderer"],
   tabbedRenderer: ["watchNextTabbedResultsRenderer"],
@@ -239,7 +242,8 @@ const KEPT = {
   thumbnailHoverOverlayViewModel: ["rendererContext"],
   rendererContext: ["commandContext"],
   commandContext: ["onTap"],
-  onTap: ["innertubeCommand"],
+  onTap: ["innertubeCommand", "watchEndpoint"],
+  musicMultiRowListItemRenderer: ["title", "onTap"],
   innertubeCommand: ["watchEndpoint", "watchPlaylistEndpoint", "browseEndpoint"],
   musicTwoRowItemRenderer: ["title", "subtitle", "navigationEndpoint", "thumbnailRenderer", "thumbnailOverlay"],
   musicResponsiveListItemRenderer: ["thumbnail", "flexColumns", "overlay"],
@@ -249,7 +253,11 @@ const KEPT = {
   overlay: ["musicItemThumbnailOverlayRenderer"],
   musicItemThumbnailOverlayRenderer: ["content"],
   musicPlayButtonRenderer: ["playNavigationEndpoint"],
-  playlistPanelVideoWrapperRenderer: ["primaryRenderer"],
+  playlistPanelVideoWrapperRenderer: ["primaryRenderer", "counterpart"],
+  counterpart: ["counterpartRenderer", "segmentMap"],
+  segmentMap: ["segment"],
+  segment: ["primaryVideoStartTimeMilliseconds", "counterpartVideoStartTimeMilliseconds", "durationMilliseconds"],
+  counterpartRenderer: ["playlistPanelVideoRenderer"],
   primaryRenderer: ["playlistPanelVideoRenderer"],
   playlistPanelVideoRenderer: ["videoId", "title", "shortBylineText", "lengthText", "thumbnail", "navigationEndpoint"],
   title: [...TEXTS, "content"],

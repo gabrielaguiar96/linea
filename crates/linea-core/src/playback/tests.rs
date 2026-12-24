@@ -669,13 +669,17 @@ const SONG_PICTURE: &str = "https://yt3.googleusercontent.com/song=w544-h544-l90
 const SONG_COVER: &str = "https://yt3.googleusercontent.com/song=w1200-h1200-l90-rj";
 const VIDEO_PICTURE: &str = "https://i.ytimg.com/vi/video/hq720.jpg?sqp=x";
 
-/// The hub of an app whose player's queue has the song `song` and the videos `video` and `bare`, one with a picture.
+/// The hub of an app whose player's queue has the song `song`, the clip `clip` of that song, and the videos `video` and
+/// `bare`, one with a picture.
 fn hub_with_player(failures: usize) -> (PlaybackHub, Arc<FakeSource>, Arc<FakeArtwork>, tempfile::TempDir) {
-    use crate::player::{ItemSource, OwnCell, Queue, QueueItem, YouTubePlayer};
+    use crate::player::{ItemSource, Queue, QueueItem, YouTubePlayer};
+    use crate::youtube::{Pair, ResultKind};
     let dir = tempfile::tempdir().unwrap();
-    let item = |id: &str, picture: Option<&str>| QueueItem { video_id: id.into(), title: None, channel: None, duration_ms: None, thumbnail_url: picture.map(str::to_string), unplayable: None, from: ItemSource::Innertube, artists: Vec::new() };
-    let items = vec![item("song", Some(SONG_PICTURE)), item("video", Some(VIDEO_PICTURE)), item("bare", None)];
-    let player = YouTubePlayer::with_own_cell(Queue { items, ..Queue::default() }, Arc::new(|_| {}), Arc::new(|_: &Queue| {}), OwnCell::default());
+    let item = |id: &str, picture: Option<&str>| QueueItem { video_id: id.into(), title: None, channel: None, duration_ms: None, thumbnail_url: picture.map(str::to_string), unplayable: None, from: ItemSource::Innertube, pair: None };
+    let song = Pair { video_id: "its-song".into(), kind: ResultKind::Song, duration_ms: None, thumbnail_url: Some(SONG_PICTURE.into()), segments: vec![] };
+    let clip = QueueItem { pair: Some(song), ..item("clip", Some(VIDEO_PICTURE)) };
+    let items = vec![item("song", Some(SONG_PICTURE)), clip, item("video", Some(VIDEO_PICTURE)), item("bare", None)];
+    let player = YouTubePlayer::new(Queue { items, ..Queue::default() }, Arc::new(|_| {}), Arc::new(|_: &Queue| {}));
     let resolver = Resolver::new(Arc::new(Empty), Arc::new(Empty), LyricsCache::open(dir.path().to_path_buf()));
     let fake = Arc::new(FakeSource::default());
     let art = Arc::new(FakeArtwork { failures, calls: Default::default() });
@@ -690,13 +694,15 @@ fn from_player(id: &str, title: &str) -> Option<NowPlaying> {
 const NOT_IN_THE_CATALOG: &str = "zzqx linea sem letra";
 
 #[tokio::test(start_paused = true)]
-async fn a_song_of_lineas_player_has_its_own_cover_at_once_and_the_catalog_is_not_asked() {
+async fn a_song_of_lineas_player_and_its_clip_have_its_own_cover_at_once_and_the_catalog_is_not_asked() {
     let (hub, fake, art, _dir) = hub_with_player(0);
-    fake.set(from_player("song", "the cure"));
     let own = ArtworkState { status: ArtworkStatus::Found, url: Some(SONG_COVER.into()) };
-    assert_eq!(hub.tick(0).await.artwork, own);
-    tokio::time::sleep(Duration::from_secs(10)).await;
-    assert_eq!(hub.tick(0).await.artwork, own);
+    for id in ["song", "clip"] {
+        fake.set(from_player(id, "the cure"));
+        assert_eq!(hub.tick(0).await.artwork, own, "{id}");
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        assert_eq!(hub.tick(0).await.artwork, own, "{id}");
+    }
     assert_eq!(art.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
     // The same video in another player is that player's track.
     fake.set(Some(NowPlaying { source: "mediaremote:com.google.Chrome".into(), ..from_player("song", "vampire").unwrap() }));
@@ -1106,6 +1112,40 @@ async fn sync_never_rewrites_another_tracks_lyrics() {
     assert_eq!(state.lyrics.sync, None);
 }
 
+/// A song and its clip have one title and one artist, and each its own times.
+#[tokio::test(start_paused = true)]
+async fn the_correction_of_a_song_is_not_its_clips_nor_the_other_way_round() {
+    let (hub, fake, sync, _dir) = sync_hub(&LRC, true);
+    let recording = |id: &str| {
+        let mut np = now_playing("the cure", 63_000, 0, false);
+        np.video_id = Some(id.into());
+        fake.set(Some(np));
+    };
+    let shown = |state: AppState| times_of(&state.lyrics.document.unwrap());
+    let heard = |first: u64| vec![Some(first), Some(first + 6_000), Some(first + 12_000)];
+    recording("gqfCRqKDXrA");
+    found(&hub).await;
+    let song = sync.sessions()[0].clone();
+    deliver(&song, SyncEvent::Times(heard(57_000))).await;
+    deliver(&song, SyncEvent::Status(SyncStatus::Corrected)).await;
+    assert_eq!(shown(hub.state(0)), heard(57_000));
+
+    recording("OA2YUsJyQI0");
+    let state = found(&hub).await;
+    assert_eq!((state.lyrics.sync.clone(), shown(state)), (None, LRC.map(Some).to_vec()), "the clip's lyrics as they were found");
+    assert!(song.tx.send(SyncEvent::Times(heard(1_000))).await.is_err(), "the song's session went with it");
+    let clip = sync.sessions()[1].clone();
+    assert_eq!(clip.request.video_id.as_deref(), Some("OA2YUsJyQI0"));
+    assert_eq!(times_of(&LyricDocument { lines: clip.request.lines.clone(), ..synced_doc(&LRC) }), LRC.map(Some).to_vec(), "timed from what was found");
+    deliver(&clip, SyncEvent::Times(heard(69_000))).await;
+    assert_eq!(shown(hub.state(0)), heard(69_000));
+
+    recording("gqfCRqKDXrA");
+    let state = found(&hub).await;
+    assert_eq!((state.lyrics.sync.clone(), shown(state)), (None, LRC.map(Some).to_vec()));
+    assert_eq!(sync.sessions()[2].request.video_id.as_deref(), Some("gqfCRqKDXrA"));
+}
+
 #[tokio::test(start_paused = true)]
 async fn every_sync_update_needs_its_tracks_epoch() {
     let (hub, fake, _sync, _dir) = sync_hub(&LRC, true);
@@ -1292,6 +1332,7 @@ fn player_state_is_in_the_state_json() {
         duration_ms: Some(234_000),
         thumbnail_url: None,
         unplayable: None,
+        pair: None,
         from: ItemSource::Innertube,
     };
     let queue = Queue { items: vec![item], current: Some(0), ..Queue::default() };

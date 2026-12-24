@@ -1,7 +1,8 @@
 // The window's forms, for any player: one column, two columns and the bar. The window's size is the form (and the
 // bar's lock): the buttons only size the window, and dragging the border past 640 px changes it by itself. What two
 // columns show, for Linea's player, is the person's choice between the song's cover and its clip. Nothing here plays,
-// pauses or loads anything: the music does not know which form it is in.
+// pauses or loads anything: the music does not know which form it is in. (The choice is also which recording plays of a
+// song that has both, which the player reads from the saved settings: Rust `set_settings`.)
 import { type Size, fitPlayer } from "../player/fit";
 import { PLAYER_DEFAULT_SIZE, PLAYER_MIN_SIZE } from "../player/layout";
 import { WIDTH_TWO_COLUMN_MIN, WINDOW_PRESETS } from "./design";
@@ -44,11 +45,18 @@ export function formOf(size: Size, dockLocked: boolean): Form {
   return size.width >= WIDTH_TWO_COLUMN_MIN ? "two" : "one";
 }
 
-/** Whether the item has a clip to show. A song's picture is its album's square art (`…=w544-h544-l90-rj`); a video's is a still. */
-export const hasClip = (item: QueueItem | null): boolean => item !== null && !/=w\d+-h\d+/.test(item.thumbnailUrl ?? "");
+/** Whether the item has a clip to show, its own or its pair's. A song's picture is its album's square art (`…=w544-h544-l90-rj`); a video's is a still. */
+export const hasClip = (item: QueueItem | null): boolean => item !== null && (item.pair !== undefined || !/=w\d+-h\d+/.test(item.thumbnailUrl ?? ""));
 
 /** What two columns show of the current track: `item` is Linea's player's, `null` when another player's track is on. */
 export const twoColumnsOf = (item: QueueItem | null, view: PlayerView): TwoColumns => (view === "video" && hasClip(item) ? "clip" : "cover");
+
+/**
+ * The half of "Music | Video" that is lit, `null` with nothing to choose. A song with both recordings plays the one
+ * chosen, in any form; one whose only recording is a clip is what the screen shows of it.
+ */
+export const viewLit = (item: QueueItem | null, view: PlayerView, clipShown: boolean): PlayerView | null =>
+  !hasClip(item) ? null : item?.pair !== undefined ? view : clipShown ? "video" : "music";
 
 export type FormButton = "one" | "two" | "bar" | "expand" | "music" | "video";
 

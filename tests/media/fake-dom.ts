@@ -103,10 +103,16 @@ export class FakeElement {
     if (!this.isConnected || this.popover === null || this.open) throw new Error("InvalidStateError");
     this.open = true;
   }
+  /** Everything in the document is drawn: this DOM has no styles. */
+  getClientRects(): object[] {
+    return this.isConnected ? [{}] : [];
+  }
   hidePopover() {
     this.open = false;
   }
 
+  /** Read by nobody here: the page's own styles go by it. */
+  setAttribute(_name: string, _value: string) {}
   removeAttribute(name: string) {
     if (name !== "popover") throw new Error(`fake DOM: attribute not supported: ${name}`);
     this.popover = null;

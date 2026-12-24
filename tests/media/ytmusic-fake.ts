@@ -271,10 +271,15 @@ function songsOf(playlistId: string): string[] | null {
   return [seed, ...PAGE_CATALOG.videos.filter((v) => !v.bad && !v.stuck && !v.refusals && v.channel === "Linea E2E" && v.videoId !== seed).map((v) => v.videoId)];
 }
 
+/** The songs an account's lists give with their clip. */
+export const CLIPS: Record<string, string> = { lineasong02: "lineaplong1" };
+/** How long a clip's own opening is, before the song begins in it. */
+export const CLIP_OPENING_MS = 30_000;
+
 /** `next`'s answer for a list; one it does not have is a queue with nothing in it. */
 function nextAnswer(playlistId: string, signedIn: boolean, origin: string): unknown {
   const lengthText = (seconds: number) => text(`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`);
-  const contents = songsOf(playlistId)?.map((id) => {
+  const panel = (id: string) => {
     const video = byId(id)!;
     const watch = watchOf(video).watchEndpoint;
     return {
@@ -288,6 +293,13 @@ function nextAnswer(playlistId: string, signedIn: boolean, origin: string): unkn
         trackingParams: "tracking",
       },
     };
+  };
+  const segmentMap = (id: string) => ({
+    segment: [{ primaryVideoStartTimeMilliseconds: "0", counterpartVideoStartTimeMilliseconds: String(CLIP_OPENING_MS), durationMilliseconds: String(byId(id)!.durationS * 1_000) }],
+  });
+  const contents = songsOf(playlistId)?.map((id) => {
+    const clip = signedIn ? CLIPS[id] : undefined;
+    return clip ? { playlistPanelVideoWrapperRenderer: { primaryRenderer: panel(id), counterpart: [{ counterpartRenderer: panel(clip), segmentMap: segmentMap(id) }] } } : panel(id);
   });
   const queue = contents ? { content: { playlistPanelRenderer: { title: ACCOUNT_NAME, playlistId, contents, isInfinite: false } } } : {};
   const tabs = [{ tabRenderer: { title: "A seguir", content: { musicQueueRenderer: queue } } }, { tabRenderer: { title: "Letra" } }];
@@ -342,6 +354,8 @@ const STYLE = `
   ytmusic-browse-response, ytmusic-section-list-renderer { display: block; }
   ytmusic-carousel-shelf-renderer { display: block; height: 250px; }
   .player-page { transform: translateY(10px); }
+  ytmusic-player { display: flex; }
+  ytmusic-player[playback-mode="ATV_PREFERRED"] #song-video { display: none; }
   #movie_player { position: relative; width: 640px; height: 360px; background: #000; }
   #movie_player video { width: 100%; height: 100%; background: #2a6; }
   .ytp-chrome-bottom, .ytp-ad-skip-button { position: absolute; bottom: 8px; }

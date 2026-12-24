@@ -130,7 +130,7 @@ const AUX_LINES: Record<string, string[]> = {
 };
 
 /** Uma linha de 120 caracteres sem espaço: tem de quebrar (`overflow-wrap: anywhere`), nunca vazar. */
-const LONG_WORD = "Everythingfallsintoplace".repeat(5);
+const LONG_WORD = "Everythingfallsintoplace".repeat(6);
 
 const LONG_LINES: FixtureLine[] = [PFB_LINES[0], PFB_LINES[1], { ...PFB_LINES[2], text: LONG_WORD }, PFB_LINES[3], PFB_LINES[4]];
 

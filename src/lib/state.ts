@@ -49,6 +49,17 @@ export interface QueueItem {
   thumbnailUrl?: string | null;
   unplayable?: Unplayable | null;
   from: ItemSource;
+  /** Its other recording: a song's clip, or a clip's song (absent otherwise). */
+  pair?: Pair;
+}
+
+/** Rust `Pair`. `segments`: the stretches both have, where each starts in the two (absent when nothing says it). */
+export interface Pair {
+  videoId: string;
+  kind: ResultKind;
+  durationMs?: number | null;
+  thumbnailUrl?: string | null;
+  segments?: { ownMs: number; pairMs: number; lengthMs: number }[];
 }
 
 /** Rust `ResultKind`: what YouTube Music says a result is. */

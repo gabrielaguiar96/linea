@@ -156,6 +156,7 @@ async fn exhibitionism_finds_rebecca_blacks_song_first() {
             // get_queue's largest: the album art, square.
             thumbnail_url: Some(results[0].thumbnail_url.clone().filter(|url| url.contains("=w544-h544")).expect("the 544 × 544 album art")),
             kind: ResultKind::Song,
+            pair: None,
         }
     );
     // Songs and videos only, in YouTube Music's order: the album card, the artists, the episodes
@@ -208,7 +209,7 @@ async fn live_streams_are_left_out() {
         .find(|data| data["content"]["playlistPanelVideoRenderer"]["videoId"] == "jfKfPfyJRdk")
         .cloned()
         .expect("the live stream is in the fixture");
-    assert_eq!(panel(&live["content"]["playlistPanelVideoRenderer"]), None);
+    assert_eq!(described(&live["content"]), None);
     // An id that get_queue describes without a length (or not at all) is left out of the results.
     let mut answer: serde_json::Value = serde_json::from_str(QUEUE_EXHIBITIONISM).unwrap();
     answer["queueDatas"].as_array_mut().unwrap().retain(|data| data["content"]["playlistPanelVideoRenderer"]["videoId"] != "_h79SsVMcC0");
@@ -258,12 +259,27 @@ fn a_song_with_its_video_is_read_from_the_wrapper() {
     // get_queue gives a song that has a video as the primary of a wrapper.
     let queue: serde_json::Value = serde_json::from_str(QUEUE_EXHIBITIONISM).unwrap();
     let song = queue["queueDatas"][0]["content"]["playlistPanelVideoRenderer"].clone();
-    let wrapped = serde_json::json!({"queueDatas": [{"content": {"playlistPanelVideoWrapperRenderer": {
+    let mapped = |video_type: &str, map: serde_json::Value| serde_json::json!({"queueDatas": [{"content": {"playlistPanelVideoWrapperRenderer": {
         "primaryRenderer": {"playlistPanelVideoRenderer": song},
-        "counterpart": [{"counterpartRenderer": {"playlistPanelVideoRenderer": {"videoId": "other", "lengthText": {"runs": [{"text": "3:38"}]}}}}]}}}]});
-    let details = details_in(&wrapped).unwrap();
-    assert_eq!(details.keys().collect::<Vec<_>>(), ["FbuYgl5iMrA"], "the primary only, matched by id");
+        "counterpart": [{"counterpartRenderer": {"playlistPanelVideoRenderer": {"videoId": "other", "lengthText": {"runs": [{"text": "3:38"}]},
+            "navigationEndpoint": {"watchEndpoint": {"watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": video_type}}}}}}, "segmentMap": map}]}}}]});
+    let pair = |video_type: &str, map, kind| {
+        let details = details_in(&mapped(video_type, map)).unwrap();
+        assert_eq!(details.keys().collect::<Vec<_>>(), ["FbuYgl5iMrA"], "the primary only, matched by id");
+        details["FbuYgl5iMrA"].result("FbuYgl5iMrA".into(), kind).pair
+    };
+    let of = |video_type: &str, kind| pair(video_type, serde_json::Value::Null, kind);
+    let clip = Pair { video_id: "other".into(), kind: ResultKind::Video, duration_ms: Some(218_000), thumbnail_url: None, segments: vec![] };
+    assert_eq!(of("MUSIC_VIDEO_TYPE_OMV", ResultKind::Song), Some(clip));
+    assert_eq!(of("MUSIC_VIDEO_TYPE_ATV", ResultKind::Song), None, "another song is no clip of it");
+    assert_eq!(of("MUSIC_VIDEO_TYPE_PODCAST_EPISODE", ResultKind::Song), None, "nothing Linea plays");
     assert_eq!(details_in(&serde_json::json!({"nothing": []})), Err(SearchError::Changed));
+    // Its map: the times are texts, and one that is no time takes only its stretch with it. Some maps have no list.
+    let one = |own: &str, pair: &str, length: &str| serde_json::json!({"primaryVideoStartTimeMilliseconds": own, "counterpartVideoStartTimeMilliseconds": pair, "durationMilliseconds": length});
+    let segments = |map| pair("MUSIC_VIDEO_TYPE_OMV", map, ResultKind::Song).unwrap().segments;
+    let (first, third) = (Segment { own_ms: 0, pair_ms: 12_000, length_ms: 60_000 }, Segment { own_ms: 60_000, pair_ms: 92_000, length_ms: 50_000 });
+    assert_eq!(segments(serde_json::json!({"segment": [one("0", "12000", "60000"), one("1", "-5", "60000"), one("60000", "92000", "50000")]})), [first, third]);
+    assert_eq!(segments(serde_json::json!({})), []);
 }
 
 #[tokio::test]
@@ -391,6 +407,7 @@ fn result(kind: ResultKind) -> SearchResult {
         duration_ms: 214_000,
         thumbnail_url: Some("https://i.ytimg.com/vi/OA2YUsJyQI0/hqdefault.jpg".into()),
         kind,
+        pair: None,
     }
 }
 
@@ -405,6 +422,7 @@ fn a_search_result_becomes_a_queue_item() {
             duration_ms: Some(214_000),
             thumbnail_url: Some("https://i.ytimg.com/vi/OA2YUsJyQI0/hqdefault.jpg".into()),
             unplayable: None,
+            pair: None,
             from: ItemSource::Innertube,
         }
     );
@@ -512,6 +530,7 @@ async fn video_results_parse_id_title_channel_duration_thumbnail() {
             // The largest of the two (360x202, 720x404).
             thumbnail_url: Some("https://i.ytimg.com/vi/9Fnn91hjFQE/hq720.jpg?sqp=-oaymwEXCNAFEJQDSFryq4qpAwkIARUAAIhCGAE=&rs=AOn4CLCgqEtNuCuepZiGg7WpOJBL22ARTA".into()),
             kind: ResultKind::Video,
+            pair: None,
         }
     );
     assert_eq!(ids(&results), ["9Fnn91hjFQE", "B402rKl4bUg", "LJTZXZWxEAY", "9hVuwcKjaKk", "LuxizOvIbog", "UbbrZTfjkdk"]);
@@ -735,6 +754,16 @@ fn an_accounts_home_keeps_what_plays_and_drops_the_rest() {
 fn a_home_of_only_artists_and_podcasts_is_empty_not_changed() {
     let answer = home_with(vec![shelf_with("a", vec![account_card("Lia Quintal")]), shelf_with("b", vec![account_card("Rádio Farol"), account_card("Conversa sobre faróis")])]);
     assert_eq!(shelves(&answer), Ok(vec![]));
+}
+
+/// The episodes of an account's Home come in rows of their own shape: known, and nothing Linea plays.
+#[test]
+fn a_podcasts_episode_is_left_out_whatever_its_row() {
+    let watch = serde_json::json!({"watchEndpoint": {"videoId": "inventepis1", "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"}}}});
+    let row = serde_json::json!({"musicMultiRowListItemRenderer": {"title": {"runs": [{"text": "Conversa sobre marés"}]}, "onTap": watch}});
+    let answer = home_with(vec![shelf_with("a", vec![row])]);
+    assert_eq!(shelves(&answer), Ok(vec![]), "not a Home that changed");
+    assert_eq!(sections(&answer)[0].cards, [("musicMultiRowListItemRenderer MUSIC_VIDEO_TYPE_PODCAST_EPISODE left-out".to_string(), 1)].into());
 }
 
 #[test]

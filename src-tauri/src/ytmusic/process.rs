@@ -97,3 +97,41 @@ pub fn crash(page: &Webview) -> tauri::Result<()> {
         }
     })
 }
+
+/// Whether the system hears `page`, as its engine says it: a song can go on, by its own clock, with no sound at all.
+/// `None` where nobody says.
+#[cfg(feature = "control")]
+pub fn audible(page: &Webview) -> Option<bool> {
+    let (tx, answer) = std::sync::mpsc::channel();
+    page.with_webview(move |page| {
+        let _ = tx.send(is_audible(&page));
+    })
+    .ok()?;
+    answer.recv_timeout(std::time::Duration::from_secs(2)).ok()?
+}
+
+#[cfg(all(feature = "control", target_os = "macos"))]
+fn is_audible(page: &tauri::webview::PlatformWebview) -> Option<bool> {
+    // SAFETY: a live WKWebView, on the main thread. The word is WebKit's own, so it is asked for first.
+    unsafe {
+        let page: *mut objc2::runtime::AnyObject = page.inner().cast();
+        let knows: bool = objc2::msg_send![page, respondsToSelector: objc2::sel!(_isPlayingAudio)];
+        knows.then(|| objc2::msg_send![page, _isPlayingAudio])
+    }
+}
+
+#[cfg(all(feature = "control", target_os = "linux"))]
+fn is_audible(page: &tauri::webview::PlatformWebview) -> Option<bool> {
+    use webkit2gtk::WebViewExt;
+    Some(page.inner().is_playing_audio())
+}
+
+#[cfg(all(feature = "control", windows))]
+fn is_audible(page: &tauri::webview::PlatformWebview) -> Option<bool> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
+    use windows_core::Interface;
+    let mut playing = Default::default();
+    // SAFETY: the WebView2 calls run on the webview's thread, where `with_webview` runs this.
+    unsafe { page.controller().CoreWebView2().and_then(|core| core.cast::<ICoreWebView2_8>()).and_then(|core| core.IsDocumentPlayingAudio(&mut playing)) }.ok()?;
+    Some(playing.as_bool())
+}
