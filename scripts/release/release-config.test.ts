@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -44,14 +44,13 @@ describe("bundle config", () => {
 
   // tauri-build copies what these name on every `cargo build`, and fails on a file that is not there.
   test("platform_configs_reference_no_staged_files", () => {
-    const tracked = new Set(Bun.spawnSync(["git", "ls-files"], { cwd: ROOT }).stdout.toString().split("\n"));
     for (const config of CONFIGS) {
       const bundle = json(`src-tauri/${config}`).bundle ?? {};
       expect(bundle).not.toHaveProperty("externalBin");
       expect(bundle.macOS ?? {}).not.toHaveProperty("frameworks");
       expect(bundle.macOS ?? {}).not.toHaveProperty("files");
       const resources = Object.keys(bundle.resources ?? {}).map((file) => file.replace(/^\.\.\//, ""));
-      expect(resources.filter((file) => !tracked.has(file))).toEqual([]);
+      expect(resources.filter((file) => !existsSync(join(ROOT, file)) || /^(target|src-tauri\/binaries)\//.test(file))).toEqual([]);
     }
   });
 
