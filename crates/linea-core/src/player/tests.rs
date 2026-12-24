@@ -3653,6 +3653,53 @@ fn a_pair_that_comes_late_never_changes_what_plays_and_a_press_does() {
     assert_eq!(rig.take(), [load("b-clip", true, 0)]);
 }
 
+/// The page went, or came back, with the same song: it is still not the person who turns it.
+#[test]
+fn a_song_whose_pair_came_late_is_loaded_again_as_it_was_until_the_press() {
+    let late = || {
+        let rig = playing(&["a", "b"], 0);
+        rig.player.set_recording(ResultKind::Video);
+        let request = rig.player.take_pairs_request().unwrap();
+        rig.player.pairs(request.id, Ok(vec![with_clip("a"), with_clip("b")]));
+        rig
+    };
+    let loaded = |rig: &Rig| rig.take().into_iter().filter_map(|command| if let PlayerCommand::Load { video_id, .. } = command { Some(video_id) } else { None }).collect::<Vec<_>>();
+    type Goes = fn(&Rig);
+    let again: [(&str, Goes); 4] = [
+        ("reloaded", |rig| rig.player.reload(rig.last_id())),
+        ("the network came back", |rig| {
+            rig.player.fail(Some(rig.last_id()), "network");
+            rig.player.go_on();
+            rig.player.frame_ready(rig.player.state().session);
+        }),
+        ("the mode was left", |rig| {
+            rig.player.leave();
+            rig.player.show();
+            rig.player.frame_ready(rig.player.state().session);
+        }),
+        ("played after a failure", |rig| {
+            rig.player.report(failed("a", 153));
+            rig.player.act(PlaybackAction::Play, T);
+        }),
+    ];
+    for (what, goes) in again {
+        let rig = late();
+        goes(&rig);
+        assert_eq!(loaded(&rig), ["a"], "{what}");
+        rig.player.press_recording(ResultKind::Video);
+        assert_eq!(loaded(&rig), ["a-clip"], "{what}, and pressed");
+    }
+    // The one that takes its place, with the mode closed, is another song.
+    let rig = late();
+    rig.player.leave();
+    rig.player.hide();
+    rig.player.queue(QueueOp::Remove { index: 0 });
+    rig.take();
+    rig.player.show();
+    rig.player.frame_ready(rig.player.state().session);
+    assert_eq!(loaded(&rig), ["b-clip"]);
+}
+
 #[test]
 fn a_press_over_an_ad_waits_for_its_end_and_a_choice_alone_does_not_turn_a_late_pair() {
     let pressed = |presses: bool| {

@@ -240,7 +240,7 @@ export async function openPage(options: Partial<PageOptions> = {}, script = true
     requests.push({ path: pathname, body: request.credentials === "omit" ? { context, ...asked } : asked, token, credentials: request.credentials });
     if (window.ytmusicFakeAnswer) return () => window.ytmusicFakeAnswer;
     const signedIn = given.signedIn && request.credentials !== "omit";
-    if (signedIn && pathname.endsWith("/browse") && dom.now - openedAt < given.silentMs) return () => new Promise(() => {});
+    if (signedIn && /\/(browse|get_queue)$/.test(pathname) && dom.now - openedAt < given.silentMs) return () => new Promise(() => {});
     const answer = innertubeAnswer(pathname, asked, signedIn, origin, token);
     const ms = pathname.endsWith("/browse") && token === null ? (homeMs.shift() ?? 0) : 0;
     return async () => {

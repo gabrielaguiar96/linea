@@ -244,6 +244,10 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     console.log(`MEASURE signed in after ${ms} ms, the person's Home ${shelves} ms later`);
     expect(await evaluate("String(document.querySelector('[data-home-invite]'))")).toBe("null");
     expect(await evaluate("document.querySelector('[data-home] h1').textContent")).toMatch(/^(Bom dia|Boa tarde|Boa noite|Good (morning|afternoon|evening))$/);
+    // The page leaves its first asks with no answer: the clips of the queue's songs are asked for again soon.
+    const clips = await until("the queue's clips", async () => log().includes("the songs' other recordings came"), 20_000);
+    expect(ytmusic.calls().filter((call) => call.endpoint === "get_queue").length).toBeGreaterThan(1);
+    console.log(`MEASURE the queue's clips ${clips} ms later`);
     await plays(before.nowPlaying!.videoId!);
     await until("from there on", async () => ((await state()).positionMs ?? 0) > (before.positionMs ?? 0));
     expect(await surface()).toBe("home");
