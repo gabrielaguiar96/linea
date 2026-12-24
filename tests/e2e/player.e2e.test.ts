@@ -75,8 +75,9 @@ const page = async (expression: string) => ((await ctlOk("player", "page", expre
 const there = async (selector: string) => (await evaluate(`String(!!document.querySelector(${JSON.stringify(selector)}))`)) === "true";
 
 const surface = () => evaluate("document.getElementById('linea')?.dataset.surface ?? ''");
-/** The window is a form's screen, with every piece in its place. */
-const showing = (name: string) => until(async () => (await surface()) === name && !(await there("[data-form-moving]")));
+/** The window is a form's screen, with every piece in its place and the window at its own size, the last step of a change. */
+const showing = (name: string) =>
+  until(async () => (await surface()) === name && !(await there("[data-form-moving]")) && (await evaluate("document.getElementById('linea').style.width")) === "");
 const playerIs = (status: string, videoId?: string) =>
   until(async () => {
     const s = await state();
