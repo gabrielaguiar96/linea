@@ -1,0 +1,26 @@
+{
+  "videos": [
+    { "videoId": "lineaplay01", "title": "Linea player one", "channel": "Linea E2E", "durationS": 20 },
+    { "videoId": "lineaplay02", "title": "Linea player two", "channel": "Linea E2E", "durationS": 20 },
+    { "videoId": "lineasong01", "title": "Linea song one", "channel": "Linea E2E", "durationS": 20, "kind": "song" },
+    { "videoId": "lineasong02", "title": "Linea song two", "channel": "Linea E2E", "durationS": 20, "kind": "song" },
+    { "videoId": "lineaadbef1", "title": "Linea ad before", "channel": "Linea E2E", "durationS": 20, "adBeforeS": 5 },
+    { "videoId": "lineaadaft1", "title": "Linea ad after", "channel": "Linea E2E", "durationS": 10, "adAfterS": 5 },
+    { "videoId": "lineasongad", "title": "Linea song with an ad", "channel": "Linea E2E", "durationS": 20, "kind": "song", "adBeforeS": 5 },
+    { "videoId": "lineathere1", "title": "Linea are you there", "channel": "Linea E2E", "durationS": 20, "youThereAtS": 4 },
+    { "videoId": "lineablock1", "title": "Linea player blocked", "channel": "Linea E2E", "durationS": 20, "bad": "blocked" },
+    { "videoId": "lineaprivat", "title": "Linea private", "channel": "Linea E2E", "durationS": 20, "bad": "private" },
+    { "videoId": "lineagone01", "title": "Linea removed", "channel": "Linea E2E", "durationS": 20, "bad": "removed" },
+    { "videoId": "linearefus2", "title": "Linea refused twice", "channel": "Linea E2E", "durationS": 20, "refusals": 2 },
+    { "videoId": "linearefusx", "title": "Linea always refused", "channel": "Linea E2E", "durationS": 20, "refusals": 99 },
+    { "videoId": "lineastuck1", "title": "Linea never starts", "channel": "Linea E2E", "durationS": 20, "stuck": true },
+    { "videoId": "pagelast001", "title": "The last song of the account", "channel": "Page queue", "durationS": 20 },
+    { "videoId": "pagenext001", "title": "The next song of the page", "channel": "Page queue", "durationS": 20 }
+  ],
+  "lists": [
+    { "id": "OLAK5uy_lineaalbum", "kind": "album", "title": "Linea album", "videoIds": ["lineasong01", "lineasong02", "lineaplay01"] },
+    { "id": "PLlineaplaylist", "kind": "playlist", "title": "Linea playlist", "videoIds": ["lineaplay02", "lineablock1", "lineasong01"] },
+    { "id": "RDlineamix", "kind": "mix", "title": "Linea mix", "videoIds": ["lineaplay01", "lineasong02", "lineaplay02"] }
+  ],
+  "pageQueue": ["pagelast001", "pagenext001"]
+}

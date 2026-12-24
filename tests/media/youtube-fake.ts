@@ -78,13 +78,13 @@ function searchAnswer(query: string): unknown {
 const SONG_SIZES = [60, 120, 180, 226, 302, 544];
 const VIDEO_FRAMES = { hqdefault: [400, 225], hq720: [800, 450] } as const;
 
-function thumbnailsOf(video: CatalogVideo, origin: string): { url: string; width: number; height: number }[] {
+export function thumbnailsOf(video: Pick<CatalogVideo, "videoId" | "kind">, origin: string): { url: string; width: number; height: number }[] {
   if (video.kind === "song") return SONG_SIZES.map((n) => ({ url: `${origin}/yt3/${video.videoId}=w${n}-h${n}-l90-rj`, width: n, height: n }));
   return Object.entries(VIDEO_FRAMES).map(([name, [width, height]]) => ({ url: `${origin}/vi/${video.videoId}/${name}.jpg`, width, height }));
 }
 
 /** The picture at `path`, at the size its URL names; `null` for any other path or an unknown id. */
-function pictureAt(path: string): { width: number; height: number; id: string } | null {
+export function pictureAt(path: string): { width: number; height: number; id: string } | null {
   const song = /^\/yt3\/([\w-]+)=w(\d+)-h(\d+)-l90-rj$/.exec(path);
   if (song && SONG_SIZES.includes(Number(song[2])) && song[2] === song[3]) return { id: song[1], width: Number(song[2]), height: Number(song[3]) };
   const frame = /^\/vi\/([\w-]+)\/(hqdefault|hq720)\.jpg$/.exec(path);
