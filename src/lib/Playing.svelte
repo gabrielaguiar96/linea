@@ -86,6 +86,7 @@
     panels,
     onPlayPause,
     onPlay,
+    onTryAgain = undefined,
     onPrevious,
     onNext,
     onSeek = undefined,
@@ -144,6 +145,8 @@
     onPlayPause: () => void;
     /** Play, whatever the button shows: the failed player's "Try again" goes on from the same place. */
     onPlay: () => void;
+    /** The song shown is Linea's player's and it failed, which `detail` says: plays it again. */
+    onTryAgain?: () => void;
     onPrevious: () => void;
     onNext: () => void;
     /** Absent, the progress only shows (R8). */
@@ -213,6 +216,8 @@
 
   // --- The way between two forms ---
   let flight = $state.raw<Flight | null>(null);
+  /** With no video's place to say it in, a failure is said in the artist's, with its way to try again. */
+  const retries = $derived(onTryAgain !== undefined && !clip && (shown === "column" || shown === "wide") && flight === null);
   /** The time the flight is drawn at: the clock's, but for frames held up. */
   let clock = $state(0);
   /** Where the current line's top is in the lyrics as laid out: what is kept in its place on the way. */
@@ -563,6 +568,7 @@
     >
       <!-- Decorative: the text beside it says the player is loading. -->
       {#if note?.spinner}<span class="text__spinner" aria-hidden="true"></span>{/if}<span class="text__in" data-tauri-drag-region>{shownDetail}</span>
+      {#if retries}<button class="text__retry" type="button" data-action="retryPlayer" onclick={onTryAgain}><span data-contrast="control">{t("retry")}</span></button>{/if}
     </span>
   {/if}
 
@@ -737,6 +743,22 @@
   .text__in {
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .text__retry {
+    flex: none;
+    padding: 0;
+    border: 0;
+    color: #fff;
+    background: none;
+    font: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+  .text__retry:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: -2px;
   }
   .text__spinner {
     flex: none;

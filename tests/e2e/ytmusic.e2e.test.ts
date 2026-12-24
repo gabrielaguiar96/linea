@@ -332,7 +332,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
   test("a_song_found_in_the_search_plays_in_the_videos_place", async () => {
     await reset();
     expect(await until(async () => (await surface()) === "idle")).toBe(true);
-    await ctlOk("click", "[data-action=openPlayer]");
+    await ctlOk("click", "[data-player-tab=search]");
     if (!(await until(async () => (await evaluate("String(!!document.querySelector('[data-search-input]'))")) === "true"))) {
       throw new Error(`no search: ${JSON.stringify([await state(), await evaluate("document.getElementById('linea')?.outerHTML.slice(0, 1500)")])}`);
     }
@@ -687,8 +687,18 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("click", "[data-action=retryPlayer]");
     expect(await playerIs("loading")).toBe(true);
     expect(await playerIs("failed")).toBe(true);
+    // With no video's place, the artist's line says it, with the same way to try again.
+    await ctlOk("click", "[data-view=music]");
+    expect(await until(async () => (await surface()) === "nolyrics")).toBe(true);
+    const line = Object.values(STRINGS).map((words) => `${words.ytmusicRefused} ${words.retry}`);
+    expect(line).toContain((await evaluate("document.querySelector('[data-no-lyrics]')?.innerText ?? ''")).trim().replace(/\s+/g, " "));
+    await ctlOk("click", "[data-action=retryPlayer]");
+    expect(await playerIs("loading")).toBe(true);
+    expect(await playerIs("failed")).toBe(true);
+    await shot("failed-no-lyrics");
     await ctlOk("player", "play", "1");
     expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    await showTheClip();
   }, TEST_LIMIT);
 
   for (const [how, next] of [

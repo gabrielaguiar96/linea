@@ -133,8 +133,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   fake for the app's whole life):
   ```sh
   cargo build -p linea-sync --example anchors --example transcribe
-  LINEA_E2E=1 LINEA_E2E_SYNC=1 LINEA_YT_FAKE=1 LINEA_LRCLIB_URL=http://127.0.0.1:17910 \
-    LINEA_NETEASE_URL=http://127.0.0.1:17910 LINEA_E2E_RUNTIME_DIR=<dir> \
+  LINEA_E2E=1 LINEA_E2E_SYNC=1 LINEA_LRCLIB_URL=http://127.0.0.1:17910 \
+    LINEA_NETEASE_URL=http://127.0.0.1:17910 LINEA_YTMUSIC_URL=http://127.0.0.1:17911 LINEA_E2E_RUNTIME_DIR=<dir> \
     sh scripts/headless/run-linux.sh "bun test tests/e2e/sync.e2e.test.ts"
   ```
   `LINEA_E2E_SYNC=1` selects it (without it, it is skipped; with it, missing setup fails it). It is
