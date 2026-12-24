@@ -90,6 +90,9 @@ struct Inner {
     frame_ready: bool,
     /// The stay in the mode: bumped by every opening of a closed mode (`PlayerState::session`).
     session: u64,
+    /// The engine failed in this stay ([`YouTubePlayer::fail`]), and nothing was asked of the player since: it is not
+    /// waited for.
+    engine_failed: bool,
     /// The `Load` waiting for the frame.
     pending: Option<PlayerCommand>,
     /// The `load_id` of the last `Load` that reached the sink (0 before any): a report of another one is not
@@ -152,6 +155,7 @@ impl Inner {
     fn open(&mut self, fx: &mut Effects) {
         if !self.shown {
             self.session += 1;
+            self.engine_failed = false;
         }
         self.shown = true;
         self.window_visible = true;
@@ -201,6 +205,7 @@ impl Inner {
                 if self.frame_ready {
                     self.push_load(command, fx);
                 } else {
+                    self.engine_failed = false;
                     if self.shown {
                         self.status = PlayerStatus::Loading; // the frame is coming up
                     }
@@ -225,10 +230,12 @@ impl Inner {
                     self.leave_the_end(fx.now);
                     fx.commands.push(command);
                 } else if let Some(PlayerCommand::Load { play, .. }) = &mut self.pending {
+                    self.engine_failed = false;
                     *play = true;
                     self.status = PlayerStatus::Loading; // the frame is coming up
                 } else if let Some(video_id) = self.current_id() {
-                    // Back to playing after leaving the mode: from the same point.
+                    // Back to playing after leaving the mode, or after the engine failed: from the same point.
+                    self.engine_failed = false;
                     self.status = PlayerStatus::Loading;
                     self.pending = Some(PlayerCommand::Load { video_id, play: true, start_ms: self.queue.position_ms, load_id: 0 });
                 }
@@ -359,6 +366,20 @@ impl Inner {
         last.ad = false;
         last.position_at_ms = now_ms;
         self.queue.position_ms = last.position_ms;
+    }
+
+    /// The player is gone, and the sound with it: the clock stops where it last said it was, not where it would be
+    /// by now.
+    fn stop_at_the_last_word(&mut self, now_ms: u64) {
+        if let Some(last) = self.last.as_mut() {
+            last.position_at_ms = now_ms;
+        }
+        self.freeze(now_ms);
+    }
+
+    /// The session whose player is waited for.
+    fn awaits(&self) -> Option<u64> {
+        (self.shown && !self.frame_ready && !self.engine_failed).then_some(self.session)
     }
 
     /// The current item's mark goes (playing it on purpose, or seeing it play, tries it again): `true`
@@ -500,6 +521,7 @@ impl YouTubePlayer {
             shown: false,
             window_visible: false,
             frame_ready: false,
+            engine_failed: false,
             session: 0,
             pending: None,
             loads: 0,
@@ -943,7 +965,7 @@ impl YouTubePlayer {
     /// the mode closed and is being torn down, or it is one the page has not replaced yet.
     pub fn frame_ready(&self, session: u64) {
         self.step(|inner, fx| {
-            if !inner.shown || session != inner.session {
+            if !inner.shown || session != inner.session || inner.engine_failed {
                 return;
             }
             inner.frame_ready = true;
@@ -954,6 +976,54 @@ impl YouTubePlayer {
             if let Some(load) = load {
                 inner.push_load(load, fx);
             }
+        });
+    }
+
+    /// The stay in the mode that waits for its player to be ready ([`frame_ready`](Self::frame_ready)): the mode is
+    /// open and nothing can play yet. `None` too after the engine failed, until something is asked to play again.
+    pub fn awaits(&self) -> Option<u64> {
+        self.step(|inner, _| inner.awaits())
+    }
+
+    /// The engine itself failed, by no fault of the song: the queue stops where it is with `Failed { reason }`, and
+    /// nothing is marked. `load_id`: the `Load` it had, `None` when it failed before it was ever ready. The player is
+    /// waited for again from the next play, which goes on from the same place.
+    pub fn fail(&self, load_id: Option<u64>, reason: &str) {
+        self.step(|inner, fx| {
+            let its_own = match load_id {
+                Some(id) => inner.frame_ready && id == inner.loads && !matches!(inner.status, PlayerStatus::Ended | PlayerStatus::Failed { .. }),
+                None => inner.awaits().is_some(),
+            };
+            if !its_own {
+                return;
+            }
+            inner.stop_at_the_last_word(fx.now);
+            inner.engine_failed = true;
+            inner.frame_ready = false;
+            inner.unstarted_since = None;
+            if inner.current_id().is_some() {
+                inner.status = PlayerStatus::Failed { reason: reason.into() };
+            }
+            // A load that never left said where it starts.
+            if let Some(PlayerCommand::Load { start_ms, .. }) = inner.pending.take() {
+                inner.queue.position_ms = start_ms;
+            }
+            inner.save(fx);
+        });
+    }
+
+    /// The player lost the `Load` `load_id` without failing (the system reloaded its page): the same song again, from
+    /// where it last was, playing if it was wanted playing.
+    pub fn reload(&self, load_id: u64) {
+        self.step(|inner, fx| {
+            let Some(video_id) = inner.current_id() else { return };
+            if !inner.frame_ready || load_id != inner.loads || matches!(inner.status, PlayerStatus::Failed { .. }) {
+                return;
+            }
+            inner.stop_at_the_last_word(fx.now);
+            let ended = inner.status == PlayerStatus::Ended;
+            let (play, start_ms) = (!ended && inner.intent.goes_on(), if ended { 0 } else { inner.queue.position_ms });
+            inner.push_load(PlayerCommand::Load { video_id, play, start_ms, load_id: 0 }, fx);
         });
     }
 
