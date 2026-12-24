@@ -296,8 +296,6 @@ pub fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     // Before the gestures: a press on the border is the border's, and goes no further.
     crate::pointer::watch(&main);
     app.state::<Links>().watch(main.as_ref());
-    #[cfg(all(feature = "control", target_os = "linux"))]
-    allow_popups_without_gesture(&main);
     Ok(main)
 }
 
@@ -388,13 +386,12 @@ fn open_in_browser(_app: &AppHandle, url: &str) {
     crate::control::server::record_opened(url);
 }
 
-/// The control build's test opens a window from the frame with no gesture (`yt-fake.js`): WebKitGTK
-/// blocks that by default, before `on_new_window`, and wry leaves the setting alone. The release
-/// keeps WebKitGTK's default (a real click has its gesture); WKWebView and WebView2 already let it
-/// reach the hook.
+/// The control build's test opens a window from the YouTube Music page with no gesture: WebKitGTK blocks that by default,
+/// before `on_new_window`, and wry leaves the setting alone. The release keeps WebKitGTK's default (a real click has its
+/// gesture); WKWebView and WebView2 already let it reach the hook.
 #[cfg(all(feature = "control", target_os = "linux"))]
-fn allow_popups_without_gesture(main: &WebviewWindow) {
-    let set = main.with_webview(|webview| {
+pub fn allow_popups_without_gesture(page: &Webview) {
+    let set = page.with_webview(|webview| {
         use webkit2gtk::{SettingsExt, WebViewExt};
         if let Some(settings) = WebViewExt::settings(&webview.inner()) {
             settings.set_javascript_can_open_windows_automatically(true);
