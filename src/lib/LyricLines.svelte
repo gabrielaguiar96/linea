@@ -4,7 +4,7 @@
   import { lineRole } from "./design";
   import { t } from "./i18n";
   import InstrumentalDots from "./InstrumentalDots.svelte";
-  import { type Fade, LINE_STEP, NO_STAGE, type Stage, type Straight, atLeast, fadeBetween, straight } from "./lineStep";
+  import { type Fade, LINE_STEP, NO_STAGE, type Stage, type Straight, fadeAlong, straight } from "./lineStep";
   import { INSTRUMENTAL_LYRIC_DOTS, type LyricLine, instrumentalEndsAtMs } from "./instrumental";
   import { type BackdropLookName, LYRICS, PILL, EVEN, auxLook, columnBottom, cutLines, fadeMask, lineLook, lineMark, lyricFade, openEnd, openHead, wordMark } from "./look";
   import { shouldAutoFollow } from "./playhead";
@@ -353,10 +353,8 @@
   function stepFades() {
     if (step === null) return;
     const at = step.slide.effect?.getComputedTiming().progress ?? 0;
-    // Whatever the two lines ask for, what goes past an end meanwhile melts there: over as much as it has moved, and
-    // from the first px over no less than the air between two lines.
-    const ramp = step.away < 1 ? 0 : Math.max(linePx * LYRICS.gapEm, Math.min(linePx * LYRICS.lineHeight, step.away * Math.min(at, 1 - at)));
-    const between = (from: Fade, to: Fade) => (from.length > 0 || to.length > 0 ? atLeast(fadeBetween(from, to, at), ramp) : to);
+    const away = step.away;
+    const between = (from: Fade, to: Fade) => (from.length > 0 || to.length > 0 ? fadeAlong(from, to, at, away, linePx) : to);
     const [top, bottom] = [between(step.from.top, step.to.top), between(step.from.bottom, step.to.bottom)];
     showFades(top.length > 0, bottom.length > 0, top, bottom);
   }

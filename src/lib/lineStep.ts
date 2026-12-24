@@ -1,7 +1,7 @@
 // The lyrics' step from one line to the next: the list slides and the light passes in one movement, over the same
 // time and along the same curve (`LyricLines.svelte`). Before, the list jumped a line up at once and the light, which
 // takes its time, came down to the new line after it: two movements for one change (the owner, 2026-12-24).
-import type { FadeShape } from "./look";
+import { type FadeShape, LYRICS } from "./look";
 import { SPRING, springToCubicBezier } from "./motion";
 
 /** The step's time and curve: `smooth` leaves at once and lands softly, and a line is lit well before it is sung out. */
@@ -73,4 +73,41 @@ export function atLeast(fade: Fade, ramp: number): Fade {
   if (fade.length - clear >= ramp) return fade;
   const length = clear + ramp;
   return { length, shape: { clear: clear / length, power: fade.shape.power } };
+}
+
+/** How far under its box's top a line's ink starts, in em: where nothing melts at rest, the list goes at least this far
+ *  before any ink crosses the end. */
+const INK_IN_EM = 0.2;
+
+/** How much of its ramp a fade shows inside the end: 0, none of it; 1, all. */
+const shown = ({ length, shape }: Fade) => (length <= 0 ? 0 : shape.clear < 0 ? 1 / (1 - shape.clear) : 1);
+
+/**
+ * The fade `at` (0 to 1) of the way through a step whose list goes `away` px, for lines of `linePx`. Whatever the two
+ * rests ask for, what goes past the end meanwhile melts there: over as much as it has moved, and no less than the air
+ * between two lines. Where a rest has no fade, the ramp comes in from past the end with the list (and goes back out with
+ * it), all of it in by the time ink may cross: were it there before the list moved, the first row would lose its light at
+ * once; were it short, a letter would be cut hard.
+ */
+export function fadeAlong(from: Fade, to: Fade, at: number, away: number, linePx: number): Fade {
+  if (at >= 1) return to;
+  const ink = linePx * INK_IN_EM;
+  // Too short a way for any ink to cross an end, or none at all.
+  if (away < ink) return fadeBetween(from, to, at);
+  const [gone, left] = [away * at, away * (1 - at)];
+  const [first, last] = [shown(from), shown(to)];
+  const rest = (fade: Fade, share: number): Fade => (share < 1 ? { length: 0, shape: { ...fade.shape, clear: Math.max(0, fade.shape.clear) } } : fade);
+  const base = fadeBetween(rest(from, first), rest(to, last), at);
+  const clear = base.length * base.shape.clear;
+  const air = linePx * LYRICS.gapEm;
+  const moved = Math.min(linePx * LYRICS.lineHeight, gone, left);
+  const share = Math.min(first + gone / ink, last + left / ink);
+  if (share < 1) {
+    const ramp = Math.max(air, moved, base.length - clear);
+    const length = share * (clear + ramp);
+    return length > 0 ? { length, shape: { clear: (length - ramp) / length, power: base.shape.power } } : { length: 0, shape: base.shape };
+  }
+  // From or to a fade that is there at rest, the least ramp too grows with the list.
+  const near = Math.min(1, (first < 1 ? first : 0) + gone / ink, (last < 1 ? last : 0) + left / ink);
+  return atLeast(base, Math.max(air * near, moved));
 }
