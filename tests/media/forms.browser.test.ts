@@ -53,11 +53,12 @@ const CLOCK = `(() => {
       for (const r of range.getClientRects()) {
         if (r.width === 0) continue;
         const last = all.at(-1);
+        const alpha = seen(node.parentElement);
         if (last && (r.top + r.bottom) / 2 < last.bottom && (r.top + r.bottom) / 2 > last.top) { last.left = Math.min(last.left, r.left); last.right = Math.max(last.right, r.right); }
-        else all.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+        else all.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, alpha });
       }
     }
-    return all.map(box);
+    return all.map((row) => [...box(row), row.alpha]);
   };
   window.__read = () => {
     const playing = document.querySelector(".playing").getBoundingClientRect();
@@ -73,20 +74,22 @@ const CLOCK = `(() => {
 })()`;
 
 type Rect = [x: number, y: number, width: number, height: number];
+/** And how much of it is seen. */
+type Row = [...Rect, number];
 interface Line {
   id: string;
   seen: number;
   current: boolean;
   cut: number;
-  rows: Rect[];
+  rows: Row[];
   dots: Rect[];
-  aux: { seen: number; cut: number; rows: Rect[] }[];
+  aux: { seen: number; cut: number; rows: Row[] }[];
 }
 interface Frame {
   moving: boolean;
   size: [number, number];
   lines: Line[];
-  bar: { seen: number; rows: Rect[]; dots: Rect[] }[];
+  bar: { seen: number; rows: Row[]; dots: Rect[] }[];
 }
 
 describe.skipIf(!HAS_CHROME)("the lyrics between two forms, in a real browser", () => {
@@ -163,21 +166,23 @@ describe.skipIf(!HAS_CHROME)("the lyrics between two forms, in a real browser", 
   });
 });
 
+/** Some of it in the window. */
+const inside = ({ size }: Frame, [x, y, width, height]: Rect | Row) => x + width > 0 && y + height > 0 && x < size[0] && y < size[1];
 /** What a person would see wrong in a flight. */
 function faults(frames: Frame[], turned: boolean): string[] {
   const wrong = new Map<string, string>();
   const say = (what: string, detail: string) => wrong.has(what) || wrong.set(what, `${what}: ${detail}`);
-  const middle = ([x, y, width, height]: Rect) => [x + width / 2, y + height / 2] as const;
+  const middle = ([x, y, width, height]: Rect | Row) => [x + width / 2, y + height / 2] as const;
   /** Each text by name, where its middle is, as far as it is seen. */
   const places = (frame: Frame) => {
-    const all = new Map<string, { at: readonly [number, number]; box: Rect; seen: number }>();
-    const put = (name: string, box: Rect, seen: number) => all.set(name, { at: middle(box), box, seen });
+    const all = new Map<string, { at: readonly [number, number]; box: Rect | Row; seen: number }>();
+    const put = (name: string, box: Rect | Row, seen: number) => all.set(name, { at: middle(box), box, seen });
     for (const line of frame.lines) {
-      line.rows.forEach((row, n) => put(`${line.id} row ${n}`, row, line.seen));
+      line.rows.forEach((row, n) => put(`${line.id} row ${n}`, row, row[4]));
       line.dots.forEach((dots) => put(`${line.id} dots`, dots, line.seen));
-      line.aux.forEach((aux, k) => aux.rows.forEach((row, n) => put(`${line.id} aux ${k} row ${n}`, row, aux.seen)));
+      line.aux.forEach((aux, k) => aux.rows.forEach((row, n) => put(`${line.id} aux ${k} row ${n}`, row, row[4])));
     }
-    frame.bar.forEach((line, k) => [...line.rows, ...line.dots].forEach((box) => put(`bar ${k}`, box, line.seen)));
+    frame.bar.forEach((line, k) => [...line.rows, ...line.dots].forEach((box) => put(line.dots.length > 0 ? "bar dots" : `bar ${frame.bar.length - k}`, box, line.seen)));
     return all;
   };
   const before = frames.map(places);
@@ -200,7 +205,6 @@ function faults(frames: Frame[], turned: boolean): string[] {
       if (seen > 0.05 && frame.moving && (box[0] < -1 || box[0] + box[2] > frame.size[0] + 1)) say(`${name} is out of the window`, `frame ${n}: ${JSON.stringify([box, frame.size])}`);
       const [one, two] = [before[n - 1]?.get(name), before[n - 2]?.get(name)];
       if (!one || seen < 0.05 || one.seen < 0.05) continue;
-      if (n < frames.length - 1 && Math.abs(seen - one.seen) > 0.25) say(`${name} blinks`, `frame ${n}: ${one.seen} to ${seen}`);
       if (n === 1 || n === frames.length - 1) {
         const off = Math.hypot(box[0] - one.box[0], box[1] - one.box[1]);
         if (off > (n === 1 ? gathers(name) : 1.5)) say(`${name} ${n === 1 ? "starts" : "lands"} elsewhere`, `${JSON.stringify([one.box, box])}`);
@@ -209,6 +213,16 @@ function faults(frames: Frame[], turned: boolean): string[] {
         if (jump > gathers(name)) say(`${name} jumps`, `frame ${n}: ${jump.toFixed(1)}, ${JSON.stringify([two.at, one.at, here.get(name)!.at])}`);
       }
     }
+    // Nothing is there at once, nor gone, whatever it was (the last frame is a while after the one before it).
+    if (n > 0 && n < frames.length - 1)
+      for (const name of new Set([...here.keys(), ...before[n - 1].keys()])) {
+        const [was, is] = [before[n - 1].get(name), here.get(name)];
+        if (Math.abs((is?.seen ?? 0) - (was?.seen ?? 0)) > 0.25 && inside(frame, (is ?? was)!.box)) say(`${name} blinks`, `frame ${n}: ${was?.seen} to ${is?.seen}, ${JSON.stringify((is ?? was)!.box)}`);
+      }
+    // The bar's text comes as the lyrics' goes: never both to be read, but the row it is over.
+    const barSeen = Math.max(0, ...frame.bar.map((line) => line.seen));
+    for (const line of frame.lines)
+      for (const [k, row] of [...line.rows.slice(line.current ? 1 : 0), ...line.aux.flatMap((aux) => aux.rows)].entries()) if (row[4] + barSeen > 1.1) say(`${line.id} other row ${k} under the bar's`, `frame ${n}: ${row[4]} and ${barSeen}`);
     // The dots of the lyrics and the bar's are one: where both show, they are in one place and of one size.
     const list = frame.lines.find((line) => line.current && line.dots.length > 0);
     const bar = frame.bar.find((line) => line.dots.length > 0);

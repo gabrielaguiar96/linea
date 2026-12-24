@@ -826,6 +826,12 @@
   .row {
     display: block;
     white-space: nowrap;
+    /* To the bar the current line becomes the bar's, which is one row and has the next line under it: the other rows go
+       as that one comes, or both would be read at once. */
+    opacity: var(--rest, 1);
+  }
+  .line[data-active="true"] > .row:first-child {
+    opacity: 1;
   }
   .line__aux {
     display: block;
