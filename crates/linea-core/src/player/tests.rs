@@ -3799,6 +3799,25 @@ fn a_point_of_one_stretch_is_that_far_into_the_other_recordings() {
     assert_eq!([0, 1].map(|position_ms| super::source::same_point(position_ms, &pair, None)), [0, 17_001]);
 }
 
+/// Measured: a song of 162 s whose clip, of 230 s, has a scene of its own before, between and after its three stretches.
+#[test]
+fn a_real_map_of_three_stretches_goes_there_and_back() {
+    let mut song = with_clip("a");
+    song.duration_ms = Some(162_000);
+    let pair = song.pair.as_mut().unwrap();
+    pair.duration_ms = Some(230_000);
+    pair.segments = vec![segment(0, 48_834, 60_420), segment(60_421, 111_493, 62_567), segment(124_500, 187_975, 29_948)];
+    let mut clip = song.clone();
+    assert!(clip.turn());
+    let to = |item: &QueueItem, position_ms| super::source::same_point(position_ms, item.pair.as_ref().unwrap(), None);
+    for (in_song, in_clip) in [(1, 48_835), (60_419, 109_253), (60_421, 111_493), (122_987, 174_059), (124_500, 187_975), (154_447, 217_922)] {
+        assert_eq!((to(&song, in_song), to(&clip, in_clip)), (in_clip, in_song));
+    }
+    // Where only one of them has something, the other is at the same time, and never past its end.
+    assert_eq!([20_000, 110_000, 180_000, 225_000].map(|at| to(&clip, at)), [20_000, 110_000, 160_000, 160_000]);
+    assert_eq!([60_420, 123_500, 158_000].map(|at| to(&song, at)), [60_420, 123_500, 158_000]);
+}
+
 #[test]
 fn a_map_never_goes_past_the_other_recordings_end() {
     let mut pair = with_clip("a").pair.unwrap();
