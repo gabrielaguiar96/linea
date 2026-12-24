@@ -36,3 +36,16 @@ Play, próxima, busca e fila não mudam a forma. Nenhum botão da tabela fala co
 - `player_mode(false)` e `leave` só servem ao controle: tirar, ou dizer isso no código.
 - Wayland, que não diz quando a borda foi solta: rever o tamanho mínimo com o clipe.
 - As três plataformas, a bateria inteira e a revisão externa, uma vez.
+
+## Fatia 2: como a transição anda
+
+- **Uma árvore só** (`src/lib/Playing.svelte`), no lugar de `PlayingTwoCol`, `YouTubeSurface` e `DockBar`. Capa, título, artista, progresso, transporte e letra são montados uma vez e valem para as quatro telas (coluna, Música, Vídeo, barra). "Sem letra" e "Nada tocando" continuam telas à parte.
+- **Uma tabela de lugares** (`src/lib/places.ts`, pura): forma × tamanho → um número por medida de cada peça (x, y, largura, corpo, opacidade). As contas são as de hoje (`columnLayout`, `wideLayout`, `playerLayout`, `dock.ts`): parada, cada forma fica onde está.
+- **Uma mola só** (`src/lib/morph.ts`, pura; 0,8 e 0,92), com solução fechada para todos os números. Interrompida, parte de onde cada número está, com a velocidade que tem.
+- **Letra:** montada já no corpo e na largura da forma de chegada, e levada por `transform` da posição antiga à nova. A largura em `em` é a mesma nas duas formas (a da coluna, até 13,2 em), então não requebra. O que anda é a linha cantada: o lugar dela na tela é que é interpolado. Na barra, a lista some sobre a linha da barra, que está no mesmo lugar e no mesmo corpo.
+- **Capa:** na coluna ela é o fundo, quase nítido, na janela toda; a mesma imagem encolhe até o quadrado e o desfoque e o véu somem no caminho. Para o clipe, o quadrado abre até 16:9 e a imagem passa à do vídeo. A página só entra com o lugar parado.
+- **Janela: a união dos dois tamanhos, uma vez, com a sobra transparente, e o quadro certo no fim.** Medido no app (Linux, 600×600 a 960×480, duas voltas de cada):
+  - quadro nativo a cada passo: em 25 de 45 passos a janela estava em outro tamanho que o conteúdo, por até 86 px (borda cortada ou vazia), e cada passo refaz o layout da página (55 ms por quadro no pior trecho);
+  - união: a janela muda uma vez, em 44 ms, e uma vez no fim; no meio só o conteúdo anda, sempre do tamanho dele.
+
+  Falta medir no Mac, com o Linea do dono fechado. Perto da borda da tela, a janela anda (só a posição) junto com a mesma mola.
