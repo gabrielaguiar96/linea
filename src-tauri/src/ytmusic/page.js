@@ -9,14 +9,15 @@
 //   only(on, radius)                 nothing but the video, with corners of `radius` px (0: square)
 //   home(again) radio(id) open(id)   asks for the Home (the one the page came with, or a new one), a song's radio,
 //                                    the songs of an album, playlist or mix; each returns its number
-//   answers(n)                       `{ state: "waiting" | "failed" }` or `{ state: "done", signedIn, answer }`, once
+//   answers(n)                       `{ state: "waiting" | "failed" }` or `{ state: "done", signedIn, answer }`, once;
+//                                    failed after 10 s with none
 //
 // **Asking again.** Now and then a load does not hold, by no fault of the song, and has to be made once more. The
 // page cannot do it: WebKit lets a page play only in answer to a gesture, and only the app's own `eval` counts as
 // one. So `snapshot().again` says why, and the Rust side evaluates `again(loadId)`, with the same `loadId`:
 //   "replaced"  the page put another song in the player: signed in, the account's last one, 1.6 to 3.7 s after it
 //               opens, or the next one of its own queue
-//   "stopped"   the song is in the player and does not start
+//   "stopped"   the song, or the ad before it, is in the player and does not start
 //   "refused"   YouTube refused the stream of a song it says is fine (`ump.spsrejectfailure`)
 // It goes on from where the song was, playing or not as last wanted. After `TRIES` in a row with no music in
 // between it is `null`, and `gaveUp` says why. A new load, or a play, starts the count again.
@@ -35,8 +36,10 @@
   const TRIES = 5;
   const REFUSED = "ump.spsrejectfailure";
   const NO_CLIP = "MUSIC_VIDEO_TYPE_ATV";
-  /** How long the page is given to open a list, over the song that plays. */
-  const OPENING_MS = 10_000;
+  /** How long the page is given to answer; signed in, it leaves some of its first asks with no answer at all. */
+  const ANSWER_MS = 10_000;
+  /** `HTMLMediaElement.HAVE_FUTURE_DATA`: from here on it could play. */
+  const COULD_PLAY = 3;
   const LISTEN_MS = 250;
   const FRAME_MS = 16;
   const FRAME_IN_AD_MS = 100;
@@ -61,6 +64,7 @@
    * - `heard`, `taken`: the player said something since it was asked for, and has it;
    * - `before`: the id the player may still name until then;
    * - `wrong`, `wrongAt`: why it does not hold, and since when;
+   * - `adPlayed`: the ad over it played, so its pause is the person's;
    * - `asksBefore`: the number of the last ask before it, so that a list opened earlier does not concern it.
    */
   let song = null;
@@ -106,7 +110,11 @@
   };
 
   /** What an ad does: the player's state stays -1 all through one before the song, and 1 through one after it. */
-  const adState = () => (player().querySelector("video")?.paused ? PAUSED : PLAYING);
+  const adMedia = () => player().querySelector("video");
+  const adState = () => {
+    if (!adMedia()?.paused) return PLAYING;
+    return song && song.play && !song.adPlayed ? UNSTARTED : PAUSED;
+  };
 
   /** Why the load does not hold right now, if it does not. */
   const wrongNow = (now) => {
@@ -115,6 +123,10 @@
     return song.play && (now.state === UNSTARTED || now.state === CUED) ? "stopped" : null;
   };
   const broken = (now) => (now.errorCode !== null || song.failed) && now.state !== PLAYING && now.state !== PAUSED;
+
+  const doubt = (wrong, at) => {
+    if (wrong !== song.wrong) [song.wrong, song.wrongAt] = [wrong, at];
+  };
 
   /** What the player does, seen at each of its events and at each reading: the one place that decides. */
   const mind = (now = read()) => {
@@ -127,9 +139,11 @@
     const settled = at - song.askedAt >= SETTLE_MS;
     if (own && (song.heard || settled)) song.taken = true;
     if (now.ad) {
-      song.wrong = null;
-      return now;
+      const state = adState();
+      if (state === PLAYING) song.adPlayed = true;
+      return doubt(state === UNSTARTED && adMedia().readyState >= COULD_PLAY && !opening() ? "stopped" : null, at), now;
     }
+    song.adPlayed = false;
     if (!own && now.id && sounds(now.state) && (settled || song.taken || now.id !== song.before)) ask("stopVideo");
     if (own && song.taken) {
       if (now.state === ENDED) {
@@ -153,9 +167,7 @@
       if (now.state === PLAYING) song.play = true;
       else if (song.pausedAt && at - song.pausedAt >= SETTLE_MS) song.play = false;
     }
-    const wrong = opening() ? null : wrongNow(now);
-    if (wrong !== song.wrong) [song.wrong, song.wrongAt] = [wrong, at];
-    return now;
+    return doubt(opening() ? null : wrongNow(now), at), now;
   };
 
   /** Why the song has to be asked for again now. */
@@ -261,7 +273,7 @@
   function opening() {
     const { open } = asks;
     if (!open || open.n <= song.asksBefore) return false;
-    return Date.now() < (open.state === "waiting" ? open.askedAt + OPENING_MS : open.doneAt + SETTLE_MS);
+    return Date.now() < (open.state === "waiting" ? open.askedAt + ANSWER_MS : open.doneAt + SETTLE_MS);
   }
 
   // Only what linea-core reads of an answer leaves the page (`home::shelves`, `radio::songs`): a real one also has
@@ -313,6 +325,20 @@
     musicThumbnailRenderer: ["thumbnail"],
     thumbnails: ["url", "width", "height"],
   };
+  /**
+   * Under a playlist YouTube Music writes its owner, who may be the account, and nothing tells that name from an
+   * artist's. So a card's second line leaves the page only where it names no person: a song or a video, an album,
+   * and the lists YouTube Music makes itself (`RD…`).
+   */
+  const lineLeaves = (to = {}, overlay) => {
+    if (to.watchEndpoint) return true;
+    const page = to.browseEndpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType;
+    if (page === "MUSIC_PAGE_TYPE_ALBUM") return true;
+    const plays = to.watchPlaylistEndpoint ? to : overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint;
+    return (plays?.watchPlaylistEndpoint?.playlistId || "").startsWith("RD");
+  };
+  /** Where a row leads: its title, the first column, says it. */
+  const rowLeads = ([first]) => first?.musicResponsiveListItemFlexColumnRenderer?.text?.runs?.find((run) => run.navigationEndpoint)?.navigationEndpoint;
   /** `node`, found under `key`, with only what is kept of it. A section or a card of another kind stays as an empty
    *  object: linea-core tells one it may skip from one it does not know. */
   const keep = (node, key) => {
@@ -321,6 +347,11 @@
     const kept = KEPT[key] || [];
     const out = {};
     for (const [name, child] of Object.entries(node)) {
+      if (name === "subtitle" && !lineLeaves(node.navigationEndpoint, node.thumbnailOverlay)) continue;
+      if (name === "flexColumns" && !lineLeaves(rowLeads(child), node.overlay)) {
+        out[name] = keep(child.slice(0, 1), name);
+        continue;
+      }
       if (kept.includes(name)) out[name] = keep(child, name);
       else if (key === "contents") out[name] = {};
     }
@@ -427,7 +458,7 @@
     },
     play() {
       if (!song) return;
-      Object.assign(song, { play: true, tries: 0 });
+      Object.assign(song, { play: true, tries: 0, adPlayed: false });
       const now = read();
       if (song.over === "ended") song.atS = 0;
       if (song.over || (!now.ad && !(song.taken && now.id === song.id))) return put();
@@ -495,6 +526,7 @@
       if (!one) return { state: "failed" };
       const here = one.embedded && one.state === "waiting" ? embedded() : null;
       if (here) settle(one, here, signedIn());
+      if (Date.now() - one.askedAt >= ANSWER_MS) settle(one, null);
       if (one.state === "waiting") return { state: "waiting" };
       const { state, signedIn: account, answer } = one;
       Object.assign(one, { state: "failed", answer: null });

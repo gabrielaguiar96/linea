@@ -21,6 +21,9 @@ const settled = async (options = {}) => {
   return page;
 };
 
+/** The cards of the fixtures whose second line stays in the page: a person's playlist, an artist, a podcast. */
+const LINE_STAYS = ["Domingo devagar", "Lia Quintal", "Rádio Farol"];
+
 /** The answer to ask `n`, read as the Rust side does. */
 const answer = async (page: Page, n: number, limitMs = 5_000) => {
   for (let waited = 0; waited < limitMs; waited += POLL_MS) {
@@ -433,6 +436,104 @@ describe("ads", () => {
     expect(loads(page)).toHaveLength(1);
   });
 
+  test("one_the_browser_does_not_start_is_no_pause_and_is_asked_for_again", async () => {
+    const page = await openPage();
+    page.window.ytmusicFake.adsHeld = 1;
+    page.eval((l) => l.load("lineaadbef1", true, 0, 1));
+    await page.until("the song", playing);
+    expect(page.read.filter((s) => s.again).map((s) => s.again)).toEqual(["stopped"]);
+    expect(page.read.some((s) => s.song!.state === PAUSED)).toBe(false);
+    expect(loads(page)).toHaveLength(2);
+  });
+
+  test("one_that_never_starts_is_given_up", async () => {
+    const page = await openPage();
+    page.window.ytmusicFake.adsHeld = 99;
+    page.eval((l) => l.load("lineaadbef1", true, 0, 1));
+    await page.run(20_000);
+    expect(page.read.filter((s) => s.again)).toHaveLength(5);
+    expect(page.last()).toMatchObject({ gaveUp: "stopped", song: { ad: true, state: UNSTARTED } });
+  });
+
+  test("one_still_on_its_way_is_given_time", async () => {
+    const page = await openPage();
+    page.window.ytmusicFake.adsHeld = 1;
+    Object.defineProperty(page.player.querySelector("video")!, "readyState", { value: 1 });
+    page.eval((l) => l.load("lineaadbef1", true, 0, 1));
+    await page.run(5_000);
+    expect(page.last()).toMatchObject({ again: null, song: { ad: true, state: UNSTARTED } });
+    expect(loads(page)).toHaveLength(1);
+  });
+
+  test("paused_before_it_starts_it_is_left_alone", async () => {
+    const page = await openPage();
+    page.window.ytmusicFake.adsHeld = 1;
+    page.eval((l) => l.load("lineaadbef1", true, 0, 1));
+    await page.until("the ad", (s) => s.song?.ad === true);
+    page.eval((l) => l.pause());
+    await page.run(5_000);
+    expect(page.last()).toMatchObject({ again: null, gaveUp: null, song: { ad: true, state: PAUSED } });
+    expect(loads(page)).toHaveLength(1);
+  });
+
+  test("each_ad_starts_by_itself", async () => {
+    const page = await openPage();
+    page.eval((l) => l.load("lineaadbef1", true, 0, 1));
+    await page.until("the song", playing);
+    page.window.ytmusicFake.adsHeld = 1;
+    page.window.ytmusicFake.pageLoads("pagelast001", false);
+    await page.run(1_000);
+    await page.until("the song again", playing);
+    expect(page.read.filter((s) => s.again).map((s) => s.again)).toEqual(["replaced", "stopped"]);
+  });
+
+  test("a_play_that_does_not_reach_it_is_no_pause", async () => {
+    const page = await openPage();
+    page.eval((l) => l.load("lineaadbef1", true, 0, 1));
+    await page.until("the ad", (s) => s.song?.ad === true);
+    await page.run(500);
+    page.eval((l) => l.pause());
+    await page.run(2_000);
+    page.player.playVideo = () => {};
+    page.eval((l) => l.play());
+    await page.run(1_000);
+    expect(page.read.some((s) => s.again === "stopped")).toBe(true);
+  });
+
+  test("one_of_a_list_being_opened_is_not_the_songs", async () => {
+    const page = await openPage();
+    page.eval((l) => l.load(ONE, true, 0, 1));
+    await page.until("playing", playing);
+    page.window.ytmusicFakeAnswer = new Promise(() => {});
+    page.eval((l) => l.open("RDlineamix"));
+    page.player.classList.add("ad-showing");
+    for (const [name, value] of Object.entries({ paused: true, readyState: 4 })) Object.defineProperty(page.player.querySelector("video")!, name, { value });
+    await page.run(5_000);
+    expect(page.read.every((s) => s.again === null)).toBe(true);
+  });
+
+  test("paused_by_the_systems_keys_it_stays_so", async () => {
+    const page = await openPage();
+    page.eval((l) => l.load("lineaadbef1", true, 0, 1));
+    await page.until("the ad", (s) => s.song?.ad === true);
+    await page.run(1_000);
+    page.eval(() => page.player.pauseVideo());
+    await page.run(5_000);
+    expect(page.last()).toMatchObject({ again: null, song: { ad: true, state: PAUSED } });
+    expect(loads(page)).toHaveLength(1);
+  });
+
+  test("a_song_that_waits_is_not_asked_for_over_an_ad", async () => {
+    const page = await openPage();
+    page.eval((l) => l.load(ONE, false, 0, 1));
+    await page.run(2_000);
+    page.player.classList.add("ad-showing");
+    Object.defineProperty(page.player.querySelector("video")!, "readyState", { value: 4 });
+    await page.run(5_000);
+    expect(page.last()).toMatchObject({ again: null, song: { ad: true, state: PAUSED } });
+    expect(loads(page)).toHaveLength(1);
+  });
+
   test("a_seek_does_not_reach_an_ad", async () => {
     const page = await openPage();
     page.eval((l) => l.load("lineaadbef1", true, 0, 1));
@@ -640,6 +741,18 @@ describe("what the page gives", () => {
     expect(page.eval((l) => l.answers(n))).toEqual({ state: "failed" });
   });
 
+  test.each([false, true])("one_with_no_answer_fails_in_ten_seconds (asked of YouTube: %p)", async (again) => {
+    // The shelves are never drawn, or the answer never comes.
+    const page = await openPage({ signedIn: true, silentMs: 60_000, drawsAtMs: 15_000 });
+    const n = page.eval((l) => l.home(again));
+    await page.run(9_750);
+    expect(page.eval((l) => l.answers(n))).toEqual({ state: "waiting" });
+    await page.run(250);
+    expect(page.eval((l) => l.answers(n))).toEqual({ state: "failed" });
+    await page.run(10_000);
+    expect(page.eval((l) => l.answers(n))).toEqual({ state: "failed" });
+  });
+
   test("one_the_page_never_answers_waits_and_the_next_one_is_its_own", async () => {
     const page = await openPage({ signedIn: true, silentMs: 5_000 });
     const lost = page.eval((l) => l.home(true));
@@ -753,11 +866,64 @@ describe("what the page gives", () => {
     page.window.ytmusicFakeAnswer = answered;
     const n = page.eval((l) => (home ? l.home(true) : l.open("PLx")));
     const got = await answer(page, n);
+    // All but the line under a person's playlist.
+    for (const shelf of home ? fixture.contents.singleColumnBrowseResultsRenderer.tabs[0].tabRenderer.content.sectionListRenderer.contents : []) {
+      for (const { musicTwoRowItemRenderer: card } of shelf.musicCarouselShelfRenderer?.contents ?? []) {
+        if (card && LINE_STAYS.includes(card.title.runs[0].text)) delete card.subtitle;
+      }
+    }
     expect(got.answer).toEqual(fixture);
   });
 });
 
 describe("what leaves the page", () => {
+  // Under a playlist YouTube Music writes its owner, who may be the account, and nothing tells that name from an
+  // artist's. Only of the lists it makes itself (`RD…`), and of an album, the line is known to name no person.
+  const listed = (playlistId: string, page: string | null) => {
+    const plays = { watchPlaylistEndpoint: { playlistId } };
+    const opens = { browseEndpoint: { browseId: "x", browseEndpointContextSupportedConfigs: { browseEndpointContextMusicConfig: { pageType: page } } } };
+    const subtitle = { runs: [{ text: ACCOUNT_NAME }] };
+    return {
+      musicTwoRowItemRenderer: {
+        title: { runs: [{ text: "A list" }] },
+        subtitle,
+        navigationEndpoint: page ? opens : plays,
+        thumbnailOverlay: { musicItemThumbnailOverlayRenderer: { content: { musicPlayButtonRenderer: { playNavigationEndpoint: plays } } } },
+      },
+    };
+  };
+  test.each([
+    ["PLown", "MUSIC_PAGE_TYPE_PLAYLIST", false],
+    ["LM", "MUSIC_PAGE_TYPE_PLAYLIST", false],
+    ["PLown", null, false],
+    ["PLown", "MUSIC_PAGE_TYPE_USER_CHANNEL", false],
+    ["RDCLAK5uy_x", "MUSIC_PAGE_TYPE_PLAYLIST", true],
+    ["RDTMAK5uy_x", null, true],
+    ["OLAK5uy_x", "MUSIC_PAGE_TYPE_ALBUM", true],
+  ])("the_line_under_a_list (%s, %s): %p", async (id, pageType, leaves) => {
+    const page = await openPage({ drawsAtMs: 100_000 });
+    const shelf: any = page.window.document.createElement("ytmusic-carousel-shelf-renderer");
+    shelf.data = { contents: [listed(id, pageType)] };
+    page.dom.body.append(shelf);
+    const got = JSON.stringify(await answer(page, page.eval((l) => l.home(false))));
+    expect(got).toContain("A list");
+    expect(got.includes(ACCOUNT_NAME)).toBe(leaves);
+  });
+
+  test.each([
+    ["watchEndpoint", { videoId: ONE }, true],
+    ["watchPlaylistEndpoint", { playlistId: "PLown" }, false],
+  ])("the_line_of_a_row (%s): %p", async (kind, to, leaves) => {
+    const page = await openPage({ drawsAtMs: 100_000 });
+    const shelf: any = page.window.document.createElement("ytmusic-carousel-shelf-renderer");
+    const column = (run: object) => ({ musicResponsiveListItemFlexColumnRenderer: { text: { runs: [run] } } });
+    shelf.data = { contents: [{ musicResponsiveListItemRenderer: { flexColumns: [column({ text: "A row", navigationEndpoint: { [kind]: to } }), column({ text: ACCOUNT_NAME })] } }] };
+    page.dom.body.append(shelf);
+    const got = JSON.stringify(await answer(page, page.eval((l) => l.home(false))));
+    expect(got).toContain("A row");
+    expect(got.includes(ACCOUNT_NAME)).toBe(leaves);
+  });
+
   // The one reading reading.rs is tested with: what either side adds or renames breaks here, or there.
   const { song: SONG_READ, ...READ } = JSON.parse(readFileSync(join(import.meta.dir, "snapshot.json"), "utf8"));
   const [KEYS, SONG_KEYS] = [[...Object.keys(READ), "song"].sort(), Object.keys(SONG_READ).sort()];

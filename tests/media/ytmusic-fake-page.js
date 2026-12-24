@@ -38,6 +38,7 @@
   fake.gesture ??= () => true;
   fake.calls ??= [];
   fake.sounds ??= [];
+  fake.adsHeld ??= 0; // this many ads are there and do not start, as media the browser refuses to play
   const videos = new Map(fake.catalog.videos.map((video) => [video.videoId, video]));
   const make = (tag, className, text) => {
     const el = document.createElement(tag);
@@ -135,9 +136,11 @@
   };
   const startAd = (seconds, then) => {
     hold();
-    ad = { leftMs: seconds * 1000, since: Date.now(), paused: false, then };
+    const held = fake.adsHeld > 0;
+    if (held) fake.adsHeld -= 1;
+    ad = { leftMs: seconds * 1000, since: Date.now(), paused: held, then };
     root.classList.add("ad-showing");
-    playsOnce = true;
+    playsOnce ||= !held;
     if (state !== S.PLAYING) set(S.UNSTARTED);
     hear();
   };
@@ -326,7 +329,7 @@
   for (const [name, get] of Object.entries({
     currentTime: () => (ad ? (ad.paused ? 0 : Date.now() - ad.since) / 1000 : position()),
     paused: () => (ad ? ad.paused : state !== S.PLAYING),
-    readyState: () => (state === S.PLAYING ? 4 : 0),
+    readyState: () => (ad || state === S.PLAYING ? 4 : 0),
     videoWidth: () => (clip() ? 1280 : 0),
     videoHeight: () => (clip() ? 720 : 0),
   })) Object.defineProperty(video, name, { get, configurable: true });
