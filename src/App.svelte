@@ -4,12 +4,11 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { LogicalSize, getCurrentWindow } from "@tauri-apps/api/window";
-  import { flushSync, onMount, tick } from "svelte";
-  import DockBar from "./lib/DockBar.svelte";
+  import { flushSync, onMount, tick, untrack } from "svelte";
   import FloatingPanel from "./lib/FloatingPanel.svelte";
   import IdleScreen from "./lib/IdleScreen.svelte";
   import NoLyricsScreen from "./lib/NoLyricsScreen.svelte";
-  import PlayingTwoCol from "./lib/PlayingTwoCol.svelte";
+  import Playing from "./lib/Playing.svelte";
   import { activeLineId } from "./lib/activeLine";
   import { artworkDataUrl } from "./lib/artwork";
   import { COMPACT_DEBOUNCE_MS, compactSize, restoreStillValid } from "./lib/autoCompact";
@@ -22,6 +21,7 @@
   import { retryLyrics, retryShown } from "./lib/retry";
   import { instrumentalDisplayLines, instrumentalEndsAtMs, type LyricLine } from "./lib/instrumental";
   import type { Stage } from "./lib/lineStep";
+  import { isPlaying } from "./lib/places";
   import { interpolatedPositionMs } from "./lib/playhead";
   import { type Stamp, stamped } from "./lib/stamp";
   import { applyState, clockInput, initialView, type QueueOp, type SearchResult, trackKey, transportPlaying, type WirePlayer, type WireState } from "./lib/state";
@@ -42,8 +42,9 @@
   import { playerMinSize } from "./player/layout";
   import { PAGE_FAILURES, UNPLAYABLE_REASONS } from "./player/queue";
   import { LOOK_AGAIN_MS, type WindowNow, looked, placeOf } from "./player/modeWindow";
+  import { Panels } from "./player/panels.svelte";
   import RegularWindow from "./player/RegularWindow.svelte";
-  import YouTubeSurface from "./player/YouTubeSurface.svelte";
+  import { createSearchSession } from "./player/search";
 
   type Size = { width: number; height: number };
   type Settings = WindowSettings;
@@ -59,6 +60,7 @@
   /** The cover as loaded, stamped with its URL: shown only while that URL is the track's. */
   let coverLoad = $state<Stamp<string>>(null);
   let now = $state(Date.now());
+  /** The window's size or, on its way between two forms, the one it goes to (`change`). */
   let size = $state<Size>({ width: window.innerWidth, height: window.innerHeight });
   let settings = $state<Settings>(FIRST_SETTINGS);
   /** The saved settings and the first state have arrived (`openFirst`): before that a locked bar reads as unlocked
@@ -83,21 +85,15 @@
   // (4 Hz), and an effect keyed on it would restart before its debounce ever fired.
   const lyricsPhase = $derived(lyrics.phase);
   /** Linea's YouTube player: the fixture's queue in the rig, the state's otherwise. */
+  const RIG_PLAYER: WirePlayer = { queue: [], current: null, status: { status: "idle" }, shown: true, visible: true, frameReady: true, session: 0, loadingPlays: false, autoplay: true, automatic: 0, radio: "idle", ad: false };
   const player = $derived<WirePlayer | null>(
     fixture?.youtube
       ? {
+          ...RIG_PLAYER,
           queue: fixture.youtube.queue,
           current: fixture.youtube.current,
           status: fixture.youtube.status,
-          shown: true,
-          visible: true,
-          frameReady: true,
-          session: 0,
           loadingPlays: fixture.youtube.status.status === "loading" && fixture.isPlaying,
-          autoplay: true,
-          automatic: 0,
-          radio: "idle",
-          ad: false,
         }
       : view.player,
   );
@@ -105,10 +101,8 @@
   const playerItem = $derived(player === null || player.current === null || (!fixture && view.videoId === null) ? null : (player.queue[player.current] ?? null));
   /** What two columns show of this track, by the person's choice (`forms.ts`). */
   const two = $derived<TwoColumns>(twoColumnsOf(playerItem, settings.playerView));
-  /** What they show now: `two`, once the window has its size (`settleTwo`). */
+  /** What they show now: `two`, once its turn comes (`settleTwo`). */
   let twoShown = $state<TwoColumns>("cover");
-  /** The window is on its way to this one's size: they change together. */
-  let twoComing: TwoColumns | null = null;
   const surface = $derived(
     fixture?.youtube
       ? "youtube"
@@ -120,8 +114,6 @@
         ? "wide"
         : surfaceFor({ width: size.width, height: size.height, hasTrack, phase: lyricsPhase, dockLocked: settings.dockLocked, clip: twoShown === "clip" }),
   );
-  /** The top bar's width: the whole window's, on every surface that has it. */
-  const chromeWidth = $derived(size.width);
 
   /** The play/pause button: what it shows and what a press asks (`transportPlaying` owns the rule). */
   const playing = $derived(fixture ? fixture.isPlaying : (playHold?.target ?? transportPlaying(view)));
@@ -151,7 +143,6 @@
     pill.text === null ? null : { text: pill.text, kind: syncPillKind(synced, sync), label: syncPillLabel(synced, sync), percent: syncPillPercent(sync) },
   );
   const currentIndex = $derived(displayLines.findIndex((line) => line.id === currentLineId));
-  const currentLine = $derived(currentIndex >= 0 ? displayLines[currentIndex] : null);
 
   const coverUrl = $derived(view.artwork.status === "found" ? view.artwork.url : null);
   const cover = $derived(stamped(coverLoad, coverUrl));
@@ -243,6 +234,85 @@
     await appWindow.setMinSize(new LogicalSize(WINDOW_MIN_SIZE.width, WINDOW_MIN_SIZE.height));
   }
 
+  // --- From one form to another ---
+  let screen = $state<ReturnType<typeof Playing> | null>(null);
+  /** The window has its own size. Between two forms it is bigger than what it shows, and its `resize` says nothing. */
+  let still = $state(true);
+  /** The change of form the window is on: a later one takes its place on the way. */
+  let turn = 0;
+  const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /** The page has the window's new size too: it comes a little after the window's. */
+  function pageIs(wanted: Size): Promise<void> {
+    const there = () => near({ width: window.innerWidth, height: window.innerHeight }, wanted, 1);
+    if (there()) return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(late);
+        window.removeEventListener("resize", look);
+        resolve();
+      };
+      const look = () => there() && done();
+      const late = setTimeout(done, 300);
+      window.addEventListener("resize", look);
+    });
+  }
+
+  /** The window's own size again, `to`, once what it shows is there. */
+  async function landOn(to: Size, mine: number) {
+    if (mine !== turn) return;
+    const has = await resize(to).catch(() => to);
+    await pageIs(has);
+    if (mine !== turn) return;
+    size = has;
+    still = true;
+  }
+
+  /**
+   * The window goes to `to`, and `mutate` makes what it shows the new form. With a form of `Playing` on both sides the
+   * content flies there (`morph.ts`), and the window only holds both on the way: it takes the biggest of each measure at
+   * once and the exact size at the end, since sized at each step it was up to 86 px off what the page had drawn
+   * (measured on Linux, `docs/plans/2026-12-24-modos-da-janela.md`). Hidden, or with reduced motion, straight there.
+   * It answers once the way has begun, so another change can take its place.
+   */
+  async function change(to: Size, mutate: () => void) {
+    const mine = ++turn;
+    const from = screen;
+    if (from === null || !opened || hidden || calm()) {
+      still = false;
+      from?.rest();
+      size = to;
+      mutate();
+      return landOn(to, mine);
+    }
+    // No page over the clip's place from the first step on.
+    if (still && surface === "youtube") await invoke("player_place", { rect: null }).catch(() => {});
+    still = false;
+    const way = await invoke<{ from: [number, number]; by: [number, number] }>("stretch_window", { content: from.content(), to });
+    if (screen !== from) {
+      // What it showed is gone meanwhile (the track ended).
+      size = to;
+      mutate();
+      return landOn(to, mine);
+    }
+    from.depart();
+    size = to;
+    mutate();
+    flushSync();
+    if (screen !== from) return landOn(to, mine);
+    await from.arrive(way, () => inWindow(() => landOn(to, mine)));
+  }
+  // Out of sight there are no frames to go by, and a screen that is no more goes nowhere: the window takes its size.
+  $effect(() => {
+    const gone = !still && (hidden || !isPlaying(surface));
+    if (!gone || fixture) return;
+    untrack(() => {
+      screen?.rest();
+      const [to, mine] = [{ ...size }, turn];
+      inWindow(() => landOn(to, mine));
+    });
+  });
+
   function saveSettings(next: Settings) {
     settings = next;
     void invoke("set_settings", { settings: next });
@@ -260,35 +330,50 @@
     }
     inWindow(async () => {
       const now = await windowNow();
-      const at = placeOf(now);
+      const at = placeNow(now);
       const from = formAt(at);
       const { form } = press(button, { form: from, view: settings.playerView, twoColumns: settings.twoColumns });
       if (form === from) return;
       const fixed = compactForm !== null;
       // Under a mini-player the form's size was kept when it came.
       const next = fixed ? settings : kept(settings, at, twoShown);
-      if (from !== "two" && hasTrack) twoShown = two;
+      const shows = from !== "two" && hasTrack ? two : twoShown;
       if (form === "bar") {
         const { width } = fixed ? sizeOf(from as TallForm, twoShown, settings, now.room) : at;
         await release();
-        // Shrink first, then lock: a resize event on the way would otherwise read a tall locked bar.
-        await resize({ width, height: DOCK_DEFAULT_HEIGHT });
-        return saveSettings({ ...next, dockLocked: true });
+        // Shown as a bar at once, locked: a resize event on the way never reads a tall locked bar (`still`).
+        return change({ width, height: DOCK_DEFAULT_HEIGHT }, () => saveSettings({ ...next, dockLocked: true }));
       }
-      saveSettings({ ...next, dockLocked: false, twoColumns: form === "two" });
       await release();
-      await take(form, now.room);
+      await take(form, shows, { ...next, dockLocked: false, twoColumns: form === "two" }, now.room);
     });
   }
 
-  /** The window in a tall form: at the person's size there, or the mini-player's when that is all its screen has. */
-  async function take(form: TallForm, room: Size) {
-    const fixed = !hasTrack || (lyricsPhase === "none" && !(form === "two" && twoShown === "clip"));
-    if (!fixed) return resize(sizeOf(form, twoShown, settings, room));
+  /** The window's size as the person has it: on the way between two forms, the one it goes to. */
+  const placeNow = (now: WindowNow): Size => (still ? placeOf(now) : { ...size });
+
+  /** The window in a tall form that shows `shows`: at the person's size there, or the mini-player's when that is all its
+   *  screen has. */
+  async function take(form: TallForm, shows: TwoColumns, next: Settings, room: Size) {
+    const taken = () => {
+      twoShown = shows;
+      saveSettings(next);
+    };
+    const fixed = !hasTrack || (lyricsPhase === "none" && !(form === "two" && shows === "clip"));
+    if (!fixed) return change(sizeOf(form, shows, next, room), taken);
+    taken();
+    stop();
     compactForm = form;
     compactApplied = compactTarget();
     compactScreen = hasTrack ? "nolyrics" : "idle";
     await fixCompact(null, compactApplied);
+  }
+
+  /** The window is given another size than the way's: that way is over. */
+  function stop() {
+    turn++;
+    screen?.rest();
+    still = true;
   }
 
   /** The mini-player's fixed size let go of. */
@@ -305,23 +390,12 @@
     if (!hasTrack || two === twoShown) return;
     const next = two;
     const now = await windowNow();
-    const at = placeOf(now);
+    const at = placeNow(now);
     if (compactForm !== null || formAt(at) !== "two") {
       twoShown = next; // out of sight
       return;
     }
-    saveSettings(kept(settings, at, twoShown));
-    if (next === "cover" && lyricsPhase === "none") {
-      twoShown = next;
-      return take("two", now.room);
-    }
-    twoComing = next;
-    try {
-      await resize(sizeOf("two", next, settings, now.room));
-    } finally {
-      twoShown = next;
-      twoComing = null;
-    }
+    await take("two", next, kept(settings, at, twoShown), now.room);
   }
   $effect(() => {
     void [two, hasTrack];
@@ -330,14 +404,42 @@
 
   /** The gallery's buttons: drawn, nothing resizes. */
   const noop = () => {};
+  const hideWindow = () => {
+    if (!fixture) void invoke("hide_main");
+  };
+  /** The music goes on minimized (only closing stops it). */
+  const minimizeWindow = () => {
+    if (!fixture) void getCurrentWindow().minimize();
+  };
 
   // No lyrics or nothing playing: the window becomes the fixed mini-player, at the size of what it shows
   // (`compactSize`); lyrics back: the size the owner had.
   let compactApplied: Size | null = null;
   /** The form the window goes back to from the mini-player. */
   let compactForm = $state<TallForm | null>(null);
-  /** The regular window's search or queue is open. */
-  let panelOpen = $state(false);
+  const panels = new Panels(
+    fixture
+      ? createSearchSession(null, fixture.youtube ? { query: fixture.youtube.query ?? "", results: fixture.youtube.results, searching: fixture.youtube.searching, error: fixture.youtube.error } : (fixture.regular ?? null))
+      : createSearchSession((query) => invoke<SearchResult[]>("player_search", { query })),
+    fixture?.youtube?.tab ?? fixture?.regular?.panel ?? (fixture?.regular ? "search" : "lyrics"),
+  );
+  /** The search or the queue is open. */
+  const panelOpen = $derived(panels.panel !== "lyrics");
+  // The page that plays takes seconds to come up: it does while the person types.
+  $effect(() => {
+    if (panels.panel === "search" && !fixture) void invoke("player_prepare").catch(() => {});
+  });
+  // The search gives its place back to the lyrics once the song chosen is on.
+  $effect(() => {
+    if (panels.chosen !== null && view.videoId === panels.chosen) [panels.chosen, panels.panel] = [null, "lyrics"];
+  });
+  /** A result chosen in the search plays at once (`player_choose`: Rust pauses the system player and plays it), in the
+   *  form the window is in. */
+  function choose(result: SearchResult) {
+    if (fixture || panels.chosen !== null) return;
+    panels.chosen = result.videoId;
+    void invoke<WirePlayer>("player_choose", { result }).catch(() => ([panels.chosen, panels.panel] = [null, "lyrics"]));
+  }
   /** The mini-player's size for what the window shows now. */
   const compactTarget = () => compactSize({ surface: hasTrack ? "nolyrics" : "idle", panelOpen, stalled: lyrics.cause === "stalled" });
   /** Its height: a number, so the 4 Hz state never restarts the debounce. */
@@ -370,17 +472,18 @@
       if (from !== null && from.width === to.width && from.height === to.height) return;
       // The size to give back is the one before the mini-player, never one of its own.
       if (from === null) {
-        const at = placeOf(await windowNow());
+        const at = placeNow(await windowNow());
         saveSettings(kept(settings, at, twoShown));
         compactForm = settings.twoColumns ? "two" : "one";
       }
+      stop();
       compactApplied = to;
       await fixCompact(from, to);
     } else if (compactApplied !== null) {
       const now = await windowNow();
       const back = compactForm !== null && restoreStillValid(placeOf(now), compactApplied) && !settings.dockLocked ? compactForm : null;
       await release();
-      if (back) await resize(sizeOf(back, twoShown, settings, now.room));
+      if (back) await change(sizeOf(back, twoShown, settings, now.room), () => {});
     }
   }
 
@@ -452,6 +555,7 @@
   async function look() {
     clearTimeout(lookAgain);
     lookAgain = undefined;
+    if (!still) return;
     // The window keeps its drag until another size: a reading that failed is only asked again.
     const now = await windowNow().catch(() => null);
     const asked = now && looked(surface === "youtube" ? "mode" : settings.dockLocked ? "bar" : "free", now);
@@ -476,12 +580,11 @@
     return invoke<WirePlayer>("player_add", { result, next: play, play });
   }
 
-  let regular = $state<ReturnType<typeof RegularWindow> | null>(null);
   /** Linea's player takes over: with the song where it was left or, with none, the search for one. */
   function openPlayer() {
     if (fixture) return;
     void invoke("player_mode", { open: true });
-    if ((player?.queue.length ?? 0) === 0) regular?.openSearch();
+    if ((player?.queue.length ?? 0) === 0) panels.panel = "search";
   }
 
   /** What Linea's player has to say of its song, where the artist goes: it failed, or this one cannot play. */
@@ -544,8 +647,8 @@
           else if (settingsLoaded) held = event.payload;
         });
     const onResize = () => {
+      if (!still) return; // the window's, on the way: not a size of anyone's
       size = { width: window.innerWidth, height: window.innerHeight };
-      if (twoComing !== null) [twoShown, twoComing] = [twoComing, null];
       // Nothing to learn in the free regular window; during a drag it is looked at again already.
       if (!fixture && lookAgain === undefined && (surface === "youtube" || settings.dockLocked)) inWindow(look);
     };
@@ -572,96 +675,78 @@
   id="linea"
   data-surface={surface}
   data-lyrics-state={fixture ? "found" : view.status}
+  style:width={still ? undefined : `${size.width}px`}
+  style:height={still ? undefined : `${size.height}px`}
 >
   {#if !fixture && !settingsLoaded}
     <!-- Nothing yet: the window is hidden. -->
-  {:else if surface === "youtube"}
-    <YouTubeSurface
-      {player}
-      windowSize={size}
-      fallbackTitle={shown.title}
-      fallbackDetail={shown.artist}
-      lyrics={{
-        lines: displayLines,
-        synced,
-        currentLineId,
-        positionMs,
-        calibrationOffsetMs: offsetMs,
-        phase: lyrics.phase,
-        cause: lyrics.cause,
-        pill: pillShown,
-        stage,
-      }}
-      {durationMs}
+  {:else if isPlaying(surface)}
+    <Playing
+      bind:this={screen}
+      {surface}
+      {size}
+      {still}
+      title={shown.title}
+      detail={playerNote ?? shown.artist}
+      {hasTrack}
+      cover={shown.cover}
       isPlaying={fixture?.youtube ? transportPlaying({ videoId: "", player, clock: null }) : playing}
+      {positionMs}
+      {durationMs}
+      {offsetMs}
+      lines={displayLines}
+      {synced}
+      {currentLineId}
+      {currentIndex}
+      nextLine={nextLyricLine(displayLines, currentIndex)}
+      lineEndsAtMs={currentIndex >= 0 ? instrumentalEndsAtMs(displayLines, currentIndex) : null}
+      wordIndex={surface === "bar" ? currentWordIndex(displayLines, currentLineId, positionMs - offsetMs) : null}
+      pill={pillShown}
+      {aux}
+      phase={lyrics.phase}
+      cause={lyrics.cause}
       onRetry={fixture ? noop : retryNow}
       {retrying}
-      fixture={fixture?.youtube ? { tab: fixture.youtube.tab, query: fixture.youtube.query, results: fixture.youtube.results, searching: fixture.youtube.searching, error: fixture.youtube.error } : null}
-      onQueue={queueOp}
-      onPlayResult={(result) => void addResult(result, true).catch(() => {})}
-      onAddResult={(result) => addResult(result, false)}
+      {stage}
+      player={fixture?.regular?.queue ? { ...RIG_PLAYER, queue: fixture.regular.queue.items, current: fixture.regular.queue.current } : player}
+      fixture={fixture !== null}
+      {forms}
+      expandTo={settings.twoColumns ? "twoColumn" : "oneColumn"}
+      {panels}
       onPlayPause={() => act({ kind: "playPause" })}
       onPlay={() => act({ kind: "play" })}
       onPrevious={() => act({ kind: "previous" })}
       onNext={() => act({ kind: "next" })}
-      {forms}
-      onHide={() => {
-        if (!fixture) void invoke("hide_main");
-      }}
-      onMinimize={() => {
-        // The music goes on minimized (only closing stops it).
-        if (!fixture) void getCurrentWindow().minimize();
-      }}
-    />
-  {:else if surface === "bar"}
-    <DockBar
-      title={shown.title}
-      {hasTrack}
-      cover={shown.cover}
-      currentLine={playerNote ?? currentLine?.text ?? null}
-      currentLineData={playerNote ? null : currentLine}
-      nextLine={playerNote ? null : nextLyricLine(displayLines, currentIndex)}
-      currentLineEndsAtMs={currentIndex >= 0 ? instrumentalEndsAtMs(displayLines, currentIndex) : null}
-      currentWordIndex={currentWordIndex(displayLines, currentLineId, positionMs - offsetMs)}
-      isPlaying={playing}
-      {positionMs}
-      {durationMs}
-      calibrationOffsetMs={offsetMs}
-      onPlayPause={() => act({ kind: "playPause" })}
-      onPrevious={() => act({ kind: "previous" })}
-      onNext={() => act({ kind: "next" })}
-      expandDestination={settings.twoColumns ? "twoColumn" : "oneColumn"}
+      onSeek={fixture ? undefined : seekToFraction}
+      onQueue={queueOp}
+      onChoose={choose}
+      onPlayResult={(result) => void addResult(result, true).catch(() => {})}
+      onAddResult={(result) => addResult(result, false)}
       onExpand={() => pressed("expand")}
+      onHide={hideWindow}
+      onMinimize={minimizeWindow}
     />
   {:else}
     <FloatingPanel background={surface === "idle" ? IDLE.background : undefined}>
       <!-- The bar and its search (`RegularWindow`); the surface under it, given the search to show in
            the lyrics' place. -->
       <RegularWindow
-        bind:this={regular}
-        playing={view.videoId}
-        initial={fixture?.regular ?? null}
-        offline={fixture !== null}
-        width={chromeWidth}
+        {panels}
+        width={size.width}
         idle={surface === "idle"}
-        onHide={() => {
-          if (!fixture) void invoke("hide_main");
-        }}
-        onMinimize={() => {
-          if (!fixture) void getCurrentWindow().minimize();
-        }}
+        onHide={hideWindow}
+        onMinimize={minimizeWindow}
         {forms}
+        onChoose={choose}
         onAddResult={(result) => addResult(result, false)}
         queue={fixture?.regular?.queue?.items ?? player?.queue ?? []}
         current={fixture?.regular?.queue ? fixture.regular.queue.current : (player?.current ?? null)}
         onQueue={queueOp}
-        opening={fixture?.regular?.panel}
-        onPanelOpen={(open) => (panelOpen = open)}
       >
         {#snippet content(panel)}
           {#if surface === "idle"}
             <IdleScreen onOpenPlayer={openPlayer} />
-          {:else if surface === "nolyrics"}
+          {:else}
             <NoLyricsScreen
               title={shown.title}
               artist={playerNote ?? shown.artist}
@@ -676,31 +761,6 @@
               onSeek={fixture ? undefined : seekToFraction}
               onRetry={fixture ? noop : retryNow}
               {retrying}
-              {panel}
-            />
-          {:else}
-            <PlayingTwoCol
-              {stage}
-              title={shown.title}
-              artist={playerNote ?? shown.artist}
-              {hasTrack}
-              isPlaying={playing}
-              {positionMs}
-              {durationMs}
-              calibrationOffsetMs={offsetMs}
-              cover={shown.cover}
-              {lines}
-              lyricsSynced={synced}
-              pill={pillShown}
-              reserveBand={lines.length > 0}
-              {aux}
-              layout={surface === "wide" ? "wide" : "column"}
-              {currentLineId}
-              lyricsPhase={lyrics.phase}
-              onPlayPause={() => act({ kind: "playPause" })}
-              onPrevious={() => act({ kind: "previous" })}
-              onNext={() => act({ kind: "next" })}
-              onSeek={fixture ? undefined : seekToFraction}
               {panel}
             />
           {/if}

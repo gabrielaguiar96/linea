@@ -20,7 +20,7 @@ use opening::{first_state, window_ready};
 use player::commands::{hide_main, player_add, player_choose, player_config, player_frame_ready, player_mode, player_place, player_prepare, player_queue, player_report, player_search, player_video_seen};
 use settings::{get_settings, set_settings};
 use tauri::Manager;
-use window_size::{resize_window, window_now};
+use window_size::{place_window, resize_window, stretch_window, window_now};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -57,6 +57,8 @@ pub fn run() {
         player_mode,
         hide_main,
         resize_window,
+        stretch_window,
+        place_window,
         window_now,
         player_frame_ready,
         player_prepare,
@@ -82,6 +84,8 @@ pub fn run() {
         player_mode,
         hide_main,
         resize_window,
+        stretch_window,
+        place_window,
         window_now,
         player_frame_ready,
         player_prepare,

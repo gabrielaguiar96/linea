@@ -154,7 +154,7 @@ describe("frame bridge", () => {
 
   test("the_surface_keys_the_frame_on_the_stay_it_passes_down", () => {
     // One value keys the block and is the frame's session: a new stay is a new frame and a new bridge.
-    const surface = readFileSync(join(import.meta.dir, "YouTubeSurface.svelte"), "utf8");
+    const surface = readFileSync(join(import.meta.dir, "../lib/Playing.svelte"), "utf8");
     expect(surface).toMatch(/const stay = \$derived\(player\?\.session \?\? 0\);/);
     expect(surface).toMatch(/\{#key stay\}\s*<PlayerFrame [^>]*session=\{stay\}[^>]*\/>\s*\{\/key\}/);
   });

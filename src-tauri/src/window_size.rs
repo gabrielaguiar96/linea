@@ -142,9 +142,9 @@ pub fn give(window: &Window, size: Size) -> tauri::Result<()> {
     if sizeless(window) { Ok(()) } else { window.set_size(LogicalSize::from(size)) }
 }
 
-async fn resize(window: &Window, size: Size) -> tauri::Result<Size> {
+/// Gives the window `size` and waits for it to land: answers with the one it has then, and where it is if it took it.
+async fn land(window: &Window, size: Size) -> tauri::Result<(Size, Frame)> {
     let before = window_frame(window)?;
-    let on = window.current_monitor()?.as_ref().and_then(work_area);
     give(window, size)?;
     // Hidden, GTK takes it only when it is shown: nothing to wait for, and its place is what the size asked for makes it.
     let waits = cfg!(target_os = "linux") && !window.is_visible()?;
@@ -156,14 +156,56 @@ async fn resize(window: &Window, size: Size) -> tauri::Result<Size> {
         }
         tokio::time::sleep(LOOK_EVERY).await;
     };
+    Ok((landed, if waits { Frame { width: size.width, height: size.height, ..before } } else { window_frame(window)? }))
+}
+
+async fn resize(window: &Window, size: Size) -> tauri::Result<Size> {
+    let before = window_frame(window)?;
+    let on = window.current_monitor()?.as_ref().and_then(work_area);
+    let (landed, after) = land(window, size).await?;
     // Asked again: a screen may have come or gone while the size landed.
     let screens: Vec<Frame> = window.available_monitors().unwrap_or_default().iter().filter_map(work_area).collect();
     let now = window.current_monitor().ok().flatten().as_ref().and_then(work_area);
-    let after = if waits { Frame { width: size.width, height: size.height, ..before } } else { window_frame(window)? };
     if let Some((x, y)) = held_to(before, on, &screens, now).and_then(|(before, area)| pulled_back(before, after, area)) {
         window.set_position(desktop_position(x, y))?;
     }
     Ok(landed)
+}
+
+/// Where the window goes with its content while one form becomes another, on the desktop: from `from`, by `by`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Way {
+    from: (f64, f64),
+    by: (f64, f64),
+}
+
+/// The window made big enough to hold what it shows now (`content`) and what it goes to (`to`), at the same top left
+/// corner: between the two only the page moves, and what it does not cover is transparent. It never shrinks here: the
+/// page asks for the exact size at the end (`resize_window`). Past its screen's edge, it says how far the window goes
+/// back on the way, by the resize's own rule (`place_window`).
+#[tauri::command]
+pub async fn stretch_window(window: Window, content: Size, to: Size) -> Result<Way, String> {
+    stretch(&window, content, to).await.map_err(|error| error.to_string())
+}
+
+async fn stretch(window: &Window, content: Size, to: Size) -> tauri::Result<Way> {
+    let unit = if cfg!(windows) { window.scale_factor()? } else { 1.0 };
+    let place = window_frame(window)?;
+    let sized = |size: Size| Frame { width: size.width * unit, height: size.height * unit, ..place };
+    let on = window.current_monitor()?.as_ref().and_then(work_area);
+    let end = on.and_then(|area| pulled_back(sized(content), sized(to), area)).unwrap_or((place.x, place.y));
+    let now = inner(window)?;
+    let both = Size { width: now.width.max(to.width), height: now.height.max(to.height) };
+    if !both.near(now) {
+        land(window, both).await?;
+    }
+    Ok(Way { from: (place.x, place.y), by: (end.0 - place.x, end.1 - place.y) })
+}
+
+/// The window's top left corner at `x`, `y` of the desktop, on its way (`stretch_window`).
+#[tauri::command]
+pub fn place_window(window: Window, x: f64, y: f64) -> Result<(), String> {
+    window.set_position(desktop_position(x, y)).map_err(|error| error.to_string())
 }
 
 /// A point of the desktop's one space ([`desktop_unit`]), as tao takes it.

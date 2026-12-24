@@ -1,6 +1,5 @@
-// The pill as both surfaces show it: `syncPill`'s text, a cue gone after `SYNC_CUE_MS`. App.svelte is
-// its one owner and hands the text to the regular window (`PlayingTwoCol`) and to the YouTube
-// mode (`PlayerLyrics`).
+// The pill over the lyrics: `syncPill`'s text, a cue gone after `SYNC_CUE_MS`. App.svelte is its one owner and hands the
+// text to `Playing`.
 import { SYNC_CUE_MS, shownSyncPill, syncPill, syncPillIsCue } from "./syncPill";
 import type { SyncStatus } from "./state";
 

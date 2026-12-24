@@ -6,10 +6,9 @@
   import InstrumentalDots from "./InstrumentalDots.svelte";
   import { type Fade, LINE_STEP, NO_STAGE, type Stage, type Straight, fadeAlong, straight } from "./lineStep";
   import { INSTRUMENTAL_LYRIC_DOTS, type LyricLine, instrumentalEndsAtMs } from "./instrumental";
-  import { type BackdropLookName, LYRICS, PILL, EVEN, auxLook, columnBottom, cutLines, fadeMask, lineLook, lineMark, lyricFade, openEnd, openHead, wordMark } from "./look";
+  import { type BackdropLookName, LYRICS, EVEN, auxLook, columnBottom, cutLines, fadeMask, lineLook, lineMark, lyricFade, openEnd, openHead, wordMark } from "./look";
   import { shouldAutoFollow } from "./playhead";
   import { type AnchorEdge, anchorScrollTop, leadBlank, middleAnchor } from "./playingLayout";
-  import SyncPill from "./SyncPill.svelte";
   import { SYNC_PILL_BAND } from "./syncPill";
   import { WORD_TONE_ALPHAS, currentWordIndex, wordPieces } from "./wordHighlight";
 
@@ -29,7 +28,7 @@
    * Lyrics without timing start near the top (`LYRICS.unsyncedLead` under the band), all at one look and at
    * 85% of the size (`LYRICS.unsyncedScale`).
    *
-   * The sync pill and the scroller are siblings in this one parent: while `reserveBand`, the current line rests as
+   * The sync pill is drawn over this by its parent (`Playing.svelte`): while `reserveBand`, the current line rests as
    * if the lyrics started `SYNC_PILL_BAND` below the top whether or not the pill shows, so the lines never jump when it
    * comes or goes, and no line is ever drawn under it: the scroller starts there or, with `fillAbove`, draws nothing
    * in the band while the pill is in it. The scroller ends `end` px above the parent's bottom (the
@@ -53,8 +52,10 @@
     anchor = 0.5,
     anchorEdge = "middle",
     pill,
-    pillTop = PILL.top,
     reserveBand,
+    above = 0,
+    below = 0,
+    moving = false,
     end = 0,
     keepNext = false,
     fillAbove = false,
@@ -82,12 +83,15 @@
     anchor?: number;
     /** The part of the current line at the anchor: its middle, or its top (`AnchorEdge`). */
     anchorEdge?: AnchorEdge;
-    /** `sync: false` for a pill that is not the audio sync's (the e2e reads only the sync's). */
-    /** `label`: the whole sentence `text` stands for (`syncPillLabel`); `percent`: the ring's (`syncPillPercent`). */
-    pill: { text: string; kind: "working" | "done" | "plain"; sync?: boolean; label?: string | null; percent?: number | null } | null;
-    /** The pill's top in the band (`PILL.top`; the YouTube mode beside has its own, `pillTopOf`). */
-    pillTop?: number;
+    /** A pill is in the band: no line is drawn there. */
+    pill: boolean;
     reserveBand: boolean;
+    /** How much more is drawn over the lyrics' box and under it, on the way from a form that shows more of them: no
+     *  line moves for it. */
+    above?: number;
+    below?: number;
+    /** The lyrics are on their way between two forms: what an edge or the other backdrop changes passes (CSS). */
+    moving?: boolean;
     /** How far above this parent's bottom the scroller ends, in px (the column's, `columnLyricsEnd`); 0, at it. */
     end?: number;
     /**
@@ -125,10 +129,10 @@
 
   const band = $derived(reserveBand ? SYNC_PILL_BAND : 0);
   /** How much of the scroller is over where the current line's room starts: the pill's band, with `fillAbove`. */
-  const over = $derived(fillAbove ? band : 0);
+  const over = $derived((fillAbove ? band : 0) + above);
   /** How much of it is not drawn: that band, while the pill is in it. */
   const edge = $derived(pill ? over : 0);
-  const area = $derived(viewHeight - over);
+  const area = $derived(viewHeight - over - below);
   /** The size the lines are drawn at: lyrics without timing are smaller (`LYRICS.unsyncedScale`). */
   const linePx = $derived(synced ? fontPx : fontPx * LYRICS.unsyncedScale);
   /** The place of a line in the lyrics; `null`, not there. */
@@ -146,7 +150,7 @@
    * Timed lyrics only.
    */
   let lead = $state(0);
-  const trail = $derived(Math.round((1 - anchor) * area));
+  const trail = $derived(Math.round((1 - anchor) * area) + below);
   /** `anchor`, as a fraction of the whole scroller. */
   const rest = $derived(viewHeight > 0 ? (over + anchor * area) / viewHeight : anchor);
 
@@ -193,9 +197,21 @@
   /** What the edges show, as read for where the list rests. */
   type Edges = { more: { above: boolean; below: boolean }; top: Fade; bottom: Fade; cut: ReadonlySet<string>; auxKept: { id: string; count: number } | null };
   /** Where the lines are laid out from, in the window: the step's slide (`slid`) moves what is drawn, not that. */
-  const originOf = (element: HTMLElement) => element.getBoundingClientRect().top - element.scrollTop + slid();
+  const originOf = (element: HTMLElement) => element.getBoundingClientRect().top / scaleOf(element) - element.scrollTop + slid();
+  /** The box's size as it is laid out now, before the page's own observer says it (after the next layout). */
+  export function measure() {
+    if (scroller !== null) [viewHeight, viewWidth] = [scroller.clientHeight, scroller.clientWidth];
+  }
+  /** How much bigger than laid out it is drawn, on the way between two forms: what the screen's boxes are divided by. */
+  const scaleOf = (element: HTMLElement) => (element.offsetWidth > 0 ? element.getBoundingClientRect().width / element.offsetWidth : 1);
+  /** Where the current line's top is drawn, from the lyrics' own top, as laid out; the box's top with none. */
+  export function lineTop(): number {
+    const row = scroller?.querySelector<HTMLElement>('[data-active="true"]');
+    return scroller && row ? scroller.offsetTop + row.offsetTop - scroller.scrollTop + slid() : 0;
+  }
   function rowsOf(line: HTMLElement, element: HTMLElement): Row[] {
     const origin = originOf(element);
+    const scale = scaleOf(element);
     const rects: { top: number; bottom: number; aux: boolean }[] = [];
     const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -206,8 +222,9 @@
       range.selectNodeContents(node);
       for (const r of range.getClientRects()) {
         if (r.width === 0 || r.height === 0) continue;
-        const trim = lineHeight < r.height ? (r.height - lineHeight) / 2 : 0;
-        rects.push({ top: r.top + trim - origin, bottom: r.bottom - trim - origin, aux });
+        const [top, bottom] = [r.top / scale, r.bottom / scale];
+        const trim = lineHeight < bottom - top ? (bottom - top - lineHeight) / 2 : 0;
+        rects.push({ top: top + trim - origin, bottom: bottom - trim - origin, aux });
       }
     }
     rects.sort((a, b) => a.top - b.top);
@@ -241,9 +258,10 @@
     const unitsOf = (index: number): Row[] => {
       if (aux === null) return rowsAt(index);
       const origin = originOf(element);
+      const scale = scaleOf(element);
       const spans = Array.from(rows[index].querySelectorAll<HTMLElement>("[data-aux]"), (span) => {
         const box = span.getBoundingClientRect();
-        return { top: box.top - origin, height: box.height, aux: true };
+        return { top: box.top / scale - origin, height: box.height / scale, aux: true };
       });
       return [...rowsAt(index).filter((one) => !one.aux), ...spans];
     };
@@ -536,9 +554,6 @@
 </script>
 
 <div class="ll">
-  {#if pill}
-    <SyncPill text={pill.text} label={pill.label ?? null} percent={pill.percent ?? null} kind={pill.kind} top={pillTop} left={padX + indent} right={padX} sync={pill.sync ?? true} />
-  {/if}
   <!-- svelte-ignore a11y_no_static_element_interactions: the wheel and the touch only note a hand scroll, which quiets the follow -->
   <div
     class="ll__scroller"
@@ -550,7 +565,7 @@
     ontouchmove={byHand}
     onscroll={() => scroller?.scrollTop !== readAt && readEdges()}
     style:margin-top="{band - over}px"
-    style:margin-bottom="{end}px"
+    style:margin-bottom="{end - below}px"
     style:padding="{synced ? 0 : over + LYRICS.unsyncedLead}px {padX}px 0"
     style:font-size="{linePx}px"
     style:font-weight={LYRICS.weight}
@@ -562,6 +577,7 @@
     style:mask-image={mask}
     style:-webkit-mask-image={mask}
     data-stepping={stepping ? "true" : undefined}
+    data-moving={moving ? "true" : undefined}
     data-step={went}
     data-edge={edge}
     data-fade-top={fadeTop}
@@ -709,7 +725,16 @@
       filter var(--step) var(--curve),
       visibility var(--step) var(--curve);
   }
+  /* Between two forms: the backdrop's ladder and what the edges hide pass while the lyrics go. */
+  [data-moving]:not([data-stepping]) .line {
+    transition:
+      --dim 0.35s ease-out,
+      opacity 0.35s ease-out,
+      filter 0.35s ease-out,
+      visibility 0.35s ease-out;
+  }
   @media (prefers-reduced-motion: reduce) {
+    [data-moving] .line,
     [data-stepping] .line {
       transition: none;
     }

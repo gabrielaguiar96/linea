@@ -39,6 +39,7 @@
     placeholder = false,
     thumbnail = null,
     failure = null,
+    still = true,
   }: {
     rect: Rect;
     session: number;
@@ -46,6 +47,8 @@
     placeholder?: boolean;
     thumbnail?: string | null;
     failure?: { text: string; retry: string; onRetry: () => void } | null;
+    /** The video's place is where it stays; on its way between two forms the picture is there, and no page over it. */
+    still?: boolean;
   } = $props();
 
   const attributes = frameAttributes();
@@ -127,10 +130,10 @@
       </div>
     {:else if paged}
       <!-- Black only where the video is: a cover of any shape is whole, on the window's own background. -->
-      <div class="frame__video" class:frame__cover={!seen} data-yt-place data-tauri-drag-region>
+      <div class="frame__video" class:frame__cover={!seen || !still} data-yt-place data-tauri-drag-region>
         {#if failure}
           <StateMessage title={failure.text} action={{ label: failure.retry, onClick: failure.onRetry, name: "retryPlayer" }} size="panel" />
-        {:else if !seen && thumbnail}
+        {:else if (!seen || !still) && thumbnail}
           <img class="frame__thumbnail" src={thumbnail} alt="" data-tauri-drag-region />
         {/if}
       </div>

@@ -44,8 +44,7 @@ function rootClasses(source: string): string[] {
 /** Every window surface: the component, its root's own class. */
 const WINDOW_ROOTS = [
   { file: "lib/FloatingPanel.svelte", root: ".floating-panel" },
-  { file: "lib/DockBar.svelte", root: ".dock" },
-  { file: "player/YouTubeSurface.svelte", root: ".yt" },
+  { file: "lib/Playing.svelte", root: ".playing" },
 ];
 
 const SHAPE = ["border-radius", "overflow", "transform", "clip-path"];
