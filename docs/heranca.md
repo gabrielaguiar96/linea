@@ -43,7 +43,7 @@ O `crates/linea-sync` traduz para Rust o que o spike `spikes/sync-gate/` do repo
 | `align/zh.rs` | `10c20deb:spikes/sync-gate/zh.mjs`, com a tabela `TSCharacters.txt` do OpenCC (Apache-2.0) caractere a caractere | `align/tests.rs` |
 | `fetch/equivalent.rs` | `10c20deb:spikes/sync-gate/equivalent.mjs` (`pickEquivalent`, `ALTERNATE_VERSION`); `equivalent-clips.mjs` (`browserPick`) | `fetch/tests.rs` |
 | `examples/common/mod.rs` | `10c20deb:scripts/asr-benchmark.mjs` (`parseLrcLines`) | — |
-| `fetch/mod.rs`, `fetch/ytdlp.rs` | novos: yt-dlp fixado e conferido, download sob demanda (a busca do yt-dlp saiu em 2026-12-15) | `fetch/tests.rs` |
+| `fetch/mod.rs`, `fetch/ytdlp.rs` | novos: yt-dlp fixado e conferido, download sob demanda (a busca do yt-dlp saiu em 2026-12-15). O app não impõe instância única, então a atualização (`-U`) roda numa cópia ao lado, com trava de arquivo entre processos (`yt-dlp.updating.lock`), e só troca o binário, por `rename`, com `yt-dlp.in-use.lock` livre de downloads | `fetch/tests.rs` |
 | `fetch/searched.rs` | novo (plano 5): o `SearchedAudio`, a busca de vídeos do YouTube (`linea-core` `youtube/videos.rs`) com `pick_equivalent` e o download do yt-dlp | `fetch::searched` (testes no próprio arquivo) |
 | `audio/` (`mod.rs`, `webm.rs`) | novos: AAC (symphonia) e Opus em WebM (leitor próprio + libopus) para 16 kHz mono | `audio/tests.rs` |
 | `asr/` (`crisp.rs`, `provision.rs`, `system.rs`, `mod.rs`) | novos: servidor CrispASR residente e supervisionado, download conferido do modelo e do binário, regra Vulkan/CPU | `asr/tests.rs` |

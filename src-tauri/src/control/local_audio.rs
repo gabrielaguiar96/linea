@@ -88,6 +88,11 @@ impl AudioFetcher for LocalAudio {
         Ok(given.filter(|id| id == video_id))
     }
 
+    /// It asks YouTube for nothing.
+    async fn paused(&self) -> bool {
+        false
+    }
+
     async fn download(&self, video_id: &str, dir: &Path) -> Result<PathBuf, FetchError> {
         let given = self.given().ok_or_else(|| FetchError::LocalAudio("none was given".into()))?;
         // The slot may have changed since `find` or `known`: the audio checked is the audio written.
