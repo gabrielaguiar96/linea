@@ -1,0 +1,173 @@
+// The browser's extension, the very one that ships, with the app, end to end: a Chrome with it loaded plays a local YouTube
+// (tests/extension/watch-fake.ts), the app sees the track by the system's own player and the extension says the rest.
+// Its own app instance, with the lyrics from a local fake; LINEA_E2E_EXTENSION=1 selects it, and then a missing piece of the
+// setup fails it:
+//   LINEA_E2E=1 LINEA_E2E_EXTENSION=1 LINEA_LRCLIB_URL=http://127.0.0.1:17910 LINEA_NETEASE_URL=http://127.0.0.1:17910 \
+//     CHROME=<path> sh scripts/headless/run-linux.sh "bun test tests/e2e/extension.e2e.test.ts"
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import { run } from "../../tools/linea-ctl";
+import { idOf, launchWithExtension, type ExtBrowser } from "../extension/harness";
+import { startWatchFake, type WatchFake } from "../extension/watch-fake";
+import { connect } from "../media/cdp";
+import { startLrclibFake } from "../media/lrclib-fake";
+import { okWith } from "./ctl-ok";
+
+const EXTENSION = join(import.meta.dir, "../../extension");
+const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
+const ctl = (...argv: string[]) => run(argv, { port });
+const ctlOk = okWith(ctl);
+
+interface State {
+  nowPlaying: { source: string; title: string; artist: string; videoId?: string | null; playing: boolean; durationMs?: number | null } | null;
+  positionMs: number | null;
+  activeLine: number | null;
+  lyrics: { status: string };
+  browser: { bridge: string; tabs: number; matchedTab: number | null; attached: boolean } | null;
+}
+const state = async () => (await ctlOk("state")) as State;
+
+const [ONE, TWO] = [
+  { id: "lineaext001", title: "Linea extension one", artist: "Linea E2E" },
+  { id: "lineaext002", title: "Linea extension two", artist: "Linea E2E" },
+];
+const LRC = Array.from({ length: 200 }, (_, i) => `[${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}.00] line ${i + 1}`).join("\n");
+
+/** The app's state once it is `wanted`, looked at every 50 ms; what it was last, if it never is. */
+async function until(what: string, wanted: (s: State) => boolean, limitMs = 10_000): Promise<State> {
+  const deadline = Date.now() + limitMs;
+  for (;;) {
+    const now = await state();
+    if (wanted(now)) return now;
+    if (Date.now() > deadline) throw new Error(`not in ${limitMs} ms: ${what}; the last: ${JSON.stringify({ ...now, lyrics: now.lyrics.status })}`);
+    await Bun.sleep(50);
+  }
+}
+/** Every state in the next `ms`. */
+async function during(ms: number): Promise<State[]> {
+  const [seen, end] = [[] as State[], Date.now() + ms];
+  while (Date.now() < end) {
+    seen.push(await state());
+    await Bun.sleep(50);
+  }
+  return seen;
+}
+
+describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, in the background", () => {
+  let watch: WatchFake;
+  let lyrics: ReturnType<typeof startLrclibFake>;
+  let browser: ExtBrowser | undefined;
+  const open = async (url: string) => (browser = await launchWithExtension(EXTENSION, url, { fake: watch }));
+
+  beforeAll(async () => {
+    // Selected: a missing piece of the setup is a failure, not a skip.
+    expect(process.env.LINEA_E2E).toBe("1");
+    expect(process.env.LINEA_LRCLIB_URL).toBeTruthy();
+    expect(process.env.LINEA_NETEASE_URL).toBe(process.env.LINEA_LRCLIB_URL!);
+    await ctlOk("fake", "--clear");
+    lyrics = startLrclibFake(Number(new URL(process.env.LINEA_LRCLIB_URL!).port), [ONE, TWO].map(({ title, artist }) => ({ title, artist, durationMs: 240_000, lrc: LRC })));
+    watch = startWatchFake();
+  }, 60_000);
+  afterEach(async () => {
+    await browser?.close();
+    browser = undefined;
+    await until("the track is gone with its browser", (s) => s.nowPlaying === null && s.browser?.tabs === 0);
+  }, 30_000);
+  afterAll(() => {
+    watch?.stop();
+    lyrics?.stop();
+  });
+
+  test("the_extension_enriches_the_browser_track", async () => {
+    const { page } = await open(watch.url(ONE.id, ONE));
+    const now = await until("the track has its video's id and its lyrics", (s) => s.nowPlaying?.videoId === ONE.id && s.lyrics.status === "found");
+    expect(now.nowPlaying).toMatchObject({ title: ONE.title, artist: ONE.artist, playing: true });
+    // The system is still who says what plays.
+    expect(now.nowPlaying!.source).not.toStartWith("linea:");
+    expect(now.browser).toMatchObject({ bridge: "on", tabs: 1, attached: false });
+    expect(now.browser!.matchedTab).not.toBeNull();
+    // Its clock is the video's: each read of the app's between two of the page's.
+    await page.evaluate("(document.querySelector('video').currentTime = 60, true)");
+    await until("the jump is seen", (s) => (s.positionMs ?? 0) >= 60_000);
+    const off: number[] = [];
+    for (let i = 0; i < 20; i += 1) {
+      const video = () => page.evaluate<number>("document.querySelector('video').currentTime * 1000");
+      const [before, said, after] = [await video(), (await state()).positionMs!, await video()];
+      off.push(Math.max(before! - said, said - after!, 0));
+      await Bun.sleep(100);
+    }
+    console.log(`position: off by ${Math.round(Math.max(...off))} ms at most, ${Math.round(off.sort((a, b) => a - b)[10])} ms in the middle`);
+    expect(off[10]).toBeLessThanOrEqual(150);
+    // Found once, for good: the id and each report after it start nothing again.
+    expect((await during(2_000)).filter((s) => s.lyrics.status !== "found" || s.nowPlaying?.videoId !== ONE.id)).toEqual([]);
+  }, 60_000);
+
+  test("spa_navigation_never_mixes_videos", async () => {
+    const { page } = await open(watch.url(ONE.id, ONE));
+    await until("the first", (s) => s.nowPlaying?.videoId === ONE.id);
+    // The session is late with the new names, as YouTube's is.
+    await page.evaluate(`(fake.navigate(${JSON.stringify(watch.url(TWO.id, TWO))}, 800), true)`);
+    const seen = await during(4_000);
+    const mixed = seen.filter(({ nowPlaying: np }) => np?.videoId && np.title !== (np.videoId === ONE.id ? ONE : TWO).title);
+    expect(mixed).toEqual([]);
+    expect(seen.at(-1)!.nowPlaying).toMatchObject({ videoId: TWO.id, title: TWO.title });
+  }, 60_000);
+
+  test("an_ad_freezes_the_lyrics", async () => {
+    const { page } = await open(watch.url(ONE.id, ONE));
+    await until("it plays, with its lyrics", (s) => s.nowPlaying?.videoId === ONE.id && s.lyrics.status === "found" && (s.positionMs ?? 0) > 1_500);
+    await page.evaluate("(fake.ad(5_000), true)");
+    await until("the ad is told", (s) => s.nowPlaying?.playing === false);
+    const seen = await during(3_000);
+    // The video's own names, stopped where it was, and its lyrics there.
+    expect(seen.filter((s) => s.nowPlaying?.title !== ONE.title || s.nowPlaying.playing || s.lyrics.status !== "found")).toEqual([]);
+    expect(new Set(seen.map((s) => s.positionMs)).size).toBe(1);
+    const back = await until("the video is back", (s) => s.nowPlaying?.playing === true);
+    expect(back.nowPlaying).toMatchObject({ title: ONE.title, videoId: ONE.id });
+    expect((await during(3_000)).filter((s) => s.nowPlaying?.title !== ONE.title || s.lyrics.status !== "found")).toEqual([]);
+  }, 60_000);
+
+  test("a_page_cannot_reach_the_bridge", async () => {
+    const { page } = await open(watch.url(ONE.id, ONE));
+    const before = await until("the first", (s) => s.nowPlaying?.videoId === ONE.id);
+    const said = await page.evaluate<string>(
+      `fetch("http://127.0.0.1:17931/v1/preferences", { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"attachToVideo":false}' }).then((r) => "answered " + r.status, String)`,
+    );
+    expect(said).toContain("Failed to fetch");
+    expect((await state()).browser!.matchedTab).toBe(before.browser!.matchedTab);
+  }, 60_000);
+
+  test("the_extensions_page_changes_the_apps_preference", async () => {
+    const { page } = await open(watch.url(ONE.id, ONE));
+    // The page as the toolbar's button opens it, new each time: what it shows is what the app keeps.
+    const optionsPage = async (press: boolean) => {
+      const { targetId } = await page.send<{ targetId: string }>("Target.createTarget", { url: `chrome-extension://${idOf(EXTENSION)}/options.html` });
+      const targets = (await (await fetch(`http://${page.address}/json/list`)).json()) as { id: string; webSocketDebuggerUrl: string }[];
+      const session = await connect(targets.find((target) => target.id === targetId)!.webSocketDebuggerUrl);
+      // Asked again until it is so: a page that is still opening answers nothing.
+      const reads = async (wanted: (shown: boolean | null) => boolean) => {
+        const deadline = Date.now() + 5_000;
+        for (;;) {
+          const shown = await session.evaluate<boolean | null>(`(() => { const it = document.getElementById("attach"); return it && !it.disabled ? it.checked : null; })()`);
+          if (wanted(shown) || Date.now() > deadline) return shown;
+          await Bun.sleep(50);
+        }
+      };
+      try {
+        const shown = await reads((now) => now !== null);
+        if (!press) return shown;
+        await session.evaluate(`(() => { const it = document.getElementById("attach"); it.checked = ${!shown}; it.dispatchEvent(new Event("change")); return true; })()`);
+        // Past the page's next question to the app, which would put back what was not taken.
+        await Bun.sleep(2_500);
+        return await reads((now) => now !== null);
+      } finally {
+        session.close();
+        await page.send("Target.closeTarget", { targetId });
+      }
+    };
+    expect(await optionsPage(false)).toBe(true);
+    expect(await optionsPage(true)).toBe(false);
+    expect(await optionsPage(false)).toBe(false);
+    expect(await optionsPage(true)).toBe(true);
+  }, 60_000);
+});

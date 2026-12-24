@@ -15,19 +15,21 @@ e a janela `src-tauri/examples/attach_gate`. Só vale como medido o que tem núm
 | 1 e 2. O `fetch` do service worker chega à porta local sem pedir permissão | sim | sim | sim |
 | 2. O `fetch` de uma página é recusado (só o preflight sai) | sim | sim | sim |
 | 2. A página sabe se a janela dela está na frente | sim | sim | sim |
-| 3. Erro da posição do vídeo a 1× | 0 px | 0 px | falta medir |
-| 3. A 1,5× e a 2× | 1,5 px e 0 px | falta medir | falta medir |
-| 3. Com a barra de favoritos | igual | igual | falta medir |
-| 4. Erro da faixa posta no lugar calculado | 0 px; 1 px a 1,5× | 0 px | falta medir |
-| 4. O clique atravessa a faixa | sim ¹ | sim | falta medir |
+| 3. Erro da posição do vídeo a 1× | 0 px | 0 px | 0 px |
+| 3. A 1,5× e a 2× | 1,5 px e 0 px | falta medir | falta medir (Retina) |
+| 3. Com a barra de favoritos | igual | igual | igual |
+| 4. Erro da faixa posta no lugar calculado | 0 px; 1 px a 1,5× | 0 px | 0 px |
+| 4. O clique atravessa a faixa | sim ¹ | sim | sim |
 | 4. Em 3 s movendo a faixa, o navegador perde o foco | nunca | nunca | nunca |
-| 4. Em tela cheia | a faixa fica atrás do navegador ² | a faixa fica por cima | falta medir |
+| 4. Em tela cheia | a faixa fica atrás do navegador ² | a faixa fica por cima | a faixa não aparece ³ |
 
 ¹ No X11 o tao deixa a região de toque da janela com 1 × 1 px, não vazia. O teste aceita as duas.
 
 ² Sob o openbox, uma janela em tela cheia fica acima das "sempre no topo". Pela regra do plano (Global Constraints: fora de
-tela cheia, salvo onde o portão medir que a faixa aparece), a faixa vale em tela cheia no Windows e não no Linux. No macOS
-falta a medida.
+tela cheia, salvo onde o portão medir que a faixa aparece), a faixa vale em tela cheia só no Windows.
+
+³ Mesmo com `CanJoinAllSpaces` e `FullScreenAuxiliary`: a janela de um app comum, com ícone no Dock, não entra no espaço de tela
+cheia de outro app.
 
 ## Onde a página começa na janela
 
