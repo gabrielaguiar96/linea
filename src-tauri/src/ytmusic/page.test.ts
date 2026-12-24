@@ -38,18 +38,17 @@ describe("what the system shows as playing", () => {
   const MARK = "\u2063\u2064\u2063";
   test("it_is_marked_as_the_pages_in_an_ad_too_and_before_the_system_hears_of_it", async () => {
     const page = await openPage();
-    expect(page.shown).toEqual([{ title: "", artist: "", album: MARK }]); // before anything plays
+    expect(page.shown).toEqual([{ title: "", artist: MARK, album: "" }]); // before anything plays
     page.eval((l) => l.load("lineaadbef1", true, 0, 1));
     await page.until("the song", playing);
-    expect(page.shown.map((now) => now?.artist)).toEqual(["", "Linea advertiser", "Linea E2E"]);
-    expect(page.shown.every((now) => now?.album.endsWith(MARK))).toBe(true);
+    expect(page.shown.map((now) => now?.artist)).toEqual(["", "Linea advertiser", "Linea E2E"].map((name) => name + MARK));
     const { mediaSession } = page.window.navigator;
     mediaSession.metadata = new page.window.MediaMetadata({ title: "A song", artist: "Someone", album: "An album" });
-    expect(page.shown.at(-1)).toEqual({ title: "A song", artist: "Someone", album: `An album${MARK}` });
+    expect(page.shown.at(-1)).toEqual({ title: "A song", artist: `Someone${MARK}`, album: "An album" });
     mediaSession.metadata = mediaSession.metadata; // marked once
-    expect(page.shown.at(-1)!.album).toBe(`An album${MARK}`);
+    expect(page.shown.at(-1)!.artist).toBe(`Someone${MARK}`);
     mediaSession.metadata = null;
-    expect(page.shown.at(-1)!.album).toBe(MARK);
+    expect(page.shown.at(-1)!.artist).toBe(MARK);
   });
 });
 

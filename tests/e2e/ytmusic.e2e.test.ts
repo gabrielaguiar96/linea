@@ -269,11 +269,10 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(during.positionMs ?? 0).toBeLessThan(500);
     expect(during.activeLine).toBeNull();
     // By the mark the system readers of macOS and Windows know the session for Linea's own, whoever's name it has.
-    const session = async () => (await page<{ artist: string; album: string }>("(({ artist, album }) => ({ artist, album }))(navigator.mediaSession.metadata)")).value;
-    expect(await session()).toEqual({ artist: "Linea advertiser", album: OWN_MARK });
+    const artist = async () => (await page<string>("navigator.mediaSession.metadata.artist")).value;
+    expect(await artist()).toBe(`Linea advertiser${OWN_MARK}`);
     expect(await until(async () => sounds().some((sound) => !sound.ad))).toBe(true);
-    expect(await until(async () => (await session()).artist === "Linea E2E", 2_000)).toBe(true);
-    expect((await session()).album).toBe(OWN_MARK);
+    expect(await until(async () => (await artist()) === `Linea E2E${OWN_MARK}`, 2_000)).toBe(true);
     const [ad, song] = sounds();
     expect(ad.ad && !song.ad).toBe(true);
     expect(ad.toMs! - ad.fromMs).toBeGreaterThan(4_800);
@@ -542,15 +541,13 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       await ctlOk("action", "next");
       expect(await watch("lineaplay01")).toBe(true);
       await Bun.sleep(1_500);
-      expect([...seen.sources]).toEqual(["linea:youtube"]);
-      expect(seen.statuses).not.toContain("paused");
       probe.stdin.end();
       const shown = (await new Response(probe.stdout).text()).split("\n").filter(Boolean).map((line) => JSON.parse(line).nowPlaying).filter(Boolean) as { artist: string; album: string | null; source: string }[];
       const names = new Set(shown.map((one) => one.artist));
       console.log("MEASURE system session", process.platform, JSON.stringify([...new Set(shown.map((one) => JSON.stringify(one, ["source", "artist", "title", "album"])))]));
-      expect(names).toContain("Linea advertiser");
-      expect(names).toContain("Linea E2E");
-      expect(shown.filter((one) => !one.album?.endsWith(OWN_MARK))).toEqual([]);
+      expect([...seen.sources]).toEqual(["linea:youtube"]);
+      expect(seen.statuses).not.toContain("paused");
+      expect([...names].sort()).toEqual([`Linea E2E${OWN_MARK}`, `Linea advertiser${OWN_MARK}`]);
     } finally {
       probe.kill();
       ytmusic!.options.real = false;

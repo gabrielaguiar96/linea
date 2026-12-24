@@ -39,13 +39,15 @@ const ctlOk = okWith(ctl);
  *  search by YouTube Music does not return for this query. */
 const QUERY = "Olivia Rodrigo the cure official video";
 const VIDEO = "B402rKl4bUg";
-/** Playing from the play command: the position at 10 s within 30 s. */
+/** Playing from the play command: the position at 10 s within 30 s, the ads apart (they play whole). */
 const PLAYED_S = 10;
 /** After the hide stopped the player, the app's clock is watched at least this long… */
 const HIDDEN_WATCH_MS = 2_000;
 /** …and read at least this many times (about every 100 ms between readings). */
 const HIDDEN_SAMPLES = 10;
 const PLAYED_WITHIN_MS = 30_000;
+/** This much of ads and no song: nothing is left to measure. */
+const ADS_MS = 4 * 60_000;
 /** The position against the wall clock, over this window, within ±10 %. */
 const RATE_WINDOW_MS = 10_000;
 const RATE_SLACK = 0.1;
@@ -321,8 +323,8 @@ function stalls(all: Snap[]) {
 function timeline(all: Snap[], t0: number) {
   const out: string[] = [];
   let last = "";
-  for (const [now, st, time, id, duration, error] of all) {
-    const key = `${id} st=${st} dur=${duration.toFixed(1)}${error === null ? "" : ` err=${error}`}`;
+  for (const [now, st, time, id, duration, error, , , ad] of all) {
+    const key = `${id}${ad ? " ad" : ""} st=${st} dur=${duration.toFixed(1)}${error === null ? "" : ` err=${error}`}`;
     if (key !== last) out.push(`+${now - t0}ms ${key} t=${time.toFixed(2)}`);
     last = key;
   }
@@ -406,8 +408,14 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
       let at10: number | null = null;
       let failed: string | null = null;
       let recording = false;
-      while (Date.now() - played < PLAYED_WITHIN_MS && at10 === null && failed === null) {
+      let adsMs = 0;
+      let last = played;
+      while (Date.now() - played - adsMs < PLAYED_WITHIN_MS && adsMs < ADS_MS && at10 === null && failed === null) {
         recording ||= (await page<boolean>(RECORDER))?.value === true;
+        const ad = (await page<boolean>("window.__linea?.snapshot().song?.ad === true"))?.value === true;
+        const now = Date.now();
+        if (ad) adsMs += now - last;
+        last = now;
         const s = await state();
         const status = s.player?.status.status ?? "";
         early.push([Date.now() - played, status, s.positionMs, s.activeLine, s.lyrics.status, s.nowPlaying?.videoId]);
@@ -418,7 +426,7 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
       }
       const startSnaps = await snaps();
       const firstState1 = startSnaps.find((s) => s[1] === 1 && s[3] === VIDEO);
-      log(`play ${os}: status playing ${firstPlaying} ms after the play command, the page's first state 1 ${firstState1 ? firstState1[0] - played : null} ms, position ${PLAYED_S} s at ${at10} ms`);
+      log(`play ${os}: status playing ${firstPlaying} ms after the play command, the page's first state 1 ${firstState1 ? firstState1[0] - played : null} ms, position ${PLAYED_S} s at ${at10} ms, ${adsMs} ms of ads`);
       log(`play timeline ${os}: ${JSON.stringify(timeline(startSnaps, played))}`);
       const errors = startSnaps.filter((s) => s[5] !== null).map((s) => s[5]);
       // Only the search and the playing stop the test here (the `finally` still clears the player):
