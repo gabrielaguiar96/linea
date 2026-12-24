@@ -117,7 +117,9 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
   test("a_song_found_in_the_search_plays_in_the_videos_place", async () => {
     await reset();
     await ctlOk("player", "open");
-    expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-search-input]'))")) === "true")).toBe(true);
+    if (!(await until(async () => (await evaluate("String(!!document.querySelector('[data-search-input]'))")) === "true"))) {
+      throw new Error(`no search: ${JSON.stringify([await state(), await evaluate("document.getElementById('linea')?.outerHTML.slice(0, 1500)")])}`);
+    }
     await evaluate("(() => { const input = document.querySelector('[data-search-input]'); input.value = 'linea player one'; input.dispatchEvent(new Event('input', { bubbles: true })); return 'typed'; })()");
     await ctlOk("click", "[data-action=search]");
     expect(await until(async () => (await evaluate("String(document.querySelectorAll('[data-result-index]').length)")) === "1")).toBe(true);
