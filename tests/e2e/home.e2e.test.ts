@@ -15,7 +15,7 @@ import { lineaE2ELyrics } from "./lyrics-fake";
 import { okWith } from "./ctl-ok";
 
 const ctlOk = okWith((...argv: string[]) => run(argv, { port: Number(process.env.LINEA_CONTROL_PORT ?? 17900) }));
-type State = { positionMs: number | null; nowPlaying: { videoId?: string | null; title: string; artist: string } | null; lyrics: { status: string }; player: { queue: { videoId: string }[]; shown: boolean; ad: boolean; status: { status: string } } | null };
+type State = { positionMs: number | null; nowPlaying: { videoId?: string | null; title: string; artist: string } | null; artwork: { url: string | null }; lyrics: { status: string }; player: { queue: { videoId: string }[]; shown: boolean; ad: boolean; status: { status: string } } | null };
 const state = async () => (await ctlOk("state")) as State;
 const evaluate = async (expression: string) => ((await ctlOk("eval", expression)) as { value: string }).value;
 const surface = () => evaluate("document.getElementById('linea').dataset.surface");
@@ -114,6 +114,9 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await plays("lineasong01");
     expect((await state()).player!.queue.map((item) => item.videoId).join()).toContain("lineasong01,lineasong02,lineaplay01");
     await until("the song's screen", async () => (await surface()) === "column");
+    // A song's cover is its album's, as YouTube Music gives it, at the size of the screen.
+    expect((await state()).artwork.url).toEndWith("/yt3/lineasong01=w1200-h1200-l90-rj");
+    await until("its cover", async () => (await evaluate("String([...document.images].some((img) => img.complete && img.naturalWidth === 1200))")) === "true");
     // Two columns open Home too, and a song played there comes back to them, at their size.
     await ctlOk("click", "[data-action=twoColumns]");
     const wide = { width: 820, height: 560 };
@@ -264,6 +267,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
       await ctlOk("click", `[data-view=${view}]`);
       await plays(id);
       const now = (await state()).positionMs! - openingMs;
+      expect((await state()).artwork.url).toEndWith("/yt3/lineasong02=w1200-h1200-l90-rj");
       expect(now).toBeGreaterThanOrEqual(from);
       expect(now - from).toBeLessThanOrEqual(Date.now() - at + 500);
       return (await state()).player!.queue.length;
