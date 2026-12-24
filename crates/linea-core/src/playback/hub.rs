@@ -7,7 +7,7 @@ use tokio::sync::mpsc;
 use super::active_line::active_line_index;
 use super::now_playing::{now_ms, NowPlaying, NowPlayingSource};
 use super::sync::{with_times, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
-use crate::artwork::ArtworkProvider;
+use crate::artwork::{song_art, ArtworkProvider};
 use crate::lyrics::{Resolution, ResolutionOrigin, Resolver};
 use crate::player::{PlayerState, YouTubePlayer};
 use crate::types::{LyricDocument, LyricLine, LyricsTrackRequest};
@@ -63,7 +63,7 @@ pub enum ArtworkStatus {
     Idle,
     Loading,
     Found,
-    /// The catalog has no cover (or the lookup failed and is being retried): the no-cover design.
+    /// There is no cover (or the catalog's lookup failed and is being retried): the no-cover design.
     None,
 }
 
@@ -82,6 +82,17 @@ impl ArtworkState {
     fn loading() -> Self {
         Self { status: ArtworkStatus::Loading, url: None }
     }
+    fn found(url: String) -> Self {
+        Self { status: ArtworkStatus::Found, url: Some(url) }
+    }
+}
+
+/// Who gives a track its cover: one owner by its kind.
+enum CoverOwner {
+    /// A song of Linea's own player: YouTube Music gives its album's art with it, and nobody is asked.
+    Song(String),
+    /// Any other track: the catalog. `or`: what a video of Linea's player shows when the catalog has none, its own picture.
+    Catalog { or: Option<String> },
 }
 
 /// Everything the UI and the control CLI need, read at one instant.
@@ -208,12 +219,22 @@ impl PlaybackHub {
         Self { shared: Arc::new(Shared { source, resolver, artwork, sync, player, current: Mutex::new(current) }) }
     }
 
+    /// Asks the player, so never under the hub's lock.
+    fn cover_owner(&self, np: &NowPlaying) -> CoverOwner {
+        let player = self.shared.player.as_ref().filter(|_| np.source == crate::player::SOURCE);
+        let picture = player.zip(np.video_id.as_deref()).and_then(|(player, id)| player.picture(id));
+        match picture.as_deref().and_then(song_art) {
+            Some(art) => CoverOwner::Song(art),
+            None => CoverOwner::Catalog { or: picture },
+        }
+    }
+
     /// The artwork state for a track that has no resolution yet.
-    fn pending_artwork(&self, has_track: bool) -> ArtworkState {
-        if has_track && self.shared.artwork.is_some() {
-            ArtworkState::loading()
-        } else {
-            ArtworkState::idle()
+    fn pending_artwork(&self, owner: Option<&CoverOwner>) -> ArtworkState {
+        match owner {
+            Some(CoverOwner::Song(art)) => ArtworkState::found(art.clone()),
+            Some(CoverOwner::Catalog { .. }) if self.shared.artwork.is_some() => ArtworkState::loading(),
+            _ => ArtworkState::idle(),
         }
     }
 
@@ -224,6 +245,7 @@ impl PlaybackHub {
     pub async fn tick(&self, now_ms: u64) -> AppState {
         let np = self.shared.source.current();
         let key = np.as_ref().map(NowPlaying::track_key);
+        let owner = np.as_ref().map(|np| self.cover_owner(np));
         let changed_epoch = {
             let mut current = self.shared.current();
             if current.key == key {
@@ -246,7 +268,7 @@ impl PlaybackHub {
                 }
                 current.lyrics = if key.is_some() { LyricsState::loading() } else { LyricsState::idle() };
                 current.request = np.as_ref().map(NowPlaying::to_request);
-                current.artwork = self.pending_artwork(key.is_some());
+                current.artwork = self.pending_artwork(owner.as_ref());
                 current.original = None;
                 current.sync = TrackSync::None; // stops the previous track's session, or drops its pending one
                 Some(current.epoch)
@@ -254,8 +276,8 @@ impl PlaybackHub {
         };
         if let (Some(epoch), Some(np)) = (changed_epoch, np) {
             tokio::spawn(resolve_with_retry(Arc::downgrade(&self.shared), epoch, np.to_request()));
-            if let Some(provider) = self.shared.artwork.clone() {
-                tokio::spawn(resolve_artwork(Arc::downgrade(&self.shared), provider, epoch, np.title.clone(), np.artist.clone()));
+            if let (Some(provider), Some(CoverOwner::Catalog { or })) = (self.shared.artwork.clone(), owner) {
+                tokio::spawn(resolve_artwork(Arc::downgrade(&self.shared), provider, epoch, np.title.clone(), np.artist.clone(), or));
             }
         }
         self.state(now_ms)
@@ -267,11 +289,12 @@ impl PlaybackHub {
         // The source is read live, the lyrics follow at the next tick: between the two, never pair
         // a track with the previous track's lyrics.
         let key = now_playing.as_ref().map(NowPlaying::track_key);
+        let owner = now_playing.as_ref().map(|np| self.cover_owner(np));
         let (lyrics, artwork) = {
             let current = self.shared.current();
             match &key {
                 _ if current.key == key => (current.lyrics.clone(), current.artwork.clone()),
-                Some(_) => (LyricsState::loading(), self.pending_artwork(true)),
+                Some(_) => (LyricsState::loading(), self.pending_artwork(owner.as_ref())),
                 None => (LyricsState::idle(), ArtworkState::idle()),
             }
         };
@@ -391,9 +414,9 @@ fn apply_resolution_to(shared: &Arc<Shared>, epoch: u64, resolution: Resolution,
     retry
 }
 
-/// Find the cover of the track at `epoch`; on a failed lookup, show the no-cover design and try
-/// again with the lyrics' backoff while the track is still current.
-async fn resolve_artwork(shared: Weak<Shared>, provider: Arc<dyn ArtworkProvider>, epoch: u64, title: String, artist: String) {
+/// Find the cover of the track at `epoch`, or `or` when the catalog has none; on a failed lookup, show the no-cover design
+/// and try again with the lyrics' backoff while the track is still current.
+async fn resolve_artwork(shared: Weak<Shared>, provider: Arc<dyn ArtworkProvider>, epoch: u64, title: String, artist: String, or: Option<String>) {
     let mut attempt = 0;
     loop {
         let found = provider.cover(&title, &artist).await;
@@ -403,10 +426,8 @@ async fn resolve_artwork(shared: Weak<Shared>, provider: Arc<dyn ArtworkProvider
             if current.epoch != epoch {
                 return;
             }
-            current.artwork = match &found {
-                Ok(Some(url)) => ArtworkState { status: ArtworkStatus::Found, url: Some(url.clone()) },
-                Ok(None) | Err(_) => ArtworkState { status: ArtworkStatus::None, url: None },
-            };
+            let cover = found.as_ref().ok().and_then(|cover| cover.as_ref().or(or.as_ref()));
+            current.artwork = cover.map_or(ArtworkState { status: ArtworkStatus::None, url: None }, |url| ArtworkState::found(url.clone()));
             match &found {
                 Ok(cover) => tracing::info!(epoch, at_ms = since(current.detected_at), found = cover.is_some(), "artwork resolved"),
                 Err(error) => tracing::warn!(epoch, at_ms = since(current.detected_at), %error, "artwork lookup failed; trying again"),
