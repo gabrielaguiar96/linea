@@ -53,13 +53,13 @@ fn equal_sessions_break_ties_by_name() {
 
 #[test]
 fn an_answer_is_a_read_with_or_without_a_track_and_never_a_failure() {
-    let latest = Latest::default();
+    let latest = anyones();
     assert!(!latest.answered());
     latest.update(Err("no bus".into()), 0);
     assert!(!latest.answered(), "nobody was read");
     latest.update(Ok(vec![]), 10);
     assert!(latest.answered(), "nothing is playing");
-    let quit = Latest::default();
+    let quit = anyones();
     quit.gone();
     assert!(quit.answered(), "the Mac's first report with no track");
 }

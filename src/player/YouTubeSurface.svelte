@@ -37,6 +37,7 @@
    */
   let {
     player,
+    windowSize,
     fallbackTitle,
     fallbackDetail,
     lyrics,
@@ -57,6 +58,8 @@
     onMinimize,
   }: {
     player: WirePlayer | null;
+    /** The window's size as the window has it: a page never shown yet has none of its own (App's `openFirst`). */
+    windowSize: { width: number; height: number };
     /** The track's title and artist when the queue has none (the state's `nowPlaying`); empty, nothing plays. */
     fallbackTitle: string;
     fallbackDetail: string;
@@ -95,8 +98,10 @@
     onMinimize: () => void;
   } = $props();
 
-  let width = $state(0);
-  let height = $state(0);
+  let ownWidth = $state(0);
+  let ownHeight = $state(0);
+  const width = $derived(ownWidth || windowSize.width);
+  const height = $derived(ownHeight || windowSize.height);
   // svelte-ignore state_referenced_locally
   let panel = $state<PlayerPanel>(fixture?.tab ?? openingPanel(player));
   /** The search of this stay in the mode: here, not in the panel, so a panel switch keeps it. The
@@ -173,8 +178,8 @@
      once it says the size the window was given. -->
 <div
   class="yt window-shape"
-  bind:clientWidth={width}
-  bind:clientHeight={height}
+  bind:clientWidth={ownWidth}
+  bind:clientHeight={ownHeight}
   data-player-layout={layout.mode}
   data-player-size="{width}x{height}"
   data-player-status={status.status}

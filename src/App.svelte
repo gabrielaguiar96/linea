@@ -486,6 +486,7 @@
   {:else if surface === "youtube"}
     <YouTubeSurface
       {player}
+      windowSize={size}
       fallbackTitle={shown.title}
       fallbackDetail={shown.artist}
       lyrics={{
