@@ -54,7 +54,8 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     expect(await surface()).toBe("home");
     const ms = await until("the shelves", async () => (await titles()).length >= 2);
     console.log(`MEASURE the first shelves are there ${ms} ms after the test began`);
-    expect((await titles()).slice(0, 2)).toEqual(["Músicas para começar", "Vídeos em alta"]);
+    // The shelf that fills the width opens the screen, though YouTube Music gives it after a short one.
+    expect((await titles()).slice(0, 2)).toEqual(["Vídeos em alta", "Músicas para começar"]);
     expect(await ctlOk("window")).toMatchObject({ ...HOME_SIZE });
     expect(ytmusic.sounds()).toEqual([]); // the page is there, and silent
     // The covers near the view have their picture.
@@ -227,7 +228,12 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     const before = await state();
     await ctlOk("player", "sheet", "document.querySelector('form').submit()");
     const ms = await until("closed", async () => (await signIn()) === "closed");
-    const shelves = await until("the person's shelves", async () => (await titles())[0] === "Ouça de novo");
+    const shelves = await until("the person's shelves", async () => (await titles()).includes("Ouça de novo"));
+    // What it is made of is said in types and counts.
+    const made = (await ctlOk("home")) as { signedIn: boolean; shelves: number[]; parts: number[]; sections: { section: string; cards: Record<string, number> }[] };
+    expect([made.signedIn, made.parts.reduce((sum, n) => sum + n, 0)]).toEqual([true, made.shelves.length]);
+    expect(made.sections.map(({ section }) => section)).toContain("musicCarouselShelfRenderer");
+    expect(JSON.stringify(made)).not.toMatch(/Ouça|Linea|lineaplay|PLlinea|RDlinea/i);
     console.log(`MEASURE signed in after ${ms} ms, the person's Home ${shelves} ms later`);
     expect(await evaluate("String(document.querySelector('[data-home-invite]'))")).toBe("null");
     expect(await evaluate("document.querySelector('[data-home] h1').textContent")).toMatch(/^(Bom dia|Boa tarde|Boa noite|Good (morning|afternoon|evening))$/);

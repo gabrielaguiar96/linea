@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { adBox, arrowTo, begins, coversIn, fieldAt, HOME, type HomeState, homeShows, homeTitle, SHEET, sheetBox } from "./home";
+import { adBox, arrowTo, begins, coversIn, fieldAt, HOME, type HomeState, homeShows, homeTitle, rowsOf, SHEET, sheetBox } from "./home";
 
 test("the_title_is_a_greeting_only_to_who_is_signed_in", () => {
   const at = (hour: number) => homeTitle(true, hour);
@@ -30,8 +30,37 @@ test("the_search_is_in_the_middle_and_never_under_the_bars_buttons", () => {
   expect(fieldAt(360, { left: 70, right: 120 })).toBeNull();
 });
 
+describe("the rows of the shelves", () => {
+  test.each([
+    ["the ones that fill the width first, the short ones side by side after them", [1, 3, 20, 10], [4], 4, [[2], [3], [0, 1]]],
+    ["in a narrow window a shelf of three is not short", [1, 3, 20, 10], [4], 2, [[1], [2], [3], [0]]],
+    ["short ones that do not fit together have a row each, the fullest first", [2, 3, 20], [3], 4, [[2], [1], [0]]],
+    ["only short ones: the first row is full", [1, 1, 3], [3], 4, [[0, 2], [1]]],
+    ["only short ones, and none fills it", [1, 2], [2], 4, [[0, 1]]],
+    ["the only one", [1], [1], 4, [[0]]],
+    ["none", [], [], 4, []],
+    ["the next part goes after what is there, or in the room beside it", [3, 20, 10, 1, 2], [2, 3], 4, [[1], [0, 3], [2], [4]]],
+    ["a gallery's, which came at once", [5, 4], [], 4, [[0], [1]]],
+  ] as [string, number[], number[], number, number[][]][])("%s", (_, sizes, parts, covers, rows) => expect(rowsOf(sizes, parts, covers)).toEqual(rows));
+
+  test("nothing_there_moves_as_more_comes", () => {
+    const sizes = [1, 3, 20, 2, 10, 1, 1, 7, 3, 2, 4, 1];
+    for (const covers of [2, 3, 4]) {
+      let before: number[][] = [];
+      const parts: number[] = [];
+      for (const count of [2, 4, 1, 5]) {
+        parts.push(count);
+        const rows = rowsOf(sizes.slice(0, parts.reduce((a, b) => a + b)), parts, covers);
+        before.forEach((row, at) => expect(rows[at].slice(0, row.length)).toEqual(row));
+        expect(rows.flat().sort((a, b) => a - b)).toEqual(rows.flat().map((_, at) => at));
+        before = rows;
+      }
+    }
+  });
+});
+
 test("what_there_was_stays_whatever_failed", () => {
-  const home: HomeState = { shelves: [], signedIn: false, fresh: false, more: false, error: null, stillIn: false };
+  const home: HomeState = { shelves: [], signedIn: false, fresh: false, more: false, error: null, stillIn: false, parts: [] };
   const shelves = [{ title: "One", items: [] }];
   expect([null, home, { ...home, error: "network" as const }, { ...home, shelves, error: "network" as const }, { ...home, shelves }].map(homeShows)).toEqual([
     "loading",

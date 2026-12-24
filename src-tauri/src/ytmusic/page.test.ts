@@ -1644,6 +1644,16 @@ describe("what the page gives", () => {
     expect((await answer(page, page.eval((l) => l.home(false)))).state).toBe("done");
   });
 
+  test("a_drawn_section_that_is_no_shelf_is_named_and_nothing_else", async () => {
+    const page = await openPage({ drawsAtMs: 100_000 });
+    const put = (name: string, data: object) => page.dom.body.append(Object.assign(page.window.document.createElement(name), { data }));
+    put("ytmusic-immersive-carousel-shelf-renderer", { header: ACCOUNT_NAME });
+    put("ytmusic-carousel-shelf-renderer", { contents: [] });
+    const { answer: got } = await answer(page, page.eval((l) => l.home(false)));
+    const contents = got.contents.singleColumnBrowseResultsRenderer.tabs[0].tabRenderer.content.sectionListRenderer.contents;
+    expect(contents).toEqual([{ "ytmusic-immersive-carousel-shelf-renderer": {} }, { musicCarouselShelfRenderer: { contents: [] } }]);
+  });
+
   test.each([false, true])("a_paused_song_stays_so_when_a_list_that_starts_with_it_is_not_loaded (it opens: %p)", async (opens) => {
     const page = await openPage();
     page.eval((l) => l.load(ONE, true, 0, 1));

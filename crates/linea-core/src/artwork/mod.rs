@@ -9,6 +9,7 @@ mod tests;
 
 use async_trait::async_trait;
 
+pub(crate) use data_url::{host_of, is_allowed};
 pub use data_url::{artwork_data_url, artwork_data_url_also, default_artwork_dir, ArtworkFetchError, LocalImages};
 pub use itunes::{ItunesArtwork, ITUNES_SEARCH_URL};
 
