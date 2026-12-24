@@ -147,6 +147,7 @@ Prova, na sonda, o que o protótipo promete e ninguém mediu.
 - [ ] No macOS o identificador é o do Safari com a versão do sistema; nos outros, o padrão.
 - [ ] e2e com o falso, nos três sistemas: toca; troca; pausa; volta à posição; continua minimizado (30 s, relógio ± 1 s) e troca de música minimizado; o X para; anúncio; "ainda está aí?"; rede fora; página morta; a fila acaba e a rádio segue.
 - [ ] **Memória fora da vista.** No portão ela cresceu no macOS (até 163 MB em 10 min) e no Linux tapado, com causa não investigada. Medir o motor de verdade por 1 hora escondido, uma leitura por minuto, no Linux e no macOS. Se não estabilizar, achar a causa antes de fechar a task.
+- [ ] **Com conta, obrigatório antes de fechar a 3b:** abrir "Músicas Curtidas" e uma playlist privada e conferir se a resposta (`playlistPanelRenderer.playlistId`) traz o id pedido. Só foi medido sem conta (álbum, mix, rádio e playlist pública). Se vier outro nome (`VLLM` em vez de `LM`, por exemplo), `open` falha em 10 s e a regra de `page.js` tem de aceitar esse nome.
 - [ ] Medir no YouTube real: recarregar a mesma música tocando; o tempo entre `Pause` e o fim dos relatórios de tocando (a fila supõe menos de 1 s); e segurar a fila da página no Linux e no Windows, onde só foi compilado ou nem isso.
 - [ ] A sessão de mídia que a página publica não vira "outro player" nos três leitores do sistema. PASS. Commit.
 
