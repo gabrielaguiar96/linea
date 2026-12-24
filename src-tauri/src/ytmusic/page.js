@@ -109,6 +109,19 @@ const tick = (event = {}) => {
   setTimeout(() => ((watching = false), tick()), FRAME_MS);
 };
 
+const THERE = "ytmusic-you-there-renderer yt-button-renderer button";
+/** "Are you still there?", asked with a pause after 41 min with nobody at the page: what the person does in Linea does not
+ *  count there. A song they play in Linea is their answer, said by the box's own button: left open, it pauses every song
+ *  from then on. Linea never answers by itself. */
+const answerThere = () => {
+  const box = [...document.querySelectorAll("tp-yt-paper-dialog")].find((one) => one.opened && one.querySelector(THERE));
+  box?.querySelector(THERE).click();
+};
+
+/** The page asks the person before its document goes, in a box of the browser's own that stops everything until it is
+ *  answered. Nobody is to see one, and the song goes on in the document that comes: heard first, it goes no further. */
+window.addEventListener("beforeunload", (event) => event.stopImmediatePropagation());
+
 // ---- what the system shows as playing ----
 
 /** The one of linea-media's own.rs, whose readers of the system know the page's session by it, in an ad too. It ends
@@ -399,9 +412,13 @@ window.__linea = {
   load(id, play, startMs, loadId) {
     if (asks.open) asks.open.loaded = true;
     tick({ load: { id, play, atS: startMs / 1000, loadId } });
+    if (play) answerThere();
   },
   again: (loadId) => tick({ again: { loadId } }),
-  play: () => tick({ play: {} }),
+  play() {
+    tick({ play: {} });
+    answerThere();
+  },
   pause: () => tick({ pause: {} }),
   seek: (ms) => tick({ seek: { atS: ms / 1000 } }),
   stop: () => tick({ stop: {} }),

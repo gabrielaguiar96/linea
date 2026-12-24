@@ -28,7 +28,8 @@
 //     YouTube mode opened, the result played)
 //   linea-ctl player play N | remove N | move FROM TO | clear
 //   linea-ctl player open | leave
-//   linea-ctl player page EXPRESSION     (the value of an expression in the YouTube Music page, and where the page is)
+//   linea-ctl player page EXPRESSION     (the value of an expression in the YouTube Music page, where the
+//     page is, and where it keeps its things)
 //   linea-ctl player crash                 (ends the YouTube Music page's process)
 //   linea-ctl player autoplay on|off       (whether the queue goes on with similar songs)
 //   linea-ctl player audio VIDEO_ID FILE   (the sync's audio for that video, with LINEA_SYNC_OFFLINE=1)

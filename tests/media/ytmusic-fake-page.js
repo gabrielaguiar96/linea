@@ -23,21 +23,30 @@
 // - a video that cannot play: `onError` 150 and `errorCode` "auth", all alike, told apart by the `status`. Whether the
 //   last two may come after the first was not measured: `errorLagMs`;
 // - `refusals`: that many loads end in `ump.spsrejectfailure`, with the status OK;
+// - with nobody at the page for long (41 min), it asks "are you still there?" in a box, and pauses. A play goes on with
+//   that song and leaves the box where it is: every song after it pauses again, `THERE_MS` in. The box's own button
+//   ends that, and plays;
 // - until something has played, it plays only in a load or a play asked with the person's gesture (WebKit);
 // - out of sight (`document.hidden`) it draws no frame;
 // - it moves its player in the document at every navigation;
 // - it asks for the Home's next shelves by itself when its mark (`yt-next-continuation`) comes into sight, never
 //   with the page out of sight (`document.hidden`; measured), and what it
-//   sends YouTube Music is a `Request` with a compressed body.
+//   sends YouTube Music is a `Request` with a compressed body;
+// - it asks the browser to ask the person before its document goes (`beforeunload`).
 (() => {
   "use strict";
   const fake = window.ytmusicFake;
+  window.addEventListener("beforeunload", (event) => {
+    event.preventDefault();
+    event.returnValue = "";
+  });
   const S = { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 };
   const LEFT_MS = 45;
   const TAKEN_MS = 60;
   const ANSWERED_MS = 250;
   const PLAYS_MS = 650;
   const NEXT_MS = 600;
+  const THERE_MS = 560;
   const TICK_MS = 50;
   const FPS = 30;
   /** The mark of the Home's next shelves is drawn after them. */
@@ -109,7 +118,8 @@
   let ad = null; // { id, totalMs, leftMs, since, paused, more, then }
   let adAfterDone = false;
   let stalled = false;
-  let asked = false; // you there?
+  let asked = false; // you there? In this song
+  const there = make("tp-yt-paper-dialog");
   let playsOnce = false;
   let pausedWhileLoading = false;
   let turn = 0; // a load, a stop: the timers of the one before do nothing
@@ -179,6 +189,16 @@
     hear();
   };
   skip.addEventListener("click", () => ad && endAd());
+  {
+    const [box, holder, yes] = [make("ytmusic-you-there-renderer", "", "Você ainda está aí?"), make("yt-button-renderer"), make("button", "", "Sim")];
+    there.append(box);
+    box.append(holder);
+    holder.append(yes);
+    yes.addEventListener("click", () => {
+      there.opened = false;
+      if (state === S.PAUSED) plays();
+    });
+  }
 
   const plays = () => {
     playsOnce = true;
@@ -290,10 +310,11 @@
   setInterval(() => {
     if (ad && !ad.paused && !ad.stalled && Date.now() - ad.since >= ad.leftMs) return endAd();
     if (!isPlaying()) return;
-    if (current.youThereAtS && !asked && position() >= current.youThereAtS) {
+    if (!asked && (there.opened ? Date.now() - since >= THERE_MS : current.youThereAtS && position() >= current.youThereAtS)) {
       asked = true;
+      there.opened = true;
+      app.append(there);
       set(S.PAUSED);
-      app.append(make("ytmusic-you-there-renderer", "dialog", "Você ainda está aí?"));
     } else if (position() >= current.durationS) {
       if (current.adAfterS && !adAfterDone) {
         adAfterDone = true;

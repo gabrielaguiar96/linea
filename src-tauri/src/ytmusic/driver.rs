@@ -12,6 +12,12 @@ pub const READ_MS: u64 = 250;
 const UNANSWERED: u32 = 40;
 /// The same for one that is still opening: `NO_PLAYER_MS` of `reading.rs`.
 const NOT_OPEN: u32 = 160;
+/// A page this silent (1 s) may be asleep: with nothing playing out of sight, the system stops its process.
+const QUIET: u32 = 4;
+/// How long a silent page has to wake up, once it is needed (5 s): it is opened anew after that.
+const WAKES: u32 = 20;
+/// Two ticks this far apart: the computer slept in between, and the page with it.
+const SLEPT_MS: u64 = 2_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
@@ -25,6 +31,8 @@ pub enum Event {
     Ended,
     /// Somebody is about to ask for a song: the page opens now, with nobody waiting for it yet.
     Prepare,
+    /// Linea's window is in view again.
+    Seen,
     /// Every [`READ_MS`].
     Tick,
     /// What the page said to the `Effect::Read` of this `turn`; `None` when that was no snapshot.
@@ -36,6 +44,10 @@ pub enum Event {
 pub struct Now {
     /// A clock that never goes back.
     pub ms: u64,
+    /// The computer's clock, which goes on while it sleeps: `ms` may not.
+    pub wall_ms: u64,
+    /// The song is wanted playing (`YouTubePlayer::plays`). When it is not, a page that is silent or gone is no failure.
+    pub plays: bool,
     /// The player's stay that waits for the page (`YouTubePlayer::awaits`).
     pub awaits: Option<u64>,
     /// The scale of the window's monitor.
@@ -85,6 +97,9 @@ pub struct Driver {
     turn: u64,
     /// Ticks since the page last said anything.
     silent: u32,
+    /// It was silent as something needed it: it wakes up soon, or another one opens.
+    called: bool,
+    ticked_ms: Option<u64>,
     last: Option<Snapshot>,
     rect: Option<Rect>,
     at: Option<Bounds>,
@@ -93,18 +108,28 @@ pub struct Driver {
 impl Driver {
     /// For the page of `origin` (`https://music.youtube.com`).
     pub fn new(origin: &str, radius: u32) -> Self {
-        Driver { origin: origin.into(), radius, page: Page::None, reader: Reader::default(), load: None, asked: None, turn: 0, silent: 0, last: None, rect: None, at: None }
+        Driver { origin: origin.into(), radius, page: Page::None, reader: Reader::default(), load: None, asked: None, turn: 0, silent: 0, called: false, ticked_ms: None, last: None, rect: None, at: None }
     }
 
     pub fn on(&mut self, event: Event, now: Now) -> Vec<Effect> {
         let mut fx = Vec::new();
         match event {
-            Event::Command(command) => self.command(command, &mut fx),
-            Event::Place(rect) => self.rect = rect,
+            Event::Command(command) => {
+                if matches!(command, PlayerCommand::Load { .. } | PlayerCommand::Play | PlayerCommand::Seek { .. }) {
+                    self.needed(now, &mut fx);
+                }
+                self.command(command, &mut fx);
+            }
+            Event::Place(rect) => {
+                self.rect = rect;
+                if rect.is_some() {
+                    self.needed(now, &mut fx);
+                }
+            }
             Event::Document(url) => self.document(url, &mut fx),
-            Event::Ended => self.fail("ytmusic-crashed", true, now, &mut fx),
+            Event::Ended => self.lost("ytmusic-crashed", now, &mut fx),
             Event::Prepare if self.page == Page::None => self.open(&mut fx),
-            Event::Prepare => {}
+            Event::Prepare | Event::Seen => self.needed(now, &mut fx),
             Event::Tick => self.tick(now, &mut fx),
             Event::Answer { turn, page } if turn == self.turn => self.answer(page, now, &mut fx),
             Event::Answer { .. } => {}
@@ -167,20 +192,64 @@ impl Driver {
         self.turn += 1;
         self.asked = None;
         self.silent = 0;
+        self.called = false;
+    }
+
+    /// Something is wanted of the page. One that sleeps is asked again, and is given a little time; one that went while
+    /// nothing played opens again, and is given its song back once it has a player (`Reading::gone`).
+    fn needed(&mut self, now: Now, fx: &mut Vec<Effect>) {
+        match self.page {
+            Page::None if self.load.is_some() => self.reopen(now, fx),
+            Page::There { ready: true } if self.silent >= QUIET && !self.called => {
+                self.turn += 1;
+                self.asked = None;
+                self.silent = QUIET;
+                self.called = true;
+            }
+            _ => {}
+        }
+    }
+
+    fn reopen(&mut self, now: Now, fx: &mut Vec<Effect>) {
+        self.last = None;
+        self.open(fx);
+        // Said now: the song wanted playing is loading, for as long as the page takes to come.
+        if let (true, Some(load)) = (now.plays, self.load) {
+            fx.push(Effect::Reload(load));
+        }
+    }
+
+    /// The page is gone, or as good as gone. That is a failure to who waits for it; with nothing wanted playing it is
+    /// closed and nothing is said: the song stays where it is until the page is `needed`.
+    fn lost(&mut self, reason: &'static str, now: Now, fx: &mut Vec<Effect>) {
+        if now.plays || now.awaits.is_some() || self.load.is_none() {
+            return self.fail(reason, true, now, fx);
+        }
+        self.page = Page::None;
+        self.last = None;
+        fx.push(Effect::Close);
+        self.restart();
     }
 
     fn tick(&mut self, now: Now, fx: &mut Vec<Effect>) {
+        if self.ticked_ms.replace(now.wall_ms).is_some_and(|before| now.wall_ms.saturating_sub(before) >= SLEPT_MS) {
+            self.silent = self.silent.min(QUIET);
+        }
         if self.page == Page::None {
             if now.awaits.is_some() {
                 self.open(fx);
             }
             return;
         }
-        self.silent += 1;
+        self.silent = self.silent.saturating_add(1);
+        if now.awaits.is_some() {
+            self.needed(now, fx);
+        }
         match self.page {
-            Page::There { ready: true } if self.silent >= UNANSWERED => self.fail("ytmusic-crashed", true, now, fx),
-            Page::There { ready: false } if self.silent >= NOT_OPEN => self.fail(Failure::Changed.reason(), true, now, fx),
-            Page::Opening if self.silent >= NOT_OPEN => self.fail(Failure::Offline.reason(), true, now, fx),
+            Page::There { ready: true } if self.called && self.silent >= QUIET + WAKES => self.reopen(now, fx),
+            Page::There { ready: true } if self.silent >= UNANSWERED && now.plays => self.lost("ytmusic-crashed", now, fx),
+            Page::There { ready: false } if self.silent >= NOT_OPEN => self.lost(Failure::Changed.reason(), now, fx),
+            Page::Opening if self.silent >= NOT_OPEN => self.lost(Failure::Offline.reason(), now, fx),
             Page::There { .. } if self.asked.is_none() => {
                 self.turn += 1;
                 self.asked = Some(self.load);
@@ -194,6 +263,7 @@ impl Driver {
         let Some(asked) = self.asked.take() else { return };
         let Some(page) = page else { return };
         self.silent = 0;
+        self.called = false;
         if page.ready {
             self.page = Page::There { ready: true };
             if !page.only {
@@ -259,7 +329,7 @@ mod tests {
 
     impl Rig {
         fn new() -> Self {
-            Rig { driver: Driver::new(ORIGIN, 10), now: Now { ms: 0, awaits: None, scale: 1.0 } }
+            Rig { driver: Driver::new(ORIGIN, 10), now: Now { ms: 0, wall_ms: 0, plays: false, awaits: None, scale: 1.0 } }
         }
         /// The page open and ready, with nothing asked of it.
         fn ready() -> Self {
@@ -275,9 +345,21 @@ mod tests {
         fn playing() -> Self {
             let mut rig = Rig::ready();
             rig.on(Event::Place(Some(RECT)));
+            rig.now.plays = true;
             rig.command(load(7));
             let fx = rig.reads(Some(snapshot()));
             assert!(matches!(&fx[..], [Effect::Move(Some(_)), Effect::Report(_)]), "{fx:?}");
+            rig
+        }
+        /// The same, paused, and then silent for a long while: its process sleeps, or hangs.
+        fn asleep() -> Self {
+            let mut rig = Rig::playing();
+            rig.now.plays = false;
+            assert_eq!(rig.command(PlayerCommand::Pause), [tell("pause()")]);
+            rig.turn();
+            for _ in 0..10 * UNANSWERED {
+                assert_eq!(rig.tick(), [], "nothing plays: its silence is no failure");
+            }
             rig
         }
         fn on(&mut self, event: Event) -> Vec<Effect> {
@@ -291,6 +373,7 @@ mod tests {
         }
         fn tick(&mut self) -> Vec<Effect> {
             self.now.ms += READ_MS;
+            self.now.wall_ms += READ_MS;
             self.on(Event::Tick)
         }
         fn turn(&mut self) -> u64 {
@@ -449,7 +532,7 @@ mod tests {
         assert_eq!(rig.tick(), [], "until somebody waits for it");
         rig.now.awaits = Some(1);
         assert_eq!(rig.tick(), [Effect::Open]);
-        // With nobody waiting it is no news to the player.
+        // With no song and nobody waiting it is no news to the player.
         let mut rig = Rig::ready();
         assert_eq!(rig.on(Event::Ended), [Effect::Close]);
     }
@@ -489,11 +572,105 @@ mod tests {
     #[test]
     fn a_page_that_dies_with_nobody_waiting_fails_nothing_and_is_there_for_who_comes() {
         let mut rig = Rig::ready();
+        rig.turn();
         for _ in 0..3 * UNANSWERED {
-            assert!(!rig.tick().iter().any(|e| matches!(e, Effect::Fail(..))));
+            assert_eq!(rig.tick(), []);
         }
         rig.now.awaits = Some(2);
-        assert_eq!(rig.tick(), [Effect::Open]);
+        assert!(matches!(rig.tick()[..], [Effect::Read(_)]), "it may only sleep: it is asked again");
+        let after: Vec<_> = (0..WAKES).flat_map(|_| rig.tick()).collect();
+        assert_eq!(after, [Effect::Open]);
+    }
+
+    #[test]
+    fn a_page_that_sleeps_with_its_song_paused_wakes_up_when_it_is_needed() {
+        type Wants = fn(&mut Rig) -> Vec<Effect>;
+        let play: Wants = |rig| {
+            rig.now.plays = true;
+            rig.command(PlayerCommand::Play)
+        };
+        for (wants, says) in [
+            (play, vec![tell("play()")]),
+            (|rig| rig.command(PlayerCommand::Seek { position_ms: 9_000 }), vec![tell("seek(9000)")]),
+            (|rig| rig.on(Event::Place(Some(RECT))), vec![]),
+            (|rig| rig.on(Event::Seen), vec![]),
+        ] as [(Wants, Vec<Effect>); 4] {
+            let mut rig = Rig::asleep();
+            assert_eq!(wants(&mut rig), says);
+            let turn = rig.turn(); // asked again, whatever came of the last ask
+            assert_eq!(rig.tick(), []);
+            let fx = rig.on(Event::Answer { turn, page: Some(snapshot()) });
+            assert!(matches!(fx[..], [Effect::Report(_)]), "{fx:?}");
+            // Awake, it is as any other page.
+            rig.now.plays = true;
+            rig.turn();
+            let failed: Vec<_> = (1..UNANSWERED).flat_map(|_| rig.tick()).collect();
+            assert_eq!(failed, [Effect::Move(None), Effect::Close, Effect::Fail(Some(7), "ytmusic-crashed")]);
+        }
+    }
+
+    #[test]
+    fn a_page_that_does_not_wake_up_is_opened_again_with_its_song_and_nothing_is_said() {
+        for plays in [true, false] {
+            let mut rig = Rig::asleep();
+            rig.now.plays = plays;
+            rig.on(Event::Seen);
+            rig.turn();
+            let after: Vec<_> = (1..WAKES).flat_map(|_| rig.tick()).collect();
+            // Wanted playing, the song is said to load at once.
+            let expected = [Effect::Move(None), Effect::Open, Effect::Reload(7)];
+            assert_eq!(after, expected[..if plays { 3 } else { 2 }]);
+            rig.document("https://music.youtube.com/");
+            assert_eq!(rig.reads(Some(idle())), [Effect::Reload(7)], "the song, once there is a player to take it");
+        }
+    }
+
+    #[test]
+    fn a_page_that_ends_with_its_song_paused_comes_back_when_it_is_needed() {
+        let paused = || {
+            let mut rig = Rig::playing();
+            rig.now.plays = false;
+            rig.command(PlayerCommand::Pause);
+            assert_eq!(rig.on(Event::Ended), [Effect::Move(None), Effect::Close], "the song stays paused where it is");
+            assert_eq!((0..10 * NOT_OPEN).flat_map(|_| rig.tick()).collect::<Vec<_>>(), []);
+            rig
+        };
+        let mut rig = paused();
+        assert_eq!(rig.on(Event::Place(None)), []);
+        assert_eq!(rig.on(Event::Seen), [Effect::Open]);
+        assert_eq!(rig.on(Event::Seen), [], "once");
+        rig.document("https://music.youtube.com/");
+        assert_eq!(rig.reads(Some(idle())), [Effect::Reload(7)]);
+        // A play: loading from now on, and only if this one does not open either is it a failure.
+        let mut rig = paused();
+        rig.now.plays = true;
+        assert_eq!(rig.command(PlayerCommand::Play), [Effect::Open, Effect::Reload(7), tell("play()")]);
+        let after: Vec<_> = (0..NOT_OPEN).flat_map(|_| rig.tick()).collect();
+        assert_eq!(after, [Effect::Close, Effect::Fail(Some(7), "ytmusic-offline")]);
+        // One that does not open with nothing wanted playing goes as quietly, and the next need tries again.
+        let mut rig = paused();
+        rig.on(Event::Seen);
+        assert_eq!((0..NOT_OPEN).flat_map(|_| rig.tick()).collect::<Vec<_>>(), [Effect::Close]);
+        assert_eq!(rig.on(Event::Seen), [Effect::Open]);
+        // Left for good, there is nothing to come back to.
+        let mut rig = paused();
+        rig.command(PlayerCommand::Stop);
+        assert_eq!(rig.on(Event::Seen), []);
+    }
+
+    #[test]
+    fn the_time_the_computer_sleeps_is_not_the_pages_silence() {
+        let mut rig = Rig::playing();
+        rig.turn();
+        for _ in 0..10 {
+            for _ in 0..UNANSWERED - QUIET - 2 {
+                assert_eq!(rig.tick(), []);
+            }
+            rig.now.wall_ms += 3_600_000;
+        }
+        // Awake for good, and still silent: that is a failure.
+        let after: Vec<_> = (0..UNANSWERED).flat_map(|_| rig.tick()).collect();
+        assert_eq!(after, [Effect::Move(None), Effect::Close, Effect::Fail(Some(7), "ytmusic-crashed")]);
     }
 
     #[test]
