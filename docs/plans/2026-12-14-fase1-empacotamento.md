@@ -82,7 +82,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
 - **Alvos:**
   - **Mac:** só `aarch64-apple-darwin`, `.app` e `.dmg`, e o `.app.tar.gz` do updater; `minimumSystemVersion` `15.0` (decisão 8). O `minimumSystemVersion` só vale para o `linea`: o CrispASR e o adapter são compilados à parte, sem alvo declarado, e saem com o `minos` do SDK de quem compila (num Mac com macOS 27, não abririam no 15). Os dois scripts passam a fixar `CMAKE_OSX_DEPLOYMENT_TARGET=15.0`, e o `verify-macos.sh` confere o `minos` dos três;
   - **Windows:** `x86_64-pc-windows-msvc`, instalador NSIS em `currentUser` (decisão 5). O instalador do NSIS é 32 bits por padrão (`NsisInstallerTarget::X86Unicode`, `tauri-utils-2.11.0/src/config.rs:1098-1105`), o que pesa na Task 4;
-  - **Linux:** `x86_64-unknown-linux-gnu`, `.deb` e AppImage, montados em `ubuntu-22.04` (decisão 6, **em revisão pelo dono**: ver "Emenda de 2026-12-24").
+  - **Linux:** `x86_64-unknown-linux-gnu`, `.deb` e AppImage, montados em `ubuntu-24.04` (decisão 6, revista em 2026-12-24). Mínimo: Ubuntu 24.04 ou Debian 13 (glibc 2.39, WebKitGTK 2.52), escrito nas dependências do `.deb`, no README e nas notas da release.
 - **Nenhum build mira a CPU da máquina que compila:**
   - nada de `-mcpu=native`, `-march=native`, `target-cpu=native` ou `+i8mm`;
   - o Mac do GitHub é um M1 virtual, e um binário de M2 ou mais novo morre com SIGILL num M1 (`scripts/macos/build-crispasr.sh`, comentário das linhas 18–20).
@@ -170,8 +170,8 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
   - o Media Foundation (edições "N") não vem de instalador nenhum: continua `unavailable("windows-runtime")`, e o README aponta o Media Feature Pack;
   - o WebView2 segue o padrão do Tauri (`webviewInstallMode` padrão, `tauri-utils-2.11.0/src/config.rs:1352`).
 - **Linux:**
-  - **`.deb`:** `depends` com `gstreamer1.0-plugins-good`, `gstreamer1.0-plugins-bad` e `gstreamer1.0-libav`. O `-good` não estava na lista do plano 5, mas traz o `matroskademux`, o `qtdemux` e o `vp9dec`, que o player usa; o e2e com o YouTube real instala os três (`.github/workflows/player.yml`, job `youtube-linux`, junto com `-base` e `-gl`). O `linea-media` liga a `libdbus`, então `libdbus-1-3` também é declarado (o bundler só acrescenta GTK, WebKitGTK e a bandeja).
-  - **AppImage:** `bundleMediaFramework: true` (`tauri-utils-2.11.0/src/config.rs:331-336`). A máquina que monta tem os cinco pacotes do GStreamer do job `youtube-linux` do `player.yml` instalados (`-base`, `-good`, `-bad`, `-libav`, `-gl`), porque o plugin copia os do sistema. No Ubuntu 22.04 o AV1 vem do `libgstaom.so` (o `gstreamer1.0-plugins-bad` do 22.04 e o do 24.04 não têm `libgstdav1d.so`, e o pacote `gstreamer1.0-dav1d` só existe a partir do 26.10; listas de arquivos em `packages.ubuntu.com/{jammy,noble}/amd64/gstreamer1.0-plugins-bad/filelist`).
+  - **`.deb`:** `depends` com `libc6 (>= 2.39)`, `libwebkit2gtk-4.1-0 (>= 2.52)`, `gstreamer1.0-plugins-good`, `gstreamer1.0-plugins-bad` e `gstreamer1.0-libav`. O `-good` não estava na lista do plano 5, mas traz o `matroskademux`, o `qtdemux` e o `vp9dec`, que o player usa; o e2e com o YouTube real instala os três (`.github/workflows/player.yml`, job `youtube-linux`, junto com `-base` e `-gl`). O `linea-media` liga a `libdbus`, então `libdbus-1-3` também é declarado (o bundler só acrescenta GTK, WebKitGTK e a bandeja).
+  - **AppImage:** `bundleMediaFramework: true` (`tauri-utils-2.11.0/src/config.rs:331-336`). A máquina que monta tem os cinco pacotes do GStreamer do job `youtube-linux` do `player.yml` instalados (`-base`, `-good`, `-bad`, `-libav`, `-gl`), porque o plugin copia os do sistema. No Ubuntu 24.04 o AV1 vem do `libgstaom.so` (o `gstreamer1.0-plugins-bad` de lá não tem `libgstdav1d.so`, e o pacote `gstreamer1.0-dav1d` só existe a partir do 26.10; listas de arquivos em `packages.ubuntu.com/{jammy,noble}/amd64/gstreamer1.0-plugins-bad/filelist`).
 - **Prova em máquina limpa:**
   - as máquinas do GitHub e a VM Windows de testes já têm o runtime do VC++, e os jobs de Linux instalam os codecs (`ci.yml`, `player.yml`);
   - por isso "o instalador instala o runtime" e "o AppImage leva o GStreamer" só valem quando provados onde eles **não** estão: um contêiner `ubuntu:24.04` sem nenhum pacote `*gstreamer*` e um Windows sem o redistributable (Task 3, Task 4).
@@ -243,7 +243,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
 - [ ] **Step 1: Testes que falham** (`scripts/release/release-config.test.ts`, bun):
   - `version_lives_in_cargo_only`: `tauri.conf.json` sem `version`; `package.json.version` igual ao `version` de `src-tauri/Cargo.toml`.
   - `identity_is_pinned`: `identifier == "app.linea.desktop"`, `productName == "Linea"`, `minimumSystemVersion == "15.0"`.
-  - `deb_declares_the_player_codecs`: o `depends` do `tauri.linux.conf.json` contém os três pacotes do GStreamer e o `libdbus-1-3`.
+  - `deb_declares_the_player_codecs`: o `depends` do `tauri.linux.conf.json` é o das Global Constraints: o mínimo (`libc6`, `libwebkit2gtk-4.1-0`), os três do GStreamer e o `libdbus-1-3`.
   - `one_owner_for_linux_bundle_keys`: `tauri.conf.json` sem `bundle.linux`, e nenhum outro teste além de `release-config.test.ts` lê `deb.depends`.
   - `appimage_bundles_gstreamer`: `bundleMediaFramework === true`.
   - `platform_configs_reference_no_staged_files`: nenhum `tauri.{linux,windows,macos}.conf.json` nem o `tauri.conf.json` tem `externalBin`, `macOS.frameworks` ou `macOS.files`, e todo `resources` aponta para um arquivo que está no git.
@@ -357,7 +357,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
     - o último passo confere que `dpkg -l '*gstreamer*'` não lista nada instalado.
 - **Modify:**
   - `scripts/headless/run-linux.sh`: o `LINEA_APP_BIN` que já existe (plano 5, Task 8; ele roda outro build no lugar de `target/debug/linea` e passa ao comando `LINEA_APP_PID`, que para um AppImage é o do lançador, e o pid do app é o `control.pid` do estado) ganha o caso do AppImage. Quando ele termina em `.AppImage`, o script exporta `APPIMAGE_EXTRACT_AND_RUN=1` e roda o próprio arquivo `.AppImage`, não um `squashfs-root/AppRun` extraído. Só assim o runtime do AppImage define `APPIMAGE`, que o updater usa para achar o arquivo a substituir (a documentação do builder do plugin, `updater.rs:288`, e `tauri-utils-2.11.0/src/lib.rs:293`). Sem `LINEA_APP_BIN`, nada muda. Com um binário que não é AppImage, nada muda em relação ao plano 5. Não se cria uma segunda variável.
-  - `.github/workflows/package.yml`: job `package-linux` em `ubuntu-22.04` (decisão 6).
+  - `.github/workflows/package.yml`: job `package-linux` em `ubuntu-24.04` (decisão 6).
 
 - [ ] **Step 1: Testes que falham:**
   - `verify-linux.sh` sobre o `.deb`:
@@ -365,10 +365,10 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
     - `dpkg-deb -x` e `guard.sh` no `usr/bin/linea`.
   - `verify-linux.sh` sobre o AppImage:
     - `--appimage-extract` e `guard.sh` no `usr/bin/linea`;
-    - os plugins `libgstlibav.so`, `libgstmatroska.so`, `libgstisomp4.so`, `libgstvpx.so`, `libgstopus.so` e `libgstaom.so` existem dentro do `squashfs-root` (a lista exata dos `.so` do 22.04 é registrada no PR; o `libgstdav1d.so` não existe no 22.04).
+    - os plugins `libgstlibav.so`, `libgstmatroska.so`, `libgstisomp4.so`, `libgstvpx.so`, `libgstopus.so` e `libgstaom.so` existem dentro do `squashfs-root` (a lista exata dos `.so` é registrada no PR; o `libgstdav1d.so` não existe no 24.04).
   - **Licença do que vai junto:** registrar `ffmpeg -version` da máquina de build (se tem `--enable-gpl`) e a lista dos `.so` embutidos (decisão 6).
 - [ ] **Step 2:** `package-linux` falha antes da config da Task 1 (sem `depends`, sem plugins).
-- [ ] **Step 3:** a montagem com `bunx tauri build --bundles deb,appimage` em `ubuntu-22.04`, com os pacotes de build do `ci.yml` mais os cinco do GStreamer (`-base`, `-good`, `-bad`, `-libav`, `-gl`).
+- [ ] **Step 3:** a montagem com `bunx tauri build --bundles deb,appimage` em `ubuntu-24.04`, com os pacotes de build do `ci.yml` mais os cinco do GStreamer (`-base`, `-good`, `-bad`, `-libav`, `-gl`).
 - [ ] **Step 4: Prova em máquina limpa.**
   - **No CI:**
     - no contêiner de `linux-clean.Dockerfile`, `apt-get update && apt-get install -y ./linea_*.deb` instala os três codecs como dependência (`dpkg -s gstreamer1.0-libav`);
@@ -392,7 +392,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
     - o `ExecShellWait` não devolve o código de saída. O resultado é julgado **conferindo de novo os DLLs da lista** no `System32` de 64 bits, a mesma regra do app (`system.rs`), e não pelo código;
     - se continuar faltando, avisa com `MessageBox MB_OK|MB_ICONINFORMATION "…" /SD IDOK` (o `/SD` faz o aviso não travar uma instalação `/S` nem a atualização `passive`) e segue: o app abre, e a sincronia mostra `unavailable("windows-runtime")`;
     - no fim, apaga o `vc_redist.x64.exe` de `$INSTDIR`;
-    - `NSIS_HOOK_POSTUNINSTALL`: com a caixa "apagar os dados do app" marcada (`$DeleteAppDataCheckboxState = 1` e `$UpdateMode <> 1`, a mesma condição do modelo do Tauri), apaga também `$LOCALAPPDATA\linea\Linea` e `$APPDATA\linea\Linea`. O modelo só apaga as pastas com o nome do `identifier` (as do WebView2); o cache do Linea (o modelo de voz tem 504 MB) mora noutra (`linea_core::cache_root`), que ainda por cima fica **dentro** de `$INSTDIR` (`%LOCALAPPDATA%\Linea`, sem diferença de maiúsculas). Uma atualização nunca passa por aqui;
+    - `NSIS_HOOK_POSTUNINSTALL`: com a caixa "apagar os dados do app" marcada (`$DeleteAppDataCheckboxState = 1` e `$UpdateMode <> 1`, a mesma condição do modelo do Tauri), apaga também `$LOCALAPPDATA\linea\Linea` e `$APPDATA\linea\Linea`. O modelo só apaga as pastas com o nome do `identifier` (as do WebView2); o cache do Linea (o modelo de voz tem 504 MB) mora noutra (`linea_core::cache_root`), que ainda por cima fica **dentro** de `$INSTDIR` (`%LOCALAPPDATA%\Linea`, sem diferença de maiúsculas). Uma atualização nunca passa por aqui. Só essas duas pastas, escritas por inteiro no hook, e o `$LOCALAPPDATA\linea` e o `$APPDATA\linea` de cima só saem vazios (`RMDir` sem `/r`): nada que não seja do Linea é apagado;
     - o recurso vai para a raiz de `$INSTDIR` pelo mapeamento abaixo. Conferir no primeiro build NSIS e, se o bundler o puser noutro lugar, mudar o hook, o mapeamento e o `verify-windows.ps1` juntos. Conferir também que o NSIS que o bundler baixa tem `ExecShellWait` (NSIS 3.03 ou mais novo).
   - `src-tauri/tauri.bundle-windows.conf.json.in`: `bundle.resources: {"@REDIST@": "vc_redist.x64.exe"}` e `bundle.windows.nsis.installerHooks: "windows/hooks.nsh"`;
   - `scripts/release/stage-windows.ps1 OUT`:
@@ -400,7 +400,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
     - escreve `OUT/tauri.bundle-windows.conf.json` a partir do modelo, com o caminho do arquivo baixado, e imprime o caminho dele (como o `stage-bundle.sh` do Mac);
   - `scripts/release/verify-windows.ps1 INSTALLER`;
   - `scripts/release/nsis-hook.test.ts`.
-- **Uma instância só** (Linux e Windows; no Mac o LaunchServices já faz isso). Fechar a janela esconde o Linea na bandeja; quem o abre de novo pelo menu ou pelo atalho, e no GNOME sem bandeja não há outro jeito, abriria hoje um segundo Linea, com a mesma fila gravada por dois processos e um deles vivo durante a atualização. `tauri-plugin-single-instance`, só no release: a segunda partida mostra a janela da primeira (`player::window::show_main`) e sai. O build `control` não o registra (os e2e abrem vários). Teste: `a_second_start_shows_the_first` (a função que o plugin chama) e, no `verify-windows.ps1` e no contêiner do Linux, duas partidas deixam um processo só.
+- **Uma instância só** (Linux e Windows; no Mac o LaunchServices já faz isso). Fechar a janela esconde o Linea na bandeja; quem o abre de novo pelo menu ou pelo atalho, e no GNOME sem bandeja não há outro jeito, abriria hoje um segundo Linea, com a mesma fila gravada por dois processos e um deles vivo durante a atualização. `tauri-plugin-single-instance`, só no release: a segunda partida mostra a janela da primeira (`player::window::show_main`) e sai. O build `control` não o registra (os e2e abrem vários, cada um na sua porta), nem um release com `LINEA_CONFIG_DIR` próprio (o app de quem o abre lado a lado, com a sua fila), nem o `tauri dev`: a regra é uma função testada, `one_instance(control, dev, own_config)`. Teste: `a_second_start_shows_the_first` (a função que o plugin chama) e, no `verify-windows.ps1` e no contêiner do Linux, duas partidas deixam um processo só.
 - **Modify:** `.github/workflows/package.yml` (job `package-windows`, `windows-2025`, com `bunx tauri build --bundles nsis --config "$(pwsh scripts/release/stage-windows.ps1 $RUNNER_TEMP/stage)"`).
 
 - [ ] **Step 1: Testes que falham:**
@@ -642,7 +642,7 @@ O app instalado se atualiza sozinho pelo GitHub Releases. Nenhum pacote leva a C
 - **Modify:**
   - `scripts/headless/run-linux.sh`: o `LINEA_HEADLESS_ONLY=1` que já existe prepara o ambiente e roda o comando sem subir o app; falta só ele não exigir `target/debug/linea` nesse caso (o `update-e2e-linux` só monta AppImages). Não se cria outra variável. O teste novo fica em `run-linux.test.ts`;
   - `.github/workflows/package.yml`:
-    - `update-e2e-linux` (`ubuntu-22.04`): `LINEA_HEADLESS_ONLY=1 LINEA_E2E_UPDATE=1 sh scripts/headless/run-linux.sh "bun test tests/e2e/update.e2e.test.ts"`;
+    - `update-e2e-linux` (`ubuntu-24.04`): `LINEA_HEADLESS_ONLY=1 LINEA_E2E_UPDATE=1 sh scripts/headless/run-linux.sh "bun test tests/e2e/update.e2e.test.ts"`;
     - `update-e2e-windows` (`windows-2025`) e `update-e2e-macos` (`macos-15`): `LINEA_ALLOW_WINDOWS=1 LINEA_E2E_UPDATE=1 bun test tests/e2e/update.e2e.test.ts`, direto no runner do GitHub, que é descartável e não é a máquina de ninguém;
     - os de Linux e Windows: em PR com filtro de caminho (`src-tauri/src/update.rs`, `src-tauri/src/app_exit.rs`, `scripts/release/**`, `tests/release/**`, `tests/e2e/update.e2e.test.ts`, `src-tauri/tauri*.json*`) e reutilizáveis;
     - o de Mac: em PR com o mesmo filtro e por `workflow_dispatch`; não roda em tag, para não pôr um segundo job na fila de Macs;
@@ -750,21 +750,18 @@ Esta task só começa quando o dono tiver a conta Apple Developer e os segredos 
 6. `requireSignedVersion`, e nenhuma chave de mentira no repo (Task 5).
 7. O ensaio do release dentro do PR, sem publicar (Task 6).
 
-**Para o dono decidir: a base do Linux (decisão 6).** A decisão diz Ubuntu 22.04. Três fatos novos, conferidos em 24/12:
+**A base do Linux (decisão 6): o dono escolheu a opção A em 2026-12-24.** A decisão dizia Ubuntu 22.04. Três fatos novos, conferidos em 24/12:
 - o WebKitGTK do 22.04 parou na 2.50.4, de janeiro de 2026; o do 24.04 está na 2.52.6 e teve correção de segurança em agosto (`api.launchpad.net`, `webkit2gtk`). O AppImage leva o WebKitGTK de onde foi montado, e agora é nele que rodam a página do YouTube Music e a entrada na conta do Google;
 - o Linea foi medido na 2.52 (`ytmusic/native.rs`), nunca na 2.50;
 - o GitHub tira a máquina `ubuntu-22.04` em 17/04/2027, com cortes desde 23/03 (`actions/runner-images#14254`).
 
 | Opção | Ganha | Perde |
 |---|---|---|
-| **A. Os dois pacotes no 24.04** (recomendada) | WebKitGTK corrigido e medido; máquina do GitHub com vida longa | Ubuntu 22.04, Debian 12 e outros com glibc anterior à 2.39 |
+| **A. Os dois pacotes no 24.04** (escolhida) | WebKitGTK corrigido e medido; máquina do GitHub com vida longa | Ubuntu 22.04, Debian 12 e outros com glibc anterior à 2.39 |
 | **B. AppImage no 24.04, `.deb` no 22.04** | o `.deb` ainda abre no 22.04, com o WebKitGTK do sistema | duas bases para manter; o 22.04 fica com a 2.50.4, não medida |
 | **C. Os dois no 22.04, num contêiner** | o maior alcance, como decidido | o AppImage leva um WebKitGTK sem correção há 11 meses a todos os usuários dele |
 
-Até a resposta, a Task 3 não fecha: a imagem de base é um parâmetro só (`LINEA_LINUX_BASE`, no job e no Dockerfile de montagem), e o resto dela não depende da escolha. As outras tasks não esperam.
-
 **O que depende do dono, e quando:**
-- a base do Linux (acima): para fechar a Task 3;
 - a chave do atualizador e os dois segredos (decisão 4): para a primeira release, não para o código;
 - a variável do repo `LINEA_MAC_SIGNING=adhoc`: para a primeira tag;
 - o clique do UAC na VM sem o runtime (Task 4, Step 4) e o "Abrir assim mesmo" no Mac (Task 7, Step 3): antes da primeira release.
@@ -786,7 +783,7 @@ Todas decididas pelo dono em 2026-12-14.
 3. **Canal: `latest.json` estático no GitHub Releases, sem canal beta.** _Decidida pelo dono em 2026-12-14._ Toda versão que deve chegar aos usuários é uma release normal (a versão `0.x` e o texto dizem "beta"); pré-releases e rascunhos nunca chegam ao updater.
 4. **Chave do updater: par novo, gerado pelo dono.** _Decidida pelo dono em 2026-12-14._ O dono gera o par no Mac dele (`bunx tauri signer generate -w <arquivo>`), põe a privada e a senha nos segredos do repo (`TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), guarda uma cópia off-line e passa a pública para o teste da Task 5. A chave do repo arquivado não é reaproveitada.
 5. **Windows: NSIS por usuário, com o runtime do Visual C++ só quando falta.** _Decidida pelo dono em 2026-12-14._ O instalador leva o `vc_redist.x64.exe` e o roda só quando falta algum dos DLLs do Visual C++ da lista (Global Constraints, "Windows") no `System32` de 64 bits; só nesse caso aparece o UAC. Uma máquina que já tem o runtime nunca vê UAC, nem na instalação nem nas atualizações.
-6. **Linux: `.deb` e AppImage, montados no Ubuntu 22.04.** _Decidida pelo dono em 2026-12-14; a base está em revisão desde 2026-12-24 (ver a emenda)._ Sem `.rpm`, Flatpak ou Snap no beta. O AppImage leva o GStreamer (`bundleMediaFramework`) e se atualiza sozinho; o `.deb` declara os codecs e só avisa da versão nova. A licença do FFmpeg embutido é conferida na Task 3 e registrada no `THIRD_PARTY.md`.
+6. **Linux: `.deb` e AppImage, montados no Ubuntu 24.04.** _Decidida pelo dono em 2026-12-14 (com 22.04) e revista por ele em 2026-12-24: o WebKitGTK do 22.04 não recebe mais correção (ver a emenda)._ Ubuntu 22.04 e Debian 12 ficam de fora. Sem `.rpm`, Flatpak ou Snap no beta. O AppImage leva o GStreamer (`bundleMediaFramework`) e se atualiza sozinho; o `.deb` declara os codecs e só avisa da versão nova. A licença do FFmpeg embutido é conferida na Task 3 e registrada no `THIRD_PARTY.md`.
 7. **CrispASR do Mac: dentro do `.app`.** _Decidida pelo dono em 2026-12-14._ Assinado pelo bundler junto com o app (e notarizado no caminho B); o tamanho é medido na Task 2.
 8. **Mac: só Apple Silicon, macOS 15 ou mais novo.** _Decidida pelo dono em 2026-12-14._ Alvo `aarch64-apple-darwin`, `minimumSystemVersion` `15.0`.
 9. **Homebrew: só depois da conta Apple.** _Decidida pelo dono em 2026-12-14._ Fica fora deste plano; entra depois da Task 8, com o app notarizado.
