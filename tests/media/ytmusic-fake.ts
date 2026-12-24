@@ -122,11 +122,12 @@ function songRow(video: PageVideo, origin: string): unknown {
 function listCard(list: PageList, origin: string): unknown {
   const plays = { watchPlaylistEndpoint: { playlistId: list.id } };
   const page = list.kind === "album" ? "MUSIC_PAGE_TYPE_ALBUM" : "MUSIC_PAGE_TYPE_PLAYLIST";
+  // A person's playlist has its owner's name under it (`noisyShelves`), which stays in the page.
   const opens = { browseEndpoint: { browseId: `page-of-${list.id}`, browseEndpointContextSupportedConfigs: { browseEndpointContextMusicConfig: { pageType: page } } } };
   return {
     musicTwoRowItemRenderer: {
       title: text(list.title),
-      subtitle: text("Linea E2E"),
+      ...(list.kind === "playlist" ? {} : { subtitle: text("Linea E2E") }),
       navigationEndpoint: list.kind === "mix" ? plays : opens,
       thumbnailRenderer: pictureOf(byId(list.videoIds[0])!, origin),
       ...(list.kind === "mix" ? {} : { thumbnailOverlay: overlayOf(plays) }),
@@ -145,12 +146,17 @@ export function homeShelves(signedIn: boolean, origin: string): { header: unknow
   return shelves;
 }
 
-/** The same shelves as the page gets them: with tracking, and the account's name and picture in the first header. */
+/** The same shelves as the page gets them: with tracking, the account's name and picture in the first header, and
+ *  its name again under a playlist of its own. */
 function noisyShelves(signedIn: boolean, origin: string): unknown[] {
   return homeShelves(signedIn, origin).map((shelf, index) => {
     const header = (shelf.header as { musicCarouselShelfBasicHeaderRenderer: object }).musicCarouselShelfBasicHeaderRenderer;
     const account = signedIn && index === 0 ? { strapline: text(ACCOUNT_NAME), thumbnail: { musicThumbnailRenderer: { thumbnail: { thumbnails: [{ url: `${origin}/account.png` }] } } } } : {};
-    return { ...shelf, header: { musicCarouselShelfBasicHeaderRenderer: { ...header, ...account, trackingParams: "tracking" } }, trackingParams: "tracking", itemSize: "COLLECTION_STYLE_ITEM_SIZE_MEDIUM" };
+    const contents = shelf.contents.map((card) => {
+      const two = (card as { musicTwoRowItemRenderer?: { subtitle?: unknown } }).musicTwoRowItemRenderer;
+      return two && !two.subtitle ? { musicTwoRowItemRenderer: { ...two, subtitle: { runs: [{ text: ACCOUNT_NAME }, { text: " • " }, { text: "3 músicas" }] } } } : card;
+    });
+    return { ...shelf, contents, header: { musicCarouselShelfBasicHeaderRenderer: { ...header, ...account, trackingParams: "tracking" } }, trackingParams: "tracking", itemSize: "COLLECTION_STYLE_ITEM_SIZE_MEDIUM" };
   });
 }
 

@@ -93,7 +93,7 @@ pub struct Reading {
     pub failure: Option<Failure>,
 }
 
-/// How long a song may buffer before it is not coming, with a network and with none.
+/// How long a song may buffer, or an ad take to start, before it is not coming, with a network and with none.
 const STALLED_MS: u64 = 20_000;
 const STALLED_OFFLINE_MS: u64 = 2_000;
 /// How long a page may take to have a player: 26 s was the slowest opening measured, on Windows, the first time.
@@ -152,7 +152,8 @@ impl Reader {
     fn failure(&mut self, page: &Snapshot, now_ms: u64) -> Option<Failure> {
         let waiting = match &page.song {
             _ if !page.ready => Some(Waiting::NoPlayer),
-            Some(song) if state(song.state) == ReportedState::Buffering && !song.ad => Some(Waiting::Buffering { load_id: song.load_id }),
+            // The page says "unstarted" of an ad only until its media first plays.
+            Some(song) if state(song.state) == if song.ad { ReportedState::Unstarted } else { ReportedState::Buffering } => Some(Waiting::Buffering { load_id: song.load_id }),
             _ => None,
         };
         let since = match self.waiting {
@@ -167,7 +168,8 @@ impl Reader {
             (_, Some(_)) if !page.online => Some(Failure::Offline),
             (_, Some(Again::Replaced)) => Some(Failure::Changed),
             (_, Some(Again::Refused)) => Some(Failure::Refused),
-            // The player has its own rule for a load that never starts (`UNSTARTED_LIMIT_MS`).
+            // The player has its own rule for a load that never starts (`UNSTARTED_LIMIT_MS`), but not over an ad.
+            (_, Some(Again::Stopped)) if page.song.as_ref().is_some_and(|song| song.ad) => Some(Failure::Changed),
             _ => None,
         }
     }
@@ -324,6 +326,9 @@ pub(super) mod tests {
             assert_eq!(reading.failure, failure, "{gave_up:?}, online: {online}");
             assert_eq!(reading.report.unwrap().error, None);
         }
+        // The player's rule for a load that never starts does not count over an ad.
+        let ad = with(|page, song| (page.gave_up, song.ad, song.state) = (Some(Again::Stopped), true, -1));
+        assert_eq!(Reader::default().read(&ad, 0).failure, Some(Failure::Changed));
         assert_eq!([Failure::Offline, Failure::Changed, Failure::Refused].map(Failure::reason), ["ytmusic-offline", "ytmusic-changed", "ytmusic-refused"]);
     }
 
@@ -339,6 +344,7 @@ pub(super) mod tests {
         assert_eq!(fails(&buffers(true)), Some((STALLED_MS, Failure::Offline)));
         assert_eq!(fails(&buffers(false)), Some((STALLED_OFFLINE_MS, Failure::Offline)));
         assert_eq!(fails(&with(|page, song| (page.online, song.state, song.ad) = (false, 3, true))), None, "an ad's buffering is the ad's");
+        assert_eq!(fails(&with(|_, song| (song.state, song.ad) = (-1, true))), Some((STALLED_MS, Failure::Offline)), "an ad that never comes");
         for state in [-1, 0, 1, 2, 5] {
             assert_eq!(fails(&with(|page, song| (page.online, song.state) = (false, state))), None, "{state}: what is there plays on");
         }
