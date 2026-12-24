@@ -3072,6 +3072,31 @@ fn failed_for(reason: &str) -> PlayerStatus {
     PlayerStatus::Failed { reason: reason.into() }
 }
 
+/// What the engine asks before it takes a silent page for a dead one.
+#[test]
+fn the_song_is_wanted_playing_from_the_play_to_the_pause_its_end_or_a_failure() {
+    let rig = Rig::new(queue_of(&["a"]));
+    assert!(!rig.player.plays());
+    rig.player.show();
+    rig.player.frame_ready(rig.player.state().session);
+    assert!(!rig.player.plays(), "cued where it was left");
+    rig.player.act(PlaybackAction::Play, T);
+    assert!(rig.player.plays(), "before it sounds");
+    rig.player.act(PlaybackAction::Pause, T);
+    assert!(!rig.player.plays());
+    let rig = playing(&["a"], 0);
+    assert!(rig.player.plays());
+    rig.at(T + 5_000);
+    rig.report(report("a", ReportedState::Paused, 5_000, T + 5_000));
+    assert!(!rig.player.plays(), "paused by the page itself");
+    let rig = playing(&["a"], 0);
+    rig.report(report("a", ReportedState::Ended, 200_000, T));
+    assert!(!rig.player.plays());
+    let rig = playing(&["a"], 0);
+    rig.player.fail(Some(rig.last_id()), "ytmusic-crashed");
+    assert!(!rig.player.plays());
+}
+
 #[test]
 fn an_engine_that_fails_stops_the_song_where_it_last_was_and_a_play_goes_on_from_there() {
     let rig = playing(&["a", "b"], 0);

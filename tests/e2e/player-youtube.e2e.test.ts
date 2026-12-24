@@ -28,6 +28,7 @@ import { join, resolve } from "node:path";
 import { run } from "../../tools/linea-ctl";
 import { playerLayout, type Rect } from "../../src/player/layout";
 import { okWith } from "./ctl-ok";
+import { type Kept, keptApart } from "./kept-apart";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
 const ctl = (...argv: string[]) => run(argv, { port });
@@ -108,7 +109,7 @@ const os = process.platform;
 /** The value of an expression in the YouTube Music page, and where the page is in the window; `null` with no page. */
 const page = async <T>(expression: string) => {
   const { code, output } = await ctl("player", "page", expression);
-  return code === 0 ? (output as { value: T; at: Rect }) : null;
+  return code === 0 ? (output as { value: T; at: Rect; kept: Kept }) : null;
 };
 /** The page's own player, read in the page every 250 ms: raw, before `page.js` decides anything. */
 const RECORDER = `(() => {
@@ -123,6 +124,22 @@ const RECORDER = `(() => {
   return true;
 })()`;
 const snaps = async () => (await page<Snap[]>("window.__e2eSnaps ?? []"))?.value ?? [];
+const inAd = async () => (await page<boolean>("window.__linea?.snapshot().song?.ad === true"))?.value === true;
+/** `until` of the song: an ad plays whole whenever YouTube puts one, and its time is not the song's. */
+async function untilApartFromAds(condition: () => Promise<boolean>, timeoutMs = HANG): Promise<boolean> {
+  let [songMs, adsMs, last] = [0, 0, Date.now()];
+  while (songMs < timeoutMs && adsMs < ADS_MS) {
+    if (await condition()) return true;
+    await Bun.sleep(100);
+    const [ad, now] = [await inAd(), Date.now()];
+    if (ad) adsMs += now - last;
+    else songMs += now - last;
+    last = now;
+  }
+  return false;
+}
+/** The song asked for is what sounds: no ad, and the app says it plays. */
+const sounding = async () => (await state()).player?.status.status === "playing" && (await snaps()).at(-1)?.[1] === 1 && !(await inAd());
 
 /** The app's state every 200 ms from `t0` on, in the background, so the moments `found` and
  *  `corrected` arrive are seen whatever step runs meanwhile: `[ms since t0, player status, lyrics status,
@@ -412,7 +429,7 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
       let last = played;
       while (Date.now() - played - adsMs < PLAYED_WITHIN_MS && adsMs < ADS_MS && at10 === null && failed === null) {
         recording ||= (await page<boolean>(RECORDER))?.value === true;
-        const ad = (await page<boolean>("window.__linea?.snapshot().song?.ad === true"))?.value === true;
+        const ad = await inAd();
         const now = Date.now();
         if (ad) adsMs += now - last;
         last = now;
@@ -437,6 +454,12 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
 
       // From here on, every check is collected and asserted at the very end, after every MEASURE line:
       // the Mac runs once, with its owner present, and one failed check must not lose the rest.
+
+      // YouTube's own page, and never with what the person's keeps: in their account, a test would play in their history.
+      await attempt("kept apart", async () => {
+        const kept = (await page("1"))?.kept ?? null;
+        check("the page keeps its things apart from the person's", keptApart(kept, process.env.LINEA_CONFIG_DIR), kept);
+      });
 
       // The position moves at the wall clock's pace (a sink that ignores the clock would run fast).
       await attempt("rate", async () => {
@@ -573,12 +596,13 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
         const from = (await state()).positionMs ?? 0;
         const reloaded = Date.now();
         await page("(setTimeout(() => location.reload(), 0), 1)");
-        const recorded = await until(async () => (await page<boolean>(RECORDER))?.value === true && (await snaps()).some((s) => s[1] === 1 && s[3] === VIDEO && !s[8]));
+        const recorded = await untilApartFromAds(async () => (await page<boolean>(RECORDER))?.value === true && (await snaps()).some((s) => s[1] === 1 && s[3] === VIDEO && !s[8]));
         const first = (await snaps()).find((s) => s[1] === 1 && s[3] === VIDEO && !s[8]);
-        log(`reload ${os}: at ${from} ms; playing again ${first ? first[0] - reloaded : null} ms later, at ${first ? Math.round(first[2] * 1000) : null} ms`);
+        log(`reload ${os}: at ${from} ms; playing again ${first ? first[0] - reloaded : null} ms later, at ${first ? Math.round(first[2] * 1000) : null} ms; ${JSON.stringify(timeline(await snaps(), reloaded))}`);
         check("after a reload the song goes on from where it was", recorded && first !== undefined && first[2] * 1000 > from - 2_000 && first[2] * 1000 < from + 5_000, first ?? null);
       });
       await attempt("pause", async () => {
+        expect(await untilApartFromAds(sounding)).toBe(true); // a pause waits for an ad's end
         const asked = Date.now();
         await ctlOk("action", "pause");
         check("it pauses", await until(async () => (await state()).player?.status.status === "paused", 5_000));
@@ -592,14 +616,15 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
       await attempt("the end of the queue", async () => {
         // Linea's queue ends here (no similar songs), and the page has a queue of its own to go on with.
         await ctlOk("player", "autoplay", "off");
+        expect(await untilApartFromAds(sounding)).toBe(true);
         const end = Math.max(...(await snaps()).filter((s) => s[3] === VIDEO).map((s) => s[4])) * 1000;
         await ctlOk("action", "seek", String(Math.round(end - 6_000)));
-        check("the song ends", await until(async () => (await snaps()).some((s) => s[1] === 0 && s[3] === VIDEO), 30_000));
+        check("the song ends", await untilApartFromAds(async () => (await snaps()).some((s) => s[1] === 0 && s[3] === VIDEO), 30_000));
         const from = (await snaps()).length;
         await Bun.sleep(8_000);
         const after = (await snaps()).slice(from);
         log(`queue end ${os}: ${JSON.stringify(timeline(after, after[0]?.[0] ?? 0))}`);
-        check("the page's own next song never sounds", !after.some((s) => s[1] === 1), after.filter((s) => s[1] === 1).slice(0, 3));
+        check("the page's own next song never sounds", !after.some((s) => s[1] === 1 && s[3] !== VIDEO), after.filter((s) => s[1] === 1).slice(0, 3));
         await ctlOk("player", "play", "0");
         check("it plays again from the start", await until(async () => (await state()).player?.status.status === "playing", 15_000));
       });

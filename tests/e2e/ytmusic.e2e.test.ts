@@ -19,6 +19,7 @@ import { startLrclibFake } from "../media/lrclib-fake";
 import { startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
 import { PAGE_CATALOG, type Sound, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
 import { okWith } from "./ctl-ok";
+import { type Kept, keptApart } from "./kept-apart";
 import { lineaE2ELyrics } from "./lyrics-fake";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
@@ -46,7 +47,7 @@ const evaluate = async (expression: string) => ((await ctl("eval", expression)).
 const page = async <T>(expression: string) => {
   const { code, output } = await ctl("player", "page", expression);
   if (code !== 0) throw new Error(`the page did not answer ${expression}: ${JSON.stringify(output)}`);
-  return output as { value: T; at: Box };
+  return output as { value: T; at: Box; kept: Kept };
 };
 
 async function until(condition: () => Promise<boolean>, timeoutMs = HANG): Promise<boolean> {
@@ -360,7 +361,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
 
   test("are_you_still_there_is_a_pause_that_play_answers", async () => {
     await reset();
-    await play("lineathere1");
+    await play("lineathere1", "lineaplay01");
     expect(await playerIs("playing")).toBe(true);
     expect(await playerIs("paused")).toBe(true);
     expect((await state()).positionMs!).toBeGreaterThan(3_500);
@@ -368,6 +369,11 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("action", "play");
     expect(await playerIs("playing")).toBe(true);
     expect(await until(async () => ((await state()).positionMs ?? 0) > 6_000)).toBe(true);
+    // Answered: the song after it is not paused again.
+    await ctlOk("action", "next");
+    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    expect(await until(async () => ((await state()).positionMs ?? 0) > 3_000)).toBe(true);
+    expect((await state()).player?.status.status).toBe("playing");
   }, TEST_LIMIT);
 
   test("with_the_network_gone_linea_says_so_and_goes_on_from_there_once_it_is_back", async () => {
@@ -417,6 +423,48 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       expect(ytmusic!.openings()).toBe(before + 1);
     }, TEST_LIMIT);
   }
+
+  // With nothing playing the system may stop the page's process, or take it: nobody is told, and the song stays.
+  for (const [name, end] of [
+    ["hangs", () => page("(setTimeout(() => { for (;;); }, 0), 1)")],
+    ["dies", () => ctlOk("player", "crash")],
+  ] as const) {
+    test(`a_page_that_${name}_with_its_song_paused_comes_back_for_the_play`, async () => {
+      await reset();
+      await play("lineaplay01");
+      expect(await until(async () => ((await state()).positionMs ?? 0) > 3_000)).toBe(true);
+      await ctlOk("action", "pause");
+      expect(await playerIs("paused", "lineaplay01")).toBe(true);
+      const { positionMs } = await state();
+      const before = ytmusic!.openings();
+      await end();
+      for (const from = Date.now(); Date.now() - from < 14_000; await Bun.sleep(500)) {
+        const now = await state();
+        expect([now.player!.status.status, now.positionMs, now.nowPlaying?.videoId]).toEqual(["paused", positionMs, "lineaplay01"]);
+      }
+      await ctlOk("action", "play");
+      expect(await goesOnFrom(positionMs!)).toBe(true);
+      expect(await until(inPlace)).toBe(true);
+      expect(ytmusic!.openings()).toBe(before + 1);
+      expect(oneAtATime()).toBe(true);
+    }, TEST_LIMIT);
+  }
+
+  test("a_page_that_slept_with_its_song_paused_wakes_up_and_plays_on", async () => {
+    await reset();
+    await play("lineaplay01");
+    expect(await until(async () => ((await state()).positionMs ?? 0) > 3_000)).toBe(true);
+    await ctlOk("action", "pause");
+    expect(await playerIs("paused", "lineaplay01")).toBe(true);
+    const { positionMs } = await state();
+    const before = ytmusic!.openings();
+    await page("(setTimeout(() => { for (const until = Date.now() + 14_000; Date.now() < until; ); }, 0), 1)");
+    await Bun.sleep(12_000); // past the 10 s that are the end of a page with its song playing
+    expect((await state()).player!.status.status).toBe("paused");
+    await ctlOk("action", "play");
+    expect(await goesOnFrom(positionMs!)).toBe(true);
+    expect(ytmusic!.openings()).toBe(before);
+  }, TEST_LIMIT);
 
   test("a_page_the_system_opens_again_goes_on_with_the_song_by_itself", async () => {
     await reset();
@@ -498,6 +546,13 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await evaluate("(window.__looks.disconnect(), String(window.__nothing))")).toBe("0");
   }, TEST_LIMIT);
 
+  test("the_page_keeps_nothing_with_what_the_persons_keeps", async () => {
+    await reset();
+    expect(await until(async () => (await ctl("player", "page", "1")).code === 0)).toBe(true);
+    const { kept } = await page("1");
+    expect([kept, keptApart(kept, process.env.LINEA_CONFIG_DIR)]).toEqual([kept, true]);
+  }, TEST_LIMIT);
+
   test("out_of_sight_the_page_still_draws_and_gives_the_homes_next_shelves", async () => {
     await reset();
     await play("lineasong01");
@@ -547,7 +602,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       console.log("MEASURE system session", process.platform, JSON.stringify([...new Set(shown.map((one) => JSON.stringify(one, ["source", "artist", "title", "album"])))]));
       expect([...seen.sources]).toEqual(["linea:youtube"]);
       expect(seen.statuses).not.toContain("paused");
-      expect([...names].sort()).toEqual([`Linea E2E${OWN_MARK}`, `Linea advertiser${OWN_MARK}`]);
+      expect([...names]).toEqual(expect.arrayContaining([`Linea advertiser${OWN_MARK}`, `Linea E2E${OWN_MARK}`]));
+      expect([...names].filter((name) => !name.endsWith(OWN_MARK))).toEqual([]);
     } finally {
       probe.kill();
       ytmusic!.options.real = false;

@@ -26,7 +26,7 @@ use tokio::sync::mpsc;
 use crate::player::frame::{FrameApi, FrameServer};
 use crate::player::store;
 use crate::player::window::WindowWatch;
-use crate::ytmusic::{Engine, Site};
+use crate::ytmusic::{Engine, Site, Storage};
 
 pub const STATE_EVENT: &str = "linea://state";
 /// The player's commands to the frame, emitted only to `main`.
@@ -83,38 +83,46 @@ impl PlayerEnds {
     /// Release builds: YouTube's.
     #[cfg(not(feature = "control"))]
     fn of_process() -> std::io::Result<Self> {
-        Ok(Self::youtube())
+        Ok(Self::youtube(Storage::of(own_config().as_deref())))
     }
 
     /// Control builds: `LINEA_YT_FAKE`, `LINEA_YTMUSIC_URL` and `LINEA_INNERTUBE_URL`, read once.
     #[cfg(feature = "control")]
     fn of_process() -> std::io::Result<Self> {
         let env = |name: &str| std::env::var(name).ok();
-        Self::from_env(env("LINEA_YT_FAKE").as_deref(), env("LINEA_YTMUSIC_URL").as_deref(), env("LINEA_INNERTUBE_URL").as_deref()).map_err(std::io::Error::other)
+        Self::from_env(env("LINEA_YT_FAKE").as_deref(), env("LINEA_YTMUSIC_URL").as_deref(), env("LINEA_INNERTUBE_URL").as_deref(), Storage::of(own_config().as_deref())).map_err(std::io::Error::other)
     }
 
     #[cfg(any(test, not(feature = "control")))]
-    fn youtube() -> Self {
-        Self { plays: Plays::Page(Site { origin: YOUTUBE_MUSIC_BASE_URL.to_string(), forgets: false }), search: YOUTUBE_MUSIC_BASE_URL.to_string(), sync_search: YOUTUBE_BASE_URL.to_string() }
+    fn youtube(storage: Storage) -> Self {
+        Self { plays: Plays::Page(Site { origin: YOUTUBE_MUSIC_BASE_URL.to_string(), storage }), search: YOUTUBE_MUSIC_BASE_URL.to_string(), sync_search: YOUTUBE_BASE_URL.to_string() }
     }
 
-    /// `fake` exactly `1` runs the frame with its fake player, and a non-empty `page` the page from there, which then
-    /// keeps nothing; both at once would be two players. A non-empty `search` replaces both searches' base (the
+    /// `fake` exactly `1` runs the frame with its fake player, and a non-empty `page` the page from there, never with
+    /// what the person's keeps; both at once would be two players. A non-empty `search` replaces both searches' base (the
     /// tests' fakes answer the 🔍; the sync searches only with `LINEA_SYNC_OFFLINE=0`, which no
     /// fake-based run sets).
     #[cfg(feature = "control")]
-    pub fn from_env(fake: Option<&str>, page: Option<&str>, search: Option<&str>) -> Result<Self, &'static str> {
+    pub fn from_env(fake: Option<&str>, page: Option<&str>, search: Option<&str>, storage: Storage) -> Result<Self, &'static str> {
         let origin = provider_base_url(page, YOUTUBE_MUSIC_BASE_URL);
-        let forgets = origin != YOUTUBE_MUSIC_BASE_URL;
-        if fake == Some("1") && forgets {
+        let elsewhere = origin != YOUTUBE_MUSIC_BASE_URL;
+        if fake == Some("1") && elsewhere {
             return Err("LINEA_YT_FAKE and LINEA_YTMUSIC_URL are two players: only one of them");
         }
+        if elsewhere && storage == Storage::Person {
+            return Err("LINEA_YTMUSIC_URL needs a LINEA_CONFIG_DIR of its own: the page would keep its things with the person's");
+        }
         Ok(Self {
-            plays: if fake == Some("1") { Plays::Frame(FrameApi::Fake) } else { Plays::Page(Site { origin, forgets }) },
+            plays: if fake == Some("1") { Plays::Frame(FrameApi::Fake) } else { Plays::Page(Site { origin, storage }) },
             search: provider_base_url(search, YOUTUBE_MUSIC_BASE_URL),
             sync_search: provider_base_url(search, YOUTUBE_BASE_URL),
         })
     }
+}
+
+/// `$LINEA_CONFIG_DIR`, when this app was given a config of its own.
+fn own_config() -> Option<std::path::PathBuf> {
+    std::env::var_os("LINEA_CONFIG_DIR").map(Into::into)
 }
 
 /// The player's commands: `Show` shows the window; the rest go to the `engine`, or with none to the page of `main`,
@@ -521,16 +529,19 @@ mod tests {
     #[cfg(feature = "control")]
     #[test]
     fn the_player_ends_come_from_the_control_variables() {
-        let page = |origin: &str, forgets: bool| Plays::Page(Site { origin: origin.into(), forgets });
-        let ends = PlayerEnds::from_env(None, None, None).unwrap();
-        assert_eq!((ends.plays, ends.search.as_str(), ends.sync_search.as_str()), (page("https://music.youtube.com", false), YOUTUBE_MUSIC_BASE_URL, YOUTUBE_BASE_URL));
+        let apart = || Storage::of(Some(std::path::Path::new("/tmp/a-run")));
+        let page = |origin: &str, storage: Storage| Plays::Page(Site { origin: origin.into(), storage });
+        let ends = PlayerEnds::from_env(None, None, None, Storage::Person).unwrap();
+        assert_eq!((ends.plays, ends.search.as_str(), ends.sync_search.as_str()), (page("https://music.youtube.com", Storage::Person), YOUTUBE_MUSIC_BASE_URL, YOUTUBE_BASE_URL));
         for other in ["", "0", "true", " 1"] {
-            assert_eq!(PlayerEnds::from_env(Some(other), Some(""), None).unwrap().plays, page("https://music.youtube.com", false), "{other:?}");
+            assert_eq!(PlayerEnds::from_env(Some(other), Some(""), None, Storage::Person).unwrap().plays, page("https://music.youtube.com", Storage::Person), "{other:?}");
         }
-        assert_eq!(PlayerEnds::from_env(None, Some("http://127.0.0.1:17915/"), None).unwrap().plays, page("http://127.0.0.1:17915", true));
-        let ends = PlayerEnds::from_env(Some("1"), None, Some("http://127.0.0.1:17914/")).unwrap();
+        assert_eq!(PlayerEnds::from_env(None, Some("http://127.0.0.1:17915/"), None, apart()).unwrap().plays, page("http://127.0.0.1:17915", apart()));
+        assert_eq!(PlayerEnds::from_env(None, None, None, apart()).unwrap().plays, page("https://music.youtube.com", apart()), "YouTube's own page, in a script's app");
+        assert!(PlayerEnds::from_env(None, Some("http://127.0.0.1:17915"), None, Storage::Person).is_err(), "a fake page among the person's things");
+        let ends = PlayerEnds::from_env(Some("1"), None, Some("http://127.0.0.1:17914/"), apart()).unwrap();
         assert_eq!((ends.plays, ends.search.as_str(), ends.sync_search.as_str()), (Plays::Frame(FrameApi::Fake), "http://127.0.0.1:17914", "http://127.0.0.1:17914"));
-        assert!(PlayerEnds::from_env(Some("1"), Some("http://127.0.0.1:17915"), None).is_err(), "never two players");
+        assert!(PlayerEnds::from_env(Some("1"), Some("http://127.0.0.1:17915"), None, apart()).is_err(), "never two players");
     }
 
     /// The fake player's ends make a fake frame, and `player_config` says so; the page's make none.
@@ -539,7 +550,7 @@ mod tests {
     fn the_fake_ends_serve_the_fake_frame() {
         use crate::player::commands::config_of;
         let dir = tempfile::tempdir().unwrap();
-        let ends = PlayerEnds::from_env(Some("1"), None, None).unwrap();
+        let ends = PlayerEnds::from_env(Some("1"), None, None, Storage::Person).unwrap();
         let context = AppContext::assemble(Arc::new(|_| {}), dir.path().join("queue.json"), dir.path().join("youtube-api-key"), None, ends).expect("the context");
         assert!(config_of(&context).expect("a frame").fake);
         assert_eq!(config_of(&context_in(dir.path())), None);
@@ -560,7 +571,7 @@ mod tests {
     /// The app's context over the files in `dir`, with no system source and a sink that drops every
     /// command.
     fn context_in(dir: &Path) -> AppContext {
-        AppContext::assemble(Arc::new(|_| {}), dir.join("queue.json"), dir.join("youtube-api-key"), None, PlayerEnds::youtube()).expect("the context")
+        AppContext::assemble(Arc::new(|_| {}), dir.join("queue.json"), dir.join("youtube-api-key"), None, PlayerEnds::youtube(Storage::Person)).expect("the context")
     }
 
     /// An older build's Data API key, saved in the config dir, is deleted at startup, and nothing
@@ -676,7 +687,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let system = Arc::new(SystemPlayer::default());
         let source: Arc<dyn NowPlayingSource> = system.clone();
-        let context = AppContext::assemble(Arc::new(|_| {}), dir.path().join("queue.json"), dir.path().join("youtube-api-key"), Some(source), PlayerEnds::youtube())
+        let context = AppContext::assemble(Arc::new(|_| {}), dir.path().join("queue.json"), dir.path().join("youtube-api-key"), Some(source), PlayerEnds::youtube(Storage::Person))
             .expect("the context");
         let play_system = || *system.playing.lock().unwrap() = true;
         let pauses = || system.acted.lock().unwrap().iter().filter(|action| **action == PlaybackAction::Pause).count();
@@ -798,7 +809,7 @@ mod tests {
     fn the_frame_refuses_other_parents() {
         use std::io::{Read, Write};
         let dir = tempfile::tempdir().unwrap();
-        let ends = PlayerEnds { plays: Plays::Frame(FrameApi::YouTube), ..PlayerEnds::youtube() };
+        let ends = PlayerEnds { plays: Plays::Frame(FrameApi::YouTube), ..PlayerEnds::youtube(Storage::Person) };
         let context = AppContext::assemble(Arc::new(|_| {}), dir.path().join("queue.json"), dir.path().join("youtube-api-key"), None, ends).expect("the context");
         let frame = context.frame.as_ref().expect("a frame");
         let port = frame.port();
@@ -864,7 +875,7 @@ mod tests {
             dir.path().join("queue.json"),
             dir.path().join("youtube-api-key"),
             None,
-            PlayerEnds::youtube(),
+            PlayerEnds::youtube(Storage::Person),
         )
         .expect("the context");
         next.player.show();

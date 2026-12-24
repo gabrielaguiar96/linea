@@ -91,6 +91,7 @@ pub fn run() {
         .on_window_event(|window, event| {
             pointer::note_resize(window, event);
             window::hide_on_close(window, event);
+            player::window::note_focus(window, event);
         })
         .setup(|app| {
             // The player's sink needs the handle, and everything after counts on the context and

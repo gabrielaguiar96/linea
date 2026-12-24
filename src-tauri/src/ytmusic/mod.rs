@@ -8,6 +8,7 @@ mod place;
 pub mod process;
 mod radio;
 mod reading;
+pub mod storage;
 
 use std::time::{Duration, Instant};
 
@@ -22,6 +23,7 @@ use crate::player::window::Links;
 use driver::{Driver, Effect, Event, Now, READ_MS};
 use place::Bounds;
 pub use place::Rect;
+pub use storage::Storage;
 
 /// What runs at the start of every document of the page, after `window.__LINEA_ORIGIN` is set: the song's rules and
 /// the page's script, in one function, so that nothing but `window.__linea` is left in the page.
@@ -46,8 +48,7 @@ const READ: &str = "JSON.stringify(window.__linea ? window.__linea.snapshot() : 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Site {
     pub origin: String,
-    /// The page keeps nothing: neither what it had before nor what it is given.
-    pub forgets: bool,
+    pub storage: Storage,
 }
 
 /// The page's one owner. It is dropped by nobody: it lives as long as the app.
@@ -85,6 +86,11 @@ impl Engine {
     /// A song is about to be asked for: the page opens now, if it is not there.
     pub fn prepare(&self) {
         self.event(Event::Prepare);
+    }
+
+    /// Linea's window is in view again: a page that slept, or went, with its song paused is woken up for it.
+    pub fn seen(&self) {
+        self.event(Event::Seen);
     }
 
     /// The process of a webview of the app is gone (macOS).
@@ -210,7 +216,7 @@ impl Worker {
             if matches!(event, Event::Tick | Event::Place(_)) {
                 self.scale = app.get_window("main").and_then(|window| window.scale_factor().ok()).unwrap_or(self.scale);
             }
-            let now = Now { ms: u64::try_from(born.elapsed().as_millis()).unwrap_or(u64::MAX), awaits: context.player.awaits(), scale: self.scale };
+            let now = Now { ms: u64::try_from(born.elapsed().as_millis()).unwrap_or(u64::MAX), wall_ms: linea_core::playback::now_ms(), plays: context.player.plays(), awaits: context.player.awaits(), scale: self.scale };
             self.times.event(&event);
             for effect in self.driver.on(event, now) {
                 self.times.effect(&effect);
@@ -226,7 +232,10 @@ impl Worker {
                     tracing::warn!(%error, "the YouTube Music page did not open");
                 }
             }
-            Effect::Close => self.close(),
+            Effect::Close => {
+                tracing::info!("the YouTube Music page closes");
+                self.close();
+            }
             Effect::Read(turn) => {
                 let (tx, answer) = oneshot::channel();
                 self.eval(READ.into(), tx);
@@ -304,7 +313,6 @@ impl Worker {
             .transparent(true)
             // The person may be typing in Linea's search.
             .focused(false)
-            .incognito(self.site.forgets && !cfg!(windows))
             .on_new_window(Links::hook(&self.app))
             // Only of the page itself, never of a frame in it (`on_navigation` does not tell them apart).
             .on_page_load(move |_, load| {
@@ -317,10 +325,7 @@ impl Worker {
             Some(agent) => builder.user_agent(&agent),
             None => builder,
         };
-        // An incognito WebView2 tells the system nothing of what it plays, and what it tells is to be tested: the page
-        // forgets with its folder there.
-        #[cfg(windows)]
-        let builder = if self.site.forgets { builder.data_directory(linea_core::cache_root().join("youtube-music-page")) } else { builder };
+        let builder = self.site.storage.give(builder);
         let away = self.rect_at(None);
         let page = window.add_child(builder, away.position, away.size)?;
         let engine = self.engine.clone();

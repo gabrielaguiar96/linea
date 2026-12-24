@@ -52,6 +52,13 @@ describe("what the system shows as playing", () => {
   });
 });
 
+test("a_document_that_goes_asks_nobody", async () => {
+  const { window } = await openPage();
+  const goes = new Event("beforeunload", { cancelable: true });
+  expect(window.dispatchEvent(goes)).toBe(true);
+  expect(goes.defaultPrevented).toBe(false);
+});
+
 describe("a load", () => {
   test("it_plays_and_every_reading_names_it", async () => {
     const page = await openPage();
@@ -438,6 +445,25 @@ describe("play, pause, seek and stop", () => {
     await page.until("playing", playing);
     expect(page.last().song!.timeS).toBeWithin(4, 6);
     expect(loads(page)).toHaveLength(1);
+    // The play was the answer: the page does not go on asking in every song.
+    page.eval((l) => l.load(ONE, true, 0, 2));
+    await page.until("the next song", (s) => playing(s) && s.song!.videoId === ONE);
+    await page.run(5_000);
+    expect(playing(page.last())).toBe(true);
+  });
+
+  test("another_song_answers_are_you_still_there_as_well_and_the_page_never_answers_it_by_itself", async () => {
+    const page = await openPage();
+    page.eval((l) => l.load("lineathere1", true, 0, 1));
+    await page.until("paused", (s) => s.song?.state === PAUSED);
+    page.eval((l) => l.load(ONE, false, 0, 2)); // nobody asked for sound
+    page.eval((l) => l.seek(1_000));
+    await page.run(5_000);
+    expect(page.dom.root.querySelector("tp-yt-paper-dialog")).toMatchObject({ opened: true });
+    page.eval((l) => l.load(ONE, true, 0, 3));
+    await page.until("the next song", (s) => playing(s) && s.song!.loadId === 3);
+    await page.run(5_000);
+    expect(playing(page.last())).toBe(true);
   });
 });
 

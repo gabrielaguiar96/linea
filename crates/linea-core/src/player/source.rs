@@ -396,6 +396,10 @@ impl Inner {
         (self.shown && !self.frame_ready && !self.engine_failed).then_some(self.session)
     }
 
+    fn plays(&self) -> bool {
+        self.intent.goes_on() && !matches!(self.status, PlayerStatus::Ended | PlayerStatus::Failed { .. })
+    }
+
     /// The current item's mark goes (playing it on purpose, or seeing it play, tries it again): `true`
     /// when there was one.
     fn unmark_current(&mut self) -> bool {
@@ -633,7 +637,7 @@ impl YouTubePlayer {
             let current_leaves = matches!(op, QueueOp::Remove { index } if inner.queue.current == Some(index));
             let held = inner.last.is_some();
             // A song that ended, or a failure, is where the queue stopped: only a play goes on from there.
-            let goes_on = inner.intent.goes_on() && !matches!(inner.status, PlayerStatus::Ended | PlayerStatus::Failed { .. });
+            let goes_on = inner.plays();
             match op {
                 QueueOp::Play { index } if index < inner.queue.items.len() => {
                     inner.queue.items[index].unplayable = None;
@@ -1008,6 +1012,11 @@ impl YouTubePlayer {
     /// open and nothing can play yet. `None` too after the engine failed, until something is asked to play again.
     pub fn awaits(&self) -> Option<u64> {
         self.step(|inner, _| inner.awaits())
+    }
+
+    /// The current song is wanted playing, whether it already sounds or not; one that ended or failed is not.
+    pub fn plays(&self) -> bool {
+        self.step(|inner, _| inner.plays())
     }
 
     /// The engine itself failed, by no fault of the song: the queue stops where it is with `Failed { reason }`, and

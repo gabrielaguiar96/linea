@@ -149,6 +149,12 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   `get_webview("main")`, never `get_webview_window`.
   - It comes when the YouTube mode or the search opens, never for who only follows another player. One that dies, hangs
     or is not as Linea knows it is closed, and "Try again" opens a new webview; one the system reloads goes on by itself.
+    That is with the song wanted playing. Paused, a silent page is no failure (the system stops the process of a page
+    that does nothing): it is asked again, or opened again with its song, when it is needed (`Driver::needed`).
+  - It keeps what a site keeps with the app's own things: an app given a `LINEA_CONFIG_DIR`, as every script gives, has
+    its own and never reaches the person's (`ytmusic/storage.rs`; the e2es ask the webview itself).
+  - No box of the page's or of the browser's is ever for the person: `beforeunload` goes no further, and a play in Linea
+    answers "are you still there?" (`page.js`).
   - Everything it tells the system it plays ends its artist with an unseen mark (`linea_media::own::OWN_MARK`, written by
     `page.js`): by it the system readers of macOS and Windows know the session for Linea's own, an ad's included.
 - **The player before it is a frame served from `http://localhost`**, only with `LINEA_YT_FAKE=1` (one engine for the

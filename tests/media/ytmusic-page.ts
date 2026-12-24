@@ -220,6 +220,8 @@ export async function openPage(options: Partial<PageOptions> = {}, script = true
     ytcfg: { get: (key: string) => config[key] },
     ytmusicFake: fake,
   };
+  const events = new EventTarget();
+  for (const name of ["addEventListener", "dispatchEvent"] as const) window[name] = events[name].bind(events);
   window.window = window;
   window.top = framed ? {} : window;
   window.scrollTo = () => {};

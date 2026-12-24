@@ -205,6 +205,21 @@ impl WindowWatch {
 pub fn note_reopened(context: &AppContext) {
     context.window_watch.set((true, false));
     context.player.set_window(true, false);
+    in_view(context);
+}
+
+/// The person comes back to `main`, which was perhaps all this time on screen, under others or in another space.
+pub fn note_focus(window: &Window, event: &tauri::WindowEvent) {
+    if let (tauri::WindowEvent::Focused(true), "main", Some(context)) = (event, window.label(), window.try_state::<AppContext>()) {
+        in_view(&context);
+    }
+}
+
+/// The window is on screen again: the YouTube Music page is there for what it shows.
+fn in_view(context: &AppContext) {
+    if let Some(engine) = &context.engine {
+        engine.seen();
+    }
 }
 
 /// Hides the window through `hide_window`: the player stops first (and gives the clock back), and
@@ -532,6 +547,9 @@ pub fn watch_main(app: &AppHandle) {
     let (Ok(visible), Ok(minimized)) = (window.is_visible(), window.is_minimized()) else { return };
     if let Some((visible, minimized)) = context.window_watch.observe(generation, (visible, minimized)) {
         context.player.set_window(visible, minimized);
+        if visible && !minimized {
+            in_view(&context);
+        }
     }
 }
 
