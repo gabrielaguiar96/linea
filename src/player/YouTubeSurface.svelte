@@ -5,6 +5,7 @@
   import Backdrop from "../lib/Backdrop.svelte";
   import { t } from "../lib/i18n";
   import type { LyricLine } from "../lib/instrumental";
+  import type { Stage } from "../lib/lineStep";
   import type { LyricsPhase, NoLyricsCause } from "../lib/lyricsPhase";
   import { type Stamp, stamped } from "../lib/stamp";
   import type { QueueOp, SearchResult, WirePlayer } from "../lib/state";
@@ -74,8 +75,8 @@
       cause: NoLyricsCause;
       /** The pill over the lyrics (`cuedSyncPill`, App's, drawn by `syncPillKind`), or `null`. */
       pill: { text: string; kind: "working" | "done" | "plain"; label?: string | null; percent?: number | null } | null;
-      /** `LyricLines`' `seeks`. */
-      seeks?: number;
+      /** `LyricLines`' `stage`. */
+      stage?: Stage;
     };
     /** The track's length, for the strip's progress. */
     durationMs: number;

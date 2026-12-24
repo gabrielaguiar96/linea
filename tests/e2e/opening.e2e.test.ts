@@ -18,7 +18,8 @@ import { PLAYER_DEFAULT_SIZE, besideHeight } from "../../src/player/layout";
 import { STRINGS } from "../../src/lib/i18n";
 import { type FakeLyrics, startLrclibFake } from "../media/lrclib-fake";
 import { startYtmusicFake } from "../media/ytmusic-fake";
-import { SLOWER_NO_LYRICS, SLOW_NO_LYRICS, THE_CURE } from "./lyrics-fake";
+import { SLOW_NO_LYRICS, THE_CURE } from "./lyrics-fake";
+import { cornerAt, insets, placedOnScreen } from "./screen-place";
 
 const chosen = process.env.LINEA_E2E === "1" && process.env.LINEA_E2E_OPENING === "1";
 /** Away from the runner's own app, and one for each app: a port just let go may not be taken again at once. */
@@ -147,7 +148,7 @@ describe.skipIf(!chosen)("the opening", () => {
   let fake: ReturnType<typeof startLrclibFake>;
   let page: ReturnType<typeof startYtmusicFake>;
   beforeAll(() => {
-    fake = startLrclibFake(LYRICS_PORT, [THE_CURE, SLOW_NO_LYRICS, SLOWER_NO_LYRICS]);
+    fake = startLrclibFake(LYRICS_PORT, [THE_CURE, SLOW_NO_LYRICS]);
     page = startYtmusicFake(PAGE_PORT);
   });
   afterEach(async () => {
@@ -227,10 +228,64 @@ describe.skipIf(!chosen)("the opening", () => {
   }, 2 * HANG);
 
   test("a_window_asked_for_before_it_is_ready_opens_when_it_is", async () => {
-    const app = start({ playing: SLOWER_NO_LYRICS });
+    // Nothing playing, whose size is not the one the window is made at.
+    const app = start();
     expect(await app.answers()).toBe(true);
+    expect((await app.ctl("hold", "--before")).code).toBe(0);
     expect((await app.ctl("window", "--show")).code).toBe(0);
-    await opensAt(app, "asked for early", TALL);
+    expect(await until(async () => ((await app.ctl("hold")).output as { resizeHeld: boolean } | null)?.resizeHeld === true)).toBe(true);
+    expect((await app.look())?.visible).toBe(false);
+    expect((await app.ctl("hold", "--end")).code).toBe(0);
+    await opensAt(app, "asked for early", COMPACT_SIZES.idle);
+  }, 2 * HANG);
+
+  test("what_comes_while_the_first_size_lands_is_the_first_screen", async () => {
+    /** Another first screen, once the window is on its way to nothing playing's size. */
+    const changed = async (change: (app: ReturnType<typeof start>) => Promise<unknown>) => {
+      const app = start();
+      expect(await app.answers()).toBe(true);
+      expect((await app.ctl("hold", "--before")).code).toBe(0);
+      expect(await until(async () => ((await app.ctl("hold")).output as { resizeHeld: boolean } | null)?.resizeHeld === true)).toBe(true);
+      await change(app);
+      await Bun.sleep(3 * STATE_TICK_MS);
+      expect((await app.ctl("hold", "--end")).code).toBe(0);
+      return app;
+    };
+    const youtube = await changed((app) => app.ctl("player", "open"));
+    await opensAt(youtube, "YouTube mode, late", { width: PLAYER_DEFAULT_SIZE.width, height: besideHeight(PLAYER_DEFAULT_SIZE.width) });
+    expect(await surface(youtube)).toBe("youtube");
+    const lyrics = await changed((app) => plays(app, THE_CURE));
+    await opensAt(lyrics, "with lyrics, late", TALL);
+    expect(await surface(lyrics)).toBe("column");
+  }, 2 * HANG);
+
+  test("a_window_that_grows_out_of_sight_comes_back_whole_on_its_screen", async () => {
+    const app = start();
+    await opensAt(app, "nothing playing, then hidden", COMPACT_SIZES.idle);
+    const evaluate = async (expression: string) => ((await app.ctl("eval", expression)).output as { value?: string } | null)?.value ?? "";
+    const sides = async () => {
+      const { window, area } = await placedOnScreen(evaluate);
+      return insets(window, area, process.platform);
+    };
+    // In the corner of the screen, as big as nothing playing. Placed until it reads there: before its first move, GTK
+    // says a window is 0 × 0.
+    expect(await until(async () => {
+      const { window, area } = await placedOnScreen(evaluate);
+      const { right, bottom } = insets(window, area, process.platform);
+      if (window.width > 0 && Math.abs(right) <= 2 && Math.abs(bottom) <= 2) return true;
+      const { x, y } = cornerAt(window, area, process.platform);
+      await app.ctl("window", "--at", `${x},${y}`);
+      return false;
+    }, 10_000)).toBe(true);
+    expect((await app.ctl("window", "--hide")).code).toBe(0);
+    await plays(app, THE_CURE);
+    await Bun.sleep(COMPACT_DEBOUNCE_MS + 4 * STATE_TICK_MS);
+    expect((await app.ctl("window", "--show")).code).toBe(0);
+    expect(await sizeIs(app, TALL)).toBe(true);
+    await Bun.sleep(300);
+    const at = await sides();
+    console.log(`MEASURE opening ${process.platform} grown out of sight: ${JSON.stringify(at)}`);
+    expect(Math.min(at.left, at.top, at.right, at.bottom)).toBeGreaterThanOrEqual(-1);
   }, 2 * HANG);
 
   test("a_window_hidden_before_it_is_ready_stays_hidden_until_asked_for", async () => {

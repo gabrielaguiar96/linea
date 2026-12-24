@@ -6,12 +6,12 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
-import { COMPACT_SIZES } from "../../src/lib/autoCompact";
+import { COMPACT_SIZES, STATE_TICK_MS } from "../../src/lib/autoCompact";
 import { STRINGS } from "../../src/lib/i18n";
 import { COLUMN_ANCHOR, anchorScrollTop } from "../../src/lib/playingLayout";
 import { hardCuts } from "../../scripts/snapshots/check";
 import { LINE_STEP } from "../../src/lib/lineStep";
-import { type Step, along, cutAtTop, lineOn, nextStep, nextTop, preferMotion, saidStep, saidTop, twoMovements } from "./line-step";
+import { type Step, type Top, along, cutAtTop, lineOn, nextStep, nextTop, preferMotion, saidStep, saidTop, twoMovements } from "./line-step";
 import { startLyricsFake } from "./lyrics-fake";
 import { SYNC_PILL_BAND } from "../../src/lib/syncPill";
 import { type Pill, PILL_PROBE, PILL_TEXT, clear } from "./pill-probe";
@@ -24,6 +24,7 @@ const ctl = (...argv: string[]) => run(argv, { port });
 const ctlOk = okWith(ctl);
 type State = {
   nowPlaying: { title: string; playing: boolean } | null;
+  activeLine: number | null;
   lyrics: { status: string; document: { synced: boolean } | null; sync?: { status: string; reason?: string } | null };
 };
 const state = async () => (await ctl("state")).output as State;
@@ -209,21 +210,49 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
 
   test("the_top_melts_at_every_frame_and_no_edge_cuts_a_letter", async () => {
     await preferMotion(evaluate, "full");
-    const sizes = [{ width: 380, height: 600 }, COLUMN, { width: 600, height: 900 }, { width: 820, height: 480 }];
+    const still = () => Bun.sleep(LINE_STEP.durationS * 1_000 + 100);
+    /** The track from `from` on, at `size`, with its line `on` lit and at rest. */
+    const at = async (title: string, from: number, size: { width: number; height: number }, on: string) => {
+      await play(title, from);
+      expect(await windowAt(size)).toBe(true);
+      expect(await until(async () => (await evaluate(lineOn(on))) === "true")).toBe(true);
+      await still();
+    };
+    const melts = (name: string, top: Top[]) => {
+      console.log(`MEASURE top ${name}: ${saidTop(top)}`);
+      expect(cutAtTop(top)).toEqual([]);
+    };
+    const WIDE = { width: 820, height: 480 };
     // Lines on one row, and the fourth line of the other on four rows or more, whose last ones go up past the top.
-    for (const [title, from, first] of [["the cure", 21_500, "the cure line 5"], ["wrap song", 17_500, "wrap song line 4"]] as const) {
-      for (const size of sizes) {
-        await play(title, from);
-        expect(await windowAt(size)).toBe(true);
-        expect(await until(async () => (await evaluate(lineOn(first))) === "true")).toBe(true);
-        // The step into it, if it was one, is over.
-        await Bun.sleep(LINE_STEP.durationS * 1_000 + 100);
-        const top = await nextTop(evaluate);
-        console.log(`MEASURE top ${title} ${size.width}x${size.height}: ${saidTop(top)}`);
-        expect(cutAtTop(top)).toEqual([]);
-      }
+    for (const size of [{ width: 380, height: 600 }, COLUMN, { width: 600, height: 900 }, WIDE]) {
+      await at("the cure", 21_500, size, "the cure line 5");
+      melts(`the cure ${size.width}x${size.height}`, await nextTop(evaluate));
+      await at("wrap song", 17_500, size, "wrap song line 4");
+      melts(`wrap song ${size.width}x${size.height}`, await nextTop(evaluate));
+      // The first line to go past the top, where nothing melted before, and the way back in: a line at a time.
+      await at("the cure", 9_500, size, "the cure line 2");
+      await ctlOk("action", "pause");
+      const to = async (line: number) => {
+        const top = await nextTop(evaluate, () => ctlOk("action", "seek", String(4_000 * line + 2_000)));
+        return { top, melted: [top[0].fade > 0, top[top.length - 1].fade > 0] };
+      };
+      let line = 3;
+      let out = await to(line);
+      while (!out.melted[1] && line < 9) out = await to(++line);
+      expect(out.melted).toEqual([false, true]);
+      melts(`the first out ${size.width}x${size.height}, line ${line}`, out.top);
+      const back = await to(line - 1);
+      expect(back.melted).toEqual([true, false]);
+      melts(`and back in ${size.width}x${size.height}`, back.top);
     }
-  }, TEST_LIMIT);
+    // Under the pill, which takes the top of the lyrics side by side: a track of its own, whose sync has just ended.
+    await at("the cure", 60_000, WIDE, "the cure line 14");
+    await play("wrap song", 10_500);
+    expect(await until(async () => (await evaluate(lineOn("wrap song line 2"))) === "true" && (await evaluate("document.querySelector('[data-lyrics-scroller]').dataset.edge")) !== "0", 2_400)).toBe(true);
+    const under = await nextTop(evaluate);
+    expect(under.some(({ band }) => band > 0)).toBe(true);
+    melts("under the pill", under);
+  }, 2 * TEST_LIMIT);
 
   test("quick_lines_go_on_from_where_the_list_is", async () => {
     await preferMotion(evaluate, "full");
@@ -256,34 +285,100 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     expect(moves.filter(({ up, ms }) => ms < 40 && up > 0.6 * line)).toEqual([]);
   }, TEST_LIMIT);
 
-  test("a_seek_a_hidden_window_and_reduced_motion_go_there_at_once", async () => {
+  /** Nothing in between: the frame the light is on the new line, all of it is, and the list is there. */
+  const onTheWay = (step: Step) => along(step).filter(({ slid, lit }) => (slid > 0.01 || lit > 0.01) && (slid < 0.99 || lit < 0.99));
+  /** What moves in the lyrics now: the list and the lines' transitions. */
+  const moving = () => evaluate("String(document.querySelector('[data-lyrics-scroller]').getAnimations({ subtree: true }).length)");
+  /** On the fifth line, from 22 s on. */
+  const onFifth = async () => {
     await play("the cure", 22_000);
     expect(await windowAt(COLUMN)).toBe(true);
     expect(await until(async () => (await evaluate(lineOn("the cure line 5"))) === "true")).toBe(true);
-    /** Nothing in between: the frame the light is on the new line, all of it is, and the list is there. */
-    const atOnce = (step: Step) => along(step).filter(({ slid, lit }) => (slid > 0.01 || lit > 0.01) && (slid < 0.99 || lit < 0.99));
-    // Three lines further: near enough to slide, were it played.
-    expect(atOnce(await nextStep(evaluate, () => ctlOk("action", "seek", "38000")))).toEqual([]);
+    await Bun.sleep(LINE_STEP.durationS * 1_000);
+  };
+
+  test("a_jump_goes_there_at_once_with_its_light", async () => {
+    await preferMotion(evaluate, "full");
+    await onFifth();
+    // The player's own jump, three lines further: near enough to slide, were it played.
+    const lines = await nextStep(evaluate, () => ctlOk("action", "seek", "38000"));
+    expect([lines.went, onTheWay(lines)]).toEqual(["lines", []]);
+    // The person's, to the line beside: a tap on it, as the page takes it.
+    await onFifth();
+    const next = await evaluate("[...document.querySelectorAll('[data-line]')].find((line) => line.textContent.includes('the cure line 6')).dataset.line");
+    const seek = await nextStep(evaluate, () => ctlOk("click", `[data-line="${next}"]`));
+    expect([seek.went, onTheWay(seek)]).toEqual(["seek", []]);
+    // Asked for less motion.
+    await onFifth();
     await preferMotion(evaluate, "reduced");
-    try {
-      await ctlOk("action", "seek", "32000");
-      await Bun.sleep(300);
-      const step = await nextStep(evaluate);
-      expect(step.went).toBe("reduced-motion");
-      expect(atOnce(step)).toEqual([]);
-    } finally {
-      await preferMotion(evaluate, null);
-    }
-    // Hidden while the line changes: back, the lyrics are at the line that plays.
+    const less = await nextStep(evaluate);
+    await preferMotion(evaluate, "full");
+    expect([less.went, onTheWay(less)]).toEqual(["reduced-motion", []]);
+    // Laid out anew under the step, which only the layout says: the light waits for no list.
+    await onFifth();
+    await evaluate("(document.querySelector('.ll__list').style.paddingTop = '60px')");
+    const anew = await nextStep(evaluate);
+    await evaluate("(document.querySelector('.ll__list').style.paddingTop = '')");
+    expect([anew.went, onTheWay(anew)]).toEqual(["layout", []]);
+  }, TEST_LIMIT);
+
+  test("a_line_that_came_while_hidden_is_there_when_the_window_is_back", async () => {
+    await preferMotion(evaluate, "full");
+    await onFifth();
+    /** The app is on this line: the page, which draws nothing hidden, may only learn it when it is back. */
+    const plays = (line: number) => until(async () => (await state()).activeLine === line - 1);
+    await ctlOk("window", "--hide");
+    expect(await plays(6)).toBe(true);
+    await ctlOk("window", "--show");
+    expect(await evaluate(lineOn("the cure line 6"))).toBe("true");
+    expect(await evaluate("document.querySelector('[data-lyrics-scroller]').dataset.step")).toBe("hidden");
+    expect(await moving()).toBe("0");
+    expect(offAnchor((await scroller())!)).toBeLessThan(1);
+    // Hidden, and far from where it was.
     await ctlOk("window", "--hide");
     await ctlOk("action", "seek", "60000");
-    await Bun.sleep(1_500);
+    expect(await plays(14)).toBe(true);
+    await Bun.sleep(2 * STATE_TICK_MS);
     await ctlOk("window", "--show");
+    expect(await evaluate(lineOn("the cure line 14"))).toBe("true");
+    expect(await moving()).toBe("0");
+    expect(offAnchor((await scroller())!)).toBeLessThan(1);
+    // The next one, seen, slides again.
+    expect((await nextStep(evaluate)).went).toBe("slid");
+  }, TEST_LIMIT);
+
+  test("nothing_fades_but_with_a_step", async () => {
+    await preferMotion(evaluate, "full");
+    await onFifth();
+    // Scrolled by hand, a line that an edge hides or lets go is hidden or there, with no fade.
+    await evaluate(`(() => {
+      const scroller = document.querySelector('[data-lyrics-scroller]');
+      const seen = { cuts: new Set(), moving: 0 };
+      window.__lineaHand = null;
+      let left = 40;
+      scroller.dispatchEvent(new WheelEvent('wheel'));
+      const frame = () => {
+        seen.cuts.add([...scroller.querySelectorAll('.line[data-cut]')].map((line) => line.dataset.line).join());
+        seen.moving = Math.max(seen.moving, scroller.getAnimations({ subtree: true }).length);
+        scroller.scrollTop += 5;
+        if (left-- > 0) requestAnimationFrame(frame); else window.__lineaHand = { cuts: seen.cuts.size, moving: seen.moving };
+      };
+      requestAnimationFrame(frame);
+      return '';
+    })()`);
+    let hand: { cuts: number; moving: number } | null = null;
+    expect(await until(async () => (hand = JSON.parse((await evaluate("JSON.stringify(window.__lineaHand)")) || "null")) !== null)).toBe(true);
+    expect(hand!.cuts).toBeGreaterThan(1);
+    expect(hand!.moving).toBe(0);
+    // The change of line that comes while the person reads elsewhere takes nothing with it either.
+    const from = await evaluate("document.querySelector('[data-line][data-active=true]').dataset.line");
+    let most = 0;
     expect(await until(async () => {
-      const at = await scroller();
-      return at !== null && at.scrollTop > 0 && offAnchor(at) < 1;
-    }, 2_000)).toBe(true);
-    expect(await evaluate("String(document.querySelector('.ll__list')?.getAnimations().length)")).toBe("0");
+      most = Math.max(most, Number(await moving()));
+      return (await evaluate("document.querySelector('[data-line][data-active=true]').dataset.line")) !== from;
+    }, 6_000)).toBe(true);
+    expect(await evaluate("document.querySelector('[data-lyrics-scroller]').dataset.step")).toBe("hand");
+    expect(Math.max(most, Number(await moving()))).toBe(0);
   }, TEST_LIMIT);
 
   test("crossing_the_switch_back_and_forth_leaves_one_transport", async () => {

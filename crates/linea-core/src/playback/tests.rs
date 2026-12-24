@@ -404,19 +404,22 @@ async fn lyrics_are_foreseen_before_they_come_and_only_for_their_track() {
     let resolver = Resolver::new(Arc::new(lrclib), Arc::new(NeverAnswers), LyricsCache::open(dir.path().to_path_buf()));
     let fake = Arc::new(FakeSource::default());
     let hub = PlaybackHub::new(fake.clone(), Arc::new(resolver));
-    hub.tick(0).await;
-    assert!(hub.lyrics_foreseen(), "nothing playing has no lyrics to wait for");
+    assert!(hub.tick(0).await.lyrics.foreseen(), "nothing playing has no lyrics to wait for");
     fake.set(Some(now_playing("the cure", 0, 0, true)));
-    hub.tick(0).await;
-    assert!(!hub.lyrics_foreseen());
+    assert!(!hub.tick(0).await.lyrics.foreseen());
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(hub.tick(0).await.lyrics.status, LyricsStatus::Loading);
-    assert!(hub.lyrics_foreseen(), "LRCLIB has them");
+    let coming = hub.tick(0).await.lyrics;
+    assert_eq!(coming.status, LyricsStatus::Loading);
+    assert!(coming.foreseen(), "LRCLIB has them");
     fake.set(Some(now_playing("a song nobody wrote down", 0, 0, true)));
-    hub.tick(0).await;
-    assert!(!hub.lyrics_foreseen(), "the previous track's say nothing of this one");
+    let looking = hub.tick(0).await.lyrics;
+    assert!(!looking.foreseen(), "the previous track's say nothing of this one");
     tokio::time::sleep(Duration::from_secs(3)).await;
-    assert!(hub.lyrics_foreseen(), "known to have none");
+    // The word comes with the state it is of: one read before the answer never says that it is known.
+    assert!(!looking.foreseen());
+    let none = hub.tick(0).await.lyrics;
+    assert_ne!(none.status, LyricsStatus::Loading);
+    assert!(none.foreseen(), "known not to come now");
 }
 
 /// A system source for the router tests: a fixed track, and the actions it received.

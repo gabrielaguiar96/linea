@@ -52,7 +52,7 @@ pub async fn first_state(app: AppHandle) -> AppState {
         // Read before the state: an answer that comes between the two is only seen at the next look.
         let source = context.answered();
         let state = context.hub.tick(now_ms()).await;
-        let known = Known { youtube: state.player.as_ref().is_some_and(|player| player.shown), source, bar, lyrics: context.hub.lyrics_foreseen() };
+        let known = Known { youtube: state.player.as_ref().is_some_and(|player| player.shown), source, bar, lyrics: state.lyrics.foreseen() };
         let elapsed = STARTED.elapsed();
         if decided(known, elapsed) {
             tracing::info!(at_ms = elapsed.as_millis() as u64, ?known, "first screen decided");
