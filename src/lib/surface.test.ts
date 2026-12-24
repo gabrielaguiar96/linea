@@ -269,7 +269,7 @@ describe("entering the player's window", () => {
   });
 
   test("the_real_size_comes_back", async () => {
-    // What the first drag starts from (`createFitSession`'s `seed`): the window's, not the one asked for.
+    // What the fit's session is told (`createFitSession`'s `seed`): the window's own, beside the one asked for.
     const rig = windowRig();
     const real = await enterPlayerWindow({ ...rig.ops, setSize: async () => ({ width: 900, height: 480 }) }, { width: 960, height: 480 }, PLAYER_MIN_SIZE);
     expect(real).toEqual({ width: 900, height: 480 });

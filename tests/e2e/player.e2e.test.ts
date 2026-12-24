@@ -34,7 +34,7 @@ import { COMPACT_SIZES } from "../../src/lib/autoCompact";
 import { STRINGS } from "../../src/lib/i18n";
 import { PLAYER_DEFAULT_SIZE, besideHeight } from "../../src/player/layout";
 import { RESULT_CARD_HEIGHT } from "../../src/player/searchFit";
-import { lineaE2ELyrics } from "./lyrics-fake";
+import { THE_CURE, lineaE2ELyrics } from "./lyrics-fake";
 import { SYNC_PILL_BAND } from "../../src/lib/syncPill";
 import { type Pill, PILL_PROBE, clear } from "./pill-probe";
 import { RECORDER, type Resize, between, resizes, windowIsWith } from "./resize-recorder";
@@ -120,6 +120,43 @@ async function add(id: string) {
 async function openMode() {
   await ctlOk("player", "open");
   expect(await surfaceIs("youtube")).toBe(true);
+}
+
+/** Holds the app's answer to the page's next `command`, the gap a slow machine has there: `window.__held.is` says
+ *  it is held, and `window.__held.end()` lets it go. With `after`, only a `command` asked after that one counts;
+ *  with `until`, it goes by itself once the page is that wide (a `--drag` waits for the page, and the control
+ *  server answers one request at a time). */
+const hold = (command: string, { after = "", until = 0 }: { after?: string; until?: number } = {}) =>
+  evaluate(`(() => {
+  const real = window.fetch;
+  const held = (window.__held = { is: false, end: () => {} });
+  let counts = ${JSON.stringify(after)} === '';
+  window.fetch = async (...args) => {
+    const command = decodeURIComponent(String(args[0]));
+    if (${JSON.stringify(after)} !== '' && command.endsWith(${JSON.stringify(after)})) counts = true;
+    const mine = counts && !held.is && command.endsWith(${JSON.stringify(command)});
+    const gone = mine ? new Promise((end) => { held.end = end; held.is = true; }) : null;
+    const answer = await real(...args);
+    if (mine) {
+      window.fetch = real;
+      if (${until} > 0) {
+        window.addEventListener('resize', () => { if (innerWidth === ${until}) held.end(); });
+        if (innerWidth === ${until}) held.end();
+      }
+      await gone;
+    }
+    return answer;
+  };
+  return 'holding';
+})()`);
+const isHeld = () => until(async () => (await evaluate("String(window.__held.is)")) === "true");
+
+/** The regular window at `COLUMN`, on a system track's lyrics: they stay when the player stops. */
+async function systemColumn() {
+  await ctlOk("fake", "--title", THE_CURE.title, "--artist", THE_CURE.artist, "--duration", String(THE_CURE.durationMs), "--position", "15000");
+  await ctlOk("wait", "--state", "found", "--timeout", String(HANG));
+  expect(await windowAt(COLUMN)).toBe(true);
+  expect(await surfaceIs("column")).toBe(true);
 }
 
 /** The mode open with a video playing, so with its frame up. */
@@ -322,6 +359,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     if (!process.env.LINEA_CONFIG_DIR) throw new Error("the app must run with its own LINEA_CONFIG_DIR (run-linux.sh, run-app.ts)");
     const sync = readFileSync(join(import.meta.dir, "../media/fixtures/sync-fixture.lrc"), "utf8");
     lyrics = startLrclibFake(Number(new URL(lrclibUrl).port), [
+      THE_CURE,
       lyricsFor("Linea player one", 20),
       lyricsFor("Linea player two", 20),
       lyricsFor("Linea player ad", 30),
@@ -1246,6 +1284,8 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
   test("a_window_dragged_past_its_screen_hugs_the_content_at_the_biggest_size_there", async () => {
     await reset();
     await openMode();
+    // Open is its size too: the surface changes first (a drag before that is the next test's).
+    expect(await windowIs({ width: PLAYER_DEFAULT[0], height: PLAYER_DEFAULT[1] })).toBe(true);
     const room = await screenRoom();
     await evaluate(RECORDER);
     const from = await now();
@@ -1253,6 +1293,106 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     const fitted = await windowIs({ width: room.width, height: besideHeight(room.width) });
     console.log(`MEASURE fit past the screen ${process.platform}: ${await fitReport(from)}`);
     expect(fitted).toBe(true);
+  }, TEST_LIMIT);
+
+  test("a_border_dragged_while_the_mode_opens_hugs_the_content_too", async () => {
+    await reset();
+    const room = await screenRoom();
+    const wide = Math.min(1100, room.width - 24);
+    // The mode has its size and has not finished opening: its last step's answer (the mode's minimum,
+    // `enterPlayerWindow`) comes only after the page saw the whole drag.
+    await hold("set_min_size", { after: "resize_window", until: wide });
+    await openMode();
+    expect(await windowIs({ width: PLAYER_DEFAULT[0], height: PLAYER_DEFAULT[1] })).toBe(true);
+    expect(await isHeld()).toBe(true);
+    await ctlOk("window", "--drag", `${wide}x480`);
+    expect(await windowIs({ width: wide, height: besideHeight(wide) })).toBe(true);
+  }, TEST_LIMIT);
+
+  test("a_mode_hidden_while_it_opens_keeps_the_size_it_remembers", async () => {
+    await reset();
+    const room = await screenRoom();
+    const wide = Math.min(1100, room.width - 24);
+    const kept = { width: wide, height: besideHeight(wide) };
+    await openMode();
+    expect(await windowAt(kept)).toBe(true);
+    expect(await laidOutAt(kept)).toBe(true);
+    await ctlOk("player", "leave");
+    expect(await until(async () => (await surface()) !== "youtube" && JSON.stringify(settings().lastPlayerSize) === JSON.stringify([kept.width, kept.height]))).toBe(true);
+    expect(await windowIs(COMPACT_SIZES.idle)).toBe(true);
+    await hold("window_room");
+    await openMode();
+    expect(await isHeld()).toBe(true);
+    await ctlOk("window", "--hide");
+    expect(await until(async () => (await surface()) !== "youtube")).toBe(true);
+    await evaluate("window.__held.end()");
+    // The opening and the leave have had their time: the hidden window took no size of the mode's.
+    await Bun.sleep(QUIET_MS);
+    expect(settings().lastPlayerSize).toEqual([kept.width, kept.height]);
+    await openMode();
+    expect(await windowIs(kept)).toBe(true);
+  }, TEST_LIMIT);
+
+  test("a_mode_left_and_opened_again_at_once_moves_the_window_once_and_goes_back", async () => {
+    await reset();
+    await systemColumn();
+    await evaluate(RECORDER);
+    const from = await now();
+    await hold("window_room");
+    await openMode();
+    expect(await isHeld()).toBe(true);
+    await ctlOk("player", "leave");
+    expect(await surfaceIs("column")).toBe(true);
+    await openMode();
+    await evaluate("window.__held.end()");
+    const opened = { width: PLAYER_DEFAULT[0], height: PLAYER_DEFAULT[1] };
+    expect(await windowIs(opened)).toBe(true);
+    await Bun.sleep(QUIET_MS);
+    // The sizes it went through; an event at the size it already had (Windows sent one once) is no move.
+    const sizes = between(await resizes(evaluate), from).map(([, width, height]) => `${width}x${height}`);
+    expect(sizes.filter((size, i) => size !== sizes[i - 1])).toEqual([`${opened.width}x${opened.height}`]);
+    await ctlOk("player", "leave");
+    expect(await windowIs(COLUMN)).toBe(true);
+  }, TEST_LIMIT);
+
+  test("a_mode_closed_with_the_window_and_opened_again_goes_back_to_the_size_before_it", async () => {
+    // The window is hidden in the mode: it goes back out of sight, where the page sees no resize.
+    await reset();
+    await systemColumn();
+    for (let round = 0; round < 2; round += 1) {
+      await openMode();
+      expect(await windowIs({ width: PLAYER_DEFAULT[0], height: PLAYER_DEFAULT[1] })).toBe(true);
+      await ctlOk("window", "--hide");
+      expect(await until(async () => (await surface()) !== "youtube")).toBe(true);
+      // Opened again at once, while the window still goes back, or after.
+      if (round % 2 === 1) await Bun.sleep(QUIET_MS);
+      await openMode();
+      expect(await windowIs({ width: PLAYER_DEFAULT[0], height: PLAYER_DEFAULT[1] })).toBe(true);
+      await ctlOk("player", "leave");
+      expect(await windowIs(COLUMN)).toBe(true);
+      expect(await surfaceIs("column")).toBe(true);
+    }
+  }, TEST_LIMIT);
+
+  test("a_mode_opened_again_before_the_page_saw_it_leave_goes_back_to_the_size_before_it", async () => {
+    await reset();
+    await systemColumn();
+    const opened = { width: PLAYER_DEFAULT[0], height: PLAYER_DEFAULT[1] };
+    await openMode();
+    expect(await laidOutAt(opened)).toBe(true);
+    // For `quiet`, below.
+    await evaluate(RECORDER);
+    // The window goes back and the page has not heard of it yet: its resize events come late.
+    await evaluate("(() => { window.__late = true; window.addEventListener('resize', (event) => { if (window.__late) event.stopImmediatePropagation(); }, true); return 'late'; })()");
+    await ctlOk("player", "leave");
+    expect(await windowIs(COLUMN)).toBe(true);
+    await openMode();
+    expect(await windowIs(opened)).toBe(true);
+    await evaluate("(() => { window.__late = false; window.dispatchEvent(new Event('resize')); return 'on time'; })()");
+    await ctlOk("player", "leave");
+    expect(await windowIs(COLUMN)).toBe(true);
+    await quiet();
+    expect(await windowInfo()).toMatchObject(COLUMN);
   }, TEST_LIMIT);
 
   test("a_window_that_grows_at_the_screens_corner_stays_on_the_screen", async () => {

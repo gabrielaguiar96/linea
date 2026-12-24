@@ -136,14 +136,14 @@ function rig(options: { bounds?: Size; locked?: boolean; refuse?: boolean; seed?
     },
   });
   const { seed = size(960, 480) } = options;
-  if (seed) session.seed(seed);
+  if (seed) session.seed(seed, seed);
   const flush = async () => {
     for (let i = 0; i < 20; i += 1) await Promise.resolve();
   };
   return {
     asked,
     questions: () => questions,
-    seed: (from: Size) => session.seed(from),
+    seed: (asked: Size, real = asked) => session.seed(asked, real),
     stop: () => session.stop(),
     press: () => (down = true),
     release: () => (down = false),
@@ -178,13 +178,54 @@ describe("when the window is fitted", () => {
     const window = rig({ seed: null });
     await window.resized(600, 600);
     window.seed(size(960, 480));
-    expect(window.questions()).toBe(0);
+    await window.tick();
     window.press();
     await window.resized(960, 560);
     window.release();
     await window.tick(2);
     expect(window.asked).toEqual([fitPlayer(size(960, 480), size(960, 560))]);
     expect(window.asked[0].height).toBe(560);
+  });
+
+  test("a_border_dragged_and_released_while_the_mode_opens_is_fitted_too", async () => {
+    // The CI's 1340 × 480 on a 1280 × 800 screen: every event of the drag came before the opening was done.
+    const window = rig({ seed: null, bounds: size(1280, 800) });
+    await window.resized(960, 480);
+    window.press();
+    await window.resized(1340, 480);
+    expect(window.questions()).toBe(0);
+    window.seed(size(960, 480), size(1340, 480));
+    await window.tick();
+    window.release();
+    await window.tick(2);
+    expect(window.asked).toEqual([fitPlayer(size(960, 480), size(1340, 480), size(1280, 800))]);
+  });
+
+  test("a_drag_while_the_mode_opens_starts_at_the_size_the_mode_asked_for", async () => {
+    // Only the height moved, from the size asked for: the width follows, as in any other drag.
+    const window = rig({ seed: null });
+    window.press();
+    await window.resized(960, 560);
+    window.seed(size(960, 480), size(960, 560));
+    await window.tick();
+    window.release();
+    await window.tick(2);
+    expect(window.asked).toEqual([fitPlayer(size(960, 480), size(960, 560))]);
+    expect(window.asked[0].height).toBe(560);
+  });
+
+  test("an_opening_size_the_system_refused_is_no_drag", async () => {
+    // The button is up: the window stays as the window manager left it, and the next drag starts there.
+    const window = rig({ seed: null });
+    await window.resized(960, 700);
+    window.seed(size(960, 480), size(960, 700));
+    await window.tick(20);
+    expect(window.asked).toEqual([]);
+    window.press();
+    await window.resized(960, 760);
+    window.release();
+    await window.tick(2);
+    expect(window.asked).toEqual([fitPlayer(size(960, 700), size(960, 760))]);
   });
 
   test("a_mode_left_while_it_opened_never_starts", async () => {
