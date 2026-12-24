@@ -45,12 +45,6 @@ export class FakeElement {
   set className(value: string) {
     this.classes = new Set(value.split(/\s+/).filter(Boolean));
   }
-  get localName() {
-    return this.tagName.toLowerCase();
-  }
-  get parentElement() {
-    return this.parent;
-  }
   get isConnected(): boolean {
     return this === this.dom.root || (this.parent?.isConnected ?? false);
   }

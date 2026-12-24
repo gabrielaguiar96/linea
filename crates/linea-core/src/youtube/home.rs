@@ -24,7 +24,7 @@ pub struct HomeItem {
     pub opens: Opens,
     pub title: String,
     /// The second line. For a song or a video, its artists alone (the play count YouTube Music writes after
-    /// them is left out); for a collection, YouTube Music's own line ("Album • Artist").
+    /// them is left out); for a collection, YouTube Music's own line ("Album • Artist"). Empty: the card has none.
     pub detail: String,
     pub thumbnail_url: Option<String>,
 }
@@ -37,7 +37,8 @@ impl HomeItem {
             Opens::Video { video_id, .. } => Ok(QueueItem {
                 video_id,
                 title: Some(self.title),
-                channel: Some(self.detail),
+                // A card with no second line names no artist: the page does, once the song is there.
+                channel: Some(self.detail).filter(|artist| !artist.is_empty()),
                 duration_ms: None,
                 thumbnail_url: self.thumbnail_url,
                 unplayable: None,
@@ -79,11 +80,14 @@ pub fn shelves(answer: &Value) -> Result<Vec<HomeShelf>, SearchError> {
     let mut shelves = Vec::new();
     let mut unknown = false;
     for section in sections {
-        let Some(shelf) = section.get("musicCarouselShelfRenderer") else {
+        let (title, shelf) = if let Some(shelf) = section.get("musicCarouselShelfRenderer") {
+            (text_of(&shelf["header"]["musicCarouselShelfBasicHeaderRenderer"]["title"]), shelf)
+        } else if let Some(grid) = section.get("musicGridCarouselShelfViewModel") {
+            (content_of(&grid["header"]["sectionHeaderViewModel"]["headline"]), grid)
+        } else {
             unknown |= !SKIPPED_SECTIONS.iter().any(|known| section.get(*known).is_some());
             continue;
         };
-        let title = text_of(&shelf["header"]["musicCarouselShelfBasicHeaderRenderer"]["title"]);
         let (Some(title), Some(cards)) = (title, shelf["contents"].as_array()) else {
             unknown = true;
             continue;
@@ -172,31 +176,56 @@ enum Card<T> {
 
 /// What there is of a card, whichever its shape.
 struct Lines<'a> {
-    title: &'a Value,
+    title: Option<String>,
     detail: &'a Value,
+    /// Where a click on it leads.
     endpoint: Option<&'a Value>,
-    overlay: &'a Value,
-    picture: &'a Value,
+    /// What its play button does.
+    plays: &'a Value,
+    pictures: &'a Value,
 }
 
-/// One card: a picture with two lines (`musicTwoRowItemRenderer`), or a song's row
-/// (`musicResponsiveListItemRenderer`), whose lines are its first two columns.
+/// One card: a picture with two lines (`musicTwoRowItemRenderer`), a song's row (`musicResponsiveListItemRenderer`), whose
+/// lines are its first two columns, or a picture with its title alone (`lockupViewModel`, the grid's).
 fn lines(card: &Value) -> Option<Lines<'_>> {
     if let Some(card) = card.get("musicTwoRowItemRenderer") {
-        Some(Lines { title: &card["title"], detail: &card["subtitle"], endpoint: card.get("navigationEndpoint"), overlay: &card["thumbnailOverlay"], picture: &card["thumbnailRenderer"] })
+        Some(Lines { title: text_of(&card["title"]), detail: &card["subtitle"], endpoint: card.get("navigationEndpoint"), plays: button_of(&card["thumbnailOverlay"]), pictures: pictures_of(&card["thumbnailRenderer"]) })
     } else if let Some(row) = card.get("musicResponsiveListItemRenderer") {
         let column = |at: usize| &row["flexColumns"][at]["musicResponsiveListItemFlexColumnRenderer"]["text"];
         let endpoint = column(0)["runs"].as_array().and_then(|runs| runs.iter().find_map(|run| run.get("navigationEndpoint")));
-        Some(Lines { title: column(0), detail: column(1), endpoint, overlay: &row["overlay"], picture: &row["thumbnail"] })
+        Some(Lines { title: text_of(column(0)), detail: column(1), endpoint, plays: button_of(&row["overlay"]), pictures: pictures_of(&row["thumbnail"]) })
+    } else if let Some(card) = card.get("lockupViewModel") {
+        let picture = &card["contentImage"]["thumbnailViewModel"];
+        let over = picture["overlays"].as_array().and_then(|over| over.iter().find_map(|over| over.get("thumbnailHoverOverlayViewModel")));
+        let title = content_of(&card["metadata"]["lockupMetadataViewModel"]["title"]);
+        Some(Lines { title, detail: &Value::Null, endpoint: on_tap(card), plays: over.and_then(on_tap).unwrap_or(&Value::Null), pictures: &picture["image"]["sources"] })
     } else {
         None
     }
 }
 
+fn button_of(overlay: &Value) -> &Value {
+    &overlay["musicItemThumbnailOverlayRenderer"]["content"]["musicPlayButtonRenderer"]["playNavigationEndpoint"]
+}
+
+fn pictures_of(picture: &Value) -> &Value {
+    &picture["musicThumbnailRenderer"]["thumbnail"]["thumbnails"]
+}
+
+/// What a press of a view model asks for.
+fn on_tap(model: &Value) -> Option<&Value> {
+    model.pointer("/rendererContext/commandContext/onTap/innertubeCommand")
+}
+
+/// The text of a view model's field.
+fn content_of(field: &Value) -> Option<String> {
+    field["content"].as_str().map(str::to_string)
+}
+
 fn item(card: &Value) -> Card<HomeItem> {
-    let Some(Lines { title, detail, endpoint, overlay, picture }) = lines(card) else { return Card::Unknown };
-    let (Some(title), Some(endpoint)) = (text_of(title), endpoint) else { return Card::Unknown };
-    let opens = match opens(endpoint, overlay) {
+    let Some(Lines { title, detail, endpoint, plays, pictures }) = lines(card) else { return Card::Unknown };
+    let (Some(title), Some(endpoint)) = (title, endpoint) else { return Card::Unknown };
+    let opens = match opens(endpoint, plays) {
         Card::Plays(opens) => opens,
         Card::LeftOut => return Card::LeftOut,
         Card::Unknown => return Card::Unknown,
@@ -205,13 +234,13 @@ fn item(card: &Value) -> Card<HomeItem> {
         Opens::Video { .. } => artists_of(detail),
         Opens::Collection { .. } => text_of(detail).unwrap_or_default(),
     };
-    let thumbnail_url = picture["musicThumbnailRenderer"]["thumbnail"]["thumbnails"].as_array().and_then(largest);
+    let thumbnail_url = pictures.as_array().and_then(largest);
     Card::Plays(HomeItem { opens, title, detail, thumbnail_url })
 }
 
 /// What a card plays, by where a click on it leads: a video, a list that only plays (a mix with no page of
-/// its own), or the page of an album or a playlist, which plays what its play button (`overlay`) does.
-fn opens(endpoint: &Value, overlay: &Value) -> Card<Opens> {
+/// its own), or the page of an album or a playlist, which plays the list its play button (`plays`) does.
+fn opens(endpoint: &Value, plays: &Value) -> Card<Opens> {
     if let Some(watch) = endpoint.get("watchEndpoint") {
         return match (watch["videoId"].as_str().filter(|id| !id.is_empty()), video_type(watch)) {
             (Some(id), Some(video_type)) => kind_of(video_type).map_or(Card::LeftOut, |kind| Card::Plays(Opens::Video { video_id: id.to_string(), kind })),
@@ -222,15 +251,18 @@ fn opens(endpoint: &Value, overlay: &Value) -> Card<Opens> {
         endpoint
     } else {
         match page_type(endpoint) {
-            Some(page) if COLLECTION_PAGES.contains(&page) => &overlay["musicItemThumbnailOverlayRenderer"]["content"]["musicPlayButtonRenderer"]["playNavigationEndpoint"],
+            Some(page) if COLLECTION_PAGES.contains(&page) => plays,
             Some(_) => return Card::LeftOut,
             None => return Card::Unknown,
         }
     };
-    match list["watchPlaylistEndpoint"]["playlistId"].as_str().filter(|id| !id.is_empty()) {
-        Some(id) => Card::Plays(Opens::Collection { id: id.to_string() }),
-        None => Card::Unknown,
-    }
+    list_of(list).map_or(Card::Unknown, |id| Card::Plays(Opens::Collection { id: id.to_string() }))
+}
+
+/// The list an endpoint plays: by itself, or from a song of it, which is how an account's albums come.
+fn list_of(endpoint: &Value) -> Option<&str> {
+    let plays = endpoint.get("watchPlaylistEndpoint").or_else(|| endpoint.get("watchEndpoint"))?;
+    plays["playlistId"].as_str().filter(|id| !id.is_empty())
 }
 
 /// The type of the page an endpoint leads to.

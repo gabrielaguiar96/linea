@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ACCOUNT_NAME, homeShelves, moreShelves } from "../../../tests/media/ytmusic-fake";
+import { ACCOUNT_NAME, homeSections, moreShelves } from "../../../tests/media/ytmusic-fake";
 import { openPage, ORIGIN, POLL_MS, type Page, type Snapshot } from "../../../tests/media/ytmusic-page";
 
 const [ONE, TWO, SONG] = ["lineaplay01", "lineaplay02", "lineasong01"];
@@ -1088,11 +1088,14 @@ describe("only the video", () => {
   });
 });
 
+/** The Home's sections are on the page. */
+const drawn = (page: Page, contents: unknown[]) => void Object.assign(page.dom.root.querySelector("ytmusic-browse-response ytmusic-section-list-renderer")!, { data: { contents } });
+
 describe("what the page gives", () => {
   const envelope = (shelves: unknown[]) => ({
     contents: { singleColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: { content: { sectionListRenderer: { contents: shelves } } } }] } },
   });
-  const shelvesOf = (signedIn: boolean) => homeShelves(signedIn, ORIGIN).map((shelf) => ({ musicCarouselShelfRenderer: shelf }));
+  const shelvesOf = (signedIn: boolean) => homeSections(signedIn, ORIGIN);
 
   test.each([true, false])("the_first_home_is_the_one_in_the_page (signed in: %p)", async (signedIn) => {
     const page = await openPage({ signedIn, drawsAtMs: 1_000 });
@@ -1638,20 +1641,16 @@ describe("what the page gives", () => {
       await page.run(10_000);
       expect(both.map((n) => page.eval((l) => l.answers(n)))).toEqual([{ state: "failed" }, { state: "failed" }]);
     }
-    const shelf: any = page.window.document.createElement("ytmusic-carousel-shelf-renderer");
-    shelf.data = { contents: [{ musicResponsiveListItemRenderer: { flexColumns: {} } }, null] };
-    page.dom.body.append(shelf);
+    drawn(page, [{ musicCarouselShelfRenderer: { contents: [{ musicResponsiveListItemRenderer: { flexColumns: {} } }, null] } }, null]);
     expect((await answer(page, page.eval((l) => l.home(false)))).state).toBe("done");
   });
 
   test("a_drawn_section_that_is_no_shelf_is_named_and_nothing_else", async () => {
     const page = await openPage({ drawsAtMs: 100_000 });
-    const put = (name: string, data: object) => page.dom.body.append(Object.assign(page.window.document.createElement(name), { data }));
-    put("ytmusic-immersive-carousel-shelf-renderer", { header: ACCOUNT_NAME });
-    put("ytmusic-carousel-shelf-renderer", { contents: [] });
+    drawn(page, [{ musicImmersiveCarouselShelfRenderer: { header: ACCOUNT_NAME } }, { musicCarouselShelfRenderer: { contents: [] } }]);
     const { answer: got } = await answer(page, page.eval((l) => l.home(false)));
     const contents = got.contents.singleColumnBrowseResultsRenderer.tabs[0].tabRenderer.content.sectionListRenderer.contents;
-    expect(contents).toEqual([{ "ytmusic-immersive-carousel-shelf-renderer": {} }, { musicCarouselShelfRenderer: { contents: [] } }]);
+    expect(contents).toEqual([{ musicImmersiveCarouselShelfRenderer: {} }, { musicCarouselShelfRenderer: { contents: [] } }]);
   });
 
   test.each([false, true])("a_paused_song_stays_so_when_a_list_that_starts_with_it_is_not_loaded (it opens: %p)", async (opens) => {
@@ -1731,8 +1730,8 @@ describe("what the page gives", () => {
 describe("what leaves the page", () => {
   // Under a playlist YouTube Music writes its owner, who may be the account, and nothing tells that name from an
   // artist's. Only of the lists it makes itself (`RD…`), and of an album, the line is known to name no person.
-  const listed = (playlistId: string, page: string | null) => {
-    const plays = { watchPlaylistEndpoint: { playlistId } };
+  const listed = (playlistId: string, page: string | null, fromSong: boolean) => {
+    const plays = fromSong ? { watchEndpoint: { videoId: ONE, playlistId } } : { watchPlaylistEndpoint: { playlistId } };
     const opens = { browseEndpoint: { browseId: "x", browseEndpointContextSupportedConfigs: { browseEndpointContextMusicConfig: { pageType: page } } } };
     const subtitle = { runs: [{ text: ACCOUNT_NAME }] };
     return {
@@ -1752,11 +1751,11 @@ describe("what leaves the page", () => {
     ["RDCLAK5uy_x", "MUSIC_PAGE_TYPE_PLAYLIST", true],
     ["RDTMAK5uy_x", null, true],
     ["OLAK5uy_x", "MUSIC_PAGE_TYPE_ALBUM", true],
-  ])("the_line_under_a_list (%s, %s): %p", async (id, pageType, leaves) => {
+    ["PLown", "MUSIC_PAGE_TYPE_PLAYLIST", false, true],
+    ["RDTMAK5uy_x", "MUSIC_PAGE_TYPE_PLAYLIST", true, true],
+  ])("the_line_under_a_list (%s, %s): %p (from a song of it: %p)", async (id, pageType, leaves, fromSong = false) => {
     const page = await openPage({ drawsAtMs: 100_000 });
-    const shelf: any = page.window.document.createElement("ytmusic-carousel-shelf-renderer");
-    shelf.data = { contents: [listed(id, pageType)] };
-    page.dom.body.append(shelf);
+    drawn(page, [{ musicCarouselShelfRenderer: { contents: [listed(id, pageType, fromSong)] } }]);
     const got = JSON.stringify(await answer(page, page.eval((l) => l.home(false))));
     expect(got).toContain("A list");
     expect(got.includes(ACCOUNT_NAME)).toBe(leaves);
@@ -1767,10 +1766,8 @@ describe("what leaves the page", () => {
     ["watchPlaylistEndpoint", { playlistId: "PLown" }, false],
   ])("the_line_of_a_row (%s): %p", async (kind, to, leaves) => {
     const page = await openPage({ drawsAtMs: 100_000 });
-    const shelf: any = page.window.document.createElement("ytmusic-carousel-shelf-renderer");
     const column = (run: object) => ({ musicResponsiveListItemFlexColumnRenderer: { text: { runs: [run] } } });
-    shelf.data = { contents: [{ musicResponsiveListItemRenderer: { flexColumns: [column({ text: "A row", navigationEndpoint: { [kind]: to } }), column({ text: ACCOUNT_NAME })] } }] };
-    page.dom.body.append(shelf);
+    drawn(page, [{ musicCarouselShelfRenderer: { contents: [{ musicResponsiveListItemRenderer: { flexColumns: [column({ text: "A row", navigationEndpoint: { [kind]: to } }), column({ text: ACCOUNT_NAME })] } }] } }]);
     const got = JSON.stringify(await answer(page, page.eval((l) => l.home(false))));
     expect(got).toContain("A row");
     expect(got.includes(ACCOUNT_NAME)).toBe(leaves);

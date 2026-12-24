@@ -10,12 +10,12 @@ import { HOME_SIZE } from "../../src/home/home";
 import { run } from "../../tools/linea-ctl";
 import { startLrclibFake } from "../media/lrclib-fake";
 import { startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
-import { startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
+import { GRID_TITLE, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
 import { lineaE2ELyrics } from "./lyrics-fake";
 import { okWith } from "./ctl-ok";
 
 const ctlOk = okWith((...argv: string[]) => run(argv, { port: Number(process.env.LINEA_CONTROL_PORT ?? 17900) }));
-type State = { positionMs: number | null; nowPlaying: { videoId?: string | null } | null; player: { queue: { videoId: string }[]; shown: boolean; ad: boolean; status: { status: string } } | null };
+type State = { positionMs: number | null; nowPlaying: { videoId?: string | null; title: string; artist: string } | null; lyrics: { status: string }; player: { queue: { videoId: string }[]; shown: boolean; ad: boolean; status: { status: string } } | null };
 const state = async () => (await ctlOk("state")) as State;
 const evaluate = async (expression: string) => ((await ctlOk("eval", expression)) as { value: string }).value;
 const surface = () => evaluate("document.getElementById('linea').dataset.surface");
@@ -232,7 +232,9 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     // What it is made of is said in types and counts.
     const made = (await ctlOk("home")) as { signedIn: boolean; shelves: number[]; parts: number[]; sections: { section: string; cards: Record<string, number> }[] };
     expect([made.signedIn, made.parts.reduce((sum, n) => sum + n, 0)]).toEqual([true, made.shelves.length]);
-    expect(made.sections.map(({ section }) => section)).toContain("musicCarouselShelfRenderer");
+    expect(made.sections.map(({ section }) => section)).toEqual(expect.arrayContaining(["musicGridCarouselShelfViewModel", "musicCarouselShelfRenderer"]));
+    expect(JSON.stringify(made)).not.toContain("unknown");
+    expect((await titles())[0]).toBe(GRID_TITLE);
     expect(JSON.stringify(made)).not.toMatch(/Ouça|Linea|lineaplay|PLlinea|RDlinea/i);
     console.log(`MEASURE signed in after ${ms} ms, the person's Home ${shelves} ms later`);
     expect(await evaluate("String(document.querySelector('[data-home-invite]'))")).toBe("null");
@@ -241,6 +243,13 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("from there on", async () => ((await state()).positionMs ?? 0) > (before.positionMs ?? 0));
     expect(await surface()).toBe("home");
     signedInLog();
+    // A card of the grid says no artist: the page does, and the lyrics are looked for with it.
+    await ctlOk("click", `[data-home] section [aria-label$="Linea song one"]`);
+    await plays("lineasong01");
+    await until("its lyrics", async () => (await state()).lyrics.status === "found");
+    expect((await state()).nowPlaying).toMatchObject({ title: "Linea song one", artist: "Linea E2E" });
+    await ctlOk("click", "[data-action=home]");
+    await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
   }, 120_000);
 
   test.if(shares)("signed_out_the_music_stops_and_the_home_is_nobodys", async () => {
