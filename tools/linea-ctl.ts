@@ -7,11 +7,11 @@
 //   linea-ctl fake --clear
 //   linea-ctl action play|pause|next|previous|seek MS
 //   linea-ctl dom
-//   linea-ctl window [--size WxH | --drag WxH | --at X,Y | --hide | --minimize]
-//     (--drag: resized as by the person dragging the border, the button held until the page has seen the
-//     size and then released, so the YouTube mode fits the window; --size: a size the program gave)
+//   linea-ctl window [--size WxH | --drag WxH | --at X,Y | --hide | --show | --minimize]
+//     (--drag: resized as by the person dragging the border, the border held until the window has the
+//     size and then let go: the YouTube mode fits and remembers it; --size: a size the program gave)
 //     (--at: the window's top left corner there, as the person moving it does)
-//     (--hide: the close button's path; --minimize: as the person's minimize, which the app only sees
+//     (--hide: the close button's path; --show: the tray's; --minimize: as the person's minimize, which the app only sees
 //     by watching the window)
 //   linea-ctl hold [--before | --after | --end]
 //     (the app's next resize of the window waits, before it touches the window or before it answers the page, until
@@ -138,7 +138,7 @@ export function buildRequest(argv: string[]): ControlRequest {
       return playerRequest(rest);
     case "window": {
       const f = flags(rest);
-      if (f.hide === true) return { method: "POST", path: `${PREFIX}window`, body: { hide: true } };
+      if (f.hide === true || f.show === true) return { method: "POST", path: `${PREFIX}window`, body: { hide: f.hide === true } };
       if (f.minimize === true) return { method: "POST", path: `${PREFIX}window`, body: { minimize: true } };
       if (f.drag !== undefined) return { method: "POST", path: `${PREFIX}window`, body: { drag: windowSize(f, "drag") } };
       if (f.at !== undefined) {
@@ -151,10 +151,9 @@ export function buildRequest(argv: string[]): ControlRequest {
     }
     case "hold": {
       if (rest.length === 0) return { method: "GET", path: `${PREFIX}hold` };
-      const f = flags(rest);
-      const at = f.before === true ? "before" : f.after === true ? "after" : null;
-      if (at === null && f.end !== true) throw new Error("hold takes --before, --after or --end");
-      return { method: "POST", path: `${PREFIX}hold`, body: at };
+      const [at] = rest;
+      if (rest.length !== 1 || !["--before", "--after", "--end"].includes(at)) throw new Error("hold takes one of --before, --after and --end");
+      return { method: "POST", path: `${PREFIX}hold`, body: at === "--end" ? null : at.slice(2) };
     }
     case "eval": {
       const expression = rest.join(" ");
