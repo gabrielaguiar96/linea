@@ -1,0 +1,57 @@
+name: extension
+# The browser's extension, the one that ships, with the app (tests/e2e/extension.e2e.test.ts): a Chrome for Testing plays a
+# local YouTube, and the app tells its track by the system's own player and by the extension. Nothing reaches YouTube.
+on:
+  pull_request:
+    paths:
+      - extension/**
+      - src/**
+      - src-tauri/**
+      - crates/linea-core/**
+      - crates/linea-media/**
+      - tests/e2e/extension.e2e.test.ts
+      - tests/extension/**
+      - tests/media/**
+      - tools/**
+      - scripts/extension/**
+      - scripts/headless/**
+      - Cargo.lock
+      - .github/workflows/extension.yml
+  workflow_dispatch:
+
+concurrency:
+  group: extension-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  extension-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev xvfb dbus dbus-x11 curl openbox
+        timeout-minutes: 15
+      - run: bun install --frozen-lockfile && bun run build
+      - run: cargo build -p linea --features control,tauri/custom-protocol
+      - run: echo "CHROME=$(sh scripts/extension/chrome-for-testing.sh "$RUNNER_TEMP/chrome" | tail -1)" >> "$GITHUB_ENV"
+      # Ubuntu's AppArmor keeps the sandbox of a Chrome that no package installed from starting.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: The extension with the app, in the background (Xvfb, no audio, local YouTube and LRCLIB)
+        env:
+          LINEA_E2E: "1"
+          LINEA_E2E_EXTENSION: "1"
+          LINEA_HEADLESS_WM: "1"
+          LINEA_LRCLIB_URL: http://127.0.0.1:17910
+          LINEA_NETEASE_URL: http://127.0.0.1:17910
+        run: sh scripts/headless/run-linux.sh "bun test tests/e2e/extension.e2e.test.ts"
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: extension-linux-app-logs
+          path: target/e2e-logs
+          if-no-files-found: ignore
+          retention-days: 14

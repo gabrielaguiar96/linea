@@ -274,6 +274,12 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
 - Tests: `bun test extension scripts/extension`. The stores' package: `bun scripts/extension/pack.ts` (without the `key`, which they refuse).
 - With no browser: `bun tools/linea-ctl.ts extension report FILE|-` gives the app a report as the extension would, and
   `wait --attached true|false` waits for what comes of it.
+- With the app, end to end (its own app instance; a Chrome for Testing in `CHROME`, from
+  `scripts/extension/chrome-for-testing.sh`; `LINEA_E2E_EXTENSION=1` selects it):
+  ```sh
+  LINEA_E2E=1 LINEA_E2E_EXTENSION=1 LINEA_HEADLESS_WM=1 LINEA_LRCLIB_URL=http://127.0.0.1:17910 \
+    LINEA_NETEASE_URL=http://127.0.0.1:17910 sh scripts/headless/run-linux.sh "bun test tests/e2e/extension.e2e.test.ts"
+  ```
 - The gate (`tests/extension/`, `.github/workflows/extension-gate.yml`) measures in real browsers what all this depends on; its
   numbers are in `docs/spikes/extension-gate.md`. `LINEA_CHROME_BRANDED=1` runs it in the Chrome people have, which takes no
   `--load-extension`.
