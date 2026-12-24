@@ -2,7 +2,7 @@
 import { dlopen } from "bun:ffi";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 export interface Watch {
   /** What was seen of the app, if anything: by then the watch has killed it. */
@@ -14,27 +14,30 @@ export interface Watch {
 /** SIGKILL to every process running `app` (a test may have started a second one); how many. By the path of the file
  *  it runs, as the system tells it (`proc_pidpath`): the one `ps` says is whatever it was started with, `./linea` too. */
 export function killAll(app: string): number {
-  let real = app;
+  let real = resolve(app);
   try {
     real = realpathSync(app);
   } catch {
     // The file is gone; what runs it is not.
   }
   const { symbols, close } = dlopen("/usr/lib/libproc.dylib", { proc_pidpath: { args: ["i32", "ptr", "u32"], returns: "i32" } });
-  const path = Buffer.alloc(4096);
-  let found = 0;
-  for (const pid of Bun.spawnSync(["ps", "-axo", "pid="], { stdout: "pipe" }).stdout.toString().split("\n").map(Number)) {
-    const length = pid > 0 ? symbols.proc_pidpath(pid, path, path.length) : 0;
-    if (length <= 0 || ![app, real].includes(path.toString("utf8", 0, length))) continue;
-    try {
-      process.kill(pid, "SIGKILL");
-      found += 1;
-    } catch {
-      // Gone since it was listed.
+  try {
+    const path = Buffer.alloc(4096);
+    let found = 0;
+    for (const pid of Bun.spawnSync(["ps", "-axo", "pid="], { stdout: "pipe" }).stdout.toString().split("\n").map(Number)) {
+      const length = pid > 0 ? symbols.proc_pidpath(pid, path, path.length) : 0;
+      if (length <= 0 || ![resolve(app), real].includes(path.toString("utf8", 0, length))) continue;
+      try {
+        process.kill(pid, "SIGKILL");
+        found += 1;
+      } catch {
+        // Gone since it was listed.
+      }
     }
+    return found;
+  } finally {
+    close();
   }
-  close();
-  return found;
 }
 
 /** The watch over every process running `app`, already looking; `null` when it could not start. `onSeen` runs
