@@ -317,6 +317,11 @@ impl Driver {
         hears(self.page)
     }
 
+    /// Whether the song plays, by the last the page said, and not an ad.
+    pub fn sounds(&self) -> bool {
+        self.playing_since.is_some()
+    }
+
     /// Whether somebody is signed in to the page that is there now.
     pub fn has_account(&self) -> bool {
         hears(self.page) && self.last.as_ref().is_some_and(|page| page.signed_in)

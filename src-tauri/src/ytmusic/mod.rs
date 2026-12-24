@@ -298,7 +298,7 @@ impl Worker {
                         continue;
                     }
                     Some(Order::Heard(ask, heard)) => {
-                        let words = self.audio.heard(ask, heard);
+                        let words = self.audio.heard(ask, heard, self.driver.sounds());
                         self.say(words);
                         continue;
                     }
