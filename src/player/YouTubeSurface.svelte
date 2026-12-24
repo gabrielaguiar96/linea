@@ -58,7 +58,8 @@
     onMinimize,
   }: {
     player: WirePlayer | null;
-    /** The window's size as the window has it: a page never shown yet has none of its own (App's `openFirst`). */
+    /** The window's size, which this fills: App's, as every surface's. A page never shown yet has none of its own, or
+     *  the one before the window's first (App's `openFirst`). */
     windowSize: { width: number; height: number };
     /** The track's title and artist when the queue has none (the state's `nowPlaying`); empty, nothing plays. */
     fallbackTitle: string;
@@ -98,10 +99,6 @@
     onMinimize: () => void;
   } = $props();
 
-  let ownWidth = $state(0);
-  let ownHeight = $state(0);
-  const width = $derived(ownWidth || windowSize.width);
-  const height = $derived(ownHeight || windowSize.height);
   // svelte-ignore state_referenced_locally
   let panel = $state<PlayerPanel>(fixture?.tab ?? openingPanel(player));
   /** The search of this stay in the mode: here, not in the panel, so a panel switch keeps it. The
@@ -112,7 +109,7 @@
       : createSearchSession((query) => invoke<SearchResult[]>("player_search", { query })),
   );
 
-  const layout = $derived(playerLayout(width, height));
+  const layout = $derived(playerLayout(windowSize.width, windowSize.height));
   /** The stay in the mode (Rust `PlayerState::session`): it keys the frame and is the frame's session. */
   const stay = $derived(player?.session ?? 0);
   const queue = $derived(player?.queue ?? []);
@@ -173,15 +170,12 @@
   const place = (r: Rect) => `left:${r.x}px;top:${r.y}px;width:${r.width}px;height:${r.height}px`;
 </script>
 
-<!-- `data-player-size` is the size the layout was computed from (`bind:clientWidth/clientHeight`, a
-     ResizeObserver, which lands after the window's own size and `innerWidth`): the e2e reads a layout
-     once it says the size the window was given. -->
+<!-- `data-player-size` is the size the layout was computed from: the e2e reads a layout once it says the size the
+     window was given. -->
 <div
   class="yt window-shape"
-  bind:clientWidth={ownWidth}
-  bind:clientHeight={ownHeight}
   data-player-layout={layout.mode}
-  data-player-size="{width}x{height}"
+  data-player-size="{windowSize.width}x{windowSize.height}"
   data-player-status={status.status}
   data-player-reason={status.status === "failed" ? status.reason : undefined}
   data-player-tinted={String(thumbnailRead)}
