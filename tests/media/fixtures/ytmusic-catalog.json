@@ -24,6 +24,7 @@
     { "videoId": "lineasings4", "title": "Linea sync out of order", "channel": "Linea Sync", "durationS": 44, "sings": true, "mode": "sequence" },
     { "videoId": "lineasyncfx", "title": "Linea sync of its own", "channel": "Linea Sync", "durationS": 44 },
     { "videoId": "lineasyncpl", "title": "Linea sync plain", "channel": "Linea Sync", "durationS": 44 },
+    { "videoId": "lineasings5", "title": "Linea sync plain", "channel": "Linea Sync", "durationS": 44, "sings": true, "mode": "sequence" },
     { "videoId": "pagelast001", "title": "The last song of the account", "channel": "Page queue", "durationS": 20 },
     { "videoId": "pagenext001", "title": "The next song of the page", "channel": "Page queue", "durationS": 20 }
   ],

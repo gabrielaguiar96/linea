@@ -95,9 +95,8 @@ describe("the window's rounded edge", () => {
 describe("the YouTube video's rounded corners", () => {
   const frame = () => styleOf(readFileSync(join(SRC, "player/PlayerFrame.svelte"), "utf8"));
 
-  test("are a clip on the player's ancestor, applied when the layers are composited", () => {
-    // The iframe is its own layer: `overflow` with a radius alone does not reliably round it in WebKit,
-    // the compositor's clip does (as `.window-shape` rounds the window).
+  test("are a clip on the video's ancestor, applied when the layers are composited", () => {
+    // As `.window-shape` rounds the window: `overflow` with a radius alone does not reliably round a layer in WebKit.
     const clip = declarationsOf(frame(), ".frame__clip");
     expect(clip.get("clip-path")).toBe("inset(0 round var(--video-radius))");
     expect(clip.get("overflow")).toBe("hidden");

@@ -159,8 +159,6 @@ impl Reader {
             position_at_ms: whole(at_ms),
             duration_ms: song.duration_s.map(ms).filter(|&duration| duration > 0),
             error,
-            // Never the page's own: it says "auth" of every bad song, which is the anti-bot screen's.
-            error_code: None,
             rate_permille: Some(ms(song.rate).min(u64::from(MAX_RATE_PERMILLE)) as u32),
             load_id,
             ends: song.ends,
@@ -187,7 +185,7 @@ impl Reader {
             (Some(Waiting::NoPlayer), _) if waited(NO_PLAYER_MS) => Some(if page.online { Failure::Changed } else { Failure::Offline }),
             (Some(Waiting::Buffering { .. }), _) if waited(if page.online { STALLED_MS } else { STALLED_OFFLINE_MS }) => Some(Failure::Offline),
             (_, Some(_)) if !page.online => Some(Failure::Offline),
-            // The page alone says that a song does not start (`YouTubePlayer::that_gives_up`).
+            // The page alone says that a song does not start.
             (_, Some(Again::Replaced | Again::Stopped)) => Some(Failure::Changed),
             (_, Some(Again::Refused)) => Some(Failure::Refused),
             _ => None,
@@ -268,7 +266,6 @@ pub(super) mod tests {
             position_at_ms: 1_766_000_004_250,
             duration_ms: Some(20_000),
             error: None,
-            error_code: None,
             rate_permille: Some(1_000),
             load_id: 7,
             ends: 0,
@@ -370,7 +367,7 @@ pub(super) mod tests {
     fn a_song_that_cannot_play_is_marked_by_its_status() {
         for (status, mark) in [("UNPLAYABLE", Unplayable::EmbedBlocked), ("LOGIN_REQUIRED", Unplayable::EmbedBlocked), ("ERROR", Unplayable::NotFound), ("SOMETHING_NEW", Unplayable::EmbedBlocked)] {
             let told = report(&failed(1, 1, status));
-            assert_eq!(error_rule(told.error.unwrap(), told.error_code.as_deref()), ErrorRule::Mark(mark), "{status}");
+            assert_eq!(error_rule(told.error.unwrap()), ErrorRule::Mark(mark), "{status}");
         }
     }
 

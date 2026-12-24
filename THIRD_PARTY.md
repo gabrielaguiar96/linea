@@ -111,15 +111,9 @@ Broadcom Corporation:
 https://datatracker.ietf.org/ipr/1526/
 ```
 
-## tiny_http
-
-The local server of the YouTube player's frame (`http://localhost:<port>/yt-frame.html`) is
-[tiny_http](https://github.com/tiny-http/tiny-http) 0.12.0 (MIT or Apache-2.0), the version `Cargo.lock` pins. It
-ships in the release.
-
 ## tauri-plugin-opener
 
-Links that leave the YouTube player (YouTube's logo, "watch on YouTube", an ad) open in the system browser through
+Links that leave the YouTube Music page (an ad's, a help page's) open in the system browser through
 [tauri-plugin-opener](https://github.com/tauri-apps/plugins-workspace/tree/v2/plugins/opener) 2.7.3 (MIT or
 Apache-2.0), the version `Cargo.lock` pins. It ships in the release.
 

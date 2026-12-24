@@ -44,7 +44,6 @@ impl HomeItem {
                 unplayable: None,
                 pair: None,
                 from: ItemSource::Innertube,
-                artists: Vec::new(),
             }),
         }
     }

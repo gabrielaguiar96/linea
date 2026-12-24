@@ -50,9 +50,8 @@ case "$LINEA_SYNC_OFFLINE" in
 esac
 export LINEA_CONTROL_PORT="${LINEA_CONTROL_PORT:-17900}"
 # Linea opens on its Home, and the page that fills it is the real YouTube Music unless another is named. Only the
-# real-YouTube e2e goes there: a run that names none gets an address where nothing answers. The fake player (LINEA_YT_FAKE)
-# has no such page, and the app refuses the two.
-if [ "$LINEA_SYNC_OFFLINE" = 1 ] && [ -z "${LINEA_YT_FAKE:-}" ] && [ -z "${LINEA_YTMUSIC_URL:-}" ]; then
+# real-YouTube e2e goes there: a run that names none gets an address where nothing answers.
+if [ "$LINEA_SYNC_OFFLINE" = 1 ] && [ -z "${LINEA_YTMUSIC_URL:-}" ]; then
   export LINEA_YTMUSIC_URL=http://127.0.0.1:17999
 fi
 if [ -n "${LINEA_LRCLIB_URL:-}" ] && [ -z "${LINEA_ITUNES_URL:-}" ]; then

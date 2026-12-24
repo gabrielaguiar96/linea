@@ -24,21 +24,24 @@ fi
 OUT="${1:-shots}"
 mkdir -p "$OUT"
 # LINEA_SYNC_OFFLINE=1: the audio sync of the fake tracks never reaches YouTube (see AGENTS.md).
-# LINEA_YT_FAKE=1: the YouTube surface frames the fake player, so its captures need no network.
+# Linea's player is the fake YouTube Music page (tests/media/ytmusic-fake.ts), signed out: nothing here reaches it.
 # The search goes to a local YouTube Music (tests/media/youtube-fake.ts), so its captures need no
 # network either; its pictures, in YouTube Music's shapes (a song's square art, a video's 16:9 frame),
 # come from the fake too, through the app's own `data:` command.
 # The lyrics come from a local LRCLIB and NetEase (tests/e2e/lyrics-fake.ts, `CAPTURE_TRACKS`) for the
 # app's whole life, so the waits below measure the app, never the network (AGENTS.md).
-export LINEA_CACHE_DIR="$(mktemp -d)" LINEA_CONFIG_DIR="$(mktemp -d)" LINEA_SYNC_OFFLINE=1 LINEA_YT_FAKE=1
+export LINEA_CACHE_DIR="$(mktemp -d)" LINEA_CONFIG_DIR="$(mktemp -d)" LINEA_SYNC_OFFLINE=1
+export LINEA_YTMUSIC_URL=http://127.0.0.1:17916
 export LINEA_INNERTUBE_URL=http://127.0.0.1:17914
 export LINEA_LRCLIB_URL=http://127.0.0.1:17915 LINEA_NETEASE_URL=http://127.0.0.1:17915 LINEA_ITUNES_URL=http://127.0.0.1:17915
+LAST=nothing
 APP=
 LOCALES=
 SEARCH=
 LYRICS=
+PAGE=
 # The app goes first, then the fakes, then the app's fresh cache and config.
-trap '[ -z "$APP" ] || { kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; } || true; [ -z "$SEARCH" ] || kill "$SEARCH" 2>/dev/null || true; [ -z "$LYRICS" ] || kill "$LYRICS" 2>/dev/null || true; rm -rf "$LINEA_CACHE_DIR" "$LINEA_CONFIG_DIR" "$LOCALES" || true' EXIT
+trap 'status=$?; [ "$status" = 0 ] || echo "capture-modes.sh: exit $status, after \"$LAST\" was captured" >&2; [ -z "$APP" ] || { kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; } || true; [ -z "$SEARCH" ] || kill "$SEARCH" 2>/dev/null || true; [ -z "$LYRICS" ] || kill "$LYRICS" 2>/dev/null || true; [ -z "$PAGE" ] || kill "$PAGE" 2>/dev/null || true; rm -rf "$LINEA_CACHE_DIR" "$LINEA_CONFIG_DIR" "$LOCALES" || true' EXIT
 # The Linux run shows the real window in Brazilian Portuguese: the app and its webview read the system language,
 # which a machine without the pt_BR locale (a CI box) would not give. The locale is made for this run only,
 # in a directory of its own (LOCPATH), so nothing is installed.
@@ -55,7 +58,14 @@ bun -e 'const { startYouTubeFake } = await import("./tests/media/youtube-fake.ts
 SEARCH=$!
 bun -e 'const { startLrclibFake } = await import("./tests/media/lrclib-fake.ts"); const { CAPTURE_TRACKS } = await import("./tests/e2e/lyrics-fake.ts"); startLrclibFake(17915, CAPTURE_TRACKS); setInterval(() => {}, 1 << 30);' &
 LYRICS=$!
-# The lyrics fake answers before the app starts.
+bun -e 'const { startYtmusicFake } = await import("./tests/media/ytmusic-fake.ts"); startYtmusicFake(17916, {}, process.env.LINEA_INNERTUBE_URL); setInterval(() => {}, 1 << 30);' &
+PAGE=$!
+# The lyrics fake and the page answer before the app starts.
+tries=0
+until curl -sf -o /dev/null http://127.0.0.1:17916/; do
+  tries=$((tries + 1)); [ $tries -gt 60 ] && { echo "the fake page did not start"; exit 3; }
+  sleep 0.5
+done
 tries=0
 until curl -sf -o /dev/null "http://127.0.0.1:17915/api/get?track_name=the%20cure&artist_name=Olivia%20Rodrigo"; do
   tries=$((tries + 1)); [ $tries -gt 60 ] && { echo "the lyrics fake did not start"; exit 3; }
@@ -63,7 +73,15 @@ until curl -sf -o /dev/null "http://127.0.0.1:17915/api/get?track_name=the%20cur
 done
 "${LINEA_APP_BIN:-./target/debug/linea}" > "$OUT/app.log" 2>&1 &
 APP=$!
-ctl() { bun tools/linea-ctl.ts "$@"; }
+# A command that fails says so, with its answer: most calls below throw their output away, and `set -e` ends the
+# script without a word. The loops that ask until it works silence it themselves (`2>/dev/null`).
+ctl() {
+  code=0
+  answer=$(bun tools/linea-ctl.ts "$@") || code=$?
+  [ -z "$answer" ] || printf '%s\n' "$answer"
+  [ "$code" = 0 ] || echo "linea-ctl $*: exit $code: $answer" >&2
+  return "$code"
+}
 tries=0
 until ctl state >/dev/null 2>&1; do
   tries=$((tries + 1)); [ $tries -gt 120 ] && { echo "app did not start"; tail -30 "$OUT/app.log"; exit 3; }
@@ -88,6 +106,7 @@ shoot() {
     # wrong is then told apart from a page laid out at another size than its window.
     { printf '%s window=' "$1"; ctl window 2>/dev/null | tr -d ' \n'; printf ' page='; ctl eval "innerWidth + 'x' + innerHeight + '@' + devicePixelRatio" 2>/dev/null | tr -d ' \n'; echo; } >> "$OUT/sizes.txt" || true
   fi
+  LAST=$1
   echo "captured $1"
 }
 # The control server answers before the page has mounted (on a loaded CI Mac, seconds before): wait
@@ -109,13 +128,21 @@ waitSize() {
   done
 }
 
-waitFor "[data-player-tab=search]"
+waitFor "[data-action=homePlay] img"
 tries=0
 until ctl window 2>/dev/null | grep -q '"visible": true'; do
   tries=$((tries + 1)); [ $tries -gt 120 ] && { echo "the window never showed"; tail -30 "$OUT/app.log"; exit 3; }
   sleep 0.5
 done
-# Nothing playing is the mini-player at its smallest (320 × 300, `COMPACT_SIZES`).
+# Linea opens at its Home, whatever plays elsewhere.
+waitSize 712 470
+shoot home
+# Another player's track takes the window from Home, and gone, it leaves "nothing playing": the mini-player at its
+# smallest (320 × 300, `COMPACT_SIZES`).
+ctl fake --title "the cure" --artist "Olivia Rodrigo" --duration 214000 --position 60000 >/dev/null
+ctl wait --state found --timeout 10000 >/dev/null
+waitSize 600 600
+ctl fake --clear >/dev/null
 waitSize 320 300
 shoot idle 1
 # The search over the idle screen: it takes the idle text's place (never drawn under it).
@@ -175,36 +202,49 @@ ctl wait --state not-found --timeout 10000 >/dev/null
 waitSize 320 488
 shoot nolyrics 3
 
-# The YouTube surface, with a queue built by the CLI, and its six captures: beside and below, each with
-# the lyrics, the search and the queue. The runner's screen is 1024 × 768 with the window's left edge
-# at 212 and its top at 46, under the Dock from about 712: every shot is at most 812 wide (the mode's
-# own 960 × 480 would put the right of the panel off the screen) and at most 660 tall. `youtube` at
-# 760 × 423, the narrowest beside, where the video is at its 480 × 270 minimum; beside at 810 × 423, which
-# hugs the same video (a size the control asks for is never fitted, so each one is asked whole); below
-# (the panel under the video) at 520 × 660. The two items carry the fake's thumbnails (its `i.ytimg.com`-shaped frames), so
-# the window's one background is the blurred thumbnail here too; the fake player's video is black.
+# Linea's own player in its forms, reached by the window's buttons: the song's cover in one column, the clip in two
+# (the search and the queue beside it), and the bar. The runner's screen is 1024 × 768 with the window's left edge at
+# 212 and its top at 46, under the Dock from about 712: no shot is wider than 812 (the clip's own first size would put
+# the right of the panel off the screen) nor taller than 660. 760 × 423 is the narrowest with the clip beside, where the
+# video is at its 480 × 270 minimum. The items carry the fake's pictures (its `i.ytimg.com`-shaped frames).
 ctl fake --clear >/dev/null
-ctl player add --id lineaplay01 --title "Linea player one" --channel "Linea E2E" --duration 20000 --thumbnail "$LINEA_INNERTUBE_URL/vi/lineaplay01/hq720.jpg" >/dev/null
+waitSize 320 300
+ctl player add --id lineaplong1 --title "Linea player long" --channel "Linea E2E" --duration 120000 --thumbnail "$LINEA_INNERTUBE_URL/vi/lineaplay01/hq720.jpg" --pair lineasong01 --pair-duration 20000 --pair-thumbnail "$LINEA_INNERTUBE_URL/yt3/lineasong01=w544-h544-l90-rj" >/dev/null
 ctl player add --id lineaplay02 --title "Linea player two" --channel "Linea E2E" --duration 20000 --thumbnail "$LINEA_INNERTUBE_URL/vi/lineaplay02/hq720.jpg" >/dev/null
-# The fake tracks last 20 s, so each group of shots starts the first item again: every shot shows it
-# playing, with "UP NEXT · 1", never the end of the track or the second one loading.
+# The first item is a song with its clip, which starts with the song (the first choice) and goes on in the clip once asked
+# for. The clip lasts 2 min, so each group of shots starts it again: every shot shows it playing, never its end.
 playFirst() {
   ctl player play 0 >/dev/null
   ctl wait --player playing --timeout 30000 >/dev/null
   ctl wait --state found --timeout 10000 >/dev/null
 }
+# The screen named $1, with nothing on its way any more.
+waitSurface() {
+  tries=0
+  until ctl eval "String(document.getElementById('linea').dataset.surface === '$1' && !document.querySelector('[data-form-moving]'))" 2>/dev/null | grep -q '"value": "true"'; do
+    tries=$((tries + 1)); [ $tries -gt 120 ] && { echo "the window never showed $1"; tail -30 "$OUT/app.log"; exit 3; }
+    sleep 0.5
+  done
+}
 playFirst
-ctl window --size 760x423 >/dev/null; shoot youtube 3
-ctl window --size 810x423 >/dev/null; shoot youtube-beside-lyrics
-ctl window --size 520x660 >/dev/null; shoot youtube-below-lyrics
-ctl click "[data-player-tab=queue]" >/dev/null; shoot youtube-below-queue
-# The search, as a person types it (the input's own `input` event, then the button), in both layouts;
-# then the queue beside.
+ctl click "[data-action=oneColumn]" >/dev/null
+waitSize 600 600 # out of the mini-player, as above, and with nothing on its way
+waitSurface column
+ctl window --size 380x600 >/dev/null; shoot player-column
+ctl click "[data-view=video]" >/dev/null
+waitSurface youtube
+ctl window --size 760x423 >/dev/null; shoot player-video-760 3
+ctl window --size 810x423 >/dev/null; shoot player-video
+ctl click "[data-player-tab=queue]" >/dev/null; shoot player-video-queue
 playFirst
 ctl click "[data-player-tab=search]" >/dev/null
 typeSearch
-shoot youtube-below-search
-ctl window --size 810x423 >/dev/null; shoot youtube-beside-search
-playFirst
-ctl click "[data-player-tab=queue]" >/dev/null; shoot youtube-beside-queue
+shoot player-video-search
+ctl click "[data-player-tab=search]" >/dev/null
+ctl click "[data-view=music]" >/dev/null
+waitSurface wide
+ctl window --size 810x520 >/dev/null; shoot player-music
+ctl click "[data-action=dock]" >/dev/null
+waitSurface bar
+shoot player-bar
 ctl player clear >/dev/null

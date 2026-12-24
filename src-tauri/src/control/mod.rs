@@ -165,7 +165,6 @@ mod tests {
             duration_ms: 20_000,
             thumbnail_url: None,
             kind: ResultKind::Song,
-            artists: Vec::new(),
             pair: None,
         };
         assert_eq!(route("POST", "/__linea_control/player/add", body), Ok(ControlRequest::PlayerAdd { result, next: true, play: false }));
@@ -190,7 +189,6 @@ mod tests {
             duration_ms: 20_000,
             thumbnail_url: None,
             kind: ResultKind::Video,
-            artists: Vec::new(),
             pair: None,
         };
         assert_eq!(route("POST", "/__linea_control/player/choose", body), Ok(ControlRequest::PlayerChoose(result)));

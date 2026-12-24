@@ -1,8 +1,8 @@
 // Origem: lyric-overlay-plus 88cc64d6:src/lib/queue.test.ts (adaptado à conta do "a seguir")
 import { describe, expect, test } from "bun:test";
-import type { PlayerStatus, QueueItem } from "../lib/state";
+import type { QueueItem } from "../lib/state";
 import { BELOW_PANEL_MIN, playerLayout } from "./layout";
-import { QUEUE_HEADING, QUEUE_LEAD_BELOW, QUEUE_ROW, openingPanel, queueLead, queueSections, upNextCount, videoAsked } from "./queue";
+import { QUEUE_HEADING, QUEUE_LEAD_BELOW, QUEUE_ROW, queueLead, queueSections, upNextCount } from "./queue";
 
 const item = (videoId: string): QueueItem => ({ videoId, title: videoId, from: "innertube" });
 const queue = [item("aaaaaaaaaaa"), item("bbbbbbbbbbb"), item("ccccccccccc")];
@@ -23,27 +23,6 @@ describe("up next", () => {
     // The old `upcomingItems` showed everything when the current id matched nothing: the same here.
     expect(upNextCount(queue, 7)).toBe(3);
     expect(upNextCount(queue, -1)).toBe(3);
-  });
-});
-
-describe("the mode with nothing to play", () => {
-  const idle: PlayerStatus = { status: "idle" };
-
-  test("an_empty_queue_opens_on_the_search", () => {
-    expect(openingPanel({ queue: [], current: null, status: idle })).toBe("search");
-    expect(openingPanel(null)).toBe("search");
-    // Something to play, or already playing: the lyrics.
-    expect(openingPanel({ queue, current: null, status: idle })).toBe("lyrics");
-    expect(openingPanel({ queue, current: 0, status: idle })).toBe("lyrics");
-    expect(openingPanel({ queue: [], current: null, status: { status: "playing" } })).toBe("lyrics");
-  });
-
-  test("the_empty_cover_is_only_while_no_video_was_asked_for", () => {
-    expect(videoAsked(null)).toBe(false);
-    expect(videoAsked({ current: null, status: idle })).toBe(false);
-    // A restored video waits in the player, idle; a load is on its way.
-    expect(videoAsked({ current: 0, status: idle })).toBe(true);
-    expect(videoAsked({ current: null, status: { status: "loading" } })).toBe(true);
   });
 });
 

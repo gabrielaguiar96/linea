@@ -70,7 +70,6 @@ mod tests {
             unplayable: None,
             pair: None,
             from,
-            artists: Vec::new(),
         }
     }
 

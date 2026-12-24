@@ -10,7 +10,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use super::{byline_names, language_and_region, largest, length_ms, network, text_of, within, Pair, ResultKind, SearchError, SearchResult, Searcher, Segment, MAX_RESULTS, SEARCH_DEADLINE};
+use super::{language_and_region, largest, length_ms, network, text_of, within, Pair, ResultKind, SearchError, SearchResult, Searcher, Segment, MAX_RESULTS, SEARCH_DEADLINE};
 
 pub const YOUTUBE_MUSIC_BASE_URL: &str = "https://music.youtube.com";
 /// The WEB_REMIX client version, fixed (the one music.youtube.com sent on 2026-12-15). The capture
@@ -159,7 +159,6 @@ pub(crate) struct Details {
     channel: String,
     duration_ms: u64,
     thumbnail_url: Option<String>,
-    artists: Vec<String>,
     pair: Option<Pair>,
 }
 
@@ -172,7 +171,6 @@ impl Details {
             duration_ms: self.duration_ms,
             thumbnail_url: self.thumbnail_url.clone(),
             kind,
-            artists: self.artists.clone(),
             pair: self.pair.clone().filter(|pair| pair.kind != kind),
         }
     }
@@ -220,7 +218,6 @@ fn panel(renderer: &Value) -> Option<(String, Details)> {
         channel: text_of(&renderer["shortBylineText"]).unwrap_or_default(),
         duration_ms,
         thumbnail_url: renderer["thumbnail"]["thumbnails"].as_array().and_then(largest),
-        artists: byline_names(&renderer["shortBylineText"]),
         pair: None,
     };
     Some((id, details))

@@ -1,5 +1,5 @@
 # A private Xvfb that is ready before anything draws on it. Sourced (POSIX sh and bash) by the
-# runners that need a virtual display: run-linux.sh, run-media-linux.sh, scripts/embed-gate/run.sh.
+# runners that need a virtual display: run-linux.sh, run-media-linux.sh.
 #
 #   . scripts/headless/xvfb.sh
 #   xvfb_start <dir> [<display number>] || exit 2

@@ -233,8 +233,8 @@ Prova, na sonda, o que o protótipo promete e ninguém mediu.
 
 **Files:** Delete `src-tauri/src/player/frame.rs`, `player/frame/`, `src/player/{PlayerFrame.svelte,frameBridge*.ts,report*.ts}`, `examples/embed_gate*`, `examples/ytm_probe*`, `scripts/embed-gate/`, `.github/workflows/embed-gate.yml`; Modify `tauri.conf.json` (sai `frame-src`), `ci.yml`, `player.yml`, `scripts/youtube-real.ts`, `AGENTS.md`, `README.md`.
 
-- [ ] Nenhuma referência a `yt-frame`, `YT.Player`, `LINEA_YT_FAKE` ou `embed` fora de `docs/`. A guarda de release ganha as costuras novas e perde as que saíram.
-- [ ] `AGENTS.md`: "YouTube player" vira "YouTube Music", com os donos de cada decisão; sai a regra de 480 × 270 e a de pausar ao minimizar. `README.md`: o que é, que o login é opcional e que o Linea não é afiliado ao YouTube nem ao Google.
+- [x] Nenhuma referência a `yt-frame`, `YT.Player`, `LINEA_YT_FAKE` ou `embed` fora de `docs/`. A guarda de release ganha as costuras novas e perde as que saíram.
+- [x] `AGENTS.md`: "YouTube player" vira "YouTube Music", com os donos de cada decisão; sai a de pausar ao minimizar. A regra de 480 × 270 fica: o clipe e o anúncio ainda a seguem (`src/player/layout.ts`), e tirá-la é decisão à parte. `README.md`: o que é, que o login é opcional e que o Linea não é afiliado ao YouTube nem ao Google.
 - [ ] `player-youtube.e2e` com a página real, nos três sistemas, em máquinas com IP residencial. Suítes inteiras verdes. Commit.
 
 ## Ordem e entrega
