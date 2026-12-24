@@ -14,7 +14,7 @@ export interface SurfaceInput {
   hasTrack: boolean;
   phase: LyricsPhase;
   dockLocked: boolean;
-  /** Two columns show the clip of Linea's player (`twoColumnsOf`). */
+  /** Two columns show the clip of Linea's player (`recordingOf`). */
   clip: boolean;
   /** The person is at Linea's Home. */
   home: boolean;

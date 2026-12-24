@@ -128,10 +128,8 @@ const FORMS = { one: { screen: "column", action: "oneColumn", size: { width: 600
 /** One column, or two with the clip, at that form's first size. */
 async function inForm(form: keyof typeof FORMS) {
   const { screen, action, size } = FORMS[form];
-  if (form === "two") {
-    expect(await until(() => there("[data-view=video]"))).toBe(true);
-    await ctlOk("click", "[data-view=video]");
-  } else await ctlOk("click", `[data-action=${action}]`);
+  expect(await until(() => there(`[data-action=${action}]`))).toBe(true);
+  await ctlOk("click", `[data-action=${action}]`);
   expect(await showing(screen)).toBe(true);
   await sized(size.width, size.height);
 }
@@ -520,7 +518,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
     await openPlaying("lineaplong1");
     await inForm("one");
     await corner();
-    await ctlOk("click", "[data-view=video]");
+    await ctlOk("click", "[data-action=twoColumns]");
     expect(await showing("youtube")).toBe(true);
     const landed = await whole();
     console.log(`MEASURE corner ${process.platform}: ${JSON.stringify([await windowInfo(), await onScreen()])}`);

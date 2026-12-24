@@ -511,9 +511,9 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
       await attempt("layouts", async () => {
         const second = results.find((r) => r.videoId !== VIDEO);
         if (second) await ctlOk("player", "add", "--id", second.videoId, "--title", second.title, "--channel", second.channel, "--duration", String(second.durationMs), ...thumbnailFlag(second));
-        // Two columns with "Video": the clip in the cover's place.
-        expect(await until(() => there("[data-view=video]"))).toBe(true);
-        await ctlOk("click", "[data-view=video]");
+        // Two columns with the clip: the song's other recording, when what plays is not a clip itself.
+        expect(await until(() => there("[data-action=twoColumns]"))).toBe(true);
+        await ctlOk("click", (await there("[data-view=video]")) ? "[data-view=video]" : "[data-action=twoColumns]");
         expect(await until(async () => (await there("[data-yt-place]")) && !(await there("[data-form-moving]")))).toBe(true);
         for (const [size, mode] of [["1100x600", "beside"], ["700x700", "below"]] as const) {
           await searchInUi(QUERY);

@@ -14,7 +14,7 @@
   import { COMPACT_DEBOUNCE_MS, compactSize, restoreStillValid } from "./lib/autoCompact";
   import { DOCK_DEFAULT_HEIGHT, nextLyricLine } from "./lib/dock";
   import { fixtureFor } from "./lib/fixtures";
-  import { FIRST_SETTINGS, type Form, type FormButton, type FormButtons, type TallForm, type TwoColumns, type WindowSettings, formOf, kept, press, sizeOf, twoColumnsOf, viewLit } from "./lib/forms";
+  import { FIRST_SETTINGS, type Form, type FormButton, type FormButtons, type PlayerView, type TallForm, type TwoColumns, type WindowSettings, formOf, kept, press, recordingOf, sizeOf } from "./lib/forms";
   import { IDLE } from "./lib/look";
   import { t } from "./lib/i18n";
   import { type Hold, armHold, consumeHold, seekArrived } from "./lib/hold";
@@ -102,8 +102,16 @@
   );
   /** The item of Linea's player that is the window's track; `null` when the track is another player's. */
   const playerItem = $derived(player === null || player.current === null || (!fixture && view.videoId === null) ? null : (player.queue[player.current] ?? null));
-  /** What two columns show of this track, by the person's choice (`forms.ts`). */
-  const two = $derived<TwoColumns>(twoColumnsOf(playerItem, settings.playerView));
+  /** The other recording, just asked for of the item `videoId`: the player turns to it in a moment, or once its ad is over. */
+  let turning = $state<{ videoId: string; view: PlayerView } | null>(null);
+  /** The recording that plays, or is to; `null` for another player's track. */
+  const recording = $derived(playerItem === null ? null : turning?.videoId === playerItem.videoId ? turning.view : recordingOf(playerItem));
+  /** What two columns show of this track. */
+  const two = $derived<TwoColumns>(recording === "video" ? "clip" : "cover");
+  $effect(() => {
+    // Turned: the item is the other recording's now.
+    if (turning !== null && playerItem !== null && turning.videoId !== playerItem.videoId) turning = null;
+  });
   /** What they show now: `two`, once its turn comes (`settleTwo`). */
   let twoShown = $state<TwoColumns>("cover");
   /** The way Home, in the top bar; in the rig, only over the Home itself. */
@@ -337,12 +345,14 @@
   /** The form of the window at `size`: the one the person had, under a mini-player or Home. */
   const formAt = (size: Size): Form => homeFrom?.form ?? compactForm ?? formOf(size, settings.dockLocked);
 
-  /** A form's button, or the choice between the cover and the clip (`press`'s table). A form never touches the player;
-   *  the choice, saved, is also the recording it plays of a song that has both. */
+  /** A form's button, which never touches the player, or the other recording of the song (`press`'s table): that one plays
+   *  from the same point, now and first in the next songs. */
   function pressed(button: FormButton) {
     if (fixture) return;
     if (button === "music" || button === "video") {
+      if (playerItem !== null) turning = { videoId: playerItem.videoId, view: button };
       if (settings.playerView !== button) saveSettings({ ...settings, playerView: button });
+      void invoke("player_recording", { view: button }).catch(() => (turning = null));
       if (button === "music") return; // the window stays in its form (`settleTwo`)
     }
     inWindow(async () => {
@@ -350,7 +360,7 @@
       const now = await windowNow();
       const at = placeNow(now);
       const from = formAt(at);
-      const { form } = press(button, { form: from, view: settings.playerView, twoColumns: settings.twoColumns });
+      const form = press(button, { form: from, twoColumns: settings.twoColumns });
       if (form === from) return;
       const fixed = compactForm !== null;
       const shows = from !== "two" && hasTrack ? two : twoShown;
@@ -465,8 +475,8 @@
     await unfix();
   }
 
-  /** The cover and the clip change places in two columns, each with its window: by the person's choice, or because
-   *  the track changed to one without a clip, or to another player's. Between two tracks nothing changes. */
+  /** The cover and the clip change places in two columns, each with its window, as the recording that plays does. Between
+   *  two tracks nothing changes. */
   async function settleTwo() {
     if (!hasTrack || two === twoShown) return;
     await look();
@@ -718,8 +728,11 @@
   const forms = $derived.by((): FormButtons | null => {
     if (surface === "idle" || surface === "bar") return null;
     const at = (surface === "home" && homeFrom?.form) || (surface === "youtube" || surface === "wide" ? "two" : "one");
-    // At Home there is no cover to change for the clip.
-    return { at, shown: surface === "nolyrics" ? ["bar"] : ["one", "two", "bar"], view: surface === "home" ? null : viewLit(playerItem, settings.playerView, surface === "youtube"), onPress: pressed };
+    // The one recording a song has is no choice, and at Home there is no cover to change for the clip.
+    const both = playerItem?.pair !== undefined && surface !== "home";
+    // Without lyrics, the clip still has its screen.
+    const shown: Form[] = surface !== "nolyrics" ? ["one", "two", "bar"] : two === "clip" && !both ? ["two", "bar"] : ["bar"];
+    return { at, shown, view: both ? recording : null, onPress: pressed };
   });
 
   // The cover follows the track: a load lands stamped with its URL, so a late answer for a

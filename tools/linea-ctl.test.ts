@@ -92,6 +92,10 @@ describe("buildRequest", () => {
     expect(buildRequest([...add, "--thumbnail", thumbnail]).body).toEqual({ result: { ...result, thumbnailUrl: thumbnail }, next: false, play: false });
     // A song, as YouTube Music marks its art tracks.
     expect(buildRequest([...add, "--song"]).body).toEqual({ result: { ...result, kind: "song" }, next: false, play: false });
+    // With its other recording: a song's clip, or a clip's song.
+    const pair = { videoId: "lineaplong1", durationMs: 120000, thumbnailUrl: null };
+    expect(buildRequest([...add, "--pair", "lineaplong1", "--pair-duration", "120000"]).body).toMatchObject({ result: { ...result, pair: { ...pair, kind: "song" } } });
+    expect(buildRequest([...add, "--song", "--pair", "lineaplong1", "--pair-duration", "120000"]).body).toMatchObject({ result: { kind: "song", pair: { ...pair, kind: "video" } } });
     expect(() => buildRequest(["player", "add", "--id", "lineaplay01"])).toThrow();
     expect(() => buildRequest([...add.slice(0, -1), "twenty"])).toThrow();
   });
