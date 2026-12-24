@@ -746,6 +746,19 @@ mod tests {
         assert_eq!(watch.observe(watch.generation(), (false, false)), None, "the reading is already hidden");
     }
 
+    /// The hide waits for the window to go (`set_shown`), and the main thread may reopen it meanwhile: the
+    /// hide's own end never says "hidden" over that.
+    #[test]
+    fn a_reopen_while_the_window_hides_has_the_last_word() {
+        use crate::player::window::{note_hidden, note_reopened};
+        let dir = tempfile::tempdir().unwrap();
+        let context = context_in(dir.path());
+        context.player.show();
+        note_hidden(&context, || note_reopened(&context));
+        let watch = &context.window_watch;
+        assert_eq!(watch.observe(watch.generation(), (true, false)), None, "the reading is already visible");
+    }
+
     #[test]
     fn the_frame_refuses_other_parents() {
         use std::io::{Read, Write};
