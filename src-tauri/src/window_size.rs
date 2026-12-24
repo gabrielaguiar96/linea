@@ -42,9 +42,27 @@ fn window_frame(window: &Window) -> tauri::Result<Frame> {
     Ok(frame_in(desktop_unit(window.scale_factor()?), window.outer_position()?, window.outer_size()?))
 }
 
-fn work_area(monitor: &Monitor) -> Frame {
+fn work_area(monitor: &Monitor) -> Option<Frame> {
     let area = monitor.work_area();
-    frame_in(desktop_unit(monitor.scale_factor()), area.position, area.size)
+    real_area(frame_in(desktop_unit(monitor.scale_factor()), area.position, area.size))
+}
+
+/// `None` for a screen that is gone: tao answers 0 × 0 at 0,0 for one unplugged since it was asked about, and no
+/// window is held to that.
+fn real_area(area: Frame) -> Option<Frame> {
+    (area.width > 0.0 && area.height > 0.0).then_some(area)
+}
+
+/// What the window that was at `before`, on the screen of work area `on`, is held to once its new size has
+/// landed: that place and that area, wherever the growth took most of it, while a screen with that area is still
+/// there (`screens`). When it is gone or changed meanwhile (unplugged, the Dock moved), the system may have put
+/// the window elsewhere: the screen it is on `now`, whole, since it had no place there before.
+fn held_to(before: Frame, on: Option<Frame>, screens: &[Frame], now: Option<Frame>) -> Option<(Frame, Frame)> {
+    let on = on?;
+    if screens.contains(&on) {
+        return Some((before, on));
+    }
+    now.map(|area| (Frame { x: area.x, y: area.y, ..before }, area))
 }
 
 /// Where a window that went from `before` to `after` goes to stay in `area`; `None` where it is. It goes back
@@ -77,7 +95,8 @@ const LANDS_WITHIN: Duration = Duration::from_millis(400);
 const LOOK_EVERY: Duration = Duration::from_millis(8);
 
 /// Resizes the window to `width` × `height` and answers with the size it really has, once it has landed. Async,
-/// so the main thread is free to resize it meanwhile. The work area is the screen's the window was on before.
+/// so the main thread is free to resize it meanwhile. The work area is the screen's the window was on before
+/// ([`held_to`]).
 #[tauri::command]
 pub async fn resize_window(window: Window, width: f64, height: f64) -> Result<Size, String> {
     // A size the program gives is never the person's drag, and no drag from before it counts any more.
@@ -87,7 +106,7 @@ pub async fn resize_window(window: Window, width: f64, height: f64) -> Result<Si
 
 async fn resize(window: &Window, width: f64, height: f64) -> tauri::Result<Size> {
     let before = window_frame(window)?;
-    let area = window.current_monitor()?.as_ref().map(work_area);
+    let on = window.current_monitor()?.as_ref().and_then(work_area);
     window.set_size(LogicalSize::new(width, height))?;
     let asked = Instant::now();
     let landed = loop {
@@ -98,7 +117,10 @@ async fn resize(window: &Window, width: f64, height: f64) -> tauri::Result<Size>
         }
         tokio::time::sleep(LOOK_EVERY).await;
     };
-    if let Some((x, y)) = area.and_then(|area| pulled_back(before, window_frame(window).ok()?, area)) {
+    // Asked again: a screen may have come or gone while the size landed.
+    let screens: Vec<Frame> = window.available_monitors().unwrap_or_default().iter().filter_map(work_area).collect();
+    let now = window.current_monitor().ok().flatten().as_ref().and_then(work_area);
+    if let Some((x, y)) = held_to(before, on, &screens, now).and_then(|(before, area)| pulled_back(before, window_frame(window).ok()?, area)) {
         window.set_position(desktop_position(x, y))?;
     }
     Ok(landed)
@@ -126,8 +148,7 @@ pub struct Room {
 #[tauri::command]
 pub fn window_room(window: Window) -> Room {
     // The work area in the page's pixels. On Windows those are real pixels over the window's own scale.
-    let size = window.current_monitor().ok().flatten().map(|monitor| {
-        let area = work_area(&monitor);
+    let size = window.current_monitor().ok().flatten().as_ref().and_then(work_area).map(|area| {
         let page = if cfg!(windows) { window.scale_factor().unwrap_or(1.0) } else { 1.0 };
         Size { width: area.width / page, height: area.height / page }
     });
@@ -178,6 +199,31 @@ mod tests {
         // A screen at the left of the main one starts under 0.
         let left = frame(-1440.0, 0.0, 1440.0, 900.0);
         assert_eq!(pulled_back(frame(-500.0, 10.0, 320.0, 300.0), frame(-500.0, 10.0, 960.0, 480.0), left), Some((-960.0, 10.0)));
+    }
+
+    #[test]
+    fn a_screen_unplugged_while_the_size_landed_never_takes_the_window_back() {
+        // Nothing playing on the second screen; the YouTube mode opens, and the system moves the window to the main one.
+        let second = frame(1512.0, 0.0, 1920.0, 1080.0);
+        let before = frame(1700.0, 100.0, 320.0, 300.0);
+        let pulled = |after: Frame, screens: &[Frame], now: Option<Frame>| held_to(before, Some(second), screens, now).and_then(|(before, area)| pulled_back(before, after, area));
+        assert_eq!(pulled(frame(200.0, 100.0, 960.0, 480.0), &[SCREEN], Some(SCREEN)), None);
+        // Put by the main one's edge, it is whole there.
+        assert_eq!(pulled(frame(1100.0, 100.0, 960.0, 480.0), &[SCREEN], Some(SCREEN)), Some((552.0, 100.0)));
+        // No screen left to ask about: it stays where the system put it.
+        assert_eq!(pulled(frame(200.0, 100.0, 960.0, 480.0), &[], None), None);
+        // Still there: held to it, even when the growth put most of the window on the next screen.
+        let across = frame(2900.0, 100.0, 960.0, 480.0);
+        let next = frame(3432.0, 0.0, 1920.0, 1080.0);
+        assert_eq!(pulled(across, &[second, next], Some(next)), Some((2472.0, 100.0)));
+    }
+
+    #[test]
+    fn a_screen_that_is_gone_has_no_area() {
+        assert_eq!(real_area(frame(0.0, 0.0, 0.0, 0.0)), None);
+        assert_eq!(real_area(SCREEN), Some(SCREEN));
+        // Unknown before the resize: nothing holds the window.
+        assert_eq!(held_to(frame(1700.0, 100.0, 320.0, 300.0), None, &[SCREEN], Some(SCREEN)), None);
     }
 
     #[test]
