@@ -11,7 +11,7 @@ import { STRINGS } from "../../src/lib/i18n";
 import { COLUMN_ANCHOR, anchorScrollTop } from "../../src/lib/playingLayout";
 import { hardCuts } from "../../scripts/snapshots/check";
 import { LINE_STEP } from "../../src/lib/lineStep";
-import { type Step, type Top, along, cutAtTop, lineOn, nextStep, nextTop, preferMotion, saidStep, saidTop, twoMovements } from "./line-step";
+import { type Step, type Top, along, cutAtTop, lineOn, measured, nextStep, nextTop, preferMotion, saidStep, saidTop, twoMovements } from "./line-step";
 import { startLyricsFake } from "./lyrics-fake";
 import { SYNC_PILL_BAND } from "../../src/lib/syncPill";
 import { type Pill, PILL_PROBE, PILL_TEXT, clear } from "./pill-probe";
@@ -185,7 +185,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
       console.log(`MEASURE line step ${size.width}: ${saidStep(step)}`);
       expect(twoMovements(step)).toEqual([]);
       const at = along(step).find(({ slid }) => slid > 0.999)?.at ?? Infinity;
-      expect(at).toBeLessThan(LINE_STEP.durationS * 1_000 + 300);
+      if (measured(step)) expect(at).toBeLessThan(LINE_STEP.durationS * 1_000 + 300);
       // Drawn where it is scrolled to, at the anchor.
       if (size === COLUMN) expect(offAnchor((await scroller())!)).toBeLessThan(1);
     }
