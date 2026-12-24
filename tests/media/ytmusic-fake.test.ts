@@ -66,12 +66,12 @@ describe("the page by itself", () => {
     expect([page.player.getVideoData().video_id, page.player.getPlayerState()]).toEqual(["pagelast001", -1]);
   });
 
-  test("an_ad_says_playing_with_a_clock_of_its_own_before_and_after_the_song", async () => {
+  test("an_ad_has_a_clock_of_its_own_and_the_state_says_nothing_of_it", async () => {
     const page = await bare();
     const video = page.player.querySelector("video") as unknown as { currentTime: number };
     load(page, "lineaadbef1");
     await page.run(3_250, false);
-    expect([page.player.classList.contains("ad-showing"), page.player.getPlayerState(), page.player.getCurrentTime()]).toEqual([true, 1, 0]);
+    expect([page.player.classList.contains("ad-showing"), page.player.getPlayerState(), page.player.getCurrentTime()]).toEqual([true, -1, 0]);
     expect(video.currentTime).toBeCloseTo(3);
     load(page, "lineaadaft1", 9);
     const seen = record(page);

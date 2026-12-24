@@ -105,6 +105,9 @@
     return (response && response.playabilityStatus && response.playabilityStatus.status) || null;
   };
 
+  /** What an ad does: the player's state stays -1 all through one before the song, and 1 through one after it. */
+  const adState = () => (player().querySelector("video")?.paused ? PAUSED : PLAYING);
+
   /** Why the load does not hold right now, if it does not. */
   const wrongNow = (now) => {
     if (now.id !== song.id) return now.id ? "replaced" : song.play ? "stopped" : null;
@@ -116,7 +119,7 @@
   /** What the player does, seen at each of its events and at each reading: the one place that decides. */
   const mind = (now = read()) => {
     if (!song || song.over) {
-      if (sounds(now.state)) ask("stopVideo");
+      if (sounds(now.state) || (now.ad && adState() === PLAYING)) ask("stopVideo");
       return now;
     }
     const at = Date.now();
@@ -394,7 +397,7 @@
           loadId: song.loadId,
           videoId: song.id,
           // Until the player has it, and while the page has another one there, it has not started.
-          state: over ? ENDED : own || (!song.over && now.ad) ? now.state : UNSTARTED,
+          state: over ? ENDED : song.over ? UNSTARTED : now.ad ? adState() : own ? now.state : UNSTARTED,
           ad: !song.over && now.ad,
           timeS: own && (now.ad || now.timeS > 0) ? now.timeS : song.atS,
           durationS: over ? song.endS : own ? number(ask("getDuration")) || null : null,
