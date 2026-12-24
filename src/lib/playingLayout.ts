@@ -147,7 +147,7 @@ const WIDE = {
 
 /**
  * The least width of a list (the search, the queue) beside the cover: its rows are then 264 px, where a title
- * keeps 122 beside the 128 px thumbnail (YouTube's rule), with the ＋ under it.
+ * keeps 140 beside the 56 px picture and the ＋.
  */
 export const WIDE_LIST_MIN = 288;
 /** What a list keeps from the window's edge and from the cover when it takes more than the lyrics' room. */

@@ -49,13 +49,12 @@ describe("the room above the queue", () => {
     expect(QUEUE_LEAD_BELOW).toBe(33);
   });
 
-  test("at_the_minimum_it_leaves_the_first_heading_and_one_whole_row", () => {
-    const { mode, panel } = playerLayout(480, 536);
-    expect(panel.height).toBe(BELOW_PANEL_MIN);
-    const lead = queueLead(mode, panel.height);
-    expect(lead).toBe(BELOW_PANEL_MIN - QUEUE_HEADING - QUEUE_ROW);
-    expect(lead + QUEUE_HEADING + QUEUE_ROW).toBeLessThanOrEqual(panel.height);
-    expect([QUEUE_HEADING, QUEUE_ROW]).toEqual([31, 88]);
+  test("a_short_panel_keeps_the_first_heading_and_one_whole_row", () => {
+    expect([QUEUE_HEADING, QUEUE_ROW]).toEqual([31, 68]);
+    // The mode's minimum has room for the whole lead; one short of it gives the lead up, never the row.
+    expect(playerLayout(480, 536).panel.height).toBe(BELOW_PANEL_MIN);
+    expect(queueLead("below", BELOW_PANEL_MIN)).toBe(QUEUE_LEAD_BELOW);
+    expect(queueLead("below", QUEUE_HEADING + QUEUE_ROW + 10)).toBe(10);
   });
 
   test("it_never_goes_negative_nor_past_the_drawn_value", () => {

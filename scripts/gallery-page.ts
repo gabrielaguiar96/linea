@@ -187,7 +187,7 @@ export type DriftNotes = { kept: DriftNote[]; decided: DriftNote[]; undrawn: Dri
 export const DRIFT_NOTES: DriftNotes = {
   kept: [
     {
-      text: "As miniaturas da busca e da fila têm 128 × 72, maiores que no desenho, porque o YouTube pede pelo menos 120 × 70 para a miniatura que começa a tocar, e você decidiu os 128 × 72 da fila em 2026-12-15.",
+      text: "As miniaturas da busca e da fila têm 56 px de largura, quadradas na música e 16:9 no clipe, e a linha tem 68 px, por pedido seu de 2026-12-24: a capa aparece inteira e cabem mais músicas.",
       shot: { name: "youtube-below-search", tone: "dark" },
     },
     {
