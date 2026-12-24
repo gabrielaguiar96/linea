@@ -544,8 +544,6 @@
             dots={flight === null ? null : dotsIn(drawn.scale)}
             bare={flight !== null}
             end={lay.end}
-            keepNext={lay.end > 0}
-            fillAbove={lay.fillAbove}
             {aux}
             {stage}
             onSeekLine={canSeekLine ? seekLine : undefined}

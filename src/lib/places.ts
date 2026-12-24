@@ -29,7 +29,6 @@ export interface LyricsLay {
   centred: boolean;
   anchor: number;
   anchorEdge: AnchorEdge;
-  fillAbove: boolean;
   end: number;
 }
 
@@ -157,7 +156,7 @@ function lyricsAt(room: Rect, lay: LyricsLay, pillTop: number): Measures {
 }
 
 /** The lyrics' box with its text no wider than `LYRICS.em`, so the lines wrap alike in every form; centred, in the middle of the room. */
-function lay(room: Rect, fontPx: number, pad: number, rest: Pick<LyricsLay, "anchor" | "anchorEdge" | "fillAbove"> & { centred?: boolean; end?: number }): LyricsLay {
+function lay(room: Rect, fontPx: number, pad: number, rest: Pick<LyricsLay, "anchor" | "anchorEdge"> & { centred?: boolean; end?: number }): LyricsLay {
   const text = Math.max(0, Math.min(room.width - 2 * pad, LYRICS.em * fontPx));
   const side = rest.centred ? (room.width - text) / 2 : pad;
   return { width: 2 * side + text, height: room.height, fontPx, padX: side, right: side, centred: false, end: 0, ...rest };
@@ -184,7 +183,6 @@ function columnPlaces(asked: Asked): Placed {
     centred: true,
     anchor: COLUMN_ANCHOR,
     anchorEdge: "middle",
-    fillAbove: true,
     end: columnLyricsEnd(room.height - band),
   });
   return {
@@ -227,7 +225,7 @@ function widePlaces(asked: Asked): Placed | null {
   const wide = wideLayout(asked.width, asked.height);
   if (wide === null) return null;
   const square = { x: wide.cover.x, y: wide.cover.y, width: wide.cover.size, height: wide.cover.size };
-  const lyrics = lay(wide.lyrics, lyricFontPx(wide.lyrics.width), 0, { anchor: wide.anchor, anchorEdge: "middle", fillAbove: true });
+  const lyrics = lay(wide.lyrics, lyricFontPx(wide.lyrics.width), 0, { anchor: wide.anchor, anchorEdge: "middle" });
   return {
     shown: "wide",
     at: {
@@ -255,7 +253,7 @@ function clipPlaces(asked: Asked): Placed {
   const top = strip.y + player.stripGap;
   const width = text.right - text.left;
   const type = lyricsText(player);
-  const lyrics = lay(panel, type.fontPx, type.padX, { anchor: lyricsAnchor(player), anchorEdge: lyricsAnchorEdge(player), fillAbove: true });
+  const lyrics = lay(panel, type.fontPx, type.padX, { anchor: lyricsAnchor(player), anchorEdge: lyricsAnchorEdge(player) });
   const b = BOTTOM_BLOCK;
   const compact = TRANSPORT.compact;
   const controls = transportWidth(compact.play, compact.skip, compact.gap);
