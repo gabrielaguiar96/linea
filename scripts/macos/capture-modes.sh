@@ -228,6 +228,7 @@ waitSurface() {
 }
 playFirst
 ctl click "[data-action=oneColumn]" >/dev/null
+waitSize 600 600 # out of the mini-player, as above, and with nothing on its way
 waitSurface column
 ctl window --size 380x600 >/dev/null; shoot player-column
 ctl click "[data-view=video]" >/dev/null

@@ -131,9 +131,9 @@ async function inForm(form: keyof typeof FORMS) {
   const { screen, action, size } = FORMS[form];
   expect(await until(() => there(`[data-action=${action}]`))).toBe(true);
   await ctlOk("click", `[data-action=${action}]`);
-  expect(await showing(screen)).toBe(true);
   // Out of the mini-player the window takes the form's size a moment after its screen: a size asked for before that is lost.
   expect(await until(async () => (await windowInfo()).width > COMPACT_SIZES.idle.width)).toBe(true);
+  expect(await showing(screen)).toBe(true);
   await sized(size.width, size.height);
 }
 
