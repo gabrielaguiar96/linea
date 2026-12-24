@@ -3,6 +3,7 @@
 pub mod artwork;
 pub mod calibration;
 mod diag;
+mod guests;
 pub mod identity;
 pub mod lyrics;
 pub mod playback;
