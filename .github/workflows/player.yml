@@ -109,6 +109,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile && bun run build
       - run: cargo build -p linea --features control,tauri/custom-protocol
+      - name: A background run never goes on without its watch
+        run: bun test scripts/macos/watch.test.ts
       # A CI machine: the app's window may open here (never on a developer's desktop).
       - name: Player end-to-end (the app's window on the CI machine, fake player and searches)
         timeout-minutes: 20

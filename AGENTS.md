@@ -86,8 +86,9 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   (`src-tauri/src/control/background.rs`). WebKit draws a window at alpha 0 as any other; one hidden,
   minimized or off the screen it would freeze. `scripts/macos/watch-app.m` looks every 25 ms, from before
   the app starts until it is gone, and once is enough: the app in front, or a window of its own with any
-  alpha, and it is killed and the run fails (exit 4). `LINEA_BACKGROUND_FORBID_ANY=1` checks the watch
-  itself: that run must fail. Known gap: nothing minimizes there (the Dock would show it), so
+  alpha, and it is killed and the run fails (exit 4). If the watch itself dies, the app and the command are
+  killed at once too, with the same exit (`scripts/macos/watch.test.ts`). `LINEA_BACKGROUND_FORBID_ANY=1`
+  checks the watch itself: that run must fail. Known gap: nothing minimizes there (the Dock would show it), so
   `minimizing_pauses_the_frame_itself` checks nothing; CI covers it.
 - `LINEA_SYNC_OFFLINE=1` (control builds only, read once at startup): the audio sync takes its audio
   only from the file the control server was given (`fake --audio FILE`, or `player audio ID FILE` for
