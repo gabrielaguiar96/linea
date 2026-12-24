@@ -4,6 +4,7 @@ use std::fs::{File, TryLockError};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use linea_proc::{spawn_guarded, Guarded};
@@ -162,11 +163,14 @@ async fn write_stamp(bin: &Path, name: &str, at: u64) -> std::io::Result<()> {
 /// Whether the downloads of the directory `bin` are paused ([`robot_pause`]). A mark from the future
 /// is deleted when seen.
 async fn downloads_paused(bin: &Path) -> bool {
-    let (refused, now) = (read_stamp(bin, ROBOT_STAMP).await, unix_now());
-    if refused.is_some_and(|refused| refused > now) {
-        forget_robot(bin, |refused| refused > now).await;
+    // The clock is read each time: the mark may be written anew in between.
+    let from_the_future = |refused: u64| refused > unix_now();
+    let mut refused = read_stamp(bin, ROBOT_STAMP).await;
+    if refused.is_some_and(from_the_future) {
+        forget_robot(bin, from_the_future).await;
+        refused = read_stamp(bin, ROBOT_STAMP).await;
     }
-    robot_pause(refused, now)
+    robot_pause(refused, unix_now())
 }
 
 /// Deletes the robot mark if its time is `stale`, as read again with nobody in this process writing it.
@@ -237,24 +241,24 @@ impl Output {
 
 /// A running yt-dlp. Dropping it (the call ended, was cancelled or timed out) stops the process, off
 /// the async thread (a `Guarded` waits for its child to end when dropped), and only then deletes
-/// `partials`: the files the process may still be writing while it dies. `in_use` goes last: until then
-/// the binary may still be running.
+/// `partials`: the files the process may still be writing while it dies. `held`, the lock on the binary it
+/// runs, goes last: until then it may still be running.
 struct Job {
     process: Option<Guarded>,
     partials: Vec<PathBuf>,
-    in_use: Option<File>,
+    held: Option<Arc<File>>,
 }
 
 impl Job {
     /// The process and `partials` taken out of the job, as a closure that stops one and deletes the others.
     fn stopper(&mut self) -> impl FnOnce() + Send + 'static {
-        let (process, partials, in_use) = (self.process.take(), std::mem::take(&mut self.partials), self.in_use.take());
+        let (process, partials, held) = (self.process.take(), std::mem::take(&mut self.partials), self.held.take());
         move || {
             drop(process);
             for file in partials {
                 let _ = std::fs::remove_file(file);
             }
-            drop(in_use);
+            drop(held);
         }
     }
 
@@ -324,22 +328,27 @@ impl YtDlp {
     /// One run of the binary with `args`, the one an update left ready if there is one.
     async fn run(&self, args: &[String], limit: Duration, partials: &[PathBuf]) -> Result<Output, FetchError> {
         self.settle_update().await;
-        let in_use = lock(self.dir().join(IN_USE), true, limit).await.unwrap_or_else(|error| {
-            // No lock here, so no update either: it needs one to replace the binary.
-            tracing::warn!(at_ms = crate::timeline::at_ms(), %error, "cannot mark yt-dlp as in use");
-            None
-        });
+        let in_use = match lock(self.dir().join(IN_USE), true, limit).await {
+            Ok(Some(lock)) => Some(Arc::new(lock)),
+            Ok(None) => return Err(FetchError::Timeout(limit.as_secs())),
+            Err(error) => {
+                // No lock here, so no update either: it needs one to replace the binary.
+                tracing::warn!(at_ms = crate::timeline::at_ms(), %error, "cannot mark yt-dlp as in use");
+                None
+            }
+        };
         Self::run_binary(&self.bin, args, limit, partials, in_use).await
     }
 
-    /// One run of `bin` with `args`, killed after `limit`, or when the call is dropped.
-    async fn run_binary(bin: &Path, args: &[String], limit: Duration, partials: &[PathBuf], in_use: Option<File>) -> Result<Output, FetchError> {
+    /// One run of `bin` with `args`, killed after `limit`, or when the call is dropped; `held` is held until
+    /// it ended.
+    async fn run_binary(bin: &Path, args: &[String], limit: Duration, partials: &[PathBuf], held: Option<Arc<File>>) -> Result<Output, FetchError> {
         let mut command = Command::new(bin);
         command.args(args);
         let mut process = spawn_guarded(&mut command, Stdio::piped(), Stdio::piped())?;
         let (out_pipe, err_pipe) = (process.take_stdout(), process.take_stderr());
         // The job exists before the readers: if one cannot start, the process is stopped with it.
-        let mut job = Job { process: Some(process), partials: partials.to_vec(), in_use };
+        let mut job = Job { process: Some(process), partials: partials.to_vec(), held };
         // Nothing reads yt-dlp's stdout (a download says what it did in the file), but it is drained,
         // so a full pipe never stops the process.
         let stdout = read_to_end(out_pipe)?;
@@ -400,8 +409,8 @@ impl YtDlp {
     /// `yt-dlp -U`, at most once per 24 h, on a copy: the binary itself is only ever replaced whole, by
     /// one that runs, while no download is using it.
     pub(super) async fn update(&self) {
-        let _updating = match lock(self.dir().join(UPDATING), false, LOCK_WAIT).await {
-            Ok(Some(lock)) => lock,
+        let updating = match lock(self.dir().join(UPDATING), false, LOCK_WAIT).await {
+            Ok(Some(lock)) => Arc::new(lock),
             Ok(None) => return tracing::info!(at_ms = crate::timeline::at_ms(), "yt-dlp is already updating"),
             Err(error) => return tracing::warn!(at_ms = crate::timeline::at_ms(), %error, "cannot lock the yt-dlp update"),
         };
@@ -409,7 +418,7 @@ impl YtDlp {
         if !update_due(last, unix_now()) {
             return tracing::info!(at_ms = crate::timeline::at_ms(), last = ?last, "yt-dlp -U not due: no update");
         }
-        match self.update_copy().await {
+        match self.update_copy(&updating).await {
             Ok(()) => tracing::info!(at_ms = crate::timeline::at_ms(), "yt-dlp updated itself"),
             Err(error) => tracing::warn!(at_ms = crate::timeline::at_ms(), %error, "yt-dlp -U failed"),
         }
@@ -422,8 +431,9 @@ impl YtDlp {
         self.install_ready().await;
     }
 
-    /// `-U` on a copy of the binary, which becomes the [`READY`] one if it then runs.
-    async fn update_copy(&self) -> Result<(), FetchError> {
+    /// `-U` on a copy of the binary, which becomes the [`READY`] one if it then runs. Each process holds
+    /// `updating` too: cut short, it may still be writing the copy while it dies.
+    async fn update_copy(&self, updating: &Arc<File>) -> Result<(), FetchError> {
         let dir = self.dir().join(UPDATE_DIR);
         let _ = tokio::fs::remove_dir_all(&dir).await;
         tokio::fs::create_dir_all(&dir).await?;
@@ -431,12 +441,13 @@ impl YtDlp {
         let copy = dir.join(self.bin.file_name().unwrap_or_default());
         tokio::fs::copy(&self.bin, &copy).await?;
         for (arg, limit) in [("-U", UPDATE_TIMEOUT), ("--version", UPDATE_TIMEOUT)] {
-            let output = Self::run_binary(&copy, &[arg.to_string()], limit, &[], None).await?;
+            let output = Self::run_binary(&copy, &[arg.to_string()], limit, &[], Some(updating.clone())).await?;
             if output.failed() {
                 return Err(FetchError::Failed(format!("{arg}: {}", output.error_text())));
             }
+            // `-U` wrote a new file.
+            make_executable(&copy)?;
         }
-        make_executable(&copy)?;
         tokio::fs::rename(&copy, self.dir().join(READY)).await?;
         Ok(())
     }
