@@ -1,6 +1,6 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { artworkDataUrl } from "../lib/artwork";
   import Backdrop from "../lib/Backdrop.svelte";
   import { t } from "../lib/i18n";
@@ -8,13 +8,13 @@
   import type { LyricsPhase, NoLyricsCause } from "../lib/lyricsPhase";
   import { type Stamp, stamped } from "../lib/stamp";
   import type { QueueOp, SearchResult, WirePlayer } from "../lib/state";
-  import { type Rect, lyricsAnchor, lyricsAnchorEdge, lyricsText, pillTopOf, playerLayout } from "./layout";
+  import { type Rect, lyricsAnchor, lyricsAnchorEdge, lyricsText, pillTopOf, playerLayout, videoFits } from "./layout";
   import PlayerChrome, { type PlayerPanel } from "./PlayerChrome.svelte";
   import PlayerFrame from "./PlayerFrame.svelte";
   import PlayerLyrics from "./PlayerLyrics.svelte";
   import PlayerStrip from "./PlayerStrip.svelte";
   import QueuePanel from "./QueuePanel.svelte";
-  import { UNPLAYABLE_REASONS, openingPanel, queueLead, videoAsked } from "./queue";
+  import { PAGE_FAILURES, UNPLAYABLE_REASONS, openingPanel, queueLead, videoAsked } from "./queue";
   import { createSearchSession } from "./search";
   import SearchPanel from "./SearchPanel.svelte";
 
@@ -29,7 +29,8 @@
    * and no element whose box holds it drags the window or filters what is behind it: the bar, the strip
    * and what the video leaves in its column (`layout.bands`) drag. The player's states
    * (loading, failed, the current item marked unplayable) are said in the strip, in the channel's place;
-   * the frame stays mounted and visible.
+   * the frame stays mounted and visible. The YouTube Music page's failures are said in the video's place, which is
+   * empty then, with "Try again" (`onPlay`).
    *
    * Before any video was asked for there is no player to show: its rectangle has the empty cover (`videoAsked`),
    * and with an empty queue the mode opens on the search (`openingPanel`).
@@ -47,6 +48,7 @@
     onPlayResult,
     onAddResult,
     onPlayPause,
+    onPlay,
     onPrevious,
     onNext,
     onRetry,
@@ -82,6 +84,8 @@
     /** The ＋: adds the result to the queue; resolves once the queue has it. */
     onAddResult: (result: SearchResult) => Promise<unknown>;
     onPlayPause: () => void;
+    /** Play, whatever the button shows: the failed player's "Try again" goes on from the same place. */
+    onPlay: () => void;
     onPrevious: () => void;
     onNext: () => void;
     /** The lyrics' "Try again" (`retry_lyrics`, App's `retryNow`). */
@@ -112,12 +116,22 @@
   const title = $derived(currentItem ? (currentItem.title ?? t("youtubeVideo")) : fallbackTitle || t("nothingPlaying"));
   const detail = $derived(currentItem ? (currentItem.channel ?? null) : fallbackDetail || null);
   const status = $derived(player?.status ?? { status: "idle" as const });
+  /** Where the YouTube Music page puts the video, while this is on the screen. */
+  $effect(() => {
+    if (fixture === null) void invoke("player_place", { rect: videoFits(layout.video) ? { ...layout.video } : null }).catch(() => {});
+  });
+  onDestroy(() => {
+    if (fixture === null) void invoke("player_place", { rect: null }).catch(() => {});
+  });
+  /** The page's failure, said in the video's place. */
+  const pageFailure = $derived(status.status === "failed" ? (PAGE_FAILURES[status.reason] ?? null) : null);
   /**
    * What the player says in the channel's place: loading (quietly, as the channel), failed, or why the
    * current item cannot play (both an alert).
    */
   const note = $derived.by((): { text: string; spinner: boolean; alert: boolean } | null => {
     if (status.status === "loading") return { text: t("playerLoading"), spinner: true, alert: false };
+    if (pageFailure) return null;
     if (status.status === "failed") return { text: t("playerFailed"), spinner: false, alert: true };
     if (currentItem?.unplayable) return { text: t(UNPLAYABLE_REASONS[currentItem.unplayable]), spinner: false, alert: true };
     return null;
@@ -183,7 +197,7 @@
   <!-- One frame per stay in the mode: a stay the page never saw end (hidden and reopened within one
        state tick) still gets a new frame, whose `ready` is the one the player takes. -->
   {#key stay}
-    <PlayerFrame rect={layout.video} session={stay} empty={!videoAsked(player)} placeholder={fixture !== null} {thumbnail} />
+    <PlayerFrame rect={layout.video} session={stay} empty={!videoAsked(player)} placeholder={fixture !== null} {thumbnail} failure={pageFailure && { text: t(pageFailure), retry: t("retry"), onRetry: onPlay }} />
   {/key}
 
   <div class="yt__strip" style={place(layout.strip)} style:padding="{layout.stripGap}px {stripPad.right}px 0 {stripPad.left}px">

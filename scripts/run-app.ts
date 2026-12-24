@@ -15,11 +15,11 @@
 //
 // On a Mac someone is using, LINEA_BACKGROUND=1 needs no such permission: the control build runs out of sight
 // (src-tauri/src/control/background.rs: transparent, never the active app, never the person's mouse), with
-// the fake player (LINEA_YT_FAKE=1, no sound) and no system player, and scripts/macos/watch-app.m watches the
+// a fake player (LINEA_YT_FAKE=1, or a local LINEA_YTMUSIC_URL: no sound) and no system player, and scripts/macos/watch-app.m watches the
 // whole run. Seen or in front even once, or with the watch itself dead, the app and the command are killed at once
 // and the run fails with exit 4.
 // Env: LINEA_CONTROL_PORT (default 17900); LINEA_LRCLIB_URL, LINEA_NETEASE_URL, LINEA_INNERTUBE_URL
-// and LINEA_YT_FAKE reach the app as given; LINEA_ITUNES_URL (the covers) too, and
+// LINEA_YTMUSIC_URL and LINEA_YT_FAKE reach the app as given; LINEA_ITUNES_URL (the covers) too, and
 // it defaults to LINEA_LRCLIB_URL, whose fake answers the cover searches as well. The command gets LINEA_APP_PID,
 // LINEA_CACHE_DIR, LINEA_CONFIG_DIR and LINEA_APP_BIN (the whole path, whatever was given); all it started ends with it.
 // LINEA_APP_BIN runs that binary instead of target/debug/linea (a CI artifact on a machine outside CI).
@@ -42,6 +42,11 @@ if (background && (process.env.LINEA_BACKGROUND !== "1" || process.platform !== 
 }
 if (background && process.env.LINEA_SYNC_OFFLINE === "0") {
   console.error("LINEA_BACKGROUND=1 never reaches YouTube nor plays a sound: LINEA_SYNC_OFFLINE=0 is refused");
+  process.exit(2);
+}
+const ytmusic = process.env.LINEA_YTMUSIC_URL || null;
+if (background && ytmusic !== null && !/^http:\/\/127\.0\.0\.1:\d+\/?$/.test(ytmusic)) {
+  console.error(`LINEA_BACKGROUND=1 never reaches YouTube: LINEA_YTMUSIC_URL must be a local fake (got ${ytmusic})`);
   process.exit(2);
 }
 if (!background && process.env.LINEA_ALLOW_WINDOWS !== "1") {
@@ -175,7 +180,7 @@ const log = join(cache, "app.log");
 const itunes = process.env.LINEA_ITUNES_URL ?? process.env.LINEA_LRCLIB_URL;
 const env: Record<string, string | undefined> = { ...process.env, LINEA_CONTROL_PORT: port, LINEA_CACHE_DIR: cache, LINEA_CONFIG_DIR: config, LINEA_SYNC_OFFLINE: offline, ...(itunes ? { LINEA_ITUNES_URL: itunes } : {}) };
 if (background) {
-  env.LINEA_YT_FAKE = "1";
+  if (ytmusic === null) env.LINEA_YT_FAKE = "1";
   // The system source would steer what the person is listening to.
   delete env.LINEA_MEDIAREMOTE_DIR;
 }

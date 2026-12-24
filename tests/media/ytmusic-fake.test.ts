@@ -316,8 +316,8 @@ describe("its server", () => {
     const picture = await fetch(`${fake.url}/yt3/lineasong01=w60-h60-l90-rj`);
     expect(picture.headers.get("content-type")).toBe("image/png");
     expect((await fetch(`${fake.url}/yt3/nothing=w60-h60-l90-rj`)).status).toBe(404);
-    await post("/fake/sound", { videoId: "lineaplay01", ad: false });
-    await post("/fake/sound", null);
+    await post("/fake/sound", { now: { videoId: "lineaplay01", ad: false }, atMs: 1_000 });
+    await post("/fake/sound", { now: null, atMs: 3_000 });
     expect(fake.sounds()).toMatchObject([{ videoId: "lineaplay01", ad: false }]);
     expect(fake.sounds()[0].toMs).not.toBeNull();
   });

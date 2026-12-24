@@ -83,6 +83,8 @@ pub enum ControlRequest {
     PlayerChoose(SearchResult),
     /// Opens (`true`) or leaves the YouTube mode (`player_mode`).
     PlayerMode(bool),
+    /// The value of an expression in the YouTube Music page, which only this build asks.
+    PlayerPage(String),
     /// The sync's audio for the player's video `video_id` (with `LINEA_SYNC_OFFLINE=1`).
     PlayerAudio { video_id: String, file: PathBuf },
     /// Click the first element matching a CSS selector (spec 7.4: drive the UI without a mouse).
@@ -201,6 +203,7 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
         }
         ("POST", Some("player/choose")) => serde_json::from_str::<ChooseBody>(body).map(|b| ControlRequest::PlayerChoose(b.result)).map_err(bad),
         ("POST", Some("player/mode")) => serde_json::from_str::<ModeBody>(body).map(|b| ControlRequest::PlayerMode(b.open)).map_err(bad),
+        ("POST", Some("player/page")) => serde_json::from_str::<EvalBody>(body).map(|b| ControlRequest::PlayerPage(b.expression)).map_err(bad),
         ("POST", Some("player/audio")) => {
             serde_json::from_str::<AudioBody>(body).map(|b| ControlRequest::PlayerAudio { video_id: b.video_id, file: b.file }).map_err(bad)
         }
@@ -315,6 +318,13 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             set_mode(&context, open);
             (204, String::new())
         }
+        Ok(ControlRequest::PlayerPage(expression)) => {
+            let asked = async { tokio::time::timeout(DOM_TIMEOUT, context.engine.as_ref()?.ask(&expression)).await.ok()? };
+            match tauri::async_runtime::block_on(asked) {
+                Some(value) => (200, serde_json::json!({ "value": value, "at": page_bounds(app) }).to_string()),
+                None => (504, r#"{"error":"the page did not answer"}"#.into()),
+            }
+        }
         Ok(ControlRequest::PlayerAudio { video_id, file }) => match player_audio(&video_id, file) {
             Some(audio) => {
                 *context.sync_audio.lock().unwrap_or_else(|e| e.into_inner()) = Some(audio);
@@ -350,6 +360,14 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
 
 fn set_window_size(app: &AppHandle, width: u32, height: u32) -> bool {
     app.get_window("main").is_some_and(|w| w.set_size(tauri::LogicalSize::new(width, height)).is_ok())
+}
+
+/// Where the YouTube Music page is in the window, in Linea's page's pixels.
+fn page_bounds(app: &AppHandle) -> Option<serde_json::Value> {
+    let scale = app.get_window("main")?.scale_factor().ok()?;
+    let at = app.get_webview(crate::ytmusic::LABEL)?.bounds().ok()?;
+    let (position, size) = (at.position.to_logical::<f64>(scale), at.size.to_logical::<f64>(scale));
+    Some(serde_json::json!({ "x": position.x, "y": position.y, "width": size.width, "height": size.height }))
 }
 
 /// The audio the sync gets for the player's video `video_id`; `None` when that is not a video id.

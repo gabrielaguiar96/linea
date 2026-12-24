@@ -35,11 +35,11 @@ tauri-plugin-opener = "2"
 # Control builds only: the e2e's app.log (control::log).
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"], optional = true }
 
-# Control builds only: the test's `window.open` from the player's frame, which comes from no gesture,
-# must reach `on_new_window` (WebKitGTK blocks it by default, and wry leaves that setting alone).
-# Every build: a new window from a gesture (a press on the webview) always opens (player::window).
+# How the YouTube Music page is drawn over Linea's (ytmusic::native), and in control builds the test's `window.open`
+# from the player's frame, which comes from no gesture and must reach `on_new_window` (WebKitGTK blocks it by default,
+# and wry leaves that setting alone). A new window from a gesture (a press on the webview) always opens (player::window).
 [target.'cfg(target_os = "linux")'.dependencies]
-webkit2gtk = { version = "3.1", optional = true }
+webkit2gtk = "3.1"
 gtk = "0.19"
 
 # A new window from a gesture always opens (player::window): the presses the app gets (macOS), and
@@ -58,7 +58,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shel
 
 [features]
 # Control CLI (spec 7.4): development builds only, never in release.
-control = ["dep:webkit2gtk", "dep:tracing-subscriber", "dep:objc2-foundation", "objc2-app-kit/NSApplication"]
+control = ["dep:tracing-subscriber", "dep:objc2-foundation", "objc2-app-kit/NSApplication"]
 # The embed gate (plan 5, Task 1): only the `embed_gate` example, never the app.
 embed-gate = []
 

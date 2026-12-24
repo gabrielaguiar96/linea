@@ -475,6 +475,7 @@
       onPlayResult={(result) => void addResult(result, true).catch(() => {})}
       onAddResult={(result) => addResult(result, false)}
       onPlayPause={() => act({ kind: "playPause" })}
+      onPlay={() => act({ kind: "play" })}
       onPrevious={() => act({ kind: "previous" })}
       onNext={() => act({ kind: "next" })}
       onLeave={() => playerMode(false)}

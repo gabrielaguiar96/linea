@@ -139,7 +139,7 @@
     if (heard) heard.toMs = Date.now();
     heard = now && { ...now, fromMs: Date.now(), toMs: null };
     if (heard) fake.sounds.push(heard);
-    if (fake.reports) void fetch("/fake/sound", { method: "POST", body: JSON.stringify(now) }).catch(() => {});
+    if (fake.reports) void fetch("/fake/sound", { method: "POST", body: JSON.stringify({ now, atMs: Date.now() }) }).catch(() => {});
   };
   const set = (next) => {
     if (state === next) return;

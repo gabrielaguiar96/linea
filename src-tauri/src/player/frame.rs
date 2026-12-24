@@ -45,6 +45,7 @@ const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameApi {
     /// The official IFrame Player API from `https://www.youtube.com/iframe_api`.
+    #[cfg_attr(not(test), allow(dead_code, reason = "it leaves with the frame"))]
     YouTube,
     /// The fake player (`/yt-fake.js`) of the control build's tests (plan 5, Task 7).
     #[cfg(feature = "control")]

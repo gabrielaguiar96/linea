@@ -28,6 +28,7 @@
 //     YouTube mode opened, the result played)
 //   linea-ctl player play N | remove N | move FROM TO | clear
 //   linea-ctl player open | leave
+//   linea-ctl player page EXPRESSION     (the value of an expression in the YouTube Music page, and where the page is)
 //   linea-ctl player audio VIDEO_ID FILE   (the sync's audio for that video, with LINEA_SYNC_OFFLINE=1)
 //
 // Port: $LINEA_CONTROL_PORT (default 17900).
@@ -110,6 +111,11 @@ function playerRequest(args: string[]): ControlRequest {
     case "open":
     case "leave":
       return post("mode", { open: sub === "open" });
+    case "page": {
+      const expression = rest.join(" ");
+      if (!expression) throw new Error("player page needs a JavaScript expression");
+      return post("page", { expression });
+    }
     case "audio": {
       const [videoId, file] = rest;
       if (!videoId || !file) throw new Error("player audio needs a video id and a file");
