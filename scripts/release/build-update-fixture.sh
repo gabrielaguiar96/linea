@@ -27,7 +27,8 @@ build() {
   bun x tauri build --debug --features control --bundles "$bundles" --config "$config" ${3:+--config "$3"}
   mkdir -p "$OUT/$2"
   # The bundler says the version in every name but the Mac's, which each build writes over.
-  package="$(find target/debug/bundle -name "*$suffix" -newer "$config")"
+  # (tools/: the bundler's own AppImages.)
+  package="$(find target/debug/bundle -name "*$suffix" -newer "$config" ! -path '*/tools/*')"
   [ "$(printf '%s\n' "$package" | grep -c .)" = 1 ] || { echo "not one package: $package" >&2; exit 1; }
   cp "$package" "$package.sig" "$OUT/$2/"
 }

@@ -27,13 +27,13 @@ describe.if(process.env.LINEA_E2E_UPDATE === "1")("a new version", () => {
   });
   afterAll(() => server?.stop());
   afterEach(async () => {
-    const failed = app;
+    const done = app;
     app = null;
-    if (failed) {
-      console.log(failed.log().split("\n").slice(-25).join("\n"));
-      await failed.teardown();
+    if (done) {
+      console.log(done.log().split("\n").slice(-25).join("\n"));
+      await done.teardown();
     }
-  });
+  }, 60_000);
 
   async function installed(folder: "good" | "bad" = "good", given: Record<string, string> = {}): Promise<AppUnderTest> {
     server.serve(join(FIXTURE, folder));

@@ -8,6 +8,7 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 [ $# -eq 4 ] || { echo "usage: sh scripts/release/verify-linux-clean.sh DEB APPIMAGE CONTROL_APPIMAGE CONTROL_BINARY" >&2; exit 2; }
 for file in "$@"; do [ -s "$file" ] || { echo "verify-linux-clean: no $file" >&2; exit 2; }; done
+for tool in docker bun; do command -v "$tool" >/dev/null || { echo "verify-linux-clean: no $tool" >&2; exit 2; }; done
 OUT="$(mktemp -d)"
 trap 'find "$OUT" -delete' EXIT
 cp "$1" "$OUT/linea.deb"
