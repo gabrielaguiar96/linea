@@ -68,6 +68,20 @@ fn anchor_starts_at_first_or_second_word() {
     assert_eq!(anchors[0].lyric_ms, 10_000);
 }
 
+/// A word of the line heard alone, long before the line is sung, is not where the line starts.
+#[test]
+fn a_line_starts_where_its_words_are_sung_together() {
+    let lines = vec![line("alpha bravo charlie delta echo", Some(80_000)), line("something else entirely here", Some(83_000))];
+    let words =
+        vec![word("alpha", 7_000), word("bravo", 80_600), word("charlie", 81_100), word("delta", 81_600), word("echo", 82_100)];
+    let anchors = word_anchors(&lines, &words);
+    assert_eq!(anchors.len(), 1);
+    assert_eq!((anchors[0].line, anchors[0].audio_ms), (0, 80_100));
+    // Too few of its words together: no anchor, however many were heard apart.
+    let apart = vec![word("alpha", 7_000), word("bravo", 30_000), word("charlie", 81_100), word("delta", 110_000)];
+    assert!(word_anchors(&lines, &apart).is_empty());
+}
+
 #[test]
 fn repeated_chorus_picks_the_nearest_repetition() {
     let lines = vec![

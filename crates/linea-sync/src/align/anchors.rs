@@ -1,6 +1,6 @@
 // Origem: lyric-overlay-plus 10c20deb:spikes/sync-gate/word-align.mjs
 //! Monotonic word alignment of lyric tokens to heard tokens. A lyric line becomes an anchor when
-//! enough of its words were heard, starting at its first or second word. Ties (repeated
+//! enough of its words were heard together, starting at its first or second word. Ties (repeated
 //! choruses) resolve toward the smallest offset from the LRC time.
 
 use super::tokenize::tokenize;
@@ -8,6 +8,9 @@ use super::{js_round, Anchor, LyricLine, Word};
 
 const MIN_LINE_FRACTION: f64 = 0.4;
 const MIN_LINE_WORDS: usize = 2;
+/// Two matched words of a line farther apart than the lyrics' own pace, by more than this, were not
+/// sung together: one of them is another word, matched because it is the same.
+const SLACK_MS: f64 = 1_500.0;
 /// Far below one match: it only breaks ties.
 const TIE_PENALTY_PER_MS: f64 = 0.001 / 60_000.0;
 
@@ -62,9 +65,18 @@ struct Heard {
     time_ms: f64,
 }
 
-/// `stamps[i]` is the time of line `i`; lines without one take no part in the matching.
-fn match_lines(texts: &[&str], stamps: &[Option<f64>], words: &[Word], tie_penalty_per_ms: f64) -> Vec<RawAnchor> {
+/// The longest run of `matched` words (their position in the line, when they were heard) sung
+/// together, at up to `pace_ms` a word; the first one of that length.
+fn together(matched: &[(usize, f64)], pace_ms: f64) -> &[(usize, f64)] {
+    let apart = |a: &(usize, f64), b: &(usize, f64)| b.1 - a.1 <= SLACK_MS + (b.0 - a.0) as f64 * pace_ms;
+    matched.chunk_by(apart).rev().max_by_key(|run| run.len()).unwrap_or(matched)
+}
+
+/// `stamps[i]` is the time of line `i`; lines without one take no part in the matching. `timed`: they
+/// are the lyrics' own, so they tell the pace of each line, and only the words sung [`together`] count.
+fn match_lines(texts: &[&str], stamps: &[Option<f64>], words: &[Word], tie_penalty_per_ms: f64, timed: bool) -> Vec<RawAnchor> {
     let mut token_counts = vec![0usize; texts.len()];
+    let mut paces = vec![f64::INFINITY; texts.len()];
     let mut lyric_tokens: Vec<LyricToken> = Vec::new();
     for (line, text) in texts.iter().enumerate() {
         let tokens = tokenize(text);
@@ -72,6 +84,9 @@ fn match_lines(texts: &[&str], stamps: &[Option<f64>], words: &[Word], tie_penal
         let Some(stamp) = stamps[line] else { continue };
         let next_start = stamps.get(line + 1).copied().flatten().unwrap_or(stamp + 4000.0);
         let per_token = f64::max(150.0, (next_start - stamp) / f64::max(1.0, tokens.len() as f64));
+        if timed {
+            paces[line] = per_token;
+        }
         for (pos, token) in tokens.iter().enumerate() {
             lyric_tokens.push(LyricToken {
                 units: token.encode_utf16().collect(),
@@ -135,6 +150,7 @@ fn match_lines(texts: &[&str], stamps: &[Option<f64>], words: &[Word], tie_penal
     let mut anchors = Vec::new();
     for (line, matched) in matched_by_line {
         let total = token_counts[line];
+        let matched = together(&matched, paces[line]);
         let needed = MIN_LINE_WORDS.max((MIN_LINE_FRACTION * total as f64).ceil() as usize);
         if matched.len() < needed {
             continue;
@@ -168,7 +184,7 @@ fn match_lines(texts: &[&str], stamps: &[Option<f64>], words: &[Word], tie_penal
 pub fn word_anchors(lines: &[LyricLine], words: &[Word]) -> Vec<Anchor> {
     let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
     let stamps: Vec<Option<f64>> = lines.iter().map(|l| l.timestamp_ms.map(|t| t as f64)).collect();
-    match_lines(&texts, &stamps, words, TIE_PENALTY_PER_MS)
+    match_lines(&texts, &stamps, words, TIE_PENALTY_PER_MS, true)
         .into_iter()
         .map(|a| Anchor {
             line: a.line,
@@ -186,7 +202,7 @@ pub fn align_unsynced(lines: &[LyricLine], words: &[Word]) -> Vec<Option<u64>> {
     let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
     let stamps: Vec<Option<f64>> = (0..lines.len()).map(|i| Some(i as f64)).collect();
     let mut times: Vec<Option<f64>> = vec![None; lines.len()];
-    for anchor in match_lines(&texts, &stamps, words, 0.0) {
+    for anchor in match_lines(&texts, &stamps, words, 0.0, false) {
         times[anchor.line] = Some(anchor.audio_ms);
     }
     let matched: Vec<usize> = times.iter().enumerate().filter_map(|(i, t)| t.map(|_| i)).collect();
