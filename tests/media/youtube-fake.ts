@@ -65,6 +65,8 @@ function searchAnswer(query: string): unknown {
 
 /** YouTube Music's thumbnail sizes: a song's square art, a video's 16:9 frames (`get_queue`'s, measured). */
 const SONG_SIZES = [60, 120, 180, 226, 302, 544];
+/** The one the big cover is asked at, which no answer names. */
+const COVER_SIZE = 1200;
 const VIDEO_FRAMES = { hqdefault: [400, 225], hq720: [800, 450] } as const;
 
 export function thumbnailsOf(video: Pick<CatalogVideo, "videoId" | "kind">, origin: string): { url: string; width: number; height: number }[] {
@@ -75,7 +77,7 @@ export function thumbnailsOf(video: Pick<CatalogVideo, "videoId" | "kind">, orig
 /** The picture at `path`, at the size its URL names; `null` for any other path or an unknown id. */
 export function pictureAt(path: string): { width: number; height: number; id: string } | null {
   const song = /^\/yt3\/([\w-]+)=w(\d+)-h(\d+)-l90-rj$/.exec(path);
-  if (song && SONG_SIZES.includes(Number(song[2])) && song[2] === song[3]) return { id: song[1], width: Number(song[2]), height: Number(song[3]) };
+  if (song && [...SONG_SIZES, COVER_SIZE].includes(Number(song[2])) && song[2] === song[3]) return { id: song[1], width: Number(song[2]), height: Number(song[3]) };
   const frame = /^\/vi\/([\w-]+)\/(hqdefault|hq720)\.jpg$/.exec(path);
   if (frame) {
     const [width, height] = VIDEO_FRAMES[frame[2] as keyof typeof VIDEO_FRAMES];

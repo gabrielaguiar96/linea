@@ -34,13 +34,14 @@ export LINEA_CACHE_DIR="$(mktemp -d)" LINEA_CONFIG_DIR="$(mktemp -d)" LINEA_SYNC
 export LINEA_YTMUSIC_URL=http://127.0.0.1:17916
 export LINEA_INNERTUBE_URL=http://127.0.0.1:17914
 export LINEA_LRCLIB_URL=http://127.0.0.1:17915 LINEA_NETEASE_URL=http://127.0.0.1:17915 LINEA_ITUNES_URL=http://127.0.0.1:17915
+LAST=nothing
 APP=
 LOCALES=
 SEARCH=
 LYRICS=
 PAGE=
 # The app goes first, then the fakes, then the app's fresh cache and config.
-trap '[ -z "$APP" ] || { kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; } || true; [ -z "$SEARCH" ] || kill "$SEARCH" 2>/dev/null || true; [ -z "$LYRICS" ] || kill "$LYRICS" 2>/dev/null || true; [ -z "$PAGE" ] || kill "$PAGE" 2>/dev/null || true; rm -rf "$LINEA_CACHE_DIR" "$LINEA_CONFIG_DIR" "$LOCALES" || true' EXIT
+trap 'status=$?; [ "$status" = 0 ] || echo "capture-modes.sh: exit $status, after \"$LAST\" was captured" >&2; [ -z "$APP" ] || { kill "$APP" 2>/dev/null; wait "$APP" 2>/dev/null; } || true; [ -z "$SEARCH" ] || kill "$SEARCH" 2>/dev/null || true; [ -z "$LYRICS" ] || kill "$LYRICS" 2>/dev/null || true; [ -z "$PAGE" ] || kill "$PAGE" 2>/dev/null || true; rm -rf "$LINEA_CACHE_DIR" "$LINEA_CONFIG_DIR" "$LOCALES" || true' EXIT
 # The Linux run shows the real window in Brazilian Portuguese: the app and its webview read the system language,
 # which a machine without the pt_BR locale (a CI box) would not give. The locale is made for this run only,
 # in a directory of its own (LOCPATH), so nothing is installed.
@@ -72,7 +73,15 @@ until curl -sf -o /dev/null "http://127.0.0.1:17915/api/get?track_name=the%20cur
 done
 "${LINEA_APP_BIN:-./target/debug/linea}" > "$OUT/app.log" 2>&1 &
 APP=$!
-ctl() { bun tools/linea-ctl.ts "$@"; }
+# A command that fails says so, with its answer: most calls below throw their output away, and `set -e` ends the
+# script without a word. The loops that ask until it works silence it themselves (`2>/dev/null`).
+ctl() {
+  code=0
+  answer=$(bun tools/linea-ctl.ts "$@") || code=$?
+  [ -z "$answer" ] || printf '%s\n' "$answer"
+  [ "$code" = 0 ] || echo "linea-ctl $*: exit $code: $answer" >&2
+  return "$code"
+}
 tries=0
 until ctl state >/dev/null 2>&1; do
   tries=$((tries + 1)); [ $tries -gt 120 ] && { echo "app did not start"; tail -30 "$OUT/app.log"; exit 3; }
@@ -97,6 +106,7 @@ shoot() {
     # wrong is then told apart from a page laid out at another size than its window.
     { printf '%s window=' "$1"; ctl window 2>/dev/null | tr -d ' \n'; printf ' page='; ctl eval "innerWidth + 'x' + innerHeight + '@' + devicePixelRatio" 2>/dev/null | tr -d ' \n'; echo; } >> "$OUT/sizes.txt" || true
   fi
+  LAST=$1
   echo "captured $1"
 }
 # The control server answers before the page has mounted (on a loaded CI Mac, seconds before): wait

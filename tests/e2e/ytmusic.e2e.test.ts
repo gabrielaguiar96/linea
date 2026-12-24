@@ -14,6 +14,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
 import { besideHeight } from "../../src/player/layout";
+import { QUEUE_ROW } from "../../src/player/queue";
 import { STRINGS } from "../../src/lib/i18n";
 import { startLrclibFake } from "../media/lrclib-fake";
 import { startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
@@ -969,6 +970,68 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       expect(sounds().map((sound) => sound.videoId)).toEqual(["lineaplay01", "lineaplay01"]);
     }, TEST_LIMIT);
   }
+
+  test("a_list_shows_a_songs_cover_square_and_a_clips_still_wide_in_every_form", async () => {
+    await reset();
+    // (`innertubeUrl` serves both pictures: the square art, and a still as `i.ytimg.com` has it.)
+    for (const id of ["lineaplong1", "lineasong01", "lineasong02", "lineaplay01", "lineaplay02"]) {
+      const { title, channel, durationS, kind } = PAGE_CATALOG.videos.find((v) => v.videoId === id)!;
+      const picture = kind === "song" ? ["--song", "--thumbnail", `${innertubeUrl}/yt3/lineasong01=w544-h544-l90-rj`] : ["--thumbnail", `${innertubeUrl}/vi/lineaplay01/hq720.jpg`];
+      await ctlOk("player", "add", "--id", id, "--title", title, "--channel", channel, "--duration", String(durationS * 1000), ...picture);
+    }
+    await ctlOk("player", "play", "0");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    type Row = { kind: string; height: number; textX: number; box: [number, number]; natural: [number, number]; buttons: number; whole: boolean };
+    const ROWS = `JSON.stringify([...document.querySelectorAll('[data-queue-index]')].map((li) => { const row = li.firstElementChild.getBoundingClientRect(); const thumb = li.querySelector('[data-thumb]'); const box = thumb.getBoundingClientRect(); const img = thumb.querySelector('img'); const controls = [...li.querySelectorAll('.row__controls button')]; return { kind: thumb.dataset.thumb, height: row.height, textX: li.querySelector('.row__title').getBoundingClientRect().x - row.x, box: [box.width, box.height], natural: [img?.naturalWidth ?? 0, img?.naturalHeight ?? 0], buttons: controls.length, whole: controls.every((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && r.top >= row.top - 0.5 && r.bottom <= row.bottom + 0.5 && r.right <= row.right + 0.5 && Number(getComputedStyle(b).opacity) === 1; }) }; }))`;
+    const queueIn = async (name: string) => {
+      if ((await evaluate("String(document.querySelectorAll('[data-queue-index]').length)")) === "0") await ctlOk("click", "[data-player-tab=queue]");
+      expect(await until(async () => (await settled()) && (JSON.parse(await evaluate(ROWS)) as Row[]).filter((row) => row.natural[0] > 0).length === 5)).toBe(true);
+      const rows = JSON.parse(await evaluate(ROWS)) as Row[];
+      console.log(`MEASURE queue rows ${process.platform} ${name}: ${JSON.stringify([await surface(), (await ctl("window")).output, rows])}`);
+      await shot(`rows-${name}`);
+      expect(rows.map((row) => row.kind)).toEqual(["video", "song", "song", "video", "video"]);
+      for (const row of rows) {
+        expect(row).toMatchObject({ height: QUEUE_ROW, textX: rows[0].textX, whole: true });
+        // Nothing of the picture is cut: the box has its shape.
+        expect(Math.abs(row.box[0] / row.box[1] - row.natural[0] / row.natural[1])).toBeLessThan(0.05);
+      }
+      // Up, down and remove, there without a pointer over the row; the current one has the equalizer.
+      expect(rows.map((row) => row.buttons)).toEqual([0, 3, 3, 3, 3]);
+    };
+    await ctlOk("click", "[data-view=music]");
+    await ctlOk("click", "[data-action=oneColumn]");
+    expect(await screenIs("column", 600, 600)).toBe(true);
+    await queueIn("one");
+    await ctlOk("click", "[data-player-tab=queue]");
+    await ctlOk("click", "[data-action=twoColumns]");
+    expect(await until(async () => (await surface()) === "wide" && (await settled()))).toBe(true);
+    await queueIn("two-music");
+    await ctlOk("click", "[data-player-tab=queue]");
+    await showTheClip();
+    await queueIn("two-video");
+    for (const [width, height] of [[810, 423], [760, 423], [640, 683]] as const) {
+      await ctlOk("window", "--size", `${width}x${height}`);
+      expect(await windowIs(width, height)).toBe(true);
+      await queueIn(`two-video-${width}`);
+    }
+    // The search's rows, by the same rule: the still of a clip, then the square of a song.
+    const RESULTS = `JSON.stringify([...document.querySelectorAll('[data-result-index]')].map((li) => { const row = li.firstElementChild.getBoundingClientRect(); const thumb = li.querySelector('[data-thumb]'); const box = thumb.getBoundingClientRect(); const img = thumb.querySelector('img'); return { kind: thumb.dataset.thumb, height: row.height, textX: li.querySelector('[data-title]').getBoundingClientRect().x - row.x, box: [box.width, box.height], natural: [img?.naturalWidth ?? 0, img?.naturalHeight ?? 0] }; }))`;
+    await ctlOk("click", "[data-player-tab=search]");
+    for (const [query, kind, count] of [["linea player", "video", 4], ["linea song", "song", 1]] as const) {
+      await evaluate(`(() => { const input = document.querySelector('[data-search-input]'); input.value = '${query}'; input.dispatchEvent(new Event('input', { bubbles: true })); return 'typed'; })()`);
+      await ctlOk("click", "[data-action=search]");
+      expect(await until(async () => (JSON.parse(await evaluate(RESULTS)) as Row[]).filter((row) => row.kind === kind && row.natural[0] > 0).length === count)).toBe(true);
+      for (const row of JSON.parse(await evaluate(RESULTS)) as Row[]) {
+        expect(row).toMatchObject({ kind, height: QUEUE_ROW, textX: 78 });
+        expect(Math.abs(row.box[0] / row.box[1] - row.natural[0] / row.natural[1])).toBeLessThan(0.05);
+      }
+      for (const [width, height] of [[760, 423], [960, 530]] as const) {
+        await ctlOk("window", "--size", `${width}x${height}`);
+        expect(await windowIs(width, height)).toBe(true);
+        await shot(`rows-search-${kind}-${width}`);
+      }
+    }
+  }, TEST_LIMIT);
 
   test("the_queue_goes_on_with_similar_songs", async () => {
     await reset();

@@ -391,6 +391,7 @@ describe.skipIf(!chosen)("the opening", () => {
     const app = start();
     expect(await app.answers()).toBe(true);
     const playing = async () => (await app.ctl("state")).output as { positionMs: number | null; player: { status: { status: string } } | null } | null;
+    expect((await app.ctl("player", "autoplay", "off")).code).toBe(0); // the queue is this song alone
     expect((await app.ctl("player", "add", "--id", "lineaplong1", "--title", "Linea player long", "--channel", "Linea E2E", "--duration", "120000")).code).toBe(0);
     expect((await app.ctl("player", "play", "0")).code).toBe(0);
     expect(await until(async () => ((now) => now?.player?.status.status === "playing" && (now.positionMs ?? 0) >= 2_000)(await playing()))).toBe(true);
