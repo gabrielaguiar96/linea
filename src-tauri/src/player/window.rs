@@ -372,7 +372,7 @@ fn watch_gestures(main: &Webview, gestures: Arc<Gestures>) {
 
 /// The system browser opens `url`.
 #[cfg(not(feature = "control"))]
-fn open_in_browser(app: &AppHandle, url: &str) {
+pub fn open_in_browser(app: &AppHandle, url: &str) {
     if let Err(error) = app.opener().open_url(url, None::<&str>) {
         tracing::warn!(%error, "link not opened in the browser");
     }
@@ -381,7 +381,7 @@ fn open_in_browser(app: &AppHandle, url: &str) {
 /// The control build records the link instead (`GET state`'s `control.openedUrls`): a test never
 /// opens the browser.
 #[cfg(feature = "control")]
-fn open_in_browser(_app: &AppHandle, url: &str) {
+pub fn open_in_browser(_app: &AppHandle, url: &str) {
     crate::control::server::record_opened(url);
 }
 
@@ -414,12 +414,6 @@ pub fn before_exit(app: &AppHandle) {
     if let Some(context) = app.try_state::<AppContext>() {
         save_on_exit(&context);
     }
-}
-
-/// The tray's Quit.
-pub fn quit(app: &AppHandle) {
-    before_exit(app);
-    app.exit(0);
 }
 
 /// The exit status of a SIGTERM: 128 + 15, as a process ended by the signal reports it.

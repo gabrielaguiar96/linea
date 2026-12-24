@@ -2,6 +2,7 @@
 //! columns show of Linea's player, and each form's size (`src/lib/forms.ts`).
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
 use directories::ProjectDirs;
 use linea_core::player::YouTubePlayer;
@@ -19,7 +20,7 @@ pub enum PlayerView {
     Video,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub dock_locked: bool,
@@ -30,6 +31,14 @@ pub struct Settings {
     pub last_wide_size: Option<[u32; 2]>,
     /// Two columns with the clip.
     pub last_player_size: Option<[u32; 2]>,
+    /// New versions are looked for. The tray's, never the page's ([`set_settings`]).
+    pub check_updates: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { dock_locked: false, two_columns: false, player_view: PlayerView::default(), last_column_size: None, last_wide_size: None, last_player_size: None, check_updates: true }
+    }
 }
 
 /// `$LINEA_CONFIG_DIR`, else the user config dir: where everything the app keeps lives.
@@ -53,6 +62,21 @@ pub fn load(path: &Path) -> Settings {
 
 pub fn save(path: &Path, settings: &Settings) -> std::io::Result<()> {
     write_atomic(path, &serde_json::to_vec_pretty(settings).map_err(std::io::Error::other)?)
+}
+
+/// Reads, changes and saves as one: the page and the tray write the same file.
+fn change(path: &Path, change: impl FnOnce(Settings) -> Settings) -> bool {
+    static CHANGING: Mutex<()> = Mutex::new(());
+    let _one = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+    save(path, &change(load(path))).map_err(|error| tracing::warn!(%error, "settings not saved")).is_ok()
+}
+
+fn from_page(path: &Path, settings: Settings) -> bool {
+    change(path, |kept| Settings { check_updates: kept.check_updates, ..settings })
+}
+
+pub fn set_check_updates(wanted: bool) {
+    change(&settings_path(), |kept| Settings { check_updates: wanted, ..kept });
 }
 
 /// Write through a temporary file next to `path`, so a crash mid-write never leaves half a file. Its name is this
@@ -91,7 +115,7 @@ pub fn told_to_player(player: &YouTubePlayer) {
 #[tauri::command]
 pub fn set_settings(app: tauri::State<'_, AppContext>, settings: Settings) -> bool {
     app.player.set_recording(settings.player_view.recording());
-    save(&settings_path(), &settings).map_err(|error| tracing::warn!(%error, "settings not saved")).is_ok()
+    from_page(&settings_path(), settings)
 }
 
 #[cfg(test)]
@@ -103,7 +127,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join("settings.json");
         assert_eq!(load(&path), Settings::default(), "no file yet: defaults");
-        let settings = Settings { dock_locked: true, two_columns: true, player_view: PlayerView::Video, last_column_size: Some([420, 600]), last_wide_size: Some([820, 560]), last_player_size: Some([960, 600]) };
+        let settings = Settings { dock_locked: true, two_columns: true, player_view: PlayerView::Video, last_column_size: Some([420, 600]), last_wide_size: Some([820, 560]), last_player_size: Some([960, 600]), check_updates: false };
         save(&path, &settings).unwrap();
         assert_eq!(load(&path), settings);
     }
@@ -125,6 +149,24 @@ mod tests {
             }
         });
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "nothing left beside it");
+    }
+
+    #[test]
+    fn check_updates_defaults_to_on() {
+        assert!(Settings::default().check_updates);
+        assert!(serde_json::from_str::<Settings>(r#"{"dockLocked":true}"#).unwrap().check_updates, "a file of before it");
+    }
+
+    #[test]
+    fn set_settings_preserves_check_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        save(&path, &Settings { check_updates: false, ..Settings::default() }).unwrap();
+        // The page says nothing of it, or what it read as it opened.
+        for said in [r#"{"dockLocked":true}"#, r#"{"dockLocked":true,"checkUpdates":true}"#] {
+            assert!(from_page(&path, serde_json::from_str(said).unwrap()));
+            assert_eq!(load(&path), Settings { dock_locked: true, check_updates: false, ..Settings::default() });
+        }
     }
 
     #[test]
