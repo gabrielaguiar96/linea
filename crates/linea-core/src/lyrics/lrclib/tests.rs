@@ -1030,3 +1030,22 @@ async fn youtube_video_metadata_reaches_lrclib_as_the_song() {
     assert_eq!(param("track_name").as_deref(), Some("the cure"), "{first}");
     assert_eq!(param("artist_name").as_deref(), Some("Olivia Rodrigo"), "{first}");
 }
+
+/// A chorus with both its times on one line leaves no hole: it is judged as the same lyrics written out.
+#[test]
+fn lyrics_with_several_times_on_a_line_score_as_the_same_written_out() {
+    let track = LyricsTrackRequest {
+        title: "Track".into(),
+        artist: "Artist".into(),
+        featured_artists: vec![],
+        album: None,
+        duration_ms: Some(120_000),
+        video_id: None,
+        source_url: None,
+    };
+    let score = |lrc: &str| {
+        super::scoring::score_lrclib_response(&track, &LrcLibLyricsResponse { synced_lyrics: Some(lrc.into()), ..base_response() })
+    };
+    let written_out = "[00:10.00]a\n[00:25.00]b\n[00:40.00]c\n[00:55.00]a\n[01:10.00]b";
+    assert_eq!(score("[00:10.00][00:55.00]a\n[00:25.00][01:10.00]b\n[00:40.00]c"), score(written_out));
+}

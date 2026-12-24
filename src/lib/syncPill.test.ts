@@ -69,7 +69,8 @@ describe("the pill's cue", () => {
     expect(syncPillIsCue(true, { status: "corrected" })).toBe(true);
     expect(syncPillIsCue(true, { status: "unavailable", reason: "no-equivalent" })).toBe(true);
     const text = syncPill(true, true, { status: "unavailable", reason: "no-equivalent" }, "en");
-    expect(text).toBe("Timing from the lyrics source");
+    expect(text).toBe("Lyrics timing not adjusted");
+    expect(syncPill(true, true, { status: "unavailable", reason: "robot" }, "pt-BR")).toBe("Letra sem ajuste de tempo");
     expect(shownSyncPill(text, true, 0)).toBe(text);
     expect(shownSyncPill(text, true, SYNC_CUE_MS - 1)).toBe(text);
     expect(shownSyncPill(text, true, SYNC_CUE_MS)).toBeNull();

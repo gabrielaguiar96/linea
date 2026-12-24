@@ -122,6 +122,10 @@ struct FakeFetcher {
     bad_id: bool,
     /// The download writes part of the file, then fails.
     fail_download: bool,
+    /// YouTube takes the download for a robot's.
+    robot: bool,
+    /// An earlier session was: the downloads are paused.
+    paused: bool,
     /// The download waits for this before going on.
     gate: Option<Arc<Notify>>,
     /// The search waits for this before answering.
@@ -162,8 +166,15 @@ impl AudioFetcher for FakeFetcher {
         Ok(self.id.clone().filter(|id| id == video_id))
     }
 
+    async fn paused(&self) -> bool {
+        self.paused
+    }
+
     async fn download(&self, video_id: &str, dir: &Path) -> Result<PathBuf, FetchError> {
         self.downloads.lock().unwrap().push(video_id.into());
+        if self.robot {
+            return Err(FetchError::Robot);
+        }
         let file = dir.join(format!("{video_id}.m4a"));
         std::fs::write(&file, b"not really audio")?;
         if let Some(gate) = &self.gate {
@@ -841,6 +852,37 @@ async fn failed_steps_end_with_their_reason_and_leave_no_directory() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_robot_refusal_ends_the_session_with_its_own_reason() {
+    let rig = Rig::new(Arc::new(FakeFetcher { id: Some("abc".into()), robot: true, ..Default::default() }));
+    let updates = collect(rig.start(synced_lines())).await;
+    assert_eq!(statuses(&updates), [SyncStatus::FindingAudio, SyncStatus::DownloadingAudio, unavailable("robot")]);
+}
+
+/// With the downloads paused a session, searched or named, asks for no audio and starts no speech
+/// side, but the words kept of the video still count.
+#[tokio::test(start_paused = true)]
+async fn with_the_downloads_paused_only_the_words_kept_time_the_lyrics() {
+    let interrupted = interrupted_session().await;
+    let words = std::fs::read(cache::words_file(interrupted.cache.path(), "vid-a").unwrap()).unwrap();
+    for video_id in [None, Some("vid-a".to_string())] {
+        for kept in [false, true] {
+            let mut rig = Rig::new(Arc::new(FakeFetcher { id: Some("vid-a".into()), paused: true, ..Default::default() }));
+            rig.video_id = video_id.clone();
+            if kept {
+                let file = cache::words_file(rig.cache.path(), "vid-a").unwrap();
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, &words).unwrap();
+            }
+            let updates = collect(rig.start(synced_lines())).await;
+            let last = if kept { SyncStatus::Corrected } else { unavailable("robot") };
+            assert_eq!(statuses(&updates), [SyncStatus::FindingAudio, last], "{video_id:?}, kept {kept}");
+            assert_eq!(rig.fetcher.downloads(), 0);
+            assert_eq!((rig.prepared.load(Ordering::SeqCst), rig.asr.warms.load(Ordering::SeqCst)), (0, 0), "the speech side started");
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_lost_chunk_is_not_kept_and_the_next_session_hears_only_it() {
     let mut first = Rig::new(FakeFetcher::with_id("vid-a"));
     Arc::get_mut(&mut first.asr).unwrap().fail_call = Some(3);
@@ -933,6 +975,63 @@ async fn silent_chunks_skip_the_model() {
     assert!(chunks.len() >= 7, "{chunks:?}");
     assert!(!times(&all).is_empty());
     assert!(kept(rig.cache.path()).complete(), "the silent part is covered too");
+}
+
+/// A clip that stops the song for 20 s, with only two lines heard after it: they are enough once the
+/// silence before them was heard whole, and its last part is a silent chunk.
+#[tokio::test(start_paused = true)]
+async fn a_silent_chunk_completes_the_pause_that_explains_a_scene() {
+    let mut sung = sung_at(|i| if i < 30 { sung_ms(i) } else { lrc_ms(i) + 17_000 });
+    sung.truncate(32);
+    let mut rig = Rig::with_audio(FakeFetcher::with_id("vid-a"), sung);
+    rig.silent = Some((121_000, 140_500));
+    *rig.playhead.lock().unwrap() = Some(140_000);
+    let all = collect(rig.start(synced_lines())).await;
+    assert!(rig.chunks().iter().all(|&(start, _)| start != 130_000), "[130 s, 140 s) is silent: {:?}", rig.chunks());
+    let last = times(&all).pop().expect("times");
+    assert_shift(&last, 0..30, -3_000);
+    assert_shift(&last, 30..45, 17_000);
+}
+
+/// What was kept before the quiet spans were measured stays good: nothing is downloaded for them,
+/// and a session that has something left to hear, and so the audio, measures them.
+#[tokio::test(start_paused = true)]
+async fn words_kept_without_the_quiet_spans_are_still_used() {
+    let first = interrupted_session().await;
+    let path = first.cache.path().join("sync/words/vid-a.json");
+    assert!(kept(first.cache.path()).quiet.is_some());
+    let forget = || {
+        let mut stored: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        stored.as_object_mut().unwrap().remove("quiet").expect("the quiet spans are kept");
+        std::fs::write(&path, stored.to_string()).unwrap();
+        assert_eq!(kept(first.cache.path()).quiet, None);
+    };
+    forget();
+    let resumed = Rig::new(FakeFetcher::with_id("vid-a"));
+    collect(resumed.start_in(first.cache.path(), synced_lines())).await;
+    assert_eq!(resumed.fetcher.downloads(), 1);
+    assert!(kept(first.cache.path()).complete() && kept(first.cache.path()).quiet.is_some());
+
+    forget();
+    let again = Rig::new(FakeFetcher::with_id("vid-a"));
+    let all = collect(again.start_in(first.cache.path(), synced_lines())).await;
+    assert_eq!(again.fetcher.downloads(), 0);
+    assert_shift(&times(&all).pop().unwrap(), 0..45, -3_000);
+}
+
+/// The last lines are sung after a silence, and nothing was heard of them.
+#[tokio::test(start_paused = true)]
+async fn lines_nothing_was_heard_of_wait_for_the_sound() {
+    let mut sung = sung_at(sung_ms);
+    sung.truncate(44);
+    let mut rig = Rig::with_audio(FakeFetcher::with_id("vid-a"), sung);
+    let expected = sung_ms(44);
+    rig.silent = Some((expected - 1_000, expected + 4_000));
+    let all = collect(rig.start(synced_lines())).await;
+    let last = times(&all).pop().expect("times");
+    assert_shift(&last, 0..44, -3_000);
+    assert_eq!(last[44], Some(expected + 4_000));
+    assert_eq!(kept(rig.cache.path()).quiet, Some(vec![(expected - 1_000, expected + 4_000)]));
 }
 
 /// The one rule for the step shown (review M4): the audio's steps until the audio is decoded, then

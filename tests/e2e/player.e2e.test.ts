@@ -1218,7 +1218,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     await reset();
     await openMode();
     // Timed lyrics: with no audio (LINEA_SYNC_OFFLINE=1) their sync ends `unavailable`, and the pill
-    // says the timing is the lyrics source's as a 4 s cue (the regular window's rule too).
+    // says the timing was not adjusted as a 4 s cue (the regular window's rule too).
     expect(await windowAt({ width: 1100, height: 600 })).toBe(true);
     // The empty mode opens on the search: the pill is over the lyrics, on their own tab.
     await ctlOk("click", "[data-player-tab=lyrics]");

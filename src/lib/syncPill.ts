@@ -76,7 +76,7 @@ function syncStep(sync: SyncStatus | null, loc: Locale): string | null {
 
 /**
  * Whether the pill is a cue, shown for `SYNC_CUE_MS` and then gone, as the old "approximate timing"
- * pill was: the word of an ended sync over timed lyrics ("Synced", "Timing from the lyrics source"),
+ * pill was: the word of an ended sync over timed lyrics ("Synced", "Lyrics timing not adjusted"),
  * which tells something once and then leaves the lyrics alone. A running sync's pill stays while it
  * runs, and lyrics without timing keep saying so (the reason their lines are grey).
  */

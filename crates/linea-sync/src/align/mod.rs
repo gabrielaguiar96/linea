@@ -4,6 +4,7 @@
 mod anchors;
 mod chunks;
 mod gate;
+mod sections;
 mod tokenize;
 mod zh;
 
@@ -38,6 +39,18 @@ pub struct Anchor {
     pub audio_ms: u64,
     pub lyric_ms: u64,
     pub score: f64,
+}
+
+/// What is known of a track's audio so far. Every range is `[start, end)` in ms.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HeardAudio<'a> {
+    pub duration_ms: u64,
+    /// The transcribed parts: a silence is a pause of the voice only inside one of them.
+    pub covered: &'a [(u64, u64)],
+    /// The words heard in them, by start.
+    pub words: &'a [Word],
+    /// Where the sound itself, not only the voice, almost vanishes.
+    pub quiet: &'a [(u64, u64)],
 }
 
 /// Verdict of the early offset gate over a set of anchors.

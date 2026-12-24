@@ -33,6 +33,10 @@ pub enum FetchError {
     /// yt-dlp reported an error (its stderr).
     #[error("yt-dlp failed: {0}")]
     Failed(String),
+    /// YouTube takes this network for a robot: it refused this download, or an earlier one less than
+    /// 30 minutes ago, and then nothing was asked.
+    #[error("YouTube asks to confirm we are not a robot: no download for 30 minutes")]
+    Robot,
     /// The search for the equivalent upload failed (YouTube's video search: `SearchedAudio`).
     #[error("youtube video search: {0}")]
     Search(String),
@@ -61,6 +65,10 @@ pub trait AudioFetcher: Send + Sync {
     /// fetcher can take.
     fn known(&self, video_id: &str) -> Result<Option<String>, FetchError>;
 
+    /// Whether a `download` would end at once, with nothing asked: [`FetchError::Robot`] happened less
+    /// than 30 minutes ago, in this run of the app or an earlier one.
+    async fn paused(&self) -> bool;
+
     /// Download the audio of `video_id` to `dir/<id>.webm` (format 251) or `dir/<id>.m4a` (140).
     /// Deleting the file after decoding is the caller's job: there is no audio cache.
     async fn download(&self, video_id: &str, dir: &Path) -> Result<PathBuf, FetchError>;
@@ -72,6 +80,9 @@ pub trait AudioFetcher: Send + Sync {
 pub trait AudioDownload: Send + Sync {
     /// As [`AudioFetcher::known`].
     fn known(&self, video_id: &str) -> Result<Option<String>, FetchError>;
+
+    /// As [`AudioFetcher::paused`].
+    async fn paused(&self) -> bool;
 
     /// As [`AudioFetcher::download`].
     async fn download(&self, video_id: &str, dir: &Path) -> Result<PathBuf, FetchError>;
