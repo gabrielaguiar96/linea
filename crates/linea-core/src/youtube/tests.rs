@@ -841,6 +841,12 @@ fn songs_come_from_the_wrapper_too_and_streams_and_episodes_are_left_out() {
 }
 
 #[test]
+fn a_list_without_end_is_read_up_to_a_thousand() {
+    let entries = vec![radio_entries()[0].clone(); 1_001];
+    assert_eq!(songs(&next_with(entries), None).unwrap().len(), 1_000);
+}
+
+#[test]
 fn an_unknown_queue_is_changed_not_empty() {
     assert_eq!(songs(&json("{}"), None), Err(SearchError::Changed));
     assert_eq!(songs(&next_queue(serde_json::json!({"content": {"newPanelRenderer": {}}})), None), Err(SearchError::Changed));
