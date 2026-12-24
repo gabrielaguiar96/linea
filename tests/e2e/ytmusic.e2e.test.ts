@@ -22,6 +22,7 @@ import { startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
 import { PAGE_CATALOG, type Sound, startYtmusicFake, type YtmusicFake } from "../media/ytmusic-fake";
 import { okWith } from "./ctl-ok";
 import { type Kept, keptApart } from "./kept-apart";
+import { preferMotion } from "./line-step";
 import { ROWS_SONG, lineaE2ELyrics } from "./lyrics-fake";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
@@ -107,8 +108,15 @@ const windowIs = (width: number, height: number) =>
   });
 /** The window has a form's own size, with every piece in its place: not on its way there. */
 const settled = async () => (await evaluate("String(!!document.querySelector('[data-form-moving]') || !!document.getElementById('linea').style.width)")) === "false";
+/** All of it at one reading: out of the mini-player the screen is already the form's before the window goes there, and the
+ *  window has the biggest size of the way from its start. */
 const screenIs = async (wanted: string, width: number, height: number) => {
-  if ((await until(async () => (await surface()) === wanted && (await settled()))) && (await windowIs(width, height))) return true;
+  const there = async () => {
+    const { output } = await ctl("window");
+    const now = output as { width: number; height: number };
+    return now.width === width && now.height === height && (await surface()) === wanted && (await settled());
+  };
+  if (await until(there)) return true;
   throw new Error(`not ${wanted} at ${width}x${height}: ${JSON.stringify([await surface(), (await ctl("window")).output])}`);
 };
 /** Two columns, which show the clip that plays: where most of these tests look at the page. The app stays in them. */
@@ -116,7 +124,8 @@ async function showTheClip() {
   if ((await surface()) === "youtube") return;
   expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-action=twoColumns]'))")) === "true")).toBe(true);
   await ctlOk("click", "[data-action=twoColumns]");
-  expect(await until(async () => (await surface()) === "youtube")).toBe(true);
+  if (await until(async () => (await surface()) === "youtube")) return;
+  throw new Error(`no clip in two columns: ${JSON.stringify([await surface(), (await ctl("window")).output, await state()]).slice(0, 3_000)}`);
 }
 /** `LINEA_FORMS_SHOTS=<dir>` keeps a picture of the screen, to look at. */
 async function shot(name: string) {
@@ -176,6 +185,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     lyrics = startLrclibFake(Number(new URL(lrclibUrl).port), songs.map((title) => lineaE2ELyrics(title, title === "Linea player long" ? 120 : 20)).concat(ROWS_SONG));
     youtube = startYouTubeFake(Number(new URL(innertubeUrl).port));
     ytmusic = startYtmusicFake(Number(new URL(ytmusicUrl).port), {}, innertubeUrl);
+    // Every test of the forms goes with the motion whole, whatever the machine asks for; less of it is a test's own.
+    console.log(`MEASURE motion ${process.platform}: the machine asks for ${await preferMotion(evaluate, "full")}`);
     await reset();
     await play("lineaplay01");
     await showTheClip();
@@ -457,6 +468,37 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-lyrics-scroller]:is([data-stepping], [data-moving])'))")) === "false")).toBe(true);
     await recorded("to-the-bar", "dock");
     await recorded("from-the-bar", "expand");
+    expect(await screenIs("column", 600, 600)).toBe(true);
+    // To the bar while the list still goes to its new line: the bar's line is over that one all the way. Read after every
+    // piece has its place of the frame.
+    await ctlOk("fake", "--title", ROWS_SONG.title, "--artist", ROWS_SONG.artist, "--duration", String(ROWS_SONG.durationMs), "--position", "55000", "--playing");
+    await evaluate(`(() => { const seen = window.__rolling = []; let clicked = false; const from = performance.now(); const step = () => {
+      const [list, bar, line, dock] = ['[data-lyrics-scroller]', '.bar-line', '[data-line][data-active=true]', '[data-action=dock]'].map((at) => document.querySelector(at));
+      const rolls = !!document.querySelector('[data-stepping]');
+      if (!clicked && rolls && performance.now() - from > 1000) { clicked = true; dock.click(); }
+      if (clicked && bar && line && list && getComputedStyle(list).visibility !== 'hidden') seen.push({ rolls, line: line.dataset.line, apart: bar.getBoundingClientRect().top - line.getBoundingClientRect().top });
+      if (!clicked || document.querySelector('[data-form-moving]') || performance.now() - from < 9000) next(); else window.__rolled = true; }; const next = () => requestAnimationFrame(() => setTimeout(step)); window.__rolled = false; next(); return 'on'; })()`);
+    expect(await until(async () => (await evaluate("String(window.__rolled)")) === "true")).toBe(true);
+    const rolling = JSON.parse(await evaluate("JSON.stringify(window.__rolling)")) as { rolls: boolean; line: string; apart: number }[];
+    const furthest = Math.max(...rolling.map(({ apart }) => Math.abs(apart)));
+    console.log(`MEASURE bar over a rolling list ${process.platform}: ${rolling.length} frames, ${rolling.filter(({ rolls }) => rolls).length} of them rolling, at most ${furthest.toFixed(1)} px apart; ${JSON.stringify(rolling.map(({ apart }) => Math.round(apart)))}`);
+    expect(rolling.filter(({ rolls }) => rolls).length).toBeGreaterThan(3);
+    expect(furthest).toBeLessThan(6);
+    // A line longer than the bar's place is cut at its own end, on the left for Arabic: its first word is there.
+    const inBar = async () => JSON.parse(await evaluate(`JSON.stringify((() => { const bar = document.querySelector('.bar-line'); const text = [...bar.childNodes].find((node) => node.nodeType === 3 && node.data.trim() !== ''); const from = text.data.search(/\\S/); const range = document.createRange(); range.setStart(text, from); range.setEnd(text, from + 1); const [first, box] = [range.getBoundingClientRect(), bar.getBoundingClientRect()]; return { text: text.data.trim().slice(0, 5), cut: bar.scrollWidth > bar.clientWidth, first: [first.left - box.left, box.right - first.right], box: box.width }; })())`)) as { text: string; cut: boolean; first: [number, number]; box: number };
+    const arabic = ROWS_SONG.lrc.split("\n").findIndex((line) => /[\u0600-\u06ff]/.test(line));
+    const atMs = (([, m, s]) => (Number(m) * 60 + Number(s)) * 1000)(/\[(\d+):([\d.]+)\]/.exec(ROWS_SONG.lrc.split("\n")[arabic])!);
+    await ctlOk("fake", "--title", ROWS_SONG.title, "--artist", ROWS_SONG.artist, "--duration", String(ROWS_SONG.durationMs), "--position", String(atMs + 300), "--paused");
+    await ctlOk("window", "--size", "380x70");
+    expect(await until(async () => (await evaluate("String(innerWidth)")) === "380" && /[\u0600-\u06ff]/.test((await inBar()).text))).toBe(true);
+    const long = await inBar();
+    console.log(`MEASURE arabic in the bar ${process.platform}: ${JSON.stringify(long)}`);
+    await shot("bar-arabic");
+    expect(long.cut).toBe(true);
+    expect(long.first[1]).toBeGreaterThanOrEqual(-0.5);
+    expect(long.first[1]).toBeLessThan(2);
+    await ctlOk("window", "--size", "600x70");
+    await ctlOk("click", "[data-action=expand]");
     expect(await screenIs("column", 600, 600)).toBe(true);
     for (const width of [320, 380, 639]) {
       await ctlOk("window", "--size", `${width}x600`);
@@ -756,7 +798,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("click", "[data-action=twoColumns]");
     expect(await screenIs("wide", 900, 620)).toBe(true);
     expect(await moved()).not.toBe("0");
-    await evaluate("(() => { window.__moved = 0; window.__media = window.matchMedia; window.matchMedia = (query) => (query.includes('prefers-reduced-motion') ? { matches: true, addEventListener() {}, removeEventListener() {} } : window.__media.call(window, query)); return 'less'; })()");
+    await evaluate("String((window.__moved = 0))");
+    await preferMotion(evaluate, "reduced");
     await ctlOk("click", "[data-action=oneColumn]");
     expect(await screenIs("column", 520, 700)).toBe(true);
     await ctlOk("click", "[data-action=dock]");
@@ -764,7 +807,13 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("click", "[data-action=expand]");
     expect(await screenIs("column", 520, 700)).toBe(true);
     expect(await moved()).toBe("0");
-    await evaluate("(window.matchMedia = window.__media, 'back')");
+    await preferMotion(evaluate, "full");
+    // A border taken while the forms change is still the person's: the way does not end over it.
+    await ctlOk("click", "[data-action=twoColumns]");
+    expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-form-moving]'))")) === "true")).toBe(true);
+    await ctlOk("window", "--drag", "940x640");
+    expect(await keeps("lastWideSize", [940, 640])).toBe(true);
+    expect(await screenIs("wide", 940, 640)).toBe(true);
     // As the other tests find them.
     await ctlOk("window", "--drag", "820x560");
     expect(await screenIs("wide", 820, 560)).toBe(true);
@@ -1264,6 +1313,56 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await ctlOk("click", "[data-player-tab=queue]");
     await ctlOk("click", "[data-player-tab=queue]");
     expect(await nowIs(8)).toBe(true);
+    await ctlOk("click", "[data-player-tab=queue]"); // closed, as it was found
+  }, TEST_LIMIT);
+
+  test("the_open_queue_stays_at_the_song_that_plays_from_one_form_to_another", async () => {
+    await reset();
+    for (let index = 0; index < 24; index++) await add(index % 2 === 0 ? "lineasong01" : "lineasong02");
+    await ctlOk("player", "play", "12");
+    expect(await playerIs("playing", "lineasong01")).toBe(true);
+    await ctlOk("action", "pause");
+    await ctlOk("click", "[data-action=oneColumn]");
+    expect(await screenIs("column", 600, 600)).toBe(true);
+    await ctlOk("click", "[data-player-tab=queue]");
+    /** Frame by frame, in the list's own pixels: how far under its top "Now playing" is, and where it stands. */
+    const LIST_AT = "(() => { const list = document.querySelector('.queue'); const now = list?.querySelector('[data-queue-section=now]'); return now ? [Math.round(now.offsetTop - list.scrollTop), Math.round(list.scrollTop), list.clientHeight] : null; })()";
+    const at = async () => JSON.parse(await evaluate(`JSON.stringify(${LIST_AT})`)) as [number, number, number] | null;
+    expect(await until(async () => (await at())?.[0] === NOW_UNDER)).toBe(true);
+    const goes = async (name: string, wanted: string, width: number, height: number, ...clicks: string[]) => {
+      await evaluate(`(() => { const seen = window.__list = []; window.__recording = true; const step = () => { if (!window.__recording) return; seen.push(${LIST_AT}); requestAnimationFrame(step); }; requestAnimationFrame(step); return 'on'; })()`);
+      for (const [i, click] of clicks.entries()) {
+        if (i > 0) expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-form-moving]'))")) === "true")).toBe(true);
+        await ctlOk("click", `[data-action=${click}]`);
+      }
+      expect(await screenIs(wanted, width, height)).toBe(true);
+      await Bun.sleep(200);
+      const seen = (JSON.parse(await evaluate("(window.__recording = false, JSON.stringify(window.__list))")) as ([number, number, number] | null)[]).filter((one) => one !== null);
+      const range = (k: number) => [Math.min(...seen.map((one) => one[k])), Math.max(...seen.map((one) => one[k]))];
+      console.log(`MEASURE queue ${process.platform} ${name}: ${seen.length} frames, under ${range(0)}, at ${range(1)}, tall ${range(2)}`);
+      return range;
+    };
+    const forms: [string, string, number, number, ...string[]][] = [
+      ["to two", "wide", 820, 560, "twoColumns"],
+      ["to one", "column", 600, 600, "oneColumn"],
+      ["turned back", "column", 600, 600, "twoColumns", "oneColumn"],
+      ["to the bar", "bar", 600, 70, "dock"],
+      ["from the bar", "column", 600, 600, "expand"],
+    ];
+    for (const [name, wanted, width, height, ...clicks] of forms) {
+      const range = await goes(name, wanted, width, height, ...clicks);
+      if (wanted === "bar") continue;
+      expect([name, (await at())?.[0]]).toEqual([name, NOW_UNDER]);
+      expect([name, ...range(0)]).toEqual([name, NOW_UNDER, NOW_UNDER]);
+    }
+    // It still goes with the music (the next one that has lyrics: without them the window is another): no change of form was taken for the person's scroll.
+    await ctlOk("player", "play", "14");
+    expect(await until(async () => (await evaluate("document.querySelector('[data-queue-section=now] [data-queue-index]')?.dataset.queueIndex ?? ''")) === "14" && (await at())?.[0] === NOW_UNDER)).toBe(true);
+    // Scrolled, it is the person's in the other form too.
+    await evaluate("(() => { document.querySelector('.queue').scrollTop = 200; return 'up'; })()");
+    await Bun.sleep(200);
+    await goes("scrolled, to two", "wide", 820, 560, "twoColumns");
+    expect((await at())![1]).toBe(200);
     await ctlOk("click", "[data-player-tab=queue]"); // closed, as it was found
   }, TEST_LIMIT);
 

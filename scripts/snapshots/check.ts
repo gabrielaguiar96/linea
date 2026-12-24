@@ -421,7 +421,12 @@ function undrawn(rect: Rect, fade: NonNullable<Box["fade"]>): boolean {
 export function measuredPart<B extends Rect & { role: Role; inList?: boolean; fade?: Box["fade"] }>(box: B, clips: Clip[], size: Size): B | "scrolled" {
   const listBox = box.inList === true && box.role !== "current";
   const drawn = visiblePart(box, clips, size);
-  if (drawn !== null && box.role === "inactive" && box.fade && undrawn(drawn, box.fade)) return "scrolled";
+  if (drawn !== null && box.role === "inactive" && box.fade) {
+    if (undrawn(drawn, box.fade)) return "scrolled";
+    // Over the scroller's own top is the pill's band, which the mask keeps clear of lyrics: nothing of the line is there.
+    const y = Math.max(drawn.y, box.fade.y);
+    return { ...drawn, y, height: drawn.y + drawn.height - y };
+  }
   if (drawn !== null) return listBox && box.fade && inFade(drawn, box.fade) ? "scrolled" : drawn;
   if (NEVER_SCROLLED.has(box.role) && !listBox) return box;
   const missesY = (clip: Clip) => box.y + box.height <= clip.y || box.y >= clip.y + clip.height;
@@ -553,88 +558,6 @@ export function domFailures(facts: readonly DomFact[], found: readonly DomFound[
       }
     }
   });
-  return out;
-}
-
-/**
- * One read of the backdrop's layers while its look switches (`LOOK_SAMPLER`): the ms since the reads began,
- * and each `[data-look]` layer from the bottom up, with its computed opacity.
- */
-export type LookSample = { t: number; layers: { look: string; opacity: number }[] };
-
-/** How far a layer drawn whole may be from opacity 1. */
-const WHOLE_TOLERANCE = 0.01;
-/** The fade's steepest pace, in its length per ms: `ease-out` starts at about 1.72 its mean pace. */
-const FADE_PACE = 2;
-/** What a change may add to the fade's pace: the reads' own rounding, never a snap. */
-export const SWITCH_STEP = 0.05;
-
-/**
- * How much of `look` a read shows: a whole layer is all of its look; a fading layer over a whole one shows
- * its opacity of its look and leaves the rest to the one under it. `null` when the read is no such state
- * (no layer, more than two, a single layer not whole, or the under one not whole).
- */
-export function lookShare(sample: LookSample, look: string): number | null {
-  const [bottom, top, ...rest] = sample.layers;
-  if (bottom === undefined || rest.length > 0 || Math.abs(bottom.opacity - 1) > WHOLE_TOLERANCE) return null;
-  if (top === undefined) return bottom.look === look ? 1 : 0;
-  return (top.look === look ? top.opacity : 0) + (bottom.look === look ? 1 - top.opacity : 0);
-}
-
-const layersOf = (sample: LookSample) => sample.layers.map((layer) => `${layer.look}@${round(layer.opacity * 100) / 100}`).join(" under ") || "none";
-
-/**
- * What a switch of the backdrop's look breaks (spec 5.2(3)), read from the start to well after its end:
- * it starts on `from` whole and ends on `to` whole (`back`: on `from` again, changed back mid-fade); in
- * between, each read is one whole layer or a fading one over a whole one; a mix of both looks is drawn; the
- * share of `to` never moves faster than a `ms` fade does, frame to frame (a change back reverses from the
- * mix, never snaps);
- * and the under layer goes within `2 * ms`. With `back`, `to` must not have finished first (the probe's own
- * timing: a change back that came late proves nothing), and a fade from the most of `to` drawn back to
- * `from` must show (a swap at once does not).
- */
-export function switchFailures(samples: readonly LookSample[], want: { from: string; to: string; ms: number; back: boolean }): string[] {
-  const out: string[] = [];
-  const first = samples[0];
-  const last = samples.at(-1);
-  if (first === undefined || last === undefined) return ["switch: no reads"];
-  const end = want.back ? want.from : want.to;
-  const whole = (sample: LookSample, look: string) => sample.layers.length === 1 && lookShare(sample, look) === 1;
-  if (!whole(first, want.from)) out.push(`switch: starts on ${layersOf(first)} (want ${want.from} whole)`);
-  if (!whole(last, end)) out.push(`switch: ends on ${layersOf(last)} (want ${end} whole)`);
-  const shares = samples.map((sample) => lookShare(sample, want.to));
-  const odd = samples.find((_, i) => shares[i] === null);
-  if (odd) out.push(`switch at ${round(odd.t)} ms: ${layersOf(odd)} (want one whole layer, or a fading one over a whole one)`);
-  const mixed = shares.filter((share): share is number => share !== null && share > SWITCH_STEP && share < 1 - SWITCH_STEP);
-  if (mixed.length === 0) out.push(`switch: no mix of ${want.from} and ${want.to} drawn (want a cross-fade)`);
-  // The page draws one value a frame, so the reads see the share change once a frame: a change may cover
-  // the time since the last change the reads saw, plus the gap between two reads.
-  let changedAt = first.t;
-  for (let i = 1; i < samples.length; i++) {
-    const [before, after] = [shares[i - 1], shares[i]];
-    if (before === null || after === null || after === before) continue;
-    const elapsed = samples[i].t - changedAt + (samples[i].t - samples[i - 1].t);
-    changedAt = samples[i].t;
-    const allowed = (FADE_PACE * elapsed) / want.ms + SWITCH_STEP;
-    if (Math.abs(after - before) > allowed) {
-      out.push(`switch at ${round(samples[i].t)} ms: ${want.to} jumps from ${round(before * 100)}% to ${round(after * 100)}% (want at most ${round(allowed * 100)}%)`);
-      break;
-    }
-  }
-  const two = samples.filter((sample) => sample.layers.length === 2);
-  const span = two.length ? two[two.length - 1].t - two[0].t : 0;
-  if (span > 2 * want.ms) out.push(`switch: two layers for ${round(span)} ms (want the under one gone within ${2 * want.ms})`);
-  if (want.back) {
-    // The change back: the most of `to` drawn, then a fade from there back to `from`.
-    let at = -1;
-    shares.forEach((share, i) => {
-      if (samples[i].layers.length === 2 && share !== null && (at < 0 || share > (shares[at] ?? 0))) at = i;
-    });
-    const peak = at < 0 ? 0 : (shares[at] ?? 0);
-    if (peak >= 1 - 2 * SWITCH_STEP) out.push(`switch back: ${want.to} reached ${round(peak * 100)}% before the change back (want it changed back mid-fade)`);
-    const fadingBack = shares.slice(at + 1).some((share) => share !== null && share > SWITCH_STEP && share < peak - SWITCH_STEP);
-    if (at >= 0 && !fadingBack) out.push(`switch back: no fade from ${round(peak * 100)}% of ${want.to} back to ${want.from} (want the change back to reverse from the mix)`);
-  }
   return out;
 }
 

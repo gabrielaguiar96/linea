@@ -153,6 +153,40 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     await until("the clip's screen", async () => (await surface()) === "youtube");
   }, 120_000);
 
+  test("a_form_asked_for_at_home_comes_at_its_own_size", async () => {
+    const sized = async () => {
+      const { width, height } = (await ctlOk("window")) as { width: number; height: number };
+      return [width, height].join("x");
+    };
+    const home = async () => {
+      await ctlOk("click", "[data-action=home]");
+      await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
+    };
+    await home();
+    // The bar, lower than Home may be.
+    await ctlOk("click", "[data-action=dock]");
+    await until("the bar", async () => (await surface()) === "bar" && (await sized()).endsWith("x70"));
+    await ctlOk("click", "[data-action=expand]");
+    await until("the clip's screen", async () => (await surface()) === "youtube");
+    // With nothing playing it is the mini-player; and a song that comes while the window still takes that size, slowly,
+    // has its own screen, not a column squeezed in there.
+    await home();
+    await ctlOk("player", "clear");
+    await until("nothing playing", async () => (await evaluate("document.getElementById('linea').dataset.lyricsState")) === "idle");
+    await ctlOk("hold", "--after");
+    await ctlOk("click", "[data-action=oneColumn]");
+    await until("the window is asked", async () => ((await ctlOk("hold")) as { resizeHeld: boolean }).resizeHeld);
+    expect(await sized()).toBe("320x300");
+    await ctlOk("player", "add", "--id", "lineaplay01", "--title", "Linea player one", "--channel", "Linea E2E", "--duration", "20000");
+    await ctlOk("player", "play", "0");
+    await plays("lineaplay01");
+    await Bun.sleep(1_000); // past the mini-player's debounce
+    await ctlOk("hold", "--end");
+    await until("one column", async () => (await surface()) === "column" && (await sized()) === "600x600", 10_000);
+    await ctlOk("click", "[data-action=twoColumns]");
+    await until("the clip's screen", async () => (await surface()) === "youtube");
+  }, 120_000);
+
   test("a_search_has_the_shelves_place_until_it_is_cleared_and_a_result_plays", async () => {
     await ctlOk("click", "[data-action=home]");
     await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);

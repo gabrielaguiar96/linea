@@ -278,11 +278,15 @@
   /** The window's own size again, `to`, once what it shows is there. */
   async function landOn(to: Size, mine: number) {
     if (still || mine !== turn) return;
-    const has = await resize(to).catch(() => to);
+    // The person took the border on the way (`stretch_window` forgets any drag from before it): the size is theirs.
+    const now = await windowNow().catch(() => null);
+    const theirs = now !== null && now.drag !== null;
+    const has = theirs ? now.size : await resize(to).catch(() => to);
     await pageIs(has);
     if (mine !== turn) return;
     size = has;
     still = true;
+    if (theirs) inWindow(look);
   }
 
   /**
@@ -369,7 +373,10 @@
         away = null;
         await release();
         // Shown as a bar at once, locked: a resize event on the way never reads a tall locked bar (`still`).
-        return change({ width, height: DOCK_DEFAULT_HEIGHT }, () => saveSettings({ ...settings, twoColumns: from === "two", dockLocked: true }));
+        return change({ width, height: DOCK_DEFAULT_HEIGHT }, () => {
+          leftHome();
+          saveSettings({ ...settings, twoColumns: from === "two", dockLocked: true });
+        });
       }
       await release();
       await take(form, shows, now.room);
@@ -467,9 +474,9 @@
     still = true;
   }
 
-  /** The mini-player's fixed size let go of. */
+  /** The mini-player's fixed size let go of, or Home's least: under it no smaller form has its size. */
   async function release() {
-    if (compactApplied === null) return;
+    if (compactApplied === null && !atHome) return;
     compactApplied = null;
     compactForm = null;
     await unfix();

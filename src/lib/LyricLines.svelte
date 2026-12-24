@@ -209,10 +209,11 @@
   }
   /** How much bigger than laid out it is drawn, on the way between two forms: what the screen's boxes are divided by. */
   const scaleOf = (element: HTMLElement) => (element.offsetWidth > 0 ? element.getBoundingClientRect().width / element.offsetWidth : 1);
-  /** Where the current line's top is drawn, from the lyrics' own top, as laid out; the box's top with none. */
+  /** Where the current line's top rests, from the lyrics' own top, as laid out; the box's top with none. The list may
+   *  still slide to it (`slid`). */
   export function lineTop(): number {
     const row = scroller?.querySelector<HTMLElement>('[data-active="true"]');
-    return scroller && row ? scroller.offsetTop + row.offsetTop - scroller.scrollTop + slid() : 0;
+    return scroller && row ? scroller.offsetTop + row.offsetTop - scroller.scrollTop : 0;
   }
   /** The mask at rest in numbers, so it goes with the form (`Playing`): from this parent's own edges, as laid out, where
    *  each end starts to be drawn, where it is whole, and its curve. */
@@ -436,7 +437,7 @@
   let went = $state<Straight | "slid">("first");
 
   /** How far under its place the list is drawn. */
-  const slid = () => (step === null || list === null ? 0 : new DOMMatrixReadOnly(getComputedStyle(list).transform).m42);
+  export const slid = () => (step === null || list === null ? 0 : new DOMMatrixReadOnly(getComputedStyle(list).transform).m42);
 
   function stepFades() {
     if (step === null) return;

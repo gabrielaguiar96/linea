@@ -84,6 +84,12 @@ describe("where the pieces are", () => {
 
   test("a wide window with no room for its cover is a column", () => {
     expect(placesOf(asked("wide", 900, 300)).shown).toBe("column");
+    // So low, the type gives way until a line on two rows fits under the pill's band; from there up it is the widest one.
+    for (const [height, px] of [[300, 31], [310, 36], [320, 40], [600, 40]] as const) {
+      const { lyrics } = placesOf(asked("wide", 900, height));
+      if (lyrics?.centred) expect([height, Math.round(lyrics.fontPx)]).toEqual([height, px]);
+    }
+    expect(placesOf(asked("column", 320, 300)).lyrics!.fontPx).toBe(24);
   });
 
   test("an ad is whole in every tall form, in the clip's place, the cover's or the lyrics', and the bar only says it", () => {

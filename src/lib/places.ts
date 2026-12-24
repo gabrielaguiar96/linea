@@ -176,7 +176,11 @@ function columnPlaces(asked: Asked): Placed {
   const progressY = top + b.row + b.rowGap;
   const band = asked.band ? SYNC_PILL_BAND : 0;
   const ad = columnAd(room, b.marginX, asked.ad && asked.panel);
-  const lyrics = lay(room, lyricFontPx(width - 2 * LYRICS.columnPadX), LYRICS.columnPadX, {
+  // A window as low as 300 px has room for one row and a half of the widest type: there the type gives way, so a current
+  // line that wraps in two shows whole.
+  const twoRows = Math.floor((room.height - band) / (2 * LYRICS.lineHeight));
+  const fontPx = Math.min(lyricFontPx(width - 2 * LYRICS.columnPadX), Math.max(LYRICS.minPx, twoRows));
+  const lyrics = lay(room, fontPx, LYRICS.columnPadX, {
     centred: true,
     anchor: COLUMN_ANCHOR,
     anchorEdge: "middle",

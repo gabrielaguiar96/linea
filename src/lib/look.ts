@@ -429,37 +429,6 @@ export function playingBackdrop(layout: "column" | "wide", shown: "column" | "wi
 }
 
 /**
- * A backdrop's looks while it switches: the look asked for (`shown`, drawn whole once no fade runs), the
- * fade running (`fade`: `top` drawn over `bottom`, which is whole under it, its opacity going from `from`
- * to `to` over `ms`; `null` with none) and whether the next change may fade (`armed`).
- */
-export type LookFade = { bottom: BackdropLookName; top: BackdropLookName; from: number; to: number; ms: number };
-export type LookSwitch = { shown: BackdropLookName; fade: LookFade | null; armed: boolean };
-
-/**
- * The backdrop asked for `next` with a fade of `ms` (0 while the window is not measured). A change fades
- * only once a look was shown with the fade on, so the look the window first settles on (its first
- * measure) never fades in, and never with `prefers-reduced-motion` (`reduced`). The new look fades in over
- * the old one, which stays whole under it until the fade ends. A change back while a fade runs (a resize
- * across the switch and back) reverses that fade from the mix on screen (`opacity`, the top layer's now):
- * the top layer goes back toward 1 or 0 over what is left of `ms`, so the window never snaps to either
- * look and fades again.
- */
-export function switchLook(at: LookSwitch, next: BackdropLookName, ms: number, reduced: boolean, opacity = 0): LookSwitch {
-  const armed = ms > 0;
-  if (next === at.shown) return at.armed === armed ? at : { ...at, armed };
-  if (!(at.armed && armed && !reduced)) return { shown: next, fade: null, armed };
-  const running = at.fade;
-  if (running === null || (next !== running.top && next !== running.bottom)) {
-    return { shown: next, fade: { bottom: at.shown, top: next, from: 0, to: 1, ms }, armed };
-  }
-  const from = Math.min(1, Math.max(0, opacity));
-  const to = next === running.top ? 1 : 0;
-  const left = Math.round(ms * Math.abs(to - from));
-  return { shown: next, fade: left > 0 ? { ...running, from, to, ms: left } : null, armed };
-}
-
-/**
  * The black at the top of the no-lyrics screen's sharp cover, under the top bar: solid for the bar's
  * 48 px, then fading to nothing at 96 px. Its alpha is `topScrimFor`'s: the least that keeps the bar's
  * icons (white `TOP_BAR.alpha`) at `min`:1 over the brightest pixel under the bar, read on a fine grid
@@ -700,7 +669,7 @@ export const EVEN: FadeShape = { clear: 0, power: 1 };
  * rises evenly over `OPEN_RAMP_LINES`. While the lyrics follow the current line:
  * - the line above it (`above` px from the top to its first row inside; `Infinity`: none) stays whole when it fits;
  *   when it is its own row that crosses, the next one melts, over its own height (`melts`; 0: it is not its own);
- * - the current line (`current` px from the top) never melts.
+ * - the current line (`current` px from the top) never melts: its text may start up to `CUT_MARGIN` over its box.
  * `null` instead: scrolled by hand, or without timing. Any row may be anywhere, so nothing is undrawn: all of them
  * rise from the very edge, never more than half of the `height`.
  */
@@ -709,7 +678,7 @@ export function openHead(rows: { crossing: number; melts: number; above: number;
   if (rows === null) return { length: Math.round(Math.min(soft, height / 2)), shape: EVEN };
   const clear = rows.crossing > 0 ? rows.crossing + CUT_MARGIN + 0.5 : 0;
   const whole = rows.crossing > 0 && rows.melts > 0 ? clear + rows.melts : rows.above + NEXT_SLACK;
-  const length = Math.max(0, Math.floor(Math.min(clear + soft, whole, rows.current)));
+  const length = Math.max(0, Math.floor(Math.min(clear + soft, whole, rows.current - CUT_MARGIN)));
   return { length, shape: { clear: length > 0 ? Math.min(1, clear / length) : 0, power: 1 } };
 }
 
@@ -790,7 +759,8 @@ export const NEXT_SLACK = 2;
  * - A line after the next one that reaches into the fade is hidden whole (`hidden`): the reference's line
  *   after the next starts in the fade, so the column shows four lines.
  * - A next line whose text cannot end above the scroller's end (a current line so tall that the next one
- *   crosses it) is hidden whole, with every line after it, under the default fade.
+ *   crosses it) is hidden whole, with every line after it, under the default fade, which stops short of the
+ *   current line.
  * `null` when there is no next line or its top is above the view (a hand scroll): the default rules hold.
  */
 export function columnBottom(
@@ -807,7 +777,10 @@ export function columnBottom(
   const after = (from: number, start: number) =>
     lines.flatMap((line, index) => (index >= from && line.some((row) => row.top < end && bottomOf(row) > start + 0.5) ? [index] : []));
   const textEnd = Math.max(...own.map(bottomOf));
-  if (textEnd - NEXT_SLACK > end) return { bottom: fade, aux: 0, hidden: after(next, -Infinity) };
+  if (textEnd - NEXT_SLACK > end) {
+    const room = next > 0 ? end - Math.max(...lines[next - 1].map(bottomOf)) : fade;
+    return { bottom: Math.max(0, Math.min(fade, Math.floor(room))), aux: 0, hidden: after(next, -Infinity) };
+  }
   let kept = textEnd;
   let aux = 0;
   for (const row of rows.filter((one) => one.aux)) {
