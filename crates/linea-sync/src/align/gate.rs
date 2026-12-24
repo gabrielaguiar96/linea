@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use regex::Regex;
-use super::anchors::may_be;
+use super::anchors::in_common;
 use super::sections::{agrees, split, word_numbers, Section, Voice, AGREE_MS};
 use super::tokenize::fold;
 use super::{js_round, Anchor, Gate, HeardAudio, LyricLine};
@@ -150,44 +150,40 @@ fn stay_as_shown(
 
 /// Until the whole track was transcribed, lines leave where they are `shown` only for a place that explains
 /// something heard that the shown one does not: a verse the lyrics repeat explains two places as well, and
-/// the one on the screen stays. Each run of lines of one section that would move is a choice of its own, so
-/// a scene still moves the lines after it, and only them.
-fn keep_unless_better(
-    offsets: &mut [i64],
-    shown: &[Option<u64>],
-    lines: &[LyricLine],
-    points: &[&Anchor],
-    sections: &[Section],
-    voice: &Voice,
-) {
+/// the one on the screen stays. Each run of lines that would move together is a choice of its own, so a
+/// scene still moves the lines after it, and only them. After [`stay_as_shown`], which tells where the
+/// changes between them are: nothing takes a line that stays from its place.
+fn keep_unless_better(offsets: &mut [i64], shown: &[Option<u64>], lines: &[LyricLine], points: &[&Anchor], voice: &Voice) {
     if voice.whole() {
         return;
     }
-    let at = |i: usize| shown.get(i).copied().flatten().map(|t| t as i64);
-    let old: Vec<Option<i64>> = (0..lines.len()).map(|i| Some(at(i)? - lines[i].timestamp_ms? as i64)).collect();
-    let moves = |i: usize, offsets: &[i64]| old[i].map(|old| (offsets[i] - old).abs() >= AGREE_MS);
-    if !(0..lines.len()).any(|i| moves(i, offsets) == Some(true)) {
+    // The lines with a time, and where each is shown.
+    let timed: Vec<(usize, i64)> = shown.iter().enumerate().filter_map(|(i, t)| Some((i, (*t)? as i64))).collect();
+    let old = |&(i, at): &(usize, i64)| at - lines[i].timestamp_ms.unwrap_or_default() as i64;
+    let moves = |line: &(usize, i64), offsets: &[i64]| (offsets[line.0] - old(line)).abs() >= AGREE_MS;
+    if !timed.iter().any(|line| moves(line, offsets)) {
         return;
     }
     let words = word_numbers(lines);
-    // Whether a line with the words of the anchor's starts, as shown, where the anchor was heard.
+    // Whether the line shown where the anchor was heard has as many of its words as were heard.
     let explained = |a: &Anchor| {
-        let there = |i: usize| at(i).is_some_and(|t| (t - a.audio_ms as i64).abs() < AGREE_MS);
-        (0..lines.len()).any(|i| there(i) && may_be(&words[a.line], &words[i]))
+        let heard = js_round(a.score * words[a.line].len() as f64) as usize;
+        let mut there = timed.iter().filter(|(_, at)| (at - a.audio_ms as i64).abs() < AGREE_MS);
+        there.any(|&(i, _)| in_common(&words[a.line], &words[i]) >= heard)
     };
-    // A line on top of the one before it is shown at no place of its own.
-    let piled = |i: usize| i > 0 && at(i).is_some() && at(i) == at(i - 1) && lines[i].timestamp_ms > lines[i - 1].timestamp_ms;
-    for section in sections {
-        let mut next = section.lines.start;
-        while let Some(first) = (next..section.lines.end).find(|&i| moves(i, offsets) == Some(true)) {
-            next = (first..section.lines.end).find(|&i| moves(i, offsets) == Some(false)).unwrap_or(section.lines.end);
-            let own: Vec<&Anchor> = points.iter().copied().filter(|a| (first..next).contains(&a.line)).collect();
-            let only_new = own.iter().any(|a| agrees(a, offsets[a.line]) && !explained(a));
-            // Lines nothing was heard of have no tie to keep: they go with the ones around them.
-            if !own.is_empty() && !only_new && !(first..next).any(piled) {
-                for i in first..next {
-                    offsets[i] = old[i].unwrap_or(offsets[i]);
-                }
+    let together = |a: &(usize, i64), b: &(usize, i64)| {
+        moves(a, offsets) == moves(b, offsets) && (offsets[a.0] - offsets[b.0]).abs() < AGREE_MS
+    };
+    let runs: Vec<&[(usize, i64)]> = timed.chunk_by(together).filter(|run| moves(&run[0], offsets)).collect();
+    for run in runs {
+        let own = points.iter().copied().filter(|a| (run[0].0..=run[run.len() - 1].0).contains(&a.line));
+        let (tied, better): (Vec<&Anchor>, Vec<&Anchor>) = own.filter(|a| agrees(a, offsets[a.line])).partition(|a| explained(a));
+        // Lines shown one on top of the other are at no place of their own.
+        let piled = timed.windows(2).any(|two| run.contains(&two[1]) && two[0].1 == two[1].1 && old(&two[0]) > old(&two[1]));
+        // Lines nothing was heard of have no tie to keep: they go with the ones around them.
+        if !tied.is_empty() && better.is_empty() && !piled {
+            for line in run {
+                offsets[line.0] = old(line);
             }
         }
     }
@@ -235,9 +231,11 @@ pub fn line_times(lines: &[LyricLine], anchors: &[Anchor], audio: &HeardAudio, s
     if !any_trusted {
         return None;
     }
-    if let Some(shown) = shown {
-        keep_unless_better(&mut offsets, shown, lines, &points, &sections, &voice);
+    // One that lacks the time of a line is of other lyrics.
+    let same = |shown: &&[Option<u64>]| shown.iter().map(Option::is_some).eq(lines.iter().map(|l| l.timestamp_ms.is_some()));
+    if let Some(shown) = shown.filter(same) {
         stay_as_shown(&mut offsets, shown, lines, &points, &sections, &voice);
+        keep_unless_better(&mut offsets, shown, lines, &points, &voice);
     }
     let mut previous: i64 = 0;
     let times = lines

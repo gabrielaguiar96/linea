@@ -76,6 +76,11 @@ fn needed(count: usize) -> usize {
 /// Whether the line of words `other`, sung, may be heard as the line of words `line`: it has as many of
 /// them, in the same order, as an anchor needs.
 pub(super) fn may_be(line: &[usize], other: &[usize]) -> bool {
+    in_common(line, other) >= needed(line.len())
+}
+
+/// How many words two lines have in common, in the same order.
+pub(super) fn in_common(line: &[usize], other: &[usize]) -> usize {
     // The longest common subsequence, one row of it at a time.
     let mut common = vec![0; other.len() + 1];
     for word in line {
@@ -86,7 +91,7 @@ pub(super) fn may_be(line: &[usize], other: &[usize]) -> bool {
             diagonal = above;
         }
     }
-    common[other.len()] >= needed(line.len())
+    common[other.len()]
 }
 
 /// The matched words of a line: their position in it, when they were heard.
