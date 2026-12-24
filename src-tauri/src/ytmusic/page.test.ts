@@ -528,15 +528,18 @@ describe("ads", () => {
   });
 
   test("one_of_a_list_being_opened_is_not_the_songs", async () => {
-    const page = await openPage();
+    const page = await openPage({ adAtOnce: true });
     page.eval((l) => l.load(ONE, true, 0, 1));
     await page.until("playing", playing);
+    page.window.ytmusicFake.adsHeld = [true]; // it does not start, which of the song's own ad would be wrong
     page.window.ytmusicFakeAnswer = new Promise(() => {});
-    page.eval((l) => l.open("RDlineamix"));
-    page.player.classList.add("ad-showing");
-    for (const [name, value] of Object.entries({ paused: true, readyState: 4 })) Object.defineProperty(page.player.querySelector("video")!, name, { value });
+    page.eval((l) => l.open("RDlineaads"));
+    page.window.ytmusicFake.pageLoads("lineaadbef1", true);
     await page.run(5_000);
+    expect(page.player.classList.contains("ad-showing")).toBe(true);
+    expect(page.player.getVideoData().video_id).toBe("lineaadbef1");
     expect(page.read.every((s) => s.again === null)).toBe(true);
+    expect(page.last().song).toMatchObject({ videoId: ONE, ad: false });
   });
 
   test("paused_by_the_systems_keys_it_stays_so", async () => {
@@ -559,6 +562,70 @@ describe("ads", () => {
     await page.run(5_000);
     expect(page.last()).toMatchObject({ again: null, song: { ad: true, state: PAUSED } });
     expect(loads(page)).toHaveLength(1);
+  });
+
+  /** How an ad may show: by the song's id (as seen), by its own, and then with nothing that says whose it is. */
+  const ADS = {
+    "the song's id": {},
+    "its own id": { adIds: "own" },
+    "its own id, at once": { adIds: "own", adAtOnce: true },
+    "no word of the song": { adIds: "own", adsUnnamed: true },
+    "no word of the song, at once": { adIds: "own", adsUnnamed: true, adAtOnce: true },
+  } as const;
+  const adMs = (page: Page) => page.sounds.filter((s) => s.ad).map((s) => s.toMs! - s.fromMs).reduce((all, ms) => all + ms, 0);
+
+  describe.each(Object.keys(ADS) as (keyof typeof ADS)[])("an ad with %s", (kind) => {
+    const how = ADS[kind];
+
+    // From nothing, over another song, and over the same one.
+    test.each([[null, 0], [TWO, 2_000], ["lineaadbef1", 8_000], ["lineaadbef1", 300], ["lineaadbef1", 2_000]] as const)("is_never_cut_by_us (over %p, %p ms in)", async (before, ms) => {
+      const page = await openPage(how);
+      await page.run(500);
+      if (before) page.eval((l) => l.load(before, true, 0, 1)), await page.run(ms);
+      const [asked, from] = [loads(page).length, page.sounds.length];
+      page.eval((l) => l.load("lineaadbef1", true, 0, 2));
+      await page.run(9_000);
+      expect(page.calls.filter((call) => call.name === "stopVideo")).toEqual([]);
+      expect(loads(page)).toHaveLength(asked + 1);
+      expect(page.last()).toMatchObject({ again: null, song: { loadId: 2, state: PLAYING, ad: false } });
+      const own = page.sounds.slice(from).filter((s) => s.ad && s.toMs !== null);
+      expect(own.at(-1)!.toMs! - own.at(-1)!.fromMs).toBeWithin(5_000, 5_050); // the fake looks every 50 ms
+    });
+
+    test("paused_at_any_moment_it_is_not_cut_and_the_song_does_not_start_by_itself", async () => {
+      for (const at of [70, 150, 260, 500, 700, 1_500, 4_000]) {
+        const page = await openPage(how);
+        await page.run(500);
+        page.eval((l) => l.load("lineaadbef1", true, 0, 1));
+        await page.dom.advance(at);
+        const shown = page.player.classList.contains("ad-showing");
+        page.eval((l) => l.pause());
+        await page.run(8_000);
+        expect(page.last()).toMatchObject({ again: null, song: { loadId: 1 } });
+        expect(page.last().song!.state).not.toBe(PLAYING);
+        expect(page.calls.some((call) => call.name === "stopVideo")).toBe(false);
+        expect(page.sounds.some((s) => !s.ad)).toBe(false);
+        if (!shown) continue;
+        expect(loads(page)).toHaveLength(1);
+        page.eval((l) => l.play());
+        await page.until("the song", playing);
+        expect(loads(page)).toHaveLength(1);
+        expect(adMs(page)).toBeWithin(5_000, 5_050);
+      }
+    });
+
+    test("stops_with_the_network_and_goes_on_with_it", async () => {
+      const page = await openPage(how);
+      page.eval((l) => l.load("lineaadbef1", true, 0, 1));
+      await page.until("the ad", (s) => s.song?.ad === true);
+      await page.run(1_000);
+      Object.assign(page.network, { down: true, online: false });
+      await page.run(10_000);
+      expect(page.last()).toMatchObject({ online: false, again: null, song: { state: BUFFERING, ad: true } });
+      Object.assign(page.network, { down: false, online: true });
+      await page.until("the song", playing);
+      expect(loads(page)).toHaveLength(1);
+    });
   });
 
   describe.each(["song", "own"] as const)("the player goes by the id of the %s in an ad", (adIds) => {
@@ -610,6 +677,19 @@ describe("ads", () => {
       expect(playing(page.last())).toBe(true);
       expect(page.last().song).toMatchObject({ loadId: 1, videoId: TWO });
     });
+  });
+
+  test.each(["song", "own"] as const)("of_a_song_of_the_pages_own_queue_is_silenced_with_it (by the id of the %s)", async (adIds) => {
+    const page = await openPage({ adIds, adAtOnce: true, signedIn: true, restoreAtMs: null, pageQueue: ["lineaadbef1"] });
+    await page.run(500);
+    page.eval((l) => l.load(ONE, true, 18_000, 1));
+    await page.until("the end", ended);
+    await page.run(5_000);
+    // The end is the song's, and the page's next ad is not told.
+    expect(page.last().song).toMatchObject({ videoId: ONE, state: ENDED, ends: 1, ad: false });
+    expect(page.sounds.filter((s) => s.ad).every((s) => s.toMs! - s.fromMs <= POLL_MS)).toBe(true);
+    expect(page.sounds.filter((s) => s.ad)).not.toEqual([]);
+    expect(heard(page).filter((what) => what !== "ad over lineaadbef1")).toEqual([ONE]);
   });
 
   test("of_the_song_before_is_not_told_as_the_next_ones", async () => {
@@ -887,11 +967,21 @@ describe("only the video", () => {
     const { getVideoPlaybackQuality } = video;
     page.eval((l) => l.load(ONE, true, 0, 1));
     await page.dom.advance(640);
-    video.getVideoPlaybackQuality = undefined;
-    await page.run(1_000);
-    expect(page.last().song).toMatchObject({ state: PLAYING, frame: false });
+    while (page.player.getPlayerState() !== PLAYING) await page.dom.advance(1);
+    // It throws in a look between two readings.
+    let throws = 0;
+    video.getVideoPlaybackQuality = () => {
+      throws += 1;
+      throw new Error("boom");
+    };
+    const from = page.dom.now;
+    while (throws === 0 && page.dom.now - from < 200) await page.dom.advance(1).catch(() => {});
+    expect(throws).toBe(1);
+    video.getVideoPlaybackQuality = () => ({ totalVideoFrames: 0 });
+    await page.run(POLL_MS); // the next reading, with no frame yet, starts the looks again
     video.getVideoPlaybackQuality = getVideoPlaybackQuality;
-    await page.until("a frame", (s) => s.song!.frame);
+    await page.dom.advance(50); // and with no other one
+    expect(page.dom.root.classList.contains("linea-wait")).toBe(false);
   });
 
   test("a_song_with_no_clip_has_no_frame", async () => {
@@ -987,11 +1077,12 @@ describe("what the page gives", () => {
     await page.run(1_000);
     expect(await asked(page, (l) => l.more())).toEqual({ state: "failed" });
     await asked(page, (l) => l.home(false));
-    // The page goes Home by itself: what follows is of another one.
-    page.window.document.querySelector("ytmusic-app").dispatchEvent(new page.window.CustomEvent("yt-navigate", { detail: { endpoint: { browseEndpoint: { browseId: "FEmusic_home" } } } }));
-    await page.run(1_000);
+    // The page has another Home by now: what follows is of that one.
+    page.window.document.querySelector("yt-next-continuation").data = { continuation: "of-another-home" };
+    const calls = page.requests.length;
     expect(await asked(page, (l) => l.more())).toEqual({ state: "failed" });
-    expect((await asked(page, (l) => l.home(false))).state).toBe("done");
+    expect(page.requests).toHaveLength(calls);
+    expect((await asked(page, (l) => l.home(true))).state).toBe("done");
     expect(titles(await asked(page, (l) => l.more()))).toEqual(MORE[0]);
   });
 
@@ -1110,11 +1201,36 @@ describe("what the page gives", () => {
 
   test("a_list_the_page_asks_for_once_more_is_not_given_twice", async () => {
     const page = await openPage();
+    await page.run(1_000);
+    const post = () => page.window.fetch("/youtubei/v1/next", { method: "POST", body: JSON.stringify({ playlistId: "RDlineamix" }) });
+    const body = await (await post()).json();
+    page.window.document.querySelector("ytmusic-app").remove(); // only the requests below
+    page.dom.body.append(page.window.document.createElement("ytmusic-app"));
     const n = page.eval((l) => l.open("RDlineamix"));
+    const late = Promise.withResolvers<object>();
+    page.window.ytmusicFakeAnswer = late.promise;
+    post(); // on its way when the next one's answer comes
+    await page.run(250);
+    page.window.ytmusicFakeAnswer = undefined;
+    post();
     expect((await answer(page, n)).state).toBe("done");
-    page.window.fetch(new page.window.Request("/youtubei/v1/next", { method: "POST", body: JSON.stringify({ playlistId: "RDlineamix" }) }));
+    const other: object = { ok: true, json: async () => body, clone: () => other };
+    late.resolve(other);
+    post();
     await page.run(500);
     expect(page.eval((l) => l.answers(n))).toEqual({ state: "failed" });
+  });
+
+  test("a_list_opened_again_before_it_comes_has_the_same_answer", async () => {
+    const page = await openPage();
+    await page.run(1_000);
+    page.window.document.querySelector("ytmusic-app").remove(); // only the request below
+    page.dom.body.append(page.window.document.createElement("ytmusic-app"));
+    const first = page.eval((l) => l.open("RDlineamix"));
+    page.window.fetch("/youtubei/v1/next", { method: "POST", body: JSON.stringify({ playlistId: "RDlineamix" }) });
+    const second = page.eval((l) => l.open("RDlineamix"));
+    expect((await answer(page, second)).state).toBe("done");
+    expect(page.eval((l) => l.answers(first))).toEqual({ state: "failed" });
   });
 
   test("with_no_page_to_go_anywhere_an_ask_fails_at_once", async () => {
@@ -1133,6 +1249,12 @@ describe("what the page gives", () => {
     page.window.ytmusicFakeAnswer = { ok: true };
     page.window.fetch(new page.window.Request("/youtubei/v1/next", { method: "POST", body: "no JSON" })).catch(() => {});
     await page.run(500);
+    // Nor does whatever goes wrong with what it was answered reach the page.
+    const other: object = { ok: true, json: async () => ({ get contents() { throw new Error("boom"); } }), clone: () => other };
+    page.window.ytmusicFakeAnswer = other;
+    const n = page.eval((l) => l.open("RDlineamix"));
+    await page.run(500);
+    expect(page.eval((l) => l.answers(n))).toEqual({ state: "waiting" });
     process.off("unhandledRejection", hear);
     expect(lost).toEqual([]);
   });
@@ -1151,6 +1273,153 @@ describe("what the page gives", () => {
     const next = page.eval((l) => l.home(true));
     expect((await answer(page, next)).state).toBe("done");
     expect(page.eval((l) => l.answers(lost))).toEqual({ state: "failed" });
+  });
+
+  const goHome = { path: "browse", body: { browseId: "FEmusic_home" } };
+  const goList = { path: "next", body: { playlistId: "RDlineamix" } };
+  /** What a page may send: the way seen (a `Request`), and the others that `fetch` takes. */
+  const WAYS = {
+    "a request": (page: Page, url: string, body: string, signal: AbortSignal) => [new page.window.Request(url, { method: "POST", body, signal })],
+    "a request and more": (page: Page, url: string, body: string, signal: AbortSignal) => [new page.window.Request(url, { method: "POST", body: "{}" }), { body, signal }],
+    "a stream": (_: Page, url: string, body: string, signal: AbortSignal) => [url, { method: "POST", body: new Response(body).body, duplex: "half", signal }],
+  };
+
+  test.each(Object.keys(WAYS) as (keyof typeof WAYS)[])("the_pages_request_goes_as_it_was_and_is_answered (%s)", async (way) => {
+    const page = await openPage();
+    await page.run(1_000);
+    page.window.ytmusicFakeAnswer = new Promise(() => {}); // the page's own go nowhere
+    const waiting = page.eval((l) => [l.open("RDlineamix"), l.home(true)]);
+    await page.run(500);
+    page.window.ytmusicFakeAnswer = undefined;
+    for (const { path, body } of [goList, goHome]) {
+      const args = WAYS[way](page, `/youtubei/v1/${path}`, JSON.stringify(body), new AbortController().signal);
+      const answered = await page.window.fetch(...args);
+      const { args: went, whole } = page.sent.at(-1)!;
+      expect(went).toHaveLength(args.length);
+      expect(went.every((arg, at) => arg === args[at])).toBe(true);
+      expect(whole).toBe(true);
+      expect(page.requests.at(-1)!.body).toEqual(body);
+      expect((await answered.json()).contents).toBeDefined(); // the page still has its answer
+    }
+    await page.run(500);
+    expect(waiting.map((n) => page.eval((l) => l.answers(n)).state)).toEqual(["done", "done"]);
+  });
+
+  test("a_page_that_sends_streams_is_steered_all_the_same", async () => {
+    const page = await openPage({ streams: true });
+    expect(titles(await asked(page, (l) => l.home(true)))).toEqual(["Músicas para começar", "Vídeos em alta"]);
+    expect(titles(await asked(page, (l) => l.more()))).toEqual(MORE[0]);
+    expect((await asked(page, (l) => l.open("RDlineamix"))).state).toBe("done");
+  });
+
+  test("an_answer_nobody_waits_for_is_not_even_copied", async () => {
+    const page = await openPage();
+    await page.run(1_000);
+    expect((await asked(page, (l) => l.open("RDlineamix"))).state).toBe("done");
+    expect((await asked(page, (l) => l.home(true))).state).toBe("done");
+    page.sent.length = 0;
+    let copies = 0;
+    const other: object = { ok: true, json: async () => ({}), clone: () => ((copies += 1), other) };
+    page.window.ytmusicFakeAnswer = other;
+    const post = (address: string) => page.window.fetch(address, { method: "POST", body: "{}" });
+    const all = ["/youtubei/v1/browse", "/youtubei/v1/next", "/youtubei/v1/browse?continuation=of-another", "/youtubei/v1/next?continuation=token-of-part-2", "/youtubei/v1/player", "/elsewhere"];
+    for (const address of all) post(address);
+    await page.run(500);
+    expect([page.sent.length, copies]).toEqual([all.length, 0]);
+    // Of an ask that waits, only what may be its answer.
+    page.eval((l) => l.open("RDlineamix"));
+    await page.run(500);
+    copies = 0;
+    for (const address of all) post(address);
+    await page.run(500);
+    expect(copies).toBe(1);
+  });
+
+  test("the_rest_of_a_list_is_not_the_list", async () => {
+    const page = await openPage();
+    page.window.ytmusicFakeAnswer = new Promise(() => {});
+    const n = page.eval((l) => l.open("RDlineamix"));
+    await page.run(500);
+    page.window.ytmusicFakeAnswer = undefined;
+    page.window.fetch("/youtubei/v1/next?continuation=x", { method: "POST", body: JSON.stringify(goList.body) });
+    await page.run(500);
+    expect(page.eval((l) => l.answers(n))).toEqual({ state: "waiting" });
+    page.window.fetch("/youtubei/v1/next", { method: "POST", body: JSON.stringify(goList.body) });
+    await page.run(500);
+    expect(page.eval((l) => l.answers(n)).state).toBe("done");
+  });
+
+  test("a_request_the_page_calls_off_leaves_the_ask_waiting", async () => {
+    const page = await openPage({ rushes: "abort", homeMs: [2_000, 500] });
+    await page.run(1_000);
+    const first = page.eval((l) => l.home(true));
+    await page.run(500);
+    const second = page.eval((l) => l.home(true)); // the page calls off the first one's
+    await page.run(250);
+    expect(page.eval((l) => l.answers(first))).toEqual({ state: "failed" }); // another took its place
+    expect(page.eval((l) => l.answers(second))).toEqual({ state: "waiting" });
+    expect((await answer(page, second)).state).toBe("done");
+  });
+
+  test("more_the_page_calls_off_is_still_waited_for", async () => {
+    const page = await openPage();
+    await asked(page, (l) => l.home(false));
+    const { fetch } = page.window;
+    page.window.document.querySelector("yt-next-continuation").scrollIntoView = () => {}; // only the requests below
+    const n = page.eval((l) => l.more());
+    const off = new AbortController();
+    const url = "/youtubei/v1/browse?continuation=token-of-part-2";
+    for (const [input, init] of [[url, { method: "POST", body: "{}", signal: off.signal }], [new page.window.Request(url, { method: "POST", body: "{}", signal: off.signal })]] as const) {
+      fetch(input, init).catch(() => {});
+    }
+    off.abort();
+    await page.run(500);
+    expect(page.eval((l) => l.answers(n))).toEqual({ state: "waiting" });
+    fetch(url, { method: "POST", body: "{}" });
+    expect(titles(await answer(page, n))).toEqual(MORE[0]);
+  });
+
+  test("two_homes_asked_for_at_once_are_one_request_and_the_last_ask_has_it", async () => {
+    const page = await openPage({ homeMs: [500] });
+    await page.run(1_000);
+    const [first, second] = page.eval((l) => [l.home(true), l.home(true)]);
+    expect((await answer(page, second)).state).toBe("done");
+    expect(page.eval((l) => l.answers(first))).toEqual({ state: "failed" });
+    expect(page.requests).toHaveLength(1);
+  });
+
+  test("a_home_that_comes_late_takes_nothing_from_a_newer_one", async () => {
+    const page = await openPage({ rushes: "both", homeMs: [3_000, 500] });
+    await page.run(1_000);
+    page.eval((l) => l.home(true));
+    await page.run(1_000);
+    const second = page.eval((l) => l.home(true));
+    expect((await answer(page, second)).state).toBe("done");
+    expect(titles(await asked(page, (l) => l.more()))).toEqual(MORE[0]);
+    await page.run(3_000); // the first one's comes, and its next part would be the second once more
+    const third = await asked(page, (l) => l.more());
+    expect([titles(third), third.more]).toEqual([MORE[1], false]);
+  });
+
+  // Linea goes on from the first part, of the page's Home of now; with none it has nothing to go on from.
+  test.each([[1, MORE[0]], [2, MORE[0]], [0, null]])("a_home_that_comes_after_its_time_is_the_pages_from_then_on (parts Linea had: %p)", async (parts, next) => {
+    const page = await openPage({ homeMs: [11_000], drawsAtMs: parts ? 200 : 100_000 });
+    if (parts > 0) await asked(page, (l) => l.home(false));
+    if (parts > 1) await asked(page, (l) => l.more());
+    const late = page.eval((l) => l.home(true));
+    await page.run(10_000);
+    expect(page.eval((l) => l.answers(late))).toEqual({ state: "failed" });
+    await page.run(2_000);
+    const more = await asked(page, (l) => l.more());
+    expect(next ? titles(more) : more).toEqual(next ?? { state: "failed" });
+  });
+
+  test("a_home_the_page_gets_by_itself_serves_the_ask_that_waits_for_the_first", async () => {
+    const page = await openPage({ drawsAtMs: 100_000 });
+    const n = page.eval((l) => l.home(false));
+    await page.run(500);
+    page.window.fetch("/youtubei/v1/browse", { method: "POST", body: JSON.stringify(goHome.body) });
+    expect(titles(await answer(page, n))).toEqual(["Músicas para começar", "Vídeos em alta"]);
   });
 
   test("a_radio_is_asked_with_no_account_and_leaves_the_music_alone", async () => {
@@ -1204,6 +1473,8 @@ describe("what the page gives", () => {
     const post = (path: string, body: object, query = "") => fetch(new Request(`/youtubei/v1/${path}?${query}prettyPrint=false`, { method: "POST", body: JSON.stringify(body) })).catch(() => {});
     page.window.document.querySelector("ytmusic-app").remove(); // the page does not go: only its own requests
     page.dom.body.append(page.window.document.createElement("ytmusic-app"));
+    // One asked for with an address that is none is the page's own affair.
+    expect(() => page.window.fetch(Object.create(null)).catch(() => {})).not.toThrow();
     const waiting = { open: page.eval((l) => l.open("RDlineamix")), home: page.eval((l) => l.home(true)) };
     const still = () => Object.values(waiting).map((n) => page.eval((l) => l.answers(n)).state);
     // Another list, another page in the very shape of the Home, more of some other page.
@@ -1220,7 +1491,7 @@ describe("what the page gives", () => {
     // Nor is one of them that fails.
     page.window.ytmusicFakeAnswer = Promise.reject(new Error("AbortError"));
     post("next", { playlistId: "PLother" });
-    post("next", { continuation: "x" });
+    post("next", {}, "continuation=x&");
     post("browse", { browseId: "FEmusic_library" });
     await page.run(500);
     expect(still()).toEqual(["waiting", "waiting"]);
@@ -1241,10 +1512,14 @@ describe("what the page gives", () => {
     }
     page.window.ytcfg = undefined;
     expect(page.eval((l) => l.answers(l.radio(ONE)))).toEqual({ state: "failed" });
-    for (const body of [null, {}, { contents: null }, "no"]) {
+    const homeWith = (content: unknown) => ({ contents: { singleColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: { endpoint: { browseEndpoint: { browseId: "FEmusic_home" } }, content } }] } } });
+    for (const body of [null, {}, { contents: null }, "no", homeWith(undefined), homeWith({ sectionListRenderer: { contents: {} } })]) {
       const odd = { ok: true, json: async () => body, clone: () => odd };
       page.window.ytmusicFakeAnswer = odd;
-      for (const ask of [(l: Page["linea"]) => l.open("RDlineamix"), (l: Page["linea"]) => l.home(true)]) expect(await answer(page, page.eval(ask), 1_000)).toEqual({ state: "failed" });
+      expect(await answer(page, page.eval((l) => l.radio(ONE)), 1_000)).toEqual({ state: "failed" });
+      const both = page.eval((l) => [l.open("RDlineamix"), l.home(true)]);
+      await page.run(10_000);
+      expect(both.map((n) => page.eval((l) => l.answers(n)))).toEqual([{ state: "failed" }, { state: "failed" }]);
     }
     const shelf: any = page.window.document.createElement("ytmusic-carousel-shelf-renderer");
     shelf.data = { contents: [{ musicResponsiveListItemRenderer: { flexColumns: {} } }, null] };
@@ -1266,19 +1541,22 @@ describe("what the page gives", () => {
     expect(new Set(heard(page))).toEqual(new Set([TWO]));
   });
 
-  test("a_list_the_page_does_not_have_is_an_empty_one", async () => {
+  // The answer to it names no list at all (measured).
+  test("a_list_the_page_does_not_have_fails_in_its_time", async () => {
     const page = await openPage();
     const n = page.eval((l) => l.open("PLnot-a-list"));
-    const got = await answer(page, n);
-    expect(got.state).toBe("done");
-    expect(JSON.stringify(got.answer)).toContain('"musicQueueRenderer":{}');
+    await page.run(9_750);
+    expect(page.requests).toHaveLength(1);
+    expect(page.eval((l) => l.answers(n))).toEqual({ state: "waiting" });
+    await page.run(250);
+    expect(page.eval((l) => l.answers(n))).toEqual({ state: "failed" });
   });
 
   test("with_no_network_an_ask_fails", async () => {
     const page = await openPage();
     page.network.down = true;
     for (const ask of [(l: Page["linea"]) => l.home(true), (l: Page["linea"]) => l.radio(ONE), (l: Page["linea"]) => l.open("RDlineamix")]) {
-      expect(await answer(page, page.eval(ask))).toEqual({ state: "failed" });
+      expect(await asked(page, ask)).toEqual({ state: "failed" });
     }
   });
 
@@ -1289,7 +1567,8 @@ describe("what the page gives", () => {
     const home = name.startsWith("ytm-home");
     const noisy = structuredClone(fixture);
     noisy.responseContext = { visitorData: "x" };
-    if (!home) noisy.contents.singleColumnMusicWatchNextResultsRenderer.tabbedRenderer.watchNextTabbedResultsRenderer.tabs[0].tabRenderer.content.musicQueueRenderer.content.playlistPanelRenderer.playlistId = "PLx";
+    if (home) noisy.contents.singleColumnBrowseResultsRenderer.tabs[0].tabRenderer.endpoint = { browseEndpoint: { browseId: "FEmusic_home" } };
+    else noisy.contents.singleColumnMusicWatchNextResultsRenderer.tabbedRenderer.watchNextTabbedResultsRenderer.tabs[0].tabRenderer.content.musicQueueRenderer.content.playlistPanelRenderer.playlistId = "PLx";
     const answered = { ok: true, json: async () => noisy, clone: () => answered };
     page.window.ytmusicFakeAnswer = answered;
     const n = page.eval((l) => (home ? l.home(true) : l.open("PLx")));
@@ -1355,6 +1634,24 @@ describe("what leaves the page", () => {
   // The one reading reading.rs is tested with: what either side adds or renames breaks here, or there.
   const { song: SONG_READ, ...READ } = JSON.parse(readFileSync(join(import.meta.dir, "snapshot.json"), "utf8"));
   const [KEYS, SONG_KEYS] = [[...Object.keys(READ), "song"].sort(), Object.keys(SONG_READ).sort()];
+
+  test("what_is_no_list_where_one_is_expected_takes_nothing_with_it", async () => {
+    const page = await openPage();
+    page.window.ytmusicFakeAnswer = undefined;
+    const row = (runs: unknown) => ({ musicResponsiveListItemRenderer: { flexColumns: [{ musicResponsiveListItemFlexColumnRenderer: { text: { runs } } }, { musicResponsiveListItemFlexColumnRenderer: { text: { runs: [{ text: ACCOUNT_NAME }] } } }] } });
+    const card = (navigationEndpoint: unknown) => ({ musicTwoRowItemRenderer: { subtitle: { runs: [{ text: ACCOUNT_NAME }] }, navigationEndpoint } });
+    const contents = [row({}), row("x"), row(null), row([null, { text: "A row", navigationEndpoint: null }]), card(null), card({ watchPlaylistEndpoint: { playlistId: 5 } }), card({ watchPlaylistEndpoint: null })];
+    for (const tracking of [undefined, {}, "x", [null], [{ params: {} }], [{ params: "x" }], [{ params: [null] }]]) {
+      const tab = { endpoint: { browseEndpoint: { browseId: "FEmusic_home" } }, content: { sectionListRenderer: { contents: [{ musicCarouselShelfRenderer: { contents } }] } } };
+      const body = { responseContext: { serviceTrackingParams: tracking }, contents: { singleColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: tab }] } } };
+      const other: object = { ok: true, json: async () => body, clone: () => other };
+      page.window.ytmusicFakeAnswer = other;
+      const got = await answer(page, page.eval((l) => l.home(true)));
+      expect(got).toMatchObject({ state: "done", signedIn: false });
+      expect(JSON.stringify(got)).toContain("A row");
+      expect(JSON.stringify(got)).not.toContain(ACCOUNT_NAME);
+    }
+  });
 
   test("of_the_account_only_whether_there_is_one", async () => {
     const page = await openPage({ signedIn: true, restorePlays: true, silentMs: 0 });
