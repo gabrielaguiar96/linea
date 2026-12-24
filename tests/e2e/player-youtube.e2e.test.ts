@@ -629,7 +629,8 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
         expect(await untilApartFromAds(sounding)).toBe(true);
         const end = Math.max(...(await snaps()).filter((s) => s[3] === VIDEO).map((s) => s[4])) * 1000;
         await ctlOk("action", "seek", String(Math.round(end - 6_000)));
-        check("the song ends", await untilApartFromAds(async () => (await snaps()).some((s) => s[1] === 0 && s[3] === VIDEO), 30_000));
+        // The app's word: the page leaves its end at once, not to go on by itself.
+        check("the song ends", await untilApartFromAds(async () => (await state()).player?.status.status === "ended", 30_000));
         const from = (await snaps()).length;
         await Bun.sleep(8_000);
         const after = (await snaps()).slice(from);
