@@ -122,6 +122,10 @@ struct FakeFetcher {
     bad_id: bool,
     /// The download writes part of the file, then fails.
     fail_download: bool,
+    /// YouTube takes the download for a robot's.
+    robot: bool,
+    /// An earlier session was: the downloads are paused.
+    paused: bool,
     /// The download waits for this before going on.
     gate: Option<Arc<Notify>>,
     /// The search waits for this before answering.
@@ -162,8 +166,15 @@ impl AudioFetcher for FakeFetcher {
         Ok(self.id.clone().filter(|id| id == video_id))
     }
 
+    async fn paused(&self) -> bool {
+        self.paused
+    }
+
     async fn download(&self, video_id: &str, dir: &Path) -> Result<PathBuf, FetchError> {
         self.downloads.lock().unwrap().push(video_id.into());
+        if self.robot {
+            return Err(FetchError::Robot);
+        }
         let file = dir.join(format!("{video_id}.m4a"));
         std::fs::write(&file, b"not really audio")?;
         if let Some(gate) = &self.gate {
@@ -837,6 +848,37 @@ async fn failed_steps_end_with_their_reason_and_leave_no_directory() {
         assert_eq!(statuses(&all).last(), Some(&unavailable(step)), "{step}");
         assert_eq!(rig.asr.calls.load(Ordering::SeqCst), 0, "{step}");
         assert_eq!(rig.tmp_entries(), 0, "{step}: the session's directory is gone");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_robot_refusal_ends_the_session_with_its_own_reason() {
+    let rig = Rig::new(Arc::new(FakeFetcher { id: Some("abc".into()), robot: true, ..Default::default() }));
+    let updates = collect(rig.start(synced_lines())).await;
+    assert_eq!(statuses(&updates), [SyncStatus::FindingAudio, SyncStatus::DownloadingAudio, unavailable("robot")]);
+}
+
+/// With the downloads paused a session, searched or named, asks for no audio and starts no speech
+/// side, but the words kept of the video still count.
+#[tokio::test(start_paused = true)]
+async fn with_the_downloads_paused_only_the_words_kept_time_the_lyrics() {
+    let interrupted = interrupted_session().await;
+    let words = std::fs::read(cache::words_file(interrupted.cache.path(), "vid-a").unwrap()).unwrap();
+    for video_id in [None, Some("vid-a".to_string())] {
+        for kept in [false, true] {
+            let mut rig = Rig::new(Arc::new(FakeFetcher { id: Some("vid-a".into()), paused: true, ..Default::default() }));
+            rig.video_id = video_id.clone();
+            if kept {
+                let file = cache::words_file(rig.cache.path(), "vid-a").unwrap();
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, &words).unwrap();
+            }
+            let updates = collect(rig.start(synced_lines())).await;
+            let last = if kept { SyncStatus::Corrected } else { unavailable("robot") };
+            assert_eq!(statuses(&updates), [SyncStatus::FindingAudio, last], "{video_id:?}, kept {kept}");
+            assert_eq!(rig.fetcher.downloads(), 0);
+            assert_eq!((rig.prepared.load(Ordering::SeqCst), rig.asr.warms.load(Ordering::SeqCst)), (0, 0), "the speech side started");
+        }
     }
 }
 

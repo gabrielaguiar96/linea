@@ -3,6 +3,7 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use linea_proc::{spawn_guarded, Guarded};
@@ -25,8 +26,16 @@ const EXTRACTION_ERROR: &str = "ERROR: [youtube]";
 /// and the newest yt-dlp alike, with and without a JS runtime, and the same client every time
 /// (docs/spikes/sync-gate/results/embed.md, "Download do áudio: 403 do YouTube").
 const REFUSAL: &str = "HTTP Error 403";
+/// What yt-dlp prints (an `ERROR:` line with both, in this order) when YouTube takes this network for a
+/// robot: "Sign in to confirm you’re not a bot", with either apostrophe. No update and no retry helps.
+const ROBOT: [&str; 2] = ["confirm you", "not a bot"];
+/// After YouTube asked for that, nothing is downloaded for this long: asking again keeps it asking.
+const ROBOT_PAUSE_SECS: u64 = 30 * 60;
 /// Written next to the binary: when `-U` last ran (Unix seconds).
 const UPDATE_STAMP: &str = "yt-dlp.last-update";
+/// Written next to the binary: when YouTube last took us for a robot (Unix seconds). A download that
+/// works removes it.
+const ROBOT_STAMP: &str = "yt-dlp.robot";
 
 /// The release asset and its sha256 for an OS and architecture (`std::env::consts`). The pin
 /// verifies the first download only: after `-U` the binary legitimately differs from it.
@@ -115,7 +124,18 @@ pub(crate) fn update_due(last: Option<u64>, now: u64) -> bool {
     last.is_none_or(|last| now < last || now - last >= UPDATE_EVERY_SECS)
 }
 
-fn unix_now() -> u64 {
+/// Whether downloads are still paused after YouTube took us for a robot at `refused`. A clock moved
+/// back to before it pauses nothing: the mark must not hold for as long as the clock went back.
+pub(crate) fn robot_pause(refused: Option<u64>, now: u64) -> bool {
+    refused.is_some_and(|refused| refused <= now && now - refused < ROBOT_PAUSE_SECS)
+}
+
+/// The time written in the mark `name` of the directory `bin`; `None` without a readable one.
+async fn read_stamp(bin: &Path, name: &str) -> Option<u64> {
+    tokio::fs::read_to_string(bin.join(name)).await.ok()?.trim().parse().ok()
+}
+
+pub(crate) fn unix_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
@@ -131,10 +151,17 @@ impl Output {
         !self.success || self.stderr.lines().any(|line| line.starts_with("ERROR:"))
     }
 
+    /// YouTube takes this network for a robot ([`ROBOT`]).
+    fn robot(&self) -> bool {
+        let [confirm, bot] = ROBOT;
+        let asked = |line: &str| line.split_once(confirm).is_some_and(|(_, rest)| rest.contains(bot));
+        self.stderr.lines().any(|line| line.starts_with("ERROR:") && asked(line))
+    }
+
     /// yt-dlp's extractor is out of date: an `ERROR: [youtube]` line (not text that merely mentions it)
-    /// that is not a refusal.
+    /// that is no refusal of any kind.
     fn extraction_failed(&self) -> bool {
-        !self.refused() && self.stderr.lines().any(|line| line.starts_with(EXTRACTION_ERROR))
+        !self.robot() && !self.refused() && self.stderr.lines().any(|line| line.starts_with(EXTRACTION_ERROR))
     }
 
     /// YouTube refused the request: an `ERROR:` line with `HTTP Error 403`, whatever else it names.
@@ -199,12 +226,13 @@ fn read_to_end(pipe: Option<impl Read + Send + 'static>) -> Result<tokio::sync::
 }
 
 /// yt-dlp from the official release.
+#[derive(Clone)]
 pub struct YtDlp {
     bin: PathBuf,
     /// How long a download may run: `DOWNLOAD_TIMEOUT`.
     limit: Duration,
     /// `-U` runs one at a time, so that a second failing call finds the stamp already written.
-    update: tokio::sync::Mutex<()>,
+    update: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl YtDlp {
@@ -215,7 +243,7 @@ impl YtDlp {
 
     /// A yt-dlp that is already in place.
     pub fn with_binary(bin: PathBuf) -> Self {
-        Self { bin, limit: DOWNLOAD_TIMEOUT, update: tokio::sync::Mutex::new(()) }
+        Self { bin, limit: DOWNLOAD_TIMEOUT, update: Arc::default() }
     }
 
     /// Tests that drop a call on purpose: the call must not end first at its own time limit,
@@ -230,8 +258,9 @@ impl YtDlp {
         &self.bin
     }
 
-    fn stamp(&self) -> PathBuf {
-        self.bin.with_file_name(UPDATE_STAMP)
+    /// The directory of the binary and of its marks.
+    fn dir(&self) -> &Path {
+        self.bin.parent().unwrap_or(Path::new(""))
     }
 
     /// One run of yt-dlp with `args`, killed after `limit`, or when the call is dropped.
@@ -266,41 +295,47 @@ impl YtDlp {
         Ok(Output { success: status.success(), stderr })
     }
 
-    /// `run`, and the same run again on two outputs, each at most once per call, whatever the order:
-    /// - an extraction error (YouTube changed): one `-U` per 24 h, then one more try;
-    /// - a refusal (`HTTP Error 403`): one more try, after the files of the refused one (`files`) are
+    /// The download: `run`, and what its failure asks for.
+    /// - YouTube takes us for a robot: over at once, and downloads pause ([`robot_pause`]).
+    /// - A refusal (`HTTP Error 403`): one more try, after the files of the refused one (`files`) are
     ///   deleted. The owner's rule (2026-12-15) for a transient refusal,
     ///   measured at about 1 in 6 downloads: a retry fails alone with about the same odds, so both fail
-    ///   in about 1 in 36. Never on another error, and a refusal never runs `-U`.
+    ///   in about 1 in 36. Never on another error.
+    /// - An extraction error (YouTube changed): over at once, and yt-dlp updates itself behind
+    ///   ([`YtDlp::update`]), for the next songs.
     ///
-    /// So a call runs yt-dlp at most 3 times, plus one `-U`.
-    async fn run_updating(&self, args: &[String], limit: Duration, partials: &[PathBuf], files: &[PathBuf]) -> Result<Output, FetchError> {
-        let (mut updated, mut retried) = (false, false);
-        loop {
-            let output = self.run(args, limit, partials).await?;
-            if output.refused() {
-                if retried {
-                    return Ok(output);
-                }
-                retried = true;
-                tracing::warn!(at_ms = crate::timeline::at_ms(), error = %output.error_text(), "yt-dlp was refused: one more try");
-                for file in files.iter().chain(partials) {
-                    let _ = std::fs::remove_file(file);
-                }
-                continue;
+    /// So a call runs yt-dlp at most twice, and never waits for `-U`.
+    async fn run_download(&self, args: &[String], limit: Duration, partials: &[PathBuf], files: &[PathBuf]) -> Result<Output, FetchError> {
+        let mut output = self.run(args, limit, partials).await?;
+        if output.refused() && !output.robot() {
+            tracing::warn!(at_ms = crate::timeline::at_ms(), error = %output.error_text(), "yt-dlp was refused: one more try");
+            for file in files.iter().chain(partials) {
+                let _ = std::fs::remove_file(file);
             }
-            if !output.extraction_failed() || updated {
-                return Ok(output);
+            output = self.run(args, limit, partials).await?;
+        }
+        if output.robot() {
+            tracing::warn!(at_ms = crate::timeline::at_ms(), pause_s = ROBOT_PAUSE_SECS, "YouTube takes us for a robot: downloads paused");
+            if let Err(error) = tokio::fs::write(self.dir().join(ROBOT_STAMP), unix_now().to_string()).await {
+                tracing::warn!(at_ms = crate::timeline::at_ms(), %error, "cannot record the pause of the downloads");
             }
-            updated = true;
-            if !self.take_update_slot().await {
-                return Ok(output);
-            }
-            match self.run(&["-U".to_string()], UPDATE_TIMEOUT, &[]).await {
-                Ok(update) if update.failed() => tracing::warn!(at_ms = crate::timeline::at_ms(), error = %update.error_text(), "yt-dlp -U failed"),
-                Ok(_) => tracing::info!(at_ms = crate::timeline::at_ms(), "yt-dlp updated itself"),
-                Err(error) => tracing::warn!(at_ms = crate::timeline::at_ms(), %error, "yt-dlp -U did not finish"),
-            }
+        } else if output.extraction_failed() {
+            // On its own task: it outlives this call and its session.
+            let ytdlp = self.clone();
+            tokio::spawn(async move { ytdlp.update().await });
+        }
+        Ok(output)
+    }
+
+    /// `yt-dlp -U`, at most once per 24 h.
+    pub(super) async fn update(&self) {
+        if !self.take_update_slot().await {
+            return;
+        }
+        match self.run(&["-U".to_string()], UPDATE_TIMEOUT, &[]).await {
+            Ok(update) if update.failed() => tracing::warn!(at_ms = crate::timeline::at_ms(), error = %update.error_text(), "yt-dlp -U failed"),
+            Ok(_) => tracing::info!(at_ms = crate::timeline::at_ms(), "yt-dlp updated itself"),
+            Err(error) => tracing::warn!(at_ms = crate::timeline::at_ms(), %error, "yt-dlp -U did not finish"),
         }
     }
 
@@ -308,13 +343,13 @@ impl YtDlp {
     /// so a failing or hanging `-U` is not repeated before tomorrow.
     async fn take_update_slot(&self) -> bool {
         let _one_at_a_time = self.update.lock().await;
-        let last = std::fs::read_to_string(self.stamp()).ok().and_then(|text| text.trim().parse().ok());
+        let last = read_stamp(self.dir(), UPDATE_STAMP).await;
         let now = unix_now();
         if !update_due(last, now) {
             tracing::info!(at_ms = crate::timeline::at_ms(), last = ?last, "yt-dlp -U not due: no update");
             return false;
         }
-        if let Err(error) = std::fs::write(self.stamp(), now.to_string()) {
+        if let Err(error) = tokio::fs::write(self.dir().join(UPDATE_STAMP), now.to_string()).await {
             // Without the stamp every extraction error would update again: do not update.
             tracing::warn!(at_ms = crate::timeline::at_ms(), %error, "cannot record the yt-dlp update time");
             return false;
@@ -329,15 +364,26 @@ impl AudioDownload for YtDlp {
         known_youtube_video(video_id)
     }
 
+    async fn paused(&self) -> bool {
+        robot_pause(read_stamp(self.dir(), ROBOT_STAMP).await, unix_now())
+    }
+
     async fn download(&self, video_id: &str, dir: &Path) -> Result<PathBuf, FetchError> {
         check_video_id(video_id)?;
+        if self.paused().await {
+            return Err(FetchError::Robot);
+        }
         let files = audio_paths(dir, video_id);
         let partials = partial_files(&files);
-        let result = self.run_updating(&download_args(video_id, dir), self.limit, &partials, &files).await;
+        let result = self.run_download(&download_args(video_id, dir), self.limit, &partials, &files).await;
         let written = files.iter().find(|file| file.is_file()).cloned();
         let failure = match (result, &written) {
+            (Ok(output), _) if output.robot() => FetchError::Robot,
             (Ok(output), _) if output.failed() => FetchError::Failed(output.error_text()),
-            (Ok(_), Some(file)) => return Ok(file.clone()),
+            (Ok(_), Some(file)) => {
+                let _ = tokio::fs::remove_file(self.dir().join(ROBOT_STAMP)).await;
+                return Ok(file.clone());
+            }
             (Ok(_), None) => FetchError::Failed(format!("yt-dlp wrote no {video_id}.webm or .m4a in {}", dir.display())),
             (Err(error), _) => error,
         };
@@ -353,12 +399,17 @@ impl AudioDownload for YtDlp {
 /// never earlier (`known` runs nothing). A failed provisioning is that call's error and
 /// leaves it unprovisioned: a session ends on that error, so each session tries at most once and the
 /// next session tries again.
-pub struct OnDemandYtDlp(OnDemand<YtDlp, FetchError>);
+pub struct OnDemandYtDlp {
+    ytdlp: OnDemand<YtDlp, FetchError>,
+    /// `<cache>/bin`: the marks of earlier runs are there before yt-dlp is provisioned.
+    dir: PathBuf,
+}
 
 impl OnDemandYtDlp {
     /// Provisions nothing: the binary lives in `<cache>/bin`.
     pub fn new(cache: PathBuf) -> Self {
-        Self(OnDemand::new(move || {
+        let dir = cache.join("bin");
+        let ytdlp = OnDemand::new(move || {
             let cache = cache.clone();
             Box::pin(async move {
                 let started = std::time::Instant::now();
@@ -366,7 +417,8 @@ impl OnDemandYtDlp {
                 tracing::info!(at_ms = crate::timeline::at_ms(), ms = started.elapsed().as_millis() as u64, "yt-dlp ready");
                 Ok(ytdlp)
             })
-        }))
+        });
+        Self { ytdlp, dir }
     }
 }
 
@@ -376,7 +428,11 @@ impl AudioDownload for OnDemandYtDlp {
         known_youtube_video(video_id)
     }
 
+    async fn paused(&self) -> bool {
+        robot_pause(read_stamp(&self.dir, ROBOT_STAMP).await, unix_now())
+    }
+
     async fn download(&self, video_id: &str, dir: &Path) -> Result<PathBuf, FetchError> {
-        self.0.get().await?.download(video_id, dir).await
+        self.ytdlp.get().await?.download(video_id, dir).await
     }
 }
