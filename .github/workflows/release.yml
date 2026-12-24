@@ -1,0 +1,70 @@
+# A tag `v<version of src-tauri/Cargo.toml>` makes a draft of that release, with the packages of the three systems. A person
+# publishes it: only then does any installed Linea see it.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: An existing tag
+        required: true
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      # What is built is what this run was started from: on a dispatch, it must be the tag's own commit.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+      - run: test "$(git rev-parse "$TAG^{commit}")" = "$GITHUB_SHA"
+      - id: version
+        run: echo "version=$(bun scripts/release/check-version.ts "$TAG")" >> "$GITHUB_OUTPUT"
+
+  packages:
+    needs: check
+    uses: ./.github/workflows/packages.yml
+    with:
+      release: true
+    secrets: inherit
+
+  update:
+    needs: check
+    uses: ./.github/workflows/update-e2e.yml
+
+  publish:
+    needs: [check, packages, update]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: linea-*
+          path: packages
+      - name: The draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          notes="docs/releases/v$VERSION.md"
+          sh scripts/release/assemble.sh packages release "$VERSION" "$notes"
+          gh release create "$TAG" --draft --verify-tag --title "Linea $VERSION" --notes-file "$notes" release/*
