@@ -29,6 +29,8 @@
 //   linea-ctl player play N | remove N | move FROM TO | clear
 //   linea-ctl player open | leave
 //   linea-ctl player page EXPRESSION     (the value of an expression in the YouTube Music page, and where the page is)
+//   linea-ctl player crash                 (ends the YouTube Music page's process)
+//   linea-ctl player autoplay on|off       (whether the queue goes on with similar songs)
 //   linea-ctl player audio VIDEO_ID FILE   (the sync's audio for that video, with LINEA_SYNC_OFFLINE=1)
 //
 // Port: $LINEA_CONTROL_PORT (default 17900).
@@ -115,6 +117,12 @@ function playerRequest(args: string[]): ControlRequest {
       const expression = rest.join(" ");
       if (!expression) throw new Error("player page needs a JavaScript expression");
       return post("page", { expression });
+    }
+    case "crash":
+      return post("crash", null);
+    case "autoplay": {
+      if (rest[0] !== "on" && rest[0] !== "off") throw new Error("player autoplay takes on or off");
+      return post("autoplay", { on: rest[0] === "on" });
     }
     case "audio": {
       const [videoId, file] = rest;

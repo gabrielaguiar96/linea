@@ -15,7 +15,7 @@ pub use player::frame;
 
 use app_state::{get_state, start_ticker, AppContext};
 use media_commands::{artwork_data_url, control_media, retry_lyrics};
-use player::commands::{hide_main, player_add, player_choose, player_config, player_frame_ready, player_mode, player_place, player_queue, player_report, player_search};
+use player::commands::{hide_main, player_add, player_choose, player_config, player_frame_ready, player_mode, player_place, player_prepare, player_queue, player_report, player_search};
 use settings::{get_settings, set_settings};
 use tauri::Manager;
 use window_size::{resize_window, window_now};
@@ -34,6 +34,12 @@ pub fn run() {
         std::process::exit(1)
     });
     let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(|webview| {
+        if let Some(engine) = &webview.state::<AppContext>().engine {
+            engine.ended(webview);
+        }
+    });
     #[cfg(all(feature = "control", target_os = "macos"))]
     let builder = builder.activate_ignoring_other_apps(!window::out_of_sight());
     #[cfg(feature = "control")]
@@ -49,6 +55,7 @@ pub fn run() {
         resize_window,
         window_now,
         player_frame_ready,
+        player_prepare,
         player_search,
         player_queue,
         player_add,
@@ -71,6 +78,7 @@ pub fn run() {
         resize_window,
         window_now,
         player_frame_ready,
+        player_prepare,
         player_search,
         player_queue,
         player_add,

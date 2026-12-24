@@ -30,7 +30,7 @@ fn action(name: &str, ms: Option<&str>) -> Option<PlaybackAction> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let Some(source) = linea_media::system_source() else {
+    let Some(source) = linea_media::source_but(linea_media::own::OwnIdentity::nobody()) else {
         eprintln!("probe: no system source on this platform");
         return ExitCode::from(3);
     };

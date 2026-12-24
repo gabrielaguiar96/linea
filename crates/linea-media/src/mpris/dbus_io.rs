@@ -10,6 +10,7 @@ use linea_core::playback::{NowPlaying, NowPlayingSource, PlaybackAction};
 
 use super::{bus_name_for_source, now_playing_from_props, MprisPlayerProps, BUS_PREFIX};
 use crate::latest::{now_ms, spawn_poller, Latest, PollerHandle};
+use crate::own::OwnIdentity;
 use crate::presence::Presence;
 
 const DBUS_TIMEOUT: Duration = Duration::from_millis(200);
@@ -176,8 +177,8 @@ pub struct MprisSource {
 }
 
 impl MprisSource {
-    pub fn start() -> Arc<Self> {
-        let latest = Latest::default();
+    pub fn start(own: OwnIdentity) -> Arc<Self> {
+        let latest = Latest::with_own(own);
         let mut conn = None;
         let mut presence = Presence::new("mpris player");
         let poller = spawn_poller("mpris", POLL, latest.clone(), move || Ok(read_once(&mut conn, || connect(None).ok(), &mut presence)));

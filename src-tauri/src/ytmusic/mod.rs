@@ -5,11 +5,13 @@ mod driver;
 #[cfg(target_os = "linux")]
 pub mod native;
 mod place;
+pub mod process;
+mod radio;
 mod reading;
 
 use std::time::{Duration, Instant};
 
-use linea_core::player::PlayerCommand;
+use linea_core::player::{PlayerCommand, ReportedState};
 use serde_json::Value;
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager, PhysicalPosition, PhysicalSize, Position, Size, Webview, WebviewBuilder, WebviewUrl};
@@ -35,6 +37,8 @@ const RADIUS: u32 = 10;
 const FIRST_SIZE: PhysicalSize<u32> = PhysicalSize::new(480, 270);
 /// Out of the window, where the page plays on.
 const AWAY_X: f64 = -4000.0;
+/// The page gives up on an ask of its own after 10 s, and says so; one that says nothing at all is given up here.
+const ANSWER: Duration = Duration::from_secs(15);
 /// Each answer comes as a string of JSON, whatever the webview makes of an object. `null`: the page has no script of ours.
 const READ: &str = "JSON.stringify(window.__linea ? window.__linea.snapshot() : null)";
 
@@ -52,6 +56,8 @@ pub struct Engine(mpsc::UnboundedSender<Order>);
 
 enum Order {
     Event(Event),
+    /// Of the page's webview `n`: of one that is gone it says nothing.
+    Of(u64, Event),
     Ask(String, oneshot::Sender<Option<Value>>),
 }
 
@@ -60,7 +66,8 @@ impl Engine {
     pub fn start(app: &AppHandle, site: Site) -> Engine {
         let (orders, inbox) = mpsc::unbounded_channel();
         let engine = Engine(orders);
-        let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, size: FIRST_SIZE, scale: 1.0, driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }), site };
+        tauri::async_runtime::spawn(radio::keep(app.clone(), engine.clone()));
+        let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: FIRST_SIZE, scale: 1.0, #[cfg(target_os = "linux")] apart: false, driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }), site };
         tauri::async_runtime::spawn(worker.run(inbox));
         engine
     }
@@ -75,8 +82,38 @@ impl Engine {
         self.event(Event::Place(rect));
     }
 
-    /// The value of a JavaScript expression in the page; `None` with no page, or no answer.
-    #[cfg_attr(not(feature = "control"), allow(dead_code, reason = "the Home asks the page with it: Task 4 of the plan"))]
+    /// A song is about to be asked for: the page opens now, if it is not there.
+    pub fn prepare(&self) {
+        self.event(Event::Prepare);
+    }
+
+    /// The process of a webview of the app is gone (macOS).
+    #[cfg(target_os = "macos")]
+    pub fn ended(&self, webview: &Webview) {
+        if webview.label() == LABEL {
+            self.event(Event::Ended);
+        }
+    }
+
+    /// What came of one of the page's own asks, `call` (`page.js`, "what only the page can ask for"); `None` when it
+    /// failed, or the page is gone.
+    async fn answer(&self, call: &str) -> Option<Value> {
+        let all = async {
+            let n = self.ask(&format!("window.__linea.{call}")).await?.as_u64()?;
+            loop {
+                let mut one = self.ask(&format!("window.__linea.answers({n})")).await?;
+                match one["state"].as_str()? {
+                    "waiting" => tokio::time::sleep(Duration::from_millis(READ_MS)).await,
+                    "done" => return Some(one["answer"].take()),
+                    _ => return None,
+                }
+            }
+        };
+        tokio::time::timeout(ANSWER, all).await.ok()?
+    }
+
+    /// The value of a JavaScript expression in the page; `None` with no page, or a page that goes before it answers. A
+    /// page that hangs never answers: whoever asks counts the time.
     pub async fn ask(&self, expression: &str) -> Option<Value> {
         let (tx, answer) = oneshot::channel();
         self.0.send(Order::Ask(format!("JSON.stringify({expression})"), tx)).ok()?;
@@ -100,9 +137,53 @@ struct Worker {
     site: Site,
     driver: Driver,
     page: Option<Webview>,
+    /// How many there have been: the number of the one there now.
+    pages: u64,
+    times: Times,
     /// The size the page has: it keeps it out of sight.
     size: PhysicalSize<u32>,
     scale: f64,
+    /// Linea's own page draws on a surface of its own (`native::draw_apart`), which is asked for once.
+    #[cfg(target_os = "linux")]
+    apart: bool,
+}
+
+/// Where the time goes until a song plays, for the log.
+#[derive(Default)]
+struct Times {
+    opened: Option<Instant>,
+    loaded: Option<Instant>,
+}
+
+impl Times {
+    fn event(&mut self, event: &Event) {
+        if let (Event::Document(_), Some(opened)) = (event, self.opened) {
+            tracing::info!(ms = opened.elapsed().as_millis() as u64, "the YouTube Music page has a document");
+        }
+    }
+
+    fn effect(&mut self, effect: &Effect) {
+        let since = |at: Instant| at.elapsed().as_millis() as u64;
+        match effect {
+            Effect::Open => {
+                tracing::info!("the YouTube Music page opens");
+                self.opened = Some(Instant::now());
+            }
+            // Its first words, once it has a player.
+            Effect::Tell(words) if words.starts_with("only(") => {
+                if let Some(opened) = self.opened.take() {
+                    tracing::info!(ms = since(opened), "the YouTube Music page is ready");
+                }
+            }
+            Effect::Tell(words) if words.starts_with("load(") => self.loaded = Some(Instant::now()),
+            Effect::Report(report) if report.state == ReportedState::Playing && !report.ad => {
+                if let Some(loaded) = self.loaded.take() {
+                    tracing::info!(ms = since(loaded), "the song plays");
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 impl Worker {
@@ -114,6 +195,8 @@ impl Worker {
             let event = tokio::select! {
                 order = inbox.recv() => match order {
                     Some(Order::Event(event)) => event,
+                    Some(Order::Of(page, event)) if page == self.pages => event,
+                    Some(Order::Of(..)) => continue,
                     Some(Order::Ask(script, tx)) => {
                         self.eval(script, tx);
                         continue;
@@ -128,7 +211,9 @@ impl Worker {
                 self.scale = app.get_window("main").and_then(|window| window.scale_factor().ok()).unwrap_or(self.scale);
             }
             let now = Now { ms: u64::try_from(born.elapsed().as_millis()).unwrap_or(u64::MAX), awaits: context.player.awaits(), scale: self.scale };
+            self.times.event(&event);
             for effect in self.driver.on(event, now) {
+                self.times.effect(&effect);
                 self.act(effect, &context);
             }
         }
@@ -141,6 +226,7 @@ impl Worker {
                     tracing::warn!(%error, "the YouTube Music page did not open");
                 }
             }
+            Effect::Close => self.close(),
             Effect::Read(turn) => {
                 let (tx, answer) = oneshot::channel();
                 self.eval(READ.into(), tx);
@@ -165,7 +251,6 @@ impl Worker {
             }
             Effect::Browse(url) => self.app.state::<Links>().open(&self.app, &url),
             Effect::Ready(session) => context.player.frame_ready(session),
-            Effect::Session(artist) => context.player.session_is(&artist),
             Effect::Report(report) => context.player.report(report),
             Effect::Reload(load_id) => {
                 tracing::info!("the YouTube Music page lost its song: asked for again");
@@ -197,11 +282,21 @@ impl Worker {
         });
     }
 
+    fn close(&mut self) {
+        self.pages += 1; // nothing more is heard of it
+        let Some(page) = self.page.take() else { return };
+        #[cfg(not(windows))]
+        let _ = process::end(&page);
+        if let Err(error) = page.close() {
+            tracing::warn!(%error, "the YouTube Music page did not close");
+        }
+    }
+
+    /// Always a new webview: one whose process hangs goes nowhere it is told to.
     fn open(&mut self) -> tauri::Result<()> {
         let home = tauri::Url::parse(&self.site.origin).map_err(tauri::Error::InvalidUrl)?;
-        if let Some(page) = &self.page {
-            return page.navigate(home);
-        }
+        self.close();
+        let number = self.pages;
         let window = self.app.get_window("main").ok_or(tauri::Error::WindowNotFound)?;
         let engine = self.engine.clone();
         let builder = WebviewBuilder::new(LABEL, WebviewUrl::External(home))
@@ -209,12 +304,12 @@ impl Worker {
             .transparent(true)
             // The person may be typing in Linea's search.
             .focused(false)
-            .incognito(self.site.forgets)
+            .incognito(self.site.forgets && !cfg!(windows))
             .on_new_window(Links::hook(&self.app))
             // Only of the page itself, never of a frame in it (`on_navigation` does not tell them apart).
             .on_page_load(move |_, load| {
                 if load.event() == PageLoadEvent::Started {
-                    engine.event(Event::Document(load.url().clone()));
+                    let _ = engine.0.send(Order::Of(number, Event::Document(load.url().clone())));
                 }
             });
         #[cfg(target_os = "macos")]
@@ -222,16 +317,24 @@ impl Worker {
             Some(agent) => builder.user_agent(&agent),
             None => builder,
         };
+        // An incognito WebView2 tells the system nothing of what it plays, and what it tells is to be tested: the page
+        // forgets with its folder there.
+        #[cfg(windows)]
+        let builder = if self.site.forgets { builder.data_directory(linea_core::cache_root().join("youtube-music-page")) } else { builder };
         let away = self.rect_at(None);
         let page = window.add_child(builder, away.position, away.size)?;
+        let engine = self.engine.clone();
+        process::watch(&page, move || drop(engine.0.send(Order::Of(number, Event::Ended))))?;
         #[cfg(not(target_os = "macos"))]
         self.app.state::<Links>().watch(&page);
+        #[cfg(windows)]
+        crate::pointer::border::above(&page)?;
         #[cfg(target_os = "linux")]
         {
             page.with_webview(|page| crate::pointer::border::lets_drag(&page.inner()))?;
             native::soft(&page)?;
             native::draw_apart(&page, f64::from(RADIUS))?;
-            if let Some(main) = self.app.get_webview("main") {
+            if let Some(main) = self.app.get_webview("main").filter(|_| !std::mem::replace(&mut self.apart, true)) {
                 native::draw_apart(&main, 0.0)?;
             }
         }
@@ -261,6 +364,12 @@ mod tests {
         for odd in ["", "null", "{}", r#""{""#] {
             assert_eq!(value_of(odd), None, "{odd}");
         }
+    }
+
+    #[test]
+    fn the_mark_of_the_pages_session_is_the_one_the_readers_know() {
+        let written: String = linea_media::own::OWN_MARK.chars().map(|c| format!("\\u{:04x}", u32::from(c))).collect();
+        assert!(SCRIPT.contains(&format!("const OWN_MARK = \"{written}\";")), "{written}");
     }
 
     #[test]

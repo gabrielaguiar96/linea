@@ -85,6 +85,10 @@ pub enum ControlRequest {
     PlayerMode(bool),
     /// The value of an expression in the YouTube Music page, which only this build asks.
     PlayerPage(String),
+    /// Ends the page's process, as the system does when memory runs out.
+    PlayerCrash,
+    /// Whether the queue goes on with similar songs.
+    PlayerAutoplay(bool),
     /// The sync's audio for the player's video `video_id` (with `LINEA_SYNC_OFFLINE=1`).
     PlayerAudio { video_id: String, file: PathBuf },
     /// Click the first element matching a CSS selector (spec 7.4: drive the UI without a mouse).
@@ -146,6 +150,11 @@ struct ModeBody {
 }
 
 #[derive(Deserialize)]
+struct AutoplayBody {
+    on: bool,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AudioBody {
     video_id: String,
@@ -204,6 +213,8 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
         ("POST", Some("player/choose")) => serde_json::from_str::<ChooseBody>(body).map(|b| ControlRequest::PlayerChoose(b.result)).map_err(bad),
         ("POST", Some("player/mode")) => serde_json::from_str::<ModeBody>(body).map(|b| ControlRequest::PlayerMode(b.open)).map_err(bad),
         ("POST", Some("player/page")) => serde_json::from_str::<EvalBody>(body).map(|b| ControlRequest::PlayerPage(b.expression)).map_err(bad),
+        ("POST", Some("player/crash")) => Ok(ControlRequest::PlayerCrash),
+        ("POST", Some("player/autoplay")) => serde_json::from_str::<AutoplayBody>(body).map(|b| ControlRequest::PlayerAutoplay(b.on)).map_err(bad),
         ("POST", Some("player/audio")) => {
             serde_json::from_str::<AudioBody>(body).map(|b| ControlRequest::PlayerAudio { video_id: b.video_id, file: b.file }).map_err(bad)
         }
@@ -282,7 +293,12 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
             match app.get_window("main").and_then(|w| Some((w.inner_size().ok()?, w.scale_factor().ok()?, w.is_visible().ok()?, w.is_minimized().ok()?))) {
                 Some((size, scale, visible, minimized)) => {
                     let logical = size.to_logical::<f64>(scale);
-                    let body = serde_json::json!({ "width": logical.width.round(), "height": logical.height.round(), "visible": visible, "minimized": minimized });
+                    #[cfg_attr(not(windows), allow(unused_mut))]
+                    let mut body = serde_json::json!({ "width": logical.width.round(), "height": logical.height.round(), "visible": visible, "minimized": minimized });
+                    #[cfg(windows)]
+                    {
+                        body["border"] = app.get_window("main").is_some_and(|main| crate::pointer::border::meets(&main)).into();
+                    }
                     (200, body.to_string())
                 }
                 None => (500, r#"{"error":"no window"}"#.into()),
@@ -325,6 +341,11 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
                 None => (504, r#"{"error":"the page did not answer"}"#.into()),
             }
         }
+        Ok(ControlRequest::PlayerCrash) => match app.get_webview(crate::ytmusic::LABEL).map(|page| crate::ytmusic::process::crash(&page)) {
+            Some(Ok(())) => (204, String::new()),
+            _ => (409, r#"{"error":"no page to crash"}"#.into()),
+        },
+        Ok(ControlRequest::PlayerAutoplay(on)) => (200, serde_json::to_string(&context.player.set_autoplay(on)).unwrap_or_default()),
         Ok(ControlRequest::PlayerAudio { video_id, file }) => match player_audio(&video_id, file) {
             Some(audio) => {
                 *context.sync_audio.lock().unwrap_or_else(|e| e.into_inner()) = Some(audio);

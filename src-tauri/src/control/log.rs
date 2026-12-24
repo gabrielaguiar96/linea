@@ -3,7 +3,8 @@
 //! (`linea_core::playback`: the track, its lyrics, its cover, the session's start), the sync
 //! (`linea_sync`: each step's time, each chunk's, why a session ended, and the sync's search,
 //! `linea_sync::fetch::searched`) and the system player's reports (`linea_media`: a track gone blank and
-//! held for its grace, a player leaving the bus, normal events at info); everything else at warn, so
+//! held for its grace, a player leaving the bus, normal events at info) and the YouTube Music page's steps
+//! (`linea_lib::ytmusic`: how long until it is open, ready and playing); everything else at warn, so
 //! a warning is a real problem. Each pipeline line carries `at_ms`, the ms
 //! since the track was detected. Release builds have no subscriber; this is not the
 //! app's logging (plan 8), only what the e2e reads.
@@ -20,6 +21,7 @@ where
         .with_target("linea_sync", LevelFilter::INFO)
         .with_target("linea_core::playback", LevelFilter::INFO)
         .with_target("linea_media", LevelFilter::INFO)
+        .with_target("linea_lib::ytmusic", LevelFilter::INFO)
         .with_default(LevelFilter::WARN);
     Registry::default().with(tracing_subscriber::fmt::layer().with_ansi(false).with_writer(writer)).with(filter)
 }
@@ -67,6 +69,7 @@ mod tests {
             tracing::info!(target: "linea_sync::fetch::searched", how = "youtube-videos", "sync search");
             tracing::info!(target: "linea_lib::player", "an info line from elsewhere");
             tracing::info!(target: "linea_core::lyrics::resolve", "an info line from the resolver");
+            tracing::info!(target: "linea_lib::ytmusic", ms = 640, "the song plays");
             tracing::info!(target: "linea_media::latest", "media track blank: held for the grace");
             tracing::warn!(target: "linea_lib::player", "a warning from elsewhere");
         });
@@ -76,6 +79,7 @@ mod tests {
         assert!(text.contains("a warning from elsewhere"), "{text}");
         assert!(text.contains(" INFO linea_media::latest: media track blank: held for the grace"), "{text}");
         assert!(text.contains("track detected at_ms=0"), "{text}");
+        assert!(text.contains("the song plays ms=640"), "{text}");
         assert!(text.contains("sync search how=\"youtube-videos\""), "{text}");
         assert!(!text.contains("an info line from elsewhere"), "{text}");
         assert!(!text.contains("an info line from the resolver"), "{text}");

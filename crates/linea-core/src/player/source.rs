@@ -161,7 +161,32 @@ impl Inner {
         }
         self.shown = true;
         self.window_visible = true;
+        self.hold(fx.now);
         fx.commands.push(PlayerCommand::Show);
+    }
+
+    /// The current item where it was left, paused, until the player says anything of it: its song and its lyrics
+    /// are there from the start, and only the sound is waited for. A clock already held stays.
+    fn hold(&mut self, now_ms: u64) {
+        if self.last.is_some() {
+            return;
+        }
+        let Some(item) = self.queue.current.and_then(|index| self.queue.items.get(index)) else { return };
+        self.last = Some(PlayerReport {
+            video_id: item.video_id.clone(),
+            state: ReportedState::Paused,
+            position_ms: self.queue.position_ms,
+            position_at_ms: now_ms,
+            duration_ms: item.duration_ms,
+            error: None,
+            error_code: None,
+            rate_permille: None,
+            load_id: self.loads,
+            ends: self.ends,
+            title: None,
+            author: None,
+            ad: false,
+        });
     }
 
     /// A `Load` reaches the frame now; a new load also ends a failure.
@@ -299,32 +324,19 @@ impl Inner {
         true
     }
 
-    /// Makes `index` the current item, from its start, and loads it. With the mode closed the
-    /// `Load` waits for it, and a player that held the clock (paused, after `leave`) keeps it,
+    /// Makes `index` the current item, from its start, and loads it: it is the track at once. With the mode
+    /// closed the `Load` waits for it, and only a player that held the clock (paused, after `leave`) keeps it,
     /// paused at the new item's start.
     fn load(&mut self, index: usize, play: bool, fx: &mut Effects) {
         let held = self.last.is_some();
         self.queue.apply(&QueueOp::Play { index });
         self.last = None;
-        let item = &self.queue.items[index];
-        let (video_id, duration_ms) = (item.video_id.clone(), item.duration_ms);
-        self.send(PlayerCommand::Load { video_id: video_id.clone(), play, start_ms: 0, load_id: 0 }, fx);
+        let video_id = self.queue.items[index].video_id.clone();
+        self.send(PlayerCommand::Load { video_id, play, start_ms: 0, load_id: 0 }, fx);
+        if self.shown || held {
+            self.hold(fx.now);
+        }
         if !self.shown && held {
-            self.last = Some(PlayerReport {
-                video_id,
-                state: ReportedState::Paused,
-                position_ms: 0,
-                position_at_ms: fx.now,
-                duration_ms,
-                error: None,
-                error_code: None,
-                rate_permille: None,
-                load_id: self.loads,
-                ends: self.ends,
-                title: None,
-                author: None,
-                ad: false,
-            });
             self.status = PlayerStatus::Paused;
         }
         self.save(fx);
@@ -544,16 +556,13 @@ impl YouTubePlayer {
     }
 
     /// The same player over an engine that asks for a song again while it does not start, and says when it gives up
-    /// ([`fail`](Self::fail)): [`UNSTARTED_LIMIT_MS`] is not counted here too.
+    /// ([`fail`](Self::fail)): [`UNSTARTED_LIMIT_MS`] is not counted here too. Its media session says itself whose it is,
+    /// so the system readers are told no names ([`OwnCell`]): another app's session may have the same artist.
     pub fn that_gives_up(mut self) -> Self {
-        self.inner.get_mut().unwrap_or_else(|e| e.into_inner()).gives_up = true;
+        let inner = self.inner.get_mut().unwrap_or_else(|e| e.into_inner());
+        inner.gives_up = true;
+        inner.own = OwnCell::default();
         self
-    }
-
-    /// The engine's own media session has this artist now, the song's or an ad's: the system readers know it by it
-    /// ([`OwnCell`]).
-    pub fn session_is(&self, artist: &str) {
-        self.step(|inner, _| inner.own.hear(artist));
     }
 
     /// The same player on another wall clock (tests).
@@ -1075,7 +1084,8 @@ impl NowPlayingSource for YouTubePlayer {
         "youtube"
     }
 
-    /// The current item at its last report. `None` without a report (and so after `hide`).
+    /// The current item at its last report, or where it was left before any (`Inner::hold`). `None` with nothing in the
+    /// queue, and with the mode closed by `hide` or not opened yet.
     fn current(&self) -> Option<NowPlaying> {
         self.step(|inner, _| {
             let last = inner.last.as_ref()?;

@@ -30,9 +30,12 @@ type State = {
   nowPlaying: { source: string; title: string; videoId?: string | null; playing?: boolean } | null;
   positionMs: number | null;
   activeLine: number | null;
-  player: { queue: unknown[]; current: number | null; status: { status: string; reason?: string }; shown: boolean; frameReady: boolean } | null;
+  player: { queue: { videoId: string }[]; current: number | null; status: { status: string; reason?: string }; shown: boolean; frameReady: boolean } | null;
   control: { openedUrls: string[]; windows: number };
 };
+
+/** `linea_media::own::OWN_MARK`, which `ytmusic/mod.rs` checks against the page's. */
+const OWN_MARK = "\u2063\u2064\u2063";
 
 /** Every wait is for a state; this only stops a hang. */
 const HANG = 40_000;
@@ -83,6 +86,7 @@ async function play(...ids: string[]) {
 async function reset() {
   await ctlOk("fake", "--clear");
   await ctlOk("player", "clear");
+  await ctlOk("player", "autoplay", "off"); // the queue is what the test puts in it
   await ctlOk("player", "open");
   await ctlOk("player", "leave");
   expect(await until(async () => (await state()).player?.shown === false)).toBe(true);
@@ -96,6 +100,27 @@ let ytmusic: YtmusicFake | null = null;
 let mark = 0;
 const heard = (): Sound[] => ytmusic!.sounds();
 const sounds = () => heard().slice(mark);
+/** What Linea says in the video's place, and that its button is there. */
+const says = (key: "ytmusicOffline" | "ytmusicCrashed" | "ytmusicRefused") => {
+  const messages = Object.values(STRINGS).map((words) => `${words[key]} ${words.retry}`);
+  return until(async () => messages.includes((await place())?.text ?? ""));
+};
+const failedWith = (reason: string) =>
+  until(async () => {
+    const status = (await state()).player?.status;
+    return status?.status === "failed" && status.reason === reason;
+  });
+/** Plays on from about `fromMs`, never from the start. */
+const goesOnFrom = (fromMs: number) =>
+  until(async () => {
+    const { player, positionMs } = await state();
+    return player?.status.status === "playing" && (positionMs ?? 0) > fromMs - 1_500 && (positionMs ?? 0) < fromMs + 4_000;
+  });
+/** The page's webview is gone, and none comes until something asks for it. */
+async function noPage() {
+  await ctlOk("player", "crash");
+  expect(await until(async () => (await ctl("player", "page", "1")).code !== 0)).toBe(true);
+}
 /** Songs and ads, by turns: one is over when the next starts. */
 const oneAtATime = () => sounds().every((sound, i, all) => i === 0 || (all[i - 1].toMs !== null && all[i - 1].toMs! <= sound.fromMs));
 
@@ -109,7 +134,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     const songs = ["Linea player one", "Linea player two", "Linea ad before", "Linea song one"];
     lyrics = startLrclibFake(Number(new URL(lrclibUrl).port), songs.map((title) => lineaE2ELyrics(title, 20)));
     youtube = startYouTubeFake(Number(new URL(innertubeUrl).port));
-    ytmusic = startYtmusicFake(Number(new URL(ytmusicUrl).port));
+    ytmusic = startYtmusicFake(Number(new URL(ytmusicUrl).port), {}, innertubeUrl);
   });
   afterAll(() => {
     lyrics?.stop();
@@ -195,6 +220,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       await ctlOk("window", "--size", size);
       expect(await until(async () => (await evaluate("innerWidth + 'x' + innerHeight")) === size)).toBe(true);
       expect(await until(inPlace)).toBe(true);
+      // The page is born over the window's border, which has to stay where the pointer meets it.
+      if (process.platform === "win32") expect((await ctl("window")).output).toMatchObject({ border: true });
     }
     expect((await state()).player?.status.status).toBe("playing");
   }, TEST_LIMIT);
@@ -241,11 +268,12 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     const during = await state();
     expect(during.positionMs ?? 0).toBeLessThan(500);
     expect(during.activeLine).toBeNull();
-    // By this name the system readers of macOS and Windows know the session for Linea's own.
-    const session = async () => (await page<string | null>("window.__linea.snapshot().session")).value;
-    expect(await session()).toBe("Linea advertiser");
+    // By the mark the system readers of macOS and Windows know the session for Linea's own, whoever's name it has.
+    const session = async () => (await page<{ artist: string; album: string }>("(({ artist, album }) => ({ artist, album }))(navigator.mediaSession.metadata)")).value;
+    expect(await session()).toEqual({ artist: "Linea advertiser", album: OWN_MARK });
     expect(await until(async () => sounds().some((sound) => !sound.ad))).toBe(true);
-    expect(await until(async () => (await session()) === "Linea E2E", 2_000)).toBe(true);
+    expect(await until(async () => (await session()).artist === "Linea E2E", 2_000)).toBe(true);
+    expect((await session()).album).toBe(OWN_MARK);
     const [ad, song] = sounds();
     expect(ad.ad && !song.ad).toBe(true);
     expect(ad.toMs! - ad.fromMs).toBeGreaterThan(4_800);
@@ -299,13 +327,236 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await playerIs("failed")).toBe(true);
     const now = await state();
     expect(now.player).toMatchObject({ current: 0, status: { reason: "ytmusic-refused" } });
-    const messages = Object.values(STRINGS).map((words) => `${words.ytmusicRefused} ${words.retry}`);
-    expect(await until(async () => messages.includes((await place())!.text))).toBe(true);
+    expect(await says("ytmusicRefused")).toBe(true);
     expect(await outOfSight()).toBe(true);
     await ctlOk("click", "[data-action=retryPlayer]");
     expect(await playerIs("loading")).toBe(true);
     expect(await playerIs("failed")).toBe(true);
     await ctlOk("player", "play", "1");
     expect(await playerIs("playing", "lineaplay01")).toBe(true);
+  }, TEST_LIMIT);
+
+  for (const [how, next] of [
+    [["action", "next"], "lineaplay01"],
+    [["player", "play", "1"], "lineasongad"],
+  ] as const) {
+    test(`during_an_ad_${how.join("_")}_starts_${next}_playing`, async () => {
+      await reset();
+      await play("lineaadbef1", next);
+      expect(await until(async () => sounds().some((sound) => sound.ad))).toBe(true);
+      await Bun.sleep(500);
+      await ctlOk(...how);
+      const seen = new Set<string>();
+      expect(await until(async () => {
+        const { player, nowPlaying } = await state();
+        seen.add(player!.status.status);
+        return player!.status.status === "playing" && nowPlaying?.videoId === next && sounds().at(-1)!.videoId === next && !sounds().at(-1)!.ad;
+      })).toBe(true);
+      expect(seen).not.toContain("paused");
+      expect(seen).not.toContain("failed");
+      expect(oneAtATime()).toBe(true);
+      expect(sounds().some((sound) => sound.videoId === "lineaadbef1" && !sound.ad)).toBe(false);
+    }, TEST_LIMIT);
+  }
+
+  test("are_you_still_there_is_a_pause_that_play_answers", async () => {
+    await reset();
+    await play("lineathere1");
+    expect(await playerIs("playing")).toBe(true);
+    expect(await playerIs("paused")).toBe(true);
+    expect((await state()).positionMs!).toBeGreaterThan(3_500);
+    expect((await page("window.__linea.snapshot()")).value).toMatchObject({ only: true }); // the page's own question is not seen
+    await ctlOk("action", "play");
+    expect(await playerIs("playing")).toBe(true);
+    expect(await until(async () => ((await state()).positionMs ?? 0) > 6_000)).toBe(true);
+  }, TEST_LIMIT);
+
+  test("with_the_network_gone_linea_says_so_and_goes_on_from_there_once_it_is_back", async () => {
+    await reset();
+    await play("lineaplay01");
+    expect(await until(async () => ((await state()).positionMs ?? 0) > 3_000)).toBe(true);
+    try {
+      // The system still says there is a network: 20 s of nothing is what tells.
+      ytmusic!.cut(true);
+      expect(await failedWith("ytmusic-offline")).toBe(true);
+      expect(await says("ytmusicOffline")).toBe(true);
+      const { positionMs } = await state();
+      expect(positionMs!).toBeGreaterThan(2_500);
+      ytmusic!.cut(false);
+      await ctlOk("click", "[data-action=retryPlayer]");
+      expect(await goesOnFrom(positionMs!)).toBe(true);
+      // It says there is none: 2 s are enough.
+      await page("(Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false }), 1)");
+      ytmusic!.cut(true);
+      const cutAt = Date.now();
+      expect(await failedWith("ytmusic-offline")).toBe(true);
+      expect(Date.now() - cutAt).toBeLessThan(8_000);
+    } finally {
+      ytmusic!.cut(false);
+      await page("(delete navigator.onLine, 1)");
+    }
+    expect(oneAtATime()).toBe(true);
+  }, TEST_LIMIT);
+
+  for (const [name, end, reason] of [
+    ["hangs", () => page("(setTimeout(() => { for (;;); }, 0), 1)"), "ytmusic-crashed"],
+    ["dies", () => ctlOk("player", "crash"), "ytmusic-crashed"],
+  ] as const) {
+    test(`a_page_that_${name}_is_said_and_another_one_goes_on_from_there`, async () => {
+      await reset();
+      await play("lineaplay01");
+      expect(await until(async () => ((await state()).positionMs ?? 0) > 3_000)).toBe(true);
+      const [before, endedAt] = [ytmusic!.openings(), Date.now()];
+      await end();
+      expect(await failedWith(reason)).toBe(true);
+      expect(Date.now() - endedAt).toBeLessThan(name === "dies" ? 3_000 : 15_000);
+      expect(await says("ytmusicCrashed")).toBe(true);
+      const { positionMs } = await state();
+      await ctlOk("click", "[data-action=retryPlayer]");
+      expect(await goesOnFrom(positionMs!)).toBe(true);
+      expect(await until(inPlace)).toBe(true);
+      expect(ytmusic!.openings()).toBe(before + 1);
+    }, TEST_LIMIT);
+  }
+
+  test("a_page_the_system_opens_again_goes_on_with_the_song_by_itself", async () => {
+    await reset();
+    await play("lineaplay01");
+    expect(await until(async () => ((await state()).positionMs ?? 0) > 5_000)).toBe(true);
+    const { positionMs } = await state();
+    const before = ytmusic!.openings();
+    await page("(setTimeout(() => location.reload(), 0), 1)");
+    expect(await until(async () => ytmusic!.openings() === before + 1)).toBe(true);
+    expect(await until(async () => sounds().length === 2)).toBe(true);
+    expect(await goesOnFrom(positionMs!)).toBe(true);
+    expect(await until(inPlace)).toBe(true);
+    expect(sounds().map((sound) => sound.videoId)).toEqual(["lineaplay01", "lineaplay01"]);
+  }, TEST_LIMIT);
+
+  test("the_queue_goes_on_with_similar_songs", async () => {
+    await reset();
+    await ctlOk("player", "autoplay", "on");
+    await play("lineasong01");
+    expect(await playerIs("playing", "lineasong01")).toBe(true);
+    expect(await until(async () => (await state()).player!.queue.length > 1)).toBe(true);
+    const [{ videoId: first }, { videoId: second }] = (await state()).player!.queue;
+    expect(first).toBe("lineasong01");
+    expect(second).not.toBe(first);
+    // Asking for them moved nothing of what plays; its end goes on to the first of them.
+    expect(sounds()).toHaveLength(1);
+    await ctlOk("action", "seek", "18000");
+    expect(await playerIs("playing", second)).toBe(true);
+    expect(sounds().map((sound) => sound.videoId)).toEqual(["lineasong01", second]);
+    expect(oneAtATime()).toBe(true);
+  }, TEST_LIMIT);
+
+  test("the_page_comes_with_the_search_and_never_for_who_only_follows_another_player", async () => {
+    await reset();
+    await noPage();
+    const before = ytmusic!.openings();
+    await ctlOk("fake", "--title", "Linea player two", "--artist", "Linea E2E", "--duration", "20000", "--position", "1000");
+    await ctlOk("wait", "--state", "found", "--timeout", String(HANG));
+    const size = async () => (await ctl("window")).output as { width: number; height: number };
+    expect(await until(async () => {
+      const { width, height } = await size();
+      if (width === 600 && height === 600) return true;
+      await ctlOk("window", "--size", "600x600");
+      return false;
+    })).toBe(true);
+    await Bun.sleep(3_000);
+    expect(ytmusic!.openings()).toBe(before);
+    await ctlOk("click", "[data-player-tab=search]");
+    expect(await until(async () => ytmusic!.openings() === before + 1)).toBe(true);
+    expect(await until(async () => (await ctl("player", "page", "window.__linea.snapshot().ready")).code === 0)).toBe(true);
+    expect(await outOfSight()).toBe(true);
+    expect((await state()).player).toMatchObject({ shown: false });
+    expect(sounds()).toEqual([]);
+    await ctlOk("click", "[data-player-tab=search]");
+  }, TEST_LIMIT);
+
+  test("the_song_and_its_lyrics_are_there_before_the_page_is", async () => {
+    await reset();
+    await play("lineaplay01", "lineaplay02");
+    expect(await until(async () => ((await state()).positionMs ?? 0) > 5_000)).toBe(true);
+    await ctlOk("window", "--hide");
+    await noPage();
+    expect((await state()).nowPlaying).toBeNull();
+    // Every text the mode shows, from its opening on.
+    const nothing = JSON.stringify(Object.values(STRINGS).map((words) => words.nothingPlaying));
+    await evaluate(`(() => { window.__nothing = 0; window.__looks = new MutationObserver(() => { if (document.querySelector('[data-yt-place]') && ${nothing}.some((words) => document.body.innerText.includes(words))) window.__nothing += 1; }); window.__looks.observe(document.body, { childList: true, subtree: true, characterData: true }); return ''; })()`);
+    await ctlOk("window", "--show");
+    await ctlOk("player", "open");
+    const { nowPlaying, positionMs, player } = await state();
+    expect(player!.frameReady).toBe(false);
+    expect(nowPlaying).toMatchObject({ source: "linea:youtube", videoId: "lineaplay01", playing: false });
+    expect(positionMs!).toBeGreaterThan(4_500);
+    // Its lyrics too, at that line, with no sound yet.
+    expect(await until(async () => ((await state()).activeLine ?? -1) >= 1)).toBe(true);
+    expect(await until(async () => (await state()).player?.frameReady === true)).toBe(true);
+    await ctlOk("action", "next");
+    expect((await state()).nowPlaying).toMatchObject({ videoId: "lineaplay02" });
+    expect(await playerIs("playing", "lineaplay02")).toBe(true);
+    expect(await evaluate("(window.__looks.disconnect(), String(window.__nothing))")).toBe("0");
+  }, TEST_LIMIT);
+
+  test("out_of_sight_the_page_still_draws_and_gives_the_homes_next_shelves", async () => {
+    await reset();
+    await play("lineasong01");
+    expect(await playerIs("playing", "lineasong01")).toBe(true);
+    expect(await outOfSight()).toBe(true);
+    expect((await page("document.hidden")).value).toBe(false);
+    const answer = async (call: string) => {
+      const { value: n } = await page<number>(`window.__linea.${call}`);
+      let one = { state: "waiting" } as { state: string; more?: boolean };
+      expect(await until(async () => (one = (await page<typeof one>(`(({ state, more }) => ({ state, more }))(window.__linea.answers(${n}))`)).value).state !== "waiting")).toBe(true);
+      return one;
+    };
+    expect(await answer("home(false)")).toEqual({ state: "done", more: true });
+    expect((await answer("more()")).state).toBe("done");
+    expect((await state()).player?.status.status).toBe("playing");
+  }, TEST_LIMIT);
+
+  // What the system itself shows, with a sound that really plays: only where it may be heard. (WebKitGTK makes no session
+  // of this page's tone, though it does of the real page; there the readers go by the app's own path, not by the mark.)
+  test.if(process.env.LINEA_E2E_SYSTEM === "1")("the_system_shows_the_page_and_linea_never_takes_it_for_another_player", async () => {
+    await reset();
+    ytmusic!.options.real = true;
+    await noPage();
+    const probe = Bun.spawn([process.env.LINEA_PROBE_BIN ?? join("target", "debug", "examples", process.platform === "win32" ? "probe.exe" : "probe"), "watch", "60"], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+    try {
+      await play("lineaadbef1", "lineaplay01", "lineaadaft1");
+      const seen = { sources: new Set<string>(), statuses: new Set<string>() };
+      const watch = async (videoId: string) =>
+        until(async () => {
+          const { player, nowPlaying } = await state();
+          if (nowPlaying) seen.sources.add(nowPlaying.source);
+          seen.statuses.add(player!.status.status);
+          return player!.status.status === "playing" && nowPlaying?.videoId === videoId && !sounds().at(-1)!.ad;
+        });
+      expect(await watch("lineaadbef1")).toBe(true);
+      await Bun.sleep(1_500);
+      await ctlOk("action", "next");
+      expect(await watch("lineaplay01")).toBe(true);
+      await ctlOk("action", "previous");
+      expect(await until(async () => sounds().at(-1)!.ad)).toBe(true);
+      await ctlOk("action", "next");
+      expect(await watch("lineaplay01")).toBe(true);
+      await Bun.sleep(1_500);
+      expect([...seen.sources]).toEqual(["linea:youtube"]);
+      expect(seen.statuses).not.toContain("paused");
+      probe.stdin.end();
+      const shown = (await new Response(probe.stdout).text()).split("\n").filter(Boolean).map((line) => JSON.parse(line).nowPlaying).filter(Boolean) as { artist: string; album: string | null; source: string }[];
+      const names = new Set(shown.map((one) => one.artist));
+      console.log("MEASURE system session", process.platform, JSON.stringify([...new Set(shown.map((one) => JSON.stringify(one, ["source", "artist", "title", "album"])))]));
+      expect(names).toContain("Linea advertiser");
+      expect(names).toContain("Linea E2E");
+      expect(shown.filter((one) => !one.album?.endsWith(OWN_MARK))).toEqual([]);
+    } finally {
+      probe.kill();
+      ytmusic!.options.real = false;
+      await ctlOk("player", "clear");
+      expect(await until(async () => sounds().every((sound) => sound.toMs !== null))).toBe(true);
+      await noPage();
+    }
   }, TEST_LIMIT);
 });

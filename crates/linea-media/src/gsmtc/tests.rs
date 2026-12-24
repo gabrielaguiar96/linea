@@ -197,7 +197,7 @@ mod presence {
     #[test]
     fn a_failed_tab_does_not_hand_the_clock_to_its_paused_sibling() {
         let mut presence = Presence::new("gsmtc session");
-        let latest = Latest::default();
+        let latest = Latest::with_own(crate::own::OwnIdentity::nobody());
         let tick = |presence: &mut Presence, sessions: Vec<Fake>, at: u64| {
             latest.update(Ok(read_sessions(&sessions, presence, || at)), at);
             latest.current_at(at).map(|np| (np.title, np.playing, np.position_at_ms))
@@ -214,7 +214,7 @@ mod presence {
     #[test]
     fn a_tab_that_keeps_failing_does_not_hide_its_sibling() {
         let mut presence = Presence::new("gsmtc session");
-        let latest = Latest::default();
+        let latest = Latest::with_own(crate::own::OwnIdentity::nobody());
         tick(&mut presence, &latest, vec![answers("chrome", "Tab A", false), answers("chrome", "Tab B", false)], 1_000);
         let (read, current) = tick(&mut presence, &latest, vec![silent("chrome"), answers("chrome", "Tab B", true)], 1_250);
         assert_eq!((read, current), (vec!["Tab A".to_string(), "Tab B".to_string()], shows("Tab B", true)), "B starts playing");
@@ -230,7 +230,7 @@ mod presence {
     #[test]
     fn a_playing_tab_that_keeps_failing_does_not_hide_a_sibling_that_starts_playing() {
         let mut presence = Presence::new("gsmtc session");
-        let latest = Latest::default();
+        let latest = Latest::with_own(crate::own::OwnIdentity::nobody());
         let (_, current) = tick(&mut presence, &latest, vec![answers("chrome", "Tab A", true), answers("chrome", "Tab B", false)], 1_000);
         assert_eq!(current, shows("Tab A", true));
         let (_, current) = tick(&mut presence, &latest, vec![silent("chrome"), answers("chrome", "Tab B", false)], 1_250);
@@ -247,7 +247,7 @@ mod presence {
     #[test]
     fn a_tab_that_fails_from_the_first_poll_hides_no_sibling() {
         let mut presence = Presence::new("gsmtc session");
-        let latest = Latest::default();
+        let latest = Latest::with_own(crate::own::OwnIdentity::nobody());
         for at in [1_000, 1_250, 1_250 + QUIET_LIMIT_MS + 250] {
             let (read, current) = tick(&mut presence, &latest, vec![silent("chrome"), answers("chrome", "Tab B", true)], at);
             assert_eq!((read, current), (vec!["Tab B".to_string()], shows("Tab B", true)), "at {at}");
@@ -260,7 +260,7 @@ mod presence {
     #[test]
     fn a_tab_closed_or_opened_while_its_sibling_fails_is_seen() {
         let mut presence = Presence::new("gsmtc session");
-        let latest = Latest::default();
+        let latest = Latest::with_own(crate::own::OwnIdentity::nobody());
         tick(&mut presence, &latest, vec![answers("chrome", "Tab A", false), answers("chrome", "Tab B", true)], 1_000);
         let (_, current) = tick(&mut presence, &latest, vec![silent("chrome"), answers("chrome", "Tab B", true)], 1_250);
         assert_eq!(current, shows("Tab B", true));

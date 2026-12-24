@@ -53,7 +53,7 @@ fn equal_sessions_break_ties_by_name() {
 
 #[test]
 fn brief_empty_metadata_keeps_the_last_track() {
-    let latest = Latest::default();
+    let latest = anyones();
     latest.update(Ok(vec![np("mpris:spotify", "the cure", true, 0)]), 0);
     latest.update(Ok(vec![]), 100);
     latest.update(Ok(vec![]), 1_000);
@@ -64,7 +64,7 @@ fn brief_empty_metadata_keeps_the_last_track() {
 
 #[test]
 fn metadata_coming_back_resets_the_grace() {
-    let latest = Latest::default();
+    let latest = anyones();
     latest.update(Ok(vec![np("mpris:spotify", "the cure", true, 0)]), 0);
     latest.update(Ok(vec![]), 500);
     latest.update(Ok(vec![np("mpris:spotify", "the cure", true, 600)]), 600);
@@ -75,7 +75,7 @@ fn metadata_coming_back_resets_the_grace() {
 
 #[test]
 fn reader_error_clears_the_current_track() {
-    let latest = Latest::default();
+    let latest = anyones();
     latest.update(Ok(vec![np("mpris:spotify", "the cure", true, 0)]), 0);
     latest.update(Err("bus gone".into()), 100);
     assert!(latest.current().is_none());
@@ -85,7 +85,7 @@ fn reader_error_clears_the_current_track() {
 
 #[test]
 fn latest_keeps_the_owner_between_reads() {
-    let latest = Latest::default();
+    let latest = anyones();
     latest.update(Ok(vec![np("mpris:chrome", "a", true, 100)]), 100);
     latest.update(Ok(vec![np("mpris:chrome", "a", true, 200), np("mpris:spotify", "b", true, 900)]), 900);
     assert_eq!(latest.current().unwrap().source, "mpris:chrome");
@@ -95,7 +95,7 @@ fn latest_keeps_the_owner_between_reads() {
 fn poller_stops_when_the_handle_drops() {
     let reads = Arc::new(AtomicUsize::new(0));
     let counter = reads.clone();
-    let latest = Latest::default();
+    let latest = anyones();
     let handle = spawn_poller("test", Duration::from_millis(5), latest.clone(), move || {
         counter.fetch_add(1, Ordering::SeqCst);
         Ok(vec![np("mpris:spotify", "the cure", true, 0)])
@@ -113,7 +113,7 @@ fn poller_stops_when_the_handle_drops() {
 #[test]
 fn empty_grace_expires_without_another_read() {
     // An event-driven reader (MediaRemote) sends one empty report when the player stops, then nothing.
-    let latest = Latest::default();
+    let latest = anyones();
     latest.update(Ok(vec![np("mediaremote:com.google.Chrome", "the cure", true, 0)]), 0);
     latest.update(Ok(vec![]), 100);
     assert!(latest.current_at(1_000).is_some());
@@ -122,7 +122,7 @@ fn empty_grace_expires_without_another_read() {
 
 #[test]
 fn owner_blank_with_a_paused_player_keeps_the_owner_briefly() {
-    let latest = Latest::default();
+    let latest = anyones();
     let paused_spotify = || np("mpris:spotify", "drivers license", false, 0);
     latest.update(Ok(vec![np("mpris:chrome", "the cure", true, 0), paused_spotify()]), 0);
     latest.update(Ok(vec![paused_spotify()]), 300);
@@ -133,7 +133,7 @@ fn owner_blank_with_a_paused_player_keeps_the_owner_briefly() {
 
 #[test]
 fn a_player_that_starts_playing_takes_over_at_once() {
-    let latest = Latest::default();
+    let latest = anyones();
     latest.update(Ok(vec![np("mpris:chrome", "the cure", true, 0)]), 0);
     latest.update(Ok(vec![np("mpris:spotify", "drivers license", true, 300)]), 300);
     assert_eq!(latest.current_at(300).unwrap().source, "mpris:spotify");
@@ -141,7 +141,7 @@ fn a_player_that_starts_playing_takes_over_at_once() {
 
 #[test]
 fn refresh_takes_a_fresher_report_of_the_same_track() {
-    let latest = Latest::default();
+    let latest = anyones();
     latest.update(Ok(vec![np("mediaremote:x", "the cure", true, 1_000)]), 1_000);
     let mut fresh = np("mediaremote:x", "the cure", true, 2_000);
     fresh.position_ms = 60_000;
@@ -151,7 +151,7 @@ fn refresh_takes_a_fresher_report_of_the_same_track() {
 
 #[test]
 fn refresh_never_resurrects_or_rewinds() {
-    let latest = Latest::default();
+    let latest = anyones();
     assert!(!latest.refresh_if_newer(np("mediaremote:x", "the cure", true, 2_000)), "nothing cached: stays empty");
     assert!(latest.current_at(2_000).is_none());
     latest.update(Ok(vec![np("mediaremote:x", "the cure", true, 5_000)]), 5_000);
@@ -162,9 +162,14 @@ fn refresh_never_resurrects_or_rewinds() {
     assert!(latest.current_at(7_000).is_none());
 }
 
+/// A cache that leaves nothing out.
+fn anyones() -> Latest {
+    Latest::with_own(crate::own::OwnIdentity::nobody())
+}
+
 mod own_session {
     use super::np;
-    use crate::own::{is_own_session, Os, OwnIdentity};
+    use crate::own::{is_own_session, Os, OwnIdentity, OWN_MARK};
     use crate::Latest;
     use linea_core::playback::NowPlaying;
     use linea_core::player::{
@@ -250,6 +255,25 @@ mod own_session {
             assert!(latest.current_at(900).is_none(), "{os:?}");
             latest.update(Ok(vec![session(source, "Ed Sheeran", true, 1_000), session("gsmtc:Spotify.exe", "Olivia Rodrigo", false, 0)]), 1_000);
             assert_eq!(latest.current_at(1_000).unwrap().source, "gsmtc:Spotify.exe", "{os:?}");
+        }
+    }
+
+    /// The page ends the album of all it publishes with the mark, whoever's name is on it: an ad's advertiser is known
+    /// from the first time the system shows it, with nothing told to anybody before.
+    #[test]
+    fn what_the_page_marks_is_own_from_the_first_sight() {
+        let marked = |source: &str, artist: &str, album: &str| NowPlaying { album: Some(format!("{album}{OWN_MARK}")), ..session(source, artist, true, 0) };
+        for (os, source) in [(Os::Mac, MAC_WEBVIEW), (Os::Windows, WINDOWS_WEBVIEW)] {
+            let own = OwnIdentity::for_os(os, Path::new(EXE), OwnCell::default());
+            for (artist, album) in [("Advertiser", ""), ("Olivia Rodrigo", "GUTS"), ("", "")] {
+                assert!(is_own_session(&marked(source, artist, album), &own), "{os:?}: {artist}");
+            }
+            let theirs = NowPlaying { album: Some("GUTS".into()), ..session(source, "Olivia Rodrigo", true, 0) };
+            assert!(!is_own_session(&theirs, &own), "{os:?}: another app's webview");
+            // A play as the ad comes on pauses no other player: there is none.
+            let latest = Latest::with_own(own);
+            latest.update(Ok(vec![marked(source, "Advertiser", "")]), 0);
+            assert!(latest.current_at(0).is_none(), "{os:?}");
         }
     }
 

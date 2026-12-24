@@ -50,6 +50,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 # Control builds only: the app out of sight (control::background).
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSNotification", "NSOperation", "block2"], optional = true }
 block2 = "0.6"
+objc2 = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"

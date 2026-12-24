@@ -65,7 +65,9 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
     LINEA_INNERTUBE_URL=http://127.0.0.1:17914 \
     sh scripts/headless/run-linux.sh "bun test tests/e2e/ytmusic.e2e.test.ts"
   ```
-  On macOS and Windows, `bun scripts/run-app.ts` as below.
+  On macOS and Windows, `bun scripts/run-app.ts` as below. There `LINEA_E2E_SYSTEM=1` adds what the system itself shows of
+  the page (needs `cargo build -p linea-media --example probe`, and `LINEA_MEDIAREMOTE_DIR` on macOS): the fake page then
+  really plays a tone, so it is for the CI machines only.
 - The mode around the player before it, end to end (its own app instance: the frame runs the fake `YT.Player`
   with `LINEA_YT_FAKE=1`, and the suite starts a local LRCLIB and a local YouTube Music for
   `LINEA_LRCLIB_URL`, `LINEA_NETEASE_URL` and `LINEA_INNERTUBE_URL`, control builds only;
@@ -145,6 +147,10 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   it is out of sight: out of the window with the size it had, never hidden. No capability names it (`capabilities/` go
   by webview), so no command of the app answers it. `main` has two webviews: `get_window("main")` and
   `get_webview("main")`, never `get_webview_window`.
+  - It comes when the YouTube mode or the search opens, never for who only follows another player. One that dies, hangs
+    or is not as Linea knows it is closed, and "Try again" opens a new webview; one the system reloads goes on by itself.
+  - Everything it tells the system it plays ends its album with an unseen mark (`linea_media::own::OWN_MARK`, written by
+    `page.js`): by it the system readers of macOS and Windows know the session for Linea's own, an ad's included.
 - **The player before it is a frame served from `http://localhost`**, only with `LINEA_YT_FAKE=1` (one engine for the
   app's whole life, `Plays` in `app_state.rs`), and it leaves with its tests: `src-tauri/src/player/frame.rs`
   binds `127.0.0.1:0` at startup and serves `yt-frame.html` and `yt-frame.js`, which loads the official
@@ -179,7 +185,7 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   decision 7). A control build logs to stderr (`src-tauri/src/control/log.rs`: the track's pipeline
   and the system player's reports at info, the rest at warn, so a warning is a real problem), which
   every runner keeps as the app's `app.log`. The control CLI drives the
-  player: `player search | add | choose | play | remove | move | clear | open | leave | page | audio`,
+  player: `player search | add | choose | play | remove | move | clear | open | leave | autoplay | page | crash | audio`,
   `window --size | --drag | --at | --hide | --show | --minimize` and `wait --player`. `--size` is a size asked for by the
   program; `--at` puts the window's corner at a point; `--drag` is the same resize as a person's border drag (the border held, then released), which
   the YouTube mode fits. None simulates input. `hold --before | --after | --end` makes the app's next

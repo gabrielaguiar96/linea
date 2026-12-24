@@ -172,12 +172,13 @@ mod border {
 /// Windows: `WM_SIZING` comes only while the person drags the border (moving the window sends `WM_MOVING`), before each
 /// size, and `WM_EXITSIZEMOVE` when they let go.
 #[cfg(windows)]
-mod border {
+pub mod border {
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    use windows_sys::core::w;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{WM_EXITSIZEMOVE, WM_SIZING};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_EXITSIZEMOVE, WM_SIZING};
 
     static SIZING: AtomicBool = AtomicBool::new(false);
 
@@ -193,6 +194,35 @@ mod border {
 
     pub fn held(_window: &tauri::Window) -> bool {
         SIZING.load(Ordering::SeqCst)
+    }
+
+    /// Tauri's border, a window of its own over the webviews; null when there is none.
+    fn over(main: HWND) -> HWND {
+        // SAFETY: a live handle, and names that live as long as the app.
+        unsafe { FindWindowExW(main, std::ptr::null_mut(), w!("TAURI_DRAG_RESIZE_BORDERS"), std::ptr::null()) }
+    }
+
+    /// The border goes back over `page`, which was born over it: the video may reach the window's edge.
+    pub fn above(page: &tauri::Webview) -> tauri::Result<()> {
+        let main = page.window().hwnd()?.0 as isize;
+        page.with_webview(move |_| {
+            // SAFETY: handles of this thread's own windows.
+            let raised = unsafe { SetWindowPos(over(main as HWND), HWND_TOP, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE) };
+            if raised == 0 {
+                tracing::warn!(error = %std::io::Error::last_os_error(), "the border stays under the YouTube Music page");
+            }
+        })
+    }
+
+    /// Whether the border is what the pointer would meet at the left edge of `main`, halfway down: the tests look.
+    #[cfg(feature = "control")]
+    pub fn meets(main: &tauri::Window) -> bool {
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::WindowFromPoint;
+        let (Ok(handle), Ok(at), Ok(size)) = (main.hwnd(), main.inner_position(), main.inner_size()) else { return false };
+        // SAFETY: only asks.
+        let met = unsafe { WindowFromPoint(POINT { x: at.x + 1, y: at.y + size.height as i32 / 2 }) };
+        !met.is_null() && met == over(handle.0)
     }
 
     unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LPARAM, _id: usize, _data: usize) -> LRESULT {

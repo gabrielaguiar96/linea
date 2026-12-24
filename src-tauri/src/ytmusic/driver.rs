@@ -21,6 +21,10 @@ pub enum Event {
     Place(Option<Rect>),
     /// The page's window has another document, at this address.
     Document(Url),
+    /// The page's process is gone.
+    Ended,
+    /// Somebody is about to ask for a song: the page opens now, with nobody waiting for it yet.
+    Prepare,
     /// Every [`READ_MS`].
     Tick,
     /// What the page said to the `Effect::Read` of this `turn`; `None` when that was no snapshot.
@@ -40,8 +44,10 @@ pub struct Now {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
-    /// Open the page, or open it anew.
+    /// Open the page in a new webview; the one before, if there is one, goes.
     Open,
+    /// The page's webview goes now, and its sound with it.
+    Close,
     /// Ask the page for a snapshot; its answer is this turn's.
     Read(u64),
     /// Tell the page, in its own words (`window.__linea`).
@@ -51,8 +57,6 @@ pub enum Effect {
     /// An address that is not the page's: the person's browser opens it.
     Browse(Url),
     Ready(u64),
-    /// The page's media session has this artist now.
-    Session(String),
     Report(PlayerReport),
     Reload(u64),
     Fail(Option<u64>, &'static str),
@@ -61,7 +65,7 @@ pub enum Effect {
 /// The page's window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
-    /// Never opened, or to be opened anew.
+    /// Never opened, or closed.
     None,
     /// Asked for, with no document of its own yet: what the last one said counts no more.
     Opening,
@@ -98,6 +102,9 @@ impl Driver {
             Event::Command(command) => self.command(command, &mut fx),
             Event::Place(rect) => self.rect = rect,
             Event::Document(url) => self.document(url, &mut fx),
+            Event::Ended => self.fail("ytmusic-crashed", true, now, &mut fx),
+            Event::Prepare if self.page == Page::None => self.open(&mut fx),
+            Event::Prepare => {}
             Event::Tick => self.tick(now, &mut fx),
             Event::Answer { turn, page } if turn == self.turn => self.answer(page, now, &mut fx),
             Event::Answer { .. } => {}
@@ -196,10 +203,6 @@ impl Driver {
                 fx.push(Effect::Ready(session));
             }
         }
-        // Of the page that is being replaced there is none, so the first one of each page is told.
-        if page.session != self.last.as_ref().and_then(|last| last.session.clone()) {
-            fx.extend(page.session.clone().map(Effect::Session));
-        }
         let reading = self.reader.read(&page, asked, now.ms);
         fx.extend(reading.report.map(Effect::Report));
         let offline = !page.online;
@@ -221,16 +224,20 @@ impl Driver {
         }
     }
 
-    /// The player is told, when it waits for something of the page, and the page is silent until it is asked again.
+    /// The player is told, when it waits for something of the page, and the page is silent until it is asked again. One to
+    /// be opened `anew` is closed: it may hear nothing any more, and still sound.
     fn fail(&mut self, reason: &'static str, anew: bool, now: Now, fx: &mut Vec<Effect>) {
         let load = self.load.take();
-        if load.is_some() || now.awaits.is_some() {
-            fx.push(Effect::Tell("stop()".into()));
-            fx.push(Effect::Fail(load, reason));
-        }
+        let told = load.is_some() || now.awaits.is_some();
         if anew {
             self.page = Page::None;
             self.last = None;
+            fx.push(Effect::Close);
+        } else if told {
+            fx.push(Effect::Tell("stop()".into()));
+        }
+        if told {
+            fx.push(Effect::Fail(load, reason));
         }
         self.restart();
     }
@@ -270,7 +277,7 @@ mod tests {
             rig.on(Event::Place(Some(RECT)));
             rig.command(load(7));
             let fx = rig.reads(Some(snapshot()));
-            assert!(matches!(&fx[..], [Effect::Move(Some(_)), Effect::Session(_), Effect::Report(_)]), "{fx:?}");
+            assert!(matches!(&fx[..], [Effect::Move(Some(_)), Effect::Report(_)]), "{fx:?}");
             rig
         }
         fn on(&mut self, event: Event) -> Vec<Effect> {
@@ -300,7 +307,7 @@ mod tests {
 
     /// A ready page with no song.
     fn idle() -> Snapshot {
-        Snapshot { song: None, session: None, ..snapshot() }
+        Snapshot { song: None, ..snapshot() }
     }
 
     fn with(change: impl FnOnce(&mut Snapshot, &mut Song)) -> Option<Snapshot> {
@@ -317,17 +324,6 @@ mod tests {
 
     fn tell(words: &str) -> Effect {
         Effect::Tell(words.into())
-    }
-
-    #[test]
-    fn whose_name_the_session_has_is_told_at_each_change() {
-        let mut rig = Rig::playing();
-        let told = |fx: Vec<Effect>| fx.into_iter().filter_map(|e| if let Effect::Session(name) = e { Some(name) } else { None }).collect::<Vec<_>>();
-        assert_eq!(told(rig.reads(Some(snapshot()))), [""; 0]);
-        let ad = with(|page, song| (page.session, song.ad) = (Some("Advertiser".into()), true));
-        assert_eq!(told(rig.reads(ad.clone())), ["Advertiser"]);
-        assert_eq!(told(rig.reads(ad)), [""; 0]);
-        assert_eq!(told(rig.reads(Some(snapshot()))), ["Linea E2E"]);
     }
 
     #[test]
@@ -428,7 +424,7 @@ mod tests {
     fn a_page_that_changed_is_opened_anew_for_the_next_try() {
         let mut rig = Rig::playing();
         let fx = rig.reads(with(|page, _| page.gave_up = Some(Again::Stopped)));
-        assert!(fx.ends_with(&[tell("stop()"), Effect::Fail(Some(7), "ytmusic-changed")]), "{fx:?}");
+        assert!(fx.ends_with(&[Effect::Close, Effect::Fail(Some(7), "ytmusic-changed")]), "{fx:?}");
         assert_eq!(rig.tick(), [], "until somebody waits for it");
         rig.now.awaits = Some(1);
         assert_eq!(rig.tick(), [Effect::Open]);
@@ -441,9 +437,39 @@ mod tests {
         for _ in 2..UNANSWERED {
             assert_eq!(rig.tick(), [], "one read at a time");
         }
-        assert_eq!(rig.tick(), [Effect::Move(None), tell("stop()"), Effect::Fail(Some(7), "ytmusic-crashed")]);
+        assert_eq!(rig.tick(), [Effect::Move(None), Effect::Close, Effect::Fail(Some(7), "ytmusic-crashed")]);
         rig.now.awaits = Some(1);
         assert_eq!(rig.tick(), [Effect::Open]);
+    }
+
+    #[test]
+    fn a_page_whose_process_ends_is_dead_at_once() {
+        let mut rig = Rig::playing();
+        assert_eq!(rig.on(Event::Ended), [Effect::Move(None), Effect::Close, Effect::Fail(Some(7), "ytmusic-crashed")]);
+        assert_eq!(rig.tick(), [], "until somebody waits for it");
+        rig.now.awaits = Some(1);
+        assert_eq!(rig.tick(), [Effect::Open]);
+        // With nobody waiting it is no news to the player.
+        let mut rig = Rig::ready();
+        assert_eq!(rig.on(Event::Ended), [Effect::Close]);
+    }
+
+    #[test]
+    fn a_page_asked_for_ahead_opens_once_and_fails_nobody() {
+        let mut rig = Rig::new();
+        assert_eq!(rig.on(Event::Prepare), [Effect::Open]);
+        assert_eq!(rig.on(Event::Prepare), []);
+        rig.document("https://music.youtube.com/");
+        assert_eq!(rig.reads(Some(idle())), [], "nobody waits");
+        assert_eq!(rig.on(Event::Prepare), []);
+        rig.now.awaits = Some(1);
+        assert_eq!(rig.reads(Some(idle())), [Effect::Ready(1)]);
+        // One that does not open is closed, and tried again only when somebody asks.
+        let mut rig = Rig::new();
+        rig.on(Event::Prepare);
+        let after: Vec<_> = (0..=NOT_OPEN).flat_map(|_| rig.tick()).collect();
+        assert_eq!(after, [Effect::Close]);
+        assert_eq!(rig.on(Event::Prepare), [Effect::Open]);
     }
 
     #[test]
