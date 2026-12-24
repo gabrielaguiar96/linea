@@ -160,6 +160,7 @@
     source.addEventListener("sourceopen", async () => {
       const buffer = source.addSourceBuffer('audio/webm; codecs="opus"');
       buffer.timestampOffset = offsetS;
+      buffer.mode = current.mode ?? "segments";
       for (let n = 0; mine === turn; n += 1) {
         const piece = await fetch(`/fake/song/${n}`);
         if (!piece.ok) return source.endOfStream();

@@ -19,6 +19,7 @@
     { "videoId": "lineasings1", "title": "Linea sync fixture", "channel": "Linea Sync", "durationS": 44, "sings": true },
     { "videoId": "lineasings2", "title": "Linea sync after an ad", "channel": "Linea Sync", "durationS": 44, "sings": true, "adBeforeS": [3] },
     { "videoId": "lineasings3", "title": "Linea sync refused at first", "channel": "Linea Sync", "durationS": 44, "sings": true, "refusals": 6 },
+    { "videoId": "lineasings4", "title": "Linea sync out of order", "channel": "Linea Sync", "durationS": 44, "sings": true, "mode": "sequence" },
     { "videoId": "pagelast001", "title": "The last song of the account", "channel": "Page queue", "durationS": 20 },
     { "videoId": "pagenext001", "title": "The next song of the page", "channel": "Page queue", "durationS": 20 }
   ],
