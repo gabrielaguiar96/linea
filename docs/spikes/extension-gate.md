@@ -4,8 +4,9 @@ Plano 7, Task 1 (`docs/plans/2026-12-14-fase1-extensao.md`). Medido em 2026-12-2
 e a janela `src-tauri/examples/attach_gate`. Só vale como medido o que tem número aqui; o resto diz "falta medir".
 
 - **CI:** `extension-gate.yml`, em ubuntu-24.04, windows-2025 e macos-15, com o Chrome for Testing 159.0.8154.112, contra um
-  YouTube local (`tests/extension/watch-fake.ts`). O Chrome comum, o das pessoas, no Linux; no macOS e o Edge no Windows,
-  falta medir. A prova é a tela: o vídeo é um retângulo magenta e a faixa é verde.
+  YouTube local (`tests/extension/watch-fake.ts`). O mesmo no Chrome comum, o das pessoas, no Linux (158) e no macOS (159), e no
+  Edge 159 no Windows. Os números da tabela valem para os dois navegadores de cada sistema, salvo onde ela diz outra coisa. A
+  prova é a tela: o vídeo é um retângulo magenta e a faixa é verde.
 - **PC Linux com IP residencial:** o mesmo, sob Xvfb com openbox, e mais o YouTube e o yt-dlp de verdade, sem conta.
 
 ## Tabela
@@ -15,10 +16,10 @@ e a janela `src-tauri/examples/attach_gate`. Só vale como medido o que tem núm
 | 1 e 2. O `fetch` do service worker chega à porta local sem pedir permissão | sim | sim | sim |
 | 2. O `fetch` de uma página é recusado (só o preflight sai) | sim | sim | sim |
 | 2. A página sabe se a janela dela está na frente | sim | sim | sim |
-| 3. Erro da posição do vídeo a 1× | 0 px | 0 px | 0 px |
-| 3. A 1,5× e a 2× | 1,5 px e 0 px | falta medir | falta medir (Retina) |
+| 3. Erro da posição do vídeo a 1× | 0 px | 0 px | 0 px ⁴ |
+| 3. A 1,5× e a 2× | 1,5 px e 0 px | 1,8 px a 1,5× (Edge: 0,5 px) ⁵ | falta medir (Retina) |
 | 3. Com a barra de favoritos | igual | igual | igual |
-| 4. Erro da faixa posta no lugar calculado | 0 px; 1 px a 1,5× | 0 px | 0 px |
+| 4. Erro da faixa posta no lugar calculado | 0 px; 1 px a 1,5× | 0 px; 2 px a 1,5× | 0 px ⁴ |
 | 4. O clique atravessa a faixa | sim ¹ | sim | sim |
 | 4. Em 3 s movendo a faixa, o navegador perde o foco | nunca | nunca | nunca |
 | 4. Em tela cheia | a faixa fica atrás do navegador ² | a faixa fica por cima | a faixa não aparece ³ |
@@ -26,10 +27,15 @@ e a janela `src-tauri/examples/attach_gate`. Só vale como medido o que tem núm
 ¹ No X11 o tao deixa a região de toque da janela com 1 × 1 px, não vazia. O teste aceita as duas.
 
 ² Sob o openbox, uma janela em tela cheia fica acima das "sempre no topo". Pela regra do plano (Global Constraints: fora de
-tela cheia, salvo onde o portão medir que a faixa aparece), a faixa vale em tela cheia só no Windows.
+tela cheia, salvo onde o portão medir que a faixa aparece), a faixa caberia em tela cheia só no Windows. A decisão do dono fala
+apenas do Mac: o Windows é pergunta aberta.
 
-³ Mesmo com `CanJoinAllSpaces` e `FullScreenAuxiliary`: a janela de um app comum, com ícone no Dock, não entra no espaço de tela
-cheia de outro app.
+³ Mesmo com `CanJoinAllSpaces` e `FullScreenAuxiliary` ligados na janela. A causa provável, não isolada aqui: o Linea é um app
+comum, com ícone no Dock, e a janela dele não entra no espaço de tela cheia de outro app.
+
+⁴ Num lugar só da tela: a do CI tem 1024 × 768 e os outros cinco não cabem.
+
+⁵ Com a escala pedida ao navegador por uma opção, não pelo sistema. Os 150 % do Windows de verdade faltam medir.
 
 ## Onde a página começa na janela
 
@@ -62,7 +68,8 @@ A da extensão antiga (sem a borda de baixo) erra 4 px a 1×, 5,5 a 1,5× e 8 a 
 - Um (em coreano) só tem legendas curadas em outras línguas.
 - Três dão dois arquivos (por exemplo `en` e `en-<id>`): a regra de escolha da Task 6 é necessária.
 - **Mediana de 3,33 s por download** (18 clipes, 3,05 a 4,18 s), com o PC com carga de 14 a 19 em 12 núcleos. Dela, 0,87 s é o
-  yt-dlp a abrir. A primeira leitura deu 4,25 s, ao mesmo tempo que uma compilação e outra medição na mesma máquina.
+  yt-dlp a abrir, já em memória; a primeira abertura do dia levou 4,2 s sozinha. A primeira leitura deu 4,25 s, ao mesmo tempo
+  que uma compilação e outra medição na mesma máquina.
 
 ## Como repetir
 

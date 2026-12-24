@@ -8,6 +8,9 @@
 // The gate's binaries come from that run (`gate-bin-macos`, with `gh`); the browser is a Chrome for Testing for the first
 // part and the Mac's own Chrome for the second, both with a new profile that goes at the end: no account, no history, and the
 // person's own Chrome is not touched. The Terminal needs the leave to record the screen, which macOS asks for the first time.
+// Before it: Linea's own window hidden (it is always on top, and would cover what is measured) and any music paused (the
+// second part reads what the system says plays). What the person's account changes (names in another language, no ads) is
+// not measured here.
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";

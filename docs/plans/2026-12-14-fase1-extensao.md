@@ -170,7 +170,7 @@ A tela lê `view.videoId !== null` como "é o player do Linea" (`App.svelte` em 
       - o sistema chega até 2 s depois do `mediaSession`. Então a aba casa também quando o sistema mostra o nome do vídeo com o anúncio já no ar, ou um dos dois últimos anúncios daquele vídeo com o vídeo já de volta;
       - a faixa que sai tem o nome do vídeo, sem o álbum nem a duração do anúncio.
     - Custo aceito: quem troca de vídeo no meio de um anúncio vê o nome do anúncio por até 2 s, como sem a extensão.
-- **O sistema à frente da aba** (`Ahead`, medido no e2e do Linux): o sistema troca de nome na hora, e a aba só no relatório seguinte. Sem cuidado, o começo de um anúncio seria outra faixa por meio segundo, e a letra sumiria e voltaria. Então a faixa fica como estava até a próxima palavra da aba que casava, por no máximo `AHEAD_MS = 700`. Só vale para outro nome vindo do mesmo programa; uma pausa, outro programa ou o fim aparecem na hora. A extensão manda um relatório na hora em que muda o vídeo, o anúncio, o nome da sessão ou tocar/pausar (olhados a cada 100 ms, como a geometria).
+- **O sistema à frente da aba** (`Ahead`, medido no e2e do Linux): o sistema troca de nome na hora, e a aba só no relatório seguinte. Sem cuidado, o começo de um anúncio seria outra faixa por meio segundo, e a letra sumiria e voltaria. Então a faixa fica como estava até a próxima palavra da aba que casava, por no máximo `AHEAD_MS = 700`. Uma busca ou uma pausa feita no Linea também chega primeiro ao sistema: até a palavra seguinte da aba vale o relógio do sistema, com o id da aba, senão a posição voltaria atrás. Outro programa ou o fim aparecem na hora. A extensão manda um relatório na hora em que muda o vídeo, o anúncio, o nome da sessão ou tocar/pausar (olhados a cada 100 ms, como a geometria) e em cada `seeked`.
 - **O mesmo vídeo com outro título é a mesma faixa** (hub): o `mediaSession` pode ter o título traduzido e o `videoDetails` o original (1 de 32 clipes, Task 1). Mesma fonte e mesmo `video_id` não recomeçam nada; o nome mostrado é o do momento.
 - **Troca de faixa x enriquecimento** (hub): mesma fonte (que não seja `linea:`) e mesma `identity()`, com o `video_id` passando de `None` para `Some` (ou o contrário), **não** é troca de faixa:
   - a letra e a capa ficam;
@@ -544,7 +544,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `a_busy_port_leaves_the_app_running`: com a porta ocupada, `start` dá `None`, e o `AppState` diz `port-busy`;
   - `the_allowlist_has_the_manifest_key_id`: `extension_id_from_key(<key do manifesto>)` está em `EXTENSION_ORIGINS`. Conferido contra o id que o Chrome mostra na Task 1;
   - `the_control_route_feeds_the_same_cell` (`control/mod.rs`);
-  - `window_reports_its_physical_position` (`control/mod.rs`): o `GET window` tem `x`, `y`, `outerWidth`, `outerHeight` e `scaleFactor`, e `width`/`height` não mudam;
+  - `the_window_says_where_it_is_on_the_screen` (`tests/e2e/extension.e2e.test.ts`, porque precisa de uma janela de verdade): o `GET window` tem `x`, `y`, `outerWidth`, `outerHeight` e `scaleFactor`, e `width`/`height` não mudam;
   - `a_browser_video_id_is_not_the_players` (`state.test.ts`): com `source` do navegador, `view.videoId` é `null`, o `trackKey` não muda quando o id chega e o `transportPlaying` segue o relógio; com `linea:youtube`, tudo como hoje;
   - `linea-ctl.test.ts`: os pedidos dos dois subcomandos novos.
 - [ ] **Step 2:** falham.
