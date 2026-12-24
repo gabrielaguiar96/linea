@@ -218,8 +218,10 @@
     border-radius: var(--btn-radius);
     color: var(--btn-color);
     background: transparent;
-    font: 600 12px/1 inherit;
     font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1;
     cursor: pointer;
   }
   .view.lit {

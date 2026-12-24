@@ -15,11 +15,11 @@
 //
 // On a Mac someone is using, LINEA_BACKGROUND=1 needs no such permission: the control build runs out of sight
 // (src-tauri/src/control/background.rs: transparent, never the active app, never the person's mouse), with
-// a fake player (LINEA_YT_FAKE=1, or a local LINEA_YTMUSIC_URL: no sound) and no system player, and scripts/macos/watch-app.m watches the
+// a local page (LINEA_YTMUSIC_URL: no sound) and no system player, and scripts/macos/watch-app.m watches the
 // whole run. Seen or in front even once, or with the watch itself dead, the app and the command are killed at once
 // and the run fails with exit 4.
 // Env: LINEA_CONTROL_PORT (default 17900); LINEA_LRCLIB_URL, LINEA_NETEASE_URL, LINEA_INNERTUBE_URL
-// LINEA_YTMUSIC_URL and LINEA_YT_FAKE reach the app as given; LINEA_ITUNES_URL (the covers) too, and
+// and LINEA_YTMUSIC_URL reach the app as given; LINEA_ITUNES_URL (the covers) too, and
 // it defaults to LINEA_LRCLIB_URL, whose fake answers the cover searches as well. The command gets LINEA_APP_PID,
 // LINEA_CACHE_DIR, LINEA_CONFIG_DIR and LINEA_APP_BIN (the whole path, whatever was given); all it started ends with it.
 // LINEA_APP_BIN runs that binary instead of target/debug/linea (a CI artifact on a machine outside CI).
@@ -184,9 +184,9 @@ const log = join(cache, "app.log");
 /** The covers: the lyrics fake is the iTunes too (tests/media/lrclib-fake.ts), unless told otherwise. */
 const itunes = process.env.LINEA_ITUNES_URL ?? process.env.LINEA_LRCLIB_URL;
 const env: Record<string, string | undefined> = { ...process.env, LINEA_CONTROL_PORT: port, LINEA_CACHE_DIR: cache, LINEA_CONFIG_DIR: config, LINEA_SYNC_OFFLINE: offline, ...(itunes ? { LINEA_ITUNES_URL: itunes } : {}) };
-// Linea opens on its Home, and the page that fills it is the real YouTube Music unless one of its fakes is named. Only the
-// real-YouTube e2e goes there.
-if (offline === "1" && ytmusic === null) env.LINEA_YT_FAKE = "1";
+// Linea opens on its Home, and the page that fills it is the real YouTube Music unless another is named. Only the
+// real-YouTube e2e goes there: a run that names none gets an address where nothing answers.
+if (offline === "1" && ytmusic === null) env.LINEA_YTMUSIC_URL = "http://127.0.0.1:17999";
 if (background) {
   // The system source would steer what the person is listening to.
   delete env.LINEA_MEDIAREMOTE_DIR;

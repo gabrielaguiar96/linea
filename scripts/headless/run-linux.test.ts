@@ -42,10 +42,10 @@ describe.skipIf(process.platform !== "linux")("run-linux.sh", () => {
   });
 
   test("the_page_that_fills_the_home_is_never_the_real_one_in_a_test", () => {
-    const fake = (more: Record<string, string>) => runs('echo "$LINEA_YT_FAKE"', more).out;
-    expect(fake({})).toBe("1");
-    expect(fake({ LINEA_YTMUSIC_URL: "http://127.0.0.1:17915" })).toBe("");
-    expect(fake({ LINEA_SYNC_OFFLINE: "0" })).toBe("");
+    const page = (more: Record<string, string>) => runs('echo "$LINEA_YTMUSIC_URL"', more).out;
+    expect(page({})).toBe("http://127.0.0.1:17999"); // nothing answers there
+    expect(page({ LINEA_YTMUSIC_URL: "http://127.0.0.1:17915" })).toBe("http://127.0.0.1:17915");
+    expect(page({ LINEA_SYNC_OFFLINE: "0" })).toBe("");
   });
 
   test("the_apps_whole_log_is_kept_when_the_run_fails_or_is_asked_to", () => {
