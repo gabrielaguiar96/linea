@@ -1,0 +1,84 @@
+import { describe, expect, test } from "bun:test";
+import { type Followed, NOW_UNDER, follower, nowScrollTop } from "./queueFollow";
+
+/** Rows of 68 px under headings of 31, in a list 400 px tall: `played` rows above the one that plays, `next` after it. */
+function list(played: number, next: number, clientHeight = 400) {
+  const at = { played, next, clientHeight, top: 0 };
+  const heading = 31;
+  const row = 68;
+  const node: Followed = {
+    get scrollTop() {
+      return at.top;
+    },
+    set scrollTop(top) {
+      at.top = Math.max(0, Math.min(top, node.scrollHeight - at.clientHeight));
+    },
+    get clientHeight() {
+      return at.clientHeight;
+    },
+    get scrollHeight() {
+      return Math.max(at.clientHeight, node.nowTop! + heading + row + heading + at.next * row);
+    },
+    get nowTop() {
+      return at.played === 0 ? 0 : heading + at.played * row;
+    },
+  };
+  return { at, node };
+}
+
+describe("the queue follows what plays", () => {
+  test("it_opens_at_the_song_that_plays_under_the_fade", () => {
+    const { at, node } = list(18, 55);
+    follower(node).place();
+    expect(at.top).toBe(31 + 18 * 68 - NOW_UNDER);
+  });
+
+  test("with_nothing_played_it_stands_at_the_top_and_near_the_end_at_its_end", () => {
+    expect(nowScrollTop(0, 400, 2000)).toBe(0);
+    expect(nowScrollTop(1255, 400, 1385)).toBe(985);
+    expect(nowScrollTop(99, 400, 300)).toBe(0);
+  });
+
+  test("the_next_song_takes_the_same_place", () => {
+    const { at, node } = list(3, 20);
+    const follow = follower(node);
+    follow.place();
+    follow.scrolled(); // its own scroll
+    at.played = 4;
+    at.next = 19;
+    follow.place();
+    expect(at.top).toBe(node.nowTop! - NOW_UNDER);
+  });
+
+  test("a_list_the_person_scrolled_stays_theirs_until_they_come_back", () => {
+    const { at, node } = list(3, 20);
+    const follow = follower(node);
+    follow.place();
+    node.scrollTop = 600;
+    follow.scrolled();
+    at.played = 4;
+    at.next = 19;
+    follow.place();
+    expect(at.top).toBe(600);
+    node.scrollTop = node.nowTop! - NOW_UNDER;
+    follow.scrolled();
+    at.played = 5;
+    at.next = 18;
+    follow.place();
+    expect(at.top).toBe(node.nowTop! - NOW_UNDER);
+  });
+
+  test("at_the_end_of_the_queue_songs_that_arrive_or_a_smaller_window_let_it_go_up_to_the_top", () => {
+    const { at, node } = list(10, 0);
+    const follow = follower(node);
+    follow.place();
+    follow.scrolled();
+    expect(at.top).toBe(node.scrollHeight - 400);
+    at.next = 30;
+    follow.place();
+    expect(at.top).toBe(node.nowTop! - NOW_UNDER);
+    at.clientHeight = 200;
+    follow.place();
+    expect(at.top).toBe(node.nowTop! - NOW_UNDER);
+  });
+});

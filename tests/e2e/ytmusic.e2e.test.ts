@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
 import { besideHeight } from "../../src/player/layout";
 import { QUEUE_ROW } from "../../src/player/queue";
+import { NOW_UNDER } from "../../src/player/queueFollow";
 import { STRINGS } from "../../src/lib/i18n";
 import { startLrclibFake } from "../media/lrclib-fake";
 import { startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
@@ -1225,6 +1226,45 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       }
     }
     await ctlOk("click", "[data-player-tab=search]"); // closed, as it was found
+  }, TEST_LIMIT);
+
+  test("the_queue_opens_at_the_song_that_plays_and_goes_with_it_until_it_is_scrolled", async () => {
+    await reset();
+    const ids = Array.from({ length: 24 }, (_, index) => (index % 2 === 0 ? "lineasong01" : "lineasong02"));
+    for (const id of ids) {
+      const { title, channel, durationS } = PAGE_CATALOG.videos.find((v) => v.videoId === id)!;
+      await ctlOk("player", "add", "--id", id, "--title", title, "--channel", channel, "--duration", String(durationS * 1000));
+    }
+    await ctlOk("player", "play", "6");
+    expect(await playerIs("playing", "lineasong01")).toBe(true);
+    await ctlOk("action", "pause");
+    await ctlOk("click", "[data-action=twoColumns]");
+    expect(await until(async () => ["wide", "youtube"].includes((await surface()) ?? "") && (await settled()))).toBe(true);
+    /** How far under the list's top "Now playing" is, the row in it, and where the list stands. */
+    const now = async () =>
+      JSON.parse(
+        await evaluate(
+          "(() => { const list = document.querySelector('.queue'); const now = list?.querySelector('[data-queue-section=now]'); return now ? JSON.stringify({ under: Math.round(now.getBoundingClientRect().top - list.getBoundingClientRect().top), index: Number(now.querySelector('[data-queue-index]').dataset.queueIndex), at: list.scrollTop }) : 'null'; })()",
+        ),
+      ) as { under: number; index: number; at: number } | null;
+    const nowIs = (index: number) => until(async () => { const seen = await now(); return seen?.index === index && seen.under === NOW_UNDER; });
+    await ctlOk("click", "[data-player-tab=queue]");
+    expect(await nowIs(6)).toBe(true);
+    await shot("queue-at-now");
+    // The next song takes that place.
+    await ctlOk("player", "play", "7");
+    expect(await nowIs(7)).toBe(true);
+    // Scrolled to the first ones played, the list is the person's: the next song does not take it away.
+    await evaluate("(() => { document.querySelector('.queue').scrollTop = 0; return 'up'; })()");
+    await Bun.sleep(300);
+    await ctlOk("player", "play", "8");
+    expect(await until(async () => (await now())?.index === 8)).toBe(true);
+    expect((await now())!.at).toBe(0);
+    // Opened again, it is at the song that plays.
+    await ctlOk("click", "[data-player-tab=queue]");
+    await ctlOk("click", "[data-player-tab=queue]");
+    expect(await nowIs(8)).toBe(true);
+    await ctlOk("click", "[data-player-tab=queue]"); // closed, as it was found
   }, TEST_LIMIT);
 
   test("the_queue_goes_on_with_similar_songs", async () => {
