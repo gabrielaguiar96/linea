@@ -7,14 +7,21 @@ export type Frame = [at: number, y: number, lit: number, before: number];
 /** The change, from the last frame before it on. */
 export type Step = { frames: Frame[]; from: string; to: string; /** How the page went (`data-step`): `slid`, or why not. */ went: string };
 
-/** Fixes the motion the page is asked for, whatever the machine's own preference (GitHub's Macs ask for less); answers
- *  with the machine's. `null` gives it back. */
+/** Fixes the motion the page is asked for, in its code and in its styles, whatever the machine's own preference (GitHub's
+ *  Macs ask for less); answers with the machine's. `null` gives it back. */
 export const preferMotion = (evaluate: (expression: string) => Promise<string>, motion: "full" | "reduced" | null) =>
   evaluate(`(() => {
     const own = window.__lineaMatch ??= window.matchMedia.bind(window);
     window.matchMedia = ${motion === null} ? own : (query) => query.includes('prefers-reduced-motion')
       ? { matches: ${motion === "reduced"} === query.includes('reduce)'), media: query, addEventListener() {}, removeEventListener() {} }
       : own(query);
+    const queries = window.__lineaQueries ??= (() => {
+      const found = [];
+      const look = (rules) => { for (const rule of rules) { if (rule.media?.mediaText.includes('prefers-reduced-motion')) found.push([rule, rule.media.mediaText]); if (rule.cssRules) look(rule.cssRules); } };
+      for (const sheet of document.styleSheets) look(sheet.cssRules);
+      return found;
+    })();
+    for (const [rule, text] of queries) rule.media.mediaText = ${motion === null} ? text : ${motion === "reduced"} === text.includes('reduce)') ? 'all' : 'not all';
     return own('(prefers-reduced-motion: reduce)').matches ? 'reduced' : 'full';
   })()`);
 
@@ -84,12 +91,14 @@ export function twoMovements(step: Step): string[] {
   return wrong;
 }
 
-/** How the text at the top of the lyrics is drawn in one frame: the most its alpha changes from one pixel to the next,
- *  how strong it is right where the top (or a clip) cuts it, and the most any row cut there shows. */
-export type Top = { at: number; jump: number; edge: number; crumb: number };
+/** How the text at the top of the lyrics is drawn in one frame, by the mask alone (however dim a line is, its cut is as
+ *  hard): the most it changes from one pixel of a row to the next, how strong it is right where the top (or a clip) cuts
+ *  a row, and the most any row cut there shows. `band`: how much of the top is not drawn, the pill's; `fade`: how long the
+ *  fade under it is. */
+export type Top = { at: number; jump: number; edge: number; crumb: number; band: number; fade: number };
 
 /** Notes `Top` at every frame, from now until `ms` after the next change of line, off what the page really draws: the
- *  mask, each line's alpha and visibility, and any clip on it. A row's ink is its line box less the air of its type. */
+ *  mask, each line's visibility, and any clip on it. A row's ink is its line box less the air of its type. */
 const NOTE_TOP = (ms: number) => `(() => {
   const scroller = document.querySelector('[data-lyrics-scroller]');
   const active = () => scroller.querySelector('[data-active="true"]')?.dataset.line;
@@ -112,6 +121,7 @@ const NOTE_TOP = (ms: number) => `(() => {
     };
   };
   const frame = () => {
+    const band = Number(scroller.dataset.edge);
     const box = scroller.getBoundingClientRect();
     const alpha = mask();
     let [jump, edge, crumb] = [0, 0, 0];
@@ -119,9 +129,8 @@ const NOTE_TOP = (ms: number) => `(() => {
       const css = getComputedStyle(line);
       const own = line.getBoundingClientRect();
       if (css.visibility !== 'visible' || own.bottom < box.top || own.top > box.top + box.height / 2) continue;
-      const shown = Number(css.getPropertyValue('--dim')) * Number(css.opacity);
       const clip = /^inset\\((-?[\\d.]+)px/.exec(css.clipPath);
-      const cut = Math.max(0, clip ? own.top + Number(clip[1]) - box.top : 0);
+      const cut = Math.max(band, clip ? own.top + Number(clip[1]) - box.top : 0);
       const range = document.createRange();
       range.selectNodeContents(line);
       const height = parseFloat(css.lineHeight);
@@ -129,13 +138,12 @@ const NOTE_TOP = (ms: number) => `(() => {
         const middle = (row.top + row.bottom) / 2 - box.top;
         const [top, bottom] = [middle - 0.33 * height, middle + 0.33 * height];
         if (bottom <= cut || top >= box.height / 2) continue;
-        const at = (y) => alpha(y) * shown;
         const first = Math.max(top, cut);
-        if (top < cut) { edge = Math.max(edge, at(cut)); crumb = Math.max(crumb, at(bottom)); }
-        for (let y = first; y + 1 <= bottom; y++) jump = Math.max(jump, Math.abs(at(y + 1) - at(y)));
+        if (top < cut) { edge = Math.max(edge, alpha(cut)); crumb = Math.max(crumb, alpha(bottom)); }
+        for (let y = first; y + 1 <= bottom; y++) jump = Math.max(jump, Math.abs(alpha(y + 1) - alpha(y)));
       }
     }
-    seen.push({ at: performance.now() - start, jump, edge, crumb });
+    seen.push({ at: performance.now() - start, jump, edge, crumb, band, fade: Number(scroller.dataset.fadeTop) });
     if (until === Infinity && active() !== from) until = performance.now() + ${ms};
     if (performance.now() < until) requestAnimationFrame(frame); else window.__lineaTop = seen;
   };
@@ -143,9 +151,10 @@ const NOTE_TOP = (ms: number) => `(() => {
   return '';
 })()`;
 
-/** The top of the lyrics at every frame from now to the end of the next change of line. */
-export async function nextTop(evaluate: (expression: string) => Promise<string>): Promise<Top[]> {
+/** The top of the lyrics at every frame from now to the end of the next change of line, which `change` brings (or the music). */
+export async function nextTop(evaluate: (expression: string) => Promise<string>, change: () => Promise<unknown> = async () => {}): Promise<Top[]> {
   await evaluate(NOTE_TOP(LINE_STEP.durationS * 1_000 + 200));
+  await change();
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
     const top = JSON.parse((await evaluate("JSON.stringify(window.__lineaTop ?? null)")) || "null") as Top[] | null;

@@ -29,3 +29,29 @@ export function cornerAt(window: Placed, area: Placed, platform: string): { x: n
   const logical = platform === "win32" ? window.scale : 1;
   return { x: Math.floor((a.x + a.width - w.width) / logical), y: Math.floor((a.y + a.height - w.height) / logical) };
 }
+
+type Evaluate = (expression: string) => Promise<string>;
+
+/** What the app answers a command of its own, through the page (`invoke`). */
+export async function invoked<T>(evaluate: Evaluate, command: string, args: Record<string, unknown> = {}): Promise<T> {
+  await evaluate(`(() => { window.__lineaAnswer = ''; window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}).then((value) => { window.__lineaAnswer = JSON.stringify({ value }); }, (error) => { window.__lineaAnswer = JSON.stringify({ error: String(error) }); }); return 'asked'; })()`);
+  const deadline = Date.now() + 20_000;
+  let said = "";
+  while ((said = await evaluate("window.__lineaAnswer")) === "") {
+    if (Date.now() > deadline) throw new Error(`${command}: no answer`);
+    await Bun.sleep(20);
+  }
+  const answer = JSON.parse(said) as { value?: T; error?: string };
+  if (answer.error !== undefined) throw new Error(`${command}: ${answer.error}`);
+  return answer.value as T;
+}
+
+/** The window and its screen's work area, each as tao gives it, with its own scale. */
+export async function placedOnScreen(evaluate: Evaluate): Promise<{ window: Placed; area: Placed }> {
+  const label = { label: "main" };
+  const at = await invoked<{ x: number; y: number }>(evaluate, "plugin:window|outer_position", label);
+  const size = await invoked<{ width: number; height: number }>(evaluate, "plugin:window|outer_size", label);
+  const scale = await invoked<number>(evaluate, "plugin:window|scale_factor", label);
+  const monitor = await invoked<{ scaleFactor: number; workArea: { position: { x: number; y: number }; size: { width: number; height: number } } }>(evaluate, "plugin:window|current_monitor", label);
+  return { window: { ...at, ...size, scale }, area: { ...monitor.workArea.position, ...monitor.workArea.size, scale: monitor.scaleFactor } };
+}
