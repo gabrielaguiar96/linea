@@ -4,6 +4,7 @@
   import LyricLines from "../lib/LyricLines.svelte";
   import { PILL } from "../lib/look";
   import type { AnchorEdge } from "../lib/playingLayout";
+  import { NO_STAGE, type Stage } from "../lib/lineStep";
   import type { LyricsPhase, NoLyricsCause } from "../lib/lyricsPhase";
   import type { QueueItem, QueueOp } from "../lib/state";
   import StateMessage from "../lib/StateMessage.svelte";
@@ -36,7 +37,7 @@
     anchor,
     anchorEdge = "middle",
     pillTop = PILL.top,
-    seeks = 0,
+    stage = NO_STAGE,
     retrying = false,
     queue,
     current,
@@ -61,8 +62,8 @@
     anchorEdge?: AnchorEdge;
     /** The pill's top in its band (`pillTopOf`). */
     pillTop?: number;
-    /** `LyricLines`' `seeks`. */
-    seeks?: number;
+    /** `LyricLines`' `stage`. */
+    stage?: Stage;
     /** "Try again" is running. */
     retrying?: boolean;
     /** Linea's queue, for what comes next when there are no lyrics. */
@@ -80,7 +81,7 @@
 
 <div class="pl">
   {#if lines.length > 0}
-    <LyricLines {lines} {currentLineId} {synced} {positionMs} {calibrationOffsetMs} {fontPx} {padX} {anchor} {anchorEdge} fillAbove {pill} {pillTop} {seeks} reserveBand drag={false} />
+    <LyricLines {lines} {currentLineId} {synced} {positionMs} {calibrationOffsetMs} {fontPx} {padX} {anchor} {anchorEdge} fillAbove {pill} {pillTop} {stage} reserveBand drag={false} />
   {:else if phase === "resolving"}
     <StateMessage spinner title={t("loadingLyrics")} size="panel" />
   {:else if phase === "none" && cause === "stalled"}

@@ -8,7 +8,7 @@ describe("the step from one line to the next", () => {
   });
 
   test("the_line_beside_comes_with_a_slide_whatever_the_clock_did", () => {
-    const change = { from: 4, to: 5, sought: false, unseen: false, reduced: false };
+    const change = { from: 4, to: 5, sought: false, byHand: false, hidden: false, reduced: false };
     expect(straight(change)).toBeNull();
     // The clock put right may take it back.
     expect(straight({ ...change, to: 3 })).toBeNull();
@@ -17,11 +17,12 @@ describe("the step from one line to the next", () => {
   });
 
   test("a_jump_goes_straight_there_and_says_why", () => {
-    const change = { from: 4, to: 5, sought: false, unseen: false, reduced: false };
+    const change = { from: 4, to: 5, sought: false, byHand: false, hidden: false, reduced: false };
     expect(straight({ ...change, from: null })).toBe("first");
     expect(straight({ ...change, to: 9 })).toBe("lines");
     expect(straight({ ...change, sought: true })).toBe("seek");
-    expect(straight({ ...change, unseen: true })).toBe("hidden");
+    expect(straight({ ...change, byHand: true })).toBe("hand");
+    expect(straight({ ...change, hidden: true })).toBe("hidden");
     expect(straight({ ...change, reduced: true })).toBe("reduced-motion");
   });
 

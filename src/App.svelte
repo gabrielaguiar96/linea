@@ -4,7 +4,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { LogicalSize, getCurrentWindow } from "@tauri-apps/api/window";
-  import { onMount, tick } from "svelte";
+  import { flushSync, onMount, tick } from "svelte";
   import DockBar from "./lib/DockBar.svelte";
   import FloatingPanel from "./lib/FloatingPanel.svelte";
   import IdleScreen from "./lib/IdleScreen.svelte";
@@ -20,6 +20,7 @@
   import { type Hold, armHold, consumeHold, seekArrived } from "./lib/hold";
   import { retryLyrics, retryShown } from "./lib/retry";
   import { instrumentalDisplayLines, instrumentalEndsAtMs, type LyricLine } from "./lib/instrumental";
+  import type { Stage } from "./lib/lineStep";
   import { interpolatedPositionMs } from "./lib/playhead";
   import { type Stamp, stamped } from "./lib/stamp";
   import { applyState, clockInput, initialView, type QueueOp, type SearchResult, trackKey, transportPlaying, type WirePlayer, type WireState } from "./lib/state";
@@ -64,6 +65,12 @@
   /** The saved settings and the first state have arrived (`openFirst`): before that a locked bar reads as unlocked
    *  and a track as none, so nothing is drawn and the mini-player's rule decides nothing (`compactFor`). */
   let settingsLoaded = $state(false);
+  /** The window is on screen, with its first screen at its size: only `openFirst` sizes it before that. */
+  let opened = $state(false);
+  /** The last state that came while it opens: `openFirst` takes it when it can still size the window for it. */
+  let held: WireState | null = null;
+  /** Nobody can see the window. */
+  let hidden = $state(document.hidden);
   /** After a seek, show the target until the player reports it (or a few reports pass). */
   let seekHold = $state<Hold<number> | null>(null);
   /** After play/pause, show the asked state until the player reports it: the state arrives at 4 Hz,
@@ -147,8 +154,11 @@
   /** The lines' auxiliary lines (the romanization and the translation, plan 6): only the gallery's for now. */
   const aux = $derived(fixture?.aux ?? null);
 
-  /** The person's own jumps in this window: the lyrics go straight to where one lands (`LyricLines`). */
+  /** The person's own jumps in this window: the lyrics go straight to where one lands. */
   let seeks = $state(0);
+  const track = $derived(fixture ? "" : trackKey(view));
+  /** What the lyrics' change of line depends on that only this window knows (`straight`). */
+  const stage = $derived<Stage>({ track, seeks, hidden });
   /** Bumped at every action: a refusal only clears the holds of the action it answers. */
   let actionGeneration = 0;
   function clearHolds() {
@@ -164,7 +174,10 @@
     if (request.action === "seek" && request.positionMs !== undefined) {
       seeks++;
       seekHold = armHold(request.positionMs);
-      seekShownAt = { positionMs: request.positionMs, atMs: Date.now() };
+      // From this very moment: with the clock's last frame, a little before it, a seek to a line's start showed the
+      // line before for a frame.
+      now = Date.now();
+      seekShownAt = { positionMs: request.positionMs, atMs: now };
     }
     const generation = ++actionGeneration;
     void invoke<boolean>("control_media", { action: request.action, positionMs: request.positionMs }).then((applied) => {
@@ -278,34 +291,35 @@
     );
   }
 
+  /** The window made the mini-player of `screen`, `height` tall, or given back the size from before it. */
+  async function settleCompact(compact: boolean, screen: string, height: number) {
+    if (compact) {
+      // The mode was entered while this waited its turn: its window is not the mini-player's.
+      if (surface === "youtube") return;
+      const from = compactApplied;
+      const to = { ...compactTarget(), height };
+      compactScreen = screen;
+      if (from !== null && from.width === to.width && from.height === to.height) return;
+      // The size to give back is the one before the mini-player, never one of its own.
+      if (from === null) sizeBeforeCompact = placeOf(await windowNow());
+      compactApplied = to;
+      await fixCompact(from, to);
+    } else if (compactApplied !== null) {
+      const restore = restoreStillValid(placeOf(await windowNow()), compactApplied) && !settings.dockLocked ? sizeBeforeCompact : null;
+      compactApplied = null;
+      await unfix();
+      if (restore) await resize(restore);
+    }
+  }
+
   $effect(() => {
-    if (fixture) return;
+    if (fixture || !opened) return;
     // The YouTube mode has its own size and minimum: the mini-player rule stays out of it.
     const compact = compactFor(surface, lyricsPhase, settingsLoaded);
     if (compact === null) return;
     const height = compactHeight;
     const screen = surface;
-    const timer = setTimeout(() => {
-      inWindow(async () => {
-        if (compact) {
-          // The mode was entered while this waited its turn: its window is not the mini-player's.
-          if (surface === "youtube") return;
-          const from = compactApplied;
-          const to = { ...compactTarget(), height };
-          compactScreen = screen;
-          if (from !== null && from.width === to.width && from.height === to.height) return;
-          // The size to give back is the one before the mini-player, never one of its own.
-          if (from === null) sizeBeforeCompact = placeOf(await windowNow());
-          compactApplied = to;
-          await fixCompact(from, to);
-        } else if (!compact && compactApplied !== null) {
-          const restore = restoreStillValid(placeOf(await windowNow()), compactApplied) && !settings.dockLocked ? sizeBeforeCompact : null;
-          compactApplied = null;
-          await unfix();
-          if (restore) await resize(restore);
-        }
-      });
-    }, compact && compactApplied !== null && compactScreen === screen ? 0 : COMPACT_DEBOUNCE_MS);
+    const timer = setTimeout(() => inWindow(() => settleCompact(compact, screen, height)), compact && compactApplied !== null && compactScreen === screen ? 0 : COMPACT_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   });
 
@@ -341,21 +355,18 @@
     back = null;
     await setMinSize(WINDOW_MIN_SIZE);
     if (compact === null) return resize(before);
-    await enterCompact(before, compact);
-  }
-
-  /** The mini-player at `to`, from a free window that comes back at `before`. */
-  async function enterCompact(before: Size, to: Size) {
     sizeBeforeCompact = before;
-    compactApplied = to;
+    compactApplied = compact;
     compactScreen = surface;
-    await fixCompact(null, to);
+    await fixCompact(null, compact);
   }
 
   /** The window's first turn, while it is still hidden (Rust `opening.rs`): the first screen is whatever `surface`
    *  says of the first state worth deciding from, the window takes that screen's size at once (no track before it,
-   *  so no debounce), and only then is it shown. Nothing here waits for a frame or a timer, which a hidden page may
-   *  not have. Whatever fails, the window is shown. */
+   *  so no debounce), and only then is it shown. The states that come meanwhile are held: the last one is taken when the
+   *  window has its size, and sized for again when it asks for another. So the screen drawn and the size are always of
+   *  one state. Nothing here waits for a frame or a timer, which a hidden page may not have. Whatever fails, the window
+   *  is shown. */
   async function openFirst() {
     try {
       const [saved, first] = await Promise.all([
@@ -367,18 +378,34 @@
       const tall = placeOf(await windowNow());
       settings = saved;
       size = tall;
-      if (first !== null) onState(first);
+      held = first;
       settingsLoaded = true;
       // Closed as a bar: open as a bar, the YouTube mode's way back too.
       if (settings.dockLocked) await resize({ width: tall.width, height: DOCK_DEFAULT_HEIGHT });
-      if (surface === "youtube") await settleMode();
-      else if (compactFor(surface, lyricsPhase, settingsLoaded) === true) await enterCompact(tall, compactTarget());
-      size = placeOf(await windowNow());
-      await tick();
+      for (let sized = ""; ; ) {
+        takeHeld();
+        const compact = compactFor(surface, lyricsPhase, settingsLoaded) === true;
+        const asked = [surface === "youtube", compact, compact && compactHeight].join();
+        if (asked === sized) break;
+        sized = asked;
+        await settleMode();
+        if (surface !== "youtube") await settleCompact(compact, surface, compactHeight);
+        size = placeOf(await windowNow());
+        await tick();
+      }
     } finally {
       settingsLoaded = true;
-      await invoke("window_ready");
+      await invoke("window_ready").finally(() => {
+        opened = true;
+        takeHeld();
+      });
     }
+  }
+
+  function takeHeld() {
+    const last = held;
+    held = null;
+    if (last !== null) onState(last);
   }
 
   let lookAgain: ReturnType<typeof setTimeout> | undefined;
@@ -440,8 +467,7 @@
   }
 
   // The playhead's frame loop: only while visible and playing. Hidden or paused, nothing moves;
-  // back, one frame lands at once on the right spot (the position is read from absolute time).
-  let hidden = $state(document.hidden);
+  // back, it is on the right spot at once (`onVisibility`).
   const ticker = createTicker({
     request: (frame) => requestAnimationFrame(frame),
     cancel: (handle) => cancelAnimationFrame(handle as number),
@@ -455,15 +481,24 @@
       inWindow(openFirst);
     }
     const stop = fixture ? Promise.resolve(() => {}) : listen<WireState>("linea://state", (event) => {
-          // Before the first one worth deciding from, "no track" may only mean that it is not known yet.
-          if (settingsLoaded) onState(event.payload);
+          // Before the first one worth deciding from (`first_state`, `settingsLoaded`), "no track" may only mean that it is
+          // not known yet.
+          if (opened) onState(event.payload);
+          else if (settingsLoaded) held = event.payload;
         });
     const onResize = () => {
       size = { width: window.innerWidth, height: window.innerHeight };
       // Nothing to learn in the free regular window; during a drag it is looked at again already.
       if (!fixture && lookAgain === undefined && (back !== null || settings.dockLocked)) inWindow(look);
     };
-    const onVisibility = () => (hidden = document.hidden);
+    const onVisibility = () => {
+      // Back: what went by out of sight is caught up with before anyone sees it, still as hidden.
+      if (hidden && !document.hidden) {
+        now = Date.now();
+        flushSync();
+      }
+      hidden = document.hidden;
+    };
     window.addEventListener("resize", onResize);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
@@ -496,7 +531,7 @@
         phase: lyrics.phase,
         cause: lyrics.cause,
         pill: pillShown,
-        seeks,
+        stage,
       }}
       {durationMs}
       isPlaying={fixture?.youtube ? transportPlaying({ videoId: "", player, clock: null }) : playing}
@@ -583,7 +618,7 @@
             />
           {:else}
             <PlayingTwoCol
-              {seeks}
+              {stage}
               title={shown.title}
               artist={shown.artist}
               {hasTrack}

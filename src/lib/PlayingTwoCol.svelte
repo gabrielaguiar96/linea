@@ -9,6 +9,7 @@
   import { BOTTOM_BLOCK, LYRICS, PROGRESS, SWITCH_MS, WIDE_COVER, lyricFontPx, playingBackdrop } from "./look";
   import LyricLines from "./LyricLines.svelte";
   import LyricsStates from "./LyricsStates.svelte";
+  import { NO_STAGE, type Stage } from "./lineStep";
   import type { LyricsPhase } from "./lyricsPhase";
   import NowPlayingBlock from "./NowPlayingBlock.svelte";
   import { APPROXIMATE_CUE_MS } from "./playhead";
@@ -71,7 +72,7 @@
     lyricsPhase = "idle" as LyricsPhase,
     /** A busca de posição (o progresso e o toque na linha). AUSENTE = o progresso só mostra (R8). */
     onSeek,
-    seeks = 0,
+    stage = NO_STAGE,
     /** `isNavigatingTrack`: os pulos travam e esmaecem, sem sumir (R7). */
     skipDisabled = false,
   }: {
@@ -103,8 +104,8 @@
     onNext?: () => void;
     lyricsPhase?: LyricsPhase;
     onSeek?: (fraction: number) => void;
-    /** `LyricLines`' `seeks`. */
-    seeks?: number;
+    /** `LyricLines`' `stage`. */
+    stage?: Stage;
     skipDisabled?: boolean;
   } = $props();
 
@@ -233,7 +234,7 @@
               keepNext={lyricsEnd > 0}
               fillAbove={wide !== null}
               {aux}
-              {seeks}
+              {stage}
               onSeekLine={podeBuscarNaLinha ? buscarLinha : undefined}
             />
           {:else}

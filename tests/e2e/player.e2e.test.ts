@@ -41,7 +41,7 @@ import { type Pill, PILL_PROBE, clear } from "./pill-probe";
 import { RECORDER, type Resize, between, resizes, windowIsWith } from "./resize-recorder";
 import { CATALOG, startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
 import { okWith } from "./ctl-ok";
-import { type Placed, cornerAt, insets } from "./screen-place";
+import { cornerAt, insets, invoked as invokedIn, placedOnScreen } from "./screen-place";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
 const ctl = (...argv: string[]) => run(argv, { port });
@@ -209,24 +209,12 @@ async function laidOutAt(size: { width: number; height: number }): Promise<boole
 /** The window at `size`, without asking for it (`windowIsWith`). */
 const windowIs = windowIsWith(until, windowInfo);
 
-/** What the app answers a command of its own, through the page (`invoke`). */
-async function invoked<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
-  await evaluate(`(() => { window.__lineaAnswer = ''; window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}).then((value) => { window.__lineaAnswer = JSON.stringify({ value }); }, (error) => { window.__lineaAnswer = JSON.stringify({ error: String(error) }); }); return 'asked'; })()`);
-  let answer: { value?: T; error?: string } = {};
-  expect(await until(async () => {
-    const said = await evaluate("window.__lineaAnswer");
-    if (said === "") return false;
-    answer = JSON.parse(said);
-    return true;
-  })).toBe(true);
-  if (answer.error !== undefined) throw new Error(`${command}: ${answer.error}`);
-  return answer.value as T;
-}
+const invoked = <T>(command: string, args: Record<string, unknown> = {}) => invokedIn<T>(evaluate, command, args);
 
 /** The biggest window the screen holds, in whole pixels of the page. Read as the test's own: the app's `window_now`
  *  tells of a drag only once. */
 async function screenRoom(): Promise<{ width: number; height: number }> {
-  const { window, area } = await placedOnScreen();
+  const { window, area } = await placedOnScreen(evaluate);
   // Windows lays its screens out in real pixels, over the window's own scale in the page.
   const scale = process.platform === "win32" ? window.scale : area.scale;
   return { width: Math.floor(area.width / scale), height: Math.floor(area.height / scale) };
@@ -239,19 +227,9 @@ async function fitReport(from: number): Promise<string> {
   return JSON.stringify({ window: await windowInfo(), events: between(await resizes(evaluate), from), asks });
 }
 
-/** The window and its screen's work area, each as tao gives it, with its own scale (`screen-place.ts`). */
-async function placedOnScreen(): Promise<{ window: Placed; area: Placed }> {
-  const label = { label: "main" };
-  const at = await invoked<{ x: number; y: number }>("plugin:window|outer_position", label);
-  const size = await invoked<{ width: number; height: number }>("plugin:window|outer_size", label);
-  const scale = await invoked<number>("plugin:window|scale_factor", label);
-  const monitor = await invoked<{ scaleFactor: number; workArea: { position: { x: number; y: number }; size: { width: number; height: number } } }>("plugin:window|current_monitor", label);
-  return { window: { ...at, ...size, scale }, area: { ...monitor.workArea.position, ...monitor.workArea.size, scale: monitor.scaleFactor } };
-}
-
 /** How far each side of the window is inside the work area, in the desktop's own units. */
 async function onScreen(): Promise<{ left: number; top: number; right: number; bottom: number }> {
-  const { window, area } = await placedOnScreen();
+  const { window, area } = await placedOnScreen(evaluate);
   return insets(window, area, process.platform);
 }
 
@@ -1021,8 +999,9 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     await reset();
     console.log(`MEASURE motion ${process.platform}: the machine asks for ${await preferMotion(evaluate, "full")}`);
     await systemColumn();
-    /** From the third line on the list moves (`leadBlank`). */
-    const further = (text: string) => until(async () => ((await state()).activeLine ?? -1) >= 1 && (await evaluate(lineOn(text))) === "true");
+    /** From the third line on the list moves (`leadBlank`): the page, not the app, is on the second one. The app may be
+     *  there first, and the step noted then was the one into it, for which the list has nowhere to go. */
+    const further = (text: string) => until(async () => (await evaluate(lineOn(text))) === "true" && Number(await evaluate("[...document.querySelectorAll('[data-line]')].findIndex((line) => line.dataset.active === 'true')")) >= 1);
     expect(await further("the cure line")).toBe(true);
     const column = await nextStep(evaluate);
     console.log(`MEASURE line step ${process.platform} column: ${saidStep(column)}`);
@@ -1045,6 +1024,28 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     console.log(`MEASURE top ${process.platform} YouTube mode: ${saidTop(top)}`);
     expect(cutAtTop(top)).toEqual([]);
     await preferMotion(evaluate, null);
+  }, TEST_LIMIT);
+
+  test("a_hidden_window_is_a_hidden_page", async () => {
+    await reset();
+    await systemColumn();
+    const page = (hidden: boolean) => until(async () => (await evaluate("String(document.hidden)")) === String(hidden), 5_000);
+    /** How many frames the page draws in a second. */
+    const frames = async () => {
+      await evaluate("(() => { window.__lineaFrames = 0; const frame = () => { window.__lineaFrames++; window.__lineaDraws = requestAnimationFrame(frame); }; frame(); return ''; })()");
+      await Bun.sleep(1_000);
+      return Number(await evaluate("(cancelAnimationFrame(window.__lineaDraws), String(window.__lineaFrames))"));
+    };
+    expect(await page(false)).toBe(true);
+    const seen = await frames();
+    await ctlOk("window", "--hide");
+    const hidden = await page(true);
+    const unseen = await frames();
+    console.log(`MEASURE hidden ${process.platform}: the page ${hidden ? "knows" : "does not know"}; ${seen} frames in a second on screen, ${unseen} hidden`);
+    expect(hidden).toBe(true);
+    await ctlOk("window", "--show");
+    expect(await page(false)).toBe(true);
+    expect(await frames()).toBeGreaterThan(unseen);
   }, TEST_LIMIT);
 
   test("an_ad_never_moves_the_active_line", async () => {
@@ -1571,7 +1572,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     // Nothing playing, in the bottom right corner, as the person leaves it.
     const idle = COMPACT_SIZES.idle;
     const corner = async () => {
-      const { window, area } = await placedOnScreen();
+      const { window, area } = await placedOnScreen(evaluate);
       const { x, y } = cornerAt(window, area, process.platform);
       await ctlOk("window", "--at", `${x},${y}`);
       // Moved: its sides by the work area's, give or take a rounded point (two pixels at 200%).
