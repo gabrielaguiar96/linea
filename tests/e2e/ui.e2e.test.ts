@@ -14,9 +14,12 @@ import { startLyricsFake } from "./lyrics-fake";
 import { SYNC_PILL_BAND } from "../../src/lib/syncPill";
 import { type Pill, PILL_PROBE, PILL_TEXT, clear } from "./pill-probe";
 import { RECORDER, between, resizes, windowIsWith } from "./resize-recorder";
+import { okWith } from "./ctl-ok";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
 const ctl = (...argv: string[]) => run(argv, { port });
+/** `ctl` that must work: a failure says the app's answer. */
+const ctlOk = okWith(ctl);
 type State = {
   nowPlaying: { title: string; playing: boolean } | null;
   lyrics: { status: string; document: { synced: boolean } | null; sync?: { status: string; reason?: string } | null };
@@ -53,7 +56,7 @@ const windowAt = (size: { width: number; height: number }) =>
   until(async () => {
     const now = await windowSize();
     if (now.width === size.width && now.height === size.height) return true;
-    expect((await ctl("window", "--size", `${size.width}x${size.height}`)).code).toBe(0);
+    await ctlOk("window", "--size", `${size.width}x${size.height}`);
     return false;
   });
 const COLUMN = { width: 600, height: 600 };
@@ -63,7 +66,7 @@ const activeLine = async () => /data-line="([^"]+)"[^>]*data-active="true"/.exec
 
 async function play(title: string, positionMs: number, status = "found") {
   await ctl("fake", "--title", title, "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", String(positionMs));
-  expect((await ctl("wait", "--state", status, "--timeout", String(HANG))).code).toBe(0);
+  await ctlOk("wait", "--state", status, "--timeout", String(HANG));
 }
 
 const playing = async () => (await state()).nowPlaying?.playing;
@@ -174,14 +177,14 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     await play("the cure", 60_000);
     // Asked after the track plays: run alone, the app opens on nothing playing, the fixed mini-player.
     expect(await windowAt({ width: 740, height: 560 })).toBe(true);
-    for (const size of ["740x560", "760x560", "740x560", "760x560"]) expect((await ctl("window", "--size", size)).code).toBe(0);
+    for (const size of ["740x560", "760x560", "740x560", "760x560"]) await ctlOk("window", "--size", size);
     expect(await surfaceIs("wide")).toBe(true);
     const transports = () => evaluate("String(document.querySelectorAll('[data-action=playPause]').length)");
     expect(await until(async () => (await transports()) === "1")).toBe(true);
     await Bun.sleep(500);
     expect(await transports()).toBe("1");
     const before = await playing();
-    expect((await ctl("click", "[data-action=playPause]")).code).toBe(0);
+    await ctlOk("click", "[data-action=playPause]");
     expect(await until(async () => (await playing()) !== before)).toBe(true);
   }, TEST_LIMIT);
 
@@ -196,52 +199,52 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
       ) as { bar: number[] | null; body: number[] | null; input: number[] | null };
     const overlaps = (a: number[], b: number[]) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
     for (const [size, surface] of [["420x640", "column"], ["820x480", "wide"]] as const) {
-      expect((await ctl("window", "--size", size)).code).toBe(0);
+      await ctlOk("window", "--size", size);
       expect(await surfaceIs(surface)).toBe(true);
       expect(await until(async () => {
         const { bar, body } = await rects();
         return bar !== null && body !== null && !overlaps(bar, body);
       })).toBe(true);
       // 🔍 opens the search in the lyrics' rectangle, under the bar (beside it in two columns).
-      expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+      await ctlOk("click", "[data-player-tab=search]");
       expect(await until(async () => {
         const { bar, body, input } = await rects();
         return bar !== null && body !== null && input !== null && !overlaps(bar, input) && input[0] >= body[0] - 1 && input[2] <= body[2] + 1;
       })).toBe(true);
       // Again: back to the lyrics.
-      expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+      await ctlOk("click", "[data-player-tab=search]");
       expect(await until(async () => (await rects()).input === null)).toBe(true);
       // ≡ opens Linea's queue in the same place, lit while it shows; again, back to the lyrics.
       const queueShown = () => evaluate("String(!!document.querySelector('.ptc__panel') && !!document.querySelector('[data-player-tab=queue][aria-selected=true]'))");
-      expect((await ctl("click", "[data-player-tab=queue]")).code).toBe(0);
+      await ctlOk("click", "[data-player-tab=queue]");
       expect(await until(async () => (await queueShown()) === "true")).toBe(true);
-      expect((await ctl("click", "[data-player-tab=queue]")).code).toBe(0);
+      await ctlOk("click", "[data-player-tab=queue]");
       expect(await until(async () => (await queueShown()) === "false")).toBe(true);
     }
     // ≡ and 🔍 are the bar's tabs: no ♫ (the window is the lyrics), and the key's ⚙ went with the key.
     expect(await evaluate("JSON.stringify([...document.querySelectorAll('[data-player-tab]')].map((e) => e.dataset.playerTab))")).toBe(JSON.stringify(["queue", "search"]));
     // The dock bar has no top bar.
-    expect((await ctl("window", "--size", "600x90")).code).toBe(0);
+    await ctlOk("window", "--size", "600x90");
     expect(await surfaceIs("bar")).toBe(true);
     expect((await rects()).bar).toBeNull();
-    expect((await ctl("window", "--size", "600x600")).code).toBe(0);
+    await ctlOk("window", "--size", "600x600");
     expect(await surfaceIs("column")).toBe(true);
   }, TEST_LIMIT);
 
   test("the search over the idle screen takes the idle text's place", async () => {
-    expect((await ctl("fake", "--clear")).code).toBe(0);
+    await ctlOk("fake", "--clear");
     expect(await surfaceIs("idle")).toBe(true);
     const shown = async () => {
       const html = await dom();
       return { idle: html.includes('data-action="openPlayer"'), search: html.includes("data-search-input") };
     };
     expect(await shown()).toEqual({ idle: true, search: false });
-    expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+    await ctlOk("click", "[data-player-tab=search]");
     expect(await until(async () => {
       const now = await shown();
       return now.search && !now.idle;
     })).toBe(true);
-    expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+    await ctlOk("click", "[data-player-tab=search]");
     expect(await until(async () => {
       const now = await shown();
       return now.idle && !now.search;
@@ -266,7 +269,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
   test("nothing_playing_is_the_mini_player_and_a_song_brings_the_size_back", async () => {
     await play("the cure", 60_000);
     expect(await windowAt(COLUMN)).toBe(true);
-    expect((await ctl("fake", "--clear")).code).toBe(0);
+    await ctlOk("fake", "--clear");
     expect(await windowIs(COMPACT_SIZES.idle)).toBe(true);
     expect(await surfaceIs("idle")).toBe(true);
     await play("the cure", 60_000);
@@ -277,27 +280,27 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
   test("a_panel_over_the_mini_player_has_room_and_a_song_still_brings_the_size_back", async () => {
     await play("the cure", 60_000);
     expect(await windowAt(COLUMN)).toBe(true);
-    expect((await ctl("fake", "--clear")).code).toBe(0);
+    await ctlOk("fake", "--clear");
     expect(await windowIs(COMPACT_SIZES.idle)).toBe(true);
     // The search and the queue need the height; closing them gives it back.
     for (const tab of ["search", "queue"]) {
-      expect((await ctl("click", `[data-player-tab=${tab}]`)).code).toBe(0);
+      await ctlOk("click", `[data-player-tab=${tab}]`);
       expect(await windowIs(COMPACT_SIZES.open)).toBe(true);
-      expect((await ctl("click", `[data-player-tab=${tab}]`)).code).toBe(0);
+      await ctlOk("click", `[data-player-tab=${tab}]`);
       expect(await windowIs(COMPACT_SIZES.idle)).toBe(true);
     }
     // A song that starts with the search open: the size from before the mini-player, not one of its own.
-    expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+    await ctlOk("click", "[data-player-tab=search]");
     expect(await windowIs(COMPACT_SIZES.open)).toBe(true);
     await play("the cure", 60_000);
     expect(await windowIs(COLUMN)).toBe(true);
-    expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+    await ctlOk("click", "[data-player-tab=search]");
     // Lyrics that are not there: the same, from its own height.
     await play("zzqx linea sem letra", 0, "not-found");
     expect(await windowIs(COMPACT_SIZES.nolyrics)).toBe(true);
-    expect((await ctl("click", "[data-player-tab=queue]")).code).toBe(0);
+    await ctlOk("click", "[data-player-tab=queue]");
     expect(await windowIs(COMPACT_SIZES.open)).toBe(true);
-    expect((await ctl("click", "[data-player-tab=queue]")).code).toBe(0);
+    await ctlOk("click", "[data-player-tab=queue]");
     expect(await windowIs(COMPACT_SIZES.nolyrics)).toBe(true);
     await play("the cure", 60_000);
     expect(await windowIs(COLUMN)).toBe(true);
@@ -315,13 +318,13 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     const pageNow = async () => Number(await evaluate("Math.round(performance.now())"));
     expect(await until(async () => (await pageNow()) - (await last()) >= QUIET_MS)).toBe(true);
     const mark = await pageNow();
-    expect((await ctl("fake", "--clear")).code).toBe(0);
+    await ctlOk("fake", "--clear");
     // The page's surface, read every ~20 ms (the state comes every 250 ms) until nothing plays; the next
     // song at that same moment, so it comes within the debounce even a tick late.
     const deadline = Date.now() + HANG;
     while ((await surfaceNow()) !== "idle" && Date.now() < deadline) await Bun.sleep(20);
     await ctl("fake", "--title", "plain song", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "15000");
-    expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
+    await ctlOk("wait", "--state", "found", "--timeout", String(HANG));
     await Bun.sleep(QUIET_MS);
     const moved = between(await resizes(evaluate), mark);
     console.log(`MEASURE through nothing ${process.platform}: ${JSON.stringify(moved)} window ${JSON.stringify(await windowSize())}`);
@@ -339,10 +342,10 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     expect(await windowAt(COLUMN)).toBe(true);
     const RETRIED = "lyrics retried now";
     const retriedBefore = appLogCount(RETRIED);
-    expect((await ctl("fake", "--title", "flaky song", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "15000")).code).toBe(0);
+    await ctlOk("fake", "--title", "flaky song", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "15000");
     const pillEnabled = async () => (await evaluate("String(document.querySelector('[data-action=retryLyrics]')?.disabled === false)")) === "true";
     expect(await until(pillEnabled)).toBe(true);
-    expect((await ctl("click", "[data-action=retryLyrics]")).code).toBe(0);
+    await ctlOk("click", "[data-action=retryLyrics]");
     // The press asked the core while the lyrics waited: `retry_lyrics` writes this line only then (hub.rs).
     // Read from the log, never from the clock.
     const asked = await until(async () => appLogCount(RETRIED) === retriedBefore + 1);
@@ -356,7 +359,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     lyrics!.release("flaky song");
     const released = Date.now();
     await ctl("click", "[data-action=retryLyrics]");
-    expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
+    await ctlOk("wait", "--state", "found", "--timeout", String(HANG));
     console.log(`MEASURE retry now ${process.platform}: found ${Date.now() - released} ms after LRCLIB came back`);
     // Lyrics: the mini-player gives the window back.
     expect(await windowIs(COLUMN)).toBe(true);
@@ -369,7 +372,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     // when the element under the press carries the mark itself).
     await play("zzqx linea sem letra", 0, "not-found");
     expect(await surfaceIs("nolyrics")).toBe(true);
-    expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+    await ctlOk("click", "[data-player-tab=search]");
     expect(await until(async () => (await dom()).includes("data-search-input"))).toBe(true);
     const probe = `JSON.stringify((() => {
       const b = document.querySelector('[data-optic="bottom-block"]').getBoundingClientRect();
@@ -381,7 +384,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
       }));
     })())`;
     expect(JSON.parse(await evaluate(probe))).toEqual({ left: true, right: true, foot: true, gap: true });
-    expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+    await ctlOk("click", "[data-player-tab=search]");
     expect(await until(async () => !(await dom()).includes("data-search-input"))).toBe(true);
   }, TEST_LIMIT);
 
@@ -390,7 +393,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     // window keeps its size, and the outcome (no lyrics) takes it once to that screen's own size.
     await play("the cure", 60_000);
     expect(await windowAt(COLUMN)).toBe(true);
-    expect((await ctl("fake", "--clear")).code).toBe(0);
+    await ctlOk("fake", "--clear");
     expect(await windowIs(COMPACT_SIZES.idle)).toBe(true);
     expect(await surfaceIs("idle")).toBe(true);
     await evaluate(RECORDER);
@@ -415,9 +418,9 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
   test("transport_buttons_drive_the_player", async () => {
     await play("the cure", 60_000);
     expect(await playing()).toBe(true);
-    expect((await ctl("click", "[data-action=playPause]")).code).toBe(0);
+    await ctlOk("click", "[data-action=playPause]");
     expect(await until(async () => (await playing()) === false)).toBe(true);
-    expect((await ctl("click", "[data-action=playPause]")).code).toBe(0);
+    await ctlOk("click", "[data-action=playPause]");
     expect(await until(async () => (await playing()) === true)).toBe(true);
   }, TEST_LIMIT);
 
@@ -454,8 +457,8 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     // width (639), so a drag of the width rewraps the lines while the font, the height and the current line stay: the follow (and
     // the lines the edges hide) must still run again, or the current line rests where the old wrap put
     // it. Paused, so no new line re-runs the follow for it.
-    expect((await ctl("fake", "--title", "wrap song", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "60000", "--paused")).code).toBe(0);
-    expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
+    await ctlOk("fake", "--title", "wrap song", "--artist", "Olivia Rodrigo", "--duration", "214000", "--position", "60000", "--paused");
+    await ctlOk("wait", "--state", "found", "--timeout", String(HANG));
     expect(await windowAt({ width: 512, height: 600 })).toBe(true);
     expect(await surfaceIs("column")).toBe(true);
     let before: Scroller | null = null;
@@ -488,7 +491,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     // The pill takes a band at the top of the lyrics: their scroller, which clips the lines, starts
     // below it, so no line is ever under it, in one column and in two.
     for (const size of ["380x600", "820x560"]) {
-      expect((await ctl("window", "--size", size)).code).toBe(0);
+      await ctlOk("window", "--size", size);
       const [w, h] = size.split("x").map(Number);
       expect(await until(async () => {
         const now = await windowSize();
@@ -506,7 +509,7 @@ describe.if(process.env.LINEA_E2E === "1" && process.platform === "linux")("floa
     // the equivalent without one), and after the hub's wait (`DURATION_WAIT_MS`, 5 s) the sync is
     // unavailable, so the grey lines say why.
     await ctl("fake", "--title", "plain song no duration", "--artist", "Olivia Rodrigo", "--duration", "0", "--position", "15000");
-    expect((await ctl("wait", "--state", "found", "--timeout", String(HANG))).code).toBe(0);
+    await ctlOk("wait", "--state", "found", "--timeout", String(HANG));
     expect(await windowAt({ width: 380, height: 600 })).toBe(true);
     expect((await state()).lyrics.document?.synced).toBe(false);
     let sync: unknown = null;

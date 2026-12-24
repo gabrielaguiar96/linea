@@ -19,9 +19,12 @@ import { run } from "../../tools/linea-ctl";
 import { STRINGS } from "../../src/lib/i18n";
 import { startLrclibFake } from "../media/lrclib-fake";
 import { PILL_READ, PILL_TEXT, type PillRead } from "./pill-probe";
+import { okWith } from "./ctl-ok";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
 const ctl = (...argv: string[]) => run(argv, { port });
+/** `ctl` that must work: a failure says the app's answer. */
+const ctlOk = okWith(ctl);
 type Sync = { status: string; reason?: string; percent?: number } | null;
 type State = {
   activeLine: number | null;
@@ -151,7 +154,7 @@ describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background",
       expect(correctedAt! - foundAt).toBeLessThanOrEqual(CORRECTED_WITHIN_MS);
 
       // And the shown lyrics follow the audio, not the LRC.
-      expect((await ctl("action", "seek", String(PLAYHEAD_MS))).code).toBe(0);
+      await ctlOk("action", "seek", String(PLAYHEAD_MS));
       expect((await state()).activeLine).toBe(AUDIO_LINE_AT_PLAYHEAD);
     } finally {
       lrclib.stop();
@@ -170,13 +173,13 @@ describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background",
 
     const lrclib = startLrclibFake(Number(new URL(lrclibUrl!).port), { ...TRACK, lrc: LRC });
     try {
-      expect((await ctl("fake", "--clear")).code).toBe(0);
+      await ctlOk("fake", "--clear");
       // The video's own audio: the sync asks for that video's, and never searches an equivalent.
-      expect((await ctl("player", "audio", VIDEO, AUDIO)).code).toBe(0);
+      await ctlOk("player", "audio", VIDEO, AUDIO);
       const add = ["player", "add", "--id", VIDEO, "--title", TRACK.title, "--channel", TRACK.artist, "--duration", String(TRACK.durationMs)];
-      expect((await ctl(...add)).code).toBe(0);
+      await ctlOk(...add);
       const queued = (await state()).player?.queue.length ?? 0;
-      expect((await ctl("player", "play", String(queued - 1))).code).toBe(0);
+      await ctlOk("player", "play", String(queued - 1));
       let seen = false;
       for (let i = 0; i < 600 && !seen; i += 1) {
         const now = await state();
@@ -185,7 +188,7 @@ describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background",
       }
       expect(seen).toBe(true);
       // Paused near the start, as above: the session's first chunk is [0, 15 s).
-      expect((await ctl("action", "pause")).code).toBe(0);
+      await ctlOk("action", "pause");
       const found = await ctl("wait", "--state", "found", "--timeout", "3000");
       expect(found.code).toBe(0);
       const foundAt = Date.now();
@@ -217,7 +220,7 @@ describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background",
       expect(correctedAt! - foundAt).toBeLessThanOrEqual(CORRECTED_WITHIN_MS);
 
       // The shown lyrics follow the audio: the player seeks, and its report brings the clock there.
-      expect((await ctl("action", "seek", String(PLAYHEAD_MS))).code).toBe(0);
+      await ctlOk("action", "seek", String(PLAYHEAD_MS));
       let at: State = await state();
       for (let i = 0; i < 100 && Math.abs((at.positionMs ?? 0) - PLAYHEAD_MS) > 300; i += 1) {
         await Bun.sleep(100);
@@ -254,14 +257,14 @@ describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background",
     const seen = new Set<string>();
     const labels = new Set<string>();
     try {
-      expect((await ctl("fake", "--clear")).code).toBe(0);
-      expect((await ctl("player", "audio", VIDEO, AUDIO)).code).toBe(0);
+      await ctlOk("fake", "--clear");
+      await ctlOk("player", "audio", VIDEO, AUDIO);
       const add = ["player", "add", "--id", VIDEO, "--title", PLAIN.title, "--channel", PLAIN.artist, "--duration", String(PLAIN.durationMs)];
-      expect((await ctl(...add)).code).toBe(0);
+      await ctlOk(...add);
       const queued = (await state()).player?.queue.length ?? 0;
       // The previous test hid the window: open the mode and wait for it to be shown (its frame comes with
       // the first video asked for), so the play is not taken for one in a hidden window (which the player pauses).
-      expect((await ctl("player", "open")).code).toBe(0);
+      await ctlOk("player", "open");
       let open = false;
       for (let i = 0; i < 300 && !open; i += 1) {
         const player = (await ctl("state")).output as { player: { shown: boolean; visible: boolean } | null };
@@ -269,12 +272,12 @@ describe.if(process.env.LINEA_E2E_SYNC === "1")("audio sync, in the background",
         if (!open) await Bun.sleep(100);
       }
       expect(open).toBe(true);
-      expect((await ctl("player", "play", String(queued - 1))).code).toBe(0);
+      await ctlOk("player", "play", String(queued - 1));
       const playing = await ctl("wait", "--player", "playing", "--timeout", "15000");
       if (playing.code !== 0) console.log(`not playing: ${JSON.stringify((await state()).player)}\npage: ${await evaluate(FRAME_READ)}`);
       expect(playing.code).toBe(0);
-      expect((await ctl("wait", "--state", "found", "--timeout", "15000")).code).toBe(0);
-      expect((await ctl("action", "pause")).code).toBe(0);
+      await ctlOk("wait", "--state", "found", "--timeout", "15000");
+      await ctlOk("action", "pause");
       expect((await state()).lyrics.document?.synced).toBe(false);
 
       // While the sync runs over lyrics without timing, the pill says "Syncing", and its label (`aria-label`,
