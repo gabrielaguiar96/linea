@@ -31,6 +31,8 @@
     enterPlayerWindow,
     fixWindowAt,
     lyricsPhaseFor,
+    playerEntry,
+    playerSizeToKeep,
     surfaceFor,
     WINDOW_MIN_SIZE,
   } from "./lib/surface";
@@ -38,9 +40,8 @@
   import { syncPillKind, syncPillLabel, syncPillPercent } from "./lib/syncPill";
   import { cuedSyncPill } from "./lib/syncPillCue.svelte";
   import { currentWordIndex } from "./lib/wordHighlight";
-  import { FIT_SETTLE_MS } from "./player/fit";
   import { playerMinSize } from "./player/layout";
-  import { REGULAR, type WindowNow, answered, entered, left, leavesTheBar, looked, placeOf } from "./player/modeWindow";
+  import { LOOK_AGAIN_MS, type WindowNow, looked, placeOf } from "./player/modeWindow";
   import RegularWindow from "./player/RegularWindow.svelte";
   import YouTubeSurface from "./player/YouTubeSurface.svelte";
 
@@ -191,8 +192,8 @@
     if (durationMs > 0) act({ kind: "seek", positionMs: fraction * durationMs });
   }
 
-  /** What the page keeps about the window's size, in the YouTube mode and around it (`modeWindow.ts`). */
-  let modeWindow = REGULAR;
+  /** Where leaving the YouTube mode goes; `null` while the window is not the mode's. */
+  let back: Size | null = null;
 
   /** The window as it is, never as the page last saw it. */
   async function windowNow(): Promise<WindowNow> {
@@ -201,10 +202,8 @@
   }
 
   /** Every size the program gives the window (`window_size.rs`): what it grew never puts it past its screen, and
-   *  a drag from before it is forgotten. */
-  async function resize(next: Size): Promise<void> {
-    modeWindow = answered(modeWindow, next, await invoke<{ before: Size; after: Size }>("resize_window", { width: next.width, height: next.height }));
-  }
+   *  a drag from before it is forgotten. Answers with the size it really has then. */
+  const resize = (next: Size) => invoke<Size>("resize_window", { width: next.width, height: next.height });
 
   /** Window geometry changes run one at a time, in order: two chains never interleave. */
   let geometry: Promise<unknown> = Promise.resolve();
@@ -227,7 +226,7 @@
   function dock() {
     inWindow(async () => {
       // From the mini-player, the size to come back to is the one before it.
-      const tall: Size = compactApplied !== null && sizeBeforeCompact !== null ? sizeBeforeCompact : placeOf(modeWindow, await windowNow());
+      const tall: Size = compactApplied !== null && sizeBeforeCompact !== null ? sizeBeforeCompact : placeOf(await windowNow());
       if (compactApplied !== null) {
         compactApplied = null;
         await unfix();
@@ -269,7 +268,7 @@
       {
         setMinSize: (min) => appWindow.setMinSize(new LogicalSize(min.width, min.height)),
         setMaxSize: (max) => appWindow.setMaxSize(new LogicalSize(max.width, max.height)),
-        setSize: (next) => resize(next),
+        setSize: resize,
       },
       from,
       to,
@@ -293,11 +292,11 @@
           compactScreen = screen;
           if (from !== null && from.width === to.width && from.height === to.height) return;
           // The size to give back is the one before the mini-player, never one of its own.
-          if (from === null) sizeBeforeCompact = placeOf(modeWindow, await windowNow());
+          if (from === null) sizeBeforeCompact = placeOf(await windowNow());
           compactApplied = to;
           await fixCompact(from, to);
         } else if (!compact && compactApplied !== null) {
-          const restore = restoreStillValid(placeOf(modeWindow, await windowNow()), compactApplied) && !settings.dockLocked ? sizeBeforeCompact : null;
+          const restore = restoreStillValid(placeOf(await windowNow()), compactApplied) && !settings.dockLocked ? sizeBeforeCompact : null;
           compactApplied = null;
           await unfix();
           if (restore) await resize(restore);
@@ -308,8 +307,7 @@
   });
 
   // The YouTube mode: entering remembers the size to come back to and opens at the player's size,
-  // with the player's minimum (the video is never below 480 × 270); leaving keeps the player's size
-  // for next time and goes back. It follows the state's `player.shown`, so the tray, the CLI and the
+  // with the player's minimum (the video is never below 480 × 270); leaving goes back. It follows the state's `player.shown`, so the tray, the CLI and the
   // queue open it the same way as the button. Its turn decides by the surface of that moment: the person may
   // open, close and open again faster than the window follows, and only the last one counts.
   $effect(() => {
@@ -319,7 +317,7 @@
 
   async function settleMode() {
     const youtube = surface === "youtube";
-    if (youtube === (modeWindow.mode !== null)) return;
+    if (youtube === (back !== null)) return;
     const now = await windowNow();
     // Changed while it was read: that change has its own turn.
     if (youtube !== (surface === "youtube")) return;
@@ -327,45 +325,40 @@
     const setMinSize = (min: Size) => appWindow.setMinSize(new LogicalSize(min.width, min.height));
     if (youtube) {
       const min = playerMinSize(now.follows);
-      const { next, target } = entered(modeWindow, now, { compact: compactApplied, sizeBeforeCompact, lastPlayerSize: settings.lastPlayerSize, min });
-      modeWindow = next;
+      const entry = playerEntry({ size: placeOf(now), room: now.room, compact: compactApplied, sizeBeforeCompact, lastPlayerSize: settings.lastPlayerSize, min });
+      back = entry.back;
       // Release the mini-player's fixed size, if any, before its rule could run again.
       compactApplied = null;
       const setMaxSize = (max: Size | null) => appWindow.setMaxSize(max === null ? null : new LogicalSize(max.width, max.height));
-      await enterPlayerWindow({ setMaxSize, setSize: resize, setMinSize }, target, min).finally(look);
-      return;
+      return enterPlayerWindow({ setMaxSize, setSize: resize, setMinSize }, entry.target, min);
     }
     // Still no lyrics: straight to the mini-player (one landing), which gives back the size from before the mode.
     const compact = compactFor(surface, lyricsPhase, settingsLoaded) === true ? compactTarget() : null;
-    const back = modeWindow.mode?.back ?? null;
-    const { next, target, remember } = left(modeWindow, now, compact);
-    modeWindow = next;
-    if (remember !== null) saveSettings({ ...settings, lastPlayerSize: remember });
+    const before = back ?? placeOf(now);
+    back = null;
     await setMinSize(WINDOW_MIN_SIZE);
-    if (compact === null) return resize(target);
-    sizeBeforeCompact = back;
+    if (compact === null) return resize(before);
+    sizeBeforeCompact = before;
     compactApplied = compact;
     compactScreen = surface;
     await fixCompact(null, compact);
   }
 
   let lookAgain: ReturnType<typeof setTimeout> | undefined;
-  /** The window may have changed: the person's drag is followed and fitted (spec 10.1), and the locked bar dragged
-   *  taller than a bar is left. */
+  /** The person may have dragged the border: `looked` says what that asks for (spec 10.1). */
   async function look() {
-    // A lock that came while the window was read is of the size asked after it.
-    const locked = settings.dockLocked;
-    const now = await windowNow();
-    const { next, again, fit } = looked(modeWindow, now);
-    modeWindow = next;
-    if (locked && surface !== "youtube" && leavesTheBar(modeWindow, now)) saveSettings({ ...settings, dockLocked: false });
     clearTimeout(lookAgain);
-    if (again) lookAgain = setTimeout(() => inWindow(look), FIT_SETTLE_MS);
-    if (fit === null) return;
-    const appWindow = getCurrentWindow();
-    // Full screen or maximized, the window cannot change; left meanwhile, it goes back instead.
-    if ((await appWindow.isFullscreen()) || (await appWindow.isMaximized()) || surface !== "youtube") return;
-    await resize(fit);
+    lookAgain = undefined;
+    // The window keeps its drag until another size: a reading that failed is only asked again.
+    const now = await windowNow().catch(() => null);
+    const asked = now && looked(back !== null ? "mode" : settings.dockLocked ? "bar" : "free", now);
+    if (now === null || asked === "again") lookAgain = setTimeout(() => inWindow(look), LOOK_AGAIN_MS);
+    else if (asked === "unlock") saveSettings({ ...settings, dockLocked: false });
+    else if (asked !== null) {
+      // Left meanwhile, the window goes back instead. The size to remember is the one it really has.
+      const size = asked.fit !== null && surface === "youtube" ? await resize(asked.fit).catch(() => now.size) : now.size;
+      saveSettings({ ...settings, lastPlayerSize: playerSizeToKeep(size, playerMinSize(now.follows)) });
+    }
   }
 
   function queueOp(op: QueueOp) {
@@ -422,23 +415,20 @@
   onMount(() => {
     if (!fixture) {
       void invoke<WireState>("get_state").then(onState);
-      // Unreadable settings are the defaults (unlocked). Taken in the window's own turn: a lock is never read with
-      // the size from before it.
-      void invoke<Settings>("get_settings").catch(() => settings).then((saved) =>
-        inWindow(async () => {
-          settings = saved;
-          settingsLoaded = true;
-          // Closed as a bar: open as a bar.
-          if (saved.dockLocked) await resize({ width: size.width, height: DOCK_DEFAULT_HEIGHT });
-        }),
-      );
+      // The window's first turn: nothing sizes it, nor saves over the settings, before they are read. Unreadable,
+      // they are the defaults (unlocked).
+      inWindow(async () => {
+        settings = await invoke<Settings>("get_settings").catch(() => settings);
+        settingsLoaded = true;
+        // Closed as a bar: open as a bar.
+        if (settings.dockLocked) await resize({ width: placeOf(await windowNow()).width, height: DOCK_DEFAULT_HEIGHT });
+      });
     }
     const stop = fixture ? Promise.resolve(() => {}) : listen<WireState>("linea://state", (event) => onState(event.payload));
     const onResize = () => {
       size = { width: window.innerWidth, height: window.innerHeight };
-      // Nothing to learn in the free regular window; during a drag it is read every `FIT_SETTLE_MS` already.
-      const { owed, mode } = modeWindow;
-      if (!fixture && (mode === null ? owed !== null || settings.dockLocked : mode.drag === null)) inWindow(look);
+      // Nothing to learn in the free regular window; during a drag it is looked at again already.
+      if (!fixture && lookAgain === undefined && (back !== null || settings.dockLocked)) inWindow(look);
     };
     const onVisibility = () => (hidden = document.hidden);
     window.addEventListener("resize", onResize);

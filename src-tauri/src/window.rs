@@ -9,7 +9,7 @@ use crate::app_state::AppContext;
 use crate::player::window::{hide_main, quit, toggle_main};
 
 /// A test run nobody sees, on a Mac someone is using (`control::background`): the window takes no focus, the
-/// menu bar gets no icon and the mouse is not read. Never in a release.
+/// menu bar gets no icon. Never in a release.
 pub fn out_of_sight() -> bool {
     #[cfg(all(feature = "control", target_os = "macos"))]
     return crate::control::background::on();

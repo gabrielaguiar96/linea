@@ -67,7 +67,7 @@ export const WINDOW_MIN_SIZE: Size = { width: 320, height: 54 };
 /** The window calls the page makes, in its own sizes. */
 export interface PlayerWindowOps {
   setMaxSize(size: Size | null): Promise<void>;
-  setSize(size: Size): Promise<void>;
+  setSize(size: Size): Promise<unknown>;
   setMinSize(size: Size): Promise<void>;
 }
 

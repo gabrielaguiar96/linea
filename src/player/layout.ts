@@ -196,7 +196,7 @@ export function belowMinHeight(width: number): number {
 }
 
 /**
- * The mode's smallest window. Where nothing says when a drag ended (Wayland, `window_room`'s `follows`), the
+ * The mode's smallest window. Where nothing says when a drag ended (Wayland, `window_now`'s `follows`), the
  * window keeps whatever size it was dragged to, so its minimum is already the shortest one with a whole panel
  * below the video (`belowMinHeight(480)`, 536): at 423 the panel would have 33 px, for good.
  */
