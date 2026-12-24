@@ -1,0 +1,365 @@
+// The script of the fake YouTube Music page (ytmusic-fake.ts): a `#movie_player` that misbehaves the way the
+// real one was measured to (docs/spikes/ytmusic/results.md), and as much of the page around it as Linea uses.
+// The page puts its data in `window.ytmusicFake` first (`PageData` in ytmusic-fake.ts). It needs no network but
+// its own `fetch`, and no real media: the clock is `Date.now()`, and the frame count is made up from it.
+//
+// What it does, with the times measured:
+// - a load while something plays: 2 and -1 still under the old id (45 ms), 3 under the new one (60 ms), -1 and
+//   3 again (250 ms), then 1 (650 ms). A cue ends in 5;
+// - `stopVideo` says -1 and 5 before it returns;
+// - signed in, `restoreAtMs` after it opens it puts the account's last song over whatever is there, stopped at
+//   -1 (or playing by itself, with `restorePlays`);
+// - at the end of a song (0) it loads the next one of its own queue 0.6 s later (-1, 3) and plays it 0.6 s after
+//   that. Signed out, `stopVideo` calls that off; signed in it does not, and only a second one, once the song is
+//   loading, does;
+// - an ad has the class `ad-showing` and the state 1, before the song and after it, with 0 only once the ad after
+//   it is over; `getCurrentTime()` stays the song's, `video.currentTime` is the ad's; a seek does not skip it;
+// - a video that cannot play: `onError` 150 and `errorCode` "auth", all alike, told apart by the `status`;
+// - `refusals`: that many loads end in `ump.spsrejectfailure`, with the status OK;
+// - until something has played, it plays only in a load or a play asked with the person's gesture (WebKit);
+// - it moves its player in the document at every navigation.
+(() => {
+  "use strict";
+  const fake = window.ytmusicFake;
+  const S = { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 };
+  const LEFT_MS = 45;
+  const TAKEN_MS = 60;
+  const ANSWERED_MS = 250;
+  const PLAYS_MS = 650;
+  const NEXT_MS = 600;
+  const TICK_MS = 50;
+  const FPS = 30;
+  const STATUS = {
+    blocked: ["UNPLAYABLE", "Este vídeo não está disponível no seu país"],
+    private: [fake.signedIn ? "ERROR" : "LOGIN_REQUIRED", "Este vídeo é privado"],
+    removed: ["ERROR", "Vídeo indisponível"],
+  };
+  fake.gesture ??= () => true;
+  fake.calls ??= [];
+  fake.sounds ??= [];
+  const videos = new Map(fake.catalog.videos.map((video) => [video.videoId, video]));
+  const make = (tag, className, text) => {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text) el.textContent = text;
+    return el;
+  };
+
+  // ---- the page ----
+  const app = make("ytmusic-app");
+  const browse = make("div", "browse");
+  const holders = [make("div", "player-page"), make("div", "player-bar")];
+  const nav = make("nav", "chrome", "YouTube Music");
+  // What the real page shows of the account, for the tests that nothing of it leaves the page.
+  if (fake.signedIn) nav.append(make("ytmusic-settings-button", "account", fake.accountName));
+  app.append(nav, browse, ...holders);
+  const root = make("div", "html5-video-player");
+  root.id = "movie_player";
+  const box = make("div", "html5-video-container");
+  const video = make("video");
+  const skip = make("button", "ytp-ad-skip-button", "Pular anúncio");
+  box.append(video);
+  root.append(box, make("div", "ytp-chrome-bottom", "0:00 / 0:20"), skip);
+  holders[0].append(root);
+  document.body.append(app);
+  const drawShelves = (shelves) => {
+    for (const old of document.querySelectorAll("ytmusic-carousel-shelf-renderer")) old.remove();
+    for (const data of shelves) {
+      const shelf = make("ytmusic-carousel-shelf-renderer", "", "A shelf");
+      shelf.data = data;
+      browse.append(shelf);
+    }
+  };
+  setTimeout(() => drawShelves(fake.shelves), fake.drawsAtMs);
+
+  // ---- the player ----
+  const listeners = { onStateChange: [], onError: [] };
+  let current = { videoId: "", title: "", channel: "", durationS: 0 };
+  let state = S.UNSTARTED;
+  let errorCode = null;
+  let answered = false;
+  let base = 0;
+  let since = null;
+  let frames = 0;
+  let rate = 1;
+  let ad = null; // { leftMs, since, then }
+  let adAfterDone = false;
+  let stalled = false;
+  let asked = false; // you there?
+  let playsOnce = false;
+  let pausedWhileLoading = false;
+  let turn = 0; // a load, a stop: the timers of the one before do nothing
+  let pageTurn = 0;
+  const refused = new Map();
+  const queue = [...fake.catalog.pageQueue];
+
+  const later = (ms, run) => {
+    const mine = turn;
+    setTimeout(() => mine === turn && run(), ms);
+  };
+  const fire = (name, data) => {
+    for (const listener of [...listeners[name]]) listener(data);
+  };
+  const isPlaying = () => state === S.PLAYING && ad === null;
+  const position = () => (since === null ? base : Math.min(current.durationS, base + ((Date.now() - since) / 1000) * rate));
+  const hold = () => {
+    if (since === null) return;
+    frames += Math.floor((position() - base) * FPS);
+    base = position();
+    since = null;
+  };
+  /** What is heard, from when to when: the tests ask for silence. */
+  let heard = null;
+  const hear = () => {
+    const now = state === S.PLAYING ? { videoId: current.videoId, ad: ad !== null } : null;
+    if (heard && now && heard.videoId === now.videoId && heard.ad === now.ad) return;
+    if (heard) heard.toMs = Date.now();
+    heard = now && { ...now, fromMs: Date.now(), toMs: null };
+    if (heard) fake.sounds.push(heard);
+    if (fake.reports) void fetch("/fake/sound", { method: "POST", body: JSON.stringify(now) }).catch(() => {});
+  };
+  const set = (next) => {
+    if (state === next) return;
+    if (next !== S.PLAYING) hold();
+    state = next;
+    if (next === S.PLAYING && ad === null) since = Date.now();
+    hear();
+    fire("onStateChange", next);
+  };
+  const endAd = () => {
+    const { then } = ad;
+    ad = null;
+    root.classList.remove("ad-showing");
+    then();
+  };
+  const startAd = (seconds, then) => {
+    hold();
+    ad = { leftMs: seconds * 1000, since: Date.now(), then };
+    root.classList.add("ad-showing");
+    playsOnce = true;
+    if (state === S.PLAYING) hear();
+    else set(S.PLAYING);
+  };
+  skip.addEventListener("click", () => ad && endAd());
+
+  const plays = () => {
+    playsOnce = true;
+    if (pausedWhileLoading) return set(S.PAUSED);
+    if (state === S.PLAYING) {
+      since = Date.now(); // the state was 1 all through the ad
+      hear();
+    } else set(S.PLAYING);
+  };
+  /** The video is in the player, and nothing is wrong with it: it starts. */
+  const begin = (allowed) => {
+    answered = true;
+    if (current.stuck || !allowed) return;
+    const go = () => {
+      const left = refused.has(current.videoId) ? refused.get(current.videoId) : current.refusals || 0;
+      if (left > 0) {
+        refused.set(current.videoId, left - 1);
+        errorCode = "ump.spsrejectfailure";
+        return set(S.UNSTARTED);
+      }
+      plays();
+    };
+    if (current.adBeforeS) later(0, () => startAd(current.adBeforeS, go));
+    else later(PLAYS_MS - ANSWERED_MS, go);
+    set(S.BUFFERING);
+  };
+  const take = (videoId, startS) => {
+    hold();
+    current = videos.get(videoId) || { videoId, title: "", channel: "", durationS: 0, bad: "removed" };
+    errorCode = null;
+    answered = false;
+    base = startS;
+    adAfterDone = false;
+    stalled = false;
+    asked = false;
+    if (ad) {
+      ad = null;
+      root.classList.remove("ad-showing");
+    }
+  };
+  /** `loadVideoById` or `cueVideoById`, from Linea. */
+  const load = (args, play) => {
+    const { videoId, startSeconds = 0 } = typeof args === "string" ? { videoId: args } : args;
+    const allowed = fake.gesture() || playsOnce;
+    fake.calls.push({ name: play ? "loadVideoById" : "cueVideoById", videoId, startSeconds, gesture: fake.gesture() });
+    turn += 1;
+    if (!fake.signedIn) pageTurn += 1;
+    answered = false; // whatever is asked until then is about this load
+    pausedWhileLoading = false;
+    later(LEFT_MS, () => {
+      if (state === S.PLAYING) set(S.PAUSED);
+      if (state !== S.UNSTARTED) set(S.UNSTARTED);
+    });
+    later(TAKEN_MS, () => {
+      take(videoId, startSeconds);
+      if (play) set(S.BUFFERING);
+    });
+    later(ANSWERED_MS, () => {
+      if (current.bad || fake.antiBot) {
+        answered = true;
+        errorCode = "auth";
+        fire("onError", 150);
+        return set(S.UNSTARTED);
+      }
+      set(S.UNSTARTED);
+      if (play) begin(allowed);
+      else {
+        answered = true;
+        set(S.CUED);
+      }
+    });
+  };
+  /** A song the page itself puts in the player, over whatever is there: stopped, or on its way to playing. */
+  const pageLoads = (videoId, play) => {
+    turn += 1;
+    if (state === S.PLAYING) set(S.PAUSED);
+    if (state !== S.UNSTARTED) set(S.UNSTARTED);
+    take(videoId, 0);
+    pausedWhileLoading = false;
+    answered = true;
+    fire("onStateChange", S.UNSTARTED);
+    if (!play) return;
+    later(2, () => {
+      later(NEXT_MS, plays); // before 3 is told: who hears it may stop the song
+      set(S.BUFFERING);
+    });
+  };
+  const pageGoesOn = () => {
+    const mine = ++pageTurn;
+    const next = queue[(queue.indexOf(current.videoId) + 1) % queue.length];
+    setTimeout(() => mine === pageTurn && pageLoads(next, true), NEXT_MS);
+  };
+  const end = () => {
+    base = current.durationS;
+    since = null;
+    set(S.ENDED);
+    if (state === S.ENDED || fake.signedIn) pageGoesOn();
+  };
+  setInterval(() => {
+    if (ad && state === S.PLAYING && Date.now() - ad.since >= ad.leftMs) return endAd();
+    if (!isPlaying()) return;
+    if (current.youThereAtS && !asked && position() >= current.youThereAtS) {
+      asked = true;
+      set(S.PAUSED);
+      app.append(make("ytmusic-you-there-renderer", "dialog", "Você ainda está aí?"));
+    } else if (position() >= current.durationS) {
+      if (current.adAfterS && !adAfterDone) {
+        adAfterDone = true;
+        startAd(current.adAfterS, end);
+      } else end();
+    }
+  }, TICK_MS);
+  // The song comes from the network: with none, it stalls (3), and goes on when it is back.
+  setInterval(() => {
+    if (!isPlaying() && !stalled) return;
+    const mine = turn;
+    fetch("/fake/stream").then(
+      () => mine === turn && stalled && ((stalled = false), set(S.PLAYING)),
+      () => mine === turn && isPlaying() && ((stalled = true), set(S.BUFFERING)),
+    );
+  }, 1000);
+  if (fake.signedIn && fake.restoreAtMs !== null) {
+    setTimeout(() => pageLoads(queue[0], fake.restorePlays), fake.restoreAtMs);
+  }
+
+  /** The page puts a song of its own in its player, now: the tests' handle. */
+  fake.pageLoads = pageLoads;
+
+  Object.assign(root, {
+    addEventListener: (name, listener) => listeners[name].push(listener),
+    loadVideoById: (args) => load(args, true),
+    cueVideoById: (args) => load(args, false),
+    playVideo() {
+      fake.calls.push({ name: "playVideo", gesture: fake.gesture() });
+      if (!fake.gesture() && !playsOnce) return;
+      if (ad) return void (state === S.PAUSED && ((ad.since = Date.now()), set(S.PLAYING)));
+      if (current.bad || fake.antiBot || current.stuck || !current.videoId || state === S.PLAYING) return;
+      if (state === S.BUFFERING || !answered) return void (pausedWhileLoading = false);
+      if (state === S.ENDED) base = 0;
+      if (state === S.PAUSED) return plays();
+      pausedWhileLoading = false;
+      begin(true);
+    },
+    pauseVideo() {
+      fake.calls.push({ name: "pauseVideo", gesture: fake.gesture() });
+      if (ad) return void (state === S.PLAYING && ((ad.leftMs -= Date.now() - ad.since), set(S.PAUSED)));
+      if (state === S.BUFFERING || !answered) pausedWhileLoading = true;
+      else if (state === S.PLAYING) set(S.PAUSED);
+    },
+    seekTo(seconds) {
+      fake.calls.push({ name: "seekTo", seconds, gesture: fake.gesture() });
+      if (ad || current.bad || current.stuck) return;
+      hold();
+      base = Math.max(0, Math.min(current.durationS, seconds));
+      if (state === S.PLAYING) since = Date.now();
+      else if (state === S.ENDED || state === S.CUED) plays();
+    },
+    stopVideo() {
+      fake.calls.push({ name: "stopVideo", gesture: fake.gesture() });
+      turn += 1;
+      if (!fake.signedIn) pageTurn += 1;
+      ad = null;
+      root.classList.remove("ad-showing");
+      set(S.UNSTARTED);
+      base = 0;
+      set(S.CUED);
+    },
+    unMute() {},
+    getPlayerState: () => state,
+    getCurrentTime: () => position(),
+    getDuration: () => (current.bad ? 0 : current.durationS),
+    getPlaybackRate: () => rate,
+    getVideoData: () => ({ video_id: current.videoId, title: current.title, author: current.channel, errorCode, isPlayable: true }),
+    getPlayerResponse() {
+      if (!answered) return null;
+      const [status, reason] = fake.antiBot ? ["LOGIN_REQUIRED", "Faça login para confirmar que você não é um robô"] : STATUS[current.bad] || ["OK", undefined];
+      const known = status === "OK" || status === "UNPLAYABLE";
+      return {
+        playabilityStatus: { status, reason },
+        ...(known && { videoDetails: { videoId: current.videoId, musicVideoType: current.kind === "song" ? "MUSIC_VIDEO_TYPE_ATV" : "MUSIC_VIDEO_TYPE_OMV" } }),
+      };
+    },
+  });
+  // The media element, as far as it is read: an ad's own time, and frames only of a song with a clip.
+  const clip = () => current.kind !== "song";
+  for (const [name, get] of Object.entries({
+    currentTime: () => (ad ? (Date.now() - ad.since) / 1000 : position()),
+    paused: () => state !== S.PLAYING,
+    readyState: () => (state === S.PLAYING ? 4 : 0),
+    videoWidth: () => (clip() ? 1280 : 0),
+    videoHeight: () => (clip() ? 720 : 0),
+  })) Object.defineProperty(video, name, { get, configurable: true });
+  video.getVideoPlaybackQuality = () => ({ totalVideoFrames: clip() ? frames + (isPlaying() && since !== null ? Math.floor((position() - base) * FPS) : 0) : 0 });
+
+  // ---- what the page asks for when it goes somewhere ----
+  let place = 0;
+  const sectionsOf = (answer) => answer.contents.singleColumnBrowseResultsRenderer.tabs[0].tabRenderer.content.sectionListRenderer.contents;
+  const shelvesOf = (answer) => sectionsOf(answer).flatMap((section) => section.musicCarouselShelfRenderer ?? []);
+  const songsOf = (answer) => {
+    const [tab] = answer.contents.singleColumnMusicWatchNextResultsRenderer.tabbedRenderer.watchNextTabbedResultsRenderer.tabs;
+    const panel = tab.tabRenderer.content.musicQueueRenderer.content?.playlistPanelRenderer;
+    return (panel?.contents ?? []).flatMap((entry) => entry.playlistPanelVideoRenderer?.videoId ?? []);
+  };
+  const post = (endpoint, body) =>
+    fetch(`/youtubei/v1/${endpoint}?prettyPrint=false`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((answer) => answer.json());
+  app.addEventListener("yt-navigate", (event) => {
+    const { browseEndpoint, watchEndpoint, watchPlaylistEndpoint } = event.detail.endpoint;
+    place = 1 - place;
+    holders[place].append(root);
+    if (browseEndpoint) {
+      post("browse", { browseId: browseEndpoint.browseId }).then((answer) => drawShelves(shelvesOf(answer)), () => {});
+      return;
+    }
+    post("next", watchEndpoint || watchPlaylistEndpoint).then((answer) => {
+      const songs = songsOf(answer);
+      if (songs.length === 0) return;
+      queue.splice(0, queue.length, ...songs);
+      pageTurn += 1;
+      pageLoads(songs[0], true);
+    }, () => {});
+  });
+})();

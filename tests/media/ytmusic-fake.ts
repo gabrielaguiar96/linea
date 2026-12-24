@@ -1,0 +1,309 @@
+// A local YouTube Music page that misbehaves like the real one (docs/spikes/ytmusic/results.md): the page's
+// webview of a control build opens it instead of music.youtube.com. The player's misbehaviour is in
+// ytmusic-fake-page.js; here is what the page is served and answered with, over its own catalog
+// (fixtures/ytmusic-catalog.json, written by hand):
+// - `/`: the page, its Home drawn in the page's own data and not asked for;
+// - `youtubei/v1/browse` (the Home) and `next` (an album, a playlist, a mix, a song's radio), in the wire format
+//   linea-core reads, with the noise the real ones carry: tracking, and what they say of the account;
+// - signed in, a Home asked for in the page's first seconds gets no answer at all;
+// - `/consent` and `/signin`, stand-ins for Google's pages, on another origin (`localhost`, not `127.0.0.1`) as
+//   the real ones are; both come back to the page through `/back`. A cookie of this fake is the account.
+// What the page made heard is kept, so a test can ask for silence.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { colourPair, coverPng } from "./cover-png";
+import { pictureAt, thumbnailsOf } from "./youtube-fake";
+
+export interface PageVideo {
+  videoId: string;
+  title: string;
+  channel: string;
+  durationS: number;
+  /** A song (no clip) or a video, the default. */
+  kind?: "song" | "video";
+  adBeforeS?: number;
+  adAfterS?: number;
+  /** The page asks "are you still there?" and pauses, this far in the song. */
+  youThereAtS?: number;
+  bad?: "blocked" | "private" | "removed";
+  /** This many loads of it end in `ump.spsrejectfailure`. */
+  refusals?: number;
+  /** It stays unstarted for good. */
+  stuck?: boolean;
+}
+
+export interface PageList {
+  /** The id its play button plays (`Opens::Collection`). */
+  id: string;
+  kind: "album" | "playlist" | "mix";
+  title: string;
+  videoIds: string[];
+}
+
+export interface PageCatalog {
+  videos: PageVideo[];
+  lists: PageList[];
+  /** What the page itself goes on with; the first is the last song the account heard. */
+  pageQueue: string[];
+}
+
+export const PAGE_CATALOG: PageCatalog = JSON.parse(readFileSync(join(import.meta.dir, "fixtures/ytmusic-catalog.json"), "utf8"));
+/** The account's name, invented: it must never leave the page. */
+export const ACCOUNT_NAME = "Pessoa Inventada";
+
+export interface PageOptions {
+  signedIn: boolean;
+  /** When the account's last song is put over whatever plays (1.6 to 3.7 s measured); `null`: never. */
+  restoreAtMs: number | null;
+  /** That song plays by itself. */
+  restorePlays: boolean;
+  /** When the Home is on the page. */
+  drawsAtMs: number;
+  /** Signed in, for how long after the page opens a Home it asks for gets no answer. */
+  silentMs: number;
+  /** Every video gets YouTube's anti-bot screen. */
+  antiBot: boolean;
+}
+
+export const PAGE_DEFAULTS: PageOptions = { signedIn: false, restoreAtMs: 2000, restorePlays: false, drawsAtMs: 200, silentMs: 8000, antiBot: false };
+
+/** What was heard: a song, or an ad over it, from when to when (`toMs`: `null` while it goes on). */
+export interface Sound {
+  videoId: string;
+  ad: boolean;
+  fromMs: number;
+  toMs: number | null;
+}
+
+/** `window.ytmusicFake`, which the page's script reads. */
+export interface PageData extends PageOptions {
+  catalog: PageCatalog;
+  accountName: string;
+  /** The Home's shelves as the page has them at first. */
+  shelves: unknown[];
+  /** Every sound is also posted to the server. */
+  reports: boolean;
+}
+
+const text = (value: string) => ({ runs: [{ text: value }] });
+const byId = (videoId: string) => PAGE_CATALOG.videos.find((video) => video.videoId === videoId);
+const watchOf = (video: PageVideo) => ({
+  watchEndpoint: {
+    videoId: video.videoId,
+    watchEndpointMusicSupportedConfigs: { watchEndpointMusicConfig: { musicVideoType: video.kind === "song" ? "MUSIC_VIDEO_TYPE_ATV" : "MUSIC_VIDEO_TYPE_OMV" } },
+  },
+});
+const pictureOf = (video: PageVideo, origin: string) => ({ musicThumbnailRenderer: { thumbnail: { thumbnails: thumbnailsOf(video, origin) } } });
+const overlayOf = (endpoint: unknown) => ({ musicItemThumbnailOverlayRenderer: { content: { musicPlayButtonRenderer: { playNavigationEndpoint: endpoint } } } });
+
+function videoCard(video: PageVideo, origin: string): unknown {
+  return {
+    musicTwoRowItemRenderer: {
+      title: text(video.title),
+      subtitle: text(video.channel),
+      navigationEndpoint: watchOf(video),
+      thumbnailRenderer: pictureOf(video, origin),
+      thumbnailOverlay: overlayOf(watchOf(video)),
+    },
+  };
+}
+
+function songRow(video: PageVideo, origin: string): unknown {
+  const column = (value: unknown) => ({ musicResponsiveListItemFlexColumnRenderer: { text: value } });
+  return {
+    musicResponsiveListItemRenderer: {
+      thumbnail: pictureOf(video, origin),
+      flexColumns: [column({ runs: [{ text: video.title, navigationEndpoint: watchOf(video) }] }), column(text(video.channel))],
+      overlay: overlayOf(watchOf(video)),
+    },
+  };
+}
+
+function listCard(list: PageList, origin: string): unknown {
+  const plays = { watchPlaylistEndpoint: { playlistId: list.id } };
+  const page = list.kind === "album" ? "MUSIC_PAGE_TYPE_ALBUM" : "MUSIC_PAGE_TYPE_PLAYLIST";
+  const opens = { browseEndpoint: { browseId: `page-of-${list.id}`, browseEndpointContextSupportedConfigs: { browseEndpointContextMusicConfig: { pageType: page } } } };
+  return {
+    musicTwoRowItemRenderer: {
+      title: text(list.title),
+      subtitle: text("Linea E2E"),
+      navigationEndpoint: list.kind === "mix" ? plays : opens,
+      thumbnailRenderer: pictureOf(byId(list.videoIds[0])!, origin),
+      ...(list.kind === "mix" ? {} : { thumbnailOverlay: overlayOf(plays) }),
+    },
+  };
+}
+
+/** The Home's shelves, as linea-core reads them: `signedIn` has the account's, and more of them. */
+export function homeShelves(signedIn: boolean, origin: string): { header: unknown; contents: unknown[] }[] {
+  const { videos, lists } = PAGE_CATALOG;
+  const shelf = (title: string, contents: unknown[]) => ({ header: { musicCarouselShelfBasicHeaderRenderer: { title: text(title) } }, contents });
+  const songs = videos.filter((video) => video.kind === "song");
+  const clips = videos.filter((video) => video.kind !== "song" && !video.bad && video.channel === "Linea E2E");
+  const shelves = [shelf("Músicas para começar", songs.map((video) => songRow(video, origin))), shelf("Vídeos em alta", clips.slice(0, 6).map((video) => videoCard(video, origin)))];
+  if (signedIn) shelves.unshift(shelf("Ouça de novo", [...lists.map((list) => listCard(list, origin)), videoCard(videos[0], origin)]));
+  return shelves;
+}
+
+/** The same shelves as the page gets them: with tracking, and the account's name and picture in the first header. */
+function noisyShelves(signedIn: boolean, origin: string): unknown[] {
+  return homeShelves(signedIn, origin).map((shelf, index) => {
+    const header = (shelf.header as { musicCarouselShelfBasicHeaderRenderer: object }).musicCarouselShelfBasicHeaderRenderer;
+    const account = signedIn && index === 0 ? { strapline: text(ACCOUNT_NAME), thumbnail: { musicThumbnailRenderer: { thumbnail: { thumbnails: [{ url: `${origin}/account.png` }] } } } } : {};
+    return { ...shelf, header: { musicCarouselShelfBasicHeaderRenderer: { ...header, ...account, trackingParams: "tracking" } }, trackingParams: "tracking", itemSize: "COLLECTION_STYLE_ITEM_SIZE_MEDIUM" };
+  });
+}
+
+const contextOf = (signedIn: boolean) => ({
+  visitorData: "visitor",
+  serviceTrackingParams: [{ service: "GFEEDBACK", params: [{ key: "logged_in", value: signedIn ? "1" : "0" }] }],
+});
+
+function homeAnswer(signedIn: boolean, origin: string): unknown {
+  const contents = [{ musicTastebuilderShelfRenderer: { primaryText: text("Quais artistas você ouve?") } }, ...noisyShelves(signedIn, origin).map((shelf) => ({ musicCarouselShelfRenderer: shelf }))];
+  return {
+    responseContext: contextOf(signedIn),
+    contents: { singleColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: { title: "Início", content: { sectionListRenderer: { contents, trackingParams: "tracking" } } } }] } },
+    header: { accountPhoto: `${origin}/account.png`, name: ACCOUNT_NAME },
+  };
+}
+
+/** The songs of a list, or of the radio of a song (`RDAMVM<id>`: itself, then the rest of the playable ones). */
+function songsOf(playlistId: string): string[] | null {
+  const list = PAGE_CATALOG.lists.find((l) => l.id === playlistId);
+  if (list) return list.videoIds;
+  const seed = /^RDAMVM(.+)$/.exec(playlistId)?.[1];
+  if (!seed || !byId(seed)) return null;
+  return [seed, ...PAGE_CATALOG.videos.filter((v) => !v.bad && !v.stuck && !v.refusals && v.channel === "Linea E2E" && v.videoId !== seed).map((v) => v.videoId)];
+}
+
+/** `next`'s answer for a list; one it does not have is a queue with nothing in it. */
+function nextAnswer(playlistId: string, signedIn: boolean, origin: string): unknown {
+  const lengthText = (seconds: number) => text(`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`);
+  const contents = songsOf(playlistId)?.map((id) => {
+    const video = byId(id)!;
+    const watch = watchOf(video).watchEndpoint;
+    return {
+      playlistPanelVideoRenderer: {
+        videoId: id,
+        title: text(video.title),
+        shortBylineText: text(video.channel),
+        lengthText: lengthText(video.durationS),
+        thumbnail: { thumbnails: thumbnailsOf(video, origin) },
+        navigationEndpoint: { watchEndpoint: { ...watch, playlistId } },
+        trackingParams: "tracking",
+      },
+    };
+  });
+  const queue = contents ? { content: { playlistPanelRenderer: { title: ACCOUNT_NAME, playlistId, contents, isInfinite: false } } } : {};
+  const tabs = [{ tabRenderer: { title: "A seguir", content: { musicQueueRenderer: queue } } }, { tabRenderer: { title: "Letra" } }];
+  return {
+    responseContext: contextOf(signedIn),
+    contents: { singleColumnMusicWatchNextResultsRenderer: { tabbedRenderer: { watchNextTabbedResultsRenderer: { tabs } } } },
+    currentVideoEndpoint: {},
+  };
+}
+
+/** The answer to one InnerTube call; `null` for one it does not know. */
+export function innertubeAnswer(path: string, body: { browseId?: unknown; playlistId?: unknown }, signedIn: boolean, origin: string): unknown {
+  if (path === "/youtubei/v1/browse" && body.browseId === "FEmusic_home") return homeAnswer(signedIn, origin);
+  if (path === "/youtubei/v1/next" && typeof body.playlistId === "string") return nextAnswer(body.playlistId, signedIn, origin);
+  return null;
+}
+
+/** What a page opened with `options` is given. */
+export function pageData(options: PageOptions, origin: string, reports: boolean): PageData {
+  return { ...options, catalog: PAGE_CATALOG, accountName: ACCOUNT_NAME, shelves: noisyShelves(options.signedIn, origin), reports };
+}
+
+/** The page's own settings (`window.ytcfg`), as far as Linea may read them, and one it may not. */
+export const pageConfig = (signedIn: boolean): Record<string, unknown> => ({
+  LOGGED_IN: signedIn,
+  INNERTUBE_CONTEXT: { client: { clientName: "WEB_REMIX", clientVersion: "1.20261213.16.00", hl: "pt", gl: "BR", visitorData: "visitor" }, user: { onBehalfOfUser: "account-id" } },
+});
+
+const SCRIPT = readFileSync(join(import.meta.dir, "ytmusic-fake-page.js"), "utf8");
+const html = (body: string) => new Response(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>YouTube Music</title></head><body>${body}</body></html>`, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+/** JSON inside a script of the page. */
+const inScript = (value: unknown) => JSON.stringify(value).replaceAll("<", "\\u003c");
+
+const STYLE = `
+  body { margin: 0; background: #030303; color: #fff; font: 14px sans-serif; }
+  .player-page { transform: translateY(10px); }
+  #movie_player { position: relative; width: 640px; height: 360px; background: #000; }
+  #movie_player video { width: 100%; height: 100%; background: #2a6; }
+  .ytp-chrome-bottom, .ytp-ad-skip-button { position: absolute; bottom: 8px; }
+  .ytp-ad-skip-button { display: none; right: 8px; }
+  .ad-showing .ytp-ad-skip-button { display: block; }`;
+
+/** The cookie each of Google's pages comes back with. */
+const COOKIES: Record<string, string> = { consent: "fake-consent=1", signin: "fake-account=1" };
+
+export interface YtmusicFake {
+  url: string;
+  /** What the next page to open is like; `signedIn` is the cookie's, not this. */
+  options: Omit<PageOptions, "signedIn"> & { needsConsent: boolean };
+  /** Every sound the page made, in order. */
+  sounds: () => Sound[];
+  /** The InnerTube calls so far: the endpoint, what it named, and whether it came with the account. */
+  calls: () => { endpoint: string; id: string; signedIn: boolean }[];
+  /** The account's session ends: the next page to open is signed out. */
+  expire: () => void;
+  stop: () => void;
+}
+
+export function startYtmusicFake(port: number, given: Partial<YtmusicFake["options"]> = {}): YtmusicFake {
+  const { signedIn: _, ...defaults } = PAGE_DEFAULTS;
+  const options = { ...defaults, needsConsent: false, ...given };
+  const sounds: Sound[] = [];
+  const calls: ReturnType<YtmusicFake["calls"]> = [];
+  let openedAt = 0;
+  let expired = false;
+  const server = Bun.serve({
+    port,
+    hostname: "127.0.0.1",
+    idleTimeout: 60,
+    async fetch(req) {
+      const url = new URL(req.url);
+      const [page, google] = [`http://127.0.0.1:${url.port}`, `http://localhost:${url.port}`];
+      const cookies = (req.headers.get("cookie") ?? "").split("; ");
+      const signedIn = !expired && cookies.includes(COOKIES.signin);
+      if (req.method === "GET") {
+        if (url.pathname === "/fake/stream") return new Response(null, { status: 204 });
+        if (url.pathname === "/consent") return html(`<h1>Antes de continuar</h1><form method="post" action="/consent"><button>Aceitar tudo</button></form>`);
+        if (url.pathname === "/signin") return html(`<h1>Fazer login</h1><form method="post" action="/signin"><input name="who"><button>Avançar</button></form>`);
+        if (url.pathname === "/back") {
+          const from = url.searchParams.get("from") ?? "";
+          if (from === "signin") expired = false;
+          return new Response(null, { status: 303, headers: { Location: "/", "Set-Cookie": `${COOKIES[from]}; Path=/; Max-Age=86400` } });
+        }
+        if (url.pathname === "/") {
+          if (options.needsConsent && !cookies.includes(COOKIES.consent)) return Response.redirect(`${google}/consent`, 303);
+          openedAt = Date.now();
+          const data = inScript(pageData({ ...options, signedIn }, url.origin, true));
+          return html(`<style>${STYLE}</style><script>window.ytcfg = { get: (key) => (${inScript(pageConfig(signedIn))})[key] }; window.ytmusicFake = ${data};</script><script>${SCRIPT}</script>`);
+        }
+        const picture = pictureAt(url.pathname);
+        if (!picture || !byId(picture.id)) return new Response("not found", { status: 404 });
+        const [top, bottom] = colourPair(picture.id);
+        return new Response(coverPng(top, bottom, picture.width, picture.height), { headers: { "Content-Type": "image/png" } });
+      }
+      const from = url.pathname.slice(1);
+      if (from in COOKIES) return Response.redirect(`${page}/back?from=${from}`, 303);
+      const body = await req.json().catch(() => null);
+      if (url.pathname === "/fake/sound") {
+        const last = sounds.at(-1);
+        if (last && last.toMs === null) last.toMs = Date.now();
+        if (body) sounds.push({ ...body, fromMs: Date.now(), toMs: null });
+        return new Response(null, { status: 204 });
+      }
+      const answer = innertubeAnswer(url.pathname, body ?? {}, signedIn, url.origin);
+      if (!answer) return new Response("not found", { status: 404 });
+      const endpoint = url.pathname.split("/").at(-1)!;
+      calls.push({ endpoint, id: String(body.browseId ?? body.playlistId), signedIn });
+      if (endpoint === "browse" && signedIn && Date.now() - openedAt < options.silentMs) return new Promise<Response>(() => {});
+      return Response.json(answer);
+    },
+  });
+  return { url: `http://127.0.0.1:${server.port}`, options, sounds: () => sounds.map((s) => ({ ...s })), calls: () => [...calls], expire: () => void (expired = true), stop: () => server.stop(true) };
+}

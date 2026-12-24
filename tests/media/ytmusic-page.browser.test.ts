@@ -1,0 +1,106 @@
+// What page.js leaves to be seen, in a real browser with no window: the fake YouTube Music, whose player sits under
+// an ancestor with a `transform`, and Linea's script in it. A DOM made by hand cannot tell (fake-dom.ts); the
+// three webviews are the app's own e2e. Linux only, where Chrome is (the CI's machines have it): nothing is
+// started on a person's Mac.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { launchChrome, type Browser } from "./cdp";
+import { startYtmusicFake, type YtmusicFake } from "./ytmusic-fake";
+import type { Snapshot } from "./ytmusic-page";
+
+const HAS_CHROME = process.platform === "linux" && Bun.which(process.env.CHROME ?? "google-chrome") !== null;
+const PAGE_JS = readFileSync(join(import.meta.dir, "../../src-tauri/src/ytmusic/page.js"), "utf8");
+const WIDTH = 640;
+
+/** What is on top at a grid of points over the whole window, each once. */
+const ON_TOP = `(() => {
+  const names = new Set();
+  for (let x = 5; x < innerWidth; x += innerWidth / 12) for (let y = 5; y < innerHeight; y += innerHeight / 12) {
+    const el = document.elementFromPoint(x, y);
+    names.add(el ? el.tagName.toLowerCase() + (el.className ? "." + el.className : "") : "nothing");
+  }
+  return [...names].sort();
+})()`;
+/** Everything that is drawn: visible, with a size, in the window or not. */
+const DRAWN = `[...document.body.querySelectorAll("*")].filter((el) => getComputedStyle(el).visibility === "visible" && el.getBoundingClientRect().width > 0).map((el) => el.className || el.tagName.toLowerCase()).sort()`;
+
+describe.skipIf(!HAS_CHROME)("only the video, in a real browser", () => {
+  let fake: YtmusicFake;
+  let browser: Browser;
+  const linea = <T>(call: string) => browser.evaluate<T>(`window.__linea.${call}`, true);
+  const until = async (what: string, passes: (snapshot: Snapshot) => boolean) => {
+    for (let waited = 0; waited < 10_000; waited += 100) {
+      const snapshot = await linea<Snapshot>("snapshot()");
+      if (snapshot && passes(snapshot)) return snapshot;
+      await Bun.sleep(100);
+    }
+    throw new Error(`${what}: ${JSON.stringify(await linea("snapshot()"))}`);
+  };
+  const loads = (id: string, loadId: number) => linea(`load(${JSON.stringify(id)}, true, 0, ${loadId})`);
+
+  beforeAll(async () => {
+    fake = startYtmusicFake(0);
+    browser = await launchChrome(fake.url, { headless: true, size: [WIDTH, 480], script: `window.__LINEA_ORIGIN = ${JSON.stringify(fake.url)};${PAGE_JS}` });
+    for (let tries = 0; tries < 50 && !(await linea<Snapshot>("snapshot()"))?.ready; tries += 1) await Bun.sleep(100);
+  }, 40_000);
+  afterAll(async () => {
+    await browser?.close();
+    fake?.stop();
+  });
+
+  test("before_it_the_page_is_there_and_after_it_only_the_video_fills_the_window", async () => {
+    expect(await browser.evaluate<string[]>(DRAWN)).toContain("chrome");
+    await loads("lineaplay01", 1);
+    await linea("only(true, 10)");
+    await until("a frame", (s) => s.song?.frame === true);
+    expect(await browser.evaluate<string[]>(DRAWN)).toEqual(["html5-video-container", "video"]);
+    // Down to the corners, whatever the ancestor's transform.
+    expect(await browser.evaluate(`(({ x, y, width, height }) => [x, y, width - innerWidth, height - innerHeight])(document.querySelector("video").getBoundingClientRect())`)).toEqual([0, 0, 0, 0]);
+    expect(await browser.evaluate<string[]>(ON_TOP)).toEqual(["video"]);
+    expect(await browser.evaluate(`getComputedStyle(document.getElementById("movie_player")).clipPath`)).toBe("inset(0px round 10px)");
+    expect(await browser.evaluate(`[document.documentElement, document.body, document.getElementById("movie_player")].map((el) => getComputedStyle(el).backgroundColor)`)).toEqual(Array(3).fill("rgba(0, 0, 0, 0)"));
+  });
+
+  test("it_stays_so_when_the_page_goes_home_and_moves_its_player", async () => {
+    const parent = `document.getElementById("movie_player").parentElement.className`;
+    const before = await browser.evaluate(parent);
+    await linea("home(true)");
+    expect(await browser.evaluate(parent)).not.toBe(before);
+    expect(await browser.evaluate<string[]>(ON_TOP)).toEqual(["video"]);
+    expect((await linea<Snapshot>("snapshot()"))!.only).toBe(true);
+  });
+
+  test("the_next_song_is_not_seen_until_its_first_frame", async () => {
+    const opacity = `getComputedStyle(document.getElementById("movie_player")).opacity`;
+    expect(await browser.evaluate(opacity)).toBe("1");
+    await loads("lineaplay02", 2);
+    expect(await browser.evaluate(opacity)).toBe("0.001");
+    await until("a frame", (s) => s.song?.loadId === 2 && s.song.frame);
+    expect(await browser.evaluate(opacity)).toBe("1");
+  });
+
+  test("an_ad_shows_with_its_button_and_the_button_gets_the_click", async () => {
+    await loads("lineaadbef1", 3);
+    await until("the ad", (s) => s.song?.ad === true);
+    expect(await browser.evaluate(`getComputedStyle(document.getElementById("movie_player")).opacity`)).toBe("1");
+    const drawn = await browser.evaluate<string[]>(DRAWN);
+    expect(drawn).toContain("ytp-ad-skip-button");
+    expect(drawn).not.toContain("chrome");
+    const clicked = `(() => {
+      const { x, y, width, height } = document.querySelector(".ytp-ad-skip-button").getBoundingClientRect();
+      const there = document.elementFromPoint(x + width / 2, y + height / 2);
+      there.click();
+      return there.className;
+    })()`;
+    expect(await browser.evaluate(clicked)).toBe("ytp-ad-skip-button");
+    await until("the song", (s) => s.song?.ad === false && s.song.state === 1 && s.song.frame);
+    expect(await browser.evaluate<string[]>(DRAWN)).toEqual(["html5-video-container", "video"]);
+  });
+
+  test("off_the_page_is_back_as_it_was", async () => {
+    await linea("only(false, 0)");
+    expect(await browser.evaluate<string[]>(DRAWN)).toContain("chrome");
+    expect(fake.sounds().map((s) => (s.ad ? "ad" : s.videoId))).toEqual(["lineaplay01", "lineaplay02", "ad", "lineaadbef1"]);
+  });
+});

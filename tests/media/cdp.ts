@@ -17,14 +17,24 @@ export interface MediaReading {
 }
 
 export interface Browser {
-  evaluate: <T>(expression: string) => Promise<T | null>;
+  /** With the person's gesture when `gesture`, as an app's `eval` on its webview counts. */
+  evaluate: <T>(expression: string, gesture?: boolean) => Promise<T | null>;
   /** The page's <audio> clock, stamped at the middle of the round trip. */
   media: () => Promise<MediaReading | null>;
   close: () => Promise<void>;
 }
 
-/** Start Chrome on `url`. On Linux it gets no audio output (spec 7.4: the owner's speakers stay silent). */
-export async function launchChrome(url: string): Promise<Browser> {
+export interface ChromeOptions {
+  /** No window. */
+  headless?: boolean;
+  /** Runs at the start of every document, before the page's own. */
+  script?: string;
+  size?: [number, number];
+}
+
+/** Start Chrome on `url`. On Linux it gets no audio output (spec 7.4: the owner's speakers stay silent).
+ *  With a `script` or not, `url` is what the page shows when this returns, or is about to. */
+export async function launchChrome(url: string, { headless = false, script, size = [800, 600] }: ChromeOptions = {}): Promise<Browser> {
   const port = 9300 + Math.floor(Math.random() * 500);
   const profile = mkdtempSync(join(tmpdir(), "linea-chrome-"));
   const args = [
@@ -33,7 +43,8 @@ export async function launchChrome(url: string): Promise<Browser> {
     "--no-first-run",
     "--no-default-browser-check",
     "--autoplay-policy=no-user-gesture-required",
-    "--window-size=800,600",
+    `--window-size=${size.join(",")}`,
+    ...(headless ? ["--headless=new"] : []),
     // No keyring prompts: a private D-Bus session can make Chrome wait for the secret service.
     ...(process.platform === "linux" ? ["--disable-audio-output", "--password-store=basic"] : []),
     ...(process.platform === "darwin" ? ["--use-mock-keychain"] : []),
@@ -44,7 +55,7 @@ export async function launchChrome(url: string): Promise<Browser> {
   for (let attempt = 0; attempt < 60 && !target; attempt += 1) {
     try {
       // The target URL goes encoded: a raw `&` would cut its own query string short.
-      target = await (await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`, { method: "PUT" })).json();
+      target = await (await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(script ? "about:blank" : url)}`, { method: "PUT" })).json();
     } catch {
       await Bun.sleep(500);
     }
@@ -75,7 +86,7 @@ export async function launchChrome(url: string): Promise<Browser> {
     pending.get(msg.id)?.(msg.result?.result?.value ?? null);
     pending.delete(msg.id);
   });
-  const evaluate = <T>(expression: string) =>
+  const send = <T>(method: string, params: object) =>
     new Promise<T | null>((resolve) => {
       const id = nextId++;
       const timer = setTimeout(() => {
@@ -86,8 +97,14 @@ export async function launchChrome(url: string): Promise<Browser> {
         clearTimeout(timer);
         resolve(value as T | null);
       });
-      ws.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, returnByValue: true, awaitPromise: true } }));
+      ws.send(JSON.stringify({ id, method, params }));
     });
+  const evaluate = <T>(expression: string, gesture = false) => send<T>("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, userGesture: gesture });
+  if (script) {
+    await send("Page.enable", {});
+    await send("Page.addScriptToEvaluateOnNewDocument", { source: script });
+    await send("Page.navigate", { url });
+  }
   const media = async () => {
     const t0 = Date.now();
     const value = await evaluate<[number, boolean]>("(a => a ? [a.currentTime, a.paused] : null)(document.querySelector('audio'))");
