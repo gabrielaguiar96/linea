@@ -370,6 +370,7 @@ window.__linea = {
       signedIn: signedIn(),
       online: navigator.onLine,
       only: isolated(),
+      session: navigator.mediaSession?.metadata?.artist || null,
       ...tell(now.song, Date.now()),
     };
   },

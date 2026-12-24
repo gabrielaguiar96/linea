@@ -10,7 +10,10 @@
 //     sh scripts/headless/run-linux.sh "bun test tests/e2e/ytmusic.e2e.test.ts"
 // On a Mac, `LINEA_BACKGROUND=1` and `bun scripts/run-app.ts` in place of run-linux.sh.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
+import { besideHeight } from "../../src/player/layout";
 import { STRINGS } from "../../src/lib/i18n";
 import { startLrclibFake } from "../media/lrclib-fake";
 import { startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
@@ -132,6 +135,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect((await place())!.cover).toBe(false);
     expect(await until(async () => ((await state()).activeLine ?? -1) >= 1)).toBe(true);
     expect(await evaluate("String(document.querySelectorAll('iframe').length)")).toBe("0");
+    // YouTube Music refuses WKWebView's own ("not optimized for your browser").
+    if (process.platform === "darwin") expect((await page<string>("navigator.userAgent")).value).toMatch(/^Mozilla\/5\.0 \(Macintosh; Intel Mac OS X 10_15_7\) AppleWebKit\/605\.1\.15 \(KHTML, like Gecko\) Version\/[\d.]+ Safari\/605\.1\.15$/);
     const { control } = await state();
     expect(control).toMatchObject({ openedUrls: [], windows: 1 });
     expect(sounds().map((sound) => sound.videoId)).toEqual(["lineaplay01"]);
@@ -194,6 +199,24 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect((await state()).player?.status.status).toBe("playing");
   }, TEST_LIMIT);
 
+  test("the_window_hugs_the_content_once_a_dragged_border_is_released_with_the_page_in_it", async () => {
+    await reset();
+    await play("lineaplay01");
+    expect(await until(inPlace)).toBe(true);
+    await ctlOk("window", "--drag", "1100x700");
+    const hugged = async () => {
+      const now = (await ctl("window")).output as { width: number; height: number };
+      const file = join(process.env.LINEA_CONFIG_DIR!, "settings.json");
+      const kept = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")).lastPlayerSize as [number, number] | null) : null;
+      return now.height === besideHeight(now.width) && kept?.[0] === now.width && kept[1] === now.height;
+    };
+    expect(await until(hugged)).toBe(true);
+    expect(await until(inPlace)).toBe(true);
+    await ctlOk("window", "--drag", "960x700");
+    expect(await until(hugged)).toBe(true);
+    expect(await until(inPlace)).toBe(true);
+  }, TEST_LIMIT);
+
   test.if(process.env.LINEA_BACKGROUND !== "1")("minimized_it_plays_on_and_goes_to_the_next_song", async () => {
     await reset();
     await play("lineaplay01", "lineaplay02");
@@ -218,7 +241,11 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     const during = await state();
     expect(during.positionMs ?? 0).toBeLessThan(500);
     expect(during.activeLine).toBeNull();
+    // By this name the system readers of macOS and Windows know the session for Linea's own.
+    const session = async () => (await page<string | null>("window.__linea.snapshot().session")).value;
+    expect(await session()).toBe("Linea advertiser");
     expect(await until(async () => sounds().some((sound) => !sound.ad))).toBe(true);
+    expect(await until(async () => (await session()) === "Linea E2E", 2_000)).toBe(true);
     const [ad, song] = sounds();
     expect(ad.ad && !song.ad).toBe(true);
     expect(ad.toMs! - ad.fromMs).toBeGreaterThan(4_800);

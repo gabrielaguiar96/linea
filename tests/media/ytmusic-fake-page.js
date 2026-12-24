@@ -18,6 +18,7 @@
 // - two ads may come one after the other with `ad-showing` all the while; by which id the player goes in an ad, and
 //   what its answer is about, was seen only before a song (the song's own, always): `adIds` and `adsUnnamed` have it
 //   both ways. `adAtOnce`: an ad with no event of its song before it (not seen either);
+// - the media session has the song's channel, and in an ad the advertiser's name;
 // - with no network an ad stops as well, its media still "playing";
 // - a video that cannot play: `onError` 150 and `errorCode` "auth", all alike, told apart by the `status`. Whether the
 //   last two may come after the first was not measured: `errorLagMs`;
@@ -156,12 +157,17 @@
     root.classList.remove("ad-showing");
     then();
   };
+  /** Whose name the system shows. */
+  const publish = (artist, title) => {
+    if (navigator.mediaSession) navigator.mediaSession.metadata = new MediaMetadata({ artist, title });
+  };
   let adNumber = 0;
   const startAds = ([seconds, ...more], then) => {
     hold();
     const held = fake.adsHeld.shift() ?? false;
     ad = { id: `fakead${String(++adNumber).padStart(5, "0")}`, totalMs: seconds * 1000, leftMs: seconds * 1000, since: Date.now(), paused: held, more, then };
     root.classList.add("ad-showing");
+    publish("Linea advertiser", "An ad");
     playsOnce ||= !held;
     if (state !== S.PLAYING) set(S.UNSTARTED);
     hear();
@@ -170,6 +176,7 @@
 
   const plays = () => {
     playsOnce = true;
+    publish(current.channel, current.title);
     set(pausedWhileLoading ? S.PAUSED : S.PLAYING);
   };
   /** The video is in the player, and nothing is wrong with it: it starts. */

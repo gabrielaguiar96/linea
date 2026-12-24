@@ -165,6 +165,7 @@ impl Worker {
             }
             Effect::Browse(url) => self.app.state::<Links>().open(&self.app, &url),
             Effect::Ready(session) => context.player.frame_ready(session),
+            Effect::Session(artist) => context.player.session_is(&artist),
             Effect::Report(report) => context.player.report(report),
             Effect::Reload(load_id) => {
                 tracing::info!("the YouTube Music page lost its song: asked for again");
