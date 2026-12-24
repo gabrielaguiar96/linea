@@ -3,7 +3,7 @@
 // ask again when it says so.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { FakeDom, type FakeElement } from "./fake-dom";
+import { FakeEvent, FakeDom, type FakeElement } from "./fake-dom";
 import { innertubeAnswer, innertubeBody, PAGE_DEFAULTS, pageConfig, pageData, type PageOptions, type Sound } from "./ytmusic-fake";
 
 const sourceOf = (name: string) => readFileSync(join(import.meta.dir, "../../src-tauri/src/ytmusic", name), "utf8");
@@ -211,7 +211,7 @@ export async function openPage(options: Partial<PageOptions> = {}, script = true
     };
   };
   const config = pageConfig(given.signedIn);
-  const globals = { ...dom.globals(), navigator, MediaMetadata: PageMetadata, Request: PageRequest, Response: PageResponse };
+  const globals = { ...dom.globals(), navigator, MouseEvent: FakeEvent, MediaMetadata: PageMetadata, Request: PageRequest, Response: PageResponse };
   const window: Record<string, any> = {
     ...globals,
     location: { origin },

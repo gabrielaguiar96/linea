@@ -111,11 +111,14 @@ const tick = (event = {}) => {
 
 const THERE = "ytmusic-you-there-renderer yt-button-renderer button";
 /** "Are you still there?", asked with a pause after 41 min with nobody at the page: what the person does in Linea does not
- *  count there. A song they play in Linea is their answer, said by the box's own button: left open, it pauses every song
- *  from then on. Linea never answers by itself. */
+ *  count there. A song they play in Linea is their answer, given as their hand would: a press on the box's own button.
+ *  Its `mousedown` is what the page takes for somebody there, and `click()` has none: with only that the box closes, and
+ *  every song from then on pauses again. Linea never answers by itself. */
 const answerThere = () => {
   const box = [...document.querySelectorAll("tp-yt-paper-dialog")].find((one) => one.opened && one.querySelector(THERE));
-  box?.querySelector(THERE).click();
+  const yes = box?.querySelector(THERE);
+  yes?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, composed: true }));
+  yes?.click();
 };
 
 /** The page asks the person before its document goes, in a box of the browser's own that stops everything until it is
