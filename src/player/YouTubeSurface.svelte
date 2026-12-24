@@ -54,6 +54,7 @@
     onPrevious,
     onNext,
     onRetry,
+    onHome,
     onLeave,
     onHide,
     onMinimize,
@@ -97,6 +98,7 @@
     onNext: () => void;
     /** The lyrics' "Try again" (`retry_lyrics`, App's `retryNow`). */
     onRetry: () => void;
+    onHome?: () => void;
     onLeave: () => void;
     onHide: () => void;
     onMinimize: () => void;
@@ -193,7 +195,7 @@
   {/each}
 
   <header class="yt__top" style={place(layout.header)}>
-    <PlayerChrome {panel} onPanel={(next) => (panel = next)} {onHide} {onMinimize} {onLeave} />
+    <PlayerChrome {panel} onPanel={(next) => (panel = next)} {onHide} {onMinimize} {onHome} {onLeave} />
   </header>
 
   <!-- One frame per stay in the mode: a stay the page never saw end (hidden and reopened within one

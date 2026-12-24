@@ -38,6 +38,7 @@
     onPanel,
     onHide,
     onMinimize,
+    onHome,
     onLeave,
     onDock,
     groups = PLAYER_GROUPS,
@@ -46,6 +47,8 @@
     onPanel: (panel: PlayerPanel) => void;
     onHide: () => void;
     onMinimize: () => void;
+    /** To Linea's Home, with the music going on; none where it is already. */
+    onHome?: () => void;
     /** Leaves the YouTube mode. */
     onLeave?: () => void;
     /** The regular window's "shrink to the bar"; none where it cannot. */
@@ -79,6 +82,12 @@
       <button class="btn" type="button" onclick={onMinimize} aria-label={t("minimize")} title={t("minimize")} data-action="minimize">
         <StrokeIcon name="minimize" contrast="control" />
       </button>
+      {#if onHome}
+        <!-- Apart from the window's own two, as drawn (38 px centre to centre). -->
+        <button class="btn" type="button" onclick={onHome} aria-label={t("home")} title={t("home")} data-action="home" style:margin-inline-start="8px">
+          <StrokeIcon name="home" contrast="control" />
+        </button>
+      {/if}
     </div>
 
     <div class="spacer" data-tauri-drag-region></div>

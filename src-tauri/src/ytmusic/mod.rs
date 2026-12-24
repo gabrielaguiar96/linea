@@ -3,6 +3,7 @@
 //! says (`reading`), decides what to do with it (`driver`) and when it may be seen (`place`).
 mod audio;
 mod driver;
+pub mod home;
 #[cfg(target_os = "linux")]
 pub mod native;
 mod place;
@@ -70,6 +71,8 @@ pub struct Site {
 pub struct Engine {
     orders: mpsc::UnboundedSender<Order>,
     video_seen: Arc<AtomicBool>,
+    /// The page was asked for its Home before: the one it came with was given.
+    gave_home: Arc<AtomicBool>,
 }
 
 enum Order {
@@ -87,7 +90,7 @@ impl Engine {
     /// Nothing opens yet: the page comes when the player waits for it (`Wants::awaits`).
     pub fn start(app: &AppHandle, site: Site) -> Engine {
         let (orders, inbox) = mpsc::unbounded_channel();
-        let engine = Engine { orders, video_seen: Arc::default() };
+        let engine = Engine { orders, video_seen: Arc::default(), gave_home: Arc::default() };
         let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: FIRST_SIZE, scale: 1.0, #[cfg(target_os = "linux")] apart: false, audio: Audio::default(), driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }), site };
         tauri::async_runtime::spawn(worker.run(inbox));
         engine
@@ -146,18 +149,23 @@ impl Engine {
     /// What came of one of the page's own asks, `call` (`page.js`, "what only the page can ask for"); `None` when it
     /// failed, or the page is gone.
     async fn answer(&self, call: &str) -> Option<Value> {
+        self.answered(call, ANSWER).await.map(|mut one| one["answer"].take())
+    }
+
+    /// The same, with what the page says of it (`signedIn`, `more`), given up after `limit`.
+    async fn answered(&self, call: &str, limit: Duration) -> Option<Value> {
         let all = async {
             let n = self.ask(&of_the_page(call)).await?.as_u64()?;
             loop {
-                let mut one = self.ask(&of_the_page(&format!("answers({n})"))).await?;
+                let one = self.ask(&of_the_page(&format!("answers({n})"))).await?;
                 match one["state"].as_str()? {
                     "waiting" => tokio::time::sleep(Duration::from_millis(READ_MS)).await,
-                    "done" => return Some(one["answer"].take()),
+                    "done" => return Some(one),
                     _ => return None,
                 }
             }
         };
-        tokio::time::timeout(ANSWER, all).await.ok()?
+        tokio::time::timeout(limit, all).await.ok()?
     }
 
     /// The value of a JavaScript expression in the page; `None` with no page, or a page that goes before it answers. A
