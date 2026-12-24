@@ -77,14 +77,14 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
 
 Conferido contra `feat/youtube-music` (`4e61ddd`), de onde sai a branch `feat/extensao`. O player em quadro saiu (`daad2ca`), quem toca no Linea é a página do YouTube Music (`src-tauri/src/ytmusic/`), e a janela tem três formas (`docs/plans/2026-12-24-modos-da-janela.md`). **Onde esta seção e o resto do plano discordam, vale esta seção.** As Tasks 1 a 4 e 6 já estão corrigidas no texto; a Task 5 fica como estava, com a lista do que nela não vale mais.
 
-### Três pontos em que uma decisão do dono batia com outra
+### Três pontos em que uma decisão do dono batia com outra (resolvidos)
 
 1. **A porta (Decisão 4): resolvido em 2026-12-24, é 17931.** A 47731 está na faixa que o Linux dá às conexões de saída (32768 a 60999): qualquer conexão da máquina pode estar com ela quando o Linea abre, e a extensão ficaria muda até o app reabrir. Foi o que derrubou o CI em 47900, e por isso as portas passaram a 179xx (`168b342`); o `scripts/ports.test.ts` reprova qualquer porta fixa de 32768 para cima. O app e a extensão antigos usam a mesma 47731. Nada foi publicado, então a troca não custa nada.
 2. **A letra do YouTube Music (Decisão 8): resolvido em 2026-12-24, vale a Decisão 8.** O "Fora" do design de 23/12 (`docs/specs/2026-12-23-youtube-music-design.md`, seção 7) era o escopo daquele plano. A Task 6 fica inteira.
-3. **A janela virar a faixa sozinha (Decisão 1): aberto, com o dono.** Depois dela o dono decidiu que cada forma tem o seu botão e que tocar não muda a forma, para qualquer player (24/12), e que título, controles e progresso ficam sempre visíveis. A faixa entra sozinha, não tem controles e deixa o clique passar: com a extensão instalada e o vídeo em foco, a pessoa não teria como ficar em uma ou duas colunas. **Bloqueia:** a Task 5.
-   - **A (recomendada):** a faixa é uma escolha lembrada, com um botão "No vídeo" ao lado dos três, que só existe quando há vídeo do navegador em que colar. Vem ligada, então a letra vai para o vídeo como na Decisão 1. Ao focar outro app a janela volta à forma dela, com os botões, e ali se desliga.
-   - **B:** automática e sem desligar, como em 14/12.
-   - **C:** automática, com o interruptor só na bandeja e na página da extensão.
+3. **A janela virar a faixa sozinha (Decisão 1): decidido pelo dono em 2026-12-24.** Automática: com o vídeo do YouTube no navegador em foco, ela entra sozinha, sem botão na janela. Quem não quer desliga na **bandeja** ou na **página da extensão**. É a única exceção à regra de 24/12 de que tocar não muda a forma.
+   - **Um dono da preferência: o app.** `attachToVideo` (ligada de início) fica nas configurações do app, lembrada. A página da extensão não guarda cópia: lê e muda pela ponte, em `GET /v1/preferences` e `POST /v1/preferences` (`{ "attachToVideo": bool }`), com as mesmas regras de origem, `Host`, JSON e tamanho do relatório. Com o Linea fechado, a página diz que ele está fechado e o interruptor fica desabilitado.
+   - Desligada, a faixa não entra e `attach_blocked` é `off` (`AttachBlocked::Off`). Desligar com a faixa no vídeo descola na hora.
+   - **Onde entra:** a preferência e a rota na Task 3, a página na Task 4, a bandeja e o efeito na Task 5. A Task 5 espera só o aviso sobre os arquivos da janela.
 
 ### O que mudou, por tema
 
@@ -188,7 +188,7 @@ A tela lê `view.videoId !== null` como "é o player do Linea" (`App.svelte` em 
   - **Servidor:** `bridge::server`, `tiny_http`, bind em `127.0.0.1:17931` (`BRIDGE_PORT`, abaixo de 32768; a do repo antigo era 47731, ver a Decisão 4).
     - Porta ocupada (outro app de dev): a ponte fica desligada, com `state.browser.bridge = "port-busy"`. O app segue sem extensão.
     - Sem variável de ambiente nem arquivo de porta: a extensão tem a porta fixa no código.
-  - **Rotas:** só `POST /v1/report` e o `OPTIONS /v1/report` do preflight. O resto dá 404.
+  - **Rotas:** `POST /v1/report`, e `GET` e `POST /v1/preferences` (Emenda, ponto 3), com o `OPTIONS` do preflight de cada uma. O resto dá 404. As conferências abaixo valem para as duas; o corpo de `/v1/preferences` é `{ "attachToVideo": bool }`, sem outro campo.
   - **Conferências**, nesta ordem, cada uma com o seu código. As duas primeiras valem para todo método; as outras, só para o `POST`:
     1. `Host` exatamente `127.0.0.1:17931`, senão 403 (barra DNS rebinding);
     2. `Origin` exatamente uma de `EXTENSION_ORIGINS`, senão 403 (sem `Origin` também é 403);
@@ -196,7 +196,7 @@ A tela lê `view.videoId !== null` como "é o player do Linea" (`App.svelte` em 
     4. **só no `POST`:** corpo ≤ `MAX_REPORT_BYTES = 16_384`, senão 413;
     5. **só no `POST`:** JSON no formato `BrowserReport`, versão `v == 1` e id de vídeo válido (11 caracteres `[A-Za-z0-9_-]`), senão 422.
   - **Respostas:**
-    - o `OPTIONS` (preflight, que não tem `Content-Type` nem corpo) que passa nas conferências 1 e 2 responde 204 com `Access-Control-Allow-Origin` (a origem da lista, ecoada), `Access-Control-Allow-Methods: POST`, `Access-Control-Allow-Headers: content-type` e `Access-Control-Allow-Private-Network: true`. Este último é o que o preflight de Private/Local Network Access pede para um destino local (o `cors.rs` antigo já o mandava, `video_bounds/http_server/cors.rs:36-43`). Outra origem recebe 403 sem nenhum desses cabeçalhos;
+    - o `OPTIONS` (preflight, que não tem `Content-Type` nem corpo) que passa nas conferências 1 e 2 responde 204 com `Access-Control-Allow-Origin` (a origem da lista, ecoada), `Access-Control-Allow-Methods: GET, POST`, `Access-Control-Allow-Headers: content-type` e `Access-Control-Allow-Private-Network: true`. Este último é o que o preflight de Private/Local Network Access pede para um destino local (o `cors.rs` antigo já o mandava, `video_bounds/http_server/cors.rs:36-43`). Outra origem recebe 403 sem nenhum desses cabeçalhos;
     - a resposta do relatório é exatamente `{ "ok": true, "attached": bool, "hideCaptions": bool }`, com o mesmo `Access-Control-Allow-Origin`. Nunca leva letra, título nem estado do app.
   - **`EXTENSION_ORIGINS`** (Decisão 4), no máximo dois ids:
     - **o id do Chrome:** o da chave pública no campo `key` do `extension/manifest.json`. No começo é uma chave gerada aqui (a privada é descartada: o id só depende da pública). Depois do primeiro envio do dono à Chrome Web Store, ainda em rascunho, a chave pública do painel (aba "Package") substitui essa no `key`, e o id de dev passa a ser o da loja. É o caminho da documentação do Chrome (https://developer.chrome.com/docs/extensions/reference/manifest/key, "Keep a consistent extension ID");
@@ -433,7 +433,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - `matched(&self) -> Option<BrowserReport>`: o `cell.matched()`, para a faixa colada (Task 5).
   - `pub fn extension_id_from_key(key_base64: &str) -> String`: sha256 do DER, os 32 primeiros dígitos hexadecimais trocados de `0-f` para `a-p` (a regra do Chrome para o id). Fica aqui porque o `linea-core` já depende do `base64` (`crates/linea-core/Cargo.toml:19`) e a regra é pura;
   - **O estado do navegador**, que o hub mostra e o app escreve:
-    - `enum AttachBlocked`, em kebab-case: `Platform | Fullscreen | Unfocused | Hidden | Small | NoLyrics | Player | WindowHidden` (`platform | fullscreen | unfocused | hidden | small | no-lyrics | player | window-hidden`);
+    - `enum AttachBlocked`, em kebab-case: `Off | Platform | Fullscreen | Unfocused | Hidden | Small | NoLyrics | Player | WindowHidden` (`off | platform | fullscreen | unfocused | hidden | small | no-lyrics | player | window-hidden`);
     - `struct BrowserState { bridge: BridgeStatus, tabs: usize, matched_tab: Option<u32>, attached: bool, attach_blocked: Option<AttachBlocked> }`, em camelCase, com `enum BridgeStatus { Off, On, PortBusy }` (`off | on | port-busy`);
     - `struct BrowserStatusCell`, `Arc<Mutex<BrowserState>>`, com `set_bridge`, `set_attach(attached, blocked)` e `get()`. A ponte (Task 3) escreve `bridge`; a faixa colada (Task 5) escreve `attached` e `attach_blocked`; `tabs` (o número de abas com relatório fresco) e `matched_tab` (o `tab_id` de `BrowserCell::matched()`) o hub lê do `BrowserCell` no `state()`.
   - `NowPlaying::identity(&self) -> String`: o `document_identity` de hoje. `track_key()` passa a usá-lo.
@@ -466,7 +466,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `the_playback_rate_moves_the_position`: um relatório a 1.500 ‰ leva a taxa ao `NowPlaying`;
   - `the_enriched_source_answers_when_the_system_does`: `answered()` é o do `inner`;
   - `extension_id_from_key_matches_a_known_pair`: um par chave/id do Chrome (o da Task 1, Step 1);
-  - `attach_blocked_serializes_in_kebab_case`: as 8 variantes;
+  - `attach_blocked_serializes_in_kebab_case`: todas as variantes;
   - **Hub:**
     - `enrichment_is_not_a_track_change`: com a letra `found`, o id chegando não muda o `epoch`, a letra nem a capa;
     - `state_never_flashes_loading_on_enrichment`: chama `state()` direto, sem `tick()`, logo depois de o id chegar e logo depois de o relatório envelhecer; a letra e a capa continuam `found` e o `nowPlaying` tem o id grudado;
@@ -508,7 +508,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - `BridgeError::PortBusy` quando o bind falha, e o `status` fica `PortBusy`; no bind certo, `On`;
     - uma thread que atende até o `drop`;
     - `Reply { attached: bool, hide_captions: bool }`, calculado pelo app para a aba que pediu.
-  - `AppState.browser: Option<BrowserState>`, o da Task 2 (`None` sem extensão configurada); o `attach_blocked` vem da Task 5, uma das 8 variantes de `AttachBlocked`.
+  - `AppState.browser: Option<BrowserState>`, o da Task 2 (`None` sem extensão configurada); o `attach_blocked` vem da Task 5, uma das variantes de `AttachBlocked`.
   - **Controle:**
     - `POST extension/report <BrowserReport>` chama o mesmo `cell.accept` da ponte e responde o mesmo `Reply`;
     - `GET window` ganha `x`, `y`, `outerWidth`, `outerHeight` e `scaleFactor`: `x`/`y` do `outer_position` e `outerWidth`/`outerHeight` do `outer_size`, em pixels físicos; os campos de hoje (`width`, `height`, `visible`, `minimized`, `seenSizes`) não mudam;
@@ -528,6 +528,8 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `the_preflight_only_answers_the_extension`: o mesmo `OPTIONS` de outra origem dá 403 sem nenhum cabeçalho de CORS;
   - `a_big_body_is_refused` (16.385 bytes dá 413);
   - `a_bad_report_is_422` (id inválido, campo desconhecido);
+  - `the_preference_is_the_apps`: `GET /v1/preferences` dá o que está nas configurações; o `POST` muda e grava, e o `GET` seguinte e o app reaberto mostram o novo; um campo desconhecido dá 422;
+  - `a_web_page_cannot_read_nor_change_the_preference`: outra origem dá 403 nos dois métodos;
   - `the_reply_carries_no_state`: as chaves da resposta são exatamente `ok`, `attached` e `hideCaptions`;
   - `unknown_routes_are_404` (`/video-bounds`, `/media-control`, `/v1/report` por GET);
   - `a_busy_port_leaves_the_app_running`: com a porta ocupada, `BridgeError::PortBusy`, e o `AppState` diz `port-busy`;
@@ -559,7 +561,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - devolve a resposta ao content script;
     - grava o estado da ponte em `chrome.storage.session` (`{ reachable: bool, atMs }`) a cada resposta ou erro, porque o service worker do MV3 dorme e perde o que está em memória;
     - injeta nas abas abertas ao instalar ou atualizar (`injectContentScript` por `chrome.scripting.executeScript`, sem o `reloadExistingYoutubeTabs`);
-  - `extension/options.{html,js}`: a opção das legendas (`chrome.storage.sync`) e o estado da ponte, lido do `chrome.storage.session`: "Linea conectado" se `reachable` e `atMs` tem ≤ 5 s; senão "Linea não encontrado: abra o app" (sem registro também);
+  - `extension/options.{html,js}`: o interruptor "Letra no vídeo", lido e mudado no app por `/v1/preferences` (pelo service worker), sem cópia na extensão e desabilitado com o Linea fechado; a opção das legendas (`chrome.storage.sync`) e o estado da ponte, lido do `chrome.storage.session`: "Linea conectado" se `reachable` e `atMs` tem ≤ 5 s; senão "Linea não encontrado: abra o app" (sem registro também);
   - `extension/_locales/{pt_BR,en}/messages.json`, `extension/icons/` (os 4 PNGs do antigo);
   - `extension/tests/{content.test.js,background.test.js,manifest.test.js}` e `extension/tests/helpers/bun-timer-compat.mjs` (de `__test-helpers__/bun-timer-compat.mjs`);
   - `scripts/extension/pack.ts`: o zip das lojas, só com os arquivos do manifesto (sem `tests/`), com a versão do `package.json` e o `manifest.json` **sem o campo `key`** (Global Constraints, `EXTENSION_ORIGINS`). O `extension/manifest.json` do repo continua com o `key`, para o id de dev.
@@ -600,7 +602,8 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - `the_report_never_carries_the_url_or_artwork`;
     - `background_posts_json_with_the_tab_id`: `Content-Type: application/json`, corpo com `tabId`, para `http://127.0.0.1:17931/v1/report`;
     - `captions_follow_only_the_reply`: `hideCaptions: true` põe o `<style>`; `false`, erro de rede ou sem resposta o tiram;
-    - `no_control_listener_exists`: nenhum `chrome.runtime.onMessage` aceita outro tipo além do relatório;
+    - `the_attach_switch_is_the_apps`: a página mostra o que o app responde, muda por ele, nunca grava em `chrome.storage` e fica desabilitada sem resposta;
+    - `no_control_listener_exists`: nenhum `chrome.runtime.onMessage` aceita outro tipo além do relatório e da preferência, e a preferência só da página da extensão (`sender.tab` ausente);
     - `the_page_world_never_patches_fetch`: depois de carregar `page-state.js`, `window.fetch` e `XMLHttpRequest.prototype.open` são os originais.
   - **`manifest.test.js`:**
     - `permissions_are_exactly_the_allowed_ones`;
@@ -619,7 +622,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
 
 ### Task 5: A faixa colada no vídeo
 
-> **Não começar.** Espera o aviso de quem coordena e o ponto 3 da Emenda. O texto abaixo é o de 14/12; o que nele não vale mais está na Emenda.
+> **Não começar.** Espera o aviso de quem coordena sobre os arquivos da janela. O texto abaixo é o de 14/12; o que nele não vale mais está na Emenda.
 
 **Files:**
 - **Create:**
@@ -907,6 +910,7 @@ As nove foram decididas pelo dono em 2026-12-14, como recomendadas.
 
 1. **Como a letra vai para o vídeo.** Decidida pelo dono em 2026-12-14.
    - A janela do Linea vira a faixa por cima do vídeo (spec 4.2 e 7.2: "geometria do vídeo" e `overlay/`). Reusa a UI Svelte, a sincronia e, depois, a tradução, sem duplicar nada.
+   - **Automática, com o interruptor na bandeja e na página da extensão, sem botão na janela.** Decidida pelo dono em 2026-12-24 (Emenda, ponto 3): a preferência é do app, lembrada, e a página da extensão a lê e muda pelo app.
    - **A faixa só com o navegador em foco** (`pageVisible` e `windowFocused`). Quem assiste num segundo monitor enquanto digita em outro app vê a letra na janela flutuante, não no vídeo. Colar sem foco faria a faixa, que fica sempre por cima, boiar sobre o app da pessoa quando ele cobre o navegador, e a extensão não tem como saber disso.
    - **No Wayland não há faixa** (o compositor não deixa posicionar janela). A janela flutuante segue normal, com `attach_blocked: "platform"` e uma linha no README.
    - Na tela cheia do Mac, vale o que o portão medir.
