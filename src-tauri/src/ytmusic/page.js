@@ -10,8 +10,8 @@
 //   only(on, radius, clip)           nothing but the video, with corners of `radius` px (0: square); without `clip`,
 //                                    only an ad is drawn
 //   home(again) more()               the Home (the one the page came with, or a new one), and its next shelves
-//   radio(id) open(id)               a song's radio; the songs of an album, playlist or mix
-//   answers(n)                       what came of one of these four, by the number it returned: `{ state: "waiting" |
+//   radio(id) open(id) pairs(ids)    a song's radio; the songs of an album, playlist or mix; songs with their clips
+//   answers(n)                       what came of one of these five, by the number it returned: `{ state: "waiting" |
 //                                    "failed" }`, or `{ state: "done", signedIn, answer }`, once; failed after 10 s with
 //                                    none, as of a list that YouTube Music does not have. Of `home` and `more` also
 //                                    `more`: whether there are shelves still to ask for
