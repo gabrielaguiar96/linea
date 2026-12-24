@@ -200,6 +200,9 @@ impl AudioFetcher for FakeFetcher {
 /// Hears the words of `sung` (line text, audio time) that fall in the current chunk, one every
 /// 300 ms from the line's time, in times relative to the chunk.
 struct FakeAsr {
+    /// The song's audio, when it is not the tone: the words are heard where the chunk it is given has it,
+    /// not where the session says it is.
+    song: Option<&'static [f32]>,
     sung: Vec<(String, u64)>,
     chunk: Arc<Mutex<Option<(u64, u64)>>>,
     calls: AtomicUsize,
@@ -221,6 +224,7 @@ struct FakeAsr {
 impl FakeAsr {
     fn new(sung: Vec<(String, u64)>, chunk: Arc<Mutex<Option<(u64, u64)>>>) -> Self {
         Self {
+            song: None,
             sung,
             chunk,
             calls: AtomicUsize::new(0),
@@ -248,9 +252,10 @@ impl Transcriber for FakeAsr {
         Ok(())
     }
 
-    async fn transcribe(&self, _wav: Vec<u8>, language: &str) -> Result<Vec<Word>, AsrError> {
+    async fn transcribe(&self, wav: Vec<u8>, language: &str) -> Result<Vec<Word>, AsrError> {
         assert_eq!(language, "en");
         let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+        assert!(call < 100, "the session never stops transcribing");
         if let Some(error) = self.error.lock().unwrap().take() {
             return Err(error);
         }
@@ -266,8 +271,16 @@ impl Transcriber for FakeAsr {
             }
         }
         let (start, end) = self.chunk.lock().unwrap().expect("on_chunk runs before transcribe");
+        let late = match self.song {
+            Some(song) => match late_ms(&wav, start, song) {
+                Some(late) => late,
+                None => return Ok(Vec::new()),
+            },
+            None => 0,
+        };
         let mut heard = Vec::new();
         for (text, at) in &self.sung {
+            let at = at.saturating_add_signed(late);
             for (k, word) in text.split_whitespace().enumerate() {
                 let t = at + 300 * k as u64;
                 if (start..end).contains(&t) {
@@ -277,6 +290,25 @@ impl Transcriber for FakeAsr {
         }
         Ok(heard)
     }
+}
+
+/// How much later than in `song` the audio of `wav`, a chunk from `start`, is, up to 3 s either way: where
+/// its loudest half second fits best. `None` when it fits nowhere.
+fn late_ms(wav: &[u8], start: u64, song: &[f32]) -> Option<i64> {
+    // At 4 kHz, 4 samples to a ms.
+    let fewer = |s: &[f32]| s.as_chunks::<4>().0.iter().map(|four| four.iter().sum::<f32>() / 4.0).collect::<Vec<f32>>();
+    let energy = |s: &[f32]| s.iter().map(|x| x * x).sum::<f32>();
+    let heard = fewer(&wav[44..].as_chunks::<2>().0.iter().map(|&b| f32::from(i16::from_le_bytes(b)) / 32768.0).collect::<Vec<_>>());
+    let (n, own) = heard.as_chunks::<2_000>().0.iter().enumerate().max_by(|a, b| energy(a.1).total_cmp(&energy(b.1)))?;
+    let at = start as i64 + n as i64 * 500;
+    let from = (at - 3_000).max(0);
+    let there = fewer(song.get(from as usize * 16..song.len().min((at + 3_500) as usize * 16))?);
+    let alike = |k: usize| {
+        let there = &there[k * 4..k * 4 + 2_000];
+        own.iter().zip(there).map(|(x, y)| x * y).sum::<f32>() / (energy(own) * energy(there)).sqrt().max(f32::MIN_POSITIVE)
+    };
+    let (k, best) = (0..=there.len().checked_sub(2_000)? / 4).map(|k| (k, alike(k))).max_by(|a, b| a.1.total_cmp(&b.1))?;
+    (best > 0.5).then_some(at - from - k as i64)
 }
 
 /// A session wired to fakes: 200 s of a quiet tone, silent in `silent`.

@@ -6,8 +6,8 @@
 //! Usage: `parts_probe <page|download|both> <wav> <lrc> <playhead_s> [download_s] [repeat]`, with
 //! `LINEA_CACHE_DIR` set; the words go to a directory of its own. The song is the 16 kHz mono WAV,
 //! `repeat` times over (to have a long one). It prints each update with the ms since the session started,
-//! and, on Linux, the most memory this process took over what it had when the session started (the
-//! speech server is another process). `PARTS_PROBE_FIRST=1` stops at the first correction.
+//! and, on Linux, the CPU time and the most memory this process took over what it had when the session
+//! started (the speech server is another process). `PARTS_PROBE_FIRST=1` stops at the first correction.
 
 #[allow(dead_code)]
 mod common;
@@ -65,11 +65,19 @@ fn memory(field: &str) -> Option<u64> {
     status.lines().find_map(|line| line.strip_prefix(field)?.trim_start_matches(':').trim().strip_suffix(" kB")?.parse::<u64>().ok()).map(|kb| kb / 1024)
 }
 
-fn encoded(wav: &str, repeat: usize) -> Result<Webm, Box<dyn Error>> {
+/// The CPU time this process took so far, in s.
+fn cpu() -> Option<f64> {
+    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+    let ticks = stat.rsplit_once(") ")?.1.split(' ').skip(11).take(2).map(|t| t.parse::<u64>().ok());
+    Some(ticks.sum::<Option<u64>>()? as f64 / 100.0)
+}
+
+/// The song and how long it is, in s.
+fn encoded(wav: &str, repeat: usize) -> Result<(Webm, f64), Box<dyn Error>> {
     let wav = std::fs::read(wav)?;
     let data = wav.windows(4).position(|w| w == b"data").ok_or("no WAV")? + 8;
     let song: Vec<f32> = wav[data..].as_chunks::<2>().0.iter().map(|&b| f32::from(i16::from_le_bytes(b)) / 32768.0).collect();
-    Ok(Webm::encode(&song.repeat(repeat), 10_000))
+    Ok((Webm::encode(&song.repeat(repeat), 10_000), (song.len() * repeat) as f64 / 16_000.0))
 }
 
 #[tokio::main]
@@ -84,8 +92,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let repeat: usize = more.get(1).map_or(Ok(1), |s| s.parse())?;
     let cache = PathBuf::from(std::env::var_os("LINEA_CACHE_DIR").ok_or("set LINEA_CACHE_DIR")?);
     let lines = parse_lrc(&std::fs::read_to_string(lrc)?);
-    let webm = encoded(wav, repeat)?;
-    let duration_s = webm.clusters.len() as f64 * 10.0;
+    let (webm, duration_s) = encoded(wav, repeat)?;
 
     // A cache of its own for the words; the model and the server are the ones there are.
     let own = tempfile::tempdir()?;
@@ -111,7 +118,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     // The peak from here on.
     let _ = std::fs::write("/proc/self/clear_refs", "5");
-    let before = memory("VmRSS");
+    let (before, cpu_before) = (memory("VmRSS"), cpu());
     let started = Instant::now();
     let playhead = Arc::new(move || Some((playhead_s * 1000.0) as u64 + started.elapsed().as_millis() as u64));
     let request = SyncRequest {
@@ -139,6 +146,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     println!("{:>7} ms  ended, {times} times", started.elapsed().as_millis());
+    if let Some((before, now)) = cpu_before.zip(cpu()) {
+        println!("cpu: {:.1} s", now - before);
+    }
     if let (Some(before), Some(peak)) = (before, memory("VmHWM")) {
         println!("memory: {} MB over the {before} MB before the session, for {} min", peak.saturating_sub(before), duration_s / 60.0);
     }

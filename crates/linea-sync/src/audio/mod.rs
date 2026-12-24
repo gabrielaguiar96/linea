@@ -347,7 +347,8 @@ fn resample(mono: Vec<f32>, rate: u32) -> Result<Vec<f32>, AudioError> {
     Ok(out)
 }
 
-/// Mono audio of one rate brought to 16 kHz as it comes: the same samples however it was cut.
+/// Mono audio of one rate brought to 16 kHz as it comes: the same samples however it was cut. After
+/// [`To16k::finish`] it begins another audio, as new.
 struct To16k {
     resampler: FftFixedIn<f32>,
     rate: u32,
@@ -395,7 +396,7 @@ impl To16k {
     }
 
     /// The end of the audio: what still waited, and the filter's tail.
-    fn finish(mut self, out: &mut Vec<f32>) -> Result<(), AudioError> {
+    fn finish(&mut self, out: &mut Vec<f32>) -> Result<(), AudioError> {
         if !self.pending.is_empty() {
             let produced = self.resampler.process_partial(Some(&[&self.pending]), None).map_err(resample_err)?;
             self.give(&produced, out);
@@ -404,6 +405,9 @@ impl To16k {
         self.give(&produced, out);
         let extra = self.given.saturating_sub(self.taken * u64::from(TARGET_RATE) / u64::from(self.rate));
         out.truncate(out.len().saturating_sub(extra as usize));
+        self.resampler.reset();
+        self.pending.clear();
+        (self.delay, self.taken, self.given) = (self.resampler.output_delay(), 0, 0);
         Ok(())
     }
 }
@@ -458,12 +462,17 @@ fn level_db(samples: &[f32]) -> f32 {
 /// The level of each 50 ms of a track, in hundredths of a dBFS; `None` where its audio did not all come.
 pub type Levels = Vec<Option<i16>>;
 
-/// The levels of `pcm`, whose audio is in `have` (ranges of samples).
-pub fn levels(pcm: &Pcm16k, have: &[(u64, u64)]) -> Levels {
+/// Puts in `levels` the ones of `pcm`, whose audio is in `have` (ranges of samples), that it does not have.
+pub fn add_levels(levels: &mut Levels, pcm: &Pcm16k, have: &[(u64, u64)]) {
     const FRAME: usize = FRAME_MS * TARGET_RATE as usize / 1000;
     let there = |start: usize| have.iter().any(|&(s, e)| s <= start as u64 && (start + FRAME) as u64 <= e);
-    let frames = pcm.0.as_chunks::<FRAME>().0.iter().enumerate();
-    frames.map(|(n, frame)| there(n * FRAME).then(|| (level_db(frame) * 100.0).round().max(-32_000.0) as i16)).collect()
+    let frames = pcm.0.as_chunks::<FRAME>().0;
+    levels.resize(levels.len().max(frames.len()), None);
+    for (n, (level, frame)) in levels.iter_mut().zip(frames).enumerate() {
+        if level.is_none() && there(n * FRAME) {
+            *level = Some((level_db(frame) * 100.0).round().max(-32_000.0) as i16);
+        }
+    }
 }
 
 /// The stretches `[start, end)`, in ms, where the sound almost vanishes for 2 s or more, against

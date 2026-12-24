@@ -105,7 +105,9 @@ fn quiet_spans_are_where_the_sound_almost_vanishes_against_the_track_itself() {
 }
 
 fn quiet_in(pcm: &Pcm16k) -> Vec<(u64, u64)> {
-    quiet_spans(&levels(pcm, &[(0, pcm.0.len() as u64)]))
+    let mut levels = Levels::new();
+    add_levels(&mut levels, pcm, &[(0, pcm.0.len() as u64)]);
+    quiet_spans(&levels)
 }
 
 /// A hole is no silence, and a silence that runs into one is not known to end.
@@ -113,7 +115,11 @@ fn quiet_in(pcm: &Pcm16k) -> Vec<(u64, u64)> {
 fn quiet_is_said_only_where_there_was_audio() {
     let track = [(10.0, -10.0), (6.0, -60.0), (10.0, -10.0)];
     let pcm = Pcm16k(track.iter().flat_map(|&(s, db)| vec![10f32.powf(db / 20.0); (s * 16_000.0) as usize]).collect());
-    let quiet = |have: &[(u64, u64)]| quiet_spans(&levels(&pcm, &have.iter().map(|&(s, e)| (s * 16_000, e * 16_000)).collect::<Vec<_>>()));
+    let quiet = |have: &[(u64, u64)]| {
+        let mut levels = Levels::new();
+        add_levels(&mut levels, &pcm, &have.iter().map(|&(s, e)| (s * 16_000, e * 16_000)).collect::<Vec<_>>());
+        quiet_spans(&levels)
+    };
     assert_eq!(quiet(&[(0, 26)]), vec![(10_000, 16_000)]);
     assert_eq!(quiet(&[(0, 14)]), vec![], "the audio ends in it");
     assert_eq!(quiet(&[(0, 9), (13, 26)]), vec![(13_000, 16_000)], "from where there is audio again");
@@ -574,7 +580,7 @@ fn a_restart_drops_only_what_was_cut() {
     let mut placed = audio.push(&webm.start, 0.0).unwrap();
     let cut = webm.between(0, 10_000);
     placed.extend(audio.push(&cut[..cut.len() / 2], 0.0).unwrap());
-    audio.restart();
+    audio.restart(&mut placed).unwrap();
     placed.extend(audio.push(&webm.between(20_000, 30_000), 0.0).unwrap());
     audio.finish(&mut placed).unwrap();
     let track = put(placed);
@@ -647,4 +653,83 @@ fn broken_bytes_never_panic() {
             }
         }
     }
+}
+
+/// A stream whose clusters do not say their size.
+fn of_unknown_size(cluster: &[u8]) -> Vec<u8> {
+    [&cluster[..4], &[0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF], &cluster[12..]].concat()
+}
+
+#[test]
+fn a_last_cluster_of_unknown_size_ends_with_its_last_packet() {
+    let (webm, whole) = song();
+    let mut file = webm.start.clone();
+    webm.clusters.iter().for_each(|(_, cluster)| file.extend(of_unknown_size(cluster)));
+    // Cut in the last packets.
+    for back in [1, 200, 700] {
+        let mut audio = PlacedAudio::new().unwrap();
+        let mut placed = audio.push(&file[..file.len() - back], 0.0).unwrap();
+        assert!(!audio.ended(), "{back} bytes before the end");
+        placed.extend(audio.push(&file[file.len() - back..], 0.0).unwrap());
+        assert!(audio.ended());
+        assert_eq!(put(placed), whole.0.iter().copied().map(Some).collect::<Vec<_>>(), "{back}");
+    }
+}
+
+/// The start of a stream again (another quality), or an `abort`, ends what was being decoded: its last ms
+/// come then, and not with what follows.
+#[test]
+fn a_new_start_and_a_restart_end_the_run() {
+    let (webm, whole) = song();
+    let first = [webm.start.clone(), webm.between(0, 10_000)].concat();
+    // This one does not say how long it is.
+    let start = Webm::start(None);
+    for restart in [false, true] {
+        let mut audio = PlacedAudio::new().unwrap();
+        let mut placed = audio.push(&first, 0.0).unwrap();
+        if restart {
+            audio.restart(&mut placed).unwrap();
+        } else {
+            placed.extend(audio.push(&start, 0.0).unwrap());
+        }
+        let track = put(placed.iter().map(|p| Placed { at: p.at, samples: p.samples.clone() }).collect());
+        assert_eq!(spans(&track), [(0, 9_993)], "restart {restart}");
+        placed.extend(audio.push(&webm.between(10_000, 50_000), 0.0).unwrap());
+        assert!(audio.ended(), "the length said before still counts, restart {restart}");
+        let track = put(placed);
+        assert_eq!(track.len(), whole.0.len());
+        assert_in_place(&track, whole);
+    }
+}
+
+/// Back with no new start, and packets in blocks of a group.
+#[test]
+fn a_seek_back_and_grouped_blocks_are_read() {
+    let (webm, whole) = song();
+    let mut audio = PlacedAudio::new().unwrap();
+    let mut placed = audio.push(&[webm.start.clone(), webm.between(20_000, 30_000), webm.between(0, 10_000)].concat(), 0.0).unwrap();
+    // The third cluster again, each block in a group of its own.
+    let cluster = &webm.clusters[1].1;
+    let mut body = cluster[12..12 + 17].to_vec();
+    let mut at = 12 + 17;
+    while at < cluster.len() {
+        let size = u64::from_be_bytes([0, cluster[at + 2], cluster[at + 3], cluster[at + 4], cluster[at + 5], cluster[at + 6], cluster[at + 7], cluster[at + 8]]) as usize;
+        body.extend(element(&[0xA0], &element(&[0xA1], &cluster[at + 9..at + 9 + size])));
+        at += 9 + size;
+    }
+    placed.extend(audio.push(&element(&[0x1F, 0x43, 0xB6, 0x75], &body), 0.0).unwrap());
+    audio.finish(&mut placed).unwrap();
+    let track = put(placed);
+    assert_eq!(spans(&track).first().map(|s| s.0), Some(0));
+    assert_eq!(track.len() / 16, 29_993);
+    assert_in_place(&track, whole);
+}
+
+#[test]
+fn a_unit_of_time_of_nothing_is_an_error() {
+    let (webm, _) = song();
+    let mut file = webm.file();
+    let at = file.windows(3).position(|w| w == [0x2A, 0xD7, 0xB1]).unwrap() + 11;
+    file[at..at + 4].fill(0);
+    assert!(matches!(PlacedAudio::new().unwrap().push(&file, 0.0), Err(AudioError::Decode(_))));
 }

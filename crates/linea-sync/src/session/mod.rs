@@ -9,8 +9,8 @@
 //!
 //! One session does at most one search, one download and one model provisioning, and never
 //! retries: whether a new session ever starts is the caller's decision. What a session heard is
-//! kept per upload, chunk by chunk, so the next session for the same video only transcribes what
-//! is left.
+//! kept per upload, chunk by chunk, once its audio is known to be the song's, so the next session for
+//! the same video only transcribes what is left.
 
 mod cache;
 mod coverage;
@@ -32,14 +32,17 @@ pub use lang::language_of;
 
 use crate::align::{align_unsynced, line_times, word_anchors, HeardAudio, LyricLine, Word};
 use crate::asr::{check_windows_runtime, ensure_model, AsrError, Transcriber};
-use crate::audio::{decode, is_silent, levels, wav_bytes, AudioError, Pcm16k};
+use crate::audio::{add_levels, decode, is_silent, wav_bytes, AudioError, Levels, Pcm16k};
 use crate::fetch::{source_kind, AudioFetcher, FetchError};
 use crate::page::PageAudio;
 use crate::timeline;
 use cache::Heard;
-use coverage::Coverage;
+use coverage::{Available, Coverage};
 use supply::{Download, Failure, Supply};
-use track::Track;
+
+/// How many steps are taken at most to read what the page gave already before a chunk is chosen: 16 pieces,
+/// a step to take each and one to decode it. That is minutes of audio, in less time than a chunk is heard.
+const READ_FIRST: usize = 32;
 
 /// The track to sync. `source` is the media source id (`mediaremote:com.google.Chrome`, ...), which
 /// decides the rule that picks the equivalent upload.
@@ -366,7 +369,7 @@ impl Session {
                 true => Some(self.download(&video_id, self.download_dir().await)),
                 false => None,
             };
-            let mut supply = Supply::new(&video_id, page, download);
+            let mut supply = Supply::new(&video_id, self.request.duration_ms, page, download);
             if paused {
                 supply.failure = Some(download_failed(&FetchError::Robot));
             } else if !downloads {
@@ -380,15 +383,17 @@ impl Session {
                 };
                 speech.beside(step).await?;
             }
-            if !supply.track().is_empty() {
+            if self.next_chunk(&supply, &heard, &heard.covered, None).is_some() {
                 supply.beside(self.speech_ready(&mut speech)).await?;
                 if self.sent.is_none() {
                     self.status(SyncStatus::Transcribing).await;
                 }
-                self.transcribe(&mut supply, language, &mut heard, file).await?;
             }
-            // Neither supplier had all of it, so the lyrics were not looked for in all of it.
-            if let (None, false, false, Some(Failure { step, error })) = (&self.sent, self.lost, heard.complete(), &supply.failure) {
+            self.transcribe(&mut supply, language, &mut heard, file).await?;
+            // The lyrics were not looked for in all of it; or, after the correction the words kept gave, no
+            // audio came at all.
+            let short = !heard.complete() && !self.lost && (self.sent.is_none() || supply.track().is_empty());
+            if let Some(Failure { step, error }) = supply.failure.as_ref().filter(|_| short) {
                 return Err(failed(step, error));
             }
         }
@@ -509,27 +514,60 @@ impl Session {
         visited.next_chunk(&supply.available(kept), (self.playhead)(), last_end)
     }
 
-    /// Every chunk the coverage rule hands out, as its audio comes, until the whole track was visited or no
-    /// more audio will come. A silent chunk is covered without the model. After each chunk the times are
-    /// updated and what was heard is kept; a chunk lost to the speech server is visited (no retry here)
-    /// but not kept as heard.
+    /// Reads what the page has given already for as long as the next chunk could be a better one with it: it
+    /// gives a song that has been playing for a while from its first piece on, faster than one chunk is
+    /// heard. Never more than [`READ_FIRST`] steps.
+    async fn catch_up(&self, supply: &mut Supply, heard: &Heard, visited: &Coverage, last_end: Option<u64>) {
+        for _ in 0..READ_FIRST {
+            let kept = (heard.duration_ms > 0).then_some(heard.duration_ms);
+            let end = supply.end_ms().or(kept).unwrap_or(self.request.duration_ms);
+            let all = Available { have: Coverage::from_spans(&[(0, end)]), end: Some(end), more: false };
+            let next = self.next_chunk(supply, heard, visited, last_end);
+            if !supply.behind() || next.is_some() && next == visited.next_chunk(&all, (self.playhead)(), last_end) {
+                return;
+            }
+            supply.step().await;
+        }
+    }
+
+    /// Every chunk the coverage rule hands out, as its audio comes, until no more audio will come: each one
+    /// covers something new ([`Coverage::next_chunk`]), so it ends. A silent chunk is covered without the
+    /// model. After each chunk the times are updated, and what was heard is kept once the audio is known to
+    /// be the song's ([`Supply::sure`]); a chunk lost to the speech server is visited (no retry here) but
+    /// not kept as heard.
     async fn transcribe(&mut self, supply: &mut Supply, language: &str, heard: &mut Heard, file: Option<PathBuf>) -> Result<(), String> {
         let mut visited: Coverage = heard.covered.clone();
         let (mut last_end, mut turn) = (None, 0);
+        // What to go back to when the page's audio is not to be trusted.
+        let before = heard.clone();
+        // Something was heard that is not kept.
+        let mut unkept = false;
         // For the log: chunks sent to the speech server, and silent ones covered without it.
         let (mut sent, mut silent) = (0u32, 0u32);
         loop {
-            supply.caught_up().await;
+            self.catch_up(supply, heard, &visited, last_end).await;
             if turn != supply.turn {
-                (turn, last_end) = (supply.turn, None);
-                (*heard, visited) = (Heard::default(), Coverage::default());
-                self.astray = true;
-                // Nor may a later session find it.
-                self.keep(&file, heard).await;
+                (turn, last_end, visited) = (supply.turn, None, before.covered.clone());
+                // Lost in audio that is gone.
+                self.lost = false;
+                if unkept {
+                    self.astray = true;
+                    unkept = false;
+                }
+                *heard = before.clone();
             }
-            let Some((start, end)) = self.next_chunk(supply, heard, &visited, last_end) else {
-                let all = supply.end_ms().or((heard.duration_ms > 0).then_some(heard.duration_ms));
-                if !supply.alive() || all.is_some_and(|end| visited.complete(end)) {
+            let next = self.next_chunk(supply, heard, &visited, last_end);
+            // Heard before the audio was known to be the song's; or its end came with nothing left to hear.
+            if supply.sure() && (unkept || next.is_none() && (heard.duration_ms == 0 || heard.quiet.is_none())) {
+                self.measure(supply, heard).await;
+                if !heard.words.is_empty() {
+                    self.update(heard).await;
+                }
+                self.keep(&file, heard).await;
+                unkept = false;
+            }
+            let Some((start, end)) = next else {
+                if !supply.alive() {
                     break;
                 }
                 supply.step().await;
@@ -565,12 +603,15 @@ impl Session {
                 heard.words = heard.covered.merge(&heard.words, start, end, words);
             }
             heard.covered.add(start, end);
-            self.measure(supply.track().clone(), supply.end_ms(), heard).await;
+            self.measure(supply, heard).await;
             // A silent chunk too: it may complete a pause of the voice.
             if !heard.words.is_empty() {
                 self.update(heard).await;
             }
-            self.keep(&file, heard).await;
+            match supply.sure() {
+                true => self.keep(&file, heard).await,
+                false => unkept = true,
+            }
         }
         tracing::info!(at_ms = self.at_ms(), sent, silent, "sync chunks done");
         Ok(())
@@ -586,11 +627,18 @@ impl Session {
     }
 
     /// The end of the track, once known, and how loud the audio there is now is.
-    async fn measure(&self, track: Arc<Track>, end_ms: Option<u64>, heard: &mut Heard) {
-        heard.duration_ms = end_ms.unwrap_or(heard.duration_ms);
+    async fn measure(&self, supply: &mut Supply, heard: &mut Heard) {
+        heard.duration_ms = supply.end_ms().unwrap_or(heard.duration_ms);
         if heard.quiet.is_none() {
-            let measured = blocking(move || Ok(levels(&track.pcm, track.samples()))).await;
-            heard.measured(measured.unwrap_or_default());
+            // Once, in the audio that stays: some of it may have been the page's, and be the download's now.
+            let known = if supply.sure() { Levels::new() } else { std::mem::take(&mut heard.levels) };
+            let track = supply.track().clone();
+            let measured = blocking(move || {
+                let mut levels = known;
+                add_levels(&mut levels, &track.pcm, track.samples());
+                Ok(levels)
+            });
+            heard.measured(measured.await.unwrap_or_default());
         }
     }
 

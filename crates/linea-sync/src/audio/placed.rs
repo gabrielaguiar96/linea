@@ -13,6 +13,8 @@ const FOLLOWS_MS: f64 = 15.0;
 const LAST_MS: f64 = 21.0 * 60.0 * 1000.0;
 /// A stream says its length to within this of where its last packet ends.
 const END_MS: f64 = 100.0;
+/// Within this when its last cluster does not say where it ends: less than a packet.
+const LAST_PACKET_MS: f64 = 15.0;
 
 /// Samples at 16 kHz and the index of the first one in the track.
 #[derive(Debug, PartialEq)]
@@ -23,7 +25,6 @@ pub struct Placed {
 
 /// Packets that follow each other.
 struct Run {
-    to_16k: To16k,
     /// Where the next sample goes.
     at: usize,
     /// When the next packet should begin.
@@ -37,6 +38,7 @@ struct Run {
 pub struct PlacedAudio {
     reader: Reader,
     opus: OpusMono,
+    to_16k: To16k,
     pre_skip: usize,
     duration_ms: Option<f64>,
     ended: bool,
@@ -45,7 +47,7 @@ pub struct PlacedAudio {
 
 impl PlacedAudio {
     pub fn new() -> Result<Self, AudioError> {
-        Ok(Self { reader: Reader::new(), opus: OpusMono::new()?, pre_skip: 0, duration_ms: None, ended: false, run: None })
+        Ok(Self { reader: Reader::new(), opus: OpusMono::new()?, to_16k: To16k::new(OPUS_RATE)?, pre_skip: 0, duration_ms: None, ended: false, run: None })
     }
 
     /// The end of the track came: where the stream says it is, with nothing of its cluster left out.
@@ -53,9 +55,11 @@ impl PlacedAudio {
         self.ended
     }
 
-    /// The buffer dropped what it was reading (`SourceBuffer.abort`): the next piece begins a new element.
-    pub fn restart(&mut self) {
+    /// The buffer dropped what it was reading (`SourceBuffer.abort`): the run ends here, and the next piece
+    /// begins a new element.
+    pub fn restart(&mut self, out: &mut Vec<Placed>) -> Result<(), AudioError> {
         self.reader.restart();
+        self.finish(out)
     }
 
     /// The samples `bytes` completes; every time in them is moved by `offset_ms`. The last few ms of
@@ -65,8 +69,10 @@ impl PlacedAudio {
         for item in self.reader.push(bytes).map_err(decode_err)? {
             match item {
                 Item::Start(Start { head, duration_ms }) => {
+                    self.finish(&mut out)?;
                     self.pre_skip = opus_pre_skip(&head)?;
-                    self.duration_ms = duration_ms;
+                    self.duration_ms = duration_ms.or(self.duration_ms);
+                    self.ended = false;
                 }
                 Item::Packets { at_ms, packets } => {
                     let at_ms = at_ms + offset_ms;
@@ -80,8 +86,12 @@ impl PlacedAudio {
                 }
             }
         }
-        let there = |(run, end): (&Run, f64)| run.due_ms >= end + offset_ms - END_MS;
-        if !self.reader.in_a_cluster() && self.run.as_ref().zip(self.duration_ms).is_some_and(there) {
+        let near = match self.reader.cluster_ended() {
+            Some(true) => END_MS,
+            Some(false) => f64::NEG_INFINITY,
+            None => LAST_PACKET_MS,
+        };
+        if self.run.as_ref().zip(self.duration_ms).is_some_and(|(run, end)| run.due_ms >= end + offset_ms - near) {
             self.finish(&mut out)?;
             self.ended = true;
         }
@@ -92,7 +102,7 @@ impl PlacedAudio {
     pub fn finish(&mut self, out: &mut Vec<Placed>) -> Result<(), AudioError> {
         let Some(run) = self.run.take() else { return Ok(()) };
         let mut samples = Vec::new();
-        run.to_16k.finish(&mut samples)?;
+        self.to_16k.finish(&mut samples)?;
         add(out, run.at, samples);
         Ok(())
     }
@@ -105,7 +115,7 @@ impl PlacedAudio {
         let first = (at_ms * f64::from(OPUS_RATE) / 1000.0).round() as i64 - self.pre_skip as i64;
         let step = i64::from(OPUS_RATE / TARGET_RATE);
         let at = ((first.max(0) + step / 2) / step) as usize;
-        Ok(Run { to_16k: To16k::new(OPUS_RATE)?, at, due_ms: at_ms, skip: (-first).max(0) as usize })
+        Ok(Run { at, due_ms: at_ms, skip: (-first).max(0) as usize })
     }
 
     fn put(&mut self, packet: &[u8], out: &mut Vec<Placed>) -> Result<(), AudioError> {
@@ -118,7 +128,7 @@ impl PlacedAudio {
         let from = run.skip.min(mono.len());
         run.skip -= from;
         let mut samples = Vec::new();
-        run.to_16k.push(&mono[from..], &mut samples)?;
+        self.to_16k.push(&mono[from..], &mut samples)?;
         let at = run.at;
         run.at += samples.len();
         add(out, at, samples);
