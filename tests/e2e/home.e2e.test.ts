@@ -130,6 +130,33 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     for (const title of [...(await titles()), "Linea album", "Vídeos em alta"]) expect(log()).not.toContain(title);
   }, 120_000);
 
+  test("a_search_has_the_shelves_place_until_it_is_cleared_and_a_result_plays", async () => {
+    await ctlOk("click", "[data-action=home]");
+    await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
+    const query = (text: string) =>
+      evaluate(`(() => { const field = document.querySelector('[data-home-search]'); field.value = ${JSON.stringify(text)}; field.dispatchEvent(new Event('input', { bubbles: true })); return ''; })()`);
+    const scrolled = () => evaluate("(() => { const home = document.querySelector('[data-home]'); return JSON.stringify([getComputedStyle(home).visibility, home.scrollTop]); })()");
+    const found = () => evaluate("String(document.querySelectorAll('[data-home-found] [data-result-index]').length)");
+    await evaluate("(document.querySelector('[data-home]').scrollTo(0, 60), '')");
+    const apart = "(() => { const field = document.querySelector('form[data-in-bar]').getBoundingClientRect(); return String(field.width > 100 && [...document.querySelectorAll('[data-optic=top-bar] button')].every((b) => { const r = b.getBoundingClientRect(); return r.right <= field.left || field.right <= r.left; })); })()";
+    await until("the field is between the bar's buttons", async () => (await evaluate(apart)) === "true", 2_000);
+    await query("linea player");
+    expect(await found()).toBe("0"); // typing alone asks for nothing
+    await ctlOk("click", "[data-action=homeSearch]");
+    await until("the results", async () => Number(await found()) >= 2);
+    expect(await scrolled()).toBe('["hidden",60]');
+    await ctlOk("click", "[data-action=clearHomeSearch]");
+    await until("the shelves", async () => (await found()) === "0");
+    expect(await scrolled()).toBe('["visible",60]');
+    await query("linea player one");
+    await ctlOk("click", "[data-action=homeSearch]");
+    await until("the result", async () => (await found()) === "1");
+    await ctlOk("click", "[data-home-found] [data-action=resultPlay]");
+    await plays("lineaplay01");
+    await until("the form the window had", async () => (await surface()) === "wide");
+    expect(log()).not.toContain("linea player one");
+  }, 120_000);
+
   // On a Mac a page that keeps nothing (`Storage::Apart`) shares nothing with the sheet's: an account needs a store.
   const shares = process.platform !== "darwin" || process.env.LINEA_YTMUSIC_STORED === "1";
   const signIn = () => evaluate("document.querySelector('[data-sign-in]')?.dataset.signIn ?? 'closed'");

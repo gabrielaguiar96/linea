@@ -93,10 +93,13 @@ export const MOCKUP_FRAMES: Record<string, MockupFrame> = {
   "dock-idle": BAR,
   // Linea's Home is drawn in the clickable prototype (docs/specs/assets/2026-12-23-youtube-music), not in a sheet.
   home: HOME,
+  "home-360": HOME,
   "home-440": HOME,
   "home-1280": HOME,
   "home-song": HOME,
   "home-signed-in": HOME,
+  "home-found": HOME,
+  "home-found-nothing": HOME,
   "home-still-in": HOME,
   "home-failed": HOME,
   "home-sheet": HOME,

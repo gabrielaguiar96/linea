@@ -124,7 +124,7 @@ async function evaluate<T>(send: Send, expression: string): Promise<T> {
   return answer.result?.value as T;
 }
 
-type MarkedBox = Box & { inTopBar: boolean; inList: boolean; clips: Clip[]; rows: { x: number; y: number; width: number; height: number }[] };
+type MarkedBox = Box & { inTopBar: boolean; overBar: boolean; inList: boolean; clips: Clip[]; rows: { x: number; y: number; width: number; height: number }[] };
 type Extremes = { light: { r: number; g: number; b: number }; dark: { r: number; g: number; b: number } } | null;
 type Group = { name: string; x: number; y: number; width: number; height: number };
 
@@ -192,7 +192,7 @@ for (const shot of shots) {
     const topBar = groups.find((g) => g.name === "top-bar")?.height ?? 0;
     const exempt = marked.filter((box) => box.inTopBar).map((box) => box.label);
     // A lyric row the scroller cuts hard is an optic failure: judged on the whole rows, before any cut.
-    const optics = [...opticFailures(marked, size, { topBar, radius: WINDOW_RADIUS, exempt }), ...hardCuts(found)];
+    const optics = [...opticFailures(marked, size, { topBar, radius: WINDOW_RADIUS, exempt }), ...hardCuts(found), ...marked.filter((box) => box.overBar).map((box) => `${box.label}: over a button of the top bar`)];
     // The margins of the groups there, and the groups this shot must have (`Shot.optics`).
     const margins = [...groupFailures(groups, shot.optics), ...marginFailures(groups, size)];
     const english = englishLeaks(texts);

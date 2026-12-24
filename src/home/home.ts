@@ -1,5 +1,6 @@
 // The Home's rules: what Rust sends (`ytmusic/home.rs`), how many covers fit, and where the arrows go.
 import type { StringKey } from "../lib/i18n";
+import type { SearchView } from "../player/search";
 import { type ResultKind, transportPlaying, type ViewState } from "../lib/state";
 
 /** Rust `Opens`: a song or a video, or an album, a playlist or a mix. */
@@ -55,6 +56,19 @@ export function adBox(of: { width: number; height: number }) {
   return { x: of.width - margin - width, y: of.height - HOME.bar - margin - height, width, height };
 }
 
+/** The search's field in the window's bar, as drawn; under `short` it says less, and under `least` there is no room for it. */
+export const FIELD = { width: 320, height: 32, gap: 8, short: 230, least: 64, fill: "rgba(255,255,255,0.11)" } as const;
+
+/**
+ * Where the field is, given the room between the bar's own buttons (its spacer; they come and go with the song): in the
+ * middle of the window, and as near it as they leave where the middle has no room.
+ */
+export function fieldAt(width: number, room: { left: number; right: number }): { left: number; width: number } | null {
+  const [from, to] = [room.left + FIELD.gap, room.right - FIELD.gap];
+  const wide = Math.min(FIELD.width, to - from);
+  return wide < FIELD.least ? null : { left: Math.max(from, Math.min((width - wide) / 2, to - wide)), width: wide };
+}
+
 /** Rust `SIGN_IN_EVENT`: where the sheet of Google's sign-in is. */
 export type SignIn = "closed" | "opening" | "open" | "failed";
 
@@ -77,6 +91,9 @@ export function sheetBox(of: { width: number; height: number }) {
  */
 export const begins = (began: boolean, view: Pick<ViewState, "title" | "videoId" | "player" | "clock">): boolean =>
   view.title !== null && (began || view.videoId !== null || transportPlaying(view));
+
+/** The search has the shelves' place: from its first run until it is cleared. */
+export const isSearch = (view: SearchView): boolean => view.searching || view.results !== null || view.error !== null;
 
 /** What the screen shows under its title. */
 export function homeShows(home: HomeState | null): "shelves" | "failed" | "loading" {

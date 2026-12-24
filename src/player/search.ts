@@ -13,6 +13,8 @@ export interface SearchSession {
   /** Calls `listener` now and at every change; returns the unsubscribe. */
   subscribe(listener: (view: SearchView) => void): () => void;
   setQuery(query: string): void;
+  /** As it was before anything was typed: a search on its way does not land. */
+  clear(): void;
   /** Searches the current query. Only the last search lands. */
   run(): Promise<void>;
 }
@@ -49,6 +51,10 @@ export function createSearchSession(
       return () => listeners.delete(listener);
     },
     setQuery: (query) => set({ query }),
+    clear() {
+      generation++;
+      set({ query: "", results: null, error: null, searching: false });
+    },
     async run() {
       const asked = view.query.trim();
       if (asked === "" || search === null) return;

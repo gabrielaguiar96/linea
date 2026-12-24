@@ -7,6 +7,7 @@
  */
 
 import type { HomeItem, HomeState, SignIn } from "../home/home";
+import type { SearchView } from "../player/search";
 import { instrumentalDisplayLines } from "./instrumental";
 import type { PlayerStatus, QueueItem, SearchResult, SyncStatus } from "./state";
 
@@ -209,7 +210,7 @@ export type PfbFixture = {
    */
   surface?: "oneColumn" | "twoColumn" | "dock" | "youtube" | "idle" | "home";
   /** O Início, sem rede. */
-  home?: HomeState;
+  home?: HomeState & { search?: Partial<SearchView> };
   /** A folha do login sobre o Início. */
   signIn?: SignIn;
   /** A letra tem tempo (padrão `true`); sem tempo, nenhuma linha fica destacada. */
@@ -517,6 +518,8 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   home: { ...HOME_BASE, name: "home" },
   "home-song": { ...HOME_BASE, name: "home-song", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true },
   "home-signed-in": { ...HOME_BASE, name: "home-signed-in", home: { ...HOME_SHELVES, signedIn: true } },
+  "home-found": { ...HOME_BASE, name: "home-found", title: "Gravity", artist: "Josh Woodward", cover: COVERS.dark, hasTrack: true, home: { ...HOME_SHELVES, search: { query: "josh woodward", results: YT_RESULTS } } },
+  "home-found-nothing": { ...HOME_BASE, name: "home-found-nothing", home: { ...HOME_SHELVES, search: { query: "xqzvk", results: [] } } },
   "home-still-in": { ...HOME_BASE, name: "home-still-in", home: { ...HOME_SHELVES, signedIn: true, stillIn: true } },
   "home-failed": { ...HOME_BASE, name: "home-failed", home: { ...HOME_SHELVES, shelves: [], error: "network" } },
   "home-sheet": { ...HOME_BASE, name: "home-sheet", signIn: "opening" },
