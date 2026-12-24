@@ -129,6 +129,8 @@ describe("buildRequest", () => {
     expect(() => buildRequest(["player", "autoplay"])).toThrow("on or off");
     expect(buildRequest(["player", "page", "1", "+", "1"])).toEqual({ method: "POST", path: "/__linea_control/player/page", body: { expression: "1 + 1" } });
     expect(() => buildRequest(["player", "page"])).toThrow();
+    expect(buildRequest(["player", "sheet", "1", "+", "1"])).toEqual({ method: "POST", path: "/__linea_control/player/sheet", body: { expression: "1 + 1" } });
+    expect(() => buildRequest(["player", "sheet"])).toThrow();
   });
 
   test("dom", () => {

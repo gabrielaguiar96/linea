@@ -88,7 +88,7 @@ export const SLOW_NO_LYRICS: FakeLyrics = { title: "slow song without lyrics", a
 /** A test video of the YouTube player's fakes (channel "Linea E2E"): a line every 2 s. */
 export function lineaE2ELyrics(title: string, durationS: number): FakeLyrics {
   const lines = [];
-  for (let s = 1; s < durationS; s += 2) lines.push(`[00:${String(s).padStart(2, "0")}.00] ${title.toLowerCase()} line ${(s + 1) / 2}`);
+  for (let s = 1; s < durationS; s += 2) lines.push(`[${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}.00] ${title.toLowerCase()} line ${(s + 1) / 2}`);
   return { title, artist: "Linea E2E", durationMs: durationS * 1000, lrc: lines.join("\n") };
 }
 

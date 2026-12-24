@@ -2,6 +2,8 @@
   "videos": [
     { "videoId": "lineaplay01", "title": "Linea player one", "channel": "Linea E2E", "durationS": 20 },
     { "videoId": "lineaplay02", "title": "Linea player two", "channel": "Linea E2E", "durationS": 20 },
+    { "videoId": "lineaplong1", "title": "Linea player long", "channel": "Linea E2E", "durationS": 120 },
+    { "videoId": "lineaadlong", "title": "Linea long ad", "channel": "Linea E2E", "durationS": 20, "adBeforeS": [90] },
     { "videoId": "lineasong01", "title": "Linea song one", "channel": "Linea E2E", "durationS": 20, "kind": "song" },
     { "videoId": "lineasong02", "title": "Linea song two", "channel": "Linea E2E", "durationS": 20, "kind": "song" },
     { "videoId": "lineaadbef1", "title": "Linea ad before", "channel": "Linea E2E", "durationS": 20, "adBeforeS": [5] },
