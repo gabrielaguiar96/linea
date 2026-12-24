@@ -23,6 +23,7 @@ use window_size::{resize_window, window_now};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    std::sync::LazyLock::force(&opening::STARTED);
     #[cfg(feature = "control")]
     control::log::init();
     #[cfg(all(feature = "control", target_os = "macos"))]

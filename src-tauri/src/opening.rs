@@ -3,7 +3,8 @@
 //! asks for it ([`first_state`]), gives the window its size and says it is ready ([`window_ready`]), and
 //! `player::window::open_main` shows it. Nothing here waits for a timer or a frame of the page: a hidden one may have
 //! neither.
-use std::time::Duration;
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use linea_core::playback::AppState;
 use tauri::{AppHandle, Manager};
@@ -13,12 +14,16 @@ use crate::app_state::{now_ms, AppContext};
 /// How long the system's player reader has for its first answer; with none by then, nothing is playing. It answers in
 /// tens of ms (measured, MediaRemote: 16 to 39 ms).
 const SOURCE_WITHIN: Duration = Duration::from_millis(1_000);
-/// How long the whole decision may take. A lookup of lyrics ends within `PROVIDER_BUDGET` (2.8 s) of the track, and
-/// what it finds decides the size: this only ends a wait that went wrong.
-const DECIDED_WITHIN: Duration = Duration::from_millis(4_000);
+/// How long a track may keep the window waiting for its lyrics: an app that does not show looks stuck. Past it the window
+/// opens at the lyrics' size, with the cover, the title and "looking for the lyrics", as at any change of track; with
+/// none in the end it shrinks then. Lyrics in the cache, or that come in time, are the first screen.
+const LYRICS_WITHIN: Duration = Duration::from_millis(600);
 /// A page that never says it is ready (it did not load, or failed) leaves the window hidden no longer than this.
 const SHOW_WITHIN: Duration = Duration::from_secs(10);
 const LOOK_EVERY: Duration = Duration::from_millis(20);
+
+/// When the process started: every limit here counts from it (`run` reads it first of all).
+pub static STARTED: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 /// What is known of the first screen.
 #[derive(Debug, Clone, Copy)]
@@ -34,7 +39,7 @@ struct Known {
 }
 
 fn decided(known: Known, elapsed: Duration) -> bool {
-    known.youtube || elapsed >= DECIDED_WITHIN || ((known.source || elapsed >= SOURCE_WITHIN) && (known.bar || known.lyrics))
+    known.youtube || ((known.source || elapsed >= SOURCE_WITHIN) && (known.bar || known.lyrics || elapsed >= LYRICS_WITHIN))
 }
 
 /// The state the first screen is decided from, once it can be. No track before it in the app's life: none of the wait
@@ -48,7 +53,7 @@ pub async fn first_state(app: AppHandle) -> AppState {
         let source = context.answered();
         let state = context.hub.tick(now_ms()).await;
         let known = Known { youtube: state.player.as_ref().is_some_and(|player| player.shown), source, bar, lyrics: context.hub.lyrics_foreseen() };
-        let elapsed = context.started.elapsed();
+        let elapsed = STARTED.elapsed();
         if decided(known, elapsed) {
             tracing::info!(at_ms = elapsed.as_millis() as u64, ?known, "first screen decided");
             return state;
@@ -89,12 +94,19 @@ mod tests {
     }
 
     #[test]
-    fn a_track_waits_for_its_lyrics_but_in_the_bar() {
+    fn a_track_waits_a_little_for_its_lyrics_but_in_the_bar() {
         let playing = Known { source: true, lyrics: false, ..NOTHING };
-        assert!(!decided(playing, SOURCE_WITHIN), "their absence is another size");
+        assert!(!decided(playing, LYRICS_WITHIN - Duration::from_millis(1)), "their absence is another size");
+        assert!(decided(playing, LYRICS_WITHIN), "a window that does not show looks stuck");
         assert!(decided(Known { lyrics: true, ..playing }, Duration::ZERO));
         assert!(decided(Known { bar: true, ..playing }, Duration::ZERO));
-        assert!(decided(playing, DECIDED_WITHIN));
+    }
+
+    #[test]
+    fn a_track_heard_late_opens_at_once() {
+        let late = LYRICS_WITHIN + Duration::from_millis(100);
+        assert!(!decided(Known { lyrics: false, ..NOTHING }, late), "the source has its own limit");
+        assert!(decided(Known { source: true, lyrics: false, ..NOTHING }, late));
     }
 
     #[test]
@@ -102,10 +114,9 @@ mod tests {
         assert!(decided(Known { youtube: true, source: false, bar: false, lyrics: false }, Duration::ZERO));
     }
 
-    /// Each limit holds the ones inside it: a lookup in time never opens on an unknown, and the page has its turn.
+    /// The page has its turn after the decision.
     #[test]
     fn the_limits_nest() {
-        assert!(SOURCE_WITHIN + linea_core::lyrics::PROVIDER_BUDGET < DECIDED_WITHIN);
-        assert!(DECIDED_WITHIN < SHOW_WITHIN);
+        assert!(LYRICS_WITHIN < SOURCE_WITHIN && SOURCE_WITHIN < SHOW_WITHIN);
     }
 }

@@ -16,7 +16,7 @@ import { COMPACT_DEBOUNCE_MS, COMPACT_SIZES, STATE_TICK_MS } from "../../src/lib
 import { DOCK_DEFAULT_HEIGHT } from "../../src/lib/dock";
 import { PLAYER_DEFAULT_SIZE, besideHeight } from "../../src/player/layout";
 import { type FakeLyrics, startLrclibFake } from "../media/lrclib-fake";
-import { SLOW_NO_LYRICS, THE_CURE } from "./lyrics-fake";
+import { SLOWER_NO_LYRICS, SLOW_NO_LYRICS, THE_CURE } from "./lyrics-fake";
 
 const chosen = process.env.LINEA_E2E === "1" && process.env.LINEA_E2E_OPENING === "1";
 /** Away from the runner's own app, and one for each app: a port just let go may not be taken again at once. */
@@ -127,7 +127,7 @@ const plays = (app: ReturnType<typeof start>, { title, artist, durationMs }: Fak
 describe.skipIf(!chosen)("the opening", () => {
   let fake: ReturnType<typeof startLrclibFake>;
   beforeAll(() => {
-    fake = startLrclibFake(LYRICS_PORT, [THE_CURE, SLOW_NO_LYRICS]);
+    fake = startLrclibFake(LYRICS_PORT, [THE_CURE, SLOW_NO_LYRICS, SLOWER_NO_LYRICS]);
   });
   afterEach(async () => {
     for (const app of apps.splice(0)) await app.stop();
@@ -149,11 +149,19 @@ describe.skipIf(!chosen)("the opening", () => {
     expect(await surface(app)).toBe("column");
   }, 2 * HANG);
 
-  test("a_track_without_lyrics_opens_as_the_mini_player", async () => {
-    // Its lookup takes 1.5 s: until it ends nobody knows which screen it is.
+  test("a_slow_lookup_opens_looking_for_the_lyrics_and_shrinks_once_without_them", async () => {
+    // Its lookup takes 1.5 s: the window waits for 0.6 s of it, then opens at the lyrics' size, with the cover, the
+    // title and the state of every track change.
     const app = start({ playing: SLOW_NO_LYRICS });
-    await opensAt(app, "without lyrics", COMPACT_SIZES.nolyrics);
+    expect(await until(async () => (await app.look())?.visible === true)).toBe(true);
+    const shownAfter = Date.now() - app.from;
+    expect(await surface(app)).toBe("column");
+    expect(((await app.ctl("eval", "document.getElementById('linea').dataset.lyricsState")).output as { value: string }).value).toBe("loading");
+    expect(await sizeIs(app, COMPACT_SIZES.nolyrics)).toBe(true);
     expect(await surface(app)).toBe("nolyrics");
+    const inside = ((await app.look())?.seenSizes ?? []).map(([at, width, height]) => ({ at, width, height }));
+    console.log(`MEASURE opening ${process.platform} slow lookup: on screen after ${shownAfter} ms; sizes ${JSON.stringify(inside.map(({ at, width, height }) => [at - app.from, width, height]))}`);
+    expect(steps(inside)).toEqual([TALL, COMPACT_SIZES.nolyrics]);
     await plays(app, THE_CURE);
     expect(await sizeIs(app, TALL)).toBe(true);
   }, 2 * HANG);
@@ -175,10 +183,10 @@ describe.skipIf(!chosen)("the opening", () => {
   }, 2 * HANG);
 
   test("a_window_asked_for_before_it_is_ready_opens_when_it_is", async () => {
-    const app = start({ playing: SLOW_NO_LYRICS });
+    const app = start({ playing: SLOWER_NO_LYRICS });
     expect(await app.answers()).toBe(true);
     expect((await app.ctl("window", "--show")).code).toBe(0);
-    await opensAt(app, "asked for early", COMPACT_SIZES.nolyrics);
+    await opensAt(app, "asked for early", TALL);
   }, 2 * HANG);
 
   test("a_window_hidden_before_it_is_ready_stays_hidden_until_asked_for", async () => {
@@ -195,8 +203,9 @@ describe.skipIf(!chosen)("the opening", () => {
   test("a_page_that_never_is_ready_still_gets_its_window", async () => {
     const app = start({ playing: SLOW_NO_LYRICS });
     expect(await app.answers()).toBe(true);
-    // The page waits for its resize, before it can say it is ready.
+    // The page waits for its resize, to the YouTube mode's size, before it can say it is ready.
     expect((await app.ctl("hold", "--before")).code).toBe(0);
+    expect((await app.ctl("player", "open")).code).toBe(0);
     expect(await until(async () => (await app.look())?.visible === true)).toBe(true);
     const shownAfter = Date.now() - app.from;
     console.log(`MEASURE opening ${process.platform} page never ready: on screen after ${shownAfter} ms`);
