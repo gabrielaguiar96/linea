@@ -1387,7 +1387,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
   }, TEST_LIMIT);
 
   test("a_mode_closed_while_minimized_remembers_and_goes_back_to_real_sizes", async () => {
-    // Windows says 0 × 0 of a minimized window.
+    // Windows says 0 × 0 of a minimized window, or 160 × 28.
     if (process.platform === "linux" || process.env.LINEA_BACKGROUND === "1") {
       console.log(`KNOWN GAP minimize ${process.platform}: nothing minimizes here (see minimizing_pauses_the_frame_itself)`);
       return;

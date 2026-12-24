@@ -434,7 +434,7 @@ mod tests {
 
     #[test]
     fn a_minimized_window_has_no_size_and_keeps_its_own() {
-        // I2: Windows says 0 × 0, or a stub's size (`sizeless`).
+        // I2: Windows says 0 × 0, or a stub's size (`window_size::sizeless`).
         let mut window = Rig::opened();
         window.minimized();
         assert_eq!((window.0.last, window.settled()), (Some(OPEN), None));

@@ -111,8 +111,8 @@ fn inner(window: &Window) -> tauri::Result<Size> {
     Ok(if sizeless(window) { crate::pointer::last_size().unwrap_or(size) } else { size })
 }
 
-/// The window is minimized on Windows, where it has no size: 0 × 0, or a stub's once anything resizes it, as tao's own
-/// `set_min_size` does.
+/// The window is minimized on Windows, where it has no size of its own: it says 0 × 0 or a stub's, 160 × 28
+/// (measured), and one given to it changes only the stub.
 pub fn sizeless(window: &Window) -> bool {
     cfg!(windows) && window.is_minimized().unwrap_or(false)
 }
