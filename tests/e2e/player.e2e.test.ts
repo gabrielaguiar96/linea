@@ -40,6 +40,7 @@ import { type Pill, PILL_PROBE, clear } from "./pill-probe";
 import { RECORDER, type Resize, between, resizes, windowIsWith } from "./resize-recorder";
 import { CATALOG, startYouTubeFake, type YouTubeFake } from "../media/youtube-fake";
 import { okWith } from "./ctl-ok";
+import { type Placed, cornerAt, insets } from "./screen-place";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
 const ctl = (...argv: string[]) => run(argv, { port });
@@ -188,13 +189,20 @@ async function fitReport(from: number): Promise<string> {
   return JSON.stringify({ window: await windowInfo(), events: between(await resizes(evaluate), from), asks });
 }
 
-/** Where the window is on its screen, and the screen's work area, in the desktop's own pixels. */
+/** The window and its screen's work area, each as tao gives it, with its own scale (`screen-place.ts`). */
+async function placedOnScreen(): Promise<{ window: Placed; area: Placed }> {
+  const label = { label: "main" };
+  const at = await invoked<{ x: number; y: number }>("plugin:window|outer_position", label);
+  const size = await invoked<{ width: number; height: number }>("plugin:window|outer_size", label);
+  const scale = await invoked<number>("plugin:window|scale_factor", label);
+  const monitor = await invoked<{ scaleFactor: number; workArea: { position: { x: number; y: number }; size: { width: number; height: number } } }>("plugin:window|current_monitor", label);
+  return { window: { ...at, ...size, scale }, area: { ...monitor.workArea.position, ...monitor.workArea.size, scale: monitor.scaleFactor } };
+}
+
+/** How far each side of the window is inside the work area, in the desktop's own units. */
 async function onScreen(): Promise<{ left: number; top: number; right: number; bottom: number }> {
-  const window = { label: "main" };
-  const at = await invoked<{ x: number; y: number }>("plugin:window|outer_position", window);
-  const size = await invoked<{ width: number; height: number }>("plugin:window|outer_size", window);
-  const { workArea: area } = await invoked<{ workArea: { position: { x: number; y: number }; size: { width: number; height: number } } }>("plugin:window|current_monitor", window);
-  return { left: at.x - area.position.x, top: at.y - area.position.y, right: area.position.x + area.size.width - at.x - size.width, bottom: area.position.y + area.size.height - at.y - size.height };
+  const { window, area } = await placedOnScreen();
+  return insets(window, area, process.platform);
 }
 
 /** Every test starts here: no fake track, an empty queue, the mode closed and its remembered size back
@@ -1250,12 +1258,16 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
   test("a_window_that_grows_at_the_screens_corner_stays_on_the_screen", async () => {
     await reset();
     // Nothing playing, in the bottom right corner, as the person leaves it.
-    const room = await screenRoom();
     const idle = COMPACT_SIZES.idle;
     const corner = async () => {
-      await ctlOk("window", "--at", `${room.width - idle.width},${room.height - idle.height}`);
-      // Moved: the window's foot by the screen's (the work area may start under a menu bar).
-      expect(await until(async () => (await onScreen()).right <= 1)).toBe(true);
+      const { window, area } = await placedOnScreen();
+      const { x, y } = cornerAt(window, area, process.platform);
+      await ctlOk("window", "--at", `${x},${y}`);
+      // Moved: its sides by the work area's, give or take a rounded point (two pixels at 200%).
+      expect(await until(async () => {
+        const { right, bottom } = await onScreen();
+        return Math.abs(right) <= 2 && Math.abs(bottom) <= 2;
+      })).toBe(true);
     };
     const whole = async () => {
       const at = await onScreen();
