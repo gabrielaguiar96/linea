@@ -62,7 +62,7 @@ export function twoMovements(step: Step): string[] {
   const wrong: string[] = [];
   const near = (a: number, b: number) => Math.abs(a - b) <= 0.05;
   const said = ({ at, slid, lit, gone }: (typeof frames)[number]) => `at ${Math.round(at)} ms the list was ${slid.toFixed(2)} of the way, the new line's light ${lit.toFixed(2)}, the old one's ${gone.toFixed(2)}`;
-  if (step.frames[0][1] - step.frames[step.frames.length - 1][1] < 10) wrong.push("the list did not move");
+  if (Math.abs(step.frames[0][1] - step.frames[step.frames.length - 1][1]) < 10) wrong.push("the list did not move");
   for (const frame of frames) if (!near(frame.slid, frame.lit) || !near(frame.slid, frame.gone)) wrong.push(said(frame));
   const between = frames.filter(({ slid }) => slid > 0.02 && slid < 0.98);
   // A loaded machine draws few of them: two are not a jump, and each one is held to the rule above.

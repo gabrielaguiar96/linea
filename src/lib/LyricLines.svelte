@@ -448,7 +448,7 @@
   // The current line at the anchor; with none, the top, again whenever the scroller's size or the lines'
   // wrap changes (the width rewraps the lines even at the same type). `tick()`, never `requestAnimationFrame`, which
   // stops in a hidden window (measured live 2026-09-06: the lyrics stayed on the first line). The scroll is
-  // computed, not `scrollIntoView`, so the anchor can be any fraction and nothing outside scrolls. Only the next line,
+  // computed, not `scrollIntoView`, so the anchor can be any fraction and nothing outside scrolls. Only a line
   // brought by playing, in lyrics laid out as they were, slides there (`slideTo`); anything else is there at once.
   let followed: { id: string | null; layout: string } | null = null;
   $effect(() => {
@@ -487,7 +487,9 @@
       const settled = followed?.layout === layout && followed.id === id && Math.abs(element.scrollTop - top) < 1;
       followed = { id, layout };
       const drawnAt = element.scrollTop - slid();
-      if (stepsOn && slides && list !== null && top - drawnAt >= 1 && top - drawnAt <= element.clientHeight) slideTo(element, list, top, drawnAt);
+      // Either way: the clock put right, or the audio sync, may take the line back.
+      const away = Math.abs(top - drawnAt);
+      if (stepsOn && slides && list !== null && away >= 1 && away <= element.clientHeight) slideTo(element, list, top, drawnAt);
       else if (!settled) {
         endStep();
         element.scrollTop = top;
