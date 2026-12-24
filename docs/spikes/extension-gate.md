@@ -15,7 +15,7 @@ e a janela `src-tauri/examples/attach_gate`. Só vale como medido o que tem núm
 |---|---|---|---|
 | 1 e 2. O `fetch` do service worker chega à porta local sem pedir permissão | sim | sim | sim |
 | 2. O `fetch` de uma página é recusado (só o preflight sai) | sim | sim | sim |
-| 2. A página sabe se a janela dela está na frente | sim | sim | sim |
+| 2. A página sabe se a janela dela está na frente | sim | sim ⁶ | sim |
 | 3. Erro da posição do vídeo a 1× | 0 px | 0 px | 0 px ⁴ |
 | 3. A 1,5× e a 2× | 1,5 px e 0 px | 1,8 px a 1,5× (Edge: 0,5 px) ⁵ | falta medir (Retina) |
 | 3. Com a barra de favoritos | igual | igual | igual |
@@ -36,6 +36,10 @@ comum, com ícone no Dock, e a janela dele não entra no espaço de tela cheia d
 ⁴ Num lugar só da tela: a do CI tem 1024 × 768 e os outros cinco não cabem.
 
 ⁵ Com a escala pedida ao navegador por uma opção, não pelo sistema. Os 150 % do Windows de verdade faltam medir.
+
+⁶ Menos no Edge em tela cheia: a página disse que não tinha o foco, com a faixa à vista por cima dela (uma medida; no Chrome, em
+tela cheia, disse que tinha). Como o app só mostra a faixa com a janela do navegador na frente, no Edge ela sumiria em tela
+cheia: conta na pergunta aberta da nota 2.
 
 ## Onde a página começa na janela
 
