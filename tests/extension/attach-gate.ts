@@ -1,5 +1,5 @@
 // The window of the attach gate (src-tauri/examples/attach_gate.rs), told where to go.
-import { dlopen, FFIType, ptr } from "bun:ffi";
+import { dlopen, FFIType, ptr, toArrayBuffer } from "bun:ffi";
 import { join } from "node:path";
 import type { Rect } from "./gate-server";
 
@@ -48,7 +48,7 @@ export function startAttachGate(): AttachGate {
   return {
     place: async ({ x, y, width, height }) => {
       const placed = await ask<Placed>(`place ${x} ${y} ${width} ${height}`);
-      return process.platform === "linux" ? { ...placed, clickThrough: emptyInputRegion("linea-attach-gate") } : placed;
+      return process.platform === "linux" ? { ...placed, clickThrough: noInput("linea-attach-gate") } : placed;
     },
     overFullscreen: async () => (await ask<{ asked: boolean }>("over-fullscreen")).asked,
     close: async () => {
@@ -61,8 +61,8 @@ export function startAttachGate(): AttachGate {
   };
 }
 
-/** Whether the window of that title takes no press at all, as the X server has it: its input region is empty. */
-function emptyInputRegion(title: string): boolean | null {
+/** Whether the window of that title takes no press, as the X server has it: its input region is tao's one pixel, or none. */
+function noInput(title: string): boolean | null {
   const [id] = Bun.spawnSync(["xdotool", "search", "--onlyvisible", "--name", title]).stdout.toString().trim().split("\n");
   if (!id) return null;
   const x11 = dlopen("libX11.so.6", { XOpenDisplay: { args: [FFIType.ptr], returns: FFIType.ptr }, XCloseDisplay: { args: [FFIType.ptr], returns: FFIType.int }, XFree: { args: [FFIType.ptr], returns: FFIType.int } });
@@ -73,7 +73,9 @@ function emptyInputRegion(title: string): boolean | null {
   const ordering = new Int32Array(1);
   const SHAPE_INPUT = 2;
   const boxes = xext.symbols.XShapeGetRectangles(display, BigInt(id), SHAPE_INPUT, ptr(count), ptr(ordering));
+  // XRectangle: x, y, width and height, 16 bits each.
+  const only = boxes && count[0] === 1 ? new Uint16Array(toArrayBuffer(boxes, 0, 8).slice(0)) : null;
   if (boxes) x11.symbols.XFree(boxes);
   x11.symbols.XCloseDisplay(display);
-  return count[0] === 0;
+  return count[0] === 0 || (only !== null && only[2] <= 1 && only[3] <= 1);
 }

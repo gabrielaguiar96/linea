@@ -18,6 +18,8 @@ const FORMULAS: Record<string, (g: Geometry) => { x: number; y: number }> = {
   // The bottom has a border too, as wide as a side's.
   "sides-and-bottom": (g) => ({ x: (g.outerWidth - g.innerWidth) / 2, y: g.outerHeight - g.innerHeight - (g.outerWidth - g.innerWidth) / 2 }),
 };
+/** The one that is exact wherever it was measured (docs/spikes/extension-gate.md): the app's own. */
+const EXACT = "sides-and-bottom";
 const MAX_ERROR_PX = 8;
 const STRIP = { width: 320, height: 72 };
 
@@ -99,7 +101,7 @@ describe.if(process.env.LINEA_EXTENSION_GATE === "1")("the attached window's gat
               await browser.page.evaluate(`(fake.resize(${width}, ${height}), true)`);
               await bounds(browser, { left, top, ...window });
               const { geometry: g } = await settled(`the video is ${width} wide`, (g) => g.video?.width === width && g.outerWidth === window.width);
-              const placed = await strip.place(stripOver(onScreen(g, "sides"), g.devicePixelRatio));
+              const placed = await strip.place(stripOver(onScreen(g, EXACT), g.devicePixelRatio));
               const seen = capture();
               const [video, over] = [boxOf(seen, magenta, height * g.devicePixelRatio * 0.4), boxOf(seen, green, 40)];
               const found = video !== null && over !== null;
@@ -118,7 +120,8 @@ describe.if(process.env.LINEA_EXTENSION_GATE === "1")("the attached window's gat
         const worst = Object.fromEntries(Object.entries(errors).map(([name, all]) => [name, Math.max(...all)]));
         record("coordinates-worst", { scale, bookmarks, cases: errors.strip.length, worst });
         expect(errors.strip.length).toBeGreaterThan(0);
-        expect(Math.min(worst.sides, worst["sides-and-bottom"])).toBeLessThanOrEqual(MAX_ERROR_PX);
+        expect(worst[EXACT]).toBeLessThanOrEqual(MAX_ERROR_PX);
+        expect(worst.strip).toBeLessThanOrEqual(MAX_ERROR_PX);
       }, 120_000);
     }
   }
@@ -127,7 +130,7 @@ describe.if(process.env.LINEA_EXTENSION_GATE === "1")("the attached window's gat
     const browser = await opened(null, false, [...OPENS]);
     try {
       const { geometry } = await gate.until("the page is in front", (r) => r.focused && r.geometry.video !== null);
-      const home = stripOver(onScreen(geometry, "sides"), geometry.devicePixelRatio);
+      const home = stripOver(onScreen(geometry, EXACT), geometry.devicePixelRatio);
       const lost: number[] = [];
       const since = Date.now();
       // Moved all along, as one that follows its video.
@@ -136,10 +139,10 @@ describe.if(process.env.LINEA_EXTENSION_GATE === "1")("the attached window's gat
         if (gate.latest()?.focused !== true) lost.push(Date.now() - since);
       }
       record("focus-kept", { lost });
-      // As YouTube's own button does it: the player's element, by a press.
+      // As YouTube's own button does it: the player's element, by a press. (Chrome for Testing keeps its notice above it.)
       expect(await browser.page.evaluate<boolean>("document.getElementById('movie_player').requestFullscreen().then(() => true)", true)).toBe(true);
-      const full = await settled("it is full screen", (g, fullscreen) => fullscreen && g.innerHeight === g.outerHeight);
-      await strip.place(stripOver(onScreen(full.geometry, "sides"), full.geometry.devicePixelRatio));
+      const full = await settled("it is full screen", (g, fullscreen) => fullscreen && g.outerWidth > OPENS[0]);
+      await strip.place(stripOver(onScreen(full.geometry, EXACT), full.geometry.devicePixelRatio));
       // The system's own animation into full screen.
       await Bun.sleep(1_500);
       const seen = capture();
