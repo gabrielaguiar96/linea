@@ -420,10 +420,11 @@ const TAKES_WITHIN: Duration = Duration::from_millis(400);
 
 /// The one way `main` is shown or hidden. Asked from another thread, it only waits its turn on the main one, and a
 /// `show` already there passed in front of a `hide`: the window ended hidden with the player told it was open. So
-/// each turn applies the last thing asked ([`SHOWN`]), whatever the order they run in, and all of it: unminimizing and
-/// focusing bring back a hidden window too, so no `hide` gets between them and the `show`. On Linux GTK is asked
+/// each turn applies the last thing asked ([`SHOWN`]), whatever the order they run in, and all of it: a `hide`
+/// comes before or after a `show`, its unminimizing and its focus, never among them. On Linux GTK is asked
 /// directly, as tao queues it once more; and a caller on another thread waits (within a limit, and only for this)
 /// for the X server's word that the window is gone, or a `show` right after would read that word as a minimize.
+/// What the Mac does later by itself, [`watch_main`] sees.
 ///
 /// Before `main` opens it only says what it opens as: [`open_main`] applies it, once its first screen is decided.
 fn set_shown(window: &WebviewWindow, shown: bool) {
