@@ -397,8 +397,8 @@ describe("player layout", () => {
     expect(lyricsText(playerLayout(750, 800)).fontPx).toBeCloseTo((24 * 750) / 520, 6);
     // Beside: 16 px into the panel; the type 28 at the drawing's 960 × 480 (a 346 px panel), and in
     // proportion to the panel's width on either side of it, never under 24; in the stack, 28 at ~320.
-    expect(lyricsText(playerLayout(960, 480))).toEqual({ padX: LYRICS.youtubePadX, fontPx: 28 });
-    expect(lyricsText(playerLayout(1100, besideHeight(1100))).fontPx).toBeCloseTo((28 * 396) / 346, 6);
+    expect(lyricsText(playerLayout(960, 480))).toEqual({ padX: LYRICS.youtubePadX, fontPx: 314 / 12 });
+    expect(lyricsText(playerLayout(1100, besideHeight(1100))).fontPx).toBeCloseTo(364 / 12, 6);
     expect(lyricsText(playerLayout(760, 423)).fontPx).toBe(24);
     expect(lyricsText(playerLayout(960, 600)).fontPx).toBeCloseTo((28 * 320) / 324, 6);
     expect(lyricsText(playerLayout(1440, 900)).fontPx).toBeCloseTo((28 * 432) / 324, 6);

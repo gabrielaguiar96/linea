@@ -166,7 +166,7 @@ export function wideList(cover: { x: number; size: number }, lyrics: Rect, width
   return { ...lyrics, x: lyrics.x - left, width: lyrics.width + left + right };
 }
 
-/** The title, the artist, the progress and the transport under the cover, at scale 1 (`PlayingTwoCol`'s, from `WIDE_COVER` and `BOTTOM_BLOCK`). */
+/** The title, the artist, the progress and the transport under the cover, at scale 1 (`places.ts`'s, from `WIDE_COVER` and `BOTTOM_BLOCK`). */
 export const WIDE_META =
   WIDE_COVER.titlePx * WIDE_COVER.lineHeight +
   WIDE_COVER.artistGap +

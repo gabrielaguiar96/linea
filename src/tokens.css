@@ -118,7 +118,7 @@ html {
   border-radius: var(--panel-radius);
 }
 
-/* The root of every window surface (`FloatingPanel`, `DockBar`, `YouTubeSurface`): the window is
+/* The root of every window surface (`FloatingPanel`, `Playing`): the window is
    transparent, so this rounded edge is its shape. In macOS's WKWebView, a surface painted into the
    page's own layer kept, after the window shrank while the surface stayed the same (600 × 600 to the
    column's 380 × 600, or to the mini-player's 320 × 528), the old opaque pixels outside its new corners:

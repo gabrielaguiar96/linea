@@ -17,6 +17,7 @@ import {
   lineLook,
   lineMark,
   lyricFade,
+  besideFontPx,
   lyricFontPx,
   playingBackdrop,
   switchLook,
@@ -26,17 +27,21 @@ import {
 
 describe("look", () => {
   test("lyric_sizes_at_their_reference_widths", () => {
-    expect([lyricFontPx("column", 380), lyricFontPx("wide", 820), lyricFontPx("youtubeBeside", 346), lyricFontPx("youtubeStack", 324), lyricFontPx("youtubeBelow", 520)]).toEqual([30, 32, 28, 28, 24]);
+    expect([lyricFontPx("column", 380), lyricFontPx("youtubeStack", 324), lyricFontPx("youtubeBelow", 520)]).toEqual([30, 28, 24]);
   });
 
   test("it_grows_with_the_width_up_to_40_and_never_below_24", () => {
     expect(lyricFontPx("column", 760)).toBe(40);
-    expect(lyricFontPx("wide", 1100)).toBe(40);
     expect(lyricFontPx("youtubeBelow", 480)).toBe(24);
     expect(lyricFontPx("column", 320)).toBeCloseTo(25.26, 2);
   });
 
-  test("the_scale_multiplies_after_the_cap", () => expect(lyricFontPx("wide", 1100, 1.2)).toBe(48));
+  test("beside_a_cover_or_a_clip_the_text_is_as_many_ems_as_the_600_column_s", () => {
+    // Side by side at 820 × 560, and beside the clip at 960 × 480.
+    expect(besideFontPx(368)).toBeCloseTo(30.67, 2);
+    expect(besideFontPx(314)).toBeCloseTo(26.17, 2);
+    expect([besideFontPx(200), besideFontPx(900)]).toEqual([24, 40]);
+  });
 
   test("the_default_scale_is_1", () => {
     expect(DEFAULT_LYRIC_TEXT_SCALE).toBe(1);

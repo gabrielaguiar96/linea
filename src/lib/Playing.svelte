@@ -1,0 +1,769 @@
+<!-- Origem: lyric-overlay-plus 346c2e17:src/lib/PlayingTwoCol.svelte e src/lib/DockBar.svelte (a tela "tocando", a barra e o modo YouTube numa árvore só, desde 2026-12-24) -->
+<script lang="ts">
+  import { invoke } from "@tauri-apps/api/core";
+  import { flushSync, onDestroy, tick, untrack } from "svelte";
+  import type { QueueOp, SearchResult, WirePlayer } from "./state";
+  import type { Panels } from "../player/panels.svelte";
+  import PlayerChrome, { PLAYER_GROUPS, REGULAR_GROUPS } from "../player/PlayerChrome.svelte";
+  import PlayerFrame from "../player/PlayerFrame.svelte";
+  import PlayerLyrics from "../player/PlayerLyrics.svelte";
+  import QueuePanel from "../player/QueuePanel.svelte";
+  import SearchPanel from "../player/SearchPanel.svelte";
+  import { videoFits } from "../player/layout";
+  import { PAGE_FAILURES, UNPLAYABLE_REASONS, queueLead, videoAsked } from "../player/queue";
+  import { SEARCH_FIELD } from "../player/searchFit";
+  import { artworkDataUrl } from "./artwork";
+  import Backdrop from "./Backdrop.svelte";
+  import { HEIGHT_DOCK } from "./design";
+  import { DOCK, DOCK_RESIZE_EDGE, dockCenter } from "./dock";
+  import type { FormButtons } from "./forms";
+  import { t } from "./i18n";
+  import InstrumentalDots from "./InstrumentalDots.svelte";
+  import type { LyricLine } from "./instrumental";
+  import { NO_STAGE, type Stage } from "./lineStep";
+  import { BOTTOM_BLOCK, COLUMN_BLOCK, LYRICS, PROGRESS, SHARP_BACKDROP, STRIP_ALERT, TOP_BAR, TRANSPORT, bottomBlockHeight, veilGradient, wordMark } from "./look";
+  import LyricLines from "./LyricLines.svelte";
+  import LyricsStates from "./LyricsStates.svelte";
+  import type { LyricsPhase, NoLyricsCause } from "./lyricsPhase";
+  import { type Flight, away, during, landed, speeds } from "./morph";
+  import { BAR_LINE, type LyricsLay, META_LINE, type PlayingSurface, barLineAlpha, barOnlyAlpha, chromeAlpha, listAlpha, placesOf } from "./places";
+  import ProgressBar from "./ProgressBar.svelte";
+  import { type Stamp, stamped } from "./stamp";
+  import StrokeIcon from "./StrokeIcon.svelte";
+  import SyncPill from "./SyncPill.svelte";
+  import Transport from "./Transport.svelte";
+  import { lyricSeekFraction } from "./transport";
+  import { WORD_TONE_COLORS, wordPieces } from "./wordHighlight";
+
+  /**
+   * The window while something plays, in all its forms: one column, two columns with the cover (Music) or the clip
+   * (Video), and the bar. One tree: the cover, the title, the artist, the progress, the transport and the lyrics are
+   * the same elements in every form, each where the table says (`places.ts`), and between two forms they go from one
+   * place to the other on one spring (`morph.ts`), with the window. Nothing leaves and comes back.
+   *
+   * - The cover is the column's whole background, nearly sharp (`SHARP_BACKDROP`); on the way to two columns it draws in
+   *   to a square, and the blur and the veil go. Under it is the blurred backdrop the other forms wear. The clip opens the
+   *   square to 16:9 and the picture becomes the video's; the page that plays comes over it only once it stays (`still`).
+   * - The lyrics are laid out at once as the form they go to draws them, and drawn, by a transform, where they were: what
+   *   goes from one place to the other is the current line. Every form's text is as wide in em (`LYRICS.em`), so no line
+   *   wraps again. In the bar the list hands its current line to the bar's own, at the same place and size.
+   * - Nothing sits over the video: no glass, scrim, drag area or control. The rectangles never overlap it.
+   *
+   * The App asks for a flight around the change it makes: `depart`, the change, `arrive`.
+   */
+  let {
+    surface,
+    size,
+    still,
+    title,
+    detail,
+    hasTrack,
+    cover,
+    isPlaying,
+    positionMs,
+    durationMs,
+    offsetMs,
+    lines,
+    synced,
+    currentLineId,
+    currentIndex,
+    nextLine,
+    lineEndsAtMs,
+    wordIndex,
+    pill,
+    aux = null,
+    phase,
+    cause,
+    retrying = false,
+    stage = NO_STAGE,
+    player,
+    fixture = false,
+    forms,
+    expandTo,
+    panels,
+    onPlayPause,
+    onPlay,
+    onPrevious,
+    onNext,
+    onSeek = undefined,
+    onQueue,
+    onChoose,
+    onPlayResult,
+    onAddResult,
+    onRetry,
+    onExpand,
+    onHide,
+    onMinimize,
+  }: {
+    surface: PlayingSurface;
+    /** The window's size, or the one it is on its way to: this fills it. */
+    size: { width: number; height: number };
+    /** The window has its own size: not on its way between two forms. */
+    still: boolean;
+    title: string;
+    /** The artist, or what Linea's player has to say in its place. */
+    detail: string;
+    /** Whether there is a track at all: `title` is only what is displayed, an empty one is still a track. */
+    hasTrack: boolean;
+    cover: string | null;
+    isPlaying: boolean;
+    positionMs: number;
+    durationMs: number;
+    /** Lyric time = track position − offset. */
+    offsetMs: number;
+    /** With the instrumental rows (`instrumentalDisplayLines`): the current line is resolved on them. */
+    lines: LyricLine[];
+    synced: boolean;
+    currentLineId: string | null;
+    currentIndex: number;
+    /** For the bar: the line after the current one, when the current one ends, and its word being sung. */
+    nextLine: string | null;
+    lineEndsAtMs: number | null;
+    wordIndex: number | null;
+    /** The pill over the lyrics (`cuedSyncPill`, App's, drawn by `syncPillKind`), or `null`. */
+    pill: { text: string; kind: "working" | "done" | "plain"; label?: string | null; percent?: number | null } | null;
+    aux?: Record<string, string[]> | null;
+    phase: LyricsPhase;
+    cause: NoLyricsCause;
+    /** The lyrics' "Try again" is running. */
+    retrying?: boolean;
+    stage?: Stage;
+    /** Linea's player, for the clip and the queue. */
+    player: WirePlayer | null;
+    /** The snapshot rig: the frame is a block with the thumbnail, and nothing is invoked. */
+    fixture?: boolean;
+    /** The window's forms and the choice between the cover and the clip; `null` in the bar. */
+    forms: FormButtons | null;
+    /** The tall form the bar expands to, so its button names where it leads. */
+    expandTo: "oneColumn" | "twoColumn";
+    panels: Panels;
+    onPlayPause: () => void;
+    /** Play, whatever the button shows: the failed player's "Try again" goes on from the same place. */
+    onPlay: () => void;
+    onPrevious: () => void;
+    onNext: () => void;
+    /** Absent, the progress only shows (R8). */
+    onSeek?: (fraction: number) => void;
+    onQueue: (op: QueueOp) => void;
+    /** A result chosen in the search: beside the clip it is played and the search stays (`onPlayResult`). */
+    onChoose: (result: SearchResult) => void;
+    onPlayResult: (result: SearchResult) => void;
+    onAddResult: (result: SearchResult) => Promise<unknown>;
+    onRetry: () => void;
+    onExpand: () => void;
+    onHide: () => void;
+    onMinimize: () => void;
+  } = $props();
+
+  const queue = $derived(player?.queue ?? []);
+  const current = $derived(player?.current ?? null);
+  const item = $derived(current === null ? null : (queue[current] ?? null));
+  const clip = $derived(surface === "youtube");
+
+  /** What the player says in the artist's place, beside the clip: loading (quietly), failed, or why the item cannot
+   *  play (both an alert). The page's own failures are said in the video's place, which is empty then. */
+  const status = $derived(player?.status ?? { status: "idle" as const });
+  const pageFailure = $derived(status.status === "failed" ? (PAGE_FAILURES[status.reason] ?? null) : null);
+  const note = $derived.by((): { text: string; spinner: boolean; alert: boolean } | null => {
+    if (!clip) return null;
+    if (status.status === "loading") return { text: t("playerLoading"), spinner: true, alert: false };
+    if (pageFailure) return null;
+    if (status.status === "failed") return { text: t("playerFailed"), spinner: false, alert: true };
+    if (item?.unplayable) return { text: t(UNPLAYABLE_REASONS[item.unplayable]), spinner: false, alert: true };
+    return null;
+  });
+  const shownTitle = $derived(clip ? (fixture && item ? (item.title ?? t("youtubeVideo")) : title || item?.title || t("nothingPlaying")) : title);
+  const shownDetail = $derived(note?.text ?? (clip && fixture && item ? (item.channel ?? "") : detail));
+
+  const currentLine = $derived(currentIndex >= 0 ? (lines[currentIndex] ?? null) : null);
+  /** The bar's middle: the current line, the title with none, or that nothing plays. What the player has to say goes there too. */
+  const barNote = $derived(surface === "bar" && item?.unplayable ? t(UNPLAYABLE_REASONS[item.unplayable]) : surface === "bar" && status.status === "failed" && item !== null ? detail : null);
+  const center = $derived(dockCenter({ hasTrack, title, currentLine: barNote ?? currentLine?.text ?? null }));
+  const barLine = $derived(barNote === null && center === "line" ? currentLine : null);
+  const barNext = $derived(barNote === null ? nextLine : null);
+  const words = $derived(barLine?.words ?? []);
+
+  const panelOpen = $derived(panels.panel !== "lyrics");
+  const placed = $derived(
+    placesOf({
+      surface,
+      width: size.width,
+      height: size.height,
+      hasTrack,
+      hasDetail: shownDetail !== "",
+      alert: note?.alert ?? false,
+      band: lines.length > 0,
+      line: center === "line" || currentLine?.isInstrumental === true,
+      next: hasTrack && barNext !== null,
+      panel: panelOpen,
+    }),
+  );
+  const shown = $derived(placed.shown);
+
+  // --- The way between two forms ---
+  let flight = $state.raw<Flight | null>(null);
+  /** The time the flight is drawn at. */
+  let clock = $state(0);
+  /** Where the current line's top is in the lyrics as laid out: what is kept in its place on the way. */
+  let lineIn = $state(0);
+  /** What the form left shows of the lyrics above and below what the next one does (`LyricLines`' `above`, `below`). */
+  let beyond = $state.raw({ above: 0, below: 0 });
+  /** A little longer than the flight: what the edges changed still passes (CSS). */
+  let moving = $state(false);
+  let lyricLines = $state<ReturnType<typeof LyricLines> | null>(null);
+
+  const to = $derived(shown === "bar" ? placed.at : { ...placed.at, lineY: placed.at.lyricsY + lineIn });
+  const at = $derived(flight === null ? to : during(flight, to, clock));
+  /** The lyrics as laid out: the tall form's, and on the way to the bar still the one before it. */
+  let before: LyricsLay | null = null;
+  const lay = $derived(placed.lyrics === null ? before : (before = placed.lyrics));
+  const listShown = $derived(lay !== null && (shown !== "bar" || flight !== null));
+  /** How the lyrics are drawn: at rest, as laid out. */
+  const drawn = $derived.by(() => {
+    if (lay === null || flight === null) return { scale: 1, x: 0, y: 0 };
+    const scale = at.textPx / lay.fontPx;
+    return { scale, x: at.textX - (lay.padX + lay.indent) * scale - at.lyricsX, y: at.lineY - lineIn * scale - at.lyricsY };
+  });
+
+  /** What is on the screen now, to go from it: before the change that takes the window to another form. */
+  export function depart() {
+    const now = performance.now();
+    const top = listShown ? (lyricLines?.lineTop() ?? 0) : 0;
+    const lineY = !listShown ? at.lineY : at.lyricsY + drawn.y + top * drawn.scale;
+    const speed = flight === null ? {} : speeds(flight, to, clock);
+    flight = { from: { ...at, lineY }, speed, startedAtMs: now };
+    clock = now;
+    lineIn = top;
+  }
+  /** The content's own size now, which is not the window's on the way. */
+  export const content = () => ({ width: at.w, height: at.h });
+
+  let frame = 0;
+  /**
+   * The flight to the form the window was just given, all in the turn that gave it: `way` is the window's own on the
+   * desktop, from its place and by how much, past a screen's edge; `onLanded`, once every piece is where it goes.
+   */
+  export async function arrive(way: { from: [number, number]; by: [number, number] }, onLanded: () => void) {
+    flushSync();
+    if (flight === null) return onLanded();
+    if (shown !== "bar" && lyricLines !== null && lay !== null) {
+      // The lines rest where the new form puts them, before the first frame of the way (`LyricLines`' follow ticks).
+      const settle = async () => {
+        lyricLines?.measure();
+        flushSync();
+        for (let i = 0; i < 4; i++) await tick();
+      };
+      await settle();
+      const from = flight.from;
+      const scale = from.textPx / lay.fontPx;
+      const top = lyricLines.lineTop();
+      const body = from.lineY - top * scale;
+      lineIn = top;
+      beyond = { above: Math.max(0, (body - from.lyricsY) / scale), below: Math.max(0, (from.lyricsY + from.lyricsH - body) / scale - lay.height) };
+      flushSync();
+      await settle();
+    }
+    const startedAtMs = performance.now();
+    flight = { ...flight, startedAtMs };
+    clock = startedAtMs;
+    moving = true;
+    clearTimeout(resting);
+    const goes = way.by[0] !== 0 || way.by[1] !== 0;
+    cancelAnimationFrame(frame);
+    const step = () => {
+      if (flight === null) return;
+      clock = performance.now();
+      const over = landed(flight, clock);
+      if (goes) {
+        const share = over ? 1 : 1 - away(flight, clock);
+        void invoke("place_window", { x: way.from[0] + way.by[0] * share, y: way.from[1] + way.by[1] * share });
+      }
+      if (over) {
+        rest();
+        onLanded();
+      } else frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+  }
+
+  let resting: ReturnType<typeof setTimeout> | undefined;
+  /** Every piece where it goes, at once. */
+  export function rest() {
+    cancelAnimationFrame(frame);
+    flight = null;
+    beyond = { above: 0, below: 0 };
+    resting = setTimeout(() => (moving = false), 400);
+  }
+  onDestroy(() => {
+    cancelAnimationFrame(frame);
+    clearTimeout(resting);
+  });
+
+  // --- The clip ---
+  /** Where the YouTube Music page puts the video, while this is on the screen and stays. */
+  const videoPlace = $derived(still && flight === null && placed.player !== null && videoFits(placed.player.video) ? placed.player.video : null);
+  $effect(() => {
+    const rect = videoPlace;
+    if (!fixture) void invoke("player_place", { rect: rect && { ...rect } }).catch(() => {});
+  });
+  onDestroy(() => {
+    if (!fixture) void invoke("player_place", { rect: null }).catch(() => {});
+  });
+  /** The video's place is drawn: with the clip, and on the way from it. */
+  const framed = $derived(clip || (flight !== null && at.clip > 0.01));
+  /** The stay in the mode (Rust `PlayerState::session`): it keys the frame and is the frame's session. */
+  const stay = $derived(player?.session ?? 0);
+
+  // The playing video's thumbnail, as a `data:` URL (the page's images are `'self' data:` only), stamped with the
+  // thumbnail it came from so a new video never wears the last one's.
+  const thumbnailUrl = $derived(item?.thumbnailUrl ?? null);
+  let thumbnailLoad = $state<Stamp<string>>(null);
+  const thumbnail = $derived(stamped(thumbnailLoad, thumbnailUrl));
+  $effect(() => {
+    const url = thumbnailUrl;
+    if (url === null) return;
+    let cancelled = false;
+    void artworkDataUrl(url).then((dataUrl) => {
+      if (!cancelled && dataUrl !== null) thumbnailLoad = { key: url, value: dataUrl };
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+  /** One picture behind everything in every form, so it never changes with the form: the song's cover, or the video's. */
+  const behind = $derived(cover ?? thumbnail);
+  let behindRead = $state(false);
+
+  const chromeShown = $derived(chromeAlpha(at.bar ?? 0));
+  /** The top bar's buttons, which the bar has none of: on the way there, the ones it had. */
+  let lastForms: FormButtons | null = null;
+  const chromeForms = $derived(surface === "bar" ? untrack(() => lastForms) : (lastForms = forms));
+  /** The panel in the lyrics' place (the search, the queue), as the form drawn lays it out. */
+  const chromeTabs = $derived(clip ? PLAYER_GROUPS : REGULAR_GROUPS);
+  function pressTab(tab: "lyrics" | "queue" | "search") {
+    if (clip) panels.panel = tab;
+    else panels.press(tab);
+  }
+
+  const canSeekLine = $derived(onSeek !== undefined && durationMs > 0 && (shown === "column" || shown === "wide"));
+  function seekLine(line: LyricLine): void {
+    if (line.timestampMs === null || line.timestampMs === undefined) return;
+    onSeek?.(lyricSeekFraction(line.timestampMs, durationMs, offsetMs));
+  }
+
+  const px = (value: number) => `${value}px`;
+  const boxOf = (x: number, y: number, width: number, height: number) => `left:${x}px;top:${y}px;width:${Math.max(0, width)}px;height:${Math.max(0, height)}px`;
+  /** A text drawn at `now`'s size and place, laid out at the size it goes to: only a transform changes on the way. */
+  function text(x: number, y: number, width: number, size: number, goesTo: number) {
+    const scale = flight === null ? 1 : size / goesTo;
+    const turn = scale === 1 ? "" : `transform:scale(${scale});`;
+    return `left:${x}px;top:${y}px;width:${Math.max(0, width / scale)}px;font-size:${goesTo}px;line-height:${META_LINE};${turn}`;
+  }
+  const drag = $derived(clip ? undefined : "");
+  const looksSharp = $derived(shown === "column" && flight === null);
+  const sheet = $derived(Math.min(1, Math.max(0, at.sheet)));
+  const coverFilter = $derived(sheet > 0.001 ? `blur(${SHARP_BACKDROP.blurPx * sheet}px) brightness(${1 - (1 - SHARP_BACKDROP.brightness) * sheet})` : undefined);
+  const pillShown = $derived(pill !== null && lines.length > 0 && !panelOpen && listShown);
+  const expandLabel = $derived(expandTo === "twoColumn" ? t("expandWide") : t("expandColumn"));
+  const progressLook = $derived(shown === "column" ? COLUMN_BLOCK.progress : PROGRESS);
+</script>
+
+<!-- `data-player-size` is the size the layout was computed from: the e2e reads a layout once it says the size the
+     window was given. `data-form-moving`: on its way between two forms. -->
+<div
+  class="playing window-shape"
+  class:ptc={shown === "column" || shown === "wide"}
+  class:yt={clip}
+  class:dock={shown === "bar"}
+  style:width={flight === null ? undefined : px(at.w)}
+  style:height={flight === null ? undefined : px(at.h)}
+  data-floors={shown === "column" ? "sharp" : "blurred"}
+  data-form-moving={flight === null ? undefined : ""}
+  data-player-layout={placed.player?.mode}
+  data-player-size="{size.width}x{size.height}"
+  data-player-status={clip ? status.status : undefined}
+  data-player-reason={clip && status.status === "failed" ? status.reason : undefined}
+  data-player-tinted={clip ? String(behindRead) : undefined}
+  data-player-backdrop={clip ? String(behindRead) : undefined}
+  data-tauri-drag-region={drag}
+>
+  <!-- The window's one background, behind everything, laid out for the size it goes to and stretched on the way. -->
+  <div class="playing__behind" style="width:{size.width}px;height:{size.height}px;{flight === null ? '' : `transform:scale(${at.w / Math.max(1, size.width)}, ${at.h / Math.max(1, size.height)})`}">
+    <Backdrop src={behind} aspect={cover !== null ? "square" : "16:9"} look={looksSharp ? "sharp" : "blurred"} bind:cellsRead={behindRead} />
+  </div>
+
+  <!-- The cover: the column's whole background, the square of two columns, the bar's. Under the video, its picture. -->
+  <div
+    class="cover"
+    class:ptc__cover={shown === "wide"}
+    class:is-empty={cover === null}
+    style={boxOf(at.coverX, at.coverY, at.coverW, at.coverH)}
+    style:border-radius={px(Math.max(0, at.coverR))}
+    style:box-shadow={at.shadow > 0.001 ? `0 ${at.shadowY}px ${Math.max(0, at.shadowBlur)}px rgba(0,0,0,${at.shadow})` : undefined}
+    style:visibility={clip && flight === null ? "hidden" : undefined}
+    style:background={cover === null ? `rgba(255,255,255,${0.12 * (1 - sheet)})` : undefined}
+    data-tauri-drag-region={drag}
+  >
+    {#if cover !== null}
+      <img src={cover} alt="" style:filter={coverFilter} style:transform={sheet > 0.001 ? `scale(${1 + (SHARP_BACKDROP.scale - 1) * sheet})` : undefined} data-tauri-drag-region={drag} />
+      {#if sheet > 0.001}<div class="cover__veil" style:background={veilGradient(SHARP_BACKDROP)} style:opacity={sheet} data-tauri-drag-region={drag}></div>{/if}
+    {:else if sheet < 1}
+      <!-- Decorative: it carries no contrast mark. -->
+      <span style:opacity={1 - sheet}><StrokeIcon name="note" size={Math.round(Math.min(at.coverW, at.coverH) / (shown === "bar" ? 2 : 4))} /></span>
+    {/if}
+  </div>
+
+  {#if framed}
+    {#each placed.player?.bands ?? [] as band, index (index)}
+      <div class="yt__band" style={boxOf(band.x, band.y, band.width, band.height)} data-player-band data-tauri-drag-region></div>
+    {/each}
+    {#if placed.player}
+      <div class="yt__strip" style={boxOf(placed.player.strip.x, placed.player.strip.y, placed.player.strip.width, placed.player.strip.height)} data-strip-shape={placed.player.stripShape} data-tauri-drag-region></div>
+    {/if}
+    <!-- One frame per stay: a stay the page never saw end (hidden and reopened within one state tick) still gets a new
+         frame, whose `ready` is the one the player takes. -->
+    <div class="clip" style:opacity={flight === null ? undefined : Math.min(1, Math.max(0, at.clip))}>
+      {#key stay}
+        <PlayerFrame rect={{ x: at.coverX, y: at.coverY, width: at.coverW, height: at.coverH }} session={stay} still={still && flight === null} empty={!videoAsked(player)} placeholder={fixture} {thumbnail} failure={pageFailure && { text: t(pageFailure), retry: t("retry"), onRetry: onPlay }} />
+      {/key}
+    </div>
+  {/if}
+
+  <!-- The lyrics, their states, the queue or the search, in the form's own rectangle. -->
+  {#if listShown && lay !== null}
+    {@const room = panelOpen && flight === null ? placed.room : { x: at.lyricsX, y: at.lyricsY, width: at.lyricsW, height: at.lyricsH }}
+    <div
+      class="lyrics"
+      class:ptc__body={!clip}
+      class:yt__panel={clip}
+      class:is-beside={placed.player?.mode === "beside"}
+      class:is-moving={flight !== null}
+      style={boxOf(room.x, room.y, room.width, room.height)}
+      style:opacity={at.bar > 0 ? listAlpha(at.bar) : undefined}
+      role={clip ? "tabpanel" : undefined}
+      data-tauri-drag-region={clip || panelOpen ? undefined : ""}
+    >
+      {#if panelOpen}
+        <div class="lyrics__panel ptc__panel">
+          {#if panels.panel === "queue"}
+            <div class="lyrics__queue" style:padding-bottom={clip ? undefined : `${SEARCH_FIELD.bar.bottom}px`}>
+              <QueuePanel {queue} {current} lead={placed.player ? queueLead(placed.player.mode, placed.room.height) : 0} onOp={onQueue} />
+            </div>
+          {:else}
+            <SearchPanel session={panels.search} onPlay={clip ? onPlayResult : onChoose} onAdd={onAddResult} under={placed.player?.mode === "below" ? "strip" : "bar"} />
+          {/if}
+        </div>
+      {:else if lines.length > 0}
+        <div class="lyrics__body" style="width:{lay.width}px;height:{lay.height}px;{flight === null ? '' : `transform:translate(${drawn.x}px,${drawn.y}px) scale(${drawn.scale})`}">
+          <LyricLines
+            bind:this={lyricLines}
+            {lines}
+            {currentLineId}
+            {synced}
+            {positionMs}
+            calibrationOffsetMs={offsetMs}
+            fontPx={lay.fontPx}
+            padX={lay.padX}
+            indent={lay.indent}
+            shadow={shown === "column" || moving ? LYRICS.columnShadow : null}
+            backdrop={shown === "column" ? "sharp" : "blurred"}
+            anchor={lay.anchor}
+            anchorEdge={lay.anchorEdge}
+            pill={pill !== null}
+            reserveBand
+            above={beyond.above}
+            below={beyond.below}
+            {moving}
+            end={lay.end}
+            keepNext={lay.end > 0}
+            fillAbove={lay.fillAbove}
+            {aux}
+            {stage}
+            onSeekLine={canSeekLine ? seekLine : undefined}
+            drag={!clip}
+          />
+        </div>
+      {:else if clip}
+        <PlayerLyrics {phase} {cause} {retrying} {queue} {current} lead={placed.player ? queueLead(placed.player.mode, placed.room.height) : 0} {onQueue} {onRetry} />
+      {:else}
+        <LyricsStates {phase} {hasTrack} />
+      {/if}
+    </div>
+    {#if pillShown && pill !== null}
+      <div class="lyrics__pill" style={boxOf(at.lyricsX, at.lyricsY, at.lyricsW, at.lyricsH)} style:opacity={at.bar > 0 ? listAlpha(at.bar) : undefined}>
+        <SyncPill text={pill.text} label={pill.label ?? null} percent={pill.percent ?? null} kind={pill.kind} top={at.pillY - at.lyricsY} left={at.pillX - at.lyricsX} right={lay.padX} sync />
+      </div>
+    {/if}
+  {/if}
+
+  {#if shown === "column"}
+    <div class="block" style="left:{BOTTOM_BLOCK.marginX}px;right:{BOTTOM_BLOCK.marginX}px;bottom:{BOTTOM_BLOCK.marginBottom}px;height:{bottomBlockHeight()}px" data-optic="bottom-block" data-tauri-drag-region></div>
+  {/if}
+  {#if shown === "wide"}
+    <div class="ptc__meta" style={boxOf(at.titleX, at.titleY, at.titleW, at.transportY + at.transportH / 2 - at.titleY)} data-tauri-drag-region></div>
+  {/if}
+
+  <!-- The title and the artist: in the bar, the title only while there is no line in its place. -->
+  {#if shown !== "bar" || flight !== null || center !== "line"}
+    <span class="text" style={text(at.titleX, at.titleY, at.titleW, at.titlePx, placed.at.titlePx)} style:font-weight={at.titleWeight} style:opacity={at.title < 1 ? Math.max(0, at.title) : undefined} data-contrast={shown === "bar" ? "current" : "meta"} data-content data-tauri-drag-region
+      >{shown === "bar" && center === "idle" ? t("nothingPlaying") : shownTitle}</span
+    >
+  {/if}
+  {#if shownDetail !== "" && (shown !== "bar" || flight !== null)}
+    <span
+      class="text text--detail"
+      style={text(at.artistX, at.artistY, at.artistW, at.artistPx, placed.at.artistPx)}
+      style:font-weight={note?.alert ? STRIP_ALERT.weight : undefined}
+      style:color={note?.alert ? "#fff" : `rgba(255,255,255,${Math.max(0, at.artist)})`}
+      data-contrast="meta"
+      data-content={note ? undefined : ""}
+      data-player-note={note ? "" : undefined}
+      data-note-alert={note?.alert ? "" : undefined}
+      data-tauri-drag-region
+    >
+      <!-- Decorative: the text beside it says the player is loading. -->
+      {#if note?.spinner}<span class="text__spinner" aria-hidden="true"></span>{/if}<span class="text__in" data-tauri-drag-region>{shownDetail}</span>
+    </span>
+  {/if}
+
+  {#if at.progress > 0.001}
+    <div class="progress-place" class:is-bar={shown === "bar"} style="left:{at.progressX}px;top:{at.progressY}px;width:{Math.max(0, at.progressW)}px" style:opacity={at.progress < 1 ? at.progress : undefined} data-tauri-drag-region>
+      <ProgressBar {positionMs} {durationMs} onSeek={shown === "column" || shown === "wide" ? onSeek : undefined} height={Math.max(0, at.progressH)} look={{ ...progressLook, timeAlpha: progressLook.timeAlpha * Math.max(0, at.times) }} scale={at.timesPx / progressLook.timePx} showTimes={shown !== "bar" || flight !== null} />
+    </div>
+  {/if}
+
+  {#if at.transport > 0.001}
+    <div class="transport-place" style="left:{at.transportX}px;top:{at.transportY}px;height:{at.transportH}px" style:opacity={at.transport < 1 ? at.transport : undefined} data-tauri-drag-region>
+      <Transport {isPlaying} size={shown === "bar" ? "bar" : placed.player?.stripShape === "row" ? "compact" : "regular"} glyphs={{ play: at.play, skip: at.skip, gap: at.gap }} {onPrevious} {onPlayPause} {onNext} />
+    </div>
+  {/if}
+
+  {#if at.bar > 0}
+    <!-- The bar's own: its line and the one after it, and the button that expands it. -->
+    {#if center === "line" || currentLine?.isInstrumental}
+      {@const scale = at.textPx / DOCK.linePx}
+      <div
+        class="bar-line"
+        style="left:{at.textX}px;top:{at.lineY}px;width:{Math.max(0, (at.lyricsX + at.lyricsW - at.textX) / scale)}px;font-size:{DOCK.linePx}px;line-height:{BAR_LINE.line};font-weight:{DOCK.lineWeight};{flight === null ? '' : `transform:scale(${scale})`}"
+        style:opacity={flight === null ? undefined : barLineAlpha(at.bar)}
+        data-contrast={words.length > 0 ? undefined : "current"}
+        data-content
+        data-tauri-drag-region
+      >
+        {#if barLine === null && currentLine?.isInstrumental}
+          <span class="bar-line__dots" data-tauri-drag-region><InstrumentalDots startMs={currentLine.timestampMs ?? 0} endsAtMs={lineEndsAtMs} positionMs={positionMs - offsetMs} /></span>
+        {:else if words.length > 0}
+          {#each wordPieces(words, wordIndex, "current") as piece, i (i)}<span style:color={WORD_TONE_COLORS[piece.tone]} data-contrast={wordMark("current", piece.tone)} data-tauri-drag-region>{piece.text}</span>{/each}
+        {:else}
+          {barNote ?? barLine?.text}
+        {/if}
+      </div>
+    {/if}
+    {#if hasTrack && barNext !== null}
+      {@const scale = at.textPx / DOCK.linePx}
+      <!-- The next lyric line: it recedes as every line off the current one does (`inactive`). -->
+      <div
+        class="bar-line"
+        style="left:{at.textX}px;top:{at.lineY + (DOCK.linePx * BAR_LINE.line + BAR_LINE.gap) * scale}px;width:{Math.max(0, at.lyricsX + at.lyricsW - at.textX)}px;font-size:{DOCK.nextPx}px;line-height:{BAR_LINE.next};color:rgba(255,255,255,{DOCK.nextAlpha})"
+        style:opacity={flight === null ? undefined : barOnlyAlpha(at.bar)}
+        data-contrast="inactive"
+        data-content
+        data-tauri-drag-region
+      >
+        {barNext}
+      </div>
+    {/if}
+    <button
+      class="expand"
+      type="button"
+      style="right:{DOCK.padX}px;top:{at.transportY}px;height:{Math.min(at.h, placed.at.h, HEIGHT_DOCK)}px;width:{TRANSPORT.bar.skip + 12}px"
+      style:color={TOP_BAR.activeColor}
+      style:opacity={flight === null ? undefined : barOnlyAlpha(at.bar)}
+      onclick={onExpand}
+      title={expandLabel}
+      aria-label={expandLabel}
+      data-action="expand"
+    >
+      <StrokeIcon name="expand" size={TRANSPORT.bar.skip} contrast="control" />
+    </button>
+    <!-- The window's bottom edge stays its resize: this strip has no drag mark. -->
+    <div class="bar-edge" style:height="{DOCK_RESIZE_EDGE}px" aria-hidden="true"></div>
+  {/if}
+
+  {#if chromeShown > 0.001}
+    <!-- Across the window, above the lyrics, whose rectangle starts under it, and never over the video. -->
+    <div class="chrome" class:yt__top={clip} style="width:{at.w}px;height:{TOP_BAR.height}px" style:opacity={chromeShown < 1 ? chromeShown : undefined} style:pointer-events={shown === "bar" ? "none" : undefined} data-regular-chrome={clip ? undefined : ""}>
+      <PlayerChrome panel={panels.panel} groups={chromeTabs} onPanel={pressTab} {onHide} {onMinimize} forms={chromeForms} />
+    </div>
+  {/if}
+</div>
+
+<style>
+  .playing {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    color: #fff;
+    /* The rounded edge, its own layer and its clip: `.window-shape` (tokens.css). */
+  }
+  .playing__behind {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+    pointer-events: none;
+  }
+  .cover,
+  .lyrics,
+  .lyrics__pill,
+  .block,
+  .ptc__meta,
+  .yt__strip,
+  .yt__band {
+    position: absolute;
+    box-sizing: border-box;
+  }
+  .cover {
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    color: rgba(255, 255, 255, 0.6);
+  }
+  .cover img,
+  .cover__veil {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .clip {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .clip > :global(*) {
+    pointer-events: auto;
+  }
+  .lyrics {
+    overflow: hidden;
+  }
+  /* On the way the form's own fades are not at this rectangle's ends. */
+  .lyrics.is-moving {
+    -webkit-mask-image: linear-gradient(transparent, #000 28px, #000 calc(100% - 28px), transparent);
+    mask-image: linear-gradient(transparent, #000 28px, #000 calc(100% - 28px), transparent);
+  }
+  .lyrics__body {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+  }
+  .lyrics__panel,
+  .lyrics__queue {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+  }
+  .lyrics__panel > :global(*),
+  .lyrics__queue > :global(*) {
+    flex: 1;
+    min-height: 0;
+  }
+  .lyrics__pill {
+    pointer-events: none;
+  }
+  .lyrics__pill > :global(*) {
+    pointer-events: auto;
+  }
+  .text,
+  .bar-line {
+    position: absolute;
+    overflow: hidden;
+    color: #fff;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transform-origin: 0 0;
+  }
+  .text--detail {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .text__in {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .text__spinner {
+    flex: none;
+    width: 11px;
+    height: 11px;
+    box-sizing: border-box;
+    border: 1.5px solid rgba(255, 255, 255, 0.25);
+    border-top-color: rgba(255, 255, 255, 0.85);
+    border-radius: 50%;
+    animation: text-spin 0.9s linear infinite;
+  }
+  .bar-line {
+    letter-spacing: -0.01em;
+  }
+  .bar-line__dots {
+    display: flex;
+    align-items: center;
+    min-height: 1.2em;
+  }
+  .progress-place {
+    position: absolute;
+  }
+  .progress-place.is-bar {
+    pointer-events: none;
+  }
+  .transport-place {
+    position: absolute;
+    display: flex;
+    transform: translate(-50%, -50%);
+  }
+  .transport-place > :global(.transport) {
+    height: 100%;
+  }
+  .expand {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    background: none;
+    transform: translateY(-50%);
+    cursor: pointer;
+  }
+  .expand:focus-visible {
+    outline: 1px solid rgba(255, 255, 255, 0.85);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+  .bar-edge {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+  }
+  .chrome {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 20;
+  }
+  @keyframes text-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .text__spinner {
+      animation: none;
+    }
+  }
+</style>

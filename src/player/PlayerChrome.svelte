@@ -1,7 +1,6 @@
 <!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/ChromeBar.svelte (✕ esconde, — minimiza; à direita, o "sair do modo YouTube" ou o "dock" da janela comum, e as abas que trocam o painel entre letra, fila e busca (o ⚙ da chave saiu com a opção da chave), e a janela comum tem a fila e a 🔍; sem recado, marca de serviço, "Tocar no Linea", spinner nem auto-hide do dock; no redesenho, ícones de traço sem bolhas, numa barra de 48 px) -->
 <script lang="ts" module>
-  /** What the panel shows: the pills' tabs. */
-  export type PlayerPanel = "lyrics" | "queue" | "search";
+  import type { PlayerPanel } from "./panels.svelte";
   /** The YouTube mode's tabs: ♫ ≡, then 🔍. */
   export const PLAYER_GROUPS: PlayerPanel[][] = [["lyrics", "queue"], ["search"]];
   /** The regular window's: ≡, then 🔍 (its lyrics are the window itself, so no ♫). */

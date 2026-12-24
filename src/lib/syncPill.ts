@@ -16,7 +16,7 @@ export const SYNC_CUE_MS = APPROXIMATE_CUE_MS;
 
 /**
  * The pill's text, or `null` for no pill. One rule for every surface that shows lyrics
- * (`PlayerLyrics` in the YouTube mode, `PlayingTwoCol` in the regular window), in the owner's words
+ * (`Playing`), in the owner's words
  * (decision of 2026-12-17): a running sync says only "Syncing" ("Sincronizando"), a done one only
  * "Synced" ("Sincronizada"); the step and the source are in the pill's label (`syncPillLabel`) and the
  * percent in its ring (`syncPillPercent`), never in the text.

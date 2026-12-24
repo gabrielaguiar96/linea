@@ -127,6 +127,11 @@ export const LYRICS = {
   minPx: 24,
   maxPx: 40,
   /**
+   * The text's measure in every form at its own size, in em: the lines wrap alike in all of them, so none wraps
+   * again on the way from one to another (owner, 2026-12-24).
+   */
+  em: 12,
+  /**
    * The column's lines and pill start this much inside the bottom block's edge (lote 1, frame 1: the
    * lyrics' ink at ~30 px, the block's at 20). At each line's own start, so a right-to-left line is
    * indented from the right.
@@ -153,14 +158,11 @@ export const LYRICS = {
    */
   youtubePadX: 16,
   /**
-   * The size at a width: `px` when the measure is `width`. `youtubeBeside` is the drawing's 28 px at 960 × 480
-   * (lote 3, A), whose panel is 346 wide; `youtubeStack`, in a window with the controls stacked, its 28 px in
+   * The size at a width: `px` when the measure is `width`. `youtubeStack`, in a window with the controls stacked, its 28 px in
    * the 320 px panel of 960 × 600 and 37 in the 432 of 1440 × 900 (lote 3, B).
    */
   refs: {
     column: { width: 380, px: 30 },
-    wide: { width: 820, px: 32 },
-    youtubeBeside: { width: 346, px: 28 },
     youtubeStack: { width: 324, px: 28 },
     youtubeBelow: { width: 520, px: 24 },
   },
@@ -566,15 +568,18 @@ export const SWITCH_MS = 180;
 export type LyricKind = keyof typeof LYRICS.refs;
 
 /**
- * The lyric's font size. `width` is the reference's own measure: the **window's** width in the column,
- * side by side and the YouTube below; the **panel's** width in the YouTube beside. Never the lyrics
- * rectangle's width (side by side, 368 would give the floor of 24). The scale multiplies after the cap.
+ * The lyric's font size in the column, in the YouTube's stack and below the video. `width` is the reference's own
+ * measure: the **window's** width, or the **panel's** in the stack.
  */
-export function lyricFontPx(kind: LyricKind, width: number, scale = 1): number {
+export function lyricFontPx(kind: LyricKind, width: number): number {
   const ref = LYRICS.refs[kind];
-  const px = (ref.px * width) / ref.width;
-  return Math.min(Math.max(px, LYRICS.minPx), LYRICS.maxPx) * scale;
+  return typeFor((ref.px * width) / ref.width);
 }
+
+/** The type beside a cover or a clip, whose text is `width` wide: the one that gives it `LYRICS.em`. */
+export const besideFontPx = (width: number): number => typeFor(width / LYRICS.em);
+
+const typeFor = (px: number) => Math.min(Math.max(px, LYRICS.minPx), LYRICS.maxPx);
 
 export type LineLook = { opacity: number; role: "current" | "inactive" | "meta"; blurPx: number };
 

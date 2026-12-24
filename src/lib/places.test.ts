@@ -1,0 +1,77 @@
+import { describe, expect, test } from "bun:test";
+import { DOCK_DEFAULT_HEIGHT } from "./dock";
+import { LYRICS } from "./look";
+import { type Asked, type PlayingSurface, barLineAlpha, listAlpha, placesOf } from "./places";
+
+const asked = (surface: PlayingSurface, width: number, height: number, more: Partial<Asked> = {}): Asked => ({
+  surface,
+  width,
+  height,
+  hasTrack: true,
+  hasDetail: true,
+  alert: false,
+  band: true,
+  line: true,
+  next: true,
+  panel: false,
+  ...more,
+});
+/** Each form at its own size. */
+const FORMS = {
+  column: asked("column", 600, 600),
+  wide: asked("wide", 820, 560),
+  youtube: asked("youtube", 960, 480),
+  bar: asked("bar", 600, DOCK_DEFAULT_HEIGHT),
+};
+
+describe("where the pieces are", () => {
+  test("every form gives every piece a place, so none leaves and comes back", () => {
+    const names = Object.keys(placesOf(FORMS.column).at).sort();
+    for (const form of Object.values(FORMS)) {
+      const { at } = placesOf(form);
+      expect(Object.keys(at).sort()).toEqual(names);
+      expect(Object.values(at).every(Number.isFinite)).toBe(true);
+    }
+  });
+
+  test("the lyrics are as wide in em in every form at its own size: no line wraps again on the way", () => {
+    for (const form of [FORMS.column, FORMS.wide, FORMS.youtube]) {
+      const { lyrics } = placesOf(form);
+      const text = lyrics!.width - lyrics!.padX - lyrics!.right - lyrics!.indent;
+      expect(text / lyrics!.fontPx).toBeCloseTo(LYRICS.em, 9);
+    }
+  });
+
+  test("every piece is inside the window", () => {
+    for (const form of Object.values(FORMS)) {
+      const { at } = placesOf(form);
+      const boxes = [
+        [at.coverX, at.coverY, at.coverW, at.coverH],
+        [at.titleX, at.titleY, at.titleW, at.titlePx],
+        [at.progressX, at.progressY, at.progressW, at.progressH],
+        [at.transportX, at.transportY - at.transportH / 2, 0, at.transportH],
+        [at.lyricsX, at.lyricsY, at.lyricsW, at.lyricsH],
+      ];
+      for (const [x, y, width, height] of boxes) {
+        expect({ surface: form.surface, x: x >= 0 && x + width <= at.w, y: y >= 0 && y + height <= at.h }).toEqual({ surface: form.surface, x: true, y: true });
+      }
+    }
+  });
+
+  test("the column's block and the clip's strip are where their drawings put them", () => {
+    const column = placesOf(FORMS.column).at;
+    expect([column.progressX, column.progressY, column.progressW]).toEqual([20, 517, 560]);
+    expect([column.transportX, column.transportY]).toEqual([300, 566]);
+    const clip = placesOf(FORMS.youtube).at;
+    expect([clip.coverX, clip.coverY, clip.coverW, clip.coverH]).toEqual([16, 48, 582, 327]);
+    expect([clip.progressX, clip.progressY]).toEqual([16, 435]);
+  });
+
+  test("a wide window with no room for its cover is a column", () => {
+    expect(placesOf(asked("wide", 900, 300)).shown).toBe("column");
+  });
+
+  test("on the way to the bar there is always a whole current line", () => {
+    for (let bar = 0; bar <= 1; bar += 0.05) expect(Math.max(listAlpha(bar), barLineAlpha(bar))).toBeCloseTo(1, 9);
+  });
+});

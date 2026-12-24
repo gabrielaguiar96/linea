@@ -5,7 +5,7 @@
 // Nothing ever overlaps the video (YouTube's Required Minimum Functionality), and the video is never below
 // 480 × 270 inside the mode's 480 × 423 minimum window. The window's one background (the thumbnail,
 // blurred, `Backdrop`) is behind all of it; there is no area of its own for it here.
-import { BOTTOM_BLOCK, LYRICS, PILL, PROGRESS, TOP_BAR, WIDE_COVER, lyricFontPx } from "../lib/look";
+import { BOTTOM_BLOCK, LYRICS, PILL, PROGRESS, TOP_BAR, WIDE_COVER, besideFontPx, lyricFontPx } from "../lib/look";
 import type { AnchorEdge } from "../lib/playingLayout";
 import { SYNC_PILL_BAND } from "../lib/syncPill";
 
@@ -409,7 +409,10 @@ export const BELOW_TYPE = { linesEm: 4.7, minPx: 22 } as const;
  * way to a short panel, so the line before the current one and the next show with it (`BELOW_TYPE`).
  */
 export function lyricsText(layout: PlayerLayout): { padX: number; fontPx: number } {
-  if (layout.mode === "beside") return { padX: LYRICS.youtubePadX, fontPx: lyricFontPx(layout.stripShape === "stack" ? "youtubeStack" : "youtubeBeside", layout.panel.width) };
+  if (layout.mode === "beside") {
+    const padX = LYRICS.youtubePadX;
+    return { padX, fontPx: layout.stripShape === "stack" ? lyricFontPx("youtubeStack", layout.panel.width) : besideFontPx(layout.panel.width - 2 * padX) };
+  }
   const held = Math.max(BELOW_TYPE.minPx, (layout.panel.height - SYNC_PILL_BAND) / BELOW_TYPE.linesEm);
   return { padX: layout.text.left, fontPx: Math.min(lyricFontPx("youtubeBelow", layout.panel.width), held) };
 }
