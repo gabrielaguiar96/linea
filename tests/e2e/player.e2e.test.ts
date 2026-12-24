@@ -23,7 +23,7 @@
 // before the mini-player comes back when a track plays, so a test that waits for a surface sizes the
 // window itself once its track plays.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
@@ -247,27 +247,51 @@ async function onScreen(): Promise<{ left: number; top: number; right: number; b
   return insets(window, area, process.platform);
 }
 
+const same = (a: readonly number[], b: readonly number[]) => a.every((n, i) => Math.abs(n - b[i]) <= 1);
+
+/** The mode's border dragged to `width` × `height` and let go: once the window hugs its content, the size it has is the
+ *  one remembered. */
+async function rememberedAfter(width: number, height: number): Promise<{ width: number; height: number }> {
+  await ctlOk("window", "--drag", `${width}x${height}`);
+  expect(await until(async () => {
+    const now = await windowInfo();
+    const kept = existsSync(settingsFile()) ? settings().lastPlayerSize : null;
+    return besideHeight(now.width) === now.height && kept !== null && same(kept, [now.width, now.height]);
+  })).toBe(true);
+  return windowInfo();
+}
+
 /** Every test starts here: no fake track, an empty queue, the mode closed and its remembered size back
  *  at its default, the bar released, and the window shown as the mini-player of nothing playing. */
 async function reset() {
+  // A test that ran out of time let go of nothing.
+  await ctlOk("hold", "--end");
   await ctlOk("fake", "--clear");
   await ctlOk("player", "clear");
   if (!(await windowInfo()).visible) await ctlOk("player", "open");
   if ((await state()).player?.shown) await ctlOk("player", "leave");
   expect(await until(async () => (await surface()) !== "youtube" && (await state()).player?.shown === false)).toBe(true);
-  // The mode's remembered size: leaving keeps the size it had, so open it, size it, leave.
+  // The mode's remembered size: the one its border was last dragged to.
   const kept = existsSync(settingsFile()) ? settings().lastPlayerSize : null;
-  if (kept !== null && (kept[0] !== PLAYER_DEFAULT[0] || kept[1] !== PLAYER_DEFAULT[1])) {
+  if (kept !== null && !same(kept, PLAYER_DEFAULT)) {
     await ctlOk("player", "open");
-    expect(await surfaceIs("youtube")).toBe(true);
-    expect(await windowAt({ width: PLAYER_DEFAULT[0], height: PLAYER_DEFAULT[1] })).toBe(true);
+    expect(await until(async () => {
+      const now = await windowInfo();
+      return now.width >= 480 && laidOutIs(await evaluate(LAID_OUT), now);
+    })).toBe(true);
+    // A drag to the size it has is none.
+    const { width, height } = await windowInfo();
+    if (same([width, height], PLAYER_DEFAULT)) await rememberedAfter(1000, 480);
+    await rememberedAfter(...PLAYER_DEFAULT);
+    expect(settings().lastPlayerSize).toEqual(PLAYER_DEFAULT);
     await ctlOk("player", "leave");
-    expect(await until(async () => (await surface()) !== "youtube" && JSON.stringify(settings().lastPlayerSize) === JSON.stringify(PLAYER_DEFAULT))).toBe(true);
+    expect(await until(async () => (await surface()) !== "youtube")).toBe(true);
   }
   // A bar left locked (a test that failed on it): nothing playing there is the bar, never the
-  // mini-player. A size taller than a bar releases it, as at the end of `bar_to_player_and_back…`.
+  // mini-player. Dragged taller than a bar, it is released, as at the end of `bar_to_player_and_back…`.
   if (existsSync(settingsFile()) && settings().dockLocked) {
-    await ctlOk("window", "--size", `${COLUMN.width}x${COLUMN.height}`);
+    const { width, height } = await windowInfo();
+    await ctlOk("window", "--drag", `${width}x${height === 400 ? 401 : 400}`);
     expect(await until(async () => !settings().dockLocked)).toBe(true);
   }
   // Nothing playing is the mini-player.
@@ -1211,6 +1235,8 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     await openPlaying();
     const result = { videoId: "lineaplay02", title: "Once", channel: "Linea", durationMs: 20_000, thumbnailUrl: null, kind: "video" };
     const asked = 200;
+    // The page keeps the first 250 it loads, of every test before this one.
+    await evaluate("(() => { performance.clearResourceTimings(); return 'cleared'; })()");
     await evaluate(`(() => { const f = document.querySelector('iframe[data-yt-player]'); const to = new URL(f.src).origin; window.__answered = 0; for (let i = 0; i < ${asked}; i += 1) setTimeout(() => { if (i % 5 === 0) f.contentWindow.postMessage({ linea: 1, test: 'open' }, to); window.__TAURI_INTERNALS__.invoke('player_add', { result: ${JSON.stringify(result)}, next: false, play: false }).then(() => { window.__answered += 1; }); }, Math.floor(i / 5) * 50 + (i % 5)); return 'asked'; })()`);
     expect(await until(async () => (await evaluate("String(window.__answered)")) === String(asked))).toBe(true);
     expect((await state()).player?.queue.length).toBe(1 + asked);
@@ -1274,22 +1300,20 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     console.log(`MEASURE fit ${process.platform}: ${await fitReport(from)}`);
     expect(fitted).toBe(true);
     // Dragged shorter only: the width follows.
-    await ctlOk("window", "--drag", `${wide}x440`);
-    expect(await until(async () => {
-      const { width, height } = await windowInfo();
-      return height === 440 && besideHeight(width) === 440;
-    })).toBe(true);
+    const { width, height } = await rememberedAfter(wide, 440);
+    expect(height).toBe(440);
     // A size the program gave is not fitted: the controls stack under the progress instead.
     await ctlOk("window", "--size", "960x600");
     expect(await laidOutAt({ width: 960, height: 600 })).toBe(true);
     await Bun.sleep(QUIET_MS);
     expect(await windowIs({ width: 960, height: 600 })).toBe(true);
     expect(await evaluate("document.querySelector('[data-strip-shape]')?.dataset.stripShape ?? ''")).toBe("stack");
-    // That size, remembered, opens hugging the content.
+    // Nor remembered: the mode opens at the size the person dragged it to.
     await ctlOk("player", "leave");
-    expect(await until(async () => (await surface()) !== "youtube" && JSON.stringify(settings().lastPlayerSize) === "[960,600]")).toBe(true);
+    expect(await until(async () => (await surface()) !== "youtube")).toBe(true);
     await openMode();
-    expect(await windowIs(opened)).toBe(true);
+    expect(await windowIs({ width, height })).toBe(true);
+    expect(settings().lastPlayerSize).toEqual([width, height]);
     // Left right after the release, before the fit: the window goes back, and nothing resizes it after.
     await ctlOk("window", "--drag", `${wide}x500`);
     await ctlOk("player", "leave");
@@ -1334,13 +1358,13 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     await reset();
     const room = await screenRoom();
     const wide = Math.min(1100, room.width - 24);
-    const kept = { width: wide, height: besideHeight(wide) };
     await openMode();
-    expect(await windowAt(kept)).toBe(true);
-    expect(await laidOutAt(kept)).toBe(true);
+    expect(await windowIs({ width: PLAYER_DEFAULT[0], height: PLAYER_DEFAULT[1] })).toBe(true);
+    const kept = await rememberedAfter(wide, 480);
     await ctlOk("player", "leave");
-    expect(await until(async () => (await surface()) !== "youtube" && JSON.stringify(settings().lastPlayerSize) === JSON.stringify([kept.width, kept.height]))).toBe(true);
     expect(await windowIs(COMPACT_SIZES.idle)).toBe(true);
+    // Not even the same size is saved: where a hidden window takes the mode's size (macOS, Windows), that is the one.
+    const savedAt = statSync(settingsFile()).mtimeMs;
     await holding("before", async (release) => {
       await openMode();
       expect(await isHeld()).toBe(true);
@@ -1354,9 +1378,76 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
         await Bun.sleep(QUIET_MS);
       });
     });
-    expect(settings().lastPlayerSize).toEqual([kept.width, kept.height]);
+    expect(statSync(settingsFile()).mtimeMs).toBe(savedAt);
     await openMode();
-    expect(await windowIs(kept)).toBe(true);
+    expect(await windowIs({ width: kept.width, height: kept.height })).toBe(true);
+  }, TEST_LIMIT);
+
+  test("a_mode_closed_while_minimized_remembers_and_goes_back_to_real_sizes", async () => {
+    // Windows says 0 × 0 of a minimized window.
+    if (process.platform === "linux" || process.env.LINEA_BACKGROUND === "1") {
+      console.log(`KNOWN GAP minimize ${process.platform}: nothing minimizes here (see minimizing_pauses_the_frame_itself)`);
+      return;
+    }
+    await reset();
+    await systemColumn();
+    await openMode();
+    expect(await windowIs({ width: PLAYER_DEFAULT[0], height: PLAYER_DEFAULT[1] })).toBe(true);
+    const kept = await rememberedAfter(1000, 480);
+    await ctlOk("window", "--minimize");
+    expect(await until(async () => (await windowInfo()).minimized)).toBe(true);
+    await ctlOk("window", "--hide");
+    expect(await until(async () => (await surface()) !== "youtube")).toBe(true);
+    await Bun.sleep(QUIET_MS);
+    // Back from the tray: at the size asked for while it was minimized.
+    await ctlOk("window", "--show");
+    expect(await until(async () => !(await windowInfo()).minimized)).toBe(true);
+    expect(await windowIs(COLUMN)).toBe(true);
+    // Opened while it is minimized: the mode has its size, and leaving goes back to the column's.
+    await ctlOk("window", "--minimize");
+    expect(await until(async () => (await windowInfo()).minimized)).toBe(true);
+    await openMode();
+    expect(await windowIs({ width: kept.width, height: kept.height })).toBe(true);
+    await ctlOk("player", "leave");
+    expect(await windowIs(COLUMN)).toBe(true);
+    expect(settings().lastPlayerSize).toEqual([kept.width, kept.height]);
+  }, TEST_LIMIT);
+
+  test("a_mode_opened_as_the_app_starts_leaves_the_locked_bar_a_bar", async () => {
+    // Its own app, closed as a bar: the mode is asked for before the page has read the settings.
+    const bin = process.env.APP ?? process.env.LINEA_APP_BIN ?? join(import.meta.dir, `../../target/debug/linea${process.platform === "win32" ? ".exe" : ""}`);
+    const config = mkdtempSync(join(tmpdir(), "linea-bar-config-"));
+    const cache = mkdtempSync(join(tmpdir(), "linea-bar-cache-"));
+    const saved = { dockLocked: true, lastTallSize: [600, 600], lastPlayerSize: [1000, besideHeight(1000)] };
+    writeFileSync(join(config, "settings.json"), JSON.stringify(saved));
+    const second = Bun.spawn([bin], {
+      env: { ...process.env, LINEA_CONTROL_PORT: String(port + 17), LINEA_CONFIG_DIR: config, LINEA_CACHE_DIR: cache, LINEA_SYNC_OFFLINE: "1" },
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    const ctl2 = (...argv: string[]) => run(argv, { port: port + 17 });
+    const size2 = async () => {
+      const { width, height } = (await ctl2("window")).output as { width: number; height: number };
+      return [width, height];
+    };
+    try {
+      expect(await until(async () => (await ctl2("player", "open").catch(() => ({ code: -1 }))).code === 0)).toBe(true);
+      expect(await until(async () => same(await size2(), saved.lastPlayerSize))).toBe(true);
+      // Nothing makes it a bar inside the mode, nor its size the bar's.
+      await Bun.sleep(QUIET_MS);
+      expect(same(await size2(), saved.lastPlayerSize)).toBe(true);
+      expect((await ctl2("player", "leave")).code).toBe(0);
+      expect(await until(async () => (await size2())[1] === 70)).toBe(true);
+      await Bun.sleep(QUIET_MS);
+      expect((await size2())[1]).toBe(70);
+      expect(JSON.parse(readFileSync(join(config, "settings.json"), "utf8"))).toMatchObject(saved);
+    } finally {
+      if (second.exitCode === null && second.signalCode === null) second.kill("SIGKILL");
+      await second.exited;
+      rmSync(config, { recursive: true, force: true });
+      rmSync(cache, { recursive: true, force: true });
+    }
   }, TEST_LIMIT);
 
   test("a_mode_left_and_opened_again_at_once_moves_the_window_once_and_goes_back", async () => {
@@ -1494,9 +1585,13 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect(landedInOneStep(docked, column, bar)).toBe(true);
     expect(landedInOneStep(entered, { ...bar, surface: "bar" }, player)).toBe(true);
     expect(landedInOneStep(left, { ...player, surface: "youtube" }, bar)).toBe(true);
-    // Back to a tall window: dragging the bar taller unlocks it.
+    // A tall size that is nobody's drag leaves it locked; the person's does not.
     await ctlOk("window", "--size", "600x600");
-    expect(await until(async () => !settings().dockLocked)).toBe(true);
+    expect(await windowIs(COLUMN)).toBe(true);
+    await quiet();
+    expect([settings().dockLocked, await surface()]).toEqual([true, "bar"]);
+    await ctlOk("window", "--drag", "600x580");
+    expect(await until(async () => !settings().dockLocked && (await surface()) === "column")).toBe(true);
   }, TEST_LIMIT);
 
   test("mini_player_to_player_and_back", async () => {
