@@ -181,8 +181,11 @@ impl Supply {
             }
         };
         tokio::select! {
-            part = part => self.came(part),
+            // The download first: it only runs when it is asked, and a page with pieces waiting, which is
+            // always ready, would keep it from starting.
+            biased;
             downloaded = downloaded => self.downloaded(downloaded),
+            part = part => self.came(part),
         }
     }
 
