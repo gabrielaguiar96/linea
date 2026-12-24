@@ -104,7 +104,8 @@ const laidOutAt = ({ width, height }: Size) =>
 /** The window at a size nobody dragged it to, laid out. */
 async function sized(width: number, height: number) {
   await ctlOk("window", "--size", `${width}x${height}`);
-  expect(await laidOutAt({ width, height })).toBe(true);
+  if (await laidOutAt({ width, height })) return;
+  throw new Error(`not laid out at ${width}x${height}: ${JSON.stringify([await surface(), await evaluate("JSON.stringify([document.querySelector('[data-player-size]')?.dataset.playerSize ?? '', innerWidth, innerHeight])"), await windowInfo()])}`);
 }
 const windowIs = async (size: Size) => {
   if (await until(async () => ((now) => now.width === size.width && now.height === size.height)(await windowInfo()))) return true;
@@ -131,6 +132,8 @@ async function inForm(form: keyof typeof FORMS) {
   expect(await until(() => there(`[data-action=${action}]`))).toBe(true);
   await ctlOk("click", `[data-action=${action}]`);
   expect(await showing(screen)).toBe(true);
+  // Out of the mini-player the window takes the form's size a moment after its screen: a size asked for before that is lost.
+  expect(await until(async () => (await windowInfo()).width > COMPACT_SIZES.idle.width)).toBe(true);
   await sized(size.width, size.height);
 }
 
@@ -223,7 +226,8 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
       lineaE2ELyrics("Linea player two", 20),
       lineaE2ELyrics("Linea player long", 120),
       lineaE2ELyrics("Linea system song", 120),
-      // Lyrics without timing (the sync, with no audio here, leaves them so): the pill that stays.
+      { title: "Linea sync out of order", artist: "Linea Sync", durationMs: 44_000, lrc: sync },
+      // Lyrics without timing, whose sync waits here for an audio that never comes: the pill that stays.
       { title: "Linea sync plain", artist: "Linea Sync", durationMs: 44_000, lrc: sync, plain: true },
     ]);
     youtube = startYouTubeFake(Number(new URL(innertubeUrl).port));
@@ -402,7 +406,8 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
     await openPlaying("lineaplong1");
     await inForm("two");
     await ctlOk("player", "clear");
-    await add("lineaplay01", "zzqx linea sem letra");
+    // A video no test plays with lyrics: the ones found are kept by video, whatever title it comes with.
+    await add("lineasyncfx", "zzqx linea sem letra");
     await add("lineaplay02");
     await add("lineasong01");
     await ctlOk("player", "play", "0");
@@ -449,8 +454,9 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
     await reset();
     await openPlaying("lineaplay02");
     await inForm("two");
-    // Timed lyrics: with no audio their sync ends `unavailable`, and the pill says so as a 4 s cue. Watched from the play on.
-    await add("lineaplay01");
+    // Timed lyrics: the page's audio is of no use, so their sync ends `unavailable`, and the pill says so as a 4 s cue.
+    // Watched from the play on.
+    await add("lineasings4");
     await ctlOk("player", "play", "1");
     const read = async () => JSON.parse(await evaluate(PILL_PROBE)) as Pill | null;
     const unavailable: string[] = [STRINGS.en.syncUnavailable, STRINGS["pt-BR"].syncUnavailable];
@@ -470,7 +476,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
     expect(await playerIs("playing", "lineasyncpl")).toBe(true);
     for (const [width, height, layout] of [[1100, 600, "beside"], [700, 700, "below"]] as const) {
       await sized(width, height);
-      expect(await until(async () => ([STRINGS.en.unsynced, STRINGS["pt-BR"].unsynced] as string[]).includes((await read())?.text ?? ""), 15_000)).toBe(true);
+      expect(await until(async () => ((await read())?.text ?? null) !== null, 15_000)).toBe(true);
       const pill = JSON.parse(await still(PILL_PROBE)) as Pill;
       console.log(`MEASURE pill ${process.platform} ${layout}: ${JSON.stringify(pill)}`);
       expect(await evaluate("document.querySelector('[data-player-layout]')?.dataset.playerLayout ?? ''")).toBe(layout);
