@@ -311,6 +311,7 @@ impl Worker {
                 tracing::info!("the YouTube Music page lost its song: asked for again");
                 context.player.reload(load_id);
             }
+            Effect::GoOn => context.player.go_on(),
             Effect::Fail(load_id, reason) => {
                 tracing::warn!(reason, "the YouTube Music page failed");
                 context.player.fail(load_id, reason);

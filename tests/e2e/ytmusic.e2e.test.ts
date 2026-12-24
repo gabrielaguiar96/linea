@@ -108,11 +108,11 @@ const says = (key: "ytmusicOffline" | "ytmusicCrashed" | "ytmusicRefused") => {
   const messages = Object.values(STRINGS).map((words) => `${words[key]} ${words.retry}`);
   return until(async () => messages.includes((await place())?.text ?? ""));
 };
-const failedWith = (reason: string) =>
+const failedWith = (reason: string, timeoutMs = HANG) =>
   until(async () => {
     const status = (await state()).player?.status;
     return status?.status === "failed" && status.reason === reason;
-  });
+  }, timeoutMs);
 /** Plays on from about `fromMs`, never from the start. */
 const goesOnFrom = (fromMs: number) =>
   until(async () => {
@@ -400,9 +400,9 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await play("lineaplay01");
     expect(await until(async () => ((await state()).positionMs ?? 0) > 3_000)).toBe(true);
     try {
-      // The system still says there is a network: 20 s of nothing is what tells.
+      // The system still says there is a network: 20 s of nothing, twice, is what tells.
       ytmusic!.cut(true);
-      expect(await failedWith("ytmusic-offline")).toBe(true);
+      expect(await failedWith("ytmusic-offline", 2 * HANG)).toBe(true);
       expect(await says("ytmusicOffline")).toBe(true);
       const { positionMs } = await state();
       expect(positionMs!).toBeGreaterThan(2_500);
@@ -415,6 +415,11 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       const cutAt = Date.now();
       expect(await failedWith("ytmusic-offline")).toBe(true);
       expect(Date.now() - cutAt).toBeLessThan(8_000);
+      // Back, with nobody asking: it goes on by itself.
+      const stopped = await state();
+      ytmusic!.cut(false);
+      await page("(delete navigator.onLine, 1)");
+      expect(await goesOnFrom(stopped.positionMs!)).toBe(true);
     } finally {
       ytmusic!.cut(false);
       await page("(delete navigator.onLine, 1)");
@@ -422,24 +427,39 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(oneAtATime()).toBe(true);
   }, TEST_LIMIT);
 
-  for (const [name, end, reason] of [
-    ["hangs", () => page("(setTimeout(() => { for (;;); }, 0), 1)"), "ytmusic-crashed"],
-    ["dies", () => ctlOk("player", "crash"), "ytmusic-crashed"],
+  for (const [name, end] of [
+    ["hangs", () => page("(setTimeout(() => { for (;;); }, 0), 1)")],
+    ["dies", () => ctlOk("player", "crash")],
   ] as const) {
-    test(`a_page_that_${name}_is_said_and_another_one_goes_on_from_there`, async () => {
+    test(`a_page_that_${name}_as_it_plays_is_replaced_and_only_a_second_one_is_said`, async () => {
       await reset();
       await play("lineaplay01");
-      expect(await until(async () => ((await state()).positionMs ?? 0) > 3_000)).toBe(true);
-      const [before, endedAt] = [ytmusic!.openings(), Date.now()];
-      await end();
-      expect(await failedWith(reason)).toBe(true);
-      expect(Date.now() - endedAt).toBeLessThan(name === "dies" ? 3_000 : 15_000);
-      expect(await says("ytmusicCrashed")).toBe(true);
+      // For good: what went wrong before counts no more.
+      expect(await until(async () => ((await state()).positionMs ?? 0) > 7_000)).toBe(true);
+      const before = ytmusic!.openings();
       const { positionMs } = await state();
-      await ctlOk("click", "[data-action=retryPlayer]");
+      await end();
+      const seen = new Set<string>();
+      expect(
+        await until(async () => {
+          const now = (await state()).player!.status.status;
+          seen.add(now);
+          return seen.has("loading") && now === "playing";
+        }),
+      ).toBe(true);
+      expect(seen.has("failed")).toBe(false);
       expect(await goesOnFrom(positionMs!)).toBe(true);
-      expect(await until(inPlace)).toBe(true);
       expect(ytmusic!.openings()).toBe(before + 1);
+      // Again, before it played for good.
+      await end();
+      expect(await failedWith("ytmusic-crashed")).toBe(true);
+      expect(await says("ytmusicCrashed")).toBe(true);
+      const stopped = await state();
+      await ctlOk("click", "[data-action=retryPlayer]");
+      expect(await goesOnFrom(stopped.positionMs!)).toBe(true);
+      expect(await until(inPlace)).toBe(true);
+      expect(ytmusic!.openings()).toBe(before + 2);
+      expect(oneAtATime()).toBe(true);
     }, TEST_LIMIT);
   }
 
