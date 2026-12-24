@@ -32,6 +32,8 @@
 //   linea-ctl player open | leave
 //   linea-ctl player page EXPRESSION     (the value of an expression in the YouTube Music page, where the
 //     page is, and where it keeps its things)
+//   linea-ctl player look                (what of the page's video is there to see and hear, read twice, 1 s apart: its
+//     box, what of the page hides it, the frames drawn, the quality and the sound; no title and nothing of the account)
 //   linea-ctl player sheet EXPRESSION    (the same in the sheet of Google's sign-in)
 //   linea-ctl player crash                 (ends the YouTube Music page's process)
 //   linea-ctl player autoplay on|off       (whether the queue goes on with similar songs)
@@ -226,6 +228,44 @@ async function send(port: number, request: ControlRequest): Promise<{ status: nu
   return { status: response.status, json: text ? JSON.parse(text) : null };
 }
 
+/** The page's `<video>` as it is: `box` in the page's own window, and `hiddenBy`, the first above it that is not drawn. */
+const LOOK = `(() => {
+  const player = document.getElementById("movie_player");
+  const video = player?.querySelector("video");
+  if (!video) return null;
+  const { width, height } = video.getBoundingClientRect();
+  const above = [];
+  for (let one = video; one; one = one.parentElement) above.push(one);
+  const hides = above.findLast((one) => getComputedStyle(one).display === "none");
+  const host = player.closest("ytmusic-player");
+  return {
+    videoId: player.getVideoData?.().video_id ?? null,
+    mode: host?.getAttribute("playback-mode") ?? null,
+    box: [Math.round(width), Math.round(height)],
+    window: [innerWidth, innerHeight],
+    hiddenBy: hides ? hides.tagName.toLowerCase() + (hides.id ? "#" + hides.id : "") : null,
+    opacity: Number(getComputedStyle(player).opacity),
+    frames: video.getVideoPlaybackQuality?.().totalVideoFrames ?? null,
+    timeS: video.currentTime,
+    paused: video.paused,
+    readyState: video.readyState,
+    muted: video.muted,
+    volume: video.volume,
+    playerMuted: player.isMuted?.() ?? null,
+    playerVolume: player.getVolume?.() ?? null,
+    // What plays, what the page would play best in this box ("now / best"), and what the person chose once ("auto").
+    picture: [video.videoWidth, video.videoHeight],
+    quality: player.getPlaybackQuality?.() ?? null,
+    resolution: player.getStatsForNerds?.()?.resolution ?? null,
+    chosen: player.getPreferredQuality?.() ?? null,
+    audioTracks: video.audioTracks?.length ?? null,
+    videoTracks: video.videoTracks?.length ?? null,
+    audioBytes: video.webkitAudioDecodedByteCount ?? null,
+  };
+})()`;
+/** Between the two readings of `player look`. */
+const LOOK_AGAIN_MS = 1_000;
+
 export async function run(argv: string[], opts: { port: number }): Promise<{ code: number; output: unknown }> {
   if (argv[0] === "wait") {
     const f = flags(argv.slice(1));
@@ -250,6 +290,17 @@ export async function run(argv: string[], opts: { port: number }): Promise<{ cod
       await Bun.sleep(100);
     }
     return { code: 1, output: { error: `timeout waiting for ${want}`, last } };
+  }
+  if (argv[0] === "player" && argv[1] === "look") {
+    const read = async () => {
+      const { status, json } = await send(opts.port, buildRequest(["player", "page", LOOK]));
+      const { value, at, audible } = (json ?? {}) as { value?: object | null; at?: unknown; audible?: boolean | null };
+      return status < 400 && value ? { ...value, at, audible } : null;
+    };
+    const first = await read();
+    await Bun.sleep(LOOK_AGAIN_MS);
+    const then = await read();
+    return { code: first && then ? 0 : 1, output: first && then ? [first, then] : { error: "the page has no video, or did not answer" } };
   }
   const { status, json } = await send(opts.port, buildRequest(argv));
   return { code: status < 400 ? 0 : 1, output: json };

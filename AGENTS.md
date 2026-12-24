@@ -227,7 +227,7 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   decision 7). A control build logs to stderr (`src-tauri/src/control/log.rs`: the track's pipeline
   and the system player's reports at info, the rest at warn, so a warning is a real problem), which
   every runner keeps as the app's `app.log`. The control CLI drives the
-  player: `player search | add | choose | play | remove | move | clear | open | leave | autoplay | page | crash | audio`,
+  player: `player search | add | choose | play | remove | move | clear | open | leave | autoplay | page | look | crash | audio`,
   `window --size | --drag | --at | --hide | --show | --minimize` and `wait --player`. `--size` is a size asked for by the
   program; `--at` puts the window's corner at a point; `--drag` is the same resize as a person's border drag (the border held, then released), which
   the YouTube mode fits. None simulates input. `hold --before | --after | --end` makes the app's next

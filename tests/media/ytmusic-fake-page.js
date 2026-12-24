@@ -30,6 +30,9 @@
 // - until something has played, it plays only in a load or a play asked with the person's gesture (WebKit);
 // - out of sight (`document.hidden`) it draws no frame;
 // - it moves its player in the document at every navigation;
+// - its player is in a `ytmusic-player`, whose `playback-mode` says what its own queue is for: at a song with no picture of
+//   its own (`ATV_PREFERRED`) the video's place is not drawn at all, and what Linea loads does not change it. A video that is
+//   not drawn had no frames (0 in the first 10 s, measured);
 // - it asks for the Home's next shelves by itself when its mark (`yt-next-continuation`) comes into sight, never
 //   with the page out of sight (`document.hidden`; measured), and what it
 //   sends YouTube Music is a `Request` with a compressed body;
@@ -92,7 +95,12 @@
   const skip = make("button", "ytp-ad-skip-button", "Pular anúncio");
   box.append(video);
   root.append(box, make("div", "ytp-chrome-bottom", "0:00 / 0:20"), skip);
-  holders[0].append(root);
+  const host = make("ytmusic-player");
+  const songVideo = make("div");
+  songVideo.id = "song-video";
+  host.append(songVideo);
+  songVideo.append(root);
+  holders[0].append(host);
   document.body.append(app);
   // What a section has is in its list's data: an element's own is not always there to read (measured, of the grid).
   const addSections = (sections) => {
@@ -318,6 +326,7 @@
     if (state === S.PLAYING) set(S.PAUSED);
     if (state !== S.UNSTARTED) set(S.UNSTARTED);
     take(videoId, 0);
+    host.setAttribute("playback-mode", current.kind === "song" ? "ATV_PREFERRED" : "OMV_PREFERRED");
     pausedWhileLoading = false;
     answered = true;
     fire("onStateChange", S.UNSTARTED);
@@ -451,7 +460,7 @@
   let drawn = 0;
   const count = () => (clip() ? frames + (isPlaying() && since !== null ? Math.floor((position() - base) * FPS) : 0) : 0);
   video.getVideoPlaybackQuality = () => {
-    if (!document.hidden) drawn = count();
+    if (!document.hidden && video.getClientRects().length > 0) drawn = count();
     return { totalVideoFrames: drawn };
   };
 
@@ -460,7 +469,7 @@
   const songsOf = (answer) => {
     const [tab] = answer.contents.singleColumnMusicWatchNextResultsRenderer.tabbedRenderer.watchNextTabbedResultsRenderer.tabs;
     const panel = tab.tabRenderer.content.musicQueueRenderer.content?.playlistPanelRenderer;
-    return (panel?.contents ?? []).flatMap((entry) => entry.playlistPanelVideoRenderer?.videoId ?? []);
+    return (panel?.contents ?? []).flatMap((entry) => (entry.playlistPanelVideoWrapperRenderer?.primaryRenderer ?? entry).playlistPanelVideoRenderer?.videoId ?? []);
   };
   const post = async (endpoint, body, query = "", signal = undefined) => {
     const plain = new Response(JSON.stringify({ context: {}, ...body })).body;
@@ -520,7 +529,7 @@
   app.addEventListener("yt-navigate", (event) => {
     const { browseEndpoint, watchEndpoint, watchPlaylistEndpoint } = event.detail.endpoint;
     place = 1 - place;
-    holders[place].append(root);
+    holders[place].append(host);
     if (browseEndpoint) return goTo(browseEndpoint.browseId);
     post("next", watchEndpoint || watchPlaylistEndpoint).then((answer) => {
       const songs = songsOf(answer);
