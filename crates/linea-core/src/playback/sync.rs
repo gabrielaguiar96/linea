@@ -75,6 +75,12 @@ pub trait SyncProvider: Send + Sync {
 /// a line that had no time or gets none has no word times to move, so it loses them. `None` when
 /// `times` does not have one entry per line.
 pub(crate) fn with_times(original: &LyricDocument, times: &[Option<u64>]) -> Option<LyricDocument> {
+    let shown = timed(original, times)?;
+    Some(LyricDocument { synced: true, timing_quality: LyricTimingQuality::Calibrated, ..shown })
+}
+
+/// `original` with its lines, and their words, at `times`, and no offset.
+pub(crate) fn timed(original: &LyricDocument, times: &[Option<u64>]) -> Option<LyricDocument> {
     if times.len() != original.lines.len() {
         tracing::warn!(lines = original.lines.len(), times = times.len(), "sync times do not match the lyrics; ignored");
         return None;
@@ -93,9 +99,7 @@ pub(crate) fn with_times(original: &LyricDocument, times: &[Option<u64>]) -> Opt
         }
         line.timestamp_ms = *time;
     }
-    shown.synced = true;
     shown.calibration_offset_ms = 0;
-    shown.timing_quality = LyricTimingQuality::Calibrated;
     Some(shown)
 }
 

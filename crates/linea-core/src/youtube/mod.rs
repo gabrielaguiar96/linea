@@ -78,6 +78,18 @@ pub struct Pair {
     pub segments: Vec<Segment>,
 }
 
+impl Pair {
+    /// When a line the pair has at `pair_ms` comes in the item that has it: by the stretch it starts in, or the one before
+    /// it, never past where the next one starts, so that the lines keep their order. `None` without a map.
+    pub(crate) fn line_in_own(&self, pair_ms: u64) -> Option<u64> {
+        let before = self.segments.iter().filter(|one| one.pair_ms <= pair_ms).max_by_key(|one| one.pair_ms);
+        let one = before.or_else(|| self.segments.iter().min_by_key(|one| one.pair_ms))?;
+        let next = self.segments.iter().filter(|next| next.pair_ms > one.pair_ms).min_by_key(|next| next.pair_ms);
+        let own_ms = (one.own_ms.saturating_add(pair_ms)).saturating_sub(one.pair_ms);
+        Some(next.map_or(own_ms, |next| own_ms.min(next.own_ms.max(one.own_ms))))
+    }
+}
+
 /// A stretch that both recordings of a song have: where it starts in each, and how long it is.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
