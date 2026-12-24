@@ -77,6 +77,8 @@ pub enum Effect {
     Ready(u64),
     Report(PlayerReport),
     Reload(u64),
+    /// What the player was told had failed is over (`YouTubePlayer::go_on`).
+    GoOn,
     Fail(Option<u64>, &'static str),
 }
 
@@ -142,6 +144,8 @@ enum Do {
     Leaves,
     /// It is gone, or as good as gone ([`Driver::lost`]).
     Lose(&'static str),
+    /// The same, but it had worked: with music wanted, another one opens in its place, once.
+    Replace(&'static str),
 }
 
 /// The whole of it: what is done when this happens to a page that is there. An order to a page with no player is only
@@ -166,13 +170,13 @@ fn what(page: Page, happens: Happens) -> Do {
         (Document(Of::Others), Opening | Away | Rising) => Do::Comes(Opening),
         (Document(Of::Others), Ready | Asleep | Called) => Do::Leaves,
 
-        (Ended, _) => Do::Lose("ytmusic-crashed"),
+        (Ended, _) => Do::Replace("ytmusic-crashed"),
 
         (Spoke, _) => Do::Now(Ready),
 
         (Silent, Opening) => Do::Lose("ytmusic-offline"),
         (Silent, Away | Rising) => Do::Lose("ytmusic-changed"),
-        (Silent, Ready) => Do::Lose("ytmusic-crashed"),
+        (Silent, Ready) => Do::Replace("ytmusic-crashed"),
         (Silent, Asleep) => Do::Nothing,
         (Silent, Called) => Do::Open,
     }
@@ -218,6 +222,11 @@ pub struct Driver {
     at: Option<Bounds>,
     /// The documents it has gone through since a song last played for good, or was last asked for.
     documents: u32,
+    /// Since then it was already given one more chance on its own: another page for one that hung or died, or the same
+    /// song again for one that never came.
+    retried: bool,
+    /// Its song failed with no network: once there is one, the song goes on.
+    adrift: bool,
     playing_since: Option<u64>,
     orders: u64,
     listens: bool,
@@ -241,6 +250,8 @@ impl Driver {
             rect: None,
             at: None,
             documents: 0,
+            retried: false,
+            adrift: false,
             playing_since: None,
             orders: 0,
             listens: false,
@@ -255,7 +266,7 @@ impl Driver {
     pub fn on(&mut self, event: Event, now: Now) -> Vec<Effect> {
         let mut fx = Vec::new();
         if std::mem::replace(&mut self.orders, now.wants.orders) != now.wants.orders {
-            self.documents = 0;
+            self.forgive();
         }
         match event {
             Event::Command(command) => self.command(command, now, &mut fx),
@@ -297,7 +308,7 @@ impl Driver {
         self.listens = match self.page {
             Page::None | Page::Asleep => false,
             Page::Opening | Page::Away | Page::Rising | Page::Called => true,
-            Page::Ready => now.wants.awaits.is_some() || self.has_a_screen(now),
+            Page::Ready => now.wants.awaits.is_some() || self.has_a_screen(now) || (self.adrift && now.wants.shown),
         };
         if !self.listens {
             // Nobody counts while nobody listens.
@@ -322,7 +333,7 @@ impl Driver {
     fn command(&mut self, command: PlayerCommand, now: Now, fx: &mut Vec<Effect>) {
         let (words, wanted) = match command {
             PlayerCommand::Load { video_id, play, start_ms, load_id } => {
-                self.load = Some(load_id);
+                (self.load, self.adrift) = (Some(load_id), false);
                 (format!("load({}, {play}, {start_ms}, {load_id})", serde_json::Value::from(video_id)), true)
             }
             PlayerCommand::Play => ("play()".into(), self.load.is_some()),
@@ -375,6 +386,13 @@ impl Driver {
                 self.restart(page);
             }
             Do::Lose(reason) => self.lost(reason, now, fx),
+            Do::Replace(reason) if self.retried || !(now.wants.plays || now.wants.awaits.is_some()) => self.lost(reason, now, fx),
+            Do::Replace(reason) => {
+                tracing::warn!(reason, "the YouTube Music page is replaced");
+                self.retried = true;
+                self.goes(now, fx);
+                self.open(fx);
+            }
         }
     }
 
@@ -420,9 +438,14 @@ impl Driver {
         self.closes(fx);
     }
 
+    /// What went wrong until now counts no more.
+    fn forgive(&mut self) {
+        (self.documents, self.retried) = (0, false);
+    }
+
     fn closes(&mut self, fx: &mut Vec<Effect>) {
-        self.last = None;
-        self.documents = 0;
+        (self.last, self.adrift) = (None, false);
+        self.forgive();
         self.restart(Page::None);
         fx.push(Effect::Close);
     }
@@ -461,6 +484,9 @@ impl Driver {
             if let Some(session) = now.wants.awaits {
                 fx.push(Effect::Ready(session));
             }
+            if page.online && std::mem::take(&mut self.adrift) {
+                fx.push(Effect::GoOn);
+            }
         }
         let reading = self.reader.read(&page, asked, now.ms);
         self.played(reading.report.as_ref(), now);
@@ -477,9 +503,16 @@ impl Driver {
             fx.push(Effect::Reload(load));
         }
         if let Some(failure) = reading.failure {
+            // With a network it is the computer, or the way to YouTube, that is slow: the song is asked for once more.
+            if let (Failure::Offline, false, Page::Ready, false, Some(load)) = (failure, offline, self.page, self.retried, self.load) {
+                self.retried = true;
+                self.restart(Page::Ready);
+                return fx.push(Effect::Reload(load));
+            }
             // A page that cannot be used as it is is opened anew; one that only lacks the network or a stream is not.
             let anew = self.page != Page::Ready || failure == Failure::Changed && !offline;
             self.fail(failure.reason(), anew, now, fx);
+            self.adrift = offline && !anew;
         }
     }
 
@@ -488,7 +521,7 @@ impl Driver {
         if !report.is_some_and(|report| report.state == ReportedState::Playing && !report.ad) {
             self.playing_since = None;
         } else if now.ms - *self.playing_since.get_or_insert(now.ms) >= PLAYED_MS {
-            self.documents = 0;
+            self.forgive();
         }
     }
 
@@ -504,7 +537,7 @@ impl Driver {
             if told {
                 fx.push(Effect::Tell("stop()".into()));
             }
-            self.documents = 0;
+            self.forgive();
             self.restart(self.page);
         }
         if told {
@@ -723,24 +756,83 @@ mod tests {
     }
 
     #[test]
-    fn a_page_that_stops_answering_is_dead() {
-        let mut rig = Rig::playing();
-        rig.turn();
-        for _ in 2..UNANSWERED {
-            assert_eq!(rig.tick(), [], "one read at a time");
+    fn a_page_that_hangs_or_dies_as_it_plays_is_replaced_and_its_song_goes_on() {
+        let hangs = |rig: &mut Rig| (0..UNANSWERED).flat_map(|_| rig.tick()).filter(|fx| !matches!(fx, Effect::Read(_))).collect::<Vec<_>>();
+        let dies = |rig: &mut Rig| rig.on(Event::Ended);
+        type Goes<'a> = &'a dyn Fn(&mut Rig) -> Vec<Effect>;
+        for (first, second) in [(&hangs as Goes, &hangs as Goes), (&dies, &dies), (&hangs, &dies), (&dies, &hangs)] {
+            // `heard`: for how long the song plays in the page that came.
+            let again = |heard: u64| {
+                let mut rig = Rig::playing();
+                assert_eq!(first(&mut rig), [Effect::Move(None), Effect::Reload(7), Effect::Open], "it is loading, and the person has nothing to do");
+                rig.document("https://music.youtube.com/");
+                assert_eq!(rig.reads(Some(idle())), [Effect::Reload(7)]);
+                rig.command(load(8));
+                (0..=heard / READ_MS).for_each(|_| drop(rig.reads(with(|_, song| song.load_id = 8))));
+                let fx = second(&mut rig);
+                (fx, rig)
+            };
+            let (fx, mut rig) = again(PLAYED_MS - READ_MS);
+            assert_eq!(fx, [Effect::Move(None), Effect::Close, Effect::Fail(Some(8), "ytmusic-crashed")], "not for ever");
+            assert_eq!(rig.awaited(1), [Effect::Open]);
+            assert_eq!(again(PLAYED_MS).0, [Effect::Move(None), Effect::Reload(8), Effect::Open], "it played for good in between");
         }
-        assert_eq!(rig.tick(), [Effect::Move(None), Effect::Close, Effect::Fail(Some(7), "ytmusic-crashed")]);
-        assert_eq!(rig.awaited(1), [Effect::Open]);
     }
 
     #[test]
-    fn a_page_whose_process_ends_is_dead_at_once() {
+    fn a_page_that_dies_as_it_comes_up_is_replaced_once() {
+        let mut rig = Rig::new();
+        rig.awaited(1);
+        assert_eq!(rig.on(Event::Ended), [Effect::Open]);
+        assert_eq!(rig.on(Event::Ended), [Effect::Close, Effect::Fail(None, "ytmusic-crashed")]);
+    }
+
+    #[test]
+    fn a_song_that_never_comes_is_asked_for_once_more_when_there_is_a_network() {
+        let stalls = |rig: &mut Rig, load_id: u64| (0..100).map(|_| rig.reads(with(|_, song| (song.state, song.load_id) = (3, load_id)))).find(|fx| !matches!(fx[..], [Effect::Report(_)] | [Effect::Move(_), Effect::Report(_)]));
         let mut rig = Rig::playing();
-        assert_eq!(rig.on(Event::Ended), [Effect::Move(None), Effect::Close, Effect::Fail(Some(7), "ytmusic-crashed")]);
-        assert!(!rig.driver.listens(), "until somebody waits for it");
-        assert_eq!(rig.awaited(1), [Effect::Open]);
-        // With no song and nobody waiting it is no news to the player.
+        let fx = stalls(&mut rig, 7).unwrap();
+        assert!(fx.ends_with(&[Effect::Reload(7)]), "{fx:?}");
+        rig.command(load(8));
+        let fx = stalls(&mut rig, 8).unwrap();
+        assert!(fx.ends_with(&[tell("stop()"), Effect::Fail(Some(8), "ytmusic-offline")]), "{fx:?}");
+        for _ in 0..100 {
+            assert_eq!(rig.tick(), [], "there was a network all along: only a play tries it again");
+        }
+    }
+
+    #[test]
+    fn once_the_network_is_back_the_song_goes_on_by_itself() {
+        let gone = || {
+            let mut rig = Rig::playing();
+            let no_network = || with(|page, song| (page.online, song.state) = (false, 3));
+            let fx = (0..20).map(|_| rig.reads(no_network())).find(|fx| fx.iter().any(|e| matches!(e, Effect::Fail(..)))).unwrap();
+            assert!(fx.ends_with(&[tell("stop()"), Effect::Fail(Some(7), "ytmusic-offline")]), "said at once: {fx:?}");
+            rig.now.wants.plays = false; // to the player it failed
+            assert_eq!(rig.reads(Some(Snapshot { online: false, ..idle() })), []);
+            rig
+        };
+        let mut rig = gone();
+        assert_eq!(rig.reads(Some(idle())), [Effect::GoOn]);
+        assert!(!rig.driver.listens(), "once");
+        // The person was there before, or left.
+        let mut rig = gone();
+        rig.now.wants.orders += 1;
+        rig.awaited(2);
+        assert_eq!(rig.reads(Some(Snapshot { online: false, ..idle() })), [Effect::Ready(2)]);
+        rig.now.wants.awaits = None;
+        rig.command(load(8));
+        assert!(!rig.reads(with(|_, song| song.load_id = 8)).contains(&Effect::GoOn));
+        let mut rig = gone();
+        rig.now.wants.shown = false;
+        rig.on(Event::Place(None));
+        assert!(!rig.driver.listens());
+    }
+
+    #[test]
+    fn a_page_that_dies_with_no_song_is_just_gone() {
         let mut rig = Rig::ready();
+        // With no song and nobody waiting it is no news to the player.
         assert_eq!(rig.on(Event::Ended), [Effect::Close]);
     }
 
@@ -809,7 +901,7 @@ mod tests {
             rig.reads(Some(snapshot()));
             rig.turn();
             let failed: Vec<_> = (1..UNANSWERED).flat_map(|_| rig.tick()).collect();
-            assert_eq!(failed, [Effect::Move(None), Effect::Close, Effect::Fail(Some(7), "ytmusic-crashed")]);
+            assert_eq!(failed, [Effect::Move(None), Effect::Reload(7), Effect::Open]);
         }
     }
 
@@ -872,9 +964,9 @@ mod tests {
             }
             rig.now.wall_ms += 3_600_000;
         }
-        // Awake for good, and still silent: that is a failure.
+        // Awake for good, and still silent: it hangs.
         let after: Vec<_> = (0..UNANSWERED).flat_map(|_| rig.tick()).collect();
-        assert_eq!(after, [Effect::Move(None), Effect::Close, Effect::Fail(Some(7), "ytmusic-crashed")]);
+        assert_eq!(after, [Effect::Move(None), Effect::Reload(7), Effect::Open]);
     }
 
     #[test]
@@ -1040,7 +1132,7 @@ mod tests {
         const NO: Do = Do::Nothing;
         const OFF: Do = Do::Lose("ytmusic-offline");
         const ODD: Do = Do::Lose("ytmusic-changed");
-        const DEAD: Do = Do::Lose("ytmusic-crashed");
+        const DEAD: Do = Do::Replace("ytmusic-crashed");
         let comes = Do::Comes;
         let states = [Page::None, Opening, Away, Rising, Ready, Asleep, Called];
         let table = [
@@ -1073,6 +1165,6 @@ mod tests {
             fx.extend(rig.on(Event::Place(Some(RECT))));
             fx.extend(rig.tick());
         }
-        assert_eq!(fx, [Effect::Move(None), Effect::Close, Effect::Fail(Some(7), "ytmusic-crashed")]);
+        assert_eq!(fx, [Effect::Move(None), Effect::Reload(7), Effect::Open]);
     }
 }

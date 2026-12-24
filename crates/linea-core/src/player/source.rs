@@ -221,6 +221,13 @@ impl Inner {
         fx.commands.push(load);
     }
 
+    /// The current song plays from where it was once the frame is ready.
+    fn wait_to_play(&mut self, video_id: String) {
+        self.engine_failed = false;
+        self.status = PlayerStatus::Loading;
+        self.pending = Some(PlayerCommand::Load { video_id, play: true, start_ms: self.queue.position_ms, load_id: 0 });
+    }
+
     /// The one way a command leaves: nothing but `Show` reaches the sink before the frame is ready,
     /// and a play with the mode closed opens it first. Minimized, the mode is open: it plays there, and the
     /// window never jumps in front.
@@ -272,10 +279,7 @@ impl Inner {
                     *play = true;
                     self.status = PlayerStatus::Loading; // the frame is coming up
                 } else if let Some(video_id) = self.current_id() {
-                    // Back to playing after leaving the mode, or after the engine failed: from the same point.
-                    self.engine_failed = false;
-                    self.status = PlayerStatus::Loading;
-                    self.pending = Some(PlayerCommand::Load { video_id, play: true, start_ms: self.queue.position_ms, load_id: 0 });
+                    self.wait_to_play(video_id); // back to playing after leaving the mode, or after the engine failed
                 }
             }
             PlayerCommand::Pause | PlayerCommand::Seek { .. } | PlayerCommand::Stop => {
@@ -1078,6 +1082,19 @@ impl YouTubePlayer {
                 inner.queue.position_ms = start_ms;
             }
             inner.save(fx);
+        });
+    }
+
+    /// What failed the engine is over, with nobody asking (the network is back): the song goes on from where it was, unless
+    /// it was paused since. No order of the person's (`Wants::orders`).
+    pub fn go_on(&self) {
+        self.step(|inner, _| {
+            if !inner.engine_failed || !inner.shown || inner.pending.is_some() || !inner.intent.goes_on() {
+                return;
+            }
+            if let Some(video_id) = inner.current_id() {
+                inner.wait_to_play(video_id);
+            }
         });
     }
 

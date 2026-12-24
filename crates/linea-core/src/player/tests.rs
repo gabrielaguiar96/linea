@@ -3127,6 +3127,35 @@ fn an_engine_that_fails_stops_the_song_where_it_last_was_and_a_play_goes_on_from
 }
 
 #[test]
+fn a_failure_that_is_over_goes_on_by_itself_unless_the_person_paused() {
+    let failed = || {
+        let rig = playing(&["a"], 0);
+        rig.at(T + 10_000);
+        rig.player.fail(Some(rig.last_id()), "ytmusic-offline");
+        rig.take();
+        rig
+    };
+    let rig = failed();
+    let (session, orders) = (rig.player.state().session, rig.player.wants().orders);
+    rig.player.go_on();
+    assert_eq!(rig.player.state().status, PlayerStatus::Loading);
+    let wants = rig.player.wants();
+    assert_eq!((wants.awaits, wants.plays, wants.orders), (Some(session), true, orders), "nobody ordered it");
+    rig.player.frame_ready(session);
+    assert_eq!(rig.take(), [load("a", true, 10_000)]);
+    rig.player.go_on();
+    assert_eq!(rig.take(), [], "nothing had failed");
+    let rig = failed();
+    rig.player.act(PlaybackAction::Pause, T + 11_000);
+    rig.player.go_on();
+    assert_eq!(rig.player.wants().awaits, None);
+    let rig = failed();
+    rig.player.leave();
+    rig.player.go_on();
+    assert_eq!(rig.player.wants().awaits, None);
+}
+
+#[test]
 fn an_engine_that_never_came_up_fails_too() {
     let queue = Queue { current: Some(1), position_ms: 42_000, ..queue_of(&["a", "b"]) };
     let rig = Rig::new(queue);
