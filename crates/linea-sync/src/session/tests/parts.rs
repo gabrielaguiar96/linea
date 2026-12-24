@@ -490,6 +490,39 @@ async fn the_end_is_kept_even_with_nothing_left_to_hear() {
     assert_eq!(kept(rig.cache.path()), whole);
 }
 
+/// The two suppliers do not agree on the end to the ms: words kept with the end of the download's audio
+/// are all of the page's, and the song is not asked for again in every session.
+#[tokio::test(start_paused = true)]
+async fn the_end_kept_gives_way_to_the_one_of_the_audio_there_is() {
+    let whole = whole_file().await.2;
+    let rig = rig(hanging(), Some(page(stream(1, &[(0.0, 0, 200)]), true)));
+    cache::store(&cache::words_file(rig.cache.path(), "vid-a").unwrap(), &cache::Heard { duration_ms: 200_020, ..whole.clone() }).unwrap();
+    collect(rig.start(synced_lines())).await;
+    assert_eq!(rig.chunks(), []);
+    assert_eq!(kept(rig.cache.path()), whole);
+}
+
+/// The download confirms the page's audio while a chunk of it is being heard: that chunk is written with
+/// the ones before it, once, and each one after it once.
+#[tokio::test(start_paused = true)]
+async fn words_confirmed_while_a_chunk_is_heard_are_written_once() {
+    let gate = Arc::new(Notify::new());
+    let slow: [Arc<Notify>; 2] = Default::default();
+    let mut rig = rig(FakeFetcher { gate: Some(gate.clone()), ..Default::default() }, Some(page(stream(1, &[(0.0, 0, 90)]), true)));
+    Arc::get_mut(&mut rig.asr).unwrap().slow_call = Some((3, slow.clone()));
+    let rx = rig.start(synced_lines());
+    within(slow[0].notified()).await;
+    gate.notify_one();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(!on_disk(&rig));
+    slow[1].notify_one();
+    collect(rx).await;
+    let file = cache::words_file(rig.cache.path(), "vid-a").unwrap();
+    let written = cache::STORED.lock().unwrap().iter().filter(|path| **path == file).count();
+    assert_eq!(written, rig.chunks().len() - 2);
+    assert_eq!(kept(rig.cache.path()), whole_file().await.2);
+}
+
 /// The words of an earlier session were confirmed: a page in the wrong place takes nothing from them.
 #[tokio::test(start_paused = true)]
 async fn a_page_in_the_wrong_place_leaves_the_words_kept_before() {
@@ -542,6 +575,34 @@ async fn a_later_stream_can_complete_the_song() {
     // The page stays open, and the download never ends.
     let supply = supplied(Some(page(steps, true)), Some(Box::pin(std::future::pending()))).await;
     assert_eq!((supply.track().ms().spans(), supply.end_ms()), (&[(0, 199_993)][..], Some(199_993)));
+}
+
+/// The page closes on a song whose last cluster does not say how long it is, and which ends a little before
+/// the length its start says: nothing more comes, so that was its end, and the page gave all of it.
+#[tokio::test(start_paused = true)]
+async fn a_page_that_closes_at_the_end_of_the_song_gave_all_of_it() {
+    let mut bytes = Webm::start(Some(200_060.0));
+    for (_, cluster) in &WEBM.clusters {
+        bytes.extend([&cluster[..4], &[0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF], &cluster[12..]].concat());
+    }
+    let whole = supplied(Some(page(part("vid-a", 1, &bytes, 0.0), false)), Some(Box::pin(std::future::pending())));
+    let supply = tokio::time::timeout(Duration::from_secs(60), whole).await.expect("the download is stopped");
+    assert_eq!((supply.track().ms().spans(), supply.end_ms(), supply.sure()), (&[(0, 199_993)][..], Some(199_993), true));
+    // Closed before that, it did not.
+    let supply = supplied(Some(page(part("vid-a", 1, &bytes[..bytes.len() - 20_000], 0.0), false)), None).await;
+    assert_eq!((supply.end_ms(), supply.sure()), (None, false));
+}
+
+/// A stream that is not as long as the song is said once, not again with each piece that follows a seek.
+#[tokio::test(start_paused = true)]
+async fn a_stream_of_another_length_is_said_once() {
+    let logged = Logged::capture();
+    let short = Webm::encode(&notes(11, 30), 10_000);
+    let back = [0, 10_000].map(|at| short.between(at, at + 10_000));
+    let steps = [part("vid-a", 1, &short.file(), 0.0), part("vid-a", 1, &back[0], 0.0), part("vid-a", 1, &back[1], 0.0)].concat();
+    let supply = supplied(Some(page(steps, false)), None).await;
+    assert_eq!((supply.track().ms().spans(), supply.sure()), (&[(0, 29_993)][..], false));
+    assert_eq!(logged.lines("sync page audio is not as long as the track").len(), 1);
 }
 
 /// The last ms of a stream are not lost to the next.

@@ -213,6 +213,8 @@ struct FakeAsr {
     fatal_call: Option<usize>,
     /// This call (1-based) never returns.
     hold_call: Option<(usize, Hold)>,
+    /// This call (1-based) says it started, and answers when it is told to.
+    slow_call: Option<(usize, [Arc<Notify>; 2])>,
     /// How many times the session asked the server to get ready.
     warms: AtomicUsize,
     /// Getting ready never ends (to see it stopped).
@@ -232,6 +234,7 @@ impl FakeAsr {
             fail_call: None,
             fatal_call: None,
             hold_call: None,
+            slow_call: None,
             warms: AtomicUsize::new(0),
             warm_hold: None,
             warm_error: Mutex::new(None),
@@ -269,6 +272,10 @@ impl Transcriber for FakeAsr {
             if *n == call {
                 hold.forever().await;
             }
+        }
+        if let Some((_, [started, answer])) = self.slow_call.as_ref().filter(|(n, _)| *n == call) {
+            started.notify_one();
+            answer.notified().await;
         }
         let (start, end) = self.chunk.lock().unwrap().expect("on_chunk runs before transcribe");
         let late = match self.song {

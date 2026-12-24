@@ -557,8 +557,10 @@ impl Session {
                 *heard = before.clone();
             }
             let next = self.next_chunk(supply, heard, &visited, last_end);
-            // Heard before the audio was known to be the song's; or its end came with nothing left to hear.
-            if supply.sure() && (unkept || next.is_none() && (heard.duration_ms == 0 || heard.quiet.is_none())) {
+            // Heard before the audio was known to be the song's; or its end came with nothing left to hear, or
+            // is not where the words kept have it.
+            let unsaid = supply.end_ms() != Some(heard.duration_ms) || heard.quiet.is_none();
+            if supply.sure() && (unkept || next.is_none() && unsaid) {
                 self.measure(supply, heard).await;
                 if !heard.words.is_empty() {
                     self.update(heard).await;
@@ -608,9 +610,9 @@ impl Session {
             if !heard.words.is_empty() {
                 self.update(heard).await;
             }
-            match supply.sure() {
-                true => self.keep(&file, heard).await,
-                false => unkept = true,
+            unkept = !supply.sure();
+            if !unkept {
+                self.keep(&file, heard).await;
             }
         }
         tracing::info!(at_ms = self.at_ms(), sent, silent, "sync chunks done");

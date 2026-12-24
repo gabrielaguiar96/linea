@@ -94,6 +94,10 @@ pub(crate) fn words_file(cache: &Path, video_id: &str) -> Option<PathBuf> {
 #[cfg(test)]
 pub(crate) static LOADED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
+/// Every path [`store`] wrote, in order (tests: how often a session writes what it heard).
+#[cfg(test)]
+pub(crate) static STORED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
 /// What was kept for this upload; `None` when there is nothing readable.
 pub(crate) fn load(path: &Path) -> Option<Heard> {
     #[cfg(test)]
@@ -112,6 +116,8 @@ pub(crate) fn load(path: &Path) -> Option<Heard> {
 /// never sees half a file, and two sessions writing at once never share a temporary file (the
 /// last rename wins).
 pub(crate) fn store(path: &Path, heard: &Heard) -> std::io::Result<()> {
+    #[cfg(test)]
+    STORED.lock().unwrap_or_else(|e| e.into_inner()).push(path.to_path_buf());
     let stored = Stored {
         duration_ms: heard.duration_ms,
         covered: heard.covered.spans().to_vec(),

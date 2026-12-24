@@ -41,16 +41,19 @@ pub struct PlacedAudio {
     to_16k: To16k,
     pre_skip: usize,
     duration_ms: Option<f64>,
+    /// How far the last piece's times are moved.
+    offset_ms: f64,
     ended: bool,
     run: Option<Run>,
 }
 
 impl PlacedAudio {
     pub fn new() -> Result<Self, AudioError> {
-        Ok(Self { reader: Reader::new(), opus: OpusMono::new()?, to_16k: To16k::new(OPUS_RATE)?, pre_skip: 0, duration_ms: None, ended: false, run: None })
+        Ok(Self { reader: Reader::new(), opus: OpusMono::new()?, to_16k: To16k::new(OPUS_RATE)?, pre_skip: 0, duration_ms: None, offset_ms: 0.0, ended: false, run: None })
     }
 
-    /// The end of the track came: where the stream says it is, with nothing of its cluster left out.
+    /// The end of the track came with the last piece, or with the [`close`](Self::close) after it: where the
+    /// stream says it is, with nothing of its cluster left out.
     pub fn ended(&self) -> bool {
         self.ended
     }
@@ -66,13 +69,13 @@ impl PlacedAudio {
     /// a run come with what follows it, or with [`PlacedAudio::finish`].
     pub fn push(&mut self, bytes: &[u8], offset_ms: f64) -> Result<Vec<Placed>, AudioError> {
         let mut out = Vec::new();
+        (self.offset_ms, self.ended) = (offset_ms, false);
         for item in self.reader.push(bytes).map_err(decode_err)? {
             match item {
                 Item::Start(Start { head, duration_ms }) => {
                     self.finish(&mut out)?;
                     self.pre_skip = opus_pre_skip(&head)?;
                     self.duration_ms = duration_ms.or(self.duration_ms);
-                    self.ended = false;
                 }
                 Item::Packets { at_ms, packets } => {
                     let at_ms = at_ms + offset_ms;
@@ -91,11 +94,24 @@ impl PlacedAudio {
             Some(false) => f64::NEG_INFINITY,
             None => LAST_PACKET_MS,
         };
-        if self.run.as_ref().zip(self.duration_ms).is_some_and(|(run, end)| run.due_ms >= end + offset_ms - near) {
+        if self.within(near) {
             self.finish(&mut out)?;
             self.ended = true;
         }
         Ok(out)
+    }
+
+    /// The run being decoded is within `near` ms of the end the stream says.
+    fn within(&self, near: f64) -> bool {
+        self.run.as_ref().zip(self.duration_ms).is_some_and(|(run, end)| run.due_ms >= end + self.offset_ms - near)
+    }
+
+    /// No more of the stream will come, so a cluster that does not say where it ends, ends here.
+    pub fn close(&mut self, out: &mut Vec<Placed>) -> Result<(), AudioError> {
+        let ended = self.reader.cluster_ended().is_none() && self.within(END_MS);
+        self.finish(out)?;
+        self.ended = ended;
+        Ok(())
     }
 
     /// The end of the run being decoded: its last few ms.
