@@ -1,15 +1,13 @@
 <!-- Origem: lyric-overlay-plus 88cc64d6:src/lib/SearchBody.svelte (a variante de coluna, `InPlayerSearchColumn`: o campo no topo e a lista; o campo é um retângulo de 36 px de cantos de 10 e fundo branco 12%, a lista são linhas soltas sem cartão; a lupa é o botão de buscar e o ✕ do campo limpa o campo; sem véu, título clássico, pôster de retomada, álbum nem seleção por teclado; a busca roda no Enter ou na lupa, nunca a cada tecla) -->
 <script lang="ts">
   import { untrack } from "svelte";
-  import { type StringKey, t } from "../lib/i18n";
+  import { t } from "../lib/i18n";
   import { SEARCH, TOP_BAR } from "../lib/look";
-  import StateMessage from "../lib/StateMessage.svelte";
   import StrokeIcon from "../lib/StrokeIcon.svelte";
   import type { SearchResult } from "../lib/state";
-  import { listFade } from "./listFade";
   import type { SearchSession, SearchView } from "./search";
   import { type SearchUnder, searchFieldRow } from "./searchFit";
-  import SearchResultRow from "./SearchResultRow.svelte";
+  import SearchResults from "./SearchResults.svelte";
 
   /**
    * The YouTube search, in the panel: the old in-player search column. It runs on Enter or the
@@ -35,15 +33,9 @@
 
   let view = $state<SearchView>(untrack(() => session.get()));
   $effect(() => session.subscribe((next) => (view = next)));
-  const results = $derived(view.results);
   let panelHeight = $state(0);
   /** The field row for what the panel is under, or the compact one where it would clip the first card (`searchFit.ts`). */
   const row = $derived(searchFieldRow(panelHeight, under));
-
-  const ERRORS: Record<string, StringKey> = {
-    network: "searchNetwork",
-    changed: "searchChanged",
-  };
 </script>
 
 <div class="search" bind:clientHeight={panelHeight}>
@@ -79,23 +71,7 @@
   </form>
 
   <div class="results" style:padding-bottom="{row.bottom}px">
-    {#if view.searching}
-      <StateMessage size="panel" spinner title={t("searching")} />
-    {:else if view.error !== null}
-      <div class="state" data-search-error={view.error} role="alert">
-        <StateMessage size="panel" title={t(ERRORS[view.error] ?? "searchNetwork")} />
-      </div>
-    {:else if results !== null && results.length === 0}
-      <StateMessage size="panel" title={t("searchNothing")} />
-    {:else if results !== null}
-      <ol class="list" use:listFade>
-        {#each results as result, index (`${index}:${result.videoId}`)}
-          <li data-result-index={index}>
-            <SearchResultRow {result} onPlay={() => onPlay(result)} onAdd={onAdd ? () => onAdd(result) : undefined} />
-          </li>
-        {/each}
-      </ol>
-    {/if}
+    <SearchResults {view} {onPlay} {onAdd} />
   </div>
 </div>
 
@@ -161,30 +137,5 @@
     flex-direction: column;
     min-height: 0;
     padding: 0 12px 14px;
-  }
-
-  /* The rows abut: their own 8 px above and below make the drawn 16 between thumbnails. */
-  .list {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    margin: 0;
-    padding: 0;
-    overflow-y: auto;
-    list-style: none;
-    scrollbar-width: none;
-  }
-  .list::-webkit-scrollbar {
-    display: none;
-  }
-  .list > li {
-    display: flex;
-    flex-direction: column;
-    flex: none;
-  }
-
-  .state {
-    flex: 1;
-    min-height: 0;
   }
 </style>

@@ -9,18 +9,22 @@
   import StateMessage from "../lib/StateMessage.svelte";
   import StrokeIcon from "../lib/StrokeIcon.svelte";
   import Transport from "../lib/Transport.svelte";
-  import type { WirePlayer } from "../lib/state";
+  import type { SearchResult, WirePlayer } from "../lib/state";
+  import { createSearchSession, type SearchView } from "../player/search";
   import { VIDEO_RADIUS } from "../player/layout";
   import { PagePlace } from "../player/pagePlace.svelte";
+  import SearchResults from "../player/SearchResults.svelte";
   import AccountMenu from "./AccountMenu.svelte";
   import Card from "./Card.svelte";
   import Invite from "./Invite.svelte";
-  import { adBox, arrowTo, coversIn, HOME, type HomeItem, type HomeState, homeShows, homeTitle, keyOf } from "./home";
+  import SearchField from "./SearchField.svelte";
+  import { adBox, arrowTo, coversIn, HOME, type HomeItem, type HomeState, homeShows, homeTitle, isSearch, keyOf } from "./home";
 
   /**
    * Linea's Home: shelves of covers, as YouTube Music gives them (`ytmusic/home.rs`), under the window's bar. Pressing one
    * plays it (`onPlayed`, once it does). The last run's are there at once, and the new ones take their place as they come;
-   * the next ones are asked for near the end. With a song on (`song`), it stays at hand in a bar at the bottom,
+   * the next ones are asked for near the end. The search in the bar has their place until it is cleared.
+   * With a song on (`song`), it stays at hand in a bar at the bottom,
    * and an ad before it is over the shelves, in the corner above that bar.
    */
   let {
@@ -45,7 +49,7 @@
     /** Google's sheet is over it: the page would be over that. */
     covered?: boolean;
     /** The gallery's, which asks for nothing. */
-    given?: HomeState | null;
+    given?: (HomeState & { search?: Partial<SearchView> }) | null;
     /** What plays, or waits, in any player. */
     song: { title: string; artist: string; cover: string | null; isPlaying: boolean; positionMs: number; durationMs: number } | null;
     /** The song that plays now, or is about to. */
@@ -120,6 +124,21 @@
     else failed = item;
   }
 
+  const session = untrack(() => createSearchSession(offline ? null : (query) => invoke<SearchResult[]>("player_search", { query }), given?.search));
+  let search = $state<SearchView>(session.get());
+  $effect(() => session.subscribe((view) => (search = view)));
+  const searched = $derived(isSearch(search));
+  /** A result is about to play: another press waits. */
+  let choosing = false;
+  async function choose(result: SearchResult) {
+    if (offline || choosing) return;
+    choosing = true;
+    const player = await invoke<WirePlayer>("player_choose", { result }).catch(() => null);
+    choosing = false;
+    if (player !== null) onPlayed(result.videoId);
+  }
+  const add = (result: SearchResult): Promise<unknown> => (offline ? Promise.resolve() : invoke("player_add", { result, next: false, play: false }));
+
   const onSignOut = () => void (offline || invoke("music_sign_out"));
 
   function onKey(event: KeyboardEvent) {
@@ -136,10 +155,16 @@
   };
 </script>
 
+<SearchField {width} query={search.query} onQuery={session.setQuery} onRun={() => void session.run()} onClear={session.clear} />
 <Backdrop src={lit ?? song?.cover ?? null} aspect="square" />
+{#if searched}
+  <div class="found" style:top="{TOP_BAR.height}px" style:bottom="{song ? HOME.bar : 0}px" data-home-found><SearchResults view={search} onPlay={(result) => void choose(result)} onAdd={add} /></div>
+{/if}
+<!-- Under the search, the shelves stay where they were. -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="home"
+  class:covered={searched}
   style:top="{TOP_BAR.height}px"
   style:bottom="{song ? HOME.bar : 0}px"
   style:padding="{HOME.top}px 0 {HOME.sideX}px"
@@ -194,7 +219,7 @@
   {/if}
 </div>
 
-{#if home?.fresh && !home.signedIn && !failed && !page.ad}
+{#if home?.fresh && !home.signedIn && !failed && !page.ad && !searched}
   <Invite bottom={above} {onSignIn} />
 {/if}
 
@@ -243,6 +268,20 @@
     scrollbar-width: none;
     -webkit-mask: linear-gradient(transparent, #000 14px, #000 calc(100% - 40px), transparent);
     mask: linear-gradient(transparent, #000 14px, #000 calc(100% - 40px), transparent);
+  }
+  .home.covered {
+    visibility: hidden;
+  }
+  /* The rows' own 10 inside: the thumbnails are the shelves' 24 in. */
+  .found {
+    position: absolute;
+    right: 0;
+    left: 0;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    padding: 4px 14px 14px;
+    color: #fff;
   }
   .home::-webkit-scrollbar,
   .shelf::-webkit-scrollbar {

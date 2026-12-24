@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { adBox, arrowTo, begins, coversIn, HOME, type HomeState, homeShows, homeTitle, SHEET, sheetBox } from "./home";
+import { adBox, arrowTo, begins, coversIn, fieldAt, HOME, type HomeState, homeShows, homeTitle, SHEET, sheetBox } from "./home";
 
 test("the_title_is_a_greeting_only_to_who_is_signed_in", () => {
   const at = (hour: number) => homeTitle(true, hour);
@@ -20,6 +20,14 @@ test("what_was_left_paused_is_nothing_playing_until_it_plays", () => {
 
 test("how_many_covers_a_row_has", () => {
   expect([360, 439, 440, 599, 600, 712, 1280].map(coversIn)).toEqual([2, 2, 3, 3, 4, 4, 4]);
+});
+
+test("the_search_is_in_the_middle_and_never_under_the_bars_buttons", () => {
+  expect(fieldAt(712, { left: 70, right: 552 })).toEqual({ left: 196, width: 320 });
+  expect(fieldAt(1280, { left: 70, right: 1120 })).toEqual({ left: 480, width: 320 });
+  expect(fieldAt(712, { left: 70, right: 420 })).toEqual({ left: 92, width: 320 }); // pushed aside
+  expect(fieldAt(440, { left: 70, right: 280 })).toEqual({ left: 78, width: 194 }); // and narrower
+  expect(fieldAt(360, { left: 70, right: 120 })).toBeNull();
 });
 
 test("what_there_was_stays_whatever_failed", () => {

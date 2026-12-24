@@ -26,6 +26,17 @@ describe("search session", () => {
     expect(asked).toEqual(["the cure"]);
   });
 
+  test("a_cleared_search_is_as_new_and_what_was_on_its_way_does_not_land", async () => {
+    let answer: (results: SearchResult[]) => void = () => {};
+    const session = createSearchSession((_query) => new Promise((resolve) => (answer = resolve)));
+    session.setQuery("first");
+    const run = session.run();
+    session.clear();
+    answer([RESULT]);
+    await run;
+    expect(session.get()).toEqual({ query: "", results: null, error: null, searching: false });
+  });
+
   test("only the last search lands", async () => {
     const answers: ((results: SearchResult[]) => void)[] = [];
     const session = createSearchSession((_query) => new Promise((resolve) => answers.push(resolve)));

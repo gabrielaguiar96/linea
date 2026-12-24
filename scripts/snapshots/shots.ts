@@ -245,9 +245,12 @@ export const SHOTS: Shot[] = [
   // Linea's Home, at the size it opens and at each number of covers in a row.
   { fixture: "home", width: 712, height: 470, group: "home", tones: BOTH, check: true, optics: BAR },
   { fixture: "home", width: 440, height: 560, group: "home", tones: ["dark"], check: true, name: "home-440", optics: BAR },
+  { fixture: "home-signed-in", width: 360, height: 420, group: "home", tones: ["dark"], check: true, name: "home-360", optics: BAR },
   { fixture: "home", width: 1280, height: 800, group: "home", tones: ["dark"], check: true, name: "home-1280", optics: BAR },
   { fixture: "home-song", width: 712, height: 470, group: "home", tones: BOTH, check: true, optics: BAR },
   { fixture: "home-signed-in", width: 960, height: 600, group: "home", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "home-found", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
+  { fixture: "home-found-nothing", width: 440, height: 560, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-still-in", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-failed", width: 712, height: 470, group: "home", tones: ["dark"], check: true, optics: BAR },
   { fixture: "home-sheet", width: 712, height: 538, group: "home", tones: ["dark"], check: true, optics: BAR },
