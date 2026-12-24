@@ -14,7 +14,8 @@ const UNANSWERED: u32 = 80;
 /// The same for one that is still opening: `NO_PLAYER_MS` of `reading.rs`.
 const NOT_OPEN: u32 = 160;
 /// A document at the page's address that answers this many reads in a row (3 s) with nothing of ours in it is not the
-/// page's: the system has its own for "no network" (WebKitGTK, WebView2). WKWebView has none: the page stays `Opening`.
+/// page's: the system has its own for "no network" (WebKitGTK, WebView2). WKWebView has none: the page stays `Opening`, and
+/// for this long the system is asked whether anything is on its way ([`Event::NothingComes`]).
 const NOT_OURS: u32 = 12;
 /// A page this silent (1 s) may be asleep: with nothing playing out of sight, the system stops its process.
 const QUIET: u32 = 4;
@@ -38,6 +39,10 @@ pub enum Event {
     Rescaled,
     /// The page's window has another document, at this address.
     Document(Url),
+    /// The page has no document, and the system is bringing none: the load failed. Said at each tick it is so,
+    /// and only macOS needs it said.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    NothingComes,
     /// The page's process is gone.
     Ended,
     /// What the page keeps changed under it, the account: it opens anew, with the song it had, or goes until it is wanted.
@@ -196,10 +201,10 @@ fn what(page: Page, happens: Happens) -> Do {
         (Silent, Called) => Do::OpenIfWanted,
 
         // The network may be back already: one more try, and then it is said.
-        (Strange, Rising) => Do::Replace("ytmusic-offline"),
+        (Strange, Opening | Rising) => Do::Replace("ytmusic-offline"),
         (Renewed, _) => Do::OpenIfWanted,
 
-        (Strange, Opening | Away | Ready | Asleep | Called) => Do::Nothing,
+        (Strange, Away | Ready | Asleep | Called) => Do::Nothing,
     }
 }
 
@@ -301,6 +306,12 @@ impl Driver {
         self.listens
     }
 
+    /// Whether the page is on its way, with no document of its own yet.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn is_opening(&self) -> bool {
+        self.page == Page::Opening
+    }
+
     /// Whether the song's audio is asked for now.
     pub fn hears(&self) -> bool {
         hears(self.page)
@@ -340,6 +351,8 @@ impl Driver {
                 };
                 self.happens(Happens::Document(of), Some(&url), now, &mut fx);
             }
+            Event::NothingComes if self.page == Page::Opening => self.is_strange(now, &mut fx),
+            Event::NothingComes => {}
             Event::Ended => self.happens(Happens::Ended, None, now, &mut fx),
             Event::Renewed => self.happens(Happens::Renewed, None, now, &mut fx),
             Event::Leaves if self.page == Page::None => {}
@@ -541,15 +554,17 @@ impl Driver {
         Effect::Tell(format!("only(true, {}, {})", self.radius, self.clip))
     }
 
+    /// One more tick with nothing of the page's at its address.
+    fn is_strange(&mut self, now: Now, fx: &mut Vec<Effect>) {
+        self.strange += 1;
+        if self.strange >= NOT_OURS {
+            self.happens(Happens::Strange, None, now, fx);
+        }
+    }
+
     fn answer(&mut self, page: Option<Snapshot>, now: Now, fx: &mut Vec<Effect>) {
         let Some(asked) = self.asked.take() else { return };
-        let Some(page) = page else {
-            self.strange += 1;
-            if self.strange >= NOT_OURS {
-                self.happens(Happens::Strange, None, now, fx);
-            }
-            return;
-        };
+        let Some(page) = page else { return self.is_strange(now, fx) };
         (self.silent, self.strange) = (0, 0);
         self.may_sleep = !due(now);
         if page.ready {
@@ -1022,6 +1037,22 @@ mod tests {
         assert_eq!(comes(&mut rig), [Effect::Close]);
     }
 
+    /// WKWebView has no page of its own for "no network": the load fails, and nothing is there.
+    #[test]
+    fn a_page_the_system_brings_no_document_of_is_given_up_after_one_more_try() {
+        let mut rig = Rig::new();
+        let nothing = |rig: &mut Rig| (0..NOT_OURS).flat_map(|_| rig.on(Event::NothingComes)).collect::<Vec<_>>();
+        rig.awaited(1);
+        assert_eq!(nothing(&mut rig), [Effect::Open]);
+        assert_eq!(nothing(&mut rig), [Effect::Close, Effect::Fail(None, "ytmusic-offline")]);
+        assert_eq!(nothing(&mut rig), [], "it is gone");
+        // Said late of a page that came.
+        rig.awaited(2);
+        rig.document("https://music.youtube.com/");
+        assert_eq!(nothing(&mut rig), []);
+        assert_eq!(rig.reads(Some(idle())), [Effect::Ready(2)]);
+    }
+
     #[test]
     fn a_page_whose_account_changed_opens_anew_and_gives_its_song_back() {
         let mut rig = Rig::new();
@@ -1388,7 +1419,7 @@ mod tests {
             (Happens::Ended, [NO, DEAD, DEAD, DEAD, DEAD, DEAD, DEAD]),
             (Happens::Spoke, [NO, Do::Now(Ready), Do::Now(Ready), Do::Now(Ready), Do::Now(Ready), Do::Now(Ready), Do::Now(Ready)]),
             (Happens::Silent, [NO, OFF, ODD, ODD, DEAD, NO, Do::OpenIfWanted]),
-            (Happens::Strange, [NO, NO, NO, Do::Replace("ytmusic-offline"), NO, NO, NO]),
+            (Happens::Strange, [NO, Do::Replace("ytmusic-offline"), NO, Do::Replace("ytmusic-offline"), NO, NO, NO]),
             (Happens::Renewed, [NO, Do::OpenIfWanted, Do::OpenIfWanted, Do::OpenIfWanted, Do::OpenIfWanted, Do::OpenIfWanted, Do::OpenIfWanted]),
         ];
         for (happens, row) in table {
@@ -1418,6 +1449,7 @@ mod tests {
             Event::Rescaled,
             Event::Document(url("https://music.youtube.com/")),
             Event::Document(url("https://consent.youtube.com/m")),
+            Event::NothingComes,
             Event::Document(url("https://ads.example/offer")),
             Event::Ended,
             Event::Renewed,

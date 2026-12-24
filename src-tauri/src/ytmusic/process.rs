@@ -40,6 +40,24 @@ pub fn watch(page: &Webview, ended: impl Fn() + Send + 'static) -> tauri::Result
     })
 }
 
+/// `nothing` runs if `page` has no document and none is on its way: its first load failed, with no network say, and WebKit
+/// tells that to nobody but the webview's own delegate, which is wry's.
+#[cfg(target_os = "macos")]
+pub fn when_nothing_comes(page: &Webview, nothing: impl FnOnce() + Send + 'static) -> tauri::Result<()> {
+    page.with_webview(|page| {
+        // SAFETY: a live WKWebView, on the main thread, and two of its public properties.
+        let failed = unsafe {
+            let page: *mut objc2::runtime::AnyObject = page.inner().cast();
+            let loading: bool = objc2::msg_send![page, isLoading];
+            let url: *mut objc2::runtime::AnyObject = objc2::msg_send![page, URL];
+            !loading && url.is_null()
+        };
+        if failed {
+            nothing();
+        }
+    })
+}
+
 /// The page is over, whatever it is doing: closing alone leaves the process of a page that hangs running for good, a core
 /// of the machine with it (macOS), or sounding on for a while (WebKitGTK).
 #[cfg(target_os = "macos")]
