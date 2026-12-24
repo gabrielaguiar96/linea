@@ -730,6 +730,22 @@ Esta task só começa quando o dono tiver a conta Apple Developer e os segredos 
 
 ---
 
+## Como ficou, onde o texto das tasks diz outra coisa
+
+- **Task 3:**
+  - o teste do sistema limpo é `tests/e2e/packaged.e2e.test.ts` (toca uma música e decodifica Opus, VP9 e AV1 na página), e não o `page-audio`: aquele pede o modelo de voz, e o contêiner roda sem rede;
+  - `scripts/release/stage-linux.sh` põe no AppImage os avisos de licença que o bundler deixa de fora (ele copia pastas inteiras de plugins), e `scripts/release/appimage-packages.sh` reprova uma biblioteca sem aviso e escreve `<AppImage>.packages.txt`, a lista de versões que a oferta de fonte do `THIRD_PARTY.md` cita. O FFmpeg do Ubuntu é GPL, e o AppImage o leva com x264 e x265.
+- **Task 5:**
+  - o módulo é uma pasta: `src-tauri/src/update/{mod,rules,agenda,plugin}.rs`;
+  - `app_exit::quit` não exige a thread principal: ele mesmo vai para ela. E não há razão guardada: o `Pending` é tirado uma vez só, e depois da saída nada mais é guardado, então o `RunEvent::Exit` que vem depois de um `quit` não acha o que instalar;
+  - uma versão **retirada** (o `latest.json` volta a uma que não é mais nova) descarta o `Pending`: ela não entra na saída;
+  - o que já foi achado continua dito enquanto uma checagem nova corre ou falha;
+  - `failed` tem mais uma razão, `disk`;
+  - `deb_learns_the_new_version` virou o e2e `notify_only_never_downloads`, com o plugin de verdade.
+- **Tasks 6 e 7:**
+  - `packages.yml` e `update-e2e.yml` são os reutilizáveis; `package.yml` (PR) e `release.yml` (tag) os chamam. `scripts/release/assemble.sh` junta a release e escreve o `latest.json`: o ensaio do PR e o rascunho usam o mesmo;
+  - os pacotes do e2e são de `--debug`, onde o plugin aceita um endereço `http://` só com um aviso: nenhuma configuração, nem de teste, precisa de `dangerousInsecureTransportProtocol`.
+
 ## Emenda de 2026-12-24
 
 **O que mudou no código desde 14/12 e já está corrigido no texto acima:**

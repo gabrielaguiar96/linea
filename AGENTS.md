@@ -217,7 +217,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   `LINEA_INNERTUBE_URL` (the base of both searches, YouTube Music's and the sync's, whose thumbnails
   pass the image host check as thumbnails), `LINEA_YTMUSIC_URL` (where the YouTube Music page is; it needs a
   `LINEA_CONFIG_DIR`), `LINEA_YTMUSIC_STORED=1` (macOS: that page keeps its things in a store of
-  its own, which stays in `~/Library/WebKit`), `LINEA_SYNC_OFFLINE` and `LINEA_BACKGROUND` (above),
+  its own, which stays in `~/Library/WebKit`), `LINEA_SYNC_OFFLINE` and `LINEA_BACKGROUND` (above), `LINEA_UPDATER_URL` and `LINEA_UPDATER_POLICY` (below, "Packages, updates and
+  releases"),
   `LINEA_FAKE_TRACK` (the fake player's track, already playing when the app starts) and
   `LINEA_CONTROL_PORT` (the control server's own port, 17900; the app ends at once when it cannot listen on
   it). Every fixed port here is under 32768, where no system takes the source port of an outgoing connection
@@ -255,6 +256,36 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   - Mac and Windows, from the binaries the `player` workflow uploads (`youtube-bin-macos`,
     `youtube-bin-windows`): `LINEA_ALLOW_WINDOWS=1 bun scripts/youtube-real.ts <run id | .tgz>`. It opens
     the app's window and plays sound, so on a person's Mac it runs only when that person chooses to.
+
+## Packages, updates and releases
+
+- **What is in a release and what is not**: `scripts/release/forbidden-strings.txt` is the one list of the control build's
+  texts, and `scripts/release/guard.sh` looks for them in the binary inside every package. A new seam goes in the list in
+  the same commit (`release-config.test.ts` compares it with the code).
+- **Packages** (`.github/workflows/packages.yml`): each system has a script that prepares what the package carries besides the
+  app and prints a config for `tauri build --config` (`scripts/macos/stage-bundle.sh`, `scripts/release/stage-linux.sh`,
+  `stage-windows.ps1`), and one that looks at the result (`verify-macos.sh`, `verify-linux.sh`, `verify-windows.ps1`).
+  The Linux ones also open and play in a clean container (`verify-linux-clean.sh`, needs docker). The least Linux is Ubuntu
+  24.04 or Debian 13.
+- **Updates** (`src-tauri/src/update/`, `app_exit.rs`): found and downloaded by themselves, installed only as the app ends, by
+  the table of `rules.rs`; a `.deb`, or a folder the person cannot write to, is only told. Every way out of the app goes
+  through `app_exit`. A config with no `plugins.updater` looks for nothing. Control builds look only at
+  `LINEA_UPDATER_URL`, with `LINEA_UPDATER_POLICY=self|notify`; both are needed. `linea-ctl update [check | restart |
+  open]`, `quit [--as-system]` and `wait --update STATUS` drive it. End to end, with two real packages:
+  ```sh
+  bash scripts/release/build-update-fixture.sh <dir>
+  LINEA_HEADLESS_ONLY=1 LINEA_E2E_UPDATE=1 LINEA_UPDATE_FIXTURE=<dir> \
+    sh scripts/headless/run-linux.sh "bun test tests/e2e/update.e2e.test.ts"
+  ```
+  On macOS and Windows it installs the app and writes to the session's environment: CI machines only.
+- **Keys**: the public half of the owner's updater key goes in `tauri.conf.json` (not there yet: with none, no build looks for new
+  versions, and `release.yml` refuses to run); the private one and its password are the
+  repository's secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, which only `release.yml` reads.
+  Every other build signs with a key made for the run (`scripts/release/updater-key.sh`).
+- **A release**: the version is `src-tauri/Cargo.toml`'s (and `package.json`'s, the same), its notes are
+  `docs/releases/v<version>.md`, and the tag `v<version>`, with no suffix, makes a draft (`release.yml`). The owner alone
+  tags and publishes. The repository's variable `LINEA_MAC_SIGNING` says how the Mac's is signed: `adhoc` or
+  `developer-id`.
 
 ## Speech runtime
 
