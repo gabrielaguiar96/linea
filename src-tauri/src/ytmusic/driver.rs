@@ -51,6 +51,8 @@ pub enum Effect {
     /// An address that is not the page's: the person's browser opens it.
     Browse(Url),
     Ready(u64),
+    /// The page's media session has this artist now.
+    Session(String),
     Report(PlayerReport),
     Reload(u64),
     Fail(Option<u64>, &'static str),
@@ -194,6 +196,10 @@ impl Driver {
                 fx.push(Effect::Ready(session));
             }
         }
+        // Of the page that is being replaced there is none, so the first one of each page is told.
+        if page.session != self.last.as_ref().and_then(|last| last.session.clone()) {
+            fx.extend(page.session.clone().map(Effect::Session));
+        }
         let reading = self.reader.read(&page, asked, now.ms);
         fx.extend(reading.report.map(Effect::Report));
         let offline = !page.online;
@@ -264,7 +270,7 @@ mod tests {
             rig.on(Event::Place(Some(RECT)));
             rig.command(load(7));
             let fx = rig.reads(Some(snapshot()));
-            assert!(matches!(&fx[..], [Effect::Move(Some(_)), Effect::Report(_)]), "{fx:?}");
+            assert!(matches!(&fx[..], [Effect::Move(Some(_)), Effect::Session(_), Effect::Report(_)]), "{fx:?}");
             rig
         }
         fn on(&mut self, event: Event) -> Vec<Effect> {
@@ -294,7 +300,7 @@ mod tests {
 
     /// A ready page with no song.
     fn idle() -> Snapshot {
-        Snapshot { song: None, ..snapshot() }
+        Snapshot { song: None, session: None, ..snapshot() }
     }
 
     fn with(change: impl FnOnce(&mut Snapshot, &mut Song)) -> Option<Snapshot> {
@@ -311,6 +317,17 @@ mod tests {
 
     fn tell(words: &str) -> Effect {
         Effect::Tell(words.into())
+    }
+
+    #[test]
+    fn whose_name_the_session_has_is_told_at_each_change() {
+        let mut rig = Rig::playing();
+        let told = |fx: Vec<Effect>| fx.into_iter().filter_map(|e| if let Effect::Session(name) = e { Some(name) } else { None }).collect::<Vec<_>>();
+        assert_eq!(told(rig.reads(Some(snapshot()))), [""; 0]);
+        let ad = with(|page, song| (page.session, song.ad) = (Some("Advertiser".into()), true));
+        assert_eq!(told(rig.reads(ad.clone())), ["Advertiser"]);
+        assert_eq!(told(rig.reads(ad)), [""; 0]);
+        assert_eq!(told(rig.reads(Some(snapshot()))), ["Linea E2E"]);
     }
 
     #[test]

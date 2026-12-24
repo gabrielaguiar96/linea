@@ -161,7 +161,8 @@ impl AppContext {
                 tracing::warn!(%error, "queue not saved");
             }
         });
-        let player = Arc::new(YouTubePlayer::new(queue, sink, persist));
+        let player = YouTubePlayer::new(queue, sink, persist);
+        let player = Arc::new(if matches!(ends.plays, Plays::Page(_)) { player.that_gives_up() } else { player });
         let frame = match ends.plays {
             Plays::Page(_) => None,
             Plays::Frame(api) => Some(

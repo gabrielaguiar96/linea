@@ -17,6 +17,8 @@ pub struct Snapshot {
     pub online: bool,
     /// Nothing but the video shows.
     pub only: bool,
+    /// The artist of the page's media session: in an ad, the advertiser.
+    pub session: Option<String>,
     /// Linea's song; `None` before the first `load` and after a `stop`.
     pub song: Option<Song>,
     /// The load did not hold: evaluate `again(loadId)`.
@@ -176,8 +178,7 @@ impl Reader {
             (Some(Waiting::NoPlayer), _) if waited(NO_PLAYER_MS) => Some(if page.online { Failure::Changed } else { Failure::Offline }),
             (Some(Waiting::Buffering { .. }), _) if waited(if page.online { STALLED_MS } else { STALLED_OFFLINE_MS }) => Some(Failure::Offline),
             (_, Some(_)) if !page.online => Some(Failure::Offline),
-            // The page alone says that a song does not start: the player's own rule (`UNSTARTED_LIMIT_MS`) is slower, and
-            // counts only from a load that never read as anything else.
+            // The page alone says that a song does not start (`YouTubePlayer::that_gives_up`).
             (_, Some(Again::Replaced | Again::Stopped)) => Some(Failure::Changed),
             (_, Some(Again::Refused)) => Some(Failure::Refused),
             _ => None,

@@ -93,6 +93,8 @@ struct Inner {
     /// The engine failed in this stay ([`YouTubePlayer::fail`]), and nothing was asked of the player since: it is not
     /// waited for.
     engine_failed: bool,
+    /// The engine says by itself that a song does not start ([`YouTubePlayer::that_gives_up`]).
+    gives_up: bool,
     /// The `Load` waiting for the frame.
     pending: Option<PlayerCommand>,
     /// The `load_id` of the last `Load` that reached the sink (0 before any): a report of another one is not
@@ -522,6 +524,7 @@ impl YouTubePlayer {
             window_visible: false,
             frame_ready: false,
             engine_failed: false,
+            gives_up: false,
             session: 0,
             pending: None,
             loads: 0,
@@ -538,6 +541,19 @@ impl YouTubePlayer {
             own,
         };
         Self { inner: Mutex::new(inner), outbox: Mutex::default(), writing: Mutex::default(), sink, persist, clock: Arc::new(now_ms) }
+    }
+
+    /// The same player over an engine that asks for a song again while it does not start, and says when it gives up
+    /// ([`fail`](Self::fail)): [`UNSTARTED_LIMIT_MS`] is not counted here too.
+    pub fn that_gives_up(mut self) -> Self {
+        self.inner.get_mut().unwrap_or_else(|e| e.into_inner()).gives_up = true;
+        self
+    }
+
+    /// The engine's own media session has this artist now, the song's or an ad's: the system readers know it by it
+    /// ([`OwnCell`]).
+    pub fn session_is(&self, artist: &str) {
+        self.step(|inner, _| inner.own.hear(artist));
     }
 
     /// The same player on another wall clock (tests).
@@ -830,7 +846,7 @@ impl YouTubePlayer {
                     inner.unstarted_since = None;
                 }
             }
-            if report.state == ReportedState::Unstarted && inner.unstarted_since.is_some_and(|since| fx.now >= since + UNSTARTED_LIMIT_MS) {
+            if !inner.gives_up && report.state == ReportedState::Unstarted && inner.unstarted_since.is_some_and(|since| fx.now >= since + UNSTARTED_LIMIT_MS) {
                 inner.freeze(report.position_at_ms);
                 inner.status = PlayerStatus::Failed { reason: ANTI_BOT.into() };
                 return;

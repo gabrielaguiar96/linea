@@ -1464,6 +1464,34 @@ fn loading_b() -> Rig {
 }
 
 #[test]
+fn an_engine_that_gives_up_is_the_only_one_to_say_that_a_song_does_not_start() {
+    // A slow song buffers past the limit, and then the page puts it at −1 for a moment, as it asks for it again.
+    let mut rig = loading_b();
+    rig.player.player = rig.player.player.that_gives_up();
+    let at = T + 1_000 + UNSTARTED_LIMIT_MS;
+    for (at, state, status) in [(at - 500, ReportedState::Buffering, PlayerStatus::Buffering), (at + 250, ReportedState::Unstarted, PlayerStatus::Loading), (at + 500, ReportedState::Playing, PlayerStatus::Playing)] {
+        rig.at(at);
+        rig.player.report(report("b", state, 0, at));
+        assert_eq!(rig.player.state().status, status);
+    }
+}
+
+#[test]
+fn the_session_of_an_ad_is_own_by_the_name_the_page_says() {
+    let cell = OwnCell::default();
+    let player = YouTubePlayer::with_own_cell(queue_of(&["a"]), Arc::new(|_| {}), Arc::new(|_: &Queue| {}), cell.clone());
+    assert!(!cell.matches("Advertiser"));
+    player.session_is("Advertiser");
+    player.session_is("Advertiser");
+    assert!(cell.matches("Advertiser"));
+    // The song is on, and the system may show the ad a little longer; two names later it is another app's.
+    player.session_is("The Cure");
+    assert!(cell.matches("Advertiser") && cell.matches("The Cure"));
+    player.session_is("Queen");
+    assert!(!cell.matches("Advertiser") && cell.matches("Queen"));
+}
+
+#[test]
 fn a_load_that_stays_unstarted_is_the_anti_bot_screen() {
     // Its second form: −1 and no error. Reports every 250 ms, as the frame sends them.
     let rig = loading_b();
