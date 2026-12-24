@@ -51,6 +51,9 @@ jobs:
       - run: cargo clippy -p linea --example attach_gate --features attach-gate,tauri/custom-protocol -- -D warnings
       - run: cargo build -p linea --example attach_gate --features attach-gate,tauri/custom-protocol
       - run: echo "CHROME=$(sh scripts/extension/chrome-for-testing.sh "$RUNNER_TEMP/chrome" | tail -1)" >> "$GITHUB_ENV"
+      # Ubuntu's AppArmor keeps the sandbox of a Chrome that no package installed from starting; the one of the gate is such.
+      - if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Gate (Xvfb with a window manager, private D-Bus, no audio)
         if: runner.os == 'Linux'
         env:
