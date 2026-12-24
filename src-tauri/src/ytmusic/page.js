@@ -211,7 +211,7 @@ function opening() {
 // the account's name and picture, in the first shelf's header, and the visitor's ids.
 const TEXTS = ["runs", "text", "navigationEndpoint"];
 const KEPT = {
-  contents: ["singleColumnBrowseResultsRenderer", "singleColumnMusicWatchNextResultsRenderer", "musicCarouselShelfRenderer", "musicGridCarouselShelfViewModel", "musicTwoRowItemRenderer", "musicResponsiveListItemRenderer", "lockupViewModel", "playlistPanelVideoRenderer", "playlistPanelVideoWrapperRenderer"],
+  contents: ["singleColumnBrowseResultsRenderer", "singleColumnMusicWatchNextResultsRenderer", "musicCarouselShelfRenderer", "musicGridCarouselShelfViewModel", "musicTwoRowItemRenderer", "musicResponsiveListItemRenderer", "musicMultiRowListItemRenderer", "lockupViewModel", "playlistPanelVideoRenderer", "playlistPanelVideoWrapperRenderer"],
   singleColumnBrowseResultsRenderer: ["tabs"],
   singleColumnMusicWatchNextResultsRenderer: ["tabbedRenderer"],
   tabbedRenderer: ["watchNextTabbedResultsRenderer"],
@@ -239,7 +239,8 @@ const KEPT = {
   thumbnailHoverOverlayViewModel: ["rendererContext"],
   rendererContext: ["commandContext"],
   commandContext: ["onTap"],
-  onTap: ["innertubeCommand"],
+  onTap: ["innertubeCommand", "watchEndpoint"],
+  musicMultiRowListItemRenderer: ["title", "onTap"],
   innertubeCommand: ["watchEndpoint", "watchPlaylistEndpoint", "browseEndpoint"],
   musicTwoRowItemRenderer: ["title", "subtitle", "navigationEndpoint", "thumbnailRenderer", "thumbnailOverlay"],
   musicResponsiveListItemRenderer: ["thumbnail", "flexColumns", "overlay"],
