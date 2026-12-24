@@ -22,6 +22,8 @@ struct State {
     /// What replaces the held track once the grace runs out (a paused player, or nothing).
     after_grace: Option<NowPlaying>,
     failing: bool,
+    /// A read came, with or without a track; one that failed is no answer.
+    answered: bool,
 }
 
 impl State {
@@ -120,6 +122,7 @@ impl Latest {
         let (sessions, only_own) = match read {
             Ok(mut sessions) => {
                 state.failing = false;
+                state.answered = true;
                 // Linea's own webview is never a candidate: gone before the choice, it is just absent.
                 let reported = sessions.len();
                 sessions.retain(|np| !is_own_session(np, &self.own));
@@ -159,6 +162,7 @@ impl Latest {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn gone(&self) {
         let mut state = self.lock();
+        state.answered = true;
         if state.current.is_some() {
             tracing::info!(source = ?state.current.as_ref().map(|np| &np.source), "media player gone: its track goes at once");
         }
@@ -196,6 +200,11 @@ impl Latest {
             state.current = Some(fresh);
         }
         takes
+    }
+
+    /// The system said what plays, or that nothing does, at least once.
+    pub fn answered(&self) -> bool {
+        self.lock().answered
     }
 
     /// The track at `now_ms`: a held track gives way once its grace runs out, even if no new

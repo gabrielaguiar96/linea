@@ -51,6 +51,13 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
 - The gallery, for the eyes of whoever reviews the look: `bun run build && bun scripts/snapshots.ts [outDir]`
   (default `shots/gallery`) writes a PNG per screen and tone, `report.json` and an `index.html` that shows each
   capture next to its frame of the mockup sheets (`scripts/gallery-page.ts`).
+- How the app opens, end to end (`src-tauri/src/opening.rs`: the window is born hidden and shown once, at its first
+  screen's size). The suite starts and ends the app by itself, once per case, and reads every size the window had while
+  it was on the screen (`seenSizes` in `linea-ctl state`); `LINEA_E2E_OPENING=1` selects it, and it runs on the three
+  systems in `player.yml`:
+  ```sh
+  LINEA_E2E=1 LINEA_E2E_OPENING=1 sh scripts/headless/run-linux.sh "bun test tests/e2e/opening.e2e.test.ts"
+  ```
 - The system player over MPRIS, end to end (Linux; its own app instance, with the lyric sources on a
   local fake, so its 3 s limit measures the app and not the network; `LINEA_E2E_MEDIA=1` selects it):
   ```sh
@@ -179,8 +186,9 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   `LINEA_ITUNES_URL` (the covers' iTunes, whose covers pass the image host check),
   `LINEA_INNERTUBE_URL` (the base of both searches, YouTube Music's and the sync's, whose thumbnails
   pass the image host check as thumbnails), `LINEA_YT_FAKE=1` (the frame loads the fake player,
-  `yt-fake.js`, instead of YouTube's), `LINEA_YTMUSIC_URL` (where the YouTube Music page is, which then keeps
-  nothing; never with `LINEA_YT_FAKE=1`), `LINEA_SYNC_OFFLINE` and `LINEA_BACKGROUND` (above) and
+  `yt-fake.js`, instead of YouTube's), `LINEA_YTMUSIC_URL` (where the YouTube Music page is; it needs a
+  `LINEA_CONFIG_DIR`, and never goes with `LINEA_YT_FAKE=1`), `LINEA_SYNC_OFFLINE` and `LINEA_BACKGROUND` (above),
+  `LINEA_FAKE_TRACK` (the fake player's track, already playing when the app starts) and
   `LINEA_CONTROL_PORT` (the control server's own port, 17900; the app ends at once when it cannot listen on
   it). Every fixed port here is under 32768, where no system takes the source port of an outgoing connection
   (`scripts/ports.test.ts`). Outside the seams, images come only from `*.mzstatic.com` (covers, kept

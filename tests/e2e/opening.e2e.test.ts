@@ -1,0 +1,241 @@
+// How the app opens (spec 5.2): the first thing on screen is the right screen at its own size, and the window keeps
+// that size. Each test starts its own app, already in the state it opens in, and notes the sizes of the window from
+// its first moment on screen: from outside, one look after another, and from inside (`seenSizes`,
+// `control/seen.rs`), where a size between two looks is noted too. Both must have exactly one.
+//
+// The lyrics come from a local fake of its own, and nothing plays a sound. Under the runners, which give it a screen:
+//   LINEA_E2E=1 LINEA_E2E_OPENING=1 sh scripts/headless/run-linux.sh "bun test tests/e2e/opening.e2e.test.ts"
+// On macOS and Windows, `bun scripts/run-app.ts bun test tests/e2e/opening.e2e.test.ts` (CI only: windows).
+// Lines starting with `MEASURE` say how long each took from its start to the screen.
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { run } from "../../tools/linea-ctl";
+import { COMPACT_DEBOUNCE_MS, COMPACT_SIZES, STATE_TICK_MS } from "../../src/lib/autoCompact";
+import { DOCK_DEFAULT_HEIGHT } from "../../src/lib/dock";
+import { PLAYER_DEFAULT_SIZE, besideHeight } from "../../src/player/layout";
+import { STRINGS } from "../../src/lib/i18n";
+import { type FakeLyrics, startLrclibFake } from "../media/lrclib-fake";
+import { startYtmusicFake } from "../media/ytmusic-fake";
+import { SLOW_NO_LYRICS, THE_CURE } from "./lyrics-fake";
+
+const chosen = process.env.LINEA_E2E === "1" && process.env.LINEA_E2E_OPENING === "1";
+/** Away from the runner's own app, and one for each app: a port just let go may not be taken again at once. */
+const FIRST_PORT = Number(process.env.LINEA_CONTROL_PORT ?? 17900) + 40;
+const LYRICS_PORT = FIRST_PORT - 1;
+const PAGE_PORT = FIRST_PORT - 2;
+/** The size the window is made at (`tauri.conf.json`), where lyrics open and where the mini-player goes back to. */
+const TALL = { width: 600, height: 600 };
+/** From the first moment on screen: past the wait of a track change, the late step this is here to catch. */
+const WATCHED_MS = COMPACT_DEBOUNCE_MS + 4 * STATE_TICK_MS;
+/** `opening.rs`: when the window is shown though its page never said it was ready. */
+const SHOW_WITHIN_MS = 10_000;
+const HANG = 60_000;
+
+type Size = { width: number; height: number };
+type Window = Size & { visible: boolean; seenSizes?: [number, number, number][] };
+
+const track = ({ title, artist, durationMs }: FakeLyrics) => JSON.stringify({ title, artist, durationMs, positionMs: 15_000, playing: true });
+const near = (a: Size, b: Size) => Math.abs(a.width - b.width) <= 1 && Math.abs(a.height - b.height) <= 1;
+/** The sizes one after another, each once in a row. */
+const steps = (sizes: Size[]) => sizes.filter((size, i) => i === 0 || !near(size, sizes[i - 1])).map(({ width, height }) => ({ width, height }));
+
+let ports = FIRST_PORT;
+const apps: { stop: () => Promise<void> }[] = [];
+
+/** Starts an app that opens with `playing`, over the saved `settings` and YouTube `queue`. */
+function start(options: { playing?: FakeLyrics; settings?: object; queue?: object } = {}) {
+  const port = ports++;
+  const bin = process.env.APP ?? process.env.LINEA_APP_BIN ?? join(import.meta.dir, `../../target/debug/linea${process.platform === "win32" ? ".exe" : ""}`);
+  const config = mkdtempSync(join(tmpdir(), "linea-opening-config-"));
+  const cache = mkdtempSync(join(tmpdir(), "linea-opening-cache-"));
+  if (options.settings) writeFileSync(join(config, "settings.json"), JSON.stringify(options.settings));
+  if (options.queue) writeFileSync(join(config, "queue.json"), JSON.stringify(options.queue));
+  const lyrics = `http://127.0.0.1:${LYRICS_PORT}`;
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    LINEA_CONTROL_PORT: String(port),
+    LINEA_CONFIG_DIR: config,
+    LINEA_CACHE_DIR: cache,
+    LINEA_SYNC_OFFLINE: "1",
+    // The page that plays, a local fake as everything else.
+    LINEA_YT_FAKE: undefined,
+    LINEA_YTMUSIC_URL: `http://127.0.0.1:${PAGE_PORT}`,
+    LINEA_LRCLIB_URL: lyrics,
+    LINEA_NETEASE_URL: lyrics,
+    LINEA_ITUNES_URL: lyrics,
+    LINEA_INNERTUBE_URL: lyrics,
+  };
+  if (options.playing) env.LINEA_FAKE_TRACK = track(options.playing);
+  const from = Date.now();
+  const app = Bun.spawn([bin], { env, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  const ctl = (...argv: string[]) => run(argv, { port }).catch(() => ({ code: -1, output: null }));
+  const look = async () => {
+    const out = await ctl("window");
+    return out.code === 0 ? (out.output as Window) : null;
+  };
+  /** The app's first answer, which comes before its page. */
+  const answers = () => until(async () => (await look()) !== null);
+  /** Every size seen from outside, from now until the window has been on screen for `WATCHED_MS`. */
+  const watch = async (onScreen?: () => Promise<void>): Promise<{ sizes: Size[]; shownAfter: number }> => {
+    const sizes: Size[] = [];
+    let shown: number | null = null;
+    while (shown === null ? Date.now() - from < HANG : Date.now() - shown < WATCHED_MS) {
+      const now = await look();
+      if (now?.visible) {
+        sizes.push(now);
+        if (shown === null) {
+          shown = Date.now();
+          await onScreen?.();
+        }
+      }
+      await Bun.sleep(5);
+    }
+    if (shown === null) throw new Error("the window never came on screen");
+    return { sizes, shownAfter: shown - from };
+  };
+  const stop = async () => {
+    if (app.exitCode === null && app.signalCode === null) app.kill("SIGKILL");
+    await app.exited;
+    for (const dir of [config, cache]) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  };
+  const opened = { ctl, look, answers, watch, stop, from };
+  apps.push(opened);
+  return opened;
+}
+
+async function until(condition: () => Promise<boolean>, timeoutMs = HANG): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await condition()) return true;
+    await Bun.sleep(20);
+  }
+  return false;
+}
+
+/** The window opens at `size` and only there, `onScreen` its first moment; answers with how long the screen waited. */
+async function opensAt(app: ReturnType<typeof start>, name: string, size: Size, onScreen?: () => Promise<void>): Promise<number> {
+  const { sizes, shownAfter } = await app.watch(onScreen);
+  const inside = ((await app.look())?.seenSizes ?? []).map(([at, width, height]) => ({ at, width, height }));
+  console.log(`MEASURE opening ${process.platform} ${name}: on screen after ${shownAfter} ms; sizes ${JSON.stringify(inside.map(({ at, width, height }) => [at - app.from, width, height]))}`);
+  expect(steps(sizes)).toEqual([size]);
+  expect(steps(inside)).toEqual([size]);
+  return shownAfter;
+}
+
+const sizeIs = (app: ReturnType<typeof start>, size: Size) =>
+  until(async () => {
+    const now = await app.look();
+    return now !== null && near(now, size);
+  }, 10_000);
+const surface = async (app: ReturnType<typeof start>) => ((await app.ctl("eval", "document.getElementById('linea').dataset.surface")).output as { value: string } | null)?.value;
+const plays = (app: ReturnType<typeof start>, { title, artist, durationMs }: FakeLyrics) =>
+  app.ctl("fake", "--title", title, "--artist", artist, "--duration", String(durationMs), "--position", "15000");
+
+describe.skipIf(!chosen)("the opening", () => {
+  let fake: ReturnType<typeof startLrclibFake>;
+  let page: ReturnType<typeof startYtmusicFake>;
+  beforeAll(() => {
+    fake = startLrclibFake(LYRICS_PORT, [THE_CURE, SLOW_NO_LYRICS]);
+    page = startYtmusicFake(PAGE_PORT);
+  });
+  afterEach(async () => {
+    for (const app of apps.splice(0)) await app.stop();
+  });
+  afterAll(() => {
+    fake?.stop();
+    page?.stop();
+  });
+
+  test("nothing_playing_opens_small_and_grows_when_lyrics_come", async () => {
+    const app = start();
+    await opensAt(app, "nothing playing", COMPACT_SIZES.idle);
+    expect(await surface(app)).toBe("idle");
+    // The size to go back to is the one before the mini-player, never its own.
+    await plays(app, THE_CURE);
+    expect(await sizeIs(app, TALL)).toBe(true);
+  }, 2 * HANG);
+
+  test("a_track_with_lyrics_opens_at_the_tall_size", async () => {
+    const app = start({ playing: THE_CURE });
+    await opensAt(app, "with lyrics", TALL);
+    expect(await surface(app)).toBe("column");
+  }, 2 * HANG);
+
+  test("a_track_without_lyrics_opens_as_the_mini_player", async () => {
+    // Its lookup takes 1.5 s: until it ends nobody knows which screen it is.
+    const app = start({ playing: SLOW_NO_LYRICS });
+    await opensAt(app, "without lyrics", COMPACT_SIZES.nolyrics);
+    expect(await surface(app)).toBe("nolyrics");
+    await plays(app, THE_CURE);
+    expect(await sizeIs(app, TALL)).toBe(true);
+  }, 2 * HANG);
+
+  test("a_locked_bar_opens_as_a_bar", async () => {
+    const settings = { dockLocked: true, lastTallSize: [700, 640], lastPlayerSize: null };
+    const bar = { width: TALL.width, height: DOCK_DEFAULT_HEIGHT };
+    await opensAt(start({ settings }), "bar, nothing playing", bar);
+    // The bar has one size, with or without lyrics: it waits for no lookup.
+    await opensAt(start({ settings, playing: SLOW_NO_LYRICS }), "bar, slow lookup", bar);
+  }, 2 * HANG);
+
+  test("the_youtube_mode_asked_for_first_is_the_first_screen", async () => {
+    const app = start({ playing: SLOW_NO_LYRICS });
+    expect(await app.answers()).toBe(true);
+    expect((await app.ctl("player", "open")).code).toBe(0);
+    await opensAt(app, "YouTube mode", { width: PLAYER_DEFAULT_SIZE.width, height: besideHeight(PLAYER_DEFAULT_SIZE.width) });
+    expect(await surface(app)).toBe("youtube");
+  }, 2 * HANG);
+
+  test("the_youtube_mode_opens_on_the_song_its_queue_was_left_at", async () => {
+    const { title, artist, durationMs } = THE_CURE;
+    const item = { videoId: "lineaplay01", title, channel: artist, durationMs, from: "innertube", artists: [artist] };
+    const app = start({ queue: { items: [item], current: 0, positionMs: 15_000 } });
+    expect(await app.answers()).toBe(true);
+    expect((await app.ctl("player", "open")).code).toBe(0);
+    // On its screen from the first moment, with nothing of the page yet.
+    let first = "";
+    await opensAt(app, "YouTube mode, saved song", { width: PLAYER_DEFAULT_SIZE.width, height: besideHeight(PLAYER_DEFAULT_SIZE.width) }, async () => {
+      first = ((await app.ctl("eval", "document.getElementById('linea').innerText")).output as { value: string }).value;
+    });
+    expect(first).toContain(title);
+    expect(first).toContain(artist);
+    for (const words of Object.values(STRINGS)) expect(first).not.toContain(words.nothingPlaying);
+    expect(await surface(app)).toBe("youtube");
+  }, 2 * HANG);
+
+  test("a_window_asked_for_before_it_is_ready_opens_when_it_is", async () => {
+    const app = start({ playing: SLOW_NO_LYRICS });
+    expect(await app.answers()).toBe(true);
+    expect((await app.ctl("window", "--show")).code).toBe(0);
+    await opensAt(app, "asked for early", COMPACT_SIZES.nolyrics);
+  }, 2 * HANG);
+
+  test("a_window_hidden_before_it_is_ready_stays_hidden_until_asked_for", async () => {
+    const app = start({ playing: SLOW_NO_LYRICS });
+    expect(await app.answers()).toBe(true);
+    expect((await app.ctl("window", "--hide")).code).toBe(0);
+    expect(await until(async () => (await surface(app)) === "nolyrics")).toBe(true);
+    await Bun.sleep(WATCHED_MS);
+    expect((await app.look())?.visible).toBe(false);
+    expect((await app.ctl("window", "--show")).code).toBe(0);
+    await opensAt(app, "hidden, then asked for", COMPACT_SIZES.nolyrics);
+  }, 2 * HANG);
+
+  test("a_page_that_never_is_ready_still_gets_its_window", async () => {
+    const app = start({ playing: SLOW_NO_LYRICS });
+    expect(await app.answers()).toBe(true);
+    // The page waits for its resize, before it can say it is ready.
+    expect((await app.ctl("hold", "--before")).code).toBe(0);
+    expect(await until(async () => (await app.look())?.visible === true)).toBe(true);
+    const shownAfter = Date.now() - app.from;
+    console.log(`MEASURE opening ${process.platform} page never ready: on screen after ${shownAfter} ms`);
+    expect(shownAfter).toBeGreaterThan(SHOW_WITHIN_MS - 1_000);
+    // Hidden by the person, the page's late word does not bring it back.
+    expect((await app.ctl("window", "--hide")).code).toBe(0);
+    expect((await app.ctl("hold", "--end")).code).toBe(0);
+    await Bun.sleep(WATCHED_MS);
+    expect((await app.look())?.visible).toBe(false);
+  }, 2 * HANG);
+});

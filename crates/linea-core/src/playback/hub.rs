@@ -116,6 +116,8 @@ struct Current {
     /// When this track was detected: every step of its pipeline is logged in ms since then.
     detected_at: Instant,
     lyrics: LyricsState,
+    /// This track has lyrics, though not all sources answered yet (`Resolver::resolve_foreseen`).
+    foreseen: bool,
     /// What the lyrics of this track are resolved with (`None` when nothing plays): the retry loop's
     /// request, kept for "Try again" (`PlaybackHub::retry_lyrics`).
     request: Option<LyricsTrackRequest>,
@@ -191,7 +193,7 @@ impl PlaybackHub {
 
     pub fn with_options(source: Arc<dyn NowPlayingSource>, resolver: Arc<Resolver>, options: HubOptions) -> Self {
         let HubOptions { artwork, sync, player } = options;
-        let current = Current { key: None, epoch: 0, detected_at: Instant::now(), lyrics: LyricsState::idle(), request: None, artwork: ArtworkState::idle(), original: None, sync: TrackSync::None };
+        let current = Current { key: None, epoch: 0, detected_at: Instant::now(), lyrics: LyricsState::idle(), foreseen: false, request: None, artwork: ArtworkState::idle(), original: None, sync: TrackSync::None };
         Self { shared: Arc::new(Shared { source, resolver, artwork, sync, player, current: Mutex::new(current) }) }
     }
 
@@ -232,6 +234,7 @@ impl PlaybackHub {
                     );
                 }
                 current.lyrics = if key.is_some() { LyricsState::loading() } else { LyricsState::idle() };
+                current.foreseen = false;
                 current.request = np.as_ref().map(NowPlaying::to_request);
                 current.artwork = self.pending_artwork(key.is_some());
                 current.original = None;
@@ -271,6 +274,13 @@ impl PlaybackHub {
         AppState { now_playing, position_ms, lyrics, active_line, artwork, player }
     }
 
+    /// Whether the current track has lyrics is known, though they may still be on their way (`Loading`); so it is with
+    /// nothing playing. The opening window waits for this (the app's `opening.rs`).
+    pub fn lyrics_foreseen(&self) -> bool {
+        let current = self.shared.current();
+        current.foreseen || current.lyrics.status != LyricsStatus::Loading
+    }
+
     /// "Try again": while the current track's lyrics wait for a retry (`Retrying`), resolve them once,
     /// now, with the track's own request, and land the result through the retry loop's path
     /// (`apply_resolution_to`). No second loop: the loop of that track goes on with its backoff, and ends
@@ -306,7 +316,13 @@ async fn resolve_with_retry(shared: Weak<Shared>, epoch: u64, request: LyricsTra
     let mut attempt = 0;
     loop {
         let Some(strong) = shared.upgrade() else { return };
-        let resolution = strong.resolver.resolve(&request).await;
+        let foreseen = || {
+            let mut current = strong.current();
+            if current.epoch == epoch {
+                current.foreseen = true;
+            }
+        };
+        let resolution = strong.resolver.resolve_foreseen(&request, foreseen).await;
         // The duration the sync needs is read now: players often report it after the title.
         let live = strong.source.current();
         let retry = apply_resolution_to(&strong, epoch, resolution, live.as_ref());

@@ -80,6 +80,10 @@ impl NowPlaying {
 pub trait NowPlayingSource: Send + Sync {
     fn name(&self) -> &'static str;
     fn current(&self) -> Option<NowPlaying>;
+    /// The source has read its players at least once: until then, no track only means it does not know yet.
+    fn answered(&self) -> bool {
+        true
+    }
     /// Ask the player to act at `now_ms`. `false` when nothing is playing or the player can't.
     fn act(&self, _action: PlaybackAction, _now_ms: u64) -> bool {
         false

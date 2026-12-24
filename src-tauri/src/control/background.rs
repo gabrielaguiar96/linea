@@ -65,22 +65,22 @@ fn clear(window: &NSWindow) {
     }
 }
 
-/// `main` is made off screen, with no way to the keyboard's focus nor to the Dock.
+/// `main` has no way to the keyboard's focus nor to the Dock.
 pub fn unseen<'a, R: Runtime, M: Manager<R>>(builder: WebviewWindowBuilder<'a, R, M>) -> WebviewWindowBuilder<'a, R, M> {
     if !on() {
         return builder;
     }
-    builder.visible(false).focused(false).focusable(false).minimizable(false)
+    builder.focused(false).focusable(false).minimizable(false)
 }
 
-/// `main` made transparent, and only then on screen. An error here ends the app's start, with nothing shown.
-pub fn show(main: &WebviewWindow) -> tauri::Result<()> {
+/// `main` made transparent while it is still hidden, as it is born. An error here ends the app's start, with nothing shown.
+pub fn clear_main(main: &WebviewWindow) -> tauri::Result<()> {
     if !on() {
         return Ok(());
     }
     // SAFETY: the pointer is `main`'s own NSWindow, alive as long as `main`; `setup` runs on the main thread.
     clear(unsafe { &*main.ns_window()?.cast::<NSWindow>() });
-    main.show()
+    Ok(())
 }
 
 #[cfg(test)]

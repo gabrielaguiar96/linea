@@ -69,6 +69,7 @@ describe("player mode", () => {
       alwaysOnTop: true,
       visibleOnAllWorkspaces: true,
       resizable: true,
+      visible: false,
       shadow: false,
     });
   });

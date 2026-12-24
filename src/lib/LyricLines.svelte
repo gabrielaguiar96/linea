@@ -4,6 +4,7 @@
   import { lineRole } from "./design";
   import { t } from "./i18n";
   import InstrumentalDots from "./InstrumentalDots.svelte";
+  import { type Fade, type Heard, LINE_STEP, fadeBetween, playedOn } from "./lineStep";
   import { INSTRUMENTAL_LYRIC_DOTS, type LyricLine, instrumentalEndsAtMs } from "./instrumental";
   import { type BackdropLookName, FADE, LYRICS, PILL, auxLook, columnBottom, cutLines, fadeMask, lineLook, lineAbove, lineMark, lyricFade, openEnd, wordMark } from "./look";
   import { shouldAutoFollow } from "./playhead";
@@ -20,9 +21,9 @@
    * `LYRICS.columnShadow`, whole). A line recedes by its text's colour, not by `opacity`, which would fade
    * its shadow with it (the approved column, `coluna-capa-nitida.png`, keeps the shadow at 0.45 on every
    * line): `--dim` is the line's alpha, its words' and its aux lines' colours are white at it times their
-   * own (`--tone`, `--aux`), and it moves over 0.25 s as the opacity did (`@property --dim`, tokens.css), so
-   * a karaoke line fades in and out with its words as before. The instrumental row, dots with no text, keeps
-   * `opacity`. The current line's middle (or its top, `anchorEdge`) rests at `anchor` of the
+   * own (`--tone`, `--aux`), and it moves (`@property --dim`, tokens.css), so
+   * a karaoke line fades in and out with its words. The instrumental row, dots with no text, keeps
+   * `opacity`. From one line to the next the list slides and the light passes in one step (`lineStep.ts`). The current line's middle (or its top, `anchorEdge`) rests at `anchor` of the
    * scroller's height. The blank before the first line puts it where the line above the current one rests,
    * and the second line at the anchor (`leadBlank`); the blank after the last lets it reach the anchor.
    * Lyrics without timing start near the top (`LYRICS.unsyncedLead` under the band), all at one look and at
@@ -111,6 +112,8 @@
   const dragRegion = (seekable: boolean) => (drag && !seekable ? "" : undefined);
 
   let scroller = $state<HTMLDivElement | null>(null);
+  /** The lines, inside the scroller: what the step slides. */
+  let list = $state<HTMLDivElement | null>(null);
   let viewHeight = $state(0);
   /** The scroller's width: a width-only resize rewraps the lines (the type sits at its cap from ~507 px). */
   let viewWidth = $state(0);
@@ -167,9 +170,9 @@
   const clearTop = $derived(over + fades.top);
   let more = $state({ above: false, below: false });
   /** Each end's fade as read with the edges: the column's (`lineAbove`, `columnBottom`), or the open one (`openEnd`). */
-  let topEnd = $state.raw<End>({ length: 0, shape: FADE.shape });
-  let bottomEnd = $state.raw<End>({ length: 0, shape: FADE.shape });
-  const sameEnd = (a: End, b: End) => a.length === b.length && a.shape.clear === b.shape.clear && a.shape.power === b.shape.power;
+  let topEnd = $state.raw<Fade>({ length: 0, shape: FADE.shape });
+  let bottomEnd = $state.raw<Fade>({ length: 0, shape: FADE.shape });
+  const sameEnd = (a: Fade, b: Fade) => a.length === b.length && a.shape.clear === b.shape.clear && a.shape.power === b.shape.power;
   const fadeTop = $derived(more.above ? topEnd.length : 0);
   const fadeBottom = $derived(more.below ? bottomEnd.length : 0);
   const mask = $derived(fadeMask(fadeTop, fadeBottom, topEnd.shape, bottomEnd.shape, edge));
@@ -182,9 +185,19 @@
   let auxKept = $state<{ id: string; count: number } | null>(null);
   /**
    * The line above the current one, by id, and how far into its box its rows are hidden (`lineAbove`: its
-   * rows above the scroller's top), a clip on the line: the rows under it show whole.
+   * rows above the scroller's top), a clip on the line: the rows under it show whole. `last` is the one before
+   * it, which keeps its own while the step takes it away.
    */
-  let clipAbove = $state<{ id: string; px: number } | null>(null);
+  let clipAbove = $state<Clip | null>(null);
+  let clipLast = $state<Clip | null>(null);
+  type Clip = { id: string; px: number };
+  /** The current line's, which the next step may clip, and still the line's before it, as the step starts: a clip only
+   *  moves from another one. Its shadow is over its top. */
+  const UNCLIPPED = "inset(-2em -100vmax -100vmax -100vmax)";
+  /** How much lower than the rows it hides the clip is drawn: a letter's descender goes a pixel under its row, and a speck
+   *  of it stayed. */
+  const UNDER_ROW = 1;
+  const clipOf = (id: string) => (clipAbove?.id === id ? clipAbove.px : clipLast?.id === id ? clipLast.px : null);
   /**
    * A line's rows of text in the scroller's coordinates, as the gallery reads them (`measure.ts`): its text
    * rects, each trimmed to its line box, merged by row. Its own text and its aux rows (`[data-aux]`) are
@@ -192,9 +205,12 @@
    * A line with no text (the instrumental dots) is its box.
    */
   type Row = { top: number; height: number; aux?: boolean };
-  type End = ReturnType<typeof openEnd>;
+  /** What the edges show, as read for where the list rests. */
+  type Edges = { more: { above: boolean; below: boolean }; top: Fade; bottom: Fade; cut: ReadonlySet<string>; auxKept: { id: string; count: number } | null; clip: Clip | null };
+  /** Where the lines are laid out from, in the window: the step's slide (`slid`) moves what is drawn, not that. */
+  const originOf = (element: HTMLElement) => element.getBoundingClientRect().top - element.scrollTop + slid();
   function rowsOf(line: HTMLElement, element: HTMLElement): Row[] {
-    const origin = element.getBoundingClientRect().top - element.scrollTop;
+    const origin = originOf(element);
     const rects: { top: number; bottom: number; aux: boolean }[] = [];
     const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -220,9 +236,7 @@
     if (rows.length === 0) return [{ top: line.offsetTop, height: line.offsetHeight }];
     return rows.map((r) => (r.aux ? { top: r.top, height: r.bottom - r.top, aux: true } : { top: r.top, height: r.bottom - r.top }));
   }
-  function readEdges() {
-    const element = scroller;
-    if (element === null) return;
+  function edgesOf(element: HTMLElement): Edges {
     const rows = Array.from(element.querySelectorAll<HTMLElement>("[data-line]"));
     const first = rows[0];
     const last = rows[rows.length - 1];
@@ -233,7 +247,7 @@
     const boxOf = (row: HTMLElement): Row[] => [{ top: row.offsetTop, height: row.offsetHeight }];
     /** A line's own rows, then one box per aux line (its span, whole), in order: what `columnBottom` keeps or hides. */
     const unitsOf = (row: HTMLElement): Row[] => {
-      const origin = element.getBoundingClientRect().top - element.scrollTop;
+      const origin = originOf(element);
       const spans = Array.from(row.querySelectorAll<HTMLElement>("[data-aux]"), (span) => {
         const box = span.getBoundingClientRect();
         return { top: box.top - origin, height: box.height, aux: true };
@@ -262,17 +276,14 @@
       );
     const lineBox = linePx * LYRICS.lineHeight;
     const lengthTop = Math.min(kept?.top ?? openTop, held === null ? Infinity : Math.max(0, held.offsetTop - view.top));
-    const headEnd: End = fillAbove ? openEnd(crossing(view.top, (row) => row.top + row.height - view.top), openTop, lineBox, lengthTop) : { length: lengthTop, shape: FADE.shape };
-    const footEnd: End = keepNext
+    const headEnd: Fade = fillAbove ? openEnd(crossing(view.top, (row) => row.top + row.height - view.top), openTop, lineBox, lengthTop) : { length: lengthTop, shape: FADE.shape };
+    const footEnd: Fade = keepNext
       ? { length: column?.bottom ?? fades.bottom, shape: FADE.shape }
       : openEnd(crossing(end, (row) => end - row.top), fades.bottom, lineBox, held === null ? Infinity : end - held.offsetTop - held.offsetHeight);
     const length = footEnd.length;
     const pastTop = first !== undefined && first.offsetTop < view.top - 0.5;
     const reach = keepNext && synced ? length : 0;
     const below = last !== undefined && last.offsetTop + last.offsetHeight > end - reach + 0.5;
-    if (pastTop !== more.above || below !== more.below) more = { above: pastTop, below };
-    if (!sameEnd(footEnd, bottomEnd)) bottomEnd = footEnd;
-    if (!sameEnd(headEnd, topEnd)) topEnd = headEnd;
     const fade = { top: pastTop ? headEnd.length : 0, bottom: below ? length : 0, ...headEnd.shape, end: footEnd.shape };
     // Only a line across an edge can be cut, and only a line with aux rows reaching into a fade (or past
     // an edge) can be faded out under them: their rows are read; any other is its box, whole inside or out.
@@ -294,14 +305,136 @@
     };
     const hidden = new Set([...cutLines(rows.map(rowsFor), view, fade, current < 0 ? null : current), ...(column?.hidden ?? []), ...(top === "gone" ? [up] : [])]);
     const ids = [...hidden].map((index) => rows[index].dataset.line ?? "");
-    if (ids.length !== cut.size || ids.some((id) => !cut.has(id))) cut = new Set(ids);
     const nextId = rows[next]?.dataset.line ?? null;
-    const aux = column !== null && nextId !== null && !hidden.has(next) ? { id: nextId, count: column.aux } : null;
-    if (aux?.id !== auxKept?.id || aux?.count !== auxKept?.count) auxKept = aux;
     const upId = rows[up]?.dataset.line ?? null;
-    const clip = cutAt !== null && upId !== null && !hidden.has(up) ? { id: upId, px: Math.round((cutAt - rows[up].offsetTop) * 100) / 100 } : null;
-    if (clip?.id !== clipAbove?.id || clip?.px !== clipAbove?.px) clipAbove = clip;
+    return {
+      more: { above: pastTop, below },
+      top: headEnd,
+      bottom: footEnd,
+      cut: new Set(ids),
+      auxKept: column !== null && nextId !== null && !hidden.has(next) ? { id: nextId, count: column.aux } : null,
+      clip: cutAt !== null && upId !== null && !hidden.has(up) ? { id: upId, px: Math.round((cutAt - rows[up].offsetTop) * 100) / 100 } : null,
+    };
   }
+  function showFades(above: boolean, below: boolean, top: Fade, bottom: Fade) {
+    if (above !== more.above || below !== more.below) more = { above, below };
+    if (!sameEnd(bottom, bottomEnd)) bottomEnd = bottom;
+    if (!sameEnd(top, topEnd)) topEnd = top;
+  }
+  /** Reads the edges and shows them. During a step they are where it ends: the lines the edges hide or let go fade
+   *  with it (CSS), and so do the fades (`stepFades`). */
+  function readEdges() {
+    if (scroller === null) return;
+    const edges = edgesOf(scroller);
+    if (edges.cut.size !== cut.size || [...edges.cut].some((id) => !cut.has(id))) cut = edges.cut;
+    if (edges.auxKept?.id !== auxKept?.id || edges.auxKept?.count !== auxKept?.count) auxKept = edges.auxKept;
+    if (edges.clip?.id !== clipAbove?.id || edges.clip?.px !== clipAbove?.px) {
+      clipLast = step !== null && clipAbove?.id !== edges.clip?.id ? (clipAbove ?? clipLast) : null;
+      clipAbove = edges.clip;
+    }
+    if (step !== null) {
+      step.to = { top: edges.more.above ? edges.top : { ...edges.top, length: 0 }, bottom: edges.more.below ? edges.bottom : { ...edges.bottom, length: 0 } };
+      stepFades();
+    } else showFades(edges.more.above, edges.more.below, edges.top, edges.bottom);
+  }
+
+  /** The step going on: the list's slide, the frame that asks for the next one, and the fades from it and to it. */
+  type Ends = { top: Fade; bottom: Fade };
+  let step: { slide: Animation; frame: number; from: Ends; to: Ends } | null = null;
+  /** The same, for the page: the lines that an edge hides or lets go fade only then. */
+  let stepping = $state(false);
+  /** How long the light takes to pass, for the change of line being drawn: nothing when the list goes there at once. */
+  let light = $state(0);
+  /** The change of line is one the list slides for. */
+  let slides = false;
+
+  /** How far under its place the list is drawn. */
+  const slid = () => (step === null || list === null ? 0 : new DOMMatrixReadOnly(getComputedStyle(list).transform).m42);
+
+  function stepFades() {
+    if (step === null) return;
+    const at = step.slide.effect?.getComputedTiming().progress ?? 0;
+    const [top, bottom] = [fadeBetween(step.from.top, step.to.top, at), fadeBetween(step.from.bottom, step.to.bottom, at)];
+    showFades(top.length > 0, bottom.length > 0, top, bottom);
+  }
+
+  /** The list goes to `top` from where it is drawn, a step in progress included, with the light. The scroll is there at
+   *  once, whatever frames the page has, and what slides back to it is only drawn. */
+  function slideTo(element: HTMLElement, moving: HTMLElement, top: number, drawnAt: number) {
+    const none = (fade: Fade, shown: boolean): Fade => (shown ? fade : { ...fade, length: 0 });
+    const from: Ends = { top: none(topEnd, more.above), bottom: none(bottomEnd, more.below) };
+    endStep();
+    element.scrollTop = top;
+    const slide = moving.animate([{ transform: `translateY(${element.scrollTop - drawnAt}px)` }, { transform: "translateY(0)" }], {
+      duration: LINE_STEP.durationS * 1_000,
+      easing: LINE_STEP.css,
+    });
+    step = { slide, frame: 0, from, to: from };
+    stepping = true;
+    slide.onfinish = () => {
+      if (step?.slide !== slide) return;
+      endStep();
+      readEdges();
+    };
+    const onFrame = () => {
+      if (step?.slide !== slide) return;
+      stepFades();
+      step.frame = requestAnimationFrame(onFrame);
+    };
+    step.frame = requestAnimationFrame(onFrame);
+  }
+
+  /** The list is drawn where it is scrolled to. */
+  function endStep() {
+    if (step === null) return;
+    const { slide, frame } = step;
+    step = null;
+    stepping = false;
+    clipLast = null;
+    cancelAnimationFrame(frame);
+    slide.cancel();
+  }
+
+  /** The person's own scroll: it goes on from where the list is drawn. */
+  function byHand() {
+    manualScrollAt = Date.now();
+    if (step === null || scroller === null) return;
+    const drawnAt = scroller.scrollTop - slid();
+    endStep();
+    scroller.scrollTop = drawnAt;
+    readEdges();
+  }
+
+  // Before the change of line is drawn: whether playing brought it. A seek, a window nobody sees and reduced motion
+  // go there at once, list and light alike.
+  let heard: Heard | null = null;
+  let lit: string | null | undefined;
+  $effect.pre(() => {
+    const now = { positionMs, at: Date.now() };
+    const id = currentLineId;
+    untrack(() => {
+      if (id !== lit) {
+        slides = lit !== undefined && playedOn(heard, now) && !document.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+        light = slides ? LINE_STEP.durationS : 0;
+        lit = id;
+      }
+      heard = now;
+    });
+  });
+
+  // Out of sight a step has no frames to end with.
+  $effect(() => {
+    const onHidden = () => {
+      if (!document.hidden || step === null) return;
+      endStep();
+      readEdges();
+    };
+    document.addEventListener("visibilitychange", onHidden);
+    return () => {
+      document.removeEventListener("visibilitychange", onHidden);
+      endStep();
+    };
+  });
 
   // `font-display: block` keeps the system font's metrics until Inter arrives, and the lines wrap again when
   // it does: the follow runs once more then, or the current line would rest where the old wrap put it.
@@ -315,7 +448,9 @@
   // The current line at the anchor; with none, the top, again whenever the scroller's size or the lines'
   // wrap changes (the width rewraps the lines even at the same type). `tick()`, never `requestAnimationFrame`, which
   // stops in a hidden window (measured live 2026-09-06: the lyrics stayed on the first line). The scroll is
-  // computed, not `scrollIntoView`, so the anchor can be any fraction and nothing outside scrolls.
+  // computed, not `scrollIntoView`, so the anchor can be any fraction and nothing outside scrolls. Only a line
+  // brought by playing, in lyrics laid out as they were, slides there (`slideTo`); anything else is there at once.
+  let followed: { id: string | null; layout: string } | null = null;
   $effect(() => {
     const id = currentIndex === null ? null : lines[currentIndex].id;
     void linePx;
@@ -346,7 +481,19 @@
         }
       }
       const row = id === null ? null : element.querySelector<HTMLElement>(`[data-line="${CSS.escape(id)}"]`);
-      element.scrollTop = anchorScrollTop(row, rest, element.clientHeight, clearTop, anchorEdge, over);
+      const top = anchorScrollTop(row, rest, element.clientHeight, clearTop, anchorEdge, over);
+      const layout = [lines.length, lines[0]?.text, linePx, viewWidth, viewHeight, rest, lead, fontsLoaded].join();
+      const stepsOn = followed !== null && followed.layout === layout && followed.id !== id;
+      const settled = followed?.layout === layout && followed.id === id && Math.abs(element.scrollTop - top) < 1;
+      followed = { id, layout };
+      const drawnAt = element.scrollTop - slid();
+      // Either way: the clock put right, or the audio sync, may take the line back.
+      const away = Math.abs(top - drawnAt);
+      if (stepsOn && slides && list !== null && away >= 1 && away <= element.clientHeight) slideTo(element, list, top, drawnAt);
+      else if (!settled) {
+        endStep();
+        element.scrollTop = top;
+      }
       readEdges();
     });
     return () => {
@@ -386,8 +533,8 @@
     bind:this={scroller}
     bind:clientHeight={viewHeight}
     bind:clientWidth={viewWidth}
-    onwheel={() => (manualScrollAt = Date.now())}
-    ontouchmove={() => (manualScrollAt = Date.now())}
+    onwheel={byHand}
+    ontouchmove={byHand}
     onscroll={readEdges}
     style:margin-top="{band - over}px"
     style:margin-bottom="{end}px"
@@ -396,10 +543,12 @@
     style:font-weight={LYRICS.weight}
     style:letter-spacing={LYRICS.tracking}
     style:line-height={LYRICS.lineHeight}
-    style:gap="{LYRICS.gapEm}em"
     style:text-shadow={shadow ?? undefined}
+    style:--light="{light}s"
+    style:--curve={LINE_STEP.css}
     style:mask-image={mask}
     style:-webkit-mask-image={mask}
+    data-stepping={stepping ? "true" : undefined}
     data-edge={edge}
     data-fade-top={fadeTop}
     data-fade-bottom={fadeBottom}
@@ -412,87 +561,90 @@
     data-anchor-edge={anchorEdge}
     data-tauri-drag-region={dragRegion(false)}
   >
-    <!-- Only timed lyrics have the blank (a flex gap would still part an empty one from the first line). -->
-    {#if synced}<div class="ll__space" style:height="{lead}px" aria-hidden="true" data-tauri-drag-region={dragRegion(false)}></div>{/if}
-    {#each lines as line, index (line.id)}
-      {@const look = lineLook(index, currentIndex, synced, backdrop)}
-      {@const auxShown = auxLook(look)}
-      {@const words = line.words ?? []}
-      {@const seekable = onSeekLine !== undefined && line.timestampMs != null}
-      {@const auxLines = aux?.[line.id] ?? []}
-      {@const kind = line.isInstrumental ? "instrumental" : words.length > 0 ? "words" : "text"}
-      <!-- `data-tauri-drag-region` only when the line does not seek: the bare attribute is "direct click"
-           in Tauri, so a seekable line keeping it would drag the window and swallow the tap. -->
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex: the line only takes a tabindex when it is role=button (seekable) -->
-      <div
-        class="line"
-        class:is-seekable={seekable}
-        dir="auto"
-        data-line={line.id}
-        data-active={look.role === "current" ? "true" : "false"}
-        data-cut={cut.has(line.id) ? "true" : undefined}
-        data-clip-top={clipAbove?.id === line.id ? clipAbove.px : undefined}
-        data-contrast={lineMark(look.role, kind)}
-        data-content
-        style:--dim={line.isInstrumental ? 1 : look.opacity}
-        style:opacity={line.isInstrumental ? look.opacity : undefined}
-        style:filter={look.blurPx ? `blur(${look.blurPx}px)` : undefined}
-        style:clip-path={clipAbove?.id === line.id ? `inset(${clipAbove.px}px -100vmax -100vmax -100vmax)` : undefined}
-        style:padding-inline-start={indent ? `${indent}px` : undefined}
-        data-tauri-drag-region={dragRegion(seekable)}
-        role={seekable ? "button" : undefined}
-        tabindex={seekable ? -1 : undefined}
-        aria-label={seekable && !line.isInstrumental ? `${t("goToLine")}: ${line.text}` : undefined}
-        onclick={() => seekable && seek(line)}
-        onkeydown={(event) => {
-          if (seekable && (event.key === "Enter" || event.key === " ")) {
-            event.preventDefault();
-            seek(line);
-          }
-        }}
-      >
-        {#if line.isInstrumental}
-          <!-- The dots take the text's place, in the same row of the list: that is how they share the
-               look and the scroll with no parallel path. The gap's end comes from the AUGMENTED list. -->
-          <InstrumentalDots
-            startMs={line.timestampMs ?? 0}
-            endsAtMs={instrumentalEndsAtMs(lines, index)}
-            positionMs={lyricTimeMs}
-            size={INSTRUMENTAL_LYRIC_DOTS.size}
-            gap={INSTRUMENTAL_LYRIC_DOTS.gap}
-            track={INSTRUMENTAL_LYRIC_DOTS.track}
-          />
-        {:else if words.length > 0}
-          <!-- Karaoke: marked by colour only (anything that changes the advance width reflows the line), its
-               tone's alpha times the line's (`--dim`). The joiner is inside each piece, so the spans stay
-               glued. Each span keeps the drag region: a bare text node is no event target, and wrapping
-               words would otherwise kill the drag. -->
-          {#each wordPieces(words, look.role === "current" ? activeWord : null, lineRole(index, currentIndex, synced)) as piece, wordIndex (wordIndex)}<span
-              class="line__word"
-              style:--tone={WORD_TONE_ALPHAS[piece.tone]}
-              data-contrast={wordMark(look.role, piece.tone)}
-              data-tauri-drag-region={dragRegion(seekable)}>{piece.text}</span
-            >{/each}
-        {:else}
-          {line.text}
-        {/if}
-        {#each auxLines as text, auxIndex (auxIndex)}
-          <!-- Inside the line, whose alpha (`--dim`) it takes: its own is the ratio, so it shows at `auxLook`'s. -->
-          <span
-            class="line__aux"
-            data-aux
-            data-cut={auxKept?.id === line.id && auxIndex >= auxKept.count ? "true" : undefined}
-            data-contrast={auxShown.role}
-            data-content
-            style:font-size="{auxShown.sizeRatio}em"
-            style:font-weight={auxShown.weight}
-            style:--aux={auxShown.opacity / look.opacity}
-            data-tauri-drag-region={dragRegion(seekable)}>{text}</span
-          >
-        {/each}
-      </div>
-    {/each}
-    {#if synced}<div class="ll__space" style:height="{trail}px" aria-hidden="true" data-tauri-drag-region={dragRegion(false)}></div>{/if}
+    <div class="ll__list" bind:this={list} style:gap="{LYRICS.gapEm}em" data-tauri-drag-region={dragRegion(false)}>
+      <!-- Only timed lyrics have the blank (a flex gap would still part an empty one from the first line). -->
+      {#if synced}<div class="ll__space" style:height="{lead}px" aria-hidden="true" data-tauri-drag-region={dragRegion(false)}></div>{/if}
+      {#each lines as line, index (line.id)}
+        {@const look = lineLook(index, currentIndex, synced, backdrop)}
+        {@const auxShown = auxLook(look)}
+        {@const words = line.words ?? []}
+        {@const seekable = onSeekLine !== undefined && line.timestampMs != null}
+        {@const auxLines = aux?.[line.id] ?? []}
+        {@const clip = clipOf(line.id)}
+        {@const kind = line.isInstrumental ? "instrumental" : words.length > 0 ? "words" : "text"}
+        <!-- `data-tauri-drag-region` only when the line does not seek: the bare attribute is "direct click"
+             in Tauri, so a seekable line keeping it would drag the window and swallow the tap. -->
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex: the line only takes a tabindex when it is role=button (seekable) -->
+        <div
+          class="line"
+          class:is-seekable={seekable}
+          dir="auto"
+          data-line={line.id}
+          data-active={look.role === "current" ? "true" : "false"}
+          data-cut={cut.has(line.id) ? "true" : undefined}
+          data-clip-top={clip || undefined}
+          data-contrast={lineMark(look.role, kind)}
+          data-content
+          style:--dim={line.isInstrumental ? 1 : look.opacity}
+          style:opacity={line.isInstrumental ? look.opacity : undefined}
+          style:filter={look.blurPx ? `blur(${look.blurPx}px)` : undefined}
+          style:clip-path={clip !== null ? `inset(${clip + UNDER_ROW}px -100vmax -100vmax -100vmax)` : currentIndex !== null && (index === currentIndex || index === currentIndex - 1) ? UNCLIPPED : undefined}
+          style:padding-inline-start={indent ? `${indent}px` : undefined}
+          data-tauri-drag-region={dragRegion(seekable)}
+          role={seekable ? "button" : undefined}
+          tabindex={seekable ? -1 : undefined}
+          aria-label={seekable && !line.isInstrumental ? `${t("goToLine")}: ${line.text}` : undefined}
+          onclick={() => seekable && seek(line)}
+          onkeydown={(event) => {
+            if (seekable && (event.key === "Enter" || event.key === " ")) {
+              event.preventDefault();
+              seek(line);
+            }
+          }}
+        >
+          {#if line.isInstrumental}
+            <!-- The dots take the text's place, in the same row of the list: that is how they share the
+                 look and the scroll with no parallel path. The gap's end comes from the AUGMENTED list. -->
+            <InstrumentalDots
+              startMs={line.timestampMs ?? 0}
+              endsAtMs={instrumentalEndsAtMs(lines, index)}
+              positionMs={lyricTimeMs}
+              size={INSTRUMENTAL_LYRIC_DOTS.size}
+              gap={INSTRUMENTAL_LYRIC_DOTS.gap}
+              track={INSTRUMENTAL_LYRIC_DOTS.track}
+            />
+          {:else if words.length > 0}
+            <!-- Karaoke: marked by colour only (anything that changes the advance width reflows the line), its
+                 tone's alpha times the line's (`--dim`). The joiner is inside each piece, so the spans stay
+                 glued. Each span keeps the drag region: a bare text node is no event target, and wrapping
+                 words would otherwise kill the drag. -->
+            {#each wordPieces(words, look.role === "current" ? activeWord : null, lineRole(index, currentIndex, synced)) as piece, wordIndex (wordIndex)}<span
+                class="line__word"
+                style:--tone={WORD_TONE_ALPHAS[piece.tone]}
+                data-contrast={wordMark(look.role, piece.tone)}
+                data-tauri-drag-region={dragRegion(seekable)}>{piece.text}</span
+              >{/each}
+          {:else}
+            {line.text}
+          {/if}
+          {#each auxLines as text, auxIndex (auxIndex)}
+            <!-- Inside the line, whose alpha (`--dim`) it takes: its own is the ratio, so it shows at `auxLook`'s. -->
+            <span
+              class="line__aux"
+              data-aux
+              data-cut={auxKept?.id === line.id && auxIndex >= auxKept.count ? "true" : undefined}
+              data-contrast={auxShown.role}
+              data-content
+              style:font-size="{auxShown.sizeRatio}em"
+              style:font-weight={auxShown.weight}
+              style:--aux={auxShown.opacity / look.opacity}
+              data-tauri-drag-region={dragRegion(seekable)}>{text}</span
+            >
+          {/each}
+        </div>
+      {/each}
+      {#if synced}<div class="ll__space" style:height="{trail}px" aria-hidden="true" data-tauri-drag-region={dragRegion(false)}></div>{/if}
+    </div>
   </div>
 </div>
 
@@ -522,6 +674,11 @@
   .ll__scroller::-webkit-scrollbar {
     display: none;
   }
+  .ll__list {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+  }
   .ll__space {
     flex: none;
   }
@@ -532,9 +689,19 @@
     overflow-wrap: anywhere;
     color: rgba(255, 255, 255, var(--dim));
     transition:
-      --dim 0.25s ease-out,
-      opacity 0.25s ease-out,
-      filter 0.25s ease-out;
+      --dim var(--light) var(--curve),
+      opacity var(--light) var(--curve),
+      filter var(--light) var(--curve);
+  }
+  /* During a step what an edge hides goes with the light, and what it lets go comes with it; the line above's clip
+     closes on the rows that leave. At any other time (a scroll by hand, a resize) an edge cuts at once. */
+  [data-stepping] .line {
+    transition:
+      --dim var(--light) var(--curve),
+      opacity var(--light) var(--curve),
+      filter var(--light) var(--curve),
+      clip-path var(--light) var(--curve),
+      visibility var(--light) var(--curve);
   }
   .line__word {
     color: rgba(255, 255, 255, calc(var(--dim) * var(--tone)));
@@ -545,6 +712,9 @@
   .line[data-cut],
   .line__aux[data-cut] {
     visibility: hidden;
+  }
+  .line[data-cut] {
+    opacity: 0 !important;
   }
   .line.is-seekable {
     cursor: pointer;
@@ -559,10 +729,5 @@
     margin-top: 0.2em;
     line-height: 1.25;
     letter-spacing: 0;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .line {
-      transition: none;
-    }
   }
 </style>
