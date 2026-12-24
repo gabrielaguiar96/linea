@@ -3,7 +3,6 @@ import { DEFAULT_LYRIC_TEXT_SCALE, lyricTextScale } from "./design";
 import { COLUMN_ANCHOR } from "./playingLayout";
 import {
   BACKDROP,
-  FADE,
   SHARP_BACKDROP,
   auxLook,
   backdropFilter,
@@ -13,8 +12,8 @@ import {
   cutLines,
   fadeAlpha,
   fadeMask,
-  lineAbove,
   openEnd,
+  openHead,
   lineLook,
   lineMark,
   lyricFade,
@@ -188,52 +187,6 @@ describe("the backdrop by surface", () => {
     expect(columnBottom(column(2, 0, 2, 2), { top: 230, height: 355 }, 71, 1)).toBeNull();
   });
 
-  test("the_line_above_shows_the_rows_that_fit_and_the_top_fade_never_wipes_it", () => {
-    // Beside the video at 960 x 600 (the owner's window): the lyrics at 29.9 px, 35.3 a row, 16.4 between
-    // lines, the current line's top 2.75 em (82.2 px) under the scroller's top, the default top fade 18.
-    const ROW = 35.3;
-    const GAP = 16.4;
-    const view = { top: 0, height: 370 };
-    /** The line above a current line whose top is at `currentTop`: `rows` rows, then `aux` aux rows (27.2 px, 5 apart). */
-    const above = (currentTop: number, rows: number, aux = 0) => {
-      const bottom = currentTop - GAP;
-      const auxHeight = aux ? 5 + aux * 31.3 - 4.1 : 0;
-      const top = bottom - auxHeight - rows * ROW;
-      return [
-        ...Array.from({ length: rows }, (_, i) => ({ top: top + i * ROW, height: ROW })),
-        ...Array.from({ length: aux }, (_, i) => ({ top: top + rows * ROW + 5 + i * 31.3, height: 27.2, aux: true })),
-      ];
-    };
-    // One row: whole under the fade, nothing hidden.
-    expect(lineAbove(above(82.2, 1), view, 18)).toEqual({ top: 18, cut: null });
-    // Two and three rows (the owner's screenshot, the Mac CI's capture): the rows across the top go whole,
-    // from where the last row starts; the last row shows, clear of the fade.
-    const two = above(82.2, 2);
-    expect(lineAbove(two, view, 18)).toEqual({ top: 18, cut: two[1].top });
-    const three = above(82.2, 3);
-    expect(lineAbove(three, view, 18)).toEqual({ top: 18, cut: three[2].top });
-    expect(three[2].top).toBeGreaterThanOrEqual(18);
-    // A line above that starts inside the default fade (the column's, 71, over a six-row current line held
-    // at it): whole, and the fade ends where it starts (within `NEXT_SLACK`), so it keeps its alpha.
-    const held = above(71, 1);
-    const shortened = lineAbove(held, view, 71);
-    expect(shortened).toEqual({ top: Math.floor(held[0].top + NEXT_SLACK), cut: null });
-    expect(fadeAlpha(held[0].top + NEXT_SLACK, shortened === "gone" ? 0 : shortened.top, FADE.shape)).toBe(1);
-    // Its aux rows stay under the rows kept; with its own text all above the top (the column's
-    // `playing-aux`), its aux rows that fit show, its last rows, the text clipped whole.
-    const withAux = above(253 - 90, 1, 2);
-    expect(lineAbove(withAux, view, 71)).toEqual({ top: Math.min(71, Math.floor(withAux[0].top + NEXT_SLACK)), cut: null });
-    const auxOnly = above(100, 1, 2);
-    expect(auxOnly[0].top).toBeLessThan(0);
-    expect(lineAbove(auxOnly, view, 71)).toEqual({ top: Math.floor(auxOnly[1].top + NEXT_SLACK), cut: auxOnly[1].top });
-    // With no room above the current line, nothing of it starts inside: it goes whole.
-    expect(lineAbove(above(10, 1, 2), view, 71)).toBe("gone");
-    const twoWithAux = above(82.2 + 2 * 31.3, 2, 2);
-    expect(lineAbove(twoWithAux, view, 18)).toEqual({ top: 18, cut: twoWithAux[1].top });
-    // Scrolled: the same rows in the view's coordinates.
-    expect(lineAbove(two.map((row) => ({ ...row, top: row.top + 400 })), { top: 400, height: 370 }, 18)).toEqual({ top: 18, cut: two[1].top + 400 });
-  });
-
   test("a_switch_back_mid_fade_reverses_from_the_mix_on_screen", () => {
     const settled = { shown: "sharp" as const, fade: null, armed: true };
     const widened = switchLook(settled, "blurred", 180, false);
@@ -328,18 +281,40 @@ describe("the open ends of the lyrics", () => {
     }
   });
 
-  test("the_top_melts_by_the_same_shape", () => {
+  /** The most the mask changes from one pixel to the next, from the edge on. */
+  const steepest = ({ length, shape }: ReturnType<typeof openHead>, from = 0) =>
+    Math.max(...Array.from({ length: Math.ceil(length) + 1 }, (_, y) => (y < from ? 0 : fadeAlpha(y + 1, length, shape) - fadeAlpha(y, length, shape))));
+
+  test("the_top_melts_by_the_same_shape_on_every_surface", () => {
     // The owner's window, 960 x 480: the line above starts 58 px under the bar, the one before it 9.6 px. Nothing
     // crosses the top, so the farther one melts there as the last one does at the foot, and the nearer one never does.
-    const { length, shape } = openEnd(0, 66, LINE, 58 + NEXT_SLACK);
-    expect({ length, shape }).toEqual(openEnd(0, 66, LINE));
-    expect(fadeAlpha(9.6 + LINE, length, shape)).toBeGreaterThan(0.7);
-    expect(fadeAlpha(58, length, shape)).toBe(1);
-    // A row across the top is not drawn, and neither is a line it belongs to cut: only that row goes.
-    const crossed = openEnd(12, 66, LINE, 12 + 15.4 + LINE + 15.4);
-    const lines = [[{ top: 12 - LINE, height: LINE }], [{ top: 27.4, height: LINE }]];
+    const free = { crossing: 0, melts: 0, above: 58, current: 58 + LINE + 15.4 };
+    expect(openHead(free, LINE, 400)).toEqual({ length: 57, shape: { clear: 0, power: 1 } });
+    // A row across the top is not drawn, not even a crumb, and the line above, which fits, is whole.
+    const crossed = openHead({ crossing: 12, melts: 0, above: 27.4, current: 27.4 + LINE + 15.4 }, LINE, 400);
     expect(fadeAlpha(12, crossed.length, crossed.shape)).toBe(0);
-    expect(cutLines(lines, { top: 0, height: 300 }, { top: crossed.length, bottom: 0, ...crossed.shape }, null)).toEqual([]);
+    expect(fadeAlpha(27.4 + NEXT_SLACK, crossed.length, crossed.shape)).toBe(1);
+    // The column at 600 x 600 (47 px a row, the line above 70 px down): the two rows over it melt evenly, nothing cut.
+    const column = openHead({ crossing: 0, melts: 0, above: 70, current: 140 }, 47.2, 304);
+    expect(column).toEqual({ length: 72, shape: { clear: 0, power: 1 } });
+    expect(steepest(column)).toBeLessThan(0.02);
+  });
+
+  test("a_long_line_above_melts_by_its_own_rows", () => {
+    // Its second-to-last row crosses the top: gone, crumb and all, and the last one rises over its own height.
+    const { length, shape } = openHead({ crossing: 20, melts: LINE, above: 20, current: 20 + LINE + 15.4 }, LINE, 400);
+    expect(fadeAlpha(21, length, shape)).toBe(0);
+    expect(fadeAlpha(20 + LINE / 2, length, shape)).toBeCloseTo(0.44, 1);
+    expect(length).toBeGreaterThanOrEqual(Math.floor(20 + LINE));
+    expect(steepest({ length, shape })).toBeLessThan(0.05);
+    // The current line right under it never melts.
+    expect(openHead({ crossing: 20, melts: LINE, above: 20, current: 40 }, LINE, 400).length).toBe(40);
+    expect(openHead({ crossing: 0, melts: 0, above: Infinity, current: 0 }, LINE, 400)).toEqual({ length: 0, shape: { clear: 0, power: 1 } });
+  });
+
+  test("scrolled_by_hand_every_row_rises_from_the_very_edge", () => {
+    expect(openHead(null, LINE, 400)).toEqual({ length: 58, shape: { clear: 0, power: 1 } });
+    expect(openHead(null, LINE, 60).length).toBe(30);
   });
 
   test("the_pills_band_is_never_drawn_and_the_fade_starts_under_it", () => {
@@ -376,28 +351,28 @@ describe("the open ends of the lyrics", () => {
 
 describe("a line the fade cannot soften", () => {
   // `youtube-min`: 104 px of scroller, 24 px type (line box 28.32, gap 13.2), the current line at the
-  // middle, 10 px fades (6 px clear). The previous line ends 24.6 px under the top, the next starts 24.6 px
-  // over the bottom: each would show 18 px of glyphs past the clear zone, cut where the scroller ends.
+  // middle, 10 px fades (6 px clear). The next line starts 24.6 px over the bottom: it would show 18 px of glyphs
+  // past the clear zone, cut where the scroller ends. The one before it melts at the top (`openHead`).
   const fade = { ...lyricFade(24, 104, 0.5) };
   const L = 24 * 1.18;
   const P = L + 24 * 0.55;
   const lines = [0, 1, 2, 3, 4].map((i) => [{ top: 200 + i * P, height: L }]);
   const view = { top: 200 + 2 * P + L / 2 - 52, height: 104 };
 
-  test("the_youtube_min_neighbours_across_the_edges_are_hidden", () => {
+  test("the_youtube_min_next_line_across_the_bottom_is_hidden", () => {
     expect(fade).toMatchObject({ top: 10, bottom: 10 });
-    expect(cutLines(lines, view, fade, 2)).toEqual([1, 3]);
+    expect(cutLines(lines, view, fade, 2)).toEqual([3]);
   });
 
   test("a_line_across_an_edge_only_inside_the_clear_zone_stays", () => {
     // A 50 px fade is clear for 30: 24.6 px of the neighbour sit inside it, drawn as nothing.
     expect(cutLines(lines, view, { ...fade, top: 50, bottom: 50 }, 2)).toEqual([]);
     // 41 px of fade: 24.6 clear, short of the 1.5 px the gallery's tolerance needs. Hidden.
-    expect(cutLines(lines, view, { ...fade, top: 41, bottom: 41 }, 2)).toEqual([1, 3]);
+    expect(cutLines(lines, view, { ...fade, top: 41, bottom: 41 }, 2)).toEqual([3]);
   });
 
   test("an_edge_with_no_fade_hides_any_line_across_it_and_a_whole_line_is_never_hidden", () => {
-    expect(cutLines(lines, view, { ...fade, top: 0, bottom: 0 }, 2)).toEqual([1, 3]);
+    expect(cutLines(lines, view, { ...fade, top: 0, bottom: 0 }, 2)).toEqual([3]);
     // The first line flush with the top of a scroller that has not scrolled: whole.
     expect(cutLines(lines, { top: 200, height: 104 }, { ...fade, top: 0, bottom: 0 }, null)).toEqual([2]);
   });

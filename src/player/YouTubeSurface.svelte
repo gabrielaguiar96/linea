@@ -68,6 +68,8 @@
       cause: NoLyricsCause;
       /** The pill over the lyrics (`cuedSyncPill`, App's, drawn by `syncPillKind`), or `null`. */
       pill: { text: string; kind: "working" | "done" | "plain"; label?: string | null; percent?: number | null } | null;
+      /** `LyricLines`' `seeks`. */
+      seeks?: number;
     };
     /** The track's length, for the strip's progress. */
     durationMs: number;

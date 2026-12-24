@@ -207,7 +207,6 @@ export type LyricsRead = {
     id: string;
     active: boolean;
     drawn: boolean;
-    clip: number | null;
     y: number;
     height: number;
     rows: { y: number; height: number }[];
@@ -217,13 +216,12 @@ export type LyricsRead = {
 
 /**
  * The line above the current one never vanishes (spec 5.1; the owner's, 2026-12-17), on every lyrics
- * scroller with a current line and a line before it: every row of it (its own text's and its aux rows, its
- * last ones) that lies whole between the scroller's top and the current line is drawn (the line not hidden,
- * the row not under its clip), and the first of them starts clear of the top fade drawn (within `NEXT_SLACK`
- * and the text rect's pixel), so its ink shows at its ladder's alpha. A row across the scroller's top is
- * `hardCuts`' to judge (clipped, or melted inside the clear zone). With `rows`, the line above's own text
- * must wrap to that many rows (the fixture's case: one, two or three), and some of it must show. Nothing to
- * say without a scroller or a line above, unless `rows` asks for one.
+ * scroller with a current line and a line before it: it is drawn when any row of it (its own text's and its aux rows,
+ * its last ones) lies whole between the scroller's top and the current line, and only the fade ends it. When it fits, the
+ * fade ends where it starts (within `NEXT_SLACK` and the text rect's pixel), so its ink shows at its ladder's alpha; when
+ * a row of its own crosses the top, the first one under it melts, and the fade ends where that one does (`openHead`).
+ * With `rows`, the line above's own text must wrap to that many rows (the fixture's case: one, two or three), and some
+ * of it must show. Nothing to say without a scroller or a line above, unless `rows` asks for one.
  */
 export function aboveLineFailures(read: LyricsRead, rows?: number): string[] {
   const want = rows === undefined ? [] : [`line above: none to read (want one on ${rows} rows)`];
@@ -239,11 +237,11 @@ export function aboveLineFailures(read: LyricsRead, rows?: number): string[] {
   const fits = all.filter((row) => row.y >= scroller.y - CUT_TOLERANCE && row.y + row.height <= current.y + CUT_TOLERANCE);
   if (fits.length === 0) return rows === undefined ? out : [...out, "line above: no row of it fits above the current line"];
   if (!above.drawn) return [...out, `line above: hidden whole, though ${fits.length} of its rows fit above the current line`];
-  const shown = fits.filter((row) => above.clip === null || row.y >= above.clip - CUT_TOLERANCE);
-  if (shown.length < fits.length) out.push(`line above: ${fits.length - shown.length} of its rows that fit are clipped`);
-  const first = shown[0];
-  if (first !== undefined && first.y - scroller.y + NEXT_SLACK + CUT_TOLERANCE < scroller.fadeTop) {
-    out.push(`line above: its first row starts ${round(scroller.fadeTop - (first.y - scroller.y))} px inside the top fade (want it clear)`);
+  const [first] = fits;
+  const crossed = all.some((row) => row.y < scroller.y - CUT_TOLERANCE && row.y + row.height > scroller.y + CUT_TOLERANCE);
+  const ends = first.y - scroller.y + (crossed ? first.height : 0);
+  if (ends + NEXT_SLACK + CUT_TOLERANCE < scroller.fadeTop) {
+    out.push(`line above: the top fade ends ${round(scroller.fadeTop - ends)} px ${crossed ? "under its first row" : "inside its first row (want it clear)"}`);
   }
   return out;
 }
@@ -264,7 +262,7 @@ export function topGapFailures(read: LyricsRead): string[] {
   const shown = lines
     .slice(0, at + 1)
     .filter((line) => line.drawn)
-    .flatMap((line) => line.rows.filter((row) => (line.clip === null || row.y >= line.clip - CUT_TOLERANCE) && row.y >= scroller.y - CUT_TOLERANCE && ink(row)));
+    .flatMap((line) => line.rows.filter((row) => row.y >= scroller.y - CUT_TOLERANCE && ink(row)));
   const gap = Math.min(...shown.map((row) => row.y)) - top;
   const most = (first.height * (LYRICS.lineHeight + LYRICS.gapEm)) / LYRICS.lineHeight + CUT_TOLERANCE;
   return gap > most ? [`lines above: ${round(gap)} px empty over the first one that shows (at most ${round(most)})`] : [];

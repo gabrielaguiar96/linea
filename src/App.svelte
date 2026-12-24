@@ -147,6 +147,8 @@
   /** The lines' auxiliary lines (the romanization and the translation, plan 6): only the gallery's for now. */
   const aux = $derived(fixture?.aux ?? null);
 
+  /** The person's own jumps in this window: the lyrics go straight to where one lands (`LyricLines`). */
+  let seeks = $state(0);
   /** Bumped at every action: a refusal only clears the holds of the action it answers. */
   let actionGeneration = 0;
   function clearHolds() {
@@ -160,6 +162,7 @@
     const request = toControl(action, playing);
     if (request.action === "play" || request.action === "pause") playHold = armHold(request.action === "play");
     if (request.action === "seek" && request.positionMs !== undefined) {
+      seeks++;
       seekHold = armHold(request.positionMs);
       seekShownAt = { positionMs: request.positionMs, atMs: Date.now() };
     }
@@ -493,6 +496,7 @@
         phase: lyrics.phase,
         cause: lyrics.cause,
         pill: pillShown,
+        seeks,
       }}
       {durationMs}
       isPlaying={fixture?.youtube ? transportPlaying({ videoId: "", player, clock: null }) : playing}
@@ -579,6 +583,7 @@
             />
           {:else}
             <PlayingTwoCol
+              {seeks}
               title={shown.title}
               artist={shown.artist}
               {hasTrack}
