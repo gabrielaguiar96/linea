@@ -46,6 +46,7 @@ describe.skipIf(process.platform !== "linux")("run-linux.sh", () => {
     expect(page({})).toBe("http://127.0.0.1:17999"); // nothing answers there
     expect(page({ LINEA_YTMUSIC_URL: "http://127.0.0.1:17915" })).toBe("http://127.0.0.1:17915");
     expect(page({ LINEA_SYNC_OFFLINE: "0" })).toBe("");
+    expect(page({ LINEA_YT_FAKE: "1" })).toBe(""); // a player of its own, with no such page
   });
 
   test("the_apps_whole_log_is_kept_when_the_run_fails_or_is_asked_to", () => {
