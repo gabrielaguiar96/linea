@@ -65,7 +65,11 @@ fn container(bytes: &[u8]) -> Option<Container> {
 /// Decodes a downloaded file to 16 kHz mono: Opus in WebM (format 251) or AAC in MP4/M4A (format
 /// 140). Anything else, or a file that does not decode, is a typed error.
 pub fn decode(path: &Path) -> Result<Pcm16k, AudioError> {
-    let bytes = std::fs::read(path)?;
+    decode_bytes(std::fs::read(path)?)
+}
+
+/// As [`decode`], of bytes already in memory (SPIKE: docs/spikes/ytmusic/audio-da-pagina.md).
+pub fn decode_bytes(bytes: Vec<u8>) -> Result<Pcm16k, AudioError> {
     match container(&bytes) {
         Some(Container::WebM) => decode_webm(bytes),
         Some(Container::Mp4) => decode_mp4(bytes),

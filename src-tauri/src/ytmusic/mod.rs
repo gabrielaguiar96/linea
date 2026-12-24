@@ -204,7 +204,14 @@ impl Worker {
         }
         let window = self.app.get_window("main").ok_or(tauri::Error::WindowNotFound)?;
         let engine = self.engine.clone();
-        let builder = WebviewBuilder::new(LABEL, WebviewUrl::External(home))
+        let builder = WebviewBuilder::new(LABEL, WebviewUrl::External(home));
+        // SPIKE (docs/spikes/ytmusic/audio-da-pagina.md), never to be merged: a script of the spike's own, before Linea's.
+        #[cfg(feature = "control")]
+        let builder = match std::env::var("LINEA_SPIKE_PAGE_SCRIPT").ok().and_then(|path| std::fs::read_to_string(path).ok()) {
+            Some(script) => builder.initialization_script(script),
+            None => builder,
+        };
+        let builder = builder
             .initialization_script(format!("window.__LINEA_ORIGIN = {};\n{SCRIPT}", Value::from(self.site.origin.as_str())))
             .transparent(true)
             // The person may be typing in Linea's search.

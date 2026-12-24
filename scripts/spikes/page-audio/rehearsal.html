@@ -1,0 +1,86 @@
+<!doctype html>
+<!-- SPIKE: a page with a real MediaSource and no YouTube, that misbehaves in the ways the spike has to tell apart. -->
+<meta charset="utf-8"><title>rehearsal</title>
+<ytmusic-app></ytmusic-app>
+<div id="movie_player" class="html5-video-player"><div class="html5-video-container"><video></video></div></div>
+<script>
+"use strict";
+const root = document.getElementById("movie_player");
+const video = root.querySelector("video");
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const files = new Map();
+const file = async (name) => {
+  if (!files.has(name)) files.set(name, fetch(`/media/${name}`).then(async (r) => ({ bytes: new Uint8Array(await r.arrayBuffer()), cuts: JSON.parse(r.headers.get("x-cuts")) })));
+  return files.get(name);
+};
+const open = (attach, Type = MediaSource) => new Promise((done) => {
+  const source = new Type();
+  source.addEventListener("sourceopen", () => done(source), { once: true });
+  attach.src = URL.createObjectURL(source);
+});
+const put = (sb, bytes) => new Promise((done) => { sb.addEventListener("updateend", done, { once: true }); sb.appendBuffer(bytes); });
+/** The clusters between two seconds, after the start when `withStart`, in pieces that cut wherever they fall. */
+const feed = async (sb, name, from, to, withStart, piece = 10_007) => {
+  const { bytes, cuts } = await file(name);
+  const inside = cuts.clusters.filter((c) => c.atS >= from && c.atS < to);
+  if (withStart) await put(sb, bytes.subarray(0, cuts.start));
+  const [a, b] = [inside[0].from, inside.at(-1).to];
+  for (let i = a; i < b; i += piece) await put(sb, bytes.subarray(i, Math.min(b, i + piece))), await wait(5);
+};
+const WEBM = 'audio/webm; codecs="opus"';
+const plays = {
+  async "rehearsal-1"(source) { const sb = source.addSourceBuffer(WEBM); await feed(sb, "a", 0, 99, true); source.endOfStream(); },
+  async "rehearsal-2"(source) {
+    const sb = source.addSourceBuffer(WEBM);
+    await feed(sb, "a", 0, 10, true);
+    const { bytes, cuts } = await file("a");
+    await put(sb, bytes.subarray(cuts.clusters[4].from, cuts.clusters[4].from + 5000)); // half a cluster, dropped
+    sb.abort();
+    await feed(sb, "a", 30, 45, true);
+    await feed(sb, "a", 5, 30, true);
+  },
+  async "rehearsal-3"(source) { const sb = source.addSourceBuffer(WEBM); await feed(sb, "a", 0, 20, true); await feed(sb, "low", 20, 99, true); },
+  async "rehearsal-4"(source) {
+    const other = await open(document.createElement("video")); // the next song, ahead of its turn
+    await feed(other.addSourceBuffer(WEBM), "low", 0, 20, true);
+    const sb = source.addSourceBuffer(WEBM);
+    await feed(sb, "ad", 0, 10, true);
+    sb.timestampOffset = 10;
+    await feed(sb, "a", 0, 99, true);
+    try { sb.appendBuffer(null); } catch {} // an error is the page's own
+  },
+  async "rehearsal-5"(source) { const sb = source.addSourceBuffer('audio/mp4; codecs="mp4a.40.2"'); await feed(sb, "aac", 0, 99, true, 50_000); source.endOfStream(); },
+  // Safari's own kind, and the same stream.
+  async "rehearsal-6"(source) { const sb = source.addSourceBuffer(WEBM); await feed(sb, "a", 0, 99, true); source.endOfStream(); },
+};
+/** All of it in a worker, where no script of the document's start runs. */
+const inWorker = () => new Promise((done, fail) => {
+  const code = `onmessage = async ({ data }) => { try {
+    const source = new MediaSource();
+    source.addEventListener("sourceopen", async () => { const sb = source.addSourceBuffer('${WEBM}'); sb.addEventListener("updateend", () => source.endOfStream(), { once: true }); sb.appendBuffer(await (await fetch(data)).arrayBuffer()); });
+    postMessage({ handle: source.handle }, [source.handle]);
+  } catch (error) { postMessage({ error: String(error) }); } }`;
+  const worker = new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+  worker.onmessage = ({ data }) => (data.error ? fail(new Error(data.error)) : ((video.srcObject = data.handle), done()));
+  worker.postMessage(`${location.origin}/media/a`);
+});
+let id = "", state = -1;
+const heard = [];
+const say = (to) => { state = to; for (const f of heard) f(to); };
+video.addEventListener("playing", () => say(1));
+video.addEventListener("ended", () => say(0));
+video.addEventListener("pause", () => video.ended || say(2));
+Object.assign(root, {
+  addEventListener: (name, f) => name === "onStateChange" && heard.push(f),
+  async loadVideoById({ videoId }) { id = videoId; say(3); 
+    if (id === "rehearsal-7") { await inWorker(); return video.play(); }
+    const managed = id === "rehearsal-6";
+    if (managed) video.disableRemotePlayback = true;
+    const source = await open(video, managed ? ManagedMediaSource : MediaSource); video.play(); await plays[id](source); },
+  cueVideoById() {}, unMute() {}, playVideo: () => id && video.play(), pauseVideo: () => video.pause(), stopVideo() { if (id) video.pause(); id = ""; say(5); },
+  seekTo: (s) => (video.currentTime = s),
+  getVideoData: () => ({ video_id: id, title: id, author: "rehearsal" }),
+  getPlayerResponse: () => (id ? { playabilityStatus: { status: "OK" }, videoDetails: { videoId: id, musicVideoType: "MUSIC_VIDEO_TYPE_ATV" } } : null),
+  getPlayerState: () => state, getCurrentTime: () => video.currentTime, getDuration: () => video.duration || 0, getPlaybackRate: () => 1,
+});
+</script>

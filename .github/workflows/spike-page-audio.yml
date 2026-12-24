@@ -1,0 +1,32 @@
+# SPIKE (docs/spikes/ytmusic/audio-da-pagina.md): the rehearsals of scripts/spikes/page-audio on WKWebView and WebView2.
+# No YouTube here. Only on the spike's branch, never merged.
+name: spike-page-audio
+on:
+  push:
+    branches: [spike/audio-da-pagina]
+    paths: [scripts/spikes/page-audio/**, .github/workflows/spike-page-audio.yml]
+jobs:
+  rehearse:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+      - name: ffmpeg
+        shell: bash
+        run: if [ "$RUNNER_OS" = macOS ]; then brew install ffmpeg; else choco install ffmpeg -y --no-progress; fi
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: cargo build -p linea --features control,tauri/custom-protocol
+      - run: cargo build --release -p linea-sync --example page_audio
+      - run: bun scripts/spikes/page-audio/rehearse-ci.ts rehearsals
+        env:
+          LINEA_ALLOW_WINDOWS: "1"
