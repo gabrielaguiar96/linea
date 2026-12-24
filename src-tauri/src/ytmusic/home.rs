@@ -66,6 +66,8 @@ struct Inner {
     came_ms: Option<u64>,
     /// An ask is on its way: one at a time.
     asking: bool,
+    /// Whose Home it is: it goes up as the account changes, and what was asked for before then is not taken.
+    turn: u64,
 }
 
 pub struct Home {
@@ -102,35 +104,54 @@ impl Home {
 
     /// The screen opens, or its person asks again: whether new shelves are to be asked for now. What went wrong before is
     /// said until they come.
-    fn opens(&self, now_ms: u64) -> bool {
+    fn opens(&self, now_ms: u64) -> Option<u64> {
         let mut inner = self.inner();
         let due = inner.state.error.is_some() || inner.came_ms.is_none_or(|came| now_ms.saturating_sub(came) >= STALE_MS);
         if inner.asking || !due {
-            return false;
+            return None;
         }
         inner.asking = true;
-        true
+        Some(inner.turn)
     }
 
-    fn wants_more(&self) -> bool {
+    /// The account may be another: new shelves are due, and none that are on their way count.
+    fn renew(&self) {
+        let mut inner = self.inner();
+        inner.turn += 1;
+        (inner.came_ms, inner.asking) = (None, false);
+    }
+
+    fn wants_more(&self) -> Option<u64> {
         let mut inner = self.inner();
         let wants = !inner.asking && inner.state.fresh && inner.state.more;
         inner.asking |= wants;
-        wants
+        wants.then_some(inner.turn)
     }
 
-    /// Whose page it is. What is there of somebody else goes at once.
-    fn is_of(&self, signed_in: bool) -> bool {
+    /// Whose page it is, to the ask of this `turn`. What is there of somebody else goes at once, from the disk too.
+    fn is_of(&self, turn: u64, signed_in: bool) -> bool {
         let mut inner = self.inner();
-        let another = inner.state.signed_in != signed_in;
+        let another = inner.turn == turn && inner.state.signed_in != signed_in;
         if another {
+            self.unkept();
             inner.state = HomeState { signed_in, ..HomeState::default() };
         }
         another
     }
 
-    fn came(&self, came: Result<Came, &'static str>, now_ms: u64) {
+    fn unkept(&self) {
+        if let Err(error) = std::fs::remove_file(&self.file) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(kind = ?error.kind(), "the last Home is still on disk");
+            }
+        }
+    }
+
+    fn came(&self, turn: u64, came: Result<Came, &'static str>, now_ms: u64) {
         let mut inner = self.inner();
+        if inner.turn != turn {
+            return;
+        }
         inner.asking = false;
         match came {
             Ok(Came { shelves, signed_in, more }) => {
@@ -150,8 +171,11 @@ impl Home {
     }
 
     /// The shelves after the ones that are there. With none, the ones there stay, and may be asked for again.
-    fn more_came(&self, came: Result<Came, &'static str>) {
+    fn more_came(&self, turn: u64, came: Result<Came, &'static str>) {
         let mut inner = self.inner();
+        if inner.turn != turn {
+            return;
+        }
         inner.asking = false;
         match came {
             Ok(Came { shelves, more, .. }) => {
@@ -167,34 +191,44 @@ impl Home {
 /// The Home as it is now. New shelves are on their way when they are due: [`HOME_EVENT`] says when they came.
 #[tauri::command]
 pub fn music_home(app: AppHandle) -> HomeState {
+    asks(&app);
+    app.state::<AppContext>().home.state()
+}
+
+/// The account may be another now: the Home is asked for again.
+pub fn renew(app: &AppHandle) {
+    app.state::<AppContext>().home.renew();
+    asks(app);
+}
+
+/// Asks for new shelves, when they are due.
+fn asks(app: &AppHandle) {
     let context = app.state::<AppContext>();
-    if let Some(engine) = &context.engine {
-        if context.home.opens(linea_core::playback::now_ms()) {
-            let (app, engine) = (app.clone(), engine.clone());
-            tauri::async_runtime::spawn(async move {
-                let home = &app.state::<AppContext>().home;
-                let came = engine.home(|signed_in| {
-                    if home.is_of(signed_in) {
-                        told(&app);
-                    }
-                });
-                home.came(came.await, linea_core::playback::now_ms());
+    let Some(engine) = context.engine.clone() else { return };
+    let Some(turn) = context.home.opens(linea_core::playback::now_ms()) else { return };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let home = &app.state::<AppContext>().home;
+        let came = engine.home(|signed_in| {
+            if home.is_of(turn, signed_in) {
                 told(&app);
-            });
-        }
-    }
-    context.home.state()
+            }
+        });
+        home.came(turn, came.await, linea_core::playback::now_ms());
+        told(&app);
+    });
 }
 
 /// The end of the shelves is near: the next ones come after them ([`HOME_EVENT`]).
 #[tauri::command]
 pub fn music_home_more(app: AppHandle) {
     let context = app.state::<AppContext>();
-    let Some(engine) = context.engine.clone().filter(|_| context.home.wants_more()) else { return };
+    let Some(engine) = context.engine.clone() else { return };
+    let Some(turn) = context.home.wants_more() else { return };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let came = engine.home_part("more()", MORE_ANSWER).await;
-        app.state::<AppContext>().home.more_came(came);
+        app.state::<AppContext>().home.more_came(turn, came);
         told(&app);
     });
 }
@@ -217,7 +251,7 @@ pub async fn songs_of(engine: &Engine, collection_id: &str) -> Result<Vec<QueueI
 impl Engine {
     /// Opens the page if it is not there, and waits for it: whether somebody is signed in to it. `None`: it did not come up,
     /// and one with nothing in it is gone, so that the next try is another.
-    async fn up(&self) -> Option<bool> {
+    pub(super) async fn up(&self) -> Option<bool> {
         let from = Instant::now();
         let mut begun = false;
         while from.elapsed() < if begun { COMES_UP } else { BEGINS } {
@@ -280,18 +314,18 @@ mod tests {
         let file = dir.path().join("home.json");
         let home = Home::new(file.clone());
         assert_eq!(home.state(), HomeState::default());
-        assert!(home.opens(0));
-        assert!(!home.opens(0), "one ask at a time");
-        home.came(came(&["one"], false, true), 0);
-        assert!(home.wants_more());
-        assert!(!home.wants_more());
-        home.more_came(came(&["two"], false, false));
-        assert_eq!((titles(&home), home.state().fresh, home.wants_more()), (vec!["one".into(), "two".into()], true, false));
+        assert!(home.opens(0).is_some());
+        assert!(home.opens(0).is_none(), "one ask at a time");
+        home.came(0, came(&["one"], false, true), 0);
+        assert!(home.wants_more().is_some());
+        assert!(home.wants_more().is_none());
+        home.more_came(0, came(&["two"], false, false));
+        assert_eq!((titles(&home), home.state().fresh, home.wants_more().is_some()), (vec!["one".into(), "two".into()], true, false));
 
         let home = Home::new(file);
-        assert_eq!((titles(&home), home.state().fresh, home.wants_more()), (vec!["one".into()], false, false), "only the first shelves are kept");
-        assert!(home.opens(0));
-        home.came(came(&["new"], false, false), 5);
+        assert_eq!((titles(&home), home.state().fresh, home.wants_more().is_some()), (vec!["one".into()], false, false), "only the first shelves are kept");
+        assert!(home.opens(0).is_some());
+        home.came(0, came(&["new"], false, false), 5);
         assert_eq!((titles(&home), home.state().fresh), (vec!["new".into()], true));
     }
 
@@ -299,28 +333,47 @@ mod tests {
     fn new_ones_are_asked_for_when_the_last_are_old_or_never_came() {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::new(dir.path().join("home.json"));
-        assert!(home.opens(1_000));
-        home.came(came(&["one"], false, true), 1_000);
-        assert!(!home.opens(1_000 + STALE_MS - 1));
-        assert!(home.opens(1_000 + STALE_MS));
-        home.came(Err("network"), 1_000 + STALE_MS);
+        assert!(home.opens(1_000).is_some());
+        home.came(0, came(&["one"], false, true), 1_000);
+        assert!(home.opens(1_000 + STALE_MS - 1).is_none());
+        assert!(home.opens(1_000 + STALE_MS).is_some());
+        home.came(0, Err("network"), 1_000 + STALE_MS);
         assert_eq!((titles(&home), home.state().error), (vec!["one".into()], Some("network")), "what was there stays");
-        assert!(home.opens(1_000 + STALE_MS));
-        home.came(came(&["two"], false, true), 2 * STALE_MS);
-        assert!(home.wants_more());
-        home.more_came(Err("network"));
+        assert!(home.opens(1_000 + STALE_MS).is_some());
+        home.came(0, came(&["two"], false, true), 2 * STALE_MS);
+        assert!(home.wants_more().is_some());
+        home.more_came(0, Err("network"));
         assert_eq!((titles(&home), home.state().error), (vec!["two".into()], None));
-        assert!(home.wants_more(), "they may be asked for again");
+        assert!(home.wants_more().is_some(), "they may be asked for again");
     }
 
     #[test]
     fn what_is_of_somebody_else_goes_at_once() {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::new(dir.path().join("home.json"));
-        home.came(came(&["one"], true, true), 0);
-        assert!(!home.is_of(true));
-        assert!(home.is_of(false));
+        home.came(0, came(&["one"], true, true), 0);
+        assert!(!home.is_of(0, true));
+        assert!(home.is_of(0, false));
         assert_eq!(home.state(), HomeState::default());
+        assert_eq!(Home::new(home.file.clone()).state(), HomeState::default(), "from the disk too");
+    }
+
+    #[test]
+    fn what_was_asked_for_before_the_account_changed_is_not_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::new(dir.path().join("home.json"));
+        let before = home.opens(0).unwrap();
+        home.renew();
+        let after = home.opens(0).expect("due at once");
+        home.came(before, came(&["theirs"], true, true), 0);
+        assert!(!home.is_of(before, true));
+        assert_eq!(home.state(), HomeState::default());
+        assert_eq!(home.opens(0), None, "the one after it is still on its way");
+        home.came(after, came(&["one"], false, true), 0);
+        let more = home.wants_more().unwrap();
+        home.renew();
+        home.more_came(more, came(&["theirs"], true, false));
+        assert_eq!((titles(&home), Home::new(home.file.clone()).state().signed_in), (vec!["one".into()], false));
     }
 
     #[test]

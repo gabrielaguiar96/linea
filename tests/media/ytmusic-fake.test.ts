@@ -304,11 +304,12 @@ describe("its server", () => {
       const done = await fetch(`${fake.url}/${path}`, { method: "POST", redirect: "manual" });
       const back = await fetch(done.headers.get("location")!, { redirect: "manual" });
       expect(back.headers.get("set-cookie")).toStartWith(name);
-      expect(back.headers.get("location")).toBe("/");
+      expect(new URL(back.headers.get("location")!, fake.url).href).toBe(`${fake.url}/`);
+      expect(new URL(back.url).origin === fake.url).toBe(path === "consent"); // the account's cookie comes from a site of its own
     }
     fake.expire();
     expect(await open({ cookie })).toContain('"signedIn":false');
-    await fetch(`${fake.url}/back?from=signin`, { redirect: "manual" });
+    await fetch(`${fake.url}/signin`, { method: "POST" });
     expect(await open({ cookie })).toContain('"signedIn":true');
   });
 

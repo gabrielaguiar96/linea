@@ -106,4 +106,62 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     // What is said of it has no title.
     for (const title of [...(await titles()), "Linea album", "Vídeos em alta"]) expect(log()).not.toContain(title);
   }, 120_000);
+
+  // On a Mac a page that keeps nothing (`Storage::Apart`) shares nothing with the sheet's: an account needs a store.
+  const shares = process.platform !== "darwin" || process.env.LINEA_YTMUSIC_STORED === "1";
+  const signIn = () => evaluate("document.querySelector('[data-sign-in]')?.dataset.signIn ?? 'closed'");
+  const sheet = async () => (await ctlOk("player", "sheet", "document.querySelector('h1')?.textContent ?? ''")) as { value: string; at: { x: number; y: number; width: number; height: number } };
+  /** The invitation, and Google's page in its place in the sheet. */
+  async function sheetOpens() {
+    await ctlOk("click", "[data-action=signIn]");
+    await until("Google's page", async () => (await signIn()) === "open");
+    await until("in its place", async () => (await sheet()).at.x > 0);
+    expect((await sheet()).value).toContain("Fazer login");
+    // Right under the sheet's head, once the sheet and the window are still.
+    await until("under its head", async () => {
+      const { at } = await sheet();
+      const head = JSON.parse(await evaluate("(() => { const r = document.querySelector('[data-sign-in] header').getBoundingClientRect(); return JSON.stringify([r.left, r.bottom, r.width]); })()")) as number[];
+      return at.height >= 419 && [at.x, at.y, at.width].every((side, i) => Math.abs(side - head[i]) <= 1.5);
+    }, 5_000);
+  }
+
+  test("the_sign_in_is_a_sheet_that_cancel_closes", async () => {
+    await ctlOk("click", "[data-action=home]");
+    await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
+    const before = (await ctlOk("window")) as { width: number; height: number };
+    const from = (await state()).positionMs ?? 0;
+    await sheetOpens();
+    expect(((await ctlOk("window")) as typeof before).height).toBeGreaterThanOrEqual(538);
+    await ctlOk("click", "[data-action=signInCancel]");
+    await until("closed", async () => (await signIn()) === "closed");
+    expect((await run(["player", "sheet", "1"], { port: Number(process.env.LINEA_CONTROL_PORT ?? 17900) })).code).not.toBe(0);
+    await until("the window as it was", async () => ((await ctlOk("window")) as typeof before).height === before.height);
+    // The music went on under it.
+    expect((await state()).positionMs ?? 0).toBeGreaterThan(from);
+  }, 120_000);
+
+  test.if(shares)("a_sign_in_that_leaves_no_account_says_so", async () => {
+    ytmusic.options.signInLost = true;
+    await sheetOpens();
+    await ctlOk("player", "sheet", "document.querySelector('form').submit()");
+    await until("it failed", async () => (await signIn()) === "failed");
+    ytmusic.options.signInLost = false;
+    await ctlOk("click", "[data-action=signInRetry]");
+    await until("Google's page again", async () => (await signIn()) === "open");
+  }, 120_000);
+
+  test.if(shares)("signed_in_the_home_is_the_persons_and_the_music_is_where_it_was", async () => {
+    await plays((await state()).nowPlaying!.videoId!);
+    const before = await state();
+    await ctlOk("player", "sheet", "document.querySelector('form').submit()");
+    const ms = await until("closed", async () => (await signIn()) === "closed");
+    const shelves = await until("the person's shelves", async () => (await titles())[0] === "Ouça de novo");
+    console.log(`MEASURE signed in after ${ms} ms, the person's Home ${shelves} ms later`);
+    expect(await evaluate("String(document.querySelector('[data-home-invite]'))")).toBe("null");
+    expect(await evaluate("document.querySelector('[data-home] h1').textContent")).toMatch(/^(Bom dia|Boa tarde|Boa noite|Good (morning|afternoon|evening))$/);
+    await plays(before.nowPlaying!.videoId!);
+    await until("from there on", async () => ((await state()).positionMs ?? 0) > (before.positionMs ?? 0));
+    expect(await surface()).toBe("home");
+    for (const secret of ["fake-account", "Pessoa Inventada", "Ouça de novo", "signin?", "ServiceLogin"]) expect(log()).not.toContain(secret);
+  }, 120_000);
 });

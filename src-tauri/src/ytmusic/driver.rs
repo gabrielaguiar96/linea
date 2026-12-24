@@ -40,6 +40,8 @@ pub enum Event {
     Document(Url),
     /// The page's process is gone.
     Ended,
+    /// What the page keeps changed under it, the account: it opens anew, with the song it had, or goes until it is wanted.
+    Renewed,
     /// Somebody is about to ask for a song: the page opens now, with nobody waiting for it yet.
     Prepare,
     /// Who asked for the page, with no song, waits for it no more: it goes, unless it came up or somebody else wants it.
@@ -126,6 +128,8 @@ enum Happens {
     Silent,
     /// What is at its address is not the page ([`NOT_OURS`]).
     Strange,
+    /// It has to open anew, for no fault of its own.
+    Renewed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,7 +169,7 @@ fn what(page: Page, happens: Happens) -> Do {
     use Page::{Asleep, Away, Called, Opening, Ready, Rising};
     match (happens, page) {
         (Wanted | Needed, Page::None) => Do::Open,
-        (Told | Document(_) | Ended | Spoke | Silent | Strange, Page::None) => Do::Nothing,
+        (Told | Document(_) | Ended | Spoke | Silent | Strange | Renewed, Page::None) => Do::Nothing,
 
         (Wanted | Told | Needed, Opening | Away | Rising) => Do::Nothing,
         (Wanted | Told, Ready | Called) | (Told, Asleep) => Do::Tell,
@@ -191,6 +195,8 @@ fn what(page: Page, happens: Happens) -> Do {
 
         // The network may be back already: one more try, and then it is said.
         (Strange, Rising) => Do::Replace("ytmusic-offline"),
+        (Renewed, _) => Do::OpenIfWanted,
+
         (Strange, Opening | Away | Ready | Asleep | Called) => Do::Nothing,
     }
 }
@@ -319,6 +325,7 @@ impl Driver {
                 self.happens(Happens::Document(of), Some(&url), now, &mut fx);
             }
             Event::Ended => self.happens(Happens::Ended, None, now, &mut fx),
+            Event::Renewed => self.happens(Happens::Renewed, None, now, &mut fx),
             Event::Prepare => self.happens(Happens::Needed, None, now, &mut fx),
             // Coming up includes the system's own "no network" page, which has the address asked for (WebKitGTK).
             Event::GivenUp => match self.page {
@@ -967,6 +974,26 @@ mod tests {
     }
 
     #[test]
+    fn a_page_whose_account_changed_opens_anew_and_gives_its_song_back() {
+        let mut rig = Rig::new();
+        rig.now.wants = Wants { shown: true, plays: true, ..Wants::default() };
+        rig.command(load(7));
+        rig.document("https://music.youtube.com/");
+        rig.reads(Some(idle()));
+        rig.command(load(7));
+        rig.reads(Some(snapshot()));
+        let fx = rig.on(Event::Renewed);
+        assert!(fx.contains(&Effect::Reload(7)) && fx.ends_with(&[Effect::Open]), "{fx:?}");
+        // Its one more chance is still there.
+        assert!(!rig.driver.retried);
+        // Paused, nobody waits for it: it goes, and comes back when its song is asked for.
+        rig.document("https://music.youtube.com/");
+        rig.reads(Some(idle()));
+        rig.now.wants.plays = false;
+        assert_eq!(rig.on(Event::Renewed).last(), Some(&Effect::Close));
+    }
+
+    #[test]
     fn a_page_that_dies_with_nobody_waiting_fails_nothing_and_is_there_for_who_comes() {
         let mut rig = Rig::ready();
         rig.driver.on(Event::Awaited, rig.now);
@@ -1303,6 +1330,7 @@ mod tests {
             (Happens::Spoke, [NO, Do::Now(Ready), Do::Now(Ready), Do::Now(Ready), Do::Now(Ready), Do::Now(Ready), Do::Now(Ready)]),
             (Happens::Silent, [NO, OFF, ODD, ODD, DEAD, NO, Do::OpenIfWanted]),
             (Happens::Strange, [NO, NO, NO, Do::Replace("ytmusic-offline"), NO, NO, NO]),
+            (Happens::Renewed, [NO, Do::OpenIfWanted, Do::OpenIfWanted, Do::OpenIfWanted, Do::OpenIfWanted, Do::OpenIfWanted, Do::OpenIfWanted]),
         ];
         for (happens, row) in table {
             for (page, expected) in states.into_iter().zip(row) {
@@ -1333,6 +1361,7 @@ mod tests {
             Event::Document(url("https://consent.youtube.com/m")),
             Event::Document(url("https://ads.example/offer")),
             Event::Ended,
+            Event::Renewed,
             Event::Prepare,
             Event::GivenUp,
             Event::Awaited,

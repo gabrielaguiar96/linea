@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { arrowTo, coversIn, type HomeState, homeShows, homeTitle } from "./home";
+import { arrowTo, coversIn, type HomeState, homeShows, homeTitle, SHEET, sheetBox } from "./home";
 
 test("the_title_is_a_greeting_only_to_who_is_signed_in", () => {
   const at = (hour: number) => homeTitle(true, hour);
@@ -39,4 +39,18 @@ describe("the arrows", () => {
   for (const [key, [shelf, item], to] of cases) {
     test(`${key} from ${shelf}, ${item}`, () => expect(arrowTo({ shelf, item }, key, counts)).toEqual(to && { shelf: to[0], item: to[1] }));
   }
+});
+
+describe("the sheet of the sign-in", () => {
+  test("googles_page_has_420_px_in_the_least_window_it_is_given_and_ends_before_the_sheet", () => {
+    const { x, y, width, height, page } = sheetBox(SHEET.window);
+    expect(page.height).toBeGreaterThanOrEqual(420);
+    expect([page.x, page.width]).toEqual([x, width]);
+    expect(page.y - y).toBe(SHEET.head);
+    expect(y + height - (page.y + page.height)).toBe(SHEET.foot);
+  });
+  test("it_is_in_the_middle_and_grows_no_further_than_its_size", () => {
+    const box = sheetBox({ width: 1280, height: 800 });
+    expect([box.x, box.y, box.width, box.height]).toEqual([440, 90, SHEET.maxWidth, SHEET.maxHeight]);
+  });
 });

@@ -85,6 +85,8 @@ pub enum ControlRequest {
     PlayerMode(bool),
     /// The value of an expression in the YouTube Music page, which only this build asks.
     PlayerPage(String),
+    /// The same in the sheet of Google's sign-in (`ytmusic::account`), which in a test is the fake's.
+    PlayerSheet(String),
     /// Ends the page's process, as the system does when memory runs out.
     PlayerCrash,
     /// Whether the queue goes on with similar songs.
@@ -213,6 +215,7 @@ pub fn route(method: &str, path: &str, body: &str) -> Result<ControlRequest, Rou
         ("POST", Some("player/choose")) => serde_json::from_str::<ChooseBody>(body).map(|b| ControlRequest::PlayerChoose(b.result)).map_err(bad),
         ("POST", Some("player/mode")) => serde_json::from_str::<ModeBody>(body).map(|b| ControlRequest::PlayerMode(b.open)).map_err(bad),
         ("POST", Some("player/page")) => serde_json::from_str::<EvalBody>(body).map(|b| ControlRequest::PlayerPage(b.expression)).map_err(bad),
+        ("POST", Some("player/sheet")) => serde_json::from_str::<EvalBody>(body).map(|b| ControlRequest::PlayerSheet(b.expression)).map_err(bad),
         ("POST", Some("player/crash")) => Ok(ControlRequest::PlayerCrash),
         ("POST", Some("player/autoplay")) => serde_json::from_str::<AutoplayBody>(body).map(|b| ControlRequest::PlayerAutoplay(b.on)).map_err(bad),
         ("POST", Some("player/audio")) => {
@@ -324,8 +327,17 @@ fn handle(app: &AppHandle, request: Result<ControlRequest, RouteError>) -> (u16,
         Ok(ControlRequest::PlayerPage(expression)) => {
             let asked = async { tokio::time::timeout(DOM_TIMEOUT, context.engine.as_ref()?.ask(&expression)).await.ok()? };
             match tauri::async_runtime::block_on(asked) {
-                Some(value) => (200, serde_json::json!({ "value": value, "at": page_bounds(app), "kept": crate::ytmusic::page(app).and_then(|page| crate::ytmusic::storage::kept(&page)) }).to_string()),
+                Some(value) => (200, serde_json::json!({ "value": value, "at": crate::ytmusic::page(app).and_then(|page| bounds_of(app, &page)), "kept": crate::ytmusic::page(app).and_then(|page| crate::ytmusic::storage::kept(&page)) }).to_string()),
                 None => (504, r#"{"error":"the page did not answer"}"#.into()),
+            }
+        }
+        Ok(ControlRequest::PlayerSheet(expression)) => {
+            let Some(sheet) = crate::ytmusic::account::sheet(app) else { return (409, r#"{"error":"no sheet is open"}"#.into()) };
+            let (tx, answer) = std::sync::mpsc::channel();
+            let asked = sheet.eval_with_callback(expression, move |value| drop(tx.send(value)));
+            match asked.ok().and_then(|()| answer.recv_timeout(DOM_TIMEOUT).ok()) {
+                Some(value) => (200, serde_json::json!({ "value": value, "at": bounds_of(app, &sheet) }).to_string()),
+                None => (504, r#"{"error":"the sheet did not answer"}"#.into()),
             }
         }
         Ok(ControlRequest::PlayerCrash) => match crate::ytmusic::page(app).map(|page| crate::ytmusic::process::crash(&page)) {
@@ -411,10 +423,10 @@ fn set_window_size(app: &AppHandle, width: u32, height: u32) -> bool {
     app.get_window("main").is_some_and(|w| w.set_size(tauri::LogicalSize::new(width, height)).is_ok())
 }
 
-/// Where the YouTube Music page is in the window, in Linea's page's pixels.
-fn page_bounds(app: &AppHandle) -> Option<serde_json::Value> {
+/// Where a webview over Linea's page is in the window, in that page's pixels.
+fn bounds_of(app: &AppHandle, webview: &tauri::Webview) -> Option<serde_json::Value> {
     let scale = app.get_window("main")?.scale_factor().ok()?;
-    let at = crate::ytmusic::page(app)?.bounds().ok()?;
+    let at = webview.bounds().ok()?;
     let (position, size) = (at.position.to_logical::<f64>(scale), at.size.to_logical::<f64>(scale));
     Some(serde_json::json!({ "x": position.x, "y": position.y, "width": size.width, "height": size.height }))
 }

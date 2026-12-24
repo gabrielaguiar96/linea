@@ -154,8 +154,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     if (!lrclibUrl || process.env.LINEA_NETEASE_URL !== lrclibUrl) throw new Error("LINEA_LRCLIB_URL and LINEA_NETEASE_URL must name one local fake (AGENTS.md)");
     if (!innertubeUrl || !ytmusicUrl) throw new Error("LINEA_INNERTUBE_URL and LINEA_YTMUSIC_URL must name the local fakes (AGENTS.md)");
     if (process.env.LINEA_YT_FAKE) throw new Error("LINEA_YT_FAKE is the player before this one");
-    const songs = ["Linea player one", "Linea player two", "Linea ad before", "Linea song one"];
-    lyrics = startLrclibFake(Number(new URL(lrclibUrl).port), songs.map((title) => lineaE2ELyrics(title, 20)));
+    const songs = ["Linea player one", "Linea player two", "Linea ad before", "Linea song one", "Linea player long", "Linea long ad"];
+    lyrics = startLrclibFake(Number(new URL(lrclibUrl).port), songs.map((title) => lineaE2ELyrics(title, title === "Linea player long" ? 120 : 20)));
     youtube = startYouTubeFake(Number(new URL(innertubeUrl).port));
     ytmusic = startYtmusicFake(Number(new URL(ytmusicUrl).port), {}, innertubeUrl);
     await reset();
@@ -165,15 +165,15 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
 
   test("the_music_plays_on_through_every_form_of_the_window", async () => {
     await reset();
-    await play("lineaplay01");
-    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    await play("lineaplong1");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
     await ctlOk("click", "[data-view=music]");
     await ctlOk("click", "[data-action=oneColumn]");
     expect(await screenIs("column", 600, 600)).toBe(true);
     await reset();
     // Play neither opens two columns nor shows the video.
-    await play("lineaplay01");
-    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    await play("lineaplong1");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
     expect(await screenIs("column", 600, 600)).toBe(true);
     expect(await outOfSight()).toBe(true);
     // `LINEA_FORMS_SHOTS=<dir>` keeps a picture of each form, to look at.
@@ -237,8 +237,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
 
   test("every_piece_goes_to_the_next_form_without_a_jump_even_turned_back_midway", async () => {
     await reset();
-    await play("lineaplay01");
-    expect(await playerIs("playing", "lineaplay01")).toBe(true);
+    await play("lineaplong1");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
     await showTheClip();
     await ctlOk("click", "[data-action=oneColumn]");
     expect(await screenIs("column", 600, 600)).toBe(true);
