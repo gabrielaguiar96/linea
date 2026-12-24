@@ -720,6 +720,8 @@
     return playerItem.unplayable ? t(UNPLAYABLE_REASONS[playerItem.unplayable]) : null;
   });
 
+  const tryAgain = $derived(playerItem !== null && !(player?.shown && player.ad) && player?.status.status === "failed" ? () => act({ kind: "play" }) : undefined);
+
   /** The forms' buttons in the top bar: none with nothing playing, and without lyrics only the screens there are. */
   const forms = $derived.by((): FormButtons | null => {
     if (surface === "idle" || surface === "bar") return null;
@@ -852,6 +854,7 @@
       {panels}
       onPlayPause={() => act({ kind: "playPause" })}
       onPlay={() => act({ kind: "play" })}
+      onTryAgain={tryAgain}
       onPrevious={() => act({ kind: "previous" })}
       onNext={() => act({ kind: "next" })}
       onSeek={fixture ? undefined : seekToFraction}
@@ -917,6 +920,7 @@
               onSeek={fixture ? undefined : seekToFraction}
               onRetry={fixture ? noop : retryNow}
               {retrying}
+              onTryAgain={tryAgain}
               ad={player?.shown === true && player.ad}
               offline={fixture !== null}
               {panel}
