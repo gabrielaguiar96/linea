@@ -267,6 +267,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   `stage-windows.ps1`), and one that looks at the result (`verify-macos.sh`, `verify-linux.sh`, `verify-windows.ps1`).
   The Linux ones also open and play in a clean container (`verify-linux-clean.sh`, needs docker). The least Linux is Ubuntu
   24.04 or Debian 13.
+- **Icons**: the two drawings are `src-tauri/icons/app-icon.svg` and `menu-bar.svg` (macOS's menu bar never has the app's icon);
+  `sh scripts/release/make-icons.sh` writes all the others from them.
 - **Updates** (`src-tauri/src/update/`, `app_exit.rs`): found and downloaded by themselves, installed only as the app ends, by
   the table of `rules.rs`; a `.deb`, or a folder the person cannot write to, is only told. Every way out of the app goes
   through `app_exit`. A config with no `plugins.updater` looks for nothing. Control builds look only at

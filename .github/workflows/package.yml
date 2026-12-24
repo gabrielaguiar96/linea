@@ -9,6 +9,7 @@ on:
       - scripts/macos/**
       - scripts/release/**
       - src-tauri/tauri*.json*
+      - src-tauri/icons/**
       - src-tauri/Entitlements.plist
       - src-tauri/Cargo.toml
       - src-tauri/src/app_exit.rs
