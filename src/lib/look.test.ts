@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { DEFAULT_LYRIC_TEXT_SCALE, lyricTextScale } from "./design";
 import { COLUMN_ANCHOR } from "./playingLayout";
 import {
+  belowFontPx,
   BACKDROP,
   SHARP_BACKDROP,
   auxLook,
@@ -17,7 +18,6 @@ import {
   lineLook,
   lineMark,
   lyricFade,
-  besideFontPx,
   lyricFontPx,
   playingBackdrop,
   switchLook,
@@ -26,21 +26,16 @@ import {
 } from "./look";
 
 describe("look", () => {
-  test("lyric_sizes_at_their_reference_widths", () => {
-    expect([lyricFontPx("column", 380), lyricFontPx("youtubeBelow", 520)]).toEqual([30, 24]);
+  test("the_type_gives_its_text_12_em_from_24_to_40_px", () => {
+    // The column's text at 320, 380 and 600; side by side at 820 × 560; beside the clip at 960 × 480.
+    expect([288, 348, 568].map(lyricFontPx)).toEqual([24, 29, 40]);
+    expect(lyricFontPx(368)).toBeCloseTo(30.67, 2);
+    expect(lyricFontPx(314)).toBeCloseTo(26.17, 2);
+    expect([lyricFontPx(200), lyricFontPx(900)]).toEqual([24, 40]);
   });
 
-  test("it_grows_with_the_width_up_to_40_and_never_below_24", () => {
-    expect(lyricFontPx("column", 760)).toBe(40);
-    expect(lyricFontPx("youtubeBelow", 480)).toBe(24);
-    expect(lyricFontPx("column", 320)).toBeCloseTo(25.26, 2);
-  });
-
-  test("beside_a_cover_or_a_clip_the_text_is_as_many_ems_as_the_600_column_s", () => {
-    // Side by side at 820 × 560, and beside the clip at 960 × 480.
-    expect(besideFontPx(368)).toBeCloseTo(30.67, 2);
-    expect(besideFontPx(314)).toBeCloseTo(26.17, 2);
-    expect([besideFontPx(200), besideFontPx(900)]).toEqual([24, 40]);
+  test("below_the_video_it_grows_with_the_panel_from_24_px", () => {
+    expect([480, 520, 650].map(belowFontPx)).toEqual([24, 24, 30]);
   });
 
   test("the_default_scale_is_1", () => {

@@ -38,9 +38,21 @@ describe("where the pieces are", () => {
   test("the lyrics are as wide in em in every form at its own size: no line wraps again on the way", () => {
     for (const form of [FORMS.column, FORMS.wide, FORMS.youtube]) {
       const { lyrics } = placesOf(form);
-      const text = lyrics!.width - lyrics!.padX - lyrics!.right - lyrics!.indent;
+      const text = lyrics!.width - lyrics!.padX - lyrics!.right;
       expect(text / lyrics!.fontPx).toBeCloseTo(LYRICS.em, 9);
     }
+  });
+
+  test("in one column the text is in the middle of the window, and beside a cover or a clip at its start", () => {
+    for (const width of [320, 380, 600, 639]) {
+      const { lyrics, at } = placesOf({ ...FORMS.column, width });
+      expect(lyrics).toMatchObject({ centred: true, width });
+      expect(at.centre).toBe(1);
+      expect(at.textX + at.textW / 2).toBeCloseTo(width / 2, 9);
+      expect(at.textX).toBeGreaterThanOrEqual(LYRICS.columnPadX);
+      expect(at.textW / at.textPx).toBeCloseTo(LYRICS.em, 9);
+    }
+    for (const form of [FORMS.wide, FORMS.youtube]) expect(placesOf(form)).toMatchObject({ lyrics: { centred: false }, at: { centre: 0 } });
   });
 
   test("every piece is inside the window", () => {
