@@ -106,6 +106,15 @@ export class FakeElement {
     this.open = false;
   }
 
+  removeAttribute(name: string) {
+    if (name !== "popover") throw new Error(`fake DOM: attribute not supported: ${name}`);
+    this.popover = null;
+    this.open = false;
+  }
+  scrollIntoView() {
+    this.dispatchEvent(new FakeEvent("fake-in-sight"));
+  }
+
   addEventListener(type: string, listener: Listener) {
     this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
   }
@@ -118,6 +127,8 @@ export class FakeElement {
   }
 }
 
+const HIDDEN_TIMER_MS = 1_000;
+
 /** Lets every promise already settled run its callbacks. */
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
@@ -125,6 +136,8 @@ export class FakeDom {
   root = new FakeElement(this, "html");
   body = new FakeElement(this, "body");
   now = 1_766_000_000_000;
+  /** The page is out of sight: a timer set then takes a second at least. */
+  hidden = false;
   private timers: { at: number; every: number | null; run: () => void; id: number }[] = [];
   private lastId = 0;
   private observers: (() => void)[] = [];
@@ -143,15 +156,19 @@ export class FakeDom {
     });
   }
 
-  /** The globals a page's script runs under. */
-  globals() {
+  /** The globals a page's script runs under. `media`: its timers stand for the network and the video, which go on out
+   *  of sight as they do in it. */
+  globals(media = false) {
     const dom = this;
-    const add = (run: () => void, ms: number, every: number | null) => (this.timers.push({ at: this.now + (ms || 0), every, run, id: ++this.lastId }), this.lastId);
+    const add = (run: () => void, ms: number, every: number | null) => (this.timers.push({ at: this.now + Math.max(ms || 0, this.hidden && !media ? HIDDEN_TIMER_MS : 0), every, run, id: ++this.lastId }), this.lastId);
     const clear = (id: number) => void (this.timers = this.timers.filter((timer) => timer.id !== id));
     return {
       document: {
         documentElement: this.root,
         body: this.body,
+        get hidden() {
+          return dom.hidden;
+        },
         createElement: (tag: string) => new FakeElement(this, tag),
         getElementById: (id: string) => this.root.querySelector(`#${id}`),
         querySelector: (selector: string) => this.root.querySelector(selector),
@@ -172,10 +189,25 @@ export class FakeDom {
     };
   }
 
+  private busy = new Set<Promise<unknown>>();
+  /** Work outside this clock (a body being read): time does not pass until it is done. */
+  waitFor<T>(work: Promise<T>): Promise<T> {
+    const done = work.catch(() => {}).then(() => settle()).then(() => void this.busy.delete(done));
+    this.busy.add(done);
+    return work;
+  }
+  private async rest() {
+    await settle();
+    while (this.busy.size > 0) {
+      await Promise.all(this.busy);
+      await settle();
+    }
+  }
+
   /** Moves the clock, running what is due on the way, and the promises in between. */
   async advance(ms: number) {
     const end = this.now + ms;
-    await settle();
+    await this.rest();
     for (;;) {
       const next = this.timers.reduce<(typeof this.timers)[number] | null>((first, timer) => (timer.at <= end && (!first || timer.at < first.at) ? timer : first), null);
       if (!next) break;
@@ -183,7 +215,7 @@ export class FakeDom {
       if (next.every === null) this.timers.splice(this.timers.indexOf(next), 1);
       else next.at += next.every;
       next.run();
-      await settle();
+      await this.rest();
     }
     this.now = end;
   }

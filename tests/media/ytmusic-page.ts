@@ -4,9 +4,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeDom, type FakeElement } from "./fake-dom";
-import { innertubeAnswer, PAGE_DEFAULTS, pageConfig, pageData, type PageOptions, type Sound } from "./ytmusic-fake";
+import { innertubeAnswer, innertubeBody, PAGE_DEFAULTS, pageConfig, pageData, type PageOptions, type Sound } from "./ytmusic-fake";
 
-const PAGE_JS = readFileSync(join(import.meta.dir, "../../src-tauri/src/ytmusic/page.js"), "utf8");
+const sourceOf = (name: string) => readFileSync(join(import.meta.dir, "../../src-tauri/src/ytmusic", name), "utf8");
+/** Linea's script as the app injects it (`SCRIPT` in src-tauri/src/ytmusic/mod.rs). */
+export const PAGE_JS = `(() => {\n"use strict";\n${sourceOf("song.js")}${sourceOf("page.js")}})();\n`;
 const FAKE_JS = readFileSync(join(import.meta.dir, "ytmusic-fake-page.js"), "utf8");
 export const ORIGIN = "https://music.youtube.com";
 export const POLL_MS = 250;
@@ -43,6 +45,8 @@ export interface Answer {
   state: "waiting" | "done" | "failed";
   signedIn?: boolean;
   answer?: any;
+  /** Of `home` and `more`: whether there are shelves still to ask for. */
+  more?: boolean;
 }
 
 /** `window.__linea`. */
@@ -56,6 +60,7 @@ export interface Linea {
   stop: () => void;
   only: (on: boolean, radius: number) => void;
   home: (again: boolean) => number;
+  more: () => number;
   radio: (id: string) => number;
   open: (id: string) => number;
   answers: (n: number) => Answer;
@@ -80,7 +85,7 @@ export interface Page {
   /** Every reading of the last `run`s. */
   read: Snapshot[];
   /** The InnerTube calls: what for, and with the cookies or not. */
-  requests: { path: string; body: any; credentials: string | undefined }[];
+  requests: { path: string; body: any; token: string | null; credentials: string }[];
   network: { down: boolean; online: boolean };
   /** Runs `ask` as the app's `eval` does: with the person's gesture. */
   eval: <T>(ask: (linea: Linea) => T) => T;
@@ -91,7 +96,7 @@ export interface Page {
   last: () => Snapshot;
 }
 
-export async function openPage(options: Partial<PageOptions> = {}, script = true, origin = ORIGIN): Promise<Page> {
+export async function openPage(options: Partial<PageOptions> = {}, script = true, origin = ORIGIN, framed = false): Promise<Page> {
   const dom = new FakeDom();
   const given = { ...PAGE_DEFAULTS, ...options };
   const network = { down: false, online: true };
@@ -100,20 +105,52 @@ export async function openPage(options: Partial<PageOptions> = {}, script = true
   let gesture = false;
   const fake = { ...pageData(given, origin, false), gesture: () => gesture, calls: [] as PlayerCall[], sounds: [] as Sound[] };
   const navigator = { get onLine() { return network.online; } };
-  const fetch = async (path: string, init: { body?: string; credentials?: string } = {}) => {
+  /** The page's own `Request`: an address is of the page. */
+  class PageRequest extends Request {
+    readonly #credentials: RequestCredentials;
+    constructor(input: string | Request, init?: RequestInit) {
+      super(typeof input === "string" ? new URL(input, origin) : input, init);
+      this.#credentials = init?.credentials ?? "same-origin";
+    }
+    /** Bun's own always says "include". */
+    get credentials() {
+      return this.#credentials;
+    }
+    clone() {
+      return new PageRequest(super.clone() as Request, { credentials: this.#credentials });
+    }
+    blob() {
+      return dom.waitFor(super.blob());
+    }
+  }
+  /** Reading a body takes no time of the page's clock. */
+  class PageResponse extends Response {
+    json() {
+      return dom.waitFor(super.json());
+    }
+    arrayBuffer() {
+      return dom.waitFor(super.arrayBuffer());
+    }
+  }
+  const fetch = async (input: string | Request, init?: RequestInit) => (await dom.waitFor(answerTo(input, init)))();
+  const answerTo = async (input: string | Request, init?: RequestInit) => {
     if (network.down) throw new TypeError("Failed to fetch");
-    if (path === "/fake/stream") return { ok: true };
-    const body = JSON.parse(init.body ?? "{}");
-    requests.push({ path: path.split("?")[0], body, credentials: init.credentials });
-    if (window.ytmusicFakeAnswer) return window.ytmusicFakeAnswer;
-    const signedIn = given.signedIn && init.credentials !== "omit";
-    if (signedIn && path.includes("/browse") && dom.now - openedAt < given.silentMs) return new Promise(() => {});
-    const answer = innertubeAnswer(path.split("?")[0], body, signedIn, origin);
+    if (input === "/fake/stream") return () => ({ ok: true });
+    const request = new PageRequest(input, init);
+    const { pathname, searchParams } = new URL(request.url);
+    const token = searchParams.get("continuation");
+    const { context, ...asked } = await innertubeBody(request);
+    // The context only of what Linea asks for itself: the page's own is the page's.
+    requests.push({ path: pathname, body: request.credentials === "omit" ? { context, ...asked } : asked, token, credentials: request.credentials });
+    if (window.ytmusicFakeAnswer) return () => window.ytmusicFakeAnswer;
+    const signedIn = given.signedIn && request.credentials !== "omit";
+    if (signedIn && pathname.endsWith("/browse") && dom.now - openedAt < given.silentMs) return () => new Promise(() => {});
+    const answer = innertubeAnswer(pathname, asked, signedIn, origin, token);
     const response = { ok: answer !== null, json: async () => structuredClone(answer), clone: () => response };
-    return response;
+    return () => response;
   };
   const config = pageConfig(given.signedIn);
-  const globals = { ...dom.globals(), navigator };
+  const globals = { ...dom.globals(), navigator, Request: PageRequest, Response: PageResponse };
   const window: Record<string, any> = {
     ...globals,
     location: { origin },
@@ -122,12 +159,15 @@ export async function openPage(options: Partial<PageOptions> = {}, script = true
     ytcfg: { get: (key: string) => config[key] },
     ytmusicFake: fake,
   };
-  window.window = window.top = window;
+  window.window = window;
+  window.top = framed ? {} : window;
+  window.scrollTo = () => {};
   // A page's globals are its window's: `fetch` is whatever the window has by then.
   const scope = { ...globals, window, location: window.location, fetch: (...args: unknown[]) => window.fetch(...args) };
-  const inject = (source: string) => new Function(...Object.keys(scope), source)(...Object.values(scope));
-  if (script) inject(PAGE_JS);
-  inject(FAKE_JS);
+  const inject = (source: string, globals: object) => new Function(...Object.keys(globals), source)(...Object.values(globals));
+  if (script) inject(PAGE_JS, scope);
+  const { setTimeout, setInterval } = dom.globals(true);
+  inject(FAKE_JS, { ...scope, setTimeout, setInterval });
   const read: Snapshot[] = [];
   const page: Page = {
     dom,

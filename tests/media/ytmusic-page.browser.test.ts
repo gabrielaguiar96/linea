@@ -1,16 +1,13 @@
-// What page.js leaves to be seen, in a real browser with no window: the fake YouTube Music, whose player sits under
+// What Linea's script leaves to be seen, and what only a real page does with its scroll, in a real browser with no window: the fake YouTube Music, whose player sits under
 // an ancestor with a `transform`, and Linea's script in it. A DOM made by hand cannot tell (fake-dom.ts); the
 // three webviews are the app's own e2e. Linux only, where Chrome is (the CI's machines have it): nothing is
 // started on a person's Mac.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { launchChrome, type Browser } from "./cdp";
 import { startYtmusicFake, type YtmusicFake } from "./ytmusic-fake";
-import type { Snapshot } from "./ytmusic-page";
+import { PAGE_JS, type Answer, type Snapshot } from "./ytmusic-page";
 
 const HAS_CHROME = process.platform === "linux" && Bun.which(process.env.CHROME ?? "google-chrome") !== null;
-const PAGE_JS = readFileSync(join(import.meta.dir, "../../src-tauri/src/ytmusic/page.js"), "utf8");
 const WIDTH = 640;
 
 /** What is on top at a grid of points over the whole window, each once. */
@@ -28,6 +25,7 @@ const DRAWN = `[...document.body.querySelectorAll("*")].filter((el) => getComput
 describe.skipIf(!HAS_CHROME)("only the video, in a real browser", () => {
   let fake: YtmusicFake;
   let browser: Browser;
+  let before: string[];
   const linea = <T>(call: string) => browser.evaluate<T>(`window.__linea.${call}`, true);
   const until = async (what: string, passes: (snapshot: Snapshot) => boolean) => {
     for (let waited = 0; waited < 10_000; waited += 100) {
@@ -50,7 +48,8 @@ describe.skipIf(!HAS_CHROME)("only the video, in a real browser", () => {
   });
 
   test("before_it_the_page_is_there_and_after_it_only_the_video_fills_the_window", async () => {
-    expect(await browser.evaluate<string[]>(DRAWN)).toContain("chrome");
+    before = (await browser.evaluate<string[]>(DRAWN))!;
+    expect(before).toContain("chrome");
     await loads("lineaplay01", 1);
     await linea("only(true, 10)");
     await until("a frame", (s) => s.song?.frame === true);
@@ -64,9 +63,9 @@ describe.skipIf(!HAS_CHROME)("only the video, in a real browser", () => {
 
   test("it_stays_so_when_the_page_goes_home_and_moves_its_player", async () => {
     const parent = `document.getElementById("movie_player").parentElement.className`;
-    const before = await browser.evaluate(parent);
+    const from = await browser.evaluate(parent);
     await linea("home(true)");
-    expect(await browser.evaluate(parent)).not.toBe(before);
+    expect(await browser.evaluate(parent)).not.toBe(from);
     expect(await browser.evaluate<string[]>(ON_TOP)).toEqual(["video"]);
     expect((await linea<Snapshot>("snapshot()"))!.only).toBe(true);
   });
@@ -98,9 +97,34 @@ describe.skipIf(!HAS_CHROME)("only the video, in a real browser", () => {
     expect(await browser.evaluate<string[]>(DRAWN)).toEqual(["html5-video-container", "video"]);
   });
 
+  // The page asks for them when its mark comes into sight (`IntersectionObserver`), under the video as well.
+  test("the_homes_next_shelves_come_to_the_last_with_the_song_going_on", async () => {
+    const answerOf = async (n: number) => {
+      for (let waited = 0; waited < 10_000; waited += 100) {
+        const answer = (await linea<Answer>(`answers(${n})`))!;
+        if (answer.state !== "waiting") return answer;
+        await Bun.sleep(100);
+      }
+      throw new Error("no answer");
+    };
+    const shelvesIn = ({ answer }: Answer) => answer.contents.singleColumnBrowseResultsRenderer.tabs[0].tabRenderer.content.sectionListRenderer.contents.length;
+    await loads("lineaplay01", 4);
+    await until("the song", (s) => s.song?.loadId === 4 && s.song.state === 1);
+    const parts = [await answerOf((await linea<number>("home(false)"))!)];
+    while (parts.at(-1)!.more) parts.push(await answerOf((await linea<number>("more()"))!));
+    expect(parts.map((part) => part.state)).toEqual(["done", "done", "done"]);
+    expect(parts.slice(1).map(shelvesIn)).toEqual([3, 1]);
+    const { song, only } = (await linea<Snapshot>("snapshot()"))!;
+    expect([song!.loadId, song!.state, only]).toEqual([4, 1, true]);
+    expect(await browser.evaluate<string[]>(ON_TOP)).toEqual(["video"]);
+  }, 20_000);
+
   test("off_the_page_is_back_as_it_was", async () => {
     await linea("only(false, 0)");
-    expect(await browser.evaluate<string[]>(DRAWN)).toContain("chrome");
-    expect(fake.sounds().map((s) => (s.ad ? "ad" : s.videoId))).toEqual(["lineaplay01", "lineaplay02", "ad", "lineaadbef1"]);
+    // Its player too: a popover that is not open would not be drawn at all.
+    expect(before).toEqual(expect.arrayContaining(["html5-video-player", "video"]));
+    const shelf = "ytmusic-carousel-shelf-renderer"; // more of them than before
+    expect((await browser.evaluate<string[]>(DRAWN))!.filter((name) => name !== shelf)).toEqual(before.filter((name) => name !== shelf));
+    expect(fake.sounds().map((s) => (s.ad ? "ad" : s.videoId))).toEqual(["lineaplay01", "lineaplay02", "ad", "lineaadbef1", "lineaplay01"]);
   });
 });

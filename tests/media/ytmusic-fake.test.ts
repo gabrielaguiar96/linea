@@ -82,6 +82,83 @@ describe("the page by itself", () => {
     expect(seen.some(([, state]) => state === 0)).toBe(true);
   });
 
+  test("two_ads_go_one_after_the_other_by_either_id", async () => {
+    for (const adIds of ["song", "own"] as const) {
+      const page = await bare({ adIds });
+      load(page, "lineatwoads");
+      const ids: string[] = [];
+      for (let waited = 0; waited < 20_000 && page.player.getPlayerState() !== 1; waited += 250) {
+        await page.run(250, false);
+        if (page.player.classList.contains("ad-showing")) ids.push(page.player.getVideoData().video_id);
+      }
+      expect(new Set(ids).size).toBe(adIds === "song" ? 1 : 2);
+      expect(ids.includes("lineatwoads")).toBe(adIds === "song");
+      expect(page.sounds.map((s) => s.ad)).toEqual([true, false]);
+    }
+  });
+
+  test("an_ad_held_back_is_there_and_silent_until_it_is_played", async () => {
+    const page = await bare();
+    page.window.ytmusicFake.adsHeld.push(true);
+    load(page, "lineaadbef1");
+    await page.run(5_000, false);
+    expect(page.player.classList.contains("ad-showing")).toBe(true);
+    expect(page.sounds).toEqual([]);
+    page.eval(() => page.player.playVideo());
+    expect(page.sounds.map((s) => s.ad)).toEqual([true]);
+  });
+
+  test("an_ad_of_the_pages_own_song_may_come_with_no_event_before_it", async () => {
+    for (const adAtOnce of [false, true]) {
+      const page = await bare({ adAtOnce });
+      load(page, "lineaplay01");
+      await page.run(2_000, false);
+      const seen = record(page);
+      page.window.ytmusicFake.pageLoads("lineaadbef1", true);
+      while (!page.player.classList.contains("ad-showing")) await page.dom.advance(1);
+      expect(seen.some(([, state]) => state === 3)).toBe(!adAtOnce);
+    }
+  });
+
+  test("what_an_error_is_may_come_after_it", async () => {
+    const page = await bare({ errorLagMs: 100 });
+    const errors: unknown[] = [];
+    page.player.addEventListener("onError", ((code: number) => errors.push([code, page.player.getVideoData().errorCode, page.player.getPlayerResponse()])) as never);
+    load(page, "lineagone01");
+    await page.run(1_000, false);
+    expect(errors).toEqual([[150, null, null]]);
+    expect([page.player.getVideoData().errorCode, page.player.getPlayerResponse().playabilityStatus.status]).toEqual(["auth", "ERROR"]);
+  });
+
+  test("out_of_sight_it_plays_on_and_draws_nothing", async () => {
+    const page = await bare();
+    const frames = () => (page.player.querySelector("video") as any).getVideoPlaybackQuality().totalVideoFrames;
+    load(page, "lineaplay01");
+    await page.run(1_500, false);
+    const [from, at] = [frames(), page.player.getCurrentTime()];
+    expect(from).toBeGreaterThan(0);
+    page.dom.hidden = true;
+    await page.run(1_000, false);
+    expect(frames()).toBe(from);
+    expect(page.player.getCurrentTime()).toBeGreaterThan(at + 0.9);
+    page.dom.hidden = false;
+    expect(frames()).toBeGreaterThan(from);
+  });
+
+  test("it_asks_for_its_next_shelves_with_a_token_and_the_last_part_has_none", async () => {
+    const page = await bare();
+    const mark = () => page.dom.root.querySelector("yt-next-continuation") as any;
+    await page.run(500, false);
+    const tokens = [];
+    while (mark()) {
+      tokens.push(mark().data.continuation);
+      page.window.ytmusicFake.goOn();
+      await page.run(500, false);
+    }
+    expect(tokens).toEqual(["token-of-part-2", "token-of-part-3"]);
+    expect(page.requests.map(({ path, body, token }) => [path, body, token])).toEqual(tokens.map((token) => ["/youtubei/v1/browse", {}, token]));
+  });
+
   test("without_a_gesture_nothing_plays_until_something_has", async () => {
     const page = await bare();
     page.player.loadVideoById("lineaplay01");
