@@ -178,7 +178,7 @@ const ROW_ART_DRAWN = (n: number) =>
 
 /** Where each search card's ＋ sits in a card narrower than `SEARCH.addBesideMin` (the panel beside the
  *  video at 810 wide): inside its card, at its right (within the card's 10 px padding), centred on the
- *  title's row (its centre between the title's top and bottom), with the subtitle under it; and each card
+ *  title (one line or two: its centre between the title's top and bottom), with the subtitle under it; and each card
  *  keeps its one height (`RESULT_CARD_HEIGHT`), never taller for a ＋ wrapped below the text. With the layout and the panel's width. */
 const ADD_PLACEMENT = `JSON.stringify({ layout: document.querySelector('[data-player-layout]')?.dataset.playerLayout ?? '', panel: Math.round(document.querySelector('[data-result-index]')?.closest('.lyrics')?.getBoundingClientRect().width ?? -1), cards: [...document.querySelectorAll('[data-result-index]')].map((li) => { const card = li.firstElementChild.getBoundingClientRect(); const add = li.querySelector('[data-action=resultAdd]').getBoundingClientRect(); const title = li.querySelector('[data-title]').getBoundingClientRect(); const detail = li.querySelector('[data-kind]').parentElement; const sub = detail.getBoundingClientRect(); const mid = (add.top + add.bottom) / 2; const st = getComputedStyle(detail); const ctx = document.createElement('canvas').getContext('2d'); ctx.font = st.font; const m = ctx.measureText(detail.textContent); const inkTop = sub.top + (parseFloat(st.lineHeight) - m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2 + m.fontBoundingBoxAscent - m.actualBoundingBoxAscent; return { height: Math.round(card.height), inside: add.left >= card.left && add.right <= card.right && add.top >= card.top && add.bottom <= card.bottom, right: Math.round(card.right - add.right), titleRow: mid >= title.top && mid <= title.bottom && add.left >= title.right, underAdd: sub.top >= title.bottom - 0.5 && inkTop >= add.bottom - 0.5, underText: add.top >= sub.bottom - 0.5 && Math.abs(add.left - title.left) <= 0.5 }; }) })`;
 
@@ -561,6 +561,34 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
     expect(await windowIs({ width: 960, height: besideHeight(960) })).toBe(true);
     await inForm("one");
     expect([kept("lastColumnSize"), kept("lastPlayerSize")]).toEqual(sizes);
+  }, TEST_LIMIT);
+
+  test("closed_as_the_window_makes_room_for_another_form_it_opens_in_that_form", async () => {
+    await reset();
+    await openPlaying("lineaplong1");
+    await inForm("two");
+    await inForm("one");
+    const held = async () => ((await ctlOk("hold")) as { resizeHeld: boolean }).resizeHeld;
+    const hidden = async () => (await evaluate("String(document.hidden)")) === "true";
+    // The window is asked for the room, and only answers once it is closed; and once it is open again too.
+    for (const [button, form, reopened] of [["twoColumns", "youtube", false], ["oneColumn", "column", false], ["twoColumns", "youtube", true], ["oneColumn", "column", true]] as const) {
+      await ctlOk("hold", "--after");
+      await ctlOk("click", `[data-action=${button}]`);
+      expect(await until(held)).toBe(true);
+      await ctlOk("window", "--hide");
+      expect(await until(hidden)).toBe(true);
+      if (reopened) {
+        await ctlOk("window", "--show");
+        expect(await until(async () => !(await hidden()))).toBe(true);
+      }
+      await ctlOk("hold", "--end");
+      if (!reopened) await ctlOk("window", "--show");
+      await ctlOk("player", "play", "0");
+      expect(await playerIs("playing", "lineaplong1")).toBe(true);
+      expect([button, reopened, await until(async () => (await surface()) === form, 5_000), await showing(form)]).toEqual([button, reopened, true, true]);
+      const [width, height] = (JSON.parse(kept("lastColumnSize")) as [number, number] | null) ?? [600, 600];
+      expect(await windowIs(form === "youtube" ? { width: 960, height: besideHeight(960) } : { width, height })).toBe(true);
+    }
   }, TEST_LIMIT);
 
   test("minimized_the_window_has_no_size_to_keep_and_hidden_on_its_way_back_it_stays_hidden", async () => {
