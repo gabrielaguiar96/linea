@@ -227,7 +227,7 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
       lineaE2ELyrics("Linea player long", 120),
       lineaE2ELyrics("Linea system song", 120),
       { title: "Linea sync out of order", artist: "Linea Sync", durationMs: 44_000, lrc: sync },
-      // Lyrics without timing, whose sync waits here for an audio that never comes: the pill that stays.
+      // Lyrics without timing, whose page gives an audio of no use too: the pill that stays.
       { title: "Linea sync plain", artist: "Linea Sync", durationMs: 44_000, lrc: sync, plain: true },
     ]);
     youtube = startYouTubeFake(Number(new URL(innertubeUrl).port));
@@ -471,12 +471,12 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("Linea's player, in the backgr
     // The cue goes, and the lyrics are drawn up to the top, over the band it left.
     expect(await until(async () => ((now) => now !== null && now.text === null && now.scrollerTop === 0)(await read()), 15_000)).toBe(true);
     // Lyrics without timing: the pill stays, beside the clip and below it, and no line is ever under it.
-    await add("lineasyncpl");
+    await add("lineasings5");
     await ctlOk("player", "play", "2");
-    expect(await playerIs("playing", "lineasyncpl")).toBe(true);
+    expect(await playerIs("playing", "lineasings5")).toBe(true);
     for (const [width, height, layout] of [[1100, 600, "beside"], [700, 700, "below"]] as const) {
       await sized(width, height);
-      expect(await until(async () => ((await read())?.text ?? null) !== null, 15_000)).toBe(true);
+      expect(await until(async () => ([STRINGS.en.unsynced, STRINGS["pt-BR"].unsynced] as string[]).includes((await read())?.text ?? ""), 15_000)).toBe(true);
       const pill = JSON.parse(await still(PILL_PROBE)) as Pill;
       console.log(`MEASURE pill ${process.platform} ${layout}: ${JSON.stringify(pill)}`);
       expect(await evaluate("document.querySelector('[data-player-layout]')?.dataset.playerLayout ?? ''")).toBe(layout);
