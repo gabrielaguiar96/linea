@@ -90,7 +90,8 @@ const look = (was, event, see, now) => {
     return [amiss(away, why, see, at), lost && sounds(see) ? [["stop"]] : []];
   }
   const sure = of === "song";
-  let song = { ...was, phase: "on", ad: adOver(was, see) };
+  // Once the song was there, what was before it is as any other: if it comes back, the page brought it.
+  let song = { ...was, phase: "on", before: sure ? null : was.before, ad: adOver(was, see) };
   song.state = stateOf(song, see);
   const goes = !see.ad && (see.state === PLAYING || see.state === PAUSED);
   song.raised = !goes && (was.raised || (event.error === true && !see.ad)); // of an ad it says nothing of the song
@@ -114,9 +115,10 @@ const look = (was, event, see, now) => {
     song.atS = see.timeS;
   }
   // Paused or played in the player itself, or by the system's keys: once it lasts, it is what the person wants. But first
-  // the player has to have done as last told, and a song that comes after its ad was told nothing yet.
+  // the player has to have done as last told, and a song that comes after its ad was told nothing yet; and a paused one
+  // that a list being opened starts with is played by the page.
   const obeys = song.play ? song.state === PLAYING : song.state === PAUSED || song.state === CUED;
-  song.obeyed = obeys || (was.obeyed && !(was.ad && !see.ad));
+  song.obeyed = obeys || (was.obeyed && !(was.ad && !see.ad) && !(see.opening && !song.play));
   const opposed = song.obeyed && (song.state === PLAYING ? !song.play : song.state === PAUSED && song.play);
   song.opposedAt = opposed ? (song.opposedAt ?? at) : null;
   if (opposed && at - song.opposedAt >= SETTLE_MS) Object.assign(song, { play: !song.play, opposedAt: null });

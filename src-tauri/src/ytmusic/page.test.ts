@@ -698,8 +698,9 @@ describe("ads", () => {
   });
 
   test.each(["song", "own"] as const)("of_a_song_of_the_pages_own_queue_is_silenced_with_it (by the id of the %s)", async (adIds) => {
-    const page = await openPage({ adIds, adAtOnce: true, signedIn: true, restoreAtMs: null, pageQueue: ["lineaadbef1"] });
-    await page.run(500);
+    const page = await openPage({ adIds, adAtOnce: true, signedIn: true, pageQueue: ["lineaadbef1"] });
+    await page.run(3_000); // the account's last song is back, and is what was there before Linea's
+    expect(page.player.getVideoData().video_id).toBe("lineaadbef1");
     page.eval((l) => l.load(ONE, true, 18_000, 1));
     await page.until("the end", ended);
     await page.run(5_000);
@@ -708,6 +709,20 @@ describe("ads", () => {
     expect(page.sounds.filter((s) => s.ad).every((s) => s.toMs! - s.fromMs <= POLL_MS)).toBe(true);
     expect(page.sounds.filter((s) => s.ad)).not.toEqual([]);
     expect(heard(page).filter((what) => what !== "ad over lineaadbef1")).toEqual([ONE]);
+  });
+
+  test.each(["song", "own"] as const)("of_a_list_that_starts_with_the_song_before_is_stopped_with_it (by the id of the %s)", async (adIds) => {
+    const page = await openPage({ adIds, adAtOnce: true });
+    page.eval((l) => l.load("lineaadbef1", true, 0, 1));
+    await page.until("the song before", playing);
+    page.eval((l) => l.load(TWO, true, 0, 2));
+    await page.until("playing", (s) => playing(s) && s.song!.loadId === 2);
+    const from = page.sounds.length;
+    page.eval((l) => l.open("RDlineaads"));
+    await page.run(8_000); // nobody loads the list
+    const ads = page.sounds.slice(from).filter((s) => s.ad);
+    expect(ads.map((s) => s.toMs! - s.fromMs <= POLL_MS)).toEqual([true]);
+    expect(page.last().song).toMatchObject({ loadId: 2, videoId: TWO, state: PLAYING, ad: false });
   });
 
   test("of_the_song_before_is_not_told_as_the_next_ones", async () => {
@@ -1397,6 +1412,17 @@ describe("what the page gives", () => {
     expect(titles(await answer(page, n))).toEqual(MORE[0]);
   });
 
+  test("a_new_home_is_never_the_one_the_page_came_with", async () => {
+    const page = await openPage({ homeMs: [3_000], drawsAtMs: 500 });
+    const n = page.eval((l) => l.home(true)); // before its shelves are there
+    await page.run(1_000);
+    page.window.ytmusicFake.goOn(); // the page asks for the next ones first
+    await page.run(1_000);
+    expect(page.requests.map((r) => r.token)).toEqual([null, "token-of-part-2"]);
+    expect(page.eval((l) => l.answers(n))).toEqual({ state: "waiting" });
+    expect(JSON.stringify(await answer(page, n))).toContain("musicTastebuilderShelfRenderer"); // only a new one has it
+  });
+
   test("two_homes_asked_for_at_once_are_one_request_and_the_last_ask_has_it", async () => {
     const page = await openPage({ homeMs: [500] });
     await page.run(1_000);
@@ -1543,6 +1569,24 @@ describe("what the page gives", () => {
     shelf.data = { contents: [{ musicResponsiveListItemRenderer: { flexColumns: {} } }, null] };
     page.dom.body.append(shelf);
     expect((await answer(page, page.eval((l) => l.home(false)))).state).toBe("done");
+  });
+
+  test.each([false, true])("a_paused_song_stays_so_when_a_list_that_starts_with_it_is_not_loaded (it opens: %p)", async (opens) => {
+    const page = await openPage();
+    page.eval((l) => l.load(ONE, true, 0, 1));
+    await page.until("playing", playing);
+    page.eval((l) => l.pause());
+    await page.run(2_000);
+    const from = page.sounds.length;
+    // An answer that names no list is none to Linea, and the page plays it all the same.
+    const body = await (await page.window.fetch("/youtubei/v1/next", { method: "POST", body: JSON.stringify({ playlistId: "RDlineamix" }) })).json();
+    if (!opens) page.window.ytmusicFakeAnswer = { ok: true, json: async () => body, clone: () => ({ json: async () => ({}) }) };
+    const n = page.eval((l) => l.open("RDlineamix"));
+    expect((await answer(page, n, 12_000)).state).toBe(opens ? "done" : "failed");
+    await page.run(5_000);
+    expect(page.last()).toMatchObject({ again: null, song: { loadId: 1, videoId: ONE, state: PAUSED } });
+    expect(page.sounds.slice(from).every((s) => s.toMs! - s.fromMs <= POLL_MS)).toBe(true);
+    expect(page.player.getPlayerState()).toBe(PAUSED);
   });
 
   test("a_list_nobody_plays_gives_the_song_back_where_it_was", async () => {
