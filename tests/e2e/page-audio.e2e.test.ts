@@ -21,7 +21,7 @@ const CORRECTED_WITHIN_MS = 60_000;
 /** At 10 s the audio is on line 1; the lyrics alone say line 0, and an ad's audio (5 s late) too. */
 const [AT_MS, LINE] = [10_000, 1];
 
-type State = { activeLine: number | null; positionMs: number | null; nowPlaying: { videoId?: string | null } | null; lyrics: { status: string; sync: { status: string; reason?: string } | null }; player: { queue: unknown[] } | null };
+type State = { activeLine: number | null; positionMs: number | null; nowPlaying: { videoId?: string | null } | null; lyrics: { status: string; sync: { status: string; reason?: string } | null }; player: { queue: unknown[]; status: { status: string; reason?: string } } | null };
 const state = async () => (await ctlOk("state")) as State;
 const log = () => {
   const file = join(process.env.LINEA_CACHE_DIR ?? "", "app.log");
@@ -48,7 +48,7 @@ describe.if(process.env.LINEA_E2E_PAGE_AUDIO === "1")("the audio of the page tha
   afterAll(() => page?.stop());
 
   /** Plays `videoId`, waits for its lyrics to be corrected, and says after how long, and what the log says of it. */
-  const corrected = async (videoId: string) => {
+  const corrected = async (videoId: string, meanwhile = async () => {}) => {
     const video = PAGE_CATALOG.videos.find((one) => one.videoId === videoId)!;
     const before = log().length;
     const lrclib = startLrclibFake(Number(new URL(process.env.LINEA_LRCLIB_URL!).port), { title: video.title, artist: video.channel, durationMs: video.durationS * 1000, lrc: LRC });
@@ -56,6 +56,7 @@ describe.if(process.env.LINEA_E2E_PAGE_AUDIO === "1")("the audio of the page tha
       await ctlOk("player", "add", "--id", videoId, "--title", video.title, "--channel", video.channel, "--duration", String(video.durationS * 1000));
       await ctlOk("player", "play", String((await state()).player!.queue.length - 1));
       await until("the lyrics", (now) => now.nowPlaying?.videoId === videoId && now.lyrics.status === "found", 30_000);
+      await meanwhile();
       const ms = await until("corrected", (now) => {
         if (now.lyrics.sync?.status === "unavailable") throw new Error(`${now.lyrics.sync.reason}\n${log().slice(before)}`);
         return now.lyrics.sync?.status === "corrected";
@@ -77,6 +78,16 @@ describe.if(process.env.LINEA_E2E_PAGE_AUDIO === "1")("the audio of the page tha
     console.log(`MEASURE page audio alone, after an ad: corrected ${ms} ms after the lyrics`);
     expect(said).toContain("sync page audio started");
     expect(said).not.toContain("sync audio download");
+  }, 150_000);
+
+  // The same song, and so the same session: it goes on listening while the screen says what failed.
+  test("a_song_that_failed_and_is_tried_again_is_corrected_by_the_page", async () => {
+    const { said } = await corrected("lineasings3", async () => {
+      await until("the refusal", (now) => now.player?.status.reason === "ytmusic-refused", 60_000);
+      expect((await state()).lyrics.sync?.status).not.toBe("unavailable");
+      await ctlOk("click", "[data-action=retryPlayer]");
+    });
+    expect(said).toContain("sync page audio started");
   }, 150_000);
 
   test("the_page_and_the_download_correct_them_together", async () => {
