@@ -14,7 +14,7 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
   - A regra mora em `linea_core::browser::enrich`, pura.
   - O `EnrichedSource` embrulha a **saída** do `SourceRouter` do plano 5, que não muda nem de ordem (fake > player tocando > sistema tocando > player pausado > sistema). O `enrich` deixa passar intacta a faixa do player (`source` começando por `linea:`) e enriquece qualquer outra: a do sistema e, só no build `control`, a do `fake`. Assim o `capture-modes.sh` e os testes sem navegador montam a faixa colada com `fake` + `extension/report` (`router.rs`: o fake ganha quando tem faixa).
 - **Caminho dos dados:**
-  - **Página → app:** o content script manda um relatório ao service worker da extensão (`chrome.runtime.sendMessage`). O service worker faz `fetch` em `http://127.0.0.1:47731/v1/report`. É o mesmo caminho do repo antigo (`bridge-reporting.js` → `background.js`), só que com JSON e uma rota só.
+  - **Página → app:** o content script manda um relatório ao service worker da extensão (`chrome.runtime.sendMessage`). O service worker faz `fetch` em `http://127.0.0.1:17931/v1/report`. É o mesmo caminho do repo antigo (`bridge-reporting.js` → `background.js`), só que com JSON e uma rota só.
   - **App → página:** só a resposta do relatório: `{ ok, attached, hideCaptions }`. A extensão não recebe comandos: tocar, pausar e pular continuam pela fonte do sistema (MPRIS, GSMTC, MediaRemote).
 - **Letra no vídeo = a janela `main` vira a faixa.**
   - A janela não abre uma segunda janela: ela se reposiciona sobre a base do vídeo, fica transparente a cliques e mostra a superfície `attached` (`AttachedStrip.svelte`, transplantado).
@@ -77,17 +77,11 @@ Sem a extensão, nada muda: a fonte do sistema continua sendo a dona do relógio
 
 Conferido contra `feat/youtube-music` (`4e61ddd`), de onde sai a branch `feat/extensao`. O player em quadro saiu (`daad2ca`), quem toca no Linea é a página do YouTube Music (`src-tauri/src/ytmusic/`), e a janela tem três formas (`docs/plans/2026-12-24-modos-da-janela.md`). **Onde esta seção e o resto do plano discordam, vale esta seção.** As Tasks 1 a 4 e 6 já estão corrigidas no texto; a Task 5 fica como estava, com a lista do que nela não vale mais.
 
-### Três pontos em que uma decisão do dono bate com outra (abertos)
+### Três pontos em que uma decisão do dono batia com outra
 
-Nenhum bloqueia a Task 1 nem o núcleo (Task 2).
-
-1. **A porta 47731 (Decisão 4).** Ela está na faixa que o Linux dá às conexões de saída (32768 a 60999): qualquer conexão da máquina pode estar com ela quando o Linea abre, e a extensão ficaria muda até o app reabrir. Foi o que derrubou o CI em 47900, e por isso as portas passaram a 179xx (`168b342`); o `scripts/ports.test.ts` reprova qualquer porta fixa de 32768 para cima. O app e a extensão antigos usam a mesma 47731. **Bloqueia:** a constante final das Tasks 3 e 4.
-   - **A (recomendada):** 17931. Nada foi publicado, então trocar agora não custa nada; depois da loja, custa uma versão nova da extensão.
-   - **B:** manter 47731, com uma exceção no teste e a falha acima aceita.
-2. **A letra do YouTube Music (Decisão 8).** Em 14/12 ela entrou como a última camada. O design de 23/12 (`docs/specs/2026-12-23-youtube-music-design.md`, seção 7) a lista em "Fora". **Bloqueia:** só a metade `ytm` da Task 6; a legenda curada segue.
-   - **A (recomendada):** vale a Decisão 8, e o "Fora" de 23/12 era só daquele plano.
-   - **B:** fica fora. A Task 6 vira só a legenda curada, e música sem LRCLIB nem NetEase continua sem letra.
-3. **A janela virar a faixa sozinha (Decisão 1).** Depois dela o dono decidiu que cada forma tem o seu botão e que tocar não muda a forma, para qualquer player (24/12), e que título, controles e progresso ficam sempre visíveis. A faixa entra sozinha, não tem controles e deixa o clique passar: com a extensão instalada e o vídeo em foco, a pessoa não teria como ficar em uma ou duas colunas. **Bloqueia:** a Task 5.
+1. **A porta (Decisão 4): resolvido em 2026-12-24, é 17931.** A 47731 está na faixa que o Linux dá às conexões de saída (32768 a 60999): qualquer conexão da máquina pode estar com ela quando o Linea abre, e a extensão ficaria muda até o app reabrir. Foi o que derrubou o CI em 47900, e por isso as portas passaram a 179xx (`168b342`); o `scripts/ports.test.ts` reprova qualquer porta fixa de 32768 para cima. O app e a extensão antigos usam a mesma 47731. Nada foi publicado, então a troca não custa nada.
+2. **A letra do YouTube Music (Decisão 8): resolvido em 2026-12-24, vale a Decisão 8.** O "Fora" do design de 23/12 (`docs/specs/2026-12-23-youtube-music-design.md`, seção 7) era o escopo daquele plano. A Task 6 fica inteira.
+3. **A janela virar a faixa sozinha (Decisão 1): aberto, com o dono.** Depois dela o dono decidiu que cada forma tem o seu botão e que tocar não muda a forma, para qualquer player (24/12), e que título, controles e progresso ficam sempre visíveis. A faixa entra sozinha, não tem controles e deixa o clique passar: com a extensão instalada e o vídeo em foco, a pessoa não teria como ficar em uma ou duas colunas. **Bloqueia:** a Task 5.
    - **A (recomendada):** a faixa é uma escolha lembrada, com um botão "No vídeo" ao lado dos três, que só existe quando há vídeo do navegador em que colar. Vem ligada, então a letra vai para o vídeo como na Decisão 1. Ao focar outro app a janela volta à forma dela, com os botões, e ali se desliga.
    - **B:** automática e sem desligar, como em 14/12.
    - **C:** automática, com o interruptor só na bandeja e na página da extensão.
@@ -191,12 +185,12 @@ A tela lê `view.videoId !== null` como "é o player do Linea" (`App.svelte` em 
   - o heartbeat (`/extension-heartbeat`): o relatório é o único sinal;
   - os diagnósticos de legenda (`captionRequestDiagnostics`, `extensionDiagnostics`): sem legenda na extensão, não há o que diagnosticar.
 - **Canal extensão ↔ app** (Decisão 4):
-  - **Servidor:** `bridge::server`, `tiny_http`, bind em `127.0.0.1:47731` (`BRIDGE_PORT`, a porta do repo antigo, `http_server/port.rs`).
+  - **Servidor:** `bridge::server`, `tiny_http`, bind em `127.0.0.1:17931` (`BRIDGE_PORT`, abaixo de 32768; a do repo antigo era 47731, ver a Decisão 4).
     - Porta ocupada (outro app de dev): a ponte fica desligada, com `state.browser.bridge = "port-busy"`. O app segue sem extensão.
     - Sem variável de ambiente nem arquivo de porta: a extensão tem a porta fixa no código.
   - **Rotas:** só `POST /v1/report` e o `OPTIONS /v1/report` do preflight. O resto dá 404.
   - **Conferências**, nesta ordem, cada uma com o seu código. As duas primeiras valem para todo método; as outras, só para o `POST`:
-    1. `Host` exatamente `127.0.0.1:47731`, senão 403 (barra DNS rebinding);
+    1. `Host` exatamente `127.0.0.1:17931`, senão 403 (barra DNS rebinding);
     2. `Origin` exatamente uma de `EXTENSION_ORIGINS`, senão 403 (sem `Origin` também é 403);
     3. **só no `POST`:** o tipo do `Content-Type` é `application/json`, comparado sem diferença de maiúsculas e ignorando parâmetros (`application/json; charset=utf-8` passa), senão 415. Uma página não manda JSON para outra origem sem preflight, e o preflight só responde às origens da lista;
     4. **só no `POST`:** corpo ≤ `MAX_REPORT_BYTES = 16_384`, senão 413;
@@ -263,7 +257,7 @@ A tela lê `view.videoId !== null` como "é o player do Linea" (`App.svelte` em 
   - **A legenda curada é do vídeo, não da música:** ela só vale para o id do vídeo que toca (a extensão ou o player), nunca para o vídeo equivalente que a sincronia acha por busca.
 - **Permissões do manifesto** (Decisão 5):
   - `permissions: ["storage", "scripting"]`. O `scripting` só serve para injetar nas abas do YouTube já abertas quando a extensão é instalada ou atualizada, como o `injectContentScript` antigo;
-  - `host_permissions: ["https://www.youtube.com/*", "https://music.youtube.com/*", "http://127.0.0.1:47731/*"]`;
+  - `host_permissions: ["https://www.youtube.com/*", "https://music.youtube.com/*", "http://127.0.0.1:17931/*"]`;
   - nenhum outro host. Sem `tabs`, `webRequest` nem `<all_urls>`. A CSP padrão do MV3 (sem `eval`, sem script remoto).
 - **Testes:**
   - nenhum toca som nem abre janela na máquina de quem desenvolve;
@@ -507,7 +501,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
 - **Consumes:** Task 2 (`BrowserCell`, `BrowserStatusCell`, `BrowserState`, `extension_id_from_key`).
 - **Produces:**
   - `bridge::security`:
-    - `BRIDGE_PORT = 47731`, `MAX_REPORT_BYTES = 16_384`, `EXTENSION_ORIGINS: &[&str]`;
+    - `BRIDGE_PORT = 17931`, `MAX_REPORT_BYTES = 16_384`, `EXTENSION_ORIGINS: &[&str]`;
     - `fn check(method: &str, host: Option<&str>, origin: Option<&str>, content_type: Option<&str>, length: usize) -> Result<(), u16>`, pura, na ordem das Global Constraints (`OPTIONS` só confere `Host` e `Origin`; o tipo de mídia do `POST` sem diferença de maiúsculas e sem parâmetros);
     - `fn preflight_headers(origin: &str) -> [(&'static str, String); 4]`: os quatro cabeçalhos do preflight, com `Access-Control-Allow-Private-Network: true`.
   - `bridge::server::start(cell: BrowserCell, status: BrowserStatusCell, reply: Arc<dyn Fn(Option<u32>) -> Reply + Send + Sync>) -> Result<BridgeServer, BridgeError>`:
@@ -527,7 +521,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
   - `a_web_page_origin_is_refused`: `https://evil.example` dá 403, sem `Access-Control-Allow-Origin`;
   - `another_extension_is_refused`: `chrome-extension://` com outro id dá 403;
   - `no_origin_is_refused`;
-  - `a_rebinding_host_is_refused`: `Host: evil.example:47731` dá 403;
+  - `a_rebinding_host_is_refused`: `Host: evil.example:17931` dá 403;
   - `plain_text_is_refused`: `text/plain` dá 415, o formato que um pedido "simples" de página usaria;
   - `json_with_a_charset_is_accepted`: `Application/JSON; charset=utf-8` dá 200;
   - `the_preflight_passes_without_a_content_type`: um `OPTIONS` da origem da lista, com `Access-Control-Request-Method: POST`, `Access-Control-Request-Headers: content-type` e `Access-Control-Request-Private-Network: true` e sem `Content-Type`, dá 204 com os quatro cabeçalhos, `Access-Control-Allow-Private-Network: true` entre eles;
@@ -604,7 +598,7 @@ Antes de transplantar, medir as cinco coisas de que o resto depende e que nem o 
     - `the_bridge_status_survives_the_worker`: a resposta grava `{ reachable, atMs }` no `chrome.storage.session`; o `options.js` mostra "conectado" com o registro de ≤ 5 s e "não encontrado" com um mais velho ou sem registro;
     - `the_report_has_raw_css_numbers`: nenhum campo multiplicado pelo DPR;
     - `the_report_never_carries_the_url_or_artwork`;
-    - `background_posts_json_with_the_tab_id`: `Content-Type: application/json`, corpo com `tabId`, para `http://127.0.0.1:47731/v1/report`;
+    - `background_posts_json_with_the_tab_id`: `Content-Type: application/json`, corpo com `tabId`, para `http://127.0.0.1:17931/v1/report`;
     - `captions_follow_only_the_reply`: `hideCaptions: true` põe o `<style>`; `false`, erro de rede ou sem resposta o tiram;
     - `no_control_listener_exists`: nenhum `chrome.runtime.onMessage` aceita outro tipo além do relatório;
     - `the_page_world_never_patches_fetch`: depois de carregar `page-state.js`, `window.fetch` e `XMLHttpRequest.prototype.open` são os originais.
@@ -925,12 +919,13 @@ As nove foram decididas pelo dono em 2026-12-14, como recomendadas.
    - O zip das lojas vai sem `key`. No primeiro envio à Chrome Web Store, ainda em rascunho, o dono copia a chave pública do painel para o `key` de dev (Task 8, Step 5), o caminho documentado pelo Chrome para o id de dev ser o da loja. O Edge dá um id próprio, que entra como segundo id da lista.
    - Custos aceitos: revisão de dias, a política de privacidade (`PRIVACY.md`) e a justificativa de cada permissão.
 4. **Canal extensão ↔ app, porta e id.** Decidida pelo dono em 2026-12-14.
-   - HTTP local em `127.0.0.1:47731` fixa, com origem exata, `Host`, só JSON, corpo limitado, preflight com o cabeçalho de rede local e resposta sem estado. Zero instalação além da extensão.
+   - **A porta mudou de 47731 para 17931 em 2026-12-24**, por conserto técnico: 47731 está na faixa que o Linux dá às conexões de saída (32768 a 60999), então outra conexão podia ocupá-la e deixar a extensão muda; o `scripts/ports.test.ts` a reprova; e o app e a extensão antigos já a usam. Para quem usa, nada muda.
+   - HTTP local em `127.0.0.1:17931` fixa, com origem exata, `Host`, só JSON, corpo limitado, preflight com o cabeçalho de rede local e resposta sem estado. Zero instalação além da extensão.
    - **Ids na lista: dois, no máximo.** O do Chrome vem da chave pública no `key` do `extension/manifest.json`: primeiro uma chave gerada aqui, depois a do painel da Chrome Web Store. O do Edge é o que a loja do Edge der. A regra do id a partir da chave é conferida na Task 1 contra o que o Chrome mostra.
    - Custos aceitos: um processo local do mesmo usuário consegue fingir ser a extensão (fora do modelo de ameaça, documentado); dois apps de dev na mesma máquina não têm extensão os dois (o segundo diz `port-busy`).
    - **Gatilho:** se o portão (Task 1, Step 2) mostrar pedido de permissão de rede local, o ponto volta ao dono com os números.
 5. **Permissões.** Decidida pelo dono em 2026-12-14.
-   - `storage` e `scripting`, mais os hosts `www.youtube.com`, `music.youtube.com` e `127.0.0.1:47731`. O `scripting` só injeta nas abas já abertas ao instalar ou atualizar.
+   - `storage` e `scripting`, mais os hosts `www.youtube.com`, `music.youtube.com` e `127.0.0.1:17931`. O `scripting` só injeta nas abas já abertas ao instalar ou atualizar.
 6. **Legendas.** Decidida pelo dono em 2026-12-14.
    - A legenda curada vem do yt-dlp no app, pelo id do vídeo (o mesmo yt-dlp fixado da sincronia).
    - Ela entra como upgrade depois do `found`, só na língua da letra encontrada.
