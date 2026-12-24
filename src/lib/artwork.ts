@@ -18,7 +18,34 @@ import { invoke } from "@tauri-apps/api/core";
 /** O prefixo das capas do rig, `COVERS` em `fixtures.ts`. */
 const RIG_COVERS = "/fixture-covers/";
 
-const cache = new Map<string, Promise<string | null>>();
+/** Per URL, the least lately asked for first; `chars` is 0 until it has come. */
+const cache = new Map<string, { pending: Promise<string | null>; chars: number }>();
+
+/** How much of them is kept, in characters: a dozen covers or so, or a queue of hundreds of thumbnails. Whoever shows one
+ *  holds it by itself, and one let go is asked for again (a cover, from the disk). */
+export const KEPT_CHARS = 4_000_000;
+let kept = 0;
+
+export function keptArtwork(): number {
+  return kept;
+}
+
+function forget(imageUrl: string): void {
+  kept -= cache.get(imageUrl)?.chars ?? 0;
+  cache.delete(imageUrl);
+}
+
+/** It came: the ones asked for longest ago give it their place. */
+function keep(imageUrl: string, chars: number): void {
+  const entry = cache.get(imageUrl);
+  if (!entry) return;
+  entry.chars = chars;
+  kept += chars;
+  for (const [oldest, { chars }] of cache) {
+    if (kept <= KEPT_CHARS) break;
+    if (chars > 0) forget(oldest);
+  }
+}
 
 const MAX_IN_FLIGHT = 6;
 let inFlight = 0;
@@ -50,21 +77,26 @@ export function artworkDataUrl(imageUrl: string | null | undefined): Promise<str
   // Só o prefixo exato conta: qualquer outro caminho de disco continua pelo comando.
   if (imageUrl.startsWith(RIG_COVERS)) return Promise.resolve(imageUrl);
   const hit = cache.get(imageUrl);
-  if (hit) return hit;
+  if (hit) {
+    cache.delete(imageUrl);
+    cache.set(imageUrl, hit);
+    return hit.pending;
+  }
   const pending = acquire()
     .then(() => invoke<string | null>("artwork_data_url", { url: imageUrl }))
     .then((dataUrl) => {
       // The command answers null on a failed download: forget it, so the next ask tries again.
-      if (!dataUrl) cache.delete(imageUrl);
+      if (dataUrl) keep(imageUrl, dataUrl.length);
+      else forget(imageUrl);
       return dataUrl ?? null;
     })
     .catch(() => {
       // Uma capa que não baixa não pode ficar cravada como falha para sempre:
       // a próxima abertura tenta de novo.
-      cache.delete(imageUrl);
+      forget(imageUrl);
       return null;
     })
     .finally(release);
-  cache.set(imageUrl, pending);
+  cache.set(imageUrl, { pending, chars: 0 });
   return pending;
 }
