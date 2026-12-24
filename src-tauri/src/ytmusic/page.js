@@ -12,7 +12,8 @@
 //   radio(id) open(id)               a song's radio; the songs of an album, playlist or mix
 //   answers(n)                       what came of one of these four, by the number it returned: `{ state: "waiting" |
 //                                    "failed" }`, or `{ state: "done", signedIn, answer }`, once; failed after 10 s with
-//                                    none. Of `home` and `more` also `more`: whether there are shelves still to ask for
+//                                    none, as of a list that YouTube Music does not have. Of `home` and `more` also
+//                                    `more`: whether there are shelves still to ask for
 //
 // **Asking again.** Now and then a load does not hold, by no fault of the song, and has to be made once more. The
 // page cannot do it: WebKit lets a page play only in answer to a gesture, and only the app's own `eval` counts as
@@ -220,15 +221,16 @@ const KEPT = {
  * artist's. So a card's second line leaves the page only where it names no person: a song or a video, an album,
  * and the lists YouTube Music makes itself (`RD…`).
  */
-const lineLeaves = (to = {}, overlay) => {
-  if (to.watchEndpoint) return true;
-  const page = to.browseEndpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType;
+const lineLeaves = (to, overlay) => {
+  if (to?.watchEndpoint) return true;
+  const page = to?.browseEndpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType;
   if (page === "MUSIC_PAGE_TYPE_ALBUM") return true;
-  const plays = to.watchPlaylistEndpoint ? to : overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint;
-  return (plays?.watchPlaylistEndpoint?.playlistId || "").startsWith("RD");
+  const plays = to?.watchPlaylistEndpoint ? to : overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint;
+  return String(plays?.watchPlaylistEndpoint?.playlistId).startsWith("RD");
 };
+const listOf = (value) => (Array.isArray(value) ? value : []);
 /** Where a row leads: its title, the first column, says it. */
-const rowLeads = ([first]) => first?.musicResponsiveListItemFlexColumnRenderer?.text?.runs?.find((run) => run.navigationEndpoint)?.navigationEndpoint;
+const rowLeads = ([first]) => listOf(first?.musicResponsiveListItemFlexColumnRenderer?.text?.runs).find((run) => run?.navigationEndpoint)?.navigationEndpoint;
 /** `node`, found under `key`, with only what is kept of it. A section or a card of another kind stays as an empty
  *  object: linea-core tells one it may skip from one it does not know. */
 const keep = (node, key) => {
@@ -251,17 +253,15 @@ const keep = (node, key) => {
 const settle = (one, answer, account, more) => {
   if (isWaiting(one)) Object.assign(one, answer ? { state: "done", signedIn: account, answer, more } : { state: "failed" }, { doneAt: Date.now() });
 };
-const loggedIn = (body) => {
-  const services = (body.responseContext && body.responseContext.serviceTrackingParams) || [];
-  return services.some((service) => (service.params || []).some((param) => param.key === "logged_in" && param.value === "1"));
-};
+const loggedIn = (body) => listOf(body.responseContext?.serviceTrackingParams).some((service) => listOf(service?.params).some((param) => param?.key === "logged_in" && param.value === "1"));
 const kept = (contents) => ({ contents: keep(contents, "contents") });
 const listed = (body) => (body && body.contents ? kept(body.contents) : null);
 
 /**
  * The Home the page has, as it came: `parts` of `{ signedIn, answer }`, each in the shape of the first. `given`: how many
  * of them Linea has. `next`: what the page asks for the next one with, `null` after the last; it stays in the page.
- * The page asks by itself too, whenever its mark comes into sight: every part is kept until Linea asks for it.
+ * The page asks for the next part by itself too, whenever its mark comes into sight: each is kept until Linea asks for it.
+ * `order`: which request it is the answer to, 0 for the one the page came with.
  */
 let home = null;
 let drawnAt = null;
@@ -278,7 +278,7 @@ const drawnHome = () => {
   const next = document.querySelector(MARK)?.data?.continuation ?? null;
   drawnAt ??= Date.now();
   if (next === null && Date.now() - drawnAt < SETTLE_MS) return null;
-  return { parts: [homePart(shelves.map((data) => ({ musicCarouselShelfRenderer: data })), signedIn())], given: 0, next };
+  return { order: 0, parts: [homePart(shelves.map((data) => ({ musicCarouselShelfRenderer: data })), signedIn())], given: 0, next };
 };
 const give = (one, at) => {
   const part = home.parts[at];
@@ -295,63 +295,60 @@ const takeMore = (one) => {
   if (home.given < home.parts.length || home.next === null) return give(one, home.given);
   // The page asks when its mark comes into sight: away from it first, so that coming back is a change.
   const mark = document.querySelector(MARK);
-  if (one.down || !mark) return;
+  if (one.down || mark?.data?.continuation !== home.next) return; // none now, or another Home's
   one.down = true;
   window.scrollTo(0, 0);
   setTimeout(() => mark.scrollIntoView({ block: "center" }), DOWN_MS);
 };
 
-// What the page asks YouTube Music for is told by the request's own body, compressed or not: the page asks for other
-// things too, and one of those that fails, or comes first, is not the answer.
-const copyOf = ([input, init]) => {
-  try {
-    return input instanceof Request ? input.clone() : new Request(input, init);
-  } catch {
-    return null;
-  }
+// What the page is answered. Whose an answer is, it says itself (measured: a list's, its id; the Home's, its own), and the
+// page's request is never touched: it comes compressed by the page's own code, and not every webview can undo that. One
+// that nobody waits for is not even copied. One that failed, or was called off, says of nothing what it was: the ask goes
+// on waiting, for the next one or for its time to end. Only the Home's next part is known by its address.
+const isHome = (tab) => tab?.endpoint?.browseEndpoint?.browseId === HOME;
+const hearHome = (order, body) => {
+  const tab = body?.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer;
+  const list = tab?.content?.sectionListRenderer;
+  // The page makes one request of two for the same place, so an earlier one's answer may be the later ask's; but it never
+  // takes the place of a later answer.
+  if (!isHome(tab) || !Array.isArray(list?.contents) || home?.order > order) return;
+  home = { order, parts: [homePart(list.contents, loggedIn(body))], given: home?.given ? 1 : 0, next: nextOf(list) };
 };
-const bodyOf = async (request) => {
-  const sent = await request.blob();
-  const plain = request.headers.get("content-encoding") === "gzip" ? sent.stream().pipeThrough(new DecompressionStream("gzip")) : sent;
-  return new Response(plain).json();
-};
-
-const hearMore = async (token, answer) => {
-  home ??= drawnHome();
-  const of = home;
-  const body = await answer;
+const hearMore = (of, token, body) => {
+  if (of.next !== token) return; // here already
   const list = body?.continuationContents?.sectionListContinuation;
-  if (of?.next !== token) return; // of another list, or here already
-  if (!list?.contents) return of === home ? settle(asks.more, null) : undefined;
+  if (!Array.isArray(list?.contents)) return of === home ? settle(asks.more, null) : undefined;
   of.parts.push(homePart(list.contents, loggedIn(body)));
   of.next = nextOf(list);
 };
-const hearHome = async (one, answer) => {
-  const body = await answer;
-  const list = body?.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer;
-  if (!list?.contents) return one?.again ? settle(one, null) : undefined;
-  home = { parts: [homePart(list.contents, loggedIn(body))], given: 0, next: nextOf(list) };
+const hearList = (body) => {
+  const tabs = body?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer?.watchNextTabbedResultsRenderer?.tabs;
+  const queue = tabs?.[0]?.tabRenderer?.content?.musicQueueRenderer?.content?.playlistPanelRenderer;
+  if (queue?.playlistId === asks.open.id) settle(asks.open, listed(body), loggedIn(body));
 };
-const hearList = async (one, answer) => {
-  const body = await answer;
-  settle(one, listed(body), body !== null && loggedIn(body));
+let orders = 0;
+/** What to do with the answer to a request for `endpoint`, or nothing when Linea waits for none of it. */
+const hears = (endpoint, token) => {
+  if (endpoint === "next") return token === null && isWaiting(asks.open) ? hearList : null;
+  if (token === null) return isWaiting(asks.home) ? hearHome.bind(null, ++orders) : null;
+  home ??= drawnHome();
+  return home?.next === token ? hearMore.bind(null, home, token) : null;
 };
-const hear = async (endpoint, token, request, answer) => {
-  const { home: asked, open } = asks;
-  if (endpoint === "browse" && token !== null) return hearMore(token, answer);
-  const { browseId, playlistId } = await bodyOf(request);
-  if (endpoint === "browse" && browseId === HOME) return hearHome(asked, answer);
-  if (endpoint === "next" && open && playlistId === open.id) return hearList(open, answer);
+const listenTo = ([input, init], answer) => {
+  const [path, query] = String(input?.url ?? input).split("?");
+  const [, endpoint] = /\/youtubei\/v1\/(browse|next)$/.exec(path) ?? [];
+  const hear = endpoint && hears(endpoint, new URLSearchParams(query).get("continuation"));
+  if (!hear) return;
+  const isCalledOff = () => (init?.signal ?? input?.signal)?.aborted;
+  // Copied before the page has the answer: it may read it at once, and then there is no copy to take.
+  answer.then((response) => response.clone().json()).then(hear, () => isCalledOff() || hear(null)).catch(() => {});
 };
 const { fetch } = window;
 window.fetch = function (...args) {
-  const [path, query] = String((args[0] && args[0].url) || args[0]).split("?");
-  const [, endpoint] = /\/youtubei\/v1\/(browse|next)$/.exec(path) || [];
-  const request = endpoint ? copyOf(args) : null;
   const answer = fetch.apply(this, args);
-  // Its body is copied before the page has the answer: it may read it at once, and then there is no copy to take.
-  const body = request && answer.then((response) => response.clone().json()).catch(() => null);
-  if (request) hear(endpoint, new URLSearchParams(query).get("continuation"), request, body).catch(() => {});
+  try {
+    listenTo(args, answer);
+  } catch {} // whatever changed in the page, its own request is as it was
   return answer;
 };
 
