@@ -1055,7 +1055,7 @@ impl YouTubePlayer {
     }
 
     pub fn wants(&self) -> Wants {
-        self.step(|inner, _| Wants { awaits: inner.awaits(), plays: inner.plays(), shown: inner.shown, orders: inner.orders })
+        self.step(|inner, _| Wants { awaits: inner.awaits(), plays: inner.plays(), loading: inner.shown && inner.status == PlayerStatus::Loading, shown: inner.shown, orders: inner.orders })
     }
 
     /// The engine itself failed, by no fault of the song: the queue stops where it is with `Failed { reason }`, and

@@ -477,7 +477,7 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
       const { positionMs } = await state();
       const before = ytmusic!.openings();
       await end();
-      for (const from = Date.now(); Date.now() - from < 14_000; await Bun.sleep(500)) {
+      for (const from = Date.now(); Date.now() - from < 24_000; await Bun.sleep(500)) {
         const now = await state();
         expect([now.player!.status.status, now.positionMs, now.nowPlaying?.videoId]).toEqual(["paused", positionMs, "lineaplay01"]);
       }
@@ -497,8 +497,8 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await playerIs("paused", "lineaplay01")).toBe(true);
     const { positionMs } = await state();
     const before = ytmusic!.openings();
-    await page("(setTimeout(() => { for (const until = Date.now() + 14_000; Date.now() < until; ); }, 0), 1)");
-    await Bun.sleep(12_000); // past the 10 s that are the end of a page with its song playing
+    await page("(setTimeout(() => { for (const until = Date.now() + 24_000; Date.now() < until; ); }, 0), 1)");
+    await Bun.sleep(22_000); // past the 20 s that are the end of a page with its song playing
     expect((await state()).player!.status.status).toBe("paused");
     await ctlOk("action", "play");
     expect(await goesOnFrom(positionMs!)).toBe(true);

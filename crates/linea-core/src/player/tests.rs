@@ -3103,6 +3103,21 @@ fn the_song_is_wanted_playing_from_the_play_to_the_pause_its_end_or_a_failure() 
 }
 
 #[test]
+fn a_song_is_loading_until_the_engine_has_it_even_to_wait() {
+    let rig = Rig::new(Queue { current: Some(0), ..queue_of(&["a"]) });
+    rig.player.show();
+    rig.player.frame_ready(rig.player.state().session);
+    assert_eq!((rig.player.wants().loading, rig.player.wants().plays), (true, false));
+    rig.player.report(PlayerReport { load_id: rig.last_id(), ..report("a", ReportedState::Cued, 0, T) });
+    assert!(!rig.player.wants().loading);
+    let rig = Rig::new(Queue { current: Some(0), ..queue_of(&["a"]) });
+    rig.player.show();
+    rig.player.frame_ready(rig.player.state().session);
+    rig.player.leave();
+    assert!(!rig.player.wants().loading, "nobody is there");
+}
+
+#[test]
 fn an_engine_that_fails_stops_the_song_where_it_last_was_and_a_play_goes_on_from_there() {
     let rig = playing(&["a", "b"], 0);
     let session = rig.player.state().session;

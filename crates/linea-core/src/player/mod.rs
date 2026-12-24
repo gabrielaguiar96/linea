@@ -167,6 +167,8 @@ pub struct Wants {
     pub awaits: Option<u64>,
     /// The current song is wanted playing, whether it already sounds or not; one that ended or failed is not.
     pub plays: bool,
+    /// The current song was asked for, to play or to wait where it is, and the engine did not have it yet.
+    pub loading: bool,
     /// The mode is open.
     pub shown: bool,
     /// How many times a song was asked for, by the person or by the queue going on: never by a
