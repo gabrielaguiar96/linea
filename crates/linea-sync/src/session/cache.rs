@@ -32,6 +32,10 @@ pub(crate) struct Heard {
     pub duration_ms: u64,
     pub covered: Coverage,
     pub words: Vec<Word>,
+    /// Where the audio is quiet ([`crate::audio::quiet_spans`]), of all of it, whatever `covered`
+    /// says; `None` in what was kept before it was measured. The audio is not downloaded again only
+    /// for it: a session that still has something to hear measures it, any other goes on without.
+    pub quiet: Option<Vec<(u64, u64)>>,
 }
 
 impl Heard {
@@ -53,6 +57,8 @@ struct Stored {
     duration_ms: u64,
     covered: Vec<(u64, u64)>,
     words: Vec<StoredWord>,
+    #[serde(default)]
+    quiet: Option<Vec<(u64, u64)>>,
 }
 
 /// `<cache>/sync/words/<id>.json`, for an id that cannot leave that directory.
@@ -74,6 +80,7 @@ pub(crate) fn load(path: &Path) -> Option<Heard> {
         duration_ms: stored.duration_ms,
         covered: Coverage::from_spans(&stored.covered),
         words: stored.words.into_iter().map(|w| Word { text: w.text, start_ms: w.start_ms, end_ms: w.end_ms }).collect(),
+        quiet: stored.quiet,
     })
 }
 
@@ -85,6 +92,7 @@ pub(crate) fn store(path: &Path, heard: &Heard) -> std::io::Result<()> {
         duration_ms: heard.duration_ms,
         covered: heard.covered.spans().to_vec(),
         words: heard.words.iter().map(|w| StoredWord { text: w.text.clone(), start_ms: w.start_ms, end_ms: w.end_ms }).collect(),
+        quiet: heard.quiet.clone(),
     };
     let json = serde_json::to_vec(&stored).map_err(std::io::Error::other)?;
     let dir = path.parent().ok_or_else(|| std::io::Error::other("no parent directory"))?;

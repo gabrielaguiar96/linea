@@ -24,10 +24,10 @@ use tokio::sync::{mpsc, watch};
 
 pub use lang::language_of;
 
-use crate::align::{align_unsynced, line_times, word_anchors, LyricLine, Word};
+use crate::align::{align_unsynced, line_times, word_anchors, HeardAudio, LyricLine, Word};
 use crate::asr::{check_windows_runtime, ensure_model, AsrError, Transcriber};
-use crate::audio::{decode, is_silent, wav_bytes, AudioError, Pcm16k};
-use crate::fetch::{source_kind, AudioFetcher};
+use crate::audio::{decode, is_silent, quiet_spans, wav_bytes, AudioError, Pcm16k};
+use crate::fetch::{source_kind, AudioFetcher, FetchError};
 use crate::timeline;
 use cache::Heard;
 use coverage::Coverage;
@@ -83,6 +83,8 @@ pub enum SyncStatus {
     ///   request's video;
     /// - `no-match`: the whole track was heard and no section of the lyrics could be trusted, or,
     ///   for lyrics without timing, fewer than half of their lines could be timed;
+    /// - `robot`: YouTube takes this network for a robot and gives no audio ([`FetchError::Robot`]);
+    ///   for 30 minutes the next sessions end with it before any download;
     /// - `windows-runtime`: Windows lacks the runtime DLLs of the speech server;
     /// - the step that failed: `search` (also a request's video id the fetcher refuses), `download`,
     ///   `decode`, `model`, `asr` (`asr` also when no line could be timed and some chunks were lost
@@ -241,6 +243,10 @@ fn asr_failed(step: &'static str, error: &AsrError) -> String {
     }
 }
 
+fn download_failed(error: &FetchError) -> String {
+    failed(if matches!(error, FetchError::Robot) { "robot" } else { "download" }, error)
+}
+
 /// `f` on tokio's blocking pool: file I/O stays off the async threads.
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> std::io::Result<T> + Send + 'static) -> std::io::Result<T> {
     tokio::task::spawn_blocking(f).await.map_err(std::io::Error::other)?
@@ -278,7 +284,9 @@ impl Session {
         // The speech side starts as soon as the session may transcribe (`start_speech`): with the
         // search, when it has to search; once the words kept are known to be incomplete, when the
         // player names its video. It is dropped (stopped) the moment the session knows it will not
-        // transcribe: no equivalent, or every word already kept.
+        // transcribe: no equivalent, or every word already kept. With the downloads paused there is no
+        // audio to transcribe: it never starts, and only the words kept can still time the lyrics.
+        let paused = self.fetcher.paused().await;
         let request = &self.request;
         // The player names its video: its kept words are read once, here, and go on with the session
         // when `known` takes that same id.
@@ -286,17 +294,21 @@ impl Session {
             // The player names its video: that is the audio, with no search.
             Some(id) => {
                 let heard = self.heard(id).await;
-                let speech = (!heard.complete()).then(|| self.start_speech());
+                let speech = (!paused && !heard.complete()).then(|| self.start_speech());
                 let started = std::time::Instant::now();
                 (self.fetcher.known(id), speech, started, Some((id.clone(), heard)))
             }
             // A search: the speech side runs beside it, and a speech failure during the search ends
             // the session at once.
             None => {
-                let mut speech = self.start_speech();
+                let mut speech = (!paused).then(|| self.start_speech());
                 let started = std::time::Instant::now();
                 let find = async { Ok(self.fetcher.find(source_kind(&request.source), &request.title, &request.artist, request.duration_ms).await) };
-                (speech.beside(find).await?, Some(speech), started, None)
+                let found = match &mut speech {
+                    Some(speech) => speech.beside(find).await?,
+                    None => find.await?,
+                };
+                (found, speech, started, None)
             }
         };
         tracing::info!(
@@ -314,17 +326,20 @@ impl Session {
             _ => self.heard(&video_id).await,
         };
         if !heard.words.is_empty() {
-            self.update(&heard.words).await;
+            self.update(&heard).await;
         }
         if heard.complete() {
             // Nothing to hear: the speech side, if it started, stops here.
             drop(speech.take());
+        } else if paused {
+            return Err(download_failed(&FetchError::Robot));
         } else {
             let mut speech = speech.take().unwrap_or_else(|| self.start_speech());
             // The directory is made outside the race: a failure of the speech side drops the
             // download and the decode, and with them the directory, never one half made.
             let dir = self.download_dir().await?;
-            let pcm = speech.beside(self.audio(dir, &video_id)).await?;
+            let (pcm, quiet) = speech.beside(self.audio(dir, &video_id)).await?;
+            heard.quiet = Some(quiet);
             heard.duration_ms = pcm.0.len() as u64 * 1000 / SAMPLE_RATE;
             self.speech_ready(&mut speech).await?;
             if self.sent.is_none() {
@@ -415,16 +430,16 @@ impl Session {
         .map_err(|e| failed("download", &e))
     }
 
-    /// The audio of `video_id`, downloaded into `dir` and decoded; the file and the directory are
-    /// gone when this returns, or when it is dropped (a directory that could not be removed is
+    /// The audio of `video_id`, downloaded into `dir` and decoded, and where it is quiet; the file
+    /// and the directory are gone when this returns, or when it is dropped (a directory that could not be removed is
     /// swept by a later session).
-    async fn audio(&self, dir: tempfile::TempDir, video_id: &str) -> Result<Pcm16k, String> {
+    async fn audio(&self, dir: tempfile::TempDir, video_id: &str) -> Result<(Pcm16k, Vec<(u64, u64)>), String> {
         let started = std::time::Instant::now();
         tracing::info!(at_ms = self.at_ms(), video_id, "sync audio download started");
         if self.sent.is_none() {
             self.status(SyncStatus::DownloadingAudio).await;
         }
-        let file = self.fetcher.download(video_id, dir.path()).await.map_err(|e| failed("download", &e))?;
+        let file = self.fetcher.download(video_id, dir.path()).await.map_err(|e| download_failed(&e))?;
         let bytes = std::fs::metadata(&file).map_or(0, |m| m.len());
         tracing::info!(at_ms = self.at_ms(), video_id, ms = started.elapsed().as_millis() as u64, bytes, "sync audio downloaded");
         let decode = self.hooks.decode.clone();
@@ -433,15 +448,18 @@ impl Session {
             let pcm = decode(&file);
             // No audio cache: the file goes as soon as it is decoded.
             let _ = std::fs::remove_file(&file);
-            pcm
+            pcm.map(|pcm| {
+                let quiet = quiet_spans(&pcm);
+                (pcm, quiet)
+            })
         })
         .await
         .map_err(|e| failed("decode", &e))?;
         drop(dir);
-        let pcm = decoded.map_err(|e| failed("decode", &e))?;
+        let (pcm, quiet) = decoded.map_err(|e| failed("decode", &e))?;
         let audio_ms = pcm.0.len() as u64 * 1000 / SAMPLE_RATE;
         tracing::info!(at_ms = self.at_ms(), ms = started.elapsed().as_millis() as u64, audio_ms, "sync audio decoded");
-        Ok(pcm)
+        Ok((pcm, quiet))
     }
 
     /// Every chunk the coverage rule hands out, until the whole track was visited. A silent chunk
@@ -472,7 +490,6 @@ impl Session {
                             .map(|w| Word { text: w.text, start_ms: w.start_ms + start, end_ms: w.end_ms + start })
                             .collect();
                         heard.words = heard.covered.merge(&heard.words, start, end, words);
-                        self.update(&heard.words).await;
                     }
                     Err(AsrError::ChunkFailed(why)) => {
                         tracing::warn!(at_ms = self.at_ms(), start, end, %why, "chunk lost; a later session transcribes it again");
@@ -483,6 +500,10 @@ impl Session {
                 }
             }
             heard.covered.add(start, end);
+            // A silent chunk too: it may complete a pause of the voice.
+            if !heard.words.is_empty() {
+                self.update(heard).await;
+            }
             if let Some(path) = file.clone() {
                 let snapshot = heard.clone();
                 if let Err(error) = blocking(move || cache::store(&path, &snapshot)).await {
@@ -494,16 +515,26 @@ impl Session {
         Ok(())
     }
 
-    /// Line times from all the words so far, sent when they changed; the first ones also send
+    /// Line times from all that was heard so far, sent when they changed; the first ones also send
     /// `Corrected`. Synced lyrics move by the trusted sections (`line_times`); unsynced lyrics are
     /// aligned word by word (`align_unsynced`) once at least half of their lines have a time.
-    async fn update(&mut self, words: &[Word]) {
-        let lines = &self.request.lines;
-        let times = if self.unsynced {
-            Some(align_unsynced(lines, words)).filter(|t| shown_synced(t))
-        } else {
-            line_times(lines, &word_anchors(lines, words))
-        };
+    async fn update(&mut self, heard: &Heard) {
+        let (lines, unsynced, shown) = (self.request.lines.clone(), self.unsynced, self.sent.clone());
+        let heard = heard.clone();
+        // On the blocking pool: it compares every word of the lyrics with every word heard.
+        let aligned = tokio::task::spawn_blocking(move || {
+            let words = &heard.words;
+            if unsynced {
+                return Some(align_unsynced(&lines, words)).filter(|t| shown_synced(t));
+            }
+            let quiet = heard.quiet.as_deref().unwrap_or_default();
+            let audio = HeardAudio { duration_ms: heard.duration_ms, covered: heard.covered.spans(), words, quiet };
+            line_times(&lines, &word_anchors(&lines, words), &audio, shown.as_deref())
+        });
+        let times = aligned.await.unwrap_or_else(|error| {
+            tracing::error!(at_ms = self.at_ms(), %error, "cannot align the lyrics");
+            None
+        });
         let Some(times) = times else { return };
         if self.sent.as_ref() == Some(&times) {
             return;

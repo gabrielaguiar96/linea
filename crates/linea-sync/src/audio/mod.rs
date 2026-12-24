@@ -26,6 +26,13 @@ const OPUS_MAX_FRAME: usize = 5_760;
 const MAX_CONCEALED: usize = 10;
 const SILENCE_DBFS: f32 = -50.0;
 const RESAMPLE_CHUNK: usize = 1024;
+/// The level of a track is measured over frames this long.
+const FRAME_MS: usize = 50;
+/// This far below the track's loud parts (the level a tenth of it is over) the sound almost
+/// vanishes: what is left is an echo or a room, not a song.
+const QUIET_DB: f32 = 20.0;
+/// Shorter quiet stretches are part of any song.
+const QUIET_MIN_MS: usize = 2_000;
 
 /// Mono samples in [-1, 1] at 16 kHz.
 #[derive(Debug, Clone, PartialEq)]
@@ -363,6 +370,32 @@ pub fn is_silent(pcm: &Pcm16k, start_ms: u64, end_ms: u64) -> bool {
     if s.is_empty() {
         return true;
     }
-    let rms = (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).sqrt();
-    20.0 * rms.max(f32::MIN_POSITIVE).log10() < SILENCE_DBFS
+    level_db(s) < SILENCE_DBFS
+}
+
+/// The RMS of `samples`, in dBFS.
+fn level_db(samples: &[f32]) -> f32 {
+    let rms = (samples.iter().map(|x| x * x).sum::<f32>() / samples.len() as f32).sqrt();
+    20.0 * rms.max(f32::MIN_POSITIVE).log10()
+}
+
+/// The stretches `[start, end)`, in ms, where the sound almost vanishes for 2 s or more, against
+/// the level of the track itself, and then returns: the end of the track is not one.
+pub fn quiet_spans(pcm: &Pcm16k) -> Vec<(u64, u64)> {
+    let levels: Vec<f32> = pcm.0.as_chunks::<{ FRAME_MS * TARGET_RATE as usize / 1000 }>().0.iter().map(|frame| level_db(frame)).collect();
+    let mut sorted = levels.clone();
+    sorted.sort_unstable_by(f32::total_cmp);
+    let Some(loud) = sorted.get(sorted.len() * 9 / 10) else { return Vec::new() };
+    let quiet = |level: f32| level < loud - QUIET_DB;
+    let mut at = 0;
+    levels
+        .chunk_by(|&a, &b| quiet(a) == quiet(b))
+        .filter_map(|frames| {
+            let start = at;
+            at += frames.len();
+            (quiet(frames[0]) && at < levels.len()).then_some((start * FRAME_MS, at * FRAME_MS))
+        })
+        .filter(|&(start, end)| end - start >= QUIET_MIN_MS)
+        .map(|(start, end)| (start as u64, end as u64))
+        .collect()
 }
