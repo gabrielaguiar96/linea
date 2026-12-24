@@ -56,6 +56,7 @@
     above = 0,
     below = 0,
     moving = false,
+    bare = false,
     end = 0,
     keepNext = false,
     fillAbove = false,
@@ -92,6 +93,8 @@
     below?: number;
     /** The lyrics are on their way between two forms: what an edge or the other backdrop changes passes (CSS). */
     moving?: boolean;
+    /** The ends are drawn whole: who shows the lyrics melts them (`ends`). */
+    bare?: boolean;
     /** How far above this parent's bottom the scroller ends, in px (the column's, `columnLyricsEnd`); 0, at it. */
     end?: number;
     /**
@@ -179,7 +182,7 @@
   const sameEnd = (a: Fade, b: Fade) => a.length === b.length && a.shape.clear === b.shape.clear && a.shape.power === b.shape.power;
   const fadeTop = $derived(more.above ? topEnd.length : 0);
   const fadeBottom = $derived(more.below ? bottomEnd.length : 0);
-  const mask = $derived(fadeMask(fadeTop, fadeBottom, topEnd.shape, bottomEnd.shape, edge));
+  const mask = $derived(bare ? undefined : fadeMask(fadeTop, fadeBottom, topEnd.shape, bottomEnd.shape, edge));
   /**
    * The lines hidden whole because the fade cannot soften them (`cutLines`): a row across an edge, past its
    * clear zone. Read with the edges, after each follow and scroll; the follow never reads it, so it cannot loop.
@@ -208,6 +211,19 @@
   export function lineTop(): number {
     const row = scroller?.querySelector<HTMLElement>('[data-active="true"]');
     return scroller && row ? scroller.offsetTop + row.offsetTop - scroller.scrollTop + slid() : 0;
+  }
+  /** The mask at rest in numbers, so it goes with the form (`Playing`): from this parent's own edges, as laid out, where
+   *  each end starts to be drawn, where it is whole, and its curve. */
+  export function ends(): { headFrom: number; headTo: number; headCurve: number; footFrom: number; footTo: number; footCurve: number } {
+    const [head, foot] = [(scroller?.offsetTop ?? 0) + edge, end - below];
+    return {
+      headFrom: head + fadeTop * topEnd.shape.clear,
+      headTo: head + fadeTop,
+      headCurve: topEnd.shape.power,
+      footFrom: foot + fadeBottom * bottomEnd.shape.clear,
+      footTo: foot + fadeBottom,
+      footCurve: bottomEnd.shape.power,
+    };
   }
   function rowsOf(line: HTMLElement, element: HTMLElement): Row[] {
     const origin = originOf(element);

@@ -260,7 +260,7 @@
 
   /** The window's own size again, `to`, once what it shows is there. */
   async function landOn(to: Size, mine: number) {
-    if (mine !== turn) return;
+    if (still || mine !== turn) return;
     const has = await resize(to).catch(() => to);
     await pageIs(has);
     if (mine !== turn) return;
@@ -304,7 +304,7 @@
   }
   // Out of sight there are no frames to go by, and a screen that is no more goes nowhere: the window takes its size.
   $effect(() => {
-    const gone = !still && (hidden || !isPlaying(surface));
+    const gone = opened && !still && (hidden || !isPlaying(surface));
     if (!gone || fixture) return;
     untrack(() => {
       screen?.rest();
