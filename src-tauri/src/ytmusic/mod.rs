@@ -24,7 +24,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::app_state::AppContext;
 use crate::player::window::Links;
-use audio::{Audio, Give, Heard};
+use audio::{Audio, Heard, Say};
 use driver::{Driver, Effect, Event, Now, READ_MS};
 use place::Bounds;
 pub use place::Rect;
@@ -79,7 +79,7 @@ enum Order {
     Ask(String, oneshot::Sender<String>),
     /// The sync wants the audio of this video (`Engine::listen`).
     Listen(String, mpsc::Sender<PagePart>),
-    /// What the page had of it, to this ask; `None` when that was nothing we know.
+    /// What came of a question of [`Audio`]'s; `None` when that was nothing we know.
     Heard(u64, Option<Heard>),
 }
 
@@ -88,7 +88,7 @@ impl Engine {
     pub fn start(app: &AppHandle, site: Site) -> Engine {
         let (orders, inbox) = mpsc::unbounded_channel();
         let engine = Engine { orders, video_seen: Arc::default() };
-        let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: FIRST_SIZE, scale: 1.0, #[cfg(target_os = "linux")] apart: false, ear: None, audio: Audio::default(), asks: 0, asked: false, driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }), site };
+        let worker = Worker { app: app.clone(), engine: engine.clone(), page: None, pages: 0, times: Times::default(), size: FIRST_SIZE, scale: 1.0, #[cfg(target_os = "linux")] apart: false, audio: Audio::default(), driver: Driver::new(&site.origin, if cfg!(target_os = "linux") { 0 } else { RADIUS }), site };
         tauri::async_runtime::spawn(worker.run(inbox));
         engine
     }
@@ -209,11 +209,6 @@ struct Worker {
     size: PhysicalSize<u32>,
     scale: f64,
     audio: Audio,
-    /// The session that listens to the song's audio.
-    ear: Option<mpsc::Sender<PagePart>>,
-    /// The last ask for it, and whether its answer is still to come: one at a time.
-    asks: u64,
-    asked: bool,
     /// Linea's own page draws on a surface of its own (`native::draw_apart`), which is asked for once.
     #[cfg(target_os = "linux")]
     apart: bool,
@@ -273,12 +268,12 @@ impl Worker {
                         continue;
                     }
                     Some(Order::Listen(video_id, ear)) => {
-                        self.audio.listen(&video_id);
-                        self.ear = Some(ear);
+                        self.audio.listen(video_id, ear);
                         continue;
                     }
                     Some(Order::Heard(ask, heard)) => {
-                        self.heard(ask, heard);
+                        let words = self.audio.heard(ask, heard);
+                        self.say(words);
                         continue;
                     }
                     None => return,
@@ -295,16 +290,11 @@ impl Worker {
             if event == Event::Tick {
                 radio::keep(&app, &self.engine);
             }
-            let song = match &event {
-                Event::Command(PlayerCommand::Load { video_id, .. }) => Some(Some(video_id.clone())),
-                Event::Command(PlayerCommand::Stop) => Some(None),
-                _ => None,
-            };
-            if song.is_some_and(|song| self.audio.plays(song.as_deref())) {
-                self.ear = None; // what it listened to is over
-            }
-            if matches!(event, Event::Document(_)) {
-                self.asked = false; // what was asked of the one before is not answered any more
+            match &event {
+                Event::Command(PlayerCommand::Load { video_id, load_id, .. }) => self.audio.plays(Some((*load_id, video_id))),
+                Event::Command(PlayerCommand::Stop) => self.audio.plays(None),
+                Event::Document(_) => self.audio.another_page(),
+                _ => {}
             }
             let ticked = event == Event::Tick;
             for effect in self.driver.on(event, now) {
@@ -312,43 +302,24 @@ impl Worker {
                 self.act(effect, &context);
             }
             if ticked && self.driver.hears() {
-                self.hear();
+                let words = self.audio.tick();
+                self.say(words);
             }
         }
     }
 
-    /// The song's audio, as much of it as the session has room for.
-    fn hear(&mut self) {
-        let Some(ear) = &self.ear else { return };
-        if ear.is_closed() {
-            self.ear = None;
-            return self.tell("deaf()");
-        }
-        let Some(call) = Audio::ask(ear.capacity()).filter(|_| !self.asked) else { return };
-        self.asks += 1;
-        self.asked = true;
-        let (tx, answer) = oneshot::channel();
-        self.eval(format!("JSON.stringify({})", of_the_page(&call)), tx);
-        let (engine, ask) = (self.engine.clone(), self.asks);
-        tauri::async_runtime::spawn(async move {
-            let heard = answer.await.ok().and_then(|answer| value_of(&answer, ANSWER_BYTES)).and_then(|heard| serde_json::from_value(heard).ok());
-            let _ = engine.orders.send(Order::Heard(ask, heard));
-        });
-    }
-
-    fn heard(&mut self, ask: u64, heard: Option<Heard>) {
-        if ask != self.asks {
-            return;
-        }
-        self.asked = false;
-        for give in heard.map(|heard| self.audio.heard(heard)).unwrap_or_default() {
-            match give {
-                // There is room: no more was asked for. A session that left is seen at the next tick.
-                Give::Part(part) => drop(self.ear.as_ref().map(|ear| ear.try_send(part))),
-                Give::Close => {
-                    self.ear = None;
-                    self.tell("deaf()");
-                }
+    fn say(&self, words: Option<Say>) {
+        match words {
+            None => {}
+            Some(Say::Tell(words)) => self.tell(&words),
+            Some(Say::Ask(ask, words)) => {
+                let (tx, answer) = oneshot::channel();
+                self.eval(format!("JSON.stringify({})", of_the_page(&words)), tx);
+                let engine = self.engine.clone();
+                tauri::async_runtime::spawn(async move {
+                    let heard = answer.await.ok().and_then(|answer| value_of(&answer, ANSWER_BYTES)).and_then(|heard| serde_json::from_value(heard).ok());
+                    let _ = engine.orders.send(Order::Heard(ask, heard));
+                });
             }
         }
     }
@@ -426,7 +397,7 @@ impl Worker {
 
     fn close(&mut self) {
         self.pages += 1; // nothing more is heard of it
-        self.asked = false;
+        self.audio.another_page();
         let Some(page) = self.page.take() else { return };
         #[cfg(not(windows))]
         let _ = process::end(&page);
