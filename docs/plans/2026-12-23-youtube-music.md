@@ -17,7 +17,7 @@
 - A página remota não alcança nenhum comando do Tauri.
 - Um dono por decisão; sem cadeia "tenta A, se falhar B".
 - Nenhum teste chama o YouTube de verdade, menos o `player-youtube`, que é pedido à mão. Costuras só em build de controle, e a guarda de release do `ci.yml` cobre cada uma.
-- Nenhuma janela nem som no computador de uma pessoa sem ela pedir (`LINEA_ALLOW_WINDOWS=1`).
+- Nenhuma janela nem som no computador de uma pessoa sem ela pedir. No Mac em uso, o app de teste roda só com `LINEA_BACKGROUND=1` (transparente, sem foco).
 - `prefers-reduced-motion` desliga as animações. Todo texto em pt-BR e en.
 - Repo público: sem hostname, IP, conta ou gosto musical de alguém. Fixtures só de buscas que o repo já usa.
 - Testes pesados com `on-pc`; `cargo clippy --workspace --all-targets -- -D warnings` limpo.
@@ -107,6 +107,17 @@ Prova, na sonda, o que o protótipo promete e ninguém mediu.
 - Costura `LINEA_YTMUSIC_URL` (só build de controle): a origem da página.
 - Estados de falha: `ytmusic-offline`, `ytmusic-changed`, `ytmusic-crashed`.
 
+**O que o portão (Task 1) mudou aqui.** Medidas e receita: `docs/spikes/ytmusic/results.md`. Valem mais que o texto original onde divergem:
+- **Contrato da fila (Task 2):** todo relatório leva `load_id` e `ends` (u64). `ends` só sobe na mudança para o fim, e o fim de um anúncio não conta. Sem `load_id` o relatório é descartado. O motor precisa de um sinal próprio de que a página pegou a carga nova: o id não basta (mesma música de novo, A→B→A rápido).
+- **A fila é do Linea, com conta também.** A página logada toca a próxima da fila **dela** ao fim da música. Do fim até o próximo `load`, todo estado 1 ou 3 leva `stopVideo()`, não só o primeiro. O falso tem de avançar sozinho, com o atraso medido (0,6 s para carregar, mais 0,6 s para tocar), e o teste exige zero som.
+- **A música pedida é conferida até andar.** A página logada repõe a última da conta 1,6 a 3,7 s depois de abrir. Outro id, ou o mesmo parado em -1 por mais de 0,6 s, é pedir de novo. É o mesmo `load_id`, e não conta como falha da música.
+- **Todo `load` e todo `play` saem do Rust** (`eval` conta como gesto da pessoa; um timer da página dá `NotAllowedError` no macOS).
+- **Anúncio:** pela classe `ad-showing`; o relógio é `getCurrentTime()`, nunca `video.currentTime`. O estado continua 1 no anúncio depois da música.
+- **Erros:** decidir por `playabilityStatus.status`, nunca pelo texto, que vem na língua da conta. `ump.spsrejectfailure` é carregar de novo, até 5 vezes, sem marcar a música como ruim.
+- **À vista:** o primeiro quadro é estado 1, id certo, sem `ad-showing` e `totalVideoFrames` maior que antes; depois dele a capa atrás some. Player em `opacity: 0.001` até lá, nunca 0. Nada depende de `requestAnimationFrame` da página.
+- **Por sistema:** cantos por CSS no macOS e no Windows, recorte nativo no Linux; no Linux, `draw` em superfície própria e só a página do YouTube sem aceleração. No Windows, ignorar o `Resized` de 160 × 28 ao minimizar.
+- **Player do sistema:** o Linea toma o lugar de "tocando agora"; os três leitores ignoram o próprio Linea.
+
 - [ ] Testes de `page.js` num DOM falso: `only(true)` deixa só o vídeo na camada do topo; com anúncio, a interface dele fica visível; fim da música chama `stopVideo` e nunca avança; `snapshot` não tem nenhum campo de conta além de `signedIn: boolean`.
 - [ ] **Nada toca antes de um `load` do Linea.** A página logada chega com a última fila; um PLAYING de outro id é pausado e não vira `PlayerReport`. Teste com o falso retomando sozinho.
 - [ ] Testes de `place.rs`: à vista só na tela de tocar, com o vídeo isolado **e** um quadro novo desde o `load`; sem clipe, fora da vista; **com anúncio, sempre à vista na tela de tocar, com ou sem clipe**; no Início e com a folha aberta, fora da vista; o retângulo pedido pela tela vale na escala do monitor.
@@ -115,6 +126,8 @@ Prova, na sonda, o que o protótipo promete e ninguém mediu.
 - [ ] A página só navega em `music.youtube.com`; outro endereço vai para o navegador da pessoa, menos os da Task 5. Um `invoke` feito por ela é recusado (teste, como o do PR #17).
 - [ ] No macOS o identificador é o do Safari com a versão do sistema; nos outros, o padrão.
 - [ ] e2e com o falso, nos três sistemas: toca; troca; pausa; volta à posição; continua minimizado (30 s, relógio ± 1 s) e troca de música minimizado; o X para; anúncio; "ainda está aí?"; rede fora; página morta; a fila acaba e a rádio segue.
+- [ ] **Memória fora da vista.** No portão ela cresceu no macOS (até 163 MB em 10 min) e no Linux tapado, com causa não investigada. Medir o motor de verdade por 1 hora escondido, uma leitura por minuto, no Linux e no macOS. Se não estabilizar, achar a causa antes de fechar a task.
+- [ ] Medir no YouTube real: recarregar a mesma música tocando; o tempo entre `Pause` e o fim dos relatórios de tocando (a fila supõe menos de 1 s); e segurar a fila da página no Linux e no Windows, onde só foi compilado ou nem isso.
 - [ ] A sessão de mídia que a página publica não vira "outro player" nos três leitores do sistema. PASS. Commit.
 
 ### Task 4: o Início por trás
@@ -126,6 +139,7 @@ Prova, na sonda, o que o protótipo promete e ninguém mediu.
 **Produces:** comando `music_open(collection_id: String) -> Result<PlayerState, String>` (lê as faixas e chama `play_all`); comando `music_home() -> HomeState { shelves: Vec<HomeShelf>, signed_in: bool, fresh: bool, error: Option<String> }` e evento `music-home`; `linea-ctl home`, `linea-ctl player autoplay on|off`; `home.json` na pasta de cache.
 
 - [ ] Testes: o guardado sai na hora com `fresh: false` e depois o novo; mudar `signed_in` joga o guardado fora; falha mantém o guardado e diz o erro; o log não tem título nenhum. Pede de novo ao abrir o Início se o último tem mais de 30 min.
+- [ ] Com a conta, o pedido pode ficar sem resposta nos primeiros segundos da página (medido): limite de 3 s e o mesmo pedido outra vez, até 5; só então é falha. O primeiro Início vem embutido na página, não numa chamada.
 - [ ] Os endereços de imagem passam pela regra de `artwork/data_url.rs`: só `i.ytimg.com`, `yt3.googleusercontent.com` e `lh3.googleusercontent.com`, nunca em disco.
 - [ ] Implementar; e2e com o falso. PASS. Commit.
 
@@ -135,7 +149,7 @@ Prova, na sonda, o que o protótipo promete e ninguém mediu.
 
 **Produces:** comandos `music_sign_in()`, `music_sign_in_cancel()`, `music_sign_out()`; estado `SignIn { closed | opening | open | failed }`.
 
-- [ ] A folha: 360 × 418 numa janela de 712 × 470 e na mesma proporção nas maiores, cabeçalho nosso com **Cancelar** e "Entrar no YouTube Music"; enquanto carrega, o esqueleto do protótipo. Esc e o clique fora cancelam.
+- [ ] A folha é mais alta que a do protótipo (decisão do dono, 2026-12-23): a área da página do Google tem pelo menos 420 px, para "Avançar" aparecer sem rolar, e a janela cresce se precisar. A página para 20 px antes do fim, sobre um rodapé nosso, que arredonda. Cabeçalho e rodapé seguem o modo claro ou escuro da página do Google. Cabeçalho nosso com **Cancelar** e "Entrar no YouTube Music"; enquanto carrega (2,4 a 14,6 s medidos), o esqueleto do protótipo, nunca branco vazio. Esc e o clique fora cancelam.
 - [ ] Vai direto ao login do Google, com volta para `music.youtube.com`. Abre só páginas do Google necessárias ao login e a de consentimento. Fecha sozinha quando a página diz que há alguém logado; aí a página do motor recarrega sem perder a música nem a posição, e o Início novo entra.
 - [ ] Sair (bandeja e menu do Início) apaga os dados do site e o `home.json`; a música em curso para.
 - [ ] Testes: consentimento, cancelar, sem rede, login que expira, entrar com música tocando, sair com música tocando; o log não tem endereço com parâmetros.
