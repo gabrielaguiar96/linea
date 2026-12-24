@@ -8,32 +8,47 @@ import { SPRING, springToCubicBezier } from "./motion";
 export const LINE_STEP = springToCubicBezier(SPRING.smooth);
 
 /** Why a change of line went straight there; `null`, the list slid. The scroller says it (`data-step`), for the e2e. */
-export type Straight = "first" | "seek" | "lines" | "hidden" | "reduced-motion" | "layout" | "still" | "far";
+export type Straight = "first" | "seek" | "lines" | "hand" | "hidden" | "reduced-motion" | "layout" | "far";
+
+/** What a change of line depends on that only the App knows. */
+export interface Stage {
+  /** The track the lyrics are of: another one's lines never slide in from this one's. */
+  track: string;
+  /** Goes up at each jump the person asks for in this window. */
+  seeks: number;
+  /** Nobody can see the window. */
+  hidden: boolean;
+}
+
+/** The gallery's: nothing changes. */
+export const NO_STAGE: Stage = { track: "", seeks: 0, hidden: false };
 
 /** A change of the current line, as the page knows it before it draws it. */
 export interface Change {
-  /** The two lines' places in the lyrics; -1, before the first one. `null`: nothing was drawn before. */
+  /** The two lines' places in the lyrics; -1, before the first one. `null`: no line of these lyrics was drawn before. */
   from: number | null;
   to: number;
   /** The person asked for the place, in this window. */
   sought: boolean;
-  /** Nobody could see the window before this change, or can now. */
-  unseen: boolean;
+  /** The person scrolled the lyrics a moment ago: the list stays where they put it. */
+  byHand: boolean;
+  hidden: boolean;
   /** `prefers-reduced-motion`. */
   reduced: boolean;
 }
 
 /**
- * Whether the change is a step to the line beside, which the list slides for, or goes straight there. It is told by
- * the lines alone, never by the clock's readings: the music brings the next line, and so does the player's report
- * that puts the clock right by however much and however late it comes (a slow machine, a window in the background).
- * Only the person's own jump, or one over several lines, goes straight.
+ * Whether the change is a step to the line beside, which the list slides and the light passes for, or both go straight
+ * there. It is told by the lines alone, never by the clock's readings: the music brings the next line, and so does the
+ * player's report that puts the clock right by however much and however late it comes (a slow machine, a window in the
+ * background). What only the new layout says (`layout`, `far`) takes a step back before any frame (`LyricLines`).
  */
-export function straight({ from, to, sought, unseen, reduced }: Change): Straight | null {
+export function straight({ from, to, sought, byHand, hidden, reduced }: Change): Straight | null {
   if (from === null) return "first";
-  if (unseen) return "hidden";
+  if (hidden) return "hidden";
   if (reduced) return "reduced-motion";
   if (sought) return "seek";
+  if (byHand) return "hand";
   return Math.abs(to - from) === 1 ? null : "lines";
 }
 
