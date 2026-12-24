@@ -13,12 +13,14 @@ const MAX_ARTWORK_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ArtworkFetchError {
-    #[error("only https://*.mzstatic.com covers and https://i.ytimg.com, https://yt3.googleusercontent.com and https://lh3.googleusercontent.com thumbnails are fetched")]
+    #[error("only https://*.mzstatic.com covers and https://i.ytimg.com, https://yt3.googleusercontent.com, https://lh3.googleusercontent.com, https://yt3.ggpht.com and https://music.youtube.com thumbnails are fetched")]
     NotAllowed,
     #[error("download failed: {0}")]
     Http(String),
     #[error("bad size: {0} bytes")]
     Size(usize),
+    #[error("not an image")]
+    NotAnImage,
 }
 
 /// `artwork/` in [`crate::cache_root`].
@@ -41,11 +43,12 @@ thread_local! {
     pub(crate) static LOCAL_HOST_AS: std::cell::Cell<Option<ImageKind>> = const { std::cell::Cell::new(None) };
 }
 
-/// Covers come only from the iTunes CDN and thumbnails only from YouTube's three image hosts, over https
+/// Covers come only from the iTunes CDN and thumbnails only from YouTube's image hosts, over https
 /// on the default port, without userinfo; `None` for any other URL. YouTube Music describes a video by
 /// `i.ytimg.com` and a song (an art track) by its square art on `yt3.googleusercontent.com`: the only
 /// two hosts in `music/get_queue`'s answers (measured 2026-12-15 over 4 searches). The Home's albums, playlists and mixes have
-/// theirs on `lh3.googleusercontent.com` too. All are a video's picture or a list's, so all are an
+/// theirs on `lh3.googleusercontent.com` too, and in a real person's Home (2026-12-24) a card's was on `yt3.ggpht.com` and
+/// another's on `music.youtube.com` itself, which is why what comes must be an image ([`sniff_mime`]). All are a video's picture or a list's, so all are an
 /// [`ImageKind::Thumbnail`], never written to disk. The URL is read by the same parser the download uses (a hand split would let "a\\.mzstatic.com" through).
 pub(crate) fn kind_of(url: &str) -> Option<ImageKind> {
     let parsed = reqwest::Url::parse(url).ok()?;
@@ -59,7 +62,7 @@ pub(crate) fn kind_of(url: &str) -> Option<ImageKind> {
         return None;
     }
     match parsed.host_str()? {
-        "i.ytimg.com" | "yt3.googleusercontent.com" | "lh3.googleusercontent.com" => Some(ImageKind::Thumbnail),
+        "i.ytimg.com" | "yt3.googleusercontent.com" | "lh3.googleusercontent.com" | "yt3.ggpht.com" | "music.youtube.com" => Some(ImageKind::Thumbnail),
         host if host == "mzstatic.com" || host.ends_with(".mzstatic.com") => Some(ImageKind::Cover),
         _ => None,
     }
@@ -69,19 +72,25 @@ fn cache_path(dir: &Path, url: &str) -> PathBuf {
     dir.join(format!("dataurl-{:x}.bin", Sha256::digest(url.as_bytes())))
 }
 
-/// The MIME type from the magic bytes, not the extension: a `data:` with the wrong type paints nothing.
-fn sniff_mime(bytes: &[u8]) -> &'static str {
+/// The MIME type from the magic bytes, not the extension nor what the server says: a `data:` with the wrong type paints
+/// nothing. `None` for what is no picture.
+fn sniff_mime(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-        "image/png"
+        Some("image/png")
     } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
-        "image/webp"
+        Some("image/webp")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF8") {
+        Some("image/gif")
     } else {
-        "image/jpeg"
+        None
     }
 }
 
-pub(crate) fn encode(bytes: &[u8]) -> String {
-    format!("data:{};base64,{}", sniff_mime(bytes), base64::engine::general_purpose::STANDARD.encode(bytes))
+pub(crate) fn encode(bytes: &[u8]) -> Result<String, ArtworkFetchError> {
+    let mime = sniff_mime(bytes).ok_or(ArtworkFetchError::NotAnImage)?;
+    Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
 /// The image at `url` as a `data:` URL: an iTunes cover (from `dir` when it was fetched before)
@@ -136,8 +145,9 @@ pub(crate) async fn fetch_data_url(url: &str, dir: &Path, kind: ImageKind) -> Re
     let path = cache_path(dir, url);
     if kind == ImageKind::Cover {
         if let Ok(bytes) = std::fs::read(&path) {
-            if !bytes.is_empty() {
-                return Ok(encode(&bytes));
+            // One kept before that is no picture is asked for again.
+            if let Ok(kept) = encode(&bytes) {
+                return Ok(kept);
             }
         }
     }
@@ -167,9 +177,10 @@ pub(crate) async fn fetch_data_url(url: &str, dir: &Path, kind: ImageKind) -> Re
     if bytes.is_empty() {
         return Err(ArtworkFetchError::Size(0));
     }
+    let encoded = encode(&bytes)?;
     // The cache is an optimization: failing to write it must not lose the cover.
     if kind == ImageKind::Cover && std::fs::create_dir_all(dir).is_ok() {
         let _ = std::fs::write(&path, &bytes);
     }
-    Ok(encode(&bytes))
+    Ok(encoded)
 }
