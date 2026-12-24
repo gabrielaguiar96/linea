@@ -986,11 +986,11 @@ mod tests {
         assert!(fx.contains(&Effect::Reload(7)) && fx.ends_with(&[Effect::Open]), "{fx:?}");
         // Its one more chance is still there.
         assert!(!rig.driver.retried);
-        // Paused, nothing is said to be loading: the song comes back when it is asked for.
+        // Paused, nobody waits for it: it goes, and comes back when its song is asked for.
         rig.document("https://music.youtube.com/");
         rig.reads(Some(idle()));
         rig.now.wants.plays = false;
-        assert_eq!(rig.on(Event::Renewed).last(), Some(&Effect::Open));
+        assert_eq!(rig.on(Event::Renewed).last(), Some(&Effect::Close));
     }
 
     #[test]
