@@ -27,9 +27,12 @@ import { existsSync, mkdirSync, readFileSync, readlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { run } from "../../tools/linea-ctl";
 import { playerLayout, type Rect } from "../../src/player/layout";
+import { okWith } from "./ctl-ok";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
 const ctl = (...argv: string[]) => run(argv, { port });
+/** `ctl` that must work: a failure says the app's answer. */
+const ctlOk = okWith(ctl);
 
 /** The 🔍's top official video for the query: "Olivia Rodrigo - the cure (Official Music Video)" on
  *  OliviaRodrigoVEVO (oEmbed, 2026-12-15). It was "OA2YUsJyQI0", the performance video, which the
@@ -252,7 +255,7 @@ const near = (a: Rect, b: Rect) => Math.abs(a.x - b.x) <= 1 && Math.abs(a.y - b.
 /** The settled grid at `size`: the requested layout, laid out at `size` (`data-player-size`: the window's
  *  size lands before the layout), the same twice in a row. */
 async function gridAt(size: string, mode: string): Promise<Grid> {
-  expect((await ctl("window", "--size", size)).code).toBe(0);
+  await ctlOk("window", "--size", size);
   const seen: { grid: Grid | null } = { grid: null };
   expect(await until(async () => {
     const a = await evaluate(GRID);
@@ -266,12 +269,12 @@ async function gridAt(size: string, mode: string): Promise<Grid> {
 
 /** The search tab, searched as a person does it (the input's own `input` event, then the button). */
 async function searchInUi(query: string) {
-  expect((await ctl("click", "[data-player-tab=search]")).code).toBe(0);
+  await ctlOk("click", "[data-player-tab=search]");
   expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-search-input]'))")) === "true")).toBe(true);
   await evaluate(
     `(() => { const input = document.querySelector('[data-search-input]'); input.value = ${JSON.stringify(query)}; input.dispatchEvent(new Event('input', { bubbles: true })); return 'typed'; })()`,
   );
-  expect((await ctl("click", "[data-action=search]")).code).toBe(0);
+  await ctlOk("click", "[data-action=search]");
   expect(await until(async () => Number(await evaluate("String(document.querySelectorAll('[data-result-index]').length)")) > 0)).toBe(true);
   // The thumbnails (a video's frame from i.ytimg.com, a song's square art from yt3.googleusercontent.com)
   // come through the app's `data:` command: each of the first cards has its picture drawn (a card with
@@ -373,8 +376,8 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
     let afterHideFilter = "not reached";
     let watch: ReturnType<typeof watchState> | null = null;
     try {
-      expect((await ctl("fake", "--clear")).code).toBe(0);
-      expect((await ctl("player", "clear")).code).toBe(0);
+      await ctlOk("fake", "--clear");
+      await ctlOk("player", "clear");
       expect(await evaluate(RECORDER)).toBe("recording");
 
       // The owner's search (YouTube Music, the 🔍's one searcher): Rebecca Black's song comes first.
@@ -398,9 +401,9 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
 
       // Add and play: the position at 10 s within 30 s, with no error (153 included).
       const add = ["player", "add", "--id", hit!.videoId, "--title", hit!.title, "--channel", hit!.channel, "--duration", String(hit!.durationMs), ...thumbnailFlag(hit!)];
-      expect((await ctl(...add)).code).toBe(0);
+      await ctlOk(...add);
       const played = Date.now();
-      expect((await ctl("player", "play", "0")).code).toBe(0);
+      await ctlOk("player", "play", "0");
       watch = watchState(played);
       const early: [number, string, number | null, number | null, string, string | null | undefined][] = [];
       let firstPlaying: number | null = null;
@@ -483,7 +486,7 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
       // the captures for the owner.
       await attempt("layouts", async () => {
         const second = results.find((r) => r.videoId !== VIDEO);
-        if (second) expect((await ctl("player", "add", "--id", second.videoId, "--title", second.title, "--channel", second.channel, "--duration", String(second.durationMs), ...thumbnailFlag(second))).code).toBe(0);
+        if (second) await ctlOk("player", "add", "--id", second.videoId, "--title", second.title, "--channel", second.channel, "--duration", String(second.durationMs), ...thumbnailFlag(second));
         for (const [size, mode] of [["1100x600", "beside"], ["520x700", "below"]] as const) {
           await searchInUi(QUERY);
           const grid = await gridAt(size, mode);
@@ -502,7 +505,7 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
           check(`${mode}: the background read the thumbnail`, grid.tinted === "true" && grid.filled === "true", { tinted: grid.tinted, filled: grid.filled });
           shoot(`youtube-${mode}-search`);
           for (const tab of ["queue", "lyrics"] as const) {
-            expect((await ctl("click", `[data-player-tab=${tab}]`)).code).toBe(0);
+            await ctlOk("click", `[data-player-tab=${tab}]`);
             expect(await until(async () => (await evaluate(`String(!!document.querySelector('[data-player-tab=${tab}][aria-selected=true]'))`)) === "true")).toBe(true);
             // The queue's thumbnails come through the app's `data:` command too: wait for them to be drawn.
             if (tab === "queue") expect(await until(async () => (await evaluate("String([...document.querySelectorAll('[data-queue-index] [data-thumb]')].every((t) => { const i = t.querySelector('img'); return i !== null && i.complete && i.naturalWidth > 0; }))")) === "true", 10_000)).toBe(true);
@@ -510,8 +513,8 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
             shoot(`youtube-${mode}-${tab}`);
           }
         }
-        if (second) expect((await ctl("player", "remove", "1")).code).toBe(0);
-        expect((await ctl("window", "--size", "960x600")).code).toBe(0);
+        if (second) await ctlOk("player", "remove", "1");
+        await ctlOk("window", "--size", "960x600");
       });
 
       // Minimizing pauses; playing again brings the window back, and the player keeps playing while the
@@ -521,7 +524,7 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
           log(`deminiaturize ${os}: not measured (known gap: ${gaps.deminiaturize})`);
           return;
         }
-        expect((await ctl("window", "--minimize")).code).toBe(0);
+        await ctlOk("window", "--minimize");
         const minimized = await until(async () => (await windowInfo()).minimized, 5_000);
         check("the window minimizes", minimized, await windowInfo());
         if (!minimized) return;
@@ -529,7 +532,7 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
         check("minimizing pauses", paused, (await state()).player?.status);
         // The lyrics' play (the router's `Play`): from where it paused, and it shows the window first.
         const sent = Date.now();
-        expect((await ctl("action", "play")).code).toBe(0);
+        await ctlOk("action", "play");
         const samples: [number, boolean, boolean, string][] = [];
         let back: number | null = null;
         let playingAt: number | null = null;
@@ -582,7 +585,7 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
         // so the wait for the player to stop is inside them, never before them.
         const hidAt = Date.now();
         const probing = probeTimeline(3);
-        expect((await ctl("window", "--hide")).code).toBe(0);
+        await ctlOk("window", "--hide");
         check("hiding stops the player", await until(async () => (await state()).player?.status.status === "idle"), (await state()).player?.status);
         // The app's clock from the player's stop on (before it, the clock may still name the player):
         // watched to 3 s after the hide and at least HIDDEN_WATCH_MS after the stop, so the check

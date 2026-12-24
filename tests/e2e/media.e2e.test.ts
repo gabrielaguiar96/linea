@@ -12,9 +12,12 @@ import { run } from "../../tools/linea-ctl";
 import { launchChrome } from "../media/cdp";
 import { startLrclibFake } from "../media/lrclib-fake";
 import { startToneServer } from "../media/tone-server";
+import { okWith } from "./ctl-ok";
 
 const port = Number(process.env.LINEA_CONTROL_PORT ?? 17900);
 const ctl = (...argv: string[]) => run(argv, { port });
+/** `ctl` that must work: a failure says the app's answer. */
+const ctlOk = okWith(ctl);
 type State = { activeLine: number | null; nowPlaying: { source: string; title: string } | null; lyrics: { status: string } };
 const state = async () => (await ctl("state")).output as State;
 
@@ -35,7 +38,7 @@ describe.if(process.env.LINEA_E2E_MEDIA === "1")("system player, in the backgrou
     expect(process.env.LINEA_E2E).toBe("1");
     expect(lrclibUrl).toBeTruthy();
     expect(neteaseUrl).toBe(lrclibUrl!); // one fake answers both
-    expect((await ctl("fake", "--clear")).code).toBe(0);
+    await ctlOk("fake", "--clear");
     const lrclib = startLrclibFake(Number(new URL(lrclibUrl!).port), TRACK);
     const tone = startToneServer();
     const browser = await launchChrome(tone.url(TRACK.title, TRACK.artist));
