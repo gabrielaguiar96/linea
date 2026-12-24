@@ -189,11 +189,15 @@ impl Supply {
         let Some(page) = self.page.as_mut() else { return };
         let Some(part) = part else {
             tracing::info!(at_ms = at_ms(), "sync page gives no more audio");
-            let mut placed = Vec::new();
-            let ended = page.audio.take().map_or(Ok(()), |mut audio| audio.finish(&mut placed));
+            let (mut placed, mut ended) = (Vec::new(), false);
+            if let Some(audio) = page.audio.as_mut() {
+                match audio.close(&mut placed) {
+                    Ok(()) => ended = audio.ended(),
+                    Err(error) => tracing::warn!(at_ms = at_ms(), %error, "sync page audio cut short"),
+                }
+            }
             self.page = None;
-            self.put(placed);
-            return ended.unwrap_or_else(|error| tracing::warn!(at_ms = at_ms(), %error, "sync page audio cut short"));
+            return self.placed(placed, ended);
         };
         let older = page.stream.is_some_and(|stream| part.stream < stream);
         if part.ad || part.video_id != self.video_id || older {
@@ -226,15 +230,11 @@ impl Supply {
                 if let Some(page) = self.page.as_mut() {
                     page.audio = audio;
                 }
-                self.put(placed);
                 if let Some(error) = error {
                     tracing::warn!(at_ms = at_ms(), %error, "sync page gives no audio that can be read");
                     self.page = None;
                 }
-                if ended {
-                    self.ended();
-                }
-                self.whole();
+                self.placed(placed, ended);
             }
             Ok(Done::Compared { pcm, times }) => self.take(pcm, times),
             Err(error) => {
@@ -244,11 +244,16 @@ impl Supply {
         }
     }
 
-    fn put(&mut self, placed: Vec<Placed>) {
+    /// Audio of the page, in its place; `ended`: a stream came to its end with it.
+    fn placed(&mut self, placed: Vec<Placed>, ended: bool) {
         if !placed.is_empty() {
             let track = Arc::make_mut(&mut self.track);
             placed.into_iter().for_each(|piece| track.put(piece));
         }
+        if ended {
+            self.ended();
+        }
+        self.whole();
     }
 
     /// A stream of the page came to its end: the track's, where it was asked to end.
