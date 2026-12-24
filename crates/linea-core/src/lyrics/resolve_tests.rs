@@ -850,6 +850,35 @@ mod resolver_tests {
         }
     }
 
+    /// `hit`, with other lyrics: `lines` of them, which say the title or not.
+    fn other_lyrics(source: &str, lines: usize, says_the_title: bool, exact: bool) -> Option<ProviderHit> {
+        let mut other = hit(source).unwrap();
+        other.exact = exact;
+        other.document.lines = (0..lines)
+            .map(|i| LyricLine { id: format!("o{i}"), text: (if says_the_title { "the cure again" } else { "nothing alike here" }).into(), timestamp_ms: Some(10_000 + i as u64 * 4_000), is_instrumental: false, words: vec![] })
+            .collect();
+        Some(other)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn lyrics_that_are_not_the_tracks_never_win_the_choice() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        // NetEase's are longer and tell of another song: they won the choice, and were dropped after it.
+        let foreseen = AtomicBool::new(false);
+        let (r, _dir) = resolver(StaticProvider("lrclib", hit("lrclib")), StaticProvider("netease", other_lyrics("netease", 9, false, false)));
+        let out = r.resolve_foreseen(&request(), || foreseen.store(true, Ordering::SeqCst)).await;
+        assert_eq!(out.origin, ResolutionOrigin::Lrclib);
+        assert!(foreseen.load(Ordering::SeqCst), "foreseen, and there");
+        // The other way round: LRCLIB's are a guess of a search, and NetEase has the track's.
+        let (r, _dir) = resolver(StaticProvider("lrclib", other_lyrics("lrclib", 9, false, false)), StaticProvider("netease", hit("netease")));
+        assert_eq!(r.resolve(&request()).await.origin, ResolutionOrigin::NetEase);
+        // Both are the track's: the choice is as it was.
+        for (longer, origin) in [(9, ResolutionOrigin::NetEase), (3, ResolutionOrigin::Lrclib)] {
+            let (r, _dir) = resolver(StaticProvider("lrclib", other_lyrics("lrclib", 4, false, true)), StaticProvider("netease", other_lyrics("netease", longer, true, false)));
+            assert_eq!(r.resolve(&request()).await.origin, origin);
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn budget_is_configurable_for_tests() {
         let (r, _dir) = resolver(HangingProvider, StaticProvider("netease", hit("netease")));

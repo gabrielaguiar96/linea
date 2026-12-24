@@ -1,7 +1,7 @@
 // Origem: regra do caminho principal de lyric-overlay-plus f31057fe:src-tauri/src/lyrics/mod.rs
 // (resolve_lyrics_for_track, linhas 265-698), sem TTML, CC, QQ, YTM, emissão nem upgrades em background.
 //! The one lyric resolution rule: cache, then LRCLIB and NetEase in parallel under a budget,
-//! relevance and artist guards, cross-validation, title-recall cut. Only LRCLIB results are cached.
+//! relevance, artist and title-recall guards on each one's lyrics, then the choice between them. Only LRCLIB results are cached.
 use serde::Serialize;
 use std::sync::Arc;
 use std::time::Duration;
@@ -92,23 +92,29 @@ impl Resolver {
                 }
             }
         };
-        let is_kept = |doc: &LyricDocument| {
-            doc_relevance_score(&track.title, &track.artist, doc) >= MIN_DOC_RELEVANCE && !document_has_clear_artist_mismatch(track, doc)
+        // Each source's lyrics are judged on their own, before the choice: lyrics that are not the track's never win it
+        // over the ones that are, only to be dropped after.
+        let stands = |ProviderHit { document, exact }: ProviderHit| {
+            if doc_relevance_score(&track.title, &track.artist, &document) < MIN_DOC_RELEVANCE || document_has_clear_artist_mismatch(track, &document) {
+                return None;
+            }
+            if lrclib_doc_fails_content_recall(track, &document, exact) {
+                tracing::debug!(source = %document.source, recall = song_title_recall(&track.title, &document), "dropped by title recall");
+                return None;
+            }
+            Some(document)
         };
         let lrclib = async {
             let (hit, failed) = fetch(&self.lrclib).await;
-            if hit.as_ref().is_some_and(|hit| is_kept(&hit.document) && !lrclib_doc_fails_content_recall(track, &hit.document, hit.exact)) {
+            let document = hit.and_then(stands);
+            if document.is_some() {
                 foreseen();
             }
-            (hit, failed)
+            (document, failed)
         };
-        let ((lrclib_hit, lrclib_failed), (netease_hit, netease_failed)) = tokio::join!(lrclib, fetch(&self.netease));
-        let lrclib_was_exact = lrclib_hit.as_ref().is_some_and(|hit| hit.exact);
-        let keep = |hit: Option<ProviderHit>| hit.map(|h| h.document).filter(is_kept);
-        let lrclib_doc = keep(lrclib_hit);
-        let netease_doc = keep(netease_hit);
+        let ((lrclib_doc, lrclib_failed), (netease_hit, netease_failed)) = tokio::join!(lrclib, fetch(&self.netease));
 
-        let selected = match (netease_doc, lrclib_doc) {
+        let selected = match (netease_hit.and_then(stands), lrclib_doc) {
             (Some(netease), Some(lrclib)) => {
                 let overlap = lyrics_text_overlap_score(&netease, &lrclib);
                 if overlap < 0.3 && netease.lines.len() > lrclib.lines.len() {
@@ -119,15 +125,6 @@ impl Resolver {
             }
             (netease, lrclib) => lrclib.or(netease),
         };
-
-        let selected = selected.filter(|doc| {
-            let exact_lrclib = doc.source == "lrclib" && lrclib_was_exact;
-            let fails = lrclib_doc_fails_content_recall(track, doc, exact_lrclib);
-            if fails {
-                tracing::debug!(source = %doc.source, recall = song_title_recall(&track.title, doc), "dropped by title recall");
-            }
-            !fails
-        });
 
         match selected {
             Some(doc) if doc.source == "lrclib" => {
