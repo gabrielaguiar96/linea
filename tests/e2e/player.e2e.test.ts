@@ -1174,9 +1174,10 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect([STRINGS.en.syncUnavailable, STRINGS["pt-BR"].syncUnavailable]).toContain(cue!.text ?? "");
     expect(clear(cue!)).toBe(true);
     expect(await playerIs("playing", "lineaplay01")).toBe(true);
-    // The cue goes, and its band stays (reserved whenever there are lines): the lines never jump.
+    // The cue goes, and the lyrics are drawn up to the top, over the band it left.
     expect(await until(async () => (JSON.parse(await evaluate(PILL_PROBE)) as Pill).text === null, 15_000)).toBe(true);
-    expect((JSON.parse(await evaluate(PILL_PROBE)) as Pill).scrollerTop).toBe(SYNC_PILL_BAND);
+    expect(cue!.scrollerTop).toBe(SYNC_PILL_BAND);
+    expect((JSON.parse(await evaluate(PILL_PROBE)) as Pill).scrollerTop).toBe(0);
     // Lyrics without timing: the pill stays ("no timing"), beside the video and below it, and no
     // line is ever under it, the current one centred or not.
     await add("lineasyncpl");

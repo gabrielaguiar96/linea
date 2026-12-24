@@ -533,6 +533,8 @@ export const PFB_FIXTURES: Record<string, PfbFixture> = {
   "youtube-above-three": { ...BASE, name: "youtube-above-three", cover: COVERS.dark, surface: "youtube", lines: ABOVE_THREE, youtube: YT_PLAYING },
   /** A letra ao lado do vídeo no meio da música: todas as linhas que cabem acima da atual. */
   "youtube-beside-deep": { ...BASE, ...DEEP, name: "youtube-beside-deep", cover: COVERS.dark, surface: "youtube", youtube: YT_PLAYING },
+  /** O mesmo com o selo na faixa dele: a letra derrete sob o selo, nunca atrás dele. */
+  "youtube-beside-deep-pill": { ...BASE, ...DEEP, name: "youtube-beside-deep-pill", cover: COVERS.dark, surface: "youtube", sync: { status: "downloading-audio" }, youtube: YT_PLAYING },
   /** A superfície `youtube` alta: letra embaixo do vídeo (520×700). */
   "youtube-below-lyrics": { ...BASE, name: "youtube-below-lyrics", cover: COVERS.dark, surface: "youtube", lines: SONG_LINES, youtube: YT_PLAYING },
   /** A busca com resultados (linhas soltas com miniatura de 128×72), ao lado do vídeo e embaixo dele (a mesma, na janela mínima). */

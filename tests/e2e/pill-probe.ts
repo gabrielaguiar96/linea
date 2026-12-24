@@ -6,17 +6,19 @@ export const PILL_PROBE = `(() => {
   const scroller = document.querySelector('[data-lyrics-scroller]');
   if (!scroller) return JSON.stringify(null);
   const s = scroller.getBoundingClientRect();
+  // Where it draws from: under the pill's band while the pill is in it (data-edge).
+  const top = s.top + Number(scroller.dataset.edge ?? 0);
   const box = scroller.parentElement.getBoundingClientRect();
   const p = pill ? pill.getBoundingClientRect() : null;
-  const visible = [...scroller.querySelectorAll('[data-line]')].map((l) => l.getBoundingClientRect()).filter((r) => r.bottom > s.top && r.top < s.bottom && r.height > 0);
+  const visible = [...scroller.querySelectorAll('[data-line]')].map((l) => l.getBoundingClientRect()).filter((r) => r.bottom > top && r.top < s.bottom && r.height > 0);
   return JSON.stringify({
     text: pill ? pill.textContent.trim() : null,
     pillTop: p ? Math.round(p.top - box.top) : null,
     pillBottom: p ? Math.round(p.bottom - box.top) : null,
-    scrollerTop: Math.round(s.top - box.top),
+    scrollerTop: Math.round(top - box.top),
     clips: ['auto', 'scroll', 'hidden'].includes(getComputedStyle(scroller).overflowY),
     lines: visible.length,
-    covered: p === null ? 0 : visible.filter((r) => Math.max(r.top, s.top) < p.bottom - 0.5 && r.right > p.left && r.left < p.right).length,
+    covered: p === null ? 0 : visible.filter((r) => Math.max(r.top, top) < p.bottom - 0.5 && r.right > p.left && r.left < p.right).length,
   });
 })()`;
 
@@ -48,7 +50,7 @@ export interface Pill {
   covered: number;
 }
 
-/** A pill shown where no line is ever under it: the scroller, which clips the lines, starts below it. */
+/** A pill shown where no line is ever under it: the scroller, which clips the lines, draws from below it. */
 export function clear(pill: Pill): boolean {
   return pill.text !== null && pill.pillBottom !== null && pill.clips && pill.lines > 0 && pill.scrollerTop >= pill.pillBottom && pill.covered === 0;
 }
