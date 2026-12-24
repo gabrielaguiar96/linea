@@ -604,8 +604,9 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
       await attempt("a reload of the page", async () => {
         const from = (await state()).positionMs ?? 0;
         const reloaded = Date.now();
-        await page("(setTimeout(() => location.reload(), 0), 1)");
-        const recorded = await untilApartFromAds(async () => (await page<boolean>(RECORDER))?.value === true && (await snaps()).some((s) => s[1] === 1 && s[3] === VIDEO && !s[8]));
+        await page("(window.__e2eOld = true, setTimeout(() => location.reload(), 0), 1)");
+        // The next document's, never the one that is leaving.
+        const recorded = await untilApartFromAds(async () => (await page<boolean>(`!window.__e2eOld && ${RECORDER}`))?.value === true && (await snaps()).some((s) => s[1] === 1 && s[3] === VIDEO && !s[8]));
         const first = (await snaps()).find((s) => s[1] === 1 && s[3] === VIDEO && !s[8]);
         log(`reload ${os}: at ${from} ms; playing again ${first ? first[0] - reloaded : null} ms later, at ${first ? Math.round(first[2] * 1000) : null} ms; ${JSON.stringify(timeline(await snaps(), reloaded))}`);
         check("after a reload the song goes on from where it was", recorded && first !== undefined && first[2] * 1000 > from - 2_000 && first[2] * 1000 < from + 5_000, first ?? null);
