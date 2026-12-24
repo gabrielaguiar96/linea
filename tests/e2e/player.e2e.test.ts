@@ -1412,6 +1412,18 @@ describe.if(process.env.LINEA_E2E_PLAYER === "1")("YouTube player, in the backgr
     expect(await windowIs({ width: kept.width, height: kept.height })).toBe(true);
     await ctlOk("player", "leave");
     expect(await windowIs(COLUMN)).toBe(true);
+    // Closed while minimized and opened again before the window had the column's size: it goes back to that one.
+    await openMode();
+    expect(await windowIs({ width: kept.width, height: kept.height })).toBe(true);
+    await ctlOk("window", "--minimize");
+    expect(await until(async () => (await windowInfo()).minimized)).toBe(true);
+    await ctlOk("window", "--hide");
+    expect(await until(async () => (await surface()) !== "youtube")).toBe(true);
+    await Bun.sleep(QUIET_MS);
+    await openMode();
+    expect(await windowIs({ width: kept.width, height: kept.height })).toBe(true);
+    await ctlOk("player", "leave");
+    expect(await windowIs(COLUMN)).toBe(true);
     expect(settings().lastPlayerSize).toEqual([kept.width, kept.height]);
   }, TEST_LIMIT);
 
