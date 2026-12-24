@@ -276,8 +276,8 @@ export const CLIPS: Record<string, string> = { lineasong02: "lineaplong1" };
 /** How long a clip's own opening is, before the song begins in it. */
 export const CLIP_OPENING_MS = 30_000;
 
-/** `next`'s answer for a list; one it does not have is a queue with nothing in it. */
-function nextAnswer(playlistId: string, signedIn: boolean, origin: string): unknown {
+/** The entries of `ids` in a queue, each `from` its list; one with a clip comes with it to an account alone. */
+function entriesOf(ids: string[], signedIn: boolean, origin: string, from: { playlistId?: string }): unknown[] {
   const lengthText = (seconds: number) => text(`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`);
   const panel = (id: string) => {
     const video = byId(id)!;
@@ -289,7 +289,7 @@ function nextAnswer(playlistId: string, signedIn: boolean, origin: string): unkn
         shortBylineText: text(video.channel),
         lengthText: lengthText(video.durationS),
         thumbnail: { thumbnails: thumbnailsOf(video, origin) },
-        navigationEndpoint: { watchEndpoint: { ...watch, playlistId } },
+        navigationEndpoint: { watchEndpoint: { ...watch, ...from } },
         trackingParams: "tracking",
       },
     };
@@ -297,10 +297,16 @@ function nextAnswer(playlistId: string, signedIn: boolean, origin: string): unkn
   const segmentMap = (id: string) => ({
     segment: [{ primaryVideoStartTimeMilliseconds: "0", counterpartVideoStartTimeMilliseconds: String(CLIP_OPENING_MS), durationMilliseconds: String(byId(id)!.durationS * 1_000) }],
   });
-  const contents = songsOf(playlistId)?.map((id) => {
+  return ids.map((id) => {
     const clip = signedIn ? CLIPS[id] : undefined;
     return clip ? { playlistPanelVideoWrapperRenderer: { primaryRenderer: panel(id), counterpart: [{ counterpartRenderer: panel(clip), segmentMap: segmentMap(id) }] } } : panel(id);
   });
+}
+
+/** `next`'s answer for a list; one it does not have is a queue with nothing in it. */
+function nextAnswer(playlistId: string, signedIn: boolean, origin: string): unknown {
+  const ids = songsOf(playlistId);
+  const contents = ids && entriesOf(ids, signedIn, origin, { playlistId });
   const queue = contents ? { content: { playlistPanelRenderer: { title: ACCOUNT_NAME, playlistId, contents, isInfinite: false } } } : {};
   const tabs = [{ tabRenderer: { title: "A seguir", content: { musicQueueRenderer: queue } } }, { tabRenderer: { title: "Letra" } }];
   return {
@@ -318,10 +324,14 @@ export async function innertubeBody(request: Request): Promise<any> {
 }
 
 /** The answer to one InnerTube call; `null` for one it does not know. `token`: what its address asks to go on with. */
-export function innertubeAnswer(path: string, body: { browseId?: unknown; playlistId?: unknown }, signedIn: boolean, origin: string, token: string | null = null): unknown {
+export function innertubeAnswer(path: string, body: { browseId?: unknown; playlistId?: unknown; videoIds?: unknown }, signedIn: boolean, origin: string, token: string | null = null): unknown {
   if (path === "/youtubei/v1/browse" && token !== null) return token in MORE_HOME ? moreAnswer(token, signedIn, origin) : null;
   if (path === "/youtubei/v1/browse" && body.browseId === "FEmusic_home") return homeAnswer(signedIn, origin);
   if (path === "/youtubei/v1/next" && typeof body.playlistId === "string") return nextAnswer(body.playlistId, signedIn, origin);
+  if (path === "/youtubei/v1/music/get_queue" && Array.isArray(body.videoIds)) {
+    const ids = body.videoIds.filter((id) => byId(id));
+    return { responseContext: contextOf(signedIn), queueDatas: entriesOf(ids, signedIn, origin, {}).map((content) => ({ content })) };
+  }
   return null;
 }
 
@@ -454,7 +464,7 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
       const answer = innertubeAnswer(url.pathname, body ?? {}, signedIn, pictures ?? url.origin, url.searchParams.get("continuation"));
       if (!answer) return new Response("not found", { status: 404 });
       const endpoint = url.pathname.split("/").at(-1)!;
-      calls.push({ endpoint, id: String(url.searchParams.get("continuation") ?? body.browseId ?? body.playlistId), signedIn });
+      calls.push({ endpoint, id: String(url.searchParams.get("continuation") ?? body.browseId ?? body.playlistId ?? body.videoIds), signedIn });
       if (endpoint === "browse" && signedIn && Date.now() - openedAt < options.silentMs) return new Promise<Response>(() => {});
       if (endpoint === "browse" && !url.searchParams.has("continuation")) await Bun.sleep(homeMs.shift() ?? 0);
       return Response.json(answer);

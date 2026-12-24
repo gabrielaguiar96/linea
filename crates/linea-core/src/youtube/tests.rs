@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use super::home::{sections, shelves, HomeItem, HomeShelf, Opens, Section};
 use super::music::*;
-use super::radio::songs;
+use super::radio::{described_songs, songs};
 use super::videos::*;
 use super::*;
 
@@ -911,6 +911,19 @@ fn songs_come_from_the_wrapper_too_and_streams_and_episodes_are_left_out() {
     *episode.pointer_mut("/playlistPanelVideoRenderer/navigationEndpoint/watchEndpoint/watchEndpointMusicSupportedConfigs/watchEndpointMusicConfig/musicVideoType").unwrap() = "MUSIC_VIDEO_TYPE_PODCAST_EPISODE".into();
     assert_eq!(ids(&songs(&next_with(vec![wrapped, stream.clone(), episode.clone()]), None).unwrap()), ["JIymmK5-2Is"], "the song, not its video");
     assert_eq!(songs(&next_with(vec![stream, episode]), None), Ok(vec![]), "known, and nothing Linea plays");
+}
+
+#[test]
+fn described_songs_come_with_their_other_recording() {
+    let entries = radio_entries();
+    let wrapped = serde_json::json!({"playlistPanelVideoWrapperRenderer": {"primaryRenderer": entries[1], "counterpart": [{"counterpartRenderer": entries[2]}]}});
+    let described = |contents: Vec<serde_json::Value>| described_songs(&serde_json::json!({"queueDatas": contents.into_iter().map(|content| serde_json::json!({"content": content})).collect::<Vec<_>>()}));
+    let got = described(vec![entries[0].clone(), wrapped]).unwrap();
+    assert_eq!(ids(&got), [&songs(&next_with(vec![entries[0].clone()]), None).unwrap()[0].video_id, "JIymmK5-2Is"]);
+    assert_eq!(got[0].pair, None);
+    assert_eq!(described(vec![]), Ok(vec![]));
+    assert_eq!(described(vec![serde_json::json!({"newRenderer": {}})]), Err(SearchError::Changed));
+    assert_eq!(described_songs(&serde_json::json!({})), Err(SearchError::Changed));
 }
 
 #[test]

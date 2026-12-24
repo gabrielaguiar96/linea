@@ -198,7 +198,7 @@ const keepOnly = () => {
 
 /** The last ask of each kind: `{ n, kind, id, askedAt, state, take, signedIn, answer, more }`. `take(one)` settles it, if
  *  it can, from what the page already has. */
-const asks = { home: null, more: null, radio: null, open: null };
+const asks = { home: null, more: null, radio: null, open: null, pairs: null };
 let numbers = 0;
 const begin = (kind, rest) => (asks[kind] = { n: ++numbers, kind, askedAt: Date.now(), state: "waiting", ...rest });
 const isWaiting = (one) => Boolean(one && one.state === "waiting");
@@ -210,7 +210,8 @@ function opening() {
   return Date.now() < (isWaiting(open) ? open.askedAt + ANSWER_MS : open.doneAt + SETTLE_MS);
 }
 
-// Only what linea-core reads of an answer leaves the page (`home::shelves`, `radio::songs`): a real one also has
+// Only what linea-core reads of an answer leaves the page (`home::shelves`, `radio::songs`,
+// `radio::described_songs`): a real one also has
 // the account's name and picture, in the first shelf's header, and the visitor's ids.
 const TEXTS = ["runs", "text", "navigationEndpoint"];
 const KEPT = {
@@ -221,7 +222,8 @@ const KEPT = {
   watchNextTabbedResultsRenderer: ["tabs"],
   tabs: ["tabRenderer"],
   tabRenderer: ["content"],
-  content: ["sectionListRenderer", "musicQueueRenderer", "playlistPanelRenderer", "musicPlayButtonRenderer"],
+  content: ["sectionListRenderer", "musicQueueRenderer", "playlistPanelRenderer", "musicPlayButtonRenderer", "playlistPanelVideoRenderer", "playlistPanelVideoWrapperRenderer"],
+  queueDatas: ["content"],
   sectionListRenderer: ["contents"],
   musicQueueRenderer: ["content"],
   playlistPanelRenderer: ["contents"],
@@ -486,6 +488,17 @@ window.__linea = {
     fetch("/youtubei/v1/next?prettyPrint=false", { method: "POST", credentials: "omit", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
       .then((response) => response.json())
       .then((answer) => settle(one, listed(answer), false))
+      .catch(() => settle(one, null));
+    return one.n;
+  },
+  // Only the page's own requests have its session, and this one only describes the videos: nothing plays, and the page's
+  // queue stays as it is.
+  pairs(ids) {
+    const one = begin("pairs");
+    const network = document.querySelector("ytmusic-app")?.networkManager;
+    if (!signedIn() || !network) return settle(one, null), one.n;
+    Promise.resolve(network.fetch("/music/get_queue", { videoIds: ids }))
+      .then((answer) => settle(one, Array.isArray(answer?.queueDatas) ? { queueDatas: keep(answer.queueDatas, "queueDatas") } : null, true))
       .catch(() => settle(one, null));
     return one.n;
   },

@@ -8,6 +8,7 @@ mod forget;
 pub mod home;
 #[cfg(target_os = "linux")]
 pub mod native;
+mod pairs;
 mod place;
 pub mod process;
 mod radio;
@@ -314,6 +315,9 @@ impl Worker {
             self.times.event(&event);
             if event == Event::Tick {
                 radio::keep(&app, &self.engine);
+                if self.driver.has_account() {
+                    pairs::keep(&app, &self.engine);
+                }
             }
             match &event {
                 Event::Command(PlayerCommand::Load { video_id, load_id, .. }) => self.audio.plays(Some((*load_id, video_id))),
