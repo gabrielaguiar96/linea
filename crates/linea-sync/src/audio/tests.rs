@@ -1,4 +1,5 @@
 use super::*;
+use crate::fakes::fake_page::{element, Webm};
 use std::path::{Path, PathBuf};
 
 fn fixture(name: &str) -> PathBuf {
@@ -97,10 +98,26 @@ fn quiet_spans_are_where_the_sound_almost_vanishes_against_the_track_itself() {
         let pcm = Pcm16k(track.iter().flat_map(|&(s, db)| vec![10f32.powf((db + volume) / 20.0); (s * 16_000.0) as usize]).collect());
         // 1.5 s is too short, 16 dB below is a soft verse, and the sound does not return from the
         // last one.
-        assert_eq!(quiet_spans(&pcm), vec![(10_000, 13_000), (25_500, 27_500)]);
+        assert_eq!(quiet_in(&pcm), vec![(10_000, 13_000), (25_500, 27_500)]);
     }
-    assert_eq!(quiet_spans(&Pcm16k(vec![0.0; 160_000])), vec![]);
-    assert_eq!(quiet_spans(&Pcm16k(Vec::new())), vec![]);
+    assert_eq!(quiet_in(&Pcm16k(vec![0.0; 160_000])), vec![]);
+    assert_eq!(quiet_in(&Pcm16k(Vec::new())), vec![]);
+}
+
+fn quiet_in(pcm: &Pcm16k) -> Vec<(u64, u64)> {
+    quiet_spans(&levels(pcm, &[(0, pcm.0.len() as u64)]))
+}
+
+/// A hole is no silence, and a silence that runs into one is not known to end.
+#[test]
+fn quiet_is_said_only_where_there_was_audio() {
+    let track = [(10.0, -10.0), (6.0, -60.0), (10.0, -10.0)];
+    let pcm = Pcm16k(track.iter().flat_map(|&(s, db)| vec![10f32.powf(db / 20.0); (s * 16_000.0) as usize]).collect());
+    let quiet = |have: &[(u64, u64)]| quiet_spans(&levels(&pcm, &have.iter().map(|&(s, e)| (s * 16_000, e * 16_000)).collect::<Vec<_>>()));
+    assert_eq!(quiet(&[(0, 26)]), vec![(10_000, 16_000)]);
+    assert_eq!(quiet(&[(0, 14)]), vec![], "the audio ends in it");
+    assert_eq!(quiet(&[(0, 9), (13, 26)]), vec![(13_000, 16_000)], "from where there is audio again");
+    assert_eq!(quiet(&[(0, 8), (20, 26)]), vec![], "a hole");
 }
 
 #[test]
@@ -284,19 +301,29 @@ fn corrupt_packet(like: &[u8]) -> Vec<u8> {
     packet
 }
 
+/// The 48 kHz mono samples of `packets`.
+fn mono_of(pre_skip: usize, packets: &[&[u8]]) -> Result<Vec<f32>, AudioError> {
+    let mut mono = Vec::new();
+    opus_mono(pre_skip, packets, |samples| {
+        mono.extend_from_slice(samples);
+        Ok(())
+    })?;
+    Ok(mono)
+}
+
 #[test]
 fn a_lost_opus_packet_is_concealed_with_its_own_length() {
     let (pre_skip, mut packets) = fixture_packets();
     let mid = packets.len() / 2;
     packets[mid] = corrupt_packet(&packets[0]);
     let refs: Vec<&[u8]> = packets.iter().map(Vec::as_slice).collect();
-    let mono = opus_mono(pre_skip, &refs).unwrap();
+    let mono = mono_of(pre_skip, &refs).unwrap();
     // The timeline after the lost packet does not move.
     assert_eq!(mono.len(), packets.len() * 960 - pre_skip);
     // An empty packet (no TOC byte) is lost too, for the length of the packet before it.
     packets[mid + 10].clear();
     let refs: Vec<&[u8]> = packets.iter().map(Vec::as_slice).collect();
-    assert_eq!(opus_mono(pre_skip, &refs).unwrap().len(), packets.len() * 960 - pre_skip);
+    assert_eq!(mono_of(pre_skip, &refs).unwrap().len(), packets.len() * 960 - pre_skip);
 }
 
 #[test]
@@ -305,7 +332,7 @@ fn an_opus_stream_that_does_not_decode_is_an_error() {
     let bad = corrupt_packet(&packets[0]);
     let decode = |lost: &dyn Fn(usize) -> bool, count: usize| {
         let stream: Vec<&[u8]> = (0..count).map(|i| if lost(i) { bad.as_slice() } else { packets[i].as_slice() }).collect();
-        opus_mono(pre_skip, &stream)
+        mono_of(pre_skip, &stream)
     };
     // No packet decodes, in a long or in a short stream.
     assert!(matches!(decode(&|_| true, packets.len()), Err(AudioError::Decode(_))));
@@ -436,4 +463,188 @@ fn enormous_largesize_never_panics() {
 fn zero_timescale_means_no_trim() {
     let f = file(0, &[trak(b"soun", 44_100, Some(elst_v0(2000, 0)))]);
     assert_eq!(edit_list(&f), None);
+}
+
+// ---- audio that comes in pieces ----
+
+/// 47 s whose pitch never repeats, so that a sample out of place shows.
+fn song() -> &'static (Webm, Pcm16k) {
+    static SONG: std::sync::OnceLock<(Webm, Pcm16k)> = std::sync::OnceLock::new();
+    SONG.get_or_init(|| {
+        let pcm: Vec<f32> = (0..47 * 16_000).map(|n| n as f32 / 16_000.0).map(|t| 0.3 * (t * (900.0 + 20.0 * t)).sin()).collect();
+        let webm = Webm::encode(&pcm, 10_000);
+        let whole = decode_webm(webm.file()).unwrap();
+        (webm, whole)
+    })
+}
+
+/// All that came, put in its place; `None` where nothing did.
+fn put(placed: Vec<Placed>) -> Vec<Option<f32>> {
+    let mut track = Vec::new();
+    for Placed { at, samples } in placed {
+        track.resize(track.len().max(at + samples.len()), None);
+        for (slot, sample) in track[at..].iter_mut().zip(samples) {
+            *slot = Some(sample);
+        }
+    }
+    track
+}
+
+/// The ms ranges where something came.
+fn spans(track: &[Option<f32>]) -> Vec<(usize, usize)> {
+    let mut at = 0;
+    let mut out = Vec::new();
+    for run in track.chunk_by(|a, b| a.is_some() == b.is_some()) {
+        if run[0].is_some() {
+            out.push((at / 16, (at + run.len()) / 16));
+        }
+        at += run.len();
+    }
+    out
+}
+
+/// Every sample that came, but the first 100 ms of each run (the decoder starts again there), is the
+/// one of the whole file at the same place: one sample off is 3% wrong at this pitch.
+fn assert_in_place(track: &[Option<f32>], whole: &Pcm16k) {
+    let mut at = 0;
+    for run in track.chunk_by(|a, b| a.is_some() == b.is_some()) {
+        if run[0].is_some() {
+            let (mut wrong, mut all) = (0f64, 0f64);
+            for (heard, there) in run.iter().zip(&whole.0[at..]).skip(1_600) {
+                wrong += f64::from(heard.unwrap() - there).powi(2);
+                all += f64::from(*there).powi(2);
+            }
+            assert!(wrong < all * 0.005, "from {} ms: {wrong} of {all}", at / 16);
+        }
+        at += run.len();
+    }
+}
+
+#[test]
+fn a_file_in_pieces_is_the_whole_file_sample_by_sample() {
+    let (webm, whole) = song();
+    let file = webm.file();
+    for size in [file.len(), 256 * 1024, 10_007, 997] {
+        let mut audio = PlacedAudio::new().unwrap();
+        let mut placed = Vec::new();
+        for piece in file.chunks(size) {
+            assert!(!audio.ended(), "before the last piece of {size}");
+            placed.extend(audio.push(piece, 0.0).unwrap());
+        }
+        assert!(audio.ended());
+        assert_eq!(put(placed), whole.0.iter().copied().map(Some).collect::<Vec<_>>(), "pieces of {size}");
+    }
+}
+
+#[test]
+fn a_real_files_times_are_read_as_they_are() {
+    for name in ["tone-440.webm", "tone-440-mono.webm"] {
+        let mut audio = PlacedAudio::new().unwrap();
+        let mut placed = audio.push(&std::fs::read(fixture(name)).unwrap(), 0.0).unwrap();
+        assert!(audio.ended(), "{name}");
+        audio.finish(&mut placed).unwrap();
+        assert_eq!(put(placed), decode_fixture(name).0.into_iter().map(Some).collect::<Vec<_>>(), "{name}");
+    }
+}
+
+/// A seek leaves a hole, a new start may come at any moment, and what comes again falls where it was.
+#[test]
+fn a_hole_a_repeat_and_a_new_start_leave_every_sample_in_its_place() {
+    let (webm, whole) = song();
+    let mut audio = PlacedAudio::new().unwrap();
+    let mut placed = Vec::new();
+    for (start, from, to) in [(true, 0, 10_000), (false, 30_000, 40_000), (true, 0, 20_000), (false, 40_000, 50_000)] {
+        let bytes = [if start { webm.start.clone() } else { Vec::new() }, webm.between(from, to)].concat();
+        placed.extend(audio.push(&bytes, 0.0).unwrap());
+    }
+    audio.finish(&mut placed).unwrap();
+    let track = put(placed);
+    let heard = spans(&track);
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    assert!(heard[0].0 == 0 && heard[0].1.abs_diff(20_000) <= 7 && heard[1].0.abs_diff(30_000) <= 7, "{heard:?}");
+    assert_eq!(track.len(), whole.0.len());
+    assert_in_place(&track, whole);
+}
+
+/// The page drops half a cluster and goes on elsewhere: what was cut is lost, and nothing moves.
+#[test]
+fn a_restart_drops_only_what_was_cut() {
+    let (webm, whole) = song();
+    let mut audio = PlacedAudio::new().unwrap();
+    let mut placed = audio.push(&webm.start, 0.0).unwrap();
+    let cut = webm.between(0, 10_000);
+    placed.extend(audio.push(&cut[..cut.len() / 2], 0.0).unwrap());
+    audio.restart();
+    placed.extend(audio.push(&webm.between(20_000, 30_000), 0.0).unwrap());
+    audio.finish(&mut placed).unwrap();
+    let track = put(placed);
+    assert_eq!(spans(&track).len(), 2);
+    assert_in_place(&track, whole);
+}
+
+#[test]
+fn the_offset_of_the_buffer_moves_the_audio() {
+    let (webm, whole) = song();
+    let mut audio = PlacedAudio::new().unwrap();
+    let mut placed = audio.push(&[webm.start.clone(), webm.between(10_000, 20_000)].concat(), -10_000.0).unwrap();
+    audio.finish(&mut placed).unwrap();
+    let moved: Vec<Option<f32>> = vec![None; 160_000].into_iter().chain(put(placed)).collect();
+    // The encoder's 6.5 ms before the first sample are dropped, not played at 0.
+    let (heard, there): (Vec<f32>, Vec<f32>) = (162_000..300_000).map(|n| (moved[n].unwrap(), whole.0[n])).unzip();
+    let wrong: f32 = heard.iter().zip(&there).map(|(a, b)| (a - b).powi(2)).sum();
+    assert!(wrong < there.iter().map(|x| x * x).sum::<f32>() * 0.001);
+}
+
+/// What it does not know gives nothing, never audio in the wrong place: MP4, text, an encrypted track,
+/// audio with no start, times no track has.
+#[test]
+fn what_is_not_webm_opus_in_the_clear_is_an_error() {
+    let (webm, _) = song();
+    let encrypted = {
+        let entry = [element(&[0xD7], &[1]), element(&[0x86], b"A_OPUS"), element(&[0x63, 0xA2], b"OpusHead\x01\x01\x38\x01"), element(&[0x6D, 0x80], &element(&[0x62, 0x40], &[]))];
+        let tracks = element(&[0x16, 0x54, 0xAE, 0x6B], &element(&[0xAE], &entry.concat()));
+        [element(&[0x1A, 0x45, 0xDF, 0xA3], &[]), tracks].concat()
+    };
+    let vorbis = webm.start.windows(6).position(|w| w == b"A_OPUS").map(|at| {
+        let mut start = webm.start.clone();
+        start[at..at + 6].copy_from_slice(b"A_VORB");
+        start
+    });
+    let huge = [webm.start.clone(), vec![0xA3, 0x08, 0xFF, 0xFF, 0xFF, 0xFF]].concat();
+    for (what, bytes) in [
+        ("mp4", std::fs::read(fixture("tone-440.m4a")).unwrap()),
+        ("text", b"not audio at all".to_vec()),
+        ("encrypted", encrypted),
+        ("vorbis", vorbis.unwrap()),
+        ("no start", webm.between(0, 10_000)),
+        ("an element of 34 GB", huge),
+    ] {
+        assert!(matches!(PlacedAudio::new().unwrap().push(&bytes, 0.0), Err(AudioError::Decode(_))), "{what}");
+    }
+    let file = webm.file();
+    for offset in [-60_000.0, 1e12, f64::NAN, f64::INFINITY] {
+        assert!(matches!(PlacedAudio::new().unwrap().push(&file, offset), Err(AudioError::Decode(_))), "{offset}");
+    }
+}
+
+/// Bytes from a page are never trusted: any of them may be wrong.
+#[test]
+fn broken_bytes_never_panic() {
+    let (webm, _) = song();
+    let file: Vec<u8> = [webm.start.clone(), webm.between(0, 10_000)[..6_000].to_vec()].concat();
+    let mut seed = 7u32;
+    for _ in 0..400 {
+        let mut broken = file.clone();
+        for _ in 0..4 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let at = seed as usize % broken.len();
+            broken[at] = (seed >> 24) as u8;
+        }
+        let mut audio = PlacedAudio::new().unwrap();
+        for piece in broken.chunks(700) {
+            if audio.push(piece, 0.0).is_err() {
+                break;
+            }
+        }
+    }
 }

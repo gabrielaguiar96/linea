@@ -5,6 +5,9 @@
 //!
 //! Read: the EBML header (skipped), then Segment > Tracks > TrackEntry (TrackNumber, CodecID,
 //! CodecPrivate) and Segment > Cluster > SimpleBlock | BlockGroup > Block, with any lacing.
+//!
+//! [`opus_track`] reads a whole file, in the file's order; [`Reader`] reads a stream as it comes, with
+//! the time of each block.
 
 const EBML: u32 = 0x1A45_DFA3;
 const SEGMENT: u32 = 0x1853_8067;
@@ -14,12 +17,18 @@ const TRACK_NUMBER: u32 = 0xD7;
 const CODEC_ID: u32 = 0x86;
 const CODEC_PRIVATE: u32 = 0x63A2;
 const CLUSTER: u32 = 0x1F43_B675;
+const TIMESTAMP: u32 = 0xE7;
+const INFO: u32 = 0x1549_A966;
+const TIMESTAMP_SCALE: u32 = 0x2A_D7B1;
+const DURATION: u32 = 0x4489;
+/// Says the track is encrypted or compressed.
+const CONTENT_ENCODINGS: u32 = 0x6D80;
 const SIMPLE_BLOCK: u32 = 0xA3;
 const BLOCK_GROUP: u32 = 0xA0;
 const BLOCK: u32 = 0xA1;
 /// What a Cluster holds (Timestamp, SimpleBlock, BlockGroup, Position, PrevSize, SilentTracks): in a
 /// Cluster of unknown size, any other element is the start of the next top-level one.
-const CLUSTER_CHILDREN: [u32; 6] = [0xE7, SIMPLE_BLOCK, BLOCK_GROUP, 0xA7, 0xAB, 0x5854];
+const CLUSTER_CHILDREN: [u32; 6] = [TIMESTAMP, SIMPLE_BLOCK, BLOCK_GROUP, 0xA7, 0xAB, 0x5854];
 
 /// The Opus track of a WebM file: its `OpusHead` and its packets in file order.
 #[derive(Debug)]
@@ -231,4 +240,169 @@ pub(crate) fn opus_track(b: &[u8]) -> Result<OpusTrack<'_>, &'static str> {
         return Err("no Opus packets");
     }
     Ok(OpusTrack { head, packets })
+}
+
+/// The largest element [`Reader`] waits for: a block of audio is a few hundred bytes.
+const MAX_ELEMENT: usize = 1 << 20;
+
+/// What a stream says of itself at its start.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Start {
+    /// The `OpusHead`.
+    pub head: Vec<u8>,
+    /// How long the whole of it is, in ms, when it says.
+    pub duration_ms: Option<f64>,
+}
+
+/// What [`Reader::push`] found, in order.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Item {
+    /// The start of a stream: also of another one after the first.
+    Start(Start),
+    /// The Opus packets of one block, which begins at `at_ms`.
+    Packets { at_ms: f64, packets: Vec<Vec<u8>> },
+}
+
+/// The id and the size of an element (`None`: unknown), and how long they are.
+struct Header {
+    id: u32,
+    size: Option<u64>,
+    len: usize,
+}
+
+/// The header at the start of `b`; `None` when the rest of it has not come.
+fn header(b: &[u8]) -> Result<Option<Header>, &'static str> {
+    let Some(first) = b.first() else { return Ok(None) };
+    let id_len = first.leading_zeros() as usize + 1;
+    if id_len > 4 {
+        return Err("not an element");
+    }
+    let Some(&second) = b.get(id_len) else { return Ok(None) };
+    if second == 0 {
+        return Err("not an element");
+    }
+    let Some((size, size_len)) = vint(b, id_len) else { return Ok(None) };
+    let id = b.iter().take(id_len).fold(0u32, |id, &byte| (id << 8) | u32::from(byte));
+    Ok(Some(Header { id, size: (size != (1u64 << (7 * size_len)) - 1).then_some(size), len: id_len + size_len }))
+}
+
+fn float(b: &[u8]) -> Option<f64> {
+    match b.len() {
+        4 => b.try_into().ok().map(|b| f64::from(f32::from_be_bytes(b))),
+        8 => b.try_into().ok().map(f64::from_be_bytes),
+        _ => None,
+    }
+}
+
+/// Reads a WebM stream that comes in pieces cut anywhere, with holes, repeats and new starts, as a page
+/// gives it to its media source: a Segment, a Cluster and a BlockGroup are walked into, whatever size
+/// they say, and any other element is taken whole. Anything it does not know is an error, and then
+/// nothing after it can be read.
+#[derive(Debug)]
+pub(crate) struct Reader {
+    /// The start of an element whose end has not come.
+    pending: Vec<u8>,
+    /// What is left of an element nobody needs.
+    skip: u64,
+    /// The EBML header came.
+    started: bool,
+    /// The number of the Opus track, once the start said it.
+    track: Option<u64>,
+    /// How many ms a unit of time is.
+    unit_ms: f64,
+    duration: Option<f64>,
+    cluster: u64,
+    /// How many bytes were read, and where in them the cluster being read ends, when it says.
+    read: u64,
+    cluster_end: Option<u64>,
+}
+
+impl Reader {
+    pub(crate) fn new() -> Self {
+        Self { pending: Vec::new(), skip: 0, started: false, track: None, unit_ms: 1.0, duration: None, cluster: 0, read: 0, cluster_end: None }
+    }
+
+    /// The element being read will not end: the next piece begins a new one.
+    pub(crate) fn restart(&mut self) {
+        self.pending.clear();
+        self.skip = 0;
+        self.cluster_end = None;
+    }
+
+    /// The rest of a cluster is still to come.
+    pub(crate) fn in_a_cluster(&self) -> bool {
+        self.cluster_end.is_some_and(|end| self.read < end)
+    }
+
+    pub(crate) fn push(&mut self, bytes: &[u8]) -> Result<Vec<Item>, &'static str> {
+        let skipped = usize::try_from(self.skip).unwrap_or(usize::MAX).min(bytes.len());
+        self.skip -= skipped as u64;
+        self.read += skipped as u64;
+        self.pending.extend_from_slice(&bytes[skipped..]);
+        let pending = std::mem::take(&mut self.pending);
+        let (mut at, mut out) = (0, Vec::new());
+        while let Some(header) = header(&pending[at..])? {
+            if !self.started && header.id != EBML {
+                return Err("not WebM");
+            }
+            let data = at + header.len;
+            if [SEGMENT, CLUSTER, BLOCK_GROUP].contains(&header.id) {
+                if header.id == CLUSTER {
+                    self.cluster_end = header.size.map(|size| self.read.saturating_add(data as u64).saturating_add(size));
+                }
+                at = data;
+                continue;
+            }
+            let size = header.size.ok_or("an element of unknown size")?;
+            if ![EBML, INFO, TRACKS, TIMESTAMP, SIMPLE_BLOCK, BLOCK].contains(&header.id) {
+                let here = usize::try_from(size).unwrap_or(usize::MAX).min(pending.len() - data);
+                self.skip = size - here as u64;
+                at = data + here;
+                continue;
+            }
+            let size = usize::try_from(size).ok().filter(|&size| size <= MAX_ELEMENT).ok_or("an element too large")?;
+            let Some(body) = pending.get(data..data + size) else { break };
+            self.element(header.id, body, &mut out)?;
+            at = data + size;
+        }
+        self.read += at as u64;
+        self.pending = pending[at..].to_vec();
+        Ok(out)
+    }
+
+    fn element(&mut self, id: u32, body: &[u8], out: &mut Vec<Item>) -> Result<(), &'static str> {
+        match id {
+            EBML => *self = Self { started: true, read: self.read, ..Self::new() },
+            INFO => {
+                for field in children(body, 0, body.len()) {
+                    match field.id {
+                        TIMESTAMP_SCALE => self.unit_ms = uint(data(body, &field)) as f64 / 1e6,
+                        DURATION => self.duration = float(data(body, &field)),
+                        _ => {}
+                    }
+                }
+            }
+            TRACKS => {
+                let whole = Element { id, data: 0, end: body.len(), unknown: false };
+                let encoded = |entry: &Element| children(body, entry.data, entry.end).any(|field| field.id == CONTENT_ENCODINGS);
+                if children(body, 0, body.len()).any(|entry| entry.id == TRACK_ENTRY && encoded(&entry)) {
+                    return Err("an encrypted or compressed track");
+                }
+                let (track, head) = opus_entry(body, &whole).ok_or("no Opus track")?;
+                self.track = Some(track);
+                let duration_ms = self.duration.map(|d| d * self.unit_ms).filter(|d| d.is_finite() && *d > 0.0);
+                out.push(Item::Start(Start { head: head.to_vec(), duration_ms }));
+            }
+            TIMESTAMP => self.cluster = uint(body),
+            _ => {
+                let (track, packets) = block_frames(body).ok_or("a block that cannot be read")?;
+                if track == self.track.ok_or("audio before the start of its stream")? {
+                    let own = vint(body, 0).and_then(|(_, n)| body.get(n..n + 2)).map_or(0, |b| i16::from_be_bytes([b[0], b[1]]));
+                    let at_ms = (self.cluster as f64 + f64::from(own)) * self.unit_ms;
+                    out.push(Item::Packets { at_ms, packets: packets.into_iter().map(<[u8]>::to_vec).collect() });
+                }
+            }
+        }
+        Ok(())
+    }
 }

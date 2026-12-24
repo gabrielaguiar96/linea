@@ -12,9 +12,12 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 
+mod placed;
 #[cfg(test)]
 mod tests;
 mod webm;
+
+pub use placed::{Placed, PlacedAudio};
 
 const TARGET_RATE: u32 = 16_000;
 /// Opus always decodes at 48 kHz.
@@ -27,7 +30,7 @@ const MAX_CONCEALED: usize = 10;
 const SILENCE_DBFS: f32 = -50.0;
 const RESAMPLE_CHUNK: usize = 1024;
 /// The level of a track is measured over frames this long.
-const FRAME_MS: usize = 50;
+pub(crate) const FRAME_MS: usize = 50;
 /// This far below the track's loud parts (the level a tenth of it is over) the sound almost
 /// vanishes: what is left is an echo or a room, not a song.
 const QUIET_DB: f32 = 20.0;
@@ -35,7 +38,7 @@ const QUIET_DB: f32 = 20.0;
 const QUIET_MIN_MS: usize = 2_000;
 
 /// Mono samples in [-1, 1] at 16 kHz.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Pcm16k(pub Vec<f32>);
 
 #[derive(Debug, thiserror::Error)]
@@ -92,53 +95,79 @@ fn opus_pre_skip(head: &[u8]) -> Result<usize, AudioError> {
 /// mono; the encoder pre-skip from `OpusHead` is dropped, as ffmpeg does.
 fn decode_webm(bytes: Vec<u8>) -> Result<Pcm16k, AudioError> {
     let track = webm::opus_track(&bytes).map_err(decode_err)?;
-    let pre_skip = opus_pre_skip(track.head)?;
-    let mono = opus_mono(pre_skip, &track.packets)?;
-    resample(mono, OPUS_RATE).map(Pcm16k)
+    let mut to_16k = To16k::new(OPUS_RATE)?;
+    let mut pcm = Vec::new();
+    opus_mono(opus_pre_skip(track.head)?, &track.packets, |mono| to_16k.push(mono, &mut pcm))?;
+    to_16k.finish(&mut pcm)?;
+    Ok(Pcm16k(pcm))
 }
 
-/// The packets of an Opus stream decoded to 48 kHz mono, without the first `pre_skip` samples.
+/// The packets of an Opus stream decoded to 48 kHz mono and given to `sink`, without the first
+/// `pre_skip` samples. A stream with no packet that decodes is an error, as in [`OpusMono`].
+fn opus_mono(pre_skip: usize, packets: &[&[u8]], mut sink: impl FnMut(&[f32]) -> Result<(), AudioError>) -> Result<(), AudioError> {
+    let mut opus = OpusMono::new()?;
+    let (mut skip, mut any) = (pre_skip, false);
+    for &packet in packets {
+        let mono = opus.decode(packet)?;
+        let from = skip.min(mono.len());
+        skip -= from;
+        any |= from < mono.len();
+        sink(&mono[from..])?;
+    }
+    if opus.last.is_none() {
+        return Err(decode_err("no Opus packet decodes"));
+    }
+    any.then_some(()).ok_or_else(|| decode_err("no audio samples"))
+}
+
+/// An Opus stream decoded packet by packet to 48 kHz mono.
 ///
 /// A packet that does not decode is concealed (libopus packet-loss concealment) for its own length:
 /// the length its TOC byte states, else the last decoded packet's, else 20 ms. So the audio after
-/// it stays in place. More than `MAX_CONCEALED` such packets, or none that decodes, is
-/// `AudioError::Decode`: the file is broken, not a few packets.
-fn opus_mono(pre_skip: usize, packets: &[&[u8]]) -> Result<Vec<f32>, AudioError> {
-    let mut decoder = opus::Decoder::new(OPUS_RATE, opus::Channels::Mono).map_err(decode_err)?;
-    let mut frame = vec![0f32; OPUS_MAX_FRAME];
-    let mut mono: Vec<f32> = Vec::new();
-    let (mut concealed, mut last) = (0usize, None::<usize>);
-    for &packet in packets {
+/// it stays in place. More than `MAX_CONCEALED` such packets is `AudioError::Decode`: the stream is
+/// broken, not a few packets.
+struct OpusMono {
+    decoder: opus::Decoder,
+    frame: Vec<f32>,
+    concealed: usize,
+    /// The length of the last packet that decoded.
+    last: Option<usize>,
+}
+
+impl OpusMono {
+    fn new() -> Result<Self, AudioError> {
+        let decoder = opus::Decoder::new(OPUS_RATE, opus::Channels::Mono).map_err(decode_err)?;
+        Ok(Self { decoder, frame: vec![0f32; OPUS_MAX_FRAME], concealed: 0, last: None })
+    }
+
+    /// The next packet does not follow the last one.
+    fn restart(&mut self) -> Result<(), AudioError> {
+        self.decoder.reset_state().map_err(decode_err)
+    }
+
+    fn decode(&mut self, packet: &[u8]) -> Result<&[f32], AudioError> {
         // An empty input would ask libopus to conceal a whole `frame` (120 ms): it is a lost packet.
         let result = match packet {
             [] => Err("empty packet".to_string()),
-            _ => decoder.decode_float(packet, &mut frame, false).map_err(|e| e.to_string()),
+            _ => self.decoder.decode_float(packet, &mut self.frame, false).map_err(|e| e.to_string()),
         };
         let decoded = match result {
             Ok(n) => {
-                last = Some(n);
+                self.last = Some(n);
                 n
             }
             Err(error) => {
-                concealed += 1;
-                if concealed > MAX_CONCEALED {
+                self.concealed += 1;
+                if self.concealed > MAX_CONCEALED {
                     return Err(decode_err(format!("more than {MAX_CONCEALED} Opus packets do not decode: {error}")));
                 }
                 let own = opus::packet::get_nb_samples(packet, OPUS_RATE).ok().filter(|&n| n > 0);
-                let n = own.or(last).unwrap_or(OPUS_RATE as usize / 50).min(OPUS_MAX_FRAME);
-                decoder.decode_float(&[], &mut frame[..n], false).map_err(decode_err)?
+                let n = own.or(self.last).unwrap_or(OPUS_RATE as usize / 50).min(OPUS_MAX_FRAME);
+                self.decoder.decode_float(&[], &mut self.frame[..n], false).map_err(decode_err)?
             }
         };
-        mono.extend_from_slice(&frame[..decoded.min(frame.len())]);
+        Ok(&self.frame[..decoded.min(self.frame.len())])
     }
-    if last.is_none() {
-        return Err(decode_err("no Opus packet decodes"));
-    }
-    mono.drain(..pre_skip.min(mono.len()));
-    if mono.is_empty() {
-        return Err(decode_err("no audio samples"));
-    }
-    Ok(mono)
 }
 
 /// Decodes an AAC-LC M4A file of any sample rate and channel count to 16 kHz mono.
@@ -311,25 +340,72 @@ fn resample(mono: Vec<f32>, rate: u32) -> Result<Vec<f32>, AudioError> {
     if rate == TARGET_RATE {
         return Ok(mono);
     }
-    let err = |e: &dyn std::fmt::Display| AudioError::Resample(e.to_string());
-    let mut rs = FftFixedIn::<f32>::new(rate as usize, TARGET_RATE as usize, RESAMPLE_CHUNK, 2, 1)
-        .map_err(|e| err(&e))?;
-    let expected = (mono.len() as u64 * TARGET_RATE as u64 / rate as u64) as usize;
-    let mut out: Vec<f32> = Vec::with_capacity(expected + RESAMPLE_CHUNK);
-    for chunk in mono.chunks(RESAMPLE_CHUNK) {
-        let produced = if chunk.len() == RESAMPLE_CHUNK {
-            rs.process(&[chunk], None)
-        } else {
-            rs.process_partial(Some(&[chunk]), None)
-        };
-        out.extend(produced.map_err(|e| err(&e))?[0].iter());
-    }
-    // Flush the filter tail, then drop the filter delay at the head.
-    out.extend(rs.process_partial(None::<&[&[f32]]>, None).map_err(|e| err(&e))?[0].iter());
-    let delay = rs.output_delay().min(out.len());
-    out.drain(..delay);
-    out.truncate(expected);
+    let mut out = Vec::with_capacity(mono.len() * TARGET_RATE as usize / rate as usize + RESAMPLE_CHUNK);
+    let mut to_16k = To16k::new(rate)?;
+    to_16k.push(&mono, &mut out)?;
+    to_16k.finish(&mut out)?;
     Ok(out)
+}
+
+/// Mono audio of one rate brought to 16 kHz as it comes: the same samples however it was cut.
+struct To16k {
+    resampler: FftFixedIn<f32>,
+    rate: u32,
+    /// Less than one `RESAMPLE_CHUNK`, waiting for the rest of it.
+    pending: Vec<f32>,
+    /// The filter's delay still to drop from the head of the output.
+    delay: usize,
+    taken: u64,
+    given: u64,
+}
+
+fn resample_err(e: impl std::fmt::Display) -> AudioError {
+    AudioError::Resample(e.to_string())
+}
+
+impl To16k {
+    fn new(rate: u32) -> Result<Self, AudioError> {
+        let resampler = FftFixedIn::<f32>::new(rate as usize, TARGET_RATE as usize, RESAMPLE_CHUNK, 2, 1).map_err(resample_err)?;
+        let delay = resampler.output_delay();
+        Ok(Self { resampler, rate, pending: Vec::with_capacity(RESAMPLE_CHUNK), delay, taken: 0, given: 0 })
+    }
+
+    fn give(&mut self, produced: &[Vec<f32>], out: &mut Vec<f32>) {
+        let samples = produced.first().map(Vec::as_slice).unwrap_or_default();
+        let late = self.delay.min(samples.len());
+        self.delay -= late;
+        self.given += (samples.len() - late) as u64;
+        out.extend_from_slice(&samples[late..]);
+    }
+
+    /// What `mono` completes is added to `out`; the last few ms wait for what comes next.
+    fn push(&mut self, mut mono: &[f32], out: &mut Vec<f32>) -> Result<(), AudioError> {
+        self.taken += mono.len() as u64;
+        while !mono.is_empty() {
+            let (now, later) = mono.split_at(mono.len().min(RESAMPLE_CHUNK - self.pending.len()));
+            self.pending.extend_from_slice(now);
+            mono = later;
+            if self.pending.len() == RESAMPLE_CHUNK {
+                let produced = self.resampler.process(&[&self.pending], None).map_err(resample_err)?;
+                self.pending.clear();
+                self.give(&produced, out);
+            }
+        }
+        Ok(())
+    }
+
+    /// The end of the audio: what still waited, and the filter's tail.
+    fn finish(mut self, out: &mut Vec<f32>) -> Result<(), AudioError> {
+        if !self.pending.is_empty() {
+            let produced = self.resampler.process_partial(Some(&[&self.pending]), None).map_err(resample_err)?;
+            self.give(&produced, out);
+        }
+        let produced = self.resampler.process_partial(None::<&[&[f32]]>, None).map_err(resample_err)?;
+        self.give(&produced, out);
+        let extra = self.given.saturating_sub(self.taken * u64::from(TARGET_RATE) / u64::from(self.rate));
+        out.truncate(out.len().saturating_sub(extra as usize));
+        Ok(())
+    }
 }
 
 fn slice(pcm: &Pcm16k, start_ms: u64, end_ms: u64) -> &[f32] {
@@ -379,21 +455,34 @@ fn level_db(samples: &[f32]) -> f32 {
     20.0 * rms.max(f32::MIN_POSITIVE).log10()
 }
 
+/// The level of each 50 ms of a track, in hundredths of a dBFS; `None` where its audio did not all come.
+pub type Levels = Vec<Option<i16>>;
+
+/// The levels of `pcm`, whose audio is in `have` (ranges of samples).
+pub fn levels(pcm: &Pcm16k, have: &[(u64, u64)]) -> Levels {
+    const FRAME: usize = FRAME_MS * TARGET_RATE as usize / 1000;
+    let there = |start: usize| have.iter().any(|&(s, e)| s <= start as u64 && (start + FRAME) as u64 <= e);
+    let frames = pcm.0.as_chunks::<FRAME>().0.iter().enumerate();
+    frames.map(|(n, frame)| there(n * FRAME).then(|| (level_db(frame) * 100.0).round().max(-32_000.0) as i16)).collect()
+}
+
 /// The stretches `[start, end)`, in ms, where the sound almost vanishes for 2 s or more, against
-/// the level of the track itself, and then returns: the end of the track is not one.
-pub fn quiet_spans(pcm: &Pcm16k) -> Vec<(u64, u64)> {
-    let levels: Vec<f32> = pcm.0.as_chunks::<{ FRAME_MS * TARGET_RATE as usize / 1000 }>().0.iter().map(|frame| level_db(frame)).collect();
-    let mut sorted = levels.clone();
-    sorted.sort_unstable_by(f32::total_cmp);
-    let Some(loud) = sorted.get(sorted.len() * 9 / 10) else { return Vec::new() };
-    let quiet = |level: f32| level < loud - QUIET_DB;
+/// the level of the track itself, and then returns: the end of the track is not one, and neither is the
+/// end of the audio there is. With part of the audio, the level is that part's, and only what is in it is
+/// quiet.
+pub fn quiet_spans(levels: &[Option<i16>]) -> Vec<(u64, u64)> {
+    let mut sorted: Vec<i16> = levels.iter().copied().flatten().collect();
+    sorted.sort_unstable();
+    let Some(&loud) = sorted.get(sorted.len() * 9 / 10) else { return Vec::new() };
+    let quiet = |level: Option<i16>| level.map(|level| i32::from(level) < i32::from(loud) - (QUIET_DB * 100.0) as i32);
     let mut at = 0;
     levels
         .chunk_by(|&a, &b| quiet(a) == quiet(b))
         .filter_map(|frames| {
             let start = at;
             at += frames.len();
-            (quiet(frames[0]) && at < levels.len()).then_some((start * FRAME_MS, at * FRAME_MS))
+            let returns = levels.get(at).copied().flatten().is_some();
+            (quiet(frames[0]) == Some(true) && returns).then_some((start * FRAME_MS, at * FRAME_MS))
         })
         .filter(|&(start, end)| end - start >= QUIET_MIN_MS)
         .map(|(start, end)| (start as u64, end as u64))
