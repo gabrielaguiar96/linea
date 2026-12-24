@@ -276,7 +276,8 @@
         return set(S.UNSTARTED);
       }
       set(S.UNSTARTED);
-      if (play) begin(allowed);
+      if (play && fake.slowMs > 0) later(fake.slowMs, () => begin(allowed));
+      else if (play) begin(allowed);
       else {
         answered = true;
         set(S.CUED);

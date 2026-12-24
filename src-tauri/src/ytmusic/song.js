@@ -135,8 +135,12 @@ const look = (was, event, see, now) => {
 /** Whether the song plays with its first new frame still to come. */
 const awaitsFrame = (song) => song !== null && song.phase === "on" && song.state === PLAYING && !song.ad && !song.frame && song.clip !== false;
 
+/** How long an ask is given. Stopped is also what a load is on its way, for longer on a slow computer, and asking again
+ *  starts it all over: each ask is given twice the time of the one before. */
+const patience = ({ wrong, tries }) => SETTLE_MS * (wrong.why === "stopped" ? 2 ** Math.min(tries, 3) : 1);
+
 /** Why the song has to be asked for again now. */
-const due = (song, at) => (song.wrong && at - song.askedAt >= SETTLE_MS && at - song.wrong.since >= STILL_MS ? song.wrong.why : null);
+const due = (song, at) => (song.wrong && at - song.askedAt >= patience(song) && at - song.wrong.since >= STILL_MS ? song.wrong.why : null);
 
 /** Linea's own commands, on the song as the player has it. All that loads or plays is here, and nowhere else. */
 const COMMANDS = {
