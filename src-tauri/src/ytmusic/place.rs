@@ -30,31 +30,22 @@ pub struct Bounds {
     pub height: u32,
 }
 
-/// What Linea's window shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Screen {
-    /// The screen of the song that plays, not the Home nor any other.
-    pub playing: bool,
-    /// Google's sheet is open over it.
-    pub sheet: bool,
-}
-
 /// Where the page goes now; `None` is out of the window, where it plays on: moved, never hidden, or it would not bring
 /// the Home's next shelves (`more()`). `load_id` is the last `load` sent.
-pub fn place(kept: Option<Kept>, scale: f64, screen: Screen, load_id: u64, page: &Snapshot) -> Option<Bounds> {
+pub fn place(kept: Option<Kept>, scale: f64, load_id: u64, page: &Snapshot) -> Option<Bounds> {
     let Kept { rect, clip } = kept?;
-    if seen(screen, clip, load_id, page) {
+    if seen(clip, load_id, page) {
         bounds(rect, scale)
     } else {
         None
     }
 }
 
-/// Only on the song's own screen, and only when nothing but the video shows. An ad, always: nothing of Linea ever
-/// hides one. The song, where its clip goes, when it has one and the clip drew a frame of this very load.
-fn seen(screen: Screen, clip: bool, load_id: u64, page: &Snapshot) -> bool {
+/// Only when nothing but the video shows. An ad, wherever a screen keeps a place, and every one that has room does: nothing
+/// of Linea ever hides one, but Google's sheet, which is all there is to see while it is there. The song, where its clip goes, when it has one and the clip drew a frame of this very load.
+fn seen(clip: bool, load_id: u64, page: &Snapshot) -> bool {
     let Some(song) = page.song.as_ref().filter(|song| song.load_id == load_id) else { return false };
-    screen.playing && !screen.sheet && page.only && (song.ad || (clip && song.frame && song.clip != Some(false)))
+    page.only && (song.ad || (clip && song.frame && song.clip != Some(false)))
 }
 
 /// `rect` on a monitor of this scale. Its edges are rounded, not its size, so that it ends where what Linea's
@@ -75,7 +66,6 @@ mod tests {
     use super::super::reading::Song;
     use super::*;
 
-    const PLAYING: Screen = Screen { playing: true, sheet: false };
     const RECT: Rect = Rect { x: 20.0, y: 50.0, width: 432.0, height: 243.0 };
     const CLIP: Kept = Kept { rect: RECT, clip: true };
     const COVER: Kept = Kept { rect: RECT, clip: false };
@@ -89,53 +79,45 @@ mod tests {
         page
     }
 
-    fn is_seen(screen: Screen, page: &Snapshot) -> bool {
-        place(Some(CLIP), 1.0, screen, 7, page).is_some()
+    fn is_seen(page: &Snapshot) -> bool {
+        place(Some(CLIP), 1.0, 7, page).is_some()
     }
 
     #[test]
     fn a_clip_isolated_and_with_a_frame_of_this_load_is_seen() {
-        assert_eq!(place(Some(CLIP), 1.0, PLAYING, 7, &snapshot()), Some(Bounds { x: 20, y: 50, width: 432, height: 243 }));
-        assert!(!is_seen(PLAYING, &page(|page, _| page.only = false)), "YouTube Music as it draws itself");
-        assert!(!is_seen(PLAYING, &page(|_, song| song.frame = false)), "no frame yet: the cover shows");
-        assert_eq!(place(Some(CLIP), 1.0, PLAYING, 8, &snapshot()), None, "the frame is of the load before");
-        assert!(is_seen(PLAYING, &page(|_, song| song.state = 2)), "paused it stays");
-        assert!(is_seen(PLAYING, &page(|_, song| song.clip = None)), "it draws, so it has a clip");
+        assert_eq!(place(Some(CLIP), 1.0, 7, &snapshot()), Some(Bounds { x: 20, y: 50, width: 432, height: 243 }));
+        assert!(!is_seen(&page(|page, _| page.only = false)), "YouTube Music as it draws itself");
+        assert!(!is_seen(&page(|_, song| song.frame = false)), "no frame yet: the cover shows");
+        assert_eq!(place(Some(CLIP), 1.0, 8, &snapshot()), None, "the frame is of the load before");
+        assert!(is_seen(&page(|_, song| song.state = 2)), "paused it stays");
+        assert!(is_seen(&page(|_, song| song.clip = None)), "it draws, so it has a clip");
     }
 
     #[test]
     fn a_song_with_no_clip_is_not_seen() {
-        assert!(!is_seen(PLAYING, &page(|_, song| song.clip = Some(false))));
-        assert!(!is_seen(PLAYING, &page(|_, song| (song.clip, song.frame) = (Some(false), false))));
+        assert!(!is_seen(&page(|_, song| song.clip = Some(false))));
+        assert!(!is_seen(&page(|_, song| (song.clip, song.frame) = (Some(false), false))));
     }
 
     #[test]
     fn an_ad_is_always_seen_where_the_song_would_be() {
         for clip in [Some(true), Some(false), None] {
             for frame in [true, false] {
-                assert!(is_seen(PLAYING, &page(|_, song| (song.ad, song.clip, song.frame) = (true, clip, frame))), "clip: {clip:?}, frame: {frame}");
+                assert!(is_seen(&page(|_, song| (song.ad, song.clip, song.frame) = (true, clip, frame))), "clip: {clip:?}, frame: {frame}");
             }
         }
         let ad = page(|_, song| song.ad = true);
-        assert_eq!(place(Some(COVER), 1.0, PLAYING, 7, &ad), place(Some(CLIP), 1.0, PLAYING, 7, &ad), "over the cover and the lyrics too");
-        assert_eq!(place(Some(COVER), 1.0, PLAYING, 7, &snapshot()), None, "where the song's own clip never is");
-        assert!(!is_seen(PLAYING, &page(|page, song| (song.ad, page.only) = (true, false))), "but never the page around it");
-    }
-
-    #[test]
-    fn at_home_and_under_the_sheet_nothing_is_seen() {
-        for screen in [Screen { playing: false, sheet: false }, Screen { playing: true, sheet: true }, Screen { playing: false, sheet: true }] {
-            assert!(!is_seen(screen, &snapshot()), "{screen:?}");
-            assert!(!is_seen(screen, &page(|_, song| song.ad = true)), "{screen:?}, an ad");
-        }
+        assert_eq!(place(Some(COVER), 1.0, 7, &ad), place(Some(CLIP), 1.0, 7, &ad), "over the cover and the lyrics too");
+        assert_eq!(place(Some(COVER), 1.0, 7, &snapshot()), None, "where the song's own clip never is");
+        assert!(!is_seen(&page(|page, song| (song.ad, page.only) = (true, false))), "but never the page around it");
     }
 
     #[test]
     fn with_no_song_or_no_place_for_it_nothing_is_seen() {
-        assert!(!is_seen(PLAYING, &Snapshot { song: None, ..snapshot() }));
-        assert_eq!(place(None, 1.0, PLAYING, 7, &snapshot()), None);
+        assert!(!is_seen(&Snapshot { song: None, ..snapshot() }));
+        assert_eq!(place(None, 1.0, 7, &snapshot()), None);
         for (width, height) in [(0.0, 243.0), (432.0, 0.0), (-5.0, 243.0), (f64::NAN, 243.0)] {
-            assert_eq!(place(Some(Kept { rect: Rect { width, height, ..RECT }, ..CLIP }), 1.0, PLAYING, 7, &snapshot()), None, "{width} × {height}");
+            assert_eq!(place(Some(Kept { rect: Rect { width, height, ..RECT }, ..CLIP }), 1.0, 7, &snapshot()), None, "{width} × {height}");
         }
     }
 

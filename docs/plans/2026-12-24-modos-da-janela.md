@@ -9,7 +9,7 @@ Aprovado pelo dono na prévia [`modos-da-janela.html`](../specs/assets/modos-da-
 | A forma (uma coluna, duas, barra) | O tamanho da janela, com a trava da barra (`formOf`). Os botões só dão tamanho à janela. |
 | Capa ou clipe em duas colunas | A escolha da pessoa (`playerView`), quando a música do Linea tem clipe (`twoColumnsOf`) |
 | O player do Linea está no comando | O núcleo (`shown`), que não sabe da forma nem do que está à vista |
-| Onde a página aparece | O lugar que a tela do clipe guarda para ela (`player_place`); sem lugar, ela toca fora da vista |
+| Onde a página aparece | O lugar que a tela guarda para ela (`PagePlace`, `player_place`), do clipe ou só de anúncio; sem lugar, ela toca fora da vista |
 
 ## Botões (`press`, em `src/lib/forms.ts`)
 
@@ -30,7 +30,7 @@ Play, próxima, busca e fila não mudam a forma. Nenhum botão da tabela fala co
 
 ## Antes do merge
 
-- Anúncio em uma coluna, em Música e na barra ainda toca fora da vista (fatia 3).
+- O anúncio de verdade no Mac: só foi visto com o YouTube Music falso.
 - `tests/e2e/player.e2e.test.ts` usa o player em quadro, que só existe à vista: portar para a página, ou sair com ele.
 - O sinal de que há clipe vem da imagem do item (arte quadrada ou quadro do vídeo). O certo é o da página (`song.clip`), que a tela ainda não recebe. O par áudio/clipe (Task 7 do plano do YouTube Music) entra em `twoColumnsOf`.
 - `player_mode(false)` e `leave` só servem ao controle: tirar, ou dizer isso no código.
@@ -49,3 +49,9 @@ Play, próxima, busca e fila não mudam a forma. Nenhum botão da tabela fala co
   - união: a janela muda uma vez, em 44 ms, e uma vez no fim; no meio só o conteúdo anda, sempre do tamanho dele.
 
   Falta medir no Mac, com o Linea do dono fechado. Perto da borda da tela, a janela anda (só a posição) junto com a mesma mola.
+
+## Fatia 3: anúncio, tamanhos, arraste
+
+- **Anúncio.** Cada tela guarda um lugar para a página e diz se é o do clipe (`clip`). Onde não é, a página só desenha anúncio (`only(…, clip)`, classe `linea-cover`), para o clipe não piscar sobre a capa no instante em que o anúncio acaba. A tela troca a letra ou a capa pelo lugar do anúncio quando a página entra e sai, não quando o estado chega (até 250 ms depois).
+- **Tamanhos.** O tamanho de uma forma é guardado quando a pessoa solta a borda, além da troca de forma: assim o Linea abre no tamanho em que ficou. Só o arraste conta (`looked`), nunca maximizar nem encaixar a janela.
+- **Arraste e movimento reduzido.** Passar do limite de largura arrastando troca a forma sem mola; com movimento reduzido, os botões também.

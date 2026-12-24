@@ -43,7 +43,7 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
   let ytmusic: YtmusicFake;
   beforeAll(() => {
     const port = (name: string) => Number(new URL(process.env[name]!).port);
-    fakes.push(startLrclibFake(port("LINEA_LRCLIB_URL"), ["Linea player one", "Linea song one"].map((title) => lineaE2ELyrics(title, 20))));
+    fakes.push(startLrclibFake(port("LINEA_LRCLIB_URL"), ["Linea player one", "Linea song one", "Linea ad before"].map((title) => lineaE2ELyrics(title, 20))));
     const youtube: YouTubeFake = startYouTubeFake(port("LINEA_INNERTUBE_URL"));
     ytmusic = startYtmusicFake(port("LINEA_YTMUSIC_URL"), {}, process.env.LINEA_INNERTUBE_URL);
     fakes.push(youtube, ytmusic);
@@ -76,6 +76,29 @@ describe.if(process.env.LINEA_E2E_HOME === "1")("Linea's Home, in the background
     expect(at.x).toBeLessThan(-1000);
     await ctlOk("click", "[data-home-song] [data-action=playPause]");
     await until("paused", async () => (await state()).player?.status.status === "paused");
+    await ctlOk("click", "[data-action=backToSong]");
+    await until("the song's screen", async () => (await surface()) === "column");
+  }, 120_000);
+
+  test("an_ad_is_seen_over_the_shelves_and_goes_when_the_song_starts", async () => {
+    await ctlOk("click", "[data-action=home]");
+    await until("Home", async () => (await surface()) === "home" && (await titles()).length >= 2);
+    await ctlOk("player", "add", "--id", "lineaadbef1", "--title", "Linea ad before", "--channel", "Linea E2E", "--duration", "20000");
+    await ctlOk("player", "play", String((await state()).player!.queue.findIndex((item) => item.videoId === "lineaadbef1")));
+    const kept = async () => JSON.parse(await evaluate("JSON.stringify((() => { const box = (at) => { const r = document.querySelector(at)?.getBoundingClientRect(); return r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null; }; return { ad: box('[data-ad-place]'), bar: box('[data-home-song]'), says: document.querySelector('[data-home-song]')?.innerText ?? '' }; })())")) as { ad: Box | null; bar: Box | null; says: string };
+    type Box = { x: number; y: number; width: number; height: number };
+    const page = async () => ((await ctlOk("player", "page", "1")) as { at: Box }).at;
+    await until("the ad in the corner", async () => {
+      const [{ ad }, at] = [await kept(), await page()];
+      return ad !== null && (["x", "y", "width", "height"] as const).every((side) => Math.abs(at[side] - ad[side]) <= 1);
+    });
+    const { ad, bar } = await kept();
+    expect([ad!.width, ad!.height, ad!.x + ad!.width + 16, ad!.y + ad!.height + 16]).toEqual([320, 180, HOME_SIZE.width, bar!.y]);
+    await until("the bar says it is one", async () => /\b(Ad|Anúncio)(\s|$)/.test((await kept()).says));
+    const [dir, display] = [process.env.LINEA_FORMS_SHOTS, process.env.DISPLAY];
+    if (dir && display) Bun.spawnSync(["ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-video_size", "1280x800", "-i", display, "-frames:v", "1", `${dir}/ad-7-home.png`]);
+    await until("the song, with nothing over the shelves", async () => (await page()).x < -1000 && (await kept()).ad === null && ((await state()).positionMs ?? 0) > 500);
+    expect(await surface()).toBe("home");
     await ctlOk("click", "[data-action=backToSong]");
     await until("the song's screen", async () => (await surface()) === "column");
   }, 120_000);

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { arrowTo, begins, coversIn, type HomeState, homeShows, homeTitle, SHEET, sheetBox } from "./home";
+import { adBox, arrowTo, begins, coversIn, HOME, type HomeState, homeShows, homeTitle, SHEET, sheetBox } from "./home";
 
 test("the_title_is_a_greeting_only_to_who_is_signed_in", () => {
   const at = (hour: number) => homeTitle(true, hour);
@@ -50,6 +50,11 @@ describe("the arrows", () => {
   for (const [key, [shelf, item], to] of cases) {
     test(`${key} from ${shelf}, ${item}`, () => expect(arrowTo({ shelf, item }, key, counts)).toEqual(to && { shelf: to[0], item: to[1] }));
   }
+});
+
+test("an_ad_is_in_the_corner_above_the_songs_bar_and_whole_in_a_narrow_window", () => {
+  expect(adBox({ width: 820, height: 560 })).toEqual({ x: 484, y: 560 - HOME.bar - 16 - 180, width: 320, height: 180 });
+  expect(adBox({ width: 320, height: 560 })).toEqual({ x: 16, y: 560 - HOME.bar - 16 - 162, width: 288, height: 162 });
 });
 
 describe("the sheet of the sign-in", () => {

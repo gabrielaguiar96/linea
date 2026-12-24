@@ -3,7 +3,7 @@
 use linea_core::player::{PlayerCommand, PlayerReport, ReportedState, Wants};
 use tauri::Url;
 
-use super::place::{place, Bounds, Kept, Screen};
+use super::place::{place, Bounds, Kept};
 use super::reading::{Failure, Reader, Snapshot};
 
 /// The page is read this often.
@@ -353,7 +353,7 @@ impl Driver {
             Event::Answer { .. } => {}
         }
         let at = match (&self.last, self.load) {
-            (Some(page), Some(load)) => place(self.kept, now.scale, Screen { playing: true, sheet: false }, load, page),
+            (Some(page), Some(load)) => place(self.kept, now.scale, load, page),
             _ => None,
         };
         if at != self.at {

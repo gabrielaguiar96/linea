@@ -569,13 +569,17 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     const moved = () => evaluate("String(window.__moved)");
     await evaluate("(() => { window.__moved = 0; new MutationObserver(() => { if (document.querySelector('[data-form-moving]')) window.__moved++; }).observe(document.getElementById('linea'), { subtree: true, attributes: true, attributeFilter: ['data-form-moving'] }); return 'on'; })()");
     // Past the width of one column the border itself makes it two, and back: no spring runs against the hand.
-    await ctlOk("window", "--size", "900x620");
+    await ctlOk("window", "--drag", "900x620");
     expect(await screenIs("wide", 900, 620)).toBe(true);
-    // Kept once the border is at rest, with no change of form to ask for it.
+    // Kept once the border is let go, with no change of form to ask for it; a size nobody dragged is not.
     const file = join(process.env.LINEA_CONFIG_DIR!, "settings.json");
     const keeps = (name: string, size: number[]) => until(async () => JSON.stringify(JSON.parse(readFileSync(file, "utf8"))[name]) === JSON.stringify(size));
     expect(await keeps("lastWideSize", [900, 620])).toBe(true);
-    await ctlOk("window", "--size", "520x700");
+    await ctlOk("window", "--size", "1000x700");
+    expect(await screenIs("wide", 1000, 700)).toBe(true);
+    await Bun.sleep(500);
+    expect(await keeps("lastWideSize", [900, 620])).toBe(true);
+    await ctlOk("window", "--drag", "520x700");
     expect(await screenIs("column", 520, 700)).toBe(true);
     expect(await moved()).toBe("0");
     expect(await keeps("lastColumnSize", [520, 700])).toBe(true);
@@ -592,12 +596,12 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     expect(await moved()).toBe("0");
     await evaluate("(window.matchMedia = window.__media, 'back')");
     // As the other tests find them.
-    await ctlOk("window", "--size", "820x560");
+    await ctlOk("window", "--drag", "820x560");
     expect(await screenIs("wide", 820, 560)).toBe(true);
     expect(await keeps("lastWideSize", [820, 560])).toBe(true);
     await ctlOk("click", "[data-action=oneColumn]");
     expect(await screenIs("column", 520, 700)).toBe(true);
-    await ctlOk("window", "--size", "600x600");
+    await ctlOk("window", "--drag", "600x600");
     expect(await screenIs("column", 600, 600)).toBe(true);
     expect(await keeps("lastColumnSize", [600, 600])).toBe(true);
   }, TEST_LIMIT);

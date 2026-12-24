@@ -1,5 +1,5 @@
 // The window's size as the person chooses it, in one rule: only a drag of the border that they did and let go of
-// gives the YouTube mode a size to remember, or leaves the locked bar. The window itself tells of the drag (Rust
+// gives a form its size to remember, or leaves the locked bar. The window itself tells of the drag (Rust
 // `window_now`, `pointer.rs`): nothing here is worked out from the size it is at.
 import { dockLockAfterResize } from "../lib/dock";
 import { type Size, fitPlayer, near, within } from "./fit";
@@ -24,22 +24,23 @@ export const placeOf = (now: WindowNow): Size => now.coming ?? now.size;
  * What a reading of the window asks for:
  * - `again`: a drag goes on; read once more after `LOOK_AGAIN_MS`;
  * - `unlock`: the locked bar was dragged taller than a bar, so the person left it;
- * - `fit`: the YouTube mode was dragged to another size, one to remember, once the window took the size that hugs
- *   its content (`null` when it does already, or cannot).
+ * - `fit`: it was dragged to another size, one to remember: beside the clip, once the window took the size that hugs its
+ *   content (`null` when it does already, or cannot, and in the forms that take any size).
  */
 export type Asked = "again" | "unlock" | { fit: Size | null } | null;
 
 /** How long until a drag that goes on is looked at again. */
 export const LOOK_AGAIN_MS = 150;
 
-/** `window`: the YouTube mode's, the locked bar, or any other, where no drag means anything. */
+/** `window`: two columns with the clip, the locked bar, or any other form. */
 export function looked(window: "mode" | "bar" | "free", now: WindowNow): Asked {
   const { size, room, drag } = now;
-  if (window === "free" || drag === null) return null;
+  if (drag === null) return null;
   if (!drag.over) return "again";
   if (window === "bar") return dockLockAfterResize(true, size.height) ? null : "unlock";
   // Back where it started: a click on the border.
   if (near(drag.from, size, 1)) return null;
+  if (window === "free") return { fit: null };
   const fit = now.follows ? fitPlayer(drag.from, size, room) : size;
   return { fit: near(fit, size, 1) || !within(fit, room) ? null : fit };
 }
