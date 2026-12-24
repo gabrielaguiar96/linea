@@ -50,6 +50,19 @@ pub(super) fn cleaned_featured_artists(track: &LyricsTrackRequest) -> Vec<String
         .collect()
 }
 
+/// The song's artists as the catalogs that keep them together write them ("A & B, C"), guests included; `None` when that is
+/// `artist` already.
+pub(super) fn artists_together(track: &LyricsTrackRequest, artist: &str) -> Option<String> {
+    let named = normalize_for_match(artist);
+    let mut together = crate::guests::plain_joiner(artist).unwrap_or_else(|| artist.to_string());
+    for guest in cleaned_featured_artists(track) {
+        if !named.contains(&normalize_for_match(&guest)) {
+            together = format!("{together}, {guest}");
+        }
+    }
+    (together != artist).then_some(together)
+}
+
 fn push_featured_artist_candidates(
     candidates: &mut Vec<String>,
     track: &LyricsTrackRequest,
