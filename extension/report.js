@@ -81,12 +81,11 @@
     };
   }
 
-  /** Nothing tells a page that its window moved: it is looked at. */
-  function makeGeometryChangeDetector(onChange) {
+  /** Nothing tells a page that its window moved, nor that an ad took the video's place: they are looked at. */
+  function makeChangeDetector(read, onChange) {
     let last = null;
     return () => {
-      const video = linea.videoGeometry.pickVideo();
-      const now = video && JSON.stringify(linea.videoGeometry.readGeometry(video));
+      const now = read();
       if (now === last) return;
       const first = last === null;
       last = now;
@@ -94,5 +93,16 @@
     };
   }
 
-  linea.report = { REPORT_INTERVAL_MS, LOST_AFTER_MS, makeReport, makeScheduler, makeGeometryBurstScheduler, makeGeometryChangeDetector };
+  function readPlace() {
+    const video = linea.videoGeometry.pickVideo();
+    return video && JSON.stringify(linea.videoGeometry.readGeometry(video));
+  }
+
+  /** What plays, by the names the system is told at this same moment. */
+  function readTrack() {
+    const report = makeReport({});
+    return report && JSON.stringify([report.videoId, report.ad, report.playing, report.sessionTitle, report.sessionArtist]);
+  }
+
+  linea.report = { REPORT_INTERVAL_MS, LOST_AFTER_MS, makeReport, makeScheduler, makeGeometryBurstScheduler, makeChangeDetector, readPlace, readTrack };
 })();

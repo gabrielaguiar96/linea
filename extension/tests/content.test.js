@@ -178,6 +178,21 @@ describe("when it goes", () => {
     expect(tab.sent).toHaveLength(after);
   });
 
+  test("another_track_an_ad_and_a_pause_are_told_at_once", async () => {
+    const session = { title: "the cure", artist: "OliviaRodrigoVEVO" };
+    const tab = page({ session });
+    tab.load();
+    const told = async (change) => {
+      await tab.time.pass(620);
+      const before = tab.sent.length;
+      change();
+      await tab.time.pass(110);
+      return tab.reports().slice(before)[0];
+    };
+    expect(await told(() => (session.title = "An ad"))).toMatchObject({ sessionTitle: "An ad" });
+    expect(await told(() => (tab.videos[0].paused = true))).toMatchObject({ playing: false });
+  });
+
   test("focus_visibility_and_full_screen_are_told_at_once", async () => {
     const tab = page();
     tab.load();
