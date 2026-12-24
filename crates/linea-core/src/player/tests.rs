@@ -3087,10 +3087,10 @@ fn the_song_is_wanted_playing_from_the_play_to_the_pause_its_end_or_a_failure() 
     let rig = playing(&["a"], 0);
     assert!(rig.player.plays());
     rig.at(T + 5_000);
-    rig.report(report("a", ReportedState::Paused, 5_000, T + 5_000));
+    rig.player.report(report("a", ReportedState::Paused, 5_000, T + 5_000));
     assert!(!rig.player.plays(), "paused by the page itself");
     let rig = playing(&["a"], 0);
-    rig.report(report("a", ReportedState::Ended, 200_000, T));
+    rig.player.report(report("a", ReportedState::Ended, 200_000, T));
     assert!(!rig.player.plays());
     let rig = playing(&["a"], 0);
     rig.player.fail(Some(rig.last_id()), "ytmusic-crashed");

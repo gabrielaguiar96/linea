@@ -195,13 +195,16 @@ describe.skipIf(!chosen)("the opening", () => {
     expect(await app.answers()).toBe(true);
     expect((await app.ctl("player", "open")).code).toBe(0);
     // On its screen from the first moment, with nothing of the page yet.
-    let first = "";
-    await opensAt(app, "YouTube mode, saved song", { width: PLAYER_DEFAULT_SIZE.width, height: besideHeight(PLAYER_DEFAULT_SIZE.width) }, async () => {
-      first = ((await app.ctl("eval", "document.getElementById('linea').innerText")).output as { value: string }).value;
+    const size = { width: PLAYER_DEFAULT_SIZE.width, height: besideHeight(PLAYER_DEFAULT_SIZE.width) };
+    let first = { text: "", laidOutFor: "" };
+    await opensAt(app, "YouTube mode, saved song", size, async () => {
+      const looked = await app.ctl("eval", "JSON.stringify({ text: document.getElementById('linea').innerText, laidOutFor: document.querySelector('[data-player-size]')?.dataset.playerSize ?? '' })");
+      first = JSON.parse((looked.output as { value: string }).value);
     });
-    expect(first).toContain(title);
-    expect(first).toContain(artist);
-    for (const words of Object.values(STRINGS)) expect(first).not.toContain(words.nothingPlaying);
+    expect(first.laidOutFor).toBe(`${size.width}x${size.height}`);
+    expect(first.text).toContain(title);
+    expect(first.text).toContain(artist);
+    for (const words of Object.values(STRINGS)) expect(first.text).not.toContain(words.nothingPlaying);
     expect(await surface(app)).toBe("youtube");
   }, 2 * HANG);
 
