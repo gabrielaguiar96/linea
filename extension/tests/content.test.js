@@ -193,11 +193,11 @@ describe("when it goes", () => {
     expect(await told(() => (tab.videos[0].paused = true))).toMatchObject({ playing: false });
   });
 
-  test("focus_visibility_and_full_screen_are_told_at_once", async () => {
+  test("focus_visibility_full_screen_and_a_seek_are_told_at_once", async () => {
     const tab = page();
     tab.load();
     await tab.time.settle();
-    for (const [from, type] of [["window", "blur"], ["window", "focus"], ["window", "resize"], ["document", "visibilitychange"], ["document", "fullscreenchange"]]) {
+    for (const [from, type] of [["window", "blur"], ["window", "focus"], ["window", "resize"], ["document", "visibilitychange"], ["document", "fullscreenchange"], ["document", "seeked"]]) {
       await tab.time.pass(300);
       const before = tab.sent.length;
       tab[from].fire(type);
