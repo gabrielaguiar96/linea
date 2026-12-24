@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ACCOUNT_NAME, homeShelves, moreShelves } from "../../../tests/media/ytmusic-fake";
-import { jsonResponse, openPage, ORIGIN, POLL_MS, type Page, type Snapshot } from "../../../tests/media/ytmusic-page";
+import { openPage, ORIGIN, POLL_MS, type Page, type Snapshot } from "../../../tests/media/ytmusic-page";
 
 const [ONE, TWO, SONG] = ["lineaplay01", "lineaplay02", "lineasong01"];
 const [UNSTARTED, ENDED, PLAYING, PAUSED, BUFFERING, CUED] = [-1, 0, 1, 2, 3, 5];
