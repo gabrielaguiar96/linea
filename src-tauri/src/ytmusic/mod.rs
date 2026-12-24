@@ -5,3 +5,8 @@
 #![cfg_attr(not(test), expect(dead_code, reason = "the engine is not there yet"))]
 mod place;
 mod reading;
+
+/// What runs at the start of every document of the page, after `window.__LINEA_ORIGIN` is set: the song's rules and
+/// the page's script, in one function, so that nothing but `window.__linea` is left in the page.
+#[cfg_attr(test, expect(dead_code, reason = "its tests are in JavaScript: tests/media/ytmusic-page.ts"))]
+const SCRIPT: &str = concat!("(() => {\n\"use strict\";\n", include_str!("song.js"), include_str!("page.js"), "})();\n");

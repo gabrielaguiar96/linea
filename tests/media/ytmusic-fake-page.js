@@ -15,10 +15,17 @@
 // - an ad has the class `ad-showing`, and the state says nothing of it: -1 all through one before the song, playing
 //   or paused, and 1 through one after it, with 0 only once that is over. `getCurrentTime()` stays the song's; the
 //   media element's `currentTime` and `paused` are the ad's; a seek does not skip it;
-// - a video that cannot play: `onError` 150 and `errorCode` "auth", all alike, told apart by the `status`;
+// - two ads may come one after the other with `ad-showing` all the while; by which id the player goes in an ad was
+//   seen once, before a song (the song's own): `adIds` has it both ways;
+// - a video that cannot play: `onError` 150 and `errorCode` "auth", all alike, told apart by the `status`. Whether the
+//   last two may come after the first was not measured: `errorLagMs`;
 // - `refusals`: that many loads end in `ump.spsrejectfailure`, with the status OK;
 // - until something has played, it plays only in a load or a play asked with the person's gesture (WebKit);
-// - it moves its player in the document at every navigation.
+// - out of sight (`document.hidden`) it draws no frame;
+// - it moves its player in the document at every navigation;
+// - it asks for the Home's next shelves by itself when its mark (`yt-next-continuation`) comes into sight, never
+//   with the page out of sight (`document.hidden`; measured), and what it
+//   sends YouTube Music is a `Request` with a compressed body.
 (() => {
   "use strict";
   const fake = window.ytmusicFake;
@@ -30,6 +37,8 @@
   const NEXT_MS = 600;
   const TICK_MS = 50;
   const FPS = 30;
+  /** The mark of the Home's next shelves is drawn after them. */
+  const MARKED_MS = 100;
   const STATUS = {
     blocked: ["UNPLAYABLE", "Este vídeo não está disponível no seu país"],
     private: [fake.signedIn ? "ERROR" : "LOGIN_REQUIRED", "Este vídeo é privado"],
@@ -38,7 +47,7 @@
   fake.gesture ??= () => true;
   fake.calls ??= [];
   fake.sounds ??= [];
-  fake.adsHeld ??= 0; // this many ads are there and do not start, as media the browser refuses to play
+  fake.adsHeld ??= []; // whether each of the next ads is there and does not start, as media the browser refuses to play
   const videos = new Map(fake.catalog.videos.map((video) => [video.videoId, video]));
   const make = (tag, className, text) => {
     const el = document.createElement(tag);
@@ -51,6 +60,8 @@
   const app = make("ytmusic-app");
   const browse = make("div", "browse");
   const holders = [make("div", "player-page"), make("div", "player-bar")];
+  const shelfBox = make("div", "shelves");
+  browse.append(shelfBox);
   const nav = make("nav", "chrome", "YouTube Music");
   // What the real page shows of the account, for the tests that nothing of it leaves the page.
   if (fake.signedIn) nav.append(make("ytmusic-settings-button", "account", fake.accountName));
@@ -64,15 +75,21 @@
   root.append(box, make("div", "ytp-chrome-bottom", "0:00 / 0:20"), skip);
   holders[0].append(root);
   document.body.append(app);
-  const drawShelves = (shelves) => {
-    for (const old of document.querySelectorAll("ytmusic-carousel-shelf-renderer")) old.remove();
+  const addShelves = (shelves) => {
     for (const data of shelves) {
       const shelf = make("ytmusic-carousel-shelf-renderer", "", "A shelf");
       shelf.data = data;
-      browse.append(shelf);
+      shelfBox.append(shelf);
     }
   };
-  setTimeout(() => drawShelves(fake.shelves), fake.drawsAtMs);
+  const drawShelves = (shelves) => {
+    for (const old of document.querySelectorAll("ytmusic-carousel-shelf-renderer")) old.remove();
+    addShelves(shelves);
+  };
+  setTimeout(() => {
+    drawShelves(fake.shelves);
+    setTimeout(() => setMark(fake.nextShelves), MARKED_MS);
+  }, fake.drawsAtMs);
 
   // ---- the player ----
   const listeners = { onStateChange: [], onError: [] };
@@ -84,7 +101,7 @@
   let since = null;
   let frames = 0;
   let rate = 1;
-  let ad = null; // { leftMs, since, paused, then }
+  let ad = null; // { id, totalMs, leftMs, since, paused, more, then }
   let adAfterDone = false;
   let stalled = false;
   let asked = false; // you there?
@@ -129,16 +146,17 @@
     fire("onStateChange", next);
   };
   const endAd = () => {
-    const { then } = ad;
+    const { more, then } = ad;
+    if (more.length > 0) return startAds(more, then);
     ad = null;
     root.classList.remove("ad-showing");
     then();
   };
-  const startAd = (seconds, then) => {
+  let adNumber = 0;
+  const startAds = ([seconds, ...more], then) => {
     hold();
-    const held = fake.adsHeld > 0;
-    if (held) fake.adsHeld -= 1;
-    ad = { leftMs: seconds * 1000, since: Date.now(), paused: held, then };
+    const held = fake.adsHeld.shift() ?? false;
+    ad = { id: `fakead${String(++adNumber).padStart(5, "0")}`, totalMs: seconds * 1000, leftMs: seconds * 1000, since: Date.now(), paused: held, more, then };
     root.classList.add("ad-showing");
     playsOnce ||= !held;
     if (state !== S.PLAYING) set(S.UNSTARTED);
@@ -163,7 +181,7 @@
       }
       plays();
     };
-    if (current.adBeforeS) later(0, () => startAd(current.adBeforeS, go));
+    if (current.adBeforeS) later(0, () => startAds(current.adBeforeS, go));
     else later(PLAYS_MS - ANSWERED_MS, go);
     set(S.BUFFERING);
   };
@@ -200,8 +218,9 @@
     });
     later(ANSWERED_MS, () => {
       if (current.bad || fake.antiBot) {
-        answered = true;
-        errorCode = "auth";
+        const says = () => ((answered = true), (errorCode = "auth"));
+        if (fake.errorLagMs > 0) later(fake.errorLagMs, says);
+        else says();
         fire("onError", 150);
         return set(S.UNSTARTED);
       }
@@ -224,6 +243,11 @@
     fire("onStateChange", S.UNSTARTED);
     if (!play) return;
     later(2, () => {
+      if (current.adBeforeS && fake.adAtOnce) return startAds(current.adBeforeS, plays);
+      if (current.adBeforeS) {
+        later(NEXT_MS, () => startAds(current.adBeforeS, plays));
+        return set(S.BUFFERING);
+      }
       later(NEXT_MS, plays); // before 3 is told: who hears it may stop the song
       set(S.BUFFERING);
     });
@@ -249,7 +273,7 @@
     } else if (position() >= current.durationS) {
       if (current.adAfterS && !adAfterDone) {
         adAfterDone = true;
-        startAd(current.adAfterS, end);
+        startAds(current.adAfterS, end);
       } else end();
     }
   }, TICK_MS);
@@ -308,12 +332,12 @@
       base = 0;
       set(S.CUED);
     },
-    unMute() {},
+    unMute: () => fake.calls.push({ name: "unMute", gesture: fake.gesture() }),
     getPlayerState: () => state,
     getCurrentTime: () => position(),
     getDuration: () => (current.bad ? 0 : current.durationS),
     getPlaybackRate: () => rate,
-    getVideoData: () => ({ video_id: current.videoId, title: current.title, author: current.channel, errorCode, isPlayable: true }),
+    getVideoData: () => (ad && fake.adIds === "own" ? { video_id: ad.id, title: "An ad", author: "An advertiser", errorCode, isPlayable: true } : { video_id: current.videoId, title: current.title, author: current.channel, errorCode, isPlayable: true }),
     getPlayerResponse() {
       if (!answered) return null;
       const [status, reason] = fake.antiBot ? ["LOGIN_REQUIRED", "Faça login para confirmar que você não é um robô"] : STATUS[current.bad] || ["OK", undefined];
@@ -327,31 +351,75 @@
   // The media element, as far as it is read: an ad's own time, and frames only of a song with a clip.
   const clip = () => current.kind !== "song";
   for (const [name, get] of Object.entries({
-    currentTime: () => (ad ? (ad.paused ? 0 : Date.now() - ad.since) / 1000 : position()),
+    currentTime: () => (ad ? (ad.totalMs - ad.leftMs + (ad.paused ? 0 : Date.now() - ad.since)) / 1000 : position()),
     paused: () => (ad ? ad.paused : state !== S.PLAYING),
     readyState: () => (ad || state === S.PLAYING ? 4 : 0),
     videoWidth: () => (clip() ? 1280 : 0),
     videoHeight: () => (clip() ? 720 : 0),
   })) Object.defineProperty(video, name, { get, configurable: true });
-  video.getVideoPlaybackQuality = () => ({ totalVideoFrames: clip() ? frames + (isPlaying() && since !== null ? Math.floor((position() - base) * FPS) : 0) : 0 });
+  let drawn = 0;
+  const count = () => (clip() ? frames + (isPlaying() && since !== null ? Math.floor((position() - base) * FPS) : 0) : 0);
+  video.getVideoPlaybackQuality = () => {
+    if (!document.hidden) drawn = count();
+    return { totalVideoFrames: drawn };
+  };
 
   // ---- what the page asks for when it goes somewhere ----
   let place = 0;
-  const sectionsOf = (answer) => answer.contents.singleColumnBrowseResultsRenderer.tabs[0].tabRenderer.content.sectionListRenderer.contents;
-  const shelvesOf = (answer) => sectionsOf(answer).flatMap((section) => section.musicCarouselShelfRenderer ?? []);
+  const shelvesOf = (answer) => listOf(answer).contents.flatMap((section) => section.musicCarouselShelfRenderer ?? []);
   const songsOf = (answer) => {
     const [tab] = answer.contents.singleColumnMusicWatchNextResultsRenderer.tabbedRenderer.watchNextTabbedResultsRenderer.tabs;
     const panel = tab.tabRenderer.content.musicQueueRenderer.content?.playlistPanelRenderer;
     return (panel?.contents ?? []).flatMap((entry) => entry.playlistPanelVideoRenderer?.videoId ?? []);
   };
-  const post = (endpoint, body) =>
-    fetch(`/youtubei/v1/${endpoint}?prettyPrint=false`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((answer) => answer.json());
+  const post = async (endpoint, body, query = "") => {
+    const plain = new Response(JSON.stringify({ context: {}, ...body })).body;
+    const packed = await new Response(plain.pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
+    const headers = { "content-type": "application/json", "content-encoding": "gzip" };
+    const answer = await fetch(new Request(`/youtubei/v1/${endpoint}?${query}prettyPrint=false`, { method: "POST", headers, body: packed }));
+    return answer.json();
+  };
+  // The Home's next shelves: asked for whenever the mark comes into sight, one at a time, the last one with no mark.
+  const mark = make("yt-next-continuation");
+  const marks = make("div", "marks");
+  let asking = false;
+  const setMark = (next) => {
+    mark.data = next && { continuation: next };
+    if (next) marks.append(mark);
+    else mark.remove();
+  };
+  const goOn = () => {
+    if (asking || !mark.data) return;
+    asking = true;
+    const { continuation } = mark.data;
+    post("browse", {}, `ctoken=${continuation}&continuation=${continuation}&type=next&`)
+      .then((answer) => {
+        if (mark.data?.continuation !== continuation) return;
+        const list = answer.continuationContents.sectionListContinuation;
+        addShelves(list.contents.map((section) => section.musicCarouselShelfRenderer));
+        setMark(nextOf(list));
+      })
+      .catch(() => {})
+      .finally(() => (asking = false));
+  };
+  const nextOf = (list) => list.continuations?.[0].nextContinuationData.continuation ?? null;
+  const home = document.createElement("ytmusic-browse-response");
+  browse.append(home);
+  home.append(marks);
+  if (window.IntersectionObserver) new IntersectionObserver((seen) => seen.at(-1).isIntersecting && goOn()).observe(mark);
+  else mark.addEventListener("fake-in-sight", () => !document.hidden && goOn());
+  /** The page asks for the next shelves with nobody scrolling. */
+  fake.goOn = goOn;
+  const listOf = (answer) => answer.contents.singleColumnBrowseResultsRenderer.tabs[0].tabRenderer.content.sectionListRenderer;
   app.addEventListener("yt-navigate", (event) => {
     const { browseEndpoint, watchEndpoint, watchPlaylistEndpoint } = event.detail.endpoint;
     place = 1 - place;
     holders[place].append(root);
     if (browseEndpoint) {
-      post("browse", { browseId: browseEndpoint.browseId }).then((answer) => drawShelves(shelvesOf(answer)), () => {});
+      post("browse", { browseId: browseEndpoint.browseId }).then((answer) => {
+        drawShelves(shelvesOf(answer));
+        setMark(nextOf(listOf(answer)));
+      }).catch(() => {});
       return;
     }
     post("next", watchEndpoint || watchPlaylistEndpoint).then((answer) => {
@@ -360,6 +428,6 @@
       queue.splice(0, queue.length, ...songs);
       pageTurn += 1;
       pageLoads(songs[0], true);
-    }, () => {});
+    }).catch(() => {});
   });
 })();

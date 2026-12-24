@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ACCOUNT_NAME, homeShelves } from "../../../tests/media/ytmusic-fake";
+import { ACCOUNT_NAME, homeShelves, moreShelves } from "../../../tests/media/ytmusic-fake";
 import { openPage, ORIGIN, POLL_MS, type Page, type Snapshot } from "../../../tests/media/ytmusic-page";
 
 const [ONE, TWO, SONG] = ["lineaplay01", "lineaplay02", "lineasong01"];
@@ -61,6 +61,32 @@ describe("a load", () => {
     expect(loads(page).map((call) => call.name)).toEqual(["cueVideoById"]);
   });
 
+  test("it_is_asked_for_as_measured_with_sound_and_in_the_gesture", async () => {
+    const page = await openPage();
+    page.eval((l) => l.load(ONE, true, 0, 1));
+    expect(page.calls.map(({ name, gesture }) => [name, gesture])).toEqual([["loadVideoById", true], ["unMute", true], ["playVideo", true]]);
+  });
+
+  test("the_player_is_listened_to_once", async () => {
+    const page = await openPage();
+    let listeners = 0;
+    const { addEventListener } = page.player;
+    page.player.addEventListener = (...args) => ((listeners += 1), addEventListener(...args));
+    await page.run(1_000);
+    page.eval((l) => l.load(ONE, true, 0, 1));
+    await page.run(2_000);
+    expect(listeners).toBe(2); // its states, and its errors
+  });
+
+  test("what_is_no_number_is_told_as_one", async () => {
+    const page = await openPage();
+    page.eval((l) => l.load(ONE, true, 0, 1));
+    await page.until("playing", playing);
+    Object.assign(page.player, { getCurrentTime: () => NaN, getDuration: () => undefined, getPlaybackRate: () => Infinity });
+    await page.run(250);
+    expect(page.last().song).toMatchObject({ timeS: 0, durationS: 20, rate: 1 });
+  });
+
   test("until_the_player_takes_it_the_song_before_is_not_read_as_it", async () => {
     const page = await openPage();
     page.eval((l) => l.load(ONE, true, 0, 1));
@@ -108,7 +134,8 @@ describe("a load", () => {
     page.eval((l) => l.load(ONE, true, 0, 2));
     expect(page.eval((l) => l.snapshot()).song!.state).toBe(UNSTARTED);
     await page.run(1_000);
-    expect(page.last()).toMatchObject({ again: null, song: { loadId: 2, state: PLAYING } });
+    expect(page.last()).toMatchObject({ again: null, song: { loadId: 2, state: PLAYING, frame: true } });
+    expect(page.dom.root.classList.contains("linea-wait")).toBe(false);
   });
 
   test("two_loads_and_back_in_a_moment", async () => {
@@ -438,7 +465,7 @@ describe("ads", () => {
 
   test("one_the_browser_does_not_start_is_no_pause_and_is_asked_for_again", async () => {
     const page = await openPage();
-    page.window.ytmusicFake.adsHeld = 1;
+    page.window.ytmusicFake.adsHeld = [true];
     page.eval((l) => l.load("lineaadbef1", true, 0, 1));
     await page.until("the song", playing);
     expect(page.read.filter((s) => s.again).map((s) => s.again)).toEqual(["stopped"]);
@@ -448,7 +475,7 @@ describe("ads", () => {
 
   test("one_that_never_starts_is_given_up", async () => {
     const page = await openPage();
-    page.window.ytmusicFake.adsHeld = 99;
+    page.window.ytmusicFake.adsHeld = Array(99).fill(true);
     page.eval((l) => l.load("lineaadbef1", true, 0, 1));
     await page.run(20_000);
     expect(page.read.filter((s) => s.again)).toHaveLength(5);
@@ -457,7 +484,7 @@ describe("ads", () => {
 
   test("one_still_on_its_way_is_given_time", async () => {
     const page = await openPage();
-    page.window.ytmusicFake.adsHeld = 1;
+    page.window.ytmusicFake.adsHeld = [true];
     Object.defineProperty(page.player.querySelector("video")!, "readyState", { value: 1 });
     page.eval((l) => l.load("lineaadbef1", true, 0, 1));
     await page.run(5_000);
@@ -467,7 +494,7 @@ describe("ads", () => {
 
   test("paused_before_it_starts_it_is_left_alone", async () => {
     const page = await openPage();
-    page.window.ytmusicFake.adsHeld = 1;
+    page.window.ytmusicFake.adsHeld = [true];
     page.eval((l) => l.load("lineaadbef1", true, 0, 1));
     await page.until("the ad", (s) => s.song?.ad === true);
     page.eval((l) => l.pause());
@@ -480,7 +507,7 @@ describe("ads", () => {
     const page = await openPage();
     page.eval((l) => l.load("lineaadbef1", true, 0, 1));
     await page.until("the song", playing);
-    page.window.ytmusicFake.adsHeld = 1;
+    page.window.ytmusicFake.adsHeld = [true];
     page.window.ytmusicFake.pageLoads("pagelast001", false);
     await page.run(1_000);
     await page.until("the song again", playing);
@@ -534,6 +561,91 @@ describe("ads", () => {
     expect(loads(page)).toHaveLength(1);
   });
 
+  describe.each(["song", "own"] as const)("the player goes by the id of the %s in an ad", (adIds) => {
+    test("paused_it_is_not_cut_and_goes_on", async () => {
+      const page = await openPage({ adIds });
+      page.eval((l) => l.load("lineaadbef1", true, 0, 1));
+      while (!page.player.classList.contains("ad-showing")) await page.dom.advance(5);
+      page.eval((l) => l.pause());
+      await page.run(3_000);
+      expect(page.last()).toMatchObject({ again: null, song: { ad: true, state: PAUSED } });
+      page.eval((l) => l.play());
+      await page.until("the song", playing);
+      expect(loads(page)).toHaveLength(1);
+      expect(page.sounds.filter((s) => s.ad).reduce((ms, s) => ms + s.toMs! - s.fromMs, 0)).toBe(5_000);
+    });
+
+    test("two_before_and_two_after_play_to_their_end_and_the_song_ends_once", async () => {
+      const page = await settled({ adIds });
+      page.eval((l) => l.load("lineatwoads", true, 0, 1));
+      await page.until("the end", ended);
+      await page.run(5_000);
+      expect(page.last().song).toMatchObject({ ends: 1, timeS: 10, title: "Linea two ads and two" });
+      expect(page.sounds.map((s) => [s.ad, Math.round((s.toMs! - s.fromMs) / 1000)])).toEqual([[true, 6], [false, 10], [true, 5]]);
+      expect(page.read.every((s) => s.again === null && s.song?.title !== "An ad")).toBe(true);
+    });
+
+    test("the_second_of_two_that_does_not_start_is_no_pause", async () => {
+      const page = await openPage({ adIds });
+      page.window.ytmusicFake.adsHeld = [false, true];
+      page.eval((l) => l.load("lineatwoads", true, 0, 1));
+      await page.until("asked again", (s) => s.again !== null);
+      expect(page.last()).toMatchObject({ again: "stopped", song: { ad: true, state: UNSTARTED } });
+      expect(page.read.some((s) => s.song?.state === PAUSED)).toBe(false);
+      await page.until("the song", playing);
+    });
+
+    test.each([false, true])("of_a_list_the_page_opens_is_stopped_with_the_list (at once: %p)", async (adAtOnce) => {
+      const page = await openPage({ adIds, adAtOnce });
+      page.eval((l) => l.load(TWO, true, 0, 1));
+      await page.until("playing", playing);
+      const n = page.eval((l) => l.open("RDlineaads"));
+      expect((await answer(page, n)).state).toBe("done");
+      const from = page.read.length;
+      await page.run(8_000); // nobody loads the list
+      expect(page.read.slice(from).some((s) => s.song!.ad)).toBe(false);
+      const ads = page.sounds.filter((s) => s.ad);
+      expect(ads).toHaveLength(adAtOnce ? 1 : 0);
+      if (adAtOnce) expect(ads[0].toMs! - ads[0].fromMs).toBeLessThanOrEqual(POLL_MS);
+      expect(playing(page.last())).toBe(true);
+      expect(page.last().song).toMatchObject({ loadId: 1, videoId: TWO });
+    });
+  });
+
+  test("of_the_song_before_is_not_told_as_the_next_ones", async () => {
+    const page = await openPage();
+    page.eval((l) => l.load("lineaadbef1", true, 0, 1));
+    await page.until("the ad", (s) => s.song?.ad === true);
+    page.eval((l) => l.load(ONE, true, 0, 2));
+    for (let ms = 0; ms < 100; ms += 10) {
+      expect(page.eval((l) => l.snapshot()).song).toMatchObject({ loadId: 2, ad: false });
+      await page.dom.advance(10);
+    }
+    await page.until("playing", playing);
+    expect(heard(page)).toEqual(["ad over lineaadbef1", ONE]);
+  });
+
+  test("one_with_no_video_yet_is_not_playing", async () => {
+    const page = await openPage();
+    page.window.ytmusicFake.adsHeld = [true];
+    const video = page.player.querySelector("video")!;
+    page.eval((l) => l.load("lineaadbef1", true, 0, 1));
+    video.remove();
+    await page.run(2_000);
+    expect(page.last()).toMatchObject({ again: null, song: { ad: true, state: UNSTARTED } });
+    page.player.querySelector(".html5-video-container")!.append(video);
+    await page.until("the song", playing);
+    expect(page.read.filter((s) => s.again).map((s) => s.again)).toEqual(["stopped"]);
+  });
+
+  test("a_song_refused_after_its_ad_is_asked_for_again", async () => {
+    const page = await openPage();
+    page.eval((l) => l.load("linearefuad", true, 0, 1));
+    await page.until("the song", playing);
+    expect(page.read.filter((s) => s.again).map((s) => s.again)).toEqual(["refused"]);
+    expect(page.last().song!.failures).toBe(0);
+  });
+
   test("a_seek_does_not_reach_an_ad", async () => {
     const page = await openPage();
     page.eval((l) => l.load("lineaadbef1", true, 0, 1));
@@ -553,6 +665,15 @@ describe("ads", () => {
 });
 
 describe("a song that does not play", () => {
+  test.each([[300, true], [300, false]])("told_%p_ms_after_its_error_it_is_the_same_one (playing: %p)", async (errorLagMs, play) => {
+    const page = await openPage({ errorLagMs });
+    page.eval((l) => l.load("lineagone01", play, 0, 1));
+    const failed = await page.until("failed", (s) => s.song!.failures > 0, 2_000);
+    expect(failed).toMatchObject({ again: null, song: { failures: 1, status: "ERROR" } });
+    expect(loads(page)).toHaveLength(1);
+  });
+
+
   test.each([
     ["lineablock1", false, "UNPLAYABLE"],
     ["lineaprivat", false, "LOGIN_REQUIRED"],
@@ -651,6 +772,8 @@ describe("only the video", () => {
     page.eval((l) => l.only(false, 0));
     expect(isOnly(page)).toBe(false);
     expect(page.eval((l) => l.snapshot()).only).toBe(false);
+    // As it was: a closed popover is not drawn.
+    expect([page.player.popover, page.player.classList.contains("linea-player")]).toEqual([null, false]);
   });
 
   test("asked_before_the_page_has_a_player_it_holds_once_it_does", async () => {
@@ -662,6 +785,15 @@ describe("only the video", () => {
     parent!.append(page.player);
     await page.dom.advance(0);
     expect(isOnly(page)).toBe(true);
+  });
+
+  test("what_the_page_undoes_is_done_again_at_the_next_reading", async () => {
+    const page = await openPage();
+    page.eval((l) => l.only(true, 10));
+    page.player.hidePopover();
+    page.player.className = "html5-video-player";
+    expect(page.eval((l) => l.snapshot()).only).toBe(true);
+    expect(page.player.classList.contains("linea-player")).toBe(true);
   });
 
   test("it_holds_when_the_page_moves_its_player", async () => {
@@ -704,6 +836,64 @@ describe("only the video", () => {
     expect(page.last().song!.frame).toBe(false);
   });
 
+  test("looks_for_the_first_frame_only_while_there_may_be_one", async () => {
+    const page = await openPage();
+    let looks = 0;
+    const video = page.player.querySelector("video") as any;
+    const { getVideoPlaybackQuality } = video;
+    video.getVideoPlaybackQuality = () => ((looks += 1), getVideoPlaybackQuality());
+    page.eval((l) => l.load(SONG, true, 0, 1));
+    await page.run(1_000);
+    looks = 0;
+    await page.run(5_000);
+    expect(looks).toBe(20); // the readings, and nothing else
+    page.eval((l) => l.load(ONE, true, 0, 2));
+    await page.until("a frame", (s) => s.song!.frame);
+    looks = 0;
+    await page.run(5_000);
+    expect(looks).toBe(20);
+  });
+
+  test("the_first_frame_shows_at_once_with_no_reading_in_between", async () => {
+    const page = await openPage();
+    await page.run(500);
+    const video = page.player.querySelector("video") as any;
+    const { getVideoPlaybackQuality } = video;
+    let looks = 0;
+    video.getVideoPlaybackQuality = () => ((looks += 1), getVideoPlaybackQuality());
+    page.eval((l) => l.load(ONE, true, 0, 1));
+    while (page.player.getPlayerState() !== PLAYING) await page.dom.advance(1);
+    const from = page.dom.now;
+    expect(page.dom.root.classList.contains("linea-wait")).toBe(true);
+    while (page.dom.root.classList.contains("linea-wait")) await page.dom.advance(1);
+    expect(page.dom.now - from).toBeLessThan(100);
+    // With none to come yet, one look at a time; and hidden, none at all.
+    video.getVideoPlaybackQuality = () => ((looks += 1), { totalVideoFrames: 0 });
+    page.eval((l) => l.load(TWO, true, 0, 2));
+    await page.run(1_000);
+    looks = 0;
+    await page.run(1_000);
+    expect(looks).toBeWithin(50, 70);
+    page.dom.hidden = true;
+    await page.run(250);
+    looks = 0;
+    await page.run(5_000);
+    expect(looks).toBe(20); // the readings
+  });
+
+  test("a_player_that_fails_once_does_not_stop_the_looking", async () => {
+    const page = await openPage();
+    const video = page.player.querySelector("video") as any;
+    const { getVideoPlaybackQuality } = video;
+    page.eval((l) => l.load(ONE, true, 0, 1));
+    await page.dom.advance(640);
+    video.getVideoPlaybackQuality = undefined;
+    await page.run(1_000);
+    expect(page.last().song).toMatchObject({ state: PLAYING, frame: false });
+    video.getVideoPlaybackQuality = getVideoPlaybackQuality;
+    await page.until("a frame", (s) => s.song!.frame);
+  });
+
   test("a_song_with_no_clip_has_no_frame", async () => {
     const page = await openPage();
     page.eval((l) => (l.only(true, 10), l.load(SONG, true, 0, 1)));
@@ -722,7 +912,7 @@ describe("what the page gives", () => {
     const page = await openPage({ signedIn, drawsAtMs: 1_000 });
     const n = page.eval((l) => l.home(false));
     expect(page.eval((l) => l.answers(n))).toEqual({ state: "waiting" });
-    expect(await answer(page, n)).toEqual({ state: "done", signedIn, answer: envelope(shelvesOf(signedIn)) });
+    expect(await answer(page, n)).toEqual({ state: "done", signedIn, more: true, answer: envelope(shelvesOf(signedIn)) });
     expect(page.requests).toEqual([]);
   });
 
@@ -732,8 +922,8 @@ describe("what the page gives", () => {
     await page.until("playing", playing);
     const n = page.eval((l) => l.home(true));
     const got = await answer(page, n);
-    expect(got).toEqual({ state: "done", signedIn: true, answer: envelope([{ musicTastebuilderShelfRenderer: {} }, ...shelvesOf(true)]) });
-    expect(page.requests).toEqual([{ path: "/youtubei/v1/browse", body: { browseId: "FEmusic_home" }, credentials: undefined }]);
+    expect(got).toEqual({ state: "done", signedIn: true, more: true, answer: envelope([{ musicTastebuilderShelfRenderer: {} }, ...shelvesOf(true)]) });
+    expect(page.requests).toEqual([{ path: "/youtubei/v1/browse", body: { browseId: "FEmusic_home" }, token: null, credentials: "same-origin" }]);
     await page.run(3_000);
     expect(heard(page)).toEqual([ONE]);
     expect(playing(page.last())).toBe(true);
@@ -751,6 +941,192 @@ describe("what the page gives", () => {
     expect(page.eval((l) => l.answers(n))).toEqual({ state: "failed" });
     await page.run(10_000);
     expect(page.eval((l) => l.answers(n))).toEqual({ state: "failed" });
+  });
+
+  const titles = (got: any): string[] => got.answer.contents.singleColumnBrowseResultsRenderer.tabs[0].tabRenderer.content.sectionListRenderer.contents.flatMap((s: any) => s.musicCarouselShelfRenderer?.header.musicCarouselShelfBasicHeaderRenderer.title.runs[0].text ?? []);
+  const asked = (page: Page, ask: (l: Page["linea"]) => number) => answer(page, page.eval(ask), 12_000);
+  const MORE = [["Mixes para você", "Álbuns", "Vídeos novos"], ["Para relaxar"]];
+
+  test.each([false, true])("the_home_goes_on_to_its_end_and_so_does_the_music (a new one: %p)", async (again) => {
+    const page = await settled({ silentMs: 0 });
+    page.eval((l) => (l.only(true, 10), l.load(ONE, true, 0, 1)));
+    await page.until("playing", playing);
+    expect(await asked(page, (l) => l.home(again))).toMatchObject({ state: "done", more: true });
+    const second = await asked(page, (l) => l.more());
+    expect(second).toMatchObject({ state: "done", signedIn: true, more: true });
+    expect(second.answer).toEqual(envelope(moreShelves("token-of-part-2", ORIGIN).map((shelf) => ({ musicCarouselShelfRenderer: shelf }))));
+    const third = await asked(page, (l) => l.more());
+    expect([titles(second), titles(third), third.more]).toEqual([...MORE, false]);
+    // After the last there is nothing, and nothing is asked for.
+    const calls = page.requests.length;
+    const none = await asked(page, (l) => l.more());
+    expect([none.state, none.more, titles(none), page.requests.length]).toEqual(["done", false, [], calls]);
+    expect(page.requests.filter((r) => r.token).map((r) => r.token)).toEqual(["token-of-part-2", "token-of-part-3"]);
+    expect(heard(page)).toEqual([ONE]);
+    expect(playing(page.last())).toBe(true);
+    expect(JSON.stringify([second, third])).not.toContain("token-of");
+  });
+
+  test("shelves_the_page_asked_for_by_itself_are_not_lost_nor_given_twice", async () => {
+    const page = await openPage();
+    await page.run(1_000);
+    page.window.ytmusicFake.goOn(); // before Linea asks for anything
+    await page.run(1_000);
+    const first = await asked(page, (l) => l.home(false));
+    expect([titles(first), first.more]).toEqual([["Músicas para começar", "Vídeos em alta"], true]);
+    expect(titles(await asked(page, (l) => l.more()))).toEqual(MORE[0]);
+    page.window.ytmusicFake.goOn();
+    await page.run(1_000);
+    const last = await asked(page, (l) => l.more());
+    expect([titles(last), last.more]).toEqual([MORE[1], false]);
+    expect(page.requests.filter((r) => r.token)).toHaveLength(2);
+  });
+
+  test("more_of_a_home_that_was_not_given_fails", async () => {
+    const page = await openPage();
+    await page.run(1_000);
+    expect(await asked(page, (l) => l.more())).toEqual({ state: "failed" });
+    await asked(page, (l) => l.home(false));
+    // The page goes Home by itself: what follows is of another one.
+    page.window.document.querySelector("ytmusic-app").dispatchEvent(new page.window.CustomEvent("yt-navigate", { detail: { endpoint: { browseEndpoint: { browseId: "FEmusic_home" } } } }));
+    await page.run(1_000);
+    expect(await asked(page, (l) => l.more())).toEqual({ state: "failed" });
+    expect((await asked(page, (l) => l.home(false))).state).toBe("done");
+    expect(titles(await asked(page, (l) => l.more()))).toEqual(MORE[0]);
+  });
+
+  test("more_with_no_network_fails_and_the_next_one_goes_on", async () => {
+    const page = await openPage();
+    await asked(page, (l) => l.home(false));
+    page.network.down = true;
+    const n = page.eval((l) => l.more());
+    await page.run(1_000);
+    expect(page.eval((l) => l.answers(n))).toEqual({ state: "failed" });
+    page.network.down = false;
+    expect(titles(await asked(page, (l) => l.more()))).toEqual(MORE[0]);
+  });
+
+  test("hidden_the_page_plays_on_and_its_home_does_not_go_on", async () => {
+    const page = await openPage();
+    await asked(page, (l) => l.home(false));
+    page.dom.hidden = true;
+    page.eval((l) => l.load(ONE, true, 0, 1));
+    expect(await asked(page, (l) => l.more())).toEqual({ state: "failed" });
+    expect(page.last().song).toMatchObject({ state: PLAYING, frame: false });
+    expect(loads(page)).toHaveLength(1);
+    page.dom.hidden = false;
+    await page.run(1_000);
+    expect(page.last().song!.frame).toBe(true);
+    expect(titles(await asked(page, (l) => l.more()))).toEqual(MORE[0]);
+  });
+
+  test("the_page_is_scrolled_once_for_each_more", async () => {
+    const page = await openPage();
+    await asked(page, (l) => l.home(false));
+    page.window.ytmusicFakeAnswer = new Promise(() => {});
+    let scrolls = 0;
+    page.window.document.querySelector("yt-next-continuation").addEventListener("fake-in-sight", () => (scrolls += 1));
+    const n = page.eval((l) => l.more());
+    for (let reads = 0; reads < 8; reads += 1) {
+      expect(page.eval((l) => l.answers(n))).toEqual({ state: "waiting" });
+      await page.run(POLL_MS);
+    }
+    expect(scrolls).toBe(1);
+  });
+
+  test("more_with_its_mark_out_of_the_page_waits_for_it", async () => {
+    const page = await openPage();
+    await asked(page, (l) => l.home(false));
+    const mark = page.window.document.querySelector("yt-next-continuation");
+    const { parent } = mark;
+    mark.remove();
+    const n = page.eval((l) => l.more());
+    await page.run(1_000);
+    expect(page.eval((l) => l.answers(n))).toEqual({ state: "waiting" });
+    parent.append(mark);
+    expect(titles(await answer(page, n))).toEqual(MORE[0]);
+  });
+
+  test("each_part_is_the_one_after_the_last_and_comes_once", async () => {
+    const page = await openPage();
+    await asked(page, (l) => l.home(false));
+    const post = (token: string) => page.window.fetch(new page.window.Request(`/youtubei/v1/browse?continuation=${token}`, { method: "POST", body: "{}" }));
+    post("token-of-part-3"); // of some other list
+    await page.run(500);
+    post("token-of-part-2");
+    post("token-of-part-2");
+    await page.run(500);
+    post("token-of-part-3");
+    await page.run(500);
+    const second = await asked(page, (l) => l.more());
+    const third = await asked(page, (l) => l.more());
+    expect([titles(second), second.more, titles(third), third.more]).toEqual([MORE[0], true, MORE[1], false]);
+  });
+
+  test("a_home_the_page_fails_to_get_by_itself_leaves_the_one_asked_for_waiting", async () => {
+    const page = await openPage({ drawsAtMs: 2_000 });
+    const n = page.eval((l) => l.home(false));
+    page.network.down = true;
+    page.window.fetch(new page.window.Request("/youtubei/v1/browse", { method: "POST", body: JSON.stringify({ browseId: "FEmusic_home" }) })).catch(() => {});
+    await page.run(1_000);
+    expect(page.eval((l) => l.answers(n))).toEqual({ state: "waiting" });
+    expect((await answer(page, n)).state).toBe("done");
+  });
+
+  test("a_new_home_is_not_the_one_before_and_says_whose_it_is", async () => {
+    const page = await openPage();
+    await asked(page, (l) => l.home(false));
+    const n = page.eval((l) => l.home(true));
+    expect(page.eval((l) => l.answers(n))).toEqual({ state: "waiting" });
+    expect(await answer(page, n)).toMatchObject({ state: "done", signedIn: false });
+  });
+
+  test("an_answer_after_its_time_is_none", async () => {
+    const page = await openPage();
+    await page.run(500);
+    const [late, body] = [Promise.withResolvers<object>(), { contents: {} }];
+    page.window.ytmusicFakeAnswer = late.promise;
+    const n = page.eval((l) => l.radio(ONE));
+    await page.run(10_000);
+    expect(page.eval((l) => l.answers(n))).toEqual({ state: "failed" });
+    late.resolve({ ok: true, json: async () => body });
+    await page.run(1_000);
+    expect(page.eval((l) => l.answers(n))).toEqual({ state: "failed" });
+  });
+
+  test("a_list_the_page_asks_for_once_more_is_not_given_twice", async () => {
+    const page = await openPage();
+    const n = page.eval((l) => l.open("RDlineamix"));
+    expect((await answer(page, n)).state).toBe("done");
+    page.window.fetch(new page.window.Request("/youtubei/v1/next", { method: "POST", body: JSON.stringify({ playlistId: "RDlineamix" }) }));
+    await page.run(500);
+    expect(page.eval((l) => l.answers(n))).toEqual({ state: "failed" });
+  });
+
+  test("with_no_page_to_go_anywhere_an_ask_fails_at_once", async () => {
+    const page = await openPage();
+    page.window.document.querySelector("ytmusic-app").remove();
+    for (const ask of [(l: Page["linea"]) => l.home(true), (l: Page["linea"]) => l.open("RDlineamix")]) {
+      expect(page.eval((l) => l.answers(ask(l)))).toEqual({ state: "failed" });
+    }
+  });
+
+  test("a_request_of_the_pages_that_cannot_be_read_is_let_be", async () => {
+    const page = await openPage();
+    const lost: unknown[] = [];
+    const hear = (why: unknown) => lost.push(why);
+    process.on("unhandledRejection", hear);
+    page.window.ytmusicFakeAnswer = { ok: true };
+    page.window.fetch(new page.window.Request("/youtubei/v1/next", { method: "POST", body: "no JSON" })).catch(() => {});
+    await page.run(500);
+    process.off("unhandledRejection", hear);
+    expect(lost).toEqual([]);
+  });
+
+  test("a_home_with_no_mark_is_whole", async () => {
+    const page = await openPage();
+    page.window.ytmusicFake.nextShelves = null;
+    expect(await asked(page, (l) => l.home(false))).toMatchObject({ state: "done", more: false });
   });
 
   test("one_the_page_never_answers_waits_and_the_next_one_is_its_own", async () => {
@@ -788,12 +1164,13 @@ describe("what the page gives", () => {
     const got = await answer(page, n);
     expect(got).toMatchObject({ state: "done", signedIn: true });
     const first = got.answer.contents.singleColumnMusicWatchNextResultsRenderer.tabbedRenderer.watchNextTabbedResultsRenderer.tabs[0].tabRenderer.content.musicQueueRenderer.content.playlistPanelRenderer.contents[0];
-    await page.dom.advance(300);
+    await page.run(1_500); // past the moment in which the page plays the first one itself
+    expect(new Set(heard(page))).toEqual(new Set([TWO]));
     page.eval((l) => l.load(first.playlistPanelVideoRenderer.videoId, true, 0, 2));
     await page.run(5_000);
+    expect(new Set(heard(page))).toEqual(new Set([TWO, first.playlistPanelVideoRenderer.videoId]));
     expect(playing(page.last())).toBe(true);
     expect(page.last().song!.loadId).toBe(2);
-    expect(page.read.some((s) => s.again && s.song!.loadId === 1)).toBe(false);
   });
 
   test("another_song_chosen_while_a_list_opens_is_looked_after", async () => {
@@ -808,20 +1185,57 @@ describe("what the page gives", () => {
 
   test("what_the_page_asks_for_on_its_own_is_not_the_answer", async () => {
     const page = await openPage();
-    const post = (path: string, body: object) => page.window.fetch(`/youtubei/v1/${path}?prettyPrint=false`, { method: "POST", body: JSON.stringify(body) });
+    await page.run(1_000);
+    const { fetch, Request } = page.window;
+    const post = (path: string, body: object, query = "") => fetch(new Request(`/youtubei/v1/${path}?${query}prettyPrint=false`, { method: "POST", body: JSON.stringify(body) })).catch(() => {});
     page.window.document.querySelector("ytmusic-app").remove(); // the page does not go: only its own requests
-    const app = page.window.document.createElement("ytmusic-app");
-    page.dom.body.append(app);
-    const list = page.eval((l) => l.open("RDlineamix"));
+    page.dom.body.append(page.window.document.createElement("ytmusic-app"));
+    const waiting = { open: page.eval((l) => l.open("RDlineamix")), home: page.eval((l) => l.home(true)) };
+    const still = () => Object.values(waiting).map((n) => page.eval((l) => l.answers(n)).state);
+    // Another list, another page in the very shape of the Home, more of some other page.
+    page.window.ytmusicFakeAnswer = undefined;
     post("next", { playlistId: `RDAMVM${ONE}` });
     await page.run(500);
-    expect(page.eval((l) => l.answers(list))).toEqual({ state: "waiting" });
-    const home = page.eval((l) => l.home(true));
-    const album = { ok: true, json: async () => ({ contents: { twoColumnBrowseResultsRenderer: {} } }), clone: () => album };
-    page.window.ytmusicFakeAnswer = album;
-    post("browse", { browseId: "MPREb_x" });
+    const body = envelope(shelvesOf(false));
+    const other = { ok: true, json: async () => body, clone: () => other };
+    page.window.ytmusicFakeAnswer = other;
+    post("browse", { browseId: "FEmusic_explore" });
+    post("browse", {}, "continuation=of-another&type=next&");
     await page.run(500);
-    expect(page.eval((l) => l.answers(home))).toEqual({ state: "waiting" });
+    expect(still()).toEqual(["waiting", "waiting"]);
+    // Nor is one of them that fails.
+    page.window.ytmusicFakeAnswer = Promise.reject(new Error("AbortError"));
+    post("next", { playlistId: "PLother" });
+    post("next", { continuation: "x" });
+    post("browse", { browseId: "FEmusic_library" });
+    await page.run(500);
+    expect(still()).toEqual(["waiting", "waiting"]);
+    page.window.ytmusicFakeAnswer = undefined;
+    post("next", { playlistId: "RDlineamix" });
+    post("browse", { browseId: "FEmusic_home" });
+    await page.run(500);
+    expect(still()).toEqual(["done", "done"]);
+  });
+
+  test("a_page_that_changed_fails_the_ask_and_nothing_else", async () => {
+    const page = await openPage();
+    await page.run(1_000);
+    const { get } = page.window.ytcfg;
+    for (const context of [undefined, {}]) {
+      page.window.ytcfg.get = (key: string) => (key === "INNERTUBE_CONTEXT" ? context : get(key));
+      expect(page.eval((l) => l.answers(l.radio(ONE)))).toEqual({ state: "failed" });
+    }
+    page.window.ytcfg = undefined;
+    expect(page.eval((l) => l.answers(l.radio(ONE)))).toEqual({ state: "failed" });
+    for (const body of [null, {}, { contents: null }, "no"]) {
+      const odd = { ok: true, json: async () => body, clone: () => odd };
+      page.window.ytmusicFakeAnswer = odd;
+      for (const ask of [(l: Page["linea"]) => l.open("RDlineamix"), (l: Page["linea"]) => l.home(true)]) expect(await answer(page, page.eval(ask), 1_000)).toEqual({ state: "failed" });
+    }
+    const shelf: any = page.window.document.createElement("ytmusic-carousel-shelf-renderer");
+    shelf.data = { contents: [{ musicResponsiveListItemRenderer: { flexColumns: {} } }, null] };
+    page.dom.body.append(shelf);
+    expect((await answer(page, page.eval((l) => l.home(false)))).state).toBe("done");
   });
 
   test("a_list_nobody_plays_gives_the_song_back_where_it_was", async () => {
@@ -951,8 +1365,15 @@ describe("what leaves the page", () => {
     for (const secret of [ACCOUNT_NAME, "account.png", "account-id", "visitor", "tracking", "pagelast001", "The last song of the account"]) expect(everything).not.toContain(secret);
   });
 
+  test("the_app_puts_the_script_together_as_the_tests_do", () => {
+    const app = readFileSync(join(import.meta.dir, "mod.rs"), "utf8");
+    expect(app).toContain(String.raw`concat!("(() => {\n\"use strict\";\n", include_str!("song.js"), include_str!("page.js"), "})();\n")`);
+  });
+
   test("on_another_origin_or_in_a_frame_there_is_nothing", async () => {
     const elsewhere = await openPage({}, true, "https://accounts.google.com");
     expect(elsewhere.window.__linea).toBeUndefined();
+    const framed = await openPage({}, true, ORIGIN, true);
+    expect(framed.window.__linea).toBeUndefined();
   });
 });

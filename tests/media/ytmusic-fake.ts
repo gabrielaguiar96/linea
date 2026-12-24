@@ -21,8 +21,9 @@ export interface PageVideo {
   durationS: number;
   /** A song (no clip) or a video, the default. */
   kind?: "song" | "video";
-  adBeforeS?: number;
-  adAfterS?: number;
+  /** The ads before it and after it, one right after the other. */
+  adBeforeS?: number[];
+  adAfterS?: number[];
   /** The page asks "are you still there?" and pauses, this far in the song. */
   youThereAtS?: number;
   bad?: "blocked" | "private" | "removed";
@@ -63,9 +64,15 @@ export interface PageOptions {
   silentMs: number;
   /** Every video gets YouTube's anti-bot screen. */
   antiBot: boolean;
+  /** The id the player goes by in an ad: the song's, as seen before a song, or one of the ad's own. */
+  adIds: "song" | "own";
+  /** An ad of a song that the page starts comes with no event before it. */
+  adAtOnce: boolean;
+  /** How long after `onError` the player says what the error is. */
+  errorLagMs: number;
 }
 
-export const PAGE_DEFAULTS: PageOptions = { signedIn: false, restoreAtMs: 2000, restorePlays: false, drawsAtMs: 200, silentMs: 8000, antiBot: false };
+export const PAGE_DEFAULTS: PageOptions = { signedIn: false, restoreAtMs: 2000, restorePlays: false, drawsAtMs: 200, silentMs: 8000, antiBot: false, adIds: "song", adAtOnce: false, errorLagMs: 0 };
 
 /** What was heard: a song, or an ad over it, from when to when (`toMs`: `null` while it goes on). */
 export interface Sound {
@@ -81,6 +88,8 @@ export interface PageData extends PageOptions {
   accountName: string;
   /** The Home's shelves as the page has them at first. */
   shelves: unknown[];
+  /** What it asks for the next ones with. */
+  nextShelves: string | null;
   /** Every sound is also posted to the server. */
   reports: boolean;
 }
@@ -146,10 +155,23 @@ export function homeShelves(signedIn: boolean, origin: string): { header: unknow
   return shelves;
 }
 
+/** The next parts of the Home, by what the page asks for each with, and what comes after it. */
+const MORE_HOME: Record<string, { titles: string[]; next: string | null }> = {
+  "token-of-part-2": { titles: ["Mixes para você", "Álbuns", "Vídeos novos"], next: "token-of-part-3" },
+  "token-of-part-3": { titles: ["Para relaxar"], next: null },
+};
+const FIRST_NEXT = "token-of-part-2";
+export function moreShelves(token: string, origin: string): { header: unknown; contents: unknown[] }[] {
+  const { videos, lists } = PAGE_CATALOG;
+  const cards = [...lists.map((list) => listCard(list, origin)), videoCard(videos[0], origin)];
+  return MORE_HOME[token].titles.map((title) => ({ header: { musicCarouselShelfBasicHeaderRenderer: { title: text(title) } }, contents: cards }));
+}
+const nextData = (token: string | null) => (token ? { continuations: [{ nextContinuationData: { continuation: token, clickTrackingParams: "tracking" } }] } : {});
+
 /** The same shelves as the page gets them: with tracking, the account's name and picture in the first header, and
  *  its name again under a playlist of its own. */
-function noisyShelves(signedIn: boolean, origin: string): unknown[] {
-  return homeShelves(signedIn, origin).map((shelf, index) => {
+function noisyShelves(signedIn: boolean, origin: string, shelves = homeShelves(signedIn, origin)): unknown[] {
+  return shelves.map((shelf, index) => {
     const header = (shelf.header as { musicCarouselShelfBasicHeaderRenderer: object }).musicCarouselShelfBasicHeaderRenderer;
     const account = signedIn && index === 0 ? { strapline: text(ACCOUNT_NAME), thumbnail: { musicThumbnailRenderer: { thumbnail: { thumbnails: [{ url: `${origin}/account.png` }] } } } } : {};
     const contents = shelf.contents.map((card) => {
@@ -169,8 +191,18 @@ function homeAnswer(signedIn: boolean, origin: string): unknown {
   const contents = [{ musicTastebuilderShelfRenderer: { primaryText: text("Quais artistas você ouve?") } }, ...noisyShelves(signedIn, origin).map((shelf) => ({ musicCarouselShelfRenderer: shelf }))];
   return {
     responseContext: contextOf(signedIn),
-    contents: { singleColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: { title: "Início", content: { sectionListRenderer: { contents, trackingParams: "tracking" } } } }] } },
+    contents: { singleColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: { title: "Início", content: { sectionListRenderer: { contents, ...nextData(FIRST_NEXT), trackingParams: "tracking" } } } }] } },
     header: { accountPhoto: `${origin}/account.png`, name: ACCOUNT_NAME },
+  };
+}
+
+/** The Home's next part. The real one has a `contents` too, with none of the shelves in it. */
+function moreAnswer(token: string, signedIn: boolean, origin: string): unknown {
+  const contents = noisyShelves(signedIn, origin, moreShelves(token, origin)).map((shelf) => ({ musicCarouselShelfRenderer: shelf }));
+  return {
+    responseContext: contextOf(signedIn),
+    contents: { singleColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: {} }] } },
+    continuationContents: { sectionListContinuation: { contents, ...nextData(MORE_HOME[token].next), trackingParams: "tracking" } },
   };
 }
 
@@ -210,8 +242,16 @@ function nextAnswer(playlistId: string, signedIn: boolean, origin: string): unkn
   };
 }
 
-/** The answer to one InnerTube call; `null` for one it does not know. */
-export function innertubeAnswer(path: string, body: { browseId?: unknown; playlistId?: unknown }, signedIn: boolean, origin: string): unknown {
+/** The body of one InnerTube call: the page's own are compressed. */
+export async function innertubeBody(request: Request): Promise<any> {
+  const sent = new Uint8Array(await request.arrayBuffer());
+  const plain = request.headers.get("content-encoding") === "gzip" ? Bun.gunzipSync(sent) : sent;
+  return JSON.parse(new TextDecoder().decode(plain) || "null");
+}
+
+/** The answer to one InnerTube call; `null` for one it does not know. `token`: what its address asks to go on with. */
+export function innertubeAnswer(path: string, body: { browseId?: unknown; playlistId?: unknown }, signedIn: boolean, origin: string, token: string | null = null): unknown {
+  if (path === "/youtubei/v1/browse" && token !== null) return token in MORE_HOME ? moreAnswer(token, signedIn, origin) : null;
   if (path === "/youtubei/v1/browse" && body.browseId === "FEmusic_home") return homeAnswer(signedIn, origin);
   if (path === "/youtubei/v1/next" && typeof body.playlistId === "string") return nextAnswer(body.playlistId, signedIn, origin);
   return null;
@@ -219,7 +259,7 @@ export function innertubeAnswer(path: string, body: { browseId?: unknown; playli
 
 /** What a page opened with `options` is given. */
 export function pageData(options: PageOptions, origin: string, reports: boolean): PageData {
-  return { ...options, catalog: PAGE_CATALOG, accountName: ACCOUNT_NAME, shelves: noisyShelves(options.signedIn, origin), reports };
+  return { ...options, catalog: PAGE_CATALOG, accountName: ACCOUNT_NAME, shelves: noisyShelves(options.signedIn, origin), nextShelves: FIRST_NEXT, reports };
 }
 
 /** The page's own settings (`window.ytcfg`), as far as Linea may read them, and one it may not. */
@@ -235,6 +275,7 @@ const inScript = (value: unknown) => JSON.stringify(value).replaceAll("<", "\\u0
 
 const STYLE = `
   body { margin: 0; background: #030303; color: #fff; font: 14px sans-serif; }
+  ytmusic-carousel-shelf-renderer { display: block; height: 250px; }
   .player-page { transform: translateY(10px); }
   #movie_player { position: relative; width: 640px; height: 360px; background: #000; }
   #movie_player video { width: 100%; height: 100%; background: #2a6; }
@@ -296,17 +337,17 @@ export function startYtmusicFake(port: number, given: Partial<YtmusicFake["optio
       }
       const from = url.pathname.slice(1);
       if (from in COOKIES) return Response.redirect(`${page}/back?from=${from}`, 303);
-      const body = await req.json().catch(() => null);
+      const body = await innertubeBody(req).catch(() => null);
       if (url.pathname === "/fake/sound") {
         const last = sounds.at(-1);
         if (last && last.toMs === null) last.toMs = Date.now();
         if (body) sounds.push({ ...body, fromMs: Date.now(), toMs: null });
         return new Response(null, { status: 204 });
       }
-      const answer = innertubeAnswer(url.pathname, body ?? {}, signedIn, url.origin);
+      const answer = innertubeAnswer(url.pathname, body ?? {}, signedIn, url.origin, url.searchParams.get("continuation"));
       if (!answer) return new Response("not found", { status: 404 });
       const endpoint = url.pathname.split("/").at(-1)!;
-      calls.push({ endpoint, id: String(body.browseId ?? body.playlistId), signedIn });
+      calls.push({ endpoint, id: String(url.searchParams.get("continuation") ?? body.browseId ?? body.playlistId), signedIn });
       if (endpoint === "browse" && signedIn && Date.now() - openedAt < options.silentMs) return new Promise<Response>(() => {});
       return Response.json(answer);
     },
