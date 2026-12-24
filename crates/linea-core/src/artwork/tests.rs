@@ -3,11 +3,23 @@ use super::*;
 
 #[test]
 fn data_url_sniffs_png_jpeg_and_webp() {
-    assert!(encode(&[0x89, b'P', b'N', b'G', 13, 10]).starts_with("data:image/png;base64,"));
+    assert!(encode(&[0x89, b'P', b'N', b'G', 13, 10]).unwrap().starts_with("data:image/png;base64,"));
     let mut webp = b"RIFF\0\0\0\0WEBP".to_vec();
     webp.push(0);
-    assert!(encode(&webp).starts_with("data:image/webp;base64,"));
-    assert!(encode(&[0xFF, 0xD8, 0xFF]).starts_with("data:image/jpeg;base64,"));
+    assert!(encode(&webp).unwrap().starts_with("data:image/webp;base64,"));
+    assert!(encode(&[0xFF, 0xD8, 0xFF]).unwrap().starts_with("data:image/jpeg;base64,"));
+    assert!(encode(b"GIF89a").unwrap().starts_with("data:image/gif;base64,"));
+}
+
+/// `music.youtube.com` serves pages too: what is no picture is refused, and a cover's place on the disk is not given to it.
+#[tokio::test]
+async fn data_url_refuses_what_is_not_an_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = serve(b"<!doctype html><title>Before you continue</title>").await;
+    for kind in [ImageKind::Thumbnail, ImageKind::Cover] {
+        assert!(matches!(fetch_data_url(&url, dir.path(), kind).await, Err(ArtworkFetchError::NotAnImage)));
+    }
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
 #[test]
@@ -62,6 +74,22 @@ fn a_lists_art_on_lh3_is_a_thumbnail_and_its_neighbours_are_not() {
     assert_eq!(kind_of("http://lh3.googleusercontent.com/a"), None, "https only");
     assert_eq!(kind_of("https://lh4.googleusercontent.com/a"), None, "that host only");
     assert_eq!(kind_of("https://lh3.googleusercontent.com.evil.example/a"), None);
+}
+
+/// Two more a real Home gave its cards' pictures on.
+#[test]
+fn a_cards_picture_on_ggpht_or_on_music_itself_is_a_thumbnail_and_lookalikes_are_not() {
+    for host in ["yt3.ggpht.com", "music.youtube.com"] {
+        assert_eq!(kind_of(&format!("https://{host}/a=s576")), Some(ImageKind::Thumbnail));
+        assert_eq!(kind_of(&format!("http://{host}/a")), None, "https only");
+        assert_eq!(kind_of(&format!("https://{host}:8443/a")), None, "no other port");
+        assert_eq!(kind_of(&format!("https://user@{host}/a")), None, "no userinfo");
+        assert_eq!(kind_of(&format!("https://evil.{host}/a")), None, "that host only");
+        assert_eq!(kind_of(&format!("https://{host}.evil.example/a")), None);
+        assert!(ArtworkFetchError::NotAllowed.to_string().contains(host));
+    }
+    assert_eq!(kind_of("https://yt4.ggpht.com/a"), None);
+    assert_eq!(kind_of("https://www.youtube.com/a"), None);
 }
 
 #[tokio::test]

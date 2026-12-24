@@ -1,6 +1,7 @@
 <script lang="ts">
   import { artworkDataUrl } from "../lib/artwork";
   import { t } from "../lib/i18n";
+  import { EMPTY_COVER } from "../lib/look";
   import StrokeIcon from "../lib/StrokeIcon.svelte";
   import { HOME, type HomeItem } from "./home";
 
@@ -44,8 +45,8 @@
   onpointerenter={() => onLit(cover)}
   onfocus={() => onLit(cover)}
 >
-  <span class="card__cover" class:is-opening={opening} style:border-radius="{HOME.coverRadius}px" data-cover={cover !== null}>
-    {#if cover}<img src={cover} alt="" draggable="false" />{:else}<StrokeIcon name="note" size={32} strokePx={2.4} />{/if}
+  <span class="card__cover" class:is-opening={opening} style:border-radius="{HOME.coverRadius}px" style:background={EMPTY_COVER.fill} style:color={EMPTY_COVER.note} data-cover={cover !== null}>
+    {#if cover}<img src={cover} alt="" draggable="false" />{:else}<StrokeIcon name="note" size={32} strokePx={EMPTY_COVER.strokePx} />{/if}
     {#if opening}<i class="card__wait"></i>{/if}
   </span>
   <span class="card__title" data-contrast="meta">{item.title}</span>
@@ -72,8 +73,6 @@
     overflow: hidden;
     width: 100%;
     aspect-ratio: 1;
-    color: rgba(255, 255, 255, 0.4);
-    background: rgba(255, 255, 255, 0.08);
     box-shadow: 0 8px 22px rgba(0, 0, 0, 0.32);
     transition: transform 450ms cubic-bezier(0.22, 1, 0.36, 1);
   }

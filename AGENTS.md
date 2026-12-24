@@ -219,8 +219,9 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   `LINEA_CONTROL_PORT` (the control server's own port, 17900; the app ends at once when it cannot listen on
   it). Every fixed port here is under 32768, where no system takes the source port of an outgoing connection
   (`scripts/ports.test.ts`). Outside the seams, images come only from `*.mzstatic.com` (covers, kept
-  on disk) and `i.ytimg.com`, `yt3.googleusercontent.com` and `lh3.googleusercontent.com` (a video's
-  thumbnail, a song's square art, an album's or a playlist's: never on disk), `crates/linea-core/src/artwork/data_url.rs`. The frame
+  on disk) and `i.ytimg.com`, `yt3.googleusercontent.com`, `lh3.googleusercontent.com`, `yt3.ggpht.com` and
+  `music.youtube.com` (a video's thumbnail, a song's square art, an album's or a playlist's: never on disk, and
+  only what is an image), `crates/linea-core/src/artwork/data_url.rs`. The frame
   page of a control build also loads `yt-identity.js`, which tells the page what YouTube's frame was
   given (its `origin`, `widget_referrer`). The page sends the frame no Referer (`referrerpolicy="no-referrer"`, owner's
   decision 7). A control build logs to stderr (`src-tauri/src/control/log.rs`: the track's pipeline
