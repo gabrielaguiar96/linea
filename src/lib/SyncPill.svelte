@@ -6,7 +6,7 @@
   /**
    * The small pill over the lyrics: the old "approximate timing" pill (`.ptc__approx`), which also tells
    * what the audio sync is doing (`syncPill`). One look and one place for every surface that shows lyrics:
-   * a 26 px pill at the start of the lyrics (`left`, their own inset), in the band reserved above them
+   * a 26 px pill at the start of the lyrics (`left`, their own inset) or in their middle, as their rows are, in the band reserved above them
    * (`SYNC_PILL_BAND`), so it never covers a line and the lines never jump when it comes or goes. A ring
    * before the text while a sync works: filled to the percent where the sync knows one (`percent`), spinning
    * otherwise; a check once it is done. Its short text stands for a whole sentence (`label`, the step of a
@@ -21,6 +21,8 @@
     top = PILL.top,
     left,
     right = left,
+    centre = 0,
+    measure = 0,
     sync = false,
   }: {
     text: string;
@@ -35,6 +37,9 @@
     left: number;
     /** Where the lyrics end: the pill is never wider than the room between. */
     right?: number;
+    /** How far it is from the start of the lyrics' text, `measure` wide, to the middle of it: 0 to 1, as their rows. */
+    centre?: number;
+    measure?: number;
     /** A sync status (the e2e reads it by `data-sync-status`). */
     sync?: boolean;
   } = $props();
@@ -51,6 +56,7 @@
   style:top="{top}px"
   style:inset-inline-start="{left}px"
   style:max-width="calc(100% - {left + right}px)"
+  style:transform={centre === 0 ? undefined : `translateX(calc(${centre} * (${measure / 2}px - 50%)))`}
   style:height="{PILL.height}px"
   style:background={PILL.fill}
   style:color={PILL.text}

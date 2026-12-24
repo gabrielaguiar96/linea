@@ -132,11 +132,10 @@ export const LYRICS = {
    */
   em: 12,
   /**
-   * The column's lines and pill start this much inside the bottom block's edge (lote 1, frame 1: the
-   * lyrics' ink at ~30 px, the block's at 20). At each line's own start, so a right-to-left line is
-   * indented from the right.
+   * The column's lyrics are centred in the window (owner, 2026-12-24) and never nearer its sides than this: what
+   * leaves the narrowest window, 320 px, `em` of the smallest type.
    */
-  columnIndent: 10,
+  columnPadX: 16,
   /**
    * The column's lyrics, over the nearly sharp cover (`SHARP_BACKDROP`), carry a soft shadow on every
    * line (coluna-capa-nitida.png), whole: a line recedes by its text's colour, never by an opacity that
@@ -157,13 +156,8 @@ export const LYRICS = {
    * frame 5: 33.5).
    */
   youtubePadX: 16,
-  /**
-   * The size at a width: `px` when the measure is `width`.
-   */
-  refs: {
-    column: { width: 380, px: 30 },
-    youtubeBelow: { width: 520, px: 24 },
-  },
+  /** The size below the video: `px` when the panel is `width` wide. */
+  below: { width: 520, px: 24 },
 } as const;
 
 /** The auxiliary line (the translation or the romanization) under a lyric line. */
@@ -561,19 +555,11 @@ export const IDLE = {
 /** The cross-fade between two screens' looks, in ms. */
 export const SWITCH_MS = 180;
 
-export type LyricKind = keyof typeof LYRICS.refs;
+/** The type below the video, in a panel `width` wide. */
+export const belowFontPx = (width: number): number => typeFor((LYRICS.below.px * width) / LYRICS.below.width);
 
-/**
- * The lyric's font size in the column, in the YouTube's stack and below the video. `width` is the reference's own
- * measure: the **window's** width, or the **panel's** in the stack.
- */
-export function lyricFontPx(kind: LyricKind, width: number): number {
-  const ref = LYRICS.refs[kind];
-  return typeFor((ref.px * width) / ref.width);
-}
-
-/** The type beside a cover or a clip, whose text is `width` wide: the one that gives it `LYRICS.em`. */
-export const besideFontPx = (width: number): number => typeFor(width / LYRICS.em);
+/** The type of a text `width` wide, in the column and beside a cover or a clip: the one that gives it `LYRICS.em`. */
+export const lyricFontPx = (width: number): number => typeFor(width / LYRICS.em);
 
 const typeFor = (px: number) => Math.min(Math.max(px, LYRICS.minPx), LYRICS.maxPx);
 
