@@ -1,4 +1,4 @@
-<!-- Origem: lyric-overlay-plus 346c2e17:src/lib/PlayingTwoCol.svelte (a lista da letra: a linha atual seguida, a rolagem manual que cala o seguir, o karaokê por palavra, as bolinhas do instrumental na linha e o toque na linha que busca; agora alinhada ao início, com a faixa reservada do selo e a linha auxiliar) -->
+<!-- Origem: lyric-overlay-plus 346c2e17:src/lib/PlayingTwoCol.svelte (a lista da letra: a linha atual seguida, a rolagem manual que cala o seguir, o karaokê por palavra, as bolinhas do instrumental na linha e o toque na linha que busca; agora no meio em uma coluna e ao início em duas, com a faixa reservada do selo e a linha auxiliar) -->
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { lineRole } from "./design";
@@ -8,12 +8,14 @@
   import { INSTRUMENTAL_LYRIC_DOTS, type LyricLine, instrumentalEndsAtMs } from "./instrumental";
   import { type BackdropLookName, LYRICS, EVEN, auxLook, columnBottom, cutLines, fadeMask, lineLook, lineMark, lyricFade, openEnd, openHead, wordMark } from "./look";
   import { shouldAutoFollow } from "./playhead";
+  import { breaksOf, cutAt, piecesAt } from "./rows";
   import { type AnchorEdge, anchorScrollTop, leadBlank, middleAnchor } from "./playingLayout";
   import { SYNC_PILL_BAND } from "./syncPill";
   import { WORD_TONE_ALPHAS, currentWordIndex, wordPieces } from "./wordHighlight";
 
   /**
-   * The lyrics, as every surface shows them: big, left-aligned (each line at its own start, `dir="auto"`),
+   * The lyrics, as every surface shows them: big, in the middle of one column and, beside the cover or the clip, at
+   * each line's own start (`dir="auto"`),
    * the current line white and the others receding by distance (`lineLook`, by the ladder of the backdrop
    * under them: the column's sharp, the others' with the lines two or more away blurred), with no blend
    * or scale, and no shadow but the column's (`shadow`: over its nearly sharp cover, every line carries the soft one of
@@ -46,7 +48,7 @@
     calibrationOffsetMs,
     fontPx,
     padX,
-    indent = 0,
+    centred = false,
     shadow = null,
     backdrop = "blurred",
     anchor = 0.5,
@@ -74,8 +76,8 @@
     fontPx: number;
     /** The lyrics' inset from the sides; the pill lines up with it. */
     padX: number;
-    /** More inset at each line's start (its own, by `dir="auto"`) and the pill's; the column's. */
-    indent?: number;
+    /** Every row in the middle, as the pill: the column's. */
+    centred?: boolean;
     /** The lines' `text-shadow` (the column's, `LYRICS.columnShadow`); `null`, none. */
     shadow?: string | null;
     /** The backdrop under the lines: it picks their ladder (`LINE_LADDERS`). */
@@ -224,6 +226,58 @@
       footTo: foot + fadeBottom,
       footCurve: bottomEnd.shape.power,
     };
+  }
+  /**
+   * Between two forms the rows go from the start of the text to its middle, or back, each by its own room, which
+   * `text-align` cannot do: every line is drawn as the rows it wraps in, a box each, and `Playing` says how far along
+   * they are (`--centre`, 0 to 1) and how wide the text is there (`--measure`). `null`, at rest: plain text.
+   * By the text they were cut from, so another song's line never wears them.
+   */
+  let rows = $state.raw<ReadonlyMap<string, readonly number[]> | null>(null);
+  /** The lines whose start is the right. */
+  let fromRight = $state.raw<ReadonlySet<string>>(new Set());
+  const keyOf = (id: string, text: string) => `${id} ${text.trimEnd()}`;
+  const breaksIn = (id: string, text: string): readonly number[] | null => rows?.get(keyOf(id, text)) ?? null;
+  /** The lines as rows, from how they wrap now; those far out of sight stay as they are. */
+  export function cutRows() {
+    if (scroller === null) return;
+    const cuts = new Map<string, readonly number[]>();
+    const right = new Set<string>();
+    const [from, to] = [scroller.scrollTop - scroller.clientHeight, scroller.scrollTop + 2 * scroller.clientHeight];
+    for (const line of scroller.querySelectorAll<HTMLElement>("[data-line]")) {
+      if (line.offsetTop + line.offsetHeight < from || line.offsetTop > to) continue;
+      const texts = (within: Element) => {
+        const nodes: Text[] = [];
+        const walker = document.createTreeWalker(within, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) if (within !== line || node.parentElement?.closest("[data-aux]") === null) nodes.push(node as Text);
+        return nodes;
+      };
+      const add = (id: string, nodes: Text[]) => cuts.set(keyOf(id, nodes.map((node) => node.data).join("")), breaksOf(nodes));
+      add(line.dataset.line ?? "", texts(line));
+      if (getComputedStyle(line).direction === "rtl") right.add(line.dataset.line ?? "");
+      line.querySelectorAll("[data-aux]").forEach((span, index) => add(`${line.dataset.line}/${index}`, texts(span)));
+    }
+    rows = cuts;
+    fromRight = right;
+    firstRowPx = widthOfFirstRow(scroller);
+  }
+  let firstRowPx = 0;
+  /** How wide the current line's first row was when the rows were cut, at the lyrics' own size: where the bar's line starts from. */
+  export const firstRow = () => firstRowPx;
+  function widthOfFirstRow(scroller: HTMLElement): number {
+    const line = scroller.querySelector("[data-line][data-active=true]");
+    if (line === null) return 0;
+    const dots = line.querySelector(".instr");
+    const range = document.createRange();
+    range.selectNodeContents(line);
+    const boxes = (dots ? [dots.getBoundingClientRect()] : Array.from(range.getClientRects())).filter((box) => box.width > 0);
+    const top = boxes.reduce((least, box) => (box.top < least.top ? box : least), boxes[0]);
+    const row = boxes.filter((box) => box.top < top.top + top.height / 2);
+    return row.length === 0 ? 0 : (Math.max(...row.map((box) => box.right)) - Math.min(...row.map((box) => box.left))) / scaleOf(scroller);
+  }
+  /** The lines as plain text again: at rest, and before they are cut anew. */
+  export function wholeRows() {
+    rows = null;
   }
   function rowsOf(line: HTMLElement, element: HTMLElement): Row[] {
     const origin = originOf(element);
@@ -569,6 +623,8 @@
   }
 </script>
 
+{#snippet inRows(text: string, breaks: readonly number[] | null, seekable: boolean)}{#if breaks === null}{text}{:else}{#each cutAt(text, breaks) as row, index (index)}<span class="row" data-tauri-drag-region={dragRegion(seekable)}>{row}</span>{/each}{/if}{/snippet}
+
 <div class="ll">
   <!-- svelte-ignore a11y_no_static_element_interactions: the wheel and the touch only note a hand scroll, which quiets the follow -->
   <div
@@ -592,6 +648,8 @@
     style:--curve={LINE_STEP.css}
     style:mask-image={mask}
     style:-webkit-mask-image={mask}
+    data-centred={centred ? "" : undefined}
+    data-rows={rows === null ? undefined : ""}
     data-stepping={stepping ? "true" : undefined}
     data-moving={moving ? "true" : undefined}
     data-step={went}
@@ -631,8 +689,8 @@
           data-content
           style:--dim={line.isInstrumental ? 1 : look.opacity}
           style:opacity={line.isInstrumental ? look.opacity : undefined}
+          style:--side={rows !== null && fromRight.has(line.id) ? -1 : undefined}
           style:filter={look.blurPx ? `blur(${look.blurPx}px)` : undefined}
-          style:padding-inline-start={indent ? `${indent}px` : undefined}
           data-tauri-drag-region={dragRegion(seekable)}
           role={seekable ? "button" : undefined}
           tabindex={seekable ? -1 : undefined}
@@ -661,14 +719,19 @@
                  tone's alpha times the line's (`--dim`). The joiner is inside each piece, so the spans stay
                  glued. Each span keeps the drag region: a bare text node is no event target, and wrapping
                  words would otherwise kill the drag. -->
-            {#each wordPieces(words, look.role === "current" ? activeWord : null, lineRole(index, currentIndex, synced)) as piece, wordIndex (wordIndex)}<span
+            {@const pieces = wordPieces(words, look.role === "current" ? activeWord : null, lineRole(index, currentIndex, synced))}
+            {@const breaks = breaksIn(line.id, pieces.map((piece) => piece.text).join(""))}
+            {#snippet word(piece: (typeof pieces)[number], text: string)}<span
                 class="line__word"
                 style:--tone={WORD_TONE_ALPHAS[piece.tone]}
                 data-contrast={wordMark(look.role, piece.tone)}
-                data-tauri-drag-region={dragRegion(seekable)}>{piece.text}</span
-              >{/each}
+                data-tauri-drag-region={dragRegion(seekable)}>{text}</span
+              >{/snippet}
+            {#if breaks === null}{#each pieces as piece, wordIndex (wordIndex)}{@render word(piece, piece.text)}{/each}{:else}{#each piecesAt(pieces, breaks) as row, rowIndex (rowIndex)}<span class="row" data-tauri-drag-region={dragRegion(seekable)}
+                  >{#each row as part (part.index)}{@render word(part.piece, part.text)}{/each}</span
+                >{/each}{/if}
           {:else}
-            {line.text}
+            {@render inRows(line.text, breaksIn(line.id, line.text), seekable)}
           {/if}
           {#each auxLines as text, auxIndex (auxIndex)}
             <!-- Inside the line, whose alpha (`--dim`) it takes: its own is the ratio, so it shows at `auxLook`'s. -->
@@ -681,7 +744,7 @@
               style:font-size="{auxShown.sizeRatio}em"
               style:font-weight={auxShown.weight}
               style:--aux={auxShown.opacity / look.opacity}
-              data-tauri-drag-region={dragRegion(seekable)}>{text}</span
+              data-tauri-drag-region={dragRegion(seekable)}>{@render inRows(text, breaksIn(`${line.id}/${auxIndex}`, text), seekable)}</span
             >
           {/each}
         </div>
@@ -770,9 +833,26 @@
   .line.is-seekable {
     cursor: pointer;
   }
-  /* The dots start where the line's text would: at the line's start, not centred. */
+  .ll__scroller[data-centred] {
+    text-align: center;
+  }
+  /* The dots are where the line's text would be. */
   .ll .line :global(.instr) {
     margin-inline: 0 auto;
+  }
+  .ll [data-centred] .line :global(.instr) {
+    margin-inline: auto;
+  }
+  /* A row between two forms, laid out at its start, on its way to the middle of the text, or from it. */
+  .row,
+  .ll [data-rows] .line :global(.instr) {
+    width: max-content;
+    margin-inline: 0;
+    transform: translateX(calc(var(--centre, 0) * var(--side, 1) * (var(--measure, 100%) / 2 - 50%)));
+  }
+  .row {
+    display: block;
+    white-space: nowrap;
   }
   .line__aux {
     display: block;

@@ -4,7 +4,7 @@
 // screen's own (`columnLayout`, `wideLayout`, `playerLayout`, `dockProgressRect`).
 import { type PlayerLayout, type Rect, VIDEO_RADIUS, WINDOW_RADIUS, lyricsAnchor, lyricsAnchorEdge, lyricsText, pillTopOf, playerLayout } from "../player/layout";
 import { DOCK, dockBarHeight, dockProgressRect } from "./dock";
-import { BOTTOM_BLOCK, COLUMN_BLOCK, LYRICS, PILL, PROGRESS, STRIP_ALERT, TOP_BAR, TRANSPORT, WIDE_COVER, besideFontPx, bottomBlockHeight, lyricFontPx } from "./look";
+import { BOTTOM_BLOCK, COLUMN_BLOCK, LYRICS, PILL, PROGRESS, STRIP_ALERT, TOP_BAR, TRANSPORT, WIDE_COVER, bottomBlockHeight, lyricFontPx } from "./look";
 import type { Measures } from "./morph";
 import { type AnchorEdge, COLUMN_ANCHOR, columnLayout, columnLyricsEnd, wideLayout, wideList } from "./playingLayout";
 import type { Surface } from "./surface";
@@ -19,13 +19,14 @@ export type Shown = "column" | "wide" | "clip" | "bar";
 
 /** How a tall form lays its lyrics out, before the way there scales them. */
 export interface LyricsLay {
-  /** The lyrics' box, with the text's measure (`LYRICS.em`) and its insets. */
+  /** The lyrics' box, with the text's measure (`LYRICS.em`) between its insets. */
   width: number;
   height: number;
   fontPx: number;
   padX: number;
   right: number;
-  indent: number;
+  /** Every row in the middle of the text's box, and not at its start. */
+  centred: boolean;
   anchor: number;
   anchorEdge: AnchorEdge;
   fillAbove: boolean;
@@ -137,7 +138,7 @@ export function columnAd(room: Rect, marginX: number, panel: boolean): { ad: Rec
 const TALL: Measures = { bar: 0, title: 1, progress: 1, times: 1, transport: 1 };
 
 function lyricsAt(room: Rect, lay: LyricsLay, pillTop: number): Measures {
-  const text = room.x + lay.padX + lay.indent;
+  const text = room.x + lay.padX;
   return {
     lyricsX: room.x,
     lyricsY: room.y,
@@ -145,6 +146,9 @@ function lyricsAt(room: Rect, lay: LyricsLay, pillTop: number): Measures {
     lyricsH: room.height,
     textX: text,
     textPx: lay.fontPx,
+    // How wide the text is, and how far each row goes from its start to the middle of it.
+    textW: lay.width - lay.padX - lay.right,
+    centre: lay.centred ? 1 : 0,
     // Where the current line is, only the lyrics laid out can say (`Playing.svelte`).
     lineY: room.y,
     pillX: text,
@@ -152,11 +156,11 @@ function lyricsAt(room: Rect, lay: LyricsLay, pillTop: number): Measures {
   };
 }
 
-/** The lyrics' box with its text no wider than `LYRICS.em`, so the lines wrap alike in every form. */
-function lay(room: Rect, fontPx: number, padX: number, right: number, rest: Partial<LyricsLay> & Pick<LyricsLay, "anchor" | "anchorEdge" | "fillAbove">): LyricsLay {
-  const indent = rest.indent ?? 0;
-  const text = Math.min(room.width - padX - right - indent, LYRICS.em * fontPx);
-  return { width: Math.max(0, padX + indent + text + right), height: room.height, fontPx, padX, right, indent, end: 0, ...rest };
+/** The lyrics' box with its text no wider than `LYRICS.em`, so the lines wrap alike in every form; centred, in the middle of the room. */
+function lay(room: Rect, fontPx: number, pad: number, rest: Pick<LyricsLay, "anchor" | "anchorEdge" | "fillAbove"> & { centred?: boolean; end?: number }): LyricsLay {
+  const text = Math.max(0, Math.min(room.width - 2 * pad, LYRICS.em * fontPx));
+  const side = rest.centred ? (room.width - text) / 2 : pad;
+  return { width: 2 * side + text, height: room.height, fontPx, padX: side, right: side, centred: false, end: 0, ...rest };
 }
 
 function columnPlaces(asked: Asked): Placed {
@@ -172,8 +176,8 @@ function columnPlaces(asked: Asked): Placed {
   const progressY = top + b.row + b.rowGap;
   const band = asked.band ? SYNC_PILL_BAND : 0;
   const ad = columnAd(room, b.marginX, asked.ad && asked.panel);
-  const lyrics = lay(room, lyricFontPx("column", width), b.marginX, b.marginX, {
-    indent: LYRICS.columnIndent,
+  const lyrics = lay(room, lyricFontPx(width - 2 * LYRICS.columnPadX), LYRICS.columnPadX, {
+    centred: true,
     anchor: COLUMN_ANCHOR,
     anchorEdge: "middle",
     fillAbove: false,
@@ -219,7 +223,7 @@ function widePlaces(asked: Asked): Placed | null {
   const wide = wideLayout(asked.width, asked.height);
   if (wide === null) return null;
   const square = { x: wide.cover.x, y: wide.cover.y, width: wide.cover.size, height: wide.cover.size };
-  const lyrics = lay(wide.lyrics, besideFontPx(wide.lyrics.width), 0, 0, { anchor: wide.anchor, anchorEdge: "middle", fillAbove: true });
+  const lyrics = lay(wide.lyrics, lyricFontPx(wide.lyrics.width), 0, { anchor: wide.anchor, anchorEdge: "middle", fillAbove: true });
   return {
     shown: "wide",
     at: {
@@ -247,7 +251,7 @@ function clipPlaces(asked: Asked): Placed {
   const top = strip.y + player.stripGap;
   const width = text.right - text.left;
   const type = lyricsText(player);
-  const lyrics = lay(panel, type.fontPx, type.padX, type.padX, { anchor: lyricsAnchor(player), anchorEdge: lyricsAnchorEdge(player), fillAbove: true });
+  const lyrics = lay(panel, type.fontPx, type.padX, { anchor: lyricsAnchor(player), anchorEdge: lyricsAnchorEdge(player), fillAbove: true });
   const b = BOTTOM_BLOCK;
   const compact = TRANSPORT.compact;
   const controls = transportWidth(compact.play, compact.skip, compact.gap);
@@ -349,6 +353,8 @@ function barPlaces(asked: Asked): Placed {
       lyricsH: height,
       textX: x,
       textPx: DOCK.linePx,
+      textW: LYRICS.em * DOCK.linePx,
+      centre: 0,
       lineY,
       pillX: x,
       pillY: 0,
