@@ -20,7 +20,7 @@ use opening::{first_state, window_ready};
 use player::commands::{hide_main, music_open, player_add, player_choose, player_config, player_frame_ready, player_mode, player_place, player_prepare, player_queue, player_report, player_search, player_video_seen};
 use settings::{get_settings, set_settings};
 use tauri::Manager;
-use ytmusic::account::{music_sign_in, music_sign_in_cancel, music_sign_in_place};
+use ytmusic::account::{music_sign_in, music_sign_in_cancel, music_sign_in_place, music_sign_out};
 use ytmusic::home::{music_home, music_home_more};
 use window_size::{resize_window, window_now};
 
@@ -74,6 +74,7 @@ pub fn run() {
         music_sign_in,
         music_sign_in_cancel,
         music_sign_in_place,
+        music_sign_out,
         player_video_seen,
         player_config,
         control::server::control_dom_reply
@@ -105,6 +106,7 @@ pub fn run() {
         music_sign_in,
         music_sign_in_cancel,
         music_sign_in_place,
+        music_sign_out,
         player_video_seen,
         player_config
     ]);

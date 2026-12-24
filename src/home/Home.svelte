@@ -9,6 +9,7 @@
   import StateMessage from "../lib/StateMessage.svelte";
   import StrokeIcon from "../lib/StrokeIcon.svelte";
   import Transport from "../lib/Transport.svelte";
+  import AccountMenu from "./AccountMenu.svelte";
   import Card from "./Card.svelte";
   import Invite from "./Invite.svelte";
   import { arrowTo, coversIn, HOME, type HomeItem, type HomeState, homeShows, homeTitle, keyOf } from "./home";
@@ -136,7 +137,10 @@
   {#if shows === "failed"}
     <div class="failed"><StateMessage title={t("homeFailed")} action={{ label: t("retry"), onClick: () => ((again = true), void ask()), name: "retryHome" }} size="lyric" /></div>
   {:else}
-    <h1 style:font-size="{HOME.titlePx}px" data-contrast="meta">{t(homeTitle(home?.signedIn ?? false, hour))}</h1>
+    <div class="title">
+      <h1 style:font-size="{HOME.titlePx}px" data-contrast="meta">{t(homeTitle(home?.signedIn ?? false, hour))}</h1>
+      {#if home?.signedIn}<AccountMenu onSignOut={() => void (offline || invoke("music_sign_out"))} />{/if}
+    </div>
     {#if shows === "loading"}
       <div class="wait" role="status" aria-label={t("homeLoading")}>
         {#each [0, 1] as shelf (shelf)}
@@ -214,8 +218,16 @@
   h2 {
     margin: 0;
   }
-  h1 {
+  .title {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 30px;
     padding: 0 var(--side);
+  }
+  h1 {
     font-weight: 750;
     letter-spacing: -0.018em;
     line-height: 30px;

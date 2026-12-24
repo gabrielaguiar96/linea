@@ -29,6 +29,7 @@ const ONE_ANSWER: Duration = Duration::from_secs(3);
 const ASKS: u32 = 5;
 /// The next shelves are the page's own next ask, which it makes once.
 const MORE_ANSWER: Duration = Duration::from_secs(10);
+const MORE_AGAIN: Duration = Duration::from_secs(3);
 
 /// What the screen shows.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -121,6 +122,13 @@ impl Home {
         (inner.came_ms, inner.asking) = (None, false);
     }
 
+    /// Nobody's: what there was goes, from the disk too, and nothing on its way counts.
+    fn forget(&self) {
+        self.renew();
+        self.unkept();
+        self.inner().state = HomeState::default();
+    }
+
     fn wants_more(&self) -> Option<u64> {
         let mut inner = self.inner();
         let wants = !inner.asking && inner.state.fresh && inner.state.more;
@@ -201,8 +209,14 @@ pub fn renew(app: &AppHandle) {
     asks(app);
 }
 
+/// The person signs out: their Home goes at once.
+pub fn forget(app: &AppHandle) {
+    app.state::<AppContext>().home.forget();
+    told(app);
+}
+
 /// Asks for new shelves, when they are due.
-fn asks(app: &AppHandle) {
+pub(super) fn asks(app: &AppHandle) {
     let context = app.state::<AppContext>();
     let Some(engine) = context.engine.clone() else { return };
     let Some(turn) = context.home.opens(linea_core::playback::now_ms()) else { return };
@@ -228,7 +242,12 @@ pub fn music_home_more(app: AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let came = engine.home_part("more()", MORE_ANSWER).await;
+        let failed = came.is_err();
         app.state::<AppContext>().home.more_came(turn, came);
+        // The screen asks again as soon as it is told, for as long as the end is near.
+        if failed {
+            tokio::time::sleep(MORE_AGAIN).await;
+        }
         told(&app);
     });
 }
@@ -306,6 +325,22 @@ mod tests {
     }
     fn titles(home: &Home) -> Vec<String> {
         home.state().shelves.into_iter().map(|shelf| shelf.title).collect()
+    }
+
+    #[test]
+    fn signed_out_nothing_of_the_persons_is_left_nor_comes_late() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("home.json");
+        let home = Home::new(file.clone());
+        let turn = home.opens(0).unwrap();
+        home.came(turn, came(&["theirs"], true, true), 0);
+        let more = home.wants_more().unwrap();
+        home.forget();
+        assert_eq!((home.state(), file.exists()), (HomeState::default(), false));
+        home.more_came(more, came(&["theirs too"], true, false));
+        home.came(turn, came(&["theirs"], true, true), 1);
+        assert_eq!((home.state(), file.exists()), (HomeState::default(), false));
+        assert!(home.opens(1).is_some(), "a Home of nobody's is due at once");
     }
 
     #[test]
