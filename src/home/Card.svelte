@@ -50,7 +50,7 @@
     {#if opening}<i class="card__wait"></i>{/if}
   </span>
   <span class="card__title" data-contrast="meta">{item.title}</span>
-  <span class="card__detail" data-contrast="meta">{item.detail}</span>
+  {#if item.detail}<span class="card__detail" data-contrast="meta">{item.detail}</span>{/if}
 </button>
 
 <style>
@@ -127,7 +127,6 @@
     line-height: 18px;
   }
   .card__detail {
-    min-height: 17px;
     color: rgba(255, 255, 255, 0.68);
     font-size: 12.5px;
     line-height: 17px;

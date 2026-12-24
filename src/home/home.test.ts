@@ -33,6 +33,7 @@ test("the_search_is_in_the_middle_and_never_under_the_bars_buttons", () => {
 describe("the rows of the shelves", () => {
   test.each([
     ["the ones that fill the width first, the short ones side by side after them", [1, 3, 20, 10], [4], 4, [[2], [3], [0, 1]]],
+    ["the grid an account's Home opens with stays the first", [14, 1, 10, 20], [2, 2], 4, [[0], [1], [2], [3]]],
     ["in a narrow window a shelf of three is not short", [1, 3, 20, 10], [4], 2, [[1], [2], [3], [0]]],
     ["short ones that do not fit together have a row each, the fullest first", [2, 3, 20], [3], 4, [[2], [1], [0]]],
     ["only short ones: the first row is full", [1, 1, 3], [3], 4, [[0, 2], [1]]],
