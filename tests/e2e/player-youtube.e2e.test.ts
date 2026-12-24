@@ -124,6 +124,8 @@ const RECORDER = `(() => {
   return true;
 })()`;
 const snaps = async () => (await page<Snap[]>("window.__e2eSnaps ?? []"))?.value ?? [];
+/** The ad on the page: its length and where it is, in seconds. */
+const adNow = async () => (await page<[number, number] | null>("(() => { const v = document.querySelector('#movie_player video'); return v && window.__linea?.snapshot().song?.ad === true ? [Math.round(v.duration), Math.round(v.currentTime)] : null; })()"))?.value ?? null;
 const inAd = async () => (await page<boolean>("window.__linea?.snapshot().song?.ad === true"))?.value === true;
 /** `until` of the song: an ad plays whole whenever YouTube puts one, and its time is not the song's. */
 async function untilApartFromAds(condition: () => Promise<boolean>, timeoutMs = HANG): Promise<boolean> {
@@ -426,12 +428,19 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
       let failed: string | null = null;
       let recording = false;
       let adsMs = 0;
+      /** Each ad's length and how far it went, in seconds: a long one, or one that stands still. */
+      const ads: [number, number][] = [];
       let last = played;
       while (Date.now() - played - adsMs < PLAYED_WITHIN_MS && adsMs < ADS_MS && at10 === null && failed === null) {
         recording ||= (await page<boolean>(RECORDER))?.value === true;
-        const ad = await inAd();
+        const ad = await adNow();
         const now = Date.now();
-        if (ad) adsMs += now - last;
+        if (ad) {
+          adsMs += now - last;
+          const before = ads.at(-1);
+          if (before && before[0] === ad[0] && before[1] <= ad[1]) before[1] = ad[1];
+          else ads.push(ad);
+        }
         last = now;
         const s = await state();
         const status = s.player?.status.status ?? "";
@@ -443,7 +452,7 @@ describe.if(process.env.LINEA_E2E_YOUTUBE === "1")("the real YouTube", () => {
       }
       const startSnaps = await snaps();
       const firstState1 = startSnaps.find((s) => s[1] === 1 && s[3] === VIDEO);
-      log(`play ${os}: status playing ${firstPlaying} ms after the play command, the page's first state 1 ${firstState1 ? firstState1[0] - played : null} ms, position ${PLAYED_S} s at ${at10} ms, ${adsMs} ms of ads`);
+      log(`play ${os}: status playing ${firstPlaying} ms after the play command, the page's first state 1 ${firstState1 ? firstState1[0] - played : null} ms, position ${PLAYED_S} s at ${at10} ms, ${adsMs} ms of ads ${JSON.stringify(ads)}`);
       log(`play timeline ${os}: ${JSON.stringify(timeline(startSnaps, played))}`);
       const errors = startSnaps.filter((s) => s[5] !== null).map((s) => s[5]);
       // Only the search and the playing stop the test here (the `finally` still clears the player):
