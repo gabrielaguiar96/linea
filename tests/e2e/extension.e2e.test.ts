@@ -245,7 +245,9 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     // Without the extension nobody says which video it is: that audio is nobody's.
     const plain = await launchWithout(watch.url(SEVEN.id, SEVEN), { fake: watch });
     try {
-      const alone = await until("the sync has no audio", (s) => s.nowPlaying?.title === SEVEN.title && s.lyrics.sync?.status === "unavailable", 15_000);
+      // Nothing waited for this browser to be there, as an extension's worker is waited for (harness.ts).
+      await until("it plays", (s) => s.nowPlaying?.title === SEVEN.title, 40_000);
+      const alone = await until("the sync has no audio", (s) => s.nowPlaying?.title === SEVEN.title && s.lyrics.sync?.status === "unavailable");
       expect([alone.nowPlaying!.videoId ?? null, alone.lyrics.sync, offTheVoice(alone)]).toEqual([null, { status: "unavailable", reason: "no-equivalent" }, 3_000]);
     } finally {
       await plain.close();
