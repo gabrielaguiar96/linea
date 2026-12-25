@@ -9,6 +9,7 @@ on:
       - crates/linea-proc/**
       - crates/linea-core/src/playback/**
       - tests/media/**
+      - scripts/ci/**
       - scripts/headless/**
       - scripts/macos/**
       - "!scripts/macos/build-crispasr.sh"
@@ -20,6 +21,7 @@ on:
       - crates/linea-proc/**
       - crates/linea-core/src/playback/**
       - tests/media/**
+      - scripts/ci/**
       - scripts/headless/**
       - scripts/macos/**
       - "!scripts/macos/build-crispasr.sh"
@@ -48,7 +50,7 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - uses: oven-sh/setup-bun@v2
-      - run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev xvfb dbus dbus-x11
+      - run: bash scripts/ci/apt.sh libdbus-1-dev xvfb dbus dbus-x11
         timeout-minutes: 15
       - run: cargo clippy -p linea-media --all-targets -- -D warnings
       - run: cargo test -p linea-media

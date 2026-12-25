@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - scripts/ci/**
       - scripts/macos/**
       - scripts/release/**
       - src-tauri/tauri*.json*
