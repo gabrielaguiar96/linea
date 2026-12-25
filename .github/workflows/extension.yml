@@ -45,7 +45,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
-      - run: bun install --frozen-lockfile && bun test extension scripts/extension
+      - run: bun install --frozen-lockfile && bun test ./extension ./scripts/extension
       - run: bun scripts/extension/pack.ts target/linea-extension.zip
       - uses: actions/upload-artifact@v6
         with:
