@@ -37,8 +37,8 @@ comum, com ícone no Dock, e a janela dele não entra no espaço de tela cheia d
 ⁵ Com a escala pedida ao navegador por uma opção, não pelo sistema. Os 150 % do Windows de verdade faltam medir.
 
 ⁶ O Edge toma o foco da página sozinho, 3 s depois de abrir, com a faixa parada: é o balão dele "Turn off extensions in developer
-mode", que só existe com a extensão carregada de uma pasta. Foi ele, e não a faixa nem a tela cheia, que tirou o foco nas medidas
-anteriores.
+mode", que só existe com a extensão carregada de uma pasta. Visto numa medida só; nas anteriores, em que o foco se perdeu no
+mesmo instante, foi provavelmente ele.
 
 ## Onde a página começa na janela
 
