@@ -283,7 +283,7 @@ person wrote for the video, only correct their timing.
   and changes it there, and keeps no copy.
 - The extension never reads a password, a cookie or a token, never blocks, skips or hides an ad, never presses a button of
   the page, and never patches the page's `fetch`. `extension/tests/manifest.test.js` has its exact permissions.
-- Tests: `bun test extension scripts/extension`. The stores' package: `bun scripts/extension/pack.ts` (without the `key`, which they refuse);
+- Tests: `bun test ./extension ./scripts/extension`. The stores' package: `bun scripts/extension/pack.ts` (without the `key`, which they refuse);
   `extension.yml` uploads it on each push to `main`. What goes with it is in `extension/store/` and `extension/PRIVACY.md`: a permission or a
   field of the report that changes changes them too. The owner is who submits.
 - **Its page in the store** is `EXTENSION_PAGE` (`src-tauri/src/bridge/invite.rs`), `None` until it is published: with it, the "nothing playing"
