@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Linea shows synced lyrics for whatever is playing: any player, any language, on macOS, Windows and Linux.
-Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct their timing.
+Lyrics come from public sources (LRCLIB, NetEase and, for a video neither has, YouTube Music); audio is only used to correct their timing.
 
 ## Layout
 
@@ -124,7 +124,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
 - `LINEA_SYNC_OFFLINE=1` (control builds only, read once at startup): the audio sync takes its audio
   only from the file the control server was given (`fake --audio FILE`, or `player audio ID FILE` for
   that player video), never from yt-dlp or YouTube; with no file, a session ends in
-  `unavailable("no-equivalent")`. Every script that runs the app for tests sets it
+  `unavailable("no-equivalent")`. YouTube Music's lyrics (`crates/linea-core/src/lyrics/ytm.rs`) are then asked for only of
+  the fake `LINEA_INNERTUBE_URL` names. Every script that runs the app for tests sets it
   (`scripts/headless/run-linux.sh`, `scripts/run-app.ts`, `scripts/macos/capture-modes.sh`).
   Unset, or in release builds, the sync uses yt-dlp. The two runners also take an explicit
   `LINEA_SYNC_OFFLINE=0`, which only the real-YouTube e2e passes (see "YouTube Music" below); any other
@@ -215,7 +216,7 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
 - **Seams, control builds only**, every one the app reads (the release guard in `ci.yml` checks none
   is in a release binary): `LINEA_LRCLIB_URL` and `LINEA_NETEASE_URL` (the lyric sources' base),
   `LINEA_ITUNES_URL` (the covers' iTunes, whose covers pass the image host check),
-  `LINEA_INNERTUBE_URL` (the base of both searches, YouTube Music's and the sync's, whose thumbnails
+  `LINEA_INNERTUBE_URL` (the base of both searches, YouTube Music's and the sync's, and of YouTube Music's lyrics, whose thumbnails
   pass the image host check as thumbnails), `LINEA_YTMUSIC_URL` (where the YouTube Music page is; it needs a
   `LINEA_CONFIG_DIR`), `LINEA_YTMUSIC_STORED=1` (macOS: that page keeps its things in a store of
   its own, which stays in `~/Library/WebKit`), `LINEA_SYNC_OFFLINE` and `LINEA_BACKGROUND` (above),
@@ -278,7 +279,8 @@ Lyrics come from public sources (LRCLIB, NetEase); audio is only used to correct
   `scripts/extension/chrome-for-testing.sh`; `LINEA_E2E_EXTENSION=1` selects it):
   ```sh
   LINEA_E2E=1 LINEA_E2E_EXTENSION=1 LINEA_HEADLESS_WM=1 LINEA_LRCLIB_URL=http://127.0.0.1:17910 \
-    LINEA_NETEASE_URL=http://127.0.0.1:17910 sh scripts/headless/run-linux.sh "bun test tests/e2e/extension.e2e.test.ts"
+    LINEA_NETEASE_URL=http://127.0.0.1:17910 LINEA_INNERTUBE_URL=http://127.0.0.1:17914 \
+    sh scripts/headless/run-linux.sh "bun test tests/e2e/extension.e2e.test.ts"
   ```
 - The gate (`tests/extension/`, `.github/workflows/extension-gate.yml`) measures in real browsers what all this depends on; its
   numbers are in `docs/spikes/extension-gate.md`. `LINEA_CHROME_BRANDED=1` runs it in the Chrome people have, which takes no

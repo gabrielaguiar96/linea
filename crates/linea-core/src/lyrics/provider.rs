@@ -19,6 +19,9 @@ pub enum ProviderError {
     Timeout,
     #[error("parse: {0}")]
     Parse(String),
+    /// It answered in a shape Linea does not know: the source changed.
+    #[error("changed: {0}")]
+    Changed(String),
 }
 
 impl From<reqwest::Error> for ProviderError {

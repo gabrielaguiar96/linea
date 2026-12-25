@@ -7,9 +7,9 @@ use linea_core::artwork::{ArtworkProvider, ItunesArtwork};
 #[cfg(feature = "control")]
 use linea_core::artwork::ITUNES_SEARCH_URL;
 use linea_core::browser::{BrowserCell, EnrichedSource};
-use linea_core::lyrics::{LrclibProvider, LyricsCache, NetEaseProvider, Resolver};
+use linea_core::lyrics::{LrclibProvider, LyricsCache, LyricsProvider, NetEaseProvider, Resolver, YtmLyrics};
 #[cfg(feature = "control")]
-use crate::control::local_audio::{sync_fetcher, AudioSlot};
+use crate::control::local_audio::{audio_source, sync_fetcher, AudioSlot, AudioSource};
 #[cfg(feature = "control")]
 use linea_core::playback::FakeSource;
 use linea_core::playback::{HubOptions, NowPlayingSource, PlaybackHub, SourceRouter, SyncEvent, SyncProvider, SyncRequestCore, SyncStatus};
@@ -159,6 +159,8 @@ impl AppContext {
         });
         let player = Arc::new(YouTubePlayer::new(queue, sink, persist).whose_wait_is_told_to(waits));
         let locale = sys_locale::get_locale();
+        #[cfg(feature = "control")]
+        let search = ends.search.clone();
         let youtube_music = YouTubeMusic::new(ends.search, locale.clone());
         #[cfg(feature = "control")]
         let (lrclib, netease) = {
@@ -171,10 +173,15 @@ impl AppContext {
         };
         #[cfg(not(feature = "control"))]
         let (lrclib, netease) = (LrclibProvider::default(), NetEaseProvider::default());
-        let resolver = Resolver::new(
+        #[cfg(feature = "control")]
+        let ytm = ytm_lyrics(std::env::var("LINEA_SYNC_OFFLINE").ok().as_deref(), &search, &youtube_music);
+        #[cfg(not(feature = "control"))]
+        let ytm: Option<Arc<dyn LyricsProvider>> = Some(Arc::new(YtmLyrics::new(youtube_music.clone())));
+        let resolver = Resolver::with_ytm(
             Arc::new(lrclib),
             Arc::new(netease),
             LyricsCache::open(LyricsCache::default_dir()),
+            ytm,
         );
         let own: Arc<dyn NowPlayingSource> = player.clone();
         #[cfg(feature = "control")]
@@ -225,6 +232,14 @@ impl AppContext {
     pub fn answered(&self) -> bool {
         self.router.answered()
     }
+}
+
+/// YouTube Music's lyrics in the control build: none when the run is offline (`LINEA_SYNC_OFFLINE=1`) and `search` is still
+/// the real one, so that no run of the tests reaches it.
+#[cfg(feature = "control")]
+fn ytm_lyrics(offline: Option<&str>, search: &str, music: &YouTubeMusic) -> Option<Arc<dyn LyricsProvider>> {
+    let reaches_out = audio_source(offline) == AudioSource::Local && search == YOUTUBE_MUSIC_BASE_URL;
+    (!reaches_out).then(|| Arc::new(YtmLyrics::new(music.clone())) as Arc<dyn LyricsProvider>)
 }
 
 /// `LINEA_LRCLIB_URL` and `LINEA_NETEASE_URL` (control builds only; release builds always use the
@@ -528,6 +543,15 @@ mod tests {
             ]
         );
         assert!(!mark.exists(), "yt-dlp never ran");
+    }
+
+    #[cfg(feature = "control")]
+    #[test]
+    fn the_offline_ytm_never_leaves_the_machine() {
+        let has_ytm = |offline, search: &str| ytm_lyrics(offline, search, &YouTubeMusic::new(search.into(), None)).is_some();
+        assert!(!has_ytm(Some("1"), YOUTUBE_MUSIC_BASE_URL));
+        assert!(has_ytm(Some("1"), "http://127.0.0.1:17914"), "a local fake");
+        assert!(has_ytm(None, YOUTUBE_MUSIC_BASE_URL));
     }
 
     /// `LINEA_YTMUSIC_URL` and `LINEA_INNERTUBE_URL` (control builds): where the page is, and both searches' base.
