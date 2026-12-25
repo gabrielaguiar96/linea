@@ -31,33 +31,5 @@
     "32": "icons/icon-32.png",
     "48": "icons/icon-48.png",
     "128": "icons/icon-128.png"
-  },
-  "content_scripts": [
-    {
-      "matches": [
-        "https://www.youtube.com/*",
-        "https://music.youtube.com/*"
-      ],
-      "js": [
-        "page-state.js"
-      ],
-      "run_at": "document_start",
-      "world": "MAIN"
-    },
-    {
-      "matches": [
-        "https://www.youtube.com/*",
-        "https://music.youtube.com/*"
-      ],
-      "js": [
-        "provider.js",
-        "player.js",
-        "video-geometry.js",
-        "report.js",
-        "captions-hide.js",
-        "lifecycle.js"
-      ],
-      "run_at": "document_start"
-    }
-  ]
+  }
 }

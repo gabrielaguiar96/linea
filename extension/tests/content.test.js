@@ -1,6 +1,6 @@
 // Origem: lyric-overlay-plus 88cc64d6:browser-extension/content-script.test.js
 import { describe, expect, test } from "bun:test";
-import { DETAILS, PAGE_WORLD, page, video, YOUTUBE } from "./page.js";
+import { AGREED, DETAILS, PAGE_WORLD, page, video, YOUTUBE } from "./page.js";
 
 const AD = { ".html5-video-player.ad-showing": {} };
 const MUSIC = "https://music.youtube.com/";
@@ -133,9 +133,11 @@ describe("the report", () => {
     expect(text).not.toContain("secret");
   });
 
-  test("a_page_that_forges_another_message_changes_nothing", () => {
-    const tab = page({ details: DETAILS });
+  test("a_page_that_forges_another_message_changes_nothing", async () => {
+    const tab = page();
     tab.load();
+    await tab.time.settle();
+    tab.tell(DETAILS);
     tab.window.fire("message", { source: {}, data: { type: "LINEA_VIDEO_DETAILS", details: { ...DETAILS, title: "x" } } });
     tab.window.fire("message", { source: tab.window, data: { type: "OTHER", details: { ...DETAILS, title: "x" } } });
     expect(tab.sandbox.__linea.report.makeReport({}).videoTitle).toBe("the cure");
@@ -273,7 +275,7 @@ describe("when it goes", () => {
     const [timers, listeners] = [tab.time.due.size, tab.window.listeners.length];
     tab.load();
     await tab.time.settle();
-    expect([tab.time.due.size, tab.window.listeners.length, tab.storage.onChanged.listeners.size]).toEqual([timers, listeners, 1]);
+    expect([tab.time.due.size, tab.window.listeners.length, tab.storage.onChanged.listeners.size]).toEqual([timers, listeners, 2]);
   });
 
   test("left_behind_by_an_update_it_stops_by_itself", async () => {
@@ -283,6 +285,80 @@ describe("when it goes", () => {
     tab.sandbox.chrome.runtime.id = undefined;
     await tab.time.pass(600);
     expect([tab.time.due.size, tab.window.listeners.length, tab.sent.length]).toEqual([0, 0, 1]);
+  });
+});
+
+describe("the person's consent", () => {
+  /** What the scripts looked at: the page's videos, its player, its session. */
+  const watched = (options) => {
+    const looks = [];
+    const tab = page({ details: DETAILS, ...options });
+    const { querySelector, querySelectorAll } = tab.document;
+    Object.assign(tab.document, { querySelector: (s) => (looks.push(s), querySelector(s)), querySelectorAll: (s) => (looks.push(s), querySelectorAll(s)) });
+    return { ...tab, looks };
+  };
+
+  test("without_it_nothing_of_the_page_is_read_and_nothing_is_said", async () => {
+    for (const consent of [{}, { consent: 0 }, { consent: 99 }]) {
+      const tab = watched({ consent });
+      tab.load();
+      for (const type of ["pageshow", "focus", "pointermove", "pagehide", "pageshow"]) tab.window.fire(type, { isTrusted: true });
+      await tab.time.pass(3_000);
+      expect([tab.looks, tab.sent, tab.time.due.size, tab.window.listeners.length, tab.document.listeners.length, tab.storage.onChanged.listeners.size]).toEqual([[], [], 0, 0, 0, 0]);
+    }
+  });
+
+  test("taken_back_everything_stops_at_once_in_both_worlds", async () => {
+    const tab = watched({ reply: () => ({ hideCaptions: true }) });
+    tab.load(PAGE_WORLD);
+    tab.load();
+    await tab.time.pass(600);
+    expect([tab.added.size, tab.sent.length > 0]).toEqual([1, true]);
+    await tab.storage.local.remove("consent");
+    // The page's world is told by the page's own way.
+    expect(tab.posted.at(-1)).toEqual({ data: { type: "LINEA_LEAVE" }, origin: "https://www.youtube.com" });
+    tab.window.fire("message", { source: {}, data: { type: "LINEA_LEAVE" } });
+    expect(tab.time.due.size).toBeGreaterThan(0);
+    tab.window.fire("message", { source: tab.window, data: { type: "LINEA_LEAVE" } });
+    const [looks, sent, posted] = [tab.looks.length, tab.sent.length, tab.posted.length];
+    await tab.time.pass(3_000);
+    expect([tab.looks.length, tab.sent.length, tab.posted.length, tab.added.size, tab.time.due.size, tab.window.listeners.length]).toEqual([looks, sent, posted, 0, 0, 0]);
+  });
+
+  test("taken_back_amid_a_report_the_captions_stay", async () => {
+    let answer;
+    const tab = page({ reply: () => new Promise((resolve) => (answer = resolve)) });
+    tab.load();
+    await tab.time.settle();
+    await tab.storage.local.remove("consent");
+    answer({ hideCaptions: true });
+    await tab.time.settle();
+    expect(tab.added.size).toBe(0);
+  });
+
+  test("a_page_the_browser_kept_does_not_go_on_with_one_taken_back_meanwhile", async () => {
+    const tab = watched({});
+    tab.load();
+    await tab.time.settle();
+    tab.window.fire("pagehide");
+    // Asleep, it hears nothing.
+    delete tab.storage.local.all.consent;
+    const looks = tab.looks.length;
+    tab.window.fire("pageshow");
+    await tab.time.pass(3_000);
+    expect([tab.looks.length, tab.time.due.size, tab.posted.at(-1).data.type]).toEqual([looks, 0, "LINEA_LEAVE"]);
+  });
+
+  test("given_again_it_starts_again", async () => {
+    const tab = page();
+    tab.load();
+    await tab.time.settle();
+    await tab.storage.local.remove("consent");
+    const before = tab.sent.length;
+    await tab.storage.local.set(AGREED);
+    tab.load();
+    await tab.time.pass(600);
+    expect(tab.sent.length).toBe(before + 2);
   });
 });
 
@@ -345,7 +421,7 @@ describe("the page's own world", () => {
     tab.load(PAGE_WORLD);
     expect(tab.sandbox.fetch).toBe(own.fetch);
     expect(tab.sandbox.XMLHttpRequest.prototype.open).toBe(open);
-    expect(tab.window.listeners).toEqual([]);
+    expect(tab.window.listeners.map(([type]) => type)).toEqual(["message"]);
   });
 
   test("injected_again_only_the_newest_speaks", async () => {

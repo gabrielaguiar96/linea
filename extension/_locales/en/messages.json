@@ -22,5 +22,50 @@
   },
   "hideCaptionsHint": {
     "message": "Only while the lyrics are on the video."
+  },
+  "askTitle": {
+    "message": "Lyrics on YouTube videos"
+  },
+  "askLead": {
+    "message": "For the lyrics to follow the video, the extension reads what plays on YouTube and YouTube Music. It only starts if you agree."
+  },
+  "reads": {
+    "message": "What it reads"
+  },
+  "readsWhat": {
+    "message": "The video: its code, title, channel, length, position, speed and whether it is an ad. Its place on the screen: the sizes of the window, screen and zoom, whether the tab is in front, and the mouse's last move over the page."
+  },
+  "goes": {
+    "message": "Where it goes"
+  },
+  "goesWhere": {
+    "message": "Only to the Linea app, on this computer. The mouse's position never leaves the browser. The app uses the title, artist and code to look for the lyrics, captions and audio online."
+  },
+  "use": {
+    "message": "What for"
+  },
+  "useWhat": {
+    "message": "To show the lyrics on the video, at the right time. Nothing is sold or used for ads. Your account, passwords and other sites are left out."
+  },
+  "agree": {
+    "message": "I agree"
+  },
+  "decline": {
+    "message": "Not now"
+  },
+  "privacy": {
+    "message": "Privacy policy"
+  },
+  "offTitle": {
+    "message": "The extension is off"
+  },
+  "offDetail": {
+    "message": "It reads and sends nothing. If you change your mind, click Linea's icon in the browser's toolbar."
+  },
+  "review": {
+    "message": "Review and turn on"
+  },
+  "withdraw": {
+    "message": "Turn the extension off"
   }
 }

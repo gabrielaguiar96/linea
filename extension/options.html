@@ -3,48 +3,107 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title>Linea</title>
+    <link rel="icon" href="icons/icon-32.png" />
     <style>
-      :root { color-scheme: light dark; --ink: #1c1c1e; --soft: #6b6b70; --card: #f3f3f6; --off: #c9c9cf; --blue: #5b7cfa; --page: #fff; }
-      @media (prefers-color-scheme: dark) {
-        :root { --ink: #f4f4f6; --soft: #a0a0a8; --card: #2a2a2e; --off: #55555c; --page: #1c1c1f; }
-      }
+      /* The look is the app's with nothing playing (`IDLE` in src/lib/look.ts): the same ink, note, white and pill. */
+      @font-face { font-family: Inter; src: url("fonts/inter-variable-latin.woff2") format("woff2"); font-weight: 100 900; }
       * { box-sizing: border-box; }
-      body { margin: 0; width: 340px; max-width: 100%; padding: 18px; background: var(--page); color: var(--ink); font: 14px/1.4 -apple-system, "Segoe UI", system-ui, sans-serif; }
-      header { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
-      header img { width: 28px; height: 28px; }
-      h1 { margin: 0; font-size: 16px; font-weight: 600; }
-      #status { margin: 0; font-size: 12px; color: var(--soft); }
-      label { display: flex; align-items: center; gap: 14px; padding: 12px 14px; background: var(--card); border-radius: 12px; }
+      [hidden] { display: none !important; }
+      body { margin: 0; background: #1b1c26; color: #fff; font: 14px/1.4 Inter, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+      main { width: 400px; max-width: 100%; padding: 14px 24px; background: radial-gradient(330px 260px at 64px 0, #334598, #1b1c26) #1b1c26; }
+      section { display: flex; flex-direction: column; align-items: center; text-align: center; }
+      .note { width: 36px; height: 36px; margin-bottom: 4px; opacity: 0.5; }
+      h1 { margin: 0; font-size: 20px; font-weight: 700; line-height: 1.25; }
+      p { margin: 6px 0 0; text-wrap: balance; color: rgba(255, 255, 255, 0.72); }
+      dl { width: 100%; margin: 12px 0 0; text-align: left; font-size: 13px; }
+      dl div + div { margin-top: 8px; }
+      dt { font-weight: 600; }
+      dd { margin: 2px 0 0; color: rgba(255, 255, 255, 0.72); }
+      button, a { font: inherit; cursor: pointer; }
+      .actions { display: flex; flex-direction: column; align-items: center; gap: 2px; margin-top: 14px; }
+      .pill { height: 40px; padding: 0 26px; border: 0; border-radius: 999px; background: #fff; color: #111; font-weight: 600; }
+      .pill:active { transform: scale(0.97); }
+      .quiet { padding: 6px 10px; border: 0; border-radius: 8px; background: none; color: rgba(255, 255, 255, 0.8); }
+      .quiet:hover { color: #fff; }
+      a.quiet { padding-block: 2px; color: rgba(255, 255, 255, 0.6); font-size: 12px; text-underline-offset: 2px; }
+      h1:focus { outline: none; }
+      :focus-visible { outline: 2px solid rgba(255, 255, 255, 0.85); outline-offset: 2px; }
+      #on { align-items: stretch; text-align: left; }
+      header { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+      header img { width: 32px; height: 32px; }
+      header p { margin: 0; font-size: 12px; }
+      header h1 { font-size: 16px; }
+      label { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 12px; background: rgba(255, 255, 255, 0.08); }
       label + label { margin-top: 8px; }
       label span { flex: 1; }
       b { font-weight: 500; }
-      small { display: block; margin-top: 2px; font-size: 12px; color: var(--soft); }
-      input { appearance: none; flex: none; position: relative; width: 38px; height: 22px; margin: 0; border-radius: 11px; background: var(--off); transition: background 0.15s; }
+      small { display: block; margin-top: 2px; color: rgba(255, 255, 255, 0.72); font-size: 12px; }
+      input { appearance: none; flex: none; position: relative; width: 38px; height: 22px; margin: 0; border-radius: 11px; background: rgba(255, 255, 255, 0.24); cursor: pointer; transition: background 0.15s; }
       input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform 0.15s; }
-      input:checked { background: var(--blue); }
+      input:checked { background: #5b7cfa; }
       input:checked::after { transform: translateX(16px); }
-      input:disabled { opacity: 0.45; }
-      input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+      input:disabled { opacity: 0.45; cursor: default; }
       @media (prefers-reduced-motion: reduce) { input, input::after { transition: none; } }
+      /* In a tab of its own, the same sheet on the browser's light or dark. */
+      @media (min-width: 600px) {
+        .actions { gap: 4px; margin-top: 18px; }
+        dl { margin-top: 16px; }
+        dl div + div { margin-top: 12px; }
+        body { display: grid; place-items: center; min-height: 100vh; padding: 12px; background: #e9ebf3; }
+        main { width: 460px; padding: 28px 36px 22px; border-radius: 22px; box-shadow: 0 18px 50px rgba(20, 24, 50, 0.28); }
+      }
+      @media (min-width: 600px) and (prefers-color-scheme: dark) {
+        body { background: #101117; }
+        main { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 18px 50px rgba(0, 0, 0, 0.5); }
+      }
     </style>
   </head>
   <body>
-    <header>
-      <img src="icons/icon-48.png" alt="" />
-      <div>
-        <h1>Linea</h1>
-        <p id="status" role="status"></p>
-      </div>
-    </header>
-    <label>
-      <span><b data-message="attach"></b><small data-message="attachHint"></small></span>
-      <input id="attach" type="checkbox" role="switch" disabled />
-    </label>
-    <label>
-      <span><b data-message="hideCaptions"></b><small data-message="hideCaptionsHint"></small></span>
-      <input id="hide-captions" type="checkbox" role="switch" />
-    </label>
+    <main>
+      <section id="ask" hidden>
+        <svg class="note" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M6 11.5V3.5L12 2.5V10.5M6 11.5a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0ZM12 10.5a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0Z" />
+        </svg>
+        <h1 data-message="askTitle" tabindex="-1"></h1>
+        <p data-message="askLead"></p>
+        <dl>
+          <div><dt data-message="reads"></dt><dd data-message="readsWhat"></dd></div>
+          <div><dt data-message="goes"></dt><dd data-message="goesWhere"></dd></div>
+          <div><dt data-message="use"></dt><dd data-message="useWhat"></dd></div>
+        </dl>
+        <div class="actions">
+          <button id="agree" class="pill" type="button" data-message="agree"></button>
+          <button id="decline" class="quiet" type="button" data-message="decline"></button>
+          <a class="quiet" href="https://github.com/gabrielaguiar96/linea/blob/main/extension/PRIVACY.md" target="_blank" rel="noopener" data-message="privacy"></a>
+        </div>
+      </section>
+      <section id="off" hidden>
+        <h1 data-message="offTitle" tabindex="-1"></h1>
+        <p data-message="offDetail"></p>
+        <div class="actions"><button id="review" class="quiet" type="button" data-message="review"></button></div>
+      </section>
+      <section id="on" hidden>
+        <header>
+          <img src="icons/icon-48.png" alt="" />
+          <div>
+            <h1 tabindex="-1">Linea</h1>
+            <p id="status" role="status"></p>
+          </div>
+        </header>
+        <label>
+          <span><b data-message="attach"></b><small data-message="attachHint"></small></span>
+          <input id="attach" type="checkbox" role="switch" disabled />
+        </label>
+        <label>
+          <span><b data-message="hideCaptions"></b><small data-message="hideCaptionsHint"></small></span>
+          <input id="hide-captions" type="checkbox" role="switch" />
+        </label>
+        <div class="actions"><button id="withdraw" class="quiet" type="button" data-message="withdraw"></button></div>
+      </section>
+    </main>
+    <script src="consent.js"></script>
     <script src="options.js"></script>
   </body>
 </html>

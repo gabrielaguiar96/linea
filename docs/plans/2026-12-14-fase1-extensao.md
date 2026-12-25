@@ -808,7 +808,7 @@ As nove foram decididas pelo dono em 2026-12-14, como recomendadas.
    - Custos aceitos: um processo local do mesmo usuário consegue fingir ser a extensão (fora do modelo de ameaça, documentado); dois apps de dev na mesma máquina não têm extensão os dois (o segundo diz `port-busy`).
    - **Gatilho:** se o portão (Task 1, Step 2) mostrar pedido de permissão de rede local, o ponto volta ao dono com os números.
 5. **Permissões.** Decidida pelo dono em 2026-12-14.
-   - `storage` e `scripting`, mais os hosts `www.youtube.com`, `music.youtube.com` e `127.0.0.1:17931`. O `scripting` só injeta nas abas já abertas ao instalar ou atualizar.
+   - `storage` e `scripting`, mais os hosts `www.youtube.com`, `music.youtube.com` e `127.0.0.1:17931`. O `scripting` só injeta nas abas já abertas ao instalar ou atualizar. **Mudou em 2026-12-25, com as mesmas permissões:** a loja exige o consentimento dentro do produto, antes de ler qualquer coisa. O manifesto deixou de ter `content_scripts`, que rodariam antes da pergunta, e é o `scripting` que os registra depois do "Concordo" e os tira quando a pessoa desliga a extensão.
 6. **Legendas.** Decidida pelo dono em 2026-12-14.
    - A legenda curada vem do yt-dlp no app, pelo id do vídeo (o mesmo yt-dlp fixado da sincronia).
    - Ela entra depois do `found`, só na língua da letra encontrada, e só com os tempos (emenda de 2026-12-25).

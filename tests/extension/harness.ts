@@ -1,7 +1,7 @@
 // A Chrome for Testing (scripts/extension/chrome-for-testing.sh, in `CHROME`) with an extension loaded, on a local YouTube
 // (watch-fake.ts) under YouTube's own name, or on the real one. Driven by CDP alone: nothing is clicked.
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { connect, launchChrome, type Browser, type ChromeOptions, type Session } from "../media/cdp";
 import type { WatchFake } from "./watch-fake";
@@ -44,10 +44,44 @@ export interface ExtOptions extends Pick<ChromeOptions, "size" | "args" | "prefe
   fake?: Pick<WatchFake, "port" | "spki">;
   /** The folders of other extensions, beside the one under test. */
   beside?: readonly string[];
+  /** `false`: the page that asks for the person's consent stays open, with no answer. */
+  agrees?: boolean;
 }
 
 /** The targets of a browser's, as it lists them. */
 export const targetsOf = async (address: string) => (await (await fetch(`http://${address}/json/list`)).json()) as Target[];
+
+/** The extension's own page: what it asks, and its switches. */
+export const pageOf = (dir: string) => `chrome-extension://${idOf(dir)}/options.html`;
+
+/** The page the extension opens as it is installed, once it asks. */
+export async function askingPage(address: string, dir: string): Promise<Session & { id: string }> {
+  const deadline = Date.now() + WORKER_MS;
+  let last = "it never opened";
+  for (; Date.now() < deadline; await Bun.sleep(50)) {
+    const target = (await targetsOf(address)).find(({ type, url }) => type === "page" && url === pageOf(dir));
+    if (!target) continue;
+    const session = await connect(target.webSocketDebuggerUrl);
+    last = String(await session.evaluate("document.getElementById('ask')?.hidden"));
+    if (last === "false") return { ...session, id: target.id };
+    session.close();
+  }
+  throw new Error(`the extension's page asked nothing in ${WORKER_MS} ms: ${last}`);
+}
+
+/** As the person does it: by the button of the page that opened by itself, which then goes. */
+async function agree(page: Browser, worker: Session, dir: string): Promise<void> {
+  const asking = await askingPage(page.address, dir);
+  await asking.evaluate("(document.getElementById('agree').click(), true)", true);
+  const deadline = Date.now() + 10_000;
+  while (!(await worker.evaluate<boolean>("settling.then(() => chrome.scripting.getRegisteredContentScripts()).then((there) => there.length > 0)"))) {
+    if (Date.now() > deadline) throw new Error("the person agreed, and the extension did not start");
+    await Bun.sleep(50);
+  }
+  asking.close();
+  await fetch(`http://${page.address}/json/close/${asking.id}`);
+  await page.send("Page.bringToFront");
+}
 
 /** An extension whose one thing is a panel at the page's side. */
 export const PANEL = join(import.meta.dir, "panel-ext");
@@ -82,13 +116,15 @@ function allowed(): void {
   if (!mayOpen()) throw new Error("it opens a browser's window: under scripts/headless's runners, or with LINEA_ALLOW_WINDOWS=1");
 }
 
-export async function launchWithExtension(dir: string, url: string, { fake, size = [1100, 720], args = [], preferences, beside = [] }: ExtOptions = {}): Promise<ExtBrowser> {
+export async function launchWithExtension(dir: string, url: string, { fake, size = [1100, 720], args = [], preferences, beside = [], agrees = true }: ExtOptions = {}): Promise<ExtBrowser> {
   allowed();
   const all = [dir, ...beside].join(",");
   const page = await launchChrome(url, { size, preferences, ...(BRANDED ? { unpacked: dir } : {}), args: [...(BRANDED ? [] : [`--load-extension=${all}`, `--disable-extensions-except=${all}`]), ...toFake(fake), ...args] });
   try {
     const target = await workerOf(page.address, idOf(dir));
     const worker = await connect(target.webSocketDebuggerUrl);
+    // Another extension of the tests' asks nothing.
+    if (agrees && existsSync(join(dir, "consent.js"))) await agree(page, worker, dir);
     return {
       page,
       worker,

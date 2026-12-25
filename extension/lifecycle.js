@@ -8,6 +8,7 @@
   const intervals = new Set();
   const listeners = [];
   let hideCaptionsPref = true;
+  let left = false;
 
   const every = (ms, run) => intervals.add(setInterval(run, ms));
   const on = (target, type, run, capture = false) => {
@@ -21,7 +22,8 @@
     // The extension was updated or removed, and this page's script left behind.
     if (!chrome.runtime?.id) return leave();
     const reply = await chrome.runtime.sendMessage({ type: "LINEA_REPORT", report }).catch(() => null);
-    linea.captions.hideCaptions(reply?.hideCaptions === true);
+    // Stopped meanwhile: the captions are back, and stay.
+    if (intervals.size > 0) linea.captions.hideCaptions(reply?.hideCaptions === true);
   }
 
   function start() {
@@ -56,10 +58,26 @@
   }
 
   function leave() {
+    left = true;
     stop();
+    unwatch();
     window.removeEventListener("pagehide", goodbye);
-    window.removeEventListener("pageshow", start);
+    window.removeEventListener("pageshow", begin);
     chrome.storage?.onChanged.removeListener(preferred);
+  }
+
+  /** The person took the consent back: nothing of the extension's is left running in the page. */
+  function withdrawn() {
+    leave();
+    window.postMessage({ type: "LINEA_LEAVE" }, location.origin);
+  }
+
+  /** Not a look at the page before the person's yes, even in one the browser kept from when there was one. */
+  async function begin() {
+    const agreed = await linea.consent.given();
+    if (left) return;
+    if (agreed) start();
+    else withdrawn();
   }
 
   function preferred(changes, area) {
@@ -68,9 +86,10 @@
 
   window.addEventListener("pagehide", goodbye);
   // A page the browser kept whole, and gives back.
-  window.addEventListener("pageshow", start);
+  window.addEventListener("pageshow", begin);
   chrome.storage.onChanged.addListener(preferred);
   chrome.storage.sync.get({ hideCaptions: true }).then((kept) => (hideCaptionsPref = kept.hideCaptions !== false), () => {});
+  const unwatch = linea.consent.watch((agreed) => agreed || withdrawn());
   linea.leave = leave;
-  start();
+  begin();
 })();
