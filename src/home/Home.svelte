@@ -2,7 +2,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { onDestroy, onMount, type Snippet, untrack } from "svelte";
-  import Backdrop from "../lib/Backdrop.svelte";
+  import { artworkDataUrl } from "../lib/artwork";
   import { t } from "../lib/i18n";
   import { TOP_BAR } from "../lib/look";
   import ProgressBar from "../lib/ProgressBar.svelte";
@@ -13,8 +13,10 @@
   import { createSearchSession, type SearchView } from "../player/search";
   import { VIDEO_RADIUS } from "../player/layout";
   import { PagePlace } from "../player/pagePlace.svelte";
+  import { pictureAt } from "../player/thumb";
   import SearchResults from "../player/SearchResults.svelte";
   import Card from "./Card.svelte";
+  import HomeBackdrop from "./HomeBackdrop.svelte";
   import Invite from "./Invite.svelte";
   import SearchField from "./SearchField.svelte";
   import { adBox, arrowTo, coverSide, coversIn, HOME, type HomeItem, type HomeState, homeShows, isSearch, keyOf, retryAfterMs, rowsOf } from "./home";
@@ -56,8 +58,8 @@
     given?: (HomeState & { search?: Partial<SearchView>; failed?: HomeItem }) | null;
     /** The window's open panel, drawn in the shelves' place. */
     panel?: Snippet;
-    /** What plays, or waits, in any player. */
-    song: { title: string; artist: string; cover: string | null; isPlaying: boolean; positionMs: number; durationMs: number } | null;
+    /** What plays, or waits, in any player. `coverComes`: its cover is not here yet. */
+    song: { title: string; artist: string; cover: string | null; coverComes: boolean; isPlaying: boolean; positionMs: number; durationMs: number } | null;
     /** The song that plays now, or is about to. */
     onPlayed: (videoId: string | null) => void;
     /** Back to the song's own screen. */
@@ -87,8 +89,23 @@
   const rows = $derived(home ? rowsOf(home.shelves.map((shelf) => shelf.items.length), home.parts, covers) : []);
   /** How many cards the first `shelves` of a row have. */
   const cards = (row: number[], shelves = row.length) => row.slice(0, shelves).reduce((sum, shelf) => sum + home!.shelves[shelf].items.length, 0);
-  /** The background is the cover's under the pointer, from the first one on. */
-  let lit = $state<string | null>(null);
+  /** With no song, the background is the first cover the screen shows: this one, for as long as it is in the Home that shows. */
+  let first = $state.raw<{ url: string; cover: string } | null>(null);
+  $effect(() => {
+    if (!home || (first && home.shelves.some((shelf) => shelf.items.some((item) => item.thumbnailUrl === first?.url)))) return;
+    const items = untrack(() => home?.shelves[rows[0]?.[0]]?.items ?? []);
+    let cancelled = false;
+    void (async () => {
+      for (const { thumbnailUrl: url } of items) {
+        const cover = url && (await artworkDataUrl(pictureAt(url, coverSide(untrack(() => width)))));
+        if (cancelled) return;
+        if (url && cover) return void (first = { url, cover });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  });
   /** The list whose songs are on their way, and the one that did not open. */
   let opening = $state<string | null>(null);
   let failed = $state<HomeItem | null>(untrack(() => given?.failed ?? null));
@@ -204,7 +221,7 @@
 <svelte:window onpointermove={(event) => (event.movementX !== 0 || event.movementY !== 0) && touch()} onpointerdown={touch} onwheel={touch} onkeydown={touch} />
 
 {#if !panel}<SearchField {width} query={search.query} onQuery={session.setQuery} onRun={() => void session.run()} onClear={session.clear} />{/if}
-<Backdrop src={lit ?? song?.cover ?? null} aspect="square" />
+<HomeBackdrop src={song ? song.cover : (first?.cover ?? null)} waits={song?.coverComes} />
 {#if panel}
   <div class="panel" style:top="{TOP_BAR.height}px" style:bottom="{listBottom}px" data-regular-panel>{@render panel()}</div>
 {:else if searched}
@@ -260,7 +277,7 @@
             <div class="shelf">
               {#each shelf.items as item, at (`${at}:${keyOf(item)}`)}
                 <div data-at="{rowAt},{cards(row, nth) + at}">
-                  <Card {item} side={coverSide(width)} opening={opening === keyOf(item)} onPlay={() => void play(item)} onLit={(cover) => cover && (lit = cover)} />
+                  <Card {item} side={coverSide(width)} opening={opening === keyOf(item)} onPlay={() => void play(item)} />
                 </div>
               {/each}
             </div>

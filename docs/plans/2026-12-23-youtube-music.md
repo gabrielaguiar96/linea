@@ -206,6 +206,8 @@ Prova, na sonda, o que o protótipo promete e ninguém mediu.
 
 **O que a pessoa vê não se troca (2026-12-25):** com um Início na tela, o novo é guardado e vale na próxima vez que ele aparece (a casinha, a próxima abertura); o que vem depois soma embaixo, sem repetir prateleira. O guardado com mais de 12 h dá lugar ao novo de uma vez, com um esmaecimento curto, se ninguém mexeu nele ainda. Entrar ou sair da conta troca na hora. Uma capa entra com esmaecimento sobre o lugar dela.
 
+**O fundo do Início (dono, 2026-12-25):** é a capa da música que toca, ou da última que ficou na fila; sem música, a primeira capa que o Início mostra. Não segue o ponteiro nem o foco. De uma capa para a outra há uma passagem de meio segundo, que começa quando a nova já foi lida.
+
 - [ ] `surfaceFor`: ao abrir o app sem nada tocando → `home`; algo tocando → como hoje; outro player parou → a tela compacta de hoje, com "Ouvir no Linea", que leva ao `home`; a casinha leva ao `home`, e a capa pequena da música atual volta para a letra.
 - [ ] No Início, com música tocando, a barra de baixo mostra capa, título, artista, progresso e controles.
 - [ ] Clicar num álbum, playlist ou mix toca a lista; enquanto as faixas não chegam, a capa mostra que está abrindo. Lista que não abre: "Não deu para abrir esta lista" e **Tentar de novo**.

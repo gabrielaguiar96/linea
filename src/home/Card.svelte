@@ -12,7 +12,7 @@
    * way, the cover says so (`opening`). Its picture is asked for as it comes near the view, for the `side` it is drawn at, and with none it is the
    * empty cover's note.
    */
-  let { item, side, opening, onPlay, onLit }: { item: HomeItem; side: number; opening: boolean; onPlay: () => void; onLit: (cover: string | null) => void } = $props();
+  let { item, side, opening, onPlay }: { item: HomeItem; side: number; opening: boolean; onPlay: () => void } = $props();
 
   /** `undefined`: its picture has not come yet, and its place is empty. */
   let cover = $state<string | null | undefined>(undefined);
@@ -46,8 +46,6 @@
   title={[item.title, item.detail].filter(Boolean).join(" · ")}
   data-action="homePlay"
   onclick={onPlay}
-  onpointerenter={() => onLit(cover ?? null)}
-  onfocus={() => onLit(cover ?? null)}
 >
   <span class="card__cover" class:is-opening={opening} style:border-radius="{HOME.coverRadius}px" style:background={EMPTY_COVER.fill} style:color={EMPTY_COVER.note} data-cover={!!cover}>
     {#if cover}<img class:comes src={cover} alt="" draggable="false" />{:else if cover === null}<StrokeIcon name="note" size={32} strokePx={EMPTY_COVER.strokePx} />{/if}
