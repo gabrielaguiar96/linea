@@ -156,8 +156,9 @@ No `extension-windows`, a prova do fecho exigia um momento sem faixa, e não hou
 frente, com o mesmo vídeo. No log, o Windows teve uma só sessão do navegador o tempo todo, e a posição final é a da aba que ficou
 (9254 ms; a página dizia 9295 ms).
 
-- Duas abas com o mesmo vídeo, a menos de 5 s uma da outra (`BROWSER_MAX_SKEW_MS`), são a mesma música para o app: a passagem leva
-  uns 95 ms (Linux). A mais de 5 s, a faixa sai e volta quando o sistema muda de aba, uns 0,8 s depois.
+- Duas abas com o mesmo vídeo, a menos de 5 s uma da outra (`BROWSER_MAX_SKEW_MS`), são a mesma música para o app: a passagem levava
+  uns 95 ms (Linux). Com as duas tocando, porém, a letra trocava de uma para a outra duas vezes por segundo, e o tempo ia e voltava
+  4 s. Agora fica com a mais próxima do relógio do sistema (`two_tabs_with_the_same_video_never_take_turns`). A mais de 5 s, a faixa sai e volta quando o sistema muda de aba, uns 0,8 s depois.
 - **Uma sessão que acaba não volta** com a renovação do leitor do Windows (`RENEW_MS`): em toda a suíte, 24 sessões saíram da lista
   do sistema e as 24 foram dadas por acabadas 1 s depois. A regra está em `a_session_that_ended_between_two_managers_is_never_back`,
   e a suíte agora espera 5 s de silêncio depois da última aba e do navegador fechado.

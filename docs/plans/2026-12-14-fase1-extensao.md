@@ -148,7 +148,7 @@ Vale o texto da própria Task 5. Onde as Global Constraints falam da faixa colad
     - **metadado do vídeo certo:** depois de a aba trocar de `videoId`, um relatório cujo `sessionTitle` ainda é o do vídeo anterior daquela aba não casa, até o título mudar. O `BrowserCell` guarda, por aba, o último par (`videoId`, `sessionTitle`). Custo aceito: um vídeo novo com o mesmo título do anterior na mesma aba não enriquece. A Task 1, Step 5, mede quanto o `mediaSession` atrasa na navegação SPA;
     - **mesmo estado:** `playing` igual ao do sistema, salvo durante anúncio (ver abaixo);
     - **posição plausível:** as duas posições extrapoladas para `now_ms` diferem em ≤ `BROWSER_MAX_SKEW_MS = 5_000`, salvo durante anúncio.
-  - **Mais de um:** entre vários que casam (duas abas), vale o de `position_at_ms` mais recente. Desempate por `tab_id` menor, para a escolha ser determinística.
+  - **Mais de um:** entre vários que casam (duas abas), vale o de `position_at_ms` mais recente. Desempate por `tab_id` menor, para a escolha ser determinística. **Mudou em 2026-12-25:** vale a aba mais próxima do relógio do sistema, e a que já era seguida só perde o lugar para outra 1 s mais próxima. Pela última palavra, duas abas tocando o mesmo vídeo a menos de 5 s revezavam-se duas vezes por segundo, e a letra ia e voltava 4 s (medido).
   - **O que o relatório troca no `NowPlaying` do sistema:**
     - `video_id`;
     - `position_ms` e `position_at_ms` (o `currentTime` do `<video>`, lido no `Date.now()` do navegador, o mesmo relógio de parede da máquina);

@@ -305,6 +305,21 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     expect(seen.at(-1)!.browser!.tabs).toBe(2);
   }, 60_000);
 
+  test("two_tabs_with_the_same_video_never_take_turns", async () => {
+    const { page } = await open(watch.url(ONE.id, ONE));
+    await until("the first", (s) => s.nowPlaying?.videoId === ONE.id);
+    await page.send("Target.createTarget", { url: watch.url(ONE.id, ONE) });
+    await until("the two report", (s) => s.browser?.tabs === 2);
+    // Near enough for either to be what the system shows, and far enough for a turn to be seen.
+    const at = (await state()).positionMs! / 1000 + 3;
+    await page.evaluate(`(document.querySelector("video").currentTime = ${at}, true)`);
+    await Bun.sleep(1_500);
+    const seen = await during(4_000);
+    expect(new Set(seen.map((s) => s.browser!.tabs))).toEqual(new Set([2]));
+    expect(new Set(seen.map((s) => s.browser!.matchedTab)).size).toBe(1);
+    expect(seen.filter((s, i) => i > 0 && s.positionMs! < seen[i - 1].positionMs! - 250)).toEqual([]);
+  }, 60_000);
+
   test("the_player_owns_the_clock_and_the_extension_is_ignored", async () => {
     const page = startYtmusicFake(Number(new URL(process.env.LINEA_YTMUSIC_URL!).port), {}, process.env.LINEA_INNERTUBE_URL!);
     try {
@@ -518,7 +533,7 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     // Of two that play, the browser chooses which one the system hears of.
     await page.evaluate("(document.querySelector('video').pause(), true)");
     await page.send("Target.createTarget", { url: watch.url(ONE.id, ONE) });
-    const second = (await until("they are on the second tab", (s) => s.browser?.attached === true && s.browser.matchedTab !== first, 8_000)).browser!.matchedTab!;
+    const second = (await until("they are on the second tab", (s) => s.browser?.attached === true && s.browser.matchedTab !== null && s.browser.matchedTab !== first, 8_000)).browser!.matchedTab!;
     const close = (tab: number) => browser!.worker.evaluate(`chrome.tabs.remove(${tab}).then(() => true)`);
     // The one under it has the same video and is in front as soon as this one goes: the lyrics may go straight from one to the
     // other, with no moment off the video.

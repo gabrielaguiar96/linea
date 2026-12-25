@@ -54,7 +54,7 @@ fn told(reports: Vec<BrowserReport>, now_ms: u64) -> Enriched {
 fn told_of(np: NowPlaying, reports: Vec<BrowserReport>, now_ms: u64) -> Enriched {
     let cell = BrowserCell::default();
     reports.into_iter().for_each(|report| cell.accept(report));
-    enrich(Some(np), &cell.fresh(now_ms), now_ms)
+    enrich(Some(np), &cell.fresh(now_ms), None, now_ms)
 }
 fn untouched(enriched: Enriched) {
     assert_eq!(enriched, Enriched { now_playing: Some(system()), matched: None });
@@ -90,7 +90,7 @@ fn a_report_for_another_song_does_nothing() {
 fn no_system_track_no_effect() {
     let cell = BrowserCell::default();
     cell.accept(report(7));
-    assert_eq!(enrich(None, &cell.fresh(NOW), NOW), Enriched { now_playing: None, matched: None });
+    assert_eq!(enrich(None, &cell.fresh(NOW), None, NOW), Enriched { now_playing: None, matched: None });
 }
 
 #[test]
@@ -146,11 +146,40 @@ fn only_the_matching_tab_enriches() {
     assert_eq!(told(vec![report(7), other], NOW + 1).matched.map(|r| r.tab_id), Some(7));
 }
 
+/// The same video in two tabs, both playing: the system is at 60 s.
 #[test]
-fn two_matching_tabs_pick_the_freshest() {
-    let newer = BrowserReport { position_at_ms: NOW + 10, ..report(9) };
-    assert_eq!(told(vec![report(7), newer.clone()], NOW + 10).matched.map(|r| r.tab_id), Some(9));
-    assert_eq!(told(vec![report(9), report(7)], NOW).matched.map(|r| r.tab_id), Some(7), "as new as each other: the lower tab");
+fn of_two_tabs_with_the_video_the_nearest_to_the_systems_clock_has_it() {
+    let far = BrowserReport { position_ms: 64_300, position_at_ms: NOW + 10, ..report(3) };
+    assert_eq!(told(vec![report(7), far], NOW + 10).matched.map(|r| r.tab_id), Some(7), "though the other spoke last");
+    assert_eq!(told(vec![report(9), report(7)], NOW).matched.map(|r| r.tab_id), Some(7), "as near as each other: the lower tab");
+}
+
+#[test]
+fn two_tabs_with_the_video_never_take_turns() {
+    for (apart_ms, why) in [(4_300, "far apart"), (300, "nearly together")] {
+        let (mut ahead, cell) = (Ahead::default(), BrowserCell::default());
+        let at = |tab_id, after_ms: u64, from_ms| BrowserReport { position_ms: from_ms + after_ms, position_at_ms: NOW + after_ms, ..report(tab_id) };
+        let mut tabs = vec![];
+        for turn in 0..6 {
+            let after_ms = turn * 250;
+            cell.accept(if turn % 2 == 0 { at(7, after_ms, 60_300) } else { at(3, after_ms, 60_000 + apart_ms) });
+            tabs.push(ahead.settle(Some(system()), &cell.fresh(NOW + after_ms), NOW + after_ms).matched.map(|r| r.tab_id));
+        }
+        assert_eq!(tabs, [Some(7); 6], "{why}");
+    }
+}
+
+#[test]
+fn the_lyrics_go_to_the_other_tab_once_the_system_does() {
+    let (mut ahead, cell) = (Ahead::default(), BrowserCell::default());
+    [report(7), BrowserReport { position_ms: 64_300, ..report(3) }].into_iter().for_each(|report| cell.accept(report));
+    let mut on = |np| ahead.settle(Some(np), &cell.fresh(NOW + 800), NOW + 800).matched.map(|r| r.tab_id);
+    assert_eq!(on(system()), Some(7));
+    // Neither tab has a word newer than the change, for as long as one is waited for.
+    let other = NowPlaying { position_ms: 64_000, ..system() };
+    on(other.clone());
+    [7, 3].map(|tab| BrowserReport { position_ms: if tab == 7 { 61_200 } else { 65_200 }, position_at_ms: NOW + 900, ..report(tab) }).into_iter().for_each(|report| cell.accept(report));
+    assert_eq!(ahead.settle(Some(other), &cell.fresh(NOW + 900), NOW + 900).matched.map(|r| r.tab_id), Some(3));
 }
 
 #[test]
