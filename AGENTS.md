@@ -12,6 +12,10 @@ person wrote for the video, only correct their timing.
   (`fetch/`), decoding (`audio/`), the speech server (`asr/`) and one session per track (`session/`).
   A track's audio has two suppliers at once, yt-dlp and the page that plays it (`page.rs`, the contract
   with the page's driver); each part is whoever's brings it first (`session/supply.rs`).
+- `crates/linea-translate/`: the lyrics' lines in the person's language, by models on their machine: the table of engines
+  (`route.rs`), what is downloaded (`provision.rs`), the two engines and one session per track (`session.rs`).
+- `crates/linea-runtime/`: what the speech and the translation servers share: verified downloads, a start on first use, the
+  choice of Vulkan or CPU, a resident server and whose turn it is (`accelerator.rs`).
 - `src-tauri/`: the Tauri 2 app that wires the core to the UI.
 - `src/`: the Svelte 5 UI.
 - `extension/`: the browser's extension (MV3, plain JavaScript, no build). See "The browser's extension".
@@ -391,6 +395,27 @@ One model and one runtime, everywhere (decided 2026-12-07):
 - **Runtime:** CrispASR v0.8.57 (MIT), a resident local server. Linux and Windows use the pinned release
   builds (Vulkan or CPU, by the capability rule in `asr/mod.rs`); the Mac uses the Metal build from
   `scripts/macos/build-crispasr.sh`.
+
+## Translation runtime
+
+Local, with no server (spec 4.6). The crate is ready and tested; the app does not use it yet (plan 6, Tasks 4 to 8).
+- **One table says which engine** (`crates/linea-translate/src/route.rs`): into Portuguese, English and Spanish go to Opus-MT and
+  all else to Qwen; into English, all to Qwen. Lyrics in the person's language already are not translated.
+- **Opus-MT** (`opus-mt-tc-big-en-pt`, `opus-mt-tc-big-itc-itc`, CC-BY-4.0, ~200 MB each): CTranslate2 in int8, inside the
+  process, on the CPU. Both take `>>pob<<`, or they write the Portuguese of Portugal. `scripts/translate/convert-opus.sh`
+  makes the two archives, the same bytes every time; the app downloads them from the repository's release `translate-models-1`.
+- **Qwen3 4B Instruct 2507** (Q4_K_M, 2.5 GB, Apache-2.0): the official `llama-server` of llama.cpp b13368, resident. On Linux and
+  Windows it takes the build that `backend.json` names, one choice for it and for the speech server; the Mac's is Metal.
+- **Everything is pinned** by revision and sha256 (`provision.rs`) and downloaded on first use to `$LINEA_CACHE_DIR`.
+- **The sync goes first**: a chunk of audio that waits is served before the next batch of lines (`linea_runtime::Accelerator`).
+- **On Windows every program of the workspace has the C++ runtime inside it** (`.cargo/config.toml`), as CTranslate2 asks.
+- `translate_gate` translates files as the app would, and measures it:
+  ```sh
+  cargo build --release -p linea-translate --example translate_gate
+  LINEA_CACHE_DIR=<dir> target/release/examples/translate_gate [--target en] crates/linea-translate/examples/lyrics/ko.txt
+  ```
+  `translate-gate.yml` runs it on the three systems with made-up lyrics; no real song's go to git or the CI. The numbers are in
+  `docs/spikes/sync-gate/results/translation.md`. On a person's Mac, only when they choose to: `scripts/translate/measure-mac.sh`.
 
 ## Rules
 
