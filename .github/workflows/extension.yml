@@ -22,6 +22,8 @@ on:
       - scripts/windows/**
       - Cargo.lock
       - .github/workflows/extension.yml
+  push:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -37,7 +39,63 @@ env:
   LINEA_YTMUSIC_URL: http://127.0.0.1:17915
 
 jobs:
+  # What the owner sends to the stores (extension/store/), from each push to `main`: no `key`, the app's version.
+  extension-package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile && bun test extension scripts/extension
+      - run: bun scripts/extension/pack.ts target/linea-extension.zip
+      - uses: actions/upload-artifact@v6
+        with:
+          name: linea-extension
+          path: target/linea-extension.zip
+          if-no-files-found: error
+
+  # The real YouTube, only by hand: GitHub's machines get its anti-bot screen, so a red run here measures the address and not
+  # the app. The numbers come from machines with a residential one (AGENTS.md); those of macOS and Windows take their
+  # binaries from the `player` workflow (scripts/youtube-real.ts --extension).
+  extension-youtube:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    env:
+      LINEA_E2E_EXTENSION: "0"
+      LINEA_E2E_YOUTUBE: "1"
+      LINEA_SYNC_OFFLINE: "0"
+      LINEA_E2E_RUNTIME_DIR: ${{ github.workspace }}/linea-runtime
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev xvfb dbus dbus-x11 curl openbox x11-utils ffmpeg
+        timeout-minutes: 15
+      - run: bun install --frozen-lockfile && bun run build
+      - run: cargo build -p linea --features control,tauri/custom-protocol && cargo build -p linea-sync --example transcribe
+      - run: echo "CHROME=$(sh scripts/extension/chrome-for-testing.sh "$RUNNER_TEMP/chrome" | tail -1)" >> "$GITHUB_ENV"
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: The extension on the real YouTube (Xvfb, no audio)
+        timeout-minutes: 30
+        env:
+          LINEA_HEADLESS_WM: "1"
+          LINEA_E2E_SHOTS: youtube-shots
+        # The workflow's own are the local fakes'.
+        run: env -u LINEA_LRCLIB_URL -u LINEA_NETEASE_URL -u LINEA_INNERTUBE_URL -u LINEA_YTMUSIC_URL sh scripts/headless/run-linux.sh "bun test tests/e2e/extension-youtube.e2e.test.ts"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: extension-youtube
+          path: |
+            youtube-shots
+            target/e2e-logs
+          if-no-files-found: ignore
+          retention-days: 14
+
   extension-linux:
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -68,6 +126,7 @@ jobs:
   # A CI machine: the app's and the browser's windows may open here (never on a developer's desktop).
   extension-window:
     name: extension-${{ matrix.name }}
+    if: github.event_name != 'push'
     strategy:
       fail-fast: false
       matrix:
