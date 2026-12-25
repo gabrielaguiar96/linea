@@ -83,12 +83,13 @@ export class Run {
   }
 
   /** The command's exit code. In a group of its own, so that a Ctrl-C reaches it through `end` alone; whatever it writes to the
-   *  temporary folder, or downloads with `bun x`, goes with the run. */
-  async run(argv: string[], { cwd, env = {}, quiet = false }: { cwd: string; env?: Record<string, string>; quiet?: boolean }): Promise<{ code: number; said: string }> {
+   *  temporary folder, or downloads with `bun x`, goes with the run. Its stdin is at its end from the start, unless `open`: then it
+   *  ends with this process. */
+  async run(argv: string[], { cwd, env = {}, quiet = false, open = false }: { cwd: string; env?: Record<string, string>; quiet?: boolean; open?: boolean }): Promise<{ code: number; said: string }> {
     if (this.ending) return { code: 1, said: "" };
     // Under a shell that has the run's folder in its name for as long as the command goes: most commands do not (`bun test`), and
     // once this one is killed nothing else would say whose they are.
-    const child = Bun.spawn(["/bin/sh", "-c", '"$@"; exit $?', `${this.work}/run`, ...argv], { cwd, detached: true, env: { ...process.env, TMPDIR: `${join(this.work, "t")}/`, BUN_INSTALL_CACHE_DIR: join(this.work, "bun"), ...env }, stdin: "ignore", stdout: quiet ? "pipe" : "inherit", stderr: "inherit" });
+    const child = Bun.spawn(["/bin/sh", "-c", '"$@"; exit $?', `${this.work}/run`, ...argv], { cwd, detached: true, env: { ...process.env, TMPDIR: `${join(this.work, "t")}/`, BUN_INSTALL_CACHE_DIR: join(this.work, "bun"), ...env }, stdin: open ? "pipe" : "ignore", stdout: quiet ? "pipe" : "inherit", stderr: "inherit" });
     this.children.add(child);
     const said = quiet ? await new Response(child.stdout as ReadableStream).text() : "";
     const code = await child.exited;
