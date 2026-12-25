@@ -9,7 +9,7 @@
   import IdleScreen from "./lib/IdleScreen.svelte";
   import NoLyricsScreen from "./lib/NoLyricsScreen.svelte";
   import Playing from "./lib/Playing.svelte";
-  import { activeLineId } from "./lib/activeLine";
+  import { activeLineId, steadyLineId } from "./lib/activeLine";
   import { artworkDataUrl } from "./lib/artwork";
   import { COMPACT_DEBOUNCE_MS, compactSize, restoreStillValid } from "./lib/autoCompact";
   import { DOCK_DEFAULT_HEIGHT, nextLyricLine } from "./lib/dock";
@@ -152,7 +152,14 @@
   const lines = $derived<LyricLine[]>(fixture ? fixture.lines : view.lines);
   // The surfaces add instrumental rows; the active line is resolved over that same list.
   const displayLines = $derived(instrumentalDisplayLines(lines, { synced, approximateTiming: false, durationMs }));
-  const currentLineId = $derived(fixture ? (synced ? fixture.currentLineId : null) : activeLineId(displayLines, positionMs, offsetMs, synced));
+  /** The line on the screen, for the next one to be told by (`steadyLineId`). */
+  let lit: string | null = null;
+  const currentLineId = $derived.by(() => {
+    if (fixture) return synced ? fixture.currentLineId : null;
+    // Where the person asked to be is no late word of the clock.
+    lit = seekShownAt ? activeLineId(displayLines, positionMs, offsetMs, synced) : steadyLineId(displayLines, lit, positionMs, offsetMs, synced);
+    return lit;
+  });
   // The pill over the lyrics: one rule (`syncPill`, its cue) and one owner, for both surfaces. The
   // gallery holds an ended sync's cue, so its shot never depends on the clock.
   const pill = cuedSyncPill(() => ({ lines, synced, sync }), { hold: fixture !== null });
