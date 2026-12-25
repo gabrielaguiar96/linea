@@ -50,7 +50,7 @@ fn frame(x: f64, y: f64, width: f64, height: f64) -> Frame {
     Frame { x, y, width, height }
 }
 
-const ON: Attach = Attach { on: true, blocked: None, bad_since: None };
+const ON: Attach = Attach { on: true, blocked: None, bad_since: None, settles_at: None };
 
 fn input(report: &BrowserReport) -> Input<'_> {
     Input { matched: Some(report), own: Some(report), lyrics: LyricsStatus::Found, timed: true, players: false, window_hidden: false, at_home: false, wanted: true, supported: true }
@@ -178,6 +178,28 @@ fn an_ad_and_the_full_screen_have_the_video_at_once() {
 }
 
 #[test]
+fn out_of_the_full_screen_it_waits_for_the_browsers_window_to_settle() {
+    let (mut full, there) = (report(), report());
+    geometry_of(&mut full).fullscreen = true;
+    let mut away = report();
+    away.window_focused = false;
+    let left = decide(input(&full), ON, 10_000);
+    // However long it lasted, the wait is from the first word without it.
+    let first = decide(input(&there), decide(input(&full), left, 60_000), 60_100);
+    assert_eq!((first.on, first.blocked), (false, Some(AttachBlocked::Fullscreen)));
+    let then = decide(input(&there), first, 61_099);
+    assert_eq!((then.on, then.blocked), (false, Some(AttachBlocked::Fullscreen)));
+    assert_eq!(decide(input(&there), then, 61_100), ON);
+    // Another reason meanwhile neither ends the wait nor starts it again.
+    let other = decide(input(&away), first, 60_500);
+    assert_eq!(other.blocked, Some(AttachBlocked::Unfocused));
+    assert!(!decide(input(&there), other, 61_099).on && decide(input(&there), other, 61_100).on);
+    // Full again: from the start.
+    let again = decide(input(&there), decide(input(&full), then, 61_099), 61_200);
+    assert!(!decide(input(&there), again, 62_199).on && decide(input(&there), again, 62_200).on);
+}
+
+#[test]
 fn a_page_zoomed_out_does_not_make_a_big_video_small() {
     // 960 × 540 on the screen, 480 × 270 in a page at 200 %.
     let at_200 = |r: &mut BrowserReport| {
@@ -208,7 +230,7 @@ fn a_glitch_is_let_go_by_whatever_the_pace_of_the_reports() {
     assert_eq!(attach, ON);
     attach = decide(input(&bad), attach, 10_200);
     assert!(attach.on && decide(input(&bad), attach, 10_499).on);
-    assert_eq!(decide(input(&bad), attach, 10_500), Attach { on: false, blocked: Some(AttachBlocked::Unfocused), bad_since: None });
+    assert_eq!(decide(input(&bad), attach, 10_500), Attach { blocked: Some(AttachBlocked::Unfocused), ..Attach::default() });
 }
 
 #[test]
