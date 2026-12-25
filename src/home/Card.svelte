@@ -2,6 +2,7 @@
   import { artworkDataUrl } from "../lib/artwork";
   import { t } from "../lib/i18n";
   import { EMPTY_COVER } from "../lib/look";
+  import { nearView } from "../lib/nearView";
   import StrokeIcon from "../lib/StrokeIcon.svelte";
   import { HOME, type HomeItem } from "./home";
 
@@ -14,12 +15,6 @@
 
   let cover = $state<string | null>(null);
   let near = $state(false);
-  let button: HTMLButtonElement;
-  $effect(() => {
-    const watch = new IntersectionObserver((seen) => seen.some((one) => one.isIntersecting) && ((near = true), watch.disconnect()), { rootMargin: "300px" });
-    watch.observe(button);
-    return () => watch.disconnect();
-  });
   $effect(() => {
     if (!near) return;
     let cancelled = false;
@@ -36,7 +31,7 @@
 <button
   class="card"
   type="button"
-  bind:this={button}
+  use:nearView={() => (near = true)}
   aria-label={label}
   aria-busy={opening}
   title={[item.title, item.detail].filter(Boolean).join(" · ")}

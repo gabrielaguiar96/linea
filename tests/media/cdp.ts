@@ -32,6 +32,8 @@ export interface Browser {
   send: <T>(method: string, params?: object) => Promise<T>;
   /** Where it listens (`host:port`), for whoever needs its other targets (an extension's service worker). */
   address: string;
+  /** What it shows now, as a PNG. */
+  picture: () => Promise<Buffer>;
   close: () => Promise<void>;
 }
 
@@ -208,6 +210,7 @@ async function driven(address: string, url: string, script: string | undefined, 
     media,
     send,
     address,
+    picture: async () => Buffer.from((await send<{ data: string }>("Page.captureScreenshot", { format: "png" })).data, "base64"),
     close: async () => {
       page.close();
       await quit();

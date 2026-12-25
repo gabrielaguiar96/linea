@@ -22,3 +22,11 @@ export const THUMB_COLUMN = THUMB.song.width;
 export function pictureKind(url: string | null | undefined): ResultKind {
   return /=w(\d+)-h\1(?!\d)/.test(url ?? "") ? "song" : "video";
 }
+
+/** The side a row asks a song's art at: one YouTube Music gives, and enough for the 56 px square on a double-density screen. */
+const ROW_ART_PX = 120;
+
+/** The picture a row asks for: a song's art at the row's own size (the item has it at up to 544 px), any other as it is. */
+export function rowPicture(url: string | null | undefined): string | null {
+  return url?.replace(/=w(\d+)-h\1(?!\d)/, `=w${ROW_ART_PX}-h${ROW_ART_PX}`) ?? null;
+}
