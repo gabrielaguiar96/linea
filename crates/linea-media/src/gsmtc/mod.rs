@@ -152,29 +152,44 @@ pub(crate) fn read_sessions<S: SessionRead>(sessions: &[S], presence: &mut Prese
     tracks
 }
 
-/// One poll of the GSMTC reader: the manager (`cached`, asked for with `manager` when there is
-/// none), its listing (`sessions`), then each session. A listing that gets no answer, and a manager
+/// How long one manager is read. Its sessions are copies that its process keeps by the system's events, and one that misses
+/// an event stays as it was until the next change: a song that plays reads as stopped, or with no length. Measured on
+/// Windows 11, 8 readers of each kind over the same 73 openings of a browser: held for good, 18 of 584 times one was still
+/// wrong 2.6 s on, and another manager in the same process was right in all 18; renewed every 2 s, none. A request takes
+/// 14 ms: too much for every poll.
+pub(crate) const RENEW_MS: u64 = 2_000;
+
+/// The manager in use, and since when (unix ms).
+pub(crate) struct Held<M> {
+    manager: M,
+    since: u64,
+}
+
+/// One poll of the GSMTC reader: the manager (`held`, asked for with `manager` when there is none or it is
+/// [`RENEW_MS`] old; one that does not come leaves the held one in its place, and is asked for again at the next poll), its
+/// listing (`sessions`), then each session. A listing that gets no answer, and a manager
 /// that does not come after a listing that named players, are the listing with no answer (the rule
 /// and limit of [`Presence`]); the next poll asks for a fresh manager. With no manager and no
 /// listing yet, the source cannot be read (`Err`: nothing is held).
 pub(crate) fn poll<M, S: SessionRead, E: std::fmt::Display>(
-    cached: &mut Option<M>,
+    held: &mut Option<Held<M>>,
     manager: impl FnOnce() -> Result<M, E>,
     sessions: impl FnOnce(&M) -> Result<Vec<S>, E>,
     presence: &mut Presence,
     now_ms: impl Fn() -> u64,
 ) -> Result<Vec<NowPlaying>, String> {
-    if cached.is_none() {
+    if held.as_ref().is_none_or(|held| now_ms().abs_diff(held.since) >= RENEW_MS) {
         match manager() {
-            Ok(fresh) => *cached = Some(fresh),
+            Ok(manager) => *held = Some(Held { manager, since: now_ms() }),
+            Err(error) if held.is_some() => tracing::debug!(%error, "no other gsmtc manager: the one held is read on"),
             Err(error) if presence.has_players() => return Ok(presence.unlisted(error, now_ms())),
             Err(error) => return Err(error.to_string()),
         }
     }
-    match sessions(cached.as_ref().expect("set above")) {
+    match sessions(&held.as_ref().expect("set above").manager) {
         Ok(sessions) => Ok(read_sessions(&sessions, presence, now_ms)),
         Err(error) => {
-            *cached = None;
+            *held = None;
             Ok(presence.unlisted(error, now_ms()))
         }
     }

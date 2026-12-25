@@ -104,7 +104,7 @@ fn act_targets_the_session_playing_the_current_track() {
 
 /// Sessions for `read_sessions` and `poll`: an app id (or none) and a read (or no answer).
 mod presence {
-    use super::super::{poll, read_sessions, SessionRead};
+    use super::super::{poll, read_sessions, Held, SessionRead, RENEW_MS};
     use crate::presence::Presence;
     use crate::{Latest, EMPTY_GRACE_MS, QUIET_LIMIT_MS};
     use linea_core::playback::NowPlaying;
@@ -278,7 +278,7 @@ mod presence {
     #[test]
     fn a_listing_or_a_manager_with_no_answer_after_a_listing_keeps_the_last_list() {
         let mut presence = Presence::new("gsmtc session");
-        let mut cached: Option<()> = None;
+        let mut cached: Option<Held<()>> = None;
         let listing = |list: Result<Vec<Fake>, &'static str>| move |_: &()| list;
         let read = poll(&mut cached, || Ok::<_, &str>(()), listing(Ok(vec![answers("Spotify.exe", "Song", true)])), &mut presence, || 1_000);
         assert_eq!(titles(&read.unwrap()), ["Song"]);
@@ -287,7 +287,25 @@ mod presence {
         assert!(cached.is_none(), "a fresh manager next time");
         let read = poll(&mut cached, || Err::<(), _>("no manager"), listing(Ok(Vec::new())), &mut presence, || 1_500);
         assert_eq!(titles(&read.unwrap()), ["Song"], "the manager that does not come, after a listing");
-        let read = poll(&mut None::<()>, || Err::<(), _>("no manager"), listing(Ok(Vec::new())), &mut Presence::new("gsmtc session"), || 1_500);
+        let read = poll(&mut None::<Held<()>>, || Err::<(), _>("no manager"), listing(Ok(Vec::new())), &mut Presence::new("gsmtc session"), || 1_500);
         assert_eq!(read.unwrap_err(), "no manager", "before any listing: an error");
+    }
+
+    /// A manager may miss a change for good: another is asked for every [`RENEW_MS`], and the one held stays until it comes.
+    #[test]
+    fn a_manager_that_missed_a_change_is_not_kept() {
+        let mut presence = Presence::new("gsmtc session");
+        let mut cached: Option<Held<bool>> = None;
+        let mut playing = |manager: Result<bool, &'static str>, at: u64| {
+            let read = poll(&mut cached, || manager, |playing: &bool| Ok(vec![answers("chrome", "Song", *playing)]), &mut presence, || at);
+            read.unwrap()[0].playing
+        };
+        assert!(!playing(Ok(false), 1_000), "the first one never hears that it plays");
+        assert!(!playing(Ok(true), 1_000 + RENEW_MS - 1), "held until then");
+        assert!(!playing(Err("RPC_S_SERVER_UNAVAILABLE"), 1_000 + RENEW_MS), "no other one came: the one held still answers");
+        assert!(playing(Ok(true), 1_250 + RENEW_MS), "asked again at the next poll");
+        assert!(playing(Ok(false), 1_250 + 2 * RENEW_MS - 1), "and held from then on");
+        assert!(!playing(Ok(false), 1_250 + 2 * RENEW_MS));
+        assert!(playing(Ok(true), 500), "a clock put back renews it too");
     }
 }
