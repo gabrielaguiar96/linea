@@ -73,13 +73,17 @@ const LATE_LRC = SUNG.map((line, i) => `${stamp(heardAt(i) + 3_000)}${line}`).jo
 const offTheVoice = (s: State) => Math.max(...s.lyrics.document!.lines.map((line, i) => Math.abs((line.timestampMs ?? Number.POSITIVE_INFINITY) - heardAt(i))));
 const LRC = Array.from({ length: 200 }, (_, i) => `[${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}.00] line ${i + 1}`).join("\n");
 
-/** The app's state once it is `wanted`, looked at every 50 ms; what it was last, if it never is. */
+let browser: ExtBrowser | undefined;
+/** What the browser's own page says it plays: the system may say otherwise. */
+const itsPage = () => browser?.page.evaluate<string>("((v) => v ? JSON.stringify([v.paused ? 'paused' : 'playing', v.currentTime, v.duration, v.readyState, navigator.mediaSession.playbackState]) : 'no video')(document.querySelector('video'))").catch(String);
+
+/** The app's state once it is `wanted`, looked at every 50 ms; what it was last, if it never is, and what the page was. */
 async function until(what: string, wanted: (s: State) => boolean, limitMs = 10_000): Promise<State> {
   const deadline = Date.now() + limitMs;
   for (;;) {
     const now = await state();
     if (wanted(now)) return now;
-    if (Date.now() > deadline) throw new Error(`not in ${limitMs} ms: ${what}; the last: ${JSON.stringify({ ...now, lyrics: now.lyrics.status })}`);
+    if (Date.now() > deadline) throw new Error(`not in ${limitMs} ms: ${what}; the last: ${JSON.stringify({ ...now, lyrics: now.lyrics.status })}; the page: ${await itsPage()}`);
     await Bun.sleep(50);
   }
 }
@@ -138,7 +142,6 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
   let watch: WatchFake;
   let lyrics: ReturnType<typeof startLrclibFake>;
   let music: YouTubeFake;
-  let browser: ExtBrowser | undefined;
   const open = async (url: string) => (browser = await launchWithExtension(EXTENSION, url, { fake: watch, size: [...OPENS] }));
 
   beforeAll(async () => {
@@ -169,7 +172,8 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
 
   test("the_extension_enriches_the_browser_track", async () => {
     const { page } = await open(watch.url(ONE.id, ONE));
-    const now = await until("the track has its video's id and its lyrics", (s) => s.nowPlaying?.videoId === ONE.id && s.lyrics.status === "found");
+    // The first browser of the run: what it reads from the disk is not in memory yet (cdp.ts).
+    const now = await until("the track has its video's id and its lyrics", (s) => s.nowPlaying?.videoId === ONE.id && s.lyrics.status === "found", 40_000);
     expect(now.nowPlaying).toMatchObject({ title: ONE.title, artist: ONE.artist, playing: true });
     // The system is still who says what plays.
     expect(now.nowPlaying!.source).not.toStartWith("linea:");
@@ -256,7 +260,8 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     await open(watch.url(SEVEN.id, SEVEN));
     const known = await until("the video is known", (s) => s.nowPlaying?.videoId === SEVEN.id);
     const synced = known.lyrics.sync?.status === "corrected" ? known : await until("the sync has the video's audio", (s) => s.lyrics.sync?.status === "corrected", 5_000);
-    expect(synced.lyrics.origin).toBe("lrclib");
+    // Kept from the browser before, when the system gave both the same length: the cache's key has it.
+    expect(["lrclib", "cache"]).toContain(synced.lyrics.origin!);
     expect(offTheVoice(synced)).toBeLessThanOrEqual(300);
   }, 90_000);
 
@@ -363,8 +368,13 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
   }, 60_000);
 
   // --- The lyrics on the video ---
-  const prefers = async (attachToVideo: boolean) =>
-    expect(await browser!.worker.evaluate(`ask("preferences", { attachToVideo: ${attachToVideo} })`)).toEqual({ attachToVideo });
+  /** Asked until the app answers, as the extension's page does (options.js): a machine that stands still for a second loses one. */
+  const prefers = async (attachToVideo: boolean) => {
+    const ask = () => browser!.worker.evaluate(`ask("preferences", { attachToVideo: ${attachToVideo} })`);
+    let answer = await ask();
+    for (const deadline = Date.now() + 10_000; answer === null && Date.now() < deadline; answer = await ask()) await Bun.sleep(200);
+    expect(answer).toEqual({ attachToVideo });
+  };
   /** The song in its tab, its lyrics found and the window at rest away from the video. */
   const openAtHome = async (options: Parameters<WatchFake["url"]>[1] = {}) => {
     await open(watch.url(ONE.id, { ...ONE, ...options }));
