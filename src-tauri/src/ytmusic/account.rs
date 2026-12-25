@@ -11,7 +11,7 @@ use tauri::{AppHandle, Emitter, LogicalPosition, Manager, PhysicalPosition, Phys
 
 use super::forget::{forget, Theirs};
 use super::place::{bounds, Bounds, Rect};
-use super::{home, Order, Worker, AWAY_X, FIRST_SIZE};
+use super::{home, Order, Worker, AWAY_X};
 use crate::app_state::AppContext;
 use crate::player::window::Links;
 
@@ -23,6 +23,8 @@ pub const SIGN_IN_EVENT: &str = "linea://music-sign-in";
 const LEAVING: &str = "music-sign-out";
 /// The label of the sheet's webview, with its number: a prefix no capability names.
 const LABEL: &str = "music-sign-in-";
+/// What its webviews have out of sight: nobody sees it.
+const SIZE_AWAY: PhysicalSize<u32> = PhysicalSize::new(480, 270);
 /// Google's page takes 2.4 to 14.6 s to come (measured).
 const COMES: Duration = Duration::from_secs(30);
 
@@ -323,7 +325,7 @@ impl Worker {
             None => builder,
         };
         let builder = self.site.storage.give(builder);
-        let webview = window.add_child(builder, LogicalPosition::new(AWAY_X, 0.0), FIRST_SIZE)?;
+        let webview = window.add_child(builder, LogicalPosition::new(AWAY_X, 0.0), SIZE_AWAY)?;
         #[cfg(not(target_os = "macos"))]
         self.app.state::<Links>().watch(&webview);
         #[cfg(target_os = "linux")]
@@ -361,7 +363,7 @@ impl Worker {
             let window = self.app.get_window("main").ok_or("no window")?;
             let nothing = Url::parse("about:blank").map_err(|error| error.to_string())?;
             let builder = self.site.storage.give(WebviewBuilder::new(LEAVING, WebviewUrl::External(nothing)).focused(false));
-            let webview = window.add_child(builder, LogicalPosition::new(AWAY_X, 0.0), FIRST_SIZE).map_err(|error| error.to_string())?;
+            let webview = window.add_child(builder, LogicalPosition::new(AWAY_X, 0.0), SIZE_AWAY).map_err(|error| error.to_string())?;
             let went = forget(&webview, theirs(&self.site.origin)).await;
             let _ = webview.close();
             went

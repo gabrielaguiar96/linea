@@ -1,9 +1,9 @@
 //! What the engine does with each thing that happens: an order from the player, a document of the page, one of its
 //! answers, the passing of time. Pure: the webview and the player are the other side of [`Effect`] (`mod.rs`).
 use linea_core::player::{PlayerCommand, PlayerReport, ReportedState, Wants};
-use tauri::Url;
+use tauri::{PhysicalSize, Url};
 
-use super::place::{place, Bounds, Kept};
+use super::place::{bounds, place, Bounds, Kept, Rect};
 use super::reading::{Failure, Reader, Snapshot};
 
 /// The page is read this often.
@@ -21,6 +21,8 @@ const NOT_OURS: u32 = 12;
 const QUIET: u32 = 4;
 /// How long a silent page has to wake up, once it is needed (5 s): it is opened anew after that.
 const WAKES: u32 = 20;
+/// A clip this long in one place has that size: from one form to another its place passes by many.
+const AT_REST_MS: u64 = 1_000;
 /// Two ticks this far apart: the computer slept in between, and the page with it.
 const SLEPT_MS: u64 = 2_000;
 /// How many documents in a row the page may go through with no music in between: it comes up with one, and is given its
@@ -89,6 +91,8 @@ pub enum Effect {
     Tell(String),
     /// Move the page there; `None` is out of sight.
     Move(Option<Bounds>),
+    /// The size it has out of sight, from now on.
+    Stays(PhysicalSize<u32>),
     /// An address that is not the page's: the person's browser opens it.
     Browse(Url),
     Ready(u64),
@@ -259,6 +263,13 @@ pub struct Driver {
     /// so the clip does not show there for the moment an ad's end takes to be read.
     clip: bool,
     at: Option<Bounds>,
+    /// The clip's last place, or one no smaller while there was none. YouTube chooses the picture of a song by the size
+    /// the page has as it is loaded, mostly out of sight, and hardly changes it afterwards: this is the one owner of it.
+    clip_at: Rect,
+    /// That, as it was last said ([`Effect::Stays`]).
+    stays: Option<PhysicalSize<u32>>,
+    /// The clip's place now, and since when.
+    clip_now: Option<(Rect, u64)>,
     /// The documents it has gone through since a song last played for good, or was last asked for.
     documents: u32,
     /// Since then it was already given one more chance on its own: another page for one that hung or died, or the same
@@ -283,8 +294,8 @@ fn awaited(now: Now) -> bool {
 }
 
 impl Driver {
-    /// For the page of `origin` (`https://music.youtube.com`).
-    pub fn new(origin: &str, radius: u32) -> Self {
+    /// For the page of `origin` (`https://music.youtube.com`), whose clip goes to no bigger a place than `first`, the first time.
+    pub fn new(origin: &str, radius: u32, first: Rect) -> Self {
         Driver {
             origin: origin.into(),
             radius,
@@ -301,6 +312,9 @@ impl Driver {
             kept: None,
             clip: true,
             at: None,
+            clip_at: first,
+            stays: None,
+            clip_now: None,
             documents: 0,
             retried: false,
             adrift: false,
@@ -344,10 +358,14 @@ impl Driver {
         if std::mem::replace(&mut self.orders, now.wants.orders) != now.wants.orders {
             self.forgive();
         }
+        if let Some((rect, _)) = self.clip_now.take_if(|(_, since)| now.ms.saturating_sub(*since) >= AT_REST_MS) {
+            self.clip_at = rect;
+        }
         match event {
             Event::Command(command) => self.command(command, now, &mut fx),
             Event::Place(kept) => {
                 self.kept = kept;
+                self.clip_now = kept.filter(|kept| kept.clip && bounds(kept.rect, now.scale).is_some()).map(|kept| (kept.rect, now.ms));
                 if let Some(Kept { clip, .. }) = kept {
                     if clip != std::mem::replace(&mut self.clip, clip) && matches!(self.page, Page::Ready | Page::Asleep | Page::Called) {
                         fx.push(self.only());
@@ -395,6 +413,12 @@ impl Driver {
             self.at = at;
             // First: the cover is back in the video's place before the page is told of another song.
             fx.insert(0, Effect::Move(at));
+        }
+        // Before that: out of sight is at this size, and so is the page that opens.
+        let stays = bounds(self.clip_at, now.scale).map(|at| PhysicalSize::new(at.width, at.height));
+        if let Some(size) = stays.filter(|_| stays != self.stays) {
+            self.stays = stays;
+            fx.insert(0, Effect::Stays(size));
         }
         self.listens = match self.page {
             Page::None | Page::Asleep => false,
@@ -673,7 +697,6 @@ impl Driver {
 
 #[cfg(test)]
 mod tests {
-    use super::super::place::Rect;
     use super::super::reading::tests::snapshot;
     use super::super::reading::{Again, Song};
     use super::*;
@@ -690,7 +713,9 @@ mod tests {
 
     impl Rig {
         fn new() -> Self {
-            Rig { driver: Driver::new(ORIGIN, 10), now: Now { ms: 0, wall_ms: 0, wants: Wants { shown: true, ..Wants::default() }, waited: false, scale: 1.0 } }
+            let mut rig = Rig { driver: Driver::new(ORIGIN, 10, RECT), now: Now { ms: 0, wall_ms: 0, wants: Wants { shown: true, ..Wants::default() }, waited: false, scale: 1.0 } };
+            assert_eq!(rig.on(Event::Rescaled), [Effect::Stays(PhysicalSize::new(480, 270))]);
+            rig
         }
         /// The page open and ready, with nothing asked of it.
         fn ready() -> Self {
@@ -859,6 +884,37 @@ mod tests {
         assert_eq!(rig.command(load(8)), [Effect::Move(None), tell(r#"load("lineaplay01", true, 1500, 8)"#)]);
         let mut rig = Rig::playing();
         assert_eq!(rig.command(PlayerCommand::Stop)[0], Effect::Move(None));
+    }
+
+    /// YouTube takes the picture of a song from the size the page has as it is loaded.
+    #[test]
+    fn the_page_is_never_smaller_than_the_clip_will_be_as_a_song_is_loaded() {
+        let first = Rect { x: 0.0, y: 0.0, width: 960.0, height: 530.0 };
+        let clip = |width: f64, height: f64| Event::Place(Some(Kept { rect: Rect { width, height, ..RECT }, clip: true }));
+        let stays = |width, height| Effect::Stays(PhysicalSize::new(width, height));
+        for (scale, px) in [(1.0, 1), (2.0, 2)] {
+            let mut rig = Rig::new();
+            rig.driver = Driver::new(ORIGIN, 10, first);
+            rig.now.scale = scale;
+            // The first song: the page opens at that size, whatever asks for it.
+            assert_eq!(rig.awaited(1), [stays(960 * px, 530 * px), Effect::Open]);
+            // The clip has a place before its first frame; the next song is loaded at it, wherever the page is by then.
+            assert_eq!(rig.on(clip(1228.0, 691.0)), []);
+            rig.now.ms += AT_REST_MS;
+            // On the way to one column it is smaller and smaller, and then it has no place.
+            assert_eq!(rig.on(clip(900.0, 506.0)), [stays(1228 * px, 691 * px)]);
+            rig.now.ms += AT_REST_MS - 1;
+            assert_eq!(rig.on(clip(582.0, 327.0)), []);
+            rig.now.ms += AT_REST_MS - 1;
+            // Neither the bar nor a cover, an ad's place, nor a window that has no size, makes it smaller.
+            assert_eq!(rig.on(Event::Place(None)), []);
+            assert_eq!(rig.on(Event::Place(Some(COVER))), []);
+            assert_eq!(rig.on(clip(0.0, 0.0)), []);
+            rig.now.ms += AT_REST_MS;
+            // To a monitor of another scale.
+            rig.now.scale = 3.0 - scale;
+            assert_eq!(rig.on(Event::Rescaled), [stays(1228 * (3 - px), 691 * (3 - px))]);
+        }
     }
 
     #[test]

@@ -197,6 +197,63 @@ describe.if(process.env.LINEA_E2E_YTMUSIC === "1")("the YouTube Music page, in t
     await showTheClip();
   }, TEST_LIMIT);
 
+  // YouTube chooses the picture by the size the page has then.
+  test("a_song_is_loaded_with_the_page_at_the_size_of_its_clip_wherever_the_page_is", async () => {
+    await reset();
+    await play("lineaplong1");
+    await showTheClip();
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    expect(await screenIs("youtube", 960, 530)).toBe(true);
+    const large = async () => {
+      await ctlOk("window", "--size", "1280x780");
+      expect(await until(async () => (await inPlace()) && (await place())!.box.width > 640)).toBe(true);
+      await Bun.sleep(1_200); // the size of the clip is the one it rests at
+    };
+    await large();
+    const { width, height } = (await place())!.box;
+    const loaded = async (id: string) => {
+      expect(await playerIs("playing", id)).toBe(true);
+      const size = (await page<number[]>(`window.ytmusicFake.calls.findLast((call) => call.videoId === "${id}").size`)).value;
+      expect([id, Math.abs(size[0] - width) <= 1, Math.abs(size[1] - height) <= 1, size]).toEqual([id, true, true, size]);
+    };
+    // Out of sight until its first frame, as every song is.
+    await add("lineaplay01");
+    await ctlOk("player", "play", "1");
+    await loaded("lineaplay01");
+    await ctlOk("click", "[data-action=dock]");
+    expect(await until(async () => (await surface()) === "bar" && (await outOfSight()))).toBe(true);
+    await ctlOk("player", "play", "0");
+    await loaded("lineaplong1");
+    // In a page that comes anew too.
+    await noPage();
+    await ctlOk("player", "play", "1");
+    await loaded("lineaplay01");
+    await ctlOk("click", "[data-action=expand]");
+    expect(await until(async () => (await surface()) === "youtube" && (await settled()))).toBe(true);
+    // An ad's place in one column is smaller, and no clip's.
+    await ctlOk("click", "[data-action=oneColumn]");
+    expect(await until(async () => (await surface()) === "column" && (await settled()))).toBe(true);
+    await add("lineaadlong");
+    await ctlOk("player", "play", "2");
+    expect(await until(async () => (await evaluate("String(!!document.querySelector('[data-ad-place]'))")) === "true" && !(await outOfSight()))).toBe(true);
+    expect((await page("1")).at.width).toBeLessThan(width - 1);
+    await ctlOk("player", "play", "0");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    await ctlOk("player", "play", "1");
+    await loaded("lineaplay01");
+    // From a song to its clip.
+    await add("lineaplong1", "song", "lineaplay01");
+    await ctlOk("player", "play", "3");
+    expect(await playerIs("playing")).toBe(true);
+    if ((await state()).nowPlaying?.videoId === "lineaplay01") await ctlOk("click", "[data-view=music]");
+    expect(await playerIs("playing", "lineaplong1")).toBe(true);
+    await ctlOk("click", "[data-view=video]");
+    await loaded("lineaplay01");
+    expect(await until(async () => (await surface()) === "youtube" && (await settled()))).toBe(true);
+    await ctlOk("window", "--size", "960x530");
+    expect(await screenIs("youtube", 960, 530)).toBe(true);
+  }, TEST_LIMIT);
+
   test("the_music_plays_on_through_every_form_of_the_window", async () => {
     await reset();
     await play("lineaplong1");
