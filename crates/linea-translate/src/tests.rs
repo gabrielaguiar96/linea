@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -276,7 +275,7 @@ mod server {
     use crate::llama::LlamaServer;
     use crate::Local;
     use linea_runtime::Accelerator;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     const FAKE_PORT: &str = "LINEA_FAKE_LLAMA_PORT";
 

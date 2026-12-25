@@ -104,6 +104,10 @@ pub fn parse_answer(n: usize, body: &str) -> Vec<Option<String>> {
         .ok()
         .and_then(|answer| serde_json::from_str::<Vec<String>>(answer["choices"][0]["message"]["content"].as_str()?).ok())
         .unwrap_or_default();
+    if said.len() != n {
+        // The grammar holds it to `n`: one cut short, or another server.
+        tracing::warn!(asked = n, said = said.len(), "an answer of another length");
+    }
     let mut lines: Vec<Option<String>> = said.iter().take(n).map(|line| one_line(line)).collect();
     lines.resize(n, None);
     lines

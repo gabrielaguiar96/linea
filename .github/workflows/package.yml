@@ -13,6 +13,7 @@ on:
       - src-tauri/tauri*.json*
       - src-tauri/icons/**
       - src-tauri/Entitlements.plist
+      - .cargo/**
       - src-tauri/Cargo.toml
       - src-tauri/src/app_exit.rs
       - src-tauri/src/helpers.rs

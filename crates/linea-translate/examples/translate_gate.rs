@@ -37,7 +37,8 @@ impl Translator for Tuned {
     async fn translate(&self, engine: Engine, source: &str, target: Target, lines: &[String], before: &[Done]) -> Result<Vec<Option<String>>, TranslateError> {
         let started = Instant::now();
         let said = self.local.translate(engine, source, target, lines, if self.context { before } else { &[] }).await;
-        eprintln!("  batch of {} in {} ms", lines.len(), started.elapsed().as_millis());
+        let empty = said.as_ref().map_or(lines.len(), |said| said.iter().filter(|line| line.is_none()).count());
+        eprintln!("  batch of {} in {} ms, {empty} empty", lines.len(), started.elapsed().as_millis());
         said
     }
 }

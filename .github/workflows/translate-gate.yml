@@ -9,7 +9,7 @@ on:
       - crates/linea-translate/**
       - scripts/ci/**
       - scripts/translate/**
-      - .github/workflows/translate-gate.yml
+      - .github/workflows/translate-gate*.yml
   workflow_dispatch:
 
 concurrency:
@@ -19,15 +19,6 @@ concurrency:
 permissions:
   contents: read
 
-defaults:
-  run:
-    shell: bash
-
-env:
-  # Whole-program optimization changes nothing of what is measured, all of it in C++, and takes long.
-  CARGO_PROFILE_RELEASE_LTO: "off"
-  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
-
 jobs:
   # The archives that the app downloads (provision.rs has their sha256).
   models:
@@ -36,6 +27,7 @@ jobs:
       - uses: actions/checkout@v5
       - run: bash scripts/translate/convert-opus.sh out
       - name: They are the ones the app has pinned
+        shell: bash
         run: |
           set -euo pipefail
           for a in out/*.tar.gz; do
@@ -47,209 +39,38 @@ jobs:
           path: out
           compression-level: 0
 
-  build:
+  # `--target en` over the five lyrics, at each size of a batch: does the answer always have as many lines as were asked?
+  system:
+    needs: models
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: linux, os: ubuntu-24.04 }
-          - { name: macos, os: macos-15 }
-          - { name: windows, os: windows-2025 }
-    name: build (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.100.1
-      - name: Build
-        run: |
-          set -euo pipefail
-          time cargo build --release -p linea-translate --example translate_gate
-          cargo build --release -p linea-sync --example transcribe
-          mkdir bin
-          for name in translate_gate transcribe; do cp target/release/examples/$name$([ "$RUNNER_OS" = Windows ] && echo .exe) bin/; done
-          ls -l bin
-          tar czf bin.tar.gz bin
-      - name: What it loads
-        run: |
-          set -euo pipefail
-          case "$RUNNER_OS" in
-            Linux) ldd bin/translate_gate ;;
-            macOS) otool -L bin/translate_gate ;;
-            Windows) "$(find '/c/Program Files/Microsoft Visual Studio' -name dumpbin.exe -path '*Hostx64/x64*' | head -1)" //dependents bin/translate_gate.exe ;;
-          esac
-      - uses: actions/upload-artifact@v6
-        with:
-          name: gate-${{ matrix.name }}
-          path: bin.tar.gz
-          compression-level: 0
-
-  # The unit tests and the lints where the Linux jobs do not reach.
-  tests:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: macos, os: macos-15 }
-          - { name: windows, os: windows-2025 }
-    name: tests (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.100.1
-          components: clippy
-      - run: cargo test -p linea-translate
-      - run: cargo clippy -p linea-translate --all-targets -- -D warnings
-
-  # The app with the translator inside it: does it link, what does it then load, how much does it grow.
-  app:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: linux, os: ubuntu-24.04 }
-          - { name: macos, os: macos-15 }
-          - { name: windows, os: windows-2025 }
-    name: app (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.100.1
-      - uses: oven-sh/setup-bun@v2
-      - if: runner.os == 'Linux'
-        run: bash scripts/ci/apt.sh libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
-        timeout-minutes: 15
-      - run: bun install --frozen-lockfile && bun run build
-      - name: Without it, then with it
-        run: |
-          set -euo pipefail
-          look() {
-            app=target/release/linea; [ "$RUNNER_OS" != Windows ] || app=$app.exe
-            wc -c "$app"
-            case "$RUNNER_OS" in
-              Linux) readelf -d "$app" | grep NEEDED ;;
-              macOS) otool -L "$app" ;;
-              Windows) "$(find '/c/Program Files/Microsoft Visual Studio' -name dumpbin.exe -path '*Hostx64/x64*' | head -1)" //dependents "$app" | grep -i '\.dll' ;;
-            esac
-          }
-          cargo build -p linea --release
-          echo "=== without"; look | tee without.txt
-          bash scripts/translate/link-into-app.sh
-          time cargo build -p linea --release
-          echo "=== with"; look | tee with.txt
-          diff without.txt with.txt || true
-
-  measure:
-    needs: [models, build]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: "linux, opus", os: ubuntu-24.04, bin: linux, run: "gate --batch 4,8,16 en es" }
-          - { name: "linux, east asian to pt", os: ubuntu-24.04, bin: linux, run: "gate ko ja zh" }
-          - { name: "linux, others to pt", os: ubuntu-24.04, bin: linux, run: "gate fr it de nl pl vi el ar" }
-          - { name: "linux, to en", os: ubuntu-24.04, bin: linux, run: "gate --target en ko ja zh es pt" }
-          - { name: "linux, others to en", os: ubuntu-24.04, bin: linux, run: "gate --target en fr it de nl pl vi el ar" }
-          - { name: "linux, batches", os: ubuntu-24.04, bin: linux, run: "gate --batch 4,8,16 ko" }
-          - { name: "linux, no context", os: ubuntu-24.04, bin: linux, run: "gate --no-context --batch 1,8 ko" }
-          - { name: "windows, opus", os: windows-2025, bin: windows, run: "gate --batch 4,8,16 en es" }
-          - { name: "windows, qwen", os: windows-2025, bin: windows, run: "gate ko ja" }
-          - { name: "macos, batches", os: macos-15, bin: macos, run: "gate --batch 1,4,8,16 ko ja" }
-          - { name: "macos, no context", os: macos-15, bin: macos, run: "gate --no-context --batch 1,8 ko" }
-          - { name: "macos, to en", os: macos-15, bin: macos, run: "gate --target en ko ja zh es pt" }
-    name: measure (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
-    env:
-      LINEA_CACHE_DIR: ${{ github.workspace }}/cache
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v6
-        with:
-          name: gate-${{ matrix.bin }}
-      - uses: actions/download-artifact@v6
-        with:
-          name: opus-models
-          path: models
-      - name: Translate
-        run: |
-          set -euo pipefail
-          tar xzf bin.tar.gz
-          mkdir -p cache/models
-          for a in models/*.tar.gz; do tar xzf "$a" -C cache/models; done
-          gate() {
-            options=() files=()
-            while [ $# -gt 0 ]; do
-              case "$1" in
-                --no-context) options+=("$1") ;;
-                --*) options+=("$1" "$2"); shift ;;
-                *) files+=("crates/linea-translate/examples/lyrics/$1.txt") ;;
-              esac
-              shift
-            done
-            bin/translate_gate ${options[@]+"${options[@]}"} "${files[@]}"
-          }
-          ${{ matrix.run }}
-
-  contention:
-    needs: build
-    runs-on: ubuntu-24.04
-    env:
-      LINEA_CACHE_DIR: ${{ github.workspace }}/cache
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v6
-        with:
-          name: gate-linux
-      - run: bash scripts/ci/apt.sh ffmpeg
-      - run: |
-          set -euo pipefail
-          tar xzf bin.tar.gz
-          ffmpeg -y -loglevel error -t 6 -i tests/media/fixtures/sync-fixture.m4a -ac 1 -ar 16000 speech.wav
-          bash scripts/translate/contention.sh bin speech.wav crates/linea-translate/examples/lyrics/ko.txt
-
-  # What the owner runs on their Mac, made here and run here first.
-  mac:
-    needs: [models, build]
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v6
-        with:
-          name: gate-macos
-      - uses: actions/download-artifact@v6
-        with:
-          name: opus-models
-          path: models
-      - id: crispasr
-        uses: actions/cache/restore@v5
-        with:
-          path: crispasr-build/crispasr
-          key: crispasr-macos-328e046a018610c4ac0354b1cc0d6fe2a9694f8e-${{ hashFiles('scripts/macos/build-crispasr.sh') }}
-      - if: steps.crispasr.outputs.cache-hit != 'true'
-        run: sh scripts/macos/build-crispasr.sh "$GITHUB_WORKSPACE/crispasr-build"
-      - name: Put it together
-        run: |
-          set -euo pipefail
-          tar xzf bin.tar.gz
-          mkdir -p translate-mac/cache/models
-          cp bin/* crispasr-build/crispasr scripts/translate/measure-mac.sh scripts/translate/contention.sh translate-mac/
-          cp -R crates/linea-translate/examples/lyrics translate-mac/lyrics
-          for a in models/*.tar.gz; do tar xzf "$a" -C translate-mac/cache/models; done
-          afconvert -f WAVE -d LEI16@16000 -c 1 tests/media/fixtures/sync-fixture.m4a whole.wav
-          # Its first 6 s, as the sync's own chunks: 44 bytes of header, 2 bytes a sample.
-          python3 -c "
-          import wave
-          whole, first = wave.open('whole.wav'), wave.open('translate-mac/speech.wav', 'wb')
-          first.setparams(whole.getparams()); first.writeframes(whole.readframes(6 * 16000))"
-          tar czf translate-mac.tar.gz translate-mac
-      - uses: actions/upload-artifact@v6
-        with:
-          name: translate-mac
-          path: translate-mac.tar.gz
-          compression-level: 0
-      - run: bash translate-mac/measure-mac.sh
+          - name: linux
+            os: ubuntu-24.04
+            measures: >-
+              [{ "name": "opus", "run": "gate --batch 4,8,16 en es" },
+               { "name": "east asian to pt", "run": "gate ko ja zh" },
+               { "name": "others to pt", "run": "gate fr it de nl pl vi el ar" },
+               { "name": "others to en", "run": "gate --target en fr it de nl pl vi el ar" },
+               { "name": "no context", "run": "gate --no-context --batch 1,8 ko" },
+               { "name": "batches ko", "run": "gate --target en --batch 1,4,8,16 ko" },
+               { "name": "batches ja", "run": "gate --target en --batch 1,4,8,16 ja" },
+               { "name": "batches zh", "run": "gate --target en --batch 1,4,8,16 zh" },
+               { "name": "batches es", "run": "gate --target en --batch 1,4,8,16 es" },
+               { "name": "batches pt", "run": "gate --target en --batch 1,4,8,16 pt" }]
+          - name: windows
+            os: windows-2025
+            measures: >-
+              [{ "name": "opus", "run": "gate --batch 4,8,16 en es" },
+               { "name": "qwen", "run": "gate ko ja" }]
+          - name: macos
+            os: macos-15
+            measures: >-
+              [{ "name": "to pt", "run": "gate --batch 1,4,8,16 ko ja" },
+               { "name": "to en", "run": "gate --target en --batch 1,4,8,16 --quiet ko ja zh es pt" }]
+    uses: ./.github/workflows/translate-gate-system.yml
+    with:
+      name: ${{ matrix.name }}
+      os: ${{ matrix.os }}
+      measures: ${{ matrix.measures }}

@@ -15,6 +15,7 @@ on:
     paths:
       - src/**
       - src-tauri/**
+      - .cargo/**
       - crates/**
       - tests/**
       - tools/**
@@ -37,6 +38,7 @@ on:
     paths:
       - src/**
       - src-tauri/**
+      - .cargo/**
       - crates/**
       - tests/**
       - tools/**

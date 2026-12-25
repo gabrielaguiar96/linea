@@ -10,6 +10,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - crates/linea-sync/**
+      - .cargo/**
       - crates/linea-proc/**
       - crates/linea-runtime/**
       - crates/linea-translate/**
@@ -19,6 +20,7 @@ on:
     branches: [main]
     paths:
       - crates/linea-sync/**
+      - .cargo/**
       - crates/linea-proc/**
       - crates/linea-runtime/**
       - crates/linea-translate/**

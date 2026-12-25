@@ -408,7 +408,8 @@ Local, with no server (spec 4.6). The crate is ready and tested; the app does no
   Windows it takes the build that `backend.json` names, one choice for it and for the speech server; the Mac's is Metal.
 - **Everything is pinned** by revision and sha256 (`provision.rs`) and downloaded on first use to `$LINEA_CACHE_DIR`.
 - **The sync goes first**: a chunk of audio that waits is served before the next batch of lines (`linea_runtime::Accelerator`).
-- **On Windows every program of the workspace has the C++ runtime inside it** (`.cargo/config.toml`), as CTranslate2 asks.
+- **On Windows every program of the workspace has the C++ runtime inside it** (`.cargo/config.toml`), as CTranslate2 asks; OpenMP's
+  DLL stays outside, and the installer sees to it, as to those of the servers.
 - `translate_gate` translates files as the app would, and measures it:
   ```sh
   cargo build --release -p linea-translate --example translate_gate

@@ -204,7 +204,9 @@ of the installer.
 
 Linea translates lyrics from English and Spanish into Portuguese with [CTranslate2](https://github.com/OpenNMT/CTranslate2),
 built from source by [ct2rs](https://github.com/jkawamoto/ctranslate2-rs) 0.12.0 and linked into the app. Both are under
-the MIT license, as are two of what they carry: [spdlog](https://github.com/gabime/spdlog) and esaxx.
+the MIT license, as are, of what they carry, [spdlog](https://github.com/gabime/spdlog), esaxx,
+[BS::thread_pool](https://github.com/bshoshany/thread-pool) and `avx_mathfun.h` from
+[Marian](https://github.com/marian-nmt/marian-dev).
 
 ```
 Copyright (c) 2018-     SYSTRAN.
@@ -212,6 +214,8 @@ Copyright (c) 2019-     The OpenNMT Authors.
 Copyright (c) 2023-2026 Junpei Kawamoto
 Copyright (c) 2016 Gabi Melman.
 Copyright (c) 2010 Daisuke Okanohara
+Copyright (c) 2021-2026 Barak Shoshany
+Copyright (c) 2016 Marcin Junczys-Dowmunt, the University of Edinburgh, Adam Mickiewicz University
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -238,6 +242,53 @@ Under the Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0), unmo
 [onednn-src](https://github.com/jkawamoto/onednn-src), MIT, Junpei Kawamoto),
 [SentencePiece](https://github.com/google/sentencepiece) with the parts of Abseil it carries (Google), and its Rust bindings
 [sentencepiece](https://github.com/danieldk/sentencepiece) 0.14.
+
+The exponentials and logarithms of CTranslate2 (`neon_mathfun.h`, `avx_mathfun.h`, and `avx512_mathfun.h`, which is
+[SIMD_Utils](https://github.com/JishinMaster/simd_utils)'s, by JishinMaster, under the BSD 2-Clause license) come from these two:
+
+```
+Copyright (C) 2011  Julien Pommier
+
+This software is provided 'as-is', without any express or implied
+warranty.  In no event will the authors be held liable for any damages
+arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would be
+   appreciated but is not required.
+2. Altered source versions must be plainly marked as such, and must not be
+   misrepresented as being the original software.
+3. This notice may not be removed or altered from any source distribution.
+```
+
+```
+Copyright (C) 2012 Giovanni Garberoglio
+Interdisciplinary Laboratory for Computational Science (LISC)
+Fondazione Bruno Kessler and University of Trento
+via Sommarive, 18
+I-38123 Trento (Italy)
+
+This software is provided 'as-is', without any express or implied
+warranty.  In no event will the authors be held liable for any damages
+arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would be
+   appreciated but is not required.
+2. Altered source versions must be plainly marked as such, and must not be
+   misrepresented as being the original software.
+3. This notice may not be removed or altered from any source distribution.
+```
 
 [cpuinfo](https://github.com/pytorch/cpuinfo), which ruy carries:
 

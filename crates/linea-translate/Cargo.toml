@@ -21,13 +21,14 @@ sentencepiece = { version = "0.14", features = ["static"] }
 
 # Marian models in int8, on the CPU, with the integer arithmetic that needs nothing installed and is quick there: `ruy` on Linux
 # and the Mac (Accelerate does the rest of the Mac's); on Windows oneDNN, since ruy took 12 s there for what oneDNN does in 2
-# (docs/spikes/sync-gate/results/translation.md).
+# (docs/spikes/sync-gate/results/translation.md). oneDNN's threads there are Visual C++'s OpenMP's, and CTranslate2 only says how
+# many if it is built with it too.
 [target.'cfg(target_os = "macos")'.dependencies]
 ct2rs = { version = "=0.12.0", default-features = false, features = ["sentencepiece", "ruy", "accelerate"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 ct2rs = { version = "=0.12.0", default-features = false, features = ["sentencepiece", "ruy"] }
 [target.'cfg(windows)'.dependencies]
-ct2rs = { version = "=0.12.0", default-features = false, features = ["sentencepiece", "dnnl"] }
+ct2rs = { version = "=0.12.0", default-features = false, features = ["sentencepiece", "dnnl", "openmp-runtime-comp"] }
 # Not used by name: without what is for training, it is smaller.
 onednn-src = { version = "0.1.24", default-features = false, features = ["inference"] }
 
