@@ -27,6 +27,12 @@ person wrote for the video, only correct their timing.
 - A push to a draft pull request runs only what is quick (`scripts/ci/draft.test.ts` has the list): the unit tests, the types,
   and the app's code linted on the three systems. Everything else runs once the pull request is marked ready, and GitHub merges
   no draft. Between the two, run the e2e of what changed on your own machine, out of sight.
+- **No pull request waits for GitHub's Macs.** They are few, and its queue drops a job after half an hour. What of the Mac can
+  run out of sight runs on a Mac of ours before the merge, `scripts/macos/here.sh` (lint, unit tests, speech with Metal, the
+  player, YouTube Music and Home e2e, one after another), and the same jobs of `player.yml` and `asr.yml` run on GitHub once
+  merged, on `main`. The Mac jobs a pull request still has take the screen or want a clean Mac (the captures, the extension
+  and its gate, the packages, the update): one that GitHub dropped for want of a machine is no failure, and holds a merge
+  only where the change is about what that job looks at. On `main`, a Mac job that fails is fixed first of all.
 - The CI compiles little: `player.yml` builds the app once on each system and the jobs that run it take it from there; each
   cache of dependencies is kept by one job and taken by the others (`scripts/ci/cache.test.ts`), so that they fit in the
   10 GB GitHub keeps; and a pull request's release builds go without LTO, which `main` and a release have.
