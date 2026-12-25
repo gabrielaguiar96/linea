@@ -28,8 +28,8 @@ jobs:
         with:
           shared-key: dev-linux
           save-if: false
-      - run: cargo test -p linea-core -p linea-sync -p linea-proc -p linea-runtime
-      - run: cargo clippy -p linea-core -p linea-sync -p linea-proc -p linea-runtime --all-targets -- -D warnings
+      - run: cargo test -p linea-core -p linea-sync -p linea-proc -p linea-runtime -p linea-translate
+      - run: cargo clippy -p linea-core -p linea-sync -p linea-proc -p linea-runtime -p linea-translate --all-targets -- -D warnings
 
   web:
     runs-on: ubuntu-24.04
@@ -86,6 +86,7 @@ jobs:
           cargo test --no-run -p linea --features control
           cargo build -p linea-sync --example anchors --example transcribe
           cargo build -p linea-media --example probe
+          cargo test --no-run -p linea-translate
 
   app-tests:
     runs-on: ubuntu-24.04

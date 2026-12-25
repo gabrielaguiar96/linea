@@ -17,3 +17,11 @@ debug = "line-tables-only"
 opt-level = 1
 [profile.dev.package.rustfft]
 opt-level = 3
+# C++ that does arithmetic all the time, built as the release has it: nobody steps through it, and on Windows a debug build of
+# it would not link with the rest.
+[profile.dev.package.ct2rs-sys]
+opt-level = 3
+[profile.dev.package.onednn-src]
+opt-level = 3
+[profile.dev.package.sentencepiece-sys]
+opt-level = 3

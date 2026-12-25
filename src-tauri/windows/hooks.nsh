@@ -1,6 +1,6 @@
 ; What Linea's installer does besides Tauri's (tauri.bundle-windows.conf.json.in, `installerHooks`).
 ; - It installs the Visual C++ runtime when the machine lacks it: CrispASR, downloaded on first use, imports it and does
-;   not ship it (WINDOWS_RUNTIME_DLLS, crates/linea-sync/src/asr/system.rs; the same names, scripts/release/nsis-hook.test.ts).
+;   not ship it (WINDOWS_RUNTIME_DLLS, crates/linea-sync/src/asr/mod.rs; the same names, scripts/release/nsis-hook.test.ts).
 ; - Uninstalled with "delete the app data", it takes Linea's own folders too: Tauri's takes only those named by the identifier.
 !include "x64.nsh"
 

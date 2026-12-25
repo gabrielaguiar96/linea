@@ -1,8 +1,8 @@
 name: asr
 # The real speech server (CrispASR + Cohere Transcribe 2 Nano) on the systems the Linux jobs do not cover: Windows (the CPU
 # release build) and the Mac (built from source, Metal). Each job speaks a fixed sentence with the system voice and
-# checks that the `transcribe` example hears at least 5 words of it. It also runs the linea-sync and linea-proc unit
-# tests there (the Windows Job Object is exercised only here).
+# checks that the `transcribe` example hears at least 5 words of it. It also runs the unit tests of linea-sync, linea-translate and what they share
+# there (the Windows Job Object is exercised only here).
 # Mac and Windows minutes are expensive on a private repo, so this runs only when the ASR code changes.
 on:
   pull_request:
@@ -11,6 +11,7 @@ on:
       - crates/linea-sync/**
       - crates/linea-proc/**
       - crates/linea-runtime/**
+      - crates/linea-translate/**
       - scripts/macos/build-crispasr.sh
       - .github/workflows/asr.yml
   push:
@@ -19,6 +20,7 @@ on:
       - crates/linea-sync/**
       - crates/linea-proc/**
       - crates/linea-runtime/**
+      - crates/linea-translate/**
       - scripts/macos/build-crispasr.sh
       - .github/workflows/asr.yml
   workflow_dispatch:
@@ -56,8 +58,8 @@ jobs:
         with:
           path: linea-cache/models/cohere-transcribe-2-nano-q8_0.gguf
           key: ${{ env.MODEL_CACHE_KEY }}
-      - run: cargo clippy -p linea-proc -p linea-runtime -p linea-sync --all-targets -- -D warnings
-      - run: cargo test -p linea-sync -p linea-proc -p linea-runtime
+      - run: cargo clippy -p linea-proc -p linea-runtime -p linea-sync -p linea-translate --all-targets -- -D warnings
+      - run: cargo test -p linea-sync -p linea-proc -p linea-runtime -p linea-translate
       - name: Speech WAV (System.Speech, 16 kHz mono)
         shell: powershell
         run: |
@@ -115,10 +117,10 @@ jobs:
           sh scripts/macos/build-crispasr.sh "$GITHUB_WORKSPACE/crispasr-build"
       - run: |
           set -euo pipefail
-          cargo clippy -p linea-proc -p linea-runtime -p linea-sync --all-targets -- -D warnings
+          cargo clippy -p linea-proc -p linea-runtime -p linea-sync -p linea-translate --all-targets -- -D warnings
       - run: |
           set -euo pipefail
-          cargo test -p linea-sync -p linea-proc -p linea-runtime
+          cargo test -p linea-sync -p linea-proc -p linea-runtime -p linea-translate
       - name: Speech WAV (say, 16 kHz mono)
         run: |
           set -euo pipefail

@@ -2341,8 +2341,24 @@ dependencies = [
 name = "linea-translate"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "ct2rs",
+ "flate2",
+ "linea-core",
+ "linea-runtime",
+ "onednn-src",
+ "reqwest 0.12.28",
  "sentencepiece",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tiny_http",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

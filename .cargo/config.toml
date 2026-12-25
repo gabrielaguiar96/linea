@@ -1,0 +1,4 @@
+# CTranslate2 (crates/linea-translate) is built with the C++ runtime inside it, and Windows links one kind into a program: all of
+# it takes that one. A program of ours then needs no Visual C++ DLL. RUSTFLAGS in the environment would undo this.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

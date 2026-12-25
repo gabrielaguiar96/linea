@@ -3,19 +3,38 @@ name = "linea-translate"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "Linea translate: the lyrics' lines in the person's language, by local models."
+description = "Linea translate: the lyrics' lines in the person's language, by models that run on their machine."
 
 [dependencies]
-# The library of its own that `ct2rs` would take from the system when there is one.
+linea-core = { path = "../linea-core" }
+linea-runtime = { path = "../linea-runtime" }
+async-trait = "0.1"
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "macros", "rt", "sync", "time"] }
+tracing = "0.1"
+# Its own copy of the library, never one the system happens to have.
 sentencepiece = { version = "0.14", features = ["static"] }
 
-# Marian models in int8, on the CPU. `ruy` is the only integer arithmetic of CTranslate2 that comes with it; the Mac's
-# Accelerate does the rest there.
+# Marian models in int8, on the CPU, with the integer arithmetic that needs nothing installed and is quick there: `ruy` on Linux
+# and the Mac (Accelerate does the rest of the Mac's); on Windows oneDNN, since ruy took 12 s there for what oneDNN does in 2
+# (docs/spikes/sync-gate/results/translation.md).
 [target.'cfg(target_os = "macos")'.dependencies]
 ct2rs = { version = "=0.12.0", default-features = false, features = ["sentencepiece", "ruy", "accelerate"] }
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
 ct2rs = { version = "=0.12.0", default-features = false, features = ["sentencepiece", "ruy"] }
+[target.'cfg(windows)'.dependencies]
+ct2rs = { version = "=0.12.0", default-features = false, features = ["sentencepiece", "dnnl"] }
+# Not used by name: without what is for training, it is smaller.
+onednn-src = { version = "0.1.24", default-features = false, features = ["inference"] }
 
-[features]
-# Spike: oneDNN in the place of ruy.
-dnnl = ["ct2rs/dnnl"]
+[dev-dependencies]
+flate2 = "1"
+tar = "0.4"
+tempfile = "3"
+tiny_http = "0.12"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
