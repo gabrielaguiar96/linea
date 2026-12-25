@@ -1,8 +1,10 @@
 //! The lines under the lyrics' own: what the person wants of them, and how the lyrics of the current track read. The hub
 //! (`hub.rs`) says when.
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
-use crate::lang::romanize::{applies, romanize_lines, Romanization};
+use crate::lang::romanize::{applies, Romanization};
 use crate::types::LyricLine;
 
 /// Which auxiliary lines the person wants. One that a file or a caller leaves out is as nobody chose it.
@@ -37,14 +39,17 @@ impl Reading {
     }
 }
 
+/// Who reads them: `romanize_lines`, which a test may count and hold.
+pub(super) type Reader = Arc<dyn Fn(&[LyricLine]) -> Romanization + Send + Sync>;
+
 /// Reads `lines` off the async threads: the first Japanese lyrics of a run open the dictionary (~50 ms). Lyrics with
 /// nothing to read are answered at once.
-pub(super) async fn read(lines: &[LyricLine]) -> Romanization {
+pub(super) async fn read(reader: &Reader, lines: &[LyricLine]) -> Romanization {
     if !applies(lines) {
         return Romanization::new();
     }
-    let lines = lines.to_vec();
-    tokio::task::spawn_blocking(move || romanize_lines(&lines)).await.unwrap_or_else(|error| {
+    let (reader, lines) = (reader.clone(), lines.to_vec());
+    tokio::task::spawn_blocking(move || reader(&lines)).await.unwrap_or_else(|error| {
         tracing::warn!(%error, "the lyrics were not romanized");
         Romanization::new()
     })
