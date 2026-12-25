@@ -9,11 +9,10 @@ import { join } from "node:path";
 
 const SCRIPT = join(import.meta.dir, "run-linux.sh");
 
-/** What the script does with `command`, and whether it started the app. */
-function runs(command: string, more: Record<string, string> = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "run-linux-"));
+/** The stand-ins, in `dir`, with the environment that has them; and the file each start of the app adds its pid to. */
+function standIns(dir: string) {
   const stubs = join(dir, "stubs");
-  const mark = join(dir, "app-started");
+  const pids = join(dir, "pids");
   mkdirSync(stubs);
   const stub = (name: string, body: string) => {
     writeFileSync(join(stubs, name), `#!/bin/sh\n${body}\n`);
@@ -23,14 +22,23 @@ function runs(command: string, more: Record<string, string> = {}) {
   stub("Xvfb", "echo 97 >&3\nexec sleep 30");
   // dbus-run-session: drop the arguments up to `--`, then run what follows.
   stub("dbus-run-session", 'while [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"');
-  stub("app", `echo started >> "${mark}"`);
+  stub("app", `echo $$ >> "${pids}"\nexec sleep 300`);
+  // The app's control server, always there with a window on screen.
+  stub("curl", `echo '{"visible":true}'`);
+  return { pids, env: { PATH: `${stubs}:/usr/bin:/bin`, HOME: dir, LINEA_HEADLESS_ONLY: "1", LINEA_APP_BIN: join(stubs, "app") } };
+}
+
+/** What the script does with `command`, and whether it started the app. */
+function runs(command: string, more: Record<string, string> = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "run-linux-"));
+  const { env, pids } = standIns(dir);
   try {
     const run = Bun.spawnSync(["sh", SCRIPT, command], {
       cwd: dir,
-      env: { PATH: `${stubs}:/usr/bin:/bin`, HOME: dir, LINEA_HEADLESS_ONLY: "1", LINEA_APP_BIN: join(stubs, "app"), ...more },
+      env: { ...env, ...more },
       timeout: 20_000,
     });
-    return { code: run.exitCode, out: run.stdout.toString().trim(), err: run.stderr.toString(), started: existsSync(mark) };
+    return { code: run.exitCode, out: run.stdout.toString().trim(), err: run.stderr.toString(), started: existsSync(pids) };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -47,6 +55,28 @@ describe.skipIf(process.platform !== "linux")("run-linux.sh", () => {
     expect(page({ LINEA_YTMUSIC_URL: "http://127.0.0.1:17915" })).toBe("http://127.0.0.1:17915");
     expect(page({ LINEA_SYNC_OFFLINE: "0" })).toBe("");
   });
+
+  test("a_run_that_is_stopped_leaves_no_process_behind", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "run-linux-"));
+    const { env, pids } = standIns(dir);
+    const alive = (pid: number) => existsSync(`/proc/${pid}`) && !/^State:\s+Z/m.test(readFileSync(`/proc/${pid}/status`, "utf8"));
+    const eventually = async (done: () => boolean) => {
+      for (let i = 0; i < 100 && !done(); i++) await Bun.sleep(100);
+      return done();
+    };
+    try {
+      const command = `echo $$ >> ${pids}; exec sleep 300`;
+      const run = Bun.spawn(["sh", SCRIPT, command], { cwd: dir, env: { ...env, LINEA_HEADLESS_ONLY: "" }, stdout: "ignore", stderr: "ignore" });
+      const started = () => (existsSync(pids) ? readFileSync(pids, "utf8").trim().split("\n").map(Number) : []);
+      expect(await eventually(() => started().length === 2)).toBe(true); // the app, then the command
+      const [app, cmd] = started();
+      run.kill("SIGTERM");
+      expect(await run.exited).toBe(143);
+      expect([alive(app), alive(cmd)]).toEqual([false, false]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 
   test("the_apps_whole_log_is_kept_when_the_run_fails_or_is_asked_to", () => {
     const says = (status: number) => `seq 100 > "$LINEA_CACHE_DIR/app.log"; exit ${status}`;
