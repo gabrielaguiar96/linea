@@ -26,9 +26,11 @@ describe("bundle config", () => {
   });
 
   // Without the codecs WebKitGTK plays no audio. libdbus is linea-media's own; the bundler adds GTK, WebKitGTK and the tray's.
-  test("deb_declares_the_player_codecs", () => {
+  // The C++ runtime is the translator's, and the servers the app downloads (`llama-server`) load the other two from the system.
+  test("deb_declares_the_player_codecs_and_what_the_translator_loads", () => {
+    const servers = ["libgomp1", "libssl3t64", "libstdc++6"];
     // The least system (Ubuntu 24.04, Debian 13): the C library of the machine that builds it, and the WebKitGTK it was measured on.
-    const wanted = ["libc6 (>= 2.39)", "libwebkit2gtk-4.1-0 (>= 2.52)", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "libdbus-1-3"];
+    const wanted = ["libc6 (>= 2.39)", "libwebkit2gtk-4.1-0 (>= 2.52)", "gstreamer1.0-plugins-good", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "libdbus-1-3", ...servers];
     expect(json("src-tauri/tauri.linux.conf.json").bundle.linux.deb.depends).toEqual(wanted);
   });
 

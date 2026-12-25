@@ -38,8 +38,8 @@ describe("the translation's pill", () => {
     });
     expect(labels).toEqual([
       "Não foi possível baixar o tradutor",
-      "O tradutor não funciona neste computador",
-      "O tradutor não funciona neste computador",
+      "Não foi possível preparar o tradutor neste computador",
+      "Não foi possível preparar o tradutor neste computador",
       "O tradutor precisa do Visual C++ Redistributable, que falta neste Windows",
     ]);
     expect(translationPillIsCue({ status: "translating", done: 1, total: 2 })).toBe(false);
