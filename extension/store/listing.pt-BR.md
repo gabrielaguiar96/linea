@@ -46,10 +46,13 @@ Para o painel da Chrome Web Store e o do Edge Add-ons. O pacote é o artefato `l
 
 - **Conteúdo do site:** o código, o título, o artista e a posição do vídeo.
 - **Atividade do usuário:** o último movimento do mouse sobre a página, usado só para calcular onde a página começa na janela. O lugar do mouse não sai do navegador.
+- **Histórico da Web** (recomendado; confira a definição que o painel mostra): a extensão não lê o histórico do navegador, mas o código e o título de cada vídeo dizem que página do YouTube está aberta, e a política da loja conta isso como atividade de navegação.
 
-Não marcar as outras: a extensão não trata identificação, saúde, finanças, senhas, mensagens, localização nem o histórico de navegação.
+Não marcar as outras: a extensão não trata identificação, saúde, finanças, senhas, mensagens nem localização.
 
 **Certificar** as três declarações, que são verdadeiras: não vende nem transfere os dados, não os usa para nada fora da finalidade única e não os usa para avaliar crédito.
+
+**A decidir antes de enviar.** A política da loja pede também que a pessoa seja avisada dos dados tratados, e concorde, dentro do próprio produto; a descrição da loja e a política de privacidade não contam para isso. A extensão ainda não tem essa tela ([Disclosure Requirements](https://developer.chrome.com/docs/webstore/program-policies/disclosure-requirements), [User Data FAQ, 10](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq)).
 
 ## Nota para quem revisa
 

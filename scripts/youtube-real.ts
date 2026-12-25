@@ -12,7 +12,7 @@
 // The binaries go to a temporary folder, deleted at the end. The runtime dir (default: the OS's temporary
 // folder, `linea-e2e-runtime`) keeps the speech model, CrispASR and yt-dlp between runs; the model is
 // downloaded once, before the app starts, and timed apart (scripts/run-app.ts). The extension's test opens a browser of its own
-// too, muted and with nobody signed in: the pinned Chrome for Testing, kept there as well. The test itself comes
+// too, muted and with nobody signed in: the one `CHROME` names, else the pinned Chrome for Testing, kept there as well. The test itself comes
 // from this checkout: check it is the commit the binaries were built from (printed below).
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -92,7 +92,8 @@ try {
     env.LINEA_MEDIAREMOTE_DIR = join(bin, "mra");
     env.LINEA_CRISPASR_BIN = join(bin, "crispasr");
   }
-  if (extension) {
+  // One the caller names is used as it is: a Windows machine may have no `sh` for the script that downloads the pinned one.
+  if (extension && !env.CHROME) {
     const got = Bun.spawnSync(["sh", "scripts/extension/chrome-for-testing.sh", join(runtime, "chrome")], { cwd: root, stderr: "inherit" });
     if (got.exitCode !== 0) throw new Error("no Chrome for Testing");
     env.CHROME = got.stdout.toString().trim().split("\n").at(-1);
