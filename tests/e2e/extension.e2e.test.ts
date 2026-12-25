@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../../tools/linea-ctl";
-import { idOf, launchWithExtension, launchWithout, targetsOf, type ExtBrowser } from "../extension/harness";
+import { idOf, launchWithExtension, launchWithout, openPanel, PANEL, targetsOf, type ExtBrowser, type ExtOptions } from "../extension/harness";
 import { boxOf, capture, magenta } from "../extension/screen";
 import { startWatchFake, type WatchFake } from "../extension/watch-fake";
 import { connect } from "../media/cdp";
@@ -154,7 +154,7 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
   let watch: WatchFake;
   let lyrics: ReturnType<typeof startLrclibFake>;
   let music: YouTubeFake;
-  const open = async (url: string) => (browser = await launchWithExtension(EXTENSION, url, { fake: watch, size: [...OPENS] }));
+  const open = async (url: string, options: ExtOptions = {}) => (browser = await launchWithExtension(EXTENSION, url, { fake: watch, size: [...OPENS], ...options }));
 
   beforeAll(async () => {
     // Selected: a missing piece of the setup is a failure, not a skip.
@@ -394,8 +394,8 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     expect(answer).toEqual({ attachToVideo });
   };
   /** The song in its tab, its lyrics found and the window at rest away from the video. */
-  const openAtHome = async (options: Parameters<WatchFake["url"]>[1] = {}) => {
-    await open(watch.url(ONE.id, { ...ONE, ...options }));
+  const openAtHome = async (options: Parameters<WatchFake["url"]>[1] = {}, itsBrowser: ExtOptions = {}) => {
+    await open(watch.url(ONE.id, { ...ONE, ...options }), itsBrowser);
     // Its first word is heard: the extension is all there.
     await until("the tab reports", (s) => s.browser?.tabs === 1);
     await prefers(false);
@@ -504,19 +504,54 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     expect((await off()).px).toBeLessThanOrEqual(8);
   }, 90_000);
 
-  test("with_its_tab_closed_or_the_browser_gone_the_lyrics_do_not_stay_behind", async () => {
+  /** The song is over for the system too, and stays so past two of the Windows reader's managers (`RENEW_MS`). */
+  const is_over = async () => {
+    await until("nothing plays", (s) => s.nowPlaying === null, 4_000);
+    expect((await during(5_000)).filter((s) => s.nowPlaying !== null || s.browser?.attached)).toEqual([]);
+  };
+
+  test("with_its_tab_closed_the_lyrics_go_on_the_one_in_front_or_home", async () => {
     const { page, home } = await openAtHome();
     await prefers(true);
     await until_attached(true, 5_000);
-    const { targetId } = await page.send<{ targetId: string }>("Target.createTarget", { url: watch.url(ONE.id, ONE) });
-    await Bun.sleep(3_000);
-    await until_attached(true, 5_000);
-    const closed = page.send("Target.closeTarget", { targetId });
-    const silent = await until_attached(false, 2_000);
-    console.log(`the tab closed: off the video in ${silent} ms`);
-    expect(silent).toBeLessThanOrEqual(1_000);
+    const first = (await state()).browser!.matchedTab!;
+    // Of two that play, the browser chooses which one the system hears of.
+    await page.evaluate("(document.querySelector('video').pause(), true)");
+    await page.send("Target.createTarget", { url: watch.url(ONE.id, ONE) });
+    const second = (await until("they are on the second tab", (s) => s.browser?.attached === true && s.browser.matchedTab !== first, 8_000)).browser!.matchedTab!;
+    const close = (tab: number) => browser!.worker.evaluate(`chrome.tabs.remove(${tab}).then(() => true)`);
+    // The one under it has the same video and is in front as soon as this one goes: the lyrics may go straight from one to the
+    // other, with no moment off the video.
+    let since = Date.now();
+    const closed = close(second);
+    const left = await until("they left the closed tab", (s) => s.browser?.attached === false || s.browser?.matchedTab === first, 2_000);
+    const took = Date.now() - since;
+    console.log(`the tab closed: ${left.browser!.attached ? "on the one in front" : "off the video"} in ${took} ms`);
+    expect(took).toBeLessThanOrEqual(1_000);
     await closed;
-    await until_attached(true, 10_000);
+    await page.evaluate("document.querySelector('video').play().then(() => true)");
+    await until("they are on the tab in front", (s) => s.browser?.attached === true && s.browser.matchedTab === first);
+    const [now, video] = [await state(), (await page.evaluate<number>("document.querySelector('video').currentTime * 1000"))!];
+    // By its own clock, and not the closed one's.
+    expect(Math.abs(now.positionMs! - video)).toBeLessThanOrEqual(500);
+    expect((await during(1_500)).filter((s) => s.browser?.matchedTab !== first)).toEqual([]);
+    // Under this one there is nothing to sing.
+    await browser!.worker.evaluate("chrome.tabs.create({ url: 'about:blank', active: false }).then(() => true)");
+    since = Date.now();
+    const last = close(first);
+    await until_attached(false, 2_000);
+    const silent = Date.now() - since;
+    console.log(`the last one closed: off the video in ${silent} ms`);
+    expect(silent).toBeLessThanOrEqual(1_000);
+    await last;
+    await is_back(home);
+    await is_over();
+  }, 90_000);
+
+  test("with_the_browser_gone_the_lyrics_do_not_stay_behind", async () => {
+    const { home } = await openAtHome();
+    await prefers(true);
+    await until_attached(true, 5_000);
     await Bun.sleep(400);
     const gone = browser!.close();
     browser = undefined;
@@ -525,6 +560,7 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     expect(took).toBeLessThanOrEqual(2_500);
     await gone;
     await is_back(home);
+    await is_over();
   }, 90_000);
 
   test("with_the_page_zoomed_or_the_browser_maximized_it_is_on_the_video_too", async () => {
@@ -548,6 +584,34 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
       expect(px).toBeLessThanOrEqual(8);
     }
   }, 60_000);
+
+  // Beside the page, whatever its side, the browser says nothing of where the page starts: the pointer over it does.
+  const beside: [string, ExtOptions, boolean][] = [
+    ["a_panel_at_the_right", { beside: [PANEL], preferences: { side_panel: { is_right_aligned: true } } }, true],
+    ["a_panel_at_the_left", { beside: [PANEL], preferences: { side_panel: { is_right_aligned: false } } }, true],
+    ["the_tabs_at_the_side", { preferences: { vertical_tabs: { enabled: true }, edge: { vertical_tabs: { opened: true, collapsed: false } } } }, false],
+  ];
+  for (const [what, options, panel] of beside) {
+    test(`with_${what}_it_is_on_the_video_once_the_pointer_moves_over_the_page`, async () => {
+      const { page, home } = await openAtHome({}, options);
+      await prefers(true);
+      if (panel) {
+        await until_attached(true, 5_000);
+        await openPanel(browser!);
+      }
+      await until("no place is known", (s) => s.browser?.attached === false && s.browser.attachBlocked === "place", 5_000);
+      await is_back(home);
+      const move = (x: number, y: number) => page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+      await move(200, 200);
+      await move(230, 220);
+      const took = await until_attached(true, 5_000);
+      await Bun.sleep(1_200);
+      const { px } = await off();
+      const at = await page.evaluate<string>("JSON.stringify([outerWidth, innerWidth])");
+      console.log(`${what}: ${px} px off the video, ${took} ms after the pointer moved, window and page ${at}`);
+      expect(px).toBeLessThanOrEqual(8);
+    }, 60_000);
+  }
 
   test("the_next_video_finds_the_window_still_there", async () => {
     const { page } = await openAtHome();
