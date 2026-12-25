@@ -187,12 +187,17 @@ async fn an_artist_named_in_another_script_is_told_by_the_title_and_the_length()
 
 #[tokio::test]
 async fn a_video_longer_than_its_song_finds_the_lyrics() {
-    // The title is never sung, so what a search finds could not be told from another song.
     let kept = song("Glass Bee", "Mara Vale", 200, "walking down the road");
     assert_eq!(found(playing("Glass Bee", "Mara Vale", 245), &[kept]).await.as_deref(), Some("walking down the road"));
     // Where there is one of the same length, it is the one.
     let live = song("Glass Bee", "Mara Vale", 245, "good evening everyone");
     assert_eq!(found(playing("Glass Bee", "Mara Vale", 245), &[kept, live]).await.as_deref(), Some("good evening everyone"));
+    // It is asked for by its names, and needs no search: one that gives nothing takes nothing from it.
+    let of_the_names = lrclib_of(vec![kept]);
+    let (url, asked) = serve(Box::new(move |target| if target.starts_with("/api/search") { (429, String::new()) } else { of_the_names(target) })).await;
+    let hit = LrclibProvider::with_base_url(url).fetch(&playing("Glass Bee", "Mara Vale", 245)).await.unwrap().unwrap();
+    assert_eq!(hit.document.lines[0].text, "walking down the road");
+    assert!(!asked.lock().unwrap().iter().any(|target| target.starts_with("/api/search")));
 }
 
 #[tokio::test]
