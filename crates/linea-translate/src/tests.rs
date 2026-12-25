@@ -12,7 +12,7 @@ use crate::cache::TranslationCache;
 use crate::prompt::{parse_answer, qwen_request};
 use crate::provision::{ensure_llama, ensure_model, llama_asset, model_asset, Asset, Pins};
 use crate::route::{batch_size, LANGUAGES};
-use crate::session::{run, TranslationEvent, TranslationRequest, TranslationStatus};
+use crate::session::{ending_as, run, TranslationEvent, TranslationRequest, TranslationStatus};
 use crate::{route, Done, Engine, Progress, Target, TranslateError, Translator};
 
 fn texts(lines: &[&str]) -> Vec<String> {
@@ -486,6 +486,19 @@ async fn a_translation_equal_to_the_line_is_dropped() {
     request.lines[1].1 = "same, words".into();
     let shown = last_lines(&all(run(request, translator, cache)).await);
     assert_eq!(shown, HashMap::from([("id0".to_string(), "[l0]x".to_string())]));
+}
+
+#[test]
+fn a_line_ends_as_the_one_it_translates() {
+    for (line, said, wanted) in [
+        ("So long, my summer", "Adeus, meu verão.", "Adeus, meu verão"),
+        ("The end.", "Fim.", "Fim."),
+        ("终于结束了。", "Acabou.", "Acabou."),
+        ("Wait", "Espera...", "Espera..."),
+        ("Will you?", "Você vai?", "Você vai?"),
+    ] {
+        assert_eq!(ending_as(line, said), wanted);
+    }
 }
 
 #[tokio::test]

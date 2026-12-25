@@ -103,7 +103,7 @@ async fn translate(request: TranslationRequest, translator: Arc<dyn Translator>,
         match batch_of(&*translator, engine, source, target, &texts[batch.clone()], &before).await {
             Some(answer) => {
                 for (at, line) in batch.zip(&answer.said) {
-                    said[at] = line.clone().filter(|line| !says_the_same(line, &texts[at]));
+                    said[at] = line.as_deref().map(|line| ending_as(&texts[at], line)).filter(|line| !says_the_same(line, &texts[at]));
                 }
                 before.push(answer);
                 let _ = events.send(shown(&said)).await;
@@ -148,6 +148,12 @@ fn batches(total: usize, playhead_line: Option<usize>, size: usize) -> Vec<Range
     let from = playhead_line.filter(|line| *line < total).unwrap_or(0);
     let cut = |lines: Range<usize>| lines.clone().step_by(size.max(1)).map(move |at| at..(at + size.max(1)).min(lines.end));
     cut(from..total).chain(cut(0..from)).collect()
+}
+
+/// `said` without the full stop that the engines, taught on prose, give to a line that has none.
+pub(crate) fn ending_as(line: &str, said: &str) -> String {
+    let added = said.ends_with('.') && !said.ends_with("..") && !line.trim_end().ends_with(['.', '。', '．']);
+    said.strip_suffix('.').filter(|_| added).unwrap_or(said).to_string()
 }
 
 /// The same words, whatever the case, the punctuation and the spaces around them.
