@@ -577,6 +577,8 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
     const mini = await rests();
     expect([mini.outerWidth, mini.outerHeight]).not.toEqual([380, 600]);
     await open(watch.url(ONE.id, ONE));
+    // Its own, whatever a test before left.
+    await prefers(true);
     await until_attached(true, 15_000);
     await Bun.sleep(400);
     expect((await off()).px).toBeLessThanOrEqual(8);
@@ -600,6 +602,7 @@ describe.if(process.env.LINEA_E2E_EXTENSION === "1")("the browser's extension, i
 
   test("the_extensions_page_changes_the_apps_preference", async () => {
     const { page } = await open(watch.url(ONE.id, ONE));
+    await prefers(true);
     // The page as the toolbar's button opens it, new each time: what it shows is what the app keeps.
     const optionsPage = async (press: boolean) => {
       const { targetId } = await page.send<{ targetId: string }>("Target.createTarget", { url: `chrome-extension://${idOf(EXTENSION)}/options.html` });

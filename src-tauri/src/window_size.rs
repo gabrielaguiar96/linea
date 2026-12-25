@@ -146,7 +146,13 @@ pub async fn resize_window(window: Window, width: f64, height: f64) -> Result<Si
 /// with no size gets it when it is back (`pointer::note_resize`).
 pub fn give(window: &Window, size: Size) -> tauri::Result<()> {
     crate::pointer::program_asks(inner(window)?, size);
-    if sizeless(window) { Ok(()) } else { window.set_size(LogicalSize::from(size)) }
+    if sizeless(window) {
+        return Ok(());
+    }
+    // Out of sight, the Mac grows a window with no border from its foot up (measured, macOS 27): its corner is given back.
+    let corner = if cfg!(target_os = "macos") && !window.is_visible()? { Some(window.outer_position()?) } else { None };
+    window.set_size(LogicalSize::from(size))?;
+    corner.map_or(Ok(()), |corner| window.set_position(corner))
 }
 
 /// Gives the window `size` and waits for it to land: answers with the one it has then, and where it is if it took it.
